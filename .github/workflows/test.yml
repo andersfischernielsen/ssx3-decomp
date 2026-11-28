@@ -66,8 +66,16 @@ jobs:
       - name: Skeleton of the generated code
         run: python3 tools/ee_skeleton.py write && python3 tools/setup.py --stubs-only
 
+      # No production code may run a generated body: the game runs on the
+      # hand-written code alone (the skeleton's bodies panic).
+      - name: No generated bodies in production code
+        run: python3 tools/prod_generated.py --check
+
       - name: Build ssx3-game and its tests
         run: cargo test -p ssx3-game --lib --no-run
+
+      - name: Every function has a port
+        run: cargo test -p ssx3-game --lib every_function_has_a_port
 
       - name: Build the binaries
         run: cargo build -p ssx3 --bins

@@ -15,8 +15,6 @@ use crate::call::VSlot;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::be::be::gp;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::p_8;
-pub(crate) use crate::game::dirtysock::tagsunk::lw;
 pub(crate) use crate::game::dirtysock::tagsunk::p_2 as p;
 pub(crate) use crate::game::dirtysock::tagsunk::sw;
 pub(crate) use crate::game::fe::feasyncfile::at_2;
@@ -1029,124 +1027,6 @@ pub fn replay_stream_read_object_ref(c: &mut Cpu) {
         let t = c.g[RA][0] as u32;
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
         c.pc = t;
-        Ok(())
-    })
-}
-
-/// `Replay_dtor(self, flags)` (0x26f088): tear a replay object down: end
-/// playback, drop the reset hook, free the buffers, run the destructors of
-/// the embedded objects, and free the object itself when `flags & 1`.
-pub fn replay_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x50);
-        let _this = abi::arg(c, 0);
-        let _flags = abi::arg(c, 1);
-        c.g[V1][0] = 0;
-        frame.save(c, 16, 0x40);
-        frame.save(c, 17, 0x30);
-        frame.save(c, 18, 0x20);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, 19, 0x10);
-        frame.save_ra(c, 0);
-        c.g[V0][0] = lw(c, c.g[S1][0] as u32);
-        let t = c.g[V0][0] == 0;
-        c.g[S0][0] = c.g[A1][0];
-        if !t {
-            c.cycles += 1;
-            c.g[V1][0] = ((c.g[V0][0] as i64) < 10) as u64;
-        }
-        c.cycles += 2;
-        if c.g[V1][0] != 0 {
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x0026_f0c8);
-            c.g[A0][0] = c.g[S1][0];
-            c.pc = 0x0026_f980;
-            ee::s07::Replay_EndPlayback(c);
-            if c.pc != 0x0026_f0c8 {
-                return Err(Unwound);
-            }
-        }
-        c.g[A0][0] = c.g[S1][0];
-        c.cycles += 8;
-        c.g[RA][0] = sx(0x0026_f0d4);
-        c.g[S3][0] = c.g[S0][0] & 1;
-        c.pc = 0x0026_f498;
-        ee::s07::Replay_EmptyResetHook(c);
-        if c.pc != 0x0026_f0d4 {
-            return Err(Unwound);
-        }
-        c.g[S2][0] = sx((c.g[S1][0] as u32).wrapping_add(0x2c));
-        c.g[RA][0] = sx(0x0026_f0e0);
-        c.g[A0][0] = c.g[S1][0];
-        c.pc = 0x0026_f428;
-        ee::s07::Replay_FreeBuffers(c);
-        if c.pc != 0x0026_f0e0 {
-            return Err(Unwound);
-        }
-        c.g[V1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x494));
-        c.g[V0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x5fc));
-        if c.g[V1][0] != c.g[V0][0] {
-            c.cycles += 2;
-            loop {
-                c.cycles += 7;
-                if c.g[V1][0] == c.g[V0][0] {
-                    break;
-                }
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0xb4));
-                if event_due(c) {
-                    deliver_event_here(c, 0x0026_f100);
-                }
-            }
-        }
-        c.cycles += 2;
-        let t = c.g[S2][0] == 0;
-        c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x3ac));
-        if !t {
-            c.cycles += 2;
-            let t = c.g[S2][0] == c.g[S0][0];
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(0x38));
-            if !t {
-                c.cycles += 1;
-                loop {
-                    c.cycles += 8;
-                    c.g[A1][0] = 0;
-                    c.g[V0][0] = lw(c, c.g[S0][0] as u32);
-                    c.g[A0][0] = c.lh(p_8(c.g[V0][0] as u32, 0x38));
-                    c.g[V1][0] = lw(c, p_8(c.g[V0][0] as u32, 0x3c));
-                    let t = c.g[V1][0] as u32;
-                    c.g[RA][0] = sx(0x0026_f148);
-                    c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                    c.pc = t;
-                    ssx3_ee_rt::funcs::call_indirect(c, t);
-                    if c.pc != 0x0026_f148 {
-                        return Err(Unwound);
-                    }
-                    let t = c.g[S2][0] != c.g[S0][0];
-                    c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(0x38));
-                    if !t {
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0026_f130);
-                    }
-                }
-            }
-        }
-        c.cycles += 2;
-        let t = c.g[S3][0] == 0;
-        frame.restore(c, 16, 0x40);
-        if !t {
-            c.cycles += 3;
-            call_ptr(c, 0x0031_7e50, 0x0026_f160)?; // operator delete(this)
-            frame.restore(c, 16, 0x40);
-        }
-        c.cycles += 6;
-        frame.restore(c, 17, 0x30);
-        frame.restore(c, 18, 0x20);
-        frame.restore(c, 19, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
         Ok(())
     })
 }

@@ -154,12 +154,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::FLEX_BRIDGE_BUILD_MESH;
-    pub(crate) use crate::game::fe::feasyncfile::callee::FLEX_BRIDGE_SPRINGS_LOAD;
-    pub(crate) use crate::game::fe::feasyncfile::callee::FLEX_BRIDGE_UPDATE_VERTS;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_OBJ_CTOR_2_2 as WORLD_OBJ_CTOR_2;
-
     pub(crate) use crate::game::fe::fepopup::callee::C003457C8;
 
     pub(crate) use crate::game::visualfx::boardwakefx::callee::EMITTER_UPDATE;
@@ -570,53 +564,6 @@ pub fn dynamic_particle_modifier_dtor(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Flex bridges.
-
-/// `FlexBridge* FlexBridge_ctor_2(FlexBridge* self, u32, void* stream)`
-/// (0x3464e0): the instance node, the bridge's springs, mesh and vertices.
-pub fn flex_bridge_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 33;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[S1][0] = c.g[A2][0];
-        frame.save(c, S2, 0x10);
-        frame.save_ra(c, 0);
-        c.g[RA][0] = sx(0x0034_6504);
-        c.g[S2][0] = sx(p(r32(c, S0), 0x20));
-        callee::WORLD_OBJ_CTOR_2.call(c, 0x0034_6504)?;
-        c.g[V1][0] = 0x49_0000;
-        c.g[A1][0] = c.g[S1][0];
-        c.g[V1][0] = sx(0x0049_0270);
-        c.g[A0][0] = sx(p(r32(c, S0), 0x50));
-        c.g[RA][0] = sx(0x0034_651c);
-        Addr(p(r32(c, S0), 0xc)).sw(c, c.g[V1][0]);
-        callee::FLEX_BRIDGE_SPRINGS_LOAD.call(c, 0x0034_651c)?;
-        c.g[RA][0] = sx(0x0034_6524);
-        c.g[A0][0] = c.g[S0][0];
-        callee::FLEX_BRIDGE_BUILD_MESH.call(c, 0x0034_6524)?;
-        c.g[V1][0] = Addr(r32(c, S1)).lw(c);
-        c.g[A1][0] = c.g[S2][0];
-        c.g[A2][0] = 0x30;
-        c.g[A0][0] = Addr(p(r32(c, V1), 0x10)).lh(c);
-        c.g[V0][0] = Addr(p(r32(c, V1), 0x14)).lw(c);
-        let target = r32(c, V0);
-        c.g[RA][0] = sx(0x0034_6540);
-        c.g[A0][0] = sx(p(r32(c, S1), r32(c, A0)));
-        call_ptr(c, target, 0x0034_6540)?;
-        c.g[RA][0] = sx(0x0034_6548);
-        c.g[A0][0] = c.g[S0][0];
-        callee::FLEX_BRIDGE_UPDATE_VERTS.call(c, 0x0034_6548)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void* func_003459A8(void* self, void* stream)` (0x3459a8): construct an
 /// effect-link at_2 `self`: run the base ctor, install the vtable, read the

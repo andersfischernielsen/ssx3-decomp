@@ -24,12 +24,9 @@ pub(crate) use crate::game::fe::fereal::open;
 pub(crate) use crate::game::fe::festatenethelppopup::fe_state_screen_init;
 pub(crate) use crate::game::fe::festaterewards::p as p_m2;
 pub(crate) use crate::game::fe::festaterewards::r;
-pub(crate) use crate::game::fe::ovstaterewardslist::ov_screen_widget_action;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::ov_state_dtor_body;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::ov_state_fill_fields;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::OV_STATE_UI_CTOR;
-pub(crate) use crate::game::main::gamestate::gw;
-pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
 #[cfg(test)]
 pub(crate) use crate::game::render::bezierman::f;
 pub(crate) use crate::game::render::bezierman::gp as gp_m2;
@@ -210,7 +207,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::bx::bxstringctor::callee::READ_PRIVATE_MESSAGE_SET_TEXT;
 
-    pub(crate) use crate::game::main::gamestate::callee::C_GAME_COMM_RECV_GAME_PACKET;
     pub(crate) use crate::game::render::bezierman::callee::PROJECT_RIDER;
     pub(crate) use crate::game::render::bezierman::callee::RIDER_GET_DIST_TO_FINISH;
 }
@@ -517,60 +513,6 @@ pub fn c_keyboard_popup_set_static_text(c: &mut Cpu) {
     })
 }
 
-/// `void OVScreenReadPrivateMessage_TransitionIn(self, has_sender)`
-/// (0x210b58): when a sender is given, copy its message into the screen;
-/// otherwise open the on-screen keyboard for a new message.
-pub fn ovscreenreadprivatemessage_transition_in(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, 16, 0x20);
-        frame.save(c, 17, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        let no_sender = c.g[A1][0] == 0;
-        frame.save_ra(c, 0);
-        if !no_sender {
-            c.cycles += 7;
-            c.g[S1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x9c));
-            c.g[A0][0] = lw_at(c, gw(c, -0x204));
-            c.g[A1][0] = c.g[S1][0];
-            c.g[A2][0] = 0x41;
-            call_ptr(c, callee::C_GAME_COMM_RECV_GAME_PACKET.addr, 0x0021_0b84)?;
-            let empty = c.g[V0][0] == 0;
-            c.g[A0][0] = c.g[S0][0];
-            if !empty {
-                c.cycles += 5;
-                c.g[A1][0] = c.g[S1][0];
-                c.g[A2][0] = 0;
-                call_ptr(c, 0x0021_0bd8, 0x0021_0b98)?;
-                c.cycles += 5;
-                c.g[V0][0] = 1;
-                frame.restore(c, 16, 0x20);
-                frame.restore(c, 17, 0x10);
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-        }
-        c.cycles += 8;
-        c.g[A2][0] = 0x4a2560;
-        c.g[A1][0] = 0;
-        c.g[T0][0] = 0;
-        c.g[A3][0] = c.g[A2][0];
-        c.g[T1][0] = 0;
-        c.g[T2][0] = 0x3d;
-        call_ptr(c, 0x0021_0f40, 0x0021_0bc0)?;
-        c.cycles += 1;
-        frame.restore(c, 16, 0x20);
-        c.cycles += 5;
-        c.g[V0][0] = 1;
-        frame.restore(c, 17, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // `OVScreenReadPrivateMessage_Update` (0x210d20): run the overlay update; if
 // the net object is idle, close its popups and set the message flag; when the
@@ -820,12 +762,6 @@ pub fn c_keyboard_popup_set_text(c: &mut Cpu) {
         c.pc = t;
         Ok(())
     });
-}
-
-/// `void func_0020E9A0(OVScreen*, Widget* w, int action)` (0x20e9a0): the
-/// trophy screen's widget-action handler.
-pub fn ovscreen_trophy_on_widget_action(c: &mut Cpu) {
-    guest(c, |c| ov_screen_widget_action(c, 0x0020_ea08))
 }
 
 /// `void cOVStateHUD1P::DrawProgressMeter(Rider* player)` (0x20eda0,

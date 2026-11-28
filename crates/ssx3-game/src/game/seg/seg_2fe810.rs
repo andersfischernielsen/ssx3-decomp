@@ -7791,26 +7791,9 @@ pub fn libmpeg_error(c: &mut Cpu) {
     })
 }
 
-// Direct-call targets of this module's functions (guest address, readable alias
-// in the generated shard).
-pub(crate) const LIBMPEG_CALLEE_DISPATCH_CALLBACK: Callee = Callee {
-    addr: 0x0040_2c30,
-    f: ee::s15::libmpeg_DispatchCallback,
-};
-
 pub(crate) const LIBMPEG_CALLEE_ERROR: Callee = Callee {
     addr: 0x0040_34a8,
     f: ee::s15::libmpeg_Error,
-};
-
-pub(crate) const LIBMPEG_CALLEE_IPU_COMMAND: Callee = Callee {
-    addr: 0x0040_6df0,
-    f: ee::s15::libmpeg_IpuCommand,
-};
-
-pub(crate) const LIBMPEG_CALLEE_IPU_WAIT_BUSY: Callee = Callee {
-    addr: 0x0040_6e20,
-    f: ee::s15::libmpeg_IpuWaitBusy,
 };
 
 pub(crate) const LIBMPEG_CALLEE_GET_BITS: Callee = Callee {
@@ -7836,11 +7819,6 @@ pub(crate) const LIBMPEG_CALLEE_FLUSH_CACHE: Callee = Callee {
 pub(crate) const LIBMPEG_CALLEE_DINTR: Callee = Callee {
     addr: 0x0042_c078,
     f: ee::s15::DIntr,
-};
-
-pub(crate) const LIBMPEG_CALLEE_EINTR: Callee = Callee {
-    addr: 0x0042_c0c0,
-    f: ee::s15::EIntr,
 };
 
 /// `void libmpeg_AddBsDmaChain(base, addr, n)` (0x403500): build a DMA tag chain
@@ -7963,201 +7941,6 @@ pub fn libmpeg_set_picture_size(c: &mut Cpu) {
     Addr(pic.wrapping_add(0x4)).sw(c, width);
     Addr(pic.wrapping_add(0x8)).sw(c, height);
     ret(c);
-}
-
-/// `void libmpeg_SetupFrameBuffers(y, uBuffer, vBuffer, ..., w, height)`
-/// (0x4039f0): stores the Y, U and V output pointers of three frame-buffer
-/// sets (the first two at the plane start, the third advanced by
-/// `w * height / 512` in the reference). Its arguments are partly on the
-/// stack (the 9th to 14th words); the register form follows the generated
-/// body exactly, including the 32-bit multiplies (`mult`) and the scratch
-/// registers they leave.
-#[allow(dead_code)]
-pub fn libmpeg_setup_frame_buffers(c: &mut Cpu) {
-    c.cycles += 56;
-    let f = Frame::open(c, 0x50);
-    c.g[T6][0] = 0x0fff_0000;
-    let a = f.at(c, 0x70);
-    c.g[V1][0] = Addr(a).lw(c);
-    c.g[T6][0] |= 0xffff;
-    let a = f.at(c, 0x00);
-    let v = c.g[S0][0];
-    c.sd(a, v);
-    c.mult(0, 3, 3, 2);
-    c.g[S0][0] = u64::MAX;
-    let a = f.at(c, 0x20);
-    let v = c.g[S2][0];
-    c.sd(a, v);
-    c.g[S2][0] = 0x180;
-    let a = f.at(c, 0x58);
-    c.g[T4][0] = Addr(a).lw(c);
-    let a = f.at(c, 0x10);
-    let v = c.g[S1][0];
-    c.sd(a, v);
-    c.g[S0][0] = ((c.g[S0][0] as i64) < (c.g[V1][0] as i64)) as u64;
-    c.g[V0][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1ff));
-    if c.g[S0][0] != 0 {
-        c.g[V0][0] = c.g[V1][0];
-    }
-    c.g[S1][0] = c.g[T4][0] & c.g[T6][0];
-    c.g[V0][0] = sx(((c.g[V0][0] as u32) as i32 >> 9) as u32);
-    let a = f.at(c, 0x30);
-    let v = c.g[S3][0];
-    c.sd(a, v);
-    c.mult(0, 3, 2, 18);
-    let a = f.at(c, 0x60);
-    c.g[T5][0] = Addr(a).lw(c);
-    c.g[S3][0] = 0x2000_0000;
-    let a = f.at(c, 0x40);
-    let v = c.g[S4][0];
-    c.sd(a, v);
-    let a = f.at(c, 0x68);
-    c.g[S4][0] = Addr(a).lw(c);
-    c.g[S1][0] |= c.g[S3][0];
-    c.g[T7][0] = c.g[T5][0] & c.g[T6][0];
-    let a = c.g[A0][0] as u32;
-    let v = c.g[S1][0];
-    Addr(a).sw(c, v);
-    c.g[T4][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[T4][0] as u32));
-    c.g[T7][0] |= c.g[S3][0];
-    c.mult(0, 3, 2, 18);
-    c.mult(0, 4, 2, 18);
-    let a = c.g[A1][0] as u32;
-    let v = c.g[T7][0];
-    Addr(a).sw(c, v);
-    c.g[T4][0] &= c.g[T6][0];
-    c.g[T4][0] |= c.g[S3][0];
-    let a = f.at(c, 0x20);
-    c.g[S2][0] = Addr(a).ld(c);
-    let a = f.at(c, 0x00);
-    c.g[S0][0] = Addr(a).ld(c);
-    c.g[T5][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[T5][0] as u32));
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[S4][0] as u32));
-    c.g[V1][0] = c.g[S4][0] & c.g[T6][0];
-    c.g[T5][0] &= c.g[T6][0];
-    c.g[V1][0] |= c.g[S3][0];
-    c.g[V0][0] &= c.g[T6][0];
-    let a = c.g[A2][0] as u32;
-    let v = c.g[V1][0];
-    Addr(a).sw(c, v);
-    c.g[T5][0] |= c.g[S3][0];
-    let a = c.g[A3][0] as u32;
-    let v = c.g[S1][0];
-    Addr(a).sw(c, v);
-    c.g[V0][0] |= c.g[S3][0];
-    let a = c.g[T0][0] as u32;
-    let v = c.g[T7][0];
-    Addr(a).sw(c, v);
-    let a = c.g[T1][0] as u32;
-    let v = c.g[V1][0];
-    Addr(a).sw(c, v);
-    let a = c.g[T2][0] as u32;
-    let v = c.g[T4][0];
-    Addr(a).sw(c, v);
-    let a = f.at(c, 0x50);
-    c.g[V1][0] = Addr(a).lw(c);
-    let a = c.g[T3][0] as u32;
-    let v = c.g[T5][0];
-    Addr(a).sw(c, v);
-    let a = f.at(c, 0x40);
-    c.g[S4][0] = Addr(a).ld(c);
-    let a = f.at(c, 0x30);
-    c.g[S3][0] = Addr(a).ld(c);
-    let a = f.at(c, 0x10);
-    c.g[S1][0] = Addr(a).ld(c);
-    let a = c.g[V1][0] as u32;
-    let v = c.g[V0][0];
-    Addr(a).sw(c, v);
-    f.close(c);
-}
-
-/// `void libmpeg_LoadIqMatrix(dec, srcAddr, ipuCmd)` (0x403ad0): wait for the
-/// dispatch callback and the IPU, start the IPU source DMA at `srcAddr` with
-/// interrupts masked around the channel setup, run the IPU command `ipuCmd`,
-/// wait again and dispatch the final callback (state 3).
-#[allow(dead_code)]
-pub fn libmpeg_load_iq_matrix(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 38;
-        let f = Frame::open(c, 0x60);
-        c.g[V0][0] = 2;
-        let a = f.at(c, 0x40);
-        let v = c.g[S2][0];
-        c.sd(a, v);
-        let a = f.at(c, 0x30);
-        let v = c.g[S1][0];
-        c.sd(a, v);
-        c.g[S2][0] = c.g[A1][0];
-        let a = f.at(c, 0x20);
-        let v = c.g[S0][0];
-        c.sd(a, v);
-        c.g[S1][0] = c.g[A0][0];
-        let a = f.at(c, 0x50);
-        let v = c.g[RA][0];
-        c.sd(a, v);
-        c.g[S0][0] = c.g[A2][0];
-        c.g[A1][0] = c.g[SP][0];
-        let a = (c.g[S1][0] as u32).wrapping_add(0x858);
-        c.g[A0][0] = Addr(a).lw(c);
-        let a = f.at(c, 0x00);
-        let v = c.g[V0][0];
-        Addr(a).sw(c, v);
-        LIBMPEG_CALLEE_DISPATCH_CALLBACK.call(c, 0x0040_3b04)?;
-        c.g[A0][0] = c.g[S1][0];
-        LIBMPEG_CALLEE_IPU_WAIT_BUSY.call(c, 0x0040_3b0c)?;
-        c.g[V0][0] = 0x1000_2000;
-        c.g[A0][0] = c.g[S1][0];
-        Addr(0x1000_2000).sw(c, 0);
-        LIBMPEG_CALLEE_IPU_WAIT_BUSY.call(c, 0x0040_3b20)?;
-        LIBMPEG_CALLEE_DINTR.call(c, 0x0040_3b28)?;
-        c.g[V1][0] = 0x0fff_ffff;
-        c.g[A0][0] = 0x1000_b410;
-        c.g[S0][0] &= c.g[V1][0];
-        c.g[A1][0] = 0x1000_0000;
-        let a = c.g[A0][0] as u32;
-        let v = c.g[S0][0];
-        Addr(a).sw(c, v);
-        c.g[A1][0] |= 0xb420;
-        c.g[A0][0] = 4;
-        c.g[V1][0] = 0x1000_0000;
-        let a = c.g[A1][0] as u32;
-        let v = c.g[A0][0];
-        Addr(a).sw(c, v);
-        c.g[V1][0] |= 0xb400;
-        c.g[A0][0] = 0x101;
-        let a = c.g[V1][0] as u32;
-        let v = c.g[A0][0];
-        Addr(a).sw(c, v);
-        if c.g[V0][0] == 0 {
-            c.g[A1][0] = c.g[S2][0];
-        } else {
-            c.cycles += 3;
-            LIBMPEG_CALLEE_EINTR.call(c, 0x0040_3b70)?;
-            c.g[A1][0] = c.g[S2][0];
-        }
-        c.cycles += 15;
-        c.g[A0][0] = c.g[S1][0];
-        LIBMPEG_CALLEE_IPU_COMMAND.call(c, 0x0040_3b7c)?;
-        c.g[A0][0] = c.g[S1][0];
-        LIBMPEG_CALLEE_IPU_WAIT_BUSY.call(c, 0x0040_3b84)?;
-        let a = (c.g[S1][0] as u32).wrapping_add(0x858);
-        c.g[A0][0] = Addr(a).lw(c);
-        c.g[V0][0] = 3;
-        let a = f.at(c, 0x00);
-        let v = c.g[V0][0];
-        Addr(a).sw(c, v);
-        c.g[A1][0] = c.g[SP][0];
-        LIBMPEG_CALLEE_DISPATCH_CALLBACK.call(c, 0x0040_3b98)?;
-        f.restore_ra(c, 0x50);
-        let a = f.at(c, 0x40);
-        c.g[S2][0] = Addr(a).ld(c);
-        let a = f.at(c, 0x30);
-        c.g[S1][0] = Addr(a).ld(c);
-        let a = f.at(c, 0x20);
-        c.g[S0][0] = Addr(a).ld(c);
-        f.close(c);
-        Ok(())
-    })
 }
 
 /// `void libmpeg_SequenceExtension(dec)` (0x403bb0): clear the IPU MPEG-1 bit,
@@ -13883,8 +13666,10 @@ pub fn libmpeg_slice_header(c: &mut Cpu) {
 
 // IPU registers as the decoder sees them: command (write), control (busy and
 // error bits) and the bit-stream reads.
+#[cfg(test)]
 pub(crate) const IPU_CMD: u32 = 0x1000_2000;
 
+#[cfg(test)]
 pub(crate) const IPU_CTRL: u32 = 0x1000_2010;
 
 /// `0x80000000` sign-extended: the busy bit (31) of the control register,

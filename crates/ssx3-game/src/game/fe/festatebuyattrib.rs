@@ -12,7 +12,6 @@ use crate::call::Frame;
 use crate::call::VSlot;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::debugfe::at;
 pub(crate) use crate::game::fe::feasyncfile::lh_r;
 pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
@@ -384,79 +383,6 @@ pub fn cfe_state_buy_attrib_on_widget_notify(c: &mut Cpu) {
 /// (0x001f5618).
 pub fn cfe_state_career_stats_on_widget_notify(c: &mut Cpu) {
     handle_key_6_8_9(c);
-}
-
-// ---------------------------------------------------------------------------
-// Front-end buy-attrib and event-select screens.
-
-/// `void cFEStateBuyAttrib_UpdateTotalCost(cFEStateBuyAttrib* self)`
-/// (0x1f5240): recompute the total cost label from the selected item.
-pub fn c_fe_state_buy_attrib_update_total_cost(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        let self_ = c.g[A0][0];
-        frame.save(c, S0, 0x20);
-        c.g[A0][0] = 0x46_f090;
-        c.g[S1][0] = self_;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = sx(0x0046_f090);
-        call_ptr(c, 0x0031_7670, 0x001f_5260)?;
-        c.g[A0][0] = Addr(at(c, S1, 0x48)).lw(c);
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x0039_d860, 0x001f_526c)?;
-        c.g[S0][0] = c.g[V0][0];
-        if c.g[S0][0] != 0 {
-            c.cycles += 6;
-            c.g[A0][0] = Addr(at(c, S1, 0xa0)).lw(c);
-            call_ptr(c, 0x0019_8af0, 0x001f_5280)?;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = c.g[V0][0];
-            call_ptr(c, 0x003a_0c50, 0x001f_528c)?;
-        }
-        frame.restore(c, S0, 0x20);
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void cFEStateBuyAttrib_UpdateMoney(cFEStateBuyAttrib* self)`
-/// (0x1f52a0): refresh the money label from the player's balance.
-pub fn c_fe_state_buy_attrib_update_money(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        let self_ = c.g[A0][0];
-        frame.save(c, S0, 0x20);
-        c.g[A0][0] = 0x46_f0a0;
-        c.g[S1][0] = self_;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = sx(0x0046_f0a0);
-        call_ptr(c, 0x0031_7670, 0x001f_52c0)?;
-        c.g[A0][0] = Addr(at(c, S1, 0x48)).lw(c);
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x0039_d860, 0x001f_52cc)?;
-        c.g[S0][0] = c.g[V0][0];
-        if c.g[S0][0] != 0 {
-            c.cycles += 6;
-            c.g[A0][0] = Addr(at(c, S1, 0xa4)).lw(c);
-            call_ptr(c, 0x0019_8af0, 0x001f_52e0)?;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = c.g[V0][0];
-            call_ptr(c, 0x003a_0c50, 0x001f_52ec)?;
-        }
-        frame.restore(c, S0, 0x20);
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------

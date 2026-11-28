@@ -20,11 +20,7 @@ pub(crate) use crate::game::dirtysock::tagsunk::p_2;
 pub(crate) use crate::game::dirtysock::tagsunk::sw;
 pub(crate) use crate::game::fe::all_in_one_fe::OV_STATE_VTBL_BASE;
 pub(crate) use crate::game::fe::all_in_one_fe::OV_STR_SP_B_HI;
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_2;
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_3;
-pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_4;
 pub(crate) use crate::game::fe::feasyncfile::r;
-pub(crate) use crate::game::fe::feasyncfile::sw_4 as sw_2;
 pub(crate) use crate::game::fe::fepopup::at as at_3;
 pub(crate) use crate::game::fe::fepopup::ld;
 pub(crate) use crate::game::fe::fepopup::lw_9 as lw_6;
@@ -450,18 +446,11 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::FE_STRING_HASH;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::OVERLAY_UPDATE;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::OV_STATE_OVERLAY_INIT;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_MENU_SET_SELECTION_3 as UI_MENU_SET_SELECTION_2;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_FIND_OBJECT_5 as UI_SCREEN_FIND_OBJECT;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_LAUNCH_THREAD;
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_LOOKUP_VALUE;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_SET_OBJECT_VALUE;
 
     pub(crate) use crate::game::fe::fepopup::callee::C00227F80;
 
@@ -733,11 +722,7 @@ pub(crate) mod table_callee {
 }
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod table {
-
-    pub(crate) use crate::game::fe::feasyncfile::table::REPLAY_BEGIN_PLAYBACK;
-    pub(crate) use crate::game::fe::feasyncfile::table::REPLAY_END_SAVE;
-}
+pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Memory card manager.
@@ -1256,77 +1241,6 @@ pub fn ov_screen_in_game_error_update_server_timeout_text(c: &mut Cpu) {
     })
 }
 
-/// `OVScreenBEOptions_Update` (0x1fa9e0): update the BE options overlay and,
-/// when the pause overlay is active, toggle the option thread's value.
-pub fn ov_screen_be_options_update(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[RA][0] = sx(0x001f_a9f4);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, callee::OVERLAY_UPDATE, 0x001f_a9f4)?;
-        c.g[V1][0] = Addr(gp_2(c, -0x204)).lw(c);
-        let no_overlay = c.g[V1][0] == 0;
-        if !no_overlay {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(p(r(c, V1), 0x68)).lw(c);
-            let zero68 = c.g[V0][0] == 0;
-            c.g[A0][0] = 0;
-            let active;
-            if zero68 {
-                c.cycles += 1;
-                c.g[A0][0] = 1;
-                active = true;
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = Addr(p(r(c, V1), 0x64)).lw(c);
-                active = c.g[V0][0] != 0;
-                if !active {
-                    c.cycles += 1;
-                    c.g[A0][0] = 1;
-                }
-            }
-            let _ = active;
-            c.cycles += 2;
-            if c.g[A0][0] != 0 {
-                c.cycles += 10;
-                c.g[A0][0] = 0x0047_0000;
-                c.g[RA][0] = sx(0x001f_aa30);
-                c.g[A0][0] = sx(0x0047_0000u32.wrapping_sub(0x1fb0));
-                call_ptr(c, callee::FE_STRING_HASH, 0x001f_aa30)?;
-                c.g[A0][0] = Addr(p(r(c, S0), 0x40)).lw(c);
-                c.g[RA][0] = sx(0x001f_aa3c);
-                c.g[A1][0] = c.g[V0][0];
-                call_ptr(c, callee::UI_SCREEN_LOOKUP_VALUE, 0x001f_aa3c)?;
-                c.g[A1][0] = c.g[V0][0];
-                c.g[V0][0] = 0xffff;
-                let is_ffff = c.g[A1][0] == c.g[V0][0];
-                c.g[A1][0] = c.g[A1][0] & 0xffff;
-                if !is_ffff {
-                    c.cycles += 3;
-                    c.g[A0][0] = Addr(p(r(c, S0), 0x40)).lw(c);
-                    c.g[RA][0] = sx(0x001f_aa58);
-                    c.g[A2][0] = 1;
-                    call_ptr(c, callee::UI_SCREEN_LAUNCH_THREAD, 0x001f_aa58)?;
-                }
-                c.cycles += 5;
-                c.g[A0][0] = Addr(p(r(c, S0), 0x10)).lw(c);
-                c.g[A1][0] = 1;
-                c.g[RA][0] = sx(0x001f_aa68);
-                c.g[A0][0] = sx(r(c, A0).wrapping_add(0x18));
-                call_ptr(c, callee::UI_SCREEN_SET_OBJECT_VALUE, 0x001f_aa68)?;
-            }
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void OVScreenInGameError_UpdateOpponentDisconnectedText(Screen* self)`
 /// (0x1fb218): find the disconnected-text object on the screen, set its text
 /// id to the opponent-disconnected string and show the continue button.
@@ -1385,57 +1299,6 @@ pub fn ov_screen_in_game_error_update_opponent_disconnected_text(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     });
-}
-
-/// `void OVScreenSaveReplay_Shutdown(self)` (0x1fde60): end the replay save if
-/// active, pop the screen from the stack and begin playback.
-pub fn ov_screen_save_replay_shutdown(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        c.g[V1][0] = 1;
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let this = abi::arg(c, 0);
-        c.g[S0][0] = sx(this);
-        c.g[V0][0] = lw_4(c, S0, 0x1c8);
-        let not_saving = c.g[V0][0] != c.g[V1][0];
-        c.g[A1][0] = Addr(gp_3(c, -0x69c)).lw(c);
-        if !not_saving {
-            c.cycles += 6;
-            c.g[V0][0] = Addr(gp_3(c, -0x848)).lw(c);
-            c.g[V1][0] = Addr(c.g[V0][0] as u32).off(0x84).lw(c);
-            c.g[A0][0] = lw_4(c, V1, 0x28);
-            call_ptr(c, table::REPLAY_END_SAVE, 0x001f_de90)?;
-            sw_2(c, S0, 0x1c8, 0);
-            c.g[A1][0] = Addr(gp_3(c, -0x69c)).lw(c);
-        }
-        c.cycles += 26;
-        c.g[V0][0] = 0x0053_66e8;
-        c.g[A2][0] = 0x0044_28f0;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(1));
-        c.g[V1][0] = sx((c.g[A1][0] as u32) << 2);
-        c.g[A0][0] = c.g[S0][0];
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        Addr(gp_3(c, -0x69c)).sw(c, c.g[A1][0]);
-        c.g[V0][0] = Addr(c.g[V1][0] as u32).lw(c);
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
-        c.g[V1][0] = Addr(c.g[V0][0] as u32).lw(c);
-        Addr(gp_3(c, -0x6a0)).sw(c, c.g[V1][0]);
-        call_ptr(c, 0x001d_58b8, 0x001f_ded4)?;
-        c.g[V1][0] = Addr(gp_3(c, -0x848)).lw(c);
-        c.g[A1][0] = 0;
-        c.g[A2][0] = 0;
-        c.g[A3][0] = 0;
-        c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x84).lw(c);
-        c.g[A0][0] = lw_4(c, V0, 0x28);
-        call_ptr(c, table::REPLAY_BEGIN_PLAYBACK, 0x001f_def0)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 pub fn ov_screen_save_replay_v39(c: &mut Cpu) {
@@ -1518,124 +1381,6 @@ pub fn ov_screen_rival_pre_init(c: &mut Cpu) {
         frame.restore(c, 17, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
-        Ok(())
-    })
-}
-
-// ---------------------------------------------------------------------------
-// `OVScreenInGameError_OnWidgetAction` (0x001fb0c0).
-//
-// `int OVScreenInGameError::OnWidgetAction(self, UIWidget* w, int action)`:
-// map the dialog buttons onto the highlight/select handlers.
-
-pub fn ov_screen_in_game_error_on_widget_action(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_1fb16c: {
-            'b_1fb168: {
-                c.cycles += 8;
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
-                c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-                c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-                c.g[S1][0] = c.g[A1][0];
-                c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                c.g[S2][0] = c.g[A0][0];
-                let t = c.g[S1][0] == 0u64;
-                c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                if t {
-                    break 'b_1fb168;
-                } else {
-                    'b_1fb104: {
-                        c.cycles += 3;
-                        c.g[V0][0] = 0x1;
-                        let t = c.g[A2][0] == c.g[V0][0];
-                        c.g[V0][0] = 0x5;
-                        if t {
-                            break 'b_1fb104;
-                        } else {
-                            c.cycles += 2;
-                            let t = c.g[A2][0] != c.g[V0][0];
-                            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                            if t {
-                                break 'b_1fb16c;
-                            } else {
-                                c.cycles += 4;
-                                c.g[RA][0] = sx(0x001fb0fc);
-                                c.g[A2][0] = 0x5;
-                                call_ptr(c, 0x001fb2b8, 0x001fb0fc)?;
-                                let t = true;
-                                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                                if t {
-                                    break 'b_1fb16c;
-                                } else {
-                                    break 'b_1fb104;
-                                }
-                            }
-                        }
-                    }
-                    'b_1fb13c: {
-                        c.cycles += 6;
-                        c.g[A0][0] = 0x470000;
-                        c.g[S0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x38));
-                        c.g[RA][0] = sx(0x001fb114);
-                        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x570));
-                        call_ptr(c, 0x00317670, 0x001fb114)?;
-                        let t = c.g[S0][0] != c.g[V0][0];
-                        c.g[A0][0] = 0x470000;
-                        if t {
-                            break 'b_1fb13c;
-                        } else {
-                            c.cycles += 8;
-                            c.g[A0][0] = c.g[S2][0];
-                            c.g[RA][0] = sx(0x001fb128);
-                            c.g[A1][0] = 0x1;
-                            call_ptr(c, 0x001fb588, 0x001fb128)?;
-                            c.g[A0][0] = c.g[S2][0];
-                            c.g[RA][0] = sx(0x001fb134);
-                            c.g[A1][0] = 0u64;
-                            call_ptr(c, 0x001fb458, 0x001fb134)?;
-                            let t = true;
-                            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                            if t {
-                                break 'b_1fb16c;
-                            } else {
-                                break 'b_1fb13c;
-                            }
-                        }
-                    }
-                    c.cycles += 5;
-                    c.g[S0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x38));
-                    c.g[RA][0] = sx(0x001fb148);
-                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x4b8));
-                    call_ptr(c, 0x00317670, 0x001fb148)?;
-                    let t = c.g[S0][0] != c.g[V0][0];
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    if t {
-                        break 'b_1fb16c;
-                    } else {
-                        c.cycles += 6;
-                        c.g[A0][0] = c.g[S2][0];
-                        c.g[RA][0] = sx(0x001fb15c);
-                        c.g[A1][0] = 0x1;
-                        call_ptr(c, 0x001fb458, 0x001fb15c)?;
-                        c.g[A0][0] = c.g[S2][0];
-                        c.g[RA][0] = sx(0x001fb168);
-                        c.g[A1][0] = 0u64;
-                        call_ptr(c, 0x001fb588, 0x001fb168)?;
-                        break 'b_1fb168;
-                    }
-                }
-            }
-            c.cycles += 1;
-            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-            break 'b_1fb16c;
-        }
-        c.cycles += 5;
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-        c.pc = t;
         Ok(())
     })
 }

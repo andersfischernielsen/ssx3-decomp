@@ -6139,14 +6139,14 @@ pub(crate) mod tests {
         );
     }
 
-    /// `PATH_PlatInit` (hand-written in `bankmonitor.rs`): clears the 24 path
+    /// `PATH_PlatInit` (`path_plat_init_2` in `bankmonitor.rs`): clears the 24 path
     /// records over random data, publishes the tables and callbacks and makes
     /// the two (faked) calls, one of which unwinds in some seeds.
     #[test]
     fn path_plat_init_matches() {
         covered(
             ee::s08::f_002ae048__generated,
-            crate::game::sound::bankmonitor::path_plat_init,
+            crate::game::sound::bankmonitor::path_plat_init_2,
             48,
             &|c, seed| {
                 let mut r = oc781_machine(c, seed, 0x002a_e048, 2);
@@ -6171,7 +6171,7 @@ pub(crate) mod tests {
 
     pub(crate) const SONGCREATE_V: u32 = DATA + 0x7000;
 
-    /// `SongInstance_Create` (hand-written in `bankmonitor.rs`): allocation
+    /// `SongInstance_Create` (`song_instance_create_2` in `bankmonitor.rs`): allocation
     /// (fake) and the real `SongInstance_ctor` with random volume tables,
     /// section index, option words, a stack argument that is zero or not (the
     /// update call) and a fake unwinding in some call.
@@ -6179,7 +6179,7 @@ pub(crate) mod tests {
     fn song_instance_create_matches() {
         covered(
             ee::s08::f_002b1b98__generated,
-            crate::game::sound::bankmonitor::song_instance_create,
+            crate::game::sound::bankmonitor::song_instance_create_2,
             120,
             &|c, seed| {
                 let mut r = oc781_machine(c, seed, 0x002b_1b98, 6);

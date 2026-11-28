@@ -27,7 +27,6 @@ pub(crate) use crate::game::fe::festateloadhint::p_3 as p_4;
 pub(crate) use crate::game::fe::festateloadhint::sqsp;
 pub(crate) use crate::game::fe::festatetrophyroom::r;
 pub(crate) use crate::game::fe::festatetrophyroom::Ops;
-pub(crate) use crate::game::fe::ovtemplatepausemenu::lw;
 pub(crate) use crate::game::intersect::riderspheretree::sphere_addr;
 pub(crate) use crate::game::intersect::worldsphtree::p;
 pub(crate) use crate::game::misc::add32;
@@ -830,51 +829,6 @@ pub fn ps2_pad_dtor(c: &mut Cpu) {
         c.cycles += 5;
         frame.restore(c, S0, 0x20);
         frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `PadQueue_StopAllActuators(PadQueue* self)` (0x326ae0): stop the actuators
-/// of every queued pad device.
-pub fn pad_queue_stop_all_actuators(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S1, 0x20);
-        frame.save(c, S2, 0x10);
-        frame.save(c, S0, 0x30);
-        let this = c.g[A0][0];
-        c.g[S2][0] = this;
-        frame.save_ra(c, 0);
-        c.g[V0][0] = lw(c, p(this as u32, 0x2ee8));
-        let none = (c.g[V0][0] as i64) <= 0;
-        c.g[S1][0] = 0;
-        if !none {
-            c.cycles += 3;
-            c.g[S0][0] = sx(p(this as u32, 0x2eec));
-            c.g[A0][0] = lw(c, p(this as u32, 0x2eec));
-            loop {
-                c.cycles += 7;
-                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(1));
-                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(4));
-                call_ptr(c, 0x0032_6cf0, 0x0032_6b1c)?;
-                c.g[V0][0] = lw(c, p(this as u32, 0x2ee8));
-                c.g[V0][0] = ((c.g[S1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                if c.g[V0][0] == 0 {
-                    break;
-                }
-                c.g[A0][0] = lw(c, p(c.g[S0][0] as u32, 0));
-                if event_due(c) {
-                    deliver_event_here(c, 0x0032_6b10);
-                }
-            }
-        }
-        c.cycles += 6;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())

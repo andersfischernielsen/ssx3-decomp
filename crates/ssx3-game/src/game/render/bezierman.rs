@@ -12,7 +12,6 @@ use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::be::beprepoststate::ea;
-pub(crate) use crate::game::fe::debugfe::at as at_2;
 pub(crate) use crate::game::fe::festateload::at;
 use crate::guest::Addr;
 use ssx3_ee as ee;
@@ -456,51 +455,6 @@ pub fn ps2_bezier_man_v22(c: &mut Cpu) {
             deliver_event_here(c, 0x0038_b310);
         }
     }
-}
-
-/// `void PS2BezierMan_FreeCaches(PS2BezierMan* man)` (0x38b0f8): free the
-/// renderer's three cache blocks.
-pub fn ps2_bezier_man_free_caches(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let man = c.g[A0][0];
-        c.g[S0][0] = man;
-        call_ptr(c, 0x0038_d660, 0x0038_b10c)?;
-        c.g[A0][0] = Addr(at_2(c, S0, 0x440)).lw(c);
-        if c.g[A0][0] != 0 {
-            c.cycles += 3;
-            call_ptr(c, 0x0031_7e98, 0x0038_b120)?;
-        }
-        c.g[A0][0] = Addr(at_2(c, S0, 0x444)).lw(c);
-        'second: {
-            c.cycles += 2;
-            if c.g[A0][0] == 0 {
-                c.g[A0][0] = Addr(at_2(c, S0, 0x448)).lw(c);
-                break 'second;
-            }
-            c.cycles += 3;
-            call_ptr(c, 0x0031_7e98, 0x0038_b134)?;
-            c.g[A0][0] = Addr(at_2(c, S0, 0x448)).lw(c);
-        }
-        'third: {
-            c.cycles += 2;
-            let none = c.g[A0][0] == 0;
-            frame.restore(c, S0, 0x10);
-            if none {
-                break 'third;
-            }
-            c.cycles += 3;
-            call_ptr(c, 0x0031_7e98, 0x0038_b148)?;
-            frame.restore(c, S0, 0x10);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------- PS2BezierMan_RenderPatchFX

@@ -30,7 +30,6 @@ pub(crate) use crate::game::ai::rider::setf;
 pub(crate) use crate::game::ai::rider::smoothing_60;
 pub(crate) use crate::game::ai::rider::stf;
 pub(crate) use crate::game::ai::rider::v_length;
-pub(crate) use crate::game::fe::debugfe::at as at_2;
 pub(crate) use crate::game::fe::festateload::at;
 pub(crate) use crate::game::fe::festateload::glo;
 pub(crate) use crate::game::main::gamemode::gpo;
@@ -1295,42 +1294,6 @@ pub fn rider_metrix_on_mission_completed(c: &mut Cpu) {
     frame.restore(c, S1, 0x10);
     frame.restore_ra(c, 0);
     frame.close(c);
-}
-
-/// `void Rider_FinishHandplant(Rider* rider)` (0x119c38): finish a handplant
-/// trick, reset the trick metrix, and return the trick result in `f0`.
-pub fn rider_metrix_finish_handplant(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x30);
-        c.g[A1][0] = 0;
-        frame.save(c, S0, 0x10);
-        c.g[A2][0] = 0;
-        frame.save_ra(c, 0);
-        let rider = c.g[A0][0];
-        c.g[S0][0] = rider;
-        frame.save_fpr(c, 20, 0x20);
-        c.g[A3][0] = 0;
-        c.g[T0][0] = 0;
-        c.g[V0][0] = Addr(at_2(c, S0, 0x80)).lw(c);
-        c.g[T1][0] = 0x1;
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(1));
-        c.g[RA][0] = sx(0x0011_9c70);
-        Addr(at_2(c, S0, 0x80)).sw(c, c.g[V0][0]);
-        call_ptr(c, 0x0011_a228, 0x0011_9c70)?;
-        c.mov_s(20, 0);
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0011_7838, 0x0011_9c7c)?;
-        Addr(at_2(c, S0, 0x30)).sw(c, 0);
-        c.mov_s(0, 20);
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.restore_fpr(c, 20, 0x20);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.pc = t;
-        Ok(())
-    })
 }
 
 /// `float RiderMetrix_GetTrickPoints(RiderMetrix* m)` (0x117900): the trick

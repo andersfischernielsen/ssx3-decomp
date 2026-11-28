@@ -21,7 +21,6 @@ use crate::events::event_due;
 pub(crate) use crate::game::dirtysock::tagsunk::arg;
 pub(crate) use crate::game::dirtysock::tagsunk::gp_3 as gp_2;
 pub(crate) use crate::game::fe::feasyncfile::at as at_2;
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_m2;
 pub(crate) use crate::game::fe::feasyncfile::gp_12 as gp_3;
 pub(crate) use crate::game::fe::feasyncfile::gp_16 as gp_4;
 pub(crate) use crate::game::fe::feasyncfile::lh;
@@ -29,9 +28,7 @@ pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw;
 pub(crate) use crate::game::fe::feasyncfile::lw_6 as lw_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
-pub(crate) use crate::game::fe::feasyncfile::p as p_m2;
 pub(crate) use crate::game::fe::feasyncfile::p_6 as p_3;
-pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::fe::feasyncfile::sw_r;
 pub(crate) use crate::game::fe::festateloadhint::p_3 as p;
 pub(crate) use crate::game::fe::festatetrophyroom::Ops;
@@ -199,7 +196,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SSX_AUDIO_SYSTEM_GET_INSTANCE_3 as SSX_AUDIO_SYSTEM_GET_INSTANCE;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::GAME_STATE_IS_LOADING;
     pub(crate) use crate::game::fe::festatetrophyroom::callee::APP_MODULE_TRY_EXIT;
 }
 
@@ -1540,119 +1536,6 @@ pub fn app_module_try_exit(c: &mut Cpu) {
     }
     c.cycles += 2;
     abi::ret(c);
-}
-
-/// `GameModule_CanRestartFromPause` (0x231ab8): true when the game module is
-/// not loading and its state is not one of the pause-menu transition states.
-pub fn game_module_can_restart_from_pause(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        let this = r(c, A0);
-        c.g[S1][0] = sx(this);
-        frame.save_ra(c, 0);
-        c.g[V1][0] = Addr(p_m2(this, 0x210)).lw(c);
-        c.g[V0][0] = 5;
-        let zero = c.g[V1][0] == 0;
-        let mut skip_check = false;
-        if zero {
-            c.cycles += 1;
-            c.g[A0][0] = Addr(gp_m2(c, -0x84c)).lw(c);
-            skip_check = true;
-        } else {
-            c.cycles += 2;
-            if c.g[V1][0] == c.g[V0][0] {
-                c.cycles += 2;
-                c.g[V0][0] = 0;
-                frame.restore(c, S1, 0x10);
-                frame.restore(c, S0, 0x20);
-                c.cycles += 5;
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-            c.cycles += 2;
-            c.g[V0][0] = 0xe;
-            if c.g[V1][0] == c.g[V0][0] {
-                c.cycles += 2;
-                c.g[V0][0] = 0;
-                frame.restore(c, S1, 0x10);
-                frame.restore(c, S0, 0x20);
-                c.cycles += 5;
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-            c.cycles += 2;
-            c.g[V0][0] = 1;
-            if c.g[V1][0] == c.g[V0][0] {
-                c.cycles += 2;
-                c.g[V0][0] = 0;
-                frame.restore(c, S1, 0x10);
-                frame.restore(c, S0, 0x20);
-                c.cycles += 5;
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-            c.cycles += 2;
-            c.g[V0][0] = 0xa;
-            if c.g[V1][0] == c.g[V0][0] {
-                c.cycles += 2;
-                c.g[V0][0] = 0;
-                frame.restore(c, S1, 0x10);
-                frame.restore(c, S0, 0x20);
-                c.cycles += 5;
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-            c.cycles += 2;
-            c.g[A0][0] = Addr(gp_m2(c, -0x84c)).lw(c);
-        }
-        let _ = skip_check;
-        c.cycles += 4;
-        c.g[RA][0] = sx(0x0023_1b0c);
-        c.g[S0][0] = 0;
-        call_ptr(c, callee::GAME_STATE_IS_LOADING, 0x0023_1b0c)?;
-        let loaded = c.g[V0][0] == 0;
-        c.g[V0][0] = 5;
-        if loaded {
-            c.g[S0][0] = 0;
-        } else {
-            c.cycles += 3;
-            c.g[A0][0] = Addr(p_m2(this, 0x214)).lw(c);
-            let five = c.g[A0][0] == c.g[V0][0];
-            c.g[V0][0] = 0xe;
-            if !five {
-                c.cycles += 2;
-                let fourteen = c.g[A0][0] == c.g[V0][0];
-                c.g[V1][0] = 1;
-                if !fourteen {
-                    c.cycles += 2;
-                    let one = c.g[A0][0] == c.g[V1][0];
-                    c.g[V0][0] = c.g[A0][0] ^ 0xa;
-                    if !one {
-                        c.cycles += 2;
-                        c.g[S0][0] = c.g[V1][0];
-                        if c.g[V0][0] == 0 {
-                            c.g[S0][0] = 0;
-                        }
-                    }
-                }
-            }
-        }
-        c.cycles += 1;
-        c.g[V0][0] = c.g[S0][0];
-        c.cycles += 5;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `state->vt[slot](state)` (state vtable at `+0xc`), returning to `ret`.
@@ -6136,107 +6019,6 @@ pub fn game_module_enter_2(c: &mut Cpu) {
         Addr(r32(c, GP).wrapping_add(0x1234)).sw(c, c.g[V0][0]);
         Addr(r32(c, GP).wrapping_add(0x14e8)).sw(c, c.g[V0][0]);
         frame.close(c);
-        Ok(())
-    })
-}
-
-/// `GameModule_QuitToLoadScreen` (0x00230488): Leaves the race: stops the auto replay, requests game state 6, quits the network race and then makes the pre-game (`to_pregame != 0`) or pre-front-end load screen the next module. `(game, to_pregame)`.
-/// NOT INSTALLED (no OVERRIDES entry, no test): a real unported callee frees fixture memory (DLHeap_Consolidate runaway); needs a faithful object graph.
-#[allow(
-    unused_labels,
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut
-)]
-pub fn game_module_quit_to_load_screen(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_2304d4: {
-            c.cycles += 16;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[S0][0] = c.g[A0][0];
-            c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-            c.g[S1][0] = c.g[A1][0];
-            c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x28));
-            call_ptr(c, 0x002706f0, 0x002304a8)?; // call_indirect
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = 0x6;
-            c.g[A2][0] = 0u64;
-            c.g[A3][0] = 0u64;
-            call_ptr(c, 0x00231250, 0x002304bc)?; // GameModule_RequestState
-            c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x204));
-            if c.g[A0][0] == 0u64 {
-                c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x304));
-                break 'b_2304d4;
-            } else {
-                c.cycles += 3;
-                call_ptr(c, 0x00258ae0, 0x002304d0)?; // cGameComm_QuitRace
-                c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x304));
-                break 'b_2304d4;
-            }
-        }
-        'b_2304e4: {
-            c.cycles += 2;
-            let t = c.g[A0][0] == 0u64;
-
-            if t {
-                break 'b_2304e4;
-            } else {
-                c.cycles += 2;
-                call_ptr(c, 0x00266df8, 0x002304e4)?; // call_indirect
-                break 'b_2304e4;
-            }
-        }
-        'b_230548: {
-            'b_23051c: {
-                c.cycles += 2;
-                let t = c.g[S1][0] == 0u64;
-                c.g[A2][0] = 0x100;
-                if t {
-                    break 'b_23051c;
-                } else {
-                    c.cycles += 12;
-                    c.g[A1][0] = 0x480000;
-                    c.g[A0][0] = 0x8;
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x4890));
-                    c.g[A3][0] = 0u64;
-                    call_ptr(c, 0x00317d70, 0x00230500)?; // call_indirect
-                    c.g[A0][0] = c.g[V0][0];
-                    call_ptr(c, 0x00232720, 0x00230508)?; // cPreGameLoadScreen_ctor
-                    c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                    c.g[A1][0] = c.g[V0][0];
-                    call_ptr(c, 0x00316ef8, 0x00230514)?; // call_indirect
-                    let t = true;
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                    if t {
-                        break 'b_230548;
-                    } else {
-                        break 'b_23051c;
-                    }
-                }
-            }
-            c.cycles += 11;
-            c.g[A1][0] = 0x480000;
-            c.g[A0][0] = 0x8;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x4878));
-            c.g[A3][0] = 0u64;
-            call_ptr(c, 0x00317d70, 0x00230530)?; // call_indirect
-            c.g[A0][0] = c.g[V0][0];
-            call_ptr(c, 0x00232738, 0x00230538)?; // cPreFELoadScreen_ctor
-            c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-            c.g[A1][0] = c.g[V0][0];
-            call_ptr(c, 0x00316ef8, 0x00230544)?; // call_indirect
-            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-            break 'b_230548;
-        }
-        c.cycles += 4;
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.pc = t;
         Ok(())
     })
 }

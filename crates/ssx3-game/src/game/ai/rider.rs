@@ -1003,16 +1003,6 @@ pub(crate) mod callee {
         f: ee::s11::SyncProcess_dtor,
     };
 
-    pub const TEX_MAN_EVICT_TEXTURE: Callee = Callee {
-        addr: 0x0036_9098,
-        f: ee::s12::TexMan_EvictTexture,
-    };
-
-    pub const VRAM_HEAP_FREE_TEXTURE_BLOCKS: Callee = Callee {
-        addr: 0x0036_6e30,
-        f: ee::s12::VramHeap_FreeTextureBlocks,
-    };
-
     pub const GAME_UI_OPEN_SCREEN: Callee = Callee {
         addr: 0x0020_ab50,
         f: ee::s05::GameUI_OpenScreen,

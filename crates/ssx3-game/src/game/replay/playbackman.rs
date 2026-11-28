@@ -6,7 +6,6 @@ use crate::abi::addu;
 use crate::abi::r32;
 use crate::abi::reg;
 use crate::abi::set_reg;
-use crate::call;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
@@ -25,14 +24,10 @@ pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::fe::feasyncfile::sw_r;
 pub(crate) use crate::game::fe::fereal::close;
 pub(crate) use crate::game::fe::fereal::open;
-pub(crate) use crate::game::fe::festateloadhint::lqsp;
-pub(crate) use crate::game::fe::festateloadhint::p_3 as p_2;
-pub(crate) use crate::game::fe::festateloadhint::sqsp;
 pub(crate) use crate::game::misc::add32;
 pub(crate) use crate::game::movie::movieplayer::at;
 pub(crate) use crate::game::movie::movieplayer::lw_at;
 pub(crate) use crate::game::movie::movieplayer::word;
-pub(crate) use crate::game::scripter::ssxscriptengine::p as p_3;
 pub(crate) use crate::game::sound::soundsys::p as p_5;
 use crate::guest::Addr;
 use ssx3_ee as ee;
@@ -185,7 +180,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::dirtysock::tagsunk::callee::REPLAY_CACHE_FREE;
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::REPLAY_SET_STATE;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::REPLAY_SNAPSHOT_EMPTY_HOOK_B;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::PLAYBACK_RESTORE_WORLD;
     pub(crate) use crate::game::fe::feasyncfile::callee::REPLAY_CACHE_RESET;
@@ -357,31 +351,6 @@ pub fn replay_cache_dtor(c: &mut Cpu) {
     });
 }
 
-/// `void Replay_RestoreSnapshot(Replay* self, ReplayFrame* frame)`
-/// (0x26db88): mark the frame used, then restore the world state from it.
-pub fn replay_restore_snapshot(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 17;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A1][0];
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = 1;
-        callee::REPLAY_SNAPSHOT_EMPTY_HOOK_B.call(c, 0x0026_dbac)?;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[S0][0];
-        callee::WORLD_STATE_RESTORE.call(c, 0x0026_dbb8)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// `ReplayCache* ReplayCache_ctor(self)` (0x26d0a0): allocate the 32 KiB
 /// replay buffer, store it at `+0xc` and reset the cache.
 pub fn replay_cache_ctor(c: &mut Cpu) {
@@ -515,52 +484,6 @@ pub fn playback_man_reset(c: &mut Cpu) {
     })
 }
 
-/// `PlaybackMan* PlaybackMan_dtor(PlaybackMan* p_2, int flags)` (0x26c588):
-/// destroy the owned big file and data, free the two buffers, and optionally
-/// free the manager.
-pub fn playback_man_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x30);
-        sqsp(c, 16, 0x20);
-        sqsp(c, 17, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = Addr(c.g[S0][0] as u32).lw(c);
-        let no_file = c.g[A0][0] == 0;
-        c.g[S1][0] = c.g[A1][0];
-        if !no_file {
-            c.cycles += 2;
-            c.g[A1][0] = 3;
-            call::call_ptr(c, 0x0031_68e8, 0x0026_c5b0)?;
-        }
-        c.cycles += 11;
-        c.g[A0][0] = Addr(p_2(r32(c, S0), 0x6c)).lw(c);
-        call::call_ptr(c, 0x0031_7e50, 0x0026_c5b8)?;
-        c.g[A0][0] = Addr(p_2(r32(c, S0), 0x68)).lw(c);
-        call::call_ptr(c, 0x0031_7e50, 0x0026_c5c0)?;
-        c.g[A0][0] = c.g[S0][0];
-        call::call_ptr(c, 0x0026_c898, 0x0026_c5c8)?;
-        c.g[V0][0] = 0x0048_1898;
-        c.g[V1][0] = c.g[S1][0] & 1;
-        let no_free = c.g[V1][0] == 0;
-        Addr(p_2(r32(c, S0), 0x14)).sw(c, c.g[V0][0]);
-        if !no_free {
-            c.cycles += 2;
-            c.g[A0][0] = c.g[S0][0];
-            call::call_ptr(c, 0x0031_7e50, 0x0026_c5e4)?;
-        }
-        c.cycles += 5;
-        lqsp(c, 16, 0x20);
-        lqsp(c, 17, 0x10);
-        frame.restore_ra(c, 0);
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.pc = ra;
-        Ok(())
-    });
-}
-
 /// `func_0026CD20` (0x26cd20): stop playback. When `this+0x70` is 1: stop the
 /// two streams at `+0x60`, restore the recorded object states
 /// (`Replay_SetState` / `PlaybackMan_RestoreWorldState`), clear `+0x70` and
@@ -679,53 +602,6 @@ pub fn run_list_seek(c: &mut Cpu) {
     let ra = word(c, RA);
     c.g[V0][0] = 0;
     c.pc = ra;
-}
-
-// ---------------------------------------------------------------------------
-// Replay headers.
-
-/// `int ReplayCache_Deserialize(ReplayCache* self, u8** pp)` (0x26d558): read
-/// the entry header, copy the body through the replay codec, advance the
-/// stream and return 1.
-pub fn replay_cache_deserialize(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 35;
-        let frame = Frame::open(c, 0x50);
-        c.g[A2][0] = 8;
-        frame.save(c, S0, 0x40);
-        frame.save(c, S1, 0x30);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save_ra(c, 0x20);
-        c.g[S1][0] = c.g[A0][0];
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = Addr(r32(c, S0)).lw(c);
-        call_ptr(c, 0x003e_6574, 0x0026_d580)?;
-        c.g[V0][0] = Addr(r32(c, S0)).lw(c);
-        c.g[A0][0] = sx(p_3(r32(c, SP), 0x10));
-        c.g[V1][0] = Addr(p_3(r32(c, SP), 4)).lw(c);
-        c.g[A2][0] = 4;
-        c.g[V0][0] = sx(r32(c, V0).wrapping_add(8));
-        Addr(r32(c, S0)).sw(c, c.g[V0][0]);
-        Addr(r32(c, S1)).sw(c, c.g[V1][0]);
-        c.g[A1][0] = Addr(r32(c, S0)).lw(c);
-        call_ptr(c, 0x003e_6574, 0x0026_d5a4)?;
-        c.g[A0][0] = Addr(r32(c, S0)).lw(c);
-        c.g[A1][0] = 0;
-        c.g[A0][0] = sx(r32(c, A0).wrapping_add(4));
-        Addr(r32(c, S0)).sw(c, c.g[A0][0]);
-        c.g[A2][0] = Addr(p_3(r32(c, S1), 0xc)).lw(c);
-        call_ptr(c, 0x002c_85a0, 0x0026_d5bc)?;
-        c.g[V1][0] = Addr(r32(c, S0)).lw(c);
-        c.g[V0][0] = 1;
-        c.g[A0][0] = Addr(p_3(r32(c, SP), 0x10)).lw(c);
-        frame.restore(c, S1, 0x30);
-        c.g[V1][0] = sx(r32(c, V1).wrapping_add(r32(c, A0)));
-        frame.restore_ra(c, 0x20);
-        Addr(r32(c, S0)).sw(c, c.g[V1][0]);
-        frame.restore(c, S0, 0x40);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2126,103 +2002,6 @@ pub fn playback_man_free_data(c: &mut Cpu) {
     })
 }
 
-/// `PlaybackMan* PlaybackMan_ctor(PlaybackMan* self, int a1)` (0x26c458): build the
-/// replay playback manager: the embedded `WorldStateStream` (`+0x14`), the world
-/// and rider-table words copied from the game world, two allocated helpers (a
-/// pointer cell and a pair set with `ValuePair_SetFirst/SetSecond`) and a
-/// `BigFile` opened from a formatted name; returns `self`.
-// Not in `OVERRIDES` and without a differential test: its last call (0x316978, `BigFile`
-// open) reaches the real EA file layer (`EAFile_Exists` -> request queue), which runs
-// away on fixture data (pc 0x3de768) and has no override slot to fake. The port is
-// otherwise a faithful transliteration of 0x26c458.
-#[allow(dead_code, unreachable_code)]
-pub fn playback_man_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 75;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x140));
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x130));
-        c.g[S0][0] = c.g[A0][0];
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x120));
-        c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x110));
-        c.g[S1][0] = c.g[A1][0];
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x100), c.g[RA][0]);
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x14));
-        Callee {
-            addr: 0x0026d5e8,
-            f: ee::s07::WorldStateStream_ctor,
-        }
-        .call(c, 0x0026c47c)?;
-        c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-        c.g[T1][0] = 0xffffffffffffffff;
-        c.g[A1][0] = 0x480000;
-        c.g[A0][0] = 0x2a4;
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1550));
-        c.g[A2][0] = 0x20000000;
-        c.g[A3][0] = 0u64;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x5c), c.g[V0][0]);
-        c.g[T0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x78), c.g[T1][0]);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x74), c.g[T1][0]);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x54), c.g[S1][0]);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x60), c.g[T0][0]);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x10), 0u64);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x4c), 0u64);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x4), 0u64);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x50), 0u64);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x58), 0u64);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x70), 0u64);
-        c.g[V0][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x40));
-        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xdf0));
-        c.g[T0][0] = c.lw(c.g[V1][0] as u32);
-        c.g[S2][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x4));
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x64), c.g[T0][0]);
-        call_ptr(c, 0x00317d70, 0x0026c4e4)?;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x68), c.g[V0][0]);
-        c.g[A1][0] = 0x4a0000;
-        c.g[A3][0] = 0u64;
-        c.g[A2][0] = 0x20000000;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3420));
-        c.g[A0][0] = 0x8;
-        c.sw(c.g[V0][0] as u32, 0u64);
-        call_ptr(c, 0x00317d70, 0x0026c504)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x68));
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x00244400, 0x0026c514)?;
-        c.g[A1][0] = c.g[S2][0];
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x00244408, 0x0026c520)?;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x6c), c.g[S1][0]);
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x328));
-        c.g[A2][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x320));
-        call_ptr(c, 0x00417828, 0x0026c534)?;
-        c.g[A1][0] = 0x4a0000;
-        c.g[A3][0] = 0u64;
-        c.g[A2][0] = 0u64;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3428));
-        c.g[A0][0] = 0x8;
-        call_ptr(c, 0x00317d70, 0x0026c54c)?;
-        c.g[A0][0] = c.g[V0][0];
-        call_ptr(c, 0x00316898, 0x0026c554)?;
-        c.g[A1][0] = c.g[SP][0];
-        c.g[A0][0] = c.g[V0][0];
-        c.sw(c.g[S0][0] as u32, c.g[V0][0]);
-        c.g[A2][0] = 0u64;
-        call_ptr(c, 0x00316978, 0x0026c568)?;
-        c.g[V0][0] = c.g[S0][0];
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x120));
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x130));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x110));
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x100));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x140));
-        c.pc = t;
-        Ok(())
-    })
-}
-
 /// `PlaybackMan::ClearWorldStateSaved(this)` (0x26cbb0): clears the word at
 /// +0x10 (the saved-world-state flag).
 pub fn playback_man_clear_world_state_saved(c: &mut Cpu) {
@@ -2312,50 +2091,6 @@ pub fn playback_man_find_file(c: &mut Cpu) {
     c.cycles += 2;
     c.g[V0][0] = 0xffff_ffff_ffff_ffff;
     abi::ret(c);
-}
-
-/// `PlaybackMan::IsFileLoaded(this, key)` (0x26c998): finds `key` with
-/// `PlaybackMan_FindFile` (0x26cfe8). Not found: 0 (after the `+0x78` word
-/// is not consulted). Found: 1 when the entry's word at +4 is set; otherwise 0
-/// unless the table's word at +0x78 is negative.
-/// Not installed: no passing test (see the wave notes).
-#[allow(dead_code)]
-pub fn playback_man_is_file_loaded(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, 0x0026_cfe8, 0x0026_c9ac)?;
-        c.g[V1][0] = c.g[V0][0];
-        if (c.g[V1][0] as i64) < 0 {
-            c.cycles += 2;
-            c.g[V0][0] = 0;
-        } else {
-            c.cycles += 6;
-            c.g[A0][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x58)).lw(c);
-            c.mult(0, 2, 3, 2);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(4)).lw(c);
-            c.g[V0][0] = 1;
-            if c.g[V1][0] != 0 {
-                c.cycles += 1;
-            } else {
-                c.cycles += 3;
-                c.g[V1][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x78)).lw(c);
-                if (c.g[V1][0] as i64) >= 0 {
-                    c.cycles += 2;
-                    c.g[V0][0] = 0;
-                }
-            }
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `PlaybackMan::~PlaybackMan(this, flags)` (0x26c588): frees the buffer at
@@ -2501,13 +2236,6 @@ pub fn replay_cache_deserialize_2(c: &mut Cpu) {
         Ok(())
     })
 }
-
-/// The FindFile callee (`PlaybackMan_FindFile`, not overridden: it runs for real
-/// in the tests, over the fixture's file table).
-pub(crate) const CALLEE_PLAYBACK_FIND_FILE: Callee = Callee {
-    addr: 0x0026_cfe8,
-    f: ee::s07::f_0026cfe8,
-};
 
 /// `WorldStateStream_Reset` (called as a direct alias by the generated body).
 pub(crate) const CALLEE_WORLD_STREAM_RESET: Callee = Callee {
@@ -2684,81 +2412,6 @@ pub fn playback_man_init(c: &mut Cpu) {
         frame.restore(c, S2, 0x20);
         frame.restore(c, S3, 0x10);
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `int PlaybackMan_StartFileLoad(PlaybackMan* self, int key)` (0x26c9f0).
-/// Looks the key up in the file table. Unknown key: 0. Pack data already
-/// present: 1. Otherwise starts the async load of the file's path into the
-/// file's handle slot: 1 on success; on failure the handle is reset to -1
-/// and the result is 0.
-/// Not installed: no passing test (see the wave notes).
-#[allow(dead_code)]
-pub fn playback_man_start_file_load(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x130);
-        frame.save(c, S0, 0x120);
-        frame.save(c, S1, 0x110);
-        frame.save_ra(c, 0x100);
-        c.g[S0][0] = c.g[A0][0];
-        let me = c.g[S0][0] as u32;
-        CALLEE_PLAYBACK_FIND_FILE.call(c, 0x0026_ca08)?;
-        c.g[A1][0] = c.g[V0][0];
-        'done: {
-            if (c.g[A1][0] as i64) < 0 {
-                c.cycles += 1;
-                c.g[V0][0] = 0;
-                break 'done;
-            }
-            c.cycles += 6;
-            c.g[A0][0] = Addr(me.wrapping_add(0x58)).lw(c);
-            c.mult(0, 2, 5, 2);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x4)).lw(c);
-            if c.g[V1][0] != 0 {
-                c.g[V0][0] = 1;
-                break 'done;
-            }
-
-            // PackData is zero: start the load. AsyncFileNum = idx, AsyncHandle = -1.
-            c.cycles += 16;
-            c.g[S1][0] = u64::MAX;
-            let idx = c.g[A1][0];
-            Addr(me.wrapping_add(0x74)).sw(c, idx);
-            let minus1 = c.g[S1][0];
-            Addr(me.wrapping_add(0x78)).sw(c, minus1);
-            c.g[A2][0] = 0x4a_0000;
-            c.g[A1][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x324));
-            c.g[A0][0] = c.g[SP][0];
-            c.g[T1][0] = c.lw(c.g[V0][0] as u32);
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3430));
-            c.g[A3][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x320));
-            c.g[T0][0] = sx(me.wrapping_add(0x8));
-            call_ptr(c, 0x0041_7828, 0x0026_ca58)?;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A1][0] = 0x100;
-            call_ptr(c, 0x003d_f690, 0x0026_ca64)?;
-            let handle = c.g[V0][0];
-            Addr(me.wrapping_add(0x78)).sw(c, handle);
-            if (handle as i64) < 0 {
-                c.cycles += 1;
-                let minus1 = c.g[S1][0];
-                Addr(me.wrapping_add(0x78)).sw(c, minus1);
-                c.cycles += 1;
-                c.g[V0][0] = 0;
-                break 'done;
-            }
-            c.cycles += 2;
-            c.g[V0][0] = 1;
-        }
-
-        c.cycles += 5;
-        frame.restore(c, S0, 0x120);
-        frame.restore(c, S1, 0x110);
-        frame.restore_ra(c, 0x100);
         frame.close(c);
         Ok(())
     })

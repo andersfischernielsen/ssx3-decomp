@@ -14,7 +14,6 @@ use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
-use crate::call::Unwound;
 use crate::call::VSlot;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
@@ -38,7 +37,6 @@ pub(crate) use crate::game::fe::fepopup::at as at_2;
 pub(crate) use crate::game::fe::fepopup::ld;
 pub(crate) use crate::game::fe::fepopup::lw_9 as lw_3;
 pub(crate) use crate::game::fe::fepopup::sw_4 as sw;
-pub(crate) use crate::game::fe::fepopupmisc::gp_6 as gp_5;
 pub(crate) use crate::game::fe::festateloadhint::p_3 as p_2;
 pub(crate) use crate::game::fe::festatetrophyroom::r;
 pub(crate) use crate::game::fe::festatetrophyroom::Ops;
@@ -46,7 +44,6 @@ pub(crate) use crate::game::intersect::worldsphtree::save_field_block;
 pub(crate) use crate::game::main::gamestate::gw;
 pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
 pub(crate) use crate::game::main::gamestate::p_2 as p_3;
-pub(crate) use crate::game::main::ssxappdtor::p as p_7;
 pub(crate) use crate::game::object::modifierblock::oc664_stream_read;
 pub(crate) use crate::game::object::movenode::MP_COUNT;
 pub(crate) use crate::game::object::movenode::MP_EMITTER;
@@ -743,38 +740,6 @@ pub fn anim_combo_v36(c: &mut Cpu) {
     });
 }
 
-/// `AnimDelta* AnimDelta_ctor_2(AnimDelta* self, int a1, Stream* stream)`
-/// (0x359270): base animation object, its vtable and the stream registration.
-pub fn anim_delta_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 23;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A2][0];
-        call_ptr(c, 0x0034_1c80, 0x0035_928c)?;
-        c.g[V1][0] = 0x0049_0000;
-        c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x6c));
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x1590));
-        c.g[A2][0] = 4;
-        Addr(p(c.g[S0][0], 0x3c)).sw(c, c.g[V1][0]);
-        c.g[V0][0] = lw(c, c.g[S1][0] as u32);
-        c.g[A0][0] = Addr(p(c.g[V0][0], 0x10)).lh(c);
-        c.g[V1][0] = lw(c, p(c.g[V0][0], 0x14));
-        let target = c.g[V1][0] as u32;
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, target, 0x0035_92b4)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x10);
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// `void MultiParticle_RemoveInstance(MultiParticle* p_2, int key)`
 /// (0x3581f0): remove `key` from the instance array (swap with the last) or
 /// mark the slot empty.
@@ -1292,148 +1257,6 @@ pub fn anim_combo_v52_2(c: &mut Cpu) {
         c.pc = t;
         Ok(())
     });
-}
-
-/// `int func_003592D0(AnimDelta* s)` (0x3592d0): tick a particle/animation
-/// delta: reset the two 1e10 guards, and when the object is not attached to a
-/// live animation, count the delta down (clamped at 0), run the animation
-/// object step once it reaches 0, and flag the parent; an attached object gets
-/// its callback with the "0x30" payload. Returns 1 except when the callback
-/// path ran.
-pub fn anim_delta_v15(c: &mut Cpu) {
-    /// What the tail of the function does.
-    enum Tail {
-        /// "+1; v0 = 1": report the object as alive.
-        Alive,
-        /// "+2; *(u16*)(s+0x42) |= 1; +1; v0 = 1".
-        Flag,
-        /// Return straight away (the callback path already set `v0`).
-        Return,
-    }
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x20);
-        c.lwc1(0, gp_5(c, -0x2a6c)); // 1e10
-        frame.save(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let s = c.g[S0][0] as u32;
-        c.swc1(0, p_7(s, 0x28));
-        c.g[V0][0] = c.lw(p_7(s, 8));
-        let attached = c.g[V0][0] != 0;
-        c.swc1(0, p_7(s, 0x24));
-        let tail;
-        if attached {
-            tail = Tail::Alive;
-        } else {
-            c.cycles += 6;
-            c.lwc1(1, p_7(s, 0x6c)); // v
-            c.mtc1(0, 2); // f2 = 0.0
-            c.c_lt_s(2, 1); // 0 < v
-            let v_le_zero = !c.fcc();
-            c.g[V0][0] = c.lw(p_7(s, 0xc)); // t
-            if v_le_zero {
-                // t > 0: count it down
-                c.cycles += 2;
-                let t_le_zero = (c.g[V0][0] as i64) <= 0;
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(1));
-                if !t_le_zero {
-                    c.cycles += 1;
-                    c.sw(p_7(s, 0xc), c.g[V0][0]);
-                }
-                c.cycles += 3;
-                c.g[V0][0] = c.lw(p_7(s, 8));
-                let no_parent = c.g[V0][0] == 0;
-                c.g[A2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x30));
-                if no_parent {
-                    c.cycles += 1;
-                    c.g[V0][0] = c.lhu(p_7(c.g[S0][0] as u32, 0x42));
-                    tail = Tail::Flag;
-                } else {
-                    // the slot-0x110 callback: the object is attached elsewhere
-                    c.cycles += 8;
-                    c.g[V1][0] = c.lw(p_7(c.g[S0][0] as u32, 0x3c));
-                    c.g[A1][0] = 0x1;
-                    c.g[A0][0] = c.lh(p_7(c.g[V1][0] as u32, 0x110));
-                    c.g[V0][0] = c.lw(p_7(c.g[V1][0] as u32, 0x114));
-                    let func = c.g[V0][0] as u32;
-                    c.g[RA][0] = sx(0x0035_93a4);
-                    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                    call_ptr(c, func, 0x0035_93a4)?;
-                    c.g[V0][0] = 0;
-                    tail = Tail::Return;
-                }
-            } else if (c.g[V0][0] as i64) < 0 {
-                c.cycles += 2;
-                c.g[V0][0] = c.lhu(p_7(c.g[S0][0] as u32, 0x42));
-                tail = Tail::Flag;
-            } else {
-                c.cycles += 2;
-                if c.g[V0][0] == 0 {
-                    c.cycles += 2;
-                    if !c.fcc() {
-                        // t == 0 and v > 0: bleed the delta by |s+0x10|
-                        // No 60/rate here: +0x10 is already a per-tick step
-                        // (AnimObject msg 0x66 and the ctor divide the 30 fps
-                        // value by the rate), so the budget drains in the same
-                        // wall-clock time at every rate.
-                        c.cycles += 7;
-                        c.lwc1(0, p_7(c.g[S0][0] as u32, 0x10));
-                        c.abs_s(0, 0);
-                        c.sub_s(0, 1, 0);
-                        c.c_lt_s(0, 2);
-                        let negative = !c.fcc();
-                        c.swc1(0, p_7(c.g[S0][0] as u32, 0x6c));
-                        if !negative {
-                            c.cycles += 1;
-                            c.swc1(2, p_7(c.g[S0][0] as u32, 0x6c));
-                        }
-                    }
-                }
-                c.cycles += 8;
-                c.g[RA][0] = sx(0x0035_934c);
-                c.g[A0][0] = c.g[S0][0];
-                c.pc = 0x0034_1d48;
-                ee::s11::AnimObject_v15(c);
-                if c.pc != 0x0035_934c {
-                    return Err(Unwound);
-                }
-                c.lwc1(1, p_7(c.g[S0][0] as u32, 0x6c));
-                c.mtc1(0, 0); // f0 = 0.0
-                c.c_lt_s(0, 1); // 0 < v
-                let stopped = !c.fcc(); // v <= 0 after the step
-                c.g[V0][0] = 0x1;
-                if stopped {
-                    c.cycles += 2;
-                    c.sw(p_7(c.g[S0][0] as u32, 4), 0);
-                    tail = Tail::Alive;
-                } else {
-                    c.cycles += 2;
-                    c.sw(p_7(c.g[S0][0] as u32, 4), c.g[V0][0]);
-                    tail = Tail::Return;
-                }
-            }
-        }
-        match tail {
-            Tail::Alive => {
-                c.cycles += 1;
-                c.g[V0][0] = 0x1;
-            }
-            Tail::Flag => {
-                c.cycles += 2;
-                c.g[V0][0] = c.g[V0][0] | 0x1;
-                c.sh(p_7(c.g[S0][0] as u32, 0x42), c.g[V0][0]);
-                c.cycles += 1;
-                c.g[V0][0] = 0x1;
-            }
-            Tail::Return => {}
-        }
-        c.cycles += 4;
-        frame.restore(c, 16, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `void func_00358998(void* railman, int idx)` (0x358998): enable rail

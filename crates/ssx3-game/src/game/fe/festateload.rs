@@ -419,52 +419,6 @@ pub fn c_fe_state_event_select_post_input(c: &mut Cpu) {
     })
 }
 
-/// `void cFEStateEventSelect_Init(self)` (0x186658): create and enter the
-/// event-select screen.
-pub fn cfe_state_event_select_init(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0);
-        let this = c.g[A0][0];
-        c.g[S1][0] = this;
-        c.g[A0][0] = 0x4a0000;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x14b0));
-        c.g[S0][0] = Addr(p(this as u32, 0x10)).lw(c);
-        call_ptr(c, 0x0031_7670, 0x0018_667c)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[V0][0];
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0039_7cc0, 0x0018_6690)?;
-        let missing = c.g[V0][0] == 0;
-        c.sw(p(c.g[S1][0] as u32, 0x40), c.g[V0][0]);
-        if !missing {
-            c.cycles += 4;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = 0;
-            c.g[A2][0] = 0;
-            call_ptr(c, 0x0039_c870, 0x0018_66a8)?;
-        }
-        // (The generated code also carries a second, unreachable screen
-        // creation block here: both branches of the creation above leave the
-        // block, so it never runs.)
-        c.cycles += 10;
-        c.g[A1][0] = Addr(p(c.g[S1][0] as u32, 0x40)).lw(c);
-        c.g[A2][0] = c.g[S1][0];
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x48));
-        c.sw(p(r32(c, GP), 0xffff_f4a4), 0);
-        call_ptr(c, 0x0020_0700, 0x0018_66f4)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Widget actions.
 

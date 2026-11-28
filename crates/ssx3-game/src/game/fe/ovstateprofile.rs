@@ -177,7 +177,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::movie::movieplayer::callee::OV_SCREEN_PROFILE_SAVE_PDA_INIT_SLOT_LABELS;
     pub(crate) use crate::game::movie::movieplayer::callee::UI_ENGINE_ADD_SCREEN_BY_HASH_NAME;
     pub(crate) use crate::game::movie::movieplayer::callee::UI_SCREEN_PLAY_FRAME;
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::MC_MANAGER_GET as MC_MANAGER_GET_2;
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::OV_SCREEN_PROFILE_SAVE_PDA_REFRESH_CARD_INFO;
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::OV_SCREEN_PROFILE_SAVE_PDA_RESET_SLOT_LIST;
 }
@@ -458,80 +457,6 @@ pub fn ov_screen_profile_save_pda_init(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Profile / PDA overlay.
 
-/// `int OVScreenProfileSavePDA_OnWidgetNotify(OVScreen*, int, int key)`
-/// (0x211b38): the save-PDA overlay answers widget 6/8 with the MC manager's
-/// state and widget 9 with "handled".
-pub fn ov_screen_profile_save_pda_on_widget_notify(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x20);
-        c.g[A0][0] = Addr(gp(c, -0x848)).lw(c);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A2][0];
-        callee::MC_MANAGER_GET_2.call(c, 0x0021_1b50)?;
-        let mgr = r32(c, V0);
-        c.g[V1][0] = c.g[V0][0];
-        c.g[V0][0] = 8;
-        let key = r32(c, S0);
-        let is8 = key == 8;
-        let below9 = key < 9;
-        c.g[V0][0] = below9 as u64;
-        let mut result = 0x101u64;
-        let mut vtable = is8;
-        if !is8 {
-            c.cycles += 2;
-            c.g[V0][0] = 6;
-            if !below9 {
-                c.cycles += 3;
-                c.g[V0][0] = 9;
-                let is9 = key == 9;
-                c.g[V0][0] = 0x101;
-                if is9 {
-                    c.cycles += 1;
-                    result = 0x100;
-                } else {
-                    c.cycles += 2;
-                }
-            } else {
-                c.cycles += 2;
-                let is6 = key == 6;
-                c.g[V0][0] = 0x101;
-                if is6 {
-                    vtable = true;
-                } else {
-                    c.cycles += 2;
-                }
-            }
-        }
-        if vtable {
-            c.cycles += 9;
-            c.g[A2][0] = Addr(p(mgr, 0x434)).lw(c);
-            c.g[A1][0] = Addr(p(mgr, 0x428)).lw(c);
-            c.g[V1][0] = Addr(r32(c, A2)).lw(c);
-            c.g[A0][0] = Addr(p(r32(c, V1), 0x1b0)).lh(c);
-            c.g[V0][0] = Addr(p(r32(c, V1), 0x1b4)).lw(c);
-            let target = r32(c, V0);
-            c.g[A0][0] = sx(p(r32(c, A2), r32(c, A0)));
-            call_ptr(c, target, 0x0021_1ba8)?;
-            let nonzero = c.g[V0][0] != 0;
-            c.g[V0][0] = 0x101;
-            c.cycles += 1;
-            if !nonzero {
-                result = 0x100;
-                c.cycles += 1;
-            }
-        }
-        c.cycles += 1;
-        frame.restore(c, S0, 0x10);
-        c.g[V0][0] = result;
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// Shared body of the `OVScreen*_v38` visibility helpers: hide/show two named
 /// UI objects and record the flag at_4 +0x220. `entry` is needed for the return
 /// addresses the generated code uses.
@@ -625,15 +550,6 @@ pub(crate) fn ov_screen_set_widget_visibility(c: &mut Cpu, visible: u64) -> crat
     frame.restore_ra(c, 0);
     frame.close(c);
     Ok(())
-}
-
-/// `void OVScreenProfileSavePDA_v39(self, _, visible)` (0x211a08): same widget
-/// visibility update as the replay/records screens.
-pub fn ov_screen_profile_save_pda_v39(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 40;
-        ov_screen_set_widget_visibility(c, c.g[A2][0])
-    })
 }
 
 /// `void OVScreenProfileSavePDA_InitSlotLabels(self)` (0x212080): set the

@@ -460,19 +460,7 @@ pub(crate) mod callee {
     };
 
     pub(crate) use crate::game::dirtysock::buddyapi::callee::{
-        CREATE_THREAD, DELETE_SEMA, GET_THREAD_ID, START_THREAD, WAIT_SEMA, WAKEUP_THREAD,
-    };
-
-    /// `RotateThreadReadyQueue` (`0x00423c50`).
-    pub(crate) const ROTATE_QUEUE: Callee = Callee {
-        addr: 0x0042_3c50,
-        f: ee::s15::f_00423c50,
-    };
-
-    /// `SuspendThread` (`0x00423d10`).
-    pub(crate) const SUSPEND_THREAD: Callee = Callee {
-        addr: 0x0042_3d10,
-        f: ee::s15::f_00423d10,
+        CREATE_THREAD, DELETE_SEMA, GET_THREAD_ID, START_THREAD,
     };
 
     pub(crate) use crate::game::lib::cdvd::callee::CHANGE_THREAD_PRIORITY;
@@ -6865,149 +6853,6 @@ pub fn enable_intc_guarded(c: &mut Cpu) {
     })
 }
 
-/// `void libkernl_IntrHelperThread(void *queue)` (0x424aa0): helper-thread
-/// main dispatching queued interrupt events (Wakeup/Rotate/Suspend/Printf
-/// by queue byte). It never returns by design; no `OVERRIDES` entry (see
-/// `intr_helper_thread_prefix_matches`, which checks the prologue and the
-/// first `WaitSema` via a forced unwind).
-#[allow(dead_code)]
-pub fn libkernl_intr_helper_thread(c: &mut Cpu) {
-    use callee::*;
-    guest(c, |c| {
-        c.cycles += 16;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x80));
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[S1][0]);
-        c.g[S1][0] = c.g[A0][0];
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x60), c.g[S6][0]);
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[S5][0]);
-        c.g[S6][0] = 0x530000;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x40), c.g[S4][0]);
-        c.g[S5][0] = 0x4a0000;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x30), c.g[S3][0]);
-        c.g[S4][0] = 0x1;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[S2][0]);
-        c.g[S3][0] = 0x2;
-        c.sd(c.g[SP][0] as u32, c.g[S0][0]);
-        c.g[S2][0] = sx((c.g[S1][0] as u32).wrapping_add(0x8));
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x70), c.g[RA][0]);
-        c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x9));
-        'l_424ae0: loop {
-            'b_424b68: {
-                'b_424b58: {
-                    'b_424b48: {
-                        c.cycles += 12;
-                        c.g[RA][0] = sx(0x00424ae8);
-                        c.g[A0][0] = c.lw((c.g[S6][0] as u32).wrapping_sub(0x4c60));
-                        WAIT_SEMA.call(c, 0x00424ae8)?;
-                        c.g[V1][0] = c.lw(c.g[S1][0] as u32);
-                        c.g[V1][0] = c.g[V1][0] & 0x1ff;
-                        c.g[A0][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                        c.g[V1][0] = sx((c.g[V1][0] as u32) << 1);
-                        c.sw(c.g[S1][0] as u32, c.g[A0][0]);
-                        c.g[V0][0] = sx((c.g[S2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                        c.g[A2][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                        c.g[V0][0] = c.lbu(c.g[V0][0] as u32);
-                        let t = c.g[V0][0] == c.g[S4][0];
-                        c.g[A1][0] = ((c.g[V0][0] as i64) < 2i64) as u64;
-                        if t {
-                            break 'b_424b48;
-                        } else {
-                            'b_424b38: {
-                                'b_424b28: {
-                                    c.cycles += 2;
-                                    let t = c.g[A1][0] == 0u64;
-                                    c.g[A0][0] = sx((c.g[S5][0] as u32).wrapping_sub(0x5520));
-                                    if t {
-                                        break 'b_424b28;
-                                    } else {
-                                        c.cycles += 2;
-                                        let t = c.g[V0][0] == 0u64;
-                                        c.g[V1][0] = c.g[A2][0];
-                                        if t {
-                                            break 'b_424b38;
-                                        } else {
-                                            c.cycles += 2;
-                                            let t = true;
-                                            if t {
-                                                break 'b_424b68;
-                                            } else {
-                                                break 'b_424b28;
-                                            }
-                                        }
-                                    }
-                                }
-                                c.cycles += 2;
-                                let t = c.g[V0][0] == c.g[S3][0];
-                                c.g[V1][0] =
-                                    sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                                if t {
-                                    break 'b_424b58;
-                                } else {
-                                    c.cycles += 2;
-                                    let t = true;
-                                    if t {
-                                        break 'b_424b68;
-                                    } else {
-                                        break 'b_424b38;
-                                    }
-                                }
-                            }
-                            c.cycles += 4;
-                            c.g[RA][0] = sx(0x00424b40);
-                            c.g[A0][0] = c.lbu(c.g[V1][0] as u32);
-                            WAKEUP_THREAD.call(c, 0x00424b40)?;
-                            let t = true;
-                            if t {
-                                if event_due(c) {
-                                    deliver_event_here(c, 0x00424ae0);
-                                }
-                                continue 'l_424ae0;
-                            } else {
-                                break 'b_424b48;
-                            }
-                        }
-                    }
-                    c.cycles += 4;
-                    c.g[RA][0] = sx(0x00424b50);
-                    c.g[A0][0] = c.lbu(c.g[A2][0] as u32);
-                    ROTATE_QUEUE.call(c, 0x00424b50)?;
-                    let t = true;
-                    if t {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x00424ae0);
-                        }
-                        continue 'l_424ae0;
-                    } else {
-                        break 'b_424b58;
-                    }
-                }
-                c.cycles += 4;
-                c.g[RA][0] = sx(0x00424b60);
-                c.g[A0][0] = c.lbu(c.g[V1][0] as u32);
-                SUSPEND_THREAD.call(c, 0x00424b60)?;
-                let t = true;
-                if t {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x00424ae0);
-                    }
-                    continue 'l_424ae0;
-                } else {
-                    break 'b_424b68;
-                }
-            }
-            c.cycles += 4;
-            c.g[RA][0] = sx(0x00424b70);
-            PRINTF.call(c, 0x00424b70)?;
-            // The original's fall-through to 0x424b78 is dead here (the branch
-            // condition is constant), so only the loop back edge remains.
-            if event_due(c) {
-                deliver_event_here(c, 0x00424ae0);
-            }
-            continue 'l_424ae0;
-        }
-    })
-}
-
 /// `int libkernl_InitThreadHelper(void)` (0x424b78): create the interrupt
 /// helper's sema and thread, start the thread and drop the caller to
 /// priority 1. Returns the thread id; -1 when a thread id is already set or
@@ -9681,28 +9526,6 @@ pub(crate) mod tests {
                 c.g[A0][0] = [1, 2, 4][seed as usize / 2 % 3] as u64;
             },
         );
-    }
-
-    /// Prefix of `libkernl_IntrHelperThread` up to the first `WaitSema`
-    /// (forced unwind): the helper never returns by design (thread main),
-    /// so only the prologue and the first call are comparable here.
-    #[test]
-    fn intr_helper_thread_prefix_matches() {
-        for seed in 0..8 {
-            let setup = &|c: &mut Cpu| {
-                machine(c, seed, 1_367_005, 1);
-                c.pc = 0x0042_4aa0;
-                c.g[A0][0] = (DATA + 0x4000) as u64;
-                c.bus.write32(DATA + 0x4000, 1);
-                for i in 0..16u32 {
-                    c.bus.write8(DATA + 0x4008 + i, 0x41 + (i % 26) as u8);
-                    c.bus.write8(DATA + 0x4009 + i, 0x42 + (i % 26) as u8);
-                }
-                c.bus.write32(fakes::LOG_UNWIND_AT, 0);
-            };
-            let r = compare(ee::s15::f_00424aa0, libkernl_intr_helper_thread, setup);
-            assert!(r.hard.is_empty(), "seed {seed}: {:#?}", r.hard);
-        }
     }
 
     /// `libkernl_InitThreadHelper` over the already-initialized word and the

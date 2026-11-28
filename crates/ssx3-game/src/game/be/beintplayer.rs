@@ -437,10 +437,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::BE_SET_CHAR_PROFILE_FLAG;
 
-    pub(crate) use crate::game::fe::festaterewards::callee::BENEWPLAYER_GET_SLOT as BENEWPLAYER_GET_SLOT_2;
-
-    pub(crate) use crate::game::fe::festaterewards::callee::BE_GET_RIDER_PROFILE_2 as BE_GET_RIDER_PROFILE_5;
-
     pub(crate) use crate::game::fe::ovstatepause::callee::BE_NEW_PLAYER_INT_GET_SLOT;
 
     pub(crate) use crate::game::main::gamemode::callee::BE_GET_RIDER_PROFILE;
@@ -2217,78 +2213,6 @@ pub fn benewplayerint_v01(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // BE new-player flags.
-
-/// `void BENewPlayerInt_SetMessageFlag(char* self, void* rider, int idx,
-/// int set)` (0x147a30): set (or clear) the "new player message" bit for the
-/// rider's slot in the profile's flags table.
-pub fn benewplayer_int_set_message_flag(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 37;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S1, 0x30);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save(c, S2, 0x20);
-        frame.save(c, S3, 0x10);
-        c.g[S2][0] = c.g[A2][0];
-        frame.save(c, S0, 0x40);
-        c.g[S3][0] = c.g[A3][0];
-        frame.save_ra(c, 0);
-
-        c.g[A0][0] = c.g[S1][0];
-        callee::BE_GET_RIDER_PROFILE_5.call(c, 0x0014_7a5c)?;
-        c.g[S0][0] = c.g[V0][0];
-        c.g[A0][0] = c.g[S1][0];
-        callee::BENEWPLAYER_GET_SLOT_2.call(c, 0x0014_7a68)?;
-
-        // entry = D_004A6CA8 + profile * 0x9b50 + slot * 0xf88
-        c.g[V1][0] = 0x1c;
-        c.g[A1][0] = 0x530000;
-        c.mult(0, V0, V0, V1);
-        c.g[A1][0] = sx(r(c, A1).wrapping_add(0x4fe0));
-        c.g[A0][0] = 0x9b50;
-        c.g[A2][0] = 0xf88;
-        c.mult(0, S0, S0, A0);
-        c.g[V1][0] = u64::MAX;
-        c.g[V1][0] = ((c.g[V1][0] as i64) < (c.g[S2][0] as i64)) as u64;
-        c.g[A0][0] = sx(p(r(c, S2), 0x1f));
-        c.g[V0][0] = sx(p(r(c, V0), r(c, A1)));
-        if c.g[V1][0] != 0 {
-            c.g[A0][0] = c.g[S2][0];
-        }
-        c.g[A1][0] = c.lb(p(r(c, V0), 0x11));
-        c.g[A0][0] = sx((r(c, A0) as i32 >> 5) as u32);
-        c.g[V0][0] = 0x4a0000;
-        c.g[V1][0] = sx(r(c, A0) << 5);
-        c.mult(0, A1, A1, A2);
-        c.g[V0][0] = sx(r(c, V0).wrapping_add(0x6ca8));
-        c.g[S2][0] = sx(r(c, S2).wrapping_sub(r(c, V1)));
-        c.g[S0][0] = sx(p(r(c, S0), r(c, A1)));
-        c.g[S0][0] = sx(p(r(c, S0), r(c, V0)));
-        let clear = c.g[S3][0] == 0;
-        c.g[S0][0] = sx(p(r(c, S0), 0xf08));
-        c.cycles += 7;
-        c.g[A0][0] = sx(r(c, A0) << 2);
-        c.g[V1][0] = 1;
-        c.g[A0][0] = sx(p(r(c, S0), r(c, A0)));
-        c.g[V1][0] = sx(r(c, V1) << (r(c, S2) & 31));
-        c.g[V0][0] = Addr(r(c, A0)).lw(c);
-        if clear {
-            c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
-        } else {
-            c.g[V1][0] = !(0u64 | c.g[V1][0]);
-            c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-        }
-        c.cycles += 8;
-        c.sw(r(c, A0), c.g[V0][0]);
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void func_00147D20(void* unused, int which)` (0x147d20): step the current
 /// rider's difficulty up: `a` (a 16-bit counter) increments and wraps to 0 at

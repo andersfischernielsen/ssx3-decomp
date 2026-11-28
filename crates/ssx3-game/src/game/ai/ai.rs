@@ -31,7 +31,6 @@ pub(crate) use crate::game::camera::camera::gp_at;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw as lw_5;
 pub(crate) use crate::game::dirtysock::tagsunk::gp_8 as gp_2;
 pub(crate) use crate::game::fe::feasyncfile::at_5 as at_2;
-pub(crate) use crate::game::fe::feasyncfile::gp_12 as gp_4;
 pub(crate) use crate::game::fe::feasyncfile::gp_16 as gp_5;
 pub(crate) use crate::game::fe::feasyncfile::lw as lw_6;
 pub(crate) use crate::game::fe::feasyncfile::lw_6 as lw_3;
@@ -1146,16 +1145,6 @@ pub(crate) const AI_DESTROY_ALL_RIDERS: Callee = Callee {
     f: ssx3_ee::s00::f_0012b090,
 };
 
-pub(crate) const AI_CREATE_COMPUTER_RIDERS: Callee = Callee {
-    addr: 0x0012_9e20,
-    f: ssx3_ee::s00::f_00129e20,
-};
-
-pub(crate) const AI_CREATE_MISSION_RIDER: Callee = Callee {
-    addr: 0x0012_9c00,
-    f: ssx3_ee::s00::f_00129c00,
-};
-
 pub(crate) const AI_RESET_RIDERS: Callee = Callee {
     addr: 0x0012_97c8,
     f: ssx3_ee::s00::f_001297c8,
@@ -1170,51 +1159,6 @@ pub(crate) const AI_FREE_ANIM_SOURCES: Callee = Callee {
     addr: 0x0012_b200,
     f: ssx3_ee::s00::f_0012b200,
 };
-
-/// `void AI_SetupComputerRiders(AI *ai)` (0x128958): tear down any mission
-/// riders, then recreate the computer riders.
-pub fn ai_setup_computer_riders(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        Addr(c.g[S0][0] as u32).off(0x94).sw(c, 0);
-        c.g[V0][0] = Addr(c.g[S0][0] as u32).off(0x88).lw(c);
-        if (c.g[V0][0] as i64) > 0 {
-            c.cycles += 2;
-            AI_DESTROY_MISSION_RIDERS.call(c, 0x0012_8980)?;
-        }
-        c.cycles += 6;
-        c.g[A0][0] = c.g[S0][0];
-        AI_CREATE_COMPUTER_RIDERS.call(c, 0x0012_8988)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void AI_SetupMissionRider(AI *ai)` (0x128ac0): create the mission rider
-/// and reset all rider records.
-pub fn ai_setup_mission_rider(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        AI_CREATE_MISSION_RIDER.call(c, 0x0012_8ad4)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = 0;
-        AI_RESET_RIDERS.call(c, 0x0012_8ae0)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void AI_RemoveActorRiders(AI *ai)` (0x12b000): destroy the actor riders
 /// and refresh the rider relations.
@@ -3485,53 +3429,6 @@ pub fn ai_update_rider_poses(c: &mut Cpu) {
     })
 }
 
-/// `float RiderSpinSub_GetFlipHUDBlend(SpinSub* self)` (0x136168): blend of
-/// the rider's spin angle folded into a quarter turn, then scaled.
-pub fn rider_spin_sub_get_flip_hud_blend(c: &mut Cpu) {
-    c.cycles += 11;
-    c.lwc1(3, at(c, A0, 0x1c));
-    c.lwc1(0, gp_4(c, -0x72f8));
-    c.g[AT][0] = 0x3f00_0000;
-    c.mtc1(AT, 1);
-    c.mul_s(0, 3, 0);
-    c.add_s(0, 0, 1);
-    c.cvt_w_s(1, 0);
-    c.cvt_s_w(1, 1);
-    c.c_lt_s(0, 1);
-    if !c.fcc() {
-        c.cycles += 3;
-        c.g[AT][0] = 0x3f80_0000;
-        c.mtc1(AT, 0);
-        c.sub_s(1, 1, 0);
-    }
-    c.cycles += 11;
-    c.lwc1(0, gp_4(c, -0x72f4));
-    c.lwc1(2, gp_4(c, -0x72f0));
-    c.mul_s(0, 1, 0);
-    c.g[AT][0] = 0x3f80_0000;
-    c.mtc1(AT, 1);
-    c.sub_s(0, 3, 0);
-    c.abs_s(0, 0);
-    c.mul_s(2, 0, 2);
-    c.c_lt_s(1, 2);
-    if !c.fcc() {
-        c.cycles += 3;
-        c.g[AT][0] = 0x4000_0000;
-        c.mtc1(AT, 0);
-        c.sub_s(2, 2, 0);
-    }
-    c.cycles += 8;
-    c.g[AT][0] = 0x3e80_0000;
-    c.mtc1(AT, 0);
-    c.mtc1(ZERO, 1);
-    c.sub_s(2, 2, 0);
-    c.lwc1(0, gp_4(c, -0x72ec));
-    c.max_s(2, 2, 1);
-    let ra = r32(c, RA);
-    c.mul_s(0, 2, 0);
-    c.pc = ra;
-}
-
 // ---------------------------------------------------------------------------
 // Rider.
 
@@ -3607,87 +3504,6 @@ pub fn rider_railslide_sub_set_rail(c: &mut Cpu) {
         frame.restore(c, S0, 0x20);
         frame.restore(c, S1, 0x10);
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void RiderRailslideSub_PlayEnterAnim(self, int alt)` (0x1326c8): play
-/// the railslide enter animation matching the rider's state and side.
-pub fn rider_railslide_sub_play_enter_anim(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = 4;
-        frame.save_ra(c, 0);
-        c.g[V1][0] = Addr(p(r32(c, A0), 8)).lw(c);
-        c.g[A0][0] = Addr(p(r32(c, V1), 0x328)).lw(c);
-        let not4 = c.g[A0][0] != c.g[V0][0];
-        c.g[V0][0] = 3;
-        // 1: the `alt` entry (b_132748), 2: the shared 0x12 entry (b_132730).
-        let tail: u32;
-        if not4 {
-            c.cycles += 2;
-            let not3 = c.g[A0][0] != c.g[V0][0];
-            if not3 {
-                c.cycles += 2;
-                let alt0 = c.g[A1][0] == 0;
-                c.g[A1][0] = 0x44;
-                if alt0 {
-                    tail = 1;
-                } else {
-                    c.cycles += 1;
-                    c.g[A0][0] = Addr(p(r32(c, V1), 0x784)).lw(c);
-                    tail = 2;
-                }
-            } else {
-                c.cycles += 2;
-                let alt0 = c.g[A1][0] == 0;
-                c.g[A1][0] = 0x46;
-                if alt0 {
-                    c.cycles += 3;
-                    c.g[A0][0] = Addr(p(r32(c, V1), 0x784)).lw(c);
-                    c.g[A1][0] = 0x13;
-                    tail = 2;
-                } else {
-                    c.cycles += 2;
-                    c.g[A0][0] = Addr(p(r32(c, V1), 0x784)).lw(c);
-                    tail = 2;
-                }
-            }
-        } else {
-            c.cycles += 2;
-            let alt0 = c.g[A1][0] == 0;
-            c.g[A1][0] = 0x45;
-            if alt0 {
-                c.cycles += 3;
-                c.g[A0][0] = Addr(p(r32(c, V1), 0x784)).lw(c);
-                c.g[A1][0] = 0x14;
-                tail = 2;
-            } else {
-                c.cycles += 2;
-                c.g[A0][0] = Addr(p(r32(c, V1), 0x784)).lw(c);
-                tail = 2;
-            }
-        }
-        if tail == 1 {
-            c.cycles += 6;
-            c.g[AT][0] = 0xffff_ffff_bf80_0000;
-            c.mtc1(1, 12);
-            c.g[A2][0] = 0;
-            call_ptr(c, 0x0031_28e8, 0x00132740)?;
-            c.g[RA][0] = Addr(sp(c)).ld(c);
-        } else {
-            c.cycles += 7;
-            c.g[A0][0] = Addr(p(r32(c, V1), 0x784)).lw(c);
-            c.g[A1][0] = 0x12;
-            c.g[AT][0] = 0xffff_ffff_bf80_0000;
-            c.mtc1(1, 12);
-            c.g[A2][0] = 0;
-            call_ptr(c, 0x0031_28e8, 0x00132760)?;
-            c.g[RA][0] = Addr(sp(c)).ld(c);
-        }
-        c.cycles += 2;
         frame.close(c);
         Ok(())
     })
@@ -20682,112 +20498,6 @@ fn rider_wipeout_sub_play_final_anim_resume(c: &mut Cpu) {
             }
         }
     });
-}
-
-/// Zeroes `v1 + 1` words downwards from `v0` (the `sw 0, 0(v0); v1 -= 1;
-/// v0 -= 4` loops of `AI_Init`), leaving v0/v1 as the loop does.
-pub(crate) fn ai_init_clear_words(c: &mut Cpu, head: u32) {
-    loop {
-        c.cycles += 7;
-        c.sw(r32(c, V0), 0);
-        c.g[V1][0] = sx(r32(c, V1).wrapping_sub(1));
-        let more = (c.g[V1][0] as i64) >= 0;
-        c.g[V0][0] = sx(r32(c, V0).wrapping_sub(4));
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, head);
-        }
-    }
-}
-
-/// `void AI_Init(self)` (0x128818): resets the AI manager. Resets the focus
-/// and danger managers (`self + 0xa4`, `+0xa8`), clears the state fields
-/// (+0x10, 0x14, 0x90, 0x78..0x88, 0x1c, 0x98, 0), sets race state 1, clears
-/// the arrays at +0x28 (6 words), +0x70 (1), +0x48 (5) and +0x20 (2), loads the
-/// anim data sources, calls the object's virtual method 6 and resets the
-/// riders (`AI_ResetRiders(self, 1)`). Frame 0x30 (s0, s1).
-///
-/// NOT installed: `AI_LoadAnimDataSources` (direct callee, loads files
-/// through callees that have no override slot) cannot be bounded in a test.
-pub fn ai_init(c: &mut Cpu) {
-    const FOCUS_MAN_RESET: Callee = Callee {
-        addr: 0x0010_3358,
-        f: ee::s00::f_00103358,
-    };
-    const DANGER_MAN_RESET: Callee = Callee {
-        addr: 0x0010_1688,
-        f: ee::s00::f_00101688,
-    };
-    const SET_RACE_STATE: Callee = Callee {
-        addr: 0x0011_3b10,
-        f: ee::s00::f_00113b10,
-    };
-    const LOAD_ANIM_DATA_SOURCES: Callee = Callee {
-        addr: 0x0012_b280,
-        f: ee::s00::f_0012b280,
-    };
-    const RESET_RIDERS: Callee = Callee {
-        addr: 0x0012_97c8,
-        f: ee::s00::f_001297c8,
-    };
-    guest(c, |c| {
-        c.cycles += 26;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        let this = r32(c, S0);
-        c.g[A0][0] = c.lw(this.wrapping_add(0xa4));
-        FOCUS_MAN_RESET.call(c, 0x0012_8834)?;
-        c.g[A0][0] = c.lw(this.wrapping_add(0xa8));
-        DANGER_MAN_RESET.call(c, 0x0012_883c)?;
-        c.sw(this.wrapping_add(0x10), 0);
-        c.g[A0][0] = c.g[S0][0];
-        c.sw(this.wrapping_add(0x14), 0);
-        c.g[A1][0] = 1;
-        for off in [0x90, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x1c, 0x98] {
-            c.sw(this.wrapping_add(off), 0);
-        }
-        c.sw(this, 0);
-        SET_RACE_STATE.call(c, 0x0012_8874)?;
-        c.g[V1][0] = 5;
-        c.g[V0][0] = sx(this.wrapping_add(0x3c));
-        ai_init_clear_words(c, 0x0012_8880);
-        c.cycles += 5;
-        c.g[A0][0] = sx(this.wrapping_add(0x48));
-        c.g[S1][0] = sx(this.wrapping_add(0x20));
-        c.g[V1][0] = 0;
-        c.g[V0][0] = sx(this.wrapping_add(0x70));
-        ai_init_clear_words(c, 0x0012_88b0);
-        c.cycles += 3;
-        c.g[V0][0] = sx(r32(c, A0).wrapping_add(0x10));
-        c.g[V1][0] = 4;
-        ai_init_clear_words(c, 0x0012_88d8);
-        c.cycles += 13;
-        c.g[A0][0] = c.g[S0][0];
-        LOAD_ANIM_DATA_SOURCES.call(c, 0x0012_88fc)?;
-        c.g[V0][0] = c.lw(this.wrapping_add(0xcc));
-        c.g[A0][0] = c.lh(r32(c, V0).wrapping_add(0x30));
-        c.g[V1][0] = c.lw(r32(c, V0).wrapping_add(0x34));
-        let method = r32(c, V1);
-        c.g[A0][0] = sx(this.wrapping_add(r32(c, A0)));
-        call_ptr(c, method, 0x0012_8910)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = 1;
-        RESET_RIDERS.call(c, 0x0012_891c)?;
-        c.g[V0][0] = sx(r32(c, S1).wrapping_add(4));
-        c.g[V1][0] = 1;
-        ai_init_clear_words(c, 0x0012_8928);
-        c.cycles += 5;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `AI* AI_ctor(AI* self)` (0x1286a0): store the AI tuning constants, allocate

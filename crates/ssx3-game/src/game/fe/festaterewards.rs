@@ -17,7 +17,6 @@ use crate::events::event_due;
 pub(crate) use crate::game::fe::debugfe::at;
 pub(crate) use crate::game::fe::feasyncfile::at as at_3;
 pub(crate) use crate::game::fe::feasyncfile::gp as gp_3;
-pub(crate) use crate::game::fe::feasyncfile::gp_3 as gp;
 pub(crate) use crate::game::fe::feasyncfile::p_6 as p_3;
 pub(crate) use crate::game::fe::festateloadhint::lqsp;
 pub(crate) use crate::game::fe::festateloadhint::p_3 as p_2;
@@ -496,11 +495,6 @@ pub(crate) mod callee {
         f: ee::s04::f_001cfdd0,
     };
 
-    pub const C_FE_STATE_VIDEO_PLAYER_START_PLAYBACK: Callee = Callee {
-        addr: 0x001d_25e8,
-        f: ee::s04::f_001d25e8,
-    };
-
     pub const SEQ_LISTENER_ON_START: Callee = Callee {
         addr: 0x0028_29d0,
         f: ee::s07::f_002829d0,
@@ -671,36 +665,6 @@ pub(crate) mod callee {
         f: ee::s04::OVScreenInGameError_ShowCancelGame,
     };
 
-    pub const BE_LIBRARY_INSTANCE: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::BELibrary_GetInstance,
-    };
-
-    pub const BE_LIBRARY_INTERFACE: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::BELibrary_GetInterface,
-    };
-
-    pub const BE_REWARD_SET_BIT: Callee = Callee {
-        addr: 0x0015_73f0,
-        f: ee::s01::BERewardInt_SetBit,
-    };
-
-    pub const BE_REWARD_GET_FILE: Callee = Callee {
-        addr: 0x0015_a478,
-        f: ee::s01::BERewardInt_GetRewardsFile,
-    };
-
-    pub const BE_ECON_SPEND_MONEY: Callee = Callee {
-        addr: 0x0015_0b48,
-        f: ee::s01::BEEconInt_SpendMoney,
-    };
-
-    pub const BE_ECON_GET_MONEY: Callee = Callee {
-        addr: 0x0015_0928,
-        f: ee::s01::BEEconInt_GetMoney,
-    };
-
     pub const TAG_FIELD_COPY_TAG: Callee = Callee {
         addr: 0x003e_b198,
         f: ee::s14::TagFieldCopyTag,
@@ -746,16 +710,6 @@ pub(crate) mod callee {
         f: ee::s12::TexFlipModifier_SetFrame,
     };
 
-    pub const BE_GET_RIDER_PROFILE_2: Callee = Callee {
-        addr: 0x0014_a0e0,
-        f: ee::s01::BE_GetRiderProfile,
-    };
-
-    pub const BENEWPLAYER_GET_SLOT: Callee = Callee {
-        addr: 0x0014_7798,
-        f: ee::s01::BENewPlayerInt_GetSlot,
-    };
-
     pub const VFX_PLANTS_GET_SWAY_MATRIX: Callee = Callee {
         addr: 0x0038_f2a8,
         f: ee::s12::VfxPlants_GetSwayMatrix,
@@ -785,8 +739,6 @@ pub(crate) mod table_callee {
     pub const UI_SCREEN_PLAY_FRAME: u32 = 0x0039_c870;
 
     pub const UI_OBJECT_PUSH: u32 = 0x0039_f290;
-
-    pub const UI_SCREEN_ADD_OBJECT: u32 = 0x0039_f4c0;
 
     pub const UI_ENGINE_GET_INTERFACE: u32 = 0x0025_6c50;
 
@@ -853,8 +805,6 @@ pub(crate) mod table_callee {
     pub const BE_GET_TEXT_FROM_ID: u32 = 0x001a_1cd0;
 
     pub const BENEW_PLAYER_INT_GET_CHAR_ID: u32 = 0x0014_7488;
-
-    pub const UPLOAD_TEXTURE_PIXELS: u32 = 0x003e_6574;
 
     pub const MUSIC_SLOT_RELEASE: u32 = 0x0019_dc20;
 
@@ -1054,36 +1004,6 @@ pub fn c_fe_state_video_player_finish(c: &mut Cpu) {
     })
 }
 
-/// `void cFEStatePreviewReward_RequestImage(self, id)` (0x1d2150): ask the
-/// front end's image loader (`world+0x7c` tagged with 0x1a70) for `self+0x64`
-/// through the six-argument request call, and keep the handle at `+0x6c`.
-pub fn c_fe_state_preview_reward_request_image(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 18;
-        let frame = Frame::open(c, 0x20);
-        c.g[V0][0] = Addr(gp(c, -0x848)).lw(c);
-        frame.save(c, S0, 0x10);
-        c.g[A2][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A3][0] = 9;
-        c.g[T0][0] = 1;
-        let world = c.g[V0][0] as u32;
-        c.g[A0][0] = Addr(world.wrapping_add(0x7c)).lw(c);
-        c.g[T1][0] = 0;
-        let self_ = abi::r32(c, S0);
-        c.g[A1][0] = Addr(self_.wrapping_add(0x64)).lw(c);
-        let owner = (c.g[A0][0] as u32).wrapping_add(0x1a70);
-        c.g[A0][0] = sx(owner);
-        call_ptr(c, 0x0019_da10, 0x001d_2184)?;
-        Addr(self_.wrapping_add(0x6c)).sw(c, c.g[V0][0]);
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// The shared body of the five `cFEStateRewardGallery*_InitButtons`
 /// handlers: copy the first four characters of the `slot`-th entry's name
 /// (`(self + slot*4 + 0xa28)` -> `+8`) into a stack buffer and look the
@@ -1143,34 +1063,6 @@ pub fn c_fe_state_reward_gallery_videos_v26(c: &mut Cpu) {
 pub fn c_fe_state_reward_gallery_toys_v26(c: &mut Cpu) {
     let slot = c.g[A1][0] as u32;
     reward_gallery_init_button(c, slot, 0x001d_1834, 0x001d_1844);
-}
-
-/// `void cFEStateVideoPlayer_Init(self)` (0x1d23e0): allocate and construct
-/// the 0x44-byte video engine (`0x461320`) into `+0x248`, then start playback.
-pub fn c_fe_state_video_player_init(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 19;
-        let frame = Frame::open(c, 0x20);
-        c.g[A1][0] = 0x0046_0000;
-        frame.save(c, S0, 0x10);
-        c.g[A1][0] = sx(0x0046_0000u32.wrapping_add(0x1320));
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A2][0] = 0;
-        c.g[A3][0] = 0;
-        c.g[A0][0] = 0x44;
-        call_ptr(c, 0x0031_7d70, 0x001d_2408)?;
-        c.g[A0][0] = c.g[V0][0];
-        call_ptr(c, 0x0025_33c8, 0x001d_2410)?;
-        let this = c.g[S0][0] as u32;
-        Addr(this).off(0x248).sw(c, c.g[V0][0]);
-        c.g[A0][0] = c.g[S0][0];
-        C_FE_STATE_VIDEO_PLAYER_START_PLAYBACK.call(c, 0x001d_241c)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `void cFEStateVideoPlayer_StartPlayback(cFEStateVideoPlayer* s)`
@@ -1949,126 +1841,6 @@ pub fn c_fe_state_preview_reward_dtor(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     });
-}
-
-// ---------------------------------------------------------------------------
-// Ports kept for later (no differential test yet; not in OVERRIDES).
-
-/// `cFEStateRewardGallery_RequestShapeLoad` (0x1cfe60): ask the bolt manager
-/// for the gallery's shape, or mark the request failed. Not listed: the
-/// acquired path runs `BoltFile_Acquire`, which is not boundable on test data.
-pub fn cfe_state_reward_gallery_request_shape_load(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x7c));
-        c.g[A0][0] = c.lh((c.g[A1][0] as u32).wrapping_add(0xc8));
-        c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0xcc));
-        c.g[S1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1a70));
-        let target = c.g[V0][0] as u32;
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, target, 0x001c_fe94)?;
-        if c.g[V0][0] == 0 {
-            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x48));
-            c.cycles += 4;
-            c.g[V1][0] = 0xffff_ffff_ffff_fffb;
-            c.g[V0][0] = c.g[V0][0] | 0x8;
-            c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x48), c.g[V0][0]);
-        } else {
-            c.cycles += 19;
-            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-            c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0xc8));
-            c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xcc));
-            let target = c.g[V0][0] as u32;
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x001c_feb0)?;
-            c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x50));
-            c.g[A0][0] = c.g[S1][0];
-            c.g[A2][0] = c.g[V0][0];
-            c.g[A3][0] = 0x9;
-            c.g[T0][0] = 0x1;
-            c.g[T1][0] = 0u64;
-            call_ptr(c, 0x0019_da10, 0x001c_fecc)?;
-            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x48));
-            c.g[A0][0] = 0xffff_ffff_ffff_fff7;
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x8ec), c.g[V0][0]);
-            c.g[V1][0] = c.g[V1][0] & c.g[A0][0];
-            c.g[V1][0] = c.g[V1][0] | 0x4;
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x48), c.g[V1][0]);
-        }
-        c.cycles += 5;
-        c.lq(16, frame.at(c, 0x20));
-        c.lq(17, frame.at(c, 0x10));
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void cFEStateRewardGallery_InitPages(self)` (0x1d0180): set the
-/// "has next / has previous" bits of the reward gallery from the loaded
-/// rewards and compute the page count.
-pub fn cfe_reward_gallery_init_pages(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        frame.save_ra(c, 0);
-        let this = c.g[A0][0];
-        c.g[S0][0] = this;
-        call_ptr(c, 0x0014_dc80, 0x001d_0198)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = 0xd;
-        call_ptr(c, 0x0014_dd58, 0x001d_01a4)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x0015_6a38, 0x001d_01b0)?;
-        let ready = c.g[V0][0] != 0;
-        c.g[V0][0] = Addr(p(c.g[S0][0] as u32, 0x48)).lw(c);
-        if !ready {
-            c.cycles += 8;
-            c.g[V1][0] = 0xffff_ffff_ffff_fffd;
-            c.g[A0][0] = c.g[S1][0];
-            c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-            c.g[V0][0] = c.g[V0][0] | 0x1;
-            c.sw(p(c.g[S0][0] as u32, 0x48), c.g[V0][0]);
-            call_ptr(c, 0x0015_6a10, 0x001d_01d0)?;
-        } else {
-            c.cycles += 13;
-            c.g[V1][0] = 0xffff_ffff_ffff_fffe;
-            c.g[A1][0] = Addr(p(c.g[S0][0] as u32, 8)).lw(c);
-            c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-            c.g[V0][0] = c.g[V0][0] | 0x2;
-            c.sw(p(c.g[S0][0] as u32, 0x48), c.g[V0][0]);
-            c.g[A0][0] = Addr(p(c.g[A1][0] as u32, 0xe0)).lh(c);
-            c.g[V0][0] = Addr(p(c.g[A1][0] as u32, 0xe4)).lw(c);
-            let target = c.g[V0][0] as u32;
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x001d_01fc)?;
-            c.g[V1][0] = Addr(p(c.g[S0][0] as u32, 0x5c)).lw(c);
-            c.g[V0][0] = Addr(p(c.g[S0][0] as u32, 0x68)).lw(c);
-            c.cycles += 6;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x1));
-            c.div(0, 2, 3);
-            c.g[V0][0] = c.lo[0];
-            c.sw(p(c.g[S0][0] as u32, 0x60), c.g[V0][0]);
-        }
-        frame.restore(c, S0, 0x20);
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------

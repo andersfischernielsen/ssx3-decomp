@@ -329,64 +329,6 @@ pub fn script_cmd_queue_pop(c: &mut Cpu) {
     });
 }
 
-/// `int ScriptCmdQueue_Push(self, const Cmd* cmd)` (0x283c80): append the
-/// command to the ring and flag the queue full when the index wraps to the
-/// tail.
-pub fn script_cmd_queue_push(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A1][0];
-        call_ptr(c, 0x0028_3c58, 0x00283c9c)?;
-        let full = c.g[V0][0] != 0;
-        c.g[V0][0] = 0;
-        if !full {
-            c.cycles += 24;
-            c.g[V0][0] = Addr(p(r32(c, S0), 0x90)).lw(c);
-            c.g[V1][0] = 0x1c;
-            c.g[A0][0] = c.g[S0][0];
-            c.mult(0, 5, 2, 3);
-            c.g[V0][0] = sx(p(r32(c, A1), r32(c, S0)));
-            c.ldl(6, p(r32(c, S1), 7));
-            c.ldr(6, r32(c, S1));
-            c.ldl(7, p(r32(c, S1), 0xf));
-            c.ldr(7, p(r32(c, S1), 8));
-            c.ldl(3, p(r32(c, S1), 0x17));
-            c.ldr(3, p(r32(c, S1), 0x10));
-            c.g[A1][0] = Addr(p(r32(c, S1), 0x18)).lw(c);
-            c.sdl(6, p(r32(c, V0), 7));
-            c.sdr(6, r32(c, V0));
-            c.sdl(7, p(r32(c, V0), 0xf));
-            c.sdr(7, p(r32(c, V0), 8));
-            c.sdl(3, p(r32(c, V0), 0x17));
-            c.sdr(3, p(r32(c, V0), 0x10));
-            Addr(p(r32(c, V0), 0x18)).sw(c, c.g[A1][0]);
-            c.g[A1][0] = Addr(p(r32(c, S0), 0x90)).lw(c);
-            call_ptr(c, 0x0028_3c60, 0x00283cf8)?;
-            c.g[V1][0] = Addr(p(r32(c, S0), 0x8c)).lw(c);
-            let wrapped = c.g[V0][0] != c.g[V1][0];
-            Addr(p(r32(c, S0), 0x90)).sw(c, c.g[V0][0]);
-            if !wrapped {
-                c.cycles += 2;
-                c.g[V0][0] = 1;
-                Addr(p(r32(c, S0), 0x94)).sw(c, c.g[V0][0]);
-            }
-        }
-        c.cycles += 1;
-        c.g[V0][0] = 1;
-        frame.restore(c, S0, 0x20);
-        c.cycles += 5;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // `ScriptMovie_Open` (0x002838e8).
 //

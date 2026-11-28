@@ -16,11 +16,9 @@ use crate::events::event_due;
 pub(crate) use crate::game::be::be::gp;
 pub(crate) use crate::game::dirtysock::tagsunk::sw;
 pub(crate) use crate::game::fe::feasyncfile::at_2 as at;
-pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 pub(crate) use crate::game::fe::feasyncfile::p as p_5;
 pub(crate) use crate::game::fe::feasyncfile::p as p_6;
 pub(crate) use crate::game::fe::feasyncfile::r;
-pub(crate) use crate::game::fe::feasyncfile::sb_r;
 pub(crate) use crate::game::fe::fepopup::oc508_vtable_dtor;
 pub(crate) use crate::game::fe::fepopupmisc::lb;
 pub(crate) use crate::game::fe::fepopupmisc::p_2;
@@ -30,7 +28,6 @@ pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
 pub(crate) use crate::game::main::gamestate::p_2 as p_3;
 pub(crate) use crate::game::main::gamestate::vslot;
 pub(crate) use crate::game::scripter::ssxscriptengine::p as p_4;
-pub(crate) use crate::game::ui::uiengine::lb_r;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -124,8 +121,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 pub(crate) mod callee {
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::LOC_STRING_TABLE_DTOR;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::FE_LOCALE_LOAD_TABLE;
 
     pub(crate) use crate::game::fe::fepopupmisc::callee::FE_LOCALE_UNLOAD_TABLE;
 
@@ -290,63 +285,6 @@ pub fn fe_locale_load_common_table(c: &mut Cpu) {
         call_ptr(c, 0x0019_59a8, 0x0019_5bd0)?;
         frame.restore_ra(c, 0);
         frame.close(c);
-        Ok(())
-    })
-}
-
-/// `func_00195DE0` (0x195de0): `FELocale_LoadGameTables`. Picks the table id
-/// `{0: 0xc, 1: 0xd, 2: 0xe, 3: 0xf, else -1}` from the language byte at
-/// `this+1`, marks the locale (`+0x58 = 2`) and loads that table (`0x1959a8`).
-/// Signature: `void load_game_tables(FELocale* this)`.
-pub fn fe_locale_load_game_tables(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        c.g[SP][0] = sx(low(c, SP).wrapping_sub(0x10));
-        c.g[V1][0] = 0x2;
-        c.sd(low(c, SP), c.g[RA][0]);
-        sb_r(c, A0, 0x58, c.g[V1][0]);
-        c.g[V0][0] = 0x1;
-        c.g[A2][0] = lb_r(c, A0, 0x1);
-        let one = c.g[A2][0] == c.g[V0][0];
-        c.g[A1][0] = u64::MAX;
-        if one {
-            c.cycles += 2;
-            c.g[A1][0] = 0xd;
-        } else {
-            c.cycles += 3;
-            let below = (c.g[A2][0] as i64) < 2;
-            c.g[V0][0] = 0x2;
-            if below {
-                c.cycles += 2;
-                if c.g[A2][0] == 0 {
-                    c.g[A1][0] = 0xc;
-                } else {
-                    c.cycles += 2;
-                }
-            } else {
-                c.cycles += 2;
-                let two = c.g[A2][0] == c.g[V0][0];
-                c.g[V0][0] = 0x3;
-                if two {
-                    c.cycles += 1;
-                    c.g[A1][0] = 0xe;
-                } else {
-                    c.cycles += 2;
-                    if c.g[A2][0] == c.g[V0][0] {
-                        c.g[A1][0] = 0xf;
-                    } else {
-                        c.cycles += 2;
-                    }
-                }
-            }
-        }
-        c.cycles += 5;
-        c.g[RA][0] = sx(0x0019_5e48);
-        callee::FE_LOCALE_LOAD_TABLE.call(c, 0x00195e48)?;
-        c.g[RA][0] = c.ld(low(c, SP));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(low(c, SP).wrapping_add(0x10));
-        c.pc = t;
         Ok(())
     })
 }

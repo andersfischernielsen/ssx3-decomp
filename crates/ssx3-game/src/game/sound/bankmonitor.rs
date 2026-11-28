@@ -19,12 +19,10 @@ use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::be::beprepoststate::ea;
-pub(crate) use crate::game::bx::bxstringctor::frame_less_return;
 pub(crate) use crate::game::dirtysock::tagsunk::arg;
 pub(crate) use crate::game::dirtysock::tagsunk::lw;
 pub(crate) use crate::game::fe::feasyncfile::at_5 as at_3;
 pub(crate) use crate::game::fe::feasyncfile::gp as gp_2;
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_3;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_6 as lw_3;
 pub(crate) use crate::game::fe::feasyncfile::lw_at_2 as lw_at;
@@ -49,7 +47,6 @@ pub(crate) use crate::game::sound::soundsys::oc1530_push_defaults;
 pub(crate) use crate::game::sound::soundsys::oc1530_push_head;
 pub(crate) use crate::game::visualfx::boardwakefx::at759;
 pub(crate) use crate::game::visualfx::worldlightman::deleting_dtor;
-pub(crate) use crate::game::wscript::wscriptman::sw;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
@@ -1042,8 +1039,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::BANK_MONITOR_KILL_TIMERS_BY_CALLBACK;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::MALLOC;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::MUSIC_PLAYER_RESUME;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::PATH_PLAT_FIND_BANK_SLOT as PATH_PLAT_FIND_BANK_SLOT_2;
@@ -1058,7 +1053,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SND_LOAD_QUEUE_CANCEL_BANK_2 as SND_LOAD_QUEUE_CANCEL_BANK_3;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::SONG_INSTANCE_CTOR;
     pub(crate) use crate::game::fe::feasyncfile::callee::SONG_INSTANCE_DTOR;
     pub(crate) use crate::game::fe::feasyncfile::callee::SONG_INSTANCE_PICK_RANDOM_LOOP;
 
@@ -1270,16 +1264,6 @@ pub(crate) mod callee {
     pub const BE_MISSION_INT_GET_COLLECTED_COUNT: Callee = Callee {
         addr: 0x0015_3498,
         f: ee::s01::f_00153498,
-    };
-
-    pub const ADF_DATA_SOURCE_SET_DATA: Callee = Callee {
-        addr: 0x0031_1290,
-        f: ee::s10::f_00311290,
-    };
-
-    pub const EA_FILE_LOAD_DECOMPRESSED: Callee = Callee {
-        addr: 0x003e_22f0,
-        f: ee::s14::f_003e22f0,
     };
 
     pub const GAME_ANIM_MAP_FIND_HASH: Callee = Callee {
@@ -4657,61 +4641,6 @@ pub fn music_player_load_loop_bank(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Sound platform.
 
-/// `int PATH_PlatSetAuxSend(int platform, int send, int level)` (0x2af4e0):
-/// set the auxiliary send on the platform's sound stream (or its channel when
-/// the platform has a direct voice), returning the previous value.
-pub fn path_plat_set_aux_send(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x50);
-        c.g[V0][0] = 0x004d_0000;
-        frame.save(c, S3, 0x30);
-        c.g[A0][0] = sx((c.g[A0][0] as u32) << 2);
-        frame.save(c, S2, 0x20);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x3e98));
-        frame.save(c, S1, 0x10);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        frame.save_ra(c, 0);
-        c.g[S3][0] = c.g[A1][0];
-        frame.save(c, S0, 0x40);
-        c.g[S2][0] = c.g[A2][0];
-        c.g[S0][0] = lw(c, c.g[A0][0] as u32);
-        let absent = c.g[S0][0] == 0;
-        c.g[S1][0] = 0xffff_ffff_ffff_fff8;
-        if !absent {
-            c.cycles += 5;
-            call_ptr(c, 0x003b_58a0, 0x002a_f524)?; // SND_Lock
-            c.g[V0][0] = Addr(p(c.g[S0][0] as u32, 0x64)).lb(c);
-            let direct = c.g[V0][0] != 0;
-            c.g[A1][0] = c.g[S3][0];
-            if direct {
-                c.cycles += 5;
-                c.g[A0][0] = lw(c, c.g[S0][0] as u32);
-                c.g[A2][0] = c.g[S2][0];
-                call_ptr(c, 0x003b_88c8, 0x002a_f53c)?; // SND_SetAuxSend
-            } else {
-                c.cycles += 3;
-                c.g[A0][0] = lw(c, c.g[S0][0] as u32);
-                c.g[A2][0] = c.g[S2][0];
-                call_ptr(c, 0x003b_8050, 0x002a_f550)?; // SNDSTRM_SetAuxSend
-            }
-            c.cycles += 3;
-            c.g[S1][0] = c.g[V0][0];
-            call_ptr(c, 0x003b_58d8, 0x002a_f558)?; // SND_Unlock
-            sw(c, p(c.g[S0][0] as u32, 0x10), c.g[S2][0]);
-        }
-        c.cycles += 8;
-        c.g[V0][0] = c.g[S1][0];
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// `SongInstance* SongInstance_dtor(this, flags)` (0x2b1f78): cancel the
 /// queued bank, stop the tracks and free the two owned buffers.
 pub fn song_instance_dtor(c: &mut Cpu) {
@@ -4828,140 +4757,6 @@ pub fn spch_create_instance(c: &mut Cpu) {
         frame.restore(c, S6, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
-        Ok(())
-    })
-}
-
-// ---------------------------------------------------------------------------
-// Song instance allocation.
-
-/// `SongInstance* SongInstance_Create(...)` (0x2b1b98): allocate a 0xc4-byte
-/// song instance from the named pool and construct it from the caller's nine
-/// arguments (the ninth is passed on the stack).
-pub fn song_instance_create(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 46;
-        let frame = Frame::open(c, 0xa0);
-        frame.save(c, S3, 0x60);
-        let a0 = c.g[A0][0];
-        let a1 = c.g[A1][0];
-        let a2 = c.g[A2][0];
-        let a3 = c.g[A3][0];
-        let t0 = c.g[T0][0];
-        let t1 = c.g[T1][0];
-        let t2 = c.g[T2][0];
-        let t3 = c.g[T3][0];
-        frame.save(c, S0, 0x90);
-        // The low byte of t0, sign-extended.
-        c.g[S0][0] = sx(((t0 as u32) << 24) as i32 as u32);
-        frame.save(c, S2, 0x70);
-        frame.save(c, S4, 0x50);
-        c.g[S2][0] = a0;
-        frame.save(c, S5, 0x40);
-        c.g[S4][0] = a2;
-        frame.save(c, S1, 0x80);
-        c.g[S5][0] = a3;
-        frame.save(c, S7, 0x20);
-        frame.save(c, S6, 0x30);
-        c.g[S6][0] = t1;
-        c.g[S7][0] = t2;
-        c.g[S3][0] = a1;
-        frame.save_ra(c, 0x10);
-        c.g[S1][0] = t3;
-        c.g[S0][0] = sx((r(c, S0) as i32 >> 24) as u32);
-
-        c.g[A1][0] = sx(0x0048_33e0);
-        c.g[A0][0] = 0xc4;
-        c.g[A2][0] = 0;
-        c.g[RA][0] = sx(0x002b_1bfc);
-        c.g[A3][0] = 0;
-        call_ptr(c, callee::MALLOC, 0x002b_1bfc)?;
-
-        c.sw(r(c, SP), c.g[S1][0]);
-        c.g[A1][0] = c.g[S2][0];
-        c.g[A2][0] = c.g[S3][0];
-        c.g[A3][0] = c.g[S4][0];
-        c.g[T0][0] = c.g[S5][0];
-        c.g[T1][0] = c.g[S0][0];
-        c.g[T2][0] = c.g[S6][0];
-        c.g[T3][0] = c.g[S7][0];
-        c.g[RA][0] = sx(0x002b_1c24);
-        c.g[A0][0] = c.g[V0][0];
-        callee::SONG_INSTANCE_CTOR.call(c, 0x002b_1c24)?;
-
-        frame.restore(c, 16, 0x90);
-        frame.restore(c, 17, 0x80);
-        frame.restore(c, 18, 0x70);
-        frame.restore(c, 19, 0x60);
-        frame.restore(c, 20, 0x50);
-        frame.restore(c, 21, 0x40);
-        frame.restore(c, 22, 0x30);
-        frame.restore(c, 23, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-// ---------------------------------------------------------------------------
-// PATH platform.
-
-/// `void PATH_PlatInit(PATH_Plat* p, void* a, void* b)` (0x2ae048): clear the
-/// 24 platform path records (`+0x18`, `+8`, `+4`, `0` set to -1), the `+8`
-/// field of the parallel table to -1, publish both tables, install the tick
-/// callback and create the PATH sound streams.
-pub fn path_plat_init(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        c.g[SP][0] = sx(r(c, SP).wrapping_sub(0x10));
-        c.sd(r(c, SP), c.g[RA][0]);
-        // v0 = 0x4d3ef8 (record table), v1 = 0x4d3e98 (parallel table).
-        c.g[V0][0] = sx(0x004d_3ef8);
-        c.g[V1][0] = sx(0x004d_3e98);
-        c.g[A3][0] = c.g[A0][0];
-        c.g[A2][0] = u64::MAX;
-        c.g[A0][0] = 0x17;
-        loop {
-            c.cycles += 9;
-            c.sw(r(c, V1), 0);
-            c.g[A0][0] = sx(r(c, A0).wrapping_sub(1));
-            c.sw(p(r(c, V0), 0x8), c.g[A2][0]);
-            c.g[V1][0] = sx(r(c, V1).wrapping_add(4));
-            c.sw(p(r(c, V0), 0x4), c.g[A2][0]);
-            c.sw(r(c, V0), c.g[A2][0]);
-            c.sw(p(r(c, V0), 0x18), 0);
-            let more = (c.g[A0][0] as i64) >= 0;
-            c.g[V0][0] = sx(r(c, V0).wrapping_add(0x28));
-            if !more {
-                c.cycles += 27;
-                c.g[A0][0] = c.g[A1][0];
-                c.sw(gp_3(c, 0x6a8), c.g[A3][0]);
-                c.g[RA][0] = sx(0x002a_e0a4);
-                c.sw(gp_3(c, 0x6ac), c.g[A1][0]);
-                call_ptr(c, 0x003b_5910, 0x002a_e0a4)?;
-                c.g[A0][0] = sx(0x002a_e020);
-                c.g[A1][0] = 0x5;
-                c.g[RA][0] = sx(0x002a_e0b8);
-                c.g[A2][0] = 0x64;
-                call_ptr(c, 0x003e_57f8, 0x002a_e0b8)?;
-                c.g[A2][0] = sx(0x003e_6070);
-                c.g[A1][0] = sx(0x0041_75c8);
-                c.g[A0][0] = sx(0x0025_2fa0);
-                c.g[V1][0] = sx(0x0025_26b8);
-                c.g[V0][0] = sx(0x002a_e000);
-                c.g[RA][0] = c.ld(r(c, SP));
-                c.sw(gp_3(c, 0x690), c.g[A2][0]);
-                c.sw(gp_3(c, 0x694), c.g[A1][0]);
-                c.sw(gp_3(c, 0x69c), c.g[A0][0]);
-                c.sw(gp_3(c, 0x6a0), c.g[V1][0]);
-                c.sw(gp_3(c, 0x6a4), c.g[V0][0]);
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_e070);
-            }
-        }
-        frame_less_return(c, 0x10);
         Ok(())
     })
 }
@@ -31121,50 +30916,6 @@ pub fn path_skip_cond_block(c: &mut Cpu) {
     ret(c);
 }
 
-/// `void PATH_SkipRemainingActions(PATHAction *a, PATHAction *end)`
-/// (0x3d0c20): sets the done bit (0x4000000) of each action record from
-/// `a + 0x10` up to `end`, stopping at the first record of another type.
-#[allow(dead_code)]
-pub fn path_skip_remaining_actions(c: &mut Cpu) {
-    c.cycles += 4;
-    c.g[A0][0] = abi::addu(c.g[A0][0], 0x10);
-    c.g[V0][0] = abi::sltu(c.g[A1][0], c.g[A0][0]);
-    let past_end = c.g[V0][0] != 0;
-    c.g[V0][0] = 0x1;
-    if !past_end {
-        c.cycles += 3;
-        c.g[V1][0] = Addr(r32(c, A0).wrapping_add(0x9)).lbu(c);
-        let first_is_one = c.g[V1][0] == c.g[V0][0];
-        c.g[A2][0] = 0x400_0000;
-        if !first_is_one {
-            c.cycles += 3;
-            c.g[V1][0] = 0x1;
-            c.g[V0][0] = Addr(r32(c, A0).wrapping_add(0x8)).lw(c);
-            loop {
-                c.cycles += 6;
-                c.g[V0][0] |= c.g[A2][0];
-                let done = c.g[V0][0];
-                Addr(r32(c, A0).wrapping_add(0x8)).sw(c, done);
-                c.g[A0][0] = abi::addu(c.g[A0][0], 0x10);
-                if abi::sltu(c.g[A1][0], c.g[A0][0]) != 0 {
-                    break;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = Addr(r32(c, A0).wrapping_add(0x9)).lbu(c);
-                if c.g[V0][0] == c.g[V1][0] {
-                    break;
-                }
-                c.g[V0][0] = Addr(r32(c, A0).wrapping_add(0x8)).lw(c);
-                if event_due(c) {
-                    deliver_event_here(c, 0x003d_0c48);
-                }
-            }
-        }
-    }
-    c.cycles += 2;
-    ret(c);
-}
-
 /// `int PATH_GetTrackStatus(int id)` (0x3d0ca0): the status of the track
 /// `PATH_FindTrack(id)` finds.
 pub fn path_get_track_status(c: &mut Cpu) {
@@ -31500,192 +31251,6 @@ pub fn path_broadcast_event(c: &mut Cpu) {
         frame.restore(c, S7, 0x30);
         frame.restore_ra(c, 0x20);
         frame.close(c);
-        Ok(())
-    })
-}
-
-/// One row of `PATH_StopAllTracks`: for the map `i` (the 0x928-byte slot at
-/// `i`), when its player mask and loaded flag fit and the map is selected,
-/// stops every track on its list. Ends with the 1578 tail (+1 cycle) unless
-/// it returns early (the caller's 157c tail follows either way).
-pub(crate) fn stop_tracks_row(c: &mut Cpu, mask: u64, i: u64) -> Flow {
-    c.cycles += 5;
-    c.mult(0, 5, 4, 2);
-    c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_add(0x0051_7644));
-    c.g[V1][0] = Addr(c.g[V0][0] as u32).lw(c);
-    if c.g[V1][0] == 0 {
-        c.cycles += 1;
-        return Ok(());
-    }
-    c.cycles += 8;
-    c.g[V0][0] = 0x0051_7640;
-    c.g[V1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-    c.g[V1][0] = Addr(c.g[V1][0] as u32).lw(c);
-    let player = c.g[V1][0];
-    c.g[V0][0] = player & !0x0fff_ffffu64;
-    c.g[V0][0] &= mask;
-    if c.g[V0][0] == 0 {
-        c.cycles += 1;
-        return Ok(());
-    }
-    c.g[V0][0] = player & 0x0f00_0000;
-    c.cycles += 3;
-    c.g[V0][0] &= mask;
-    if c.g[V0][0] == 0 {
-        return Ok(());
-    }
-    c.cycles += 4;
-    c.g[A0][0] = i;
-    SELECT_MAP_OC1104.call(c, 0x003d_1530)?;
-    if c.g[V0][0] == 0 {
-        return Ok(());
-    }
-    c.cycles += 4;
-    c.g[V0][0] = Addr(CURRENT_MAP_OC1104).lw(c);
-    let mut j: u64 = 0;
-    loop {
-        c.cycles += 5;
-        c.g[V1][0] = sx((j as u32) << 2);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        let voice = Addr((c.g[V0][0] as u32).wrapping_add(0x58)).lw(c);
-        if voice == 0 {
-            j += 1;
-        } else {
-            c.cycles += 4;
-            c.g[A0][0] = Addr((voice as u32).wrapping_add(0x54)).lw(c);
-            call_ptr(c, 0x002a_f838, 0x003d_1564)?;
-            Addr((voice as u32).wrapping_add(0x36)).sh(c, u64::MAX);
-            j += 1;
-        }
-        c.cycles += 3;
-        c.g[V0][0] = (j < 24) as u64;
-        let more = c.g[V0][0] != 0;
-        c.g[V0][0] = Addr(CURRENT_MAP_OC1104).lw(c);
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x003d_1548);
-            }
-            continue;
-        }
-        break;
-    }
-    c.cycles += 1;
-    Ok(())
-}
-
-/// The map loop of `PATH_StopAllTracks`: rows 0..4, then the exit that clears
-/// the selection.
-pub(crate) fn stop_tracks_loop(c: &mut Cpu, mask: u64) -> Flow {
-    c.g[V0][0] = 0x0928;
-    let mut i: u64 = 0;
-    loop {
-        c.g[A0][0] = i;
-        stop_tracks_row(c, mask, i)?;
-        i += 1;
-        c.g[A0][0] = i;
-        c.cycles += 3;
-        c.g[V0][0] = ((i as i64) < 4) as u64;
-        let more = c.g[V0][0] != 0;
-        c.g[V0][0] = 0x0928;
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x003d_14e8);
-            }
-            continue;
-        }
-        break;
-    }
-    c.cycles += 3;
-    c.g[V0][0] = 0x0045_0000;
-    Addr(CURRENT_MAP_OC1104).sw(c, 0);
-    Addr(CURRENT_ID_OC1104).sw(c, 0);
-    Ok(())
-}
-
-/// `void PATH_StopAllTracks(uint mask)` (0x3d1470): stops every track on the
-/// selected path maps whose player mask fits, then clears the selection.
-/// Does nothing when the path system is not set up or no map is selected.
-#[allow(dead_code)]
-pub fn path_stop_all_tracks(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0xa0);
-        c.g[V1][0] = 0x0045_0000;
-        frame.save(c, S4, 0x50);
-        frame.save(c, S0, 0x90);
-        frame.save(c, S1, 0x80);
-        frame.save(c, S2, 0x70);
-        frame.save(c, S3, 0x60);
-        frame.save(c, S5, 0x40);
-        frame.save(c, S6, 0x30);
-        frame.save(c, S7, 0x20);
-        frame.save(c, FP, 0x10);
-        c.g[V0][0] = Addr(PATH_FLAG_OC1104).lbu(c);
-        let mask = c.g[A0][0];
-        frame.save_ra(c, 0);
-        if c.g[V0][0] == 0 {
-            c.cycles += 1;
-        } else {
-            c.cycles += 4;
-            c.g[V1][0] = 0x0045_0000;
-            c.g[V0][0] = Addr(CURRENT_ID_OC1104).lw(c);
-            if c.g[V0][0] == 0 {
-                c.cycles += 4;
-                c.g[A0][0] = u64::MAX;
-                SELECT_MAP_OC1104.call(c, 0x003d_14c4)?;
-                let found = c.g[V0][0] != 0;
-                c.g[V0][0] = 0x0051_0000;
-                if found {
-                    c.cycles += 7;
-                    stop_tracks_loop(c, mask)?;
-                }
-                c.cycles += 1;
-            }
-        }
-        c.cycles += 11;
-        frame.restore(c, S4, 0x50);
-        frame.restore(c, S0, 0x90);
-        frame.restore(c, S1, 0x80);
-        frame.restore(c, S2, 0x70);
-        frame.restore(c, S3, 0x60);
-        frame.restore(c, S5, 0x40);
-        frame.restore(c, S6, 0x30);
-        frame.restore(c, S7, 0x20);
-        frame.restore(c, FP, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `PATH_FatalExit` (0x3d1608): sets the path result to -1, calls `exit(0)`
-/// and falls into `PATH_DebugPrintf`. Not registered: the callee is the real
-/// `exit` (no override slot to gate a fake on), so it has no differential
-/// test. Kept as the port for when `exit` is replaced.
-#[allow(dead_code)]
-pub fn path_fatal_exit(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 20;
-        c.g[V0][0] = u64::MAX;
-        let frame = Frame::open(c, 0x90);
-        c.g[V1][0] = 0x0045_0000;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = 0;
-        spill_gpr_oc1104(c, frame, 0x58, A1);
-        Addr(CURRENT_ID_OC1104).sw(c, u64::MAX);
-        spill_gpr_oc1104(c, frame, 0x60, A2);
-        spill_gpr_oc1104(c, frame, 0x68, A3);
-        spill_gpr_oc1104(c, frame, 0x70, T0);
-        spill_gpr_oc1104(c, frame, 0x78, T1);
-        spill_gpr_oc1104(c, frame, 0x80, T2);
-        spill_gpr_oc1104(c, frame, 0x88, T3);
-        frame.save_fpr(c, 12, 0x48);
-        frame.save_fpr(c, 14, 0x4c);
-        frame.save_fpr(c, 16, 0x50);
-        frame.save_fpr(c, 18, 0x54);
-        call_ptr(c, 0x0041_1310, 0x003d_1654)?;
-        c.pc = 0x003d_1658;
-        path_debug_printf(c);
         Ok(())
     })
 }

@@ -39,7 +39,6 @@ pub(crate) use crate::game::fe::festateloadhint::p_3;
 pub(crate) use crate::game::fe::festateloadhint::sqsp;
 pub(crate) use crate::game::fe::festatenethelppopup::fe_state_screen_init;
 pub(crate) use crate::game::fe::festateprofile::off842;
-pub(crate) use crate::game::fe::festaterewards::lw_3 as lw_2;
 pub(crate) use crate::game::fe::ovstatepause::p;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::lw;
 pub(crate) use crate::game::main::gamemode::gpo;
@@ -49,7 +48,6 @@ pub(crate) use crate::game::main::gamemode::sp_2;
 pub(crate) use crate::game::scripter::ssxscriptengine::low;
 pub(crate) use crate::game::scripter::ssxscriptengine::sw_at;
 pub(crate) use crate::game::sound::bankmonitor::leave;
-pub(crate) use crate::game::wscript::wscriptman::lw_4 as lw_3;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -499,10 +497,7 @@ pub(crate) mod addr {
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
-pub(crate) mod table_callee {
-
-    pub(crate) use crate::game::fe::festaterewards::table_callee::UI_SCREEN_ADD_OBJECT;
-}
+pub(crate) mod table_callee {}
 
 // ---------------------------------------------------------------------------
 // cFEState constructors.
@@ -1056,148 +1051,6 @@ pub fn c_fe_state_options_open_reset_popup(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `void cFEStateOptionsDeviceSelect_v33(self)` (0x18e478): open the device
-/// select popup once, with the mode selected from the four option flags.
-pub fn cfe_state_options_device_select_v33(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = lw_2(c, S0, 0x1ac);
-        let done = c.g[V0][0] != 0;
-        c.g[V0][0] = 1;
-        if !done {
-            c.cycles += 21;
-            c.g[V1][0] = lw_2(c, S0, 0x10);
-            c.g[T2][0] = 2;
-            c.g[A2][0] = lw_2(c, S0, 0x1bc);
-            c.g[A1][0] = c.g[S0][0];
-            c.g[T1][0] = Addr(c.g[V1][0] as u32).lw(c);
-            c.g[V0][0] = lw_2(c, S0, 0x1e4);
-            c.g[A2][0] = c.g[A2][0] ^ 1;
-            c.g[T0][0] = lw_2(c, T1, 0x4);
-            c.g[A2][0] = (c.g[A2][0] < 1) as u64;
-            c.g[V0][0] = c.g[V0][0] ^ 1;
-            c.g[V1][0] = lw_2(c, S0, 0x1b4);
-            if c.g[V0][0] == 0 {
-                c.g[A2][0] = 0;
-            }
-            c.g[A3][0] = lw_2(c, S0, 0x230);
-            c.g[A0][0] = Addr(c.g[T0][0] as u32).off(0x28).lh(c);
-            if c.g[V1][0] == 0 {
-                c.g[A2][0] = 0;
-            }
-            c.g[V0][0] = lw_2(c, T0, 0x2c);
-            if c.g[A3][0] != 0 {
-                c.g[A2][0] = c.g[T2][0];
-            }
-            c.g[A0][0] = sx((c.g[T1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, c.g[V0][0] as u32, 0x0018_e4e0)?;
-            let created = c.g[V0][0] == 0;
-            c.g[A1][0] = c.g[V0][0];
-            if !created {
-                c.cycles += 3;
-                c.g[A0][0] = lw_2(c, S0, 0x10);
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
-                call_ptr(c, table_callee::UI_SCREEN_ADD_OBJECT, 0x0018_e4f4)?;
-            }
-        }
-        c.cycles += 5;
-        frame.restore_ra(c, 0);
-        Addr(c.g[S0][0] as u32).off(0x1ac).sw(c, c.g[V0][0]);
-        frame.restore(c, S0, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `int cFEStateOptions_OnWidgetNotify(cFEState*, void* widget, int event,
-/// int index)` (0x188c68): map the widget events 6/7 onto the page's flag
-/// word, or return 0x100/0x101 for the other ids.
-pub fn c_fe_state_options_on_widget_notify(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S1, 0x20);
-        frame.save(c, S2, 0x10);
-        c.g[S1][0] = c.g[A2][0];
-        frame.save(c, S0, 0x30);
-        c.g[S2][0] = c.g[A0][0];
-        c.g[V0][0] = (c.g[S1][0] < 0xa) as u64;
-        let big = c.g[V0][0] == 0;
-        frame.save_ra(c, 0);
-        let mut done = false;
-        if !big {
-            c.cycles += 3;
-            c.g[V0][0] = (c.g[S1][0] < 8) as u64;
-            let low = c.g[V0][0] != 0;
-            c.g[V0][0] = 6;
-            if !low {
-                c.cycles += 2;
-                c.g[V0][0] = 0x100;
-                done = true;
-            }
-        } else {
-            c.cycles += 1;
-            c.g[V0][0] = 6;
-        }
-        if !done {
-            c.cycles += 2;
-            let not_six = c.g[S1][0] != c.g[V0][0];
-            c.g[V0][0] = 7;
-            let mut hit = false;
-            if !not_six {
-                c.cycles += 9;
-                c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(0x74));
-                c.g[A1][0] = c.g[A3][0];
-                call_ptr(c, 0x0039_7870, 0x0018_8cb8)?; // UIList_GetAt
-                c.g[A0][0] = 0x004a_0000;
-                c.g[S0][0] = lw_3(c, p(c.g[V0][0] as u32, 0x38));
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1530));
-                call_ptr(c, 0x0031_7670, 0x0018_8cc8)?; // StrHash
-                if c.g[S0][0] == c.g[V0][0] {
-                    c.g[A0][0] = lw_3(c, p(c.g[S2][0] as u32, 0x4c));
-                    hit = true;
-                } else {
-                    c.cycles += 1;
-                    c.g[V0][0] = 7;
-                }
-            }
-            if hit {
-                c.cycles += 3;
-                c.g[V1][0] = 0x101;
-                c.g[V0][0] = 1;
-                if lw_3(c, c.g[A0][0] as u32) != 0 {
-                    c.g[V0][0] = c.g[V1][0];
-                }
-            } else {
-                c.cycles += 2;
-                if c.g[S1][0] != c.g[V0][0] {
-                    c.g[V0][0] = 0x101;
-                } else {
-                    c.cycles += 1;
-                    c.g[A0][0] = lw_3(c, p(c.g[S2][0] as u32, 0x4c));
-                    c.cycles += 3;
-                    c.g[V1][0] = 0x101;
-                    c.g[V0][0] = 1;
-                    if lw_3(c, c.g[A0][0] as u32) != 0 {
-                        c.g[V0][0] = c.g[V1][0];
-                    }
-                }
-            }
-        }
-        c.cycles += 6;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
 }
 
 /// `void cFEStateOptionsDeviceSelect_v38(self, flag)` (0x18e2c0): if the

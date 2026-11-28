@@ -15,6 +15,27 @@ crates (`archive/crate-split.md`).
 **Machine limits (8 GB):** one heavy process at a time: a build (`-j 4`) or
 one headless run, never two runs or a run during a build.
 
+## Running without the generated code
+
+Every one of the game's EE functions has a hand-written port, and no production
+code runs a generated body, so the game runs on the hand-written crates alone.
+`generated/ee` (the translated game, never committed) is needed only by the
+differential tests, which compare each port with its generated body, and by
+`SSX3_SHADOW`.
+
+```sh
+python3 tools/ee_skeleton.py write      # skeleton of generated/ee: same API, bodies panic
+python3 tools/setup.py --stubs-only
+cargo build --profile game -p ssx3 --bins
+```
+
+The skeleton is made from `generated/ee-symbols.tsv` (names only; `ee_skeleton.py
+dump` refreshes it from the real code). With it the replay in `integrate_wave.py
+gate` and the `SSX3_EVENT` runs finish and leave the baseline RAM; a body that
+still ran would panic with its address. `python3 tools/prod_generated.py --check`
+(CI) fails if production code uses a generated body, and the test
+`every_function_has_a_port` fails if a function has no registered port.
+
 ## Headless runs
 
 `target/game/ssx3-headless FRAMES [--shot-every N]` runs without a window,
@@ -27,7 +48,7 @@ deterministically (fixed RTC). Common variables:
 | `SSX3_RAM_DUMP=file` | The 32 MiB of EE RAM at exit, for A/B comparisons |
 | `SSX3_EVENT=BRA2` (`SSX3_RIDER=moby`) | Boot straight into an event, racing at about frame 400 (`crates/ssx3-game/src/event_boot.rs`; codes in `options.md`, `SSX3_EVENT=list`) |
 | `SSX3_SKIP_MOVIES=0` | Play the boot movies (headless skips them by default) |
-| `SSX3_DEBUG_LENSFX_VIS=1` | The generated light-visibility query instead of the native one (deterministic everywhere) |
+| `SSX3_DEBUG_LENSFX_VIS=1` | The ported light-visibility query (`LensFX_v04`) instead of the native one (deterministic everywhere) |
 
 The reference race: `tools/scenarios.py input p1_race_snow_jam`, or the
 classic `1600:0008:8,2000:4000:8,2500:4000:8,2700:4000:8,2900:4000:8,3100:4000:8,3300:4000:8,3500:4000:8,3700:4000:8,4250:4000:8,4600:4000:3000`

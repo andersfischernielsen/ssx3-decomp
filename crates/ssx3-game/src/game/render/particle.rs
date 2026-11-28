@@ -736,9 +736,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::movie::movieplayer::callee::PACK_POSITION;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::LINE_STRIP_ADD_VERTEX;
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::LINE_STRIP_CLOSE;
-
     pub(crate) use crate::game::sound::bankmonitor::callee::TEX_MAN_FREE_TEXTURE;
 
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::GRAPHICS_MAN_EMPTY_HOOK;
@@ -6980,57 +6977,6 @@ pub fn ps2_graphics_man_emit_model_lighting(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Line strips.
-
-/// `void LineStrip_Begin(LineStrip* ctx, void* v, void* pos)` (0x3850a8):
-/// close the current strip, then start a new batch of vertices at `ctx->p`.
-pub fn line_strip_begin(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x10);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(p(r32(c, S0), 8)).lw(c);
-        c.g[S2][0] = c.g[A2][0];
-        if c.g[V0][0] == 0 {
-            c.cycles += 5;
-            c.g[V0][0] = Addr(p(r32(c, S0), 4)).lw(c);
-            c.g[V1][0] = sx(r32(c, V0).wrapping_add(0x20));
-            Addr(p(r32(c, S0), 8)).sw(c, c.g[V0][0]);
-            Addr(p(r32(c, S0), 4)).sw(c, c.g[V1][0]);
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(p(r32(c, S0), 0xc)).lw(c);
-            if c.g[V0][0] == 0 {
-                c.g[V1][0] = Addr(p(r32(c, S0), 4)).lw(c);
-            } else {
-                c.cycles += 2;
-                c.g[A0][0] = c.g[S0][0];
-                callee::LINE_STRIP_CLOSE.call(c, 0x0038_50f8)?;
-                c.cycles += 1;
-                c.g[V1][0] = Addr(p(r32(c, S0), 4)).lw(c);
-            }
-        }
-        c.cycles += 14;
-        c.g[A0][0] = c.g[S0][0];
-        Addr(p(r32(c, S0), 0x10)).sw(c, 0);
-        c.g[A1][0] = c.g[S1][0];
-        c.g[V0][0] = sx(r32(c, V1).wrapping_add(0x30));
-        c.g[A2][0] = c.g[S2][0];
-        Addr(p(r32(c, S0), 4)).sw(c, c.g[V0][0]);
-        Addr(p(r32(c, S0), 0xc)).sw(c, c.g[V1][0]);
-        callee::LINE_STRIP_ADD_VERTEX.call(c, 0x0038_511c)?;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void* RailTube_ctor(RailTube* self, void* owner)` (0x372520): set the
 /// vtable and owner; the first time, fill the 262-entry rail-vertex ring

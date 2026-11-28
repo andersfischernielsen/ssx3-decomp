@@ -20,8 +20,6 @@ pub(crate) use crate::game::ai::computer::sd;
 pub(crate) use crate::game::be::beprepoststate::ea;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw as lw_4;
 pub(crate) use crate::game::dirtysock::tagsunk::gp_3 as gp;
-pub(crate) use crate::game::fe::feasyncfile::at as at_2;
-pub(crate) use crate::game::fe::feasyncfile::gp_12 as gp_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_9 as lw_6;
 pub(crate) use crate::game::fe::feasyncfile::lw_at_2 as lw_at;
 pub(crate) use crate::game::fe::feasyncfile::sw_7 as sw_3;
@@ -518,11 +516,8 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::FLOAT_TO_UINT;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_DELETE;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::RCMP_DECODE_FRAME;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::RCMP_FRAME_NUMBER;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::WSCRIPT_CACHE_NODE_DTOR;
 
     pub(crate) use crate::game::fe::fepopup::callee::C003B1300;
     pub(crate) use crate::game::fe::fepopup::callee::C003B2360;
@@ -7504,75 +7499,6 @@ pub fn world_reset_lights(c: &mut Cpu) {
     })
 }
 
-/// `void cWScriptCache_dtor(cWScriptCache* self, int flags)` (0x3ac8f0):
-/// destroy the script nodes of the cache backwards, free the node array,
-/// clear the global cache and, with bit 0 of `flags`, delete the object.
-pub fn c_w_script_cache_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x40);
-        let self_ = abi::arg(c, 0);
-        let flags = abi::arg64(c, 1);
-        frame.save(c, S1, 0x20);
-        frame.save(c, S2, 0x10);
-        c.g[S1][0] = sx(self_);
-        frame.save(c, S0, 0x30);
-        c.g[S2][0] = flags;
-        frame.save_ra(c, 0);
-        c.g[A1][0] = c.lw(at_2(c, S1, 4));
-        let empty = c.g[A1][0] == 0;
-        c.g[V0][0] = 0xc;
-        if !empty {
-            c.cycles += 5;
-            c.g[V1][0] = c.lw(r32(c, A1).wrapping_sub(0x10));
-            c.mult(0, 4, 3, 2);
-            c.g[S0][0] = sx(r32(c, A0).wrapping_add(r32(c, A1)));
-            if c.g[A1][0] == c.g[S0][0] {
-                c.g[A0][0] = c.lw(at_2(c, S1, 4));
-            } else {
-                c.cycles += 1;
-                c.g[S0][0] = sx(r32(c, S0).wrapping_sub(0xc));
-                loop {
-                    c.cycles += 6;
-                    c.g[A1][0] = 0;
-                    c.g[A0][0] = c.g[S0][0];
-                    call_ptr(c, callee::WSCRIPT_CACHE_NODE_DTOR, 0x003a_c93c)?;
-                    c.g[V0][0] = c.lw(at_2(c, S1, 4));
-                    let more = c.g[V0][0] != c.g[S0][0];
-                    c.g[S0][0] = sx(r32(c, S0).wrapping_sub(0xc));
-                    if !more {
-                        c.cycles += 1;
-                        c.g[A0][0] = c.lw(at_2(c, S1, 4));
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x003a_c930);
-                    }
-                }
-            }
-            c.cycles += 2;
-            c.g[A0][0] = sx(r32(c, A0).wrapping_sub(0x10));
-            call_ptr(c, callee::OPERATOR_DELETE, 0x003a_c954)?;
-        }
-        c.cycles += 3;
-        c.g[V0][0] = c.g[S2][0] & 1;
-        let no_free = c.g[V0][0] == 0;
-        c.sw(gp_2(c, 0x1720), 0);
-        if !no_free {
-            c.cycles += 2;
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, callee::OPERATOR_DELETE, 0x003a_c968)?;
-        }
-        c.cycles += 6;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `sWSItem* PS2_SONY_CODEC_INTERNAL_GetPicture(sWSPool* self, ...)`
 /// (0x3b0fb8): pop the first free frame, decode into the work buffer and bump
 /// the frame counter.
@@ -7699,118 +7625,6 @@ pub fn mpeg2_picture_spatial_scalable_extension(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `MPEG2_group_of_pictures_header()` (0x3b16e0): read the group-of-pictures
-/// header fields from the bit reader.
-pub fn mpeg2_group_of_pictures_header(c: &mut Cpu) {
-    'b_3b171c: {
-        c.cycles += 7;
-        c.g[V0][0] = 0x510000;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-        c.g[V1][0] = 0x510000;
-        c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_sub(0x5f78));
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x69b8));
-        let t = c.g[A0][0] != c.g[V1][0];
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        if t {
-            break 'b_3b171c;
-        } else {
-            c.cycles += 8;
-            c.g[V1][0] = 0x450000;
-            c.g[A1][0] = 0x450000;
-            c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_sub(0x3c84));
-            c.g[A0][0] = 0x450000;
-            c.g[V1][0] = 0x1;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
-            c.sw((c.g[A0][0] as u32).wrapping_sub(0x3c80), c.g[V1][0]);
-            c.sw((c.g[A1][0] as u32).wrapping_sub(0x3c88), c.g[V0][0]);
-            break 'b_3b171c;
-        }
-    }
-    c.cycles += 35;
-    c.g[RA][0] = sx(0x003b1724);
-    c.g[A0][0] = 0x1;
-    c.pc = 0x003b1300;
-    ee::s13::MPEG2_Get_Bits(c);
-    if c.pc != 0x003b1724 {
-        return;
-    }
-    c.g[V1][0] = 0x510000;
-    c.g[A0][0] = 0x5;
-    c.g[RA][0] = sx(0x003b1734);
-    c.sw((c.g[V1][0] as u32).wrapping_sub(0x69d8), c.g[V0][0]);
-    c.pc = 0x003b1300;
-    ee::s13::MPEG2_Get_Bits(c);
-    if c.pc != 0x003b1734 {
-        return;
-    }
-    c.g[V1][0] = 0x510000;
-    c.g[A0][0] = 0x6;
-    c.g[RA][0] = sx(0x003b1744);
-    c.sw((c.g[V1][0] as u32).wrapping_sub(0x69d4), c.g[V0][0]);
-    c.pc = 0x003b1300;
-    ee::s13::MPEG2_Get_Bits(c);
-    if c.pc != 0x003b1744 {
-        return;
-    }
-    c.g[V1][0] = 0x510000;
-    c.g[A0][0] = 0x490000;
-    c.sw((c.g[V1][0] as u32).wrapping_sub(0x69d0), c.g[V0][0]);
-    c.g[RA][0] = sx(0x003b1758);
-    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x5468));
-    c.pc = 0x003b2360;
-    ee::s13::MPEG2_marker_bit(c);
-    if c.pc != 0x003b1758 {
-        return;
-    }
-    c.g[RA][0] = sx(0x003b1760);
-    c.g[A0][0] = 0x6;
-    c.pc = 0x003b1300;
-    ee::s13::MPEG2_Get_Bits(c);
-    if c.pc != 0x003b1760 {
-        return;
-    }
-    c.g[V1][0] = 0x510000;
-    c.g[A0][0] = 0x6;
-    c.g[RA][0] = sx(0x003b1770);
-    c.sw((c.g[V1][0] as u32).wrapping_sub(0x69cc), c.g[V0][0]);
-    c.pc = 0x003b1300;
-    ee::s13::MPEG2_Get_Bits(c);
-    if c.pc != 0x003b1770 {
-        return;
-    }
-    c.g[V1][0] = 0x510000;
-    c.g[A0][0] = 0x1;
-    c.g[RA][0] = sx(0x003b1780);
-    c.sw((c.g[V1][0] as u32).wrapping_sub(0x69c8), c.g[V0][0]);
-    c.pc = 0x003b1300;
-    ee::s13::MPEG2_Get_Bits(c);
-    if c.pc != 0x003b1780 {
-        return;
-    }
-    c.g[V1][0] = 0x510000;
-    c.g[A0][0] = 0x1;
-    c.g[RA][0] = sx(0x003b1790);
-    c.sw((c.g[V1][0] as u32).wrapping_sub(0x69c4), c.g[V0][0]);
-    c.pc = 0x003b1300;
-    ee::s13::MPEG2_Get_Bits(c);
-    if c.pc != 0x003b1790 {
-        return;
-    }
-    c.g[V1][0] = 0x510000;
-    c.g[RA][0] = sx(0x003b179c);
-    c.sw((c.g[V1][0] as u32).wrapping_sub(0x69c0), c.g[V0][0]);
-    c.pc = 0x003b1988;
-    ee::s13::MPEG2_extension_and_user_data(c);
-    if c.pc != 0x003b179c {
-        return;
-    }
-    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-    let t = c.g[RA][0] as u32;
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-    c.pc = t;
-    return;
 }
 
 /// `cWScriptCache_Alloc(self, count)` (0x3ac800): resize the world script

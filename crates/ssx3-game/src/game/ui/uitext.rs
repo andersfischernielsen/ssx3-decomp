@@ -30,9 +30,6 @@ pub(crate) use crate::game::main::gamemode::low;
 pub(crate) use crate::game::main::gamemode::lw_r;
 pub(crate) use crate::game::main::gamemode::sp_2;
 pub(crate) use crate::game::main::gamemode::sw_r;
-pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
-pub(crate) use crate::game::main::gamestate::p_2 as p_3;
-pub(crate) use crate::game::main::gamestate::vslot;
 pub(crate) use crate::game::scripter::ssxscriptengine::p as p_4;
 pub(crate) use crate::game::scripter::ssxscriptengine::p_2 as p;
 pub(crate) use crate::game::util::menu::p as p_9;
@@ -641,59 +638,6 @@ pub fn cui_text_scroll_set_text_id(c: &mut Cpu) {
         let t = low(c, RA);
         c.g[SP][0] = sx(low(c, SP).wrapping_add(0x20));
         c.pc = t;
-        Ok(())
-    })
-}
-
-/// `void cUITextScroll_RefreshText(self)` (0x3a1360): re-resolve the text id
-/// (`self+0xc0`) through the UI object chain and replace the wide string,
-/// then relayout the widget.
-pub fn cuitextscroll_refresh_text(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        let self_ = r32(c, A0);
-        c.g[S0][0] = c.g[A0][0];
-        let id = lw_at(c, p_3(self_, 0xc0));
-        if id == 0 {
-            frame.restore(c, 16, 0x10);
-        } else {
-            c.cycles += 6;
-            c.g[V0][0] = lw_at(c, p_3(self_, 0x5c));
-            c.g[V1][0] = lw_at(c, p_3(c.g[V0][0] as u32, 0xd0));
-            c.g[A0][0] = lw_at(c, p_3(c.g[V1][0] as u32, 0x10));
-            c.g[A2][0] = lw_at(c, p_3(c.g[A0][0] as u32, 0x10));
-            if c.g[A2][0] == 0 {
-                frame.restore(c, 16, 0x10);
-            } else {
-                c.cycles += 7;
-                c.g[V1][0] = lw_at(c, p_3(c.g[A2][0] as u32, 4));
-                let func = vslot(c, c.g[V1][0], 0x20, V0);
-                c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, func, 0x003a_13a8)?;
-                let text = c.g[V0][0];
-                c.g[A1][0] = text;
-                if text != 0 {
-                    c.cycles += 2;
-                    c.g[A0][0] = c.g[S0][0];
-                    c.g[A1][0] = text;
-                    call_ptr(c, 0x003a_1cf0, 0x003a_13b8)?;
-                    c.g[A1][0] = text;
-                }
-                c.cycles += 7;
-                c.g[V0][0] = lw_at(c, p_3(r32(c, S0), 8));
-                c.g[A1][0] = 1;
-                let func = vslot(c, c.g[V0][0], 0x28, V1);
-                c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, func, 0x003a_13d0)?;
-                frame.restore(c, 16, 0x10);
-            }
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
         Ok(())
     })
 }

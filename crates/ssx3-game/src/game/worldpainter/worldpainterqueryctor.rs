@@ -13,8 +13,6 @@ use crate::call::Unwound;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_2;
-pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::intersect::aifwddiff::gp;
 pub(crate) use crate::game::intersect::worldsphtree::at;
 pub(crate) use crate::game::intersect::worldsphtree::fpu;
@@ -59,8 +57,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // Callees and fixed addresses.
 
 pub(crate) mod callee {
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::FREE;
 
     pub(crate) use crate::game::intersect::worldsphtree::callee::WORLD_PAINTER_LOOKUP_CELL;
 
@@ -403,97 +399,6 @@ pub fn world_painter_query_lookup_cell(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // World painter query list.
-
-/// `void WorldPainterQuery_dtor(WorldPainterQuery* q, int free)` (0x2c06c0):
-/// unlink the query from the painter's list (`gp_2+0x790`), release its payload
-/// and optionally free it.
-pub fn world_painter_query_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x30);
-        'outer: {
-            'mid: {
-                'first: {
-                    frame.save(c, S0, 0x20);
-                    frame.save(c, S1, 0x10);
-                    c.g[V0][0] = sx(0x0048_3e00);
-                    let this = r(c, A0);
-                    c.g[S0][0] = sx(this);
-                    c.g[S1][0] = c.g[A1][0];
-                    frame.save_ra(c, 0);
-                    Addr(p(this, 4)).sw(c, c.g[V0][0]);
-                    c.g[RA][0] = sx(0x002c_06ec);
-                    c.g[A0][0] = Addr(this).lw(c);
-                    call_ptr(c, callee::FREE, 0x002c_06ec)?;
-                    c.g[V1][0] = Addr(gp_2(c, 0x790)).lw(c);
-                    if c.g[V1][0] != c.g[S0][0] {
-                        c.g[V0][0] = Addr(p(r(c, V1), 0x14)).lw(c);
-                        break 'first;
-                    }
-                    c.cycles += 5;
-                    c.g[V0][0] = Addr(p(r(c, S0), 0x14)).lw(c);
-                    c.g[A1][0] = c.g[S1][0] & 1;
-                    c.g[A0][0] = sx(0x0048_0000);
-                    Addr(gp_2(c, 0x790)).sw(c, c.g[V0][0]);
-                    break 'mid;
-                }
-                'second: {
-                    c.cycles += 3;
-                    c.g[A1][0] = c.g[S1][0] & 1;
-                    let hit = c.g[V0][0] == c.g[S0][0];
-                    c.g[A0][0] = sx(0x0048_0000);
-                    if hit {
-                        break 'second;
-                    }
-                    c.cycles += 2;
-                    c.g[V1][0] = Addr(p(r(c, V1), 0x14)).lw(c);
-                    loop {
-                        c.cycles += 7;
-                        c.g[V0][0] = Addr(p(r(c, V1), 0x14)).lw(c);
-                        if c.g[V0][0] == c.g[S0][0] {
-                            break 'second;
-                        }
-                        c.g[V1][0] = Addr(p(r(c, V1), 0x14)).lw(c);
-                        if event_due(c) {
-                            deliver_event_here(c, 0x002c_0720);
-                        }
-                    }
-                }
-                c.cycles += 2;
-                let empty = c.g[V1][0] == 0;
-                c.g[V0][0] = sx(p(r(c, A0), 0x5d30));
-                if empty {
-                    break 'outer;
-                }
-                c.cycles += 2;
-                c.g[V0][0] = Addr(p(r(c, S0), 0x14)).lw(c);
-                Addr(p(r(c, V1), 0x14)).sw(c, c.g[V0][0]);
-                break 'mid;
-            }
-            c.cycles += 1;
-            c.g[V0][0] = sx(p(r(c, A0), 0x5d30));
-        }
-        'tail: {
-            c.cycles += 2;
-            let keep = c.g[A1][0] == 0;
-            Addr(p(r(c, S0), 4)).sw(c, c.g[V0][0]);
-            if keep {
-                break 'tail;
-            }
-            c.cycles += 2;
-            c.g[RA][0] = sx(0x002c_0760);
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, callee::FREE, 0x002c_0760)?;
-            break 'tail;
-        }
-        c.cycles += 5;
-        frame.restore(c, 16, 0x20);
-        frame.restore(c, 17, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void* WorldPainterQuery_ctor(void* self, u32 kind)` (0x2c0408): stores the
 /// vtable (0x483e00), the float at gp-0x4288 (twice) and the query kind (low

@@ -1686,11 +1686,6 @@ pub(crate) mod callee {
         f: ee::s07::ReplayCache_Free,
     };
 
-    pub const REPLAY_SNAPSHOT_EMPTY_HOOK_B: Callee = Callee {
-        addr: 0x0026_ed90,
-        f: ee::s07::Replay_SnapshotEmptyHookB,
-    };
-
     pub const REPLAY_RESTORE_SNAPSHOT: Callee = Callee {
         addr: 0x0026_db88,
         f: ee::s07::Replay_RestoreSnapshot,
@@ -2217,26 +2212,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002ca4c8,
     };
 
-    pub const AVALANCHE_FREE_HISTORIES: Callee = Callee {
-        addr: 0x002d_9a80,
-        f: ee::s09::f_002d9a80,
-    };
-
-    pub const AVALANCHE_BAKE_GROUP: Callee = Callee {
-        addr: 0x002d_9660,
-        f: ee::s09::f_002d9660,
-    };
-
-    pub const AVALANCHE_EXPORT_HISTORY_FILES: Callee = Callee {
-        addr: 0x002d_8258,
-        f: ee::s09::f_002d8258,
-    };
-
-    pub const AVALANCHE_LOAD_HISTORY_FILE: Callee = Callee {
-        addr: 0x002d_87d0,
-        f: ee::s09::f_002d87d0,
-    };
-
     pub const SNOW_BOX_RESET: Callee = Callee {
         addr: 0x002e_4f10,
         f: ee::s09::f_002e4f10,
@@ -2307,11 +2282,6 @@ pub(crate) mod callee {
 
     pub const C_LUNO_TABLE_DTOR: u32 = 0x0022_4df0;
 
-    pub const MEMSET_3: Callee = Callee {
-        addr: 0x0041_6210,
-        f: ee::s15::f_00416210,
-    };
-
     pub const STR_HASH_4: Callee = Callee {
         addr: 0x0031_7670,
         f: ee::s10::f_00317670,
@@ -2320,26 +2290,6 @@ pub(crate) mod callee {
     pub const SPRINTF_6: Callee = Callee {
         addr: 0x0041_7828,
         f: ee::s15::f_00417828,
-    };
-
-    pub const FORMAT_TAGGED: Callee = Callee {
-        addr: 0x002c_2580,
-        f: ee::s08::f_002c2580,
-    };
-
-    pub const BE_NEW_PLAYER_INT_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_5970,
-        f: ee::s01::BENewPlayerInt_GetInstance,
-    };
-
-    pub const BE_CHAR_INT_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_7f78,
-        f: ee::s01::BECharInt_GetInstance,
-    };
-
-    pub const BE_BAGT_INT_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_f900,
-        f: ee::s01::BEBAGTInt_GetInstance,
     };
 
     pub const C_MEM_MAN_ALLOC: Callee = Callee {
@@ -2358,20 +2308,6 @@ pub(crate) mod callee {
     };
 
     // Front-end back-end interface accessors.
-    pub const CBE_GET_INTERFACE: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::f_0014dd58,
-    };
-
-    pub const GET_CHAR_ID: Callee = Callee {
-        addr: 0x0014_7488,
-        f: ee::s01::f_00147488,
-    };
-
-    pub const GET_ALT_CHAR: Callee = Callee {
-        addr: 0x0014_74c8,
-        f: ee::s01::f_001474c8,
-    };
 
     // The GM handler.
 

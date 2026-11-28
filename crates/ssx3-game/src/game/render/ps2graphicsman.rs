@@ -24,7 +24,6 @@ pub(crate) use crate::game::fe::fepopup::lq;
 pub(crate) use crate::game::fe::fepopup::lw_9 as lw_3;
 pub(crate) use crate::game::fe::fepopup::sq;
 pub(crate) use crate::game::fe::fepopup::sw_4 as sw_2;
-pub(crate) use crate::game::fe::festaterewards::lw_3 as lw_2;
 pub(crate) use crate::game::fe::festatetrophyroom::r;
 pub(crate) use crate::game::fe::festatetrophyroom::Ops;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::p;
@@ -141,9 +140,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::ai::rider::callee::TEX_MAN_EVICT_TEXTURE;
-    pub(crate) use crate::game::ai::rider::callee::VRAM_HEAP_FREE_TEXTURE_BLOCKS;
-
     pub(crate) use crate::game::fe::fepopup::callee::C00366CE0;
     pub(crate) use crate::game::fe::fepopup::callee::C003684F0;
     pub(crate) use crate::game::fe::fepopup::callee::C0038F460;
@@ -159,10 +155,7 @@ pub(crate) mod callee {
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
-pub(crate) mod table_callee {
-
-    pub(crate) use crate::game::fe::festaterewards::table_callee::UPLOAD_TEXTURE_PIXELS;
-}
+pub(crate) mod table_callee {}
 
 // ---------------------------------------------------------------------------
 // Texture manager.
@@ -675,119 +668,6 @@ pub fn graphics_man_set_color_mask(c: &mut Cpu) {
             }
             break;
         }
-        Ok(())
-    })
-}
-
-/// `void TexMan_UpdateTextureData(self, index, data, clut, unused, upload)`
-/// (0x367d20): upload the texture and/or CLUT pixels and then evict the slot.
-pub fn tex_man_update_texture_data(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S2, 0x20);
-        frame.save(c, S1, 0x30);
-        c.g[S2][0] = c.g[A1][0];
-        frame.save(c, S3, 0x10);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = sx((c.g[S2][0] as u32) << 2);
-        frame.save(c, S0, 0x40);
-        c.g[V0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[V1][0] = Addr(c.g[SP][0] as u32).off(0x58).lw(c);
-        c.g[A1][0] = c.g[A2][0];
-        c.g[S0][0] = Addr(c.g[V0][0] as u32).off(0x8).lw(c);
-        let no_upload = c.g[V1][0] == 0;
-        c.g[S3][0] = Addr(c.g[SP][0] as u32).off(0x50).lw(c);
-        if !no_upload {
-            c.cycles += 2;
-            if c.g[A1][0] != 0 {
-                c.cycles += 3;
-                c.g[A0][0] = lw_2(c, S0, 0x1c);
-                c.g[A2][0] = lw_2(c, S0, 0x10);
-                call_ptr(c, table_callee::UPLOAD_TEXTURE_PIXELS, 0x0036_7d70)?;
-            }
-            c.cycles += 2;
-            let no_clut = c.g[S3][0] == 0;
-            c.g[A2][0] = 4;
-            if !no_clut {
-                c.cycles += 5;
-                c.g[V0][0] = lw_2(c, S0, 0x18);
-                c.g[A0][0] = lw_2(c, S0, 0x20);
-                c.g[A1][0] = c.g[S3][0];
-                c.g[A2][0] = sx((c.g[A2][0] as u32) << ((c.g[V0][0] as u32) & 31));
-                call_ptr(c, table_callee::UPLOAD_TEXTURE_PIXELS, 0x0036_7d8c)?;
-            }
-        }
-        c.cycles += 10;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[S2][0];
-        callee::TEX_MAN_EVICT_TEXTURE.call(c, 0x0036_7d98)?;
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void TexMan_EvictTexture(self, index)` (0x369098): free the slot's VRAM
-/// blocks and clear the three cached slot indices.
-pub fn tex_man_evict_texture(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x20);
-        c.g[V0][0] = sx((c.g[A1][0] as u32) << 2);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[A0][0] = u64::MAX;
-        c.g[V0][0] = Addr(c.g[V0][0] as u32).off(0x8).lw(c);
-        c.g[V1][0] = Addr(c.g[V0][0] as u32).off(0x28).lw(c);
-        let unused = c.g[V1][0] == c.g[A0][0];
-        c.g[V1][0] = 1;
-        if !unused {
-            c.cycles += 4;
-            c.g[V1][0] = Addr(c.g[V0][0] as u32).off(0xc).lw(c);
-            c.g[V0][0] = 9;
-            if c.g[V1][0] == c.g[V0][0] {
-                c.cycles += 3;
-                c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4350));
-                callee::VRAM_HEAP_FREE_TEXTURE_BLOCKS.call(c, 0x0036_90ec)?;
-                c.g[A0][0] = u64::MAX;
-            } else {
-                c.cycles += 4;
-                c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1f60));
-                callee::VRAM_HEAP_FREE_TEXTURE_BLOCKS.call(c, 0x0036_90dc)?;
-                c.g[A0][0] = u64::MAX;
-            }
-            c.cycles += 1;
-            c.g[V1][0] = 1;
-        }
-        c.cycles += 1;
-        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1f50));
-        loop {
-            c.cycles += 7;
-            Addr(c.g[V0][0] as u32).sw(c, c.g[A0][0]);
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(1));
-            let more = (c.g[V1][0] as i64) >= 0;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(4));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0036_90f8);
-            }
-        }
-        c.cycles += 6;
-        c.g[V0][0] = u64::MAX;
-        frame.restore_ra(c, 0);
-        Addr(c.g[S0][0] as u32).off(0x1f54).sw(c, c.g[V0][0]);
-        frame.restore(c, S0, 0x10);
-        frame.close(c);
         Ok(())
     })
 }

@@ -11,14 +11,12 @@ use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::fe::all_in_one_fe::oc999_yn_dtor;
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_3;
 pub(crate) use crate::game::fe::feasyncfile::gp_13 as gp_2;
 pub(crate) use crate::game::fe::feasyncfile::gp_3 as gp_m2;
 pub(crate) use crate::game::fe::feasyncfile::lh_r;
 pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 pub(crate) use crate::game::fe::feasyncfile::lw_at_2 as lw_at;
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
-pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::fe::festateloadhint::accept_key_6;
 pub(crate) use crate::game::fe::festatetrophyroom::handle_list_key;
 pub(crate) use crate::game::movie::movieplayer::at;
@@ -197,15 +195,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::rider::callee::GAME_UI_OPEN_SCREEN;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::FE_STRING_HASH;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::OVERLAY_UPDATE_CALLEE;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_LAUNCH_THREAD;
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_LOOKUP_VALUE;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_SET_OBJECT_VALUE;
 
     pub(crate) use crate::game::movie::movieplayer::callee::MEM_ALLOC_NAMED;
 
@@ -600,72 +589,6 @@ pub fn game_ui_open_finish_screen(c: &mut Cpu) {
     })
 }
 
-/// `OVScreenYNDialogQuitGame_Update` (0x20dbd0): the quit-game yes/no dialog
-/// update: run the overlay update and toggle the option thread's value.
-pub fn ov_screen_yn_dialog_quit_game_update(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[RA][0] = sx(0x0020_dbe4);
-        c.g[S0][0] = c.g[A0][0];
-        callee::OVERLAY_UPDATE_CALLEE.call(c, 0x0020_dbe4)?;
-        c.g[V1][0] = Addr(gp_3(c, -0x204)).lw(c);
-        if c.g[V1][0] != 0 {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(p(r(c, V1), 0x68)).lw(c);
-            let zero68 = c.g[V0][0] == 0;
-            c.g[A0][0] = 0;
-            if zero68 {
-                c.cycles += 1;
-                c.g[A0][0] = 1;
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = Addr(p(r(c, V1), 0x64)).lw(c);
-                if c.g[V0][0] == 0 {
-                    c.cycles += 1;
-                    c.g[A0][0] = 1;
-                }
-            }
-            c.cycles += 2;
-            if c.g[A0][0] != 0 {
-                c.cycles += 10;
-                c.g[A0][0] = 0x0047_0000;
-                c.g[RA][0] = sx(0x0020_dc20);
-                c.g[A0][0] = sx(0x0047_0000u32.wrapping_sub(0x1fb0));
-                call_ptr(c, callee::FE_STRING_HASH, 0x0020_dc20)?;
-                c.g[A0][0] = Addr(p(r(c, S0), 0x40)).lw(c);
-                c.g[RA][0] = sx(0x0020_dc2c);
-                c.g[A1][0] = c.g[V0][0];
-                call_ptr(c, callee::UI_SCREEN_LOOKUP_VALUE, 0x0020_dc2c)?;
-                c.g[A1][0] = c.g[V0][0];
-                c.g[V0][0] = 0xffff;
-                let is_ffff = c.g[A1][0] == c.g[V0][0];
-                c.g[A1][0] = c.g[A1][0] & 0xffff;
-                if !is_ffff {
-                    c.cycles += 3;
-                    c.g[A0][0] = Addr(p(r(c, S0), 0x40)).lw(c);
-                    c.g[RA][0] = sx(0x0020_dc48);
-                    c.g[A2][0] = 1;
-                    call_ptr(c, callee::UI_SCREEN_LAUNCH_THREAD, 0x0020_dc48)?;
-                }
-                c.cycles += 5;
-                c.g[A0][0] = Addr(p(r(c, S0), 0x10)).lw(c);
-                c.g[A1][0] = 1;
-                c.g[RA][0] = sx(0x0020_dc58);
-                c.g[A0][0] = sx(r(c, A0).wrapping_add(0x18));
-                call_ptr(c, callee::UI_SCREEN_SET_OBJECT_VALUE, 0x0020_dc58)?;
-            }
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void cOVStateOverlay_Init(self)` (0x20a380): initialise the online
 /// overlay state, asking the current race manager's overlay object (if any)
 /// to take effect.
@@ -743,91 +666,6 @@ pub fn cov_state_overlay_init(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Replay start.
-
-/// `void Replay_BeginPlayback(Replay* self, int a1, int a2, int a3)`
-/// (0x26f8a0): start the replay from a snapshot unless one is already
-/// running, then switch the replay cameras and tell the audio system.
-pub fn replay_begin_playback(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x40);
-        frame.save(c, S1, 0x30);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x20);
-        c.g[S1][0] = c.g[A2][0];
-        frame.save(c, S3, 0x10);
-        c.g[S2][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(r32(c, S0)).lw(c);
-        c.g[V0][0] = sx(r32(c, V0).wrapping_sub(0xe));
-        c.g[V0][0] = (c.g[V0][0] < 2u64) as u64;
-        c.g[V0][0] = c.g[V0][0] ^ 1;
-        let busy = c.g[V0][0] == 0;
-        c.g[S3][0] = c.g[A3][0];
-        if !busy {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(p(r32(c, S0), 0x608)).lw(c);
-            if c.g[V0][0] == 0 {
-                c.cycles += 3;
-                call_ptr(c, 0x0026_f7f8, 0x0026_f8f0)?;
-            }
-            c.cycles += 13;
-            c.g[A1][0] = 7;
-            call_ptr(c, 0x0026_f4a0, 0x0026_f8fc)?;
-            Addr(p(r32(c, S0), 0x618)).sw(c, 0);
-            c.g[A1][0] = c.g[S2][0];
-            Addr(p(r32(c, S0), 0x61c)).sw(c, 0);
-            c.g[A0][0] = c.g[S0][0];
-            Addr(p(r32(c, S0), 0x620)).sw(c, c.g[S1][0]);
-            call_ptr(c, 0x0027_02f8, 0x0026_f914)?;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = 1;
-            call_ptr(c, 0x0027_03f0, 0x0026_f920)?;
-            if c.g[S1][0] != 0 {
-                c.cycles += 4;
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, 0x0026_ef30, 0x0026_f930)?;
-            } else {
-                c.cycles += 2;
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, 0x0026_ee68, 0x0026_f940)?;
-            }
-            c.cycles += 2;
-            let have_a2 = c.g[S1][0] != 0;
-            c.lq(S0, frame.at(c, 0x40));
-            if have_a2 {
-                c.cycles += 1;
-                c.lq(S1, frame.at(c, 0x30));
-            } else {
-                c.cycles += 2;
-                let have_a3 = c.g[S3][0] != 0;
-                c.lq(S1, frame.at(c, 0x30));
-                if !have_a3 {
-                    c.cycles += 4;
-                    call_ptr(c, 0x0028_b180, 0x0026_f958)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    call_ptr(c, 0x0028_f200, 0x0026_f960)?;
-                    c.cycles += 1;
-                    c.lq(S0, frame.at(c, 0x40));
-                    c.cycles += 1;
-                    c.lq(S1, frame.at(c, 0x30));
-                }
-            }
-        } else {
-            c.cycles += 1;
-            c.lq(S0, frame.at(c, 0x40));
-            c.cycles += 1;
-            c.lq(S1, frame.at(c, 0x30));
-        }
-        c.cycles += 5;
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 pub(crate) mod game_ui {}
 

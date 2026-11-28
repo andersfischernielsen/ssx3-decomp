@@ -1103,16 +1103,6 @@ pub(crate) mod callee {
         f: ee::s07::ScriptEngine_ListAddChoice,
     };
 
-    pub const C00278F38: Callee = Callee {
-        addr: 0x00278f38,
-        f: ee::s07::ScriptEngine_ListPrepare,
-    };
-
-    pub const C00278F68: Callee = Callee {
-        addr: 0x00278f68,
-        f: ee::s07::ScriptEngine_ListStart,
-    };
-
     pub const C00281ED8: Callee = Callee {
         addr: 0x00281ed8,
         f: ee::s07::ScriptEngine_ScriptDbDtor,
@@ -1133,19 +1123,9 @@ pub(crate) mod callee {
         f: ee::s07::ScriptMovie_dtor,
     };
 
-    pub const C0028B180: Callee = Callee {
-        addr: 0x0028b180,
-        f: ee::s07::SSXAudioSystem_GetInstance,
-    };
-
     pub const C0028BB10: Callee = Callee {
         addr: 0x0028bb10,
         f: ee::s07::SndBankMan_dtor,
-    };
-
-    pub const C0028E8C0: Callee = Callee {
-        addr: 0x0028e8c0,
-        f: ee::s07::SSXAudioSystem_HandleMusicEvent,
     };
 
     pub const C002913D8: Callee = Callee {
@@ -3809,86 +3789,6 @@ pub fn ckeyboard_popup_move_down_from_row4(c: &mut Cpu) {
             }
         }
     });
-}
-
-// ---------------------------------------------------------------------------
-// Popup confirm.
-
-/// `void cFEPopupConfirm_LayoutTitle(self, Desc* desc)` (0x1c8678): lay out
-/// the confirm dialog's title / body from the descriptor and relayout it.
-pub fn cfepopupconfirm_layout_title(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0x10);
-        c.g[A3][0] = Addr(p(r32(c, S0), 0x7c)).lw(c);
-        if c.g[A3][0] == 0 {
-            c.lq(S0, frame.at(c, 0x30));
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(p(r32(c, A1), 0xc)).lw(c);
-            let no_desc = c.g[V0][0] == 0;
-            c.g[S1][0] = sx(p(r32(c, A1), 0xc));
-            if !no_desc {
-                c.cycles += 26;
-                c.g[A1][0] = c.g[A3][0];
-                c.g[A2][0] = c.g[S1][0];
-                call_ptr(c, 0x001c_8050, 0x001c_86b0)?;
-                c.g[A2][0] = Addr(p(r32(c, S0), 0x7c)).lw(c);
-                c.g[A1][0] = 1;
-                c.g[V0][0] = Addr(p(r32(c, A2), 8)).lw(c);
-                c.g[A0][0] = Addr(p(r32(c, V0), 0x48)).lh(c);
-                c.g[V1][0] = Addr(p(r32(c, V0), 0x4c)).lw(c);
-                let f = r32(c, V1);
-                c.g[A0][0] = sx(p(r32(c, A2), r32(c, A0)));
-                call_ptr(c, f, 0x001c_86cc)?;
-                c.g[A1][0] = Addr(p(r32(c, S0), 0x7c)).lw(c);
-                c.g[A3][0] = c.g[SP][0];
-                c.g[A2][0] = c.g[S1][0];
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, 0x001c_8320, 0x001c_86e0)?;
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = sx(p(r32(c, S0), 0x260));
-                c.g[A2][0] = c.g[SP][0];
-                call_ptr(c, 0x001c_9b68, 0x001c_86f0)?;
-                c.lwc1(0, p(r32(c, S0), 0x264));
-                c.g[AT][0] = 0x40a00000;
-                c.mtc1(1, 1);
-                c.g[V0][0] = Addr(p(r32(c, S0), 0x2cc)).lw(c);
-                c.add_s(0, 0, 1);
-                let no_align = c.g[V0][0] == 0;
-                c.swc1(0, p(r32(c, S0), 0x264));
-                if !no_align {
-                    c.cycles += 7;
-                    c.g[A0][0] = c.g[S0][0];
-                    c.mtc1(0, 12);
-                    c.g[A1][0] = Addr(p(r32(c, A0), 0x7c)).lw(c);
-                    c.g[A2][0] = 0x11;
-                    call_ptr(c, 0x001c_8930, 0x001c_8720)?;
-                    c.lq(S0, frame.at(c, 0x30));
-                }
-            } else {
-                c.cycles += 6;
-                c.g[V0][0] = Addr(p(r32(c, A3), 8)).lw(c);
-                c.g[A1][0] = 0;
-                c.g[A0][0] = Addr(p(r32(c, V0), 0x48)).lh(c);
-                c.g[V1][0] = Addr(p(r32(c, V0), 0x4c)).lw(c);
-                let f = r32(c, V1);
-                c.g[A0][0] = sx(p(r32(c, A3), r32(c, A0)));
-                call_ptr(c, f, 0x001c_8740)?;
-            }
-            c.cycles += 1;
-            c.lq(S0, frame.at(c, 0x30));
-        }
-        c.cycles += 4;
-        frame.restore(c, S1, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------

@@ -428,42 +428,6 @@ pub fn input_map_init(c: &mut Cpu) {
     })
 }
 
-/// `void InputMap_CreateParser(InputMap* self, name, arg)` (0x320db0):
-/// allocate a 0x109ec-byte parser from the game heap and construct it.
-pub fn input_map_create_parser(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 26;
-        open(c, 0x40);
-        c.g[A3][0] = 0u64;
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[S0][0] = c.g[A1][0];
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[S2][0] = c.g[A0][0];
-        c.g[S1][0] = c.g[A2][0];
-        c.g[A1][0] = 0x490000;
-        c.g[A0][0] = 0x10000;
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x22f0));
-        c.g[A0][0] = c.g[A0][0] | 0x9ec;
-        c.g[RA][0] = sx(0x0032_0dec);
-        c.g[A2][0] = 0x100;
-        call_ptr(c, 0x0031_7d70, 0x0032_0dec)?;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[S1][0];
-        c.g[RA][0] = sx(0x0032_0dfc);
-        c.g[A0][0] = c.g[V0][0];
-        call_ptr(c, 0x0032_1428, 0x0032_0dfc)?;
-        c.sw((c.g[S2][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        close(c, 0x40);
-        Ok(())
-    })
-}
-
 /// `void InputParser_Error(InputParser* self, const char* fmt, ...)`
 /// (0x321500): format the parser's name and the message into a local buffer
 /// and flag the parser as failed.
@@ -1184,78 +1148,6 @@ pub(crate) const COMPILE_BINDINGS: [(u32, u32, &str); 205] = [
     (0x00227bb8, 0x0047a7b8, "ReplayMenuDown"),
     (0x00227bcc, 0x0047a7c8, "ReplayTimeLine"),
 ];
-
-/// `void InputMap_LoadFromFile(void *self, const char *path)` (0x226b60),
-/// `cSSXApp_loadInputMap` in the reference. Reads the map file at `path`
-/// (its `#include`s expanded) into a new 0x18-byte `InputMap` initialised for
-/// 205 bindings, frees the text, compiles the bindings and purges the file.
-/// Returns the map in v0.
-///
-/// Not registered in `OVERRIDES`: the first callee,
-/// `cInputPreProcessor_loadFileSize` (0x325f48, `InputPreproc_Run` in the
-/// generated code), reads the file through the resumable preprocessor. It has
-/// no override slot, so a test cannot fake it, and running it on test data
-/// does not stay bounded.
-pub fn input_map_load_from_file(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x40);
-        c.g[A0][0] = c.g[SP][0];
-        frame.save(c, S1, 0x30);
-        frame.save_ra(c, 0x20);
-        // `size` out-parameter in the frame.
-        c.g[A2][0] = sx(frame.at(c, 0x10));
-        call_ptr(c, 0x0032_5f48, 0x0022_6b7c)?;
-        c.g[S1][0] = c.g[V0][0];
-
-        // `new InputMap` (0x18 bytes, tagged str_InputMap), then `init(205)`.
-        c.g[A2][0] = 0;
-        c.g[A3][0] = 0;
-        c.g[A1][0] = STR_INPUT_MAP;
-        c.g[A0][0] = 0x18;
-        call_ptr(c, 0x0031_7d70, 0x0022_6b98)?;
-        c.g[S0][0] = c.g[V0][0];
-        c.g[A1][0] = 0xcd;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0032_0ca0, 0x0022_6ba8)?;
-
-        // loadMapFile(map, data, size): the size is read back from the frame.
-        c.g[A2][0] = Addr(frame.at(c, 0x10)).lw(c);
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[S1][0];
-        call_ptr(c, 0x0032_0db0, 0x0022_6bb8)?;
-
-        // Free the text when the loader returned one.
-        c.g[A2][0] = 0x0048_0000;
-        if c.g[S1][0] != 0 {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, 0x0031_7e98, 0x0022_6bc8)?;
-            c.g[A2][0] = 0x0048_0000;
-        }
-        c.cycles += 1032;
-
-        // compileMap(map, index, name) for every binding; a1 and a2 are left
-        // as the last call set them.
-        for (index, &(ret, name, _)) in COMPILE_BINDINGS.iter().enumerate() {
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = index as u64;
-            c.g[A2][0] = sx(name);
-            call_ptr(c, 0x0032_0e18, ret)?;
-        }
-
-        // purgeMapFile(map); the result is the map.
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0032_0f10, 0x0022_7bd4)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S0, 0x40);
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `EA_MemFree(void*)` (0x317e98).
 pub(crate) const IM_EA_MEM_FREE: Callee = Callee {

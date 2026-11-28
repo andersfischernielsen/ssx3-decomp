@@ -1421,12 +1421,10 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::BE_GET_SOMETHING;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::GET_LANGUAGE_MASK;
-    pub(crate) use crate::game::fe::feasyncfile::callee::INI_GET_CHAR;
+
     pub(crate) use crate::game::fe::feasyncfile::callee::INI_PARSER_EXPECT;
     pub(crate) use crate::game::fe::feasyncfile::callee::INI_PARSER_GET_CHAR;
     pub(crate) use crate::game::fe::feasyncfile::callee::INI_PARSER_NEXT_SECTION;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::INI_SKIP_WHITESPACE;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::IS_DJ_SPEECH_ON;
 
@@ -1471,8 +1469,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::render::particle::callee::INI_PARSER_SKIP_TO_EOL;
 
     pub(crate) use crate::game::render::particle::callee::SND_SPU_MEM_SET_BASE;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::CROWD_AUDIO_INSTANCE_REMOVE_ALL_SOURCES as CROWD_AUDIO_INSTANCE_REMOVE_ALL_SOURCES_2;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::GET_RACE_MAN;
 
@@ -6716,58 +6712,6 @@ pub fn ssx_audio_system_stop_rider_loops(c: &mut Cpu) {
     })
 }
 
-/// `func_002A4C28` (0x2a4c28): `CrowdAudio_AddSampleFile`. Appends a sample
-/// file: when fewer than five are registered (`this->+0`), copies/registers
-/// `a1` with `a2` (`0x3e1908`), stores the handle at `this+4+4*n`, bumps the
-/// count and returns 1 if the slot is non-null. Signature:
-/// `int add(CrowdAudio* this, const char* file, int bank)`.
-pub fn crowd_audio_add_sample_file(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A0][0] = c.g[A1][0];
-        c.g[V0][0] = lw_r(c, S0, 0);
-        c.g[V0][0] = ((c.g[V0][0] as i64) < 5) as u64;
-        let full = c.g[V0][0] == 0;
-        c.g[A1][0] = c.g[A2][0];
-        if full {
-            c.cycles += 2;
-            c.g[V0][0] = 0;
-        } else {
-            c.cycles += 13;
-            c.g[RA][0] = sx(0x002a_4c54);
-            call_ptr(c, 0x003e_1908, 0x002a_4c54)?;
-            c.g[V1][0] = lw_r(c, S0, 0);
-            c.g[A0][0] = sx(low_2(c, S0).wrapping_add(0x4));
-            c.g[V1][0] = sx(low_2(c, V1) << 2);
-            c.g[V1][0] = sx(low_2(c, A0).wrapping_add(low_2(c, V1)));
-            sw_r(c, V1, 0, c.g[V0][0]);
-            c.g[A1][0] = lw_r(c, S0, 0);
-            c.g[V0][0] = sx(low_2(c, A1) << 2);
-            c.g[A0][0] = sx(low_2(c, A0).wrapping_add(low_2(c, V0)));
-            c.g[V1][0] = Addr(low_2(c, A0)).lw(c);
-            let stored = c.g[V1][0] != 0;
-            c.g[V1][0] = sx(low_2(c, A1).wrapping_add(0x1));
-            if stored {
-                c.cycles += 2;
-                c.g[V0][0] = 0x1;
-                sw_r(c, S0, 0, c.g[V1][0]);
-            } else {
-                c.cycles += 2;
-                c.g[V0][0] = 0;
-            }
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `func_002A7A90` (0x2a7a90): `IniParser_SkipToEol`. Advances the parser
 /// (`IniParser_GetChar`) until the character at `this->+8` is a carriage
 /// return (0xd), a newline (0xa) or NUL; returns 1 when the buffer ended, 0
@@ -7107,63 +7051,6 @@ pub(crate) fn frame_restore_ini(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Crowd audio.
 
-/// `void CrowdAudio_StopAll(CrowdAudio* self)` (0x2a7718): remove every source
-/// from the per-instance source lists, then stop all of the crowd's sound
-/// through its interface.
-pub fn crowd_audio_stop_all(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S1, 0x30);
-        frame.save(c, S2, 0x20);
-        frame.save(c, S0, 0x10);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(p(r32(c, S1), 0x14)).lw(c);
-        c.g[S0][0] = 0;
-        if (c.g[V0][0] as i64) > 0 {
-            c.cycles += 1;
-            c.g[S2][0] = 0;
-            loop {
-                c.cycles += 9;
-                c.g[A0][0] = Addr(p(r32(c, S1), 0x18)).lw(c);
-                c.g[S0][0] = sx(r32(c, S0).wrapping_add(1));
-                c.mtc1(0, 12);
-                c.g[A0][0] = sx(r32(c, A0).wrapping_add(r32(c, S2)));
-                callee::CROWD_AUDIO_INSTANCE_REMOVE_ALL_SOURCES_2.call(c, 0x002a_7754)?;
-                c.g[V0][0] = Addr(p(r32(c, S1), 0x14)).lw(c);
-                c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                let more = c.g[V0][0] != 0;
-                c.g[S2][0] = sx(r32(c, S2).wrapping_add(0x190));
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x002a_7740);
-                }
-            }
-        }
-        c.cycles += 16;
-        c.g[A0][0] = Addr(r32(c, S1)).lw(c);
-        c.g[V0][0] = 0x004a_0000;
-        c.ldl(5, p(0x004a_0000, 0x3707));
-        c.ldr(5, p(0x004a_0000, 0x3700));
-        c.g[V1][0] = Addr(p(r32(c, A0), 0xab0)).lw(c);
-        c.g[A0][0] = sx(p(r32(c, A0), 0x1d8));
-        c.g[V0][0] = Addr(p(r32(c, V1), 0x18)).lh(c);
-        c.g[A2][0] = Addr(p(r32(c, V1), 0x1c)).lw(c);
-        let target = r32(c, A2);
-        c.g[A0][0] = sx(p(r32(c, A0), r32(c, V0)));
-        call_ptr(c, target, 0x002a_778c)?;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void SSXAudioSystem_StartRiderBoardLoops(self, rider)` (0x292a50): cache
 /// the rider's main-state and surface type and start the three board loops.
 pub fn ssx_audio_system_start_rider_board_loops(c: &mut Cpu) {
@@ -7262,63 +7149,6 @@ pub fn ssx_audio_system_on_mission_abort(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Crowd audio.
 
-/// `int CrowdAudio_AddSource(CrowdAudio* self, void* source)` (0x2a7678): add
-/// `source` to the crowd instance at `self+0` (a 0x190-byte source description
-/// appended at `+0x1d8`), returning the source bit or -1, then decrement the
-/// instance's pending count at `+0x1f4`.
-pub fn crowd_audio_add_source(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[T0][0] = lw(c, p(c.g[S0][0] as u32, 0x18));
-        if c.g[T0][0] != 0 {
-            c.g[V1][0] = lw(c, c.g[S0][0] as u32);
-            c.cycles += 14;
-            c.g[A3][0] = 0x190;
-            c.g[A2][0] = c.g[A1][0];
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1d8));
-            c.g[V0][0] = lw(c, p(c.g[V1][0] as u32, 0x1c));
-            c.g[A1][0] = c.g[V1][0];
-            c.g[A0][0] = lw(c, p(c.g[V1][0] as u32, 0x64));
-            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            c.g[A0][0] = lw(c, c.g[V0][0] as u32);
-            c.mult(0, 2, 4, 7);
-            c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[T0][0] as u32));
-            call_ptr(c, 0x002a_5d08, 0x002a_76cc)?; // CrowdAudio_InstanceAddSource
-            let failed = (c.g[V0][0] as i64) < 0;
-            c.g[A1][0] = sx((c.g[V0][0] as u32) << 8);
-            if !failed {
-                c.cycles += 8;
-                c.g[V1][0] = lw(c, c.g[S0][0] as u32);
-                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1d8));
-                c.g[V0][0] = lw(c, p(c.g[V1][0] as u32, 0x1c));
-                c.g[A0][0] = lw(c, p(c.g[V1][0] as u32, 0x64));
-                c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                c.g[V1][0] = lw(c, c.g[V0][0] as u32);
-                c.g[V0][0] = c.g[A1][0] | c.g[V1][0];
-            }
-        } else {
-            c.cycles += 2;
-            c.g[V0][0] = 0xffff_ffff_ffff_ffff;
-        }
-        c.cycles += 4;
-        c.g[A0][0] = lw(c, c.g[S0][0] as u32);
-        c.g[V1][0] = lw(c, p(c.g[A0][0] as u32, 0x1f4));
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(1));
-        sw(c, p(c.g[A0][0] as u32, 0x1f4), c.g[V1][0]);
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// `void SSXAudioSystem_RecordRaceResult(self)` (0x2a45c0): if the race is
 /// still the current result slot, reset it; then store the track event result
 /// for the current rider.
@@ -7377,94 +7207,6 @@ pub fn ssx_audio_system_record_race_result(c: &mut Cpu) {
         frame.restore(c, S0, 0x30);
         frame.restore(c, S1, 0x20);
         frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `char IniParser_Expect(parser, name)` (0x2a7ef0): consume the expected
-/// token, returning 0 on a match, 1 on a mismatch, or the offending char at_3
-/// end of input.
-pub fn ini_parser_expect(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S1, 0x30);
-        frame.save(c, S3, 0x10);
-        let parser = abi::arg(c, 0);
-        c.g[S1][0] = sx(parser);
-        frame.save(c, S2, 0x20);
-        c.g[S3][0] = c.g[A1][0];
-        frame.save(c, S0, 0x40);
-        frame.save_ra(c, 0);
-        c.g[S2][0] = 0;
-        callee::INI_SKIP_WHITESPACE.call(c, 0x002a_7f18)?;
-        c.g[V1][0] = lw_3(c, S1, 0x8);
-        c.g[V0][0] = Addr(c.g[V1][0] as u32).lb(c);
-        let at_end = c.g[V0][0] == 0;
-        c.g[V1][0] = sx((c.g[S3][0] as u32).wrapping_add(c.g[S2][0] as u32));
-        let result: u64;
-        if at_end {
-            c.cycles += 1;
-            result = Addr(c.g[V1][0] as u32).lb(c);
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(c.g[S3][0] as u32).lb(c);
-            let name_end = c.g[V0][0] == 0;
-            c.g[S0][0] = c.g[S3][0];
-            if name_end {
-                c.cycles += 1;
-                c.g[V1][0] = sx((c.g[S3][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                result = Addr(c.g[V1][0] as u32).lb(c);
-            } else {
-                c.cycles += 1;
-                'expect: loop {
-                    c.cycles += 5;
-                    c.g[A0][0] = c.g[S1][0];
-                    callee::INI_GET_CHAR.call(c, 0x002a_7f40)?;
-                    c.g[V1][0] = Addr(c.g[S0][0] as u32).lb(c);
-                    if c.g[V0][0] != c.g[V1][0] {
-                        c.g[V0][0] = 1;
-                        result = 1;
-                        break 'expect;
-                    }
-                    c.cycles += 4;
-                    c.g[V1][0] = lw_3(c, S1, 0x8);
-                    c.g[V0][0] = Addr(c.g[V1][0] as u32).lb(c);
-                    let end = c.g[V0][0] == 0;
-                    c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(1));
-                    if end {
-                        c.cycles += 1;
-                        c.g[V1][0] = sx((c.g[S3][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                        result = Addr(c.g[V1][0] as u32).lb(c);
-                        break 'expect;
-                    }
-                    c.cycles += 4;
-                    c.g[V0][0] = sx((c.g[S3][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                    c.g[V1][0] = Addr(c.g[V0][0] as u32).lb(c);
-                    let more = c.g[V1][0] != 0;
-                    c.g[S0][0] = c.g[V0][0];
-                    if more {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x002a_7f38);
-                        }
-                        continue 'expect;
-                    }
-                    c.cycles += 1;
-                    c.g[V1][0] = sx((c.g[S3][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                    result = Addr(c.g[V1][0] as u32).lb(c);
-                    break 'expect;
-                }
-            }
-        }
-        // 0x2a7f70: every path returns the char it loaded (or 1) in v0.
-        c.g[V0][0] = result;
-        c.cycles += 7;
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -44345,136 +44087,6 @@ pub fn crowd_audio_dtor(c: &mut Cpu) {
         frame.restore(c, S2, 0x90);
         frame.restore(c, S3, 0x80);
         frame.restore(c, S4, 0x70);
-        frame.restore_ra(c, 0x60);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-// ---------------------------------------------------------------------------
-// `MIDIBanks_dtor` (0x2a82d8), a.k.a. `cMidiSys::~cMidiSys`.
-
-/// `void MIDIBanks_dtor(MIDIBanks* self, int flags)` (0x2a82d8): resets the
-/// vtables (flags 0: also the stack copies with the this-adjust fixed up),
-/// frees the MIDI banks block at `+0x10`, clears the global (`gp+0x654`), shuts
-/// the MIDI player down, runs the base destructor and, per flag bit 1
-/// (`& 2`), destroys the bank manager and the sound manager reference, per
-/// bit 0 frees `self`.
-#[allow(dead_code)]
-pub fn midi_banks_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 23;
-        let frame = Frame::open(c, 0x90);
-        c.g[V0][0] = 0x0048_0000;
-        frame.save(c, S0, 0x80);
-        c.g[V0][0] = sx(0x0048_3a48);
-        frame.save(c, S1, 0x70);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0x60);
-        c.g[A3][0] = 0x0048_0000;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V0][0]);
-        c.g[A2][0] = sx(0x0048_39f0);
-        c.g[V1][0] = c.lw(c.g[S0][0] as u32);
-        c.g[A0][0] = 0x0048_0000;
-        c.g[A0][0] = sx(0x0048_3b48);
-        c.g[T0][0] = 0x0048_0000;
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x1d8));
-        c.g[T5][0] = sx(0x0048_3a10);
-        c.g[S1][0] = c.g[A1][0];
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[A2][0]);
-        c.g[V0][0] = c.lw(c.g[S0][0] as u32);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0xab0), c.g[A0][0]);
-        c.g[V1][0] = c.lw(c.g[S0][0] as u32);
-        let flags_set = c.g[S1][0] != 0;
-        c.sw((c.g[V1][0] as u32).wrapping_add(0x1d4), c.g[T5][0]);
-        if !flags_set {
-            // Stack copies of the vtables at 0x4839f0 and 0x483a10 with
-            // entry 1's this-adjust fixed up (the sound system sits 0x14
-            // below the MIDI system, the bank manager 0x1c below).
-            c.cycles += 40;
-            c.g[A1][0] = c.ld((c.g[A3][0] as u32).wrapping_add(0x39f0));
-            c.g[T4][0] = sx(sp(c).wrapping_add(0x20));
-            c.g[V1][0] = c.ld((c.g[A2][0] as u32).wrapping_add(0x10));
-            c.g[A0][0] = c.ld((c.g[A2][0] as u32).wrapping_add(0x18));
-            c.g[V0][0] = c.ld((c.g[A2][0] as u32).wrapping_add(0x8));
-            c.sd(sp(c), c.g[A1][0]);
-            c.sd(sp(c).wrapping_add(0x18), c.g[A0][0]);
-            c.sd(sp(c).wrapping_add(0x10), c.g[V1][0]);
-            c.sd(sp(c).wrapping_add(0x8), c.g[V0][0]);
-            c.g[V0][0] = c.lw(c.g[S0][0] as u32);
-            c.g[A0][0] = c.lhu((c.g[A2][0] as u32).wrapping_add(0x8));
-            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x1d8));
-            c.g[T3][0] = c.ld((c.g[T0][0] as u32).wrapping_add(0x3a10));
-            c.sw((c.g[V1][0] as u32).wrapping_add(0x4), c.g[SP][0]);
-            c.g[V1][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x28));
-            c.g[T1][0] = c.lw(c.g[S0][0] as u32);
-            c.g[A3][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x8));
-            c.g[V0][0] = c.lw((c.g[T1][0] as u32).wrapping_add(0x1d8));
-            c.g[T2][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x10));
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x14));
-            c.g[T0][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x18));
-            c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_sub(c.g[V0][0] as u32));
-            c.g[A2][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x20));
-            c.g[A1][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x30));
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-            c.sd(sp(c).wrapping_add(0x28), c.g[A3][0]);
-            c.sd(sp(c).wrapping_add(0x48), c.g[V1][0]);
-            c.sh(sp(c).wrapping_add(0x8), c.g[A0][0]);
-            c.sd(sp(c).wrapping_add(0x20), c.g[T3][0]);
-            c.sd(sp(c).wrapping_add(0x30), c.g[T2][0]);
-            c.sd(sp(c).wrapping_add(0x38), c.g[T0][0]);
-            c.sd(sp(c).wrapping_add(0x40), c.g[A2][0]);
-            c.sd(sp(c).wrapping_add(0x50), c.g[A1][0]);
-            c.sw((c.g[T1][0] as u32).wrapping_add(0x1d4), c.g[T4][0]);
-            c.g[V1][0] = c.lhu((c.g[T5][0] as u32).wrapping_add(0x8));
-            c.g[V0][0] = c.lw(c.g[S0][0] as u32);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x1c));
-            c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_sub(c.g[V0][0] as u32));
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-            c.sh(sp(c).wrapping_add(0x28), c.g[V1][0]);
-        }
-        // Free the MIDI banks block, if any.
-        c.cycles += 3;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
-        if c.g[A0][0] != 0 {
-            c.cycles += 2;
-            call_ptr(c, 0x0031_7e98, 0x002a_83e8)?;
-        }
-        c.cycles += 8;
-        c.sw((c.g[GP][0] as u32).wrapping_add(0x654), 0);
-        call_ptr(c, 0x003b_9880, 0x002a_83f0)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = 0;
-        call_ptr(c, 0x0028_fea0, 0x002a_83fc)?;
-        c.g[V0][0] = c.g[S1][0] & 0x2;
-        let no_owners = c.g[V0][0] == 0;
-        c.g[V0][0] = c.g[S1][0] & 0x1;
-        if !no_owners {
-            c.cycles += 8;
-            c.g[A0][0] = c.lw(c.g[S0][0] as u32);
-            c.g[A1][0] = 0;
-            call_ptr(c, 0x0028_bb10, 0x002a_8414)?;
-            c.g[V0][0] = c.lw(c.g[S0][0] as u32);
-            c.g[A1][0] = 0;
-            c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x1d8));
-            Callee {
-                addr: 0x002a_dee8,
-                f: ee::s08::SoundManagerRef_dtor,
-            }
-            .call(c, 0x002a_8424)?;
-            c.g[V0][0] = c.g[S1][0] & 0x1;
-        }
-        c.cycles += 2;
-        let no_free = c.g[V0][0] == 0;
-        frame.restore(c, S0, 0x80);
-        if !no_free {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, 0x0031_7e50, 0x002a_8438)?;
-            frame.restore(c, S0, 0x80);
-        }
-        c.cycles += 4;
-        frame.restore(c, S1, 0x70);
         frame.restore_ra(c, 0x60);
         frame.close(c);
         Ok(())

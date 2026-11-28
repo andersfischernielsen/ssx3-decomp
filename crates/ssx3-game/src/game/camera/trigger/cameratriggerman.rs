@@ -25,10 +25,6 @@ pub(crate) use crate::game::camera::trigger::cameratriggerfactory::copy_matrix;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::mul_matrix_vec;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::rot_axis;
 pub(crate) use crate::game::fe::feasyncfile::lw_7 as lw;
-pub(crate) use crate::game::main::gamemode::low;
-pub(crate) use crate::game::main::gamemode::lw_r;
-pub(crate) use crate::game::main::gamemode::sp_2;
-pub(crate) use crate::game::main::gamemode::sw_r;
 pub(crate) use crate::game::main::ssxapp::oc429_at;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -207,10 +203,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::be::beintmission::callee::CAMERA_TRIGGER_EMPTY_STUB;
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::CAMERA_TRIGGER_STACK_CLEAR;
-
-    pub(crate) use crate::game::main::gamemode::callee::CAMERA_TRIGGER_MAN_PARSE;
-    pub(crate) use crate::game::main::gamemode::callee::CAMERA_TRIGGER_MAN_UNLOAD;
-    pub(crate) use crate::game::main::gamemode::callee::CAMERA_TRIGGER_MAN_UPDATE_TRIGGERS_MASK2;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::ACTIVE_CAMERA_TRIGGER_LIST_CLEAR;
 
@@ -705,59 +697,6 @@ pub fn camera_trigger_man_unload(c: &mut Cpu) {
     frame.restore(c, S0, 0x10);
     frame.restore_ra(c, 0);
     frame.close(c);
-}
-
-/// `void CameraTriggerMan_streamIn(self, stream)` (0x16ce30): clean up, parse
-/// the trigger list from the stream, clear each trigger's fired flag and
-/// refresh the in-game mask.
-pub fn camera_trigger_man_reload(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 13;
-        c.g[SP][0] = sx(low(c, SP).wrapping_sub(0x30));
-        c.sq(17, sp_2(c).wrapping_add(0x10));
-        c.sq(16, sp_2(c).wrapping_add(0x20));
-        c.g[S1][0] = c.g[A0][0];
-        c.sd(sp_2(c), c.g[RA][0]);
-        c.g[S0][0] = c.g[A1][0];
-        callee::CAMERA_TRIGGER_MAN_UNLOAD.call(c, 0x0016_ce4c)?;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[S1][0];
-        callee::CAMERA_TRIGGER_MAN_PARSE.call(c, 0x0016_ce58)?;
-        c.g[V1][0] = lw_r(c, S1, 0x4);
-        let empty = (c.g[V1][0] as i64) <= 0;
-        c.g[A1][0] = 0;
-        if !empty {
-            c.cycles += 1;
-            c.g[A0][0] = Addr(low(c, S1)).lw(c);
-            loop {
-                c.cycles += 9;
-                c.g[V0][0] = sx(low(c, A1) << 2);
-                c.g[A1][0] = sx(low(c, A1).wrapping_add(1));
-                c.g[V0][0] = sx(low(c, V0).wrapping_add(low(c, A0)));
-                c.g[V1][0] = Addr(low(c, V0)).lw(c);
-                sw_r(c, V1, 0x20, 0);
-                c.g[V0][0] = lw_r(c, S1, 0x4);
-                c.g[V0][0] = ((c.g[A1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                if c.g[V0][0] == 0 {
-                    break;
-                }
-                c.g[A0][0] = Addr(low(c, S1)).lw(c);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0016_ce68);
-                }
-            }
-        }
-        c.cycles += 7;
-        c.g[A0][0] = c.g[S1][0];
-        callee::CAMERA_TRIGGER_MAN_UPDATE_TRIGGERS_MASK2.call(c, 0x0016_ce94)?;
-        c.lq(16, sp_2(c).wrapping_add(0x20));
-        c.lq(17, sp_2(c).wrapping_add(0x10));
-        c.g[RA][0] = Addr(sp_2(c)).ld(c);
-        let t = low(c, RA);
-        c.g[SP][0] = sx(low(c, SP).wrapping_add(0x30));
-        c.pc = t;
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------

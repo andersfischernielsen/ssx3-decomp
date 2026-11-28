@@ -4,6 +4,10 @@ Goal: the default build and a full run (boot, menus, race replay) use only the
 hand-written crates; `generated/ee` (the recompiled game, never committed) is
 needed only by an optional reference feature for the differential tests.
 
+## Status
+
+Done: every function has a registered port (13,305 installed; 0x3fd810 is the game's import table, not code), production code runs no generated body (`tools/prod_generated.py --check`), and the race replay plus the nine `SSX3_EVENT` runs finish on the skeleton build with the gate's baseline RAM. Left: the optional `ee-reference` packaging (a build script emitting the skeleton, the real code behind a feature).
+
 ## State (start of the branch)
 
 13,306 EE functions; 11,792 have a registered port; 1,514 do not (198 KB).

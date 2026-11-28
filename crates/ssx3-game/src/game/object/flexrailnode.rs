@@ -13,16 +13,10 @@ use crate::call::Frame;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_2;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
 pub(crate) use crate::game::fe::feasyncfile::lh_r;
 pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw;
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
-pub(crate) use crate::game::fe::feasyncfile::p as p_3;
-pub(crate) use crate::game::fe::feasyncfile::p as p_4;
 pub(crate) use crate::game::fe::feasyncfile::p_5 as p_2;
 pub(crate) use crate::game::movie::movieplayer::at;
 pub(crate) use crate::game::movie::movieplayer::gp;
@@ -152,18 +146,12 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::INSTANCE_GET_NODE_MATRIX as INSTANCE_GET_NODE_MATRIX_2;
-
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::WORLD_GET_INSTANCE;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::FLAG_MANAGER_ADD_FLAG;
     pub(crate) use crate::game::fe::feasyncfile::callee::FLAG_READ_PARAMS;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::FLEX_RAIL_SAVE;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::GET_FLAG_MANAGER;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::INSTANCE_GET_NODE_MATRIX;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_OBJ_CTOR_3;
 
@@ -751,113 +739,6 @@ pub fn c_flag_manager_group_ctor(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Spring rails.
 
-/// `void SpringRail_InitPosFromInstance(SpringRail* node, int bone)` (0x34a028):
-/// resolve the node's model and bone, then copy the world matrix translation
-/// into the node's position.
-pub fn spring_rail_init_pos_from_instance(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x60);
-        frame.save_ra(c, 0x50);
-        c.g[RA][0] = sx(0x0034_a03c);
-        c.g[S0][0] = c.g[A1][0];
-        call_ptr(c, 0x002d_1bd8, 0x0034_a03c)?;
-        c.g[V1][0] = Addr(r32(c, V0)).lw(c);
-        c.g[A1][0] = Addr(p_3(r32(c, S0), 0x50)).lw(c);
-        c.g[A0][0] = Addr(p_3(r32(c, V1), 8)).lw(c);
-        c.g[V0][0] = c.g[A1][0] & 0xff;
-        c.g[V0][0] = sx(r32(c, V0) << 2);
-        c.g[V0][0] = sx(p_3(r32(c, V0), r32(c, A0)));
-        c.g[V1][0] = Addr(r32(c, V0)).lw(c);
-        let empty = c.g[V1][0] == 0;
-        c.g[A0][0] = 0;
-        if !empty {
-            c.cycles += 8;
-            c.g[A0][0] = Addr(p_3(r32(c, V1), 0x1c)).lw(c);
-            c.g[V0][0] = sx(r32(c, A1) >> 8);
-            c.g[V0][0] = sx(r32(c, V0) << 2);
-            c.g[V0][0] = sx(p_3(r32(c, V0), r32(c, A0)));
-            c.g[V1][0] = Addr(r32(c, V0)).lw(c);
-            c.g[V0][0] = sx(r32(c, V1) >> 8);
-            let empty2 = c.g[V0][0] == 0;
-            c.g[A0][0] = 0;
-            if !empty2 {
-                c.cycles += 1;
-                c.g[A0][0] = sx(r32(c, V0) << 2);
-            }
-        }
-        c.cycles += 10;
-        c.g[A1][0] = Addr(p_3(r32(c, S0), 0x54)).lw(c);
-        c.g[RA][0] = sx(0x0034_a090);
-        c.g[A2][0] = c.g[SP][0];
-        callee::INSTANCE_GET_NODE_MATRIX.call(c, 0x0034_a090)?;
-        c.lq(2, p_3(r32(c, SP), 0x30));
-        c.g[RA][0] = c.ld(p_3(r32(c, SP), 0x50));
-        c.sq(2, r32(c, S0));
-        c.lq(16, p_3(r32(c, SP), 0x60));
-        c.sq(2, p_3(r32(c, SP), 0x40));
-        let target = r32(c, RA);
-        c.g[SP][0] = sx(p_3(r32(c, SP), 0x70));
-        c.pc = target;
-        Ok(())
-    })
-}
-
-/// `void FloatRail_ResetPosFromInstance(FloatRail* self, Instance* inst)`
-/// (0x349220): look the instance's node up in the world table and copy its
-/// node matrix into the rail's transform.
-pub fn float_rail_reset_pos_from_instance(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        open(c, 0x70);
-        let sp0 = spv(c);
-        c.sq(16, at_2(sp0, 0x60));
-        c.sd(at_2(sp0, 0x50), c.g[RA][0]);
-        c.g[S0][0] = c.g[A1][0];
-        callee::WORLD_GET_INSTANCE.call(c, 0x0034_9234)?;
-        c.g[V1][0] = lw_at(c, c.g[V0][0], 0);
-        let inst = c.g[S0][0];
-        c.g[A1][0] = lw_at(c, inst, 0x40);
-        c.g[A0][0] = lw_at(c, c.g[V1][0], 8);
-        c.g[V0][0] = c.g[A1][0] & 0xff;
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-        c.g[V0][0] = sx(at_2(c.g[V0][0] as u32, c.g[A0][0] as u32));
-        c.g[V1][0] = lw_at(c, c.g[V0][0], 0);
-        let none = c.g[V1][0] == 0;
-        c.g[A0][0] = 0;
-        if !none {
-            c.cycles += 8;
-            c.g[A0][0] = lw_at(c, c.g[V1][0], 0x1c);
-            c.g[V0][0] = sx((c.g[A1][0] as u32) >> 8);
-            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-            c.g[V0][0] = sx(at_2(c.g[V0][0] as u32, c.g[A0][0] as u32));
-            c.g[V1][0] = lw_at(c, c.g[V0][0], 0);
-            c.g[V0][0] = sx((c.g[V1][0] as u32) >> 8);
-            let none2 = c.g[V0][0] == 0;
-            c.g[A0][0] = 0;
-            if !none2 {
-                c.cycles += 1;
-                c.g[A0][0] = sx((c.g[V0][0] as u32) << 2);
-            }
-        }
-        c.cycles += 11;
-        c.g[A1][0] = lw_at(c, inst, 0x44);
-        c.g[A2][0] = c.g[SP][0];
-        callee::INSTANCE_GET_NODE_MATRIX_2.call(c, 0x0034_9288)?;
-        c.lq(2, at_2(sp0, 0x30));
-        c.g[RA][0] = c.ld(at_2(sp0, 0x50));
-        c.sq(2, at_2(inst as u32, 0x20));
-        c.sq(2, at_2(sp0, 0x40));
-        c.sq(2, at_2(inst as u32, 0x30));
-        c.lq(16, at_2(sp0, 0x60));
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(at_2(sp0, 0x70));
-        c.pc = ra;
-        Ok(())
-    })
-}
-
 /// `void* Flag_ctor(Flag* self, void* node, const Params* params, void*
 /// owner)` (0x34add8): build the world object, then read the flag parameters
 /// and register the flag with the flag manager.
@@ -902,66 +783,6 @@ pub fn flag_ctor(c: &mut Cpu) {
         frame.restore(c, S1, 0x80);
         frame.restore(c, S2, 0x70);
         frame.restore_ra(c, 0x60);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void FlexRail_RegisterSpaceNode(self, node)` (0x348b90): allocate a rail
-/// entry for a space node and register it with the spatial hash.
-pub fn flex_rail_register_space_node(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 45;
-        let frame = Frame::open(c, 0x50);
-        c.g[A1][0] = 0x490000;
-        frame.save(c, S0, 0x40);
-        c.g[A2][0] = 0x2000_0000;
-        let this = c.g[A0][0];
-        c.g[S0][0] = this;
-        frame.save(c, S1, 0x30);
-        frame.save(c, S2, 0x20);
-        c.g[A3][0] = 0;
-        frame.save_ra(c, 0x10);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x17f8));
-        c.g[A0][0] = 0x10;
-        call_ptr(c, 0x0031_7d70, 0x0034_8bc0)?;
-        c.g[V1][0] = 0x3;
-        c.sw(p_4(c.g[V0][0] as u32, 0xc), c.g[S0][0]);
-        c.sw(p_4(c.g[V0][0] as u32, 8), c.g[V1][0]);
-        c.sw(p_4(c.g[S0][0] as u32, 0x54), c.g[V0][0]);
-        call_ptr(c, 0x002d_1be0, 0x0034_8bd4)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x30));
-        c.g[S2][0] = Addr(p_4(c.g[S0][0] as u32, 0x54)).lw(c);
-        c.g[A0][0] = c.g[SP][0];
-        call_ptr(c, 0x0032_8f28, 0x0034_8be8)?;
-        c.g[V0][0] = Addr(p_4(c.g[SP][0] as u32, 4)).lw(c);
-        c.g[A3][0] = 0xffff_ffff_ffff_ffff;
-        c.g[V1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x50));
-        c.g[A1][0] = Addr(p_4(c.g[SP][0] as u32, 8)).lw(c);
-        c.g[V0][0] = ((c.g[A3][0] as i64) < (c.g[V0][0] as i64)) as u64;
-        c.g[A2][0] = Addr(p_4(c.g[SP][0] as u32, 0xc)).lw(c);
-        if c.g[V0][0] != 0 {
-            c.g[V1][0] = c.g[S1][0];
-        }
-        c.g[A1][0] = ((c.g[A3][0] as i64) < (c.g[A1][0] as i64)) as u64;
-        c.g[A0][0] = sx((c.g[V1][0] as u32).wrapping_add(0x28));
-        c.g[A3][0] = ((c.g[A3][0] as i64) < (c.g[A2][0] as i64)) as u64;
-        if c.g[A1][0] != 0 {
-            c.g[A0][0] = c.g[V1][0];
-        }
-        c.g[A2][0] = c.g[S2][0];
-        c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x14));
-        c.g[A1][0] = 0x2;
-        if c.g[A3][0] == 0 {
-            c.g[A0][0] = c.g[V0][0];
-        }
-        c.g[A3][0] = c.g[SP][0];
-        call_ptr(c, 0x0032_8c20, 0x0034_8c2c)?;
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore_ra(c, 0x10);
         frame.close(c);
         Ok(())
     })

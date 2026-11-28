@@ -17,7 +17,6 @@ use crate::call::Unwound;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::dirtysock::tagsunk::deleting_dtor;
-pub(crate) use crate::game::fe::feasyncfile::p as p_4;
 pub(crate) use crate::game::fe::festatenethelppopup::fe_state_screen_init;
 pub(crate) use crate::game::scripter::ssxscriptengine::p_2 as p;
 use crate::guest::Addr;
@@ -415,64 +414,6 @@ pub fn c_fe_load_state_transition_in(c: &mut Cpu) {
 /// `int cFELoadStateInLodge_TransitionIn(LoadState* s)` (0x245dc0).
 pub fn c_fe_load_state_in_lodge_transition_in(c: &mut Cpu) {
     guest(c, |c| load_state_transition_in(c, 0x0024_5dc0))
-}
-
-/// `int cFEStateProgressiveVerifyPS2_OnWidgetAction(cFEState* self, void* item,
-/// int msg, u8* payload)` (0x2461e0): on the "verify" widget action, allocate
-/// a memory-card state and switch the UI to it.
-pub fn c_fe_state_progressive_verify_ps2_on_widget_action(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        c.g[S1][0] = c.g[A0][0];
-        let item_null = c.g[A1][0] == 0;
-        frame.save_ra(c, 0);
-        if item_null {
-            c.cycles += 1;
-            frame.restore(c, S0, 0x20);
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = 0x5;
-            let wrong_msg = c.g[A2][0] != c.g[V0][0];
-            frame.restore(c, S0, 0x20);
-            if !wrong_msg {
-                c.cycles += 6;
-                c.g[A0][0] = 0x4a_0000;
-                c.g[S0][0] = Addr(p_4(r32(c, A1), 0x38)).lw(c);
-                c.g[RA][0] = sx(0x0024_6214);
-                c.g[A0][0] = sx(0x004a_2ac8);
-                call_ptr(c, 0x0031_7670, 0x0024_6214)?;
-                if c.g[S0][0] == c.g[V0][0] {
-                    c.cycles += 13;
-                    c.g[A1][0] = 0x48_0000;
-                    c.g[A0][0] = 0x248;
-                    c.g[A1][0] = sx(0x0047_b978);
-                    c.g[A2][0] = 0;
-                    c.g[RA][0] = sx(0x0024_6234);
-                    c.g[A3][0] = 0;
-                    call_ptr(c, 0x0031_7d70, 0x0024_6234)?;
-                    c.g[A1][0] = Addr(p_4(r32(c, S1), 0x10)).lw(c);
-                    c.g[RA][0] = sx(0x0024_6240);
-                    c.g[A0][0] = c.g[V0][0];
-                    call_ptr(c, 0x0018_6a08, 0x0024_6240)?;
-                    c.g[A0][0] = Addr(p_4(r32(c, S1), 0x10)).lw(c);
-                    c.g[A1][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x0024_6250);
-                    c.g[A0][0] = sx(p_4(r32(c, A0), 0x18));
-                    call_ptr(c, 0x0039_f400, 0x0024_6250)?;
-                    c.cycles += 1;
-                    frame.restore(c, S0, 0x20);
-                }
-            }
-        }
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------

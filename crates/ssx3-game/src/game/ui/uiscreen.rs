@@ -1796,47 +1796,6 @@ pub fn c_ui_scroll_dtor(c: &mut Cpu) {
     })
 }
 
-/// `void cUISlider_dtor(cUISlider* self, int flags)` (0x39df28): same shape as
-/// [`c_ui_scroll_dtor`] with the slider's child slots at +0x88 and +0x8c.
-pub fn c_ui_slider_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 0x49_0000;
-        frame.save(c, S0, 0x20);
-        c.g[V0][0] = sx(0x0049_4348);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        Addr(p(r32(c, S0), 8)).sw(c, c.g[V0][0]);
-        c.g[A2][0] = Addr(p(r32(c, S0), 0x88)).lw(c);
-        let first_null = c.g[A2][0] == 0;
-        c.g[S1][0] = c.g[A1][0];
-        if !first_null {
-            c.cycles += 6;
-            delete_owner(c, 8, 0x0039_df6c)?;
-        }
-        c.cycles += 3;
-        c.g[A2][0] = Addr(p(r32(c, S0), 0x8c)).lw(c);
-        let second_null = c.g[A2][0] == 0;
-        c.g[A1][0] = 0x3;
-        if !second_null {
-            c.cycles += 5;
-            delete_owner(c, 8, 0x0039_df8c)?;
-        }
-        c.cycles += 8;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[RA][0] = sx(0x0039_df98);
-        c.g[A1][0] = c.g[S1][0];
-        callee::UI_OBJECT_DTOR.call(c, 0x0039_df98)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // UI states.
 

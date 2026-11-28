@@ -18,11 +18,9 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::be::beintplayer::lh;
 pub(crate) use crate::game::be::beprepoststate::ea;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw as lw_3;
 pub(crate) use crate::game::dirtysock::tagsunk::arg;
 pub(crate) use crate::game::dirtysock::tagsunk::gp_8 as gp;
 pub(crate) use crate::game::fe::debugfe::at;
-pub(crate) use crate::game::fe::feasyncfile::at as at_4;
 pub(crate) use crate::game::fe::feasyncfile::at_2;
 pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::fe::festateloadhint::lqsp;
@@ -364,12 +362,9 @@ pub(crate) mod callee {
     pub(crate) use crate::game::dirtysock::tagsunk::callee::IN_SEQ_INSTANCE_PAUSE;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::IN_SEQ_INSTANCE_RESUME;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_DELETE;
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::SCRIPT_ENGINE_GET_INSTANCE_SCRIPT_2 as SCRIPT_ENGINE_GET_INSTANCE_SCRIPT;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::SCRIPT_ENGINE_GET_PROCESS;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::IN_SEQ_DTOR;
     pub(crate) use crate::game::fe::feasyncfile::callee::IN_SEQ_INSTANCE_PAUSE as IN_SEQ_INSTANCE_PAUSE_2;
     pub(crate) use crate::game::fe::feasyncfile::callee::IN_SEQ_INSTANCE_SET_USER_DATA;
     pub(crate) use crate::game::fe::feasyncfile::callee::IN_SEQ_INSTANCE_UPDATE;
@@ -381,12 +376,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_GET_INSTANCE_2 as SCRIPT_ENGINE_GET_INSTANCE_3;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_GET_PROCESS as SCRIPT_ENGINE_GET_PROCESS_2;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_KILL_ALL_PROCESSES;
-    pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_REMOVE_ALL_SCRIPT_OBJS_2;
-    pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_RESET_PROCESS_TABLE_2 as SCRIPT_ENGINE_RESET_PROCESS_TABLE;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_STOP_ALL_PROCESS_SEQS_2;
 
     pub(crate) use crate::game::intersect::worldsphtree::callee::SCRIPT_ENGINE_GET_PROCESS as SCRIPT_ENGINE_GET_PROCESS_4;
     pub(crate) use crate::game::intersect::worldsphtree::callee::SCRIPT_ENGINE_KILL_PROCESS;
@@ -1677,73 +1666,6 @@ pub(crate) fn script_obj_pause_resume(c: &mut Cpu, l: ScriptLoop) {
     })
 }
 
-/// `void ScriptEngine_DestroyScriptDatabase(ScriptEngine* self)` (0x282020):
-/// stop and kill everything, drop the script object list, the process table
-/// and the sequence bank, and reset the process table.
-pub fn script_engine_destroy_script_database(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        let self_ = abi::arg(c, 0);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = sx(self_);
-        c.g[V0][0] = c.lw(at_4(c, S0, 0x2b0));
-        if c.g[V0][0] == 0 {
-            frame.restore(c, S0, 0x10);
-        } else {
-            c.cycles += 9;
-            call_ptr(
-                c,
-                callee::SCRIPT_ENGINE_STOP_ALL_PROCESS_SEQS_2,
-                0x0028_2044,
-            )?;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, callee::SCRIPT_ENGINE_KILL_ALL_PROCESSES, 0x0028_204c)?;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(
-                c,
-                callee::SCRIPT_ENGINE_REMOVE_ALL_SCRIPT_OBJS_2,
-                0x0028_2054,
-            )?;
-            c.g[A0][0] = c.lw(at_4(c, S0, 0x2b0));
-            if c.g[A0][0] == 0 {
-                c.g[A0][0] = c.lw(at_4(c, S0, 0x2b8));
-            } else {
-                c.cycles += 3;
-                call_ptr(c, callee::OPERATOR_DELETE, 0x0028_2068)?;
-                c.g[A0][0] = c.lw(at_4(c, S0, 0x2b8));
-            }
-            c.cycles += 3;
-            c.sw(at_4(c, S0, 0x2b0), 0);
-            let no_seq = c.g[A0][0] == 0;
-            c.sw(at_4(c, S0, 0x2b4), 0);
-            if !no_seq {
-                c.cycles += 2;
-                c.g[A1][0] = 3;
-                call_ptr(c, callee::IN_SEQ_DTOR, 0x0028_2080)?;
-            }
-            c.cycles += 3;
-            c.g[A0][0] = c.lw(at_4(c, S0, 0x2bc));
-            let no_bank = c.g[A0][0] == 0;
-            c.sw(at_4(c, S0, 0x2b8), 0);
-            if !no_bank {
-                c.cycles += 2;
-                call_ptr(c, callee::OPERATOR_DELETE, 0x0028_2094)?;
-            }
-            c.cycles += 4;
-            c.sw(at_4(c, S0, 0x2bc), 0);
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, callee::SCRIPT_ENGINE_RESET_PROCESS_TABLE, 0x0028_20a0)?;
-            frame.restore(c, S0, 0x10);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `int ScriptEngine_RunProcess(self, arg, value, unused)` (0x2822a0): run a
 /// script process: store the 16-bit value and, if the process is armed, play
 /// its sequence.
@@ -2003,100 +1925,6 @@ pub fn script_engine_launch_pending_process(c: &mut Cpu) {
     c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x50));
     c.pc = t;
     return;
-}
-
-/// `ScriptEngine_CreateScriptDatabase(self, count, a2, a3)` (0x281f30):
-/// create the script database: allocate the header, construct the
-/// instruction sequence, allocate one 8-byte record per script and clear
-/// them.
-pub fn scriptengine_create_script_database(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 41;
-        let frame = Frame::open(c, 0x50);
-        let this = abi::arg(c, 0);
-        let _count = abi::arg(c, 1);
-        let _a2 = abi::arg(c, 2);
-        let _size = abi::arg(c, 3);
-        frame.save(c, 17, 0x30);
-        frame.save(c, 16, 0x40);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save(c, 18, 0x20);
-        c.g[S0][0] = c.g[A3][0];
-        frame.save(c, 19, 0x10);
-        c.g[S2][0] = c.g[A2][0];
-        c.g[S3][0] = c.g[A0][0];
-        c.g[A1][0] = 0x48_0000;
-        frame.save_ra(c, 0);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1f48));
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = 0;
-        c.g[RA][0] = sx(0x0028_1f70);
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0031_7e30, 0x0028_1f70)?; // operator new(size, ...)
-        c.g[A1][0] = 0x4a_0000;
-        c.g[A0][0] = 0x20;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x34f0));
-        c.g[A2][0] = 0;
-        c.g[A3][0] = 0;
-        c.g[RA][0] = sx(0x0028_1f8c);
-        c.sw(p(this, 0x2bc), c.g[V0][0]);
-        call_ptr(c, 0x0031_7d70, 0x0028_1f8c)?; // operator new(0x20, ...)
-        c.g[A1][0] = lw_3(c, p(this, 0x2bc));
-        c.g[T0][0] = sx((c.g[S3][0] as u32).wrapping_add(0x2ac));
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A2][0] = c.g[S0][0];
-        c.g[RA][0] = sx(0x0028_1fa4);
-        c.g[A3][0] = c.g[S2][0];
-        c.pc = 0x0027_2788;
-        ee::s07::InSeq_ctor(c);
-        if c.pc != 0x0028_1fa4 {
-            return Err(Unwound);
-        }
-        c.sw(p(this, 0x2b4), c.g[S1][0]);
-        c.g[A1][0] = 0x48_0000;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1f58));
-        c.sw(p(this, 0x2b8), c.g[V0][0]);
-        c.g[A0][0] = sx((c.g[S1][0] as u32) << 3);
-        c.g[A2][0] = 0;
-        c.g[RA][0] = sx(0x0028_1fc4);
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0031_7e30, 0x0028_1fc4)?; // operator new(count * 8, ...)
-        c.g[V1][0] = lw_3(c, p(this, 0x2b4));
-        c.g[A1][0] = 0;
-        let t = (c.g[V1][0] as i64) <= 0;
-        c.sw(p(this, 0x2b0), c.g[V0][0]);
-        if !t {
-            c.cycles += 1;
-            c.g[V1][0] = lw_3(c, p(this, 0x2b0));
-            loop {
-                c.cycles += 11;
-                c.g[A0][0] = sx((c.g[A1][0] as u32) << 3);
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(1));
-                c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                c.sw(c.g[V1][0] as u32, 0);
-                c.g[V0][0] = lw_3(c, p(this, 0x2b0));
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                c.sh(p(c.g[A0][0] as u32, 4), 0);
-                c.g[V0][0] = lw_3(c, p(this, 0x2b4));
-                c.g[V0][0] = ((c.g[A1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                if c.g[V0][0] == 0 {
-                    break;
-                }
-                c.g[V1][0] = lw_3(c, p(this, 0x2b0));
-                if event_due(c) {
-                    deliver_event_here(c, 0x0028_1fd8);
-                }
-            }
-        }
-        c.cycles += 7;
-        frame.restore(c, 16, 0x40);
-        frame.restore(c, 17, 0x30);
-        frame.restore(c, 18, 0x20);
-        frame.restore(c, 19, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `int func_002821A0(ScriptEngine* self, int key, void* arg)` (0x2821a0):

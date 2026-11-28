@@ -3136,11 +3136,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00356b30,
     };
 
-    pub const FE_LOCALE_LOAD_TABLE: Callee = Callee {
-        addr: 0x0019_59a8,
-        f: ee::s02::f_001959a8,
-    };
-
     pub const BE_LIBRARY_GET_INSTANCE_2: Callee = Callee {
         addr: 0x0014_dc80,
         f: ee::s01::f_0014dc80,
@@ -3269,31 +3264,6 @@ pub(crate) mod callee {
     pub const UI_OBJECT_UPDATE_ANIM_2: Callee = Callee {
         addr: 0x003a_0000,
         f: ee::s13::f_003a0000,
-    };
-
-    pub const WORLD_OBJ_CTOR_2_2: Callee = Callee {
-        addr: 0x0034_fb90,
-        f: ee::s11::f_0034fb90,
-    };
-
-    pub const FLEX_BRIDGE_SPRINGS_LOAD: Callee = Callee {
-        addr: 0x0035_3e80,
-        f: ee::s11::f_00353e80,
-    };
-
-    pub const FLEX_BRIDGE_BUILD_MESH: Callee = Callee {
-        addr: 0x0034_66a0,
-        f: ee::s11::f_003466a0,
-    };
-
-    pub const FLEX_BRIDGE_UPDATE_VERTS: Callee = Callee {
-        addr: 0x0034_75d8,
-        f: ee::s11::f_003475d8,
-    };
-
-    pub const INSTANCE_GET_NODE_MATRIX: Callee = Callee {
-        addr: 0x0034_fed8,
-        f: ee::s11::f_0034fed8,
     };
 
     pub const GAME_STATE_FINISH_CLEAR_FLAG40: Callee = Callee {
@@ -3482,20 +3452,6 @@ pub(crate) mod callee {
 
     pub const SCRIPT_SOUND_BANK_MAN_REMOVE_BANK: u32 = 0x0028_3610;
 
-    pub const SCRIPT_ENGINE_GET_INSTANCE_3: u32 = 0x0027_d2e8;
-
-    pub const SCRIPT_ENGINE_SET_OBJ_BINDING_FILTER: u32 = 0x0027_d0c0;
-
-    pub const SCRIPT_VIEW_OBJ_RESET: u32 = 0x0028_1a50;
-
-    pub const SCRIPT_ENGINE_GET_SEQ_INSTANCE: u32 = 0x0028_2c18;
-
-    pub const SCRIPT_ENGINE_IS_PLAYING_SCRIPT: u32 = 0x0027_9370;
-
-    pub const SCRIPT_VIEW_OBJ_ON_ACTIVATED: u32 = 0x0010_33b0;
-
-    pub const SCRIPT_OBJ_ACTIVATE_3: u32 = 0x0028_3430;
-
     pub const CUI_TEXT_SCROLL_CLEAR_LINES: u32 = 0x003a_18c0;
 
     pub const UI_LIST_DELETE_ALL_2: u32 = 0x0039_7948;
@@ -3574,16 +3530,6 @@ pub(crate) mod callee {
 
     pub const AUDIO_PLAY_MUSIC: u32 = 0x0028_cf98;
 
-    pub const SCRIPT_ENGINE_STOP_ALL_PROCESS_SEQS_2: u32 = 0x0028_2390;
-
-    pub const SCRIPT_ENGINE_KILL_ALL_PROCESSES: u32 = 0x0028_23f0;
-
-    pub const SCRIPT_ENGINE_REMOVE_ALL_SCRIPT_OBJS_2: u32 = 0x0027_d050;
-
-    pub const IN_SEQ_DTOR: u32 = 0x0027_28d0;
-
-    pub const SCRIPT_ENGINE_RESET_PROCESS_TABLE_2: u32 = 0x0028_28b8;
-
     pub const SPHERE_TREE_COMPUTE_OFFSET: u32 = 0x0032_df28;
 
     pub const SPHERE_TREE_COLLIDE_SPHERE_NODE: u32 = 0x0032_cdb0;
@@ -3592,11 +3538,7 @@ pub(crate) mod callee {
 
     pub const SPHERE_TREE_COLLIDE_SPHERE: u32 = 0x0032_c898;
 
-    pub const WORLD_TRIGGER_INSTANCE_DTOR: u32 = 0x002b_4be0;
-
     pub const PS2_PAD_CTOR: u32 = 0x0032_6df0;
-
-    pub const WSCRIPT_CACHE_NODE_DTOR: u32 = 0x003a_ca70;
 
     pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME_2: u32 = 0x0039_7cc0;
 
@@ -3892,24 +3834,13 @@ pub(crate) mod callee {
 
     pub const MC_MANAGER_GET_2: u32 = 0x0023_fb58;
 
-    pub const OVERLAY_UPDATE_CALLEE: Callee = Callee {
-        addr: 0x0020_e900,
-        f: ee::s05::f_0020e900,
-    };
-
     pub const SND_BANK_LOAD: u32 = 0x0028_bd10;
 
     pub const AVALANCHE_RESET_ONE: u32 = 0x0037_15b0;
 
     pub const REPLAY_GET_WORLD: u32 = 0x0012_baf0;
 
-    pub const GAME_STATE_IS_LOADING: u32 = 0x0027_8da0;
-
     pub const WORLD_STATE_FINALIZE: u32 = 0x0035_4c98;
-
-    pub const UI_SCREEN_LOOKUP_VALUE: u32 = 0x0039_c778;
-
-    pub const UI_SCREEN_LAUNCH_THREAD: u32 = 0x0039_f190;
 
     pub const PATH_PLAT_RESUME: u32 = 0x003b_58a0;
 
@@ -3918,8 +3849,6 @@ pub(crate) mod callee {
     pub const PATH_PLAT_SET_RUNNING: u32 = 0x003b_7fb8;
 
     pub const PATH_PLAT_STOP: u32 = 0x003b_8790;
-
-    pub const OVERLAY_UPDATE: u32 = 0x0020_e900;
 
     pub const UI_SCREEN_SET_OBJECT_VALUE: u32 = 0x0039_83f0;
 
@@ -3956,16 +3885,6 @@ pub(crate) mod callee {
     pub const AUDIO_STORE_RACE_RESULT: Callee = Callee {
         addr: 0x002a_4660,
         f: ee::s08::f_002a4660,
-    };
-
-    pub const INI_SKIP_WHITESPACE: Callee = Callee {
-        addr: 0x002a_78f8,
-        f: ee::s08::f_002a78f8,
-    };
-
-    pub const INI_GET_CHAR: Callee = Callee {
-        addr: 0x002a_78e0,
-        f: ee::s08::f_002a78e0,
     };
 
     pub const BE_GET_RIDER_CHARACTER_2: Callee = Callee {
@@ -4148,21 +4067,6 @@ pub(crate) mod callee {
         f: ee::s07::f_0027bd90,
     };
 
-    pub const SCRIPT_ENGINE_ADD_SCRIPT_OBJ: Callee = Callee {
-        addr: 0x0027_cea8,
-        f: ee::s07::f_0027cea8,
-    };
-
-    pub const SCRIPT_VIEW_OBJ_ADD_CAM: Callee = Callee {
-        addr: 0x0028_1190,
-        f: ee::s07::f_00281190,
-    };
-
-    pub const SCRIPT_VIEW_OBJ_SET_TRANSITION: Callee = Callee {
-        addr: 0x0028_12e0,
-        f: ee::s07::f_002812e0,
-    };
-
     pub const SCRIPT_ENGINE_SET_BINDING_FILTER: Callee = Callee {
         addr: 0x0027_d540,
         f: ee::s07::f_0027d540,
@@ -4277,11 +4181,6 @@ pub(crate) mod callee {
     pub const VEC3_MAX_COMPONENT: Callee = Callee {
         addr: 0x0017_31c0,
         f: ee::s02::Vec3_MaxComponent,
-    };
-
-    pub const SONG_INSTANCE_CTOR: Callee = Callee {
-        addr: 0x002b_1c50,
-        f: ee::s08::SongInstance_ctor,
     };
 
     pub const NET_FE_STATE_CTOR_12: Callee = Callee {
@@ -4972,8 +4871,6 @@ pub(crate) mod table {
 
     pub const BXSTRING_RELEASE: u32 = 0x0031_80b8;
 
-    pub const UI_MENU_RESET_SCROLL: u32 = 0x0039_b760;
-
     pub const PS2_MEM_CARD_CREATE: u32 = 0x002c_22c8;
 
     pub const PATH_STOP_TRACKS: u32 = 0x003d_2a68;
@@ -4995,10 +4892,6 @@ pub(crate) mod table {
     pub const BE_NEW_RACE_SET_GAME_MODE: u32 = 0x0014_5108;
 
     pub const BE_NEW_RACE_SET_EVENT_TYPE: u32 = 0x0014_4df0;
-
-    pub const REPLAY_END_SAVE: u32 = 0x0027_0ed8;
-
-    pub const REPLAY_BEGIN_PLAYBACK: u32 = 0x0026_f8a0;
 
     pub const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 
@@ -18639,100 +18532,6 @@ pub fn fe_async_manager_update(c: &mut Cpu) {
         }
         frame.restore_ra(c, 0);
         frame.close(c);
-        Ok(())
-    })
-}
-
-/// `FEAsyncManager_LoadSlot` (0x001a3cd8): Starts loading the texture file of async slot `idx` (slot stride 0x11c, buffer 0x109a0 bytes from the FE async pool): synchronous slots are loaded at once (state 3), asynchronous ones get a load handle (state 2). `(self, idx)`.
-/// NOT INSTALLED (no OVERRIDES entry, no test): EAFile/AsyncFile request layer (pc 0x3de768) has no override slot and spins on test data.
-#[allow(
-    unused_labels,
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut
-)]
-pub fn fe_async_manager_load_slot(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_1a3da8: {
-            'b_1a3d88: {
-                c.cycles += 34;
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x60));
-                c.g[V0][0] = 0x11c;
-                c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x10));
-                c.g[A3][0] = 0u64;
-                c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
-                c.g[S4][0] = c.g[A1][0];
-                c.mult(0, 17, 20, 2);
-                c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-                c.g[S0][0] = c.g[A0][0];
-                c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
-                c.g[A2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x10c));
-                c.g[V0][0] = 0x10000;
-                c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
-                c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x100));
-                c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                c.g[S3][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[S1][0] as u32));
-                c.g[V0][0] = c.g[V0][0] | 0x9a0;
-                c.g[A1][0] = 0x460000;
-                c.g[A0][0] = 0x10000;
-                c.g[S2][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[S1][0] as u32));
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1430));
-                c.g[A0][0] = c.g[A0][0] | 0x9a0;
-                c.g[A2][0] = 0x25000000;
-                c.sw(c.g[S3][0] as u32, c.g[V0][0]);
-                call_ptr(c, 0x00317e30, 0x001a3d3c)?; // call_indirect
-                c.sw(c.g[S2][0] as u32, c.g[V0][0]);
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = c.g[S4][0];
-                c.g[A2][0] = 0x2;
-                call_ptr(c, 0x001a39d8, 0x001a3d50)?; // FEAsyncManager_SetState
-                c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[S1][0] as u32));
-                c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x108));
-                let t = c.g[V1][0] == 0u64;
-                c.g[A1][0] = c.g[S4][0];
-                if t {
-                    break 'b_1a3d88;
-                } else {
-                    c.cycles += 10;
-                    c.g[A0][0] = c.g[S0][0];
-                    c.g[A2][0] = 0x2;
-                    call_ptr(c, 0x001a39d8, 0x001a3d6c)?; // FEAsyncManager_SetState
-                    c.g[A1][0] = c.lw(c.g[S2][0] as u32);
-                    c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[S1][0] as u32));
-                    c.g[A2][0] = c.lw(c.g[S3][0] as u32);
-                    call_ptr(c, 0x003df748, 0x001a3d7c)?; // call_indirect
-                    c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[S1][0] as u32));
-                    let t = true;
-                    c.sw((c.g[V1][0] as u32).wrapping_add(0x104), c.g[V0][0]);
-                    if t {
-                        break 'b_1a3da8;
-                    } else {
-                        break 'b_1a3d88;
-                    }
-                }
-            }
-            c.cycles += 8;
-            c.g[A1][0] = c.lw(c.g[S2][0] as u32);
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[S1][0] as u32));
-            c.g[A2][0] = c.lw(c.g[S3][0] as u32);
-            call_ptr(c, 0x003e1bb8, 0x001a3d98)?; // call_indirect
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = c.g[S4][0];
-            c.g[A2][0] = 0x3;
-            call_ptr(c, 0x001a39d8, 0x001a3da8)?; // FEAsyncManager_SetState
-            break 'b_1a3da8;
-        }
-        c.cycles += 8;
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x60));
-        c.pc = t;
         Ok(())
     })
 }

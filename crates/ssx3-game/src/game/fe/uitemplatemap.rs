@@ -32,7 +32,6 @@ pub(crate) use crate::game::fe::ovstatepause::lw;
 pub(crate) use crate::game::main::ssxappdtor::p;
 pub(crate) use crate::game::movie::movieplayer::at as at_2;
 pub(crate) use crate::game::movie::movieplayer::word;
-pub(crate) use crate::game::scripter::ssxscriptengine::p_2;
 pub(crate) use crate::game::sound::icepick::worldtriggermanager::forward;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -235,8 +234,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::movie::movieplayer::callee::UI_SCREEN_PLAY_FRAME;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::EVENT_SELECT_ON_WIDGET_ACTION;
-
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::STR_HASH;
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::UI_SCREEN_FIND_OBJECT;
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::UI_TEXT_SET_TEXT_ID;
@@ -411,42 +408,6 @@ pub fn event_select_hide_map_pic(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `void OVScreenMap_OnWidgetAction(OVScreenMap* s, ...)` (0x2085b8): forward
-/// to the event-select widget and, when it accepted, show the map legend.
-pub fn ov_screen_map_on_widget_action(c: &mut Cpu) {
-    c.cycles += 9;
-    let frame = Frame::open(c, 0x20);
-    frame.save(c, S0, 0x10);
-    c.g[S0][0] = c.g[A0][0];
-    frame.save_ra(c, 0);
-    c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x9c));
-    if callee::EVENT_SELECT_ON_WIDGET_ACTION
-        .call(c, 0x0020_85d0)
-        .is_err()
-    {
-        return;
-    }
-    c.g[V1][0] = 1;
-    if c.g[V0][0] == c.g[V1][0] {
-        c.cycles += 10;
-        c.g[A0][0] = Addr(p_2(c, S0, 0x10)).lw(c);
-        c.g[A1][0] = 1;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
-        if call_ptr(c, 0x0039_f190, 0x0020_85ec).is_err() {
-            return;
-        }
-        c.g[V1][0] = Addr(p_2(c, S0, 0x1c)).lw(c);
-        c.g[V0][0] = 0xffff_ffff_ffff_c0ff;
-        c.g[V1][0] = c.g[V1][0] & c.g[V0][0];
-        c.g[V1][0] = c.g[V1][0] | 0x780;
-        c.sw(p_2(c, S0, 0x1c), c.g[V1][0]);
-    }
-    frame.restore(c, S0, 0x10);
-    c.cycles += 3;
-    frame.restore_ra(c, 0);
-    frame.close(c);
 }
 
 /// `void EventSelect_Shutdown(EventSelect* self)` (0x200af0): close the

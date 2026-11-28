@@ -345,12 +345,9 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::AUDIO_GET_GAME_MODULE;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::OPERATOR_DELETE;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_SOUND_GET_TRIGGER_IDS;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_TRIGGER_INSTANCE_CTOR;
-    pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_TRIGGER_INSTANCE_DTOR;
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_TRIGGER_IS_FLAG4;
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_TRIGGER_MANAGER_LOAD;
 
@@ -1465,74 +1462,6 @@ pub fn cworldsound_remove_emitter(c: &mut Cpu) {
             deliver_event_here(c, 0x002b_77d8);
         }
     }
-}
-
-/// `void WorldTriggerManager_dtor(WorldTriggerManager* self, int flags)`
-/// (0x2b5988): destroy the trigger instances backwards, free their array,
-/// then delete the manager when bit 0 of `flags` says so.
-pub fn world_trigger_manager_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x40);
-        let self_ = abi::arg(c, 0);
-        let flags = abi::arg64(c, 1);
-        frame.save(c, S1, 0x20);
-        frame.save(c, S2, 0x10);
-        c.g[S1][0] = sx(self_);
-        frame.save(c, S0, 0x30);
-        c.g[S2][0] = flags;
-        frame.save_ra(c, 0);
-        c.g[A1][0] = c.lw(r32(c, S1));
-        let empty = c.g[A1][0] == 0;
-        c.g[V0][0] = 0x70;
-        if !empty {
-            c.cycles += 5;
-            c.g[V1][0] = c.lw(r32(c, A1).wrapping_sub(0x10));
-            c.mult(0, 4, 3, 2);
-            c.g[S0][0] = sx(r32(c, A0).wrapping_add(r32(c, A1)));
-            if c.g[A1][0] == c.g[S0][0] {
-                c.g[A0][0] = c.lw(r32(c, S1));
-            } else {
-                c.cycles += 1;
-                c.g[S0][0] = sx(r32(c, S0).wrapping_sub(0x70));
-                loop {
-                    c.cycles += 6;
-                    c.g[A1][0] = 0;
-                    c.g[A0][0] = c.g[S0][0];
-                    call_ptr(c, callee::WORLD_TRIGGER_INSTANCE_DTOR, 0x002b_59d4)?;
-                    c.g[V0][0] = c.lw(r32(c, S1));
-                    let more = c.g[V0][0] != c.g[S0][0];
-                    c.g[S0][0] = sx(r32(c, S0).wrapping_sub(0x70));
-                    if !more {
-                        c.cycles += 1;
-                        c.g[A0][0] = c.lw(r32(c, S1));
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x002b_59c8);
-                    }
-                }
-            }
-            c.cycles += 2;
-            c.g[A0][0] = sx(r32(c, A0).wrapping_sub(0x10));
-            call_ptr(c, callee::OPERATOR_DELETE, 0x002b_59ec)?;
-        }
-        c.cycles += 3;
-        c.g[V0][0] = c.g[S2][0] & 1;
-        let keep = c.g[V0][0] == 0;
-        if !keep {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, callee::OPERATOR_DELETE, 0x002b_5a00)?;
-        }
-        c.cycles += 5;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `WorldTriggerManager_AnyTriggerFlagged` (0x2b6740): true when any of the

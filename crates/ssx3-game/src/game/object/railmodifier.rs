@@ -3504,41 +3504,6 @@ pub fn mod_obj_get_matrix_at(c: &mut Cpu) {
     })
 }
 
-/// `void VramHeap_FreeTextureBlocks(VramHeap* self, int i)` (0x366e30): free
-/// both texture blocks a VRAM slot owns.
-pub fn vram_heap_free_texture_blocks(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x30);
-        c.g[A1][0] = sx((c.g[A1][0] as u32) << 2);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = lw_2(c, p_2(c.g[S0][0], 0x23e8));
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[S1][0] = lw_2(c, c.g[A1][0] as u32);
-        c.g[A1][0] = lw_2(c, p_2(c.g[S1][0], 0x30));
-        if (c.g[A1][0] as i64) >= 0 {
-            c.cycles += 3;
-            call_ptr(c, 0x0036_63d8, 0x0036_6e68)?;
-        }
-        c.g[A1][0] = lw_2(c, p_2(c.g[S1][0], 0x34));
-        c.cycles += 2;
-        if (c.g[A1][0] as i64) >= 0 {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, 0x0036_63d8, 0x0036_6e7c)?;
-        }
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 // ---------------------------------------------------------------------------
 // Texture flip modifier.
 
@@ -4614,84 +4579,6 @@ pub fn tex_flip_modifier_ctor(c: &mut Cpu) {
         frame.restore_ra(c, 0);
         frame.restore(c, 16, 0x10);
         frame.restore_fpr(c, 20, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `RailModifier_GetWorldMatrix(self, out)` (0x35c5a0): ask the instance's
-/// node matrix, then multiply the rail modifier's transform by it in VU0 and
-/// store the result in `out` (also copying it back into the modifier's own
-/// matrix).
-pub fn railmodifier_get_world_matrix(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 61;
-        let frame = Frame::open(c, 0xb0);
-        let this = abi::arg(c, 0);
-        let out = abi::arg(c, 1);
-        frame.save(c, 16, 0xa0);
-        frame.save(c, 17, 0x90);
-        c.g[S0][0] = c.g[A0][0];
-        c.sd(p(sp(c), 0x80), c.g[RA][0]);
-        c.g[S1][0] = c.g[A1][0];
-        c.g[A2][0] = c.g[S1][0];
-        c.g[A0][0] = lw_3(c, p(this, 0x40));
-        c.g[RA][0] = sx(0x0035_c5c8);
-        c.g[A1][0] = lw_3(c, p(this, 0x34));
-        c.pc = 0x0034_fed8;
-        ee::s11::Instance_GetNodeMatrix(c);
-        if c.pc != 0x0035_c5c8 {
-            return Err(Unwound);
-        }
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50));
-        c.g[V0][0] = sx(p(sp(c), 0x40));
-        c.lqc2(4, out);
-        c.lqc2(5, p(out, 0x10));
-        c.lqc2(6, p(out, 0x20));
-        c.lqc2(7, p(out, 0x30));
-        c.lqc2(8, c.g[S0][0] as u32);
-        c.lqc2(9, p(c.g[S0][0] as u32, 0x10));
-        c.lqc2(10, p(c.g[S0][0] as u32, 0x20));
-        c.lqc2(11, p(c.g[S0][0] as u32, 0x30));
-        c.vu0().mula(0b1111, 4, Src::Bc(8, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
-        c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
-        c.vu0().mula(0b1111, 4, Src::Bc(9, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(9, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(9, Z));
-        c.vu0().madd(0b1111, 13, 7, Src::Bc(9, W));
-        c.vu0().mula(0b1111, 4, Src::Bc(10, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(10, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(10, Z));
-        c.vu0().madd(0b1111, 14, 7, Src::Bc(10, W));
-        c.vu0().mula(0b1111, 4, Src::Bc(11, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(11, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(11, Z));
-        c.vu0().madd(0b1111, 15, 7, Src::Bc(11, W));
-        c.sqc2(12, c.g[V0][0] as u32);
-        c.sqc2(13, p(c.g[V0][0] as u32, 0x10));
-        c.sqc2(14, p(c.g[V0][0] as u32, 0x20));
-        c.sqc2(15, p(c.g[V0][0] as u32, 0x30));
-        c.lqc2(1, c.g[V0][0] as u32);
-        c.lqc2(2, p(c.g[V0][0] as u32, 0x10));
-        c.lqc2(3, p(c.g[V0][0] as u32, 0x20));
-        c.lqc2(4, p(c.g[V0][0] as u32, 0x30));
-        c.sqc2(1, sp(c));
-        c.sqc2(2, p(sp(c), 0x10));
-        c.sqc2(3, p(sp(c), 0x20));
-        c.sqc2(4, p(sp(c), 0x30));
-        c.lqc2(1, sp(c));
-        c.lqc2(2, p(sp(c), 0x10));
-        c.lqc2(3, p(sp(c), 0x20));
-        c.lqc2(4, p(sp(c), 0x30));
-        c.sqc2(1, out);
-        c.sqc2(2, p(out, 0x10));
-        c.sqc2(3, p(out, 0x20));
-        c.sqc2(4, p(out, 0x30));
-        frame.restore(c, 16, 0xa0);
-        frame.restore(c, 17, 0x90);
-        frame.restore_ra(c, 0x80);
         frame.close(c);
         Ok(())
     })

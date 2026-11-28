@@ -2518,60 +2518,6 @@ pub(crate) fn sw(c: &mut Cpu, a: u32, v: u64) {
 // ---------------------------------------------------------------------------
 // WScript process manager.
 
-/// `WScriptProcess* WScriptMan_CreateProcess(WScriptMan* self, char* name,
-/// char* code, int flag)` (0x3094c8): allocate and construct a 0x60-byte
-/// process, then push it on the mission list (`+0x2bc`) when `flag` is set,
-/// else on the generic list (`+0x2b4`).
-pub fn wscript_man_create_process(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 23;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x40);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save(c, S1, 0x30);
-        frame.save(c, S2, 0x20);
-        c.g[S1][0] = c.g[A2][0];
-        frame.save(c, S3, 0x10);
-        c.g[S2][0] = c.g[A3][0];
-        c.g[S3][0] = c.g[A0][0];
-        c.g[A1][0] = 0x0049_0000;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = 0x60;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x66f8));
-        c.g[A2][0] = 0x2000_0000;
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0031_7d70, 0x0030_9508)?; // EA_MemAllocNamed
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A3][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[S3][0];
-        call_ptr(c, 0x0030_7598, 0x0030_951c)?; // WScriptProcess_ctor
-        let plain = c.g[S2][0] == 0;
-        c.g[S0][0] = c.g[V0][0];
-        if !plain {
-            c.cycles += 5;
-            c.g[A0][0] = sx((c.g[S3][0] as u32).wrapping_add(0x2bc));
-            c.g[A1][0] = c.g[S0][0];
-            call_ptr(c, 0x0030_b260, 0x0030_9530)?; // PushFront
-            c.g[V0][0] = c.g[S0][0];
-        } else {
-            c.cycles += 4;
-            c.g[A0][0] = sx((c.g[S3][0] as u32).wrapping_add(0x2b4));
-            c.g[A1][0] = c.g[S0][0];
-            call_ptr(c, 0x0030_b260, 0x0030_9544)?;
-            c.g[V0][0] = c.g[S0][0];
-        }
-        c.cycles += 7;
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// `void WScriptMan_RequestMissionEnd(WScriptMan* self, int rider)` (0x30b758)
 /// (0x30b658 is the cancel variant): stop playback, clear its saved world
 /// state, reset the replay to state 10, force-reset the rider and mark the
@@ -2625,11 +2571,6 @@ pub fn wscript_man_request_mission(c: &mut Cpu, state: u64) {
 /// (0x30b658).
 pub fn wscript_man_request_mission_cancel(c: &mut Cpu) {
     wscript_man_request_mission(c, 3)
-}
-
-/// `void WScriptMan_RequestMissionEnd(WScriptMan* self, int rider)` (0x30b758).
-pub fn wscript_man_request_mission_end(c: &mut Cpu) {
-    wscript_man_request_mission(c, 4)
 }
 
 /// `void WScriptMan_DeactivateAll(WScriptMan* self)` (0x30b7f8): terminate the
@@ -2791,60 +2732,6 @@ pub fn wscript_man_create_mission(c: &mut Cpu) {
         frame.restore(c, S3, 0x20);
         frame.restore(c, S4, 0x10);
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `WScriptMan_CallFuncOnInstance` (0x309d20): call a script function on the
-/// world section's instance by name, with an empty argument and result value.
-/// Not listed: it needs a live Luno VM to run, which the test fixtures cannot
-/// provide cheaply.
-pub fn wscript_man_call_func_on_instance(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 44;
-        let frame = Frame::open(c, 0x90);
-        frame.save(c, S0, 0x80);
-        frame.save(c, S1, 0x70);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x60);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save(c, S3, 0x50);
-        frame.save_ra(c, 0x30);
-        frame.save(c, S4, 0x40);
-        c.g[S4][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x290));
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x28c));
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x290), c.g[A2][0]);
-        call_ptr(c, 0x003a_6d18, 0x0030_9d54)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = c.g[V0][0];
-        c.g[A2][0] = 0u64;
-        call_ptr(c, 0x0022_6600, 0x0030_9d64)?;
-        c.g[V0][0] = c.lbu(c.g[S1][0] as u32);
-        c.g[S3][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x18), 0u64);
-        c.g[A0][0] = c.g[S3][0];
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x10), 0u64);
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[S2][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x3cc));
-        call_ptr(c, 0x0022_24a8, 0x0030_9d88)?;
-        c.g[S1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A0][0] = c.g[S3][0];
-        c.g[A3][0] = c.g[S1][0];
-        c.g[A2][0] = c.g[S2][0];
-        c.g[A1][0] = c.g[SP][0];
-        call_ptr(c, 0x0022_24b8, 0x0030_9da0)?;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x290), c.g[S4][0]);
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = 0x2;
-        call_ptr(c, 0x0022_5b90, 0x0030_9db0)?;
-        c.lq(16, frame.at(c, 0x80));
-        c.lq(17, frame.at(c, 0x70));
-        c.lq(18, frame.at(c, 0x60));
-        c.lq(19, frame.at(c, 0x50));
-        c.lq(20, frame.at(c, 0x40));
-        frame.restore_ra(c, 0x30);
         frame.close(c);
         Ok(())
     })

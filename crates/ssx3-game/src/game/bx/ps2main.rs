@@ -9,11 +9,7 @@ use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
-pub(crate) use crate::game::main::gamestate::gw;
-pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
-pub(crate) use crate::game::main::gamestate::vslot;
 pub(crate) use crate::game::movie::movieplayer::p;
-pub(crate) use crate::game::util::menu::gp_5 as gp;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -322,195 +318,6 @@ pub fn mat4_adjoint(c: &mut Cpu) {
     frame.restore_fpr(c, 21, 0x48);
     frame.restore_fpr(c, 20, 0x40);
     frame.close(c);
-}
-
-/// `void ssx_LoadExecPS2(path, args, env)` (0x31b008): flush the CD/DVD
-/// streams, shut the command server down and re-execute the ELF.
-///
-/// Ported for completeness but **not installed and not tested**: the
-/// re-execution path runs the driver's initialisation (`sceCdInit` retries
-/// its RPC bind forever on a machine without the CDVD server), so no fixture
-/// can bound it.
-pub fn ssx_loadexecps2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 32;
-        let frame = Frame::open(c, 0x40);
-        c.g[A3][0] = lw_at(c, gw(c, 0x2a74));
-        frame.save(c, 16, 0x30);
-        frame.save(c, 17, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, 18, 0x10);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[S2][0] = c.g[A2][0];
-        c.g[V0][0] = lw_at(c, p(c.g[A3][0] as u32, 0x5c));
-        let func = vslot(c, c.g[V0][0], 0x10, V1);
-        c.g[A0][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, func, 0x0031_b040)?;
-        c.g[A0][0] = 2;
-        call_ptr(c, 0x0040_2450, 0x0031_b048)?;
-        c.g[A0][0] = 0;
-        call_ptr(c, 0x0040_1718, 0x0031_b050)?;
-        c.g[A0][0] = 5;
-        call_ptr(c, 0x0040_1718, 0x0031_b058)?;
-        call_ptr(c, 0x0042_5fb8, 0x0031_b060)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A2][0] = c.g[S2][0];
-        call_ptr(c, 0x0042_c6a0, 0x0031_b070)?;
-        frame.restore(c, 16, 0x30);
-        frame.restore(c, 17, 0x20);
-        frame.restore(c, 18, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-// ---------------------------------------------------------------------------
-// 0x0031bcb0 Quat_Slerp
-// ---------------------------------------------------------------------------
-
-/// `void Quat_Slerp(Quat* dst, const Quat* a, const Quat* b, float t, ...)`
-/// (0x31bcb0).
-///
-/// Normalised quaternion slerp: negates `b` when the dot product is negative,
-/// then blends `a` and (possibly negated) `b` with `sin((1-t)θ)/sinθ` and
-/// `sin(tθ)/sinθ`, falling back to a straight lerp when the two quaternions
-/// are nearly parallel. `theta = acos(dot)` comes from `Math_Asin` on the dot
-/// product with the quadrant constant at `gp-0x2ec4`.
-pub fn quat_slerp(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 29;
-        let frame = Frame::open(c, 0x70);
-        c.lwc1(5, c.g[A2][0] as u32);
-        frame.save(c, 16, 0x40);
-        frame.save(c, 17, 0x30);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save_fpr(c, 22, 0x60);
-        frame.save_ra(c, 0x20);
-        c.mov_s(22, 12);
-        frame.save_fpr(c, 21, 0x58);
-        frame.save_fpr(c, 20, 0x50);
-        c.mtc1(0, 4); // f4 = 0.0
-        c.lwc1(6, p(c.g[A2][0] as u32, 4));
-        c.lwc1(0, c.g[S0][0] as u32);
-        c.lwc1(2, p(c.g[S0][0] as u32, 4));
-        c.mul_s(0, 0, 5);
-        c.lwc1(7, p(c.g[A2][0] as u32, 8));
-        c.mul_s(2, 2, 6);
-        c.lwc1(3, p(c.g[S0][0] as u32, 8));
-        c.lwc1(8, p(c.g[A2][0] as u32, 0xc));
-        c.mul_s(3, 3, 7);
-        c.lwc1(1, p(c.g[S0][0] as u32, 0xc));
-        c.add_s(0, 0, 2);
-        c.mul_s(1, 1, 8);
-        c.add_s(0, 0, 3);
-        c.add_s(12, 0, 1);
-        c.c_lt_s(12, 4);
-        let negate = !c.fcc();
-        c.g[S1][0] = c.g[A0][0];
-        'neg: {
-            if !negate {
-                break 'neg;
-            }
-            c.cycles += 10;
-            c.neg_s(0, 5);
-            c.neg_s(1, 6);
-            c.neg_s(2, 7);
-            c.neg_s(3, 8);
-            c.swc1(0, c.g[SP][0] as u32);
-            c.swc1(1, p(c.g[SP][0] as u32, 4));
-            c.neg_s(12, 12);
-            c.swc1(2, p(c.g[SP][0] as u32, 8));
-            c.swc1(3, p(c.g[SP][0] as u32, 0xc));
-            break 'neg;
-        }
-        c.cycles += 4;
-        c.swc1(5, c.g[SP][0] as u32);
-        c.swc1(6, p(c.g[SP][0] as u32, 4));
-        c.swc1(7, p(c.g[SP][0] as u32, 8));
-        c.swc1(8, p(c.g[SP][0] as u32, 0xc));
-
-        // The blend weights: f20 for `a`, f12 for `b`.
-        'weights: {
-            'lerp: {
-                c.cycles += 8;
-                c.g[AT][0] = 0x3f80_0000;
-                c.mtc1(1, 21); // f21 = 1.0
-                c.lwc1(1, gp(c, -0x2ec8));
-                c.sub_s(0, 21, 12);
-                c.c_lt_s(1, 0);
-                if !c.fcc() {
-                    // Nearly parallel: straight lerp.
-                    c.sub_s(20, 21, 22);
-                    break 'lerp;
-                }
-                c.cycles += 17;
-                c.g[RA][0] = sx(0x0031_bd84);
-                call_ptr(c, 0x0031_c128, 0x0031_bd84)?; // Math_Asin(dot)
-                c.lwc1(20, gp(c, -0x2ec4));
-                c.sub_s(20, 20, 0); // theta = half_pi - asin(dot)
-                c.g[RA][0] = sx(0x0031_bd94);
-                c.mov_s(12, 20);
-                call_ptr(c, 0x0031_bf60, 0x0031_bd94)?; // sin(theta)
-                c.sub_s(12, 21, 22);
-                c.mov_s(21, 0);
-                c.g[RA][0] = sx(0x0031_bda4);
-                c.mul_s(12, 12, 20);
-                call_ptr(c, 0x0031_bf60, 0x0031_bda4)?; // sin((1-t)theta)
-                c.mul_s(12, 22, 20);
-                c.div_s(20, 0, 21);
-                c.g[RA][0] = sx(0x0031_bdb4);
-                call_ptr(c, 0x0031_bf60, 0x0031_bdb4)?; // sin(t*theta)
-                c.div_s(12, 0, 21);
-                c.lwc1(7, p(c.g[S0][0] as u32, 0xc));
-                break 'weights;
-            }
-            c.cycles += 2;
-            c.mov_s(12, 22);
-            c.lwc1(7, p(c.g[S0][0] as u32, 0xc));
-        }
-
-        // dst = a * f20 + b * f12
-        c.cycles += 34;
-        c.g[V0][0] = c.g[S1][0];
-        c.lwc1(5, c.g[S0][0] as u32);
-        c.lwc1(6, p(c.g[S0][0] as u32, 4));
-        c.mul_s(7, 20, 7);
-        c.lwc1(4, p(c.g[S0][0] as u32, 8));
-        c.mul_s(5, 20, 5);
-        c.lwc1(3, c.g[SP][0] as u32);
-        c.mul_s(6, 20, 6);
-        c.lwc1(2, p(c.g[SP][0] as u32, 4));
-        c.mul_s(4, 20, 4);
-        c.lwc1(1, p(c.g[SP][0] as u32, 8));
-        c.mul_s(3, 12, 3);
-        c.lwc1(0, p(c.g[SP][0] as u32, 0xc));
-        c.mul_s(2, 12, 2);
-        c.mul_s(1, 12, 1);
-        c.lq(16, p(c.g[SP][0] as u32, 0x40));
-        c.mul_s(0, 12, 0);
-        c.g[RA][0] = c.ld(p(c.g[SP][0] as u32, 0x20));
-        c.add_s(5, 5, 3);
-        c.lwc1(22, p(c.g[SP][0] as u32, 0x60));
-        c.add_s(6, 6, 2);
-        c.lwc1(21, p(c.g[SP][0] as u32, 0x58));
-        c.add_s(4, 4, 1);
-        c.lwc1(20, p(c.g[SP][0] as u32, 0x50));
-        c.add_s(7, 7, 0);
-        c.swc1(5, p(c.g[SP][0] as u32, 0x10));
-        c.swc1(6, p(c.g[SP][0] as u32, 0x14));
-        c.swc1(4, p(c.g[SP][0] as u32, 0x18));
-        c.swc1(7, p(c.g[SP][0] as u32, 0x1c));
-        c.lq(3, p(c.g[SP][0] as u32, 0x10));
-        c.sq(3, c.g[S1][0] as u32);
-        c.lq(17, p(c.g[SP][0] as u32, 0x30));
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x70));
-        c.pc = ra;
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1090,8 +897,7 @@ pub fn quat_rotate_towards(c: &mut Cpu) {
 /// is negative, then blends `a` and (possibly negated) `b` with
 /// `sin((1-t)θ)/sinθ` and `sin(tθ)/sinθ`, falling back to a straight lerp
 /// when the two are nearly parallel. `θ` comes from `Math_Asin` on the dot
-/// product, with the quadrant constant at `gp-0x2ec4`. (The reference's
-/// readable copy lives in `game/bx/ps2main.rs` as `quat_slerp`, unregistered.)
+/// product, with the quadrant constant at `gp-0x2ec4`.
 pub fn quat_slerp_port(c: &mut Cpu) {
     guest(c, |c| {
         c.cycles += 29;
