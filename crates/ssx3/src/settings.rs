@@ -559,4 +559,46 @@ mod tests {
             assert!(i.choices.iter().any(|(v, _)| v.is_empty()), "{}", i.key);
         }
     }
+
+    /// Byte-identical-output guard for the shared-menu move: every row ×
+    /// restart footer over a fixture store, hashed into one number. The
+    /// hash stays put through the move; the desktop keeps passing
+    /// `"F10/ESC"`, so its output never changes.
+    #[test]
+    fn golden_draw_hashes() {
+        fn fnv(bytes: &[u8], mut h: u64) -> u64 {
+            for b in bytes {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x100_0000_01b3);
+            }
+            h
+        }
+        let mut values = BTreeMap::new();
+        values.insert("SSX3_FOV".to_string(), "1.2".to_string());
+        values.insert("SSX3_ASPECT".to_string(), "cover".to_string());
+        values.insert("SSX3_TICK_HZ".to_string(), "120".to_string());
+        values.insert("SSX3_SUN".to_string(), "flare".to_string());
+        *STATE.write().unwrap() = Some(State {
+            boot: values.clone(),
+            values,
+            from_env: vec!["SSX3_FOV".to_string()],
+        });
+        let mut h = 0xcbf29ce484222325u64;
+        for sel in 0..=ITEMS.len() {
+            for restart in [false, true] {
+                let (w, hh, img) = draw(sel, restart);
+                h = fnv(&w.to_le_bytes(), h);
+                h = fnv(&hh.to_le_bytes(), h);
+                for p in &img {
+                    h = fnv(&p.to_le_bytes(), h);
+                }
+            }
+        }
+        *STATE.write().unwrap() = None;
+        assert_eq!(h, GOLDEN_DRAW_HASHES);
+    }
+
+    /// `golden_draw_hashes` over the fixture above (a restart row stepped,
+    /// a live row stepped, an env-set row, a debug row).
+    const GOLDEN_DRAW_HASHES: u64 = 13803755194567369201;
 }
