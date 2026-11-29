@@ -6,7 +6,7 @@ needed only by an optional reference feature for the differential tests.
 
 ## Status
 
-Done: every function has a registered port (13,305 installed; 0x3fd810 is the game's import table, not code), production code runs no generated body (`tools/prod_generated.py --check`), and the race replay plus the nine `SSX3_EVENT` runs finish on the skeleton build with the gate's baseline RAM. Left: the optional `ee-reference` packaging (a build script emitting the skeleton, the real code behind a feature).
+Done: every function has a registered port (13,305 installed; 0x3fd810 is the game's import table, not code), production code runs no generated body (`tools/prod_generated.py --check`), and the race replay plus the nine `SSX3_EVENT` runs finish on the skeleton build with the gate's baseline RAM. Packaging: `crates/ssx3-ee` is committed; its build script emits the skeleton from `generated/ee-symbols.tsv`, and the `ee-reference` feature compiles the real `generated/ee` instead (the shard files as modules of that crate). The `generated/ee/*` workspace members and `ee_skeleton.py write` are gone.
 
 ## State (start of the branch)
 
@@ -19,13 +19,11 @@ that is only the first entry of a resumable function) and 83 direct uses
 
 ## What "off generated/ee" means here
 
-`tools/ee_skeleton.py write` already produces the same API as the generated
-crates (slots, wrappers, `FUNCTIONS` table, `set_override`) with bodies that
-panic. A build against the skeleton that runs the replay and reproduces the
-gate RAM is the proof: no generated body executes. The last step replaces the
-script with a committed crate whose build script emits the skeleton from
-`generated/ee-symbols.tsv`, and makes the real generated code an optional
-`ee-reference` feature.
+The skeleton (now `crates/ssx3-ee`, from `generated/ee-symbols.tsv`) has the
+same API as the generated crates (slots, wrappers, `FUNCTIONS` table,
+`set_override`) with bodies that panic. A build against the skeleton that runs
+the replay and reproduces the gate RAM is the proof: no generated body
+executes. The real generated code is the optional `ee-reference` feature.
 
 ## Work
 

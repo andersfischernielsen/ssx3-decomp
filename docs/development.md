@@ -24,13 +24,18 @@ differential tests, which compare each port with its generated body, and by
 `SSX3_SHADOW`.
 
 ```sh
-python3 tools/ee_skeleton.py write      # skeleton of generated/ee: same API, bodies panic
-python3 tools/setup.py --stubs-only
+python3 tools/setup.py --stubs-only     # only the IOP stub crate
 cargo build --profile game -p ssx3 --bins
+# with the real generated code in generated/ee (differential tests, SSX3_SHADOW):
+cargo test --profile game -p ssx3-game --features ssx3-game/ee-reference --lib
 ```
 
-The skeleton is made from `generated/ee-symbols.tsv` (names only; `ee_skeleton.py
-dump` refreshes it from the real code). With it the replay in `integrate_wave.py
+`crates/ssx3-ee` is the EE function table and slots. By default its build script
+makes a skeleton of them from `generated/ee-symbols.tsv` (names only; `ee_skeleton.py
+dump` refreshes it from the real code): the same API as the generated code, bodies
+that panic. The `ee-reference` feature (on `ssx3-game`, `ssx3-engine`, `ssx3`) compiles
+the real `generated/ee` instead. Without it the tests that run a generated body panic
+(`integrate_wave.py` passes the feature). With the skeleton the replay in `integrate_wave.py
 gate` and the `SSX3_EVENT` runs finish and leave the baseline RAM; a body that
 still ran would panic with its address. `python3 tools/prod_generated.py --check`
 (CI) fails if production code uses a generated body, and the test
