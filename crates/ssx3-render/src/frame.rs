@@ -946,6 +946,10 @@ pub struct Built {
     pub casters: Option<std::sync::Arc<crate::world_casters::Casters>>,
     /// The world painter's sun (`crate::world_casters::painter_sun`).
     pub sun: Option<crate::world_casters::PainterSun>,
+    /// The frame's game time (s): the app manager's VSync count over its
+    /// tick rate at build (the effect clock for `b.time` in `draw.wgsl`;
+    /// the frame sink sets it from the frame's memory).
+    pub game_time: f32,
 }
 
 /// Inputs carried from frame to frame.
@@ -2025,6 +2029,7 @@ pub fn build_cached(
         flip: flip_packet(m),
         casters: None,
         sun: None,
+        game_time: 0.0,
     }
 }
 

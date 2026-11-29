@@ -33,7 +33,7 @@ struct Batch {
     zscale: f32,
     // Texture LOD bias (options: texture sharpness).
     lod_bias: f32,
-    // Seconds (animated effects: flag 2048, snow glints).
+    // Game seconds (animated effects: flag 2048 snow glints).
     time: f32,
     pad0: f32,
     pad1: f32,

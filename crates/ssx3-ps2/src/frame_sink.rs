@@ -56,6 +56,30 @@ pub struct Published {
     pub mem: FrameMem,
 }
 
+/// The app manager's addresses in `ssx3_game::tick` (that file owns them;
+/// this crate cannot depend on the game): the `cAppMan*`, its tick rate
+/// (Hz, +0x10) and its VSync count (+0x18, bumped once per VSync).
+const APPMAN_PTR: u32 = 0x004A_5B64;
+const APPMAN_RATE: u32 = 0x10;
+const APPMAN_VSYNC: u32 = 0x18;
+
+/// The frame's game time (s): the app manager's VSync count over its tick
+/// rate (0 before the app manager exists). The same at 60 and 120 Hz for
+/// the same game time, frozen while the game runs no VSyncs, identical
+/// between runs: the renderer runs its animated effects on this, not the
+/// wall clock.
+fn game_time(mem: &dyn Mem) -> f32 {
+    let app = frame::word(mem, APPMAN_PTR);
+    if app == 0 {
+        return 0.0;
+    }
+    let rate = frame::word(mem, app + APPMAN_RATE);
+    if rate == 0 {
+        return 0.0;
+    }
+    frame::word(mem, app + APPMAN_VSYNC) as f32 / rate as f32
+}
+
 /// Builds a sink's typed frames, carrying the VIF state from one frame to
 /// the next (frames must be built in order).
 #[derive(Default)]
@@ -90,6 +114,7 @@ impl FrameBuilder {
             b.casters = self.casters.update(mem);
             b.sun = ssx3_render::world_casters::painter_sun(mem);
         }
+        b.game_time = game_time(mem);
         static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *CHECK.get_or_init(|| ssx3_core::config::var_os("SSX3_CHAIN_CACHE_CHECK").is_some()) {
             let bad = b
