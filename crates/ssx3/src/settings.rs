@@ -4,265 +4,19 @@
 //!
 //! The file holds `KEY = value` lines with the environment variables' names.
 //! [`Desktop`] is the engine's settings and so every crate's
-//! (`ssx3_core::config`, under the environment). Settings the window
-//! applies while running (field of view, aspect, resolution, catch-up,
-//! fullscreen, the renderer's options) are read through [`get`], which sees
-//! changes made in the overlay; the others keep their value from startup
-//! until the next start.
+//! (`ssx3_core::config`, under the environment). The overlay reads and
+//! writes through it; settings the window applies while running (field of
+//! view, aspect, resolution, catch-up, fullscreen, the renderer's options)
+//! are read through [`get`], which sees changes made in the overlay.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::RwLock;
 
-/// One setting: its variable, label, the values offered (`""` = the
-/// default, variable unset) and whether a change applies at once.
-pub struct Item {
-    pub key: &'static str,
-    pub label: &'static str,
-    pub choices: &'static [(&'static str, &'static str)],
-    pub live: bool,
-}
-
-pub const ITEMS: &[Item] = &[
-    Item {
-        key: "SSX3_TICK_HZ",
-        label: "Game rate",
-        choices: &[
-            ("", "60 Hz"),
-            ("120", "120 Hz (exp.)"),
-            ("144", "144 Hz (exp.)"),
-            ("240", "240 Hz (exp.)"),
-        ],
-        live: false,
-    },
-    Item {
-        key: "SSX3_CATCHUP",
-        label: "Keep speed when slow",
-        choices: &[("", "On"), ("0", "Off")],
-        live: true,
-    },
-    Item {
-        key: "SSX3_FOV",
-        label: "Field of view",
-        choices: &[
-            ("0.9", "-10%"),
-            ("", "Standard"),
-            ("1.1", "+10%"),
-            ("1.2", "+20%"),
-            ("1.3", "+30%"),
-            ("1.4", "+40%"),
-            ("1.5", "+50%"),
-        ],
-        live: true,
-    },
-    Item {
-        key: "SSX3_ASPECT",
-        label: "Aspect ratio",
-        choices: &[
-            ("", "Fill window"),
-            ("16:9", "16:9"),
-            ("4:3", "4:3 (original)"),
-            ("cover", "Cover (menus fill)"),
-        ],
-        live: true,
-    },
-    Item {
-        key: "SSX3_HUD_EDGE",
-        label: "Race HUD at screen edges",
-        choices: &[("", "On"), ("0", "Off (centred, 4:3)")],
-        live: true,
-    },
-    Item {
-        key: "SSX3_RESOLUTION",
-        label: "Resolution",
-        choices: &[("", "100%"), ("75", "75%"), ("50", "50%")],
-        live: true,
-    },
-    Item {
-        key: "SSX3_ANISO",
-        label: "Anisotropic filter",
-        choices: &[
-            ("1", "Off"),
-            ("2", "2x"),
-            ("4", "4x"),
-            ("8", "8x"),
-            ("", "16x"),
-        ],
-        live: true,
-    },
-    Item {
-        key: "SSX3_FULLSCREEN",
-        label: "Fullscreen",
-        choices: &[("", "Off"), ("1", "On")],
-        live: true,
-    },
-    // Modern graphics (all off/original by default: the game as it was).
-    Item {
-        key: "SSX3_AA",
-        label: "Anti-aliasing",
-        choices: &[("", "Off"), ("fxaa", "FXAA")],
-        live: true,
-    },
-    Item {
-        key: "SSX3_LOD_BIAS",
-        label: "Texture sharpness",
-        choices: &[
-            ("0.5", "Soft"),
-            ("", "Standard"),
-            ("-0.5", "Sharp"),
-            ("-1", "Sharper"),
-        ],
-        live: true,
-    },
-    Item {
-        key: "SSX3_AO",
-        label: "Ambient occlusion",
-        choices: &[("", "Off"), ("1", "On")],
-        live: true,
-    },
-    Item {
-        key: "SSX3_SHADOWS",
-        label: "Real-time lighting",
-        choices: &[("", "Off"), ("1", "On (exp.)")],
-        live: true,
-    },
-    Item {
-        key: "SSX3_BLOOM",
-        label: "Bloom",
-        choices: &[("", "Original"), ("modern", "Modern"), ("off", "Off")],
-        live: true,
-    },
-    Item {
-        key: "SSX3_SNOW",
-        label: "Snow sparkle",
-        choices: &[("", "Off"), ("1", "On")],
-        live: true,
-    },
-    Item {
-        key: "SSX3_FAST_MATH",
-        label: "Fast math",
-        choices: &[("", "Off"), ("1", "On")],
-        live: false,
-    },
-    Item {
-        key: "SSX3_RENDER",
-        label: "Renderer",
-        choices: &[("", "Native (wgpu)"), ("emu", "Emulated GS")],
-        live: false,
-    },
-    Item {
-        key: "SSX3_SND",
-        label: "Sound",
-        choices: &[("", "Native mixer"), ("iop", "Emulated IOP")],
-        live: false,
-    },
-    Item {
-        key: "SSX3_IOP_SIO2",
-        label: "Pads & memory card",
-        choices: &[("", "Native"), ("1", "Emulated IOP")],
-        live: false,
-    },
-    Item {
-        key: "SSX3_NATIVE_FILES",
-        label: "Game files",
-        choices: &[("", "Native"), ("0", "Emulated CD")],
-        live: false,
-    },
-    Item {
-        key: "SSX3_SKIP_MOVIES",
-        label: "Intro movies",
-        choices: &[("", "Play"), ("1", "Skip")],
-        live: false,
-    },
-    // Debug: the real-time lighting's views and switches (the renderer's
-    // debug knobs, `ssx3_gfx::DEBUG_KNOBS`, `docs/options.md`). Last, set
-    // apart in the overlay, and not saved: they last for this run.
-    Item {
-        key: "SSX3_SHADOW_SHOW",
-        label: "Lighting view",
-        choices: &[
-            ("", "Off"),
-            ("factor", "Shadow factor"),
-            ("cascade", "Cascades"),
-            ("ndl", "N.L"),
-            ("normals", "Normals"),
-            ("sunlit", "Sun lit"),
-            ("fit", "Fit data"),
-            ("stripcol", "Strip colour"),
-            ("wp", "World position"),
-        ],
-        live: true,
-    },
-    Item {
-        key: "SSX3_GFX_SHOW",
-        label: "Buffer view",
-        choices: &[
-            ("", "Off"),
-            ("shadow-map", "Shadow map"),
-            ("world", "World pos."),
-            ("normal", "Normals"),
-            ("light-uv", "Light UV"),
-            ("light-depth", "Light depth"),
-            ("ao", "AO mask"),
-        ],
-        live: true,
-    },
-    Item {
-        key: "SSX3_SUN",
-        label: "Sun direction",
-        choices: &[
-            ("", "Game"),
-            ("flare", "Sun sprite"),
-            ("90,85", "Overhead"),
-            ("0,45", "High +X"),
-            ("0,15", "Low +X"),
-            ("90,15", "Low +Y"),
-            ("180,15", "Low -X"),
-            ("270,15", "Low -Y"),
-        ],
-        live: true,
-    },
-    Item {
-        key: "SSX3_CASTERS",
-        label: "Shadow casters",
-        choices: &[
-            ("", "All"),
-            ("patches", "Patches only"),
-            ("instances", "Instances only"),
-            ("shown", "Shown sections"),
-            ("no-world", "On-screen only"),
-            ("no-items", "World only"),
-            ("no-pass", "None"),
-        ],
-        live: true,
-    },
-    Item {
-        key: "SSX3_BAKED",
-        label: "Baked lighting",
-        choices: &[
-            ("", "Off"),
-            ("tint", "Tint"),
-            ("baked", "Full bake"),
-            ("sub-only", "Bake only"),
-            ("no-sub", "No sub layer"),
-            ("no-add", "No add layer"),
-        ],
-        live: true,
-    },
-];
-
-/// Whether `item` is one of the debug group's (not saved; drawn apart).
-pub fn is_debug(item: &Item) -> bool {
-    ssx3_gfx::DEBUG_KNOBS.contains(&item.key)
-}
+use ssx3_engine::settings_menu::{View, ITEMS};
 
 struct State {
     values: BTreeMap<String, String>,
-    /// The values at startup (settings that apply at the next start).
-    boot: BTreeMap<String, String>,
-    /// Keys the environment set when the program started (they win over the
-    /// file at the next start too).
-    from_env: Vec<String>,
 }
 
 static STATE: RwLock<Option<State>> = RwLock::new(None);
@@ -295,19 +49,12 @@ pub fn load() {
     let mut values = std::fs::read_to_string(path())
         .map(|t| parse(&t))
         .unwrap_or_default();
-    let mut from_env = Vec::new();
     for item in ITEMS {
         if let Ok(v) = std::env::var(item.key) {
             values.insert(item.key.to_string(), v);
-            from_env.push(item.key.to_string());
         }
     }
-    let boot = values.clone();
-    *STATE.write().unwrap() = Some(State {
-        values,
-        boot,
-        from_env,
-    });
+    *STATE.write().unwrap() = Some(State { values });
 }
 
 /// A setting's current value (`None`: the default).
@@ -319,31 +66,21 @@ pub fn get(key: &str) -> Option<String> {
 }
 
 /// The engine's view of the settings: the file (with the environment over
-/// it) for the overlay's keys, the environment for every other key.
+/// it) for the overlay's keys, the environment for every other key. The
+/// overlay steps through [`Desktop`] and shows what it reads back, so a
+/// stepped row shows its new value at once.
 pub struct Desktop;
 
 impl ssx3_engine::Settings for Desktop {
     fn get(&self, key: &str) -> Option<String> {
         match ITEMS.iter().find(|i| i.key == key) {
-            Some(i) if i.live => get(key),
-            // Applies at the next start: the value at startup.
-            Some(_) => STATE
-                .read()
-                .unwrap()
-                .as_ref()
-                .and_then(|s| s.boot.get(key).filter(|v| !v.is_empty()).cloned()),
+            Some(_) => get(key),
             None => std::env::var(key).ok().filter(|v| !v.is_empty()),
         }
     }
-}
-
-/// Whether the environment set `key` at startup.
-pub fn from_env(key: &str) -> bool {
-    STATE
-        .read()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|s| s.from_env.iter().any(|k| k == key))
+    fn set(&self, key: &str, value: &str) {
+        set(key, value);
+    }
 }
 
 /// Change a setting and save the file.
@@ -351,12 +88,10 @@ pub fn set(key: &str, value: &str) {
     let mut g = STATE.write().unwrap();
     let s = g.get_or_insert_with(|| State {
         values: BTreeMap::new(),
-        boot: BTreeMap::new(),
-        from_env: Vec::new(),
     });
     s.values.insert(key.to_string(), value.to_string());
     let mut text = String::from("# SSX 3 settings (edited by the settings overlay, F10). The SSX3_* environment\n# variables of the same names override these.\n");
-    for item in ITEMS.iter().filter(|i| !is_debug(i)) {
+    for item in ITEMS.iter().filter(|i| !i.debug) {
         if let Some(v) = s.values.get(item.key).filter(|v| !v.is_empty()) {
             text += &format!("{} = {v}\n", item.key);
         }
@@ -370,44 +105,20 @@ pub fn set(key: &str, value: &str) {
     }
 }
 
-/// The index of a setting's current value among its choices.
-pub fn choice(item: &Item) -> usize {
-    let v = get(item.key).unwrap_or_default();
-    item.choices
-        .iter()
-        .position(|(c, _)| *c == v)
-        .unwrap_or_else(|| {
-            item.choices
-                .iter()
-                .position(|(c, _)| c.is_empty())
-                .unwrap_or(0)
-        })
-}
-
-/// Step a setting to the next (`+1`) or previous (`-1`) choice; returns its
-/// new value.
-pub fn step(item: &Item, dir: i32) -> String {
-    let n = item.choices.len() as i32;
-    let i = (choice(item) as i32 + dir).rem_euclid(n) as usize;
-    let v = item.choices[i].0;
-    set(item.key, v);
-    v.to_string()
-}
-
 // ------------------------------------------------------------------ overlay
 
-/// The overlay panel: rows of the settings plus "Close", `sel` highlighted.
-/// RGBA8 words (`r | g << 8 | b << 16 | a << 24`), 1 pixel per font pixel
-/// (the presenter scales it up).
-pub fn draw(sel: usize, restart_pending: bool) -> (u32, u32, Vec<u32>) {
+/// The overlay panel over `view`: its rows plus "Close", `view.selected`
+/// highlighted. RGBA8 words (`r | g << 8 | b << 16 | a << 24`), 1 pixel
+/// per font pixel (the presenter scales it up). `close_hint` names the
+/// desktop's close key (`"F10/ESC"`); a phone passes `""`.
+pub fn draw(view: &View<'_>, close_hint: &str) -> (u32, u32, Vec<u32>) {
     const W: u32 = 320;
-    const ROW: u32 = 12;
     // The rows: the settings, then "Close". At most VISIBLE at a time,
     // scrolled to keep the selection in view (centred where possible).
-    let total = ITEMS.len() + 1;
+    let total = view.rows.len() + 1;
     let shown = total.min(VISIBLE);
-    let top = sel.saturating_sub(shown / 2).min(total - shown);
-    let h = 28 + shown as u32 * ROW + 26;
+    let top = view.selected.saturating_sub(shown / 2).min(total - shown);
+    let h = HEAD_H + shown as u32 * ROW + FOOT_H;
     let mut img = vec![rgba(10, 20, 40, 225); (W * h) as usize];
     let fill = |img: &mut Vec<u32>, x0: u32, y0: u32, w: u32, hh: u32, c: u32| {
         for y in y0..(y0 + hh).min(h) {
@@ -422,40 +133,47 @@ pub fn draw(sel: usize, restart_pending: bool) -> (u32, u32, Vec<u32>) {
     // Frame and title bar.
     fill(&mut img, 0, 0, W, 2, orange);
     fill(&mut img, 0, h - 2, W, 2, orange);
-    text(&mut img, W, 10, 9, "SETTINGS", orange);
-    text(&mut img, W, W - 10 - 8 * 7, 9, "F10/ESC", grey);
-    let mut y = 28;
+    text(&mut img, W, PAD, TITLE_Y, "SETTINGS", orange);
+    text(
+        &mut img,
+        W,
+        W - PAD - 8 * close_hint.len() as u32,
+        TITLE_Y,
+        close_hint,
+        grey,
+    );
+    let mut y = HEAD_H;
     for i in top..top + shown {
-        let selected = i == sel;
+        let selected = i == view.selected;
         if selected {
             fill(&mut img, 4, y - 2, W - 8, ROW, rgba(255, 120, 20, 90));
         }
         let mut c = if selected { white } else { grey };
-        let Some(item) = ITEMS.get(i) else {
-            text(&mut img, W, 10, y, "Close", c);
+        let Some(row) = view.rows.get(i) else {
+            text(&mut img, W, PAD, y, "Close", c);
             y += ROW;
             continue;
         };
         // The debug group: a rule above it, its labels in blue.
-        if is_debug(item) {
-            if i > 0 && !is_debug(&ITEMS[i - 1]) {
-                fill(&mut img, 10, y - 3, W - 20, 1, orange);
+        if row.debug {
+            if i > 0 && !view.rows[i - 1].debug {
+                fill(&mut img, PAD, y - 3, W - 20, 1, orange);
             }
             if !selected {
                 c = rgba(120, 190, 235, 255);
             }
         }
-        let label = if item.live {
-            item.label.to_string()
+        let label = if row.live {
+            row.label.to_string()
         } else {
-            format!("{}*", item.label)
+            format!("{}*", row.label)
         };
-        text(&mut img, W, 10, y, &label, c);
-        let mut value = item.choices[choice(item)].1.to_string();
-        if from_env(item.key) {
+        text(&mut img, W, PAD, y, &label, c);
+        let mut value = row.value.to_string();
+        if row.env_set {
             value += " (env)";
         }
-        let vx = W - 10 - 8 * value.len() as u32;
+        let vx = W - PAD - 8 * value.len() as u32;
         text(
             &mut img,
             W,
@@ -476,7 +194,7 @@ pub fn draw(sel: usize, restart_pending: bool) -> (u32, u32, Vec<u32>) {
     if top + shown < total {
         text(&mut img, W, W / 2 - 4, y - 2, "v", orange);
     }
-    let note = if restart_pending {
+    let note = if view.restart_pending {
         "* changed: applies after a restart"
     } else {
         "* applies after a restart"
@@ -484,10 +202,10 @@ pub fn draw(sel: usize, restart_pending: bool) -> (u32, u32, Vec<u32>) {
     text(
         &mut img,
         W,
-        10,
+        PAD,
         h - 16,
         note,
-        if restart_pending { orange } else { grey },
+        if view.restart_pending { orange } else { grey },
     );
     (W, h, img)
 }
@@ -495,8 +213,15 @@ pub fn draw(sel: usize, restart_pending: bool) -> (u32, u32, Vec<u32>) {
 /// Rows the overlay shows at once (it scrolls).
 const VISIBLE: usize = 16;
 
-fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
-    r as u32 | (g as u32) << 8 | (b as u32) << 16 | (a as u32) << 24
+/// Panel geometry (the golden draw hash pins every pixel these place).
+const ROW: u32 = 12; // row height
+const HEAD_H: u32 = 28; // title bar and top margin
+const FOOT_H: u32 = 26; // restart note and bottom margin
+const PAD: u32 = 10; // side margin
+const TITLE_Y: u32 = 9; // title baseline
+
+fn rgba(r: u8, g: u8, b: u8, a: u32) -> u32 {
+    r as u32 | (g as u32) << 8 | (b as u32) << 16 | a << 24
 }
 
 fn text(img: &mut [u32], w: u32, x: u32, y: u32, s: &str, c: u32) {
@@ -523,6 +248,12 @@ fn text(img: &mut [u32], w: u32, x: u32, y: u32, s: &str, c: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_engine::settings_menu::{Action, Menu, Outcome};
+    use std::sync::Mutex;
+
+    /// Tests that set the global store take this (the golden fixture and
+    /// the wiring test below would otherwise race each other).
+    static STATE_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn file_lines() {
@@ -532,40 +263,44 @@ mod tests {
         assert!(!m.contains_key("SSX3_BOGUS"));
     }
 
+    fn open_menu() -> Menu<'static> {
+        Menu::new(ITEMS.iter().cloned().collect())
+    }
+
     #[test]
     fn overlay_scrolls_to_the_selection() {
         // Every row, including "Close", can be selected and drawn.
         for sel in 0..=ITEMS.len() {
-            let (w, h, img) = draw(sel, false);
+            let mut menu = open_menu();
+            for _ in 0..sel {
+                menu.input(&Desktop, Action::Down);
+            }
+            let (w, h, img) = draw(&menu.view(&Desktop), "F10/ESC");
             assert_eq!(img.len(), (w * h) as usize);
-            assert!(h <= 28 + VISIBLE as u32 * 12 + 26);
+            assert!(h <= HEAD_H + VISIBLE as u32 * ROW + FOOT_H);
         }
     }
 
     #[test]
-    fn debug_group_is_last_and_known() {
-        // The debug items come after every other one, and the renderer
-        // takes each of their keys.
-        let first = ITEMS.iter().position(is_debug).unwrap();
-        assert!(ITEMS[first..].iter().all(is_debug));
-        for i in &ITEMS[first..] {
-            assert!(i.live, "{}", i.key);
-        }
+    fn close_hint_is_front_end_text() {
+        // An empty hint (a phone, which opens the menu with a chord)
+        // and the desktop hint both draw valid panels, differently.
+        let menu = open_menu();
+        let view = menu.view(&Desktop);
+        let (w, h, img) = draw(&view, "F10/ESC");
+        assert_eq!(img.len(), (w * h) as usize);
+        let (_, _, img2) = draw(&view, "");
+        assert_eq!(img2.len(), (w * h) as usize);
+        assert_ne!(img, img2);
     }
 
-    #[test]
-    fn every_item_has_a_default() {
-        for i in ITEMS {
-            assert!(i.choices.iter().any(|(v, _)| v.is_empty()), "{}", i.key);
-        }
-    }
-
-    /// Byte-identical-output guard for the shared-menu move: every row ×
+    /// Byte-identical-output guard for the shared menu: every row ×
     /// restart footer over a fixture store, hashed into one number. The
-    /// hash stays put through the move; the desktop keeps passing
-    /// `"F10/ESC"`, so its output never changes.
+    /// hash stays put through the move into the engine; the desktop keeps
+    /// passing `"F10/ESC"`, so its output never changes.
     #[test]
     fn golden_draw_hashes() {
+        let _lock = STATE_LOCK.lock().unwrap();
         fn fnv(bytes: &[u8], mut h: u64) -> u64 {
             for b in bytes {
                 h ^= *b as u64;
@@ -578,21 +313,33 @@ mod tests {
         values.insert("SSX3_ASPECT".to_string(), "cover".to_string());
         values.insert("SSX3_TICK_HZ".to_string(), "120".to_string());
         values.insert("SSX3_SUN".to_string(), "flare".to_string());
-        *STATE.write().unwrap() = Some(State {
-            boot: values.clone(),
-            values,
-            from_env: vec!["SSX3_FOV".to_string()],
-        });
+        *STATE.write().unwrap() = Some(State { values });
+        // The `(env)` marker reads the process environment, the engine's
+        // env-first precedence: the fixture's env-set row needs it set.
+        let prior_fov = std::env::var("SSX3_FOV").ok();
+        std::env::set_var("SSX3_FOV", "1.2");
         let mut h = 0xcbf29ce484222325u64;
         for sel in 0..=ITEMS.len() {
             for restart in [false, true] {
-                let (w, hh, img) = draw(sel, restart);
+                let mut menu = open_menu();
+                for _ in 0..sel {
+                    menu.input(&Desktop, Action::Down);
+                }
+                let mut view = menu.view(&Desktop);
+                // Both footers over the same values (navigation never
+                // stores; the latch is the engine's, tested there).
+                view.restart_pending = restart;
+                let (w, hh, img) = draw(&view, "F10/ESC");
                 h = fnv(&w.to_le_bytes(), h);
                 h = fnv(&hh.to_le_bytes(), h);
                 for p in &img {
                     h = fnv(&p.to_le_bytes(), h);
                 }
             }
+        }
+        match prior_fov {
+            Some(v) => std::env::set_var("SSX3_FOV", v),
+            None => std::env::remove_var("SSX3_FOV"),
         }
         *STATE.write().unwrap() = None;
         assert_eq!(h, GOLDEN_DRAW_HASHES);
@@ -601,4 +348,65 @@ mod tests {
     /// `golden_draw_hashes` over the fixture above (a restart row stepped,
     /// a live row stepped, an env-set row, a debug row).
     const GOLDEN_DRAW_HASHES: u64 = 13803755194567369201;
+
+    /// The desktop wiring, end to end: stepping a restart row through
+    /// `Menu` over the desktop store shows the stepped value and latches
+    /// the footer; stepping an env-set row shows the step (the environment
+    /// no longer shadows the overlay's own store).
+    #[test]
+    fn stepped_rows_show_and_latch_through_the_desktop_store() {
+        let _lock = STATE_LOCK.lock().unwrap();
+        let mut values = BTreeMap::new();
+        values.insert("SSX3_TICK_HZ".to_string(), "120".to_string());
+        values.insert("SSX3_FOV".to_string(), "1.2".to_string());
+        *STATE.write().unwrap() = Some(State { values });
+        // The FOV row is env-set (its `(env)` marker stays); the settings
+        // file it writes goes to a temp dir.
+        let prior_fov = std::env::var("SSX3_FOV").ok();
+        std::env::set_var("SSX3_FOV", "1.2");
+        let prior_settings = std::env::var("SSX3_SETTINGS").ok();
+        let scratch = std::env::temp_dir().join("ssx3-test-menu-settings");
+        let _ = std::fs::create_dir_all(&scratch);
+        std::env::set_var("SSX3_SETTINGS", scratch.join("ssx3-settings.cfg"));
+        // Restart row first: the stepped value shows, the footer latches.
+        let mut menu = open_menu();
+        assert!(matches!(
+            menu.input(&Desktop, Action::Right),
+            Outcome::Changed { key, .. } if key == "SSX3_TICK_HZ"
+        ));
+        let view = menu.view(&Desktop);
+        assert_eq!(view.rows[0].value, "144 Hz (exp.)");
+        assert!(view.restart_pending);
+        // Then the env-set live row: two Downs to FOV, Right steps it.
+        menu.input(&Desktop, Action::Down);
+        menu.input(&Desktop, Action::Down);
+        assert!(matches!(
+            menu.input(&Desktop, Action::Right),
+            Outcome::Changed { key, .. } if key == "SSX3_FOV"
+        ));
+        let view = menu.view(&Desktop);
+        assert_eq!(view.rows[2].value, "+30%");
+        assert!(view.rows[2].env_set);
+        assert!(view.restart_pending);
+        // The latched footer draws orange (the frame borders are orange
+        // too, so look only at the footer text rows above them).
+        let orange = 255u32 | (120u32 << 8) | (20u32 << 16) | (255u32 << 24);
+        let footer_is_orange = |(w, h, img): (u32, u32, Vec<u32>)| {
+            (h - 16..h - 2).any(|y| (0..w).any(|x| img[(y * w + x) as usize] == orange))
+        };
+        assert!(footer_is_orange(draw(&view, "F10/ESC")));
+        assert!(!footer_is_orange(draw(
+            &open_menu().view(&Desktop),
+            "F10/ESC"
+        )));
+        match prior_fov {
+            Some(v) => std::env::set_var("SSX3_FOV", v),
+            None => std::env::remove_var("SSX3_FOV"),
+        }
+        match prior_settings {
+            Some(v) => std::env::set_var("SSX3_SETTINGS", v),
+            None => std::env::remove_var("SSX3_SETTINGS"),
+        }
+        *STATE.write().unwrap() = None;
+    }
 }
