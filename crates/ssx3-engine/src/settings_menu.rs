@@ -388,16 +388,19 @@ impl<'a> Menu<'a> {
                 .iter()
                 .map(|item| {
                     let current = settings.get(item.key).unwrap_or_default();
+                    let (value, default) = if item.choices.is_empty() {
+                        ("", false)
+                    } else {
+                        let choice = &item.choices[choice_of(item, &current)];
+                        (choice.1, choice.0.is_empty())
+                    };
                     Row {
                         label: item.label,
-                        value: if item.choices.is_empty() {
-                            ""
-                        } else {
-                            item.choices[choice_of(item, &current)].1
-                        },
+                        value,
                         live: item.live,
                         debug: item.debug,
                         env_set: env_set(item.key),
+                        default,
                     }
                 })
                 .collect(),
@@ -419,6 +422,8 @@ pub struct Row<'a> {
     pub debug: bool,
     /// Whether the environment set it (drawn as `" (env)"`).
     pub env_set: bool,
+    /// Whether the current value is the default (the `""` choice).
+    pub default: bool,
 }
 
 /// What the front end draws: the rows, which is selected (past the end is
