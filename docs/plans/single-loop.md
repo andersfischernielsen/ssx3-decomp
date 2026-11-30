@@ -65,6 +65,31 @@ equivalence is defined anew (step 1) before anything changes.
 | 6 Delete | 🟡 `threads.rs`, `threads_switcher.rs`, `corosensei` and the `StackSwitcher` deleted. The scheduler and the thread/semaphore syscalls stay while guest code calls them: main (the game loop) and the four threads that park once are still guest threads; VSync, SND and the worker are steps. They go when the code that creates and waits on them is ported to Rust (the game-logic residue) |
 | 7 Threads for real | ⬜ not started: needs a profile of the step-mode build first (the SND and worker rounds are the first candidates for another thread, since they now run to completion at the top of the frame) |
 
+## Free of guest threads: milestones (2026-11-30, owner: "complete all of the list overnight")
+
+State before: one schedule (step mode, the gate's baseline); VSync, SND and the worker are
+step *threads* (a context, a guest stack and a semaphore each, created by guest code with
+`CreateThread`/`StartThread`); main is a guest thread that unwinds at its waits; the kernel
+still emulates threads, semaphores, alarms and the scheduler (`nest`, `idle_in_place`,
+priority). All game code is hand-written Rust, but the ports are register-level translations
+that still call the kernel the way the PS2 code did, so what changes is the kernel and its
+users, not "porting from generated". The creators need no rewrite if the kernel recognises
+task entries (`CreateThread`/`StartThread` of them make no thread).
+
+Each milestone is committed on its own, checked with the byte gate (step-mode baseline;
+if only thread-stack words differ, say so and rebaseline), `tools/accept.py` against the
+previous recording, the nine event runs and the eight scenarios of 6c with
+`SSX3_TRACE_INPLACE=1`.
+
+| milestone | what | status |
+| --- | --- | --- |
+| M1 VSync task | `PS2ExecMan_VSyncThread` is a native *task* (`kernel::register_task`): `StartThread` records `(entry, arg, sema)` and creates no runnable thread; a signal of its semaphore (`on_signal`, like `kick.rs`) counts a pending pass; `run_steps` runs the pass natively (`App_VSyncCallback`, or the exit path when `+0x20` is set) at the top of the frame, in thread-id order with the other steps | ⬜ |
+| M2 SND task | `SND_EeThread`: the same, one pass = `snd_round` | ⬜ |
+| M3 Worker as a job runner | the worker's job pass runs natively from the job semaphore; a job that waits (`THREAD_yieldticks` in the load chains) keeps a context only while it is in flight (the resumable chains of 5c), no thread | ⬜ |
+| M4 Main is `frame()` | the crt0 thread is the frame continuation owned by the engine: no thread table entry, priority or scheduler; a wait that cannot unwind is a fatal error instead of a nested wait | ⬜ |
+| M5 Native semaphores | semaphores are counters with wait registrations (main's continuation, tasks' pending counts), alarms are timers; the thread/semaphore syscalls become thin wrappers | ⬜ |
+| M6 Delete | `Kernel::{threads, nest, idle_owners, idle_in_place, best_eligible, reschedule}`, priority, `Thread`, `Context` switching, the in-place wait, the unit-test `host_threads=false` mode and `run_guest`'s trampoline use; `SSX3_TRACE_INPLACE` becomes a fatal message | ⬜ |
+
 Result: the byte-identical gate still passes (the final RAM of the race replay is
 identical to the old baseline) with every thread native.
 
