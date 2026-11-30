@@ -356,15 +356,11 @@ fn task_spec(entry: u32) -> Option<TaskSpec> {
 
 /// A signal of a task's semaphore: one more pending pass. True if it was one.
 fn task_signal(c: &mut Cpu, id: i32) -> bool {
-    for i in 0..m!(c).kernel.tasks.len() {
-        let t = &m!(c).kernel.tasks[i];
-        let (spec, arg, ended) = (t.spec, t.arg, t.ended);
-        if !ended && (spec.sema)(c, arg) == id {
-            m!(c).kernel.tasks[i].pending += 1;
-            return true;
-        }
-    }
-    false
+    let Some(i) = task_of_sema(c, id) else {
+        return false;
+    };
+    m!(c).kernel.tasks[i].pending += 1;
+    true
 }
 
 /// One pass of task `i` on the frame driver's stack, in its thread's name
@@ -401,13 +397,32 @@ fn run_task(c: &mut Cpu, i: usize) {
     if !alive {
         m!(c).kernel.tasks[i].ended = true;
     }
-    if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
-        if t.status == Status::Run {
-            t.status = Status::Dormant;
+    // The pass came back (Run): it is over. It ended at the task's own wait
+    // (Dormant, already rescheduled). Or it blocked in the middle at a wait it
+    // can unwind at: the thread record only keeps its continuation, and the
+    // frame driver resumes it like a step thread when it is woken.
+    let status = m!(c).kernel.threads.get(&tid).map(|t| t.status);
+    match status {
+        Some(Status::Run) => {
+            m!(c).kernel.threads.get_mut(&tid).unwrap().status = Status::Dormant;
+            reschedule(c);
+        }
+        Some(Status::Dormant) | None => {}
+        Some(_) => m!(c).kernel.threads.get_mut(&tid).unwrap().step = true,
+    }
+    c.pc &= !UNWIND;
+}
+
+/// The task (if any) whose loop waits on semaphore `id`.
+fn task_of_sema(c: &mut Cpu, id: i32) -> Option<usize> {
+    for i in 0..m!(c).kernel.tasks.len() {
+        let t = &m!(c).kernel.tasks[i];
+        let (spec, arg, ended) = (t.spec, t.arg, t.ended);
+        if !ended && (spec.sema)(c, arg) == id {
+            return Some(i);
         }
     }
-    reschedule(c);
-    c.pc &= !UNWIND;
+    None
 }
 
 /// Run the woken step threads, from the frame driver's top level: nothing nested
@@ -432,7 +447,13 @@ pub fn run_steps(c: &mut Cpu) {
             .tasks
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.pending > 0 && !t.ended)
+            .filter(|(_, t)| {
+                t.pending > 0
+                    && !t.ended
+                    && k.threads
+                        .get(&t.thread)
+                        .is_some_and(|x| x.status == Status::Dormant)
+            })
             .map(|(i, t)| (t.thread, i))
             .min();
         let id = match (step, task) {
@@ -1049,6 +1070,14 @@ fn signal_sema(c: &mut Cpu, id: i32, interrupt: bool) {
 fn wait_sema(c: &mut Cpu, id: i32) {
     let in_handler = m!(c).kernel.in_handler;
     let cur = m!(c).kernel.current;
+    // A task's own loop wait ends its pass.
+    if let Some(i) = task_of_sema(c, id) {
+        if m!(c).kernel.tasks[i].thread == cur {
+            ret(c, id as i64);
+            exit_current(c, false);
+            return;
+        }
+    }
     let Some(s) = m!(c).kernel.semas.get_mut(&id) else {
         ret(c, -1);
         return;

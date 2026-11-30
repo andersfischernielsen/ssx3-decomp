@@ -1006,6 +1006,32 @@ pub fn ps2_exec_man_worker_thread(c: &mut Cpu) {
     })
 }
 
+/// `PS2ExecMan_WorkerThread` as a kernel task: the job semaphore its loop waits
+/// on (`this + 0x14044`) and one pass of the loop from the wait's return
+/// (0x31aca4): run the pending job, clear it, and come back to the wait, where
+/// the kernel ends the pass. A job that waits at a site the thread may unwind at
+/// leaves its continuation in the thread record; the pass goes on when it is
+/// woken. Once the shutdown flag (`+0x20`) is set the pass takes the exit path
+/// and the task is over.
+pub const WORKER_TASK: ssx3_ee_rt::task::TaskSpec = ssx3_ee_rt::task::TaskSpec {
+    sema: |c, this| c.bus.read32(this + 0x1_0000 + 0x4044) as i32,
+    run: worker_task_pass,
+};
+
+fn worker_task_pass(c: &mut Cpu, this: u32) -> bool {
+    let exit = c.g[RA][0] as u32;
+    // The prologue's frame (what the exit path restores).
+    let frame = Frame::open(c, 0x30);
+    frame.save(c, S1, 0x10);
+    frame.save(c, S0, 0x20);
+    frame.save_ra(c, 0);
+    c.g[S1][0] = sx(this);
+    c.g[S0][0] = sx(this.wrapping_add(0x1_0000));
+    c.pc = 0x0031_aca4;
+    ps2_exec_man_worker_thread(c);
+    c.pc != exit
+}
+
 /// `PS2ExecMan_VSyncThread` as a kernel task (`ssx3_ee_rt::task::TaskSpec`): the
 /// semaphore its loop waits on (`this + 0x4034`) and one pass of the loop, from
 /// the wait's return (0x31ac30): the vsync callback, or, once the shutdown flag
