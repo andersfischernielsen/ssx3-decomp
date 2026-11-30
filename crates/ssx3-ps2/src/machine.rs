@@ -210,33 +210,21 @@ pub fn bad_entry(c: &mut Cpu, pc: u32) {
     fatal(c, pc, "pc is not a block label of the enclosing function");
 }
 
-/// Run guest code from `c.pc` until `stop` is reached (nested handlers), or
-/// until a frame is ready / the machine halts (top level, `stop == None`).
-pub fn trampoline(c: &mut Cpu, stop: Option<u32>) {
+/// Run guest code until it returns to `stop`: an interrupt handler, an alarm
+/// callback or a redirected syscall that the kernel calls on the running stack.
+pub fn run_until(c: &mut Cpu, stop: u32) {
     loop {
         c.pc &= !UNWIND;
-        if Some(c.pc) == stop {
-            return;
-        }
-        if m!(c).kernel.halted.is_some() {
-            return;
-        }
-        if stop.is_none() && m!(c).sched.frame_ready {
+        if c.pc == stop || m!(c).kernel.halted.is_some() {
             return;
         }
         match c.pc {
             IDLE => {
-                if stop.is_some() {
-                    // An interrupt handler switched threads; should not happen.
-                    fatal(c, IDLE, "idle inside a nested guest call");
-                    return;
-                }
-                idle(c);
-                continue;
+                // An interrupt handler switched threads; should not happen.
+                fatal(c, IDLE, "idle inside a nested guest call");
+                return;
             }
             THREAD_EXIT => {
-                let fake = [0u32; 4];
-                let _ = fake;
                 c.g[3][0] = 0x23;
                 kernel::syscall(c, THREAD_EXIT);
                 continue;
@@ -256,17 +244,6 @@ pub fn trampoline(c: &mut Cpu, stop: Option<u32>) {
             Some(f) => f(c),
             None => miss(c, pc),
         }
-    }
-}
-
-/// No runnable thread: jump time forward to the next event.
-fn idle(c: &mut Cpu) {
-    if c.cycles < c.next_event {
-        c.cycles = c.next_event;
-    }
-    service_events(c);
-    if c.pc & !UNWIND == IDLE && c.cycles < c.next_event {
-        c.cycles = c.next_event;
     }
 }
 
