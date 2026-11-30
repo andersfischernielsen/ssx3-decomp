@@ -171,7 +171,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
 /// Threads the frame driver runs as steps (woken by a signal, run at the top of
 /// the frame loop) instead of scheduling them by priority.
 pub const STEP_THREAD_ENTRIES: &[u32] = &[
-    0x003c_19a8, // SND_EeThread
     0x0031_ac60, // worker
 ];
 
@@ -183,13 +182,13 @@ pub const STEP_THREAD_ENTRIES: &[u32] = &[
 pub const NATIVE_THREAD_ENTRIES: &[(u32, &[u32])] = &[
     (0x0010_0008, &[0x0031_aa8c, 0x003e_35fc]), // main thread (crt0 entry): PS2ExecMan_WaitFrame's wait, EAFile_DelayTicks's (boot)
     (0x0031_ac60, &[0x0031_aca4, 0x003e_5324]), // PS2ExecMan_WorkerThread: the job wait, THREAD_yieldticks' wait
-    (0x003c_19a8, &[0x003c_19f0]),              // SND_EeThread: the mixer wait
 ];
 
 /// Threads that are tasks: no thread is made for them, a signal of their semaphore
 /// runs one pass natively (`ssx3_ee_rt::task::TaskSpec`).
 pub const TASK_THREAD_ENTRIES: &[(u32, ssx3_ee_rt::task::TaskSpec)] = &[
     (0x0031_ac08, game::bx::memblockman::VSYNC_TASK), // PS2ExecMan_VSyncThread
+    (0x003c_19a8, game::lib::snd::SND_TASK),          // SND_EeThread
 ];
 
 /// Threads that only park on a semaphore nobody signals any more (their
