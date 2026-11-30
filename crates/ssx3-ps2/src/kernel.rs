@@ -504,6 +504,20 @@ fn switch_to(c: &mut Cpu, next: Option<i32>) {
                 "[inplace] thread {cur} wait at ra {cur_ra:#010x} up {up:#010x} cyc {}",
                 c.cycles
             );
+            // Likely return addresses on the stack (a word after a `jal`).
+            let mut chain = String::new();
+            for i in 0..0x3000u32 / 4 {
+                let w = c.bus.read32(sp.wrapping_add(i * 4));
+                if (0x0010_0000..0x0050_0000).contains(&w) && w % 4 == 0 {
+                    let op = c.bus.read32(w.wrapping_sub(8));
+                    if op >> 26 == 3 {
+                        chain += &format!(" {w:#x}->{:#x}", (op & 0x03ff_ffff) << 2);
+                    } else if op >> 26 == 0 && op & 0x3f == 9 {
+                        chain += &format!(" {w:#x}->jalr");
+                    }
+                }
+            }
+            eprintln!("[inplace]   stack:{chain}");
         }
         m!(c).kernel.threads.get_mut(&cur).unwrap().on_stack = true;
         m!(c).kernel.nest.push(cur);

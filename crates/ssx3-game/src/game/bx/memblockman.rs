@@ -946,7 +946,7 @@ pub fn ps2_exec_man_worker_thread(c: &mut Cpu) {
                     pc = 0x0031_ac9c;
                 }
                 0x0031_ac80 => {
-                    c.cycles += 7;
+                    c.cycles += 6;
                     c.g[A1][0] = lw_r(c, S0, 0x4048);
                     c.g[V0][0] = Addr(low(c, A1)).lw(c);
                     c.g[A0][0] = lh_r(c, V0, 0x10);
@@ -955,6 +955,11 @@ pub fn ps2_exec_man_worker_thread(c: &mut Cpu) {
                     c.g[RA][0] = sx(0x0031_ac98);
                     c.g[A0][0] = sx(low(c, A1).wrapping_add(low(c, A0)));
                     call_ptr(c, target, 0x0031_ac98)?;
+                    pc = 0x0031_ac98;
+                }
+                // After the job: also the resume address of a native thread.
+                0x0031_ac98 => {
+                    c.cycles += 1;
                     sw_r(c, S0, 0x4048, 0);
                     pc = 0x0031_ac9c;
                 }
