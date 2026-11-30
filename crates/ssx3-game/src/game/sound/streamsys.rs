@@ -333,6 +333,12 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         bank_monitor_instance_pause,
         "BankMonitorInstance_Pause",
     ),
+    (0x002a_a648, oc1600_stream_array_dtor, "StreamArray_dtor"),
+    (
+        0x002a_b478,
+        ssx_audio_system_base_dtor,
+        "SSXAudioSystem_BaseDtor",
+    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -3407,9 +3413,8 @@ pub fn stream_buffer_clear_prebuffer_handle(c: &mut Cpu) {
 /// SND stream. Converted from the generated labelled-block body: every register,
 /// cycle and call kept.
 pub fn stream_buffer_ctor_2(c: &mut Cpu) {
-    if c.pc != 0x002a9c00 {
-        return ee::s08::f_002a9c00__generated(c);
-    }
+    // no resume points: the generated body ignores `c.pc` and always starts at the
+    // entry, so every pc runs the body below (the guard is not needed).
     guest(c, |c| {
         'b_2a9d8c: {
             c.cycles += 21;
@@ -4354,6 +4359,396 @@ pub fn bank_monitor_instance_pause(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
+}
+
+/// `SSXAudioSystem_BaseDtor(self, flags)` (0x2ab478): destroy the audio
+/// system: reset the vtables of the music, speech and crowd subsystems (and
+/// build local copies of the sound-system, bank-monitor and bank-manager
+/// vtables adjusted by the this-pointer deltas when `flags == 0`), then run
+/// the sub-destructors; bit 1 of `flags` also destroys the stream array,
+/// bank manager and sound manager, bit 0 frees the object (0x317e50).
+pub fn ssx_audio_system_base_dtor(c: &mut Cpu) {
+    guest(c, |c| {
+        'b_2ab61c: {
+            c.cycles += 36;
+            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0xf0));
+            c.g[V0][0] = 0x480000;
+            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0xe0));
+            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x38f8));
+            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0xd0));
+            c.g[S0][0] = c.g[A0][0];
+            c.sq(18, (c.g[SP][0] as u32).wrapping_add(0xc0));
+            c.g[V1][0] = 0x480000;
+            c.sq(19, (c.g[SP][0] as u32).wrapping_add(0xb0));
+            c.g[A2][0] = 0x480000;
+            c.sd((c.g[SP][0] as u32).wrapping_add(0xa0), c.g[RA][0]);
+            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x3870));
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x5558), c.g[V0][0]);
+            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x37f8));
+            c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[A2][0]);
+            c.g[A0][0] = 0x480000;
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x571c), c.g[V1][0]);
+            c.g[A2][0] = sx((c.g[A0][0] as u32).wrapping_add(0x37d8));
+            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x118));
+            c.g[A3][0] = 0x480000;
+            c.g[T7][0] = sx((c.g[A3][0] as u32).wrapping_add(0x3760));
+            c.g[T9][0] = 0x480000;
+            c.g[V1][0] = c.lw(c.g[V0][0] as u32);
+            c.g[T8][0] = sx((c.g[T9][0] as u32).wrapping_add(0x37a0));
+            c.g[S3][0] = sx((c.g[S0][0] as u32).wrapping_add(0x118));
+            c.g[S2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5560));
+            c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x1d8));
+            c.g[S1][0] = c.g[A1][0];
+            c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[A2][0]);
+            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x118));
+            c.g[V0][0] = c.lw(c.g[V1][0] as u32);
+            c.sw((c.g[V0][0] as u32).wrapping_add(0xab0), c.g[T7][0]);
+            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x118));
+            c.g[V0][0] = c.lw(c.g[V1][0] as u32);
+            let t = c.g[S1][0] != 0u64;
+            c.sw((c.g[V0][0] as u32).wrapping_add(0x1d4), c.g[T8][0]);
+            if t {
+                break 'b_2ab61c;
+            } else {
+                c.cycles += 69;
+                c.g[A1][0] = c.ld((c.g[A0][0] as u32).wrapping_add(0x37d8));
+                c.g[T5][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
+                c.g[V1][0] = c.ld((c.g[A2][0] as u32).wrapping_add(0x10));
+                c.g[T6][0] = sx((c.g[SP][0] as u32).wrapping_add(0x60));
+                c.g[A0][0] = c.ld((c.g[A2][0] as u32).wrapping_add(0x18));
+                c.g[V0][0] = c.ld((c.g[A2][0] as u32).wrapping_add(0x8));
+                c.sd(c.g[SP][0] as u32, c.g[A1][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x18), c.g[A0][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[V1][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x8), c.g[V0][0]);
+                c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x118));
+                c.g[T3][0] = c.ld((c.g[A3][0] as u32).wrapping_add(0x3760));
+                c.g[V1][0] = c.lw(c.g[V0][0] as u32);
+                c.g[A0][0] = c.lhu((c.g[A2][0] as u32).wrapping_add(0x8));
+                c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x1d8));
+                c.g[T4][0] = c.ld((c.g[T7][0] as u32).wrapping_add(0x8));
+                c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[SP][0]);
+                c.g[T2][0] = c.ld((c.g[T7][0] as u32).wrapping_add(0x10));
+                c.g[T0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x118));
+                c.g[T1][0] = c.ld((c.g[T7][0] as u32).wrapping_add(0x18));
+                c.g[V1][0] = c.lw(c.g[T0][0] as u32);
+                c.g[A3][0] = c.ld((c.g[T7][0] as u32).wrapping_add(0x20));
+                c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x1d8));
+                c.g[A2][0] = c.ld((c.g[T7][0] as u32).wrapping_add(0x28));
+                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x5728));
+                c.g[A1][0] = c.ld((c.g[T7][0] as u32).wrapping_add(0x30));
+                c.g[V1][0] = c.ld((c.g[T7][0] as u32).wrapping_add(0x38));
+                c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_sub(c.g[V0][0] as u32));
+                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[T3][0]);
+                c.sh((c.g[SP][0] as u32).wrapping_add(0x8), c.g[A0][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x28), c.g[T4][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x30), c.g[T2][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x38), c.g[T1][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x40), c.g[A3][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x48), c.g[A2][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[A1][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x58), c.g[V1][0]);
+                c.g[V0][0] = c.lw(c.g[T0][0] as u32);
+                c.sw((c.g[V0][0] as u32).wrapping_add(0xab0), c.g[T5][0]);
+                c.g[T4][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x118));
+                c.g[A0][0] = c.lhu((c.g[T7][0] as u32).wrapping_add(0x28));
+                c.g[V1][0] = c.lw(c.g[T4][0] as u32);
+                c.g[V0][0] = c.lhu((c.g[T7][0] as u32).wrapping_add(0x8));
+                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x5730));
+                c.g[T3][0] = c.ld((c.g[T9][0] as u32).wrapping_add(0x37a0));
+                c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_sub(c.g[V1][0] as u32));
+                c.g[A1][0] = c.ld((c.g[T8][0] as u32).wrapping_add(0x8));
+                c.g[T2][0] = c.ld((c.g[T8][0] as u32).wrapping_add(0x10));
+                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
+                c.g[T1][0] = c.ld((c.g[T8][0] as u32).wrapping_add(0x18));
+                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V1][0] as u32));
+                c.g[A2][0] = c.ld((c.g[T8][0] as u32).wrapping_add(0x20));
+                c.g[A3][0] = c.ld((c.g[T8][0] as u32).wrapping_add(0x28));
+                c.g[T0][0] = c.ld((c.g[T8][0] as u32).wrapping_add(0x30));
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x68), c.g[A1][0]);
+                c.sh((c.g[SP][0] as u32).wrapping_add(0x28), c.g[V0][0]);
+                c.sh((c.g[SP][0] as u32).wrapping_add(0x48), c.g[A0][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x60), c.g[T3][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x70), c.g[T2][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x78), c.g[T1][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x80), c.g[A2][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x88), c.g[A3][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x90), c.g[T0][0]);
+                c.g[V0][0] = c.lhu((c.g[T8][0] as u32).wrapping_add(0x8));
+                c.g[A0][0] = c.lw(c.g[T4][0] as u32);
+                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
+                c.sw((c.g[A0][0] as u32).wrapping_add(0x1d4), c.g[T6][0]);
+                c.sh((c.g[SP][0] as u32).wrapping_add(0x68), c.g[V0][0]);
+                break 'b_2ab61c;
+            }
+        }
+        'b_2ab680: {
+            c.cycles += 12;
+            c.g[A0][0] = c.g[S2][0];
+            c.g[A1][0] = 0u64;
+            Callee {
+                addr: 0x002b0ae8,
+                f: ee::s08::f_002b0ae8,
+            }
+            .call(c, 0x002ab628)?;
+            c.g[A0][0] = c.g[S3][0];
+            c.g[A1][0] = 0u64;
+            Callee {
+                addr: 0x002b3398,
+                f: ee::s08::f_002b3398,
+            }
+            .call(c, 0x002ab634)?;
+            c.g[A0][0] = c.g[S0][0];
+            c.g[A1][0] = 0u64;
+            Callee {
+                addr: 0x002a6b50,
+                f: ee::s08::f_002a6b50,
+            }
+            .call(c, 0x002ab640)?;
+            c.g[V0][0] = c.g[S1][0] & 0x2;
+            let t = c.g[V0][0] == 0u64;
+            c.g[V0][0] = c.g[S1][0] & 0x1;
+            if t {
+                break 'b_2ab680;
+            } else {
+                c.cycles += 13;
+                c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x118));
+                c.g[A1][0] = 0u64;
+                Callee {
+                    addr: 0x002aa648,
+                    f: ee::s08::f_002aa648,
+                }
+                .call(c, 0x002ab658)?;
+                c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x118));
+                c.g[A1][0] = 0u64;
+                c.g[A0][0] = c.lw(c.g[V0][0] as u32);
+                call_ptr(c, 0x0028bb10, 0x002ab668)?;
+                c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x118));
+                c.g[A1][0] = 0u64;
+                c.g[V0][0] = c.lw(c.g[V1][0] as u32);
+                c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x1d8));
+                Callee {
+                    addr: 0x002adee8,
+                    f: ee::s08::f_002adee8,
+                }
+                .call(c, 0x002ab67c)?;
+                c.g[V0][0] = c.g[S1][0] & 0x1;
+                break 'b_2ab680;
+            }
+        }
+        'b_2ab694: {
+            c.cycles += 2;
+            if c.g[V0][0] == 0u64 {
+                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xe0));
+                break 'b_2ab694;
+            } else {
+                c.cycles += 3;
+                c.g[A0][0] = c.g[S0][0];
+                call_ptr(c, 0x00317e50, 0x002ab690)?;
+                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xe0));
+                break 'b_2ab694;
+            }
+        }
+        c.cycles += 6;
+        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0xd0));
+        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0xc0));
+        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0xb0));
+        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0xa0));
+        let t = c.g[RA][0] as u32;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0xf0));
+        c.pc = t;
+        Ok(())
+    })
+}
+
+/// `void StreamArray_dtor(StreamArray* self, int flags)` (0x002aa648): resets the vtables, destroys every stream buffer, frees the stream table, and per flag bit 1 / bit 0 destroys the bank manager and sound manager reference / frees self.
+#[allow(unused_assignments, unused_variables, unused_labels, unreachable_code)]
+pub fn oc1600_stream_array_dtor(c: &mut Cpu) {
+    guest(c, |c| {
+        'b_2aa740: {
+            c.cycles += 22;
+            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0xb0));
+            c.g[A3][0] = 0x480000;
+            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x90));
+            c.g[A2][0] = sx((c.g[A3][0] as u32).wrapping_add(0x3998));
+            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0xa0));
+            c.g[S1][0] = c.g[A0][0];
+            c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x80));
+            c.g[A0][0] = 0x480000;
+            c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x70));
+            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x3b48));
+            c.sd((c.g[SP][0] as u32).wrapping_add(0x60), c.g[RA][0]);
+            c.g[T0][0] = 0x480000;
+            c.g[T5][0] = sx((c.g[T0][0] as u32).wrapping_add(0x39b8));
+            c.g[T6][0] = c.g[A1][0];
+            c.g[V0][0] = c.lw(c.g[S1][0] as u32);
+            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x1d8));
+            c.sw((c.g[V1][0] as u32).wrapping_add(0x4), c.g[A2][0]);
+            c.g[V0][0] = c.lw(c.g[S1][0] as u32);
+            c.sw((c.g[V0][0] as u32).wrapping_add(0xab0), c.g[A0][0]);
+            c.g[V1][0] = c.lw(c.g[S1][0] as u32);
+            let t = c.g[T6][0] != 0u64;
+            c.sw((c.g[V1][0] as u32).wrapping_add(0x1d4), c.g[T5][0]);
+            if t {
+                break 'b_2aa740;
+            } else {
+                c.cycles += 40;
+                c.g[A1][0] = c.ld((c.g[A3][0] as u32).wrapping_add(0x3998));
+                c.g[T4][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
+                c.g[V1][0] = c.ld((c.g[A2][0] as u32).wrapping_add(0x10));
+                c.g[A0][0] = c.ld((c.g[A2][0] as u32).wrapping_add(0x18));
+                c.g[V0][0] = c.ld((c.g[A2][0] as u32).wrapping_add(0x8));
+                c.sd(c.g[SP][0] as u32, c.g[A1][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x18), c.g[A0][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[V1][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x8), c.g[V0][0]);
+                c.g[V0][0] = c.lw(c.g[S1][0] as u32);
+                c.g[A0][0] = c.lhu((c.g[A2][0] as u32).wrapping_add(0x8));
+                c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x1d8));
+                c.g[T3][0] = c.ld((c.g[T0][0] as u32).wrapping_add(0x39b8));
+                c.sw((c.g[V1][0] as u32).wrapping_add(0x4), c.g[SP][0]);
+                c.g[V1][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x28));
+                c.g[T1][0] = c.lw(c.g[S1][0] as u32);
+                c.g[A3][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x8));
+                c.g[V0][0] = c.lw((c.g[T1][0] as u32).wrapping_add(0x1d8));
+                c.g[T2][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x10));
+                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0xc));
+                c.g[T0][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x18));
+                c.g[V0][0] = sx((c.g[S1][0] as u32).wrapping_sub(c.g[V0][0] as u32));
+                c.g[A2][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x20));
+                c.g[A1][0] = c.ld((c.g[T5][0] as u32).wrapping_add(0x30));
+                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x28), c.g[A3][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x48), c.g[V1][0]);
+                c.sh((c.g[SP][0] as u32).wrapping_add(0x8), c.g[A0][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[T3][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x30), c.g[T2][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x38), c.g[T0][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x40), c.g[A2][0]);
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[A1][0]);
+                c.sw((c.g[T1][0] as u32).wrapping_add(0x1d4), c.g[T4][0]);
+                c.g[V1][0] = c.lhu((c.g[T5][0] as u32).wrapping_add(0x8));
+                c.g[V0][0] = c.lw(c.g[S1][0] as u32);
+                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x14));
+                c.g[V0][0] = sx((c.g[S1][0] as u32).wrapping_sub(c.g[V0][0] as u32));
+                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                c.sh((c.g[SP][0] as u32).wrapping_add(0x28), c.g[V1][0]);
+                break 'b_2aa740;
+            }
+        }
+        'b_2aa788: {
+            c.cycles += 5;
+            c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4));
+            c.g[S3][0] = c.g[T6][0] & 0x1;
+            c.g[S0][0] = 0u64;
+            let t = (c.g[V0][0] as i64) <= 0;
+            c.g[S2][0] = c.g[T6][0] & 0x2;
+            if t {
+                break 'b_2aa788;
+            } else {
+                c.cycles += 1;
+                c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
+                'l_2aa758: loop {
+                    'b_2aa778: {
+                        c.cycles += 5;
+                        c.g[V0][0] = sx((c.g[S0][0] as u32) << 2);
+                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
+                        c.g[A0][0] = c.lw(c.g[V0][0] as u32);
+                        if c.g[A0][0] == 0u64 {
+                            c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4));
+                            break 'b_2aa778;
+                        } else {
+                            c.cycles += 3;
+                            c.g[RA][0] = sx(0x002aa774);
+                            c.g[A1][0] = 0x3;
+                            Callee {
+                                addr: 0x002a9df0,
+                                f: ee::s08::StreamBuffer_dtor,
+                            }
+                            .call(c, 0x002aa774)?;
+                            c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4));
+                            break 'b_2aa778;
+                        }
+                    }
+                    c.cycles += 4;
+                    c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1));
+                    c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[V0][0] as i64)) as u64;
+                    if c.g[V0][0] != 0u64 {
+                        c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
+                        if event_due(c) {
+                            deliver_event_here(c, 0x002aa758);
+                        }
+                        continue 'l_2aa758;
+                    } else {
+                        break 'b_2aa788;
+                    }
+                }
+            }
+        }
+        'b_2aa79c: {
+            c.cycles += 3;
+            c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
+            let t = c.g[A0][0] == 0u64;
+
+            if t {
+                break 'b_2aa79c;
+            } else {
+                c.cycles += 2;
+                c.g[RA][0] = sx(0x002aa79c);
+                call_ptr(c, 0x00317e98, 0x002aa79c)?;
+                break 'b_2aa79c;
+            }
+        }
+        'b_2aa7c0: {
+            c.cycles += 2;
+            let t = c.g[S2][0] == 0u64;
+
+            if t {
+                break 'b_2aa7c0;
+            } else {
+                c.cycles += 7;
+                c.g[A0][0] = c.lw(c.g[S1][0] as u32);
+                c.g[RA][0] = sx(0x002aa7b0);
+                c.g[A1][0] = 0u64;
+                call_ptr(c, 0x0028bb10, 0x002aa7b0)?;
+                c.g[V0][0] = c.lw(c.g[S1][0] as u32);
+                c.g[A1][0] = 0u64;
+                c.g[RA][0] = sx(0x002aa7c0);
+                c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x1d8));
+                Callee {
+                    addr: 0x002adee8,
+                    f: ee::s08::SoundManagerRef_dtor,
+                }
+                .call(c, 0x002aa7c0)?;
+                break 'b_2aa7c0;
+            }
+        }
+        'b_2aa7d4: {
+            c.cycles += 2;
+            let t = c.g[S3][0] == 0u64;
+            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xa0));
+            if t {
+                break 'b_2aa7d4;
+            } else {
+                c.cycles += 3;
+                c.g[RA][0] = sx(0x002aa7d0);
+                c.g[A0][0] = c.g[S1][0];
+                call_ptr(c, 0x00317e50, 0x002aa7d0)?;
+                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xa0));
+                break 'b_2aa7d4;
+            }
+        }
+        c.cycles += 6;
+        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x90));
+        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x80));
+        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x70));
+        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x60));
+        let t = c.g[RA][0] as u32;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0xb0));
+        c.pc = t;
+        return Ok(());
+    });
 }
 
 #[cfg(test)]
@@ -6980,6 +7375,87 @@ pub(crate) mod tests {
         h as i32 as i64 as u64
     }
 
+    use crate::game::mem::memstd::tests::norm_miss;
+
+    /// Our stream fixture (kept for the ported-libs tests below): plants
+    /// the stream pointer at `SND_STREAMS` with handle-less-vs-backed
+    /// (`+0x124`), request (`+0x11c`) and buffered (`+0x14`) steering.
+    pub(crate) fn stream_fixture_2(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
+        const SELF: u32 = DATA + 0x20_0000;
+        const STREAM: u32 = SELF + 0x1000;
+        const REQ: u32 = SELF + 0x2000;
+        c.bus.write32(0x0045_0000 - 0x3b94, FAKE);
+        c.bus.write32(0x0045_0000 - 0x3b90, FAKE + 0x10);
+        c.bus.write8(0x0051_0000 - 0x56d2, 1);
+        c.bus.write32(0x0051_0000 - 0x5f60, STREAM);
+        let id = if seed % 3 == 0 {
+            1 + r.next_u32() % 4
+        } else {
+            0
+        };
+        c.bus.write32(SELF + SB_STREAM, id);
+        c.bus.write32(
+            STREAM + 0x124,
+            if seed % 3 == 1 { 0 } else { r.next_u32() | 1 },
+        );
+        c.bus.write32(STREAM + 0x11c, REQ);
+        c.bus.write32(REQ + 0xc, r.next_u32());
+        c.bus.write16(STREAM + 0x14, 0);
+        c.bus
+            .write8(0x0051_0000 - 0x5718 + 0x176, r.next_u32() as u8);
+        SELF
+    }
+
+    /// Our stream array of 4 slots over one live buffer.
+    pub(crate) fn array_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
+        const ARRAY: u32 = DATA + 0x1000;
+        const BUFS: u32 = DATA + 0x1100;
+        let live = stream_fixture_2(c, r, seed);
+        c.bus.write32(ARRAY + 8, BUFS);
+        for i in 0..4u32 {
+            c.bus
+                .write32(BUFS + 4 * i, if (seed / 4 + i) & 1 == 0 { 0 } else { live });
+        }
+        ARRAY
+    }
+
+    /// Steer the request the status callees resolve.
+    pub(crate) fn request_steering_2(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        const REQ: u32 = DATA + 0x20_0000 + 0x2000;
+        c.bus.write32(
+            REQ + 0xc,
+            match seed % 3 {
+                0 => 0,
+                1 => 0x8000_0000 | r.next_u32(),
+                _ => r.next_u32() & 0x7fff_ffff,
+            },
+        );
+        c.bus.write8(REQ + 0x24, ((seed / 3) % 2) as u8 * 0x11);
+        c.bus.write8(DATA + 0x5024, ((seed / 6) % 2) as u8 * 0x22);
+    }
+
+    /// Our queue-array fixture over one live buffer.
+    pub(crate) fn queue_array_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
+        const ARRAY: u32 = DATA + 0x1000;
+        const BUFS: u32 = DATA + 0x1100;
+        let live = stream_fixture_2(c, r, seed);
+        c.bus.write32(ARRAY + 8, BUFS);
+        for i in 0..4u32 {
+            c.bus
+                .write32(BUFS + 4 * i, if (seed / 4 + i) & 1 == 0 { 0 } else { live });
+        }
+        c.bus.write32(live + 0x14, 0xaaaa_0000 + seed);
+        c.bus.write32(
+            live + 0x74,
+            match seed % 3 {
+                0 => 0,
+                1 => 0xbbbb_0000 + seed,
+                _ => 0,
+            },
+        );
+        ARRAY
+    }
+
     #[test]
     fn stream_array_queue_from_big_matches() {
         check(
@@ -7411,6 +7887,1009 @@ pub(crate) mod tests {
                 oc1045_arm(c, 2, &[]);
                 oc1045_arm(c, 3, &[]);
                 oc1045_arm(c, 4, &[]);
+            },
+        );
+    }
+    // ---------- Stream coverage for the ported libs ----------
+    // Our stream tests, renamed with `_live` (live-fixture stream), run
+    // against main's bodies. Keepers pin paths or assert properties
+    // main's tests do not cover.
+    use crate::difftest::events::check_events;
+    use crate::difftest::events::driven;
+    use crate::difftest::events::schedule;
+    use crate::difftest::require_paths;
+
+    driven!(pause_live_gen, ee::s08::f_002aac98__generated);
+
+    driven!(pause_live_hand, stream_array_pause_all);
+
+    driven!(resume_live_gen, ee::s08::f_002aad08__generated);
+
+    driven!(resume_live_hand, stream_array_resume_all);
+
+    /// Gate of the `SNDSTRM_Create` fake for the ctor_2 test: with
+    /// `CTOR2_MAGIC` at `CTOR2_CTRL` the call is logged by `fakes::fake_call`
+    /// (results, scrambled temporaries, the chosen unwind) at a fixed 4 cycles.
+    pub(crate) const CTOR2_CTRL: u32 = DATA + 0x1f60;
+
+    pub(crate) const CTOR2_MAGIC: u32 = 0x5c7a_2c02;
+
+    pub(crate) static CTOR2_PREV_CREATE: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+
+    pub(crate) fn ctor2_fake_create(c: &mut Cpu) {
+        if c.bus.read32(CTOR2_CTRL) != CTOR2_MAGIC {
+            return crate::difftest::fakes::fall_back(
+                c,
+                &CTOR2_PREV_CREATE,
+                ee::s13::f_003b7818__generated,
+            );
+        }
+        // A fixed cost, so each arm has one cycle total.
+        let before = c.cycles;
+        crate::difftest::fakes::fake_call(c, 0x003b_7818);
+        c.cycles = before + 4;
+    }
+
+    /// The ctor_2 fixture. `P` (a1) holds the stream index at `+0x1c`, the
+    /// volume-pointer array at `+0x3c`, the level array at `+0x38` and the
+    /// 0x18-stride byte array at `+0x20`. Seeds pick the index, a null or
+    /// real volume (0.25, 1, 1.5, -1) and a level (negative, 0..126,
+    /// large), so the level times the volume lands below 0, inside 0..127 or
+    /// at or above 127. One seed in three makes `SNDSTRM_Create` unwind.
+    pub(crate) fn ctor2_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = machine_rt(c, seed, 0x002a_9c00, 1);
+        crate::difftest::fakes::hook(
+            std::ptr::addr_of_mut!(ee::s13::OVERRIDE_003B7818),
+            ctor2_fake_create,
+            &CTOR2_PREV_CREATE,
+        );
+        c.bus.write32(CTOR2_CTRL, CTOR2_MAGIC);
+        const BUF: u32 = DATA + 0x100;
+        const P: u32 = DATA + 0x400;
+        const VOLS: u32 = DATA + 0x500;
+        const FLOATS: u32 = DATA + 0x540;
+        const LEVELS: u32 = DATA + 0x580;
+        const BYTES: u32 = DATA + 0x600;
+        crate::difftest::fill(c, &mut r, BUF, 0x10);
+        crate::difftest::fill(c, &mut r, BYTES, 0x18);
+        let index = seed % 3;
+        let floats = [0x3e80_0000u32, 0x3f80_0000, 0x3fc0_0000, 0xbf80_0000];
+        crate::difftest::put_words(c, FLOATS, &floats);
+        for i in 0..3 {
+            let vol = if (seed / 3 + i) % 5 == 4 {
+                0
+            } else {
+                FLOATS + 4 * ((seed / 3 + i) % 4)
+            };
+            c.bus.write32(VOLS + 4 * i, vol);
+            let level = match (seed / 15 + i) % 4 {
+                0 => -(1 + (r.next_u32() % 200) as i32),
+                1 => (r.next_u32() % 100) as i32,
+                2 => 100 + (r.next_u32() % 60) as i32,
+                _ => 0x1000 + (r.next_u32() % 0x1000) as i32,
+            };
+            c.bus.write32(LEVELS + 4 * i, level as u32);
+        }
+        c.bus.write32(P + 0x1c, index);
+        c.bus.write32(P + 0x20, BYTES);
+        c.bus.write32(P + 0x38, LEVELS);
+        c.bus.write32(P + 0x3c, VOLS);
+        c.g[A0][0] = BUF as u64;
+        c.g[A1][0] = P as u64;
+        c.g[A2][0] = 0x2222_0000 + seed as u64;
+        c.g[A3][0] = 0x3333_0000 + seed as u64;
+        c.g[T0][0] = 0x4444_0000 + seed as u64;
+        c.g[T1][0] = 0x5555_0000 + seed as u64;
+        c.pc = 0x002a_9c00;
+    }
+
+    /// `StreamBuffer_ctor_2`: every clamp of the level times the volume, the
+    /// null-volume skip, and an unwinding `SNDSTRM_Create`.
+    #[test]
+    fn stream_buffer_ctor_2_live_matches() {
+        check(
+            ee::s08::f_002a9c00__generated,
+            stream_buffer_ctor_2,
+            90,
+            &ctor2_fixture,
+        );
+        // Null volume 43; the three clamp arms (below 0, at or above 127, inside).
+        require_paths(
+            ee::s08::f_002a9c00__generated,
+            90,
+            &[43, 90, 101, 120],
+            &ctor2_fixture,
+        );
+    }
+
+    /// `StreamBuffer_QueueFromBig`: no entry reads 0; a live entry runs the
+    /// real find-and-queue.
+    #[test]
+    fn stream_buffer_queue_from_big_live_matches() {
+        check(
+            ee::s08::f_002aa398__generated,
+            stream_buffer_queue_from_big,
+            60,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_a398, 0);
+                c.hooks.miss = norm_miss;
+                let this = stream_fixture_2(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.bus.write32(this + 0x14, 0xaaaa_0000 + seed);
+                c.bus.write32(
+                    this + 0x74,
+                    match seed % 3 {
+                        0 => 0,
+                        1 => 0xbbbb_0000 + seed,
+                        _ => 0,
+                    },
+                );
+                c.g[A0][0] = this as u64;
+                c.g[A1][0] = [0u64, 0x100, 0xffff_ffff][seed as usize % 3];
+                c.g[A2][0] = [0u64, 1, 0xabcd_0000][seed as usize % 3];
+                c.g[A3][0] = (seed % 2) as u64;
+                c.g[T0][0] = (seed % 3) as u64;
+                c.pc = 0x002a_a398;
+            },
+        );
+        require_paths(
+            ee::s08::f_002aa398__generated,
+            60,
+            &[18, 291],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_a398, 0);
+                c.hooks.miss = norm_miss;
+                let this = stream_fixture_2(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.bus.write32(this + 0x14, 0xaaaa_0000 + seed);
+                c.bus.write32(
+                    this + 0x74,
+                    match seed % 3 {
+                        0 => 0,
+                        1 => 0xbbbb_0000 + seed,
+                        _ => 0,
+                    },
+                );
+                c.g[A0][0] = this as u64;
+                c.g[A1][0] = [0u64, 0x100, 0xffff_ffff][seed as usize % 3];
+                c.g[A2][0] = [0u64, 1, 0xabcd_0000][seed as usize % 3];
+                c.g[A3][0] = (seed % 2) as u64;
+                c.g[T0][0] = (seed % 3) as u64;
+                c.pc = 0x002a_a398;
+            },
+        );
+    }
+
+    /// `StreamBuffer_GetRequestLength`: the summed words as a float when the
+    /// status is 2, else the constant 2.
+    #[test]
+    fn stream_buffer_get_request_length_live_matches() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = machine(c, seed, 0x002a_a260, 0);
+            c.hooks.miss = norm_miss;
+            snd_world(c, &mut r, true);
+            // Plant the fixture stream after the world, so the
+            // request steering below steers a live request.
+            let this = stream_fixture_2(c, &mut r, seed);
+            request_steering_2(c, &mut r, seed);
+            c.g[A0][0] = this as u64;
+            c.pc = 0x002a_a260;
+        };
+        check(
+            ee::s08::f_002aa260__generated,
+            stream_buffer_get_request_length,
+            100,
+            &setup,
+        );
+        require_paths(
+            ee::s08::f_002aa260__generated,
+            100,
+            &[200, 231, 237, 1338],
+            &setup,
+        );
+    }
+
+    /// `StreamBuffer_SetStreamParam`: the parameter crosses the SND lock to
+    /// the real setter on a live or missing stream.
+    #[test]
+    fn stream_buffer_set_stream_param_live_matches() {
+        check(
+            ee::s08::f_002aa448__generated,
+            stream_buffer_set_stream_param,
+            60,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_a448, 0);
+                c.hooks.miss = norm_miss;
+                let this = stream_fixture_2(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = this as u64;
+                c.g[A1][0] = [0u64, 1, 0xffff_ffff][seed as usize % 3];
+                c.g[A2][0] = 0xcc00_0000 + seed as u64;
+                c.pc = 0x002a_a448;
+            },
+        );
+        require_paths(
+            ee::s08::f_002aa448__generated,
+            60,
+            &[72, 112],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_a448, 0);
+                c.hooks.miss = norm_miss;
+                let this = stream_fixture_2(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = this as u64;
+                c.g[A1][0] = [0u64, 1, 0xffff_ffff][seed as usize % 3];
+                c.g[A2][0] = 0xcc00_0000 + seed as u64;
+                c.pc = 0x002a_a448;
+            },
+        );
+    }
+
+    /// `StreamBuffer_GetRequestPosition`: status 2 reads the position word
+    /// as a float, anything else reads 0.0.
+    #[test]
+    fn stream_buffer_get_request_position_live_matches() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = machine(c, seed, 0x002a_a0c0, 0);
+            c.hooks.miss = norm_miss;
+            snd_world(c, &mut r, true);
+            // Plant the fixture stream after the world, so the
+            // request steering below steers a live request.
+            let this = stream_fixture_2(c, &mut r, seed);
+            request_steering_2(c, &mut r, seed);
+            c.g[A0][0] = this as u64;
+            c.pc = 0x002a_a0c0;
+        };
+        check(
+            ee::s08::f_002aa0c0__generated,
+            stream_buffer_get_request_position,
+            100,
+            &setup,
+        );
+        require_paths(
+            ee::s08::f_002aa0c0__generated,
+            100,
+            &[200, 231, 237, 1336],
+            &setup,
+        );
+    }
+
+    /// `StreamBuffer_Pause` and `StreamBuffer_Resume`: the pitch call runs
+    /// for real on the fixture stream.
+    #[test]
+    fn stream_buffer_pause_resume_live_matches() {
+        for (gen, hand, addr, salt) in [
+            (
+                ee::s08::f_002aa2b0__generated as fn(&mut Cpu),
+                stream_buffer_pause as fn(&mut Cpu),
+                0x002a_a2b0,
+                0x002a_a2b0,
+            ),
+            (
+                ee::s08::f_002aa2e8__generated as fn(&mut Cpu),
+                stream_buffer_resume as fn(&mut Cpu),
+                0x002a_a2e8,
+                0x002a_a2e8,
+            ),
+        ] {
+            check(gen, hand, 60, &|c, seed| {
+                let mut r = machine(c, seed, salt as u64, 0);
+                c.hooks.miss = norm_miss;
+                let this = stream_fixture_2(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = this as u64;
+                c.pc = addr;
+            });
+            require_paths(gen, 60, &[70, 112], &|c, seed| {
+                let mut r = machine(c, seed, salt as u64, 0);
+                c.hooks.miss = norm_miss;
+                let this = stream_fixture_2(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = this as u64;
+                c.pc = addr;
+            });
+        }
+    }
+
+    /// `StreamBuffer_HasBuffered`: the buffered count crosses the steered
+    /// threshold both ways.
+    #[test]
+    fn stream_buffer_has_buffered_live_matches() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = machine(c, seed, 0x002a_a150, 0);
+            c.hooks.miss = norm_miss;
+            snd_world(c, &mut r, true);
+            // Plant the fixture stream after the world.
+            let this = stream_fixture_2(c, &mut r, seed);
+            // Buffered halves for even seeds, so the live stream actually
+            // buffers (else every threshold-1 seed reads 0).
+            if seed % 2 == 0 {
+                c.bus.write16(this + 0x1000 + 0x14, 0x20);
+                c.bus.write16(this + 0x1000 + 0x18, 0x40);
+            }
+            c.g[A0][0] = this as u64;
+            c.g[A1][0] = [0u64, 1, 0x7fff_ffff, 0xffff_ffff][seed as usize % 4];
+            c.pc = 0x002a_a150;
+        };
+        check(
+            ee::s08::f_002aa150__generated,
+            stream_buffer_has_buffered,
+            100,
+            &setup,
+        );
+        require_paths(
+            ee::s08::f_002aa150__generated,
+            100,
+            &[95, 104, 109, 146, 157],
+            &setup,
+        );
+    }
+
+    /// `StreamBuffer_IsRequestPending`: status 0 and 2 both read
+    /// not-pending (status 1 is unreached on this single-request fixture;
+    /// see the branch table).
+    #[test]
+    fn stream_buffer_is_request_pending_live_matches() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = machine(c, seed, 0x002a_a188, 0);
+            snd_world(c, &mut r, true);
+            // Plant the fixture stream after the world so the SND_STREAMS
+            // pointer (0x50a0a0) is the fixture's live stream, not the
+            // world's: the +0x124/+0x11c/+0x14 steering is actually read.
+            let this = stream_fixture_2(c, &mut r, seed);
+            c.g[A0][0] = this as u64;
+            c.g[A1][0] = 0xeeee_0000 + seed as u64;
+            c.pc = 0x002a_a188;
+        };
+        check(
+            ee::s08::f_002aa188__generated,
+            stream_buffer_is_request_pending,
+            100,
+            &setup,
+        );
+        // The fixture stream must be live: handle-less seeds resolve no
+        // request (status 3), while backed seeds resolve 0 or 2 (pre-fix
+        // every seed reads the world's stream, whose node is always
+        // found: only 0 or 2, never 3).
+        const OUT: u32 = DATA + 0x30_0000;
+        let mut statuses = std::collections::BTreeSet::new();
+        for seed in 0..crate::difftest::seed_count(100) {
+            let mut c = crate::difftest::fresh();
+            setup(&mut c, seed);
+            c.g[A1][0] = OUT as u64;
+            c.g[A2][0] = 0;
+            c.pc = 0x002a_a068;
+            crate::difftest::run_generated(&mut c, stream_buffer_get_request_status);
+            statuses.insert(c.bus.read32(OUT));
+        }
+        assert!(
+            statuses.contains(&3),
+            "request status never leaves 0/2: {statuses:?}"
+        );
+    }
+
+    /// `StreamBuffer_ClearPrebuffer`: the real `GetStatus` reads the
+    /// fixture stream, and the real `SetPrebuffer` clears (or refuses) the
+    /// resulting handle, on both sides.
+    #[test]
+    fn stream_buffer_clear_prebuffer_live_matches() {
+        check(
+            ee::s08::f_002aa1e8__generated,
+            stream_buffer_clear_prebuffer,
+            100,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_a1e8, 0);
+                let this = stream_fixture_2(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = this as u64;
+                c.pc = 0x002a_a1e8;
+            },
+        );
+    }
+
+    /// `StreamBuffer_ClearPrebufferHandle`: handle 0 matches the fixture
+    /// request (the prebuffer size is cleared), a negative handle matches
+    /// nothing (`-8`).
+    #[test]
+    fn stream_buffer_clear_prebuffer_handle_live_matches() {
+        check(
+            ee::s08::f_002aa240__generated,
+            stream_buffer_clear_prebuffer_handle,
+            100,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_a240, 0);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = 0xdead_beef;
+                c.g[A1][0] = if seed % 2 == 0 {
+                    0
+                } else {
+                    0xffff_ffff_ffff_ffff
+                };
+                c.pc = 0x002a_a240;
+            },
+        );
+    }
+
+    /// `StreamArray_CreateStreamEx`: the slot holds what the constructor
+    /// returned on both sides.
+    #[test]
+    fn stream_array_create_stream_ex_live_matches() {
+        check(
+            ee::s08::f_002aa870__generated,
+            stream_array_create_stream_ex,
+            60,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_a870, 0);
+                crate::difftest::fakes::machine_rt(c, seed, 0x002a_a870, 0);
+                let array = array_fixture(c, &mut r, seed);
+                c.g[A0][0] = array as u64;
+                c.g[A1][0] = (seed % 4) as u64;
+                c.g[A2][0] = 0xaaaa_0000 + seed as u64;
+                c.g[A3][0] = 0xbbbb_0000 + seed as u64;
+                c.g[T0][0] = 0xcccc_0000 + seed as u64;
+                c.g[T1][0] = 0xdddd_0000 + seed as u64;
+                c.g[T2][0] = 0xeeee_0000 + seed as u64;
+                c.pc = 0x002a_a870;
+            },
+        );
+        require_paths(ee::s08::f_002aa870__generated, 60, &[1522], &|c, seed| {
+            let mut r = machine(c, seed, 0x002a_a870, 0);
+            crate::difftest::fakes::machine_rt(c, seed, 0x002a_a870, 0);
+            let array = array_fixture(c, &mut r, seed);
+            c.g[A0][0] = array as u64;
+            c.g[A1][0] = (seed % 4) as u64;
+            c.g[A2][0] = 0xaaaa_0000 + seed as u64;
+            c.g[A3][0] = 0xbbbb_0000 + seed as u64;
+            c.g[T0][0] = 0xcccc_0000 + seed as u64;
+            c.g[T1][0] = 0xdddd_0000 + seed as u64;
+            c.g[T2][0] = 0xeeee_0000 + seed as u64;
+            c.pc = 0x002a_a870;
+        });
+    }
+
+    /// `StreamArray_PauseAll` and `StreamArray_ResumeAll`: counts of -1..4
+    /// with null and live slots run the real pause/resume on each live one.
+    #[test]
+    fn stream_array_pause_resume_all_live_matches() {
+        for (gen, hand, addr) in [
+            (
+                ee::s08::f_002aac98__generated as fn(&mut Cpu),
+                stream_array_pause_all as fn(&mut Cpu),
+                0x002a_ac98,
+            ),
+            (
+                ee::s08::f_002aad08__generated as fn(&mut Cpu),
+                stream_array_resume_all as fn(&mut Cpu),
+                0x002a_ad08,
+            ),
+        ] {
+            check(gen, hand, 100, &|c, seed| {
+                let mut r = machine(c, seed, addr as u64, 0);
+                c.hooks.miss = norm_miss;
+                const ARRAY: u32 = DATA + 0x1000;
+                const BUFS: u32 = DATA + 0x1100;
+                let live = stream_fixture_2(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                let count = match seed % 6 {
+                    0 => 0xffff_ffff,
+                    1 => 0,
+                    _ => 1 + (seed % 4),
+                };
+                c.bus.write32(ARRAY + 4, count);
+                c.bus.write32(ARRAY + 8, BUFS);
+                for i in 0..4u32 {
+                    c.bus
+                        .write32(BUFS + 4 * i, if (seed / 6 + i) & 1 == 0 { 0 } else { live });
+                }
+                c.g[A0][0] = ARRAY as u64;
+                c.pc = addr;
+            });
+            require_paths(
+                gen,
+                100,
+                &[13, 24, 106, 139, 148, 157, 197, 272, 281],
+                &|c, seed| {
+                    let mut r = machine(c, seed, addr as u64, 0);
+                    c.hooks.miss = norm_miss;
+                    const ARRAY: u32 = DATA + 0x1000;
+                    const BUFS: u32 = DATA + 0x1100;
+                    let live = stream_fixture_2(c, &mut r, seed);
+                    snd_world(c, &mut r, true);
+                    let count = match seed % 6 {
+                        0 => 0xffff_ffff,
+                        1 => 0,
+                        _ => 1 + (seed % 4),
+                    };
+                    c.bus.write32(ARRAY + 4, count);
+                    c.bus.write32(ARRAY + 8, BUFS);
+                    for i in 0..4u32 {
+                        c.bus
+                            .write32(BUFS + 4 * i, if (seed / 6 + i) & 1 == 0 { 0 } else { live });
+                    }
+                    c.g[A0][0] = ARRAY as u64;
+                    c.pc = addr;
+                },
+            );
+        }
+    }
+
+    /// The pause/resume loops under delivered events. Resume's head
+    /// (0x2aad30) is structured: the port must carry on, never resume
+    /// there (the pause head is covered by
+    /// `stream_array_pause_all_back_edge_carries_on`).
+    #[test]
+    fn stream_array_pause_resume_all_live_events() {
+        for (gen, hand, addr, no_resume) in [
+            (
+                pause_live_gen as fn(&mut Cpu),
+                pause_live_hand as fn(&mut Cpu),
+                0x002a_ac98,
+                None,
+            ),
+            (
+                resume_live_gen as fn(&mut Cpu),
+                resume_live_hand as fn(&mut Cpu),
+                0x002a_ad08,
+                Some(0x002a_ad30),
+            ),
+        ] {
+            let resumes = check_events(gen, hand, 100, &|c, seed| {
+                let mut r = machine(c, seed, addr as u64, 0);
+                c.hooks.miss = norm_miss;
+                const ARRAY: u32 = DATA + 0x1000;
+                const BUFS: u32 = DATA + 0x1100;
+                let live = stream_fixture_2(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                let count = match seed % 6 {
+                    0 => 0xffff_ffff,
+                    1 => 0,
+                    _ => 1 + (seed % 4),
+                };
+                c.bus.write32(ARRAY + 4, count);
+                c.bus.write32(ARRAY + 8, BUFS);
+                for i in 0..4u32 {
+                    c.bus
+                        .write32(BUFS + 4 * i, if (seed / 6 + i) & 1 == 0 { 0 } else { live });
+                }
+                c.g[A0][0] = ARRAY as u64;
+                schedule(c, &mut r, seed, addr)
+            });
+            if let Some(head) = no_resume {
+                assert!(
+                    resumes.get(&head).is_none(),
+                    "unwound at structured head {head:#x}: {resumes:x?}"
+                );
+            }
+        }
+    }
+
+    /// `StreamArray_IsRequestDone`: 1 for a negative handle, else 1 only
+    /// when the status is 3 (unreached on this fixture; the status is 0 or
+    /// 2 here).
+    #[test]
+    fn stream_array_is_request_done_live_matches() {
+        check(
+            ee::s08::f_002aaf78__generated,
+            stream_array_is_request_done,
+            100,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_af78, 0);
+                c.hooks.miss = norm_miss;
+                snd_world(c, &mut r, true);
+                c.bus.write8(DATA + 0x5024, ((seed / 3) % 2) as u8 * 0x22);
+                c.g[A0][0] = 0xdada_0000 + seed as u64;
+                c.g[A1][0] = match seed % 3 {
+                    0 => 0xffff_ffff_ffff_ffff - (seed % 100) as u64,
+                    1 => 0,
+                    _ => 1 + (seed % 100) as u64,
+                };
+                c.pc = 0x002a_af78;
+            },
+        );
+        require_paths(
+            ee::s08::f_002aaf78__generated,
+            100,
+            &[78, 90, 133, 1238],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_af78, 0);
+                c.hooks.miss = norm_miss;
+                snd_world(c, &mut r, true);
+                c.bus.write8(DATA + 0x5024, ((seed / 3) % 2) as u8 * 0x22);
+                c.g[A0][0] = 0xdada_0000 + seed as u64;
+                c.g[A1][0] = match seed % 3 {
+                    0 => 0xffff_ffff_ffff_ffff - (seed % 100) as u64,
+                    1 => 0,
+                    _ => 1 + (seed % 100) as u64,
+                };
+                c.pc = 0x002a_af78;
+            },
+        );
+    }
+
+    /// `StreamArray_IsRequestPlaying`: 1 for a non-negative handle with
+    /// status 2, else 0.
+    #[test]
+    fn stream_array_is_request_playing_live_matches() {
+        check(
+            ee::s08::f_002aafd0__generated,
+            stream_array_is_request_playing,
+            100,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_afd0, 0);
+                c.hooks.miss = norm_miss;
+                snd_world(c, &mut r, true);
+                c.bus.write8(DATA + 0x5024, ((seed / 3) % 2) as u8 * 0x22);
+                c.g[A0][0] = 0xdbdb_0000 + seed as u64;
+                c.g[A1][0] = match seed % 3 {
+                    0 => 0xffff_ffff_ffff_ffff - (seed % 100) as u64,
+                    1 => 0,
+                    _ => 1 + (seed % 100) as u64,
+                };
+                c.pc = 0x002a_afd0;
+            },
+        );
+        require_paths(
+            ee::s08::f_002aafd0__generated,
+            100,
+            &[75, 87, 132, 1239],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_afd0, 0);
+                c.hooks.miss = norm_miss;
+                snd_world(c, &mut r, true);
+                c.bus.write8(DATA + 0x5024, ((seed / 3) % 2) as u8 * 0x22);
+                c.g[A0][0] = 0xdbdb_0000 + seed as u64;
+                c.g[A1][0] = match seed % 3 {
+                    0 => 0xffff_ffff_ffff_ffff - (seed % 100) as u64,
+                    1 => 0,
+                    _ => 1 + (seed % 100) as u64,
+                };
+                c.pc = 0x002a_afd0;
+            },
+        );
+    }
+
+    /// `StreamArray_QueueFromBig`: null slots read -1, zero-entry buffers
+    /// read 0, live entries run the real queue.
+    #[test]
+    fn stream_array_queue_from_big_live_matches() {
+        check(
+            ee::s08::f_002aadc0__generated,
+            stream_array_queue_from_big,
+            60,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_adc0, 0);
+                let array = queue_array_fixture(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = array as u64;
+                c.g[A1][0] = (seed % 4) as u64;
+                c.g[A2][0] = [0u64, 0x100, 0xffff_ffff][seed as usize % 3];
+                c.g[A3][0] = [0u64, 1, 0xabcd_0000][seed as usize % 3];
+                c.g[T0][0] = (seed % 2) as u64;
+                c.pc = 0x002a_adc0;
+            },
+        );
+        require_paths(
+            ee::s08::f_002aadc0__generated,
+            60,
+            &[14, 33, 306],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_adc0, 0);
+                let array = queue_array_fixture(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = array as u64;
+                c.g[A1][0] = (seed % 4) as u64;
+                c.g[A2][0] = [0u64, 0x100, 0xffff_ffff][seed as usize % 3];
+                c.g[A3][0] = [0u64, 1, 0xabcd_0000][seed as usize % 3];
+                c.g[T0][0] = (seed % 2) as u64;
+                c.pc = 0x002a_adc0;
+            },
+        );
+    }
+
+    /// `StreamArray_GetRequestLength`: a negative index reads 0.0 without
+    /// touching the table; null slots do the same after the lookup.
+    #[test]
+    fn stream_array_get_request_length_live_matches() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = machine(c, seed, 0x002a_aec0, 0);
+            snd_world(c, &mut r, true);
+            // Plant the fixture array after the world.
+            let array = queue_array_fixture(c, &mut r, seed);
+            c.g[A0][0] = array as u64;
+            c.g[A1][0] = match seed % 5 {
+                0 => 0xffff_ffff_ffff_ffff,
+                _ => (seed % 4) as u64,
+            };
+            c.g[A2][0] = 0xee00_0000 + seed as u64;
+            c.pc = 0x002a_aec0;
+        };
+        check(
+            ee::s08::f_002aaec0__generated,
+            stream_array_get_request_length,
+            100,
+            &setup,
+        );
+        require_paths(
+            ee::s08::f_002aaec0__generated,
+            100,
+            &[8, 14, 217, 225, 250, 256],
+            &setup,
+        );
+    }
+
+    /// `StreamArray_HasBuffered`: null slots read 0; live slots run the
+    /// real buffered check against the fixture stream with a steered
+    /// threshold.
+    #[test]
+    fn stream_array_has_buffered_live_matches() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = machine(c, seed, 0x002a_af08, 0);
+            snd_world(c, &mut r, true);
+            // Plant the fixture array after the world.
+            let array = array_fixture(c, &mut r, seed);
+            // Buffered halves for even seeds (stream at SELF + 0x1000).
+            if seed % 2 == 0 {
+                c.bus.write16(DATA + 0x20_1000 + 0x14, 0x20);
+                c.bus.write16(DATA + 0x20_1000 + 0x18, 0x40);
+            }
+            c.g[A0][0] = array as u64;
+            c.g[A1][0] = (seed % 4) as u64;
+            c.g[A2][0] = [0, 1, 0x7fff_ffff, 0xffff_ffff][seed as usize % 4];
+            c.pc = 0x002a_af08;
+        };
+        check(
+            ee::s08::f_002aaf08__generated,
+            stream_array_has_buffered,
+            100,
+            &setup,
+        );
+        require_paths(
+            ee::s08::f_002aaf08__generated,
+            100,
+            &[11, 112, 122, 128, 170, 176],
+            &setup,
+        );
+    }
+
+    /// `StreamArray_IsRequestPending`: null slots read 0; live slots run
+    /// the real pending check.
+    #[test]
+    fn stream_array_is_request_pending_live_matches() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = machine(c, seed, 0x002a_af40, 0);
+            snd_world(c, &mut r, true);
+            // Plant the fixture array after the world.
+            let array = array_fixture(c, &mut r, seed);
+            c.g[A0][0] = array as u64;
+            c.g[A1][0] = (seed % 4) as u64;
+            c.g[A2][0] = 0xaaaa_0000 + seed as u64;
+            c.pc = 0x002a_af40;
+        };
+        check(
+            ee::s08::f_002aaf40__generated,
+            stream_array_is_request_pending,
+            100,
+            &setup,
+        );
+        require_paths(
+            ee::s08::f_002aaf40__generated,
+            100,
+            &[11, 213, 221, 246, 252],
+            &setup,
+        );
+    }
+
+    /// `StreamArray_ClearPrebuffer`: null slots are a no-op; live slots run
+    /// the real clear.
+    #[test]
+    fn stream_array_clear_prebuffer_live_matches() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = machine(c, seed, 0x002a_ab60, 0);
+            snd_world(c, &mut r, true);
+            // Plant the fixture array after the world.
+            let array = array_fixture(c, &mut r, seed);
+            c.g[A0][0] = array as u64;
+            c.g[A1][0] = (seed % 4) as u64;
+            c.g[A2][0] = 0xbbbb_0000 + seed as u64;
+            c.pc = 0x002a_b060;
+        };
+        check(
+            ee::s08::f_002ab060__generated,
+            stream_array_clear_prebuffer,
+            100,
+            &setup,
+        );
+        require_paths(
+            ee::s08::f_002ab060__generated,
+            100,
+            &[10, 204, 212, 220],
+            &setup,
+        );
+    }
+
+    /// `StreamArray_ClearPrebufferHandle`: the handle either matches the
+    /// fixture request (cleared) or matches nothing (`-8`), or the slot is
+    /// null (0 without calling).
+    #[test]
+    fn stream_array_clear_prebuffer_handle_live_matches() {
+        check(
+            ee::s08::f_002ab098__generated,
+            stream_array_clear_prebuffer_handle,
+            100,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_ab98, 0);
+                let array = array_fixture(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = array as u64;
+                c.g[A1][0] = (seed % 4) as u64;
+                c.g[A2][0] = if seed % 2 == 0 {
+                    0
+                } else {
+                    0xffff_ffff_ffff_ffff
+                };
+                c.pc = 0x002a_b098;
+            },
+        );
+        require_paths(
+            ee::s08::f_002ab098__generated,
+            100,
+            &[10, 96, 119],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_ab98, 0);
+                let array = array_fixture(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = array as u64;
+                c.g[A1][0] = (seed % 4) as u64;
+                c.g[A2][0] = if seed % 2 == 0 {
+                    0
+                } else {
+                    0xffff_ffff_ffff_ffff
+                };
+                c.pc = 0x002a_b098;
+            },
+        );
+    }
+
+    /// `StreamArray_SetStreamVolume`: volumes whose low byte is 0 or not
+    /// land at the buffer's volume slot; null slots store nothing.
+    #[test]
+    fn stream_array_set_stream_volume_live_matches() {
+        check(
+            ee::s08::f_002ab0f0__generated,
+            stream_array_set_stream_volume,
+            100,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_abf0, 0);
+                let array = array_fixture(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = array as u64;
+                c.g[A1][0] = (seed % 4) as u64;
+                c.g[A2][0] = [0u64, 1, 0x100, 0x1ab][seed as usize % 4];
+                c.pc = 0x002a_b0f0;
+            },
+        );
+        require_paths(
+            ee::s08::f_002ab0f0__generated,
+            100,
+            &[10, 15],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_abf0, 0);
+                let array = array_fixture(c, &mut r, seed);
+                snd_world(c, &mut r, true);
+                c.g[A0][0] = array as u64;
+                c.g[A1][0] = (seed % 4) as u64;
+                c.g[A2][0] = [0u64, 1, 0x100, 0x1ab][seed as usize % 4];
+                c.pc = 0x002a_b0f0;
+            },
+        );
+    }
+
+    /// `StreamArray_SetStreamParam`: the parameter crosses the SND lock to
+    /// the real setter, or the slot is null (-1 without calling).
+    #[test]
+    fn stream_array_set_stream_param_live_matches() {
+        check(
+            ee::s08::f_002ab1c8__generated,
+            stream_array_set_stream_param,
+            100,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_ab1c, 0);
+                let array = array_fixture(c, &mut r, seed);
+                snd_world(c, &mut r, seed % 3 != 2);
+                c.g[A0][0] = array as u64;
+                c.g[A1][0] = (seed % 4) as u64;
+                c.g[A2][0] = [0u64, 1, 0xffff_ffff][seed as usize % 3];
+                c.pc = 0x002a_b1c8;
+            },
+        );
+        require_paths(
+            ee::s08::f_002ab1c8__generated,
+            100,
+            &[11, 86, 89, 130],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x002a_ab1c, 0);
+                let array = array_fixture(c, &mut r, seed);
+                snd_world(c, &mut r, seed % 3 != 2);
+                c.g[A0][0] = array as u64;
+                c.g[A1][0] = (seed % 4) as u64;
+                c.g[A2][0] = [0u64, 1, 0xffff_ffff][seed as usize % 3];
+                c.pc = 0x002a_b1c8;
+            },
+        );
+    }
+
+    use crate::difftest::fakes::check_reaching;
+
+    pub(crate) use crate::game::fe::ovstatehud::tests::oc1529_machine;
+    pub(crate) use crate::game::fe::ovstatehud::tests::oc1529_paths;
+
+    pub(crate) use crate::game::sound::soundsys::tests::oc1600_dtor_object;
+    pub(crate) use crate::game::sound::soundsys::tests::oc1600_machine;
+    pub(crate) use crate::game::sound::soundsys::tests::OC1600_BASE;
+
+    /// Audio-system destructor: flags 0..7 (vtable copies, stream/bank/sound
+    /// sub-destructors, free), calls unwinding.
+    pub(crate) fn audio_dtor_setup(c: &mut Cpu, seed: u32) {
+        let mut r = oc1529_machine(c, seed, 0x002a_b478, 3);
+        let (this, ss, bm, snd) = (DATA + 0x1000, DATA + 0x8000, DATA + 0x9000, DATA + 0xa000);
+        fill(c, &mut r, this, 0x1600);
+        fill(c, &mut r, bm, 0x2c0);
+        fill(c, &mut r, snd, 0x40);
+        c.bus.write32(this + 0x118, ss);
+        c.bus.write32(ss, bm);
+        c.bus.write32(bm + 0x1d8, snd);
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = sx(seed % 8);
+    }
+
+    /// `SSXAudioSystem_BaseDtor`.
+    #[test]
+    fn ssx_audio_system_base_dtor_matches() {
+        fakes::covered(
+            ee::s08::f_002ab478__generated,
+            ssx_audio_system_base_dtor,
+            200,
+            &audio_dtor_setup,
+        );
+        let n = oc1529_paths(ee::s08::f_002ab478__generated, 200, &audio_dtor_setup);
+        assert!(n >= 4, "fixture reaches too few paths: {n}");
+    }
+
+    /// Vtable resets, every stream buffer destroyed, the table freed, and the flag bits.
+    #[test]
+    fn oc1600_stream_array_dtor_matches() {
+        check_reaching(
+            ee::s08::f_002aa648__generated,
+            oc1600_stream_array_dtor,
+            300,
+            &[
+                0x002a_a774,
+                0x002a_a79c,
+                0x002a_a7b0,
+                0x002a_a7c0,
+                0x002a_a7d0,
+            ],
+            &|c, seed| {
+                let h = oc1600_machine(c, seed, 0x1600_5, 8);
+                let obj = oc1600_dtor_object(c, h >> 3);
+                c.g[A1][0] = (seed & 3) as u64;
+                let count = [0u32, 1, 2, 3, 0xffff_ffff][((h >> 9) % 5) as usize];
+                let table = if count == 0 && (h >> 14) & 1 != 0 {
+                    0
+                } else {
+                    OC1600_BASE + 0x3000
+                };
+                c.bus.write32(obj + 4, count);
+                c.bus.write32(obj + 8, table);
+                for i in 0..3u32 {
+                    let entry = if (h >> (16 + i)) & 1 != 0 {
+                        OC1600_BASE + 0x4000 + 0x40 * i
+                    } else {
+                        0
+                    };
+                    c.bus.write32(OC1600_BASE + 0x3000 + 4 * i, entry);
+                }
             },
         );
     }

@@ -3,12 +3,15 @@
 
 use crate::abi;
 use crate::abi::r32;
+use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
+use crate::call::tail_wrapper;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
+use crate::call::Target;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
@@ -17,7 +20,6 @@ pub(crate) use crate::game::dirtysock::tagsunk::lw;
 pub(crate) use crate::game::fe::feasyncfile::lh_r;
 pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
-pub(crate) use crate::game::fe::feasyncfile::p as p_3;
 pub(crate) use crate::game::fe::feasyncfile::sw_r;
 pub(crate) use crate::game::fe::festateload::at as at_2;
 pub(crate) use crate::game::intersect::riderspheretree::sw_reg;
@@ -31,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
+use ssx3_ee_rt::vu0::X;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -103,6 +106,63 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "ssx_InstallPowerOffHandler",
     ),
     (0x0031_a6d8, ps2_exec_man_init, "PS2ExecMan_Init"),
+    (
+        0x0031_7478,
+        ps2_exec_man_set_callback,
+        "PS2ExecMan_SetCallback",
+    ),
+    (0x0031_a920, ps2_exec_man_v03, "PS2ExecMan_v03"),
+    (0x0031_aaf0, ps2_exec_man_wait_sema, "PS2ExecMan_WaitSema"),
+    (
+        0x0032_09c0,
+        ps2_exec_man_forward_slot05,
+        "PS2ExecMan_ForwardSlot05",
+    ),
+    (
+        0x0032_09f0,
+        ps2_exec_man_forward_slot04,
+        "PS2ExecMan_ForwardSlot04",
+    ),
+    (
+        0x0032_0a20,
+        ps2_exec_man_forward_slot06,
+        "PS2ExecMan_ForwardSlot06",
+    ),
+    (
+        0x0032_0a60,
+        ps2_exec_man_forward_slot11,
+        "PS2ExecMan_ForwardSlot11",
+    ),
+    (
+        0x0032_0a90,
+        ps2_exec_man_forward_slot12,
+        "PS2ExecMan_ForwardSlot12",
+    ),
+    (0x0032_0b08, ps2_exec_man_v06, "PS2ExecMan_v06"),
+    (0x0025_6088, ssx_load_net_gui_elf, "ssx_LoadNetGuiElf"),
+    (0x0031_9610, ssx_iop_init, "ssx_IopInit"),
+    (0x0031_9790, ssx_unload_iop_module, "ssx_UnloadIopModule"),
+    (0x0031_9800, ssx_exit_msif_rpc, "ssx_ExitMsifRpc"),
+    (0x0031_9820, ssx_iop_reboot, "ssx_IopReboot"),
+    (0x0031_98a0, ssx_power_off_thread, "ssx_PowerOffThread"),
+    (
+        0x0031_9910,
+        ssx_power_off_signal_sema,
+        "ssx_PowerOffSignalSema",
+    ),
+    (0x0031_a308, vu0_save_context, "VU0_SaveContext"),
+    (0x0031_a3c0, vu0_restore_context, "VU0_RestoreContext"),
+    (
+        0x0031_ab30,
+        ps2exec_run_callback_sync,
+        "PS2ExecMan_RunCallbackSync",
+    ),
+    (0x0031_abc0, ps2_exec_man_v07_0031abc0, "PS2ExecMan_v07"),
+    (
+        0x0031_abc8,
+        ps2_exec_man_get_frame_rate_0031abc8,
+        "PS2ExecMan_GetFrameRate",
+    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -1021,56 +1081,6 @@ pub fn vu0_set_signed_unit_vector(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// `void PS2ExecMan_v03(self)` (0x31a920): shut down the PS2 exec manager's
-/// interrupts, threads and semaphores.
-pub fn ps2_exec_man_v03(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 45;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        let this = c.g[A0][0];
-        c.g[S1][0] = this;
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = 0x3;
-        call_ptr(c, 0x0042_4880, 0x0031_a93c)?;
-        c.g[S0][0] = 0x10000;
-        c.g[A0][0] = 0x3;
-        c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[S0][0] as u32));
-        c.g[A1][0] = Addr(p_3(c.g[S0][0] as u32, 0x4290)).lw(c);
-        call_ptr(c, 0x0042_3aa0, 0x0031_a950)?;
-        c.g[A0][0] = 0x3;
-        call_ptr(c, 0x0042_48e8, 0x0031_a958)?;
-        c.g[V1][0] = 0x1;
-        c.sw(p_3(c.g[S1][0] as u32, 0x20), c.g[V1][0]);
-        c.g[A0][0] = Addr(p_3(c.g[S0][0] as u32, 0x4044)).lw(c);
-        call_ptr(c, 0x0042_3dc0, 0x0031_a968)?;
-        c.g[A0][0] = Addr(p_3(c.g[S1][0] as u32, 0x4034)).lw(c);
-        call_ptr(c, 0x0042_3dc0, 0x0031_a970)?;
-        c.g[A0][0] = Addr(p_3(c.g[S1][0] as u32, 0x4030)).lw(c);
-        call_ptr(c, 0x0042_3bf0, 0x0031_a988)?;
-        c.g[A0][0] = Addr(p_3(c.g[S1][0] as u32, 0x4030)).lw(c);
-        call_ptr(c, 0x0042_3bb0, 0x0031_a990)?;
-        c.g[A0][0] = Addr(p_3(c.g[S0][0] as u32, 0x4040)).lw(c);
-        call_ptr(c, 0x0042_3bf0, 0x0031_a998)?;
-        c.g[A0][0] = Addr(p_3(c.g[S0][0] as u32, 0x4040)).lw(c);
-        call_ptr(c, 0x0042_3bb0, 0x0031_a9a0)?;
-        c.g[A0][0] = Addr(p_3(c.g[S1][0] as u32, 0x4034)).lw(c);
-        call_ptr(c, 0x0042_3db0, 0x0031_a9a8)?;
-        c.g[A0][0] = Addr(p_3(c.g[S0][0] as u32, 0x4044)).lw(c);
-        call_ptr(c, 0x0042_3db0, 0x0031_a9b0)?;
-        c.g[A0][0] = Addr(p_3(c.g[S1][0] as u32, 0x18)).lw(c);
-        call_ptr(c, 0x0042_3db0, 0x0031_a9b8)?;
-        c.g[A0][0] = Addr(p_3(c.g[S1][0] as u32, 0xc)).lw(c);
-        call_ptr(c, 0x0042_3db0, 0x0031_a9c0)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // PS2ExecMan_VBlankEndIntc (0x31a490)
 
@@ -1803,6 +1813,647 @@ pub fn ps2_exec_man_init(c: &mut Cpu) {
         c.pc = t;
         return Ok(());
     });
+}
+
+/// `void PS2ExecMan_v03(PS2ExecMan *man)` (0x31a920): install the default
+/// exception/signal handlers and semaphores on `man`.
+pub fn ps2_exec_man_v03(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 45;
+        let frame = Frame::open(c, 0x30);
+        frame.save(c, 17, 0x10);
+        c.g[S1][0] = c.g[A0][0];
+        frame.save(c, 16, 0x20);
+        frame.save_ra(c, 0);
+        c.g[A0][0] = 0x3;
+        call_ptr(c, 0x0042_4880, 0x0031_a93c)?;
+        c.g[S0][0] = 0x10000;
+        c.g[A0][0] = 0x3;
+        c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[S0][0] as u32));
+        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4290));
+        call_ptr(c, 0x0042_3aa0, 0x0031_a950)?;
+        c.g[A0][0] = 0x3;
+        call_ptr(c, 0x0042_48e8, 0x0031_a958)?;
+        c.g[V1][0] = 0x1;
+        c.sw((c.g[S1][0] as u32).wrapping_add(0x20), c.g[V1][0]);
+        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4044));
+        call_ptr(c, 0x0042_3dc0, 0x0031_a968)?;
+        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4034));
+        call_ptr(c, 0x0042_3dc0, 0x0031_a970)?;
+        call_ptr(c, 0x0042_3cc0, 0x0031_a978)?;
+        call_ptr(c, 0x0042_3cc0, 0x0031_a980)?;
+        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4030));
+        call_ptr(c, 0x0042_3bf0, 0x0031_a988)?;
+        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4030));
+        call_ptr(c, 0x0042_3bb0, 0x0031_a990)?;
+        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4040));
+        call_ptr(c, 0x0042_3bf0, 0x0031_a998)?;
+        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4040));
+        call_ptr(c, 0x0042_3bb0, 0x0031_a9a0)?;
+        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4034));
+        call_ptr(c, 0x0042_3db0, 0x0031_a9a8)?;
+        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4044));
+        call_ptr(c, 0x0042_3db0, 0x0031_a9b0)?;
+        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x18));
+        call_ptr(c, 0x0042_3db0, 0x0031_a9b8)?;
+        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xc));
+        call_ptr(c, 0x0042_3db0, 0x0031_a9c0)?;
+        frame.restore(c, 16, 0x20);
+        frame.restore(c, 17, 0x10);
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+/// `int PS2ExecMan_ForwardSlot06(PS2ExecMan *man)` (0x320a20): tail-call the
+/// slot-6 handler through the object's slot table (-1 when `man` has no
+/// table).
+pub fn ps2_exec_man_forward_slot06(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 5;
+        let frame = Frame::open(c, 0x10);
+        frame.save_ra(c, 0);
+        c.g[A1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x8));
+        if c.g[A1][0] != 0u64 {
+            c.g[V1][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x8));
+            c.cycles += 4;
+            c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x30));
+            c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x34));
+            let t = c.g[V0][0] as u32;
+            c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
+            call_ptr(c, t, 0x0032_0a50)?;
+        } else {
+            c.cycles += 3;
+            c.g[V0][0] = 0xffff_ffff_ffff_0000;
+            c.g[V0][0] = c.g[V0][0] | 0xffff;
+        }
+        c.cycles += 3;
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+/// `int PS2ExecMan_SetCallback(PS2ExecMan *man, ...)` (0x317478): store the
+/// callback arguments at `man`, then tail-call the slot handler through the
+/// object's slot table.
+pub fn ps2_exec_man_set_callback(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 12;
+        let frame = Frame::open(c, 0x10);
+        frame.save_ra(c, 0);
+        c.sw((c.g[A0][0] as u32).wrapping_add(0x4), c.g[A2][0]);
+        c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x8));
+        c.sw(c.g[A0][0] as u32, c.g[A1][0]);
+        c.g[V1][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x68));
+        c.g[A1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x6c));
+        let t = c.g[A1][0] as u32;
+        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V1][0] as u32));
+        call_ptr(c, t, 0x0031_749c)?;
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+/// `int PS2ExecMan_ForwardSlot05(PS2ExecMan *man)` (0x3209c0): tail-call the
+/// slot-5 handler through the object's slot table.
+pub fn ps2_exec_man_forward_slot05(c: &mut Cpu) {
+    forward_slot(c, 0x28, 0x2c, 0x0032_09e0);
+}
+
+/// `int PS2ExecMan_ForwardSlot04(PS2ExecMan *man)` (0x3209f0): tail-call the
+/// slot-4 handler through the object's slot table.
+pub fn ps2_exec_man_forward_slot04(c: &mut Cpu) {
+    forward_slot(c, 0x20, 0x24, 0x0032_0a10);
+}
+
+/// `int PS2ExecMan_ForwardSlot11(PS2ExecMan *man)` (0x320a60): tail-call the
+/// slot-11 handler through the object's slot table.
+pub fn ps2_exec_man_forward_slot11(c: &mut Cpu) {
+    forward_slot(c, 0x58, 0x5c, 0x0032_0a80);
+}
+
+/// Shared body of the `ForwardSlot` wrappers: load the handler and the
+/// signed offset from the object's slot table and tail-call it.
+pub(crate) fn forward_slot(c: &mut Cpu, half: u32, word: u32, ret: u32) {
+    guest(c, |c| {
+        c.cycles += 11;
+        let frame = Frame::open(c, 0x10);
+        frame.save_ra(c, 0);
+        c.g[A1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x8));
+        c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x8));
+        c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(half));
+        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(word));
+        let t = c.g[V1][0] as u32;
+        c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
+        call_ptr(c, t, ret)?;
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+/// `int PS2ExecMan_ForwardSlot12(PS2ExecMan *man)` (0x320a90): tail-call the
+/// slot-12 handler through the object's slot table (the target lives at
+/// `*(*(man + 8) + 8) + 0x64`; the argument is `*(man + 8)` plus the signed
+/// half at `+0x60`).
+pub fn ps2_exec_man_forward_slot12(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 11;
+        let frame = Frame::open(c, 0x10);
+        frame.save_ra(c, 0);
+        c.g[A1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x8));
+        c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x8));
+        c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x60));
+        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x64));
+        let t = c.g[V1][0] as u32;
+        c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
+        call_ptr(c, t, 0x0032_0ab0)?;
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+/// `int PS2ExecMan_WaitSema(PS2ExecMan *man)` (0x31aaf0): wait on the
+/// semaphore id at `man + 0xc`, through the kernel's `WaitSema`.
+pub fn ps2_exec_man_wait_sema(c: &mut Cpu) {
+    tail_wrapper(c, Some(0xc), Target::Table(0x0042_3de0), 0x0031_ab00);
+}
+
+/// `int PS2ExecMan_v06(void)` (0x320b08): return the calling thread's id
+/// through the kernel's `GetThreadId`.
+pub fn ps2_exec_man_v06(c: &mut Cpu) {
+    tail_wrapper(c, None, Target::Table(0x0042_3c90), 0x0032_0b18);
+}
+
+/// `VU0_RestoreContext(ctx)` (0x0031a3c0): reloads VU0 from a context record
+/// (the mirror of [`vu0_save_context`]). vi22 and vi18 come from +0x208 and
+/// +0x20c, vf1..vf6 from +0x1f0 (through ACC) and +0x00..+0x50, then
+/// `VU0_SetSignedUnitVector(ctx->+0x200)` runs, then vf7..vf31 from +0x60 on,
+/// vi16 from +0x204.
+pub fn vu0_restore_context(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 51;
+        let frame = Frame::open(c, 0x20);
+        frame.save(c, 16, 0x10);
+        frame.save_ra(c, 0);
+        c.g[S0][0] = c.g[A0][0];
+        c.g[T0][0] = c.g[S0][0];
+        let ctx = c.g[S0][0] as u32;
+        let slot = |vf: usize| ctx.wrapping_add(0x10 * (vf as u32 - 1));
+        c.g[T1][0] = c.lw(ctx.wrapping_add(0x208));
+        c.ctc2(9, 22);
+        c.g[T1][0] = c.lw(ctx.wrapping_add(0x20c));
+        c.ctc2(9, 18);
+        c.lqc2(1, ctx.wrapping_add(0x1f0));
+        c.vu0().adda(0b1111, 1, Src::Bc(0, X));
+        for vf in 1..=6 {
+            c.lqc2(vf, slot(vf));
+        }
+        c.g[A0][0] = c.lw(ctx.wrapping_add(0x200));
+        Callee {
+            addr: 0x0031_a268,
+            f: ee::s10::f_0031a268,
+        }
+        .call(c, 0x0031_a40c)?;
+        c.g[T0][0] = c.g[S0][0];
+        for vf in 7..=12 {
+            c.lqc2(vf, slot(vf));
+        }
+        c.g[T1][0] = c.lw(ctx.wrapping_add(0x204));
+        for vf in 13..=14 {
+            c.lqc2(vf, slot(vf));
+        }
+        c.ctc2(9, 16);
+        for vf in 15..=31 {
+            c.lqc2(vf, slot(vf));
+        }
+        frame.restore(c, 16, 0x10);
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+/// `VU0_SaveContext(ctx)` (0x0031a308): stores VU0 into a context record: the
+/// control words vi17 (+0x200), vi16 (+0x204), vi22 (+0x208) and vi18 (+0x20c),
+/// and vf1..vf31 at +0x00..+0x1e0 (vf1 again at +0x1f0, after the final madd).
+/// Leaves `t0 = a0`, and `t1` holds the last control word read, as the
+/// generated body does.
+pub fn vu0_save_context(c: &mut Cpu) {
+    c.cycles += 45;
+    let ctx = c.g[A0][0] as u32;
+    c.g[T0][0] = c.g[A0][0];
+    c.cfc2(9, 17);
+    c.sqc2(1, ctx);
+    c.sqc2(2, ctx.wrapping_add(0x10));
+    c.sw(ctx.wrapping_add(0x200), c.g[T1][0]);
+    c.sqc2(3, ctx.wrapping_add(0x20));
+    c.sqc2(4, ctx.wrapping_add(0x30));
+    c.cfc2(9, 16);
+    c.sqc2(5, ctx.wrapping_add(0x40));
+    c.sqc2(6, ctx.wrapping_add(0x50));
+    c.sw(ctx.wrapping_add(0x204), c.g[T1][0]);
+    c.vu0().waitq();
+    c.cfc2(9, 22);
+    c.sw(ctx.wrapping_add(0x208), c.g[T1][0]);
+    c.cfc2(9, 18);
+    c.sw(ctx.wrapping_add(0x20c), c.g[T1][0]);
+    c.sqc2(7, ctx.wrapping_add(0x60));
+    c.sqc2(8, ctx.wrapping_add(0x70));
+    c.vu0().madd(0b1111, 1, 0, Src::Bc(0, X));
+    for vf in 9..=31 {
+        c.sqc2(vf, ctx.wrapping_add(0x10 * (vf as u32 - 1)));
+    }
+    c.sqc2(1, ctx.wrapping_add(0x1f0));
+    ret(c);
+}
+
+/// `PS2ExecMan_v07` (0x0031_abc0): straight-line leaf. Mechanical port of the generated body.
+pub fn ps2_exec_man_v07_0031abc0(c: &mut Cpu) {
+    c.cycles += 2;
+    ret(c);
+}
+
+/// `PS2ExecMan_GetFrameRate` (0x0031_abc8): straight-line leaf. Mechanical port of the generated body.
+pub fn ps2_exec_man_get_frame_rate_0031abc8(c: &mut Cpu) {
+    c.cycles += 2;
+    c.g[V0][0] = 0x3c;
+    ret(c);
+}
+
+/// `ssx_LoadNetGuiElf()` (0x256088): `0x31b008("cdrom0:\NETGUI\NTGUI.ELF", 1,
+/// &D_004A2EC0)`, the NetGui ELF load.
+pub fn ssx_load_net_gui_elf(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 10;
+        let frame = Frame::open(c, 0x10);
+        c.g[A0][0] = 0x0048_0000;
+        frame.save_ra(c, 0);
+        c.g[A1][0] = 1;
+        c.g[A2][0] = sx((c.g[GP][0] as u32).wrapping_sub(0x230));
+        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x378));
+        call_ptr(c, 0x0031_b008, 0x0025_60a4)?;
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    });
+}
+
+// ---------------------------------------------------------------------------
+// ssx_IopInit (0x319610)
+
+/// `void ssx_IopInit(void* self)` (0x319610): starts the IOP side of the
+/// system: the SIF RPC and IOP heap, the reboot of the IOP (`ssx_IopReboot`
+/// with `self`), then the CD and file system setup. Frame 0x20; s0 = self.
+pub fn ssx_iop_init(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 20;
+        let frame = Frame::open(c, 0x20);
+        frame.save(c, S0, 0x10);
+        c.g[S0][0] = c.g[A0][0];
+        frame.save_ra(c, 0);
+        c.g[A0][0] = 0;
+        Callee {
+            addr: 0x0042_6408,
+            f: ee::s15::f_00426408,
+        }
+        .call(c, 0x0031_9628)?;
+        Callee {
+            addr: 0x0042_ab18,
+            f: ee::s15::f_0042ab18,
+        }
+        .call(c, 0x0031_9630)?;
+        c.g[A0][0] = c.g[S0][0];
+        Callee {
+            addr: 0x0031_9820,
+            f: ee::s10::f_00319820,
+        }
+        .call(c, 0x0031_9638)?;
+        c.g[A0][0] = 0;
+        Callee {
+            addr: 0x0040_1718,
+            f: ee::s15::f_00401718,
+        }
+        .call(c, 0x0031_9640)?;
+        c.g[A0][0] = 2;
+        Callee {
+            addr: 0x0040_2450,
+            f: ee::s15::f_00402450,
+        }
+        .call(c, 0x0031_9648)?;
+        Callee {
+            addr: 0x0042_7d28,
+            f: ee::s15::f_00427d28,
+        }
+        .call(c, 0x0031_9650)?;
+        frame.restore(c, S0, 0x10);
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// ssx_UnloadIopModule (0x319790)
+
+/// `void ssx_UnloadIopModule(void* self, ...)` (0x319790): stops the IOP
+/// module (`sceSifStopModule`, with a2 = 0 and a3 = the frame's scratch
+/// word), then unloads it (`sceSifUnloadModule` with `self`). Frame 0x30;
+/// s0 = a1.
+pub fn ssx_unload_iop_module(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 15;
+        let frame = Frame::open(c, 0x30);
+        c.g[A2][0] = 0;
+        frame.save(c, S0, 0x20);
+        c.g[A3][0] = c.g[SP][0];
+        c.g[S0][0] = c.g[A1][0];
+        frame.save_ra(c, 0x10);
+        c.g[A0][0] = c.g[S0][0];
+        c.g[A1][0] = 0;
+        Callee {
+            addr: 0x0042_b438,
+            f: ee::s15::f_0042b438,
+        }
+        .call(c, 0x0031_97b4)?;
+        c.g[A0][0] = c.g[S0][0];
+        Callee {
+            addr: 0x0042_b640,
+            f: ee::s15::f_0042b640,
+        }
+        .call(c, 0x0031_97bc)?;
+        frame.restore(c, S0, 0x20);
+        frame.restore_ra(c, 0x10);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// ssx_ExitMsifRpc (0x319800)
+
+/// `void ssx_ExitMsifRpc(void* self)` (0x319800): `sceSifMExitRpc`, with a0
+/// passed through. Frame 0x10.
+pub fn ssx_exit_msif_rpc(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 7;
+        let frame = Frame::open(c, 0x10);
+        frame.save_ra(c, 0);
+        Callee {
+            addr: 0x0040_b1f8,
+            f: ee::s15::f_0040b1f8,
+        }
+        .call(c, 0x0031_9810)?;
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// ssx_IopReboot (0x319820)
+
+/// `void ssx_IopReboot(void* self)` (0x319820): resets the CD and the SIF
+/// RPC, builds the IOP module path (`ssx_BuildModulePath` into the frame's
+/// buffer, module name at `0x48d9f8`), then reboots the IOP. The reboot is
+/// retried while it answers 0; after a non-zero answer the IOP is synced
+/// (retried while 0), and the RPC is re-initialised. Frame 0x120; s0 = self.
+/// The loops check events at their back edges.
+pub fn ssx_iop_reboot(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 16;
+        let frame = Frame::open(c, 0x120);
+        frame.save(c, S0, 0x110);
+        c.g[S0][0] = c.g[A0][0];
+        frame.save_ra(c, 0x100);
+        c.g[A0][0] = 0;
+        Callee {
+            addr: 0x0042_6408,
+            f: ee::s15::f_00426408,
+        }
+        .call(c, 0x0031_9838)?;
+        c.g[A0][0] = 0;
+        Callee {
+            addr: 0x0040_1718,
+            f: ee::s15::f_00401718,
+        }
+        .call(c, 0x0031_9840)?;
+        c.g[A0][0] = 2;
+        Callee {
+            addr: 0x0040_2450,
+            f: ee::s15::f_00402450,
+        }
+        .call(c, 0x0031_9848)?;
+        c.g[A2][0] = 0x0049_0000;
+        c.g[A0][0] = c.g[S0][0];
+        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x2608));
+        c.g[A1][0] = c.g[SP][0];
+        Callee {
+            addr: 0x0031_9690,
+            f: ee::s10::f_00319690,
+        }
+        .call(c, 0x0031_985c)?;
+        loop {
+            c.cycles += 4;
+            c.g[A0][0] = c.g[SP][0];
+            Callee {
+                addr: 0x0042_bf68,
+                f: ee::s15::f_0042bf68,
+            }
+            .call(c, 0x0031_9868)?;
+            if c.g[V0][0] == 0 {
+                if event_due(c) {
+                    deliver_event_here(c, 0x0031_9860);
+                }
+                continue;
+            }
+            loop {
+                c.cycles += 4;
+                Callee {
+                    addr: 0x0042_bf30,
+                    f: ee::s15::f_0042bf30,
+                }
+                .call(c, 0x0031_9878)?;
+                if c.g[V0][0] == 0 {
+                    if event_due(c) {
+                        deliver_event_here(c, 0x0031_9870);
+                    }
+                    continue;
+                }
+                c.cycles += 8;
+                c.g[A0][0] = 0;
+                Callee {
+                    addr: 0x0042_6408,
+                    f: ee::s15::f_00426408,
+                }
+                .call(c, 0x0031_9888)?;
+                Callee {
+                    addr: 0x0042_ab18,
+                    f: ee::s15::f_0042ab18,
+                }
+                .call(c, 0x0031_9890)?;
+                frame.restore(c, S0, 0x110);
+                frame.restore_ra(c, 0x100);
+                frame.close(c);
+                return Ok(());
+            }
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 0x003198a0 ssx_PowerOffThread
+// ---------------------------------------------------------------------------
+
+/// `void ssx_PowerOffThread(int sema)` (0x3198a0): the power-off thread.
+/// Waits on `sema`, then polls `sceDevctl` (disc tray) until it answers
+/// non-negative, clears the status word at `sp` and calls `sceCdPowerOff`
+/// until that word stays zero, then starts over. The generated tail that
+/// signals the power-off semaphore is unreachable (its condition is always
+/// true), so it is not ported. Never returns.
+pub fn ssx_power_off_thread(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 6;
+        let frame = Frame::open(c, 0x40);
+        frame.save(c, 16, 0x30);
+        frame.save(c, 17, 0x20);
+        c.g[S0][0] = 0x4a0000;
+        frame.save_ra(c, 0x10);
+        c.g[S1][0] = c.g[A0][0];
+        'disc: loop {
+            // WaitSema(sema)
+            c.cycles += 4;
+            c.g[A0][0] = c.g[S1][0];
+            call_ptr(c, 0x0042_3de0, 0x0031_98c0)?;
+            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x3ea8));
+            'devctl: loop {
+                // sceDevctl(...)
+                c.cycles += 8;
+                c.g[A1][0] = 0x4402;
+                c.g[A2][0] = 0;
+                c.g[A3][0] = 0;
+                c.g[T0][0] = 0;
+                c.g[T1][0] = 0;
+                call_ptr(c, 0x0042_a538, 0x0031_98e0)?;
+                let busy = (c.g[V0][0] as i64) < 0;
+                c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x3ea8));
+                if busy {
+                    if event_due(c) {
+                        deliver_event_here(c, 0x0031_98c8);
+                    }
+                    continue 'devctl;
+                }
+                c.cycles += 2;
+                let status = sp(c);
+                c.sw(status, 0);
+                'poweroff: loop {
+                    // sceCdPowerOff(sp)
+                    c.cycles += 4;
+                    c.g[A0][0] = c.g[SP][0];
+                    call_ptr(c, 0x0040_2398, 0x0031_98f8)?;
+                    let old_zero = c.g[V0][0] == 0;
+                    let status = sp(c);
+                    c.g[V0][0] = c.lw(status);
+                    if old_zero {
+                        if event_due(c) {
+                            deliver_event_here(c, 0x0031_98f0);
+                        }
+                        continue 'poweroff;
+                    }
+                    c.cycles += 2;
+                    if c.g[V0][0] != 0 {
+                        if event_due(c) {
+                            deliver_event_here(c, 0x0031_98f0);
+                        }
+                        continue 'poweroff;
+                    }
+                    c.cycles += 2;
+                    if event_due(c) {
+                        deliver_event_here(c, 0x0031_98b8);
+                    }
+                    continue 'disc;
+                }
+            }
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 0x00319910 ssx_PowerOffSignalSema
+// ---------------------------------------------------------------------------
+
+/// `void ssx_PowerOffSignalSema(int sema)` (0x319910): forwards to
+/// `SignalSema` (0x423dd0) with the same argument and returns its result.
+pub fn ssx_power_off_signal_sema(c: &mut Cpu) {
+    tail_wrapper(c, None, Target::Table(0x0042_3dd0), 0x0031_9920)
+}
+
+// ---------------------------------------------------------------------------
+// 0x0031ab30 PS2ExecMan_RunCallbackSync
+// ---------------------------------------------------------------------------
+
+/// `void PS2ExecMan_RunCallbackSync(PS2ExecMan* m)` (0x31ab30). Sets the
+/// "callback pending" flag, waits for the current callback slot to
+/// reach the callback's id (`0x423c90`/`0x423d10` poll the callback
+/// semaphore), then either invokes the registered callback directly (the
+/// slot is the one we are waiting for) or calls the table callback at
+/// `*(m + 0x10000 ...)` and waits on the callback semaphore.
+pub fn ps2exec_run_callback_sync(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 15;
+        let frame = Frame::open(c, 0x30);
+        c.g[V0][0] = 1;
+        frame.save(c, 16, 0x20);
+        c.g[S0][0] = c.g[A0][0];
+        frame.save(c, 17, 0x10);
+        frame.save_ra(c, 0);
+        let pending = (c.g[S0][0] as u32).wrapping_add(0x4038);
+        let one = c.g[V0][0];
+        c.sw(pending, one);
+        call_ptr(c, 0x0042_3c90, 0x0031_ab54)?;
+        c.g[S1][0] = c.g[V0][0];
+        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x10000));
+        let entry_addr = (c.g[V0][0] as u32).wrapping_add(0x4040);
+        let entry = c.lw(entry_addr);
+        c.g[A0][0] = entry;
+        if c.g[S1][0] != c.g[A0][0] {
+            c.cycles += 3;
+            call_ptr(c, 0x0042_3d10, 0x0031_ab74)?;
+        }
+        let word = (c.g[S0][0] as u32).wrapping_add(0x10);
+        c.g[V0][0] = c.lw(word);
+        // Both branches above end with V0 = *(s0 + 0x10).
+        c.cycles += 2;
+        if c.g[S1][0] == c.g[V0][0] {
+            c.cycles += 5;
+            c.g[A0][0] = c.g[S0][0];
+            c.g[A1][0] = 0;
+            call_ptr(c, 0x0031_74a8, 0x0031_ab8c)?; // PS2ExecMan_InvokeCallback(m, 0)
+        } else {
+            let table = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
+            c.g[V0][0] = table;
+            c.cycles += 7;
+            let fn_off_addr = (c.g[V0][0] as u32).wrapping_add(0x28);
+            c.g[A0][0] = c.lh(fn_off_addr);
+            let fn_addr = (c.g[V0][0] as u32).wrapping_add(0x2c);
+            c.g[V1][0] = c.lw(fn_addr);
+            let target = c.g[V1][0] as u32;
+            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
+            call_ptr(c, target, 0x0031_aba4)?;
+            c.g[A0][0] = c.g[S0][0];
+            call_ptr(c, 0x0031_aaf0, 0x0031_abac)?; // PS2ExecMan_WaitSema(m)
+        }
+        frame.restore(c, 16, 0x20);
+        c.cycles += 4;
+        frame.restore(c, 17, 0x10);
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -2818,5 +3469,764 @@ pub(crate) mod tests {
             c.bus.write32(m + 0x98, r.next_u32() % 0x40);
         }
         r
+    }
+
+    use crate::difftest::check_paths;
+
+    use crate::difftest::require_paths;
+
+    pub(crate) use crate::game::mem::memstd::tests::norm_miss;
+
+    /// `PS2ExecMan_v03`: syscalls run against the test machine on both
+    /// sides.
+    #[test]
+    fn ps2_exec_man_v03_matches() {
+        check(
+            ee::s10::f_0031a920__generated,
+            ps2_exec_man_v03,
+            30,
+            &|c, seed| {
+                machine(c, seed, 0x0031_a920, 0);
+                c.hooks.miss = norm_miss;
+                const MAN: u32 = DATA + 0x100;
+                const MEM: u32 = DATA + 0x10000;
+                for i in 0..0x10u32 {
+                    c.bus.write32(MAN + 4 * i, 0xaaaa_0000 + i);
+                }
+                for i in 0..0x1100u32 {
+                    c.bus.write32(MEM + 4 * i, 0xbbbb_0000 + i + seed);
+                }
+                c.g[A0][0] = MAN as u64;
+                c.pc = 0x0031_a920;
+            },
+        );
+        require_paths(
+            ee::s10::f_0031a920__generated,
+            30,
+            &[
+                224, 232, 233, 234, 235, 236, 239, 240, 242, 243, 244, 245, 246, 248, 249, 251,
+                252, 256,
+            ],
+            &|c, seed| {
+                machine(c, seed, 0x0031_a920, 0);
+                c.hooks.miss = norm_miss;
+                const MAN: u32 = DATA + 0x100;
+                const MEM: u32 = DATA + 0x10000;
+                for i in 0..0x10u32 {
+                    c.bus.write32(MAN + 4 * i, 0xaaaa_0000 + i);
+                }
+                for i in 0..0x1100u32 {
+                    c.bus.write32(MEM + 4 * i, 0xbbbb_0000 + i + seed);
+                }
+                c.g[A0][0] = MAN as u64;
+                c.pc = 0x0031_a920;
+            },
+        );
+    }
+
+    /// `PS2ExecMan_ForwardSlot06`: no table reads -1; a table runs the fake
+    /// handler with a steered offset.
+    #[test]
+    fn ps2_exec_man_forward_slot06_matches() {
+        check(
+            ee::s10::f_00320a20__generated,
+            ps2_exec_man_forward_slot06,
+            100,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x0032_0a20, 0);
+                c.hooks.miss = norm_miss;
+                const OBJ: u32 = DATA + 0x110;
+                const TAB1: u32 = DATA + 0x230;
+                const TAB2: u32 = DATA + 0x350;
+                if seed % 2 == 0 {
+                    c.bus.write32(OBJ + 8, 0);
+                } else {
+                    c.bus.write32(OBJ + 8, TAB1);
+                    c.bus.write32(TAB1 + 8, TAB2);
+                    for i in 0..0x20u32 {
+                        c.bus.write32(TAB2 + 4 * i, 0x9e37_0000 + i);
+                    }
+                    let off = match seed % 3 {
+                        0 => 0,
+                        1 => (r.next_u32() % 0x4000) as u16,
+                        _ => (0x10000 - r.next_u32() % 0x4000) as u16,
+                    };
+                    c.bus.write16(TAB2 + 0x30, off);
+                    c.bus.write32(TAB2 + 0x34, FAKE);
+                }
+                c.g[A0][0] = OBJ as u64;
+                c.pc = 0x0032_0a20;
+            },
+        );
+        require_paths(
+            ee::s10::f_00320a20__generated,
+            100,
+            &[11, 16],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x0032_0a20, 0);
+                c.hooks.miss = norm_miss;
+                const OBJ: u32 = DATA + 0x110;
+                const TAB1: u32 = DATA + 0x230;
+                const TAB2: u32 = DATA + 0x350;
+                if seed % 2 == 0 {
+                    c.bus.write32(OBJ + 8, 0);
+                } else {
+                    c.bus.write32(OBJ + 8, TAB1);
+                    c.bus.write32(TAB1 + 8, TAB2);
+                    for i in 0..0x20u32 {
+                        c.bus.write32(TAB2 + 4 * i, 0x9e37_0000 + i);
+                    }
+                    let off = match seed % 3 {
+                        0 => 0,
+                        1 => (r.next_u32() % 0x4000) as u16,
+                        _ => (0x10000 - r.next_u32() % 0x4000) as u16,
+                    };
+                    c.bus.write16(TAB2 + 0x30, off);
+                    c.bus.write32(TAB2 + 0x34, FAKE);
+                }
+                c.g[A0][0] = OBJ as u64;
+                c.pc = 0x0032_0a20;
+            },
+        );
+    }
+
+    /// `PS2ExecMan_SetCallback`: the arguments land at the object before
+    /// the fake slot handler runs with the adjusted object.
+    #[test]
+    fn ps2_exec_man_set_callback_matches() {
+        check(
+            ee::s10::f_00317478__generated,
+            ps2_exec_man_set_callback,
+            300,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x0031_7478, 0);
+                c.hooks.miss = norm_miss;
+                const OBJ: u32 = DATA + 0x100;
+                const TAB: u32 = DATA + 0x200;
+                c.bus.write32(OBJ + 8, TAB);
+                let off = match seed % 3 {
+                    0 => 0,
+                    1 => (r.next_u32() % 0x400) as u16,
+                    _ => (0x10000 - r.next_u32() % 0x400) as u16,
+                };
+                c.bus.write16(TAB + 0x68, off);
+                c.bus.write32(TAB + 0x6c, FAKE);
+                c.g[A0][0] = OBJ as u64;
+                c.g[A1][0] = 0xc0de_0000 + seed as u64;
+                c.g[A2][0] = 0xf00d_0000 + seed as u64 * 3;
+                c.pc = 0x0031_7478;
+            },
+        );
+        require_paths(ee::s10::f_00317478__generated, 300, &[16], &|c, seed| {
+            let mut r = machine(c, seed, 0x0031_7478, 0);
+            c.hooks.miss = norm_miss;
+            const OBJ: u32 = DATA + 0x100;
+            const TAB: u32 = DATA + 0x200;
+            c.bus.write32(OBJ + 8, TAB);
+            let off = match seed % 3 {
+                0 => 0,
+                1 => (r.next_u32() % 0x400) as u16,
+                _ => (0x10000 - r.next_u32() % 0x400) as u16,
+            };
+            c.bus.write16(TAB + 0x68, off);
+            c.bus.write32(TAB + 0x6c, FAKE);
+            c.g[A0][0] = OBJ as u64;
+            c.g[A1][0] = 0xc0de_0000 + seed as u64;
+            c.g[A2][0] = 0xf00d_0000 + seed as u64 * 3;
+            c.pc = 0x0031_7478;
+        });
+    }
+
+    /// The three remaining `ForwardSlot` wrappers: the slot table yields
+    /// the fake handler with a seed-steered offset. The tables are
+    /// prefilled with garbage, so a wrong offset reads a visibly wrong
+    /// target into the call log instead of the fake.
+    #[test]
+    fn ps2_exec_man_forward_slots_match() {
+        for (gen, hand, addr, half, word) in [
+            (
+                ee::s10::f_003209c0__generated as fn(&mut Cpu),
+                ps2_exec_man_forward_slot05 as fn(&mut Cpu),
+                0x0032_09c0,
+                0x28,
+                0x2c,
+            ),
+            (
+                ee::s10::f_003209f0__generated as fn(&mut Cpu),
+                ps2_exec_man_forward_slot04 as fn(&mut Cpu),
+                0x0032_09f0,
+                0x20,
+                0x24,
+            ),
+            (
+                ee::s10::f_00320a60__generated as fn(&mut Cpu),
+                ps2_exec_man_forward_slot11 as fn(&mut Cpu),
+                0x0032_0a60,
+                0x58,
+                0x5c,
+            ),
+        ] {
+            check(gen, hand, 100, &|c, seed| {
+                let mut r = machine(c, seed, addr as u64, 0);
+                c.hooks.miss = norm_miss;
+                const OBJ: u32 = DATA + 0x110;
+                const TAB1: u32 = DATA + 0x230;
+                const TAB2: u32 = DATA + 0x350;
+                c.bus.write32(OBJ + 8, TAB1);
+                c.bus.write32(TAB1 + 8, TAB2);
+                for i in 0..0x20u32 {
+                    c.bus.write32(TAB2 + 4 * i, 0x9e37_0000 + i);
+                }
+                let off = match seed % 3 {
+                    0 => 0,
+                    1 => (r.next_u32() % 0x4000) as u16,
+                    _ => (0x10000 - r.next_u32() % 0x4000) as u16,
+                };
+                c.bus.write16(TAB2 + half, off);
+                c.bus.write32(TAB2 + word, FAKE);
+                c.g[A0][0] = OBJ as u64;
+                c.pc = addr;
+            });
+            require_paths(gen, 100, &[15], &|c, seed| {
+                let mut r = machine(c, seed, addr as u64, 0);
+                c.hooks.miss = norm_miss;
+                const OBJ: u32 = DATA + 0x110;
+                const TAB1: u32 = DATA + 0x230;
+                const TAB2: u32 = DATA + 0x350;
+                c.bus.write32(OBJ + 8, TAB1);
+                c.bus.write32(TAB1 + 8, TAB2);
+                for i in 0..0x20u32 {
+                    c.bus.write32(TAB2 + 4 * i, 0x9e37_0000 + i);
+                }
+                let off = match seed % 3 {
+                    0 => 0,
+                    1 => (r.next_u32() % 0x4000) as u16,
+                    _ => (0x10000 - r.next_u32() % 0x4000) as u16,
+                };
+                c.bus.write16(TAB2 + half, off);
+                c.bus.write32(TAB2 + word, FAKE);
+                c.g[A0][0] = OBJ as u64;
+                c.pc = addr;
+            });
+        }
+    }
+
+    /// `PS2ExecMan_ForwardSlot12`: the slot table yields the fake handler
+    /// with a seed-steered signed offset, so the forwarded argument varies
+    /// on both sides.
+    #[test]
+    fn ps2_exec_man_forward_slot12_matches() {
+        check(
+            ee::s10::f_00320a90__generated,
+            ps2_exec_man_forward_slot12,
+            300,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x0032_0a90, 0);
+                const OBJ: u32 = DATA + 0x110;
+                const TAB1: u32 = DATA + 0x230;
+                const TAB2: u32 = DATA + 0x350;
+                c.bus.write32(OBJ + 8, TAB1);
+                c.bus.write32(TAB1 + 8, TAB2);
+                let off = match seed % 3 {
+                    0 => 0,
+                    1 => (r.next_u32() % 0x4000) as u16,
+                    _ => (0x10000 - r.next_u32() % 0x4000) as u16,
+                };
+                c.bus.write16(TAB2 + 0x60, off);
+                c.bus.write32(TAB2 + 0x64, FAKE);
+                c.g[A0][0] = OBJ as u64;
+                c.pc = 0x0032_0a90;
+            },
+        );
+    }
+
+    /// Gate for the `WaitSema` / `GetThreadId` fakes below: the syscalls run
+    /// for real unless a test plants this magic word.
+    pub(crate) const CTRL: u32 = DATA + 0x1f00;
+
+    pub(crate) const MAGIC: u32 = 0x5711_5e4d;
+
+    pub(crate) static PREV_WAIT_SEMA: AtomicUsize = AtomicUsize::new(0);
+
+    pub(crate) static PREV_GET_THREAD_ID: AtomicUsize = AtomicUsize::new(0);
+
+    /// The fake kernel call: log the call like `fakes::fake_call` (so the
+    /// strict-args check sees the wrapper's call arguments), then pin the
+    /// cost to the real syscall's 4 cycles — the fake's hash-based cost
+    /// would otherwise make the wrapper's cycle total seed-varying.
+    pub(crate) fn fake_kernel_call(c: &mut Cpu, addr: u32) {
+        let before = c.cycles;
+        fakes::fake_call(c, addr);
+        c.cycles = before + 4;
+    }
+
+    pub(crate) fn fake_wait_sema(c: &mut Cpu) {
+        if c.bus.read32(CTRL) != MAGIC {
+            return fakes::fall_back(c, &PREV_WAIT_SEMA, ee::s15::f_00423de0__generated);
+        }
+        fake_kernel_call(c, 0x0042_3de0);
+    }
+
+    pub(crate) fn fake_get_thread_id(c: &mut Cpu) {
+        if c.bus.read32(CTRL) != MAGIC {
+            return fakes::fall_back(c, &PREV_GET_THREAD_ID, ee::s15::f_00423c90__generated);
+        }
+        fake_kernel_call(c, 0x0042_3c90);
+    }
+
+    pub(crate) fn install_kernel_fakes() {
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_00423DE0),
+            fake_wait_sema,
+            &PREV_WAIT_SEMA,
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_00423C90),
+            fake_get_thread_id,
+            &PREV_GET_THREAD_ID,
+        );
+    }
+
+    /// `PS2ExecMan_WaitSema`: the sema id comes from `man + 0xc` (varied
+    /// per seed); the fake `WaitSema` returns a hash `V0`, so the wrapper's
+    /// return path runs with a distinctive value on both sides.
+    #[test]
+    fn ps2_exec_man_wait_sema_matches() {
+        check_paths(
+            ee::s10::f_0031aaf0__generated,
+            ps2_exec_man_wait_sema,
+            300,
+            &[11],
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x0031_aaf0, 0);
+                install_kernel_fakes();
+                c.bus.write32(CTRL, MAGIC);
+                let man = DATA + 0x100 + (r.next_u32() & 0xf0);
+                c.bus.write32(man + 0xc, 0x1000 + seed);
+                c.g[A0][0] = man as u64;
+                c.pc = 0x0031_aaf0;
+            },
+        );
+    }
+
+    /// `PS2ExecMan_v06`: the fake `GetThreadId` returns a hash `V0`.
+    #[test]
+    fn ps2_exec_man_v06_matches() {
+        check_paths(
+            ee::s10::f_00320b08__generated,
+            ps2_exec_man_v06,
+            300,
+            &[11],
+            &|c, seed| {
+                machine(c, seed, 0x0032_0b08, 0);
+                install_kernel_fakes();
+                c.bus.write32(CTRL, MAGIC);
+                c.pc = 0x0032_0b08;
+            },
+        );
+    }
+
+    use crate::difftest::fill;
+
+    pub(crate) use crate::game::bx::ps2main::tests::oc1579_install;
+    pub(crate) use crate::game::bx::ps2main::tests::oc1579_machine;
+    pub(crate) use crate::game::bx::ps2main::tests::BUSY;
+
+    pub(crate) use crate::game::bx::ps2main::tests::POWER_RET;
+    pub(crate) use crate::game::bx::ps2main::tests::POWER_STATUS;
+    pub(crate) use crate::game::dirtysock::dnasauth::tests::install_all;
+
+    pub(crate) use crate::game::dirtysock::dnasauth::tests::open_gates;
+
+    pub(crate) use crate::game::dirtysock::dnasauth::tests::G_LOAD_ELF;
+
+    /// Gate word of this module's fakes (own address and magic in the machine's
+    /// RAM: other tests' machines run the real bodies).
+    pub(crate) const OC1486_CTRL: u32 = DATA + 0xf_f000;
+
+    pub(crate) const OC1486_MAGIC: u32 = 0x1486_f00d;
+
+    macro_rules! oc1486_fakes {
+        ($($name:ident, $addr:expr, $slot:path, $gen:path;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(OC1486_CTRL) != OC1486_MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), $gen);
+                    }
+                    fakes::fake_call(c, $addr);
+                }
+            )*
+            pub(crate) fn oc1486_hook() {
+                $( fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name)); )*
+            }
+        };
+    }
+
+    oc1486_fakes! {
+        oc1486_fake_service_queue, 0x003d_dfa8, ee::s14::OVERRIDE_003DDFA8, ee::s14::f_003ddfa8__generated;
+    }
+
+    #[test]
+    fn vu0_save_context_matches() {
+        check(
+            ee::s10::f_0031a308__generated,
+            vu0_save_context,
+            200,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x1486_3a08, 0);
+                c.g[A0][0] = sx(DATA + 0x1000);
+                c.g[RA][0] = sx(crate::difftest::RA);
+                fill(c, &mut r, DATA + 0x1000, 0x20);
+            },
+        );
+    }
+
+    #[test]
+    fn vu0_restore_context_matches() {
+        check(
+            ee::s10::f_0031a3c0__generated,
+            vu0_restore_context,
+            200,
+            &|c, seed| {
+                let mut r = fakes::machine_rt(c, seed, 0x1486_3a3c, 0);
+                c.g[A0][0] = sx(DATA + 0x1000);
+                c.g[RA][0] = sx(crate::difftest::RA);
+                fill(c, &mut r, DATA + 0x1000, 0x90);
+                // The unit-vector helper's argument: a small mask.
+                c.bus.write32(DATA + 0x1200, r.next_u32() & 0xffff);
+            },
+        );
+    }
+
+    /// `PS2ExecMan_v07` (0x0031_abc0) against the generated body.
+    #[test]
+    fn ps2_exec_man_v07_0031abc0_matches() {
+        check(
+            ee::s10::f_0031abc0__generated,
+            ps2_exec_man_v07_0031abc0,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x31abc0, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
+        );
+    }
+
+    /// `PS2ExecMan_GetFrameRate` (0x0031_abc8) against the generated body.
+    #[test]
+    fn ps2_exec_man_get_frame_rate_0031abc8_matches() {
+        check(
+            ee::s10::f_0031abc8__generated,
+            ps2_exec_man_get_frame_rate_0031abc8,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x31abc8, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
+        );
+    }
+
+    #[test]
+    fn ssx_load_net_gui_elf_matches() {
+        install_all();
+        check(
+            ee::s06::f_00256088__generated,
+            ssx_load_net_gui_elf,
+            100,
+            &|c, seed| {
+                fakes::machine(c, seed, 0x2560_88, 0);
+                open_gates(c, &[G_LOAD_ELF]);
+            },
+        );
+    }
+
+    /// The gated IOP fakes. Each answers through `fakes::fake` (logged, the
+    /// call index may unwind), and falls back to the body it replaced when the
+    /// gate word in the machine's RAM is not set.
+    pub(crate) const IOP_GATE: u32 = DATA + 0x2_f000;
+
+    pub(crate) const IOP_MAGIC: u32 = 0x1578_0001;
+
+    /// Calls to `sceSifRebootIop` / `sceSifSyncIop` still answering 0.
+    pub(crate) const IOP_REBOOT_LEFT: u32 = DATA + 0x2_f008;
+
+    pub(crate) const IOP_SYNC_LEFT: u32 = DATA + 0x2_f00c;
+
+    pub(crate) fn oc1578_no_prev(_c: &mut Cpu) {
+        unreachable!("oc1578 fake called before it was hooked");
+    }
+
+    macro_rules! oc1578_fake {
+        ($name:ident, $target:literal) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(IOP_GATE) != IOP_MAGIC {
+                    return fakes::fall_back(c, fakes::prev_cell($name), oc1578_no_prev);
+                }
+                let ra = c.g[RA][0] as u32;
+                fakes::fake(c, $target, ra);
+            }
+        };
+    }
+
+    oc1578_fake!(oc1578_fake_426408, 0x0042_6408);
+    // sceSifInitRpc
+    oc1578_fake!(oc1578_fake_42ab18, 0x0042_ab18);
+    // sceSifInitIopHeap
+    oc1578_fake!(oc1578_fake_401718, 0x0040_1718);
+    // sceCdInit
+    oc1578_fake!(oc1578_fake_402450, 0x0040_2450);
+    // sceCdMmode
+    oc1578_fake!(oc1578_fake_427d28, 0x0042_7d28);
+    // sceFsReset
+    oc1578_fake!(oc1578_fake_40b1f8, 0x0040_b1f8);
+    // sceSifMExitRpc
+    oc1578_fake!(oc1578_fake_42b438, 0x0042_b438);
+    // sceSifStopModule
+    oc1578_fake!(oc1578_fake_42b640, 0x0042_b640);
+    // sceSifUnloadModule
+    oc1578_fake!(oc1578_fake_319690, 0x0031_9690);
+    // ssx_BuildModulePath
+
+    /// Returns 0 (not ready) while the countdown at `cell` runs, then 1.
+    pub(crate) fn oc1578_countdown(c: &mut Cpu, cell: u32) -> u64 {
+        let left = c.bus.read32(cell);
+        if left > 0 {
+            c.bus.write32(cell, left - 1);
+            0
+        } else {
+            1
+        }
+    }
+
+    pub(crate) fn oc1578_fake_reboot(c: &mut Cpu) {
+        if c.bus.read32(IOP_GATE) != IOP_MAGIC {
+            return fakes::fall_back(c, fakes::prev_cell(oc1578_fake_reboot), oc1578_no_prev);
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, 0x0042_bf68, ra); // sceSifRebootIop
+        c.g[V0][0] = oc1578_countdown(c, IOP_REBOOT_LEFT);
+    }
+
+    pub(crate) fn oc1578_fake_sync(c: &mut Cpu) {
+        if c.bus.read32(IOP_GATE) != IOP_MAGIC {
+            return fakes::fall_back(c, fakes::prev_cell(oc1578_fake_sync), oc1578_no_prev);
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, 0x0042_bf30, ra); // sceSifSyncIop
+        c.g[V0][0] = oc1578_countdown(c, IOP_SYNC_LEFT);
+    }
+
+    /// Hooks every gated fake into its callee's override slot (once per process).
+    pub(crate) fn oc1578_hook() {
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_00426408),
+            oc1578_fake_426408,
+            fakes::prev_cell(oc1578_fake_426408),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_0042AB18),
+            oc1578_fake_42ab18,
+            fakes::prev_cell(oc1578_fake_42ab18),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_00401718),
+            oc1578_fake_401718,
+            fakes::prev_cell(oc1578_fake_401718),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_00402450),
+            oc1578_fake_402450,
+            fakes::prev_cell(oc1578_fake_402450),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_00427D28),
+            oc1578_fake_427d28,
+            fakes::prev_cell(oc1578_fake_427d28),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_0040B1F8),
+            oc1578_fake_40b1f8,
+            fakes::prev_cell(oc1578_fake_40b1f8),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_0042B438),
+            oc1578_fake_42b438,
+            fakes::prev_cell(oc1578_fake_42b438),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_0042B640),
+            oc1578_fake_42b640,
+            fakes::prev_cell(oc1578_fake_42b640),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s10::OVERRIDE_00319690),
+            oc1578_fake_319690,
+            fakes::prev_cell(oc1578_fake_319690),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_0042BF68),
+            oc1578_fake_reboot,
+            fakes::prev_cell(oc1578_fake_reboot),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_0042BF30),
+            oc1578_fake_sync,
+            fakes::prev_cell(oc1578_fake_sync),
+        );
+    }
+
+    /// A machine with the gate set and the RPC countdowns: `reboot` calls
+    /// answer 0 first, then the sync calls.
+    pub(crate) fn oc1578_iop_machine(
+        c: &mut Cpu,
+        seed: u32,
+        salt: u64,
+        calls: u32,
+        reboot: u32,
+        sync: u32,
+    ) -> Rng {
+        let r = machine(c, seed, salt, calls);
+        c.bus.write32(IOP_GATE, IOP_MAGIC);
+        c.bus.write32(IOP_REBOOT_LEFT, reboot);
+        c.bus.write32(IOP_SYNC_LEFT, sync);
+        r
+    }
+
+    #[test]
+    fn ssx_iop_init_matches() {
+        oc1578_hook();
+        check(
+            ee::s10::f_00319610__generated,
+            ssx_iop_init,
+            200,
+            &|c, seed| {
+                let _r = oc1578_iop_machine(c, seed, 0x319610, 6, seed % 3, (seed / 3) % 3);
+                c.pc = 0x0031_9610;
+                c.g[A0][0] = (DATA + 0x100) as u64;
+            },
+        );
+    }
+
+    #[test]
+    fn ssx_unload_iop_module_matches() {
+        oc1578_hook();
+        check(
+            ee::s10::f_00319790__generated,
+            ssx_unload_iop_module,
+            200,
+            &|c, seed| {
+                let _r = oc1578_iop_machine(c, seed, 0x319790, 6, 0, 0);
+                c.pc = 0x0031_9790;
+                c.g[A1][0] = (DATA + 0x200 + 0x10 * (seed % 4)) as u64;
+            },
+        );
+    }
+
+    #[test]
+    fn ssx_exit_msif_rpc_matches() {
+        oc1578_hook();
+        check(
+            ee::s10::f_00319800__generated,
+            ssx_exit_msif_rpc,
+            200,
+            &|c, seed| {
+                let _r = oc1578_iop_machine(c, seed, 0x319800, 6, 0, 0);
+                c.pc = 0x0031_9800;
+                c.g[A0][0] = (DATA + 0x300 + 0x10 * (seed % 4)) as u64;
+            },
+        );
+    }
+
+    /// The reboot loops: the reboot answers 0 for `seed % 3` calls, the sync
+    /// for `(seed / 3) % 3`, with unwinding fakes at random call indices.
+    #[test]
+    fn ssx_iop_reboot_matches() {
+        oc1578_hook();
+        check(
+            ee::s10::f_00319820__generated,
+            ssx_iop_reboot,
+            200,
+            &|c, seed| {
+                let _r = oc1578_iop_machine(c, seed, 0x319820, 6, seed % 3, (seed / 3) % 3);
+                c.pc = 0x0031_9820;
+                c.g[A0][0] = (DATA + 0x400) as u64;
+            },
+        );
+    }
+
+    /// Events delivered at the reboot loops' back edges (every seed retries the
+    /// reboot at least once, so the event checks run).
+    #[test]
+    fn ssx_iop_reboot_events() {
+        oc1578_hook();
+        check_events(
+            ee::s10::f_00319820__generated,
+            ssx_iop_reboot,
+            120,
+            &|c, seed| {
+                let mut r = oc1578_iop_machine(c, seed, 0x319820, 0, 1 + seed % 3, (seed / 3) % 3);
+                c.pc = 0x0031_9820;
+                c.g[A0][0] = (DATA + 0x400) as u64;
+                schedule(c, &mut r, seed, 0x0031_9820)
+            },
+        );
+    }
+
+    #[test]
+    fn ssx_power_off_thread_matches() {
+        oc1579_install();
+        check(
+            ee::s10::f_003198a0__generated,
+            ssx_power_off_thread,
+            200,
+            &|c, seed| {
+                oc1579_machine(c, seed, 0x1579_0001, 8);
+                c.g[A0][0] = sx(DATA + 0x100);
+                // Unwind within the first calls: the poll loops never end otherwise.
+                c.bus.write32(fakes::LOG_UNWIND_AT, seed % 8);
+                c.bus.write32(BUSY, (seed / 8 % 3 == 0) as u32);
+                c.bus.write32(POWER_STATUS, seed / 3 % 2);
+                c.bus.write32(POWER_RET, seed / 5 % 2);
+            },
+        );
+    }
+
+    #[test]
+    fn ssx_power_off_signal_sema_matches() {
+        oc1579_install();
+        check(
+            ee::s10::f_00319910__generated,
+            ssx_power_off_signal_sema,
+            100,
+            &|c, seed| {
+                oc1579_machine(c, seed, 0x1579_0002, 2);
+                c.g[A0][0] = sx(DATA + 0x100);
+            },
+        );
+    }
+
+    #[test]
+    fn ps2exec_run_callback_sync_matches() {
+        oc1579_install();
+        check(
+            ee::s10::f_0031ab30__generated,
+            ps2exec_run_callback_sync,
+            200,
+            &|c, seed| {
+                oc1579_machine(c, seed, 0x1579_0003, 0);
+                let m = DATA + 0x1000;
+                c.g[A0][0] = sx(m);
+                let v = 0x0080_1000;
+                // The first call (0x423c90) returns v.
+                c.bus.write32(fakes::LOG_RESULTS, v);
+                c.bus
+                    .write32(m + 0x1_4040, if seed % 2 == 0 { v } else { v + 0x1000 });
+                c.bus.write32(m + 0x10, if seed % 3 == 0 { v } else { 0 });
+                // The table entry the tail path calls through (not in the table: a miss).
+                c.bus.write32(m + 8, DATA + 0x2000);
+                c.bus.write16(DATA + 0x2028, 0x40);
+                c.bus.write32(DATA + 0x202c, fakes::FAKE + 0x80);
+            },
+        );
     }
 }

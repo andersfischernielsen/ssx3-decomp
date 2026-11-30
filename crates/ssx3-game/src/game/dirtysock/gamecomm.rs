@@ -300,16 +300,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::misc::callee::PROTO_PING_DESTROY;
     pub(crate) use crate::game::misc::callee::SSX_CLEAR_TRAY_OPENED;
 
-    pub const BE_NEW_PLAYER_INT_PACK_PLAYER_DATA: Callee = Callee {
-        addr: 0x0014_e2c8,
-        f: ee::s01::f_0014e2c8,
-    };
-
-    pub const BE_NEW_PLAYER_INT_UNPACK_PLAYER_DATA: Callee = Callee {
-        addr: 0x0014_e5c8,
-        f: ee::s01::f_0014e5c8,
-    };
-
     pub const PROTO_PING_REQUEST: Callee = Callee {
         addr: 0x003e_7450,
         f: ee::s14::f_003e7450,
@@ -520,14 +510,6 @@ pub(crate) mod callee {
     pub const GAME_RAND_SEED: Callee = Callee {
         addr: 0x0023_7cb0,
         f: ee::s06::f_00237cb0,
-    };
-
-    /// Fellow ctor used by the `gcomm_block` test helper (dead in the
-    /// non-test build only).
-    #[allow(dead_code)]
-    pub const C_GAME_COMM_CTOR_2: Callee = Callee {
-        addr: 0x0025_6c78,
-        f: ee::s06::f_00256c78,
     };
 
     pub const C_COMM_SYSTEM_GET_CHANNEL_STATUS: Callee = Callee {
@@ -1326,7 +1308,7 @@ pub fn c_game_comm_update(c: &mut Cpu) {
                     c.g[A0][0] = c.g[S1][0];
                     c.g[RA][0] = sx(0x00257368);
                     c.g[A1][0] = 0x1;
-                    callee::BE_NEW_PLAYER_INT_UNPACK_PLAYER_DATA.call(c, 0x00257368)?;
+                    callee::BE_NETWORK_INT_UNPACK_PLAYER_DATA.call(c, 0x00257368)?;
                     let t = true;
                     c.g[A0][0] = c.g[S0][0];
                     if t {
@@ -1577,7 +1559,7 @@ pub fn c_game_comm_update(c: &mut Cpu) {
                     c.g[A0][0] = c.g[S1][0];
                     c.g[RA][0] = sx(0x002574cc);
                     c.g[A1][0] = 0u64;
-                    callee::BE_NEW_PLAYER_INT_UNPACK_PLAYER_DATA.call(c, 0x002574cc)?;
+                    callee::BE_NETWORK_INT_UNPACK_PLAYER_DATA.call(c, 0x002574cc)?;
                     c.g[A0][0] = c.g[S0][0];
                     pc = 0x002574d0;
                     continue;
@@ -1606,7 +1588,7 @@ pub fn c_game_comm_update(c: &mut Cpu) {
                 }
                 0x002574ec => {
                     c.cycles += 11;
-                    callee::BE_NEW_PLAYER_INT_PACK_PLAYER_DATA.call(c, 0x002574f4)?;
+                    callee::BE_NETWORK_INT_PACK_PLAYER_DATA.call(c, 0x002574f4)?;
                     c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x3ec));
                     c.g[A0][0] = c.g[S0][0];
                     c.g[RA][0] = sx(0x00257504);
@@ -1860,22 +1842,17 @@ pub fn c_game_comm_create(c: &mut Cpu) {
 /// Straight-line dispatch.
 pub fn c_game_comm_destroy(c: &mut Cpu) {
     guest(c, |c| {
-        'b_256c6c: {
-            c.cycles += 4;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-            c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x204));
-            let t = c.g[A0][0] == 0u64;
-            c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-            if t {
-                break 'b_256c6c;
-            } else {
-                c.cycles += 3;
-                c.g[RA][0] = sx(0x00256c68);
-                c.g[A1][0] = 0x3;
-                callee::C_GAME_COMM_DTOR.call(c, 0x00256c68)?;
-                c.sw((c.g[GP][0] as u32).wrapping_sub(0x204), 0u64);
-                break 'b_256c6c;
-            }
+        c.cycles += 4;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
+        c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x204));
+        let t = c.g[A0][0] == 0u64;
+        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+        if !t {
+            c.cycles += 3;
+            c.g[RA][0] = sx(0x00256c68);
+            c.g[A1][0] = 0x3;
+            callee::C_GAME_COMM_DTOR.call(c, 0x00256c68)?;
+            c.sw((c.g[GP][0] as u32).wrapping_sub(0x204), 0u64);
         }
         c.cycles += 3;
         c.g[RA][0] = c.ld(c.g[SP][0] as u32);
@@ -1978,7 +1955,8 @@ pub fn c_game_comm_ctor(c: &mut Cpu) {
         c.sw((c.g[S0][0] as u32).wrapping_add(0xb8), 0u64);
         c.sw((c.g[S0][0] as u32).wrapping_add(0xbc), 0u64);
         c.sw((c.g[S0][0] as u32).wrapping_add(0xc0), 0u64);
-        'l_256dc8: loop {
+        // 0x256dc8: clear loop over the register window.
+        loop {
             c.cycles += 7;
             c.sw(c.g[V1][0] as u32, 0u64);
             c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_sub(0x1));
@@ -1988,93 +1966,86 @@ pub fn c_game_comm_ctor(c: &mut Cpu) {
                 if event_due(c) {
                     deliver_event_here(c, 0x00256dc8);
                 }
-                continue 'l_256dc8;
-            } else {
-                'b_256e0c: {
-                    c.cycles += 10;
-                    c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                    c.g[S4][0] = sx((c.g[S0][0] as u32).wrapping_add(0x36c));
-                    c.g[S5][0] = sx((c.g[S0][0] as u32).wrapping_add(0x410));
-                    c.g[S6][0] = sx((c.g[S0][0] as u32).wrapping_add(0x500));
-                    c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x10));
-                    c.g[S2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x14c));
-                    c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
-                    c.g[S1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x144));
-                    if c.g[V0][0] == 0u64 {
-                        break 'b_256e0c;
-                    } else {
-                        break 'b_256e0c;
+                continue;
+            }
+            // 0x256e0c: both arms rejoin here, then the window setup.
+            c.cycles += 10;
+            c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
+            c.g[S4][0] = sx((c.g[S0][0] as u32).wrapping_add(0x36c));
+            c.g[S5][0] = sx((c.g[S0][0] as u32).wrapping_add(0x410));
+            c.g[S6][0] = sx((c.g[S0][0] as u32).wrapping_add(0x500));
+            c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x10));
+            c.g[S2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x14c));
+            c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
+            c.g[S1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x144));
+            c.cycles += 9;
+            c.g[S3][0] = 0x3;
+            c.div(0, 3, 2);
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x38), 0u64);
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x3c), 0u64);
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x138), 0u64);
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x140), 0u64);
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x13c), 0u64);
+            c.g[V1][0] = c.lo[0];
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x34), c.g[V1][0]);
+            // 0x256e30: memset loop over the register windows.
+            loop {
+                c.cycles += 10;
+                c.sw(c.g[S1][0] as u32, 0u64);
+                c.g[A0][0] = c.g[S2][0];
+                c.sw((c.g[S1][0] as u32).wrapping_add(0x4), 0u64);
+                c.g[A1][0] = 0u64;
+                c.g[A2][0] = 0x80;
+                c.g[RA][0] = sx(0x00256e4c);
+                c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(0x88));
+                callee::EA_MEMSET.call(c, 0x00256e4c)?;
+                c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_sub(0x1));
+                let t = (c.g[S3][0] as i64) >= 0;
+                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x88));
+                if t {
+                    if event_due(c) {
+                        deliver_event_here(c, 0x00256e30);
                     }
+                    continue;
                 }
-                c.cycles += 9;
-                c.g[S3][0] = 0x3;
-                c.div(0, 3, 2);
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x38), 0u64);
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x3c), 0u64);
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x138), 0u64);
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x140), 0u64);
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x13c), 0u64);
-                c.g[V1][0] = c.lo[0];
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x34), c.g[V1][0]);
-                'l_256e30: loop {
-                    c.cycles += 10;
-                    c.sw(c.g[S1][0] as u32, 0u64);
-                    c.g[A0][0] = c.g[S2][0];
-                    c.sw((c.g[S1][0] as u32).wrapping_add(0x4), 0u64);
-                    c.g[A1][0] = 0u64;
-                    c.g[A2][0] = 0x80;
-                    c.g[RA][0] = sx(0x00256e4c);
-                    c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(0x88));
-                    callee::EA_MEMSET.call(c, 0x00256e4c)?;
-                    c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_sub(0x1));
-                    let t = (c.g[S3][0] as i64) >= 0;
-                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x88));
-                    if t {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x00256e30);
-                        }
-                        continue 'l_256e30;
-                    } else {
-                        c.cycles += 33;
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x364), 0u64);
-                        c.g[A0][0] = c.g[S4][0];
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x368), 0u64);
-                        c.g[A1][0] = 0u64;
-                        c.g[RA][0] = sx(0x00256e70);
-                        c.g[A2][0] = 0x80;
-                        callee::EA_MEMSET.call(c, 0x00256e70)?;
-                        c.g[V0][0] = 0xffffffffffffffff;
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x400), 0u64);
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x404), 0u64);
-                        c.g[A0][0] = c.g[S5][0];
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x40c), c.g[V0][0]);
-                        c.g[A1][0] = 0u64;
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x408), c.g[V0][0]);
-                        c.g[RA][0] = sx(0x00256e94);
-                        c.g[A2][0] = 0xf0;
-                        callee::EA_MEMSET.call(c, 0x00256e94)?;
-                        c.g[A0][0] = c.g[S6][0];
-                        c.g[A1][0] = 0u64;
-                        c.g[RA][0] = sx(0x00256ea4);
-                        c.g[A2][0] = 0xf0;
-                        callee::EA_MEMSET.call(c, 0x00256ea4)?;
-                        callee::PROTO_PING_CREATE.call(c, 0x00256eac)?;
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x140), c.g[V0][0]);
-                        c.g[V0][0] = c.g[S0][0];
-                        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x60));
-                        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x70));
-                        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x50));
-                        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x40));
-                        c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x30));
-                        c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x20));
-                        c.lq(22, (c.g[SP][0] as u32).wrapping_add(0x10));
-                        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                        let t = c.g[RA][0] as u32;
-                        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x80));
-                        c.pc = t;
-                        return Ok(());
-                    }
-                }
+                c.cycles += 33;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x364), 0u64);
+                c.g[A0][0] = c.g[S4][0];
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x368), 0u64);
+                c.g[A1][0] = 0u64;
+                c.g[RA][0] = sx(0x00256e70);
+                c.g[A2][0] = 0x80;
+                callee::EA_MEMSET.call(c, 0x00256e70)?;
+                c.g[V0][0] = 0xffffffffffffffff;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x400), 0u64);
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x404), 0u64);
+                c.g[A0][0] = c.g[S5][0];
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x40c), c.g[V0][0]);
+                c.g[A1][0] = 0u64;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x408), c.g[V0][0]);
+                c.g[RA][0] = sx(0x00256e94);
+                c.g[A2][0] = 0xf0;
+                callee::EA_MEMSET.call(c, 0x00256e94)?;
+                c.g[A0][0] = c.g[S6][0];
+                c.g[A1][0] = 0u64;
+                c.g[RA][0] = sx(0x00256ea4);
+                c.g[A2][0] = 0xf0;
+                callee::EA_MEMSET.call(c, 0x00256ea4)?;
+                callee::PROTO_PING_CREATE.call(c, 0x00256eac)?;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x140), c.g[V0][0]);
+                c.g[V0][0] = c.g[S0][0];
+                c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x60));
+                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x70));
+                c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x50));
+                c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x40));
+                c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x30));
+                c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x20));
+                c.lq(22, (c.g[SP][0] as u32).wrapping_add(0x10));
+                c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                let t = c.g[RA][0] as u32;
+                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x80));
+                c.pc = t;
+                return Ok(());
             }
         }
     })
@@ -2321,7 +2292,7 @@ pub fn c_game_comm_dtor(c: &mut Cpu) {
 pub fn c_game_comm_set_state(c: &mut Cpu) {
     guest(c, |c| {
         if c.pc != 0x00257038 {
-            return Ok(ee::s06::f_00257038__entries(c));
+            return Ok(c_game_comm_set_state_resume(c));
         }
         'b_2570c0: {
             'b_2570bc: {
@@ -2406,62 +2377,173 @@ pub fn c_game_comm_set_state(c: &mut Cpu) {
     })
 }
 
+/// Native resume of `c_game_comm_set_state` (converted from the `entries` body): any entry
+/// other than 0x00257038, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn c_game_comm_set_state_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x00257038 => {
+                    c.cycles += 9;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[S1][0] = c.g[A1][0];
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.g[V1][0] = sx((c.g[S1][0] as u32).wrapping_sub(0x1));
+                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+                    c.g[V0][0] = (c.g[V1][0] < 0xfu64) as u64;
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[S0][0] = c.g[A0][0];
+                    if t {
+                        pc = 0x002570bc;
+                        continue;
+                    }
+                    pc = 0x0025705c;
+                    continue;
+                }
+                0x0025705c => {
+                    c.cycles += 7;
+                    c.g[V0][0] = 0x480000;
+                    c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4d0));
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                    c.g[A0][0] = c.lw(c.g[V1][0] as u32);
+                    let t = c.g[A0][0] as u32;
+
+                    pc = t;
+                    continue;
+                }
+                0x00257078 => {
+                    c.cycles += 10;
+                    c.g[RA][0] = sx(0x00257080);
+                    c.g[A0][0] = c.g[S0][0];
+                    Callee {
+                        addr: 0x00258330,
+                        f: ee::s06::cGameComm_UpdateMaxLatency,
+                    }
+                    .call(c, 0x00257080)?;
+                    c.g[A0][0] = c.g[S0][0];
+                    c.g[A1][0] = 0xe10;
+                    c.g[RA][0] = sx(0x00257090);
+                    c.g[A2][0] = 0u64;
+                    Callee {
+                        addr: 0x00258870,
+                        f: ee::s06::cGameComm_SetTimeoutTimer,
+                    }
+                    .call(c, 0x00257090)?;
+                    c.g[RA][0] = sx(0x00257098);
+                    call_ptr(c, 0x0031ad18, 0x00257098)?;
+                    let t = true;
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x70), c.g[S1][0]);
+                    if t {
+                        pc = 0x002570c0;
+                        continue;
+                    }
+                    pc = 0x002570a0;
+                    continue;
+                }
+                0x002570a0 => {
+                    c.cycles += 3;
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x84), 0u64);
+                    let t = true;
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x78), 0u64);
+                    if t {
+                        pc = 0x002570bc;
+                        continue;
+                    }
+                    pc = 0x002570ac;
+                    continue;
+                }
+                0x002570ac => {
+                    c.cycles += 4;
+                    c.g[A0][0] = c.g[S0][0];
+                    c.g[A1][0] = 0x708;
+                    c.g[RA][0] = sx(0x002570bc);
+                    c.g[A2][0] = 0u64;
+                    Callee {
+                        addr: 0x00258870,
+                        f: ee::s06::cGameComm_SetTimeoutTimer,
+                    }
+                    .call(c, 0x002570bc)?;
+                    pc = 0x002570bc;
+                    continue;
+                }
+                0x002570bc => {
+                    c.cycles += 1;
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x70), c.g[S1][0]);
+                    pc = 0x002570c0;
+                    continue;
+                }
+                0x002570c0 => {
+                    c.cycles += 5;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x00257038, 0x002570d4);
+                    return Ok(());
+                }
+            }
+        }
+    });
+}
+
 /// `cGameComm_ResetRaceSync` (0x00257610): Reset the race-sync words when the guards pass.
 /// Straight-line dispatch.
 pub fn c_game_comm_reset_race_sync(c: &mut Cpu) {
     guest(c, |c| {
-        'b_257664: {
-            'b_257634: {
-                c.cycles += 2;
-                let t = c.g[A1][0] != 0u64;
-                c.g[A2][0] = c.g[A0][0];
-                if t {
-                    break 'b_257634;
-                } else {
-                    c.cycles += 3;
-                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
-                    let t = c.g[V0][0] != 0u64;
-                    c.g[V0][0] = 0x1;
-                    if t {
-                        break 'b_257664;
-                    } else {
-                        c.cycles += 4;
-                        c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x70));
-                        c.g[V0][0] = ((c.g[V0][0] as i64) < 15i64) as u64;
-                        let t = c.g[V0][0] == 0u64;
-                        c.g[V0][0] = 0x1;
-                        if t {
-                            break 'b_257664;
-                        } else {
-                            break 'b_257634;
-                        }
-                    }
+        // 0x257634/0x257664: the A1!=0 path and the V0==0, count<15
+        // path run the shared tail below; the nonzero and stale-count
+        // arms return V0=1 through the epilogue.
+        let mut tail = false;
+        c.cycles += 2;
+        c.g[A2][0] = c.g[A0][0];
+        if c.g[A1][0] != 0u64 {
+            tail = true;
+        } else {
+            c.cycles += 3;
+            c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
+            let t = c.g[V0][0] != 0u64;
+            c.g[V0][0] = 0x1;
+            if !t {
+                c.cycles += 4;
+                c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x70));
+                c.g[V0][0] = ((c.g[V0][0] as i64) < 15i64) as u64;
+                let t = c.g[V0][0] == 0u64;
+                c.g[V0][0] = 0x1;
+                if !t {
+                    tail = true;
                 }
             }
+        }
+        if tail {
             c.cycles += 3;
             c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x38));
             let t = c.g[V0][0] != 0u64;
             c.g[V0][0] = 0x1;
-            if t {
-                break 'b_257664;
-            } else {
-                'b_257654: {
-                    c.cycles += 5;
-                    c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                    c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x10));
-                    c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
-                    if c.g[V1][0] == 0u64 {
-                        break 'b_257654;
-                    } else {
-                        break 'b_257654;
-                    }
-                }
+            if !t {
+                c.cycles += 5;
+                c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
+                c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x10));
+                c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
                 c.cycles += 4;
                 c.div(0, 2, 3);
                 c.g[V0][0] = c.lo[0];
                 c.sw((c.g[A2][0] as u32).wrapping_add(0x38), c.g[V0][0]);
                 c.g[V0][0] = 0x1;
-                break 'b_257664;
             }
         }
         c.cycles += 5;
@@ -2656,175 +2738,157 @@ pub fn c_game_comm_tick_countdowns(c: &mut Cpu) {
 /// status and the timeout/countdown guards, ending the session when down. Straight-line dispatch.
 pub fn c_game_comm_check_connection(c: &mut Cpu) {
     guest(c, |c| {
-        'b_2578e8: {
-            'b_2577f4: {
-                c.cycles += 7;
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x20));
-                c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x10));
-                c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                c.g[S0][0] = c.g[A0][0];
-                c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-                if (c.g[V0][0] as i64) <= 0 {
-                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-                    break 'b_2577f4;
-                } else {
-                    c.cycles += 4;
-                    callee::C_GAME_COMM_TICK_QUIT_COUNTDOWN.call(c, 0x002577ec)?;
-                    c.g[V0][0] = 0x1;
-                    break 'b_2578e8;
-                }
-            }
+        // 0x2577f4: the +0x8 guard; a live board ticks and exits, a quiet
+        // one runs the chain below.
+        c.cycles += 7;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x20));
+        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x10));
+        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+        c.g[S0][0] = c.g[A0][0];
+        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
+        if (c.g[V0][0] as i64) <= 0 {
+            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
             c.cycles += 2;
             let t = c.g[V0][0] != 0u64;
             c.g[V0][0] = 0x1;
-            if t {
-                break 'b_2578e8;
-            } else {
-                'b_2578e4: {
-                    'b_2578d4: {
-                        c.cycles += 3;
-                        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8c));
-                        let t = c.g[V0][0] != 0u64;
-                        c.g[A0][0] = c.g[S0][0];
-                        if t {
-                            break 'b_2578d4;
-                        } else {
-                            'b_2578c8: {
-                                c.cycles += 5;
-                                c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x238));
-                                c.g[RA][0] = sx(0x00257814);
-                                c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x6c));
-                                callee::C_COMM_SYSTEM_GET_CHANNEL_STATUS.call(c, 0x00257814)?;
-                                let t = c.g[V0][0] != 0u64;
-                                c.g[A0][0] = c.g[S0][0];
-                                if t {
-                                    break 'b_2578c8;
-                                } else {
-                                    'b_25783c: {
-                                        c.cycles += 4;
-                                        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x54));
-                                        c.g[V0][0] = ((c.g[V0][0] as i64) < 3i64) as u64;
-                                        if c.g[V0][0] != 0u64 {
+            if !t {
+                // 0x2578d4: a set +0x8c skips the chain; either way the
+                // shared epilogue below runs.
+                c.cycles += 3;
+                c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8c));
+                let t = c.g[V0][0] != 0u64;
+                c.g[A0][0] = c.g[S0][0];
+                // The countdown's zero paths exit through the shared tail
+                // below, skipping the epilogue. A busy channel and the
+                // chain's latch paths rejoin at the latch below.
+                let mut zero = false;
+                let mut latch = false;
+                if !t {
+                    // 0x2578c8: channel-status and countdown chain; any
+                    // miss exits to the shared epilogue below.
+                    c.cycles += 5;
+                    c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x238));
+                    c.g[RA][0] = sx(0x00257814);
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x6c));
+                    callee::C_COMM_SYSTEM_GET_CHANNEL_STATUS.call(c, 0x00257814)?;
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[A0][0] = c.g[S0][0];
+                    if !t {
+                        // 0x25783c: +0x54 under 3 rejoins the chain,
+                        // otherwise stores 3 at +0x24 and exits.
+                        c.cycles += 4;
+                        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x54));
+                        c.g[V0][0] = ((c.g[V0][0] as i64) < 3i64) as u64;
+                        if c.g[V0][0] != 0u64 {
+                            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4c));
+                            // 0x257858: the +0x4c value under 6 rejoins
+                            // the chain, otherwise stores 2 at +0x24.
+                            c.cycles += 3;
+                            c.g[V0][0] = ((c.g[V0][0] as i64) < 6i64) as u64;
+                            if c.g[V0][0] != 0u64 {
+                                c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x58));
+                                // 0x257874: +0x50 under 3 rejoins the
+                                // chain, otherwise stores 3 at +0x28.
+                                c.cycles += 3;
+                                c.g[V0][0] = ((c.g[V0][0] as i64) < 3i64) as u64;
+                                if c.g[V0][0] != 0u64 {
+                                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x50));
+                                    // 0x257890: the +0x50 value under 6
+                                    // runs the float compare below,
+                                    // otherwise stores 2 at +0x28.
+                                    c.cycles += 3;
+                                    c.g[V0][0] = ((c.g[V0][0] as i64) < 6i64) as u64;
+                                    if c.g[V0][0] != 0u64 {
+                                        c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xb0));
+                                        // Float compare and +0x94
+                                        // countdown; the countdown's zero
+                                        // paths exit below.
+                                        c.cycles += 6;
+                                        c.g[AT][0] = 0x45610000;
+                                        c.mtc1(1, 0);
+                                        c.c_le_s(0, 1);
+                                        let t = c.fcc();
+                                        c.g[A0][0] = c.g[S0][0];
+                                        if !t {
+                                            c.cycles += 3;
                                             c.g[V0][0] =
-                                                c.lw((c.g[S0][0] as u32).wrapping_add(0x4c));
-                                            break 'b_25783c;
-                                        } else {
-                                            c.cycles += 4;
-                                            c.g[V0][0] = 0x3;
-                                            c.g[A0][0] = c.g[S0][0];
-                                            c.sw(
-                                                (c.g[S0][0] as u32).wrapping_add(0x24),
-                                                c.g[V0][0],
-                                            );
-                                            break 'b_2578d4;
-                                        }
-                                    }
-                                    'b_257858: {
-                                        c.cycles += 3;
-                                        c.g[V0][0] = ((c.g[V0][0] as i64) < 6i64) as u64;
-                                        if c.g[V0][0] != 0u64 {
-                                            c.g[V0][0] =
-                                                c.lw((c.g[S0][0] as u32).wrapping_add(0x58));
-                                            break 'b_257858;
-                                        } else {
-                                            c.cycles += 4;
-                                            c.g[V0][0] = 0x2;
-                                            c.g[A0][0] = c.g[S0][0];
-                                            c.sw(
-                                                (c.g[S0][0] as u32).wrapping_add(0x24),
-                                                c.g[V0][0],
-                                            );
-                                            break 'b_2578d4;
-                                        }
-                                    }
-                                    'b_257874: {
-                                        c.cycles += 3;
-                                        c.g[V0][0] = ((c.g[V0][0] as i64) < 3i64) as u64;
-                                        if c.g[V0][0] != 0u64 {
-                                            c.g[V0][0] =
-                                                c.lw((c.g[S0][0] as u32).wrapping_add(0x50));
-                                            break 'b_257874;
-                                        } else {
-                                            c.cycles += 4;
-                                            c.g[V0][0] = 0x3;
-                                            c.g[A0][0] = c.g[S0][0];
-                                            c.sw(
-                                                (c.g[S0][0] as u32).wrapping_add(0x28),
-                                                c.g[V0][0],
-                                            );
-                                            break 'b_2578d4;
-                                        }
-                                    }
-                                    'b_257890: {
-                                        c.cycles += 3;
-                                        c.g[V0][0] = ((c.g[V0][0] as i64) < 6i64) as u64;
-                                        if c.g[V0][0] != 0u64 {
-                                            c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xb0));
-                                            break 'b_257890;
-                                        } else {
-                                            c.cycles += 4;
-                                            c.g[V0][0] = 0x2;
-                                            c.g[A0][0] = c.g[S0][0];
-                                            c.sw(
-                                                (c.g[S0][0] as u32).wrapping_add(0x28),
-                                                c.g[V0][0],
-                                            );
-                                            break 'b_2578d4;
-                                        }
-                                    }
-                                    c.cycles += 6;
-                                    c.g[AT][0] = 0x45610000;
-                                    c.mtc1(1, 0);
-                                    c.c_le_s(0, 1);
-                                    let t = c.fcc();
-                                    c.g[A0][0] = c.g[S0][0];
-                                    if t {
-                                        break 'b_2578c8;
-                                    } else {
-                                        c.cycles += 3;
-                                        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x94));
-                                        let t = (c.g[V0][0] as i64) <= 0;
-                                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x1));
-                                        if t {
-                                            break 'b_2578e4;
-                                        } else {
-                                            c.cycles += 2;
-                                            let t = (c.g[V0][0] as i64) > 0;
-                                            c.sw(
-                                                (c.g[S0][0] as u32).wrapping_add(0x94),
-                                                c.g[V0][0],
-                                            );
+                                                c.lw((c.g[S0][0] as u32).wrapping_add(0x94));
+                                            let t = (c.g[V0][0] as i64) <= 0;
+                                            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x1));
                                             if t {
-                                                break 'b_2578e4;
+                                                zero = true;
                                             } else {
-                                                c.cycles += 3;
-                                                c.g[V0][0] = 0x1;
-                                                c.g[A0][0] = c.g[S0][0];
+                                                c.cycles += 2;
+                                                let t = (c.g[V0][0] as i64) > 0;
                                                 c.sw(
-                                                    (c.g[S0][0] as u32).wrapping_add(0x2c),
+                                                    (c.g[S0][0] as u32).wrapping_add(0x94),
                                                     c.g[V0][0],
                                                 );
-                                                break 'b_2578c8;
+                                                if t {
+                                                    zero = true;
+                                                } else {
+                                                    c.cycles += 3;
+                                                    c.g[V0][0] = 0x1;
+                                                    c.g[A0][0] = c.g[S0][0];
+                                                    c.sw(
+                                                        (c.g[S0][0] as u32).wrapping_add(0x2c),
+                                                        c.g[V0][0],
+                                                    );
+                                                }
                                             }
                                         }
+                                        if !zero {
+                                            latch = true;
+                                        }
+                                    } else {
+                                        c.cycles += 4;
+                                        c.g[V0][0] = 0x2;
+                                        c.g[A0][0] = c.g[S0][0];
+                                        c.sw((c.g[S0][0] as u32).wrapping_add(0x28), c.g[V0][0]);
                                     }
+                                } else {
+                                    c.cycles += 4;
+                                    c.g[V0][0] = 0x3;
+                                    c.g[A0][0] = c.g[S0][0];
+                                    c.sw((c.g[S0][0] as u32).wrapping_add(0x28), c.g[V0][0]);
                                 }
+                            } else {
+                                c.cycles += 4;
+                                c.g[V0][0] = 0x2;
+                                c.g[A0][0] = c.g[S0][0];
+                                c.sw((c.g[S0][0] as u32).wrapping_add(0x24), c.g[V0][0]);
                             }
-                            c.cycles += 3;
-                            callee::C_GAME_COMM_LATCH_RESULT_FLAGS.call(c, 0x002578d0)?;
+                        } else {
+                            c.cycles += 4;
+                            c.g[V0][0] = 0x3;
                             c.g[A0][0] = c.g[S0][0];
-                            break 'b_2578d4;
+                            c.sw((c.g[S0][0] as u32).wrapping_add(0x24), c.g[V0][0]);
                         }
+                    } else {
+                        // 0x2578c8: a busy channel latches and rejoins below.
+                        latch = true;
                     }
+                }
+                if latch {
+                    c.cycles += 3;
+                    callee::C_GAME_COMM_LATCH_RESULT_FLAGS.call(c, 0x002578d0)?;
+                    c.g[A0][0] = c.g[S0][0];
+                }
+                // 0x2578d4 / 0x2578e4: the countdown's zero paths exit
+                // here with V0 clear; everything else rejoins below.
+                if zero {
+                    c.cycles += 1;
+                    c.g[V0][0] = 0u64;
+                } else {
                     c.cycles += 4;
                     callee::C_GAME_COMM_END_SESSION.call(c, 0x002578dc)?;
                     c.g[V0][0] = 0x1;
-                    break 'b_2578e8;
                 }
-                c.cycles += 1;
-                c.g[V0][0] = 0u64;
-                break 'b_2578e8;
             }
+        } else {
+            c.cycles += 4;
+            callee::C_GAME_COMM_TICK_QUIT_COUNTDOWN.call(c, 0x002577ec)?;
+            c.g[V0][0] = 0x1;
         }
         c.cycles += 4;
         c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x10));
@@ -4106,65 +4170,49 @@ pub fn c_game_comm_set_timer_b12c(c: &mut Cpu) {
 /// `cGameComm_SendBulkData` (0x002582a0): Queue one bulk chunk for sending. Straight-line dispatch.
 pub fn c_game_comm_send_bulk_data(c: &mut Cpu) {
     guest(c, |c| {
-        'b_25831c: {
-            c.cycles += 8;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[S0][0] = c.g[A0][0];
-            c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-            c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x12c));
-            if c.g[A2][0] == 0u64 {
-                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                break 'b_25831c;
-            } else {
-                c.cycles += 4;
-                c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x368));
-                c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x364));
-                if c.g[V1][0] != c.g[V0][0] {
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                    break 'b_25831c;
-                } else {
-                    c.cycles += 9;
-                    c.g[S1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x130));
-                    c.g[V1][0] = 0xec;
-                    c.g[A1][0] = 0x2;
-                    c.g[V0][0] = ((c.g[S1][0] as i64) < 237i64) as u64;
-                    if c.g[V0][0] == 0 {
-                        c.g[S1][0] = c.g[V1][0];
+        c.cycles += 8;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
+        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
+        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
+        c.g[S0][0] = c.g[A0][0];
+        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+        c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x12c));
+        if c.g[A2][0] != 0u64 {
+            c.cycles += 4;
+            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x368));
+            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x364));
+            if c.g[V1][0] == c.g[V0][0] {
+                c.cycles += 9;
+                c.g[S1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x130));
+                c.g[V1][0] = 0xec;
+                c.g[A1][0] = 0x2;
+                c.g[V0][0] = ((c.g[S1][0] as i64) < 237i64) as u64;
+                if c.g[V0][0] == 0 {
+                    c.g[S1][0] = c.g[V1][0];
+                }
+                c.g[RA][0] = sx(0x002582ec);
+                c.g[A3][0] = c.g[S1][0];
+                callee::C_GAME_COMM_SEND_PACKET.call(c, 0x002582ec)?;
+                if c.g[V0][0] != 0u64 {
+                    c.cycles += 7;
+                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x12c));
+                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x130));
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S1][0] as u32));
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(c.g[S1][0] as u32));
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x12c), c.g[V0][0]);
+                    let t = (c.g[V1][0] as i64) > 0;
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x130), c.g[V1][0]);
+                    if !t {
+                        c.cycles += 2;
+                        c.sw((c.g[S0][0] as u32).wrapping_add(0x130), 0u64);
+                        c.sw((c.g[S0][0] as u32).wrapping_add(0x12c), 0u64);
                     }
-                    c.g[RA][0] = sx(0x002582ec);
-                    c.g[A3][0] = c.g[S1][0];
-                    callee::C_GAME_COMM_SEND_PACKET.call(c, 0x002582ec)?;
-                    if c.g[V0][0] == 0u64 {
-                        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                        break 'b_25831c;
-                    } else {
-                        'b_258318: {
-                            c.cycles += 7;
-                            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x12c));
-                            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x130));
-                            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S1][0] as u32));
-                            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(c.g[S1][0] as u32));
-                            c.sw((c.g[S0][0] as u32).wrapping_add(0x12c), c.g[V0][0]);
-                            let t = (c.g[V1][0] as i64) > 0;
-                            c.sw((c.g[S0][0] as u32).wrapping_add(0x130), c.g[V1][0]);
-                            if t {
-                                break 'b_258318;
-                            } else {
-                                c.cycles += 2;
-                                c.sw((c.g[S0][0] as u32).wrapping_add(0x130), 0u64);
-                                c.sw((c.g[S0][0] as u32).wrapping_add(0x12c), 0u64);
-                                break 'b_258318;
-                            }
-                        }
-                        c.cycles += 1;
-                        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                        break 'b_25831c;
-                    }
+                    c.cycles += 1;
                 }
             }
         }
+        // Shared restore: every arm above rejoins here.
+        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
         c.cycles += 4;
         c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
         c.g[RA][0] = c.ld(c.g[SP][0] as u32);
@@ -4207,59 +4255,49 @@ pub fn c_game_comm_get_input_delay(c: &mut Cpu) {
 /// dispatch with a mult.
 pub fn c_game_comm_ping_server(c: &mut Cpu) {
     guest(c, |c| {
-        'b_258418: {
-            c.cycles += 9;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
-            c.g[V1][0] = c.g[A1][0];
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[S0][0] = c.g[A0][0];
-            c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x138));
-            let t = (c.g[V0][0] as i64) > 0;
-            c.g[S1][0] = c.g[A2][0];
-            if t {
-                break 'b_258418;
-            } else {
-                c.cycles += 19;
-                c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x140));
-                c.g[A2][0] = 0x480000;
-                c.sw((c.g[S0][0] as u32).wrapping_add(0xb8), 0u64);
-                c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x1380));
-                c.sw((c.g[S0][0] as u32).wrapping_add(0xc0), c.g[V1][0]);
-                c.g[RA][0] = sx(0x002583e8);
-                c.g[A3][0] = 0xe;
-                callee::PROTO_PING_REQUEST.call(c, 0x002583e8)?;
-                c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xb8));
-                c.g[A1][0] = 0x3c;
-                c.mult(0, 5, 17, 5);
-                c.g[A2][0] = 0x4;
-                c.g[V1][0] = sx((c.g[A0][0] as u32) << 2);
-                c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
-                c.sw((c.g[V1][0] as u32).wrapping_add(0xc4), c.g[V0][0]);
-                c.sw((c.g[S0][0] as u32).wrapping_add(0xb8), c.g[A0][0]);
-                c.sw((c.g[S0][0] as u32).wrapping_add(0xbc), c.g[A2][0]);
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x138), c.g[A1][0]);
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x13c), 0u64);
-                break 'b_258418;
-            }
+        c.cycles += 9;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
+        c.g[V1][0] = c.g[A1][0];
+        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
+        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
+        c.g[S0][0] = c.g[A0][0];
+        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x138));
+        let t = (c.g[V0][0] as i64) > 0;
+        c.g[S1][0] = c.g[A2][0];
+        if !t {
+            c.cycles += 19;
+            c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x140));
+            c.g[A2][0] = 0x480000;
+            c.sw((c.g[S0][0] as u32).wrapping_add(0xb8), 0u64);
+            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x1380));
+            c.sw((c.g[S0][0] as u32).wrapping_add(0xc0), c.g[V1][0]);
+            c.g[RA][0] = sx(0x002583e8);
+            c.g[A3][0] = 0xe;
+            callee::PROTO_PING_REQUEST.call(c, 0x002583e8)?;
+            c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xb8));
+            c.g[A1][0] = 0x3c;
+            c.mult(0, 5, 17, 5);
+            c.g[A2][0] = 0x4;
+            c.g[V1][0] = sx((c.g[A0][0] as u32) << 2);
+            c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
+            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
+            c.sw((c.g[V1][0] as u32).wrapping_add(0xc4), c.g[V0][0]);
+            c.sw((c.g[S0][0] as u32).wrapping_add(0xb8), c.g[A0][0]);
+            c.sw((c.g[S0][0] as u32).wrapping_add(0xbc), c.g[A2][0]);
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x138), c.g[A1][0]);
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x13c), 0u64);
         }
-        'b_258434: {
-            c.cycles += 4;
-            c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x238));
-            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x2c));
-            if c.g[V1][0] != 0u64 {
-                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                break 'b_258434;
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = 0x1;
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x13c), c.g[V0][0]);
-                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                break 'b_258434;
-            }
+        // Shared restore: the V1!=0 path above rejoins here.
+        c.cycles += 4;
+        c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x238));
+        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x2c));
+        if c.g[V1][0] == 0u64 {
+            c.cycles += 3;
+            c.g[V0][0] = 0x1;
+            c.sw((c.g[S0][0] as u32).wrapping_add(0x13c), c.g[V0][0]);
         }
+        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
         c.cycles += 4;
         c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
         c.g[RA][0] = c.ld(c.g[SP][0] as u32);
@@ -5959,133 +5997,139 @@ pub fn c_game_comm_send_sync_check(c: &mut Cpu) {
         frame.save_ra(c, SYNC_CHECK_RA);
         c.g[A3][0] = c.g[A1][0];
         c.g[S0][0] = c.g[A0][0];
-        'b_259084: {
-            'b_258f68: {
-                let app = Addr((c.g[GP][0] as u32).wrapping_sub(0x848)).lw(c);
-                c.g[V0][0] = app;
-                c.g[V1][0] = 0x5;
-                c.g[A1][0] = Addr(app as u32).off(0x84).lw(c);
-                let mgr = c.g[A1][0];
-                c.g[V0][0] = Addr(mgr as u32).off(0xc).lw(c);
-                c.g[A0][0] = Addr(c.g[V0][0] as u32).lw(c);
-                c.g[V0][0] = 0x3;
-                if c.g[A0][0] == c.g[V1][0] {
-                    break 'b_258f68;
-                }
-                c.cycles += 2;
-                if c.g[A0][0] != c.g[V0][0] {
-                    frame.restore(c, S0, SYNC_CHECK_S0);
-                    break 'b_259084;
-                }
+        // 0x258f68: the app word must name a live plug; anything else
+        // restores S0 and exits through the shared tail below.
+        let app = Addr((c.g[GP][0] as u32).wrapping_sub(0x848)).lw(c);
+        c.g[V0][0] = app;
+        c.g[V1][0] = 0x5;
+        c.g[A1][0] = Addr(app as u32).off(0x84).lw(c);
+        let mgr = c.g[A1][0];
+        c.g[V0][0] = Addr(mgr as u32).off(0xc).lw(c);
+        c.g[A0][0] = Addr(c.g[V0][0] as u32).lw(c);
+        c.g[V0][0] = 0x3;
+        let mut ok = c.g[A0][0] == c.g[V1][0];
+        if !ok {
+            c.cycles += 2;
+            if c.g[A0][0] != c.g[V0][0] {
+                frame.restore(c, S0, SYNC_CHECK_S0);
+            } else {
                 c.cycles += 3;
                 c.g[V0][0] = Addr(mgr as u32).off(0x214).lw(c);
                 if c.g[V0][0] != c.g[A0][0] {
                     frame.restore(c, S0, SYNC_CHECK_S0);
-                    break 'b_259084;
+                } else {
+                    ok = true;
                 }
             }
-            let comm = Addr(r32(c, S0));
+        }
+        // The comm word; pure address math, hoisted for the guards below.
+        let comm = Addr(r32(c, S0));
+        if ok {
             c.cycles += 3;
             c.g[V0][0] = comm.off(SYNC_CHECK_READY).lw(c);
             if c.g[V0][0] == 0u64 {
                 frame.restore(c, S0, SYNC_CHECK_S0);
-                break 'b_259084;
+                ok = false;
             }
+        }
+        if ok {
             c.cycles += 3;
             c.g[V0][0] = comm.off(SYNC_CHECK_CLOSED).lw(c);
             if c.g[V0][0] != 0u64 {
                 frame.restore(c, S0, SYNC_CHECK_S0);
-                break 'b_259084;
+                ok = false;
             }
+        }
+        if ok {
             c.cycles += 3;
             c.g[V0][0] = comm.off(0x0).lw(c);
             if c.g[V0][0] == 0u64 {
                 frame.restore(c, S0, SYNC_CHECK_S0);
-                break 'b_259084;
+                ok = false;
             }
+        }
+        if ok {
             c.cycles += 3;
             c.g[V0][0] = comm.off(SYNC_CHECK_DESYNCED).lw(c);
             if c.g[V0][0] != 0u64 {
                 frame.restore(c, S0, SYNC_CHECK_S0);
-                break 'b_259084;
+                ok = false;
             }
+        }
+        if ok {
             // Ring slot ((frame / 60) % 60): two divides, quotient then
-            // remainder, through LO/HI exactly as the original. The first
-            // divide sits in its own +5 block; both generated arms break
-            // out of it, so only the break is kept.
-            'b_258fac: {
-                c.cycles += 5;
-                c.g[A0][0] = SYNC_CHECK_RING_LEN as u64;
-                c.g[V1][0] = SYNC_CHECK_RING_LEN as u64;
-                c.div(0, A3, A0);
-                break 'b_258fac;
-            }
-            'b_259020: {
-                'b_25901c: {
-                    'b_258ff4: {
-                        c.cycles += 12;
-                        c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(SYNC_CHECK_RING));
-                        c.g[S1][0] = c.g[A1][0];
-                        c.g[V1][0] = c.lo[0];
-                        c.div(0, V1, A0);
-                        c.g[V0][0] = c.hi[0];
-                        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                        let slot = Addr(c.g[A1][0] as u32);
-                        slot.sw(c, c.g[A2][0]);
-                        comm.off(SYNC_CHECK_FRAME_NO).sw(c, c.g[A3][0]);
-                        c.g[V0][0] = comm.off(SYNC_CHECK_SENT).lw(c);
-                        let need_send = c.g[V0][0] == 0u64;
-                        c.g[V0][0] = 0x4;
-                        if need_send {
-                            break 'b_258ff4;
-                        }
-                        c.cycles += 3;
-                        c.g[V0][0] = comm.off(SYNC_CHECK_REPLIED).lw(c);
-                        if c.g[V0][0] == 0u64 {
-                            c.g[A0][0] = comm.off(SYNC_CHECK_FRAME_NO).lw(c);
-                            break 'b_259020;
-                        }
-                        c.cycles += 3;
-                        comm.off(SYNC_CHECK_REPLIED).sw(c, 0u64);
-                        comm.off(SYNC_CHECK_SENT).sw(c, 0u64);
-                        break 'b_25901c;
-                    }
-                    c.cycles += 10;
-                    Addr(sp(c).wrapping_add(0x4)).sw(c, c.g[A3][0]);
-                    Addr(sp(c).wrapping_add(0x8)).sw(c, c.g[A2][0]);
-                    c.g[A0][0] = c.g[S0][0];
-                    Addr(sp(c)).sb(c, c.g[V0][0]);
-                    c.g[A1][0] = 0x3;
-                    c.g[A2][0] = sx(sp(c));
-                    c.g[A3][0] = 0xc;
-                    callee::C_GAME_COMM_SEND_PACKET_2.call(c, 0x0025_9014)?;
-                    c.g[V1][0] = 0x1;
-                    comm.off(SYNC_CHECK_SENT).sw(c, c.g[V1][0]);
+            // remainder, through LO/HI exactly as the original.
+            c.cycles += 5;
+            c.g[A0][0] = SYNC_CHECK_RING_LEN as u64;
+            c.g[V1][0] = SYNC_CHECK_RING_LEN as u64;
+            c.div(0, A3, A0);
+        }
+        if ok {
+            c.cycles += 12;
+            c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(SYNC_CHECK_RING));
+            c.g[S1][0] = c.g[A1][0];
+            c.g[V1][0] = c.lo[0];
+            c.div(0, V1, A0);
+            c.g[V0][0] = c.hi[0];
+            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
+            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
+            let slot = Addr(c.g[A1][0] as u32);
+            slot.sw(c, c.g[A2][0]);
+            comm.off(SYNC_CHECK_FRAME_NO).sw(c, c.g[A3][0]);
+            c.g[V0][0] = comm.off(SYNC_CHECK_SENT).lw(c);
+            let need_send = c.g[V0][0] == 0u64;
+            c.g[V0][0] = 0x4;
+            // The send arm runs the packet below; otherwise the reply
+            // word decides. Only the send arm and the reply-stored arm
+            // take the +1; the zero arm rejoins at the frame reload.
+            let mut proceed = need_send;
+            if need_send {
+                c.cycles += 10;
+                Addr(sp(c).wrapping_add(0x4)).sw(c, c.g[A3][0]);
+                Addr(sp(c).wrapping_add(0x8)).sw(c, c.g[A2][0]);
+                c.g[A0][0] = c.g[S0][0];
+                Addr(sp(c)).sb(c, c.g[V0][0]);
+                c.g[A1][0] = 0x3;
+                c.g[A2][0] = sx(sp(c));
+                c.g[A3][0] = 0xc;
+                callee::C_GAME_COMM_SEND_PACKET_2.call(c, 0x0025_9014)?;
+                c.g[V1][0] = 0x1;
+                comm.off(SYNC_CHECK_SENT).sw(c, c.g[V1][0]);
+            } else {
+                c.cycles += 3;
+                c.g[V0][0] = comm.off(SYNC_CHECK_REPLIED).lw(c);
+                if c.g[V0][0] != 0u64 {
+                    c.cycles += 3;
+                    comm.off(SYNC_CHECK_REPLIED).sw(c, 0u64);
+                    comm.off(SYNC_CHECK_SENT).sw(c, 0u64);
+                    proceed = true;
                 }
-                c.cycles += 1;
-                c.g[A0][0] = comm.off(SYNC_CHECK_FRAME_NO).lw(c);
             }
+            if proceed {
+                c.cycles += 1;
+            }
+            // Reload the frame number for the check below; all three arms
+            // converge here with the same address (the zero arm's load
+            // moved down from above; no write intervenes).
+            c.g[A0][0] = comm.off(SYNC_CHECK_FRAME_NO).lw(c);
+        }
+        if ok {
             c.cycles += 2;
             if (c.g[A0][0] as i64) < 0 {
                 frame.restore(c, S0, SYNC_CHECK_S0);
-                break 'b_259084;
+                ok = false;
             }
-            'b_259080: {
-                c.cycles += 3;
-                c.g[V1][0] = comm.off(SYNC_CHECK_MIN_FRAME).lw(c);
-                let min_pending = (c.g[V1][0] as i64) < 0;
-                c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[A0][0] as i64)) as u64;
-                if min_pending {
-                    break 'b_259080;
-                }
-                'b_259044: {
-                    c.cycles += 4;
-                    c.g[A1][0] = SYNC_CHECK_RING_LEN as u64;
-                    if c.g[V0][0] == 0 {
-                        c.g[V1][0] = c.g[A0][0];
-                    }
-                    break 'b_259044;
+        }
+        if ok {
+            c.cycles += 3;
+            c.g[V1][0] = comm.off(SYNC_CHECK_MIN_FRAME).lw(c);
+            let min_pending = (c.g[V1][0] as i64) < 0;
+            c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[A0][0] as i64)) as u64;
+            if !min_pending {
+                c.cycles += 4;
+                c.g[A1][0] = SYNC_CHECK_RING_LEN as u64;
+                if c.g[V0][0] == 0 {
+                    c.g[V1][0] = c.g[A0][0];
                 }
                 c.cycles += 14;
                 c.div(0, V1, A1);
@@ -6102,13 +6146,14 @@ pub fn c_game_comm_send_sync_check(c: &mut Cpu) {
                 c.g[V1][0] = Addr(c.g[V0][0] as u32).off(SYNC_CHECK_PEER_RING).lw(c);
                 let same = c.g[A1][0] == c.g[V1][0];
                 c.g[V0][0] = 0x1;
-                if same {
-                    break 'b_259080;
+                if !same {
+                    c.cycles += 1;
+                    comm.off(SYNC_CHECK_DESYNCED).sw(c, c.g[V0][0]);
                 }
-                c.cycles += 1;
-                comm.off(SYNC_CHECK_DESYNCED).sw(c, c.g[V0][0]);
-                break 'b_259080;
             }
+        }
+        // Shared tail: completing paths restore S0 and rejoin here.
+        if ok {
             c.cycles += 1;
             frame.restore(c, S0, SYNC_CHECK_S0);
         }
@@ -6125,6 +6170,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
     use crate::difftest::check_paths;
+    use crate::difftest::require_paths;
     use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
@@ -6602,9 +6648,8 @@ pub(crate) mod tests {
         // match): S == 1 matches on the second slot, S == 2 runs to
         // the bound. A1 points at a match string so STRNCMP hits
         // zero; the S0+0xc4 array and the SP+0x108 word steer the
-        // scan length; +0xb8 bounds it. Only %4==2 seeds reach the
-        // check (planted ring + clear flag), and those never collide
-        // with the %16==4 reply block above.
+        // scan length; +0xb8 bounds it. Only the four scan seeds
+        // below reach the check.
         // The +0x3fc countdown is steered positive on its own digit.
         // Scan seeds are four purpose-built Unwind seeds (planted
         // ring, clear flag): 34/46 match at k=1, 70/82 run to the
@@ -6625,6 +6670,12 @@ pub(crate) mod tests {
             c.bus.write32(SELF + 0x3fc, 1);
         } else if seed == 46 {
             c.bus.write32(SELF + 0x3fc, 5);
+        }
+        // The ping countdown at +0x138 starts at 2 on the matching
+        // seeds, so the 0x2570fc decrement leaves 1 and the 0x257178
+        // clear changes the word.
+        if scan == 1 {
+            c.bus.write32(SELF + 0x138, 2);
         }
         if scan != 0 {
             // The scan runs only when the ping response is nonzero,
@@ -6656,8 +6707,9 @@ pub(crate) mod tests {
                     if scan == 1 && i == 1 { M } else { 0x5000 + i },
                 );
             }
-            c.bus
-                .write32(sp.wrapping_sub(0x58), if scan == 1 { M } else { 0x6000 });
+            // The ping response copies the 16-byte header to `sp + 0x100`,
+            // so the scan's `sp + 0x108` word is `HDR + 8`.
+            c.bus.write32(HDR + 8, if scan == 1 { M } else { 0x6000 });
             c.bus.write32(SELF + 0xb8, 4);
             // Tell the event hook to skip the 0x257110 unwind on
             // scan seeds so the VBlank reaches the scan instead.
@@ -6895,7 +6947,7 @@ pub(crate) mod tests {
         clear_words(c, this, 0x180);
         c.bus.write32(this + 0x4, (seed / 2 % 2) as u32);
         c.bus
-            .write32(this + 0x70, if seed / 4 % 2 == 0 { 5 } else { 20 });
+            .write32(this + 0x70, [5, 20, 15][seed as usize / 4 % 3]);
         c.bus.write32(this + 0x38, (seed / 8 % 2) as u32);
         c.g[A0][0] = this as u64;
         c.g[A1][0] = (seed % 2) as u64;
@@ -7198,7 +7250,7 @@ pub(crate) mod tests {
         c.g[A1][0] = a0 as u64;
         c.g[A2][0] = a1 as u64;
         c.g[RA][0] = sx(0x0025_6ca4);
-        callee::C_GAME_COMM_CTOR_2.call(c, 0x0025_6ca4).unwrap();
+        callee::C_GAME_COMM_CTOR.call(c, 0x0025_6ca4).unwrap();
         this
     }
 
@@ -7640,7 +7692,18 @@ pub(crate) mod tests {
         c.bus.write32(FAKE_CTRL, FAKE_MAGIC1);
         let this = FIX + 0x3400;
         clear_words(c, this, 0x180);
-        if seed % 2 == 0 {
+        if seed % 8 == 0 {
+            // 32-unaligned head (33, tail 34): exercises the `>>5`
+            // rounding (kills the `<<5` mutant, which shifts the head
+            // the wrong way). Slot (33 mod 32) == 1 reuses this+0x370.
+            // (Seeds 0 and 8 both have +0x4 clear, so both stay on the
+            // connected send path.)
+            c.bus.write32(this + 0x368, 33);
+            c.bus.write32(this + 0x364, 34);
+            let pkt = alloc(c, 0x40);
+            c.bus.write16(pkt + 2, 12);
+            c.bus.write32(this + 0x370, pkt);
+        } else if seed % 2 == 0 {
             c.bus.write32(this + 0x368, 0);
             c.bus.write32(this + 0x364, 0);
         } else {
@@ -7757,6 +7820,10 @@ pub(crate) mod tests {
         c.bus.write32(this + 0x64, (seed / 16 % 2) as u32 * 5);
         c.bus.write32(this + 0x3c, (seed / 32 % 2) as u32);
         c.bus.write32(this + 0x70, (seed / 128 % 2) as u32 * 15);
+        // Word the 0x257fd4/0x25803c gates test: nonzero takes the
+        // 0x257ff8/0x258068 arms (kills their delete mutants, which
+        // would otherwise exit early).
+        c.bus.write32(this + 0x7c, 1);
         c.g[A0][0] = this as u64;
         c.g[RA][0] = SENTINEL_RA as u64;
         let mode = schedule(c, &mut r, seed, 0x0025_7f98);
@@ -8018,7 +8085,7 @@ pub(crate) mod tests {
         c.bus
             .write32(this + 0x12c, if seed % 2 == 0 { 0 } else { src });
         c.bus
-            .write32(this + 0x130, if seed / 2 % 2 == 0 { 64 } else { 300 });
+            .write32(this + 0x130, [64, 300, 237][seed as usize / 2 % 3]);
         c.bus.write32(this + 0x4, (seed / 4 % 2) as u32);
         c.bus.write32(this + 0x6c, 0);
         c.g[A0][0] = this as u64;
@@ -8194,6 +8261,18 @@ pub(crate) mod tests {
             c_game_comm_ctor_hand,
             SEEDS,
             &|c, seed| ctor_fixture(c, seed),
+        );
+        require_paths(
+            c_game_comm_ctor_generated,
+            SEEDS,
+            &[
+                2671, 2672, 2673, 2674, 2675, 2676, 2677, 2678, 2679, 2680, 2681, 2682, 2683, 2684,
+                2685, 2686, 2687, 2688, 2689, 2690, 2691, 2692, 2693, 2694, 2695, 2696, 2697, 2698,
+                2699, 2700, 2701, 2703, 2704,
+            ],
+            &|c, seed| {
+                ctor_fixture(c, seed);
+            },
         );
     }
 
@@ -9200,6 +9279,27 @@ pub(crate) mod tests {
         );
     }
 
+    /// Every arm total of the wait popup refresh over the matches seeds:
+    /// the no-UI and no-state exits, then the mode/peer/grace tails.
+    #[test]
+    fn c_game_comm_update_wait_popup_paths() {
+        crate::difftest::require_paths(
+            ee::s06::f_00258cb0__generated,
+            300,
+            &[
+                22, // no UI manager (every seed % 8 == 0)
+                46, // mode/peer early tail (seeds 25, 27, 29, ...)
+                52, // state mail missing (35 of 38 seed % 8 == 1)
+                83, 87, 89, // peer/peer-paused variants
+                94, 102, 108, 109, 110, 111, // show/hide tails
+                114, 115, 116, 117, 118, 120, // mode 1/0 tails
+                123, 124, 125, 126, 127, // countdown/live tails
+                131, 132, 133, 135, 142, // grace/peer-quiet tails
+            ],
+            &wait_popup_setup,
+        );
+    }
+
     /// Each tail writes the mode the popup ends in (hide 0, show-waiting 1,
     /// show-countdown 2, untouched 9).
     #[test]
@@ -9461,10 +9561,14 @@ pub(crate) mod tests {
     /// mismatch between the two rings.
     #[test]
     fn c_game_comm_send_sync_check_matches() {
-        check(
+        check_paths(
             ee::s06::f_00258f20__generated,
             c_game_comm_send_sync_check,
             300,
+            &[
+                19, 20, 22, 23, 25, 26, 28, 31, 51, 55, 56, 59, 60, 64, 74, 78, 79, 83, 233, 237,
+                239, 243, 256, 262,
+            ],
             &sync_check_setup,
         );
     }

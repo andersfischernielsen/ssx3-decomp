@@ -201,20 +201,20 @@ mod tests {
     }
 
     #[test]
-    fn hookable_txt_gives_an_unported_function_a_slot() {
-        // 0x282a80 (ScriptEngine_FindCommandHandler) is listed in hookable.txt
-        // and not ported; the game's entry point has no slot.
+    fn every_function_has_a_slot() {
+        // Every function has a slot (ported or not); 0x3fd810, the game's
+        // import table, is data and has none.
         let mut slots = GameSlots;
         assert!(slots.get(0x0028_2a80).is_some());
-        assert!(slots.get(0x0010_0008).is_none());
+        assert!(slots.get(0x003f_d810).is_none());
         static P: Prev = Prev::new();
         let mut owners = Owners::default();
         let mut h = Hooks::new(&mut slots, &mut owners, "test");
         assert_eq!(
-            h.chain(0x0010_0008, add_four, &P),
-            Err(HookError::NoSlot(0x0010_0008))
+            h.chain(0x003f_d810, add_four, &P),
+            Err(HookError::NoSlot(0x003f_d810))
         );
-        // The slot starts out holding the generated body, which a hook can wrap.
-        assert!(ssx3_ee::generated_body(0x0028_2a80).is_some());
+        // A hook wraps what the slot holds, the function's port.
+        assert!(ssx3_ee::get_override(0x0028_2a80).is_some());
     }
 }

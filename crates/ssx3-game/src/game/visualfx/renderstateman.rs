@@ -11,6 +11,7 @@ use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::VSlot;
+use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::bx::memblockman::gp_2 as gp_3;
@@ -290,6 +291,31 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         oc1074_world_painter_load_view_state,
         "WorldPainter_LoadViewState",
     ),
+    (
+        0x002f_0548,
+        ps2_visual_effects_man_ctor,
+        "PS2VisualEffectsMan_ctor",
+    ),
+    (
+        0x002f_0820,
+        ps2_visual_effects_man_dtor,
+        "PS2VisualEffectsMan_dtor",
+    ),
+    (
+        0x002b_afb0,
+        world_painter_static_init,
+        "WorldPainter_StaticInit",
+    ),
+    (
+        0x002b_b0e0,
+        world_painter_global_ctors,
+        "WorldPainter_GlobalCtors",
+    ),
+    (
+        0x002b_b928,
+        world_painter_debug_draw_node,
+        "WorldPainter_DebugDrawNode",
+    ),
 ];
 
 /// `cAirStreamerFX` fields.
@@ -370,6 +396,14 @@ pub(crate) mod callee {
     pub(crate) use crate::game::worldpainter::quadtree::callee::AI_VFX_MAN_CTOR;
 
     pub(crate) use crate::game::worldpainter::quadtree::callee::VFX_MAN_CTOR;
+
+    pub(crate) use crate::game::bx::cubicspline::callee::DETAIL_SYSTEM_CTOR;
+
+    pub(crate) use crate::game::bx::cubicspline::callee::EA_MEM_ALLOC_NAMED_2 as EA_MEM_ALLOC_NAMED;
+
+    pub(crate) use crate::game::bx::cubicspline::callee::PATH_ARROW_CTOR;
+
+    pub(crate) use crate::game::bx::cubicspline::callee::VISUAL_EFFECTS_MAN_CTOR;
 }
 
 /// `void cAirStreamerFX_Reset(cAirStreamerFX *this)` (0x2ef6a0): reset the
@@ -2502,7 +2536,7 @@ pub fn c_air_streamer_fx_ctor(c: &mut Cpu) {
 /// The resume entries (`pc != entry`) stay with the generated `__entries`.
 pub fn visual_effects_man_ctor(c: &mut Cpu) {
     if c.pc != 0x002e_ff98 {
-        return ee::s09::f_002eff98__entries(c);
+        return visual_effects_man_ctor_resume(c);
     }
     c.cycles += 66;
     c.g[V0][0] = 0x48_0000;
@@ -2551,6 +2585,110 @@ pub fn visual_effects_man_ctor(c: &mut Cpu) {
     c.pc = ra;
 }
 
+/// Native resume of `visual_effects_man_ctor` (converted from the `entries` body): any entry
+/// other than 0x002eff98, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn visual_effects_man_ctor_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x002eff98 => {
+                    c.cycles += 26;
+                    c.g[V0][0] = 0x480000;
+                    c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x2a90));
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x7da0));
+                    c.sw(c.g[A0][0] as u32, 0u64);
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x44), c.g[V0][0]);
+                    c.g[T2][0] = 0x37;
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x4), 0u64);
+                    c.g[T0][0] = 0x30;
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x8), 0u64);
+                    c.g[T1][0] = 0x2e;
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0xc), 0u64);
+                    c.g[A3][0] = 0x31;
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x10), 0u64);
+                    c.g[A2][0] = 0x2f;
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x14), 0u64);
+                    c.g[A1][0] = 0x44;
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x18), 0u64);
+                    c.g[V0][0] = c.g[A0][0];
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x1c), 0u64);
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x20), 0u64);
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x24), 0u64);
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x28), 0u64);
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x2c), 0u64);
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x30), 0u64);
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x34), 0u64);
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x38), 0u64);
+                    pc = 0x002f0000;
+                    continue;
+                }
+                0x002f0000 => {
+                    c.cycles += 21;
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x3c), 0u64);
+                    c.sw((c.g[A0][0] as u32).wrapping_add(0x40), 0u64);
+                    c.sw((c.g[GP][0] as u32).wrapping_add(0x14e4), c.g[T2][0]);
+                    c.sw((c.g[GP][0] as u32).wrapping_add(0x134c), c.g[T0][0]);
+                    c.sw((c.g[GP][0] as u32).wrapping_add(0xa88), c.g[A0][0]);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x24), c.g[T1][0]);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x44), c.g[A3][0]);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x84), c.g[A2][0]);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x64), c.g[A1][0]);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0xa4), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0xa8), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0xc4), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0xc8), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0xe4), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0xe8), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x104), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x108), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x268), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x124), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x128), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x144), 0u64);
+                    pc = 0x002f0054;
+                    continue;
+                }
+                0x002f0054 => {
+                    c.cycles += 19;
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x148), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x164), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x168), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x184), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x188), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x1a4), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x1a8), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x1c4), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x1c8), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x1e4), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x1e8), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x204), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x208), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x224), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x228), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x244), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x248), 0u64);
+                    let t = c.g[RA][0] as u32;
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0x264), 0u64);
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x002eff98, 0x002f00a0);
+                    return Ok(());
+                }
+            }
+        }
+    });
+}
+
 /// `WorldPainter_LoadViewState` (0x002ef2d8): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
 /// Any other `pc` (a resume after an unwound callee or event) runs the
@@ -2558,7 +2696,7 @@ pub fn visual_effects_man_ctor(c: &mut Cpu) {
 #[allow(dead_code)]
 pub fn world_painter_load_view_state(c: &mut Cpu) {
     if c.pc != 0x002ef2d8 {
-        return ee::s09::f_002ef2d8__generated(c);
+        return world_painter_load_view_state_resume(c);
     }
     guest(c, |c| {
         c.cycles += 10;
@@ -2611,6 +2749,95 @@ pub fn world_painter_load_view_state(c: &mut Cpu) {
                 c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
                 c.pc = t;
                 return Ok(());
+            }
+        }
+    });
+}
+
+/// Native resume of `world_painter_load_view_state` (converted from the `entries` body): any entry
+/// other than 0x002ef2d8, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn world_painter_load_view_state_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x002ef2d8 => {
+                    c.cycles += 10;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
+                    c.g[V0][0] = 0x500000;
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x5c90));
+                    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[S1][0] = c.g[A0][0];
+                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+                    c.g[S2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5a0));
+                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x20));
+                    pc = 0x002ef300;
+                    continue;
+                }
+                0x002ef300 => {
+                    c.cycles += 19;
+                    c.g[A1][0] = c.g[S1][0];
+                    c.g[A2][0] = c.lw(c.g[V1][0] as u32);
+                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
+                    c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x208));
+                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x20c));
+                    let t = c.g[V1][0] as u32;
+                    c.g[RA][0] = sx(0x002ef31c);
+                    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                    call_ptr(c, t, 0x002ef31c)?;
+                    c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x20));
+                    c.g[A1][0] = c.g[S1][0];
+                    c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0xf0));
+                    c.g[A2][0] = c.lw(c.g[A0][0] as u32);
+                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
+                    c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x208));
+                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x20c));
+                    let t = c.g[V1][0] as u32;
+                    c.g[RA][0] = sx(0x002ef340);
+                    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                    call_ptr(c, t, 0x002ef340)?;
+                    c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[S2][0] as i64)) as u64;
+
+                    if c.g[V0][0] != 0u64 {
+                        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x20));
+                        if back_edge_unwinds(c, 0x002ef300) {
+                            return Ok(());
+                        }
+                        pc = 0x002ef300;
+                        continue;
+                    }
+                    pc = 0x002ef34c;
+                    continue;
+                }
+                0x002ef34c => {
+                    c.cycles += 3;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    pc = 0x002ef358;
+                    continue;
+                }
+                0x002ef358 => {
+                    c.cycles += 3;
+                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x002ef2d8, 0x002ef364);
+                    return Ok(());
+                }
             }
         }
     });
@@ -2675,7 +2902,7 @@ pub fn world_painter_get_irradiance_name3(c: &mut Cpu) {
 /// generated body (at install: its `__generated` alias).
 pub fn oc1074_world_painter_load_view_state(c: &mut Cpu) {
     if c.pc != 0x002ef2d8 {
-        return ee::s09::f_002ef2d8__generated(c);
+        return oc1074_world_painter_load_view_state_resume(c);
     }
     guest(c, |c| {
         c.cycles += 10;
@@ -2730,6 +2957,635 @@ pub fn oc1074_world_painter_load_view_state(c: &mut Cpu) {
                 return Ok(());
             }
         }
+    });
+}
+
+/// Native resume of `oc1074_world_painter_load_view_state` (converted from the `entries` body): any entry
+/// other than 0x002ef2d8, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn oc1074_world_painter_load_view_state_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x002ef2d8 => {
+                    c.cycles += 10;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
+                    c.g[V0][0] = 0x500000;
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x5c90));
+                    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[S1][0] = c.g[A0][0];
+                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+                    c.g[S2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5a0));
+                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x20));
+                    pc = 0x002ef300;
+                    continue;
+                }
+                0x002ef300 => {
+                    c.cycles += 19;
+                    c.g[A1][0] = c.g[S1][0];
+                    c.g[A2][0] = c.lw(c.g[V1][0] as u32);
+                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
+                    c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x208));
+                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x20c));
+                    let t = c.g[V1][0] as u32;
+                    c.g[RA][0] = sx(0x002ef31c);
+                    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                    call_ptr(c, t, 0x002ef31c)?;
+                    c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x20));
+                    c.g[A1][0] = c.g[S1][0];
+                    c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0xf0));
+                    c.g[A2][0] = c.lw(c.g[A0][0] as u32);
+                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
+                    c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x208));
+                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x20c));
+                    let t = c.g[V1][0] as u32;
+                    c.g[RA][0] = sx(0x002ef340);
+                    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                    call_ptr(c, t, 0x002ef340)?;
+                    c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[S2][0] as i64)) as u64;
+
+                    if c.g[V0][0] != 0u64 {
+                        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x20));
+                        if back_edge_unwinds(c, 0x002ef300) {
+                            return Ok(());
+                        }
+                        pc = 0x002ef300;
+                        continue;
+                    }
+                    pc = 0x002ef34c;
+                    continue;
+                }
+                0x002ef34c => {
+                    c.cycles += 3;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    pc = 0x002ef358;
+                    continue;
+                }
+                0x002ef358 => {
+                    c.cycles += 3;
+                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x002ef2d8, 0x002ef364);
+                    return Ok(());
+                }
+            }
+        }
+    });
+}
+
+/// `__builtin_delete` (0x317e50), called through the table.
+pub(crate) const VFX_MAN_DTOR_DELETE: u32 = 0x0031_7e50;
+
+/// `PS2VisualEffectsMan`: vtable pointer offset, and the 17 owned objects
+/// at `+0x00 .. +0x40`.
+pub(crate) const VFX_MAN_VPTR: u32 = 0x44;
+
+#[cfg(test)]
+pub(crate) const VFX_MAN_OBJECTS: u32 = 17;
+
+/// Return addresses of the 17 owned-object deletes (copied from the
+/// generated `c.g[RA][0] = sx(..)` lines).
+pub(crate) const VFX_MAN_DTOR_RETS: [u32; 17] = [
+    0x002f_0864,
+    0x002f_0884,
+    0x002f_08a4,
+    0x002f_08c4,
+    0x002f_08e4,
+    0x002f_0904,
+    0x002f_0924,
+    0x002f_0944,
+    0x002f_0964,
+    0x002f_0984,
+    0x002f_09a4,
+    0x002f_09c4,
+    0x002f_09e4,
+    0x002f_0a04,
+    0x002f_0a24,
+    0x002f_0a44,
+    0x002f_0a64,
+];
+
+/// The sub-managers `PS2VisualEffectsMan_ctor` allocates (4-byte objects
+/// from `EA_MemAllocNamed`), before `DetailSystem`: (vtable written into the
+/// previous allocation, name of this allocation, field of `self` that
+/// receives the previous allocation, return address of this allocation).
+pub(crate) const VFX_MAN_PARTS_BEFORE_DETAIL: [(u32, u32, u32, u32); 6] = [
+    (0x0049_31a8, 0x0048_7bc8, 0x00, 0x002f_05a8),
+    (0x0049_2fd0, 0x0048_7be0, 0x04, 0x002f_05d0),
+    (0x0048_7eb8, 0x004a_3b88, 0x08, 0x002f_05f8),
+    (0x0049_3178, 0x0048_7bf0, 0x0c, 0x002f_0620),
+    (0x0048_7e88, 0x0048_7c00, 0x10, 0x002f_0648),
+    (0x0048_7e58, 0x0048_7c10, 0x14, 0x002f_0670),
+];
+
+/// As [`VFX_MAN_PARTS_BEFORE_DETAIL`], between `DetailSystem` and
+/// `PathArrow`.
+pub(crate) const VFX_MAN_PARTS_AFTER_DETAIL: [(u32, u32, u32, u32); 9] = [
+    (0x0049_2fa0, 0x004a_3b90, 0x1c, 0x002f_06bc),
+    (0x0048_7e28, 0x0048_7c30, 0x20, 0x002f_06e4),
+    (0x0048_7df8, 0x0048_7c40, 0x24, 0x002f_070c),
+    (0x0048_7fa8, 0x004a_3b98, 0x28, 0x002f_0734),
+    (0x0048_7dc8, 0x0048_7c50, 0x2c, 0x002f_075c),
+    (0x0048_8330, 0x0048_7c68, 0x30, 0x002f_0784),
+    (0x0048_8050, 0x0048_7c78, 0x34, 0x002f_07ac),
+    (0x0048_82b0, 0x004a_3ba0, 0x38, 0x002f_07d4),
+    (0x0049_30a0, 0x0048_7c88, 0x3c, 0x002f_07fc),
+];
+
+/// One step of the allocation chain: give the previous object (`v0`) its
+/// vtable, store it at `self + field`, allocate the next 4-byte object
+/// named `name`.
+pub(crate) fn vfx_man_alloc_part(
+    c: &mut Cpu,
+    vtable: u32,
+    name: u32,
+    field: u32,
+    ret: u32,
+) -> crate::call::Flow {
+    c.g[V1][0] = sx(vtable);
+    c.g[A1][0] = sx(name);
+    c.sw(c.g[V0][0] as u32, c.g[V1][0]);
+    c.g[A0][0] = 0x4;
+    c.sw((c.g[S0][0] as u32).wrapping_add(field), c.g[V0][0]);
+    c.g[A2][0] = 0u64;
+    c.g[A3][0] = 0u64;
+    call_ptr(c, callee::EA_MEM_ALLOC_NAMED, ret)
+}
+
+/// `PS2VisualEffectsMan *PS2VisualEffectsMan_ctor(PS2VisualEffectsMan
+/// *self)` (0x2f0548): the base `VisualEffectsMan_ctor`, the PS2 vtable
+/// (`0x487d28` at `+0x44`), then sixteen sub-managers in `+0x00..+0x40`:
+/// fifteen 4-byte vtable-only objects, `DetailSystem` at `+0x18` and
+/// `PathArrow` at `+0x40` (both constructed in place). Returns `self`.
+pub fn ps2_visual_effects_man_ctor(c: &mut Cpu) {
+    use callee::*;
+    guest(c, |c| {
+        c.cycles += 181;
+        let frame = Frame::open(c, 0x20);
+        frame.save(c, 16, 0x10);
+        frame.save_ra(c, 0);
+        c.g[S0][0] = c.g[A0][0];
+        VISUAL_EFFECTS_MAN_CTOR.call(c, 0x002f_055c)?;
+        c.g[V1][0] = sx(0x0048_7d28);
+        c.g[A1][0] = sx(0x0048_7bb8);
+        c.sw((c.g[S0][0] as u32).wrapping_add(0x44), c.g[V1][0]);
+        c.g[A0][0] = 0x4;
+        c.g[A2][0] = 0u64;
+        c.g[A3][0] = 0u64;
+        call_ptr(c, EA_MEM_ALLOC_NAMED, 0x002f_0580)?;
+        for (vtable, name, field, ret) in VFX_MAN_PARTS_BEFORE_DETAIL {
+            vfx_man_alloc_part(c, vtable, name, field, ret)?;
+        }
+        c.g[A0][0] = c.g[V0][0];
+        call_ptr(c, DETAIL_SYSTEM_CTOR, 0x002f_0678)?;
+        c.g[A1][0] = sx(0x0048_7c20);
+        c.sw((c.g[S0][0] as u32).wrapping_add(0x18), c.g[V0][0]);
+        c.g[A0][0] = 0x4;
+        c.g[A2][0] = 0u64;
+        c.g[A3][0] = 0u64;
+        call_ptr(c, EA_MEM_ALLOC_NAMED, 0x002f_0694)?;
+        for (vtable, name, field, ret) in VFX_MAN_PARTS_AFTER_DETAIL {
+            vfx_man_alloc_part(c, vtable, name, field, ret)?;
+        }
+        c.g[A0][0] = c.g[V0][0];
+        call_ptr(c, PATH_ARROW_CTOR, 0x002f_0804)?;
+        c.sw((c.g[S0][0] as u32).wrapping_add(0x40), c.g[V0][0]);
+        c.g[V0][0] = c.g[S0][0];
+        frame.restore_ra(c, 0);
+        frame.restore(c, 16, 0x10);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+/// `PS2VisualEffectsMan::~PS2VisualEffectsMan(int flags)` (0x2f0820):
+/// installs the class vtable (`0x487d28`), deletes each of the 17 owned
+/// objects at `this+0x00 .. +0x40` through its own vtable (the deleting
+/// destructor in slot `+8`, `{delta, fn}` at `vt+8 / vt+0xc`, flag 3),
+/// installs the base vtable (`0x487da0`) and, when `flags & 1`, frees
+/// `this` with `__builtin_delete`. Frame 0x30 (ra 0, s1 0x10, s0 0x20).
+pub fn ps2_visual_effects_man_dtor(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 11;
+        let frame = Frame::open(c, 0x30);
+        c.g[V0][0] = 0x48_0000;
+        frame.save(c, S0, 0x20);
+        c.g[V0][0] = sx(r32(c, V0).wrapping_add(0x7d28));
+        frame.save(c, S1, 0x10);
+        c.g[S0][0] = c.g[A0][0];
+        frame.save_ra(c, 0);
+        c.sw(r32(c, S0).wrapping_add(VFX_MAN_VPTR), c.g[V0][0]);
+        for (i, &ret) in VFX_MAN_DTOR_RETS.iter().enumerate() {
+            let off = 4 * i as u32;
+            c.g[A2][0] = c.lw(r32(c, S0).wrapping_add(off));
+            let owned = c.g[A2][0] != 0;
+            if i == 0 {
+                // Charged in the 11-cycle entry block; the delay slot keeps
+                // the flags and `a1 = 3` is set only on the call path.
+                c.g[S1][0] = c.g[A1][0];
+                if owned {
+                    c.cycles += 6;
+                    c.g[A1][0] = 0x3;
+                    vfx_man_dtor_delete_object(c, ret)?;
+                }
+            } else {
+                c.cycles += 3;
+                c.g[A1][0] = 0x3;
+                if owned {
+                    c.cycles += 5;
+                    vfx_man_dtor_delete_object(c, ret)?;
+                }
+            }
+        }
+        c.cycles += 5;
+        c.g[V0][0] = 0x48_0000;
+        c.g[V1][0] = c.g[S1][0] & 0x1;
+        c.g[V0][0] = sx(r32(c, V0).wrapping_add(0x7da0));
+        let keep = c.g[V1][0] == 0;
+        c.sw(r32(c, S0).wrapping_add(VFX_MAN_VPTR), c.g[V0][0]);
+        if !keep {
+            c.cycles += 2;
+            c.g[A0][0] = c.g[S0][0];
+            call_ptr(c, VFX_MAN_DTOR_DELETE, 0x002f_0a80)?;
+        }
+        c.cycles += 5;
+        frame.restore(c, S0, 0x20);
+        frame.restore(c, S1, 0x10);
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
+/// One owned-object delete of `PS2VisualEffectsMan_dtor`: the object in
+/// `a2`, its vtable slot `+8` (`lh` delta, `lw` method), `this + delta`.
+pub(crate) fn vfx_man_dtor_delete_object(c: &mut Cpu, ret: u32) -> crate::call::Flow {
+    c.g[V0][0] = c.lw(r32(c, A2));
+    c.g[A0][0] = c.lh(r32(c, V0).wrapping_add(0x8));
+    c.g[V1][0] = c.lw(r32(c, V0).wrapping_add(0xc));
+    let method = r32(c, V1);
+    c.g[A0][0] = sx(r32(c, A2).wrapping_add(r32(c, A0)));
+    call_ptr(c, method, ret)
+}
+
+/// `WorldPainter_DebugDrawNode(painter, ctx, node, out, t0, t1)` (0x2bb928,
+/// `cWorldPainterMan_render1`): recursive debug draw of a bounding-box tree
+/// node. A node whose first halfword has bit 0 set is an inner node: its
+/// centre/extent vectors (`t0`, `t1`) are split by VU0 add/div/mul into four
+/// sub-boxes, each recursed into through the child index halfwords
+/// (`ctx->children + (hw >> 1) * 8`). Otherwise it is a leaf: the world's
+/// draw object is fetched through two vtable calls, the box's four corners are
+/// written as 16-byte vectors into `out` (`a3`) at +0x20/+0x50/+0x80/+0xb0/
+/// +0xe0, and the box is submitted through the second vtable call.
+pub fn world_painter_debug_draw_node(c: &mut Cpu) {
+    guest(c, |c| {
+        'b_2bbbcc: {
+            'b_2bbac8: {
+                c.cycles += 19;
+                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0xe0));
+                c.sq(18, (c.g[SP][0] as u32).wrapping_add(0xb0));
+                c.sq(19, (c.g[SP][0] as u32).wrapping_add(0xa0));
+                c.g[S2][0] = c.g[T0][0];
+                c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x90));
+                c.g[S3][0] = c.g[A1][0];
+                c.sq(21, (c.g[SP][0] as u32).wrapping_add(0x80));
+                c.g[S4][0] = c.g[A3][0];
+                c.sq(22, (c.g[SP][0] as u32).wrapping_add(0x70));
+                c.g[S5][0] = c.g[T1][0];
+                c.sq(23, (c.g[SP][0] as u32).wrapping_add(0x60));
+                c.g[S6][0] = c.g[A2][0];
+                c.sq(16, (c.g[SP][0] as u32).wrapping_add(0xd0));
+                c.sq(17, (c.g[SP][0] as u32).wrapping_add(0xc0));
+                c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[RA][0]);
+                c.g[V0][0] = c.lhu(c.g[S6][0] as u32);
+                c.g[V0][0] = c.g[V0][0] & 0x1;
+                let t = c.g[V0][0] == 0u64;
+                c.g[S7][0] = c.g[A0][0];
+                if t {
+                    break 'b_2bbac8;
+                } else {
+                    c.cycles += 85;
+                    c.lqc2(3, c.g[S2][0] as u32);
+                    c.lqc2(4, c.g[S5][0] as u32);
+                    c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                    c.sqc2(5, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.g[AT][0] = 0x40000000;
+                    c.mtc1(1, 0);
+                    c.lq(2, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.g[S1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.g[AT][0] = 0x3f800000;
+                    c.mtc1(1, 3);
+                    c.g[S0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.sq(2, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[T1][0] = c.g[SP][0];
+                    c.mfc1(2, 0);
+                    c.qmtc2(2, 3);
+                    c.vu0().div(0, 3, 3, 0);
+                    c.lqc2(4, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.vu0().waitq();
+                    c.vu0().mul(0b1111, 4, 4, Src::Q);
+                    c.sqc2(4, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.lq(2, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.lwc1(5, c.g[S2][0] as u32);
+                    c.sq(2, c.g[SP][0] as u32);
+                    c.lwc1(1, c.g[S5][0] as u32);
+                    c.lwc1(0, (c.g[S2][0] as u32).wrapping_add(0x4));
+                    c.lwc1(2, (c.g[S5][0] as u32).wrapping_add(0x4));
+                    c.lwc1(4, (c.g[SP][0] as u32).wrapping_add(0x4));
+                    c.lwc1(6, c.g[SP][0] as u32);
+                    c.swc1(5, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.swc1(1, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.swc1(4, (c.g[SP][0] as u32).wrapping_add(0x24));
+                    c.swc1(0, (c.g[SP][0] as u32).wrapping_add(0x34));
+                    c.swc1(6, (c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.swc1(2, (c.g[SP][0] as u32).wrapping_add(0x44));
+                    c.swc1(4, (c.g[SP][0] as u32).wrapping_add(0x14));
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x18), 0u64);
+                    c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x1c));
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x28), 0u64);
+                    c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x2c));
+                    c.swc1(6, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x38), 0u64);
+                    c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x3c));
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x48), 0u64);
+                    c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x4c));
+                    c.g[A2][0] = c.lhu(c.g[S6][0] as u32);
+                    c.g[V0][0] = c.lw((c.g[S3][0] as u32).wrapping_add(0x20));
+                    c.g[A2][0] = sx((c.g[A2][0] as u32) >> 1);
+                    c.g[A2][0] = sx((c.g[A2][0] as u32) << 3);
+                    c.g[A2][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
+                    Callee {
+                        addr: 0x002bb928,
+                        f: ee::s08::f_002bb928,
+                    }
+                    .call(c, 0x002bba3c)?;
+                    c.g[A2][0] = c.lhu((c.g[S6][0] as u32).wrapping_add(0x2));
+                    c.g[T1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.g[V0][0] = c.lw((c.g[S3][0] as u32).wrapping_add(0x20));
+                    c.g[T0][0] = c.g[S0][0];
+                    c.g[A2][0] = sx((c.g[A2][0] as u32) >> 1);
+                    c.g[A0][0] = c.g[S7][0];
+                    c.g[A2][0] = sx((c.g[A2][0] as u32) << 3);
+                    c.g[A1][0] = c.g[S3][0];
+                    c.g[A2][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
+                    c.g[A3][0] = c.g[S4][0];
+                    Callee {
+                        addr: 0x002bb928,
+                        f: ee::s08::f_002bb928,
+                    }
+                    .call(c, 0x002bba68)?;
+                    c.g[A2][0] = c.lhu((c.g[S6][0] as u32).wrapping_add(0x4));
+                    c.g[T1][0] = c.g[S1][0];
+                    c.g[V0][0] = c.lw((c.g[S3][0] as u32).wrapping_add(0x20));
+                    c.g[A0][0] = c.g[S7][0];
+                    c.g[A2][0] = sx((c.g[A2][0] as u32) >> 1);
+                    c.g[A1][0] = c.g[S3][0];
+                    c.g[A2][0] = sx((c.g[A2][0] as u32) << 3);
+                    c.g[A3][0] = c.g[S4][0];
+                    c.g[A2][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
+                    c.g[T0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
+                    Callee {
+                        addr: 0x002bb928,
+                        f: ee::s08::f_002bb928,
+                    }
+                    .call(c, 0x002bba94)?;
+                    c.g[A2][0] = c.lhu((c.g[S6][0] as u32).wrapping_add(0x6));
+                    c.g[A0][0] = c.g[S7][0];
+                    c.g[V0][0] = c.lw((c.g[S3][0] as u32).wrapping_add(0x20));
+                    c.g[A1][0] = c.g[S3][0];
+                    c.g[A2][0] = sx((c.g[A2][0] as u32) >> 1);
+                    c.g[A3][0] = c.g[S4][0];
+                    c.g[A2][0] = sx((c.g[A2][0] as u32) << 3);
+                    c.g[T1][0] = c.g[S5][0];
+                    c.g[A2][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
+                    c.g[T0][0] = c.g[SP][0];
+                    Callee {
+                        addr: 0x002bb928,
+                        f: ee::s08::f_002bb928,
+                    }
+                    .call(c, 0x002bbac0)?;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xd0));
+                    break 'b_2bbbcc;
+                }
+            }
+            c.cycles += 65;
+            c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
+            c.g[S0][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x2a90));
+            c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
+            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
+            c.g[A1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x40));
+            c.g[A0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x18));
+            c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x6c0));
+            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x6c0));
+            c.g[A1][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x28));
+            c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x2c));
+            let t = c.g[V0][0] as u32;
+            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[A1][0] as u32));
+            call_ptr(c, t, 0x002bbaf8)?;
+            c.lq(3, c.g[V0][0] as u32);
+            c.g[A2][0] = c.g[S4][0];
+            c.lwc1(1, c.g[S2][0] as u32);
+            c.g[A1][0] = 0x5;
+            c.sq(3, c.g[SP][0] as u32);
+            c.g[A3][0] = 0u64;
+            c.g[AT][0] = 0x3f800000;
+            c.mtc1(1, 3);
+            c.lwc1(0, (c.g[S2][0] as u32).wrapping_add(0x4));
+            c.lwc1(2, (c.g[SP][0] as u32).wrapping_add(0x8));
+            c.swc1(1, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.swc1(0, (c.g[SP][0] as u32).wrapping_add(0x14));
+            c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x1c));
+            c.swc1(2, (c.g[SP][0] as u32).wrapping_add(0x18));
+            c.lq(2, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.sq(2, (c.g[S4][0] as u32).wrapping_add(0x20));
+            c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x1c));
+            c.lwc1(0, c.g[S5][0] as u32);
+            c.lwc1(1, (c.g[S2][0] as u32).wrapping_add(0x4));
+            c.swc1(0, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.swc1(1, (c.g[SP][0] as u32).wrapping_add(0x14));
+            c.lq(2, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.swc1(2, (c.g[SP][0] as u32).wrapping_add(0x18));
+            c.sq(2, (c.g[S4][0] as u32).wrapping_add(0x50));
+            c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x1c));
+            c.lwc1(0, c.g[S5][0] as u32);
+            c.lwc1(1, (c.g[S5][0] as u32).wrapping_add(0x4));
+            c.swc1(0, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.swc1(1, (c.g[SP][0] as u32).wrapping_add(0x14));
+            c.lq(2, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.swc1(2, (c.g[SP][0] as u32).wrapping_add(0x18));
+            c.sq(2, (c.g[S4][0] as u32).wrapping_add(0x80));
+            c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x1c));
+            c.lwc1(0, (c.g[S5][0] as u32).wrapping_add(0x4));
+            c.lwc1(1, c.g[S2][0] as u32);
+            c.swc1(0, (c.g[SP][0] as u32).wrapping_add(0x14));
+            c.swc1(1, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.lq(2, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.sq(2, (c.g[S4][0] as u32).wrapping_add(0xb0));
+            c.lwc1(0, (c.g[S2][0] as u32).wrapping_add(0x4));
+            c.lwc1(1, c.g[S2][0] as u32);
+            c.swc1(0, (c.g[SP][0] as u32).wrapping_add(0x14));
+            c.swc1(1, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.swc1(2, (c.g[SP][0] as u32).wrapping_add(0x18));
+            c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x1c));
+            c.lq(2, (c.g[SP][0] as u32).wrapping_add(0x10));
+            c.sq(2, (c.g[S4][0] as u32).wrapping_add(0xe0));
+            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10d8));
+            c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x248));
+            c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x24c));
+            let t = c.g[V0][0] as u32;
+            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
+            call_ptr(c, t, 0x002bbbc8)?;
+            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xd0));
+            break 'b_2bbbcc;
+        }
+        c.cycles += 10;
+        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0xc0));
+        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0xb0));
+        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0xa0));
+        c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x90));
+        c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x80));
+        c.lq(22, (c.g[SP][0] as u32).wrapping_add(0x70));
+        c.lq(23, (c.g[SP][0] as u32).wrapping_add(0x60));
+        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x50));
+        let t = c.g[RA][0] as u32;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0xe0));
+        c.pc = t;
+        return Ok(());
+    });
+}
+
+/// `WorldPainter_StaticInit(int initialize, int priority)` (0x2bafb0): when
+/// `priority` is the default (0xffff) and `initialize` is set, it fills the
+/// world painter's static tables at gp+0x2200.. (flat stores of constants and
+/// index bytes). The stores are transcribed from the generated body in its
+/// order: they are a table, so the statements stay as generated.
+pub fn world_painter_static_init(c: &mut Cpu) {
+    'b_2bb0d8: {
+        c.cycles += 3;
+        c.g[V0][0] = 0xffff;
+        let t = c.g[A1][0] != c.g[V0][0];
+        if t {
+            break 'b_2bb0d8;
+        } else {
+            c.cycles += 2;
+            let t = c.g[A0][0] == 0u64;
+            c.g[V1][0] = 0x2;
+            if t {
+                break 'b_2bb0d8;
+            } else {
+                c.cycles += 69;
+                c.g[A1][0] = 0x4;
+                c.g[A2][0] = 0x5;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2208), c.g[V1][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2218), c.g[A1][0]);
+                c.g[A0][0] = 0x3;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2220), c.g[A2][0]);
+                c.g[V0][0] = 0x1;
+                c.g[T0][0] = 0x7;
+                c.g[T1][0] = 0x8;
+                c.g[T2][0] = 0x9;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2200), c.g[V0][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2210), c.g[A0][0]);
+                c.g[A3][0] = 0x6;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2230), c.g[T0][0]);
+                c.g[T3][0] = c.g[V1][0] & 0xff;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2238), c.g[T1][0]);
+                c.g[T0][0] = c.g[A2][0] & 0xff;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2240), c.g[T2][0]);
+                c.g[V0][0] = 0xa;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2228), c.g[A3][0]);
+                c.g[T2][0] = c.g[A1][0] & 0xff;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x21f8), 0u64);
+                c.g[T4][0] = c.g[A0][0] & 0xff;
+                c.g[T1][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x2200));
+                c.g[A3][0] = c.g[A3][0] & 0xff;
+                c.g[A2][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x2230));
+                c.g[T3][0] = c.g[T3][0] | 0x200;
+                c.g[A1][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x2238));
+                c.g[T1][0] = c.g[T1][0] | 0x100;
+                c.g[V1][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x2240));
+                c.g[T4][0] = c.g[T4][0] | 0x300;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2248), c.g[V0][0]);
+                c.g[T2][0] = c.g[T2][0] | 0x400;
+                c.g[A0][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x21f8));
+                c.g[V1][0] = c.g[V1][0] | 0x900;
+                c.g[V0][0] = c.g[V0][0] & 0xff;
+                c.g[T0][0] = c.g[T0][0] | 0x500;
+                c.g[A3][0] = c.g[A3][0] | 0x600;
+                c.g[A2][0] = c.g[A2][0] | 0x700;
+                c.g[A1][0] = c.g[A1][0] | 0x800;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x21f8), c.g[A0][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2240), c.g[V1][0]);
+                c.g[V0][0] = c.g[V0][0] | 0xa00;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2200), c.g[T1][0]);
+                c.g[T7][0] = 0xb;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2208), c.g[T3][0]);
+                c.g[T6][0] = 0xc;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2210), c.g[T4][0]);
+                c.g[T5][0] = 0xd;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2218), c.g[T2][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2220), c.g[T0][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2228), c.g[A3][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2230), c.g[A2][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2238), c.g[A1][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x21f4), 0u64);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x21f0), 0u64);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2248), c.g[V0][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2250), c.g[T7][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2258), c.g[T6][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2260), c.g[T5][0]);
+                c.g[V0][0] = c.g[T7][0] & 0xff;
+                c.g[V1][0] = c.g[T6][0] & 0xff;
+                c.g[V0][0] = c.g[V0][0] | 0xb00;
+                c.g[A0][0] = c.g[T5][0] & 0xff;
+                c.g[V1][0] = c.g[V1][0] | 0xc00;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2250), c.g[V0][0]);
+                c.g[A0][0] = c.g[A0][0] | 0xd00;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2258), c.g[V1][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2260), c.g[A0][0]);
+                break 'b_2bb0d8;
+            }
+        }
+    }
+    c.cycles += 2;
+    let t = c.g[RA][0] as u32;
+    c.pc = t;
+    return;
+}
+
+/// `WorldPainter_GlobalCtors` (0x2bb0e0): the static constructor of the world
+/// painter, `WorldPainter_StaticInit(1, 0xffff)`.
+pub fn world_painter_global_ctors(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 8;
+        let frame = Frame::open(c, 0x10);
+        frame.save_ra(c, 0);
+        c.g[A0][0] = 0x1;
+        c.g[A1][0] = 0xffff;
+        Callee {
+            addr: 0x002b_afb0,
+            f: ee::s08::f_002bafb0,
+        }
+        .call(c, 0x002b_b0f4)?;
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
     });
 }
 
@@ -3855,6 +4711,297 @@ pub(crate) mod tests {
                     c.bus.write16(vt + 0x208, delta as u16);
                     c.bus.write32(vt + 0x20c, FAKE);
                 }
+            },
+        );
+    }
+    use crate::difftest::check_paths;
+
+    use std::sync::atomic::AtomicUsize;
+
+    // ---------- PS2VisualEffectsMan_ctor ----------
+
+    /// Gate of the `EA_MemAllocNamed` fake below and its bump pointer.
+    pub(crate) const VFX_CTOR_CTRL: u32 = DATA + 0x7_d000;
+
+    pub(crate) const VFX_CTOR_MAGIC: u32 = 0x0fc7_a110;
+
+    pub(crate) const VFX_CTOR_BUMP: u32 = DATA + 0x7_d004;
+
+    pub(crate) static VFX_CTOR_PREV_ALLOC: AtomicUsize = AtomicUsize::new(0);
+
+    /// `EA_MemAllocNamed` with the gate on: a logged fake call (4 cycles)
+    /// returning distinct 16-byte objects from the bump pointer.
+    pub(crate) fn vfx_ctor_fake_alloc(c: &mut Cpu) {
+        if c.bus.read32(VFX_CTOR_CTRL) != VFX_CTOR_MAGIC {
+            return fakes::fall_back(c, &VFX_CTOR_PREV_ALLOC, ee::s10::f_00317d70__generated);
+        }
+        let before = c.cycles;
+        fakes::fake_call(c, 0x0031_7d70);
+        c.cycles = before + 4;
+        let p = c.bus.read32(VFX_CTOR_BUMP);
+        c.bus.write32(VFX_CTOR_BUMP, p + 0x10);
+        c.g[V0][0] = p as u64;
+    }
+
+    pub(crate) fn vfx_ctor_hook() {
+        fakes::hook(
+            addr_of_mut!(ee::s10::OVERRIDE_00317D70),
+            vfx_ctor_fake_alloc,
+            &VFX_CTOR_PREV_ALLOC,
+        );
+    }
+
+    pub(crate) const VFX_CTOR_OBJ: u32 = DATA + 0x5_0000;
+
+    pub(crate) const VFX_CTOR_GM: u32 = DATA + 0x5_1000;
+
+    pub(crate) const VFX_CTOR_PARTS: u32 = DATA + 0x5_2000;
+
+    /// VFX-manager fixture: the object and the graphics manager the base
+    /// ctor writes (`gp + 0x2a90`), prefilled; `PathArrow`'s first-use flag
+    /// `gp + 0x114c` clear on even seeds (its table-fill loop), set on odd;
+    /// its table at 0x504560 prefilled.
+    pub(crate) fn vfx_ctor_fixture(c: &mut Cpu, seed: u32) {
+        for i in 0..0x14u32 {
+            c.bus.write32(VFX_CTOR_OBJ + 4 * i, 0x1515_0000 + i);
+        }
+        for i in 0..0xa0u32 {
+            c.bus.write32(VFX_CTOR_GM + 4 * i, 0x3333_0000 + i);
+        }
+        c.bus.write32(GAME_GP + 0x2a90, VFX_CTOR_GM);
+        for off in [0xa88u32, 0x134c, 0x14e4] {
+            c.bus.write32(GAME_GP + off, 0x4747_0000 + off);
+        }
+        c.bus
+            .write32(GAME_GP + 0x114c, if seed % 2 == 0 { 0 } else { 1 + seed });
+        for i in 0..4u32 {
+            c.bus
+                .write32(GAME_GP + 0x1118 + 4 * i, 0x4111_0000 + (i << 16) + seed);
+        }
+        for i in 0..0x68u32 {
+            c.bus.write32(0x0050_4560 + 4 * i, 0x5a5a_0000 + i);
+        }
+        for i in 0..0x120u32 {
+            c.bus.write32(VFX_CTOR_PARTS + 4 * i, 0x6b6b_0000 + i);
+        }
+        c.bus.write32(VFX_CTOR_BUMP, VFX_CTOR_PARTS);
+        c.bus.write32(VFX_CTOR_CTRL, VFX_CTOR_MAGIC);
+        c.g[A0][0] = VFX_CTOR_OBJ as u64;
+        c.pc = 0x002f_0548;
+    }
+
+    /// `PS2VisualEffectsMan_ctor`: real base ctor, `DetailSystem_ctor` and
+    /// `PathArrow_ctor`, 17 fake allocations. Totals 181 + 66 + 17 * 4 + 5 +
+    /// {7 flag set, 108 table fill}.
+    #[test]
+    fn ps2_visual_effects_man_ctor_matches() {
+        vfx_ctor_hook();
+        check_paths(
+            ee::s09::f_002f0548__generated,
+            ps2_visual_effects_man_ctor,
+            60,
+            &[327, 428],
+            &|c, seed| {
+                machine(c, seed, 0x002f_0548, 0);
+                vfx_ctor_fixture(c, seed);
+            },
+        );
+        fakes::covered(
+            ee::s09::f_002f0548__generated,
+            ps2_visual_effects_man_ctor,
+            60,
+            &|c, seed| {
+                machine(c, seed, 0x002f_0549, 17);
+                vfx_ctor_fixture(c, seed);
+            },
+        );
+    }
+
+    // ----- PS2VisualEffectsMan_dtor -------------------------------------
+
+    /// Gate of the `__builtin_delete` fake: the real delete runs unless a
+    /// fixture plants this word.
+    pub(crate) const VFX_MAN_DTOR_CTRL: u32 = DATA + 0x7f00;
+
+    pub(crate) const VFX_MAN_DTOR_MAGIC: u32 = 0x2f08_20d1;
+
+    pub(crate) static VFX_MAN_DTOR_PREV_DELETE: AtomicUsize = AtomicUsize::new(0);
+
+    /// `__builtin_delete` under the gate: logged like a fake call, a fixed
+    /// 4-cycle cost (the fake's hash cost would make the totals vary).
+    pub(crate) fn vfx_man_dtor_fake_delete(c: &mut Cpu) {
+        if c.bus.read32(VFX_MAN_DTOR_CTRL) != VFX_MAN_DTOR_MAGIC {
+            return fakes::fall_back(c, &VFX_MAN_DTOR_PREV_DELETE, ee::s10::f_00317e50__generated);
+        }
+        let before = c.cycles;
+        fakes::fake_call(c, VFX_MAN_DTOR_DELETE);
+        c.cycles = before + 4;
+    }
+
+    /// The `miss` hook (the owned objects' methods at `FAKE + ..`) with a
+    /// fixed 4-cycle cost.
+    pub(crate) fn vfx_man_dtor_norm_miss(c: &mut Cpu, target: u32) {
+        let before = c.cycles;
+        fakes::fake_call(c, target);
+        c.cycles = before + 4;
+    }
+
+    /// The manager at `DATA + 0x1000`; owned object `i` (when its bit is
+    /// set) at `DATA + 0x2000 + 0x40 i` with its own vtable (delta, method
+    /// `FAKE + 0x10 i`). Seeds 0..7: none / all owned, delete flag off / on
+    /// (the four path classes); later seeds random masks, flags and unwinds.
+    pub(crate) fn vfx_man_dtor_fixture(c: &mut Cpu, seed: u32) {
+        let calls = if seed < 8 { 0 } else { VFX_MAN_OBJECTS + 1 };
+        let mut r = machine(c, seed, 0x002f_0820, calls);
+        c.hooks.miss = vfx_man_dtor_norm_miss;
+        c.bus.write32(VFX_MAN_DTOR_CTRL, VFX_MAN_DTOR_MAGIC);
+        const THIS: u32 = DATA + 0x1000;
+        let (mask, delete) = if seed < 8 {
+            (if seed % 4 < 2 { 0 } else { 0x1_ffff }, seed % 2 == 1)
+        } else {
+            (r.next_u32() & 0x1_ffff, r.next_u32() % 2 == 1)
+        };
+        for i in 0..VFX_MAN_OBJECTS {
+            let member = if mask >> i & 1 != 0 {
+                let obj = DATA + 0x2000 + 0x40 * i;
+                let vt = DATA + 0x3000 + 0x20 * i;
+                c.bus.write32(obj, vt);
+                let delta = if i % 2 == 0 { 8 * i } else { 0x1_0000 - 8 * i };
+                c.bus.write16(vt + 8, delta as u16);
+                c.bus.write32(vt + 0xc, FAKE + 0x10 * i);
+                obj
+            } else {
+                0
+            };
+            c.bus.write32(THIS + 4 * i, member);
+        }
+        c.bus.write32(THIS + VFX_MAN_VPTR, 0x1234_5678 ^ seed);
+        c.g[A0][0] = THIS as u64;
+        let flags = (r.next_u32() & 0xfe) as u64;
+        c.g[A1][0] = flags | delete as u64;
+        c.pc = 0x002f_0820;
+    }
+
+    /// `PS2VisualEffectsMan_dtor`: no / all / random owned objects deleted
+    /// through their vtables, `this` freed or kept. Paths (4-cycle fakes):
+    /// 69 none kept, 75 none + delete, 223 all kept, 229 all + delete.
+    #[test]
+    fn ps2_visual_effects_man_dtor_matches() {
+        fakes::hook(
+            addr_of_mut!(ee::s10::OVERRIDE_00317E50),
+            vfx_man_dtor_fake_delete,
+            &VFX_MAN_DTOR_PREV_DELETE,
+        );
+        check_paths(
+            ee::s09::f_002f0820__generated,
+            ps2_visual_effects_man_dtor,
+            64,
+            &[69, 75, 223, 229],
+            &|c, seed| vfx_man_dtor_fixture(c, seed),
+        );
+    }
+
+    /// WorldPainter_DebugDrawNode: leaf boxes (bit 0 of the node clear: two
+    /// vtable calls through the world's draw object) and inner nodes (VU0
+    /// split and four recursive calls into leaf children), unwinds in each.
+    #[test]
+    fn world_painter_debug_draw_node_matches() {
+        const CTX: u32 = DATA + 0x1100;
+        const CHILDREN: u32 = DATA + 0x1300;
+        const VEC0: u32 = DATA + 0x1400;
+        const VEC1: u32 = DATA + 0x1420;
+        const OUT: u32 = DATA + 0x8000;
+        const WORLD: u32 = DATA + 0x2000;
+        const X1: u32 = DATA + 0x2200;
+        const X2: u32 = DATA + 0x2400;
+        const X3: u32 = DATA + 0x2600;
+        const X4: u32 = DATA + 0x2800;
+        const X5: u32 = DATA + 0x3200;
+        const G: u32 = DATA + 0x3400;
+        const Y1: u32 = DATA + 0x5000;
+        fakes::covered(
+            ee::s08::f_002bb928__generated,
+            world_painter_debug_draw_node,
+            240,
+            &|c, seed| {
+                let inner = seed % 2 == 1;
+                let mut r = fakes::machine(c, seed, 0x002b_b928, if inner { 8 } else { 2 });
+                // Node: inner nodes have bit 0 of the first halfword set; the
+                // halfwords index four leaf children (even first halfword).
+                let node = DATA + 0x1200;
+                let idx = |r: &mut Rng| (r.next_u32() % 4) << 1;
+                let hu0 = idx(&mut r) | inner as u32;
+                c.bus.write16(node, hu0 as u16);
+                for k in 1..4u32 {
+                    let v = idx(&mut r) | (r.next_u32() & 1);
+                    c.bus.write16(node + 2 * k, v as u16);
+                }
+                c.bus.write32(CTX + 0x20, CHILDREN);
+                for k in 0..4u32 {
+                    c.bus
+                        .write16(CHILDREN + 8 * k, (r.next_u32() & 0xfffe) as u16);
+                }
+                // Two vectors; some seeds with edge values (zero, inf, NaN).
+                for k in 0..4u32 {
+                    let (a, b) = if seed % 7 == 0 {
+                        (r.edge_f32(), r.edge_f32())
+                    } else {
+                        (r.f32(8.0), r.f32(8.0))
+                    };
+                    c.bus.write32(VEC0 + 4 * k, a);
+                    c.bus.write32(VEC1 + 4 * k, b);
+                }
+                // The leaf: world -> +0x84 -> +0xc -> +0x40 -> +0x18 -> +0x6c0
+                // object whose vtable (+0x28 adjust, +0x2c fn) draws.
+                c.bus.write32(GAME_GP.wrapping_sub(0x848), WORLD);
+                c.bus.write32(WORLD + 0x84, X1);
+                c.bus.write32(X1 + 0xc, X2);
+                c.bus.write32(X2 + 0x40, X3);
+                c.bus.write32(X3 + 0x18, X4);
+                c.bus.write32(X4 + 0x6c0, X5);
+                c.bus.write16(X5 + 0x28, (r.next_u32() & 0xf0) as u16);
+                c.bus.write32(X5 + 0x2c, fakes::FAKE);
+                c.bus.write32(GAME_GP + 0x2a90, G);
+                c.bus.write32(G + 0x10d8, Y1);
+                c.bus.write16(Y1 + 0x248, (r.next_u32() & 0xf0) as u16);
+                c.bus.write32(Y1 + 0x24c, fakes::FAKE + 0x10);
+                c.g[A0][0] = sx(DATA + 0x1000);
+                c.g[A1][0] = sx(CTX);
+                c.g[A2][0] = sx(node);
+                c.g[A3][0] = sx(OUT);
+                c.g[T0][0] = sx(VEC0);
+                c.g[T1][0] = sx(VEC1);
+            },
+        );
+    }
+
+    /// `WorldPainter_StaticInit` (a leaf of flat stores) for both branches:
+    /// priority other than 0xffff, and a null or non-null first argument.
+    #[test]
+    fn world_painter_static_init_matches() {
+        check(
+            ee::s08::f_002bafb0__generated,
+            world_painter_static_init,
+            200,
+            &|c, seed| {
+                machine(c, seed, 0x2b_afb0, 0);
+                c.g[A0][0] = if seed % 2 == 0 { 0 } else { DATA as u64 };
+                c.g[A1][0] = if seed % 3 == 0 { 0xffff } else { seed as u64 };
+                c.pc = 0x002b_afb0;
+            },
+        );
+    }
+
+    /// `WorldPainter_GlobalCtors` calls the real static init (a leaf).
+    #[test]
+    fn world_painter_global_ctors_matches() {
+        check(
+            ee::s08::f_002bb0e0__generated,
+            world_painter_global_ctors,
+            200,
+            &|c, seed| {
+                machine(c, seed, 0x2b_b0e0, 0);
+                c.pc = 0x002b_b0e0;
             },
         );
     }

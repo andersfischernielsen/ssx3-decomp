@@ -117,24 +117,78 @@ def rust_dirs():
     return out
 
 
-def counts():
-    ported = set()
-    for line in open(os.path.join(ROOT, "crates/ssx3-game/overrides.txt")):
-        word = line.split("#")[0].split()
-        if word:
+def registered():
+    """Addresses with a hand-written Rust replacement: the entries of every
+    `OVERRIDES` table under crates/ssx3-game/src. Lines in overrides.txt that
+    only hold a slot for the generated body do not count."""
+    import glob
+
+    done = set()
+    pat = re.compile(r"(?:pub(?:\(crate\))? )?(?:const|static) (?:OVERRIDES|CORE)[^=]*=\s*&?\[")
+    for path in glob.glob(os.path.join(ROOT, "crates/ssx3-game/src/**/*.rs"), recursive=True):
+        text = open(path).read()
+        for m in pat.finditer(text):
+            end = text.index("];", m.end())
+            for a in re.findall(r"\(\s*0x([0-9a-fA-F_]+)\s*,", text[m.end():end]):
+                done.add(int(a.replace("_", ""), 16))
+    return done
+
+
+def universe():
+    """Every function of the EE code: (start, end, name) from
+    `generated/ee-symbols.tsv` (committed, so this works without the generated
+    code), named from `generated/functions.tsv` when the Ghidra list has it.
+    The symbol table also holds the small functions (stubs, thunks) that the
+    Ghidra list leaves out."""
+    names = {}
+    path = os.path.join(ROOT, "generated/functions.tsv")
+    if os.path.exists(path):
+        for line in open(path):
+            cols = line.rstrip("\n").split("\t")
             try:
-                ported.add(int(word[0], 16))
+                names[int(cols[0], 16)] = cols[2] if len(cols) > 2 else ""
             except ValueError:
                 pass
+    rows = []
+    for line in open(os.path.join(ROOT, "generated/ee-symbols.tsv")):
+        cols = line.rstrip("\n").split("\t")
+        if line.startswith("#") or len(cols) < 3:
+            continue
+        try:
+            rows.append((int(cols[1], 16), int(cols[2], 16)))
+        except ValueError:
+            continue
+    rows.sort()
+    return [(s, e, names.get(s, "")) for s, e in rows]
+
+
+def groups_of(rows, mapped, rust):
+    """Group of each function: its purpose group, ported directory or name
+    prefix; an unnamed small function takes the group of the nearest named
+    function before it (a stub sits next to the code it belongs to)."""
+    out, last = {}, ENGINE
+    for start, _end, name in rows:
+        g = mapped.get(start)
+        if g is None and (name or rust.get(start)):
+            g = classify(name, None, rust.get(start))
+        if g is None:
+            g = last
+        else:
+            last = g
+        out[start] = g
+    return out
+
+
+def counts():
+    ported = registered()
     mapped, rust = purpose_groups(), rust_dirs()
+    rows = universe()
+    group = groups_of(rows, mapped, rust)
     # [functions done, functions, bytes done, bytes] overall and per group
     stats = {g: [0, 0, 0, 0] for g in ["All"] + GROUPS}
-    for line in open(os.path.join(ROOT, "generated/functions.tsv")):
-        cols = line.rstrip("\n").split("\t")
-        start, end = int(cols[0], 16), int(cols[1], 16)
-        name = cols[2] if len(cols) > 2 else ""
+    for start, end, _name in rows:
         done = start in ported
-        for g in ("All", mapped.get(start) or classify(name, None, rust.get(start))):
+        for g in ("All", group[start]):
             s = stats[g]
             s[1] += 1
             s[3] += end - start

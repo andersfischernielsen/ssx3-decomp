@@ -428,42 +428,6 @@ pub fn input_map_init(c: &mut Cpu) {
     })
 }
 
-/// `void InputMap_CreateParser(InputMap* self, name, arg)` (0x320db0):
-/// allocate a 0x109ec-byte parser from the game heap and construct it.
-pub fn input_map_create_parser(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 26;
-        open(c, 0x40);
-        c.g[A3][0] = 0u64;
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[S0][0] = c.g[A1][0];
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[S2][0] = c.g[A0][0];
-        c.g[S1][0] = c.g[A2][0];
-        c.g[A1][0] = 0x490000;
-        c.g[A0][0] = 0x10000;
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x22f0));
-        c.g[A0][0] = c.g[A0][0] | 0x9ec;
-        c.g[RA][0] = sx(0x0032_0dec);
-        c.g[A2][0] = 0x100;
-        call_ptr(c, 0x0031_7d70, 0x0032_0dec)?;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[S1][0];
-        c.g[RA][0] = sx(0x0032_0dfc);
-        c.g[A0][0] = c.g[V0][0];
-        call_ptr(c, 0x0032_1428, 0x0032_0dfc)?;
-        c.sw((c.g[S2][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        close(c, 0x40);
-        Ok(())
-    })
-}
-
 /// `void InputParser_Error(InputParser* self, const char* fmt, ...)`
 /// (0x321500): format the parser's name and the message into a local buffer
 /// and flag the parser as failed.
@@ -1185,78 +1149,6 @@ pub(crate) const COMPILE_BINDINGS: [(u32, u32, &str); 205] = [
     (0x00227bcc, 0x0047a7c8, "ReplayTimeLine"),
 ];
 
-/// `void InputMap_LoadFromFile(void *self, const char *path)` (0x226b60),
-/// `cSSXApp_loadInputMap` in the reference. Reads the map file at `path`
-/// (its `#include`s expanded) into a new 0x18-byte `InputMap` initialised for
-/// 205 bindings, frees the text, compiles the bindings and purges the file.
-/// Returns the map in v0.
-///
-/// Not registered in `OVERRIDES`: the first callee,
-/// `cInputPreProcessor_loadFileSize` (0x325f48, `InputPreproc_Run` in the
-/// generated code), reads the file through the resumable preprocessor. It has
-/// no override slot, so a test cannot fake it, and running it on test data
-/// does not stay bounded.
-pub fn input_map_load_from_file(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x40);
-        c.g[A0][0] = c.g[SP][0];
-        frame.save(c, S1, 0x30);
-        frame.save_ra(c, 0x20);
-        // `size` out-parameter in the frame.
-        c.g[A2][0] = sx(frame.at(c, 0x10));
-        call_ptr(c, 0x0032_5f48, 0x0022_6b7c)?;
-        c.g[S1][0] = c.g[V0][0];
-
-        // `new InputMap` (0x18 bytes, tagged str_InputMap), then `init(205)`.
-        c.g[A2][0] = 0;
-        c.g[A3][0] = 0;
-        c.g[A1][0] = STR_INPUT_MAP;
-        c.g[A0][0] = 0x18;
-        call_ptr(c, 0x0031_7d70, 0x0022_6b98)?;
-        c.g[S0][0] = c.g[V0][0];
-        c.g[A1][0] = 0xcd;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0032_0ca0, 0x0022_6ba8)?;
-
-        // loadMapFile(map, data, size): the size is read back from the frame.
-        c.g[A2][0] = Addr(frame.at(c, 0x10)).lw(c);
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[S1][0];
-        call_ptr(c, 0x0032_0db0, 0x0022_6bb8)?;
-
-        // Free the text when the loader returned one.
-        c.g[A2][0] = 0x0048_0000;
-        if c.g[S1][0] != 0 {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, 0x0031_7e98, 0x0022_6bc8)?;
-            c.g[A2][0] = 0x0048_0000;
-        }
-        c.cycles += 1032;
-
-        // compileMap(map, index, name) for every binding; a1 and a2 are left
-        // as the last call set them.
-        for (index, &(ret, name, _)) in COMPILE_BINDINGS.iter().enumerate() {
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = index as u64;
-            c.g[A2][0] = sx(name);
-            call_ptr(c, 0x0032_0e18, ret)?;
-        }
-
-        // purgeMapFile(map); the result is the map.
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0032_0f10, 0x0022_7bd4)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S0, 0x40);
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `EA_MemFree(void*)` (0x317e98).
 pub(crate) const IM_EA_MEM_FREE: Callee = Callee {
     addr: 0x0031_7e98,
@@ -1520,7 +1412,7 @@ pub fn input_parser_skip_statement(c: &mut Cpu) {
 /// generated body (at install: its `__generated` alias).
 pub fn input_parser_free_node(c: &mut Cpu) {
     if c.pc != 0x00321638 {
-        return ee::s10::f_00321638__generated(c);
+        return input_parser_free_node_resume(c);
     }
     guest(c, |c| {
         'b_3216d4: {
@@ -1656,6 +1548,164 @@ pub fn input_parser_free_node(c: &mut Cpu) {
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
         c.pc = t;
         return Ok(());
+    });
+}
+
+/// Native resume of `input_parser_free_node` (converted from the `entries` body): any entry
+/// other than 0x00321638, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn input_parser_free_node_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x00321638 => {
+                    c.cycles += 7;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[S0][0] = c.g[A1][0];
+                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+                    let t = c.g[S0][0] == 0u64;
+                    c.g[S1][0] = c.g[A0][0];
+                    if t {
+                        pc = 0x003216d4;
+                        continue;
+                    }
+                    pc = 0x00321654;
+                    continue;
+                }
+                0x00321654 => {
+                    c.cycles += 4;
+                    c.g[V1][0] = c.lw(c.g[S0][0] as u32);
+                    c.g[V0][0] = (c.g[V1][0] < 0x22u64) as u64;
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[V0][0] = 0x490000;
+                    if t {
+                        pc = 0x003216c8;
+                        continue;
+                    }
+                    pc = 0x00321664;
+                    continue;
+                }
+                0x00321664 => {
+                    c.cycles += 6;
+                    c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x22b0));
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                    c.g[A0][0] = c.lw(c.g[V1][0] as u32);
+                    let t = c.g[A0][0] as u32;
+
+                    pc = t;
+                    continue;
+                }
+                0x0032167c => {
+                    c.cycles += 2;
+                    let t = true;
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                    if t {
+                        pc = 0x00321694;
+                        continue;
+                    }
+                    pc = 0x00321684;
+                    continue;
+                }
+                0x00321684 => {
+                    c.cycles += 4;
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                    c.g[RA][0] = sx(0x00321690);
+                    c.g[A0][0] = c.g[S1][0];
+                    Callee {
+                        addr: 0x00321638,
+                        f: ee::s10::InputParser_FreeNode,
+                    }
+                    .call(c, 0x00321690)?;
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
+                    pc = 0x00321694;
+                    continue;
+                }
+                0x00321694 => {
+                    c.cycles += 4;
+                    c.g[RA][0] = sx(0x0032169c);
+                    c.g[A0][0] = c.g[S1][0];
+                    Callee {
+                        addr: 0x00321638,
+                        f: ee::s10::InputParser_FreeNode,
+                    }
+                    .call(c, 0x0032169c)?;
+                    let t = true;
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xe0));
+                    if t {
+                        pc = 0x003216cc;
+                        continue;
+                    }
+                    pc = 0x003216a4;
+                    continue;
+                }
+                0x003216a4 => {
+                    c.cycles += 9;
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                    c.g[RA][0] = sx(0x003216b0);
+                    c.g[A0][0] = c.g[S1][0];
+                    Callee {
+                        addr: 0x00321638,
+                        f: ee::s10::InputParser_FreeNode,
+                    }
+                    .call(c, 0x003216b0)?;
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
+                    c.g[RA][0] = sx(0x003216bc);
+                    c.g[A0][0] = c.g[S1][0];
+                    Callee {
+                        addr: 0x00321638,
+                        f: ee::s10::InputParser_FreeNode,
+                    }
+                    .call(c, 0x003216bc)?;
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
+                    c.g[RA][0] = sx(0x003216c8);
+                    c.g[A0][0] = c.g[S1][0];
+                    Callee {
+                        addr: 0x00321638,
+                        f: ee::s10::InputParser_FreeNode,
+                    }
+                    .call(c, 0x003216c8)?;
+                    pc = 0x003216c8;
+                    continue;
+                }
+                0x003216c8 => {
+                    c.cycles += 1;
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xe0));
+                    pc = 0x003216cc;
+                    continue;
+                }
+                0x003216cc => {
+                    c.cycles += 2;
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x4), c.g[V0][0]);
+                    c.sw((c.g[S1][0] as u32).wrapping_add(0xe0), c.g[S0][0]);
+                    pc = 0x003216d4;
+                    continue;
+                }
+                0x003216d4 => {
+                    c.cycles += 5;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x00321638, 0x003216e8);
+                    return Ok(());
+                }
+            }
+        }
     });
 }
 
