@@ -15,7 +15,7 @@ environment; see the README).
   bundle is signed ad hoc).
 - Linux: `dist/ssx3-linux-<arch>`, one file: the pack appended to the
   executable, which reads it back from itself.
-- Windows: `dist\ssx3-windows-<arch>.exe`, one file, the same way.
+- Windows: `dist\\ssx3-windows-<arch>.exe`, one file, the same way.
 
 The icon is the game's own SSX 3 logo (tools/bundle_icon.py): the app's
 icon on macOS, compiled into the executable on Windows; the window sets it

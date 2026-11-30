@@ -3,17 +3,16 @@
 
 use crate::abi;
 use crate::abi::r32;
+use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
-use crate::call::Flow;
+use crate::call::Callee;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::worldpainter::quadtree::create_with;
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
-#[cfg(test)]
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -44,6 +43,26 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x002d_1d10,
         halo_modifier_draw_quad_2,
         "HaloModifier_DrawQuad",
+    ),
+    (
+        0x002d_1cf0,
+        world_get_avalanche_matrix,
+        "World_GetAvalancheMatrix",
+    ),
+    (
+        0x002d_2948,
+        ssx_stats_man_debug_printf,
+        "SSXStatsMan_DebugPrintf",
+    ),
+    (
+        0x002d_2988,
+        ssxstatsman_static_init_destroy,
+        "SSXStatsMan_StaticInitDestroy",
+    ),
+    (
+        0x002d_4060,
+        ssx_stats_man_global_ctors,
+        "SSXStatsMan_GlobalCtors",
     ),
 ];
 
@@ -182,273 +201,7 @@ pub fn stats_process_update_stub(c: &mut Cpu) {
     abi::ret(c);
 }
 
-pub(crate) mod halo {
-
-    /// Render context: current packet write pointer.
-    pub const PACKET: u32 = 0xe84;
-
-    /// Render context / world: vtable.
-    pub const VTABLE: u32 = 0x10d8;
-
-    /// Render context: per-blend-mode halfwords (`(mode + 0x25) * 4 + 0xf50`).
-    pub const MODE_WORDS: u32 = 0xf50;
-
-    /// vtable slots {delta (i16), fn}: world "skip draw" test, quad draw
-    /// with UV scale, quad draw.
-    pub const SLOT_SKIP: u32 = 0x2d8;
-
-    pub const SLOT_DRAW_SCALED: u32 = 0x278;
-
-    pub const SLOT_DRAW: u32 = 0x270;
-
-    /// The GS register-set template copied into the packet (0x14 bytes).
-    pub const TEMPLATE: u32 = 0x0050_1420;
-}
-
-/// `void HaloModifier_DrawQuad(const Vec4* pos, const Vec4* colour, int mode,
-/// float size /* f12 */, float stretch /* f13 */)` (0x2d1d10): draw one halo
-/// sprite unless the world's skip test (vtable slot 0x2d8) says no. Pushes
-/// a 0x14-byte register template onto the render packet, patches its
-/// fields (alpha/blend setup, the mode's halfword), then draws: a plain
-/// unit quad when `stretch` is 0, else a quad stretched by `stretch *
-/// k` (k at gp-0x3f98), and for modes 1 and 4 a second, mirrored one
-/// (`-stretch * k`). Pops the template again.
-pub fn halo_modifier_draw_quad(c: &mut Cpu) {
-    use halo::*;
-    guest(c, |c| {
-        let gp = r32(c, GP);
-        c.cycles += 28;
-        let frame = Frame::open(c, 0x120);
-        let world = Addr(gp.wrapping_sub(0x854)).lw(c);
-        c.g[A3][0] = world;
-        frame.save(c, S0, 0xe0);
-        frame.save(c, S2, 0xc0);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save(c, S3, 0xb0);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save_fpr(c, 23, 0x108);
-        c.g[S3][0] = c.g[A2][0];
-        frame.save_fpr(c, 22, 0x100);
-        let stretch = abi::farg(c, 1);
-        c.f[23] = stretch.0;
-        frame.save(c, S1, 0xd0);
-        c.f[22] = c.f[12]; // size
-        frame.save(c, S4, 0xa0);
-        c.g[A1][0] = c.g[S2][0];
-        frame.save(c, S5, 0x90);
-        frame.save(c, S6, 0x80);
-        frame.save_ra(c, 0x70);
-        frame.save_fpr(c, 24, 0x110);
-        frame.save_fpr(c, 21, 0xf8);
-        frame.save_fpr(c, 20, 0xf0);
-        // world->ShouldSkipHalo(pos)
-        let vt = Addr((world as u32).wrapping_add(VTABLE)).lw(c);
-        c.g[V1][0] = vt;
-        let delta = Addr((vt as u32).wrapping_add(SLOT_SKIP)).lh(c);
-        c.g[A0][0] = delta;
-        let f = Addr((vt as u32).wrapping_add(SLOT_SKIP + 4)).lw(c);
-        c.g[V0][0] = f;
-        c.g[A0][0] = sx((world as u32).wrapping_add(delta as u32));
-        call_ptr(c, f as u32, 0x002d_1d78)?;
-        if c.g[V0][0] != 0 {
-            frame.restore(c, S0, 0xe0);
-        } else {
-            halo_push_and_draw(c, frame, gp, stretch)?;
-            // Pop the template.
-            c.cycles += 3;
-            c.g[V0][0] = sx(r32(c, V0).wrapping_sub(0x14));
-            let ctx = r32(c, S1);
-            Addr(ctx.wrapping_add(PACKET)).sw(c, c.g[V0][0]);
-            frame.restore(c, S0, 0xe0);
-        }
-        c.cycles += 14;
-        frame.restore(c, S1, 0xd0);
-        frame.restore(c, S2, 0xc0);
-        frame.restore(c, S3, 0xb0);
-        frame.restore(c, S4, 0xa0);
-        frame.restore(c, S5, 0x90);
-        frame.restore(c, S6, 0x80);
-        frame.restore_ra(c, 0x70);
-        frame.restore_fpr(c, 24, 0x110);
-        frame.restore_fpr(c, 23, 0x108);
-        frame.restore_fpr(c, 22, 0x100);
-        frame.restore_fpr(c, 21, 0xf8);
-        frame.restore_fpr(c, 20, 0xf0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// The body of `HaloModifier_DrawQuad` after the skip test: push and patch
-/// the template, draw. Leaves the packet pointer in v0.
-pub(crate) fn halo_push_and_draw(c: &mut Cpu, frame: Frame, gp: u32, stretch: FpuF32) -> Flow {
-    use halo::*;
-    c.cycles += 98;
-    // The colour onto the stack (w, x, y, z order of the loads).
-    let colour = Addr(r32(c, S0));
-    c.f[3] = colour.off(8).read_fpu(c).0;
-    c.g[A0][0] = 0x50_0000;
-    c.f[0] = colour.off(0xc).read_fpu(c).0;
-    c.g[A1][0] = 0xffff_ffff_ffbf_ffff;
-    c.f[1] = colour.read_fpu(c).0;
-    c.f[2] = colour.off(4).read_fpu(c).0;
-    c.g[T4][0] = 0x40_0000;
-    c.swc1(0, frame.at(c, 0));
-    c.g[T5][0] = 0xffff_ffff_ffff_fffc;
-    c.swc1(1, frame.at(c, 4));
-    c.g[A3][0] = 0xffff_ffff_e000_03ff;
-    c.swc1(2, frame.at(c, 8));
-    c.swc1(3, frame.at(c, 0xc));
-    c.g[T6][0] = 0xffff_ffff_ffff_ff83;
-    let ctx = Addr(gp.wrapping_add(0x2a90)).lw(c);
-    c.g[S1][0] = ctx;
-    let ctx = Addr(ctx as u32);
-    c.g[T7][0] = 0xffff_ffff_ffff_fc1f;
-    c.g[S0][0] = 0x80_0000;
-    let packet = ctx.off(PACKET).lw(c);
-    c.g[V0][0] = packet;
-    c.g[T0][0] = 0xffff_ffff_fe7f_ffff;
-    // Duplicate the last 0x14 bytes of the packet.
-    let p = Addr(packet as u32);
-    c.g[V1][0] = p.read_u64_unaligned(c);
-    c.g[A2][0] = p.off(8).read_u64_unaligned(c);
-    c.g[T2][0] = p.off(0x10).lw(c);
-    p.off(0x14).write_u64_unaligned(c, c.g[V1][0]);
-    p.off(0x1c).write_u64_unaligned(c, c.g[A2][0]);
-    p.off(0x24).sw(c, c.g[T2][0]);
-    c.g[T1][0] = 0xffff_ffff_ffcf_ffff;
-    c.g[T3][0] = 0xffff_ffff_fff0_0fff;
-    c.g[T2][0] = 0x1_4000;
-    // Advance the packet and copy the template over the new entry.
-    let packet = ctx.off(PACKET).lw(c);
-    c.g[V1][0] = packet;
-    let p = Addr(packet as u32);
-    c.f[21] = 0;
-    c.g[V0][0] = sx(p.0.wrapping_add(0x14));
-    let mode_word = ctx.0.wrapping_add(r32(c, S3).wrapping_add(0x25) << 2);
-    ctx.off(PACKET).sw(c, c.g[V0][0]);
-    c.g[A2][0] = sx(mode_word);
-    let template = Addr(TEMPLATE);
-    c.g[S4][0] = sx(TEMPLATE);
-    c.g[S5][0] = template.read_u64_unaligned(c);
-    c.g[S6][0] = template.off(8).read_u64_unaligned(c);
-    c.g[V0][0] = template.off(0x10).lw(c);
-    p.off(0x14).write_u64_unaligned(c, c.g[S5][0]);
-    p.off(0x1c).write_u64_unaligned(c, c.g[S6][0]);
-    p.off(0x24).sw(c, c.g[V0][0]);
-    let plain = stretch.eq_s(FpuF32::ZERO);
-    abi::set_fcc(c, plain);
-    // Patch the new entry's words: (pointer register, offset, and, or).
-    const EDITS: [(usize, u32, u64, u64); 8] = [
-        (A0, 0x4, 0xffff_ffff_ffbf_ffff, 0x40_0000),
-        (V1, 0x4, 0xffff_ffff_ffff_fffc, 0),
-        (A0, 0x8, 0xffff_ffff_e000_03ff, 0),
-        (V1, 0x4, 0xffff_ffff_ffff_ff83, 0x1c),
-        (A0, 0x8, 0xffff_ffff_ffff_fc1f, 0x100),
-        (A1, 0x4, 0xffff_ffff_fe7f_ffff, 0x80_0000),
-        (V1, 0x4, 0xffff_ffff_ffcf_ffff, 0),
-        (A0, 0x4, 0xffff_ffff_fff0_0fff, 0x1_4000),
-    ];
-    for &(reg, off, and, or) in EDITS.iter() {
-        let entry = ctx.off(PACKET).lw(c);
-        c.g[reg][0] = entry;
-        let at = Addr((entry as u32).wrapping_add(off));
-        c.g[V0][0] = (at.lw(c) & and) | or;
-        at.sw(c, c.g[V0][0]);
-    }
-    c.g[V1][0] = Addr(mode_word.wrapping_add(MODE_WORDS)).lw(c);
-    c.g[V0][0] = ctx.off(PACKET).lw(c);
-    Addr(r32(c, V0).wrapping_add(0x10)).sh(c, c.g[V1][0]);
-
-    if plain {
-        // A unit quad: size x size, uv (0, 0)-(1, 1).
-        c.cycles += 19;
-        let vt = ctx.off(VTABLE).lw(c);
-        c.g[V1][0] = vt;
-        c.g[A1][0] = c.g[S2][0];
-        c.g[AT][0] = 0x3f80_0000;
-        c.f[0] = FpuF32::ONE.0;
-        c.g[A2][0] = sx(frame.at(c, 0x10));
-        let delta = Addr((vt as u32).wrapping_add(SLOT_DRAW)).lh(c);
-        c.g[A3][0] = sx(frame.at(c, 0x20));
-        c.swc1(22, frame.at(c, 0x14));
-        c.g[T0][0] = sx(frame.at(c, 0x60));
-        c.swc1(21, frame.at(c, 0x24));
-        c.g[A0][0] = sx(ctx.0.wrapping_add(delta as u32));
-        c.swc1(0, frame.at(c, 0x64));
-        c.swc1(22, frame.at(c, 0x10));
-        c.swc1(21, frame.at(c, 0x20));
-        c.swc1(0, frame.at(c, 0x60));
-        let f = Addr((vt as u32).wrapping_add(SLOT_DRAW + 4)).lw(c);
-        c.g[V0][0] = f;
-        c.g[T1][0] = c.g[SP][0];
-        call_ptr(c, f as u32, 0x002d_2010)?;
-        c.g[V0][0] = ctx.off(PACKET).lw(c);
-        return Ok(());
-    }
-    // Stretched quad, scale stretch * k.
-    c.cycles += 25;
-    let vt = ctx.off(VTABLE).lw(c);
-    c.g[V1][0] = vt;
-    c.g[S0][0] = sx(frame.at(c, 0x10));
-    c.g[AT][0] = 0x3f80_0000;
-    let one = FpuF32::ONE;
-    c.f[20] = one.0;
-    c.g[A1][0] = c.g[S2][0];
-    c.g[A0][0] = Addr((vt as u32).wrapping_add(SLOT_DRAW_SCALED)).lh(c);
-    c.g[A2][0] = c.g[S0][0];
-    let k = Addr(gp.wrapping_sub(0x3f98)).read_fpu(c);
-    c.f[24] = k.0;
-    c.g[A3][0] = sx(frame.at(c, 0x20));
-    c.swc1(22, frame.at(c, 0x10));
-    c.g[A0][0] = sx(ctx.0.wrapping_add(r32(c, A0)));
-    c.swc1(22, frame.at(c, 0x14));
-    c.f[12] = (stretch * k).0;
-    c.swc1(21, frame.at(c, 0x20));
-    c.g[T0][0] = sx(frame.at(c, 0x30));
-    c.swc1(21, frame.at(c, 0x24));
-    c.g[T1][0] = c.g[SP][0];
-    c.swc1(20, frame.at(c, 0x30));
-    c.swc1(20, frame.at(c, 0x34));
-    let f = Addr((vt as u32).wrapping_add(SLOT_DRAW_SCALED + 4)).lw(c);
-    c.g[V0][0] = f;
-    c.g[T2][0] = 1;
-    call_ptr(c, f as u32, 0x002d_1f60)?;
-    c.g[V1][0] = 1;
-    c.g[V0][0] = 4;
-    let mut mirrored = c.g[S3][0] == 1;
-    if !mirrored {
-        c.cycles += 2;
-        mirrored = c.g[S3][0] == 4;
-    }
-    if mirrored {
-        // The mirrored half: scale -stretch * k.
-        c.cycles += 21;
-        let vt = ctx.off(VTABLE).lw(c);
-        c.g[V1][0] = vt;
-        let neg = -stretch;
-        c.g[A1][0] = c.g[S2][0];
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A0][0] = Addr((vt as u32).wrapping_add(SLOT_DRAW_SCALED)).lh(c);
-        c.g[A3][0] = sx(frame.at(c, 0x40));
-        c.swc1(22, frame.at(c, 0x14));
-        c.f[12] = (neg * k).0;
-        c.swc1(21, frame.at(c, 0x44));
-        c.g[A0][0] = sx(ctx.0.wrapping_add(r32(c, A0)));
-        c.swc1(20, frame.at(c, 0x54));
-        c.g[T0][0] = sx(frame.at(c, 0x50));
-        c.swc1(22, frame.at(c, 0x10));
-        c.g[T1][0] = c.g[SP][0];
-        c.swc1(21, frame.at(c, 0x40));
-        c.swc1(20, frame.at(c, 0x50));
-        let f = Addr((vt as u32).wrapping_add(SLOT_DRAW_SCALED + 4)).lw(c);
-        c.g[V0][0] = f;
-        c.g[T2][0] = 1;
-        call_ptr(c, f as u32, 0x002d_1fc0)?;
-    }
-    c.g[V0][0] = ctx.off(PACKET).lw(c);
-    Ok(())
-}
+pub(crate) mod halo {}
 
 // ---------------------------------------------------- HaloModifier_DrawQuad
 
@@ -714,6 +467,982 @@ pub fn halo_modifier_draw_quad_2(c: &mut Cpu) {
     }
 }
 
+/// `SSXStatsMan_DebugPrintf` (0x002d_2948): straight-line leaf: 11 store(s). Mechanical port of the generated body.
+pub fn ssx_stats_man_debug_printf(c: &mut Cpu) {
+    c.cycles += 15;
+    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x80));
+    c.g[V0][0] = c.g[A0][0];
+    c.sd((c.g[SP][0] as u32).wrapping_add(0x48), c.g[A1][0]);
+    c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[A2][0]);
+    c.sd((c.g[SP][0] as u32).wrapping_add(0x58), c.g[A3][0]);
+    c.sd((c.g[SP][0] as u32).wrapping_add(0x60), c.g[T0][0]);
+    c.sd((c.g[SP][0] as u32).wrapping_add(0x68), c.g[T1][0]);
+    c.sd((c.g[SP][0] as u32).wrapping_add(0x70), c.g[T2][0]);
+    c.sd((c.g[SP][0] as u32).wrapping_add(0x78), c.g[T3][0]);
+    c.swc1(12, (c.g[SP][0] as u32).wrapping_add(0x38));
+    c.swc1(14, (c.g[SP][0] as u32).wrapping_add(0x3c));
+    c.swc1(16, (c.g[SP][0] as u32).wrapping_add(0x40));
+    c.swc1(18, (c.g[SP][0] as u32).wrapping_add(0x44));
+    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x80));
+    ret(c);
+}
+
+/// `void SSXStatsMan_StaticInitDestroy(int init, int mode)` (0x2d2988): when
+/// `mode == 0xffff` and `init != 0`, fills the SSXStatsMan static tables
+/// (0x4d4da0..0x4d4f10 float/int defaults from the gp literal pool, plus the
+/// gp+0x2360.. byte and word slots); otherwise it does nothing. The body is a
+/// flat run of about 900 loads and stores whose scratch registers (t0-t7,
+/// s0-s6, a0-a3, f0-f18) are part of the contract, so it is transcribed from
+/// the generated text by script, with the store and cycle counts checked.
+pub fn ssxstatsman_static_init_destroy(c: &mut Cpu) {
+    'b_2d3758: {
+        c.cycles += 12;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x90));
+        c.g[V0][0] = 0xffff;
+        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x80));
+        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x70));
+        c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x60));
+        c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x50));
+        c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x40));
+        c.sq(21, (c.g[SP][0] as u32).wrapping_add(0x30));
+        c.sq(22, (c.g[SP][0] as u32).wrapping_add(0x20));
+        c.sq(23, (c.g[SP][0] as u32).wrapping_add(0x10));
+        let t = c.g[A1][0] != c.g[V0][0];
+        c.sq(30, c.g[SP][0] as u32);
+        if t {
+            break 'b_2d3758;
+        } else {
+            c.cycles += 2;
+            let t = c.g[A0][0] == 0u64;
+            c.g[V0][0] = 0x4d0000;
+            if t {
+                break 'b_2d3758;
+            } else {
+                c.cycles += 870;
+                c.lwc1(8, (c.g[GP][0] as u32).wrapping_sub(0x3f94));
+                c.lwc1(9, (c.g[GP][0] as u32).wrapping_sub(0x3f90));
+                c.g[A1][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4da0));
+                c.lwc1(10, (c.g[GP][0] as u32).wrapping_sub(0x3f8c));
+                c.g[T5][0] = 0x4d0000;
+                c.g[T6][0] = 0x4d0000;
+                c.g[T7][0] = 0x4d0000;
+                c.lwc1(6, (c.g[GP][0] as u32).wrapping_sub(0x3f88));
+                c.g[V0][0] = sx((c.g[T7][0] as u32).wrapping_add(0x4dd0));
+                c.swc1(8, (c.g[T5][0] as u32).wrapping_add(0x4db0));
+                c.g[S2][0] = 0x4d0000;
+                c.swc1(9, (c.g[T6][0] as u32).wrapping_add(0x4dc0));
+                c.g[T0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x4df0));
+                c.swc1(10, (c.g[T7][0] as u32).wrapping_add(0x4dd0));
+                c.g[S1][0] = 0x4d0000;
+                c.lwc1(4, (c.g[GP][0] as u32).wrapping_sub(0x3f84));
+                c.g[S3][0] = 0x4d0000;
+                c.swc1(6, (c.g[V0][0] as u32).wrapping_add(0xc));
+                c.g[V1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x4de0));
+                c.lwc1(7, (c.g[GP][0] as u32).wrapping_sub(0x3f80));
+                c.g[A0][0] = sx((c.g[S3][0] as u32).wrapping_add(0x4e00));
+                c.lwc1(5, (c.g[GP][0] as u32).wrapping_sub(0x3f7c));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(4, (c.g[S2][0] as u32).wrapping_add(0x4df0));
+                c.g[T7][0] = sx((c.g[S6][0] as u32).wrapping_add(0x4e60));
+                c.swc1(7, (c.g[S1][0] as u32).wrapping_add(0x4de0));
+                c.g[S2][0] = 0x4d0000;
+                c.swc1(5, (c.g[S3][0] as u32).wrapping_add(0x4e00));
+                c.g[S1][0] = sx((c.g[S2][0] as u32).wrapping_add(0x4e80));
+                c.lwc1(2, (c.g[GP][0] as u32).wrapping_sub(0x3f78));
+                c.g[S3][0] = 0x4d0000;
+                c.lwc1(1, (c.g[GP][0] as u32).wrapping_sub(0x3f74));
+                c.g[S2][0] = sx((c.g[S3][0] as u32).wrapping_add(0x4e90));
+                c.swc1(2, (c.g[A0][0] as u32).wrapping_add(0xc));
+                c.g[T3][0] = 0x4d0000;
+                c.g[S6][0] = 0x4d0000;
+                c.g[AT][0] = 0x3f800000;
+                c.mtc1(1, 0);
+                c.swc1(1, (c.g[T3][0] as u32).wrapping_add(0x4e20));
+                c.g[T4][0] = sx((c.g[T3][0] as u32).wrapping_add(0x4e20));
+                c.g[S3][0] = sx((c.g[S6][0] as u32).wrapping_add(0x4ea0));
+                c.lwc1(3, (c.g[GP][0] as u32).wrapping_sub(0x3f70));
+                c.g[AT][0] = 0x3f000000;
+                c.mtc1(1, 16);
+                c.g[S6][0] = 0x4d0000;
+                c.g[T3][0] = 0x4d0000;
+                c.swc1(3, (c.g[S6][0] as u32).wrapping_add(0x4e10));
+                c.swc1(0, (c.g[T3][0] as u32).wrapping_add(0x4da0));
+                c.g[A3][0] = sx((c.g[T5][0] as u32).wrapping_add(0x4db0));
+                c.swc1(16, (c.g[A1][0] as u32).wrapping_add(0xc));
+                c.g[T1][0] = sx((c.g[T6][0] as u32).wrapping_add(0x4dc0));
+                c.sw((c.g[A3][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[T2][0] = 0x4d0000;
+                c.lwc1(17, (c.g[GP][0] as u32).wrapping_sub(0x3f6c));
+                c.g[A2][0] = sx((c.g[T2][0] as u32).wrapping_add(0x4e10));
+                c.lwc1(18, (c.g[GP][0] as u32).wrapping_sub(0x3f68));
+                c.g[S5][0] = 0x4d0000;
+                c.sw((c.g[T1][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[T2][0] = sx((c.g[S5][0] as u32).wrapping_add(0x4e30));
+                c.lwc1(12, (c.g[GP][0] as u32).wrapping_sub(0x3f64));
+                c.g[S4][0] = 0x4d0000;
+                c.lwc1(13, (c.g[GP][0] as u32).wrapping_sub(0x3f60));
+                c.g[T5][0] = sx((c.g[S4][0] as u32).wrapping_add(0x4e40));
+                c.swc1(17, (c.g[V0][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(18, (c.g[V0][0] as u32).wrapping_add(0x8));
+                c.g[T6][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4e50));
+                c.swc1(12, (c.g[V1][0] as u32).wrapping_add(0x4));
+                c.g[V0][0] = 0x4d0000;
+                c.swc1(13, (c.g[V1][0] as u32).wrapping_add(0x8));
+                c.g[T3][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4ef0));
+                c.sw((c.g[V1][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[V0][0] = 0x4d0000;
+                c.lwc1(14, (c.g[GP][0] as u32).wrapping_sub(0x3f5c));
+                c.g[V1][0] = 0x4d0000;
+                c.lwc1(15, (c.g[GP][0] as u32).wrapping_sub(0x3f58));
+                c.g[S7][0] = sx((c.g[V1][0] as u32).wrapping_add(0x4f30));
+                c.sw((c.g[T0][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[V1][0] = 0x4d0000;
+                c.lwc1(11, (c.g[GP][0] as u32).wrapping_sub(0x3f54));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(14, (c.g[A0][0] as u32).wrapping_add(0x4));
+                c.g[FP][0] = sx((c.g[S6][0] as u32).wrapping_add(0x4ee0));
+                c.swc1(15, (c.g[A0][0] as u32).wrapping_add(0x8));
+                c.swc1(11, (c.g[A2][0] as u32).wrapping_add(0x4));
+                c.g[A0][0] = 0x4d0000;
+                c.swc1(0, (c.g[A2][0] as u32).wrapping_add(0xc));
+                c.g[T9][0] = sx((c.g[A0][0] as u32).wrapping_add(0x4f40));
+                c.swc1(0, (c.g[A1][0] as u32).wrapping_add(0x4));
+                c.g[A0][0] = 0x4d0000;
+                c.swc1(0, (c.g[A1][0] as u32).wrapping_add(0x8));
+                c.swc1(0, (c.g[A3][0] as u32).wrapping_add(0x4));
+                c.g[A1][0] = 0x4d0000;
+                c.swc1(0, (c.g[A3][0] as u32).wrapping_add(0x8));
+                c.g[T8][0] = sx((c.g[A1][0] as u32).wrapping_add(0x4f50));
+                c.swc1(0, (c.g[T1][0] as u32).wrapping_add(0x4));
+                c.g[A1][0] = 0x4d0000;
+                c.swc1(0, (c.g[T1][0] as u32).wrapping_add(0x8));
+                c.swc1(0, (c.g[T0][0] as u32).wrapping_add(0x4));
+                c.g[T1][0] = 0x4d0000;
+                c.swc1(0, (c.g[T0][0] as u32).wrapping_add(0x8));
+                c.lwc1(19, (c.g[GP][0] as u32).wrapping_sub(0x3f50));
+                c.g[T0][0] = 0x4d0000;
+                c.swc1(0, (c.g[A2][0] as u32).wrapping_add(0x8));
+                c.lwc1(2, (c.g[GP][0] as u32).wrapping_sub(0x3f4c));
+                c.g[A2][0] = 0x4d0000;
+                c.swc1(19, (c.g[T4][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = sx((c.g[A2][0] as u32).wrapping_add(0x4fa0));
+                c.lwc1(1, (c.g[GP][0] as u32).wrapping_sub(0x3f48));
+                c.g[A2][0] = 0x4d0000;
+                c.swc1(2, (c.g[S5][0] as u32).wrapping_add(0x4e30));
+                c.g[A3][0] = sx((c.g[A2][0] as u32).wrapping_add(0x5140));
+                c.lwc1(7, (c.g[GP][0] as u32).wrapping_sub(0x3f44));
+                c.swc1(1, (c.g[T2][0] as u32).wrapping_add(0xc));
+                c.lwc1(3, (c.g[GP][0] as u32).wrapping_sub(0x3f40));
+                c.swc1(7, (c.g[T7][0] as u32).wrapping_add(0xc));
+                c.lwc1(4, (c.g[GP][0] as u32).wrapping_sub(0x3f3c));
+                c.lwc1(5, (c.g[GP][0] as u32).wrapping_sub(0x3f38));
+                c.swc1(3, (c.g[T4][0] as u32).wrapping_add(0x8));
+                c.sw((c.g[T4][0] as u32).wrapping_add(0xc), 0u64);
+                c.swc1(4, (c.g[T2][0] as u32).wrapping_add(0x4));
+                c.g[T4][0] = 0x4d0000;
+                c.swc1(5, (c.g[T2][0] as u32).wrapping_add(0x8));
+                c.swc1(0, (c.g[S4][0] as u32).wrapping_add(0x4e40));
+                c.g[T2][0] = c.g[T1][0];
+                c.swc1(0, (c.g[T5][0] as u32).wrapping_add(0xc));
+                c.g[T2][0] = sx((c.g[T2][0] as u32).wrapping_add(0x4e70));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4e50));
+                c.sw((c.g[T6][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(6, (c.g[GP][0] as u32).wrapping_sub(0x3f34));
+                c.swc1(0, (c.g[T0][0] as u32).wrapping_add(0x4e60));
+                c.swc1(6, (c.g[T7][0] as u32).wrapping_add(0x8));
+                c.g[T0][0] = c.g[A1][0];
+                c.swc1(0, (c.g[T1][0] as u32).wrapping_add(0x4e70));
+                c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_add(0x4eb0));
+                c.swc1(0, (c.g[T2][0] as u32).wrapping_add(0xc));
+                c.g[T1][0] = 0x4d0000;
+                c.swc1(0, (c.g[T4][0] as u32).wrapping_add(0x4e80));
+                c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0xc));
+                c.g[T4][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4e90));
+                c.sw((c.g[S2][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[V0][0] as u32).wrapping_add(0x4ea0));
+                c.swc1(0, (c.g[T5][0] as u32).wrapping_add(0x4));
+                c.swc1(0, (c.g[T5][0] as u32).wrapping_add(0x8));
+                c.sw((c.g[T6][0] as u32).wrapping_add(0x4), 0u64);
+                c.sw((c.g[T6][0] as u32).wrapping_add(0x8), 0u64);
+                c.swc1(7, (c.g[T7][0] as u32).wrapping_add(0x4));
+                c.g[T6][0] = c.g[T4][0];
+                c.swc1(0, (c.g[T2][0] as u32).wrapping_add(0x4));
+                c.g[T6][0] = sx((c.g[T6][0] as u32).wrapping_add(0x4ed0));
+                c.swc1(0, (c.g[T2][0] as u32).wrapping_add(0x8));
+                c.g[T7][0] = 0x4d0000;
+                c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x4));
+                c.g[T2][0] = c.g[T1][0];
+                c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x8));
+                c.g[T2][0] = sx((c.g[T2][0] as u32).wrapping_add(0x4ec0));
+                c.sw((c.g[S2][0] as u32).wrapping_add(0x4), 0u64);
+                c.sw((c.g[S2][0] as u32).wrapping_add(0x8), 0u64);
+                c.sw((c.g[S3][0] as u32).wrapping_add(0x4), 0u64);
+                c.g[S2][0] = 0x4d0000;
+                c.sw((c.g[S3][0] as u32).wrapping_add(0x8), 0u64);
+                c.g[V0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x5160));
+                c.lwc1(2, (c.g[GP][0] as u32).wrapping_sub(0x3f30));
+                c.g[S2][0] = 0x4d0000;
+                c.sw((c.g[S3][0] as u32).wrapping_add(0xc), 0u64);
+                c.lwc1(1, (c.g[GP][0] as u32).wrapping_sub(0x3f2c));
+                c.g[S3][0] = 0x4d0000;
+                c.swc1(2, (c.g[T3][0] as u32).wrapping_add(0xc));
+                c.g[A2][0] = c.g[S3][0];
+                c.swc1(1, (c.g[V1][0] as u32).wrapping_add(0x4f10));
+                c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x4f00));
+                c.swc1(0, (c.g[A1][0] as u32).wrapping_add(0x4eb0));
+                c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(0x5120));
+                c.swc1(0, (c.g[T0][0] as u32).wrapping_add(0xc));
+                c.g[A1][0] = 0x4d0000;
+                c.swc1(0, (c.g[T1][0] as u32).wrapping_add(0x4ec0));
+                c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(0x5180));
+                c.swc1(16, (c.g[T2][0] as u32).wrapping_add(0xc));
+                c.g[T0][0] = 0x4d0000;
+                c.swc1(0, (c.g[T4][0] as u32).wrapping_add(0x4ed0));
+                c.g[T2][0] = 0x4d0000;
+                c.swc1(16, (c.g[T6][0] as u32).wrapping_add(0xc));
+                c.g[T2][0] = sx((c.g[T2][0] as u32).wrapping_add(0x4f10));
+                c.swc1(0, (c.g[T7][0] as u32).wrapping_add(0x4ee0));
+                c.g[A1][0] = sx((c.g[T0][0] as u32).wrapping_add(0x51a0));
+                c.swc1(16, (c.g[FP][0] as u32).wrapping_add(0xc));
+                c.g[T1][0] = 0x4d0000;
+                c.lwc1(3, (c.g[GP][0] as u32).wrapping_sub(0x3f28));
+                c.g[T6][0] = 0x4d0000;
+                c.lwc1(4, (c.g[GP][0] as u32).wrapping_sub(0x3f24));
+                c.g[T0][0] = sx((c.g[T6][0] as u32).wrapping_add(0x51e0));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4ef0));
+                c.g[T7][0] = 0x4d0000;
+                c.swc1(3, (c.g[T3][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(4, (c.g[T3][0] as u32).wrapping_add(0x8));
+                c.g[T6][0] = 0x4d0000;
+                c.lwc1(5, (c.g[GP][0] as u32).wrapping_sub(0x3f20));
+                c.g[T3][0] = 0x4d0000;
+                c.swc1(0, (c.g[S3][0] as u32).wrapping_add(0x4f00));
+                c.g[T4][0] = c.g[T3][0];
+                c.lwc1(6, (c.g[GP][0] as u32).wrapping_sub(0x3f1c));
+                c.g[T4][0] = sx((c.g[T4][0] as u32).wrapping_add(0x4f20));
+                c.lwc1(7, (c.g[GP][0] as u32).wrapping_sub(0x3f18));
+                c.g[S3][0] = 0x4d0000;
+                c.swc1(5, (c.g[A2][0] as u32).wrapping_add(0x8));
+                c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_add(0x4eb0));
+                c.sw((c.g[A2][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[T6][0] = sx((c.g[T6][0] as u32).wrapping_add(0x4ec0));
+                c.swc1(6, (c.g[T2][0] as u32).wrapping_add(0x4));
+                c.g[A2][0] = sx((c.g[T1][0] as u32).wrapping_add(0x51c0));
+                c.swc1(7, (c.g[T2][0] as u32).wrapping_add(0x8));
+                c.g[T1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5200));
+                c.sw((c.g[T2][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[T3][0] as u32).wrapping_add(0x4f20));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4ed0));
+                c.swc1(0, (c.g[T4][0] as u32).wrapping_add(0xc));
+                c.g[T2][0] = sx((c.g[S2][0] as u32).wrapping_add(0x5220));
+                c.swc1(0, (c.g[T7][0] as u32).wrapping_add(0x4f30));
+                c.g[T4][0] = 0x4d0000;
+                c.swc1(0, (c.g[S3][0] as u32).wrapping_add(0x4));
+                c.g[T7][0] = 0x4d0000;
+                c.swc1(0, (c.g[S3][0] as u32).wrapping_add(0x8));
+                c.g[T3][0] = sx((c.g[T4][0] as u32).wrapping_add(0x5240));
+                c.swc1(16, (c.g[T6][0] as u32).wrapping_add(0x4));
+                c.g[S3][0] = 0x4d0000;
+                c.swc1(0, (c.g[T6][0] as u32).wrapping_add(0x8));
+                c.g[T5][0] = sx((c.g[T7][0] as u32).wrapping_add(0x5260));
+                c.swc1(16, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S2][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_add(0x4f00));
+                c.swc1(16, (c.g[FP][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[FP][0] as u32).wrapping_add(0x8));
+                c.g[T4][0] = sx((c.g[S2][0] as u32).wrapping_add(0x5280));
+                c.swc1(0, (c.g[S3][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4f20));
+                c.g[T7][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[T6][0] = sx((c.g[T7][0] as u32).wrapping_add(0x52a0));
+                c.g[S2][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.g[T7][0] = sx((c.g[S2][0] as u32).wrapping_add(0x52c0));
+                c.g[S0][0] = 0x4d0000;
+                c.g[S3][0] = 0x4d0000;
+                c.g[S2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5320));
+                c.g[S1][0] = sx((c.g[S3][0] as u32).wrapping_add(0x52e0));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(2, (c.g[GP][0] as u32).wrapping_sub(0x3f14));
+                c.g[S3][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5340));
+                c.swc1(0, (c.g[S7][0] as u32).wrapping_add(0x4));
+                c.lwc1(1, (c.g[GP][0] as u32).wrapping_sub(0x3f10));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(2, (c.g[T8][0] as u32).wrapping_add(0xc));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4f70));
+                c.lwc1(3, (c.g[GP][0] as u32).wrapping_sub(0x3f0c));
+                c.swc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.swc1(3, (c.g[S7][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = 0x4d0000;
+                c.sw((c.g[S7][0] as u32).wrapping_add(0xc), 0u64);
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4f40));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(4, (c.g[GP][0] as u32).wrapping_sub(0x3f08));
+                c.g[FP][0] = sx((c.g[S0][0] as u32).wrapping_add(0x53c0));
+                c.lwc1(5, (c.g[GP][0] as u32).wrapping_sub(0x3f04));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(6, (c.g[GP][0] as u32).wrapping_sub(0x3f00));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4f50));
+                c.lwc1(7, (c.g[GP][0] as u32).wrapping_sub(0x3efc));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4f60));
+                c.lwc1(8, (c.g[GP][0] as u32).wrapping_sub(0x3ef8));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4f60));
+                c.swc1(4, (c.g[T9][0] as u32).wrapping_add(0x4));
+                c.swc1(5, (c.g[T9][0] as u32).wrapping_add(0x8));
+                c.swc1(6, (c.g[T8][0] as u32).wrapping_add(0x4));
+                c.swc1(7, (c.g[T8][0] as u32).wrapping_add(0x8));
+                c.sw((c.g[T9][0] as u32).wrapping_add(0xc), 0u64);
+                c.swc1(8, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(9, (c.g[GP][0] as u32).wrapping_sub(0x3ef4));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4f70));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4f70));
+                c.lwc1(10, (c.g[GP][0] as u32).wrapping_sub(0x3ef0));
+                c.swc1(9, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(12, (c.g[GP][0] as u32).wrapping_sub(0x3eec));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4f80));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4f80));
+                c.lwc1(11, (c.g[GP][0] as u32).wrapping_sub(0x3ee8));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(4, (c.g[GP][0] as u32).wrapping_sub(0x3ee4));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4f90));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4f90));
+                c.lwc1(3, (c.g[GP][0] as u32).wrapping_sub(0x3ee0));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(2, (c.g[GP][0] as u32).wrapping_sub(0x3edc));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4fa0));
+                c.swc1(12, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(10, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4f60));
+                c.sw((c.g[S6][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S6][0] = 0x4d0000;
+                c.lwc1(1, (c.g[GP][0] as u32).wrapping_sub(0x3ed8));
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x4fb0));
+                c.swc1(11, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x4f70));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4f80));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x4f90));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4fb0));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(4, (c.g[S6][0] as u32).wrapping_add(0x4ff0));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5000));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(3, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5010));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(2, (c.g[S6][0] as u32).wrapping_add(0xc));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5030));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.lwc1(5, (c.g[GP][0] as u32).wrapping_sub(0x3ed4));
+                c.g[S0][0] = c.g[S6][0];
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x4fc0));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4fc0));
+                c.swc1(5, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S0][0] = c.g[S6][0];
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x4fd0));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4fd0));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x4fe0));
+                c.g[S0][0] = c.g[S6][0];
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4fe0));
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x4ff0));
+                c.sw((c.g[S6][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(6, (c.g[GP][0] as u32).wrapping_sub(0x3ed0));
+                c.g[S6][0] = c.g[S0][0];
+                c.lwc1(7, (c.g[GP][0] as u32).wrapping_sub(0x3ecc));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5000));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x5000));
+                c.swc1(7, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(6, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.lwc1(8, (c.g[GP][0] as u32).wrapping_sub(0x3ec8));
+                c.g[S6][0] = c.g[S0][0];
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x5010));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5010));
+                c.swc1(8, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(9, (c.g[GP][0] as u32).wrapping_sub(0x3ec4));
+                c.g[S6][0] = c.g[S0][0];
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x5020));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5020));
+                c.swc1(9, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = 0x4d0000;
+                c.sw((c.g[S6][0] as u32).wrapping_add(0xc), 0u64);
+                c.lwc1(10, (c.g[GP][0] as u32).wrapping_sub(0x3ec0));
+                c.g[S6][0] = c.g[S0][0];
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x5030));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5030));
+                c.swc1(10, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x5040));
+                c.g[S6][0] = 0x4d0000;
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x4fc0));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4fd0));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x4fe0));
+                c.g[S0][0] = 0x4d0000;
+                c.sw((c.g[S6][0] as u32).wrapping_add(0x8), 0u64);
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4ff0));
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x4), 0u64);
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x8), 0u64);
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5010));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5020));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5030));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5040));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5050));
+                c.lwc1(2, (c.g[GP][0] as u32).wrapping_sub(0x3ebc));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(11, (c.g[S6][0] as u32).wrapping_add(0xc));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5090));
+                c.swc1(2, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.g[S6][0] = 0x4d0000;
+                c.lwc1(1, (c.g[GP][0] as u32).wrapping_sub(0x3eb8));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x50a0));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(3, (c.g[GP][0] as u32).wrapping_sub(0x3eb4));
+                c.swc1(1, (c.g[S6][0] as u32).wrapping_add(0xc));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5040));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x5050));
+                c.g[S0][0] = 0x4d0000;
+                c.g[S6][0] = c.g[S0][0];
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x5060));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5060));
+                c.g[S0][0] = 0x4d0000;
+                c.sw((c.g[S6][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S6][0] = c.g[S0][0];
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x5070));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5070));
+                c.g[S0][0] = 0x4d0000;
+                c.sw((c.g[S6][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S6][0] = c.g[S0][0];
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x5080));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5080));
+                c.g[S0][0] = 0x4d0000;
+                c.sw((c.g[S6][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S6][0] = c.g[S0][0];
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x5090));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5090));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(3, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.lwc1(4, (c.g[GP][0] as u32).wrapping_sub(0x3eb0));
+                c.g[S6][0] = c.g[S0][0];
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x50a0));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x50a0));
+                c.swc1(4, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(5, (c.g[GP][0] as u32).wrapping_sub(0x3eac));
+                c.g[S6][0] = c.g[S0][0];
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x50b0));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x50b0));
+                c.swc1(5, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = 0x4d0000;
+                c.sw((c.g[S6][0] as u32).wrapping_add(0xc), 0u64);
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x50c0));
+                c.g[S6][0] = c.g[S0][0];
+                c.lwc1(6, (c.g[GP][0] as u32).wrapping_sub(0x3ea8));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x50c0));
+                c.lwc1(7, (c.g[GP][0] as u32).wrapping_sub(0x3ea4));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(6, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5040));
+                c.swc1(7, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.g[S6][0] = 0x4d0000;
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5050));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(11, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5060));
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x8), 0u64);
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5070));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.sw((c.g[S6][0] as u32).wrapping_add(0x8), 0u64);
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5080));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x8), 0u64);
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5090));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50a0));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x50b0));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50c0));
+                c.lwc1(7, (c.g[GP][0] as u32).wrapping_sub(0x3ea0));
+                c.sw((c.g[S0][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S6][0] = 0x4d0000;
+                c.lwc1(1, (c.g[GP][0] as u32).wrapping_sub(0x3e9c));
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x50e0));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(7, (c.g[S6][0] as u32).wrapping_add(0xc));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50f0));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
+                c.lwc1(10, (c.g[GP][0] as u32).wrapping_sub(0x3e98));
+                c.g[S0][0] = c.g[S6][0];
+                c.lwc1(11, (c.g[GP][0] as u32).wrapping_sub(0x3e94));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50d0));
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x50d0));
+                c.swc1(10, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(11, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.sw((c.g[S0][0] as u32).wrapping_add(0xc), 0u64);
+                c.lwc1(12, (c.g[GP][0] as u32).wrapping_sub(0x3e90));
+                c.g[S0][0] = c.g[S6][0];
+                c.lwc1(13, (c.g[GP][0] as u32).wrapping_sub(0x3e8c));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50e0));
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x50e0));
+                c.swc1(12, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(13, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = c.g[S6][0];
+                c.lwc1(14, (c.g[GP][0] as u32).wrapping_sub(0x3e88));
+                c.lwc1(15, (c.g[GP][0] as u32).wrapping_sub(0x3e84));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50f0));
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x50f0));
+                c.swc1(14, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(15, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.g[S0][0] = c.g[S6][0];
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x5100));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5100));
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S0][0] = c.g[S6][0];
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x5110));
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5110));
+                c.lwc1(8, (c.g[GP][0] as u32).wrapping_sub(0x3e80));
+                c.sw((c.g[S0][0] as u32).wrapping_add(0xc), 0u64);
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[S6][0] as u32).wrapping_add(0x5120), 0u64);
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(8, (c.g[V1][0] as u32).wrapping_add(0x1c));
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x5140), 0u64);
+                c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x5100));
+                c.g[S0][0] = 0x4d0000;
+                c.lwc1(2, (c.g[GP][0] as u32).wrapping_sub(0x3e7c));
+                c.g[AT][0] = 0x42200000;
+                c.mtc1(1, 3);
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5110));
+                c.lwc1(4, (c.g[GP][0] as u32).wrapping_sub(0x3e78));
+                c.g[AT][0] = 0x42a00000;
+                c.mtc1(1, 5);
+                c.lwc1(6, (c.g[GP][0] as u32).wrapping_sub(0x3e74));
+                c.g[AT][0] = 0x42f00000;
+                c.mtc1(1, 9);
+                c.sw((c.g[S6][0] as u32).wrapping_add(0x4), 0u64);
+                c.swc1(0, (c.g[S6][0] as u32).wrapping_add(0x8));
+                c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x8), 0u64);
+                c.swc1(2, (c.g[V1][0] as u32).wrapping_add(0x4));
+                c.g[S0][0] = 0x4d0000;
+                c.swc1(3, (c.g[V1][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[V1][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[V1][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[V1][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[V1][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[A3][0] as u32).wrapping_add(0x4));
+                c.g[V1][0] = 0x4d0000;
+                c.swc1(3, (c.g[A3][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[A3][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[A3][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[A3][0] as u32).wrapping_add(0x14));
+                c.swc1(8, (c.g[A3][0] as u32).wrapping_add(0x1c));
+                c.sw((c.g[S6][0] as u32).wrapping_add(0x5160), 0u64);
+                c.swc1(8, (c.g[V0][0] as u32).wrapping_add(0x1c));
+                c.g[S6][0] = 0x4d0000;
+                c.sw((c.g[V1][0] as u32).wrapping_add(0x5180), 0u64);
+                c.swc1(8, (c.g[A0][0] as u32).wrapping_add(0x1c));
+                c.g[V1][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x51a0), 0u64);
+                c.swc1(8, (c.g[A1][0] as u32).wrapping_add(0x1c));
+                c.g[S0][0] = 0x4d0000;
+                c.sw((c.g[S6][0] as u32).wrapping_add(0x51c0), 0u64);
+                c.swc1(9, (c.g[A3][0] as u32).wrapping_add(0x18));
+                c.g[S6][0] = 0x4d0000;
+                c.swc1(2, (c.g[V0][0] as u32).wrapping_add(0x4));
+                c.swc1(3, (c.g[V0][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[V0][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[V0][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[V0][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[V0][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[A0][0] as u32).wrapping_add(0x4));
+                c.g[V0][0] = 0x4d0000;
+                c.swc1(3, (c.g[A0][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[A0][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[A0][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[A0][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[A0][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[A1][0] as u32).wrapping_add(0x4));
+                c.g[A0][0] = 0x4d0000;
+                c.swc1(3, (c.g[A1][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[A1][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[A1][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[A1][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[A1][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[A2][0] as u32).wrapping_add(0x4));
+                c.g[A1][0] = 0x4d0000;
+                c.swc1(3, (c.g[A2][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[A2][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[A2][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[A2][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[A2][0] as u32).wrapping_add(0x18));
+                c.swc1(8, (c.g[A2][0] as u32).wrapping_add(0x1c));
+                c.sw((c.g[V0][0] as u32).wrapping_add(0x51e0), 0u64);
+                c.g[A2][0] = 0x4d0000;
+                c.swc1(8, (c.g[T0][0] as u32).wrapping_add(0x1c));
+                c.g[V0][0] = c.g[S6][0];
+                c.swc1(8, (c.g[T1][0] as u32).wrapping_add(0x1c));
+                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x5360));
+                c.sw((c.g[V1][0] as u32).wrapping_add(0x5220), 0u64);
+                c.swc1(8, (c.g[T2][0] as u32).wrapping_add(0x1c));
+                c.g[V1][0] = c.g[S6][0];
+                c.sw((c.g[A0][0] as u32).wrapping_add(0x5240), 0u64);
+                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x5360));
+                c.swc1(8, (c.g[T3][0] as u32).wrapping_add(0x1c));
+                c.g[A0][0] = 0x4d0000;
+                c.sw((c.g[A1][0] as u32).wrapping_add(0x5260), 0u64);
+                c.swc1(2, (c.g[T0][0] as u32).wrapping_add(0x4));
+                c.g[A1][0] = c.g[A0][0];
+                c.swc1(3, (c.g[T0][0] as u32).wrapping_add(0x8));
+                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x5380));
+                c.swc1(4, (c.g[T0][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[T0][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[T0][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[T0][0] as u32).wrapping_add(0x18));
+                c.sw((c.g[A2][0] as u32).wrapping_add(0x5200), 0u64);
+                c.g[T0][0] = 0x4d0000;
+                c.swc1(2, (c.g[T1][0] as u32).wrapping_add(0x4));
+                c.swc1(3, (c.g[T1][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[T1][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[T1][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[T1][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[T1][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[T2][0] as u32).wrapping_add(0x4));
+                c.g[T1][0] = 0x4d0000;
+                c.swc1(3, (c.g[T2][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[T2][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[T2][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[T2][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[T2][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[T3][0] as u32).wrapping_add(0x4));
+                c.g[T2][0] = 0x4d0000;
+                c.swc1(3, (c.g[T3][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[T3][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[T3][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[T3][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[T3][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[T5][0] as u32).wrapping_add(0x4));
+                c.g[T3][0] = 0x4d0000;
+                c.swc1(8, (c.g[T5][0] as u32).wrapping_add(0x1c));
+                c.sw((c.g[T0][0] as u32).wrapping_add(0x5280), 0u64);
+                c.swc1(8, (c.g[T4][0] as u32).wrapping_add(0x1c));
+                c.sw((c.g[T1][0] as u32).wrapping_add(0x52a0), 0u64);
+                c.swc1(8, (c.g[T6][0] as u32).wrapping_add(0x1c));
+                c.g[T1][0] = 0x4d0000;
+                c.sw((c.g[T2][0] as u32).wrapping_add(0x52c0), 0u64);
+                c.g[T1][0] = sx((c.g[T1][0] as u32).wrapping_add(0x53d0));
+                c.swc1(8, (c.g[T7][0] as u32).wrapping_add(0x1c));
+                c.g[T2][0] = 0x4d0000;
+                c.sw((c.g[T3][0] as u32).wrapping_add(0x52e0), 0u64);
+                c.swc1(3, (c.g[T5][0] as u32).wrapping_add(0x8));
+                c.g[T3][0] = c.g[T2][0];
+                c.swc1(4, (c.g[T5][0] as u32).wrapping_add(0xc));
+                c.g[T3][0] = sx((c.g[T3][0] as u32).wrapping_add(0x53e0));
+                c.swc1(5, (c.g[T5][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[T5][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[T5][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[T4][0] as u32).wrapping_add(0x4));
+                c.swc1(3, (c.g[T4][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[T4][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[T4][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[T4][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[T4][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[T6][0] as u32).wrapping_add(0x4));
+                c.g[T4][0] = 0x4d0000;
+                c.swc1(3, (c.g[T6][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[T6][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[T6][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[T6][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[T6][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[T7][0] as u32).wrapping_add(0x4));
+                c.g[T6][0] = c.g[T4][0];
+                c.swc1(3, (c.g[T7][0] as u32).wrapping_add(0x8));
+                c.g[T6][0] = sx((c.g[T6][0] as u32).wrapping_add(0x5300));
+                c.swc1(4, (c.g[T7][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[T7][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[T7][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[T7][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[S1][0] as u32).wrapping_add(0x4));
+                c.g[T7][0] = 0x4d0000;
+                c.swc1(3, (c.g[S1][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[S1][0] as u32).wrapping_add(0xc));
+                c.swc1(8, (c.g[S1][0] as u32).wrapping_add(0x1c));
+                c.sw((c.g[T4][0] as u32).wrapping_add(0x5300), 0u64);
+                c.swc1(8, (c.g[T6][0] as u32).wrapping_add(0x1c));
+                c.g[T4][0] = 0x4d0000;
+                c.sw((c.g[T7][0] as u32).wrapping_add(0x5320), 0u64);
+                c.swc1(8, (c.g[S2][0] as u32).wrapping_add(0x1c));
+                c.g[T7][0] = 0x4d0000;
+                c.sw((c.g[S0][0] as u32).wrapping_add(0x5340), 0u64);
+                c.swc1(8, (c.g[S3][0] as u32).wrapping_add(0x1c));
+                c.g[S0][0] = c.g[T7][0];
+                c.sw((c.g[S6][0] as u32).wrapping_add(0x5360), 0u64);
+                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x53b0));
+                c.swc1(2, (c.g[V0][0] as u32).wrapping_add(0x4));
+                c.g[S6][0] = 0x1;
+                c.swc1(3, (c.g[V0][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[V0][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[V0][0] as u32).wrapping_add(0x10));
+                c.swc1(5, (c.g[S1][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[S1][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[S1][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[T6][0] as u32).wrapping_add(0x4));
+                c.swc1(3, (c.g[T6][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[T6][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[T6][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[T6][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[T6][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[S2][0] as u32).wrapping_add(0x4));
+                c.g[T6][0] = c.g[T4][0];
+                c.swc1(3, (c.g[S2][0] as u32).wrapping_add(0x8));
+                c.g[T6][0] = sx((c.g[T6][0] as u32).wrapping_add(0x5390));
+                c.swc1(4, (c.g[S2][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[S2][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[S2][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[S2][0] as u32).wrapping_add(0x18));
+                c.swc1(2, (c.g[S3][0] as u32).wrapping_add(0x4));
+                c.g[S2][0] = 0x4d0000;
+                c.swc1(3, (c.g[S3][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[S3][0] as u32).wrapping_add(0xc));
+                c.swc1(5, (c.g[S3][0] as u32).wrapping_add(0x10));
+                c.swc1(6, (c.g[S3][0] as u32).wrapping_add(0x14));
+                c.swc1(9, (c.g[S3][0] as u32).wrapping_add(0x18));
+                c.swc1(6, (c.g[V0][0] as u32).wrapping_add(0x14));
+                c.g[S3][0] = 0x4d0000;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2360), 0u64);
+                c.lwc1(6, (c.g[A2][0] as u32).wrapping_add(0x5200));
+                c.g[V0][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x2360));
+                c.g[A2][0] = 0x4d0000;
+                c.lwc1(1, (c.g[GP][0] as u32).wrapping_sub(0x3e70));
+                c.g[T0][0] = c.g[A2][0];
+                c.swc1(8, (c.g[V1][0] as u32).wrapping_add(0x1c));
+                c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_add(0x53a0));
+                c.lwc1(2, (c.g[GP][0] as u32).wrapping_sub(0x3e6c));
+                c.swc1(1, (c.g[A0][0] as u32).wrapping_add(0x5380));
+                c.swc1(2, (c.g[A1][0] as u32).wrapping_add(0xc));
+                c.g[A0][0] = 0x4;
+                c.lwc1(7, (c.g[GP][0] as u32).wrapping_sub(0x3e68));
+                c.swc1(16, (c.g[A2][0] as u32).wrapping_add(0x53a0));
+                c.swc1(7, (c.g[T0][0] as u32).wrapping_add(0x8));
+                c.g[A2][0] = 0x6;
+                c.swc1(6, (c.g[T1][0] as u32).wrapping_add(0xc));
+                c.lwc1(5, (c.g[GP][0] as u32).wrapping_sub(0x3e64));
+                c.swc1(0, (c.g[T2][0] as u32).wrapping_add(0x53e0));
+                c.swc1(5, (c.g[T3][0] as u32).wrapping_add(0xc));
+                c.g[T2][0] = 0x9;
+                c.lwc1(12, (c.g[GP][0] as u32).wrapping_sub(0x3e60));
+                c.swc1(9, (c.g[V1][0] as u32).wrapping_add(0x18));
+                c.swc1(12, (c.g[A1][0] as u32).wrapping_add(0x8));
+                c.g[V1][0] = 0x3;
+                c.swc1(7, (c.g[T4][0] as u32).wrapping_add(0x5390));
+                c.lwc1(11, (c.g[GP][0] as u32).wrapping_sub(0x3e5c));
+                c.g[T4][0] = 0xb;
+                c.swc1(0, (c.g[T6][0] as u32).wrapping_add(0xc));
+                c.lwc1(10, (c.g[GP][0] as u32).wrapping_sub(0x3e58));
+                c.swc1(11, (c.g[T0][0] as u32).wrapping_add(0x4));
+                c.lwc1(3, (c.g[GP][0] as u32).wrapping_sub(0x3e54));
+                c.g[T0][0] = 0x7;
+                c.swc1(10, (c.g[T7][0] as u32).wrapping_add(0x53b0));
+                c.swc1(10, (c.g[S0][0] as u32).wrapping_add(0x4));
+                c.g[T7][0] = 0xd;
+                c.swc1(3, (c.g[S0][0] as u32).wrapping_add(0x8));
+                c.lwc1(4, (c.g[GP][0] as u32).wrapping_sub(0x3e50));
+                c.swc1(0, (c.g[S2][0] as u32).wrapping_add(0x53c0));
+                c.swc1(3, (c.g[FP][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[FP][0] as u32).wrapping_add(0xc));
+                c.swc1(0, (c.g[S3][0] as u32).wrapping_add(0x53d0));
+                c.swc1(4, (c.g[T3][0] as u32).wrapping_add(0x8));
+                c.swc1(12, (c.g[A1][0] as u32).wrapping_add(0x4));
+                c.swc1(16, (c.g[T6][0] as u32).wrapping_add(0x4));
+                c.g[A1][0] = 0x5;
+                c.swc1(16, (c.g[T6][0] as u32).wrapping_add(0x8));
+                c.swc1(3, (c.g[FP][0] as u32).wrapping_add(0x4));
+                c.g[T6][0] = 0xc;
+                c.swc1(6, (c.g[T1][0] as u32).wrapping_add(0x4));
+                c.swc1(6, (c.g[T1][0] as u32).wrapping_add(0x8));
+                c.swc1(4, (c.g[T3][0] as u32).wrapping_add(0x4));
+                c.g[T1][0] = 0x8;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x235c), 0u64);
+                c.g[T3][0] = 0xa;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2358), 0u64);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2360), c.g[V0][0]);
+                c.g[V0][0] = 0x2;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2378), c.g[V1][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2370), c.g[V0][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2380), c.g[A0][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2388), c.g[A1][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2390), c.g[A2][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2398), c.g[T0][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x23a0), c.g[T1][0]);
+                c.g[T0][0] = c.g[A1][0] & 0xff;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x23a8), c.g[T2][0]);
+                c.g[A3][0] = c.g[A2][0] & 0xff;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x23b0), c.g[T3][0]);
+                c.g[T2][0] = c.g[A0][0] & 0xff;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x23b8), c.g[T4][0]);
+                c.g[T3][0] = c.g[V0][0] & 0xff;
+                c.g[T4][0] = c.g[V1][0] & 0xff;
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x2368), c.g[S6][0]);
+                c.g[A2][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x2398));
+                c.g[T3][0] = c.g[T3][0] | 0x200;
+                c.g[A1][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x23a0));
+                c.g[T1][0] = c.g[S6][0] & 0xff;
+                c.g[A0][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x23a8));
+                c.g[T1][0] = c.g[T1][0] | 0x100;
+                c.g[V1][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x23b0));
+                c.g[T4][0] = c.g[T4][0] | 0x300;
+                c.g[V0][0] = c.lbu((c.g[GP][0] as u32).wrapping_add(0x23b8));
+                c.g[T2][0] = c.g[T2][0] | 0x400;
+                c.g[V1][0] = c.g[V1][0] | 0xa00;
+                c.g[T0][0] = c.g[T0][0] | 0x500;
+                c.g[V0][0] = c.g[V0][0] | 0xb00;
+                c.g[A3][0] = c.g[A3][0] | 0x600;
+                c.g[A2][0] = c.g[A2][0] | 0x700;
+                c.g[A1][0] = c.g[A1][0] | 0x800;
+                c.g[A0][0] = c.g[A0][0] | 0x900;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x23b0), c.g[V1][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x23b8), c.g[V0][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2368), c.g[T1][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2370), c.g[T3][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2378), c.g[T4][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2380), c.g[T2][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2388), c.g[T0][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2390), c.g[A3][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x2398), c.g[A2][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x23a0), c.g[A1][0]);
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x23a8), c.g[A0][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x23c0), c.g[T6][0]);
+                c.sb((c.g[GP][0] as u32).wrapping_add(0x23c8), c.g[T7][0]);
+                c.g[V0][0] = c.g[T6][0] & 0xff;
+                c.g[V0][0] = c.g[V0][0] | 0xc00;
+                c.g[V1][0] = c.g[T7][0] & 0xff;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x23c0), c.g[V0][0]);
+                c.g[V1][0] = c.g[V1][0] | 0xd00;
+                c.sw((c.g[GP][0] as u32).wrapping_add(0x23c8), c.g[V1][0]);
+                break 'b_2d3758;
+            }
+        }
+    }
+    c.cycles += 11;
+    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x80));
+    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x70));
+    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x60));
+    c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x50));
+    c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x40));
+    c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x30));
+    c.lq(22, (c.g[SP][0] as u32).wrapping_add(0x20));
+    c.lq(23, (c.g[SP][0] as u32).wrapping_add(0x10));
+    c.lq(30, c.g[SP][0] as u32);
+    let t = c.g[RA][0] as u32;
+    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x90));
+    c.pc = t;
+    return;
+}
+
+/// `void* World_GetAvalancheMatrix(void* a0, void* a1)` (0x002d1cf0): forwards
+/// its arguments unchanged to `Avalanche_GetObjectMatrix` (0x002d9c00) in a
+/// 0x10 frame holding `ra`.
+pub fn world_get_avalanche_matrix(c: &mut Cpu) {
+    crate::call::tail_wrapper(
+        c,
+        None,
+        crate::call::Target::Direct(crate::call::Callee {
+            addr: 0x002d_9c00,
+            f: ee::s09::f_002d9c00,
+        }),
+        0x002d_1d00,
+    );
+}
+
+/// `SSXStatsMan` global constructor (0x2d4060): `SSXStatsMan_StaticInitDestroy(1, 0xffff)`.
+pub fn ssx_stats_man_global_ctors(c: &mut Cpu) {
+    guest(c, |c| {
+        c.cycles += 8;
+        let frame = Frame::open(c, 0x10);
+        c.g[A0][0] = 0x1;
+        frame.save_ra(c, 0);
+        c.g[A1][0] = 0xffff;
+        Callee {
+            addr: 0x002d_2988,
+            f: ee::s09::SSXStatsMan_StaticInitDestroy,
+        }
+        .call(c, 0x002d_4074)?;
+        frame.restore_ra(c, 0);
+        frame.close(c);
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -907,6 +1636,107 @@ pub(crate) mod tests {
                 c.g[A2][0] = sx((seed / 2) % 6);
                 c.f[12] = r.f32(50.0);
                 c.f[13] = if seed % 3 == 0 { 0 } else { r.f32(6.0) };
+            },
+        );
+    }
+
+    use crate::difftest::fakes::machine;
+
+    pub(crate) use crate::game::seg::seg_1d3510::tests::oc1574_hook_globals;
+    pub(crate) use crate::game::seg::seg_1d3510::tests::OC1574_INIT_CTRL;
+
+    pub(crate) use crate::game::seg::seg_1dcd10::tests::OC1574_MAGIC;
+    pub(crate) use crate::game::util::menu::tests::leaf_val;
+
+    pub(crate) use crate::game::util::menu::tests::oc1571_install_fakes;
+    pub(crate) use crate::game::util::menu::tests::OC1571_AVALANCHE_GATE;
+    pub(crate) use crate::game::util::menu::tests::OC1571_AVALANCHE_MAGIC;
+
+    /// `SSXStatsMan_DebugPrintf` (0x002d_2948) against the generated body.
+    #[test]
+    fn ssx_stats_man_debug_printf_matches() {
+        check(
+            ee::s09::f_002d2948__generated,
+            ssx_stats_man_debug_printf,
+            120,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x2d2948, 0);
+                c.g[A0][0] = leaf_val(&mut r);
+                c.g[A1][0] = leaf_val(&mut r);
+                c.g[A2][0] = leaf_val(&mut r);
+                c.g[A3][0] = leaf_val(&mut r);
+                c.g[T0][0] = leaf_val(&mut r);
+                c.g[T1][0] = leaf_val(&mut r);
+                c.g[T2][0] = leaf_val(&mut r);
+                c.g[T3][0] = leaf_val(&mut r);
+                c.f[12] = r.edge_f32();
+                c.f[14] = r.edge_f32();
+                c.f[16] = r.edge_f32();
+                c.f[18] = r.edge_f32();
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
+        );
+    }
+
+    /// Both guards (mode != 0xffff, init == 0) and the full init path.
+    #[test]
+    fn ssxstatsman_static_init_destroy_matches() {
+        check(
+            ssx3_ee::s09::f_002d2988__generated,
+            ssxstatsman_static_init_destroy,
+            60,
+            &|c, seed| {
+                let mut r = Rng(0x2d29_8800 ^ seed as u64);
+                scramble(c, &mut r);
+                c.g[SP][0] = sx(DATA + 0x8000);
+                c.g[A0][0] = if seed % 5 == 0 {
+                    0
+                } else {
+                    r.next_u32() as u64 | 1
+                };
+                c.g[A1][0] = if seed % 7 == 0 {
+                    r.next_u32() as u64
+                } else {
+                    0xffff
+                };
+                for i in 0..14u32 {
+                    let w = if i % 2 == 0 {
+                        0x3f80_0000
+                    } else {
+                        r.next_u32()
+                    };
+                    let a = (c.g[GP][0] as u32).wrapping_sub(0x3f94).wrapping_add(i * 4);
+                    c.bus.write32(a, w);
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn world_get_avalanche_matrix_matches() {
+        oc1571_install_fakes();
+        check(
+            ee::s09::f_002d1cf0__generated,
+            world_get_avalanche_matrix,
+            200,
+            &|c, seed| {
+                machine(c, seed, 0x002d_1cf0, 1);
+                c.bus.write32(OC1571_AVALANCHE_GATE, OC1571_AVALANCHE_MAGIC);
+            },
+        );
+    }
+
+    #[test]
+    fn ssx_stats_man_global_ctors_matches() {
+        oc1574_hook_globals();
+        check(
+            ee::s09::f_002d4060__generated,
+            ssx_stats_man_global_ctors,
+            100,
+            &|c, seed| {
+                machine(c, seed, 0x2d40, 0);
+                c.bus.write32(OC1574_INIT_CTRL, OC1574_MAGIC);
+                c.pc = 0x002d_4060;
             },
         );
     }

@@ -11,6 +11,7 @@ default = ["ee-threads"]
 callprof = ["ssx3-ee-rt/callprof"]
 # The generated EE code (guest threads run nested on the frame driver's stack).
 ee-threads = ["dep:ssx3-ee-threads", "ssx3-game/ee-threads"]
+ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game/ee-reference"]
 # The emulated GS (verification renderers SSX3_RENDER=emu/shadow, GS
 # captures and VRAM dumps); the game itself renders natively.
 emu-gs = ["ssx3-ps2/emu-gs"]
@@ -25,7 +26,7 @@ ssx3-gfx = { path = "../ssx3-gfx" }
 # The VU job format (`ssx3_engine::vu`).
 ssx3-render = { path = "../ssx3-render" }
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
-ssx3-ee-threads = { path = "../../generated/ee/game", package = "ssx3-ee", optional = true }
+ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
 ssx3-game = { path = "../ssx3-game", default-features = false, features = ["packages"] }
 ssx3-iop = { path = "../ssx3-iop" }
 

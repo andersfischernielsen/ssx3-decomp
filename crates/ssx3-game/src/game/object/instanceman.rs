@@ -22,7 +22,6 @@ pub(crate) use crate::game::main::ssxapp::oc429_at;
 pub(crate) use crate::game::render::lightman::gp;
 pub(crate) use crate::game::render::lightman::off;
 pub(crate) use crate::game::render::lightman::Oc49Mem;
-pub(crate) use crate::game::scripter::ssxscriptengine::p;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
@@ -131,7 +130,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::render::lightman::callee::MATH_SIN_COS;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::WORLD_OBJ_REPLACE_WITH_DEAD_NODE as WORLD_OBJ_REPLACE_WITH_DEAD_NODE_2;
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::WORLD_OBJ_SAVE;
 }
 
@@ -405,58 +403,6 @@ pub fn mesh_anim_kill_restorable(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Instance manager.
-
-/// `void MeshAnim_Kill(void* self)` (0x352780): mark the instance's animation
-/// dead (or replace the world object when it has none).
-pub fn mesh_anim_kill(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x10);
-        c.g[A2][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(p(r32(c, A2), 0x6b0)).lw(c);
-        if c.g[V0][0] != 0 {
-            c.cycles += 16;
-            c.g[A1][0] = Addr(p(r32(c, A2), 0x18)).lw(c);
-            c.g[V1][0] = 0xffff_ffff_ffff_0000;
-            c.g[V1][0] = c.g[V1][0] | 0x300;
-            c.g[V0][0] = Addr(p(r32(c, A1), 8)).lw(c);
-            c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-            Addr(p(r32(c, A1), 8)).sw(c, c.g[V0][0]);
-            c.g[A0][0] = Addr(p(r32(c, A2), 0x18)).lw(c);
-            c.g[V0][0] = Addr(p(r32(c, A0), 8)).lw(c);
-            c.g[V1][0] = sx(((r32(c, V0) as i32) >> 16) as u32);
-            c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
-            Addr(p(r32(c, A0), 8)).sw(c, c.g[V0][0]);
-            c.g[V1][0] = Addr(p(r32(c, A2), 0x18)).lw(c);
-            c.g[V0][0] = Addr(p(r32(c, V1), 8)).lw(c);
-            c.g[V0][0] = c.g[V0][0] | 2;
-            let no_self = c.g[A2][0] == 0;
-            Addr(p(r32(c, V1), 8)).sw(c, c.g[V0][0]);
-            if !no_self {
-                c.cycles += 8;
-                c.g[V0][0] = Addr(p(r32(c, A2), 0xc)).lw(c);
-                c.g[A1][0] = 3;
-                c.g[A0][0] = Addr(p(r32(c, V0), 8)).lh(c);
-                c.g[V1][0] = Addr(p(r32(c, V0), 0xc)).lw(c);
-                let target = r32(c, V1);
-                c.g[A0][0] = sx(p(r32(c, A2), r32(c, A0)));
-                call_ptr(c, target, 0x0035_27f0)?;
-            }
-            c.cycles += 1;
-            frame.restore_ra(c, 0);
-        } else {
-            c.cycles += 2;
-            c.g[A0][0] = c.g[A2][0];
-            callee::WORLD_OBJ_REPLACE_WITH_DEAD_NODE_2.call(c, 0x0035_2800)?;
-            c.cycles += 1;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `IntersectInfo_MulMatrix(self, m)` (0x351948): `dst = m * dst` through the
 /// VU0 matrix-multiply routine, then copy the result back.
