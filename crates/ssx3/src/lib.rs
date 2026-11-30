@@ -16,6 +16,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ssx3_engine::settings_menu::{Action, Menu, Outcome};
 use ssx3_engine::{Engine, EngineConfig, Pace};
 
 use winit::application::ApplicationHandler;
@@ -57,14 +58,15 @@ struct App {
     pending_display: Option<u64>,
     /// The GS's wgpu device (GPU backend).
     gpu_ctx: Option<&'static ssx3_ps2::gpu::GpuContext>,
-    /// The settings overlay (F10): open with this row selected; the game
-    /// is paused meanwhile.
-    menu: Option<usize>,
+    /// The settings overlay (F10), kept for the app's lifetime; the game
+    /// is paused while it is shown.
+    menu: Menu<'static>,
+    /// Whether the overlay is shown (`menu` keeps its rows, selection and
+    /// restart latch across openings).
+    menu_open: bool,
     /// The window is hidden (occluded) or the app suspended: paused too.
     occluded: bool,
     suspended: bool,
-    /// A setting that applies after a restart was changed.
-    restart_pending: bool,
     /// Game frames to run while the overlay is open: after a change that
     /// applies at once, so the image behind shows it.
     preview: u32,
@@ -173,7 +175,7 @@ impl App {
                 ];
             }
         }
-        if open_menu && self.menu.is_none() {
+        if open_menu && !self.menu_open {
             self.toggle_menu();
         }
         for (port, (buttons, sticks)) in state.into_iter().enumerate() {
@@ -284,18 +286,18 @@ impl ApplicationHandler for App {
                         self.toggle_menu();
                         return;
                     }
-                    if self.menu.is_some() {
+                    if self.menu_open {
                         if pressed {
                             match code {
-                                KeyCode::ArrowUp => self.menu_input(MenuKey::Up),
-                                KeyCode::ArrowDown => self.menu_input(MenuKey::Down),
-                                KeyCode::ArrowLeft => self.menu_input(MenuKey::Left),
-                                KeyCode::ArrowRight => self.menu_input(MenuKey::Right),
+                                KeyCode::ArrowUp => self.menu_input(Action::Up),
+                                KeyCode::ArrowDown => self.menu_input(Action::Down),
+                                KeyCode::ArrowLeft => self.menu_input(Action::Left),
+                                KeyCode::ArrowRight => self.menu_input(Action::Right),
                                 KeyCode::Enter | KeyCode::Space | KeyCode::KeyX => {
-                                    self.menu_input(MenuKey::Select)
+                                    self.menu_input(Action::Select)
                                 }
                                 KeyCode::Escape | KeyCode::Backspace => {
-                                    self.menu_input(MenuKey::Close)
+                                    self.menu_input(Action::Close)
                                 }
                                 _ => {}
                             }
@@ -346,7 +348,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 // The settings overlay pauses the game.
-                if self.menu.is_some() {
+                if self.menu_open {
                     self.poll_menu_pad();
                     // (Paused: the pacer starts over when the game resumes.)
                     if self.preview > 0 {
@@ -473,12 +475,13 @@ impl App {
                 .unwrap_or(0.88);
             p.set_crop(fill.then_some([0.125, (1.0 - fill_h) / 2.0, 0.75, fill_h]));
             p.set_aspect(if fill { 0.0 } else { aspect });
-            match self.menu {
-                Some(sel) => {
-                    let (w, h, img) = settings::draw(sel, self.restart_pending);
+            match self.menu_open {
+                true => {
+                    let view = self.menu.view(&settings::Desktop);
+                    let (w, h, img) = settings::draw(&view, "F10/ESC");
                     p.set_overlay(Some((w, h, &img)));
                 }
-                None => p.set_overlay(None),
+                false => p.set_overlay(None),
             }
         }
         let gfx = self.engine.renderer().cloned();
@@ -532,7 +535,7 @@ impl App {
     /// Pause while the overlay is open, the window hidden or the app
     /// suspended.
     fn sync_pause(&mut self) {
-        if self.menu.is_some() || self.occluded || self.suspended {
+        if self.menu_open || self.occluded || self.suspended {
             self.engine.pause();
         } else {
             self.engine.resume();
@@ -540,42 +543,36 @@ impl App {
     }
 
     fn toggle_menu(&mut self) {
-        self.menu = match self.menu {
-            Some(_) => None,
-            None => {
-                // (No key stays held in the game.)
-                self.keys = 0;
-                Some(0)
-            }
-        };
+        if self.menu_open {
+            self.menu_open = false;
+        } else {
+            // (No key stays held in the game.)
+            self.keys = 0;
+            self.menu.reopen();
+            self.menu_open = true;
+        }
         self.sync_pause();
     }
 
-    fn menu_input(&mut self, k: MenuKey) {
-        let Some(sel) = self.menu else { return };
-        let n = settings::ITEMS.len();
-        match k {
-            MenuKey::Up => self.menu = Some((sel + n) % (n + 1)),
-            MenuKey::Down => self.menu = Some((sel + 1) % (n + 1)),
-            MenuKey::Close => {
-                self.menu = None;
+    fn menu_input(&mut self, k: Action) {
+        if !self.menu_open {
+            return;
+        }
+        // The overlay reads and writes the desktop store (the file state),
+        // not the engine's env-first view of it: an env-set row steps from
+        // the shown value, as before the shared menu.
+        match self.menu.input(&settings::Desktop, k) {
+            Outcome::Stay => {}
+            Outcome::Closed => {
+                self.menu_open = false;
                 self.sync_pause();
             }
-            MenuKey::Select if sel == n => {
-                self.menu = None;
-                self.sync_pause();
-            }
-            MenuKey::Left | MenuKey::Right | MenuKey::Select if sel < n => {
-                let item = &settings::ITEMS[sel];
-                settings::step(item, if k == MenuKey::Left { -1 } else { 1 });
-                if item.live {
-                    self.apply_setting(item.key);
+            Outcome::Changed { key, live } => {
+                if live {
+                    self.apply_setting(key);
                     self.preview = 3;
-                } else {
-                    self.restart_pending = true;
                 }
             }
-            _ => {}
         }
     }
 
@@ -600,13 +597,13 @@ impl App {
             while let Some(ev) = g.next_event() {
                 if let gilrs::EventType::ButtonPressed(b, _) = ev.event {
                     keys.push(match b {
-                        gilrs::Button::DPadUp => MenuKey::Up,
-                        gilrs::Button::DPadDown => MenuKey::Down,
-                        gilrs::Button::DPadLeft => MenuKey::Left,
-                        gilrs::Button::DPadRight => MenuKey::Right,
-                        gilrs::Button::South => MenuKey::Select,
+                        gilrs::Button::DPadUp => Action::Up,
+                        gilrs::Button::DPadDown => Action::Down,
+                        gilrs::Button::DPadLeft => Action::Left,
+                        gilrs::Button::DPadRight => Action::Right,
+                        gilrs::Button::South => Action::Select,
                         gilrs::Button::East | gilrs::Button::Mode | gilrs::Button::Start => {
-                            MenuKey::Close
+                            Action::Close
                         }
                         _ => continue,
                     });
@@ -617,16 +614,6 @@ impl App {
             self.menu_input(k);
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MenuKey {
-    Up,
-    Down,
-    Left,
-    Right,
-    Select,
-    Close,
 }
 
 /// The aspect ratio to show the game at. SSX3_ASPECT=4:3 / 16:9 / stretch
@@ -701,10 +688,10 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
         #[cfg(feature = "emu-gs")]
         pending_display: None,
         gpu_ctx: None,
-        menu: None,
+        menu: Menu::new(ssx3_engine::settings_menu::ITEMS.iter().cloned().collect()),
+        menu_open: false,
         occluded: false,
         suspended: false,
-        restart_pending: false,
         preview: 0,
         gilrs: gilrs::Gilrs::new()
             .map(|g| {

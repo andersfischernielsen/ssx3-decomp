@@ -25,6 +25,7 @@ mod boot;
 mod debug;
 pub mod plugins;
 mod render;
+pub mod settings_menu;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -65,9 +66,14 @@ use ssx3_game::tick::{self, Pacer};
 /// through it whenever they apply (at boot and on
 /// [`Engine::setting_changed`]), so a front end that edits settings while
 /// running sees them take effect; most others are read once, at boot or
-/// when first needed.
+/// when first needed. The settings menu ([`settings_menu`]) also writes
+/// through it: `set` persists a stepped value (a settings file, app
+/// preferences), or does nothing for a read-only front end.
 pub trait Settings: Send + Sync {
     fn get(&self, key: &str) -> Option<String>;
+    fn set(&self, key: &str, value: &str) {
+        let _ = (key, value);
+    }
 }
 
 /// A front end's settings under the process environment, the precedence of
@@ -81,6 +87,9 @@ impl Settings for EnvFirst {
             Ok(v) => Some(v).filter(|v| !v.is_empty()),
             Err(_) => self.0.get(key),
         }
+    }
+    fn set(&self, key: &str, value: &str) {
+        self.0.set(key, value);
     }
 }
 

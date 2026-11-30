@@ -26,7 +26,10 @@ use ssx3_engine::{Audio, Engine, EngineConfig, EnvSettings, Pace, Settings};
 // otherwise (later calls do nothing).
 pub fn init_paths(data_root: Option<PathBuf>, save_root: Option<PathBuf>, find_pack: bool) -> bool;
 
-pub trait Settings: Send + Sync { fn get(&self, key: &str) -> Option<String>; }
+pub trait Settings: Send + Sync {
+    fn get(&self, key: &str) -> Option<String>;
+    fn set(&self, key: &str, value: &str) { let _ = (key, value); } // store a stepped value (read-only: keep the default)
+}
 pub struct EnvSettings;                                             // the process environment
 impl<F: Fn(&str) -> Option<String> + Send + Sync> Settings for F {} // a closure or fn
 
@@ -200,6 +203,8 @@ for a front end that runs the renderer's VU1 work elsewhere (below).
      applies at once (catch-up, the renderer's options and debug knobs, the
      view); the others apply at the next start.
    - `shutdown()` at exit (flushes a `SSX3_WAV` capture).
+
+7. **Settings overlay.** `ssx3_engine::settings_menu` holds the game's settings table (`ITEMS`) and the menu state (`Menu`): keep one `Menu` for the app's lifetime, feed it `Action`s, draw `view()` with the front end's own font while shown (`reopen()` when shown again), and apply `Outcome::Changed` rows through `setting_changed` (the live ones) or at the next start (the rest). The desktop's F10 overlay draws it with the 8x8 panel; the fullscreen row is applied by the window itself, not through `setting_changed`.
 
 ### Audio
 
