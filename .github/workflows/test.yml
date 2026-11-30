@@ -1,7 +1,9 @@
 name: Test
 
 on:
+  # Pushes to a pull request's branch run through `pull_request`, not twice.
   push:
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -60,12 +62,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       # The generated EE code is the game's code translated, so it is not in
-      # the repository: build against its names only (generated/ee-symbols.tsv).
-      - name: Skeleton of the generated code
-        run: python3 tools/ee_skeleton.py write && python3 tools/setup.py --stubs-only
+      # the repository: crates/ssx3-ee builds a skeleton of it from its names
+      # (generated/ee-symbols.tsv). Only the IOP stub is still needed.
+      - name: Stubs of the generated IOP code
+        run: python3 tools/setup.py --stubs-only
+
+      # No production code may run a generated body: the game runs on the
+      # hand-written code alone (the skeleton's bodies panic).
+      - name: No generated bodies in production code
+        run: python3 tools/prod_generated.py --check
 
       - name: Build ssx3-game and its tests
         run: cargo test -p ssx3-game --lib --no-run
+
+      - name: Every function has a port
+        run: cargo test -p ssx3-game --lib every_function_has_a_port
 
       - name: Build the binaries
         run: cargo build -p ssx3 --bins

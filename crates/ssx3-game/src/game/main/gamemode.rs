@@ -200,6 +200,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         gm_handler8_pick_opponents,
         "GMHandler8_PickOpponents",
     ),
+    (0x0023_ac10, gm_handler1_v07_0023ac10, "GMHandler1_v07"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -210,13 +211,6 @@ pub(crate) mod callee {
     use super::Callee;
 
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::QSORT;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::CBE_GET_INTERFACE;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::GET_ALT_CHAR;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::GET_CHAR_ID;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::MEMSET_3 as MEMSET_2;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::GAME_RAND_NEXT;
 
@@ -282,22 +276,6 @@ pub(crate) mod callee {
     pub const BE_REWARD_INT_GRANT_REWARD: Callee = Callee {
         addr: 0x0015_9cd0,
         f: ee::s01::f_00159cd0,
-    };
-
-    // s02
-    pub const CAMERA_TRIGGER_MAN_UNLOAD: Callee = Callee {
-        addr: 0x0016_c9b0,
-        f: ee::s02::f_0016c9b0,
-    };
-
-    pub const CAMERA_TRIGGER_MAN_PARSE: Callee = Callee {
-        addr: 0x0016_c228,
-        f: ee::s02::f_0016c228,
-    };
-
-    pub const CAMERA_TRIGGER_MAN_UPDATE_TRIGGERS_MASK2: Callee = Callee {
-        addr: 0x0016_d1b8,
-        f: ee::s02::f_0016d1b8,
     };
 
     pub const UI_OBJECT_SHOW_CLAMP_ALPHA_HALF: Callee = Callee {
@@ -379,22 +357,6 @@ pub(crate) mod callee {
     pub const BUILTIN_DELETE: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::f_00317e50,
-    };
-
-    // s11
-    pub const MODIFIER_BLOCK_HAS_RAIL_MODIFIER: Callee = Callee {
-        addr: 0x0035_3418,
-        f: ee::s11::f_00353418,
-    };
-
-    pub const RAIL_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_b708,
-        f: ee::s11::f_0035b708,
-    };
-
-    pub const MOD_OBJ_SET_RAIL_MODIFIER: Callee = Callee {
-        addr: 0x0035_56a8,
-        f: ee::s11::f_003556a8,
     };
 
     pub const MULTI_PARTICLE_DTOR: Callee = Callee {
@@ -484,8 +446,6 @@ pub(crate) mod callee {
     pub const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
 
     pub const FUNC_0028F140: u32 = 0x0028_f140;
-
-    pub const C_MEM_MAN_ALLOC: u32 = 0x0031_7d70;
 
     pub const AI_RAND: u32 = 0x0031_7810;
 }
@@ -1570,148 +1530,6 @@ pub fn gm_handler8_on_rider_finished(c: &mut Cpu) {
     c.g[SP][0] = sx(at_2(c, SP, 0xb0));
     c.pc = t;
     return;
-}
-
-/// `D_004A2C70`: the current GM handler object (`lw(gp - 0x480)`).
-pub(crate) const GM_HANDLER: u32 = 0x480;
-
-pub(crate) const D_00535C04: u32 = 0x0053_5c04;
-
-/// `lw(gp - off)`.
-#[inline(always)]
-pub(crate) fn gpl(c: &mut Cpu, off: u32) -> u64 {
-    c.lw((c.g[GP][0] as u32).wrapping_sub(off))
-}
-
-/// `void GMHandler8_Reset(void *self)` (0x23ac88): reset the GM handler's
-/// screen fields, clear the 5*8-byte table at `self+4`, run its vtable's
-/// slot 5 and copy the player's character ids and alt-character ids into the
-/// handler; pick opponents when the mode word was 1.
-pub fn gmhandler8_reset(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 37;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, 17, 0x20);
-        frame.save(c, 16, 0x30);
-        c.g[S1][0] = abi::arg64(c, 0);
-        frame.save(c, 18, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S2][0] = 1;
-
-        // player = cBE_getInterface(cBE_getBE(), 1)
-        callee::CBE_GET_BE.call(c, 0x0023_aca8)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = 1;
-        callee::CBE_GET_INTERFACE.call(c, 0x0023_acb4)?;
-        c.g[S0][0] = c.g[V0][0];
-
-        let gm = gpl(c, GM_HANDLER);
-        let this = c.g[S1][0] as u32;
-        c.g[V1][0] = 4;
-        c.g[V0][0] = gm;
-        c.g[A0][0] = 3;
-        c.g[A2][0] = 2;
-        c.g[A3][0] = u64::MAX;
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x10), c.g[V1][0]);
-        c.g[A1][0] = 7;
-        c.g[V1][0] = gpl(c, 0x848);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0xc), c.g[A2][0]);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x74), c.g[A0][0]);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x6c), c.g[A3][0]);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x94), 0);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x90), 0);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x9c), 0);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x98), c.g[S2][0]);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x88), 0);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x8), 0);
-        c.sw(c.g[V0][0] as u32, c.g[A0][0]);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x70), c.g[A0][0]);
-        c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x78));
-        callee::CBE_GET_INTERFACE.call(c, 0x0023_ad0c)?;
-
-        c.g[V1][0] = 0x0053_0000;
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x4b30));
-        let profile_missing = c.g[V0][0] == 0;
-        c.g[V0][0] = gpl(c, GM_HANDLER);
-        if !profile_missing {
-            c.cycles += 10;
-            callee::CBE_GET_BE.call(c, 0x0023_ad24)?;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = 0;
-            callee::CBE_GET_INTERFACE.call(c, 0x0023_ad30)?;
-            c.g[V1][0] = 0x0053_0000;
-            c.g[A0][0] = gpl(c, GM_HANDLER);
-            c.g[V0][0] = c.lw(D_00535C04);
-            c.sw((c.g[A0][0] as u32).wrapping_add(0x10), c.g[V0][0]);
-            c.g[V0][0] = gpl(c, GM_HANDLER);
-        }
-
-        c.cycles += 36;
-        c.g[A2][0] = 0x28;
-        c.g[A1][0] = 9;
-        c.g[A0][0] = sx(this.wrapping_add(4));
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x8c), 0);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x14), 0);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x80), 0);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x78), 0);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x7c), 0);
-        callee::MEMSET_2.call(c, 0x0023_ad68)?;
-
-        // self's vtable slot 5: {int16 delta; fn}(self + delta)
-        c.g[V1][0] = c.lw(this);
-        c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x28));
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x2c));
-        let f = c.g[V0][0] as u32;
-        c.g[A0][0] = sx(this.wrapping_add(c.g[A0][0] as u32));
-        crate::call::call_ptr(c, f, 0x0023_ad7c)?;
-
-        let player = c.g[S0][0];
-        for (alt, ret, slot) in [(0u64, 0x0023_ad88u32, 0x18u32), (1, 0x0023_ad9c, 0x1c)] {
-            if alt == 0 {
-                c.g[A0][0] = player;
-                c.g[A1][0] = 0;
-                callee::GET_CHAR_ID.call(c, ret)?;
-            } else {
-                c.g[A0][0] = player;
-                c.g[A1][0] = 1;
-                callee::GET_CHAR_ID.call(c, ret)?;
-            }
-            c.g[V1][0] = gpl(c, GM_HANDLER);
-            c.sw((c.g[V1][0] as u32).wrapping_add(slot), c.g[V0][0]);
-        }
-        for (slot, ret) in [(0x40u32, 0x0023_adb0u32), (0x44, 0x0023_adc4)] {
-            let alt = if slot == 0x40 { 0 } else { 1 };
-            c.g[A0][0] = player;
-            c.g[A1][0] = alt;
-            callee::GET_ALT_CHAR.call(c, ret)?;
-            c.g[V1][0] = gpl(c, GM_HANDLER);
-            c.sw((c.g[V1][0] as u32).wrapping_add(slot), c.g[V0][0]);
-        }
-        c.g[V1][0] = gpl(c, GM_HANDLER);
-        c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
-        let pick = c.g[A0][0] != c.g[S2][0];
-        c.sw((c.g[V1][0] as u32).wrapping_add(0x44), c.g[V0][0]);
-        if !pick {
-            c.cycles += 2;
-            c.g[A0][0] = c.g[S1][0];
-            c.g[RA][0] = sx(0x0023_addc);
-            c.pc = 0x0023_b0a8;
-            ee::s06::GMHandler8_PickOpponents(c);
-            if c.pc != 0x0023_addc {
-                return Err(crate::call::Unwound);
-            }
-        }
-
-        c.cycles += 8;
-        c.g[V0][0] = gpl(c, GM_HANDLER);
-        frame.restore(c, 16, 0x30);
-        frame.restore(c, 17, 0x20);
-        frame.restore(c, 18, 0x10);
-        frame.restore_ra(c, 0);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x84), 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -8270,7 +8088,7 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu) {
 /// generated body (at install: its `__generated` alias).
 pub fn gm_handler8_pick_opponents(c: &mut Cpu) {
     if c.pc != 0x0023b0a8 {
-        return ee::s06::f_0023b0a8__generated(c);
+        return gm_handler8_pick_opponents_resume(c);
     }
     guest(c, |c| {
         c.cycles += 4;
@@ -8401,6 +8219,186 @@ pub fn gm_handler8_pick_opponents(c: &mut Cpu) {
         c.pc = t;
         Ok(())
     });
+}
+
+/// Native resume of `gm_handler8_pick_opponents` (converted from the `generated` body): any entry
+/// other than 0x0023b0a8, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn gm_handler8_pick_opponents_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x0023b0a8 => {
+                    c.cycles += 4;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
+                    c.g[A2][0] = 0x9;
+                    c.sd((c.g[SP][0] as u32).wrapping_add(0x30), c.g[RA][0]);
+                    c.g[V0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x24));
+                    pc = 0x0023b0b8;
+                    continue;
+                }
+                0x0023b0b8 => {
+                    c.cycles += 7;
+                    c.sw(c.g[V0][0] as u32, c.g[A2][0]);
+                    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x1));
+                    let t = (c.g[A2][0] as i64) >= 0;
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x4));
+                    if t {
+                        if back_edge_unwinds(c, 0x0023b0b8) {
+                            return Ok(());
+                        }
+                        pc = 0x0023b0b8;
+                        continue;
+                    }
+                    pc = 0x0023b0d4;
+                    continue;
+                }
+                0x0023b0d4 => {
+                    c.cycles += 12;
+                    c.g[A0][0] = c.g[SP][0];
+                    c.g[RA][0] = sx(0x0023b0e0);
+                    c.g[A1][0] = 0xa;
+                    Callee {
+                        addr: 0x0023c770,
+                        f: ee::s06::GameRand_Shuffle,
+                    }
+                    .call(c, 0x0023b0e0)?;
+                    c.g[T1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x480));
+                    c.g[T0][0] = 0x2;
+                    c.g[A1][0] = c.lw(c.g[SP][0] as u32);
+                    c.g[A2][0] = 0u64;
+                    c.g[A0][0] = c.g[T1][0];
+                    c.g[A3][0] = c.g[SP][0];
+                    c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
+                    let t = c.g[A1][0] == c.g[V0][0];
+                    c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
+                    if t {
+                        pc = 0x0023b12c;
+                        continue;
+                    }
+                    pc = 0x0023b104;
+                    continue;
+                }
+                0x0023b104 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x1c));
+
+                    if c.g[A1][0] == c.g[V0][0] {
+                        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x1));
+                        pc = 0x0023b130;
+                        continue;
+                    }
+                    pc = 0x0023b110;
+                    continue;
+                }
+                0x0023b110 => {
+                    c.cycles += 2;
+                    c.g[V0][0] = sx((c.g[T0][0] as u32) << 2);
+                    pc = 0x0023b118;
+                    continue;
+                }
+                0x0023b118 => {
+                    c.cycles += 5;
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                    c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_add(0x1));
+                    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                    c.sw(c.g[V1][0] as u32, c.g[A1][0]);
+                    c.sw((c.g[V0][0] as u32).wrapping_add(0x40), 0u64);
+                    pc = 0x0023b12c;
+                    continue;
+                }
+                0x0023b12c => {
+                    c.cycles += 1;
+                    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x1));
+                    pc = 0x0023b130;
+                    continue;
+                }
+                0x0023b130 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = ((c.g[A2][0] as i64) < 10i64) as u64;
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x4));
+                    if t {
+                        pc = 0x0023b164;
+                        continue;
+                    }
+                    pc = 0x0023b13c;
+                    continue;
+                }
+                0x0023b13c => {
+                    c.cycles += 5;
+                    c.g[A0][0] = c.g[T1][0];
+                    c.g[A1][0] = c.lw(c.g[A3][0] as u32);
+                    c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
+                    let t = c.g[A1][0] == c.g[V0][0];
+                    c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
+                    if t {
+                        if back_edge_unwinds(c, 0x0023b12c) {
+                            return Ok(());
+                        }
+                        pc = 0x0023b12c;
+                        continue;
+                    }
+                    pc = 0x0023b150;
+                    continue;
+                }
+                0x0023b150 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x1c));
+                    let t = c.g[A1][0] == c.g[V0][0];
+                    c.g[V0][0] = ((c.g[T0][0] as i64) < 10i64) as u64;
+                    if t {
+                        if back_edge_unwinds(c, 0x0023b12c) {
+                            return Ok(());
+                        }
+                        pc = 0x0023b12c;
+                        continue;
+                    }
+                    pc = 0x0023b15c;
+                    continue;
+                }
+                0x0023b15c => {
+                    c.cycles += 2;
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[V0][0] = sx((c.g[T0][0] as u32) << 2);
+                    if t {
+                        if back_edge_unwinds(c, 0x0023b118) {
+                            return Ok(());
+                        }
+                        pc = 0x0023b118;
+                        continue;
+                    }
+                    pc = 0x0023b164;
+                    continue;
+                }
+                0x0023b164 => {
+                    c.cycles += 3;
+                    c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x30));
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x0023b0a8, 0x0023b170);
+                    return Ok(());
+                }
+            }
+        }
+    });
+}
+
+/// `GMHandler1_v07` (0x0023_ac10): straight-line leaf. Mechanical port of the generated body.
+pub fn gm_handler1_v07_0023ac10(c: &mut Cpu) {
+    c.cycles += 2;
+    ret(c);
 }
 
 #[cfg(test)]
@@ -10553,6 +10551,20 @@ pub(crate) mod tests {
                 c.g[A0][0] = DATA as u64;
                 c.g[A1][0] = (seed % 2) as u64;
                 c.pc = 0x0023b0a8;
+            },
+        );
+    }
+
+    /// `GMHandler1_v07` (0x0023_ac10) against the generated body.
+    #[test]
+    fn gm_handler1_v07_0023ac10_matches() {
+        check(
+            ee::s06::f_0023ac10__generated,
+            gm_handler1_v07_0023ac10,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x23ac10, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
     }
