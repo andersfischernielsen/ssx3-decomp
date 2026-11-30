@@ -156,6 +156,10 @@ pub struct Kernel {
     /// Cycles consumed per thread (profiling).
     pub thread_cycles: BTreeMap<i32, u64>,
     pub last_switch: u64,
+    /// Host-thread mode (the booted game): threads run natively on the frame
+    /// driver's stack. Off in unit tests, where a thread switch just unwinds the
+    /// function under test (`c.pc |= UNWIND`).
+    pub host_threads: bool,
     /// The step thread the frame driver is running right now.
     pub step_open: Option<i32>,
     /// Started tasks (see `TaskSpec`).
@@ -195,6 +199,7 @@ impl Kernel {
             syscall_counts: BTreeMap::new(),
             thread_cycles: BTreeMap::new(),
             last_switch: 0,
+            host_threads: false,
             step_open: None,
             tasks: Vec::new(),
         }
@@ -366,6 +371,9 @@ fn task_of_sema(c: &mut Cpu, id: i32) -> Option<usize> {
 /// Run the pending task passes and the woken continuation of a task's job, from the
 /// frame driver's top level (nothing nested on the host stack), in thread-id order.
 pub fn run_steps(c: &mut Cpu) {
+    if !m!(c).kernel.host_threads {
+        return;
+    }
     loop {
         let k = &m!(c).kernel;
         if k.halted.is_some() {
@@ -527,6 +535,10 @@ fn switch_to(c: &mut Cpu, next: Option<i32>) {
             }
         }
     }
+    if !m!(c).kernel.host_threads {
+        c.pc |= UNWIND;
+        return;
+    }
     if cur_native {
         let exited = m!(c)
             .kernel
@@ -629,7 +641,7 @@ fn run_native_loop(c: &mut Cpu, id: i32) {
 /// own stack, until it blocks or is replaced. False when it is not native.
 pub fn run_current_native(c: &mut Cpu) -> bool {
     let cur = m!(c).kernel.current;
-    if !native_thread(c, cur) {
+    if !m!(c).kernel.host_threads || !native_thread(c, cur) {
         return false;
     }
     run_native(c, cur);
@@ -650,7 +662,7 @@ pub fn reschedule(c: &mut Cpu) {
         .is_some_and(|t| t.status == Status::Run);
     // Cooperative: in the booted game a running thread keeps the machine until it
     // blocks, sleeps or exits (nothing preempts it, nothing nests on its stack).
-    if running {
+    if running && m!(c).kernel.host_threads {
         return;
     }
     let best = m!(c).kernel.best_ready();
@@ -1181,6 +1193,7 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             let a0 = arg(c, 0);
             let id = m!(c).kernel.thread_id(a0 as i32);
             let a1 = arg(c, 1);
+            let hosted = m!(c).kernel.host_threads;
             let Some(t) = m!(c).kernel.threads.get_mut(&id) else {
                 ret(c, -1);
                 return;
@@ -1202,13 +1215,32 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                 ret(c, id as i64);
                 return;
             }
-            // Main is the only guest thread (the engine starts it, not this call).
-            let msg = format!(
-                "StartThread of entry {entry:#010x}: guest threads are not supported; make it a task or an inert entry (docs/plans/single-loop.md)"
-            );
-            eprintln!("[kernel] {msg}");
-            m!(c).kernel.halted = Some(msg);
-            ret(c, -1);
+            if hosted {
+                // Main is the only guest thread (it is not started by this call).
+                let msg = format!(
+                    "StartThread of entry {entry:#010x}: guest threads are not supported; make it a task or an inert entry (docs/plans/single-loop.md)"
+                );
+                eprintln!("[kernel] {msg}");
+                m!(c).kernel.halted = Some(msg);
+                ret(c, -1);
+                return;
+            }
+            let mut ctx = Context {
+                pc: t.entry,
+                ..Default::default()
+            };
+            ctx.g[4][0] = sx(a1);
+            ctx.g[28][0] = sx(t.gp);
+            ctx.g[29][0] = sx(t.stack + t.stack_size - CONTEXT_RESERVE);
+            ctx.g[31][0] = sx(THREAD_EXIT);
+            t.ctx = ctx;
+            t.priority = t.init_priority;
+            t.wakeups = 0;
+            t.wait = WaitType::None;
+            // A (re)started thread gets a fresh host thread in host-thread mode.
+            ret(c, id as i64);
+            m!(c).kernel.make_ready(id);
+            reschedule(c);
         }
         0x23 => exit_current(c, false),
         0x24 => exit_current(c, true),
