@@ -181,10 +181,10 @@ pub const STEP_THREAD_ENTRIES: &[u32] = &[
 /// from `generated/entries.txt`) or a dispatcher-shaped port. A wait anywhere else
 /// is done in place on the host stack.
 pub const NATIVE_THREAD_ENTRIES: &[(u32, &[u32])] = &[
-    (0x0010_0008, &[0x0031_aa8c]), // main thread (crt0 entry): PS2ExecMan_WaitFrame's wait
-    (0x0031_ac08, &[0x0031_ac30]), // PS2ExecMan_VSyncThread
-    (0x0031_ac60, &[0x0031_aca4]), // PS2ExecMan_WorkerThread: the job wait
-    (0x003c_19a8, &[0x003c_19f0]), // SND_EeThread: the mixer wait
+    (0x0010_0008, &[0x0031_aa8c, 0x003e_35fc]), // main thread (crt0 entry): PS2ExecMan_WaitFrame's wait, EAFile_DelayTicks's (boot)
+    (0x0031_ac08, &[0x0031_ac30]),              // PS2ExecMan_VSyncThread
+    (0x0031_ac60, &[0x0031_aca4]),              // PS2ExecMan_WorkerThread: the job wait
+    (0x003c_19a8, &[0x003c_19f0]),              // SND_EeThread: the mixer wait
     // The threads that park once (`INERT_THREAD_ENTRIES`; they run only with SSX3_PARK_THREADS=1).
     (0x0042_4aa0, &[0x0042_4ae8]), // libkernl_IntrHelperThread
     (0x003e_3be0, &[0x003e_3c20]), // EAFile_CdReadThread

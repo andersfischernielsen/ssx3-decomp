@@ -8663,7 +8663,7 @@ s10	0031acd8	0031ad00	o	PS2ExecMan_v09
 s10	0031ad00	0031ad14	o	PS2ExecMan_v10
 s10	0031ad18	0031ad20	o	ssx_ClearTrayOpened
 s10	0031ad20	0031adb0	o	ssx_CdTrayCallback
-s10	0031adb0	0031af7c	o	ssx_SystemInit
+s10	0031adb0	0031af7c	oe	ssx_SystemInit
 s10	0031af80	0031b008	oe	ssx_main
 s10	0031b008	0031b088	o	ssx_LoadExecPS2
 s10	0031b088	0031b098	o	Math_Det2x2
@@ -11737,8 +11737,8 @@ s14	003dc450	003dc9f8	o	UStr_vsprintf
 s14	003dc9f8	003dca3c	o	UStr_sprintf
 s14	003dca40	003dcb20	o	UStr_FromEscapedAscii
 s14	003dcb20	003dcbd8	o	UStr_ToEscapedAscii
-s14	003dcbd8	003dcc84	o	EAFile_Startup
-s14	003dcc88	003dcd94	o	EAFile_Init
+s14	003dcbd8	003dcc84	oe	EAFile_Startup
+s14	003dcc88	003dcd94	oe	EAFile_Init
 s14	003dcd98	003dcde0	o	EAFile_CalcMemSize
 s14	003dcde0	003dce8c	o	EAFile_Shutdown
 s14	003dce90	003dcf10	o	EAFile_GetRequestStatus
@@ -11895,7 +11895,7 @@ s14	003e3478	003e34e4	o	EAFile_PlatformWrite
 s14	003e34e8	003e3538	o	EAFile_PlatformGetSize
 s14	003e3538	003e3584	o	EAFile_PlatformGetLsn
 s14	003e3588	003e35ac	o	EAFile_AlarmHandler
-s14	003e35b0	003e3618	o	EAFile_DelayTicks
+s14	003e35b0	003e3618	oe	EAFile_DelayTicks
 s14	003e3618	003e36f8	o	EAFile_CdReset
 s14	003e36f8	003e3754	o	EAFile_HashName
 s14	003e3758	003e3968	o	EAFile_CdScanDir
@@ -11906,7 +11906,7 @@ s14	003e3b00	003e3bdc	o	EAFile_CdIssueRead
 s14	003e3be0	003e3d78	o	EAFile_CdReadThread
 s14	003e3d78	003e4000	o	EAFile_CdMountDisc
 s14	003e4000	003e403c	o	EAFile_CdRemount
-s14	003e4040	003e44b0	o	EAFile_CdInit
+s14	003e4040	003e44b0	oe	EAFile_CdInit
 s14	003e44b0	003e4508	o	EAFile_CdShutdown
 s14	003e4508	003e4648	o	EAFile_CdLookup
 s14	003e4648	003e48d8	o	EAFile_CdRead

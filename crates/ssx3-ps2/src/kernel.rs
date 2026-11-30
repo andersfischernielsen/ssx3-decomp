@@ -156,6 +156,8 @@ pub struct Kernel {
     pub boot_argv: u32,
     pub trace_syscalls: bool,
     pub trace_threads: bool,
+    /// `SSX3_TRACE_INPLACE`: log every wait that stays on the host stack.
+    pub trace_inplace: bool,
     pub halted: Option<String>,
     pub syscall_counts: BTreeMap<u32, u64>,
     /// Cycles consumed per thread (profiling).
@@ -210,6 +212,7 @@ impl Kernel {
             boot_argv: 0,
             trace_syscalls: ssx3_core::config::var("SSX3_TRACE_SYSCALLS").is_some(),
             trace_threads: ssx3_core::config::var("SSX3_TRACE_THREADS").is_some(),
+            trace_inplace: ssx3_core::config::var("SSX3_TRACE_INPLACE").is_some(),
             halted: None,
             syscall_counts: BTreeMap::new(),
             thread_cycles: BTreeMap::new(),
@@ -494,6 +497,14 @@ fn switch_to(c: &mut Cpu, next: Option<i32>) {
         }
         // Preempted, or waiting in place: the frames stay on the host stack,
         // below whatever runs next.
+        if !preempted && m!(c).kernel.trace_inplace {
+            let sp = c.g[29][0] as u32;
+            let up = c.bus.read32(sp.wrapping_add(0x30));
+            eprintln!(
+                "[inplace] thread {cur} wait at ra {cur_ra:#010x} up {up:#010x} cyc {}",
+                c.cycles
+            );
+        }
         m!(c).kernel.threads.get_mut(&cur).unwrap().on_stack = true;
         m!(c).kernel.nest.push(cur);
     }
