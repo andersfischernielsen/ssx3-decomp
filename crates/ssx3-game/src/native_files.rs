@@ -428,21 +428,32 @@ impl State {
 /// Case-insensitive path lookup under `root` (`DATA/FOO.BIG` matches
 /// `data/foo.big`).
 fn find_ci(root: &Path, name: &str) -> Option<PathBuf> {
-    let mut cur = root.to_path_buf();
-    for part in name.split('/').filter(|s| !s.is_empty()) {
-        let part = part.split(';').next().unwrap();
-        let direct = cur.join(part);
-        cur = if direct.exists() {
-            direct
-        } else {
-            std::fs::read_dir(&cur)
-                .ok()?
-                .filter_map(|e| e.ok())
-                .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part))?
-                .path()
-        };
+    let parts: Vec<&str> = name
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.split(';').next().unwrap())
+        .collect();
+    find_ci_in(root.to_path_buf(), &parts)
+}
+
+/// `find_ci` from `dir` on: the exact name first, then every other entry
+/// whose name matches ignoring case. On a case-sensitive disk `DATA/` and
+/// `data/` are two folders and the file can be in either.
+fn find_ci_in(dir: PathBuf, parts: &[&str]) -> Option<PathBuf> {
+    let Some((part, rest)) = parts.split_first() else {
+        return dir.is_file().then_some(dir);
+    };
+    let direct = dir.join(part);
+    if let Some(found) = find_ci_in(direct.clone(), rest) {
+        return Some(found);
     }
-    cur.is_file().then_some(cur)
+    std::fs::read_dir(&dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part))
+        .map(|e| e.path())
+        .filter(|p| *p != direct)
+        .find_map(|p| find_ci_in(p, rest))
 }
 
 /// `bool EAFile_PlatformOpen(const char *path, int mode, u32 *handle)`.
