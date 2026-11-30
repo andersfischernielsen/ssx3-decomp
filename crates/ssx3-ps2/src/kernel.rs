@@ -155,8 +155,6 @@ pub struct Kernel {
     pub boot_argv: u32,
     pub trace_syscalls: bool,
     pub trace_threads: bool,
-    /// `SSX3_TRACE_INPLACE`: log every wait that stays on the host stack.
-    pub trace_inplace: bool,
     pub halted: Option<String>,
     pub syscall_counts: BTreeMap<u32, u64>,
     /// Cycles consumed per thread (profiling).
@@ -202,7 +200,6 @@ impl Kernel {
             boot_argv: 0,
             trace_syscalls: ssx3_core::config::var("SSX3_TRACE_SYSCALLS").is_some(),
             trace_threads: ssx3_core::config::var("SSX3_TRACE_THREADS").is_some(),
-            trace_inplace: ssx3_core::config::var("SSX3_TRACE_INPLACE").is_some(),
             halted: None,
             syscall_counts: BTreeMap::new(),
             thread_cycles: BTreeMap::new(),
@@ -269,20 +266,6 @@ impl Kernel {
     }
 }
 
-/// Threads that run natively (see `docs/plans/single-loop.md`): their entry
-/// address and the wait sites (the syscall's return address) at which the thread
-/// may unwind and later re-enter, because every frame between the entry and the
-/// site is generated code or a dispatcher-shaped port. A wait anywhere else is
-/// done in place: the thread stays on the host stack and the scheduler runs
-/// other threads above it (or advances time) until the wait is over.
-static STEP_ENTRIES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-
-/// Threads created at `entry` become step threads: they are not scheduled by
-/// priority, the frame driver runs them (`run_steps`) when they have been woken.
-pub fn register_step_entry(entry: u32) {
-    STEP_ENTRIES.lock().unwrap().push(entry);
-}
-
 static INERT_ENTRIES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 /// Threads created at `entry` are never run: `StartThread` succeeds and the
@@ -294,10 +277,6 @@ pub fn register_inert_entry(entry: u32) {
 
 fn inert_entry(entry: u32) -> bool {
     INERT_ENTRIES.lock().unwrap().contains(&entry)
-}
-
-fn step_entry(entry: u32) -> bool {
-    STEP_ENTRIES.lock().unwrap().contains(&entry)
 }
 
 pub use ssx3_ee_rt::task::TaskSpec;
@@ -467,7 +446,9 @@ pub fn run_steps(c: &mut Cpu) {
 static NATIVE_ENTRIES: std::sync::Mutex<Vec<(u32, Vec<u32>)>> = std::sync::Mutex::new(Vec::new());
 
 /// Mark threads created with this entry address as native; `sites` are the
-/// return addresses of the waits at which they may unwind.
+/// return addresses of the waits at which they may unwind and later re-enter
+/// (every frame between the entry and the site is a dispatcher-shaped port with
+/// resume arms). A wait anywhere else halts the machine.
 pub fn register_native_entry(entry: u32, sites: &[u32]) {
     let mut v = NATIVE_ENTRIES.lock().unwrap();
     v.retain(|(e, _)| *e != entry);
@@ -1005,7 +986,7 @@ fn create_thread(c: &mut Cpu) -> i32 {
         ctx: Context::default(),
         native: false,
         resume_tail: false,
-        step: step_entry(rd(c, 4)),
+        step: false,
     };
     if m!(c).kernel.trace_threads {
         eprintln!(
