@@ -303,6 +303,19 @@ pub fn register_step_entry(entry: u32) {
     STEP_ENTRIES.lock().unwrap().push(entry);
 }
 
+static INERT_ENTRIES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// Threads created at `entry` are never run: `StartThread` succeeds and the
+/// thread stays dormant. For threads that only park on a semaphore nobody
+/// serves any more (their library is native).
+pub fn register_inert_entry(entry: u32) {
+    INERT_ENTRIES.lock().unwrap().push(entry);
+}
+
+fn inert_entry(entry: u32) -> bool {
+    INERT_ENTRIES.lock().unwrap().contains(&entry)
+}
+
 fn step_entry(entry: u32) -> bool {
     STEP_ENTRIES.lock().unwrap().contains(&entry)
 }
@@ -1198,6 +1211,10 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                 ret(c, -1);
                 return;
             };
+            if inert_entry(t.entry) {
+                ret(c, id as i64);
+                return;
+            }
             let mut ctx = Context {
                 pc: t.entry,
                 ..Default::default()

@@ -185,10 +185,20 @@ pub const NATIVE_THREAD_ENTRIES: &[(u32, &[u32])] = &[
     (0x0031_ac08, &[0x0031_ac30]), // PS2ExecMan_VSyncThread
     (0x0031_ac60, &[0x0031_aca4]), // PS2ExecMan_WorkerThread: the job wait
     (0x003c_19a8, &[0x003c_19f0]), // SND_EeThread: the mixer wait
-    (0x0042_4aa0, &[0x0042_4ae8]), // libkernl_IntrHelperThread (parks once)
-    (0x003e_3be0, &[0x003e_3c20]), // EAFile_CdReadThread (parks once)
-    (0x0040_09a8, &[0x0040_0a00]), // libcdvd_CallbackThread (parks once)
-    (0x0038_2740, &[0x0038_27e0]), // Renderer_DmaKickThreadEntry (parks once)
+    // The threads that park once (`INERT_THREAD_ENTRIES`; they run only with SSX3_PARK_THREADS=1).
+    (0x0042_4aa0, &[0x0042_4ae8]), // libkernl_IntrHelperThread
+    (0x003e_3be0, &[0x003e_3c20]), // EAFile_CdReadThread
+    (0x0040_09a8, &[0x0040_0a00]), // libcdvd_CallbackThread
+    (0x0038_2740, &[0x0038_27e0]), // Renderer_DmaKickThreadEntry
+];
+
+/// Threads that only park on a semaphore nobody signals any more (their
+/// libraries are native): `StartThread` of them does nothing.
+pub const INERT_THREAD_ENTRIES: &[u32] = &[
+    0x0042_4aa0, // libkernl_IntrHelperThread
+    0x003e_3be0, // EAFile_CdReadThread
+    0x0040_09a8, // libcdvd_CallbackThread
+    0x0038_2740, // Renderer_DmaKickThreadEntry
 ];
 
 /// Install the replacements (call once at boot, before guest code runs).
