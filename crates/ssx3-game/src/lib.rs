@@ -173,6 +173,7 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
 pub const STEP_THREAD_ENTRIES: &[u32] = &[
     0x003c_19a8, // SND_EeThread
     0x0031_ac60, // worker
+    0x0031_ac08, // PS2ExecMan_VSyncThread
 ];
 
 /// The guest threads' entries and the waits (syscall return addresses) at which

@@ -324,15 +324,15 @@ fn step_entry(entry: u32) -> bool {
 }
 
 /// Run the woken step threads, from the frame driver's top level: nothing nested
-/// on the host stack and no thread inside a lock (the round would block on it).
-/// A step thread runs until it waits again.
+/// on the host stack. A step thread runs until it waits again; one that blocks on
+/// a lock held by an unwound thread waits in place and the holder runs above it.
 pub fn run_steps(c: &mut Cpu) {
     if !m!(c).kernel.host_threads {
         return;
     }
     loop {
         let k = &m!(c).kernel;
-        if k.halted.is_some() || !k.nest.is_empty() || k.held.values().any(|&n| n > 0) {
+        if k.halted.is_some() || !k.nest.is_empty() {
             return;
         }
         let Some(id) = k
