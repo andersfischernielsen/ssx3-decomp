@@ -98,7 +98,6 @@ pub struct Thread {
     pub native: bool,
     /// Native thread preempted by a higher-priority one: its frames are
     /// still on the host stack, below the thread running now.
-    pub on_stack: bool,
     /// The coroutine (baton token) whose stack holds a native thread's frames
     /// while it is running or preempted.
     /// Resumes after a block: the syscall stub's tail (a due-event check) still
@@ -163,23 +162,12 @@ pub struct Kernel {
     /// Cycles consumed per thread (profiling).
     pub thread_cycles: BTreeMap<i32, u64>,
     pub last_switch: u64,
-    /// Host-thread mode (see `threads.rs`): guest thread id → baton token of
-    /// its host thread. Token 0 is the main (frame-driving) host thread.
-    /// Native threads whose frames are on the host stack below the running one
-    /// (preempted, or waiting in place), outermost first.
-    pub nest: Vec<i32>,
-    /// Threads whose in-place wait is idling the machine right now (innermost last).
-    pub idle_owners: Vec<i32>,
     /// Host-thread mode (the booted game): threads run natively on the frame
     /// driver's stack. Off in unit tests, where a thread switch just unwinds the
     /// function under test (`c.pc |= UNWIND`).
     pub host_threads: bool,
     /// The step thread the frame driver is running right now.
     pub step_open: Option<i32>,
-    /// Locks (semaphores created with count 1) each thread holds: a native thread that
-    /// holds one is not preempted (the thread that preempted it could block on it
-    /// with the holder buried below it on the host stack).
-    pub held: BTreeMap<i32, u32>,
     /// Started tasks (see `TaskSpec`).
     tasks: Vec<Task>,
 }
@@ -219,11 +207,8 @@ impl Kernel {
             syscall_counts: BTreeMap::new(),
             thread_cycles: BTreeMap::new(),
             last_switch: 0,
-            nest: Vec::new(),
-            idle_owners: Vec::new(),
             host_threads: false,
             step_open: None,
-            held: BTreeMap::new(),
             tasks: Vec::new(),
         }
     }
@@ -251,26 +236,15 @@ impl Kernel {
         self.reschedule = true;
     }
 
-    /// The thread to run: the best ready one among those whose frames are not
-    /// buried on the host stack. A native thread left on the stack (preempted or
-    /// waiting in place) can only continue when everything above it has unwound:
-    /// `cur_unwinds` says the running thread is about to, so the innermost one
-    /// may; the thread whose in-place wait is idling the machine may always.
-    fn best_eligible(&self, cur: i32, cur_unwinds: bool) -> Option<i32> {
+    /// The thread to run next: the best ready one (priority, then readiness
+    /// order). Step threads (a task's continuation) only run from `run_steps`.
+    fn best_ready(&self) -> Option<i32> {
         let mut best: Option<&Thread> = None;
         for t in self.threads.values() {
             if t.status != Status::Ready && t.status != Status::Run {
                 continue;
             }
             if t.step && self.step_open != Some(t.id) {
-                continue;
-            }
-            if t.native
-                && t.on_stack
-                && t.id != cur
-                && self.idle_owners.last() != Some(&t.id)
-                && !(cur_unwinds && self.nest.last() == Some(&t.id))
-            {
                 continue;
             }
             if best.is_none_or(|b| {
@@ -434,7 +408,7 @@ pub fn run_steps(c: &mut Cpu) {
     }
     loop {
         let k = &m!(c).kernel;
-        if k.halted.is_some() || !k.nest.is_empty() {
+        if k.halted.is_some() {
             return;
         }
         let step = k
@@ -607,7 +581,6 @@ fn switch_to(c: &mut Cpu, next: Option<i32>) {
             // thread's body to its runner (`run_native`), which continues
             // with the thread chosen above.
             if let Some(t) = m!(c).kernel.threads.get_mut(&cur) {
-                t.on_stack = false;
                 if t.status != Status::Dormant {
                     // The thread blocked in a syscall stub called by its body:
                     // it resumes at the body's return address, as if the stub
@@ -619,112 +592,41 @@ fn switch_to(c: &mut Cpu, next: Option<i32>) {
             c.pc |= UNWIND;
             return;
         }
-        // Preempted, or waiting in place: the frames stay on the host stack,
-        // below whatever runs next.
-        if !preempted && m!(c).kernel.trace_inplace {
-            let sp = c.g[29][0] as u32;
-            let up = c.bus.read32(sp.wrapping_add(0x30));
-            eprintln!(
-                "[inplace] thread {cur} wait at ra {cur_ra:#010x} up {up:#010x} cyc {}",
-                c.cycles
-            );
-            // Likely return addresses on the stack (a word after a `jal`).
-            let mut chain = String::new();
-            for i in 0..0x3000u32 / 4 {
-                let w = c.bus.read32(sp.wrapping_add(i * 4));
-                if (0x0010_0000..0x0050_0000).contains(&w) && w % 4 == 0 {
-                    let op = c.bus.read32(w.wrapping_sub(8));
-                    if op >> 26 == 3 {
-                        chain += &format!(" {w:#x}->{:#x}", (op & 0x03ff_ffff) << 2);
-                    } else if op >> 26 == 0 && op & 0x3f == 9 {
-                        chain += &format!(" {w:#x}->jalr");
-                    }
-                }
-            }
-            eprintln!("[inplace]   stack:{chain}");
-        }
-        m!(c).kernel.threads.get_mut(&cur).unwrap().on_stack = true;
-        m!(c).kernel.nest.push(cur);
-    }
-    // Threads run nested on this host stack, one after the other, until the
-    // scheduler picks the one whose frames we are in.
-    let mut next = next;
-    let mut spins = 0u32;
-    loop {
-        let Some(id) = next else {
-            if !cur_native {
-                // The frame driver (or an idle loop) is the caller: it idles itself.
-                return;
-            }
-            spins += 1;
-            if spins > 1_000_000 {
-                m!(c).kernel.halted = Some(format!(
-                    "deadlock: thread {cur} waits in place and nothing can wake it"
-                ));
-                return;
-            }
-            // Nothing runs: this thread waits in place, so the machine idles
-            // here, on its frames, until an event makes a thread ready.
-            idle_in_place(c, cur);
-            let now = m!(c).kernel.current;
-            if now == cur {
-                leave_stack(c, cur);
-                return;
-            }
-            next = (now != 0).then_some(now);
-            if m!(c).kernel.halted.is_some() {
-                return;
-            }
-            continue;
-        };
-        if m!(c).kernel.threads[&id].on_stack {
-            if id == cur || m!(c).kernel.idle_owners.last() == Some(&id) {
-                // The thread whose frames we are in (it called us, or its idle
-                // loop did): return into them.
-                leave_stack(c, id);
-                return;
-            }
-            // Only the thread whose frames are on top can continue (the scheduler
-            // does not pick buried ones).
-            m!(c).kernel.halted = Some(format!("thread {id} resumed below thread {cur}'s frames"));
-            return;
-        }
-        run_native(c, id);
-        c.pc &= !UNWIND;
-        let now = m!(c).kernel.current;
-        next = if now == 0 { None } else { Some(now) };
-        if m!(c).kernel.halted.is_some() {
-            return;
-        }
+        // A preemption or a wait at a site the thread cannot unwind at: the frames
+        // would have to stay on the host stack, which a single loop does not do.
+        let what = if preempted { "was preempted" } else { "waits" };
+        let msg = format!(
+            "thread {cur} {what} at ra {cur_ra:#010x}, which is not a resume site (docs/plans/single-loop.md); stack:{}",
+            stack_walk(c)
+        );
+        eprintln!("[kernel] {msg}");
+        m!(c).kernel.halted = Some(msg);
+        c.pc |= UNWIND;
     }
 }
 
-fn leave_stack(c: &mut Cpu, id: i32) {
-    if let Some(t) = m!(c).kernel.threads.get_mut(&id) {
-        t.on_stack = false;
+/// Likely return addresses on the running thread's stack (a word after a `jal` or
+/// `jalr`), innermost first: where a wait came from.
+fn stack_walk(c: &mut Cpu) -> String {
+    let sp = c.g[29][0] as u32;
+    let mut chain = String::new();
+    for i in 0..0x3000u32 / 4 {
+        let w = c.bus.read32(sp.wrapping_add(i * 4));
+        if (0x0010_0000..0x0050_0000).contains(&w) && w % 4 == 0 {
+            let op = c.bus.read32(w.wrapping_sub(8));
+            if op >> 26 == 3 {
+                chain += &format!(" {w:#x}->{:#x}", (op & 0x03ff_ffff) << 2);
+            } else if op >> 26 == 0 && op & 0x3f == 9 {
+                chain += &format!(" {w:#x}->jalr");
+            }
+        }
     }
-    m!(c).kernel.nest.retain(|&n| n != id);
-}
-
-/// Advance emulated time to the next event and deliver it, on behalf of thread
-/// `owner` waiting in place (the frame driver does the same when it is idle).
-fn idle_in_place(c: &mut Cpu, owner: i32) {
-    m!(c).kernel.idle_owners.push(owner);
-    c.pc = IDLE;
-    if c.cycles < c.next_event {
-        c.cycles = c.next_event;
-    }
-    crate::machine::service_events(c);
-    m!(c).kernel.idle_owners.pop();
-    c.pc &= !UNWIND;
+    chain
 }
 
 /// Run native thread `id` (context loaded, status Run) on this host stack until it
 /// blocks, exits or is replaced by a thread that is not nested above it.
 fn run_native(c: &mut Cpu, id: i32) {
-    if let Some(t) = m!(c).kernel.threads.get_mut(&id) {
-        t.on_stack = false;
-    }
     if m!(c).kernel.threads.get(&id).is_some_and(|t| t.resume_tail) {
         m!(c).kernel.threads.get_mut(&id).unwrap().resume_tail = false;
         // The syscall stub's tail: one due-event check, result ignored.
@@ -777,41 +679,24 @@ pub fn run_current_native(c: &mut Cpu) -> bool {
     true
 }
 
-/// The running native thread is blocked at a wait it can unwind at, or has exited.
-fn cur_unwinds(c: &Cpu, cur: i32) -> bool {
-    let Some(t) = mr!(c).kernel.threads.get(&cur) else {
-        return false;
-    };
-    t.status != Status::Run
-        && (t.status == Status::Dormant || unwinds_at(c, cur, c.g[31][0] as u32))
-}
-
 pub fn reschedule(c: &mut Cpu) {
     m!(c).kernel.reschedule = false;
     if m!(c).kernel.in_handler {
         return;
     }
     let cur = m!(c).kernel.current;
-    if m!(c).kernel.host_threads
-        && m!(c).kernel.held.get(&cur).is_some_and(|&n| n > 0)
-        && m!(c)
-            .kernel
-            .threads
-            .get(&cur)
-            .is_some_and(|t| t.native && t.status == Status::Run)
-    {
-        // A native thread inside a lock is not preempted.
+    let running = m!(c)
+        .kernel
+        .threads
+        .get(&cur)
+        .is_some_and(|t| t.status == Status::Run);
+    // Cooperative: in the booted game a running thread keeps the machine until it
+    // blocks, sleeps or exits (nothing preempts it, nothing nests on its stack).
+    if running && m!(c).kernel.host_threads {
         return;
     }
-    let unwinds = m!(c).kernel.host_threads && cur_unwinds(c, cur);
-    let best = m!(c).kernel.best_eligible(cur, unwinds);
-    if best == Some(cur)
-        && m!(c)
-            .kernel
-            .threads
-            .get(&cur)
-            .is_some_and(|t| t.status == Status::Run)
-    {
+    let best = m!(c).kernel.best_ready();
+    if best == Some(cur) && running {
         return;
     }
     switch_to(c, best);
@@ -1015,7 +900,6 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
         order: 0,
         ctx: Context::default(),
         native: true,
-        on_stack: false,
         resume_tail: false,
         step: false,
     };
@@ -1032,37 +916,23 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
 }
 
 fn signal_sema(c: &mut Cpu, id: i32, interrupt: bool) {
-    let cur = m!(c).kernel.current;
     let Some(s) = m!(c).kernel.semas.get_mut(&id) else {
         ret(c, -1);
         return;
     };
     let waiter = s.waiters.pop_front();
     let lock = s.init == 1;
-    let prev_owner = s.owner.take();
+    s.owner.take();
     if waiter.is_none() {
         s.count += 1;
     } else if lock {
         s.owner = waiter;
     }
-    if lock {
-        let k = &mut m!(c).kernel;
-        if let Some(o) = prev_owner {
-            if let Some(n) = k.held.get_mut(&o) {
-                *n = n.saturating_sub(1);
-            }
-        }
-        if let Some(w) = waiter {
-            *k.held.entry(w).or_default() += 1;
-        }
-    }
     ret(c, id as i64);
     if let Some(w) = waiter {
         m!(c).kernel.release(w, id as i64);
     }
-    // A lock released by the running thread ends its protection from preemption.
-    let released_lock = m!(c).kernel.host_threads && lock && prev_owner == Some(cur);
-    if !interrupt && (waiter.is_some() || released_lock) {
+    if !interrupt && waiter.is_some() {
         reschedule(c);
     }
 }
@@ -1086,7 +956,6 @@ fn wait_sema(c: &mut Cpu, id: i32) {
         s.count -= 1;
         if s.init == 1 {
             s.owner = Some(cur);
-            *m!(c).kernel.held.entry(cur).or_default() += 1;
         }
         ret(c, id as i64);
         return;
@@ -1135,7 +1004,6 @@ fn create_thread(c: &mut Cpu) -> i32 {
         order: 0,
         ctx: Context::default(),
         native: false,
-        on_stack: false,
         resume_tail: false,
         step: step_entry(rd(c, 4)),
     };
@@ -1710,7 +1578,6 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                     s.count -= 1;
                     if s.init == 1 {
                         s.owner = Some(cur);
-                        *m!(c).kernel.held.entry(cur).or_default() += 1;
                     }
                     ret(c, id as i64)
                 }
