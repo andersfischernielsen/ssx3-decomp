@@ -143,7 +143,7 @@ Add `[skip release]` to a commit message to skip it.
 | `SSX3_PACKETS=1` | The generated draw functions (building packets) instead of the native ones |
 | `SSX3_NATIVE_RENDER_FRAME=0` | The generated `RenderFrame` |
 | `SSX3_NATIVE_KICK=0` | The guest DMA kick thread instead of the native one |
-| `SSX3_NATIVE_MPEG=0` | libmpeg + the IPU model instead of the native movie decoder; `SSX3_MOVIE_HASH=1` prints a hash per picture |
+| `SSX3_NATIVE_MPEG=0` | libmpeg + the IPU model instead of the native movie decoder; `SSX3_MOVIE_HASH=1` prints a hash per picture (both need the real generated code: `--features ee-reference`, since `sceMpegGetPicture` has no other port) |
 | `SSX3_DEPTH_SYNC=0` | Light queries read the latest depth instead of the frame two back |
 | `SSX3_PACKETLESS_SKIP=Name,...` | Keep these draw functions generated |
 | `SSX3_CLIP_DEPTH=0` | The GPU programs' GS depth written per pixel by the fragment shader (exact to the GS's depth rules) instead of from the vertices (clip distances, unclipped depth; ~1.6 ms a frame faster at 1080p, a few pixels differ where surfaces meet). Without the device features the renderer uses the per-pixel path anyway |

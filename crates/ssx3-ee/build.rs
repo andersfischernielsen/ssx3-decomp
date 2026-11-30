@@ -54,7 +54,10 @@ fn skeleton(rows: &[Symbol]) -> String {
          panic!(\"generated EE code is not present (skeleton build): pc {:#x}\", c.pc)\n}\n\n",
     );
     for shard in &shards {
-        let _ = writeln!(out, "pub mod {shard} {{\n    use super::absent;\n    use ssx3_ee_rt::Cpu;");
+        let _ = writeln!(
+            out,
+            "pub mod {shard} {{\n    use super::absent;\n    use ssx3_ee_rt::Cpu;"
+        );
         for r in rows.iter().filter(|r| r.shard == *shard) {
             let (a, up) = (&r.start, r.start.to_uppercase());
             if r.slot {
@@ -68,7 +71,10 @@ fn skeleton(rows: &[Symbol]) -> String {
                 let _ = writeln!(out, "    pub fn f_{a}(c: &mut Cpu) {{ absent(c) }}");
             }
             if r.entries {
-                let _ = writeln!(out, "    pub fn f_{a}__entries(c: &mut Cpu) {{ absent(c) }}");
+                let _ = writeln!(
+                    out,
+                    "    pub fn f_{a}__entries(c: &mut Cpu) {{ absent(c) }}"
+                );
             }
             for alias in &r.aliases {
                 let _ = writeln!(out, "    pub use self::f_{a} as {alias};");
@@ -85,7 +91,9 @@ fn skeleton(rows: &[Symbol]) -> String {
             r.start, r.end, r.shard, r.start
         );
     }
-    out.push_str("];\n\npub fn set_override(addr: u32, f: fn(&mut Cpu)) -> bool {\n    match addr {\n");
+    out.push_str(
+        "];\n\npub fn set_override(addr: u32, f: fn(&mut Cpu)) -> bool {\n    match addr {\n",
+    );
     for r in &slots {
         let _ = writeln!(
             out,
@@ -113,7 +121,11 @@ fn skeleton(rows: &[Symbol]) -> String {
          pub fn generated_body(addr: u32) -> Option<fn(&mut Cpu)> {\n    Some(match addr {\n",
     );
     for r in &slots {
-        let _ = writeln!(out, "        0x{} => {}::f_{}__generated,", r.start, r.shard, r.start);
+        let _ = writeln!(
+            out,
+            "        0x{} => {}::f_{}__generated,",
+            r.start, r.shard, r.start
+        );
     }
     out.push_str("        _ => return None,\n    })\n}\n\npub const HOST_THREADS: bool = true;\n");
     out
@@ -137,7 +149,9 @@ fn reference(tree: &Path) -> String {
     let mut shards: Vec<String> = fs::read_dir(tree)
         .expect("read generated/ee")
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.len() == 3 && n.starts_with('s') && n[1..].bytes().all(|b| b.is_ascii_digit()))
+        .filter(|n| {
+            n.len() == 3 && n.starts_with('s') && n[1..].bytes().all(|b| b.is_ascii_digit())
+        })
         .collect();
     shards.sort();
     let mut out = String::new();
@@ -147,9 +161,13 @@ fn reference(tree: &Path) -> String {
     for s in &shards {
         let path = tree.join(s).join("src/lib.rs");
         println!("cargo:rerun-if-changed={}", path.display());
-        let _ = writeln!(out, "#[path = {:?}]\npub mod {s};\npub use self::{s}::*;", path.display().to_string());
+        let _ = writeln!(
+            out,
+            "#[path = {:?}]\npub mod {s};\npub use self::{s}::*;",
+            path.display().to_string()
+        );
     }
-    let _ = writeln!(out, "#[path = {:?}]\nmod table;\npub use self::table::{{generated_body, get_override, set_override, FUNCTIONS, HOST_THREADS}};", table.display().to_string());
+    let _ = writeln!(out, "#[allow(unused_imports)]\n#[path = {:?}]\nmod table;\npub use self::table::{{generated_body, get_override, set_override, FUNCTIONS, HOST_THREADS}};", table.display().to_string());
     out
 }
 
@@ -161,7 +179,9 @@ fn main() {
     } else {
         let tsv = root.join("generated/ee-symbols.tsv");
         println!("cargo:rerun-if-changed={}", tsv.display());
-        skeleton(&symbols(&fs::read_to_string(&tsv).expect("read generated/ee-symbols.tsv")))
+        skeleton(&symbols(
+            &fs::read_to_string(&tsv).expect("read generated/ee-symbols.tsv"),
+        ))
     };
     fs::write(out, code).expect("write ee.rs");
 }

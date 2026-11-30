@@ -41,10 +41,7 @@ fn symbol_slots(tsv: &str) -> BTreeSet<u32> {
 }
 
 /// The error, if any override has no generated slot.
-fn stale_message(
-    overrides: &BTreeMap<u32, &str>,
-    slots: &BTreeSet<u32>,
-) -> Option<String> {
+fn stale_message(overrides: &BTreeMap<u32, &str>, slots: &BTreeSet<u32>) -> Option<String> {
     let missing: Vec<String> = overrides
         .iter()
         .filter(|(address, _)| !slots.contains(address))

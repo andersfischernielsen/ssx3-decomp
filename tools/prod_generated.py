@@ -12,7 +12,7 @@ import glob, os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Reference tools that compare a port with the generated body on purpose.
-ALLOWED = {"crates/ssx3-game/src/shadow.rs"}
+ALLOWED = {"crates/ssx3-game/src/shadow.rs", "crates/ssx3-game/src/movie.rs"}
 
 
 def strip_tests(text):
