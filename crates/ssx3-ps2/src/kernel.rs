@@ -702,7 +702,7 @@ pub fn run_guest(c: &mut Cpu, address: u32, a: [u32; 4], gp: u32) -> u32 {
     c.g[31][0] = sx(HANDLER_RETURN);
     c.pc = address;
     c.depth = 0;
-    crate::machine::run_until(c, HANDLER_RETURN);
+    crate::machine::trampoline(c, Some(HANDLER_RETURN));
     let result = c.g[2][0] as u32;
     load_context(c, &saved);
     c.depth = saved_depth;
