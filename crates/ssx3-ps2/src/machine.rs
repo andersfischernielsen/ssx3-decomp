@@ -92,13 +92,16 @@ pub struct Sched {
     pub next_vblank_end: u64,
     pub in_vblank: bool,
     pub frames: u64,
+    /// VBlanks the host has been given a frame for. Boundaries that pass while main
+    /// runs a long slice cannot return to the host; it catches up with immediate
+    /// frames afterwards (`run_frame`).
+    pub host_frames: u64,
     pub field: u32,
     /// Set at VBlank start; the host consumes it to present a frame.
     pub frame_ready: bool,
     /// VBlanks the host has been given a frame for. Boundaries that pass while a
     /// thread waits in place (boot waits, ...) cannot return to the host; it
     /// catches up with immediate frames afterwards (`run_frame`).
-    pub host_frames: u64,
     /// Translated-code misses: pc → count.
     pub misses: std::collections::BTreeMap<u32, u64>,
     pub gs_crt: (u32, u32, u32),
@@ -350,21 +353,15 @@ fn service_events_inner(c: &mut Cpu) -> bool {
         );
     }
     let want_frame = m!(c).sched.frame_ready && !m!(c).kernel.in_handler;
-    if m!(c).kernel.host_threads {
-        if want_frame && m!(c).kernel.current != 0 && m!(c).sched.native_slices > 0 {
-            if m!(c).kernel.trace_threads {
-                eprintln!("[thread] frame-boundary cyc {}", c.cycles);
-            }
-            // A thread's slice cannot hand control to the host mid-way: the
-            // driver loop returns when the slice has unwound.
-            m!(c).sched.boundary_in_native = true;
+    if want_frame && m!(c).kernel.current != 0 && m!(c).sched.native_slices > 0 {
+        if m!(c).kernel.trace_threads {
+            eprintln!("[thread] frame-boundary cyc {}", c.cycles);
         }
-        return false;
+        // A thread's slice cannot hand control to the host mid-way: the
+        // driver loop returns when the slice has unwound.
+        m!(c).sched.boundary_in_native = true;
     }
-    if want_frame {
-        c.pc |= UNWIND;
-    }
-    c.pc & UNWIND != 0
+    false
 }
 
 /// SetGsCrt(interlace, mode, field/frame).
@@ -380,11 +377,8 @@ pub fn set_gs_crt(c: &mut Cpu, interlace: u32, mode: u32, ffmd: u32) {
 /// Run until the next VBlank (one video field) or until the machine halts.
 /// Returns false once halted.
 pub fn run_frame(c: &mut Cpu) -> bool {
-    if m!(c).kernel.host_threads
-        && m!(c).sched.frames > m!(c).sched.host_frames
-        && m!(c).kernel.halted.is_none()
-    {
-        // The guest already ran through this VBlank inside an in-place wait.
+    if m!(c).sched.frames > m!(c).sched.host_frames && m!(c).kernel.halted.is_none() {
+        // The guest already ran through this VBlank inside a long slice of main.
         m!(c).sched.host_frames += 1;
         return true;
     }
@@ -392,11 +386,7 @@ pub fn run_frame(c: &mut Cpu) -> bool {
     // presenting them (the host skips frames; the game catches up itself).
     for _ in 0..8 {
         m!(c).sched.frame_ready = false;
-        if m!(c).kernel.host_threads {
-            run_frame_threads(c);
-        } else {
-            trampoline(c, None);
-        }
+        run_frame_threads(c);
         if m!(c).kernel.halted.is_some() || !host_clock_behind(c) {
             break;
         }
@@ -475,15 +465,7 @@ pub fn jump_out(c: &mut Cpu, pc: u32, start: u32, end: u32) {
         c.pc = pc;
         return;
     }
-    if m!(c).kernel.host_threads {
-        // No depth cap in host-thread mode: there is no trampoline to defer to.
-        c.pc = pc;
-        call_indirect(c, pc);
-        return;
-    }
-    if !c.enter(pc) {
-        return;
-    }
+    // No depth cap: there is no trampoline to defer to.
+    c.pc = pc;
     call_indirect(c, pc);
-    c.leave();
 }
