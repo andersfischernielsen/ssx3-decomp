@@ -1683,6 +1683,7 @@ pub fn c_ov_state_hud1p_draw_progress_meter(c: &mut Cpu) {
                                                                                         0x10,
                                                                                     ),
                                                                             );
+                                                                            slide_meter_x(c, 3);
                                                                             c.mov_s(8, 5);
                                                                             c.neg_s(0, 0);
                                                                             c.lwc1(
@@ -2882,6 +2883,7 @@ c.swc1(0, c.g[SP][0] as u32);
 c.g[A3][0] = 0u64;
 c.lwc1(0, (c.g[T1][0] as u32).wrapping_add(0x14));
 c.lwc1(2, (c.g[S1][0] as u32).wrapping_add(0x10));
+slide_meter_x(c, 2);
 c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0x34));
 c.swc1(0, (c.g[SP][0] as u32).wrapping_add(0x30));
 c.sub_s(3, 2, 9);
