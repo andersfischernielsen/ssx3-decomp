@@ -1,7 +1,6 @@
 //! `src/be/beintstat.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
 use crate::abi::r32;
 use crate::abi::ret;
 use crate::call::call_ptr;
@@ -43,17 +42,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // Callees and fixed addresses.
 
 pub(crate) mod callee {
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::BE_BAGT_INT_GET_INSTANCE;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::BE_CHAR_INT_GET_INSTANCE;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::BE_NEW_PLAYER_INT_GET_INSTANCE;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::FORMAT_TAGGED;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::MEMSET_3 as MEMSET;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::SPRINTF_6 as SPRINTF;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::STR_HASH_4 as STR_HASH;
 
     pub(crate) use crate::game::fe::festaterewards::callee::BECHAR_GET_OVERALL_RATING;
 
@@ -224,133 +212,6 @@ pub(crate) fn bechar_rating_tail(c: &mut Cpu, frame: Frame) -> Flow {
     frame.restore(c, S2, 0x40);
     frame.restore_ra(c, 0x30);
     frame.close(c);
-    Ok(())
-}
-
-/// `void BELibrary_ResetPlayerProfile(BELibrary *self, int idx)` (0x149a88):
-/// clear and initialise the rider-table entry for `idx`, format its label,
-/// clear the profile-string slot, then reset the player, character and BAGT
-/// interfaces' per-rider caches.
-pub fn belibrary_reset_player_profile(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 76;
-        let frame = Frame::open(c, 0x90);
-        frame.save(c, 19, 0x50);
-        frame.save(c, 17, 0x70);
-        frame.save(c, 16, 0x80);
-        frame.save(c, 18, 0x60);
-        frame.save_ra(c, 0x40);
-
-        // idx = (signed char)arg1, entry = D_00535B20 + idx * 0x1c.
-        let idx = (abi::arg(c, 1) as u32 as i8) as i32 as u32;
-        c.g[V0][0] = 0x0053_0000;
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x5b20));
-        c.g[S3][0] = sx(idx);
-        c.g[S1][0] = 0x1c;
-        c.mult(0, 17, 19, 17);
-        c.g[A2][0] = 0x1c;
-        c.g[A1][0] = 0;
-        c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        let entry = c.g[S1][0] as u32;
-        c.g[A0][0] = c.g[S1][0];
-        callee::MEMSET.call(c, 0x0014_9acc)?;
-
-        // entry->flags |= 2; entry->+0x11 = 4.
-        c.g[V1][0] = c.lw(entry.wrapping_add(0x10));
-        c.g[V0][0] = 4;
-        c.g[A1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-        c.g[A0][0] = 0x0046_0000;
-        c.g[V1][0] |= 2;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x5d98));
-        c.sw(entry.wrapping_add(0x10), c.g[V1][0]);
-        c.sb(entry.wrapping_add(0x11), c.g[V0][0]);
-
-        // o = *(world + 0x8c); vt = *(o + 4); label = o + vt->delta.
-        let o = c.lw((c.g[A1][0] as u32).wrapping_add(0x8c)) as u32;
-        let vt = c.lw(o.wrapping_add(4)) as u32;
-        c.g[S2][0] = sx(vt);
-        c.g[V0][0] = c.lh(vt.wrapping_add(0x20));
-        c.g[S0][0] = sx(o);
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[S2][0] = sx(vt);
-        callee::STR_HASH.call(c, 0x0014_9b00)?;
-
-        // label = FormatTagged((char*)sp, vt->slot(o)); then
-        // sprintf(entry, label, idx + 1).
-        c.g[V1][0] = c.lw(vt.wrapping_add(0x24));
-        c.g[A0][0] = sx(o);
-        let f = c.g[V1][0] as u32;
-        c.g[A1][0] = c.g[V0][0];
-        crate::call::call_ptr(c, f, 0x0014_9b10)?;
-        let buf = c.g[SP][0] as u32;
-        c.g[A0][0] = sx(buf);
-        c.g[A1][0] = c.g[V0][0];
-        callee::FORMAT_TAGGED.call(c, 0x0014_9b1c)?;
-
-        c.g[A1][0] = sx(buf);
-        c.g[A2][0] = sx((c.g[S3][0] as u32).wrapping_add(1));
-        c.g[A0][0] = c.g[S1][0];
-        callee::SPRINTF.call(c, 0x0014_9b2c)?;
-
-        // Clear the profile-string table's slot for this rider.
-        c.g[V1][0] = 0x9b50;
-        c.g[A0][0] = 0x004a_0000;
-        c.mult(0, 19, 19, 3);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x6ca8));
-        c.g[A1][0] = 1;
-        c.g[A0][0] = sx((c.g[S3][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        c.g[RA][0] = sx(0x0014_9b48);
-        c.pc = 0x0015_67b8;
-        ee::s01::BE_ResetProfileCharacters(c);
-        if c.pc != 0x0014_9b48 {
-            return Err(crate::call::Unwound);
-        }
-
-        reset_interface(
-            c,
-            callee::BE_NEW_PLAYER_INT_GET_INSTANCE,
-            0x0014_9b50,
-            0x0014_9b64,
-        )?;
-        reset_interface(
-            c,
-            callee::BE_CHAR_INT_GET_INSTANCE,
-            0x0014_9b6c,
-            0x0014_9b80,
-        )?;
-        reset_interface(
-            c,
-            callee::BE_BAGT_INT_GET_INSTANCE,
-            0x0014_9b88,
-            0x0014_9b9c,
-        )?;
-
-        frame.restore(c, 16, 0x80);
-        frame.restore(c, 17, 0x70);
-        frame.restore(c, 18, 0x60);
-        frame.restore(c, 19, 0x50);
-        frame.restore_ra(c, 0x40);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// The tail shared by the three interfaces: get the singleton, then call its
-/// vtable slot `{int16 delta; fn}`(+0x10/+0x14) with `this + delta`.
-pub(crate) fn reset_interface(
-    c: &mut Cpu,
-    get: Callee,
-    get_ret: u32,
-    vt_ret: u32,
-) -> crate::call::Flow {
-    get.call(c, get_ret)?;
-    let obj = c.g[V0][0];
-    c.g[V1][0] = c.lw((obj as u32).wrapping_add(0xc));
-    c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x10));
-    c.g[A1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x14));
-    let f = c.g[A1][0] as u32;
-    c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    crate::call::call_ptr(c, f, vt_ret)?;
     Ok(())
 }
 

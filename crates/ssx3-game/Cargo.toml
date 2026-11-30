@@ -10,8 +10,9 @@ build = "build.rs"
 # they never depend on this crate, so editing it only rebuilds it and relinks.
 [dependencies]
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
-# The generated EE code (the crate root aliases it as `ssx3_ee`).
-ssx3-ee-threads = { path = "../../generated/ee/game", package = "ssx3-ee", optional = true }
+# The EE function table and slots (the crate root aliases it as `ssx3_ee`):
+# a skeleton, or with `ee-reference` the real generated code.
+ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
 ssx3-core = { path = "../ssx3-core" }
 ssx3-plugin = { path = "../ssx3-plugin" }
 ssx3-vu = { path = "../ssx3-vu" }
@@ -28,6 +29,8 @@ png = "0.18.1"
 default = ["packages", "ee-threads"]
 packages = ["math", "anim", "camera", "state", "render", "sound", "util", "dispatch", "rider_states", "skeleton", "world", "ai", "ui", "audio", "containers", "chase", "rider_logic", "world_cache", "world_painter", "graphics", "streaming", "replay_script", "snd_lib", "audio_system"]
 ee-threads = ["dep:ssx3-ee-threads"]
+# The real generated code (differential tests, SSX3_SHADOW): see crates/ssx3-ee.
+ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference"]
 # `SSX3_SHADOW` also compares the calls made and the cycle each starts at
 # (build with `--features ssx3-game/shadow-trace`; slows every call).
 shadow-trace = ["ssx3-ee-rt/calltrace"]

@@ -12,11 +12,11 @@ use crate::call::Frame;
 use crate::call::VSlot;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::debugfe::at;
 pub(crate) use crate::game::fe::feasyncfile::lh_r;
 pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
 pub(crate) use crate::game::fe::fepopupmisc::transition_in;
+pub(crate) use crate::game::fe::festatelodge::fe_state_ctor_2_body;
 pub(crate) use crate::game::fe::festatetrophyroom::handle_key_6_8_9;
 pub(crate) use crate::game::fe::festatetrophyroom::handle_list_key;
 pub(crate) use crate::game::fe::ovstateenterlodge::oc989_at;
@@ -184,6 +184,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x001f_5508,
         oc1023_career_stats_init,
         "cFEStateCareerStats_Init",
+    ),
+    (
+        0x0022_0df8,
+        cfe_state_buy_attrib_ctor_2,
+        "cFEStateBuyAttrib_ctor_2",
+    ),
+    (
+        0x0022_0e58,
+        cfe_state_career_stats_ctor_2,
+        "cFEStateCareerStats_ctor_2",
     ),
 ];
 
@@ -373,79 +383,6 @@ pub fn cfe_state_buy_attrib_on_widget_notify(c: &mut Cpu) {
 /// (0x001f5618).
 pub fn cfe_state_career_stats_on_widget_notify(c: &mut Cpu) {
     handle_key_6_8_9(c);
-}
-
-// ---------------------------------------------------------------------------
-// Front-end buy-attrib and event-select screens.
-
-/// `void cFEStateBuyAttrib_UpdateTotalCost(cFEStateBuyAttrib* self)`
-/// (0x1f5240): recompute the total cost label from the selected item.
-pub fn c_fe_state_buy_attrib_update_total_cost(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        let self_ = c.g[A0][0];
-        frame.save(c, S0, 0x20);
-        c.g[A0][0] = 0x46_f090;
-        c.g[S1][0] = self_;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = sx(0x0046_f090);
-        call_ptr(c, 0x0031_7670, 0x001f_5260)?;
-        c.g[A0][0] = Addr(at(c, S1, 0x48)).lw(c);
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x0039_d860, 0x001f_526c)?;
-        c.g[S0][0] = c.g[V0][0];
-        if c.g[S0][0] != 0 {
-            c.cycles += 6;
-            c.g[A0][0] = Addr(at(c, S1, 0xa0)).lw(c);
-            call_ptr(c, 0x0019_8af0, 0x001f_5280)?;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = c.g[V0][0];
-            call_ptr(c, 0x003a_0c50, 0x001f_528c)?;
-        }
-        frame.restore(c, S0, 0x20);
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void cFEStateBuyAttrib_UpdateMoney(cFEStateBuyAttrib* self)`
-/// (0x1f52a0): refresh the money label from the player's balance.
-pub fn c_fe_state_buy_attrib_update_money(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        let self_ = c.g[A0][0];
-        frame.save(c, S0, 0x20);
-        c.g[A0][0] = 0x46_f0a0;
-        c.g[S1][0] = self_;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = sx(0x0046_f0a0);
-        call_ptr(c, 0x0031_7670, 0x001f_52c0)?;
-        c.g[A0][0] = Addr(at(c, S1, 0x48)).lw(c);
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x0039_d860, 0x001f_52cc)?;
-        c.g[S0][0] = c.g[V0][0];
-        if c.g[S0][0] != 0 {
-            c.cycles += 6;
-            c.g[A0][0] = Addr(at(c, S1, 0xa4)).lw(c);
-            call_ptr(c, 0x0019_8af0, 0x001f_52e0)?;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = c.g[V0][0];
-            call_ptr(c, 0x003a_0c50, 0x001f_52ec)?;
-        }
-        frame.restore(c, S0, 0x20);
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -4783,6 +4720,18 @@ pub fn oc1023_career_stats_init(c: &mut Cpu) {
     })
 }
 
+/// `cFEStateBuyAttrib_ctor_2(self)` (0x220df8): `UIState_ctor(self, 0)`, then
+/// the vtable `0x473908` at `+8`.
+pub fn cfe_state_buy_attrib_ctor_2(c: &mut Cpu) {
+    guest(c, |c| fe_state_ctor_2_body(c, 0x0022_0e10, 0x0047_3908));
+}
+
+/// `cFEStateCareerStats_ctor_2(self)` (0x220e58): `UIState_ctor(self, 0)`,
+/// then the vtable `0x473838` at `+8`.
+pub fn cfe_state_career_stats_ctor_2(c: &mut Cpu) {
+    guest(c, |c| fe_state_ctor_2_body(c, 0x0022_0e70, 0x0047_3838));
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -6207,6 +6156,26 @@ pub(crate) mod tests {
                 oc1023_force(c, 1, if seed % 3 == 0 { 0 } else { OC1023_OBJ });
                 c.g[A0][0] = sx(this);
             },
+        );
+    }
+
+    pub(crate) use crate::game::fe::festatelodge::tests::ui_state_ctor_2_case;
+
+    #[test]
+    fn cfe_state_buy_attrib_ctor_2_matches() {
+        ui_state_ctor_2_case(
+            ee::s05::f_00220df8__generated,
+            cfe_state_buy_attrib_ctor_2,
+            0x0022_0df8,
+        );
+    }
+
+    #[test]
+    fn cfe_state_career_stats_ctor_2_matches() {
+        ui_state_ctor_2_case(
+            ee::s05::f_00220e58__generated,
+            cfe_state_career_stats_ctor_2,
+            0x0022_0e58,
         );
     }
 }

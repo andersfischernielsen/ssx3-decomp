@@ -24,6 +24,8 @@ default = ["ee-threads"]
 callprof = ["ssx3-engine/callprof"]
 # The generated EE code.
 ee-threads = ["ssx3-engine/ee-threads"]
+# The real generated code instead of the skeleton (differential tests, SSX3_SHADOW).
+ee-reference = ["ssx3-engine/ee-reference"]
 # The emulated GS (verification renderers SSX3_RENDER=emu/shadow, GS
 # captures and VRAM dumps); the game itself renders natively.
 emu-gs = ["ssx3-engine/emu-gs", "ssx3-ps2/emu-gs"]

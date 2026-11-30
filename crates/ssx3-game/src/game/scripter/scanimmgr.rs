@@ -18,7 +18,6 @@ pub(crate) use crate::game::fe::ovtemplatepausemenu::p as p_2;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::sw;
 pub(crate) use crate::game::main::ssxapp::oc429_at;
 pub(crate) use crate::game::scripter::ssxscriptengine::p as p_3;
-pub(crate) use crate::game::sound::soundsys::p as p_4;
 use crate::guest::Addr;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -361,81 +360,6 @@ pub fn script_anim_bank_man_free_entry(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Script animation bank manager.
-
-/// `ScriptAnimBankMan* ScriptAnimBankMan_ctor(self, base, count, flags)`
-/// (0x2753b8): allocate the bank array and initialise each entry.
-pub fn script_anim_bank_man_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 25;
-        c.g[SP][0] = sx(r32(c, SP).wrapping_sub(0x30));
-        c.g[T0][0] = c.g[A2][0];
-        c.sq(S1, p_4(r32(c, SP), 0x10));
-        c.g[V1][0] = c.g[A1][0];
-        c.g[S1][0] = c.g[A0][0];
-        c.sq(S0, p_4(r32(c, SP), 0x20));
-        c.g[A0][0] = 0x14;
-        c.g[V0][0] = 0x480000;
-        c.mult(0, 0, 8, 4);
-        c.sd(r32(c, SP), c.g[RA][0]);
-        c.g[V0][0] = sx(r32(c, V0).wrapping_add(0x25d8));
-        c.g[S0][0] = c.g[A3][0];
-        c.g[A1][0] = 0x480000;
-        c.g[A2][0] = c.g[V1][0];
-        c.g[A1][0] = sx(r32(c, A1).wrapping_add(0x1a80));
-        Addr(r32(c, S1)).sw(c, c.g[V1][0]);
-        c.g[A0][0] = c.lo[0];
-        Addr(p_4(r32(c, S1), 0xc)).sw(c, c.g[V0][0]);
-        c.g[A3][0] = 0;
-        Addr(p_4(r32(c, S1), 4)).sw(c, c.g[T0][0]);
-        call_ptr(c, 0x0031_7e30, 0x0027_540c)?;
-        c.g[V1][0] = Addr(p_4(r32(c, S1), 4)).lw(c);
-        c.g[A1][0] = 0;
-        let none = (c.g[V1][0] as i64) <= 0;
-        Addr(p_4(r32(c, S1), 8)).sw(c, c.g[V0][0]);
-        if !none {
-            c.cycles += 3;
-            c.g[A2][0] = 0xffff_ffff_ffff_ffff;
-            c.g[A0][0] = 0;
-            loop {
-                c.cycles += 21;
-                c.g[V1][0] = Addr(p_4(r32(c, S1), 8)).lw(c);
-                c.g[A1][0] = sx(r32(c, A1).wrapping_add(1));
-                c.g[V1][0] = sx(p_4(r32(c, A0), r32(c, V1)));
-                Addr(r32(c, V1)).sw(c, c.g[A2][0]);
-                c.g[V0][0] = Addr(p_4(r32(c, S1), 8)).lw(c);
-                c.g[V0][0] = sx(p_4(r32(c, A0), r32(c, V0)));
-                Addr(p_4(r32(c, V0), 4)).sw(c, c.g[S0][0]);
-                c.g[S0][0] = sx(r32(c, S0).wrapping_add(1));
-                c.g[V0][0] = Addr(p_4(r32(c, S1), 8)).lw(c);
-                c.g[V0][0] = sx(p_4(r32(c, A0), r32(c, V0)));
-                Addr(p_4(r32(c, V0), 8)).sw(c, 0);
-                c.g[V1][0] = Addr(p_4(r32(c, S1), 8)).lw(c);
-                c.g[V1][0] = sx(p_4(r32(c, A0), r32(c, V1)));
-                Addr(p_4(r32(c, V1), 0xc)).sw(c, 0);
-                c.g[V0][0] = Addr(p_4(r32(c, S1), 8)).lw(c);
-                c.g[V0][0] = sx(p_4(r32(c, A0), r32(c, V0)));
-                Addr(p_4(r32(c, V0), 0x10)).sw(c, 0);
-                c.g[V0][0] = Addr(p_4(r32(c, S1), 4)).lw(c);
-                c.g[V0][0] = ((c.g[A1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                let more = c.g[V0][0] != 0;
-                c.g[A0][0] = sx(r32(c, A0).wrapping_add(0x14));
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0027_5428);
-                }
-            }
-        }
-        c.cycles += 6;
-        c.g[V0][0] = c.g[S1][0];
-        c.lq(S0, p_4(r32(c, SP), 0x20));
-        c.lq(S1, p_4(r32(c, SP), 0x10));
-        c.g[RA][0] = c.ld(r32(c, SP));
-        c.g[SP][0] = sx(r32(c, SP).wrapping_add(0x30));
-        Ok(())
-    })
-}
 
 /// `int ScriptAnimBankMan_AddBank(Man* self, int id, void* data)` (0x275500,
 /// `cScriptAnimBankManager::LinkBank`): returns the slot of the bank `id`.

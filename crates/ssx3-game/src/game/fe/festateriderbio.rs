@@ -7,7 +7,6 @@ use crate::call;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
-use crate::call::Flow;
 use crate::call::Frame;
 pub(crate) use crate::game::fe::feasyncfile::lh_2 as lh;
 pub(crate) use crate::game::fe::feasyncfile::lw;
@@ -15,7 +14,6 @@ pub(crate) use crate::game::fe::fepopup::oc508_vtable_dtor;
 pub(crate) use crate::game::fe::festateloadhint::lqsp;
 pub(crate) use crate::game::fe::festateloadhint::p_3 as p_2;
 pub(crate) use crate::game::fe::festateloadhint::sqsp;
-pub(crate) use crate::game::fe::festateoptions::screen_object;
 pub(crate) use crate::game::wscript::wscriptman::p;
 use crate::guest::Addr;
 use ssx3_ee as ee;
@@ -97,11 +95,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::festaterewards::callee::FE_STATE_CTOR;
 
     pub(crate) use crate::game::wscript::wscriptman::callee::UI_OBJECT_SHOW_CLAMP_ALPHA_HALF;
-
-    pub const C_FE_STATE_ON_ACTIVATE: Callee = Callee {
-        addr: 0x0018_6518,
-        f: ee::s02::f_00186518,
-    };
 
     pub const SOUND_MANAGER_REF_DTOR: Callee = Callee {
         addr: 0x002a_dee8,
@@ -355,73 +348,8 @@ pub fn cfestate_uber_trick_select_right_panel(c: &mut Cpu) {
     })
 }
 
-/// The same, fetching the function pointer into `v1` and the object's model
-/// pointer (`*(obj+8)`) into `v0`.
-pub(crate) fn call_object_v1(c: &mut Cpu, obj: u64, _arg: u64, ret: u32) -> Flow {
-    c.g[V0][0] = Addr(obj as u32).off(8).lw(c);
-    c.g[A0][0] = Addr(r32(c, V0)).off(0x48).lh(c);
-    c.g[V1][0] = Addr(r32(c, V0)).off(0x4c).lw(c);
-    let func = c.g[V1][0] as u32;
-    c.g[A0][0] = sx((obj as u32).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, func, ret)
-}
-
 // ---------------------------------------------------------------------------
 // cFEStateRiderDetail_OnActivate.
-
-/// The widget names `cFEStateRiderDetail_OnActivate` tags with state 5..9.
-pub(crate) const RIDER_DETAIL_WIDGETS: [(u32, u64); 5] = [
-    (0x0045_d888, 5),
-    (0x0045_d898, 6),
-    (0x0045_d8a8, 7),
-    (0x0045_d8b8, 8),
-    (0x0045_d8c8, 9),
-];
-
-/// `void cFEStateRiderDetail_OnActivate(FEState *s, int arg)` (0x1833d0): put
-/// five rider-detail widgets into their state, then run the base activate.
-pub fn c_fe_state_rider_detail_on_activate(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S1, 0x20);
-        c.g[S1][0] = abi::arg64(c, 0);
-        frame.save(c, S2, 0x10);
-        frame.save(c, S0, 0x30);
-        frame.save_ra(c, 0);
-        c.g[S2][0] = abi::arg64(c, 1);
-
-        let this = r32(c, S1);
-        for (i, &(name, state)) in RIDER_DETAIL_WIDGETS.iter().enumerate() {
-            if i > 0 {
-                c.cycles += 9;
-            }
-            let ret = 0x0018_33f8 + 0x40 * i as u32;
-            screen_object(c, this, name, ret, ret + 0xc)?;
-            let obj = c.g[V0][0];
-            c.g[A1][0] = 1;
-            if obj == 0 {
-                continue;
-            }
-            c.cycles += 7;
-            call_object_v1(c, obj, 1, ret + 0x2c)?;
-            c.g[V0][0] = state;
-            Addr(obj as u32).off(0x18).sw(c, c.g[V0][0]);
-        }
-
-        c.cycles += 9;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[S2][0];
-        callee::C_FE_STATE_ON_ACTIVATE.call(c, 0x0018_3538)?;
-
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // SndPlayParams_dtor.

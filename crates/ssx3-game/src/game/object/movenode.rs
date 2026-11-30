@@ -24,11 +24,6 @@ pub(crate) use crate::game::ai::computer::sd;
 pub(crate) use crate::game::ai::ridermetrix::swc1_r;
 pub(crate) use crate::game::be::beprepoststate::ea;
 pub(crate) use crate::game::bx::bxstring::gp;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_4;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lh_at;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at as lw_at_2;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
 pub(crate) use crate::game::fe::debugfe::at as at_3;
 pub(crate) use crate::game::fe::debugfe::r32_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_3;
@@ -49,7 +44,6 @@ pub(crate) use crate::game::fe::festaterewards::p as p_7;
 pub(crate) use crate::game::fe::festaterewards::r;
 pub(crate) use crate::game::main::gamemode::gpo;
 pub(crate) use crate::game::main::gamemode::low as low_2;
-pub(crate) use crate::game::main::gamemode::lw_r;
 pub(crate) use crate::game::main::gamemode::sp_2;
 pub(crate) use crate::game::main::gamemode::sw_r;
 pub(crate) use crate::game::main::ssxapp::oc429_at;
@@ -370,8 +364,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::bx::bxstringctor::callee::MULTIPARTICLE_CTOR;
     pub(crate) use crate::game::bx::bxstringctor::callee::MULTIPARTICLE_MAN_CLEAR;
 
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::AVALANCHE_GET_OBJECT_MATRIX;
-
     pub(crate) use crate::game::fe::fepopup::callee::C00358020;
 
     pub(crate) use crate::game::fe::festateload::callee::MODIFIER_BLOCK_FORWARD_V42;
@@ -387,14 +379,7 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::main::gamemode::callee::BUILTIN_DELETE as BUILTIN_DELETE_2;
 
-    pub(crate) use crate::game::main::gamemode::callee::C_MEM_MAN_ALLOC;
-
-    pub(crate) use crate::game::main::gamemode::callee::MODIFIER_BLOCK_HAS_RAIL_MODIFIER;
-
-    pub(crate) use crate::game::main::gamemode::callee::MOD_OBJ_SET_RAIL_MODIFIER;
     pub(crate) use crate::game::main::gamemode::callee::MULTI_PARTICLE_DTOR as MULTI_PARTICLE_DTOR_2;
-
-    pub(crate) use crate::game::main::gamemode::callee::RAIL_MODIFIER_CTOR;
 
     pub(crate) use crate::game::movie::movieplayer::callee::BUILTIN_DELETE_4 as BUILTIN_DELETE_3;
 
@@ -1802,40 +1787,6 @@ pub(crate) fn lw_into(c: &mut Cpu, reg: usize, base: u32, off: u32) {
 // ---------------------------------------------------------------------------
 // Object modifiers (movenode.cpp).
 
-/// `void cMoveNode_addSpline(cMoveNode* self, void* desc)` (0x355b30):
-/// allocate a multi-spline modifier (0x58 bytes), construct it from `desc`
-/// and the node's modifier block, and install it as the transform modifier.
-pub fn mod_obj_add_multi_spline_modifier(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x30);
-        c.g[A3][0] = 0;
-        frame.save(c, S1, 0x10);
-        c.g[A2][0] = 0x2000_0000;
-        frame.save(c, S0, 0x20);
-        let desc = c.g[A1][0];
-        let obj = c.g[A0][0];
-        c.g[S1][0] = desc;
-        c.g[S0][0] = obj;
-        c.g[A1][0] = sx(0x0048_e9e8);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = 0x58;
-        call_ptr(c, 0x0031_7d70, 0x0035_5b60)?;
-        lw_into(c, A2, r32_2(c, S0), 0x18);
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A0][0] = c.g[V0][0];
-        call_ptr(c, 0x0035_9f88, 0x0035_5b70)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x0035_54b0, 0x0035_5b7c)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void func_00355BF0(cMoveNode* self, void* desc)` (0x355bf0): allocate and
 /// install a texture-flip modifier (0xe8 bytes).
 pub fn mod_obj_add_tex_flip_modifier(c: &mut Cpu) {
@@ -2253,57 +2204,6 @@ pub fn parent_modifier_ctor_2(c: &mut Cpu) {
     })
 }
 
-/// `void ModObj_AddRailModifier(self, desc)` (0x355e38): unless the object's
-/// modifier block already has a rail modifier for `desc+4`, allocate a
-/// 0x90-byte `RailModifier` and install it.
-pub fn mod_obj_add_rail_modifier(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        c.g[SP][0] = sx(low_2(c, SP).wrapping_sub(0x30));
-        c.sq(16, sp_2(c).wrapping_add(0x20));
-        c.sq(17, sp_2(c).wrapping_add(0x10));
-        c.g[S0][0] = c.g[A0][0];
-        c.sd(sp_2(c), c.g[RA][0]);
-        c.g[A0][0] = lw_r(c, S0, 0x1c);
-        let none = c.g[A0][0] == 0;
-        c.g[S1][0] = c.g[A1][0];
-        let mut done = false;
-        if !none {
-            c.cycles += 4;
-            c.g[A1][0] = lw_r(c, S1, 0x4);
-            callee::MODIFIER_BLOCK_HAS_RAIL_MODIFIER.call(c, 0x0035_5e60)?;
-            if c.g[V0][0] != 0 {
-                c.lq(16, sp_2(c).wrapping_add(0x20));
-                done = true;
-            }
-        }
-        if !done {
-            c.cycles += 14;
-            c.g[A1][0] = 0x49_0000;
-            c.g[A0][0] = 0x90;
-            c.g[A1][0] = sx(low_2(c, A1).wrapping_sub(0x1648));
-            c.g[A2][0] = 0x2000_0000;
-            c.g[A3][0] = 0;
-            call_ptr(c, callee::C_MEM_MAN_ALLOC, 0x0035_5e80)?;
-            c.g[A2][0] = lw_r(c, S0, 0x18);
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = c.g[S1][0];
-            callee::RAIL_MODIFIER_CTOR.call(c, 0x0035_5e90)?;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = c.g[V0][0];
-            callee::MOD_OBJ_SET_RAIL_MODIFIER.call(c, 0x0035_5e9c)?;
-            c.lq(16, sp_2(c).wrapping_add(0x20));
-        }
-        c.cycles += 4;
-        c.lq(17, sp_2(c).wrapping_add(0x10));
-        c.g[RA][0] = Addr(sp_2(c)).ld(c);
-        let t = low_2(c, RA);
-        c.g[SP][0] = sx(low_2(c, SP).wrapping_add(0x30));
-        c.pc = t;
-        Ok(())
-    })
-}
-
 /// `MagnetModifier* MagnetModifier_ctor(self, owner, mat, float a, float b)`
 /// (0x3572e0): install the vtable, copy the 4x4 matrix into `+0x60` through
 /// VU0, store the speed (b * 100/3.6) and the quad at `+0x10`.
@@ -2675,56 +2575,6 @@ pub fn mod_obj_add_magnet_modifier(c: &mut Cpu) {
         c.lwc1(20, sp(c).wrapping_add(0x30));
         c.g[SP][0] = sx(sp(c).wrapping_add(0x40));
         abi::ret(c);
-        Ok(())
-    })
-}
-
-/// `AvaSplineModifier* AvaSplineModifier_ctor_2(AvaSplineModifier* self,
-/// RenderInstance* inst)` (0x357798): install the vtable, take the instance's
-/// id and transform through its vtable, and snapshot the avalanche matrix.
-pub fn ava_spline_modifier_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 34;
-        open(c, 0x40);
-        let sp0 = spv(c);
-        c.g[V0][0] = 0x490000;
-        c.sq(17, at_4(sp0, 0x20));
-        c.g[V0][0] = sx(at_4(c.g[V0][0] as u32, 0xffff_f338));
-        c.sq(16, at_4(sp0, 0x30));
-        c.g[S1][0] = c.g[A0][0];
-        c.sq(18, at_4(sp0, 0x10));
-        c.g[S0][0] = c.g[A1][0];
-        c.sd(sp0, c.g[RA][0]);
-        let this = c.g[S1][0];
-        c.g[S2][0] = sx(at_4(this as u32, 0x10));
-        c.sw(this as u32, c.g[V0][0]);
-        let inst = c.g[S0][0];
-        c.g[V1][0] = lw_at_2(c, inst, 0);
-        c.g[A0][0] = lh_at(c, c.g[V1][0], 0x18);
-        c.g[V0][0] = lw_at_2(c, c.g[V1][0], 0x1c);
-        let func = c.g[V0][0] as u32;
-        c.g[A0][0] = sx(at_4(inst as u32, c.g[A0][0] as u32));
-        call_ptr(c, func, 0x0035_77d8)?;
-        c.sw(at_4(this as u32, 0x80), c.g[V0][0]);
-        c.g[A2][0] = 0x30;
-        c.g[A1][0] = c.g[S2][0];
-        c.g[V0][0] = lw_at_2(c, inst, 0);
-        c.g[A0][0] = lh_at(c, c.g[V0][0], 0x10);
-        c.g[V1][0] = lw_at_2(c, c.g[V0][0], 0x14);
-        let func = c.g[V1][0] as u32;
-        c.g[A0][0] = sx(at_4(inst as u32, c.g[A0][0] as u32));
-        call_ptr(c, func, 0x0035_77f8)?;
-        c.g[A0][0] = lw_at_2(c, this, 0x80);
-        c.g[A1][0] = sx(at_4(this as u32, 0x40));
-        callee::AVALANCHE_GET_OBJECT_MATRIX.call(c, 0x0035_7804)?;
-        c.g[V0][0] = c.g[S1][0];
-        c.lq(16, at_4(sp0, 0x30));
-        c.lq(17, at_4(sp0, 0x20));
-        c.lq(18, at_4(sp0, 0x10));
-        c.g[RA][0] = c.ld(sp0);
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(at_4(sp0, 0x40));
-        c.pc = ra;
         Ok(())
     })
 }

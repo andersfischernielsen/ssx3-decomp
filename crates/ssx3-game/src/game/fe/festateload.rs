@@ -3,6 +3,7 @@
 
 use crate::abi;
 use crate::abi::r32;
+use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
@@ -86,6 +87,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cFEStateEventSelect_TransitionIn",
     ),
     (0x0018_6a08, cfe_state_mem_card_ctor, "cFEStateMemCard_ctor"),
+    (
+        0x0018_6b48,
+        c_fe_state_mem_card_on_widget_notify_00186b48,
+        "cFEStateMemCard_OnWidgetNotify",
+    ),
+    (
+        0x001d_e550,
+        c_fe_state_event_select_v13_001de550,
+        "cFEStateEventSelect_v13",
+    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -400,52 +411,6 @@ pub fn c_fe_state_event_select_post_input(c: &mut Cpu) {
         c.g[A0][0] = c.g[S0][0];
         c.g[A1][0] = c.g[S1][0];
         callee::UI_STATE_POST_INPUT.call(c, 0x0018_69c4)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void cFEStateEventSelect_Init(self)` (0x186658): create and enter the
-/// event-select screen.
-pub fn cfe_state_event_select_init(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0);
-        let this = c.g[A0][0];
-        c.g[S1][0] = this;
-        c.g[A0][0] = 0x4a0000;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x14b0));
-        c.g[S0][0] = Addr(p(this as u32, 0x10)).lw(c);
-        call_ptr(c, 0x0031_7670, 0x0018_667c)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[V0][0];
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0039_7cc0, 0x0018_6690)?;
-        let missing = c.g[V0][0] == 0;
-        c.sw(p(c.g[S1][0] as u32, 0x40), c.g[V0][0]);
-        if !missing {
-            c.cycles += 4;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = 0;
-            c.g[A2][0] = 0;
-            call_ptr(c, 0x0039_c870, 0x0018_66a8)?;
-        }
-        // (The generated code also carries a second, unreachable screen
-        // creation block here: both branches of the creation above leave the
-        // block, so it never runs.)
-        c.cycles += 10;
-        c.g[A1][0] = Addr(p(c.g[S1][0] as u32, 0x40)).lw(c);
-        c.g[A2][0] = c.g[S1][0];
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x48));
-        c.sw(p(r32(c, GP), 0xffff_f4a4), 0);
-        call_ptr(c, 0x0020_0700, 0x0018_66f4)?;
         frame.restore(c, S0, 0x20);
         frame.restore(c, S1, 0x10);
         frame.restore_ra(c, 0);
@@ -837,6 +802,19 @@ pub fn cfe_state_event_select_init_2(c: &mut Cpu) {
     })
 }
 
+/// `cFEStateMemCard_OnWidgetNotify` (0x0018_6b48): straight-line leaf. Mechanical port of the generated body.
+pub fn c_fe_state_mem_card_on_widget_notify_00186b48(c: &mut Cpu) {
+    c.cycles += 2;
+    c.g[V0][0] = 0x100;
+    ret(c);
+}
+
+/// `cFEStateEventSelect_v13` (0x001d_e550): straight-line leaf. Mechanical port of the generated body.
+pub fn c_fe_state_event_select_v13_001de550(c: &mut Cpu) {
+    c.cycles += 2;
+    ret(c);
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1226,6 +1204,34 @@ pub(crate) mod tests {
                 c.bus.write32(OC791_MASK, r.next_u32() & 0x1e);
                 c.bus.write32(OC791_OBJ + 0x10, r.next_u32());
                 c.bus.write32(GAME_GP - 0xb5c, r.next_u32());
+            },
+        );
+    }
+
+    /// `cFEStateMemCard_OnWidgetNotify` (0x0018_6b48) against the generated body.
+    #[test]
+    fn c_fe_state_mem_card_on_widget_notify_00186b48_matches() {
+        check(
+            ee::s02::f_00186b48__generated,
+            c_fe_state_mem_card_on_widget_notify_00186b48,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x186b48, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
+        );
+    }
+
+    /// `cFEStateEventSelect_v13` (0x001d_e550) against the generated body.
+    #[test]
+    fn c_fe_state_event_select_v13_001de550_matches() {
+        check(
+            ee::s04::f_001de550__generated,
+            c_fe_state_event_select_v13_001de550,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x1de550, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
     }

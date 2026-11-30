@@ -125,7 +125,7 @@ def repoint(mods):
 
 def test(mods):
     filters = [f"{m}::" for m in mods]
-    run(["cargo", "test", "--profile", "game", "-p", "ssx3-game", "--lib", "--", *filters])
+    run(["cargo", "test", "--profile", "game", "-p", "ssx3-game", "--features", "ssx3-game/ee-reference", "--lib", "--", *filters])
 
 
 def build():
@@ -274,7 +274,7 @@ def verify(mods):
     env = dict(os.environ, SSX3_DIFF_STRICT="args", SSX3_CYCLE_BUDGET="5000000")
     with open(log, "w") as f:
         r = subprocess.run(
-            ["cargo", "test", "--profile", "game", "-p", "ssx3-game", "--lib", "--",
+            ["cargo", "test", "--profile", "game", "-p", "ssx3-game", "--features", "ssx3-game/ee-reference", "--lib", "--",
              *[f"{m}::" for m in mods]],
             cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT)
     text = open(log).read()
@@ -307,7 +307,7 @@ def moved_tests(rev="HEAD"):
     env = dict(os.environ, SSX3_DIFF_STRICT="args")
     with open(log, "w") as f:
         r = subprocess.run(
-            ["cargo", "test", "--profile", "game", "-p", "ssx3-game", "--lib", "--", *sorted(filters)],
+            ["cargo", "test", "--profile", "game", "-p", "ssx3-game", "--features", "ssx3-game/ee-reference", "--lib", "--", *sorted(filters)],
             cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT)
     subprocess.run([sys.executable, "tools/failsum.py", log], cwd=ROOT)
     print(f"log: {log}")

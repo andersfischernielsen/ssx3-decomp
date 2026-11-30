@@ -142,18 +142,17 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0034_6350, flex_bridge_ctor, "FlexBridge_ctor"),
     (0x0034_64e0, flex_bridge_ctor_2_2, "FlexBridge_ctor_2"),
     (0x0034_6568, flex_bridge_dtor, "FlexBridge_dtor"),
+    (
+        0x0034_6060,
+        dynamic_particle_modifier_on_transfer_00346060,
+        "DynamicParticleModifier_OnTransfer",
+    ),
 ];
 
 // ---------------------------------------------------------------------------
 // Callees (direct calls, same shard or cross-shard through the table).
 
 pub(crate) mod callee {
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::FLEX_BRIDGE_BUILD_MESH;
-    pub(crate) use crate::game::fe::feasyncfile::callee::FLEX_BRIDGE_SPRINGS_LOAD;
-    pub(crate) use crate::game::fe::feasyncfile::callee::FLEX_BRIDGE_UPDATE_VERTS;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_OBJ_CTOR_2_2 as WORLD_OBJ_CTOR_2;
 
     pub(crate) use crate::game::fe::fepopup::callee::C003457C8;
 
@@ -565,53 +564,6 @@ pub fn dynamic_particle_modifier_dtor(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Flex bridges.
-
-/// `FlexBridge* FlexBridge_ctor_2(FlexBridge* self, u32, void* stream)`
-/// (0x3464e0): the instance node, the bridge's springs, mesh and vertices.
-pub fn flex_bridge_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 33;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[S1][0] = c.g[A2][0];
-        frame.save(c, S2, 0x10);
-        frame.save_ra(c, 0);
-        c.g[RA][0] = sx(0x0034_6504);
-        c.g[S2][0] = sx(p(r32(c, S0), 0x20));
-        callee::WORLD_OBJ_CTOR_2.call(c, 0x0034_6504)?;
-        c.g[V1][0] = 0x49_0000;
-        c.g[A1][0] = c.g[S1][0];
-        c.g[V1][0] = sx(0x0049_0270);
-        c.g[A0][0] = sx(p(r32(c, S0), 0x50));
-        c.g[RA][0] = sx(0x0034_651c);
-        Addr(p(r32(c, S0), 0xc)).sw(c, c.g[V1][0]);
-        callee::FLEX_BRIDGE_SPRINGS_LOAD.call(c, 0x0034_651c)?;
-        c.g[RA][0] = sx(0x0034_6524);
-        c.g[A0][0] = c.g[S0][0];
-        callee::FLEX_BRIDGE_BUILD_MESH.call(c, 0x0034_6524)?;
-        c.g[V1][0] = Addr(r32(c, S1)).lw(c);
-        c.g[A1][0] = c.g[S2][0];
-        c.g[A2][0] = 0x30;
-        c.g[A0][0] = Addr(p(r32(c, V1), 0x10)).lh(c);
-        c.g[V0][0] = Addr(p(r32(c, V1), 0x14)).lw(c);
-        let target = r32(c, V0);
-        c.g[RA][0] = sx(0x0034_6540);
-        c.g[A0][0] = sx(p(r32(c, S1), r32(c, A0)));
-        call_ptr(c, target, 0x0034_6540)?;
-        c.g[RA][0] = sx(0x0034_6548);
-        c.g[A0][0] = c.g[S0][0];
-        callee::FLEX_BRIDGE_UPDATE_VERTS.call(c, 0x0034_6548)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void* func_003459A8(void* self, void* stream)` (0x3459a8): construct an
 /// effect-link at_2 `self`: run the base ctor, install the vtable, read the
@@ -2068,6 +2020,14 @@ pub(crate) fn flex_bridge_dtor_body(c: &mut Cpu) -> Flow {
     Ok(())
 }
 
+/// `DynamicParticleModifier_OnTransfer` (0x0034_6060): straight-line leaf: 1 store(s). Mechanical port of the generated body.
+pub fn dynamic_particle_modifier_on_transfer_00346060(c: &mut Cpu) {
+    c.cycles += 3;
+    c.g[V0][0] = 0x1;
+    c.sw((c.g[A0][0] as u32).wrapping_add(0x14), c.g[V0][0]);
+    ret(c);
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -3476,6 +3436,24 @@ pub(crate) mod tests {
             flex_bridge_dtor,
             120,
             &|c, seed| dtor_setup(c, seed),
+        );
+    }
+
+    pub(crate) use crate::game::object::railmodifier::tests::leaf_fill;
+
+    /// `DynamicParticleModifier_OnTransfer` (0x0034_6060) against the generated body.
+    #[test]
+    fn dynamic_particle_modifier_on_transfer_00346060_matches() {
+        check(
+            ee::s11::f_00346060__generated,
+            dynamic_particle_modifier_on_transfer_00346060,
+            120,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x346060, 0);
+                leaf_fill(c, &mut r, 0x0080_2000, 0x2000, false, 0x0080_2000);
+                c.g[A0][0] = sx(0x0080_2000 + 16 * (r.next_u32() % 32));
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
         );
     }
 }

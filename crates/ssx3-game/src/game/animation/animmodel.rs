@@ -305,12 +305,7 @@ pub(crate) mod model {
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-
-    pub(crate) use crate::game::sound::bankmonitor::callee::ADF_DATA_SOURCE_SET_DATA;
-
-    pub(crate) use crate::game::sound::bankmonitor::callee::EA_FILE_LOAD_DECOMPRESSED;
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // Rider models.
@@ -404,11 +399,6 @@ pub fn adf_data_source_set_data(c: &mut Cpu) {
     abi::ret(c);
 }
 
-pub(crate) const ADF_DATA_SOURCE_SET_DATA: Callee = Callee {
-    addr: 0x0031_1290,
-    f: ee::s10::f_00311290,
-};
-
 pub(crate) const MEMSET_ADDR: u32 = 0x0041_6210;
 
 pub(crate) const ANIM_DATA_BASE_RESET: Callee = Callee {
@@ -420,9 +410,6 @@ pub(crate) const ANIM_DATA_BASE_FREE: Callee = Callee {
     addr: 0x0031_1110,
     f: ee::s10::f_00311110,
 };
-
-/// `EAFile_LoadDecompressedThunk`, cross-shard (through the function table).
-pub(crate) const EA_FILE_LOAD_DECOMPRESSED_THUNK: u32 = 0x003e_22f0;
 
 pub(crate) const EA_MEM_FREE_ADDR: u32 = 0x0031_7e98;
 
@@ -514,31 +501,6 @@ pub fn anim_data_base_dtor(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // ADF data source and animation combo.
-
-/// `AdfDataSource *AdfDataSource_ctor(AdfDataSource *this, name)` (0x311250):
-/// load the file through `EAFile_LoadDecompressedThunk(name, 0)`, store it at
-/// +0 and hand it to `AdfDataSource_SetData`.
-pub fn adf_data_source_ctor(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.g[A1][0];
-        c.g[A1][0] = 0;
-        call_ptr(c, EA_FILE_LOAD_DECOMPRESSED_THUNK, 0x0031_126c)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[V0][0];
-        c.sw(c.g[S0][0] as u32, c.g[V0][0]);
-        ADF_DATA_SOURCE_SET_DATA.call(c, 0x0031_127c)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `AdfDataSource_dtor(AdfDataSource *this, uint flags)` (0x3112c8): free the
 /// loaded data (+0) and, when `flags & 1`, delete `this`.
@@ -1428,30 +1390,6 @@ pub fn rider_model_load_state(c: &mut Cpu) {
         c.g[A0][0] = sx((c.g[T0][0] as u32).wrapping_add(c.g[V1][0] as u32));
         call_ptr(c, target, 0x0031_0f0c)?;
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `AdfDataSource* AdfDataSource_ctor(AdfDataSource* self, const char* src
-/// /*a1*/)` (0x311250): load the compressed source and adopt the data.
-pub fn adf_data_source_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.g[A1][0];
-        c.g[A1][0] = 0;
-        callee::EA_FILE_LOAD_DECOMPRESSED.call(c, 0x0031_126c)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[V0][0];
-        c.sw(r32(c, S0), c.g[V0][0]);
-        callee::ADF_DATA_SOURCE_SET_DATA.call(c, 0x0031_127c)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore_ra(c, 0);
-        frame.restore(c, S0, 0x10);
         frame.close(c);
         Ok(())
     })
@@ -3643,100 +3581,6 @@ pub fn rider_model_hide_part(c: &mut Cpu) {
     c.cycles += 2;
     let ra = r32(c, RA);
     c.pc = ra;
-}
-
-/// `AnimDataBase_AllocChanCache` (0x00310f18): build the animation channel
-/// cache of bank `bank`: allocate 20 `sAnimNode_310F18` (0x24 bytes each),
-/// link them into a circular list (`next` at +0x14, `prev` at +0x1c), give
-/// each node a freshly allocated array of `n` 0x14-byte `sAnimElem_310F18`
-/// (+0x4), and publish the list in `D_004FE7A0[bank]`/`D_004FE860[bank]`.
-pub fn anim_data_base_alloc_chan_cache(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 30;
-        let frame = Frame::open(c, 0x90);
-        c.g[V0][0] = 0x50_0000;
-        frame.save(c, S1, 0x70);
-        c.g[A2][0] = 0x2000_0000;
-        c.g[S1][0] = c.g[A1][0]; // n
-        frame.save(c, S0, 0x80);
-        frame.save(c, S3, 0x10);
-        c.g[S0][0] = sx((c.g[A0][0] as u32) << 2); // bank * 4
-        frame.save(c, S5, 0x30);
-        c.g[A1][0] = 0x49_0000;
-        frame.save(c, S2, 0x20);
-        c.g[S7][0] = c.g[V0][0];
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x1860)); // 0x004fe7a0
-        c.g[S5][0] = c.g[S0][0];
-        c.g[S6][0] = c.g[A1][0];
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        frame.save(c, S4, 0x40);
-        c.g[A0][0] = 0x2d0; // 20 * 0x24
-        frame.save_ra(c, 0);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x62b0)); // 0x00489d50
-        c.g[A3][0] = 0u64;
-        c.g[S2][0] = c.g[S0][0];
-        call_ptr(c, 0x0031_7e30, 0x0031_0f7c)?;
-        c.g[S3][0] = 0x13;
-        c.g[V1][0] = 0x14;
-        c.sw(c.g[S0][0] as u32, c.g[V0][0]);
-        c.mult(0, S4, S1, V1); // n * 0x14
-        c.g[S1][0] = 0u64;
-        loop {
-            c.cycles += 22;
-            c.g[T0][0] = c.lw(c.g[S2][0] as u32);
-            c.g[A0][0] = c.g[S4][0];
-            c.g[A1][0] = sx((c.g[S6][0] as u32).wrapping_sub(0x62b0));
-            c.g[A2][0] = 0x2000_0000;
-            c.g[T0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[T0][0] as u32));
-            c.g[A3][0] = 0u64;
-            c.g[V0][0] = sx((c.g[T0][0] as u32).wrapping_add(0x24));
-            c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_sub(1));
-            c.sw((c.g[T0][0] as u32).wrapping_add(0x20), c.g[V0][0]); // node[i].next
-            c.g[V1][0] = c.lw(c.g[S2][0] as u32);
-            c.g[V1][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V1][0] as u32));
-            c.g[T0][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x24));
-            c.sw((c.g[V1][0] as u32).wrapping_add(0x1c), c.g[T0][0]); // node[i].prev
-            c.g[V0][0] = c.lw(c.g[S2][0] as u32);
-            c.g[V0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-            c.sw(c.g[V0][0] as u32, 0u64); // node[i].used = 0
-            c.g[S0][0] = c.lw(c.g[S2][0] as u32);
-            c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[S0][0] as u32));
-            call_ptr(c, 0x0031_7e30, 0x0031_0fdc)?;
-            c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x24));
-            let more = (c.g[S3][0] as i64) >= 0;
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x4), c.g[V0][0]); // node[i].data
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0031_0f90);
-            }
-        }
-        c.cycles += 23;
-        c.g[A1][0] = sx((c.g[S7][0] as u32).wrapping_sub(0x1860));
-        c.g[A2][0] = 0x50_0000;
-        c.g[A1][0] = sx((c.g[S5][0] as u32).wrapping_add(c.g[A1][0] as u32));
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x17a0));
-        c.g[A0][0] = c.lw(c.g[A1][0] as u32);
-        c.g[A2][0] = sx((c.g[S5][0] as u32).wrapping_add(c.g[A2][0] as u32));
-        frame.restore(c, S0, 0x80);
-        c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(0x2ac)); // node[19]
-        frame.restore(c, S1, 0x70);
-        c.sw((c.g[A0][0] as u32).wrapping_add(0x1c), c.g[V1][0]);
-        frame.restore(c, S2, 0x60);
-        c.g[V0][0] = c.lw(c.g[A1][0] as u32);
-        frame.restore(c, S3, 0x50);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x2cc), c.g[V0][0]);
-        frame.restore(c, S4, 0x40);
-        c.g[V0][0] = c.lw(c.g[A1][0] as u32);
-        frame.restore(c, S5, 0x30);
-        frame.restore(c, S6, 0x20);
-        frame.restore(c, S7, 0x10);
-        frame.restore_ra(c, 0);
-        c.sw(c.g[A2][0] as u32, c.g[V0][0]);
-        frame.close(c);
-        Ok(())
-    });
 }
 
 pub(crate) mod sample_part_xf {
@@ -7244,36 +7088,6 @@ pub fn anim_data_base_free_chan_caches(c: &mut Cpu) {
         frame.restore(c, S7, 0x20);
         frame.restore(c, FP, 0x10);
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void* AdfDataSource_ctor(AdfDataSource* self, const char* path)`
-/// (0x311250): load the (decompressed) file `path` with
-/// `EAFile_LoadDecompressed(path, 0)`, store the buffer at `self+0`, and hand
-/// it to `AdfDataSource_SetData(self, buffer)`; returns `self`.
-///
-/// No `OVERRIDES` entry and no test: the file loader cannot be bounded in a
-/// fixture (it reaches `EAFile_CallWithPriority`). Transcribed from the
-/// generated body.
-pub fn oc436_adf_data_source_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.g[A1][0];
-        c.g[A1][0] = 0;
-        call_ptr(c, 0x003e_22f0, 0x0031_126c)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[V0][0];
-        c.sw(c.g[S0][0] as u32, c.g[V0][0]);
-        call_ptr(c, 0x0031_1290, 0x0031_127c)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore_ra(c, 0);
-        frame.restore(c, S0, 0x10);
         frame.close(c);
         Ok(())
     })

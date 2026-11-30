@@ -16,7 +16,6 @@ pub(crate) use crate::game::fe::ovstatepause::OV_UI_STATE_CTOR;
 pub(crate) use crate::game::fe::ovstatetrophy::oc1015_dtor;
 pub(crate) use crate::game::fe::ovstatetrophy::OC1015_UI_DTOR;
 pub(crate) use crate::game::fe::ovstatetrophy::OC1015_VT_BASE;
-pub(crate) use crate::game::main::ssxappdtor::p as p_2;
 use crate::guest::Addr;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -131,115 +130,6 @@ pub fn ov_screen_rewards_list_popup_init(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// The shared body of `OVScreenTrophy_OnWidgetAction` (0x20e9a0) and
-/// `OVScreenRewardsListPopup_OnWidgetAction` (0x200288): the same screen
-/// widget-action handler compiled twice. `ret0` is the return address of its
-/// first nested call; the others follow at fixed offsets.
-pub(crate) fn ov_screen_widget_action(c: &mut Cpu, ret0: u32) -> Flow {
-    c.cycles += 7;
-    let frame = Frame::open(c, 0x40);
-    let widget = c.g[A1][0];
-    frame.save(c, 16, 0x30);
-    frame.save(c, 17, 0x20);
-    c.g[S0][0] = widget;
-    frame.save_ra(c, 0x10);
-    let no_widget = c.g[S0][0] == 0;
-    c.g[S1][0] = c.g[A0][0];
-    if !no_widget {
-        c.cycles += 3;
-        c.g[V0][0] = 0x5;
-        let action5 = c.g[A2][0] == c.g[V0][0];
-        c.g[V0][0] = 0x6;
-        if action5 {
-            // a "clicked" action: tell the widget (slot 0x58) the new state
-            c.cycles += 16;
-            c.g[V1][0] = c.lw(p_2(c.g[S0][0] as u32, 8));
-            c.g[A1][0] = c.g[SP][0];
-            c.g[AT][0] = 0x3f80_0000;
-            c.mtc1(1, 0);
-            c.g[A0][0] = c.lh(p_2(c.g[V1][0] as u32, 0x58));
-            c.swc1(0, p_2(c.g[SP][0] as u32, 4));
-            c.swc1(0, c.g[SP][0] as u32);
-            c.sw(p_2(c.g[SP][0] as u32, 8), 0);
-            c.sw(p_2(c.g[SP][0] as u32, 0xc), 0);
-            c.g[V0][0] = c.lw(p_2(c.g[V1][0] as u32, 0x5c));
-            let func = c.g[V0][0] as u32;
-            c.g[RA][0] = sx(ret0);
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, func, ret0)?;
-            c.g[V1][0] = c.lw(p_2(c.g[S0][0] as u32, 0x18));
-            c.g[V0][0] = 0x1;
-            let not_first = c.g[V1][0] != c.g[V0][0];
-            c.g[A1][0] = 0;
-            if !not_first {
-                c.cycles += 10;
-                c.g[V0][0] = c.lw(p_2(c.g[S1][0] as u32, 0x10));
-                c.g[A1][0] = c.g[S1][0];
-                c.g[A2][0] = 0x1;
-                c.g[A3][0] = c.lw(c.g[V0][0] as u32);
-                c.g[V1][0] = c.lw(p_2(c.g[A3][0] as u32, 4));
-                c.g[A0][0] = c.lh(p_2(c.g[V1][0] as u32, 0x20));
-                c.g[V0][0] = c.lw(p_2(c.g[V1][0] as u32, 0x24));
-                let func = c.g[V0][0] as u32;
-                c.g[RA][0] = sx(ret0 + 0x34);
-                c.g[A0][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, func, ret0 + 0x34)?;
-                c.g[A1][0] = c.g[V0][0];
-            }
-            c.cycles += 5;
-            c.g[A0][0] = c.lw(p_2(c.g[S1][0] as u32, 0x10));
-            c.g[RA][0] = sx(ret0 + 0x44);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
-            call_ptr(c, 0x0039_f400, ret0 + 0x44)?;
-            c.lq(16, p_2(c.g[SP][0] as u32, 0x30));
-        } else {
-            c.cycles += 2;
-            if c.g[A2][0] == c.g[V0][0] {
-                // the "second" action: hand the widget's state to the screen
-                c.g[V0][0] = c.lw(p_2(c.g[S1][0] as u32, 0x10));
-                c.cycles += 10;
-                c.g[A1][0] = c.g[S1][0];
-                c.g[A2][0] = c.lw(p_2(c.g[S0][0] as u32, 0x18));
-                c.g[A3][0] = c.lw(c.g[V0][0] as u32);
-                c.g[V1][0] = c.lw(p_2(c.g[A3][0] as u32, 4));
-                c.g[A0][0] = c.lh(p_2(c.g[V1][0] as u32, 0x28));
-                c.g[V0][0] = c.lw(p_2(c.g[V1][0] as u32, 0x2c));
-                let func = c.g[V0][0] as u32;
-                c.g[RA][0] = sx(ret0 + 0x6c);
-                c.g[A0][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, func, ret0 + 0x6c)?;
-                let unchanged = c.g[V0][0] == 0;
-                c.g[A1][0] = c.g[V0][0];
-                if !unchanged {
-                    c.cycles += 3;
-                    c.g[A0][0] = c.lw(p_2(c.g[S1][0] as u32, 0x10));
-                    c.g[RA][0] = sx(ret0 + 0x80);
-                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
-                    call_ptr(c, 0x0039_f400, ret0 + 0x80)?;
-                }
-            } else {
-                c.cycles += 2;
-                c.lq(16, p_2(c.g[SP][0] as u32, 0x30));
-            }
-        }
-    }
-    c.cycles += 1;
-    c.lq(16, p_2(c.g[SP][0] as u32, 0x30));
-    c.cycles += 4;
-    c.lq(17, p_2(c.g[SP][0] as u32, 0x20));
-    c.g[RA][0] = c.ld(p_2(c.g[SP][0] as u32, 0x10));
-    let ra = c.g[RA][0] as u32;
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-    c.pc = ra;
-    Ok(())
-}
-
-/// `void func_00200288(OVScreen*, Widget* w, int action)` (0x200288): the
-/// rewards-list popup's widget-action handler (the same code).
-pub fn ovscreen_rewards_list_popup_on_widget_action(c: &mut Cpu) {
-    guest(c, |c| ov_screen_widget_action(c, 0x0020_02f0))
 }
 
 /// `void* EventSelect_GetEventRecord(void* dst, int peak, int goal, int kind)` (0x200388): copies the 0x6c-byte event record `[peak][goal]` of the race (kind 0, stride 0x1b0 per peak), freestyle (1, 0x21c) or freeride (2, 0x360) location table into `dst` (any other kind copies race record [0][0]) and returns `dst`. Word-copy loop when source and destination are 8-aligned, `ldl/ldr` copy otherwise.

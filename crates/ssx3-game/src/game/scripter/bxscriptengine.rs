@@ -18,11 +18,9 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::be::beintplayer::lh;
 pub(crate) use crate::game::be::beprepoststate::ea;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw as lw_3;
 pub(crate) use crate::game::dirtysock::tagsunk::arg;
 pub(crate) use crate::game::dirtysock::tagsunk::gp_8 as gp;
 pub(crate) use crate::game::fe::debugfe::at;
-pub(crate) use crate::game::fe::feasyncfile::at as at_4;
 pub(crate) use crate::game::fe::feasyncfile::at_2;
 pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::fe::festateloadhint::lqsp;
@@ -329,6 +327,21 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         script_engine_find_command_handler,
         "ScriptEngine_FindCommandHandler",
     ),
+    (
+        0x0028_4878,
+        script_binding_apply_00284878,
+        "ScriptBinding_Apply",
+    ),
+    (
+        0x0028_4880,
+        script_binding_tick_00284880,
+        "ScriptBinding_Tick",
+    ),
+    (
+        0x0028_4888,
+        script_binding_accept_command_00284888,
+        "ScriptBinding_AcceptCommand",
+    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -349,12 +362,9 @@ pub(crate) mod callee {
     pub(crate) use crate::game::dirtysock::tagsunk::callee::IN_SEQ_INSTANCE_PAUSE;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::IN_SEQ_INSTANCE_RESUME;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_DELETE;
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::SCRIPT_ENGINE_GET_INSTANCE_SCRIPT_2 as SCRIPT_ENGINE_GET_INSTANCE_SCRIPT;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::SCRIPT_ENGINE_GET_PROCESS;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::IN_SEQ_DTOR;
     pub(crate) use crate::game::fe::feasyncfile::callee::IN_SEQ_INSTANCE_PAUSE as IN_SEQ_INSTANCE_PAUSE_2;
     pub(crate) use crate::game::fe::feasyncfile::callee::IN_SEQ_INSTANCE_SET_USER_DATA;
     pub(crate) use crate::game::fe::feasyncfile::callee::IN_SEQ_INSTANCE_UPDATE;
@@ -366,12 +376,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_GET_INSTANCE_2 as SCRIPT_ENGINE_GET_INSTANCE_3;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_GET_PROCESS as SCRIPT_ENGINE_GET_PROCESS_2;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_KILL_ALL_PROCESSES;
-    pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_REMOVE_ALL_SCRIPT_OBJS_2;
-    pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_RESET_PROCESS_TABLE_2 as SCRIPT_ENGINE_RESET_PROCESS_TABLE;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::SCRIPT_ENGINE_STOP_ALL_PROCESS_SEQS_2;
 
     pub(crate) use crate::game::intersect::worldsphtree::callee::SCRIPT_ENGINE_GET_PROCESS as SCRIPT_ENGINE_GET_PROCESS_4;
     pub(crate) use crate::game::intersect::worldsphtree::callee::SCRIPT_ENGINE_KILL_PROCESS;
@@ -1662,73 +1666,6 @@ pub(crate) fn script_obj_pause_resume(c: &mut Cpu, l: ScriptLoop) {
     })
 }
 
-/// `void ScriptEngine_DestroyScriptDatabase(ScriptEngine* self)` (0x282020):
-/// stop and kill everything, drop the script object list, the process table
-/// and the sequence bank, and reset the process table.
-pub fn script_engine_destroy_script_database(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        let self_ = abi::arg(c, 0);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = sx(self_);
-        c.g[V0][0] = c.lw(at_4(c, S0, 0x2b0));
-        if c.g[V0][0] == 0 {
-            frame.restore(c, S0, 0x10);
-        } else {
-            c.cycles += 9;
-            call_ptr(
-                c,
-                callee::SCRIPT_ENGINE_STOP_ALL_PROCESS_SEQS_2,
-                0x0028_2044,
-            )?;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, callee::SCRIPT_ENGINE_KILL_ALL_PROCESSES, 0x0028_204c)?;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(
-                c,
-                callee::SCRIPT_ENGINE_REMOVE_ALL_SCRIPT_OBJS_2,
-                0x0028_2054,
-            )?;
-            c.g[A0][0] = c.lw(at_4(c, S0, 0x2b0));
-            if c.g[A0][0] == 0 {
-                c.g[A0][0] = c.lw(at_4(c, S0, 0x2b8));
-            } else {
-                c.cycles += 3;
-                call_ptr(c, callee::OPERATOR_DELETE, 0x0028_2068)?;
-                c.g[A0][0] = c.lw(at_4(c, S0, 0x2b8));
-            }
-            c.cycles += 3;
-            c.sw(at_4(c, S0, 0x2b0), 0);
-            let no_seq = c.g[A0][0] == 0;
-            c.sw(at_4(c, S0, 0x2b4), 0);
-            if !no_seq {
-                c.cycles += 2;
-                c.g[A1][0] = 3;
-                call_ptr(c, callee::IN_SEQ_DTOR, 0x0028_2080)?;
-            }
-            c.cycles += 3;
-            c.g[A0][0] = c.lw(at_4(c, S0, 0x2bc));
-            let no_bank = c.g[A0][0] == 0;
-            c.sw(at_4(c, S0, 0x2b8), 0);
-            if !no_bank {
-                c.cycles += 2;
-                call_ptr(c, callee::OPERATOR_DELETE, 0x0028_2094)?;
-            }
-            c.cycles += 4;
-            c.sw(at_4(c, S0, 0x2bc), 0);
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, callee::SCRIPT_ENGINE_RESET_PROCESS_TABLE, 0x0028_20a0)?;
-            frame.restore(c, S0, 0x10);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `int ScriptEngine_RunProcess(self, arg, value, unused)` (0x2822a0): run a
 /// script process: store the 16-bit value and, if the process is armed, play
 /// its sequence.
@@ -1988,100 +1925,6 @@ pub fn script_engine_launch_pending_process(c: &mut Cpu) {
     c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x50));
     c.pc = t;
     return;
-}
-
-/// `ScriptEngine_CreateScriptDatabase(self, count, a2, a3)` (0x281f30):
-/// create the script database: allocate the header, construct the
-/// instruction sequence, allocate one 8-byte record per script and clear
-/// them.
-pub fn scriptengine_create_script_database(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 41;
-        let frame = Frame::open(c, 0x50);
-        let this = abi::arg(c, 0);
-        let _count = abi::arg(c, 1);
-        let _a2 = abi::arg(c, 2);
-        let _size = abi::arg(c, 3);
-        frame.save(c, 17, 0x30);
-        frame.save(c, 16, 0x40);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save(c, 18, 0x20);
-        c.g[S0][0] = c.g[A3][0];
-        frame.save(c, 19, 0x10);
-        c.g[S2][0] = c.g[A2][0];
-        c.g[S3][0] = c.g[A0][0];
-        c.g[A1][0] = 0x48_0000;
-        frame.save_ra(c, 0);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1f48));
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = 0;
-        c.g[RA][0] = sx(0x0028_1f70);
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0031_7e30, 0x0028_1f70)?; // operator new(size, ...)
-        c.g[A1][0] = 0x4a_0000;
-        c.g[A0][0] = 0x20;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x34f0));
-        c.g[A2][0] = 0;
-        c.g[A3][0] = 0;
-        c.g[RA][0] = sx(0x0028_1f8c);
-        c.sw(p(this, 0x2bc), c.g[V0][0]);
-        call_ptr(c, 0x0031_7d70, 0x0028_1f8c)?; // operator new(0x20, ...)
-        c.g[A1][0] = lw_3(c, p(this, 0x2bc));
-        c.g[T0][0] = sx((c.g[S3][0] as u32).wrapping_add(0x2ac));
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A2][0] = c.g[S0][0];
-        c.g[RA][0] = sx(0x0028_1fa4);
-        c.g[A3][0] = c.g[S2][0];
-        c.pc = 0x0027_2788;
-        ee::s07::InSeq_ctor(c);
-        if c.pc != 0x0028_1fa4 {
-            return Err(Unwound);
-        }
-        c.sw(p(this, 0x2b4), c.g[S1][0]);
-        c.g[A1][0] = 0x48_0000;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1f58));
-        c.sw(p(this, 0x2b8), c.g[V0][0]);
-        c.g[A0][0] = sx((c.g[S1][0] as u32) << 3);
-        c.g[A2][0] = 0;
-        c.g[RA][0] = sx(0x0028_1fc4);
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0031_7e30, 0x0028_1fc4)?; // operator new(count * 8, ...)
-        c.g[V1][0] = lw_3(c, p(this, 0x2b4));
-        c.g[A1][0] = 0;
-        let t = (c.g[V1][0] as i64) <= 0;
-        c.sw(p(this, 0x2b0), c.g[V0][0]);
-        if !t {
-            c.cycles += 1;
-            c.g[V1][0] = lw_3(c, p(this, 0x2b0));
-            loop {
-                c.cycles += 11;
-                c.g[A0][0] = sx((c.g[A1][0] as u32) << 3);
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(1));
-                c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                c.sw(c.g[V1][0] as u32, 0);
-                c.g[V0][0] = lw_3(c, p(this, 0x2b0));
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                c.sh(p(c.g[A0][0] as u32, 4), 0);
-                c.g[V0][0] = lw_3(c, p(this, 0x2b4));
-                c.g[V0][0] = ((c.g[A1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                if c.g[V0][0] == 0 {
-                    break;
-                }
-                c.g[V1][0] = lw_3(c, p(this, 0x2b0));
-                if event_due(c) {
-                    deliver_event_here(c, 0x0028_1fd8);
-                }
-            }
-        }
-        c.cycles += 7;
-        frame.restore(c, 16, 0x40);
-        frame.restore(c, 17, 0x30);
-        frame.restore(c, 18, 0x20);
-        frame.restore(c, 19, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `int func_002821A0(ScriptEngine* self, int key, void* arg)` (0x2821a0):
@@ -2358,7 +2201,7 @@ pub fn script_binding_ctor(c: &mut Cpu) {
 /// and `ClearProcess`. Resume entries go to the generated `__entries`.
 pub fn script_engine_kill_process(c: &mut Cpu) {
     if c.pc != 0x0028_2540 {
-        return ee::s07::f_00282540__generated(c);
+        return script_engine_kill_process_resume(c);
     }
     guest(c, |c| {
         c.cycles += 11;
@@ -2514,6 +2357,258 @@ pub fn script_engine_kill_process(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
+}
+
+/// Native resume of `script_engine_kill_process` (converted from the `entries` body): any entry
+/// other than 0x00282540, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn script_engine_kill_process_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x00282540 => {
+                    c.cycles += 11;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[S1][0] = c.g[A0][0];
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+                    c.g[RA][0] = sx(0x00282560);
+                    c.g[S2][0] = c.g[A1][0];
+                    Callee {
+                        addr: 0x00282cb0,
+                        f: ee::s07::ScriptEngine_GetProcess,
+                    }
+                    .call(c, 0x00282560)?;
+                    c.g[S0][0] = c.g[V0][0];
+                    let t = c.g[S0][0] == 0u64;
+                    c.g[V0][0] = 0x6;
+                    if t {
+                        pc = 0x00282680;
+                        continue;
+                    }
+                    pc = 0x0028256c;
+                    continue;
+                }
+                0x0028256c => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x20));
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[V0][0] = 0x6;
+                    if t {
+                        pc = 0x00282680;
+                        continue;
+                    }
+                    pc = 0x00282578;
+                    continue;
+                }
+                0x00282578 => {
+                    c.cycles += 4;
+                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                    c.g[V0][0] = (c.g[V1][0] < 0x7u64) as u64;
+                    let t = c.g[V0][0] == 0u64;
+                    c.sh((c.g[S0][0] as u32).wrapping_add(0x10), 0u64);
+                    if t {
+                        pc = 0x002825e4;
+                        continue;
+                    }
+                    pc = 0x00282588;
+                    continue;
+                }
+                0x00282588 => {
+                    c.cycles += 7;
+                    c.g[V0][0] = 0x480000;
+                    c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1f90));
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                    c.g[A0][0] = c.lw(c.g[V1][0] as u32);
+                    let t = c.g[A0][0] as u32;
+
+                    pc = t;
+                    continue;
+                }
+                0x002825a4 => {
+                    c.cycles += 7;
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x2b0));
+                    c.g[V1][0] = sx((c.g[A1][0] as u32) << 3);
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
+                    c.g[A0][0] = c.lw(c.g[V0][0] as u32);
+                    let t = c.g[A0][0] != 0u64;
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x2a8));
+                    if t {
+                        pc = 0x002825e8;
+                        continue;
+                    }
+                    pc = 0x002825c0;
+                    continue;
+                }
+                0x002825c0 => {
+                    c.cycles += 6;
+                    c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x40));
+                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x44));
+                    let t = c.g[V1][0] as u32;
+                    c.g[RA][0] = sx(0x002825d0);
+                    c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                    call_ptr(c, t, 0x002825d0)?;
+                    let t = true;
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x2a8));
+                    if t {
+                        pc = 0x002825e8;
+                        continue;
+                    }
+                    pc = 0x002825d8;
+                    continue;
+                }
+                0x002825d8 => {
+                    c.cycles += 3;
+                    c.g[A0][0] = c.g[S1][0];
+                    c.g[RA][0] = sx(0x002825e4);
+                    c.g[A1][0] = c.g[S2][0];
+                    Callee {
+                        addr: 0x00282338,
+                        f: ee::s07::ScriptEngine_StopProcessSeq,
+                    }
+                    .call(c, 0x002825e4)?;
+                    pc = 0x002825e4;
+                    continue;
+                }
+                0x002825e4 => {
+                    c.cycles += 1;
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x2a8));
+                    pc = 0x002825e8;
+                    continue;
+                }
+                0x002825e8 => {
+                    c.cycles += 9;
+                    c.g[A1][0] = c.g[S2][0];
+                    c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
+                    c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x60));
+                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x64));
+                    let t = c.g[V1][0] as u32;
+                    c.g[RA][0] = sx(0x00282600);
+                    c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                    call_ptr(c, t, 0x00282600)?;
+                    c.g[A0][0] = c.lw(c.g[S0][0] as u32);
+
+                    if c.g[A0][0] == 0u64 {
+                        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
+                        pc = 0x00282628;
+                        continue;
+                    }
+                    pc = 0x0028260c;
+                    continue;
+                }
+                0x0028260c => {
+                    c.cycles += 7;
+                    c.g[RA][0] = sx(0x00282614);
+                    c.g[A1][0] = 0u64;
+                    Callee {
+                        addr: 0x00274c10,
+                        f: ee::s07::InSeq_InstanceSetUserData,
+                    }
+                    .call(c, 0x00282614)?;
+                    c.g[V1][0] = c.lw(c.g[S0][0] as u32);
+                    c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x2b8));
+                    c.g[RA][0] = sx(0x00282624);
+                    c.g[A1][0] = c.lw(c.g[V1][0] as u32);
+                    Callee {
+                        addr: 0x002729a8,
+                        f: ee::s07::InSeq_FreeSequence,
+                    }
+                    .call(c, 0x00282624)?;
+                    c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
+                    pc = 0x00282628;
+                    continue;
+                }
+                0x00282628 => {
+                    c.cycles += 2;
+                    let t = (c.g[A0][0] as i64) < 0;
+                    c.g[A0][0] = sx((c.g[A0][0] as u32) << 3);
+                    if t {
+                        pc = 0x00282668;
+                        continue;
+                    }
+                    pc = 0x00282630;
+                    continue;
+                }
+                0x00282630 => {
+                    c.cycles += 8;
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x2b0));
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                    c.g[V1][0] = c.lhu((c.g[V0][0] as u32).wrapping_add(0x4));
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x1));
+                    c.sh((c.g[V0][0] as u32).wrapping_add(0x4), c.g[V1][0]);
+                    c.g[V1][0] = c.g[V1][0] & 0xffff;
+                    let t = c.g[V1][0] != 0u64;
+                    c.g[V0][0] = 0x7;
+                    if t {
+                        pc = 0x0028266c;
+                        continue;
+                    }
+                    pc = 0x00282650;
+                    continue;
+                }
+                0x00282650 => {
+                    c.cycles += 6;
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x2a8));
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
+                    c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x48));
+                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x4c));
+                    let t = c.g[V1][0] as u32;
+                    c.g[RA][0] = sx(0x00282668);
+                    c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                    call_ptr(c, t, 0x00282668)?;
+                    pc = 0x00282668;
+                    continue;
+                }
+                0x00282668 => {
+                    c.cycles += 1;
+                    c.g[V0][0] = 0x7;
+                    pc = 0x0028266c;
+                    continue;
+                }
+                0x0028266c => {
+                    c.cycles += 5;
+                    c.g[A0][0] = c.g[S1][0];
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x4), c.g[V0][0]);
+                    c.g[RA][0] = sx(0x0028267c);
+                    c.g[A1][0] = c.g[S0][0];
+                    Callee {
+                        addr: 0x00282c88,
+                        f: ee::s07::ScriptEngine_ClearProcess,
+                    }
+                    .call(c, 0x0028267c)?;
+                    c.g[V0][0] = 0x6;
+                    pc = 0x00282680;
+                    continue;
+                }
+                0x00282680 => {
+                    c.cycles += 6;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x00282540, 0x00282698);
+                    return Ok(());
+                }
+            }
+        }
+    });
 }
 
 /// `void cTransitionMan_StartTransition(cTransitionMan* self, int a1, int kind,
@@ -3056,7 +3151,7 @@ pub fn script_engine_get_process_user_data(c: &mut Cpu) {
 /// generated body (at install: its `__generated` alias).
 pub fn script_engine_find_command_handler(c: &mut Cpu) {
     if c.pc != 0x00282a80 {
-        return ee::s07::f_00282a80__generated(c);
+        return script_engine_find_command_handler_resume(c);
     }
     guest(c, |c| {
         c.cycles += 21;
@@ -3137,6 +3232,151 @@ pub fn script_engine_find_command_handler(c: &mut Cpu) {
         c.pc = t;
         Ok(())
     });
+}
+
+/// Native resume of `script_engine_find_command_handler` (converted from the `generated` body): any entry
+/// other than 0x00282a80, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn script_engine_find_command_handler_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x00282a80 => {
+                    c.cycles += 21;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x100));
+                    c.g[A3][0] = 0x1e;
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0xe0));
+                    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0xd0));
+                    c.sq(19, (c.g[SP][0] as u32).wrapping_add(0xc0));
+                    c.g[S2][0] = 0u64;
+                    c.sq(20, (c.g[SP][0] as u32).wrapping_add(0xb0));
+                    c.g[S3][0] = c.g[A1][0];
+                    c.sq(21, (c.g[SP][0] as u32).wrapping_add(0xa0));
+                    c.g[S4][0] = 0u64;
+                    c.sq(22, (c.g[SP][0] as u32).wrapping_add(0x90));
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0xf0));
+                    c.g[S6][0] = c.g[A2][0];
+                    c.sd((c.g[SP][0] as u32).wrapping_add(0x80), c.g[RA][0]);
+                    c.g[A2][0] = c.g[SP][0];
+                    c.g[V0][0] = c.lw((c.g[S3][0] as u32).wrapping_add(0x8));
+                    c.g[RA][0] = sx(0x00282ac8);
+                    c.g[A1][0] = c.lw(c.g[V0][0] as u32);
+                    Callee {
+                        addr: 0x0027d578,
+                        f: ee::s07::ScriptEngine_CollectFreeBindings,
+                    }
+                    .call(c, 0x00282ac8)?;
+                    c.g[S5][0] = c.g[V0][0];
+                    let t = true;
+                    c.g[S1][0] = c.g[SP][0];
+                    if t {
+                        pc = 0x00282adc;
+                        continue;
+                    }
+                    pc = 0x00282ad4;
+                    continue;
+                }
+                0x00282ad4 => {
+                    c.cycles += 1;
+                    pc = 0x00282ad8;
+                    continue;
+                }
+                0x00282ad8 => {
+                    c.cycles += 1;
+                    c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(0x1));
+                    pc = 0x00282adc;
+                    continue;
+                }
+                0x00282adc => {
+                    c.cycles += 3;
+                    c.g[V0][0] = ((c.g[S2][0] as i64) < (c.g[S5][0] as i64)) as u64;
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[A1][0] = c.g[S3][0];
+                    if t {
+                        pc = 0x00282b10;
+                        continue;
+                    }
+                    pc = 0x00282ae8;
+                    continue;
+                }
+                0x00282ae8 => {
+                    c.cycles += 9;
+                    c.g[S0][0] = c.lw(c.g[S1][0] as u32);
+                    c.g[A2][0] = c.g[S6][0];
+                    c.g[V1][0] = c.lw(c.g[S0][0] as u32);
+                    c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x28));
+                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x2c));
+                    let t = c.g[V0][0] as u32;
+                    c.g[RA][0] = sx(0x00282b04);
+                    c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                    call_ptr(c, t, 0x00282b04)?;
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x4));
+                    if t {
+                        if back_edge_unwinds(c, 0x00282ad8) {
+                            return Ok(());
+                        }
+                        pc = 0x00282ad8;
+                        continue;
+                    }
+                    pc = 0x00282b0c;
+                    continue;
+                }
+                0x00282b0c => {
+                    c.cycles += 1;
+                    c.g[S4][0] = c.g[S0][0];
+                    pc = 0x00282b10;
+                    continue;
+                }
+                0x00282b10 => {
+                    c.cycles += 11;
+                    c.g[V0][0] = c.g[S4][0];
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xf0));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0xe0));
+                    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0xd0));
+                    c.lq(19, (c.g[SP][0] as u32).wrapping_add(0xc0));
+                    c.lq(20, (c.g[SP][0] as u32).wrapping_add(0xb0));
+                    c.lq(21, (c.g[SP][0] as u32).wrapping_add(0xa0));
+                    c.lq(22, (c.g[SP][0] as u32).wrapping_add(0x90));
+                    c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x80));
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x100));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x00282a80, 0x00282b3c);
+                    return Ok(());
+                }
+            }
+        }
+    });
+}
+
+/// `ScriptBinding_Apply` (0x0028_4878): straight-line leaf. Mechanical port of the generated body.
+pub fn script_binding_apply_00284878(c: &mut Cpu) {
+    c.cycles += 2;
+    ret(c);
+}
+
+/// `ScriptBinding_Tick` (0x0028_4880): straight-line leaf. Mechanical port of the generated body.
+pub fn script_binding_tick_00284880(c: &mut Cpu) {
+    c.cycles += 2;
+    ret(c);
+}
+
+/// `ScriptBinding_AcceptCommand` (0x0028_4888): straight-line leaf. Mechanical port of the generated body.
+pub fn script_binding_accept_command_00284888(c: &mut Cpu) {
+    c.cycles += 2;
+    c.g[V0][0] = 0x1;
+    ret(c);
 }
 
 #[cfg(test)]
@@ -4557,6 +4797,48 @@ pub(crate) mod tests {
                 c.g[A0][0] = DATA as u64;
                 c.g[A1][0] = (seed % 2) as u64;
                 c.pc = 0x00282a80;
+            },
+        );
+    }
+
+    /// `ScriptBinding_Apply` (0x0028_4878) against the generated body.
+    #[test]
+    fn script_binding_apply_00284878_matches() {
+        check(
+            ee::s07::f_00284878__generated,
+            script_binding_apply_00284878,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x284878, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
+        );
+    }
+
+    /// `ScriptBinding_Tick` (0x0028_4880) against the generated body.
+    #[test]
+    fn script_binding_tick_00284880_matches() {
+        check(
+            ee::s07::f_00284880__generated,
+            script_binding_tick_00284880,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x284880, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
+        );
+    }
+
+    /// `ScriptBinding_AcceptCommand` (0x0028_4888) against the generated body.
+    #[test]
+    fn script_binding_accept_command_00284888_matches() {
+        check(
+            ee::s07::f_00284888__generated,
+            script_binding_accept_command_00284888,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x284888, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
     }

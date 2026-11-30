@@ -3,6 +3,7 @@
 
 use crate::abi;
 use crate::abi::r32;
+use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
@@ -12,16 +13,10 @@ use crate::call::Frame;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_2;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
 pub(crate) use crate::game::fe::feasyncfile::lh_r;
 pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw;
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
-pub(crate) use crate::game::fe::feasyncfile::p as p_3;
-pub(crate) use crate::game::fe::feasyncfile::p as p_4;
 pub(crate) use crate::game::fe::feasyncfile::p_5 as p_2;
 pub(crate) use crate::game::movie::movieplayer::at;
 pub(crate) use crate::game::movie::movieplayer::gp;
@@ -138,6 +133,12 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "SpringRail_InitPosFromInstance",
     ),
     (0x0034_a0b0, spring_rail_v48, "SpringRail_v48"),
+    (
+        0x0034_a838,
+        c_spring_rail_node_update_intersect_info,
+        "cSpringRailNode_updateIntersectInfo",
+    ),
+    (0x0034_af18, flag_render_0034af18, "Flag_Render"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -145,18 +146,12 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::INSTANCE_GET_NODE_MATRIX as INSTANCE_GET_NODE_MATRIX_2;
-
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::WORLD_GET_INSTANCE;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::FLAG_MANAGER_ADD_FLAG;
     pub(crate) use crate::game::fe::feasyncfile::callee::FLAG_READ_PARAMS;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::FLEX_RAIL_SAVE;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::GET_FLAG_MANAGER;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::INSTANCE_GET_NODE_MATRIX;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_OBJ_CTOR_3;
 
@@ -744,113 +739,6 @@ pub fn c_flag_manager_group_ctor(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Spring rails.
 
-/// `void SpringRail_InitPosFromInstance(SpringRail* node, int bone)` (0x34a028):
-/// resolve the node's model and bone, then copy the world matrix translation
-/// into the node's position.
-pub fn spring_rail_init_pos_from_instance(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x60);
-        frame.save_ra(c, 0x50);
-        c.g[RA][0] = sx(0x0034_a03c);
-        c.g[S0][0] = c.g[A1][0];
-        call_ptr(c, 0x002d_1bd8, 0x0034_a03c)?;
-        c.g[V1][0] = Addr(r32(c, V0)).lw(c);
-        c.g[A1][0] = Addr(p_3(r32(c, S0), 0x50)).lw(c);
-        c.g[A0][0] = Addr(p_3(r32(c, V1), 8)).lw(c);
-        c.g[V0][0] = c.g[A1][0] & 0xff;
-        c.g[V0][0] = sx(r32(c, V0) << 2);
-        c.g[V0][0] = sx(p_3(r32(c, V0), r32(c, A0)));
-        c.g[V1][0] = Addr(r32(c, V0)).lw(c);
-        let empty = c.g[V1][0] == 0;
-        c.g[A0][0] = 0;
-        if !empty {
-            c.cycles += 8;
-            c.g[A0][0] = Addr(p_3(r32(c, V1), 0x1c)).lw(c);
-            c.g[V0][0] = sx(r32(c, A1) >> 8);
-            c.g[V0][0] = sx(r32(c, V0) << 2);
-            c.g[V0][0] = sx(p_3(r32(c, V0), r32(c, A0)));
-            c.g[V1][0] = Addr(r32(c, V0)).lw(c);
-            c.g[V0][0] = sx(r32(c, V1) >> 8);
-            let empty2 = c.g[V0][0] == 0;
-            c.g[A0][0] = 0;
-            if !empty2 {
-                c.cycles += 1;
-                c.g[A0][0] = sx(r32(c, V0) << 2);
-            }
-        }
-        c.cycles += 10;
-        c.g[A1][0] = Addr(p_3(r32(c, S0), 0x54)).lw(c);
-        c.g[RA][0] = sx(0x0034_a090);
-        c.g[A2][0] = c.g[SP][0];
-        callee::INSTANCE_GET_NODE_MATRIX.call(c, 0x0034_a090)?;
-        c.lq(2, p_3(r32(c, SP), 0x30));
-        c.g[RA][0] = c.ld(p_3(r32(c, SP), 0x50));
-        c.sq(2, r32(c, S0));
-        c.lq(16, p_3(r32(c, SP), 0x60));
-        c.sq(2, p_3(r32(c, SP), 0x40));
-        let target = r32(c, RA);
-        c.g[SP][0] = sx(p_3(r32(c, SP), 0x70));
-        c.pc = target;
-        Ok(())
-    })
-}
-
-/// `void FloatRail_ResetPosFromInstance(FloatRail* self, Instance* inst)`
-/// (0x349220): look the instance's node up in the world table and copy its
-/// node matrix into the rail's transform.
-pub fn float_rail_reset_pos_from_instance(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        open(c, 0x70);
-        let sp0 = spv(c);
-        c.sq(16, at_2(sp0, 0x60));
-        c.sd(at_2(sp0, 0x50), c.g[RA][0]);
-        c.g[S0][0] = c.g[A1][0];
-        callee::WORLD_GET_INSTANCE.call(c, 0x0034_9234)?;
-        c.g[V1][0] = lw_at(c, c.g[V0][0], 0);
-        let inst = c.g[S0][0];
-        c.g[A1][0] = lw_at(c, inst, 0x40);
-        c.g[A0][0] = lw_at(c, c.g[V1][0], 8);
-        c.g[V0][0] = c.g[A1][0] & 0xff;
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-        c.g[V0][0] = sx(at_2(c.g[V0][0] as u32, c.g[A0][0] as u32));
-        c.g[V1][0] = lw_at(c, c.g[V0][0], 0);
-        let none = c.g[V1][0] == 0;
-        c.g[A0][0] = 0;
-        if !none {
-            c.cycles += 8;
-            c.g[A0][0] = lw_at(c, c.g[V1][0], 0x1c);
-            c.g[V0][0] = sx((c.g[A1][0] as u32) >> 8);
-            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-            c.g[V0][0] = sx(at_2(c.g[V0][0] as u32, c.g[A0][0] as u32));
-            c.g[V1][0] = lw_at(c, c.g[V0][0], 0);
-            c.g[V0][0] = sx((c.g[V1][0] as u32) >> 8);
-            let none2 = c.g[V0][0] == 0;
-            c.g[A0][0] = 0;
-            if !none2 {
-                c.cycles += 1;
-                c.g[A0][0] = sx((c.g[V0][0] as u32) << 2);
-            }
-        }
-        c.cycles += 11;
-        c.g[A1][0] = lw_at(c, inst, 0x44);
-        c.g[A2][0] = c.g[SP][0];
-        callee::INSTANCE_GET_NODE_MATRIX_2.call(c, 0x0034_9288)?;
-        c.lq(2, at_2(sp0, 0x30));
-        c.g[RA][0] = c.ld(at_2(sp0, 0x50));
-        c.sq(2, at_2(inst as u32, 0x20));
-        c.sq(2, at_2(sp0, 0x40));
-        c.sq(2, at_2(inst as u32, 0x30));
-        c.lq(16, at_2(sp0, 0x60));
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(at_2(sp0, 0x70));
-        c.pc = ra;
-        Ok(())
-    })
-}
-
 /// `void* Flag_ctor(Flag* self, void* node, const Params* params, void*
 /// owner)` (0x34add8): build the world object, then read the flag parameters
 /// and register the flag with the flag manager.
@@ -895,66 +783,6 @@ pub fn flag_ctor(c: &mut Cpu) {
         frame.restore(c, S1, 0x80);
         frame.restore(c, S2, 0x70);
         frame.restore_ra(c, 0x60);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void FlexRail_RegisterSpaceNode(self, node)` (0x348b90): allocate a rail
-/// entry for a space node and register it with the spatial hash.
-pub fn flex_rail_register_space_node(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 45;
-        let frame = Frame::open(c, 0x50);
-        c.g[A1][0] = 0x490000;
-        frame.save(c, S0, 0x40);
-        c.g[A2][0] = 0x2000_0000;
-        let this = c.g[A0][0];
-        c.g[S0][0] = this;
-        frame.save(c, S1, 0x30);
-        frame.save(c, S2, 0x20);
-        c.g[A3][0] = 0;
-        frame.save_ra(c, 0x10);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x17f8));
-        c.g[A0][0] = 0x10;
-        call_ptr(c, 0x0031_7d70, 0x0034_8bc0)?;
-        c.g[V1][0] = 0x3;
-        c.sw(p_4(c.g[V0][0] as u32, 0xc), c.g[S0][0]);
-        c.sw(p_4(c.g[V0][0] as u32, 8), c.g[V1][0]);
-        c.sw(p_4(c.g[S0][0] as u32, 0x54), c.g[V0][0]);
-        call_ptr(c, 0x002d_1be0, 0x0034_8bd4)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x30));
-        c.g[S2][0] = Addr(p_4(c.g[S0][0] as u32, 0x54)).lw(c);
-        c.g[A0][0] = c.g[SP][0];
-        call_ptr(c, 0x0032_8f28, 0x0034_8be8)?;
-        c.g[V0][0] = Addr(p_4(c.g[SP][0] as u32, 4)).lw(c);
-        c.g[A3][0] = 0xffff_ffff_ffff_ffff;
-        c.g[V1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x50));
-        c.g[A1][0] = Addr(p_4(c.g[SP][0] as u32, 8)).lw(c);
-        c.g[V0][0] = ((c.g[A3][0] as i64) < (c.g[V0][0] as i64)) as u64;
-        c.g[A2][0] = Addr(p_4(c.g[SP][0] as u32, 0xc)).lw(c);
-        if c.g[V0][0] != 0 {
-            c.g[V1][0] = c.g[S1][0];
-        }
-        c.g[A1][0] = ((c.g[A3][0] as i64) < (c.g[A1][0] as i64)) as u64;
-        c.g[A0][0] = sx((c.g[V1][0] as u32).wrapping_add(0x28));
-        c.g[A3][0] = ((c.g[A3][0] as i64) < (c.g[A2][0] as i64)) as u64;
-        if c.g[A1][0] != 0 {
-            c.g[A0][0] = c.g[V1][0];
-        }
-        c.g[A2][0] = c.g[S2][0];
-        c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x14));
-        c.g[A1][0] = 0x2;
-        if c.g[A3][0] == 0 {
-            c.g[A0][0] = c.g[V0][0];
-        }
-        c.g[A3][0] = c.g[SP][0];
-        call_ptr(c, 0x0032_8c20, 0x0034_8c2c)?;
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore_ra(c, 0x10);
         frame.close(c);
         Ok(())
     })
@@ -2628,7 +2456,7 @@ pub fn float_rail_ctor_2(c: &mut Cpu) {
 /// then deletes the node and clears the pointer.
 pub fn flex_rail_unregister_space_node(c: &mut Cpu) {
     if c.pc != 0x00348c48 {
-        return ee::s11::f_00348c48__generated(c);
+        return flex_rail_unregister_space_node_resume(c);
     }
     guest(c, |c| {
         c.cycles += 38;
@@ -2761,6 +2589,257 @@ pub fn flex_rail_unregister_space_node(c: &mut Cpu) {
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x50));
         c.pc = t;
         Ok(())
+    });
+}
+
+/// Native resume of `flex_rail_unregister_space_node` (converted from the `generated` body): any entry
+/// other than 0x00348c48, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn flex_rail_unregister_space_node_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x00348c48 => {
+                    c.cycles += 38;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x50));
+                    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
+                    c.g[RA][0] = sx(0x00348c64);
+                    c.g[S2][0] = c.g[A0][0];
+                    call_ptr(c, 0x002d1be0, 0x00348c64)?;
+                    c.g[S0][0] = c.g[V0][0];
+                    c.g[S1][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x54));
+                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xa0));
+                    c.g[A0][0] = c.g[SP][0];
+                    c.g[A1][0] = sx((c.g[S2][0] as u32).wrapping_add(0x30));
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
+                    c.g[RA][0] = sx(0x00348c84);
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0xa0), c.g[V0][0]);
+                    call_ptr(c, 0x00328f28, 0x00348c84)?;
+                    c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x4));
+                    c.g[A3][0] = 0xffffffffffffffff;
+                    c.g[A0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x8));
+                    c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50));
+                    c.g[V0][0] = ((c.g[A3][0] as i64) < (c.g[V0][0] as i64)) as u64;
+                    c.g[A1][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0xc));
+                    if c.g[V0][0] != 0 {
+                        c.g[V1][0] = c.g[S0][0];
+                    }
+                    c.g[A0][0] = ((c.g[A3][0] as i64) < (c.g[A0][0] as i64)) as u64;
+                    c.g[V0][0] = sx((c.g[V1][0] as u32).wrapping_add(0x28));
+                    c.g[A3][0] = ((c.g[A3][0] as i64) < (c.g[A1][0] as i64)) as u64;
+                    if c.g[A0][0] != 0 {
+                        c.g[V0][0] = c.g[V1][0];
+                    }
+                    c.g[A2][0] = c.g[S1][0];
+                    c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x14));
+                    c.g[A1][0] = 0x2;
+                    if c.g[A3][0] != 0 {
+                        c.g[S0][0] = c.g[V0][0];
+                    }
+                    c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
+                    c.g[A3][0] = c.g[SP][0];
+                    c.g[RA][0] = sx(0x00348cd0);
+                    c.g[T0][0] = c.g[S0][0];
+                    call_ptr(c, 0x003284b8, 0x00348cd0)?;
+                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
+                    c.g[V0][0] = c.lw(c.g[V1][0] as u32);
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x00348d5c;
+                        continue;
+                    }
+                    pc = 0x00348ce0;
+                    continue;
+                }
+                0x00348ce0 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x4));
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x00348d5c;
+                        continue;
+                    }
+                    pc = 0x00348cec;
+                    continue;
+                }
+                0x00348cec => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x8));
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x00348d5c;
+                        continue;
+                    }
+                    pc = 0x00348cf8;
+                    continue;
+                }
+                0x00348cf8 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc));
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x00348d5c;
+                        continue;
+                    }
+                    pc = 0x00348d04;
+                    continue;
+                }
+                0x00348d04 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x10));
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x00348d5c;
+                        continue;
+                    }
+                    pc = 0x00348d10;
+                    continue;
+                }
+                0x00348d10 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x14));
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x00348d5c;
+                        continue;
+                    }
+                    pc = 0x00348d1c;
+                    continue;
+                }
+                0x00348d1c => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x18));
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x00348d5c;
+                        continue;
+                    }
+                    pc = 0x00348d28;
+                    continue;
+                }
+                0x00348d28 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x1c));
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x20));
+                    if t {
+                        pc = 0x00348d3c;
+                        continue;
+                    }
+                    pc = 0x00348d34;
+                    continue;
+                }
+                0x00348d34 => {
+                    c.cycles += 2;
+                    let t = true;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x00348d5c;
+                        continue;
+                    }
+                    pc = 0x00348d3c;
+                    continue;
+                }
+                0x00348d3c => {
+                    c.cycles += 1;
+                    c.g[A0][0] = 0u64;
+                    pc = 0x00348d40;
+                    continue;
+                }
+                0x00348d40 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw(c.g[V1][0] as u32);
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
+                    if t {
+                        if back_edge_unwinds(c, 0x00348d34) {
+                            return Ok(());
+                        }
+                        pc = 0x00348d34;
+                        continue;
+                    }
+                    pc = 0x00348d4c;
+                    continue;
+                }
+                0x00348d4c => {
+                    c.cycles += 3;
+                    c.g[V0][0] = ((c.g[A0][0] as i64) < 3i64) as u64;
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x4));
+                    if t {
+                        if back_edge_unwinds(c, 0x00348d40) {
+                            return Ok(());
+                        }
+                        pc = 0x00348d40;
+                        continue;
+                    }
+                    pc = 0x00348d58;
+                    continue;
+                }
+                0x00348d58 => {
+                    c.cycles += 1;
+                    c.g[V0][0] = 0x1;
+                    pc = 0x00348d5c;
+                    continue;
+                }
+                0x00348d5c => {
+                    c.cycles += 2;
+                    let t = c.g[V0][0] == 0u64;
+
+                    if t {
+                        pc = 0x00348d70;
+                        continue;
+                    }
+                    pc = 0x00348d64;
+                    continue;
+                }
+                0x00348d64 => {
+                    c.cycles += 3;
+                    c.g[RA][0] = sx(0x00348d6c);
+                    c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
+                    call_ptr(c, 0x00317e50, 0x00348d6c)?;
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x10), 0u64);
+                    pc = 0x00348d70;
+                    continue;
+                }
+                0x00348d70 => {
+                    c.cycles += 9;
+                    c.g[RA][0] = sx(0x00348d78);
+                    c.g[A0][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x54));
+                    call_ptr(c, 0x00317e50, 0x00348d78)?;
+                    c.sw((c.g[S2][0] as u32).wrapping_add(0x54), 0u64);
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x50));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x00348c48, 0x00348d94);
+                    return Ok(());
+                }
+            }
+        }
     });
 }
 
@@ -3866,6 +3945,72 @@ pub(crate) const SR_MATS: u32 = 0x50;
 
 #[cfg(test)]
 pub(crate) const SR_SEG_XFORM: u32 = 0x004f_ffc0;
+
+/// `Flag_Render` (0x0034_af18): straight-line leaf. Mechanical port of the generated body.
+pub fn flag_render_0034af18(c: &mut Cpu) {
+    c.cycles += 2;
+    ret(c);
+}
+
+/// `cSpringRailNode_updateIntersectInfo(self, node)` (0x34a838): unless
+/// `node->Seg` is negative, adds for each rail node `i <= Seg` the cross
+/// product of the node's offset `Ipos - Nodes[i].P` with `Nodes[i].W` onto
+/// the node's velocity `Ivel` (+0x20). VU0 arithmetic as the generated code.
+pub fn c_spring_rail_node_update_intersect_info(c: &mut Cpu) {
+    'b_34a8bc: {
+        c.cycles += 3;
+        c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x64));
+        let t = (c.g[V0][0] as i64) < 0;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
+        if t {
+            break 'b_34a8bc;
+        }
+        c.cycles += 3;
+        c.g[A3][0] = 0u64;
+        c.g[A2][0] = 0u64;
+        c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x70));
+        'l_34a850: loop {
+            c.cycles += 27;
+            c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x1));
+            c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
+            c.lqc2(3, c.g[A1][0] as u32);
+            c.lqc2(4, c.g[V0][0] as u32);
+            c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
+            c.sqc2(5, sp(c).wrapping_add(0x20));
+            c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x70));
+            c.lq(3, sp(c).wrapping_add(0x20));
+            c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
+            c.sq(3, sp(c).wrapping_add(0x10));
+            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x60));
+            c.lqc2(4, sp(c).wrapping_add(0x10));
+            c.lqc2(5, (c.g[V0][0] as u32).wrapping_add(0x30));
+            c.vu0().opmula(4, 5);
+            c.vu0().opmsub(6, 5, 4);
+            c.vu0().sub(0b0001, 6, 6, Src::Vec(6));
+            c.sqc2(6, sp(c).wrapping_add(0x20));
+            c.lq(2, sp(c).wrapping_add(0x20));
+            c.sq(2, sp(c));
+            c.lqc2(3, (c.g[A1][0] as u32).wrapping_add(0x20));
+            c.lqc2(4, sp(c));
+            c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+            c.sqc2(5, (c.g[A1][0] as u32).wrapping_add(0x20));
+            c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x64));
+            c.g[V0][0] = ((c.g[V0][0] as i64) < (c.g[A3][0] as i64)) as u64;
+            if c.g[V0][0] == 0 {
+                c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x70));
+                if event_due(c) {
+                    deliver_event_here(c, 0x0034_a850);
+                }
+                continue 'l_34a850;
+            } else {
+                break 'b_34a8bc;
+            }
+        }
+    }
+    c.cycles += 2;
+    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
+    ret(c);
+}
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -5487,6 +5632,42 @@ pub(crate) mod tests {
                 for i in 0..16 {
                     c.bus.write32(0x004f_fac0 + 4 * i, r.f32(2.0));
                 }
+            },
+        );
+    }
+
+    /// `Flag_Render` (0x0034_af18) against the generated body.
+    #[test]
+    fn flag_render_0034af18_matches() {
+        check(
+            ee::s11::f_0034af18__generated,
+            flag_render_0034af18,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x34af18, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
+        );
+    }
+
+    #[test]
+    fn c_spring_rail_node_update_intersect_info_matches() {
+        check(
+            ee::s11::f_0034a838__generated,
+            c_spring_rail_node_update_intersect_info,
+            300,
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x0034_a838, 0);
+                let this = DATA + 0x1000;
+                let nodes = DATA + 0x2000;
+                let node = DATA + 0x3000;
+                c.bus.write32(this + 0x70, nodes);
+                fill(c, &mut r, nodes, 0x80);
+                fill(c, &mut r, node, 0x20);
+                let seg = (seed % 6) as i32 - 1;
+                c.bus.write32(node + 0x64, seg as u32);
+                c.g[A0][0] = this as u64;
+                c.g[A1][0] = node as u64;
             },
         );
     }

@@ -38,9 +38,6 @@ use crate::game::ai::rider::quat_mul_vu0;
 pub(crate) use crate::game::ai::rider::setf_2 as setf;
 pub(crate) use crate::game::ai::rider::shl32;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_5;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::gpa;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::ldf as ldf_4;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lh_at;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
@@ -2776,70 +2773,6 @@ pub fn rider_on_item_collected(c: &mut Cpu) {
     })
 }
 
-/// `void Rider_v13(Rider* rider, float dt)` (0x10e770): advance one of the
-/// rider's animation timers (offset 0x2e8) and repaint it.
-pub fn rider_v13(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let rider = c.g[A0][0];
-        c.g[S0][0] = rider;
-        c.lwc1(0, at(c, S0, 0x2e8));
-        c.add_s(0, 0, 12);
-        Addr(at(c, S0, 0x2e8)).sw(c, c.f[0] as u64);
-        call_ptr(c, 0x0028_b180, 0x0010_e790)?;
-        c.g[AT][0] = 0x3f80_0000;
-        c.mtc1(1, 12);
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = 0;
-        call_ptr(c, 0x0029_ced8, 0x0010_e7a8)?;
-        call_ptr(c, 0x0028_b180, 0x0010_e7b0)?;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A2][0] = 0x1;
-        call_ptr(c, 0x002a_3b18, 0x0010_e7c0)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void Rider_v14(Rider* rider, float dt)` (0x10e7d0): the same for the
-/// rider's second animation timer (offset 0x2ec).
-pub fn rider_v14(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let rider = c.g[A0][0];
-        c.g[S0][0] = rider;
-        c.lwc1(0, at(c, S0, 0x2ec));
-        c.add_s(0, 0, 12);
-        Addr(at(c, S0, 0x2ec)).sw(c, c.f[0] as u64);
-        call_ptr(c, 0x0028_b180, 0x0010_e7f0)?;
-        c.g[AT][0] = 0x3f80_0000;
-        c.mtc1(1, 12);
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = 0x1;
-        call_ptr(c, 0x0029_ced8, 0x0010_e808)?;
-        call_ptr(c, 0x0028_b180, 0x0010_e810)?;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A2][0] = 0x2;
-        call_ptr(c, 0x002a_3b18, 0x0010_e820)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Trivial leaves and syscall stubs.
 
@@ -4019,82 +3952,6 @@ pub fn rider_on_split_marker(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `float ComputerActorRider_GetPathClassWeight(Rider* self, int a1, int a2,
-/// int a3)` (0x10d870): map the rider's path class (`s16` at_5 `+0xe00`) and the
-/// caller flags to a weight, scaled by the `gp-0x7ce8` factor. Returns 0 for
-/// the class/flags combinations that select "no weight".
-pub fn computer_actor_rider_get_path_class_weight(c: &mut Cpu) {
-    c.cycles += 3;
-    let this = c.g[A0][0];
-    c.g[V1][0] = lh_at(c, this, 0xe00);
-    let kind = c.g[V1][0];
-    let (a1, a2, a3) = (c.g[A1][0], c.g[A2][0], c.g[A3][0]);
-    c.g[V0][0] = 1;
-    let weighted;
-    if kind != 0 {
-        // class 1 (or anything else): the first dispatch charges its block.
-        c.cycles += 2;
-        if kind == 1 {
-            c.g[V1][0] = 3;
-            if a2 != 0 {
-                weighted = true;
-            } else {
-                c.cycles += 2;
-                c.cycles += 2;
-                weighted = false;
-            }
-        } else {
-            c.g[V0][0] = 2;
-            c.cycles += 2;
-            if kind != 2 {
-                c.g[V0][0] = a1 ^ a2;
-                c.cycles += 3;
-                c.g[V0][0] = (c.g[V0][0] < 1) as u64;
-                c.g[V1][0] = 3;
-                weighted = c.g[V0][0] == a3;
-            } else {
-                c.g[V1][0] = 3;
-                if a3 != 0 {
-                    weighted = true;
-                } else {
-                    c.cycles += 2;
-                    c.cycles += 2;
-                    weighted = false;
-                }
-            }
-        }
-    } else {
-        c.cycles += 2;
-        c.g[V1][0] = 3;
-        weighted = a1 != 0;
-    }
-    if !weighted {
-        c.cycles += 3;
-        c.mtc1(0, 0);
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 11;
-    c.g[V0][0] = 4;
-    if a1 != 0 {
-        c.g[V0][0] = c.g[V1][0];
-    }
-    let a = gpa(c, -0x7ce8);
-    ldf_4(c, 1, a);
-    c.g[V1][0] = sx(at_5(c.g[V0][0] as u32, 0xffff_ffff));
-    if a2 != 0 {
-        c.g[V0][0] = c.g[V1][0];
-    }
-    c.g[A0][0] = sx(at_5(c.g[V0][0] as u32, 0xffff_ffff));
-    if a3 != 0 {
-        c.g[V0][0] = c.g[A0][0];
-    }
-    c.mtc1(2, 0);
-    c.cvt_s_w(0, 0);
-    c.mul_s(0, 0, 1);
-    abi::ret(c);
 }
 
 /// `void Rider_v15(Rider* self, float)` (0x10e830): when the rider's main

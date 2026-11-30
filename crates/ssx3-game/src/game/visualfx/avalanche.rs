@@ -15,7 +15,6 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::ai::rider::gp_at;
 pub(crate) use crate::game::dirtysock::tagsunk::gp_9 as gp;
-pub(crate) use crate::game::dirtysock::tagsunk::lw;
 pub(crate) use crate::game::fe::feasyncfile::p;
 pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::fe::festateloadhint::gp as gp_2;
@@ -161,11 +160,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // Callees and fixed addresses.
 
 pub(crate) mod callee {
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::AVALANCHE_BAKE_GROUP;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::AVALANCHE_EXPORT_HISTORY_FILES;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::AVALANCHE_FREE_HISTORIES;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::AVALANCHE_LOAD_HISTORY_FILE;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::AVALANCHE_DESTROY_ALL;
     pub(crate) use crate::game::fe::feasyncfile::callee::AVALANCHE_RESET_ONE;
@@ -463,48 +457,6 @@ pub fn avalanche_bake_group(c: &mut Cpu) {
         frame.restore(c, S0, 0x20);
         c.cycles += 4;
         frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void Avalanche_BakeAll(void)` (0x2d96e0): free the histories, bake every
-/// group, then export and reload the history files.
-///
-/// Not installed: the unconditional `Avalanche_ExportHistoryFiles` /
-/// `Avalanche_LoadHistoryFile` enter the EAFile request queue, which cannot be
-/// bounded in a test fixture (no request slots / no disc backing), so the body
-/// has no differential test.
-pub fn avalanche_bake_all(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        callee::AVALANCHE_FREE_HISTORIES.call(c, 0x002d_96f4)?;
-        c.g[S0][0] = lw(c, gp(c, 0x9c0));
-        if c.g[S0][0] != 0 {
-            loop {
-                c.cycles += 5;
-                c.g[RA][0] = sx(0x002d_9708);
-                c.g[A0][0] = c.g[S0][0];
-                callee::AVALANCHE_BAKE_GROUP.call(c, 0x002d_9708)?;
-                c.g[S0][0] = Addr(r32(c, S0)).off(8).lw(c);
-                if c.g[S0][0] == 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x002d_9700);
-                }
-            }
-        }
-        c.cycles += 8;
-        c.g[RA][0] = sx(0x002d_971c);
-        callee::AVALANCHE_EXPORT_HISTORY_FILES.call(c, 0x002d_971c)?;
-        c.g[RA][0] = sx(0x002d_9724);
-        callee::AVALANCHE_LOAD_HISTORY_FILE.call(c, 0x002d_9724)?;
-        frame.restore(c, S0, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -1041,78 +993,6 @@ fn spawn_key(c: &mut Cpu, this: u32) -> Flow {
     c.lq(V0, r32(c, V1).wrapping_add(0x40));
     c.sq(V0, sp(c).wrapping_add(0x10));
     call_ptr(c, av_callee::AUDIO_AVALANCHE_STUB, 0x002d_80a0)
-}
-
-/// `void Avalanche_Stop(self)` (0x2d81b0): free the spawn buffer, release
-/// every active instance and tell the weather manager the avalanche ended.
-pub fn avalanche_stop(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = Addr(p(r32(c, S1), 8)).lw(c);
-        if c.g[A0][0] == 0 {
-            c.g[V0][0] = Addr(r32(c, S1)).lw(c);
-        } else {
-            c.cycles += 4;
-            call_ptr(c, 0x0031_7e98, 0x002d81d8)?;
-            Addr(p(r32(c, S1), 8)).sw(c, 0);
-            c.g[V0][0] = Addr(r32(c, S1)).lw(c);
-        }
-        c.cycles += 2;
-        let done = c.g[V0][0] == 0;
-        frame.restore(c, S0, 0x20);
-        if !done {
-            c.cycles += 3;
-            c.g[S0][0] = Addr(p(r32(c, S1), 4)).lw(c);
-            let empty = c.g[S0][0] == 0;
-            c.g[A0][0] = c.g[S0][0];
-            if !empty {
-                c.cycles += 1;
-                loop {
-                    c.cycles += 5;
-                    c.g[A1][0] = 1;
-                    call_ptr(c, 0x002d_7dd8, 0x002d8200)?;
-                    c.g[S0][0] = Addr(p(r32(c, S0), 0x2e4)).lw(c);
-                    let more = c.g[S0][0] != 0;
-                    c.g[A0][0] = c.g[S0][0];
-                    if !more {
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x002d_81f8);
-                    }
-                }
-            }
-            c.cycles += 12;
-            Addr(r32(c, S1)).sw(c, 0);
-            call_ptr(c, 0x0028_b180, 0x002d8214)?;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = 0;
-            call_ptr(c, 0x0029_def0, 0x002d8220)?;
-            c.g[V0][0] = Addr(gp(c, -0x848)).lw(c);
-            c.g[V1][0] = Addr(p(r32(c, V0), 0x84)).lw(c);
-            c.g[A0][0] = Addr(p(r32(c, V1), 0xc)).lw(c);
-            c.g[V1][0] = Addr(p(r32(c, A0), 0xa8)).lw(c);
-            c.g[V0][0] = Addr(p(r32(c, V1), 0x708)).lw(c);
-            let zero = c.g[V0][0] == 0;
-            c.g[V0][0] = sx(r32(c, V0).wrapping_sub(1));
-            if !zero {
-                c.cycles += 1;
-                Addr(p(r32(c, V1), 0x708)).sw(c, c.g[V0][0]);
-            }
-        }
-        c.cycles += 1;
-        frame.restore(c, S0, 0x20);
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -3595,9 +3475,8 @@ pub fn avalanche_sample_history(c: &mut Cpu) {
 /// Any other `pc` (a resume after an unwound callee or event) runs the
 /// generated body (at install: its `__generated` alias).
 pub fn avalanche_bake_node_history(c: &mut Cpu) {
-    if c.pc != 0x002d66a0 {
-        return ee::s09::f_002d66a0__generated(c);
-    }
+    // no resume points: the generated body ignores `c.pc` and always starts at the
+    // entry, so every pc runs the body below (the guard is not needed).
     guest(c, |c| {
         'b_2d7af0: {
             c.cycles += 99;
@@ -8430,180 +8309,6 @@ pub fn avalanche_add_node(c: &mut Cpu) {
 // the frame into the node and emit particles, or end the node. Returns in V0
 // whether the node is still alive.
 
-/// `tActiveAvalancheNode` fields.
-pub(crate) const UPD_DATA: u32 = 0x2e0;
-
-pub(crate) const UPD_FB4: u32 = 0xb4;
-
-pub(crate) const UPD_CUR_POS: u32 = 0x60;
-
-pub(crate) const UPD_CUR_MAT: u32 = 0x70;
-
-pub(crate) const UPD_CUR_COLOUR: u32 = 0xc0;
-
-pub(crate) const UPD_EMITTER: u32 = 0xd0;
-
-pub(crate) const UPD_F1FC: u32 = 0x1fc;
-
-/// `sAvData` fields: length, rate, type (u16), emits (u8).
-pub(crate) const UPD_D_LENGTH: u32 = 0x100;
-
-pub(crate) const UPD_D_RATE: u32 = 0x10c;
-
-pub(crate) const UPD_D_TYPE: u32 = 0xf0;
-
-pub(crate) const UPD_D_EMITS: u32 = 0xf2;
-
-/// The sampled frame in the caller's stack: position, colour, matrix.
-pub(crate) const UPD_OUT_COLOUR: u32 = 0x10;
-
-pub(crate) const UPD_OUT_MAT: u32 = 0x20;
-
-/// `bool Avalanche_UpdateInstance(self, float t)` (0x2d7ca8).
-#[allow(dead_code)]
-pub fn avalanche_update_instance(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x90);
-        frame.save(c, S0, 0x70);
-        frame.save_fpr(c, 20, 0x80);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0x60);
-        c.g[V0][0] = Addr(r32(c, S0).wrapping_add(UPD_DATA)).lw(c);
-        let has_data = c.g[V0][0] != 0;
-        c.mov_s(20, 12);
-        if has_data {
-            upd_sample_and_emit(c)?;
-        } else {
-            c.cycles += 2;
-            c.g[V0][0] = 0;
-        }
-        c.cycles += 5;
-        frame.restore(c, S0, 0x70);
-        frame.restore_ra(c, 0x60);
-        frame.restore_fpr(c, 20, 0x80);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// The body for an instance with data (V0 = its data block on entry): sample
-/// the history at `t * rate`; past the length, end the node; otherwise copy
-/// the sampled frame into the node and emit (or end the node when it emits
-/// nothing).
-pub(crate) fn upd_sample_and_emit(c: &mut Cpu) -> Flow {
-    c.cycles += 15;
-    let data = r32(c, V0);
-    c.lwc1(0, data.wrapping_add(UPD_D_RATE));
-    c.g[A0][0] = sx(sp(c));
-    c.g[A1][0] = sx(r32(c, S0));
-    c.mul_s(20, 20, 0);
-    c.mov_s(12, 20);
-    Callee {
-        addr: 0x002d_5778,
-        f: ee::s09::Avalanche_SampleHistory,
-    }
-    .call(c, 0x002d_7ce8)?;
-    c.g[AT][0] = 0x41f0_0000; // 30.0
-    c.mtc1(AT, 0);
-    c.g[V0][0] = Addr(r32(c, S0).wrapping_add(UPD_DATA)).lw(c);
-    c.mul_s(0, 20, 0);
-    let length = r32(c, V0).wrapping_add(UPD_D_LENGTH);
-    c.lwc1(1, length);
-    c.c_lt_s(0, 1);
-    let inside = c.fcc();
-    c.g[A1][0] = sx(r32(c, S0).wrapping_add(UPD_CUR_POS));
-    if !inside {
-        return upd_past_end(c);
-    }
-    // Copy the sampled frame into the node: position (v0), matrix, colour.
-    c.cycles += 19;
-    c.lq(2, sp(c));
-    c.g[A0][0] = sx(r32(c, S0).wrapping_add(UPD_CUR_MAT));
-    let out_mat = sp(c).wrapping_add(UPD_OUT_MAT);
-    c.g[V1][0] = sx(out_mat);
-    c.sq(2, r32(c, S0).wrapping_add(UPD_CUR_POS));
-    c.lqc2(1, out_mat);
-    c.lqc2(2, out_mat.wrapping_add(0x10));
-    c.lqc2(3, out_mat.wrapping_add(0x20));
-    c.lqc2(4, out_mat.wrapping_add(0x30));
-    let cur_mat = r32(c, A0);
-    c.sqc2(1, cur_mat);
-    c.sqc2(2, cur_mat.wrapping_add(0x10));
-    c.sqc2(3, cur_mat.wrapping_add(0x20));
-    c.sqc2(4, cur_mat.wrapping_add(0x30));
-    c.lq(2, sp(c).wrapping_add(UPD_OUT_COLOUR));
-    c.g[T1][0] = Addr(r32(c, S0).wrapping_add(UPD_DATA)).lw(c);
-    c.g[A0][0] = 2;
-    c.sq(2, r32(c, S0).wrapping_add(UPD_CUR_COLOUR));
-    c.g[V1][0] = Addr(r32(c, T1).wrapping_add(UPD_D_TYPE)).lhu(c);
-    let typed = c.g[V1][0] == c.g[A0][0];
-    c.g[A3][0] = sx(r32(c, S0).wrapping_add(UPD_CUR_COLOUR));
-    if typed {
-        return upd_alive(c);
-    }
-    c.cycles += 3;
-    c.g[V0][0] = Addr(r32(c, T1).wrapping_add(UPD_D_EMITS)).lbu(c);
-    let silent = c.g[V0][0] == 0;
-    c.g[V0][0] = 0x0050_0000;
-    if silent {
-        return upd_alive(c);
-    }
-    upd_emit(c)
-}
-
-/// The sample is past the instance's length: a type-2 instance stays alive,
-/// any other one is released and ends (V0 = 0).
-pub(crate) fn upd_past_end(c: &mut Cpu) -> Flow {
-    c.cycles += 4;
-    c.g[V1][0] = Addr(r32(c, V0).wrapping_add(UPD_D_TYPE)).lhu(c);
-    c.g[V0][0] = 2;
-    let typed = c.g[V1][0] == c.g[V0][0];
-    c.g[A0][0] = sx(r32(c, S0));
-    if typed {
-        return upd_alive(c);
-    }
-    c.cycles += 4;
-    c.g[A1][0] = 0;
-    Callee {
-        addr: 0x002d_7dd8,
-        f: ee::s09::Avalanche_ReleaseInstance,
-    }
-    .call(c, 0x002d_7db8)?;
-    c.g[V0][0] = 0;
-    Ok(())
-}
-
-/// The node stays alive (V0 = 1) after its frame was copied.
-pub(crate) fn upd_alive(c: &mut Cpu) -> Flow {
-    c.cycles += 1;
-    c.g[V0][0] = 1;
-    Ok(())
-}
-
-/// Emit particles from the node's emitter at the sampled position (the
-/// `DynamicEmitter` call through the function table); the node stays alive.
-pub(crate) fn upd_emit(c: &mut Cpu) -> Flow {
-    c.cycles += 9;
-    c.lwc1(0, r32(c, S0).wrapping_add(UPD_FB4));
-    c.g[A2][0] = sx(r32(c, V0).wrapping_sub(0xee0));
-    c.g[A0][0] = sx(r32(c, S0).wrapping_add(UPD_EMITTER));
-    c.swc1(0, r32(c, S0).wrapping_add(UPD_F1FC));
-    c.lwc1(0, r32(c, T1).wrapping_add(UPD_D_LENGTH));
-    c.c_lt_s(20, 0);
-    let before_end = c.fcc();
-    c.g[T0][0] = 1;
-    if !before_end {
-        c.cycles += 1;
-        c.g[T0][0] = 0;
-    }
-    c.cycles += 5;
-    c.lwc1(12, r32(c, GP).wrapping_sub(0x3cd4));
-    call_ptr(c, 0x0037_17c0, 0x002d_7d98)?;
-    c.g[V0][0] = 1;
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // `Avalanche_Stop` (0x2d81b0): free the spawn buffer, release every live
 // instance, stop the avalanche sound and count the danger manager's active
@@ -8733,123 +8438,6 @@ pub fn avalanche_export_history_files(c: &mut Cpu) {
 // `Avalanche_WriteData` (0x2d82a0): write `rows` rows of `stride` bytes. A
 // direct write goes out as it is; otherwise each row is reversed into a
 // buffer first. Returns `stride * rows`.
-
-/// `int Avalanche_WriteData(direct, handle, offset, src, stride, rows)`
-/// (0x2d82a0).
-#[allow(dead_code)]
-pub fn avalanche_write_data(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x60);
-        frame.save(c, S1, 0x50);
-        c.g[S0][0] = c.g[A3][0];
-        frame.save(c, S3, 0x30);
-        c.g[S1][0] = c.g[T1][0];
-        frame.save(c, S4, 0x20);
-        c.g[S3][0] = c.g[T0][0];
-        frame.save(c, S5, 0x10);
-        c.g[S4][0] = c.g[A1][0];
-        frame.save(c, S2, 0x40);
-        c.g[S5][0] = c.g[A2][0];
-        frame.save_ra(c, 0);
-        if c.g[A0][0] != 0 {
-            c.cycles += 9;
-            c.mult(0, 0, S3, S1);
-            c.g[A0][0] = c.g[S4][0];
-            c.g[A1][0] = c.g[S5][0];
-            c.g[A2][0] = c.g[S0][0];
-            c.g[A3][0] = c.lo[0];
-            c.g[T0][0] = 0x64;
-            call_ptr(c, 0x003d_ec80, 0x002d_82f4)?;
-            c.mult(0, 2, S3, S1);
-        } else {
-            wd_buffered(c)?;
-        }
-        // The epilogue (`'b_2d8394`).
-        c.cycles += 9;
-        frame.restore(c, S0, 0x60);
-        frame.restore(c, S1, 0x50);
-        frame.restore(c, S2, 0x40);
-        frame.restore(c, S3, 0x30);
-        frame.restore(c, S4, 0x20);
-        frame.restore(c, S5, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// The buffered branch of `Avalanche_WriteData`: copy every row reversed
-/// into a buffer, write the buffer, and free it. Leaves V0 = stride * rows.
-pub(crate) fn wd_buffered(c: &mut Cpu) -> Flow {
-    c.cycles += 11;
-    c.mult(0, 0, S3, S1);
-    c.g[A1][0] = sx(0x004a_3ae8);
-    c.g[A2][0] = 0;
-    c.g[A0][0] = c.lo[0];
-    c.g[A3][0] = 0;
-    call_ptr(c, 0x0031_7e30, 0x002d_8318)?;
-    c.g[S2][0] = c.g[V0][0];
-    c.g[V1][0] = 0;
-    let no_rows = (c.g[S1][0] as i64) <= 0;
-    c.g[A1][0] = c.g[S2][0];
-    if !no_rows {
-        loop {
-            // One row: the bytes from `end` back to `src`, into the buffer.
-            c.cycles += 4;
-            c.g[A0][0] = sx(r32(c, S0).wrapping_add(r32(c, S3)));
-            c.g[A2][0] = sx(r32(c, V1).wrapping_add(1));
-            let empty_row = c.g[S0][0] == c.g[A0][0];
-            c.g[V1][0] = c.g[A0][0];
-            if !empty_row {
-                loop {
-                    c.cycles += 7;
-                    c.g[V1][0] = sx(r32(c, V1).wrapping_sub(1));
-                    c.g[V0][0] = Addr(r32(c, V1)).lbu(c);
-                    let byte = c.g[V0][0];
-                    Addr(r32(c, A1)).sb(c, byte);
-                    let more = c.g[S0][0] != c.g[V1][0];
-                    c.g[A1][0] = sx(r32(c, A1).wrapping_add(1));
-                    if !more {
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x002d_8338);
-                    }
-                }
-            }
-            c.cycles += 4;
-            c.g[V1][0] = c.g[A2][0];
-            c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[S1][0] as i64)) as u64;
-            let more_rows = c.g[V0][0] != 0;
-            c.g[S0][0] = c.g[A0][0];
-            if !more_rows {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002d_8328);
-            }
-        }
-    }
-    c.cycles += 9;
-    c.mult(0, 0, S3, S1);
-    c.g[A0][0] = c.g[S4][0];
-    c.g[A1][0] = c.g[S5][0];
-    c.g[A2][0] = c.g[S2][0];
-    c.g[A3][0] = c.lo[0];
-    c.g[T0][0] = 0x64;
-    call_ptr(c, 0x003d_ec80, 0x002d_8380)?;
-    let no_buf = c.g[S2][0] == 0;
-    c.mult(0, 2, S3, S1);
-    if !no_buf {
-        c.cycles += 3;
-        c.g[A0][0] = c.g[S2][0];
-        call_ptr(c, 0x0031_7e98, 0x002d_8390)?;
-        c.mult(0, 2, S3, S1);
-    }
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // `Avalanche_LoadHistoryFile` (0x2d87d0): open the history file of the
