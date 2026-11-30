@@ -180,6 +180,8 @@ pub struct Kernel {
     /// holds one is not preempted (the thread that preempted it could block on it
     /// with the holder buried below it on the host stack).
     pub held: BTreeMap<i32, u32>,
+    /// Started tasks (see `TaskSpec`).
+    tasks: Vec<Task>,
 }
 
 impl Default for Kernel {
@@ -222,6 +224,7 @@ impl Kernel {
             host_threads: false,
             step_open: None,
             held: BTreeMap::new(),
+            tasks: Vec::new(),
         }
     }
 
@@ -323,6 +326,90 @@ fn step_entry(entry: u32) -> bool {
     STEP_ENTRIES.lock().unwrap().contains(&entry)
 }
 
+pub use ssx3_ee_rt::task::TaskSpec;
+
+struct Task {
+    thread: i32,
+    arg: u32,
+    spec: TaskSpec,
+    pending: u32,
+    ended: bool,
+}
+
+static TASK_ENTRIES: std::sync::Mutex<Vec<(u32, TaskSpec)>> = std::sync::Mutex::new(Vec::new());
+
+/// Threads created at `entry` are tasks.
+pub fn register_task(entry: u32, spec: TaskSpec) {
+    let mut v = TASK_ENTRIES.lock().unwrap();
+    v.retain(|(e, _)| *e != entry);
+    v.push((entry, spec));
+}
+
+fn task_spec(entry: u32) -> Option<TaskSpec> {
+    TASK_ENTRIES
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(e, _)| *e == entry)
+        .map(|(_, s)| *s)
+}
+
+/// A signal of a task's semaphore: one more pending pass. True if it was one.
+fn task_signal(c: &mut Cpu, id: i32) -> bool {
+    for i in 0..m!(c).kernel.tasks.len() {
+        let t = &m!(c).kernel.tasks[i];
+        let (spec, arg, ended) = (t.spec, t.arg, t.ended);
+        if !ended && (spec.sema)(c, arg) == id {
+            m!(c).kernel.tasks[i].pending += 1;
+            return true;
+        }
+    }
+    false
+}
+
+/// One pass of task `i` on the frame driver's stack, in its thread's name
+/// (current thread, gp, a stack of its own).
+fn run_task(c: &mut Cpu, i: usize) {
+    let (tid, arg, spec) = {
+        let t = &mut m!(c).kernel.tasks[i];
+        t.pending -= 1;
+        (t.thread, t.arg, t.spec)
+    };
+    let cur = m!(c).kernel.current;
+    let ctx = save_context(c);
+    if let Some(t) = m!(c).kernel.threads.get_mut(&cur) {
+        if t.status != Status::Dormant {
+            t.ctx = ctx;
+            if t.status == Status::Run {
+                t.status = Status::Ready;
+            }
+        }
+    }
+    let t = m!(c).kernel.threads.get_mut(&tid).unwrap();
+    t.status = Status::Run;
+    let (gp, sp) = (t.gp, t.stack + t.stack_size - CONTEXT_RESERVE);
+    m!(c).kernel.current = tid;
+    m!(c).kernel.step_open = Some(tid);
+    c.g[4][0] = sx(arg);
+    c.g[28][0] = sx(gp);
+    c.g[29][0] = sx(sp);
+    c.g[31][0] = sx(THREAD_EXIT);
+    c.depth = 0;
+    let alive = (spec.run)(c, arg);
+    c.pc &= !UNWIND;
+    m!(c).kernel.step_open = None;
+    if !alive {
+        m!(c).kernel.tasks[i].ended = true;
+    }
+    if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
+        if t.status == Status::Run {
+            t.status = Status::Dormant;
+        }
+    }
+    reschedule(c);
+    c.pc &= !UNWIND;
+}
+
 /// Run the woken step threads, from the frame driver's top level: nothing nested
 /// on the host stack. A step thread runs until it waits again; one that blocks on
 /// a lock held by an unwound thread waits in place and the holder runs above it.
@@ -335,14 +422,30 @@ pub fn run_steps(c: &mut Cpu) {
         if k.halted.is_some() || !k.nest.is_empty() {
             return;
         }
-        let Some(id) = k
+        let step = k
             .threads
             .values()
             .filter(|t| t.step && t.status == Status::Ready)
             .map(|t| t.id)
-            .min()
-        else {
-            return;
+            .min();
+        let task = k
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.pending > 0 && !t.ended)
+            .map(|(i, t)| (t.thread, i))
+            .min();
+        let id = match (step, task) {
+            (None, None) => return,
+            (Some(s), Some((t, i))) if t < s => {
+                run_task(c, i);
+                continue;
+            }
+            (None, Some((_, i))) => {
+                run_task(c, i);
+                continue;
+            }
+            (Some(s), _) => s,
         };
         let cur = m!(c).kernel.current;
         let ctx = save_context(c);
@@ -1240,6 +1343,18 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                 ret(c, id as i64);
                 return;
             }
+            if let Some(spec) = task_spec(t.entry) {
+                m!(c).kernel.tasks.retain(|k| k.thread != id);
+                m!(c).kernel.tasks.push(Task {
+                    thread: id,
+                    arg: a1,
+                    spec,
+                    pending: 0,
+                    ended: false,
+                });
+                ret(c, id as i64);
+                return;
+            }
             let mut ctx = Context {
                 pc: t.entry,
                 ..Default::default()
@@ -1543,13 +1658,16 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             if crate::frame_sink::enabled() {
                 crate::frame_sink::on_signal_sema(c, arg(c, 0) as i32);
             }
-            if crate::kick::on_signal(c, arg(c, 0) as i32, false) {
+            if crate::kick::on_signal(c, arg(c, 0) as i32, false)
+                || task_signal(c, arg(c, 0) as i32)
+            {
                 return ret(c, arg(c, 0) as i64);
             }
             signal_sema(c, arg(c, 0) as i32, false)
         }
         0x43 => {
-            if crate::kick::on_signal(c, arg(c, 0) as i32, true) {
+            if crate::kick::on_signal(c, arg(c, 0) as i32, true) || task_signal(c, arg(c, 0) as i32)
+            {
                 return ret(c, arg(c, 0) as i64);
             }
             signal_sema(c, arg(c, 0) as i32, true)

@@ -1006,6 +1006,35 @@ pub fn ps2_exec_man_worker_thread(c: &mut Cpu) {
     })
 }
 
+/// `PS2ExecMan_VSyncThread` as a kernel task (`ssx3_ee_rt::task::TaskSpec`): the
+/// semaphore its loop waits on (`this + 0x4034`) and one pass of the loop, from
+/// the wait's return (0x31ac30): the vsync callback, or, once the shutdown flag
+/// at `+0x20` is set, the exit path (wake the thread at `+0x10`, then sleep for
+/// good: the task ends).
+pub const VSYNC_TASK: ssx3_ee_rt::task::TaskSpec = ssx3_ee_rt::task::TaskSpec {
+    sema: |c, this| c.bus.read32(this + 0x4034) as i32,
+    run: vsync_task_pass,
+};
+
+fn vsync_task_pass(c: &mut Cpu, this: u32) -> bool {
+    c.cycles += 3;
+    c.g[S0][0] = sx(this);
+    if c.bus.read32(this + 0x20) == 0 {
+        c.cycles += 2;
+        c.g[A0][0] = sx(this);
+        if callee::APP_VSYNC_CALLBACK.call(c, 0x0031_ac28).is_err() {
+            return true;
+        }
+        c.cycles += 2;
+        true
+    } else {
+        c.cycles += 8;
+        c.g[A0][0] = c.lw(this + 0x10);
+        let _ = call_ptr(c, table::WAKEUP_THREAD, 0x0031_ac44);
+        false
+    }
+}
+
 // ---------------------------------------------------------------------------
 // VU0 helper.
 

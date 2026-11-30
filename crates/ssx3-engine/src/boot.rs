@@ -119,6 +119,9 @@ pub(crate) fn boot(
     for &entry in ssx3_game::INERT_THREAD_ENTRIES {
         ssx3_ps2::kernel::register_inert_entry(entry);
     }
+    for &(entry, spec) in ssx3_game::TASK_THREAD_ENTRIES {
+        ssx3_ps2::kernel::register_task(entry, spec);
+    }
     for &entry in ssx3_game::STEP_THREAD_ENTRIES {
         ssx3_ps2::kernel::register_step_entry(entry);
     }
