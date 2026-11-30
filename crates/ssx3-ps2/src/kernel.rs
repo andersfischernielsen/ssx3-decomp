@@ -91,7 +91,6 @@ pub struct Thread {
     pub suspends: i32,
     pub wait: WaitType,
     pub wait_id: i32,
-    pub order: u64,
     pub ctx: Context,
     /// A native thread (see [`register_native_entry`]): run nested on the
     /// scheduler's host stack instead of on a coroutine of its own.
@@ -110,8 +109,6 @@ pub struct Thread {
 
 #[derive(Clone, Default)]
 pub struct Sema {
-    /// The thread that holds this lock (a semaphore created with count 1), while it does.
-    pub owner: Option<i32>,
     pub count: i32,
     pub max: i32,
     pub init: i32,
@@ -145,7 +142,6 @@ pub struct Kernel {
     pub alarms: BTreeMap<i32, Alarm>,
     pub current: i32,
     next_handler: i32,
-    order: u64,
     pub in_handler: bool,
     pub reschedule: bool,
     pub vsync_flag: u32,
@@ -190,7 +186,6 @@ impl Kernel {
             alarms: BTreeMap::new(),
             current: 0,
             next_handler: 1,
-            order: 0,
             in_handler: false,
             reschedule: false,
             vsync_flag: 0,
@@ -224,17 +219,14 @@ impl Kernel {
     }
 
     fn make_ready(&mut self, id: i32) {
-        self.order += 1;
-        let order = self.order;
         if let Some(t) = self.threads.get_mut(&id) {
             t.status = Status::Ready;
-            t.order = order;
         }
         self.reschedule = true;
     }
 
-    /// The thread to run next: the best ready one (priority, then readiness
-    /// order). Step threads (a task's continuation) only run from `run_steps`.
+    /// The thread to run next: the lowest-numbered ready one (in the booted game that
+    /// is main: tasks never wait and a task's continuation only runs from `run_steps`).
     fn best_ready(&self) -> Option<i32> {
         let mut best: Option<&Thread> = None;
         for t in self.threads.values() {
@@ -244,9 +236,7 @@ impl Kernel {
             if t.step && self.step_open != Some(t.id) {
                 continue;
             }
-            if best.is_none_or(|b| {
-                t.priority < b.priority || (t.priority == b.priority && t.order < b.order)
-            }) {
+            if best.is_none() {
                 best = Some(t);
             }
         }
@@ -378,9 +368,8 @@ fn task_of_sema(c: &mut Cpu, id: i32) -> Option<usize> {
     None
 }
 
-/// Run the woken step threads, from the frame driver's top level: nothing nested
-/// on the host stack. A step thread runs until it waits again; one that blocks on
-/// a lock held by an unwound thread waits in place and the holder runs above it.
+/// Run the pending task passes and the woken continuation of a task's job, from the
+/// frame driver's top level (nothing nested on the host stack), in thread-id order.
 pub fn run_steps(c: &mut Cpu) {
     if !m!(c).kernel.host_threads {
         return;
@@ -878,7 +867,6 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
         suspends: 0,
         wait: WaitType::None,
         wait_id: 0,
-        order: 0,
         ctx: Context::default(),
         native: true,
         resume_tail: false,
@@ -902,12 +890,8 @@ fn signal_sema(c: &mut Cpu, id: i32, interrupt: bool) {
         return;
     };
     let waiter = s.waiters.pop_front();
-    let lock = s.init == 1;
-    s.owner.take();
     if waiter.is_none() {
         s.count += 1;
-    } else if lock {
-        s.owner = waiter;
     }
     ret(c, id as i64);
     if let Some(w) = waiter {
@@ -935,9 +919,6 @@ fn wait_sema(c: &mut Cpu, id: i32) {
     };
     if s.count > 0 {
         s.count -= 1;
-        if s.init == 1 {
-            s.owner = Some(cur);
-        }
         ret(c, id as i64);
         return;
     }
@@ -947,11 +928,11 @@ fn wait_sema(c: &mut Cpu, id: i32) {
         return;
     }
     s.waiters.push_back(cur);
-    let (owner, max, init) = (s.owner, s.max, s.init);
+    let (max, init) = (s.max, s.init);
     ret(c, id as i64);
     if m!(c).kernel.trace_syscalls {
         eprintln!(
-            "[block] thread {cur} sema {id} ra {:08x} cyc {} (max {max} init {init} owner {owner:?})",
+            "[block] thread {cur} sema {id} ra {:08x} cyc {} (max {max} init {init})",
             c.g[31][0] as u32, c.cycles
         );
     }
@@ -982,7 +963,6 @@ fn create_thread(c: &mut Cpu) -> i32 {
         suspends: 0,
         wait: WaitType::None,
         wait_id: 0,
-        order: 0,
         ctx: Context::default(),
         native: false,
         resume_tail: false,
@@ -1213,15 +1193,17 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             let a0 = arg(c, 0);
             let id = m!(c).kernel.thread_id(a0 as i32);
             let a1 = arg(c, 1);
+            let hosted = m!(c).kernel.host_threads;
             let Some(t) = m!(c).kernel.threads.get_mut(&id) else {
                 ret(c, -1);
                 return;
             };
-            if inert_entry(t.entry) {
+            let entry = t.entry;
+            if inert_entry(entry) {
                 ret(c, id as i64);
                 return;
             }
-            if let Some(spec) = task_spec(t.entry) {
+            if let Some(spec) = task_spec(entry) {
                 m!(c).kernel.tasks.retain(|k| k.thread != id);
                 m!(c).kernel.tasks.push(Task {
                     thread: id,
@@ -1231,6 +1213,16 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                     ended: false,
                 });
                 ret(c, id as i64);
+                return;
+            }
+            if hosted {
+                // Main is the only guest thread (it is not started by this call).
+                let msg = format!(
+                    "StartThread of entry {entry:#010x}: guest threads are not supported; make it a task or an inert entry (docs/plans/single-loop.md)"
+                );
+                eprintln!("[kernel] {msg}");
+                m!(c).kernel.halted = Some(msg);
+                ret(c, -1);
                 return;
             }
             let mut ctx = Context {
@@ -1269,17 +1261,12 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             let a0 = arg(c, 0);
             let id = m!(c).kernel.thread_id(a0 as i32);
             let prio = (arg(c, 1) as i32) & 127;
-            m!(c).kernel.order += 1;
-            let order = m!(c).kernel.order;
             let Some(t) = m!(c).kernel.threads.get_mut(&id) else {
                 ret(c, -1);
                 return;
             };
             let old = t.priority;
             t.priority = prio;
-            if t.status == Status::Ready {
-                t.order = order;
-            }
             ret(c, old as i64);
             if n == 0x29 {
                 reschedule(c);
@@ -1289,25 +1276,8 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
         }
         0x2B | 0x2C => {
             let prio = (arg(c, 0) as i32) & 127;
+            // A yield: nothing else is ready to take the machine.
             ret(c, prio as i64);
-            m!(c).kernel.order += 1;
-            let order = m!(c).kernel.order;
-            let cur = m!(c).kernel.current;
-            let cur_prio = m!(c).kernel.threads.get(&cur).map(|t| t.priority);
-            if cur_prio == Some(prio) {
-                m!(c).kernel.threads.get_mut(&cur).unwrap().order = order;
-            } else {
-                let first = m!(c)
-                    .kernel
-                    .threads
-                    .values()
-                    .filter(|t| t.status == Status::Ready && t.priority == prio)
-                    .min_by_key(|t| t.order)
-                    .map(|t| t.id);
-                if let Some(f) = first {
-                    m!(c).kernel.threads.get_mut(&f).unwrap().order = order;
-                }
-            }
             if n == 0x2B {
                 reschedule(c);
             } else {
@@ -1503,7 +1473,6 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
         0x40 => {
             let p = arg(c, 0);
             let s = Sema {
-                owner: None,
                 count: c.bus.read32(p + 8) as i32,
                 max: c.bus.read32(p + 4) as i32,
                 init: c.bus.read32(p + 8) as i32,
@@ -1553,13 +1522,9 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
         0x44 => wait_sema(c, arg(c, 0) as i32),
         0x45 | 0x46 => {
             let id = arg(c, 0) as i32;
-            let cur = m!(c).kernel.current;
             match m!(c).kernel.semas.get_mut(&id) {
                 Some(s) if s.count > 0 => {
                     s.count -= 1;
-                    if s.init == 1 {
-                        s.owner = Some(cur);
-                    }
                     ret(c, id as i64)
                 }
                 _ => ret(c, -1),
