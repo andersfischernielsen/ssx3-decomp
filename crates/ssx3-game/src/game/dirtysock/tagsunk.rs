@@ -1123,6 +1123,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0026_9ea0, lobby_man_global_ctors, "LobbyMan_GlobalCtors"),
     (0x0025_6bb0, net_rpc_alloc, "Net_RpcAlloc"),
     (0x0025_6bd8, net_rpc_free, "Net_RpcFree"),
+    (0x0025_91b8, net_get_conn_manager, "Net_GetConnManager"),
+    (0x0025_91d0, net_get_game_setup, "Net_GetGameSetup"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -1684,11 +1686,6 @@ pub(crate) mod callee {
         f: ee::s07::ReplayCache_Free,
     };
 
-    pub const REPLAY_SNAPSHOT_EMPTY_HOOK_B: Callee = Callee {
-        addr: 0x0026_ed90,
-        f: ee::s07::Replay_SnapshotEmptyHookB,
-    };
-
     pub const REPLAY_RESTORE_SNAPSHOT: Callee = Callee {
         addr: 0x0026_db88,
         f: ee::s07::Replay_RestoreSnapshot,
@@ -2215,26 +2212,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002ca4c8,
     };
 
-    pub const AVALANCHE_FREE_HISTORIES: Callee = Callee {
-        addr: 0x002d_9a80,
-        f: ee::s09::f_002d9a80,
-    };
-
-    pub const AVALANCHE_BAKE_GROUP: Callee = Callee {
-        addr: 0x002d_9660,
-        f: ee::s09::f_002d9660,
-    };
-
-    pub const AVALANCHE_EXPORT_HISTORY_FILES: Callee = Callee {
-        addr: 0x002d_8258,
-        f: ee::s09::f_002d8258,
-    };
-
-    pub const AVALANCHE_LOAD_HISTORY_FILE: Callee = Callee {
-        addr: 0x002d_87d0,
-        f: ee::s09::f_002d87d0,
-    };
-
     pub const SNOW_BOX_RESET: Callee = Callee {
         addr: 0x002e_4f10,
         f: ee::s09::f_002e4f10,
@@ -2305,11 +2282,6 @@ pub(crate) mod callee {
 
     pub const C_LUNO_TABLE_DTOR: u32 = 0x0022_4df0;
 
-    pub const MEMSET_3: Callee = Callee {
-        addr: 0x0041_6210,
-        f: ee::s15::f_00416210,
-    };
-
     pub const STR_HASH_4: Callee = Callee {
         addr: 0x0031_7670,
         f: ee::s10::f_00317670,
@@ -2318,26 +2290,6 @@ pub(crate) mod callee {
     pub const SPRINTF_6: Callee = Callee {
         addr: 0x0041_7828,
         f: ee::s15::f_00417828,
-    };
-
-    pub const FORMAT_TAGGED: Callee = Callee {
-        addr: 0x002c_2580,
-        f: ee::s08::f_002c2580,
-    };
-
-    pub const BE_NEW_PLAYER_INT_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_5970,
-        f: ee::s01::BENewPlayerInt_GetInstance,
-    };
-
-    pub const BE_CHAR_INT_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_7f78,
-        f: ee::s01::BECharInt_GetInstance,
-    };
-
-    pub const BE_BAGT_INT_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_f900,
-        f: ee::s01::BEBAGTInt_GetInstance,
     };
 
     pub const C_MEM_MAN_ALLOC: Callee = Callee {
@@ -2356,20 +2308,6 @@ pub(crate) mod callee {
     };
 
     // Front-end back-end interface accessors.
-    pub const CBE_GET_INTERFACE: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::f_0014dd58,
-    };
-
-    pub const GET_CHAR_ID: Callee = Callee {
-        addr: 0x0014_7488,
-        f: ee::s01::f_00147488,
-    };
-
-    pub const GET_ALT_CHAR: Callee = Callee {
-        addr: 0x0014_74c8,
-        f: ee::s01::f_001474c8,
-    };
 
     // The GM handler.
 
@@ -26780,18 +26718,13 @@ pub fn net_rpc_alloc(c: &mut Cpu) {
 /// `Net_RpcFree` (0x00256bd8): Free the RPC block unless null. Straight-line dispatch.
 pub fn net_rpc_free(c: &mut Cpu) {
     guest(c, |c| {
-        'b_256bec: {
-            c.cycles += 3;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-            let t = c.g[A0][0] == 0u64;
-            c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-            if t {
-                break 'b_256bec;
-            } else {
-                c.cycles += 2;
-                callee::EA_MEM_FREE.call(c, 0x00256bec)?;
-                break 'b_256bec;
-            }
+        c.cycles += 3;
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
+        let t = c.g[A0][0] == 0u64;
+        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+        if !t {
+            c.cycles += 2;
+            callee::EA_MEM_FREE.call(c, 0x00256bec)?;
         }
         c.cycles += 3;
         c.g[RA][0] = c.ld(c.g[SP][0] as u32);
@@ -26800,6 +26733,28 @@ pub fn net_rpc_free(c: &mut Cpu) {
         c.pc = t;
         return Ok(());
     })
+}
+
+/// `Net_GetConnManager` (0x0025_91b8): straight-line leaf: 2 load(s). Mechanical port of the generated body.
+pub fn net_get_conn_manager(c: &mut Cpu) {
+    c.cycles += 6;
+    c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
+    c.g[V0][0] = 0xb0000;
+    c.g[V0][0] = c.g[V0][0] | 0x5ab0;
+    c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x7c));
+    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
+    ret(c);
+}
+
+/// `Net_GetGameSetup` (0x0025_91d0): straight-line leaf: 2 load(s). Mechanical port of the generated body.
+pub fn net_get_game_setup(c: &mut Cpu) {
+    c.cycles += 6;
+    c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
+    c.g[V0][0] = 0xb0000;
+    c.g[V0][0] = c.g[V0][0] | 0x5abc;
+    c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x7c));
+    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
+    ret(c);
 }
 
 #[cfg(test)]
@@ -39718,6 +39673,34 @@ pub(crate) mod tests {
             SEEDS_6,
             PATHS,
             &rpc_free_fixture,
+        );
+    }
+
+    /// `Net_GetConnManager` (0x0025_91b8) against the generated body.
+    #[test]
+    fn net_get_conn_manager_matches() {
+        check(
+            ee::s06::f_002591b8__generated,
+            net_get_conn_manager,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x2591b8, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
+        );
+    }
+
+    /// `Net_GetGameSetup` (0x0025_91d0) against the generated body.
+    #[test]
+    fn net_get_game_setup_matches() {
+        check(
+            ee::s06::f_002591d0__generated,
+            net_get_game_setup,
+            120,
+            &|c, seed| {
+                let _r = machine(c, seed, 0x2591d0, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
         );
     }
 }

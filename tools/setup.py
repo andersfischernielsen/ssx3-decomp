@@ -31,9 +31,6 @@ from bundle import SECTOR, iso_files  # noqa: E402
 EXPECTED_SHA256 = "1b49d05ca2793922180851b9e1ce9ae2291d61a7863565ac4e71f12e967af7bc"
 
 STUBS = {
-    "generated/ee/game": ("ssx3-ee", "ssx3-ee-rt = { path = \"../../../crates/ssx3-ee-rt\" }",
-                          "pub static FUNCTIONS: [ssx3_ee_rt::funcs::FnEntry; 0] = [];\n"
-                          "pub const HOST_THREADS: bool = false;\n"),
     "generated/iop/modules": ("ssx3-iop-gen", "ssx3-iop = { path = \"../../../crates/ssx3-iop\" }",
                               "pub static GENERATED: ssx3_iop::Generated = "
                               "ssx3_iop::Generated { functions: &[], stubs: &[], modules: &[] };\n"),
