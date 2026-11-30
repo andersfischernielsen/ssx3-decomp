@@ -2078,6 +2078,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::OC1539_OBJ;
     pub(crate) use crate::game::fe::fepopupmisc::tests::leaf_fill;
     pub(crate) use crate::game::fe::fepopupmisc::tests::leaf_val;
+    pub(crate) use crate::game::fe::ovstatereplay::tests::oc1499_install_fakes;
     pub(crate) use crate::game::fe::ovstatereplay::tests::GATE_LOADTABLE;
     pub(crate) use crate::game::fe::ovstatereplay::tests::MAGIC;
     pub(crate) use crate::game::main::all_in_one_main::tests::gate_on;
@@ -2202,6 +2203,7 @@ pub(crate) mod tests {
     #[test]
     fn felocale_load_game_tables_matches() {
         install_fakes();
+        oc1499_install_fakes();
         check(
             ee::s02::f_00195de0__generated,
             felocale_load_game_tables,
