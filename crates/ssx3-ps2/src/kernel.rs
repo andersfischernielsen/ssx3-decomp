@@ -257,7 +257,10 @@ static INERT_ENTRIES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::ne
 /// thread stays dormant. For threads that only park on a semaphore nobody
 /// serves any more (their library is native).
 pub fn register_inert_entry(entry: u32) {
-    INERT_ENTRIES.lock().unwrap().push(entry);
+    let mut v = INERT_ENTRIES.lock().unwrap();
+    if !v.contains(&entry) {
+        v.push(entry);
+    }
 }
 
 fn inert_entry(entry: u32) -> bool {
