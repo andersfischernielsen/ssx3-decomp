@@ -109,6 +109,9 @@ pub struct Sched {
     pub service_depth: u32,
     /// Native thread slices running on the driver's stack (`kernel::run_native`).
     pub native_slices: u32,
+    /// Inside `run_frame` (the frame driver). Outside it, a unit test drives one
+    /// function and a ready frame unwinds it.
+    pub driving: u32,
     /// A frame boundary came up inside a native slice: in coroutine mode the
     /// outermost `service_events` (the one that woke the thread) would have
     /// completed there, so its tail must not run when the slice ends.
@@ -245,17 +248,6 @@ pub fn run_nested(c: &mut Cpu, stop: u32) {
     }
 }
 
-/// No runnable thread: jump time forward to the next event.
-fn idle(c: &mut Cpu) {
-    if c.cycles < c.next_event {
-        c.cycles = c.next_event;
-    }
-    service_events(c);
-    if c.pc & !UNWIND == IDLE && c.cycles < c.next_event {
-        c.cycles = c.next_event;
-    }
-}
-
 /// Advance hardware time and deliver interrupts. Returns true when the current
 /// thread must unwind (thread switch, or the host wants a frame).
 pub fn service_events(c: &mut Cpu) -> bool {
@@ -339,10 +331,10 @@ fn service_events_inner(c: &mut Cpu) -> bool {
         );
     }
     let want_frame = m!(c).sched.frame_ready && !m!(c).kernel.in_handler;
-    if m!(c).sched.native_slices > 0 || m!(c).kernel.current == 0 {
+    if m!(c).sched.driving > 0 {
         // Under the frame driver: a frame boundary reached inside a thread's
         // slice ends the slice when it unwinds; the driver loop returns then.
-        if want_frame && m!(c).kernel.current != 0 {
+        if want_frame && m!(c).kernel.current != 0 && m!(c).sched.native_slices > 0 {
             if m!(c).kernel.trace_threads {
                 eprintln!("[thread] frame-boundary cyc {}", c.cycles);
             }
@@ -380,7 +372,9 @@ pub fn run_frame(c: &mut Cpu) -> bool {
     // presenting them (the host skips frames; the game catches up itself).
     for _ in 0..8 {
         m!(c).sched.frame_ready = false;
+        m!(c).sched.driving += 1;
         run_frame_threads(c);
+        m!(c).sched.driving -= 1;
         if m!(c).kernel.halted.is_some() || !host_clock_behind(c) {
             break;
         }
