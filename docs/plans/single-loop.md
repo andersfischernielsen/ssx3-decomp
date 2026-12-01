@@ -125,6 +125,13 @@ Decisions (owner):
 
 Blockers to work through, in order: (1) the differential test cannot compare registers and stack garbage of a typed rewrite, so these functions get a boundary oracle (the structures they write, the calls they make, their return value) next to the generated twin; (2) readers of the same guest memory (load objects, mutex fields, thread and semaphore ids) must be ported before the structure moves; (3) I/O completions (CD, SIF RPC, libcdvd) and interrupt handlers (`SND_SifCmdHandler`, `EAFile_AlarmHandler`, VBlank signal) become native; (4) semaphore 8 is held by main across its frame wait: assert that no task pass needs it while main is parked. First experiment: `Rider_Load` as an `async fn`, to see the cost of the `&mut Cpu` handle before the other chains follow.
 
+### Milestone A status (PR stacked on #127)
+
+- ✅ A1: `ssx3_ee_rt::exec` — `Executor`, `Ctx::with` (scoped `&mut Cpu`, never across an `.await`), `Ctx::sleep(frames)`; three tests.
+- ⬜ A2: the worker runs a job's address through a registry of native async jobs before it calls the guest function; the job's completion does what the worker's post-job code does. First job: `GameModule_Load` (0x22ebc8) with `AI_Init`, `AI_CreatePlayers`, `Rider_Load` typed under it.
+- Finding for A2: only one call in `GameModule_Load` ever yields (`AI_Init` → `AI_CreatePlayers` → `Rider_Load` → `THREAD_yieldticks(1)`), but the function is ~1250 bytes of manager constructors written as register-level code, so an `async` version means a typed rewrite of all four, not a wrapper. The register-level ports pass `&mut Cpu` into guest callees, so each guest call inside the job is `cx.with(|c| call(c, ..))`.
+- Then: `InitLoadScreen_Enter` → `SSXApp_BootLoad` → `ssx_LoadNetModules`, `THREAD_yieldticks` itself, main's chain to `PS2ExecMan_WaitFrame`.
+
 ## How the native kernel works (after M1-M4)
 
 - **Tasks** (`ssx3_ee_rt::task::TaskSpec`, `TASK_THREAD_ENTRIES`): VSync, SND and the worker.
