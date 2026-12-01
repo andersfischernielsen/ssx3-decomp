@@ -1163,7 +1163,22 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
         }
         // The thread, semaphore and alarm calls the game never makes (checked over the replay, the nine events and
         // the eight scenarios): halt with a message instead of emulating it.
-        0x19 | 0x1F | 0xFD | 0xFF | 0x47 | 0x48 | 0x21 | 0x25 | 0x26 | 0x2A | 0x2C | 0x2D | 0x2E | 0x31 | 0x33 | 0x35..=0x3A => {
+        0x19
+        | 0x1F
+        | 0xFD
+        | 0xFF
+        | 0x47
+        | 0x48
+        | 0x21
+        | 0x25
+        | 0x26
+        | 0x2A
+        | 0x2C
+        | 0x2D
+        | 0x2E
+        | 0x31
+        | 0x33
+        | 0x35..=0x3A => {
             let msg = format!(
                 "{}({n:#04x}) from {pc:#010x}: not supported, the game does not call it (docs/plans/single-loop.md)",
                 syscall_name(n)
