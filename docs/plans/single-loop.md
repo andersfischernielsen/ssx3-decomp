@@ -93,6 +93,12 @@ previous recording, the nine event runs and the eight scenarios of 6c with
 Result: the byte-identical gate still passes (the final RAM of the race replay is
 identical to the old baseline) with every thread native.
 
+## Next: what is left after M6
+
+1. **Remove the `host_threads=false` unit-test mode and `trampoline`.** The biggest piece of the remaining guest-thread machinery. About 30 event-delivery tests in `difftest/events.rs` depend on it, so they need rewriting to drive the step-mode scheduler directly. A first attempt at removing it failed the gate because it lost the `sched.host_frames` catch-up; do it as its own PR and keep the catch-up.
+2. **Remove the `Thread`/`Context` records.** After step 1 only the id registry and the continuation storage remain; the continuations can become plain per-task state in `kernel.rs`.
+3. **Rewrite the EA thread-library ports without the PS2 thread API.** The last step toward "no PS2 emulation in the codebase": the ports of `CreateThread`, `WaitSema` and the rest become native primitives, and only then can the syscall handlers go. The largest piece with the least payoff on its own, so it comes after 1 and 2.
+
 ## How the native kernel works (after M1-M4)
 
 - **Tasks** (`ssx3_ee_rt::task::TaskSpec`, `TASK_THREAD_ENTRIES`): VSync, SND and the worker.
