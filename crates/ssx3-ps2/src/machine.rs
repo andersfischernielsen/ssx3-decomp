@@ -94,11 +94,6 @@ pub struct Sched {
     /// Set at VBlank start, cleared when `run_frame` starts an iteration: a VBlank
     /// came up during this iteration, so the driver returns.
     pub frame_ready: bool,
-    /// VBlanks the host has been given a frame for. A thread's slice can run
-    /// through several VBlanks before it unwinds (and the late-frame skipping in
-    /// `run_frame` runs several on purpose); the host catches up with immediate
-    /// frames afterwards (`frames - host_frames`).
-    pub host_frames: u64,
     /// Translated-code misses: pc → count.
     pub misses: std::collections::BTreeMap<u32, u64>,
     pub gs_crt: (u32, u32, u32),
@@ -362,14 +357,11 @@ pub fn set_gs_crt(c: &mut Cpu, interlace: u32, mode: u32, ffmd: u32) {
         .write_priv(0x20, (interlace & 1) as u64 | ((ffmd & 1) as u64) << 1);
 }
 
-/// Run until the next VBlank (one video field) or until the machine halts.
-/// Returns false once halted.
+/// Run until a VBlank (one video field) has passed or the machine halts. A
+/// thread's slice cannot hand control back mid-way, so more than one VBlank
+/// can pass (and the late-frame skipping below runs several on purpose):
+/// `sched.frames` says how many have. Returns false once halted.
 pub fn run_frame(c: &mut Cpu) -> bool {
-    if m!(c).sched.frames > m!(c).sched.host_frames && m!(c).kernel.halted.is_none() {
-        // The guest already ran through this VBlank inside an in-place wait.
-        m!(c).sched.host_frames += 1;
-        return true;
-    }
     // In host clock mode, VBlanks that are already late are run without
     // presenting them (the host skips frames; the game catches up itself).
     for _ in 0..8 {
@@ -381,7 +373,6 @@ pub fn run_frame(c: &mut Cpu) -> bool {
             break;
         }
     }
-    m!(c).sched.host_frames += 1;
     // Finish background rasterization so `vram` / `display()` are current.
     m!(c).hw.gs.sync();
     m!(c).kernel.halted.is_none()
