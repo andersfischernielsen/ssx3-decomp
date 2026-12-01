@@ -91,14 +91,12 @@ pub struct Thread {
     pub suspends: i32,
     pub wait: WaitType,
     pub wait_id: i32,
-    pub order: u64,
     pub ctx: Context,
     /// A native thread (see [`register_native_entry`]): run nested on the
     /// scheduler's host stack instead of on a coroutine of its own.
     pub native: bool,
     /// Native thread preempted by a higher-priority one: its frames are
     /// still on the host stack, below the thread running now.
-    pub on_stack: bool,
     /// The coroutine (baton token) whose stack holds a native thread's frames
     /// while it is running or preempted.
     /// Resumes after a block: the syscall stub's tail (a due-event check) still
@@ -111,8 +109,6 @@ pub struct Thread {
 
 #[derive(Clone, Default)]
 pub struct Sema {
-    /// The thread that holds this lock (a semaphore created with count 1), while it does.
-    pub owner: Option<i32>,
     pub count: i32,
     pub max: i32,
     pub init: i32,
@@ -146,7 +142,6 @@ pub struct Kernel {
     pub alarms: BTreeMap<i32, Alarm>,
     pub current: i32,
     next_handler: i32,
-    order: u64,
     pub in_handler: bool,
     pub reschedule: bool,
     pub vsync_flag: u32,
@@ -161,23 +156,14 @@ pub struct Kernel {
     /// Cycles consumed per thread (profiling).
     pub thread_cycles: BTreeMap<i32, u64>,
     pub last_switch: u64,
-    /// Host-thread mode (see `threads.rs`): guest thread id → baton token of
-    /// its host thread. Token 0 is the main (frame-driving) host thread.
-    /// Native threads whose frames are on the host stack below the running one
-    /// (preempted, or waiting in place), outermost first.
-    pub nest: Vec<i32>,
-    /// Threads whose in-place wait is idling the machine right now (innermost last).
-    pub idle_owners: Vec<i32>,
     /// Host-thread mode (the booted game): threads run natively on the frame
     /// driver's stack. Off in unit tests, where a thread switch just unwinds the
     /// function under test (`c.pc |= UNWIND`).
     pub host_threads: bool,
     /// The step thread the frame driver is running right now.
     pub step_open: Option<i32>,
-    /// Locks (semaphores created with count 1) each thread holds: a native thread that
-    /// holds one is not preempted (the thread that preempted it could block on it
-    /// with the holder buried below it on the host stack).
-    pub held: BTreeMap<i32, u32>,
+    /// Started tasks (see `TaskSpec`).
+    tasks: Vec<Task>,
 }
 
 impl Default for Kernel {
@@ -200,7 +186,6 @@ impl Kernel {
             alarms: BTreeMap::new(),
             current: 0,
             next_handler: 1,
-            order: 0,
             in_handler: false,
             reschedule: false,
             vsync_flag: 0,
@@ -214,11 +199,9 @@ impl Kernel {
             syscall_counts: BTreeMap::new(),
             thread_cycles: BTreeMap::new(),
             last_switch: 0,
-            nest: Vec::new(),
-            idle_owners: Vec::new(),
             host_threads: false,
             step_open: None,
-            held: BTreeMap::new(),
+            tasks: Vec::new(),
         }
     }
 
@@ -236,21 +219,15 @@ impl Kernel {
     }
 
     fn make_ready(&mut self, id: i32) {
-        self.order += 1;
-        let order = self.order;
         if let Some(t) = self.threads.get_mut(&id) {
             t.status = Status::Ready;
-            t.order = order;
         }
         self.reschedule = true;
     }
 
-    /// The thread to run: the best ready one among those whose frames are not
-    /// buried on the host stack. A native thread left on the stack (preempted or
-    /// waiting in place) can only continue when everything above it has unwound:
-    /// `cur_unwinds` says the running thread is about to, so the innermost one
-    /// may; the thread whose in-place wait is idling the machine may always.
-    fn best_eligible(&self, cur: i32, cur_unwinds: bool) -> Option<i32> {
+    /// The thread to run next: the lowest-numbered ready one (in the booted game that
+    /// is main: tasks never wait and a task's continuation only runs from `run_steps`).
+    fn best_ready(&self) -> Option<i32> {
         let mut best: Option<&Thread> = None;
         for t in self.threads.values() {
             if t.status != Status::Ready && t.status != Status::Run {
@@ -259,17 +236,7 @@ impl Kernel {
             if t.step && self.step_open != Some(t.id) {
                 continue;
             }
-            if t.native
-                && t.on_stack
-                && t.id != cur
-                && self.idle_owners.last() != Some(&t.id)
-                && !(cur_unwinds && self.nest.last() == Some(&t.id))
-            {
-                continue;
-            }
-            if best.is_none_or(|b| {
-                t.priority < b.priority || (t.priority == b.priority && t.order < b.order)
-            }) {
+            if best.is_none() {
                 best = Some(t);
             }
         }
@@ -289,44 +256,159 @@ impl Kernel {
     }
 }
 
-/// Threads that run natively (see `docs/plans/single-loop.md`): their entry
-/// address and the wait sites (the syscall's return address) at which the thread
-/// may unwind and later re-enter, because every frame between the entry and the
-/// site is generated code or a dispatcher-shaped port. A wait anywhere else is
-/// done in place: the thread stays on the host stack and the scheduler runs
-/// other threads above it (or advances time) until the wait is over.
-static STEP_ENTRIES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+static INERT_ENTRIES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
-/// Threads created at `entry` become step threads: they are not scheduled by
-/// priority, the frame driver runs them (`run_steps`) when they have been woken.
-pub fn register_step_entry(entry: u32) {
-    STEP_ENTRIES.lock().unwrap().push(entry);
+/// Threads created at `entry` are never run: `StartThread` succeeds and the
+/// thread stays dormant. For threads that only park on a semaphore nobody
+/// serves any more (their library is native).
+pub fn register_inert_entry(entry: u32) {
+    INERT_ENTRIES.lock().unwrap().push(entry);
 }
 
-fn step_entry(entry: u32) -> bool {
-    STEP_ENTRIES.lock().unwrap().contains(&entry)
+fn inert_entry(entry: u32) -> bool {
+    INERT_ENTRIES.lock().unwrap().contains(&entry)
 }
 
-/// Run the woken step threads, from the frame driver's top level: nothing nested
-/// on the host stack and no thread inside a lock (the round would block on it).
-/// A step thread runs until it waits again.
+pub use ssx3_ee_rt::task::TaskSpec;
+
+struct Task {
+    thread: i32,
+    arg: u32,
+    spec: TaskSpec,
+    pending: u32,
+    ended: bool,
+}
+
+static TASK_ENTRIES: std::sync::Mutex<Vec<(u32, TaskSpec)>> = std::sync::Mutex::new(Vec::new());
+
+/// Threads created at `entry` are tasks.
+pub fn register_task(entry: u32, spec: TaskSpec) {
+    let mut v = TASK_ENTRIES.lock().unwrap();
+    v.retain(|(e, _)| *e != entry);
+    v.push((entry, spec));
+}
+
+fn task_spec(entry: u32) -> Option<TaskSpec> {
+    TASK_ENTRIES
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(e, _)| *e == entry)
+        .map(|(_, s)| *s)
+}
+
+/// A signal of a task's semaphore: one more pending pass. True if it was one.
+fn task_signal(c: &mut Cpu, id: i32) -> bool {
+    let Some(i) = task_of_sema(c, id) else {
+        return false;
+    };
+    m!(c).kernel.tasks[i].pending += 1;
+    true
+}
+
+/// One pass of task `i` on the frame driver's stack, in its thread's name
+/// (current thread, gp, a stack of its own).
+fn run_task(c: &mut Cpu, i: usize) {
+    let (tid, arg, spec) = {
+        let t = &mut m!(c).kernel.tasks[i];
+        t.pending -= 1;
+        (t.thread, t.arg, t.spec)
+    };
+    let cur = m!(c).kernel.current;
+    let ctx = save_context(c);
+    if let Some(t) = m!(c).kernel.threads.get_mut(&cur) {
+        if t.status != Status::Dormant {
+            t.ctx = ctx;
+            if t.status == Status::Run {
+                t.status = Status::Ready;
+            }
+        }
+    }
+    let t = m!(c).kernel.threads.get_mut(&tid).unwrap();
+    t.status = Status::Run;
+    let (gp, sp) = (t.gp, t.stack + t.stack_size - CONTEXT_RESERVE);
+    m!(c).kernel.current = tid;
+    m!(c).kernel.step_open = Some(tid);
+    c.g[4][0] = sx(arg);
+    c.g[28][0] = sx(gp);
+    c.g[29][0] = sx(sp);
+    c.g[31][0] = sx(THREAD_EXIT);
+    c.depth = 0;
+    let alive = (spec.run)(c, arg);
+    c.pc &= !UNWIND;
+    m!(c).kernel.step_open = None;
+    if !alive {
+        m!(c).kernel.tasks[i].ended = true;
+    }
+    // The pass came back (Run): it is over. It ended at the task's own wait
+    // (Dormant, already rescheduled). Or it blocked in the middle at a wait it
+    // can unwind at: the thread record only keeps its continuation, and the
+    // frame driver resumes it like a step thread when it is woken.
+    let status = m!(c).kernel.threads.get(&tid).map(|t| t.status);
+    match status {
+        Some(Status::Run) => {
+            m!(c).kernel.threads.get_mut(&tid).unwrap().status = Status::Dormant;
+            reschedule(c);
+        }
+        Some(Status::Dormant) | None => {}
+        Some(_) => m!(c).kernel.threads.get_mut(&tid).unwrap().step = true,
+    }
+    c.pc &= !UNWIND;
+}
+
+/// The task (if any) whose loop waits on semaphore `id`.
+fn task_of_sema(c: &mut Cpu, id: i32) -> Option<usize> {
+    for i in 0..m!(c).kernel.tasks.len() {
+        let t = &m!(c).kernel.tasks[i];
+        let (spec, arg, ended) = (t.spec, t.arg, t.ended);
+        if !ended && (spec.sema)(c, arg) == id {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Run the pending task passes and the woken continuation of a task's job, from the
+/// frame driver's top level (nothing nested on the host stack), in thread-id order.
 pub fn run_steps(c: &mut Cpu) {
     if !m!(c).kernel.host_threads {
         return;
     }
     loop {
         let k = &m!(c).kernel;
-        if k.halted.is_some() || !k.nest.is_empty() || k.held.values().any(|&n| n > 0) {
+        if k.halted.is_some() {
             return;
         }
-        let Some(id) = k
+        let step = k
             .threads
             .values()
             .filter(|t| t.step && t.status == Status::Ready)
             .map(|t| t.id)
-            .min()
-        else {
-            return;
+            .min();
+        let task = k
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                t.pending > 0
+                    && !t.ended
+                    && k.threads
+                        .get(&t.thread)
+                        .is_some_and(|x| x.status == Status::Dormant)
+            })
+            .map(|(i, t)| (t.thread, i))
+            .min();
+        let id = match (step, task) {
+            (None, None) => return,
+            (Some(s), Some((t, i))) if t < s => {
+                run_task(c, i);
+                continue;
+            }
+            (None, Some((_, i))) => {
+                run_task(c, i);
+                continue;
+            }
+            (Some(s), _) => s,
         };
         let cur = m!(c).kernel.current;
         let ctx = save_context(c);
@@ -353,7 +435,9 @@ pub fn run_steps(c: &mut Cpu) {
 static NATIVE_ENTRIES: std::sync::Mutex<Vec<(u32, Vec<u32>)>> = std::sync::Mutex::new(Vec::new());
 
 /// Mark threads created with this entry address as native; `sites` are the
-/// return addresses of the waits at which they may unwind.
+/// return addresses of the waits at which they may unwind and later re-enter
+/// (every frame between the entry and the site is a dispatcher-shaped port with
+/// resume arms). A wait anywhere else halts the machine.
 pub fn register_native_entry(entry: u32, sites: &[u32]) {
     let mut v = NATIVE_ENTRIES.lock().unwrap();
     v.retain(|(e, _)| *e != entry);
@@ -467,7 +551,6 @@ fn switch_to(c: &mut Cpu, next: Option<i32>) {
             // thread's body to its runner (`run_native`), which continues
             // with the thread chosen above.
             if let Some(t) = m!(c).kernel.threads.get_mut(&cur) {
-                t.on_stack = false;
                 if t.status != Status::Dormant {
                     // The thread blocked in a syscall stub called by its body:
                     // it resumes at the body's return address, as if the stub
@@ -479,90 +562,41 @@ fn switch_to(c: &mut Cpu, next: Option<i32>) {
             c.pc |= UNWIND;
             return;
         }
-        // Preempted, or waiting in place: the frames stay on the host stack,
-        // below whatever runs next.
-        m!(c).kernel.threads.get_mut(&cur).unwrap().on_stack = true;
-        m!(c).kernel.nest.push(cur);
-    }
-    // Threads run nested on this host stack, one after the other, until the
-    // scheduler picks the one whose frames we are in.
-    let mut next = next;
-    let mut spins = 0u32;
-    loop {
-        let Some(id) = next else {
-            if !cur_native {
-                // The frame driver (or an idle loop) is the caller: it idles itself.
-                return;
-            }
-            spins += 1;
-            if spins > 1_000_000 {
-                m!(c).kernel.halted = Some(format!(
-                    "deadlock: thread {cur} waits in place and nothing can wake it"
-                ));
-                return;
-            }
-            // Nothing runs: this thread waits in place, so the machine idles
-            // here, on its frames, until an event makes a thread ready.
-            idle_in_place(c, cur);
-            let now = m!(c).kernel.current;
-            if now == cur {
-                leave_stack(c, cur);
-                return;
-            }
-            next = (now != 0).then_some(now);
-            if m!(c).kernel.halted.is_some() {
-                return;
-            }
-            continue;
-        };
-        if m!(c).kernel.threads[&id].on_stack {
-            if id == cur || m!(c).kernel.idle_owners.last() == Some(&id) {
-                // The thread whose frames we are in (it called us, or its idle
-                // loop did): return into them.
-                leave_stack(c, id);
-                return;
-            }
-            // Only the thread whose frames are on top can continue (the scheduler
-            // does not pick buried ones).
-            m!(c).kernel.halted = Some(format!("thread {id} resumed below thread {cur}'s frames"));
-            return;
-        }
-        run_native(c, id);
-        c.pc &= !UNWIND;
-        let now = m!(c).kernel.current;
-        next = if now == 0 { None } else { Some(now) };
-        if m!(c).kernel.halted.is_some() {
-            return;
-        }
+        // A preemption or a wait at a site the thread cannot unwind at: the frames
+        // would have to stay on the host stack, which a single loop does not do.
+        let what = if preempted { "was preempted" } else { "waits" };
+        let msg = format!(
+            "thread {cur} {what} at ra {cur_ra:#010x}, which is not a resume site (docs/plans/single-loop.md); stack:{}",
+            stack_walk(c)
+        );
+        eprintln!("[kernel] {msg}");
+        m!(c).kernel.halted = Some(msg);
+        c.pc |= UNWIND;
     }
 }
 
-fn leave_stack(c: &mut Cpu, id: i32) {
-    if let Some(t) = m!(c).kernel.threads.get_mut(&id) {
-        t.on_stack = false;
+/// Likely return addresses on the running thread's stack (a word after a `jal` or
+/// `jalr`), innermost first: where a wait came from.
+fn stack_walk(c: &mut Cpu) -> String {
+    let sp = c.g[29][0] as u32;
+    let mut chain = String::new();
+    for i in 0..0x3000u32 / 4 {
+        let w = c.bus.read32(sp.wrapping_add(i * 4));
+        if (0x0010_0000..0x0050_0000).contains(&w) && w % 4 == 0 {
+            let op = c.bus.read32(w.wrapping_sub(8));
+            if op >> 26 == 3 {
+                chain += &format!(" {w:#x}->{:#x}", (op & 0x03ff_ffff) << 2);
+            } else if op >> 26 == 0 && op & 0x3f == 9 {
+                chain += &format!(" {w:#x}->jalr");
+            }
+        }
     }
-    m!(c).kernel.nest.retain(|&n| n != id);
-}
-
-/// Advance emulated time to the next event and deliver it, on behalf of thread
-/// `owner` waiting in place (the frame driver does the same when it is idle).
-fn idle_in_place(c: &mut Cpu, owner: i32) {
-    m!(c).kernel.idle_owners.push(owner);
-    c.pc = IDLE;
-    if c.cycles < c.next_event {
-        c.cycles = c.next_event;
-    }
-    crate::machine::service_events(c);
-    m!(c).kernel.idle_owners.pop();
-    c.pc &= !UNWIND;
+    chain
 }
 
 /// Run native thread `id` (context loaded, status Run) on this host stack until it
 /// blocks, exits or is replaced by a thread that is not nested above it.
 fn run_native(c: &mut Cpu, id: i32) {
-    if let Some(t) = m!(c).kernel.threads.get_mut(&id) {
-        t.on_stack = false;
-    }
     if m!(c).kernel.threads.get(&id).is_some_and(|t| t.resume_tail) {
         m!(c).kernel.threads.get_mut(&id).unwrap().resume_tail = false;
         // The syscall stub's tail: one due-event check, result ignored.
@@ -615,41 +649,24 @@ pub fn run_current_native(c: &mut Cpu) -> bool {
     true
 }
 
-/// The running native thread is blocked at a wait it can unwind at, or has exited.
-fn cur_unwinds(c: &Cpu, cur: i32) -> bool {
-    let Some(t) = mr!(c).kernel.threads.get(&cur) else {
-        return false;
-    };
-    t.status != Status::Run
-        && (t.status == Status::Dormant || unwinds_at(c, cur, c.g[31][0] as u32))
-}
-
 pub fn reschedule(c: &mut Cpu) {
     m!(c).kernel.reschedule = false;
     if m!(c).kernel.in_handler {
         return;
     }
     let cur = m!(c).kernel.current;
-    if m!(c).kernel.host_threads
-        && m!(c).kernel.held.get(&cur).is_some_and(|&n| n > 0)
-        && m!(c)
-            .kernel
-            .threads
-            .get(&cur)
-            .is_some_and(|t| t.native && t.status == Status::Run)
-    {
-        // A native thread inside a lock is not preempted.
+    let running = m!(c)
+        .kernel
+        .threads
+        .get(&cur)
+        .is_some_and(|t| t.status == Status::Run);
+    // Cooperative: in the booted game a running thread keeps the machine until it
+    // blocks, sleeps or exits (nothing preempts it, nothing nests on its stack).
+    if running && m!(c).kernel.host_threads {
         return;
     }
-    let unwinds = m!(c).kernel.host_threads && cur_unwinds(c, cur);
-    let best = m!(c).kernel.best_eligible(cur, unwinds);
-    if best == Some(cur)
-        && m!(c)
-            .kernel
-            .threads
-            .get(&cur)
-            .is_some_and(|t| t.status == Status::Run)
-    {
+    let best = m!(c).kernel.best_ready();
+    if best == Some(cur) && running {
         return;
     }
     switch_to(c, best);
@@ -850,10 +867,8 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
         suspends: 0,
         wait: WaitType::None,
         wait_id: 0,
-        order: 0,
         ctx: Context::default(),
         native: true,
-        on_stack: false,
         resume_tail: false,
         step: false,
     };
@@ -870,37 +885,19 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
 }
 
 fn signal_sema(c: &mut Cpu, id: i32, interrupt: bool) {
-    let cur = m!(c).kernel.current;
     let Some(s) = m!(c).kernel.semas.get_mut(&id) else {
         ret(c, -1);
         return;
     };
     let waiter = s.waiters.pop_front();
-    let lock = s.init == 1;
-    let prev_owner = s.owner.take();
     if waiter.is_none() {
         s.count += 1;
-    } else if lock {
-        s.owner = waiter;
-    }
-    if lock {
-        let k = &mut m!(c).kernel;
-        if let Some(o) = prev_owner {
-            if let Some(n) = k.held.get_mut(&o) {
-                *n = n.saturating_sub(1);
-            }
-        }
-        if let Some(w) = waiter {
-            *k.held.entry(w).or_default() += 1;
-        }
     }
     ret(c, id as i64);
     if let Some(w) = waiter {
         m!(c).kernel.release(w, id as i64);
     }
-    // A lock released by the running thread ends its protection from preemption.
-    let released_lock = m!(c).kernel.host_threads && lock && prev_owner == Some(cur);
-    if !interrupt && (waiter.is_some() || released_lock) {
+    if !interrupt && waiter.is_some() {
         reschedule(c);
     }
 }
@@ -908,16 +905,20 @@ fn signal_sema(c: &mut Cpu, id: i32, interrupt: bool) {
 fn wait_sema(c: &mut Cpu, id: i32) {
     let in_handler = m!(c).kernel.in_handler;
     let cur = m!(c).kernel.current;
+    // A task's own loop wait ends its pass.
+    if let Some(i) = task_of_sema(c, id) {
+        if m!(c).kernel.tasks[i].thread == cur {
+            ret(c, id as i64);
+            exit_current(c, false);
+            return;
+        }
+    }
     let Some(s) = m!(c).kernel.semas.get_mut(&id) else {
         ret(c, -1);
         return;
     };
     if s.count > 0 {
         s.count -= 1;
-        if s.init == 1 {
-            s.owner = Some(cur);
-            *m!(c).kernel.held.entry(cur).or_default() += 1;
-        }
         ret(c, id as i64);
         return;
     }
@@ -927,11 +928,11 @@ fn wait_sema(c: &mut Cpu, id: i32) {
         return;
     }
     s.waiters.push_back(cur);
-    let (owner, max, init) = (s.owner, s.max, s.init);
+    let (max, init) = (s.max, s.init);
     ret(c, id as i64);
     if m!(c).kernel.trace_syscalls {
         eprintln!(
-            "[block] thread {cur} sema {id} ra {:08x} cyc {} (max {max} init {init} owner {owner:?})",
+            "[block] thread {cur} sema {id} ra {:08x} cyc {} (max {max} init {init})",
             c.g[31][0] as u32, c.cycles
         );
     }
@@ -962,12 +963,10 @@ fn create_thread(c: &mut Cpu) -> i32 {
         suspends: 0,
         wait: WaitType::None,
         wait_id: 0,
-        order: 0,
         ctx: Context::default(),
         native: false,
-        on_stack: false,
         resume_tail: false,
-        step: step_entry(rd(c, 4)),
+        step: false,
     };
     if m!(c).kernel.trace_threads {
         eprintln!(
@@ -1194,10 +1193,38 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             let a0 = arg(c, 0);
             let id = m!(c).kernel.thread_id(a0 as i32);
             let a1 = arg(c, 1);
+            let hosted = m!(c).kernel.host_threads;
             let Some(t) = m!(c).kernel.threads.get_mut(&id) else {
                 ret(c, -1);
                 return;
             };
+            let entry = t.entry;
+            if inert_entry(entry) {
+                ret(c, id as i64);
+                return;
+            }
+            if let Some(spec) = task_spec(entry) {
+                m!(c).kernel.tasks.retain(|k| k.thread != id);
+                m!(c).kernel.tasks.push(Task {
+                    thread: id,
+                    arg: a1,
+                    spec,
+                    pending: 0,
+                    ended: false,
+                });
+                ret(c, id as i64);
+                return;
+            }
+            if hosted {
+                // Main is the only guest thread (it is not started by this call).
+                let msg = format!(
+                    "StartThread of entry {entry:#010x}: guest threads are not supported; make it a task or an inert entry (docs/plans/single-loop.md)"
+                );
+                eprintln!("[kernel] {msg}");
+                m!(c).kernel.halted = Some(msg);
+                ret(c, -1);
+                return;
+            }
             let mut ctx = Context {
                 pc: t.entry,
                 ..Default::default()
@@ -1234,17 +1261,12 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             let a0 = arg(c, 0);
             let id = m!(c).kernel.thread_id(a0 as i32);
             let prio = (arg(c, 1) as i32) & 127;
-            m!(c).kernel.order += 1;
-            let order = m!(c).kernel.order;
             let Some(t) = m!(c).kernel.threads.get_mut(&id) else {
                 ret(c, -1);
                 return;
             };
             let old = t.priority;
             t.priority = prio;
-            if t.status == Status::Ready {
-                t.order = order;
-            }
             ret(c, old as i64);
             if n == 0x29 {
                 reschedule(c);
@@ -1254,25 +1276,8 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
         }
         0x2B | 0x2C => {
             let prio = (arg(c, 0) as i32) & 127;
+            // A yield: nothing else is ready to take the machine.
             ret(c, prio as i64);
-            m!(c).kernel.order += 1;
-            let order = m!(c).kernel.order;
-            let cur = m!(c).kernel.current;
-            let cur_prio = m!(c).kernel.threads.get(&cur).map(|t| t.priority);
-            if cur_prio == Some(prio) {
-                m!(c).kernel.threads.get_mut(&cur).unwrap().order = order;
-            } else {
-                let first = m!(c)
-                    .kernel
-                    .threads
-                    .values()
-                    .filter(|t| t.status == Status::Ready && t.priority == prio)
-                    .min_by_key(|t| t.order)
-                    .map(|t| t.id);
-                if let Some(f) = first {
-                    m!(c).kernel.threads.get_mut(&f).unwrap().order = order;
-                }
-            }
             if n == 0x2B {
                 reschedule(c);
             } else {
@@ -1468,7 +1473,6 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
         0x40 => {
             let p = arg(c, 0);
             let s = Sema {
-                owner: None,
                 count: c.bus.read32(p + 8) as i32,
                 max: c.bus.read32(p + 4) as i32,
                 init: c.bus.read32(p + 8) as i32,
@@ -1501,13 +1505,16 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             if crate::frame_sink::enabled() {
                 crate::frame_sink::on_signal_sema(c, arg(c, 0) as i32);
             }
-            if crate::kick::on_signal(c, arg(c, 0) as i32, false) {
+            if crate::kick::on_signal(c, arg(c, 0) as i32, false)
+                || task_signal(c, arg(c, 0) as i32)
+            {
                 return ret(c, arg(c, 0) as i64);
             }
             signal_sema(c, arg(c, 0) as i32, false)
         }
         0x43 => {
-            if crate::kick::on_signal(c, arg(c, 0) as i32, true) {
+            if crate::kick::on_signal(c, arg(c, 0) as i32, true) || task_signal(c, arg(c, 0) as i32)
+            {
                 return ret(c, arg(c, 0) as i64);
             }
             signal_sema(c, arg(c, 0) as i32, true)
@@ -1515,14 +1522,9 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
         0x44 => wait_sema(c, arg(c, 0) as i32),
         0x45 | 0x46 => {
             let id = arg(c, 0) as i32;
-            let cur = m!(c).kernel.current;
             match m!(c).kernel.semas.get_mut(&id) {
                 Some(s) if s.count > 0 => {
                     s.count -= 1;
-                    if s.init == 1 {
-                        s.owner = Some(cur);
-                        *m!(c).kernel.held.entry(cur).or_default() += 1;
-                    }
                     ret(c, id as i64)
                 }
                 _ => ret(c, -1),
