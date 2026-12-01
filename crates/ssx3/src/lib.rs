@@ -453,28 +453,9 @@ impl App {
             } else {
                 display_aspect(self.engine.cpu())
             };
-            // SSX3_ASPECT=cover: menus, the intro and other front end
-            // screens are pre-squeezed 4:3 content with black side bars
-            // baked into the wide frame (the menu occupies the central 75%
-            // of the frame width, at full frame height). While the game is
-            // in the front end, show the central 75% × 75% of the frame
-            // filling the window: the side bars go, the remaining top and
-            // bottom is cropped for the 16:9 window. Races and their HUD
-            // keep the full wide frame.
-            let cover = settings::get("SSX3_ASPECT").as_deref() == Some("cover");
-            let fill = cover
-                && game_widescreen(self.engine.cpu())
-                && screen(self.engine.cpu()) != ssx3_core::view::Screen::Race;
-            // How much of the frame's height the fill shows: 0.75 is the
-            // exact 16:9 fill (no distortion, the menu's top and bottom
-            // edges are cut); more shows more menu at the cost of a
-            // horizontal stretch. `SSX3_MENU_FILL_HEIGHT` overrides.
-            let fill_h = settings::get("SSX3_MENU_FILL_HEIGHT")
-                .and_then(|v| v.parse::<f32>().ok())
-                .filter(|f| (0.5..=1.0).contains(f))
-                .unwrap_or(0.88);
-            p.set_crop(fill.then_some([0.125, (1.0 - fill_h) / 2.0, 0.75, fill_h]));
-            p.set_aspect(if fill { 0.0 } else { aspect });
+            let crop = self.engine.cover_crop();
+            p.set_crop(crop);
+            p.set_aspect(if crop.is_some() { 0.0 } else { aspect });
             match self.menu_open {
                 true => {
                     let view = self.menu.view(&settings::Desktop);
@@ -638,18 +619,6 @@ fn display_aspect(cpu: &Cpu) -> f32 {
     } else {
         4.0 / 3.0
     })
-}
-
-/// Whether the game renders anamorphic wide frames: its own widescreen
-/// option (the options word at 0x535610, bits 20-21; 2 = anamorphic). Only
-/// then do front end screens carry baked-in black side bars.
-fn game_widescreen(cpu: &Cpu) -> bool {
-    (cpu.bus.ram_u32(0x0053_5610) >> 20) & 3 == 2
-}
-
-/// What the game is showing (front end, race, paused race).
-fn screen(cpu: &Cpu) -> ssx3_core::view::Screen {
-    ssx3_core::view::screen(|a| cpu.bus.ram_u32(a), cpu.g[28][0] as u32)
 }
 
 pub use headless::run as run_headless;

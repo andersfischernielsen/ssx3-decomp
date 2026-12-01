@@ -603,6 +603,13 @@ impl Engine {
         render::aspect_box(&*self.settings)
     }
 
+    /// `SSX3_ASPECT=cover`: the region of the frame to show filling the
+    /// surface this frame (offset x, offset y, scale x, scale y); `None` is
+    /// the whole frame.
+    pub fn cover_crop(&self) -> Option<[f32; 4]> {
+        render::cover_crop(&*self.settings, &self.cpu)
+    }
+
     /// `SSX3_FOV`: field of view relative to the game's.
     pub fn fov(&self) -> f32 {
         render::fov(&*self.settings)

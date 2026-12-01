@@ -83,6 +83,7 @@ impl Engine {
     pub fn setting_changed(&mut self, key: &str);
     pub fn follows_surface(&self) -> bool;
     pub fn aspect_box(&self) -> Option<f32>;
+    pub fn cover_crop(&self) -> Option<[f32; 4]>;
 
     // diagnostics
     pub fn frames(&self) -> u64;
