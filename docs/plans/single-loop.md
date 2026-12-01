@@ -93,6 +93,17 @@ previous recording, the nine event runs and the eight scenarios of 6c with
 Result: the byte-identical gate still passes (the final RAM of the race replay is
 identical to the old baseline) with every thread native.
 
+## Profiling
+
+How the numbers in the roadmap's performance section were made (2026-12-01, `SSX3_EVENT=ARA1`, 2400 frames; the race starts at about frame 480):
+
+1. `cargo build --profile profiling --config 'profile.profiling.inherits="game"' --config 'profile.profiling.debug="line-tables-only"' -p ssx3 --bin ssx3-headless` (about 6 minutes; the normal cache is untouched).
+2. `dsymutil target/profiling/ssx3-headless -o target/profiling/ssx3-headless.dSYM` (needed to resolve inlined frames with `atos -i`).
+3. `SSX3_EVENT=ARA1 SSX3_INPUT="450:4000:2000" samply record --save-only --unstable-presymbolicate -o BASE.json.gz -- target/profiling/ssx3-headless 2400`.
+4. `python3 tools/prof_report.py BASE` prints self and inclusive time per function for each thread; the game thread is `ssx3-headless`.
+
+One heavy process at a time. Kernel check: `reschedule`, `run_steps`, `service_events` and the task passes should each stay below 1% of the game thread.
+
 ## Next: what is left after M6
 
 1. **Remove the `host_threads=false` unit-test mode and `trampoline`.** The biggest piece of the remaining guest-thread machinery. About 30 event-delivery tests in `difftest/events.rs` depend on it, so they need rewriting to drive the step-mode scheduler directly. A first attempt at removing it failed the gate because it lost the `sched.host_frames` catch-up; do it as its own PR and keep the catch-up.
