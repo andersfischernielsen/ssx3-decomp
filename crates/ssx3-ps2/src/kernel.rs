@@ -34,8 +34,6 @@ pub enum Status {
     Run = 1,
     Ready = 2,
     Wait = 4,
-    Suspend = 8,
-    WaitSuspend = 12,
     Dormant = 16,
 }
 
@@ -88,7 +86,6 @@ pub struct Thread {
     pub option: u32,
     pub attr: u32,
     pub wakeups: i32,
-    pub suspends: i32,
     pub wait: WaitType,
     pub wait_id: i32,
     pub ctx: Context,
@@ -242,10 +239,6 @@ impl Kernel {
         if let Some(t) = self.threads.get_mut(&id) {
             t.wait = WaitType::None;
             t.ctx.g[2][0] = result as u64;
-            if t.status == Status::WaitSuspend {
-                t.status = Status::Suspend;
-                return;
-            }
         }
         self.make_ready(id);
     }
@@ -855,7 +848,6 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
         option: 0,
         attr: 0,
         wakeups: 0,
-        suspends: 0,
         wait: WaitType::None,
         wait_id: 0,
         ctx: Context::default(),
@@ -951,7 +943,6 @@ fn create_thread(c: &mut Cpu) -> i32 {
         option: rd(c, 32),
         heap,
         wakeups: 0,
-        suspends: 0,
         wait: WaitType::None,
         wait_id: 0,
         ctx: Context::default(),
@@ -1175,10 +1166,16 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             let id = create_thread(c);
             ret(c, id as i64)
         }
-        0x21 => {
-            let a0 = arg(c, 0);
-            m!(c).kernel.threads.remove(&(a0 as i32));
-            ret(c, 0)
+        // The thread API the game never calls (checked over the replay, the nine events and
+        // the eight scenarios): halt with a message instead of emulating it.
+        0x21 | 0x25 | 0x26 | 0x2A | 0x2C | 0x2D | 0x2E | 0x31 | 0x33 | 0x35..=0x3A => {
+            let msg = format!(
+                "{}({n:#04x}) from {pc:#010x}: not supported, the game does not call it (docs/plans/single-loop.md)",
+                syscall_name(n)
+            );
+            eprintln!("[kernel] {msg}");
+            m!(c).kernel.halted = Some(msg);
+            ret(c, -1);
         }
         0x22 => {
             let a0 = arg(c, 0);
@@ -1215,20 +1212,7 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
         }
         0x23 => exit_current(c, false),
         0x24 => exit_current(c, true),
-        0x25 | 0x26 => {
-            let a0 = arg(c, 0);
-            let id = m!(c).kernel.thread_id(a0 as i32);
-            let ok = m!(c).kernel.threads.contains_key(&id);
-            for s in m!(c).kernel.semas.values_mut() {
-                s.waiters.retain(|w| *w != id);
-            }
-            if let Some(t) = m!(c).kernel.threads.get_mut(&id) {
-                t.status = Status::Dormant;
-                t.wait = WaitType::None;
-            }
-            ret(c, if ok { 0 } else { -1 })
-        }
-        0x29 | 0x2A => {
+        0x29 => {
             let a0 = arg(c, 0);
             let id = m!(c).kernel.thread_id(a0 as i32);
             let prio = (arg(c, 1) as i32) & 127;
@@ -1239,47 +1223,19 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             let old = t.priority;
             t.priority = prio;
             ret(c, old as i64);
-            if n == 0x29 {
-                reschedule(c);
-            } else {
-                m!(c).kernel.reschedule = true;
-            }
+            reschedule(c);
         }
-        0x2B | 0x2C => {
+        0x2B => {
             let prio = (arg(c, 0) as i32) & 127;
             // A yield: nothing else is ready to take the machine.
             ret(c, prio as i64);
-            if n == 0x2B {
-                reschedule(c);
-            } else {
-                m!(c).kernel.reschedule = true;
-            }
-        }
-        0x2D | 0x2E => {
-            let a0 = arg(c, 0);
-            let id = m!(c).kernel.thread_id(a0 as i32);
-            let waiting = m!(c)
-                .kernel
-                .threads
-                .get(&id)
-                .is_some_and(|t| matches!(t.status, Status::Wait | Status::WaitSuspend));
-            if waiting {
-                for s in m!(c).kernel.semas.values_mut() {
-                    s.waiters.retain(|w| *w != id);
-                }
-                m!(c).kernel.release(id, -418);
-                if n == 0x2D {
-                    reschedule(c);
-                }
-            }
-            let ok = m!(c).kernel.threads.contains_key(&id);
-            ret(c, if ok { id as i64 } else { -1 })
+            reschedule(c);
         }
         0x2F => {
             let id = m!(c).kernel.current;
             ret(c, id as i64)
         }
-        0x30 | 0x31 => {
+        0x30 => {
             let a0 = arg(c, 0);
             let id = m!(c).kernel.thread_id(a0 as i32);
             let p = arg(c, 1);
@@ -1322,7 +1278,7 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                 block_current(c, WaitType::Sleep, 0);
             }
         }
-        0x33 | 0x34 => {
+        0x34 => {
             let a0 = arg(c, 0);
             let id = m!(c).kernel.thread_id(a0 as i32);
             let Some(t) = m!(c).kernel.threads.get_mut(&id) else {
@@ -1331,69 +1287,10 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             };
             if t.wait == WaitType::Sleep {
                 m!(c).kernel.release(id, id as i64);
-                ret(c, id as i64);
-                if n == 0x33 {
-                    reschedule(c);
-                }
             } else {
                 t.wakeups += 1;
-                ret(c, id as i64);
             }
-        }
-        0x35 | 0x36 => {
-            let a0 = arg(c, 0);
-            let id = m!(c).kernel.thread_id(a0 as i32);
-            let r = m!(c)
-                .kernel
-                .threads
-                .get_mut(&id)
-                .map(|t| std::mem::take(&mut t.wakeups));
-            ret(c, r.map(|w| w as i64).unwrap_or(-1))
-        }
-        0x37 | 0x38 => {
-            let a0 = arg(c, 0);
-            let id = m!(c).kernel.thread_id(a0 as i32);
-            let cur = m!(c).kernel.current;
-            if let Some(t) = m!(c).kernel.threads.get_mut(&id) {
-                if id != cur {
-                    if t.status == Status::Wait {
-                        t.status = Status::WaitSuspend;
-                    } else if t.status == Status::Ready {
-                        t.status = Status::Suspend;
-                    }
-                    t.suspends += 1;
-                }
-                ret(c, id as i64)
-            } else {
-                ret(c, -1)
-            }
-        }
-        0x39 | 0x3A => {
-            let a0 = arg(c, 0);
-            let id = m!(c).kernel.thread_id(a0 as i32);
-            let mut ready = false;
-            let ok = if let Some(t) = m!(c).kernel.threads.get_mut(&id) {
-                if t.suspends > 0 {
-                    t.suspends -= 1;
-                    if t.suspends == 0 {
-                        if t.status == Status::WaitSuspend {
-                            t.status = Status::Wait;
-                        } else if t.status == Status::Suspend {
-                            ready = true;
-                        }
-                    }
-                }
-                true
-            } else {
-                false
-            };
-            if ready {
-                m!(c).kernel.make_ready(id);
-                if n == 0x39 {
-                    reschedule(c);
-                }
-            }
-            ret(c, if ok { id as i64 } else { -1 })
+            ret(c, id as i64);
         }
         0x3C => {
             let (gp, stack, size, args) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
