@@ -106,8 +106,8 @@ One heavy process at a time. Kernel check: `reschedule`, `run_steps`, `service_e
 
 ## Next: what is left after M6
 
-1. **Remove the `host_threads=false` unit-test mode and `trampoline`.** (In progress.) The biggest piece of the remaining guest-thread machinery. About 30 event-delivery tests in `difftest/events.rs` depend on it, so they need rewriting to drive the step-mode scheduler directly. A first attempt at removing it failed the gate because it lost the `sched.host_frames` catch-up; do it as its own PR and keep the catch-up.
-   Then fold `sched.host_frames` into the frame counter: a native slice can run through several VBlanks before it unwinds, and `frame_ready` is one bool, so `run_frame` hands out the VBlanks that already passed (`frames > host_frames`) before it runs the guest again. A `pending_frames` counter (+1 per VBlank, -1 per `run_frame` return) replaces `frame_ready`, `host_frames` and that comparison. Done only after the thread-mode removal is green on the gate, as its own commit.
+1. **Remove the `host_threads=false` unit-test mode and `trampoline`.** ✅ (PR #127: the flag is gone, the trampoline is `run_nested`, the event tests needed no rewrite.) The biggest piece of the remaining guest-thread machinery. About 30 event-delivery tests in `difftest/events.rs` depend on it, so they need rewriting to drive the step-mode scheduler directly. A first attempt at removing it failed the gate because it lost the `sched.host_frames` catch-up; do it as its own PR and keep the catch-up.
+   `sched.host_frames` stays. Folding it with `frame_ready` into one `pending_frames` counter was examined and dropped: `frame_ready` is "a VBlank came up during this `run_frame` iteration" (cleared at the start of each of the up to 8 catch-up iterations in host-clock mode, while `frames - host_frames` keeps counting the VBlanks the host has not been handed), so a single counter would end an iteration at once whenever an earlier one left VBlanks pending. Two fields with two meanings; the doc comments on both say which.
 2. **Remove the `Thread`/`Context` records.** After step 1 only the id registry and the continuation storage remain; the continuations can become plain per-task state in `kernel.rs`.
 3. **Rewrite the EA thread-library ports without the PS2 thread API.** The last step toward "no PS2 emulation in the codebase": the ports of `CreateThread`, `WaitSema` and the rest become native primitives, and only then can the syscall handlers go. The largest piece with the least payoff on its own, so it comes after 1 and 2.
 
@@ -132,8 +132,10 @@ One heavy process at a time. Kernel check: `reschedule`, `run_steps`, `service_e
   machine with `thread N waits at ra ..., which is not a resume site` and a stack walk of the
   guest stack (the chain to add return points for).
 - `run_frame` returns at a VBlank.
-- Unit tests run machines in `host_threads = false` mode: a blocking call unwinds the function
-  under test (`c.pc |= UNWIND`); it is test scaffolding, the game never uses it.
+- One mode only (the `host_threads` flag is gone). `run_frame` counts as the frame driver
+  (`sched.driving`); a unit test that drives one function outside it gets a ready frame as an
+  unwind (`c.pc |= UNWIND`), which `difftest::events::drive` re-enters. Interrupt handlers run
+  to completion through `machine::run_nested`.
 
 ## Step 3 design: the SND round as a frame step
 

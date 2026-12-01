@@ -91,11 +91,13 @@ pub struct Sched {
     pub in_vblank: bool,
     pub frames: u64,
     pub field: u32,
-    /// Set at VBlank start; the host consumes it to present a frame.
+    /// Set at VBlank start, cleared when `run_frame` starts an iteration: a VBlank
+    /// came up during this iteration, so the driver returns.
     pub frame_ready: bool,
-    /// VBlanks the host has been given a frame for. Boundaries that pass while a
-    /// thread waits in place (boot waits, ...) cannot return to the host; it
-    /// catches up with immediate frames afterwards (`run_frame`).
+    /// VBlanks the host has been given a frame for. A thread's slice can run
+    /// through several VBlanks before it unwinds (and the late-frame skipping in
+    /// `run_frame` runs several on purpose); the host catches up with immediate
+    /// frames afterwards (`frames - host_frames`).
     pub host_frames: u64,
     /// Translated-code misses: pc → count.
     pub misses: std::collections::BTreeMap<u32, u64>,
