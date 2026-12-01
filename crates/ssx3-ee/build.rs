@@ -127,7 +127,7 @@ fn skeleton(rows: &[Symbol]) -> String {
             r.start, r.shard, r.start
         );
     }
-    out.push_str("        _ => return None,\n    })\n}\n\npub const HOST_THREADS: bool = true;\n");
+    out.push_str("        _ => return None,\n    })\n}\n");
     out
 }
 
@@ -167,7 +167,7 @@ fn reference(tree: &Path) -> String {
             path.display().to_string()
         );
     }
-    let _ = writeln!(out, "#[allow(unused_imports)]\n#[path = {:?}]\nmod table;\npub use self::table::{{generated_body, get_override, set_override, FUNCTIONS, HOST_THREADS}};", table.display().to_string());
+    let _ = writeln!(out, "#[allow(unused_imports)]\n#[path = {:?}]\nmod table;\npub use self::table::{{generated_body, get_override, set_override, FUNCTIONS}};", table.display().to_string());
     out
 }
 
