@@ -104,15 +104,9 @@ pub struct Sched {
     /// Coroutines have stacks of their own, and a call suspended there must not
     /// leave the count raised for the next context.
     pub service_depth: u32,
-    /// Native thread slices running on the driver's stack (`kernel::run_native`).
-    pub native_slices: u32,
     /// Inside `run_frame` (the frame driver). Outside it, a unit test drives one
     /// function and a ready frame unwinds it.
     pub driving: u32,
-    /// A frame boundary came up inside a native slice: in coroutine mode the
-    /// outermost `service_events` (the one that woke the thread) would have
-    /// completed there, so its tail must not run when the slice ends.
-    pub boundary_in_native: bool,
 }
 
 /// Emulated time following the host clock (phase 3 frame loop,
@@ -296,12 +290,6 @@ fn service_events_inner(c: &mut Cpu) -> bool {
     crate::sif::pump(c);
     m!(c).hw.irq_dirty = false;
     kernel::service(c);
-    if m!(c).sched.service_depth == 1 && m!(c).sched.boundary_in_native {
-        // The woken native thread's slice crossed a frame boundary: in coroutine
-        // mode this call returned there, ahead of the later events' own tails.
-        m!(c).sched.boundary_in_native = false;
-        return false;
-    }
     // Schedule the next check.
     let mut next = m!(c).sched.next_vblank;
     if m!(c).sched.in_vblank {
@@ -329,14 +317,8 @@ fn service_events_inner(c: &mut Cpu) -> bool {
     }
     let want_frame = m!(c).sched.frame_ready && !m!(c).kernel.in_handler;
     if m!(c).sched.driving > 0 {
-        // Under the frame driver: a frame boundary reached inside a thread's
-        // slice ends the slice when it unwinds; the driver loop returns then.
-        if want_frame && m!(c).kernel.current != 0 && m!(c).sched.native_slices > 0 {
-            if m!(c).kernel.trace_threads {
-                eprintln!("[thread] frame-boundary cyc {}", c.cycles);
-            }
-            m!(c).sched.boundary_in_native = true;
-        }
+        // Under the frame driver nothing unwinds for a frame boundary: the jobs
+        // run to their next wait and the driver loop returns then.
         return false;
     }
     // A call made outside the frame driver (a unit test driving one function):
@@ -403,7 +385,10 @@ fn run_frame_threads(c: &mut Cpu) {
             }
             service_events(c);
         } else {
-            kernel::run_current_native(c);
+            // Not reachable in the booted game: only jobs and task passes run, and they
+            // give the machine back with no thread current.
+            m!(c).kernel.halted = Some(format!("thread {} left current", m!(c).kernel.current));
+            return;
         }
     }
 }

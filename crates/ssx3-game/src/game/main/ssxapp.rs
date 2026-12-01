@@ -3896,7 +3896,6 @@ pub(crate) async fn ssx_load_net_modules_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> 
     Ok(())
 }
 
-
 /// Native resume of `ssx_load_net_modules` (converted from the `entries` body): any entry
 /// other than 0x00228ee0, after an unwound callee or event.
 #[allow(

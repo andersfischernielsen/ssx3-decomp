@@ -168,16 +168,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v
 }
 
-/// The guest threads' entries and the waits (syscall return addresses) at which
-/// each may unwind and be re-entered later (`docs/plans/single-loop.md`). Every
-/// function between the entry and the wait is generated code (with a resume label
-/// from `generated/entries.txt`) or a dispatcher-shaped port. A wait anywhere else
-/// is done in place on the host stack.
-pub const NATIVE_THREAD_ENTRIES: &[(u32, &[u32])] = &[
-    (0x0010_0008, &[]), // the main thread is a job (`NATIVE_JOBS`): no wait unwinds
-    (0x0031_ac60, &[]), // PS2ExecMan_WorkerThread: its jobs are async (`NATIVE_JOBS`), no wait unwinds
-];
-
 /// Threads that are tasks: no thread is made for them, a signal of their semaphore
 /// runs one pass natively (`ssx3_ee_rt::task::TaskSpec`).
 pub const TASK_THREAD_ENTRIES: &[(u32, ssx3_ee_rt::task::TaskSpec)] = &[
@@ -191,7 +181,10 @@ pub const TASK_THREAD_ENTRIES: &[(u32, ssx3_ee_rt::task::TaskSpec)] = &[
 pub const NATIVE_JOBS: &[(u32, ssx3_ee_rt::exec::JobFn)] = &[
     (0x0010_0008, game::bx::mainjob::main_native), // the main thread (crt0's entry)
     (0x0022_ebc8, game::main::gameload::game_module_load_native), // GameModule_Load
-    (0x0023_2568, game::main::loadscreens_prestart::init_load_screen_enter_native), // InitLoadScreen_Enter
+    (
+        0x0023_2568,
+        game::main::loadscreens_prestart::init_load_screen_enter_native,
+    ), // InitLoadScreen_Enter
 ];
 
 /// Threads that only park on a semaphore nobody signals any more (their

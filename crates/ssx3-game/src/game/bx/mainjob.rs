@@ -1443,9 +1443,7 @@ pub(crate) async fn wait_frame_job(cx: &mut Ctx) -> Flow {
 }
 
 /// The main thread (crt0's entry) as a registered job (`NATIVE_JOBS`).
-pub fn main_native(
-    mut cx: Ctx,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+pub fn main_native(mut cx: Ctx) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
     Box::pin(async move {
         if crt_entry_job(&mut cx).await.is_err() {
             let c = cx.cpu();

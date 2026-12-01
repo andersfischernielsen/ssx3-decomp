@@ -20211,14 +20211,16 @@ pub(crate) async fn ai_create_players_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flo
                                                 } else {
                                                     c.cycles += 2;
                                                     if c.g[S5][0] != c.g[V0][0] {
-                                                        c.g[A2][0] = c.lw((c.g[GP][0] as u32)
-                                                            .wrapping_sub(0x848));
+                                                        c.g[A2][0] = c
+                                                            .lw((c.g[GP][0] as u32)
+                                                                .wrapping_sub(0x848));
                                                         break 'b_129a3c;
                                                     } else {
                                                         c.cycles += 2;
                                                         let t = true;
-                                                        c.g[A0][0] = c.lw((c.g[S1][0] as u32)
-                                                            .wrapping_add(0x18));
+                                                        c.g[A0][0] = c
+                                                            .lw((c.g[S1][0] as u32)
+                                                                .wrapping_add(0x18));
                                                         if t {
                                                             break 'b_129a84;
                                                         } else {
@@ -20229,15 +20231,13 @@ pub(crate) async fn ai_create_players_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flo
                                             }
                                             c.cycles += 2;
                                             if c.g[S5][0] == 0u64 {
-                                                c.g[A0][0] = c
-                                                    .lw((c.g[S1][0] as u32).wrapping_add(0x18));
+                                                c.g[A0][0] =
+                                                    c.lw((c.g[S1][0] as u32).wrapping_add(0x18));
                                                 break 'b_129a84;
                                             } else {
                                                 c.cycles += 1;
                                                 c.g[A2][0] =
-                                                    c.lw(
-                                                        (c.g[GP][0] as u32).wrapping_sub(0x848)
-                                                    );
+                                                    c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                                                 break 'b_129a3c;
                                             }
                                         }
@@ -20246,37 +20246,23 @@ pub(crate) async fn ai_create_players_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flo
                                         c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
                                         c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(0xb0));
                                         c.g[V1][0] =
-                                            sx((c.g[A2][0] as u32)
-                                                .wrapping_add(c.g[V1][0] as u32));
+                                            sx((c.g[A2][0] as u32).wrapping_add(c.g[V1][0] as u32));
                                         c.g[A0][0] =
-                                            sx((c.g[A0][0] as u32)
-                                                .wrapping_add(c.g[S0][0] as u32));
-                                        c.g[A1][0] =
-                                            c.lw((c.g[V1][0] as u32).wrapping_add(0xb8));
+                                            sx((c.g[A0][0] as u32).wrapping_add(c.g[S0][0] as u32));
+                                        c.g[A1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xb8));
                                         c.g[V0][0] = c.lw(c.g[A0][0] as u32);
                                         c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[A1][0]);
-                                        c.g[V1][0] =
-                                            c.lw((c.g[A2][0] as u32).wrapping_add(0x84));
+                                        c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x84));
                                         c.g[A1][0] = c.lw(c.g[A0][0] as u32);
-                                        c.g[A0][0] =
-                                            c.lw((c.g[V1][0] as u32).wrapping_add(0x7c));
+                                        c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x7c));
                                         call_ptr(c, 0x00237140, 0x00129a6c)?;
+                                        c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x850));
                                         c.g[V1][0] =
-                                            c.lw((c.g[GP][0] as u32).wrapping_sub(0x850));
-                                        c.g[V1][0] =
-                                            sx((c.g[V1][0] as u32)
-                                                .wrapping_add(c.g[S0][0] as u32));
-                                        c.g[A0][0] =
-                                            c.lw((c.g[V1][0] as u32).wrapping_add(0x2eec));
-                                        c.sw(
-                                            (c.g[S1][0] as u32).wrapping_add(0xdf0),
-                                            c.g[V0][0],
-                                        );
+                                            sx((c.g[V1][0] as u32).wrapping_add(c.g[S0][0] as u32));
+                                        c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x2eec));
+                                        c.sw((c.g[S1][0] as u32).wrapping_add(0xdf0), c.g[V0][0]);
                                         let t = true;
-                                        c.sw(
-                                            (c.g[S1][0] as u32).wrapping_add(0xdf4),
-                                            c.g[A0][0],
-                                        );
+                                        c.sw((c.g[S1][0] as u32).wrapping_add(0xdf4), c.g[A0][0]);
                                         if t {
                                             break 'b_129af4;
                                         } else {
@@ -20309,13 +20295,10 @@ pub(crate) async fn ai_create_players_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flo
                             c.g[A3][0] = sx((c.g[S0][0] as u32) << 2);
                             c.g[A1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x850));
                             c.g[V1][0] = sx((c.g[V0][0] as u32).wrapping_add(0xb0));
-                            c.g[V0][0] =
-                                sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                            c.g[V1][0] =
-                                sx((c.g[V1][0] as u32).wrapping_add(c.g[A3][0] as u32));
+                            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
+                            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A3][0] as u32));
                             c.g[A2][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xb8));
-                            c.g[A1][0] =
-                                sx((c.g[A1][0] as u32).wrapping_add(c.g[A3][0] as u32));
+                            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A3][0] as u32));
                             c.g[A0][0] = c.lw(c.g[V1][0] as u32);
                             c.sw((c.g[A0][0] as u32).wrapping_add(0x4), c.g[A2][0]);
                             c.g[V0][0] = c.lw(c.g[V1][0] as u32);
@@ -20446,7 +20429,6 @@ pub(crate) async fn ai_create_players_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flo
     }
     Ok(())
 }
-
 
 /// Native resume of `ai_create_players` (converted from the `entries` body): any entry
 /// other than 0x001298e0, after an unwound callee or event.
@@ -23338,7 +23320,6 @@ pub(crate) async fn ai_init_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flow {
     frame.close(c);
     Ok(())
 }
-
 
 /// Native resume of `oc620_ai_init` (converted from the `entries` body): any entry
 /// other than 0x00128818, after an unwound callee or event.

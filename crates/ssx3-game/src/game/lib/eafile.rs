@@ -434,12 +434,8 @@ pub(crate) mod callee {
     /// `EAC_GetUnpackedSize`, called through the function table.
     pub(crate) const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
 
-
-
-
     /// `iSignalSema` (kernel call stub), called through the function table.
     pub(crate) const I_SIGNAL_SEMA: u32 = 0x0042_3dd0;
-
 
     /// `sceLseek`, called through the function table.
     pub(crate) const SCE_LSEEK: u32 = 0x0042_8168;
