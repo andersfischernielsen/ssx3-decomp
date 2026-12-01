@@ -307,10 +307,9 @@ pub fn native_job(entry: u32) -> Option<JobFn> {
 /// (arguments in `a0..`, the task's gp and stack). The pass must end right
 /// after; the task takes no new pass until the job is over, when `done` runs
 /// (with the job's registers). The job runs up to its first suspension now and
-/// is polled once per frame after that.
+/// is polled by the frame driver after that.
 pub fn start_job(c: &mut Cpu, job: JobFn, done: impl FnOnce(&mut Cpu) + 'static) {
     let tid = m!(c).kernel.current;
-    m!(c).jobs_thread = tid;
     let task = m!(c).kernel.tasks.iter().position(|t| t.thread == tid);
     if let Some(i) = task {
         m!(c).kernel.tasks[i].busy = true;
@@ -318,6 +317,7 @@ pub fn start_job(c: &mut Cpu, job: JobFn, done: impl FnOnce(&mut Cpu) + 'static)
     let mut jobs = std::mem::take(&mut m!(c).jobs);
     jobs.spawn(
         c,
+        tid,
         Some(Box::new(move |c: &mut Cpu| {
             done(c);
             if let Some(i) = task {
@@ -326,6 +326,15 @@ pub fn start_job(c: &mut Cpu, job: JobFn, done: impl FnOnce(&mut Cpu) + 'static)
         })),
         job,
     );
+    jobs.absorb(&mut m!(c).jobs);
+    m!(c).jobs = jobs;
+}
+
+/// Start the main thread's code as a job: the entry of thread 1 (`job` is
+/// registered for it) runs from the next poll, with the registers `boot` set.
+pub fn start_main_job(c: &mut Cpu, job: JobFn) {
+    let mut jobs = std::mem::take(&mut m!(c).jobs);
+    jobs.spawn_idle(c, 1, None, job);
     jobs.absorb(&mut m!(c).jobs);
     m!(c).jobs = jobs;
 }
@@ -341,27 +350,30 @@ pub fn start_job_hook(c: &mut Cpu, target: u32, done: Box<dyn FnOnce(&mut Cpu)>)
     }
 }
 
-/// Poll the running jobs once (a new frame), as the task thread each belongs to.
+/// Poll the jobs, each as the thread that owns it (current and Running while
+/// it is polled, Dormant between polls: nothing schedules a job's thread).
 fn poll_jobs(c: &mut Cpu) {
     if m!(c).jobs.pending() == 0 {
         return;
     }
     let mut jobs = std::mem::take(&mut m!(c).jobs);
     let (cur, open) = (m!(c).kernel.current, m!(c).kernel.step_open);
-    // The jobs run as the task's thread, which is Running while they do (its
-    // pass is over and it is Dormant between polls).
-    let tid = m!(c).jobs_thread;
-    m!(c).kernel.current = tid;
-    if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
-        t.status = Status::Run;
-    }
-    jobs.poll(c);
-    if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
-        if t.status == Status::Run {
-            t.status = Status::Dormant;
+    let frame = m!(c).sched.frames;
+    jobs.poll_at(c, frame, &mut |c, tid, entering| {
+        if entering {
+            m!(c).kernel.current = tid;
+            if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
+                t.status = Status::Run;
+            }
+        } else {
+            if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
+                if t.status == Status::Run {
+                    t.status = Status::Dormant;
+                }
+            }
+            m!(c).kernel.current = cur;
         }
-    }
-    m!(c).kernel.current = cur;
+    });
     m!(c).kernel.step_open = open;
     jobs.absorb(&mut m!(c).jobs);
     m!(c).jobs = jobs;
@@ -450,11 +462,8 @@ fn task_of_sema(c: &mut Cpu, id: i32) -> Option<usize> {
 /// Run the pending task passes and the woken continuation of a task's job, from the
 /// frame driver's top level (nothing nested on the host stack), in thread-id order.
 pub fn run_steps(c: &mut Cpu) {
-    if m!(c).sched.frames != m!(c).jobs_frame {
-        m!(c).jobs_frame = m!(c).sched.frames;
-        poll_jobs(c);
-    }
     loop {
+        poll_jobs(c);
         let k = &m!(c).kernel;
         if k.halted.is_some() {
             return;
@@ -958,6 +967,10 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
     c.cop0[15] = 0x2E20;
     m!(c).hw.vu0.vf[0][3] = 0x3F80_0000;
     m!(c).hw.vu1.vf[0][3] = 0x3F80_0000;
+    // Main is a job when one is registered for its entry: it runs from the first poll.
+    if let Some(job) = native_job(entry) {
+        start_main_job(c, job);
+    }
 }
 
 fn signal_sema(c: &mut Cpu, id: i32, interrupt: bool) {

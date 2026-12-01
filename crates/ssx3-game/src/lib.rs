@@ -174,7 +174,7 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
 /// from `generated/entries.txt`) or a dispatcher-shaped port. A wait anywhere else
 /// is done in place on the host stack.
 pub const NATIVE_THREAD_ENTRIES: &[(u32, &[u32])] = &[
-    (0x0010_0008, &[0x0031_aa8c, 0x003e_35fc]), // main thread (crt0 entry): PS2ExecMan_WaitFrame's wait, EAFile_DelayTicks's (boot)
+    (0x0010_0008, &[]), // the main thread is a job (`NATIVE_JOBS`): no wait unwinds
     (0x0031_ac60, &[]), // PS2ExecMan_WorkerThread: its jobs are async (`NATIVE_JOBS`), no wait unwinds
 ];
 
@@ -189,6 +189,7 @@ pub const TASK_THREAD_ENTRIES: &[(u32, ssx3_ee_rt::task::TaskSpec)] = &[
 /// Calls of these guest functions from the worker run as async jobs on the
 /// executor (`ssx3_ee_rt::exec`) instead of as register-level code.
 pub const NATIVE_JOBS: &[(u32, ssx3_ee_rt::exec::JobFn)] = &[
+    (0x0010_0008, game::bx::mainjob::main_native), // the main thread (crt0's entry)
     (0x0022_ebc8, game::main::gameload::game_module_load_native), // GameModule_Load
     (0x0023_2568, game::main::loadscreens_prestart::init_load_screen_enter_native), // InitLoadScreen_Enter
 ];

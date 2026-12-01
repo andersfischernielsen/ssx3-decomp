@@ -30,9 +30,6 @@ pub struct Machine {
     pub iop: Vec<u8>,
     /// Async jobs (the worker's load chains), polled once per frame.
     pub jobs: ssx3_ee_rt::exec::Executor,
-    pub jobs_frame: u64,
-    /// The task thread the jobs run as (`kernel::start_job`).
-    pub jobs_thread: i32,
 }
 
 impl Machine {
@@ -44,8 +41,6 @@ impl Machine {
             sched: Sched::default(),
             iop: vec![0; 0x20_0000],
             jobs: Default::default(),
-            jobs_frame: 0,
-            jobs_thread: 0,
         }
     }
 }

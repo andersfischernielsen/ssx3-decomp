@@ -434,20 +434,12 @@ pub(crate) mod callee {
     /// `EAC_GetUnpackedSize`, called through the function table.
     pub(crate) const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
 
-    /// `SetAlarm` (kernel call stub), called through the function table.
-    pub(crate) const SET_ALARM: u32 = 0x0042_3b20;
 
-    /// `CreateSema` (kernel call stub), called through the function table.
-    pub(crate) const CREATE_SEMA: u32 = 0x0042_3da0;
 
-    /// `DeleteSema` (kernel call stub), called through the function table.
-    pub(crate) const DELETE_SEMA: u32 = 0x0042_3db0;
 
     /// `iSignalSema` (kernel call stub), called through the function table.
     pub(crate) const I_SIGNAL_SEMA: u32 = 0x0042_3dd0;
 
-    /// `WaitSema` (kernel call stub), called through the function table.
-    pub(crate) const WAIT_SEMA: u32 = 0x0042_3de0;
 
     /// `sceLseek`, called through the function table.
     pub(crate) const SCE_LSEEK: u32 = 0x0042_8168;
@@ -6172,108 +6164,23 @@ pub fn ea_file_alarm_handler(c: &mut Cpu) {
     })
 }
 
-/// `void EAFile_DelayTicks(ticks)` (0x3e35b0): timer-primitive wait.
+/// `void EAFile_DelayTicks(ticks)` (0x3e35b0): wait `ticks` alarm ticks (one tick is
+/// a scanline, a 16-bit count). The clock advances by that time and the events that
+/// fall due on the way are delivered; the caller does not block (the original made a
+/// semaphore, an alarm and slept on it, which needed the caller to be a thread).
 pub fn ea_file_delay_ticks(c: &mut Cpu) {
-    if c.pc != 0x003e35b0 {
-        return ea_file_delay_ticks_resume(c);
+    let target = c.cycles + (c.g[A0][0] & 0xffff) * HSYNC_CYCLES;
+    while c.cycles < target {
+        c.cycles = (c.cycles + 1).max(c.next_event).min(target);
+        if c.cycles >= c.next_event {
+            c.event();
+        }
     }
-    guest(c, |c| {
-        c.cycles += 26;
-        let frame = Frame::open(c, 0x50);
-        c.g[V0][0] = 0x1;
-        frame.save(c, S1, 0x30);
-        c.g[S1][0] = c.g[A0][0] & 0xffff;
-        frame.save(c, S0, 0x40);
-        frame.save_ra(c, 0x20);
-        c.g[A0][0] = c.g[SP][0];
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x4), c.g[V0][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x8), 0);
-        c.g[RA][0] = sx(0x003e_35dc);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x14), 0);
-        call_ptr(c, callee::CREATE_SEMA, 0x003e_35dc)?;
-        c.g[S0][0] = c.g[V0][0];
-        c.g[A1][0] = 0x3e0000;
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3588));
-        c.g[RA][0] = sx(0x003e_35f4);
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, callee::SET_ALARM, 0x003e_35f4)?;
-        c.g[RA][0] = sx(0x003e_35fc);
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, callee::WAIT_SEMA, 0x003e_35fc)?;
-        c.g[RA][0] = sx(0x003e_3604);
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, callee::DELETE_SEMA, 0x003e_3604)?;
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
+    c.pc = c.g[RA][0] as u32;
 }
 
-/// Native resume of `ea_file_delay_ticks` (converted from the `entries` body): any entry
-/// other than 0x003e35b0, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
-fn ea_file_delay_ticks_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x003e35b0 => {
-                    c.cycles += 19;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x50));
-                    c.g[V0][0] = 0x1;
-                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    c.g[S1][0] = c.g[A0][0] & 0xffff;
-                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x40));
-                    c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[RA][0]);
-                    c.g[A0][0] = c.g[SP][0];
-                    c.sw((c.g[SP][0] as u32).wrapping_add(0x4), c.g[V0][0]);
-                    c.sw((c.g[SP][0] as u32).wrapping_add(0x8), 0u64);
-                    c.g[RA][0] = sx(0x003e35dc);
-                    c.sw((c.g[SP][0] as u32).wrapping_add(0x14), 0u64);
-                    call_ptr(c, 0x00423da0, 0x003e35dc)?;
-                    c.g[S0][0] = c.g[V0][0];
-                    c.g[A1][0] = 0x3e0000;
-                    c.g[A2][0] = c.g[S0][0];
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3588));
-                    c.g[RA][0] = sx(0x003e35f4);
-                    c.g[A0][0] = c.g[S1][0];
-                    call_ptr(c, 0x00423b20, 0x003e35f4)?;
-                    c.g[RA][0] = sx(0x003e35fc);
-                    c.g[A0][0] = c.g[S0][0];
-                    call_ptr(c, 0x00423de0, 0x003e35fc)?;
-                    pc = 0x003e35fc;
-                    continue;
-                }
-                0x003e35fc => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x003e3604);
-                    c.g[A0][0] = c.g[S0][0];
-                    call_ptr(c, 0x00423db0, 0x003e3604)?;
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x40));
-                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-                    let t = c.g[RA][0] as u32;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x50));
-                    c.pc = t;
-                    return Ok(());
-                }
-                _ => {
-                    c.jump_out(pc, 0x003e35b0, 0x003e3618);
-                    return Ok(());
-                }
-            }
-        }
-    });
-}
+/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`).
+const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
 
 /// `u32 EAFile_HashName(name, seed)` (0x3e36f8): `h = h * 33 + byte`
 /// (signed bytes) from the last byte of `name` to the first, starting at
@@ -14452,23 +14359,27 @@ pub(crate) mod tests {
         );
     }
 
-    driven!(gen_ea_file_delay_ticks, ee::s14::f_003e35b0__generated);
-
-    driven!(hand_ea_file_delay_ticks, ea_file_delay_ticks);
-
-    /// Timer-primitive wait; tick counts drive the config word.
+    /// The delay moves the clock by `ticks` scanlines, blocks nothing and returns
+    /// to the caller.
     #[test]
-    fn ea_file_delay_ticks_matches() {
-        check(
-            gen_ea_file_delay_ticks,
-            hand_ea_file_delay_ticks,
-            48,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3e_35b0, 0);
-                c.g[A0][0] = [0u32, 1, 0x1e0, 0x1_0000][seed as usize % 4] as u64;
-                c.pc = 0x003e_35b0;
-            },
-        );
+    fn ea_file_delay_ticks_advances_the_clock() {
+        for ticks in [0u64, 1, 0x1e0, 0x1_0005] {
+            let mut c = Cpu::new(
+                Box::<ssx3_ee_rt::platform::NullPlatform>::default(),
+                ssx3_ee_rt::Hooks::DETACHED,
+            );
+            c.hooks.event = |c| {
+                c.next_event = c.cycles + 1_000_000;
+                false
+            };
+            c.cycles = 100;
+            c.next_event = 100;
+            c.g[A0][0] = ticks;
+            c.g[RA][0] = 0x1234;
+            ea_file_delay_ticks(&mut c);
+            assert_eq!(c.cycles, 100 + (ticks & 0xffff) * HSYNC_CYCLES);
+            assert_eq!(c.pc, 0x1234);
+        }
     }
 
     driven!(gen_ea_file_hash_name, ee::s14::f_003e36f8__generated);

@@ -93,10 +93,31 @@ impl Ctx {
         FRAME.with(Cell::get)
     }
 
+    /// Suspend until the next poll.
+    pub fn yield_now(&mut self) -> YieldNow {
+        YieldNow(false)
+    }
+
     /// Suspend until `frames` more frames have been polled (at least one).
     pub fn sleep(&mut self, frames: u64) -> Sleep {
         Sleep {
             until: self.frame() + frames.max(1),
+        }
+    }
+}
+
+/// Suspend until the next poll of the jobs (which comes whenever the frame
+/// driver looks for work again, not once per frame).
+pub struct YieldNow(bool);
+
+impl Future for YieldNow {
+    type Output = ();
+    fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        if self.0 {
+            Poll::Ready(())
+        } else {
+            self.0 = true;
+            Poll::Pending
         }
     }
 }
@@ -126,7 +147,12 @@ struct Job {
     fut: Fut,
     regs: Regs,
     done: Option<Done>,
+    /// What the owner uses to identify the job (the kernel: its thread id).
+    tag: i32,
 }
+
+/// Called around each poll of a job: `(machine, tag, entering)`.
+pub type Around<'a> = &'a mut dyn FnMut(&mut Cpu, i32, bool);
 
 #[derive(Default)]
 pub struct Executor {
@@ -144,20 +170,32 @@ impl Executor {
     pub fn spawn<F: Future<Output = ()> + 'static>(
         &mut self,
         c: &mut Cpu,
+        tag: i32,
         done: Option<Done>,
         f: impl FnOnce(Ctx) -> F,
     ) {
-        let job = Job {
+        self.spawn_idle(c, tag, done, f);
+        let i = self.jobs.len() - 1;
+        FRAME.with(|f| f.set(self.frame));
+        if Self::step(&mut self.jobs[i], c, &mut |_, _, _| {}) {
+            self.jobs.remove(i);
+        }
+    }
+
+    /// Like [`Executor::spawn`], but the job first runs at the next poll.
+    pub fn spawn_idle<F: Future<Output = ()> + 'static>(
+        &mut self,
+        c: &mut Cpu,
+        tag: i32,
+        done: Option<Done>,
+        f: impl FnOnce(Ctx) -> F,
+    ) {
+        self.jobs.push(Job {
             fut: Box::pin(f(Ctx(PhantomData))),
             regs: Regs::of(c),
             done,
-        };
-        self.jobs.push(job);
-        let i = self.jobs.len() - 1;
-        FRAME.with(|f| f.set(self.frame));
-        if Self::step(&mut self.jobs[i], c) {
-            self.jobs.remove(i);
-        }
+            tag,
+        });
     }
 
     /// Jobs not finished yet.
@@ -170,16 +208,23 @@ impl Executor {
         self.jobs.append(&mut other.jobs);
     }
 
-    /// One frame: poll every job once, in spawn order; finished jobs go.
+    /// Poll every job once, in spawn order, at frame number `frame`; finished
+    /// jobs go. `around` runs before and after each poll.
+    pub fn poll_at(&mut self, c: &mut Cpu, frame: u64, around: Around) {
+        self.frame = frame;
+        FRAME.with(|f| f.set(frame));
+        self.jobs.retain_mut(|j| !Self::step(j, c, around));
+    }
+
+    /// One frame: [`Executor::poll_at`] the next frame number.
     pub fn poll(&mut self, c: &mut Cpu) {
-        self.frame += 1;
-        FRAME.with(|f| f.set(self.frame));
-        self.jobs.retain_mut(|j| !Self::step(j, c));
+        self.poll_at(c, self.frame + 1, &mut |_, _, _| {});
     }
 
     /// Poll one job on `c` with its registers; true when it finished.
-    fn step(j: &mut Job, c: &mut Cpu) -> bool {
+    fn step(j: &mut Job, c: &mut Cpu, around: Around) -> bool {
         let host = Regs::of(c);
+        around(c, j.tag, true);
         j.regs.load(c);
         let prev = CPU.with(|p| p.replace(c));
         let mut cx = Context::from_waker(Waker::noop());
@@ -192,6 +237,7 @@ impl Executor {
             }
         }
         host.load(c);
+        around(c, j.tag, false);
         CPU.with(|p| p.set(prev));
         ready
     }
@@ -217,7 +263,7 @@ mod tests {
         let mut ex = Executor::new();
         c.g[16][0] = 100;
         let l = log.clone();
-        ex.spawn(&mut c, None, |mut cx| async move {
+        ex.spawn(&mut c, 0, None, |mut cx| async move {
             for i in 0..3u64 {
                 cx.cpu().g[16][0] += 1;
                 l.borrow_mut().push((cx.frame(), i, cx.cpu().g[16][0]));
@@ -243,6 +289,7 @@ mod tests {
             let (l, d) = (log.clone(), log.clone());
             ex.spawn(
                 &mut c,
+                0,
                 Some(Box::new(move |_| d.borrow_mut().push(100 + n))),
                 |mut cx| async move {
                     l.borrow_mut().push(n);
