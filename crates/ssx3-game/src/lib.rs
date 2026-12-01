@@ -186,6 +186,12 @@ pub const TASK_THREAD_ENTRIES: &[(u32, ssx3_ee_rt::task::TaskSpec)] = &[
     (0x0031_ac60, game::bx::memblockman::WORKER_TASK), // PS2ExecMan_WorkerThread
 ];
 
+/// Calls of these guest functions from the worker run as async jobs on the
+/// executor (`ssx3_ee_rt::exec`) instead of as register-level code.
+pub const NATIVE_JOBS: &[(u32, ssx3_ee_rt::exec::JobFn)] = &[
+    (0x0022_ebc8, game::main::gameload::game_module_load_native), // GameModule_Load
+];
+
 /// Threads that only park on a semaphore nobody signals any more (their
 /// libraries are native): `StartThread` of them does nothing.
 pub const INERT_THREAD_ENTRIES: &[u32] = &[

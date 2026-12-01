@@ -268,6 +268,8 @@ struct Task {
     spec: TaskSpec,
     pending: u32,
     ended: bool,
+    /// A native job started by this task's pass is still running: no new pass.
+    busy: bool,
 }
 
 static TASK_ENTRIES: std::sync::Mutex<Vec<(u32, TaskSpec)>> = std::sync::Mutex::new(Vec::new());
@@ -277,6 +279,92 @@ pub fn register_task(entry: u32, spec: TaskSpec) {
     let mut v = TASK_ENTRIES.lock().unwrap();
     v.retain(|(e, _)| *e != entry);
     v.push((entry, spec));
+}
+
+/// An async job: what a task pass hands to the executor instead of calling
+/// a guest function (`ssx3_ee_rt::exec`).
+pub use ssx3_ee_rt::exec::JobFn;
+
+static NATIVE_JOBS: std::sync::Mutex<Vec<(u32, JobFn)>> = std::sync::Mutex::new(Vec::new());
+
+/// Calls of the guest function at `entry` from a task pass run as `job`.
+pub fn register_native_job(entry: u32, job: JobFn) {
+    let mut v = NATIVE_JOBS.lock().unwrap();
+    v.retain(|(e, _)| *e != entry);
+    v.push((entry, job));
+}
+
+pub fn native_job(entry: u32) -> Option<JobFn> {
+    NATIVE_JOBS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(e, _)| *e == entry)
+        .map(|(_, j)| *j)
+}
+
+/// Start `job` for the running task pass with the registers as they are now
+/// (arguments in `a0..`, the task's gp and stack). The pass must end right
+/// after; the task takes no new pass until the job is over, when `done` runs
+/// (with the job's registers). The job runs up to its first suspension now and
+/// is polled once per frame after that.
+pub fn start_job(c: &mut Cpu, job: JobFn, done: impl FnOnce(&mut Cpu) + 'static) {
+    let tid = m!(c).kernel.current;
+    m!(c).jobs_thread = tid;
+    let task = m!(c).kernel.tasks.iter().position(|t| t.thread == tid);
+    if let Some(i) = task {
+        m!(c).kernel.tasks[i].busy = true;
+    }
+    let mut jobs = std::mem::take(&mut m!(c).jobs);
+    jobs.spawn(
+        c,
+        Some(Box::new(move |c: &mut Cpu| {
+            done(c);
+            if let Some(i) = task {
+                m!(c).kernel.tasks[i].busy = false;
+            }
+        })),
+        job,
+    );
+    jobs.absorb(&mut m!(c).jobs);
+    m!(c).jobs = jobs;
+}
+
+/// `Hooks::start_job`: start the job registered for `target`, if there is one.
+pub fn start_job_hook(c: &mut Cpu, target: u32, done: Box<dyn FnOnce(&mut Cpu)>) -> bool {
+    match native_job(target) {
+        Some(job) => {
+            start_job(c, job, done);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Poll the running jobs once (a new frame), as the task thread each belongs to.
+fn poll_jobs(c: &mut Cpu) {
+    if m!(c).jobs.pending() == 0 {
+        return;
+    }
+    let mut jobs = std::mem::take(&mut m!(c).jobs);
+    let (cur, open) = (m!(c).kernel.current, m!(c).kernel.step_open);
+    // The jobs run as the task's thread, which is Running while they do (its
+    // pass is over and it is Dormant between polls).
+    let tid = m!(c).jobs_thread;
+    m!(c).kernel.current = tid;
+    if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
+        t.status = Status::Run;
+    }
+    jobs.poll(c);
+    if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
+        if t.status == Status::Run {
+            t.status = Status::Dormant;
+        }
+    }
+    m!(c).kernel.current = cur;
+    m!(c).kernel.step_open = open;
+    jobs.absorb(&mut m!(c).jobs);
+    m!(c).jobs = jobs;
 }
 
 fn task_spec(entry: u32) -> Option<TaskSpec> {
@@ -362,6 +450,10 @@ fn task_of_sema(c: &mut Cpu, id: i32) -> Option<usize> {
 /// Run the pending task passes and the woken continuation of a task's job, from the
 /// frame driver's top level (nothing nested on the host stack), in thread-id order.
 pub fn run_steps(c: &mut Cpu) {
+    if m!(c).sched.frames != m!(c).jobs_frame {
+        m!(c).jobs_frame = m!(c).sched.frames;
+        poll_jobs(c);
+    }
     loop {
         let k = &m!(c).kernel;
         if k.halted.is_some() {
@@ -380,6 +472,7 @@ pub fn run_steps(c: &mut Cpu) {
             .filter(|(_, t)| {
                 t.pending > 0
                     && !t.ended
+                    && !t.busy
                     && k.threads
                         .get(&t.thread)
                         .is_some_and(|x| x.status == Status::Dormant)
@@ -1208,6 +1301,7 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                     spec,
                     pending: 0,
                     ended: false,
+                    busy: false,
                 });
                 ret(c, id as i64);
                 return;

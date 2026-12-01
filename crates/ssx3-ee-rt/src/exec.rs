@@ -1,14 +1,18 @@
 //! A small single-threaded executor for the game's sequential load chains
 //! (`docs/plans/single-loop.md`, milestone A).
 //!
-//! A chain is an `async fn` that never holds the [`Cpu`] across an `.await`:
-//! it reaches it through [`Ctx::with`], which only works while [`Executor::poll`]
-//! is running. The only suspension point is [`Ctx::sleep`] (whole frames). There
-//! are no wakers: the frame driver polls every job once per frame.
+//! A job is an `async fn` over a [`Ctx`]. It reaches the machine through
+//! [`Ctx::cpu`], which borrows the context, so the compiler rejects a `&mut Cpu`
+//! kept across an `.await`. Each job owns a register file ([`Regs`]): it is
+//! swapped in while the job is polled and out again afterwards, so a body that
+//! keeps its locals in registers survives a suspension. The only suspension
+//! point is [`Ctx::sleep`] (whole frames). There are no wakers: the frame driver
+//! polls every job once per frame.
 
 use crate::cpu::Cpu;
 use std::cell::Cell;
 use std::future::Future;
+use std::marker::PhantomData;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
@@ -17,30 +21,80 @@ thread_local! {
     static FRAME: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Handle to the machine for the job being polled. Zero-sized and `Copy`.
+/// The register state a job owns.
 #[derive(Clone, Copy)]
-pub struct Ctx;
+pub struct Regs {
+    g: [[u64; 2]; 32],
+    hi: [u64; 2],
+    lo: [u64; 2],
+    sa: u32,
+    f: [u32; 32],
+    facc: u32,
+    fcr31: u32,
+    pc: u32,
+    depth: u32,
+}
+
+impl Regs {
+    pub fn of(c: &Cpu) -> Self {
+        Self {
+            g: c.g,
+            hi: c.hi,
+            lo: c.lo,
+            sa: c.sa,
+            f: c.f,
+            facc: c.facc,
+            fcr31: c.fcr31,
+            pc: c.pc,
+            depth: c.depth,
+        }
+    }
+
+    pub fn load(&self, c: &mut Cpu) {
+        c.g = self.g;
+        c.hi = self.hi;
+        c.lo = self.lo;
+        c.sa = self.sa;
+        c.f = self.f;
+        c.facc = self.facc;
+        c.fcr31 = self.fcr31;
+        c.pc = self.pc;
+        c.depth = self.depth;
+    }
+}
+
+/// Handle to the machine for the job being polled. Not `Copy`: [`Ctx::cpu`]
+/// and every `.await` on a `Ctx` method need it exclusively.
+pub struct Ctx(PhantomData<*mut ()>);
 
 impl Ctx {
-    /// Run `f` on the machine. Never nest, never keep the reference past `f`.
-    pub fn with<R>(self, f: impl FnOnce(&mut Cpu) -> R) -> R {
-        let p = CPU.with(|p| p.replace(std::ptr::null_mut()));
-        assert!(!p.is_null(), "Ctx::with outside Executor::poll, or nested");
-        // SAFETY: `poll` set the pointer from a live `&mut Cpu` and gets it
-        // back below; it is cleared while `f` runs, so no second borrow exists.
-        let r = f(unsafe { &mut *p });
-        CPU.with(|q| q.set(p));
-        r
+    /// The machine, while a job is being polled.
+    pub fn cpu(&mut self) -> &mut Cpu {
+        let p = CPU.with(Cell::get);
+        assert!(!p.is_null(), "Ctx::cpu outside Executor::poll");
+        // SAFETY: `poll` set the pointer from a live `&mut Cpu` that outlives the
+        // poll, and one job runs at a time; the returned borrow is tied to
+        // `&mut self`, so it cannot live across an `.await` on this context.
+        unsafe { &mut *p }
+    }
+
+    /// The machine as a raw pointer that is not tied to this borrow, for the
+    /// register-level bodies that keep `c` across an `.await`. It is the same
+    /// `Cpu` on every poll, and the body must not touch `c` while suspended.
+    /// Typed code uses [`Ctx::cpu`]; this goes as the bodies become typed.
+    pub fn raw(&mut self) -> *mut Cpu {
+        let p = CPU.with(Cell::get);
+        assert!(!p.is_null(), "Ctx::raw outside Executor::poll");
+        p
     }
 
     /// The frame number being polled.
-    pub fn frame(self) -> u64 {
+    pub fn frame(&self) -> u64 {
         FRAME.with(Cell::get)
     }
 
-    /// Suspend until `frames` more frames have been polled (0: resume at the
-    /// next poll, like a yield).
-    pub fn sleep(self, frames: u64) -> Sleep {
+    /// Suspend until `frames` more frames have been polled (at least one).
+    pub fn sleep(&mut self, frames: u64) -> Sleep {
         Sleep {
             until: self.frame() + frames.max(1),
         }
@@ -62,7 +116,17 @@ impl Future for Sleep {
     }
 }
 
-type Job = Pin<Box<dyn Future<Output = ()>>>;
+/// What a native job is registered as: a constructor of its future.
+pub type JobFn = fn(Ctx) -> Pin<Box<dyn Future<Output = ()>>>;
+
+type Fut = Pin<Box<dyn Future<Output = ()>>>;
+type Done = Box<dyn FnOnce(&mut Cpu)>;
+
+struct Job {
+    fut: Fut,
+    regs: Regs,
+    done: Option<Done>,
+}
 
 #[derive(Default)]
 pub struct Executor {
@@ -75,9 +139,25 @@ impl Executor {
         Self::default()
     }
 
-    /// Start a job. It first runs at the next [`Executor::poll`].
-    pub fn spawn<F: Future<Output = ()> + 'static>(&mut self, f: impl FnOnce(Ctx) -> F) {
-        self.jobs.push(Box::pin(f(Ctx)));
+    /// Start a job with the registers of `c` as they are now, and run it up to
+    /// its first suspension. `done` runs (with the job's registers) when it ends.
+    pub fn spawn<F: Future<Output = ()> + 'static>(
+        &mut self,
+        c: &mut Cpu,
+        done: Option<Done>,
+        f: impl FnOnce(Ctx) -> F,
+    ) {
+        let job = Job {
+            fut: Box::pin(f(Ctx(PhantomData))),
+            regs: Regs::of(c),
+            done,
+        };
+        self.jobs.push(job);
+        let i = self.jobs.len() - 1;
+        FRAME.with(|f| f.set(self.frame));
+        if Self::step(&mut self.jobs[i], c) {
+            self.jobs.remove(i);
+        }
     }
 
     /// Jobs not finished yet.
@@ -85,15 +165,35 @@ impl Executor {
         self.jobs.len()
     }
 
+    /// Take over the jobs of `other` (spawned while this executor was polled).
+    pub fn absorb(&mut self, other: &mut Executor) {
+        self.jobs.append(&mut other.jobs);
+    }
+
     /// One frame: poll every job once, in spawn order; finished jobs go.
     pub fn poll(&mut self, c: &mut Cpu) {
         self.frame += 1;
         FRAME.with(|f| f.set(self.frame));
-        CPU.with(|p| p.set(c));
+        self.jobs.retain_mut(|j| !Self::step(j, c));
+    }
+
+    /// Poll one job on `c` with its registers; true when it finished.
+    fn step(j: &mut Job, c: &mut Cpu) -> bool {
+        let host = Regs::of(c);
+        j.regs.load(c);
+        let prev = CPU.with(|p| p.replace(c));
         let mut cx = Context::from_waker(Waker::noop());
-        self.jobs
-            .retain_mut(|j| j.as_mut().poll(&mut cx).is_pending());
+        let ready = j.fut.as_mut().poll(&mut cx).is_ready();
         CPU.with(|p| p.set(std::ptr::null_mut()));
+        j.regs = Regs::of(c);
+        if ready {
+            if let Some(d) = j.done.take() {
+                d(c);
+            }
+        }
+        host.load(c);
+        CPU.with(|p| p.set(prev));
+        ready
     }
 }
 
@@ -111,47 +211,54 @@ mod tests {
     }
 
     #[test]
-    fn job_runs_across_frames_and_sees_the_machine() {
+    fn job_runs_across_frames_with_its_own_registers() {
         let mut c = cpu();
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut ex = Executor::new();
+        c.g[16][0] = 100;
         let l = log.clone();
-        ex.spawn(|cx| async move {
+        ex.spawn(&mut c, None, |mut cx| async move {
             for i in 0..3u64 {
-                cx.with(|c| c.g[8][0] += 1);
-                l.borrow_mut().push((cx.frame(), i));
+                cx.cpu().g[16][0] += 1;
+                l.borrow_mut().push((cx.frame(), i, cx.cpu().g[16][0]));
                 cx.sleep(2).await;
             }
         });
+        // The host's own register is untouched between polls.
+        c.g[16][0] = 7;
         for _ in 0..8 {
             ex.poll(&mut c);
+            assert_eq!(c.g[16][0], 7);
         }
-        assert_eq!(c.g[8][0], 3);
-        assert_eq!(*log.borrow(), vec![(1, 0), (3, 1), (5, 2)]);
+        assert_eq!(*log.borrow(), vec![(0, 0, 101), (2, 1, 102), (4, 2, 103)]);
         assert_eq!(ex.pending(), 0);
     }
 
     #[test]
-    fn jobs_poll_in_spawn_order() {
+    fn jobs_poll_in_spawn_order_and_done_runs_once() {
         let mut c = cpu();
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut ex = Executor::new();
         for n in 0..3 {
-            let l = log.clone();
-            ex.spawn(|cx| async move {
-                l.borrow_mut().push(n);
-                cx.sleep(1).await;
-                l.borrow_mut().push(n + 10);
-            });
+            let (l, d) = (log.clone(), log.clone());
+            ex.spawn(
+                &mut c,
+                Some(Box::new(move |_| d.borrow_mut().push(100 + n))),
+                |mut cx| async move {
+                    l.borrow_mut().push(n);
+                    cx.sleep(1).await;
+                    l.borrow_mut().push(n + 10);
+                },
+            );
         }
         ex.poll(&mut c);
         ex.poll(&mut c);
-        assert_eq!(*log.borrow(), vec![0, 1, 2, 10, 11, 12]);
+        assert_eq!(*log.borrow(), vec![0, 1, 2, 10, 100, 11, 101, 12, 102]);
     }
 
     #[test]
     #[should_panic(expected = "outside Executor::poll")]
-    fn with_outside_poll_panics() {
-        Ctx.with(|_| ());
+    fn cpu_outside_poll_panics() {
+        Ctx(PhantomData).cpu();
     }
 }

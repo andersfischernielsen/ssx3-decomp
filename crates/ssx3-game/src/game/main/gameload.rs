@@ -5110,6 +5110,808 @@ pub(crate) fn game_module_load_body(c: &mut Cpu) -> Flow {
     Ok(())
 }
 
+/// `cGame_load` as a registered job (`NATIVE_JOBS`).
+pub fn game_module_load_native(
+    mut cx: ssx3_ee_rt::exec::Ctx,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+    Box::pin(async move {
+        if game_module_load_job(&mut cx).await.is_err() {
+            let c = cx.cpu();
+            let pc = c.pc;
+            (c.hooks.fatal)(c, pc, "GameModule_Load job unwound");
+        }
+    })
+}
+
+/// `cGame_load` as a job (`ssx3_ps2::kernel::register_native_job`): the body of
+/// `game_module_load_body`, with the AI set-up awaited and the preload wait a
+/// frame sleep instead of an unwinding wait.
+pub(crate) async fn game_module_load_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flow {
+    let c = unsafe { &mut *cx.raw() };
+    // 0x22ebc8: frame, saves, first progress steps, locale, script engine.
+    c.cycles += 52;
+    let frame = Frame::open(c, 0xb0);
+    c.g[V0][0] = c.lw(gml_gp(c, 0x2a74));
+    frame.save(c, S1, 0x90);
+    c.g[S1][0] = c.g[A0][0];
+    c.lwc1(12, gml_gp_sub(c, 0x51c0));
+    frame.save(c, S0, 0xa0);
+    gml_set(c, A0, gml_r(c, V0).wrapping_add(0x38));
+    frame.save(c, S2, 0x80);
+    gml_set(c, S0, gml_r(c, S1).wrapping_add(GAME_BX_NASH));
+    frame.save(c, S3, 0x70);
+    gml_set(c, S2, gml_gp(c, 0x2898));
+    frame.save(c, S5, 0x50);
+    c.g[S3][0] = 0x530000;
+    frame.save(c, S6, 0x40);
+    gml_set(c, S5, gml_r(c, S1).wrapping_add(GAME_TRANSITION_MAN));
+    frame.save(c, S7, 0x30);
+    gml_set(c, S6, gml_r(c, S1).wrapping_add(GAME_SPLASH_MAN));
+    frame.save(c, FP, 0x20);
+    c.g[S7][0] = 0x480000;
+    frame.save(c, S4, 0x60);
+    frame.save_ra(c, 0x10);
+    c.g[FP][0] = 0x480000;
+    call_ptr(c, LOAD_PROGRESS_BEGIN, 0x0022_ec24)?; // (appman + 0x38, 13.2)
+    c.g[A0][0] = c.lw(gml_gp(c, 0x2a74));
+    c.g[AT][0] = 0x422e_0000;
+    c.mtc1(1, 12);
+    gml_set(c, A0, gml_r(c, A0).wrapping_add(0x38));
+    call_ptr(c, LOAD_PROGRESS_SET, 0x0022_ec38)?; // 43.5
+    c.g[V0][0] = c.lw(gml_gp_sub(c, 0x848));
+    c.g[A0][0] = c.lw(gml_r(c, V0).wrapping_add(0x8c));
+    call_ptr(c, 0x0019_5de0, 0x0022_ec44)?; // locale
+                                            // Graphics manager virtual (slot at +0x160/+0x164 of its vtable).
+    c.g[A2][0] = c.lw(gml_gp_sub(c, 0x854));
+    c.g[A1][0] = 0;
+    c.g[V0][0] = c.lw(gml_r(c, A2).wrapping_add(0x10d8));
+    c.g[A0][0] = c.lh(gml_r(c, V0).wrapping_add(0x160));
+    c.g[V1][0] = c.lw(gml_r(c, V0).wrapping_add(0x164));
+    let method = gml_r(c, V1);
+    gml_set(c, A0, gml_r(c, A2).wrapping_add(gml_r(c, A0)));
+    call_ptr(c, method, 0x0022_ec60)?;
+    c.g[A0][0] = c.lw(gml_gp_sub(c, 0x84c));
+    c.sw(gml_r(c, S1).wrapping_add(GAME_IS_STREAM_PAUSED), 0);
+    c.sw(gml_r(c, S1).wrapping_add(GAME_FLUSH_STREAMER), 0);
+    call_ptr(c, 0x0027_8358, 0x0022_ec70)?; // cSSXScriptEngine_Load
+                                            // The 168-byte grid ("Nash"): `new` result in v0.
+    gml_new(c, 0xa8, 0x4a_0000u32.wrapping_add(0x2a58), 0, 0x0022_ec88)?;
+    c.g[T1][0] = u64::MAX;
+    c.g[V1][0] = c.g[V0][0];
+    c.g[A0][0] = 1;
+
+    // The grid constructor (inlined): three nested one-pass loops that clear
+    // 0x14-byte entries. The state lives in registers; every back edge checks
+    // for events (an unwind resumes at the loop head).
+    let mut head = 0x0022_ec98u32;
+    loop {
+        match head {
+            0x0022_ec98 => {
+                c.cycles += 4;
+                gml_set(c, T0, gml_r(c, A0).wrapping_sub(1));
+                gml_set(c, A3, gml_r(c, V1).wrapping_add(0x50));
+                c.g[A0][0] = 1;
+                head = 0x0022_eca8;
+            }
+            0x0022_eca8 => {
+                c.cycles += 4;
+                gml_set(c, A2, gml_r(c, A0).wrapping_sub(1));
+                gml_set(c, A1, gml_r(c, V1).wrapping_add(0x28));
+                c.g[A0][0] = 1;
+                head = 0x0022_ecb8;
+            }
+            0x0022_ecb8 => {
+                c.cycles += 7;
+                c.sw(gml_r(c, V1).wrapping_add(0x10), 0);
+                gml_set(c, A0, gml_r(c, A0).wrapping_sub(1));
+                let again = c.g[A0][0] != c.g[T1][0];
+                gml_set(c, V1, gml_r(c, V1).wrapping_add(0x14));
+                if again {
+                    if back_edge_unwinds(c, 0x0022_ecb8) {
+                        return Ok(());
+                    }
+                    head = 0x0022_ecb8;
+                } else {
+                    head = 0x0022_ecd4;
+                }
+            }
+            0x0022_ecd4 => {
+                c.cycles += 3;
+                c.g[A0][0] = c.g[A2][0];
+                let again = c.g[A0][0] != c.g[T1][0];
+                c.g[V1][0] = c.g[A1][0];
+                if again {
+                    if back_edge_unwinds(c, 0x0022_eca8) {
+                        return Ok(());
+                    }
+                    head = 0x0022_eca8;
+                } else {
+                    head = 0x0022_ece0;
+                }
+            }
+            0x0022_ece0 => {
+                c.cycles += 3;
+                c.g[A0][0] = c.g[T0][0];
+                let again = c.g[A0][0] != c.g[T1][0];
+                c.g[V1][0] = c.g[A3][0];
+                if again {
+                    if back_edge_unwinds(c, 0x0022_ec98) {
+                        return Ok(());
+                    }
+                    head = 0x0022_ec98;
+                } else {
+                    break;
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    // 0x22ecec: register the grid, debug font, game comm.
+    c.cycles += 21;
+    c.sw(gml_r(c, S0), c.g[V0][0]); // self->BXNash = grid
+    c.sw(gml_r(c, V0).wrapping_add(0xa0), 0);
+    c.sw(gml_r(c, V0).wrapping_add(0xa4), 0);
+    call_ptr(c, BE_GET_BE, 0x0022_ecfc)?;
+    c.g[A1][0] = 0;
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, BE_GET_INTERFACE, 0x0022_ed08)?; // interface 0
+    gml_new(c, 0x84, 0x48_0000u32.wrapping_sub(0x4ab8), 0, 0x0022_ed20)?;
+    c.g[A1][0] = 0x48_0000;
+    c.g[A0][0] = c.g[V0][0];
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4aa8));
+    c.g[A2][0] = 0;
+    call_ptr(c, 0x0039_15e8, 0x0022_ed34)?; // cFont_cFont (debug font)
+    c.g[A0][0] = c.lw(gml_gp_sub(c, 0x204)); // cGameComm_mGameComm
+    let no_game_comm = c.g[A0][0] == 0;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_DEBUG_FONT), c.g[V0][0]);
+    if !no_game_comm {
+        c.cycles += 2; // 0x22ed40
+        call_ptr(c, 0x0025_8448, 0x0022_ed48)?; // cGameComm_syncGame
+    }
+
+    // 0x22ed48: stream, occlusion, world, lights, scripts, crowds, particles.
+    c.cycles += 143;
+    call_ptr(c, BE_GET_BE, 0x0022_ed50)?;
+    c.g[A1][0] = 9;
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, BE_GET_INTERFACE, 0x0022_ed5c)?;
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0014_bd98, 0x0022_ed64)?;
+    c.g[A0][0] = c.g[S2][0]; // the bucket manager (gp + 0x2898)
+    c.g[A1][0] = 9;
+    call_ptr(c, 0x0035_49e0, 0x0022_ed70)?; // cBucketMan_init
+    c.g[A1][0] = 1;
+    c.g[A0][0] = c.g[S2][0];
+    call_ptr(c, 0x0035_5260, 0x0022_ed7c)?; // cBucketMan_setsortflag
+    c.g[A0][0] = 0x4c_0000;
+    gml_set(c, A0, gml_r(c, A0).wrapping_add(0x5830));
+    call_ptr(c, 0x0016_c918, 0x0022_ed88)?; // cCameraTriggerMan_init
+    call_ptr(c, 0x0024_2d10, 0x0022_ed90)?; // cStreamPause_construct
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0x2000_0000;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4a90));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0x114;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_STREAM_PAUSE), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_edac)?; // OcclusionMan
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0024_2500, 0x0022_edb4)?;
+    c.g[A1][0] = 0x4a_0000;
+    c.g[A2][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_add(0x2a60));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0x18;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_OCCLUSION_MAN), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_edd0)?; // World
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x003a_6688, 0x0022_edd8)?; // cWorld_cWorld
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0x2000_0000;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4a80));
+    c.g[A0][0] = 0x32a0;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_WORLD), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_edf4)?; // WorldLightMan
+    c.g[A1][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_BX_NASH));
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x002f_5180, 0x0022_ee00)?;
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0x2000_0000;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4a70));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0x498;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_WORLD_LIGHT_MAN), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_ee1c)?; // WScriptMan
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0030_87d0, 0x0022_ee24)?;
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0x2000_0000;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4a60));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0x2720;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_WSCRIPT_MAN), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_ee40)?; // CrowdMan2d
+    c.g[A0][0] = c.g[V0][0];
+    CROWD_MAN_2D_CTOR.call(c, 0x0022_ee48)?;
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0x2000_0000;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4a50));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0x9c4;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_CROWD_MAN_2D), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_ee64)?; // CrowdMan3d
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0034_3a68, 0x0022_ee6c)?;
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0x2000_0000;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4a40));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0x10;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_CROWD_MAN_3D), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_ee88)?; // MultiParticleMan
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0035_79c8, 0x0022_ee90)?;
+    c.g[A1][0] = 0x48_0000;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4a28));
+    c.g[A0][0] = 0x10;
+    c.g[A2][0] = 0x2000_0000;
+    c.sw(
+        gml_r(c, S1).wrapping_add(GAME_MULTI_PARTICLE_MAN),
+        c.g[V0][0],
+    );
+    call_ptr(c, OPERATOR_NEW, 0x0022_eeac)?; // InstancesMan
+    c.g[A1][0] = 0x80;
+    c.g[A0][0] = c.g[V0][0];
+    c.g[A2][0] = 0x40;
+    call_ptr(c, 0x0035_1030, 0x0022_eebc)?; // cWScriptCompile_parseKeywords
+    c.g[A0][0] = 0x50_0000;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_INSTANCE_MAN), c.g[V0][0]);
+    gml_set(c, A0, gml_r(c, A0).wrapping_add(0x47f8));
+    call_ptr(c, 0x0038_acd0, 0x0022_eecc)?; // cIrradianceDataBase_Load
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0x2000_0000;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x6580));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0x10;
+    call_ptr(c, OPERATOR_NEW, 0x0022_eee4)?; // LoadIndicator
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x001f_30c0, 0x0022_eeec)?;
+    c.g[A1][0] = 0x4a_0000;
+    c.g[A2][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_add(0x2a68));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 8;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_LOAD_INDICATOR), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_ef08)?; // BigFile
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0031_6898, 0x0022_ef10)?;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_TRACK_BIG_FILE), c.g[V0][0]);
+    c.g[A0][0] = c.g[S1][0];
+    call_ptr(c, 0x0022_f6b0, 0x0022_ef1c)?; // cGame_loadTrack
+    c.g[A1][0] = 0x4a_0000;
+    c.g[A2][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_add(0x2a70));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0x688;
+    call_ptr(c, OPERATOR_NEW, 0x0022_ef34)?; // Replay
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0026_efb8, 0x0022_ef3c)?;
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4a18));
+    c.g[A0][0] = 1;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_REPLAY), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_ef58)?; // FXLoader
+    c.g[A0][0] = c.g[V0][0];
+    c.g[A1][0] = 0;
+    call_ptr(c, 0x002d_bd10, 0x0022_ef64)?;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_FX_LOADER), c.g[V0][0]);
+    c.g[A1][0] = 7;
+    c.g[V0][0] = c.lw(gml_gp_sub(c, 0x848));
+    c.g[A0][0] = c.lw(gml_r(c, V0).wrapping_add(0x78));
+    call_ptr(c, BE_GET_INTERFACE, 0x0022_ef78)?; // network interface
+    c.g[V0][0] = c.lw(gml_r(c, S3).wrapping_add(0x4b30)); // bIsNetworkGame
+    let is_network = c.g[V0][0] != 0;
+    gml_set(c, A0, gml_r(c, S3).wrapping_add(0x4b30));
+    if is_network {
+        // 0x22ef84: the input-sync queue length from the latency.
+        c.cycles += 25;
+        c.g[V0][0] = c.lw(gml_gp_sub(c, 0x204));
+        c.g[A1][0] = 0x48_0000;
+        c.g[V1][0] = c.lw(gml_gp_sub(c, 0x848));
+        gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4a08));
+        c.lwc1(1, gml_r(c, V0).wrapping_add(0x120));
+        c.cvt_s_w(1, 1);
+        c.lwc1(0, gml_r(c, A0).wrapping_add(0x10));
+        c.lwc1(2, gml_r(c, V1).wrapping_add(0x14));
+        c.g[A0][0] = 0x44;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        c.mul_s(1, 1, 2);
+        c.add_s(0, 0, 1);
+        c.div_s(0, 0, 2);
+        c.cvt_w_s(1, 0);
+        c.mfc1(16, 1);
+        gml_set(c, S0, gml_r(c, S0).wrapping_add(2));
+        call_ptr(c, OPERATOR_NEW, 0x0022_efcc)?; // InputSync
+        c.g[V1][0] = c.lw(gml_gp_sub(c, 0x204));
+        c.g[A0][0] = c.g[V0][0];
+        c.g[A1][0] = c.g[S0][0];
+        c.g[A2][0] = c.lw(gml_r(c, V1).wrapping_add(0x120));
+        call_ptr(c, 0x0023_7060, 0x0022_efe0)?; // cInputSync_cInputSync
+        c.sw(gml_r(c, S1).wrapping_add(GAME_INPUT_SYNC), c.g[V0][0]);
+    } else {
+        c.cycles += 4; // 0x22efe8
+        call_ptr(c, 0x0031_77f0, 0x0022_eff0)?; // BXrand
+        c.g[A0][0] = c.g[V0][0];
+        call_ptr(c, 0x0023_7cb0, 0x0022_eff8)?; // GMsrand
+    }
+
+    // 0x22eff8: the AI, playback manager, replay init.
+    c.cycles += 14;
+    c.g[A1][0] = 0x4a_0000;
+    c.g[A2][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_add(0x2a78));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0xd0;
+    call_ptr(c, OPERATOR_NEW, 0x0022_f010)?; // AI
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0012_86a0, 0x0022_f018)?; // cAI_cAI
+    c.sw(gml_r(c, S1).wrapping_add(GAME_AI), c.g[V0][0]);
+    c.g[V1][0] = c.lw(gml_r(c, V0).wrapping_add(0xcc));
+    c.g[A0][0] = c.lh(gml_r(c, V1).wrapping_add(0x10));
+    c.g[A1][0] = c.lw(gml_r(c, V1).wrapping_add(0x14));
+    let ai_method = gml_r(c, A1);
+    gml_set(c, A0, gml_r(c, V0).wrapping_add(gml_r(c, A0)));
+    if ai_method == 0x0012_8818 {
+        crate::game::ai::ai::ai_init_job(cx).await?;
+    } else {
+        call_ptr(c, ai_method, 0x0022_f030)?; // AI vtable slot 2
+    }
+    c.cycles += 24; // 0x22f030
+    c.g[A0][0] = c.lw(gml_gp(c, 0x2a74));
+    c.g[AT][0] = 0x425c_0000;
+    c.mtc1(1, 12);
+    gml_set(c, A0, gml_r(c, A0).wrapping_add(0x38));
+    call_ptr(c, LOAD_PROGRESS_SET, 0x0022_f044)?; // 55
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0x2000_0000;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x49f8));
+    c.g[A0][0] = 0x7c;
+    call_ptr(c, OPERATOR_NEW, 0x0022_f05c)?; // PlaybackMan
+    c.g[A1][0] = 0x28;
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0026_c458, 0x0022_f068)?;
+    c.g[A0][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_REPLAY));
+    c.sw(gml_r(c, S1).wrapping_add(GAME_PLAYBACK_MAN), c.g[V0][0]);
+    call_ptr(c, 0x0026_f180, 0x0022_f074)?; // cReplay_init
+    c.g[V0][0] = c.lw(gml_gp_sub(c, 0x848));
+    c.g[A1][0] = 5;
+    c.g[A0][0] = c.lw(gml_r(c, V0).wrapping_add(0x78));
+    call_ptr(c, BE_GET_INTERFACE, 0x0022_f084)?; // save interface
+    c.g[S4][0] = c.lw(gml_gp_sub(c, 0x1ec8)); // cBESaveInterface_bDoReplay
+    let replay = c.g[S4][0] != 0;
+    c.g[S2][0] = c.g[V0][0];
+    if replay {
+        game_module_load_replay_setup(c)?;
+    }
+
+    // 0x22f184: the view manager (the player count, or 1 for network games).
+    c.cycles += 3;
+    c.g[V0][0] = c.lw(gml_r(c, S3).wrapping_add(0x4b30));
+    let is_network = c.g[V0][0] != 0;
+    gml_set(c, A1, gml_r(c, S7).wrapping_sub(0x49e8));
+    if is_network {
+        c.cycles += 7; // 0x22f190
+        c.g[A0][0] = 0x38;
+        c.g[A2][0] = 0x2000_0000;
+        c.g[A3][0] = 0;
+        call_ptr(c, OPERATOR_NEW, 0x0022_f1a0)?;
+        c.g[A0][0] = c.g[V0][0];
+        c.g[A1][0] = 1;
+    } else {
+        c.cycles += 7; // 0x22f1ac
+        c.g[A0][0] = 0x38;
+        c.g[A2][0] = 0x2000_0000;
+        c.g[A3][0] = 0;
+        call_ptr(c, OPERATOR_NEW, 0x0022_f1bc)?;
+        c.g[V1][0] = 0x53_0000;
+        c.g[A0][0] = c.g[V0][0];
+        c.g[A1][0] = c.lw(gml_r(c, V1).wrapping_add(0x5bfc)); // player count
+    }
+    c.cycles += 6; // 0x22f1c8
+    GAME_VIEW_MAN_CTOR.call(c, 0x0022_f1d0)?;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_VIEW_MAN), c.g[V0][0]);
+    c.g[V0][0] = c.lw(gml_r(c, S3).wrapping_add(0x4b30));
+    let is_network = c.g[V0][0] != 0;
+    gml_set(c, V1, gml_r(c, S3).wrapping_add(0x4b30));
+    let mut chase_camera = false;
+    if !is_network {
+        c.cycles += 1; // 0x22f20c
+        c.g[A1][0] = 0x4a_0000;
+    } else {
+        c.cycles += 3; // 0x22f1e0
+        c.g[V0][0] = c.lw(gml_r(c, V1).wrapping_add(8)); // bIsHost
+        let is_host = c.g[V0][0] != 0;
+        c.g[A1][0] = 0x4a_0000;
+        if !is_host {
+            chase_camera = true;
+        }
+    }
+    if chase_camera {
+        // Joined client: aim the chase camera at the second player's rider.
+        c.cycles += 4; // 0x22f1ec
+        c.g[V0][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_AI));
+        c.g[V0][0] = c.lw(gml_r(c, V0).wrapping_add(0x44));
+        let no_second_player = c.g[V0][0] == 0;
+        c.g[A1][0] = 0;
+        if !no_second_player {
+            c.cycles += 1; // 0x22f1fc
+            c.g[A1][0] = c.lw(gml_r(c, V0).wrapping_add(0x18));
+        }
+        c.cycles += 3; // 0x22f200
+        c.g[V0][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_VIEW_MAN));
+        c.g[A0][0] = c.lw(gml_r(c, V0).wrapping_add(4));
+        call_ptr(c, 0x0015_edc8, 0x0022_f20c)?;
+        c.cycles += 1; // 0x22f20c
+        c.g[A1][0] = 0x4a_0000;
+    }
+
+    // 0x22f210: menu system, menu graphics, tables.
+    c.cycles += 36;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_add(0x2a80));
+    c.g[A0][0] = 0x68;
+    call_ptr(c, OPERATOR_NEW, 0x0022_f224)?; // MenuSys
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x002c_c018, 0x0022_f22c)?; // cMenuSys_cMenuSys
+    c.g[V1][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_DEBUG_FONT));
+    c.g[A0][0] = 0x48_0000;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_MENU_SYS), c.g[V0][0]);
+    gml_set(c, A0, gml_r(c, A0).wrapping_sub(0x49d8));
+    c.sw(gml_r(c, V0).wrapping_add(0x58), c.g[V1][0]);
+    c.g[A1][0] = 0x100;
+    c.g[V1][0] = c.lw(gml_gp_sub(c, 0x848));
+    c.g[A2][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_MENU_SYS));
+    c.g[V0][0] = c.lw(gml_r(c, V1).wrapping_add(0xb0));
+    c.sw(gml_r(c, A2).wrapping_add(0x5c), c.g[V0][0]);
+    call_ptr(c, 0x003e_18c8, 0x0022_f258)?; // FILE_load("menu.ssh")
+    c.g[T2][0] = c.lw(gml_gp_sub(c, 0x854));
+    c.g[S0][0] = c.g[V0][0];
+    c.g[A1][0] = c.lw(gml_r(c, S0).wrapping_add(0x14));
+    c.g[A2][0] = 0x4a_0000;
+    c.g[V1][0] = c.lw(gml_r(c, T2).wrapping_add(0x10d8));
+    gml_set(c, A2, gml_r(c, A2).wrapping_add(0x2a88));
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, S0).wrapping_add(gml_r(c, A1)));
+    c.g[A0][0] = c.lh(gml_r(c, V1).wrapping_add(0x170));
+    c.g[T0][0] = 1;
+    c.g[V0][0] = c.lw(gml_r(c, V1).wrapping_add(0x174));
+    c.g[T1][0] = u64::MAX;
+    let load_texture = gml_r(c, V0);
+    gml_set(c, A0, gml_r(c, T2).wrapping_add(gml_r(c, A0)));
+    call_ptr(c, load_texture, 0x0022_f290)?; // graphics vslot: texture from .ssh
+    c.g[V1][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_MENU_SYS));
+    c.sw(gml_r(c, S1).wrapping_add(GAME_BOX_TEXTURE_ID), c.g[V0][0]);
+    let no_file = c.g[S0][0] == 0;
+    c.sw(gml_r(c, V1).wrapping_add(0x60), c.g[V0][0]);
+    if !no_file {
+        c.cycles += 2; // 0x22f2a0
+        c.g[A0][0] = c.g[S0][0];
+        call_ptr(c, 0x0031_7e98, 0x0022_f2a8)?; // cMemMan_free
+    }
+    c.cycles += 8; // 0x22f2a8
+    c.g[A0][0] = c.lw(gml_gp(c, 0x2a74));
+    c.g[S3][0] = c.g[S6][0];
+    c.g[AT][0] = 0x42ba_0000;
+    c.mtc1(1, 12);
+    c.g[S2][0] = c.g[S5][0];
+    gml_set(c, A0, gml_r(c, A0).wrapping_add(0x38));
+    c.g[S0][0] = 0;
+    call_ptr(c, LOAD_PROGRESS_SET, 0x0022_f2c8)?; // 93
+
+    // 0x22f2c8: two transition managers and two splash managers.
+    loop {
+        c.cycles += 26;
+        c.g[A3][0] = 0;
+        c.g[A0][0] = 0x84;
+        gml_set(c, A1, gml_r(c, FP).wrapping_sub(0x49c0));
+        c.g[A2][0] = 0;
+        call_ptr(c, OPERATOR_NEW, 0x0022_f2dc)?;
+        c.g[A2][0] = c.g[S0][0];
+        c.g[A0][0] = c.g[V0][0];
+        c.g[A1][0] = 3;
+        call_ptr(c, 0x002e_4228, 0x0022_f2ec)?; // cTransitionMan(3, i)
+        c.sw(gml_r(c, S2), c.g[V0][0]);
+        c.g[A0][0] = 0x1030;
+        c.g[V0][0] = 0x48_0000;
+        c.g[A2][0] = 0;
+        gml_set(c, A1, gml_r(c, V0).wrapping_sub(0x49b0));
+        c.g[A3][0] = 0;
+        call_ptr(c, OPERATOR_NEW, 0x0022_f308)?;
+        gml_set(c, S2, gml_r(c, S2).wrapping_add(4));
+        c.g[A2][0] = c.g[S0][0];
+        c.g[A0][0] = c.g[V0][0];
+        c.g[A1][0] = 2;
+        gml_set(c, S0, gml_r(c, S0).wrapping_add(1));
+        call_ptr(c, 0x002f_3550, 0x0022_f320)?; // cSplashManager(2, i)
+        c.sw(gml_r(c, S3), c.g[V0][0]);
+        c.g[V0][0] = (c.g[S0][0] < 2) as u64;
+        let again = c.g[V0][0] != 0;
+        gml_set(c, S3, gml_r(c, S3).wrapping_add(4));
+        if !again {
+            break;
+        }
+        if back_edge_unwinds(c, 0x0022_f2c8) {
+            return Ok(());
+        }
+    }
+
+    // 0x22f330: cut-scene transitions, flags, snow, audio, the UI engine.
+    c.cycles += 126;
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x49a0));
+    c.g[A0][0] = 0x48;
+    call_ptr(c, OPERATOR_NEW, 0x0022_f348)?;
+    c.g[A1][0] = 3;
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x002e_a670, 0x0022_f354)?; // cCutSceneTransitionMan
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4988));
+    c.g[A0][0] = 0x1718;
+    c.sw(
+        gml_r(c, S1).wrapping_add(GAME_CUTSCENE_TRANSITION_MAN),
+        c.g[V0][0],
+    );
+    call_ptr(c, OPERATOR_NEW, 0x0022_f370)?;
+    c.g[A1][0] = 2;
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0034_c428, 0x0022_f37c)?; // cFlagManager
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4978));
+    c.g[A0][0] = 0x60;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_FLAG_MANAGER), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_f398)?;
+    c.g[A1][0] = 2;
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x002e_5920, 0x0022_f3a4)?; // cSnowFall
+    c.g[A0][0] = c.lw(gml_gp(c, 0x410)); // gSSXAudio
+    c.sw(gml_r(c, S1).wrapping_add(GAME_UPDATE_TICK), 0);
+    c.sw(gml_r(c, S1).wrapping_add(GAME_SNOW_FALL), c.g[V0][0]);
+    call_ptr(c, 0x0028_62a8, 0x0022_f3b4)?; // cSSXAudio_InGameLoad
+    c.g[A0][0] = c.lw(gml_gp(c, 0x2a74));
+    c.g[AT][0] = 0x42c6_0000;
+    c.mtc1(1, 12);
+    gml_set(c, A0, gml_r(c, A0).wrapping_add(0x38));
+    call_ptr(c, LOAD_PROGRESS_SET, 0x0022_f3c8)?; // 99
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4968));
+    c.g[A0][0] = 0x70;
+    call_ptr(c, OPERATOR_NEW, 0x0022_f3e0)?; // UIEngine
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0039_7b08, 0x0022_f3e8)?;
+    c.g[A0][0] = c.lw(gml_gp_sub(c, 0x848));
+    c.g[V1][0] = 0x48_0000;
+    c.sw(gml_r(c, S1).wrapping_add(GAME_UI), c.g[V0][0]);
+    gml_set(c, A1, gml_r(c, V1).wrapping_sub(0x4958));
+    c.g[V1][0] = c.lw(gml_r(c, A0).wrapping_add(0x8c)); // FELocale
+    c.g[A0][0] = 0x48_0000;
+    c.sw(gml_r(c, V0).wrapping_add(0x10), c.g[V1][0]);
+    gml_set(c, V1, gml_r(c, A0).wrapping_sub(0x4958));
+    // The 11-byte name D_0047B6A8 is copied to the stack (unaligned 8 + 3).
+    c.ldl(6, gml_r(c, V1).wrapping_add(7));
+    c.ldr(6, gml_r(c, V1));
+    c.g[A3][0] = c.lb(gml_r(c, V1).wrapping_add(8));
+    c.g[V0][0] = c.lb(gml_r(c, V1).wrapping_add(9));
+    c.sdl(6, sp(c).wrapping_add(7));
+    c.sdr(6, sp(c));
+    c.sb(sp(c).wrapping_add(8), c.g[A3][0]);
+    c.sb(sp(c).wrapping_add(9), c.g[V0][0]);
+    c.g[A2][0] = c.lb(gml_r(c, V1).wrapping_add(0xa));
+    c.sb(sp(c).wrapping_add(0xa), c.g[A2][0]);
+    c.g[A0][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_UI));
+    call_ptr(c, 0x0039_7c40, 0x0022_f438)?; // cUIEngine_loadFile
+    c.g[A1][0] = 0x48_0000;
+    c.g[A0][0] = 0x1c;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4948));
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    call_ptr(c, OPERATOR_NEW, 0x0022_f450)?; // OVUIInput (data)
+    c.g[V1][0] = 0x47_0000;
+    c.g[T0][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_UI));
+    gml_set(c, V1, gml_r(c, V1).wrapping_sub(0x2e30));
+    c.sb(gml_r(c, V0).wrapping_add(4), 0);
+    c.sw(gml_r(c, V0).wrapping_add(8), c.g[V1][0]); // cFEInput vtable
+    c.g[A1][0] = 0x48_0000;
+    c.sw(gml_r(c, V0).wrapping_add(0x18), 0);
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4938));
+    c.sw(gml_r(c, V0).wrapping_add(0xc), 0);
+    c.g[A2][0] = 0;
+    c.sw(gml_r(c, V0).wrapping_add(0x10), 0);
+    c.g[A3][0] = 0;
+    c.sw(gml_r(c, V0).wrapping_add(0x14), 0);
+    c.g[A0][0] = 8;
+    c.sw(gml_r(c, T0).wrapping_add(0xc), c.g[V0][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_f490)?; // OVUISound
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x001a_2f38, 0x0022_f498)?;
+    c.g[V1][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_UI));
+    c.g[A1][0] = 0x48_0000;
+    c.g[T0][0] = c.lw(gml_gp_sub(c, 0x848));
+    c.g[A3][0] = 0;
+    c.sw(gml_r(c, V1).wrapping_add(0x14), c.g[V0][0]);
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4928));
+    c.g[A0][0] = 0xc98;
+    c.g[A2][0] = 0;
+    c.g[V1][0] = c.lw(gml_r(c, T0).wrapping_add(0x88)); // Fonts
+    c.g[V0][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_UI));
+    c.sw(gml_r(c, V0).wrapping_add(8), c.g[V1][0]);
+    call_ptr(c, OPERATOR_NEW, 0x0022_f4c8)?; // cOVStateHUD1P
+    c.g[A1][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_UI));
+    c.g[A0][0] = c.g[V0][0];
+    c.g[A2][0] = 0;
+    call_ptr(c, 0x001e_9a30, 0x0022_f4d8)?;
+    c.g[V1][0] = c.lw(gml_r(c, V0).wrapping_add(0x1c));
+    c.g[A0][0] = 0xffff_ffff_ffff_c0ff;
+    c.g[A1][0] = c.g[V0][0];
+    c.g[V1][0] &= c.g[A0][0];
+    c.g[V1][0] |= 0x500; // mode 5
+    c.sw(gml_r(c, V0).wrapping_add(0x1c), c.g[V1][0]);
+    c.g[A0][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_UI));
+    gml_set(c, A0, gml_r(c, A0).wrapping_add(0x18));
+    call_ptr(c, 0x0039_f238, 0x0022_f4fc)?; // cUIStateStack_pushExplicit
+                                            // The state machine fields start cleared; `cGameState_mpGame = self`.
+    for off in [
+        0x204, 0x1fc, 0x200, 0x20c, 0x208, 0x218, 0x214, 0x210, 0x21c,
+    ] {
+        c.sw(gml_r(c, S1).wrapping_add(off), 0);
+    }
+    let no_replay = c.g[S4][0] == 0;
+    c.sw(gml_gp_sub(c, 0x488), c.g[S1][0]);
+    // 1: `cGame_setState(self, a1, 0, 0)` (0x22f598); 2: with a1 = 10 (0x22f5ac).
+    let set_state: u32;
+    if no_replay {
+        c.cycles += 4; // 0x22f540: preload state 10 and wait for it
+        c.g[A0][0] = c.g[S1][0];
+        c.g[A1][0] = 0xa;
+        call_ptr(c, 0x0023_1278, 0x0022_f54c)?; // cGame_setPreloadState
+        loop {
+            c.cycles += 8; // 0x22f550
+            c.g[A0][0] = c.g[S1][0];
+            call_ptr(c, 0x0023_0f40, 0x0022_f558)?; // cGame_updateState
+            c.g[A0][0] = 0;
+            cx.sleep(1).await; // EAThread_Yield(0): let the frame run
+            c.g[A0][0] = c.g[S1][0];
+            call_ptr(c, 0x0023_12d8, 0x0022_f568)?; // cGame_isPreloadedStateReady
+            let not_ready = c.g[V0][0] == 0;
+            c.g[A0][0] = c.lw(gml_gp_sub(c, 0x204));
+            if !not_ready {
+                break;
+            }
+            if back_edge_unwinds(c, 0x0022_f550) {
+                return Ok(());
+            }
+        }
+        c.cycles += 2; // 0x22f570
+        let no_game_comm = c.g[A0][0] == 0;
+        c.g[V0][0] = 0x53_0000;
+        if !no_game_comm {
+            c.cycles += 3; // 0x22f578
+            call_ptr(c, 0x0025_86b0, 0x0022_f580)?; // cGameComm_syncWait
+            c.g[V0][0] = 0x53_0000;
+        }
+        c.cycles += 4; // 0x22f584
+        gml_set(c, V0, gml_r(c, V0).wrapping_add(0x5bc8));
+        c.g[V1][0] = c.lb(gml_r(c, V0).wrapping_add(0x49));
+        let flag = c.g[V1][0] != 0;
+        c.g[A0][0] = c.g[S1][0];
+        if !flag {
+            c.cycles += 1; // 0x22f594
+            c.g[A1][0] = 0xa;
+            set_state = 1;
+        } else {
+            set_state = 2;
+        }
+    } else {
+        c.cycles += 6; // 0x22f528: replay: hand the replay its seed, start state 0x10
+        c.g[A0][0] = c.lw(gml_r(c, S1).wrapping_add(GAME_REPLAY));
+        c.g[A1][0] = c.lw(gml_gp(c, 0x394));
+        call_ptr(c, 0x0026_f898, 0x0022_f534)?;
+        c.g[A0][0] = c.g[S1][0];
+        c.g[A1][0] = 0x10;
+        set_state = 1;
+    }
+    if set_state == 1 {
+        c.cycles += 5; // 0x22f598
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        call_ptr(c, 0x0023_1250, 0x0022_f5a4)?; // cGame_setState
+        c.g[A1][0] = 0x48_0000;
+    } else {
+        c.cycles += 5; // 0x22f5ac
+        c.g[A1][0] = 0xa;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        call_ptr(c, 0x0023_1250, 0x0022_f5bc)?;
+        c.g[A1][0] = 0x48_0000;
+    }
+
+    // 0x22f5c0: the three object nodes with their managers.
+    c.cycles += 59;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4918));
+    c.g[A0][0] = 0x14;
+    call_ptr(c, OPERATOR_NEW, 0x0022_f5d4)?; // AIVisualEffectsMan node
+    c.g[S0][0] = c.g[V0][0];
+    c.g[A1][0] = 6;
+    c.g[A0][0] = c.g[S0][0];
+    call_ptr(c, 0x0035_4648, 0x0022_f5e4)?; // cObjNode_cObjNode1
+    c.g[V1][0] = 0x48_0000;
+    gml_set(c, V1, gml_r(c, V1).wrapping_sub(0x34a0));
+    c.sw(gml_r(c, S0).wrapping_add(0xc), c.g[V1][0]);
+    call_ptr(c, 0x002f_0390, 0x0022_f5f4)?; // cAIVisualEffectsMan_construct
+    c.sw(gml_r(c, S1).wrapping_add(GAME_AI_VFX_MAN), c.g[S0][0]);
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x4900));
+    c.sw(gml_r(c, S0).wrapping_add(0x10), c.g[V0][0]);
+    c.g[A0][0] = 0x14;
+    call_ptr(c, OPERATOR_NEW, 0x0022_f614)?; // VisualEffectsMan node
+    c.g[S0][0] = c.g[V0][0];
+    c.g[A1][0] = 3;
+    c.g[A0][0] = c.g[S0][0];
+    call_ptr(c, 0x0035_4648, 0x0022_f624)?;
+    c.g[V1][0] = 0x48_0000;
+    gml_set(c, V1, gml_r(c, V1).wrapping_sub(0x2f90));
+    c.sw(gml_r(c, S0).wrapping_add(0xc), c.g[V1][0]);
+    call_ptr(c, 0x002f_0510, 0x0022_f634)?; // cVisualEffectsMan_construct
+    c.sw(gml_r(c, S1).wrapping_add(GAME_VFX_MAN), c.g[S0][0]);
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    gml_set(c, A1, gml_r(c, A1).wrapping_sub(0x48e8));
+    c.sw(gml_r(c, S0).wrapping_add(0x10), c.g[V0][0]);
+    c.g[A0][0] = 0x14;
+    call_ptr(c, OPERATOR_NEW, 0x0022_f654)?; // SSXStatsMan node
+    c.g[S0][0] = c.g[V0][0];
+    c.g[A1][0] = 4;
+    c.g[A0][0] = c.g[S0][0];
+    call_ptr(c, 0x0035_4648, 0x0022_f664)?;
+    c.g[V1][0] = 0x48_0000;
+    gml_set(c, V1, gml_r(c, V1).wrapping_sub(0x3518));
+    c.sw(gml_r(c, S0).wrapping_add(0xc), c.g[V1][0]);
+    call_ptr(c, 0x002d_2100, 0x0022_f674)?; // SSXStatsMan construct
+    c.sw(gml_r(c, S1).wrapping_add(GAME_STATS_MAN), c.g[S0][0]);
+    c.sw(gml_r(c, S0).wrapping_add(0x10), c.g[V0][0]);
+    frame.restore(c, S0, 0xa0);
+    frame.restore(c, S1, 0x90);
+    frame.restore(c, S2, 0x80);
+    frame.restore(c, S3, 0x70);
+    frame.restore(c, S4, 0x60);
+    frame.restore(c, S5, 0x50);
+    frame.restore(c, S6, 0x40);
+    frame.restore(c, S7, 0x30);
+    frame.restore(c, FP, 0x20);
+    frame.restore_ra(c, 0x10);
+    frame.close(c);
+    Ok(())
+}
+
 /// The `cCrowdMan2d` and `cGameViewMan` constructors: the two
 /// direct (same-shard) calls of `cGame_load`.
 pub(crate) const CROWD_MAN_2D_CTOR: Callee = Callee {
