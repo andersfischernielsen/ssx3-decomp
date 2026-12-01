@@ -54,36 +54,85 @@ equivalence is defined anew (step 1) before anything changes.
 | Worktree on `main` | ✅ |
 | 1 Acceptance | ✅ `tools/accept.py record/compare`, `SSX3_STATE_LOG` |
 | 2 `frame()` step | ✅ `Engine::step` runs the main thread on the driver's stack; it unwinds at `PS2ExecMan_WaitFrame` and re-enters there; boundaries inside in-place waits are made up (`Sched::host_frames`) |
-| 3 SND | ✅ the mixer round runs as a frame step: `SND_EeThread` is a *step thread* (`kernel::register_step_entry`, `STEP_THREAD_ENTRIES`); the SIF handler's `iSignalSema` only wakes it, and `kernel::run_steps` runs the round from the top of the frame driver loop when nothing is nested and no thread is inside a lock. No preemption, no mutex wait for the round. The round is still guest code (a hand port); a command queue for game-thread SND calls is not done. `SSX3_SND_THREAD=1` keeps the old priority schedule (the gate uses it). Acceptance: `tools/accept.py` (race, 4 scenarios without halts; screenshots differ by sub-frame jitter only, 2nd/6, same clock) |
+| 3 SND | ✅ the mixer round runs as a frame step: `SND_EeThread` is a *step thread* (`kernel::register_step_entry`, `STEP_THREAD_ENTRIES`); the SIF handler's `iSignalSema` only wakes it, and `kernel::run_steps` runs the round from the top of the frame driver loop when nothing is nested and no thread is inside a lock. No preemption, no mutex wait for the round. The round is still guest code (a hand port); a command queue for game-thread SND calls is not done. (The old priority schedule, `SSX3_SND_THREAD=1`, is gone.) Acceptance: `tools/accept.py` (race, 4 scenarios without halts; screenshots differ by sub-frame jitter only, 2nd/6, same clock) |
 | 4 Worker and loading | ✅ the worker (0x31ac60) is a step thread like SND: woken by its job semaphore, run from the frame driver loop, no priority preemption. Race RAM at exit and 2 scenarios are identical to the SND-step run. Jobs are still guest functions. The VSync thread (0x31ac08) cannot be a step: it has to preempt main (tried: the picture is wrong) |
 | 5 Main's waits | ✅ `DelayTicks` etc. wait in place (the machine idles on main's frames) |
-| 6 Delete | 🟡 `threads.rs`, `threads_switcher.rs`, `corosensei` and the `StackSwitcher` deleted. The scheduler and the thread/semaphore syscalls stay while guest code calls them: main (the game loop), VSync and four threads that park once are still guest threads (main and VSync cannot be steps: VSync must preempt main). They go when the code that creates and waits on them is ported to Rust (the game-logic residue) |
+| 6a Threads that park once | ✅ the four (`INERT_THREAD_ENTRIES`: libkernl helper, `EAFile_CdReadThread`, libcdvd callback, `Renderer_DmaKickThread`) are never run: `StartThread` leaves them dormant (`SSX3_PARK_THREADS=1`, which ran them, is gone). `tools/accept.py`: state logs identical, screenshots identical |
+| 5b Main's boot waits resumable | ✅ `EAFile_DelayTicks`'s wait (0x3e35fc) is a main-thread resume site: the chain `ssx_SystemInit` → `EAFile_Startup` → `EAFile_Init` → `EAFile_CdInit` → `EAFile_CdScanDir`/`EAFile_CdReset` → `EAFile_DelayTicks` has resume arms (return points added to `generated/entries.txt`; native `_resume` bodies by `tools/resume_port.py`; `CdReset`/`CdScanDir` split like the twin). `SSX3_TRACE_INPLACE=1` logs every wait that stays on the host stack: the main thread has none in the replay and the nine event runs; the byte gate is unchanged |
+| 5c Worker's load chains resumable | ✅ `THREAD_yieldticks`' wait (0x3e5324) is a worker resume site; chains `InitLoadScreen_Enter` → `SSXApp_BootLoad` → `ssx_LoadNetModules`, and `GameModule_Load` → `AI_Init` → `AI_CreatePlayers` → `Rider_Load`, and the worker loop's job-call return have resume arms (`entries.txt`, `resume_port.py`). No thread waits in place in the replay or the nine event runs; gate unchanged |
+| 6b VSync as a step | ✅ `PS2ExecMan_VSyncThread` is a step thread now (`STEP_THREAD_ENTRIES`). What blocked it: main holds a lock (semaphore 8, created with count 1) across its frame wait, and `run_steps` refused to run while any thread held a lock, so the woken VSync step never ran. With main unwound (empty `nest`) nobody is buried below a step, so the lock check is gone: a step that blocks on a held lock waits in place and the holder runs above it. Acceptance (`tools/accept.py`, race replay): same race state at every screenshot (position, rank, clock), only particle jitter differs (worst screenshot 4.25 at two frames of 24); the byte gate (legacy schedule) is unchanged |
+| 6c One schedule | ✅ the byte gate runs on step mode (baseline recorded 2026-11-30 from the step-mode replay; the legacy baseline is kept as `target/gate/base/ds1-legacy.bin`). `SSX3_SND_THREAD` and `SSX3_PARK_THREADS` are removed: VSync, SND and the worker are always steps, the four parking threads always inert. With 5b, 5c and 6b, no in-place wait (a wait there is fatal now) in the race replay, the nine event runs and eight scenarios (a race, a freestyle, an event at each peak, Conquer The Mountain, lodge, fresh card, monkey); none halts. The in-place wait and nested scheduling (`Kernel::nest`, `idle_in_place`, priority) stay as a safety net for paths that no run reaches; a wait there is logged with `SSX3_TRACE_INPLACE=1` |
+| 6 Delete | 🟡 `threads.rs`, `threads_switcher.rs`, `corosensei` and the `StackSwitcher` deleted. The scheduler and the thread/semaphore syscalls stay while guest code calls them: main (the game loop) and the four threads that park once are still guest threads; VSync, SND and the worker are steps. They go when the code that creates and waits on them is ported to Rust (the game-logic residue) |
 | 7 Threads for real | ⬜ not started: needs a profile of the step-mode build first (the SND and worker rounds are the first candidates for another thread, since they now run to completion at the top of the frame) |
+
+## Free of guest threads: milestones (2026-11-30, owner: "complete all of the list overnight")
+
+State before: one schedule (step mode, the gate's baseline); VSync, SND and the worker are
+step *threads* (a context, a guest stack and a semaphore each, created by guest code with
+`CreateThread`/`StartThread`); main is a guest thread that unwinds at its waits; the kernel
+still emulates threads, semaphores, alarms and the scheduler (`nest`, `idle_in_place`,
+priority). All game code is hand-written Rust, but the ports are register-level translations
+that still call the kernel the way the PS2 code did, so what changes is the kernel and its
+users, not "porting from generated". The creators need no rewrite if the kernel recognises
+task entries (`CreateThread`/`StartThread` of them make no thread).
+
+Each milestone is committed on its own, checked with the byte gate (step-mode baseline;
+if only thread-stack words differ, say so and rebaseline), `tools/accept.py` against the
+previous recording, the nine event runs and the eight scenarios of 6c with
+`SSX3_TRACE_INPLACE=1`.
+
+| milestone | what | status |
+| --- | --- | --- |
+| M1 VSync task | `PS2ExecMan_VSyncThread` is a native *task* (`ssx3_ee_rt::task::TaskSpec`, `kernel::register_task`, `TASK_THREAD_ENTRIES`): `StartThread` records `(entry, arg)` and makes no runnable thread; a signal of its semaphore (`task_signal`, like `kick.rs`) counts a pending pass; `run_steps` runs the pass natively (`vsync_task_pass`: `App_VSyncCallback`, or the exit path when `+0x20` is set) at the top of the frame, in thread-id order with the other steps. Acceptance: equivalent (screenshots identical, at most 1 page differs at one frame, 0 at the end); the gate differs only in the VSync thread's stack page (227 bytes at 0x608000), baseline re-recorded with the owner's OK (old one: `ds1-step-m0.bin`) | ✅ |
+| M2 SND task | `SND_EeThread` is a kernel task (`SND_TASK`): one pass = the loop body from the wait's return (`snd_ee_thread_run(c, once)`), the prologue registers set by the task; the semaphore is `state2 + 0x1aa4`. Acceptance: equivalent to M1 (screenshots identical, 1 page at the last frame); gate differs in 2 bytes of the SND thread's stack and one byte at 0xE7C204 (cycle-dependent); baseline re-recorded (owner's OK; previous: `ds1-m1.bin`) | ✅ |
+| M3 Worker as a job runner | `PS2ExecMan_WorkerThread` is a kernel task (`WORKER_TASK`): a signal of the job semaphore (`this + 0x14044`) starts a pass natively; the pass's own `WaitSema` ends it (`wait_sema` intercept); a job that blocks at a resumable wait (`THREAD_yieldticks`, 5c) leaves its continuation in the thread record, resumed like a step thread when woken; a new pass starts only when the previous one is over. `STEP_THREAD_ENTRIES` is gone: no thread is created or scheduled for VSync, SND or the worker. Acceptance: equivalent to M2 (0 pages at the last frame, screenshots identical), nine events and eight scenarios: no halt, no in-place wait; gate differs in 4 bytes of the worker's stack; baseline re-recorded (previous: `ds1-m2.bin`) | ✅ |
+| M4 Main is `frame()` | ✅ main runs on the frame driver's stack and unwinds at its registered waits (`PS2ExecMan_WaitFrame`, boot delays) back to `run_frame`, which is the engine's frame step; nothing schedules it (cooperative, no priority, no preemption, no nested waits). The thread record that remains for it is its saved context (the continuation `run_current_native` re-enters), not a scheduler entity | ✅ |
+| M5 Native semaphores | ✅ semaphores are native counters (`Sema`) with a waiter list; the only waiters are continuations (main, a worker job); tasks take their signals before they reach the counter (`task_signal`) and their own loop wait ends the pass; `Sema.owner`/lock bookkeeping is gone. The thread and semaphore *syscalls* stay as the API the EA thread library ports and mutexes call (~170k `WaitSema`/`SignalSema` per replay, three mutex families and main's frame wait): they are thin handlers on these counters. A mutex is not a no-op: main holds semaphore 8 across its frame wait | ✅ |
+| M6 Delete | ✅ deleted: `nest`, `idle_owners`, `held`, `on_stack`, `order`, `Sema.owner`, `idle_in_place`, `leave_stack`, the nested scheduling loop in `switch_to`, `best_eligible`, priority scheduling and preemption, `SSX3_TRACE_INPLACE`, the step-entry registry. A wait that is not a resume site and, in the booted game, a `StartThread` of an unregistered entry halt the machine with a message. What remains is inherent or test scaffolding: `Thread`/`Context` records are the saved continuations of main and a worker job and the id registry for the thread API (`ReferThreadStatus`, `GetThreadId`, `WakeupThread`); `reschedule` picks main when nothing else is pending; `host_threads=false` (unit-test machines, where a blocking call unwinds the function under test: about 30 event-delivery tests across the units depend on it, tried and kept) with the generic `trampoline` it needs |
 
 Result: the byte-identical gate still passes (the final RAM of the race replay is
 identical to the old baseline) with every thread native.
 
-## How the native kernel works
+## Profiling
 
-- Every guest thread (main included) runs on the frame driver's host stack, nested:
-  `run_native` runs a thread until it blocks, exits, or is replaced.
-- A thread that blocks at a registered **resume site** (`NATIVE_THREAD_ENTRIES`: the
-  entry and the syscall return addresses where it may unwind) unwinds; its frames are
-  rebuilt by re-entering at the return address. That needs every function between the
-  entry and the wait to be a dispatcher-shaped port or generated code with a resume
-  label (`generated/entries.txt`: return points of the calls on the main thread's
-  chain, and the four loop-top waits).
-- A block anywhere else is a **wait in place**: the thread stays on the stack
-  (`Kernel::nest`) and the machine idles on its frames (`idle_in_place`) until an event
-  wakes it; other threads run nested above it.
-- A thread can only continue when everything above it has unwound
-  (`Kernel::best_eligible`); a native thread that holds a lock (a semaphore created with
-  count 1) is not preempted, so a thread that preempts cannot block on a lock whose
-  holder is buried below it.
-- `run_frame` returns at a VBlank; boundaries that pass inside an in-place wait are
-  made up with immediate frames so the host's frame count stays the guest's.
-- Adding the resume labels moved 3 cycles of block cost to after the wait call in the
-  generated VSync and worker thread bodies; their ports follow it.
+How the numbers in the roadmap's performance section were made (2026-12-01, `SSX3_EVENT=ARA1`, 2400 frames; the race starts at about frame 480):
+
+1. `cargo build --profile profiling --config 'profile.profiling.inherits="game"' --config 'profile.profiling.debug="line-tables-only"' -p ssx3 --bin ssx3-headless` (about 6 minutes; the normal cache is untouched).
+2. `dsymutil target/profiling/ssx3-headless -o target/profiling/ssx3-headless.dSYM` (needed to resolve inlined frames with `atos -i`).
+3. `SSX3_EVENT=ARA1 SSX3_INPUT="450:4000:2000" samply record --save-only --unstable-presymbolicate -o BASE.json.gz -- target/profiling/ssx3-headless 2400`.
+4. `python3 tools/prof_report.py BASE` prints self and inclusive time per function for each thread; the game thread is `ssx3-headless`.
+
+One heavy process at a time. Kernel check: `reschedule`, `run_steps`, `service_events` and the task passes should each stay below 1% of the game thread.
+
+## Next: what is left after M6
+
+1. **Remove the `host_threads=false` unit-test mode and `trampoline`.** The biggest piece of the remaining guest-thread machinery. About 30 event-delivery tests in `difftest/events.rs` depend on it, so they need rewriting to drive the step-mode scheduler directly. A first attempt at removing it failed the gate because it lost the `sched.host_frames` catch-up; do it as its own PR and keep the catch-up.
+2. **Remove the `Thread`/`Context` records.** After step 1 only the id registry and the continuation storage remain; the continuations can become plain per-task state in `kernel.rs`.
+3. **Rewrite the EA thread-library ports without the PS2 thread API.** The last step toward "no PS2 emulation in the codebase": the ports of `CreateThread`, `WaitSema` and the rest become native primitives, and only then can the syscall handlers go. The largest piece with the least payoff on its own, so it comes after 1 and 2.
+
+## How the native kernel works (after M1-M4)
+
+- **Tasks** (`ssx3_ee_rt::task::TaskSpec`, `TASK_THREAD_ENTRIES`): VSync, SND and the worker.
+  `StartThread` of their entry records the argument and makes nothing runnable. A signal of
+  the task's semaphore (`task_signal`, SIF handler, vblank handler or game code) counts a
+  pending pass; the frame driver's `run_steps` runs the pass natively, at the top of the loop,
+  on the driver's stack, in thread-id order, with the task's thread id, gp and a stack of its
+  own. A pass runs to completion (VSync, SND) or to the task's own wait, where `wait_sema`
+  ends it. A worker job that blocks at a resume site leaves its continuation in the thread
+  record (`step = true`) and goes on when woken.
+- **Main** (the crt0 thread) runs on the driver's stack and unwinds at a wait it is
+  registered for (`NATIVE_THREAD_ENTRIES`: the entry and the syscall return addresses where
+  it may unwind). Its frames are rebuilt by re-entering at the return address: every function
+  between the entry and the wait is a dispatcher-shaped port with resume arms
+  (`generated/entries.txt` return points, `tools/resume_port.py`).
+- **Cooperative scheduling**: a running thread keeps the machine until it blocks or exits;
+  `reschedule` then picks the best ready thread (`best_ready`). Nothing preempts, nothing nests
+  on the host stack, nothing waits in place: a wait at a site that is not registered halts the
+  machine with `thread N waits at ra ..., which is not a resume site` and a stack walk of the
+  guest stack (the chain to add return points for).
+- `run_frame` returns at a VBlank.
+- Unit tests run machines in `host_threads = false` mode: a blocking call unwinds the function
+  under test (`c.pc |= UNWIND`); it is test scaffolding, the game never uses it.
 
 ## Step 3 design: the SND round as a frame step
 

@@ -1792,6 +1792,9 @@ pub fn c_game_load_screen_load_pictures_3(c: &mut Cpu) {
 /// `void InitLoadScreen_Enter(void)` (0x00232568): start the boot load,
 /// `cSSXApp_initload(*(gp - 0x848))` (the app object).
 pub fn init_load_screen_enter_load(c: &mut Cpu) {
+    if c.pc != 0x00232568 {
+        return init_load_screen_enter_load_resume(c);
+    }
     guest(c, |c| {
         c.cycles += 8;
         let frame = Frame::open(c, 0x10);
@@ -1802,6 +1805,47 @@ pub fn init_load_screen_enter_load(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
+}
+
+/// Native resume of `init_load_screen_enter_load` (converted from the `entries` body): any entry
+/// other than 0x00232568, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn init_load_screen_enter_load_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x00232568 => {
+                    c.cycles += 5;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
+                    c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
+                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+                    c.g[RA][0] = sx(0x0023257c);
+                    call_ptr(c, 0x002282d0, 0x0023257c)?;
+                    pc = 0x0023257c;
+                    continue;
+                }
+                0x0023257c => {
+                    c.cycles += 3;
+                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x00232568, 0x00232588);
+                    return Ok(());
+                }
+            }
+        }
+    });
 }
 
 /// `cPreGameLoadScreen_Load` (0x0023_2710): straight-line leaf. Mechanical port of the generated body.

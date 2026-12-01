@@ -21059,6 +21059,9 @@ pub(crate) const OC436_RIDER_LOADED: u64 = 7;
 /// one `Rider_LoadStep`; otherwise step until the load state reaches 7,
 /// yielding one tick (`THREAD_yieldticks(1)`) between steps.
 pub fn oc436_rider_load(c: &mut Cpu) {
+    if c.pc != 0x0011c230 {
+        return oc436_rider_load_resume(c);
+    }
     guest(c, |c| {
         c.cycles += 6;
         let frame = Frame::open(c, 0x30);
@@ -21102,6 +21105,119 @@ pub fn oc436_rider_load(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
+}
+
+/// Native resume of `oc436_rider_load` (converted from the `entries` body): any entry
+/// other than 0x0011c230, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn oc436_rider_load_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x0011c230 => {
+                    c.cycles += 6;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[S0][0] = c.g[A0][0];
+                    let t = c.g[A1][0] == 0u64;
+                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+                    if t {
+                        pc = 0x0011c258;
+                        continue;
+                    }
+                    pc = 0x0011c248;
+                    continue;
+                }
+                0x0011c248 => {
+                    c.cycles += 4;
+                    c.g[RA][0] = sx(0x0011c250);
+                    Callee {
+                        addr: 0x0011c298,
+                        f: ee::s00::Rider_LoadStep,
+                    }
+                    .call(c, 0x0011c250)?;
+                    let t = true;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    if t {
+                        pc = 0x0011c288;
+                        continue;
+                    }
+                    pc = 0x0011c258;
+                    continue;
+                }
+                0x0011c258 => {
+                    c.cycles += 4;
+                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x880));
+                    c.g[V0][0] = 0x7;
+                    let t = c.g[V1][0] == c.g[V0][0];
+                    c.g[S1][0] = 0x7;
+                    if t {
+                        pc = 0x0011c284;
+                        continue;
+                    }
+                    pc = 0x0011c268;
+                    continue;
+                }
+                0x0011c268 => {
+                    c.cycles += 4;
+                    c.g[RA][0] = sx(0x0011c270);
+                    c.g[A0][0] = c.g[S0][0];
+                    Callee {
+                        addr: 0x0011c298,
+                        f: ee::s00::Rider_LoadStep,
+                    }
+                    .call(c, 0x0011c270)?;
+                    c.g[RA][0] = sx(0x0011c278);
+                    c.g[A0][0] = 0x1;
+                    call_ptr(c, 0x003e52b0, 0x0011c278)?;
+                    pc = 0x0011c278;
+                    continue;
+                }
+                0x0011c278 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x880));
+                    let t = c.g[V0][0] != c.g[S1][0];
+
+                    if t {
+                        if back_edge_unwinds(c, 0x0011c268) {
+                            return Ok(());
+                        }
+                        pc = 0x0011c268;
+                        continue;
+                    }
+                    pc = 0x0011c284;
+                    continue;
+                }
+                0x0011c284 => {
+                    c.cycles += 1;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    pc = 0x0011c288;
+                    continue;
+                }
+                0x0011c288 => {
+                    c.cycles += 4;
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x0011c230, 0x0011c298);
+                    return Ok(());
+                }
+            }
+        }
+    });
 }
 
 /// `RiderBase_GetSubStateName(sub_state)` (0x111860).

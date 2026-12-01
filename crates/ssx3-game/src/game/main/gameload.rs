@@ -3095,13 +3095,8 @@ pub fn game_module_load(c: &mut Cpu) {
     guest(c, game_module_load_body);
 }
 
-/// The generated body: every re-entry label of `cGame_load` lives there.
-pub(crate) fn game_module_load_resume(c: &mut Cpu) {
-    game_module_load_orig(c)
-}
-
-/// Native body of `cGame_load` (0x22ebc8): every re-entry label, converted from the generated code (registers,
-/// cycles and calls as the original).
+/// Native resume of `game_module_load` (converted from the `generated` body): any entry
+/// other than 0x0022ebc8, after an unwound callee or event.
 #[allow(
     unreachable_code,
     unused_assignments,
@@ -3109,7 +3104,7 @@ pub(crate) fn game_module_load_resume(c: &mut Cpu) {
     unused_mut,
     unused_variables
 )]
-fn game_module_load_orig(c: &mut Cpu) {
+fn game_module_load_resume(c: &mut Cpu) {
     guest(c, |c| {
         let mut pc: u32 = c.pc;
         loop {
@@ -3515,7 +3510,7 @@ fn game_module_load_orig(c: &mut Cpu) {
                     continue;
                 }
                 0x0022eff8 => {
-                    c.cycles += 38;
+                    c.cycles += 14;
                     c.g[A1][0] = 0x4a0000;
                     c.g[A2][0] = 0u64;
                     c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x2a78));
@@ -3534,6 +3529,11 @@ fn game_module_load_orig(c: &mut Cpu) {
                     c.g[RA][0] = sx(0x0022f030);
                     c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
                     call_ptr(c, t, 0x0022f030)?;
+                    pc = 0x0022f030;
+                    continue;
+                }
+                0x0022f030 => {
+                    c.cycles += 24;
                     c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x2a74));
                     c.g[AT][0] = 0x425c0000;
                     c.mtc1(1, 12);
@@ -4653,7 +4653,7 @@ pub(crate) fn game_module_load_body(c: &mut Cpu) -> Flow {
     }
 
     // 0x22eff8: the AI, playback manager, replay init.
-    c.cycles += 38;
+    c.cycles += 14;
     c.g[A1][0] = 0x4a_0000;
     c.g[A2][0] = 0;
     gml_set(c, A1, gml_r(c, A1).wrapping_add(0x2a78));
@@ -4669,6 +4669,7 @@ pub(crate) fn game_module_load_body(c: &mut Cpu) -> Flow {
     let ai_method = gml_r(c, A1);
     gml_set(c, A0, gml_r(c, V0).wrapping_add(gml_r(c, A0)));
     call_ptr(c, ai_method, 0x0022_f030)?; // AI vtable slot 2
+    c.cycles += 24; // 0x22f030
     c.g[A0][0] = c.lw(gml_gp(c, 0x2a74));
     c.g[AT][0] = 0x425c_0000;
     c.mtc1(1, 12);

@@ -26,6 +26,7 @@ pub mod funcs;
 pub mod mmi;
 pub mod platform;
 pub mod prof;
+pub mod task;
 pub mod vu0;
 
 pub use cpu::{Cpu, Hooks};

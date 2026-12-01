@@ -333,7 +333,7 @@ s00	0011bd60	0011be88	o	Rider_AddBoltNamesToLoadList
 s00	0011be88	0011c0dc	o	Rider_AddBoltFilesToLoadList
 s00	0011c0e0	0011c134	o	Rider_HasRenderSlot
 s00	0011c138	0011c22c	o	Rider_LoadBoltModels
-s00	0011c230	0011c298	o	Rider_Load
+s00	0011c230	0011c298	oe	Rider_Load
 s00	0011c298	0011d390	o	Rider_LoadStep
 s00	0011d390	0011d640	o	Rider_Reset
 s00	0011d640	0011d660	o	Rider_IsLoaded
@@ -439,7 +439,7 @@ s00	00128660	0012867c	o	Player_SaveState
 s00	00128680	0012869c	o	Player_LoadState
 s00	001286a0	001287b4	o	AI_ctor
 s00	001287b8	00128818	o	AI_dtor
-s00	00128818	00128958	o	AI_Init
+s00	00128818	00128958	oe	AI_Init
 s00	00128958	00128998	o	AI_SetupComputerRiders
 s00	00128998	001289f0	o	AI_SetupActorRiders
 s00	001289f0	00128a0c	o	AI_ResetRidersDefault
@@ -453,7 +453,7 @@ s00	001296f8	00129764	o	AI_LoadNextRider
 s00	00129768	001297c4	o	AI_Restart
 s00	001297c8	001298c4	o	AI_ResetRiders
 s00	001298c8	001298dc	o	AI_GetFrameCounter
-s00	001298e0	00129bfc	o	AI_CreatePlayers
+s00	001298e0	00129bfc	oe	AI_CreatePlayers
 s00	00129c00	00129e20	o	AI_CreateMissionRider
 s00	00129e20	00129ff8	o	AI_CreateComputerRiders
 s00	00129ff8	0012a180	o	AI_CreateActorRiders
@@ -4214,11 +4214,11 @@ s05	00227fa0	00227fbc	o	MCManager_Exists_Wrapper
 s05	00227fc0	002281d8	o	SSXApp_Shutdown
 s05	002281d8	00228234	o	SSXApp_StartGameModule
 s05	00228238	002282cc	o	SSXApp_StartFEModule
-s05	002282d0	00228a74	o	SSXApp_BootLoad
+s05	002282d0	00228a74	oe	SSXApp_BootLoad
 s05	00228a78	00228bb8	o	SSXApp_LoadLocale
 s05	00228bb8	00228c04	o	SSXApp_v02
 s05	00228c08	00228ee0	o	SSXApp_ApplyDisplayOptions
-s05	00228ee0	00229180	o	ssx_LoadNetModules
+s05	00228ee0	00229180	oe	ssx_LoadNetModules
 s05	00229180	00229278	o	CrowdMan2d_ctor
 s05	00229278	002292dc	o	CrowdMan2d_dtor
 s05	002292e0	00229398	o	CrowdMan2d_Reset
@@ -4340,7 +4340,7 @@ s06	00232348	00232488	o	PreStartScreen_Update
 s06	00232488	00232510	o	PreStartScreen_Render
 s06	00232510	00232538	o	PreStartScreen_TryExit
 s06	00232538	00232568	o	InitLoadScreen_dtor
-s06	00232568	00232588	o	InitLoadScreen_Enter
+s06	00232568	00232588	oe	InitLoadScreen_Enter
 s06	00232588	00232650	o	InitLoadScreen_Update
 s06	00232650	002326d8	o	InitLoadScreen_Render
 s06	002326d8	0023270c	o	InitLoadScreen_TryExit
@@ -8663,7 +8663,7 @@ s10	0031acd8	0031ad00	o	PS2ExecMan_v09
 s10	0031ad00	0031ad14	o	PS2ExecMan_v10
 s10	0031ad18	0031ad20	o	ssx_ClearTrayOpened
 s10	0031ad20	0031adb0	o	ssx_CdTrayCallback
-s10	0031adb0	0031af7c	o	ssx_SystemInit
+s10	0031adb0	0031af7c	oe	ssx_SystemInit
 s10	0031af80	0031b008	oe	ssx_main
 s10	0031b008	0031b088	o	ssx_LoadExecPS2
 s10	0031b088	0031b098	o	Math_Det2x2
@@ -11737,8 +11737,8 @@ s14	003dc450	003dc9f8	o	UStr_vsprintf
 s14	003dc9f8	003dca3c	o	UStr_sprintf
 s14	003dca40	003dcb20	o	UStr_FromEscapedAscii
 s14	003dcb20	003dcbd8	o	UStr_ToEscapedAscii
-s14	003dcbd8	003dcc84	o	EAFile_Startup
-s14	003dcc88	003dcd94	o	EAFile_Init
+s14	003dcbd8	003dcc84	oe	EAFile_Startup
+s14	003dcc88	003dcd94	oe	EAFile_Init
 s14	003dcd98	003dcde0	o	EAFile_CalcMemSize
 s14	003dcde0	003dce8c	o	EAFile_Shutdown
 s14	003dce90	003dcf10	o	EAFile_GetRequestStatus
@@ -11895,7 +11895,7 @@ s14	003e3478	003e34e4	o	EAFile_PlatformWrite
 s14	003e34e8	003e3538	o	EAFile_PlatformGetSize
 s14	003e3538	003e3584	o	EAFile_PlatformGetLsn
 s14	003e3588	003e35ac	o	EAFile_AlarmHandler
-s14	003e35b0	003e3618	o	EAFile_DelayTicks
+s14	003e35b0	003e3618	oe	EAFile_DelayTicks
 s14	003e3618	003e36f8	o	EAFile_CdReset
 s14	003e36f8	003e3754	o	EAFile_HashName
 s14	003e3758	003e3968	o	EAFile_CdScanDir
@@ -11906,7 +11906,7 @@ s14	003e3b00	003e3bdc	o	EAFile_CdIssueRead
 s14	003e3be0	003e3d78	o	EAFile_CdReadThread
 s14	003e3d78	003e4000	o	EAFile_CdMountDisc
 s14	003e4000	003e403c	o	EAFile_CdRemount
-s14	003e4040	003e44b0	o	EAFile_CdInit
+s14	003e4040	003e44b0	oe	EAFile_CdInit
 s14	003e44b0	003e4508	o	EAFile_CdShutdown
 s14	003e4508	003e4648	o	EAFile_CdLookup
 s14	003e4648	003e48d8	o	EAFile_CdRead
@@ -11931,7 +11931,7 @@ s14	003e50c8	003e519c	oe	EAThread_Create
 s14	003e51a0	003e5268	o	EAThread_Destroy
 s14	003e5268	003e5284	o	EAThread_DestroyThunk
 s14	003e5290	003e52ac	o	EAThread_WakeupAlarm
-s14	003e52b0	003e5394	o	THREAD_yieldticks
+s14	003e52b0	003e5394	oe	THREAD_yieldticks
 s14	003e5398	003e5440	o	EAThread_Yield
 s14	003e5440	003e5494	o	EAThread_IsCurrent
 s14	003e5498	003e5504	o	EAThread_GetPriority

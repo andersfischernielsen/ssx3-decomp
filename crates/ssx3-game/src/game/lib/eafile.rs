@@ -2150,6 +2150,9 @@ pub(crate) fn eafile_open_command(c: &mut Cpu, frame: Frame) -> crate::call::Flo
 /// 0x100), store the block at `0x519ae8` and return
 /// [`ea_file_init`]`(n0, n1, n2, block)`.
 pub fn ea_file_startup(c: &mut Cpu) {
+    if c.pc != 0x003dcbd8 {
+        return ea_file_startup_resume(c);
+    }
     guest(c, |c| {
         c.cycles += 13;
         let frame = Frame::open(c, 0x60);
@@ -2208,6 +2211,112 @@ pub fn ea_file_startup(c: &mut Cpu) {
     })
 }
 
+/// Native resume of `ea_file_startup` (converted from the `entries` body): any entry
+/// other than 0x003dcbd8, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn ea_file_startup_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x003dcbd8 => {
+                    c.cycles += 13;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x60));
+                    c.g[V0][0] = 0x520000;
+                    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.g[S2][0] = c.g[A1][0];
+                    c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[S3][0] = c.g[A2][0];
+                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_sub(0x6550));
+                    c.g[S4][0] = c.g[A0][0];
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
+                    let t = c.g[V1][0] == 0u64;
+                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+                    if t {
+                        pc = 0x003dcc14;
+                        continue;
+                    }
+                    pc = 0x003dcc0c;
+                    continue;
+                }
+                0x003dcc0c => {
+                    c.cycles += 2;
+                    let t = true;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x003dcc64;
+                        continue;
+                    }
+                    pc = 0x003dcc14;
+                    continue;
+                }
+                0x003dcc14 => {
+                    c.cycles += 20;
+                    c.g[S0][0] = 0x450000;
+                    c.g[S1][0] = 0x490000;
+                    c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0xc10));
+                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x5d28));
+                    c.g[A0][0] = c.g[S4][0];
+                    c.g[A1][0] = c.g[S2][0];
+                    c.g[RA][0] = sx(0x003dcc34);
+                    c.g[A2][0] = c.g[S3][0];
+                    Callee {
+                        addr: 0x003dcd98,
+                        f: ee::s14::EAFile_CalcMemSize,
+                    }
+                    .call(c, 0x003dcc34)?;
+                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                    c.g[A0][0] = c.g[S1][0];
+                    c.g[A1][0] = c.g[V0][0];
+                    let t = c.g[V1][0] as u32;
+                    c.g[RA][0] = sx(0x003dcc48);
+                    c.g[A2][0] = 0x100;
+                    call_ptr(c, t, 0x003dcc48)?;
+                    c.g[V1][0] = 0x520000;
+                    c.g[A0][0] = c.g[S4][0];
+                    c.sw((c.g[V1][0] as u32).wrapping_sub(0x6518), c.g[V0][0]);
+                    c.g[A1][0] = c.g[S2][0];
+                    c.g[A2][0] = c.g[S3][0];
+                    c.g[RA][0] = sx(0x003dcc64);
+                    c.g[A3][0] = c.g[V0][0];
+                    Callee {
+                        addr: 0x003dcc88,
+                        f: ee::s14::EAFile_Init,
+                    }
+                    .call(c, 0x003dcc64)?;
+                    pc = 0x003dcc64;
+                    continue;
+                }
+                0x003dcc64 => {
+                    c.cycles += 8;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x60));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x003dcbd8, 0x003dcc84);
+                    return Ok(());
+                }
+            }
+        }
+    });
+}
+
 /// `int EAFile_Init(n0, n1, n2, mem)` (0x3dcc88): zero counts take the
 /// defaults 0x10, 0x3e8 and 0x20. Unless the layer already started
 /// (returns 0): `[0x519ab0] = n2`, `[+4] = n0`, the mutex, `mem` zeroed
@@ -2216,6 +2325,9 @@ pub fn ea_file_startup(c: &mut Cpu) {
 /// layer (`n1`, the area after `n0` handle slots) when `[0x450c60]` is
 /// set, then the platform layer. Returns 1.
 pub fn ea_file_init(c: &mut Cpu) {
+    if c.pc != 0x003dcc88 {
+        return ea_file_init_resume(c);
+    }
     guest(c, |c| {
         c.cycles += 19;
         let frame = Frame::open(c, 0x70);
@@ -2307,6 +2419,183 @@ pub fn ea_file_init(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
+}
+
+/// Native resume of `ea_file_init` (converted from the `entries` body): any entry
+/// other than 0x003dcc88, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn ea_file_init_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x003dcc88 => {
+                    c.cycles += 19;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x70));
+                    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.g[S2][0] = 0x520000;
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x50));
+                    c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.g[S1][0] = 0x20;
+                    c.sq(21, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[S4][0] = 0x3e8;
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x60));
+                    c.g[S5][0] = 0x10;
+                    c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.g[S0][0] = sx((c.g[S2][0] as u32).wrapping_sub(0x6550));
+                    c.g[V0][0] = c.lw((c.g[S2][0] as u32).wrapping_sub(0x6550));
+                    c.g[S3][0] = c.g[A3][0];
+                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
+                    if c.g[A0][0] != 0 {
+                        c.g[S5][0] = c.g[A0][0];
+                    }
+                    if c.g[A1][0] != 0 {
+                        c.g[S4][0] = c.g[A1][0];
+                    }
+                    let t = c.g[V0][0] != 0u64;
+                    if c.g[A2][0] != 0 {
+                        c.g[S1][0] = c.g[A2][0];
+                    }
+                    if t {
+                        pc = 0x003dcd6c;
+                        continue;
+                    }
+                    pc = 0x003dccd4;
+                    continue;
+                }
+                0x003dccd4 => {
+                    c.cycles += 24;
+                    c.g[V0][0] = 0xff;
+                    c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x14));
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x8), c.g[V0][0]);
+                    c.sw((c.g[S2][0] as u32).wrapping_sub(0x6550), c.g[S1][0]);
+                    c.g[RA][0] = sx(0x003dccec);
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x4), c.g[S5][0]);
+                    Callee {
+                        addr: 0x003e5698,
+                        f: ee::s14::EAMutex_Init,
+                    }
+                    .call(c, 0x003dccec)?;
+                    c.g[A2][0] = c.g[S1][0];
+                    c.g[A0][0] = c.g[S5][0];
+                    c.g[A1][0] = c.g[S4][0];
+                    c.g[RA][0] = sx(0x003dcd00);
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x28), c.g[S3][0]);
+                    Callee {
+                        addr: 0x003dcd98,
+                        f: ee::s14::EAFile_CalcMemSize,
+                    }
+                    .call(c, 0x003dcd00)?;
+                    c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x28));
+                    c.g[A2][0] = c.g[V0][0];
+                    c.g[RA][0] = sx(0x003dcd10);
+                    c.g[A1][0] = 0u64;
+                    Callee {
+                        addr: 0x003e6448,
+                        f: ee::s14::EA_MemSet,
+                    }
+                    .call(c, 0x003dcd10)?;
+                    c.g[V0][0] = c.lw((c.g[S2][0] as u32).wrapping_sub(0x6550));
+                    c.g[A0][0] = 0x30;
+                    c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x28));
+                    c.g[V1][0] = 0x450000;
+                    c.mult(0, 2, 2, 4);
+                    c.g[A1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc60));
+                    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                    let t = c.g[A1][0] == 0u64;
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x2c), c.g[A2][0]);
+                    if t {
+                        pc = 0x003dcd54;
+                        continue;
+                    }
+                    pc = 0x003dcd34;
+                    continue;
+                }
+                0x003dcd34 => {
+                    c.cycles += 6;
+                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                    c.g[A1][0] = 0x110;
+                    c.g[A0][0] = c.g[S4][0];
+                    c.mult(0, 3, 2, 5);
+                    c.g[RA][0] = sx(0x003dcd4c);
+                    c.g[A1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A2][0] as u32));
+                    Callee {
+                        addr: 0x003e4040,
+                        f: ee::s14::EAFile_CdInit,
+                    }
+                    .call(c, 0x003dcd4c)?;
+                    pc = 0x003dcd4c;
+                    continue;
+                }
+                0x003dcd4c => {
+                    c.cycles += 2;
+                    let t = true;
+                    c.g[A1][0] = c.g[V0][0];
+                    if t {
+                        pc = 0x003dcd5c;
+                        continue;
+                    }
+                    pc = 0x003dcd54;
+                    continue;
+                }
+                0x003dcd54 => {
+                    c.cycles += 2;
+                    c.g[V0][0] = 0u64;
+                    c.g[A1][0] = c.g[V0][0];
+                    pc = 0x003dcd5c;
+                    continue;
+                }
+                0x003dcd5c => {
+                    c.cycles += 4;
+                    c.g[RA][0] = sx(0x003dcd64);
+                    c.g[A0][0] = c.g[S5][0];
+                    Callee {
+                        addr: 0x003e3020,
+                        f: ee::s14::EAFile_PlatformInit,
+                    }
+                    .call(c, 0x003dcd64)?;
+                    let t = true;
+                    c.g[V0][0] = 0x1;
+                    if t {
+                        pc = 0x003dcd70;
+                        continue;
+                    }
+                    pc = 0x003dcd6c;
+                    continue;
+                }
+                0x003dcd6c => {
+                    c.cycles += 1;
+                    c.g[V0][0] = 0u64;
+                    pc = 0x003dcd70;
+                    continue;
+                }
+                0x003dcd70 => {
+                    c.cycles += 9;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x60));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x50));
+                    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x20));
+                    c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x10));
+                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x70));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x003dcc88, 0x003dcd94);
+                    return Ok(());
+                }
+            }
+        }
+    });
 }
 
 /// `u32 EAFile_CalcMemSize(a0, a1, a2)` (0x3dcd98): the request-area bytes
@@ -5885,6 +6174,9 @@ pub fn ea_file_alarm_handler(c: &mut Cpu) {
 
 /// `void EAFile_DelayTicks(ticks)` (0x3e35b0): timer-primitive wait.
 pub fn ea_file_delay_ticks(c: &mut Cpu) {
+    if c.pc != 0x003e35b0 {
+        return ea_file_delay_ticks_resume(c);
+    }
     guest(c, |c| {
         c.cycles += 26;
         let frame = Frame::open(c, 0x50);
@@ -5918,6 +6210,69 @@ pub fn ea_file_delay_ticks(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
+}
+
+/// Native resume of `ea_file_delay_ticks` (converted from the `entries` body): any entry
+/// other than 0x003e35b0, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn ea_file_delay_ticks_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x003e35b0 => {
+                    c.cycles += 19;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x50));
+                    c.g[V0][0] = 0x1;
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.g[S1][0] = c.g[A0][0] & 0xffff;
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[RA][0]);
+                    c.g[A0][0] = c.g[SP][0];
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x4), c.g[V0][0]);
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x8), 0u64);
+                    c.g[RA][0] = sx(0x003e35dc);
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x14), 0u64);
+                    call_ptr(c, 0x00423da0, 0x003e35dc)?;
+                    c.g[S0][0] = c.g[V0][0];
+                    c.g[A1][0] = 0x3e0000;
+                    c.g[A2][0] = c.g[S0][0];
+                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3588));
+                    c.g[RA][0] = sx(0x003e35f4);
+                    c.g[A0][0] = c.g[S1][0];
+                    call_ptr(c, 0x00423b20, 0x003e35f4)?;
+                    c.g[RA][0] = sx(0x003e35fc);
+                    c.g[A0][0] = c.g[S0][0];
+                    call_ptr(c, 0x00423de0, 0x003e35fc)?;
+                    pc = 0x003e35fc;
+                    continue;
+                }
+                0x003e35fc => {
+                    c.cycles += 7;
+                    c.g[RA][0] = sx(0x003e3604);
+                    c.g[A0][0] = c.g[S0][0];
+                    call_ptr(c, 0x00423db0, 0x003e3604)?;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x40));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x50));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x003e35b0, 0x003e3618);
+                    return Ok(());
+                }
+            }
+        }
+    });
 }
 
 /// `u32 EAFile_HashName(name, seed)` (0x3e36f8): `h = h * 33 + byte`
@@ -7038,7 +7393,7 @@ pub fn ea_file_cd_reset(c: &mut Cpu) {
                     continue;
                 }
                 0x003e36a0 => {
-                    c.cycles += 7;
+                    c.cycles += 5;
                     c.g[RA][0] = sx(0x003e36a8);
                     c.g[A0][0] = 0x1;
                     call_ptr(c, 0x004013e8, 0x003e36a8)?;
@@ -7050,6 +7405,11 @@ pub fn ea_file_cd_reset(c: &mut Cpu) {
                         f: ee::s14::EAFile_DelayTicks,
                     }
                     .call(c, 0x003e36b4)?;
+                    pc = 0x003e36b4;
+                    continue;
+                }
+                0x003e36b4 => {
+                    c.cycles += 2;
                     let t = c.g[S0][0] != 0u64;
 
                     if t {
@@ -7117,7 +7477,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu) {
         loop {
             match pc {
                 0x003e3758 => {
-                    c.cycles += 29;
+                    c.cycles += 22;
                     c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x9c0));
                     c.g[V0][0] = 0x520000;
                     c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x9a0));
@@ -7145,6 +7505,11 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu) {
                         f: ee::s14::EAFile_CdReset,
                     }
                     .call(c, 0x003e37b0)?;
+                    pc = 0x003e37b0;
+                    continue;
+                }
+                0x003e37b0 => {
+                    c.cycles += 7;
                     c.g[A0][0] = c.lb(c.g[V0][0] as u32);
                     c.g[V1][0] = 0x520000;
                     c.g[S5][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
@@ -7177,7 +7542,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu) {
                     continue;
                 }
                 0x003e37dc => {
-                    c.cycles += 36;
+                    c.cycles += 27;
                     c.g[A2][0] = c.lb((c.g[S1][0] as u32).wrapping_add(0x20));
                     c.g[RA][0] = sx(0x003e37e8);
                     c.g[A1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x21));
@@ -7218,6 +7583,11 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu) {
                         f: ee::s14::EAFile_CdScanDir,
                     }
                     .call(c, 0x003e3848)?;
+                    pc = 0x003e3848;
+                    continue;
+                }
+                0x003e3848 => {
+                    c.cycles += 9;
                     c.g[A0][0] = c.g[FP][0];
                     c.g[A1][0] = c.g[S4][0];
                     c.g[RA][0] = sx(0x003e3858);
@@ -7336,7 +7706,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu) {
                     continue;
                 }
                 0x003e3918 => {
-                    c.cycles += 6;
+                    c.cycles += 4;
                     c.g[V0][0] = c.lw((c.g[S3][0] as u32).wrapping_add(0xc));
                     c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
                     c.g[RA][0] = sx(0x003e3928);
@@ -7346,6 +7716,11 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu) {
                         f: ee::s14::EAFile_CdReset,
                     }
                     .call(c, 0x003e3928)?;
+                    pc = 0x003e3928;
+                    continue;
+                }
+                0x003e3928 => {
+                    c.cycles += 2;
                     let t = true;
                     c.g[S1][0] = c.g[V0][0];
                     if t {
@@ -7639,6 +8014,9 @@ pub fn ea_file_cd_read_thread(c: &mut Cpu) {
 /// Any other `pc` (a resume after an unwound callee or event) runs the
 /// generated body (at install: its `__generated` alias).
 pub fn ea_file_cd_init(c: &mut Cpu) {
+    if c.pc != 0x003e4040 {
+        return ea_file_cd_init_resume(c);
+    }
     // no resume points: the generated body ignores `c.pc` and always starts at the
     // entry, so every pc runs the body below (the guard is not needed).
     guest(c, |c| {
@@ -8166,6 +8544,610 @@ pub fn ea_file_cd_init(c: &mut Cpu) {
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x1210));
         c.pc = t;
         return Ok(());
+    });
+}
+
+/// Native resume of `ea_file_cd_init` (converted from the `entries` body): any entry
+/// other than 0x003e4040, after an unwound callee or event.
+#[allow(
+    unreachable_code,
+    unused_assignments,
+    unused_labels,
+    unused_mut,
+    unused_variables
+)]
+fn ea_file_cd_init_resume(c: &mut Cpu) {
+    guest(c, |c| {
+        let mut pc: u32 = c.pc;
+        loop {
+            match pc {
+                0x003e4040 => {
+                    c.cycles += 33;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x1210));
+                    c.g[V0][0] = 0x450000;
+                    c.sq(30, (c.g[SP][0] as u32).wrapping_add(0x1180));
+                    c.g[A2][0] = 0x40;
+                    c.g[FP][0] = c.g[A0][0];
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x1160), c.g[A1][0]);
+                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x1200));
+                    c.g[A0][0] = 0x520000;
+                    c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x11c0));
+                    c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_add(0xc58));
+                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x11f0));
+                    c.g[A1][0] = 0u64;
+                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x63c0));
+                    c.g[S4][0] = c.g[V0][0];
+                    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x11e0));
+                    c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x11d0));
+                    c.sq(21, (c.g[SP][0] as u32).wrapping_add(0x11b0));
+                    c.sq(22, (c.g[SP][0] as u32).wrapping_add(0x11a0));
+                    c.sq(23, (c.g[SP][0] as u32).wrapping_add(0x1190));
+                    c.sd((c.g[SP][0] as u32).wrapping_add(0x1170), c.g[RA][0]);
+                    c.g[RA][0] = sx(0x003e4098);
+                    c.g[S1][0] = 0u64;
+                    Callee {
+                        addr: 0x003e6448,
+                        f: ee::s14::EA_MemSet,
+                    }
+                    .call(c, 0x003e4098)?;
+                    c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                    c.g[A1][0] = 0u64;
+                    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0xc));
+                    c.mult(0, 0, 6, 30);
+                    c.g[A2][0] = c.lo[0];
+                    c.g[RA][0] = sx(0x003e40b4);
+                    c.g[A0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x1160));
+                    Callee {
+                        addr: 0x003e6448,
+                        f: ee::s14::EA_MemSet,
+                    }
+                    .call(c, 0x003e40b4)?;
+                    c.g[RA][0] = sx(0x003e40bc);
+                    c.g[A0][0] = 0u64;
+                    call_ptr(c, 0x00401718, 0x003e40bc)?;
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x003e4480;
+                        continue;
+                    }
+                    pc = 0x003e40c4;
+                    continue;
+                }
+                0x003e40c4 => {
+                    c.cycles += 9;
+                    c.g[RA][0] = sx(0x003e40cc);
+                    c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
+                    call_ptr(c, 0x00402450, 0x003e40cc)?;
+                    c.g[RA][0] = sx(0x003e40d4);
+                    c.g[A0][0] = 0u64;
+                    call_ptr(c, 0x00401bf0, 0x003e40d4)?;
+                    c.g[RA][0] = sx(0x003e40dc);
+                    call_ptr(c, 0x00402268, 0x003e40dc)?;
+                    c.g[V1][0] = 0x12;
+
+                    if c.g[V0][0] == c.g[V1][0] {
+                        c.g[S1][0] = 0x1;
+                        pc = 0x003e40fc;
+                        continue;
+                    }
+                    pc = 0x003e40e8;
+                    continue;
+                }
+                0x003e40e8 => {
+                    c.cycles += 5;
+                    c.g[RA][0] = sx(0x003e40f0);
+                    call_ptr(c, 0x00402268, 0x003e40f0)?;
+                    c.g[V1][0] = 0x14;
+
+                    if c.g[V0][0] == c.g[V1][0] {
+                        c.g[S1][0] = 0x1;
+                        pc = 0x003e40fc;
+                        continue;
+                    }
+                    pc = 0x003e40fc;
+                    continue;
+                }
+                0x003e40fc => {
+                    c.cycles += 2;
+                    let t = c.g[S1][0] == 0u64;
+                    c.g[V0][0] = 0u64;
+                    if t {
+                        pc = 0x003e4480;
+                        continue;
+                    }
+                    pc = 0x003e4104;
+                    continue;
+                }
+                0x003e4104 => {
+                    c.cycles += 33;
+                    c.g[V0][0] = 0x520000;
+                    c.g[A0][0] = 0u64;
+                    c.g[S3][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x63c0));
+                    c.g[RA][0] = sx(0x003e4118);
+                    c.g[S1][0] = 0x450000;
+                    call_ptr(c, 0x00401bf0, 0x003e4118)?;
+                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0xc10));
+                    c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x50));
+                    c.g[RA][0] = sx(0x003e4128);
+                    c.g[S2][0] = 0x450000;
+                    call_ptr(c, 0x00401fd8, 0x003e4128)?;
+                    c.g[S7][0] = c.g[S2][0];
+                    c.g[V1][0] = 0x10;
+                    c.g[V0][0] = 0x1;
+                    c.g[A0][0] = 0u64;
+                    c.sw((c.g[S3][0] as u32).wrapping_add(0x2c), c.g[V1][0]);
+                    c.sb((c.g[S3][0] as u32).wrapping_add(0x1d), c.g[V0][0]);
+                    c.sb((c.g[S3][0] as u32).wrapping_add(0x1c), 0u64);
+                    c.g[RA][0] = sx(0x003e414c);
+                    c.sb((c.g[S3][0] as u32).wrapping_add(0x1e), 0u64);
+                    call_ptr(c, 0x00424020, 0x003e414c)?;
+                    c.g[S0][0] = 0x108;
+                    c.g[A0][0] = 0x490000;
+                    c.mult(0, 16, 30, 16);
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4));
+                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x5de0));
+                    c.g[A2][0] = 0u64;
+                    let t = c.g[V0][0] as u32;
+                    c.g[RA][0] = sx(0x003e416c);
+                    c.g[A1][0] = c.g[S0][0];
+                    call_ptr(c, t, 0x003e416c)?;
+                    c.g[A0][0] = c.g[V0][0];
+                    c.sw((c.g[S2][0] as u32).wrapping_add(0xc68), c.g[V0][0]);
+                    c.g[RA][0] = sx(0x003e417c);
+                    c.g[A1][0] = c.g[S0][0];
+                    Callee {
+                        addr: 0x003e6220,
+                        f: ee::s14::EA_MemZero,
+                    }
+                    .call(c, 0x003e417c)?;
+                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x20));
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[S0][0] = c.g[V0][0];
+                    if t {
+                        pc = 0x003e4260;
+                        continue;
+                    }
+                    pc = 0x003e4188;
+                    continue;
+                }
+                0x003e4188 => {
+                    c.cycles += 4;
+                    c.g[V1][0] = c.lw(c.g[S0][0] as u32);
+                    c.g[V0][0] = c.lb(c.g[V1][0] as u32);
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[S1][0] = c.lw((c.g[S7][0] as u32).wrapping_add(0xc68));
+                    if t {
+                        pc = 0x003e4350;
+                        continue;
+                    }
+                    pc = 0x003e4198;
+                    continue;
+                }
+                0x003e4198 => {
+                    c.cycles += 4;
+                    c.g[S2][0] = sx((c.g[SP][0] as u32).wrapping_add(0x1050));
+                    c.g[S3][0] = sx((c.g[SP][0] as u32).wrapping_add(0x1150));
+                    c.g[S6][0] = 0x450000;
+                    pc = 0x003e41a8;
+                    continue;
+                }
+                0x003e41a8 => {
+                    c.cycles += 9;
+                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
+                    c.g[A0][0] = c.g[S2][0];
+                    c.g[S5][0] = sx((c.g[S1][0] as u32).wrapping_add(0x108));
+                    c.g[S4][0] = sx((c.g[S0][0] as u32).wrapping_add(0x10));
+                    c.g[RA][0] = sx(0x003e41c0);
+                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x7));
+                    call_ptr(c, 0x004166f4, 0x003e41c0)?;
+                    c.g[V1][0] = c.lb((c.g[SP][0] as u32).wrapping_add(0x1050));
+                    let t = c.g[V1][0] == 0u64;
+                    c.g[A0][0] = c.g[S2][0];
+                    if t {
+                        pc = 0x003e41f4;
+                        continue;
+                    }
+                    pc = 0x003e41cc;
+                    continue;
+                }
+                0x003e41cc => {
+                    c.cycles += 3;
+                    c.g[A1][0] = 0x5c;
+                    c.g[V1][0] = 0x2f;
+                    pc = 0x003e41d8;
+                    continue;
+                }
+                0x003e41d8 => {
+                    c.cycles += 3;
+                    c.g[V0][0] = c.lb(c.g[A0][0] as u32);
+
+                    if c.g[V0][0] == c.g[A1][0] {
+                        c.sb(c.g[A0][0] as u32, c.g[V1][0]);
+                        pc = 0x003e41e4;
+                        continue;
+                    }
+                    pc = 0x003e41e4;
+                    continue;
+                }
+                0x003e41e4 => {
+                    c.cycles += 4;
+                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
+                    c.g[V0][0] = c.lb(c.g[A0][0] as u32);
+                    let t = c.g[V0][0] != 0u64;
+
+                    if t {
+                        if back_edge_unwinds(c, 0x003e41d8) {
+                            return Ok(());
+                        }
+                        pc = 0x003e41d8;
+                        continue;
+                    }
+                    pc = 0x003e41f4;
+                    continue;
+                }
+                0x003e41f4 => {
+                    c.cycles += 25;
+                    c.g[A1][0] = c.lw(c.g[S0][0] as u32);
+                    c.g[RA][0] = sx(0x003e4200);
+                    c.g[A0][0] = c.g[S3][0];
+                    call_ptr(c, 0x004166f4, 0x003e4200)?;
+                    c.g[RA][0] = sx(0x003e4208);
+                    c.g[A0][0] = c.lw(c.g[S0][0] as u32);
+                    call_ptr(c, 0x00416810, 0x003e4208)?;
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S3][0] as u32));
+                    c.g[A0][0] = c.g[S2][0];
+                    c.g[A1][0] = c.g[S3][0];
+                    c.g[RA][0] = sx(0x003e421c);
+                    c.sb((c.g[V0][0] as u32).wrapping_sub(0x2), 0u64);
+                    call_ptr(c, 0x004162d0, 0x003e421c)?;
+                    c.g[A0][0] = c.g[S1][0];
+                    c.g[RA][0] = sx(0x003e4228);
+                    c.g[A1][0] = c.g[S2][0];
+                    call_ptr(c, 0x004166f4, 0x003e4228)?;
+                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                    c.g[V0][0] = c.lw((c.g[S6][0] as u32).wrapping_add(0xc6c));
+                    c.sw((c.g[S1][0] as u32).wrapping_add(0x100), c.g[V1][0]);
+                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
+                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
+                    c.g[S0][0] = c.g[S4][0];
+                    c.sw((c.g[S1][0] as u32).wrapping_add(0x104), c.g[V1][0]);
+                    c.sw((c.g[S6][0] as u32).wrapping_add(0xc6c), c.g[V0][0]);
+                    c.g[V0][0] = c.lw(c.g[S0][0] as u32);
+                    c.g[V1][0] = c.lb(c.g[V0][0] as u32);
+                    let t = c.g[V1][0] != 0u64;
+                    c.g[S1][0] = c.g[S5][0];
+                    if t {
+                        if back_edge_unwinds(c, 0x003e41a8) {
+                            return Ok(());
+                        }
+                        pc = 0x003e41a8;
+                        continue;
+                    }
+                    pc = 0x003e4258;
+                    continue;
+                }
+                0x003e4258 => {
+                    c.cycles += 2;
+                    let t = true;
+                    c.g[A0][0] = 0x450000;
+                    if t {
+                        pc = 0x003e4354;
+                        continue;
+                    }
+                    pc = 0x003e4260;
+                    continue;
+                }
+                0x003e4260 => {
+                    c.cycles += 2;
+                    c.g[RA][0] = sx(0x003e4268);
+                    Callee {
+                        addr: 0x003e3618,
+                        f: ee::s14::EAFile_CdReset,
+                    }
+                    .call(c, 0x003e4268)?;
+                    pc = 0x003e4268;
+                    continue;
+                }
+                0x003e4268 => {
+                    c.cycles += 11;
+                    c.g[V1][0] = 0x520000;
+                    c.g[A2][0] = c.g[V0][0];
+                    c.g[V0][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x1380));
+                    c.g[A0][0] = 0x2f;
+                    c.sb((c.g[V0][0] as u32).wrapping_add(0x1), 0u64);
+                    c.g[S0][0] = c.g[V1][0];
+                    c.sb((c.g[V1][0] as u32).wrapping_sub(0x1380), c.g[A0][0]);
+                    c.g[V0][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xc58));
+                    c.g[V1][0] = c.lb(c.g[V0][0] as u32);
+                    let t = c.g[V1][0] == 0u64;
+
+                    if t {
+                        pc = 0x003e4334;
+                        continue;
+                    }
+                    pc = 0x003e4294;
+                    continue;
+                }
+                0x003e4294 => {
+                    c.cycles += 4;
+                    c.lwl(2, (c.g[A2][0] as u32).wrapping_add(0xa1));
+                    c.lwr(2, (c.g[A2][0] as u32).wrapping_add(0x9e));
+                    c.g[RA][0] = sx(0x003e42a4);
+                    c.sw((c.g[S3][0] as u32).wrapping_add(0x2c), c.g[V0][0]);
+                    Callee {
+                        addr: 0x003e3618,
+                        f: ee::s14::EAFile_CdReset,
+                    }
+                    .call(c, 0x003e42a4)?;
+                    pc = 0x003e42a4;
+                    continue;
+                }
+                0x003e42a4 => {
+                    c.cycles += 6;
+                    c.g[V1][0] = 0x520000;
+                    c.g[S1][0] = c.g[V0][0];
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x5b80));
+                    c.g[V0][0] = (c.g[V1][0] < c.g[S1][0]) as u64;
+                    let t = c.g[V0][0] != 0u64;
+                    c.g[A0][0] = 0x450000;
+                    if t {
+                        pc = 0x003e4354;
+                        continue;
+                    }
+                    pc = 0x003e42bc;
+                    continue;
+                }
+                0x003e42bc => {
+                    c.cycles += 3;
+                    c.g[S2][0] = c.g[V1][0];
+                    c.g[A1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xc58));
+                    c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x21));
+                    pc = 0x003e42c8;
+                    continue;
+                }
+                0x003e42c8 => {
+                    c.cycles += 4;
+                    c.g[RA][0] = sx(0x003e42d0);
+                    c.g[A2][0] = c.lb((c.g[S1][0] as u32).wrapping_add(0x20));
+                    call_ptr(c, 0x00416b18, 0x003e42d0)?;
+                    let t = c.g[V0][0] == 0u64;
+                    c.g[A1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xc58));
+                    if t {
+                        pc = 0x003e42f4;
+                        continue;
+                    }
+                    pc = 0x003e42d8;
+                    continue;
+                }
+                0x003e42d8 => {
+                    c.cycles += 5;
+                    c.g[V0][0] = c.lb(c.g[S1][0] as u32);
+                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V0][0] as u32));
+                    c.g[V1][0] = (c.g[S2][0] < c.g[S1][0]) as u64;
+                    let t = c.g[V1][0] == 0u64;
+                    c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x21));
+                    if t {
+                        if back_edge_unwinds(c, 0x003e42c8) {
+                            return Ok(());
+                        }
+                        pc = 0x003e42c8;
+                        continue;
+                    }
+                    pc = 0x003e42ec;
+                    continue;
+                }
+                0x003e42ec => {
+                    c.cycles += 2;
+                    let t = true;
+                    c.g[A0][0] = 0x450000;
+                    if t {
+                        pc = 0x003e4354;
+                        continue;
+                    }
+                    pc = 0x003e42f4;
+                    continue;
+                }
+                0x003e42f4 => {
+                    c.cycles += 14;
+                    c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(0x1380));
+                    c.g[RA][0] = sx(0x003e4300);
+                    c.g[A0][0] = c.g[S0][0];
+                    call_ptr(c, 0x004162d0, 0x003e4300)?;
+                    c.g[A1][0] = 0x490000;
+                    c.g[A0][0] = c.g[S0][0];
+                    c.g[RA][0] = sx(0x003e4310);
+                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x5df0));
+                    call_ptr(c, 0x004162d0, 0x003e4310)?;
+                    c.lwl(5, (c.g[S1][0] as u32).wrapping_add(0xd));
+                    c.lwr(5, (c.g[S1][0] as u32).wrapping_add(0xa));
+                    c.lwl(4, (c.g[S1][0] as u32).wrapping_add(0x5));
+                    c.lwr(4, (c.g[S1][0] as u32).wrapping_add(0x2));
+                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x7ff));
+                    c.g[RA][0] = sx(0x003e432c);
+                    c.g[A1][0] = sx((c.g[A1][0] as u32) >> 11);
+                    Callee {
+                        addr: 0x003e3758,
+                        f: ee::s14::EAFile_CdScanDir,
+                    }
+                    .call(c, 0x003e432c)?;
+                    pc = 0x003e432c;
+                    continue;
+                }
+                0x003e432c => {
+                    c.cycles += 2;
+                    let t = true;
+                    c.g[A0][0] = 0x450000;
+                    if t {
+                        pc = 0x003e4354;
+                        continue;
+                    }
+                    pc = 0x003e4334;
+                    continue;
+                }
+                0x003e4334 => {
+                    c.cycles += 7;
+                    c.lwl(5, (c.g[A2][0] as u32).wrapping_add(0xa9));
+                    c.lwr(5, (c.g[A2][0] as u32).wrapping_add(0xa6));
+                    c.lwl(4, (c.g[A2][0] as u32).wrapping_add(0xa1));
+                    c.lwr(4, (c.g[A2][0] as u32).wrapping_add(0x9e));
+                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x7ff));
+                    c.g[RA][0] = sx(0x003e4350);
+                    c.g[A1][0] = sx((c.g[A1][0] as u32) >> 11);
+                    Callee {
+                        addr: 0x003e3758,
+                        f: ee::s14::EAFile_CdScanDir,
+                    }
+                    .call(c, 0x003e4350)?;
+                    pc = 0x003e4350;
+                    continue;
+                }
+                0x003e4350 => {
+                    c.cycles += 1;
+                    c.g[A0][0] = 0x450000;
+                    pc = 0x003e4354;
+                    continue;
+                }
+                0x003e4354 => {
+                    c.cycles += 4;
+                    c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0xc6c));
+                    c.g[V0][0] = (c.g[FP][0] < c.g[V1][0]) as u64;
+
+                    if c.g[V0][0] != 0u64 {
+                        c.g[A0][0] = 0x450000;
+                        pc = 0x003e4460;
+                        continue;
+                    }
+                    pc = 0x003e4364;
+                    continue;
+                }
+                0x003e4364 => {
+                    c.cycles += 63;
+                    c.g[A0][0] = 0x520000;
+                    c.g[A1][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x1160));
+                    c.g[S0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x63c0));
+                    c.g[V0][0] = 0x450000;
+                    c.g[A3][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc70));
+                    c.g[A2][0] = c.g[V1][0];
+                    c.g[A0][0] = c.lw((c.g[S7][0] as u32).wrapping_add(0xc68));
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x38), c.g[A1][0]);
+                    c.g[RA][0] = sx(0x003e438c);
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x4), c.g[V1][0]);
+                    Callee {
+                        addr: 0x003e39a8,
+                        f: ee::s14::EAFile_CdBuildHashTable,
+                    }
+                    .call(c, 0x003e438c)?;
+                    c.g[A0][0] = 0x450000;
+                    c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(0xc10));
+                    c.g[A1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x8));
+                    c.g[A0][0] = c.lw((c.g[S7][0] as u32).wrapping_add(0xc68));
+                    let t = c.g[A1][0] as u32;
+                    c.g[RA][0] = sx(0x003e43a4);
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x18), c.g[V0][0]);
+                    call_ptr(c, t, 0x003e43a4)?;
+                    c.g[V0][0] = 0x450000;
+                    c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
+                    c.sw((c.g[V0][0] as u32).wrapping_add(0xc6c), 0u64);
+                    c.g[V0][0] = 0x20;
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x38), 0u64);
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x34), c.g[V0][0]);
+                    c.g[RA][0] = sx(0x003e43c4);
+                    c.sw((c.g[S7][0] as u32).wrapping_add(0xc68), 0u64);
+                    call_ptr(c, 0x00423da0, 0x003e43c4)?;
+                    c.g[V1][0] = 0x3e0000;
+                    c.g[A1][0] = 0x520000;
+                    c.g[A2][0] = 0x4a0000;
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x3be0));
+                    c.g[A3][0] = 0x4000;
+                    c.g[T0][0] = 0xc;
+                    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x30f0));
+                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x5380));
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x4), c.g[V1][0]);
+                    c.g[A0][0] = c.g[SP][0];
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x8), c.g[A1][0]);
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x10), c.g[A2][0]);
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0xc), c.g[A3][0]);
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x14), c.g[T0][0]);
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V0][0]);
+                    c.g[RA][0] = sx(0x003e4408);
+                    c.sw((c.g[SP][0] as u32).wrapping_add(0x20), 0u64);
+                    call_ptr(c, 0x00423ba0, 0x003e4408)?;
+                    c.g[A1][0] = 0u64;
+                    c.g[A0][0] = c.g[V0][0];
+                    c.g[RA][0] = sx(0x003e4418);
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x8), c.g[V0][0]);
+                    call_ptr(c, 0x00423bc0, 0x003e4418)?;
+                    c.g[A1][0] = 0x520000;
+                    c.g[A2][0] = 0x800;
+                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x5b80));
+                    c.g[RA][0] = sx(0x003e442c);
+                    c.g[A0][0] = 0xb;
+                    call_ptr(c, 0x00400a78, 0x003e442c)?;
+                    c.g[A0][0] = 0x3e0000;
+                    c.g[RA][0] = sx(0x003e4438);
+                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x3ad8));
+                    call_ptr(c, 0x004008a0, 0x003e4438)?;
+                    c.g[V1][0] = 0x520000;
+                    c.g[A0][0] = 0x3e0000;
+                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x6380));
+                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x4000));
+                    c.sw((c.g[S0][0] as u32).wrapping_add(0x3c), c.g[V1][0]);
+                    c.g[A1][0] = 0u64;
+                    c.g[RA][0] = sx(0x003e4458);
+                    c.g[A2][0] = 0u64;
+                    Callee {
+                        addr: 0x003e57f8,
+                        f: ee::s14::EATimer_AddCallback,
+                    }
+                    .call(c, 0x003e4458)?;
+                    let t = true;
+                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
+                    if t {
+                        pc = 0x003e4480;
+                        continue;
+                    }
+                    pc = 0x003e4460;
+                    continue;
+                }
+                0x003e4460 => {
+                    c.cycles += 8;
+                    c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(0xc10));
+                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x8));
+                    let t = c.g[V0][0] as u32;
+                    c.g[RA][0] = sx(0x003e4470);
+                    c.g[A0][0] = c.lw((c.g[S7][0] as u32).wrapping_add(0xc68));
+                    call_ptr(c, t, 0x003e4470)?;
+                    c.g[V1][0] = 0x450000;
+                    c.sw((c.g[S7][0] as u32).wrapping_add(0xc68), 0u64);
+                    c.sw((c.g[V1][0] as u32).wrapping_add(0xc6c), 0u64);
+                    c.g[V0][0] = 0u64;
+                    pc = 0x003e4480;
+                    continue;
+                }
+                0x003e4480 => {
+                    c.cycles += 12;
+                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x1200));
+                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x11f0));
+                    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x11e0));
+                    c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x11d0));
+                    c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x11c0));
+                    c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x11b0));
+                    c.lq(22, (c.g[SP][0] as u32).wrapping_add(0x11a0));
+                    c.lq(23, (c.g[SP][0] as u32).wrapping_add(0x1190));
+                    c.lq(30, (c.g[SP][0] as u32).wrapping_add(0x1180));
+                    c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x1170));
+                    let t = c.g[RA][0] as u32;
+                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x1210));
+                    c.pc = t;
+                    return Ok(());
+                }
+                _ => {
+                    c.jump_out(pc, 0x003e4040, 0x003e44b0);
+                    return Ok(());
+                }
+            }
+        }
     });
 }
 

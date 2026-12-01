@@ -30796,6 +30796,32 @@ pub fn snd_vblank_handler(c: &mut Cpu) {
 /// with interrupts off (`di` loop) and the interrupt-disable counter
 /// restored.
 pub fn snd_ee_thread(c: &mut Cpu) {
+    snd_ee_thread_run(c, false)
+}
+
+/// `SND_EeThread` as a kernel task (`ssx3_ee_rt::task::TaskSpec`): the semaphore
+/// the loop waits on (`state2 + 0x1aa4`) and one pass of the loop (everything
+/// between the wait's return and the next wait), with the registers the thread's
+/// prologue keeps (bases of the sound state).
+pub const SND_TASK: ssx3_ee_rt::task::TaskSpec = ssx3_ee_rt::task::TaskSpec {
+    sema: |c, _| c.bus.read32(0x0050_ad00 + 0x1aa4) as i32,
+    run: |c, _| {
+        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x80));
+        c.g[S4][0] = 0x510000;
+        c.g[S5][0] = 0x510000;
+        c.g[S6][0] = 0x510000;
+        c.g[S1][0] = sx(0x510000u32.wrapping_sub(0x5300));
+        c.g[S3][0] = sx(0x510000u32.wrapping_sub(0x5718));
+        c.pc = 0x003c_19f0;
+        snd_ee_thread_run(c, true);
+        // The wait that follows (its block cost).
+        c.cycles += 5;
+        true
+    },
+};
+
+/// `once`: one pass from the wait's return (the task), not the loop.
+fn snd_ee_thread_run(c: &mut Cpu, once: bool) {
     use oc694_callee::*;
 
     // A native thread (`ssx3_ps2::kernel::register_native_entry`) unwinds at its
@@ -30837,6 +30863,9 @@ pub fn snd_ee_thread(c: &mut Cpu) {
                 if c.cycles >= c.next_event {
                     c.pc = 0x003c19e8;
                     c.event();
+                }
+                if once {
+                    return Ok(());
                 }
                 continue 'round;
             }
@@ -30970,6 +30999,9 @@ pub fn snd_ee_thread(c: &mut Cpu) {
             if c.cycles >= c.next_event {
                 c.pc = 0x003c19e8;
                 c.event();
+            }
+            if once {
+                return Ok(());
             }
         }
     })
