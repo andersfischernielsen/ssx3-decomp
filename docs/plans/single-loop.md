@@ -129,7 +129,8 @@ Blockers to work through, in order: (1) the differential test cannot compare reg
 
 - ✅ A1: `ssx3_ee_rt::exec` — `Executor`, `Ctx::with` (scoped `&mut Cpu`, never across an `.await`), `Ctx::sleep(frames)`; three tests.
 - ✅ A2: the worker's job call asks `Hooks::start_job` first; a job registered in `NATIVE_JOBS` runs on the executor (`Machine.jobs`, polled once per VBlank in `run_steps`, as the task's thread, Running while polled; the task takes no new pass while `busy`). First job: `GameModule_Load` (0x22ebc8) with `AI_Init`, `AI_CreatePlayers` and `Rider_Load` as `async` bodies (`*_job` next to the originals). The two waits became frame sleeps (`THREAD_yieldticks(1)` in `Rider_Load`, `EAThread_Yield(0)` in the preload loop). The bodies are still register-level (`Ctx::raw`); the job owns its register file (`exec::Regs`), so they survive an `.await` without the kernel's `Context`. Gate re-baselined (old copy `ds1-pre-a1.bin`; 539 pages differ: the load now takes whole frames); nine events and eight scenarios clean.
-- Then: `InitLoadScreen_Enter` → `SSXApp_BootLoad` → `ssx_LoadNetModules`, `THREAD_yieldticks` itself, main's chain to `PS2ExecMan_WaitFrame`.
+- ✅ A3: second chain `InitLoadScreen_Enter` → `SSXApp_BootLoad` → `ssx_LoadNetModules` (`THREAD_yieldticks(10)` is `sleep(10)`). With both chains async the worker has no resume site left (`NATIVE_THREAD_ENTRIES` lists none for it); nine events, eight scenarios and the replay run without a halt. Gate re-baselined again (`ds1-a1.bin` is the A2 state). The old register-level bodies and their `_resume` arms stay as the differential references until the async bodies are typed.
+- Then (remaining): `InitLoadScreen_Enter` → `SSXApp_BootLoad` → `ssx_LoadNetModules`, `THREAD_yieldticks` itself, main's chain to `PS2ExecMan_WaitFrame`.
 
 ## How the native kernel works (after M1-M4)
 

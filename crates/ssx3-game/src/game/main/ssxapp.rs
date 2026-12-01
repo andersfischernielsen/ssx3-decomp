@@ -3697,6 +3697,206 @@ pub fn ssx_load_net_modules(c: &mut Cpu) {
     })
 }
 
+/// `ssx_LoadNetModules` as a job part: the body of `ssx_load_net_modules` with the
+/// 10-tick wait a frame sleep.
+pub(crate) async fn ssx_load_net_modules_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flow {
+    let c = unsafe { &mut *cx.raw() };
+    const LOAD: u32 = 0x0031_9718;
+    const SPRINTF: u32 = 0x0041_7828;
+    c.cycles += 77;
+    let frame = Frame::open(c, 0x140);
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    c.g[A1][0] = 0x48_0000;
+    c.g[T0][0] = 0x48_0000;
+    frame.save(c, S0, 0x130);
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5678)));
+    frame.save(c, S1, 0x120);
+    c.g[T0][0] = sx(oc429_at(c.g[T0][0], 0u32.wrapping_sub(0x5668)));
+    frame.save(c, S2, 0x110);
+    c.g[A2][0] = 0;
+    frame.save_ra(c, 0x100);
+    c.g[A3][0] = 0x2b;
+    call_ptr(c, LOAD, 0x0022_8f14)?; // USBD.IRX ("hub")
+    c.g[S2][0] = 0;
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    c.g[A1][0] = 0x48_0000;
+    c.g[T0][0] = 0x48_0000;
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5638)));
+    c.g[T0][0] = sx(oc429_at(c.g[T0][0], 0u32.wrapping_sub(0x5628)));
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0x10;
+    call_ptr(c, LOAD, 0x0022_8f38)?; // USBKB.IRX ("keybd")
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    c.g[A1][0] = 0x48_0000;
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5618)));
+    c.g[T0][0] = 0;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    call_ptr(c, LOAD, 0x0022_8f54)?; // DEV9.IRX
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    call_ptr(c, 0x0031_9930, 0x0022_8f5c)?;
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    c.g[A1][0] = 0x48_0000;
+    c.g[T0][0] = 0x48_0000;
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5608)));
+    c.g[T0][0] = sx(oc429_at(c.g[T0][0], 0u32.wrapping_sub(0x55f8)));
+    c.g[A2][0] = 1;
+    c.g[A3][0] = 0x12;
+    call_ptr(c, LOAD, 0x0022_8f7c)?; // INET.IRX ("mem=96KB")
+                                     // sprintf(buf, "icon...", ...)
+    c.g[V1][0] = 0x48_0000;
+    c.g[V0][0] = 0x4a_0000;
+    c.g[S0][0] = sx(oc429_at(c.g[V1][0], 0u32.wrapping_sub(0x66e8)));
+    c.g[S1][0] = sx(oc429_at(c.g[V0][0], 0x29f0));
+    c.g[A1][0] = 0x48_0000;
+    c.g[A0][0] = c.g[SP][0];
+    c.g[T1][0] = c.g[S0][0];
+    c.g[T2][0] = c.g[S1][0];
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x55e0)));
+    c.g[A2][0] = c.g[S0][0];
+    c.g[A3][0] = c.g[S1][0];
+    c.g[T0][0] = 0;
+    call_ptr(c, SPRINTF, 0x0022_8fb0)?;
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    c.g[A1][0] = 0x48_0000;
+    c.g[T0][0] = c.g[SP][0];
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x55a8)));
+    c.g[A3][0] = sx(oc429_at(c.g[V0][0], 1));
+    c.g[A2][0] = 1;
+    call_ptr(c, LOAD, 0x0022_8fcc)?; // NETCNF.IRX (buf)
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    c.g[A1][0] = 0x48_0000;
+    c.g[T0][0] = 0x48_0000;
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5598)));
+    c.g[T0][0] = sx(oc429_at(c.g[T0][0], 0u32.wrapping_sub(0x5588)));
+    c.g[A2][0] = 1;
+    c.g[A3][0] = 0x14;
+    call_ptr(c, LOAD, 0x0022_8fec)?; // INETCTL.IRX ("-no_auto")
+    c.g[A1][0] = 0x48_0000;
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5570)));
+    c.sw(oc429_at(c.g[GP][0], 0u32.wrapping_sub(0x704)), 0);
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    c.g[T0][0] = 0;
+    call_ptr(c, LOAD, 0x0022_900c)?; // SMAP.IRX
+    let smap_failed = (c.g[V0][0] as i64) < 0;
+    c.g[V0][0] = 1;
+    if !smap_failed {
+        c.cycles += 2;
+        c.g[S2][0] = 1;
+        c.sw(oc429_at(c.g[GP][0], 0u32.wrapping_sub(0x704)), c.g[V0][0]);
+    }
+    // PPP, then the dial-up string and SPDUART.
+    c.cycles += 23;
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    c.g[A1][0] = 0x4a_0000;
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0x29f8));
+    c.g[A2][0] = 1;
+    c.g[A3][0] = 0;
+    c.g[T0][0] = 0;
+    call_ptr(c, LOAD, 0x0022_9038)?; // PPP.IRX
+    c.g[A1][0] = 0x48_0000;
+    c.g[A2][0] = c.g[S0][0];
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5560)));
+    c.g[A3][0] = c.g[S1][0];
+    c.g[A0][0] = c.g[SP][0];
+    c.g[T0][0] = 0;
+    call_ptr(c, SPRINTF, 0x0022_9054)?;
+    c.g[A1][0] = 0x48_0000;
+    c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+    c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5538)));
+    c.g[A3][0] = sx(oc429_at(c.g[V0][0], 1));
+    c.g[A2][0] = 0;
+    c.g[T0][0] = c.g[SP][0];
+    call_ptr(c, LOAD, 0x0022_9070)?; // SPDUART.IRX (buf)
+    let spd_failed = (c.g[V0][0] as i64) < 0;
+    c.g[V0][0] = 1;
+    if !spd_failed {
+        c.cycles += 1;
+        c.sw(oc429_at(c.g[GP][0], 0u32.wrapping_sub(0x704)), c.g[V0][0]);
+    }
+    // PPPOE when an adapter loaded and the SMAP one did.
+    'pppoe: {
+        c.cycles += 3;
+        c.g[V0][0] = c.lw(oc429_at(c.g[GP][0], 0u32.wrapping_sub(0x704)));
+        if c.g[V0][0] == 0 {
+            break 'pppoe;
+        }
+        c.cycles += 2;
+        let no_smap = c.g[S2][0] == 0;
+        c.g[A1][0] = 0x48_0000;
+        if no_smap {
+            break 'pppoe;
+        }
+        c.cycles += 6;
+        c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+        c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5528)));
+        c.g[A2][0] = 1;
+        c.g[A3][0] = 0;
+        c.g[T0][0] = 0;
+        call_ptr(c, LOAD, 0x0022_90a8)?; // PPPOE.IRX
+    }
+    c.cycles += 5;
+    c.g[A0][0] = 10;
+    cx.sleep(10).await; // THREAD_yieldticks(10)
+    c.g[V0][0] = c.lw(oc429_at(c.g[GP][0], 0u32.wrapping_sub(0x704)));
+    if c.g[V0][0] != 0 {
+        'voip: {
+            c.cycles += 35;
+            c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+            call_ptr(c, 0x0031_97d0, 0x0022_90c4)?;
+            c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+            c.g[A1][0] = 0x48_0000;
+            c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5518)));
+            c.g[A2][0] = 1;
+            c.g[A3][0] = 0;
+            c.g[T0][0] = 0;
+            call_ptr(c, LOAD, 0x0022_90e0)?; // LIBNET.IRX
+            c.g[A0][0] = 0;
+            call_ptr(c, 0x0040_b130, 0x0022_90e8)?;
+            c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+            c.g[A1][0] = 0x48_0000;
+            c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x5508)));
+            c.g[T0][0] = 0;
+            c.g[A2][0] = 1;
+            c.g[A3][0] = 0;
+            call_ptr(c, LOAD, 0x0022_9104)?; // DRTYSCKF.IRX
+            c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+            c.g[A1][0] = 0x48_0000;
+            c.g[T0][0] = 0x48_0000;
+            c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x54f8)));
+            c.g[T0][0] = sx(oc429_at(c.g[T0][0], 0u32.wrapping_sub(0x54e8)));
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0x12;
+            call_ptr(c, LOAD, 0x0022_9124)?; // LGAUD.IRX ("rpc=0")
+            c.g[A1][0] = 0x48_0000;
+            c.g[A0][0] = c.lw(oc429_at(c.g[GP][0], 0xda4));
+            c.g[A1][0] = sx(oc429_at(c.g[A1][0], 0u32.wrapping_sub(0x54d0)));
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            c.g[T0][0] = 0;
+            call_ptr(c, LOAD, 0x0022_9140)?; // VOIPF.IRX
+            if (c.g[V0][0] as i64) >= 0 {
+                c.cycles += 4;
+                call_ptr(c, 0x003f_6a40, 0x0022_9150)?;
+                break 'voip;
+            }
+            c.cycles += 2;
+            call_ptr(c, 0x003f_6ab0, 0x0022_9160)?;
+        }
+    }
+    c.cycles += 8;
+    call_ptr(c, 0x0026_6788, 0x0022_9168)?;
+    frame.restore(c, S0, 0x130);
+    frame.restore(c, S1, 0x120);
+    frame.restore(c, S2, 0x110);
+    frame.restore_ra(c, 0x100);
+    frame.close(c);
+    Ok(())
+}
+
+
 /// Native resume of `ssx_load_net_modules` (converted from the `entries` body): any entry
 /// other than 0x00228ee0, after an unwound callee or event.
 #[allow(
@@ -6763,6 +6963,364 @@ pub(crate) fn ssxapp_boot_load_body(c: &mut Cpu) -> Flow {
         f: ee::s05::f_00228ee0,
     }
     .call(c, 0x0022_8304)?;
+
+    // The four audio big files (music, music2, audio, speech).
+    boot_big_if_exists(c, 0, 0x57d8, 0xd8, 0x0022_8314, 0x0022_832c)?;
+    boot_big_if_exists(c, 6, 0x57c0, 0xdc, 0x0022_833c, 0x0022_8354)?;
+    boot_big_if_exists(c, 6, 0x57a8, 0xd4, 0x0022_8364, 0x0022_837c)?;
+    boot_big_if_exists(c, 6, 0x5790, 0xe0, 0x0022_838c, 0x0022_83a4)?;
+
+    // func_00256188(); scdat.big; D_004A29C8 (mdlps2.big).
+    c.cycles += 21;
+    c.g[RA][0] = sx(0x0022_83ac);
+    c.g[S6][0] = sx(boot_self(c).wrapping_add(BOOT_SELF_BIG_RWRD));
+    call_ptr(c, 0x0025_6188, 0x0022_83ac)?;
+    c.g[A0][0] = BOOT_HI_DATA as u64;
+    c.g[A1][0] = 0;
+    c.g[A0][0] = sx(BOOT_HI_DATA.wrapping_sub(0x5778));
+    c.g[A2][0] = 0x64;
+    c.g[A3][0] = sx(boot_self(c).wrapping_add(0xe4));
+    c.g[S3][0] = sx(boot_self(c).wrapping_add(BOOT_SELF_PLAYERS));
+    call_ptr(c, 0x003d_ed50, 0x0022_83c8)?;
+    c.g[S5][0] = sx(boot_self(c).wrapping_add(BOOT_SELF_PADS));
+    c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x728));
+    c.g[A1][0] = 0;
+    c.g[A2][0] = 0x64;
+    c.g[A3][0] = sx(boot_self(c).wrapping_add(0xe8));
+    call_ptr(c, 0x003d_ed50, 0x0022_83e0)?;
+
+    // The 11 character textures (D_00442100[i] into fEC[i]).
+    c.g[FP][0] = sx(boot_self(c).wrapping_add(BOOT_SELF_FONTS));
+    c.g[V1][0] = BOOT_HI_TEX as u64;
+    c.g[S7][0] = BOOT_HI_BEOPT as u64;
+    c.g[S2][0] = sx((c.g[V1][0] as u32).wrapping_add(0x2100));
+    c.g[S0][0] = sx(boot_self(c).wrapping_add(BOOT_SELF_BIG_TEX));
+    c.g[S1][0] = 0xa;
+    loop {
+        c.cycles += 9;
+        c.g[A0][0] = c.lw(c.g[S2][0] as u32);
+        c.g[A3][0] = c.g[S0][0];
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0x64;
+        call_ptr(c, 0x003d_ed50, 0x0022_840c)?;
+        c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(4));
+        c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_sub(1));
+        let more = (c.g[S1][0] as i64) >= 0;
+        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(4));
+        if more {
+            if event_due(c) {
+                deliver_event_here(c, 0x0022_83f8);
+            }
+            continue;
+        }
+        break;
+    }
+
+    // rwrdps2.big (D_004A29CC into f118).
+    c.cycles += 29;
+    c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x724));
+    c.g[A1][0] = 0;
+    c.g[A3][0] = c.g[S6][0];
+    c.g[A2][0] = 0x64;
+    call_ptr(c, 0x003d_ed50, 0x0022_8430)?;
+
+    // ScriptEngine: alloc, construct, InitOnce.
+    c.g[S2][0] = c.g[S5][0];
+    c.g[A1][0] = sx(BOOT_HI_DATA.wrapping_sub(0x5730));
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0xa50;
+    c.g[S5][0] = 0x1;
+    call_ptr(c, 0x0031_7d70, 0x0022_8450)?; // cMemMan_alloc
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0027_7f20, 0x0022_8458)?; // cSSXScriptEngine ctor
+    c.g[A0][0] = c.g[V0][0];
+    c.sw((c.g[GP][0] as u32).wrapping_sub(0x84c), c.g[V0][0]); // ScriptEngine = sm
+    call_ptr(c, 0x0027_8210, 0x0022_8464)?; // cSSXScriptEngine_InitOnce
+
+    // input.map and input2.map into the two input maps.
+    c.g[A1][0] = BOOT_HI_DATA as u64;
+    c.g[A0][0] = c.g[S4][0];
+    c.g[A1][0] = sx(BOOT_HI_DATA.wrapping_sub(0x5720));
+    Callee {
+        addr: 0x0022_6b60,
+        f: ee::s05::f_00226b60,
+    }
+    .call(c, 0x0022_8474)?; // cSSXApp_loadInputMap
+    c.g[A1][0] = BOOT_HI_DATA as u64;
+    c.sw(boot_self(c).wrapping_add(BOOT_SELF_INPUT_MAPS), c.g[V0][0]);
+    c.g[A1][0] = sx(BOOT_HI_DATA.wrapping_sub(0x5708));
+    c.g[A0][0] = c.g[S4][0];
+    Callee {
+        addr: 0x0022_6b60,
+        f: ee::s05::f_00226b60,
+    }
+    .call(c, 0x0022_8488)?;
+    c.sw(
+        boot_self(c).wrapping_add(BOOT_SELF_INPUT_MAPS + 4),
+        c.g[V0][0],
+    );
+
+    // Two cInputs (setPad, setMap) on fB0[j], j = 0, 1.
+    loop {
+        c.cycles += 19;
+        c.g[V0][0] = BOOT_HI_STR2 as u64;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        c.g[A0][0] = 0x8;
+        c.g[A1][0] = sx(BOOT_HI_STR2.wrapping_add(0x29d0));
+        c.g[S5][0] = sx((c.g[S5][0] as u32).wrapping_sub(1));
+        call_ptr(c, 0x0031_7d70, 0x0022_84ac)?; // cMemMan_alloc (str_Input)
+        c.g[S0][0] = c.g[V0][0];
+        c.g[A1][0] = c.lw(c.g[S2][0] as u32);
+        c.g[S1][0] = c.lw(boot_self(c).wrapping_add(BOOT_SELF_INPUT_MAPS));
+        c.g[A0][0] = c.g[S0][0];
+        call_ptr(c, 0x0024_4400, 0x0022_84c0)?; // cInput_setPad
+        c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(4));
+        c.g[A1][0] = c.g[S1][0];
+        c.g[A0][0] = c.g[S0][0];
+        call_ptr(c, 0x0024_4408, 0x0022_84d0)?; // cInput_setMap
+        c.sw(c.g[S3][0] as u32, c.g[S0][0]);
+        let more = (c.g[S5][0] as i64) >= 0;
+        c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_add(4));
+        if more {
+            if event_due(c) {
+                deliver_event_here(c, 0x0022_8490);
+            }
+            continue;
+        }
+        break;
+    }
+
+    // Font interface: alloc 0x44, zero the four entries and the counters.
+    c.cycles += 11;
+    c.g[A1][0] = BOOT_HI_DATA as u64;
+    c.g[A0][0] = 0x44;
+    c.g[A1][0] = sx(BOOT_HI_DATA.wrapping_sub(0x56f0));
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    call_ptr(c, 0x0031_7d70, 0x0022_84f4)?; // cMemMan_alloc (cUIFontInterface)
+    c.sw(c.g[V0][0] as u32, 0);
+    c.g[A1][0] = u64::MAX;
+    c.g[V1][0] = sx((c.g[V0][0] as u32).wrapping_add(4));
+    c.g[A0][0] = 0x3;
+    loop {
+        c.cycles += 7;
+        c.sw(c.g[V1][0] as u32, 0);
+        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(1));
+        c.sw((c.g[V1][0] as u32).wrapping_add(4), 0);
+        c.sw((c.g[V1][0] as u32).wrapping_add(8), 0);
+        let more = c.g[A0][0] != c.g[A1][0];
+        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0xc));
+        if more {
+            if event_due(c) {
+                deliver_event_here(c, 0x0022_8508);
+            }
+            continue;
+        }
+        break;
+    }
+
+    // Font interface fields, then the two font entries.
+    c.cycles += 78;
+    c.sw(c.g[FP][0] as u32, c.g[V0][0]); // self->fonts = new interface
+    c.g[A0][0] = sx(BOOT_HI_STR2.wrapping_add(0x29d8));
+    c.sb((c.g[V0][0] as u32).wrapping_add(0x34), 0);
+    c.sw((c.g[V0][0] as u32).wrapping_add(0x38), 0);
+    c.g[S0][0] = BOOT_HI_DATA as u64;
+    c.sw((c.g[V0][0] as u32).wrapping_add(0x3c), 0);
+    c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(0x56d8));
+    c.sw((c.g[V0][0] as u32).wrapping_add(0x40), 0);
+    c.g[S1][0] = BOOT_HI_DATA as u64;
+    call_ptr(c, 0x0031_7670, 0x0022_8550)?; // name the interface (str_cUIFontInterface)
+    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_sub(0x56c0));
+    c.g[A0][0] = c.lw(boot_self(c).wrapping_add(BOOT_SELF_FONTS));
+    c.g[A2][0] = c.g[S0][0];
+    c.g[A3][0] = c.g[V0][0];
+    c.g[A1][0] = 0;
+    call_ptr(c, 0x0039_84b0, 0x0022_8568)?; // cUIFontInterface_addFontEntry(fefont)
+    c.g[S2][0] = sx((c.g[S7][0] as u32).wrapping_add(BOOT_BEOPT_OFF));
+    c.g[A0][0] = sx(BOOT_HI_STR2.wrapping_add(0x29e0));
+    call_ptr(c, 0x0031_7670, 0x0022_8578)?;
+    c.g[A0][0] = c.lw(boot_self(c).wrapping_add(BOOT_SELF_FONTS));
+    c.g[A1][0] = 1;
+    c.g[A2][0] = c.g[S1][0];
+    c.g[A3][0] = c.g[V0][0];
+    call_ptr(c, 0x0039_84b0, 0x0022_858c)?; // cUIFontInterface_addFontEntry(hudfont)
+    c.g[A0][0] = c.lw(boot_self(c).wrapping_add(BOOT_SELF_FONTS));
+    call_ptr(c, 0x0039_8568, 0x0022_8594)?; // cUIFontInterface_loadFonts
+    call_ptr(c, 0x0014_dc80, 0x0022_859c)?; // cBE_getBE
+    c.sw(boot_self(c).wrapping_add(BOOT_SELF_BE), c.g[V0][0]);
+
+    // BE options, the locale, the animation data.
+    c.g[A0][0] = c.g[S4][0];
+    Callee {
+        addr: 0x0022_8c08,
+        f: ee::s05::f_00228c08,
+    }
+    .call(c, 0x0022_85a8)?; // SSXApp_ApplyDisplayOptions
+    c.g[A0][0] = c.g[S4][0];
+    Callee {
+        addr: 0x0022_8a78,
+        f: ee::s05::f_00228a78,
+    }
+    .call(c, 0x0022_85b0)?; // SSXApp_LoadLocale
+    call_ptr(c, 0x0031_1870, 0x0022_85b8)?; // cRiderAnimBase_initAIAnimEventMap
+    c.g[A1][0] = BOOT_HI_DATA as u64;
+    c.g[A2][0] = 0;
+    c.g[A1][0] = sx(BOOT_HI_DATA.wrapping_sub(0x56a8));
+    c.g[A3][0] = 0;
+    c.g[A0][0] = 0x1848;
+    call_ptr(c, 0x0031_7d70, 0x0022_85d0)?; // cMemMan_alloc (GameAnimMap)
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0031_4d98, 0x0022_85d8)?; // cGameAnimMap ctor
+    c.g[A0][0] = c.g[V0][0];
+    c.sw(boot_self(c).wrapping_add(BOOT_SELF_ANIM_MAP), c.g[V0][0]);
+    call_ptr(c, 0x0031_4dd8, 0x0022_85e4)?; // cGameAnimMap_initMap
+    c.g[A1][0] = BOOT_HI_DATA as u64;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    c.g[A1][0] = sx(BOOT_HI_DATA.wrapping_sub(0x5698));
+    c.g[A0][0] = 0x3fc;
+    call_ptr(c, 0x0031_7d70, 0x0022_85fc)?; // cMemMan_alloc (AnimDataBase)
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0031_1048, 0x0022_8604)?; // cAnimDataBase ctor
+    c.sw(boot_self(c).wrapping_add(BOOT_SELF_ANIM_DB), c.g[V0][0]);
+    call_ptr(c, 0x0014_dc80, 0x0022_860c)?; // cBE_getBE
+    c.g[A1][0] = 4;
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0014_dd58, 0x0022_8618)?; // cBE_getInterface(be, 4)
+
+    // Audio: SSXAUDIO_Init with the saved output mode, then the volumes.
+    call_ptr(c, 0x0028_b180, 0x0022_8620)?; // cAudioInterface_bxAudio
+    c.g[A1][0] = c.lw((c.g[S7][0] as u32).wrapping_add(BOOT_BEOPT_OFF));
+    c.g[A0][0] = c.g[V0][0];
+    c.g[A1][0] = sx((c.g[A1][0] as u32) >> 12);
+    c.g[A1][0] = c.g[A1][0] & 0x3;
+    call_ptr(c, 0x0028_9d08, 0x0022_8634)?; // cSSXAudio_BEAudioModeToAudioMode
+    c.g[A0][0] = c.g[V0][0];
+    call_ptr(c, 0x0028_4bb0, 0x0022_863c)?; // SSXAUDIO_Init
+    call_ptr(c, 0x0031_a6b8, 0x0022_8644)?; // func_0031A6B8
+    call_ptr(c, 0x0028_b180, 0x0022_864c)?; // cAudioInterface_bxAudio
+    c.g[A0][0] = c.g[V0][0];
+
+    // Cfg_82D0().sfxVol: copy A, its tail, then func_00287410.
+    boot_cfg_copy(
+        c,
+        18,
+        [5, 6, 7, 8],
+        [9, 5, 6, 7],
+        (0x0022_8660, 0x0022_86b8),
+    );
+    c.cycles += 14;
+    boot_cfg_tail(c, 18, 8);
+    c.g[A1][0] = c.lw(sp(c)) & 0xf;
+    call_ptr(c, 0x0028_7410, 0x0022_8700)?; // func_00287410 (sfxVol)
+
+    // Cfg_82D0().speechVol: copy B, its tail, then cSSXAudio_SetSFXVolume.
+    call_ptr(c, 0x0028_b180, 0x0022_8708)?; // cAudioInterface_bxAudio
+    c.g[A0][0] = c.g[V0][0];
+    c.g[A1][0] = sx(BOOT_HI_BEOPT.wrapping_add(BOOT_BEOPT_OFF));
+    boot_cfg_copy(c, 5, [6, 7, 8, 9], [6, 7, 8, 9], (0x0022_8720, 0x0022_8778));
+    c.cycles += 15;
+    boot_cfg_tail(c, 5, 2);
+    c.g[A1][0] = sx((c.lw(sp(c)) as u32) >> 8);
+    c.g[A1][0] = c.g[A1][0] & 0xf;
+    call_ptr(c, 0x0028_7488, 0x0022_87c4)?; // cSSXAudio_SetSFXVolume (speechVol)
+
+    // Cfg_82D0().musicVol: copy C, its tail, then func_00287520.
+    call_ptr(c, 0x0028_b180, 0x0022_87cc)?; // cAudioInterface_bxAudio
+    c.g[A0][0] = c.g[V0][0];
+    c.g[A1][0] = sx(BOOT_HI_BEOPT.wrapping_add(BOOT_BEOPT_OFF));
+    boot_cfg_copy(c, 5, [9, 6, 7, 8], [9, 6, 7, 8], (0x0022_87e4, 0x0022_883c));
+    c.cycles += 14;
+    boot_cfg_tail(c, 5, 9);
+    c.g[A1][0] = c.lbu(sp(c)) >> 4;
+    call_ptr(c, 0x0028_7520, 0x0022_8884)?; // func_00287520 (musicVol)
+
+    // Cfg_82D0().iUseDJSpeech: copy D, its tail, then cSSXAudio_SetDJSpeech.
+    call_ptr(c, 0x0028_b180, 0x0022_888c)?; // cAudioInterface_bxAudio
+    c.g[A0][0] = c.g[V0][0];
+    c.g[A1][0] = sx(BOOT_HI_BEOPT.wrapping_add(BOOT_BEOPT_OFF));
+    boot_cfg_copy(c, 5, [8, 9, 6, 7], [8, 9, 6, 7], (0x0022_88a4, 0x0022_88fc));
+    c.cycles += 14;
+    boot_cfg_tail(c, 5, 8);
+    c.g[A1][0] = sx(((c.lw(sp(c)) as u32) as i32 >> 17) as u32);
+    c.g[A1][0] = c.g[A1][0] & 0x1;
+    call_ptr(c, 0x0028_7558, 0x0022_8948)?; // cSSXAudio_SetDJSpeech
+
+    // Cfg_82D0().iUseArcadeSFX: copy E, its tail, then cSSXAudio_SetArcadeSFX.
+    c.g[S2][0] = sx(BOOT_HI_BEOPT.wrapping_add(BOOT_BEOPT_OFF));
+    call_ptr(c, 0x0028_b180, 0x0022_8950)?; // cAudioInterface_bxAudio
+    c.g[A0][0] = c.g[V0][0];
+    boot_cfg_copy(
+        c,
+        18,
+        [7, 8, 9, 5],
+        [6, 7, 8, 9],
+        (0x0022_8964, 0x0022_89bc),
+    );
+    c.cycles += 15;
+    boot_cfg_tail(c, 18, 2);
+    c.g[A1][0] = c.lh(sp(c).wrapping_add(0x2));
+    c.g[A1][0] = c.g[A1][0] & 0x1;
+    call_ptr(c, 0x0028_75d0, 0x0022_8a04)?; // cSSXAudio_SetArcadeSFX
+
+    // WORLDTRIGGERMANAGER_Init, then the command-line track.
+    call_ptr(c, 0x002b_4b08, 0x0022_8a0c)?; // WORLDTRIGGERMANAGER_Init
+    c.g[A1][0] = BOOT_HI_STR2 as u64;
+    c.g[A0][0] = c.lw(boot_self(c).wrapping_add(BOOT_SELF_CMDLINE_TRACK));
+    c.g[A1][0] = sx(BOOT_HI_STR2.wrapping_add(0x29e8));
+    call_ptr(c, 0x0041_65a8, 0x0022_8a1c)?; // strcmp(fCC, D_004A29E8)
+    let same = c.g[V0][0] == 0;
+    frame.restore(c, 16, 0x320);
+    if !same {
+        c.cycles += 9;
+        call_ptr(c, 0x0014_dc80, 0x0022_8a2c)?; // cBE_getBE
+        c.g[A0][0] = c.g[V0][0];
+        c.g[A1][0] = 0;
+        call_ptr(c, 0x0014_dd58, 0x0022_8a38)?; // cBE_getInterface(be, 0)
+        c.g[A0][0] = sx((c.g[GP][0] as u32).wrapping_add(0x1bc8));
+        c.g[A1][0] = c.lw(boot_self(c).wrapping_add(BOOT_SELF_CMDLINE_TRACK));
+        call_ptr(c, 0x0031_84e8, 0x0022_8a44)?; // cBXString_operator=
+        frame.restore(c, 16, 0x320);
+    }
+
+    // Epilogue.
+    c.cycles += 11;
+    frame.restore(c, 17, 0x310);
+    frame.restore(c, 18, 0x300);
+    frame.restore(c, 19, 0x2f0);
+    frame.restore(c, 20, 0x2e0);
+    frame.restore(c, 21, 0x2d0);
+    frame.restore(c, 22, 0x2c0);
+    frame.restore(c, 23, 0x2b0);
+    frame.restore(c, 30, 0x2a0);
+    frame.restore_ra(c, 0x290);
+    frame.close(c);
+    Ok(())
+}
+
+/// `SSXApp_BootLoad` as a job part: `ssxapp_boot_load_body` with the net modules awaited.
+pub(crate) async fn ssxapp_boot_load_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flow {
+    let c = unsafe { &mut *cx.raw() };
+    ssx3_ee_rt::prof::enter(c, 0x0022_82d0);
+    c.cycles += 19;
+    let frame = Frame::open(c, 0x330);
+    frame.save(c, 20, 0x2e0);
+    frame.save(c, 16, 0x320);
+    frame.save(c, 17, 0x310);
+    frame.save(c, 18, 0x300);
+    frame.save(c, 19, 0x2f0);
+    frame.save(c, 21, 0x2d0);
+    frame.save(c, 22, 0x2c0);
+    frame.save(c, 23, 0x2b0);
+    frame.save(c, 30, 0x2a0);
+    frame.save_ra(c, 0x290);
+
+    // initOnline(): net modules.
+    c.g[S4][0] = c.g[A0][0];
+    ssx_load_net_modules_job(cx).await?;
 
     // The four audio big files (music, music2, audio, speech).
     boot_big_if_exists(c, 0, 0x57d8, 0xd8, 0x0022_8314, 0x0022_832c)?;

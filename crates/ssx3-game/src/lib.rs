@@ -175,7 +175,7 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
 /// is done in place on the host stack.
 pub const NATIVE_THREAD_ENTRIES: &[(u32, &[u32])] = &[
     (0x0010_0008, &[0x0031_aa8c, 0x003e_35fc]), // main thread (crt0 entry): PS2ExecMan_WaitFrame's wait, EAFile_DelayTicks's (boot)
-    (0x0031_ac60, &[0x003e_5324]), // PS2ExecMan_WorkerThread: THREAD_yieldticks' wait (a job's)
+    (0x0031_ac60, &[]), // PS2ExecMan_WorkerThread: its jobs are async (`NATIVE_JOBS`), no wait unwinds
 ];
 
 /// Threads that are tasks: no thread is made for them, a signal of their semaphore
@@ -190,6 +190,7 @@ pub const TASK_THREAD_ENTRIES: &[(u32, ssx3_ee_rt::task::TaskSpec)] = &[
 /// executor (`ssx3_ee_rt::exec`) instead of as register-level code.
 pub const NATIVE_JOBS: &[(u32, ssx3_ee_rt::exec::JobFn)] = &[
     (0x0022_ebc8, game::main::gameload::game_module_load_native), // GameModule_Load
+    (0x0023_2568, game::main::loadscreens_prestart::init_load_screen_enter_native), // InitLoadScreen_Enter
 ];
 
 /// Threads that only park on a semaphore nobody signals any more (their
