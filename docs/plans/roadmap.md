@@ -128,6 +128,22 @@ The browser front end (its own repository, [`../frontends.md`](../frontends.md))
 
 Lowest-priority target: avoid new blocking GPU readbacks.
 
+## Performance ⬜
+
+Profile of the game thread after the single-loop rework (2026-12-01, `SSX3_EVENT=ARA1`, 2400 frames, `samply`; method in the profiling notes of `single-loop.md`). The kernel costs nothing: `reschedule` 0.2%, `run_steps` and `service_events` self 0.1-0.2%, the VSync and worker passes 0.4% and 0.8%. The time goes to game code that was there before:
+
+| Area | Share | Idea |
+|---|---|---|
+| `ai_update` | 24% | Rider animation and the state tables; look at `anim_controller_evaluate_pose` and `rider_model_blend_anim_pose` first. |
+| `nash_gather_visible` | 11% | `nash_cull_node` 5.3%, of it the VU `box_clip` closures 4%: a typed fast path at the call site instead of the VU0 library. |
+| Sound (`snd_ee_mix`, `snd_native::run_tick`, SPU2 `render_batch`) | about 17% | The PS2-exact float resampler and `snd_utk_lpc_filter` (3.5% self). Must stay bit-exact against the gate. |
+| VU macro ops (`commit_macro`, `madd`, `mul`, `flush`) | about 12% self | The bookkeeping per macro op; typed call sites remove it. |
+| Frame snapshot (`take_snapshot`) | 3.2% | malloc and memcpy of the RAM copy per frame; copy only what the build thread reads. |
+| Wait for the depth (`Renderer::depth_of`) | 2.5% | The game thread blocks on the render thread. Pipelining by a frame changes when the game sees the answer: needs care. |
+| Per-frame allocations (`RibbonInput::verts_join`, `draw_model`, `bone_batch`) | about 2% | Reusable buffers. |
+
+Rules: every change stays RAM-identical under the gate (or is a pure data-layout change on the render side); profile again after each item.
+
 ## Final task ⬜
 
 - Light glows/flares must be occluded by geometry: `../investigation/flare-occlusion.md`. Parked on 2026-10-15, but explicitly required. Confirm against PCSX2.
