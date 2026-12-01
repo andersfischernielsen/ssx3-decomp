@@ -168,27 +168,31 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v
 }
 
-/// Threads the frame driver runs as steps (woken by a signal, run at the top of
-/// the frame loop) instead of scheduling them by priority.
-pub const STEP_THREAD_ENTRIES: &[u32] = &[
-    0x003c_19a8, // SND_EeThread
-    0x0031_ac60, // worker
-];
-
 /// The guest threads' entries and the waits (syscall return addresses) at which
 /// each may unwind and be re-entered later (`docs/plans/single-loop.md`). Every
 /// function between the entry and the wait is generated code (with a resume label
 /// from `generated/entries.txt`) or a dispatcher-shaped port. A wait anywhere else
 /// is done in place on the host stack.
 pub const NATIVE_THREAD_ENTRIES: &[(u32, &[u32])] = &[
-    (0x0010_0008, &[0x0031_aa8c]), // main thread (crt0 entry): PS2ExecMan_WaitFrame's wait
-    (0x0031_ac08, &[0x0031_ac30]), // PS2ExecMan_VSyncThread
-    (0x0031_ac60, &[0x0031_aca4]), // PS2ExecMan_WorkerThread: the job wait
-    (0x003c_19a8, &[0x003c_19f0]), // SND_EeThread: the mixer wait
-    (0x0042_4aa0, &[0x0042_4ae8]), // libkernl_IntrHelperThread (parks once)
-    (0x003e_3be0, &[0x003e_3c20]), // EAFile_CdReadThread (parks once)
-    (0x0040_09a8, &[0x0040_0a00]), // libcdvd_CallbackThread (parks once)
-    (0x0038_2740, &[0x0038_27e0]), // Renderer_DmaKickThreadEntry (parks once)
+    (0x0010_0008, &[0x0031_aa8c, 0x003e_35fc]), // main thread (crt0 entry): PS2ExecMan_WaitFrame's wait, EAFile_DelayTicks's (boot)
+    (0x0031_ac60, &[0x003e_5324]), // PS2ExecMan_WorkerThread: THREAD_yieldticks' wait (a job's)
+];
+
+/// Threads that are tasks: no thread is made for them, a signal of their semaphore
+/// runs one pass natively (`ssx3_ee_rt::task::TaskSpec`).
+pub const TASK_THREAD_ENTRIES: &[(u32, ssx3_ee_rt::task::TaskSpec)] = &[
+    (0x0031_ac08, game::bx::memblockman::VSYNC_TASK), // PS2ExecMan_VSyncThread
+    (0x003c_19a8, game::lib::snd::SND_TASK),          // SND_EeThread
+    (0x0031_ac60, game::bx::memblockman::WORKER_TASK), // PS2ExecMan_WorkerThread
+];
+
+/// Threads that only park on a semaphore nobody signals any more (their
+/// libraries are native): `StartThread` of them does nothing.
+pub const INERT_THREAD_ENTRIES: &[u32] = &[
+    0x0042_4aa0, // libkernl_IntrHelperThread
+    0x003e_3be0, // EAFile_CdReadThread
+    0x0040_09a8, // libcdvd_CallbackThread
+    0x0038_2740, // Renderer_DmaKickThreadEntry
 ];
 
 /// Install the replacements (call once at boot, before guest code runs).
