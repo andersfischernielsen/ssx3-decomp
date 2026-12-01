@@ -156,8 +156,9 @@ pub struct Inner {
     world_casters: Option<std::sync::Arc<ssx3_render::world_casters::Casters>>,
     /// The world painter's sun (`world_casters::painter_sun`).
     painter_sun: Option<ssx3_render::world_casters::PainterSun>,
-    /// Seconds since the renderer started (animated effects).
-    t0: web_time::Instant,
+    /// The frame being drawn's game time (s): the published VSync count
+    /// over the tick rate (`Built::game_time`; animated effects).
+    game_time: f32,
     /// Batches of VIF phase 1 (the 3D scene) in this frame.
     phase1_end: usize,
     /// Keep the depth after phase 1 (`depth()`, native mode).
@@ -547,7 +548,7 @@ impl Renderer {
                 live_ambient: [110.0, 112.0, 120.0],
                 live_colour: [90.0, 85.0, 70.0],
                 flare_sun: None,
-                t0: web_time::Instant::now(),
+                game_time: 0.0,
                 phase1_end: usize::MAX,
                 want_depth: false,
                 depth_query,
@@ -1218,6 +1219,7 @@ impl Inner {
         self.world_casters = built.casters.clone();
         self.painter_sun = built.sun;
         self.frame_gm = built.frame.gm;
+        self.game_time = built.game_time;
         Build::run(&mut b, built, mem);
         self.put_build(b);
         self.timing.1[0] += t_start.elapsed().as_secs_f64() * 1e3;
@@ -1576,7 +1578,7 @@ impl Inner {
             .filter(|_| dbg.trace.is_none_or(|f| f == self.stats.frames));
         let opts = self.opts;
         let show = shadow::show();
-        let time = self.t0.elapsed().as_secs_f32();
+        let time = self.game_time;
         for (bi, b) in batches.iter().enumerate() {
             let st = &b.state;
             // The game's bloom, replaced or off.
