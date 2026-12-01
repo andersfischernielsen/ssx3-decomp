@@ -5,7 +5,8 @@
 struct P {
     // Source texel size (1 / source size).
     texel: vec2<f32>,
-    pad: u32,
+    // AO: target pixels per AO pixel across (4 at quarter resolution).
+    stride: u32,
     strength: f32,
     dir: vec2<f32>,
     // Depth: the main target's size in pixels.
@@ -21,6 +22,10 @@ struct P {
     light: mat4x4<f32>,
     sun: vec4<f32>,
     sp: vec4<f32>,
+    // AO with the terrain camera: the camera, then the offset from it per
+    // unit of view depth along target pixel (0, 0)'s ray, and its change per
+    // target pixel in x and y (post.rs `ao_rays`).
+    ray: mat4x4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> p: P;
@@ -32,6 +37,8 @@ struct P {
 // The shadow map (shadow.rs) and its comparison sampler.
 @group(0) @binding(5) var smap: texture_depth_2d;
 @group(0) @binding(6) var scmp: sampler_comparison;
+// The AO's view depth (fs_ao_depth).
+@group(0) @binding(7) var ao_depth: texture_2d<f32>;
 
 struct VOut {
     @builtin(position) pos: vec4<f32>,
@@ -232,43 +239,87 @@ fn view_w(px: vec2<f32>, d: f32) -> f32 {
     return (p.w2s * vec4<f32>(w, 1.0)).w;
 }
 
+// The view depth once per pixel, for the other AO passes.
+@fragment
+fn fs_ao_depth(v: VOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(vdepth(vec2<i32>(v.pos.xy)), 0.0, 0.0, 1.0);
+}
+
+// Pixel `q`'s view depth (fs_ao_depth).
+fn view_depth(q: vec2<i32>) -> f32 {
+    let qs = clamp(q, vec2<i32>(0), vec2<i32>(p.size) - vec2<i32>(1));
+    return textureLoad(ao_depth, qs, 0).r;
+}
+
+// Pixel `q`'s position relative to the camera (terrain camera): its view
+// depth along its ray.
+fn rpos(q: vec2<i32>) -> vec3<f32> {
+    let qs = clamp(q, vec2<i32>(0), vec2<i32>(p.size) - vec2<i32>(1));
+    let c = vec2<f32>(qs) + 0.5;
+    let w = textureLoad(ao_depth, qs, 0).r;
+    return w * (p.ray[1].xyz + c.x * p.ray[2].xyz + c.y * p.ray[3].xyz);
+}
+
 // World position of pixel `q` (terrain camera).
 fn wpos(q: vec2<i32>) -> vec3<f32> {
     let qs = clamp(q, vec2<i32>(0), vec2<i32>(p.size) - vec2<i32>(1));
     return to_world(vec2<f32>(qs) + 0.5, textureLoad(depth, qs, 0)).xyz;
 }
 
-// With the camera: occlusion by the points above the surface's tangent
-// plane within a world-space radius (normal from the neighbours' positions,
-// the shorter difference each way so no normal spans a depth edge).
-fn ao_world(v: VOut) -> f32 {
-    let px = vec2<i32>(v.pos.xy);
-    let pc = wpos(px);
-    let rx = wpos(px + vec2<i32>(1, 0)) - pc;
-    let lx = pc - wpos(px - vec2<i32>(1, 0));
-    let dy = wpos(px + vec2<i32>(0, 1)) - pc;
-    let uy = pc - wpos(px - vec2<i32>(0, 1));
-    let ex = select(lx, rx, dot(rx, rx) < dot(lx, lx));
-    let ey = select(uy, dy, dot(dy, dy) < dot(uy, uy));
-    var n = normalize(cross(ex, ey));
-    // Towards the camera: along the pixel's ray, from far to near.
-    let s0 = to_screen(pc).xy;
-    let to_cam = normalize(to_world(s0, 0.9).xyz - to_world(s0, 0.0001).xyz);
-    if (dot(n, to_cam) < 0.0) {
+// Surface normal at target pixel `px` whose camera-relative position is
+// `pc`, from the neighbours' positions (the shorter difference each way so
+// no normal spans a depth edge), facing the camera. At the outermost rows
+// and columns the clamped neighbour is `px` itself, so that difference is
+// zero: fall back to the other side instead of normalising a zero cross
+// product. If both sides are the pixel itself, face the camera.
+fn surf_normal(px: vec2<i32>, pc: vec3<f32>) -> vec3<f32> {
+    let rx = rpos(px + vec2<i32>(1, 0)) - pc;
+    let lx = pc - rpos(px - vec2<i32>(1, 0));
+    let dy = rpos(px + vec2<i32>(0, 1)) - pc;
+    let uy = pc - rpos(px - vec2<i32>(0, 1));
+    var ex = select(lx, rx, dot(rx, rx) < dot(lx, lx));
+    if (dot(ex, ex) == 0.0) {
+        ex = rx + lx;
+    }
+    var ey = select(uy, dy, dot(dy, dy) < dot(uy, uy));
+    if (dot(ey, ey) == 0.0) {
+        ey = dy + uy;
+    }
+    let c = cross(ex, ey);
+    if (dot(c, c) == 0.0) {
+        if (dot(pc, pc) == 0.0) {
+            return vec3<f32>(0.0, 0.0, 1.0);
+        }
+        return normalize(-pc);
+    }
+    var n = normalize(c);
+    // Towards the camera.
+    if (dot(n, pc) > 0.0) {
         n = -n;
     }
+    return n;
+}
+
+// With the camera: occlusion at target pixel `px` by the points above the
+// surface's tangent plane within a world-space radius, from `ns` samples,
+// their pattern rotated by `noise`.
+// (Positions relative to the camera: only their differences matter, but
+// the screen radius needs the world one.)
+fn ao_world(px: vec2<i32>, noise: f32, ns: i32) -> f32 {
+    let pc = rpos(px);
+    let n = surf_normal(px, pc);
     // World radius, and its size on screen.
     let rw = 80.0;
-    let rpx = max(max(length(to_screen(pc + vec3<f32>(rw, 0.0, 0.0)).xy - s0), length(to_screen(pc + vec3<f32>(0.0, rw, 0.0)).xy - s0)), length(to_screen(pc + vec3<f32>(0.0, 0.0, rw)).xy - s0));
+    let pw = p.ray[0].xyz + pc;
+    let s0 = to_screen(pw).xy;
+    let rpx = max(max(length(to_screen(pw + vec3<f32>(rw, 0.0, 0.0)).xy - s0), length(to_screen(pw + vec3<f32>(0.0, rw, 0.0)).xy - s0)), length(to_screen(pw + vec3<f32>(0.0, 0.0, rw)).xy - s0));
     let r = clamp(rpx, 2.0, p.size.y * 0.08);
-    let noise = fract(52.9829189 * fract(dot(v.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
     var occ = 0.0;
-    let ns = 12;
     for (var i = 0; i < ns; i = i + 1) {
         let fi = f32(i);
         let a = (fi + noise) * 2.3999632;
         let rr = r * sqrt((fi + 0.5) / f32(ns));
-        let d = wpos(px + vec2<i32>(vec2<f32>(cos(a), sin(a)) * rr)) - pc;
+        let d = rpos(px + vec2<i32>(vec2<f32>(cos(a), sin(a)) * rr)) - pc;
         let l2 = dot(d, d);
         let fall = max(1.0 - l2 / (4.0 * rw * rw), 0.0);
         occ = occ + max(dot(d, n) / sqrt(l2 + 1e-4) - 0.15, 0.0) * fall;
@@ -276,58 +327,98 @@ fn ao_world(v: VOut) -> f32 {
     return clamp(1.0 - p.strength * 3.0 * occ / f32(ns), 0.0, 1.0);
 }
 
-@fragment
-fn fs_ao(v: VOut) -> @location(0) vec4<f32> {
-    let px = vec2<i32>(v.pos.xy);
+// The AO at target pixel `px` from `ns` samples, their pattern rotated by
+// `noise`.
+fn ao_at(px: vec2<i32>, noise: f32, ns: i32) -> f32 {
     let z = textureLoad(depth, px, 0);
     if (z <= 1e-6) {
-        return vec4<f32>(1.0);
+        return 1.0;
     }
     if (p.zp.x > 0.0) {
-        return vec4<f32>(vec3<f32>(ao_world(v)), 1.0);
+        return ao_world(px, noise, ns);
     }
-    let d = vdepth(px);
-    // Interleaved gradient noise rotates the sample pattern per pixel.
-    let noise = fract(52.9829189 * fract(dot(v.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+    let d = view_depth(px);
     let r = p.size.y * 0.045;
     var occ = 0.0;
-    let n = 12;
-    for (var i = 0; i < n; i = i + 1) {
+    for (var i = 0; i < ns; i = i + 1) {
         let fi = f32(i);
         let a = (fi + noise) * 2.3999632;
-        let rr = r * sqrt((fi + 0.5) / f32(n));
+        let rr = r * sqrt((fi + 0.5) / f32(ns));
         let o = vec2<f32>(cos(a), sin(a)) * rr;
-        let ds = vdepth(px + vec2<i32>(o));
+        let ds = view_depth(px + vec2<i32>(o));
         let diff = (d - ds) / d;
         if (diff > 0.004 && diff < 0.25) {
             occ = occ + 1.0 - smoothstep(0.08, 0.25, diff);
         }
     }
-    let ao = 1.0 - p.strength * occ / f32(n);
-    return vec4<f32>(vec3<f32>(clamp(ao, 0.0, 1.0)), 1.0);
+    let ao = 1.0 - p.strength * occ / f32(ns);
+    return clamp(ao, 0.0, 1.0);
 }
 
-// Separable blur of the AO, edge-aware by depth.
+// Interleaved gradient noise: rotates the sample pattern per AO pixel.
+fn ao_noise(pos: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(pos, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+@fragment
+fn fs_ao(v: VOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(vec3<f32>(ao_at(vec2<i32>(v.pos.xy), ao_noise(v.pos.xy), 12)), 1.0);
+}
+
+// Quarter resolution, 6 samples: each AO pixel is the AO of the target
+// pixel at four times its position.
+@fragment
+fn fs_ao_fast(v: VOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(vec3<f32>(ao_at(4 * vec2<i32>(v.pos.xy), ao_noise(v.pos.xy), 6)), 1.0);
+}
+
+// Separable blur of the AO (in AO pixels), edge-aware by depth. At full
+// resolution the second pass writes the AO as a colour, multiplied onto the
+// image (blend: dst × src).
 @fragment
 fn fs_ao_blur(v: VOut) -> @location(0) vec4<f32> {
+    let k = i32(max(p.stride, 1u));
+    let last = vec2<i32>(textureDimensions(src)) - vec2<i32>(1);
     let px = vec2<i32>(v.pos.xy);
-    let d0 = vdepth(px);
+    let d0 = view_depth(px * k);
     var sum = 0.0;
     var wsum = 0.0;
     for (var i = -4; i <= 4; i = i + 1) {
-        let q = px + vec2<i32>(p.dir * f32(i));
-        let w = exp(-f32(i * i) / 8.0) * select(0.0, 1.0, abs(vdepth(q) - d0) / d0 < 0.05);
-        sum = sum + textureLoad(src, clamp(q, vec2<i32>(0), vec2<i32>(p.size) - vec2<i32>(1)), 0).r * w;
+        let q = clamp(px + vec2<i32>(p.dir * f32(i)), vec2<i32>(0), last);
+        let w = exp(-f32(i * i) / 8.0) * select(0.0, 1.0, abs(view_depth(q * k) - d0) / d0 < 0.05);
+        sum = sum + textureLoad(src, q, 0).r * w;
         wsum = wsum + w;
     }
     return vec4<f32>(vec3<f32>(sum / max(wsum, 1e-4)), 1.0);
 }
 
-// The AO as a colour, multiplied onto the image (blend: dst × src).
+// Quarter resolution: this pixel's AO from the four nearest AO pixels,
+// weighted by distance and by how near their view depth is to this pixel's
+// (so the AO does not cross depth edges), multiplied onto the image.
 @fragment
-fn fs_ao_apply(v: VOut) -> @location(0) vec4<f32> {
-    let a = textureLoad(src, vec2<i32>(v.pos.xy), 0).r;
-    return vec4<f32>(vec3<f32>(a), 1.0);
+fn fs_ao_up(v: VOut) -> @location(0) vec4<f32> {
+    let k = i32(max(p.stride, 1u));
+    let px = vec2<i32>(v.pos.xy);
+    if (textureLoad(depth, px, 0) <= 1e-6) {
+        return vec4<f32>(1.0);
+    }
+    let d0 = view_depth(px);
+    let base = px / k;
+    // 0 on an AO pixel's own target pixel, else partway to the next.
+    let f = vec2<f32>(px - base * k) / f32(k);
+    let last = vec2<i32>(textureDimensions(src)) - vec2<i32>(1);
+    var sum = 0.0;
+    var wsum = 0.0;
+    for (var j = 0; j < 4; j = j + 1) {
+        let o = vec2<i32>(j & 1, j >> 1u);
+        let q = min(base + o, last);
+        let fo = vec2<f32>(o);
+        let wb = mix(1.0 - f.x, f.x, fo.x) * mix(1.0 - f.y, f.y, fo.y);
+        let w = wb / (1e-3 + abs(view_depth(k * q) - d0) / d0);
+        sum = sum + textureLoad(src, q, 0).r * w;
+        wsum = wsum + w;
+    }
+    return vec4<f32>(vec3<f32>(sum / max(wsum, 1e-8)), 1.0);
 }
 
 // ---------------------------------------------------------------- camera

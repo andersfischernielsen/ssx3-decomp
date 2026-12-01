@@ -125,7 +125,7 @@ pub const ITEMS: &[Item<'static>] = &[
     Item {
         key: "SSX3_AO",
         label: "Ambient occlusion",
-        choices: &[("", "Off"), ("1", "On")],
+        choices: &[("", "Off"), ("fast", "Fast"), ("1", "Full")],
         live: true,
         debug: false,
     },
