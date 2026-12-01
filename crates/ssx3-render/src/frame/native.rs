@@ -727,6 +727,7 @@ pub(super) fn build(
         flip: super::flip_packet(m),
         casters: None,
         sun: None,
+        game_time: 0.0,
     }
 }
 
