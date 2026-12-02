@@ -2,7 +2,7 @@
 
 Measured on the gate replay (boot, menus, one race; 6000 frames) with
 `SSX3_TRACE_SYSCALLS=1 SSX3_TRACE_THREADS=1 target/game/ssx3-headless 6000`
-and `tools/thread_inventory.py` (plan: `../plans/guest-thread-removal.md`).
+and `tools/thread_inventory.py` (history: the threads it lists are async jobs now, `../plans/single-loop.md`).
 Thread ids are the kernel's: 1 is the main thread. The table lists seven
 created threads (ids 2-8): "8 threads in a race" counts the main thread.
 

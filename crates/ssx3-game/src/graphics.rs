@@ -2,7 +2,7 @@
 //!
 //! Hand-written, typed replacements for the PS2 graphics manager and draw
 //! deferral (sprite/packet stream) functions, each with a differential test
-//! against the generated body (docs/investigation/phase2-worker-guide.md).
+//! against the generated body (docs/archive/phase2-worker-guide.md).
 //!
 //! The stream functions drive the scratchpad DMA: `SprStream_BeginBlock`
 //! charges the block into the current index slot, `SprStream_EndBlock` kicks
