@@ -141,7 +141,8 @@ fn shadow_cascade() -> usize {
 /// Formats of the intermediate textures.
 const BLOOM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
-/// The AO's view depth: 32-bit, as positions are rebuilt from it.
+/// The AO's view depth (one per AO pixel): 32-bit, as positions are rebuilt
+/// from it.
 const AO_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// Bloom pyramid levels (half size down to 1/64).
 const BLOOM_LEVELS: usize = 6;
@@ -551,8 +552,8 @@ impl Post {
                 .map(|_| target(dev, aw, ah, AO_FORMAT, "ssx3-gfx ao"))
                 .collect();
         }
-        if !self.ao_depth.as_ref().is_some_and(|t| made(t, f.w, f.h)) {
-            self.ao_depth = Some(target(dev, f.w, f.h, AO_DEPTH_FORMAT, "ssx3-gfx ao depth"));
+        if !self.ao_depth.as_ref().is_some_and(|t| made(t, aw, ah)) {
+            self.ao_depth = Some(target(dev, aw, ah, AO_DEPTH_FORMAT, "ssx3-gfx ao depth"));
         }
         // With the terrain camera, exact view depth (else 1 / z).
         let mut u = U {
@@ -1017,6 +1018,458 @@ mod tests {
             }
         }
     }
+    /// post.wgsl with CRLF normalised (the layers.rs shader-test pattern).
+    fn wgsl() -> String {
+        include_str!("post.wgsl").replace("\r\n", "\n")
+    }
+
+    /// The body of function `name` in post.wgsl.
+    fn fn_text(src: &str, name: &str) -> String {
+        let function = &src[src.find(&format!("fn {name}(")).expect(name)..];
+        let body = &function[function.find("{\n").unwrap() + 2..function.find("\n}\n").unwrap()];
+        body.to_string()
+    }
+
+    /// The body of pure function `name` as constant declarations: its
+    /// `let`s as `const`s, its result as `const out`.
+    fn const_body(src: &str, name: &str) -> String {
+        let body = fn_text(src, name);
+        let statements = body.lines().map(str::trim_start);
+        assert!(
+            statements
+                .clone()
+                .all(|l| l.starts_with("let ") || l.starts_with("return ")),
+            "{name}: `let`s and a `return` only"
+        );
+        statements
+            .map(|l| {
+                l.replacen("let ", "const ", 1)
+                    .replacen("return ", "const out = ", 1)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Whether wgpu's shader front end accepts `cases` (functions of
+    /// constant declarations and `const_assert`s: it evaluates them).
+    fn holds(cases: &str) -> bool {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (dev, _queue) = wgpu::Device::noop(&Default::default());
+        let failed = std::sync::Arc::new(AtomicBool::new(false));
+        let seen = failed.clone();
+        dev.on_uncaptured_error(std::sync::Arc::new(move |_| {
+            seen.store(true, Ordering::Relaxed)
+        }));
+        let _module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(cases.to_string().into()),
+        });
+        !failed.load(Ordering::Relaxed)
+    }
+
+    /// The AO index of target coordinate `q` in a size-`n` target, by
+    /// enumerating the represented centres (independent of the shader's
+    /// `(q + k/2)/k` formula): the nearest centre, half-way to the higher.
+    fn want_index(q: i32, n: i32) -> i32 {
+        let qs = q.clamp(0, n - 1);
+        let mut best = 0;
+        let mut best_d = i32::MAX;
+        let mut a = 0;
+        while a * 4 < n {
+            let d = (a * 4 - qs).abs();
+            if d < best_d || (d == best_d && a > best) {
+                best = a;
+                best_d = d;
+            }
+            a += 1;
+        }
+        best
+    }
+
+    #[test]
+    fn ao_grid_maps_to_the_nearest_represented_pixel() {
+        let src = wgsl();
+        let index_body = const_body(&src, "ao_index");
+        let target_body = const_body(&src, "ao_target");
+        let mut cases = String::new();
+        let mut n = 0;
+        for (w, h) in [(1919i32, 1079i32), (515, 451), (1920, 1080), (5, 7), (1, 1)] {
+            let (aw, ah) = ((w + 3) / 4, (h + 3) / 4);
+            let qs = [
+                -9,
+                -1,
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                10,
+                100,
+                w / 2,
+                w - 3,
+                w - 2,
+                w - 1,
+                w,
+                w + 9,
+            ];
+            for &qx in &qs {
+                for &qy in &[qs[0], qs[3], qs[10], h - 1] {
+                    let (wx, wy) = (want_index(qx, w), want_index(qy, h));
+                    cases += &format!(
+                        "fn idx_{n}() {{\nconst q = vec2<i32>({qx}, {qy});\nconst k = 4;\nconst size = vec2<i32>({w}, {h});\nconst ao_size = vec2<i32>({aw}, {ah});\n{index_body}\nconst_assert all(out == vec2<i32>({wx}, {wy}));\n}}\n"
+                    );
+                    n += 1;
+                }
+            }
+            // The last AO pixel stands for 4*a, inside the target.
+            let (lx, ly) = ((aw - 1) * 4, (ah - 1) * 4);
+            assert!(lx < w && ly < h, "{w}x{h}: last centre outside");
+            cases += &format!(
+                "fn tgt_{n}() {{\nconst a = vec2<i32>({}, {});\nconst k = 4;\n{target_body}\nconst_assert all(out == vec2<i32>({lx}, {ly}));\n}}\n",
+                aw - 1,
+                ah - 1
+            );
+            n += 1;
+        }
+        // Representative centres away from the edge too.
+        for (ax, ay) in [(0, 0), (1, 2), (10, 20)] {
+            cases += &format!(
+                "fn tgt_{n}() {{\nconst a = vec2<i32>({ax}, {ay});\nconst k = 4;\n{target_body}\nconst_assert all(out == vec2<i32>({}, {}));\n}}\n",
+                ax * 4,
+                ay * 4
+            );
+            n += 1;
+        }
+        assert!(holds(&cases), "AO grid mapping (index or 4*a) is wrong");
+        // (The check can fail: centres shifted by two pixels are refused.)
+        assert!(!holds(&cases.replacen(
+            "vec2<i32>(1916, 1076)",
+            "vec2<i32>(1918, 1078)",
+            1
+        )));
+    }
+
+    #[test]
+    fn ao_edge_zeroing_matches_the_screen_edge() {
+        let src = wgsl();
+        let body = const_body(&src, "edge_zero");
+        let b = |v: bool| if v { "true" } else { "false" };
+        // (px, size) -> (right, left, below, above) zeroed.
+        let table = [
+            ((0, 0), (1919, 1079), (false, true, false, true)),
+            ((1918, 1078), (1919, 1079), (true, false, true, false)),
+            ((0, 1078), (1919, 1079), (false, true, true, false)),
+            ((1918, 0), (1919, 1079), (true, false, false, true)),
+            ((100, 200), (1919, 1079), (false, false, false, false)),
+            ((1917, 1077), (1919, 1079), (false, false, false, false)),
+            ((0, 0), (515, 451), (false, true, false, true)),
+            ((514, 450), (515, 451), (true, false, true, false)),
+            ((0, 0), (1, 1), (true, true, true, true)),
+        ];
+        let mut cases = String::new();
+        for (i, ((px, py), (w, h), (r, l, d, u))) in table.iter().enumerate() {
+            cases += &format!(
+                "fn edge_{i}() {{\nconst px = vec2<i32>({px}, {py});\nconst size = vec2<i32>({w}, {h});\n{body}\nconst_assert all(out == vec4<bool>({}, {}, {}, {}));\n}}\n",
+                b(*r),
+                b(*l),
+                b(*d),
+                b(*u)
+            );
+        }
+        assert!(holds(&cases), "edge zeroing does not match the screen edge");
+        // (The check can fail: no zeroing at the edge is refused.)
+        assert!(!holds(&cases.replacen(
+            "vec4<bool>(true, true, true, true)",
+            "vec4<bool>(false, false, false, false)",
+            1
+        )));
+    }
+
+    #[test]
+    fn fast_ao_runs_through_the_quarter_depth_helpers() {
+        let src = wgsl();
+        // fs_ao_fast evaluates the target pixel its AO pixel stands for.
+        assert!(fn_text(&src, "fs_ao_fast").contains("ao_at_fast(ao_target("));
+        // The depth prep writes that same pixel's view depth.
+        assert!(fn_text(&src, "fs_ao_depth").contains("vdepth(ao_target("));
+        // Fast samples go through the quarter-depth copies, not Full's.
+        assert!(fn_text(&src, "ao_at_fast").contains("ao_world_fast(px, noise, ns)"));
+        assert!(fn_text(&src, "ao_world_fast").contains("rpos_ao("));
+        assert!(fn_text(&src, "ao_world_fast").contains("surf_normal_z(px, pc)"));
+        // The edge differences are zeroed by coordinate.
+        let norm = fn_text(&src, "surf_normal_z");
+        assert!(norm.contains("edge_zero(px,"));
+        for zero in [
+            "if (ez.x)",
+            "rx = vec3<f32>(0.0);",
+            "if (ez.y)",
+            "lx = vec3<f32>(0.0);",
+            "if (ez.z)",
+            "dy = vec3<f32>(0.0);",
+            "if (ez.w)",
+            "uy = vec3<f32>(0.0);",
+        ] {
+            assert!(norm.contains(zero), "surf_normal_z missing `{zero}`");
+        }
+    }
+
+    /// Drive a future to completion on this thread (test device setup).
+    fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+        use std::task::{Context, Poll, Wake};
+        struct Parker(std::thread::Thread);
+        impl Wake for Parker {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.unpark();
+            }
+            fn wake_by_ref(self: &std::sync::Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = std::task::Waker::from(std::sync::Arc::new(Parker(std::thread::current())));
+        let mut fut = Box::pin(fut);
+        loop {
+            match fut.as_mut().poll(&mut Context::from_waker(&waker)) {
+                Poll::Ready(v) => return v,
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
+
+    /// Fast AO on a depth step (nearer to the east) darkens the far side
+    /// next to the step. Skips without a GPU adapter (CI has none); the
+    /// constant tests above still run there. Its own device: the shared
+    /// context counts as a device wait (`depth_thread_without_device_waits`).
+    #[test]
+    fn fast_ao_darkens_next_to_a_nearer_step() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Some(adapter) = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            ..Default::default()
+        }))
+        .ok() else {
+            eprintln!("fast_ao_darkens_next_to_a_nearer_step: no GPU adapter, skipped");
+            return;
+        };
+        let Ok((dev, queue)) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("ao step test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        })) else {
+            eprintln!("fast_ao_darkens_next_to_a_nearer_step: no GPU device, skipped");
+            return;
+        };
+        let (dev, queue) = (&dev, &queue);
+        let (w, h) = (128u32, 256u32);
+        let mk = |format, usage| {
+            dev.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ao step test"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let color = mk(
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+        );
+        let depth = mk(
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
+        );
+        let snapshot = mk(
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let zsnap = mk(
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        // View depth 5 to the west of x=64, 4.4 to the east (z = 1/depth),
+        // written as fragment depth (depth textures refuse write_texture).
+        let depth_mod = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ao step test depth"),
+            source: wgpu::ShaderSource::Wgsl(
+                "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {\n\
+                 let xy = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));\n\
+                 return vec4<f32>(xy * 2.0 - 1.0, 0.0, 1.0); }\n\
+                 @fragment fn fs(@builtin(position) pos: vec4<f32>) -> @builtin(frag_depth) f32 {\n\
+                 return select(0.2, 0.22727, pos.x >= 64.0); }"
+                    .into(),
+            ),
+        });
+        let depth_pipe = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ao step test depth"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &depth_mod,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &depth_mod,
+                entry_point: Some("fs"),
+                targets: &[],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let mut post = Post::new(dev);
+        let mut enc = dev.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ao step test depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth.create_view(&Default::default()),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.2),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&depth_pipe);
+            pass.draw(0..3, 0..1);
+        }
+        {
+            let _pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ao step test clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color.create_view(&Default::default()),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 1.0,
+                            g: 1.0,
+                            b: 1.0,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        }
+        post.begin_frame();
+        post.ao(
+            dev,
+            queue,
+            &mut enc,
+            &Frame {
+                color: &color,
+                snapshot: &snapshot,
+                depth: &depth,
+                zsnap: &zsnap,
+                w,
+                h,
+            },
+            None,
+            (1.0, 1.0),
+            Ao::Fast,
+        );
+        // The AO buffers are quarter-size.
+        let ad = post.ao_depth.as_ref().unwrap();
+        assert_eq!((ad.width(), ad.height()), (32, 64));
+        let pitch = (w * 4).div_ceil(256) * 256;
+        let buffer = dev.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ao step test pixels"),
+            size: (pitch * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &color,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(pitch),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([enc.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+        dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        rx.recv().unwrap().unwrap();
+        let data = buffer.slice(..).get_mapped_range().unwrap();
+        let px = |x: u32, y: u32| data[(y * pitch + x * 4) as usize];
+        let mean = |x0: u32, x1: u32| {
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for y in 32..224 {
+                for x in x0..x1 {
+                    sum += px(x, y) as u64;
+                    count += 1;
+                }
+            }
+            sum as f64 / count as f64
+        };
+        // Alpha is the frame's, untouched by the multiply.
+        for y in (0..h).step_by(17) {
+            for x in (0..w).step_by(13) {
+                assert_eq!(data[(y * pitch + x * 4 + 3) as usize], 255, "alpha changed");
+            }
+        }
+        let (far, band) = (mean(8, 32), mean(54, 64));
+        assert!(
+            band < 250.0,
+            "no AO darkening next to the step (mean {band})"
+        );
+        assert!(
+            far - band > 3.0,
+            "far side not darker by the step: far {far}, band {band}"
+        );
+    }
+
     #[test]
     fn ao_rays_rebuild_unprojected_points() {
         // A perspective camera (rows: x, y, 0.5 z + 10, z), its guard
