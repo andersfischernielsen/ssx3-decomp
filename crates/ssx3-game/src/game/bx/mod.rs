@@ -2,6 +2,7 @@
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod appmain;
 pub mod appman;
 pub mod bigfile;
 pub mod blockman;
@@ -10,6 +11,8 @@ pub mod bxstring;
 pub mod bxstringctor;
 pub mod cubicspline;
 pub mod execman;
+#[allow(unreachable_code, unused_assignments, unused_mut, unused_variables)]
+pub mod mainjob;
 pub mod memblockman;
 pub mod ps2main;
 pub mod seg_1ba100;

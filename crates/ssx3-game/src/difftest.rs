@@ -560,3 +560,105 @@ mod tests {
         );
     }
 }
+
+/// Run an async job to completion on `c` (it may sleep for frames: they are polled through).
+pub fn run_job<F: std::future::Future<Output = ()> + 'static>(
+    c: &mut Cpu,
+    f: impl FnOnce(ssx3_ee_rt::exec::Ctx) -> F,
+) {
+    let mut ex = ssx3_ee_rt::exec::Executor::new();
+    ex.spawn(c, 0, None, f);
+    for _ in 0..10_000 {
+        if ex.pending() == 0 {
+            return;
+        }
+        ex.poll(c);
+    }
+    panic!("job did not finish");
+}
+
+/// The boundary oracle for a typed rewrite (`docs/plans/single-loop.md`): run the old
+/// register-level body and the typed function after the same `setup` and compare what the
+/// function does to its surroundings: the guest calls it makes (callee and arguments, in
+/// order), `v0`, and RAM, except the words in `skip` (the stack its frames used). Registers
+/// and stack contents are not compared. Returns the differences.
+pub fn compare_boundary(
+    old: GuestFn,
+    typed: GuestFn,
+    setup: &dyn Fn(&mut Cpu),
+    skip: std::ops::Range<u32>,
+) -> Vec<String> {
+    let mut a = fresh();
+    let mut b = fresh();
+    setup(&mut a);
+    setup(&mut b);
+    let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
+    ssx3_ee_rt::prof::trace::start();
+    old(&mut a);
+    let mut calls_a = ssx3_ee_rt::prof::trace::take();
+    ssx3_ee_rt::prof::trace::start();
+    typed(&mut b);
+    let mut calls_b = ssx3_ee_rt::prof::trace::take();
+    let me = [&calls_a, &calls_b]
+        .iter()
+        .find_map(|v| v.first().filter(|k| k[1..5] == args).map(|k| k[0]));
+    if let Some(me) = me {
+        calls_a.retain(|k| k[0] != me);
+        calls_b.retain(|k| k[0] != me);
+    }
+    let mut out = Vec::new();
+    if calls_a.len() != calls_b.len() {
+        out.push(format!("calls: {} vs {}", calls_a.len(), calls_b.len()));
+    }
+    for (i, (x, y)) in calls_a.iter().zip(&calls_b).enumerate() {
+        if x != y {
+            out.push(format!("call {i}: {x:x?} vs {y:x?}"));
+            break;
+        }
+    }
+    if a.g[2][0] != b.g[2][0] {
+        out.push(format!("v0: {:x} vs {:x}", a.g[2][0], b.g[2][0]));
+    }
+    out.extend(ram_diff(&a, &b, skip));
+    out
+}
+
+/// The words of RAM that differ between two machines (pages written in either), except those in
+/// `skip`; at most eight are listed, then a total.
+pub fn ram_diff(a: &Cpu, b: &Cpu, skip: std::ops::Range<u32>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut diffs = 0;
+    let n = a.bus.ram.len().min(b.bus.ram.len());
+    for page in (0..n / 4096).filter(|p| {
+        a.bus.dirty[p / 64] >> (p % 64) & 1 != 0 || b.bus.dirty[p / 64] >> (p % 64) & 1 != 0
+    }) {
+        for i in (page * 4096..page * 4096 + 4096).step_by(4) {
+            if skip.contains(&(i as u32)) {
+                continue;
+            }
+            if a.bus.ram[i..i + 4] != b.bus.ram[i..i + 4] {
+                if diffs < 8 {
+                    out.push(format!(
+                        "ram {i:#x}: {:02x?} vs {:02x?}",
+                        &a.bus.ram[i..i + 4],
+                        &b.bus.ram[i..i + 4]
+                    ));
+                }
+                diffs += 1;
+            }
+        }
+    }
+    if diffs > 8 {
+        out.push(format!("ram: {diffs} differing words in total"));
+    }
+    out
+}
+
+/// Two recorded calls `(target, a0..a3, f12, f13)` agree for the boundary oracle when the target
+/// and the float arguments are equal and the integer arguments are equal up to the last one the
+/// typed side passes (nonzero): the old register-level body leaves stale values in the argument
+/// registers a callee does not take, which typed code does not reproduce.
+pub fn same_call(old: &[u64; 7], typed: &[u64; 7]) -> bool {
+    let used = (1..=4).rev().find(|&i| typed[i] != 0).unwrap_or(0);
+    old[0] == typed[0] && old[5..] == typed[5..] && (1..=used).all(|i| old[i] == typed[i])
+}

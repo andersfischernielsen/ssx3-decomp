@@ -20,6 +20,7 @@
 pub mod bus;
 pub mod cop2;
 pub mod cpu;
+pub mod exec;
 pub mod float;
 pub mod fpu;
 pub mod funcs;
