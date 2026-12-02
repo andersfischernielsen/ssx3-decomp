@@ -199,6 +199,11 @@ pub struct Engine {
     audio_interrupted: bool,
     surface: Option<(u32, u32)>,
     plugins: ssx3_plugin::Loaded,
+    /// VSyncs a [`Engine::step`] has been returned for. A slice of the game
+    /// can run through several VSyncs before the machine hands control back
+    /// (`machine::run_frame`); the steps after it return at once until this
+    /// has caught up with [`Engine::frames`].
+    delivered: u64,
 }
 
 /// Renderer options among the settings ([`Engine::setting_changed`]).
@@ -249,6 +254,7 @@ impl Engine {
             cpu,
             gfx,
             settings,
+            delivered: 0,
             pads: [0; 2],
             sticks: [[0x80; 4]; 2],
             pacer: Pacer::default(),
@@ -350,14 +356,21 @@ impl Engine {
     // ------------------------------------------------------------ stepping
 
     /// Run one VSync (one game frame at the game rate) with the current
-    /// input. False when the game halted.
+    /// input. False when the game halted. When the game already ran through
+    /// this VSync inside a longer slice, returns at once.
     pub fn step(&mut self) -> bool {
         // SSX3_EVENT: the boot presses through the title and the prompts.
         let boot = ssx3_game::event_boot::pad_buttons();
         let sif = &mut ssx3_ps2::m!(self.cpu).sif;
         sif.pad_buttons = [self.pads[0] | boot, self.pads[1]];
         sif.pad_sticks = self.sticks;
-        ssx3_ps2::machine::run_frame(&mut self.cpu)
+        if self.frames() > self.delivered && self.halted().is_none() {
+            self.delivered += 1;
+            return true;
+        }
+        let alive = ssx3_ps2::machine::run_frame(&mut self.cpu);
+        self.delivered += 1;
+        alive
     }
 
     /// The game rate (VSyncs per second, `SSX3_TICK_HZ`: 60 originally).

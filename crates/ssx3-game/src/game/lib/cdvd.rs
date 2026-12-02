@@ -4780,7 +4780,7 @@ pub(crate) mod tests {
         require_paths(
             ee::s15::f_00400a78__generated,
             200,
-            &[30, 55],
+            &[30, 63],
             cd_init_ee_cb_call,
         );
     }
@@ -5270,6 +5270,8 @@ pub(crate) mod tests {
     /// planted at the libcdvd sema words, bind-skip flags cleared, debug
     /// off, printf formats NULled. Individual tests override per seed.
     pub(crate) fn cd_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        // As at boot: the callback thread parks and never runs (`INERT_THREAD_ENTRIES`).
+        ssx3_ps2::kernel::register_inert_entry(0x0040_09a8);
         c.bus.write32(DATA + 0x5000, 0);
         c.bus.write32(DATA + 0x5004, 1);
         c.bus.write32(DATA + 0x5008, 1);

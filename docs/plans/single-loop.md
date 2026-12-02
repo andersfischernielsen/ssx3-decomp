@@ -106,9 +106,24 @@ One heavy process at a time. Kernel check: `reschedule`, `run_steps`, `service_e
 
 ## Next: what is left after M6
 
-1. **Remove the `host_threads=false` unit-test mode and `trampoline`.** The biggest piece of the remaining guest-thread machinery. About 30 event-delivery tests in `difftest/events.rs` depend on it, so they need rewriting to drive the step-mode scheduler directly. A first attempt at removing it failed the gate because it lost the `sched.host_frames` catch-up; do it as its own PR and keep the catch-up.
-2. **Remove the `Thread`/`Context` records.** After step 1 only the id registry and the continuation storage remain; the continuations can become plain per-task state in `kernel.rs`.
-3. **Rewrite the EA thread-library ports without the PS2 thread API.** The last step toward "no PS2 emulation in the codebase": the ports of `CreateThread`, `WaitSema` and the rest become native primitives, and only then can the syscall handlers go. The largest piece with the least payoff on its own, so it comes after 1 and 2.
+1. ✅ **Removed the `host_threads=false` unit-test mode and the trampoline** (PR #127). The flag is gone and the trampoline is `machine::run_nested`. The event-delivery tests (`difftest/events.rs`) needed no rewrite: a ready frame outside `run_frame` unwinds the function under test (see "How the native kernel works"). The first attempt had lost the `sched.host_frames` catch-up and failed the gate; the catch-up was kept.
+   `sched.host_frames` was handled in step 4 below (it moved out of the machine into `Engine`). Folding it with `frame_ready` into one `pending_frames` counter was examined and dropped: `frame_ready` is "a VBlank came up during this `run_frame` iteration" (cleared at the start of each of the up to 8 catch-up iterations in host-clock mode), so a single counter would end an iteration at once whenever an earlier one left VBlanks pending.
+2. 🟡 **The `Thread`/`Context` records** shrank (the Suspend state is gone) but stay. `Context` is the full register file that a resume arm restores (main at its frame wait, the worker's job), and the `Thread` fields that `ReferThreadStatus` reports are guest-visible. They go when the code at those resume points is native Rust control flow instead of register-level ports.
+3. 🟡 **The thread API is pruned to what the game calls**, not yet replaced. Over the replay, the nine events and the eight scenarios the game makes only these calls: `CreateThread`, `StartThread`, `ChangeThreadPriority`, `GetThreadId`, `ReferThreadStatus`, `RotateThreadReadyQueue`, `SleepThread`, `iWakeupThread`, `CreateSema`, `DeleteSema`, `SignalSema`, `iSignalSema`, `WaitSema`, `PollSema`, `SetAlarm`. Every other thread, semaphore and alarm syscall now halts with a message (`DeleteThread`, terminate, release-wait, wakeup, cancel-wakeup, suspend and resume, the interrupt variants of priority, rotate and refer, `ReferSemaStatus`, `ReleaseAlarm`). The callers: `SND_MutexLock/Unlock` and `EAMutex_Lock/Unlock` (about 500k and 86k-172k calls a replay), `EAThread_Yield` (83k), the init and teardown paths (`PS2ExecMan_Init`, `SND_IopInit`, `Renderer_Init`, `EAFile_CdInit`, `EAFile_DelayTicks`, `sceSifCallRpc`, `sceSifBindRpc`), `PS2ExecMan_WaitFrame`/`VSyncThread`, `PS2GraphicsMan_EndFrame`, `libcdvd`. What blocks replacing them with host-side primitives: these ports write their stack frames and the mutex fields (owner thread id, depth, semaphore id) into guest RAM, so a native mutex changes RAM and needs a gate re-baseline (owner's OK); `ssx3-game` also reaches the kernel only through the `syscall` hook, so typed calls need a hook in `ssx3-ee-rt`. The order that works: port the callers to typed Rust that keeps the RAM layout, then move the hot ones (`SND_Mutex*`, `EAMutex_*`, `EAThread_Yield`) to a native mutex behind a re-baseline, then delete the handlers.
+4. ✅ **Dropped the host-frame contract in the machine** (PR #127). `machine::run_frame` runs until at least one VBlank has passed (a slice can cross several) and `sched.frames` says how many; `sched.host_frames` and the catch-up are gone from the machine. The one-VSync-per-step promise that the frontends rely on (the windowed app's pacer, the browser) lives in `Engine::step` now: it returns at once while `Engine::frames()` is ahead of the VSyncs it has returned for (`Engine::delivered`). The byte gate stays identical, no frontend changed. A frontend that wants to present only the latest image after a long slice can compare `frames()` before and after instead; none does yet.
+
+## Getting rid of the PS2 semantics (decided 2026-12-01)
+
+Goal: no register-file continuations, no guest stack frames as storage for locals, no kernel thread/semaphore/alarm services, no guest-RAM mutex structs. The game is `loop { tasks(); main_frame(); }` in typed Rust.
+
+Decisions (owner):
+- **Time model: new.** Native code does not charge cycles. One call of the main frame function is one VSync; game time is frames over the game rate. Code that is still register-level keeps the cycle counter, advanced by a fixed budget per frame (instead of by what it executes), for the remaining cycle-based consumers (SPU2, timers, alarms). VBlank, SND tick and alarm timing therefore stop depending on what the code does; load times and audio sync shift once and are re-validated.
+- **Gate: re-baseline per step**, old copies kept (`target/gate/base/`), said in the PR. The byte gate becomes a gate on the game-state regions; equivalence is judged by the nine events, the eight scenarios and screenshots.
+- **PRs: three milestones.** (A) the main frame function and the load chains; (B) worker jobs, native I/O completions and interrupt handlers; (C) native sync in place of the semaphores and mutexes, then the kernel deleted.
+- **Uncovered paths** (online, movies, USB keyboard, some memory card flows) halt with a message and are listed here as work, not converted blind.
+- **Style: hybrid.** Long sequential load chains are `async fn` run by one small executor that the frame driver polls once per frame (no tokio, no wakers; the `Cpu` is passed back in on every poll, never held across an `.await`). The per-frame main function is a plain function; state that must be inspected or saved is an explicit enum.
+
+Blockers to work through, in order: (1) the differential test cannot compare registers and stack garbage of a typed rewrite, so these functions get a boundary oracle (the structures they write, the calls they make, their return value) next to the generated twin; (2) readers of the same guest memory (load objects, mutex fields, thread and semaphore ids) must be ported before the structure moves; (3) I/O completions (CD, SIF RPC, libcdvd) and interrupt handlers (`SND_SifCmdHandler`, `EAFile_AlarmHandler`, VBlank signal) become native; (4) semaphore 8 is held by main across its frame wait: assert that no task pass needs it while main is parked. First experiment: `Rider_Load` as an `async fn`, to see the cost of the `&mut Cpu` handle before the other chains follow.
 
 ## How the native kernel works (after M1-M4)
 
@@ -131,8 +146,10 @@ One heavy process at a time. Kernel check: `reschedule`, `run_steps`, `service_e
   machine with `thread N waits at ra ..., which is not a resume site` and a stack walk of the
   guest stack (the chain to add return points for).
 - `run_frame` returns at a VBlank.
-- Unit tests run machines in `host_threads = false` mode: a blocking call unwinds the function
-  under test (`c.pc |= UNWIND`); it is test scaffolding, the game never uses it.
+- One mode only (the `host_threads` flag is gone). `run_frame` counts as the frame driver
+  (`sched.driving`); a unit test that drives one function outside it gets a ready frame as an
+  unwind (`c.pc |= UNWIND`), which `difftest::events::drive` re-enters. Interrupt handlers run
+  to completion through `machine::run_nested`.
 
 ## Step 3 design: the SND round as a frame step
 
