@@ -157,7 +157,6 @@ pub fn fake_syscall(c: &mut Cpu, at: u32) {
     fake(c, at, ret)
 }
 
-/// Log the call, set results, clobber temporaries, return to `ret` or unwind.
 thread_local! {
     /// Boundary mode (`boundary`): the fakes answer from the call index and target alone and
     /// record `(target, a0..a3, f12, f13)` here instead of in RAM.
@@ -191,6 +190,7 @@ fn fake_det(c: &mut Cpu, target: u32, ret: u32) -> bool {
     })
 }
 
+/// Log the call, set results, clobber temporaries, return to `ret` or unwind.
 pub fn fake(c: &mut Cpu, target: u32, ret: u32) {
     if fake_det(c, target, ret) {
         return;
