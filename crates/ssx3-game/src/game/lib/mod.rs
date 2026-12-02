@@ -13,11 +13,13 @@ pub mod kernel;
 pub mod libc;
 pub mod mc;
 pub mod mpeg;
+pub mod mutex;
 pub mod pad;
 pub mod scf;
 pub mod sif;
 pub mod sifrpc;
 pub mod snd;
+pub mod sndlink;
 pub mod usbkb;
 
 /// Every replacement in this directory.

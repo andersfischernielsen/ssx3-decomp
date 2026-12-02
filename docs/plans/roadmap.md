@@ -13,14 +13,14 @@ Legend:
 
 | Layer | Today |
 | --- | --- |
-| Game logic (EE) | Statically compiled to Rust. Hand-written (2026-11-26, `tools/progress.py`): 9,776 of 11,844 functions (82.5%, 79.3% of the bytes); all game logic (3,958), 72% of front end, graphics and sound (1,276 left), 76% of engine, libraries and online (792 left, not started). The rest is generated. The hand-written code is still PS2-shaped: register file, guest RAM, PS2 float rules, and 914 of the ports keep the generated body's goto-style control flow ("Port quality" below). |
-| Kernel | Native HLE: guest threads run nested on the driver's host stack (no coroutines, no JSPI); the SND and worker threads are frame steps. Main, VSync and four park-once threads are still guest threads: `single-loop.md` steps 6-7. |
+| Game logic (EE) | Every function has a hand-written Rust port (13,305; `no-ee.md`); the default build runs no generated body. The ports are still PS2-shaped: register file, guest RAM, PS2 float rules, cycle charges, and about 900 keep the generated body's goto-style control flow ("Port quality" below). The main loop and the load chains are typed async Rust. |
+| Kernel | One executor: the game's threads (main, VSync, SND, worker) are async jobs, the interrupt handlers are Rust, SIF RPC, SIF DMA, the EA/SND mutexes and the sound driver's IOP link are direct (`single-loop.md`). Left: the frame-handshake semaphores of the register-level `PS2ExecMan`, `PS2GraphicsMan_EndFrame`, the SND library and libcdvd, alarms, thread/semaphore records. |
 | Graphics | Native: the draw functions record typed draws, `ssx3-gfx` (wgpu) renders them. The emulated DMA/VIF/VU1/GS remain only for the reference path (`--features vu1-microcode`). |
-| Movies, sound, files, pads, memory card | Native (`ssx3-mpeg`, `ssx3-snd`, `std::fs`, native libpad/libmc). The IOP does not run. |
+| Movies, sound, files, pads, memory card | Native (`ssx3-mpeg`, `ssx3-snd`, `std::fs`, native libpad/libmc). The IOP does not run; the sound driver is called directly from the EE's SND library. |
 | Game rate | Configurable (`SSX3_TICK_HZ`), bit-exact at 60: `configurable-tick-rate.md`. |
 
 Detailed status of the native work: `native-rendering.md` (N1-N6). 
-Runtime next steps: `port-architecture.md`.
+Runtime and kernel: `single-loop.md`; review and layout history: `port-architecture.md`.
 Open issues: `../investigation/limitations.md`.
 
 ## Phase 1: full static recompilation, playable natively ✅
@@ -55,10 +55,10 @@ Done when the subsystems in phase 3 have clear, typed interfaces.
 
 | Level | What the function is | Today (hand-written, 2026-11-26) |
 | --- | --- | --- |
-| L0 | Generated (machine-shaped Rust) | 2,068 functions left to port |
-| L1 | Goto-style transcription: the generated body's labelled loops, labelled blocks or `match pc` state machine, register file, cycle charges, `call_ptr` calls | 914 functions (about 29,000 lines in the 34 largest dispatchers alone) |
+| L0 | Generated (machine-shaped Rust) | none: every function is ported |
+| L1 | Goto-style transcription: the generated body's labelled loops, labelled blocks or `match pc` state machine, register file, cycle charges, `call_ptr` calls | about 900 functions (about 29,000 lines in the 34 largest dispatchers alone) |
 | L2 | Structured control flow (`if`/`loop`/`while`/early return) over the register file, every register, cycle and call still reproduced | about 9,100 functions |
-| L3 | Typed signature and typed locals: arguments and results as Rust values, no `c.g[...]` inside | none counted yet |
+| L3 | Typed signature and typed locals: arguments and results as Rust values, no `c.g[...]` inside | the main loop and load chains, the SND link, the mutexes, the SIF RPC and the interrupt handlers (`single-loop.md`) |
 | L4 | Idiomatic Rust: PS2 idioms replaced (memcpy, strings, float helpers), bit-exact only where it matters | none |
 
 `python3 tools/progress.py` prints the L1/L2 split (the counter classifies the
@@ -66,13 +66,7 @@ functions of the `OVERRIDES` tables by control flow; it cannot see L3/L4 yet:
 extend it when L3 starts). The differential tests against the generated body
 keep every level honest, so a conversion is verified exactly like a port.
 
-Order of work: finish the L0→L1/L2 porting waves first (they shrink the
-oracle's surface and unblock the thread removal); then lift L1→L2 (structure
-the goto-style bodies, starting with the small ones: 17 were done in the
-2026-11-26 cleanup, the 34 dispatchers above 250 lines are left); only then L3/L4,
-which also change the call boundary (the `call_ptr`/slot indirection goes away
-with the signatures). No effort estimate for L3/L4 yet: time a sample
-(one unit of about 20 functions) before planning it.
+Order of work (`AGENTS.md`, the native loop): lift the PS2-shaped code that owns kernel services first (it unblocks deleting the kernel), then the hot paths, then the rest, L1→L3 directly where the function is small (the typed form is easier to read than the structured register form). Each rewrite is checked by the boundary oracle against the old body, which stays as the reference until nothing calls it. The call boundary changes with it: `call_ptr`/slot indirection goes away with the signatures.
 
 ## Phase 3: native port: move the boundary upward 🟡
 
@@ -103,8 +97,7 @@ and the oracle of every differential test; the override machinery
 two. Deleting it is not a step we can take at the end of porting, it needs its
 own design:
 
-1. Port every function (counts under "Where we are"). Until then the generated
-   code is the runtime.
+1. ✅ Port every function. The generated code is no longer the runtime (`no-ee.md`).
 2. Decide the oracle's future (owner decision, not made yet). Options: keep
    `generated/ee` as a dev/CI-only reference crate (never linked into a release
    build) and keep the differential tests; or freeze each test's expected
@@ -124,7 +117,7 @@ CPU, and the reference job (if kept) is the only user of `generated/`.
 
 ## Optional: browser (WebAssembly) 🟡
 
-The browser front end (its own repository, [`../frontends.md`](../frontends.md)): the game in a Web Worker (guest threads run nested on one stack: no JSPI needed), the disc image read with `FileReaderSync`, `ssx3-gfx` drawing with WebGPU. 
+The browser front end (its own repository, [`../frontends.md`](../frontends.md)): the game in a Web Worker (the game's threads are jobs on one stack: no JSPI needed), the disc image read with `FileReaderSync`, `ssx3-gfx` drawing with WebGPU. 
 
 Lowest-priority target: avoid new blocking GPU readbacks.
 
@@ -148,23 +141,30 @@ Rules: every change stays RAM-identical under the gate (or is a pure data-layout
 
 - Light glows/flares must be occluded by geometry: `../investigation/flare-occlusion.md`. Parked on 2026-10-15, but explicitly required. Confirm against PCSX2.
 
-## Final state: no guest threads ⬜
+## What is PS2-shaped today ⬜
 
-The decompilation ends with the game as one loop that the port drives, without the EE kernel's threads.
+The end state is a game with no PS2 semantics: typed Rust over typed state, driven by one loop.
+What is left, in the order it unblocks the rest (details and per-run counts: `single-loop.md`):
 
-The EE has one core, but the game is written as kernel threads (8 in a race: 
-- `CreateThread`, semaphores, `SleepThread`/`iWakeupThread`, alarms), one running at a time. 
-- Recompiled, a guest call is a host call, so a thread that blocks deep in a call chain holds host stack frames. 
-- That used to cost a host stack per guest thread (coroutines, JSPI stacks in the browser). Done: threads now run nested on one stack, and `threads.rs`, `corosensei` and the `StackSwitcher` are deleted (`docs/plans/single-loop.md`).
+1. **Kernel users.** `PS2ExecMan` (frame wait, VSync, worker queue), `PS2GraphicsMan_EndFrame` and
+   the kick handshake, the SND library's threads and mutexes, libcdvd and the EA file layer still
+   own semaphores. Type them, replace the semaphore with a flag or a direct call, then delete the
+   kernel's thread, semaphore, alarm and handler-registration services and the `Thread`/`Context`
+   records.
+2. **Guest RAM as storage.** Locals on guest stacks (`Frame::open`), mutex and queue structs in
+   RAM, register-level callers of typed callees. Typed state in Rust, with the RAM layout kept
+   only while a register-level reader remains.
+3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
+   the counter for SPU2, timers and alarms. It goes with (1) and (2).
+4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game
+   thread) stay bit-exact where the gate needs them; typed call sites remove the VU0 library.
+5. **Hardware state.** DMAC/INTC/timer registers and the VIF model the frame build replays
+   through (`native-rendering.md`, N6).
+6. **Oracle and generated code**: see "Delete the generated code".
 
-The solution is to remove the threads from the game itself: once everything on each thread's paths is hand-written, what a thread does becomes a call from the frame loop (a VBlank wait becomes the end of a frame, a semaphore a direct call or a flag, a streaming thread a step per frame), still deterministic and RAM-identical at each step under the gate.
-
-Done when:
-- no guest thread is created: the kernel's thread, semaphore and alarm services are unused by the game.
-- the coroutine layer (`threads.rs`, `corosensei`, the `StackSwitcher`) and the trampoline and dispatch-form code that only the thread-free game needs are deleted.
-- every front end, the browser included, runs the same code with no stack switching.
-
-The browser frontend needs JSPI until then.
+Done when no guest thread, semaphore, alarm or guest-stack local exists, the register-file `Cpu`
+is only the reference build's, and every front end runs the same code (the browser needs no stack
+switching: guest threads are plain jobs).
 
 ## Verification (applies to every phase)
 
