@@ -40,9 +40,21 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0042_65d0, sce_sif_rpc_get_packet, "sceSifRpc_GetPacket"),
     (0x0042_6678, sce_sif_rpc_free_packet, "sceSifRpc_FreePacket"),
     (0x0042_6708, sce_sif_rpc_request_end, "sceSifRpc_RequestEnd"),
-    (0x0042_6b48, sce_sif_bind_rpc, "sceSifBindRpc"),
-    (0x0042_6d18, sce_sif_call_rpc, "sceSifCallRpc"),
-    (0x0042_6f08, sce_sif_check_stat_rpc, "sceSifCheckStatRpc"),
+    (
+        0x0042_6b48,
+        crate::game::lib::sifrpc::sce_sif_bind_rpc,
+        "sceSifBindRpc",
+    ),
+    (
+        0x0042_6d18,
+        crate::game::lib::sifrpc::sce_sif_call_rpc,
+        "sceSifCallRpc",
+    ),
+    (
+        0x0042_6f08,
+        crate::game::lib::sifrpc::sce_sif_check_stat_rpc,
+        "sceSifCheckStatRpc",
+    ),
     (0x0042_7438, sce_fs_fd_sema_init, "sceFs_FdSemaInit"),
     (0x0042_7938, sce_fs_sema_init, "sceFs_SemaInit"),
     (0x0042_7988, sce_fs_lock, "sceFs_Lock"),
@@ -1025,6 +1037,7 @@ pub fn sce_sif_call_rpc(c: &mut Cpu) {
 /// `int sceSifCheckStatRpc(client *cd)` (0x426f08): 1 when the client's packet is
 /// still ours (sequence number `[cd+4] == [pkt+0x18]`) and in use (`[pkt+0x10] & 1`),
 /// else 0.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn sce_sif_check_stat_rpc(c: &mut Cpu) {
     'b_426f34: {
         c.cycles += 3;
