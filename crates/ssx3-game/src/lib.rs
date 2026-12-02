@@ -165,6 +165,8 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend_from_slice(audio_system::OVERRIDES);
     #[cfg(feature = "snd_lib")]
     v.extend_from_slice(snd_lib::OVERRIDES);
+    // The native system libraries last: they replace the register-level bodies above.
+    v.extend(ssx3_game_sys::typed());
     v
 }
 

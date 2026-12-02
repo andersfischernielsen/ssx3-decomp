@@ -153,8 +153,8 @@ pub fn snd_user_cmd(c: &mut Cpu, opt: u32, kind: u32) -> u32 {
     match kind {
         0 => {
             c.sw(TICK_OPT, opt as u64);
-            let sema = c.lw(TICK_SEMA) as i32;
-            (c.hooks.signal_sema)(c, sema);
+            c.state::<ssx3_game_sys::kernel::SndSync>().signals += 1;
+            c.wake();
         }
         2 => dma_complete(c, opt),
         _ => {}

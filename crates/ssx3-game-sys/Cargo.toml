@@ -1,0 +1,24 @@
+[package]
+name = "ssx3-game-sys"
+description = "The PS2 system libraries of SSX 3 (execution manager, graphics frame handshake, libcdvd, the EA file layer, sceFs, libmc, libusbkb, libkernel) as native Rust: no kernel threads, semaphores or alarms."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ssx3-ee-rt = { path = "../ssx3-ee-rt" }
+ssx3-core = { path = "../ssx3-core" }
+ssx3-game-base = { path = "../ssx3-game-base" }
+# The EE function table and slots (the crate root aliases it as `ssx3_ee`).
+ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
+
+[features]
+default = ["ee-threads"]
+ee-threads = ["dep:ssx3-ee-threads"]
+# The generated code: the old bodies the boundary tests compare against.
+ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game-base/ee-reference"]
+
+[dev-dependencies]
+ssx3-ee-rt = { path = "../ssx3-ee-rt", features = ["dirty-pages", "calltrace"] }
+ssx3-ps2 = { path = "../ssx3-ps2" }
+ssx3-game-base = { path = "../ssx3-game-base", features = ["difftest"] }

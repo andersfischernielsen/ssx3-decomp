@@ -62,23 +62,52 @@ pub fn covered(
 /// from the call index alone here (`fake_det`), so the two runs see the same results whatever
 /// the registers and cycles hold. `v0` and the registers are not compared.
 pub fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+    boundary_inner(old, typed, seeds, setup, None, &[], seeds as usize / 4)
+}
+
+fn boundary_inner(
+    old: fn(&mut Cpu),
+    typed: fn(&mut Cpu),
+    seeds: u32,
+    setup: &dyn Fn(&mut Cpu, u32),
+    map: Option<MapFn>,
+    skip: &[std::ops::Range<u32>],
+    min_calls: usize,
+) {
     let mut total_calls = 0;
     for seed in 0..super::seed_count(seeds) {
-        let run = |f: fn(&mut Cpu)| {
+        let run = |f: fn(&mut Cpu), map: Option<MapFn>| {
             let mut c = super::fresh();
             setup(&mut c, seed);
+            c.hooks.kick = rec_kick;
+            c.hooks.add_handler = rec_add_handler;
+            c.hooks.remove_handler = rec_remove_handler;
+            c.hooks.irq_enable = rec_irq_enable;
+            c.hooks.start_job = rec_start_job;
             let sp = c.g[29][0] as u32;
             DET.with(|d| *d.borrow_mut() = Some(Vec::new()));
+            MAP.with(|m| m.set(map));
             ssx3_ee_rt::prof::trace::start();
             f(&mut c);
+            MAP.with(|m| m.set(None));
             let mut log = DET.with(|d| d.borrow_mut().take()).unwrap();
-            // Calls that ran real code (recorded by the generated entries).
-            let traced = ssx3_ee_rt::prof::trace::take();
-            log.extend(traced);
+            // Calls that ran real code (recorded by the generated entries), mapped as well.
+            for t in ssx3_ee_rt::prof::trace::take() {
+                // A stub that ran is compared by its syscall (mapped above), not its entry.
+                if map.is_some() && stub_name(t[0] as u32).is_some() {
+                    continue;
+                }
+                match map.map_or(Map::Keep, |m| m(&mut c, &t)) {
+                    Map::Keep => log.push(t),
+                    Map::Drop(_) => {}
+                    Map::As(r) | Map::AsWith(r, _) => log.push(r),
+                }
+            }
             (c, log, sp)
         };
-        let (a, log_a, sp) = run(old);
-        let (b, log_b, _) = run(typed);
+        let (a, log_a, sp) = run(old, map);
+        // The typed side's register-level callees make kernel calls too: the same map.
+        let (b, log_b, _) = run(typed, map);
         total_calls += log_a.len();
         assert!(
             log_a.len() == log_b.len(),
@@ -89,18 +118,38 @@ pub fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn 
             log_b.iter().map(|k| k[0]).collect::<Vec<_>>()
         );
         for (i, (x, y)) in log_a.iter().zip(&log_b).enumerate() {
+            // Pointers into the stack below the fixture's `sp` (buffers the two sides lay out
+            // differently) count as equal.
+            let stacky = |v: u64| (sp.wrapping_sub(0x4000)..sp).contains(&(v as u32));
+            let mut y = *y;
+            for i in 1..5 {
+                if stacky(x[i]) && stacky(y[i]) {
+                    y[i] = x[i];
+                }
+            }
             assert!(
-                super::same_call(x, y),
+                super::same_call(x, &y),
                 "seed {seed}: call {i} (target, a0-a3, f12, f13): {x:x?} vs {y:x?}"
             );
         }
-        let d = super::ram_diff(&a, &b, sp.wrapping_sub(0x1000)..sp);
+        let d: Vec<String> = super::ram_diff(&a, &b, sp.wrapping_sub(0x1000)..sp)
+            .into_iter()
+            .filter(|l| !skipped(l, skip))
+            .collect();
         assert!(d.is_empty(), "seed {seed}: {d:#?}");
     }
-    assert!(
-        total_calls >= seeds as usize / 4,
-        "fake calls {total_calls}"
-    );
+    assert!(total_calls >= min_calls, "fake calls {total_calls}");
+}
+
+/// Whether a [`super::ram_diff`] line is about a word in `skip`.
+fn skipped(line: &str, skip: &[std::ops::Range<u32>]) -> bool {
+    let hex = line
+        .split(|ch: char| !ch.is_ascii_hexdigit() && ch != 'x')
+        .find_map(|w| {
+            w.strip_prefix("0x")
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+        });
+    hex.is_some_and(|a| skip.iter().any(|r| r.contains(&a)))
 }
 
 /// `check`, and also require that for each address in `rets` some seed's
@@ -164,30 +213,300 @@ thread_local! {
 }
 
 fn fake_det(c: &mut Cpu, target: u32, ret: u32) -> bool {
+    if DET.with(|d| d.borrow().is_none()) {
+        return false;
+    }
+    let mut rec = [
+        target as u64,
+        c.g[A0][0],
+        c.g[A1][0],
+        c.g[A2][0],
+        c.g[A3][0],
+        c.f[12] as u64,
+        c.f[13] as u64,
+    ];
+    let mut forced = None;
+    if let Some(map) = MAP.with(|m| m.get()) {
+        match map(c, &rec) {
+            Map::Keep => {}
+            Map::Drop(v0) => {
+                c.g[V0][0] = v0;
+                c.pc = ret;
+                return true;
+            }
+            Map::As(r) => rec = r,
+            Map::AsWith(r, v0) => {
+                rec = r;
+                forced = Some(v0);
+            }
+        }
+    }
+    let target = rec[0] as u32;
     DET.with(|d| {
         let mut d = d.borrow_mut();
         let Some(log) = d.as_mut() else { return false };
         let n = log.len() as u64;
-        log.push([
-            target as u64,
-            c.g[A0][0],
-            c.g[A1][0],
-            c.g[A2][0],
-            c.g[A3][0],
-            c.f[12] as u64,
-            c.f[13] as u64,
-        ]);
+        log.push(rec);
         // `Rider_LoadStep`: the load completes (state 7), as the other fixtures' fake does.
         if target == 0x0011_c298 {
             let rider = c.g[A0][0] as u32;
             c.sw(rider + 0x880, 7);
         }
         let h = mix(n << 32 ^ target as u64);
-        c.g[V0][0] = 0x0080_0000 + (h & 0x3fff0);
+        c.g[V0][0] = forced.unwrap_or(0x0080_0000 + (h & 0x3fff0));
         c.g[V1][0] = mix(h);
         c.pc = ret;
         true
     })
+}
+
+/// How [`boundary_mapped`] treats a call of the old body (`(target, a0..a3, f12, f13)`; a
+/// syscall's target is the address of its `syscall` instruction).
+pub enum Map {
+    /// Compare it as it is.
+    Keep,
+    /// A kernel service the typed side does without: not compared; the old body gets this `v0`.
+    Drop(u64),
+    /// Compare it as this call (a hook call of the typed side, [`hook`]).
+    As([u64; 7]),
+    /// As [`Map::As`], and the old body gets this `v0` (what the hook's recorder answers).
+    AsWith([u64; 7], u64),
+}
+
+pub type MapFn = fn(&mut Cpu, &[u64; 7]) -> Map;
+
+thread_local! {
+    static MAP: std::cell::Cell<Option<MapFn>> = const { std::cell::Cell::new(None) };
+    /// The parameter block of the last `CreateThread` the old body made (for its `StartThread`).
+    static THREAD_PARAM: std::cell::Cell<[u32; 4]> = const { std::cell::Cell::new([0; 4]) };
+}
+
+/// The pseudo-targets the typed side's hook calls are recorded under (and what [`kernel_map`]
+/// turns the old body's kernel calls into).
+pub mod hook {
+    /// `Hooks::kick(interrupt)`: `[KICK, interrupt]`.
+    pub const KICK: u32 = 0xfff0_0001;
+    /// `Hooks::add_handler(dmac, cause, entry, arg)`: `[ADD_HANDLER, dmac, cause, entry, arg]`;
+    /// answers the hashed id.
+    pub const ADD_HANDLER: u32 = 0xfff0_0002;
+    /// `Hooks::remove_handler(dmac, id)`: `[REMOVE_HANDLER, dmac, id]`.
+    pub const REMOVE_HANDLER: u32 = 0xfff0_0003;
+    /// `Hooks::irq_enable(dmac, n, enable)`: `[IRQ_ENABLE, dmac, n, enable]`; answers true (1).
+    pub const IRQ_ENABLE: u32 = 0xfff0_0004;
+    /// `Hooks::start_job(entry, arg, gp, sp)`: `[START_JOB, entry, arg, gp, sp]`; answers the
+    /// hashed id.
+    pub const START_JOB: u32 = 0xfff0_0005;
+}
+
+fn record_hook(c: &mut Cpu, rec: [u64; 7]) -> u64 {
+    DET.with(|d| {
+        let mut d = d.borrow_mut();
+        let log = d.as_mut().expect("hook recorders run in boundary mode");
+        let n = log.len() as u64;
+        log.push(rec);
+        let _ = c;
+        0x0080_0000 + (mix(n << 32 ^ rec[0]) & 0x3fff0)
+    })
+}
+
+fn rec_kick(c: &mut Cpu, interrupt: bool) {
+    record_hook(c, [hook::KICK as u64, interrupt as u64, 0, 0, 0, 0, 0]);
+}
+fn rec_add_handler(c: &mut Cpu, dmac: bool, cause: u32, entry: u32, arg: u32) -> i32 {
+    let r = [
+        hook::ADD_HANDLER as u64,
+        dmac as u64,
+        cause as u64,
+        entry as u64,
+        arg as u64,
+        0,
+        0,
+    ];
+    record_hook(c, r) as i32
+}
+fn rec_remove_handler(c: &mut Cpu, dmac: bool, id: i32) {
+    let r = [
+        hook::REMOVE_HANDLER as u64,
+        dmac as u64,
+        id as u32 as u64,
+        0,
+        0,
+        0,
+        0,
+    ];
+    record_hook(c, r);
+}
+fn rec_irq_enable(c: &mut Cpu, dmac: bool, n: u32, enable: bool) -> bool {
+    let r = [
+        hook::IRQ_ENABLE as u64,
+        dmac as u64,
+        n as u64,
+        enable as u64,
+        0,
+        0,
+        0,
+    ];
+    record_hook(c, r);
+    true
+}
+fn rec_start_job(c: &mut Cpu, entry: u32, arg: u32, gp: u32, sp: u32) -> i32 {
+    let r = [
+        hook::START_JOB as u64,
+        entry as u64,
+        arg as u64,
+        gp as u64,
+        sp as u64,
+        0,
+        0,
+    ];
+    record_hook(c, r) as i32
+}
+
+/// The libkernel syscall stubs (`[start, end)`, name) the default map knows.
+const STUBS: &[(u32, u32, &str)] = &[
+    (0x0042_3a80, 0x0042_3aa0, "AddIntcHandler"),
+    (0x0042_3aa0, 0x0042_3ab0, "RemoveIntcHandler"),
+    (0x0042_3ab0, 0x0042_3ad0, "AddDmacHandler"),
+    (0x0042_3ad0, 0x0042_3ae0, "RemoveDmacHandler"),
+    (0x0042_3ae0, 0x0042_3af0, "EnableIntc"),
+    (0x0042_3af0, 0x0042_3b00, "DisableIntc"),
+    (0x0042_3b00, 0x0042_3b10, "EnableDmac"),
+    (0x0042_3b10, 0x0042_3b20, "DisableDmac"),
+    (0x0042_3b40, 0x0042_3b50, "EnableIntc"),
+    (0x0042_3b50, 0x0042_3b60, "DisableIntc"),
+    (0x0042_3b60, 0x0042_3b70, "EnableDmac"),
+    (0x0042_3b70, 0x0042_3b80, "DisableDmac"),
+    (0x0042_3ba0, 0x0042_3bb0, "CreateThread"),
+    (0x0042_3bb0, 0x0042_3bc0, "DeleteThread"),
+    (0x0042_3bc0, 0x0042_3be0, "StartThread"),
+    (0x0042_3be0, 0x0042_3bf0, "ExitDeleteThread"),
+    (0x0042_3bf0, 0x0042_3c10, "TerminateThread"),
+    (0x0042_3c30, 0x0042_3c50, "ChangeThreadPriority"),
+    (0x0042_3c50, 0x0042_3c60, "RotateThreadReadyQueue"),
+    (0x0042_3c90, 0x0042_3ca0, "GetThreadId"),
+    (0x0042_3ca0, 0x0042_3cc0, "ReferThreadStatus"),
+    (0x0042_3cc0, 0x0042_3cd0, "SleepThread"),
+    (0x0042_3cd0, 0x0042_3d10, "WakeupThread"),
+    (0x0042_3d10, 0x0042_3d30, "SuspendThread"),
+    (0x0042_3da0, 0x0042_3db0, "CreateSema"),
+    (0x0042_3db0, 0x0042_3dc0, "DeleteSema"),
+    (0x0042_3dc0, 0x0042_3dd0, "SignalSema"),
+    (0x0042_3dd0, 0x0042_3de0, "iSignalSema"),
+    (0x0042_3de0, 0x0042_3df0, "WaitSema"),
+    (0x0042_3df0, 0x0042_3e00, "PollSema"),
+    (0x0042_4020, 0x0042_4060, "FlushCache"),
+    (0x0042_45f0, 0x0042_4800, "DCache"),
+    // The guarded DisableIntc/EnableIntc/DisableDmac/EnableDmac wrappers (their syscalls map).
+    (0x0042_4880, 0x0042_4aa0, "Wrapper"),
+    // The interrupt-context thread calls libkernel queues for its helper thread
+    // (`iWakeupThread`/`iRotateThreadReadyQueue`/`iSuspendThread`), and the helper's setup.
+    (0x0042_4aa0, 0x0042_4d00, "ThreadHelper"),
+];
+
+/// The libkernel stub a call or syscall at `target` belongs to.
+pub fn stub_name(target: u32) -> Option<&'static str> {
+    STUBS
+        .iter()
+        .find(|(a, b, _)| (*a..*b).contains(&target))
+        .map(|s| s.2)
+}
+
+/// The default [`MapFn`]: the old body's kernel calls as the typed side makes them. Semaphore
+/// calls, thread ids, priorities, `ReferThreadStatus` and cache flushes are dropped (a semaphore
+/// call answers its id: a poll succeeds, a wait does not block); `CreateThread` + `StartThread`
+/// become [`hook::START_JOB`] (`sp` = stack + size - 0x2a0), handler registration
+/// [`hook::ADD_HANDLER`]/[`hook::REMOVE_HANDLER`], interrupt masks [`hook::IRQ_ENABLE`]. Every
+/// other call is kept. Wrap it for the cases a cluster maps differently (the kick semaphore).
+pub fn kernel_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+    let Some(name) = stub_name(r[0] as u32) else {
+        return Map::Keep;
+    };
+    let a = |i: usize| r[1 + i] as u32 as u64;
+    let h = |rec: [u64; 7]| rec;
+    match name {
+        "CreateSema" => Map::Drop(0x40),
+        "DeleteSema" | "SignalSema" | "iSignalSema" | "WaitSema" | "PollSema" => Map::Drop(a(0)),
+        "GetThreadId" => Map::Drop(1),
+        "ReferThreadStatus" => Map::Drop(0x10),
+        "ChangeThreadPriority"
+        | "RotateThreadReadyQueue"
+        | "FlushCache"
+        | "DCache"
+        | "Wrapper"
+        | "DeleteThread"
+        | "ExitDeleteThread"
+        | "TerminateThread"
+        | "SleepThread"
+        | "WakeupThread"
+        | "SuspendThread"
+        | "ThreadHelper" => Map::Drop(0),
+        "CreateThread" => {
+            let p = r[1] as u32;
+            let w = |c: &mut Cpu, o: u32| c.bus.read32(p.wrapping_add(o));
+            let param = [w(c, 4), w(c, 8), w(c, 12), w(c, 16)];
+            THREAD_PARAM.with(|t| t.set(param));
+            Map::Drop(0x41)
+        }
+        "StartThread" => {
+            let [entry, stack, size, gp] = THREAD_PARAM.with(|t| t.get());
+            let sp = stack.wrapping_add(size).wrapping_sub(0x2a0);
+            Map::As(h([
+                hook::START_JOB as u64,
+                entry as u64,
+                a(1),
+                gp as u64,
+                sp as u64,
+                0,
+                0,
+            ]))
+        }
+        "AddIntcHandler" | "AddDmacHandler" => Map::As([
+            hook::ADD_HANDLER as u64,
+            (name == "AddDmacHandler") as u64,
+            a(0),
+            a(1),
+            a(3),
+            0,
+            0,
+        ]),
+        "RemoveIntcHandler" | "RemoveDmacHandler" => Map::As([
+            hook::REMOVE_HANDLER as u64,
+            (name == "RemoveDmacHandler") as u64,
+            a(1),
+            0,
+            0,
+            0,
+            0,
+        ]),
+        "EnableIntc" | "DisableIntc" | "EnableDmac" | "DisableDmac" => Map::AsWith(
+            [
+                hook::IRQ_ENABLE as u64,
+                name.ends_with("Dmac") as u64,
+                a(0),
+                name.starts_with("Enable") as u64,
+                0,
+                0,
+                0,
+            ],
+            1,
+        ),
+        _ => Map::Keep,
+    }
+}
+
+/// [`boundary`] across the kernel boundary: the old body's calls go through `map` first
+/// ([`kernel_map`] or a wrapper of it), the typed side's hook calls (`kick`, `add_handler`,
+/// `remove_handler`, `irq_enable`, `start_job`) are recorded as [`hook`] calls, and the RAM in
+/// `skip` (kernel object ids the old body stored, say) is not compared.
+pub fn boundary_mapped(
+    old: fn(&mut Cpu),
+    typed: fn(&mut Cpu),
+    seeds: u32,
+    setup: &dyn Fn(&mut Cpu, u32),
+    map: MapFn,
+    skip: &[std::ops::Range<u32>],
+) {
+    boundary_inner(old, typed, seeds, setup, Some(map), skip, 0)
 }
 
 /// Log the call, set results, clobber temporaries, return to `ret` or unwind.
