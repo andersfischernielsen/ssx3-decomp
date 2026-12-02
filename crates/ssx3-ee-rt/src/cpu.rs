@@ -76,10 +76,6 @@ pub struct Hooks {
     pub fatal: fn(&mut Cpu, u32, &str),
     /// No translated code at the target of an indirect call (`pc`).
     pub miss: fn(&mut Cpu, u32),
-    /// A task pass is about to call the guest function at `target`: when it is
-    /// registered as an async job, start it (with the registers as they are,
-    /// `done` runs when it ends) and return true; the pass must end then.
-    pub start_job: fn(&mut Cpu, u32, Box<dyn FnOnce(&mut Cpu)>) -> bool,
 }
 
 fn no_event(_: &mut Cpu) -> bool {
@@ -94,9 +90,6 @@ fn no_jump_out(_: &mut Cpu, pc: u32, _: u32, _: u32) {
 fn no_fatal(_: &mut Cpu, pc: u32, msg: &str) {
     panic!("{msg} at {pc:#x}");
 }
-fn no_job(_: &mut Cpu, _: u32, _: Box<dyn FnOnce(&mut Cpu)>) -> bool {
-    false
-}
 fn no_miss(_: &mut Cpu, pc: u32) {
     panic!("no translated code at {pc:#x}");
 }
@@ -110,7 +103,6 @@ impl Hooks {
         jump_out: no_jump_out,
         fatal: no_fatal,
         miss: no_miss,
-        start_job: no_job,
     };
 }
 

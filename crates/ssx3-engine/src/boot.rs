@@ -112,14 +112,11 @@ pub(crate) fn boot(
     #[cfg(not(target_arch = "wasm32"))]
     ssx3_iop::register_generated(&ssx3_iop_gen::GENERATED);
     let mut c = ssx3_ps2::new_cpu();
-    for &(entry, job) in ssx3_game::NATIVE_JOBS {
-        ssx3_ps2::kernel::register_native_job(entry, job);
+    for &(entry, job) in ssx3_game::game::bx::loopjobs::THREAD_JOBS {
+        ssx3_ps2::kernel::register_thread_job(entry, job);
     }
     for &entry in ssx3_game::INERT_THREAD_ENTRIES {
         ssx3_ps2::kernel::register_inert_entry(entry);
-    }
-    for &(entry, spec) in ssx3_game::TASK_THREAD_ENTRIES {
-        ssx3_ps2::kernel::register_task(entry, spec);
     }
     // The GPU rasterizer is the default for the game (falls back to the CPU
     // when no adapter is usable); SSX3_GS=cpu forces the software path.

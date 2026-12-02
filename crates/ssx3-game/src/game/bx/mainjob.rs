@@ -77,7 +77,7 @@ pub(crate) async fn acall(cx: &mut Ctx, target: u32, ret: u32) -> Flow {
 
 /// `WaitSema(id)` for a job: poll the semaphore (`PollSema` takes a count when there is one)
 /// and give the frame driver the machine back until there is.
-async fn wait_sema(cx: &mut Ctx, id: u32) -> Flow {
+pub(crate) async fn wait_sema(cx: &mut Ctx, id: u32) -> Flow {
     loop {
         if crate::call::gcall(cx.cpu(), POLL_SEMA, [id])? == id {
             return Ok(());

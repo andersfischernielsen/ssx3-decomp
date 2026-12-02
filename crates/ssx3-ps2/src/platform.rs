@@ -58,7 +58,6 @@ pub const HOOKS: Hooks = Hooks {
     jump_out: crate::machine::jump_out,
     fatal: crate::machine::fatal,
     miss: crate::machine::miss,
-    start_job: crate::kernel::start_job_hook,
 };
 
 /// A new EE attached to a fresh PS2 machine.

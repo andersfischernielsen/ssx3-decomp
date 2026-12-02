@@ -168,25 +168,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v
 }
 
-/// Threads that are tasks: no thread is made for them, a signal of their semaphore
-/// runs one pass natively (`ssx3_ee_rt::task::TaskSpec`).
-pub const TASK_THREAD_ENTRIES: &[(u32, ssx3_ee_rt::task::TaskSpec)] = &[
-    (0x0031_ac08, game::bx::memblockman::VSYNC_TASK), // PS2ExecMan_VSyncThread
-    (0x003c_19a8, game::lib::snd::SND_TASK),          // SND_EeThread
-    (0x0031_ac60, game::bx::memblockman::WORKER_TASK), // PS2ExecMan_WorkerThread
-];
-
-/// Calls of these guest functions from the worker run as async jobs on the
-/// executor (`ssx3_ee_rt::exec`) instead of as register-level code.
-pub const NATIVE_JOBS: &[(u32, ssx3_ee_rt::exec::JobFn)] = &[
-    (0x0010_0008, game::bx::mainjob::main_native), // the main thread (crt0's entry)
-    (0x0022_ebc8, game::main::gameload::game_module_load_native), // GameModule_Load
-    (
-        0x0023_2568,
-        game::main::bootloadjob::init_load_screen_enter_native,
-    ), // InitLoadScreen_Enter
-];
-
 /// Threads that only park on a semaphore nobody signals any more (their
 /// libraries are native): `StartThread` of them does nothing.
 pub const INERT_THREAD_ENTRIES: &[u32] = &[
