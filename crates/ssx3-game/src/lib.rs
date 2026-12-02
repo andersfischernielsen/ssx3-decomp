@@ -17,14 +17,14 @@ extern crate ssx3_ee_threads as ssx3_ee;
 
 use ssx3_ee_rt::funcs::GuestFn;
 
-pub mod abi;
+pub use ssx3_game_base::abi;
 #[cfg(feature = "ai")]
 pub mod ai;
 #[cfg(feature = "anim")]
 pub mod anim;
 #[cfg(feature = "audio")]
 pub mod audio;
-pub mod call;
+pub use ssx3_game_base::call;
 #[cfg(feature = "camera")]
 pub mod camera;
 /// Debug-only overrides behind environment switches.
@@ -37,20 +37,20 @@ pub mod chase;
 pub mod containers;
 pub mod debug;
 #[cfg(test)]
-pub mod difftest;
+pub use ssx3_game_base::difftest;
 #[cfg(feature = "dispatch")]
 pub mod dispatch;
 pub mod event_boot;
-pub mod events;
+pub use ssx3_game_base::events;
 /// The replacements, laid out like the C++ source tree (`src/<dir>/<unit>`).
 pub mod game;
-pub mod guest;
+pub use ssx3_game_base::guest;
 #[cfg(feature = "math")]
 pub mod math;
-pub mod mmi;
+pub use ssx3_game_base::mmi;
 pub mod movie;
 pub mod packetless;
-pub mod ps2f;
+pub use ssx3_game_base::ps2f;
 #[cfg(feature = "render")]
 pub mod render;
 #[cfg(feature = "replay_script")]
@@ -262,5 +262,37 @@ mod tests {
                 "{name} ({a:#x}) is not listed in overrides.txt"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod rider_matrix_test {
+    use crate::difftest::*;
+
+    #[test]
+    fn rider_build_world_matrix() {
+        check(
+            ssx3_ee::s00::f_0011e098__generated,
+            crate::rider::build_world_matrix,
+            300,
+            &|c, seed| {
+                let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ seed as u64);
+                c.g[4][0] = DATA as u64;
+                put_vec(
+                    c,
+                    DATA + 0x110,
+                    [r.f32(1e5), r.f32(1e5), r.f32(1e5), r.f32(2.0)],
+                );
+                put_vec(
+                    c,
+                    DATA + 0x120,
+                    [r.f32(1.0), r.f32(1.0), r.f32(1.0), r.f32(1.0)],
+                );
+                for reg in 1..32 {
+                    let v = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
+                    c.bus.plat.set_vf(reg, v);
+                }
+            },
+        );
     }
 }

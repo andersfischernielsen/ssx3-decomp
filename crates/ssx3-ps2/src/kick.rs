@@ -37,8 +37,6 @@ const PHASE2_VIF: u32 = 0x5a9c;
 const PHASE2_GIF: u32 = 0x5aa0;
 /// The queued half.
 const QUEUED: u32 = 0x5aa4;
-/// The kick thread's id.
-const THREAD: u32 = 0x5ad0;
 /// `void (*phase2Callback)(void *)`, its argument.
 const PHASE2_CALLBACK: u32 = 0x6d0c;
 const PHASE2_ARG: u32 = 0x6d10;
@@ -75,6 +73,38 @@ pub fn on_signal(c: &mut Cpu, id: i32, interrupt: bool) -> bool {
         step(c, g);
     }
     true
+}
+
+/// `Hooks::kick`: the graphics manager's kick without a semaphore. A queued frame
+/// (`interrupt` false) is shown to the frame checks and stepped at once; the VBlank
+/// handler's flip (`interrupt` true) runs after the handlers.
+pub fn kick_hook(c: &mut Cpu, interrupt: bool) {
+    if !interrupt {
+        if crate::frame_verify::enabled() {
+            crate::frame_verify::on_frame(c);
+        }
+        if crate::frame_sink::enabled() {
+            crate::frame_sink::on_frame(c);
+        }
+    }
+    if !on() {
+        let pc = c.pc;
+        crate::machine::fatal(
+            c,
+            pc,
+            "the DMA kick is native only (SSX3_NATIVE_KICK=0 and the emulated GS's chain kicks are gone)",
+        );
+        return;
+    }
+    let g = c.bus.read32(addr::GM_PTR);
+    if g == 0 {
+        return;
+    }
+    if interrupt {
+        PENDING.fetch_add(1, Ordering::Relaxed);
+    } else {
+        step(c, g);
+    }
 }
 
 /// After the interrupt handlers: the steps their signals asked for.
@@ -126,9 +156,10 @@ fn phase2(c: &mut Cpu, g: u32) {
     c.bus.write32(g + STATE, 4);
 }
 
-/// Guest code run as the kick thread would (its gp).
-fn guest(c: &mut Cpu, g: u32, f: u32, a: [u32; 4]) {
-    let tid = c.bus.read32(g + THREAD) as i32;
-    let gp = m!(c).kernel.threads.get(&tid).map_or(0, |t| t.gp);
-    crate::kernel::run_guest(c, f, a, gp);
+/// The game's gp (the kick thread's).
+const GAME_GP: u32 = 0x004a_30f0;
+
+/// Guest code run as the kick thread would (the game's gp).
+fn guest(c: &mut Cpu, _g: u32, f: u32, a: [u32; 4]) {
+    crate::kernel::run_guest(c, f, a, GAME_GP);
 }

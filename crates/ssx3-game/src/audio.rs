@@ -1390,13 +1390,6 @@ enum ChannelLoop {
     Epilogue,
 }
 
-/// `Resume` for a stage that ended in an unwinding call.
-impl From<Unwound> for Resume<ChannelLoop> {
-    fn from(_: Unwound) -> Self {
-        Resume::Unwind
-    }
-}
-
 /// Run `stage`, mapping a call that unwound to [`Resume::Unwind`].
 #[inline(always)]
 fn stage(f: impl FnOnce() -> Result<Resume<ChannelLoop>, Unwound>) -> Resume<ChannelLoop> {

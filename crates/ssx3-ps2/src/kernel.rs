@@ -126,6 +126,8 @@ pub struct Kernel {
     pub alarms: BTreeMap<i32, Alarm>,
     pub current: i32,
     next_handler: i32,
+    /// The last id [`start_job_hook`] handed out.
+    pub next_job: i32,
     pub in_handler: bool,
     pub reschedule: bool,
     pub vsync_flag: u32,
@@ -166,6 +168,7 @@ impl Kernel {
             dmac_handlers: Vec::new(),
             current: 0,
             next_handler: 1,
+            next_job: 0,
             in_handler: false,
             reschedule: false,
             vsync_flag: 0,
@@ -290,6 +293,93 @@ pub fn start_main_job(c: &mut Cpu, job: JobFn) {
     m!(c).jobs = jobs;
 }
 
+/// `Hooks::add_handler`: route `cause` (a DMAC channel when `dmac`) to the native handler of
+/// `entry`; its id.
+pub fn add_handler_hook(c: &mut Cpu, dmac: bool, cause: u32, entry: u32, arg: u32) -> i32 {
+    if native_handler(entry).is_none() {
+        let msg = format!("handler {entry:#010x} for cause {cause} has no native version");
+        let pc = c.pc;
+        crate::machine::fatal(c, pc, &msg);
+        return -1;
+    }
+    let k = &mut m!(c).kernel;
+    let h = Handler {
+        id: k.next_handler,
+        cause,
+        address: entry,
+        arg,
+        gp: 0,
+    };
+    k.next_handler += 1;
+    if dmac {
+        k.dmac_handlers.push(h);
+    } else {
+        k.intc_handlers.push(h);
+    }
+    h.id
+}
+
+/// `Hooks::remove_handler`.
+pub fn remove_handler_hook(c: &mut Cpu, dmac: bool, id: i32) {
+    let k = &mut m!(c).kernel;
+    let list = if dmac {
+        &mut k.dmac_handlers
+    } else {
+        &mut k.intc_handlers
+    };
+    list.retain(|h| h.id != id);
+}
+
+/// `Hooks::irq_enable`: (un)mask INTC cause or DMAC channel `n`; true when that changed it.
+pub fn irq_enable_hook(c: &mut Cpu, dmac: bool, n: u32, enable: bool) -> bool {
+    let hw = &mut m!(c).hw;
+    let (reg, bit) = if dmac {
+        (&mut hw.d_stat, 1u32 << (16 + (n & 15)))
+    } else {
+        (&mut hw.i_mask, 1u32 << (n & 31))
+    };
+    let was = *reg & bit != 0;
+    if enable {
+        *reg |= bit;
+    } else {
+        *reg &= !bit;
+    }
+    hw.irq_dirty = true;
+    was != enable
+}
+
+/// Job ids handed out by [`start_job_hook`] (above the kernel's thread ids).
+const FIRST_JOB_ID: i32 = 0x100;
+
+/// `Hooks::start_job`: spawn the job registered for `entry` with `arg` in `a0` and the given
+/// `gp` and `sp`; its id. An entry with no job halts.
+pub fn start_job_hook(c: &mut Cpu, entry: u32, arg: u32, gp: u32, sp: u32) -> i32 {
+    let Some(job) = thread_job(entry) else {
+        let msg =
+            format!("no job is registered for entry {entry:#010x} (docs/plans/single-loop.md)");
+        let pc = c.pc;
+        crate::machine::fatal(c, pc, &msg);
+        return -1;
+    };
+    let id = {
+        let k = &mut m!(c).kernel;
+        k.next_job = k.next_job.max(FIRST_JOB_ID) + 1;
+        k.next_job
+    };
+    let host = save_context(c);
+    c.g[4][0] = sx(arg);
+    c.g[28][0] = sx(gp);
+    c.g[29][0] = sx(sp);
+    c.g[31][0] = sx(THREAD_EXIT);
+    c.pc = entry;
+    let mut jobs = std::mem::take(&mut m!(c).jobs);
+    jobs.spawn_idle(c, id, None, job);
+    jobs.absorb(&mut m!(c).jobs);
+    m!(c).jobs = jobs;
+    load_context(c, &host);
+    id
+}
+
 /// `Hooks::thread_id`: `GetThreadId`.
 pub fn thread_id_hook(c: &mut Cpu) -> u32 {
     m!(c).kernel.current as u32
@@ -338,9 +428,9 @@ fn poll_jobs(c: &mut Cpu) {
 /// a job that is polled earlier in the round, so go round again while there were signals).
 pub fn run_steps(c: &mut Cpu) {
     loop {
-        let before = m!(c).kernel.signals;
+        let before = (m!(c).kernel.signals, c.state.wakes);
         poll_jobs(c);
-        if m!(c).kernel.halted.is_some() || m!(c).kernel.signals == before {
+        if m!(c).kernel.halted.is_some() || (m!(c).kernel.signals, c.state.wakes) == before {
             return;
         }
     }

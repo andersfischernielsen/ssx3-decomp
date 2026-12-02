@@ -26,7 +26,7 @@ thread_local! {
 }
 
 /// Take and clear the resume counts (for tests asserting per-head unwinds).
-pub(crate) fn take_resumes() -> std::collections::BTreeMap<u32, u32> {
+pub fn take_resumes() -> std::collections::BTreeMap<u32, u32> {
     RESUMES.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
@@ -61,6 +61,8 @@ pub fn drive(c: &mut Cpu, f: GuestFn) {
 }
 
 /// Wrap a function in [`drive`] (difftest takes plain `fn`s).
+#[macro_export]
+#[doc(hidden)]
 macro_rules! driven {
     ($name:ident, $f:path) => {
         fn $name(c: &mut ssx3_ee_rt::Cpu) {
@@ -68,7 +70,7 @@ macro_rules! driven {
         }
     };
 }
-pub(crate) use driven;
+pub use crate::driven;
 
 /// How a seed exercises event delivery.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -109,7 +111,7 @@ pub fn schedule(c: &mut Cpu, r: &mut Rng, seed: u32, entry: u32) -> Events {
 }
 
 /// Compare the deadlines each run leaves behind to catch missed event checks.
-pub(crate) fn compare_schedule(a: &Cpu, b: &Cpu, hard: &mut Vec<String>) {
+pub fn compare_schedule(a: &Cpu, b: &Cpu, hard: &mut Vec<String>) {
     let (ma, mb) = (ssx3_ps2::mr!(a), ssx3_ps2::mr!(b));
     let (sa, sb) = (&ma.sched, &mb.sched);
     // A nearer poll can mask a difference in the deadlines it is polling.

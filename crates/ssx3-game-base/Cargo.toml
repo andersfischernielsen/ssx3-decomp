@@ -1,0 +1,21 @@
+[package]
+name = "ssx3-game-base"
+description = "What every hand-written SSX 3 unit builds on: the register ABI, typed guest calls and memory, PS2 floats, event checks, and the boundary oracle for tests."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ssx3-ee-rt = { path = "../ssx3-ee-rt" }
+ssx3-core = { path = "../ssx3-core" }
+# The EE function table (a skeleton, or with `ee-reference` the generated code).
+ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
+# A real machine for the differential tests (`difftest`).
+ssx3-ps2 = { path = "../ssx3-ps2", optional = true }
+
+[features]
+default = ["ee-threads"]
+ee-threads = ["dep:ssx3-ee-threads"]
+ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference"]
+# The differential-test harness (enabled by the units' dev-dependencies).
+difftest = ["dep:ssx3-ps2", "ee-threads", "ssx3-ee-rt/dirty-pages", "ssx3-ee-rt/calltrace"]

@@ -114,7 +114,7 @@ pub fn compare(generated: GuestFn, hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> R
 }
 
 /// Compare the two runs and allow the caller to add hard differences from either machine.
-pub(crate) fn compare_with(
+pub fn compare_with(
     generated: GuestFn,
     hand: GuestFn,
     setup: &dyn Fn(&mut Cpu),
@@ -509,12 +509,12 @@ pub fn elf_image(c: &mut Cpu) {
 thread_local! {
     /// The bytes inside the game image that the last `fakes::test_allocator`
     /// call changed (address, new bytes), for [`elf_image`] to keep.
-    pub(crate) static RT_PATCH: std::cell::RefCell<Vec<(usize, Vec<u8>)>> =
+    pub static RT_PATCH: std::cell::RefCell<Vec<(usize, Vec<u8>)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The span `elf_image` writes: (start address, length).
-pub(crate) fn image_span() -> (usize, usize) {
+pub fn image_span() -> (usize, usize) {
     // Read the segment header the same way `elf_image` does.
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
     let d = std::fs::read(path).expect("orig/SLUS_207.72");
@@ -527,38 +527,6 @@ pub(crate) fn image_span() -> (usize, usize) {
 pub fn put_vec(c: &mut Cpu, addr: u32, v: [u32; 4]) {
     let q = (v[0] as u128) | (v[1] as u128) << 32 | (v[2] as u128) << 64 | (v[3] as u128) << 96;
     c.bus.write128(addr, q);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rider_build_world_matrix() {
-        check(
-            ssx3_ee::s00::f_0011e098__generated,
-            crate::rider::build_world_matrix,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ seed as u64);
-                c.g[4][0] = DATA as u64;
-                put_vec(
-                    c,
-                    DATA + 0x110,
-                    [r.f32(1e5), r.f32(1e5), r.f32(1e5), r.f32(2.0)],
-                );
-                put_vec(
-                    c,
-                    DATA + 0x120,
-                    [r.f32(1.0), r.f32(1.0), r.f32(1.0), r.f32(1.0)],
-                );
-                for reg in 1..32 {
-                    let v = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                    c.bus.plat.set_vf(reg, v);
-                }
-            },
-        );
-    }
 }
 
 /// Run an async job to completion on `c` (it may sleep for frames: they are polled through).
