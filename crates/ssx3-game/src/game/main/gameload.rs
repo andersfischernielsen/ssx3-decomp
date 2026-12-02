@@ -5110,6 +5110,23 @@ pub(crate) fn game_module_load_body(c: &mut Cpu) -> Flow {
     Ok(())
 }
 
+/// `cGame_load` as a registered job (`NATIVE_JOBS`).
+pub fn game_module_load_native(
+    mut cx: ssx3_ee_rt::exec::Ctx,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+    Box::pin(async move {
+        let this = cx.cpu().g[A0][0] as u32;
+        if crate::game::main::gameloadjob::game_module_load(&mut cx, this)
+            .await
+            .is_err()
+        {
+            let c = cx.cpu();
+            let pc = c.pc;
+            (c.hooks.fatal)(c, pc, "GameModule_Load job unwound");
+        }
+    })
+}
+
 /// The `cCrowdMan2d` and `cGameViewMan` constructors: the two
 /// direct (same-shard) calls of `cGame_load`.
 pub(crate) const CROWD_MAN_2D_CTOR: Callee = Callee {

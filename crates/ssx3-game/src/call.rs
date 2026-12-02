@@ -223,3 +223,29 @@ impl VSlot {
         crate::abi::addu(obj, self.delta)
     }
 }
+
+/// The return address the guest sees for calls made by typed job code (`gcall`).
+pub const JOB_RA: u32 = 0x0010_0004;
+
+/// Call the guest function at `f` with the word arguments `a` (the argument registers it does
+/// not take are zeroed, so nothing stale reaches it); its `v0`.
+pub fn gcall(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>) -> Result<u32, Unwound> {
+    let a = a.as_ref();
+    for i in 0..4 {
+        c.g[A0 + i][0] = sx(a.get(i).copied().unwrap_or(0));
+    }
+    call_ptr(c, f, JOB_RA)?;
+    Ok(c.g[V0][0] as u32)
+}
+
+/// Call a virtual method of the object `obj` whose vtable pointer is at `obj + vtoff`:
+/// slot `slot` is `{ short delta; short; fn }`, called with `this = obj + delta`.
+pub fn gvcall(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a: &[u32]) -> Result<u32, Unwound> {
+    let vt = c.lw(obj.wrapping_add(vtoff)) as u32;
+    let at = vt.wrapping_add(slot * 8);
+    let delta = c.lh(at) as u32;
+    let f = c.lw(at.wrapping_add(4)) as u32;
+    let mut args = vec![obj.wrapping_add(delta)];
+    args.extend_from_slice(a);
+    gcall(c, f, args)
+}

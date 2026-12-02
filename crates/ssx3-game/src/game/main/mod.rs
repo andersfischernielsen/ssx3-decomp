@@ -3,9 +3,11 @@
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod all_in_one_main;
+pub mod bootloadjob;
 pub mod debugmenu;
 pub mod game;
 pub mod gameload;
+pub mod gameloadjob;
 pub mod gamemode;
 pub mod gamerender;
 pub mod gamestate;

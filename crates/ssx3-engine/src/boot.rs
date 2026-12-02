@@ -112,8 +112,8 @@ pub(crate) fn boot(
     #[cfg(not(target_arch = "wasm32"))]
     ssx3_iop::register_generated(&ssx3_iop_gen::GENERATED);
     let mut c = ssx3_ps2::new_cpu();
-    for &(entry, sites) in ssx3_game::NATIVE_THREAD_ENTRIES {
-        ssx3_ps2::kernel::register_native_entry(entry, sites);
+    for &(entry, job) in ssx3_game::NATIVE_JOBS {
+        ssx3_ps2::kernel::register_native_job(entry, job);
     }
     for &entry in ssx3_game::INERT_THREAD_ENTRIES {
         ssx3_ps2::kernel::register_inert_entry(entry);

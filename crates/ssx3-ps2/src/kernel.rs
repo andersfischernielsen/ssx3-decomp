@@ -89,19 +89,6 @@ pub struct Thread {
     pub wait: WaitType,
     pub wait_id: i32,
     pub ctx: Context,
-    /// A native thread (see [`register_native_entry`]): run nested on the
-    /// scheduler's host stack instead of on a coroutine of its own.
-    pub native: bool,
-    /// Native thread preempted by a higher-priority one: its frames are
-    /// still on the host stack, below the thread running now.
-    /// The coroutine (baton token) whose stack holds a native thread's frames
-    /// while it is running or preempted.
-    /// Resumes after a block: the syscall stub's tail (a due-event check) still
-    /// has to run before the body continues.
-    pub resume_tail: bool,
-    /// A step thread: not scheduled by priority; the frame driver runs it
-    /// (`run_steps`) once it has been woken.
-    pub step: bool,
 }
 
 #[derive(Clone, Default)]
@@ -153,8 +140,6 @@ pub struct Kernel {
     /// Cycles consumed per thread (profiling).
     pub thread_cycles: BTreeMap<i32, u64>,
     pub last_switch: u64,
-    /// The step thread the frame driver is running right now.
-    pub step_open: Option<i32>,
     /// Started tasks (see `TaskSpec`).
     tasks: Vec<Task>,
 }
@@ -192,7 +177,6 @@ impl Kernel {
             syscall_counts: BTreeMap::new(),
             thread_cycles: BTreeMap::new(),
             last_switch: 0,
-            step_open: None,
             tasks: Vec::new(),
         }
     }
@@ -223,9 +207,6 @@ impl Kernel {
         let mut best: Option<&Thread> = None;
         for t in self.threads.values() {
             if t.status != Status::Ready && t.status != Status::Run {
-                continue;
-            }
-            if t.step && self.step_open != Some(t.id) {
                 continue;
             }
             if best.is_none() {
@@ -268,6 +249,8 @@ struct Task {
     spec: TaskSpec,
     pending: u32,
     ended: bool,
+    /// A native job started by this task's pass is still running: no new pass.
+    busy: bool,
 }
 
 static TASK_ENTRIES: std::sync::Mutex<Vec<(u32, TaskSpec)>> = std::sync::Mutex::new(Vec::new());
@@ -277,6 +260,103 @@ pub fn register_task(entry: u32, spec: TaskSpec) {
     let mut v = TASK_ENTRIES.lock().unwrap();
     v.retain(|(e, _)| *e != entry);
     v.push((entry, spec));
+}
+
+/// An async job: what a task pass hands to the executor instead of calling
+/// a guest function (`ssx3_ee_rt::exec`).
+pub use ssx3_ee_rt::exec::JobFn;
+
+static NATIVE_JOBS: std::sync::Mutex<Vec<(u32, JobFn)>> = std::sync::Mutex::new(Vec::new());
+
+/// Calls of the guest function at `entry` from a task pass run as `job`.
+pub fn register_native_job(entry: u32, job: JobFn) {
+    let mut v = NATIVE_JOBS.lock().unwrap();
+    v.retain(|(e, _)| *e != entry);
+    v.push((entry, job));
+}
+
+pub fn native_job(entry: u32) -> Option<JobFn> {
+    NATIVE_JOBS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(e, _)| *e == entry)
+        .map(|(_, j)| *j)
+}
+
+/// Start `job` for the running task pass with the registers as they are now
+/// (arguments in `a0..`, the task's gp and stack). The pass must end right
+/// after; the task takes no new pass until the job is over, when `done` runs
+/// (with the job's registers). The job runs up to its first suspension now and
+/// is polled by the frame driver after that.
+pub fn start_job(c: &mut Cpu, job: JobFn, done: impl FnOnce(&mut Cpu) + 'static) {
+    let tid = m!(c).kernel.current;
+    let task = m!(c).kernel.tasks.iter().position(|t| t.thread == tid);
+    if let Some(i) = task {
+        m!(c).kernel.tasks[i].busy = true;
+    }
+    let mut jobs = std::mem::take(&mut m!(c).jobs);
+    jobs.spawn(
+        c,
+        tid,
+        Some(Box::new(move |c: &mut Cpu| {
+            done(c);
+            if let Some(i) = task {
+                m!(c).kernel.tasks[i].busy = false;
+            }
+        })),
+        job,
+    );
+    jobs.absorb(&mut m!(c).jobs);
+    m!(c).jobs = jobs;
+}
+
+/// Start the main thread's code as a job: the entry of thread 1 (`job` is
+/// registered for it) runs from the next poll, with the registers `boot` set.
+pub fn start_main_job(c: &mut Cpu, job: JobFn) {
+    let mut jobs = std::mem::take(&mut m!(c).jobs);
+    jobs.spawn_idle(c, 1, None, job);
+    jobs.absorb(&mut m!(c).jobs);
+    m!(c).jobs = jobs;
+}
+
+/// `Hooks::start_job`: start the job registered for `target`, if there is one.
+pub fn start_job_hook(c: &mut Cpu, target: u32, done: Box<dyn FnOnce(&mut Cpu)>) -> bool {
+    match native_job(target) {
+        Some(job) => {
+            start_job(c, job, done);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Poll the jobs, each as the thread that owns it (current and Running while
+/// it is polled, Dormant between polls: nothing schedules a job's thread).
+fn poll_jobs(c: &mut Cpu) {
+    if m!(c).jobs.pending() == 0 {
+        return;
+    }
+    let mut jobs = std::mem::take(&mut m!(c).jobs);
+    let cur = m!(c).kernel.current;
+    let frame = m!(c).sched.frames;
+    jobs.poll_at(c, frame, &mut |c, tid, entering| {
+        if entering {
+            m!(c).kernel.current = tid;
+            if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
+                t.status = Status::Run;
+            }
+        } else {
+            if let Some(t) = m!(c).kernel.threads.get_mut(&tid) {
+                if t.status == Status::Run {
+                    t.status = Status::Dormant;
+                }
+            }
+            m!(c).kernel.current = cur;
+        }
+    });
+    jobs.absorb(&mut m!(c).jobs);
+    m!(c).jobs = jobs;
 }
 
 fn task_spec(entry: u32) -> Option<TaskSpec> {
@@ -319,7 +399,6 @@ fn run_task(c: &mut Cpu, i: usize) {
     t.status = Status::Run;
     let (gp, sp) = (t.gp, t.stack + t.stack_size - CONTEXT_RESERVE);
     m!(c).kernel.current = tid;
-    m!(c).kernel.step_open = Some(tid);
     c.g[4][0] = sx(arg);
     c.g[28][0] = sx(gp);
     c.g[29][0] = sx(sp);
@@ -327,14 +406,11 @@ fn run_task(c: &mut Cpu, i: usize) {
     c.depth = 0;
     let alive = (spec.run)(c, arg);
     c.pc &= !UNWIND;
-    m!(c).kernel.step_open = None;
     if !alive {
         m!(c).kernel.tasks[i].ended = true;
     }
     // The pass came back (Run): it is over. It ended at the task's own wait
-    // (Dormant, already rescheduled). Or it blocked in the middle at a wait it
-    // can unwind at: the thread record only keeps its continuation, and the
-    // frame driver resumes it like a step thread when it is woken.
+    // (Dormant, already rescheduled).
     let status = m!(c).kernel.threads.get(&tid).map(|t| t.status);
     match status {
         Some(Status::Run) => {
@@ -342,7 +418,7 @@ fn run_task(c: &mut Cpu, i: usize) {
             reschedule(c);
         }
         Some(Status::Dormant) | None => {}
-        Some(_) => m!(c).kernel.threads.get_mut(&tid).unwrap().step = true,
+        Some(_) => {} // blocked mid-pass: `switch_to` halted
     }
     c.pc &= !UNWIND;
 }
@@ -359,20 +435,15 @@ fn task_of_sema(c: &mut Cpu, id: i32) -> Option<usize> {
     None
 }
 
-/// Run the pending task passes and the woken continuation of a task's job, from the
-/// frame driver's top level (nothing nested on the host stack), in thread-id order.
+/// Run the jobs and the pending task passes, from the frame driver's top level
+/// (nothing nested on the host stack), in thread-id order.
 pub fn run_steps(c: &mut Cpu) {
     loop {
+        poll_jobs(c);
         let k = &m!(c).kernel;
         if k.halted.is_some() {
             return;
         }
-        let step = k
-            .threads
-            .values()
-            .filter(|t| t.step && t.status == Status::Ready)
-            .map(|t| t.id)
-            .min();
         let task = k
             .tasks
             .iter()
@@ -380,72 +451,18 @@ pub fn run_steps(c: &mut Cpu) {
             .filter(|(_, t)| {
                 t.pending > 0
                     && !t.ended
+                    && !t.busy
                     && k.threads
                         .get(&t.thread)
                         .is_some_and(|x| x.status == Status::Dormant)
             })
             .map(|(i, t)| (t.thread, i))
             .min();
-        let id = match (step, task) {
-            (None, None) => return,
-            (Some(s), Some((t, i))) if t < s => {
-                run_task(c, i);
-                continue;
-            }
-            (None, Some((_, i))) => {
-                run_task(c, i);
-                continue;
-            }
-            (Some(s), _) => s,
-        };
-        let cur = m!(c).kernel.current;
-        let ctx = save_context(c);
-        if let Some(t) = m!(c).kernel.threads.get_mut(&cur) {
-            if t.status != Status::Dormant {
-                t.ctx = ctx;
-                if t.status == Status::Run {
-                    t.status = Status::Ready;
-                }
-            }
+        match task {
+            None => return,
+            Some((_, i)) => run_task(c, i),
         }
-        let t = m!(c).kernel.threads.get_mut(&id).unwrap();
-        t.status = Status::Run;
-        let ctx = t.ctx;
-        m!(c).kernel.current = id;
-        m!(c).kernel.step_open = Some(id);
-        load_context(c, &ctx);
-        run_native(c, id);
-        c.pc &= !UNWIND;
-        m!(c).kernel.step_open = None;
     }
-}
-
-static NATIVE_ENTRIES: std::sync::Mutex<Vec<(u32, Vec<u32>)>> = std::sync::Mutex::new(Vec::new());
-
-/// Mark threads created with this entry address as native; `sites` are the
-/// return addresses of the waits at which they may unwind and later re-enter
-/// (every frame between the entry and the site is a dispatcher-shaped port with
-/// resume arms). A wait anywhere else halts the machine.
-pub fn register_native_entry(entry: u32, sites: &[u32]) {
-    let mut v = NATIVE_ENTRIES.lock().unwrap();
-    v.retain(|(e, _)| *e != entry);
-    v.push((entry, sites.to_vec()));
-}
-
-/// May native thread `id` unwind at a wait whose return address is `ra`?
-fn unwinds_at(c: &Cpu, id: i32, ra: u32) -> bool {
-    let Some(t) = mr!(c).kernel.threads.get(&id) else {
-        return false;
-    };
-    NATIVE_ENTRIES
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|(e, sites)| *e == t.entry && sites.contains(&ra))
-}
-
-fn native_thread(c: &Cpu, id: i32) -> bool {
-    mr!(c).kernel.threads.get(&id).is_some_and(|t| t.native)
 }
 
 pub fn save_context(c: &Cpu) -> Context {
@@ -488,7 +505,6 @@ fn switch_to(c: &mut Cpu, next: Option<i32>) {
     let spent = c.cycles - m!(c).kernel.last_switch;
     *m!(c).kernel.thread_cycles.entry(cur).or_default() += spent;
     m!(c).kernel.last_switch = c.cycles;
-    let cur_native = native_thread(c, cur);
     let ctx = save_context(c);
     let cur_ra = ctx.g[31][0] as u32;
     let mut preempted = false;
@@ -523,34 +539,23 @@ fn switch_to(c: &mut Cpu, next: Option<i32>) {
             }
         }
     }
-    if cur_native {
+    if cur != 0 {
         let exited = m!(c)
             .kernel
             .threads
             .get(&cur)
             .is_none_or(|t| t.status == Status::Dormant);
-        let site = !preempted && !exited && unwinds_at(c, cur, cur_ra);
-        if !preempted && (exited || site) {
-            // Blocked at a wait it can re-enter, or exited: unwind out of the
-            // thread's body to its runner (`run_native`), which continues
-            // with the thread chosen above.
-            if let Some(t) = m!(c).kernel.threads.get_mut(&cur) {
-                if t.status != Status::Dormant {
-                    // The thread blocked in a syscall stub called by its body:
-                    // it resumes at the body's return address, as if the stub
-                    // had returned (the stub's tail costs no cycles).
-                    t.ctx.pc = t.ctx.g[31][0] as u32;
-                    t.resume_tail = true;
-                }
-            }
+        if !preempted && exited {
+            // A task's pass ended at its own wait: unwind out of its body to
+            // `run_task`.
             c.pc |= UNWIND;
             return;
         }
-        // A preemption or a wait at a site the thread cannot unwind at: the frames
-        // would have to stay on the host stack, which a single loop does not do.
+        // A job or a pass that blocks or is preempted in the middle: its frames would
+        // have to stay on the host stack, which one loop does not do.
         let what = if preempted { "was preempted" } else { "waits" };
         let msg = format!(
-            "thread {cur} {what} at ra {cur_ra:#010x}, which is not a resume site (docs/plans/single-loop.md); stack:{}",
+            "thread {cur} {what} at ra {cur_ra:#010x} (docs/plans/single-loop.md); stack:{}",
             stack_walk(c)
         );
         eprintln!("[kernel] {msg}");
@@ -576,61 +581,6 @@ fn stack_walk(c: &mut Cpu) -> String {
         }
     }
     chain
-}
-
-/// Run native thread `id` (context loaded, status Run) on this host stack until it
-/// blocks, exits or is replaced by a thread that is not nested above it.
-fn run_native(c: &mut Cpu, id: i32) {
-    if m!(c).kernel.threads.get(&id).is_some_and(|t| t.resume_tail) {
-        m!(c).kernel.threads.get_mut(&id).unwrap().resume_tail = false;
-        // The syscall stub's tail: one due-event check, result ignored.
-        if c.cycles >= c.next_event {
-            let pc = c.pc;
-            c.event();
-            c.pc = pc;
-        }
-    }
-    if m!(c).kernel.trace_threads {
-        eprintln!(
-            "[thread] native slice {id} at {:#010x} cyc {}",
-            c.pc, c.cycles
-        );
-    }
-    m!(c).sched.native_slices += 1;
-    run_native_loop(c, id);
-    m!(c).sched.native_slices -= 1;
-}
-
-fn run_native_loop(c: &mut Cpu, id: i32) {
-    loop {
-        if m!(c).kernel.current != id || m!(c).kernel.halted.is_some() {
-            return;
-        }
-        c.pc &= !UNWIND;
-        let pc = c.pc;
-        if pc == THREAD_EXIT {
-            c.g[3][0] = 0x23;
-            syscall(c, THREAD_EXIT);
-            continue;
-        }
-        c.depth = 0;
-        match ssx3_ee_rt::funcs::lookup(pc) {
-            Some(f) => f(c),
-            None => crate::machine::miss(c, pc),
-        }
-    }
-}
-
-/// The frame driver runs the current thread when it is native: on the driver's
-/// own stack, until it blocks or is replaced. False when it is not native.
-pub fn run_current_native(c: &mut Cpu) -> bool {
-    let cur = m!(c).kernel.current;
-    if !native_thread(c, cur) {
-        return false;
-    }
-    run_native(c, cur);
-    c.pc &= !UNWIND;
-    true
 }
 
 pub fn reschedule(c: &mut Cpu) {
@@ -851,9 +801,6 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
         wait: WaitType::None,
         wait_id: 0,
         ctx: Context::default(),
-        native: true,
-        resume_tail: false,
-        step: false,
     };
     m!(c).kernel.threads.insert(1, t);
     m!(c).kernel.current = 1;
@@ -865,6 +812,10 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
     c.cop0[15] = 0x2E20;
     m!(c).hw.vu0.vf[0][3] = 0x3F80_0000;
     m!(c).hw.vu1.vf[0][3] = 0x3F80_0000;
+    // Main is a job when one is registered for its entry: it runs from the first poll.
+    if let Some(job) = native_job(entry) {
+        start_main_job(c, job);
+    }
 }
 
 fn signal_sema(c: &mut Cpu, id: i32, interrupt: bool) {
@@ -946,9 +897,6 @@ fn create_thread(c: &mut Cpu) -> i32 {
         wait: WaitType::None,
         wait_id: 0,
         ctx: Context::default(),
-        native: false,
-        resume_tail: false,
-        step: false,
     };
     if m!(c).kernel.trace_threads {
         eprintln!(
@@ -956,8 +904,6 @@ fn create_thread(c: &mut Cpu) -> i32 {
             t.entry, t.stack, t.stack_size, t.priority
         );
     }
-    let mut t = t;
-    t.native = true;
     m!(c).kernel.threads.insert(id, t);
     id
 }
@@ -1208,6 +1154,7 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                     spec,
                     pending: 0,
                     ended: false,
+                    busy: false,
                 });
                 ret(c, id as i64);
                 return;

@@ -954,6 +954,18 @@ pub fn ps2_exec_man_worker_thread(c: &mut Cpu) {
                     let target = low(c, V1);
                     c.g[RA][0] = sx(0x0031_ac98);
                     c.g[A0][0] = sx(low(c, A1).wrapping_add(low(c, A0)));
+                    // A job with a native async body runs on the executor; the pass
+                    // ends here and the worker takes no new pass until it is over.
+                    let s0 = low(c, S0);
+                    let started = (c.hooks.start_job)(
+                        c,
+                        target,
+                        Box::new(move |c| c.sw(s0.wrapping_add(0x4048), 0)),
+                    );
+                    if started {
+                        c.pc = 0x0031_aca4;
+                        return Ok(());
+                    }
                     call_ptr(c, target, 0x0031_ac98)?;
                     pc = 0x0031_ac98;
                 }

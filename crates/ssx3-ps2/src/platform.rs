@@ -28,6 +28,8 @@ pub struct Machine {
     pub sched: Sched,
     /// IOP RAM (2 MiB), visible to the EE at 0x1C00_0000.
     pub iop: Vec<u8>,
+    /// Async jobs (the worker's load chains), polled once per frame.
+    pub jobs: ssx3_ee_rt::exec::Executor,
 }
 
 impl Machine {
@@ -38,6 +40,7 @@ impl Machine {
             sif: Sif::new(),
             sched: Sched::default(),
             iop: vec![0; 0x20_0000],
+            jobs: Default::default(),
         }
     }
 }
@@ -55,6 +58,7 @@ pub const HOOKS: Hooks = Hooks {
     jump_out: crate::machine::jump_out,
     fatal: crate::machine::fatal,
     miss: crate::machine::miss,
+    start_job: crate::kernel::start_job_hook,
 };
 
 /// A new EE attached to a fresh PS2 machine.
