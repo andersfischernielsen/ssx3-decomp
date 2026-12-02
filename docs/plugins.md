@@ -254,7 +254,7 @@ pub fn plugin() -> Box<dyn Plugin> { Box::new(Mine) }
   `crates/ssx3-game/hookable.txt`. Add the address you need to `hookable.txt`
   in your pull request; regenerate with `python3 tools/integrate_wave.py regen`.
 - A hook is ordinary game code: `Cpu` registers, guest memory and cycle counts
-  as in the ported functions (`docs/porting/writer-brief.md`).
+  as in the ported functions (`docs/porting/native-brief.md`).
 - A plugin's own tests cover its behaviour; `examples/plugins/hello` is a
   complete small one.
 - The plugin API is `0.x`: pin the commit of `ssx3-decomp` your plugin builds

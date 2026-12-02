@@ -68,9 +68,9 @@ the replay for the gate and the scenarios.
 
 ## Verifying hand-written code
 
-- **Differential tests** per function (`cargo test --profile game -p ssx3-game --lib -- <module>::`):
-  the port against its generated body from random states
-  (`investigation/phase2-worker-guide.md`).
+- **Differential and boundary tests** per function (`cargo test --profile game -p ssx3-game --lib -- <module>::`):
+  a port against its generated body (needs `--features ssx3-game/ee-reference`), a typed rewrite against the old register-level body (`difftest::fakes::boundary`) from random states
+  (`porting/native-brief.md`, "Tests").
 - **Replay gate:** the race replay's RAM must stay identical
   (`tools/integrate_wave.py gate`).
 - **Scenario harness:** `scripts/scenarios.sh OUT LIST` runs every scenario

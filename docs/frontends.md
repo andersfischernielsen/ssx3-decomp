@@ -104,7 +104,8 @@ for a front end that runs the renderer's VU1 work elsewhere (below).
 
 | Feature | Meaning |
 | --- | --- |
-| `ee-threads` (default) | The generated EE code with host coroutines (`generated/ee`). |
+| `ee-threads` (default) | The EE game code crate (`ssx3-ee`: the skeleton of `generated/ee-symbols.tsv`; the name is historical). |
+| `ee-reference` | Compile the real `generated/ee` instead of the skeleton (the differential tests' oracle). |
 | `emu-gs`, `vu1-microcode` | The emulated GS and VU1 (verification renderers, `SSX3_RENDER=emu/shadow`). |
 | `callprof` | The call-graph profiler (`SSX3_CALLPROF`). |
 
@@ -234,11 +235,10 @@ pacer's lead. The browser leaves catch-up off and pulls once per frame.
 
 ### Guest threads
 
-Guest threads need nothing from the front end: the kernel runs them nested on the
-stack that calls `Engine::step` (`docs/plans/single-loop.md`). `step` returns at each
-VBlank; a boundary that passes while a thread waits in place (boot waits) is made
-up with immediate frames. (Earlier versions had a `StackSwitcher` the browser
-implemented with JSPI; it is gone.)
+The game's threads are async jobs that the executor polls from the stack that calls
+`Engine::step` (`docs/plans/single-loop.md`); they need nothing from the front end. `step`
+returns at each VBlank. (Earlier versions had a `StackSwitcher` the browser implemented with
+JSPI; it is gone.)
 
 ### VU offload
 

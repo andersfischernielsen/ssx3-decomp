@@ -39,7 +39,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0041_6404, strchr, "strchr"),
     (0x003e_0118, stream_file_on_close, "StreamFile_OnClose"),
     (0x003e_03d0, streamfile_issue_read, "StreamFile_IssueRead"),
-    (0x003e_5398, ea_thread_yield, "EAThread_Yield"),
+    (
+        0x003e_5398,
+        crate::game::lib::mutex::ea_thread_yield,
+        "EAThread_Yield",
+    ),
     (0x003e_4af0, eatimer_init, "EATimer_Init"),
     (0x003e_57f8, eatimer_add_callback, "EATimer_AddCallback"),
     (

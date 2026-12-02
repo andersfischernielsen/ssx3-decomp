@@ -1,0 +1,88 @@
+# Native rewrite brief
+
+You are a **subagent** (a writer) in the SSX 3 repository. The orchestrator gave you one unit
+file under `crates/ssx3-game/src/game/` and a list of functions (`list-nN.txt`: addresses, names,
+dossier paths, the old register-level Rust body, and what the cluster must stop using). Rewrite
+each function, in the order given, as typed Rust with a test against the old body. Then report
+and stop.
+
+The goal is to remove PS2 semantics from the game (`AGENTS.md`, "The native loop"). This brief
+is binding; the orchestrator adds lessons at the end after each cluster.
+
+## Scope
+
+- Only the functions on your list, then stop. Finish each one (code and test) before the next.
+  If one is too hard, say why and leave the old body in place; never leave a half-converted
+  function installed.
+- Edit **only** your unit file (and a new file the orchestrator named). Never edit
+  `overrides.txt`, `Cargo.toml`, `lib.rs`, a `mod.rs`, the kernel (`ssx3-ps2`) or `ssx3-ee-rt`.
+  **Never run cargo** (build, test, check): the orchestrator builds, one heavy process at a
+  time. Never commit.
+- Other writers work at the same time in other files; scratch files go in a subdirectory named
+  after your list (`target/gate/nN/<list>/`).
+
+## Sources
+
+- The old Rust body in the unit is the authority for what is observable (RAM writes, calls and
+  their arguments, return value). Ghidra's pseudo-C and the C++ in the dossier
+  (`python3 tools/refsrc.py <name>`; `devvydont-ssx3`, fallback `peak3-ssx3`) are readability
+  aids: use them for structure, field names and types, and check the old body when they differ.
+- `docs/investigation/structs/` and `naming.md` for field layouts and class maps.
+
+## What "native" means here
+
+- **Typed signature, typed locals.** Arguments and results are Rust values; locals are Rust
+  variables. No `Frame::open`, no `c.g[...]` for locals or temporaries, no S-register saves, no
+  `call_ptr` return-address bookkeeping inside the body. Registers appear only in the thin adapter
+  that is installed in the override table (read `a0`..`a3`/`t0`..`t3`, call the typed function,
+  write `v0`, `abi::ret(c)`), and where a register-level callee needs them (`gcall` sets them).
+- **No cycle charges.** Native code charges none (the new time model, `docs/plans/single-loop.md`).
+  Do not copy `c.cycles += n`.
+- **Guest state stays where the readers still see it.** A struct that register-level code reads
+  keeps its address and layout: read and write it through named offsets (constants with the C++
+  field name), not magic numbers. State only your code uses becomes a Rust value.
+- **Calls into code that is still register-level** go through `crate::call::gcall(c, addr, [args])`
+  (the unlisted argument registers are zeroed) and `gvcall(obj, vtoff, slot, args)` for gcc 2.9x
+  vtable slots (`{i16 delta; i16; u32 fn}`, `this = obj + delta`). Eight register arguments
+  (a0-a3, t0-t3); the ninth is on the stack at the caller's `sp+0`. Check `Result` (`Unwound`
+  ends the function). Calls to functions already typed are direct Rust calls.
+- **Kernel services disappear.** A semaphore wait that polls becomes a poll hook or an `.await`
+  point in a job (`Ctx::sleep`, `Ctx::yield_now`, `Hooks::poll_sema`); a mutex is its owner/depth
+  words (`game/lib/mutex.rs`); a SIF/IOP exchange is a hook call (`Hooks::sif_rpc`,
+  `game/lib/sifrpc.rs`, `game/lib/sndlink.rs`). Anything that would block with no other job to
+  run halts with a message (`(c.hooks.fatal)(c, pc, "what")`); never spin.
+- **Awaits.** A function that waits is `async fn(cx: &mut Ctx, ...) -> Flow`. Take the machine
+  with `cx.cpu()` for a statement at a time; never keep a `&mut Cpu` across an `.await` (the
+  compiler rejects it; do not work around it with raw pointers).
+- **PS2 arithmetic stays exact where observable.** Floats go through the PS2 float helpers
+  (`ps2f`, `c.mul_s` and friends) when the result reaches guest memory or a comparison the game
+  makes; plain `f32` where the old code only used IEEE-identical operations. Say which you chose.
+- Uncovered paths (a branch no fixture or run reaches) are still converted; if you cannot, halt
+  with a message there and list it in your report.
+
+## Tests
+
+One `#[test]` per function, from `difftest::fakes::boundary(old, typed, seeds, setup)`:
+
+- `old` is the old register-level body (installed under its own name, or its `__generated` twin),
+  `typed` the new adapter, `setup` builds a machine state from a seed. Fakes are deterministic
+  (`fake_det`: a callee's result depends on its call index and target only), so both sides see
+  the same callees.
+- It compares the guest calls (same targets, same arguments; trailing zero arguments are
+  ignored) and the RAM outside the stack window, and the return value. Fixtures must reach every
+  branch; list the branches your fixture reaches in a comment, and say which you could not reach.
+- A function that awaits: use `run_job` with a driver that polls it to completion; compare as above.
+- A function with no guest-visible effect except through hooks (the SND link): test through a
+  recording hook (see `game/lib/sndlink.rs`).
+- Never weaken a fixture to hide a failing case without saying so. In a failing test's
+  `"x vs y"` lines, x is the old body and y the typed one.
+
+## Report
+
+Per function: rewritten or left (why), the test and the branches it reaches, what in the old
+body you did not reproduce on purpose (cycle charges, register garbage, stack frames), the
+kernel services the function no longer uses, and anything uncertain.
+
+## Lessons
+
+(The orchestrator appends pitfalls more than one writer hit.)

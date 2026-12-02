@@ -1,23 +1,26 @@
 # Architecture overview
 
-_As of 2026-10-18._ SSX 3 (`SLUS_207.72`) runs as a **static recompilation**
-with a native runtime around it. The game's own code (EE) is translated to
-Rust at build time; everything around it (rendering, movies, sound, files,
-pads, memory card) is native Rust. The PS2 hardware models are still in the
-tree, for verification and the emulated paths (`SSX3_RENDER=emu`), but the
-default native mode does not use them on the frame path.
+_As of 2026-12-02._ SSX 3 (`SLUS_207.72`) runs as hand-written Rust with a
+small PS2-shaped runtime around it. Every game function has a Rust port (the
+recompiled `generated/ee` is only the optional oracle of the differential
+tests, `plans/no-ee.md`); everything around the game code (rendering, movies,
+sound, files, pads, memory card) is native Rust. The game's threads are async
+jobs on one executor; the kernel is shrinking to what the register-level
+libraries still call (`plans/single-loop.md`). The PS2 hardware models are
+still in the tree for verification and the emulated paths (`SSX3_RENDER=emu`),
+but the default mode does not use them on the frame path.
 
 ```
  build time                                   run time (native mode, the default)
  ┌──────────────────────────────────────┐     ┌──────────────────────────────────────────────┐
- │ Ghidra: functions, names, boundaries │     │ ssx3-engine ◄ window, headless, browser      │
+ │ Ghidra: names, boundaries            │     │ ssx3-engine ◄ window, headless, browser      │
  │ ssx3-recomp: recomp-ee ─► generated/ │     └───────────────┬──────────────────────────────┘
- │   ee (a stack per guest thread)      │                     │ one VBlank per frame
+ │   ee (reference oracle only)         │                     │ one VBlank per frame
  │                                      │                     ▼
  └──────────────────────────────────────┘     ┌──────────────────────────────────────────────┐
-                                              │ EE game code (generated Rust, ssx3-ee-rt):   │
-                                              │   guest RAM, PS2 float/VU0 semantics         │
-                                              │ + ~1,400 typed Rust replacements (ssx3-game) │
+                                              │ EE game code (hand-written Rust, ssx3-game): │
+                                              │   guest RAM, PS2 float/VU0 semantics, async  │
+                                              │   jobs on one executor (ssx3-ee-rt::exec)    │
                                               └──┬───────────┬───────────┬───────────┬───────┘
                                                  │ draw slots│ libmpeg   │ SND API   │ files, pads,
                                                  ▼           ▼           ▼           ▼ memory card
@@ -35,20 +38,21 @@ default native mode does not use them on the frame path.
  │ captures; texture pages (FrameMem)   │   │ any resolution / aspect                      │
  └──────────────────────────────────────┘   └──────────────────────────────────────────────┘
 
- Still modelled for the game: the EE kernel (threads as coroutines on one host thread,
- semaphores, interrupt handlers), DMAC/INTC/timer registers, the GS register state
- (detached: it draws nothing), VU0 (macro ops; its microprogram is hand-written Rust).
- What remains and the plan: plans/native-rendering.md (N6).
+ Still modelled for the game: the EE kernel's semaphores, thread and alarm records (what the
+ register-level PS2ExecMan, EndFrame, SND library and libcdvd still call), DMAC/INTC/timer
+ registers, the GS register state (detached: it draws nothing), VU0 (macro ops; its
+ microprogram is hand-written Rust). What remains: plans/single-loop.md, plans/roadmap.md
+ ("What is PS2-shaped today"), plans/native-rendering.md (N6).
 ```
 
 ## Crates
 
 | crate | role |
 | --- | --- |
-| `ssx3-ee-rt` | EE core: `Cpu`, instruction semantics, guest RAM, function table, the `Platform`/`Vu0`/`Hooks` interfaces. The only dependency of generated EE code. |
+| `ssx3-ee-rt` | EE core: `Cpu`, instruction semantics, guest RAM, function table, the `Platform`/`Vu0`/`Hooks` interfaces, the job executor (`exec`). The only dependency of the generated reference code. |
 | `ssx3-vu` | VU0/VU1: state, timing model, fast path, microcode translator, translated microcode (`generated/vu`). Re-exported as `ssx3_ps2::vu`. |
-| `ssx3-ps2` | The machine (`platform::Machine`): DMAC/INTC/timers, VIF, GS + MTGS, IPU, kernel HLE, threads, SIF/IOP bridge, the frame sink and the native kick (`kick.rs`). Implements `Platform`. |
-| `ssx3-game` | Typed Rust replacements of game functions (phase 2), the native draw functions and RenderFrame (`packetless`), native libmpeg (`movie.rs`). |
+| `ssx3-ps2` | The machine (`platform::Machine`): DMAC/INTC/timers, VIF, GS + MTGS, IPU, kernel HLE (semaphores, thread records, job registry, native interrupt handlers), SIF HLE and the IOP bridge, the frame sink and the native kick (`kick.rs`). Implements `Platform`. |
+| `ssx3-game` | The game's functions as hand-written Rust, the jobs and interrupt handlers (`game/bx`), the native draw functions and RenderFrame (`packetless`), native libmpeg (`movie.rs`). |
 | `ssx3-render` | The typed frame: captures (`direct`), the frame build, the native VU1 programs. |
 | `ssx3-gfx` | The wgpu renderer (window, headless, browser). |
 | `ssx3-mpeg` | MPEG-2 video: the native movie decoder and the pieces it shares with the IPU model. |
@@ -79,17 +83,17 @@ The full map is [`README.md`](README.md). For this overview:
 
 ## Invariants worth knowing
 
-- **Nothing decodes game instructions at run time.** EE, VU and IOP code is
-  translated ahead of time. A jump to untranslated code is a fatal "miss" that
-  `ssx3-headless` records in `generated/entries.txt` for the next generation.
-- **One guest thread runs at a time.** Guest threads are coroutines on the
-  frame-driving host thread (`threads.rs`), so the shared `Cpu` is never
-  touched concurrently by guest code. The GS
-  runs on its own host thread (`gs::Mtgs`, `SSX3_MTGS=0` turns it off) and,
-  like the rasterizer's worker threads, only touches GS-owned state; every
-  GS value the guest can observe is kept on the guest side or read after a
-  sync.
+- **Nothing decodes game instructions at run time.** The game is Rust; the IOP and VU
+  microcode used by the reference paths are translated ahead of time. A jump to code with no port
+  is a fatal "miss".
+- **One job runs at a time.** The game's threads are async jobs on the frame-driving host
+  thread's executor (`ssx3-ee-rt/src/exec.rs`), so the shared `Cpu` is never touched
+  concurrently by game code. A job suspends only at its awaits (a frame sleep, a yield, a
+  semaphore poll); the kernel schedules nothing. The GS runs on its own host thread
+  (`gs::Mtgs`, `SSX3_MTGS=0` turns it off) and, like the rasterizer's worker threads, only
+  touches GS-owned state; every GS value the guest can observe is kept on the guest side or read
+  after a sync.
 - **Generated output is reproducible from `orig/SLUS_207.72` plus the ISO plus
-  `generated/*.tsv`/`entries.txt`.** It is gitignored except `generated/vu/`.
+  `generated/*.tsv`.** It is gitignored except `generated/vu/` and the symbol table.
 - **Runs are deterministic by default** (fixed RTC). Wall-clock time only
   paces the windowed front end.

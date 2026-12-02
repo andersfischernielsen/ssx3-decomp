@@ -118,8 +118,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003b_8c00, snd_set_pan, "SND_SetPan"),
     (0x003b_5860, snd_default_lock, "SND_DefaultLock"),
     (0x003b_5880, snd_default_unlock, "SND_DefaultUnlock"),
-    (0x003c_3380, snd_mutex_lock, "SND_MutexLock"),
-    (0x003c_33e0, snd_mutex_unlock, "SND_MutexUnlock"),
+    (
+        0x003c_3380,
+        crate::game::lib::mutex::snd_mutex_lock,
+        "SND_MutexLock",
+    ),
+    (
+        0x003c_33e0,
+        crate::game::lib::mutex::snd_mutex_unlock,
+        "SND_MutexUnlock",
+    ),
     (0x003b_5540, snd_service, "SND_Service"),
 ];
 
@@ -1670,6 +1678,7 @@ fn mutex_field(off: u32) -> Addr {
 /// `SND_MutexLock()` 0x3c3380: a recursive mutex on a semaphore. A thread
 /// that doesn't own it waits on the semaphore (`WaitSema` may switch
 /// threads) and takes ownership; then the nesting count goes up.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn snd_mutex_lock(c: &mut Cpu) {
     guest(c, |c| {
         c.cycles += 12;
@@ -1707,6 +1716,7 @@ pub fn snd_mutex_lock(c: &mut Cpu) {
 /// gives up ownership at 0. Then, as a separate test, whenever the count is
 /// below 1 the semaphore is signalled, even when the caller wasn't the
 /// owner (a quirk of the original).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn snd_mutex_unlock(c: &mut Cpu) {
     guest(c, |c| {
         c.cycles += 10;

@@ -27,8 +27,9 @@ emulated.
 
 <img src="docs/images/progress.svg" width="100%" alt="Porting progress: code ported to Rust vs. recompiled code, overall and by purpose">
 
-The guest memory, the EE kernel's threads (coroutines on one host thread) and VU0 macro ops
-are still PS2-shaped; see [`docs/plans/roadmap.md`](docs/plans/roadmap.md) and
+The guest memory, the register-level libraries that still call the EE kernel's semaphores, and
+VU0 macro ops are still PS2-shaped; the game's threads are already async jobs on one executor.
+See [`docs/plans/roadmap.md`](docs/plans/roadmap.md) and
 [known limitations](docs/investigation/limitations.md).
 
 ![Snow Jam at 2560x1080](docs/images/ultrawide.jpg)
@@ -101,9 +102,9 @@ Tricky is the first one. No game data is shipped. See [`docs/plugins.md`](docs/p
 | `ssx3-engine` | The game as a library: boot, input, stepping and pacing, the renderer, lifecycle (pause, audio suspend). Every front end drives it; see [`docs/frontends.md`](docs/frontends.md). |
 | `ssx3` | Desktop front ends on `ssx3-engine`: the windowed `ssx3` (winit + wgpu + gilrs) and `ssx3-headless`. |
 | `ssx3-game` | The code ported to Rust: game functions in `src/game/<dir>/<unit>.rs` after the C++ source tree, each checked against the generated one; the native draw functions (`packetless`), native libmpeg (`movie.rs`), the native file layer, the tick rate (`tick.rs`). |
-| `ssx3-recomp` | The function inventory, the R5900 decoder, and `recomp-ee`: ~808k instructions in 13.3k functions lowered to structured Rust, sharded into 16 crates under `generated/ee/`. `recomp-iop` does the same for the game's IOP modules. See [`docs/archive/recompiler.md`](docs/archive/recompiler.md). |
-| `ssx3-ee-rt` | The EE core the generated code compiles against: `Cpu`, instruction semantics (MMI, bit-exact PS2 float), guest memory, the function table, the `Platform` trait. Kept small so hardware changes never recompile generated code. |
-| `ssx3-ps2` | The platform (`Machine`): an HLE EE kernel (threads, semaphores, alarms), the hardware registers the game touches, SIF and the native IOP services, the frame sink and native DMA kick; the emulated GS, VIF and IPU for the reference path. |
+| `ssx3-recomp` | The function inventory, the R5900 decoder, and `recomp-ee`, which lowers the game to Rust under `generated/ee/`: the reference oracle of the differential tests, not part of the default build (every function has a hand-written port). `recomp-iop` does the same for the game's IOP modules. See [`docs/archive/recompiler.md`](docs/archive/recompiler.md). |
+| `ssx3-ee-rt` | The EE core: `Cpu`, instruction semantics (MMI, bit-exact PS2 float), guest memory, the function table, the `Platform` trait, the job executor. Kept small so hardware changes never recompile the reference code. |
+| `ssx3-ps2` | The platform (`Machine`): an HLE EE kernel (semaphores, thread records, alarms, job registry, native interrupt handlers), the hardware registers the game touches, SIF and the native IOP services, the frame sink and native DMA kick; the emulated GS, VIF and IPU for the reference path. |
 | `ssx3-gfx` | The native renderer (wgpu): typed frames from the game's draws, the VU1 programs on CPU/GPU, post passes, modern graphics options. |
 | `ssx3-render` | The typed frame (captured draws, the frame build) and the VU1 rendering programs as readable Rust. |
 | `ssx3-mpeg` | The native MPEG-2 movie decoder. |
@@ -113,10 +114,9 @@ Tricky is the first one. No game data is shipped. See [`docs/plugins.md`](docs/p
 | `ssx3-iop`, `ssx3-gs` | Reference paths only: the IOP runtime for the recompiled IRX modules, and the Graphics Synthesizer model (verification builds, `emu-gs`). |
 | `ssx3-core`, `ssx3-runtime` | Machine-model and execution-state scaffolding (memory map, ISO reading). |
 
-The game's threads run on the one host stack that drives frames: the kernel runs a thread
-nested on it, unwinds it at the waits it can re-enter, and waits in place elsewhere
-(`docs/plans/single-loop.md`). There are no coroutines and no front-end stack switching,
-so the browser needs no JSPI for guest threads. More in [`docs/architecture.md`](docs/architecture.md).
+The game's threads (main, VSync, SND, the worker) are async jobs that one executor polls from
+the frame driver's stack (`docs/plans/single-loop.md`). There are no coroutines and no
+front-end stack switching, so the browser needs no JSPI. More in [`docs/architecture.md`](docs/architecture.md).
 
 Front ends for other platforms live in their own repositories and use this one as a git
 submodule (the generated code is made locally by `tools/setup.py`): the engine API and
@@ -140,12 +140,12 @@ Mostly Python 3, run from the repository root.
   is current), [`docs/architecture.md`](docs/architecture.md) (how it fits together),
   [`docs/development.md`](docs/development.md) (headless runs, verification, debugging,
   Ghidra), [`docs/plans/`](docs/plans/) (roadmap and active plans).
-- Porting functions to Rust:
-  [`docs/investigation/phase2-worker-guide.md`](docs/investigation/phase2-worker-guide.md)
-  and [`AGENTS.md`](AGENTS.md). Ports live in `crates/ssx3-game`, are registered in
-  `overrides.txt`, and each has a differential test against the generated code. The C++
-  decompilation [DevvyDont/ssx3](https://github.com/DevvyDont/ssx3) is a readability aid;
-  the generated code is the authority.
+- Making the code native (removing PS2 semantics: register-level ports, kernel services,
+  guest-RAM state): [`AGENTS.md`](AGENTS.md) (the native loop) and
+  [`docs/plans/single-loop.md`](docs/plans/single-loop.md). Ports live in `crates/ssx3-game`; a
+  typed rewrite is checked against the old body by the boundary oracle, and against the replay
+  gate. The C++ decompilation [DevvyDont/ssx3](https://github.com/DevvyDont/ssx3) is a
+  readability aid; the old register-level code is the authority.
 - Exactness is the rule. A scripted headless race must give identical RAM before and
   after a change unless the change is meant to alter behaviour
   (`python3 tools/integrate_wave.py gate`).

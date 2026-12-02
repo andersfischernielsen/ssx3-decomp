@@ -1,8 +1,8 @@
 # Overrides: how hand-written functions replace generated ones
 
 The mechanism and the contract behind every port in `crates/ssx3-game`. The workflow
-(waves, writers, gate) is in `AGENTS.md` ("Porting loop"), the writer rules in
-`../porting/writer-brief.md` and `phase2-worker-guide.md`, the verification switches in
+(clusters, writers, gate) is in `AGENTS.md` ("The native loop"), the writer rules in
+`../porting/native-brief.md` (and, for the register-level ports, `../archive/writer-brief.md` and `../archive/phase2-worker-guide.md`), the verification switches in
 `../development.md`.
 
 ## Mechanism

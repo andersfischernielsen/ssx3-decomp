@@ -24,8 +24,16 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0042_4140, sce_sif_dma_stat, "sceSifDmaStat"),
-    (0x0042_4160, sce_sif_set_dma, "sceSifSetDma"),
+    (
+        0x0042_4140,
+        crate::game::lib::sifrpc::sce_sif_dma_stat,
+        "sceSifDmaStat",
+    ),
+    (
+        0x0042_4160,
+        crate::game::lib::sifrpc::sce_sif_set_dma,
+        "sceSifSetDma",
+    ),
     (0x0042_4190, isce_sif_set_dchain, "isceSifSetDChain"),
     (
         0x0042_6230,
@@ -124,8 +132,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0040_b2b0, libmrpc_free_packet, "libmrpc_FreePacket"),
     (0x0040_b2d0, libmrpc_request_end, "libmrpc_RequestEnd"),
     (0x0042_4070, sce_sif_stop_dma, "sceSifStopDma"),
-    (0x0042_4150, isce_sif_dma_stat, "isceSifDmaStat"),
-    (0x0042_4170, isce_sif_set_dma, "isceSifSetDma"),
+    (
+        0x0042_4150,
+        crate::game::lib::sifrpc::isce_sif_dma_stat,
+        "isceSifDmaStat",
+    ),
+    (
+        0x0042_4170,
+        crate::game::lib::sifrpc::isce_sif_set_dma,
+        "isceSifSetDma",
+    ),
     (0x0042_4180, sce_sif_set_dchain, "sceSifSetDChain"),
     (0x0042_41a0, sce_sif_set_reg, "sceSifSetReg"),
     (0x0042_41b0, sce_sif_get_reg, "sceSifGetReg"),

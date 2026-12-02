@@ -21,3 +21,4 @@ maintained. Current docs: [`../README.md`](../README.md).
 | [`coverage.md`](coverage.md) | Phase-1 coverage: which paths ran, with their input scripts |
 | [`ps2-web-recomp-notes.md`](ps2-web-recomp-notes.md) | Digest of ps2-web-recomp, the reference design |
 | [`ps2-bible.md`](ps2-bible.md) | External PS2 hardware/ISA compilation (EE registers, timers, DMA, MMI); cited by `ssx3-core` and `ssx3-ps2` comments |
+| [`writer-brief.md`](writer-brief.md), [`phase2-worker-guide.md`](phase2-worker-guide.md) | The brief and guide of the register-level porting waves (generated body → hand-written port, differential test); the native loop's brief is `../porting/native-brief.md` |

@@ -6,6 +6,7 @@
 //! state the end handler would have left it in. While the recompiled IOP serves RPCs the hook
 //! declines and the register-level library (the packets) runs.
 
+use crate::game::lib::sif;
 use crate::game::seg::seg_325220 as packets;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{sx, SifRpc};
@@ -75,6 +76,59 @@ pub fn sce_sif_call_rpc(c: &mut Cpu) {
     ret(c, 0);
 }
 
+/// The machine takes a DMA or status request itself (`Hooks::sif_rpc`); `v0` is its answer.
+fn dma_request(c: &mut Cpu, op: SifRpc) -> bool {
+    match (c.hooks.sif_rpc)(c, op) {
+        Some([r, ..]) => {
+            ret(c, r);
+            true
+        }
+        None => false,
+    }
+}
+
+/// `int sceSifSetDma(transfers, count)` (0x424160): the transfers happen at once.
+pub fn sce_sif_set_dma(c: &mut Cpu) {
+    let op = SifRpc::SetDma {
+        transfers: c.g[A0][0] as u32,
+        count: c.g[A1][0] as u32,
+    };
+    if !dma_request(c, op) {
+        sif::sce_sif_set_dma(c);
+    }
+}
+
+/// `int isceSifSetDma(transfers, count)` (0x424170).
+pub fn isce_sif_set_dma(c: &mut Cpu) {
+    let op = SifRpc::SetDma {
+        transfers: c.g[A0][0] as u32,
+        count: c.g[A1][0] as u32,
+    };
+    if !dma_request(c, op) {
+        sif::isce_sif_set_dma(c);
+    }
+}
+
+/// `int sceSifDmaStat(id)` (0x424140).
+pub fn sce_sif_dma_stat(c: &mut Cpu) {
+    let op = SifRpc::DmaStat {
+        id: c.g[A0][0] as u32,
+    };
+    if !dma_request(c, op) {
+        sif::sce_sif_dma_stat(c);
+    }
+}
+
+/// `int isceSifDmaStat(id)` (0x424150).
+pub fn isce_sif_dma_stat(c: &mut Cpu) {
+    let op = SifRpc::DmaStat {
+        id: c.g[A0][0] as u32,
+    };
+    if !dma_request(c, op) {
+        sif::isce_sif_dma_stat(c);
+    }
+}
+
 /// `int sceSifCheckStatRpc(client)` (0x426f08): no call is ever pending.
 pub fn sce_sif_check_stat_rpc(c: &mut Cpu) {
     ret(c, 0);
@@ -90,7 +144,7 @@ mod tests {
     fn hook_bind(_: &mut Cpu, op: SifRpc) -> Option<[u32; 3]> {
         match op {
             SifRpc::Bind { server } => Some([server ^ 0xacac_acac, 0xdead_bef0, 0xdead_cafe]),
-            SifRpc::Call { .. } => None,
+            _ => None,
         }
     }
 
