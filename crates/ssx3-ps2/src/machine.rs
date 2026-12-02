@@ -295,6 +295,9 @@ fn service_events_inner(c: &mut Cpu) -> bool {
     if m!(c).sched.in_vblank {
         next = next.min(m!(c).sched.next_vblank_end);
     }
+    if let Some(a) = kernel::next_alarm(c) {
+        next = next.min(a.max(c.cycles + 1));
+    }
     if let Some(t) = m!(c).hw.next_timer_event() {
         next = next.min(t.max(c.cycles + 1));
     }
