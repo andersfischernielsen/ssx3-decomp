@@ -78,6 +78,11 @@ impl Ctx {
         unsafe { &mut *p }
     }
 
+    /// A handle for a job awaited inside this one (it runs in this poll, with this machine).
+    pub fn child(&mut self) -> Ctx {
+        Ctx(PhantomData)
+    }
+
     /// The frame number being polled.
     pub fn frame(&self) -> u64 {
         FRAME.with(Cell::get)

@@ -16,6 +16,7 @@ pub mod mpeg;
 pub mod pad;
 pub mod scf;
 pub mod sif;
+pub mod sifrpc;
 pub mod snd;
 pub mod usbkb;
 

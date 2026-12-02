@@ -828,3 +828,64 @@ fn snd(c: &mut Cpu, method: u32, _a: u32, _s: u32, ret: u32, rsize: u32) -> bool
     }
     true
 }
+
+/// `Hooks::sif_rpc`: an RPC answered directly (the typed libsif), without the command packets,
+/// the DMA, the interrupt and the semaphore of the real round trip. Every server here finishes
+/// at once, so the caller's wait is already over when this returns. `None` while the recompiled
+/// IOP serves RPCs (its packets are the way to it).
+pub fn native_rpc(c: &mut Cpu, op: ssx3_ee_rt::cpu::SifRpc) -> Option<[u32; 3]> {
+    use ssx3_ee_rt::cpu::SifRpc;
+    if m!(c).sif.iop.is_some() {
+        return None;
+    }
+    match op {
+        SifRpc::Bind { server } => {
+            if server == 0x0053_4E44 {
+                m!(c).sif.snd_bound = true;
+            }
+            let known = server_for(server).is_some();
+            if !known {
+                *m!(c).sif.unknown_servers.entry(server).or_default() += 1;
+            }
+            if m!(c).sif.trace || !known {
+                eprintln!(
+                    "[sif] bind {server:#010x}{}",
+                    if known {
+                        ""
+                    } else {
+                        " (no HLE server; answering generically)"
+                    }
+                );
+            }
+            Some([server ^ SERVER_XOR, RPC_RECV_ADDR, 0xDEAD_CAFE])
+        }
+        SifRpc::Call {
+            serve,
+            fno,
+            send,
+            ssize,
+            recv,
+            rsize,
+        } => {
+            let server = serve ^ SERVER_XOR;
+            if m!(c).sif.trace {
+                eprintln!(
+                    "[sif] call {server:#010x} fn {fno:#x} send {ssize} recv {recv:#x}/{rsize}"
+                );
+            }
+            match server_for(server) {
+                Some(f) => {
+                    f(c, fno, send & 0x01FF_FFFF, ssize, recv & 0x01FF_FFFF, rsize);
+                }
+                None => {
+                    *m!(c).sif.unknown_servers.entry(server).or_default() += 1;
+                    if rsize > 0 {
+                        let z = vec![0u8; rsize as usize];
+                        c.bus.write_bytes(recv, &z);
+                    }
+                }
+            }
+            Some([0; 3])
+        }
+    }
+}
