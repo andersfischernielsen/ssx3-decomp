@@ -11,6 +11,7 @@ Keep the work:
   - as good performance as possible
   - avoid too many heavy validation runs
   - prefer unit tests (boundary oracle) to whole-game runs
+  - when you restructure anything in the `ssx3-game` crate, split it up while you are there (its own crate or smaller units) so it builds faster
 
 Keep commit messages very brief and to the point.
 Never co-author commits. No "Generated with" trailers on PRs; PR titles without "(WIP)".
