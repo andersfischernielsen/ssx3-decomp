@@ -232,6 +232,30 @@ fn inert_entry(entry: u32) -> bool {
     INERT_ENTRIES.lock().unwrap().contains(&entry)
 }
 
+/// A handler written in Rust: the machine, the interrupt cause and the argument it was
+/// installed with; the guest's `v0`.
+pub type NativeHandler = fn(&mut Cpu, u32, u32) -> u32;
+
+static NATIVE_HANDLERS: std::sync::Mutex<Vec<(u32, NativeHandler)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Handlers installed with the entry address `entry` (`AddIntcHandler`, `AddDmacHandler`) run
+/// as `handler` instead of as guest code.
+pub fn register_native_handler(entry: u32, handler: NativeHandler) {
+    let mut v = NATIVE_HANDLERS.lock().unwrap();
+    v.retain(|(e, _)| *e != entry);
+    v.push((entry, handler));
+}
+
+fn native_handler(entry: u32) -> Option<NativeHandler> {
+    NATIVE_HANDLERS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(e, _)| *e == entry)
+        .map(|(_, h)| *h)
+}
+
 /// An async job (`ssx3_ee_rt::exec`).
 pub use ssx3_ee_rt::exec::JobFn;
 
@@ -456,6 +480,30 @@ fn block_current(c: &mut Cpu, w: WaitType, id: i32) {
 
 /// Run guest code at `address` to completion as a nested call (interrupt and
 /// alarm handlers, custom syscalls). Returns `$v0`.
+pub fn run_handler(c: &mut Cpu, address: u32, cause: u32, arg: u32, gp: u32) -> u32 {
+    let Some(native) = native_handler(address) else {
+        return run_guest(c, address, [cause, arg, 0, 0], gp);
+    };
+    let saved = save_context(c);
+    let saved_depth = c.depth;
+    let nested = m!(c).kernel.in_handler;
+    m!(c).kernel.in_handler = true;
+    let status = c.cop0[12];
+    c.cop0[12] = (status & !0x10001) | 2;
+    if gp != 0 {
+        c.g[28][0] = sx(gp);
+    }
+    c.g[29][0] = sx(KERNEL_STACK_TOP - if nested { 0x4000 } else { 0 });
+    c.g[31][0] = sx(HANDLER_RETURN);
+    c.depth = 0;
+    let result = native(c, cause, arg);
+    load_context(c, &saved);
+    c.depth = saved_depth;
+    c.cop0[12] = status;
+    m!(c).kernel.in_handler = nested;
+    result
+}
+
 pub fn run_guest(c: &mut Cpu, address: u32, a: [u32; 4], gp: u32) -> u32 {
     let saved = save_context(c);
     let saved_depth = c.depth;
@@ -549,7 +597,7 @@ pub fn service(c: &mut Cpu) {
                     .copied()
                     .collect();
                 for h in hs {
-                    if (run_guest(c, h.address, [chn, h.arg, 0, 0], h.gp) as i32) < 0 {
+                    if (run_handler(c, h.address, chn, h.arg, h.gp) as i32) < 0 {
                         break;
                     }
                 }
@@ -567,7 +615,7 @@ pub fn service(c: &mut Cpu) {
                     .copied()
                     .collect();
                 for h in hs {
-                    if (run_guest(c, h.address, [cause, h.arg, 0, 0], h.gp) as i32) < 0 {
+                    if (run_handler(c, h.address, cause, h.arg, h.gp) as i32) < 0 {
                         break;
                     }
                 }

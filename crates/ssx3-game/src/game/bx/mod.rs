@@ -11,6 +11,7 @@ pub mod bxstring;
 pub mod bxstringctor;
 pub mod cubicspline;
 pub mod execman;
+pub mod handlers;
 pub mod loopjobs;
 #[allow(unreachable_code, unused_assignments, unused_mut, unused_variables)]
 pub mod mainjob;

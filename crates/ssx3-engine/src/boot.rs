@@ -115,6 +115,9 @@ pub(crate) fn boot(
     for &(entry, job) in ssx3_game::game::bx::loopjobs::THREAD_JOBS {
         ssx3_ps2::kernel::register_thread_job(entry, job);
     }
+    for &(entry, handler) in ssx3_game::game::bx::handlers::HANDLERS {
+        ssx3_ps2::kernel::register_native_handler(entry, handler);
+    }
     for &entry in ssx3_game::INERT_THREAD_ENTRIES {
         ssx3_ps2::kernel::register_inert_entry(entry);
     }
