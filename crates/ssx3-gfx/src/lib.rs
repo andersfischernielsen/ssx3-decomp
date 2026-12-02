@@ -24,6 +24,7 @@ pub mod debug;
 mod depth_query;
 mod draw;
 pub mod gs;
+mod layers;
 mod options;
 pub mod pack;
 mod post;
@@ -1560,6 +1561,11 @@ impl Inner {
             /// The lighting paths its GPU pipeline compiles in
             /// (`draw::lit_paths`).
             lit: u32,
+            /// Its uniforms.
+            u: draw::BatchU,
+            /// The terrain's two layers in one draw (layers.rs): the bind
+            /// of the lightmap (`bind` is the base layer's).
+            lightmap: Option<usize>,
         }
         let mut items = Vec::new();
         let mut ubytes: Vec<u8> = Vec::new();
@@ -1995,7 +2001,59 @@ impl Inner {
                     count: b.count,
                     scissor,
                     area,
+                    u: p.u,
+                    lightmap: None,
                 });
+            }
+        }
+        // The terrain's base draw followed by its lightmap pass (half
+        // strength, then doubled) is drawn once with both layers
+        // (layers.rs): the base draw's clipped fans as they were where the
+        // lightmap pass does not redraw them, then the lightmap batch.
+        let pairs = layers::pairs(
+            items.len(),
+            |k| {
+                let it = &items[k];
+                layers::Item {
+                    batch: it.batch,
+                    draw: (it.key, it.u),
+                    main: it.target == self.gs.main_fbp,
+                    overlay: it.tag.hud || it.tag.post.is_some(),
+                    lit: it.lit,
+                    textured: binds[it.bind].0.is_some(),
+                    scissor: it.scissor,
+                }
+            },
+            |base, light| layers::geometry(&self.gs.gpu, &batches[base].gpu?, &batches[light].gpu?),
+        );
+        if !pairs.is_empty() {
+            let range = |it: &mut Item, (first, count): (u32, u32)| {
+                let gpu = it.gpu.as_mut().expect("a GPU batch");
+                (gpu.first, gpu.count) = (first, count);
+            };
+            let mut pairs = pairs.into_iter().peekable();
+            let mut all = std::mem::take(&mut items).into_iter().enumerate();
+            while let Some((k, mut base)) = all.next() {
+                let Some((_, fused)) = pairs.next_if(|(at, _)| *at == k) else {
+                    items.push(base);
+                    continue;
+                };
+                let (Some((_, mut both)), Some(_double)) = (all.next(), all.next()) else {
+                    unreachable!("a pair is three items");
+                };
+                // (The base draw's state: opaque, so without the blend.)
+                both.key = draw::PipeKey {
+                    blend: None,
+                    ..base.key
+                };
+                both.lightmap = Some(both.bind);
+                (both.bind, both.ubo) = (base.bind, base.ubo);
+                range(&mut both, fused.layers);
+                if let Some(fans) = fused.base_fans {
+                    range(&mut base, fans);
+                    items.push(base);
+                }
+                items.push(both);
             }
         }
         if items.is_empty() {
@@ -2068,7 +2126,42 @@ impl Inner {
                 })
             })
             .collect();
+        // The lightmaps of the draws with both terrain layers (group 2).
+        let mut lightmaps: HashMap<usize, wgpu::BindGroup> = HashMap::default();
+        for bind in items.iter().filter_map(|it| it.lightmap) {
+            if lightmaps.contains_key(&bind) {
+                continue;
+            }
+            let (view, sk) = &binds[bind];
+            let aniso = self.aniso;
+            let samp = self
+                .samplers
+                .entry(*sk)
+                .or_insert_with(|| draw::sampler(&self.dev, *sk, aniso))
+                .clone();
+            let group = self.dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ssx3-gfx lightmap"),
+                layout: &self.pipes.cut_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(
+                            view.as_ref().unwrap_or(&self.white),
+                        ),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&samp),
+                    },
+                ],
+            });
+            lightmaps.insert(bind, group);
+        }
         for it in &items {
+            if it.lightmap.is_some() {
+                self.pipes.get_layers(&self.dev, it.key);
+                continue;
+            }
             match it.gpu {
                 Some(g) => {
                     self.pipes.get_gpu(&self.dev, it.key, g.program, it.lit);
@@ -2326,7 +2419,8 @@ impl Inner {
         // pass starts with none).
         #[derive(Default, PartialEq)]
         struct Last {
-            pipe: Option<(draw::PipeKey, Option<ssx3_render::gpu::Program>)>,
+            /// (With whether it is the terrain layers' pipeline.)
+            pipe: Option<(draw::PipeKey, Option<ssx3_render::gpu::Program>, bool)>,
             group0: Option<(usize, u32)>,
             group1: bool,
             constant: Option<u64>,
@@ -2512,21 +2606,27 @@ impl Inner {
             if program.is_some() && gpu_bind.is_none() {
                 continue;
             }
-            if last.pipe != Some((it.key, program)) {
-                // (The GPU programs' pipelines have another layout: their
-                // bind groups are set again.)
+            let layers = it.lightmap.is_some();
+            if last.pipe != Some((it.key, program, layers)) {
+                // (The GPU programs' pipelines have another layout, the
+                // terrain layers' one more: their bind groups are set
+                // again.)
                 if last
                     .pipe
-                    .is_some_and(|(_, p)| p.is_some() != program.is_some())
+                    .is_some_and(|(_, p, l)| p.is_some() != program.is_some() || l != layers)
                 {
                     last.group0 = None;
                     last.group1 = false;
                 }
-                last.pipe = Some((it.key, program));
+                last.pipe = Some((it.key, program, layers));
                 pass.set_pipeline(match program {
+                    Some(_) if layers => self.pipes.cached_layers(it.key),
                     Some(p) => self.pipes.cached_gpu(it.key, p, it.lit),
                     None => self.pipes.cached(it.key),
                 });
+            }
+            if let Some(bind) = it.lightmap {
+                pass.set_bind_group(2, &lightmaps[&bind], &[]);
             }
             if last.group0 != Some((it.bind, it.ubo)) {
                 last.group0 = Some((it.bind, it.ubo));
