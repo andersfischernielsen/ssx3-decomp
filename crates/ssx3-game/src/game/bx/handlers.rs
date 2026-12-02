@@ -157,6 +157,10 @@ pub const HANDLERS: &[(u32, Handler)] = &[
     (0x0036_23a8, vu1_intc),
     (0x003e_4db8, ea_timer_tick),
     (0x0042_6230, sif_cmd_intr),
+    (
+        0x003c_1578, // SND_SifCmdHandler (`ssx3_ps2::snd_native::USER_CMD1_HANDLER`)
+        crate::game::lib::sndlink::snd_user_cmd,
+    ),
 ];
 
 #[cfg(test)]

@@ -24,6 +24,8 @@ use crate::cpu::Cpu;
 
 /// IOP RAM address the EE DMAs its tag buffer to (SNDDRV's receive area).
 pub const TAG_RX: u32 = 0x0003_b3c4;
+/// The EE's user command 1 handler (`SND_SifCmdHandler`).
+pub const USER_CMD1_HANDLER: u32 = 0x003c_1578;
 /// Largest tag buffer (`SND_InitIopCmdBuffer`).
 const TAG_MAX: usize = 0x2c00;
 
@@ -165,7 +167,19 @@ fn run_tick(c: &mut Cpu) {
         c.bus
             .write_bytes(status_ee & 0x01FF_FFFF, &out.status.to_bytes());
     }
-    crate::sif::send_user_cmd1(c, TAG_RX, 0);
+    reply(c, TAG_RX, 0);
+}
+
+/// The driver's user command 1 to the EE (`kind` 0 tick, 2 upload done): with a native handler
+/// for it, the kernel runs that when interrupts are enabled (no packet, DMA or interrupt);
+/// else the packet goes out as the IOP would send it.
+pub fn reply(c: &mut Cpu, opt: u32, kind: u32) {
+    if crate::kernel::native_handler(USER_CMD1_HANDLER).is_some() {
+        m!(c).kernel.user_cmds.push_back((opt, kind));
+        c.next_event = c.cycles;
+    } else {
+        crate::sif::send_user_cmd1(c, opt, kind);
+    }
 }
 
 /// Flush the WAV capture.

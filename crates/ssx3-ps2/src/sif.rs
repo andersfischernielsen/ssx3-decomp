@@ -219,22 +219,32 @@ pub fn set_dma(c: &mut Cpu, transfers: u32, count: u32) -> u32 {
         let dst = rd(c, base + 4);
         let size = rd(c, base + 8) & 0x7FFF_FFFF;
         bytes += size as u64;
-        if dst == RPC_RECV_ADDR {
-            m!(c).sif.data_addr = src;
-        } else if dst == 0 {
-            reboot(c, src);
-        } else if dst == CMD_BUFFER {
-            command(c, src, size);
-        } else {
-            // Plain EE→IOP data: mirror into IOP RAM.
-            let data = c.bus.read_bytes(src, size as usize);
-            let o = (dst & 0x1F_FFFF) as usize;
-            let end = (o + data.len()).min(m!(c).iop.len());
-            let n = end.saturating_sub(o);
-            m!(c).iop[o..end].copy_from_slice(&data[..n]);
-            crate::snd_native::note_dma(c, dst, size);
-        }
+        transfer(c, src, dst, size);
     }
+    finish_dma(c, bytes)
+}
+
+/// One transfer of a list: to the RPC receive area, the reboot or command buffers, or plain data.
+fn transfer(c: &mut Cpu, src: u32, dst: u32, size: u32) {
+    if dst == RPC_RECV_ADDR {
+        m!(c).sif.data_addr = src;
+    } else if dst == 0 {
+        reboot(c, src);
+    } else if dst == CMD_BUFFER {
+        command(c, src, size);
+    } else {
+        // Plain EE→IOP data: mirror into IOP RAM.
+        let data = c.bus.read_bytes(src, size as usize);
+        let o = (dst & 0x1F_FFFF) as usize;
+        let end = (o + data.len()).min(m!(c).iop.len());
+        let n = end.saturating_sub(o);
+        m!(c).iop[o..end].copy_from_slice(&data[..n]);
+        crate::snd_native::note_dma(c, dst, size);
+    }
+}
+
+/// The DMA's completion time and id, after the transfers of one `SifSetDma`.
+fn finish_dma(c: &mut Cpu, bytes: u64) -> u32 {
     m!(c).sif.ee_dma_done = m!(c).sif.ee_dma_done.max(c.cycles) + 256 + bytes * 2;
     let id = m!(c).sif.ee_dma_id;
     m!(c).sif.ee_dma_id += 1;
@@ -370,7 +380,7 @@ fn command(c: &mut Cpu, src: u32, size: u32) {
                 let packet: Vec<u8> = w.iter().take(12).flat_map(|v| v.to_le_bytes()).collect();
                 if let Some(token) = crate::snd_native::user_cmd0(c, &packet) {
                     if token != 0 {
-                        send_user_cmd1(c, token, 2);
+                        crate::snd_native::reply(c, token, 2);
                     }
                 }
             } else if w[4] == 1 {
@@ -835,10 +845,37 @@ fn snd(c: &mut Cpu, method: u32, _a: u32, _s: u32, ret: u32, rsize: u32) -> bool
 /// IOP serves RPCs (its packets are the way to it).
 pub fn native_rpc(c: &mut Cpu, op: ssx3_ee_rt::cpu::SifRpc) -> Option<[u32; 3]> {
     use ssx3_ee_rt::cpu::SifRpc;
+    // The DMA and status requests are the machine's own, with or without the recompiled IOP.
+    match op {
+        SifRpc::Dma { src, dst, size } => {
+            transfer(c, src & 0x01FF_FFFF, dst, size);
+            return Some([finish_dma(c, size as u64), 0, 0]);
+        }
+        SifRpc::SetDma { transfers, count } => return Some([set_dma(c, transfers, count), 0, 0]),
+        SifRpc::DmaStat { id } => return Some([dma_stat(c, id) as u32, 0, 0]),
+        _ => {}
+    }
     if m!(c).sif.iop.is_some() {
         return None;
     }
     match op {
+        SifRpc::UserCmd { packet } => {
+            if !crate::snd_native::enabled() {
+                return None;
+            }
+            let w: Vec<u32> = (0..14).map(|i| rd(c, packet + i * 4)).collect();
+            if w[2] != 0 {
+                return None;
+            }
+            let bytes: Vec<u8> = w.iter().take(12).flat_map(|v| v.to_le_bytes()).collect();
+            if let Some(token) = crate::snd_native::user_cmd0(c, &bytes) {
+                if token != 0 {
+                    crate::snd_native::reply(c, token, 2);
+                }
+            }
+            Some([0; 3])
+        }
+        SifRpc::Dma { .. } | SifRpc::SetDma { .. } | SifRpc::DmaStat { .. } => None,
         SifRpc::Bind { server } => {
             if server == 0x0053_4E44 {
                 m!(c).sif.snd_bound = true;

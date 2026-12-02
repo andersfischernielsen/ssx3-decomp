@@ -142,6 +142,9 @@ pub struct Kernel {
     pub last_switch: u64,
     /// Signals so far (`SignalSema`, `iSignalSema`): the jobs are polled again while there are new ones.
     pub signals: u64,
+    /// Sound driver replies (`opt`, `kind`) waiting for interrupts to be enabled: the user
+    /// command 1 handler runs on them (see `snd_native::reply`).
+    pub user_cmds: std::collections::VecDeque<(u32, u32)>,
 }
 
 impl Default for Kernel {
@@ -177,6 +180,7 @@ impl Kernel {
             thread_cycles: BTreeMap::new(),
             last_switch: 0,
             signals: 0,
+            user_cmds: std::collections::VecDeque::new(),
             alarms: BTreeMap::new(),
         }
     }
@@ -247,7 +251,7 @@ pub fn register_native_handler(entry: u32, handler: NativeHandler) {
     v.push((entry, handler));
 }
 
-fn native_handler(entry: u32) -> Option<NativeHandler> {
+pub fn native_handler(entry: u32) -> Option<NativeHandler> {
     NATIVE_HANDLERS
         .lock()
         .unwrap()
@@ -596,6 +600,9 @@ pub fn service(c: &mut Cpu) {
     }
     run_alarms(c);
     if interrupts_enabled(c) {
+        while let Some((opt, kind)) = m!(c).kernel.user_cmds.pop_front() {
+            run_handler(c, crate::snd_native::USER_CMD1_HANDLER, opt, kind, 0);
+        }
         for _ in 0..16 {
             let intc = m!(c).hw.intc_pending();
             let dmac = m!(c).hw.dmac_pending();
@@ -719,6 +726,11 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
         // Nothing runs between polls: the job is the current thread only while polled.
         m!(c).kernel.current = 0;
     }
+}
+
+/// `Hooks::signal_sema`: `iSignalSema` for native code, from a handler.
+pub fn signal_sema_hook(c: &mut Cpu, id: i32) {
+    signal_sema(c, id, true);
 }
 
 fn signal_sema(c: &mut Cpu, id: i32, interrupt: bool) {

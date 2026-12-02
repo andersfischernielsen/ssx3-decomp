@@ -79,6 +79,8 @@ pub struct Hooks {
     /// Take one count of semaphore `id` if there is one (`PollSema` without the guest call):
     /// how a job waits for a semaphore.
     pub poll_sema: fn(&mut Cpu, i32) -> bool,
+    /// Signal semaphore `id` from a handler (`iSignalSema` without the guest call).
+    pub signal_sema: fn(&mut Cpu, i32),
     /// The id of the thread whose job is being polled (`GetThreadId`, without the syscall).
     pub thread_id: fn(&mut Cpu) -> u32,
     /// A SIF RPC done natively (the typed libsif): the machine answers it directly, or `None`
@@ -102,6 +104,16 @@ pub enum SifRpc {
         recv: u32,
         rsize: u32,
     },
+    /// One EE → IOP transfer of `size` bytes (`sceSifSetDma` of one `{src, dest, size}`); the
+    /// answer is `[dma id, 0, 0]`.
+    Dma { src: u32, dst: u32, size: u32 },
+    /// `sceSifSetDma(transfers, count)` with the transfer list in EE memory; `[dma id, 0, 0]`.
+    SetDma { transfers: u32, count: u32 },
+    /// `sceSifDmaStat(id)`; `[status, 0, 0]`.
+    DmaStat { id: u32 },
+    /// A user command packet (48 bytes at `packet`) for the sound driver, which the machine
+    /// answers directly. `None` when it does not (the packet goes out through libsif).
+    UserCmd { packet: u32 },
 }
 
 fn no_event(_: &mut Cpu) -> bool {
@@ -119,6 +131,7 @@ fn no_fatal(_: &mut Cpu, pc: u32, msg: &str) {
 fn no_thread(_: &mut Cpu) -> u32 {
     0
 }
+fn no_signal(_: &mut Cpu, _: i32) {}
 fn no_poll(_: &mut Cpu, _: i32) -> bool {
     false
 }
@@ -139,6 +152,7 @@ impl Hooks {
         fatal: no_fatal,
         miss: no_miss,
         poll_sema: no_poll,
+        signal_sema: no_signal,
         thread_id: no_thread,
         sif_rpc: no_sif,
     };
