@@ -2,6 +2,7 @@
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod appmain;
 pub mod appman;
 pub mod bigfile;
 pub mod blockman;

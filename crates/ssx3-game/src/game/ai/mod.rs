@@ -4,6 +4,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod ai;
 pub mod aianimeventmap;
+pub mod aijobs;
 pub mod airpredictor;
 pub mod computer;
 pub mod control;

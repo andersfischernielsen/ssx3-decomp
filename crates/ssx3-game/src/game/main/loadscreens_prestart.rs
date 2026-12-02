@@ -1807,28 +1807,6 @@ pub fn init_load_screen_enter_load(c: &mut Cpu) {
     })
 }
 
-/// `InitLoadScreen_Enter` as a registered job (`NATIVE_JOBS`): the boot load, awaited.
-pub fn init_load_screen_enter_native(
-    mut cx: ssx3_ee_rt::exec::Ctx,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
-    Box::pin(async move {
-        let c = unsafe { &mut *cx.raw() };
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A0][0] = Addr((c.g[GP][0] as u32).wrapping_sub(0x848)).lw(c);
-        frame.save_ra(c, 0);
-        let r = crate::game::main::ssxapp::ssxapp_boot_load_job(&mut cx).await;
-        let c = unsafe { &mut *cx.raw() };
-        if r.is_err() {
-            let pc = c.pc;
-            (c.hooks.fatal)(c, pc, "InitLoadScreen_Enter job unwound");
-            return;
-        }
-        frame.restore_ra(c, 0);
-        frame.close(c);
-    })
-}
-
 /// Native resume of `init_load_screen_enter_load` (converted from the `entries` body): any entry
 /// other than 0x00232568, after an unwound callee or event.
 #[allow(

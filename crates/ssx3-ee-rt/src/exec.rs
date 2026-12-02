@@ -78,16 +78,6 @@ impl Ctx {
         unsafe { &mut *p }
     }
 
-    /// The machine as a raw pointer that is not tied to this borrow, for the
-    /// register-level bodies that keep `c` across an `.await`. It is the same
-    /// `Cpu` on every poll, and the body must not touch `c` while suspended.
-    /// Typed code uses [`Ctx::cpu`]; this goes as the bodies become typed.
-    pub fn raw(&mut self) -> *mut Cpu {
-        let p = CPU.with(Cell::get);
-        assert!(!p.is_null(), "Ctx::raw outside Executor::poll");
-        p
-    }
-
     /// The frame number being polled.
     pub fn frame(&self) -> u64 {
         FRAME.with(Cell::get)

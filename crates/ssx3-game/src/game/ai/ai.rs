@@ -20087,349 +20087,6 @@ pub fn ai_create_players(c: &mut Cpu) {
     })
 }
 
-/// `AI_CreatePlayers` as a job part: the body of `ai_create_players`, with `Rider_Load` awaited.
-#[allow(unreachable_code)]
-pub(crate) async fn ai_create_players_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flow {
-    let c = unsafe { &mut *cx.raw() };
-    c.cycles += 16;
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0xb0));
-    c.g[V1][0] = 0x1;
-    c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x60));
-    c.g[S4][0] = c.g[A0][0];
-    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0xa0));
-    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x90));
-    c.g[S0][0] = sx((c.g[S4][0] as u32).wrapping_add(0x40));
-    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x80));
-    c.g[V0][0] = sx((c.g[S4][0] as u32).wrapping_add(0x44));
-    c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x70));
-    c.sq(21, (c.g[SP][0] as u32).wrapping_add(0x50));
-    c.sq(22, (c.g[SP][0] as u32).wrapping_add(0x40));
-    c.sq(23, (c.g[SP][0] as u32).wrapping_add(0x30));
-    c.sq(30, (c.g[SP][0] as u32).wrapping_add(0x20));
-    c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
-    'l_129920: loop {
-        c.cycles += 7;
-        c.sw(c.g[V0][0] as u32, 0u64);
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x1));
-        let t = (c.g[V1][0] as i64) >= 0;
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x4));
-        if t {
-            if event_due(c) {
-                deliver_event_here(c, 0x00129920);
-            }
-            continue 'l_129920;
-        } else {
-            'b_129b5c: {
-                c.cycles += 22;
-                c.g[S3][0] = 0u64;
-                call_ptr(c, 0x0014dc80, 0x00129944)?;
-                c.g[A0][0] = c.g[V0][0];
-                c.g[A1][0] = 0u64;
-                call_ptr(c, 0x0014dd58, 0x00129950)?;
-                c.g[S5][0] = 0u64;
-                c.sw(c.g[SP][0] as u32, c.g[V0][0]);
-                c.g[FP][0] = 0u64;
-                call_ptr(c, 0x0014dc80, 0x00129960)?;
-                c.g[A0][0] = c.g[V0][0];
-                c.g[A1][0] = 0x1;
-                call_ptr(c, 0x0014dd58, 0x0012996c)?;
-                c.g[S7][0] = c.g[V0][0];
-                c.g[A1][0] = 0x7;
-                c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x78));
-                call_ptr(c, 0x0014dd58, 0x00129980)?;
-                c.g[V1][0] = 0x530000;
-                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x5bc8));
-                c.g[V1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x34));
-                let t = (c.g[V1][0] as i64) <= 0;
-                c.sw((c.g[SP][0] as u32).wrapping_add(0x4), c.g[V1][0]);
-                if t {
-                    break 'b_129b5c;
-                } else {
-                    c.cycles += 3;
-                    c.g[S6][0] = c.g[S0][0];
-                    c.g[S2][0] = sx((c.g[S4][0] as u32).wrapping_add(0x28));
-                    'l_1299a0: loop {
-                        'b_1299e4: {
-                            c.cycles += 16;
-                            c.g[A0][0] = c.g[S7][0];
-                            c.g[A1][0] = c.g[S5][0];
-                            call_ptr(c, 0x00147290, 0x001299ac)?;
-                            c.g[S0][0] = c.g[V0][0];
-                            c.g[A3][0] = 0u64;
-                            c.g[V0][0] = 0x4a0000;
-                            c.g[A0][0] = 0x1950;
-                            c.g[A1][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1108));
-                            c.g[A2][0] = 0xffffffff80000000;
-                            call_ptr(c, 0x00317d70, 0x001299c8)?;
-                            c.g[A0][0] = c.g[V0][0];
-                            c.g[A1][0] = 0x1;
-                            Callee {
-                                addr: 0x00125c70,
-                                f: ee::s00::Player_ctor,
-                            }
-                            .call(c, 0x001299d4)?;
-                            c.g[S1][0] = c.g[V0][0];
-                            let t = c.g[S1][0] == 0u64;
-                            c.g[V0][0] = 0u64;
-                            if t {
-                                break 'b_1299e4;
-                            } else {
-                                c.cycles += 1;
-                                c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x18));
-                                break 'b_1299e4;
-                            }
-                        }
-                        'b_129af4: {
-                            'b_129ab0: {
-                                c.cycles += 12;
-                                c.sw(c.g[S2][0] as u32, c.g[V0][0]);
-                                c.g[A0][0] = c.g[S7][0];
-                                c.sw((c.g[V0][0] as u32).wrapping_add(0x86c), c.g[S3][0]);
-                                c.g[A1][0] = c.g[S3][0];
-                                c.g[V0][0] = c.lw(c.g[S2][0] as u32);
-                                c.sw((c.g[V0][0] as u32).wrapping_add(0x870), c.g[S3][0]);
-                                call_ptr(c, 0x00147618, 0x00129a00)?;
-                                c.g[A1][0] = 0x530000;
-                                c.g[V1][0] = c.g[V0][0];
-                                c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x4b30));
-                                let t = c.g[V0][0] == 0u64;
-                                c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(0x4b30));
-                                if t {
-                                    break 'b_129ab0;
-                                } else {
-                                    'b_129a84: {
-                                        'b_129a3c: {
-                                            'b_129a30: {
-                                                c.cycles += 3;
-                                                c.g[V0][0] =
-                                                    c.lw((c.g[A0][0] as u32).wrapping_add(0x8));
-                                                let t = c.g[V0][0] == 0u64;
-                                                c.g[V0][0] = 0x1;
-                                                if t {
-                                                    break 'b_129a30;
-                                                } else {
-                                                    c.cycles += 2;
-                                                    if c.g[S5][0] != c.g[V0][0] {
-                                                        c.g[A2][0] = c
-                                                            .lw((c.g[GP][0] as u32)
-                                                                .wrapping_sub(0x848));
-                                                        break 'b_129a3c;
-                                                    } else {
-                                                        c.cycles += 2;
-                                                        let t = true;
-                                                        c.g[A0][0] = c
-                                                            .lw((c.g[S1][0] as u32)
-                                                                .wrapping_add(0x18));
-                                                        if t {
-                                                            break 'b_129a84;
-                                                        } else {
-                                                            break 'b_129a30;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            c.cycles += 2;
-                                            if c.g[S5][0] == 0u64 {
-                                                c.g[A0][0] =
-                                                    c.lw((c.g[S1][0] as u32).wrapping_add(0x18));
-                                                break 'b_129a84;
-                                            } else {
-                                                c.cycles += 1;
-                                                c.g[A2][0] =
-                                                    c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                                                break 'b_129a3c;
-                                            }
-                                        }
-                                        c.cycles += 18;
-                                        c.g[S0][0] = sx((c.g[S0][0] as u32) << 2);
-                                        c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-                                        c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(0xb0));
-                                        c.g[V1][0] =
-                                            sx((c.g[A2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                                        c.g[A0][0] =
-                                            sx((c.g[A0][0] as u32).wrapping_add(c.g[S0][0] as u32));
-                                        c.g[A1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xb8));
-                                        c.g[V0][0] = c.lw(c.g[A0][0] as u32);
-                                        c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[A1][0]);
-                                        c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x84));
-                                        c.g[A1][0] = c.lw(c.g[A0][0] as u32);
-                                        c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x7c));
-                                        call_ptr(c, 0x00237140, 0x00129a6c)?;
-                                        c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x850));
-                                        c.g[V1][0] =
-                                            sx((c.g[V1][0] as u32).wrapping_add(c.g[S0][0] as u32));
-                                        c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x2eec));
-                                        c.sw((c.g[S1][0] as u32).wrapping_add(0xdf0), c.g[V0][0]);
-                                        let t = true;
-                                        c.sw((c.g[S1][0] as u32).wrapping_add(0xdf4), c.g[A0][0]);
-                                        if t {
-                                            break 'b_129af4;
-                                        } else {
-                                            break 'b_129a84;
-                                        }
-                                    }
-                                    c.cycles += 11;
-                                    c.g[V0][0] = sx((c.g[V1][0] as u32) << 2);
-                                    c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                                    c.sw((c.g[A0][0] as u32).wrapping_add(0x87c), 0u64);
-                                    c.g[V0][0] =
-                                        sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                                    c.g[A2][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
-                                    c.g[A1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xb8));
-                                    c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x7c));
-                                    call_ptr(c, 0x00237280, 0x00129aa4)?;
-                                    c.sw((c.g[S1][0] as u32).wrapping_add(0xdf0), c.g[V0][0]);
-                                    let t = true;
-                                    c.sw((c.g[S1][0] as u32).wrapping_add(0xdf4), 0u64);
-                                    if t {
-                                        break 'b_129af4;
-                                    } else {
-                                        break 'b_129ab0;
-                                    }
-                                }
-                            }
-                            c.cycles += 17;
-                            c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                            c.g[A0][0] = sx((c.g[V1][0] as u32) << 2);
-                            c.g[A3][0] = sx((c.g[S0][0] as u32) << 2);
-                            c.g[A1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x850));
-                            c.g[V1][0] = sx((c.g[V0][0] as u32).wrapping_add(0xb0));
-                            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A3][0] as u32));
-                            c.g[A2][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xb8));
-                            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A3][0] as u32));
-                            c.g[A0][0] = c.lw(c.g[V1][0] as u32);
-                            c.sw((c.g[A0][0] as u32).wrapping_add(0x4), c.g[A2][0]);
-                            c.g[V0][0] = c.lw(c.g[V1][0] as u32);
-                            c.g[A0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x2eec));
-                            c.sw((c.g[S1][0] as u32).wrapping_add(0xdf0), c.g[V0][0]);
-                            c.sw((c.g[S1][0] as u32).wrapping_add(0xdf4), c.g[A0][0]);
-                            c.g[V0][0] = c.lw(c.g[S2][0] as u32);
-                            c.sw((c.g[V0][0] as u32).wrapping_add(0x870), c.g[S3][0]);
-                            break 'b_129af4;
-                        }
-                        c.cycles += 26;
-                        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x18));
-                        c.g[FP][0] = sx((c.g[FP][0] as u32).wrapping_add(0x1));
-                        Callee {
-                            addr: 0x0011bb40,
-                            f: ee::s00::Rider_CreateFocusBox,
-                        }
-                        .call(c, 0x00129b00)?;
-                        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x18));
-                        Callee {
-                            addr: 0x0011bb98,
-                            f: ee::s00::Rider_CreateRiderMetrix,
-                        }
-                        .call(c, 0x00129b08)?;
-                        c.g[A2][0] = c.g[S5][0];
-                        c.g[A0][0] = c.g[S4][0];
-                        c.g[A1][0] = c.g[S1][0];
-                        c.g[S5][0] = sx((c.g[S5][0] as u32).wrapping_add(0x1));
-                        Callee {
-                            addr: 0x0012b498,
-                            f: ee::s00::AI_ApplyPlayerRiderSettings,
-                        }
-                        .call(c, 0x00129b1c)?;
-                        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x18));
-                        c.g[A1][0] = 0u64;
-                        c.sw((c.g[V0][0] as u32).wrapping_add(0x2f8), 0u64);
-                        c.g[A0][0] = c.lw(c.g[S2][0] as u32);
-                        c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(0x4));
-                        crate::game::ai::rider::rider_load_job(cx).await?;
-                        c.g[A0][0] = c.lw(c.g[SP][0] as u32);
-                        c.g[A1][0] = c.g[S3][0];
-                        c.g[A2][0] = c.g[S3][0];
-                        call_ptr(c, 0x00144d70, 0x00129b44)?;
-                        c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_add(0x1));
-                        c.sw(c.g[S6][0] as u32, c.g[S1][0]);
-                        c.g[V1][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x4));
-                        c.g[V0][0] = ((c.g[S5][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                        let t = c.g[V0][0] != 0u64;
-                        c.g[S6][0] = sx((c.g[S6][0] as u32).wrapping_add(0x4));
-                        if t {
-                            if event_due(c) {
-                                deliver_event_here(c, 0x001299a0);
-                            }
-                            continue 'l_1299a0;
-                        } else {
-                            break 'b_129b5c;
-                        }
-                    }
-                }
-            }
-            'b_129bac: {
-                c.cycles += 4;
-                c.g[A0][0] = 0x530000;
-                c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x4b30));
-                let t = c.g[V0][0] == 0u64;
-                c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(0x4b30));
-                if t {
-                    break 'b_129bac;
-                } else {
-                    'b_129b94: {
-                        c.cycles += 3;
-                        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x8));
-                        let t = c.g[V0][0] == 0u64;
-                        c.g[V1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0x40));
-                        if t {
-                            break 'b_129b94;
-                        } else {
-                            c.cycles += 7;
-                            c.g[A0][0] = 0xfffffffffffffffe;
-                            c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x18));
-                            c.sw((c.g[V0][0] as u32).wrapping_add(0x870), 0u64);
-                            c.g[V1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0x44));
-                            c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x18));
-                            let t = true;
-                            c.sw((c.g[V0][0] as u32).wrapping_add(0x870), c.g[A0][0]);
-                            if t {
-                                break 'b_129bac;
-                            } else {
-                                break 'b_129b94;
-                            }
-                        }
-                    }
-                    c.cycles += 6;
-                    c.g[A0][0] = 0xfffffffffffffffe;
-                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x18));
-                    c.sw((c.g[V0][0] as u32).wrapping_add(0x870), c.g[A0][0]);
-                    c.g[V1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0x44));
-                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x18));
-                    c.sw((c.g[V0][0] as u32).wrapping_add(0x870), 0u64);
-                    break 'b_129bac;
-                }
-            }
-            c.cycles += 20;
-            c.g[A1][0] = c.lw(c.g[SP][0] as u32);
-            c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0xc));
-            c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x8));
-            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
-            let t = c.g[V1][0] as u32;
-            c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, t, 0x00129bc4)?;
-            c.sw((c.g[S4][0] as u32).wrapping_add(0x7c), c.g[FP][0]);
-            c.sw((c.g[S4][0] as u32).wrapping_add(0x78), c.g[S3][0]);
-            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xa0));
-            c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x90));
-            c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x80));
-            c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x70));
-            c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x60));
-            c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x50));
-            c.lq(22, (c.g[SP][0] as u32).wrapping_add(0x40));
-            c.lq(23, (c.g[SP][0] as u32).wrapping_add(0x30));
-            c.lq(30, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-            let t = c.g[RA][0] as u32;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0xb0));
-            c.pc = t;
-            return Ok(());
-        }
-    }
-    Ok(())
-}
-
 /// Native resume of `ai_create_players` (converted from the `entries` body): any entry
 /// other than 0x001298e0, after an unwound callee or event.
 #[allow(
@@ -23172,153 +22829,6 @@ pub fn oc620_ai_init(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     });
-}
-
-/// `AI_Init` as a job part: the body of `oc620_ai_init`, with the player set-up awaited.
-pub(crate) async fn ai_init_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flow {
-    let c = unsafe { &mut *cx.raw() };
-    c.cycles += 26;
-    let frame = Frame::open(c, 0x30);
-    frame.save(c, S0, 0x20);
-    frame.save(c, S1, 0x10);
-    frame.save_ra(c, 0);
-    c.g[S0][0] = c.g[A0][0];
-
-    c.g[A0][0] = Addr(r32(c, S0).wrapping_add(0xa4)).lw(c);
-    Callee {
-        addr: 0x0010_3358,
-        f: ee::s00::f_00103358,
-    }
-    .call(c, 0x0012_8834)?;
-    c.g[A0][0] = Addr(r32(c, S0).wrapping_add(0xa8)).lw(c);
-    Callee {
-        addr: 0x0010_1688,
-        f: ee::s00::f_00101688,
-    }
-    .call(c, 0x0012_883c)?;
-
-    Addr(r32(c, S0).wrapping_add(0x10)).sw(c, 0);
-    c.g[A0][0] = c.g[S0][0];
-    Addr(r32(c, S0).wrapping_add(0x14)).sw(c, 0);
-    c.g[A1][0] = 1;
-    Addr(r32(c, S0).wrapping_add(0x90)).sw(c, 0);
-    Addr(r32(c, S0).wrapping_add(0x78)).sw(c, 0);
-    Addr(r32(c, S0).wrapping_add(0x7c)).sw(c, 0);
-    Addr(r32(c, S0).wrapping_add(0x80)).sw(c, 0);
-    Addr(r32(c, S0).wrapping_add(0x84)).sw(c, 0);
-    Addr(r32(c, S0).wrapping_add(0x88)).sw(c, 0);
-    Addr(r32(c, S0).wrapping_add(0x1c)).sw(c, 0);
-    Addr(r32(c, S0).wrapping_add(0x98)).sw(c, 0);
-    Addr(r32(c, S0)).sw(c, 0);
-    Callee {
-        addr: 0x0011_3b10,
-        f: ee::s00::f_00113b10,
-    }
-    .call(c, 0x0012_8874)?;
-
-    // Loop 1: six words at self+0x3c, walking down.
-    c.g[V1][0] = 5;
-    c.g[V0][0] = sx(r32(c, S0).wrapping_add(0x3c));
-    loop {
-        c.cycles += 7;
-        Addr(r32(c, V0)).sw(c, 0);
-        c.g[V1][0] = sx(r32(c, V1).wrapping_sub(1));
-        let more = (c.g[V1][0] as i64) >= 0;
-        c.g[V0][0] = sx(r32(c, V0).wrapping_sub(4));
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0012_8880);
-        }
-    }
-
-    c.cycles += 5;
-    c.g[A0][0] = sx(r32(c, S0).wrapping_add(0x48));
-    c.g[S1][0] = sx(r32(c, S0).wrapping_add(0x20));
-    c.g[V1][0] = 0;
-    c.g[V0][0] = sx(r32(c, S0).wrapping_add(0x70));
-    // Loop 2: one word at self+0x70 (the counter starts at 0).
-    loop {
-        c.cycles += 7;
-        Addr(r32(c, V0)).sw(c, 0);
-        c.g[V1][0] = sx(r32(c, V1).wrapping_sub(1));
-        let more = (c.g[V1][0] as i64) >= 0;
-        c.g[V0][0] = sx(r32(c, V0).wrapping_sub(4));
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0012_88b0);
-        }
-    }
-
-    // Loop 3: five words at (self+0x48)+0x10, walking down.
-    c.cycles += 3;
-    c.g[V0][0] = sx(r32(c, A0).wrapping_add(0x10));
-    c.g[V1][0] = 4;
-    loop {
-        c.cycles += 7;
-        Addr(r32(c, V0)).sw(c, 0);
-        c.g[V1][0] = sx(r32(c, V1).wrapping_sub(1));
-        let more = (c.g[V1][0] as i64) >= 0;
-        c.g[V0][0] = sx(r32(c, V0).wrapping_sub(4));
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0012_88d8);
-        }
-    }
-
-    c.cycles += 13;
-    c.g[A0][0] = c.g[S0][0];
-    Callee {
-        addr: 0x0012_b280,
-        f: ee::s00::f_0012b280,
-    }
-    .call(c, 0x0012_88fc)?;
-    c.g[V0][0] = Addr(r32(c, S0).wrapping_add(0xcc)).lw(c);
-    c.g[A0][0] = Addr(r32(c, V0).wrapping_add(0x30)).lh(c);
-    c.g[V1][0] = Addr(r32(c, V0).wrapping_add(0x34)).lw(c);
-    let hook = r32(c, V1);
-    c.g[A0][0] = sx(r32(c, S0).wrapping_add(r32(c, A0)));
-    if hook == 0x0012_98e0 {
-        ai_create_players_job(cx).await?;
-    } else {
-        call_ptr(c, hook, 0x0012_8910)?;
-    }
-    c.g[A0][0] = c.g[S0][0];
-    c.g[A1][0] = 1;
-    Callee {
-        addr: 0x0012_97c8,
-        f: ee::s00::f_001297c8,
-    }
-    .call(c, 0x0012_891c)?;
-
-    // Loop 4: two words at self+0x24 and self+0x20.
-    c.g[V0][0] = sx(r32(c, S1).wrapping_add(4));
-    c.g[V1][0] = 1;
-    loop {
-        c.cycles += 7;
-        Addr(r32(c, V0)).sw(c, 0);
-        c.g[V1][0] = sx(r32(c, V1).wrapping_sub(1));
-        let more = (c.g[V1][0] as i64) >= 0;
-        c.g[V0][0] = sx(r32(c, V0).wrapping_sub(4));
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0012_8928);
-        }
-    }
-
-    c.cycles += 5;
-    frame.restore(c, S0, 0x20);
-    frame.restore(c, S1, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
 }
 
 /// Native resume of `oc620_ai_init` (converted from the `entries` body): any entry
@@ -35171,6 +34681,45 @@ pub(crate) mod tests {
         );
     }
 
+    fn oc428_create_players_setup(c: &mut Cpu, seed: u32) {
+        let mut r = machine(c, seed, 0x1298e0, 24);
+        c.pc = 0x0012_98e0;
+        oc428_gate(c);
+        let this = DATA + 0x5_0000;
+        let (app, game, sync, pad) = (
+            DATA + 0x5_2000,
+            DATA + 0x5_2200,
+            DATA + 0x5_8000,
+            DATA + 0x5_2800,
+        );
+        fill(c, &mut r, this, 0x40);
+        fill(c, &mut r, app, 0x80);
+        fill(c, &mut r, pad + 0x2ee0, 0x20);
+        oc428_interfaces(c, &mut r);
+        let network = (seed / 4) % 2 == 1;
+        let host = (seed / 8) % 2 == 1;
+        let players = if network { 2 } else { (seed / 16) % 3 };
+        let (ch, ctrl) = (seed % 2, (seed / 2) % 2);
+        c.bus.write32(0x0053_4b30, network as u32);
+        c.bus.write32(0x0053_4b38, host as u32);
+        c.bus.write32(0x0053_5bfc, players);
+        c.bus.write32(GAME_GP - 0x848, app);
+        c.bus.write32(GAME_GP - 0x850, pad);
+        c.bus.write32(app + 0x84, game);
+        c.bus.write32(game + 0x7c, sync);
+        c.bus.write32(sync + 4, 1 + r.next_u32() % 3);
+        c.bus.write32(sync, r.next_u32() & 0xffff);
+        c.bus.write32(sync + 0x10, r.next_u32() & 3);
+        for k in 0..2u32 {
+            c.bus
+                .write32(app + 0xb0 + 4 * k, DATA + 0x5_2400 + 0x100 * k);
+            fill(c, &mut r, DATA + 0x5_2400 + 0x100 * k, 4);
+        }
+        oc428_force(c, 0x0014_7290, ch);
+        oc428_force(c, 0x0014_7618, ctrl);
+        c.g[A0][0] = sx(this);
+    }
+
     /// `AI_CreatePlayers` against the generated body: 0-2 players, local
     /// and network games (host or client; two players), controller and
     /// pad-cache ids 0-1. The interfaces, the rider/player base
@@ -35185,44 +34734,7 @@ pub(crate) mod tests {
             ee::s00::f_001298e0__generated,
             ai_create_players,
             96,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x1298e0, 24);
-                c.pc = 0x0012_98e0;
-                oc428_gate(c);
-                let this = DATA + 0x5_0000;
-                let (app, game, sync, pad) = (
-                    DATA + 0x5_2000,
-                    DATA + 0x5_2200,
-                    DATA + 0x5_8000,
-                    DATA + 0x5_2800,
-                );
-                fill(c, &mut r, this, 0x40);
-                fill(c, &mut r, app, 0x80);
-                fill(c, &mut r, pad + 0x2ee0, 0x20);
-                oc428_interfaces(c, &mut r);
-                let network = (seed / 4) % 2 == 1;
-                let host = (seed / 8) % 2 == 1;
-                let players = if network { 2 } else { (seed / 16) % 3 };
-                let (ch, ctrl) = (seed % 2, (seed / 2) % 2);
-                c.bus.write32(0x0053_4b30, network as u32);
-                c.bus.write32(0x0053_4b38, host as u32);
-                c.bus.write32(0x0053_5bfc, players);
-                c.bus.write32(GAME_GP - 0x848, app);
-                c.bus.write32(GAME_GP - 0x850, pad);
-                c.bus.write32(app + 0x84, game);
-                c.bus.write32(game + 0x7c, sync);
-                c.bus.write32(sync + 4, 1 + r.next_u32() % 3);
-                c.bus.write32(sync, r.next_u32() & 0xffff);
-                c.bus.write32(sync + 0x10, r.next_u32() & 3);
-                for k in 0..2u32 {
-                    c.bus
-                        .write32(app + 0xb0 + 4 * k, DATA + 0x5_2400 + 0x100 * k);
-                    fill(c, &mut r, DATA + 0x5_2400 + 0x100 * k, 4);
-                }
-                oc428_force(c, 0x0014_7290, ch);
-                oc428_force(c, 0x0014_7618, ctrl);
-                c.g[A0][0] = sx(this);
-            },
+            &oc428_create_players_setup,
         );
     }
 
@@ -35932,6 +35444,50 @@ pub(crate) mod tests {
                 c.bus.write16(block + 0x30, ((seed % 4) * 0x10) as u16);
                 c.bus.write32(block + 0x34, FAKE);
             },
+        );
+    }
+
+    fn ai_init_typed(c: &mut Cpu) {
+        let this = c.g[A0][0] as u32;
+        crate::difftest::run_job(c, move |mut cx| async move {
+            let _ = crate::game::ai::aijobs::ai_init(&mut cx, this).await;
+        });
+    }
+
+    fn ai_create_players_typed(c: &mut Cpu) {
+        let this = c.g[A0][0] as u32;
+        crate::game::ai::aijobs::RIDER_LOAD_AS_CALL.with(|f| f.set(true));
+        crate::difftest::run_job(c, move |mut cx| async move {
+            let _ = crate::game::ai::aijobs::ai_create_players(&mut cx, this).await;
+        });
+    }
+
+    /// The typed `AI_Init` against the register-level body (the boundary oracle).
+    #[test]
+    fn ai_init_typed_matches() {
+        oc620_install_fakes();
+        crate::difftest::fakes::boundary(oc620_ai_init, ai_init_typed, 50, &|c, seed| {
+            machine(c, seed, 0x0012_8818, 0);
+            c.pc = 0x0012_8818;
+            c.bus.write32(OC620_GATE, OC620_MAGIC);
+            let ai = DATA + 0x6000;
+            let block = DATA + 0x7000;
+            c.g[A0][0] = sx(ai);
+            c.bus.write32(ai + 0xcc, block);
+            c.bus.write16(block + 0x30, ((seed % 4) * 0x10) as u16);
+            c.bus.write32(block + 0x34, FAKE);
+        });
+    }
+
+    /// The typed `AI_CreatePlayers` against the register-level body (the boundary oracle).
+    #[test]
+    fn ai_create_players_typed_matches() {
+        oc428_install_fakes();
+        crate::difftest::fakes::boundary(
+            ai_create_players,
+            ai_create_players_typed,
+            96,
+            &oc428_create_players_setup,
         );
     }
 

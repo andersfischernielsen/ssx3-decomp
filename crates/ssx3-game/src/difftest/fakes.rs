@@ -56,6 +56,53 @@ pub fn covered(
     );
 }
 
+/// The boundary oracle over `seeds` fixtures: a typed rewrite (`typed`, run as a job) must make
+/// the same guest calls with the same arguments, and leave the same RAM, as `old` (the
+/// register-level body), apart from the stack window below the fixture's `sp`. The fakes answer
+/// from the call index alone here (`fake_det`), so the two runs see the same results whatever
+/// the registers and cycles hold. `v0` and the registers are not compared.
+pub fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+    let mut total_calls = 0;
+    for seed in 0..super::seed_count(seeds) {
+        let run = |f: fn(&mut Cpu)| {
+            let mut c = super::fresh();
+            setup(&mut c, seed);
+            let sp = c.g[29][0] as u32;
+            DET.with(|d| *d.borrow_mut() = Some(Vec::new()));
+            ssx3_ee_rt::prof::trace::start();
+            f(&mut c);
+            let mut log = DET.with(|d| d.borrow_mut().take()).unwrap();
+            // Calls that ran real code (recorded by the generated entries).
+            let traced = ssx3_ee_rt::prof::trace::take();
+            log.extend(traced);
+            (c, log, sp)
+        };
+        let (a, log_a, sp) = run(old);
+        let (b, log_b, _) = run(typed);
+        total_calls += log_a.len();
+        assert!(
+            log_a.len() == log_b.len(),
+            "seed {seed}: number of calls {} vs {}\nold:   {:x?}\ntyped: {:x?}",
+            log_a.len(),
+            log_b.len(),
+            log_a.iter().map(|k| k[0]).collect::<Vec<_>>(),
+            log_b.iter().map(|k| k[0]).collect::<Vec<_>>()
+        );
+        for (i, (x, y)) in log_a.iter().zip(&log_b).enumerate() {
+            assert!(
+                super::same_call(x, y),
+                "seed {seed}: call {i} (target, a0-a3, f12, f13): {x:x?} vs {y:x?}"
+            );
+        }
+        let d = super::ram_diff(&a, &b, sp.wrapping_sub(0x1000)..sp);
+        assert!(d.is_empty(), "seed {seed}: {d:#?}");
+    }
+    assert!(
+        total_calls >= seeds as usize / 4,
+        "fake calls {total_calls}"
+    );
+}
+
 /// `check`, and also require that for each address in `rets` some seed's
 /// generated run made a logged call (a fake or a syscall) returning there:
 /// the arm making that call really ran.
@@ -111,7 +158,43 @@ pub fn fake_syscall(c: &mut Cpu, at: u32) {
 }
 
 /// Log the call, set results, clobber temporaries, return to `ret` or unwind.
+thread_local! {
+    /// Boundary mode (`boundary`): the fakes answer from the call index and target alone and
+    /// record `(target, a0..a3, f12, f13)` here instead of in RAM.
+    static DET: std::cell::RefCell<Option<Vec<[u64; 7]>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn fake_det(c: &mut Cpu, target: u32, ret: u32) -> bool {
+    DET.with(|d| {
+        let mut d = d.borrow_mut();
+        let Some(log) = d.as_mut() else { return false };
+        let n = log.len() as u64;
+        log.push([
+            target as u64,
+            c.g[A0][0],
+            c.g[A1][0],
+            c.g[A2][0],
+            c.g[A3][0],
+            c.f[12] as u64,
+            c.f[13] as u64,
+        ]);
+        // `Rider_LoadStep`: the load completes (state 7), as the other fixtures' fake does.
+        if target == 0x0011_c298 {
+            let rider = c.g[A0][0] as u32;
+            c.sw(rider + 0x880, 7);
+        }
+        let h = mix(n << 32 ^ target as u64);
+        c.g[V0][0] = 0x0080_0000 + (h & 0x3fff0);
+        c.g[V1][0] = mix(h);
+        c.pc = ret;
+        true
+    })
+}
+
 pub fn fake(c: &mut Cpu, target: u32, ret: u32) {
+    if fake_det(c, target, ret) {
+        return;
+    }
     let n = c.bus.read32(LOG_COUNT);
     c.bus.write32(LOG_COUNT, n + 1);
     let mut p = c.bus.read32(LOG_NEXT);

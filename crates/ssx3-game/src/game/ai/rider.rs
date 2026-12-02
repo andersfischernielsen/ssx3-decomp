@@ -21107,48 +21107,6 @@ pub fn oc436_rider_load(c: &mut Cpu) {
     })
 }
 
-/// `Rider_Load` (non-immediate) as a job part: step until the load state is 7,
-/// sleeping a frame between steps (`THREAD_yieldticks(1)` before).
-pub(crate) async fn rider_load_job(cx: &mut ssx3_ee_rt::exec::Ctx) -> Flow {
-    let c = unsafe { &mut *cx.raw() };
-    c.cycles += 6;
-    let frame = Frame::open(c, 0x30);
-    frame.save(c, S0, 0x20);
-    frame.save(c, S1, 0x10);
-    c.g[S0][0] = c.g[A0][0];
-    let immediate = c.g[A1][0] != 0;
-    frame.save_ra(c, 0);
-    if immediate {
-        c.cycles += 4;
-        call_ptr(c, 0x0011_c298, 0x0011_c250)?;
-        frame.restore(c, S0, 0x20);
-    } else {
-        c.cycles += 4;
-        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(OC436_RIDER_LOAD_STATE));
-        c.g[V0][0] = OC436_RIDER_LOADED;
-        c.g[S1][0] = OC436_RIDER_LOADED;
-        if c.g[V1][0] != c.g[V0][0] {
-            loop {
-                c.cycles += 7;
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, 0x0011_c298, 0x0011_c270)?;
-                cx.sleep(1).await;
-                c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(OC436_RIDER_LOAD_STATE));
-                if c.g[V0][0] == c.g[S1][0] {
-                    break;
-                }
-            }
-        }
-        c.cycles += 1;
-        frame.restore(c, S0, 0x20);
-    }
-    c.cycles += 4;
-    frame.restore(c, S1, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
-
 /// Native resume of `oc436_rider_load` (converted from the `entries` body): any entry
 /// other than 0x0011c230, after an unwound callee or event.
 #[allow(

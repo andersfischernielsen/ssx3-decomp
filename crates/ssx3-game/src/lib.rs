@@ -183,7 +183,7 @@ pub const NATIVE_JOBS: &[(u32, ssx3_ee_rt::exec::JobFn)] = &[
     (0x0022_ebc8, game::main::gameload::game_module_load_native), // GameModule_Load
     (
         0x0023_2568,
-        game::main::loadscreens_prestart::init_load_screen_enter_native,
+        game::main::bootloadjob::init_load_screen_enter_native,
     ), // InitLoadScreen_Enter
 ];
 
