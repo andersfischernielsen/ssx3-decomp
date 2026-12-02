@@ -76,6 +76,30 @@ pub struct Hooks {
     pub fatal: fn(&mut Cpu, u32, &str),
     /// No translated code at the target of an indirect call (`pc`).
     pub miss: fn(&mut Cpu, u32),
+    /// Take one count of semaphore `id` if there is one (`PollSema` without the guest call):
+    /// how a job waits for a semaphore.
+    pub poll_sema: fn(&mut Cpu, i32) -> bool,
+    /// A SIF RPC done natively (the typed libsif): the machine answers it directly, or `None`
+    /// when it cannot (the recompiled IOP is in use) and the caller falls back to the packets.
+    pub sif_rpc: fn(&mut Cpu, SifRpc) -> Option<[u32; 3]>,
+}
+
+/// A SIF RPC request for [`Hooks::sif_rpc`].
+#[derive(Clone, Copy, Debug)]
+pub enum SifRpc {
+    /// Bind to `server`; the answer is `[serve, buff, cbuff]`, the words the bind reply stores
+    /// in the client.
+    Bind { server: u32 },
+    /// Call function `fno` of the bound server `serve` (a client's `serve` word) with `ssize`
+    /// bytes at `send`; the reply is written to `recv` (`rsize` bytes).
+    Call {
+        serve: u32,
+        fno: u32,
+        send: u32,
+        ssize: u32,
+        recv: u32,
+        rsize: u32,
+    },
 }
 
 fn no_event(_: &mut Cpu) -> bool {
@@ -90,6 +114,12 @@ fn no_jump_out(_: &mut Cpu, pc: u32, _: u32, _: u32) {
 fn no_fatal(_: &mut Cpu, pc: u32, msg: &str) {
     panic!("{msg} at {pc:#x}");
 }
+fn no_poll(_: &mut Cpu, _: i32) -> bool {
+    false
+}
+fn no_sif(_: &mut Cpu, _: SifRpc) -> Option<[u32; 3]> {
+    None
+}
 fn no_miss(_: &mut Cpu, pc: u32) {
     panic!("no translated code at {pc:#x}");
 }
@@ -103,6 +133,8 @@ impl Hooks {
         jump_out: no_jump_out,
         fatal: no_fatal,
         miss: no_miss,
+        poll_sema: no_poll,
+        sif_rpc: no_sif,
     };
 }
 

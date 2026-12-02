@@ -79,7 +79,8 @@ pub(crate) async fn acall(cx: &mut Ctx, target: u32, ret: u32) -> Flow {
 /// and give the frame driver the machine back until there is.
 pub(crate) async fn wait_sema(cx: &mut Ctx, id: u32) -> Flow {
     loop {
-        if crate::call::gcall(cx.cpu(), POLL_SEMA, [id])? == id {
+        let c = cx.cpu();
+        if (c.hooks.poll_sema)(c, id as i32) {
             return Ok(());
         }
         cx.yield_now().await;

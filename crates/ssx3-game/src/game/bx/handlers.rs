@@ -109,6 +109,44 @@ fn ea_timer_tick(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
     0
 }
 
+/// `sceSifCmdIntrHandler` (0x426230): the SIF DMA interrupt. If a command packet arrived (its
+/// size byte, at the start of the receive buffer, is not zero), copy it (rounded up to
+/// quadwords) to a buffer on the interrupt stack, clear the size byte, re-arm the receive chain
+/// (`isceSifSetDChain`) and call the handler registered for its command id (bit 31: the system
+/// table, else the user table) as `handler(packet, data)`.
+fn sif_cmd_intr(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
+    use crate::game::lib::sif::sif_cmd::{
+        DATA, PKT_CID, RECV, SYS_COUNT, SYS_TABLE, USR_COUNT, USR_TABLE,
+    };
+    let recv = c.lw(DATA + RECV) as u32;
+    let size = c.lbu(recv) as u32;
+    if size == 0 {
+        return 0;
+    }
+    c.sb(recv, 0);
+    let packet = (c.g[29][0] as u32).wrapping_sub(0x100) & !0xf;
+    for q in 0..(size + 15) / 16 {
+        c.lq(2, recv + 16 * q);
+        c.sq(2, packet + 16 * q);
+    }
+    let _ = gcall(c, 0x0042_4190, []); // isceSifSetDChain
+    let cid = c.lw(packet + PKT_CID) as u32;
+    let (table, count, id) = if cid & 0x8000_0000 != 0 {
+        (SYS_TABLE, SYS_COUNT, cid & 0x7fff_ffff)
+    } else {
+        (USR_TABLE, USR_COUNT, cid)
+    };
+    if (id as i32) < c.lw(DATA + count) as i32 {
+        let entry = (c.lw(DATA + table) as u32).wrapping_add(id << 3);
+        let func = c.lw(entry) as u32;
+        if func != 0 {
+            let data = c.lw(entry + 4) as u32;
+            let _ = gcall(c, func, [packet, data]);
+        }
+    }
+    0
+}
+
 /// The handlers, by the entry address of the guest function each replaces.
 pub const HANDLERS: &[(u32, Handler)] = &[
     (0x003c_1980, snd_vblank),
@@ -118,6 +156,7 @@ pub const HANDLERS: &[(u32, Handler)] = &[
     (0x0036_2340, vif1_intc),
     (0x0036_23a8, vu1_intc),
     (0x003e_4db8, ea_timer_tick),
+    (0x0042_6230, sif_cmd_intr),
 ];
 
 #[cfg(test)]

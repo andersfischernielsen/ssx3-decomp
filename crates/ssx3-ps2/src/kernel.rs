@@ -110,20 +110,11 @@ pub struct Handler {
     pub gp: u32,
 }
 
-#[derive(Clone, Copy)]
-pub struct Alarm {
-    pub callback: u32,
-    pub arg: u32,
-    pub gp: u32,
-    pub due: u64,
-}
-
 pub struct Kernel {
     pub threads: BTreeMap<i32, Thread>,
     pub semas: BTreeMap<i32, Sema>,
     pub intc_handlers: Vec<Handler>,
     pub dmac_handlers: Vec<Handler>,
-    pub alarms: BTreeMap<i32, Alarm>,
     pub current: i32,
     next_handler: i32,
     pub in_handler: bool,
@@ -161,7 +152,6 @@ impl Kernel {
             semas: BTreeMap::new(),
             intc_handlers: Vec::new(),
             dmac_handlers: Vec::new(),
-            alarms: BTreeMap::new(),
             current: 0,
             next_handler: 1,
             in_handler: false,
@@ -284,6 +274,17 @@ pub fn start_main_job(c: &mut Cpu, job: JobFn) {
     jobs.spawn_idle(c, 1, None, job);
     jobs.absorb(&mut m!(c).jobs);
     m!(c).jobs = jobs;
+}
+
+/// `Hooks::poll_sema`: take a count of semaphore `id` if there is one.
+pub fn poll_sema_hook(c: &mut Cpu, id: i32) -> bool {
+    match m!(c).kernel.semas.get_mut(&id) {
+        Some(s) if s.count > 0 => {
+            s.count -= 1;
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Poll the jobs, each as the thread that owns it (current and Running while
@@ -572,13 +573,12 @@ pub fn interrupts_enabled(c: &Cpu) -> bool {
     (s & 0x10001) == 0x10001 && s & 6 == 0
 }
 
-/// Deliver pending interrupts and alarms, then reschedule if needed. Called
+/// Deliver pending interrupts, then reschedule if needed. Called
 /// from [`crate::machine::service_events`] outside handlers.
 pub fn service(c: &mut Cpu) {
     if m!(c).kernel.in_handler {
         return;
     }
-    run_alarms(c);
     if interrupts_enabled(c) {
         for _ in 0..16 {
             let intc = m!(c).hw.intc_pending();
@@ -626,28 +626,6 @@ pub fn service(c: &mut Cpu) {
     if m!(c).kernel.reschedule || (c.pc & !UNWIND) == IDLE {
         reschedule(c);
     }
-}
-
-fn run_alarms(c: &mut Cpu) {
-    loop {
-        let now = c.cycles;
-        let due = m!(c)
-            .kernel
-            .alarms
-            .iter()
-            .find(|(_, a)| a.due <= now)
-            .map(|(id, a)| (*id, *a));
-        let Some((id, a)) = due else { break };
-        m!(c).kernel.alarms.remove(&id);
-        let hsync = (now / crate::machine::HSYNC_CYCLES) as u32;
-        run_guest(c, a.callback, [id as u32, hsync, a.arg, 0], a.gp);
-        m!(c).kernel.reschedule = true;
-    }
-}
-
-/// Earliest pending alarm deadline (for the event scheduler).
-pub fn next_alarm(c: &Cpu) -> Option<u64> {
-    mr!(c).kernel.alarms.values().map(|a| a.due).min()
 }
 
 /// Called at VBlank start (SetVSyncFlag support).
@@ -966,23 +944,6 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             m!(c).hw.irq_dirty = true;
             ret(c, (was != enable) as i64)
         }
-        0x18 | 0x1E | 0xFC | 0xFE => {
-            let id = lowest_free(&m!(c).kernel.alarms, 64);
-            if id < 0 {
-                ret(c, -1);
-            } else {
-                let due = c.cycles + (arg(c, 0) & 0xFFFF) as u64 * crate::machine::HSYNC_CYCLES;
-                let a = Alarm {
-                    callback: arg(c, 1),
-                    arg: arg(c, 2),
-                    gp: c.g[28][0] as u32,
-                    due,
-                };
-                m!(c).kernel.alarms.insert(id, a);
-                c.next_event = c.next_event.min(due);
-                ret(c, id as i64);
-            }
-        }
         0x20 => {
             let id = create_thread(c);
             ret(c, id as i64)
@@ -998,6 +959,10 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
         | 0x21
         | 0x25
         | 0x26
+        | 0x18
+        | 0x1E
+        | 0xFC
+        | 0xFE
         | 0x2A
         | 0x2C
         | 0x2D
