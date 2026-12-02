@@ -13,6 +13,7 @@ pub mod kernel;
 pub mod libc;
 pub mod mc;
 pub mod mpeg;
+pub mod mutex;
 pub mod pad;
 pub mod scf;
 pub mod sif;

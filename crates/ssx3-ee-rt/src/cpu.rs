@@ -79,6 +79,8 @@ pub struct Hooks {
     /// Take one count of semaphore `id` if there is one (`PollSema` without the guest call):
     /// how a job waits for a semaphore.
     pub poll_sema: fn(&mut Cpu, i32) -> bool,
+    /// The id of the thread whose job is being polled (`GetThreadId`, without the syscall).
+    pub thread_id: fn(&mut Cpu) -> u32,
     /// A SIF RPC done natively (the typed libsif): the machine answers it directly, or `None`
     /// when it cannot (the recompiled IOP is in use) and the caller falls back to the packets.
     pub sif_rpc: fn(&mut Cpu, SifRpc) -> Option<[u32; 3]>,
@@ -114,6 +116,9 @@ fn no_jump_out(_: &mut Cpu, pc: u32, _: u32, _: u32) {
 fn no_fatal(_: &mut Cpu, pc: u32, msg: &str) {
     panic!("{msg} at {pc:#x}");
 }
+fn no_thread(_: &mut Cpu) -> u32 {
+    0
+}
 fn no_poll(_: &mut Cpu, _: i32) -> bool {
     false
 }
@@ -134,6 +139,7 @@ impl Hooks {
         fatal: no_fatal,
         miss: no_miss,
         poll_sema: no_poll,
+        thread_id: no_thread,
         sif_rpc: no_sif,
     };
 }

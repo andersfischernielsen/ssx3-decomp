@@ -286,6 +286,11 @@ pub fn start_main_job(c: &mut Cpu, job: JobFn) {
     m!(c).jobs = jobs;
 }
 
+/// `Hooks::thread_id`: `GetThreadId`.
+pub fn thread_id_hook(c: &mut Cpu) -> u32 {
+    m!(c).kernel.current as u32
+}
+
 /// `Hooks::poll_sema`: take a count of semaphore `id` if there is one.
 pub fn poll_sema_hook(c: &mut Cpu, id: i32) -> bool {
     match m!(c).kernel.semas.get_mut(&id) {
