@@ -116,8 +116,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0041_79b0, swrite, "__swrite"),
     (0x0041_7a30, sseek, "__sseek"),
     (0x0041_7a98, sclose, "__sclose"),
-    (0x0041_8ca8, malloc_lock, "__malloc_lock"),
-    (0x0041_8d08, malloc_unlock, "__malloc_unlock"),
     (0x0042_0180, sflags, "__sflags"),
     (0x0042_0830, hi0bits, "__hi0bits"),
     (0x0042_08b8, lo0bits, "__lo0bits"),
@@ -1590,19 +1588,9 @@ pub(crate) const CLOSE_R: Callee = Callee {
     f: ssx3_ee::s15::f_0041fb98,
 };
 
-pub(crate) const GET_THREAD_ID: Callee = Callee {
-    addr: 0x0042_3c90,
-    f: ssx3_ee::s15::f_00423c90,
-};
-
 pub(crate) const WAIT_SEMA: Callee = Callee {
     addr: 0x0042_3de0,
     f: ssx3_ee::s15::f_00423de0,
-};
-
-pub(crate) const SIGNAL_SEMA: Callee = Callee {
-    addr: 0x0042_3dc0,
-    f: ssx3_ee::s15::f_00423dc0,
 };
 
 /// `int __sread(void *cookie, char *buf, int n)` (0x417948): `_read_r` on the
@@ -1746,71 +1734,6 @@ pub fn sclose(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // malloc mutex (`0x450000`: owner at +0x4ca8, recursion count at +0x4cac,
 // semaphore id at +0x5248).
-
-/// `void __malloc_lock(struct _reent *r)` (0x418ca8): a recursive lock; the
-/// first acquisition by a thread waits on the mutex semaphore, and the
-/// recursion count is bumped.
-pub fn malloc_lock(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S1][0] = 0x0045_0000;
-        GET_THREAD_ID.call(c, 0x0041_8cc0)?;
-        c.g[S0][0] = c.g[V0][0];
-        c.g[V0][0] = Addr(0x0045_0000).off(0x4ca8).lw(c);
-        let not_owner = c.g[V0][0] != c.g[S0][0];
-        c.g[V0][0] = 0x0045_0000;
-        if not_owner {
-            c.cycles += 4;
-            c.g[A0][0] = Addr(0x0045_0000).off(0x5248).lw(c);
-            WAIT_SEMA.call(c, 0x0041_8ce0)?;
-            c.g[V1][0] = 0x0045_0000;
-            Addr(0x0045_0000).off(0x4ca8).sw(c, c.g[S0][0]);
-        } else {
-            c.cycles += 2;
-            c.g[V1][0] = 0x0045_0000;
-        }
-        c.cycles += 8;
-        let count = Addr(c.g[V1][0] as u32).off(0x4cac).lw(c);
-        c.g[V0][0] = sx((count as u32).wrapping_add(1));
-        Addr(c.g[V1][0] as u32).off(0x4cac).sw(c, c.g[V0][0]);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void __malloc_unlock(struct _reent *r)` (0x418d08): drop the recursion
-/// count; on the last release clear the owner and signal the mutex semaphore.
-pub fn malloc_unlock(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 7;
-        c.g[V1][0] = 0x0045_0000;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = Addr(0x0045_0000).off(0x4cac).lw(c);
-        frame.save_ra(c, 0);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(1));
-        Addr(0x0045_0000).off(0x4cac).sw(c, c.g[V0][0]);
-        if c.g[V0][0] == 0 {
-            c.cycles += 6;
-            c.g[V0][0] = 0x0045_0000;
-            c.g[A1][0] = 0x0045_0000;
-            c.g[V1][0] = u64::MAX;
-            c.g[A0][0] = Addr(0x0045_0000).off(0x5248).lw(c);
-            Addr(0x0045_0000).off(0x4ca8).sw(c, u64::MAX);
-            SIGNAL_SEMA.call(c, 0x0041_8d3c)?;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // newlib bignum / bit helpers.
@@ -18010,41 +17933,6 @@ pub(crate) mod tests {
     }
 
     // --------------------------------------------------------- malloc lock
-
-    #[test]
-    fn malloc_lock_matches() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            let mut r = machine(c, seed, 40, 2);
-            // Force GetThreadId's result so the owner-equals-self branch is
-            // reachable.
-            let tid = 1 + r.next_u32() % 0xffff;
-            c.bus.write32(crate::difftest::fakes::LOG_RESULTS, tid);
-            c.bus.write32(
-                0x0045_0000 + 0x4ca8,
-                if seed % 2 == 0 { tid } else { r.next_u32() },
-            );
-            c.bus.write32(0x0045_0000 + 0x4cac, r.next_u32());
-            c.bus.write32(0x0045_0000 + 0x5248, r.next_u32());
-        };
-        covered(ssx3_ee::s15::f_00418ca8, malloc_lock, SEEDS, &setup);
-    }
-
-    #[test]
-    fn malloc_unlock_matches() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            let mut r = machine(c, seed, 41, 1);
-            c.bus.write32(
-                0x0045_0000 + 0x4cac,
-                if seed % 2 == 0 {
-                    1
-                } else {
-                    2 + r.next_u32() % 5
-                },
-            );
-            c.bus.write32(0x0045_0000 + 0x5248, r.next_u32());
-        };
-        covered(ssx3_ee::s15::f_00418d08, malloc_unlock, SEEDS, &setup);
-    }
 
     #[test]
     fn hi0bits_matches() {

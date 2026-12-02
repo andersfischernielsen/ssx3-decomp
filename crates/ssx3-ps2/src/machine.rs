@@ -212,14 +212,16 @@ pub fn run_nested(c: &mut Cpu, stop: u32) {
         }
         match c.pc {
             IDLE => {
-                // An interrupt handler switched threads; should not happen.
                 fatal(c, IDLE, "idle inside a nested guest call");
                 return;
             }
             THREAD_EXIT => {
-                c.g[3][0] = 0x23;
-                kernel::syscall(c, THREAD_EXIT);
-                continue;
+                fatal(
+                    c,
+                    THREAD_EXIT,
+                    "the boot thread returned inside a nested guest call",
+                );
+                return;
             }
             HANDLER_RETURN => {
                 fatal(c, HANDLER_RETURN, "handler return outside a handler");
@@ -295,9 +297,6 @@ fn service_events_inner(c: &mut Cpu) -> bool {
     if m!(c).sched.in_vblank {
         next = next.min(m!(c).sched.next_vblank_end);
     }
-    if let Some(a) = kernel::next_alarm(c) {
-        next = next.min(a.max(c.cycles + 1));
-    }
     if let Some(t) = m!(c).hw.next_timer_event() {
         next = next.min(t.max(c.cycles + 1));
     }
@@ -360,8 +359,8 @@ pub fn run_frame(c: &mut Cpu) -> bool {
     m!(c).kernel.halted.is_none()
 }
 
-/// The frame driver: runs the current guest thread on this stack, idles to the
-/// next event when none is runnable, and returns at each VBlank.
+/// The frame driver: polls the jobs until each waits, then moves time on to the next event
+/// (interrupts, the VBlank), and returns at each VBlank.
 fn run_frame_threads(c: &mut Cpu) {
     loop {
         kernel::run_steps(c);
@@ -371,25 +370,17 @@ fn run_frame_threads(c: &mut Cpu) {
             }
             return;
         }
-        if m!(c).kernel.current == 0 {
-            // Idle: no runnable guest thread. Jump to the next event.
-            if m!(c).kernel.trace_threads {
-                eprintln!(
-                    "[thread] driver idle cyc {} next_event {}",
-                    c.cycles, c.next_event
-                );
-            }
-            c.pc = IDLE;
-            if c.cycles < c.next_event {
-                c.cycles = c.next_event;
-            }
-            service_events(c);
-        } else {
-            // Not reachable in the booted game: only jobs and task passes run, and they
-            // give the machine back with no thread current.
-            m!(c).kernel.halted = Some(format!("thread {} left current", m!(c).kernel.current));
-            return;
+        if m!(c).kernel.trace_threads {
+            eprintln!(
+                "[thread] driver idle cyc {} next_event {}",
+                c.cycles, c.next_event
+            );
         }
+        c.pc = IDLE;
+        if c.cycles < c.next_event {
+            c.cycles = c.next_event;
+        }
+        service_events(c);
     }
 }
 

@@ -14,7 +14,6 @@ use crate::call::Target;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-use crate::game::lib::kernel::callee::FLUSH_CACHE;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -150,7 +149,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         sce_sif_cmd_change_addr_handler,
         "sceSifCmd_ChangeAddrHandler",
     ),
-    (0x0042_5fb8, sce_sif_exit_cmd, "sceSifExitCmd"),
     (
         0x0042_6050,
         sce_sif_remove_cmd_handler,
@@ -168,17 +166,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0042_73f8, sce_sif_rpc_loop, "sceSifRpcLoop"),
     (0x0042_6078, _sce_sif_send_cmd, "_sceSifSendCmd"),
     (0x0042_41d0, deci2_call, "Deci2Call"),
-    (0x0042_5d38, sce_sif_init_cmd, "sceSifInitCmd"),
-    (
-        0x0042_67c0,
-        sce_sif_rpc_retry_send_alarm,
-        "sceSifRpc_RetrySendAlarm",
-    ),
-    (
-        0x0042_6820,
-        sce_sif_rpc_request_rdata,
-        "sceSifRpc_RequestRData",
-    ),
     (0x0042_68f0, sce_sif_get_other_data, "sceSifGetOtherData"),
     (
         0x0042_6a48,
@@ -451,12 +438,6 @@ pub(crate) mod callee {
         f: ee::s15::f_004271d8,
     };
 
-    /// `isceSifSendCmd` (`0x004261f0`).
-    pub(crate) const ISCE_SEND_CMD: Callee = Callee {
-        addr: 0x0042_61f0,
-        f: ee::s15::f_004261f0,
-    };
-
     /// `sceSifRpc_GetFPacket2` (`0x004266c8`).
     pub(crate) const GET_FPACKET2: Callee = Callee {
         addr: 0x0042_66c8,
@@ -473,22 +454,10 @@ pub(crate) mod callee {
         f: ee::s15::f_00426a48,
     };
 
-    /// `sceFs_FdSemaInit` (`0x00427438`).
-    pub(crate) const FD_SEMA_INIT: Callee = Callee {
-        addr: 0x0042_7438,
-        f: ee::s15::f_00427438,
-    };
-
     /// `AddDmacHandler` (`0x00423ab0`).
     pub(crate) const ADD_DMAC_HANDLER: Callee = Callee {
         addr: 0x0042_3ab0,
         f: ee::s15::f_00423ab0,
-    };
-
-    /// `sceSifSetDChain` (`0x00424180`).
-    pub(crate) const SCE_SET_DCHAIN: Callee = Callee {
-        addr: 0x0042_4180,
-        f: ee::s15::f_00424180,
     };
 
     /// `EnableDmac` (`0x004249b8`, the interrupt-saving wrapper).
@@ -4268,32 +4237,6 @@ pub fn sce_sif_cmd_change_addr_handler(c: &mut Cpu) {
     c.pc = t;
 }
 
-/// `int sceSifExitCmd(void)` (0x00425fb8): stop DMA channel 5, drop its
-/// handler, and clear the SIF command state word.
-pub fn sce_sif_exit_cmd(c: &mut Cpu) {
-    use callee::*;
-    guest(c, |c| {
-        c.cycles += 13;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        c.g[RA][0] = sx(0x00425fc8);
-        c.g[A0][0] = 0x5;
-        DISABLE_DMAC.call(c, 0x00425fc8)?;
-        c.g[V1][0] = 0x530000;
-        c.g[A0][0] = 0x5;
-        c.g[RA][0] = sx(0x00425fd8);
-        c.g[A1][0] = c.lw((c.g[V1][0] as u32).wrapping_sub(0x432c));
-        REMOVE_DMAC_HANDLER.call(c, 0x00425fd8)?;
-        c.g[V1][0] = 0x450000;
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        c.sw((c.g[V1][0] as u32).wrapping_add(0x517c), 0u64);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.pc = t;
-        return Ok(());
-    });
-}
-
 /// `void *sceSifRpc_GetFPacket(...)` (0x00426698): packet slot for the next
 /// free packet: the remainder of the pool words + 1, scaled to a slot.
 pub fn sce_sif_rpc_get_fpacket(c: &mut Cpu) {
@@ -4530,138 +4473,6 @@ fn sce_sif_rpc_loop_resume(c: &mut Cpu) {
             }
         }
     });
-}
-
-/// `sceSifRpc_RetrySendAlarm(int id, u16 time, void *pkt)` (0x4267c0): the
-/// alarm handler that re-sends the RPC packet `pkt` (in `a2`) through
-/// `isceSifSendCmd` (command 0x80000008, 0x40 bytes, the destination words
-/// at `pkt + 0x24..0x2c`), returning the send's result. When the send fails
-/// it re-arms itself for 10 ticks with `iSetAlarm` (a tail call).
-pub fn sce_sif_rpc_retry_send_alarm(c: &mut Cpu) {
-    use callee::*;
-    guest(c, |c| {
-        c.cycles += 14;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x20));
-        c.g[A0][0] = 0xffffffff80000000;
-        c.sd(c.g[SP][0] as u32, c.g[S0][0]);
-        c.g[A0][0] = c.g[A0][0] | 0x8;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
-        c.g[S0][0] = c.g[A2][0];
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A2][0] = 0x40;
-        c.g[A3][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x24));
-        c.g[T0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x28));
-        c.g[T1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x2c));
-        ISCE_SEND_CMD.call(c, 0x004267f0)?;
-        let t = c.g[V0][0] != 0u64;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        if t {
-            c.cycles += 3;
-            c.g[S0][0] = c.ld(c.g[SP][0] as u32);
-            let t = c.g[RA][0] as u32;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-            c.pc = t;
-            return Ok(());
-        }
-        c.cycles += 7;
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A1][0] = 0x420000;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x67c0));
-        c.g[S0][0] = c.ld(c.g[SP][0] as u32);
-        c.g[A0][0] = 0xa;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-        // Tail call: `iSetAlarm` returns straight to our caller.
-        c.pc = 0x00423b80;
-        (ee::s15::f_00423b80)(c);
-        Ok(())
-    })
-}
-
-/// `int sceSifRpc_RequestRData(...)` (0x426820): build the reply packet for
-/// an RPC request. Flag word bit 2 set: allocate from the free pool
-/// (`GetFPacket2`, index `word >> 16`); clear: from the request's own
-/// packet (`GetFPacket`). Then send through `isceSifSendCmd`; on failure
-/// arm alarm 10 instead of returning the packet.
-pub fn sce_sif_rpc_request_rdata(c: &mut Cpu) {
-    use callee::*;
-    guest(c, |c| {
-        'b_426864: {
-            'b_426858: {
-                c.cycles += 10;
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
-                c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[S1][0]);
-                c.g[S1][0] = c.g[A0][0];
-                c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[RA][0]);
-                c.sd(c.g[SP][0] as u32, c.g[S0][0]);
-                c.g[A0][0] = c.g[A1][0];
-                c.g[A1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x10));
-                c.g[V0][0] = c.g[A1][0] & 0x4;
-                let t = c.g[V0][0] == 0u64;
-                if t {
-                    break 'b_426858;
-                }
-                c.cycles += 4;
-                c.g[A1][0] = sx(c.g[A1][0] as u32 >> 16);
-                GET_FPACKET2.call(c, 0x00426850)?;
-                let t = true;
-                c.g[S0][0] = c.g[V0][0];
-                if t {
-                    break 'b_426864;
-                } else {
-                    break 'b_426858;
-                }
-            }
-            c.cycles += 3;
-            GET_FPACKET.call(c, 0x00426860)?;
-            c.g[S0][0] = c.g[V0][0];
-            break 'b_426864;
-        }
-        c.cycles += 23;
-        c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x14));
-        c.g[V0][0] = 0xffffffff80000000;
-        c.g[A1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x1c));
-        c.g[V0][0] = c.g[V0][0] | 0xc;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x14), c.g[V1][0]);
-        c.g[A0][0] = 0xffffffff80000000;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x1c), c.g[A1][0]);
-        c.g[A0][0] = c.g[A0][0] | 0x8;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x20), c.g[V0][0]);
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A2][0] = 0x40;
-        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x20));
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x24), c.g[V0][0]);
-        c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x24));
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x28), c.g[V1][0]);
-        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x28));
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x2c), c.g[V0][0]);
-        c.g[T1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x28));
-        c.g[A3][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x20));
-        c.g[T0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x24));
-        ISCE_SEND_CMD.call(c, 0x004268b8)?;
-        let t = c.g[V0][0] != 0u64;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-        if t {
-            c.cycles += 4;
-            c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[S0][0] = c.ld(c.g[SP][0] as u32);
-            let t = c.g[RA][0] as u32;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-            c.pc = t;
-            return Ok(());
-        }
-        c.cycles += 8;
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A1][0] = 0x420000;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x67c0));
-        c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[A0][0] = 0xa;
-        c.g[S0][0] = c.ld(c.g[SP][0] as u32);
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-        // Tail call: `iSetAlarm` returns straight to our caller.
-        c.pc = 0x00423b80;
-        (ee::s15::f_00423b80)(c);
-        Ok(())
-    })
 }
 
 /// `int sceSifGetOtherData(...)` (0x4268f0): fetch an RPC reply packet
@@ -5509,232 +5320,6 @@ pub fn sce_sif_remove_rpc_queue(c: &mut Cpu) {
         let t = c.g[RA][0] as u32;
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
         c.pc = t;
-        Ok(())
-    })
-}
-
-/// `int sceSifInitCmd(...)` (0x425d38): bring up the SIF command path.
-/// When the init flag is clear, zero the command tables, enable
-/// interrupts, flush the cache, install the DMA chain and handlers, and
-/// send the init packet (polling `GetReg` until the peer answers); when
-/// set, just restore the interrupt state. The table/poll loops check for
-/// due events on their back edges.
-pub fn sce_sif_init_cmd(c: &mut Cpu) {
-    use callee::*;
-    guest(c, |c| {
-        c.cycles += 12;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x60));
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[RA][0]);
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x40), c.g[S4][0]);
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x30), c.g[S3][0]);
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[S2][0]);
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[S1][0]);
-        c.sd(c.g[SP][0] as u32, c.g[S0][0]);
-        DINTR.call(c, 0x00425d58)?;
-        c.g[T2][0] = 0x450000;
-        c.g[V0][0] = c.lw((c.g[T2][0] as u32).wrapping_add(0x517c));
-        let t = c.g[V0][0] == 0u64;
-        c.g[S3][0] = 0x530000;
-        if t {
-            c.cycles += 26;
-            c.g[A1][0] = 0x530000;
-            c.g[V0][0] = 0x20000000;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x4380));
-            c.g[A2][0] = sx((c.g[S3][0] as u32).wrapping_sub(0x4400));
-            c.g[S2][0] = 0x530000;
-            c.g[A1][0] = c.g[A1][0] | c.g[V0][0];
-            c.g[A2][0] = c.g[A2][0] | c.g[V0][0];
-            c.g[V1][0] = 0x1;
-            c.g[T1][0] = 0x530000;
-            c.g[A0][0] = 0x530000;
-            c.g[V0][0] = sx((c.g[S2][0] as u32).wrapping_sub(0x4328));
-            c.sw((c.g[T2][0] as u32).wrapping_add(0x517c), c.g[V1][0]);
-            c.g[T0][0] = sx((c.g[T1][0] as u32).wrapping_sub(0x4300));
-            c.sw((c.g[S2][0] as u32).wrapping_sub(0x4328), c.g[A2][0]);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x4200));
-            c.g[A3][0] = 0x20;
-            c.sw((c.g[V0][0] as u32).wrapping_add(0x1c), c.g[A0][0]);
-            c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[A1][0]);
-            c.g[V1][0] = c.g[T0][0];
-            c.sw((c.g[V0][0] as u32).wrapping_add(0x10), c.g[A3][0]);
-            c.g[S4][0] = 0x530000;
-            c.sw((c.g[V0][0] as u32).wrapping_add(0x8), 0u64);
-            c.g[S0][0] = 0x1f;
-            c.sw((c.g[V0][0] as u32).wrapping_add(0xc), c.g[T0][0]);
-            c.sw((c.g[V0][0] as u32).wrapping_add(0x14), 0u64);
-            c.sw((c.g[V0][0] as u32).wrapping_add(0x18), 0u64);
-            loop {
-                c.cycles += 7;
-                c.sw(c.g[V1][0] as u32, 0u64);
-                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(0x1));
-                c.sw(c.g[V1][0] as u32 + 0x4, 0u64);
-                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x8));
-                let t = (c.g[S0][0] as i64) >= 0;
-                if t {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x00425df0);
-                    }
-                    continue;
-                }
-                break;
-            }
-            c.cycles += 5;
-            c.g[V0][0] = 0x530000;
-            c.g[S0][0] = 0x1f;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x4200));
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x7c));
-            loop {
-                c.cycles += 7;
-                c.sw(c.g[V0][0] as u32, 0u64);
-                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(0x1));
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x4));
-                let t = (c.g[S0][0] as i64) >= 0;
-                if t {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x00425e20);
-                    }
-                    continue;
-                }
-                break;
-            }
-            // 0x425e98: unless the DMA channel is already running, park
-            // it below.
-            c.cycles += 20;
-            c.g[V0][0] = 0x420000;
-            c.g[V1][0] = 0x420000;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x5ce0));
-            c.g[A0][0] = sx((c.g[T1][0] as u32).wrapping_sub(0x4300));
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x5cc0));
-            c.g[S1][0] = sx((c.g[S2][0] as u32).wrapping_sub(0x4328));
-            c.sw((c.g[T1][0] as u32).wrapping_sub(0x4300), c.g[V0][0]);
-            c.g[S0][0] = 0x20;
-            c.sw((c.g[A0][0] as u32).wrapping_add(0x8), c.g[V1][0]);
-            c.sw((c.g[A0][0] as u32).wrapping_add(0xc), c.g[S1][0]);
-            c.sw((c.g[A0][0] as u32).wrapping_add(0x4), c.g[S1][0]);
-            EINTR.call(c, 0x00425e6c)?;
-            c.g[A0][0] = 0u64;
-            FLUSH_CACHE.call(c, 0x00425e74)?;
-            c.g[V0][0] = 0x10000000;
-            c.g[V0][0] = c.g[V0][0] | 0xe010;
-            c.g[V1][0] = c.lw(c.g[V0][0] as u32);
-            c.g[V1][0] = c.g[V1][0] & 0x20;
-            let t = c.g[V1][0] == 0u64;
-            c.g[V0][0] = 0x10000000;
-            if !t {
-                c.cycles += 3;
-                c.g[AT][0] = 0x10010000;
-                c.sw((c.g[AT][0] as u32).wrapping_sub(0x1ff0), c.g[S0][0]);
-                c.g[V0][0] = 0x10000000;
-            }
-            // 0x425eb8: unless the chain is already set, set it below.
-            c.cycles += 5;
-            c.g[V0][0] = c.g[V0][0] | 0xc000;
-            c.g[V1][0] = c.lw(c.g[V0][0] as u32);
-            c.g[V1][0] = c.g[V1][0] & 0x100;
-            let t = c.g[V1][0] != 0u64;
-            c.g[A1][0] = 0x420000;
-            if !t {
-                c.cycles += 3;
-                SCE_SET_DCHAIN.call(c, 0x00425eb4)?;
-                c.g[A1][0] = 0x420000;
-            }
-            c.cycles += 13;
-            c.g[A0][0] = 0x5;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x6230));
-            c.g[A2][0] = 0u64;
-            ADD_DMAC_HANDLER.call(c, 0x00425ec8)?;
-            c.g[V1][0] = 0x530000;
-            c.g[A0][0] = 0x5;
-            c.sw((c.g[V1][0] as u32).wrapping_sub(0x432c), c.g[V0][0]);
-            ENABLE_DMAC.call(c, 0x00425ed8)?;
-            c.g[A0][0] = 0xffffffff80000000;
-            GET_REG.call(c, 0x00425ee4)?;
-            let t = c.g[V0][0] == 0u64;
-            c.sw((c.g[S1][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-            if t {
-                c.cycles += 1;
-                c.g[S0][0] = 0x20000;
-                loop {
-                    c.cycles += 5;
-                    c.g[A0][0] = 0x4;
-                    GET_REG.call(c, 0x00425f38)?;
-                    c.g[V0][0] = c.g[V0][0] & c.g[S0][0];
-                    let t = c.g[V0][0] == 0u64;
-                    c.g[A0][0] = 0x2;
-                    if t {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x00425f30);
-                        }
-                        continue;
-                    }
-                    break;
-                }
-                c.cycles += 29;
-                c.g[S0][0] = sx((c.g[S2][0] as u32).wrapping_sub(0x4328));
-                GET_REG.call(c, 0x00425f4c)?;
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-                c.g[A0][0] = 0xffffffff80000000;
-                c.g[A1][0] = c.g[V0][0];
-                SET_REG.call(c, 0x00425f5c)?;
-                c.g[A0][0] = 0xffffffff80000000;
-                c.g[A1][0] = c.g[S0][0];
-                c.g[A0][0] = c.g[A0][0] | 0x1;
-                SET_REG.call(c, 0x00425f6c)?;
-                c.g[V1][0] = sx((c.g[S4][0] as u32).wrapping_sub(0x4340));
-                c.g[V0][0] = sx((c.g[S3][0] as u32).wrapping_sub(0x4400));
-                c.g[A0][0] = 0xffffffff80000000;
-                c.g[A1][0] = c.g[V1][0];
-                c.g[A2][0] = 0x14;
-                c.g[A3][0] = 0u64;
-                c.g[T0][0] = 0u64;
-                c.g[T1][0] = 0u64;
-                c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x50));
-                c.g[S4][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x40));
-                c.g[S3][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x30));
-                c.g[A0][0] = c.g[A0][0] | 0x2;
-                c.g[S2][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-                c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-                c.g[S0][0] = c.ld(c.g[SP][0] as u32);
-                c.sw((c.g[V1][0] as u32).wrapping_add(0x10), c.g[V0][0]);
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x60));
-                c.sw((c.g[V1][0] as u32).wrapping_add(0xc), 0u64);
-                // Tail call: `SendCmd` returns straight to our caller.
-                c.pc = 0x004261b0;
-                (ee::s15::f_004261b0)(c);
-                return Ok(());
-            }
-            c.cycles += 16;
-            c.g[A1][0] = sx((c.g[S4][0] as u32).wrapping_sub(0x4340));
-            c.g[V0][0] = sx((c.g[S3][0] as u32).wrapping_sub(0x4400));
-            c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x50));
-            c.g[A0][0] = 0xffffffff80000000;
-            c.g[S4][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x40));
-            c.g[A2][0] = 0x14;
-            c.g[S3][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x30));
-            c.g[A3][0] = 0u64;
-            c.g[S2][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-            c.g[T0][0] = 0u64;
-            c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[T1][0] = 0u64;
-            c.g[S0][0] = c.ld(c.g[SP][0] as u32);
-            c.sw((c.g[A1][0] as u32).wrapping_add(0x10), c.g[V0][0]);
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x60));
-            // Tail call: `SendCmd` returns straight to our caller.
-            c.pc = 0x004261b0;
-            (ee::s15::f_004261b0)(c);
-            return Ok(());
-        }
-        c.cycles += 8;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x50));
-        c.g[S4][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x40));
-        c.g[S3][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.g[S2][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[S0][0] = c.ld(c.g[SP][0] as u32);
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x60));
-        // Tail call: `EIntr` returns straight to our caller.
-        c.pc = 0x0042c0c0;
-        (ee::s15::f_0042c0c0)(c);
         Ok(())
     })
 }
@@ -7796,26 +7381,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `sceSifExitCmd`: stop DMA channel 5, drop its handler, clear state.
-    /// Single path (the totals vary with the syscall fake's charge in
-    /// `RemoveDmacHandler` and the scrambled cop0 state in `DisableDmac`).
-    #[test]
-    fn sce_sif_exit_cmd_matches() {
-        covered(
-            ee::s15::f_00425fb8__generated,
-            sce_sif_exit_cmd,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 1_322_003, 4);
-                c.pc = 0x0042_5fb8;
-                c.bus
-                    .write32(0x0052_bcd4, seed.wrapping_mul(0x9e37_79b9) | 1);
-                c.bus
-                    .write32(0x0045_517c, seed.wrapping_mul(0x5bd1_e995) | 1);
-            },
-        );
-    }
-
     /// `sceSifRpc_GetFPacket`: divisor/dividend classes, including 0, with
     /// LO/HI compared (the `div` writes both).
     #[test]
@@ -8135,73 +7700,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Packet words the SIF sends read: nonzero with nonzero low bytes.
-    pub(crate) fn send_words(c: &mut Cpu, base: u32, seed: u32) {
-        for (i, off) in [0x14u32, 0x1c, 0x20, 0x24, 0x28].iter().enumerate() {
-            c.bus.write32(
-                base + off,
-                0x0101_0100
-                    + seed
-                        .wrapping_mul(0x9e37_79b9)
-                        .wrapping_add(i as u32 * 0x110),
-            );
-        }
-    }
-
-    /// `sceSifRpc_RetrySendAlarm`: the retry packet goes out through the
-    /// real send (length 8..64: packet fill, always succeeding here).
-    #[test]
-    fn retry_send_matches() {
-        covered(
-            ee::s15::f_004267c0__generated,
-            sce_sif_rpc_retry_send_alarm,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 1_361_001, 1);
-                c.pc = 0x0042_67c0;
-                c.g[A2][0] = (DATA + 0x300) as u64;
-                c.bus.write32(DATA + 0x324, 0x0202_0200 + seed);
-                c.bus.write32(DATA + 0x328, 0x0303_0300 + seed);
-                // Length digit: small packet fills, all succeeding.
-                c.bus.write32(DATA + 0x32c, [8, 12, 64][seed as usize % 3]);
-            },
-        );
-    }
-
-    /// `sceSifRpc_RetrySendAlarm` with the send forced to fail: the alarm
-    /// arm runs the real `iSetAlarm`.
-    #[test]
-    fn retry_send_fail_matches() {
-        hook_send_fakes();
-        covered(
-            ee::s15::f_004267c0__generated,
-            sce_sif_rpc_retry_send_alarm,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 1_361_002, 1);
-                c.pc = 0x0042_67c0;
-                c.g[A2][0] = (DATA + 0x300) as u64;
-                c.bus.write32(DATA + 0x324, 0x0202_0200 + seed);
-                c.bus.write32(DATA + 0x328, 0x0303_0300 + seed);
-                c.bus.write32(DATA + 0x32c, 12);
-                c.bus.write32(SEND_CMD_GATE, GATE_MAGIC);
-                c.bus.write32(SEND_RESULT, 0);
-            },
-        );
-    }
-
-    /// Pool struct shared by the `GetFPacket`/`GetFPacket2` fixtures: count
-    /// 3, all words nonzero with nonzero low bytes.
-    pub(crate) fn sif_pool(c: &mut Cpu, base: u32, seed: u32) {
-        for i in 0..10 {
-            c.bus.write32(
-                base + 4 * i,
-                0x0101_0100 + seed.wrapping_mul(0x5bd1_e995).wrapping_add(i * 0x111),
-            );
-        }
-        c.bus.write32(base + 0x20, 3);
-    }
-
     /// Real packets for the packet pool at `pool`: free packets at `DATA +
     /// 0x1000` (four of 0x40 bytes; the next one from `seed`), fixed
     /// packets at `DATA + 0x2000` (three), every packet word nonzero so the
@@ -8218,68 +7716,6 @@ pub(crate) mod tests {
         for i in 0..0x30u32 {
             c.bus.write32(DATA + 0x2000 + 4 * i, 0x6b6b_0000 + 4 * i);
         }
-    }
-
-    /// `sceSifRpc_RequestRData`: flag bit 2 clear takes `GetFPacket`,
-    /// set takes `GetFPacket2` (index `word >> 16`: 0 and 2 in range of
-    /// the count, 9 past it); the reply then goes out through the real
-    /// send.
-    #[test]
-    fn request_rdata_matches() {
-        covered(
-            ee::s15::f_00426820__generated,
-            sce_sif_rpc_request_rdata,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 1_361_003, 1);
-                c.pc = 0x0042_6820;
-                c.g[A0][0] = (DATA + 0x300) as u64;
-                c.g[A1][0] = (DATA + 0x100) as u64;
-                sif_pool(c, DATA + 0x100, seed);
-                real_pool(c, DATA + 0x100, seed);
-                // Bit digit crossed with the pool-word index digit.
-                let bit = [0, 4, 4][seed as usize % 3];
-                let idx = [0, 2, 9][seed as usize / 3 % 3];
-                c.bus
-                    .write32(DATA + 0x310, ((idx << 16) | bit | 0x0101) as u32);
-                // Send-setup words: inline size, small lengths.
-                send_words(c, DATA + 0x300, seed);
-                c.bus.write32(DATA + 0x320, 0x40);
-                c.bus
-                    .write32(DATA + 0x328, [8, 12, 64][seed as usize / 9 % 3]);
-            },
-        );
-        // The pool's own splits (index == count takes the free-packet
-        // arm) are covered by the `GetFPacket2` tests; the request arms
-        // here end in the real send, whose fake call charges vary.
-    }
-
-    /// `sceSifRpc_RequestRData` with the send forced to fail: the alarm
-    /// arm runs the real `iSetAlarm`.
-    #[test]
-    fn request_rdata_fail_matches() {
-        hook_send_fakes();
-        covered(
-            ee::s15::f_00426820__generated,
-            sce_sif_rpc_request_rdata,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 1_361_004, 1);
-                c.pc = 0x0042_6820;
-                c.g[A0][0] = (DATA + 0x300) as u64;
-                c.g[A1][0] = (DATA + 0x100) as u64;
-                sif_pool(c, DATA + 0x100, seed);
-                real_pool(c, DATA + 0x100, seed);
-                let bit = [0, 4][seed as usize % 2];
-                c.bus
-                    .write32(DATA + 0x310, ((2 << 16) | bit | 0x0101) as u32);
-                send_words(c, DATA + 0x300, seed);
-                c.bus.write32(DATA + 0x320, 0x40);
-                c.bus.write32(DATA + 0x328, 12);
-                c.bus.write32(SEND_CMD_GATE, GATE_MAGIC);
-                c.bus.write32(SEND_RESULT, 0);
-            },
-        );
     }
 
     /// Gate + reply packet for the `GetPacket` fake below.
@@ -9085,135 +8521,5 @@ pub(crate) mod tests {
         );
     }
 
-    /// Gate + poll countdown for the `GetReg` fake below (per-machine
-    /// words; other tests' machines read 0 here, so their runs fall back
-    /// to the slot body).
-    pub(crate) const INIT_GATE: u32 = DATA + 0x6500;
-
-    pub(crate) const INIT_POLL_N: u32 = DATA + 0x6504;
-
-    /// `sceSifGetReg` with the gate set: the bring-up read reports no
-    /// peer (enter the poll), the poll answers 0 `INIT_POLL_N` times then
-    /// sets the ready bit, the post-poll read reports a fixed value.
-    /// Anywhere else (or with the gate clear): the slot body.
-    pub(crate) fn fake_init_get_reg(c: &mut Cpu) {
-        if c.bus.read32(INIT_GATE) != GATE_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_init_get_reg),
-                ee::s15::f_004241b0__generated,
-            );
-        }
-        let ra = c.g[RA][0] as u32;
-        if ra == 0x0042_5ee4 {
-            c.g[V0][0] = 0;
-        } else if ra == 0x0042_5f38 {
-            let n = c.bus.read32(INIT_POLL_N);
-            if n > 0 {
-                c.bus.write32(INIT_POLL_N, n - 1);
-                c.g[V0][0] = 0;
-            } else {
-                c.g[V0][0] = 0x20000;
-            }
-        } else if ra == 0x0042_5f4c {
-            c.g[V0][0] = 0x37;
-        } else {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_init_get_reg),
-                ee::s15::f_004241b0__generated,
-            );
-        }
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    pub(crate) fn hook_init_fake() {
-        fakes::hook(
-            std::ptr::addr_of_mut!(ee::s15::OVERRIDE_004241B0),
-            fake_init_get_reg,
-            fakes::prev_cell(fake_init_get_reg),
-        );
-    }
-
-    /// `sceSifInitCmd` with the init flag set: the short exit restores
-    /// the interrupt state. No traps on the path, so the total pins it.
-    #[test]
-    fn init_cmd_short_matches() {
-        let setup = &|c: &mut Cpu, seed: u32| {
-            machine(c, seed, 1_362_010, 0);
-            c.pc = 0x0042_5d38;
-            c.bus.write32(0x0045_0000 + 0x517c, 0x0101_0100 + seed);
-        };
-        check_paths(
-            ee::s15::f_00425d38__generated,
-            sce_sif_init_cmd,
-            SEEDS,
-            &[34],
-            setup,
-        );
-        let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..SEEDS {
-            let mut c = fresh();
-            setup(&mut c, seed);
-            let before = c.cycles;
-            run_generated(&mut c, ee::s15::f_00425d38__generated);
-            seen.insert(c.cycles - before);
-        }
-        assert_eq!(seen.len(), 1, "paths seen: {seen:?}");
-    }
-
-    /// `sceSifInitCmd` with the flag clear: the full bring-up runs over
-    /// the game's SIF state (nonzero before, so the table clears show),
-    /// ending in the real `SendCmd`. The `GetReg` fake steers the peer
-    /// poll; with it off (every fourth seed) the syscall answers nonzero
-    /// and the peer-already-up arm (0x425eec) runs.
-    #[test]
-    fn init_cmd_full_matches() {
-        hook_init_fake();
-        let setup = &|c: &mut Cpu, seed: u32| {
-            machine(c, seed, 1_362_011, 1);
-            c.pc = 0x0042_5d38;
-            c.bus.write32(0x0045_0000 + 0x517c, 0);
-            for i in 0..0x70u32 {
-                c.bus.write32(0x0052_bcc0 + 4 * i, 0x5d5d_0000 ^ (4 * i));
-            }
-            if seed % 4 != 3 {
-                c.bus.write32(INIT_GATE, GATE_MAGIC);
-            }
-            c.bus.write32(INIT_POLL_N, 1 + seed % 3);
-        };
-        check_paths(
-            ee::s15::f_00425d38__generated,
-            sce_sif_init_cmd,
-            SEEDS,
-            &[536, 766, 823, 824, 828],
-            setup,
-        );
-    }
-
-    driven!(init_cmd_driven, sce_sif_init_cmd);
-
     driven!(init_cmd_generated_driven, ee::s15::f_00425d38__generated);
-
-    /// `sceSifInitCmd` with events due: deliveries in the table loops
-    /// and the peer poll deliver inline on both sides.
-    #[test]
-    fn init_cmd_events() {
-        hook_init_fake();
-        check_events(
-            init_cmd_generated_driven,
-            init_cmd_driven,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 1_362_012, 0);
-                c.pc = 0x0042_5d38;
-                c.bus.write32(0x0045_0000 + 0x517c, 0);
-                c.bus.write32(INIT_GATE, GATE_MAGIC);
-                c.bus.write32(INIT_POLL_N, 2);
-                c.g[T2][0] = 12;
-                schedule(c, &mut r, seed, 0x0042_5d38)
-            },
-        );
-    }
 }

@@ -80,21 +80,6 @@ pub fn snd_mutex_unlock(c: &mut Cpu) {
     ret(c);
 }
 
-/// `void EAThread_Yield(ms)` (0x3e5398): with `ms == 0` it rotated the ready queue of the
-/// thread's priority, which with one job at a time changes nothing: it is a place where due
-/// events are delivered. A sleep (`ms != 0`) is `THREAD_yieldticks`.
-pub fn ea_thread_yield(c: &mut Cpu) {
-    if c.g[A0][0] as u32 != 0 {
-        return crate::game::ealib::seg_2dcae8::ea_thread_yield(c);
-    }
-    if c.cycles >= c.next_event {
-        let pc = c.pc;
-        c.event();
-        c.pc = pc;
-    }
-    ret(c);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,7 +3,8 @@
 Goal: the game is `loop { tasks(); main_frame(); }` in typed Rust. No register-file
 continuations, no guest stack frames as storage for locals, no kernel thread, semaphore or alarm
 services, no guest-RAM mutex structs. The branch stack is #127 (no host threads) → #129
-(milestone A) → #131 (B) → #133 (C), merged in that order.
+(milestone A) → #131 (B) → #133 (C1, C2), merged in that order; C3 (the kernel deleted) is
+`feat/native-c3`.
 
 History in one paragraph: the kernel used to run the game's seven threads as coroutines, then as
 nested calls that unwound at registered waits, then as native "tasks" and "step threads". All of
@@ -15,7 +16,7 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 - **Time model: new.** Native code charges no cycles. One call of the main frame function is one
   VSync; game time is frames over the game rate. Code that is still register-level keeps the
   cycle counter, advanced by a fixed budget per frame, for the remaining cycle-based consumers
-  (SPU2, timers, alarms).
+  (SPU2, timers).
 - **The gate is re-baselined per step**, old copies kept in `target/gate/base/` (`ds1-*.bin`),
   said in the PR. Equivalence is judged by the nine events, the eight scenarios, the replay
   without a halt, and screenshots.
@@ -64,20 +65,24 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 | B (#131) | VSync, SND and the worker are jobs; eight interrupt handlers are Rust; `PollSema` for jobs is a direct count check (1.1M → 1.7k syscalls per race run); SIF RPC is typed and direct (CreateSema 158 → 29). | ✅ |
 | C1 (#133) | EA/SND mutexes and `EAThread_Yield` native (per race run `GetThreadId` 213k → 12, `SignalSema` 85k → 4.7k, `WaitSema` 82k → 1.5k, `RotateThreadReadyQueue` 21k → 0). | ✅ |
 | C2 (#133) | The sound driver's link to the IOP is direct: `sceSifSetDma`/`DmaStat` through the hook (no syscall), `SND_SifSetDma`, `SND_SifDmaStartNext` typed (the upload command is answered by the native driver, no packet), and the driver's replies (tick, upload done) are queued natively and delivered to a Rust `SND_SifCmdHandler` when interrupts are on (no packet, SIF DMA or DMAC interrupt). libpad has no SIF traffic left to move: the pad buffers are written into guest RAM by the machine each VBlank, and `libpad_SendActDma` goes through the typed `sceSifSetDma`. With the recompiled IOP (`SSX3_IOP=1`, `SSX3_SND=iop`) the hooks decline and the packet path runs. | ✅ `SSX3_EVENT=ARA1`, 1600 frames: SIF command packets to the machine 451 → 3, IOP→EE packets 2867 → 1; audio unchanged in kind (25.8 s of non-silent output). Nine events and eight scenarios clean; gate re-baselined (old copy `ds1-c1.bin`). |
-| C3 | Delete the kernel. | ⬜ |
+| C3 | The kernel users are native Rust in the new crate `ssx3-game-sys` (153 functions: the execution manager's frame handshake, the graphics manager's kick, libcdvd, the EA file layer and EA threads, sceFs and the malloc lock, libmc, libusbkb, libkernel's setup, the SND driver's setup): semaphores are counters in typed machine state (`Cpu::state`, `Cpu::wake`) or nothing (locks), threads are jobs (`Hooks::start_job`), handlers are routed by `Hooks::add_handler`/`remove_handler`/`irq_enable`, the kick is `Hooks::kick`. The kernel's thread, semaphore, alarm and handler services, the `Thread`/`Context`/`Sema`/`Alarm` records, the scheduler remains, inert threads and the custom syscall table are deleted; those syscalls halt. Boundary oracle across the kernel boundary: `fakes::boundary_mapped` with `kernel_map`. | ✅ Per race run (`SSX3_EVENT=ARA1`, 1600 frames) the syscalls went from 13.6k (`SignalSema` 4689, `iSignalSema` 3103, `PollSema` 1655, `WaitSema` 1531, `ReferThreadStatus` 71, `CreateSema` 29, `CreateThread`/`StartThread` 7, `AddIntcHandler` 6, ...) to init and hardware settings only: `SetGsCrt` 1, `InitMainThread` 1, `InitHeap` 1, `EndOfHeap` 3, `GetOsdConfigParam` 7, the SIF registers 23, `GsPutIMR` 1, `Deci2Call` 1, and `FlushCache` 2422 (the SND thread's register-level pass). Nine events and eight scenarios clean; the gate re-baselined (old copy `ds1-c2.bin`; 161 bytes differ: kernel id words, thread/semaphore parameter blocks, stack leftovers). |
 
-## What is left of the kernel (per race run)
+## What is left of the kernel
 
-The frame handshakes between jobs and handlers (`SignalSema`/`iSignalSema`/`WaitSema` of the
-VSync, kick and SND semaphores, about 10k each), `CreateSema`/`DeleteSema` (29), thread creation
-and start for the four job threads, interrupt handler registration, alarms (kept: libgraph's
-`sceGsSyncPath` and `sceDmaPause` use them for timeouts and their tests drive them), `PollSema` for
-main's frame drain. They belong to the register-level `PS2ExecMan`, `PS2GraphicsMan_EndFrame`, the
-SND library and libcdvd / the EA file layer; the semaphores go when those are typed. The `Thread`
-and `Context` records stay as the thread API's id registry until then.
+`ssx3-ps2/src/kernel.rs` keeps the job registry and the frame poll (`run_steps`, re-polled while
+`Cpu::wake` was called), the interrupt routing to the native handlers (`register_native_handler`,
+`run_handler`), nested guest calls for the DMA kick (`run_guest`), the boot thread's stack and
+heap (`InitMainThread`, `InitHeap`, `EndOfHeap`) and the syscalls that are hardware or firmware
+settings (`SetGsCrt`, `GsPutIMR`, `SetVSyncFlag`, the SIF registers, the OSD configuration,
+`FlushCache` as a no-op). Uncovered paths that halt with a message: the online stack
+(`DirtyRpc_Startup` when the IOP answers, `ssx_InstallPowerOffHandler` with `dev9` loaded), a USB
+keyboard that is present (its handler 0x40cf88 has no native version), `libcdvd`/`libmc` delay
+spins and `sceSifRpc` resends (they waited on alarms), `EAThread_Destroy`/`WaitForExit`/`Exit`,
+a callback wait of `PS2ExecMan_RunCallbackSync` with no count, the `SSX3_NATIVE_KICK=0` and
+emulated-GS kick paths.
 
-Order that works: type the caller (keeping the RAM layout the readers still see), then replace
-its semaphore with a flag or a direct call behind a gate re-baseline, then delete the handler.
+Next: the interrupt routing and the remaining syscalls become typed calls of the hardware model
+(the hardware milestone); the register-level SND pass (`FlushCache`) is typed with the SND library.
 
 ## Verification
 

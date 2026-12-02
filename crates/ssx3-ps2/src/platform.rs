@@ -58,8 +58,6 @@ pub const HOOKS: Hooks = Hooks {
     jump_out: crate::machine::jump_out,
     fatal: crate::machine::fatal,
     miss: crate::machine::miss,
-    poll_sema: crate::kernel::poll_sema_hook,
-    signal_sema: crate::kernel::signal_sema_hook,
     thread_id: crate::kernel::thread_id_hook,
     sif_rpc: crate::sif::native_rpc,
     kick: crate::kick::kick_hook,

@@ -126,18 +126,11 @@ pub fn compare_schedule(a: &Cpu, b: &Cpu, hard: &mut Vec<String>) {
             ));
         }
     }
-    for (name, generated, hand) in [
-        (
-            "next_alarm",
-            ssx3_ps2::kernel::next_alarm(a),
-            ssx3_ps2::kernel::next_alarm(b),
-        ),
-        (
-            "next_timer",
-            ma.hw.next_timer_event(),
-            mb.hw.next_timer_event(),
-        ),
-    ] {
+    for (name, generated, hand) in [(
+        "next_timer",
+        ma.hw.next_timer_event(),
+        mb.hw.next_timer_event(),
+    )] {
         if generated != hand {
             hard.push(format!(
                 "{name} after the run (generated {generated:?}, hand {hand:?})"

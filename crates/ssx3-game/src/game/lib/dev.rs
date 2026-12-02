@@ -2924,41 +2924,9 @@ pub(crate) mod tests {
 
     driven!(sce_gs_sync_path_hand_driven, sce_gs_sync_path);
 
-    /// `sceDmaPause` (0x3fe5c8): as an alarm callback it pauses the channel
-    /// whose CHCR address is the alarm id (its first argument), clearing STR.
-    pub(crate) const DMA_PAUSE: u32 = 0x003f_e5c8;
-
-    /// `sceGsResetPath` (0x3fdab0): as an alarm callback it resets VIF1
-    /// (FBRST.RST empties the FIFO) and streams `RESET_PACKET` back in.
-    pub(crate) const GS_RESET_PATH: u32 = 0x003f_dab0;
-
-    /// VIF1 and GIF DMA channel control registers: the alarm ids of the
-    /// pauses (`sceDmaPause` reads its channel from the id).
-    pub(crate) const VIF1_CHCR: u32 = 0x1000_9000;
-    pub(crate) const GIF_CHCR: u32 = 0x1000_a000;
-
     /// VIF1 FBRST (bit 2 STP stalls the VIF) and the VIF1 FIFO.
     pub(crate) const VIF1_FBRST: u32 = 0x1000_3c10;
     pub(crate) const VIF1_FIFO: u32 = 0x1000_5000;
-
-    /// Alarm id of the path reset (any id the pauses do not use).
-    pub(crate) const RESET_ALARM: u32 = 0x0000_0101;
-
-    /// Queue a kernel alarm `delay` cycles from now that runs `callback`
-    /// with the alarm id `id` as its first argument.
-    pub(crate) fn alarm_in(c: &mut Cpu, id: u32, callback: u32, delay: u64) {
-        let due = c.cycles + delay;
-        let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-        m.kernel.alarms.insert(
-            id as i32,
-            ssx3_ps2::kernel::Alarm {
-                callback,
-                arg: 0,
-                gp: crate::difftest::GAME_GP,
-                due,
-            },
-        );
-    }
 
     /// A transfer in flight on DMA channel `ch` (STR set; the model runs a
     /// transfer the moment CHCR is written, so only a pause clears it).
@@ -2997,30 +2965,23 @@ pub(crate) mod tests {
                 let delay = 60 + 40 * (seed / 12 % 8) as u64;
                 let q = (r.next_u32() as u128) << 96 | 0x0123_4567_89ab_cdef;
                 let mode = schedule(c, &mut r, seed, 0x003f_db18);
-                if band == 0 || band == 3 {
-                    channel_busy(c, 1);
-                }
-                if band == 1 || band == 3 {
-                    channel_busy(c, 2);
-                }
-                if band == 2 || band == 3 {
-                    vif1_fifo_stalled(c, q);
-                }
+                // A busy stage only for the non-blocking check: there are no kernel alarms
+                // left to pause the channels or reset the path while a blocking wait spins.
                 if mode == Events::Off {
+                    if band == 0 || band == 3 {
+                        channel_busy(c, 1);
+                    }
+                    if band == 1 || band == 3 {
+                        channel_busy(c, 2);
+                    }
+                    if band == 2 || band == 3 {
+                        vif1_fifo_stalled(c, q);
+                    }
                     c.g[A0][0] = 1;
                     return mode;
                 }
+                let _ = delay;
                 c.g[A0][0] = 0;
-                match band {
-                    0 => alarm_in(c, VIF1_CHCR, DMA_PAUSE, delay),
-                    1 => alarm_in(c, GIF_CHCR, DMA_PAUSE, delay),
-                    2 => alarm_in(c, RESET_ALARM, GS_RESET_PATH, delay),
-                    _ => {
-                        alarm_in(c, VIF1_CHCR, DMA_PAUSE, delay);
-                        alarm_in(c, GIF_CHCR, DMA_PAUSE, delay + 80);
-                        alarm_in(c, RESET_ALARM, GS_RESET_PATH, delay + 160);
-                    }
-                }
                 mode
             },
         );

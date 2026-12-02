@@ -15,11 +15,10 @@
 //!
 //! In native mode the sink draws every kicked chain, so the kicks complete
 //! without running (`frame_sink::skip_chain`). Here no chain is kicked at
-//! all: a signal of the kick semaphore runs the step right away (the thread
-//! would preempt the signalling thread) and phases 1 and 2 complete in it.
-//! A signal from an interrupt handler (the VBlank flip) runs after the
-//! handlers, as the thread would. The guest thread stays blocked on the
-//! semaphore. `SSX3_NATIVE_KICK=0` keeps the guest thread.
+//! all: a queued frame (`EndFrame`'s `Hooks::kick`) runs the step right away
+//! and phases 1 and 2 complete in it. A kick from an interrupt handler (the
+//! VBlank flip) runs after the handlers, as the thread did. There is no guest
+//! thread and no semaphore.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -50,29 +49,6 @@ fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     crate::frame_sink::native()
         && *ON.get_or_init(|| ssx3_core::config::var("SSX3_NATIVE_KICK").map_or(true, |v| v != "0"))
-}
-
-/// The GraphicsMan if `id` is its kick semaphore and the kick is native.
-fn kick_gm(c: &mut Cpu, id: i32) -> Option<u32> {
-    if !on() {
-        return None;
-    }
-    let g = c.bus.read32(addr::GM_PTR);
-    (g != 0 && c.bus.read32(g + gm::KICK_SEMA) as i32 == id).then_some(g)
-}
-
-/// `SignalSema` / `iSignalSema(id)`: true if this took the signal (the kick
-/// semaphore, native mode).
-pub fn on_signal(c: &mut Cpu, id: i32, interrupt: bool) -> bool {
-    let Some(g) = kick_gm(c, id) else {
-        return false;
-    };
-    if interrupt {
-        PENDING.fetch_add(1, Ordering::Relaxed);
-    } else {
-        step(c, g);
-    }
-    true
 }
 
 /// `Hooks::kick`: the graphics manager's kick without a semaphore. A queued frame

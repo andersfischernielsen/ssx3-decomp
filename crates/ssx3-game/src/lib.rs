@@ -170,15 +170,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v
 }
 
-/// Threads that only park on a semaphore nobody signals any more (their
-/// libraries are native): `StartThread` of them does nothing.
-pub const INERT_THREAD_ENTRIES: &[u32] = &[
-    0x0042_4aa0, // libkernl_IntrHelperThread
-    0x003e_3be0, // EAFile_CdReadThread
-    0x0040_09a8, // libcdvd_CallbackThread
-    0x0038_2740, // Renderer_DmaKickThreadEntry
-];
-
 /// Install the replacements (call once at boot, before guest code runs).
 /// `SSX3_NO_OVERRIDES=1` keeps the generated bodies everywhere (A/B checks);
 /// `SSX3_OVERRIDES=addr,addr` installs only the listed ones,

@@ -714,11 +714,7 @@ pub(crate) mod table {
 
     pub const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 
-    pub const WAIT_SEMA: u32 = 0x0042_3de0;
-
     pub const WAKEUP_THREAD: u32 = 0x0042_3cd0;
-
-    pub const SLEEP_THREAD: u32 = 0x0042_3cc0;
 
     pub const STR_HASH: u32 = 0x0031_7670;
 

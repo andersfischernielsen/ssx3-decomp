@@ -2,30 +2,20 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi;
-use crate::abi::r32;
 use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
 use crate::call::tail_wrapper;
 use crate::call::Callee;
-use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Target;
-use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::ai::rider::gp_at;
 pub(crate) use crate::game::dirtysock::tagsunk::lw;
-pub(crate) use crate::game::fe::feasyncfile::lh_r;
-pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
-pub(crate) use crate::game::fe::feasyncfile::lw_r;
-pub(crate) use crate::game::fe::feasyncfile::sw_r;
-pub(crate) use crate::game::fe::festateload::at as at_2;
 pub(crate) use crate::game::intersect::riderspheretree::sw_reg;
 pub(crate) use crate::game::movie::movieplayer::gp;
-pub(crate) use crate::game::render::particle::at;
-pub(crate) use crate::game::scripter::ssxscriptengine::p_2 as p;
 pub(crate) use crate::game::wscript::wscriptman::p as p_2;
 use crate::guest::Addr;
 use ssx3_ee as ee;
@@ -59,40 +49,13 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         vu0_set_signed_unit_vector,
         "VU0_SetSignedUnitVector",
     ),
-    (
-        0x0031_a6b8,
-        ssx_app_set_main_thread_priority,
-        "SSXApp_SetMainThreadPriority",
-    ),
-    (0x0031_a9d8, ps2_exec_man_v11, "PS2ExecMan_v11"),
-    (0x0031_aa18, ps2_exec_man_v12, "PS2ExecMan_v12"),
-    (0x0031_aac8, ps2_exec_man_v05, "PS2ExecMan_v05"),
-    (0x0031_ab10, ps2_exec_man_v14, "PS2ExecMan_v14"),
-    (
-        0x0031_ac08,
-        ps2_exec_man_vsync_thread,
-        "PS2ExecMan_VSyncThread",
-    ),
-    (
-        0x0031_ac60,
-        ps2_exec_man_worker_thread,
-        "PS2ExecMan_WorkerThread",
-    ),
-    (0x0031_acd8, ps2_exec_man_v09, "PS2ExecMan_v09"),
-    (0x0031_ad00, ps2_exec_man_v10, "PS2ExecMan_v10"),
     (0x0031_ad18, ssx_clear_tray_opened, "ssx_ClearTrayOpened"),
     (
         0x0031_a490,
         ps2_exec_man_vblank_end_intc,
         "PS2ExecMan_VBlankEndIntc",
     ),
-    (0x0031_aa58, ps2_exec_man_wait_frame, "PS2ExecMan_WaitFrame"),
     (0x0031_ad20, ssx_cd_tray_callback, "ssx_CdTrayCallback"),
-    (
-        0x0031_abd0,
-        ps2_exec_man_vblank_signal,
-        "PS2ExecMan_VBlankSignal",
-    ),
     (0x0032_0058, mem_heap_memalign, "MEM_HeapMemalign"),
     (0x0032_00c0, mem_heap_free, "MEM_HeapFree"),
     (0x0025_6188, ssx_mount_slus_ovf_big, "ssx_MountSlusOvfBig"),
@@ -101,18 +64,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0031_9718, ssx_load_iop_module, "ssx_LoadIopModule"),
     (0x0031_97d0, ssx_load_msifrpc, "ssx_LoadMsifrpc"),
     (
-        0x0031_9930,
-        ssx_install_power_off_handler,
-        "ssx_InstallPowerOffHandler",
-    ),
-    (0x0031_a6d8, ps2_exec_man_init, "PS2ExecMan_Init"),
-    (
         0x0031_7478,
         ps2_exec_man_set_callback,
         "PS2ExecMan_SetCallback",
     ),
-    (0x0031_a920, ps2_exec_man_v03, "PS2ExecMan_v03"),
-    (0x0031_aaf0, ps2_exec_man_wait_sema, "PS2ExecMan_WaitSema"),
     (
         0x0032_09c0,
         ps2_exec_man_forward_slot05,
@@ -152,11 +107,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0031_a308, vu0_save_context, "VU0_SaveContext"),
     (0x0031_a3c0, vu0_restore_context, "VU0_RestoreContext"),
-    (
-        0x0031_ab30,
-        ps2exec_run_callback_sync,
-        "PS2ExecMan_RunCallbackSync",
-    ),
     (0x0031_abc0, ps2_exec_man_v07_0031abc0, "PS2ExecMan_v07"),
     (
         0x0031_abc8,
@@ -170,9 +120,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::ai::rider::callee::VU0_RESTORE_CONTEXT;
-    pub(crate) use crate::game::ai::rider::callee::VU0_SAVE_CONTEXT;
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::MEM_REPORT_POOL_STAT0;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::MEM_REPORT_POOL_STAT1;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::MEM_REPORT_POOL_STAT2;
@@ -180,8 +127,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::dirtysock::tagsunk::callee::MEM_REPORT_POOL_STAT4;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::MEM_REPORT_POOL_STAT5;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::MEM_REPORT_POOL_STAT6;
-
-    pub(crate) use crate::game::fe::festateload::callee::I_SIGNAL_SEMA;
 
     pub(crate) use crate::game::fe::festatetrophyroom::callee::DL_HEAP_USABLE_SIZE;
 
@@ -230,9 +175,6 @@ pub(crate) mod g {}
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
 pub(crate) mod table {
 
-    pub(crate) use crate::game::ai::computer::table::SLEEP_THREAD;
-
-    pub(crate) use crate::game::ai::computer::table::WAIT_SEMA;
     pub(crate) use crate::game::ai::computer::table::WAKEUP_THREAD;
 }
 
@@ -427,61 +369,6 @@ pub fn mem_get_pool_block_size(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // VU0 context.
 
-/// `void PS2ExecMan_v12(MemBlockMan* self)` (0x31aa18): save the VU0 context
-/// into the block manager's area at `self+0x14080` when its flag at
-/// `self+0x14048` is set.
-pub fn ps2_exec_man_v12(c: &mut Cpu) {
-    guest(c, |c| -> Flow {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = 0x1_0000;
-        c.g[V0][0] = sx(r32(c, A1).wrapping_add(r32(c, V0)));
-        c.g[V1][0] = c.lw(at(c, V0, 0x4048));
-        let empty = c.g[V1][0] == 0;
-        frame.restore_ra(c, 0);
-        if !empty {
-            c.cycles += 5;
-            c.g[A0][0] = 0x1_0000;
-            c.g[A0][0] |= 0x4080;
-            c.g[A0][0] = sx(r32(c, A1).wrapping_add(r32(c, A0)));
-            callee::VU0_SAVE_CONTEXT.call(c, 0x0031_aa48)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void PS2ExecMan_v11(MemBlockMan* self)` (0x31a9d8): restore the VU0
-/// context from `self+0x14080` under the same flag.
-pub fn ps2_exec_man_v11(c: &mut Cpu) {
-    guest(c, |c| -> Flow {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = 0x1_0000;
-        c.g[V0][0] = sx(r32(c, A1).wrapping_add(r32(c, V0)));
-        c.g[V1][0] = c.lw(at(c, V0, 0x4048));
-        let empty = c.g[V1][0] == 0;
-        frame.restore_ra(c, 0);
-        if !empty {
-            c.cycles += 5;
-            c.g[A0][0] = 0x1_0000;
-            c.g[A0][0] |= 0x4080;
-            c.g[A0][0] = sx(r32(c, A1).wrapping_add(r32(c, A0)));
-            callee::VU0_RESTORE_CONTEXT.call(c, 0x0031_aa08)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void MEM_PoolFree(void* block)` (0x319f68): find the pool whose base lies
 /// below `block` within the size class's address range and push the block
 /// onto that pool's free list. Blocks outside every range are ignored.
@@ -620,93 +507,8 @@ pub fn ssx_clear_tray_opened(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// The `gp`-relative game global holding the main thread handle
-/// (`D_004A3ECC`).
-pub(crate) const APP_MAIN_THREAD_GP: u32 = 0x0ddc;
-
 // ---------------------------------------------------------------------------
 // SSXApp_SetMainThreadPriority / PS2ExecMan_v14.
-
-/// `void SSXApp_SetMainThreadPriority(void)` (0x31a6b8): set the app thread's
-/// priority to 0x65 (`ChangeThreadPriority(handle, 0x65)`).
-pub fn ssx_app_set_main_thread_priority(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A0][0] = c.lw(r32(c, GP).wrapping_add(APP_MAIN_THREAD_GP));
-        frame.save_ra(c, 0);
-        c.g[A1][0] = 0x65;
-        call_ptr(c, 0x0042_3c30, 0x0031_a6cc)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void PS2ExecMan_v14(void)` (0x31ab10): hand the semaphore at `self + 0xc`
-/// over (`SignalSema`), then sleep forever (`SleepThread`) — the idle routine
-/// of a thread. The `0x31ab30` tail call the compiler left after the loop is
-/// unreachable (it emitted `li t0, 1` before the branch), so the loop below is
-/// the whole body; a thread switch requested by the event hook unwinds it.
-pub fn ps2_exec_man_v14(c: &mut Cpu) {
-    guest(c, |c: &mut Cpu| -> Flow {
-        c.cycles += 4;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.lw(r32(c, A0).wrapping_add(0xc));
-        call_ptr(c, 0x0042_3dc0, 0x0031_ab20)?;
-        loop {
-            c.cycles += 4;
-            call_ptr(c, 0x0042_3cc0, 0x0031_ab28)?;
-            if event_due(c) {
-                deliver_event_here(c, 0x0031_ab20);
-            }
-        }
-    })
-}
-
-/// `void PS2ExecMan_v05(PS2ExecMan* self)` (0x31aac8): release the exec
-/// manager's semaphore (`+0x18`) if it holds one (`+0x1c`).
-pub fn ps2_exec_man_v05(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(at_2(abi::arg(c, 0), 0x1c)).lw(c);
-        let held = c.g[V0][0];
-        frame.restore_ra(c, 0);
-        if held != 0 {
-            c.cycles += 3;
-            c.g[A0][0] = Addr(at_2(abi::arg(c, 0), 0x18)).lw(c);
-            call_ptr(c, callee::I_SIGNAL_SEMA, 0x0031_aae4)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void PS2ExecMan_v09(PS2ExecMan* self, int value)` (0x31acd8): store
-/// `value` in the manager's +0x14048 word and release the semaphore at_2
-/// +0x14044.
-pub fn ps2_exec_man_v09(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = 0x1_0000;
-        frame.save_ra(c, 0);
-        c.g[V1][0] = sx(abi::arg(c, 0).wrapping_add(0x1_0000));
-        let base = c.g[V1][0] as u32;
-        let value = c.g[A1][0];
-        Addr(at_2(base, 0x4048)).sw(c, value);
-        c.g[A0][0] = Addr(at_2(base, 0x4044)).lw(c);
-        call_ptr(c, callee::I_SIGNAL_SEMA, 0x0031_acf4)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
 /// `void MEM_GetBlockSize(void* p)` (0x319B98): the pool class of `p` when it
 /// lies in one of the six memory pools, else the heap's usable size.
@@ -796,99 +598,8 @@ pub fn mem_report_pool_stats(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Engine and input.
 
-/// `void PS2ExecMan_VSyncThread(PS2ExecMan* m)` (0x31ac08): the vsync thread:
-/// wait on the manager's semaphore, tick the app's vsync callback, and loop
-/// while the shutdown flag at `+0x20` is still clear. The event check at the
-/// loop back edge re-enters the function at 0x31ac20, so this port accepts
-/// that resume address too.
-pub fn ps2_exec_man_vsync_thread(c: &mut Cpu) {
-    loop {
-        match c.pc {
-            0x0031_ac08 => {
-                // Entry: the prologue falls straight through to the
-                // `WaitSema` block (the generator's `t` is the constant true,
-                // so 0x31ac1c/0x31ac20 are *not* run before the first wait).
-                c.cycles += 5;
-                let frame = Frame::open(c, 0x20);
-                frame.save(c, S0, 0x10);
-                frame.save_ra(c, 0);
-                c.g[S0][0] = c.g[A0][0];
-                c.pc = 0x0031_ac28;
-            }
-            // Dead fall-through block of the original (`t` is always true);
-            // only the trampoline could resume here, and it never does.
-            0x0031_ac1c => {
-                c.cycles += 1;
-                c.pc = 0x0031_ac20;
-            }
-            0x0031_ac20 => {
-                // Registers at the call: a0 = this, ra = 0x31ac28.
-                c.cycles += 2;
-                c.g[A0][0] = c.g[S0][0];
-                if callee::APP_VSYNC_CALLBACK.call(c, 0x0031_ac28).is_err() {
-                    return;
-                }
-                c.pc = 0x0031_ac28;
-            }
-            0x0031_ac28 => {
-                c.cycles += 2;
-                c.g[A0][0] = Addr(p(c, S0, 0x4034)).lw(c);
-                if call_ptr(c, table::WAIT_SEMA, 0x0031_ac30).is_err() {
-                    return;
-                }
-                c.pc = 0x0031_ac30;
-            }
-            // After the wait returns: also the resume address of a native thread
-            // (see `ssx3_ps2::kernel::register_native_entry`).
-            0x0031_ac30 => {
-                c.cycles += 3;
-                c.g[V1][0] = Addr(p(c, S0, 0x20)).lw(c);
-                if c.g[V1][0] == 0 {
-                    if back_edge_unwinds(c, 0x0031_ac20) {
-                        return;
-                    }
-                    c.pc = 0x0031_ac20;
-                } else {
-                    c.pc = 0x0031_ac3c;
-                }
-            }
-            0x0031_ac3c => {
-                c.cycles += 8;
-                c.g[A0][0] = Addr(p(c, S0, 0x10)).lw(c);
-                if call_ptr(c, table::WAKEUP_THREAD, 0x0031_ac44).is_err() {
-                    return;
-                }
-                if call_ptr(c, table::SLEEP_THREAD, 0x0031_ac4c).is_err() {
-                    return;
-                }
-                let frame = Frame { size: 0x20 };
-                frame.restore(c, S0, 0x10);
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return;
-            }
-            pc => {
-                c.jump_out(pc, 0x0031_ac08, 0x0031_ac5c);
-                return;
-            }
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Misc small leaves.
-
-/// `int PS2ExecMan_v10(PS2ExecMan* m)` (0x0031ad00): true when the slot at
-/// `+0x14048` is idle.
-pub fn ps2_exec_man_v10(c: &mut Cpu) {
-    c.cycles += 5;
-    let base = abi::arg(c, 0).wrapping_add(0x1_0000);
-    c.g[V0][0] = 0x1_0000;
-    c.g[A0][0] = sx(base);
-    c.g[V0][0] = c.lw(base.wrapping_add(0x4048));
-    c.g[V0][0] = (c.g[V0][0] < 1) as u64;
-    abi::ret(c);
-}
 
 /// `void MEM_Init(void* arena, size_t size)` (0x319a30): initialise the main
 /// DLHeap and the small-block pools.
@@ -919,92 +630,6 @@ pub fn mem_init(c: &mut Cpu) {
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
-    })
-}
-
-/// `func_0031AC60` (0x31ac60): the PS/2 execution manager's worker thread.
-/// Sets up its frame at `this + 0x10000`, then loops: run the pending job at
-/// `+0x4048` through its vtable (`vtable[0x10]`) and clear it, post the
-/// semaphore at `+0x4044` (`0x423de0`), and while `this+0x20` is zero go round
-/// again (back-edge event check); when it is set, signal (`0x423cd0`) and free
-/// (`0x423cc0`) and return. Dispatcher-shaped: the trampoline may re-enter at
-/// the loop head after an unwind.
-pub fn ps2_exec_man_worker_thread(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc = c.pc;
-        loop {
-            match pc {
-                0x0031_ac60 => {
-                    c.cycles += 8;
-                    let frame = Frame::open(c, 0x30);
-                    c.g[V0][0] = 0x1_0000;
-                    frame.save(c, S1, 0x10);
-                    frame.save(c, S0, 0x20);
-                    c.g[S1][0] = c.g[A0][0];
-                    frame.save_ra(c, 0);
-                    c.g[S0][0] = sx(low(c, S1).wrapping_add(low(c, V0)));
-                    pc = 0x0031_ac9c;
-                }
-                0x0031_ac80 => {
-                    c.cycles += 6;
-                    c.g[A1][0] = lw_r(c, S0, 0x4048);
-                    c.g[V0][0] = Addr(low(c, A1)).lw(c);
-                    c.g[A0][0] = lh_r(c, V0, 0x10);
-                    c.g[V1][0] = lw_r(c, V0, 0x14);
-                    let target = low(c, V1);
-                    c.g[RA][0] = sx(0x0031_ac98);
-                    c.g[A0][0] = sx(low(c, A1).wrapping_add(low(c, A0)));
-                    // A job with a native async body runs on the executor; the pass
-                    // ends here and the worker takes no new pass until it is over.
-                    call_ptr(c, target, 0x0031_ac98)?;
-                    pc = 0x0031_ac98;
-                }
-                // After the job: also the resume address of a native thread.
-                0x0031_ac98 => {
-                    c.cycles += 1;
-                    sw_r(c, S0, 0x4048, 0);
-                    pc = 0x0031_ac9c;
-                }
-                0x0031_ac9c => {
-                    c.cycles += 2;
-                    c.g[RA][0] = sx(0x0031_aca4);
-                    c.g[A0][0] = lw_r(c, S0, 0x4044);
-                    call_ptr(c, 0x0042_3de0, 0x0031_aca4)?;
-                    pc = 0x0031_aca4;
-                }
-                // After the job wait: also the resume address of a native thread.
-                0x0031_aca4 => {
-                    c.cycles += 3;
-                    c.g[V1][0] = lw_r(c, S1, 0x20);
-                    if c.g[V1][0] == 0 {
-                        if back_edge_unwinds(c, 0x0031_ac80) {
-                            return Ok(());
-                        }
-                        pc = 0x0031_ac80;
-                    } else {
-                        pc = 0x0031_acb0;
-                    }
-                }
-                0x0031_acb0 => {
-                    c.cycles += 9;
-                    c.g[RA][0] = sx(0x0031_acb8);
-                    c.g[A0][0] = lw_r(c, S1, 0x10);
-                    call_ptr(c, 0x0042_3cd0, 0x0031_acb8)?;
-                    c.g[RA][0] = sx(0x0031_acc0);
-                    call_ptr(c, 0x0042_3cc0, 0x0031_acc0)?;
-                    let frame = Frame { size: 0x30 };
-                    frame.restore(c, S0, 0x20);
-                    frame.restore(c, S1, 0x10);
-                    frame.restore_ra(c, 0);
-                    frame.close(c);
-                    return Ok(());
-                }
-                _ => {
-                    c.jump_out(pc, 0x0031_ac60, 0x0031_acd4);
-                    return Ok(());
-                }
-            }
-        }
     })
 }
 
@@ -1231,169 +856,7 @@ pub fn ssx_cd_tray_callback(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // PS2ExecMan_WaitFrame (0x31aa58)
 
-/// PS2ExecMan: vtable, the frame semaphore id, the "waiting" flag.
-pub(crate) const EXEC_VT: u32 = 0x8;
-
-pub(crate) const EXEC_FRAME_SEMA: u32 = 0x18;
-
-pub(crate) const EXEC_WAITING: u32 = 0x1c;
-
-/// Virtual slots called before and after the wait.
-pub(crate) const EXEC_PRE_WAIT_SLOT: u32 = 0x58;
-
-pub(crate) const EXEC_POST_WAIT_SLOT: u32 = 0x60;
-
-/// `WaitSema` and `PollSema` (EE kernel wrappers, through the table).
-pub(crate) const WAIT_SEMA: u32 = 0x0042_3de0;
-
-pub(crate) const POLL_SEMA: u32 = 0x0042_3df0;
-
-/// `void PS2ExecMan_WaitFrame(PS2ExecMan* self)` (0x31aa58): mark the manager
-/// waiting, call its pre-wait hook (virtual slot 0x58), block on the frame
-/// semaphore, clear the flag, drain the semaphore (`PollSema` until it no
-/// longer returns the id), then call the post-wait hook (slot 0x60).
-///
-/// Dispatcher-shaped: the main thread unwinds at the frame wait (return address
-/// 0x31aa8c) and re-enters here (see `ssx3_ps2::kernel::register_native_entry`);
-/// the other call return addresses are accepted too.
-pub fn ps2_exec_man_wait_frame(c: &mut Cpu) {
-    const WAIT_RA: u32 = 0x0031_aa8c;
-    const DRAIN_LOOP: u32 = 0x0031_aa90;
-    const POST_WAIT: u32 = 0x0031_aaa0;
-    loop {
-        match c.pc {
-            0x0031_aa58 => {
-                c.cycles += 14;
-                let frame = Frame::open(c, 0x20);
-                c.g[V0][0] = 1;
-                frame.save(c, S0, 0x10);
-                frame.save_ra(c, 0);
-                c.g[S0][0] = c.g[A0][0];
-                let this = r32(c, S0);
-                Addr(this.wrapping_add(EXEC_WAITING)).sw(c, 1);
-                if virtual_call(c, EXEC_PRE_WAIT_SLOT, 0x0031_aa84).is_err() {
-                    return;
-                }
-                c.pc = 0x0031_aa84;
-            }
-            // After the pre-wait hook.
-            0x0031_aa84 => {
-                let this = r32(c, S0);
-                c.g[A0][0] = Addr(this.wrapping_add(EXEC_FRAME_SEMA)).lw(c);
-                if call_ptr(c, WAIT_SEMA, WAIT_RA).is_err() {
-                    return;
-                }
-                c.pc = WAIT_RA;
-            }
-            // After the frame wait (also the main thread's resume address).
-            WAIT_RA => {
-                let this = r32(c, S0);
-                Addr(this.wrapping_add(EXEC_WAITING)).sw(c, 0);
-                c.pc = DRAIN_LOOP;
-            }
-            DRAIN_LOOP => {
-                c.cycles += 5;
-                let this = r32(c, S0);
-                c.g[A0][0] = Addr(this.wrapping_add(EXEC_FRAME_SEMA)).lw(c);
-                if call_ptr(c, POLL_SEMA, 0x0031_aa98).is_err() {
-                    return;
-                }
-                c.pc = 0x0031_aa98;
-            }
-            // After a `PollSema`: stop draining once it no longer returns the id.
-            0x0031_aa98 => {
-                let this = r32(c, S0);
-                c.g[V1][0] = Addr(this.wrapping_add(EXEC_FRAME_SEMA)).lw(c);
-                if c.g[V0][0] != c.g[V1][0] {
-                    c.pc = POST_WAIT;
-                } else {
-                    if event_due(c) {
-                        deliver_event_here(c, DRAIN_LOOP);
-                    }
-                    c.pc = DRAIN_LOOP;
-                }
-            }
-            POST_WAIT => {
-                c.cycles += 9;
-                // (`v0` holds the vtable here, `v1` the method.)
-                let this = r32(c, S0);
-                c.g[V0][0] = Addr(this.wrapping_add(EXEC_VT)).lw(c);
-                let vt = r32(c, V0);
-                c.g[A0][0] = Addr(vt.wrapping_add(EXEC_POST_WAIT_SLOT)).lh(c);
-                c.g[V1][0] = Addr(vt.wrapping_add(EXEC_POST_WAIT_SLOT + 4)).lw(c);
-                let method = r32(c, V1);
-                c.g[A0][0] = sx(this.wrapping_add(r32(c, A0)));
-                if call_ptr(c, method, 0x0031_aab8).is_err() {
-                    return;
-                }
-                c.pc = 0x0031_aab8;
-            }
-            0x0031_aab8 => {
-                let frame = Frame { size: 0x20 };
-                frame.restore(c, S0, 0x10);
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return;
-            }
-            pc => {
-                c.jump_out(pc, 0x0031_aa58, 0x0031_aac8);
-                return;
-            }
-        }
-    }
-}
-
-/// The pre-wait virtual call: `v1` holds the vtable, `v0` the method.
-pub(crate) fn virtual_call(c: &mut Cpu, slot: u32, ret: u32) -> crate::call::Flow {
-    let this = r32(c, S0);
-    c.g[V1][0] = Addr(this.wrapping_add(EXEC_VT)).lw(c);
-    let vt = r32(c, V1);
-    c.g[A0][0] = Addr(vt.wrapping_add(slot)).lh(c);
-    c.g[V0][0] = Addr(vt.wrapping_add(slot + 4)).lw(c);
-    let method = r32(c, V0);
-    c.g[A0][0] = sx(this.wrapping_add(r32(c, A0)));
-    call_ptr(c, method, ret)
-}
-
 // -- 0x0031abd0 PS2ExecMan_VBlankSignal --------------------------------------
-
-/// Exec manager: "VSync thread busy" flag (+0x4038) and its VBlank
-/// semaphore id (+0x4034).
-pub(crate) const EXEC_VSYNC_BUSY: u32 = 0x4038;
-
-pub(crate) const EXEC_VSYNC_SEMA: u32 = 0x4034;
-
-/// `void PS2ExecMan_VBlankSignal(void)` (0x31abd0), the VBlank handler: when
-/// the exec manager's VSync thread is idle (+0x4038 == 0), wake it with
-/// `iSignalSema(sema)` (+0x4034). Frame 0x10 (ra).
-pub fn ps2_exec_man_vblank_signal(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        // App_GetExecMan()
-        Callee {
-            addr: 0x0031_7520,
-            f: ee::s10::f_00317520,
-        }
-        .call(c, 0x0031_abe0)?;
-        let exec = c.g[V0][0];
-        c.g[V1][0] = exec;
-        let busy = Addr((exec as u32).wrapping_add(EXEC_VSYNC_BUSY)).lw(c);
-        c.g[V0][0] = busy;
-        frame.restore_ra(c, 0);
-        if busy == 0 {
-            c.cycles += 3;
-            c.g[A0][0] = Addr((exec as u32).wrapping_add(EXEC_VSYNC_SEMA)).lw(c);
-            // iSignalSema(sema)
-            call_ptr(c, 0x0042_3dd0, 0x0031_abf8)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `DLHeap_Free` (0x31ed60).
 pub(crate) const DLHEAP_FREE: Callee = Callee {
@@ -1611,297 +1074,6 @@ pub fn ssx_load_msifrpc(c: &mut Cpu) {
     });
 }
 
-/// `void ssx_InstallPowerOffHandler(void)` (0x00319930): when the power-off
-/// module is present (`sceSifSearchModuleByName` >= 0), creates a semaphore
-/// (initial count 0, max 1), starts a thread (stack 0x2000 bytes, priority 1)
-/// and registers the power-off callback with `sceCdPOffCallback`; the
-/// semaphore id is kept in `gp + 0x2a64`, the thread id in `gp + 0x2a80`.
-pub fn ssx_install_power_off_handler(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x70);
-        c.g[A0][0] = 0x4a_0000;
-        frame.save(c, 16, 0x60);
-        frame.save_ra(c, 0x50);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x3eb0));
-        call_ptr(c, 0x0042_b6d0, 0x0031_9948)?;
-        let missing = (c.g[V0][0] as i64) < 0;
-        c.g[S0][0] = 1;
-        if !missing {
-            c.cycles += 28;
-            c.g[A0][0] = sx(sp(c).wrapping_add(0x30));
-            c.sw(frame.at(c, 0x38), 0);
-            c.sw(frame.at(c, 0x34), c.g[S0][0]);
-            c.sw(frame.at(c, 0x44), 0);
-            call_ptr(c, 0x0042_3da0, 0x0031_9964)?;
-            c.g[A1][0] = 0x32_0000;
-            c.g[A2][0] = 0x54_0000;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x6760));
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x74f0));
-            c.g[V1][0] = 0x2000;
-            c.g[A3][0] = 0x4a_0000;
-            c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x30f0));
-            c.g[A0][0] = c.g[SP][0];
-            c.sw(frame.at(c, 0x4), c.g[A1][0]);
-            c.sw(frame.at(c, 0xc), c.g[V1][0]);
-            c.sw(frame.at(c, 0x10), c.g[A3][0]);
-            c.sw(frame.at(c, 0x8), c.g[A2][0]);
-            c.sw(frame.at(c, 0x14), c.g[S0][0]);
-            c.sw((c.g[GP][0] as u32).wrapping_add(0x2a64), c.g[V0][0]);
-            call_ptr(c, 0x0042_3ba0, 0x0031_99a0)?;
-            c.g[A1][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x2a64));
-            c.g[A0][0] = c.g[V0][0];
-            c.sw((c.g[GP][0] as u32).wrapping_add(0x2a80), c.g[V0][0]);
-            call_ptr(c, 0x0042_3bc0, 0x0031_99b0)?;
-            c.g[A0][0] = 0x32_0000;
-            c.g[A1][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x2a64));
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x66f0));
-            call_ptr(c, 0x0040_0d58, 0x0031_99c0)?;
-        }
-        c.cycles += 4;
-        frame.restore(c, 16, 0x60);
-        frame.restore_ra(c, 0x50);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void PS2ExecMan_Init(PS2ExecMan* self)` (0x0031a6d8): saves the VU0 context
-/// into the manager (`self + 0x14080`), records the main thread id and
-/// priority, creates the semaphores (`+0xc`, `+0x18`, `+0x4034`, `+0x4044`), starts
-/// the execution thread (`+0x4040`: entry 0x31ac60, a 0x10000-byte stack at
-/// `self + 0x4040`) and a second thread (`+0x4030`: entry 0x31ac08, a
-/// 0x4000-byte stack at `self + 0x30`), then installs INTC handler 3
-/// (`+0x4290`). Converted from
-/// the generated body (every register, cycle and call kept).
-#[allow(unused_labels, unused_assignments, unused_variables, unreachable_code)]
-pub fn ps2_exec_man_init(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 145;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x150));
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x140));
-        c.g[S0][0] = c.g[A0][0];
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x130));
-        c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x120));
-        c.g[A0][0] = 0x10000;
-        c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x110));
-        c.g[A0][0] = c.g[A0][0] | 0x4080;
-        c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x100));
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        c.sq(21, (c.g[SP][0] as u32).wrapping_add(0xf0));
-        c.g[S4][0] = 0x10000;
-        c.sq(22, (c.g[SP][0] as u32).wrapping_add(0xe0));
-        c.g[S5][0] = 0x400;
-        c.sq(23, (c.g[SP][0] as u32).wrapping_add(0xd0));
-        c.g[S3][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[S4][0] as u32));
-        c.sd((c.g[SP][0] as u32).wrapping_add(0xc0), c.g[RA][0]);
-        c.g[S6][0] = 0x10;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x20), 0u64);
-        c.g[S7][0] = 0x4a0000;
-        c.g[S7][0] = sx((c.g[S7][0] as u32).wrapping_add(0x30f0));
-        c.g[RA][0] = sx(0x0031a734);
-        Callee {
-            addr: 0x0031a308,
-            f: ee::s10::VU0_SaveContext,
-        }
-        .call(c, 0x0031a734)?;
-        c.g[RA][0] = sx(0x0031a73c);
-        call_ptr(c, 0x00423c90, 0x0031a73c)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = 0x30;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x10), c.g[V0][0]);
-        c.g[RA][0] = sx(0x0031a750);
-        c.g[A1][0] = 0u64;
-        call_ptr(c, 0x00416210, 0x0031a750)?;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = sx(0x0031a75c);
-        c.g[A1][0] = c.g[SP][0];
-        call_ptr(c, 0x00423ca0, 0x0031a75c)?;
-        c.g[V1][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x18));
-        c.g[S1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.g[A1][0] = 0u64;
-        c.g[A2][0] = 0x18;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x14), c.g[V1][0]);
-        c.g[RA][0] = sx(0x0031a778);
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x00416210, 0x0031a778)?;
-        c.g[RA][0] = sx(0x0031a780);
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x00423da0, 0x0031a780)?;
-        c.g[S1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x50));
-        c.g[A1][0] = 0u64;
-        c.g[A2][0] = 0x18;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[RA][0] = sx(0x0031a798);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V0][0]);
-        call_ptr(c, 0x00416210, 0x0031a798)?;
-        c.g[RA][0] = sx(0x0031a7a0);
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x00423da0, 0x0031a7a0)?;
-        c.g[S1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x70));
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x1c), 0u64);
-        c.g[A1][0] = 0u64;
-        c.g[A2][0] = 0x18;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[RA][0] = sx(0x0031a7bc);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x18), c.g[V0][0]);
-        call_ptr(c, 0x00416210, 0x0031a7bc)?;
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x74), c.g[S5][0]);
-        c.g[RA][0] = sx(0x0031a7c8);
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x00423da0, 0x0031a7c8)?;
-        c.g[S2][0] = sx((c.g[SP][0] as u32).wrapping_add(0x90));
-        c.sw((c.g[S3][0] as u32).wrapping_add(0x4048), 0u64);
-        c.g[A2][0] = 0x30;
-        c.g[A0][0] = c.g[S2][0];
-        c.g[A1][0] = 0u64;
-        c.g[RA][0] = sx(0x0031a7e4);
-        c.sw((c.g[S3][0] as u32).wrapping_add(0x4044), c.g[V0][0]);
-        call_ptr(c, 0x00416210, 0x0031a7e4)?;
-        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4040));
-        c.g[V0][0] = 0x320000;
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x98), c.g[A0][0]);
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x53a0));
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x9c), c.g[S4][0]);
-        c.g[A0][0] = c.g[S2][0];
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xa8), c.g[V1][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x90), c.g[S6][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xa4), c.g[V1][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xa0), c.g[S7][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x94), c.g[V0][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xac), 0u64);
-        c.g[RA][0] = sx(0x0031a824);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xb0), 0u64);
-        call_ptr(c, 0x00423ba0, 0x0031a824)?;
-        c.sw((c.g[S3][0] as u32).wrapping_add(0x4040), c.g[V0][0]);
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[V0][0];
-        c.g[RA][0] = sx(0x0031a838);
-        c.sw((c.g[GP][0] as u32).wrapping_add(0xddc), c.g[V0][0]);
-        call_ptr(c, 0x00423bc0, 0x0031a838)?;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x4038), 0u64);
-        c.g[A1][0] = 0u64;
-        c.g[A2][0] = 0x18;
-        c.g[RA][0] = sx(0x0031a84c);
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x00416210, 0x0031a84c)?;
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x74), c.g[S5][0]);
-        c.g[RA][0] = sx(0x0031a858);
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x00423da0, 0x0031a858)?;
-        c.g[A2][0] = 0x30;
-        c.g[A1][0] = 0u64;
-        c.g[A0][0] = c.g[S2][0];
-        c.g[RA][0] = sx(0x0031a86c);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x4034), c.g[V0][0]);
-        call_ptr(c, 0x00416210, 0x0031a86c)?;
-        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
-        c.g[V0][0] = 0x320000;
-        c.g[A2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x30));
-        c.g[A1][0] = 0x4000;
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x1));
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x53f8));
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x90), c.g[S6][0]);
-        c.g[A0][0] = c.g[S2][0];
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x98), c.g[A2][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x9c), c.g[A1][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xa0), c.g[S7][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x94), c.g[V0][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xa8), c.g[V1][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xa4), c.g[V1][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xac), 0u64);
-        c.g[RA][0] = sx(0x0031a8b0);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0xb0), 0u64);
-        call_ptr(c, 0x00423ba0, 0x0031a8b0)?;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[V0][0];
-        c.g[RA][0] = sx(0x0031a8c0);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x4030), c.g[V0][0]);
-        call_ptr(c, 0x00423bc0, 0x0031a8c0)?;
-        c.g[RA][0] = sx(0x0031a8c8);
-        c.g[A0][0] = 0x3;
-        call_ptr(c, 0x00424880, 0x0031a8c8)?;
-        c.g[A1][0] = 0x320000;
-        c.g[A3][0] = 0x320000;
-        c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_sub(0x5430));
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x5b70));
-        c.g[A0][0] = 0x3;
-        c.g[RA][0] = sx(0x0031a8e4);
-        c.g[A2][0] = 0u64;
-        call_ptr(c, 0x00423a90, 0x0031a8e4)?;
-        c.sw((c.g[S3][0] as u32).wrapping_add(0x4290), c.g[V0][0]);
-        c.g[RA][0] = sx(0x0031a8f0);
-        c.g[A0][0] = 0x3;
-        call_ptr(c, 0x004248e8, 0x0031a8f0)?;
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x140));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x130));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x120));
-        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x110));
-        c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x100));
-        c.lq(21, (c.g[SP][0] as u32).wrapping_add(0xf0));
-        c.lq(22, (c.g[SP][0] as u32).wrapping_add(0xe0));
-        c.lq(23, (c.g[SP][0] as u32).wrapping_add(0xd0));
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0xc0));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x150));
-        c.pc = t;
-        return Ok(());
-    });
-}
-
-/// `void PS2ExecMan_v03(PS2ExecMan *man)` (0x31a920): install the default
-/// exception/signal handlers and semaphores on `man`.
-pub fn ps2_exec_man_v03(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 45;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, 17, 0x10);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, 16, 0x20);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = 0x3;
-        call_ptr(c, 0x0042_4880, 0x0031_a93c)?;
-        c.g[S0][0] = 0x10000;
-        c.g[A0][0] = 0x3;
-        c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[S0][0] as u32));
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4290));
-        call_ptr(c, 0x0042_3aa0, 0x0031_a950)?;
-        c.g[A0][0] = 0x3;
-        call_ptr(c, 0x0042_48e8, 0x0031_a958)?;
-        c.g[V1][0] = 0x1;
-        c.sw((c.g[S1][0] as u32).wrapping_add(0x20), c.g[V1][0]);
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4044));
-        call_ptr(c, 0x0042_3dc0, 0x0031_a968)?;
-        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4034));
-        call_ptr(c, 0x0042_3dc0, 0x0031_a970)?;
-        call_ptr(c, 0x0042_3cc0, 0x0031_a978)?;
-        call_ptr(c, 0x0042_3cc0, 0x0031_a980)?;
-        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4030));
-        call_ptr(c, 0x0042_3bf0, 0x0031_a988)?;
-        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4030));
-        call_ptr(c, 0x0042_3bb0, 0x0031_a990)?;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4040));
-        call_ptr(c, 0x0042_3bf0, 0x0031_a998)?;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4040));
-        call_ptr(c, 0x0042_3bb0, 0x0031_a9a0)?;
-        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4034));
-        call_ptr(c, 0x0042_3db0, 0x0031_a9a8)?;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4044));
-        call_ptr(c, 0x0042_3db0, 0x0031_a9b0)?;
-        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x18));
-        call_ptr(c, 0x0042_3db0, 0x0031_a9b8)?;
-        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xc));
-        call_ptr(c, 0x0042_3db0, 0x0031_a9c0)?;
-        frame.restore(c, 16, 0x20);
-        frame.restore(c, 17, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `int PS2ExecMan_ForwardSlot06(PS2ExecMan *man)` (0x320a20): tail-call the
 /// slot-6 handler through the object's slot table (-1 when `man` has no
 /// table).
@@ -2011,12 +1183,6 @@ pub fn ps2_exec_man_forward_slot12(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `int PS2ExecMan_WaitSema(PS2ExecMan *man)` (0x31aaf0): wait on the
-/// semaphore id at `man + 0xc`, through the kernel's `WaitSema`.
-pub fn ps2_exec_man_wait_sema(c: &mut Cpu) {
-    tail_wrapper(c, Some(0xc), Target::Table(0x0042_3de0), 0x0031_ab00);
 }
 
 /// `int PS2ExecMan_v06(void)` (0x320b08): return the calling thread's id
@@ -2432,66 +1598,6 @@ pub fn ssx_power_off_signal_sema(c: &mut Cpu) {
 // 0x0031ab30 PS2ExecMan_RunCallbackSync
 // ---------------------------------------------------------------------------
 
-/// `void PS2ExecMan_RunCallbackSync(PS2ExecMan* m)` (0x31ab30). Sets the
-/// "callback pending" flag, waits for the current callback slot to
-/// reach the callback's id (`0x423c90`/`0x423d10` poll the callback
-/// semaphore), then either invokes the registered callback directly (the
-/// slot is the one we are waiting for) or calls the table callback at
-/// `*(m + 0x10000 ...)` and waits on the callback semaphore.
-pub fn ps2exec_run_callback_sync(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 1;
-        frame.save(c, 16, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, 17, 0x10);
-        frame.save_ra(c, 0);
-        let pending = (c.g[S0][0] as u32).wrapping_add(0x4038);
-        let one = c.g[V0][0];
-        c.sw(pending, one);
-        call_ptr(c, 0x0042_3c90, 0x0031_ab54)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x10000));
-        let entry_addr = (c.g[V0][0] as u32).wrapping_add(0x4040);
-        let entry = c.lw(entry_addr);
-        c.g[A0][0] = entry;
-        if c.g[S1][0] != c.g[A0][0] {
-            c.cycles += 3;
-            call_ptr(c, 0x0042_3d10, 0x0031_ab74)?;
-        }
-        let word = (c.g[S0][0] as u32).wrapping_add(0x10);
-        c.g[V0][0] = c.lw(word);
-        // Both branches above end with V0 = *(s0 + 0x10).
-        c.cycles += 2;
-        if c.g[S1][0] == c.g[V0][0] {
-            c.cycles += 5;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = 0;
-            call_ptr(c, 0x0031_74a8, 0x0031_ab8c)?; // PS2ExecMan_InvokeCallback(m, 0)
-        } else {
-            let table = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-            c.g[V0][0] = table;
-            c.cycles += 7;
-            let fn_off_addr = (c.g[V0][0] as u32).wrapping_add(0x28);
-            c.g[A0][0] = c.lh(fn_off_addr);
-            let fn_addr = (c.g[V0][0] as u32).wrapping_add(0x2c);
-            c.g[V1][0] = c.lw(fn_addr);
-            let target = c.g[V1][0] as u32;
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x0031_aba4)?;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, 0x0031_aaf0, 0x0031_abac)?; // PS2ExecMan_WaitSema(m)
-        }
-        frame.restore(c, 16, 0x20);
-        c.cycles += 4;
-        frame.restore(c, 17, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -2500,10 +1606,7 @@ pub(crate) mod tests {
     use crate::difftest::fakes;
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::machine;
-    use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
-
-    use crate::difftest::fakes::LOG_UNWIND_AT;
 
     use crate::difftest::scramble;
     use crate::difftest::Rng;
@@ -2511,25 +1614,19 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::dirtysock::tagsunk::tests::SEEDS_7 as SEEDS_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::be_library_5 as be_library;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::gp_at;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::slot_3 as slot;
-    pub(crate) use crate::game::fe::feasyncfile::tests::world_3 as world;
-    pub(crate) use crate::game::fe::festateload::tests::clear;
-    pub(crate) use crate::game::fe::festateload::tests::OBJ;
+
     pub(crate) use crate::game::fe::festatetrophyroom::tests::belib;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::SEEDS as SEEDS_2;
     pub(crate) use crate::game::sound::bankmanager::tests::rng;
     pub(crate) use crate::game::sound::bankmanager::tests::SEEDS;
-    pub(crate) use crate::game::world::worldview::tests::word;
-    pub(crate) use crate::game::world::worldview::tests::SEEDS_5 as SEEDS_4;
+
     pub(crate) use crate::game::wscript::wscriptman::tests::base_6 as base;
 
     use ssx3_ee as ee;
-
-    use ssx3_ee::s10;
 
     #[test]
     fn mem_get_heap_block_overhead_matches() {
@@ -2616,38 +1713,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ps2_exec_man_v12_matches() {
-        check(
-            ssx3_ee::s10::f_0031aa18__generated,
-            ps2_exec_man_v12,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 61, 0);
-                c.bus
-                    .write32(DATA + 0x14048, if seed % 2 == 0 { 0 } else { 1 });
-                c.bus.write32(DATA + 0x14080, r.next_u32());
-                c.g[A0][0] = sx(DATA);
-            },
-        );
-    }
-
-    #[test]
-    fn ps2_exec_man_v11_matches() {
-        check(
-            ssx3_ee::s10::f_0031a9d8__generated,
-            ps2_exec_man_v11,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 67, 0);
-                c.bus
-                    .write32(DATA + 0x14048, if seed % 2 == 0 { 0 } else { 1 });
-                c.bus.write32(DATA + 0x14080, r.next_u32());
-                c.g[A0][0] = sx(DATA);
-            },
-        );
-    }
-
-    #[test]
     fn mem_pool_free_matches() {
         const POOLS: [i32; 7] = [0x2a70, 0x2a60, 0x2a6c, 0x2a7c, 0x2a84, 0x2a78, 0x2a68];
         check(
@@ -2688,74 +1753,6 @@ pub(crate) mod tests {
                 c.g[GP][0] = sx(GAME_GP);
                 c.bus
                     .write32(0x004a_3ed0, if seed % 2 == 0 { 0 } else { r.next_u32() });
-            },
-        );
-    }
-
-    #[test]
-    fn ssx_app_set_main_thread_priority_matches() {
-        crate::difftest::check(
-            ee::s10::f_0031a6b8__generated,
-            ssx_app_set_main_thread_priority,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x31a6_b8, 2);
-                // The app singleton's main thread handle (null covers the
-                // "not created yet" path through ChangeThreadPriority).
-                c.bus.write32(
-                    GAME_GP + APP_MAIN_THREAD_GP,
-                    if seed % 3 == 0 { 0 } else { r.next_u32() },
-                );
-            },
-        );
-    }
-
-    #[test]
-    fn ps2_exec_man_v14_matches() {
-        crate::difftest::check(
-            ee::s10::f_0031ab10__generated,
-            ps2_exec_man_v14,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x31ab_10, 1);
-                // The body sleeps forever; the fake syscall unwinds after a few
-                // iterations, which is how the original leaves the loop too.
-                c.bus.write32(LOG_UNWIND_AT, seed % 4);
-                c.g[A0][0] = sx(DATA + 0x100);
-                c.bus.write32(DATA + 0x10c, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn ps2_exec_man_v05_matches() {
-        check(
-            s10::f_0031aac8__generated,
-            ps2_exec_man_v05,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x31aac8, 1);
-                clear(c, OBJ, 0x40);
-                c.g[A0][0] = sx(OBJ);
-                // A held semaphore / none.
-                c.bus.write32(OBJ + 0x1c, if seed % 3 == 0 { 0 } else { 1 });
-                c.bus.write32(OBJ + 0x18, seed as u32 & 3);
-            },
-        );
-    }
-
-    #[test]
-    fn ps2_exec_man_v09_matches() {
-        check(
-            s10::f_0031acd8__generated,
-            ps2_exec_man_v09,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x31acd8, 1);
-                clear(c, OBJ + 0x1_4000, 0x20);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(seed as u32 & 0xff);
-                c.bus.write32(OBJ + 0x1_4044, seed as u32 & 3);
             },
         );
     }
@@ -2810,78 +1807,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------- engine
 
-    #[test]
-    fn ps2_exec_man_vsync_thread_matches() {
-        check(
-            ssx3_ee::s10::f_0031ac08__generated,
-            ps2_exec_man_vsync_thread,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0xac08, 0);
-                let m = DATA;
-                // The app's vsync clock. The tick loop must run exactly once:
-                // (int)v24 - (int)v28 - 1 == -1, so v24 = 1.0 and v28 = 0.
-                let clock = DATA + 0x100;
-                c.bus.write32(GAME_GP + 0x2a74, clock);
-                c.bus.write32(clock + 0x18, r.next_u32() % 1000);
-                c.bus.write32(clock + 0x24, 0x3f80_0000);
-                c.bus.write32(clock + 0x28, 0);
-                let ticks = vtable(c, &mut r, &[0x38]);
-                c.bus.write32(clock + 0x5c, ticks);
-                let owner = DATA + 0x200;
-                let handler = vtable(c, &mut r, &[0x28]);
-                c.bus.write32(clock + 8, owner);
-                c.bus.write32(owner + 8, handler);
-                c.bus.write32(m + 0x4034, 0x1234);
-                c.bus.write32(m + 0x10, 0x5678);
-                // Three shapes of the thread body:
-                //  0: shutdown flag set -> wait, wake the app thread, sleep,
-                //     return (the whole exit path).
-                //  1: flag clear, but the *first* wait unwinds: proves no
-                //     vsync callback runs before the first `WaitSema`.
-                //  2: flag clear and the wait succeeds, so one full iteration
-                //     runs (wait -> flag -> App_VSyncCallback) and the
-                //     callback's own vtable call unwinds inside it.
-                let unwind = match seed % 3 {
-                    0 => {
-                        c.bus.write32(m + 0x20, 1);
-                        u32::MAX
-                    }
-                    1 => {
-                        c.bus.write32(m + 0x20, 0);
-                        0
-                    }
-                    _ => {
-                        c.bus.write32(m + 0x20, 0);
-                        1
-                    }
-                };
-                c.bus.write32(LOG_UNWIND_AT, unwind);
-                c.g[A0][0] = m as u64;
-                // The thread body is entered at its own address.
-                c.pc = 0x0031_ac08;
-            },
-        );
-    }
-
-    #[test]
-    fn ps2_exec_man_v10_matches() {
-        check(
-            ssx3_ee::s10::f_0031ad00__generated,
-            ps2_exec_man_v10,
-            SEEDS_4,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x31ad00, 0);
-                c.g[A0][0] = sx(DATA);
-                word(
-                    c,
-                    DATA + 0x14048,
-                    if seed % 3 == 0 { 0 } else { r.next_u32() },
-                );
-            },
-        );
-    }
-
     // ---------------------------------------------------------- memory / UI
 
     #[test]
@@ -2904,31 +1829,6 @@ pub(crate) mod tests {
     pub(crate) fn fake_slot(c: &mut Cpu, obj: u32, vt: u32, off: u32) {
         w(c, obj, vt);
         slot(c, vt, off, 0, FAKE);
-    }
-
-    #[test]
-    fn ps2_exec_man_worker_thread_matches() {
-        check(
-            ee::s10::f_0031ac60__generated,
-            ps2_exec_man_worker_thread,
-            24,
-            &|c, seed| {
-                machine(c, seed, 0x31ac60, 4);
-                be_library(c);
-                world(c);
-                let this = DATA;
-                c.g[A0][0] = this as u64;
-                c.pc = 0x0031_ac60;
-                // the loop terminates when the "done" flag at +0x20 is set
-                w(c, this + 0x20, 1);
-                w(c, this + 0x10, DATA + 0x400);
-                if seed % 2 == 0 {
-                    let job = DATA + 0x800;
-                    w(c, this + 0x1_0000 + 0x4048, job);
-                    fake_slot(c, job, DATA + 0x2000, 0x10);
-                }
-            },
-        );
     }
 
     // ------------------------------------------------------------- VU0 unit
@@ -3009,66 +1909,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// `PS2ExecMan_WaitFrame`: fake pre/post hooks (v-table), the real
-    /// `WaitSema`/`PollSema` wrappers on the fake syscall; `PollSema`
-    /// answers the semaphore id 0..3 times before something else; any call
-    /// may unwind.
-    #[test]
-    fn ps2_exec_man_wait_frame_matches() {
-        use crate::difftest::fakes::{vtable, LOG_RESULTS};
-        const SEMA: u32 = 0x17;
-        check(
-            ee::s10::f_0031aa58__generated,
-            ps2_exec_man_wait_frame,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0031_aa58, 6);
-                c.pc = 0x0031_aa58;
-                let this = DATA;
-                let vt = vtable(c, &mut r, &[EXEC_PRE_WAIT_SLOT, EXEC_POST_WAIT_SLOT]);
-                c.bus.write32(this + EXEC_VT, vt);
-                c.bus.write32(this + EXEC_FRAME_SEMA, SEMA);
-                c.bus.write32(this + EXEC_WAITING, r.next_u32());
-                // Calls: 0 pre hook, 1 WaitSema, 2.. PollSema, then the post hook.
-                let polls = seed % 4;
-                for k in 0..polls {
-                    c.bus.write32(LOG_RESULTS + 4 * (2 + k), SEMA);
-                }
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
     // -- 0x0031abd0 PS2ExecMan_VBlankSignal ------------------------------------
-
-    /// `PS2ExecMan_VBlankSignal` against the generated body: the VSync thread
-    /// busy (no signal) or idle (the real `iSignalSema`, whose syscall is a
-    /// fake: some unwind).
-    #[test]
-    fn ps2_exec_man_vblank_signal_matches() {
-        use crate::difftest::fakes::{covered, machine};
-        use crate::difftest::{DATA, GAME_GP};
-        const APP: u32 = DATA + 0x1_0000;
-        const EXEC: u32 = DATA + 0x2_0000;
-        covered(
-            ee::s10::f_0031abd0__generated,
-            ps2_exec_man_vblank_signal,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0031_abd0, 1);
-                c.pc = 0x0031_abd0;
-                c.bus.write32(GAME_GP + 0x2a74, APP);
-                c.bus.write32(APP + 8, EXEC);
-                let busy = if r.next_u32() % 3 == 0 {
-                    r.next_u32() | 1
-                } else {
-                    0
-                };
-                c.bus.write32(EXEC + EXEC_VSYNC_BUSY, busy);
-                c.bus.write32(EXEC + EXEC_VSYNC_SEMA, r.next_u32() % 64);
-            },
-        );
-    }
 
     use crate::difftest::RA as SENTINEL;
     pub(crate) use crate::game::bx::cubicspline::tests::oc281_run;
@@ -3431,46 +2272,6 @@ pub(crate) mod tests {
     /// `gp + 0xda4` (`D_004A3E94`): the IOP loader object `ssx_LoadMsifrpc` passes on.
     pub(crate) const GAME_GP_IO: u32 = crate::difftest::GAME_GP + 0xda4;
 
-    /// `ssx_InstallPowerOffHandler`: with and without the power-off module.
-    #[test]
-    fn ssx_install_power_off_handler_matches() {
-        oc689_install_fakes();
-        fakes::covered(
-            ee::s10::f_00319930__generated,
-            ssx_install_power_off_handler,
-            60,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x0689_0006, 8);
-                c.pc = 0x0031_9930;
-                c.bus.write32(OC689_CTRL, OC689_MAGIC);
-                let miss = if seed % 3 == 0 {
-                    -1
-                } else {
-                    5 + (r.next_u32() % 5) as i32
-                };
-                for n in 0..16u32 {
-                    c.bus.write32(OC689_RESULTS + 4 * n, miss as u32);
-                }
-            },
-        );
-    }
-
-    /// `PS2ExecMan_Init`: the manager object lives at DATA; every syscall is a fake.
-    #[test]
-    fn ps2_exec_man_init_matches() {
-        oc689_install_fakes();
-        fakes::covered(
-            ee::s10::f_0031a6d8__generated,
-            ps2_exec_man_init,
-            OC689_SEEDS,
-            &|c, seed| {
-                fakes::machine(c, seed, 0x0689_0007, 24);
-                c.pc = 0x0031_a6d8;
-                c.g[A0][0] = DATA as u64;
-            },
-        );
-    }
-
     /// The fixture of `PS2GraphicsMan_BuildDisplayModeTable`: the built-in
     /// table at `0x44b440` (8 modes) with sizes and depth fields.
     #[allow(dead_code)]
@@ -3512,53 +2313,6 @@ pub(crate) mod tests {
     use crate::difftest::require_paths;
 
     pub(crate) use crate::game::mem::memstd::tests::norm_miss;
-
-    /// `PS2ExecMan_v03`: syscalls run against the test machine on both
-    /// sides.
-    #[test]
-    fn ps2_exec_man_v03_matches() {
-        check(
-            ee::s10::f_0031a920__generated,
-            ps2_exec_man_v03,
-            30,
-            &|c, seed| {
-                machine(c, seed, 0x0031_a920, 0);
-                c.hooks.miss = norm_miss;
-                const MAN: u32 = DATA + 0x100;
-                const MEM: u32 = DATA + 0x10000;
-                for i in 0..0x10u32 {
-                    c.bus.write32(MAN + 4 * i, 0xaaaa_0000 + i);
-                }
-                for i in 0..0x1100u32 {
-                    c.bus.write32(MEM + 4 * i, 0xbbbb_0000 + i + seed);
-                }
-                c.g[A0][0] = MAN as u64;
-                c.pc = 0x0031_a920;
-            },
-        );
-        require_paths(
-            ee::s10::f_0031a920__generated,
-            30,
-            &[
-                224, 232, 233, 234, 235, 236, 239, 240, 242, 243, 244, 245, 246, 248, 249, 251,
-                252, 256,
-            ],
-            &|c, seed| {
-                machine(c, seed, 0x0031_a920, 0);
-                c.hooks.miss = norm_miss;
-                const MAN: u32 = DATA + 0x100;
-                const MEM: u32 = DATA + 0x10000;
-                for i in 0..0x10u32 {
-                    c.bus.write32(MAN + 4 * i, 0xaaaa_0000 + i);
-                }
-                for i in 0..0x1100u32 {
-                    c.bus.write32(MEM + 4 * i, 0xbbbb_0000 + i + seed);
-                }
-                c.g[A0][0] = MAN as u64;
-                c.pc = 0x0031_a920;
-            },
-        );
-    }
 
     /// `PS2ExecMan_ForwardSlot06`: no table reads -1; a table runs the fake
     /// handler with a steered offset.
@@ -3820,28 +2574,6 @@ pub(crate) mod tests {
             addr_of_mut!(ee::s15::OVERRIDE_00423C90),
             fake_get_thread_id,
             &PREV_GET_THREAD_ID,
-        );
-    }
-
-    /// `PS2ExecMan_WaitSema`: the sema id comes from `man + 0xc` (varied
-    /// per seed); the fake `WaitSema` returns a hash `V0`, so the wrapper's
-    /// return path runs with a distinctive value on both sides.
-    #[test]
-    fn ps2_exec_man_wait_sema_matches() {
-        check_paths(
-            ee::s10::f_0031aaf0__generated,
-            ps2_exec_man_wait_sema,
-            300,
-            &[11],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0031_aaf0, 0);
-                install_kernel_fakes();
-                c.bus.write32(CTRL, MAGIC);
-                let man = DATA + 0x100 + (r.next_u32() & 0xf0);
-                c.bus.write32(man + 0xc, 0x1000 + seed);
-                c.g[A0][0] = man as u64;
-                c.pc = 0x0031_aaf0;
-            },
         );
     }
 
@@ -4237,31 +2969,6 @@ pub(crate) mod tests {
             &|c, seed| {
                 oc1579_machine(c, seed, 0x1579_0002, 2);
                 c.g[A0][0] = sx(DATA + 0x100);
-            },
-        );
-    }
-
-    #[test]
-    fn ps2exec_run_callback_sync_matches() {
-        oc1579_install();
-        check(
-            ee::s10::f_0031ab30__generated,
-            ps2exec_run_callback_sync,
-            200,
-            &|c, seed| {
-                oc1579_machine(c, seed, 0x1579_0003, 0);
-                let m = DATA + 0x1000;
-                c.g[A0][0] = sx(m);
-                let v = 0x0080_1000;
-                // The first call (0x423c90) returns v.
-                c.bus.write32(fakes::LOG_RESULTS, v);
-                c.bus
-                    .write32(m + 0x1_4040, if seed % 2 == 0 { v } else { v + 0x1000 });
-                c.bus.write32(m + 0x10, if seed % 3 == 0 { v } else { 0 });
-                // The table entry the tail path calls through (not in the table: a miss).
-                c.bus.write32(m + 8, DATA + 0x2000);
-                c.bus.write16(DATA + 0x2028, 0x40);
-                c.bus.write32(DATA + 0x202c, fakes::FAKE + 0x80);
             },
         );
     }

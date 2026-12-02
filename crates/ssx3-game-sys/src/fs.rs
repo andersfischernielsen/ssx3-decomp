@@ -775,6 +775,97 @@ pub fn sce_format(c: &mut Cpu, dev: u32, block: u32, data: u32, len: u32) -> R<i
 }
 
 // ---------------------------------------------------------------------------
+// The remaining name and device requests.
+
+/// `int sceMkdir(const char *path, int mode)` (0x428fe0).
+pub fn sce_mkdir(c: &mut Cpu, path: u32, mode: u32) -> R<i32> {
+    ensure_init(c)?;
+    let n = copy_name(c, CMD + 0x10, path).min(BUF - 1);
+    sw(c, CMD + 0xc, mode);
+    header(c, 4);
+    send(c, 7, n + 17)
+}
+
+/// `int sceAddDrv(int driver)` (0x429420): fails with -1, not -11.
+pub fn sce_add_drv(c: &mut Cpu, driver: u32) -> R<i32> {
+    ensure_init(c)?;
+    sw(c, CMD + 0xc, driver);
+    header(c, 4);
+    if !rpc(c, 0xf, CMD, 0x10, 4)? || !accepted(c) {
+        return Ok(-1);
+    }
+    Ok(reply(c))
+}
+
+/// `int sceMount(const char *dev, const char *block, int flag, const void *data, int len)`
+/// (0x42a070).
+pub fn sce_mount(c: &mut Cpu, dev: u32, block: u32, flag: u32, data: u32, len: u32) -> R<i32> {
+    ensure_init(c)?;
+    copy_name(c, CMD + 0xc, dev);
+    copy_name(c, CMD + 0x40c, block);
+    if len as i32 > BUF as i32 {
+        return Ok(-7);
+    }
+    copy_bytes(c, CMD + 0x80c, data, (len as i32).max(0) as u32);
+    sw(c, CMD + 0xc10, len);
+    sw(c, CMD + 0xc0c, flag);
+    header(c, 4);
+    send(c, 20, 3092)
+}
+
+/// `int sceUmount(const char *path)` (0x42a2e0): the path request 21.
+pub fn sce_umount(c: &mut Cpu, path: u32) -> R<i32> {
+    Ok(gcall(c, FS_PATH_CMD, [path, 0x15])? as i32)
+}
+
+/// `int sceDevctl(const char *dev, int cmd, const void *data, unsigned len, void *out,
+/// unsigned outLen)` (0x42a538).
+#[allow(clippy::too_many_arguments)]
+pub fn sce_devctl(
+    c: &mut Cpu,
+    dev: u32,
+    command: u32,
+    data: u32,
+    len: u32,
+    out: u32,
+    out_len: u32,
+) -> R<i32> {
+    ensure_init(c)?;
+    copy_name(c, CMD + 0xc, dev);
+    if len > BUF || out_len > BUF {
+        return Ok(-22);
+    }
+    copy_bytes(c, CMD + 0x40c, data, len);
+    sw(c, CMD + 0x810, len);
+    sw(c, CMD + 0x80c, command);
+    sw(c, CMD + 0x818, out_len);
+    sw(c, CMD + 0x814, out);
+    header(c, 4);
+    send(c, 23, 2076)
+}
+
+/// `int sceSymlink(const char *old, const char *link)` (0x42a770).
+pub fn sce_symlink(c: &mut Cpu, old: u32, link: u32) -> R<i32> {
+    ensure_init(c)?;
+    copy_name(c, CMD + 0xc, old);
+    copy_name(c, CMD + 0x40c, link);
+    header(c, 4);
+    send(c, 24, 2060)
+}
+
+/// `int sceReadlink(const char *link, void *buf, unsigned len)` (0x42a950): at most 0x3ff
+/// bytes; the buffer's cache write-back is gone.
+pub fn sce_readlink(c: &mut Cpu, link: u32, buf: u32, len: u32) -> R<i32> {
+    ensure_init(c)?;
+    copy_name(c, CMD + 0x14, link);
+    let len = if len >= BUF { BUF - 1 } else { len };
+    sw(c, CMD + 0x10, buf);
+    sw(c, CMD + 0xc, len);
+    header(c, 4);
+    send(c, 25, 2060)
+}
+
+// ---------------------------------------------------------------------------
 // The SIF command handlers.
 
 /// `void sceFs_CallFuncCmdHandler(int cause, sFioCb *cb)` (0x427a60): run the user callback
@@ -1011,6 +1102,62 @@ fn a_sce_format(c: &mut Cpu) {
     fin(c, ra, r);
 }
 
+fn a_sce_mkdir(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (a0, a1) = (arg(c, 0), arg(c, 1));
+    let r = sce_mkdir(c, a0, a1);
+    fin(c, ra, r);
+}
+
+fn a_sce_add_drv(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let a0 = arg(c, 0);
+    let r = sce_add_drv(c, a0);
+    fin(c, ra, r);
+}
+
+fn a_sce_mount(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (a0, a1, a2, a3, a4) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
+    let r = sce_mount(c, a0, a1, a2, a3, a4);
+    fin(c, ra, r);
+}
+
+fn a_sce_umount(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let a0 = arg(c, 0);
+    let r = sce_umount(c, a0);
+    fin(c, ra, r);
+}
+
+fn a_sce_devctl(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (a0, a1, a2, a3, a4, a5) = (
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+        arg(c, 5),
+    );
+    let r = sce_devctl(c, a0, a1, a2, a3, a4, a5);
+    fin(c, ra, r);
+}
+
+fn a_sce_symlink(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (a0, a1) = (arg(c, 0), arg(c, 1));
+    let r = sce_symlink(c, a0, a1);
+    fin(c, ra, r);
+}
+
+fn a_sce_readlink(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (a0, a1, a2) = (arg(c, 0), arg(c, 1), arg(c, 2));
+    let r = sce_readlink(c, a0, a1, a2);
+    fin(c, ra, r);
+}
+
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0041_8ca8, a_malloc_lock, "__malloc_lock"),
@@ -1040,6 +1187,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0042_9ed8, a_sce_sync, "sceSync"),
     (0x0042_91b0, a_sce_format, "sceFormat"),
     (0x0042_a300, a_sce_lseek64, "sceLseek64"),
+    (0x0042_8fe0, a_sce_mkdir, "sceMkdir"),
+    (0x0042_9420, a_sce_add_drv, "sceAddDrv"),
+    (0x0042_a070, a_sce_mount, "sceMount"),
+    (0x0042_a2e0, a_sce_umount, "sceUmount"),
+    (0x0042_a538, a_sce_devctl, "sceDevctl"),
+    (0x0042_a770, a_sce_symlink, "sceSymlink"),
+    (0x0042_a950, a_sce_readlink, "sceReadlink"),
     (
         0x0042_7a60,
         a_sce_fs_call_func_cmd_handler,
@@ -1876,6 +2030,155 @@ mod tests {
             },
             fs_map,
             &[],
+        );
+    }
+
+    #[test]
+    fn mkdir_matches() {
+        install();
+        boundary_mapped(
+            g::f_00428fe0__generated,
+            a_sce_mkdir,
+            120,
+            &|c, seed| {
+                let mut r = fx(c, seed, 0x0042_8fe0, true);
+                put_path(c, &mut r, PATH);
+                let mode = r.next_u32();
+                set(c, &[(A0, PATH), (A1, mode)]);
+            },
+            fs_map,
+            CMD_RESULT,
+        );
+    }
+
+    /// Failure answers -1 (rejected send and zero accept word).
+    #[test]
+    fn add_drv_matches() {
+        install();
+        boundary_mapped(
+            g::f_00429420__generated,
+            a_sce_add_drv,
+            120,
+            &|c, seed| {
+                let mut r = fx(c, seed, 0x0042_9420, true);
+                let drv = r.next_u32();
+                set(c, &[(A0, drv)]);
+            },
+            fs_map,
+            CMD_RESULT,
+        );
+    }
+
+    #[test]
+    fn mount_matches() {
+        install();
+        boundary_mapped(
+            g::f_0042a070__generated,
+            a_sce_mount,
+            160,
+            &|c, seed| {
+                let mut r = fx(c, seed, 0x0042_a070, true);
+                put_path(c, &mut r, PATH);
+                put_path(c, &mut r, PATH2);
+                for i in 0..0x420 {
+                    c.bus.write8(BUFFER + i, r.next_u32() as u8);
+                }
+                let len = [0, 5, 0x400, 0x401, 0xffff_fffe, 100][(r.next_u32() % 6) as usize];
+                let flag = r.next_u32();
+                set(
+                    c,
+                    &[(A0, PATH), (A1, PATH2), (A2, flag), (A3, BUFFER), (T0, len)],
+                );
+            },
+            fs_map,
+            CMD_RESULT,
+        );
+    }
+
+    #[test]
+    fn umount_matches() {
+        install();
+        boundary_mapped(
+            g::f_0042a2e0__generated,
+            a_sce_umount,
+            60,
+            &|c, seed| {
+                let mut r = fx(c, seed, 0x0042_a2e0, true);
+                put_path(c, &mut r, PATH);
+                set(c, &[(A0, PATH)]);
+            },
+            fs_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn devctl_matches() {
+        install();
+        boundary_mapped(
+            g::f_0042a538__generated,
+            a_sce_devctl,
+            160,
+            &|c, seed| {
+                let mut r = fx(c, seed, 0x0042_a538, true);
+                put_path(c, &mut r, PATH);
+                for i in 0..0x420 {
+                    c.bus.write8(BUFFER + i, r.next_u32() as u8);
+                }
+                let len = [0, 10, 0x400, 0x401, 0x1000][(r.next_u32() % 5) as usize];
+                let out_len = [0, 7, 0x400, 0x401][(r.next_u32() % 4) as usize];
+                let command = r.next_u32();
+                set(
+                    c,
+                    &[
+                        (A0, PATH),
+                        (A1, command),
+                        (A2, BUFFER),
+                        (A3, len),
+                        (T0, BUFFER + 0x800),
+                        (T1, out_len),
+                    ],
+                );
+            },
+            fs_map,
+            CMD_RESULT,
+        );
+    }
+
+    #[test]
+    fn symlink_matches() {
+        install();
+        boundary_mapped(
+            g::f_0042a770__generated,
+            a_sce_symlink,
+            120,
+            &|c, seed| {
+                let mut r = fx(c, seed, 0x0042_a770, true);
+                put_path(c, &mut r, PATH);
+                put_path(c, &mut r, PATH2);
+                set(c, &[(A0, PATH), (A1, PATH2)]);
+            },
+            fs_map,
+            CMD_RESULT,
+        );
+    }
+
+    /// Lengths under, at and over the 0x3ff limit.
+    #[test]
+    fn readlink_matches() {
+        install();
+        boundary_mapped(
+            g::f_0042a950__generated,
+            a_sce_readlink,
+            160,
+            &|c, seed| {
+                let mut r = fx(c, seed, 0x0042_a950, true);
+                put_path(c, &mut r, PATH);
+                let len = [0, 20, 0x3ff, 0x400, 0x5000][(r.next_u32() % 5) as usize];
+                set(c, &[(A0, PATH), (A1, BUFFER), (A2, len)]);
+            },
+            fs_map,
+            CMD_RESULT,
         );
     }
 }

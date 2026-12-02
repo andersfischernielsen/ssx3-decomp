@@ -90,12 +90,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003f_16d8, buddy_api_send, "BuddyApi_Send"),
     (0x003f_17c8, buddy_api_set_callback, "BuddyApi_SetCallback"),
     (0x003f_17d8, buddy_api_process, "BuddyApi_Process"),
-    (
-        0x003f_4448,
-        dirty_rpc_alarm_handler,
-        "DirtyRpc_AlarmHandler",
-    ),
-    (0x003f_44f8, dirty_rpc_thread_main, "DirtyRpc_ThreadMain"),
     (0x003f_4528, dirty_rpc_send, "DirtyRpc_Send"),
     (
         0x003f_4a78,
@@ -112,7 +106,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "NetGameLink_CheckRecvBuf",
     ),
     (0x003f_4f40, dirty_rpc_wait_iop, "DirtyRpc_WaitIop"),
-    (0x003f_5000, dirty_rpc_startup, "DirtyRpc_Startup"),
     (0x003f_53f8, dirty_rpc_shutdown, "DirtyRpc_Shutdown"),
     (0x003f_5470, dirty_rpc_is_started, "DirtyRpc_IsStarted"),
     (0x003f_5478, proto_aries_create, "ProtoAriesCreate"),
@@ -481,39 +474,14 @@ pub(crate) mod callee {
         f: ee::s14::DirtyRpc_Call,
     };
 
-    pub const DIRTY_RPC_WAIT_IOP: Callee = Callee {
-        addr: 0x003f_4f40,
-        f: ee::s14::DirtyRpc_WaitIop,
-    };
-
-    pub const ADD_INTC_HANDLER: Callee = Callee {
-        addr: 0x0042_3a90,
-        f: ee::s15::f_00423a90,
-    };
-
     pub const RELEASE_ALARM: Callee = Callee {
         addr: 0x0042_3b30,
         f: ee::s15::ReleaseAlarm,
     };
 
-    pub const I_SET_ALARM: Callee = Callee {
-        addr: 0x0042_3b80,
-        f: ee::s15::iSetAlarm,
-    };
-
-    pub const CREATE_THREAD: Callee = Callee {
-        addr: 0x0042_3ba0,
-        f: ee::s15::CreateThread,
-    };
-
     pub const DELETE_THREAD: Callee = Callee {
         addr: 0x0042_3bb0,
         f: ee::s15::DeleteThread,
-    };
-
-    pub const START_THREAD: Callee = Callee {
-        addr: 0x0042_3bc0,
-        f: ee::s15::_StartThread,
     };
 
     pub const TERMINATE_THREAD: Callee = Callee {
@@ -531,11 +499,6 @@ pub(crate) mod callee {
         f: ee::s15::WakeupThread,
     };
 
-    pub const CREATE_SEMA: Callee = Callee {
-        addr: 0x0042_3da0,
-        f: ee::s15::CreateSema,
-    };
-
     pub const DELETE_SEMA: Callee = Callee {
         addr: 0x0042_3db0,
         f: ee::s15::DeleteSema,
@@ -546,24 +509,9 @@ pub(crate) mod callee {
         f: ee::s15::FlushCache,
     };
 
-    pub const SCE_SIF_DMA_STAT: Callee = Callee {
-        addr: 0x0042_4140,
-        f: ee::s15::sceSifDmaStat,
-    };
-
     pub const SCE_SIF_SET_DMA: Callee = Callee {
         addr: 0x0042_4160,
         f: ee::s15::sceSifSetDma,
-    };
-
-    pub const ENABLE_INTC: Callee = Callee {
-        addr: 0x0042_48e8,
-        f: ee::s15::EnableIntc,
-    };
-
-    pub const I_WAKEUP_THREAD: Callee = Callee {
-        addr: 0x0042_4c50,
-        f: ee::s15::iWakeupThread,
     };
 
     pub const SCE_SIF_INIT_CMD: Callee = Callee {
@@ -574,11 +522,6 @@ pub(crate) mod callee {
     pub const SCE_SIF_SEND_CMD: Callee = Callee {
         addr: 0x0042_61b0,
         f: ee::s15::sceSifSendCmd,
-    };
-
-    pub const SCE_SIF_ALLOC_IOP_HEAP: Callee = Callee {
-        addr: 0x0042_aba0,
-        f: ee::s15::sceSifAllocIopHeap,
     };
 
     pub const WAIT_SEMA: Callee = Callee {
@@ -5234,14 +5177,12 @@ pub(crate) fn buddy_process_roster_del(c: &mut Cpu, frame: Frame) -> Flow {
 /// The transport state block.
 pub(crate) const DIRTY_RPC_STATE: u32 = 0x0051_f0c0;
 
-/// Its size (cleared by the startup; the transport thread's stack follows).
-pub(crate) const DIRTY_RPC_STATE_SIZE: u32 = 0x4e40;
-
 /// The byte at +0: the IOP sets it when it answers the boot command.
 pub(crate) const DIRTY_RPC_BOOT_REPLY: u32 = 0x0;
 
 /// The first two words of the table the startup sends the IOP: 0x10, and
 /// the limit request ids count modulo (0x7fff_ffff).
+#[cfg(test)]
 pub(crate) const DIRTY_RPC_TABLE_HEAD: u32 = 0x4d80;
 
 pub(crate) const DIRTY_RPC_ID_LIMIT: u32 = 0x4d84;
@@ -5251,26 +5192,16 @@ pub(crate) const DIRTY_RPC_CLIENTS: u32 = 0x4d88;
 
 pub(crate) const DIRTY_RPC_CLIENTS_END: u32 = 0x4d8c;
 
-pub(crate) const DIRTY_RPC_IOP_CLIENTS: u32 = 0x4d90;
-
 /// The request ring (0x20-byte slots): start, end, IOP address.
 pub(crate) const DIRTY_RPC_REQUESTS: u32 = 0x4d94;
-
-pub(crate) const DIRTY_RPC_REQUESTS_END: u32 = 0x4d98;
 
 pub(crate) const DIRTY_RPC_IOP_REQUESTS: u32 = 0x4d9c;
 
 /// The reply ring (0x20-byte slots): start, end, IOP address.
 pub(crate) const DIRTY_RPC_REPLIES: u32 = 0x4da0;
 
-pub(crate) const DIRTY_RPC_REPLIES_END: u32 = 0x4da4;
-
-pub(crate) const DIRTY_RPC_IOP_REPLIES: u32 = 0x4da8;
-
 /// The EE data buffer: start, end, and the IOP address of its twin.
 pub(crate) const DIRTY_RPC_EE_BUFFER: u32 = 0x4dac;
-
-pub(crate) const DIRTY_RPC_EE_BUFFER_END: u32 = 0x4db0;
 
 pub(crate) const DIRTY_RPC_IOP_BUFFER: u32 = 0x4db4;
 
@@ -5278,16 +5209,8 @@ pub(crate) const DIRTY_RPC_IOP_BUFFER: u32 = 0x4db4;
 /// +0x4c00): start and end.
 pub(crate) const DIRTY_RPC_DMA_IDS: u32 = 0x4db8;
 
-pub(crate) const DIRTY_RPC_DMA_IDS_END: u32 = 0x4dbc;
-
-/// The IOP heap block `sceSifAllocIopHeap` gave the transport.
-pub(crate) const DIRTY_RPC_IOP_HEAP: u32 = 0x4dc0;
-
 /// The waiter records (16 bytes per ring index, at +0x4c40).
 pub(crate) const DIRTY_RPC_WAITERS: u32 = 0x4dc4;
-
-/// A pointer to +0x4d40 the startup stores.
-pub(crate) const DIRTY_RPC_WORD_4DC8: u32 = 0x4dc8;
 
 /// The next request id (1 after the startup).
 pub(crate) const DIRTY_RPC_NEXT_ID: u32 = 0x4dcc;
@@ -5378,8 +5301,6 @@ pub(crate) const DIRTY_RPC_MAX_CLIENTS: i64 = 129;
 /// 1 while it sleeps, and 1 once the transport is started.
 pub(crate) const DIRTY_RPC_SEMA_WAIT_GP: u32 = 0x2a10;
 
-pub(crate) const DIRTY_RPC_SLEEPING_GP: u32 = 0x2a14;
-
 pub(crate) const DIRTY_RPC_STARTED_GP: u32 = 0x1ac0;
 
 /// The boot command packet sent to the IOP (first byte: its size). Its word
@@ -5392,23 +5313,7 @@ pub(crate) const DIRTY_RPC_BOOT_CMD_REPLY: u32 = 0xc;
 /// How long the boot handshake waits (COP0 Count ticks).
 pub(crate) const DIRTY_RPC_BOOT_TIMEOUT: u64 = 50_000_000;
 
-/// The thread, alarm and interrupt the startup sets up.
-pub(crate) const DIRTY_RPC_THREAD_MAIN: u32 = 0x003f_44f8;
-
 pub(crate) const DIRTY_RPC_ALARM_HANDLER: u32 = 0x003f_4448;
-
-pub(crate) const DIRTY_RPC_INTC_HANDLER_FN: u32 = 0x003f_4410;
-
-pub(crate) const DIRTY_RPC_THREAD_STACK: u32 = DIRTY_RPC_STATE + DIRTY_RPC_STATE_SIZE;
-
-pub(crate) const DIRTY_RPC_THREAD_STACK_SIZE: u64 = 0x2000;
-
-pub(crate) const DIRTY_RPC_THREAD_PRIORITY: u64 = 0xa;
-
-pub(crate) const DIRTY_RPC_THREAD_GP: u32 = 0x004a_30f0;
-
-/// The handler alarm's period (ticks) and the SIF interrupt cause.
-pub(crate) const DIRTY_RPC_HANDLER_TICKS: u64 = 0x10;
 
 pub(crate) const DIRTY_RPC_INTC_SIF: u64 = 2;
 
@@ -5433,104 +5338,6 @@ pub(crate) fn dirty_rpc_reply_arrived(c: &mut Cpu, rpc: u32) -> bool {
     c.g[A1][0] = dirty_rpc_lw(c, r32(c, A0), DIRTY_RPC_SLOT_SEQ);
     c.g[V1][0] = dirty_rpc_lw(c, r32(c, V0), DIRTY_RPC_SLOT_SEQ);
     c.g[A1][0] == c.g[V1][0]
-}
-
-/// `void DirtyRpc_AlarmHandler(int alarm, u16 time, DirtyRpc* rpc)`
-/// (0x3f4448): the transport's alarm callback. Forgets whichever of the two
-/// alarm ids fired (-1). Then, only while the ring is not empty (tail !=
-/// head), it wakes the transport thread (`iWakeupThread`) when the reply at
-/// the read index answers its request, and when neither alarm is pending any
-/// more (both ids negative) re-arms itself as the 0x10-tick handler alarm.
-pub fn dirty_rpc_alarm_handler(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A2][0];
-        let rpc = r32(c, S0);
-        c.g[V0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_ALARM);
-        if c.g[A0][0] == c.g[V0][0] {
-            c.cycles += 3;
-            c.g[V0][0] = u64::MAX;
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_ALARM, c.g[V0][0]);
-        }
-        c.g[V0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_HANDLER_ALARM);
-        c.cycles += 2;
-        if c.g[A0][0] == c.g[V0][0] {
-            c.cycles += 3;
-            c.g[V0][0] = u64::MAX;
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_HANDLER_ALARM, c.g[V0][0]);
-        }
-        c.g[V1][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_TAIL);
-        // Whether the path ends through the shared `+1` block (nothing
-        // pending, or the alarm was re-armed).
-        let tail = 'checked: {
-            c.cycles += 3;
-            c.g[V0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_HEAD);
-            let empty = c.g[V1][0] == c.g[V0][0];
-            c.g[V0][0] = sx(r32(c, V1) << DIRTY_RPC_SLOT_SHIFT);
-            if empty {
-                break 'checked true;
-            }
-            c.cycles += 8;
-            if dirty_rpc_reply_arrived(c, rpc) {
-                c.cycles += 3;
-                c.g[A0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_THREAD);
-                I_WAKEUP_THREAD.call(c, 0x003f_44b8)?;
-            }
-            let rpc = r32(c, S0);
-            c.g[V0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_ALARM);
-            c.cycles += 2;
-            if (c.g[V0][0] as i64) >= 0 {
-                break 'checked false;
-            }
-            c.cycles += 3;
-            c.g[V0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_HANDLER_ALARM);
-            if (c.g[V0][0] as i64) >= 0 {
-                break 'checked false;
-            }
-            c.cycles += 6;
-            c.g[A1][0] = sx(DIRTY_RPC_ALARM_HANDLER);
-            c.g[A0][0] = DIRTY_RPC_HANDLER_TICKS;
-            c.g[A2][0] = c.g[S0][0];
-            I_SET_ALARM.call(c, 0x003f_44e4)?;
-            dirty_rpc_sw(c, r32(c, S0), DIRTY_RPC_HANDLER_ALARM, c.g[V0][0]);
-            true
-        };
-        if tail {
-            c.cycles += 1;
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void DirtyRpc_ThreadMain(void)` (0x3f44f8): the transport thread's body.
-/// Forever: handle the replies that arrived (`DirtyRpc_ProcessReplies`), then
-/// sleep until the alarm or the SIF interrupt wakes it, with the gp flag
-/// at `gp+0x2a14` set to 1 while it sleeps. Never returns.
-pub fn dirty_rpc_thread_main(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 4;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = 1;
-        loop {
-            c.cycles += 8;
-            DIRTY_RPC_PROCESS_REPLIES.call(c, 0x003f_4510)?;
-            dirty_rpc_sw(c, r32(c, GP), DIRTY_RPC_SLEEPING_GP, c.g[S0][0]);
-            SLEEP_THREAD.call(c, 0x003f_451c)?;
-            dirty_rpc_sw(c, r32(c, GP), DIRTY_RPC_SLEEPING_GP, 0);
-            if event_due(c) {
-                deliver_event_here(c, 0x003f_4508);
-            }
-        }
-    })
 }
 
 /// `int DirtyRpc_ProcessReplies(void)` (0x3f4a78): take every reply that has
@@ -6118,333 +5925,6 @@ pub fn dirty_rpc_wait_iop(c: &mut Cpu) {
         frame.restore(c, S2, 0x20);
         frame.restore(c, S3, 0x10);
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `int DirtyRpc_Startup(void)` (0x3f5000): bring the transport up. After
-/// the boot handshake (`DirtyRpc_WaitIop`; -1 when the IOP never answers) it
-/// clears the state block and lays out its regions, takes 0x4c80 bytes of IOP
-/// heap for their IOP copies (-2 without), DMAs the 0x40-byte table of
-/// region addresses (from the stack) to the heap block and then the 0x200
-/// bytes of request slots to the IOP (-3/-4 when a DMA cannot be queued;
-/// each waits for its DMA), sends the boot packet again with the heap address,
-/// sets the ring indices and sizes, creates the ring semaphore and the
-/// transport thread (`DirtyRpc_ThreadMain`, priority 10, a 0x2000-byte stack
-/// after the state block; -5 when it fails), installs and enables the SIF
-/// interrupt handler, starts the thread and sets the started flag. Returns 0.
-pub fn dirty_rpc_startup(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0x110);
-        c.g[V0][0] = 0x52_0000;
-        frame.save(c, S1, 0xf0);
-        frame.save(c, S0, 0x100);
-        frame.save(c, S2, 0xe0);
-        frame.save(c, S3, 0xd0);
-        frame.save(c, S4, 0xc0);
-        frame.save(c, S5, 0xb0);
-        frame.save_ra(c, 0xa0);
-        c.g[S1][0] = sx(DIRTY_RPC_STATE);
-        DIRTY_RPC_WAIT_IOP.call(c, 0x003f_502c)?;
-        'out: {
-            let answered = c.g[V0][0] != 0;
-            c.g[A0][0] = c.g[S1][0];
-            if !answered {
-                c.cycles += 2;
-                c.g[V0][0] = u64::MAX;
-                break 'out;
-            }
-            // Clear the block, then the region bounds (EE uncached `t1 |`
-            // aliases) and the heap size the IOP copies need.
-            c.cycles += 60;
-            c.g[A1][0] = 0;
-            c.g[A2][0] = sx(DIRTY_RPC_STATE_SIZE);
-            c.g[S0][0] = 0x0fff_0000;
-            MEMSET.call(c, 0x003f_504c)?;
-            c.g[S0][0] |= 0xffff;
-            let rpc = r32(c, S1);
-            c.g[T0][0] = sx(rpc.wrapping_add(0x800));
-            c.g[T1][0] = 0x2000_0000;
-            c.g[T0][0] &= c.g[S0][0];
-            c.g[T4][0] = c.g[S1][0] & c.g[S0][0];
-            c.g[A3][0] = sx(rpc.wrapping_add(0xa00));
-            c.g[T0][0] |= c.g[T1][0];
-            c.g[T4][0] |= c.g[T1][0];
-            c.g[A3][0] &= c.g[S0][0];
-            c.g[A2][0] = sx(rpc.wrapping_add(0xc00));
-            c.g[A3][0] |= c.g[T1][0];
-            c.g[A2][0] &= c.g[S0][0];
-            c.g[A0][0] = sx(r32(c, T0).wrapping_sub(r32(c, T4)));
-            c.g[A2][0] |= c.g[T1][0];
-            c.g[A0][0] = sx((r32(c, A0) as i32 >> 4) as u32);
-            c.g[V0][0] = sx(r32(c, A3).wrapping_sub(r32(c, T0)));
-            c.g[T5][0] = sx(rpc.wrapping_add(0x4c00));
-            c.g[A0][0] = sx(r32(c, A0) << 4);
-            c.g[V0][0] = sx((r32(c, V0) as i32 >> 5) as u32);
-            c.g[V1][0] = sx(r32(c, A2).wrapping_sub(r32(c, A3)));
-            c.g[V0][0] = sx(r32(c, V0) << 5);
-            c.g[A0][0] = sx(r32(c, A0).wrapping_add(0x40));
-            c.g[V1][0] = sx((r32(c, V1) as i32 >> 5) as u32);
-            c.g[T2][0] = c.g[T5][0] & c.g[S0][0];
-            c.g[T3][0] = sx(rpc.wrapping_add(0x4c40));
-            c.g[T2][0] |= c.g[T1][0];
-            c.g[A0][0] = sx(r32(c, A0).wrapping_add(r32(c, V0)));
-            c.g[V1][0] = sx(r32(c, V1) << 5);
-            c.g[T1][0] = sx(r32(c, T2).wrapping_sub(r32(c, A2)));
-            c.g[A0][0] = sx(r32(c, A0).wrapping_add(r32(c, V1)));
-            c.g[A1][0] = sx(r32(c, T3).wrapping_sub(r32(c, T5)));
-            c.g[A0][0] = sx(r32(c, A0).wrapping_add(r32(c, T1)));
-            c.g[A1][0] = sx((r32(c, A1) as i32 >> 2) as u32);
-            c.g[V0][0] = 0x7fff_0000;
-            c.g[A1][0] = sx(r32(c, A1) << 2);
-            c.g[V0][0] |= 0xffff;
-            c.g[V1][0] = 0x10;
-            c.g[T1][0] = sx(rpc.wrapping_add(0x4d40));
-            c.g[A0][0] = sx(r32(c, A0).wrapping_add(r32(c, A1)));
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_TABLE_HEAD, c.g[V1][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_ID_LIMIT, c.g[V0][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_WORD_4DC8, c.g[T1][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_CLIENTS, c.g[T4][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_CLIENTS_END, c.g[T0][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_REQUESTS, c.g[T0][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_REQUESTS_END, c.g[A3][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_REPLIES, c.g[A3][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_REPLIES_END, c.g[A2][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_EE_BUFFER, c.g[A2][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_EE_BUFFER_END, c.g[T2][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_DMA_IDS, c.g[T5][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_DMA_IDS_END, c.g[T3][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_WAITERS, c.g[T3][0]);
-            SCE_SIF_ALLOC_IOP_HEAP.call(c, 0x003f_5124)?;
-            let rpc = r32(c, S1);
-            let heap = c.g[V0][0] != 0;
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_IOP_HEAP, c.g[V0][0]);
-            if !heap {
-                c.cycles += 2;
-                c.g[V0][0] = (-2i64) as u64;
-                break 'out;
-            }
-            // The IOP addresses of the regions (packed into the heap block
-            // after its 0x40-byte table) and the table itself on the stack.
-            c.cycles += 70;
-            c.g[T6][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_CLIENTS);
-            c.g[T2][0] = c.g[V0][0] & c.g[S0][0];
-            c.g[A2][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_CLIENTS_END);
-            c.g[V0][0] = 0xffff_ffff_a000_0000;
-            c.g[T5][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_REQUESTS);
-            c.g[T2][0] |= c.g[V0][0];
-            c.g[A1][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_REQUESTS_END);
-            c.g[A2][0] = sx(r32(c, A2).wrapping_sub(r32(c, T6)));
-            c.g[T4][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_REPLIES);
-            c.g[A2][0] = sx((r32(c, A2) as i32 >> 4) as u32);
-            c.g[V1][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_REPLIES_END);
-            c.g[A1][0] = sx(r32(c, A1).wrapping_sub(r32(c, T5)));
-            c.g[A0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_DMA_IDS);
-            c.g[T1][0] = sx(r32(c, T2).wrapping_add(0x40));
-            c.g[V0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_DMA_IDS_END);
-            c.g[V1][0] = sx(r32(c, V1).wrapping_sub(r32(c, T4)));
-            c.g[A2][0] = sx(r32(c, A2) << 4);
-            c.g[A1][0] = sx((r32(c, A1) as i32 >> 5) as u32);
-            c.g[T3][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_EE_BUFFER);
-            c.g[A2][0] = sx(r32(c, T1).wrapping_add(r32(c, A2)));
-            c.g[A3][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_EE_BUFFER_END);
-            c.g[A1][0] = sx(r32(c, A1) << 5);
-            c.g[V1][0] = sx((r32(c, V1) as i32 >> 5) as u32);
-            c.g[A1][0] = sx(r32(c, A2).wrapping_add(r32(c, A1)));
-            c.g[V0][0] = sx(r32(c, V0).wrapping_sub(r32(c, A0)));
-            c.g[V1][0] = sx(r32(c, V1) << 5);
-            c.g[V1][0] = sx(r32(c, A1).wrapping_add(r32(c, V1)));
-            c.g[A3][0] = sx(r32(c, A3).wrapping_sub(r32(c, T3)));
-            c.g[V0][0] = sx((r32(c, V0) as i32 >> 2) as u32);
-            c.g[A0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_TABLE_HEAD);
-            c.g[T0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_ID_LIMIT);
-            c.g[A3][0] = sx(r32(c, V1).wrapping_add(r32(c, A3)));
-            c.g[V0][0] = sx(r32(c, V0) << 2);
-            let table = sp(c);
-            dirty_rpc_sw(c, table, 0x0, c.g[A0][0]);
-            c.g[V0][0] = sx(r32(c, A3).wrapping_add(r32(c, V0)));
-            dirty_rpc_sw(c, table, 0x4, c.g[T0][0]);
-            dirty_rpc_sw(c, table, 0x3c, c.g[V0][0]);
-            c.g[A0][0] = 0;
-            dirty_rpc_sw(c, table, 0x10, c.g[T6][0]);
-            dirty_rpc_sw(c, table, 0x1c, c.g[T5][0]);
-            dirty_rpc_sw(c, table, 0x28, c.g[T4][0]);
-            dirty_rpc_sw(c, table, 0x34, c.g[T3][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_IOP_CLIENTS, c.g[T1][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_IOP_REQUESTS, c.g[A2][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_IOP_REPLIES, c.g[A1][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_IOP_BUFFER, c.g[V1][0]);
-            dirty_rpc_sw(c, table, 0x18, c.g[A1][0]);
-            dirty_rpc_sw(c, table, 0x20, c.g[A1][0]);
-            dirty_rpc_sw(c, table, 0x24, c.g[V1][0]);
-            dirty_rpc_sw(c, table, 0x2c, c.g[V1][0]);
-            dirty_rpc_sw(c, table, 0x8, c.g[T1][0]);
-            dirty_rpc_sw(c, table, 0xc, c.g[A2][0]);
-            dirty_rpc_sw(c, table, 0x14, c.g[A2][0]);
-            dirty_rpc_sw(c, table, 0x30, c.g[A3][0]);
-            dirty_rpc_sw(c, table, 0x38, c.g[A3][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_IOP_HEAP, c.g[T2][0]);
-            FLUSH_CACHE.call(c, 0x003f_5218)?;
-            // DMA the table to the heap block: { src, dest, size, attr } at
-            // sp+0x40.
-            let rpc = r32(c, S1);
-            c.g[V1][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_IOP_HEAP);
-            c.g[A0][0] = sx(frame.at(c, 0x40));
-            c.g[V0][0] = 0x40;
-            c.g[S2][0] = c.g[A0][0];
-            Addr(frame.at(c, 0x44)).sw(c, c.g[V1][0]);
-            c.g[A1][0] = 1;
-            Addr(frame.at(c, 0x48)).sw(c, c.g[V0][0]);
-            Addr(frame.at(c, 0x40)).sw(c, c.g[SP][0]);
-            Addr(frame.at(c, 0x4c)).sw(c, 0);
-            SCE_SIF_SET_DMA.call(c, 0x003f_5240)?;
-            c.g[S0][0] = c.g[V0][0];
-            let unqueued = c.g[S0][0] == 0;
-            c.g[V0][0] = (-3i64) as u64;
-            if unqueued {
-                break 'out;
-            }
-            c.cycles += 1;
-            loop {
-                c.cycles += 4;
-                c.g[A0][0] = c.g[S0][0];
-                SCE_SIF_DMA_STAT.call(c, 0x003f_5258)?;
-                let busy = (c.g[V0][0] as i64) >= 0;
-                c.g[A2][0] = 0x200;
-                if !busy {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x003f_5250);
-                }
-            }
-            // DMA the request slots to their IOP copy.
-            c.cycles += 12;
-            let rpc = r32(c, S1);
-            c.g[V0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_REQUESTS);
-            c.g[V1][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_IOP_REQUESTS);
-            c.g[A0][0] = c.g[S2][0];
-            Addr(frame.at(c, 0x40)).sw(c, c.g[V0][0]);
-            c.g[A1][0] = 1;
-            Addr(frame.at(c, 0x44)).sw(c, c.g[V1][0]);
-            Addr(frame.at(c, 0x48)).sw(c, c.g[A2][0]);
-            Addr(frame.at(c, 0x4c)).sw(c, 0);
-            SCE_SIF_SET_DMA.call(c, 0x003f_5284)?;
-            c.g[S0][0] = c.g[V0][0];
-            let queued = c.g[S0][0] != 0;
-            c.g[S3][0] = buddy_lui(DIRTY_RPC_BOOT_CMD);
-            if !queued {
-                c.cycles += 2;
-                c.g[V0][0] = (-4i64) as u64;
-                break 'out;
-            }
-            c.cycles += 2;
-            c.g[S4][0] = sx(frame.at(c, 0x50));
-            c.g[S5][0] = sx(frame.at(c, 0x70));
-            loop {
-                c.cycles += 4;
-                c.g[A0][0] = c.g[S0][0];
-                SCE_SIF_DMA_STAT.call(c, 0x003f_52a8)?;
-                if (c.g[V0][0] as i64) < 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x003f_52a0);
-                }
-            }
-            // Boot packet with the heap address, ring words, semaphore and
-            // thread.
-            c.cycles += 57;
-            c.g[S0][0] = sx(r32(c, S3).wrapping_add(DIRTY_RPC_BOOT_CMD & 0xffff));
-            SCE_SIF_INIT_CMD.call(c, 0x003f_52b8)?;
-            c.g[V0][0] = dirty_rpc_lw(c, r32(c, S1), DIRTY_RPC_IOP_HEAP);
-            c.g[A0][0] = 0;
-            c.g[S2][0] = 1;
-            dirty_rpc_sw(c, r32(c, S0), DIRTY_RPC_BOOT_CMD_REPLY, c.g[V0][0]);
-            FLUSH_CACHE.call(c, 0x003f_52cc)?;
-            let size_at = r32(c, S3).wrapping_add(DIRTY_RPC_BOOT_CMD & 0xffff);
-            c.g[A2][0] = Addr(size_at).lbu(c);
-            c.g[T0][0] = 0;
-            c.g[A3][0] = 0;
-            c.g[T1][0] = 0;
-            c.g[A1][0] = c.g[S0][0];
-            c.g[A0][0] = 1;
-            SCE_SIF_SEND_CMD.call(c, 0x003f_52e8)?;
-            let rpc = r32(c, S1);
-            c.g[T0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_REQUESTS);
-            c.g[A1][0] = 0;
-            c.g[V1][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_REQUESTS_END);
-            c.g[A2][0] = 0x18;
-            c.g[A3][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_EE_BUFFER);
-            c.g[A0][0] = c.g[S4][0];
-            c.g[V0][0] = dirty_rpc_lw(c, rpc, DIRTY_RPC_EE_BUFFER_END);
-            c.g[V1][0] = sx(r32(c, V1).wrapping_sub(r32(c, T0)));
-            c.g[V1][0] = sx((r32(c, V1) as i32 >> DIRTY_RPC_SLOT_SHIFT) as u32);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_NEXT_ID, c.g[S2][0]);
-            c.g[V0][0] = sx(r32(c, V0).wrapping_sub(r32(c, A3)));
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_SLOTS, c.g[V1][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_BUFFER_SIZE, c.g[V0][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_TAIL, c.g[S2][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_HEAD, c.g[S2][0]);
-            MEMSET.call(c, 0x003f_5328)?;
-            // The semaphore parameters at sp+0x50: max and initial count 1.
-            c.g[A0][0] = c.g[S4][0];
-            Addr(frame.at(c, 0x58)).sw(c, c.g[S2][0]);
-            Addr(frame.at(c, 0x54)).sw(c, c.g[S2][0]);
-            Addr(frame.at(c, 0x64)).sw(c, 0);
-            CREATE_SEMA.call(c, 0x003f_533c)?;
-            // The thread parameters at sp+0x70.
-            let rpc = r32(c, S1);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_SEMA, c.g[V0][0]);
-            c.g[T0][0] = u64::MAX;
-            c.g[V1][0] = sx(DIRTY_RPC_THREAD_MAIN);
-            c.g[A1][0] = sx(DIRTY_RPC_THREAD_STACK);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_HANDLER_ALARM, c.g[T0][0]);
-            c.g[A2][0] = DIRTY_RPC_THREAD_PRIORITY;
-            c.g[A3][0] = DIRTY_RPC_THREAD_STACK_SIZE;
-            c.g[V0][0] = sx(DIRTY_RPC_THREAD_GP);
-            Addr(frame.at(c, 0x74)).sw(c, c.g[V1][0]);
-            c.g[A0][0] = c.g[S5][0];
-            Addr(frame.at(c, 0x84)).sw(c, c.g[A2][0]);
-            Addr(frame.at(c, 0x78)).sw(c, c.g[A1][0]);
-            Addr(frame.at(c, 0x7c)).sw(c, c.g[A3][0]);
-            Addr(frame.at(c, 0x80)).sw(c, c.g[V0][0]);
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_ALARM, c.g[T0][0]);
-            Addr(frame.at(c, 0x90)).sw(c, 0);
-            CREATE_THREAD.call(c, 0x003f_538c)?;
-            let rpc = r32(c, S1);
-            let failed = (c.g[V0][0] as i64) <= 0;
-            dirty_rpc_sw(c, rpc, DIRTY_RPC_THREAD, c.g[V0][0]);
-            if failed {
-                c.cycles += 1;
-                c.g[V0][0] = (-5i64) as u64;
-                break 'out;
-            }
-            c.cycles += 15;
-            c.g[A1][0] = sx(DIRTY_RPC_INTC_HANDLER_FN);
-            c.g[A2][0] = u64::MAX;
-            c.g[A3][0] = c.g[S1][0];
-            c.g[A0][0] = DIRTY_RPC_INTC_SIF;
-            ADD_INTC_HANDLER.call(c, 0x003f_53ac)?;
-            c.g[A0][0] = DIRTY_RPC_INTC_SIF;
-            dirty_rpc_sw(c, r32(c, S1), DIRTY_RPC_INTC_HANDLER, c.g[V0][0]);
-            ENABLE_INTC.call(c, 0x003f_53b8)?;
-            c.g[A0][0] = dirty_rpc_lw(c, r32(c, S1), DIRTY_RPC_THREAD);
-            c.g[A1][0] = c.g[S1][0];
-            START_THREAD.call(c, 0x003f_53c4)?;
-            dirty_rpc_sw(c, r32(c, GP), DIRTY_RPC_STARTED_GP, c.g[S2][0]);
-            c.g[V0][0] = 0;
-        }
-        c.cycles += 9;
-        frame.restore(c, S0, 0x100);
-        frame.restore(c, S1, 0xf0);
-        frame.restore(c, S2, 0xe0);
-        frame.restore(c, S3, 0xd0);
-        frame.restore(c, S4, 0xc0);
-        frame.restore(c, S5, 0xb0);
-        frame.restore_ra(c, 0xa0);
         frame.close(c);
         Ok(())
     })
@@ -12895,12 +12375,6 @@ pub(crate) mod tests {
     /// Syscall codes (`v1`) of the kernel wrappers the transport calls.
     pub(crate) const DIRTY_RPC_SYS_FLUSH_CACHE: u32 = 0x64;
 
-    pub(crate) const DIRTY_RPC_SYS_SET_DMA: u32 = 0x77;
-
-    pub(crate) const DIRTY_RPC_SYS_DMA_STAT: u32 = 0x76;
-
-    pub(crate) const DIRTY_RPC_SYS_CREATE_THREAD: u32 = 0x20;
-
     pub(crate) const DIRTY_RPC_SYS_WAIT_SEMA: u32 = 0x44;
 
     pub(crate) const DIRTY_RPC_SYS_SIGNAL_SEMA: u32 = 0x42;
@@ -13021,29 +12495,6 @@ pub(crate) mod tests {
     ) {
         check(generated, hand, seeds, setup);
         dirty_rpc_require_paths(generated, seeds, paths, setup);
-    }
-
-    /// Require that the generated function returns every value in `results`
-    /// for some seed (arms told apart by their result).
-    pub(crate) fn dirty_rpc_require_results(
-        generated: GuestFn,
-        seeds: u32,
-        results: &[u64],
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) {
-        let mut seen = BTreeSet::new();
-        for seed in 0..seeds {
-            let mut c = fresh();
-            setup(&mut c, seed);
-            run_generated(&mut c, generated);
-            seen.insert(c.g[V0][0]);
-        }
-        for v in results {
-            assert!(
-                seen.contains(v),
-                "result {v:#x} never returned (seen {seen:x?})"
-            );
-        }
     }
 
     /// Require every `(cost, effect)` in `want` for some seed: the cost (fakes
@@ -13189,105 +12640,7 @@ pub(crate) mod tests {
 
     // ------------------------------------------------ DirtyRpc_AlarmHandler
 
-    /// `seed % 3`: the alarm that fired is the first (Send's), the handler alarm or
-    /// neither; `/3 % 2`: a reply pending; `/6 % 2`: it answers its request
-    /// (wake the thread); `/12 % 4`: the alarm ids' signs (bit 0 first, bit 1
-    /// poll; both negative re-arms); `/48 % 2`: a fake call unwinds.
-    /// Arms (cost with the fakes left out, first id forgotten, handler id
-    /// forgotten): 16 nothing pending, +3 for a forgotten id; pending 25, +3
-    /// forgotten, +3 first id negative, +11 both negative (re-armed: the
-    /// handler id is the new alarm), +22 the wake-up (iWakeupThread's own
-    /// 19). The costs 19/28/42/50/64 are each shared by two arms, which the
-    /// forgotten ids tell apart.
-    #[test]
-    fn dirty_rpc_alarm_handler_matches() {
-        let (f, t) = (false, true);
-        let mut want = vec![(16, (f, f)), (19, (t, f)), (19, (f, t))];
-        for wake in [0, 22] {
-            for (cost, ids) in [
-                (25, (f, f)),
-                (28, (f, f)),
-                (39, (f, f)),
-                (31, (t, f)),
-                (42, (t, f)),
-                (28, (f, t)),
-                (42, (f, f)),
-            ] {
-                want.push((cost + wake, ids));
-            }
-        }
-        let setup = |c: &mut Cpu, seed: u32| {
-            let fired = seed % 3;
-            let pending = seed / 3 % 2;
-            let answered = seed / 6 % 2 == 1;
-            let signs = seed / 12 % 4;
-            let unwind = if seed / 48 % 2 == 1 {
-                seed % 3
-            } else {
-                u32::MAX
-            };
-            let mut r = dirty_rpc_machine(c, seed, 0x3f_4448, unwind);
-            c.pc = 0x003f_4448;
-            let read = r.next_u32() % DIRTY_RPC_T_SLOTS;
-            dirty_rpc_ring_fixture(c, &mut r, read, pending);
-            if !answered {
-                dirty_rpc_t_unanswer(c, read);
-            }
-            let alarm = if signs & 1 != 0 {
-                0xffff_ff00 + seed
-            } else {
-                0x100 + seed
-            };
-            let poll = if signs & 2 != 0 {
-                0xffff_fe00 + seed
-            } else {
-                0x200 + seed
-            };
-            c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_ALARM, alarm);
-            c.bus
-                .write32(DIRTY_RPC_STATE + DIRTY_RPC_HANDLER_ALARM, poll);
-            c.bus
-                .write32(DIRTY_RPC_STATE + DIRTY_RPC_THREAD, 0x20 + seed % 8);
-            c.g[A0][0] = sx(match fired {
-                0 => alarm,
-                1 => poll,
-                _ => 0x7777_0000 + seed,
-            });
-            c.g[A2][0] = sx(DIRTY_RPC_STATE);
-        };
-        let forgotten = |c: &mut Cpu| {
-            let gone = |w: u32| w == u32::MAX;
-            (
-                gone(c.bus.read32(DIRTY_RPC_STATE + DIRTY_RPC_ALARM)),
-                gone(c.bus.read32(DIRTY_RPC_STATE + DIRTY_RPC_HANDLER_ALARM)),
-            )
-        };
-        let generated = ee::s14::f_003f4448__generated;
-        check(generated, dirty_rpc_alarm_handler, 96, &setup);
-        dirty_rpc_require_arms(generated, 96, &setup, &forgotten, &want);
-    }
-
     // ------------------------------------------------ DirtyRpc_ThreadMain
-
-    /// The thread never returns: the fake call `seed % 5` unwinds (a
-    /// SleepThread, or a semaphore call inside ProcessReplies); `/5 % 3`
-    /// replies are pending for the first round.
-    #[test]
-    fn dirty_rpc_thread_main_matches() {
-        check(
-            ee::s14::f_003f44f8__generated,
-            dirty_rpc_thread_main,
-            45,
-            &|c, seed| {
-                let mut r = dirty_rpc_machine(c, seed, 0x3f_44f8, seed % 5);
-                c.pc = 0x003f_44f8;
-                let read = r.next_u32() % DIRTY_RPC_T_SLOTS;
-                dirty_rpc_ring_fixture(c, &mut r, read, seed / 5 % 3);
-                fill(c, &mut r, GAME_GP + DIRTY_RPC_SLEEPING_GP, 1);
-                fill(c, &mut r, GAME_GP + DIRTY_RPC_SEMA_WAIT_GP, 1);
-            },
-        );
-    }
 
     // ------------------------------------------------ DirtyRpc_ProcessReplies
 
@@ -13900,142 +13253,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------ DirtyRpc_Startup
-
-    /// The word `sceSifAllocIopHeap` checks first (negative: it returns 0 at
-    /// once), the receive word the IOP heap reply lands in, and
-    /// `sceSifInitCmd`'s done flag (set: it returns at once).
-    pub(crate) const DIRTY_RPC_T_IOP_HEAP_SERVER: u32 = 0x0045_5224;
-
-    pub(crate) const DIRTY_RPC_T_IOP_HEAP_REPLY: u32 = 0x0052_ef00;
-
-    pub(crate) const DIRTY_RPC_T_SIF_CMD_DONE: u32 = 0x0045_517c;
-
-    /// `seed % 6` the arm: the IOP never answers (-1), no IOP heap (-2), the
-    /// first or second DMA is not queued (-3, -4), CreateThread fails (-5;
-    /// 0 or negative by `/6 % 2`), started (0). `/6 % 3` and `/18 % 3`: how
-    /// often each DMA reports busy first (the second as status 0 when
-    /// `/36 % 2`). `/54 % 2`: fake call `seed % 17`
-    /// unwinds. The heap comes through the real sceSifAllocIopHeap /
-    /// sceSifCallRpc path (one free packet, fake semaphores and DMA).
-    pub(crate) fn dirty_rpc_startup_fixture(c: &mut Cpu, seed: u32) {
-        let arm = seed % 6;
-        let first_busy = seed / 6 % 3;
-        let second_busy = seed / 18 % 3;
-        let unwind = if seed / 54 % 2 == 1 {
-            seed % 17
-        } else {
-            u32::MAX
-        };
-        let mut r = dirty_rpc_machine(c, seed, 0x3f_5000, unwind);
-        c.pc = 0x003f_5000;
-        fill(c, &mut r, DIRTY_RPC_STATE + DIRTY_RPC_TABLE_HEAD, 0x24);
-        fill(c, &mut r, DIRTY_RPC_BOOT_CMD, 4);
-        c.bus.write8(DIRTY_RPC_BOOT_CMD, 0);
-        if arm == 0 {
-            dirty_rpc_rule(
-                c,
-                DIRTY_RPC_SYS_FLUSH_CACHE,
-                0..u32::MAX,
-                DIRTY_RPC_SYS_CLOCK_STEP,
-                20_000_000,
-                0,
-            );
-            c.next_event = u64::MAX;
-        } else {
-            dirty_rpc_rule(
-                c,
-                DIRTY_RPC_SYS_FLUSH_CACHE,
-                0..1,
-                DIRTY_RPC_SYS_POKE,
-                1,
-                DIRTY_RPC_STATE + DIRTY_RPC_BOOT_REPLY,
-            );
-        }
-        c.bus.write32(
-            DIRTY_RPC_T_IOP_HEAP_SERVER,
-            if arm == 1 { 0xffff_ffff } else { 0 },
-        );
-        let packet = DATA + 0x6000;
-        fill(c, &mut r, packet, 0x10);
-        c.bus.write32(packet + 0x10, 0);
-        let counter = r.next_u32();
-        put_words(c, SIF_RPC_POOL, &[counter, packet, 1]);
-        c.bus
-            .write32(DIRTY_RPC_T_IOP_HEAP_REPLY, 0x000a_0000 + 0x40 * seed);
-        c.bus.write32(DIRTY_RPC_T_SIF_CMD_DONE, 1);
-        // sceSifSetDma call 0 is sceSifCallRpc's; 1 and 2 are the startup's.
-        if arm == 2 || arm == 3 {
-            dirty_rpc_rule(
-                c,
-                DIRTY_RPC_SYS_SET_DMA,
-                arm - 1..arm,
-                DIRTY_RPC_SYS_RESULT,
-                0,
-                0,
-            );
-        }
-        // sceSifDmaStat: busy (the fakes' pointer result) until -1.
-        dirty_rpc_rule(
-            c,
-            DIRTY_RPC_SYS_DMA_STAT,
-            first_busy..first_busy + 1,
-            DIRTY_RPC_SYS_RESULT,
-            0xffff_ffff,
-            0,
-        );
-        dirty_rpc_rule(
-            c,
-            DIRTY_RPC_SYS_DMA_STAT,
-            first_busy + 1 + second_busy..u32::MAX,
-            DIRTY_RPC_SYS_RESULT,
-            0xffff_ffff,
-            0,
-        );
-        // `/36 % 2`: the second DMA reports busy as 0 (still busy: the wait
-        // ends only on a negative status).
-        if seed / 36 % 2 == 1 {
-            dirty_rpc_rule(
-                c,
-                DIRTY_RPC_SYS_DMA_STAT,
-                first_busy + 1..first_busy + 1 + second_busy,
-                DIRTY_RPC_SYS_RESULT,
-                0,
-                0,
-            );
-        }
-        if arm == 4 {
-            let failed = if seed / 6 % 2 == 0 { 0 } else { 0xffff_fff0 };
-            dirty_rpc_rule(
-                c,
-                DIRTY_RPC_SYS_CREATE_THREAD,
-                0..u32::MAX,
-                DIRTY_RPC_SYS_RESULT,
-                failed,
-                0,
-            );
-        }
-        fill(c, &mut r, GAME_GP + DIRTY_RPC_STARTED_GP, 1);
-    }
-
-    #[test]
-    fn dirty_rpc_startup_matches() {
-        let results: Vec<u64> = [-1i64, -2, -3, -4, -5, 0]
-            .iter()
-            .map(|&v| v as u64)
-            .collect();
-        check(
-            ee::s14::f_003f5000__generated,
-            dirty_rpc_startup,
-            108,
-            &dirty_rpc_startup_fixture,
-        );
-        dirty_rpc_require_results(
-            ee::s14::f_003f5000__generated,
-            108,
-            &results,
-            &dirty_rpc_startup_fixture,
-        );
-    }
 
     // ------------------------------------------------ DirtyRpc_Shutdown
 

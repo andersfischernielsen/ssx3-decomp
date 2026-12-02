@@ -76,11 +76,6 @@ pub struct Hooks {
     pub fatal: fn(&mut Cpu, u32, &str),
     /// No translated code at the target of an indirect call (`pc`).
     pub miss: fn(&mut Cpu, u32),
-    /// Take one count of semaphore `id` if there is one (`PollSema` without the guest call):
-    /// how a job waits for a semaphore.
-    pub poll_sema: fn(&mut Cpu, i32) -> bool,
-    /// Signal semaphore `id` from a handler (`iSignalSema` without the guest call).
-    pub signal_sema: fn(&mut Cpu, i32),
     /// The id of the thread whose job is being polled (`GetThreadId`, without the syscall).
     pub thread_id: fn(&mut Cpu) -> u32,
     /// A SIF RPC done natively (the typed libsif): the machine answers it directly, or `None`
@@ -145,10 +140,6 @@ fn no_fatal(_: &mut Cpu, pc: u32, msg: &str) {
 fn no_thread(_: &mut Cpu) -> u32 {
     0
 }
-fn no_signal(_: &mut Cpu, _: i32) {}
-fn no_poll(_: &mut Cpu, _: i32) -> bool {
-    false
-}
 fn no_sif(_: &mut Cpu, _: SifRpc) -> Option<[u32; 3]> {
     None
 }
@@ -176,8 +167,6 @@ impl Hooks {
         jump_out: no_jump_out,
         fatal: no_fatal,
         miss: no_miss,
-        poll_sema: no_poll,
-        signal_sema: no_signal,
         thread_id: no_thread,
         sif_rpc: no_sif,
         kick: no_kick,
