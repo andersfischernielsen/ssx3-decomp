@@ -167,3 +167,10 @@ kernel services the function no longer uses, and anything uncertain.
   `SSX3_DIFF_ARGS_AUDIT=<file>` (every call where the old body left a nonzero `a1`..`a3` the
   typed side did not pass), then check which of those callees really read the register
   (disassembly, or Ghidra's parameter list; varargs functions read what the format asks for).
+- **A forwarding thunk is not always a pass-through.** `MenuSysGroupItem_PageForwardV03` loads
+  its target object into `a3` before the call and `V04` into `a2`: the callee gets the object there,
+  not the caller's register. Read the thunk's instructions, not only its name.
+- **Functions that call nothing use `fakes::boundary_mapped(.., fakes::kernel_map, &[])`**:
+  `fakes::boundary` demands at least `seeds / 4` fake calls and fails a leaf with "fake calls 0".
+- **Give each new test module its own gate word, magic and fixture range.** Modules of one crate
+  run in one test process and hook the same override slots.
