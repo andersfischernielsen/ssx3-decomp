@@ -452,11 +452,6 @@ pub(crate) mod callee {
         f: ee::s05::cOVStateOverlay_Update,
     };
 
-    pub const C_LUNO_TABLE_ALLOC: Callee = Callee {
-        addr: 0x0022_4e50,
-        f: ee::s05::cLunoTable_Alloc,
-    };
-
     pub const CROWD_MAN2D_REMOVE_ALL: Callee = Callee {
         addr: 0x0022_9398,
         f: ee::s05::CrowdMan2d_RemoveAll,
@@ -475,11 +470,6 @@ pub(crate) mod callee {
     pub const GAME_MODULE_REQUEST_STATE: Callee = Callee {
         addr: 0x0023_1250,
         f: ee::s06::GameModule_RequestState,
-    };
-
-    pub const VID_ENGINE_PLAYER_START_PLAYBACK: Callee = Callee {
-        addr: 0x0025_36c8,
-        f: ee::s06::VidEnginePlayer_StartPlayback,
     };
 
     pub const SCRIPT_LIST_PREPARE: Callee = Callee {

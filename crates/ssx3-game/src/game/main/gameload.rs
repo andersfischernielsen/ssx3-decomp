@@ -10073,9 +10073,6 @@ pub(crate) mod tests {
 
     use std::ptr::addr_of_mut;
 
-    pub(crate) use crate::game::luno::lunovm::oc681_luno_table_find_int;
-    pub(crate) use crate::game::luno::lunovm::oc681_luno_table_read;
-    pub(crate) use crate::game::luno::lunovm::oc681_luno_vm_register_add;
     pub(crate) use crate::game::main::game::oc681_section_man_request_event;
     pub(crate) use crate::game::main::gamestate::oc681_game_state_restart_race_enter;
     pub(crate) use crate::game::main::gamestate::oc681_game_state_warp_to_event_enter;
@@ -10196,18 +10193,6 @@ pub(crate) mod tests {
         fakes::hook(slot, f, fakes::prev_cell(f));
     }
 
-    oc681_slot_fake!(oc681_fk_as_id, 0x0022_6620);
-
-    oc681_slot_fake!(oc681_fk_as_float, 0x0022_6618);
-
-    oc681_slot_fake!(oc681_fk_as_int, 0x0022_6610);
-
-    oc681_slot_fake!(oc681_fk_dtor, 0x0022_5b90);
-
-    oc681_slot_fake!(oc681_fk_read, 0x0022_5ca0);
-
-    oc681_slot_fake!(oc681_fk_set, 0x0022_5338);
-
     oc681_slot_fake!(oc681_fk_unload, 0x0022_d598);
 
     oc681_slot_fake!(oc681_fk_load, 0x0022_d3d8);
@@ -10225,15 +10210,6 @@ pub(crate) mod tests {
     oc681_slot_fake!(oc681_fk_start_mode, 0x0023_8160);
 
     oc681_slot_fake!(oc681_fk_transition_man, 0x0023_0698);
-
-    pub(crate) fn oc681_hook_luno() {
-        oc681_hook(addr_of_mut!(ee::s05::OVERRIDE_00226620), oc681_fk_as_id);
-        oc681_hook(addr_of_mut!(ee::s05::OVERRIDE_00226618), oc681_fk_as_float);
-        oc681_hook(addr_of_mut!(ee::s05::OVERRIDE_00226610), oc681_fk_as_int);
-        oc681_hook(addr_of_mut!(ee::s05::OVERRIDE_00225B90), oc681_fk_dtor);
-        oc681_hook(addr_of_mut!(ee::s05::OVERRIDE_00225CA0), oc681_fk_read);
-        oc681_hook(addr_of_mut!(ee::s05::OVERRIDE_00225338), oc681_fk_set);
-    }
 
     /// Writes a gcc vtable slot `{delta, fn}` at `vt + off`.
     pub(crate) fn oc681_vslot(c: &mut Cpu, vt: u32, off: u32, delta: u32, f: u32) {
@@ -10257,181 +10233,6 @@ pub(crate) mod tests {
         c.bus
             .write32(OC681_RET_FIND, if flags & 1 == 0 { 0 } else { OC681_HELD });
         c.bus.write32(OC681_RET_QUERY, flags >> 1 & 1);
-    }
-
-    /// `cLunoTable_FindInt(self, key)`: finds the node whose index equals the
-    /// integer `key` in the hash chain at `key % modulus` (nil when none).
-    /// Fixture: random chains of 0-3 nodes of every index type; the key
-    /// register on the stack is reloaded as integer or float. `AsId` and the
-    /// destructor are fakes.
-    pub(crate) fn oc681_luno_table_find_int_run() {
-        oc681_hook(addr_of_mut!(ee::s05::OVERRIDE_00226620), oc681_fk_as_id);
-        oc681_hook(addr_of_mut!(ee::s05::OVERRIDE_00225B90), oc681_fk_dtor);
-        covered(
-            ee::s05::f_002250e0__generated,
-            oc681_luno_table_find_int,
-            240,
-            &|c, seed| {
-                oc681_use_stubs();
-                let mut r = machine(c, seed, 0x0022_50e0, 4);
-                c.pc = 0x0022_50e0;
-                let (this, table, nodes) =
-                    (OC681_BASE + 0x100, OC681_BASE + 0x200, OC681_BASE + 0x1000);
-                let key = r.next_u32() % 7;
-                let modulus = 1 + r.next_u32() % 4;
-                c.bus.write32(this, table);
-                c.bus.write32(table + 0xc, modulus);
-                c.bus.write32(table + 0x10, nodes);
-                for i in 0..6u32 {
-                    let n = nodes + 0x20 * i;
-                    let idx_type = r.next_u32() % 5;
-                    let idx_word = match r.next_u32() % 3 {
-                        0 => key,
-                        1 => (key as f32).to_bits(),
-                        _ => r.next_u32(),
-                    };
-                    c.bus.write32(n, idx_word);
-                    c.bus.write32(n + 8, idx_type);
-                    c.bus.write32(n + 0xc, r.next_u32());
-                    // The head nodes of the chains mostly hold values.
-                    let val_type = if r.next_u32() % 5 == 0 {
-                        0
-                    } else {
-                        1 + r.next_u32() % 3
-                    };
-                    c.bus.write32(n + 0x14, val_type);
-                    let next = if i < 5 && r.next_u32() % 2 == 0 {
-                        nodes + 0x20 * (i + 1 + r.next_u32() % (5 - i))
-                    } else {
-                        0
-                    };
-                    c.bus
-                        .write32(n + 0x18, if next > nodes + 0x20 * 5 { 0 } else { next });
-                }
-                let stack_key = match r.next_u32() % 3 {
-                    0 => key,
-                    1 => (key as f32).to_bits(),
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(crate::difftest::SP - 0x90, stack_key);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = key as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn oc681_luno_table_find_int_matches() {
-        oc681_child!(
-            oc681_luno_table_find_int_matches,
-            oc681_luno_table_find_int_run
-        );
-    }
-
-    /// `cLunoTable_Read(self, stream, base)`: destroys the old nodes, reads
-    /// the 8-byte table header and the entry count through the stream's
-    /// vtable, allocates a node array and sets every (key, value) read back.
-    /// Fixture: 0-2 old nodes with virtual deleters (or none), moduli -1..2,
-    /// entry counts -1..2; the stream, allocator, register reader and table
-    /// set are fakes.
-    pub(crate) fn oc681_luno_table_read_run() {
-        oc681_hook_luno();
-        covered(
-            ee::s05::f_002259a8__generated,
-            oc681_luno_table_read,
-            240,
-            &|c, seed| {
-                oc681_use_stubs();
-                let mut r = machine(c, seed, 0x0022_59a8, 14);
-                c.pc = 0x0022_59a8;
-                let (this, table, old, node_vt) = (
-                    OC681_BASE + 0x100,
-                    OC681_BASE + 0x200,
-                    OC681_BASE + 0x1000,
-                    OC681_BASE + 0x3000,
-                );
-                let (stream, stream_vt) = (OC681_BASE + 0x400, OC681_BASE + 0x500);
-                c.bus.write32(this, table);
-                let have_old = r.next_u32() % 4 != 0;
-                c.bus.write32(table + 0x10, if have_old { old } else { 0 });
-                c.bus.write32(old - 0x10, r.next_u32() % 3);
-                for i in 0..3u32 {
-                    c.bus.write32(old + 0x20 * i + 0x1c, node_vt);
-                }
-                oc681_vslot(
-                    c,
-                    node_vt,
-                    8,
-                    (r.next_u32() & 0x7c) & !3,
-                    fakes::FAKE + 0x20,
-                );
-                c.bus.write32(
-                    table + 0xc,
-                    [u32::MAX, 0, 1, 2][(r.next_u32() % 4) as usize],
-                );
-                c.bus.write32(stream, stream_vt);
-                oc681_vslot(
-                    c,
-                    stream_vt,
-                    0x10,
-                    (r.next_u32() & 0x3c) & !3,
-                    fakes::FAKE + 0x10,
-                );
-                c.bus.write32(
-                    crate::difftest::SP - 0x90,
-                    [u32::MAX, 0, 1, 2][(r.next_u32() % 4) as usize],
-                );
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(stream);
-            },
-        );
-    }
-
-    #[test]
-    fn oc681_luno_table_read_matches() {
-        oc681_child!(oc681_luno_table_read_matches, oc681_luno_table_read_run);
-    }
-
-    /// `LunoVMRegister_Add(out, lhs, rhs)`: adds two script values: same
-    /// types add (int, float, index; others give nil), float + int and
-    /// int + float mix, everything else is nil. Fixture: every pair of types
-    /// 0..4 with integer and float words; the `As*` accessors are fakes.
-    pub(crate) fn oc681_luno_vm_register_add_run() {
-        oc681_hook_luno();
-        covered(
-            ee::s05::f_00226628__generated,
-            oc681_luno_vm_register_add,
-            250,
-            &|c, seed| {
-                oc681_use_stubs();
-                let mut r = machine(c, seed, 0x0022_6628, 2);
-                c.pc = 0x0022_6628;
-                let (out, lhs, rhs) = (OC681_BASE + 0x100, OC681_BASE + 0x200, OC681_BASE + 0x300);
-                let lt = seed % 5;
-                let rt = if seed % 2 == 0 { lt } else { (seed / 5) % 5 };
-                let word = |r: &mut crate::difftest::Rng| match r.next_u32() % 3 {
-                    0 => r.next_u32() % 100,
-                    1 => r.edge_f32(),
-                    _ => r.next_u32(),
-                };
-                let (lw, rw) = (word(&mut r), word(&mut r));
-                c.bus.write32(lhs, lw);
-                c.bus.write32(lhs + 8, lt);
-                c.bus.write32(rhs, rw);
-                c.bus.write32(rhs + 8, rt);
-                c.g[A0][0] = sx(out);
-                c.g[A1][0] = sx(lhs);
-                c.g[A2][0] = sx(rhs);
-            },
-        );
-    }
-
-    #[test]
-    fn oc681_luno_vm_register_add_matches() {
-        oc681_child!(
-            oc681_luno_vm_register_add_matches,
-            oc681_luno_vm_register_add_run
-        );
     }
 
     /// `SectionMan_RequestEvent(self, idx, mode)`: unloads every BE section

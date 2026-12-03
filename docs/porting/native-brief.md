@@ -144,3 +144,17 @@ kernel services the function no longer uses, and anything uncertain.
   per poll overshoots the old polling loop and shifts the game's timing (the gate drifts by
   megabytes); `step = (next_event - cycles).clamp(1, HSYNC_CYCLES)` keeps it close.
 
+- **A fake's log may skip only what the callee really ignores.** A table of "arguments this
+  callee takes" that is one short hides a dropped argument (`World_GetSectionScriptFunc(cache,
+  handle)` logged only `cache`; the typed body lost `handle` and every world script ran the
+  wrong function). Take the count from the callee's body, not from the caller's comment, and
+  make fake answers and logs depend only on the call index, the target and those arguments,
+  never on stale registers.
+- **`gcall` returns 32 bits.** A callee that answers a 64-bit value in `v0` (a Luno value)
+  needs `call_ptr` with full registers, and the value passed on in all 64 bits.
+- **Boundary tests run at 60 Hz only.** Rate behaviour gets its own typed-only test.
+- **Backward loops and waits must let time pass.** A loop that can wait on something else
+  charges a fixed step per round and halts with a message after a bound, instead of spinning
+  forever (`LunoVM_Execute`).
+- **Recursive fixtures must be real trees**, and values the old body compares as 64-bit must be
+  sign-extended in the fixture.

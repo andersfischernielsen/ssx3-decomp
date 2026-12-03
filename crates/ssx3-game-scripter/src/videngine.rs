@@ -1,0 +1,1022 @@
+//! `src/scripter/videngine.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
+//! `list-n6-scripter-videngine-1`): the script engine's video player (`cVidEngine`, here
+//! `ScriptMovie`: ready, play, update, pause and render a movie) and the circular buffer of
+//! script commands (`cCircularBuffer`, here `ScriptCmdQueue`).
+//!
+//! Both stay in guest RAM where the register-level code still reads them, through named offsets:
+//!
+//! - the movie: the movie player object (`+0x0`, null before `Open`), the playing flag (`+0x4`),
+//!   the frame-updated flag (`+0x8`), the pause count (`+0xc`), the TV display format saved at
+//!   start (`+0x10`), whether the cut scene mode is to be restored (`+0x14`) and the vtable
+//!   (`+0x18`). The movie player object keeps its end status at `+0x0` and its paused flag at
+//!   `+0x8`.
+//! - the queue: five 0x1c-byte command entries from `+0x0`, the head index (`+0x8c`), the tail
+//!   index (`+0x90`) and the full flag (`+0x94`).
+//!
+//! Calls into code that is still register-level (the movie player, the allocator, the pause
+//! state, the graphics manager's virtual methods, the cut scene manager, the audio system) and the
+//! functions of this file that call each other are `gcall`s by address, so the call logs match
+//! the old bodies'. An argument register is passed on only where the old body leaves it set
+//! straight from its own entry or sets it for the call (a callee in between may clobber the
+//! others, and the callees here ignore them).
+//!
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers, the scratch values
+//! the old bodies left in registers, and the variable-argument spill of `DebugPrintf` into its
+//! caller's frame (it goes into the old body's own frame; nothing reads it).
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, Unwound};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Finish a function that made calls: its result and the caller's return address back (nothing
+/// if a callee unwound).
+fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done`], for a function with no result (`v0` is not touched).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `EA_MemAllocNamed(size, tag, flags, 0)`.
+const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+/// `VidEnginePlayer_ctor(mem)`: the movie player object.
+const PLAYER_CTOR: u32 = 0x0025_33c8;
+/// `VidEnginePlayer_InitOpenParams(params)`.
+const PLAYER_INIT_OPEN_PARAMS: u32 = 0x0025_3390;
+/// `VidEnginePlayer_Open(player, params)`: whether it opened.
+const PLAYER_OPEN: u32 = 0x0025_34a8;
+/// `VidEnginePlayer_dtor(player, 3)`.
+const PLAYER_DTOR: u32 = 0x0025_3418;
+/// `VidEnginePlayer_Play(player)`.
+const PLAYER_PLAY: u32 = 0x0025_3860;
+/// `VidEnginePlayer_Render(player, skip)`.
+const PLAYER_RENDER: u32 = 0x0025_3890;
+/// `VidEnginePlayer_Update(player)`.
+const PLAYER_UPDATE: u32 = 0x0025_3938;
+/// `VidEnginePlayer_Pause(player)`.
+const PLAYER_PAUSE: u32 = 0x0025_39e0;
+/// `VidEnginePlayer_Resume(player)`.
+const PLAYER_RESUME: u32 = 0x0025_3a40;
+/// `cCutSceneTransitionMan_ForceOff(manager)`.
+const CUT_SCENE_FORCE_OFF: u32 = 0x002e_a820;
+/// `SSXAudioSystem_GetInstance()`.
+const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+/// `SSXAudioSystem_PauseSfx(audio)`.
+const AUDIO_PAUSE_SFX: u32 = 0x0029_ce28;
+/// `ScriptCmdQueue_Clear(queue)`.
+const QUEUE_CLEAR: u32 = 0x0028_3c20;
+/// `ScriptCmdQueue_IsFull(queue)`.
+const QUEUE_IS_FULL: u32 = 0x0028_3c58;
+/// `ScriptCmdQueue_NextIndex(queue, index)`.
+const QUEUE_NEXT_INDEX: u32 = 0x0028_3c60;
+/// `ScriptCmdQueue_IsEmpty(queue)`.
+const QUEUE_IS_EMPTY: u32 = 0x0028_3da0;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+/// The allocation tag `VidEnginePlayer`.
+const STR_VID_ENGINE_PLAYER: u32 = 0x0048_1fc8;
+/// The size of the movie player object and the memory flags of its allocation.
+const PLAYER_SIZE: u32 = 0x44;
+const PLAYER_FLAGS: u32 = 0x100;
+/// The pause state stack (`cPauseState_Stack`, words) and the flags table
+/// (`cPauseState_FlagsTable`, words); pause state 10 is the video's.
+const PAUSE_STACK: u32 = 0x0053_66e8;
+const PAUSE_FLAGS_TABLE: u32 = 0x0044_28f0;
+const PAUSE_STATE_VIDEO: u32 = 10;
+/// `gp - 0x69c`: `cPauseState_StackIdx`; `gp - 0x6a0`: `cPauseState_Flags`.
+const GP_PAUSE_STACK_IDX: u32 = 0x69c;
+const GP_PAUSE_FLAGS: u32 = 0x6a0;
+/// `gp - 0x848`: the application (`SSXApp`); `gp - 0x854`: the graphics manager (`GrMan`).
+const GP_APP: u32 = 0x848;
+const GP_GR_MAN: u32 = 0x854;
+
+// The application, its game (`+0x84`) and the game's cut scene manager (`+0x64`, state `+0x10`:
+// 0 regular mode, 2 transition to regular mode).
+const APP_GAME: u32 = 0x84;
+const GAME_CUT_SCENE_MAN: u32 = 0x64;
+const CUT_SCENE_STATE: u32 = 0x10;
+const CUT_SCENE_REGULAR: u32 = 0;
+const CUT_SCENE_TO_REGULAR: u32 = 2;
+
+// The graphics manager's vtable pointer (`+0x10d8`) and the slots used (`{ i16 delta; i16; u32
+// fn }`): 42 gets the TV display format (a pointer to it), 40 sets it.
+const GR_VTABLE: u32 = 0x10d8;
+const GR_GET_TV_FORMAT: u32 = 0x150;
+const GR_SET_TV_FORMAT: u32 = 0x140;
+
+// The movie.
+const MOVIE_PLAYER: u32 = 0x0;
+const MOVIE_PLAYING: u32 = 0x4;
+const MOVIE_FRAME_UPDATED: u32 = 0x8;
+const MOVIE_NUM_PAUSE: u32 = 0xc;
+const MOVIE_SAVED_FORMAT: u32 = 0x10;
+const MOVIE_RESTORE_CUT_SCENE: u32 = 0x14;
+/// The movie player object's end status and paused flag.
+const PLAYER_END_STATUS: u32 = 0x0;
+const PLAYER_PAUSED: u32 = 0x8;
+
+// The open parameters (on the stack, set up by `InitOpenParams`, then partly overwritten).
+const PARAMS_SIZE: u32 = 0x20;
+const PARAM_FILE_NAME: u32 = 0x0;
+const PARAM_SOUND_ON: u32 = 0x8;
+const PARAM_FULL_SCREEN: u32 = 0xc;
+const PARAM_PRELOAD: u32 = 0x10;
+const PARAM_MEM_TYPE: u32 = 0x18;
+const PARAM_DRAW_LAYER: u32 = 0x1c;
+const DRAW_LAYER: u32 = 9;
+
+// The queue.
+const ENTRY_SIZE: u32 = 0x1c;
+const ENTRY_COUNT: u32 = 5;
+const Q_HEAD: u32 = 0x8c;
+const Q_TAIL: u32 = 0x90;
+const Q_FULL: u32 = 0x94;
+
+/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
+fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let saved = c.g[SP][0];
+    let base = (saved as u32).wrapping_sub(size);
+    c.g[SP][0] = ssx3_ee_rt::cpu::sx(base);
+    let r = f(c, base)?;
+    c.g[SP][0] = saved;
+    Ok(r)
+}
+
+/// Copy a command entry (0x1c bytes, any alignment, read whole before it is written).
+fn copy_entry(c: &mut Cpu, from: u32, to: u32) {
+    let mut bytes = [0u8; ENTRY_SIZE as usize];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = c.lbu(from.wrapping_add(i as u32)) as u8;
+    }
+    for (i, b) in bytes.iter().enumerate() {
+        c.sb(to.wrapping_add(i as u32), *b as u64);
+    }
+}
+
+// --- The movie. --------------------------------------------------------------------------------
+
+/// `bool ScriptMovie_Open(ScriptMovie* self, const char* file)` (0x2838e8, `cVidEngine::
+/// ReadyVideo`): create the movie player and open `file` on draw layer 9 with sound; false (and
+/// 0 stored again) when a player exists already, or when opening fails (the player is destroyed).
+pub fn script_movie_open(c: &mut Cpu, this: u32, file: u32) -> R<u32> {
+    if rd32(c, this.wrapping_add(MOVIE_PLAYER)) != 0 {
+        return Ok(0);
+    }
+    let mem = gcall(
+        c,
+        EA_MEM_ALLOC_NAMED,
+        [PLAYER_SIZE, STR_VID_ENGINE_PLAYER, PLAYER_FLAGS, 0],
+    )?;
+    let player = gcall(
+        c,
+        PLAYER_CTOR,
+        [mem, STR_VID_ENGINE_PLAYER, PLAYER_FLAGS, 0],
+    )?;
+    wr32(c, this.wrapping_add(MOVIE_PLAYER), player);
+    scratch(c, PARAMS_SIZE, |c, params| {
+        gcall(
+            c,
+            PLAYER_INIT_OPEN_PARAMS,
+            [params, STR_VID_ENGINE_PLAYER, PLAYER_FLAGS, 0],
+        )?;
+        let player = rd32(c, this.wrapping_add(MOVIE_PLAYER));
+        wr32(c, params.wrapping_add(PARAM_FILE_NAME), file);
+        wr32(c, params.wrapping_add(PARAM_SOUND_ON), 1);
+        wr32(c, params.wrapping_add(PARAM_MEM_TYPE), PLAYER_FLAGS);
+        wr32(c, params.wrapping_add(PARAM_DRAW_LAYER), DRAW_LAYER);
+        wr32(c, params.wrapping_add(PARAM_FULL_SCREEN), 0);
+        wr32(c, params.wrapping_add(PARAM_PRELOAD), 0);
+        let opened = gcall(c, PLAYER_OPEN, [player, params, DRAW_LAYER, 0])?;
+        if opened != 0 {
+            return Ok(1);
+        }
+        let player = rd32(c, this.wrapping_add(MOVIE_PLAYER));
+        if player != 0 {
+            gcall(c, PLAYER_DTOR, [player, 3, DRAW_LAYER, 0])?;
+        }
+        wr32(c, this.wrapping_add(MOVIE_PLAYER), 0);
+        Ok(0)
+    })
+}
+
+/// `bool ScriptMovie_Start(ScriptMovie* self)` (0x2839a8, `cVidEngine::PlayVideo`): false without
+/// a player, true when it plays already. Otherwise start it, push the video's pause state, note
+/// whether the cut scene mode is to be restored (the cut scene manager is in neither regular nor
+/// transition-to-regular mode), force it off, save the TV display format and set it to 0, and
+/// pause the sound effects.
+pub fn script_movie_start(c: &mut Cpu, this: u32) -> R<u32> {
+    let player = rd32(c, this.wrapping_add(MOVIE_PLAYER));
+    if player == 0 {
+        return Ok(0);
+    }
+    if rd32(c, this.wrapping_add(MOVIE_PLAYING)) != 0 {
+        return Ok(1);
+    }
+    gcall(c, PLAYER_PLAY, [player])?;
+    let gp = c.g[GP][0] as u32;
+    let idx_at = gp.wrapping_sub(GP_PAUSE_STACK_IDX);
+    let n = rd32(c, idx_at).wrapping_add(1);
+    wr32(c, this.wrapping_add(MOVIE_PLAYING), 1);
+    let app = rd32(c, gp.wrapping_sub(GP_APP));
+    wr32(c, PAUSE_STACK.wrapping_add(n << 2), PAUSE_STATE_VIDEO);
+    let flags = rd32(c, PAUSE_FLAGS_TABLE.wrapping_add(PAUSE_STATE_VIDEO << 2));
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    wr32(c, gp.wrapping_sub(GP_PAUSE_FLAGS), flags);
+    let cut_scene = rd32(c, game.wrapping_add(GAME_CUT_SCENE_MAN));
+    wr32(c, idx_at, n);
+    wr32(c, this.wrapping_add(MOVIE_RESTORE_CUT_SCENE), 0);
+    let state = rd32(c, cut_scene.wrapping_add(CUT_SCENE_STATE));
+    if state != CUT_SCENE_REGULAR && state != CUT_SCENE_TO_REGULAR {
+        wr32(c, this.wrapping_add(MOVIE_RESTORE_CUT_SCENE), 1);
+    }
+    gcall(c, CUT_SCENE_FORCE_OFF, [cut_scene, n, app, 1])?;
+    // The graphics manager's virtual methods: this adjusted by the slot's delta, then the
+    // manager, the application and 1 (the registers the calls above left).
+    let gr = rd32(c, gp.wrapping_sub(GP_GR_MAN));
+    let vt = rd32(c, gr.wrapping_add(GR_VTABLE));
+    let delta = c.lh(vt.wrapping_add(GR_GET_TV_FORMAT)) as u32;
+    let f = rd32(c, vt.wrapping_add(GR_GET_TV_FORMAT + 4));
+    let format_ptr = gcall(c, f, [gr.wrapping_add(delta), gr, app, 1])?;
+    let format = rd32(c, format_ptr);
+    wr32(c, this.wrapping_add(MOVIE_SAVED_FORMAT), format);
+    let gr = rd32(c, gp.wrapping_sub(GP_GR_MAN));
+    let vt = rd32(c, gr.wrapping_add(GR_VTABLE));
+    let delta = c.lh(vt.wrapping_add(GR_SET_TV_FORMAT)) as u32;
+    let f = rd32(c, vt.wrapping_add(GR_SET_TV_FORMAT + 4));
+    let this_adjusted = gr.wrapping_add(delta);
+    gcall(c, f, [this_adjusted, 0, gr, 1])?;
+    let audio = gcall(c, AUDIO_GET_INSTANCE, [this_adjusted, 0, gr, 1])?;
+    gcall(c, AUDIO_PAUSE_SFX, [audio, 0, gr, 1])?;
+    Ok(1)
+}
+
+/// `void ScriptMovie_Update(ScriptMovie* self)` (0x283aa0, `cVidEngine::UpdateVideo`): with a
+/// player that is playing and no pause count, update it and note that the frame was updated.
+pub fn script_movie_update(c: &mut Cpu, this: u32) -> R<()> {
+    let player = rd32(c, this.wrapping_add(MOVIE_PLAYER));
+    if player == 0 {
+        return Ok(());
+    }
+    if rd32(c, this.wrapping_add(MOVIE_PLAYING)) == 0 {
+        return Ok(());
+    }
+    if rd32(c, this.wrapping_add(MOVIE_NUM_PAUSE)) != 0 {
+        return Ok(());
+    }
+    gcall(c, PLAYER_UPDATE, [player])?;
+    wr32(c, this.wrapping_add(MOVIE_FRAME_UPDATED), 1);
+    Ok(())
+}
+
+/// `void ScriptMovie_TogglePause(ScriptMovie* self)` (0x283af8, `cVidEngine::RenderVideo`): with a
+/// player that is playing, resume it when the frame was updated and it is paused, pause it when
+/// the frame was not and it runs; then render (skipping when the frame was not updated) and clear
+/// the frame-updated flag.
+pub fn script_movie_toggle_pause(c: &mut Cpu, this: u32) -> R<()> {
+    let player = rd32(c, this.wrapping_add(MOVIE_PLAYER));
+    if player == 0 {
+        return Ok(());
+    }
+    if rd32(c, this.wrapping_add(MOVIE_PLAYING)) == 0 {
+        return Ok(());
+    }
+    let updated = rd32(c, this.wrapping_add(MOVIE_FRAME_UPDATED));
+    let paused = rd32(c, player.wrapping_add(PLAYER_PAUSED));
+    // The player pointer is read again after a call (and not when nothing was called).
+    let mut reload = true;
+    if updated != 0 {
+        if paused == 0 {
+            reload = false;
+        } else {
+            gcall(c, PLAYER_RESUME, [player])?;
+        }
+    } else if paused == 0 {
+        gcall(c, PLAYER_PAUSE, [player])?;
+    }
+    let skip = rd32(c, this.wrapping_add(MOVIE_FRAME_UPDATED)) ^ 1;
+    let target = if reload {
+        rd32(c, this.wrapping_add(MOVIE_PLAYER))
+    } else {
+        player
+    };
+    gcall(c, PLAYER_RENDER, [target, skip])?;
+    wr32(c, this.wrapping_add(MOVIE_FRAME_UPDATED), 0);
+    Ok(())
+}
+
+/// `void ScriptMovie_SetPaused(ScriptMovie* self, int pause)` (0x283b78, `cVidEngine::
+/// PauseVideo`): with a player that is playing, count the pause count up (`pause` set) or down
+/// (not below 0).
+pub fn script_movie_set_paused(c: &mut Cpu, this: u32, pause: u32) {
+    if rd32(c, this.wrapping_add(MOVIE_PLAYER)) == 0 {
+        return;
+    }
+    if rd32(c, this.wrapping_add(MOVIE_PLAYING)) == 0 {
+        return;
+    }
+    let count = rd32(c, this.wrapping_add(MOVIE_NUM_PAUSE));
+    if pause != 0 {
+        wr32(c, this.wrapping_add(MOVIE_NUM_PAUSE), count.wrapping_add(1));
+    } else if count != 0 {
+        wr32(c, this.wrapping_add(MOVIE_NUM_PAUSE), count.wrapping_sub(1));
+    }
+}
+
+/// `int ScriptMovie_GetId(ScriptMovie* self)` (0x283bb8, `cVidEngine::IsVideoOnLastFrame`): the
+/// movie player's end status while it plays, 0 without a player or when not playing.
+pub fn script_movie_get_id(c: &mut Cpu, this: u32) -> u32 {
+    let player = rd32(c, this.wrapping_add(MOVIE_PLAYER));
+    if player == 0 || rd32(c, this.wrapping_add(MOVIE_PLAYING)) == 0 {
+        return 0;
+    }
+    rd32(c, player.wrapping_add(PLAYER_END_STATUS))
+}
+
+/// `void* ScriptMovie_DebugPrintf(void* self, ...)` (0x283be0): gives its first argument; the
+/// old body only spilled the variable arguments to its caller's frame.
+pub fn script_movie_debug_printf(this: u32) -> u32 {
+    this
+}
+
+// --- The command queue. ------------------------------------------------------------------------
+
+/// `void ScriptCmdQueue_Clear(ScriptCmdQueue* q)` (0x283c20): head, tail and full flag cleared.
+pub fn script_cmd_queue_clear(c: &mut Cpu, this: u32) {
+    wr32(c, this.wrapping_add(Q_FULL), 0);
+    wr32(c, this.wrapping_add(Q_HEAD), 0);
+    wr32(c, this.wrapping_add(Q_TAIL), 0);
+}
+
+/// `ScriptCmdQueue* ScriptCmdQueue_ctor(ScriptCmdQueue* q)` (0x283c30): cleared; gives `q`.
+pub fn script_cmd_queue_ctor(c: &mut Cpu, this: u32) -> R<u32> {
+    gcall(c, QUEUE_CLEAR, [this])?;
+    Ok(this)
+}
+
+/// `int ScriptCmdQueue_NextIndex(ScriptCmdQueue* q, int index)` (0x283c60): the index after
+/// `index`, the last (4) wrapping to 0.
+pub fn script_cmd_queue_next_index(_this: u32, index: u32) -> u32 {
+    if index != ENTRY_COUNT - 1 {
+        index.wrapping_add(1)
+    } else {
+        0
+    }
+}
+
+/// `bool ScriptCmdQueue_IsFull(ScriptCmdQueue* q)` (0x283c58): the full flag.
+pub fn script_cmd_queue_is_full(c: &mut Cpu, this: u32) -> u32 {
+    rd32(c, this.wrapping_add(Q_FULL))
+}
+
+/// `int ScriptCmdQueue_Count(ScriptCmdQueue* q)` (0x283d28): 5 when full, else tail minus head
+/// (plus 5 when negative).
+pub fn script_cmd_queue_count(c: &mut Cpu, this: u32) -> R<u32> {
+    let full = gcall(c, QUEUE_IS_FULL, [this])?;
+    if full != 0 {
+        return Ok(ENTRY_COUNT);
+    }
+    let head = rd32(c, this.wrapping_add(Q_HEAD));
+    let tail = rd32(c, this.wrapping_add(Q_TAIL));
+    let n = tail.wrapping_sub(head);
+    Ok(if (n as i32) < 0 {
+        n.wrapping_add(ENTRY_COUNT)
+    } else {
+        n
+    })
+}
+
+/// `Entry* ScriptCmdQueue_At(ScriptCmdQueue* q, int index)` (0x283d70): the entry `index` from
+/// the head, `(head + index) % 5` (signed remainder, no range check).
+pub fn script_cmd_queue_at(c: &mut Cpu, this: u32, index: u32) -> u32 {
+    let head = rd32(c, this.wrapping_add(Q_HEAD));
+    let slot = (head.wrapping_add(index) as i32) % ENTRY_COUNT as i32;
+    this.wrapping_add((slot as u32).wrapping_mul(ENTRY_SIZE))
+}
+
+/// `bool ScriptCmdQueue_IsEmpty(ScriptCmdQueue* q)` (0x283da0): head equals tail and the full
+/// flag is clear.
+pub fn script_cmd_queue_is_empty(c: &mut Cpu, this: u32) -> u32 {
+    let tail = rd32(c, this.wrapping_add(Q_TAIL));
+    let head = rd32(c, this.wrapping_add(Q_HEAD));
+    if tail != head {
+        return 0;
+    }
+    (rd32(c, this.wrapping_add(Q_FULL)) == 0) as u32
+}
+
+/// `bool ScriptCmdQueue_Pop(ScriptCmdQueue* q, Entry* out)` (0x283dc0): false when empty;
+/// otherwise the head entry is copied to `out` (when set), the full flag cleared and the head
+/// advanced.
+pub fn script_cmd_queue_pop(c: &mut Cpu, this: u32, out: u32) -> R<u32> {
+    let empty = gcall(c, QUEUE_IS_EMPTY, [this, out])?;
+    if empty != 0 {
+        return Ok(0);
+    }
+    wr32(c, this.wrapping_add(Q_FULL), 0);
+    if out != 0 {
+        let head = rd32(c, this.wrapping_add(Q_HEAD));
+        let from = this.wrapping_add(head.wrapping_mul(ENTRY_SIZE));
+        copy_entry(c, from, out);
+    }
+    let head = rd32(c, this.wrapping_add(Q_HEAD));
+    let next = gcall(c, QUEUE_NEXT_INDEX, [this, head])?;
+    wr32(c, this.wrapping_add(Q_HEAD), next);
+    Ok(1)
+}
+
+/// `bool ScriptCmdQueue_Push(ScriptCmdQueue* q, const Entry* cmd)` (0x283c80): false when full;
+/// otherwise `cmd` is copied to the tail entry, the tail advanced, and the queue marked full when
+/// the tail reached the head.
+pub fn script_cmd_queue_push(c: &mut Cpu, this: u32, cmd: u32) -> R<u32> {
+    let full = gcall(c, QUEUE_IS_FULL, [this, cmd])?;
+    if full != 0 {
+        return Ok(0);
+    }
+    let tail = rd32(c, this.wrapping_add(Q_TAIL));
+    let to = this.wrapping_add(tail.wrapping_mul(ENTRY_SIZE));
+    copy_entry(c, cmd, to);
+    let tail = rd32(c, this.wrapping_add(Q_TAIL));
+    let next = gcall(c, QUEUE_NEXT_INDEX, [this, tail])?;
+    let head = rd32(c, this.wrapping_add(Q_HEAD));
+    wr32(c, this.wrapping_add(Q_TAIL), next);
+    if next == head {
+        wr32(c, this.wrapping_add(Q_FULL), 1);
+    }
+    Ok(1)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn a_open(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_movie_open(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_start(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_movie_start(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_movie_update(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_toggle_pause(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_movie_toggle_pause(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_set_paused(c: &mut Cpu) {
+    script_movie_set_paused(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_get_id(c: &mut Cpu) {
+    let v = script_movie_get_id(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_debug_printf(c: &mut Cpu) {
+    let v = script_movie_debug_printf(arg(c, 0));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_queue_clear(c: &mut Cpu) {
+    script_cmd_queue_clear(c, arg(c, 0));
+    ret(c);
+}
+
+fn a_queue_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_cmd_queue_ctor(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_queue_next_index(c: &mut Cpu) {
+    let v = script_cmd_queue_next_index(arg(c, 0), arg(c, 1));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_queue_is_full(c: &mut Cpu) {
+    let v = script_cmd_queue_is_full(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_queue_count(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_cmd_queue_count(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_queue_at(c: &mut Cpu) {
+    let v = script_cmd_queue_at(c, arg(c, 0), arg(c, 1));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_queue_is_empty(c: &mut Cpu) {
+    let v = script_cmd_queue_is_empty(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_queue_pop(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_cmd_queue_pop(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_queue_push(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_cmd_queue_push(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0028_3b78, a_set_paused, "ScriptMovie_SetPaused"),
+    (0x0028_3bb8, a_get_id, "ScriptMovie_GetId"),
+    (0x0028_3c20, a_queue_clear, "ScriptCmdQueue_Clear"),
+    (0x0028_3c30, a_queue_ctor, "ScriptCmdQueue_ctor"),
+    (0x0028_3c60, a_queue_next_index, "ScriptCmdQueue_NextIndex"),
+    (0x0028_3d28, a_queue_count, "ScriptCmdQueue_Count"),
+    (0x0028_3d70, a_queue_at, "ScriptCmdQueue_At"),
+    (0x0028_3da0, a_queue_is_empty, "ScriptCmdQueue_IsEmpty"),
+    (0x0028_3dc0, a_queue_pop, "ScriptCmdQueue_Pop"),
+    (0x0028_3af8, a_toggle_pause, "ScriptMovie_TogglePause"),
+    (0x0028_3aa0, a_update, "ScriptMovie_Update"),
+    (0x0028_3c58, a_queue_is_full, "ScriptCmdQueue_IsFull"),
+    (0x0028_3c80, a_queue_push, "ScriptCmdQueue_Push"),
+    (0x0028_39a8, a_start, "ScriptMovie_Start"),
+    (0x0028_38e8, a_open, "ScriptMovie_Open"),
+    (0x0028_3be0, a_debug_printf, "ScriptMovie_DebugPrintf"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    const BUILTIN_DELETE: u32 = 0x0031_7e50;
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, Map};
+    use crate::difftest::{Rng, DATA};
+    use ssx3_ee_rt::cpu::sx;
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    const SEEDS: u32 = 300;
+    /// Where the wrappers store `v0`.
+    const RES: u32 = DATA + 0x6000;
+    const MAGIC: u32 = 0x5d00_00c7;
+
+    macro_rules! store_v0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(RES, v);
+            }
+        };
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    /// Argument registers as the compiled caller leaves 32-bit values (sign-extended); the
+    /// others are zero.
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            c.g[reg][0] = sx(a.get(i).copied().unwrap_or(0));
+        }
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    fn keep(_c: &mut Cpu, _r: &[u64; 7]) -> Map {
+        Map::Keep
+    }
+
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
+    fn run_skip(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        skip: &[std::ops::Range<u32>],
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5d00_c700 ^ entry as u64, 0);
+                c.pc = entry;
+                fix(c, &mut r, seed);
+            },
+            keep,
+            skip,
+        );
+    }
+
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        run_skip(old, typed, entry, seeds, &[], fix)
+    }
+
+    /// Fill `words` words at `at` with random data.
+    fn noise(c: &mut Cpu, r: &mut Rng, at: u32, words: u32) {
+        for w in 0..words {
+            let v = r.next_u32();
+            put32(c, at + 4 * w, v);
+        }
+    }
+
+    macro_rules! gate_fakes {
+        ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
+            $(
+                static $prev: AtomicUsize = AtomicUsize::new(0);
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, &$prev, $generated);
+                    }
+                    fake_answer(c, $addr);
+                }
+            )*
+            /// Hook the fakes into the override slots (once per process) and gate them on for
+            /// this machine.
+            fn arm(c: &mut Cpu) {
+                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    /// The gate of the fake callees (the real bodies run when it is off), their call counter and
+    /// the answers the fixture scripts: the allocator's block, the movie player object the
+    /// constructor gives and what `Open` answers. Every other fake answers a hash of the call
+    /// index and target.
+    const GATE: u32 = DATA + 0x5b00;
+    const COUNTER: u32 = GATE + 4;
+    const ANS_ALLOC: u32 = GATE + 8;
+    const ANS_PLAYER: u32 = GATE + 0xc;
+    const ANS_OPEN: u32 = GATE + 0x10;
+    /// The queue, a command to push, a buffer to pop into, the movie and its player, the
+    /// application with its game and cut scene manager, the graphics manager (its vtable pointer
+    /// is at +0x10d8) and its vtable, the block the allocator hands out.
+    const Q: u32 = DATA + 0x1000;
+    const CMD: u32 = DATA + 0x1100;
+    const OUT: u32 = DATA + 0x1200;
+    const MOVIE: u32 = DATA + 0x1400;
+    const PLAYER: u32 = DATA + 0x1500;
+    const APP: u32 = DATA + 0x1600;
+    const GAME: u32 = DATA + 0x1700;
+    const CUT: u32 = DATA + 0x1800;
+    const GR_VT: u32 = DATA + 0x2000;
+    const BLOCK: u32 = DATA + 0x3000;
+    const GR_MAN: u32 = DATA + 0x8000;
+
+    fn fake_answer(c: &mut Cpu, addr: u32) {
+        let n = c.bus.read32(COUNTER);
+        c.bus.write32(COUNTER, n + 1);
+        let h = fakes::mix(((n as u64) << 32) ^ addr as u64);
+        let v0 = match addr {
+            EA_MEM_ALLOC_NAMED => c.bus.read32(ANS_ALLOC),
+            PLAYER_CTOR => c.bus.read32(ANS_PLAYER),
+            PLAYER_OPEN => c.bus.read32(ANS_OPEN),
+            _ => 0x0080_0000 + (h as u32 & 0x3fff0),
+        };
+        c.g[V0][0] = sx(v0);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    gate_fakes! {
+        (fk_alloc, PV_ALLOC, EA_MEM_ALLOC_NAMED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_ee::s10::f_00317d70__generated),
+        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
+        (fk_ctor, PV_CTOR, PLAYER_CTOR, ssx3_ee::s06::OVERRIDE_002533C8, ssx3_ee::s06::f_002533c8__generated),
+        (fk_init, PV_INIT, PLAYER_INIT_OPEN_PARAMS, ssx3_ee::s06::OVERRIDE_00253390, ssx3_ee::s06::f_00253390__generated),
+        (fk_open, PV_OPEN, PLAYER_OPEN, ssx3_ee::s06::OVERRIDE_002534A8, ssx3_ee::s06::f_002534a8__generated),
+        (fk_dtor, PV_DTOR, PLAYER_DTOR, ssx3_ee::s06::OVERRIDE_00253418, ssx3_ee::s06::f_00253418__generated),
+        (fk_play, PV_PLAY, PLAYER_PLAY, ssx3_ee::s06::OVERRIDE_00253860, ssx3_ee::s06::f_00253860__generated),
+        (fk_render, PV_RENDER, PLAYER_RENDER, ssx3_ee::s06::OVERRIDE_00253890, ssx3_ee::s06::f_00253890__generated),
+        (fk_update, PV_UPDATE, PLAYER_UPDATE, ssx3_ee::s06::OVERRIDE_00253938, ssx3_ee::s06::f_00253938__generated),
+        (fk_pause, PV_PAUSE, PLAYER_PAUSE, ssx3_ee::s06::OVERRIDE_002539E0, ssx3_ee::s06::f_002539e0__generated),
+        (fk_resume, PV_RESUME, PLAYER_RESUME, ssx3_ee::s06::OVERRIDE_00253A40, ssx3_ee::s06::f_00253a40__generated),
+        (fk_force_off, PV_FORCE_OFF, CUT_SCENE_FORCE_OFF, ssx3_ee::s09::OVERRIDE_002EA820, ssx3_ee::s09::f_002ea820__generated),
+        (fk_audio, PV_AUDIO, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_ee::s07::f_0028b180__generated),
+        (fk_pause_sfx, PV_PAUSE_SFX, AUDIO_PAUSE_SFX, ssx3_ee::s08::OVERRIDE_0029CE28, ssx3_ee::s08::f_0029ce28__generated),
+    }
+
+    /// The fakes armed, the movie (player set or not, flags and pause count from small sets,
+    /// random junk elsewhere), the player (end status and paused flag) and the scripted answers.
+    fn movie(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        noise(c, r, MOVIE, 8);
+        noise(c, r, PLAYER, 0x11);
+        let player = pick(r, &[0, PLAYER, PLAYER, PLAYER]);
+        put32(c, MOVIE + MOVIE_PLAYER, player);
+        let playing = pick(r, &[0, 1, 1, 1]);
+        put32(c, MOVIE + MOVIE_PLAYING, playing);
+        let updated = pick(r, &[0, 1, 2]);
+        put32(c, MOVIE + MOVIE_FRAME_UPDATED, updated);
+        let pause = pick(r, &[0, 0, 1, 5]);
+        put32(c, MOVIE + MOVIE_NUM_PAUSE, pause);
+        let paused = pick(r, &[0, 1, 3]);
+        put32(c, PLAYER + PLAYER_PAUSED, paused);
+        put32(c, ANS_ALLOC, BLOCK);
+        let ans = pick(r, &[0, PLAYER]);
+        put32(c, ANS_PLAYER, ans);
+        let ans = pick(r, &[0, 1, 1]);
+        put32(c, ANS_OPEN, ans);
+    }
+
+    /// The queue at `Q`: random junk, head and tail in range (now and then not), the full flag
+    /// 0, 1 or junk.
+    fn queue(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        noise(c, r, Q, 0x26);
+        let head = pick(r, &[0, 1, 2, 3, 4]);
+        put32(c, Q + Q_HEAD, head);
+        let any = r.next_u32();
+        let tail = pick(r, &[0, 1, 2, 3, 4, any]);
+        put32(c, Q + Q_TAIL, tail);
+        let any = r.next_u32();
+        let full = pick(r, &[0, 0, 1, any]);
+        put32(c, Q + Q_FULL, full);
+        noise(c, r, CMD, 8);
+        noise(c, r, OUT, 8);
+    }
+
+    // --- The movie. -------------------------------------------------------------------------
+
+    /// A player present (0 stored) or not; opening fails (the player destroyed, or none to
+    /// destroy when the constructor gave null) or succeeds.
+    #[test]
+    fn open_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_002838e8__generated);
+        store_v0!(t, a_open);
+        run(o, t, 0x0028_38e8, SEEDS, &|c, r, _| {
+            movie(c, r);
+            let file = r.next_u32() | 1;
+            args(c, &[MOVIE, file]);
+        });
+    }
+
+    /// No player (0); playing already (1); a new start with the cut scene manager in each state
+    /// (0 and 2 leave the restore flag clear), a pause stack index of 0, 1, 7 or 100, any flags
+    /// table word.
+    #[test]
+    fn start_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_002839a8__generated);
+        store_v0!(t, a_start);
+        run(o, t, 0x0028_39a8, SEEDS, &|c, r, _| {
+            movie(c, r);
+            let gp = crate::difftest::GAME_GP;
+            put32(c, gp - GP_APP, APP);
+            put32(c, gp - GP_GR_MAN, GR_MAN);
+            let idx = pick(r, &[0, 1, 7, 100]);
+            put32(c, gp - GP_PAUSE_STACK_IDX, idx);
+            put32(c, APP + APP_GAME, GAME);
+            put32(c, GAME + GAME_CUT_SCENE_MAN, CUT);
+            let state = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, CUT + CUT_SCENE_STATE, state);
+            put32(c, GR_MAN + GR_VTABLE, GR_VT);
+            for off in [GR_GET_TV_FORMAT, GR_SET_TV_FORMAT] {
+                let delta = pick(r, &[0, 8, 0x10, 0xfff8]);
+                c.bus.write16(GR_VT + off, delta as u16);
+                put32(c, GR_VT + off + 4, fakes::FAKE);
+            }
+            let flags = r.next_u32();
+            put32(c, PAUSE_FLAGS_TABLE + 4 * PAUSE_STATE_VIDEO, flags);
+            args(c, &[MOVIE]);
+        });
+    }
+
+    /// No player; not playing; a pause count; otherwise the player is updated.
+    #[test]
+    fn update_boundary() {
+        run(
+            ssx3_ee::s07::f_00283aa0__generated,
+            a_update,
+            0x0028_3aa0,
+            SEEDS,
+            &|c, r, _| {
+                movie(c, r);
+                args(c, &[MOVIE]);
+            },
+        );
+    }
+
+    /// No player; not playing; the frame updated and the player paused (resumed) or running;
+    /// the frame not updated and the player paused or running (paused); always rendered.
+    #[test]
+    fn toggle_pause_boundary() {
+        run(
+            ssx3_ee::s07::f_00283af8__generated,
+            a_toggle_pause,
+            0x0028_3af8,
+            SEEDS,
+            &|c, r, _| {
+                movie(c, r);
+                args(c, &[MOVIE]);
+            },
+        );
+    }
+
+    /// No player; not playing; the count up (pause set), down, and held at 0.
+    #[test]
+    fn set_paused_boundary() {
+        run(
+            ssx3_ee::s07::f_00283b78__generated,
+            a_set_paused,
+            0x0028_3b78,
+            SEEDS,
+            &|c, r, _| {
+                movie(c, r);
+                let inc = pick(r, &[0, 0, 1, 7]);
+                args(c, &[MOVIE, inc]);
+            },
+        );
+    }
+
+    /// No player; not playing; the player's end status answered.
+    #[test]
+    fn get_id_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283bb8__generated);
+        store_v0!(t, a_get_id);
+        run(o, t, 0x0028_3bb8, SEEDS, &|c, r, _| {
+            movie(c, r);
+            args(c, &[MOVIE]);
+        });
+    }
+
+    /// The first argument given back (the old body's spill of the variable arguments goes into
+    /// its own frame, below `sp`, outside the comparison).
+    #[test]
+    fn debug_printf_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283be0__generated);
+        store_v0!(t, a_debug_printf);
+        run(o, t, 0x0028_3be0, SEEDS, &|c, r, _| {
+            movie(c, r);
+            let this = r.next_u32();
+            let b = r.next_u32();
+            let d = r.next_u32();
+            args(c, &[this, b, d, 7, 8, 9, 10, 11]);
+        });
+    }
+
+    // --- The queue. -------------------------------------------------------------------------
+
+    /// Random contents: head, tail and full flag cleared.
+    #[test]
+    fn queue_clear_boundary() {
+        run(
+            ssx3_ee::s07::f_00283c20__generated,
+            a_queue_clear,
+            0x0028_3c20,
+            SEEDS,
+            &|c, r, _| {
+                queue(c, r);
+                args(c, &[Q]);
+            },
+        );
+    }
+
+    /// As `Clear`, and `q` given back.
+    #[test]
+    fn queue_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283c30__generated);
+        store_v0!(t, a_queue_ctor);
+        run(o, t, 0x0028_3c30, SEEDS, &|c, r, _| {
+            queue(c, r);
+            args(c, &[Q]);
+        });
+    }
+
+    /// Indices 0..4 (4 wraps to 0), one past the end and -1.
+    #[test]
+    fn queue_next_index_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283c60__generated);
+        store_v0!(t, a_queue_next_index);
+        run(o, t, 0x0028_3c60, SEEDS, &|c, r, _| {
+            queue(c, r);
+            let index = pick(r, &[0, 1, 2, 3, 4, 5, 0xffff_ffff]);
+            args(c, &[Q, index]);
+        });
+    }
+
+    /// The full flag (0, 1 or junk).
+    #[test]
+    fn queue_is_full_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283c58__generated);
+        store_v0!(t, a_queue_is_full);
+        run(o, t, 0x0028_3c58, SEEDS, &|c, r, _| {
+            queue(c, r);
+            args(c, &[Q]);
+        });
+    }
+
+    /// Full (5); not full with the tail ahead of, level with and behind the head (plus 5).
+    #[test]
+    fn queue_count_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283d28__generated);
+        store_v0!(t, a_queue_count);
+        run(o, t, 0x0028_3d28, SEEDS, &|c, r, _| {
+            queue(c, r);
+            args(c, &[Q]);
+        });
+    }
+
+    /// Heads 0..4 and indices 0, 1, 4, 7 and -1 (a negative remainder).
+    #[test]
+    fn queue_at_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283d70__generated);
+        store_v0!(t, a_queue_at);
+        run(o, t, 0x0028_3d70, SEEDS, &|c, r, _| {
+            queue(c, r);
+            let index = pick(r, &[0, 1, 4, 7, 0xffff_ffff]);
+            args(c, &[Q, index]);
+        });
+    }
+
+    /// Head and tail apart and level, the full flag clear, set and junk.
+    #[test]
+    fn queue_is_empty_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283da0__generated);
+        store_v0!(t, a_queue_is_empty);
+        run(o, t, 0x0028_3da0, SEEDS, &|c, r, _| {
+            queue(c, r);
+            let tail = pick(r, &[0, 1, 2, 3, 4]);
+            put32(c, Q + Q_TAIL, tail);
+            args(c, &[Q]);
+        });
+    }
+
+    /// Empty (false); a head entry copied out or not (a null buffer); the head wrapping.
+    #[test]
+    fn queue_pop_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283dc0__generated);
+        store_v0!(t, a_queue_pop);
+        run(o, t, 0x0028_3dc0, SEEDS, &|c, r, _| {
+            queue(c, r);
+            let tail = pick(r, &[0, 1, 2, 3, 4]);
+            put32(c, Q + Q_TAIL, tail);
+            let out = pick(r, &[0, OUT, OUT + 4, OUT + 0x20]);
+            args(c, &[Q, out]);
+        });
+    }
+
+    /// Full (false); the entry copied to the tail, the tail wrapping, and the full flag set when
+    /// the tail reaches the head.
+    #[test]
+    fn queue_push_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00283c80__generated);
+        store_v0!(t, a_queue_push);
+        run(o, t, 0x0028_3c80, SEEDS, &|c, r, _| {
+            queue(c, r);
+            let tail = pick(r, &[0, 1, 2, 3, 4]);
+            put32(c, Q + Q_TAIL, tail);
+            let cmd = pick(r, &[CMD, CMD + 4, CMD + 0x20]);
+            args(c, &[Q, cmd]);
+        });
+    }
+}

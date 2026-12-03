@@ -1003,31 +1003,6 @@ pub(crate) mod callee {
         f: ee::s05::cOVStateOverlay_Update,
     };
 
-    pub const C00224C78: Callee = Callee {
-        addr: 0x00224c78,
-        f: ee::s05::LunoVMRegister_ReadPtr,
-    };
-
-    pub const C00224DA0: Callee = Callee {
-        addr: 0x00224da0,
-        f: ee::s05::cLunoTable_ctor,
-    };
-
-    pub const C00224DF0: Callee = Callee {
-        addr: 0x00224df0,
-        f: ee::s05::cLunoTable_dtor,
-    };
-
-    pub const C00225068: Callee = Callee {
-        addr: 0x00225068,
-        f: ee::s05::cLunoTable_Assign,
-    };
-
-    pub const C002259A8: Callee = Callee {
-        addr: 0x002259a8,
-        f: ee::s05::cLunoTable_Read,
-    };
-
     pub const C00227F80: Callee = Callee {
         addr: 0x00227f80,
         f: ee::s05::MCManager_Get,

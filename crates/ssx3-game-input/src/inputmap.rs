@@ -1,0 +1,1422 @@
+//! `src/input/inputmap.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
+//! `list-n6-input-inputmap-1`): the input map (`cInputMap`: the compiled statement table and its
+//! evaluation through the input VM), the pad's debounce and auto-repeat (`cInputPad::update`)
+//! and the parser's small helpers (`cInputMapParser`: node pool, error report, statement skip,
+//! button names).
+//!
+//! All state stays in guest RAM where the register-level code still reads it, through named
+//! offsets: the map (`+0x0` count, `+0x4` offsets table, `+0x8` parser, `+0xc` capacity, `+0x10`
+//! used, `+0x14` code buffer), the pad (`+0x0` count, 0x1c-byte buttons from `+0x4`) and the
+//! parser (0x109ec bytes: the file cursor, the error state, the 0x800 parse nodes of 16 bytes
+//! and the stack of free register ids).
+//!
+//! Calls into code that is still register-level (the allocator, the EA memory helpers, libc, the
+//! input VM, the parser's token reader and statement compiler) stay `gcall`s by address, as do
+//! the calls between functions of this file (so the call logs match the old bodies').
+//!
+//! `cInputExec` (the VM state, 0x1d0 bytes for `getValue`/`getState`, 0x220 for the `1`
+//! variants) lives in a frame below `sp` for the duration of the calls; the config values the
+//! `1` variants hand the VM (`modifier` at `+0`, `f12..f19` at `+0x10c..`) are written there.
+//!
+//! Floats: the pad's pressed test (`0 < value`) and the bool variants' zero test go through
+//! [`FpuF32`] (`c.lt.s` / `c.eq.s` ordering: denormals as zero, NaN by sign-magnitude key).
+//! The pad's timers are authored in 60 Hz frames (3, 24, 12) and converted with the tick rate
+//! the application manager holds (exact at 60), as the old body did.
+//!
+//! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames,
+//! the callee-saved register spills and the scratch values (and FCC bits) the old bodies left
+//! in registers.
+
+use crate::abi::{arg, arg64, c_lt_s, ret, set_fret, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `operator new(size, tag, align, flags)`.
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+/// `operator delete(ptr)` (`__builtin_delete`).
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+/// `EA_MemFree(ptr)`.
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+/// `EA_MemAllocNamed(size, tag, align)`.
+const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+/// `EA_MemCopy(dst, src, bytes)`.
+const EA_MEM_COPY: u32 = 0x003e_6574;
+/// `EA_MemSet(dst, value, bytes)`.
+const EA_MEM_SET: u32 = 0x003e_6448;
+/// `memset(dst, value, bytes)`.
+const MEMSET: u32 = 0x0041_6210;
+const SPRINTF: u32 = 0x0041_7828;
+const VSPRINTF: u32 = 0x0041_86c8;
+const STRNCASECMP: u32 = 0x0041_ab78;
+/// `EAFile_LoadFileGetSizeEx(path, &size, align)`: the loaded buffer.
+const EA_FILE_LOAD_GET_SIZE_EX: u32 = 0x003e_1a10;
+/// `cInputExec::cInputExec(vm)` and `cInputExec_execute(vm, pad, code)` (result in f0).
+const VM_INIT: u32 = 0x0032_5250;
+const VM_EXECUTE: u32 = 0x0032_5450;
+/// `cInputMapParser::compileStatement(parser, src, out, room, 5)`: the words written.
+const COMPILE_IDENTIFIER: u32 = 0x0032_45a8;
+/// `cInputMapParser::cInputMapParser(parser, file, length)` and `parseFile(parser)`.
+const PARSER_CTOR: u32 = 0x0032_1428;
+const PARSE_ALL: u32 = 0x0032_3098;
+/// `cInputMap::createParser(map, file, length)`.
+const CREATE_PARSER: u32 = 0x0032_0db0;
+/// `cInputMapParser::readToken(parser)`.
+const NEXT_TOKEN: u32 = 0x0032_1af0;
+/// `cInputMapParser::freeParseNode(parser, node)` (recursive).
+const FREE_NODE: u32 = 0x0032_1638;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+// The map (`cInputMap`).
+const IM_COUNT: u32 = 0x0;
+const IM_OFFSETS: u32 = 0x4;
+const IM_PARSER: u32 = 0x8;
+const IM_CAP: u32 = 0xc;
+const IM_USED: u32 = 0x10;
+const IM_CODE: u32 = 0x14;
+
+// The pad (`cInputPad`): the button count, then the buttons.
+const PAD_COUNT: u32 = 0x0;
+const PAD_BUTTONS: u32 = 0x4;
+const BUTTON_SIZE: u32 = 0x1c;
+// A button: the value, the pressed and released edges, the held state, the auto-repeat flag
+// and timer, and the frames since the last edge.
+const B_VALUE: u32 = 0x0;
+const B_PRESSED: u32 = 0x4;
+const B_RELEASED: u32 = 0x8;
+const B_HELD: u32 = 0xc;
+const B_REPEAT: u32 = 0x10;
+const B_TIMER: u32 = 0x14;
+const B_SETTLE: u32 = 0x18;
+
+/// Frames after an edge during which a button's value is not compared, the first auto-repeat
+/// delay and the repeat period (60 Hz frames).
+const SETTLE_FRAMES: u32 = 3;
+const REPEAT_DELAY_FRAMES: u32 = 0x18;
+const REPEAT_PERIOD_FRAMES: u32 = 0xc;
+
+// The parser (`cInputMapParser`, 0x109ec bytes).
+const PR_FILE: u32 = 0x0;
+const PR_LENGTH: u32 = 0x4;
+const PR_CURSOR: u32 = 0x8;
+/// The file name (a string).
+const PR_FILE_NAME: u32 = 0xc;
+const PR_LINE: u32 = 0x8c;
+const PR_LINE_START: u32 = 0x90;
+const PR_ERROR: u32 = 0x94;
+/// The current token type; 0 is the end of the file, 5 the semicolon.
+const PR_TOKEN: u32 = 0x98;
+/// The head of the free parse node list (linked through each node's first child).
+const PR_FREE_NODES: u32 = 0xe0;
+const PR_NODES: u32 = 0xe4;
+const NODE_SIZE: u32 = 0x10;
+const NODE_COUNT: u32 = 0x800;
+/// The word after the node pool, which the constructor clears.
+const PR_AFTER_NODES: u32 = PR_NODES + NODE_COUNT * NODE_SIZE;
+/// The stack of free register ids and its depth.
+const PR_FREE_REGS: u32 = 0x108ec;
+const PR_NUM_FREE_REGS: u32 = 0x109e8;
+const PARSER_SIZE: u32 = 0x109ec;
+const TOKEN_EOF: u32 = 0;
+const TOKEN_SEMICOLON: u32 = 5;
+/// The type word of a parse node and the offset of its children.
+const NODE_TYPE: u32 = 0x0;
+const NODE_CHILD: u32 = 0x4;
+/// The number of children each parse node type owns (the old jump table at `0x48dd50`):
+/// the unary nodes, the binary ones, the selection and the leaves. Types from 0x22 are leaves.
+const NODE_CHILDREN: [u8; 0x22] = [
+    0, 0, 0, 0, 0, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1,
+];
+
+// The allocation tags, the `"%s(%d): "` format and the `"button"` prefix.
+const TAG_OFFSETS: u32 = 0x0048_dd00;
+const TAG_PARSER: u32 = 0x0048_dd10;
+const TAG_CODE: u32 = 0x0048_dd20;
+const TAG_OPCODES: u32 = 0x0048_dd30;
+const FMT_FILE_LINE: u32 = 0x0048_dd40;
+const BUTTON_PREFIX: u32 = 0x004a_3ef0;
+
+/// The button numbers from this one up are not buttons.
+const BUTTON_LIMIT: i32 = 924;
+
+/// The size of `cInputExec` for `getValue` / `getState`, and for the `1` variants (which keep
+/// the eight config values at `+0x10c`).
+const VM_SIZE: u32 = 0x1d0;
+const VM_SIZE_ARGS: u32 = 0x220;
+const VM_MODIFIER: u32 = 0x0;
+const VM_CONFIG: u32 = 0x10c;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
+/// fills); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+use ssx3_game_base::tick::ticks_from_frames60;
+
+// --- The input map. ----------------------------------------------------------------------------
+
+/// `void cInputMap::init(int count)` (0x320ca0, `InputMap_Init`): size the map, allocate the
+/// `count` word offsets table and fill it with -1; no parser, no statements, no code buffer.
+pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
+    wr32(c, this + IM_COUNT, count);
+    let offsets = gcall(
+        c,
+        OPERATOR_NEW_NAMED,
+        [count.wrapping_shl(2), TAG_OFFSETS, 0, 0],
+    )?;
+    wr32(c, this + IM_OFFSETS, offsets);
+    let bytes = rd32(c, this + IM_COUNT).wrapping_shl(2);
+    gcall(c, EA_MEM_SET, [offsets, 0xffff_ffff, bytes])?;
+    wr32(c, this + IM_USED, 0);
+    wr32(c, this + IM_CODE, 0);
+    wr32(c, this + IM_CAP, 0);
+    Ok(())
+}
+
+/// `void cInputMap::purgeMapFile()` (0x320f10, `InputMap_FinalizeOpcodes`): delete the parser,
+/// copy the `used` words of the code buffer into a buffer of exactly that size, free the old
+/// buffer and set the capacity to `used`.
+pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
+    let parser = rd32(c, this + IM_PARSER);
+    if parser != 0 {
+        gcall(c, BUILTIN_DELETE, [parser])?;
+    }
+    let used = rd32(c, this + IM_USED);
+    wr32(c, this + IM_PARSER, 0);
+    let copy = gcall(
+        c,
+        OPERATOR_NEW_NAMED,
+        [used.wrapping_shl(2), TAG_OPCODES, 0, 0],
+    )?;
+    let bytes = rd32(c, this + IM_USED).wrapping_shl(2);
+    let src = rd32(c, this + IM_CODE);
+    gcall(c, EA_MEM_COPY, [copy, src, bytes])?;
+    let old = rd32(c, this + IM_CODE);
+    if old != 0 {
+        gcall(c, EA_MEM_FREE, [old])?;
+    }
+    let used = rd32(c, this + IM_USED);
+    wr32(c, this + IM_CODE, copy);
+    wr32(c, this + IM_CAP, used);
+    Ok(())
+}
+
+/// The statement `id`'s code: `code + 4 * offsets[id]`.
+fn statement_code(c: &mut Cpu, this: u32, id: u32) -> u32 {
+    let table = rd32(c, this + IM_OFFSETS);
+    let code = rd32(c, this + IM_CODE);
+    let offset = rd32(c, table.wrapping_add(id.wrapping_shl(2)));
+    code.wrapping_add(offset.wrapping_shl(2))
+}
+
+/// `float cInputMap::getValue(cInputPad* pad, int id)` (0x320fa8, `InputMap_EvalFloat`): run a
+/// fresh VM over the statement's code, the value is the VM's float result (`f0`).
+pub fn eval_float(c: &mut Cpu, this: u32, pad: u32, id: u32) -> R<FpuF32> {
+    framed(c, VM_SIZE, |c, vm| {
+        gcall(c, VM_INIT, [vm])?;
+        let code = statement_code(c, this, id);
+        gcall(c, VM_EXECUTE, [vm, pad, code])?;
+        Ok(FpuF32(c.f[0]))
+    })
+}
+
+/// `bool cInputMap::getState(cInputPad* pad, int id)` (0x321108, `InputMap_EvalBool`): whether
+/// the statement's value is not 0.0.
+pub fn eval_bool(c: &mut Cpu, this: u32, pad: u32, id: u32) -> R<bool> {
+    let value = eval_float(c, this, pad, id)?;
+    Ok(!value.eq_s(FpuF32::ZERO))
+}
+
+/// The VM, its modifier and the eight config values (`f12..f19`), the statement run: the shared
+/// body of `getValue1` and `getState1`.
+fn eval_with_config(c: &mut Cpu, this: u32, pad: u32, id: u32, modifier: u32) -> R<FpuF32> {
+    let config: [u32; 8] = std::array::from_fn(|i| c.f[12 + i]);
+    framed(c, VM_SIZE_ARGS, |c, vm| {
+        gcall(c, VM_INIT, [vm])?;
+        wr32(c, vm + VM_MODIFIER, modifier);
+        for (i, v) in config.into_iter().enumerate() {
+            wr32(c, vm + VM_CONFIG + 4 * i as u32, v);
+        }
+        let code = statement_code(c, this, id);
+        gcall(c, VM_EXECUTE, [vm, pad, code])?;
+        Ok(FpuF32(c.f[0]))
+    })
+}
+
+/// `float cInputMap::getValue1(cInputPad* pad, int id, int modifier, float c0..c7)` (0x321010,
+/// `InputMap_EvalFloatArgs`): as `getValue` with the modifier and the eight config values
+/// (`f12..f19`) stored in the VM first.
+pub fn eval_float_args(c: &mut Cpu, this: u32, pad: u32, id: u32, modifier: u32) -> R<FpuF32> {
+    eval_with_config(c, this, pad, id, modifier)
+}
+
+/// `bool cInputMap::getState1(cInputPad* pad, int id, int modifier, float c0..c7)` (0x321188,
+/// `InputMap_EvalBoolArgs`): as `getValue1`, whether the value is not 0.0.
+pub fn eval_bool_args(c: &mut Cpu, this: u32, pad: u32, id: u32, modifier: u32) -> R<bool> {
+    let value = eval_with_config(c, this, pad, id, modifier)?;
+    Ok(!value.eq_s(FpuF32::ZERO))
+}
+
+/// `void cInputMap::CompileEntry(int idx, const char* src)` (0x320e18, `InputMap_CompileEntry`):
+/// grow the code buffer by 0x400 words when fewer than 0x100 are left (copy, free the old one),
+/// record the current `used` as `offsets[idx]`, compile the statement at the end of the buffer
+/// and add the words it produced to `used`.
+pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
+    let cap = rd32(c, this + IM_CAP);
+    let used = rd32(c, this + IM_USED);
+    if (cap.wrapping_sub(used) as i32) < 0x100 {
+        let new_cap = cap.wrapping_add(0x400);
+        let buf = gcall(
+            c,
+            OPERATOR_NEW_NAMED,
+            [new_cap.wrapping_shl(2), TAG_CODE, 0x100, 0],
+        )?;
+        let old = rd32(c, this + IM_CODE);
+        if old != 0 {
+            let bytes = rd32(c, this + IM_CAP).wrapping_shl(2);
+            gcall(c, EA_MEM_COPY, [buf, old, bytes])?;
+            let old = rd32(c, this + IM_CODE);
+            if old != 0 {
+                gcall(c, EA_MEM_FREE, [old])?;
+            }
+        }
+        wr32(c, this + IM_CODE, buf);
+        wr32(c, this + IM_CAP, new_cap);
+    }
+    let table = rd32(c, this + IM_OFFSETS);
+    let used = rd32(c, this + IM_USED);
+    wr32(c, table.wrapping_add(idx.wrapping_shl(2)), used);
+    let used = rd32(c, this + IM_USED);
+    let room = rd32(c, this + IM_CAP).wrapping_sub(used);
+    let code = rd32(c, this + IM_CODE).wrapping_add(used.wrapping_shl(2));
+    let parser = rd32(c, this + IM_PARSER);
+    // The fifth argument (the statement kind) goes in `t0`.
+    c.g[T0][0] = TOKEN_SEMICOLON as u64;
+    let words = gcall(c, COMPILE_IDENTIFIER, [parser, src, code, room])?;
+    let used = rd32(c, this + IM_USED);
+    wr32(c, this + IM_USED, used.wrapping_add(words));
+    Ok(())
+}
+
+/// `void cInputMap::free()` (0x320d08, `InputMap_Free`): frees the offsets table (`+4`) and the
+/// code buffer (`+0x14`), each only when set.
+pub fn free(c: &mut Cpu, this: u32) -> R<()> {
+    let offsets = rd32(c, this + IM_OFFSETS);
+    if offsets != 0 {
+        gcall(c, EA_MEM_FREE, [offsets])?;
+    }
+    let code = rd32(c, this + IM_CODE);
+    if code != 0 {
+        gcall(c, EA_MEM_FREE, [code])?;
+    }
+    Ok(())
+}
+
+/// `void cInputMap::createParser(char* file, int length)` (0x320db0, `InputMap_CreateParser`):
+/// allocate the 0x109ec-byte parser (256-aligned), construct it over the file text and keep it
+/// at `+8`.
+pub fn create_parser(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<()> {
+    let parser = gcall(c, EA_MEM_ALLOC_NAMED, [PARSER_SIZE, TAG_PARSER, 0x100])?;
+    let parser = gcall(c, PARSER_CTOR, [parser, file, length])?;
+    wr32(c, this + IM_PARSER, parser);
+    Ok(())
+}
+
+/// `void cInputMap::parseFile(const char* path)` (0x320d50, `InputMap_ParseFile`): load the
+/// file (its size comes back in a stack word), create the parser over it and free the buffer
+/// (a null buffer is not freed).
+pub fn parse_file(c: &mut Cpu, this: u32, path: u32) -> R<()> {
+    framed(c, 0x40, |c, size_at| {
+        let buffer = gcall(c, EA_FILE_LOAD_GET_SIZE_EX, [path, size_at, 0x100])?;
+        let size = rd32(c, size_at);
+        gcall(c, CREATE_PARSER, [this, buffer, size])?;
+        if buffer != 0 {
+            gcall(c, EA_MEM_FREE, [buffer])?;
+        }
+        Ok(())
+    })
+}
+
+// --- The pad. ----------------------------------------------------------------------------------
+
+/// `void cInputPad::update(int n, float* values)` (0x321298, `InputPad_Update`): resize the
+/// button array to `n` (clearing the new buttons), then per button store the value and run the
+/// debounce (no edge is looked for in the 3 frames after one), the pressed / released edges and
+/// the auto-repeat (first after 24 frames, then every 12; frame counts at 60 Hz, converted with
+/// the tick rate).
+pub fn pad_update(c: &mut Cpu, this: u32, n: u32, values: u32) -> R<()> {
+    let count = rd32(c, this + PAD_COUNT) as i32;
+    let n = n as i32;
+    if count < n {
+        let from = (count.wrapping_mul(BUTTON_SIZE as i32) as u32)
+            .wrapping_add(PAD_BUTTONS)
+            .wrapping_add(this);
+        let bytes = n.wrapping_sub(count).wrapping_mul(BUTTON_SIZE as i32) as u32;
+        gcall(c, EA_MEM_SET, [from, 0, bytes])?;
+    }
+    wr32(c, this + PAD_COUNT, n as u32);
+    if n <= 0 {
+        return Ok(());
+    }
+    let settle = ticks_from_frames60(c, SETTLE_FRAMES) as i64;
+    let delay = ticks_from_frames60(c, REPEAT_DELAY_FRAMES);
+    let period = ticks_from_frames60(c, REPEAT_PERIOD_FRAMES);
+    for i in 0..n as u32 {
+        let b = this
+            .wrapping_add(PAD_BUTTONS)
+            .wrapping_add(i.wrapping_mul(BUTTON_SIZE));
+        let value = rd32(c, values.wrapping_add(4 * i));
+        let since_edge = rd32(c, b + B_SETTLE) as i32;
+        wr32(c, b + B_VALUE, value);
+        if (since_edge as i64) < settle {
+            // Just after an edge: only count the frames.
+            wr32(c, b + B_PRESSED, 0);
+            wr32(c, b + B_SETTLE, since_edge.wrapping_add(1) as u32);
+            wr32(c, b + B_RELEASED, 0);
+        } else {
+            let on = c_lt_s(c, FpuF32::ZERO, FpuF32(value)) as u32;
+            if on != rd32(c, b + B_HELD) {
+                wr32(c, b + B_HELD, on);
+                wr32(c, b + B_PRESSED, on);
+                wr32(c, b + B_RELEASED, 1 - on);
+                wr32(c, b + B_SETTLE, 0);
+            } else {
+                wr32(c, b + B_PRESSED, 0);
+                wr32(c, b + B_RELEASED, 0);
+            }
+        }
+        // Auto-repeat.
+        if rd32(c, b + B_HELD) == 0 {
+            wr32(c, b + B_REPEAT, 0);
+            wr32(c, b + B_TIMER, 0);
+        } else {
+            let timer = rd32(c, b + B_TIMER);
+            if timer == 0 {
+                wr32(c, b + B_REPEAT, 1);
+                wr32(c, b + B_TIMER, delay);
+            } else {
+                let left = timer.wrapping_sub(1);
+                if (left as i32) > 0 {
+                    wr32(c, b + B_REPEAT, 0);
+                    wr32(c, b + B_TIMER, left);
+                } else {
+                    wr32(c, b + B_REPEAT, 1);
+                    wr32(c, b + B_TIMER, period);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// --- The parser. -------------------------------------------------------------------------------
+
+/// `void* cInputMapParser::newParseNode()` (0x3215f8, `InputParser_AllocNode`): pop the head of
+/// the free node list, clear the node (16 bytes) and return it. (An empty list is not checked:
+/// the old body reads through its null end.)
+pub fn alloc_node(c: &mut Cpu, this: u32) -> R<u32> {
+    let node = rd32(c, this + PR_FREE_NODES);
+    let next = rd32(c, node.wrapping_add(NODE_CHILD));
+    wr32(c, this + PR_FREE_NODES, next);
+    gcall(c, MEMSET, [node, 0, NODE_SIZE])?;
+    Ok(node)
+}
+
+/// `void cInputMapParser::error(const char* fmt, ...)` (0x321500, `InputParser_Error`): format
+/// `"%s(%d): "` (file name, line) and then the message into a 1 KB local buffer, and set the
+/// error flag. `va` are the argument registers `a2..a3, t0..t3` as the old body spilled them
+/// (the message's arguments), `fregs` is `f12, f14, f16, f18`.
+pub fn parser_error(c: &mut Cpu, this: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R<()> {
+    framed(c, 0x4b0, |c, buf| {
+        // The register save area `va_list` walks (and the float registers below it).
+        for (i, v) in va.into_iter().enumerate() {
+            c.sd(buf + 0x480 + 8 * i as u32, v);
+        }
+        for (i, v) in fregs.into_iter().enumerate() {
+            wr32(c, buf + 0x470 + 4 * i as u32, v);
+        }
+        let line = rd32(c, this + PR_LINE);
+        let len = gcall(c, SPRINTF, [buf, FMT_FILE_LINE, this + PR_FILE_NAME, line])?;
+        gcall(c, VSPRINTF, [buf.wrapping_add(len), fmt, buf + 0x480])?;
+        Ok(())
+    })?;
+    wr32(c, this + PR_ERROR, 1);
+    Ok(())
+}
+
+/// `InputParser_ctor` (0x321428, `cInputMapParser::cInputMapParser(file, length)`): set the
+/// source, the cursor, the line (1) and line-start flag, clear the file name and the error flag,
+/// push the register ids 63..1, link the 0x800 parse nodes into the free list and parse the whole
+/// file. Returns `this`.
+pub fn parser_ctor(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<u32> {
+    wr32(c, this + PR_LENGTH, length);
+    wr32(c, this + PR_CURSOR, file);
+    wr32(c, this + PR_FILE, file);
+    wr32(c, this + PR_AFTER_NODES, 0);
+    wr32(c, this + PR_LINE_START, 1);
+    wr32(c, this + PR_LINE, 1);
+    c.sb(this + PR_FILE_NAME, 0);
+    wr32(c, this + PR_ERROR, 0);
+    // The free register ids, 63 down to 1.
+    for i in 0..63u32 {
+        wr32(c, this + PR_FREE_REGS + 4 * i, 63 - i);
+    }
+    wr32(c, this + PR_NUM_FREE_REGS, 63);
+    // The node free list: every node's first child points at the next, the last at nothing.
+    wr32(c, this + PR_FREE_NODES, this + PR_NODES);
+    for j in 1..NODE_COUNT {
+        let prev = this + PR_NODES + (j - 1) * NODE_SIZE;
+        wr32(c, prev + NODE_CHILD, this + PR_NODES + j * NODE_SIZE);
+    }
+    wr32(
+        c,
+        this + PR_NODES + (NODE_COUNT - 1) * NODE_SIZE + NODE_CHILD,
+        0,
+    );
+    gcall(c, PARSE_ALL, [this])?;
+    Ok(this)
+}
+
+/// `void cInputMapParser::skipPastSemicolon()` (0x321590, `InputParser_SkipStatement`): read
+/// tokens until the current one is a semicolon or the end of the file, then read one more.
+pub fn skip_statement(c: &mut Cpu, this: u32) -> R<()> {
+    let mut token = rd32(c, this + PR_TOKEN);
+    while token != TOKEN_SEMICOLON && token != TOKEN_EOF {
+        gcall(c, NEXT_TOKEN, [this])?;
+        token = rd32(c, this + PR_TOKEN);
+    }
+    gcall(c, NEXT_TOKEN, [this])?;
+    Ok(())
+}
+
+/// `void cInputMapParser::freeParseNode(tParseNode* node)` (0x321638, `InputParser_FreeNode`):
+/// free the node's children first (none, one, two or three, by the node's type), then push the
+/// node onto the free list. A null node is ignored.
+pub fn free_node(c: &mut Cpu, this: u32, node: u32) -> R<()> {
+    if node == 0 {
+        return Ok(());
+    }
+    let ty = rd32(c, node + NODE_TYPE);
+    let children = NODE_CHILDREN.get(ty as usize).copied().unwrap_or(0);
+    for k in 0..children as u32 {
+        let child = rd32(c, node + NODE_CHILD + 4 * k);
+        gcall(c, FREE_NODE, [this, child])?;
+    }
+    let head = rd32(c, this + PR_FREE_NODES);
+    wr32(c, node + NODE_CHILD, head);
+    wr32(c, this + PR_FREE_NODES, node);
+    Ok(())
+}
+
+fn is_digit(ch: i32) -> bool {
+    (0x30..=0x39).contains(&ch)
+}
+
+fn is_letter(ch: i32) -> bool {
+    ((ch.wrapping_sub(0x61)) as u32) < 26 || ((ch.wrapping_sub(0x41)) as u32) < 26
+}
+
+/// `int cInputMapParser::lookupButton(const char* name)` (0x3216e8, `InputParser_LookupButton`):
+/// parse `"buttonNN"` (the prefix case-insensitive) and return the button number, or -1 when
+/// the name lacks the prefix or the digits, a letter or an underscore follows the number, or the
+/// number is 924 or more.
+pub fn lookup_button(c: &mut Cpu, _this: u32, name: u32) -> R<i32> {
+    if gcall(c, STRNCASECMP, [name, BUTTON_PREFIX, 6])? != 0 {
+        return Ok(-1);
+    }
+    let ch = |c: &mut Cpu, i: u32| c.lb(name.wrapping_add(i)) as u8 as i8 as i32;
+    let first = ch(c, 6);
+    if !is_digit(first) {
+        return Ok(-1);
+    }
+    let mut number = first.wrapping_sub(0x30);
+    let mut at = 7;
+    if is_digit(ch(c, 7)) {
+        loop {
+            let digit = ch(c, at);
+            at += 1;
+            number = number
+                .wrapping_mul(10)
+                .wrapping_sub(0x30)
+                .wrapping_add(digit);
+            if !is_digit(ch(c, at)) {
+                break;
+            }
+        }
+    }
+    let next = ch(c, at);
+    if is_letter(next) || next == 0x5f || number >= BUTTON_LIMIT {
+        return Ok(-1);
+    }
+    Ok(number)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+/// Finish a function that made calls: put the caller's return address back (nothing if a
+/// callee unwound).
+fn finish(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        ret(c);
+    }
+}
+
+/// [`finish`] with a word result.
+fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        ret(c);
+    }
+}
+
+/// [`finish`] with a float result (`f0`).
+fn done_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
+    if let Ok(v) = r {
+        set_fret(c, v);
+        c.g[RA][0] = ra;
+        ret(c);
+    }
+}
+
+fn a_init(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = init(c, arg(c, 0), arg(c, 1));
+    finish(c, ra, r);
+}
+
+fn a_finalize_opcodes(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = finalize_opcodes(c, arg(c, 0));
+    finish(c, ra, r);
+}
+
+fn a_eval_float(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = eval_float(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_f(c, ra, r);
+}
+
+fn a_eval_bool(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = eval_bool(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done(c, ra, r.map(|b| b as u32));
+}
+
+fn a_pad_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = pad_update(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    finish(c, ra, r);
+}
+
+fn a_parser_error(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let va = [
+        arg64(c, 2),
+        arg64(c, 3),
+        arg64(c, 4),
+        arg64(c, 5),
+        arg64(c, 6),
+        arg64(c, 7),
+    ];
+    let fregs = [c.f[12], c.f[14], c.f[16], c.f[18]];
+    let r = parser_error(c, arg(c, 0), arg(c, 1), va, fregs);
+    finish(c, ra, r);
+}
+
+fn a_alloc_node(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = alloc_node(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_lookup_button(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lookup_button(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r.map(|v| v as u32));
+}
+
+fn a_compile_entry(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = compile_entry(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    finish(c, ra, r);
+}
+
+fn a_parser_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = parser_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done(c, ra, r);
+}
+
+fn a_create_parser(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = create_parser(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    finish(c, ra, r);
+}
+
+fn a_free(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = free(c, arg(c, 0));
+    finish(c, ra, r);
+}
+
+fn a_parse_file(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = parse_file(c, arg(c, 0), arg(c, 1));
+    finish(c, ra, r);
+}
+
+fn a_eval_float_args(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = eval_float_args(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done_f(c, ra, r);
+}
+
+fn a_eval_bool_args(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = eval_bool_args(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r.map(|b| b as u32));
+}
+
+fn a_skip_statement(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = skip_statement(c, arg(c, 0));
+    finish(c, ra, r);
+}
+
+fn a_free_node(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = free_node(c, arg(c, 0), arg(c, 1));
+    finish(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0032_0ca0, a_init, "InputMap_Init"),
+    (0x0032_0f10, a_finalize_opcodes, "InputMap_FinalizeOpcodes"),
+    (0x0032_0fa8, a_eval_float, "InputMap_EvalFloat"),
+    (0x0032_1108, a_eval_bool, "InputMap_EvalBool"),
+    (0x0032_1298, a_pad_update, "InputPad_Update"),
+    (0x0032_1500, a_parser_error, "InputParser_Error"),
+    (0x0032_15f8, a_alloc_node, "InputParser_AllocNode"),
+    (0x0032_16e8, a_lookup_button, "InputParser_LookupButton"),
+    (0x0032_0e18, a_compile_entry, "InputMap_CompileEntry"),
+    (0x0032_1428, a_parser_ctor, "InputParser_ctor"),
+    (0x0032_0db0, a_create_parser, "InputMap_CreateParser"),
+    (0x0032_0d08, a_free, "InputMap_Free"),
+    (0x0032_0d50, a_parse_file, "InputMap_ParseFile"),
+    (0x0032_1010, a_eval_float_args, "InputMap_EvalFloatArgs"),
+    (0x0032_1188, a_eval_bool_args, "InputMap_EvalBoolArgs"),
+    (0x0032_1590, a_skip_statement, "InputParser_SkipStatement"),
+    (0x0032_1638, a_free_node, "InputParser_FreeNode"),
+];
+
+/// The pad's timers follow the tick rate (the 60 Hz frame counts become ticks); no old body or
+/// callee is needed.
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+    use crate::difftest::DATA;
+    use ssx3_game_base::tick::{APPMAN_PTR, APPMAN_RATE};
+
+    /// One held button (value 1.0) through `ticks` updates at rate `hz` from state `held` and
+    /// settle counter `settle`: the ticks (1-based) that set the pressed edge and the repeat
+    /// flag.
+    fn pad_events(hz: u32, ticks: u32, held: u32, settle: u32) -> (Vec<u32>, Vec<u32>) {
+        let mut c = crate::difftest::fresh();
+        const APP: u32 = 0x01ff_f000;
+        c.bus.write32(APPMAN_PTR, APP);
+        c.bus.write32(APP + APPMAN_RATE, hz);
+        let pad = DATA;
+        let b = pad + PAD_BUTTONS;
+        let vals = DATA + 0x400;
+        c.bus.write32(pad, 1);
+        for (off, v) in [
+            (B_VALUE, 0u32),
+            (B_PRESSED, 0),
+            (B_RELEASED, 0),
+            (B_HELD, held),
+            (B_REPEAT, 0),
+            (B_TIMER, 0),
+            (B_SETTLE, settle),
+        ] {
+            c.bus.write32(b + off, v);
+        }
+        c.bus.write32(vals, 1.0f32.to_bits());
+        let (mut pressed, mut repeats) = (Vec::new(), Vec::new());
+        for t in 1..=ticks {
+            assert!(pad_update(&mut c, pad, 1, vals).is_ok());
+            if c.bus.read32(b + B_PRESSED) != 0 {
+                pressed.push(t);
+            }
+            if c.bus.read32(b + B_REPEAT) != 0 {
+                repeats.push(t);
+            }
+        }
+        (pressed, repeats)
+    }
+
+    /// The debounce (3 frames after an edge) and the held-button repeat (first after 24 frames,
+    /// then every 12) keep their wall-clock times: at rate r a 60 Hz event on tick i happens on
+    /// tick (i - 1) * r / 60 + 1.
+    #[test]
+    fn pad_update_timers_follow_the_rate() {
+        let (p60, _) = pad_events(60, 60, 0, 0);
+        let (_, r60) = pad_events(60, 60, 1, 100);
+        assert_eq!(p60, vec![4]);
+        assert_eq!(r60, vec![1, 25, 37, 49]);
+        for hz in [120u32, 240] {
+            let q = hz / 60;
+            let scaled = |v: &[u32]| v.iter().map(|&i| (i - 1) * q + 1).collect::<Vec<_>>();
+            let (p, _) = pad_events(hz, 60 * q, 0, 0);
+            let (_, r) = pad_events(hz, 60 * q, 1, 100);
+            assert_eq!(p, scaled(&p60), "{hz} Hz: debounce");
+            assert_eq!(r, scaled(&r60), "{hz} Hz: auto-repeat");
+        }
+    }
+
+    /// The character classes of the button name parser.
+    #[test]
+    fn button_name_classes() {
+        assert!(is_digit(0x30) && is_digit(0x39) && !is_digit(0x2f) && !is_digit(0x3a));
+        assert!(is_letter(b'a' as i32) && is_letter(b'Z' as i32));
+        assert!(!is_letter(b'_' as i32) && !is_letter(b'0' as i32) && !is_letter(-1));
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, Rng, DATA};
+
+    const SEEDS: u32 = 200;
+    /// The map / the parser / the pad under test, the VM's pad, the statement table and code.
+    const SELF: u32 = DATA + 0x100;
+    const TABLE: u32 = DATA + 0x500;
+    const CODE: u32 = DATA + 0x600;
+    const PAD: u32 = DATA + 0x1000;
+    /// Memory the faked allocators answer with.
+    const NEWMEM: u32 = DATA + 0x1_0000;
+    const ALLOCMEM: u32 = DATA + 0x3_0000;
+    /// The gate, the answer cells and scripts of the fake callees, the result cells.
+    const CTRL: u32 = DATA + 0x20_0000;
+    const GATE: u32 = CTRL;
+    const MAGIC: u32 = 0x1a9a_0001;
+    const ANS_NEW: u32 = CTRL + 0x04;
+    const ANS_ALLOC: u32 = CTRL + 0x08;
+    const ANS_PARSER: u32 = CTRL + 0x0c;
+    const ANS_COMPILE: u32 = CTRL + 0x10;
+    const ANS_STRCMP: u32 = CTRL + 0x14;
+    const ANS_FILE_V0: u32 = CTRL + 0x18;
+    const ANS_FILE_SIZE: u32 = CTRL + 0x1c;
+    const ANS_SPRINTF: u32 = CTRL + 0x20;
+    const TOK_IDX: u32 = CTRL + 0x24;
+    const TOKS: u32 = CTRL + 0x40;
+    const RES: u32 = CTRL + 0x80;
+    const RESF: u32 = CTRL + 0x84;
+
+    macro_rules! store_v0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(RES, v);
+            }
+        };
+    }
+
+    /// As `store_v0`, and `f0` too.
+    macro_rules! store_vf {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(RES, v);
+                let f = c.f[0];
+                c.bus.write32(RESF, f);
+            }
+        };
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    /// Argument registers as the compiled caller leaves 32-bit values (sign-extended).
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, v) in a.iter().enumerate() {
+            c.g[[A0, A1, A2, A3, T0, T1, T2, T3][i]][0] = sx(*v);
+        }
+    }
+
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fake
+    /// callees armed, then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x1a9a_0000 ^ entry as u64, 0);
+                c.pc = entry;
+                arm(c);
+                put32(c, ANS_NEW, NEWMEM);
+                put32(c, ANS_ALLOC, ALLOCMEM);
+                put32(c, ANS_PARSER, ALLOCMEM + 0x40);
+                put32(c, ANS_COMPILE, 3 + seed % 5);
+                put32(c, ANS_SPRINTF, 6 + seed % 4);
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Fake callees (gated by `GATE`: the real bodies run when it is off). -------------------
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// A gated fake: `$gen` runs with the gate off, else `$body` is the answer (`v0`).
+    macro_rules! gfake {
+        ($name:ident, $gen:path, |$c:ident| $body:expr) => {
+            fn $name($c: &mut Cpu) {
+                if $c.bus.read32(GATE) != MAGIC {
+                    return fall_back($c, prev_cell($name), $gen);
+                }
+                let v: u32 = $body;
+                answer($c, v);
+            }
+        };
+    }
+
+    gfake!(fake_new, ssx3_ee::s10::f_00317e30__generated, |c| c
+        .bus
+        .read32(ANS_NEW));
+    gfake!(fake_delete, ssx3_ee::s10::f_00317e50__generated, |_c| 0);
+    gfake!(fake_free, ssx3_ee::s10::f_00317e98__generated, |_c| 0);
+    gfake!(fake_alloc, ssx3_ee::s10::f_00317d70__generated, |c| c
+        .bus
+        .read32(ANS_ALLOC));
+    gfake!(fake_copy, ssx3_ee::s14::f_003e6574__generated, |_c| 0);
+    gfake!(fake_ea_set, ssx3_ee::s14::f_003e6448__generated, |_c| 0);
+    gfake!(fake_memset, ssx3_ee::s15::f_00416210__generated, |_c| 0);
+    gfake!(fake_sprintf, ssx3_ee::s15::f_00417828__generated, |c| c
+        .bus
+        .read32(ANS_SPRINTF));
+    gfake!(fake_vsprintf, ssx3_ee::s15::f_004186c8__generated, |_c| 0);
+    gfake!(fake_strcmp, ssx3_ee::s15::f_0041ab78__generated, |c| c
+        .bus
+        .read32(ANS_STRCMP));
+    gfake!(fake_vm_init, ssx3_ee::s10::f_00325250__generated, |_c| 0);
+    gfake!(fake_vm_exec, ssx3_ee::s10::f_00325450__generated, |_c| 0);
+    gfake!(fake_compile, ssx3_ee::s10::f_003245a8__generated, |c| c
+        .bus
+        .read32(ANS_COMPILE));
+    gfake!(fake_ctor, ssx3_ee::s10::f_00321428__generated, |c| c
+        .bus
+        .read32(ANS_PARSER));
+    gfake!(fake_parse_all, ssx3_ee::s10::f_00323098__generated, |_c| 0);
+    gfake!(fake_create, ssx3_ee::s10::f_00320db0__generated, |_c| 0);
+
+    /// `readToken`: the current token becomes the next of the script.
+    fn fake_next_token(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_next_token),
+                ssx3_ee::s10::f_00321af0__generated,
+            );
+        }
+        let parser = c.g[A0][0] as u32;
+        let k = c.bus.read32(TOK_IDX);
+        let token = c.bus.read32(TOKS + 4 * k.min(7));
+        c.bus.write32(TOK_IDX, k + 1);
+        c.bus.write32(parser.wrapping_add(PR_TOKEN), token);
+        answer(c, 0);
+    }
+
+    /// `EAFile_LoadFileGetSizeEx`: stores the size, answers the buffer.
+    fn fake_file_size(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_file_size),
+                ssx3_ee::s14::f_003e1a10__generated,
+            );
+        }
+        let out = c.g[A1][0] as u32;
+        let size = c.bus.read32(ANS_FILE_SIZE);
+        c.bus.write32(out, size);
+        let v = c.bus.read32(ANS_FILE_V0);
+        answer(c, v);
+    }
+
+    /// Hook the fakes into the override slots (once per process) and gate them on for this
+    /// machine.
+    fn arm(c: &mut Cpu) {
+        macro_rules! slot {
+            ($p:expr, $f:expr) => {
+                (std::ptr::addr_of_mut!($p), $f as fn(&mut Cpu))
+            };
+        }
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 18] = [
+            slot!(ssx3_ee::s10::OVERRIDE_00317E30, fake_new),
+            slot!(ssx3_ee::s10::OVERRIDE_00317E50, fake_delete),
+            slot!(ssx3_ee::s10::OVERRIDE_00317E98, fake_free),
+            slot!(ssx3_ee::s10::OVERRIDE_00317D70, fake_alloc),
+            slot!(ssx3_ee::s14::OVERRIDE_003E6574, fake_copy),
+            slot!(ssx3_ee::s14::OVERRIDE_003E6448, fake_ea_set),
+            slot!(ssx3_ee::s15::OVERRIDE_00416210, fake_memset),
+            slot!(ssx3_ee::s15::OVERRIDE_00417828, fake_sprintf),
+            slot!(ssx3_ee::s15::OVERRIDE_004186C8, fake_vsprintf),
+            slot!(ssx3_ee::s15::OVERRIDE_0041AB78, fake_strcmp),
+            slot!(ssx3_ee::s10::OVERRIDE_00325250, fake_vm_init),
+            slot!(ssx3_ee::s10::OVERRIDE_00325450, fake_vm_exec),
+            slot!(ssx3_ee::s10::OVERRIDE_003245A8, fake_compile),
+            slot!(ssx3_ee::s10::OVERRIDE_00321428, fake_ctor),
+            slot!(ssx3_ee::s10::OVERRIDE_00323098, fake_parse_all),
+            slot!(ssx3_ee::s10::OVERRIDE_00320DB0, fake_create),
+            slot!(ssx3_ee::s10::OVERRIDE_00321AF0, fake_next_token),
+            slot!(ssx3_ee::s14::OVERRIDE_003E1A10, fake_file_size),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    // --- The tests. ------------------------------------------------------------------------------
+
+    /// Counts 1..8 (the offsets table allocation and its -1 fill); stale words in the fields the
+    /// body clears.
+    #[test]
+    fn init_boundary() {
+        run(
+            ssx3_ee::s10::f_00320ca0__generated,
+            a_init,
+            0x0032_0ca0,
+            40,
+            &|c, r, seed| {
+                for off in [IM_OFFSETS, IM_PARSER, IM_CAP, IM_USED, IM_CODE] {
+                    let v = r.next_u32();
+                    put32(c, SELF + off, v);
+                }
+                args(c, &[SELF, 1 + seed % 8]);
+            },
+        );
+    }
+
+    /// No parser / a parser to delete; a code buffer to free / none; used 0..4 words.
+    #[test]
+    fn finalize_opcodes_boundary() {
+        run(
+            ssx3_ee::s10::f_00320f10__generated,
+            a_finalize_opcodes,
+            0x0032_0f10,
+            SEEDS,
+            &|c, r, seed| {
+                put32(
+                    c,
+                    SELF + IM_PARSER,
+                    if seed % 2 == 0 { 0 } else { DATA + 0x800 },
+                );
+                put32(c, SELF + IM_USED, seed % 5);
+                put32(
+                    c,
+                    SELF + IM_CODE,
+                    if (seed / 2) % 3 == 0 {
+                        0
+                    } else {
+                        DATA + 0x2000
+                    },
+                );
+                let v = r.next_u32();
+                put32(c, SELF + IM_CAP, v);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// The map's statement table and code; the pad pointer and id; `f0` random (the VM leaves it
+    /// untouched under the fakes).
+    fn eval_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        put32(c, SELF + IM_OFFSETS, TABLE);
+        put32(c, SELF + IM_CODE, CODE);
+        for k in 0..4 {
+            put32(c, TABLE + 4 * k, r.next_u32() % 8);
+        }
+        c.f[0] = r.f32(10.0);
+        args(c, &[SELF, PAD, seed % 4]);
+    }
+
+    #[test]
+    fn eval_float_boundary() {
+        store_vf!(o, ssx3_ee::s10::f_00320fa8__generated);
+        store_vf!(t, a_eval_float);
+        run(o, t, 0x0032_0fa8, SEEDS, &eval_fixture);
+    }
+
+    /// The VM's value 0.0 (false), 1.0, a denormal (zero by the FPU's rule), a NaN and -0.0.
+    #[test]
+    fn eval_bool_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00321108__generated);
+        store_v0!(t, a_eval_bool);
+        run(o, t, 0x0032_1108, SEEDS, &|c, r, seed| {
+            eval_fixture(c, r, seed);
+            c.f[0] = [0, 0x3f80_0000, 0x0000_0001, 0x7fc0_0000, 0x8000_0000][(seed % 5) as usize];
+        });
+    }
+
+    fn config_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        eval_fixture(c, r, seed);
+        args(c, &[SELF, PAD, seed % 4, seed % 5]);
+        for i in 0..8usize {
+            c.f[12 + i] = r.f32(100.0);
+        }
+    }
+
+    #[test]
+    fn eval_float_args_boundary() {
+        store_vf!(o, ssx3_ee::s10::f_00321010__generated);
+        store_vf!(t, a_eval_float_args);
+        run(o, t, 0x0032_1010, SEEDS, &config_fixture);
+    }
+
+    #[test]
+    fn eval_bool_args_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00321188__generated);
+        store_v0!(t, a_eval_bool_args);
+        run(o, t, 0x0032_1188, SEEDS, &|c, r, seed| {
+            config_fixture(c, r, seed);
+            c.f[0] = [0, 0x3f80_0000, 0x0000_0001, 0x7fc0_0000, 0x8000_0000][(seed % 5) as usize];
+        });
+    }
+
+    /// Edge floats, the settle counter on both sides of the threshold, every held / repeat
+    /// state, counts 0..2 against `n` 0..4 (growing the array: clears the new buttons; shrinking;
+    /// the same size; `n` 0).
+    #[test]
+    fn pad_update_boundary() {
+        run(
+            ssx3_ee::s10::f_00321298__generated,
+            a_pad_update,
+            0x0032_1298,
+            400,
+            &|c, r, seed| {
+                let count = seed % 3;
+                let n = (seed / 3) % 5;
+                let vals = DATA + 0x400;
+                put32(c, SELF + PAD_COUNT, count);
+                for i in 0..4 {
+                    let b = SELF + PAD_BUTTONS + BUTTON_SIZE * i;
+                    let v = r.edge_f32();
+                    put32(c, b + B_VALUE, v);
+                    put32(c, b + B_PRESSED, r.next_u32() % 2);
+                    put32(c, b + B_RELEASED, r.next_u32() % 2);
+                    put32(c, b + B_HELD, r.next_u32() % 2);
+                    put32(c, b + B_REPEAT, r.next_u32() % 2);
+                    put32(c, b + B_TIMER, r.next_u32() % 0x20);
+                    put32(c, b + B_SETTLE, r.next_u32() % 5);
+                }
+                for i in 0..4 {
+                    let v = r.edge_f32();
+                    put32(c, vals + 4 * i, v);
+                }
+                args(c, &[SELF, n, vals]);
+            },
+        );
+    }
+
+    /// An empty free list (a null node) and a list of one or more.
+    #[test]
+    fn alloc_node_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_003215f8__generated);
+        store_v0!(t, a_alloc_node);
+        run(o, t, 0x0032_15f8, 60, &|c, _r, seed| {
+            let node = DATA + 0x400;
+            if seed % 3 == 0 {
+                put32(c, SELF + PR_FREE_NODES, 0);
+            } else {
+                put32(c, SELF + PR_FREE_NODES, node);
+                put32(
+                    c,
+                    node + NODE_CHILD,
+                    if seed % 2 == 0 { 0 } else { DATA + 0x500 },
+                );
+            }
+            args(c, &[SELF]);
+        });
+    }
+
+    /// The message's arguments in every spill register, 64-bit garbage and the float registers;
+    /// different formatted lengths.
+    #[test]
+    fn parser_error_boundary() {
+        run(
+            ssx3_ee::s10::f_00321500__generated,
+            a_parser_error,
+            0x0032_1500,
+            60,
+            &|c, r, seed| {
+                let fmt = DATA + 0x800;
+                put32(c, SELF + PR_LINE, r.next_u32());
+                put32(c, SELF + PR_ERROR, seed % 2);
+                args(c, &[SELF, fmt]);
+                for reg in [A2, A3, T0, T1, T2, T3] {
+                    c.g[reg][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+                }
+                for i in 0..7 {
+                    c.f[12 + i] = r.edge_f32();
+                }
+            },
+        );
+    }
+
+    /// Names: a number, two digits, a trailing underscore or letter, no digits, a longer name,
+    /// 923 and 924, a wrapped number, a name without the prefix (the compare answers non-zero).
+    #[test]
+    fn lookup_button_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_003216e8__generated);
+        store_v0!(t, a_lookup_button);
+        let names: [&[u8]; 15] = [
+            b"button0\0",
+            b"button12\0",
+            b"button12_\0",
+            b"buttonA\0",
+            b"button\0",
+            b"buttons\0",
+            b"button9999\0",
+            b"butto\0",
+            b"button923\0",
+            b"button924\0",
+            b"button5a\0",
+            b"button7Z\0",
+            b"button99999999999\0",
+            b"button007\0",
+            b"button3_\0",
+        ];
+        run(o, t, 0x0032_16e8, 60, &|c, _r, seed| {
+            let name = names[(seed % 15) as usize];
+            for (i, b) in name.iter().enumerate() {
+                c.bus.write8(DATA + 0x900 + i as u32, *b);
+            }
+            // The prefix compare: non-zero for the name without it.
+            put32(c, ANS_STRCMP, (name == b"butto\0") as u32);
+            args(c, &[SELF, DATA + 0x900]);
+        });
+    }
+
+    /// Room left (no growth), growth with and without an old buffer, a capacity below `used`,
+    /// exactly 0xff words left; ids 0..7.
+    #[test]
+    fn compile_entry_boundary() {
+        run(
+            ssx3_ee::s10::f_00320e18__generated,
+            a_compile_entry,
+            0x0032_0e18,
+            300,
+            &|c, r, seed| {
+                put32(c, SELF + IM_OFFSETS, DATA + 0x1800);
+                put32(c, SELF + IM_PARSER, DATA + 0x1900);
+                let used = r.next_u32() % 0x300;
+                let cap = match seed % 4 {
+                    0 => used + 0x100 + r.next_u32() % 0x200,
+                    1 => used + r.next_u32() % 0x100,
+                    2 => used.wrapping_sub(r.next_u32() % 8),
+                    _ => used + 0xff,
+                };
+                put32(c, SELF + IM_CAP, cap);
+                put32(c, SELF + IM_USED, used);
+                put32(
+                    c,
+                    SELF + IM_CODE,
+                    if seed % 5 == 0 { 0 } else { DATA + 0x2000 },
+                );
+                args(c, &[SELF, seed % 8, DATA + 0x700]);
+            },
+        );
+    }
+
+    /// The free-id stack, the 0x800-node list and the cleared fields (stale words in them); the
+    /// whole parser is compared.
+    #[test]
+    fn parser_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00321428__generated);
+        store_v0!(t, a_parser_ctor);
+        run(o, t, 0x0032_1428, 12, &|c, r, _| {
+            let this = DATA + 0x4_0000;
+            for off in [
+                PR_AFTER_NODES,
+                PR_LINE,
+                PR_LINE_START,
+                PR_ERROR,
+                PR_FILE_NAME,
+            ] {
+                let v = r.next_u32() | 1;
+                put32(c, this + off, v);
+            }
+            put32(c, this + PR_NUM_FREE_REGS, r.next_u32() % 70);
+            args(c, &[this, DATA + 0x100, r.next_u32() % 0x1000]);
+        });
+    }
+
+    #[test]
+    fn create_parser_boundary() {
+        run(
+            ssx3_ee::s10::f_00320db0__generated,
+            a_create_parser,
+            0x0032_0db0,
+            40,
+            &|c, r, _| {
+                let v = r.next_u32();
+                put32(c, SELF + IM_PARSER, v);
+                args(c, &[SELF, DATA + 0x2000, r.next_u32() % 0x4000]);
+            },
+        );
+    }
+
+    /// Both buffers set, one set, none.
+    #[test]
+    fn free_boundary() {
+        run(
+            ssx3_ee::s10::f_00320d08__generated,
+            a_free,
+            0x0032_0d08,
+            96,
+            &|c, _r, seed| {
+                put32(
+                    c,
+                    SELF + IM_OFFSETS,
+                    if seed % 3 == 0 { 0 } else { DATA + 0x400 },
+                );
+                put32(
+                    c,
+                    SELF + IM_CODE,
+                    if seed % 2 == 0 { 0 } else { DATA + 0x800 },
+                );
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// A loaded buffer (freed) and none (not freed), several sizes.
+    #[test]
+    fn parse_file_boundary() {
+        run(
+            ssx3_ee::s10::f_00320d50__generated,
+            a_parse_file,
+            0x0032_0d50,
+            96,
+            &|c, _r, seed| {
+                put32(c, ANS_FILE_SIZE, DATA + 0x2000 + 16 * seed);
+                put32(
+                    c,
+                    ANS_FILE_V0,
+                    if seed % 3 == 0 { 0 } else { DATA + 0x3000 },
+                );
+                args(c, &[SELF, DATA + 0x1000]);
+            },
+        );
+    }
+
+    /// Already at a semicolon, at the end of the file, a token script of random types ending in
+    /// the semicolon.
+    #[test]
+    fn skip_statement_boundary() {
+        run(
+            ssx3_ee::s10::f_00321590__generated,
+            a_skip_statement,
+            0x0032_1590,
+            96,
+            &|c, r, seed| {
+                let first = [TOKEN_SEMICOLON, TOKEN_EOF, 3, 7][(seed % 4) as usize];
+                put32(c, SELF + PR_TOKEN, first);
+                put32(c, TOK_IDX, 0);
+                for i in 0..7u32 {
+                    put32(c, TOKS + 4 * i, r.next_u32() % 4);
+                }
+                put32(c, TOKS + 4 * 7, TOKEN_SEMICOLON);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// A tree of nodes of every type (the jump table of the image is loaded), children later in
+    /// the array than their parent or null, a free list to push on; null node; the children
+    /// recurse through the real body on both sides.
+    #[test]
+    fn free_node_boundary() {
+        run(
+            ssx3_ee::s10::f_00321638__generated,
+            a_free_node,
+            0x0032_1638,
+            300,
+            &|c, r, seed| {
+                elf_image(c);
+                let node = |i: u32| DATA + 0x400 + 0x10 * i;
+                put32(
+                    c,
+                    SELF + PR_FREE_NODES,
+                    if seed % 4 == 0 { 0 } else { node(9) },
+                );
+                // A tree, not a DAG: every node has one parent (a freed node's first
+                // child word becomes the free-list link, so a shared node would send the
+                // old body round a cycle). Children come from the next unused nodes.
+                let mut next = 1u32;
+                for i in 0..8u32 {
+                    let ty = match r.next_u32() % 8 {
+                        0 => 0x22 + r.next_u32() % 4,
+                        _ => r.next_u32() % 0x22,
+                    };
+                    put32(c, node(i) + NODE_TYPE, ty);
+                    for k in 0..3 {
+                        let child = if next < 8 && r.next_u32() % 3 != 0 {
+                            next += 1;
+                            node(next - 1)
+                        } else {
+                            0
+                        };
+                        put32(c, node(i) + NODE_CHILD + 4 * k, child);
+                    }
+                }
+                args(c, &[SELF, if seed % 11 == 10 { 0 } else { node(0) }]);
+            },
+        );
+    }
+}
