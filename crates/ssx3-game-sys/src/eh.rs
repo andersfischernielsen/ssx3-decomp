@@ -14,6 +14,13 @@
 //!   column, `+0x29c` one saved-tag byte per register, `0x2f0` bytes) that `throw_helper` walks
 //!   and that the register-level frame registry (`__frame_state_for`) fills.
 //!
+//! List `list-n4-eh-3.txt` adds the throw entry points (`__throw`, `__rethrow`, `__check_eh_spec`,
+//! the `__throw_bad_*` pair), the handler records (`__cp_push_exception`, `__cp_pop_exception`),
+//! `__frame_state_for` and small helpers. The throws keep a real guest frame (the unwinder reads
+//! the saved registers by the original layout; `__throw` lands by restoring them), and a `__throw`
+//! that returns is not reproduced: it halts with a message (the code after it is entered through
+//! the landing labels, `check_eh_spec_resume`).
+//!
 //! Every function is `fn(&mut Cpu, ..) -> R<T>`; the `*_a` functions are the thin register
 //! adapters of [`TYPED`]. Calls into code that is still register-level, and into other
 //! functions of this unit, go through `gcall` by address (the install table decides what they
@@ -28,7 +35,7 @@
 //! `terminate_cpp` halts if the handler returns (the old fall-through into `set_terminate` recursed forever).
 
 use ssx3_ee_rt::cpu::{reg::*, sx};
-use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::funcs::{call_indirect, GuestFn};
 use ssx3_ee_rt::Cpu;
 
 use crate::abi;
@@ -558,6 +565,1300 @@ fn throw_scan(
 }
 
 // ---------------------------------------------------------------------------
+// LEB128, frame descriptions and the frame registry (list `list-n4-eh-2.txt`).
+//
+// The frame registry is a singly linked list of `object`s (head at `OBJECT_LIST`); each object
+// describes the frame descriptions (FDEs) of one image. `frame_init` turns the raw FDE chain
+// into a sorted array the first time `find_fde` needs it. Everything lives in guest RAM that
+// the register-level `__frame_state_for` reads, so every word keeps its place.
+
+/// `*0x52ade8`: the head of the registered objects.
+const OBJECT_LIST: u32 = 0x0052_ade8;
+
+/// The registry `object` (0x18 bytes).
+const OB_PC_BEGIN: u32 = 0;
+const OB_PC_END: u32 = 4;
+/// The raw FDE chain.
+const OB_FDE_BEGIN: u32 = 8;
+/// The sorted FDE array once `frame_init` ran (before that, for a table registration, the
+/// null-terminated list of raw FDE chains).
+const OB_FDE_ARRAY: u32 = 0xc;
+const OB_COUNT: u32 = 0x10;
+const OB_NEXT: u32 = 0x14;
+
+/// A frame description: `{ length, CIE offset, pc_begin, pc_range, .. }`.
+const FDE_CIE: u32 = 4;
+const FDE_PC_BEGIN: u32 = 8;
+const FDE_PC_RANGE: u32 = 0xc;
+
+/// The accumulator `frame_init` builds in its frame: the linear vector `{ array, count }` at 0,
+/// the erratic vector at 8, and the pc range seen at 0x10 (begin) and 0x14 (end).
+const ACC_LINEAR: u32 = 0;
+const ACC_ERRATIC: u32 = 8;
+const ACC_PC_BEGIN: u32 = 0x10;
+const ACC_PC_END: u32 = 0x14;
+const ACC_SIZE: u32 = 0x20;
+
+const COUNT_FDES: u32 = 0x0041_3f38;
+const ADD_FDES: u32 = 0x0041_3f80;
+const FDE_SPLIT: u32 = 0x0041_49f0;
+const FDE_MERGE: u32 = 0x0041_3bd0;
+const END_FDE_SORT: u32 = 0x0041_3cd0;
+const FRAME_INIT: u32 = 0x0041_4008;
+const REGISTER_FRAME_INFO: u32 = 0x0041_46d0;
+const REGISTER_FRAME_INFO_TABLE: u32 = 0x0041_4728;
+const DEREGISTER_FRAME_INFO: u32 = 0x0041_4780;
+const CP_POP_EXCEPTION: u32 = 0x0041_2a28;
+const SJTHROW: u32 = 0x0041_0570;
+/// Where `terminate()` ends up after its call (`__throw_bad_cast`, 0x412cd8) and the
+/// dispatcher entries the exception landing pads jump into.
+const THROW_BAD_CAST: u32 = 0x0041_2cd8;
+const SPEC_RESUME_A: u32 = 0x0041_2ca0;
+const SPEC_RESUME_B: u32 = 0x0041_2b98;
+
+/// `int32 decode_sleb128(const uint8 **pp, int32 *out)` (0x413b80): read the signed LEB128 at
+/// `p`, store its value (sign-extended from the last group when fewer than 32 bits were read)
+/// to `*out`, return the pointer past it.
+pub fn decode_sleb128(c: &mut Cpu, p: u32, out: u32) -> u32 {
+    let mut p = p;
+    let mut shift = 0u32;
+    let mut value = 0u32;
+    let mut byte;
+    loop {
+        byte = c.lbu(p) as u32;
+        p = p.wrapping_add(1);
+        value |= (byte & 0x7f) << (shift & 31);
+        shift = shift.wrapping_add(7);
+        if byte & 0x80 == 0 {
+            break;
+        }
+    }
+    if shift < 0x20 && byte & 0x40 != 0 {
+        value |= u32::MAX << (shift & 31);
+    }
+    wr(c, out, value);
+    p
+}
+
+/// `size_t count_fdes(fde *p)` (0x413f38): the number of entries of the chain at `p` that carry
+/// a CIE offset and a pc (the chain ends at a zero length; the next entry is `length + 4`
+/// bytes on).
+pub fn count_fdes(c: &mut Cpu, first: u32) -> u32 {
+    let mut p = first;
+    let mut len = rd(c, p);
+    let mut n = 0u32;
+    if len == 0 {
+        return 0;
+    }
+    loop {
+        if rd(c, p.wrapping_add(FDE_CIE)) != 0 && rd(c, p.wrapping_add(FDE_PC_BEGIN)) != 0 {
+            n = n.wrapping_add(1);
+        }
+        let next = p.wrapping_add(len).wrapping_add(4);
+        len = rd(c, next);
+        p = next;
+        if len == 0 {
+            break;
+        }
+    }
+    n
+}
+
+/// The pc of an FDE pointer (the sort key).
+fn fde_pc(c: &mut Cpu, fde: u32) -> u32 {
+    rd(c, fde.wrapping_add(FDE_PC_BEGIN))
+}
+
+/// `a.pc - b.pc > 0` as the compiled signed difference.
+fn fde_after(c: &mut Cpu, a: u32, b: u32) -> bool {
+    (fde_pc(c, a).wrapping_sub(fde_pc(c, b)) as i32) > 0
+}
+
+/// `void fde_merge(fde_vector *dst, fde_vector *src)` (0x413bd0): merge the sorted `src` into
+/// the sorted `dst` in place, from the back (`dst`'s array has room for both); an empty `src`
+/// changes nothing.
+pub fn fde_merge(c: &mut Cpu, dst: u32, src: u32) {
+    let n = rd(c, src.wrapping_add(4));
+    if n == 0 {
+        return;
+    }
+    let dst_count = rd(c, dst.wrapping_add(4));
+    let base = rd(c, dst);
+    let sarr = rd(c, src);
+    let at = |i: u32| base.wrapping_add(i.wrapping_mul(4));
+    // Dst elements not yet placed.
+    let mut left = dst_count;
+    let mut k = n;
+    while k != 0 {
+        k -= 1;
+        let cur = rd(c, sarr.wrapping_add(k.wrapping_mul(4)));
+        if left != 0 {
+            let last = rd(c, at(left - 1));
+            if fde_after(c, last, cur) {
+                // Shift the dst elements above `cur` up.
+                let mut slot = k.wrapping_add(left);
+                loop {
+                    let v = rd(c, at(left - 1));
+                    wr(c, at(slot), v);
+                    left -= 1;
+                    slot = slot.wrapping_sub(1);
+                    if left == 0 {
+                        break;
+                    }
+                    let next = rd(c, at(left - 1));
+                    if !fde_after(c, next, cur) {
+                        break;
+                    }
+                }
+            }
+        }
+        wr(c, at(left.wrapping_add(k)), cur);
+    }
+    wr(c, dst.wrapping_add(4), dst_count.wrapping_add(n));
+}
+
+/// `void fde_split(fde_vector *linear, fde_vector *erratic)` (0x4149f0): walk the FDEs in
+/// order; an entry whose pc is below the chain of the entries kept so far moves them (and
+/// nulls their slots) into `erratic`, so what stays is sorted; then compact the survivors and
+/// store their count to `linear`'s count word.
+pub fn fde_split(c: &mut Cpu, accu: u32, out: u32) {
+    const NONE: u32 = 0xffff_ffff;
+    let count = rd(c, accu.wrapping_add(4));
+    if count > 0x0100_0000 {
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, "fde_split: implausible FDE count");
+        return;
+    }
+    // `marker[i]`: the entry kept before `i` in its chain (the old body kept it on the stack).
+    let mut marker = vec![0u32; count as usize];
+    let mut prev = NONE;
+    for i in 0..count {
+        let arr = rd(c, accu);
+        let mut chain = prev;
+        if chain != NONE {
+            let fi = rd(c, arr.wrapping_add(i.wrapping_mul(4)));
+            let fp = rd(c, arr.wrapping_add(chain.wrapping_mul(4)));
+            if (fde_pc(c, fi).wrapping_sub(fde_pc(c, fp)) as i32) < 0 {
+                let out_arr = rd(c, out);
+                loop {
+                    let n = rd(c, out.wrapping_add(4));
+                    let moved = rd(c, arr.wrapping_add(chain.wrapping_mul(4)));
+                    wr(c, out_arr.wrapping_add(n.wrapping_mul(4)), moved);
+                    wr(c, out.wrapping_add(4), n.wrapping_add(1));
+                    let next = marker[chain as usize];
+                    wr(c, arr.wrapping_add(chain.wrapping_mul(4)), 0);
+                    chain = next;
+                    if chain == NONE {
+                        break;
+                    }
+                    let fi = rd(c, arr.wrapping_add(i.wrapping_mul(4)));
+                    let fc = rd(c, arr.wrapping_add(chain.wrapping_mul(4)));
+                    if (fde_pc(c, fi).wrapping_sub(fde_pc(c, fc)) as i32) >= 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        marker[i as usize] = chain;
+        prev = i;
+    }
+    // Compact the survivors.
+    let arr = rd(c, accu);
+    let mut kept = 0u32;
+    for i in 0..count {
+        let v = rd(c, arr.wrapping_add(i.wrapping_mul(4)));
+        if v != 0 {
+            wr(c, arr.wrapping_add(kept.wrapping_mul(4)), v);
+            kept += 1;
+        }
+    }
+    wr(c, accu.wrapping_add(4), kept);
+}
+
+/// Sift `a[i]` down in the max-heap `a[0..n]` (keyed on the FDE pc).
+fn downheap(c: &mut Cpu, a: u32, i: u32, n: u32) {
+    let at = |i: u32| a.wrapping_add(i.wrapping_mul(4));
+    let mut i = i;
+    loop {
+        let left = i.wrapping_mul(2).wrapping_add(1);
+        if left >= n {
+            return;
+        }
+        let right = left.wrapping_add(1);
+        if right < n {
+            let l = rd(c, at(left));
+            let r = rd(c, at(right));
+            if fde_after(c, r, l) {
+                let ai = rd(c, at(i));
+                if fde_after(c, r, ai) {
+                    wr(c, at(i), r);
+                    wr(c, at(right), ai);
+                    i = right;
+                    continue;
+                }
+            }
+        }
+        let l = rd(c, at(left));
+        let ai = rd(c, at(i));
+        if fde_after(c, l, ai) {
+            wr(c, at(i), l);
+            wr(c, at(left), ai);
+            i = left;
+        } else {
+            return;
+        }
+    }
+}
+
+/// `fde **end_fde_sort(fde_accumulator *accu, size_t count)` (0x413cd0): split the unsorted
+/// FDEs (`fde_split`), heap-sort the erratic ones, merge them back into the linear vector,
+/// free the erratic array and return the linear array. A count that does not add up aborts.
+pub fn end_fde_sort(c: &mut Cpu, accu: u32, count: u32) -> R<u32> {
+    let erratic = accu.wrapping_add(ACC_ERRATIC);
+    let linear = rd(c, accu.wrapping_add(4));
+    if linear != count {
+        gcall(c, ABORT, NO_ARGS)?;
+    }
+    gcall(c, FDE_SPLIT, [accu, erratic])?;
+    let kept = rd(c, accu.wrapping_add(4));
+    let moved = rd(c, accu.wrapping_add(0xc));
+    if kept.wrapping_add(moved) != linear {
+        gcall(c, ABORT, NO_ARGS)?;
+    }
+    let a = rd(c, erratic);
+    let n = rd(c, erratic.wrapping_add(4));
+    let at = |i: u32| a.wrapping_add(i.wrapping_mul(4));
+    for i in (0..n).rev() {
+        downheap(c, a, i, n);
+    }
+    if n >= 2 {
+        let mut m = n;
+        loop {
+            m -= 1;
+            let (x, y) = (rd(c, at(0)), rd(c, at(m)));
+            wr(c, at(0), y);
+            wr(c, at(m), x);
+            if m <= 1 {
+                break;
+            }
+            downheap(c, a, 0, m);
+        }
+    }
+    gcall(c, FDE_MERGE, [accu, erratic])?;
+    let free_me = rd(c, accu.wrapping_add(8));
+    gcall(c, FREE, [free_me])?;
+    Ok(rd(c, accu))
+}
+
+/// `void frame_init(object *ob)` (0x414008): count the FDEs of the object (one raw chain, or
+/// the null-terminated list of chains), build the accumulator (two `malloc`ed vectors, the pc
+/// range starting at `~0`/`0`), add every chain (`add_fdes`), sort (`end_fde_sort`) and store
+/// the sorted array, the pc end and the pc begin into the object.
+pub fn frame_init(c: &mut Cpu, ob: u32) -> R<()> {
+    let tables = rd(c, ob.wrapping_add(OB_FDE_ARRAY));
+    let mut count = 0u32;
+    if tables != 0 {
+        let mut p = tables;
+        if rd(c, p) != 0 {
+            loop {
+                let chain = rd(c, p);
+                p = p.wrapping_add(4);
+                count = count.wrapping_add(gcall(c, COUNT_FDES, [chain])?);
+                if rd(c, p) == 0 {
+                    break;
+                }
+            }
+        }
+    } else {
+        let chain = rd(c, ob.wrapping_add(OB_FDE_BEGIN));
+        count = gcall(c, COUNT_FDES, [chain])?;
+    }
+    wr(c, ob.wrapping_add(OB_COUNT), count);
+    // The accumulator is guest memory the register-level `add_fdes` writes through.
+    let old_sp = c.g[SP][0];
+    let acc = (old_sp as u32).wrapping_sub(ACC_SIZE);
+    c.g[SP][0] = sx(acc);
+    let r = frame_init_build(c, ob, acc, count);
+    c.g[SP][0] = old_sp;
+    r
+}
+
+fn frame_init_build(c: &mut Cpu, ob: u32, acc: u32, count: u32) -> R<()> {
+    let size = count << 2;
+    let linear = gcall(c, MALLOC, [size])?;
+    wr(c, acc.wrapping_add(ACC_LINEAR), linear);
+    let erratic = gcall(c, MALLOC, [size])?;
+    wr(c, acc.wrapping_add(ACC_ERRATIC), erratic);
+    wr(c, acc.wrapping_add(ACC_PC_BEGIN), 0xffff_ffff);
+    wr(c, acc.wrapping_add(ACC_LINEAR + 4), 0);
+    wr(c, acc.wrapping_add(ACC_ERRATIC + 4), 0);
+    wr(c, acc.wrapping_add(ACC_PC_END), 0);
+    let (pc_begin, pc_end) = (acc.wrapping_add(ACC_PC_BEGIN), acc.wrapping_add(ACC_PC_END));
+    let tables = rd(c, ob.wrapping_add(OB_FDE_ARRAY));
+    if tables != 0 {
+        let mut p = tables;
+        if rd(c, p) != 0 {
+            loop {
+                let chain = rd(c, p);
+                gcall(c, ADD_FDES, [chain, acc, pc_begin, pc_end])?;
+                p = p.wrapping_add(4);
+                if rd(c, p) == 0 {
+                    break;
+                }
+            }
+        }
+    } else {
+        let chain = rd(c, ob.wrapping_add(OB_FDE_BEGIN));
+        gcall(c, ADD_FDES, [chain, acc, pc_begin, pc_end])?;
+    }
+    let sorted = gcall(c, END_FDE_SORT, [acc, count])?;
+    let begin = rd(c, pc_begin);
+    let end = rd(c, pc_end);
+    wr(c, ob.wrapping_add(OB_FDE_ARRAY), sorted);
+    wr(c, ob.wrapping_add(OB_PC_END), end);
+    wr(c, ob.wrapping_add(OB_PC_BEGIN), begin);
+    Ok(())
+}
+
+/// `fde *find_fde(void *pc)` (0x414148): the FDE covering `pc`, or 0. Walks the registry,
+/// initialising each object once (`frame_init`, signalled by a zero `pc_begin`), skips the
+/// objects whose pc range misses, and binary-searches the sorted array of the first that
+/// covers it.
+pub fn find_fde(c: &mut Cpu, pc: u32) -> R<u32> {
+    let mut ob = rd(c, OBJECT_LIST);
+    while ob != 0 {
+        if rd(c, ob.wrapping_add(OB_PC_BEGIN)) == 0 {
+            gcall(c, FRAME_INIT, [ob])?;
+        }
+        let begin = rd(c, ob.wrapping_add(OB_PC_BEGIN));
+        let end = rd(c, ob.wrapping_add(OB_PC_END));
+        if pc < begin || pc >= end {
+            ob = rd(c, ob.wrapping_add(OB_NEXT));
+            continue;
+        }
+        let mut hi = rd(c, ob.wrapping_add(OB_COUNT));
+        let array = rd(c, ob.wrapping_add(OB_FDE_ARRAY));
+        let mut lo = 0u32;
+        if hi == 0 {
+            return Ok(0);
+        }
+        loop {
+            let mid = lo.wrapping_add(hi) >> 1;
+            let fde = rd(c, array.wrapping_add(mid.wrapping_mul(4)));
+            let start = rd(c, fde.wrapping_add(FDE_PC_BEGIN));
+            if pc < start {
+                hi = mid;
+            } else {
+                let range = rd(c, fde.wrapping_add(FDE_PC_RANGE));
+                lo = mid.wrapping_add(1);
+                if pc < start.wrapping_add(range) {
+                    return Ok(fde);
+                }
+            }
+            if lo >= hi {
+                return Ok(0);
+            }
+        }
+    }
+    Ok(0)
+}
+
+/// `void (*set_terminate(void (*f)(void)))(void)` (0x412818): the old body began by calling
+/// `terminate()` (the compiler's fall-through from the noreturn call above it), then swapped
+/// the handler slot; kept as it was (the call does not return in a real run). Returns the
+/// previous handler.
+pub fn set_terminate(c: &mut Cpu, f: u32) -> R<u32> {
+    gcall(c, TERMINATE_CPP, NO_ARGS)?;
+    let old = rd(c, TERMINATE_HANDLER);
+    wr(c, TERMINATE_HANDLER, f);
+    Ok(old)
+}
+
+/// `void __uncatch_exception(void)` (0x412af0): clear the caught word of the current handler
+/// record; with no record, `terminate()` (which does not return; the store then goes through
+/// what it answered, as the old body did). Returns the record.
+pub fn uncatch_exception(c: &mut Cpu) -> R<u32> {
+    let info = gcall(c, GET_EH_INFO, NO_ARGS)?;
+    let mut rec = rd(c, info);
+    if rec == 0 {
+        rec = gcall(c, TERMINATE_CPP, NO_ARGS)?;
+    }
+    wr(c, rec.wrapping_add(CP_EH_CAUGHT), 0);
+    Ok(rec)
+}
+
+/// `void __register_frame_info(void *begin, object *ob)` (0x4146d0): link `ob` at the head of
+/// the registry with `begin` as its raw FDE chain.
+pub fn register_frame_info(c: &mut Cpu, begin: u32, ob: u32) {
+    let head = rd(c, OBJECT_LIST);
+    wr(c, ob.wrapping_add(OB_FDE_BEGIN), begin);
+    wr(c, ob.wrapping_add(OB_NEXT), head);
+    wr(c, OBJECT_LIST, ob);
+    wr(c, ob.wrapping_add(OB_PC_END), 0);
+    wr(c, ob.wrapping_add(OB_PC_BEGIN), 0);
+    wr(c, ob.wrapping_add(OB_FDE_ARRAY), 0);
+    wr(c, ob.wrapping_add(OB_COUNT), 0);
+}
+
+/// `void __register_frame(void *begin)` (0x4146f8): `__register_frame_info(begin, malloc(0x18))`.
+pub fn register_frame(c: &mut Cpu, begin: u32) -> R<()> {
+    let ob = gcall(c, MALLOC, [0x18])?;
+    gcall(c, REGISTER_FRAME_INFO, [begin, ob])?;
+    Ok(())
+}
+
+/// `void __register_frame_info_table(void *begin, object *ob)` (0x414728): as
+/// `register_frame_info`, but `begin` is the list of FDE chains (the array slot).
+pub fn register_frame_info_table(c: &mut Cpu, begin: u32, ob: u32) {
+    let head = rd(c, OBJECT_LIST);
+    wr(c, ob.wrapping_add(OB_FDE_ARRAY), begin);
+    wr(c, ob.wrapping_add(OB_NEXT), head);
+    wr(c, OBJECT_LIST, ob);
+    wr(c, ob.wrapping_add(OB_FDE_BEGIN), begin);
+    wr(c, ob.wrapping_add(OB_PC_END), 0);
+    wr(c, ob.wrapping_add(OB_PC_BEGIN), 0);
+    wr(c, ob.wrapping_add(OB_COUNT), 0);
+}
+
+/// `void __register_frame_table(void *begin)` (0x414750).
+pub fn register_frame_table(c: &mut Cpu, begin: u32) -> R<()> {
+    let ob = gcall(c, MALLOC, [0x18])?;
+    gcall(c, REGISTER_FRAME_INFO_TABLE, [begin, ob])?;
+    Ok(())
+}
+
+/// `void __deregister_frame(void *begin)` (0x4147f8): unlink the object
+/// (`__deregister_frame_info`) and free it.
+pub fn deregister_frame(c: &mut Cpu, begin: u32) -> R<u32> {
+    let ob = gcall(c, DEREGISTER_FRAME_INFO, [begin])?;
+    gcall(c, FREE, [ob])
+}
+
+/// `int __eh_rtime_match(void *type)` (0x410800): ask the matcher of the current handler
+/// record (its first word) whether `type` matches: 1 or 0; no matcher is 0 without a call.
+pub fn eh_rtime_match(c: &mut Cpu, ty: u32) -> R<u32> {
+    let info = gcall(c, GET_EH_INFO, NO_ARGS)?;
+    let rec = rd(c, info);
+    let matcher = rd(c, rec);
+    if matcher == 0 {
+        return Ok(0);
+    }
+    let r = gcall(c, matcher, [rec, ty, 0])?;
+    Ok((r != 0) as u32)
+}
+
+/// The landing pad at 0x412cb4: `__cp_pop_exception(s4)`, then into the dispatcher at 0x412ca0.
+/// Register-level by nature (`s4` is the pad's own); the jump keeps `ra` where the call left it.
+pub fn eh_pop_then_dispatch(c: &mut Cpu) -> R<()> {
+    let s4 = c.g[S4][0] as u32;
+    gcall(c, CP_POP_EXCEPTION, [s4])?;
+    c.g[RA][0] = sx(0x0041_2cbc);
+    c.pc = SPEC_RESUME_A;
+    call_indirect(c, SPEC_RESUME_A);
+    Ok(())
+}
+
+/// The tail jump at 0x412cc4 into the dispatcher at 0x412b98 (`ra` untouched).
+pub fn eh_resume_412b98(c: &mut Cpu) {
+    c.pc = SPEC_RESUME_B;
+    call_indirect(c, SPEC_RESUME_B);
+}
+
+/// The landing pad at 0x412ccc: `terminate()`, then the tail call to `__throw_bad_cast`.
+pub fn eh_terminate_bad_cast(c: &mut Cpu) -> R<()> {
+    gcall(c, TERMINATE_CPP, NO_ARGS)?;
+    c.g[RA][0] = sx(0x0041_2cd4);
+    c.pc = THROW_BAD_CAST;
+    call_indirect(c, THROW_BAD_CAST);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// setjmp/longjmp throws.
+//
+// The handler chain of the thread's exception context (`*(ctx + 4)`) is a list of
+// `{ next, func, arg }` cleanup links hanging off `{ next, _, fp, label, sp }` jump nodes. A
+// throw links a node of its own at the head, runs the cleanup links (`func(arg, 2, &link)`,
+// each unlinking itself first), restores the chain, then pops the node it finds and
+// longjmps: `fp`, `sp` from the node and a jump to its label (or, for the throw's own label,
+// a restart). The nodes live in guest stack frames that the register-level landing pads read.
+
+/// The frame of `__sjthrow` / `__sjpopnthrow` (`ustruct` node at 0, the rest saved registers).
+const SJ_FRAME: u32 = 0x750;
+/// Jump node fields.
+const JN_NEXT: u32 = 0;
+const JN_FP: u32 = 8;
+const JN_LABEL: u32 = 0xc;
+const JN_SP: u32 = 0x10;
+/// The labels the throws store in their own node.
+const SJTHROW_LABEL: u32 = 0x0041_0628;
+const SJPOPNTHROW_LABEL: u32 = 0x0041_0790;
+const SJ_LINK_FUNC: u32 = 4;
+const SJ_LINK_ARG: u32 = 8;
+
+/// Fill the node of a throw at `at` (previous chain `chain`, its landing `label`, `sp = at`).
+fn sj_node(c: &mut Cpu, at: u32, chain: u32, label: u32) {
+    wr(c, at.wrapping_add(JN_NEXT), chain);
+    wr(c, at.wrapping_add(4), 0);
+    wr(c, at.wrapping_add(JN_FP), at);
+    wr(c, at.wrapping_add(JN_LABEL), label);
+    wr(c, at.wrapping_add(JN_SP), at);
+}
+
+/// Run the cleanup links hanging off the first link cell `link`, then put `saved` back as the
+/// chain head `head`.
+fn sj_cleanups(c: &mut Cpu, head: u32, link: u32, saved: u32) -> R<()> {
+    let mut cur = rd(c, link);
+    while cur != 0 {
+        let next = rd(c, cur);
+        let arg = rd(c, cur.wrapping_add(SJ_LINK_ARG));
+        let func = rd(c, cur.wrapping_add(SJ_LINK_FUNC));
+        wr(c, link, next);
+        gcall(c, func, [arg, 2, link])?;
+        cur = rd(c, link);
+    }
+    wr(c, head, saved);
+    Ok(())
+}
+
+/// `void __sjthrow(void)` (0x410570): deliver the pending exception to the current thread's
+/// chain of jump nodes. If the chain has cleanup links, a node of this frame goes in front
+/// while they run (`SJTHROW_LABEL`). Then the first node of the chain is popped (its `next`
+/// becomes the head; with no node, or no handler context, `__terminate()` first) and control
+/// longjmps to it: `fp`, `sp` from the node, a jump to its label, or a restart of this
+/// function when the label is its own entry. Does not return.
+///
+/// Not reproduced: the callee-saved register saves in the frame (nothing reads them: the
+/// frame is abandoned by the longjmp).
+pub fn sjthrow(c: &mut Cpu) -> R<()> {
+    loop {
+        let fp = (c.g[SP][0] as u32).wrapping_sub(SJ_FRAME);
+        c.g[SP][0] = sx(fp);
+        c.g[FP][0] = sx(fp);
+        let getter = rd(c, EH_CONTEXT_GETTER);
+        let ctx = gcall(c, getter, NO_ARGS)?;
+        let head = ctx.wrapping_add(4);
+        let chain = rd(c, head);
+        let link = chain.wrapping_add(4);
+        if rd(c, link) != 0 {
+            sj_node(c, fp, chain, SJTHROW_LABEL);
+            wr(c, head, fp);
+            sj_cleanups(c, head, link, chain)?;
+        }
+        let mut node = 0;
+        let mut found = false;
+        if rd(c, ctx.wrapping_add(8)) != 0 {
+            node = rd(c, head);
+            found = rd(c, node.wrapping_add(JN_NEXT)) != 0;
+        }
+        if !found {
+            gcall(c, TERMINATE, NO_ARGS)?;
+            node = rd(c, head);
+        }
+        let next = rd(c, node.wrapping_add(JN_NEXT));
+        wr(c, head, next);
+        let new_fp = rd(c, node.wrapping_add(JN_FP));
+        let target = rd(c, node.wrapping_add(JN_LABEL));
+        let new_sp = rd(c, node.wrapping_add(JN_SP));
+        c.g[FP][0] = sx(new_fp);
+        c.g[SP][0] = sx(new_sp);
+        c.g[A0][0] = sx(node);
+        c.g[A1][0] = sx(head);
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        c.g[V0][0] = sx(target);
+        c.g[V1][0] = sx(node.wrapping_add(8));
+        if target == SJTHROW {
+            continue;
+        }
+        c.jump_out(target, SJTHROW, 0x0041_06e8);
+        return Ok(());
+    }
+}
+
+/// `void __sjpopnthrow(void)` (0x4106e8): as `__sjthrow` but the node it links in front has
+/// `SJPOPNTHROW_LABEL`, the chain head is dropped to the next node afterwards and the work is
+/// done by `__sjthrow` (a call); the old body then fell through into `__eh_rtime_match`
+/// (the compiler's no-epilogue shape after a noreturn call), which halts here.
+pub fn sjpopnthrow(c: &mut Cpu) -> R<()> {
+    let sp = (c.g[SP][0] as u32).wrapping_sub(SJ_FRAME);
+    c.g[SP][0] = sx(sp);
+    let getter = rd(c, EH_CONTEXT_GETTER);
+    let ctx = gcall(c, getter, NO_ARGS)?;
+    let head = ctx.wrapping_add(4);
+    let chain = rd(c, head);
+    let link = chain.wrapping_add(4);
+    if rd(c, link) != 0 {
+        sj_node(c, sp, chain, SJPOPNTHROW_LABEL);
+        wr(c, head, sp);
+        sj_cleanups(c, head, link, chain)?;
+    }
+    let node = rd(c, head);
+    let next = rd(c, node.wrapping_add(JN_NEXT));
+    wr(c, head, next);
+    gcall(c, SJTHROW, NO_ARGS)?;
+    let pc = c.pc;
+    (c.hooks.fatal)(c, pc, "__sjpopnthrow: __sjthrow returned");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// List n4-eh-3: the throw entry points, handler records, the frame state resolver.
+//
+// `__throw`, `__rethrow`, `__check_eh_spec` and the `__throw_bad_*` functions keep a real guest
+// frame: the register-level unwinder (`throw_helper` and `copy_reg`) reads their saved registers
+// from it by the frame layout of the original code, and `__throw` lands by restoring the
+// registers from it. Their locals are Rust values; only the words a register-level callee takes
+// a pointer to or a landing pad reads stay in the frame.
+
+const THROW: u32 = 0x0041_0f48;
+const THROW_HELPER: u32 = 0x0041_0c18;
+const EH_ALLOC: u32 = 0x0041_28e0;
+const EH_FREE: u32 = 0x0041_2908;
+const CP_PUSH_EXCEPTION: u32 = 0x0041_2998;
+const UNCATCH_EXCEPTION: u32 = 0x0041_2af0;
+const CP_EXCEPTION_INFO: u32 = 0x0041_2848;
+const START_CP_HANDLER: u32 = 0x0041_28a8;
+/// `__tf13bad_exception`: the type information of `bad_exception`.
+const BAD_EXCEPTION_TYPE: u32 = 0x0041_2e80;
+const TYPE_MATCH_RTTI: u32 = 0x0041_5260;
+const IS_POINTER: u32 = 0x0041_5728;
+const FIND_FDE: u32 = 0x0041_4148;
+const EXTRACT_CIE_INFO: u32 = 0x0041_4230;
+const EXECUTE_CFA_INSN: u32 = 0x0041_4338;
+const DECODE_ULEB128: u32 = 0x0041_3b38;
+
+/// Open a frame of `size` bytes (`sp -= size`); returns the new `sp`.
+fn open_frame(c: &mut Cpu, size: u32) -> u32 {
+    let sp = (c.g[SP][0] as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(sp);
+    sp
+}
+
+/// A call whose return address is `ret`, a label inside the calling function: a throw through
+/// it finds the handler rows of that function (`gcall` returns to a fixed job address).
+fn call_at(c: &mut Cpu, f: u32, ret: u32, a: &[u32]) -> R<u32> {
+    for i in 0..4 {
+        c.g[A0 + i][0] = sx(a.get(i).copied().unwrap_or(0));
+    }
+    crate::call::call_ptr(c, f, ret)?;
+    Ok(c.g[V0][0] as u32)
+}
+
+/// Copy `n` bytes (a multiple of 16) the way the compiled copy loops do: four doublewords
+/// loaded, then four stored; the last 16 bytes two and two.
+fn copy_batched(c: &mut Cpu, dst: u32, src: u32, n: u32) {
+    let mut at = 0;
+    while at + 0x10 <= n {
+        let words = ((n - at).min(0x20) / 8) as usize;
+        let mut w = [0u64; 4];
+        for (i, v) in w.iter_mut().enumerate().take(words) {
+            *v = c.ld(src.wrapping_add(at + 8 * i as u32));
+        }
+        for (i, v) in w.iter().enumerate().take(words) {
+            c.sd(dst.wrapping_add(at + 8 * i as u32), *v);
+        }
+        at += 8 * words as u32;
+    }
+}
+
+/// `short __get_eh_table_version(void *table)` (0x410848): the halfword at `table + 6`.
+pub fn get_eh_table_version(c: &mut Cpu, table: u32) -> u32 {
+    c.lh(table.wrapping_add(6)) as u32
+}
+
+/// `short __get_eh_table_language(void *table)` (0x410850): the halfword at `table + 4`.
+pub fn get_eh_table_language(c: &mut Cpu, table: u32) -> u32 {
+    c.lh(table.wrapping_add(4)) as u32
+}
+
+/// `void __unwinding_cleanup(void)` (0x410c10): a marker the debugger breaks on; does nothing.
+pub fn unwinding_cleanup() {}
+
+/// `void *new_eh_context(void)` (0x410410): a zeroed 0x18-byte exception context whose second
+/// word points 0x10 into it; `malloc` failing is `__terminate()` (and the function carries on
+/// with the null block, as the old body did).
+pub fn new_eh_context(c: &mut Cpu) -> R<u32> {
+    let p = gcall(c, MALLOC, [0x18])?;
+    if p == 0 {
+        gcall(c, TERMINATE, [p])?;
+    }
+    gcall(c, MEMSET, [p, 0, 0x18])?;
+    wr(c, p.wrapping_add(4), p.wrapping_add(0x10));
+    Ok(p)
+}
+
+/// `void *old_find_exception_handler(void *pc, old_exception_table *table)` (0x410858): the
+/// handler of the best row covering `pc` in the old-format table (12-byte rows `{ start, end,
+/// handler }` up to a row starting at -1; the table is not sorted, so the best row is the
+/// covering one that nests inside the earlier best, and a row starting after `pc` ends the scan
+/// once there is a best). 0 for no table or no row.
+pub fn old_find_exception_handler(c: &mut Cpu, pc: u32, table: u32) -> u32 {
+    if table == 0 {
+        return 0;
+    }
+    let mut best: i32 = -1;
+    let mut pos = 0u32;
+    loop {
+        let row = table.wrapping_add(pos.wrapping_mul(12));
+        let start = rd(c, row);
+        if start == NO_ROW {
+            break;
+        }
+        let end = rd(c, row.wrapping_add(4));
+        if pc >= start && pc < end {
+            let nests = best < 0 || {
+                let b = table.wrapping_add((best as u32).wrapping_mul(12));
+                end <= rd(c, b.wrapping_add(4)) && start >= rd(c, b)
+            };
+            if nests {
+                best = pos as i32;
+            }
+        } else if best >= 0 && pc < start {
+            break;
+        }
+        pos = pos.wrapping_add(1);
+    }
+    if best < 0 {
+        return 0;
+    }
+    let b = table.wrapping_add((best as u32).wrapping_mul(12));
+    rd(c, b.wrapping_add(8))
+}
+
+// ---- __throw / __rethrow
+
+/// The frame of `__throw` (and, with every saved-register offset 0x10 higher and a 0x700-byte
+/// frame, `__rethrow`): the frame state `ustruct` at 0, `my_ustruct` (the throw context's copy
+/// the landing registers come from) at 0x2f0, the cell holding the current frame state pointer
+/// at 0x5e0 (`throw_helper` takes its address), then the saved registers.
+const TF_MY_USTRUCT: u32 = 0x2f0;
+const TF_USTRUCT_CELL: u32 = 0x5e0;
+
+struct ThrowShape {
+    size: u32,
+    /// Added to the saved-register offsets of `__throw`.
+    bias: u32,
+    /// A code address inside the function, the `pc` handed to `__frame_state_for`.
+    fsf_pc: u32,
+    /// The landing stub (`sp += v1; jump a0`) the saved return address is replaced with.
+    stub: u32,
+}
+
+const THROW_SHAPE: ThrowShape = ThrowShape {
+    size: 0x6f0,
+    bias: 0,
+    fsf_pc: 0x0041_0fec,
+    stub: 0x0041_10b8,
+};
+const RETHROW_SHAPE: ThrowShape = ThrowShape {
+    size: 0x700,
+    bias: 0x10,
+    fsf_pc: 0x0041_11d4,
+    stub: 0x0041_12a0,
+};
+
+/// Offsets of the saved registers: `s0..s7` at 0x5f0 + 0x10 k, `fp` at 0x670, `ra` at 0x680,
+/// `f20..f31` at 0x690 + 8 (n - 20).
+const TF_SAVE_S0: u32 = 0x5f0;
+const TF_SAVE_FP: u32 = 0x670;
+const TF_SAVE_RA: u32 = 0x680;
+const TF_SAVE_F20: u32 = 0x690;
+
+/// `__throw` (`eh_arg` None) and `__rethrow(eh)`: resolve the frame state of the caller, snapshot
+/// the register window of the throw frame, run `throw_helper` to find the landing pad, then
+/// leave through the stub with the registers of the landing frame: `a0` the handler, `v1` the
+/// stack adjustment (`cfa` difference), `v0` the exception context; `sp` and the callee-saved
+/// registers restored from the (possibly rewritten) frame, `ra`/`pc` the stub. Does not return.
+fn throw_core(c: &mut Cpu, shape: &ThrowShape, eh_arg: Option<u32>) -> R<()> {
+    let entry_sp = c.g[SP][0] as u32;
+    let frame = open_frame(c, shape.size);
+    let b = shape.bias;
+    for k in 0..8u32 {
+        let v = c.g[S0 + k as usize][0];
+        c.sd(frame + TF_SAVE_S0 + b + 0x10 * k, v);
+    }
+    let v = c.g[FP][0];
+    c.sd(frame + TF_SAVE_FP + b, v);
+    let v = c.g[RA][0];
+    c.sd(frame + TF_SAVE_RA + b, v);
+    for n in 20..32u32 {
+        c.swc1(n as usize, frame + TF_SAVE_F20 + b + 8 * (n - 20));
+    }
+
+    let getter = rd(c, EH_CONTEXT_GETTER);
+    let ctx = gcall(c, getter, NO_ARGS)?;
+    let my_ustruct = frame + TF_MY_USTRUCT;
+    let cell = frame + TF_USTRUCT_CELL;
+    wr(c, cell, frame);
+    if rd(c, ctx.wrapping_add(EH_INFO)) == 0 {
+        gcall(c, TERMINATE, NO_ARGS)?;
+    }
+    if let Some(eh) = eh_arg {
+        wr(c, ctx.wrapping_add(EH_TABLE_INDEX), eh);
+    }
+    // The frame state of the caller, built in this frame (`ustruct`).
+    let at = rd(c, cell);
+    let state = gcall(c, FRAME_STATE_FOR, [shape.fsf_pc, at])?;
+    wr(c, cell, state);
+    if state == 0 {
+        gcall(c, TERMINATE, NO_ARGS)?;
+    }
+    // Snapshot: the throw frame's cfa is the entry `sp`; keep a copy of the state.
+    let state = rd(c, cell);
+    wr(c, state, entry_sp);
+    copy_batched(c, my_ustruct, state, FS_SIZE);
+
+    let ra = rd(c, frame + TF_SAVE_RA + b);
+    let handler = gcall(c, THROW_HELPER, [ctx, ra.wrapping_sub(1), my_ustruct, cell])?;
+
+    // Land: the stack adjustment is the cfa of the handler's frame less ours; the saved return
+    // address becomes the landing stub.
+    let landed = rd(c, cell);
+    let adjust = rd(c, landed).wrapping_sub(rd(c, my_ustruct));
+    wr(c, frame + TF_SAVE_RA + b, shape.stub);
+    for k in 0..8u32 {
+        c.g[S0 + k as usize][0] = c.ld(frame + TF_SAVE_S0 + b + 0x10 * k);
+    }
+    c.g[FP][0] = c.ld(frame + TF_SAVE_FP + b);
+    c.g[RA][0] = c.ld(frame + TF_SAVE_RA + b);
+    for n in 20..32u32 {
+        c.lwc1(n as usize, frame + TF_SAVE_F20 + b + 8 * (n - 20));
+    }
+    c.g[SP][0] = sx(frame.wrapping_add(shape.size));
+    c.g[A0][0] = sx(handler);
+    c.g[V0][0] = sx(ctx);
+    c.g[V1][0] = sx(adjust);
+    c.pc = c.g[RA][0] as u32;
+    Ok(())
+}
+
+/// `void __throw(void)` (0x410f48): throw the pending exception (see [`throw_core`]).
+pub fn throw_(c: &mut Cpu) -> R<()> {
+    throw_core(c, &THROW_SHAPE, None)
+}
+
+/// `void __rethrow(void *eh)` (0x411128): as `__throw`, with `eh` stored as the context's table
+/// index so the search resumes at the row the exception came from.
+pub fn rethrow(c: &mut Cpu, eh: u32) -> R<()> {
+    throw_core(c, &RETHROW_SHAPE, Some(eh))
+}
+
+// ---- catch handler records
+
+/// The type matcher a pushed handler record carries (`__cplus_type_matcher`).
+const CPLUS_TYPE_MATCHER: u32 = 0x0041_2928;
+
+/// Fields of the handler record `__cp_push_exception` builds (0x30 bytes): `+0` matcher, `+4`
+/// language (halfword) and `+6` version (halfword), `+8` object, `+0xc` type info, `+0x10`
+/// cleanup function, `+0x14` caught word, `+0x18` the next record, `+0x20` use count
+/// (doubleword), `+0x28` the object to free.
+const CP_REC_OBJECT: u32 = 8;
+const CP_REC_TYPE: u32 = 0xc;
+const CP_REC_CLEANUP: u32 = 0x10;
+const CP_REC_NEXT: u32 = 0x18;
+const CP_REC_FREE: u32 = 0x28;
+
+/// `void __cp_push_exception(void *obj, void *type, void *cleanup)` (0x412998): push a handler
+/// record for the exception being thrown: allocate it (`__eh_alloc`), fill it and make it the
+/// head of the current thread's chain (`*__get_eh_info()`).
+pub fn cp_push_exception(c: &mut Cpu, obj: u32, ty: u32, cleanup: u32) -> R<()> {
+    let rec = gcall(c, EH_ALLOC, [0x30])?;
+    wr(c, rec.wrapping_add(CP_REC_TYPE), ty);
+    wr(c, rec.wrapping_add(CP_REC_CLEANUP), cleanup);
+    wr(c, rec.wrapping_add(CP_REC_FREE), obj);
+    wr(c, rec.wrapping_add(CP_REC_OBJECT), obj);
+    c.sd(rec.wrapping_add(CP_EH_COUNT), 0);
+    wr(c, rec.wrapping_add(CP_EH_CAUGHT), 0);
+    wr(c, rec, CPLUS_TYPE_MATCHER);
+    c.sh(rec.wrapping_add(4), 4);
+    c.sh(rec.wrapping_add(6), 1);
+    let head = gcall(c, GET_EH_INFO, NO_ARGS)?;
+    let prev = rd(c, head);
+    wr(c, rec.wrapping_add(CP_REC_NEXT), prev);
+    wr(c, head, rec);
+    Ok(())
+}
+
+/// The tail of `__cp_pop_exception`: unlink the record from the cell `cell` (storing `next`
+/// there), run its cleanup function (`cleanup(obj, 2)`), free the object unless the type is a
+/// pointer, free the record.
+fn pop_destroy(c: &mut Cpu, obj: u32, cell: u32, next: u32) -> R<()> {
+    let cleanup = rd(c, obj.wrapping_add(CP_REC_CLEANUP));
+    wr(c, cell, next);
+    if cleanup != 0 {
+        let this = rd(c, obj.wrapping_add(CP_REC_OBJECT));
+        gcall(c, cleanup, [this, 2])?;
+    }
+    let ty = rd(c, obj.wrapping_add(CP_REC_TYPE));
+    if gcall(c, IS_POINTER, [ty])? == 0 {
+        let p = rd(c, obj.wrapping_add(CP_REC_FREE));
+        gcall(c, EH_FREE, [p])?;
+    }
+    gcall(c, EH_FREE, [obj])?;
+    Ok(())
+}
+
+/// `terminate()` where the chain has no such record, then the destroy tail with what `terminate`
+/// answered (it never returns in a real run).
+fn pop_terminate_destroy(c: &mut Cpu, obj: u32, cell: u32) -> R<()> {
+    let v = gcall(c, TERMINATE_CPP, NO_ARGS)?;
+    pop_destroy(c, obj, cell, v)
+}
+
+/// `void __cp_pop_exception(void *obj)` (0x412a28): drop one use of the handler record `obj`;
+/// on the last use unlink it from the thread's chain (a record that is not on the chain, or an
+/// empty chain, is `terminate()`) and destroy it. A head record with no cleanup pending (`+0x14`
+/// zero) is left alone.
+pub fn cp_pop_exception(c: &mut Cpu, obj: u32) -> R<()> {
+    let head_cell = gcall(c, GET_EH_INFO, NO_ARGS)?;
+    let count = c.ld(obj.wrapping_add(CP_EH_COUNT)).wrapping_sub(1);
+    c.sd(obj.wrapping_add(CP_EH_COUNT), count);
+    if count != 0 {
+        return Ok(());
+    }
+    let head = rd(c, head_cell);
+    if head == obj && rd(c, obj.wrapping_add(CP_EH_CAUGHT)) == 0 {
+        return Ok(());
+    }
+    if head == 0 {
+        return pop_terminate_destroy(c, obj, head_cell);
+    }
+    if head == obj {
+        let next = rd(c, obj.wrapping_add(CP_REC_NEXT));
+        return pop_destroy(c, obj, head_cell, next);
+    }
+    // Walk the chain for the record that points at `obj`.
+    let mut prev = head;
+    loop {
+        let cell = prev.wrapping_add(CP_REC_NEXT);
+        let next = rd(c, cell);
+        if next == 0 {
+            return pop_terminate_destroy(c, obj, cell);
+        }
+        if next == obj {
+            let after = rd(c, obj.wrapping_add(CP_REC_NEXT));
+            return pop_destroy(c, obj, cell, after);
+        }
+        prev = next;
+    }
+}
+
+// ---- __throw_bad_cast / __throw_bad_typeid
+
+/// The shared start of the two: a 0x50-byte frame (saves of `s0..s2` and `ra`), the vtable of
+/// the exception in `s1`, `__eh_alloc(4)`; the rest (store the vtable, push the handler record,
+/// throw) is the register-level code at `cont`, entered with the object in `s0`, the vtable in
+/// `s1` and `0x4a0000` in `s2`. Does not return.
+fn throw_bad(c: &mut Cpu, vtable_off: u32, ret: u32, cont: u32) -> R<()> {
+    let sp = open_frame(c, 0x50);
+    for (reg, off) in [(S1, 0x20), (S2, 0x30), (RA, 0x40), (S0, 0x10)] {
+        let v = c.g[reg][0];
+        c.sd(sp + off, v);
+    }
+    let s1 = 0x004a_0000u32.wrapping_sub(vtable_off);
+    c.g[S1][0] = sx(s1);
+    c.g[S2][0] = 0x004a_0000;
+    wr(c, sp, s1);
+    let obj = call_at(c, EH_ALLOC, ret, &[4])?;
+    c.g[S0][0] = sx(obj);
+    c.pc = cont;
+    call_indirect(c, cont);
+    Ok(())
+}
+
+/// `void __throw_bad_cast(void)` (0x412cd8): throw a `bad_cast`.
+pub fn throw_bad_cast(c: &mut Cpu) -> R<()> {
+    throw_bad(c, 0x65d0, 0x0041_2d04, 0x0041_2d08)
+}
+
+/// `void __throw_bad_typeid(void)` (0x412d58): throw a `bad_typeid`.
+pub fn throw_bad_typeid(c: &mut Cpu) -> R<()> {
+    throw_bad(c, 0x65e8, 0x0041_2d84, 0x0041_2d88)
+}
+
+// ---- __check_eh_spec
+
+/// The frame of `__check_eh_spec` (saves of `s0..s5` at 0x10 each from 0x10, `ra` at 0x70) and
+/// its slot 0 (the vtable word of the exception being built, read by the landing pads).
+const SPEC_FRAME: u32 = 0x80;
+
+/// The callee-saved registers the body keeps its locals in. They are written back to the
+/// registers before every call: a throw through the body lands in a pad of this function, which
+/// reads them (`s2` the handler record, `s3` the count, `s4` the new record, `s5` the list).
+struct Spec {
+    s: [u32; 6],
+}
+
+impl Spec {
+    fn load(c: &Cpu) -> Spec {
+        Spec {
+            s: std::array::from_fn(|i| c.g[S0 + i][0] as u32),
+        }
+    }
+    fn spill(&self, c: &mut Cpu) {
+        for (i, v) in self.s.iter().enumerate() {
+            c.g[S0 + i][0] = sx(*v);
+        }
+    }
+    fn call(&self, c: &mut Cpu, f: u32, ret: u32, a: &[u32]) -> R<u32> {
+        self.spill(c);
+        call_at(c, f, ret, a)
+    }
+    /// `__throw`, which does not return: the landing is a jump into one of this function's pads.
+    fn throw(&self, c: &mut Cpu, ret: u32) -> R<()> {
+        self.call(c, THROW, ret, &[])?;
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, "__check_eh_spec: __throw returned");
+        Ok(())
+    }
+}
+
+/// The return labels of the three calls of one scan of the allowed list.
+struct ScanLabels {
+    matcher: u32,
+    uncatch: u32,
+    throw: u32,
+}
+const SCAN_FIRST: ScanLabels = ScanLabels {
+    matcher: 0x0041_2b70,
+    uncatch: 0x0041_2b80,
+    throw: 0x0041_2b88,
+};
+const SCAN_HANDLER: ScanLabels = ScanLabels {
+    matcher: 0x0041_2bd8,
+    uncatch: 0x0041_2be8,
+    throw: 0x0041_2bf0,
+};
+
+/// Walk the allowed-type list (`s5`, `s3` entries) against the record `rec`: an entry the record
+/// matches (`__throw_type_match_rtti_2(entry, rec.type, rec.object)`) is allowed, so the
+/// exception is uncaught and rethrown (`true`, the throw does not return); no match is `false`.
+fn spec_scan(c: &mut Cpu, st: &mut Spec, rec: u32, l: &ScanLabels) -> R<bool> {
+    st.s[1] = st.s[5];
+    st.s[0] = st.s[3];
+    loop {
+        let entry = rd(c, st.s[1]);
+        let ty = rd(c, rec.wrapping_add(CP_REC_TYPE));
+        let obj = rd(c, rec.wrapping_add(CP_REC_OBJECT));
+        if st.call(c, TYPE_MATCH_RTTI, l.matcher, &[entry, ty, obj])? == 0 {
+            st.s[0] = st.s[0].wrapping_sub(1);
+        } else {
+            st.call(c, UNCATCH_EXCEPTION, l.uncatch, &[])?;
+            st.throw(c, l.throw)?;
+            return Ok(true);
+        }
+        st.s[1] = st.s[1].wrapping_add(4);
+        if st.s[0] == 0 {
+            return Ok(false);
+        }
+    }
+}
+
+/// `void __check_eh_spec(int n, const void *list)` (0x412b20): a function declared
+/// `throw(T1, .., Tn)` threw something else. When the thrown type is in the list, rethrow it
+/// (`__uncatch_exception`, `__throw`); otherwise call `unexpected()` (`__cp_exception_info`,
+/// whose first part is the unexpected handler) and rethrow what it left.
+///
+/// The `__throw`s do not return: the code after them is the landing pads, entered through
+/// [`check_eh_spec_resume`]. A `__throw` that does return halts with a message.
+pub fn check_eh_spec(c: &mut Cpu, n: u32, list: u32) -> R<()> {
+    let sp = open_frame(c, SPEC_FRAME);
+    for (reg, off) in [
+        (S0, 0x10),
+        (S1, 0x20),
+        (S2, 0x30),
+        (S3, 0x40),
+        (S4, 0x50),
+        (S5, 0x60),
+        (RA, 0x70),
+    ] {
+        let v = c.g[reg][0];
+        c.sd(sp + off, v);
+    }
+    let mut st = Spec::load(c);
+    st.s[5] = list;
+    st.s[3] = n;
+    let info = st.call(c, GET_EH_INFO, 0x0041_2b4c, &[])?;
+    st.s[2] = rd(c, info);
+    let rec = st.s[2];
+    if (n as i32) > 0 && spec_scan(c, &mut st, rec, &SCAN_FIRST)? {
+        return Ok(());
+    }
+    // `unexpected()`.
+    st.call(c, CP_EXCEPTION_INFO, 0x0041_2b98, &[])?;
+    st.throw(c, 0x0041_2ba0)
+}
+
+/// The entries a landing makes into `__check_eh_spec` (`entry` is the handler label; the
+/// registers and the frame are the ones the unwinder restored):
+/// * 0x412b98 the cleanup pad after `unexpected()` threw: `__throw` again;
+/// * 0x412ba0 the `catch (...)` handler of that call: `__start_cp_handler`, then the allowed
+///   list against the new record, then the `bad_exception` check below;
+/// * 0x412ca0 `__throw` after `terminate()`;
+/// * 0x412ca8 the cleanup pad of the `bad_exception` construction: store its vtable and rethrow.
+pub fn check_eh_spec_resume(c: &mut Cpu, entry: u32) -> R<()> {
+    let sp = c.g[SP][0] as u32;
+    let mut st = Spec::load(c);
+    match entry {
+        0x0041_2b98 => st.throw(c, 0x0041_2ba0),
+        0x0041_2ba0 => spec_handler(c, &mut st, sp),
+        0x0041_2ca0 => st.throw(c, 0x0041_2ca8),
+        _ => {
+            wr(c, sp, st.s[2].wrapping_sub(0x6748));
+            st.throw(c, 0x0041_2c54)
+        }
+    }
+}
+
+/// The handler of `unexpected()`'s exception (0x412ba0): the new record is allowed when the
+/// list names its type (`__uncatch_exception`, `__throw`); else when `bad_exception` is allowed
+/// a `bad_exception` is built and thrown in its place; else `terminate()`.
+fn spec_handler(c: &mut Cpu, st: &mut Spec, sp: u32) -> R<()> {
+    st.s[4] = st.call(c, START_CP_HANDLER, 0x0041_2ba8, &[])?;
+    if st.s[2] != st.s[4] {
+        let more = (st.s[3] as i32) > 0;
+        let rec = st.s[4];
+        st.s[2] = rec;
+        if more && spec_scan(c, st, rec, &SCAN_HANDLER)? {
+            return Ok(());
+        }
+    }
+    st.s[0] = 0;
+    st.s[1] = st.call(c, BAD_EXCEPTION_TYPE, 0x0041_2c00, &[])?;
+    if (st.s[3] as i32) > 0 {
+        loop {
+            let entry = rd(c, st.s[5].wrapping_add(st.s[0] << 2));
+            let obj = rd(c, st.s[2].wrapping_add(CP_REC_OBJECT));
+            if st.call(c, TYPE_MATCH_RTTI, 0x0041_2c24, &[entry, st.s[1], obj])? != 0 {
+                return spec_bad_exception(c, st, sp);
+            }
+            st.s[0] = st.s[0].wrapping_add(1);
+            if (st.s[0] as i32) >= (st.s[3] as i32) {
+                break;
+            }
+        }
+    }
+    st.call(c, TERMINATE_CPP, 0x0041_2ca0, &[])?;
+    st.throw(c, 0x0041_2ca8)
+}
+
+/// Build the `bad_exception` (`__eh_alloc(4)`, its vtable stored), construct it (the method in
+/// the vtable's first slot), push a handler record for it and throw it.
+fn spec_bad_exception(c: &mut Cpu, st: &mut Spec, sp: u32) -> R<()> {
+    st.s[2] = 0x004a_0000;
+    st.s[1] = 0x004a_0000u32.wrapping_sub(0x6760);
+    wr(c, sp, st.s[1]);
+    let obj = st.call(c, EH_ALLOC, 0x0041_2c40, &[4])?;
+    st.s[0] = obj;
+    wr(c, obj, st.s[1]);
+    wr(c, sp, st.s[2].wrapping_sub(0x6748));
+    let vtable = rd(c, obj);
+    let method = rd(c, vtable.wrapping_add(4));
+    let info = st.call(c, method, 0x0041_2c6c, &[])?;
+    st.call(c, CP_PUSH_EXCEPTION, 0x0041_2c80, &[obj, info, 0x0041_2e38])?;
+    st.throw(c, 0x0041_2c88)
+}
+
+// ---- __deregister_frame_info, __frame_state_for
+
+/// `void *__deregister_frame_info(void *begin)` (0x414780): unlink the registry object whose
+/// FDE chain starts at `begin` (freeing its sorted array when it has one) and return it; no such
+/// object, or an empty registry, is `abort()`.
+pub fn deregister_frame_info(c: &mut Cpu, begin: u32) -> R<u32> {
+    if rd(c, OBJECT_LIST) != 0 {
+        let mut cell = OBJECT_LIST;
+        loop {
+            let ob = rd(c, cell);
+            let matches = rd(c, ob.wrapping_add(OB_FDE_BEGIN)) == begin;
+            let next = rd(c, ob.wrapping_add(OB_NEXT));
+            if matches {
+                let has_array = rd(c, ob.wrapping_add(OB_PC_BEGIN)) != 0;
+                wr(c, cell, next);
+                if has_array {
+                    let array = rd(c, ob.wrapping_add(OB_FDE_ARRAY));
+                    gcall(c, FREE, [array])?;
+                }
+                return Ok(ob);
+            }
+            if next == 0 {
+                break;
+            }
+            cell = ob.wrapping_add(OB_NEXT);
+        }
+    }
+    gcall(c, ABORT, NO_ARGS)
+}
+
+/// The frame of `__frame_state_for`: the CIE information (`cie_info`, 0x20 bytes: augmentation
+/// string at 0, `eh_ptr` at 4, return column halfword at 0x10) at 0, the frame state it builds
+/// at 0x20 (0x2f8 bytes cleared), the ULEB128 output at 0x320 and the running pc at 0x324. The
+/// register-level `extract_cie_info`/`execute_cfa_insn` take pointers into it.
+const FSF_FRAME: u32 = 0x3c0;
+const FSF_STATE: u32 = 0x20;
+const FSF_ULEB: u32 = 0x320;
+const FSF_PC: u32 = 0x324;
+const CIE_AUGMENTATION: u32 = 0;
+const CIE_EH_PTR: u32 = 4;
+const CIE_RETADDR_COL: u32 = 0x10;
+
+/// `frame_state *__frame_state_for(void *pc, frame_state *udata)` (0x414818): the frame state
+/// for `pc` into `udata`: find the FDE (`find_fde`) and its CIE (`extract_cie_info`), clear a
+/// state, run the CIE's instructions, then the FDE's up to `pc`, copy the state to `udata` and
+/// return it. 0 when there is no FDE or CIE information.
+pub fn frame_state_for(c: &mut Cpu, pc: u32, udata: u32) -> R<u32> {
+    let old_sp = c.g[SP][0];
+    let sp = open_frame(c, FSF_FRAME);
+    let r = frame_state_scan(c, sp, pc, udata);
+    c.g[SP][0] = old_sp;
+    r
+}
+
+fn frame_state_scan(c: &mut Cpu, sp: u32, pc: u32, udata: u32) -> R<u32> {
+    let info = sp;
+    let state = sp + FSF_STATE;
+    let fde = gcall(c, FIND_FDE, [pc, udata])?;
+    if fde == 0 {
+        return Ok(0);
+    }
+    let mut insn = gcall(c, EXTRACT_CIE_INFO, [fde, info])?;
+    if insn == 0 {
+        return Ok(0);
+    }
+    gcall(c, MEMSET, [state, 0, 0x2f8])?;
+    let cie = fde.wrapping_sub(rd(c, fde.wrapping_add(FDE_CIE)).wrapping_sub(4));
+    let column = c.lhu(info + CIE_RETADDR_COL) as u16;
+    let eh_ptr = rd(c, info + CIE_EH_PTR);
+    c.sh(state + FS_RETADDR_COL, column as u64);
+    wr(c, state + FS_EH_PTR, eh_ptr);
+    // The CIE's instructions.
+    let cie_end = cie.wrapping_add(rd(c, cie)).wrapping_add(4);
+    while insn < cie_end {
+        insn = gcall(c, EXECUTE_CFA_INSN, [insn, state, info, 0])?;
+    }
+    // The FDE's instructions, after its augmentation data when the CIE has a 'z' augmentation.
+    insn = fde.wrapping_add(0x10);
+    let augmentation = rd(c, info + CIE_AUGMENTATION);
+    if c.lb(augmentation) as u8 == b'z' {
+        let end = gcall(c, DECODE_ULEB128, [insn, sp + FSF_ULEB])?;
+        insn = end.wrapping_add(rd(c, sp + FSF_ULEB));
+    }
+    let fde_end = fde.wrapping_add(rd(c, fde)).wrapping_add(4);
+    let pc_begin = rd(c, fde.wrapping_add(FDE_PC_BEGIN));
+    wr(c, sp + FSF_PC, pc_begin);
+    if insn < fde_end && pc >= pc_begin {
+        loop {
+            insn = gcall(c, EXECUTE_CFA_INSN, [insn, state, info, sp + FSF_PC])?;
+            if insn >= fde_end || pc < rd(c, sp + FSF_PC) {
+                break;
+            }
+        }
+    }
+    copy_batched(c, udata, state, FS_SIZE);
+    Ok(udata)
+}
+
+// ---------------------------------------------------------------------------
 // Register adapters.
 
 /// Run a typed body as the register-level function it replaces: the result goes to `v0`, `ra`
@@ -660,6 +1961,77 @@ fn set_unexpected_a(c: &mut Cpu) {
     abi::ret(c);
 }
 
+fn decode_sleb128_a(c: &mut Cpu) {
+    let v = decode_sleb128(c, abi::arg(c, 0), abi::arg(c, 1));
+    abi::set_ret(c, v);
+    abi::ret(c);
+}
+fn count_fdes_a(c: &mut Cpu) {
+    let v = count_fdes(c, abi::arg(c, 0));
+    abi::set_ret(c, v);
+    abi::ret(c);
+}
+fn frame_init_a(c: &mut Cpu) {
+    adapt_void(c, |c| frame_init(c, abi::arg(c, 0)));
+}
+fn fde_merge_a(c: &mut Cpu) {
+    fde_merge(c, abi::arg(c, 0), abi::arg(c, 1));
+    abi::ret(c);
+}
+fn end_fde_sort_a(c: &mut Cpu) {
+    adapt(c, |c| end_fde_sort(c, abi::arg(c, 0), abi::arg(c, 1)));
+}
+fn fde_split_a(c: &mut Cpu) {
+    fde_split(c, abi::arg(c, 0), abi::arg(c, 1));
+    abi::ret(c);
+}
+fn find_fde_a(c: &mut Cpu) {
+    adapt(c, |c| find_fde(c, abi::arg(c, 0)));
+}
+fn set_terminate_a(c: &mut Cpu) {
+    adapt(c, |c| set_terminate(c, abi::arg(c, 0)));
+}
+fn uncatch_exception_a(c: &mut Cpu) {
+    adapt(c, uncatch_exception);
+}
+fn register_frame_info_a(c: &mut Cpu) {
+    register_frame_info(c, abi::arg(c, 0), abi::arg(c, 1));
+    abi::ret(c);
+}
+fn register_frame_a(c: &mut Cpu) {
+    adapt_void(c, |c| register_frame(c, abi::arg(c, 0)));
+}
+fn register_frame_info_table_a(c: &mut Cpu) {
+    register_frame_info_table(c, abi::arg(c, 0), abi::arg(c, 1));
+    abi::ret(c);
+}
+fn register_frame_table_a(c: &mut Cpu) {
+    adapt_void(c, |c| register_frame_table(c, abi::arg(c, 0)));
+}
+fn deregister_frame_a(c: &mut Cpu) {
+    adapt(c, |c| deregister_frame(c, abi::arg(c, 0)));
+}
+fn eh_rtime_match_a(c: &mut Cpu) {
+    adapt(c, |c| eh_rtime_match(c, abi::arg(c, 0)));
+}
+
+/// The landing pads and the longjmp throws end in a jump, not a return: nothing to restore.
+fn eh_pop_then_dispatch_a(c: &mut Cpu) {
+    let _ = eh_pop_then_dispatch(c);
+}
+fn eh_resume_412b98_a(c: &mut Cpu) {
+    eh_resume_412b98(c);
+}
+fn eh_terminate_bad_cast_a(c: &mut Cpu) {
+    let _ = eh_terminate_bad_cast(c);
+}
+fn sjthrow_a(c: &mut Cpu) {
+    let _ = sjthrow(c);
+}
+fn sjpopnthrow_a(c: &mut Cpu) {
+    let _ = sjpopnthrow(c);
+}
+
 /// `unexpected()` and `__cp_exception_info` share one body, and the old body ended the way the
 /// compiled one does: a second frame opened and never closed (`sp` 0x10 lower) and a return to
 /// the entry of the second function (0x412860, the `ra` the handler call left).
@@ -675,6 +2047,78 @@ fn cp_exception_info_a(c: &mut Cpu) {
 
 fn terminate_cpp_a(c: &mut Cpu) {
     adapt_void(c, terminate_cpp);
+}
+
+// List n4-eh-3 adapters.
+
+fn get_eh_table_version_a(c: &mut Cpu) {
+    let v = get_eh_table_version(c, abi::arg(c, 0));
+    abi::set_ret(c, v);
+    abi::ret(c);
+}
+fn get_eh_table_language_a(c: &mut Cpu) {
+    let v = get_eh_table_language(c, abi::arg(c, 0));
+    abi::set_ret(c, v);
+    abi::ret(c);
+}
+fn unwinding_cleanup_a(c: &mut Cpu) {
+    unwinding_cleanup();
+    abi::ret(c);
+}
+fn new_eh_context_a(c: &mut Cpu) {
+    adapt(c, new_eh_context);
+}
+fn old_find_exception_handler_a(c: &mut Cpu) {
+    let v = old_find_exception_handler(c, abi::arg(c, 0), abi::arg(c, 1));
+    abi::set_ret(c, v);
+    abi::ret(c);
+}
+/// `__throw` and `__rethrow` leave through the landing stub (`pc`, `sp` and `ra` set): nothing
+/// to restore.
+fn throw_a(c: &mut Cpu) {
+    let _ = throw_(c);
+}
+fn rethrow_a(c: &mut Cpu) {
+    let eh = abi::arg(c, 0);
+    let _ = rethrow(c, eh);
+}
+fn cp_push_exception_a(c: &mut Cpu) {
+    adapt_void(c, |c| {
+        cp_push_exception(c, abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2))
+    });
+}
+fn cp_pop_exception_a(c: &mut Cpu) {
+    if c.pc != 0x0041_2a28 {
+        let pc = c.pc;
+        return c.jump_out(pc, 0x0041_2a28, 0x0041_2aec);
+    }
+    adapt_void(c, |c| cp_pop_exception(c, abi::arg(c, 0)));
+}
+/// The entry and the landing labels of `__check_eh_spec` (the generated body was a dispatcher on
+/// `pc`); the function does not return.
+fn check_eh_spec_a(c: &mut Cpu) {
+    match c.pc {
+        0x0041_2b20 => {
+            let (n, list) = (abi::arg(c, 0), abi::arg(c, 1));
+            let _ = check_eh_spec(c, n, list);
+        }
+        pc @ (0x0041_2b98 | 0x0041_2ba0 | 0x0041_2ca0 | 0x0041_2ca8) => {
+            let _ = check_eh_spec_resume(c, pc);
+        }
+        pc => c.jump_out(pc, 0x0041_2b20, 0x0041_2cb4),
+    }
+}
+fn throw_bad_cast_a(c: &mut Cpu) {
+    let _ = throw_bad_cast(c);
+}
+fn throw_bad_typeid_a(c: &mut Cpu) {
+    let _ = throw_bad_typeid(c);
+}
+fn deregister_frame_info_a(c: &mut Cpu) {
+    adapt(c, |c| deregister_frame_info(c, abi::arg(c, 0)));
+}
+fn frame_state_for_a(c: &mut Cpu) {
+    adapt(c, |c| frame_state_for(c, abi::arg(c, 0), abi::arg(c, 1)));
 }
 
 /// The replacements of this unit: (address, register adapter, name).
@@ -707,6 +2151,68 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0041_2838, set_unexpected_a, "set_unexpected"),
     (0x0041_2dd8, uncaught_exception_a, "uncaught_exception"),
     (0x0041_3b38, decode_uleb128_a, "decode_uleb128"),
+    (0x0041_3b80, decode_sleb128_a, "decode_sleb128"),
+    (0x0041_3f38, count_fdes_a, "count_fdes"),
+    (0x0041_4008, frame_init_a, "frame_init"),
+    (0x0041_3bd0, fde_merge_a, "fde_merge"),
+    (0x0041_3cd0, end_fde_sort_a, "end_fde_sort"),
+    (0x0041_2818, set_terminate_a, "set_terminate"),
+    (0x0041_4148, find_fde_a, "find_fde"),
+    (0x0041_49f0, fde_split_a, "fde_split"),
+    (0x0041_2cb4, eh_pop_then_dispatch_a, "eh_pop_then_dispatch"),
+    (0x0041_2cc4, eh_resume_412b98_a, "eh_resume_412b98"),
+    (
+        0x0041_2ccc,
+        eh_terminate_bad_cast_a,
+        "eh_terminate_bad_cast",
+    ),
+    (0x0041_2af0, uncatch_exception_a, "__uncatch_exception"),
+    (0x0041_46d0, register_frame_info_a, "__register_frame_info"),
+    (0x0041_46f8, register_frame_a, "__register_frame"),
+    (
+        0x0041_4728,
+        register_frame_info_table_a,
+        "__register_frame_info_table",
+    ),
+    (
+        0x0041_4750,
+        register_frame_table_a,
+        "__register_frame_table",
+    ),
+    (0x0041_47f8, deregister_frame_a, "__deregister_frame"),
+    (0x0041_0570, sjthrow_a, "__sjthrow"),
+    (0x0041_06e8, sjpopnthrow_a, "__sjpopnthrow"),
+    (0x0041_0800, eh_rtime_match_a, "__eh_rtime_match"),
+    (
+        0x0041_0848,
+        get_eh_table_version_a,
+        "__get_eh_table_version",
+    ),
+    (
+        0x0041_0850,
+        get_eh_table_language_a,
+        "__get_eh_table_language",
+    ),
+    (0x0041_0c10, unwinding_cleanup_a, "__unwinding_cleanup"),
+    (0x0041_0f48, throw_a, "__throw"),
+    (0x0041_1128, rethrow_a, "__rethrow"),
+    (0x0041_2998, cp_push_exception_a, "__cp_push_exception"),
+    (0x0041_2a28, cp_pop_exception_a, "__cp_pop_exception"),
+    (0x0041_2b20, check_eh_spec_a, "__check_eh_spec"),
+    (0x0041_2cd8, throw_bad_cast_a, "__throw_bad_cast"),
+    (0x0041_2d58, throw_bad_typeid_a, "__throw_bad_typeid"),
+    (
+        0x0041_4780,
+        deregister_frame_info_a,
+        "__deregister_frame_info",
+    ),
+    (0x0041_4818, frame_state_for_a, "__frame_state_for"),
+    (0x0041_0410, new_eh_context_a, "new_eh_context"),
+    (
+        0x0041_0858,
+        old_find_exception_handler_a,
+        "old_find_exception_handler",
+    ),
 ];
 
 // =============================================================================================
@@ -776,6 +2282,29 @@ mod tests {
 
     fn keep_map(_c: &mut Cpu, _r: &[u64; 7]) -> Map {
         Map::Keep
+    }
+
+    /// Calls whose callee ignores the argument registers the old body leaves stale: `fde_merge`
+    /// takes two arguments, and the context getter (a fake method call) none.
+    /// The landing pad continues into the real `__throw`, which hands the `a2` it was entered
+    /// with (the old pad's stale register, the typed pad's 0) down every call: not compared.
+    fn pop_dispatch_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        let r = [r[0], r[1], r[2], 0, r[4], r[5], r[6]];
+        match ignored_args_map(c, &r) {
+            Map::Keep => Map::As(r),
+            m => m,
+        }
+    }
+
+    fn ignored_args_map(_c: &mut Cpu, r: &[u64; 7]) -> Map {
+        // `fde_merge`, `__frame_state_for`, `_free_r`: two arguments.
+        if matches!(r[0], 0x0041_3bd0 | 0x0041_4818 | 0x0041_8910) {
+            Map::As([r[0], r[1], r[2], 0, 0, r[5], r[6]])
+        } else if r[0] == FAKE as u64 {
+            Map::As([r[0], r[1], 0, 0, 0, r[5], r[6]])
+        } else {
+            Map::Keep
+        }
     }
 
     // ----------------------------------------------------------------- termination
@@ -1473,5 +3002,1461 @@ mod tests {
             matcher_map,
             &[],
         );
+    }
+
+    // =============================================================================================
+    // List n4-eh-2: LEB128, frame registry, longjmp throws, landing pads.
+
+    /// Gate words of the fakes below (a RAM word each, so the other tests of the process run the
+    /// real bodies): 0 runs the real function, 1 returns (`v0` as noted), 2 unwinds.
+    const TERM_GATE: u32 = DB + 0xf20;
+    const THROW_GATE: u32 = DB + 0xf24;
+    const FREE_GATE: u32 = DB + 0xf28;
+    const SJ_GATE: u32 = DB + 0xf2c;
+    /// What the fake `terminate()` answers in `v0` (a record to clear).
+    const TERM_V0: u32 = DB + 0x700;
+
+    static TERM_PREV: AtomicUsize = AtomicUsize::new(0);
+    static THROW_PREV: AtomicUsize = AtomicUsize::new(0);
+    static FREE_PREV: AtomicUsize = AtomicUsize::new(0);
+    static SJ_PREV: AtomicUsize = AtomicUsize::new(0);
+
+    fn gated(c: &mut Cpu, gate: u32, prev: &AtomicUsize, real: fn(&mut Cpu), v0: u32) {
+        match c.bus.read32(gate) {
+            0 => fall_back(c, prev, real),
+            1 => {
+                c.g[V0][0] = sx(v0);
+                c.pc = c.g[RA][0] as u32;
+            }
+            _ => c.pc = 0xdead_0000,
+        }
+    }
+    fn fake_terminate(c: &mut Cpu) {
+        gated(
+            c,
+            TERM_GATE,
+            &TERM_PREV,
+            ssx3_ee::s15::f_00412800__generated,
+            TERM_V0,
+        );
+    }
+    fn fake_throw_bad_cast(c: &mut Cpu) {
+        gated(
+            c,
+            THROW_GATE,
+            &THROW_PREV,
+            ssx3_ee::s15::f_00412cd8__generated,
+            0,
+        );
+    }
+    fn fake_free(c: &mut Cpu) {
+        gated(
+            c,
+            FREE_GATE,
+            &FREE_PREV,
+            ssx3_ee::s15::f_00418910__generated,
+            0,
+        );
+    }
+    fn fake_sjthrow(c: &mut Cpu) {
+        gated(c, SJ_GATE, &SJ_PREV, ssx3_ee::s15::f_00410570__generated, 0);
+    }
+    fn install_fakes() {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412800),
+            fake_terminate,
+            &TERM_PREV,
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412CD8),
+            fake_throw_bad_cast,
+            &THROW_PREV,
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418910),
+            fake_free,
+            &FREE_PREV,
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00410570),
+            fake_sjthrow,
+            &SJ_PREV,
+        );
+    }
+
+    // ----------------------------------------------------------------- decode_sleb128
+
+    // One byte (positive and negative), two bytes, a four-byte run whose sign extends from
+    // shift 28, one that ends at shift 28 positive, five bytes (shift 35: no extension) and a
+    // six-byte run.
+    stored!(
+        dsl_old,
+        dsl_new,
+        ssx3_ee::s15::f_00413b80__generated,
+        decode_sleb128_a
+    );
+    #[test]
+    fn decode_sleb128_matches() {
+        boundary_mapped(
+            dsl_old,
+            dsl_new,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1060, 0x0041_3b80);
+                let lo = |r: &mut Rng| (r.next_u32() & 0x3f) as u8;
+                let more = |r: &mut Rng| 0x80 | (r.next_u32() & 0x7f) as u8;
+                match seed % 7 {
+                    0 => c.bus.write8(DB, lo(&mut r)),
+                    1 => c.bus.write8(DB, 0x40 | lo(&mut r)),
+                    2 => {
+                        c.bus.write8(DB, more(&mut r));
+                        c.bus.write8(DB + 1, (r.next_u32() & 0x7f) as u8);
+                    }
+                    3 => {
+                        for i in 0..3u32 {
+                            c.bus.write8(DB + i, more(&mut r));
+                        }
+                        c.bus.write8(DB + 3, 0x40 | lo(&mut r));
+                    }
+                    4 => {
+                        for i in 0..3u32 {
+                            c.bus.write8(DB + i, more(&mut r));
+                        }
+                        c.bus.write8(DB + 3, lo(&mut r));
+                    }
+                    5 => {
+                        for i in 0..4u32 {
+                            c.bus.write8(DB + i, more(&mut r));
+                        }
+                        c.bus.write8(DB + 4, (r.next_u32() & 0x7f) as u8);
+                    }
+                    _ => {
+                        for i in 0..5u32 {
+                            c.bus.write8(DB + i, more(&mut r));
+                        }
+                        c.bus.write8(DB + 5, (r.next_u32() & 0x7f) as u8);
+                    }
+                }
+                c.bus.write32(DB + 0x200, 0xdead_beef);
+                c.g[A0][0] = DB as u64;
+                c.g[A1][0] = (DB + 0x200) as u64;
+            },
+            keep_map,
+            &[],
+        );
+    }
+
+    // ----------------------------------------------------------------- frame descriptions
+
+    /// A chain of `n` FDEs at `at` (`length` 0x10 or 0x14, a CIE offset that is 0 for a quarter
+    /// of them (a CIE: skipped), a pc, a range) ending in the zero length; returns the address
+    /// after the terminator.
+    fn fde_chain(c: &mut Cpu, r: &mut Rng, at: u32, n: u32, zero_pc: bool) -> u32 {
+        let mut p = at;
+        for _ in 0..n {
+            let len = 0x10 + 4 * (r.next_u32() % 2);
+            c.bus.write32(p, len);
+            c.bus.write32(
+                p + FDE_CIE,
+                if r.next_u32() % 4 == 0 {
+                    0
+                } else {
+                    r.next_u32() | 1
+                },
+            );
+            let pc = if zero_pc && r.next_u32() % 4 == 0 {
+                0
+            } else {
+                0x1000 + (r.next_u32() % 0x100) * 0x10
+            };
+            c.bus.write32(p + FDE_PC_BEGIN, pc);
+            c.bus
+                .write32(p + FDE_PC_RANGE, 0x10 + (r.next_u32() % 4) * 0x10);
+            p += len + 4;
+        }
+        c.bus.write32(p, 0);
+        p + 4
+    }
+
+    // Chains of 0..5 entries: CIEs, zero pcs, plain entries.
+    stored!(
+        cf_old,
+        cf_new,
+        ssx3_ee::s15::f_00413f38__generated,
+        count_fdes_a
+    );
+    #[test]
+    fn count_fdes_matches() {
+        boundary_mapped(
+            cf_old,
+            cf_new,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1061, 0x0041_3f38);
+                fde_chain(c, &mut r, DB + 0x800, seed % 6, true);
+                c.g[A0][0] = (DB + 0x800) as u64;
+            },
+            keep_map,
+            &[],
+        );
+    }
+
+    /// `n` FDEs at `base + 16 i` with the pcs `pcs`, and the pointer array of `order` at `arr`.
+    fn fde_array(c: &mut Cpu, base: u32, arr: u32, pcs: &[u32]) {
+        for (i, pc) in pcs.iter().enumerate() {
+            let f = base + 16 * i as u32;
+            c.bus.write32(f, 0x10);
+            c.bus.write32(f + FDE_CIE, 1);
+            c.bus.write32(f + FDE_PC_BEGIN, *pc);
+            c.bus.write32(f + FDE_PC_RANGE, 8);
+            c.bus.write32(arr + 4 * i as u32, f);
+        }
+    }
+
+    fn random_pcs(r: &mut Rng, n: u32) -> Vec<u32> {
+        (0..n)
+            .map(|_| 0x1000 + (r.next_u32() % 12) * 0x10)
+            .collect()
+    }
+
+    // Two sorted vectors of 0..6 entries each (ties included, either empty): the shifting loop
+    // and the plain placement.
+    #[test]
+    fn fde_merge_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00413bd0__generated,
+            fde_merge_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1062, 0x0041_3bd0);
+                let (dst, src) = (DB + 0x1000, DB + 0x1010);
+                let mut a = random_pcs(&mut r, seed % 7);
+                let mut b = random_pcs(&mut r, seed / 7 % 7);
+                a.sort();
+                b.sort();
+                fde_array(c, DB + 0x1800, DB + 0x1100, &a);
+                fde_array(c, DB + 0x2000, DB + 0x1400, &b);
+                c.bus.write32(dst, DB + 0x1100);
+                c.bus.write32(dst + 4, a.len() as u32);
+                c.bus.write32(src, DB + 0x1400);
+                c.bus.write32(src + 4, b.len() as u32);
+                c.g[A0][0] = dst as u64;
+                c.g[A1][0] = src as u64;
+            },
+            keep_map,
+            &[],
+        );
+    }
+
+    /// The accumulator at `DB+0x1000` for `n` unsorted FDEs (and a pre-existing erratic count of
+    /// `seed % 2` with a marked first slot).
+    fn accu(c: &mut Cpu, r: &mut Rng, seed: u32, n: u32) -> u32 {
+        let pcs = random_pcs(r, n);
+        let a = DB + 0x1000;
+        fde_array(c, DB + 0x1800, DB + 0x1100, &pcs);
+        c.bus.write32(a, DB + 0x1100);
+        c.bus.write32(a + 4, n);
+        c.bus.write32(a + 8, DB + 0x1300);
+        c.bus.write32(a + 0xc, seed % 2);
+        c.bus.write32(DB + 0x1300, 0x5151_5151);
+        a
+    }
+
+    // 0..8 FDEs in random order (ties included): chains broken and popped, compaction, and a
+    // non-empty erratic vector.
+    #[test]
+    fn fde_split_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_004149f0__generated,
+            fde_split_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1063, 0x0041_49f0);
+                let a = accu(c, &mut r, seed, seed % 9);
+                c.g[A0][0] = a as u64;
+                c.g[A1][0] = (a + 8) as u64;
+            },
+            keep_map,
+            &[],
+        );
+    }
+
+    // Split, heap-sort (0..8 erratic entries, so n < 2 and the sort loop), merge, free (a fake
+    // that answers 0). The abort arms are unreachable (the counts add up by construction).
+    stored!(
+        efs_old,
+        efs_new,
+        ssx3_ee::s15::f_00413cd0__generated,
+        end_fde_sort_a
+    );
+    #[test]
+    fn end_fde_sort_matches() {
+        install_fakes();
+        boundary_mapped(
+            efs_old,
+            efs_new,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1064, 0x0041_3cd0);
+                let n = seed % 9;
+                let a = accu(c, &mut r, 0, n);
+                c.bus.write32(FREE_GATE, 1);
+                c.g[A0][0] = a as u64;
+                c.g[A1][0] = n as u64;
+            },
+            ignored_args_map,
+            &[],
+        );
+    }
+
+    /// An object `ob` (pc range `begin..end`) over `n` FDEs at `base` (sorted, ranges 0x60).
+    fn object(c: &mut Cpu, ob: u32, begin: u32, end: u32, base: u32, n: u32, next: u32) {
+        let pcs: Vec<u32> = (0..n).map(|i| begin + 0x80 * i).collect();
+        fde_array(c, base, base + 0x200, &pcs);
+        for i in 0..n {
+            c.bus.write32(base + 16 * i + FDE_PC_RANGE, 0x60);
+        }
+        c.bus.write32(ob + OB_PC_BEGIN, begin);
+        c.bus.write32(ob + OB_PC_END, end);
+        c.bus.write32(ob + OB_FDE_ARRAY, base + 0x200);
+        c.bus.write32(ob + OB_COUNT, n);
+        c.bus.write32(ob + OB_NEXT, next);
+    }
+
+    // Object lists of two objects: the first initialised or (seed % 4 == 0) not yet (an empty
+    // chain, so the real `frame_init` runs and leaves the range empty), the second always;
+    // probes below, inside and above both ranges, in the gaps between FDEs, in an object with
+    // no FDEs (seed % 5 == 0) and past the end of the list.
+    stored!(
+        ff_old,
+        ff_new,
+        ssx3_ee::s15::f_00414148__generated,
+        find_fde_a
+    );
+    #[test]
+    fn find_fde_matches() {
+        install_fakes();
+        boundary(ff_old, ff_new, SEEDS, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x1065, 0x0041_4148);
+            let (o1, o2) = (DB + 0x100, DB + 0x120);
+            let n1 = if seed % 5 == 0 {
+                0
+            } else {
+                1 + r.next_u32() % 5
+            };
+            let n2 = 1 + r.next_u32() % 5;
+            object(c, o1, 0x1000, 0x1400, DB + 0x2000, n1, o2);
+            object(c, o2, 0x2000, 0x2400, DB + 0x3000, n2, 0);
+            if seed % 4 == 0 {
+                c.bus.write32(o1 + OB_PC_BEGIN, 0);
+                c.bus.write32(o1 + OB_FDE_ARRAY, 0);
+                c.bus.write32(o1 + OB_FDE_BEGIN, DB + 0x4000);
+                c.bus.write32(DB + 0x4000, 0);
+            }
+            c.bus.write32(FREE_GATE, 1);
+            c.bus.write32(OBJECT_LIST, o1);
+            c.g[A0][0] = (0x0f80 + r.next_u32() % 0x1600) as u64;
+        });
+    }
+
+    // One chain (`ob+0xc == 0`) or a null-terminated list of two, of 0..4 FDEs each with
+    // nonzero pcs (so `count_fdes` and `add_fdes` agree and the sort's abort arms stay quiet);
+    // the real `malloc`, `count_fdes`, `add_fdes`, `end_fde_sort` and a fake `free`.
+    #[test]
+    fn frame_init_matches() {
+        install_fakes();
+        boundary_mapped(
+            ssx3_ee::s15::f_00414008__generated,
+            frame_init_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1066, 0x0041_4008);
+                let ob = DB + 0x100;
+                let c1 = DB + 0x1000;
+                let e1 = fde_chain(c, &mut r, c1, seed % 5, false);
+                if seed % 2 == 0 {
+                    c.bus.write32(ob + OB_FDE_BEGIN, c1);
+                    c.bus.write32(ob + OB_FDE_ARRAY, 0);
+                } else {
+                    fde_chain(c, &mut r, e1, seed / 2 % 5, false);
+                    let list = DB + 0x180;
+                    c.bus.write32(list, c1);
+                    c.bus.write32(list + 4, e1);
+                    c.bus.write32(list + 8, 0);
+                    c.bus.write32(ob + OB_FDE_BEGIN, list);
+                    c.bus.write32(ob + OB_FDE_ARRAY, list);
+                }
+                c.bus.write32(FREE_GATE, 1);
+                c.g[A0][0] = ob as u64;
+            },
+            ignored_args_map,
+            &[],
+        );
+    }
+
+    // ----------------------------------------------------------------- frame registry
+
+    // A registry with an old head (or none), an object block filled with junk.
+    #[test]
+    fn register_frame_info_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_004146d0__generated,
+            register_frame_info_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1067, 0x0041_46d0);
+                let ob = DB + 0x100;
+                for i in 0..8 {
+                    c.bus.write32(ob + 4 * i, r.next_u32());
+                }
+                c.bus
+                    .write32(OBJECT_LIST, if seed % 3 == 0 { 0 } else { r.next_u32() });
+                c.g[A0][0] = r.next_u32() as u64;
+                c.g[A1][0] = ob as u64;
+            },
+            keep_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn register_frame_info_table_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00414728__generated,
+            register_frame_info_table_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1068, 0x0041_4728);
+                let ob = DB + 0x100;
+                for i in 0..8 {
+                    c.bus.write32(ob + 4 * i, r.next_u32());
+                }
+                c.bus
+                    .write32(OBJECT_LIST, if seed % 3 == 0 { 0 } else { r.next_u32() });
+                c.g[A0][0] = r.next_u32() as u64;
+                c.g[A1][0] = ob as u64;
+            },
+            keep_map,
+            &[],
+        );
+    }
+
+    // `malloc(0x18)` (real), then the registration through the table (real, as the old tail
+    // jump does).
+    #[test]
+    fn register_frame_matches() {
+        boundary(
+            ssx3_ee::s15::f_004146f8__generated,
+            register_frame_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1069, 0x0041_46f8);
+                c.bus.write32(OBJECT_LIST, r.next_u32());
+                c.g[A0][0] = r.next_u32() as u64;
+            },
+        );
+    }
+
+    #[test]
+    fn register_frame_table_matches() {
+        boundary(
+            ssx3_ee::s15::f_00414750__generated,
+            register_frame_table_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x106a, 0x0041_4750);
+                c.bus.write32(OBJECT_LIST, r.next_u32());
+                c.g[A0][0] = r.next_u32() as u64;
+            },
+        );
+    }
+
+    // Registered objects (one to three) and a begin that matches one of them or none: the real
+    // `__deregister_frame_info`, then the fake `free` with its answer.
+    stored!(
+        drf_old,
+        drf_new,
+        ssx3_ee::s15::f_004147f8__generated,
+        deregister_frame_a
+    );
+    #[test]
+    fn deregister_frame_matches() {
+        install_fakes();
+        boundary(drf_old, drf_new, SEEDS, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x106b, 0x0041_47f8);
+            let (o1, o2, o3) = (DB + 0x100, DB + 0x120, DB + 0x140);
+            let n = 1 + seed % 3;
+            let obs = [o1, o2, o3];
+            for k in 0..n {
+                let ob = obs[k as usize];
+                c.bus.write32(ob + OB_FDE_BEGIN, 0x7000 + 0x100 * k);
+                c.bus.write32(ob + OB_FDE_ARRAY, 0);
+                c.bus.write32(
+                    ob + OB_NEXT,
+                    if k + 1 < n { obs[k as usize + 1] } else { 0 },
+                );
+            }
+            c.bus.write32(OBJECT_LIST, o1);
+            c.bus.write32(FREE_GATE, 1);
+            c.g[A0][0] = (0x7000 + 0x100 * (r.next_u32() % n)) as u64;
+        });
+    }
+
+    // ----------------------------------------------------------------- terminate and friends
+
+    // The fake `terminate()` unwinds: the only arm the old recursion allows; the call is made
+    // once with no arguments.
+    #[test]
+    fn set_terminate_unwinds_matches() {
+        install_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412818__generated,
+            set_terminate_a,
+            40,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x106c, 0x0041_2818);
+                c.bus.write32(TERM_GATE, 2);
+                c.bus.write32(TERMINATE_HANDLER, r.next_u32());
+                c.g[A0][0] = r.next_u32() as u64;
+            },
+        );
+    }
+
+    // Typed only (the old body recurses through `terminate` when it returns): the store arm,
+    // with a fake `terminate()` that returns.
+    #[test]
+    fn set_terminate_stores() {
+        install_fakes();
+        let mut c = crate::difftest::fresh();
+        eh_machine(&mut c, 1, 0x106d, 0x0041_2818);
+        c.bus.write32(TERM_GATE, 1);
+        c.bus.write32(TERMINATE_HANDLER, 0x1234_5678);
+        c.g[A0][0] = 0x0abc_def0;
+        c.g[RA][0] = sx(0x0010_0004);
+        set_terminate_a(&mut c);
+        assert_eq!(c.bus.read32(TERMINATE_HANDLER), 0x0abc_def0);
+        assert_eq!(c.g[V0][0] as u32, 0x1234_5678);
+        assert_eq!(c.pc, 0x0010_0004);
+    }
+
+    // The record present (cleared), and absent (the fake `terminate()` answers a record that is
+    // cleared instead, as the old body did).
+    stored!(
+        ue_old,
+        ue_new,
+        ssx3_ee::s15::f_00412af0__generated,
+        uncatch_exception_a
+    );
+    #[test]
+    fn uncatch_exception_matches() {
+        install_fakes();
+        boundary(ue_old, ue_new, SEEDS, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x106e, 0x0041_2af0);
+            let info = fake_v0(0, FAKE).wrapping_add(8);
+            c.bus.write32(TERM_GATE, 1);
+            c.bus
+                .write32(info, if seed % 2 == 0 { 0 } else { DB + 0x300 });
+            c.bus.write32(DB + 0x314, r.next_u32());
+            c.bus.write32(TERM_V0 + 0x14, r.next_u32());
+        });
+    }
+
+    // No matcher (the record's first word 0), and a matcher whose answer (a1, the type, odd
+    // accepts) is 0 or nonzero. The getter slot is moved off `FAKE` so only the matcher call is
+    // steered.
+    stored!(
+        erm_old,
+        erm_new,
+        ssx3_ee::s15::f_00410800__generated,
+        eh_rtime_match_a
+    );
+    #[test]
+    fn eh_rtime_match_matches() {
+        boundary_mapped(
+            erm_old,
+            erm_new,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x106f, 0x0041_0800);
+                c.bus.write32(EH_CONTEXT_GETTER, FAKE + 0x10);
+                let info = fake_v0(0, FAKE + 0x10).wrapping_add(8);
+                c.bus.write32(info, DB + 0x300);
+                c.bus
+                    .write32(DB + 0x300, if seed % 4 == 0 { 0 } else { FAKE });
+                c.g[A0][0] = r.next_u32() as u64;
+            },
+            matcher_map,
+            &[],
+        );
+    }
+
+    // The landing pads: `__cp_pop_exception(s4)` then the jump into the dispatcher; the tail
+    // call after `terminate()` (a fake that returns, and a fake `__throw_bad_cast`); the bare
+    // tail jump. What the jumps reach is the real dispatcher code, run identically on both
+    // sides.
+    #[test]
+    fn eh_pop_then_dispatch_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00412cb4__generated,
+            eh_pop_then_dispatch_a,
+            40,
+            &|c, seed| {
+                eh_machine(c, seed, 0x1070, 0x0041_2cb4);
+                // A record whose use count stays above zero after the pop.
+                c.g[S4][0] = (DB + 0x300) as u64;
+                c.bus.write32(DB + 0x320, 5);
+                c.bus.write32(DB + 0x324, 0);
+            },
+            pop_dispatch_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn eh_resume_412b98_matches() {
+        boundary(
+            ssx3_ee::s15::f_00412cc4__generated,
+            eh_resume_412b98_a,
+            40,
+            &|c, seed| {
+                eh_machine(c, seed, 0x1071, 0x0041_2cc4);
+            },
+        );
+    }
+
+    #[test]
+    fn eh_terminate_bad_cast_matches() {
+        install_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412ccc__generated,
+            eh_terminate_bad_cast_a,
+            40,
+            &|c, seed| {
+                eh_machine(c, seed, 0x1072, 0x0041_2ccc);
+                c.bus.write32(TERM_GATE, 1);
+                c.bus.write32(THROW_GATE, 1);
+            },
+        );
+    }
+
+    // ----------------------------------------------------------------- longjmp throws
+
+    /// The thread context at `ctx` (what the fake getter answers), its chain cell pointing at a
+    /// jump node `C` (`next` nonzero unless `seed % 4 == 3`, label a non-entry address, with
+    /// `fp`/`sp`), cleanup links: none (`seed % 4 == 0`), one or two (each `{ next, FAKE,
+    /// arg }`); the context's `+8` word is zero for `seed % 4 == 2` (no handler: `terminate()`).
+    fn throw_fixture(c: &mut Cpu, seed: u32, r: &mut Rng) {
+        let ctx = fake_v0(0, FAKE);
+        let (node, l1, l2) = (DB + 0x300, DB + 0x400, DB + 0x420);
+        c.bus.write32(ctx + 4, node);
+        c.bus
+            .write32(ctx + 8, if seed % 4 == 2 { 0 } else { r.next_u32() | 1 });
+        c.bus
+            .write32(node, if seed % 4 == 3 { 0 } else { r.next_u32() | 1 });
+        c.bus.write32(node + 4, if seed % 4 == 0 { 0 } else { l1 });
+        c.bus.write32(node + JN_FP, r.next_u32());
+        c.bus.write32(node + JN_LABEL, DB + 0x900 + 4 * (seed % 5));
+        c.bus.write32(node + JN_SP, SP_TEST - 0x2000);
+        c.bus.write32(l1, if seed % 8 >= 4 { l2 } else { 0 });
+        c.bus.write32(l1 + SJ_LINK_FUNC, FAKE);
+        c.bus.write32(l1 + SJ_LINK_ARG, r.next_u32());
+        c.bus.write32(l2, 0);
+        c.bus.write32(l2 + SJ_LINK_FUNC, FAKE);
+        c.bus.write32(l2 + SJ_LINK_ARG, r.next_u32());
+    }
+    const SP_TEST: u32 = crate::difftest::SP;
+
+    // Chains with and without cleanup links (one or two matchers called), a handler context
+    // missing (`__terminate` first, a real call through the slot), a last node. The jump out
+    // is a fake call to the label. The restart arm (label = the entry) is not reached: it
+    // would loop on the fake getter.
+    #[test]
+    fn sjthrow_matches() {
+        boundary(
+            ssx3_ee::s15::f_00410570__generated,
+            sjthrow_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1073, 0x0041_0570);
+                throw_fixture(c, seed, &mut r);
+            },
+        );
+    }
+
+    // As above for `__sjpopnthrow`, with a fake `__sjthrow` that unwinds (the real one never
+    // returns, and the fall-through into `__eh_rtime_match` after it is dead: the typed body
+    // halts there).
+    #[test]
+    fn sjpopnthrow_matches() {
+        install_fakes();
+        boundary(
+            ssx3_ee::s15::f_004106e8__generated,
+            sjpopnthrow_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1074, 0x0041_06e8);
+                throw_fixture(c, seed, &mut r);
+                c.bus.write32(SJ_GATE, 2);
+            },
+        );
+    }
+
+    // =============================================================================================
+    // List n4-eh-3: the throw entry points, handler records, the frame state resolver.
+    //
+    // Fakes (gated through a RAM word each, so the other tests of the process run the real
+    // bodies): 0 runs the real function, 1 returns (`v0` from an answer cell), 2 unwinds. The
+    // fake `__throw` dumps the registers a landing would see (callee-saved registers, `sp`, `ra`)
+    // into RAM, so the comparison covers the register state the typed side leaves a call with.
+
+    const G_THROW: u32 = DB + 0xf40;
+    const G_RTTI: u32 = DB + 0xf44;
+    const G_UNC: u32 = DB + 0xf48;
+    const G_CEI: u32 = DB + 0xf4c;
+    const G_SCP: u32 = DB + 0xf50;
+    const G_BADT: u32 = DB + 0xf54;
+    const G_PUSH: u32 = DB + 0xf58;
+    const G_ALLOC: u32 = DB + 0xf5c;
+    const G_ISPTR: u32 = DB + 0xf60;
+    const G_MALLOC: u32 = DB + 0xf64;
+    const G_THELP: u32 = DB + 0xf68;
+    const A_SCP: u32 = DB + 0xf80;
+    const A_ALLOC: u32 = DB + 0xf84;
+    const A_ISPTR: u32 = DB + 0xf88;
+    const A_MALLOC: u32 = DB + 0xf8c;
+    const A_HANDLER: u32 = DB + 0xf90;
+    const A_USTATE: u32 = DB + 0xf94;
+    const A_BIAS: u32 = DB + 0xf98;
+    const A_SLOT: u32 = DB + 0xf9c;
+    const RTTI_MASK: u32 = DB + 0xfa0;
+    const RTTI_N: u32 = DB + 0xfa4;
+    const THROW_N: u32 = DB + 0xfa8;
+    const ZERO: u32 = DB + 0xfac;
+    const DUMP: u32 = DB + 0xd00;
+
+    static F_THROW_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_RTTI_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_UNC_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_CEI_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_SCP_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_BADT_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_PUSH_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_ALLOC_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_ISPTR_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_MALLOC_PREV: AtomicUsize = AtomicUsize::new(0);
+    static F_THELP_PREV: AtomicUsize = AtomicUsize::new(0);
+
+    /// The gate protocol: `answer` is the cell `v0` comes from when the gate is 1.
+    fn gated_at(c: &mut Cpu, gate: u32, prev: &AtomicUsize, real: fn(&mut Cpu), answer: u32) {
+        match c.bus.read32(gate) {
+            0 => fall_back(c, prev, real),
+            1 => {
+                let v = c.bus.read32(answer);
+                c.g[V0][0] = sx(v);
+                c.pc = c.g[RA][0] as u32;
+            }
+            _ => c.pc = 0xdead_0000,
+        }
+    }
+
+    fn f_throw(c: &mut Cpu) {
+        let gate = c.bus.read32(G_THROW);
+        if gate == 0 {
+            return fall_back(c, &F_THROW_PREV, ssx3_ee::s15::f_00410f48__generated);
+        }
+        let n = c.bus.read32(THROW_N);
+        c.bus.write32(THROW_N, n + 1);
+        let at = DUMP + 0x60 * n;
+        let regs = [S0, S1, S2, S3, S4, S5, S6, S7, FP, SP, RA];
+        for (i, r) in regs.iter().enumerate() {
+            c.bus.write32(at + 4 * i as u32, c.g[*r][0] as u32);
+        }
+        if gate == 1 {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        } else {
+            c.pc = 0xdead_0000;
+        }
+    }
+    fn f_rtti(c: &mut Cpu) {
+        if c.bus.read32(G_RTTI) == 0 {
+            return fall_back(c, &F_RTTI_PREV, ssx3_ee::s15::f_00415260__generated);
+        }
+        let n = c.bus.read32(RTTI_N);
+        c.bus.write32(RTTI_N, n + 1);
+        let v = (c.bus.read32(RTTI_MASK) >> (n & 31)) & 1;
+        c.g[V0][0] = v as u64;
+        c.pc = c.g[RA][0] as u32;
+    }
+    fn f_unc(c: &mut Cpu) {
+        gated_at(
+            c,
+            G_UNC,
+            &F_UNC_PREV,
+            ssx3_ee::s15::f_00412af0__generated,
+            ZERO,
+        );
+    }
+    fn f_cei(c: &mut Cpu) {
+        gated_at(
+            c,
+            G_CEI,
+            &F_CEI_PREV,
+            ssx3_ee::s15::f_00412848__generated,
+            ZERO,
+        );
+    }
+    fn f_scp(c: &mut Cpu) {
+        gated_at(
+            c,
+            G_SCP,
+            &F_SCP_PREV,
+            ssx3_ee::s15::f_004128a8__generated,
+            A_SCP,
+        );
+    }
+    fn f_badt(c: &mut Cpu) {
+        gated_at(
+            c,
+            G_BADT,
+            &F_BADT_PREV,
+            ssx3_ee::s15::f_00412e80__generated,
+            A_SCP,
+        );
+    }
+    fn f_push(c: &mut Cpu) {
+        gated_at(
+            c,
+            G_PUSH,
+            &F_PUSH_PREV,
+            ssx3_ee::s15::f_00412998__generated,
+            ZERO,
+        );
+    }
+    fn f_alloc(c: &mut Cpu) {
+        gated_at(
+            c,
+            G_ALLOC,
+            &F_ALLOC_PREV,
+            ssx3_ee::s15::f_004128e0__generated,
+            A_ALLOC,
+        );
+    }
+    fn f_isptr(c: &mut Cpu) {
+        gated_at(
+            c,
+            G_ISPTR,
+            &F_ISPTR_PREV,
+            ssx3_ee::s15::f_00415728__generated,
+            A_ISPTR,
+        );
+    }
+    fn f_malloc(c: &mut Cpu) {
+        gated_at(
+            c,
+            G_MALLOC,
+            &F_MALLOC_PREV,
+            ssx3_ee::s15::f_004188c0__generated,
+            A_MALLOC,
+        );
+    }
+    /// `throw_helper`: stores the answer state in `*udata_p` (a3), rewrites the saved `s0` slot of
+    /// the throw frame (so the landing restores a changed register) and answers the handler.
+    fn f_thelp(c: &mut Cpu) {
+        if c.bus.read32(G_THELP) == 0 {
+            return fall_back(c, &F_THELP_PREV, ssx3_ee::s15::f_00410c18__generated);
+        }
+        let (a2, a3) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
+        let state = c.bus.read32(A_USTATE);
+        c.bus.write32(a3, state);
+        let frame = a2.wrapping_sub(0x2f0);
+        let bias = c.bus.read32(A_BIAS);
+        let slot = c.bus.read32(A_SLOT);
+        c.bus
+            .write64(frame + 0x5f0 + bias, slot as u64 | 0xabcd_0000_0000);
+        c.g[V0][0] = sx(c.bus.read32(A_HANDLER));
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn install_eh3_fakes() {
+        install_fakes();
+        macro_rules! h {
+            ($slot:ident, $fake:ident, $prev:ident) => {
+                hook(std::ptr::addr_of_mut!(ssx3_ee::s15::$slot), $fake, &$prev)
+            };
+        }
+        h!(OVERRIDE_00410F48, f_throw, F_THROW_PREV);
+        h!(OVERRIDE_00415260, f_rtti, F_RTTI_PREV);
+        h!(OVERRIDE_00412AF0, f_unc, F_UNC_PREV);
+        h!(OVERRIDE_00412848, f_cei, F_CEI_PREV);
+        h!(OVERRIDE_004128A8, f_scp, F_SCP_PREV);
+        h!(OVERRIDE_00412E80, f_badt, F_BADT_PREV);
+        h!(OVERRIDE_00412998, f_push, F_PUSH_PREV);
+        h!(OVERRIDE_004128E0, f_alloc, F_ALLOC_PREV);
+        h!(OVERRIDE_00415728, f_isptr, F_ISPTR_PREV);
+        h!(OVERRIDE_004188C0, f_malloc, F_MALLOC_PREV);
+        h!(OVERRIDE_00410C18, f_thelp, F_THELP_PREV);
+        install_frame_state_for();
+    }
+
+    // ----------------------------------------------------------------- table accessors
+
+    // Leaf: halfwords of both signs.
+    stored!(
+        gtv_old,
+        gtv_new,
+        ssx3_ee::s15::f_00410848__generated,
+        get_eh_table_version_a
+    );
+    #[test]
+    fn get_eh_table_version_matches() {
+        boundary_mapped(
+            gtv_old,
+            gtv_new,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1090, 0x0041_0848);
+                let t = DB + 0x100 + 4 * (seed % 16);
+                c.bus.write16(t + 6, r.next_u32() as u16);
+                c.g[A0][0] = t as u64;
+            },
+            keep_map,
+            &[],
+        );
+    }
+
+    stored!(
+        gtl_old,
+        gtl_new,
+        ssx3_ee::s15::f_00410850__generated,
+        get_eh_table_language_a
+    );
+    #[test]
+    fn get_eh_table_language_matches() {
+        boundary_mapped(
+            gtl_old,
+            gtl_new,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1091, 0x0041_0850);
+                let t = DB + 0x100 + 4 * (seed % 16);
+                c.bus.write16(t + 4, r.next_u32() as u16);
+                c.g[A0][0] = t as u64;
+            },
+            keep_map,
+            &[],
+        );
+    }
+
+    // No effect: the typed adapter returns to `ra` and leaves the memory alone.
+    #[test]
+    fn unwinding_cleanup_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00410c10__generated,
+            unwinding_cleanup_a,
+            8,
+            &|c, seed| {
+                eh_machine(c, seed, 0x1092, 0x0041_0c10);
+            },
+            keep_map,
+            &[],
+        );
+        let mut c = crate::difftest::fresh();
+        c.g[RA][0] = 0x1234;
+        unwinding_cleanup_a(&mut c);
+        assert_eq!(c.pc, 0x1234);
+    }
+
+    // ----------------------------------------------------------------- new_eh_context
+
+    // `malloc` real for even seeds (a block from the test heap, `memset` real), faked to fail for
+    // odd ones (`__terminate()` through the slot, then `memset(0, ..)` and the store at 4).
+    stored!(
+        nec_old,
+        nec_new,
+        ssx3_ee::s15::f_00410410__generated,
+        new_eh_context_a
+    );
+    #[test]
+    fn new_eh_context_matches() {
+        install_eh3_fakes();
+        boundary(nec_old, nec_new, SEEDS, &|c, seed| {
+            eh_machine(c, seed, 0x1093, 0x0041_0410);
+            if seed % 2 == 1 {
+                c.bus.write32(G_MALLOC, 1);
+                c.bus.write32(A_MALLOC, 0);
+            }
+        });
+    }
+
+    // ----------------------------------------------------------------- old_find_exception_handler
+
+    // Tables of 0..7 rows around `pc = 0x1500` with random (unsorted) bounds, a null table every
+    // 11th seed and an empty one every 13th: covering and not covering rows, nesting and
+    // non-nesting second rows, a row past `pc` ending the scan with and without a best.
+    stored!(
+        ofh_old,
+        ofh_new,
+        ssx3_ee::s15::f_00410858__generated,
+        old_find_exception_handler_a
+    );
+    #[test]
+    fn old_find_exception_handler_matches() {
+        boundary_mapped(
+            ofh_old,
+            ofh_new,
+            400,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1094, 0x0041_0858);
+                let pc = 0x1500u32;
+                let base = DB + 0x400;
+                let rows = if seed % 13 == 0 { 0 } else { r.next_u32() % 8 };
+                for i in 0..rows {
+                    let start = (pc + 0x100).wrapping_sub(r.next_u32() % 0x200);
+                    let end = start.wrapping_add(r.next_u32() % 0x300);
+                    let at = base + 12 * i;
+                    c.bus.write32(at, start);
+                    c.bus.write32(at + 4, end);
+                    c.bus.write32(at + 8, r.next_u32() | 1);
+                }
+                c.bus.write32(base + 12 * rows, 0xffff_ffff);
+                c.g[A0][0] = pc as u64;
+                c.g[A1][0] = if seed % 11 == 0 { 0 } else { base as u64 };
+            },
+            keep_map,
+            &[],
+        );
+    }
+
+    // ----------------------------------------------------------------- __cp_push_exception
+
+    // Real allocator and `__get_eh_info` (the slot fake answers the context); the chain head cell
+    // holds a random record.
+    #[test]
+    fn cp_push_exception_matches() {
+        boundary(
+            ssx3_ee::s15::f_00412998__generated,
+            cp_push_exception_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1095, 0x0041_2998);
+                c.bus
+                    .write32(fake_v0(0, FAKE).wrapping_add(8), r.next_u32());
+                c.g[A0][0] = r.next_u32() as u64;
+                c.g[A1][0] = r.next_u32() as u64;
+                c.g[A2][0] = r.next_u32() as u64;
+            },
+        );
+    }
+
+    // ----------------------------------------------------------------- __cp_pop_exception
+
+    // Nine chains (`seed % 9`) over a record `REC`; `seed / 9` odd gives it a cleanup function
+    // (a fake call), `seed / 18` odd makes its type a pointer (no object free):
+    //  0 count stays above zero          1 head record, nothing caught: left alone
+    //  2 head record with a caught word  3 one record in front of it
+    //  4 two records in front            5 one record in front, chain ends: `terminate()`
+    //  6 empty chain: `terminate()`      7 two in front, chain ends: `terminate()`
+    //  8 as 2 with both options on
+    // `free` and `terminate` are faked (their calls and arguments are compared).
+    #[test]
+    fn cp_pop_exception_matches() {
+        install_eh3_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412a28__generated,
+            cp_pop_exception_a,
+            180,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x1096, 0x0041_2a28);
+                c.bus.write32(FREE_GATE, 1);
+                c.bus.write32(TERM_GATE, 1);
+                c.bus.write32(G_ISPTR, 1);
+                let (rec, x, y) = (DB + 0x400, DB + 0x440, DB + 0x480);
+                let info = fake_v0(0, FAKE).wrapping_add(8);
+                let sc = seed % 9;
+                let (cleanup, ptr) = if sc == 8 {
+                    (true, true)
+                } else {
+                    (seed / 9 % 2 == 1, seed / 18 % 2 == 1)
+                };
+                c.bus.write64(rec + 0x20, if sc == 0 { 2 } else { 1 });
+                c.bus.write32(
+                    rec + 0x14,
+                    if matches!(sc, 1) { 0 } else { r.next_u32() | 1 },
+                );
+                c.bus.write32(rec + 0x10, if cleanup { FAKE } else { 0 });
+                c.bus.write32(rec + 8, r.next_u32());
+                c.bus.write32(rec + 0xc, r.next_u32());
+                c.bus.write32(rec + 0x18, r.next_u32());
+                c.bus.write32(rec + 0x28, r.next_u32());
+                c.bus.write32(A_ISPTR, ptr as u32);
+                let (head, xn, yn) = match sc {
+                    3 => (x, rec, 0),
+                    4 => (x, y, rec),
+                    5 => (x, 0, 0),
+                    6 => (0, 0, 0),
+                    7 => (x, y, 0),
+                    _ => (rec, 0, 0),
+                };
+                c.bus.write32(info, head);
+                c.bus.write32(x + 0x18, xn);
+                c.bus.write32(y + 0x18, yn);
+                c.g[A0][0] = rec as u64;
+            },
+        );
+    }
+
+    // ----------------------------------------------------------------- __throw_bad_cast / typeid
+
+    // The register-level rest (store the vtable, push the record, `__throw`) runs for real up to
+    // the unwinding fake `__throw`, which dumps the registers.
+    #[test]
+    fn throw_bad_cast_matches() {
+        install_eh3_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412cd8__generated,
+            throw_bad_cast_a,
+            60,
+            &|c, seed| {
+                eh_machine(c, seed, 0x1097, 0x0041_2cd8);
+                c.bus.write32(G_THROW, 2);
+            },
+        );
+    }
+
+    #[test]
+    fn throw_bad_typeid_matches() {
+        install_eh3_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412d58__generated,
+            throw_bad_typeid_a,
+            60,
+            &|c, seed| {
+                eh_machine(c, seed, 0x1098, 0x0041_2d58);
+                c.bus.write32(G_THROW, 2);
+            },
+        );
+    }
+
+    // ----------------------------------------------------------------- __check_eh_spec
+
+    /// The common fixture: every callee faked (the `__throw`s unwind and dump the registers), the
+    /// thrown record at `REC` (type and object words random), the allowed list at `LIST`, and the
+    /// n-th matcher call answering bit n of a random mask.
+    fn spec_fixture(c: &mut Cpu, seed: u32, salt: u64, entry: u32) -> Rng {
+        let mut r = eh_machine(c, seed, salt, entry);
+        let (rec, list) = (DB + 0x400, DB + 0x500);
+        for g in [G_THROW] {
+            c.bus.write32(g, 2);
+        }
+        for g in [
+            G_RTTI, G_UNC, G_CEI, G_SCP, G_BADT, G_PUSH, G_ALLOC, TERM_GATE,
+        ] {
+            c.bus.write32(g, 1);
+        }
+        c.bus.write32(RTTI_MASK, r.next_u32());
+        c.bus
+            .write32(A_SCP, if seed % 2 == 0 { rec } else { DB + 0x440 });
+        c.bus.write32(A_ALLOC, DB + 0x900);
+        // The `bad_exception` vtable's first slot (read by the method call).
+        c.bus.write32(0x0049_98a4, FAKE);
+        c.bus.write32(rec + 8, r.next_u32());
+        c.bus.write32(rec + 0xc, r.next_u32());
+        c.bus.write32(DB + 0x440 + 8, r.next_u32());
+        c.bus.write32(DB + 0x440 + 0xc, r.next_u32());
+        for i in 0..4 {
+            c.bus.write32(list + 4 * i, r.next_u32());
+        }
+        c.bus.write32(fake_v0(0, FAKE).wrapping_add(8), rec);
+        r
+    }
+
+    /// A landing entry: the frame is open (`sp` 0x80 below) and `s2` (the record), `s3` (the
+    /// count), `s4` and `s5` (the list) hold the function's locals.
+    fn spec_landing(c: &mut Cpu, seed: u32, r: &mut Rng) {
+        let sp = (crate::difftest::SP as u64).wrapping_sub(0x80);
+        c.g[SP][0] = sx(sp as u32);
+        c.g[S2][0] = if seed % 4 < 2 {
+            (DB + 0x400) as u64
+        } else {
+            r.next_u32() as u64
+        };
+        c.g[S3][0] = (seed / 4 % 4) as u64;
+        c.g[S4][0] = (DB + 0x440) as u64;
+        c.g[S5][0] = (DB + 0x500) as u64;
+    }
+
+    // Counts 0..3 (`seed / 4 % 4`), the first, a later, or no entry matching (random mask): the
+    // scan's `__uncatch_exception` and `__throw`, or `unexpected()` and its `__throw`.
+    #[test]
+    fn check_eh_spec_matches() {
+        install_eh3_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412b20__generated,
+            check_eh_spec_a,
+            SEEDS,
+            &|c, seed| {
+                spec_fixture(c, seed, 0x1099, 0x0041_2b20);
+                c.g[A0][0] = (seed / 4 % 4) as u64;
+                c.g[A1][0] = (DB + 0x500) as u64;
+            },
+        );
+    }
+
+    #[test]
+    fn check_eh_spec_resume_b98_matches() {
+        install_eh3_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412b20__generated,
+            check_eh_spec_a,
+            40,
+            &|c, seed| {
+                let mut r = spec_fixture(c, seed, 0x109a, 0x0041_2b98);
+                spec_landing(c, seed, &mut r);
+            },
+        );
+    }
+
+    // The catch handler: `s2` equal to the answer of `__start_cp_handler` or not, counts 0..3,
+    // a match in the scan, a match in the `bad_exception` loop (building and throwing it), no
+    // match at all (`terminate()` and its `__throw`).
+    #[test]
+    fn check_eh_spec_resume_ba0_matches() {
+        install_eh3_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412b20__generated,
+            check_eh_spec_a,
+            SEEDS,
+            &|c, seed| {
+                let mut r = spec_fixture(c, seed, 0x109b, 0x0041_2ba0);
+                spec_landing(c, seed, &mut r);
+            },
+        );
+    }
+
+    #[test]
+    fn check_eh_spec_resume_ca0_matches() {
+        install_eh3_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412b20__generated,
+            check_eh_spec_a,
+            40,
+            &|c, seed| {
+                let mut r = spec_fixture(c, seed, 0x109c, 0x0041_2ca0);
+                spec_landing(c, seed, &mut r);
+            },
+        );
+    }
+
+    #[test]
+    fn check_eh_spec_resume_ca8_matches() {
+        install_eh3_fakes();
+        boundary(
+            ssx3_ee::s15::f_00412b20__generated,
+            check_eh_spec_a,
+            40,
+            &|c, seed| {
+                let mut r = spec_fixture(c, seed, 0x109d, 0x0041_2ca8);
+                spec_landing(c, seed, &mut r);
+            },
+        );
+    }
+
+    // ----------------------------------------------------------------- __deregister_frame_info
+
+    // Eight registries (`seed % 8`) over objects A, B, C at DB+0x400/0x440/0x480 (`begin` at
+    // `DB+0x600`; `+0` nonzero means a sorted array to free):
+    //  0 empty: `abort()`           1 head matches, no array     2 head matches, array
+    //  3 second matches, array      4 third matches, no array    5 no match: `abort()`
+    //  6 head matches, array, last  7 second matches, no array
+    // `free` is faked; `abort` runs for real (its syscall is a fake).
+    #[test]
+    fn deregister_frame_info_matches() {
+        install_eh3_fakes();
+        boundary(
+            ssx3_ee::s15::f_00414780__generated,
+            deregister_frame_info_a,
+            160,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x109e, 0x0041_4780);
+                c.bus.write32(FREE_GATE, 1);
+                let begin = DB + 0x600;
+                let obs = [DB + 0x400, DB + 0x440, DB + 0x480];
+                let sc = seed % 8;
+                let (matching, array): (Option<usize>, bool) = match sc {
+                    1 => (Some(0), false),
+                    2 | 6 => (Some(0), true),
+                    3 => (Some(1), true),
+                    4 => (Some(2), false),
+                    7 => (Some(1), false),
+                    _ => (None, false),
+                };
+                for (i, ob) in obs.iter().enumerate() {
+                    let last = i == if sc == 6 { 0 } else { 2 };
+                    let has_array = matching == Some(i) && array;
+                    c.bus.write32(
+                        *ob,
+                        if has_array {
+                            r.next_u32() | 1
+                        } else if matching == Some(i) {
+                            0
+                        } else {
+                            r.next_u32()
+                        },
+                    );
+                    c.bus.write32(
+                        *ob + 8,
+                        if matching == Some(i) {
+                            begin
+                        } else {
+                            begin ^ 4
+                        },
+                    );
+                    c.bus.write32(*ob + 0xc, r.next_u32());
+                    c.bus
+                        .write32(*ob + 0x14, if last { 0 } else { obs[(i + 1) % 3] });
+                }
+                c.bus.write32(OBJECT_LIST, if sc == 0 { 0 } else { obs[0] });
+                c.g[A0][0] = begin as u64;
+            },
+        );
+    }
+
+    // ----------------------------------------------------------------- __frame_state_for
+
+    // The registry holds one object whose sorted array has one FDE covering the query pc; the
+    // real `find_fde`, `extract_cie_info` and `execute_cfa_insn` run. Variants (`seed % 8`):
+    // an FDE that is not found (pc outside), a CIE whose instruction window is empty or holds
+    // advance sleds, with and without the 'z' augmentation (a ULEB128 skip), and a query pc
+    // before / after the instructions' pc.
+    #[test]
+    fn frame_state_for_matches() {
+        boundary(
+            ssx3_ee::s15::f_00414818__generated,
+            frame_state_for_a,
+            96,
+            &|c, seed| {
+                let mut r = eh_machine(c, seed, 0x109f, 0x0041_4818);
+                crate::difftest::fill(c, &mut r, DB + 0x400, 32);
+                crate::difftest::fill(c, &mut r, DB + 0x500, 8);
+                crate::difftest::fill(c, &mut r, DB + 0x600, 16);
+                crate::difftest::fill(c, &mut r, DB + 0x800, 64);
+                c.bus.write32(DB + 0x400, 1);
+                c.bus.write32(DB + 0x404, 0x200000);
+                c.bus.write32(DB + 0x40c, DB + 0x500);
+                c.bus.write32(DB + 0x410, 1);
+                c.bus.write32(DB + 0x414, 0);
+                c.bus.write32(OBJECT_LIST, DB + 0x400);
+                c.bus.write32(DB + 0x500, DB + 0x600);
+                // FDE at DB+0x600: `[0]` steers the end of its instructions, `[+4]` the CIE.
+                let sc = seed % 8;
+                c.bus.write32(DB + 0x600, if sc >= 4 { 0x200 } else { 0 });
+                c.bus.write32(
+                    DB + 0x604,
+                    if sc >= 4 {
+                        0xffff_ff0d
+                    } else {
+                        (DB + 0x600).wrapping_sub(0x100)
+                    },
+                );
+                c.bus.write32(DB + 0x608, 0x180000);
+                c.bus.write32(DB + 0x60c, 0x100);
+                // The FDE's instructions: advance_loc(1) opcodes only (valid, no registers), after
+                // the augmentation length byte when there is a 'z' augmentation.
+                for i in 0..0x30u32 {
+                    c.bus.write8(DB + 0x610 + i, 0x41);
+                }
+                if sc >= 4 {
+                    // CIE at DB+0x6f7.. with a 'z' augmentation and a sled of advance_loc(1).
+                    c.bus.write8(DB + 0x700, 0x7a);
+                    c.bus.write8(DB + 0x701, 0x01);
+                    c.bus.write8(DB + 0x702, 0x00);
+                    for i in 0..0x200u32 {
+                        c.bus.write8(DB + 0x703 + i, 0x41);
+                    }
+                    c.bus.write32(DB + 0x6f7, 0x100);
+                    c.bus.write8(DB + 0x610, (sc % 2) as u8);
+                }
+                c.g[A0][0] = match sc % 4 {
+                    3 => 0x180010,
+                    2 => 0x7fffff,
+                    _ => 0x180000,
+                };
+                c.g[A1][0] = (DB + 0x800) as u64;
+            },
+        );
+    }
+
+    // ----------------------------------------------------------------- __throw / __rethrow
+
+    /// What a landing sees: the registers the stub reads (`a0` handler, `v1` adjustment, `v0`
+    /// context), `sp`, `ra`, `pc`, the callee-saved registers and `f20..f31`, dumped to RAM.
+    fn land_dump(c: &mut Cpu) {
+        let regs = [V0, V1, A0, SP, RA, S0, S1, S2, S3, S4, S5, S6, S7, FP];
+        for (i, r) in regs.iter().enumerate() {
+            c.bus.write64(DB + 0xe00 + 8 * i as u32, c.g[*r][0]);
+        }
+        c.bus.write32(DB + 0xe80, c.pc);
+        for n in 20..32usize {
+            c.bus.write32(DB + 0xe84 + 4 * (n as u32 - 20), c.f[n]);
+        }
+    }
+    fn throw_old(c: &mut Cpu) {
+        ssx3_ee::s15::f_00410f48__generated(c);
+        land_dump(c);
+    }
+    fn throw_new(c: &mut Cpu) {
+        throw_a(c);
+        land_dump(c);
+    }
+    fn rethrow_old(c: &mut Cpu) {
+        ssx3_ee::s15::f_00411128__generated(c);
+        land_dump(c);
+    }
+    fn rethrow_new(c: &mut Cpu) {
+        rethrow_a(c);
+        land_dump(c);
+    }
+
+    /// The throw fixture (`seed % 7`): the context's handler word zero (`terminate()` first) for
+    /// 0, no frame state (`terminate()`, then the null state) for 1, else the normal path; the
+    /// answered state and handler random, the throw frame's saved `s0` rewritten by the fake
+    /// `throw_helper`. `bias` is 0x10 for `__rethrow`.
+    fn throw_fixture2(c: &mut Cpu, seed: u32, salt: u64, pc: u32, bias: u32) -> Rng {
+        let mut r = eh_machine(c, seed, salt, pc);
+        let ctx = fake_v0(0, FAKE);
+        let sc = seed % 7;
+        c.bus
+            .write32(ctx + 8, if sc == 0 { 0 } else { r.next_u32() | 1 });
+        let state = DB + 0x1000;
+        let state2 = DB + 0x1400;
+        crate::difftest::fill(c, &mut r, state, 0xc0);
+        crate::difftest::fill(c, &mut r, state2, 0xc0);
+        c.bus.write32(GATE, GATE_ON);
+        c.bus.write32(FSF_RESULT, if sc == 1 { 0 } else { state });
+        c.bus.write32(G_THELP, 1);
+        c.bus.write32(A_USTATE, state2);
+        c.bus.write32(A_HANDLER, r.next_u32() | 1);
+        c.bus.write32(A_BIAS, bias);
+        c.bus.write32(A_SLOT, r.next_u32());
+        c.bus.write32(TERM_GATE, 1);
+        r
+    }
+
+    #[test]
+    fn throw_matches() {
+        install_eh3_fakes();
+        boundary(throw_old, throw_new, 56, &|c, seed| {
+            throw_fixture2(c, seed, 0x10a0, 0x0041_0f48, 0);
+        });
+    }
+
+    #[test]
+    fn rethrow_matches() {
+        install_eh3_fakes();
+        boundary(rethrow_old, rethrow_new, 56, &|c, seed| {
+            let mut r = throw_fixture2(c, seed, 0x10a1, 0x0041_1128, 0x10);
+            c.g[A0][0] = r.next_u32() as u64;
+        });
     }
 }

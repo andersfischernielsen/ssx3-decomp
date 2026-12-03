@@ -566,11 +566,6 @@ pub(crate) mod callee {
         f: ee::s00::ComputerActorRider_ThinkWipeout,
     };
 
-    pub const VFPRINTF_R: Callee = Callee {
-        addr: 0x0041_b728,
-        f: ee::s15::_vfprintf_r,
-    };
-
     pub const VFIPRINTF_R: Callee = Callee {
         addr: 0x0041_ca70,
         f: ee::s15::_vfiprintf_r,
