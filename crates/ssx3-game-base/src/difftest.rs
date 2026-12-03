@@ -715,5 +715,33 @@ pub fn same_call(old: &[u64; 7], typed: &[u64; 7]) -> bool {
             o == t
         }
     };
-    old[0] == typed[0] && old[5..] == typed[5..] && (1..=used).all(|i| same(old[i], typed[i]))
+    let ok =
+        old[0] == typed[0] && old[5..] == typed[5..] && (1..=used).all(|i| same(old[i], typed[i]));
+    if ok {
+        audit_dropped_args(old, used);
+    }
+    ok
+}
+
+/// Audit aid: with `SSX3_DIFF_ARGS_AUDIT=<file>`, append `target register old-value` for every
+/// argument register past the typed side's last one that the old body left nonzero. Most are
+/// stale values the callee ignores; the ones it reads are arguments the typed side dropped.
+fn audit_dropped_args(old: &[u64; 7], used: usize) {
+    let Some(path) = std::env::var_os("SSX3_DIFF_ARGS_AUDIT") else {
+        return;
+    };
+    let lines: String = (used + 1..=4)
+        .filter(|&i| old[i] as u32 != 0)
+        .map(|i| format!("{:08x} a{} {:x}\n", old[0] as u32, i - 1, old[i] as u32))
+        .collect();
+    if !lines.is_empty() {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = f.write_all(lines.as_bytes());
+        }
+    }
 }

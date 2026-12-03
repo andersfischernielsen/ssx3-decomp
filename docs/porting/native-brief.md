@@ -158,3 +158,12 @@ kernel services the function no longer uses, and anything uncertain.
   forever (`LunoVM_Execute`).
 - **Recursive fixtures must be real trees**, and values the old body compares as 64-bit must be
   sign-extended in the fixture.
+- **A stack buffer handed to a callee must be as large as the old frame gave it.** Fakes do not
+  write through their pointer arguments, so a short buffer never overflows in a test; in the game
+  the callee's last word lands on the caller's saved `ra` (`ScriptMovie_Open` gave
+  `Player_InitOpenParams` 0x20 bytes, which writes `1.0f` at `+0x20`: the job returned to
+  0x3f800000). Take the size from the old body's frame (`sp` up to its lowest register save).
+- **Orchestrator audit for dropped arguments:** run a crate's tests with
+  `SSX3_DIFF_ARGS_AUDIT=<file>` (every call where the old body left a nonzero `a1`..`a3` the
+  typed side did not pass), then check which of those callees really read the register
+  (disassembly, or Ghidra's parameter list; varargs functions read what the format asks for).

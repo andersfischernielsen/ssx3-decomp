@@ -140,7 +140,7 @@ const PLAYER_END_STATUS: u32 = 0x0;
 const PLAYER_PAUSED: u32 = 0x8;
 
 // The open parameters (on the stack, set up by `InitOpenParams`, then partly overwritten).
-const PARAMS_SIZE: u32 = 0x20;
+const PARAMS_SIZE: u32 = 0x30;
 const PARAM_FILE_NAME: u32 = 0x0;
 const PARAM_SOUND_ON: u32 = 0x8;
 const PARAM_FULL_SCREEN: u32 = 0xc;

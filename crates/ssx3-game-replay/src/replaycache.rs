@@ -2908,10 +2908,11 @@ pub fn replay_on_rider_wipeout(c: &mut Cpu, replay: u32, key: u32, data: u32) ->
     Ok(())
 }
 
-/// `void Replay_BeginHighlight(replay, slot, id)` (0x270b88): start the highlight in `slot`
-/// (`+0x494 + slot * 0xb4`, with the snapshot at `+0x3b4`) unless the replay is recording (the
-/// state word) or the slot is busy (its word at `+0xb0`).
-pub fn replay_begin_highlight(c: &mut Cpu, replay: u32, slot: u32) -> R<()> {
+/// `void Replay_BeginHighlight(replay, slot, data)` (0x270b88): start the highlight in `slot`
+/// (`+0x494 + slot * 0xb4`, with the snapshot at `+0x3b4`; `HighlightSlot_Begin` copies 0xac
+/// bytes of `data` into it) unless the replay is recording (the state word) or the slot is busy
+/// (its word at `+0xb0`). The old body leaves `a3` = `replay` for the callee.
+pub fn replay_begin_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32) -> R<()> {
     if rd32(c, replay.wrapping_add(R_STATE)) != 0 {
         return Ok(());
     }
@@ -2923,7 +2924,12 @@ pub fn replay_begin_highlight(c: &mut Cpu, replay: u32, slot: u32) -> R<()> {
     gcall(
         c,
         REPLAY_HIGHLIGHT_SLOT_BEGIN,
-        [replay.wrapping_add(off).wrapping_add(R_SLOTS), snapshot],
+        [
+            replay.wrapping_add(off).wrapping_add(R_SLOTS),
+            snapshot,
+            data,
+            replay,
+        ],
     )?;
     Ok(())
 }
@@ -3359,8 +3365,8 @@ adapter!(a5_on_rider_wipeout, |c| {
     replay_on_rider_wipeout(c, a, b, d).map(|_| 0)
 });
 adapter!(a5_begin_highlight, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    replay_begin_highlight(c, a, b).map(|_| 0)
+    let (a, b, d) = (arg(c, 0), arg(c, 1), arg(c, 2));
+    replay_begin_highlight(c, a, b, d).map(|_| 0)
 });
 adapter!(a5_ramp_track_update, |c| {
     let (a, b) = (arg(c, 0), arg(c, 1));
