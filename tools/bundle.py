@@ -26,9 +26,10 @@ files (PAD0.000, PAD1.000) and all-zero sectors, about 2.4 GB. The result
 plays from anywhere: no ISO, no repository. Saves and settings go to the
 user's data folder (see `ssx3_core::platform_paths::save_dir`).
 
-The build needs the generated code (built from your game, not in git), so
-it can only be made on a machine that has it. The output contains the game:
-it is for your own use, do not distribute it.
+A play build needs nothing generated from the disc, so no full setup is
+run: only the stub crates have to exist for cargo to load the workspace,
+and the disc is checked as the USA release before it is packed. The
+output contains the game: it is for your own use, do not distribute it.
 """
 import argparse
 import os
@@ -234,11 +235,13 @@ def main():
     system = platform.system()
     if system not in ("Darwin", "Linux", "Windows"):
         sys.exit(f"unsupported OS {system}")
-    # A fresh checkout: the one-time setup first (the generated game).
+    # A play build needs nothing generated from the disc: the executable and
+    # the data come from the pack at run time, and the generated EE, VU and
+    # IOP code serves only the reference and emulated paths. Only the stub
+    # crates are set up; the disc is still checked as the USA release.
     import setup
-    if not setup.is_set_up():
-        print("setup: generated/ is missing: running tools/setup.py first")
-        setup.main(["--iso", a.iso])
+    setup.check_iso(a.iso)
+    setup.main(["--stubs-only"])
     make_pack(a.iso, pack)
     icons = os.path.join(ROOT, "target", "bundle", "icon")
     make_icons(a.iso, icons)
