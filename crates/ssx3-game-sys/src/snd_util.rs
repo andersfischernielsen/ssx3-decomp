@@ -505,14 +505,7 @@ pub fn bank_is_in_use(c: &mut Cpu, bank: u32) -> R<i32> {
 /// invalid or has no patch; else, under the lock, parses the stream header into `info`/`track`
 /// (`SND_ParseStreamHeader`), frees the track buffers (count at `info + 2`; slots at `track +
 /// 0x18`, their sizes at `+0x30`) and returns 0.
-pub fn get_sound_info(
-    c: &mut Cpu,
-    bank: u32,
-    a1: u32,
-    info: u32,
-    track: u32,
-    t0: u32,
-) -> R<i32> {
+pub fn get_sound_info(c: &mut Cpu, bank: u32, a1: u32, info: u32, track: u32, t0: u32) -> R<i32> {
     if (gcall(c, BANK_VALIDATE, [bank])? as i32) < 0 {
         return Ok(-8);
     }
@@ -1587,38 +1580,32 @@ mod tests {
     /// invalid and valid handles; zero to eight cursors.
     #[test]
     fn channel_key_off_boundary() {
-        run(
-            old_key_off,
-            new_key_off,
-            0x003c_7138,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                chans(c, r);
-                for i in 0..8 {
-                    let ch = CHANS + i * CH_SIZE;
-                    put8(c, ch + CH_ENV_SEGMENT, pick(r, &[0, 1, 2, 5, 0x7f, 0xff]));
-                    put8(
-                        c,
-                        ch + CH_RELEASE_SEGMENT,
-                        pick(r, &[0, 1, 2, 3, 0x7f, 0x80, 0xff]),
-                    );
-                    put32(c, ch + CH_ENV_TABLE, ENV);
-                }
-                for i in 0..0x100 {
-                    let w = if i % 2 == 0 {
-                        pick(r, &[0, 1, 100, 0xffff_fff0, 7])
-                    } else {
-                        r.next_u32()
-                    };
-                    put32(c, ENV + 4 * i, w);
-                }
-                ans(c, K_HANDLE, [pick(r, &[0xffff_ffff, 0, 3, 5]); 4]);
-                ans(c, K_STOP_VOICES, [r.next_u32(); 4]);
-                next_script(c, r, 8);
-                args(c, &[r.next_u32()]);
-            },
-        );
+        run(old_key_off, new_key_off, 0x003c_7138, SEEDS, &|c, r, _| {
+            arm(c);
+            chans(c, r);
+            for i in 0..8 {
+                let ch = CHANS + i * CH_SIZE;
+                put8(c, ch + CH_ENV_SEGMENT, pick(r, &[0, 1, 2, 5, 0x7f, 0xff]));
+                put8(
+                    c,
+                    ch + CH_RELEASE_SEGMENT,
+                    pick(r, &[0, 1, 2, 3, 0x7f, 0x80, 0xff]),
+                );
+                put32(c, ch + CH_ENV_TABLE, ENV);
+            }
+            for i in 0..0x100 {
+                let w = if i % 2 == 0 {
+                    pick(r, &[0, 1, 100, 0xffff_fff0, 7])
+                } else {
+                    r.next_u32()
+                };
+                put32(c, ENV + 4 * i, w);
+            }
+            ans(c, K_HANDLE, [pick(r, &[0xffff_ffff, 0, 3, 5]); 4]);
+            ans(c, K_STOP_VOICES, [r.next_u32(); 4]);
+            next_script(c, r, 8);
+            args(c, &[r.next_u32()]);
+        });
     }
 
     /// Rates and delays including negative delays (rounded toward zero), 0 and tiny ones; the
@@ -1656,41 +1643,35 @@ mod tests {
     /// Negative, zero, small, perfect-square and ordinary inputs (the counting loop).
     #[test]
     fn isqrt_boundary() {
-        run(
-            old_isqrt,
-            new_isqrt,
-            0x003c_fb68,
-            SEEDS,
-            &|c, r, _| {
-                let big = r.next_u32() % 3_000_000;
-                let n = pick(
-                    r,
-                    &[
-                        0xffff_ff00,
-                        0xffff_ffff,
-                        0,
-                        1,
-                        2,
-                        3,
-                        4,
-                        5,
-                        15,
-                        16,
-                        17,
-                        99,
-                        100,
-                        255,
-                        256,
-                        65535,
-                        65536,
-                        100_000,
-                        1_000_000,
-                        big,
-                    ],
-                );
-                args(c, &[n]);
-            },
-        );
+        run(old_isqrt, new_isqrt, 0x003c_fb68, SEEDS, &|c, r, _| {
+            let big = r.next_u32() % 3_000_000;
+            let n = pick(
+                r,
+                &[
+                    0xffff_ff00,
+                    0xffff_ffff,
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    15,
+                    16,
+                    17,
+                    99,
+                    100,
+                    255,
+                    256,
+                    65535,
+                    65536,
+                    100_000,
+                    1_000_000,
+                    big,
+                ],
+            );
+            args(c, &[n]);
+        });
     }
 
     /// Durations and rates giving counts below 3 (clamped), primes, composites and larger
@@ -1832,7 +1813,11 @@ mod tests {
                     let ch = CHANS + i * CH_SIZE;
                     let any = r.next_u32();
                     put32(c, ch + CH_PLAYING, pick(r, &[0xffff_fffd, 0, 0, 5]));
-                    put32(c, ch + CH_END, pick(r, &[0, 1000, 100_000, 0x7fff_0000, any]));
+                    put32(
+                        c,
+                        ch + CH_END,
+                        pick(r, &[0, 1000, 100_000, 0x7fff_0000, any]),
+                    );
                     put16(c, ch + CH_PITCH, pick(r, &[0, 1, 0x1000, 0x2000, 0xffff]));
                     put16(
                         c,

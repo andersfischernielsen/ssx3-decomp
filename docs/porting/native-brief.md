@@ -116,3 +116,23 @@ kernel services the function no longer uses, and anything uncertain.
   after it. A loop over guest state only the game changes (a list walk) needs no time.
 - **`SP` in a sys test module is the difftest stack constant** (`crate::difftest::SP`, a `u32`),
   not the register index: write `c.g[ssx3_ee_rt::cpu::reg::SP]` there.
+- **Jump tables and other `.rodata` the old body reads are zero in the test machine.** A
+  generated body that dispatches through a table then "calls" pc 0 (`old: [0, ...]` in the
+  call log). Write the table words from `orig/SLUS_207.72` into the fixture (or load the image
+  with `fakes::elf_image`), and keep fixture tables inside their real extent: a write past the
+  end lands in the next table the old body reads.
+- **Stack words the old body reads but never writes** (stale `done` flags, a soft-float
+  helper's scratch) differ between the old frame and the typed one: zero the stack window in
+  the fixture, so both sides read the same thing, instead of copying the garbage.
+- **Plain `lw`/`sw`/`lh`/`sh` on an unaligned address faults on the PS2.** Keep fixture
+  pointers aligned wherever the old body uses plain loads and stores; only `lwl`/`lwr`/`ldl`/
+  `ldr` paths take unaligned pointers.
+- **Leftover FPU registers are not outputs.** When a fake callee returns a float, give it a
+  result that depends on its arguments; otherwise the old body stores whatever its own
+  constants left in `f0`, and the test compares register leftovers.
+- **Native paths come first.** If the code being replaced went through a hook (`sif_rpc`,
+  `kick`, ...) before falling back to a guest stub, the typed body keeps that order; the
+  boundary test then sets the hook to answer `None` for the stub path, and a second test checks
+  the hook path.
+- **`a(c, b(c))` does not compile** (two mutable borrows of `c`): read into a local first.
+

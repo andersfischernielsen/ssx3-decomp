@@ -809,7 +809,6 @@ pub(crate) mod tests {
 
     // ---------------------------------------------------------- __ieee754_logf
 
-
     // -------------------------------------------------------------- __adddf3
 
     pub(crate) use crate::game::object::debouncenode::crowd_man3d_save_state;

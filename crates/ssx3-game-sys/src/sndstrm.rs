@@ -1482,10 +1482,12 @@ pub fn calc_mem_size(c: &mut Cpu, max_requests: u32, max_chunks: u32) -> Result<
     Ok(base.wrapping_add(slot))
 }
 
-/// `int SNDSTRM_overhead(int maxRequests)` (0x3b7b00, `SNDSTRM_CalcMemSizeEx`): the stream
-/// memory plus the stream file queue's (`StreamFile_CalcMemSize(maxRequests + 2, 1, 1)`).
-pub fn calc_mem_size_ex(c: &mut Cpu, max_requests: u32) -> Result<u32, Unwound> {
-    let streams = gcall(c, CALC_MEM_SIZE, [max_requests])?;
+/// `int SNDSTRM_overhead(int maxRequests, int maxChunks)` (0x3b7b00, `SNDSTRM_CalcMemSizeEx`):
+/// the stream memory (`SNDSTRM_CalcMemSize(maxRequests, maxChunks)`: the old body leaves the
+/// chunk count in `a1` for it) plus the stream file queue's
+/// (`StreamFile_CalcMemSize(maxRequests + 2, 1, 1)`).
+pub fn calc_mem_size_ex(c: &mut Cpu, max_requests: u32, max_chunks: u32) -> Result<u32, Unwound> {
+    let streams = gcall(c, CALC_MEM_SIZE, [max_requests, max_chunks])?;
     let files = gcall(
         c,
         STREAM_CALC_MEM_SIZE,
@@ -2311,8 +2313,8 @@ fn adapt_calc_mem_size(c: &mut Cpu) {
 }
 
 fn adapt_calc_mem_size_ex(c: &mut Cpu) {
-    let requests = arg(c, 0);
-    guest_ret(c, |c| calc_mem_size_ex(c, requests).map(Some));
+    let (requests, chunks) = (arg(c, 0), arg(c, 1));
+    guest_ret(c, |c| calc_mem_size_ex(c, requests, chunks).map(Some));
 }
 
 fn adapt_parse_header(c: &mut Cpu) {
@@ -2376,7 +2378,9 @@ fn adapt_open(c: &mut Cpu) {
         arg(c, 5),
         arg(c, 6),
     ];
-    guest_ret(c, |c| open(c, a[0], a[1], a[2], a[3], a[4], a[5], a[6]).map(Some));
+    guest_ret(c, |c| {
+        open(c, a[0], a[1], a[2], a[3], a[4], a[5], a[6]).map(Some)
+    });
 }
 
 fn adapt_create(c: &mut Cpu) {
@@ -3831,6 +3835,8 @@ mod tests {
         |c: &mut Cpu, seed: u32| {
             let mut r = base2(c, seed, 0x003b_7b00);
             set_arg(c, 0, if seed % 3 == 0 { r.next_u32() } else { seed });
+            // The chunk count passes through to `SNDSTRM_CalcMemSize`.
+            set_arg(c, 1, 1 + r.next_u32() % 400);
         }
     );
 
@@ -4151,21 +4157,36 @@ mod tests {
             }
             let offs = [0u32, 0x40, 0x100];
             let stubs = [
-                if (seed / 28) % 5 == 4 { -3i32 as u32 } else { 0 },
+                if (seed / 28) % 5 == 4 {
+                    -3i32 as u32
+                } else {
+                    0
+                },
                 0,
             ];
             script3(c, ALLOC_SLOT_STUB, &[stubs[0]]);
             script3(
                 c,
                 SLOT_MEM_STUB,
-                &[offs[((seed / 28) % 3) as usize], offs[((seed / 84) % 3) as usize]],
+                &[
+                    offs[((seed / 28) % 3) as usize],
+                    offs[((seed / 84) % 3) as usize],
+                ],
             );
             fill(c, &mut r, BUF, 0x40);
             set_arg(c, 0, r.next_u32());
             set_arg(c, 1, r.next_u32());
             set_arg(c, 2, r.next_u32());
             set_arg(c, 3, BUF);
-            set_arg(c, 4, if seed % 5 == 0 { r.next_u32() } else { 0x1000 + seed * 0x20 });
+            set_arg(
+                c,
+                4,
+                if seed % 5 == 0 {
+                    r.next_u32()
+                } else {
+                    0x1000 + seed * 0x20
+                },
+            );
         }
     );
 
@@ -4221,7 +4242,11 @@ mod tests {
                 _ => (seed / 11) % 4,
             };
             script3(c, ALLOC_SLOT, &[packet]);
-            script3(c, STREAM_CREATE, &[if (seed / 3) % 4 == 0 { 0 } else { 0x1234_5670 }]);
+            script3(
+                c,
+                STREAM_CREATE,
+                &[if (seed / 3) % 4 == 0 { 0 } else { 0x1234_5670 }],
+            );
             script3(c, COUNT_OPEN, &[(seed / 9) % 3]);
             script3(
                 c,
@@ -4269,10 +4294,18 @@ mod tests {
             script3(c, GET_STREAM, &[if seed % 12 == 0 { 0 } else { STM }]);
             put(c, STM + ST_VOICE, if seed % 2 == 0 { 3 } else { u32::MAX });
             put8(c, STM + ST_BORROWED, u8::from((seed / 2) % 2 == 0));
-            put(c, STM + ST_NEWSA_PTS, if (seed / 4) % 3 == 0 { 0 } else { BUF });
+            put(
+                c,
+                STM + ST_NEWSA_PTS,
+                if (seed / 4) % 3 == 0 { 0 } else { BUF },
+            );
             put(c, STM + ST_NEWSA_PTS + 4, BUF + 0x10);
             put(c, STM + ST_NEWSA_PTS + 8, BUF + 0x20);
-            put8(c, STM + ST_NEWSF_CHANNELS, [0u8, 1, 3][((seed / 12) % 3) as usize]);
+            put8(
+                c,
+                STM + ST_NEWSF_CHANNELS,
+                [0u8, 1, 3][((seed / 12) % 3) as usize],
+            );
             let queued: &[u32] = match (seed / 36) % 3 {
                 0 => &[0],
                 1 => &[REQ, 0],

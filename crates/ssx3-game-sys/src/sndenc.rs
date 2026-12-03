@@ -201,7 +201,12 @@ fn wb(c: &mut Cpu, a: u32, v: u32) {
 
 fn ld4(c: &mut Cpu, a: u32) -> V {
     let v = c.bus.read128(a);
-    [v as u32, (v >> 32) as u32, (v >> 64) as u32, (v >> 96) as u32]
+    [
+        v as u32,
+        (v >> 32) as u32,
+        (v >> 64) as u32,
+        (v >> 96) as u32,
+    ]
 }
 
 fn st4(c: &mut Cpu, a: u32, v: V) {
@@ -1042,14 +1047,11 @@ pub fn sndenc_filter_stage1(c: &mut Cpu, buf: u32) {
     let mut fwd = buf;
     let mut bwd = buf.wrapping_add(0x1f0);
     for _ in 0..4 {
-        let hi: [V; 4] =
-            std::array::from_fn(|k| ld4(c, fwd.wrapping_add(0x200 + 0x10 * k as u32)));
-        let lo: [V; 4] =
-            std::array::from_fn(|k| ld4(c, bwd.wrapping_add(0x1d0 + 0x10 * k as u32)));
+        let hi: [V; 4] = std::array::from_fn(|k| ld4(c, fwd.wrapping_add(0x200 + 0x10 * k as u32)));
+        let lo: [V; 4] = std::array::from_fn(|k| ld4(c, bwd.wrapping_add(0x1d0 + 0x10 * k as u32)));
         let a: [V; 4] = std::array::from_fn(|k| ld4(c, fwd.wrapping_add(0x10 * k as u32)));
-        let b: [V; 4] = std::array::from_fn(|k| {
-            ld4(c, bwd.wrapping_sub(0x30).wrapping_add(0x10 * k as u32))
-        });
+        let b: [V; 4] =
+            std::array::from_fn(|k| ld4(c, bwd.wrapping_sub(0x30).wrapping_add(0x10 * k as u32)));
         let s: [V; 4] = std::array::from_fn(|k| vadd(hi[k], lo[3 - k]));
         let new_a: [V; 4] = std::array::from_fn(|k| vsub(vsub(a[k], b[3 - k]), s[k]));
         let new_b: [V; 4] = std::array::from_fn(|k| vsub(vsub(b[3 - k], a[k]), s[k]));
@@ -1403,7 +1405,11 @@ pub fn sndenc_filter_stage6(c: &mut Cpu, src: u32, coef: u32) {
         for j in 0..4usize {
             let s = vmulb(q[2 * j + 1], k, 0);
             st4(c, at.wrapping_add(0x20 * j as u32), vadd(q[2 * j], s));
-            st4(c, at.wrapping_add(0x20 * j as u32 + 0x10), vsub(q[2 * j], s));
+            st4(
+                c,
+                at.wrapping_add(0x20 * j as u32 + 0x10),
+                vsub(q[2 * j], s),
+            );
         }
     }
 }
@@ -1783,7 +1789,6 @@ fn a_encode_lfe(c: &mut Cpu) {
     let r = sndenc_encode_lfe(c, arg(c, 0), arg(c, 1), arg(c, 2));
     done_void(c, ra, r);
 }
-
 
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -2603,7 +2608,11 @@ mod tests {
                 let pos = r.next_u32() % 0x4000;
                 let pos = if seed / 12 % 3 == 0 { pos & !7 } else { pos };
                 c.bus.write16(ST + ST_BITPOS, pos as u16);
-                let v = if seed / 12 % 2 == 0 { r.next_u32() } else { u32::MAX };
+                let v = if seed / 12 % 2 == 0 {
+                    r.next_u32()
+                } else {
+                    u32::MAX
+                };
                 args(c, &[v, n as u32]);
             },
         );

@@ -28,7 +28,7 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::cpu::{sx, SifRpc};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
@@ -4933,6 +4933,12 @@ pub fn iop_upload_wait(c: &mut Cpu, handle: u32) -> R<u32> {
 /// scanline of machine time per round, a halt after about a second) and start it
 /// (`sceSifSetDma`), keeping the new id. `nonblocking` takes the interrupt-context stubs.
 pub fn sif_set_dma(c: &mut Cpu, src: u32, dst: u32, size: u32, nonblocking: u32) -> R<()> {
+    // The native sound driver takes the transfer at once (no cache flush, no wait for the
+    // previous one, no SIF stub); the stubs below are for a machine without it (the tests).
+    if let Some([id, ..]) = (c.hooks.sif_rpc)(c, SifRpc::Dma { src, dst, size }) {
+        wr32(c, k4::SIF_LAST_ID, id);
+        return Ok(());
+    }
     framed(c, 0x10, |c, t| {
         wr32(c, t, src);
         wr32(c, t + 8, size);
@@ -8381,6 +8387,8 @@ mod tests {
             400,
             &|c, r, _| {
                 arm4(c);
+                // No native sound driver: the SIF stubs path.
+                c.hooks.sif_rpc = |_, _| None;
                 put32(c, STAT_N, 0);
                 put32(c, STAT_K, pick(r, &[0, 1, 3]));
                 put32(c, k4::SIF_LAST_ID, r.next_u32());
@@ -8395,6 +8403,21 @@ mod tests {
                 );
             },
         );
+    }
+
+    /// With the native sound driver the transfer goes through the hook: its id is the last
+    /// DMA id, and no stub is called.
+    #[test]
+    fn sif_set_dma_native_driver() {
+        let mut c = crate::difftest::fresh();
+        c.hooks.sif_rpc = |_, rpc| match rpc {
+            SifRpc::Dma { src, dst, size } if (src, dst, size) == (0x1000, 0x2000, 0x40) => {
+                Some([7, 0, 0])
+            }
+            _ => None,
+        };
+        sif_set_dma(&mut c, 0x1000, 0x2000, 0x40, 0).unwrap();
+        assert_eq!(c.bus.read32(k4::SIF_LAST_ID), 7);
     }
 
     /// Nested and not; busy and idle; queued counts 0, 1, 0x7f and (negative) 0x80, 0xff.

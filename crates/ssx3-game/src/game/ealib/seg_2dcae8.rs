@@ -86,23 +86,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- StreamFile_OnClose
 
-    pub(crate) use crate::game::sound::soundsys::tests::OC371_SEQ;
-
-    /// Script a sequence of `v0` for calls to `target` (the last value
-    /// repeats; at most 8; two sequences).
-    pub(crate) fn oc371_sequence(c: &mut Cpu, target: u32, values: &[u32]) {
-        let mut seq = OC371_SEQ;
-        if c.bus.read32(seq) != 0 && c.bus.read32(seq) != target {
-            seq += 0x40;
-        }
-        c.bus.write32(seq, target);
-        c.bus.write32(seq + 4, 0);
-        c.bus.write32(seq + 8, values.len().min(8) as u32);
-        for (i, v) in values.iter().take(8).enumerate() {
-            c.bus.write32(seq + 0x10 + 4 * i as u32, *v);
-        }
-    }
-
     use crate::difftest::fakes;
 
     pub(crate) use crate::game::ui::uitext::tests::OC445_CTRL;

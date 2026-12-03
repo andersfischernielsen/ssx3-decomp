@@ -93,7 +93,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-
     /// `size_t strlen(const char*)` (`a0` in, `v0` out).
     pub const STRLEN: Callee = Callee {
         addr: 0x0041_6810,
@@ -18157,6 +18156,4 @@ pub(crate) mod tests {
             },
         );
     }
-
-
 }

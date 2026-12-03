@@ -22,7 +22,7 @@ use crate::abi::{arg, ret, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::cpu::{sx, SifRpc};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
@@ -321,14 +321,7 @@ pub fn register_utk_decoders(c: &mut Cpu) {
 /// record from `SND_GetFxParams(bus, kind)` (a halfword, and words at `+4` and `+8`) and is
 /// applied by `SND_ApplyGroupEffect_Wrapper`; then `SND_SetFxSend` sets the send level (0 when
 /// `rec_a` is 0). Returns 0.
-pub fn set_fx(
-    c: &mut Cpu,
-    flags: u32,
-    level: u32,
-    rec_a: u32,
-    rec_b: u32,
-    rec_c: u32,
-) -> R<u32> {
+pub fn set_fx(c: &mut Cpu, flags: u32, level: u32, rec_a: u32, rec_b: u32, rec_c: u32) -> R<u32> {
     let kinds = if flags & FX_KINDS != 0 {
         flags
     } else {
@@ -650,6 +643,10 @@ pub fn sif_dma_start_next(c: &mut Cpu, nonblocking: u32) -> R<()> {
     wr16(c, SIF_PACKET + 0x22, priority);
     // The command's fifth and sixth arguments (`sceSifSendCmd(cmd, packet, size, src, dest,
     // dsize)`) are zero.
+    // The native sound driver answers the command directly (no packet over the SIF).
+    if (c.hooks.sif_rpc)(c, SifRpc::UserCmd { packet: SIF_PACKET }).is_some() {
+        return Ok(());
+    }
     c.g[T0][0] = 0;
     c.g[T1][0] = 0;
     let send = if nonblocking == 0 {
@@ -1040,11 +1037,7 @@ mod tests {
     fake_word!(fake_unlock, ssx3_ee::s13::f_003b58d8__generated, ANSWER);
     fake_word!(fake_spu_volume, ssx3_ee::s13::f_003c36c8__generated, ANSWER);
     fake_word!(fake_aux, ssx3_ee::s13::f_003b88c8__generated, ANSWER);
-    fake_word!(
-        fake_handle,
-        ssx3_ee::s13::f_003ba6e8__generated,
-        ANS_HANDLE
-    );
+    fake_word!(fake_handle, ssx3_ee::s13::f_003ba6e8__generated, ANS_HANDLE);
     fake_word!(fake_fx_enable, ssx3_ee::s13::f_003c2ec8__generated, ANSWER);
     fake_word!(fake_stop, ssx3_ee::s13::f_003b89e0__generated, ANSWER);
     fake_word!(fake_lowpass, ssx3_ee::s13::f_003c3178__generated, ANSWER);
@@ -1064,7 +1057,11 @@ mod tests {
     /// `SND_GetFxParams(bus, kind)`: a record of its own per kind (`RECS + (kind << 4)`).
     fn fake_get_fx(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_fx), ssx3_ee::s13::f_003b8218__generated);
+            return fall_back(
+                c,
+                prev_cell(fake_get_fx),
+                ssx3_ee::s13::f_003b8218__generated,
+            );
         }
         let kind = c.g[A1][0] as u32;
         c.g[V0][0] = sx(RECS.wrapping_add(kind << 4));
@@ -1122,7 +1119,11 @@ mod tests {
     /// script word.
     fn fake_queue(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_queue), ssx3_ee::s13::f_003c4668__generated);
+            return fall_back(
+                c,
+                prev_cell(fake_queue),
+                ssx3_ee::s13::f_003c4668__generated,
+            );
         }
         let q = c.bus.read8(SYNC + SY_QUEUED);
         c.bus.write8(SYNC + SY_QUEUED, q.wrapping_add(3));
@@ -1187,7 +1188,11 @@ mod tests {
 
     /// The scripted answers of `SND_NextHandleChannel` and the handle's channel.
     fn cursor_script(c: &mut Cpu, r: &mut Rng) {
-        put32(c, ANS_HANDLE, pick(r, &[0xffff_ffff, 0x8000_0000, 0, 3, 100]));
+        put32(
+            c,
+            ANS_HANDLE,
+            pick(r, &[0xffff_ffff, 0x8000_0000, 0, 3, 100]),
+        );
         put32(c, NEXT_N, 0);
         put32(c, NEXT_K, r.next_u32() % 5);
         for i in 0..8 {
@@ -1571,18 +1576,12 @@ mod tests {
     /// call.
     #[test]
     fn restore_spr_dma_boundary() {
-        run(
-            restore_old,
-            restore_new,
-            0x003c_0a60,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, SYNC + 0x1a00, 0x200 / 4);
-                let ptr = r.next_u32();
-                put32(c, SPR_BUF_PTR, ptr);
-            },
-        );
+        run(restore_old, restore_new, 0x003c_0a60, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, SYNC + 0x1a00, 0x200 / 4);
+            let ptr = r.next_u32();
+            put32(c, SPR_BUF_PTR, ptr);
+        });
     }
 
     // --- SIF DMA queue. ------------------------------------------------------------------------
@@ -1684,7 +1683,17 @@ mod tests {
                 put8(c, SYNC + SY_QUEUED, queued);
                 let bytes = pick(
                     r,
-                    &[0, 0xffff_ffff, 5, 0xfff, 0x1000, 0x1001, 0x2500, 0x3000, 0x7000],
+                    &[
+                        0,
+                        0xffff_ffff,
+                        5,
+                        0xfff,
+                        0x1000,
+                        0x1001,
+                        0x2500,
+                        0x3000,
+                        0x7000,
+                    ],
                 );
                 let rest = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
                 args(c, &[rest[0], rest[1], rest[2], bytes, rest[3]]);

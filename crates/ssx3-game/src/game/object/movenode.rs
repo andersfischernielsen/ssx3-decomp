@@ -8267,13 +8267,9 @@ pub(crate) mod tests {
         );
     }
 
-    use crate::difftest::events::check_events;
-    use crate::difftest::events::driven;
-    use crate::difftest::events::schedule;
     use crate::difftest::fakes::fall_back;
     use crate::difftest::fakes::hook;
     use crate::difftest::fakes::LOG_UNWIND_AT;
-    pub(crate) use crate::game::lib::snd::snd_channel_find_max_voice;
 
     /// Magic word that turns this module's gated fakes on, in each test
     /// machine's own RAM (other tests reach the bodies the slots held).
@@ -8408,47 +8404,6 @@ pub(crate) mod tests {
                 }
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = sx(DESC);
-            },
-        );
-    }
-
-    driven!(oc338_gen_find_max_voice, ee::s13::f_003c6580__generated);
-
-    driven!(oc338_hand_find_max_voice, snd_channel_find_max_voice);
-
-    /// `SND_ChannelFindMaxVoice`: counts <= 0 (no loop) and 1..40 voices of
-    /// random priorities (ties, negatives), with events delivered and
-    /// unwinding at the loop's back edge.
-    #[test]
-    fn snd_channel_find_max_voice_matches() {
-        check_events(
-            oc338_gen_find_max_voice,
-            oc338_hand_find_max_voice,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x003c_6580 ^ (seed as u64) << 16);
-                scramble(c, &mut r);
-                let table = DATA + 0x5_0000;
-                c.bus.write32(
-                    crate::game::lib::snd::SND_CHANNEL_FIND_MAX_VOICE_TABLE,
-                    table,
-                );
-                let channel = r.next_u32() % 4;
-                for i in 0..48 {
-                    let p = match r.next_u32() % 4 {
-                        0 => 0xffff,
-                        1 => 7,
-                        _ => r.next_u32() & 0xffff,
-                    };
-                    c.bus.write16(table + 4 + channel * 0x8c + 2 * i, p as u16);
-                }
-                c.g[A0][0] = channel as u64;
-                c.g[A1][0] = match seed % 7 {
-                    0 => 0,
-                    1 => sx(0x8000_0000 | r.next_u32()),
-                    _ => (1 + r.next_u32() % 40) as u64,
-                };
-                schedule(c, &mut r, seed, 0x003c_6580)
             },
         );
     }

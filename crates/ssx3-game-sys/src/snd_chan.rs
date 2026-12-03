@@ -892,11 +892,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003b_5320, a_shutdown, "SND_Shutdown"),
     (0x003b_5c40, a_mem_check_free, "SND_MemCheckFree"),
     (0x003b_5f60, a_get_output_latency, "SND_GetOutputLatency"),
-    (
-        0x003b_8838,
-        a_set_channel_param6a,
-        "SND_SetChannelParam6a",
-    ),
+    (0x003b_8838, a_set_channel_param6a, "SND_SetChannelParam6a"),
     (
         0x003b_8cc8,
         a_apply_channel_params,
@@ -1430,7 +1426,10 @@ mod tests {
                 let out = DATA + 0x2000;
                 put32(c, out, r.next_u32());
                 put32(c, out + 4, r.next_u32());
-                let to = pick(r, &[0, 1, 0x3fff, 0x7fff, 0xffff, 0x1_0000, 0xffff_ffff, 100]);
+                let to = pick(
+                    r,
+                    &[0, 1, 0x3fff, 0x7fff, 0xffff, 0x1_0000, 0xffff_ffff, 100],
+                );
                 let from = pick(r, &[0, to, 0x4000, 0xffff, 0x8000, 0xffff_fffe, 7]);
                 let angle = pick(r, &[0, 0x2000, 0xffff, 0x12345, 0xffff_ff00, 5]);
                 args(c, &[out, to, from, angle]);

@@ -1868,12 +1868,7 @@ pub fn dsp_stretch_process(c: &mut Cpu, this: u32, n: u32, buf: u32, dst: u32) -
         gcall(
             c,
             MEMSET,
-            [
-                dst.wrapping_add(got << 2),
-                0,
-                n.wrapping_sub(got) << 2,
-                dst,
-            ],
+            [dst.wrapping_add(got << 2), 0, n.wrapping_sub(got) << 2, dst],
         )?;
     }
     Ok(n)
@@ -1943,7 +1938,11 @@ pub fn fir_design(c: &mut Cpu, state: u32, kind: u32) -> R<()> {
     };
     match kind {
         2 | 3 => {
-            let cut_at = if kind == 2 { FIRS_CUT_HIGH } else { FIRS_CUT_LOW };
+            let cut_at = if kind == 2 {
+                FIRS_CUT_HIGH
+            } else {
+                FIRS_CUT_LOW
+            };
             let middle = rf(c, at(cut_at));
             wf(c, coef(4), middle);
             for i in 1..=4u32 {
@@ -2044,7 +2043,8 @@ pub fn fir_process(c: &mut Cpu, state: u32, n: u32, src: u32, dst: u32) -> R<()>
         let mut window = [0u32; 24];
         window[..8].copy_from_slice(&history);
         for q in 0..4usize {
-            window[8 + 4 * q..12 + 4 * q].copy_from_slice(&quad(c, s.wrapping_add(0x10 * q as u32)));
+            window[8 + 4 * q..12 + 4 * q]
+                .copy_from_slice(&quad(c, s.wrapping_add(0x10 * q as u32)));
         }
         for j in 0..4usize {
             let mut out = [0u32; 4];
@@ -2224,7 +2224,11 @@ pub fn dsp_gain_init(c: &mut Cpu, this: u32) -> u32 {
 /// `params[0] / 256` (`float(p0) * 2^-8`, FPU) at `+0x1c`.
 pub fn dsp_gain_set_gain(c: &mut Cpu, this: u32, params: u32) {
     let level = FpuF32::from_i32(lw(c, params) as i32);
-    wf(c, this.wrapping_add(GAIN_VALUE), level * FpuF32(0x3b80_0000));
+    wf(
+        c,
+        this.wrapping_add(GAIN_VALUE),
+        level * FpuF32(0x3b80_0000),
+    );
 }
 
 /// `int SND_DspSum_Process(SumNode* self, int n, a2, a3)` (0x3cf178): the mixing stage. A
@@ -2728,7 +2732,11 @@ pub fn dsp_allpass_process(c: &mut Cpu, e: u32, n: u32, src: u32, dst: u32) -> R
                 o = o.wrapping_add(0x40);
                 delay_p = delay_p.wrapping_add(0x40);
             }
-            sw(c, e.wrapping_add(FX_INDEX), index.wrapping_add(chunk as u32));
+            sw(
+                c,
+                e.wrapping_add(FX_INDEX),
+                index.wrapping_add(chunk as u32),
+            );
             dst_p = dst_p.wrapping_add(span);
             left = left.wrapping_sub(chunk);
             src_p = src_p.wrapping_add(span);
@@ -3016,41 +3024,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x003c_afd0, a_stretch_run, "SND_DspStretch_Run"),
     (0x003c_b110, a_stretch_set_ratio, "SND_DspStretch_SetRatio"),
-    (
-        0x003cb1a8,
-        a_dsp_stretch_process,
-        "SND_DspStretch_Process",
-    ),
-    (
-        0x003cb280,
-        a_dsp_stretch_init,
-        "SND_DspStretch_Init",
-    ),
-    (
-        0x003ce7c0,
-        a_fir_design,
-        "SND_FirDesign",
-    ),
-    (
-        0x003ceb90,
-        a_fir_reset,
-        "SND_FirReset",
-    ),
-    (
-        0x003cebe8,
-        a_fir_process,
-        "SND_FirProcess",
-    ),
+    (0x003cb1a8, a_dsp_stretch_process, "SND_DspStretch_Process"),
+    (0x003cb280, a_dsp_stretch_init, "SND_DspStretch_Init"),
+    (0x003ce7c0, a_fir_design, "SND_FirDesign"),
+    (0x003ceb90, a_fir_reset, "SND_FirReset"),
+    (0x003cebe8, a_fir_process, "SND_FirProcess"),
     (
         0x003cee08,
         a_dsp_fir_lowpass_process,
         "SND_DspFirLowpass_Process",
     ),
-    (
-        0x003cee88,
-        a_dsp_fir_lowpass_init,
-        "SND_DspFirLowpass_Init",
-    ),
+    (0x003cee88, a_dsp_fir_lowpass_init, "SND_DspFirLowpass_Init"),
     (
         0x003ceed0,
         a_dsp_fir_lowpass_set_cutoff,
@@ -3071,46 +3055,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_dsp_fir_bandpass_set_range,
         "SND_DspFirBandpass_SetRange",
     ),
-    (
-        0x003cf060,
-        a_dsp_gain_process,
-        "SND_DspGain_Process",
-    ),
-    (
-        0x003cf128,
-        a_dsp_gain_init,
-        "SND_DspGain_Init",
-    ),
-    (
-        0x003cf158,
-        a_dsp_gain_set_gain,
-        "SND_DspGain_SetGain",
-    ),
-    (
-        0x003cf178,
-        a_dsp_sum_process,
-        "SND_DspSum_Process",
-    ),
-    (
-        0x003cf298,
-        a_dsp_sum_free,
-        "SND_DspSum_Free",
-    ),
-    (
-        0x003cf2c0,
-        a_dsp_sum_init,
-        "SND_DspSum_Init",
-    ),
+    (0x003cf060, a_dsp_gain_process, "SND_DspGain_Process"),
+    (0x003cf128, a_dsp_gain_init, "SND_DspGain_Init"),
+    (0x003cf158, a_dsp_gain_set_gain, "SND_DspGain_SetGain"),
+    (0x003cf178, a_dsp_sum_process, "SND_DspSum_Process"),
+    (0x003cf298, a_dsp_sum_free, "SND_DspSum_Free"),
+    (0x003cf2c0, a_dsp_sum_init, "SND_DspSum_Init"),
     (
         0x003cf408,
         a_dsp_resonator_process,
         "SND_DspResonator_Process",
     ),
-    (
-        0x003cf498,
-        a_dsp_resonator_init,
-        "SND_DspResonator_Init",
-    ),
+    (0x003cf498, a_dsp_resonator_init, "SND_DspResonator_Init"),
     (
         0x003cf4d0,
         a_dsp_resonator_set_params,
@@ -3121,16 +3077,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_dsp_block_delay_process,
         "SND_DspBlockDelay_Process",
     ),
-    (
-        0x003cf6d0,
-        a_dsp_block_delay_free,
-        "SND_DspBlockDelay_Free",
-    ),
-    (
-        0x003cf6f8,
-        a_dsp_block_delay_init,
-        "SND_DspBlockDelay_Init",
-    ),
+    (0x003cf6d0, a_dsp_block_delay_free, "SND_DspBlockDelay_Free"),
+    (0x003cf6f8, a_dsp_block_delay_init, "SND_DspBlockDelay_Init"),
     (
         0x003cf740,
         a_dsp_buffer_source_process,
@@ -3141,41 +3089,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_dsp_buffer_source_init,
         "SND_DspBufferSource_Init",
     ),
-    (
-        0x003cf7b0,
-        a_dsp_pass_thru_init,
-        "SND_DspPassThru_Init",
-    ),
-    (
-        0x003cf7d0,
-        a_dsp_allpass_process,
-        "SND_DspAllpass_Process",
-    ),
-    (
-        0x003cf958,
-        a_dsp_allpass_free,
-        "SND_DspAllpass_Free",
-    ),
-    (
-        0x003cf998,
-        a_dsp_allpass_init,
-        "SND_DspAllpass_Init",
-    ),
+    (0x003cf7b0, a_dsp_pass_thru_init, "SND_DspPassThru_Init"),
+    (0x003cf7d0, a_dsp_allpass_process, "SND_DspAllpass_Process"),
+    (0x003cf958, a_dsp_allpass_free, "SND_DspAllpass_Free"),
+    (0x003cf998, a_dsp_allpass_init, "SND_DspAllpass_Init"),
     (
         0x003cf9d8,
         a_dsp_allpass_set_params,
         "SND_DspAllpass_SetParams",
     ),
-    (
-        0x003cfa98,
-        a_sqrt_1p_series,
-        "SND_Sqrt1pSeries",
-    ),
-    (
-        0x003cc878,
-        a_mix_scale_wet_bus,
-        "SND_MixScaleWetBus",
-    ),
+    (0x003cfa98, a_sqrt_1p_series, "SND_Sqrt1pSeries"),
+    (0x003cc878, a_mix_scale_wet_bus, "SND_MixScaleWetBus"),
 ];
 
 // ---------------------------------------------------------------------------------------------------
@@ -4796,7 +4720,9 @@ mod tests {
     fn dsp_gain_process_boundary() {
         store_v0!(o, ee::s14::f_003cf060__generated);
         store_v0!(t, a_dsp_gain_process);
-        run(o, t, 0x003c_f060, 400, &|c, r, seed| gain_fixture(c, r, seed));
+        run(o, t, 0x003c_f060, 400, &|c, r, seed| {
+            gain_fixture(c, r, seed)
+        });
     }
 
     /// `SND_DspGain_Init`.
@@ -4980,18 +4906,25 @@ mod tests {
             let stage = DATA + 0x300;
             fill(c, r, node, 0x20);
             c.bus.write16(node + BD_STATE, (seed % 2) as u16 * 3);
-            c.bus.write16(node + BD_PENDING, ((seed / 2) % 3 != 0) as u16);
+            c.bus
+                .write16(node + BD_PENDING, ((seed / 2) % 3 != 0) as u16);
             let n = match seed % 7 {
                 0 => 0,
                 1 => 5,
                 _ => 16 * (1 + seed % 3),
             };
             let regrow = seed % 4 < 2;
-            c.bus
-                .write32(node + BD_FRAMES, if regrow { n.wrapping_sub(1) } else { n + 5 });
+            c.bus.write32(
+                node + BD_FRAMES,
+                if regrow { n.wrapping_sub(1) } else { n + 5 },
+            );
             c.bus.write32(
                 node + BD_BUFFER,
-                if regrow && seed % 5 == 0 { 0 } else { DATA + 0x3000 },
+                if regrow && seed % 5 == 0 {
+                    0
+                } else {
+                    DATA + 0x3000
+                },
             );
             c.bus.write32(node + DSP_UPSTREAM, stage);
             c.bus
@@ -5206,7 +5139,8 @@ mod tests {
             300,
             &|c, r, seed| {
                 let wet = DATA + 0x2000;
-                c.bus.write32(WET_BUS_PTR, if seed % 4 == 0 { 0 } else { wet });
+                c.bus
+                    .write32(WET_BUS_PTR, if seed % 4 == 0 { 0 } else { wet });
                 fill(c, r, wet, 0x40);
                 fill_f(c, r, MIX_BUFFER, 48, seed % 3 == 0);
                 if seed % 5 == 1 {

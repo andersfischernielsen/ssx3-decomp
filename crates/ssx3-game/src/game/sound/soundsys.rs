@@ -17346,6 +17346,7 @@ pub fn ssx_audio_system_start_ambience_loop(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 
 /// The sound library's event-handler table (`D_0050A8E8`).
+#[cfg(test)]
 pub(crate) const SND_EVENT_TABLE: u32 = 0x0050_a8e8;
 
 // ---------------------------------------------------------------------------
