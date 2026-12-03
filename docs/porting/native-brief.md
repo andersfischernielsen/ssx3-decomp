@@ -135,4 +135,12 @@ kernel services the function no longer uses, and anything uncertain.
   boundary test then sets the hook to answer `None` for the stub path, and a second test checks
   the hook path.
 - **`a(c, b(c))` does not compile** (two mutable borrows of `c`): read into a local first.
+- **An argument the old body passes through in a register is a real argument.** A wrapper
+  that calls on without touching `a1`..`a3` hands its own arguments to the callee
+  (`SNDSTRM_CalcMemSizeEx` passes the chunk count on to `SNDSTRM_CalcMemSize`). `gcall` zeroes
+  what it is not given, and the oracle ignores trailing zero arguments, so a faked callee does
+  not catch the loss: read the old body's call sites and pass every register it leaves set.
+- **A wait on the machine advances to the next event, at most a scanline.** A fixed scanline
+  per poll overshoots the old polling loop and shifts the game's timing (the gate drifts by
+  megabytes); `step = (next_event - cycles).clamp(1, HSYNC_CYCLES)` keeps it close.
 

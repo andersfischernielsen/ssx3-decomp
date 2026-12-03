@@ -3917,6 +3917,29 @@ fn wait_round(c: &mut Cpu, round: &mut u32, what: &str) -> bool {
     true
 }
 
+/// One round of a wait for the machine (an upload the native driver finishes on an event): the
+/// clock goes straight to the next event (at most a scanline), the least time after which
+/// anything can change, so the game sees about the time the old polling loop took. Halts after
+/// about a second.
+fn wait_event(c: &mut Cpu, waited: &mut u64, what: &str) -> bool {
+    let step = c
+        .next_event
+        .saturating_sub(c.cycles)
+        .clamp(1, k::HSYNC_CYCLES);
+    *waited += step;
+    if *waited > k::HSYNC_CYCLES * 263 * 60 {
+        halt(c, what);
+        return false;
+    }
+    c.cycles += step;
+    if c.cycles >= c.next_event {
+        let pc = c.pc;
+        c.event();
+        c.pc = pc;
+    }
+    true
+}
+
 /// Upload `size` bytes of a bank (the part at `src`) to `dst` of memory `kind` in 4 KB pieces,
 /// each waited for.
 fn bank_upload(
@@ -3952,9 +3975,9 @@ fn bank_upload(
             k::IOP_UPLOAD,
             [kind, src, dst.wrapping_add(offset as u32), len as u32],
         )?;
-        let mut round = 0u32;
+        let mut waited = 0u64;
         while gcall(c, k::IOP_UPLOAD_WAIT, [handle])? == 0 {
-            if !wait_round(c, &mut round, "SND_BankAdd: the upload never completes") {
+            if !wait_event(c, &mut waited, "SND_BankAdd: the upload never completes") {
                 return Ok(false);
             }
         }
