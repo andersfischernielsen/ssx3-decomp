@@ -920,7 +920,421 @@ fn snd_sif_cmd_handler_a(c: &mut Cpu) {
     );
 }
 
+// =============================================================================================
+// The libkernel syscall stubs (0x4239c0..0x423de0).
+//
+// What each became: `_Exit` and `_LoadExecPS2` stay syscalls (the machine's kernel stops the
+// game: hardware settings, not a service); handler registration and interrupt masks are the
+// hooks (`add_handler`, `irq_enable`); `GetThreadId` is the `thread_id` hook; the `i`
+// wake/suspend calls of the inert interrupt helper thread do nothing; the semaphore calls
+// answer their id (a lock is nothing, an event is a counter in the typed state of its unit:
+// no function of the game calls these any more, a register-level caller that still did would
+// see the semaphore services answer at once); `StartThread` halts (threads are jobs started
+// through `Hooks::start_job` at creation time).
+
+/// One of the stubs' `syscall` instructions: code in `v1`, the kernel at `at`, back at `ret`.
+/// False when the syscall unwound the machine (the registers then belong to another job). The
+/// argument registers go to the kernel as the caller left them.
+fn syscall_stub(c: &mut Cpu, code: u32, at: u32, ret: u32) -> bool {
+    c.g[V1][0] = sx(code);
+    c.pc = ret;
+    c.syscall(at);
+    c.pc == ret
+}
+
+/// `_Exit(status)` (0x4239c0): syscall 4 (the machine stops; `status` stays in `a0`).
+pub fn exit(c: &mut Cpu) -> bool {
+    syscall_stub(c, 4, 0x0042_39c4, 0x0042_39c8)
+}
+
+/// `_LoadExecPS2(path, argc, argv)` (0x4239e0): syscall 6 (the machine stops; the arguments
+/// stay in `a0..a2`).
+pub fn load_exec_ps2(c: &mut Cpu) -> bool {
+    syscall_stub(c, 6, 0x0042_39e4, 0x0042_39e8)
+}
+
+fn exit_a(c: &mut Cpu) {
+    if exit(c) {
+        abi::ret(c);
+    }
+}
+fn load_exec_ps2_a(c: &mut Cpu) {
+    if load_exec_ps2(c) {
+        abi::ret(c);
+    }
+}
+
+/// `AddIntcHandler(cause, handler, next, arg)` (0x423a80, 0x423a90): register `handler` for
+/// interrupt `cause`; the handler's id. `next` (the kernel's list position) has no meaning.
+pub fn add_intc_handler(c: &mut Cpu, cause: u32, handler: u32, arg: u32) -> u32 {
+    (c.hooks.add_handler)(c, false, cause, handler, arg) as u32
+}
+
+/// `AddDmacHandler(channel, handler, next, arg)` (0x423ab0, 0x423ac0): as above for a DMAC
+/// channel.
+pub fn add_dmac_handler(c: &mut Cpu, channel: u32, handler: u32, arg: u32) -> u32 {
+    (c.hooks.add_handler)(c, true, channel, handler, arg) as u32
+}
+
+fn add_intc_handler_a(c: &mut Cpu) {
+    let (cause, handler, arg) = (abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 3));
+    let r = add_intc_handler(c, cause, handler, arg);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+fn add_dmac_handler_a(c: &mut Cpu) {
+    let (channel, handler, arg) = (abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 3));
+    let r = add_dmac_handler(c, channel, handler, arg);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+
+/// `_EnableIntc(line)` and `_iEnableIntc` (0x423ae0, 0x423b40): unmask `line`; true (1) when
+/// that changed it.
+pub fn enable_intc_raw(c: &mut Cpu, line: u32) -> u32 {
+    (c.hooks.irq_enable)(c, false, line, true) as u32
+}
+/// `_DisableIntc(line)` and `_iDisableIntc` (0x423af0, 0x423b50).
+pub fn disable_intc_raw(c: &mut Cpu, line: u32) -> u32 {
+    (c.hooks.irq_enable)(c, false, line, false) as u32
+}
+/// `_EnableDmac(channel)` and `_iEnableDmac` (0x423b00, 0x423b60).
+pub fn enable_dmac_raw(c: &mut Cpu, channel: u32) -> u32 {
+    (c.hooks.irq_enable)(c, true, channel, true) as u32
+}
+/// `_DisableDmac(channel)` and `_iDisableDmac` (0x423b10, 0x423b70).
+pub fn disable_dmac_raw(c: &mut Cpu, channel: u32) -> u32 {
+    (c.hooks.irq_enable)(c, true, channel, false) as u32
+}
+
+macro_rules! raw_adapter {
+    ($name:ident, $f:ident) => {
+        fn $name(c: &mut Cpu) {
+            let n = abi::arg(c, 0);
+            let r = $f(c, n);
+            abi::set_ret(c, r);
+            abi::ret(c);
+        }
+    };
+}
+raw_adapter!(enable_intc_raw_a, enable_intc_raw);
+raw_adapter!(disable_intc_raw_a, disable_intc_raw);
+raw_adapter!(enable_dmac_raw_a, enable_dmac_raw);
+raw_adapter!(disable_dmac_raw_a, disable_dmac_raw);
+
+/// `_StartThread(id, arg)` (0x423bc0): no thread exists to start (a thread is a job started
+/// where it was created): halts with a message, answers -1.
+pub fn start_thread(c: &mut Cpu) -> u32 {
+    let pc = c.pc;
+    halt(c, pc, "StartThread: threads are jobs (Hooks::start_job)");
+    u32::MAX
+}
+
+fn start_thread_a(c: &mut Cpu) {
+    let r = start_thread(c);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+
+/// `GetThreadId()` (0x423c90): the id of the job being polled.
+pub fn get_thread_id(c: &mut Cpu) -> u32 {
+    (c.hooks.thread_id)(c)
+}
+
+fn get_thread_id_a(c: &mut Cpu) {
+    let r = get_thread_id(c);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+
+/// `_iWakeupThread(id)` and `_iSuspendThread(id)` (0x423ce0, 0x423d20): the interrupt helper
+/// thread is inert (never created): nothing, 0.
+pub fn i_wakeup_suspend_thread() -> u32 {
+    0
+}
+
+fn i_wakeup_suspend_thread_a(c: &mut Cpu) {
+    abi::set_ret(c, i_wakeup_suspend_thread());
+    abi::ret(c);
+}
+
+/// `SignalSema(id)`, `iSignalSema(id)`, `WaitSema(id)` (0x423dc0, 0x423dd0, 0x423de0): no
+/// semaphore exists and nothing calls these any more (every user is native); a call halts with
+/// a message and answers -1.
+fn sema_removed_a(c: &mut Cpu) {
+    let pc = c.pc;
+    halt(
+        c,
+        pc,
+        "a semaphore call: the kernel has no semaphores (docs/plans/single-loop.md)",
+    );
+    abi::set_ret(c, -1i32 as u32);
+}
+
+// =============================================================================================
+// Cluster n3, list w2-kernel: the rest of libkernel (syscall stubs, cache calls, the kernel
+// boot-time forwarders).
+//
+// What each became:
+// - `PollSema`: halts like the other semaphore stubs (no semaphore exists, nothing calls it).
+// - `FlushCache`, `_SyncDCache`, `_InvalidDCache`: nothing (the machine has no cache); they
+//   answer 0.
+// - `SyncDCache`, `InvalidDCache`: the old bodies wrapped the cache loop in `DIntr`/`EIntr`
+//   when Status.EIE was set; the guard stays (a register-level `DIntr`/`EIntr` pair), the
+//   cache loop is gone. `EIntr` was a tail call: its result is the result.
+// - `GsPutIMR`, `_ExecOSD`, `_InitTLB`, `kCopy`, `kCopy_2`, `FindAddress`, `RFU116_SetSyscall`:
+//   hardware / kernel-patching syscalls, kept as syscalls through `syscall_stub` (the machine's
+//   kernel answers them; no event delivery is reproduced).
+// - `InitTLB` (0x42cd58, 0x42c628), `Exit`, `LoadExecPS2`, `ExecOSD`, `_exit`, `GetSyscallHandler`:
+//   typed bodies over `gcall` (their callees are register-level kernel code, called by address
+//   so the call logs match); the old tail calls are `gcall`s followed by the adapter's return.
+
+const GET_MEMORY_SIZE: u32 = 0x0042_4200;
+const INIT_TLB_SYSCALL: u32 = 0x0042_4210;
+const LIBKERNL_SETUP_TLB: u32 = 0x0042_cd98;
+const INIT_TLB_MAIN: u32 = 0x0042_cd58;
+const INIT_TLB_FORWARD: u32 = 0x0042_c628;
+const COPY_ARGS_TO_KERNEL: u32 = 0x0042_c510;
+const KCOPY_ADDR: u32 = 0x0042_c120;
+const EXIT_SYSCALL: u32 = 0x0042_39c0;
+const LOAD_EXEC_PS2_SYSCALL: u32 = 0x0042_39e0;
+const EXEC_OSD_SYSCALL: u32 = 0x0042_41c0;
+const EXIT_KERNEL: u32 = 0x0042_c6e8;
+/// Pointer to the kernel's syscall handler table (`GetSyscallHandler` reads through it).
+const SYSCALL_TABLE_PTR: u32 = 0x0045_5230;
+/// Pointer to the kernel copy of the boot argument vector (set by `libkernl_CopyArgsToKernel`).
+const KERNEL_ARGV_PTR: u32 = 0x0045_6538;
+/// Where `ExecOSD` has the OSD arguments copied (kernel RAM).
+const OSD_ARGS_DEST: u32 = 0x0049_ad90;
+/// Memory size of a 32 MB machine (`GetMemorySize`).
+const MEM_32MB: u32 = 0x0200_0000;
+
+/// A one-syscall stub: `pub fn $f` runs it (false when it unwound), `$a` is the adapter.
+macro_rules! syscall_fn {
+    ($(#[$m:meta])* $f:ident, $a:ident, $code:expr, $at:expr, $ret:expr) => {
+        $(#[$m])*
+        pub fn $f(c: &mut Cpu) -> bool {
+            syscall_stub(c, $code, $at, $ret)
+        }
+        fn $a(c: &mut Cpu) {
+            if $f(c) {
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+syscall_fn!(
+    /// `GsPutIMR(imr)` (0x4240e0): syscall 0x71, set the GS interrupt mask.
+    gs_put_imr,
+    gs_put_imr_a,
+    0x71,
+    0x0042_40e4,
+    0x0042_40e8
+);
+syscall_fn!(
+    /// `_ExecOSD(argc, argv)` (0x4241c0): syscall 0x7b.
+    exec_osd_syscall,
+    exec_osd_syscall_a,
+    0x7b,
+    0x0042_41c4,
+    0x0042_41c8
+);
+syscall_fn!(
+    /// `_InitTLB()` (0x424210): syscall 0x82.
+    init_tlb_syscall,
+    init_tlb_syscall_a,
+    0x82,
+    0x0042_4214,
+    0x0042_4218
+);
+syscall_fn!(
+    /// `kCopy(dst, src, n)` (0x42c120): syscall 0x5a.
+    kcopy,
+    kcopy_a,
+    0x5a,
+    0x0042_c124,
+    0x0042_c128
+);
+syscall_fn!(
+    /// `FindAddress(..)` (0x42c1a8): reserved syscall 0x83.
+    find_address,
+    find_address_a,
+    0x83,
+    0x0042_c1ac,
+    0x0042_c1b0
+);
+syscall_fn!(
+    /// `RFU116_SetSyscall` (0x42c2f0): syscall 0x74.
+    rfu116_set_syscall_5,
+    rfu116_set_syscall_5_a,
+    0x74,
+    0x0042_c2f4,
+    0x0042_c2f8
+);
+syscall_fn!(
+    /// `RFU116_SetSyscall` (0x42c340): syscall 0x74.
+    rfu116_set_syscall_4,
+    rfu116_set_syscall_4_a,
+    0x74,
+    0x0042_c344,
+    0x0042_c348
+);
+syscall_fn!(
+    /// `kCopy_2(dst, src, n)` (0x42c350): syscall 0x5a.
+    kcopy_2,
+    kcopy_2_a,
+    0x5a,
+    0x0042_c354,
+    0x0042_c358
+);
+
+/// `FlushCache(mode)` (0x424020), `_SyncDCache` (0x4245f0), `_InvalidDCache` (0x424730): the
+/// machine has no data cache; answers 0.
+fn cache_nothing_a(c: &mut Cpu) {
+    abi::set_ret(c, 0);
+    abi::ret(c);
+}
+
+/// `SyncDCache(start, end)` (0x424698) and `InvalidDCache(start, end)` (0x4247d8): with
+/// interrupts on (Status.EIE) the old body ran the cache loop between `DIntr` and `EIntr` (the
+/// latter a tail call: its result is the result); the loop is nothing here.
+pub fn dcache_guarded(c: &mut Cpu) -> R<u32> {
+    let was_on = c.cop0[12] & 0x1_0000 != 0;
+    if !was_on {
+        return Ok(0);
+    }
+    gcall(c, DINTR, NO_ARGS)?;
+    gcall(c, EINTR, NO_ARGS)
+}
+
+fn dcache_guarded_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dcache_guarded(c);
+    done(c, ra, r);
+}
+
+/// `InitTLB()` (0x42cd58): a 32 MB machine sets up the kernel TLB tables, any other writes the
+/// fallback TLB (`_InitTLB`).
+pub fn init_tlb_main(c: &mut Cpu) -> R<u32> {
+    let size = gcall(c, GET_MEMORY_SIZE, NO_ARGS)?;
+    if size == MEM_32MB {
+        gcall(c, LIBKERNL_SETUP_TLB, NO_ARGS)
+    } else {
+        gcall(c, INIT_TLB_SYSCALL, NO_ARGS)
+    }
+}
+
+/// `InitTLB()` (0x42c628): forwards to 0x42cd58.
+pub fn init_tlb_forward(c: &mut Cpu) -> R<u32> {
+    gcall(c, INIT_TLB_MAIN, NO_ARGS)
+}
+
+/// `LoadExecPS2(path, argc, argv)` (0x42c6a0): copy the boot arguments into kernel RAM, run the
+/// `InitTLB` forwarder, then `_LoadExecPS2` with the relocated path and argument vector.
+pub fn load_exec_ps2_kernel(c: &mut Cpu, path: u32, argc: u32, argv: u32) -> R<u32> {
+    let path = gcall(c, COPY_ARGS_TO_KERNEL, [path, argc, argv])?;
+    gcall(c, INIT_TLB_FORWARD, NO_ARGS)?;
+    let kargv = rd32(c, KERNEL_ARGV_PTR);
+    gcall(
+        c,
+        LOAD_EXEC_PS2_SYSCALL,
+        [path, argc, kargv.wrapping_add(4)],
+    )
+}
+
+/// `Exit(status)` (0x42c6e8): run the `InitTLB` forwarder, then `_Exit(status)`.
+pub fn exit_kernel(c: &mut Cpu, status: u32) -> R<u32> {
+    gcall(c, INIT_TLB_FORWARD, NO_ARGS)?;
+    gcall(c, EXIT_SYSCALL, [status])
+}
+
+/// `ExecOSD(argc, argv)` (0x42c710): copy the OSD arguments into kernel RAM, run the `InitTLB`
+/// forwarder, then `_ExecOSD(argc, relocated argv)`.
+pub fn exec_osd_kernel(c: &mut Cpu, argc: u32, argv: u32) -> R<u32> {
+    gcall(c, COPY_ARGS_TO_KERNEL, [OSD_ARGS_DEST, argc, argv])?;
+    gcall(c, INIT_TLB_FORWARD, NO_ARGS)?;
+    let kargv = rd32(c, KERNEL_ARGV_PTR);
+    gcall(c, EXEC_OSD_SYSCALL, [argc, kargv.wrapping_add(4)])
+}
+
+/// `_exit(status)` (0x1001c8): the crt0 stub, `Exit(0)` (the status is ignored).
+pub fn crt_exit(c: &mut Cpu) -> R<u32> {
+    gcall(c, EXIT_KERNEL, [0])
+}
+
+/// `GetSyscallHandler(n)` (0x42c1b8): entry `n` of the kernel's syscall table, read with
+/// `kCopy` into a stack word.
+pub fn get_syscall_handler(c: &mut Cpu, n: u32) -> R<u32> {
+    let src = rd32(c, SYSCALL_TABLE_PTR).wrapping_add(n << 2);
+    with_frame(c, 0x20, |c, buf| {
+        gcall(c, KCOPY_ADDR, [buf, src, 4])?;
+        Ok(rd32(c, buf))
+    })
+}
+
+fn init_tlb_main_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = init_tlb_main(c);
+    done(c, ra, r);
+}
+fn init_tlb_forward_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = init_tlb_forward(c);
+    done(c, ra, r);
+}
+fn load_exec_ps2_kernel_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (p, n, v) = (abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));
+    let r = load_exec_ps2_kernel(c, p, n, v);
+    done(c, ra, r);
+}
+fn exit_kernel_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let s = abi::arg(c, 0);
+    let r = exit_kernel(c, s);
+    done(c, ra, r);
+}
+fn exec_osd_kernel_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (n, v) = (abi::arg(c, 0), abi::arg(c, 1));
+    let r = exec_osd_kernel(c, n, v);
+    done(c, ra, r);
+}
+fn crt_exit_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crt_exit(c);
+    done(c, ra, r);
+}
+fn get_syscall_handler_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let n = abi::arg(c, 0);
+    let r = get_syscall_handler(c, n);
+    done(c, ra, r);
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0042_39c0, exit_a, "_Exit"),
+    (0x0042_39e0, load_exec_ps2_a, "_LoadExecPS2"),
+    (0x0042_3a80, add_intc_handler_a, "AddIntcHandler"),
+    (0x0042_3a90, add_intc_handler_a, "AddIntcHandler"),
+    (0x0042_3ab0, add_dmac_handler_a, "AddDmacHandler"),
+    (0x0042_3ac0, add_dmac_handler_a, "AddDmacHandler"),
+    (0x0042_3ae0, enable_intc_raw_a, "_EnableIntc"),
+    (0x0042_3af0, disable_intc_raw_a, "_DisableIntc"),
+    (0x0042_3b00, enable_dmac_raw_a, "_EnableDmac"),
+    (0x0042_3b10, disable_dmac_raw_a, "_DisableDmac"),
+    (0x0042_3b40, enable_intc_raw_a, "_iEnableIntc"),
+    (0x0042_3b50, disable_intc_raw_a, "_iDisableIntc"),
+    (0x0042_3b60, enable_dmac_raw_a, "_iEnableDmac"),
+    (0x0042_3b70, disable_dmac_raw_a, "_iDisableDmac"),
+    (0x0042_3bc0, start_thread_a, "_StartThread"),
+    (0x0042_3c90, get_thread_id_a, "GetThreadId"),
+    (0x0042_3ce0, i_wakeup_suspend_thread_a, "_iWakeupThread"),
+    (0x0042_3d20, i_wakeup_suspend_thread_a, "_iSuspendThread"),
+    (0x0042_3dc0, sema_removed_a, "SignalSema"),
+    (0x0042_3dd0, sema_removed_a, "iSignalSema"),
+    (0x0042_3de0, sema_removed_a, "WaitSema"),
     (
         0x0042_4aa0,
         intr_helper_thread_a,
@@ -981,6 +1395,27 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         dirty_rpc_alarm_handler_a,
         "DirtyRpc_AlarmHandler",
     ),
+    (0x0042_3df0, sema_removed_a, "PollSema"),
+    (0x0042_4020, cache_nothing_a, "FlushCache"),
+    (0x0042_40e0, gs_put_imr_a, "GsPutIMR"),
+    (0x0042_41c0, exec_osd_syscall_a, "_ExecOSD"),
+    (0x0042_4210, init_tlb_syscall_a, "_InitTLB"),
+    (0x0042_45f0, cache_nothing_a, "_SyncDCache"),
+    (0x0042_4730, cache_nothing_a, "_InvalidDCache"),
+    (0x0042_47d8, dcache_guarded_a, "InvalidDCache"),
+    (0x0042_4698, dcache_guarded_a, "SyncDCache"),
+    (0x0010_01c8, crt_exit_a, "_exit"),
+    (0x0042_c628, init_tlb_forward_a, "InitTLB"),
+    (0x0042_c6a0, load_exec_ps2_kernel_a, "LoadExecPS2"),
+    (0x0042_c6e8, exit_kernel_a, "Exit"),
+    (0x0042_c710, exec_osd_kernel_a, "ExecOSD"),
+    (0x0042_cd58, init_tlb_main_a, "InitTLB"),
+    (0x0042_c120, kcopy_a, "kCopy"),
+    (0x0042_c1a8, find_address_a, "FindAddress"),
+    (0x0042_c1b8, get_syscall_handler_a, "GetSyscallHandler"),
+    (0x0042_c2f0, rfu116_set_syscall_5_a, "RFU116_SetSyscall"),
+    (0x0042_c340, rfu116_set_syscall_4_a, "RFU116_SetSyscall"),
+    (0x0042_c350, kcopy_2_a, "kCopy_2"),
 ];
 
 // =============================================================================================
@@ -2015,6 +2450,472 @@ mod tests {
                 } else {
                     0x1000
                 };
+            },
+            kmap,
+            &[],
+        );
+    }
+
+    // ----- The libkernel syscall stubs (list n3-w1-kernel). The default `kernel_map` maps the
+    // old stubs' syscalls to the hooks the typed side calls (`kmap` drops these entries for the
+    // other tests, so these use `kernel_map` itself).
+
+    fn stub_setup(c: &mut Cpu, seed: u32, salt: u64) {
+        let mut r = st(c, seed, salt);
+        c.hooks.thread_id = tid1;
+        // Small positive ids and lines (the semaphore calls answer their id).
+        c.g[A0][0] = (r.next_u32() % 16) as u64;
+        c.g[A1][0] = 0x003c_1980 + 4 * (r.next_u32() % 8) as u64;
+        c.g[A2][0] = r.next_u32() as u64;
+        c.g[A3][0] = r.next_u32() as u64;
+        // Dispatcher-shaped generated bodies start at their entry only when `pc` says so.
+        c.pc = salt as u32;
+    }
+
+    fn tid1(_: &mut Cpu) -> u32 {
+        1
+    }
+
+    macro_rules! stub_test {
+        ($name:ident, $gen:ident, $addr:literal, $typed:ident, $map:expr) => {
+            #[test]
+            fn $name() {
+                boundary_mapped(
+                    ssx3_ee::s15::$gen,
+                    $typed,
+                    8,
+                    &|c, seed| stub_setup(c, seed, $addr),
+                    $map,
+                    &[],
+                );
+            }
+        };
+    }
+
+    // `_Exit` and `_LoadExecPS2`: one syscall each (the same call, arguments and registers).
+    stub_test!(
+        exit_matches,
+        f_004239c0__generated,
+        0x4239c0,
+        exit_a,
+        kernel_map
+    );
+    stub_test!(
+        load_exec_ps2_matches,
+        f_004239e0__generated,
+        0x4239e0,
+        load_exec_ps2_a,
+        kernel_map
+    );
+    stub_test!(
+        add_intc_handler_matches,
+        f_00423a80__generated,
+        0x423a80,
+        add_intc_handler_a,
+        kernel_map
+    );
+    stub_test!(
+        add_intc_handler_2_matches,
+        f_00423a90__generated,
+        0x423a90,
+        add_intc_handler_a,
+        kernel_map
+    );
+    stub_test!(
+        add_dmac_handler_matches,
+        f_00423ab0__generated,
+        0x423ab0,
+        add_dmac_handler_a,
+        kernel_map
+    );
+    stub_test!(
+        add_dmac_handler_2_matches,
+        f_00423ac0__generated,
+        0x423ac0,
+        add_dmac_handler_a,
+        kernel_map
+    );
+    stub_test!(
+        enable_intc_raw_matches,
+        f_00423ae0__generated,
+        0x423ae0,
+        enable_intc_raw_a,
+        kernel_map
+    );
+    stub_test!(
+        disable_intc_raw_matches,
+        f_00423af0__generated,
+        0x423af0,
+        disable_intc_raw_a,
+        kernel_map
+    );
+    stub_test!(
+        enable_dmac_raw_matches,
+        f_00423b00__generated,
+        0x423b00,
+        enable_dmac_raw_a,
+        kernel_map
+    );
+    stub_test!(
+        disable_dmac_raw_matches,
+        f_00423b10__generated,
+        0x423b10,
+        disable_dmac_raw_a,
+        kernel_map
+    );
+    stub_test!(
+        i_enable_intc_matches,
+        f_00423b40__generated,
+        0x423b40,
+        enable_intc_raw_a,
+        kernel_map
+    );
+    stub_test!(
+        i_disable_intc_matches,
+        f_00423b50__generated,
+        0x423b50,
+        disable_intc_raw_a,
+        kernel_map
+    );
+    stub_test!(
+        i_enable_dmac_matches,
+        f_00423b60__generated,
+        0x423b60,
+        enable_dmac_raw_a,
+        kernel_map
+    );
+    stub_test!(
+        i_disable_dmac_matches,
+        f_00423b70__generated,
+        0x423b70,
+        disable_dmac_raw_a,
+        kernel_map
+    );
+    stub_test!(
+        get_thread_id_matches,
+        f_00423c90__generated,
+        0x423c90,
+        get_thread_id_a,
+        kernel_map
+    );
+    stub_test!(
+        i_wakeup_thread_matches,
+        f_00423ce0__generated,
+        0x423ce0,
+        i_wakeup_suspend_thread_a,
+        kernel_map
+    );
+    stub_test!(
+        i_suspend_thread_matches,
+        f_00423d20__generated,
+        0x423d20,
+        i_wakeup_suspend_thread_a,
+        kernel_map
+    );
+
+    /// The semaphore stubs halt (no semaphores exist) and answer -1.
+    #[test]
+    fn sema_stubs_halt() {
+        for f in [0x0042_3dc0u32, 0x0042_3dd0, 0x0042_3de0] {
+            let mut c = crate::difftest::fresh();
+            c.hooks.fatal = rec_fatal;
+            let adapter = TYPED.iter().find(|e| e.0 == f).unwrap().1;
+            adapter(&mut c);
+            assert_eq!(c.g[V0][0] as u32, u32::MAX, "{f:#x}");
+        }
+    }
+
+    /// `StartThread` has no old counterpart to compare (the old body started a thread that no
+    /// longer exists): it halts with a message and answers -1.
+    #[test]
+    fn start_thread_halts() {
+        let mut c = crate::difftest::fresh();
+        c.hooks.fatal = rec_fatal;
+        let before = FATAL.with(|f| f.get());
+        start_thread_a(&mut c);
+        assert_eq!(FATAL.with(|f| f.get()), before + 1);
+        assert_eq!(c.g[V0][0], sx(u32::MAX));
+    }
+
+    // ----- List n3-w2-kernel: the rest of libkernel.
+
+    /// `kernel_map` plus: the `GetMemorySize` syscall answers 32 MB when the word at `MEM_FLAG`
+    /// is set (so both `InitTLB` branches are reached).
+    const MEM_FLAG: u32 = 0x00a3_0000;
+
+    fn kmap_mem(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == 0x0042_4204 && c.bus.read32(MEM_FLAG) != 0 {
+            return Map::Drop(MEM_32MB as u64);
+        }
+        kmap(c, r)
+    }
+
+    /// Sane boot arguments for the callees that copy them: `argc` 0..2, three short strings.
+    fn boot_args(c: &mut Cpu, seed: u32) -> (u32, u32) {
+        let argv = DATA + 0x2000;
+        for i in 0..3u32 {
+            c.bus.write32(argv + 4 * i, DATA + 0x2100 + 0x10 * i);
+            c.bus.write32(DATA + 0x2100 + 0x10 * i, 0x6100_0000 + i);
+        }
+        c.bus.write32(argv + 12, 0);
+        c.bus.write32(KERNEL_ARGV_PTR, DATA + 0x2200);
+        c.bus.write32(SYSCALL_TABLE_PTR, DATA + 0x2400);
+        for i in 0..8u32 {
+            c.bus
+                .write32(DATA + 0x2400 + 4 * i, 0x0010_0000 + 0x100 * i);
+        }
+        c.bus.write32(MEM_FLAG, seed & 1);
+        (seed % 3, argv)
+    }
+
+    /// The semaphore poll halts (no semaphore exists) and answers -1.
+    #[test]
+    fn poll_sema_halts() {
+        let mut c = crate::difftest::fresh();
+        c.hooks.fatal = rec_fatal;
+        let before = FATAL.with(|f| f.get());
+        let adapter = TYPED.iter().find(|e| e.0 == 0x0042_3df0).unwrap().1;
+        adapter(&mut c);
+        assert_eq!(FATAL.with(|f| f.get()), before + 1);
+        assert_eq!(c.g[V0][0] as u32, u32::MAX);
+    }
+
+    // `FlushCache`, `_SyncDCache`, `_InvalidDCache`: nothing on both sides (the old bodies'
+    // cache syscall and loop are dropped by the map / touch no RAM); both answer 0.
+    stub_test!(
+        flush_cache_matches,
+        f_00424020__generated,
+        0x424020,
+        cache_nothing_a,
+        kernel_map
+    );
+    stub_test!(
+        sync_dcache_lines_matches,
+        f_004245f0__generated,
+        0x4245f0,
+        cache_nothing_a,
+        kernel_map
+    );
+    stub_test!(
+        invalid_dcache_lines_matches,
+        f_00424730__generated,
+        0x424730,
+        cache_nothing_a,
+        kernel_map
+    );
+
+    // The syscall stubs: one syscall each, the same call and arguments (`kernel_map` keeps the
+    // unknown syscall targets).
+    stub_test!(
+        gs_put_imr_matches,
+        f_004240e0__generated,
+        0x4240e0,
+        gs_put_imr_a,
+        kernel_map
+    );
+    stub_test!(
+        exec_osd_syscall_matches,
+        f_004241c0__generated,
+        0x4241c0,
+        exec_osd_syscall_a,
+        kernel_map
+    );
+    stub_test!(
+        init_tlb_syscall_matches,
+        f_00424210__generated,
+        0x424210,
+        init_tlb_syscall_a,
+        kernel_map
+    );
+    stub_test!(
+        kcopy_matches,
+        f_0042c120__generated,
+        0x42c120,
+        kcopy_a,
+        kernel_map
+    );
+    stub_test!(
+        find_address_matches,
+        f_0042c1a8__generated,
+        0x42c1a8,
+        find_address_a,
+        kernel_map
+    );
+    stub_test!(
+        rfu116_set_syscall_5_matches,
+        f_0042c2f0__generated,
+        0x42c2f0,
+        rfu116_set_syscall_5_a,
+        kernel_map
+    );
+    stub_test!(
+        rfu116_set_syscall_4_matches,
+        f_0042c340__generated,
+        0x42c340,
+        rfu116_set_syscall_4_a,
+        kernel_map
+    );
+    stub_test!(
+        kcopy_2_matches,
+        f_0042c350__generated,
+        0x42c350,
+        kcopy_2_a,
+        kernel_map
+    );
+
+    /// `SyncDCache` / `InvalidDCache`: Status.EIE on (seed even: `DIntr`, then `EIntr` as the
+    /// tail call, its result the result) and off (nothing, 0); random ranges.
+    fn dcache_setup(c: &mut Cpu, seed: u32, salt: u64) {
+        let mut r = st(c, seed, salt);
+        c.cop0[12] = if seed % 2 == 0 {
+            0x1_0000 | 0x1000
+        } else {
+            0x1000
+        };
+        c.g[A0][0] = (DATA + (r.next_u32() & 0xffc0)) as u64;
+        c.g[A1][0] = (DATA + 0x10000 + (r.next_u32() & 0xffc0)) as u64;
+    }
+
+    #[test]
+    fn sync_dcache_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00424698__generated,
+            dcache_guarded_a,
+            16,
+            &|c, seed| dcache_setup(c, seed, 0x424698),
+            kmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn invalid_dcache_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_004247d8__generated,
+            dcache_guarded_a,
+            16,
+            &|c, seed| dcache_setup(c, seed, 0x4247d8),
+            kmap,
+            &[],
+        );
+    }
+
+    /// `InitTLB` (0x42cd58): both branches (`GetMemorySize` answers 32 MB on odd seeds: the
+    /// kernel TLB setup; else the `_InitTLB` fallback).
+    #[test]
+    fn init_tlb_main_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_0042cd58__generated,
+            init_tlb_main_a,
+            16,
+            &|c, seed| {
+                st(c, seed, 0x42cd58);
+                boot_args(c, seed);
+            },
+            kmap_mem,
+            &[],
+        );
+    }
+
+    /// `InitTLB` forwarder (0x42c628).
+    #[test]
+    fn init_tlb_forward_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_0042c628__generated,
+            init_tlb_forward_a,
+            16,
+            &|c, seed| {
+                st(c, seed, 0x42c628);
+                boot_args(c, seed);
+            },
+            kmap_mem,
+            &[],
+        );
+    }
+
+    /// `LoadExecPS2` (0x42c6a0): `argc` 0..2, path and argument strings in RAM.
+    #[test]
+    fn load_exec_ps2_kernel_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_0042c6a0__generated,
+            load_exec_ps2_kernel_a,
+            12,
+            &|c, seed| {
+                st(c, seed, 0x42c6a0);
+                let (argc, argv) = boot_args(c, seed);
+                c.g[A0][0] = (DATA + 0x2100) as u64;
+                c.g[A1][0] = argc as u64;
+                c.g[A2][0] = argv as u64;
+            },
+            kmap_mem,
+            &[],
+        );
+    }
+
+    /// `Exit` (0x42c6e8).
+    #[test]
+    fn exit_kernel_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_0042c6e8__generated,
+            exit_kernel_a,
+            12,
+            &|c, seed| {
+                st(c, seed, 0x42c6e8);
+                boot_args(c, seed);
+            },
+            kmap_mem,
+            &[],
+        );
+    }
+
+    /// `ExecOSD` (0x42c710).
+    #[test]
+    fn exec_osd_kernel_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_0042c710__generated,
+            exec_osd_kernel_a,
+            12,
+            &|c, seed| {
+                st(c, seed, 0x42c710);
+                let (argc, argv) = boot_args(c, seed);
+                c.g[A0][0] = argc as u64;
+                c.g[A1][0] = argv as u64;
+            },
+            kmap_mem,
+            &[],
+        );
+    }
+
+    /// `_exit` (0x1001c8): `Exit(0)`.
+    #[test]
+    fn crt_exit_matches() {
+        boundary_mapped(
+            ssx3_ee::s00::f_001001c8__generated,
+            crt_exit_a,
+            12,
+            &|c, seed| {
+                st(c, seed, 0x1001c8);
+                boot_args(c, seed);
+            },
+            kmap_mem,
+            &[],
+        );
+    }
+
+    /// `GetSyscallHandler` (0x42c1b8): the entry number is 0..7; the `kCopy` call is dropped by
+    /// `kmap` on both sides (the stack word it would fill is not written: both read the same
+    /// stale stack word, which is inside the stack window and not compared; the result is
+    /// stored by neither, so the call arguments carry the check).
+    #[test]
+    fn get_syscall_handler_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_0042c1b8__generated,
+            get_syscall_handler_a,
+            12,
+            &|c, seed| {
+                st(c, seed, 0x42c1b8);
+                boot_args(c, seed);
+                c.g[A0][0] = (seed % 8) as u64;
             },
             kmap,
             &[],

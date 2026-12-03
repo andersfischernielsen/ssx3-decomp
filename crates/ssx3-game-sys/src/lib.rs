@@ -18,14 +18,20 @@ pub use ssx3_game_base::{abi, call, events, guest, mmi, ps2f};
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod cdvd;
+pub mod deci2;
 pub mod dirtyrpc;
+pub mod dma;
 pub mod eafile;
+pub mod ealib;
 pub mod execman;
 pub mod fs;
 pub mod gfxman;
+pub mod graph;
 pub mod kernel;
 pub mod mc;
 pub mod mpeg;
+pub mod pad;
+pub mod scf;
 pub mod sif;
 pub mod usbkb;
 
@@ -33,14 +39,20 @@ pub mod usbkb;
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         cdvd::TYPED,
+        deci2::TYPED,
         dirtyrpc::TYPED,
+        dma::TYPED,
         eafile::TYPED,
+        ealib::TYPED,
         execman::TYPED,
         fs::TYPED,
         gfxman::TYPED,
+        graph::TYPED,
         kernel::TYPED,
         mc::TYPED,
         mpeg::TYPED,
+        pad::TYPED,
+        scf::TYPED,
         sif::TYPED,
         usbkb::TYPED,
     ]

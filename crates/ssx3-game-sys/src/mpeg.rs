@@ -234,13 +234,101 @@ pub fn ipu_to_dma_handler(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
     0
 }
 
+/// `sceMpeg` system struct: pointer to the work area (`DecState`-like) at +0x40.
+const SYS_WORK: u32 = 0x40;
+/// Work area offsets the picture requests latch into.
+const W_CLEAR: u32 = 0xb0;
+const W_FLAGS: u32 = 0xd8;
+const W_X: u32 = 0xdc;
+const W_Y: u32 = 0xe0;
+const W_ARG: u32 = 0xe4;
+/// The picture-format flags word: the request's low 28 bits and the RAW8 format bit.
+const FLAGS_KEEP: u32 = 0x0fff_ffff;
+const FLAGS_RAW8: u32 = 0x2000_0000;
+/// `libmpeg_GetPictureCommon`.
+const GET_PICTURE_COMMON: u32 = 0x0040_2e10;
+
+/// `int sceMpegGetPictureRAW8(sys, flags, arg)` (0x402a58): latch the picture request into the
+/// work area at `sys[0x40]` (`+0xe4` the raw `arg`, `+0xd8` the RAW8 flags, `+0xdc`/`+0xb0`/`+0xe0`
+/// cleared), then `libmpeg_GetPictureCommon(sys, flags', arg, work)`. Returns its result.
+/// Not reproduced: the stack frame, cycle charges, register garbage.
+pub fn sce_mpeg_get_picture_raw8(c: &mut Cpu, sys: u32, flags: u32, arg: u32) -> R<u32> {
+    let flags = (flags & FLAGS_KEEP) | FLAGS_RAW8;
+    let work = c.lw(sys.wrapping_add(SYS_WORK)) as u32;
+    c.sw(work.wrapping_add(W_ARG), arg as u64);
+    c.sw(work.wrapping_add(W_FLAGS), flags as u64);
+    c.sw(work.wrapping_add(W_X), 0);
+    c.sw(work.wrapping_add(W_CLEAR), 0);
+    c.sw(work.wrapping_add(W_Y), 0);
+    gcall(c, GET_PICTURE_COMMON, [sys, flags, arg, work])
+}
+
+/// `int sceMpegGetPictureRAW8xy(sys, flags, x, y)` (0x402aa0): like RAW8 but latches the
+/// position: `+0xdc` = `x << 4`, `+0xe0` = `y << 4`, `+0xe4` = `x * y` (low 32 bits), `+0xb0`
+/// cleared; calls `libmpeg_GetPictureCommon(sys, flags', x << 4, y << 4)`. Returns its result.
+/// (`t0` held the product in the old body at the call; it is set the same here.)
+pub fn sce_mpeg_get_picture_raw8xy(c: &mut Cpu, sys: u32, flags: u32, x: u32, y: u32) -> R<u32> {
+    let prod = (x as i32).wrapping_mul(y as i32) as u32;
+    let flags = (flags & FLAGS_KEEP) | FLAGS_RAW8;
+    let (x16, y16) = (x << 4, y << 4);
+    let work = c.lw(sys.wrapping_add(SYS_WORK)) as u32;
+    c.sw(work.wrapping_add(W_Y), y16 as u64);
+    c.sw(work.wrapping_add(W_FLAGS), flags as u64);
+    c.sw(work.wrapping_add(W_ARG), prod as u64);
+    c.sw(work.wrapping_add(W_X), x16 as u64);
+    c.sw(work.wrapping_add(W_CLEAR), 0);
+    c.g[T0][0] = sx(prod);
+    gcall(c, GET_PICTURE_COMMON, [sys, flags, x16, y16])
+}
+
+fn a_sce_mpeg_get_picture_raw8(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (a0, a1, a2) = (
+        crate::abi::arg(c, 0),
+        crate::abi::arg(c, 1),
+        crate::abi::arg(c, 2),
+    );
+    if let Ok(v) = sce_mpeg_get_picture_raw8(c, a0, a1, a2) {
+        c.g[RA][0] = ra;
+        crate::abi::set_ret(c, v);
+        crate::abi::ret(c);
+    }
+}
+
+fn a_sce_mpeg_get_picture_raw8xy(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (a0, a1, a2, a3) = (
+        crate::abi::arg(c, 0),
+        crate::abi::arg(c, 1),
+        crate::abi::arg(c, 2),
+        crate::abi::arg(c, 3),
+    );
+    if let Ok(v) = sce_mpeg_get_picture_raw8xy(c, a0, a1, a2, a3) {
+        c.g[RA][0] = ra;
+        crate::abi::set_ret(c, v);
+        crate::abi::ret(c);
+    }
+}
+
 /// The replacements of this unit: (address, register adapter, name). The handler is registered
 /// natively by the orchestrator (see the module comment), not through this table.
-pub const TYPED: &[(u32, GuestFn, &str)] = &[(
-    0x0040_9088,
-    a_convert_picture_csc,
-    "libmpeg_ConvertPictureCsc",
-)];
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0040_9088,
+        a_convert_picture_csc,
+        "libmpeg_ConvertPictureCsc",
+    ),
+    (
+        0x0040_2a58,
+        a_sce_mpeg_get_picture_raw8,
+        "sceMpegGetPictureRAW8",
+    ),
+    (
+        0x0040_2aa0,
+        a_sce_mpeg_get_picture_raw8xy,
+        "sceMpegGetPictureRAW8xy",
+    ),
+];
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
@@ -275,6 +363,11 @@ mod tests {
     leaf!(leaf_ipu_command, OVERRIDE_00406DF0, f_00406df0__generated);
     leaf!(leaf_csc, OVERRIDE_00408B80, f_00408b80__generated);
     leaf!(leaf_csc_dma, OVERRIDE_00408DF0, f_00408df0__generated);
+    leaf!(
+        leaf_get_picture_common,
+        OVERRIDE_00402E10,
+        f_00402e10__generated
+    );
 
     fn hook_leaves() {
         fakes::hook(
@@ -296,6 +389,11 @@ mod tests {
             std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408DF0),
             leaf_csc_dma,
             fakes::prev_cell(leaf_csc_dma),
+        );
+        fakes::hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402E10),
+            leaf_get_picture_common,
+            fakes::prev_cell(leaf_get_picture_common),
         );
     }
 
@@ -404,5 +502,70 @@ mod tests {
                 assert_eq!(old.lw(reg), new.lw(reg), "seed {seed}: register {reg:#x}");
             }
         }
+    }
+
+    const SYS: u32 = DATA + 0x5000;
+    const WORK: u32 = DATA + 0x5200;
+
+    fn picture_setup(c: &mut Cpu, seed: u32, pc: u32) {
+        elf_image(c);
+        hook_leaves();
+        let mut r = fakes::machine(c, seed, pc as u64, 0);
+        c.bus.write32(GATE, MAGIC);
+        c.pc = pc;
+        c.bus.write32(SYS + SYS_WORK, WORK);
+        // Old work contents: garbage the request must overwrite.
+        for off in [W_CLEAR, W_FLAGS, W_X, W_Y, W_ARG] {
+            c.bus.write32(WORK + off, r.next_u32());
+        }
+        let small = [
+            0,
+            1,
+            0x7fff_ffff,
+            0x8000_0000,
+            0xffff_ffff,
+            0x1234_5678,
+            0x0800_0000,
+            7,
+        ];
+        c.g[A0][0] = sx(SYS);
+        c.g[A1][0] = sx(r.next_u32());
+        c.g[A2][0] = sx(if seed % 2 == 0 {
+            r.next_u32()
+        } else {
+            small[seed as usize / 2 % 8]
+        });
+        c.g[A3][0] = sx(if seed % 3 == 0 {
+            r.next_u32()
+        } else {
+            small[seed as usize / 3 % 8]
+        });
+    }
+
+    /// Every seed reaches the whole body (no branches): random and edge request words (sign
+    /// bits, products that overflow 32 bits); `GetPictureCommon` is a leaf in the fixture, so
+    /// the call arguments and the work area are what is compared.
+    #[test]
+    fn sce_mpeg_get_picture_raw8_matches_the_generated_body() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00402a58__generated,
+            a_sce_mpeg_get_picture_raw8,
+            64,
+            &|c, seed| picture_setup(c, seed, 0x0040_2a58),
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn sce_mpeg_get_picture_raw8xy_matches_the_generated_body() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00402aa0__generated,
+            a_sce_mpeg_get_picture_raw8xy,
+            64,
+            &|c, seed| picture_setup(c, seed, 0x0040_2aa0),
+            map,
+            &[],
+        );
     }
 }

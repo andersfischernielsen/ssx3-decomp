@@ -56,6 +56,102 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x003e_5580, adapt_thread_is_finished, "EAThread_IsFinished"),
     (0x003e_3be0, adapt_cd_read_thread, "EAFile_CdReadThread"),
+    (0x003d_d310, adapt_release_request, "EAFile_ReleaseRequest"),
+    (0x003e_2490, adapt_str_icmp, "EAFile_StrICmp"),
+    (0x003d_d648, adapt_queue_read, "EAFile_QueueRead"),
+    (0x003d_e670, adapt_alloc_request, "EAFile_AllocRequest"),
+    (0x003d_d4e8, adapt_queue_open, "EAFile_QueueOpen"),
+    (0x003d_d5a0, adapt_queue_close, "EAFile_QueueClose"),
+    (
+        0x003d_e800,
+        adapt_alloc_file_handle,
+        "EAFile_AllocFileHandle",
+    ),
+    (0x003d_e8c0, adapt_free_file_handle, "EAFile_FreeFileHandle"),
+    (0x003d_dfa8, adapt_service_queue, "EAFile_ServiceQueue"),
+    (0x003d_cbd8, adapt_startup, "EAFile_Startup"),
+    (0x003d_cc88, adapt_init, "EAFile_Init"),
+    (0x003d_cd98, adapt_calc_mem_size, "EAFile_CalcMemSize"),
+    (
+        0x003d_ce90,
+        adapt_get_request_status,
+        "EAFile_GetRequestStatus",
+    ),
+    (
+        0x003d_cf10,
+        adapt_get_request_result,
+        "EAFile_GetRequestResult",
+    ),
+    (
+        0x003d_cf40,
+        adapt_get_request_bytes,
+        "EAFile_GetRequestBytes",
+    ),
+    (
+        0x003d_cfc0,
+        adapt_set_request_priority,
+        "EAFile_SetRequestPriority",
+    ),
+    (0x003d_d148, adapt_cancel_request, "EAFile_CancelRequest"),
+    (0x003d_d1d8, adapt_wait_request, "EAFile_WaitRequest"),
+    (0x003d_d438, adapt_queue_exists, "EAFile_QueueExists"),
+    (0x003d_d720, adapt_queue_write, "EAFile_QueueWrite"),
+    (0x003d_d7e0, adapt_queue_get_size, "EAFile_QueueGetSize"),
+    (0x003d_d878, adapt_queue_nop, "EAFile_QueueNop"),
+    (
+        0x003d_d8e8,
+        adapt_on_big_header_read,
+        "EAFile_OnBigHeaderRead",
+    ),
+    (0x003d_da10, adapt_on_big_opened, "EAFile_OnBigOpened"),
+    (0x003d_dac0, adapt_queue_mount_big, "EAFile_QueueMountBig"),
+    (0x003d_dc00, adapt_on_big_unmounted, "EAFile_OnBigUnmounted"),
+    (
+        0x003d_dc30,
+        adapt_queue_unmount_big,
+        "EAFile_QueueUnmountBig",
+    ),
+    (
+        0x003d_ddf0,
+        adapt_call_with_priority,
+        "EAFile_CallWithPriority",
+    ),
+    (0x003d_de50, adapt_set_priority, "EAFile_SetPriority"),
+    (0x003d_de78, adapt_set_root_path, "EAFile_SetRootPath"),
+    (0x003d_df80, adapt_get_root_path, "EAFile_GetRootPath"),
+    (0x003d_e4d0, adapt_parse_big_path, "EAFile_ParseBigPath"),
+    (
+        0x003d_e668,
+        adapt_queue_signal_stub,
+        "EAFile_QueueSignalStub",
+    ),
+    (0x003d_e928, adapt_get_settings, "EAFile_GetSettings"),
+    (0x003d_e9b8, adapt_set_settings, "EAFile_SetSettings"),
+    (
+        0x003d_ea48,
+        adapt_on_chunk_transferred,
+        "EAFile_OnChunkTransferred",
+    ),
+    (
+        0x003d_eb50,
+        adapt_transfer_chunked,
+        "EAFile_TransferChunked",
+    ),
+    (0x003d_ebf0, adapt_open, "EAFile_Open"),
+    (0x003d_ec60, adapt_read, "EAFile_Read"),
+    (0x003d_eca0, adapt_close, "EAFile_Close"),
+    (0x003d_ecf8, adapt_get_size, "EAFile_GetSize"),
+    (0x003d_ed50, adapt_mount_big, "EAFile_MountBig"),
+    (0x003d_edc0, adapt_unmount_big, "EAFile_UnmountBig"),
+    (0x003d_ee18, adapt_exists, "EAFile_Exists"),
+    (0x003e_1700, adapt_exists_default, "EAFile_ExistsDefault"),
+    (
+        0x003e_1728,
+        adapt_get_file_size_worker,
+        "EAFile_GetFileSizeWorker",
+    ),
+    (0x003e_1798, adapt_get_file_size_ex, "EAFile_GetFileSizeEx"),
+    (0x003e_17d8, adapt_get_file_size, "EAFile_GetFileSize"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -1076,6 +1172,2006 @@ fn adapt_cd_read_thread(c: &mut Cpu) {
 }
 
 // ---------------------------------------------------------------------------
+// The request layer (`FILESYS_*`, 0x3dcbd8 ..): the file system's command manager at `FS`, the
+// request pool (0x30-byte `FILEOPERATION_def` slots), the handle pool (0x110-byte `HANDLE_def`
+// records) and the queue. Their guest layout stays (register-level readers remain); the mutex
+// is the owner/depth words behind `EAMutex_Lock`/`Unlock`, which are still called by address.
+
+/// `gFileDevice` (`FILE_FILEDEVICE`, 0x519ab0): request slot count (0 = not started), handle
+/// count, highest priority served, queued count, paused (wait level), mutex (0x10 bytes), the
+/// request being served, the request slots, the handle slots, the queue head, the open big files.
+const FS: u32 = 0x0051_9ab0;
+const FS_MAXOPS: u32 = FS;
+const FS_MAXOPEN: u32 = FS + 4;
+const FS_MINPRIO: u32 = FS + 8;
+const FS_QUEUED: u32 = FS + 0xc;
+const FS_PAUSED: u32 = FS + 0x10;
+const FS_MUTEX: u32 = FS + 0x14;
+const FS_EXEC: u32 = FS + 0x24;
+const FS_OPLIST: u32 = FS + 0x28;
+const FS_HANDLES: u32 = FS + 0x2c;
+const FS_QHEAD: u32 = FS + 0x30;
+const FS_BIGLIST: u32 = FS + 0x34;
+/// The block the layer's memory came from (`pFileDeviceMem`).
+const FS_MEM: u32 = 0x0051_9ae8;
+/// The next request serial (wraps from 0xfffff to 1).
+const REQ_SERIAL: u32 = 0x0045_0c0c;
+/// The allocator options: allocator (`gFileSysOpts.malloc`), free (`.free`).
+const OPT_ALLOC: u32 = OPT_MALLOC;
+/// The CD drive mode word (nonzero: the CD layer is used).
+const SET_CD_ENABLED: u32 = SET_MMODE;
+
+/// `FILEOPERATION_def`: handle word (id 20 bits, type 4 bits, slot index 8 bits), cancelled,
+/// status, error, priority, user data, value, amount, data, file handle, callback, queue link.
+const OP_ID: u32 = 0;
+const OP_CANCELLED: u32 = 4;
+const OP_STATUS: u32 = 8;
+const OP_ERROR: u32 = 0xc;
+const OP_PRIORITY: u32 = 0x10;
+const OP_USERDATA: u32 = 0x14;
+const OP_VALUE: u32 = 0x18;
+const OP_AMOUNT: u32 = 0x1c;
+const OP_DATA: u32 = 0x20;
+const OP_HANDLE: u32 = 0x24;
+const OP_NEXT: u32 = 0x2c;
+const OP_SIZE: u32 = 0x30;
+/// `HANDLE_def`: device file, length, offset inside the archive (0 = a plain file), start
+/// sector, name.
+const H_INFO: u32 = 0;
+const H_LENGTH: u32 = 4;
+const H_BIGOFFSET: u32 = 8;
+const H_STARTSECTOR: u32 = 0xc;
+const H_NAME: u32 = 0x10;
+const H_SIZE: u32 = 0x110;
+/// `FILEBIG_def`: header buffer, its size, memory flags, the open archive, the add operation,
+/// the list link.
+const BIG_HEADER: u32 = 0;
+const BIG_HEADERSIZE: u32 = 4;
+const BIG_MEMFLAGS: u32 = 8;
+const BIG_HANDLE: u32 = 0xc;
+const BIG_FOP: u32 = 0x10;
+const BIG_NEXT: u32 = 0x14;
+/// The operation types (bits 20-23 of the handle word).
+const T_OPEN: u32 = 2;
+const T_CLOSE: u32 = 3;
+const T_READ: u32 = 4;
+const T_WRITE: u32 = 5;
+const T_SIZE: u32 = 6;
+const T_NULL: u32 = 7;
+const T_EXIST: u32 = 8;
+const T_ADDBIG: u32 = 9;
+const T_DELBIG: u32 = 10;
+/// The operation errors.
+const FERR_NO_HANDLES: u32 = 2;
+const FERR_BIG_CLOSE: u32 = 3;
+const FERR_BIG_OPEN: u32 = 4;
+const FERR_INVALID_HANDLE: u32 = 6;
+/// The size of an open-command's stack frame, and the name buffers in it: the archive name, the
+/// entry name, then two result words (`BigFile_FindEntry`'s offset and size).
+const SERVICE_FRAME: u32 = 0x270;
+const FRAME_BIG_NAME: u32 = 0;
+const FRAME_ENTRY_NAME: u32 = 0x100;
+const FRAME_FOUND_OFFSET: u32 = 0x200;
+const FRAME_FOUND_SIZE: u32 = 0x204;
+/// A wait for a request that nothing completes ends here.
+const WAIT_ROUNDS: u32 = 1 << 24;
+/// The ctype table (indexed with a signed byte; bit 0 is "uppercase").
+const CTYPE_TABLE: u32 = 0x0049_9c81;
+/// The allocation tag of the layer's memory ("File Sys") and of an archive header buffer.
+const STR_FILE_SYS: u32 = 0x0049_5d28;
+const STR_BIGFILE_BUF: u32 = 0x0049_5d68;
+/// `EAFile_OnBigHeaderRead` (0x3dd8e8): the callback of a header read.
+const EA_FILE_ON_BIG_HEADER_READ: u32 = 0x003d_d8e8;
+
+// Register-level callees of the layer.
+const EA_MUTEX_LOCK: u32 = 0x003e_5700;
+const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
+const EA_FILE_ALLOC_REQUEST: u32 = 0x003d_e670;
+const EA_FILE_FREE_REQUEST: u32 = 0x003d_e7b0;
+const EA_FILE_QUEUE_SIGNAL_STUB: u32 = 0x003d_e668;
+const EA_FILE_SERVICE_QUEUE: u32 = 0x003d_dfa8;
+const EA_FILE_ALLOC_FILE_HANDLE: u32 = 0x003d_e800;
+const EA_FILE_FREE_FILE_HANDLE: u32 = 0x003d_e8c0;
+const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
+const EA_FILE_QUEUE_READ: u32 = 0x003d_d648;
+const EA_FILE_SET_REQUEST_CALLBACK: u32 = 0x003d_cf70;
+const EA_FILE_CALC_MEM_SIZE: u32 = 0x003d_cd98;
+const EA_FILE_INIT: u32 = 0x003d_cc88;
+const EA_FILE_CD_INIT: u32 = 0x003e_4040;
+const EA_FILE_PLATFORM_INIT: u32 = 0x003e_3020;
+const EA_FILE_PLATFORM_OPEN: u32 = 0x003e_3208;
+const EA_FILE_PLATFORM_CLOSE: u32 = 0x003e_32f8;
+const EA_FILE_PLATFORM_GET_SIZE: u32 = 0x003e_34e8;
+const EA_FILE_PLATFORM_GET_LSN: u32 = 0x003e_3538;
+const EA_FILE_PLATFORM_READ: u32 = 0x003e_3350;
+const EA_FILE_PLATFORM_WRITE: u32 = 0x003e_3478;
+const BIG_FILE_FIND_ENTRY: u32 = 0x003e_2768;
+const BIG_FILE_GET_TYPE: u32 = 0x003e_2500;
+const BIG_FILE_GET_HEADER_SIZE: u32 = 0x003e_2580;
+const EA_THREAD_IS_CURRENT: u32 = 0x003e_5440;
+const EA_THREAD_YIELD: u32 = 0x003e_5398;
+const EA_TIMER_SERVICE_CALLBACKS: u32 = 0x003e_5928;
+const STRCHR: u32 = 0x0041_6404;
+const STRNCPY: u32 = 0x0041_6ce0;
+const STRCMP: u32 = 0x0041_65a8;
+
+/// The request slot of the handle word `op` (the slot index is its top byte).
+fn op_slot(c: &mut Cpu, op: u32) -> u32 {
+    rw(c, FS_OPLIST).wrapping_add((op >> 24).wrapping_mul(OP_SIZE))
+}
+
+/// `op` is a live handle: not 0 and its serial (bits 0-19) is the one of its slot.
+fn op_valid(c: &mut Cpu, op: u32) -> bool {
+    if op == 0 {
+        return false;
+    }
+    let slot = op_slot(c, op);
+    (rw(c, slot + OP_ID) ^ op) & 0x000f_ffff == 0
+}
+
+/// The operation type of the handle word `word`.
+fn op_type(word: u32) -> u32 {
+    (word >> 20) & 0xf
+}
+
+/// Make the request an operation of type `ty` (the type bits of its handle word).
+fn set_type(c: &mut Cpu, req: u32, ty: u32) {
+    let word = rw(c, req + OP_ID);
+    ww(c, req + OP_ID, (word & 0xff0f_ffff) | (ty << 20));
+}
+
+/// `EAFile_QueueSignalStub` marks a request that cannot run.
+fn fail_request(c: &mut Cpu, req: u32, error: u32) -> Result<(), Unwound> {
+    ww(c, req + OP_ERROR, error);
+    gcall(c, EA_FILE_QUEUE_SIGNAL_STUB, [req])?;
+    Ok(())
+}
+
+/// A call with the fifth and sixth argument registers (`t0`, `t1`) set.
+fn gcall6(c: &mut Cpu, addr: u32, a: [u32; 4], t0: u32, t1: u32) -> Result<u32, Unwound> {
+    c.g[T0][0] = sx(t0);
+    c.g[T1][0] = sx(t1);
+    gcall(c, addr, a)
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_ReleaseRequest (0x3dd310, `FILESYS_completeop`).
+
+/// `int EAFile_ReleaseRequest(handle)`: the result of a finished request by its type (a handle,
+/// the status, a value, the bytes moved; a write also grows the file's length), freeing the file
+/// handle of a failed open first, then the request slot.
+pub fn ea_file_release_request(c: &mut Cpu, req: u32) -> Result<u32, Unwound> {
+    let slot = op_slot(c, req);
+    let status = rw(c, slot + OP_STATUS) as i32;
+    let mut result = 0;
+    if status == 1 {
+        result = match op_type(rw(c, slot + OP_ID)) {
+            T_OPEN | T_ADDBIG => rw(c, slot + OP_HANDLE),
+            T_CLOSE | T_NULL | T_DELBIG => rw(c, slot + OP_STATUS),
+            T_READ => rw(c, slot + OP_AMOUNT),
+            T_SIZE | T_EXIST => rw(c, slot + OP_VALUE),
+            T_WRITE => {
+                let handle = rw(c, slot + OP_HANDLE);
+                let amount = rw(c, slot + OP_AMOUNT);
+                let end = amount.wrapping_add(rw(c, slot + OP_VALUE));
+                if (rw(c, handle + H_LENGTH) as i32) < end as i32 {
+                    ww(c, handle + H_LENGTH, end);
+                }
+                amount
+            }
+            _ => 0,
+        };
+    } else if status == -1 || status == -2 {
+        let ty = op_type(rw(c, slot + OP_ID));
+        if ty == T_OPEN || ty == T_ADDBIG {
+            let handle = rw(c, slot + OP_HANDLE);
+            gcall(c, EA_FILE_FREE_FILE_HANDLE, [handle])?;
+        }
+    }
+    gcall(c, EA_FILE_FREE_REQUEST, [slot])?;
+    Ok(result)
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_StrICmp (0x3e2490, `BIG_stricmp`).
+
+/// `int EAFile_StrICmp(a, b)`: the first difference of the two strings with the uppercase
+/// letters (the ctype table's bit 0, indexed with the signed byte) lowered, else 0.
+pub fn eafile_str_icmp(c: &mut Cpu, a: u32, b: u32) -> u32 {
+    let lower = |c: &mut Cpu, ch: i32| -> i32 {
+        let upper = c.lbu((ch as u32).wrapping_add(CTYPE_TABLE)) & 1 != 0;
+        if upper {
+            ch.wrapping_add(0x20)
+        } else {
+            ch
+        }
+    };
+    let (mut a, mut b) = (a, b);
+    loop {
+        let ca = (c.lb(a) as i8) as i32;
+        let cb = (c.lb(b) as i8) as i32;
+        let diff = lower(c, ca).wrapping_sub(lower(c, cb));
+        if diff != 0 || ca == 0 {
+            return diff as u32;
+        }
+        a = a.wrapping_add(1);
+        b = b.wrapping_add(1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_QueueRead (0x3dd648, `FILESYS_read`).
+
+/// `int EAFile_QueueRead(file, offset, buffer, size, priority, userdata)`: queue a read of
+/// `size` bytes (cut at the file's length) and return the request's handle word. A null file
+/// fails the request (error 6).
+pub fn ea_file_queue_read(
+    c: &mut Cpu,
+    file: u32,
+    offset: u32,
+    buffer: u32,
+    size: u32,
+    priority: u32,
+    userdata: u32,
+) -> Result<u32, Unwound> {
+    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    ww(c, req + OP_USERDATA, userdata);
+    ww(c, req + OP_PRIORITY, priority);
+    set_type(c, req, T_READ);
+    if file == 0 {
+        fail_request(c, req, FERR_INVALID_HANDLE)?;
+    }
+    ww(c, req + OP_HANDLE, file);
+    let length = rw(c, file + H_LENGTH) as i32;
+    ww(c, req + OP_DATA, buffer);
+    ww(c, req + OP_VALUE, offset);
+    let mut bytes = size as i32;
+    if length < (offset as i32).wrapping_add(bytes) {
+        bytes = length.wrapping_sub(offset as i32);
+    }
+    ww(c, req + OP_AMOUNT, bytes as u32);
+    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    Ok(rw(c, req + OP_ID))
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_AllocRequest (0x3de670, `reserveop`).
+
+/// `EAFileRequest *EAFile_AllocRequest(void)`: under the mutex, take the first free request
+/// slot (state 0 in its handle word), mark it allocated (state 1), put its index in the top byte
+/// and the next serial (1..0xfffff) in the low 20 bits. With every slot taken the compiled body
+/// spun forever: this halts.
+pub fn ea_file_alloc_request(c: &mut Cpu) -> Result<u32, Unwound> {
+    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
+    let count = rw(c, FS_MAXOPS) as i32;
+    let mut index = 0i32;
+    if count > 0 {
+        loop {
+            let slot = rw(c, FS_OPLIST).wrapping_add((index as u32).wrapping_mul(OP_SIZE));
+            let word = rw(c, slot + OP_ID);
+            if op_type(word) == 0 {
+                ww(c, slot + OP_ID, (word & 0xff0f_ffff) | 0x0010_0000);
+                let slot = rw(c, FS_OPLIST).wrapping_add((index as u32).wrapping_mul(OP_SIZE));
+                c.sb(slot + 3, index as u64);
+                let serial = rw(c, REQ_SERIAL);
+                let slot = rw(c, FS_OPLIST).wrapping_add((index as u32).wrapping_mul(OP_SIZE));
+                let word = rw(c, slot + OP_ID);
+                ww(
+                    c,
+                    slot + OP_ID,
+                    (word & 0xfff0_0000) | (serial & 0x000f_ffff),
+                );
+                let next = serial.wrapping_add(1);
+                ww(c, REQ_SERIAL, next);
+                if 0x000f_ffff < next as i32 {
+                    ww(c, REQ_SERIAL, 1);
+                }
+                break;
+            }
+            index += 1;
+            if index >= rw(c, FS_MAXOPS) as i32 {
+                break;
+            }
+        }
+    }
+    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    if index == rw(c, FS_MAXOPS) as i32 {
+        halt(c, "EAFile_AllocRequest: no free request slot");
+        return Ok(0);
+    }
+    Ok(rw(c, FS_OPLIST).wrapping_add((index as u32).wrapping_mul(OP_SIZE)))
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_QueueOpen (0x3dd4e8, `FILESYS_open`).
+
+/// `int EAFile_QueueOpen(name, flags, priority, userdata)`: queue an open of `name` (copied
+/// into a new file handle) and return the request's handle word. Without a free file handle the
+/// request fails (error 2).
+pub fn ea_file_queue_open(
+    c: &mut Cpu,
+    name: u32,
+    flags: u32,
+    priority: u32,
+    userdata: u32,
+) -> Result<u32, Unwound> {
+    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    ww(c, req + OP_USERDATA, userdata);
+    ww(c, req + OP_VALUE, flags);
+    ww(c, req + OP_PRIORITY, priority);
+    set_type(c, req, T_OPEN);
+    let handle = gcall(c, EA_FILE_ALLOC_FILE_HANDLE, [])?;
+    ww(c, req + OP_HANDLE, handle);
+    if handle == 0 {
+        fail_request(c, req, FERR_NO_HANDLES)?;
+    }
+    let dst = rw(c, req + OP_HANDLE).wrapping_add(H_NAME);
+    gcall(c, STRNCPY, [dst, name, 0x100])?;
+    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    Ok(rw(c, req + OP_ID))
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_QueueClose (0x3dd5a0, `FILESYS_close`).
+
+/// `int EAFile_QueueClose(handle, priority, userdata)`: queue a close of the file handle and
+/// return the request's handle word. An archive's own handle cannot be closed (error 3).
+pub fn ea_file_queue_close(
+    c: &mut Cpu,
+    handle: u32,
+    priority: u32,
+    userdata: u32,
+) -> Result<u32, Unwound> {
+    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let mut node = rw(c, FS_BIGLIST);
+    set_type(c, req, T_CLOSE);
+    ww(c, req + OP_PRIORITY, priority);
+    ww(c, req + OP_USERDATA, userdata);
+    ww(c, req + OP_HANDLE, handle);
+    while node != 0 {
+        if rw(c, node + BIG_HANDLE) == handle {
+            fail_request(c, req, FERR_BIG_CLOSE)?;
+            break;
+        }
+        node = rw(c, node + BIG_NEXT);
+    }
+    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    Ok(rw(c, req + OP_ID))
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_AllocFileHandle / EAFile_FreeFileHandle (0x3de800, 0x3de8c0).
+
+/// `HANDLE_def *EAFile_AllocFileHandle(void)`: under the mutex take the first unused handle
+/// record (first word 0), mark it used and return it. With every handle taken the compiled body
+/// spun forever: this halts.
+pub fn ea_file_alloc_file_handle(c: &mut Cpu) -> Result<u32, Unwound> {
+    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
+    let mut index = 0i32;
+    while index < rw(c, FS_MAXOPEN) as i32 {
+        let handle = rw(c, FS_HANDLES).wrapping_add((index as u32).wrapping_mul(H_SIZE));
+        if rw(c, handle + H_INFO) == 0 {
+            ww(c, handle + H_INFO, 1);
+            break;
+        }
+        index += 1;
+    }
+    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    if index == rw(c, FS_MAXOPEN) as i32 {
+        halt(c, "EAFile_AllocFileHandle: no free file handle");
+        return Ok(0);
+    }
+    Ok(rw(c, FS_HANDLES).wrapping_add((index as u32).wrapping_mul(H_SIZE)))
+}
+
+/// `void EAFile_FreeFileHandle(handle)`: under the mutex, clear the handle record (a free handle
+/// is all zero).
+pub fn ea_file_free_file_handle(c: &mut Cpu, handle: u32) -> Result<(), Unwound> {
+    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
+    gcall(c, EA_MEM_SET, [handle, 0, H_SIZE])?;
+    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_ServiceQueue (0x3ddfa8, `iFILESYS_ExecCommand`).
+
+/// `void EAFile_ServiceQueue(req)`: put `req` (if any) in the queue behind every request of the
+/// same or a higher priority (a lower number), then, when nothing is being served and the queue
+/// is not paused, take the head (when its priority is allowed) and run it: open / exists (2, 8),
+/// close (3), read (4), write (5), size (6); the others complete with their error word.
+pub fn eafile_service_queue(c: &mut Cpu, req: u32) -> Result<(), Unwound> {
+    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
+    if req != 0 {
+        let head = rw(c, FS_QHEAD);
+        ww(c, req + OP_NEXT, head);
+        let mut prev = 0;
+        if head != 0 {
+            let head_priority = rw(c, head + OP_PRIORITY) as i32;
+            let priority = rw(c, req + OP_PRIORITY) as i32;
+            if priority >= head_priority {
+                prev = rw(c, req + OP_NEXT);
+                loop {
+                    let next = rw(c, prev + OP_NEXT);
+                    ww(c, req + OP_NEXT, next);
+                    if next == 0 || priority < rw(c, next + OP_PRIORITY) as i32 {
+                        break;
+                    }
+                    prev = rw(c, req + OP_NEXT);
+                }
+            }
+        }
+        if prev == 0 {
+            ww(c, FS_QHEAD, req);
+        } else {
+            ww(c, prev + OP_NEXT, req);
+        }
+        let queued = rw(c, FS_QUEUED);
+        ww(c, FS_QUEUED, queued.wrapping_add(1));
+    }
+    if rw(c, FS_EXEC) != 0 || rw(c, FS_PAUSED) != 0 {
+        gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+        return Ok(());
+    }
+    let mut run = rw(c, FS_QHEAD);
+    if run != 0 {
+        if (rw(c, FS_MINPRIO) as i32) < rw(c, run + OP_PRIORITY) as i32 {
+            run = 0;
+        } else {
+            let queued = rw(c, FS_QUEUED);
+            let next = rw(c, run + OP_NEXT);
+            ww(c, FS_QUEUED, queued.wrapping_sub(1));
+            ww(c, FS_QHEAD, next);
+        }
+    }
+    ww(c, FS_EXEC, run);
+    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    if run == 0 {
+        return Ok(());
+    }
+    if rw(c, run + OP_CANCELLED) != 0 {
+        gcall(c, EA_FILE_COMPLETE_REQUEST, [0])?;
+        return Ok(());
+    }
+    match op_type(rw(c, run + OP_ID)) {
+        T_OPEN | T_EXIST => service_open(c, run),
+        T_CLOSE => {
+            ww(c, run + OP_ERROR, 1);
+            let handle = rw(c, run + OP_HANDLE);
+            if handle != 0 {
+                if rw(c, handle + H_BIGOFFSET) != 0 {
+                    ww(c, run + OP_ERROR, 0);
+                } else {
+                    let file = rw(c, handle + H_INFO);
+                    let result = gcall(c, EA_FILE_PLATFORM_CLOSE, [file])?;
+                    ww(c, run + OP_ERROR, result);
+                }
+                let handle = rw(c, run + OP_HANDLE);
+                gcall(c, EA_FILE_FREE_FILE_HANDLE, [handle])?;
+                ww(c, run + OP_HANDLE, 0);
+            }
+            let error = rw(c, run + OP_ERROR);
+            gcall(c, EA_FILE_COMPLETE_REQUEST, [(error == 0) as u32])?;
+            Ok(())
+        }
+        T_READ => {
+            let amount = rw(c, run + OP_AMOUNT);
+            if (amount as i32) <= 0 {
+                gcall(c, EA_FILE_COMPLETE_REQUEST, [1])?;
+            } else {
+                let handle = rw(c, run + OP_HANDLE);
+                let bigoffset = rw(c, handle + H_BIGOFFSET);
+                if bigoffset == 0 {
+                    let file = rw(c, handle + H_INFO);
+                    let offset = rw(c, run + OP_VALUE);
+                    let data = rw(c, run + OP_DATA);
+                    gcall(c, EA_FILE_PLATFORM_READ, [file, data, offset, amount])?;
+                } else {
+                    let big = rw(c, handle + H_INFO);
+                    let offset = bigoffset.wrapping_add(rw(c, run + OP_VALUE));
+                    let data = rw(c, run + OP_DATA);
+                    let archive = rw(c, big + BIG_HANDLE);
+                    let file = rw(c, archive + H_INFO);
+                    gcall(c, EA_FILE_PLATFORM_READ, [file, data, offset, amount])?;
+                }
+            }
+            Ok(())
+        }
+        T_WRITE => {
+            let handle = rw(c, run + OP_HANDLE);
+            let file = rw(c, handle + H_INFO);
+            let data = rw(c, run + OP_DATA);
+            let offset = rw(c, run + OP_VALUE);
+            let amount = rw(c, run + OP_AMOUNT);
+            gcall(c, EA_FILE_PLATFORM_WRITE, [file, data, offset, amount])?;
+            Ok(())
+        }
+        T_SIZE => {
+            let handle = rw(c, run + OP_HANDLE);
+            let length = rw(c, handle + H_LENGTH);
+            ww(c, run + OP_VALUE, length);
+            gcall(c, EA_FILE_COMPLETE_REQUEST, [1])?;
+            Ok(())
+        }
+        T_NULL | T_ADDBIG | T_DELBIG => {
+            let error = rw(c, run + OP_ERROR);
+            gcall(c, EA_FILE_COMPLETE_REQUEST, [(error == 0) as u32])?;
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The open and exists commands of [`eafile_service_queue`] (`run` the request): the file
+/// handle's name is a plain path, `|name` (an entry of any open archive) or `archive|name` (of
+/// that archive). A plain path is opened on the platform (an exists request closes it again, an
+/// open takes its size and start sector); a name that did not open that way is looked up in the
+/// open archives. An exists request frees its handle and keeps the answer. Completes `run` with
+/// whether the file was found.
+fn service_open(c: &mut Cpu, run: u32) -> Result<(), Unwound> {
+    framed(c, SERVICE_FRAME, |c, sp| {
+        let big_name = sp + FRAME_BIG_NAME;
+        let entry_name = sp + FRAME_ENTRY_NAME;
+        // What the name asks for: bit 0 the platform file, bit 1 any archive, bit 2 the named one.
+        let mut how = 1;
+        c.sb(entry_name, 0);
+        let handle = rw(c, run + OP_HANDLE);
+        let bar = gcall(c, STRCHR, [handle + H_NAME, b'|' as u32])?;
+        if bar == 0 {
+            if rw(c, run + OP_VALUE) & 1 != 0 {
+                how = 3;
+                let name = rw(c, run + OP_HANDLE).wrapping_add(H_NAME);
+                gcall(c, STRCPY, [entry_name, name])?;
+            }
+        } else {
+            if c.lb(handle + H_NAME) as i8 != b'|' as i8 {
+                // `archive|name`: the archive's name into its buffer.
+                let bar = gcall(c, STRCHR, [handle + H_NAME, b'|' as u32])?;
+                how = 4;
+                let handle = rw(c, run + OP_HANDLE);
+                let length = bar.wrapping_sub(H_NAME).wrapping_sub(handle);
+                c.sb(big_name, 0);
+                let name = rw(c, run + OP_HANDLE).wrapping_add(H_NAME);
+                gcall(c, STRNCPY, [big_name, name, length])?;
+                c.sb(big_name.wrapping_add(length), 0);
+            } else {
+                how = 2;
+            }
+            // The entry name after the bar.
+            let name = rw(c, run + OP_HANDLE).wrapping_add(H_NAME);
+            let bar = gcall(c, STRCHR, [name, b'|' as u32])?;
+            gcall(c, STRCPY, [entry_name, bar.wrapping_add(1)])?;
+        }
+        let mut found = false;
+        if how & 1 != 0 {
+            let handle = rw(c, run + OP_HANDLE);
+            let flags = rw(c, run + OP_VALUE);
+            let opened = gcall(
+                c,
+                EA_FILE_PLATFORM_OPEN,
+                [handle.wrapping_add(H_NAME), flags, handle],
+            )?;
+            if opened != 0 {
+                found = true;
+                if op_type(rw(c, run + OP_ID)) == T_EXIST {
+                    let handle = rw(c, run + OP_HANDLE);
+                    let file = rw(c, handle + H_INFO);
+                    gcall(c, EA_FILE_PLATFORM_CLOSE, [file])?;
+                } else {
+                    let handle = rw(c, run + OP_HANDLE);
+                    let file = rw(c, handle + H_INFO);
+                    let size = gcall(c, EA_FILE_PLATFORM_GET_SIZE, [file])?;
+                    let handle = rw(c, run + OP_HANDLE);
+                    ww(c, handle + H_LENGTH, size);
+                    let file = rw(c, handle + H_INFO);
+                    let sector = gcall(c, EA_FILE_PLATFORM_GET_LSN, [file])?;
+                    let handle = rw(c, run + OP_HANDLE);
+                    ww(c, handle + H_STARTSECTOR, sector);
+                }
+            }
+        }
+        if !found && how & 6 != 0 {
+            // Search the open archives.
+            let named = how & 4 != 0;
+            let mut big = rw(c, FS_BIGLIST);
+            while big != 0 {
+                let try_it = if named {
+                    let archive = rw(c, big + BIG_HANDLE);
+                    gcall(c, STRCMP, [archive.wrapping_add(H_NAME), big_name])? == 0
+                } else {
+                    true
+                };
+                if try_it {
+                    let header = rw(c, big + BIG_HEADER);
+                    let found_offset = sp + FRAME_FOUND_OFFSET;
+                    let found_size = sp + FRAME_FOUND_SIZE;
+                    c.g[T0][0] = sx(found_size);
+                    let entry = gcall(
+                        c,
+                        BIG_FILE_FIND_ENTRY,
+                        [header, entry_name, 0, found_offset],
+                    )?;
+                    if entry != 0 {
+                        found = true;
+                        let handle = rw(c, run + OP_HANDLE);
+                        ww(c, handle + H_INFO, big);
+                        let size = rw(c, found_size);
+                        let handle = rw(c, run + OP_HANDLE);
+                        ww(c, handle + H_LENGTH, size);
+                        let handle = rw(c, run + OP_HANDLE);
+                        let offset = rw(c, found_offset);
+                        ww(c, handle + H_BIGOFFSET, offset);
+                    }
+                }
+                big = rw(c, big + BIG_NEXT);
+                if found {
+                    break;
+                }
+            }
+        }
+        if op_type(rw(c, run + OP_ID)) == T_EXIST {
+            let handle = rw(c, run + OP_HANDLE);
+            gcall(c, EA_FILE_FREE_FILE_HANDLE, [handle])?;
+            ww(c, run + OP_VALUE, found as u32);
+        }
+        gcall(c, EA_FILE_COMPLETE_REQUEST, [found as u32])?;
+        Ok(())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_Startup / EAFile_Init / EAFile_CalcMemSize (0x3dcbd8, 0x3dcc88, 0x3dcd98).
+
+/// `int EAFile_Startup(openFiles, dirFiles, requests)` (`FILESYS_init`): unless the layer is
+/// started (returns 0), allocate its memory (`EAFile_CalcMemSize` bytes through the allocator
+/// option, alignment 0x100), remember the block and return `EAFile_Init` of it.
+pub fn ea_file_startup(
+    c: &mut Cpu,
+    open_files: u32,
+    dir_files: u32,
+    requests: u32,
+) -> Result<u32, Unwound> {
+    if rw(c, FS_MAXOPS) != 0 {
+        return Ok(0);
+    }
+    let size = gcall(c, EA_FILE_CALC_MEM_SIZE, [open_files, dir_files, requests])?;
+    let alloc = rw(c, OPT_ALLOC);
+    let mem = gcall(c, alloc, [STR_FILE_SYS, size, 0x100])?;
+    ww(c, FS_MEM, mem);
+    gcall(c, EA_FILE_INIT, [open_files, dir_files, requests, mem])
+}
+
+/// `int EAFile_Init(openFiles, dirFiles, requests, memory)` (`FILESYS_initadr`): zero counts take
+/// the defaults (0x10, 0x3e8, 0x20). Unless the layer is started (returns 0): set the counts, the
+/// mutex, clear the memory, lay the request slots out first and the handle slots after them, set
+/// up the CD layer (`dirFiles` entries in the area after the handle slots) when the CD is
+/// enabled, then the platform layer. Returns 1.
+pub fn ea_file_init(
+    c: &mut Cpu,
+    open_files: u32,
+    dir_files: u32,
+    requests: u32,
+    memory: u32,
+) -> Result<u32, Unwound> {
+    let open_files = if open_files != 0 { open_files } else { 0x10 };
+    let dir_files = if dir_files != 0 { dir_files } else { 0x3e8 };
+    let requests = if requests != 0 { requests } else { 0x20 };
+    if rw(c, FS_MAXOPS) != 0 {
+        return Ok(0);
+    }
+    ww(c, FS_MINPRIO, 0xff);
+    ww(c, FS_MAXOPS, requests);
+    ww(c, FS_MAXOPEN, open_files);
+    gcall(c, EA_MUTEX_INIT, [FS_MUTEX])?;
+    ww(c, FS_OPLIST, memory);
+    let size = gcall(c, EA_FILE_CALC_MEM_SIZE, [open_files, dir_files, requests])?;
+    let oplist = rw(c, FS_OPLIST);
+    gcall(c, EA_MEM_SET, [oplist, 0, size])?;
+    let oplist = rw(c, FS_OPLIST);
+    let handles = oplist.wrapping_add(rw(c, FS_MAXOPS).wrapping_mul(OP_SIZE));
+    ww(c, FS_HANDLES, handles);
+    let mut dir = 0;
+    if rw(c, SET_CD_ENABLED) != 0 {
+        let area = handles.wrapping_add(rw(c, FS_MAXOPEN).wrapping_mul(H_SIZE));
+        dir = gcall(c, EA_FILE_CD_INIT, [dir_files, area])?;
+    }
+    gcall(c, EA_FILE_PLATFORM_INIT, [open_files, dir])?;
+    Ok(1)
+}
+
+/// `u32 EAFile_CalcMemSize(openFiles, dirFiles, requests)` (`FILESYS_overhead`): the bytes of
+/// the layer's memory: request slots, handle slots, directory entries (name length + 12 bytes
+/// each) and 0x40; zero counts take the defaults.
+pub fn ea_file_calc_mem_size(c: &mut Cpu, open_files: u32, dir_files: u32, requests: u32) -> u32 {
+    let entry = rw(c, SET_NAMELEN).wrapping_add(0xc);
+    let open_files = if open_files != 0 { open_files } else { 0x10 };
+    let dir_files = if dir_files != 0 { dir_files } else { 0x3e8 };
+    let requests = if requests != 0 { requests } else { 0x20 };
+    requests
+        .wrapping_mul(OP_SIZE)
+        .wrapping_add(open_files.wrapping_mul(H_SIZE))
+        .wrapping_add(dir_files.wrapping_mul(entry))
+        .wrapping_add(0x40)
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_GetRequestStatus / Result / Bytes / SetRequestPriority / CancelRequest.
+
+/// `int EAFile_GetRequestStatus(handle)` (`FILESYS_opstatus`): the request's status, or -3 for a
+/// stale handle.
+pub fn ea_file_get_request_status(c: &mut Cpu, req: u32) -> u32 {
+    if !op_valid(c, req) {
+        return -3i32 as u32;
+    }
+    let slot = op_slot(c, req);
+    rw(c, slot + OP_STATUS)
+}
+
+/// `int EAFile_GetRequestResult(handle)` (`FILESYS_operror`): the request's error word, with no
+/// check of the handle.
+pub fn ea_file_get_request_result(c: &mut Cpu, req: u32) -> u32 {
+    let slot = op_slot(c, req);
+    rw(c, slot + OP_ERROR)
+}
+
+/// `void *EAFile_GetRequestBytes(handle)` (`FILESYS_opuserdata`): the request's user data word,
+/// with no check of the handle.
+pub fn ea_file_get_request_bytes(c: &mut Cpu, req: u32) -> u32 {
+    let slot = op_slot(c, req);
+    rw(c, slot + OP_USERDATA)
+}
+
+/// `void EAFile_SetRequestPriority(handle, priority)` (`FILESYS_priorityop`): for a live handle,
+/// under the mutex, set the priority; with two or more requests queued, when this one is not the
+/// one being served and is not busy and the priority changed, unlink it and insert it again
+/// behind the requests of the same or a higher priority.
+pub fn ea_file_set_request_priority(c: &mut Cpu, req: u32, priority: u32) -> Result<(), Unwound> {
+    let slot = op_slot(c, req);
+    if !op_valid(c, req) {
+        return Ok(());
+    }
+    gcall(c, EA_MUTEX_LOCK, [FS_MUTEX])?;
+    let old = rw(c, slot + OP_PRIORITY);
+    ww(c, slot + OP_PRIORITY, priority);
+    if (rw(c, FS_QUEUED) as i32) >= 2
+        && slot != rw(c, FS_EXEC)
+        && rw(c, slot + OP_STATUS) == 0
+        && old != priority
+    {
+        // Unlink.
+        let head = rw(c, FS_QHEAD);
+        let next = rw(c, slot + OP_NEXT);
+        let mut prev = 0;
+        if head != 0 && head != slot {
+            prev = head;
+            loop {
+                let after = rw(c, prev + OP_NEXT);
+                if after == 0 || after == slot {
+                    break;
+                }
+                prev = after;
+            }
+        }
+        if prev != 0 {
+            ww(c, prev + OP_NEXT, next);
+        } else {
+            ww(c, FS_QHEAD, next);
+        }
+        // Insert behind every request of the same or a higher priority.
+        let head = rw(c, FS_QHEAD);
+        ww(c, slot + OP_NEXT, head);
+        let mut prev = 0;
+        if head != 0 {
+            let mine = rw(c, slot + OP_PRIORITY) as i32;
+            if mine >= rw(c, head + OP_PRIORITY) as i32 {
+                prev = rw(c, slot + OP_NEXT);
+                loop {
+                    let after = rw(c, prev + OP_NEXT);
+                    ww(c, slot + OP_NEXT, after);
+                    if after == 0 || mine < rw(c, after + OP_PRIORITY) as i32 {
+                        break;
+                    }
+                    prev = rw(c, slot + OP_NEXT);
+                }
+            }
+        }
+        if prev != 0 {
+            ww(c, prev + OP_NEXT, slot);
+        } else {
+            ww(c, FS_QHEAD, slot);
+        }
+    }
+    gcall(c, EA_MUTEX_UNLOCK, [FS_MUTEX])?;
+    Ok(())
+}
+
+/// `u32 EAFile_CancelRequest(handle)` (`FILESYS_cancelop`): for a live handle of any type but
+/// close (3) and delete-big (10) set the request's cancelled flag. The old body left a value in
+/// `v0`: the slot after a cancel, 10 for the two types that cannot be cancelled, else the
+/// handle's top 12 bits.
+pub fn ea_file_cancel_request(c: &mut Cpu, req: u32) -> u32 {
+    if !op_valid(c, req) {
+        return req >> 20;
+    }
+    let ty = op_type(req);
+    if ty == T_CLOSE || ty == T_DELBIG {
+        return T_DELBIG;
+    }
+    let slot = op_slot(c, req);
+    ww(c, slot + OP_CANCELLED, 1);
+    slot
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_WaitRequest (0x3dd1d8, `FILESYS_waitop`).
+
+/// `int EAFile_WaitRequest(handle)`: -3 for a stale handle; else wait until the request's
+/// status is set and return it. A round runs the timer callbacks when the calling thread is the
+/// current one and yields a tick otherwise, then checks the handle again. A request nothing
+/// completes halts after a bound of rounds.
+pub fn ea_file_wait_request(c: &mut Cpu, req: u32) -> Result<u32, Unwound> {
+    if !op_valid(c, req) {
+        return Ok(-3i32 as u32);
+    }
+    let slot = op_slot(c, req);
+    let mut rounds = 0u32;
+    while rw(c, slot + OP_STATUS) == 0 {
+        if gcall(c, EA_THREAD_IS_CURRENT, [0])? != 0 {
+            gcall(c, EA_TIMER_SERVICE_CALLBACKS, [0])?;
+        } else {
+            gcall(c, EA_THREAD_YIELD, [1])?;
+        }
+        if !op_valid(c, req) {
+            return Ok(-3i32 as u32);
+        }
+        if rw(c, slot + OP_STATUS) != 0 {
+            break;
+        }
+        rounds += 1;
+        if rounds >= WAIT_ROUNDS {
+            halt(c, "EAFile_WaitRequest: the request is never completed");
+            return Ok(0);
+        }
+    }
+    Ok(rw(c, slot + OP_STATUS))
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_QueueExists / QueueWrite / QueueGetSize / QueueNop.
+
+/// `int EAFile_QueueExists(name, priority, userdata)` (`FILESYS_exists`): queue an exists
+/// request for the name (copied into a new file handle; without one the request fails with
+/// error 2) and return its handle word.
+pub fn ea_file_queue_exists(
+    c: &mut Cpu,
+    name: u32,
+    priority: u32,
+    userdata: u32,
+) -> Result<u32, Unwound> {
+    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    ww(c, req + OP_USERDATA, userdata);
+    ww(c, req + OP_PRIORITY, priority);
+    set_type(c, req, T_EXIST);
+    ww(c, req + OP_VALUE, 1);
+    let handle = gcall(c, EA_FILE_ALLOC_FILE_HANDLE, [])?;
+    ww(c, req + OP_HANDLE, handle);
+    if handle == 0 {
+        fail_request(c, req, FERR_NO_HANDLES)?;
+    }
+    let dst = rw(c, req + OP_HANDLE).wrapping_add(H_NAME);
+    gcall(c, STRNCPY, [dst, name, 0x100])?;
+    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    Ok(rw(c, req + OP_ID))
+}
+
+/// `int EAFile_QueueWrite(file, offset, buffer, size, priority, userdata)` (`FILESYS_write`):
+/// queue a write and return the request's handle word. A null file fails the request (error 6).
+pub fn ea_file_queue_write(
+    c: &mut Cpu,
+    file: u32,
+    offset: u32,
+    buffer: u32,
+    size: u32,
+    priority: u32,
+    userdata: u32,
+) -> Result<u32, Unwound> {
+    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    ww(c, req + OP_USERDATA, userdata);
+    set_type(c, req, T_WRITE);
+    if file == 0 {
+        fail_request(c, req, FERR_INVALID_HANDLE)?;
+    }
+    ww(c, req + OP_HANDLE, file);
+    ww(c, req + OP_PRIORITY, priority);
+    ww(c, req + OP_AMOUNT, size);
+    ww(c, req + OP_VALUE, offset);
+    ww(c, req + OP_DATA, buffer);
+    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    Ok(rw(c, req + OP_ID))
+}
+
+/// `int EAFile_QueueGetSize(file, priority, userdata)` (`FILESYS_size`): a size request that is
+/// complete at once with the file's length (status 1, value); a null file fails it (error 6).
+/// Returns its handle word.
+pub fn ea_file_queue_get_size(
+    c: &mut Cpu,
+    file: u32,
+    priority: u32,
+    userdata: u32,
+) -> Result<u32, Unwound> {
+    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    ww(c, req + OP_USERDATA, userdata);
+    ww(c, req + OP_PRIORITY, priority);
+    set_type(c, req, T_SIZE);
+    if file != 0 {
+        let length = rw(c, file + H_LENGTH);
+        ww(c, req + OP_STATUS, 1);
+        ww(c, req + OP_VALUE, length);
+    } else {
+        fail_request(c, req, FERR_INVALID_HANDLE)?;
+    }
+    Ok(rw(c, req + OP_ID))
+}
+
+/// `int EAFile_QueueNop(_, priority, userdata)` (`FILESYS_null`): a request with no file and no
+/// data that completes in queue order; returns its handle word.
+pub fn ea_file_queue_nop(
+    c: &mut Cpu,
+    _unused: u32,
+    priority: u32,
+    userdata: u32,
+) -> Result<u32, Unwound> {
+    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    ww(c, req + OP_USERDATA, userdata);
+    ww(c, req + OP_PRIORITY, priority);
+    set_type(c, req, T_NULL);
+    gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+    Ok(rw(c, req + OP_ID))
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_OnBigHeaderRead / EAFile_OnBigOpened (0x3dd8e8, 0x3dda10).
+
+/// `void EAFile_OnBigHeaderRead(op, status, big)` (`iFILE_addbigreadcallback`): the read of an
+/// archive's header finished. Give the archive and its add operation the file handle of the read,
+/// release the read; free the buffer when it holds no archive header. When the buffer holds the
+/// whole header, link the archive into the open list and run its add operation; else grow the
+/// buffer to the header's size and read the header again with this callback.
+pub fn ea_file_on_big_header_read(
+    c: &mut Cpu,
+    op: u32,
+    _status: u32,
+    big: u32,
+) -> Result<(), Unwound> {
+    let slot = op_slot(c, op);
+    let handle = rw(c, slot + OP_HANDLE);
+    let priority = rw(c, slot + OP_PRIORITY);
+    let fop = rw(c, big + BIG_FOP);
+    ww(c, big + BIG_HANDLE, handle);
+    ww(c, fop + OP_HANDLE, handle);
+    gcall(c, EA_FILE_RELEASE_REQUEST, [op])?;
+    let header = rw(c, big + BIG_HEADER);
+    if gcall(c, BIG_FILE_GET_TYPE, [header])? == 0 {
+        let free = rw(c, OPT_FREE);
+        let header = rw(c, big + BIG_HEADER);
+        gcall(c, free, [header])?;
+    }
+    let header = rw(c, big + BIG_HEADER);
+    let size = gcall(c, BIG_FILE_GET_HEADER_SIZE, [header])?;
+    if (rw(c, big + BIG_HEADERSIZE) as i32) >= size as i32 {
+        let head = rw(c, FS_BIGLIST);
+        ww(c, big + BIG_NEXT, head);
+        ww(c, FS_BIGLIST, big);
+        let fop = rw(c, big + BIG_FOP);
+        gcall(c, EA_FILE_SERVICE_QUEUE, [fop])?;
+    } else {
+        let free = rw(c, OPT_FREE);
+        let header = rw(c, big + BIG_HEADER);
+        gcall(c, free, [header])?;
+        ww(c, big + BIG_HEADERSIZE, size);
+        let flags = rw(c, big + BIG_MEMFLAGS);
+        let alloc = rw(c, OPT_ALLOC);
+        let buffer = gcall(c, alloc, [STR_BIGFILE_BUF, size, flags])?;
+        let file = rw(c, big + BIG_HANDLE);
+        ww(c, big + BIG_HEADER, buffer);
+        let read = gcall6(
+            c,
+            EA_FILE_QUEUE_READ,
+            [file, 0, buffer, size],
+            priority,
+            big,
+        )?;
+        gcall(
+            c,
+            EA_FILE_SET_REQUEST_CALLBACK,
+            [read, EA_FILE_ON_BIG_HEADER_READ],
+        )?;
+    }
+    Ok(())
+}
+
+/// `void EAFile_OnBigOpened(op, status, big)` (`iFILE_addbigopencallback`): the open of an
+/// archive finished. Release the open; when it succeeded (status 1) read the first 0x800 bytes
+/// into the archive's header buffer with `EAFile_OnBigHeaderRead` as the callback, else fail the
+/// add operation (error 4) and run it.
+pub fn ea_file_on_big_opened(c: &mut Cpu, op: u32, status: u32, big: u32) -> Result<(), Unwound> {
+    let slot = op_slot(c, op);
+    let priority = rw(c, slot + OP_PRIORITY);
+    let file = gcall(c, EA_FILE_RELEASE_REQUEST, [op])?;
+    if status == 1 {
+        let header = rw(c, big + BIG_HEADER);
+        let read = gcall6(
+            c,
+            EA_FILE_QUEUE_READ,
+            [file, 0, header, 0x800],
+            priority,
+            big,
+        )?;
+        gcall(
+            c,
+            EA_FILE_SET_REQUEST_CALLBACK,
+            [read, EA_FILE_ON_BIG_HEADER_READ],
+        )?;
+    } else {
+        let fop = rw(c, big + BIG_FOP);
+        ww(c, fop + OP_ERROR, FERR_BIG_OPEN);
+        let fop = rw(c, big + BIG_FOP);
+        gcall(c, EA_FILE_SERVICE_QUEUE, [fop])?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Register adapters of the request layer.
+
+fn adapt_release_request(c: &mut Cpu) {
+    let req = arg(c, 0);
+    guest_ret(c, |c| ea_file_release_request(c, req).map(Some));
+}
+
+fn adapt_str_icmp(c: &mut Cpu) {
+    let (a, b) = (arg(c, 0), arg(c, 1));
+    let v = eafile_str_icmp(c, a, b);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn adapt_queue_read(c: &mut Cpu) {
+    let a: [u32; 6] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_queue_read(c, a[0], a[1], a[2], a[3], a[4], a[5]).map(Some)
+    });
+}
+
+fn adapt_alloc_request(c: &mut Cpu) {
+    guest_ret(c, |c| ea_file_alloc_request(c).map(Some));
+}
+
+fn adapt_queue_open(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_queue_open(c, a[0], a[1], a[2], a[3]).map(Some)
+    });
+}
+
+fn adapt_queue_close(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_queue_close(c, a[0], a[1], a[2]).map(Some));
+}
+
+fn adapt_alloc_file_handle(c: &mut Cpu) {
+    guest_ret(c, |c| ea_file_alloc_file_handle(c).map(Some));
+}
+
+fn adapt_free_file_handle(c: &mut Cpu) {
+    let handle = arg(c, 0);
+    guest_ret(c, |c| ea_file_free_file_handle(c, handle).map(|_| None));
+}
+
+fn adapt_service_queue(c: &mut Cpu) {
+    let req = arg(c, 0);
+    guest_ret(c, |c| eafile_service_queue(c, req).map(|_| None));
+}
+
+fn adapt_startup(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_startup(c, a[0], a[1], a[2]).map(Some));
+}
+
+fn adapt_init(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_init(c, a[0], a[1], a[2], a[3]).map(Some));
+}
+
+fn adapt_calc_mem_size(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    let v = ea_file_calc_mem_size(c, a[0], a[1], a[2]);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn adapt_get_request_status(c: &mut Cpu) {
+    let req = arg(c, 0);
+    let v = ea_file_get_request_status(c, req);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn adapt_get_request_result(c: &mut Cpu) {
+    let req = arg(c, 0);
+    let v = ea_file_get_request_result(c, req);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn adapt_get_request_bytes(c: &mut Cpu) {
+    let req = arg(c, 0);
+    let v = ea_file_get_request_bytes(c, req);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn adapt_set_request_priority(c: &mut Cpu) {
+    let (req, priority) = (arg(c, 0), arg(c, 1));
+    guest_ret(c, |c| {
+        ea_file_set_request_priority(c, req, priority).map(|_| None)
+    });
+}
+
+fn adapt_cancel_request(c: &mut Cpu) {
+    let req = arg(c, 0);
+    let v = ea_file_cancel_request(c, req);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn adapt_wait_request(c: &mut Cpu) {
+    let req = arg(c, 0);
+    guest_ret(c, |c| ea_file_wait_request(c, req).map(Some));
+}
+
+fn adapt_queue_exists(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_queue_exists(c, a[0], a[1], a[2]).map(Some));
+}
+
+fn adapt_queue_write(c: &mut Cpu) {
+    let a: [u32; 6] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_queue_write(c, a[0], a[1], a[2], a[3], a[4], a[5]).map(Some)
+    });
+}
+
+fn adapt_queue_get_size(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_queue_get_size(c, a[0], a[1], a[2]).map(Some));
+}
+
+fn adapt_queue_nop(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_queue_nop(c, a[0], a[1], a[2]).map(Some));
+}
+
+fn adapt_on_big_header_read(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_on_big_header_read(c, a[0], a[1], a[2]).map(|_| None)
+    });
+}
+
+fn adapt_on_big_opened(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_on_big_opened(c, a[0], a[1], a[2]).map(|_| None)
+    });
+}
+
+// ---------------------------------------------------------------------------
+// The synchronous wrappers, the archive mount list, the settings and the chunked transfer
+// (`target/gate/native/n3/list-n3-w2-eafile.txt`). The queue, wait and release services they
+// call are called by address, as the other functions of this unit do.
+
+const EA_FILE_QUEUE_OPEN: u32 = 0x003d_d4e8;
+const EA_FILE_QUEUE_CLOSE: u32 = 0x003d_d5a0;
+const EA_FILE_QUEUE_EXISTS: u32 = 0x003d_d438;
+const EA_FILE_QUEUE_GET_SIZE: u32 = 0x003d_d7e0;
+const EA_FILE_QUEUE_MOUNT_BIG: u32 = 0x003d_dac0;
+const EA_FILE_QUEUE_UNMOUNT_BIG: u32 = 0x003d_dc30;
+const EA_FILE_WAIT_REQUEST: u32 = 0x003d_d1d8;
+const EA_FILE_GET_REQUEST_STATUS: u32 = 0x003d_ce90;
+const EA_FILE_TRANSFER_CHUNKED: u32 = 0x003d_eb50;
+const EA_FILE_OPEN: u32 = 0x003d_ebf0;
+const EA_FILE_GET_SIZE: u32 = 0x003d_ecf8;
+const EA_FILE_CLOSE: u32 = 0x003d_eca0;
+const EA_FILE_EXISTS: u32 = 0x003d_ee18;
+const EA_FILE_CALL_WITH_PRIORITY: u32 = 0x003d_ddf0;
+const EA_FILE_GET_FILE_SIZE_WORKER: u32 = 0x003e_1728;
+/// Request completion callbacks.
+const EA_FILE_ON_BIG_OPENED: u32 = 0x003d_da10;
+const EA_FILE_ON_BIG_UNMOUNTED: u32 = 0x003d_dc00;
+const EA_FILE_ON_CHUNK_TRANSFERRED: u32 = 0x003d_ea48;
+
+const FERR_NO_EXIST: u32 = 5;
+const FERR_DEL_BIG: u32 = 7;
+const FERR_REMOVE_BIG: u32 = 8;
+
+/// The allocator options as the settings structure `EAFile_GetSettings`/`SetSettings` copy
+/// (0x450c10): +4 malloc, +8 free, +0xc media mode, +0x10 name length, +0x14 use-disc flag,
+/// +0x18 root, +0x1c device name.
+const OPT_BASE: u32 = 0x0045_0c10;
+const OPT_MODE: u32 = 0xc;
+const OPT_NAMELEN: u32 = 0x10;
+const OPT_USE_DISC: u32 = 0x14;
+const OPT_ROOT: u32 = 0x18;
+const OPT_DEVICE: u32 = 0x1c;
+/// The priority the synchronous size and exists calls queue at.
+const OPT_SYNC_PRIORITY: u32 = 0x0045_0c38;
+/// `REAL_filedevice` (the host device name), `str_I` (the CD device prefix), the file systems
+/// the build offers (bit 1: the host, low two bits 2: the host only), the one in use.
+const SET_DEVICE: u32 = 0x0045_0c50;
+const SET_STR_I: u32 = 0x0045_0c08;
+const SET_AVAILABLE: u32 = 0x0045_0c48;
+const SET_CURRENT: u32 = 0x0045_0c44;
+/// The settings block the CD layer reads (root, name length, media mode, use-disc flag).
+const SET_BLOCK: u32 = SET_ROOT;
+const SET_USE_DISC: u32 = SET_ROOT + 0xc;
+/// `currentdirectory` (0x100 bytes) and `"/"`.
+const CURRENT_DIR: u32 = 0x0051_9af0;
+const STR_SLASH_E: u32 = 0x0049_5d78;
+
+/// The state of a chunked transfer (`syncblockio`'s descriptor, also reached by the chunk
+/// callback `synccallback` through the pointer it is given).
+const J_PRIORITY: u32 = 0;
+const J_FILE: u32 = 4;
+const J_OFFSET: u32 = 8;
+const J_REMAINING: u32 = 0xc;
+const J_DONE: u32 = 0x10;
+const J_CHUNK: u32 = 0x14;
+const J_BUFFER: u32 = 0x18;
+const J_FN: u32 = 0x1c;
+const J_REQUEST: u32 = 0x20;
+
+// ---------------------------------------------------------------------------
+// EAFile_QueueMountBig (0x3ddac0, `FILESYS_addbig`).
+
+/// `int EAFile_QueueMountBig(name, memFlags, priority, userData)`: queue the addition of the
+/// archive `name`. An archive of that name that is already mounted only gets the operation run
+/// (the result is then the request itself, as the compiled body returned it). Otherwise a list
+/// record and a 0x800-byte header buffer are allocated through the options' allocator, the
+/// archive file is opened through the queue and the open's callback `EAFile_OnBigOpened` set;
+/// the result is the request's handle word.
+pub fn ea_file_queue_mount_big(
+    c: &mut Cpu,
+    name: u32,
+    mem_flags: u32,
+    priority: u32,
+    userdata: u32,
+) -> Result<u32, Unwound> {
+    let mut node = rw(c, FS_BIGLIST);
+    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    ww(c, req + OP_USERDATA, userdata);
+    ww(c, req + OP_PRIORITY, priority);
+    set_type(c, req, T_ADDBIG);
+    while node != 0 {
+        let big = rw(c, node + BIG_HANDLE);
+        if gcall(c, STRNCMP, [name, big + H_NAME, 0x100])? == 0 {
+            ww(c, req + OP_HANDLE, big);
+            gcall(c, EA_FILE_SERVICE_QUEUE, [req])?;
+            return Ok(req);
+        }
+        node = rw(c, node + BIG_NEXT);
+    }
+    let alloc = rw(c, OPT_MALLOC);
+    let big = gcall(c, alloc, [name, 0x18, mem_flags])?;
+    ww(c, big + BIG_FOP, req);
+    ww(c, big + BIG_HEADERSIZE, 0x800);
+    ww(c, big + BIG_MEMFLAGS, mem_flags);
+    let alloc = rw(c, OPT_MALLOC);
+    let header = gcall(c, alloc, [STR_BIGFILE_BUF, 0x800, mem_flags])?;
+    ww(c, big + BIG_HEADER, header);
+    let opened = gcall(c, EA_FILE_QUEUE_OPEN, [name, 1, priority, big])?;
+    gcall(
+        c,
+        EA_FILE_SET_REQUEST_CALLBACK,
+        [opened, EA_FILE_ON_BIG_OPENED],
+    )?;
+    Ok(rw(c, req + OP_ID))
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_OnBigUnmounted (0x3ddc00).
+
+/// `void EAFile_OnBigUnmounted(request, status, remove)`: the archive's close finished: complete
+/// it, then run the remove operation.
+pub fn ea_file_on_big_unmounted(
+    c: &mut Cpu,
+    request: u32,
+    _status: u32,
+    remove: u32,
+) -> Result<(), Unwound> {
+    gcall(c, EA_FILE_RELEASE_REQUEST, [request])?;
+    gcall(c, EA_FILE_SERVICE_QUEUE, [remove])?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_QueueUnmountBig (0x3ddc30, `FILESYS_delbig`).
+
+/// `int EAFile_QueueUnmountBig(bigHandle, priority, userData)`: queue the removal of an archive.
+/// Error 7 when the archive's own file lies inside another archive, status -2 and error 8 when a
+/// file opened from it is still open, error 5 when it is not in the list. Whatever the outcome
+/// the record found (a missing one is the null record: its words are read at 0) is unlinked, its
+/// header and itself freed, and the archive's file closed with `EAFile_OnBigUnmounted` as the
+/// callback. Returns the request's handle word.
+pub fn ea_file_queue_unmount_big(
+    c: &mut Cpu,
+    big_handle: u32,
+    priority: u32,
+    userdata: u32,
+) -> Result<u32, Unwound> {
+    let mut prev = 0u32;
+    let mut big = rw(c, FS_BIGLIST);
+    let req = gcall(c, EA_FILE_ALLOC_REQUEST, [])?;
+    let files = rw(c, FS_HANDLES);
+    ww(c, req + OP_USERDATA, userdata);
+    ww(c, req + OP_PRIORITY, priority);
+    set_type(c, req, T_DELBIG);
+    if rw(c, big_handle + H_BIGOFFSET) != 0 {
+        ww(c, req + OP_ERROR, FERR_DEL_BIG);
+    }
+    // A file opened out of an archive keeps the archive's record in its info word.
+    let open = rw(c, FS_MAXOPEN) as i32;
+    for i in 0..open {
+        let file = files.wrapping_add((i as u32).wrapping_mul(H_SIZE));
+        if file != 0 && rw(c, file + H_BIGOFFSET) != 0 {
+            let owner = rw(c, file + H_INFO);
+            if rw(c, owner + BIG_HANDLE) == big_handle {
+                ww(c, req + OP_STATUS, -2i32 as u32);
+                ww(c, req + OP_ERROR, FERR_REMOVE_BIG);
+                break;
+            }
+        }
+    }
+    while big != 0 && rw(c, big + BIG_HANDLE) != big_handle {
+        prev = big;
+        big = rw(c, big + BIG_NEXT);
+    }
+    if big == 0 {
+        ww(c, req + OP_ERROR, FERR_NO_EXIST);
+    }
+    if prev == 0 {
+        let head = rw(c, FS_BIGLIST);
+        let next = rw(c, head + BIG_NEXT);
+        ww(c, FS_BIGLIST, next);
+    } else {
+        let next = rw(c, big + BIG_NEXT);
+        ww(c, prev + BIG_NEXT, next);
+    }
+    let free = rw(c, OPT_FREE);
+    let header = rw(c, big + BIG_HEADER);
+    gcall(c, free, [header])?;
+    let free = rw(c, OPT_FREE);
+    gcall(c, free, [big])?;
+    let closed = gcall(c, EA_FILE_QUEUE_CLOSE, [big_handle, priority, req])?;
+    gcall(
+        c,
+        EA_FILE_SET_REQUEST_CALLBACK,
+        [closed, EA_FILE_ON_BIG_UNMOUNTED],
+    )?;
+    Ok(rw(c, req + OP_ID))
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_CallWithPriority / SetPriority (0x3dddf0, 0x3dde50).
+
+/// `int EAFile_CallWithPriority(fn, _, priority, arg)` (`FILESYS_atomic`): call `fn(priority,
+/// arg)` with the queue's priority limit set to `priority`, restore the limit, run the queue and
+/// return `fn`'s result.
+pub fn ea_file_call_with_priority(
+    c: &mut Cpu,
+    func: u32,
+    priority: u32,
+    arg: u32,
+) -> Result<u32, Unwound> {
+    let limit = rw(c, FS_MINPRIO);
+    ww(c, FS_MINPRIO, priority);
+    let result = gcall(c, func, [priority, arg])?;
+    ww(c, FS_MINPRIO, limit);
+    gcall(c, EA_FILE_SERVICE_QUEUE, [0])?;
+    Ok(result)
+}
+
+/// `void EAFile_SetPriority(priority)`: set the queue's priority limit and run the queue.
+pub fn ea_file_set_priority(c: &mut Cpu, priority: u32) -> Result<(), Unwound> {
+    ww(c, FS_MINPRIO, priority);
+    gcall(c, EA_FILE_SERVICE_QUEUE, [0])?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_SetRootPath / GetRootPath (0x3dde78, 0x3ddf80).
+
+/// `void EAFile_SetRootPath(path)` (`FILESYS_setcurrentpath`): the CD device prefix selects file
+/// system 1 (ignored when only the host is available) and is skipped; the host device's name
+/// selects system 2 (ignored unless the host is available) and is skipped. The rest becomes the
+/// current directory, with a closing `/` added when it is not full and does not end in one.
+pub fn ea_file_set_root_path(c: &mut Cpu, path: u32) -> Result<(), Unwound> {
+    let device = rw(c, SET_DEVICE);
+    let n = gcall(c, STRLEN, [device])?;
+    let str_i = rw(c, SET_STR_I);
+    let mut path = path;
+    if gcall(c, STRNCMP, [path, str_i, 3])? == 0 {
+        if rw(c, SET_AVAILABLE) & 3 == 2 {
+            return Ok(());
+        }
+        ww(c, SET_CURRENT, 1);
+        path = path.wrapping_add(3);
+    } else {
+        let device = rw(c, SET_DEVICE);
+        if gcall(c, STRNCMP, [path, device, n])? == 0 {
+            if rw(c, SET_AVAILABLE) & 2 == 0 {
+                return Ok(());
+            }
+            ww(c, SET_CURRENT, 2);
+            path = path.wrapping_add(n);
+        }
+    }
+    gcall(c, STRCPY, [CURRENT_DIR, path])?;
+    if c.lb(CURRENT_DIR + 0xff) != 0 {
+        return Ok(());
+    }
+    let len = gcall(c, STRLEN, [CURRENT_DIR])? as i32;
+    if len > 0 && c.lb(CURRENT_DIR.wrapping_add(len as u32).wrapping_sub(1)) as u8 != b'/' {
+        gcall(c, STRCAT, [CURRENT_DIR, STR_SLASH_E])?;
+    }
+    Ok(())
+}
+
+/// `char *EAFile_GetRootPath(out)` (`FILESYS_getcurrentpath`): copy the current directory (0x100
+/// bytes) to `out`; `strncpy`'s result.
+pub fn ea_file_get_root_path(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
+    gcall(c, STRNCPY, [out, CURRENT_DIR, 0x100])
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_ParseBigPath (0x3de4d0, `FILESYS_bypassqueuefileinfo`).
+
+/// `int EAFile_ParseBigPath(name, flags, out)`: look a file up at once, without the queue, and
+/// store its size (0 when absent) at `out`; 1 when found. `name` is a plain name (a platform
+/// file; also searched in the mounted archives when bit 0 of `flags` is set), `|entry` (any
+/// mounted archive) or `archive|entry` (the archive of that name). A platform file is opened,
+/// sized and closed; an archive entry's size is the one `BigFile_FindEntry` stores.
+pub fn ea_file_parse_big_path(
+    c: &mut Cpu,
+    name: u32,
+    flags: u32,
+    out: u32,
+) -> Result<u32, Unwound> {
+    framed(c, 0x280, |c, sp| {
+        let archive = sp;
+        let entry = sp + 0x100;
+        let handle_slot = sp + 0x200;
+        let found_slot = sp + 0x204;
+        let size_slot = sp + 0x208;
+        let mut found = false;
+        ww(c, out, 0);
+        c.sb(entry, 0);
+        // What the name asks for: bit 0 the platform file, bit 1 any archive, bit 2 the named one.
+        let how;
+        if gcall(c, STRCHR, [name, b'|' as u32])? != 0 {
+            if c.lb(name) as i8 != b'|' as i8 {
+                let bar = gcall(c, STRCHR, [name, b'|' as u32])?;
+                how = 4;
+                let length = bar.wrapping_sub(name);
+                gcall(c, STRNCPY, [archive, name, length])?;
+                c.sb(archive.wrapping_add(length), 0);
+            } else {
+                how = 2;
+            }
+            let bar = gcall(c, STRCHR, [name, b'|' as u32])?;
+            gcall(c, STRCPY, [entry, bar.wrapping_add(1)])?;
+        } else if flags & 1 != 0 {
+            how = 3;
+            gcall(c, STRCPY, [entry, name])?;
+        } else {
+            how = 1;
+        }
+        if how & 1 != 0 && gcall(c, EA_FILE_PLATFORM_OPEN, [name, flags, handle_slot])? != 0 {
+            found = true;
+            let handle = rw(c, handle_slot);
+            let size = gcall(c, EA_FILE_PLATFORM_GET_SIZE, [handle])?;
+            let handle = rw(c, handle_slot);
+            ww(c, out, size);
+            gcall(c, EA_FILE_PLATFORM_CLOSE, [handle])?;
+        }
+        if !found && how & 6 != 0 {
+            let mut node = rw(c, FS_BIGLIST);
+            while node != 0 && !found {
+                if how & 4 != 0 {
+                    let big_name = rw(c, node + BIG_HANDLE).wrapping_add(H_NAME);
+                    if gcall(c, STRCMP, [big_name, archive])? != 0 {
+                        node = rw(c, node + BIG_NEXT);
+                        continue;
+                    }
+                }
+                c.g[T0][0] = sx(size_slot);
+                let header = rw(c, node + BIG_HEADER);
+                if gcall(c, BIG_FILE_FIND_ENTRY, [header, entry, 0, found_slot])? != 0 {
+                    found = true;
+                    let size = rw(c, size_slot);
+                    ww(c, out, size);
+                }
+                node = rw(c, node + BIG_NEXT);
+            }
+        }
+        Ok(found as u32)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_QueueSignalStub (0x3de668).
+
+/// `void EAFile_QueueSignalStub()`: the signal of a request that cannot run is an empty
+/// function in this build.
+pub fn ea_file_queue_signal_stub(_c: &mut Cpu) {}
+
+// ---------------------------------------------------------------------------
+// EAFile_GetSettings / SetSettings (0x3de928, 0x3de9b8).
+
+/// `int EAFile_GetSettings(out)`: refresh the options structure from the settings block (name
+/// length, use-disc flag, root, device) and copy it to `out` (its first word is its size; a
+/// larger one than the known 36 bytes is cleared first). Always 1.
+pub fn ea_file_get_settings(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
+    let size = rw(c, out);
+    if size as i32 >= 37 {
+        gcall(c, EA_MEM_ZERO, [out, size])?;
+    }
+    let root = rw(c, SET_ROOT);
+    let device = rw(c, SET_DEVICE);
+    let use_disc = rw(c, SET_USE_DISC);
+    let namelen = rw(c, SET_NAMELEN);
+    ww(c, OPT_BASE + OPT_ROOT, root);
+    ww(c, OPT_BASE + OPT_NAMELEN, namelen);
+    ww(c, OPT_BASE + OPT_USE_DISC, (use_disc != 0) as u32);
+    ww(c, OPT_BASE + OPT_DEVICE, device);
+    gcall(c, EA_MEM_COPY, [out, OPT_BASE, size])?;
+    Ok(1)
+}
+
+/// `int EAFile_SetSettings(settings)`: copy `settings` (its first word is its size; a smaller
+/// one than 36 bytes clears the options structure first) over the options structure and set the
+/// settings block (root, name length, media mode, use-disc flag) and the device name from it.
+/// Always 1.
+pub fn ea_file_set_settings(c: &mut Cpu, settings: u32) -> Result<u32, Unwound> {
+    if (rw(c, settings) as i32) < 36 {
+        gcall(c, EA_MEM_ZERO, [OPT_BASE, 0x24])?;
+    }
+    let size = rw(c, settings);
+    gcall(c, EA_MEM_COPY, [OPT_BASE, settings, size])?;
+    let root = rw(c, OPT_BASE + OPT_ROOT);
+    let device = rw(c, OPT_BASE + OPT_DEVICE);
+    let namelen = rw(c, OPT_BASE + OPT_NAMELEN);
+    let mode = rw(c, OPT_BASE + OPT_MODE);
+    let use_disc = rw(c, OPT_BASE + OPT_USE_DISC);
+    ww(c, SET_BLOCK, root);
+    ww(c, SET_USE_DISC, use_disc);
+    ww(c, SET_DEVICE, device);
+    ww(c, SET_NAMELEN, namelen);
+    ww(c, SET_MMODE, mode);
+    Ok(1)
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_OnChunkTransferred / EAFile_TransferChunked (0x3dea48, 0x3deb50).
+
+/// `void EAFile_OnChunkTransferred(request, status, job)` (`synccallback`): a chunk of a
+/// blocking transfer finished. Complete it; on success advance the offset, buffer and total by
+/// the bytes it moved, stop when it came back short or nothing remains, else start the next
+/// chunk (at most 0x8000 bytes) through the job's transfer function with this callback. Every
+/// other end clears the remaining count.
+pub fn ea_file_on_chunk_transferred(
+    c: &mut Cpu,
+    request: u32,
+    status: u32,
+    job: u32,
+) -> Result<(), Unwound> {
+    let moved = gcall(c, EA_FILE_RELEASE_REQUEST, [request])?;
+    ww(c, job + J_REQUEST, 0);
+    if status != 1 {
+        ww(c, job + J_REMAINING, 0);
+        return Ok(());
+    }
+    let offset = rw(c, job + J_OFFSET).wrapping_add(moved);
+    ww(c, job + J_OFFSET, offset);
+    let buffer = rw(c, job + J_BUFFER).wrapping_add(moved);
+    ww(c, job + J_BUFFER, buffer);
+    let done = rw(c, job + J_DONE).wrapping_add(moved);
+    ww(c, job + J_DONE, done);
+    if (moved as i32) < rw(c, job + J_CHUNK) as i32 {
+        ww(c, job + J_REMAINING, 0);
+    } else {
+        let left = rw(c, job + J_REMAINING).wrapping_sub(moved);
+        ww(c, job + J_REMAINING, left);
+    }
+    let left = rw(c, job + J_REMAINING) as i32;
+    if left <= 0 {
+        return Ok(());
+    }
+    let chunk = if left > 0x8000 { 0x8000 } else { left as u32 };
+    ww(c, job + J_CHUNK, chunk);
+    let file = rw(c, job + J_FILE);
+    let offset = rw(c, job + J_OFFSET);
+    let buffer = rw(c, job + J_BUFFER);
+    let chunk = rw(c, job + J_CHUNK);
+    let func = rw(c, job + J_FN);
+    let priority = rw(c, job + J_PRIORITY);
+    let next = gcall6(c, func, [file, offset, buffer, chunk], priority, job)?;
+    ww(c, job + J_REQUEST, next);
+    if next == 0 {
+        ww(c, job + J_REMAINING, 0);
+    } else {
+        gcall(
+            c,
+            EA_FILE_SET_REQUEST_CALLBACK,
+            [next, EA_FILE_ON_CHUNK_TRANSFERRED],
+        )?;
+    }
+    Ok(())
+}
+
+/// `int EAFile_TransferChunked(file, offset, buffer, bytes, priority, fn)` (`syncblockio`): a
+/// blocking transfer in chunks of at most 0x8000 bytes. `fn(file, offset, buffer, chunk,
+/// priority, job)` queues one chunk; the job lives in this function's frame and
+/// `EAFile_OnChunkTransferred` chains the next chunks from the completion callback while this
+/// waits for the current request until nothing remains. Returns the bytes moved.
+pub fn ea_file_transfer_chunked(
+    c: &mut Cpu,
+    file: u32,
+    offset: u32,
+    buffer: u32,
+    bytes: u32,
+    priority: u32,
+    func: u32,
+) -> Result<u32, Unwound> {
+    framed(c, 0x40, |c, job| {
+        ww(c, job + J_PRIORITY, priority);
+        ww(c, job + J_FILE, file);
+        ww(c, job + J_OFFSET, offset);
+        ww(c, job + J_REMAINING, bytes);
+        ww(c, job + J_DONE, 0);
+        ww(c, job + J_CHUNK, bytes);
+        ww(c, job + J_BUFFER, buffer);
+        ww(c, job + J_FN, func);
+        if 0x8000 < rw(c, job + J_CHUNK) as i32 {
+            ww(c, job + J_CHUNK, 0x8000);
+        }
+        let chunk = rw(c, job + J_CHUNK);
+        let request = gcall6(c, func, [file, offset, buffer, chunk], priority, job)?;
+        ww(c, job + J_REQUEST, request);
+        if request != 0 {
+            gcall(
+                c,
+                EA_FILE_SET_REQUEST_CALLBACK,
+                [request, EA_FILE_ON_CHUNK_TRANSFERRED],
+            )?;
+            let mut rounds = 0u32;
+            loop {
+                let request = rw(c, job + J_REQUEST);
+                gcall(c, EA_FILE_WAIT_REQUEST, [request])?;
+                if rw(c, job + J_REMAINING) == 0 && rw(c, job + J_REQUEST) == 0 {
+                    break;
+                }
+                rounds += 1;
+                if rounds >= WAIT_ROUNDS {
+                    halt(c, "EAFile_TransferChunked: the transfer never ends");
+                    break;
+                }
+            }
+        }
+        Ok(rw(c, job + J_DONE))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The synchronous wrappers: Open, Read, Close, GetSize, MountBig, UnmountBig, Exists.
+
+/// Queue a request with `queue(a)`, wait for it and release it: the release's result, or `None`
+/// when nothing could be queued.
+fn queued_result(c: &mut Cpu, queue: u32, a: [u32; 3]) -> Result<Option<u32>, Unwound> {
+    let req = gcall(c, queue, a)?;
+    if req == 0 {
+        return Ok(None);
+    }
+    gcall(c, EA_FILE_WAIT_REQUEST, [req])?;
+    Ok(Some(gcall(c, EA_FILE_RELEASE_REQUEST, [req])?))
+}
+
+/// Queue a request with `queue(a)`, wait for it, store its released result at `out` (0 when
+/// nothing could be queued) and report whether it finished with status 1.
+fn queued_status(c: &mut Cpu, queue: u32, a: [u32; 4], out: u32) -> Result<u32, Unwound> {
+    let req = gcall(c, queue, a)?;
+    if req == 0 {
+        ww(c, out, 0);
+        return Ok(0);
+    }
+    gcall(c, EA_FILE_WAIT_REQUEST, [req])?;
+    let status = gcall(c, EA_FILE_GET_REQUEST_STATUS, [req])?;
+    let result = gcall(c, EA_FILE_RELEASE_REQUEST, [req])?;
+    ww(c, out, result);
+    Ok((status == 1) as u32)
+}
+
+/// `int EAFile_Open(name, flags, priority, out)` (`FILESYS_opensync`): open and wait; the file
+/// handle goes to `out`, the result is 1 when the open succeeded.
+pub fn ea_file_open(
+    c: &mut Cpu,
+    name: u32,
+    flags: u32,
+    priority: u32,
+    out: u32,
+) -> Result<u32, Unwound> {
+    queued_status(c, EA_FILE_QUEUE_OPEN, [name, flags, priority, 0], out)
+}
+
+/// `int EAFile_Read(file, offset, buffer, bytes, priority)`: a chunked transfer with
+/// `EAFile_QueueRead` as the chunk function.
+pub fn ea_file_read(
+    c: &mut Cpu,
+    file: u32,
+    offset: u32,
+    buffer: u32,
+    bytes: u32,
+    priority: u32,
+) -> Result<u32, Unwound> {
+    gcall6(
+        c,
+        EA_FILE_TRANSFER_CHUNKED,
+        [file, offset, buffer, bytes],
+        priority,
+        EA_FILE_QUEUE_READ,
+    )
+}
+
+/// `int EAFile_Close(file, priority)` (`FILESYS_closesync`): close and wait; 1 when anything was
+/// released.
+pub fn ea_file_close(c: &mut Cpu, file: u32, priority: u32) -> Result<u32, Unwound> {
+    let r = queued_result(c, EA_FILE_QUEUE_CLOSE, [file, priority, 0])?;
+    Ok(r.is_some_and(|r| r != 0) as u32)
+}
+
+/// `int EAFile_GetSize(file, priority)`: query the size and wait; the released size, 0 when
+/// nothing could be queued.
+pub fn ea_file_get_size(c: &mut Cpu, file: u32, priority: u32) -> Result<u32, Unwound> {
+    Ok(queued_result(c, EA_FILE_QUEUE_GET_SIZE, [file, priority, 0])?.unwrap_or(0))
+}
+
+/// `int EAFile_MountBig(name, memFlags, priority, out)`: mount an archive and wait; the result
+/// goes to `out`, the return value is 1 when the mount finished with status 1.
+pub fn ea_file_mount_big(
+    c: &mut Cpu,
+    name: u32,
+    mem_flags: u32,
+    priority: u32,
+    out: u32,
+) -> Result<u32, Unwound> {
+    queued_status(
+        c,
+        EA_FILE_QUEUE_MOUNT_BIG,
+        [name, mem_flags, priority, 0],
+        out,
+    )
+}
+
+/// `int EAFile_UnmountBig(bigHandle, priority)`: remove an archive and wait; 1 when anything
+/// was released.
+pub fn ea_file_unmount_big(c: &mut Cpu, big_handle: u32, priority: u32) -> Result<u32, Unwound> {
+    let r = queued_result(c, EA_FILE_QUEUE_UNMOUNT_BIG, [big_handle, priority, 0])?;
+    Ok(r.is_some_and(|r| r != 0) as u32)
+}
+
+/// `int EAFile_Exists(name, priority)`: check for the file and wait; 1 when anything was
+/// released.
+pub fn ea_file_exists(c: &mut Cpu, name: u32, priority: u32) -> Result<u32, Unwound> {
+    let r = queued_result(c, EA_FILE_QUEUE_EXISTS, [name, priority, 0])?;
+    Ok(r.is_some_and(|r| r != 0) as u32)
+}
+
+/// `int EAFile_ExistsDefault(name)`: [`ea_file_exists`] at the synchronous priority option.
+pub fn ea_file_exists_default(c: &mut Cpu, name: u32) -> Result<u32, Unwound> {
+    let priority = rw(c, OPT_SYNC_PRIORITY);
+    gcall(c, EA_FILE_EXISTS, [name, priority])
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_GetFileSizeWorker / GetFileSizeEx / GetFileSize (0x3e1728, 0x3e1798, 0x3e17d8).
+
+/// `int EAFile_GetFileSizeWorker(priority, request)`: `request` points at the path (first
+/// word). Open the file, ask its size and close it (both at `priority - 1`); 0 when the open
+/// fails.
+pub fn ea_file_get_file_size_worker(
+    c: &mut Cpu,
+    priority: u32,
+    request: u32,
+) -> Result<u32, Unwound> {
+    framed(c, 0x40, |c, sp| {
+        let path = rw(c, request);
+        if gcall(c, EA_FILE_OPEN, [path, 1, priority, sp])? == 0 {
+            return Ok(0);
+        }
+        let inner = priority.wrapping_sub(1);
+        let file = rw(c, sp);
+        let size = gcall(c, EA_FILE_GET_SIZE, [file, inner])?;
+        let file = rw(c, sp);
+        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        Ok(size)
+    })
+}
+
+/// The file's size through the worker, run by [`ea_file_call_with_priority`] at the synchronous
+/// priority option; `flag` is the request's second word (+0xc).
+fn file_size_request(c: &mut Cpu, path: u32, flag: u32) -> Result<u32, Unwound> {
+    framed(c, 0x30, |c, sp| {
+        ww(c, sp, path);
+        ww(c, sp + 0xc, flag);
+        let priority = rw(c, OPT_SYNC_PRIORITY);
+        gcall(
+            c,
+            EA_FILE_CALL_WITH_PRIORITY,
+            [EA_FILE_GET_FILE_SIZE_WORKER, 0, priority, sp],
+        )
+    })
+}
+
+/// `int EAFile_GetFileSizeEx(path)`: the size of a file, with the request's flag word set.
+pub fn ea_file_get_file_size_ex(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
+    file_size_request(c, path, 1)
+}
+
+/// `int EAFile_GetFileSize(path)`: the size of a file, with the request's flag word clear.
+pub fn ea_file_get_file_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
+    file_size_request(c, path, 0)
+}
+
+// ---------------------------------------------------------------------------
+// Register adapters of this list.
+
+fn adapt_queue_mount_big(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_queue_mount_big(c, a[0], a[1], a[2], a[3]).map(Some)
+    });
+}
+
+fn adapt_on_big_unmounted(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_on_big_unmounted(c, a[0], a[1], a[2]).map(|_| None)
+    });
+}
+
+fn adapt_queue_unmount_big(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_queue_unmount_big(c, a[0], a[1], a[2]).map(Some)
+    });
+}
+
+fn adapt_call_with_priority(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_call_with_priority(c, a[0], a[2], a[3]).map(Some)
+    });
+}
+
+fn adapt_set_priority(c: &mut Cpu) {
+    let priority = arg(c, 0);
+    guest_ret(c, |c| ea_file_set_priority(c, priority).map(|_| None));
+}
+
+fn adapt_set_root_path(c: &mut Cpu) {
+    let path = arg(c, 0);
+    guest_ret(c, |c| ea_file_set_root_path(c, path).map(|_| None));
+}
+
+fn adapt_get_root_path(c: &mut Cpu) {
+    let out = arg(c, 0);
+    guest_ret(c, |c| ea_file_get_root_path(c, out).map(Some));
+}
+
+fn adapt_parse_big_path(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_parse_big_path(c, a[0], a[1], a[2]).map(Some));
+}
+
+fn adapt_queue_signal_stub(c: &mut Cpu) {
+    ea_file_queue_signal_stub(c);
+    ret(c);
+}
+
+fn adapt_get_settings(c: &mut Cpu) {
+    let out = arg(c, 0);
+    guest_ret(c, |c| ea_file_get_settings(c, out).map(Some));
+}
+
+fn adapt_set_settings(c: &mut Cpu) {
+    let settings = arg(c, 0);
+    guest_ret(c, |c| ea_file_set_settings(c, settings).map(Some));
+}
+
+fn adapt_on_chunk_transferred(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_on_chunk_transferred(c, a[0], a[1], a[2]).map(|_| None)
+    });
+}
+
+fn adapt_transfer_chunked(c: &mut Cpu) {
+    let a: [u32; 6] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_transfer_chunked(c, a[0], a[1], a[2], a[3], a[4], a[5]).map(Some)
+    });
+}
+
+fn adapt_open(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_open(c, a[0], a[1], a[2], a[3]).map(Some));
+}
+
+fn adapt_read(c: &mut Cpu) {
+    let a: [u32; 5] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_read(c, a[0], a[1], a[2], a[3], a[4]).map(Some)
+    });
+}
+
+fn adapt_close(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_close(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_get_size(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_get_size(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_mount_big(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_mount_big(c, a[0], a[1], a[2], a[3]).map(Some)
+    });
+}
+
+fn adapt_unmount_big(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_unmount_big(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_exists(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_exists(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_exists_default(c: &mut Cpu) {
+    let name = arg(c, 0);
+    guest_ret(c, |c| ea_file_exists_default(c, name).map(Some));
+}
+
+fn adapt_get_file_size_worker(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_get_file_size_worker(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_get_file_size_ex(c: &mut Cpu) {
+    let path = arg(c, 0);
+    guest_ret(c, |c| ea_file_get_file_size_ex(c, path).map(Some));
+}
+
+fn adapt_get_file_size(c: &mut Cpu) {
+    let path = arg(c, 0);
+    guest_ret(c, |c| ea_file_get_file_size(c, path).map(Some));
+}
+
+// ---------------------------------------------------------------------------
 // Tests: the boundary oracle against the generated bodies (`--features ee-reference`).
 
 #[cfg(all(test, feature = "ee-reference"))]
@@ -1919,6 +4015,1821 @@ mod tests {
                 );
                 c.bus.write32(TIMER_IRQ_COUNT, r.next_u32() >> 1);
                 c.g[A0][0] = sx(hz as u32);
+            },
+            map,
+            &[],
+        );
+    }
+
+    // =========================================================================================
+    // The request layer (`target/gate/native/n3/list-n3-w1-eafile.txt`).
+    //
+    // The callees of these functions (the mutex, the request and handle pools, the platform
+    // layer, libc, the thread and timer services, ...) are faked like the CD callees above, with
+    // their own gate word ([`GATE_FS`]) so the other tests of this unit never see them. A fixture
+    // scripts a callee's results with [`fs_script`], and can make a callee's `n`-th call write a
+    // word ([`side`]: a request that completes while it is waited for). The callees that take
+    // five or six arguments log `t0` (and `t1`) into [`FS_LOG`], which the RAM comparison reads
+    // (the boundary oracle itself compares `a0`-`a3` only). A result-returning function is
+    // compared through [`RESULT`] (both sides store their `v0` there).
+    // =========================================================================================
+
+    const GATE_FS: u32 = GATE + 8;
+    const FS_MAGIC: u32 = 0x6561_f5f5;
+    /// Where both sides store the function's `v0`.
+    const RESULT: u32 = GATE + 0x10;
+    /// A side effect: [callee, the call that triggers it (1-based), address, value, calls so far].
+    const FS_SIDE: u32 = GATE + 0x40;
+    const FS_SCRIPTS: u32 = GATE + 0x1000;
+    const FS_LOG: u32 = GATE + 0x2000;
+    /// The callees a fixture scripts or logs (a script is `[count, next, values...]`).
+    const FS_CALLEES: &[u32] = &[
+        EA_FILE_ALLOC_FILE_HANDLE,
+        BIG_FILE_FIND_ENTRY,
+        STRCHR,
+        STRCMP,
+        EA_FILE_PLATFORM_OPEN,
+        BIG_FILE_GET_TYPE,
+        BIG_FILE_GET_HEADER_SIZE,
+        EA_THREAD_IS_CURRENT,
+        EA_THREAD_YIELD,
+        EA_TIMER_SERVICE_CALLBACKS,
+        EA_FILE_QUEUE_READ,
+        // The wrappers' callees (list n3-w2).
+        EA_FILE_RELEASE_REQUEST,
+        EA_FILE_QUEUE_OPEN,
+        EA_FILE_QUEUE_CLOSE,
+        EA_FILE_QUEUE_EXISTS,
+        EA_FILE_QUEUE_GET_SIZE,
+        EA_FILE_QUEUE_MOUNT_BIG,
+        EA_FILE_QUEUE_UNMOUNT_BIG,
+        EA_FILE_GET_REQUEST_STATUS,
+        EA_FILE_OPEN,
+    ];
+
+    /// Fixture memory (clear of the fakes' pointers below 0x84_0000 and of the gate).
+    const FX: u32 = DATA + 0x5_0000;
+    const FX_OPS: u32 = FX;
+    const FX_HANDLES: u32 = FX + 0x1000;
+    const FX_BIGS: u32 = FX + 0x2000;
+    const FX_REQS: u32 = FX + 0x3000;
+    const FX_MISC: u32 = FX + 0x4000;
+    const FX_HEADERS: u32 = FX + 0x5000;
+
+    /// Run `old` and `typed` and store each one's `v0` in [`RESULT`] afterwards.
+    macro_rules! with_v0 {
+        ($old:path, $typed:path) => {{
+            fn old(c: &mut Cpu) {
+                $old(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn typed(c: &mut Cpu) {
+                $typed(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            (old as fn(&mut Cpu), typed as fn(&mut Cpu))
+        }};
+    }
+
+    fn fs_slot(addr: u32) -> u32 {
+        FS_CALLEES
+            .iter()
+            .position(|&a| a == addr)
+            .expect("a scripted callee is in FS_CALLEES") as u32
+    }
+
+    /// Give callee `addr` the results `vals` (cycled).
+    fn fs_script(c: &mut Cpu, addr: u32, vals: &[u32]) {
+        let base = FS_SCRIPTS + fs_slot(addr) * 0x40;
+        c.bus.write32(base, vals.len() as u32);
+        c.bus.write32(base + 4, 0);
+        for (i, v) in vals.iter().enumerate() {
+            c.bus.write32(base + 8 + 4 * i as u32, *v);
+        }
+    }
+
+    /// The `nth` call (1-based) of `callee` writes `value` at `at`.
+    fn side(c: &mut Cpu, callee: u32, nth: u32, at: u32, value: u32) {
+        c.bus.write32(FS_SIDE, callee);
+        c.bus.write32(FS_SIDE + 4, nth);
+        c.bus.write32(FS_SIDE + 8, at);
+        c.bus.write32(FS_SIDE + 12, value);
+        c.bus.write32(FS_SIDE + 16, 0);
+    }
+
+    fn fake_call_fs(c: &mut Cpu, addr: u32) {
+        let ra = c.g[RA][0] as u32;
+        if addr == EA_FILE_QUEUE_READ
+            || addr == BIG_FILE_FIND_ENTRY
+            || addr == EA_FILE_TRANSFER_CHUNKED
+        {
+            let n = c.bus.read32(FS_LOG);
+            c.bus.write32(FS_LOG, n + 1);
+            let t0 = c.g[T0][0] as u32;
+            let t1 = if addr == EA_FILE_QUEUE_READ || addr == EA_FILE_TRANSFER_CHUNKED {
+                c.g[T1][0] as u32
+            } else {
+                0
+            };
+            c.bus.write32(FS_LOG + 4 + 8 * n, t0);
+            c.bus.write32(FS_LOG + 8 + 8 * n, t1);
+        }
+        fakes::fake(c, addr, ra);
+        if let Some(slot) = FS_CALLEES.iter().position(|&a| a == addr) {
+            let base = FS_SCRIPTS + slot as u32 * 0x40;
+            let n = c.bus.read32(base);
+            if n != 0 {
+                let i = c.bus.read32(base + 4);
+                c.bus.write32(base + 4, i.wrapping_add(1));
+                let v = c.bus.read32(base + 8 + 4 * (i % n));
+                c.g[V0][0] = sx(v);
+            }
+        }
+        for at_side in [FS_SIDE, FS_SIDE2] {
+            if c.bus.read32(at_side) == addr {
+                let n = c.bus.read32(at_side + 16) + 1;
+                c.bus.write32(at_side + 16, n);
+                if n == c.bus.read32(at_side + 4) {
+                    let (at, v) = (c.bus.read32(at_side + 8), c.bus.read32(at_side + 12));
+                    c.bus.write32(at, v);
+                }
+            }
+        }
+    }
+
+    fn gated_fs<const A: u32>(c: &mut Cpu) {
+        if c.bus.read32(GATE_FS) != FS_MAGIC {
+            return fakes::fall_back(c, fakes::prev_cell(gated_fs::<A>), nothing_behind);
+        }
+        fake_call_fs(c, A)
+    }
+
+    macro_rules! hook_fs {
+        ($(($addr:literal, $slot:path)),* $(,)?) => {
+            fn hook_fs() {
+                $( fakes::hook(addr_of_mut!($slot), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+            }
+        };
+    }
+
+    hook_fs! {
+        (0x003e_5700, ssx3_ee::s14::OVERRIDE_003E5700),
+        (0x003e_5760, ssx3_ee::s14::OVERRIDE_003E5760),
+        (0x003d_e670, ssx3_ee::s14::OVERRIDE_003DE670),
+        (0x003d_e7b0, ssx3_ee::s14::OVERRIDE_003DE7B0),
+        (0x003d_e668, ssx3_ee::s14::OVERRIDE_003DE668),
+        (0x003d_dfa8, ssx3_ee::s14::OVERRIDE_003DDFA8),
+        (0x003d_e800, ssx3_ee::s14::OVERRIDE_003DE800),
+        (0x003d_e8c0, ssx3_ee::s14::OVERRIDE_003DE8C0),
+        (0x003d_d310, ssx3_ee::s14::OVERRIDE_003DD310),
+        (0x003d_d648, ssx3_ee::s14::OVERRIDE_003DD648),
+        (0x003d_cf70, ssx3_ee::s14::OVERRIDE_003DCF70),
+        (0x003d_cd98, ssx3_ee::s14::OVERRIDE_003DCD98),
+        (0x003d_cc88, ssx3_ee::s14::OVERRIDE_003DCC88),
+        (0x003e_4040, ssx3_ee::s14::OVERRIDE_003E4040),
+        (0x003e_3020, ssx3_ee::s14::OVERRIDE_003E3020),
+        (0x003e_3208, ssx3_ee::s14::OVERRIDE_003E3208),
+        (0x003e_32f8, ssx3_ee::s14::OVERRIDE_003E32F8),
+        (0x003e_34e8, ssx3_ee::s14::OVERRIDE_003E34E8),
+        (0x003e_3538, ssx3_ee::s14::OVERRIDE_003E3538),
+        (0x003e_3350, ssx3_ee::s14::OVERRIDE_003E3350),
+        (0x003e_3478, ssx3_ee::s14::OVERRIDE_003E3478),
+        (0x003e_2768, ssx3_ee::s14::OVERRIDE_003E2768),
+        (0x003e_2500, ssx3_ee::s14::OVERRIDE_003E2500),
+        (0x003e_2580, ssx3_ee::s14::OVERRIDE_003E2580),
+        (0x003e_5440, ssx3_ee::s14::OVERRIDE_003E5440),
+        (0x003e_5398, ssx3_ee::s14::OVERRIDE_003E5398),
+        (0x003e_5928, ssx3_ee::s14::OVERRIDE_003E5928),
+        (0x0041_6404, ssx3_ee::s15::OVERRIDE_00416404),
+        (0x0041_6ce0, ssx3_ee::s15::OVERRIDE_00416CE0),
+        (0x0041_65a8, ssx3_ee::s15::OVERRIDE_004165A8),
+    }
+
+    /// [`base`] with the request layer's fakes open and no scripts, side effect or log.
+    fn base_fs(c: &mut Cpu, seed: u32, salt: u64, entry: u32) -> Rng {
+        let r = base(c, seed, salt, entry);
+        hook_fs();
+        c.bus.write32(GATE_FS, FS_MAGIC);
+        c.bus.write32(FS_SIDE, 0);
+        c.bus.write32(FS_LOG, 0);
+        for slot in 0..FS_CALLEES.len() as u32 {
+            c.bus.write32(FS_SCRIPTS + slot * 0x40, 0);
+        }
+        // The jump tables of the old bodies (`.rodata`, not in a test machine's RAM): the
+        // completion results (0x495d40) and the commands (0x495d80), types 2 to 10.
+        const RELEASE_TABLE: [u32; 9] = [
+            0x3dd3a4, 0x3dd3ac, 0x3dd3c0, 0x3dd3c8, 0x3dd3b8, 0x3dd3ac, 0x3dd3b8, 0x3dd3a4,
+            0x3dd3ac,
+        ];
+        const COMMAND_TABLE: [u32; 9] = [
+            0x3de108, 0x3de308, 0x3de350, 0x3de3b4, 0x3de3d4, 0x3de3f0, 0x3de108, 0x3de3f0,
+            0x3de3f0,
+        ];
+        for i in 0..9u32 {
+            c.bus
+                .write32(0x0049_5d40 + 4 * i, RELEASE_TABLE[i as usize]);
+            c.bus
+                .write32(0x0049_5d80 + 4 * i, COMMAND_TABLE[i as usize]);
+        }
+        r
+    }
+
+    /// The request handle word of slot `index` (type `ty`, serial `serial`).
+    fn op_word(index: u32, ty: u32, serial: u32) -> u32 {
+        (index << 24) | (ty << 20) | (serial & 0xf_ffff)
+    }
+
+    /// The manager `FS` with `ops` request slots (word 0: its index and `serial`) and `handles`
+    /// handle records, at [`FX_OPS`] and [`FX_HANDLES`].
+    fn fs_pool(c: &mut Cpu, ops: u32, handles: u32) {
+        c.bus.write32(FS_MAXOPS, ops);
+        c.bus.write32(FS_MAXOPEN, handles);
+        c.bus.write32(FS_MINPRIO, 0xff);
+        c.bus.write32(FS_OPLIST, FX_OPS);
+        c.bus.write32(FS_HANDLES, FX_HANDLES);
+        c.bus.write32(REQ_SERIAL, 7);
+        for i in 0..ops {
+            c.bus
+                .write32(FX_OPS + OP_SIZE * i, op_word(i, 0, 0x100 + i));
+        }
+    }
+
+    /// One request slot: type, status, error, priority, user data, value, amount, data, handle.
+    fn op_fill(c: &mut Cpu, slot: u32, r: &mut Rng) {
+        c.bus.write32(slot + OP_STATUS, 0);
+        c.bus.write32(slot + OP_ERROR, r.next_u32() % 4);
+        c.bus.write32(slot + OP_PRIORITY, 1 + r.next_u32() % 6);
+        c.bus.write32(slot + OP_USERDATA, r.next_u32());
+        c.bus.write32(slot + OP_VALUE, r.next_u32() % 0x1000);
+        c.bus.write32(slot + OP_AMOUNT, r.next_u32() % 0x1000);
+        c.bus.write32(slot + OP_DATA, FX_MISC + 0x400);
+        c.bus.write32(slot + OP_HANDLE, FX_HANDLES);
+    }
+
+    // -- EAFile_ReleaseRequest ----------------------------------------------------------------
+
+    /// Branches: status 0, a status above 1, below -2 (nothing but the free); status 1 for
+    /// every type 0 to 11 and 15 (open/addbig the handle, close/null/delbig the status,
+    /// size/exists the value, read the amount, write the amount with the file's length below or
+    /// above the end, the others 0); status -1 and -2 with the open and addbig types (the handle
+    /// freed first) and with others.
+    #[test]
+    fn release_request_matches() {
+        const CASES: [(i32, u32); 22] = [
+            (0, 2),
+            (2, 2),
+            (-3, 2),
+            (-1, 2),
+            (-2, 9),
+            (-1, 4),
+            (-2, 3),
+            (1, 0),
+            (1, 1),
+            (1, 2),
+            (1, 3),
+            (1, 4),
+            (1, 5),
+            (1, 6),
+            (1, 7),
+            (1, 8),
+            (1, 9),
+            (1, 10),
+            (1, 11),
+            (1, 15),
+            (1, 5),
+            (1, 5),
+        ];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd310__generated, adapt_release_request);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            66,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd310, 0x003d_d310);
+                let (status, ty) = CASES[(seed % 22) as usize];
+                let index = 1 + seed / 22 % 3;
+                fs_pool(c, 4, 3);
+                let serial = 0x100 + r.next_u32() % 0xf000;
+                let slot = FX_OPS + index * OP_SIZE;
+                let word = op_word(index, ty, serial);
+                c.bus.write32(slot, word);
+                op_fill(c, slot, &mut r);
+                c.bus.write32(slot + OP_STATUS, status as u32);
+                c.bus.write32(slot + OP_AMOUNT, r.next_u32() % 0x400);
+                c.bus.write32(slot + OP_VALUE, r.next_u32() % 0x400);
+                let handle = FX_HANDLES + H_SIZE * (index % 3);
+                c.bus.write32(slot + OP_HANDLE, handle);
+                c.bus.write32(handle + H_LENGTH, r.next_u32() % 0x400);
+                c.g[A0][0] = sx(word);
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_StrICmp -----------------------------------------------------------------------
+
+    /// Branches: equal strings of different case, a difference at the first and a later
+    /// character, one string ending first (either), the empty strings, characters between the
+    /// letter ranges (not lowered), a high byte (a negative table index) lowered or not.
+    #[test]
+    fn str_icmp_matches() {
+        const PAIRS: [(&[u8], &[u8]); 13] = [
+            (b"abc\0", b"ABC\0"),
+            (b"abc\0", b"abd\0"),
+            (b"Hello\0", b"hello!\0"),
+            (b"\0", b"\0"),
+            (b"a\0", b"\0"),
+            (b"\0", b"a\0"),
+            (b"Zz\0", b"zZ\0"),
+            (b"@[`{\0", b"@[`{\0"),
+            (b"\xc0a\0", b"\xc0A\0"),
+            (b"\xe0\0", b"\xc0\0"),
+            (b"File.Big\0", b"file.big\0"),
+            (b"X\0", b"x\0"),
+            (b"Zebra\0", b"apple\0"),
+        ];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e2490__generated, adapt_str_icmp);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            26,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3e2490, 0x003e_2490);
+                for ch in 0..0x100u32 {
+                    let signed = ch as u8 as i8 as i32 as u32;
+                    let upper = (0x41..=0x5a).contains(&ch) || ch == 0xc0;
+                    let bits = (r.next_u32() & 0xfe) as u8 | upper as u8;
+                    c.bus.write8(CTYPE_TABLE.wrapping_add(signed), bits);
+                }
+                let (a, b) = PAIRS[(seed % 13) as usize];
+                let (a, b) = if seed / 13 % 2 == 0 { (a, b) } else { (b, a) };
+                put(c, FX_MISC, a);
+                put(c, FX_MISC + 0x100, b);
+                c.g[A0][0] = FX_MISC as u64;
+                c.g[A1][0] = (FX_MISC + 0x100) as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_QueueRead ---------------------------------------------------------------------
+
+    /// Branches: a null file (error 6, signal) or a file; the read inside the file, ending past
+    /// it (cut to the length), starting past it (a negative count), a zero length. `t0` and `t1`
+    /// (priority and user data) are not in the call log: nothing for them here, the request
+    /// fields they land in are compared through RAM.
+    #[test]
+    fn queue_read_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd648__generated, adapt_queue_read);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            120,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd648, 0x003d_d648);
+                let file = if seed % 6 == 0 { 0 } else { FX_HANDLES };
+                let length = [0x100u32, 0x1000, 0x20000, 0][(seed / 6 % 4) as usize];
+                c.bus.write32(FX_HANDLES + H_LENGTH, length);
+                let offset = [0u32, 0x80, 0xff0, 0x1000, 0x30000][(seed / 24 % 5) as usize];
+                let size = [1u32, 0x80, 0x1000, 0x40000][(seed % 4) as usize];
+                c.g[A0][0] = file as u64;
+                c.g[A1][0] = offset as u64;
+                c.g[A2][0] = FX_MISC as u64;
+                c.g[A3][0] = size as u64;
+                c.g[T0][0] = sx(r.next_u32());
+                c.g[T1][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_AllocRequest ------------------------------------------------------------------
+
+    /// Branches: the first, a later or the last slot free (the busy slots in states 1 to 15), the
+    /// serial plain, one below the wrap and at the wrap (reset to 1), a negative slot count (no
+    /// scan). Not reachable: every slot taken or a zero count (the old body spun forever; the
+    /// typed one halts).
+    #[test]
+    fn alloc_request_matches() {
+        const SERIALS: [u32; 4] = [7, 0xf_fffe, 0xf_ffff, 0x10_0001];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003de670__generated, adapt_alloc_request);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            72,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3de670, 0x003d_e670);
+                let ops = 2 + seed % 3;
+                fs_pool(c, ops, 3);
+                let free = seed / 3 % ops;
+                for i in 0..ops {
+                    let state = if i < free { 1 + r.next_u32() % 15 } else { 0 };
+                    let word = (r.next_u32() & 0xff0f_ffff) | (state << 20);
+                    c.bus.write32(FX_OPS + OP_SIZE * i, word);
+                }
+                c.bus.write32(REQ_SERIAL, SERIALS[(seed / 9 % 4) as usize]);
+                if seed % 11 == 10 {
+                    c.bus.write32(FS_MAXOPS, 0xffff_ffff);
+                }
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_QueueOpen ---------------------------------------------------------------------
+
+    /// Branches: a file handle available or not (error 2, signal), the name copied either way.
+    #[test]
+    fn queue_open_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd4e8__generated, adapt_queue_open);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            16,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd4e8, 0x003d_d4e8);
+                if seed % 4 == 0 {
+                    fs_script(c, EA_FILE_ALLOC_FILE_HANDLE, &[0]);
+                }
+                c.g[A0][0] = FX_MISC as u64;
+                c.g[A1][0] = r.next_u32() as u64;
+                c.g[A2][0] = sx(r.next_u32());
+                c.g[A3][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_QueueClose --------------------------------------------------------------------
+
+    /// Branches: an empty archive list, the handle at the first, a later or no node (the
+    /// failure with error 3 and the signal).
+    #[test]
+    fn queue_close_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd5a0__generated, adapt_queue_close);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            48,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd5a0, 0x003d_d5a0);
+                let nodes = seed % 4;
+                let target = [0usize, 1, 2, 9][(seed / 4 % 4) as usize];
+                let handle = FX_HANDLES + H_SIZE * 2;
+                let mut head = 0;
+                for i in (0..nodes).rev() {
+                    let node = FX_BIGS + 0x18 * i;
+                    c.bus.write32(
+                        node + BIG_HANDLE,
+                        if i as usize == target {
+                            handle
+                        } else {
+                            FX_HANDLES + H_SIZE * (i % 2)
+                        },
+                    );
+                    c.bus.write32(node + BIG_NEXT, head);
+                    head = node;
+                }
+                c.bus.write32(FS_BIGLIST, head);
+                c.g[A0][0] = handle as u64;
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_AllocFileHandle / EAFile_FreeFileHandle ---------------------------------------
+
+    /// Branches: the first, second or third handle free (the used ones nonzero). Not reachable:
+    /// every handle used (the old body spun forever; the typed one halts).
+    #[test]
+    fn alloc_file_handle_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003de800__generated, adapt_alloc_file_handle);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3de800, 0x003d_e800);
+                fs_pool(c, 4, 3);
+                let free = seed % 3;
+                for i in 0..3 {
+                    let word = if i < free { 1 + r.next_u32() % 1000 } else { 0 };
+                    c.bus.write32(FX_HANDLES + H_SIZE * i, word);
+                }
+            },
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn free_file_handle_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003de8c0__generated,
+            adapt_free_file_handle,
+            4,
+            &|c, seed| {
+                base_fs(c, seed, 0x3de8c0, 0x003d_e8c0);
+                c.g[A0][0] = (FX_HANDLES + H_SIZE * (seed % 3)) as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_ServiceQueue ------------------------------------------------------------------
+
+    /// Fixture by seed: the type of the queued requests (`seed % 12`: 0 to 11, so every command
+    /// and the out-of-range ones), a variant (`seed / 12 % 6`: for open/exists the name form
+    /// plain, `|entry` and `archive|entry` and whether the flags ask for the platform file; for
+    /// the other commands whether the handle is inside an archive, the amount's sign, the error
+    /// word), and random choices: no new request, one into an empty queue or one into a queue of
+    /// two (every insertion place by priority); idle, busy, paused, or a lowest allowed priority
+    /// that refuses the head; cancelled requests; the platform open refused or accepted; archives
+    /// found or not (by name too).
+    #[test]
+    fn service_queue_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003ddfa8__generated,
+            adapt_service_queue,
+            864,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3ddfa8, 0x003d_dfa8);
+                fs_pool(c, 4, 3);
+                let ty = seed % 12;
+                let variant = seed / 12 % 6;
+                let mode = r.next_u32() % 3;
+                let state = [0u32, 0, 0, 0, 1, 2, 3][(r.next_u32() % 7) as usize];
+                let cancelled = r.next_u32() % 5 == 0;
+                let handle = FX_HANDLES;
+                // The requests: the new one and two queued ones, sorted by priority.
+                let reqs = [FX_REQS, FX_REQS + 0x30, FX_REQS + 0x60];
+                for (i, req) in reqs.iter().enumerate() {
+                    op_fill(c, *req, &mut r);
+                    c.bus.write32(*req, op_word(i as u32, ty, 0x200 + i as u32));
+                    c.bus.write32(*req + OP_CANCELLED, cancelled as u32);
+                    c.bus.write32(*req + OP_HANDLE, handle);
+                    c.bus
+                        .write32(*req + OP_ERROR, [0, 5, 0][(variant % 3) as usize]);
+                    c.bus.write32(
+                        *req + OP_AMOUNT,
+                        [0u32, 0x40, 0xffff_fff0][(variant / 2 % 3) as usize],
+                    );
+                    c.bus.write32(
+                        *req + OP_VALUE,
+                        (variant >= 3) as u32 | (r.next_u32() & 0x70),
+                    );
+                }
+                let (p1, p2) = (1 + r.next_u32() % 4, 1 + r.next_u32() % 4);
+                let (p1, p2) = (p1.min(p2), p1.max(p2));
+                c.bus.write32(reqs[1] + OP_PRIORITY, p1);
+                c.bus.write32(reqs[2] + OP_PRIORITY, p2);
+                c.bus.write32(reqs[1] + OP_NEXT, reqs[2]);
+                c.bus.write32(reqs[2] + OP_NEXT, 0);
+                match mode {
+                    1 => {
+                        c.bus.write32(FS_QHEAD, 0);
+                        c.bus.write32(FS_QUEUED, 0);
+                    }
+                    _ => {
+                        c.bus.write32(FS_QHEAD, reqs[1]);
+                        c.bus.write32(FS_QUEUED, 2);
+                    }
+                }
+                match state {
+                    1 => c.bus.write32(FS_EXEC, FX_REQS + 0x100),
+                    2 => c.bus.write32(FS_PAUSED, 1),
+                    3 => c.bus.write32(FS_MINPRIO, 2),
+                    _ => {}
+                }
+                // The handle: its name and where it lives.
+                let name: &[u8] = match variant % 3 {
+                    0 => b"data.dat\0",
+                    1 => b"|entry.x\0",
+                    _ => b"big.big|entry.x\0",
+                };
+                put(c, handle + H_NAME, name);
+                c.bus.write32(handle + H_INFO, 0x77);
+                c.bus.write32(handle + H_LENGTH, 0x500);
+                c.bus.write32(
+                    handle + H_BIGOFFSET,
+                    if variant % 2 == 0 { 0 } else { 0x1000 },
+                );
+                // The open archives: two nodes with archive handles and header buffers.
+                let archives = FX_HANDLES + H_SIZE;
+                for i in 0..2u32 {
+                    let node = FX_BIGS + 0x18 * i;
+                    c.bus.write32(node + BIG_HEADER, FX_HEADERS + 0x100 * i);
+                    c.bus.write32(node + BIG_HANDLE, archives + H_SIZE * i);
+                    c.bus
+                        .write32(node + BIG_NEXT, if i == 0 { FX_BIGS + 0x18 } else { 0 });
+                    put(c, archives + H_SIZE * i + H_NAME, b"big.big\0");
+                    c.bus.write32(archives + H_SIZE * i + H_INFO, 0x90 + i);
+                }
+                c.bus
+                    .write32(FS_BIGLIST, if r.next_u32() % 6 == 0 { 0 } else { FX_BIGS });
+                // The callees' answers.
+                let bar = handle + H_NAME + 3;
+                fs_script(c, STRCHR, &[if variant % 3 == 0 { 0 } else { bar }]);
+                fs_script(c, EA_FILE_PLATFORM_OPEN, &[r.next_u32() % 2]);
+                fs_script(
+                    c,
+                    BIG_FILE_FIND_ENTRY,
+                    &[[0u32, 1][(r.next_u32() % 2) as usize], 1],
+                );
+                fs_script(c, STRCMP, &[[0u32, 1][(r.next_u32() % 2) as usize], 0]);
+                c.g[A0][0] = if mode == 0 { 0 } else { reqs[0] as u64 };
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_Startup / EAFile_Init / EAFile_CalcMemSize ------------------------------------
+
+    /// Branches: started already (0), not (the allocator called with the sized request).
+    #[test]
+    fn startup_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dcbd8__generated, adapt_startup);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dcbd8, 0x003d_cbd8);
+                c.bus.write32(OPT_ALLOC, fakes::FAKE + 0x20);
+                if seed % 3 == 0 {
+                    c.bus.write32(FS_MAXOPS, 1 + r.next_u32() % 9);
+                }
+                c.bus.write32(FS_MEM, 0x1111);
+                c.g[A0][0] = (r.next_u32() % 3) as u64;
+                c.g[A1][0] = (r.next_u32() % 3) as u64;
+                c.g[A2][0] = (r.next_u32() % 3) as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Branches: started (0); each of the three counts zero (defaults) or given; the CD layer
+    /// enabled or not (the directory table's area after the handle slots).
+    #[test]
+    fn init_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dcc88__generated, adapt_init);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            64,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dcc88, 0x003d_cc88);
+                if seed % 16 == 15 {
+                    c.bus.write32(FS_MAXOPS, 3);
+                }
+                c.bus
+                    .write32(SET_CD_ENABLED, [0, 2][(seed / 2 % 2) as usize]);
+                c.g[A0][0] = if seed % 2 == 0 {
+                    0
+                } else {
+                    (3 + r.next_u32() % 9) as u64
+                };
+                c.g[A1][0] = if seed / 4 % 2 == 0 {
+                    0
+                } else {
+                    (50 + r.next_u32() % 99) as u64
+                };
+                c.g[A2][0] = if seed / 8 % 2 == 0 {
+                    0
+                } else {
+                    (2 + r.next_u32() % 9) as u64
+                };
+                c.g[A3][0] = (FX + 0x1_0000 + 0x100 * (seed % 4)) as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn calc_mem_size_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dcd98__generated, adapt_calc_mem_size);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            48,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dcd98, 0x003d_cd98);
+                c.bus.write32(SET_NAMELEN, r.next_u32() % 0x100);
+                let pick = |r: &mut Rng, k: u32| -> u64 {
+                    if seed / k % 2 == 0 {
+                        0
+                    } else {
+                        (r.next_u32() % 5000) as u64
+                    }
+                };
+                c.g[A0][0] = pick(&mut r, 1);
+                c.g[A1][0] = pick(&mut r, 2);
+                c.g[A2][0] = pick(&mut r, 4);
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_GetRequestStatus / Result / Bytes ---------------------------------------------
+
+    /// A pool whose slot 2 is live (serial 0x123, status/error/user data set); the argument is
+    /// the live handle, the handle of a stale serial, a handle of another slot, or null.
+    fn request_handle_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = base_fs(c, seed, entry as u64, entry);
+        fs_pool(c, 4, 3);
+        let slot = FX_OPS + 2 * OP_SIZE;
+        c.bus.write32(slot, op_word(2, 4, 0x123));
+        c.bus.write32(slot + OP_STATUS, r.next_u32());
+        c.bus.write32(slot + OP_ERROR, r.next_u32());
+        c.bus.write32(slot + OP_USERDATA, r.next_u32());
+        let word = [
+            op_word(2, 4, 0x123),
+            op_word(2, 4, 0x124),
+            op_word(2, 7, 0x1_0123),
+            op_word(3, 4, 0x103),
+            0,
+            op_word(0, 0, 0),
+        ][(seed % 6) as usize];
+        c.g[A0][0] = sx(word);
+    }
+
+    #[test]
+    fn get_request_status_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003dce90__generated,
+            adapt_get_request_status
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| request_handle_setup(c, seed, 0x003d_ce90),
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn get_request_result_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003dcf10__generated,
+            adapt_get_request_result
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| request_handle_setup(c, seed, 0x003d_cf10),
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn get_request_bytes_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dcf40__generated, adapt_get_request_bytes);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| request_handle_setup(c, seed, 0x003d_cf40),
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_SetRequestPriority ------------------------------------------------------------
+
+    /// Branches: a null, stale or live handle; fewer than two requests queued; the request being
+    /// served, busy, or the priority unchanged (all just the store); the request first in the
+    /// chain, in the middle, last, or not in the chain at all; the new place first, in the
+    /// middle, last (behind equal priorities).
+    #[test]
+    fn set_request_priority_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003dcfc0__generated,
+            adapt_set_request_priority,
+            640,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dcfc0, 0x003d_cfc0);
+                fs_pool(c, 4, 3);
+                let target = r.next_u32() % 4;
+                // The chain: a random order of 2 to 4 of the slots.
+                let mut order = [0u32, 1, 2, 3];
+                for i in (1..4).rev() {
+                    order.swap(i, (r.next_u32() % (i as u32 + 1)) as usize);
+                }
+                let len = 2 + (r.next_u32() % 3) as usize;
+                for (k, &i) in order.iter().enumerate() {
+                    let slot = FX_OPS + OP_SIZE * i;
+                    c.bus.write32(slot + OP_PRIORITY, 1 + r.next_u32() % 4);
+                    let next = if k + 1 < len {
+                        FX_OPS + OP_SIZE * order[k + 1]
+                    } else {
+                        0
+                    };
+                    c.bus
+                        .write32(slot + OP_NEXT, if k < len { next } else { 0 });
+                    c.bus
+                        .write32(slot + OP_STATUS, (r.next_u32() % 8 == 0) as u32);
+                }
+                c.bus.write32(FS_QHEAD, FX_OPS + OP_SIZE * order[0]);
+                c.bus.write32(
+                    FS_QUEUED,
+                    if r.next_u32() % 6 == 0 { 1 } else { len as u32 },
+                );
+                c.bus.write32(
+                    FS_EXEC,
+                    if r.next_u32() % 6 == 0 {
+                        FX_OPS + OP_SIZE * target
+                    } else {
+                        0
+                    },
+                );
+                let slot = FX_OPS + OP_SIZE * target;
+                let old = rw_peek(c, slot + OP_PRIORITY);
+                let handle = match r.next_u32() % 8 {
+                    0 => 0,
+                    1 => op_word(target, 0, 0x1_0000),
+                    _ => op_word(target, 0, 0x100 + target),
+                };
+                c.g[A0][0] = sx(handle);
+                c.g[A1][0] = if r.next_u32() % 6 == 0 {
+                    old as u64
+                } else {
+                    (1 + r.next_u32() % 4) as u64
+                };
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// A word of the machine's RAM, for fixtures.
+    fn rw_peek(c: &mut Cpu, a: u32) -> u32 {
+        c.bus.read32(a)
+    }
+
+    // -- EAFile_CancelRequest -----------------------------------------------------------------
+
+    /// Branches: a null, stale or live handle; the types close (3) and delete-big (10) (refused,
+    /// 10) and any other (cancelled flag set, the slot).
+    #[test]
+    fn cancel_request_matches() {
+        const TYPES: [u32; 6] = [3, 10, 4, 2, 9, 0];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd148__generated, adapt_cancel_request);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            36,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd148, 0x003d_d148);
+                fs_pool(c, 4, 3);
+                let ty = TYPES[(seed % 6) as usize];
+                let slot = FX_OPS + OP_SIZE;
+                c.bus.write32(slot, op_word(1, ty, 0x321));
+                c.bus.write32(slot + OP_CANCELLED, r.next_u32() % 2);
+                let word = match seed / 6 % 6 {
+                    0 | 1 | 2 => op_word(1, ty, 0x321),
+                    3 => op_word(1, ty, 0x322),
+                    4 => 0,
+                    _ => op_word(1, ty ^ 1, 0x321),
+                };
+                c.g[A0][0] = sx(word);
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_WaitRequest -------------------------------------------------------------------
+
+    /// Branches: a null or stale handle (-3), a request done at entry, a wait ended by a yield
+    /// (the calling thread not current) or by the timer callbacks (current) after one or two
+    /// rounds, and a handle that goes stale during a round (-3).
+    #[test]
+    fn wait_request_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd1d8__generated, adapt_wait_request);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            48,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd1d8, 0x003d_d1d8);
+                fs_pool(c, 4, 3);
+                let slot = FX_OPS + 2 * OP_SIZE;
+                let word = op_word(2, 4, 0x123);
+                c.bus.write32(slot, word);
+                c.bus.write32(slot + OP_STATUS, 0);
+                let case = seed % 8;
+                let arg = match case {
+                    0 => 0,
+                    1 => op_word(2, 4, 0x124),
+                    _ => word,
+                };
+                let current = [0u32, 1][(case % 2) as usize];
+                fs_script(c, EA_THREAD_IS_CURRENT, &[current]);
+                let callee = if current == 1 {
+                    EA_TIMER_SERVICE_CALLBACKS
+                } else {
+                    EA_THREAD_YIELD
+                };
+                let nth = 1 + seed / 8 % 2;
+                match case {
+                    2 => c.bus.write32(slot + OP_STATUS, 1 + r.next_u32() % 3),
+                    3 | 4 | 5 => side(c, callee, nth, slot + OP_STATUS, 1 + r.next_u32() % 3),
+                    6 | 7 => side(c, callee, nth, slot, op_word(2, 4, 0x125)),
+                    _ => {}
+                }
+                c.g[A0][0] = sx(arg);
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_QueueExists / QueueWrite / QueueGetSize / QueueNop ----------------------------
+
+    /// Branches: a file handle available or not (error 2, signal).
+    #[test]
+    fn queue_exists_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd438__generated, adapt_queue_exists);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            16,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd438, 0x003d_d438);
+                if seed % 4 == 0 {
+                    fs_script(c, EA_FILE_ALLOC_FILE_HANDLE, &[0]);
+                }
+                c.g[A0][0] = FX_MISC as u64;
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Branches: a null file (error 6, signal) or a file.
+    #[test]
+    fn queue_write_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd720__generated, adapt_queue_write);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            16,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd720, 0x003d_d720);
+                c.g[A0][0] = if seed % 4 == 0 { 0 } else { FX_HANDLES as u64 };
+                c.g[A1][0] = (r.next_u32() % 0x1000) as u64;
+                c.g[A2][0] = FX_MISC as u64;
+                c.g[A3][0] = (r.next_u32() % 0x1000) as u64;
+                c.g[T0][0] = sx(r.next_u32());
+                c.g[T1][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Branches: a file (complete at once with its length) or a null file (error 6, signal).
+    #[test]
+    fn queue_get_size_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd7e0__generated, adapt_queue_get_size);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            16,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd7e0, 0x003d_d7e0);
+                c.bus.write32(FX_HANDLES + H_LENGTH, r.next_u32());
+                c.g[A0][0] = if seed % 4 == 0 { 0 } else { FX_HANDLES as u64 };
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn queue_nop_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dd878__generated, adapt_queue_nop);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            8,
+            &|c, seed| {
+                let mut r = base_fs(c, seed, 0x3dd878, 0x003d_d878);
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_OnBigHeaderRead / EAFile_OnBigOpened ------------------------------------------
+
+    /// The pool with a finished read in slot 2 (file handle, priority), an archive record whose
+    /// buffer holds 0x800 bytes, its add operation, and the allocator options (fakes).
+    fn big_setup(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let mut r = base_fs(c, seed, entry as u64, entry);
+        fs_pool(c, 4, 3);
+        c.bus.write32(OPT_ALLOC, fakes::FAKE + 0x30);
+        c.bus.write32(OPT_FREE, fakes::FAKE + 0x40);
+        let slot = FX_OPS + 2 * OP_SIZE;
+        c.bus.write32(slot, op_word(2, 4, 0x123));
+        c.bus.write32(slot + OP_HANDLE, FX_HANDLES + H_SIZE);
+        c.bus.write32(slot + OP_PRIORITY, r.next_u32() % 9);
+        let big = FX_BIGS;
+        c.bus.write32(big + BIG_HEADER, FX_HEADERS);
+        c.bus.write32(big + BIG_HEADERSIZE, 0x800);
+        c.bus.write32(big + BIG_MEMFLAGS, r.next_u32());
+        c.bus.write32(big + BIG_HANDLE, 0);
+        c.bus.write32(big + BIG_FOP, FX_REQS);
+        c.bus.write32(big + BIG_NEXT, 0);
+        c.bus
+            .write32(FS_BIGLIST, if seed % 2 == 0 { 0 } else { FX_BIGS + 0x18 });
+        c.g[A0][0] = sx(op_word(2, 4, 0x123));
+        c.g[A2][0] = big as u64;
+        r
+    }
+
+    /// Branches: the header type known or not (the buffer freed), the header's size within the
+    /// buffer (equal or smaller: linked into the open list and the add operation run) or larger
+    /// (the buffer freed and replaced, the header read again with this callback, `t0`/`t1` logged).
+    #[test]
+    fn on_big_header_read_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003dd8e8__generated,
+            adapt_on_big_header_read,
+            24,
+            &|c, seed| {
+                big_setup(c, seed, 0x003d_d8e8);
+                fs_script(c, BIG_FILE_GET_TYPE, &[(seed / 2 % 2) as u32]);
+                fs_script(
+                    c,
+                    BIG_FILE_GET_HEADER_SIZE,
+                    &[[0x400u32, 0x800, 0x1000][(seed / 4 % 3) as usize]],
+                );
+                c.g[A1][0] = (seed % 3) as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Branches: the open succeeded (status 1: the read of 0x800 bytes with the callback set;
+    /// `t0`/`t1` logged) or not (error 4 on the add operation, which runs).
+    #[test]
+    fn on_big_opened_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003dda10__generated,
+            adapt_on_big_opened,
+            12,
+            &|c, seed| {
+                big_setup(c, seed, 0x003d_da10);
+                c.g[A1][0] = [1u64, 1, 0, 2, 0xffff_ffff, 4][(seed % 6) as usize];
+            },
+            map,
+            &[],
+        );
+    }
+
+    // =========================================================================================
+    // The synchronous wrappers, the mount list, the settings and the chunked transfer
+    // (`target/gate/native/n3/list-n3-w2-eafile.txt`). Same fakes as the request layer above
+    // ([`base_fs`]), plus the queue, wait and file calls these functions make. A second side
+    // effect ([`FS_SIDE2`], [`side2`]) lets a fixture end a wait loop that watches two words.
+    // =========================================================================================
+
+    const FS_SIDE2: u32 = GATE + 0x60;
+
+    /// The `nth` call (1-based) of `callee` also writes `value` at `at` (a second one).
+    fn side2(c: &mut Cpu, callee: u32, nth: u32, at: u32, value: u32) {
+        c.bus.write32(FS_SIDE2, callee);
+        c.bus.write32(FS_SIDE2 + 4, nth);
+        c.bus.write32(FS_SIDE2 + 8, at);
+        c.bus.write32(FS_SIDE2 + 12, value);
+        c.bus.write32(FS_SIDE2 + 16, 0);
+    }
+
+    macro_rules! hook_w2 {
+        ($(($addr:literal, $slot:path)),* $(,)?) => {
+            fn hook_w2() {
+                $( fakes::hook(addr_of_mut!($slot), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+            }
+        };
+    }
+
+    hook_w2! {
+        (0x003d_d4e8, ssx3_ee::s14::OVERRIDE_003DD4E8),
+        (0x003d_d5a0, ssx3_ee::s14::OVERRIDE_003DD5A0),
+        (0x003d_d438, ssx3_ee::s14::OVERRIDE_003DD438),
+        (0x003d_d7e0, ssx3_ee::s14::OVERRIDE_003DD7E0),
+        (0x003d_dac0, ssx3_ee::s14::OVERRIDE_003DDAC0),
+        (0x003d_dc30, ssx3_ee::s14::OVERRIDE_003DDC30),
+        (0x003d_d1d8, ssx3_ee::s14::OVERRIDE_003DD1D8),
+        (0x003d_ce90, ssx3_ee::s14::OVERRIDE_003DCE90),
+        (0x003d_eb50, ssx3_ee::s14::OVERRIDE_003DEB50),
+        (0x003d_ebf0, ssx3_ee::s14::OVERRIDE_003DEBF0),
+        (0x003d_ecf8, ssx3_ee::s14::OVERRIDE_003DECF8),
+        (0x003d_eca0, ssx3_ee::s14::OVERRIDE_003DECA0),
+        (0x003d_ee18, ssx3_ee::s14::OVERRIDE_003DEE18),
+        (0x003d_ddf0, ssx3_ee::s14::OVERRIDE_003DDDF0),
+    }
+
+    /// [`base_fs`] with this list's extra fakes open.
+    fn base_w2(c: &mut Cpu, seed: u32, salt: u64, entry: u32) -> Rng {
+        let r = base_fs(c, seed, salt, entry);
+        hook_w2();
+        c.bus.write32(FS_SIDE2, 0);
+        r
+    }
+
+    /// `n` archive records (a chain from `FS_BIGLIST`; none: an empty list): record `k` has the
+    /// header buffer `FX_HEADERS + 0x100 k` and the file handle `FX_HANDLES + H_SIZE k`.
+    fn bigs(c: &mut Cpu, n: u32) {
+        for k in 0..n {
+            let node = FX_BIGS + 0x40 * k;
+            c.bus.write32(node + BIG_HEADER, FX_HEADERS + 0x100 * k);
+            c.bus.write32(node + BIG_HANDLE, FX_HANDLES + H_SIZE * k);
+            c.bus.write32(
+                node + BIG_NEXT,
+                if k + 1 < n {
+                    FX_BIGS + 0x40 * (k + 1)
+                } else {
+                    0
+                },
+            );
+        }
+        c.bus.write32(FS_BIGLIST, if n > 0 { FX_BIGS } else { 0 });
+    }
+
+    // -- EAFile_QueueSignalStub, EAFile_SetPriority, EAFile_CallWithPriority --------------------
+
+    #[test]
+    fn queue_signal_stub_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003de668__generated,
+            adapt_queue_signal_stub,
+            4,
+            &|c, seed| {
+                base_w2(c, seed, 0x3de668, 0x003d_e668);
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// The limit word set, the queue run once.
+    #[test]
+    fn set_priority_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003dde50__generated,
+            adapt_set_priority,
+            8,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3dde50, 0x003d_de50);
+                c.bus.write32(FS_MINPRIO, r.next_u32());
+                c.g[A0][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// The function called with the priority and the argument, the limit restored (compared
+    /// through RAM: the old limit is random), the queue run, the function's result returned.
+    #[test]
+    fn call_with_priority_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003dddf0__generated,
+            adapt_call_with_priority
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            8,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3dddf0, 0x003d_ddf0);
+                c.bus.write32(FS_MINPRIO, r.next_u32());
+                c.g[A0][0] = (fakes::FAKE + 0x50) as u64;
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = (r.next_u32() % 0x20) as u64;
+                c.g[A3][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_SetRootPath / GetRootPath -----------------------------------------------------
+
+    /// Branches (kind = seed % 5): the CD prefix with only the host available (ignored), with
+    /// the CD available (system 1, prefix skipped); the host's name with the host unavailable
+    /// (ignored) and available (system 2, name skipped); neither prefix. Then (seed / 5 % 4):
+    /// the directory full (byte 0xff set), empty, ending in a slash, not ending in one (the
+    /// slash appended).
+    #[test]
+    fn set_root_path_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003dde78__generated,
+            adapt_set_root_path,
+            40,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3dde78, 0x003d_de78);
+                let kind = seed % 5;
+                let tail = seed / 5 % 4;
+                let device = DATA + 0x7000;
+                let str_i = DATA + 0x7040;
+                let path = DATA + 0x7080;
+                put(c, device, b"host0:\0");
+                put(c, str_i, b"cd:\0");
+                put(c, path, b"cd:dir\0");
+                c.bus.write32(SET_DEVICE, device);
+                c.bus.write32(SET_STR_I, str_i);
+                c.bus.write32(SET_CURRENT, r.next_u32());
+                c.bus
+                    .write32(SET_AVAILABLE, [2u32, 1, 1, 2, 3][kind as usize]);
+                script(
+                    c,
+                    STRNCMP,
+                    match kind {
+                        0 | 1 => &[0][..],
+                        2 | 3 => &[1, 0][..],
+                        _ => &[1, 1][..],
+                    },
+                );
+                let len = [0u32, 0, 5, 5][tail as usize];
+                script(c, STRLEN, &[6, len]);
+                put(c, CURRENT_DIR, &[b'a'; 0x100]);
+                c.bus
+                    .write8(CURRENT_DIR + 0xff, if tail == 0 { b'x' } else { 0 });
+                c.bus
+                    .write8(CURRENT_DIR + 4, if tail == 2 { b'/' } else { b'a' });
+                c.g[A0][0] = path as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn get_root_path_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003ddf80__generated, adapt_get_root_path);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                base_w2(c, seed, 0x3ddf80, 0x003d_df80);
+                c.g[A0][0] = (DATA + 0x7000) as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_ParseBigPath ------------------------------------------------------------------
+
+    /// Branches: the name plain (flags bit 0 clear: the platform file only; set: the entry name
+    /// copied and the archives searched too), `|entry` (every archive), `archive|entry` (the
+    /// named one); the platform open failing or succeeding (size, close); no archives, none
+    /// with the entry, the entry in the second, the entry in the first, the second archive named.
+    #[test]
+    fn parse_big_path_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003de4d0__generated, adapt_parse_big_path);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            40,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3de4d0, 0x003d_e4d0);
+                let kind = seed % 4;
+                let open_ok = seed / 4 % 2;
+                let scenario = seed / 8 % 5;
+                let name = FX_MISC + 0x100;
+                let out = FX_MISC + 0x20;
+                let (text, bar): (&[u8], u32) = match kind {
+                    0 | 1 => (&b"plain.dat\0"[..], 0),
+                    2 => (&b"|entry.dat\0"[..], 0),
+                    _ => (&b"arch|entry.dat\0"[..], 4),
+                };
+                put(c, name, text);
+                fs_script(c, STRCHR, &[if kind >= 2 { name + bar } else { 0 }]);
+                fs_script(c, EA_FILE_PLATFORM_OPEN, &[open_ok]);
+                c.bus.write32(out, r.next_u32());
+                let (n, cmp, find): (u32, &[u32], &[u32]) = match scenario {
+                    0 => (0, &[1][..], &[0][..]),
+                    1 => (2, &[1][..], &[0][..]),
+                    2 => (2, &[0, 0][..], &[0, 1][..]),
+                    3 => (2, &[0][..], &[1][..]),
+                    _ => (2, &[1, 0][..], &[1][..]),
+                };
+                bigs(c, n);
+                fs_script(c, STRCMP, cmp);
+                fs_script(c, BIG_FILE_FIND_ENTRY, find);
+                c.g[A0][0] = name as u64;
+                c.g[A1][0] = if kind == 1 { 1 } else { 0 };
+                c.g[A2][0] = out as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_GetSettings / SetSettings -----------------------------------------------------
+
+    /// Branches: the caller's structure of 0x10 or 0x24 bytes (not cleared) or 0x25 or 0x30
+    /// (cleared first); the use-disc word 0, 1 or all ones.
+    #[test]
+    fn get_settings_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003de928__generated, adapt_get_settings);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3de928, 0x003d_e928);
+                let out = FX_MISC + 0x800;
+                c.bus
+                    .write32(out, [0x24u32, 0x30, 0x10, 0x25][(seed % 4) as usize]);
+                c.bus.write32(SET_ROOT, r.next_u32());
+                c.bus.write32(SET_NAMELEN, r.next_u32());
+                c.bus.write32(
+                    SET_USE_DISC,
+                    [0u32, 1, 0xffff_ffff][(seed / 4 % 3) as usize],
+                );
+                c.bus.write32(SET_DEVICE, r.next_u32());
+                for w in 0..8 {
+                    c.bus.write32(OPT_BASE + 4 * w, r.next_u32());
+                }
+                c.g[A0][0] = out as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Branches: the given structure of 0x10 or 0x20 bytes (the options cleared first) or 0x24
+    /// or 0x30 bytes.
+    #[test]
+    fn set_settings_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003de9b8__generated, adapt_set_settings);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            8,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3de9b8, 0x003d_e9b8);
+                let settings = FX_MISC + 0x900;
+                for w in 0..12 {
+                    c.bus.write32(settings + 4 * w, r.next_u32());
+                }
+                c.bus
+                    .write32(settings, [0x20u32, 0x24, 0x30, 0x10][(seed % 4) as usize]);
+                for w in 0..8 {
+                    c.bus.write32(OPT_BASE + 4 * w, r.next_u32());
+                }
+                c.g[A0][0] = settings as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_OnChunkTransferred ------------------------------------------------------------
+
+    /// Branches: a status other than 1 (0, 2); status 1 with the chunk moved in full and
+    /// nothing left, moved short (the rest dropped), more left within one chunk or above 0x8000
+    /// (the next chunk started: through the job's function, `t0`/`t1` logged; its callback set,
+    /// or the function giving no request: the rest dropped), exactly 0x8000 left, and the
+    /// remainder gone negative.
+    #[test]
+    fn on_chunk_transferred_matches() {
+        // status, bytes moved, the chunk asked for, bytes remaining, the next request.
+        const CASES: [(u32, u32, u32, u32, u32); 10] = [
+            (0, 0x100, 0x100, 0x500, 1),
+            (2, 0x100, 0x100, 0x500, 1),
+            (1, 0x100, 0x100, 0x100, 1),
+            (1, 0x80, 0x100, 0x1000, 1),
+            (1, 0x100, 0x100, 0x300, 1),
+            (1, 0x100, 0x100, 0x1_0000, 1),
+            (1, 0x100, 0x100, 0x300, 0),
+            (1, 0x100, 0x100, 0x80, 1),
+            (1, 0x100, 0x100, 0x8100, 1),
+            (1, 0x100, 0x100, 0x8101, 1),
+        ];
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003dea48__generated,
+            adapt_on_chunk_transferred,
+            30,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3dea48, 0x003d_ea48);
+                let (status, moved, chunk, remaining, next) = CASES[(seed % 10) as usize];
+                let job = FX_MISC + 0x400;
+                c.bus.write32(job + J_PRIORITY, r.next_u32());
+                c.bus.write32(job + J_FILE, r.next_u32());
+                c.bus.write32(job + J_OFFSET, r.next_u32());
+                c.bus.write32(job + J_REMAINING, remaining);
+                c.bus.write32(job + J_DONE, r.next_u32());
+                c.bus.write32(job + J_CHUNK, chunk);
+                c.bus.write32(job + J_BUFFER, r.next_u32());
+                c.bus.write32(job + J_FN, EA_FILE_QUEUE_READ);
+                c.bus.write32(job + J_REQUEST, r.next_u32());
+                fs_script(c, EA_FILE_RELEASE_REQUEST, &[moved]);
+                fs_script(c, EA_FILE_QUEUE_READ, &[next]);
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = status as u64;
+                c.g[A2][0] = job as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_TransferChunked / EAFile_Read -------------------------------------------------
+
+    /// Branches: the byte count 0x100, above 0x8000 (the first chunk clamped), 0 or negative;
+    /// the chunk function giving no request (no wait), or a request that the wait loop sees
+    /// complete at its first or second round (both job words cleared by the wait). The chunk
+    /// function is `EAFile_QueueRead`, so `t0` and `t1` (the job in the frame) are logged.
+    #[test]
+    fn transfer_chunked_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003deb50__generated, adapt_transfer_chunked);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            24,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3deb50, 0x003d_eb50);
+                let bytes = [0x100u32, 0x9000, 0, -5i32 as u32][(seed % 4) as usize];
+                let mode = seed / 4 % 3;
+                let job = SP - 0x40;
+                fs_script(c, EA_FILE_QUEUE_READ, &[if mode == 0 { 0 } else { 0x1234 }]);
+                if mode != 0 {
+                    side(c, EA_FILE_WAIT_REQUEST, mode, job + J_REMAINING, 0);
+                    side2(c, EA_FILE_WAIT_REQUEST, mode, job + J_REQUEST, 0);
+                }
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = sx(r.next_u32());
+                c.g[A3][0] = sx(bytes);
+                c.g[T0][0] = sx(r.next_u32());
+                c.g[T1][0] = EA_FILE_QUEUE_READ as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// The transfer called with `EAFile_QueueRead` as the chunk function and `t0` unchanged
+    /// (both logged).
+    #[test]
+    fn read_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dec60__generated, adapt_read);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            6,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3dec60, 0x003d_ec60);
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = sx(r.next_u32());
+                c.g[A3][0] = sx(r.next_u32());
+                c.g[T0][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_Open / EAFile_MountBig --------------------------------------------------------
+
+    /// Fixture of the two functions that wait and report the status: the request queued or not
+    /// (seed % 3 == 0: not), its status 1, 0, -2 or 2, a random release result.
+    fn status_fixture(c: &mut Cpu, seed: u32, entry: u32, queue: u32) {
+        let mut r = base_w2(c, seed, entry as u64, entry);
+        fs_script(c, queue, &[if seed % 3 == 0 { 0 } else { 0x40 + seed }]);
+        fs_script(
+            c,
+            EA_FILE_GET_REQUEST_STATUS,
+            &[[1u32, 0, -2i32 as u32, 2][(seed / 3 % 4) as usize]],
+        );
+        fs_script(c, EA_FILE_RELEASE_REQUEST, &[r.next_u32()]);
+        c.bus.write32(FX_MISC + 0x20, r.next_u32());
+        c.g[A0][0] = (FX_MISC + 0x100) as u64;
+        c.g[A1][0] = sx(r.next_u32());
+        c.g[A2][0] = sx(r.next_u32());
+        c.g[A3][0] = (FX_MISC + 0x20) as u64;
+    }
+
+    /// Branches: nothing queued (0 stored), status 1 (success) and others.
+    #[test]
+    fn open_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003debf0__generated, adapt_open);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| status_fixture(c, seed, 0x003d_ebf0, EA_FILE_QUEUE_OPEN),
+            map,
+            &[],
+        );
+    }
+
+    /// As [`open_matches`], through the mount.
+    #[test]
+    fn mount_big_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003ded50__generated, adapt_mount_big);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| status_fixture(c, seed, 0x003d_ed50, EA_FILE_QUEUE_MOUNT_BIG),
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_Close / UnmountBig / Exists / GetSize -----------------------------------------
+
+    /// Fixture of the functions that wait and report the release's result: nothing queued
+    /// (seed % 3 == 0), a release result 0, 7 or -1.
+    fn result_fixture(c: &mut Cpu, seed: u32, entry: u32, queue: u32) {
+        let mut r = base_w2(c, seed, entry as u64, entry);
+        fs_script(c, queue, &[if seed % 3 == 0 { 0 } else { 0x40 + seed }]);
+        fs_script(
+            c,
+            EA_FILE_RELEASE_REQUEST,
+            &[[0u32, 7, -1i32 as u32][(seed / 3 % 3) as usize]],
+        );
+        c.g[A0][0] = (FX_MISC + 0x100) as u64;
+        c.g[A1][0] = (r.next_u32() % 0x10) as u64;
+    }
+
+    /// Branches: nothing queued (0), released nothing (0), released something (1).
+    #[test]
+    fn close_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003deca0__generated, adapt_close);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            9,
+            &|c, seed| result_fixture(c, seed, 0x003d_eca0, EA_FILE_QUEUE_CLOSE),
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn unmount_big_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dedc0__generated, adapt_unmount_big);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            9,
+            &|c, seed| result_fixture(c, seed, 0x003d_edc0, EA_FILE_QUEUE_UNMOUNT_BIG),
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn exists_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dee18__generated, adapt_exists);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            9,
+            &|c, seed| result_fixture(c, seed, 0x003d_ee18, EA_FILE_QUEUE_EXISTS),
+            map,
+            &[],
+        );
+    }
+
+    /// Branches: nothing queued (0), the released size returned as it is (0, 7, -1).
+    #[test]
+    fn get_size_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003decf8__generated, adapt_get_size);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            9,
+            &|c, seed| result_fixture(c, seed, 0x003d_ecf8, EA_FILE_QUEUE_GET_SIZE),
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_ExistsDefault, the file size workers ------------------------------------------
+
+    #[test]
+    fn exists_default_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1700__generated, adapt_exists_default);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3e1700, 0x003e_1700);
+                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+                c.g[A0][0] = (FX_MISC + 0x100) as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Branches: the open failing (0) or succeeding (the handle the open stores in the frame is
+    /// the one sized and closed, at priority - 1).
+    #[test]
+    fn get_file_size_worker_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e1728__generated,
+            adapt_get_file_size_worker
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            8,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3e1728, 0x003e_1728);
+                let request = FX_MISC + 0x40;
+                c.bus.write32(request, FX_MISC + 0x100);
+                c.bus.write32(request + 0xc, r.next_u32());
+                fs_script(c, EA_FILE_OPEN, &[seed % 2]);
+                side(c, EA_FILE_OPEN, 1, SP - 0x40, FX_MISC + 0x300 + seed);
+                c.g[A0][0] = (r.next_u32() % 0x20) as u64;
+                c.g[A1][0] = request as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// The request in the frame (path, flag 1) and the worker passed to the priority call.
+    #[test]
+    fn get_file_size_ex_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1798__generated, adapt_get_file_size_ex);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3e1798, 0x003e_1798);
+                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+                c.g[A0][0] = (FX_MISC + 0x100) as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn get_file_size_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e17d8__generated, adapt_get_file_size);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3e17d8, 0x003e_17d8);
+                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+                c.g[A0][0] = (FX_MISC + 0x100) as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    // -- EAFile_QueueMountBig / OnBigUnmounted / QueueUnmountBig ------------------------------
+
+    /// Branches (seed % 4): no archive mounted, none of that name (the record and header
+    /// allocated, the open queued with its callback), the name equal to the second archive's or
+    /// the first's (the operation run on that archive at once, the request returned).
+    #[test]
+    fn queue_mount_big_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003ddac0__generated, adapt_queue_mount_big);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3ddac0, 0x003d_dac0);
+                c.bus.write32(OPT_MALLOC, fakes::FAKE + 0x30);
+                c.bus.write32(OPT_FREE, fakes::FAKE + 0x40);
+                let scenario = seed % 4;
+                bigs(c, if scenario == 0 { 0 } else { 2 });
+                script(
+                    c,
+                    STRNCMP,
+                    match scenario {
+                        1 => &[1][..],
+                        2 => &[1, 0][..],
+                        _ => &[0][..],
+                    },
+                );
+                c.g[A0][0] = (FX_MISC + 0x100) as u64;
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = (r.next_u32() % 0x20) as u64;
+                c.g[A3][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn on_big_unmounted_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003ddc00__generated,
+            adapt_on_big_unmounted,
+            4,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3ddc00, 0x003d_dc00);
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = sx(r.next_u32());
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Branches: the archive's file inside another archive (error 7) or not; no open files, an
+    /// open file out of this archive (status -2, error 8) or out of another; the list empty, the
+    /// archive first (the head unlinked), second (the first linked past it) or not in it (error
+    /// 5, the null record read at 0).
+    #[test]
+    fn queue_unmount_big_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003ddc30__generated, adapt_queue_unmount_big);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            24,
+            &|c, seed| {
+                let mut r = base_w2(c, seed, 0x3ddc30, 0x003d_dc30);
+                c.bus.write32(OPT_MALLOC, fakes::FAKE + 0x30);
+                c.bus.write32(OPT_FREE, fakes::FAKE + 0x40);
+                let bigoff = seed % 2;
+                let table = seed / 2 % 3;
+                let list = seed / 6 % 4;
+                let handle = FX_MISC + 0x600;
+                c.bus.write32(handle + H_BIGOFFSET, bigoff);
+                // The nodes: 0 and 1 are the list, 2 the owner of a file opened from this
+                // archive, 3 the owner of one opened from another.
+                bigs(c, 2);
+                let other = FX_MISC + 0x700;
+                c.bus
+                    .write32(FX_BIGS + BIG_HANDLE, if list == 1 { handle } else { other });
+                c.bus.write32(
+                    FX_BIGS + 0x40 + BIG_HANDLE,
+                    if list == 2 { handle } else { other },
+                );
+                if list == 0 {
+                    c.bus.write32(FS_BIGLIST, 0);
+                }
+                c.bus.write32(FX_BIGS + 0x80 + BIG_HANDLE, handle);
+                c.bus.write32(FX_BIGS + 0xc0 + BIG_HANDLE, other);
+                c.bus.write32(FS_HANDLES, FX_HANDLES);
+                c.bus.write32(FS_MAXOPEN, if table == 0 { 0 } else { 3 });
+                for k in 0..3 {
+                    c.bus.write32(FX_HANDLES + H_SIZE * k + H_BIGOFFSET, 0);
+                }
+                c.bus.write32(FX_HANDLES + H_SIZE + H_BIGOFFSET, 1);
+                c.bus.write32(
+                    FX_HANDLES + H_SIZE + H_INFO,
+                    if table == 1 {
+                        FX_BIGS + 0x80
+                    } else {
+                        FX_BIGS + 0xc0
+                    },
+                );
+                c.g[A0][0] = handle as u64;
+                c.g[A1][0] = (r.next_u32() % 0x20) as u64;
+                c.g[A2][0] = sx(r.next_u32());
             },
             map,
             &[],

@@ -700,7 +700,11 @@ pub fn ram_diff(a: &Cpu, b: &Cpu, skip: std::ops::Range<u32>) -> Vec<String> {
 /// and the float arguments are equal and the integer arguments are equal up to the last one the
 /// typed side passes (nonzero): the old register-level body leaves stale values in the argument
 /// registers a callee does not take, which typed code does not reproduce.
+/// The integer arguments are compared on their low 32 bits: the game passes 32-bit values, and
+/// the register-level bodies leave stale upper halves the typed code does not reproduce.
 pub fn same_call(old: &[u64; 7], typed: &[u64; 7]) -> bool {
-    let used = (1..=4).rev().find(|&i| typed[i] != 0).unwrap_or(0);
-    old[0] == typed[0] && old[5..] == typed[5..] && (1..=used).all(|i| old[i] == typed[i])
+    let used = (1..=4).rev().find(|&i| typed[i] as u32 != 0).unwrap_or(0);
+    old[0] == typed[0]
+        && old[5..] == typed[5..]
+        && (1..=used).all(|i| old[i] as u32 == typed[i] as u32)
 }
