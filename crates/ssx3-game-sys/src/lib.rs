@@ -38,7 +38,18 @@ pub mod pad;
 pub mod rtti;
 pub mod scf;
 pub mod sif;
+pub mod snd;
+pub mod snd_dec;
+pub mod snd_dsp;
+pub mod snd_cfg;
+pub mod snd_chan;
+pub mod snd_ee;
+pub mod snd_fx;
+pub mod snd_util;
+pub mod sndenc;
+pub mod sndstrm;
 pub mod softfp;
+pub mod speech;
 pub mod stdio;
 pub mod string;
 pub mod usbkb;
@@ -67,7 +78,18 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         rtti::TYPED,
         scf::TYPED,
         sif::TYPED,
+        snd::TYPED,
+        snd_dec::TYPED,
+        snd_dsp::TYPED,
+        snd_cfg::TYPED,
+        snd_chan::TYPED,
+        snd_ee::TYPED,
+        snd_fx::TYPED,
+        snd_util::TYPED,
+        sndenc::TYPED,
+        sndstrm::TYPED,
         softfp::TYPED,
+        speech::TYPED,
         stdio::TYPED,
         string::TYPED,
         usbkb::TYPED,
