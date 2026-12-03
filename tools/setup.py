@@ -39,9 +39,9 @@ VU_PLACEHOLDER = ("//! Placeholder; tools/setup.py replaces it.\nuse crate::vu::
                   "pub static PROGRAMS: &[ProgramEntry] = &[];\n")
 
 
-def run(cmd):
+def run(cmd, env=None):
     print("+", " ".join(cmd), flush=True)
-    subprocess.run(cmd, check=True, cwd=ROOT)
+    subprocess.run(cmd, check=True, cwd=ROOT, env=env)
 
 
 def extract(iso):
@@ -114,7 +114,12 @@ def main(argv=None):
         # Empty registry so ssx3-vu builds; vu_recomp then translates the microcode.
         vu_placeholder()
         run(["cargo", "run", "--release", "-p", "ssx3-ps2", "--bin", "vu_recomp"])
-    run(["cargo", "run", "--release", "-p", "ssx3-recomp", "--bin", "recomp-ee", "--", *recomp_args])
+    # recomp-ee reads the disc image for its IOP modules from SSX3_ISO (or
+    # the default image at the repository root), so pass this run's --iso on:
+    # without it an --iso elsewhere silently leaves the IOP stub in place.
+    env = dict(os.environ, SSX3_ISO=os.path.abspath(a.iso))
+    run(["cargo", "run", "--release", "-p", "ssx3-recomp", "--bin", "recomp-ee", "--", *recomp_args],
+        env=env)
 
 
 def is_set_up():
