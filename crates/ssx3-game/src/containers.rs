@@ -55,8 +55,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0031_7e98, ea_mem_free, "EA_MemFree"),
     (0x0031_9b48, mem_free_internal, "MEM_FreeInternal"),
     (0x0031_9a90, mem_alloc_internal, "MEM_AllocInternal"),
-    (0x003e_5700, ea_mutex_lock, "EAMutex_Lock"),
-    (0x003e_5760, ea_mutex_unlock, "EAMutex_Unlock"),
+    (
+        0x003e_5700,
+        crate::game::lib::mutex::ea_mutex_lock,
+        "EAMutex_Lock",
+    ),
+    (
+        0x003e_5760,
+        crate::game::lib::mutex::ea_mutex_unlock,
+        "EAMutex_Unlock",
+    ),
     (
         0x0036_5fe8,
         vram_heap_pop_spare_node,
@@ -559,6 +567,7 @@ const IN_INTERRUPT: u32 = 0x0045_0de4;
 
 /// `void EAMutex_Lock(EAMutex* m)` (0x3e5700): re-entry by the owner bumps
 /// the depth; otherwise waits on the semaphore, then takes ownership.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn ea_mutex_lock(c: &mut Cpu) {
     guest(c, |c| {
         c.cycles += 8;
@@ -599,6 +608,7 @@ pub fn ea_mutex_lock(c: &mut Cpu) {
 /// at depth 0 (or when called by another thread) the owner is cleared /
 /// left and the semaphore signalled (`iSignalSema` inside an interrupt
 /// handler).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn ea_mutex_unlock(c: &mut Cpu) {
     guest(c, |c| {
         c.cycles += 8;

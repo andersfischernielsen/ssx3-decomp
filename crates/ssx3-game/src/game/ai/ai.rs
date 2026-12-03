@@ -34681,6 +34681,45 @@ pub(crate) mod tests {
         );
     }
 
+    fn oc428_create_players_setup(c: &mut Cpu, seed: u32) {
+        let mut r = machine(c, seed, 0x1298e0, 24);
+        c.pc = 0x0012_98e0;
+        oc428_gate(c);
+        let this = DATA + 0x5_0000;
+        let (app, game, sync, pad) = (
+            DATA + 0x5_2000,
+            DATA + 0x5_2200,
+            DATA + 0x5_8000,
+            DATA + 0x5_2800,
+        );
+        fill(c, &mut r, this, 0x40);
+        fill(c, &mut r, app, 0x80);
+        fill(c, &mut r, pad + 0x2ee0, 0x20);
+        oc428_interfaces(c, &mut r);
+        let network = (seed / 4) % 2 == 1;
+        let host = (seed / 8) % 2 == 1;
+        let players = if network { 2 } else { (seed / 16) % 3 };
+        let (ch, ctrl) = (seed % 2, (seed / 2) % 2);
+        c.bus.write32(0x0053_4b30, network as u32);
+        c.bus.write32(0x0053_4b38, host as u32);
+        c.bus.write32(0x0053_5bfc, players);
+        c.bus.write32(GAME_GP - 0x848, app);
+        c.bus.write32(GAME_GP - 0x850, pad);
+        c.bus.write32(app + 0x84, game);
+        c.bus.write32(game + 0x7c, sync);
+        c.bus.write32(sync + 4, 1 + r.next_u32() % 3);
+        c.bus.write32(sync, r.next_u32() & 0xffff);
+        c.bus.write32(sync + 0x10, r.next_u32() & 3);
+        for k in 0..2u32 {
+            c.bus
+                .write32(app + 0xb0 + 4 * k, DATA + 0x5_2400 + 0x100 * k);
+            fill(c, &mut r, DATA + 0x5_2400 + 0x100 * k, 4);
+        }
+        oc428_force(c, 0x0014_7290, ch);
+        oc428_force(c, 0x0014_7618, ctrl);
+        c.g[A0][0] = sx(this);
+    }
+
     /// `AI_CreatePlayers` against the generated body: 0-2 players, local
     /// and network games (host or client; two players), controller and
     /// pad-cache ids 0-1. The interfaces, the rider/player base
@@ -34695,44 +34734,7 @@ pub(crate) mod tests {
             ee::s00::f_001298e0__generated,
             ai_create_players,
             96,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x1298e0, 24);
-                c.pc = 0x0012_98e0;
-                oc428_gate(c);
-                let this = DATA + 0x5_0000;
-                let (app, game, sync, pad) = (
-                    DATA + 0x5_2000,
-                    DATA + 0x5_2200,
-                    DATA + 0x5_8000,
-                    DATA + 0x5_2800,
-                );
-                fill(c, &mut r, this, 0x40);
-                fill(c, &mut r, app, 0x80);
-                fill(c, &mut r, pad + 0x2ee0, 0x20);
-                oc428_interfaces(c, &mut r);
-                let network = (seed / 4) % 2 == 1;
-                let host = (seed / 8) % 2 == 1;
-                let players = if network { 2 } else { (seed / 16) % 3 };
-                let (ch, ctrl) = (seed % 2, (seed / 2) % 2);
-                c.bus.write32(0x0053_4b30, network as u32);
-                c.bus.write32(0x0053_4b38, host as u32);
-                c.bus.write32(0x0053_5bfc, players);
-                c.bus.write32(GAME_GP - 0x848, app);
-                c.bus.write32(GAME_GP - 0x850, pad);
-                c.bus.write32(app + 0x84, game);
-                c.bus.write32(game + 0x7c, sync);
-                c.bus.write32(sync + 4, 1 + r.next_u32() % 3);
-                c.bus.write32(sync, r.next_u32() & 0xffff);
-                c.bus.write32(sync + 0x10, r.next_u32() & 3);
-                for k in 0..2u32 {
-                    c.bus
-                        .write32(app + 0xb0 + 4 * k, DATA + 0x5_2400 + 0x100 * k);
-                    fill(c, &mut r, DATA + 0x5_2400 + 0x100 * k, 4);
-                }
-                oc428_force(c, 0x0014_7290, ch);
-                oc428_force(c, 0x0014_7618, ctrl);
-                c.g[A0][0] = sx(this);
-            },
+            &oc428_create_players_setup,
         );
     }
 
@@ -35442,6 +35444,50 @@ pub(crate) mod tests {
                 c.bus.write16(block + 0x30, ((seed % 4) * 0x10) as u16);
                 c.bus.write32(block + 0x34, FAKE);
             },
+        );
+    }
+
+    fn ai_init_typed(c: &mut Cpu) {
+        let this = c.g[A0][0] as u32;
+        crate::difftest::run_job(c, move |mut cx| async move {
+            let _ = crate::game::ai::aijobs::ai_init(&mut cx, this).await;
+        });
+    }
+
+    fn ai_create_players_typed(c: &mut Cpu) {
+        let this = c.g[A0][0] as u32;
+        crate::game::ai::aijobs::RIDER_LOAD_AS_CALL.with(|f| f.set(true));
+        crate::difftest::run_job(c, move |mut cx| async move {
+            let _ = crate::game::ai::aijobs::ai_create_players(&mut cx, this).await;
+        });
+    }
+
+    /// The typed `AI_Init` against the register-level body (the boundary oracle).
+    #[test]
+    fn ai_init_typed_matches() {
+        oc620_install_fakes();
+        crate::difftest::fakes::boundary(oc620_ai_init, ai_init_typed, 50, &|c, seed| {
+            machine(c, seed, 0x0012_8818, 0);
+            c.pc = 0x0012_8818;
+            c.bus.write32(OC620_GATE, OC620_MAGIC);
+            let ai = DATA + 0x6000;
+            let block = DATA + 0x7000;
+            c.g[A0][0] = sx(ai);
+            c.bus.write32(ai + 0xcc, block);
+            c.bus.write16(block + 0x30, ((seed % 4) * 0x10) as u16);
+            c.bus.write32(block + 0x34, FAKE);
+        });
+    }
+
+    /// The typed `AI_CreatePlayers` against the register-level body (the boundary oracle).
+    #[test]
+    fn ai_create_players_typed_matches() {
+        oc428_install_fakes();
+        crate::difftest::fakes::boundary(
+            ai_create_players,
+            ai_create_players_typed,
+            96,
+            &oc428_create_players_setup,
         );
     }
 

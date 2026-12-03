@@ -1,8 +1,5 @@
-//! Kernel tasks: threads whose whole life is `loop { WaitSema(sema); one pass }`.
-//!
-//! No context, no stack switch, no thread: `StartThread` of the entry only
-//! records the argument, a signal of the semaphore counts a pending pass, and
-//! the frame driver runs the pass natively (`docs/plans/single-loop.md`).
+//! The shape of a loop thread: `loop { WaitSema(sema); one pass }`. The thread runs as an async
+//! job (`exec`, `game::bx::loopjobs`) that waits for the semaphore and runs the pass.
 
 use crate::cpu::Cpu;
 
@@ -10,7 +7,6 @@ use crate::cpu::Cpu;
 pub struct TaskSpec {
     /// The semaphore the loop waits on, read from the thread's argument.
     pub sema: fn(&mut Cpu, u32) -> i32,
-    /// One pass, from just after the wait returned. False: the task is over
-    /// (the thread's exit path was taken).
+    /// One pass, from just after the wait returned. False: the loop is over.
     pub run: fn(&mut Cpu, u32) -> bool,
 }

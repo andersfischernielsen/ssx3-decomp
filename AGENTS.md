@@ -1,76 +1,81 @@
-# Port while you look:
-- Whenever you study a function (in Ghidra, `generated/ee` or the C++ reference) for any task, also port it to hand-written Rust while you are there, with its differential test (porting loop below), if it is still generated. Use subagents for this, if possible.
+# Native while you look:
+- Whenever you study a function (in Ghidra, the C++ reference or the old register-level Rust) for any task and it is still PS2-shaped (register file, guest stack frames, cycle charges, kernel semaphores/threads/alarms, goto-style control flow), also rewrite it as typed native Rust while you are there, with its boundary test (native loop below). Use subagents for this, if possible.
 
 # Goals:
-- Get the entire game ported to native Rust with no PS2 machine emulation in the codebase.
+- Get the entire game native, instead of PS2-shaped: typed Rust over typed state, driven by one loop, with no PS2 machine emulation in the codebase. That means no register-file continuations, no guest stack frames as storage for locals, no kernel thread, semaphore or alarm services, no guest-RAM mutex structs, no cycle accounting, no PS2 idioms where plain Rust is exact enough.
+- Every function already has a hand-written port (`docs/plans/no-ee.md`); the generated code is only the oracle of the differential tests. The work now is making the ports native (`docs/plans/roadmap.md`, "What is PS2-shaped today"; `docs/plans/single-loop.md`).
 
 # General rules:
-Keep the decompilation work:
+Keep the work:
   - as native as possible
   - as good performance as possible
   - avoid too many heavy validation runs
-  - prefer unit tests to compare GS vs. native behavior
+  - prefer unit tests (boundary oracle) to whole-game runs
+  - when you restructure anything in the `ssx3-game` crate, split it up while you are there (its own crate or smaller units) so it builds faster
 
 Keep commit messages very brief and to the point.
-Never co-author commits.
-Wait with the browser build as the final step of your work (smoke test). The browser is the lowest-priority platform target.
+Never co-author commits. No "Generated with" trailers on PRs; PR titles without "(WIP)".
+Wait with the browser build as the final step of your work (smoke test), after the merge into `main`. The browser is the lowest-priority platform target.
 
 Debugging aid: `SSX3_EVENT=<code>` (`SSX3_RIDER=<name>`) boots straight into an event (racing at about frame 400: no memory card, title or menus); codes in `docs/options.md`, `SSX3_EVENT=list`. Use it to look at or measure one course; keep the menu replay for the gate and the scenarios.
 
 ---
 
-## Porting loop (typed Rust replacements)
+## The native loop (typed Rust in place of PS2-shaped code)
 
-Folder layout: this repository and its companions sit side by side in one parent folder, wherever that is: `ssx3-decomp/`, `devvydont-ssx3/`, `peak3-ssx3/`, `ssx3-web/` (and worktrees such as `ssx3-decomp-web/`). Paths below starting with `../` are relative to this repository; the tools find the references there (override with `SSX3_REF`, `SSX3_REF2`).
+Folder layout: this repository and its companions sit side by side in one parent folder, wherever that is: `ssx3-decomp/`, `devvydont-ssx3/`, `peak3-ssx3/`, `ssx3-web/` (and worktrees). Paths below starting with `../` are relative to this repository; the tools find the references there (override with `SSX3_REF`, `SSX3_REF2`).
 
-Goal: replace generated EE functions with hand-written Rust, each verified by a differential test against the generated body and by the race replay gate. `generated/ee` is the authority for registers, cycles, memory and call order. The C++ decompilation in `devvydont-ssx3` (`../devvydont-ssx3`; ask if it is not there) and Ghidra's decompilation are readability aids.
+Goal: remove PS2 semantics one cluster at a time. A **cluster** is the code that owns one PS2 construct: the functions that create, signal or wait on one semaphore, one thread's loop, one interrupt handler, one SIF/IOP exchange, one library (`PS2ExecMan`, `PS2GraphicsMan_EndFrame` and the kick handshake, the SND library, libcdvd and the EA file layer, ...), or a hot goto-style dispatcher. Each rewrite is verified by a **boundary test** against the old register-level body, by the nine events and eight scenarios, and by the replay gate (re-baselined per step). The old body is the authority for what is observable (RAM writes, calls and their arguments, the result); the C++ in `devvydont-ssx3` and Ghidra's decompilation are readability aids. Design and status: `docs/plans/single-loop.md`; writer rules: `docs/porting/native-brief.md`.
 
-The orchestrator (you, in the main session) runs waves: pick about 80 functions, split them into writer lists, start subagent writers, verify their modules, install, reorganise, push. Writers only write code and tests; the orchestrator does every build and run.
+The orchestrator (you, in the main session) runs clusters: pick one, split it into writer lists, start subagent writers, verify their work, install, re-baseline, push. Writers only write code and tests; the orchestrator does every build and run.
 
 ### Places and names
 
-- Wave `N` is one more than the highest in `target/gate/waves/` (`waveN-*.txt`). Its working directory is `target/gate/waveN/` (wave list, dossiers in `ref/`, writer lists `list-ocM.txt`, logs).
-- Staging modules `crates/ssx3-game/src/ocM.rs` continue from the highest `ocM` in `git log --oneline | grep -o 'oc[0-9]*' | sort -V | tail -1`.
-- The call profile is `target/gate/edges.tsv`. The writer brief is `docs/porting/writer-brief.md`. `target/gate/` is not in git: if it is gone, rebuild the gate baseline and profile (step 1).
+- Cluster `N` is one more than the highest in `target/gate/native/` (`nN-*.txt`). Its working directory is `target/gate/native/nN/` (cluster list, dossiers in `ref/`, writer lists `list-nN-W.txt`, logs).
+- Milestones are stacked PRs (A main frame function and load chains, B jobs/handlers/native I/O completions, C native sync then the kernel deleted, D ...). A new milestone is a new branch on top of the last; PRs merge in order, merging is the owner's decision.
+- The writer brief is `docs/porting/native-brief.md`. `target/gate/` is not in git: if it is gone, rebuild the gate baseline (`SSX3_RAM_DUMP=target/gate/base/ds1.bin SSX3_INPUT=... target/game/ssx3-headless 6000`; copies of earlier baselines go next to it as `ds1-<step>.bin`).
 
-### Before a wave
+### Before a session
 
-- `main` is up to date and green. If the build stops with "generated/ee is older than overrides.txt", run `python3 tools/integrate_wave.py regen`.
-- After pulling the references (`../devvydont-ssx3`, and the fallback `../peak3-ssx3`), rebuild their indexes: `python3 tools/refindex.py` (seconds, both; `refsrc.py` warns when either is stale).
+- The branch is up to date and green. After pulling the references (`../devvydont-ssx3`, fallback `../peak3-ssx3`), rebuild their indexes: `python3 tools/refindex.py`.
 - Ghidra is open on `SLUS_207.72` with the GhidraMCP plugin (port 8080; check with `mcp__ghidra__get_program_info`). Without it, dossiers of functions with no C++ have no pseudo-C; say so and go on.
-- Long builds: wrap heavy commands in `caffeinate -s` (the machine sleeps otherwise). One heavy process at a time (a build, a test run or a game run), never two in parallel.
-- Test runs always log to a temporary file (`cargo test ... > target/gate/<name>.log 2>&1`, never piped through `tail` or `grep` alone), so progress and stuck tests can be monitored. Use `-- --test-threads=N` or `--nocapture` as needed: libtest prints each test as it finishes, and a test running for over 60 s is reported. Read the log (`tail`, `grep -c ' ok$'`) instead of guessing.
+- Long builds: wrap heavy commands in `caffeinate -s`. **One heavy process at a time** (a build, a test run or a game run), never two in parallel.
+- Test runs always log to a file (`cargo test ... > target/gate/<name>.log 2>&1`, never piped through `tail` or `grep` alone) and are watched with Monitor, not polled. Use `-- --test-threads=N` or `--nocapture` as needed.
+- No `sed -i` (macOS), no `timeout`; use python for edits in shell scripts.
 
 ### Orchestrator
 
-1. **Profile (only when `target/gate/edges.tsv` is missing, or the replay or the event setup changed).** `sh tools/callprof_wide.sh` (about 15 minutes): a `callprof` build, then with all overrides off (every generated call counts) the whole race replay (boot, menus, race) and one `SSX3_EVENT` run per event type, merged into `target/gate/edges.tsv`.
-   The gate baseline (`target/gate/base/ds1.bin`) is the same replay's RAM dump: `SSX3_RAM_DUMP=target/gate/base/ds1.bin SSX3_INPUT=... target/game/ssx3-headless 6000` on a green `main`. The baseline holds on this Mac only (other platforms' maths libraries differ).
-2. **Pick.** First ask the user which kind of wave this is (`AskUserQuestion`), unless they said so when asking for the wave: **hot functions first** (the whole game, `SSX3_FOCUS` unset) or a **focus area**: a progress-chart group (`game`, `presentation`, `engine`) or source directories (`ai,camera`). Never pick a wave without that answer. Then `mkdir -p target/gate/waveN; SSX3_FOCUS=<area> SSX3_SCRATCH=target/gate/waves SSX3_WAVE_SIZE=80 python3 tools/pick_wave.py target/gate/edges.tsv target/gate/waveN waveN all`, then `cp target/gate/waveN/waveN-all.txt target/gate/waves/`. It ranks unported functions by `calls/frame * bytes` and skips `overrides.txt`, staged `OVERRIDES` and every earlier `target/gate/waves/wave*.txt` (so functions a writer skipped are not picked again; list those for dedicated waves). Once the profiled functions run out, it fills the wave with unprofiled ones in address order. A focus area keeps the same order inside the area. Name the area in the wave's commit (`Port N wave-N game functions ...`).
-3. **Dossiers.** `python3 tools/refdossier2.py target/gate/waveN/ref $(cut -f1 target/gate/waveN/waveN-all.txt)`: the C++ body with its callees and globals mapped to addresses, or Ghidra's pseudo-C (`0xADDR.ghidra.c`) when there is no C++.
-4. **Stage.** `python3 tools/stage_wave.py stage target/gate/waveN/waveN-all.txt target/gate/waveN ocM` (`ocM`: the next free number) routes the functions to writer lists by what a small model can finish: resumable dispatchers (an `__entries` twin) go to Sonnet lists of 4, functions of 500 bytes or more to Sonnet lists of 5 (1300 or more: one per writer), the rest to Haiku lists of 8 (`SSX3_DISP_PER`, `SSX3_SONNET_BYTES`, `SSX3_SONNET_PER`, `SSX3_BIG_BYTES`, `SSX3_PER_WRITER`). It writes `list-ocM.txt` per writer and `models.tsv` (which model gets which list), creates each `ocM.rs` and wires it into `Cargo.toml` (feature `ocM`) and `lib.rs` (`pub mod`, and its `OVERRIDES` into `install()`). Then, before the writers start: `python3 tools/integrate_wave.py slots target/gate/waveN/waveN-all.txt` (slot-only lines for the whole wave in `overrides.txt`, then `regen`: `f_X__generated` exists from now on, so tests name it from the start and no `repoint` is needed) and `python3 tools/stage_wave.py drafts target/gate/waveN` (`port_dispatcher.py` drafts of the dispatchers in `target/gate/waveN/draft/`). Several waves (about 20 writer lists) are staged before verifying.
-5. **Writers.** One subagent per list, up to 20 at a time (writers never build, so they do not load the machine), each on the model `models.tsv` names. Each writer gets a fresh context with exactly this prompt, filled in:
+1. **Measure.** What PS2 construct is left, and how much of it runs? Per race run: `SSX3_TRACE_SYSCALLS=1` (the syscall counts: `SignalSema`, `WaitSema`, `CreateSema`, `SetAlarm`, `SifSetDma`, ...) and the guest callers of each (`ra` and enclosing function), `tools/progress.py` (goto-style L1 vs structured L2 bodies), `target/gate/edges.tsv` (the call profile, `sh tools/callprof_wide.sh`, about 15 minutes, only when missing or the replay changed). Write the targets to `target/gate/native/targets.tsv`: construct, callers, calls per run.
+2. **Pick.** First ask the user which kind of cluster this is (`AskUserQuestion`), unless they said so when asking: **kernel users** (what keeps a semaphore, thread, alarm or handler registration alive), **hot paths** (by `calls/frame * bytes`), **an area** (`ai,camera`, a unit), or **goto-style dispatchers**. Never pick without that answer. A cluster is the whole caller chain that must change together (a semaphore and every function that signals or waits on it), small enough to finish: about 5 to 20 functions.
+3. **Dossiers.** `python3 tools/refdossier2.py target/gate/native/nN/ref $(cut -f1 target/gate/native/nN/nN-all.txt)`: the C++ body with its callees and globals mapped to addresses, or Ghidra's pseudo-C when there is no C++. Add the old Rust body's path and line for each function and the guest-RAM structs it touches (`docs/investigation/structs/`).
+4. **Decide the shape before the writers start.** For each construct, one line: what it becomes (a job and `.await` point, a flag, a direct call, a hook, a plain Rust value), which guest-RAM layout must stay (readers that are still register-level), and which register-level callers/callees remain. Semaphores: list creators, signal sites and wait sites first; a handshake between two typed sides becomes a flag or a direct call, with the RAM word kept only while a register-level reader remains. A wait with no other job to run halts with a message.
+5. **Writers.** One subagent per list (up to 8 at a time; writers never build, so they do not load the machine), each on the model the list needs (Sonnet for lists with dispatchers or functions of 500 bytes or more, Haiku for small leaf lists), each with a fresh context and exactly this prompt, filled in:
 
-   > You are a subagent (a writer), not the orchestrator. Read `docs/porting/writer-brief.md` and follow it. Your module: `crates/ssx3-game/src/ocM.rs`. Your functions: `target/gate/waveN/list-ocM.txt`. Port them in order, each with its differential test, then report per function and stop. Never run cargo.
+   > You are a subagent (a writer), not the orchestrator. Read `docs/porting/native-brief.md` and follow it. Your file: `<unit file>`. Your functions: `target/gate/native/nN/list-nN-W.txt`. Rewrite them in order, each with its boundary test, then report per function and stop. Never run cargo.
 
-   A finished writer is never given a new list (contexts that grow across lists cost far too many tokens); start a fresh one. Fix requests for its own module go back to the same writer (step 6).
-6. **Verify while the writers work.** The machine is idle while the writers write: do not wait for the last one. Every time a few writers have reported, run `python3 tools/integrate_wave.py verify` (no arguments: every staged module with entries that is not prepped yet; or name modules). It runs `tools/lint_port.py` (seconds, no build: hex literals with more than 8 digits, addresses that the generated body never uses, return addresses and cycle totals that differ), preps the modules, runs their strict tests (`SSX3_DIFF_STRICT=args`) with `SSX3_CYCLE_BUDGET=5000000` so a runaway fails in seconds, and writes every failing test's output to `target/gate/fail/ocM.txt`. One heavy process at a time. Fix mechanical compile errors yourself (wrong shard, u32/u64, double borrow, `?` outside `guest`, missing `restore_ra`, `SP` constants). Send semantic and fixture failures back to the same writer with `target/gate/fail/ocM.txt` (in a failure's `"x vs y"` lines x is the GENERATED body and y the port; runaways at pc `0x3de768`/`0x31ef40`/`0x31e968` mean the fixture needs `fakes::machine_rt`); repeat until green. A writer that cannot find the cause after one round, or a fixture that cannot be bounded: drop that function's `OVERRIDES` entry and its test, keep the port under `#[allow(dead_code)]` with a comment, and say so. Never weaken a fixture to hide a failing case without saying so.
-7. **Install.** When every module is green (or a green subset: never leave an `OVERRIDES` entry without a passing test): `python3 tools/integrate_wave.py prune` (removes the wave slots nobody registered or references, then `regen`; commit `generated/ee-symbols.tsv` with the wave), `build`, `gate`. The gate must print `GATE: race replay RAM identical to the baseline`. Bisect a failing gate with `SSX3_SKIP_OVERRIDES=addr,...`. Commit (`Port N wave-N functions (names...)`).
-8. **Reorganise.** `python3 tools/reorg_modules.py apply ocM ...` moves each function and its tests into its source-tree unit (`crates/ssx3-game/src/game/<dir>/<unit>.rs`, named after the C++ file) and deletes the `ocM.rs` files; then `python3 tools/stage_wave.py unstage ocM ...` removes their `Cargo.toml` and `lib.rs` lines. Clean up what the merge breaks:
-   - duplicate imports: `cargo test --profile game -p ssx3-game --lib --no-run > LOG 2>&1; python3 tools/dedupe_uses.py LOG`, repeated until no `E0252` is left;
-   - by hand: self-imports, test constants that moved to another unit (use the full path), `SP` shadowing the register index, `driven!` wrappers separated from their test, helper name clashes, modules emptied by `cargo fix`.
-   Then `cargo fmt --all`, `python3 tools/integrate_wave.py moved-tests` (strict tests of only the units that changed, a minute), `build`, `gate`. The full suite (`cargo test --profile game -p ssx3-game --lib`, about 35 minutes, log to a file) is not run per cycle: a reorg only moves code. Run it once at the end of a session, before the final push, and after a change to shared test code (`difftest`, `fakes`).
-9. **No warnings:** `cargo test --profile game -p ssx3-game --lib --no-run` and `cargo build --profile game -p ssx3 --bins` must report none (CI denies warnings; it builds `ssx3-game` and the bins against a skeleton of the generated code, `tools/ee_skeleton.py`, made from `generated/ee-symbols.tsv`). The browser build (`ssx3-web`) runs the same code on JSPI stacks; its smoke test is the last step (below).
-10. **Finish.** `python3 tools/progress.py` (the README chart), commit (`Reorg the ocM-ocK ports into the source-tree units ...`), push `main`. Add new writer lessons (pitfalls more than one writer hit, fixes you had to make) to `docs/porting/writer-brief.md` in the same commit. If the wave ported functions with per-frame timing, follow with the tick-rate pass below.
+   One writer per file, never two in one. A finished writer is never given a new list (contexts that grow across lists cost far too many tokens); a fix request for its own work goes back to the same writer.
+6. **Verify.** One heavy process at a time:
+   - build the tests (`cargo test --profile game -p ssx3-game --lib --no-run`, log to a file); fix mechanical compile errors yourself (u32/u64, double borrow, `?` outside a `Flow` function, a `&mut Cpu` kept across an `.await`);
+   - run the new boundary tests and the strict tests of the touched units (`SSX3_DIFF_STRICT=args cargo test --profile game -p ssx3-game --features ssx3-game/ee-reference --lib <unit>::`); send semantic failures back to the same writer with the failing output (in `"x vs y"` lines x is the old body);
+   - a writer that cannot find the cause after one round, or a fixture that cannot be bounded: keep the old body installed, say so, and list the function as open. Never leave an override pointing at a function without a passing test.
+7. **Install and gate.** Repoint the override table entry to the typed function, `cargo build --profile game -p ssx3 --bins` (no warnings; CI denies them), then:
+   - the nine events (`SSX3_EVENT=ARA1 BRA2 CRA3 DRA4 ERA5 ASS1 ABA1 BHP1 ABC1:6`, `target/game/ssx3-headless 1600`): no panic;
+   - the eight scenarios (`tools/scenarios.py`: a race, a freestyle, an event at each peak, Conquer The Mountain, lodge, fresh card, monkey): no halt;
+   - the replay gate `python3 tools/integrate_wave.py gate`: the replay finishes; the RAM differs from the baseline by design (native code charges no cycles, layouts change): keep the old baseline as `ds1-<step>.bin`, record the new one, say so in the PR;
+   - the syscall counts of the cluster's construct dropped as planned (write the before and after into `docs/plans/single-loop.md`).
+8. **Delete.** When no register-level caller remains, delete the old body (and its generated-oracle test if the oracle no longer applies), the semaphore/thread/handler creation it needed, and the kernel service nothing calls any more (a call to a removed service halts with a message). `cargo fmt --all`, no warnings in `cargo test --profile game -p ssx3-game --lib --no-run` and `cargo build --profile game -p ssx3 --bins`.
+9. **Finish.** Update the docs the cluster touched (`docs/plans/single-loop.md` status and counts, `docs/plans/roadmap.md` "What is PS2-shaped today", `docs/architecture.md` if the picture changed) and add new writer lessons to `docs/porting/native-brief.md` in the same commit. Commit briefly, push, update the PR description (what changed, counts before and after, what was re-baselined, what is left). The full strict suite (about 50 minutes, log to a file) runs once at the end of a milestone and after a change to shared test code (`difftest`, `fakes`), not per cluster. Then the next cluster. Stop at a pushed point when the session is running out of context or tokens.
 
-Then start the next wave. Stop at a pushed point when the session is running out of context or tokens.
+### Writer rules (summary; the full brief is `docs/porting/native-brief.md`)
 
-### Writer rules (summary; the full brief is `docs/porting/writer-brief.md`)
-
-- You are a subagent. Port only the functions on your list, in order, each with its test; report and stop.
-- Edit only your module file. Never edit `overrides.txt`, `Cargo.toml`, `lib.rs` or generated code. Never run cargo. Never commit.
-- Reproduce every register and cycle the generated body leaves (`v0`/`v1` and scratch registers too); `generated/ee` is the authority.
-- One `#[test]` per function against the generated body (`f_XXXXXXXX__generated` if a slot exists, else `f_XXXXXXXX` with `c.pc` set to the entry), with a fixture that reaches every branch. An `OVERRIDES` entry only together with its finished test.
-- Report per function: written or skipped (and why), the test, anything uncertain.
+- You are a subagent. Rewrite only the functions on your list, in order, each with its boundary test; report and stop.
+- Edit only your file. Never edit `overrides.txt`, `Cargo.toml`, `lib.rs`, a `mod.rs`, the kernel or `ssx3-ee-rt`. Never run cargo. Never commit.
+- Typed signature, typed locals: no `Frame::open`, no `c.g[...]` for locals, no cycle charges. Registers appear only in the thin adapter in the override table and where `gcall`/`gvcall` set them for a register-level callee.
+- Guest state that register-level code still reads keeps its address and layout, accessed through named offsets; state only your code uses becomes a Rust value.
+- Kernel services become jobs and awaits (`Ctx::sleep`, `Ctx::yield_now`, `Hooks::poll_sema`), owner/depth words, or hook calls; a wait nothing can satisfy halts with a message.
+- A `&mut Cpu` is never held across an `.await`.
+- One `#[test]` per function from `difftest::fakes::boundary(old, typed, seeds, setup)`: same guest calls and arguments, same RAM outside the stack window, same result; fixtures reach every branch.
+- Report per function: rewritten or left (and why), the test and its branches, what was not reproduced on purpose, the kernel services no longer used, anything uncertain.
 
 ---
 
@@ -82,8 +87,8 @@ Goal: the game runs correctly at any tick rate (`SSX3_TICK_HZ`, settings "Game r
 
 1. **Waves follow the plan's work order** (T1, T2, then T3 by system). One writer per output file; at most four writers; the same machine limits and "one heavy process at a time" as the porting loop.
 2. **T1 (classification, no code).** Give each writer up to 50 `.lit4` entries (rows of the inventory, grouped by unit) and one output file `docs/plans/tick/t1-<writer>.tsv` with the columns `entry  site  function  class  reason`. `class` is `STEP` (seconds per tick: follows the rate, the default), `NOT_A_STEP` (1/60 meaning something else, e.g. seconds to minutes for a clock display) or `UNSURE`. Check every `NOT_A_STEP` and `UNSURE` yourself against the code; add confirmed `NOT_A_STEP` entries to `tick::NOT_A_STEP` with the reason as a comment.
-3. **T2/T3 (conversion).** Give each writer one unit file (`crates/ssx3-game/src/game/<dir>/<unit>.rs`) and the functions of that unit to convert; never two writers in one file. A function that is still generated is ported first with the normal porting loop (staging `ocM.rs`), installed, then converted in a later wave.
-4. **Verify each report yourself:** `SSX3_DIFF_STRICT=args cargo test --profile game -p ssx3-game --lib game::<dir>::<unit>::` (the 60 Hz differential tests must pass unchanged, and the new rate tests), then `cargo build --profile game -p ssx3 --bins`, `python3 tools/integrate_wave.py gate` (must print `GATE: race replay RAM identical to the baseline`), commit.
+3. **T2/T3 (conversion).** Give each writer one unit file (`crates/ssx3-game/src/game/<dir>/<unit>.rs`) and the functions of that unit to convert; never two writers in one file. Every function has a port, so there is nothing to port first; a function the native loop has not typed yet is converted as it is (or after its cluster).
+4. **Verify each report yourself:** `SSX3_DIFF_STRICT=args cargo test --profile game -p ssx3-game --lib game::<dir>::<unit>::` (the 60 Hz differential tests must pass unchanged, and the new rate tests), then `cargo build --profile game -p ssx3 --bins`, `python3 tools/integrate_wave.py gate` (must print `GATE: race replay RAM identical to the baseline`, the baseline being the last recorded one), commit.
 5. **End of each wave:** `python3 tools/tick_ab.py 120` (two headless runs) and look at the sheets: race clock and course % must agree up to a constant offset; note anything that runs fast or slow in the plan's "Measured" table and turn it into T3 work. Update the plan's status, commit and push.
 
 ### Subagent (tick-rate writer)

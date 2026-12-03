@@ -1,12 +1,10 @@
-//! Top-level execution: the trampoline that enters recompiled functions, the
+//! Top-level execution: the frame driver, the runner of nested handler calls, the
 //! event scheduler (VBlank, alarms, interrupts), and the address → function
 //! table that generated code registers.
 //!
-//! Recompiled functions are plain Rust `fn(&mut Cpu)`. Direct calls between
-//! them are direct Rust calls; the trampoline is only used to (re-)enter code
-//! at an arbitrary `pc`: at boot, after a thread switch unwound the host
-//! stack, for indirect jumps to other functions, and when guest recursion is
-//! deeper than the host-stack cap.
+//! Functions are plain Rust `fn(&mut Cpu)`. Direct calls between them are direct
+//! Rust calls; the frame driver (`run_frame`) runs the native threads and tasks
+//! (`kernel.rs`), and `run_nested` runs interrupt handlers to completion.
 
 use crate::cpu::{Cpu, UNWIND};
 use crate::kernel::{self, HANDLER_RETURN, IDLE, THREAD_EXIT};
@@ -93,12 +91,9 @@ pub struct Sched {
     pub in_vblank: bool,
     pub frames: u64,
     pub field: u32,
-    /// Set at VBlank start; the host consumes it to present a frame.
+    /// Set at VBlank start, cleared when `run_frame` starts an iteration: a VBlank
+    /// came up during this iteration, so the driver returns.
     pub frame_ready: bool,
-    /// VBlanks the host has been given a frame for. Boundaries that pass while a
-    /// thread waits in place (boot waits, ...) cannot return to the host; it
-    /// catches up with immediate frames afterwards (`run_frame`).
-    pub host_frames: u64,
     /// Translated-code misses: pc → count.
     pub misses: std::collections::BTreeMap<u32, u64>,
     pub gs_crt: (u32, u32, u32),
@@ -109,12 +104,9 @@ pub struct Sched {
     /// Coroutines have stacks of their own, and a call suspended there must not
     /// leave the count raised for the next context.
     pub service_depth: u32,
-    /// Native thread slices running on the driver's stack (`kernel::run_native`).
-    pub native_slices: u32,
-    /// A frame boundary came up inside a native slice: in coroutine mode the
-    /// outermost `service_events` (the one that woke the thread) would have
-    /// completed there, so its tail must not run when the slice ends.
-    pub boundary_in_native: bool,
+    /// Inside `run_frame` (the frame driver). Outside it, a unit test drives one
+    /// function and a ready frame unwinds it.
+    pub driving: u32,
 }
 
 /// Emulated time following the host clock (phase 3 frame loop,
@@ -207,33 +199,24 @@ pub fn bad_entry(c: &mut Cpu, pc: u32) {
     fatal(c, pc, "pc is not a block label of the enclosing function");
 }
 
-/// Run guest code from `c.pc` until `stop` is reached (nested handlers), or
-/// until a frame is ready / the machine halts (top level, `stop == None`).
-pub fn trampoline(c: &mut Cpu, stop: Option<u32>) {
+/// Run guest code from `c.pc` until `stop` is reached (interrupt handlers and
+/// custom syscalls run as nested calls) or the machine halts.
+pub fn run_nested(c: &mut Cpu, stop: u32) {
     loop {
         c.pc &= !UNWIND;
-        if Some(c.pc) == stop {
+        if c.pc == stop {
             return;
         }
         if m!(c).kernel.halted.is_some() {
             return;
         }
-        if stop.is_none() && m!(c).sched.frame_ready {
-            return;
-        }
         match c.pc {
             IDLE => {
-                if stop.is_some() {
-                    // An interrupt handler switched threads; should not happen.
-                    fatal(c, IDLE, "idle inside a nested guest call");
-                    return;
-                }
-                idle(c);
-                continue;
+                // An interrupt handler switched threads; should not happen.
+                fatal(c, IDLE, "idle inside a nested guest call");
+                return;
             }
             THREAD_EXIT => {
-                let fake = [0u32; 4];
-                let _ = fake;
                 c.g[3][0] = 0x23;
                 kernel::syscall(c, THREAD_EXIT);
                 continue;
@@ -253,17 +236,6 @@ pub fn trampoline(c: &mut Cpu, stop: Option<u32>) {
             Some(f) => f(c),
             None => miss(c, pc),
         }
-    }
-}
-
-/// No runnable thread: jump time forward to the next event.
-fn idle(c: &mut Cpu) {
-    if c.cycles < c.next_event {
-        c.cycles = c.next_event;
-    }
-    service_events(c);
-    if c.pc & !UNWIND == IDLE && c.cycles < c.next_event {
-        c.cycles = c.next_event;
     }
 }
 
@@ -318,12 +290,6 @@ fn service_events_inner(c: &mut Cpu) -> bool {
     crate::sif::pump(c);
     m!(c).hw.irq_dirty = false;
     kernel::service(c);
-    if m!(c).sched.service_depth == 1 && m!(c).sched.boundary_in_native {
-        // The woken native thread's slice crossed a frame boundary: in coroutine
-        // mode this call returned there, ahead of the later events' own tails.
-        m!(c).sched.boundary_in_native = false;
-        return false;
-    }
     // Schedule the next check.
     let mut next = m!(c).sched.next_vblank;
     if m!(c).sched.in_vblank {
@@ -350,17 +316,13 @@ fn service_events_inner(c: &mut Cpu) -> bool {
         );
     }
     let want_frame = m!(c).sched.frame_ready && !m!(c).kernel.in_handler;
-    if m!(c).kernel.host_threads {
-        if want_frame && m!(c).kernel.current != 0 && m!(c).sched.native_slices > 0 {
-            if m!(c).kernel.trace_threads {
-                eprintln!("[thread] frame-boundary cyc {}", c.cycles);
-            }
-            // A thread's slice cannot hand control to the host mid-way: the
-            // driver loop returns when the slice has unwound.
-            m!(c).sched.boundary_in_native = true;
-        }
+    if m!(c).sched.driving > 0 {
+        // Under the frame driver nothing unwinds for a frame boundary: the jobs
+        // run to their next wait and the driver loop returns then.
         return false;
     }
+    // A call made outside the frame driver (a unit test driving one function):
+    // a ready frame unwinds it, as a wait does.
     if want_frame {
         c.pc |= UNWIND;
     }
@@ -377,31 +339,22 @@ pub fn set_gs_crt(c: &mut Cpu, interlace: u32, mode: u32, ffmd: u32) {
         .write_priv(0x20, (interlace & 1) as u64 | ((ffmd & 1) as u64) << 1);
 }
 
-/// Run until the next VBlank (one video field) or until the machine halts.
-/// Returns false once halted.
+/// Run until a VBlank (one video field) has passed or the machine halts. A
+/// thread's slice cannot hand control back mid-way, so more than one VBlank
+/// can pass (and the late-frame skipping below runs several on purpose):
+/// `sched.frames` says how many have. Returns false once halted.
 pub fn run_frame(c: &mut Cpu) -> bool {
-    if m!(c).kernel.host_threads
-        && m!(c).sched.frames > m!(c).sched.host_frames
-        && m!(c).kernel.halted.is_none()
-    {
-        // The guest already ran through this VBlank inside an in-place wait.
-        m!(c).sched.host_frames += 1;
-        return true;
-    }
     // In host clock mode, VBlanks that are already late are run without
     // presenting them (the host skips frames; the game catches up itself).
     for _ in 0..8 {
         m!(c).sched.frame_ready = false;
-        if m!(c).kernel.host_threads {
-            run_frame_threads(c);
-        } else {
-            trampoline(c, None);
-        }
+        m!(c).sched.driving += 1;
+        run_frame_threads(c);
+        m!(c).sched.driving -= 1;
         if m!(c).kernel.halted.is_some() || !host_clock_behind(c) {
             break;
         }
     }
-    m!(c).sched.host_frames += 1;
     // Finish background rasterization so `vram` / `display()` are current.
     m!(c).hw.gs.sync();
     m!(c).kernel.halted.is_none()
@@ -432,7 +385,10 @@ fn run_frame_threads(c: &mut Cpu) {
             }
             service_events(c);
         } else {
-            kernel::run_current_native(c);
+            // Not reachable in the booted game: only jobs and task passes run, and they
+            // give the machine back with no thread current.
+            m!(c).kernel.halted = Some(format!("thread {} left current", m!(c).kernel.current));
+            return;
         }
     }
 }
@@ -475,15 +431,6 @@ pub fn jump_out(c: &mut Cpu, pc: u32, start: u32, end: u32) {
         c.pc = pc;
         return;
     }
-    if m!(c).kernel.host_threads {
-        // No depth cap in host-thread mode: there is no trampoline to defer to.
-        c.pc = pc;
-        call_indirect(c, pc);
-        return;
-    }
-    if !c.enter(pc) {
-        return;
-    }
+    c.pc = pc;
     call_indirect(c, pc);
-    c.leave();
 }
