@@ -157,6 +157,8 @@ fn compare(test: u64) -> wgpu::CompareFunction {
 /// clamped to 1.0 before blending, so a blend without a D term
 /// ((A - B)·As) whose As can exceed 1.0 is drawn at half strength and then
 /// doubled (Cd + Cd), the stored alpha separately.
+/// (The terrain's lightmap pass, which is such a blend, is drawn with its
+/// base layer instead where `layers::pairs` finds the two.)
 pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32) -> Vec<Plan> {
     use wgpu::BlendFactor as F;
     let reads_as = |k: &PipeKey| {
@@ -375,6 +377,34 @@ pub fn lit_paths(lighting: bool, show: f32, flags: u32) -> u32 {
         .sum()
 }
 
+/// The module of the terrain's two layers in one draw (layers.rs): the
+/// GPU-vertex module (with its clip-depth entry points if `clip_depth`) and
+/// `gpuvu/terrain_layers.wgsl`, whose vertex entry point is wrapped the
+/// same way (`gpuvu/terrain_layers_clip.wgsl`).
+fn layers_source(clip_depth: bool) -> String {
+    const ENTRY: &str = "@vertex\nfn vs_terrain_layers(@builtin(vertex_index) k: u32, @builtin(instance_index) inst: u32)";
+    let layers = LAYERS_SOURCES[0].replace("\r\n", "\n");
+    if !clip_depth {
+        return GPUVU_SOURCES.join("\n") + "\n" + NO_SHADOW + &layers;
+    }
+    assert_eq!(
+        layers.matches(ENTRY).count(),
+        1,
+        "terrain layers entry point"
+    );
+    clip_depth_source()
+        + "\n"
+        + &layers.replace(ENTRY, "fn vsb_terrain_layers(k: u32, inst: u32)")
+        + "\n"
+        + LAYERS_SOURCES[1]
+}
+
+/// `gpuvu/terrain_layers.wgsl` and its clip-depth vertex entry point.
+const LAYERS_SOURCES: [&str; 2] = [
+    include_str!("gpuvu/terrain_layers.wgsl"),
+    include_str!("gpuvu/terrain_layers_clip.wgsl"),
+];
+
 /// The GPU-vertex module with the clip-depth entry points
 /// (`gpuvu/clip_depth.wgsl`): the programs' entry points become functions
 /// (`vsb_*`) that new entry points of the same names wrap.
@@ -431,6 +461,11 @@ pub struct Pipelines {
     /// Their alpha cut-outs (`vs_caster_cut`; group 2: texture, sampler).
     pub caster_cut: wgpu::RenderPipeline,
     pub cut_layout: wgpu::BindGroupLayout,
+    /// The terrain's two layers in one draw (layers.rs; group 2: the
+    /// lightmap and its sampler, laid out as the cut-outs').
+    layers_module: wgpu::ShaderModule,
+    layers_pl: wgpu::PipelineLayout,
+    layers_cache: HashMap<PipeKey, wgpu::RenderPipeline>,
 }
 
 impl Pipelines {
@@ -705,7 +740,14 @@ impl Pipelines {
             multiview_mask: None,
             cache: driver_cache.as_ref().map(|d| &d.cache),
         });
+        let layers_module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ssx3-gfx terrain_layers.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(layers_source(clip_depth).into()),
+        });
         Pipelines {
+            layers_module,
+            layers_pl: cut_pl,
+            layers_cache: HashMap::default(),
             caster,
             caster_cut,
             cut_layout,
@@ -746,6 +788,7 @@ impl Pipelines {
         let (gpu_module, gpu_pl) = (self.gpu_module.clone(), self.gpu_pl.clone());
         let (module, pl) = (self.module.clone(), self.pl.clone());
         let (shadow_module, shadow_pl) = (self.shadow_module.clone(), self.shadow_pl.clone());
+        let (layers_module, layers_pl) = (self.layers_module.clone(), self.layers_pl.clone());
         let driver_cache = self.driver_cache.as_ref().map(|d| d.cache.clone());
         // If the thread cannot start, draws create their pipelines on demand.
         let spawned = std::thread::Builder::new()
@@ -774,6 +817,14 @@ impl Pipelines {
                                 &shadow_module,
                                 &shadow_pl,
                                 p,
+                                driver_cache.as_ref(),
+                            ),
+                            Prewarm::Layers(k) => layers_pipeline(
+                                &dev,
+                                &layers_module,
+                                &layers_pl,
+                                clip_depth,
+                                k,
                                 driver_cache.as_ref(),
                             ),
                         },
@@ -812,6 +863,9 @@ impl Pipelines {
                 }
                 Ok((Prewarm::Shadow(p), pipe)) => {
                     self.shadow_cache.entry(p).or_insert(pipe);
+                }
+                Ok((Prewarm::Layers(k), pipe)) => {
+                    self.layers_cache.entry(k).or_insert(pipe);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -884,6 +938,27 @@ impl Pipelines {
             .or_insert_with(|| gpu_pipeline(dev, module, pl, clip_depth, k, p, lit, driver))
     }
 
+    /// A pipeline made earlier with [`Pipelines::get_layers`].
+    pub fn cached_layers(&self, k: PipeKey) -> &wgpu::RenderPipeline {
+        &self.layers_cache[&k]
+    }
+
+    /// The pipeline for `k` of the terrain's two layers in one draw
+    /// (layers.rs).
+    pub fn get_layers(&mut self, dev: &wgpu::Device, k: PipeKey) -> &wgpu::RenderPipeline {
+        if !self.layers_cache.contains_key(&k) {
+            self.drain_prewarm();
+        }
+        if !self.layers_cache.contains_key(&k) {
+            self.note_new(Prewarm::Layers(k));
+        }
+        let (module, pl, clip_depth) = (&self.layers_module, &self.layers_pl, self.clip_depth);
+        let driver = self.driver_cache.as_ref().map(|d| &d.cache);
+        self.layers_cache
+            .entry(k)
+            .or_insert_with(|| layers_pipeline(dev, module, pl, clip_depth, k, driver))
+    }
+
     /// A pipeline made earlier with [`Pipelines::get`].
     pub fn cached(&self, k: PipeKey) -> &wgpu::RenderPipeline {
         &self.cache[&k]
@@ -921,6 +996,66 @@ enum Prewarm {
     Gpu(PipeKey, ssx3_render::gpu::Program, u32),
     Cpu(PipeKey),
     Shadow(ssx3_render::gpu::Program),
+    Layers(PipeKey),
+}
+
+/// The pipeline of the terrain's two layers in one draw
+/// ([`Pipelines::get_layers`]).
+fn layers_pipeline(
+    dev: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    pl: &wgpu::PipelineLayout,
+    clip_depth: bool,
+    k: PipeKey,
+    cache: Option<&wgpu::PipelineCache>,
+) -> wgpu::RenderPipeline {
+    let blend = k.blend.map(|(s, d, op)| wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: s,
+            dst_factor: d,
+            operation: op,
+        },
+        alpha: wgpu::BlendComponent::REPLACE,
+    });
+    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ssx3-gfx terrain layers"),
+        layout: Some(pl),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_terrain_layers"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+            cull_mode: None,
+            unclipped_depth: clip_depth,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(k.depth_write),
+            depth_compare: Some(k.depth),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(if clip_depth {
+                "fs_terrain_layers_nd"
+            } else {
+                "fs_terrain_layers"
+            }),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: COLOR_FORMAT,
+                blend,
+                write_mask: wgpu::ColorWrites::from_bits_truncate(k.write as u32),
+            })],
+        }),
+        multiview_mask: None,
+        cache,
+    })
 }
 
 /// The shadow-map pipeline ([`Pipelines::shadow`]).
@@ -1218,6 +1353,31 @@ mod tests {
         // With a D term (Cs·As + Cd) halving would be wrong: one draw.
         st.ctx.alpha = 0x48;
         assert_eq!(plans(&st, (512, 448), None, 212.0).len(), 1);
+    }
+
+    /// The terrain layers' module and pipeline, with the depth from the
+    /// vertices and from the fragments: wgpu checks the shaders and how
+    /// they fit the layout (no GPU needed).
+    #[test]
+    fn terrain_layers_pipelines_are_valid() {
+        let clip = wgpu::Features::DEPTH_CLIP_CONTROL | wgpu::Features::CLIP_DISTANCES;
+        for features in [wgpu::Features::empty(), clip] {
+            let (dev, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+                required_features: features,
+                ..Default::default()
+            });
+            let mut pipes = Pipelines::new(&dev);
+            assert_eq!(pipes.clip_depth, features == clip);
+            pipes.get_layers(
+                &dev,
+                PipeKey {
+                    blend: None,
+                    depth: wgpu::CompareFunction::GreaterEqual,
+                    depth_write: true,
+                    write: 0xf,
+                },
+            );
+        }
     }
 
     #[test]

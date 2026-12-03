@@ -63,7 +63,10 @@ pub(super) fn renderer_hash() -> u64 {
         for source in [
             include_str!("../shadow.wgsl"),
             include_str!("../gpuvu/clip_depth.wgsl"),
-        ] {
+        ]
+        .into_iter()
+        .chain(super::LAYERS_SOURCES)
+        {
             h = hash(source.as_bytes(), h);
         }
         // The program numbers saved in the records, and what they draw.
@@ -143,12 +146,14 @@ fn compare(v: u8) -> Option<wgpu::CompareFunction> {
 const KIND_CPU: u8 = 0;
 const KIND_GPU: u8 = 1;
 const KIND_SHADOW: u8 = 2;
+const KIND_LAYERS: u8 = 3;
 
 fn encode(key: Prewarm) -> [u8; RECORD] {
     let (kind, pipe, program, lit) = match key {
         Prewarm::Cpu(k) => (KIND_CPU, Some(k), 0, 0),
         Prewarm::Gpu(k, p, lit) => (KIND_GPU, Some(k), p as u8, lit),
         Prewarm::Shadow(p) => (KIND_SHADOW, None, p as u8, 0),
+        Prewarm::Layers(k) => (KIND_LAYERS, Some(k), 0, 0),
     };
     let mut b = [0; RECORD];
     b[KIND] = kind;
@@ -206,6 +211,7 @@ fn decode(b: &[u8]) -> Option<Prewarm> {
     let lit = u32::from_le_bytes(b[LIT].try_into().ok()?);
     match b[KIND] {
         KIND_CPU if b[PROGRAM] == 0 && lit == 0 => Some(Prewarm::Cpu(pipe)),
+        KIND_LAYERS if b[PROGRAM] == 0 && lit == 0 => Some(Prewarm::Layers(pipe)),
         KIND_GPU if lit <= super::ALL_LIT_PATHS => {
             Some(Prewarm::Gpu(pipe, Program::from_u8(b[PROGRAM])?, lit))
         }
@@ -529,10 +535,11 @@ mod tests {
                             depth_write: true,
                             write: 15,
                         };
-                        let key = Prewarm::Cpu(key);
                         let valid =
                             !matches!(op, O::Min | O::Max) || (src, dst) == (F::One, F::One);
-                        assert_eq!(decode(&encode(key)), valid.then_some(key));
+                        for key in [Prewarm::Cpu(key), Prewarm::Layers(key)] {
+                            assert_eq!(decode(&encode(key)), valid.then_some(key));
+                        }
                     }
                 }
             }
