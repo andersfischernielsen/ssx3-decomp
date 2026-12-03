@@ -217,6 +217,29 @@ fn main() {
             .map(|r| ((r.1 - r.0) / 4) as usize)
             .sum::<usize>();
     }
+    // Keep the shards `generated/ee-symbols.tsv` records (code names generated functions by their
+    // shard, `ssx3_ee::sNN::f_..`): a function it lists stays in its shard, a new one goes with the
+    // listed function before it. Without the table (or with another shard count) the balance
+    // above stands.
+    if let Ok(s) = fs::read_to_string(root.join("generated/ee-symbols.tsv")) {
+        let known: BTreeMap<u32, usize> = s
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut col = l.split('\t');
+                let shard = col.next()?.strip_prefix('s')?.parse().ok()?;
+                let start = u32::from_str_radix(col.next()?, 16).ok()?;
+                Some((start, shard))
+            })
+            .collect();
+        if !known.is_empty() && known.values().all(|&s| s < shards) {
+            for (start, s) in shard_of.iter_mut() {
+                if let Some((_, &k)) = known.range(..=*start).next_back() {
+                    *s = k;
+                }
+            }
+        }
+    }
 
     // Cross-function branch targets must be labels where they land.
     let mut external: BTreeSet<u32> = BTreeSet::new();
