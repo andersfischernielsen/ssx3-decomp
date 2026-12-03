@@ -1,9 +1,9 @@
 //! `src/lib/mc.cpp`: hand-written memory card (`libmc_*`, `sceMc*`) replacements.
 
 use crate::call::guest;
-use crate::call::Callee;
 use crate::call::Frame;
 use crate::guest::Addr;
+#[cfg(test)]
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -14,7 +14,6 @@ use ssx3_ee_rt::Cpu;
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0040_9b60, libmc_get_rpc_buffers, "libmc_GetRpcBuffers"),
     (0x0040_a7d0, libmc_chdir_callback, "libmc_ChdirCallback"),
-    (0x0040_a320, libmc_delay_alarm, "libmc_DelayAlarmHandler"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -110,20 +109,6 @@ pub fn libmc_get_rpc_buffers(c: &mut Cpu) {
     let ra = c.g[RA][0] as u32;
     Addr((c.g[A2][0] as u32).wrapping_add(0x3c)).sw(c, c.g[V1][0]);
     c.pc = ra;
-}
-
-pub(crate) const ALARM_CALL_SIGNAL_SEMA: Callee = Callee {
-    addr: 0x0042_3dd0,
-    f: ee::s15::iSignalSema,
-};
-
-/// `void libmc_DelayAlarmHandler(alarmId, ticks, sema)` (0x40a320): signals the
-/// semaphore (the third argument) through `iSignalSema`.
-pub fn libmc_delay_alarm(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[A0][0] = c.g[A2][0];
-    c.pc = ALARM_CALL_SIGNAL_SEMA.addr;
-    (ALARM_CALL_SIGNAL_SEMA.f)(c);
 }
 
 #[cfg(test)]
@@ -257,26 +242,4 @@ pub(crate) mod tests {
     }
 
     driven!(sce_mc_write_gen_driven, ee::s15::f_0040a1a8__generated);
-
-    use crate::difftest::fakes::machine;
-    pub(crate) use crate::game::seg::seg_2fe810::tests::oc1592_arm;
-
-    pub(crate) use crate::game::seg::seg_2fe810::tests::oc1592_install;
-
-    pub(crate) fn oc1592_alarm_setup(c: &mut Cpu, seed: u32) {
-        machine(c, seed, 0x1598, 1);
-        oc1592_arm(c, seed);
-        c.g[A2][0] = (seed as u64) * 3 + 1;
-    }
-
-    #[test]
-    fn libmc_delay_alarm_matches() {
-        oc1592_install();
-        check(
-            ee::s15::f_0040a320__generated,
-            libmc_delay_alarm,
-            16,
-            &oc1592_alarm_setup,
-        );
-    }
 }

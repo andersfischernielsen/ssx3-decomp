@@ -253,7 +253,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003e_3618, ea_file_cd_reset, "EAFile_CdReset"),
     (0x003e_3758, ea_file_cd_scan_dir, "EAFile_CdScanDir"),
     (0x003e_3968, ea_file_cd_compare_hash, "EAFile_CdCompareHash"),
-    (0x003e_3be0, ea_file_cd_read_thread, "EAFile_CdReadThread"),
     (0x003d_cde0, ea_file_shutdown, "EAFile_Shutdown"),
     (0x003e_1f48, ea_file_host_write_file, "EAFile_HostWriteFile"),
     (
@@ -7369,254 +7368,6 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu) {
     });
 }
 
-/// `void EAFile_CdReadThread(void)` (0x3e3be0): the CD read thread, which never
-/// returns. Waits on the request semaphore, then handles a drive error or
-/// an abort flag (re-issuing the read while retries last), the copy of the
-/// sector just read into the caller's buffer, and the next sector run
-/// (`EAFile_CdIssueRead`) or the completion of the request.
-pub fn ea_file_cd_read_thread(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x60));
-        c.g[V0][0] = 0x520000;
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
-        c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x63a0));
-        c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.g[S1][0] = 0x520000;
-        c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[S2][0] = sx((c.g[S0][0] as u32).wrapping_sub(0x20));
-        c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[S3][0] = 0x1;
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        c.g[S4][0] = 0xfffffffffffffffe;
-        'l_3e3c18: loop {
-            'b_3e3c7c: {
-                'b_3e3c3c: {
-                    c.cycles += 6;
-                    c.g[RA][0] = sx(0x003e3c20);
-                    c.g[A0][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0xc));
-                    call_ptr(c, 0x00423de0, 0x003e3c20)?;
-                    c.g[RA][0] = sx(0x003e3c28);
-                    call_ptr(c, 0x00402300, 0x003e3c28)?;
-                    let t = c.g[V0][0] != 0u64;
-                    c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_sub(0x63c0));
-                    if t {
-                        break 'b_3e3c3c;
-                    } else {
-                        c.cycles += 3;
-                        c.g[V0][0] = c.g[V1][0] & 0x8;
-                        let t = c.g[V0][0] == 0u64;
-                        c.g[V0][0] = c.g[V1][0] & 0x1;
-                        if t {
-                            break 'b_3e3c7c;
-                        } else {
-                            break 'b_3e3c3c;
-                        }
-                    }
-                }
-                c.cycles += 5;
-                c.g[V0][0] = 0xfffffffffffffff7;
-                c.g[A0][0] = c.g[V1][0] & c.g[V0][0];
-                c.g[V1][0] = c.g[V1][0] & 0x2;
-                let t = c.g[V1][0] == 0u64;
-                c.sw((c.g[S1][0] as u32).wrapping_sub(0x63c0), c.g[A0][0]);
-                if t {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x003e3c18);
-                    }
-                    continue 'l_3e3c18;
-                } else {
-                    'b_3e3c70: {
-                        c.cycles += 4;
-                        c.g[V0][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x10));
-                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x1));
-                        let t = (c.g[V0][0] as i64) <= 0;
-                        c.sw((c.g[S2][0] as u32).wrapping_add(0x10), c.g[V0][0]);
-                        if t {
-                            break 'b_3e3c70;
-                        } else {
-                            c.cycles += 4;
-                            c.g[RA][0] = sx(0x003e3c68);
-                            Callee {
-                                addr: 0x003e3b00,
-                                f: ee::s14::EAFile_CdIssueRead,
-                            }
-                            .call(c, 0x003e3c68)?;
-                            let t = true;
-
-                            if t {
-                                if event_due(c) {
-                                    deliver_event_here(c, 0x003e3c18);
-                                }
-                                continue 'l_3e3c18;
-                            } else {
-                                break 'b_3e3c70;
-                            }
-                        }
-                    }
-                    c.cycles += 3;
-                    c.g[V0][0] = c.g[A0][0] | 0x4;
-                    let t = true;
-                    c.sw((c.g[S1][0] as u32).wrapping_sub(0x63c0), c.g[V0][0]);
-                    if t {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x003e3c18);
-                        }
-                        continue 'l_3e3c18;
-                    } else {
-                        break 'b_3e3c7c;
-                    }
-                }
-            }
-            'b_3e3ca8: {
-                c.cycles += 2;
-                let t = c.g[V0][0] == 0u64;
-                c.g[V1][0] = c.g[V1][0] & c.g[S4][0];
-                if t {
-                    break 'b_3e3ca8;
-                } else {
-                    c.cycles += 9;
-                    c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-                    c.g[A3][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.g[V0][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x3c));
-                    c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
-                    c.g[A2][0] = c.lw(c.g[S0][0] as u32);
-                    c.g[A1][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A1][0] as u32));
-                    c.sw((c.g[S1][0] as u32).wrapping_sub(0x63c0), c.g[V1][0]);
-                    c.g[RA][0] = sx(0x003e3ca8);
-                    c.sw((c.g[S2][0] as u32).wrapping_add(0x14), c.g[A3][0]);
-                    Callee {
-                        addr: 0x003e6574,
-                        f: ee::s14::EA_MemCopy,
-                    }
-                    .call(c, 0x003e3ca8)?;
-                    break 'b_3e3ca8;
-                }
-            }
-            'b_3e3d54: {
-                c.cycles += 3;
-                c.g[A3][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-                let t = (c.g[A3][0] as i64) <= 0;
-                c.g[A2][0] = ((c.g[A3][0] as i64) < 2048i64) as u64;
-                if t {
-                    break 'b_3e3d54;
-                } else {
-                    'b_3e3d38: {
-                        'b_3e3cf4: {
-                            c.cycles += 10;
-                            c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
-                            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
-                            c.g[V0][0] = c.lw(c.g[S0][0] as u32);
-                            c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
-                            c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                            c.sw((c.g[S0][0] as u32).wrapping_add(0x8), 0u64);
-                            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                            c.sw((c.g[S0][0] as u32).wrapping_add(0x14), c.g[V0][0]);
-                            let t = c.g[A2][0] == 0u64;
-                            c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V1][0]);
-                            if t {
-                                break 'b_3e3cf4;
-                            } else {
-                                c.cycles += 6;
-                                c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_sub(0x63c0));
-                                c.sw(c.g[S0][0] as u32, c.g[A3][0]);
-                                c.g[V0][0] = c.g[V0][0] | 0x1;
-                                c.sw((c.g[S0][0] as u32).wrapping_add(0x10), c.g[S3][0]);
-                                let t = true;
-                                c.sw((c.g[S1][0] as u32).wrapping_sub(0x63c0), c.g[V0][0]);
-                                if t {
-                                    break 'b_3e3d38;
-                                } else {
-                                    break 'b_3e3cf4;
-                                }
-                            }
-                        }
-                        'b_3e3d18: {
-                            c.cycles += 3;
-                            c.g[V0][0] = c.g[V0][0] & 0x3f;
-                            let t = c.g[V0][0] == 0u64;
-                            c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_sub(0x63c0));
-                            if t {
-                                break 'b_3e3d18;
-                            } else {
-                                c.cycles += 6;
-                                c.g[V0][0] = 0x800;
-                                c.sw(c.g[S0][0] as u32, c.g[V0][0]);
-                                c.g[V1][0] = c.g[V1][0] | 0x1;
-                                c.sw((c.g[S0][0] as u32).wrapping_add(0x10), c.g[S3][0]);
-                                let t = true;
-                                c.sw((c.g[S1][0] as u32).wrapping_sub(0x63c0), c.g[V1][0]);
-                                if t {
-                                    break 'b_3e3d38;
-                                } else {
-                                    break 'b_3e3d18;
-                                }
-                            }
-                        }
-                        c.cycles += 8;
-                        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_sub(0x63c0));
-                        c.g[V1][0] = 0xfffffffffffff800;
-                        c.g[V1][0] = c.g[A3][0] & c.g[V1][0];
-                        c.g[V0][0] = c.g[V0][0] & c.g[S4][0];
-                        c.g[A0][0] = sx(((c.g[V1][0] as u32) as i32 >> 11) as u32);
-                        c.sw((c.g[S1][0] as u32).wrapping_sub(0x63c0), c.g[V0][0]);
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x10), c.g[A0][0]);
-                        c.sw(c.g[S0][0] as u32, c.g[V1][0]);
-                        break 'b_3e3d38;
-                    }
-                    c.cycles += 7;
-                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-                    c.g[V1][0] = c.lw(c.g[S0][0] as u32);
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(c.g[V1][0] as u32));
-                    c.g[RA][0] = sx(0x003e3d4c);
-                    c.sw((c.g[S0][0] as u32).wrapping_add(0x4), c.g[V0][0]);
-                    Callee {
-                        addr: 0x003e3b00,
-                        f: ee::s14::EAFile_CdIssueRead,
-                    }
-                    .call(c, 0x003e3d4c)?;
-                    let t = true;
-
-                    if t {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x003e3c18);
-                        }
-                        continue 'l_3e3c18;
-                    } else {
-                        break 'b_3e3d54;
-                    }
-                }
-            }
-            c.cycles += 8;
-            c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_sub(0x63c0));
-            c.g[V1][0] = 0xfffffffffffffffd;
-            c.g[A0][0] = 0x1;
-            c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-            c.g[RA][0] = sx(0x003e3d6c);
-            c.sw((c.g[S1][0] as u32).wrapping_sub(0x63c0), c.g[V0][0]);
-            Callee {
-                addr: 0x003de420,
-                f: ee::s14::EAFile_CompleteRequest,
-            }
-            .call(c, 0x003e3d6c)?;
-            let t = true;
-
-            if t {
-                if event_due(c) {
-                    deliver_event_here(c, 0x003e3c18);
-                }
-                continue 'l_3e3c18;
-            } else {
-                c.cycles += 1;
-                c.pc = 0x003e_3d78;
-                ee::s14::EAFile_CdMountDisc(c);
-                return Ok(());
-            }
-        }
-    });
-}
-
 /// Native resume of `ea_file_cd_init` (converted from the `entries` body): any entry
 /// other than 0x003e4040, after an unwound callee or event.
 #[allow(
@@ -12319,8 +12070,6 @@ pub(crate) mod tests {
         );
     }
 
-    driven!(gen_ea_file_alarm_handler, ee::s14::f_003e3588__generated);
-
     /// The delay moves the clock by `ticks` scanlines, blocks nothing and returns
     /// to the caller.
     #[test]
@@ -12396,8 +12145,6 @@ pub(crate) mod tests {
             &|c, seed| hash_name_setup(c, seed, true),
         );
     }
-
-    driven!(gen_ea_file_cd_signal, ee::s14::f_003e3ad8__generated);
 
     driven!(gen_ea_file_resolve_path, ee::s14::f_003e3098__generated);
 
@@ -12796,8 +12543,6 @@ pub(crate) mod tests {
             assert!(soft.is_empty(), "seed {seed} (soft): {soft:#?}");
         }
     }
-
-    driven!(gen_ea_file_cd_read, ee::s14::f_003e4648__generated);
 
     driven!(gen_ea_file_cd_remount, ee::s14::f_003e4000__generated);
 
@@ -13240,56 +12985,6 @@ pub(crate) mod tests {
 
     // -------------------------------------------------------------------
     // EAFile_CdReadThread
-
-    /// The CD request state: flags `0x519c40`, semaphore `+0xc`, retries
-    /// `+0x10`, `+0x14`, the buffer base `+0x3c`; the current read at
-    /// `0x519c60` (length, remaining, offset, sector, sector count, dest).
-    pub(crate) const OC697_CD_STATE: u32 = 0x0051_9c40;
-
-    pub(crate) const OC697_CD_READ: u32 = 0x0051_9c60;
-
-    /// `EAFile_CdReadThread`: the thread loops forever, so each seed picks
-    /// the call at which a fake unwinds. Random flags, retry counts,
-    /// remaining lengths (none, a short tail, unaligned and aligned
-    /// runs), drive errors, and failing re-reads.
-    #[test]
-    fn ea_file_cd_read_thread_matches() {
-        covered(
-            ee::s14::f_003e3be0__generated,
-            ea_file_cd_read_thread,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x003e_3be0 ^ (seed as u64).wrapping_mul(0x9e37_79b9));
-                oc697_machine(c, seed, 0x003e_3be0, 1 + seed % 14);
-                c.pc = 0x003e_3be0;
-                let flags = r.next_u32() & 0xf;
-                c.bus.write32(OC697_CD_STATE, flags);
-                c.bus.write32(OC697_CD_STATE + 0xc, r.next_u32());
-                c.bus.write32(OC697_CD_STATE + 0x10, r.next_u32() % 3);
-                c.bus.write32(OC697_CD_STATE + 0x14, r.next_u32());
-                c.bus.write32(OC697_CD_STATE + 0x3c, DATA + 0x6_0000);
-                let len = [0, 1, 0x10, 0x7ff, 0x800][(r.next_u32() % 5) as usize];
-                let remaining =
-                    [0, 0x40, 0x7ff, 0x800, 0x1000, 0x1801][(r.next_u32() % 6) as usize];
-                c.bus.write32(OC697_CD_READ, len);
-                c.bus.write32(OC697_CD_READ + 4, remaining);
-                c.bus.write32(OC697_CD_READ + 8, r.next_u32() % 0x40);
-                c.bus.write32(OC697_CD_READ + 0xc, r.next_u32() % 0x1000);
-                c.bus.write32(OC697_CD_READ + 0x10, r.next_u32() % 4);
-                c.bus.write32(
-                    OC697_CD_READ + 0x14,
-                    DATA + 0x4_0000 + 0x40 * (r.next_u32() % 4),
-                );
-                let errors: Vec<u32> = (0..8).map(|_| (r.next_u32() % 3 == 0) as u32).collect();
-                oc697_script(c, 0x0040_2300, &errors);
-                let reads: Vec<u32> = (0..4).map(|_| (r.next_u32() % 2) as u32).collect();
-                oc697_script(c, 0x0040_1df8, &reads);
-                for w in 0..16 {
-                    c.bus.write32(DATA + 0x6_0000 + 4 * w, r.next_u32());
-                }
-            },
-        );
-    }
 
     use crate::difftest::fakes::fake;
     use crate::difftest::fakes::hook;
@@ -13955,17 +13650,11 @@ pub(crate) mod tests {
     // -------------------------------------------------------------------
     // EAFile_CdInit
 
-    driven!(gen_ea_file_cd_init, ee::s14::f_003e4040__generated);
-
     // -------------------------------------------------------------------
     // EAFile_CdMountDisc
 
-    driven!(gen_ea_file_cd_mount_disc, ee::s14::f_003e3d78__generated);
-
     // -------------------------------------------------------------------
     // EAFile_CdIssueRead
-
-    driven!(gen_ea_file_cd_issue_read, ee::s14::f_003e3b00__generated);
 
     // -------------------------------------------------------------------
     // EAFile_CdShutdown

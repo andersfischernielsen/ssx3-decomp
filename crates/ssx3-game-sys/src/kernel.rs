@@ -901,7 +901,32 @@ fn dirty_rpc_alarm_handler_a(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// `libkernl_IntrHelperThread` (0x424aa0): never started (`libkernl_InitThreadHelper` creates
+/// no thread; the interrupt-context thread calls it served are gone with the kernel's threads).
+fn intr_helper_thread_a(c: &mut Cpu) {
+    let pc = c.pc;
+    halt(c, pc, "libkernl_IntrHelperThread: never started");
+}
+
+/// `SND_SifCmdHandler` (0x3c1578) as a function: the driver's user command 1 is handled by the
+/// native interrupt handler registered for this address (`sndlink::snd_user_cmd`); nothing calls
+/// the function itself.
+fn snd_sif_cmd_handler_a(c: &mut Cpu) {
+    let pc = c.pc;
+    halt(
+        c,
+        pc,
+        "SND_SifCmdHandler: runs as the native interrupt handler only",
+    );
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0042_4aa0,
+        intr_helper_thread_a,
+        "libkernl_IntrHelperThread",
+    ),
+    (0x003c_1578, snd_sif_cmd_handler_a, "SND_SifCmdHandler"),
     (0x0042_c7c8, init_alarm_a, "InitAlarm"),
     (0x0042_cbd0, init_exec_ps2_a, "InitExecPS2"),
     (

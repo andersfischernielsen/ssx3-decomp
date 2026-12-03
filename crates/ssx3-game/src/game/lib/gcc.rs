@@ -1588,11 +1588,6 @@ pub(crate) const CLOSE_R: Callee = Callee {
     f: ssx3_ee::s15::f_0041fb98,
 };
 
-pub(crate) const WAIT_SEMA: Callee = Callee {
-    addr: 0x0042_3de0,
-    f: ssx3_ee::s15::f_00423de0,
-};
-
 /// `int __sread(void *cookie, char *buf, int n)` (0x417948): `_read_r` on the
 /// stream's fd; on error clear flag 0x1000 in the stream flags, else advance
 /// the seek position by the bytes read.

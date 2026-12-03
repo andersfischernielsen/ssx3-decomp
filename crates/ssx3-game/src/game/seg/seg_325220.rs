@@ -63,10 +63,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0042_ab18, sce_sif_init_iop_heap, "sceSifInitIopHeap"),
     (0x0042_aba0, sce_sif_alloc_iop_heap, "sceSifAllocIopHeap"),
     (0x0042_4c50, i_wakeup_thread_signal, "iWakeupThread"),
-    (0x0042_4a20, i_enable_intc_wrapper, "iEnableIntc"),
-    (0x0042_4a40, i_disable_intc_wrapper, "iDisableIntc"),
-    (0x0042_4a60, i_enable_dmac_wrapper, "iEnableDmac"),
-    (0x0042_4a80, i_disable_dmac_wrapper, "iDisableDmac"),
     (
         0x0042_4ce8,
         i_rotate_thread_ready_queue,
@@ -1481,58 +1477,6 @@ pub fn i_wakeup_thread_signal(c: &mut Cpu) {
     unused_variables
 )]
 
-/// `_iEnableIntc` (0x423b40): the callee of `iEnableIntc`.
-pub(crate) const I_ENABLE_INTC: Callee = Callee {
-    addr: 0x0042_3b40,
-    f: ee::s15::f_00423b40,
-};
-
-/// `_iDisableIntc` (0x423b50): the callee of `iDisableIntc`.
-pub(crate) const I_DISABLE_INTC: Callee = Callee {
-    addr: 0x0042_3b50,
-    f: ee::s15::f_00423b50,
-};
-
-/// The shared shape of `iEnableIntc` and `iDisableIntc`: 8 cycles, a 16-byte
-/// frame holding `ra`, one call to the `_i*Intc` wrapper returning to `ret`,
-/// then the frame is popped and `ra` returned to. The callee unwinding leaves
-/// the frame as it is.
-pub(crate) fn forward_to_intc(c: &mut Cpu, callee: Callee, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        callee.call(c, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void iEnableIntc(void)` (0x424a20): forwards to `_iEnableIntc`, returning
-/// to 0x424a30.
-pub fn i_enable_intc_wrapper(c: &mut Cpu) {
-    forward_to_intc(c, I_ENABLE_INTC, 0x0042_4a30);
-}
-
-/// `void iDisableIntc(void)` (0x424a40): forwards to `_iDisableIntc`,
-/// returning to 0x424a50.
-pub fn i_disable_intc_wrapper(c: &mut Cpu) {
-    forward_to_intc(c, I_DISABLE_INTC, 0x0042_4a50);
-}
-
-/// `_iEnableDmac` (0x423b60), `_iDisableDmac` (0x423b70), `iSignalSema`
-/// (0x423dd0) and `_iSuspendThread` (0x423d20): the calls these bodies make.
-pub(crate) const KERNL_I_ENABLE_DMAC: Callee = Callee {
-    addr: 0x0042_3b60,
-    f: ee::s15::f_00423b60,
-};
-
-pub(crate) const KERNL_I_DISABLE_DMAC: Callee = Callee {
-    addr: 0x0042_3b70,
-    f: ee::s15::f_00423b70,
-};
-
 pub(crate) const KERNL_I_SIGNAL_SEMA: Callee = Callee {
     addr: 0x0042_3dd0,
     f: ee::s15::f_00423dd0,
@@ -1542,32 +1486,6 @@ pub(crate) const KERNL_I_SUSPEND_THREAD: Callee = Callee {
     addr: 0x0042_3d20,
     f: ee::s15::f_00423d20,
 };
-
-/// `iEnableDmac(void)` (0x424a60): `_iEnableDmac()` in a 0x10-byte frame.
-pub fn i_enable_dmac_wrapper(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        KERNL_I_ENABLE_DMAC.call(c, 0x0042_4a70)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `iDisableDmac(void)` (0x424a80): `_iDisableDmac()` in a 0x10-byte frame.
-pub fn i_disable_dmac_wrapper(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        KERNL_I_DISABLE_DMAC.call(c, 0x0042_4a90)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `int iRotateThreadReadyQueue(int priority)` (0x424ce8): queues a rotate
 /// request (kind 1) for `priority` in the interrupt helper's wake queue (header
@@ -2558,8 +2476,6 @@ pub(crate) mod tests {
         );
     }
 
-    driven!(sce_fs_init_generated_driven, ee::s15::f_00427a90__generated);
-
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
 
@@ -2644,32 +2560,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// The forwarding wrappers: the callee's trap is the one fake call; it
-    /// may unwind, in which case the wrapper returns without popping its frame.
-    #[test]
-    fn i_enable_intc_wrapper_matches() {
-        covered(
-            ee::s15::f_00424a20__generated,
-            i_enable_intc_wrapper,
-            200,
-            &|c: &mut Cpu, seed: u32| {
-                machine(c, seed, 7, 1);
-            },
-        );
-    }
-
-    #[test]
-    fn i_disable_intc_wrapper_matches() {
-        covered(
-            ee::s15::f_00424a40__generated,
-            i_disable_intc_wrapper,
-            200,
-            &|c: &mut Cpu, seed: u32| {
-                machine(c, seed, 8, 1);
-            },
-        );
-    }
-
     pub(crate) const SEEDS_2: u32 = 200;
 
     /// `D_00455170`: the helper queue is set up when it is non-zero.
@@ -2682,30 +2572,6 @@ pub(crate) mod tests {
 
     /// `D_0052B3A0`: the helper semaphore id.
     pub(crate) const QUEUE_SEMA: u32 = 0x0053_0000 - 0x4c60;
-
-    #[test]
-    fn i_enable_dmac_wrapper_matches() {
-        covered(
-            ee::s15::f_00424a60__generated,
-            i_enable_dmac_wrapper,
-            SEEDS_2,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x1596_0001, 1);
-            },
-        );
-    }
-
-    #[test]
-    fn i_disable_dmac_wrapper_matches() {
-        covered(
-            ee::s15::f_00424a80__generated,
-            i_disable_dmac_wrapper,
-            SEEDS_2,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x1596_0002, 1);
-            },
-        );
-    }
 
     #[test]
     fn i_rotate_thread_ready_queue_matches() {

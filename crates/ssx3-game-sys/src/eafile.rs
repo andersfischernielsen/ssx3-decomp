@@ -43,6 +43,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003e_55e0, adapt_wait_for_exit, "EAThread_WaitForExit"),
     (0x003e_5678, adapt_thread_exit, "EAThread_Exit"),
     (0x003e_4af0, adapt_timer_init, "EATimer_Init"),
+    (0x003e_5440, adapt_thread_is_current, "EAThread_IsCurrent"),
+    (
+        0x003e_5498,
+        adapt_thread_get_priority,
+        "EAThread_GetPriority",
+    ),
+    (
+        0x003e_5508,
+        adapt_thread_set_priority,
+        "EAThread_SetPriority",
+    ),
+    (0x003e_5580, adapt_thread_is_finished, "EAThread_IsFinished"),
+    (0x003e_3be0, adapt_cd_read_thread, "EAFile_CdReadThread"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -111,6 +124,11 @@ const TIMER_COMPARE: u32 = 0x0045_0de0;
 const TIMER_HANDLER_ID: u32 = 0x0045_0ddc;
 /// The main thread record: signature word and thread id.
 const MAIN_THREAD: u32 = 0x0045_0df8;
+/// The id of the thread the library treats as the current one (`EAThread_GetPriority` etc. with
+/// a null thread), and the flag that selected the interrupt-context kernel calls.
+const CURRENT_THREAD_ID: u32 = 0x0045_0dfc;
+/// The "thread id" a record holds for the calling thread (`-1`).
+const THREAD_SELF: u32 = 0xffff_ffff;
 /// The library mutex.
 const LIBRARY_MUTEX: u32 = 0x0051_ed88;
 /// `PS2T`: the thread record signature.
@@ -865,6 +883,68 @@ pub fn eatimer_init(c: &mut Cpu, hz: i32) -> Result<u32, Unwound> {
 }
 
 // ---------------------------------------------------------------------------
+// EAThread_IsCurrent / GetPriority / SetPriority / IsFinished, EAFile_CdReadThread (cluster n2).
+
+/// The priorities `EAThread_SetPriority` was given, by job id: the kernel's priority is gone and
+/// nothing schedules by it, so this is only what `EAThread_GetPriority` reports back.
+#[derive(Default)]
+pub struct ThreadPriorities {
+    by_id: std::collections::HashMap<u32, u32>,
+}
+
+/// The id a thread argument stands for: null is the library's current id word, `-1` the calling
+/// job, else the id in the record (`+4`).
+fn thread_id_of(c: &mut Cpu, thread: u32) -> u32 {
+    match thread {
+        0 => rw(c, CURRENT_THREAD_ID),
+        THREAD_SELF => (c.hooks.thread_id)(c),
+        t => rw(c, t.wrapping_add(4)),
+    }
+}
+
+/// `u32 EAThread_IsCurrent(thread)` (0x3e5440): nonzero when the caller runs on `thread` (null
+/// means the library's current id, `-1` the caller itself).
+pub fn ea_thread_is_current(c: &mut Cpu, thread: u32) -> u32 {
+    let me = (c.hooks.thread_id)(c);
+    (me == thread_id_of(c, thread)) as u32
+}
+
+/// `u32 EAThread_GetPriority(thread)` (0x3e5498): the priority last set for the thread (0 when
+/// none was: the kernel's priority word is gone).
+pub fn ea_thread_get_priority(c: &mut Cpu, thread: u32) -> u32 {
+    let id = thread_id_of(c, thread);
+    c.state::<ThreadPriorities>()
+        .by_id
+        .get(&id)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// `u32 EAThread_SetPriority(thread, prio)` (0x3e5508): remember the priority (no scheduler to
+/// tell); always 1.
+pub fn ea_thread_set_priority(c: &mut Cpu, thread: u32, prio: u32) -> u32 {
+    let id = thread_id_of(c, thread);
+    c.state::<ThreadPriorities>().by_id.insert(id, prio);
+    1
+}
+
+/// `u32 EAThread_IsFinished(thread)` (0x3e5580): the record's job id is 0 when the job never
+/// started (finished); a job that exists runs or waits (not finished). A job that returned is
+/// not noticed: nothing asks for it in a normal run.
+pub fn ea_thread_is_finished(c: &mut Cpu, thread: u32) -> u32 {
+    (rw(c, thread.wrapping_add(4)) == 0) as u32
+}
+
+/// `void EAFile_CdReadThread()`: the CD read thread's body. It is not started any more (the
+/// semaphore it waited on is gone), so reaching it halts.
+pub fn ea_file_cd_read_thread(c: &mut Cpu) {
+    halt(
+        c,
+        "EAFile_CdReadThread: never started (the CD reads are native)",
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Register adapters (what the override table installs).
 
 fn adapt_cd_init(c: &mut Cpu) {
@@ -960,6 +1040,39 @@ fn adapt_thread_exit(c: &mut Cpu) {
 fn adapt_timer_init(c: &mut Cpu) {
     let hz = arg(c, 0) as i32;
     guest_ret(c, |c| eatimer_init(c, hz).map(Some));
+}
+
+fn adapt_thread_is_current(c: &mut Cpu) {
+    let t = arg(c, 0);
+    let v = ea_thread_is_current(c, t);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn adapt_thread_get_priority(c: &mut Cpu) {
+    let t = arg(c, 0);
+    let v = ea_thread_get_priority(c, t);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn adapt_thread_set_priority(c: &mut Cpu) {
+    let (t, p) = (arg(c, 0), arg(c, 1));
+    let v = ea_thread_set_priority(c, t, p);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn adapt_thread_is_finished(c: &mut Cpu) {
+    let t = arg(c, 0);
+    let v = ea_thread_is_finished(c, t);
+    set_ret(c, v);
+    ret(c);
+}
+
+/// Halts, leaving the machine as `fatal` left it.
+fn adapt_cd_read_thread(c: &mut Cpu) {
+    ea_file_cd_read_thread(c);
 }
 
 // ---------------------------------------------------------------------------
@@ -1641,6 +1754,122 @@ mod tests {
         halts(adapt_thread_destroy, 0x003e_51a0, "EAThread_Destroy");
         halts(adapt_wait_for_exit, 0x003e_55e0, "EAThread_WaitForExit");
         halts(adapt_thread_exit, 0x003e_5678, "EAThread_Exit");
+        halts(adapt_cd_read_thread, 0x003e_3be0, "EAFile_CdReadThread");
+    }
+
+    // -- EAThread_IsCurrent, GetPriority, SetPriority, IsFinished (cluster n2) -------------------
+
+    fn tid1(_: &mut Cpu) -> u32 {
+        1
+    }
+
+    /// A thread argument: null, `-1` or a record at `DATA + 0x400` whose id word is the caller's
+    /// (1, as the map answers `GetThreadId`) or another; the library's id word likewise.
+    fn thread_arg(c: &mut Cpu, seed: u32, r: &mut Rng) {
+        c.hooks.thread_id = tid1;
+        c.bus.write32(
+            DATA + 0x404,
+            if seed / 3 % 2 == 0 { 1 } else { r.next_u32() },
+        );
+        c.bus.write32(
+            CURRENT_THREAD_ID,
+            if seed / 6 % 2 == 0 { 1 } else { r.next_u32() },
+        );
+        c.bus.write32(0x0045_0de4, seed / 12 % 2);
+        c.g[A0][0] = match seed % 3 {
+            0 => 0,
+            1 => 0xffff_ffff,
+            _ => (DATA + 0x400) as u64,
+        };
+    }
+
+    /// Null (the library's id word), `-1` (answers 1) and a record; equal and unequal ids;
+    /// both interrupt-flag values (the old body picked kernel calls by it, all dropped).
+    #[test]
+    fn thread_is_current_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003e5440__generated,
+            adapt_thread_is_current,
+            48,
+            &|c, seed| {
+                let mut r = base(c, seed, 0x3e5440, 0x003e_5440);
+                thread_arg(c, seed, &mut r);
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// The old body reads the status block of the dropped `ReferThreadStatus` (the stack word
+    /// `sp - 0x28`): the fixture holds 0, the priority nothing set.
+    #[test]
+    fn thread_get_priority_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003e5498__generated,
+            adapt_thread_get_priority,
+            48,
+            &|c, seed| {
+                let mut r = base(c, seed, 0x3e5498, 0x003e_5498);
+                thread_arg(c, seed, &mut r);
+                // The machine's stack pointer is `SP`; the old frame is 0x40 bytes.
+                c.bus.write32(SP - 0x40 + 0x18, 0);
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Null, `-1`, a record, both interrupt-flag values: the priority change is dropped, the
+    /// answer is 1.
+    #[test]
+    fn thread_set_priority_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003e5508__generated,
+            adapt_thread_set_priority,
+            48,
+            &|c, seed| {
+                let mut r = base(c, seed, 0x3e5508, 0x003e_5508);
+                thread_arg(c, seed, &mut r);
+                c.g[A1][0] = r.next_u32() as u64;
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// A job that never started (id 0: status 0, finished) and one that exists (the old body
+    /// reads status 2, waiting: not finished); both interrupt-flag values. A dead status
+    /// (bit 4) is not reached: no job reports it.
+    #[test]
+    fn thread_is_finished_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003e5580__generated,
+            adapt_thread_is_finished,
+            32,
+            &|c, seed| {
+                let mut r = base(c, seed, 0x3e5580, 0x003e_5580);
+                let id = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
+                c.bus.write32(DATA + 0x404, id);
+                c.bus.write32(0x0045_0de4, seed / 2 % 2);
+                c.g[A0][0] = (DATA + 0x400) as u64;
+                c.bus.write32(SP - 0x40, if id == 0 { 0 } else { 2 });
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Typed only: a priority comes back for the thread it was set on, per id.
+    #[test]
+    fn thread_priority_roundtrip() {
+        let mut c = crate::difftest::fresh();
+        c.hooks.thread_id = tid1;
+        c.bus.write32(DATA + 0x404, 5);
+        assert_eq!(ea_thread_get_priority(&mut c, DATA + 0x400), 0);
+        assert_eq!(ea_thread_set_priority(&mut c, DATA + 0x400, 0x63), 1);
+        assert_eq!(ea_thread_set_priority(&mut c, THREAD_SELF, 0x61), 1);
+        assert_eq!(ea_thread_get_priority(&mut c, DATA + 0x400), 0x63);
+        assert_eq!(ea_thread_get_priority(&mut c, THREAD_SELF), 0x61);
     }
 
     // -- EATimer_Init -------------------------------------------------------------------------

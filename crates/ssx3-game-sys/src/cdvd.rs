@@ -1116,7 +1116,19 @@ fn a_alarm_handler(c: &mut Cpu) {
 ///
 /// Left as it is: `libcdvd_CallbackThread` (0x4009a8), the inert thread entry (never created; its
 /// body goes when the old bodies are deleted).
+/// `libcdvd_CallbackThread` (0x4009a8): never started (`sceCdInitEeCB` creates no thread; the
+/// callback runs in `libcdvd_CallbackCmdHandler`).
+fn a_callback_thread(c: &mut Cpu) {
+    let pc = c.pc;
+    (c.hooks.fatal)(
+        c,
+        pc,
+        "libcdvd_CallbackThread: never started (the callback runs in the handler)",
+    );
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0040_09a8, a_callback_thread, "libcdvd_CallbackThread"),
     (
         0x0040_0810,
         a_alarm_handler as GuestFn,

@@ -472,6 +472,35 @@ fn wait_frame_adapter(c: &mut Cpu) {
     );
 }
 
+/// `PS2ExecMan_v06` (0x320b08): the calling thread's id (`GetThreadId`).
+pub fn ps2_exec_man_v06(c: &mut Cpu) -> u32 {
+    (c.hooks.thread_id)(c)
+}
+
+fn v06_adapter(c: &mut Cpu) {
+    let id = ps2_exec_man_v06(c);
+    abi::set_ret(c, id);
+    ret(c);
+}
+
+/// `ssx_PowerOffThread` (0x3198a0) is only started by `ssx_InstallPowerOffHandler` after it found
+/// the `dev9` module, which halts first: no job is registered for it.
+fn power_off_thread_adapter(c: &mut Cpu) {
+    halt_runs_as_job(
+        c,
+        "ssx_PowerOffThread never started: no power-off thread is created (dev9 path halts)",
+    );
+}
+
+/// `ssx_PowerOffSignalSema` (0x319910) is the power-off callback whose semaphore the thread
+/// above waits on; neither exists.
+fn power_off_signal_sema_adapter(c: &mut Cpu) {
+    halt_runs_as_job(
+        c,
+        "ssx_PowerOffSignalSema never called: the power-off callback is not installed",
+    );
+}
+
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_a6d8, init_adapter, "PS2ExecMan_Init"),
@@ -505,6 +534,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "PS2ExecMan_WorkerThread",
     ),
     (0x0031_aa58, wait_frame_adapter, "PS2ExecMan_WaitFrame"),
+    (0x0032_0b08, v06_adapter, "PS2ExecMan_v06"),
+    (0x0031_98a0, power_off_thread_adapter, "ssx_PowerOffThread"),
+    (
+        0x0031_9910,
+        power_off_signal_sema_adapter,
+        "ssx_PowerOffSignalSema",
+    ),
 ];
 
 // -- Tests -------------------------------------------------------------------------------------
@@ -790,6 +826,40 @@ mod tests {
         assert_eq!(c.lw(THIS + SHUTDOWN) as u32, 1);
         assert_eq!(c.state::<ExecSync>().job, 2);
         assert_eq!(c.state::<ExecSync>().vsync, 2);
+    }
+
+    fn tid1(_: &mut Cpu) -> u32 {
+        1
+    }
+
+    /// `GetThreadId` is answered `1` on the old side (`kernel_map`), by the hook on the typed one.
+    #[test]
+    fn v06_matches() {
+        boundary_mapped(
+            ee::s10::f_00320b08__generated,
+            v06_adapter,
+            4,
+            &|c, seed| {
+                world(c, seed, 0x320b08);
+                c.hooks.thread_id = tid1;
+            },
+            exec_map,
+            &[],
+        );
+        let mut c = crate::difftest::fresh();
+        c.hooks.thread_id = tid1;
+        assert_eq!(ps2_exec_man_v06(&mut c), 1);
+    }
+
+    #[test]
+    fn power_off_adapters_halt() {
+        let mut c = crate::difftest::fresh();
+        c.hooks.fatal = count_fatal;
+        let before = fatals();
+        power_off_thread_adapter(&mut c);
+        assert_eq!(fatals(), before + 1);
+        power_off_signal_sema_adapter(&mut c);
+        assert_eq!(fatals(), before + 2);
     }
 
     #[test]

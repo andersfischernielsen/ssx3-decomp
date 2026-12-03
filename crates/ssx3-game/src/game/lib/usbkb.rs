@@ -69,8 +69,6 @@ pub(crate) mod callee {
         f: ee::s15::libusbkb_CnvKeypadCode,
     };
 
-    pub(crate) use crate::game::lib::gcc::WAIT_SEMA;
-
     pub(super) use crate::game::lib::sif::callee::PRINTF;
 
     /// `libusbkb_ConvertKeyCodes` (`0x0040_d118`).

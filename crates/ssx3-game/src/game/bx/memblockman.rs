@@ -6,10 +6,8 @@ use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
-use crate::call::tail_wrapper;
 use crate::call::Callee;
 use crate::call::Frame;
-use crate::call::Target;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::ai::rider::gp_at;
@@ -93,18 +91,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ps2_exec_man_forward_slot12,
         "PS2ExecMan_ForwardSlot12",
     ),
-    (0x0032_0b08, ps2_exec_man_v06, "PS2ExecMan_v06"),
     (0x0025_6088, ssx_load_net_gui_elf, "ssx_LoadNetGuiElf"),
     (0x0031_9610, ssx_iop_init, "ssx_IopInit"),
     (0x0031_9790, ssx_unload_iop_module, "ssx_UnloadIopModule"),
     (0x0031_9800, ssx_exit_msif_rpc, "ssx_ExitMsifRpc"),
     (0x0031_9820, ssx_iop_reboot, "ssx_IopReboot"),
-    (0x0031_98a0, ssx_power_off_thread, "ssx_PowerOffThread"),
-    (
-        0x0031_9910,
-        ssx_power_off_signal_sema,
-        "ssx_PowerOffSignalSema",
-    ),
     (0x0031_a308, vu0_save_context, "VU0_SaveContext"),
     (0x0031_a3c0, vu0_restore_context, "VU0_RestoreContext"),
     (0x0031_abc0, ps2_exec_man_v07_0031abc0, "PS2ExecMan_v07"),
@@ -144,8 +135,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::movie::movieplayer::callee::POOL512_FREE;
     pub(crate) use crate::game::movie::movieplayer::callee::POOL64_FREE;
     pub(crate) use crate::game::movie::movieplayer::callee::POOL8_FREE;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::APP_VSYNC_CALLBACK;
 }
 
 // ---------------------------------------------------------------------------
@@ -173,10 +162,7 @@ pub(crate) mod pool {
 pub(crate) mod g {}
 
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
-pub(crate) mod table {
-
-    pub(crate) use crate::game::ai::computer::table::WAKEUP_THREAD;
-}
+pub(crate) mod table {}
 
 /// `int MEM_GetHeapBlockOverhead(MEMHeap *heap, uint bucket)` (0x252960):
 /// index the 64-entry table at 0x4d2438 and return the overhead at +0x30 of
@@ -631,35 +617,6 @@ pub fn mem_init(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `PS2ExecMan_VSyncThread` as a kernel task (`ssx3_ee_rt::task::TaskSpec`): the
-/// semaphore its loop waits on (`this + 0x4034`) and one pass of the loop, from
-/// the wait's return (0x31ac30): the vsync callback, or, once the shutdown flag
-/// at `+0x20` is set, the exit path (wake the thread at `+0x10`, then sleep for
-/// good: the task ends).
-pub const VSYNC_TASK: ssx3_ee_rt::task::TaskSpec = ssx3_ee_rt::task::TaskSpec {
-    sema: |c, this| c.bus.read32(this + 0x4034) as i32,
-    run: vsync_task_pass,
-};
-
-fn vsync_task_pass(c: &mut Cpu, this: u32) -> bool {
-    c.cycles += 3;
-    c.g[S0][0] = sx(this);
-    if c.bus.read32(this + 0x20) == 0 {
-        c.cycles += 2;
-        c.g[A0][0] = sx(this);
-        if callee::APP_VSYNC_CALLBACK.call(c, 0x0031_ac28).is_err() {
-            return true;
-        }
-        c.cycles += 2;
-        true
-    } else {
-        c.cycles += 8;
-        c.g[A0][0] = c.lw(this + 0x10);
-        let _ = call_ptr(c, table::WAKEUP_THREAD, 0x0031_ac44);
-        false
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1185,12 +1142,6 @@ pub fn ps2_exec_man_forward_slot12(c: &mut Cpu) {
     })
 }
 
-/// `int PS2ExecMan_v06(void)` (0x320b08): return the calling thread's id
-/// through the kernel's `GetThreadId`.
-pub fn ps2_exec_man_v06(c: &mut Cpu) {
-    tail_wrapper(c, None, Target::Table(0x0042_3c90), 0x0032_0b18);
-}
-
 /// `VU0_RestoreContext(ctx)` (0x0031a3c0): reloads VU0 from a context record
 /// (the mirror of [`vu0_save_context`]). vi22 and vi18 come from +0x208 and
 /// +0x20c, vf1..vf6 from +0x1f0 (through ACC) and +0x00..+0x50, then
@@ -1511,88 +1462,9 @@ pub fn ssx_iop_reboot(c: &mut Cpu) {
 // 0x003198a0 ssx_PowerOffThread
 // ---------------------------------------------------------------------------
 
-/// `void ssx_PowerOffThread(int sema)` (0x3198a0): the power-off thread.
-/// Waits on `sema`, then polls `sceDevctl` (disc tray) until it answers
-/// non-negative, clears the status word at `sp` and calls `sceCdPowerOff`
-/// until that word stays zero, then starts over. The generated tail that
-/// signals the power-off semaphore is unreachable (its condition is always
-/// true), so it is not ported. Never returns.
-pub fn ssx_power_off_thread(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, 16, 0x30);
-        frame.save(c, 17, 0x20);
-        c.g[S0][0] = 0x4a0000;
-        frame.save_ra(c, 0x10);
-        c.g[S1][0] = c.g[A0][0];
-        'disc: loop {
-            // WaitSema(sema)
-            c.cycles += 4;
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, 0x0042_3de0, 0x0031_98c0)?;
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x3ea8));
-            'devctl: loop {
-                // sceDevctl(...)
-                c.cycles += 8;
-                c.g[A1][0] = 0x4402;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.g[T0][0] = 0;
-                c.g[T1][0] = 0;
-                call_ptr(c, 0x0042_a538, 0x0031_98e0)?;
-                let busy = (c.g[V0][0] as i64) < 0;
-                c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x3ea8));
-                if busy {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0031_98c8);
-                    }
-                    continue 'devctl;
-                }
-                c.cycles += 2;
-                let status = sp(c);
-                c.sw(status, 0);
-                'poweroff: loop {
-                    // sceCdPowerOff(sp)
-                    c.cycles += 4;
-                    c.g[A0][0] = c.g[SP][0];
-                    call_ptr(c, 0x0040_2398, 0x0031_98f8)?;
-                    let old_zero = c.g[V0][0] == 0;
-                    let status = sp(c);
-                    c.g[V0][0] = c.lw(status);
-                    if old_zero {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x0031_98f0);
-                        }
-                        continue 'poweroff;
-                    }
-                    c.cycles += 2;
-                    if c.g[V0][0] != 0 {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x0031_98f0);
-                        }
-                        continue 'poweroff;
-                    }
-                    c.cycles += 2;
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0031_98b8);
-                    }
-                    continue 'disc;
-                }
-            }
-        }
-    })
-}
-
 // ---------------------------------------------------------------------------
 // 0x00319910 ssx_PowerOffSignalSema
 // ---------------------------------------------------------------------------
-
-/// `void ssx_PowerOffSignalSema(int sema)` (0x319910): forwards to
-/// `SignalSema` (0x423dd0) with the same argument and returns its result.
-pub fn ssx_power_off_signal_sema(c: &mut Cpu) {
-    tail_wrapper(c, None, Target::Table(0x0042_3dd0), 0x0031_9920)
-}
 
 // ---------------------------------------------------------------------------
 // 0x0031ab30 PS2ExecMan_RunCallbackSync
@@ -2308,8 +2180,6 @@ pub(crate) mod tests {
         r
     }
 
-    use crate::difftest::check_paths;
-
     use crate::difftest::require_paths;
 
     pub(crate) use crate::game::mem::memstd::tests::norm_miss;
@@ -2530,78 +2400,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Gate for the `WaitSema` / `GetThreadId` fakes below: the syscalls run
-    /// for real unless a test plants this magic word.
-    pub(crate) const CTRL: u32 = DATA + 0x1f00;
-
-    pub(crate) const MAGIC: u32 = 0x5711_5e4d;
-
-    pub(crate) static PREV_WAIT_SEMA: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static PREV_GET_THREAD_ID: AtomicUsize = AtomicUsize::new(0);
-
-    /// The fake kernel call: log the call like `fakes::fake_call` (so the
-    /// strict-args check sees the wrapper's call arguments), then pin the
-    /// cost to the real syscall's 4 cycles — the fake's hash-based cost
-    /// would otherwise make the wrapper's cycle total seed-varying.
-    pub(crate) fn fake_kernel_call(c: &mut Cpu, addr: u32) {
-        let before = c.cycles;
-        fakes::fake_call(c, addr);
-        c.cycles = before + 4;
-    }
-
-    pub(crate) fn fake_wait_sema(c: &mut Cpu) {
-        if c.bus.read32(CTRL) != MAGIC {
-            return fakes::fall_back(c, &PREV_WAIT_SEMA, ee::s15::f_00423de0__generated);
-        }
-        fake_kernel_call(c, 0x0042_3de0);
-    }
-
-    pub(crate) fn fake_get_thread_id(c: &mut Cpu) {
-        if c.bus.read32(CTRL) != MAGIC {
-            return fakes::fall_back(c, &PREV_GET_THREAD_ID, ee::s15::f_00423c90__generated);
-        }
-        fake_kernel_call(c, 0x0042_3c90);
-    }
-
-    pub(crate) fn install_kernel_fakes() {
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00423DE0),
-            fake_wait_sema,
-            &PREV_WAIT_SEMA,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00423C90),
-            fake_get_thread_id,
-            &PREV_GET_THREAD_ID,
-        );
-    }
-
-    /// `PS2ExecMan_v06`: the fake `GetThreadId` returns a hash `V0`.
-    #[test]
-    fn ps2_exec_man_v06_matches() {
-        check_paths(
-            ee::s10::f_00320b08__generated,
-            ps2_exec_man_v06,
-            300,
-            &[11],
-            &|c, seed| {
-                machine(c, seed, 0x0032_0b08, 0);
-                install_kernel_fakes();
-                c.bus.write32(CTRL, MAGIC);
-                c.pc = 0x0032_0b08;
-            },
-        );
-    }
-
     use crate::difftest::fill;
 
-    pub(crate) use crate::game::bx::ps2main::tests::oc1579_install;
-    pub(crate) use crate::game::bx::ps2main::tests::oc1579_machine;
-    pub(crate) use crate::game::bx::ps2main::tests::BUSY;
-
-    pub(crate) use crate::game::bx::ps2main::tests::POWER_RET;
-    pub(crate) use crate::game::bx::ps2main::tests::POWER_STATUS;
     pub(crate) use crate::game::dirtysock::dnasauth::tests::install_all;
 
     pub(crate) use crate::game::dirtysock::dnasauth::tests::open_gates;
@@ -2936,39 +2736,6 @@ pub(crate) mod tests {
                 c.pc = 0x0031_9820;
                 c.g[A0][0] = (DATA + 0x400) as u64;
                 schedule(c, &mut r, seed, 0x0031_9820)
-            },
-        );
-    }
-
-    #[test]
-    fn ssx_power_off_thread_matches() {
-        oc1579_install();
-        check(
-            ee::s10::f_003198a0__generated,
-            ssx_power_off_thread,
-            200,
-            &|c, seed| {
-                oc1579_machine(c, seed, 0x1579_0001, 8);
-                c.g[A0][0] = sx(DATA + 0x100);
-                // Unwind within the first calls: the poll loops never end otherwise.
-                c.bus.write32(fakes::LOG_UNWIND_AT, seed % 8);
-                c.bus.write32(BUSY, (seed / 8 % 3 == 0) as u32);
-                c.bus.write32(POWER_STATUS, seed / 3 % 2);
-                c.bus.write32(POWER_RET, seed / 5 % 2);
-            },
-        );
-    }
-
-    #[test]
-    fn ssx_power_off_signal_sema_matches() {
-        oc1579_install();
-        check(
-            ee::s10::f_00319910__generated,
-            ssx_power_off_signal_sema,
-            100,
-            &|c, seed| {
-                oc1579_machine(c, seed, 0x1579_0002, 2);
-                c.g[A0][0] = sx(DATA + 0x100);
             },
         );
     }

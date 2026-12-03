@@ -423,6 +423,9 @@ pub fn start_main_thread(c: &mut Cpu, entry: u32, argc: u32, argv: u32) {
     m!(c).hw.vu1.vf[0][3] = 0x3F80_0000;
     if let Some(job) = thread_job(entry) {
         start_main_job(c, job);
+    } else {
+        // Guest code driven directly on the host stack (a unit test) runs as the boot thread.
+        m!(c).kernel.current = 1;
     }
 }
 

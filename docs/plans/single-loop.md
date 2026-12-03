@@ -74,12 +74,20 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 `run_handler`), nested guest calls for the DMA kick (`run_guest`), the boot thread's stack and
 heap (`InitMainThread`, `InitHeap`, `EndOfHeap`) and the syscalls that are hardware or firmware
 settings (`SetGsCrt`, `GsPutIMR`, `SetVSyncFlag`, the SIF registers, the OSD configuration,
-`FlushCache` as a no-op). Uncovered paths that halt with a message: the online stack
-(`DirtyRpc_Startup` when the IOP answers, `ssx_InstallPowerOffHandler` with `dev9` loaded), a USB
-keyboard that is present (its handler 0x40cf88 has no native version), `libcdvd`/`libmc` delay
-spins and `sceSifRpc` resends (they waited on alarms), `EAThread_Destroy`/`WaitForExit`/`Exit`,
-a callback wait of `PS2ExecMan_RunCallbackSync` with no count, the `SSX3_NATIVE_KICK=0` and
-emulated-GS kick paths.
+`FlushCache` as a no-op). No register-level function calls a removed service any more
+(`python3 tools/kernel_users.py` lists those that do; the tail went in a second cluster: the
+EAThread queries, the SIF multi-thread RPC and `sceSifRpcLoop`, the interrupt-context mask
+wrappers, the libmpeg IPU transfer and its DMAC handler, `PS2ExecMan_v06`, the DirtyRpc reply
+pump). Uncovered paths that halt with a message: the online stack (`DirtyRpc_Startup` when the
+IOP answers, `DirtyRpc_Send`, `ssx_InstallPowerOffHandler` with `dev9` loaded and its power-off
+thread), a USB keyboard that is present (its handler 0x40cf88 has no native version), the
+`libcdvd`/`libmc` delay spins and `sceSifRpc` resends (they waited on alarms),
+`EAThread_Destroy`/`WaitForExit`/`Exit`, `sceSifRpcLoop` with an empty queue, an m-RPC packet
+reply that has not arrived, a callback wait of `PS2ExecMan_RunCallbackSync` with no count, the
+never-started thread bodies (`libcdvd_CallbackThread`, `EAFile_CdReadThread`,
+`libkernl_IntrHelperThread`, the DMA kick thread), and the `SSX3_NATIVE_KICK=0` and
+emulated-GS kick paths. The generated reference code still makes the removed calls: the test
+machine answers them as the old kernel answered a test (`difftest::reference_syscall`).
 
 Next: the interrupt routing and the remaining syscalls become typed calls of the hardware model
 (the hardware milestone); the register-level SND pass (`FlushCache`) is typed with the SND library.

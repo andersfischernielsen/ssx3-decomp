@@ -129,10 +129,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ea_thread_destroy_thunk,
         "EAThread_DestroyThunk",
     ),
-    (0x003e_5440, ea_thread_is_current, "EAThread_IsCurrent"),
-    (0x003e_5498, ea_thread_get_priority, "EAThread_GetPriority"),
-    (0x003e_5508, ea_thread_set_priority, "EAThread_SetPriority"),
-    (0x003e_5580, ea_thread_is_finished, "EAThread_IsFinished"),
     (
         0x003e_57d0,
         ea_timer_clear_callbacks,
@@ -251,11 +247,6 @@ pub(crate) mod callee {
 /// stubs, called through the function table).
 pub(crate) mod kernel {
     pub(crate) const REMOVE_INTC_HANDLER: u32 = 0x0042_3aa0;
-    pub(crate) const CHANGE_THREAD_PRIORITY: u32 = 0x0042_3c30;
-    pub(crate) const I_CHANGE_THREAD_PRIORITY: u32 = 0x0042_3c40;
-    pub(crate) const GET_THREAD_ID: u32 = 0x0042_3c90;
-    pub(crate) const REFER_THREAD_STATUS: u32 = 0x0042_3ca0;
-    pub(crate) const I_REFER_THREAD_STATUS: u32 = 0x0042_3cb0;
     pub(crate) const DISABLE_INTC: u32 = 0x0042_4880;
 }
 
@@ -3690,115 +3681,6 @@ pub fn ea_thread_destroy_thunk(c: &mut Cpu) {
     );
 }
 
-/// `u32 EAThread_IsCurrent(thread)` (0x3e5440): nonzero when the
-/// caller runs on `thread` (or `thread` is null, matching anyone).
-pub fn ea_thread_is_current(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[RA][0] = sx(0x003e_5454);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, kernel::GET_THREAD_ID, 0x003e_5454)?;
-        let this = c.g[S0][0] != 0;
-        c.g[A0][0] = c.g[V0][0];
-        'b_3e5484: {
-            'b_3e547c: {
-                'b_3e5468: {
-                    if this {
-                        break 'b_3e5468;
-                    }
-                    c.cycles += 3;
-                    c.g[V1][0] = EA_DATA_HI;
-                    c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xdfc));
-                    break 'b_3e547c;
-                }
-                c.cycles += 4;
-                c.g[V0][0] = 0xffffffffffff0000;
-                c.g[V0][0] = c.g[V0][0] | 0xffff;
-                if c.g[S0][0] == c.g[V0][0] {
-                    c.g[V0][0] = 0x1;
-                    break 'b_3e5484;
-                }
-                c.cycles += 1;
-                c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-                break 'b_3e547c;
-            }
-            c.cycles += 2;
-            c.g[V0][0] = c.g[A0][0] ^ c.g[V0][0];
-            c.g[V0][0] = (c.g[V0][0] < 0x1) as u64;
-            break 'b_3e5484;
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `u32 EAThread_GetPriority(thread)` (0x3e5498): priority of the
-/// thread, or of the caller when `thread` is null.
-pub fn ea_thread_get_priority(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 3;
-        let frame = Frame::open(c, 0x40);
-        let given = c.g[A0][0] != 0;
-        frame.save_ra(c, 0x30);
-        'b_3e54cc: {
-            'b_3e54b0: {
-                if given {
-                    break 'b_3e54b0;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = EA_DATA_HI;
-                c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xdfc));
-                break 'b_3e54cc;
-            }
-            c.cycles += 4;
-            c.g[V0][0] = 0xffffffffffff0000;
-            c.g[V0][0] = c.g[V0][0] | 0xffff;
-            if c.g[A0][0] != c.g[V0][0] {
-                c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x4));
-                break 'b_3e54cc;
-            }
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x003e_54c8);
-            call_ptr(c, kernel::GET_THREAD_ID, 0x003e_54c8)?;
-            c.g[A0][0] = c.g[V0][0];
-            break 'b_3e54cc;
-        }
-        'b_3e54f8: {
-            'b_3e54ec: {
-                c.cycles += 4;
-                c.g[V0][0] = EA_DATA_HI;
-                c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xde4));
-                let no_main = c.g[V1][0] == 0;
-                if no_main {
-                    break 'b_3e54ec;
-                }
-                c.cycles += 4;
-                c.g[RA][0] = sx(0x003e_54e4);
-                c.g[A1][0] = c.g[SP][0];
-                call_ptr(c, kernel::I_REFER_THREAD_STATUS, 0x003e_54e4)?;
-                c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x18));
-                break 'b_3e54f8;
-            }
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x003e_54f4);
-            c.g[A1][0] = c.g[SP][0];
-            call_ptr(c, kernel::REFER_THREAD_STATUS, 0x003e_54f4)?;
-            c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x18));
-            break 'b_3e54f8;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void EATimer_ClearCallbacks()` (0x3e57d0): drop all timer
 /// callbacks.
 pub fn ea_timer_clear_callbacks(c: &mut Cpu) {
@@ -3876,132 +3758,6 @@ pub fn ea_timer_remove_callback(c: &mut Cpu) {
         }
         c.cycles += 2;
         let t = c.g[RA][0] as u32;
-        c.pc = t;
-        Ok(())
-    })
-}
-
-/// `void EAThread_SetPriority(thread, prio)` (0x3e5508): change the
-/// thread's priority (own thread when null).
-pub fn ea_thread_set_priority(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let given = c.g[A0][0] != 0;
-        c.g[S0][0] = c.g[A1][0];
-        'b_3e5544: {
-            'b_3e5528: {
-                if given {
-                    break 'b_3e5528;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = EA_DATA_HI;
-                c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xdfc));
-                break 'b_3e5544;
-            }
-            c.cycles += 4;
-            c.g[V0][0] = 0xffffffffffff0000;
-            c.g[V0][0] = c.g[V0][0] | 0xffff;
-            if c.g[A0][0] != c.g[V0][0] {
-                c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x4));
-                break 'b_3e5544;
-            }
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x003e_5540);
-            call_ptr(c, kernel::GET_THREAD_ID, 0x003e_5540)?;
-            c.g[A0][0] = c.g[V0][0];
-            break 'b_3e5544;
-        }
-        'b_3e5570: {
-            'b_3e5564: {
-                c.cycles += 4;
-                c.g[V0][0] = EA_DATA_HI;
-                c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xde4));
-                let no_main = c.g[V1][0] == 0;
-                if no_main {
-                    break 'b_3e5564;
-                }
-                c.cycles += 4;
-                c.g[RA][0] = sx(0x003e_555c);
-                c.g[A1][0] = c.g[S0][0];
-                call_ptr(c, kernel::I_CHANGE_THREAD_PRIORITY, 0x003e_555c)?;
-                frame.restore(c, S0, 0x10);
-                break 'b_3e5570;
-            }
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x003e_556c);
-            c.g[A1][0] = c.g[S0][0];
-            call_ptr(c, kernel::CHANGE_THREAD_PRIORITY, 0x003e_556c)?;
-            frame.restore(c, S0, 0x10);
-            break 'b_3e5570;
-        }
-        c.cycles += 4;
-        c.g[V0][0] = 0x1;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `u32 EAThread_IsFinished(thread)` (0x3e5580): nonzero once the
-/// thread is done (a live thread reports its status word).
-pub fn ea_thread_is_finished(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x40);
-        c.g[V1][0] = EA_DATA_HI;
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xde4));
-        let no_main = c.g[V0][0] == 0;
-        frame.save_ra(c, 0x30);
-        'b_3e55b8: {
-            'b_3e55a8: {
-                if no_main {
-                    break 'b_3e55a8;
-                }
-                c.cycles += 5;
-                c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x4));
-                c.g[RA][0] = sx(0x003e_55a0);
-                c.g[A1][0] = c.g[SP][0];
-                call_ptr(c, kernel::I_REFER_THREAD_STATUS, 0x003e_55a0)?;
-                c.g[V1][0] = c.lw(c.g[SP][0] as u32);
-                break 'b_3e55b8;
-            }
-            c.cycles += 4;
-            c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x4));
-            c.g[RA][0] = sx(0x003e_55b4);
-            c.g[A1][0] = c.g[SP][0];
-            call_ptr(c, kernel::REFER_THREAD_STATUS, 0x003e_55b4)?;
-            c.g[V1][0] = c.lw(c.g[SP][0] as u32);
-            break 'b_3e55b8;
-        }
-        'b_3e55d4: {
-            'b_3e55cc: {
-                c.cycles += 3;
-                c.g[V0][0] = c.g[V1][0] & 0x10;
-                let dead = c.g[V0][0] != 0;
-                c.g[A0][0] = 0;
-                if dead {
-                    break 'b_3e55cc;
-                }
-                c.cycles += 2;
-                let live = c.g[V1][0] != 0;
-                c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x30));
-                if live {
-                    break 'b_3e55d4;
-                }
-                break 'b_3e55cc;
-            }
-            c.cycles += 2;
-            c.g[A0][0] = 0x1;
-            c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x30));
-            break 'b_3e55d4;
-        }
-        c.cycles += 3;
-        c.g[V0][0] = c.g[A0][0];
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
         c.pc = t;
         Ok(())
     })
@@ -5586,8 +5342,6 @@ pub(crate) mod tests {
         );
     }
 
-    driven!(gen_ea_thread_destroy, ee::s14::f_003e51a0__generated);
-
     driven!(gen_ea_thread_destroy_thunk, ee::s14::f_003e5268__generated);
 
     driven!(hand_ea_thread_destroy_thunk, ea_thread_destroy_thunk);
@@ -5610,159 +5364,13 @@ pub(crate) mod tests {
         );
     }
 
-    driven!(gen_ea_thread_exit, ee::s14::f_003e5678__generated);
-
     driven!(gen_ea_thread_get_priority, ee::s14::f_003e5498__generated);
-
-    driven!(hand_ea_thread_get_priority, ea_thread_get_priority);
-
-    /// Null, self and explicit threads; live and dead main slots.
-    #[test]
-    fn ea_thread_get_priority_matches() {
-        check(
-            gen_ea_thread_get_priority,
-            hand_ea_thread_get_priority,
-            48,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3e_5498, 0);
-                zero_block(c, DATA + 0x500, 8);
-                c.bus.write32(DATA + 0x504, 0x14);
-                c.bus.write32(0x0045_0de4, (seed % 2) as u32);
-                c.g[A0][0] = match seed / 2 % 3 {
-                    0 => 0,
-                    1 => 0xffff_ffff_ffff_ffff,
-                    _ => sx(DATA + 0x500),
-                };
-                c.pc = 0x003e_5498;
-            },
-        );
-    }
-
-    driven!(gen_ea_thread_init_main, ee::s14::f_003e5018__generated);
 
     driven!(gen_ea_thread_is_current, ee::s14::f_003e5440__generated);
 
-    driven!(hand_ea_thread_is_current, ea_thread_is_current);
-
-    /// Null, self (-1) and other threads.
-    #[test]
-    fn ea_thread_is_current_matches() {
-        check(
-            gen_ea_thread_is_current,
-            hand_ea_thread_is_current,
-            48,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3e_5440, 0);
-                zero_block(c, DATA + 0x500, 8);
-                c.bus.write32(DATA + 0x504, 0x9abc);
-                c.g[A0][0] = match seed % 3 {
-                    0 => 0,
-                    1 => 0xffff_ffff_ffff_ffff,
-                    _ => sx(DATA + 0x500),
-                };
-                c.pc = 0x003e_5440;
-            },
-        );
-    }
-
-    /// Forced thread id 3 with [S0+4]=2: X = 3^2 = 1. Kills 4307 (`^`: orig
-    /// 1 vs mutant 0, since A0&C = 3&2 != 0) and both 4308 `<=` rows (orig
-    /// (1<1)=0 vs mutant (1<=1)=1).
-    #[test]
-    fn ea_thread_is_current_exact_matches() {
-        check(
-            gen_ea_thread_is_current,
-            hand_ea_thread_is_current,
-            16,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3e_5440, 0);
-                zero_block(c, DATA + 0x500, 8);
-                c.bus.write32(DATA + 0x504, 2);
-                // Force GET_THREAD_ID (first fake call) to return 3.
-                c.bus.write32(crate::difftest::fakes::LOG_RESULTS, 3);
-                c.g[A0][0] = sx(DATA + 0x500);
-                c.pc = 0x003e_5440;
-            },
-        );
-    }
-
-    /// Forced thread id equal to the cached id (cur==cand!=0): X = 0.
-    /// Kills 4307 (`^ with |`: orig (0<1)=1 via X=0 vs mutant (C<1)=0
-    /// for C!=0; the `<=` rows need X==1 instead — separate fixture).
-    #[test]
-    fn ea_thread_is_current_equal_matches() {
-        check(
-            gen_ea_thread_is_current,
-            hand_ea_thread_is_current,
-            16,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3e_5440, 0);
-                zero_block(c, DATA + 0x500, 8);
-                c.bus.write32(DATA + 0x504, 0x1234);
-                // Force GET_THREAD_ID (first fake call) to 0x1234.
-                c.bus.write32(crate::difftest::fakes::LOG_RESULTS, 0x1234);
-                c.g[A0][0] = sx(DATA + 0x500);
-                c.pc = 0x003e_5440;
-            },
-        );
-    }
-
     driven!(gen_ea_thread_is_finished, ee::s14::f_003e5580__generated);
 
-    driven!(hand_ea_thread_is_finished, ea_thread_is_finished);
-
-    /// Dead (0x10), gone (0) and live status words; both main slots.
-    #[test]
-    fn ea_thread_is_finished_matches() {
-        check(
-            gen_ea_thread_is_finished,
-            hand_ea_thread_is_finished,
-            48,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3e_5580, 0);
-                zero_block(c, DATA + 0x500, 8);
-                c.bus.write32(DATA + 0x504, 0x1234);
-                c.bus.write32(0x0045_0de4, (seed % 2) as u32);
-                c.g[A0][0] = sx(DATA + 0x500);
-                // Status word the ReferThreadStatus fake leaves behind.
-                let sp = c.g[SP][0] as u32;
-                c.bus
-                    .write32(sp - 0x40, [0x10u32, 0, 0x20][seed as usize / 2 % 3]);
-                c.pc = 0x003e_5580;
-            },
-        );
-    }
-
     driven!(gen_ea_thread_set_priority, ee::s14::f_003e5508__generated);
-
-    driven!(hand_ea_thread_set_priority, ea_thread_set_priority);
-
-    /// Null, self and explicit threads; live and dead main slots.
-    #[test]
-    fn ea_thread_set_priority_matches() {
-        check(
-            gen_ea_thread_set_priority,
-            hand_ea_thread_set_priority,
-            48,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3e_5508, 0);
-                zero_block(c, DATA + 0x500, 8);
-                c.bus.write32(DATA + 0x504, 0x14);
-                c.bus.write32(0x0045_0de4, (seed % 2) as u32);
-                c.g[A0][0] = match seed / 2 % 3 {
-                    0 => 0,
-                    1 => 0xffff_ffff_ffff_ffff,
-                    _ => sx(DATA + 0x500),
-                };
-                c.g[A1][0] = [0u32, 1, 0x63][seed as usize / 6 % 3] as u64;
-                c.pc = 0x003e_5508;
-            },
-        );
-    }
-
-    driven!(gen_ea_thread_shutdown, ee::s14::f_003e5068__generated);
-
-    driven!(gen_ea_thread_wakeup_alarm, ee::s14::f_003e5290__generated);
 
     driven!(gen_ea_timer_clear_callbacks, ee::s14::f_003e57d0__generated);
 
@@ -6937,10 +6545,6 @@ pub(crate) mod tests {
         ea_assert_entered(&[0x003e_4fd0]);
     }
 
-    driven!(gen_ea_thread_wait_for_exit, ee::s14::f_003e55e0__generated);
-
-    driven!(gen_ea_thread_create, ee::s14::f_003e50c8__generated);
-
     /// `StreamFile_CancelRequest` streams: a one-entry lookup table whose
     /// handle and status the seed picks, cursor words and a buffer table of
     /// zero or one entry.
@@ -7408,8 +7012,6 @@ pub(crate) mod tests {
 
     // -------------------------------------------------------------------
     // libcdvd_ReadRpcEndCallback
-
-    driven!(oc697_rpc_gen, ee::s15::f_00400b48__generated);
 
     use crate::difftest::scramble;
 

@@ -53,7 +53,78 @@ pub fn fresh() -> Box<Cpu> {
     // data fails fast instead of hanging the test run.
     c.next_event = cycle_budget();
     c.hooks.event = budget_event;
+    c.hooks.syscall = reference_syscall;
     c
+}
+
+/// The kernel services the generated reference code still calls and the game's kernel no longer
+/// has (`docs/plans/single-loop.md`, C3), answered for the oracle as the old kernel answered a
+/// test machine: no thread is current (`GetThreadId` 0, `ReferThreadStatus` -1), semaphores count
+/// (ids from 1, `PollSema` fails at 0, a `WaitSema` at 0 returns at once: nothing else could
+/// run), thread calls and priorities are accepted, handlers get ids, alarms are never due.
+/// Everything else goes to the machine's kernel.
+fn reference_syscall(c: &mut Cpu, pc: u32) {
+    #[derive(Default)]
+    struct Semas(std::collections::BTreeMap<u32, i32>, u32);
+    let raw = c.g[3][0] as u32;
+    let n = if raw & 0x8000_0000 != 0 {
+        0u32.wrapping_sub(raw)
+    } else {
+        raw
+    };
+    let a0 = c.g[4][0] as u32;
+    let v0: Option<i32> = match n {
+        0x40 => {
+            let init = c.bus.read32(a0.wrapping_add(8)) as i32;
+            let s = c.state::<Semas>();
+            s.1 += 1;
+            let id = s.1;
+            s.0.insert(id, init);
+            Some(id as i32)
+        }
+        0x41 => Some(if c.state::<Semas>().0.remove(&a0).is_some() {
+            a0 as i32
+        } else {
+            -1
+        }),
+        0x42 | 0x43 => Some(match c.state::<Semas>().0.get_mut(&a0) {
+            Some(n) => {
+                *n += 1;
+                a0 as i32
+            }
+            None => -1,
+        }),
+        0x44 => Some(match c.state::<Semas>().0.get_mut(&a0) {
+            Some(n) => {
+                *n = (*n - 1).max(0);
+                a0 as i32
+            }
+            None => -1,
+        }),
+        0x45 | 0x46 => Some(match c.state::<Semas>().0.get_mut(&a0) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                a0 as i32
+            }
+            _ => -1,
+        }),
+        0x2f => Some(ssx3_ps2::mr!(c).kernel.current), // GetThreadId
+        0x29 | 0x2a | 0x2b => Some(0),                 // priorities, rotate
+        0x30 | 0x31 => Some(-1),                       // ReferThreadStatus
+        0x20 => Some(1),                               // CreateThread
+        0x21..=0x26 | 0x32..=0x3a => Some(0),          // start/exit/sleep/wakeup
+        0x10 | 0x12 => Some(1),                        // Add*Handler
+        0x11 | 0x13 => Some(0),                        // Remove*Handler
+        0x14..=0x17 | 0x1a..=0x1d => Some(1),          // Enable/Disable Intc/Dmac
+        0x18 | 0x1e | 0xfc | 0xfe => Some(1),          // (i)SetAlarm: never due
+        0x19 | 0x1f | 0xfd | 0xff => Some(0),          // (i)ReleaseAlarm
+        0x74 => Some(0),                               // SetSyscall
+        _ => None,
+    };
+    match v0 {
+        Some(v) => c.g[2][0] = v as i64 as u64,
+        None => ssx3_ps2::kernel::syscall(c, pc),
+    }
 }
 
 /// Cycles a single test machine may run before the test is failed as a
@@ -363,12 +434,15 @@ pub fn require_paths(generated: GuestFn, seeds: u32, paths: &[u64], setup: &dyn 
         run_generated(&mut c, generated);
         seen.insert(c.cycles - before);
     }
-    for p in paths {
-        assert!(
-            seen.contains(p),
-            "path costing {p} cycles never taken (seen {seen:?})"
-        );
-    }
+    let missing: Vec<u64> = paths
+        .iter()
+        .copied()
+        .filter(|p| !seen.contains(p))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "paths costing {missing:?} cycles never taken (seen {seen:?})"
+    );
 }
 
 /// [`check`] plus [`require_paths`].

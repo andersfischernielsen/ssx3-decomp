@@ -1841,7 +1841,6 @@ pub(crate) mod tests {
     use crate::difftest::events::check_events;
     use crate::difftest::events::driven;
     use crate::difftest::events::schedule;
-    use crate::difftest::events::Events;
     use crate::difftest::fakes::machine;
     use crate::difftest::require_paths;
     use crate::difftest::DATA;
@@ -2939,52 +2938,6 @@ pub(crate) mod tests {
     pub(crate) fn vif1_fifo_stalled(c: &mut Cpu, q: u128) {
         c.bus.write32(VIF1_FBRST, 4);
         c.bus.write128(VIF1_FIFO, q);
-    }
-
-    /// `int sceGsSyncPath(0)`: the wait for the VIF1 and GIF channels and
-    /// the VIF1 FIFO to drain, with real events on a running thread. Kernel
-    /// alarms pause the busy channels and reset the path a few hundred
-    /// cycles in, so each wait ends; the first event lands in the VIF1
-    /// channel, GIF channel or VIF1 FIFO wait (or all three in turn). With
-    /// events off no alarm can fire, so those seeds sample the same busy
-    /// state instead (mode 1).
-    #[test]
-    fn sce_gs_sync_path_events() {
-        check_events(
-            sce_gs_sync_path_gen_driven,
-            sce_gs_sync_path_hand_driven,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x1250_0016, 0);
-                c.pc = 0x003f_db18;
-                // VIF NOPs (op 0, no i-bit): the reset packet drains at once.
-                for i in 0..8 {
-                    c.bus.write32(RESET_PACKET + 4 * i, 0x0000_1100 | (i + 1));
-                }
-                let band = seed / 3 % 4;
-                let delay = 60 + 40 * (seed / 12 % 8) as u64;
-                let q = (r.next_u32() as u128) << 96 | 0x0123_4567_89ab_cdef;
-                let mode = schedule(c, &mut r, seed, 0x003f_db18);
-                // A busy stage only for the non-blocking check: there are no kernel alarms
-                // left to pause the channels or reset the path while a blocking wait spins.
-                if mode == Events::Off {
-                    if band == 0 || band == 3 {
-                        channel_busy(c, 1);
-                    }
-                    if band == 1 || band == 3 {
-                        channel_busy(c, 2);
-                    }
-                    if band == 2 || band == 3 {
-                        vif1_fifo_stalled(c, q);
-                    }
-                    c.g[A0][0] = 1;
-                    return mode;
-                }
-                let _ = delay;
-                c.g[A0][0] = 0;
-                mode
-            },
-        );
     }
 
     /// `int sceGsSyncPath(0)` with one stage busy for good (VIF1 channel,

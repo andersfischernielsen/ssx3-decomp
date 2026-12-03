@@ -751,7 +751,19 @@ fn sce_mc_get_ent_space_a(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// `libmc_DelayAlarmHandler` (0x40a320): the alarm callback of the delay spin. No alarm is
+/// ever set (the kernel has none), so it cannot run.
+fn delay_alarm_handler_a(c: &mut Cpu) {
+    let pc = c.pc;
+    (c.hooks.fatal)(c, pc, "libmc_DelayAlarmHandler: no alarms are set");
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0040_a320,
+        delay_alarm_handler_a,
+        "libmc_DelayAlarmHandler",
+    ),
     (0x0040_9940, sce_mc_init_a, "sceMcInit"),
     (0x0040_9b10, sce_mc_end_a, "sceMcEnd"),
     (

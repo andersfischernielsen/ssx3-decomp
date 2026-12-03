@@ -4,8 +4,6 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
 use crate::call::Frame;
-use crate::events::deliver_event_here;
-use crate::events::event_due;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -26,11 +24,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "libcdvd_InstallPOffHandler",
     ),
     (0x0040_11c0, sce_cd_search_file, "sceCdSearchFile"),
-    (
-        0x0040_09a8,
-        libcdvd_callback_thread,
-        "libcdvd_CallbackThread",
-    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -50,12 +43,6 @@ pub(crate) mod callee {
     pub(crate) const LAYER_SEARCH_FILE: Callee = Callee {
         addr: 0x0040_0ea8,
         f: ee::s15::sceCdLayerSearchFile,
-    };
-
-    /// `iSignalSema` (`0x0042_3dd0`).
-    pub(crate) const ISIGNAL_SEMA: Callee = Callee {
-        addr: 0x0042_3dd0,
-        f: ee::s15::iSignalSema,
     };
 
     /// `sceSifAddCmdHandler` (`0x0042_6020`).
@@ -232,139 +219,12 @@ pub fn sce_cd_search_file(c: &mut Cpu) {
     })
 }
 
-/// `void libcdvd_CallbackThread(void)` (0x4009a8): the libcdvd callback thread.
-/// Waits on its semaphore, exits (and deletes) itself when the request word is
-/// -1, otherwise optionally prints the pending callback, runs the registered
-/// callback with the saved argument (swapping in its `gp`) and clears the
-/// busy flag.
-pub fn libcdvd_callback_thread(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 20;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0xa0));
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x80), c.g[FP][0]);
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x70), c.g[S7][0]);
-        c.g[FP][0] = 0x520000;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x60), c.g[S6][0]);
-        c.g[S7][0] = 0x450000;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[S5][0]);
-        c.g[S6][0] = 0x490000;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x40), c.g[S4][0]);
-        c.g[S5][0] = 0x520000;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x30), c.g[S3][0]);
-        c.g[S4][0] = 0x450000;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[S2][0]);
-        c.g[S3][0] = 0x450000;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[S1][0]);
-        c.g[S2][0] = 0x520000;
-        c.sd((c.g[SP][0] as u32).wrapping_add(0x90), c.g[RA][0]);
-        c.g[S1][0] = 0x450000;
-        c.sd(c.g[SP][0] as u32, c.g[S0][0]);
-        c.g[V0][0] = 0x450000;
-        'l_4009f8: loop {
-            'b_400a2c: {
-                c.cycles += 6;
-                c.g[RA][0] = sx(0x00400a00);
-                c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x1620));
-                Callee {
-                    addr: 0x00423de0,
-                    f: ee::s15::WaitSema,
-                }
-                .call(c, 0x00400a00)?;
-                c.g[V1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0x1658));
-                c.g[V0][0] = 0xffffffffffffffff;
-                let t = c.g[V1][0] != c.g[V0][0];
-                c.g[V0][0] = c.lw((c.g[S7][0] as u32).wrapping_add(0x1610));
-                if t {
-                    break 'b_400a2c;
-                } else {
-                    c.cycles += 7;
-                    c.sw((c.g[S3][0] as u32).wrapping_add(0x1634), 0u64);
-                    c.g[V0][0] = 0x450000;
-                    c.sw((c.g[S4][0] as u32).wrapping_add(0x1658), 0u64);
-                    c.sw((c.g[V0][0] as u32).wrapping_add(0x1614), 0u64);
-                    c.g[RA][0] = sx(0x00400a28);
-                    c.sw((c.g[FP][0] as u32).wrapping_add(0x64d4), 0u64);
-                    Callee {
-                        addr: 0x00423be0,
-                        f: ee::s15::ExitDeleteThread,
-                    }
-                    .call(c, 0x00400a28)?;
-                    c.g[V0][0] = c.lw((c.g[S7][0] as u32).wrapping_add(0x1610));
-                    break 'b_400a2c;
-                }
-            }
-            'b_400a40: {
-                c.cycles += 2;
-                let t = (c.g[V0][0] as i64) <= 0;
-                c.g[A0][0] = sx((c.g[S6][0] as u32).wrapping_add(0x79e0));
-                if t {
-                    break 'b_400a40;
-                } else {
-                    c.cycles += 3;
-                    c.g[A1][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x64c0));
-                    c.g[RA][0] = sx(0x00400a40);
-                    c.g[A2][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x165c));
-                    Callee {
-                        addr: 0x00425c60,
-                        f: ee::s15::scePrintf,
-                    }
-                    .call(c, 0x00400a40)?;
-                    break 'b_400a40;
-                }
-            }
-            'b_400a6c: {
-                c.cycles += 3;
-                c.g[V1][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x64c0));
-                let t = c.g[V1][0] == 0u64;
-
-                if t {
-                    break 'b_400a6c;
-                } else {
-                    c.cycles += 3;
-                    c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x165c));
-                    let t = c.g[V0][0] == 0u64;
-
-                    if t {
-                        break 'b_400a6c;
-                    } else {
-                        c.cycles += 5;
-                        c.g[S0][0] = c.g[GP][0];
-                        c.g[GP][0] = c.lw((c.g[S5][0] as u32).wrapping_add(0x64c4));
-                        let t = c.g[V1][0] as u32;
-                        c.g[RA][0] = sx(0x00400a68);
-                        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x165c));
-                        call_ptr(c, t, 0x00400a68)?;
-                        c.g[GP][0] = c.g[S0][0];
-                        break 'b_400a6c;
-                    }
-                }
-            }
-            c.cycles += 3;
-            c.sw((c.g[S3][0] as u32).wrapping_add(0x1634), 0u64);
-            let t = true;
-            c.g[V0][0] = 0x450000;
-            if t {
-                if event_due(c) {
-                    deliver_event_here(c, 0x004009f8);
-                }
-                continue 'l_4009f8;
-            } else {
-                c.pc = 0x0040_0a78;
-                ee::s15::sceCdInitEeCB(c);
-                return Ok(());
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::ee;
     use super::*;
     use crate::difftest::check;
-    use crate::difftest::elf_image;
     use crate::difftest::events::driven;
-    use crate::difftest::fakes::machine;
     use crate::difftest::require_paths;
     use crate::difftest::scramble;
     use crate::difftest::Rng;
@@ -494,7 +354,9 @@ pub(crate) mod tests {
         require_paths(
             ee::s15::f_004011c0__generated,
             200,
-            &[1425, 1436, 3728],
+            // The same three paths as under the old kernel, 63 cycles longer each: the
+            // reference kernel's semaphore answers (`difftest::reference_syscall`).
+            &[1488, 1499, 3791],
             cd_search_file_call,
         );
     }
@@ -703,42 +565,6 @@ pub(crate) mod tests {
 
     driven!(gen_sce_cd_read_clock, ee::s15::f_00402520__generated);
 
-    use crate::difftest::fakes::covered;
-    use crate::difftest::fakes::FAKE;
-
-    pub(crate) use crate::game::lib::eafile::tests::oc697_open;
-
     // -------------------------------------------------------------------
     // libcdvd_CallbackThread
-
-    /// `libcdvd_CallbackThread`: the thread loops forever, so each seed picks
-    /// the call at which a fake unwinds. The request word is -1 (exit), 0 or
-    /// a command; debug printing on or off; a callback registered or not.
-    #[test]
-    fn libcdvd_callback_thread_matches() {
-        covered(
-            ee::s15::f_004009a8__generated,
-            libcdvd_callback_thread,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0040_09a8, 0);
-                oc697_open(c, 1 + seed % 9);
-                elf_image(c);
-                c.pc = 0x0040_09a8;
-                c.bus.write32(0x0045_1620, r.next_u32());
-                c.bus
-                    .write32(0x0045_1658, [0xffff_ffff, 0, 5][(seed % 3) as usize]);
-                c.bus.write32(0x0045_165c, r.next_u32());
-                c.bus.write32(0x0045_1610, (seed / 3) % 2);
-                c.bus
-                    .write32(0x0052_64c0, if seed / 6 % 2 == 0 { 0 } else { FAKE + 0x40 });
-                c.bus.write32(0x0052_64c4, r.next_u32());
-                c.bus.write32(0x0045_1634, r.next_u32());
-                c.bus.write32(0x0045_1614, r.next_u32());
-                c.bus.write32(0x0052_64d4, r.next_u32());
-                // `scePrintf` gets an empty format.
-                c.bus.write8(0x0049_79e0, 0);
-            },
-        );
-    }
 }

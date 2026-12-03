@@ -144,11 +144,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         libkernl_exception_return_handler,
         "libkernl_ExceptionReturnHandler",
     ),
-    (
-        0x0042_4aa0,
-        libkernl_intr_helper_thread_2,
-        "libkernl_IntrHelperThread",
-    ),
     (0x0042_c4d0, kcopy_3_impl, "kCopy_3_Impl"),
     (0x0042_c780, kcopy_4_impl, "kCopy_4_Impl"),
     (0x0042_cb78, kcopy_5_impl, "kCopy_5_Impl"),
@@ -175,12 +170,6 @@ pub(crate) mod callee {
     pub(crate) const SET_HANDLER: Callee = Callee {
         addr: 0x0042_3a50,
         f: ee::s15::f_00423a50,
-    };
-
-    /// Direct-call target: CreateSema (0x0042_3da0).
-    pub(crate) const CREATE_SEMA: Callee = Callee {
-        addr: 0x0042_3da0,
-        f: ee::s15::CreateSema,
     };
 
     /// Direct-call target: f_00423e50 (0x0042_3e50).
@@ -6553,162 +6542,6 @@ pub fn kcopy_5_impl(c: &mut Cpu) {
     kcopy_words(c, 0x0042_cb88);
 }
 
-/// Internal arms of [`libkernl_intr_helper_thread`] (not guest addresses: they
-/// never reach `c.pc`).
-pub(crate) const ARM_WAKEUP: u32 = 0xfff0_0001;
-
-pub(crate) const ARM_ROTATE: u32 = 0xfff0_0002;
-
-pub(crate) const ARM_SUSPEND: u32 = 0xfff0_0003;
-
-pub(crate) const ARM_PRINTF: u32 = 0xfff0_0004;
-
-/// `void libkernl_IntrHelperThread(void *queue)` (0x00424aa0): the interrupt
-/// helper thread's main. Forever: `WaitSema(sema)`, pop the next 2-byte record
-/// of the queue (`queue[0] & 0x1ff` is the read index; type at `+8 + 2 * idx`,
-/// argument at `+9 + 2 * idx`) and dispatch on its type: 0 `WakeupThread(arg)`,
-/// 1 `RotateThreadReadyQueue(arg)`, 2 `SuspendThread(arg)`, anything else
-/// `printf(fmt)`. It never returns. A `match pc` body so a thread that
-/// unwound inside a callee (the parked `WaitSema`) resumes in the middle:
-/// every return address of the generated body and the loop head are arms. The
-/// generated body charges the whole receive block (12 cycles) before the
-/// `WaitSema` call, so the resume arm after it charges nothing.
-pub fn libkernl_intr_helper_thread_2(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x0042_4aa0 => {
-                    c.cycles += 16;
-                    c.g[SP][0] = sx(sp(c).wrapping_sub(0x80));
-                    c.sd(sp(c).wrapping_add(0x10), c.g[S1][0]);
-                    c.g[S1][0] = c.g[A0][0];
-                    c.sd(sp(c).wrapping_add(0x60), c.g[S6][0]);
-                    c.sd(sp(c).wrapping_add(0x50), c.g[S5][0]);
-                    c.g[S6][0] = 0x530000;
-                    c.sd(sp(c).wrapping_add(0x40), c.g[S4][0]);
-                    c.g[S5][0] = 0x4a0000;
-                    c.sd(sp(c).wrapping_add(0x30), c.g[S3][0]);
-                    c.g[S4][0] = 0x1;
-                    c.sd(sp(c).wrapping_add(0x20), c.g[S2][0]);
-                    c.g[S3][0] = 0x2;
-                    c.sd(sp(c), c.g[S0][0]);
-                    c.g[S2][0] = sx((c.g[S1][0] as u32).wrapping_add(0x8));
-                    c.sd(sp(c).wrapping_add(0x70), c.g[RA][0]);
-                    c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x9));
-                    pc = 0x0042_4ae0;
-                }
-                // loop head: wait for the semaphore
-                0x0042_4ae0 => {
-                    c.cycles += 12;
-                    c.g[A0][0] = c.lw((c.g[S6][0] as u32).wrapping_sub(0x4c60));
-                    Callee {
-                        addr: 0x0042_3de0,
-                        f: ee::s15::WaitSema,
-                    }
-                    .call(c, 0x0042_4ae8)?;
-                    pc = 0x0042_4ae8;
-                }
-                // after WaitSema: pop the record and dispatch on its type
-                0x0042_4ae8 => {
-                    c.g[V1][0] = c.lw(c.g[S1][0] as u32);
-                    c.g[V1][0] &= 0x1ff;
-                    c.g[A0][0] = sx((c.g[V1][0] as u32).wrapping_add(1));
-                    c.g[V1][0] = sx((c.g[V1][0] as u32) << 1);
-                    c.sw(c.g[S1][0] as u32, c.g[A0][0]);
-                    c.g[V0][0] = sx((c.g[S2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                    c.g[A2][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                    c.g[V0][0] = c.lbu(c.g[V0][0] as u32);
-                    let is_rotate = c.g[V0][0] == c.g[S4][0];
-                    c.g[A1][0] = ((c.g[V0][0] as i64) < 2i64) as u64;
-                    if is_rotate {
-                        pc = ARM_ROTATE;
-                        continue;
-                    }
-                    c.cycles += 2;
-                    let not_small = c.g[A1][0] == 0;
-                    c.g[A0][0] = sx((c.g[S5][0] as u32).wrapping_sub(0x5520));
-                    if not_small {
-                        c.cycles += 2;
-                        let is_suspend = c.g[V0][0] == c.g[S3][0];
-                        c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                        if is_suspend {
-                            pc = ARM_SUSPEND;
-                        } else {
-                            c.cycles += 2;
-                            pc = ARM_PRINTF;
-                        }
-                    } else {
-                        c.cycles += 2;
-                        let is_wakeup = c.g[V0][0] == 0;
-                        c.g[V1][0] = c.g[A2][0];
-                        if is_wakeup {
-                            pc = ARM_WAKEUP;
-                        } else {
-                            c.cycles += 2;
-                            pc = ARM_PRINTF;
-                        }
-                    }
-                }
-                // type 0: WakeupThread(arg)
-                ARM_WAKEUP => {
-                    c.cycles += 4;
-                    c.g[A0][0] = c.lbu(c.g[V1][0] as u32);
-                    Callee {
-                        addr: 0x0042_3cd0,
-                        f: ee::s15::WakeupThread,
-                    }
-                    .call(c, 0x0042_4b40)?;
-                    pc = 0x0042_4b40;
-                }
-                // type 1: RotateThreadReadyQueue(arg)
-                ARM_ROTATE => {
-                    c.cycles += 4;
-                    c.g[A0][0] = c.lbu(c.g[A2][0] as u32);
-                    Callee {
-                        addr: 0x0042_3c50,
-                        f: ee::s15::RotateThreadReadyQueue,
-                    }
-                    .call(c, 0x0042_4b50)?;
-                    pc = 0x0042_4b50;
-                }
-                // type 2: SuspendThread(arg)
-                ARM_SUSPEND => {
-                    c.cycles += 4;
-                    c.g[A0][0] = c.lbu(c.g[V1][0] as u32);
-                    Callee {
-                        addr: 0x0042_3d10,
-                        f: ee::s15::SuspendThread,
-                    }
-                    .call(c, 0x0042_4b60)?;
-                    pc = 0x0042_4b60;
-                }
-                // other types: printf(fmt)
-                ARM_PRINTF => {
-                    c.cycles += 4;
-                    Callee {
-                        addr: 0x0042_5c28,
-                        f: ee::s15::libkernl_printf,
-                    }
-                    .call(c, 0x0042_4b70)?;
-                    pc = 0x0042_4b70;
-                }
-                // back edge after any handler
-                0x0042_4b40 | 0x0042_4b50 | 0x0042_4b60 | 0x0042_4b70 => {
-                    if back_edge_unwinds(c, 0x0042_4ae0) {
-                        return Ok(());
-                    }
-                    pc = 0x0042_4ae0;
-                }
-                _ => {
-                    c.jump_out(pc, 0x0042_4aa0, 0x0042_4b78);
-                    return Ok(());
-                }
-            }
-        }
-    })
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -7651,7 +7484,6 @@ pub(crate) mod tests {
             &setup,
         );
     }
-    use crate::difftest::compare;
     use crate::difftest::fakes;
 
     #[test]
@@ -8813,10 +8645,6 @@ pub(crate) mod tests {
     }
 
     use crate::difftest::fill;
-    use crate::difftest::strict_ok;
-
-    pub(crate) use crate::game::seg::seg_1fbe38::tests::oc1601_install;
-    pub(crate) use crate::game::seg::seg_1fbe38::tests::oc1601_machine;
 
     /// The copy fixture: the event schedule for `seed`, then a2 = `count`,
     /// a0 = dst and a1 = src in DATA, both filled with random words.
@@ -8869,90 +8697,5 @@ pub(crate) mod tests {
                 oc1597_copy_setup(c, seed, 0x0042_cb78, words * 4 + seed % 4)
             },
         );
-    }
-
-    /// Target number of fake calls of the helper-thread resume test.
-    pub(crate) const OC1601_TOTAL: u32 = DATA + 0x21_6020;
-
-    /// The generated helper thread, driven until the fake call number
-    /// `OC1601_TOTAL` unwinds.
-    pub(crate) fn oc1601_helper_generated(c: &mut Cpu) {
-        let total = c.bus.read32(OC1601_TOTAL);
-        c.bus.write32(fakes::LOG_UNWIND_AT, total);
-        ee::s15::f_00424aa0__generated(c);
-    }
-
-    /// The port, driven until the fake call number `OC1601_TOTAL` unwinds.
-    pub(crate) fn oc1601_helper_port(c: &mut Cpu) {
-        let total = c.bus.read32(OC1601_TOTAL);
-        c.bus.write32(fakes::LOG_UNWIND_AT, total);
-        libkernl_intr_helper_thread_2(c);
-    }
-
-    /// The port driven the same way as a native thread would be: every fake
-    /// call unwinds, and the thread is re-entered at the call's return address
-    /// (the fake's results are the same as for a normal return), until call
-    /// number `OC1601_TOTAL` unwinds.
-    pub(crate) fn oc1601_helper_resumed(c: &mut Cpu) {
-        let total = c.bus.read32(OC1601_TOTAL);
-        c.bus.write32(fakes::LOG_UNWIND_AT, 0);
-        libkernl_intr_helper_thread_2(c);
-        while c.pc & 0xffff_0000 == 0xdead_0000 {
-            let n = (c.pc & 0xffff) >> 4;
-            if n >= total {
-                break;
-            }
-            c.bus.write32(fakes::LOG_UNWIND_AT, n + 1);
-            let ret = fakes::logged_returns(c)[n as usize];
-            c.pc = ret;
-            libkernl_intr_helper_thread_2(c);
-        }
-    }
-
-    /// Queue and registers of the helper thread: the read index, 64 records of
-    /// every type (wake, rotate, suspend, two printf kinds).
-    pub(crate) fn oc1601_helper_setup(c: &mut Cpu, seed: u32) {
-        let mut r = oc1601_machine(c, seed, 0x0042_4aa0, 0);
-        let queue = DATA + 0x4000;
-        c.bus.write32(queue, r.next_u32() % 20);
-        for i in 0..64u32 {
-            c.bus.write8(queue + 8 + 2 * i, (r.next_u32() % 5) as u8);
-            c.bus.write8(queue + 9 + 2 * i, r.next_u32() as u8);
-        }
-        c.bus
-            .write32(0x0053_0000u32.wrapping_sub(0x4c60), r.next_u32());
-        c.bus.write32(OC1601_TOTAL, 1 + seed % 11);
-        c.g[A0][0] = queue as u64;
-        c.pc = 0x0042_4aa0;
-    }
-
-    /// `libkernl_IntrHelperThread` over many dispatched records: wake, rotate,
-    /// suspend and printf arms, the loop back edge, ending at a chosen fake
-    /// call's unwind (the thread never returns).
-    #[test]
-    fn libkernl_intr_helper_thread_matches() {
-        oc1601_install();
-        for seed in 0..60 {
-            let r = compare(oc1601_helper_generated, oc1601_helper_port, &|c| {
-                oc1601_helper_setup(c, seed)
-            });
-            assert!(r.hard.is_empty(), "seed {seed}: {:#?}", r.hard);
-            assert!(strict_ok(&r.soft), "seed {seed} (scratch): {:#?}", r.soft);
-        }
-    }
-
-    /// The resume shape: the port unwinding at every call and re-entered at the
-    /// call's return address ends in exactly the state of the generated
-    /// (uninterrupted) body.
-    #[test]
-    fn libkernl_intr_helper_thread_resumes() {
-        oc1601_install();
-        for seed in 0..60 {
-            let r = compare(oc1601_helper_generated, oc1601_helper_resumed, &|c| {
-                oc1601_helper_setup(c, seed)
-            });
-            assert!(r.hard.is_empty(), "seed {seed}: {:#?}", r.hard);
-            assert!(strict_ok(&r.soft), "seed {seed} (scratch): {:#?}", r.soft);
-        }
     }
 }

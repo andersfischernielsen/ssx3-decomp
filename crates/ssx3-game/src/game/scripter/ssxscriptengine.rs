@@ -1291,11 +1291,6 @@ pub(crate) mod callee {
         f: ee::s12::IntcTable_AddHandler,
     };
 
-    pub const APP_VSYNC_CALLBACK: Callee = Callee {
-        addr: 0x0031_7500,
-        f: ee::s10::App_VSyncCallback,
-    };
-
     pub const INPUT_PREPROC_WRITE: Callee = Callee {
         addr: 0x0032_6360,
         f: ee::s10::InputPreproc_Write,
