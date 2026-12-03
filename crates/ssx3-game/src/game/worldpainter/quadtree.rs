@@ -764,16 +764,6 @@ pub(crate) mod callee {
         f: ee::s14::UStr_vsprintf,
     };
 
-    pub(crate) const EA_FILE_CALC_MEM_SIZE: Callee = Callee {
-        addr: 0x003d_cd98,
-        f: ee::s14::EAFile_CalcMemSize,
-    };
-
-    pub(crate) const EA_FILE_INIT: Callee = Callee {
-        addr: 0x003d_cc88,
-        f: ee::s14::EAFile_Init,
-    };
-
     pub(crate) const EA_FILE_CLOSE: Callee = Callee {
         addr: 0x003d_eca0,
         f: ee::s14::EAFile_Close,
@@ -797,16 +787,6 @@ pub(crate) mod callee {
     pub(crate) const EA_MEM_ZERO: Callee = Callee {
         addr: 0x003e_6220,
         f: ee::s14::EA_MemZero,
-    };
-
-    pub(crate) const EA_FILE_CD_INIT: Callee = Callee {
-        addr: 0x003e_4040,
-        f: ee::s14::EAFile_CdInit,
-    };
-
-    pub(crate) const EA_FILE_PLATFORM_INIT: Callee = Callee {
-        addr: 0x003e_3020,
-        f: ee::s14::EAFile_PlatformInit,
     };
 
     /// `fcvt` (newlib), called through the function table.

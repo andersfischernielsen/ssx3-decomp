@@ -152,6 +152,139 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x003e_1798, adapt_get_file_size_ex, "EAFile_GetFileSizeEx"),
     (0x003e_17d8, adapt_get_file_size, "EAFile_GetFileSize"),
+    (0x003e_1810, adapt_load_file_worker, "EAFile_LoadFileWorker"),
+    (0x003e_18c8, adapt_load_file_ex, "EAFile_LoadFileEx"),
+    (0x003e_1908, adapt_load_file, "EAFile_LoadFile"),
+    (
+        0x003e_1948,
+        adapt_load_file_get_size_worker,
+        "EAFile_LoadFileGetSizeWorker",
+    ),
+    (
+        0x003e_1a10,
+        adapt_load_file_get_size_ex,
+        "EAFile_LoadFileGetSizeEx",
+    ),
+    (
+        0x003e_1a70,
+        adapt_load_file_get_size,
+        "EAFile_LoadFileGetSize",
+    ),
+    (
+        0x003e_1ad0,
+        adapt_load_file_into_worker,
+        "EAFile_LoadFileIntoWorker",
+    ),
+    (
+        0x003e_1b68,
+        adapt_load_file_into_ex,
+        "EAFile_LoadFileIntoEx",
+    ),
+    (0x003e_1bb8, adapt_load_file_into, "EAFile_LoadFileInto"),
+    (
+        0x003e_1c00,
+        adapt_load_files_worker,
+        "EAFile_LoadFilesWorker",
+    ),
+    (0x003e_1c98, adapt_load_files_ex, "EAFile_LoadFilesEx"),
+    (0x003e_1d00, adapt_load_files, "EAFile_LoadFiles"),
+    (
+        0x003e_1d68,
+        adapt_load_big_header_worker,
+        "EAFile_LoadBigHeaderWorker",
+    ),
+    (
+        0x003e_1ec8,
+        adapt_load_big_header_ex,
+        "EAFile_LoadBigHeaderEx",
+    ),
+    (0x003e_1f08, adapt_load_big_header, "EAFile_LoadBigHeader"),
+    (
+        0x003e_2130,
+        adapt_get_unpacked_size,
+        "EAFile_GetUnpackedSize",
+    ),
+    (
+        0x003e_2168,
+        adapt_read_unpacked_size,
+        "EAFile_ReadUnpackedSize",
+    ),
+    (
+        0x003e_2190,
+        adapt_load_decompressed,
+        "EAFile_LoadDecompressed",
+    ),
+    (
+        0x003e_22f0,
+        adapt_load_decompressed_thunk,
+        "EAFile_LoadDecompressedThunk",
+    ),
+    (
+        0x003e_2310,
+        adapt_load_decompressed_into,
+        "EAFile_LoadDecompressedInto",
+    ),
+    (
+        0x003e_2470,
+        adapt_load_decompressed_into_thunk,
+        "EAFile_LoadDecompressedIntoThunk",
+    ),
+    (0x003e_3020, adapt_platform_init, "EAFile_PlatformInit"),
+    (0x003e_3098, adapt_resolve_path, "EAFile_ResolvePath"),
+    (0x003e_3478, adapt_platform_write, "EAFile_PlatformWrite"),
+    (0x003e_3538, adapt_platform_get_lsn, "EAFile_PlatformGetLsn"),
+    (0x003e_35b0, adapt_delay_ticks, "EAFile_DelayTicks"),
+    (0x003e_36f8, adapt_hash_name, "EAFile_HashName"),
+    (
+        0x003e_39a8,
+        adapt_cd_build_hash_table,
+        "EAFile_CdBuildHashTable",
+    ),
+    (0x003e_4000, adapt_cd_remount, "EAFile_CdRemount"),
+    (0x003e_4508, adapt_cd_lookup, "EAFile_CdLookup"),
+    (0x003e_48d8, adapt_cd_get_entry, "EAFile_CdGetEntry"),
+    (0x003e_4968, adapt_cd_find_entry, "EAFile_CdFindEntry"),
+    (0x0031_7f38, adapt_path_exists, "EAFile_PathExists"),
+    (
+        0x0031_7f60,
+        adapt_get_path_size_checked,
+        "EAFile_GetPathSizeChecked",
+    ),
+    (0x0031_7f98, adapt_get_path_size, "EAFile_GetPathSize"),
+    (0x0031_7fc0, adapt_empty_stub, "EAFile_EmptyStub"),
+    (
+        0x0031_7fc8,
+        adapt_empty_stub_wrapper,
+        "EAFile_EmptyStub_Wrapper",
+    ),
+    (0x003d_ec80, adapt_write, "EAFile_Write"),
+    (0x003e_3618, adapt_cd_reset, "EAFile_CdReset"),
+    (0x003e_3758, adapt_cd_scan_dir, "EAFile_CdScanDir"),
+    (0x003e_3968, adapt_cd_compare_hash, "EAFile_CdCompareHash"),
+    (0x003d_cde0, adapt_shutdown, "EAFile_Shutdown"),
+    (0x003e_1f48, adapt_host_write_file, "EAFile_HostWriteFile"),
+    (
+        0x003e_2030,
+        adapt_host_write_file_checked,
+        "EAFile_HostWriteFileChecked",
+    ),
+    (
+        0x003d_e420,
+        adapt_complete_request,
+        "EAFile_CompleteRequest",
+    ),
+    (0x003e_3208, adapt_platform_open, "EAFile_PlatformOpen"),
+    (0x003e_32f8, adapt_platform_close, "EAFile_PlatformClose"),
+    (
+        0x003e_33b0,
+        adapt_host_read_service,
+        "EAFile_HostReadService",
+    ),
+    (
+        0x003e_34e8,
+        adapt_platform_get_size,
+        "EAFile_PlatformGetSize",
+    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -3172,6 +3305,1591 @@ fn adapt_get_file_size(c: &mut Cpu) {
 }
 
 // ---------------------------------------------------------------------------
+// The load helpers, the unpacked-size readers, EAFile_PlatformInit, EAFile_ResolvePath and
+// EAFile_PlatformWrite (`target/gate/native/n3/list-n3-w3-eafile.txt`). The file calls they make
+// go by address, as the other functions of this unit do. The cache-line delay loops after a
+// buffer is freed (`t0 += 0x40` to 4096) are not reproduced: native code charges no cycles.
+
+const EA_FILE_READ: u32 = 0x003d_ec60;
+const EA_FILE_LOAD_FILE: u32 = 0x003e_1908;
+const EA_FILE_LOAD_FILE_GET_SIZE: u32 = 0x003e_1a70;
+const EA_FILE_LOAD_FILE_INTO: u32 = 0x003e_1bb8;
+const EA_FILE_LOAD_FILE_WORKER: u32 = 0x003e_1810;
+const EA_FILE_LOAD_FILE_GET_SIZE_WORKER: u32 = 0x003e_1948;
+const EA_FILE_LOAD_FILE_INTO_WORKER: u32 = 0x003e_1ad0;
+const EA_FILE_LOAD_FILES_WORKER: u32 = 0x003e_1c00;
+const EA_FILE_LOAD_BIG_HEADER_WORKER: u32 = 0x003e_1d68;
+const EA_FILE_LOAD_DECOMPRESSED: u32 = 0x003e_2190;
+const EA_FILE_LOAD_DECOMPRESSED_INTO: u32 = 0x003e_2310;
+const REFPACK_UNPACK: u32 = 0x003b_4740;
+const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
+const SCE_LSEEK: u32 = 0x0042_8168;
+const SCE_WRITE: u32 = 0x0042_8600;
+
+/// `SET_BOOT_PREFIX` (0x450c3c): the pointer to the `boot` device prefix `EAFile_ResolvePath`
+/// matches (3 characters).
+const SET_BOOT_PREFIX: u32 = 0x0045_0c3c;
+/// File system in use (`SET_CURRENT`): 1 the disc, 2 the host.
+const FS_DISC: u32 = 1;
+const FS_HOST: u32 = 2;
+
+/// The request word offsets of the load workers' frame.
+const LREQ_PATH: u32 = 0;
+const LREQ_FLAG: u32 = 0xc;
+const LREQ_ARG: u32 = 0x10;
+/// The size the get-size worker records.
+const LREQ_SIZE: u32 = 8;
+
+/// Run `worker` through `EAFile_CallWithPriority` at the synchronous priority option, with the
+/// request block `words` (offset, value) in a fresh frame of `size` bytes.
+fn run_with_priority(
+    c: &mut Cpu,
+    size: u32,
+    worker: u32,
+    words: &[(u32, u32)],
+) -> Result<u32, Unwound> {
+    framed(c, size, |c, sp| {
+        for &(off, v) in words {
+            ww(c, sp + off, v);
+        }
+        let priority = rw(c, OPT_SYNC_PRIORITY);
+        gcall(c, EA_FILE_CALL_WITH_PRIORITY, [worker, 0, priority, sp])
+    })
+}
+
+/// `void *EAFile_LoadFileWorker(priority, request)`: `request` holds the path (+0) and the
+/// allocator's third argument (+0x10). Open the file, allocate a buffer of its size, read it
+/// whole and close it (at `priority - 1`); the buffer, 0 when the open or the allocation fails.
+pub fn ea_file_load_file_worker(c: &mut Cpu, priority: u32, request: u32) -> Result<u32, Unwound> {
+    framed(c, 0x50, |c, sp| {
+        let path = rw(c, request + LREQ_PATH);
+        if gcall(c, EA_FILE_OPEN, [path, 1, priority, sp])? == 0 {
+            return Ok(0);
+        }
+        let inner = priority.wrapping_sub(1);
+        let file = rw(c, sp);
+        let size = gcall(c, EA_FILE_GET_SIZE, [file, inner])?;
+        let alloc = rw(c, OPT_ALLOC);
+        let path = rw(c, request + LREQ_PATH);
+        let tag = rw(c, request + LREQ_ARG);
+        let buf = gcall(c, alloc, [path, size, tag])?;
+        let file = rw(c, sp);
+        if buf == 0 {
+            gcall(c, EA_FILE_CLOSE, [file, inner])?;
+            return Ok(0);
+        }
+        gcall6(c, EA_FILE_READ, [file, 0, buf, size], inner, 0)?;
+        let file = rw(c, sp);
+        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        Ok(buf)
+    })
+}
+
+/// `void *EAFile_LoadFileEx(path, tag)`: [`ea_file_load_file_worker`] through the priority call,
+/// request flag word set.
+pub fn ea_file_load_file_ex(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, Unwound> {
+    run_with_priority(
+        c,
+        0x30,
+        EA_FILE_LOAD_FILE_WORKER,
+        &[(LREQ_PATH, path), (LREQ_ARG, tag), (LREQ_FLAG, 1)],
+    )
+}
+
+/// `void *EAFile_LoadFile(path, tag)`: the same, request flag word clear.
+pub fn ea_file_load_file(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, Unwound> {
+    run_with_priority(
+        c,
+        0x30,
+        EA_FILE_LOAD_FILE_WORKER,
+        &[(LREQ_PATH, path), (LREQ_ARG, tag), (LREQ_FLAG, 0)],
+    )
+}
+
+/// `void *EAFile_LoadFileGetSizeWorker(priority, request)`: [`ea_file_load_file_worker`] that
+/// also records the file's size in the request (+8).
+pub fn ea_file_load_file_get_size_worker(
+    c: &mut Cpu,
+    priority: u32,
+    request: u32,
+) -> Result<u32, Unwound> {
+    framed(c, 0x60, |c, sp| {
+        let path = rw(c, request + LREQ_PATH);
+        if gcall(c, EA_FILE_OPEN, [path, 1, priority, sp])? == 0 {
+            return Ok(0);
+        }
+        let inner = priority.wrapping_sub(1);
+        let file = rw(c, sp);
+        let size = gcall(c, EA_FILE_GET_SIZE, [file, inner])?;
+        let alloc = rw(c, OPT_ALLOC);
+        let path = rw(c, request + LREQ_PATH);
+        let tag = rw(c, request + LREQ_ARG);
+        let buf = gcall(c, alloc, [path, size, tag])?;
+        let file = rw(c, sp);
+        if buf == 0 {
+            gcall(c, EA_FILE_CLOSE, [file, inner])?;
+            return Ok(0);
+        }
+        gcall6(c, EA_FILE_READ, [file, 0, buf, size], inner, 0)?;
+        let file = rw(c, sp);
+        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        ww(c, request + LREQ_SIZE, size);
+        Ok(buf)
+    })
+}
+
+/// The get-size loads: the worker's request, and the size it recorded stored at `size_out`
+/// (when not null).
+fn load_get_size(
+    c: &mut Cpu,
+    path: u32,
+    size_out: u32,
+    tag: u32,
+    flag: u32,
+) -> Result<u32, Unwound> {
+    framed(c, 0x40, |c, sp| {
+        ww(c, sp + LREQ_PATH, path);
+        ww(c, sp + LREQ_ARG, tag);
+        ww(c, sp + LREQ_FLAG, flag);
+        let priority = rw(c, OPT_SYNC_PRIORITY);
+        let buf = gcall(
+            c,
+            EA_FILE_CALL_WITH_PRIORITY,
+            [EA_FILE_LOAD_FILE_GET_SIZE_WORKER, 0, priority, sp],
+        )?;
+        if size_out != 0 {
+            let size = rw(c, sp + LREQ_SIZE);
+            ww(c, size_out, size);
+        }
+        Ok(buf)
+    })
+}
+
+/// `void *EAFile_LoadFileGetSizeEx(path, size_out, tag)`: flag word set.
+pub fn ea_file_load_file_get_size_ex(
+    c: &mut Cpu,
+    path: u32,
+    size_out: u32,
+    tag: u32,
+) -> Result<u32, Unwound> {
+    load_get_size(c, path, size_out, tag, 1)
+}
+
+/// `void *EAFile_LoadFileGetSize(path, size_out, tag)`: flag word clear.
+pub fn ea_file_load_file_get_size(
+    c: &mut Cpu,
+    path: u32,
+    size_out: u32,
+    tag: u32,
+) -> Result<u32, Unwound> {
+    load_get_size(c, path, size_out, tag, 0)
+}
+
+/// `int EAFile_LoadFileIntoWorker(priority, request)`: `request` holds the path (+0), the
+/// buffer (+4) and the byte limit (+8, none when not positive). Open the file, read into the
+/// buffer and close it; the read's result, 0 when the open fails.
+pub fn ea_file_load_file_into_worker(
+    c: &mut Cpu,
+    priority: u32,
+    request: u32,
+) -> Result<u32, Unwound> {
+    framed(c, 0x50, |c, sp| {
+        let mut bytes = rw(c, request + 8);
+        if bytes as i32 <= 0 {
+            bytes = 0x7fff_ffff;
+        }
+        let path = rw(c, request + LREQ_PATH);
+        if gcall(c, EA_FILE_OPEN, [path, 1, priority, sp])? == 0 {
+            return Ok(0);
+        }
+        let inner = priority.wrapping_sub(1);
+        let file = rw(c, sp);
+        let buffer = rw(c, request + 4);
+        let read = gcall6(c, EA_FILE_READ, [file, 0, buffer, bytes], inner, 0)?;
+        let file = rw(c, sp);
+        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        Ok(read)
+    })
+}
+
+/// `int EAFile_LoadFileIntoEx(path, buffer, max)`: flag word set.
+pub fn ea_file_load_file_into_ex(
+    c: &mut Cpu,
+    path: u32,
+    buffer: u32,
+    max: u32,
+) -> Result<u32, Unwound> {
+    run_with_priority(
+        c,
+        0x30,
+        EA_FILE_LOAD_FILE_INTO_WORKER,
+        &[
+            (LREQ_PATH, path),
+            (4, buffer),
+            (8, max),
+            (LREQ_FLAG, 1),
+            (LREQ_ARG, 0),
+        ],
+    )
+}
+
+/// `int EAFile_LoadFileInto(path, buffer, max)`: flag word clear.
+pub fn ea_file_load_file_into(
+    c: &mut Cpu,
+    path: u32,
+    buffer: u32,
+    max: u32,
+) -> Result<u32, Unwound> {
+    run_with_priority(
+        c,
+        0x30,
+        EA_FILE_LOAD_FILE_INTO_WORKER,
+        &[
+            (LREQ_PATH, path),
+            (4, buffer),
+            (8, max),
+            (LREQ_FLAG, 0),
+            (LREQ_ARG, 0),
+        ],
+    )
+}
+
+/// `int EAFile_LoadFilesWorker(priority, request)`: `request` holds the count (+0), the path
+/// array (+4), the result array (+8) and the tag (+0xc). Load every file (all of them, also after
+/// a failure), store each buffer; 1 when every load gave a buffer.
+pub fn ea_file_load_files_worker(
+    c: &mut Cpu,
+    _priority: u32,
+    request: u32,
+) -> Result<u32, Unwound> {
+    let mut all = 1;
+    if (rw(c, request) as i32) <= 0 {
+        return Ok(all);
+    }
+    let mut i = 0u32;
+    loop {
+        let tag = rw(c, request + 0xc);
+        let paths = rw(c, request + 4);
+        let path = rw(c, paths.wrapping_add(4 * i));
+        let buf = gcall(c, EA_FILE_LOAD_FILE, [path, tag])?;
+        let results = rw(c, request + 8);
+        ww(c, results.wrapping_add(4 * i), buf);
+        let results = rw(c, request + 8);
+        if rw(c, results.wrapping_add(4 * i)) == 0 {
+            all = 0;
+        }
+        i += 1;
+        if (i as i32) >= rw(c, request) as i32 {
+            return Ok(all);
+        }
+    }
+}
+
+/// The file-list loads: the worker's request and 1 when it reported success (0 for an empty
+/// list, without queueing anything).
+fn load_files(
+    c: &mut Cpu,
+    count: u32,
+    paths: u32,
+    results: u32,
+    tag: u32,
+    flag: u32,
+) -> Result<u32, Unwound> {
+    if (count as i32) <= 0 {
+        return Ok(0);
+    }
+    let r = run_with_priority(
+        c,
+        0x30,
+        EA_FILE_LOAD_FILES_WORKER,
+        &[
+            (0, count),
+            (4, paths),
+            (8, results),
+            (0xc, tag),
+            (0x10, flag),
+        ],
+    )?;
+    Ok((r == 1) as u32)
+}
+
+/// `int EAFile_LoadFilesEx(count, paths, results, tag)`: flag word set.
+pub fn ea_file_load_files_ex(
+    c: &mut Cpu,
+    count: u32,
+    paths: u32,
+    results: u32,
+    tag: u32,
+) -> Result<u32, Unwound> {
+    load_files(c, count, paths, results, tag, 1)
+}
+
+/// `int EAFile_LoadFiles(count, paths, results, tag)`: flag word clear.
+pub fn ea_file_load_files(
+    c: &mut Cpu,
+    count: u32,
+    paths: u32,
+    results: u32,
+    tag: u32,
+) -> Result<u32, Unwound> {
+    load_files(c, count, paths, results, tag, 0)
+}
+
+/// `void *EAFile_LoadBigHeaderWorker(priority, request)`: `request` holds the path (+0) and the
+/// allocator's third argument (+8). Open the file, read its first 0xa90 bytes into a buffer; when
+/// it is a big file whose header is longer, move it into a header-sized buffer and read the
+/// rest. The header buffer, 0 on any failure (the file is closed when it was opened).
+pub fn ea_file_load_big_header_worker(
+    c: &mut Cpu,
+    priority: u32,
+    request: u32,
+) -> Result<u32, Unwound> {
+    const FIRST: u32 = 0xa90;
+    framed(c, 0x80, |c, sp| {
+        let path = rw(c, request + LREQ_PATH);
+        if gcall(c, EA_FILE_OPEN, [path, 1, priority, sp])? == 0 {
+            return Ok(0);
+        }
+        let inner = priority.wrapping_sub(1);
+        let alloc = rw(c, OPT_ALLOC);
+        let path = rw(c, request + LREQ_PATH);
+        let tag = rw(c, request + 8);
+        let first = gcall(c, alloc, [path, FIRST, tag])?;
+        if first == 0 {
+            let file = rw(c, sp);
+            gcall(c, EA_FILE_CLOSE, [file, inner])?;
+            return Ok(0);
+        }
+        let file = rw(c, sp);
+        gcall6(c, EA_FILE_READ, [file, 0, first, FIRST], inner, 0)?;
+        let mut header = 0;
+        if gcall(c, BIG_FILE_GET_TYPE, [first])? != 0 {
+            let size = gcall(c, BIG_FILE_GET_HEADER_SIZE, [first])?;
+            if (size as i32) < 2705 {
+                header = first;
+            } else {
+                let alloc = rw(c, OPT_ALLOC);
+                let path = rw(c, request + LREQ_PATH);
+                let tag = rw(c, request + 8);
+                let big = gcall(c, alloc, [path, size, tag])?;
+                if big != 0 {
+                    gcall(c, EA_MEM_COPY, [big, first, FIRST])?;
+                    let free = rw(c, OPT_FREE);
+                    gcall(c, free, [first])?;
+                    let file = rw(c, sp);
+                    gcall6(
+                        c,
+                        EA_FILE_READ,
+                        [
+                            file,
+                            FIRST,
+                            big.wrapping_add(FIRST),
+                            size.wrapping_sub(FIRST),
+                        ],
+                        inner,
+                        0,
+                    )?;
+                    header = big;
+                }
+            }
+        }
+        if header == 0 {
+            let free = rw(c, OPT_FREE);
+            gcall(c, free, [first])?;
+        }
+        let file = rw(c, sp);
+        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        Ok(header)
+    })
+}
+
+/// `void *EAFile_LoadBigHeaderEx(path, tag)`: flag word set.
+pub fn ea_file_load_big_header_ex(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, Unwound> {
+    run_with_priority(
+        c,
+        0x30,
+        EA_FILE_LOAD_BIG_HEADER_WORKER,
+        &[(LREQ_PATH, path), (8, tag), (LREQ_FLAG, 1)],
+    )
+}
+
+/// `void *EAFile_LoadBigHeader(path, tag)`: flag word clear.
+pub fn ea_file_load_big_header(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, Unwound> {
+    run_with_priority(
+        c,
+        0x30,
+        EA_FILE_LOAD_BIG_HEADER_WORKER,
+        &[(LREQ_PATH, path), (8, tag), (LREQ_FLAG, 0)],
+    )
+}
+
+/// `u32 EAFile_GetUnpackedSize(path)`: load the first 0x80 bytes of the file and read the
+/// unpacked size from them; 0 when the load fails.
+pub fn ea_file_get_unpacked_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
+    framed(c, 0x90, |c, sp| {
+        if gcall(c, EA_FILE_LOAD_FILE_INTO, [path, sp, 0x80])? == 0 {
+            return Ok(0);
+        }
+        gcall(c, EAC_GET_UNPACKED_SIZE, [sp])
+    })
+}
+
+/// `u32 EAFile_ReadUnpackedSize(path)`: the same without the null check.
+pub fn ea_file_read_unpacked_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
+    framed(c, 0x90, |c, sp| {
+        gcall(c, EA_FILE_LOAD_FILE_INTO, [path, sp, 0x80])?;
+        gcall(c, EAC_GET_UNPACKED_SIZE, [sp])
+    })
+}
+
+/// `void *EAFile_LoadDecompressed(path, tag)`: load the file; when it is RefPack data (its
+/// unpacked size and the size read are both nonzero) unpack it into a buffer of the unpacked
+/// size, else keep the buffer as loaded. 0 when the load, an allocation or the unpack fails.
+pub fn ea_file_load_decompressed(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, Unwound> {
+    framed(c, 0x90, |c, sp| {
+        let packed = gcall(c, EA_FILE_LOAD_FILE_GET_SIZE, [path, sp, tag ^ 0x100])?;
+        if packed == 0 {
+            return Ok(0);
+        }
+        let unpacked = gcall(c, EAC_GET_UNPACKED_SIZE, [packed])?;
+        let size = rw(c, sp);
+        if size == 0 || unpacked == 0 {
+            return Ok(packed);
+        }
+        // Copy the packed data into a fresh buffer, free the loaded one, unpack from the copy.
+        let alloc = rw(c, OPT_ALLOC);
+        let copy = gcall(c, alloc, [path, size, tag ^ 0x100])?;
+        if copy == 0 {
+            let free = rw(c, OPT_FREE);
+            gcall(c, free, [packed])?;
+            return Ok(0);
+        }
+        let size = rw(c, sp);
+        gcall(c, EA_MEM_COPY, [copy, packed, size])?;
+        let free = rw(c, OPT_FREE);
+        gcall(c, free, [packed])?;
+        let alloc = rw(c, OPT_ALLOC);
+        let mut out = gcall(c, alloc, [path, unpacked, tag])?;
+        if out != 0 && gcall(c, REFPACK_UNPACK, [copy, out])? == 0 {
+            let free = rw(c, OPT_FREE);
+            gcall(c, free, [out])?;
+            out = 0;
+        }
+        let free = rw(c, OPT_FREE);
+        gcall(c, free, [copy])?;
+        Ok(out)
+    })
+}
+
+/// `void *EAFile_LoadDecompressedThunk(path, tag)`: a forwarding wrapper (its registers pass
+/// through; `a2` and `a3` are not arguments of the callee).
+pub fn ea_file_load_decompressed_thunk(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, Unwound> {
+    gcall(c, EA_FILE_LOAD_DECOMPRESSED, [path, tag])
+}
+
+/// `u32 EAFile_LoadDecompressedInto(path, dst, max)`: [`ea_file_load_decompressed`] into the
+/// caller's buffer: the bytes copied (at most `max` when positive), 0 on failure.
+pub fn ea_file_load_decompressed_into(
+    c: &mut Cpu,
+    path: u32,
+    dst: u32,
+    max: u32,
+) -> Result<u32, Unwound> {
+    framed(c, 0x90, |c, sp| {
+        let mut buf = gcall(c, EA_FILE_LOAD_FILE_GET_SIZE, [path, sp, 0x100])?;
+        if buf == 0 {
+            return Ok(0);
+        }
+        let unpacked = gcall(c, EAC_GET_UNPACKED_SIZE, [buf])? as i32;
+        let size = rw(c, sp) as i32;
+        if size > 0 && unpacked > 0 {
+            let alloc = rw(c, OPT_ALLOC);
+            let mut out = gcall(c, alloc, [path, unpacked as u32, 0x100])?;
+            if out != 0 && gcall(c, REFPACK_UNPACK, [buf, out])? == 0 {
+                let free = rw(c, OPT_FREE);
+                gcall(c, free, [out])?;
+                out = 0;
+            }
+            let free = rw(c, OPT_FREE);
+            gcall(c, free, [buf])?;
+            if out == 0 {
+                return Ok(0);
+            }
+            ww(c, sp, unpacked as u32);
+            buf = out;
+        }
+        if (max as i32) > 0 && (max as i32) < rw(c, sp) as i32 {
+            ww(c, sp, max);
+        }
+        let n = rw(c, sp);
+        gcall(c, EA_MEM_COPY, [dst, buf, n])?;
+        let free = rw(c, OPT_FREE);
+        gcall(c, free, [buf])?;
+        Ok(rw(c, sp))
+    })
+}
+
+/// `void *EAFile_LoadDecompressedIntoThunk(path, dst, max)`: a forwarding wrapper.
+pub fn ea_file_load_decompressed_into_thunk(
+    c: &mut Cpu,
+    path: u32,
+    dst: u32,
+    max: u32,
+) -> Result<u32, Unwound> {
+    gcall(c, EA_FILE_LOAD_DECOMPRESSED_INTO, [path, dst, max])
+}
+
+// ---------------------------------------------------------------------------
+// EAFile_PlatformInit (0x3e3020), EAFile_ResolvePath (0x3e3098), EAFile_PlatformWrite (0x3e3478).
+
+/// `void EAFile_PlatformInit(_, use_disc)`: register the host read service on the timer
+/// callbacks, mark the host available (bit 1) and, with `use_disc`, the disc too (bit 0) and
+/// make the disc the file system in use (else the host).
+pub fn ea_file_platform_init(c: &mut Cpu, _unused: u32, use_disc: u32) -> Result<(), Unwound> {
+    ww(c, SET_AVAILABLE, 0);
+    gcall(c, EA_TIMER_ADD_CALLBACK, [EA_FILE_HOST_READ_SERVICE, 0, 0])?;
+    let available = rw(c, SET_AVAILABLE);
+    if use_disc == 0 {
+        ww(c, SET_AVAILABLE, available | 2);
+        ww(c, SET_CURRENT, FS_HOST);
+    } else {
+        ww(c, SET_AVAILABLE, available | 3);
+        ww(c, SET_CURRENT, FS_DISC);
+    }
+    Ok(())
+}
+
+const EA_FILE_HOST_READ_SERVICE: u32 = 0x003e_33b0;
+
+/// The byte at `a`.
+fn byte(c: &mut Cpu, a: u32) -> u8 {
+    c.lbu(a) as u8
+}
+
+/// `void EAFile_ResolvePath(src, dst, kind_out)` (`FILEDEV_resolvename`): split an optional
+/// device prefix off `src` (`boot` prefix: the disc; the host device name: the host; another
+/// `x:` prefix is rejected when the disc is in use or the second character is not `:`, leaving
+/// `dst` empty and `kind_out` untouched), join the device name (host), the current directory (a
+/// path not starting with `\`, `/` or `~`) and the rest into `dst` with `\` turned into `/`, and
+/// store the file system kind at `kind_out` (when not null).
+pub fn ea_file_resolve_path(c: &mut Cpu, src: u32, dst: u32, kind_out: u32) -> Result<(), Unwound> {
+    let mut src = src;
+    c.sb(dst, 0);
+    let mut kind = rw(c, SET_CURRENT);
+    if gcall(c, STRCHR, [src, 0x3a])? != 0 {
+        let device = rw(c, SET_DEVICE);
+        let n = gcall(c, STRLEN, [device])?;
+        let boot = rw(c, SET_BOOT_PREFIX);
+        if gcall(c, STRNCMP, [src, boot, 3])? == 0 {
+            kind = FS_DISC;
+            src = src.wrapping_add(3);
+        } else {
+            let device = rw(c, SET_DEVICE);
+            if gcall(c, STRNCMP, [src, device, n])? == 0 {
+                src = src.wrapping_add(n);
+                kind = FS_HOST;
+            } else {
+                if rw(c, SET_CURRENT) == FS_DISC {
+                    return Ok(());
+                }
+                if byte(c, src.wrapping_add(2)) != b':' {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    if kind == FS_HOST {
+        let device = rw(c, SET_DEVICE);
+        gcall(c, STRCAT, [dst, device])?;
+    }
+    if !matches!(byte(c, src), b'\\' | b'/' | b'~') {
+        gcall(c, STRCAT, [dst, CURRENT_DIR])?;
+    }
+    gcall(c, STRCAT, [dst, src])?;
+    let mut p = dst;
+    while byte(c, p) != 0 {
+        if byte(c, p) == b'\\' {
+            c.sb(p, b'/' as u64);
+        }
+        p = p.wrapping_add(1);
+    }
+    if kind_out != 0 {
+        ww(c, kind_out, kind);
+    }
+    Ok(())
+}
+
+/// `int EAFile_PlatformWrite(fd, buffer, offset, bytes)` (`FILEDEV_write`): seek the host file
+/// (`fd` without its file system byte) to `offset`, write `bytes` of `buffer`, complete the
+/// request with success; always 0.
+pub fn ea_file_platform_write(
+    c: &mut Cpu,
+    fd: u32,
+    buffer: u32,
+    offset: u32,
+    bytes: u32,
+) -> Result<u32, Unwound> {
+    let host = fd & 0x00ff_ffff;
+    gcall(c, SCE_LSEEK, [host, offset, 0])?;
+    gcall(c, SCE_WRITE, [host, buffer, bytes])?;
+    gcall(c, EA_FILE_COMPLETE_REQUEST, [1])?;
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// Register adapters of this list.
+
+fn adapt_load_file_worker(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_load_file_worker(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_load_file_ex(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_load_file_ex(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_load_file(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_load_file(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_load_file_get_size_worker(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_file_get_size_worker(c, a[0], a[1]).map(Some)
+    });
+}
+
+fn adapt_load_file_get_size_ex(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_file_get_size_ex(c, a[0], a[1], a[2]).map(Some)
+    });
+}
+
+fn adapt_load_file_get_size(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_file_get_size(c, a[0], a[1], a[2]).map(Some)
+    });
+}
+
+fn adapt_load_file_into_worker(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_file_into_worker(c, a[0], a[1]).map(Some)
+    });
+}
+
+fn adapt_load_file_into_ex(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_file_into_ex(c, a[0], a[1], a[2]).map(Some)
+    });
+}
+
+fn adapt_load_file_into(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_load_file_into(c, a[0], a[1], a[2]).map(Some));
+}
+
+fn adapt_load_files_worker(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_load_files_worker(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_load_files_ex(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_files_ex(c, a[0], a[1], a[2], a[3]).map(Some)
+    });
+}
+
+fn adapt_load_files(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_files(c, a[0], a[1], a[2], a[3]).map(Some)
+    });
+}
+
+fn adapt_load_big_header_worker(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_big_header_worker(c, a[0], a[1]).map(Some)
+    });
+}
+
+fn adapt_load_big_header_ex(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_load_big_header_ex(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_load_big_header(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_load_big_header(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_get_unpacked_size(c: &mut Cpu) {
+    let path = arg(c, 0);
+    guest_ret(c, |c| ea_file_get_unpacked_size(c, path).map(Some));
+}
+
+fn adapt_read_unpacked_size(c: &mut Cpu) {
+    let path = arg(c, 0);
+    guest_ret(c, |c| ea_file_read_unpacked_size(c, path).map(Some));
+}
+
+fn adapt_load_decompressed(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_load_decompressed(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_load_decompressed_thunk(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_decompressed_thunk(c, a[0], a[1]).map(Some)
+    });
+}
+
+fn adapt_load_decompressed_into(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_decompressed_into(c, a[0], a[1], a[2]).map(Some)
+    });
+}
+
+fn adapt_load_decompressed_into_thunk(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_load_decompressed_into_thunk(c, a[0], a[1], a[2]).map(Some)
+    });
+}
+
+fn adapt_platform_init(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_platform_init(c, a[0], a[1]).map(|_| None));
+}
+
+fn adapt_resolve_path(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_resolve_path(c, a[0], a[1], a[2]).map(|_| None)
+    });
+}
+
+fn adapt_platform_write(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_platform_write(c, a[0], a[1], a[2], a[3]).map(Some)
+    });
+}
+
+// ---------------------------------------------------------------------------
+// The CD directory table, the host file service and the small platform functions
+// (`target/gate/native/n3/list-n3-w4-eafile.txt`).
+
+/// `sceOpen`, `sceClose`, `sceRead` (the host file calls), libc `memcpy`, `qsort`, `bsearch`.
+const SCE_OPEN: u32 = 0x0042_7d60;
+const SCE_CLOSE: u32 = 0x0042_7fe8;
+const SCE_READ: u32 = 0x0042_83a0;
+const MEMCPY: u32 = 0x0041_605c;
+const QSORT: u32 = 0x0041_8ef8;
+const BSEARCH: u32 = 0x0041_87e8;
+const EA_FILE_HASH_NAME: u32 = 0x003e_36f8;
+const EA_FILE_CD_COMPARE_HASH: u32 = 0x003e_3968;
+const EA_FILE_CD_LOOKUP: u32 = 0x003e_4508;
+const EA_FILE_CD_GET_ENTRY: u32 = 0x003e_48d8;
+const EA_FILE_CD_SHUTDOWN: u32 = 0x003e_44b0;
+const EA_FILE_CD_MOUNT_DISC: u32 = 0x003e_3d78;
+const EA_FILE_PARSE_BIG_PATH: u32 = 0x003d_e4d0;
+const EA_FILE_RESOLVE_PATH: u32 = 0x003e_3098;
+const EA_FILE_EMPTY_STUB: u32 = 0x0031_7fc0;
+/// `EAFile_QueueWrite`, the chunk function of `EAFile_Write`.
+const EA_FILE_QUEUE_WRITE: u32 = 0x003d_d720;
+
+/// How often `EAFile_CdCompareHash` found two equal hashes (`qsort` found a collision).
+const HASH_COLLISIONS: u32 = 0x0051_ed80;
+/// The pending host read (`{pending, fd, buffer, offset, bytes}` at `CD - 0x20`), and the host
+/// file position the service keeps (`{fd, offset}` at `0x450c40` and `0x450c4c`).
+const HOST_REQ: u32 = CD - 0x20;
+const HOST_FD: u32 = 0x0045_0c40;
+const HOST_POS: u32 = 0x0045_0c4c;
+/// Request word `+0x28`: the completion handler.
+const OP_CALLBACK: u32 = 0x28;
+/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`).
+const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
+
+/// `u32 EAFile_PlatformGetLsn(drive_fd)` (0x3e3538): the first sector of the disc file behind
+/// `drive_fd` (device 1, from the CD table; the directory entry's `lba` word), else 0.
+pub fn ea_file_platform_get_lsn(c: &mut Cpu, drive_fd: u32) -> Result<u32, Unwound> {
+    framed(c, 0x20, |c, sp| {
+        let device = (drive_fd as i32) >> 24;
+        if device == 1 {
+            gcall(c, EA_FILE_CD_GET_ENTRY, [drive_fd & 0x00ff_ffff, 0, 0, sp])?;
+        } else {
+            ww(c, sp, 0);
+        }
+        Ok(rw(c, sp))
+    })
+}
+
+/// `void EAFile_DelayTicks(ticks)` (0x3e35b0): wait `ticks` alarm ticks (one tick is a scanline,
+/// a 16-bit count). The clock advances by that time and the events that fall due on the way
+/// are delivered; the caller does not block.
+pub fn ea_file_delay_ticks(c: &mut Cpu, ticks: u32) {
+    let target = c.cycles + (ticks & 0xffff) as u64 * HSYNC_CYCLES;
+    while c.cycles < target {
+        c.cycles = (c.cycles + 1).max(c.next_event).min(target);
+        if c.cycles >= c.next_event {
+            c.event();
+        }
+    }
+}
+
+/// `u32 EAFile_HashName(name, seed)` (0x3e36f8): `h = h * 33 + byte` (signed bytes) from the
+/// last byte of `name` to the first, starting at `seed`. An empty name still takes the byte
+/// before it (the loop tests after its first round).
+pub fn ea_file_hash_name(c: &mut Cpu, name: u32, seed: u32) -> Result<u32, Unwound> {
+    let len = gcall(c, STRLEN, [name])?;
+    let mut p = name.wrapping_add(len).wrapping_sub(1);
+    let mut h = seed;
+    loop {
+        let byte = c.lb(p) as u32;
+        p = p.wrapping_sub(1);
+        h = (h << 5).wrapping_add(h).wrapping_add(byte);
+        if p < name {
+            return Ok(h);
+        }
+    }
+}
+
+/// `u32 EAFile_CdBuildHashTable(src, dst, n, seed)` (0x3e39a8): hash the `n` source names
+/// (stride 0x108) into `dst` (hash, two words, and the name when the name length setting is
+/// positive), sort by hash, and redo it with a new seed (`seed * 101 + 7`) while two hashes
+/// collide; returns the seed used.
+pub fn ea_file_cd_build_hash_table(
+    c: &mut Cpu,
+    src: u32,
+    dst: u32,
+    n: u32,
+    seed: u32,
+) -> Result<u32, Unwound> {
+    let mut seed = seed;
+    loop {
+        let mut entry = dst;
+        let mut name = src;
+        if (n as i32) > 0 {
+            for _ in 0..n {
+                let hash = gcall(c, EA_FILE_HASH_NAME, [name, seed])?;
+                ww(c, entry, hash);
+                let lba = rw(c, name + 0x100);
+                ww(c, entry + 4, lba);
+                let size = rw(c, name + 0x104);
+                ww(c, entry + 8, size);
+                if (rw(c, SET_NAMELEN) as i32) > 0 {
+                    gcall(c, STRCPY, [entry + 0xc, name])?;
+                }
+                let stride = rw(c, SET_NAMELEN).wrapping_add(0xc);
+                name = name.wrapping_add(0x108);
+                entry = entry.wrapping_add(stride);
+            }
+        }
+        ww(c, HASH_COLLISIONS, 0);
+        let size = rw(c, SET_NAMELEN).wrapping_add(0xc);
+        gcall(c, QSORT, [dst, n, size, EA_FILE_CD_COMPARE_HASH])?;
+        let collisions = rw(c, HASH_COLLISIONS);
+        if collisions == 0 {
+            return Ok(seed);
+        }
+        seed = seed.wrapping_mul(0x65).wrapping_add(7);
+    }
+}
+
+/// `u32 EAFile_CdRemount()` (0x3e4000): remount the disc when the read failed (flag bits 1 and
+/// 2 both set; they are cleared first). Returns 0.
+pub fn ea_file_cd_remount(c: &mut Cpu) -> Result<u32, Unwound> {
+    let flags = rw(c, CD_FLAGS);
+    if flags & 6 == 6 {
+        ww(c, CD_FLAGS, flags & !6);
+        gcall(c, EA_FILE_CD_MOUNT_DISC, [])?;
+    }
+    Ok(0)
+}
+
+/// `u32 EAFile_CdLookup(name, _, u32 *index)` (0x3e4508): normalise `name` (a leading `/`,
+/// upper case, `\` as `/`), hash it and binary-search the sorted entry table; stores the 1-based
+/// index (0 when absent) and returns 1 on a hit, else 0.
+pub fn ea_file_cd_lookup(
+    c: &mut Cpu,
+    name: u32,
+    _unused: u32,
+    index_out: u32,
+) -> Result<u32, Unwound> {
+    // The frame holds the normalised path (0x100 bytes) and the hash key behind it.
+    framed(c, 0x160, |c, sp| {
+        let key = sp + 0x100;
+        c.sb(sp, b'/' as u64);
+        let mut dst = sp + 1;
+        let mut p = if c.lb(name) as u32 == 0x2f {
+            name.wrapping_add(1)
+        } else {
+            name
+        };
+        if c.lb(p) != 0 {
+            loop {
+                let ch = c.lb(p) as u32;
+                let out = if ch == 0x5c {
+                    0x2f
+                } else if c.lbu(ch.wrapping_add(CTYPE_TABLE)) & 2 != 0 {
+                    ch.wrapping_sub(0x20)
+                } else {
+                    ch
+                };
+                c.sb(dst, out as u64);
+                p = p.wrapping_add(1);
+                dst = dst.wrapping_add(1);
+                if c.lb(p) == 0 {
+                    break;
+                }
+            }
+        }
+        c.sb(dst, 0);
+        let seed = rw(c, CD_SORTED);
+        let hash = gcall(c, EA_FILE_HASH_NAME, [sp, seed])?;
+        ww(c, key, hash);
+        let size = rw(c, SET_NAMELEN).wrapping_add(0xc);
+        let base = rw(c, CD_FILES);
+        let count = rw(c, CD_COUNT);
+        let found = gcall6(
+            c,
+            BSEARCH,
+            [key, base, count, size],
+            EA_FILE_CD_COMPARE_HASH,
+            0,
+        )?;
+        if found == 0 {
+            ww(c, index_out, 0);
+            return Ok(0);
+        }
+        let base = rw(c, CD_FILES);
+        let size = rw(c, SET_NAMELEN).wrapping_add(0xc);
+        let index = if size == 0 {
+            0xffff_ffff
+        } else {
+            found.wrapping_sub(base) / size
+        };
+        ww(c, index_out, index.wrapping_add(1));
+        Ok(1)
+    })
+}
+
+/// The address of the table entry `index` (1-based): `CD_FILES + (index - 1) * (namelen + 0xc)`.
+fn cd_entry(c: &mut Cpu, index: u32) -> u32 {
+    let stride = rw(c, SET_NAMELEN).wrapping_add(0xc);
+    let table = rw(c, CD_FILES);
+    table.wrapping_add(index.wrapping_sub(1).wrapping_mul(stride))
+}
+
+/// `u32 EAFile_CdGetEntry(index, name_out, size_out, lba_out)` (0x3e48d8): the fields of the
+/// table entry `index` (1-based): the name copied to `name_out`, the size and the first sector
+/// to the other two (each when not null); returns the size.
+pub fn ea_file_cd_get_entry(
+    c: &mut Cpu,
+    index: u32,
+    name_out: u32,
+    size_out: u32,
+    lba_out: u32,
+) -> Result<u32, Unwound> {
+    let entry = cd_entry(c, index);
+    if name_out != 0 {
+        let namelen = rw(c, SET_NAMELEN);
+        gcall(c, STRNCPY, [name_out, entry + 0xc, namelen])?;
+    }
+    if size_out != 0 {
+        let size = rw(c, entry + 8);
+        ww(c, size_out, size);
+    }
+    if lba_out != 0 {
+        let lba = rw(c, entry + 4);
+        ww(c, lba_out, lba);
+    }
+    Ok(rw(c, entry + 8))
+}
+
+/// `entry *EAFile_CdFindEntry(name)` (0x3e4968): the table entry for `name`
+/// (`EAFile_CdLookup`), or 0 when absent.
+pub fn ea_file_cd_find_entry(c: &mut Cpu, name: u32) -> Result<u32, Unwound> {
+    framed(c, 0x20, |c, sp| {
+        if gcall(c, EA_FILE_CD_LOOKUP, [name, 0, sp])? == 0 {
+            return Ok(0);
+        }
+        let index = rw(c, sp);
+        Ok(cd_entry(c, index))
+    })
+}
+
+/// `int EAFile_PathExists(const char *path)` (0x317f38): whether the file system knows `path`
+/// (`EAFile_ParseBigPath` answers 1).
+pub fn ea_file_path_exists(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
+    framed(c, 0x20, |c, sp| {
+        Ok((gcall(c, EA_FILE_PARSE_BIG_PATH, [path, 1, sp])? == 1) as u32)
+    })
+}
+
+/// `int EAFile_GetPathSizeChecked(const char *path)` (0x317f60): the size of `path` as
+/// `EAFile_ParseBigPath` reports it, or 0 when it does not answer 1.
+pub fn ea_file_get_path_size_checked(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
+    framed(c, 0x20, |c, sp| {
+        ww(c, sp, 0);
+        if gcall(c, EA_FILE_PARSE_BIG_PATH, [path, 1, sp])? == 1 {
+            Ok(rw(c, sp))
+        } else {
+            Ok(0)
+        }
+    })
+}
+
+/// `int EAFile_GetPathSize(const char *path)` (0x317f98): the size of `path` as
+/// `EAFile_ParseBigPath` reports it, with no answer check (0 when it wrote nothing).
+pub fn ea_file_get_path_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
+    framed(c, 0x20, |c, sp| {
+        ww(c, sp, 0);
+        gcall(c, EA_FILE_PARSE_BIG_PATH, [path, 1, sp])?;
+        Ok(rw(c, sp))
+    })
+}
+
+/// `void EAFile_EmptyStub(void)` (0x317fc0).
+pub fn ea_file_empty_stub() {}
+
+/// `void EAFile_EmptyStub_Wrapper(void)` (0x317fc8): calls the empty stub.
+pub fn ea_file_empty_stub_wrapper(c: &mut Cpu) -> Result<(), Unwound> {
+    gcall(c, EA_FILE_EMPTY_STUB, [])?;
+    Ok(())
+}
+
+/// `int EAFile_Write(file, offset, buffer, bytes, priority)` (0x3dec80): a chunked transfer with
+/// `EAFile_QueueWrite` as the chunk function.
+pub fn ea_file_write(
+    c: &mut Cpu,
+    file: u32,
+    offset: u32,
+    buffer: u32,
+    bytes: u32,
+    priority: u32,
+) -> Result<u32, Unwound> {
+    gcall6(
+        c,
+        EA_FILE_TRANSFER_CHUNKED,
+        [file, offset, buffer, bytes],
+        priority,
+        EA_FILE_QUEUE_WRITE,
+    )
+}
+
+/// `int EAFile_CdCompareHash(const u32 *a, const u32 *b)` (0x3e3968): compare two file-name
+/// hashes (unsigned; -1, 1, or 0 when equal). Equal hashes count a collision.
+pub fn ea_file_cd_compare_hash(c: &mut Cpu, a: u32, b: u32) -> u32 {
+    let x = c.lwu(a) as u32;
+    let y = c.lwu(b) as u32;
+    if x < y {
+        return u32::MAX;
+    }
+    if x > y {
+        return 1;
+    }
+    let n = rw(c, HASH_COLLISIONS).wrapping_add(1);
+    ww(c, HASH_COLLISIONS, n);
+    0
+}
+
+/// `char *EAFile_CdReset(void)` (0x3e3618): (re)read the CD sector at the current LBA into the
+/// sector buffer and return it. Retries up to ten times on drive errors (a delay between polls);
+/// when the budget is used up it re-initialises the drive (`sceCdInit(0)`, `sceCdMmode`) and
+/// starts over.
+pub fn ea_file_cd_reset(c: &mut Cpu) -> Result<u32, Unwound> {
+    let mut tries = 10u32;
+    loop {
+        if tries == 0 {
+            tries = 10;
+            gcall(c, SCE_CD_INIT, [0])?;
+            let mmode = rw(c, SET_MMODE);
+            gcall(c, SCE_CD_MMODE, [mmode])?;
+        }
+        gcall(c, SCE_CD_DISK_READY, [0])?;
+        let left = tries - 1;
+        loop {
+            let lba = rw(c, CD_LBA);
+            if gcall(c, SCE_CD_READ, [lba, 1, SECTOR_BUFFER, CD_MODE])? != 0 {
+                break;
+            }
+            delay(c, 0x1e0)?;
+        }
+        loop {
+            let busy = gcall(c, SCE_CD_SYNC, [1])?;
+            delay(c, 0x1e0)?;
+            if busy == 0 {
+                break;
+            }
+        }
+        if gcall(c, SCE_CD_GET_ERROR, [])? == 0 {
+            return Ok(SECTOR_BUFFER);
+        }
+        tries = left;
+    }
+}
+
+/// `void EAFile_CdScanDir(int lba, int sectors)` (0x3e3758): walk the ISO9660 directory at
+/// `lba` (`sectors` sectors long), appending every file to the file table (`DIR_ENTRIES + n *
+/// 0x108`: path, LBA, size; count at `DIR_COUNT`) and recursing into subdirectories with the
+/// sector buffer and the path saved around the call. The name buffer (0x10 bytes) and the saved
+/// path behind it share the frame as they did.
+pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Unwound> {
+    framed(c, 0x9c0, |c, sp| {
+        let saved_path = sp + 0x10;
+        let saved_sector = sp + 0x110;
+        let mut left = sectors.wrapping_sub(1);
+        let saved_lba = rw(c, CD_LBA);
+        ww(c, CD_LBA, lba);
+        let sector = gcall(c, EA_FILE_CD_RESET, [])?;
+        // Skip the "." and ".." records.
+        let mut rec = sector.wrapping_add(c.lb(sector) as u32);
+        rec = rec.wrapping_add(c.lb(rec) as u32);
+        loop {
+            while c.lb(rec) != 0 {
+                let flags = c.lbu(rec + 0x19) as u32;
+                let name_len = c.lb(rec + 0x20) as u32;
+                if flags & 2 != 0 {
+                    // A directory: scan it with the path and the sector saved.
+                    gcall(c, MEMCPY, [sp, rec + 0x21, name_len])?;
+                    c.sb(sp.wrapping_add(name_len), b'/' as u64);
+                    c.sb(sp.wrapping_add(name_len).wrapping_add(1), 0);
+                    gcall(c, STRCPY, [saved_path, DIR_PATH])?;
+                    gcall(c, STRCAT, [DIR_PATH, sp])?;
+                    gcall(c, EA_MEM_COPY, [saved_sector, SECTOR_BUFFER, 0x800])?;
+                    let lba = ulw(c, rec + 2);
+                    let size = ulw(c, rec + 0xa);
+                    gcall(
+                        c,
+                        EA_FILE_CD_SCAN_DIR,
+                        [lba, size.wrapping_add(0x7ff) >> 11],
+                    )?;
+                    gcall(c, EA_MEM_COPY, [SECTOR_BUFFER, saved_sector, 0x800])?;
+                    gcall(c, STRCPY, [DIR_PATH, saved_path])?;
+                } else {
+                    // A file: its name without the ";1" (and a trailing dot) after the path.
+                    gcall(c, EA_MEM_COPY, [sp, rec + 0x21, name_len.wrapping_sub(2)])?;
+                    c.sb(sp.wrapping_add(name_len).wrapping_sub(2), 0);
+                    let dot = sp.wrapping_add(name_len).wrapping_sub(3);
+                    if c.lb(dot) == b'.' as u64 {
+                        c.sb(dot, 0);
+                    }
+                    let count = rw(c, DIR_COUNT);
+                    let entries = rw(c, DIR_ENTRIES);
+                    let entry = entries.wrapping_add(count.wrapping_mul(0x108));
+                    gcall(c, STRCPY, [entry, DIR_PATH])?;
+                    gcall(c, STRCAT, [entry, sp])?;
+                    let lba = ulw(c, rec + 2);
+                    ww(c, entry + 0x100, lba);
+                    let count = rw(c, DIR_COUNT).wrapping_add(1);
+                    let size = ulw(c, rec + 0xa);
+                    ww(c, entry + 0x104, size);
+                    ww(c, DIR_COUNT, count);
+                }
+                rec = rec.wrapping_add(c.lb(rec) as u32);
+            }
+            if left == 0 {
+                break;
+            }
+            left = left.wrapping_sub(1);
+            let next = rw(c, CD_LBA).wrapping_add(1);
+            ww(c, CD_LBA, next);
+            rec = gcall(c, EA_FILE_CD_RESET, [])?;
+        }
+        ww(c, CD_LBA, saved_lba);
+        Ok(())
+    })
+}
+
+/// `void EAFile_Shutdown(void)` (0x3dcde0): shut the EA file system down: shut the CD layer
+/// down, free every mounted archive's header and close its file, destroy the request mutex
+/// and clear the manager, then free the manager's memory.
+pub fn ea_file_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
+    gcall(c, EA_FILE_CD_SHUTDOWN, [])?;
+    let mut big = rw(c, FS_BIGLIST);
+    if big != 0 {
+        loop {
+            let free = rw(c, OPT_FREE);
+            let header = rw(c, big + BIG_HEADER);
+            gcall(c, free, [header])?;
+            let handle = rw(c, big + BIG_HANDLE);
+            let file = rw(c, handle);
+            gcall(c, EA_FILE_CLOSE, [file, 0])?;
+            big = rw(c, big + BIG_NEXT);
+            if big == 0 {
+                break;
+            }
+        }
+    }
+    gcall(c, EA_MUTEX_DESTROY, [FS_MUTEX])?;
+    gcall(c, EA_MEM_ZERO, [FS, 0x38])?;
+    let memory = rw(c, FS_MEM);
+    if memory != 0 {
+        let free = rw(c, OPT_FREE);
+        gcall(c, free, [memory])?;
+        ww(c, FS_MEM, 0);
+    }
+    Ok(())
+}
+
+/// Open the host file `path` (the device name put in front when missing) and write `len` bytes
+/// of `buf` to it in blocks of 0x1000. With `check`, a failed write ends it at once (the file
+/// stays open) and a failed close is a failure; without, only the open decides. 1 when
+/// the file was opened (and with `check` written and closed), else 0.
+fn host_write(c: &mut Cpu, path: u32, buf: u32, len: u32, check: bool) -> Result<u32, Unwound> {
+    // The frame holds the full path.
+    framed(c, 0x150, |c, sp| {
+        c.sb(sp, 0);
+        let device = rw(c, SET_DEVICE);
+        let n = gcall(c, STRLEN, [device])?;
+        let device = rw(c, SET_DEVICE);
+        if gcall(c, STRNCMP, [path, device, n])? != 0 {
+            let device = rw(c, SET_DEVICE);
+            gcall(c, STRCPY, [sp, device])?;
+        }
+        gcall(c, STRCAT, [sp, path])?;
+        let fd = gcall(c, SCE_OPEN, [sp, 0x602])?;
+        if (fd as i32) < 0 {
+            return Ok(0);
+        }
+        let mut left = len as i32;
+        let mut at = buf;
+        loop {
+            let written = if left < 0x1001 {
+                let r = gcall(c, SCE_WRITE, [fd, at, left as u32])?;
+                left = 0;
+                r
+            } else {
+                let r = gcall(c, SCE_WRITE, [fd, at, 0x1000])?;
+                left = left.wrapping_sub(0x1000);
+                r
+            };
+            if check && (written as i32) < 0 {
+                return Ok(0);
+            }
+            if left <= 0 {
+                break;
+            }
+            at = at.wrapping_add(0x1000);
+        }
+        let closed = gcall(c, SCE_CLOSE, [fd])?;
+        if check && (closed as i32) < 0 {
+            return Ok(0);
+        }
+        Ok(1)
+    })
+}
+
+/// `int EAFile_HostWriteFile(const char *path, const void *buf, unsigned len)` (0x3e1f48):
+/// write `len` bytes of `buf` to the host file `path`, without per-write error checks. 1 when
+/// the file opened, else 0.
+pub fn ea_file_host_write_file(c: &mut Cpu, path: u32, buf: u32, len: u32) -> Result<u32, Unwound> {
+    host_write(c, path, buf, len, false)
+}
+
+/// `int EAFile_HostWriteFileChecked(const char *path, const void *buf, unsigned len)`
+/// (0x3e2030): as [`ea_file_host_write_file`], checking every `sceWrite` and the close.
+pub fn ea_file_host_write_file_checked(
+    c: &mut Cpu,
+    path: u32,
+    buf: u32,
+    len: u32,
+) -> Result<u32, Unwound> {
+    host_write(c, path, buf, len, true)
+}
+
+/// `void EAFile_CompleteRequest(ok)` (0x3de420): complete the request being executed: count it,
+/// store its status (-1 cancelled, 1 `ok`, else -2), clear the executing slot, call its
+/// completion handler `(request word, status, user data)`, and when nothing else is counted
+/// service the queue.
+pub fn ea_file_complete_request(c: &mut Cpu, ok: u32) -> Result<(), Unwound> {
+    let count = rw(c, FS_PAUSED).wrapping_add(1);
+    let req = rw(c, FS_EXEC);
+    ww(c, FS_PAUSED, count);
+    if req == 0 {
+        return Ok(());
+    }
+    let status = if rw(c, req + OP_CANCELLED) != 0 {
+        0xffff_ffff
+    } else if ok != 0 {
+        1
+    } else {
+        0xffff_fffe
+    };
+    ww(c, req + OP_STATUS, status);
+    ww(c, FS_EXEC, 0);
+    let handler = rw(c, req + OP_CALLBACK);
+    if handler != 0 {
+        let user = rw(c, req + OP_USERDATA);
+        let word = rw(c, req);
+        let status = rw(c, req + OP_STATUS);
+        gcall(c, handler, [word, status, user])?;
+    }
+    let count = rw(c, FS_PAUSED).wrapping_sub(1);
+    ww(c, FS_PAUSED, count);
+    if rw(c, FS_PAUSED) == 0 {
+        gcall(c, EA_FILE_SERVICE_QUEUE, [0])?;
+    }
+    Ok(())
+}
+
+/// `int EAFile_PlatformOpen(const char *path, int flags, u32 *handle)` (0x3e3208): resolve the
+/// path to a device; device 1 (the disc) looks it up in the CD table (`*handle` = the index
+/// tagged with device 1 in the top byte), device 2 (the host) opens it with the mode the low
+/// flag bits select (`*handle` = the descriptor tagged with 2; a failed open stores 0; flags
+/// that select no mode store -1). 1 when a handle was stored, else 0; other devices 0 and
+/// `*handle` untouched.
+pub fn ea_file_platform_open(
+    c: &mut Cpu,
+    path: u32,
+    flags: u32,
+    handle: u32,
+) -> Result<u32, Unwound> {
+    // The frame holds the resolved path (0x100 bytes) and the device word behind it.
+    framed(c, 0x140, |c, sp| {
+        let kind_at = sp + 0x100;
+        gcall(c, EA_FILE_RESOLVE_PATH, [path, sp, kind_at])?;
+        let kind = rw(c, kind_at);
+        if kind == FS_DISC {
+            if gcall(c, EA_FILE_CD_LOOKUP, [sp, flags, handle])? == 0 {
+                return Ok(0);
+            }
+            let index = rw(c, handle);
+            ww(c, handle, 0x0100_0000 | index);
+            return Ok(1);
+        }
+        if kind != FS_HOST {
+            return Ok(0);
+        }
+        let mode = match flags & 7 {
+            1 => 1,
+            0 => 0x103,
+            2 => 0x203,
+            6 => 0x603,
+            _ => {
+                ww(c, handle, 0xffff_ffff);
+                return Ok(0);
+            }
+        };
+        let fd = gcall(c, SCE_OPEN, [sp, mode])?;
+        ww(c, handle, fd);
+        if (fd as i32) < 0 {
+            ww(c, handle, 0);
+            return Ok(0);
+        }
+        let kind = rw(c, kind_at);
+        ww(c, handle, fd | (kind << 24));
+        Ok(1)
+    })
+}
+
+/// `int EAFile_PlatformGetSize(u32 handle)` (0x3e34e8): the size of the file behind `handle`
+/// (device in the top byte): device 1 asks the CD table, any other seeks to its end.
+pub fn ea_file_platform_get_size(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
+    let device = (handle as i32) >> 24;
+    let id = handle & 0x00ff_ffff;
+    if device == 1 {
+        gcall(c, EA_FILE_CD_GET_ENTRY, [id, 0, 0, 0])
+    } else {
+        gcall(c, SCE_LSEEK, [id, 0, 2])
+    }
+}
+
+/// `int EAFile_PlatformClose(u32 handle)` (0x3e32f8): close the host file behind `handle`
+/// (device 2) and forget it as the file the read service is positioned in. Always 0.
+pub fn ea_file_platform_close(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
+    let device = (handle as i32) >> 24;
+    let fd = handle & 0x00ff_ffff;
+    if device == 2 {
+        gcall(c, SCE_CLOSE, [fd])?;
+        if rw(c, HOST_FD) == fd {
+            ww(c, HOST_FD, 0xffff_ffff);
+        }
+    }
+    Ok(0)
+}
+
+/// `int EAFile_HostReadService(void)` (0x3e33b0): the timer callback that serves the pending
+/// host read (`HOST_REQ`): seek when the file or the position is not where the last read left
+/// it, read, remember the new position and complete the request (success when everything was
+/// read). Returns 0.
+pub fn ea_file_host_read_service(c: &mut Cpu) -> Result<u32, Unwound> {
+    if rw(c, HOST_REQ) == 0 {
+        return Ok(0);
+    }
+    let mut seek = rw(c, HOST_FD) != rw(c, HOST_REQ + 4);
+    if !seek {
+        seek = rw(c, HOST_POS) != rw(c, HOST_REQ + 0xc);
+    }
+    if seek {
+        let fd = rw(c, HOST_REQ + 4);
+        let offset = rw(c, HOST_REQ + 0xc);
+        gcall(c, SCE_LSEEK, [fd, offset, 0])?;
+    }
+    let fd = rw(c, HOST_REQ + 4);
+    let buffer = rw(c, HOST_REQ + 8);
+    let bytes = rw(c, HOST_REQ + 0x10);
+    let got = gcall(c, SCE_READ, [fd, buffer, bytes])?;
+    let bytes = rw(c, HOST_REQ + 0x10);
+    let fd = rw(c, HOST_REQ + 4);
+    let offset = rw(c, HOST_REQ + 0xc);
+    let ok = (got == bytes) as u32;
+    ww(c, HOST_FD, fd);
+    let bytes = rw(c, HOST_REQ + 0x10);
+    ww(c, HOST_REQ, 0);
+    ww(c, HOST_POS, offset.wrapping_add(bytes));
+    gcall(c, EA_FILE_COMPLETE_REQUEST, [ok])?;
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// Register adapters of this list.
+
+fn adapt_platform_get_lsn(c: &mut Cpu) {
+    let a = arg(c, 0);
+    guest_ret(c, |c| ea_file_platform_get_lsn(c, a).map(Some));
+}
+
+fn adapt_delay_ticks(c: &mut Cpu) {
+    let ticks = arg(c, 0);
+    ea_file_delay_ticks(c, ticks);
+    ret(c);
+}
+
+fn adapt_hash_name(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_hash_name(c, a[0], a[1]).map(Some));
+}
+
+fn adapt_cd_build_hash_table(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_cd_build_hash_table(c, a[0], a[1], a[2], a[3]).map(Some)
+    });
+}
+
+fn adapt_cd_remount(c: &mut Cpu) {
+    guest_ret(c, |c| ea_file_cd_remount(c).map(Some));
+}
+
+fn adapt_cd_lookup(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_cd_lookup(c, a[0], a[1], a[2]).map(Some));
+}
+
+fn adapt_cd_get_entry(c: &mut Cpu) {
+    let a: [u32; 4] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_cd_get_entry(c, a[0], a[1], a[2], a[3]).map(Some)
+    });
+}
+
+fn adapt_cd_find_entry(c: &mut Cpu) {
+    let a = arg(c, 0);
+    guest_ret(c, |c| ea_file_cd_find_entry(c, a).map(Some));
+}
+
+fn adapt_path_exists(c: &mut Cpu) {
+    let a = arg(c, 0);
+    guest_ret(c, |c| ea_file_path_exists(c, a).map(Some));
+}
+
+fn adapt_get_path_size_checked(c: &mut Cpu) {
+    let a = arg(c, 0);
+    guest_ret(c, |c| ea_file_get_path_size_checked(c, a).map(Some));
+}
+
+fn adapt_get_path_size(c: &mut Cpu) {
+    let a = arg(c, 0);
+    guest_ret(c, |c| ea_file_get_path_size(c, a).map(Some));
+}
+
+fn adapt_empty_stub(c: &mut Cpu) {
+    ea_file_empty_stub();
+    ret(c);
+}
+
+fn adapt_empty_stub_wrapper(c: &mut Cpu) {
+    guest_ret(c, |c| ea_file_empty_stub_wrapper(c).map(|_| None));
+}
+
+fn adapt_write(c: &mut Cpu) {
+    let a: [u32; 5] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_write(c, a[0], a[1], a[2], a[3], a[4]).map(Some)
+    });
+}
+
+fn adapt_cd_reset(c: &mut Cpu) {
+    guest_ret(c, |c| ea_file_cd_reset(c).map(Some));
+}
+
+fn adapt_cd_scan_dir(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_cd_scan_dir(c, a[0], a[1]).map(|_| None));
+}
+
+fn adapt_cd_compare_hash(c: &mut Cpu) {
+    let a: [u32; 2] = std::array::from_fn(|i| arg(c, i));
+    let r = ea_file_cd_compare_hash(c, a[0], a[1]);
+    set_ret(c, r);
+    ret(c);
+}
+
+fn adapt_shutdown(c: &mut Cpu) {
+    guest_ret(c, |c| ea_file_shutdown(c).map(|_| None));
+}
+
+fn adapt_host_write_file(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_host_write_file(c, a[0], a[1], a[2]).map(Some)
+    });
+}
+
+fn adapt_host_write_file_checked(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| {
+        ea_file_host_write_file_checked(c, a[0], a[1], a[2]).map(Some)
+    });
+}
+
+fn adapt_complete_request(c: &mut Cpu) {
+    let a = arg(c, 0);
+    guest_ret(c, |c| ea_file_complete_request(c, a).map(|_| None));
+}
+
+fn adapt_platform_open(c: &mut Cpu) {
+    let a: [u32; 3] = std::array::from_fn(|i| arg(c, i));
+    guest_ret(c, |c| ea_file_platform_open(c, a[0], a[1], a[2]).map(Some));
+}
+
+fn adapt_platform_close(c: &mut Cpu) {
+    let a = arg(c, 0);
+    guest_ret(c, |c| ea_file_platform_close(c, a).map(Some));
+}
+
+fn adapt_host_read_service(c: &mut Cpu) {
+    guest_ret(c, |c| ea_file_host_read_service(c).map(Some));
+}
+
+fn adapt_platform_get_size(c: &mut Cpu) {
+    let a = arg(c, 0);
+    guest_ret(c, |c| ea_file_platform_get_size(c, a).map(Some));
+}
+
+// ---------------------------------------------------------------------------
 // Tests: the boundary oracle against the generated bodies (`--features ee-reference`).
 
 #[cfg(all(test, feature = "ee-reference"))]
@@ -4065,6 +5783,21 @@ mod tests {
         EA_FILE_QUEUE_UNMOUNT_BIG,
         EA_FILE_GET_REQUEST_STATUS,
         EA_FILE_OPEN,
+        // The load helpers' callees (list n3-w3).
+        EA_FILE_CALL_WITH_PRIORITY,
+        EA_FILE_LOAD_FILE,
+        EA_FILE_LOAD_FILE_GET_SIZE,
+        EA_FILE_LOAD_FILE_INTO,
+        EAC_GET_UNPACKED_SIZE,
+        REFPACK_UNPACK,
+        // The CD table and host file callees (list n3-w4).
+        SCE_OPEN,
+        SCE_CLOSE,
+        SCE_READ,
+        SCE_WRITE,
+        BSEARCH,
+        EA_FILE_CD_LOOKUP,
+        EA_FILE_PARSE_BIG_PATH,
     ];
 
     /// Fixture memory (clear of the fakes' pointers below 0x84_0000 and of the gate).
@@ -5832,6 +7565,1577 @@ mod tests {
                 c.g[A2][0] = sx(r.next_u32());
             },
             map,
+            &[],
+        );
+    }
+
+    // =========================================================================================
+    // The load helpers, the unpacked-size readers, PlatformInit, ResolvePath, PlatformWrite
+    // (`target/gate/native/n3/list-n3-w3-eafile.txt`). Same fakes as the lists above
+    // ([`base_w2`]) plus the file calls, the sce calls and the RefPack calls these make.
+    //
+    // The old bodies leave the registers a callee does not take as they were, so the fixtures
+    // compare through [`lmap`], which clears the argument registers beyond a callee's arity on
+    // both sides (a2/a3 of `EAFile_LoadFile`, a3 of `sceLseek`, ...). The allocator the settings
+    // hold is `FAKE + 0x30`, the free function `FAKE + 0x40`; [`alloc_script`] gives the
+    // allocator's results (through the map: it is not a hooked function).
+    // =========================================================================================
+
+    const ALLOC_FN: u32 = fakes::FAKE + 0x30;
+    const FREE_FN: u32 = fakes::FAKE + 0x40;
+    const ALLOC_SCRIPT: u32 = GATE + 0x3000;
+    /// Nonzero pointers the fixtures' allocator hands out (never dereferenced).
+    const BUF_A: u32 = 0x00a0_0000;
+    const BUF_B: u32 = 0x00b0_0000;
+    const PATH: u32 = FX_MISC + 0x100;
+    const REQ: u32 = FX_MISC + 0x40;
+
+    macro_rules! hook_w3 {
+        ($(($addr:literal, $slot:path)),* $(,)?) => {
+            fn hook_w3() {
+                $( fakes::hook(addr_of_mut!($slot), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+            }
+        };
+    }
+
+    hook_w3! {
+        (0x003d_ec60, ssx3_ee::s14::OVERRIDE_003DEC60),
+        (0x003e_1908, ssx3_ee::s14::OVERRIDE_003E1908),
+        (0x003e_1a70, ssx3_ee::s14::OVERRIDE_003E1A70),
+        (0x003e_1bb8, ssx3_ee::s14::OVERRIDE_003E1BB8),
+        (0x003e_2190, ssx3_ee::s14::OVERRIDE_003E2190),
+        (0x003e_2310, ssx3_ee::s14::OVERRIDE_003E2310),
+        (0x003b_4740, ssx3_ee::s13::OVERRIDE_003B4740),
+        (0x003b_4818, ssx3_ee::s13::OVERRIDE_003B4818),
+        (0x0042_8168, ssx3_ee::s15::OVERRIDE_00428168),
+        (0x0042_8600, ssx3_ee::s15::OVERRIDE_00428600),
+        // `strcat` too: a fixture's side effect writes the joined path.
+        (0x0041_62d0, ssx3_ee::s15::OVERRIDE_004162D0),
+    }
+
+    /// [`base_w2`] with this list's extra fakes open, the allocator and free function set and
+    /// no allocator script.
+    fn base_w3(c: &mut Cpu, seed: u32, salt: u64, entry: u32) -> Rng {
+        let r = base_w2(c, seed, salt, entry);
+        hook_w3();
+        c.bus.write32(OPT_MALLOC, ALLOC_FN);
+        c.bus.write32(OPT_FREE, FREE_FN);
+        c.bus.write32(ALLOC_SCRIPT, 0);
+        c.bus.write32(ALLOC_SCRIPT + 4, 0);
+        r
+    }
+
+    /// The allocator's results `vals` (cycled).
+    fn alloc_script(c: &mut Cpu, vals: &[u32]) {
+        c.bus.write32(ALLOC_SCRIPT, vals.len() as u32);
+        c.bus.write32(ALLOC_SCRIPT + 4, 0);
+        for (i, v) in vals.iter().enumerate() {
+            c.bus.write32(ALLOC_SCRIPT + 8 + 4 * i as u32, *v);
+        }
+    }
+
+    /// The boundary map of this list: the argument registers a callee does not take cleared,
+    /// the allocator's scripted results, else [`map`].
+    fn lmap(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        let t = r[0] as u32;
+        let arity = match t {
+            EA_FILE_COMPLETE_REQUEST
+            | STRLEN
+            | BIG_FILE_GET_TYPE
+            | BIG_FILE_GET_HEADER_SIZE
+            | EAC_GET_UNPACKED_SIZE
+            | FREE_FN => 1,
+            EA_FILE_GET_SIZE
+            | EA_FILE_CLOSE
+            | EA_FILE_LOAD_FILE
+            | STRCHR
+            | STRCAT
+            | REFPACK_UNPACK
+            | EA_FILE_LOAD_DECOMPRESSED => 2,
+            SCE_LSEEK
+            | SCE_WRITE
+            | EA_TIMER_ADD_CALLBACK
+            | EA_MEM_COPY
+            | STRNCMP
+            | ALLOC_FN
+            | EA_FILE_LOAD_FILE_GET_SIZE
+            | EA_FILE_LOAD_FILE_INTO
+            | EA_FILE_LOAD_DECOMPRESSED_INTO => 3,
+            _ => 4,
+        };
+        let mut rec = *r;
+        for reg in rec.iter_mut().take(5).skip(arity + 1) {
+            *reg = 0;
+        }
+        if t == ALLOC_FN {
+            let n = c.bus.read32(ALLOC_SCRIPT);
+            if n != 0 {
+                let i = c.bus.read32(ALLOC_SCRIPT + 4);
+                c.bus.write32(ALLOC_SCRIPT + 4, i.wrapping_add(1));
+                let v = c.bus.read32(ALLOC_SCRIPT + 8 + 4 * (i % n));
+                return Map::AsWith(rec, v as u64);
+            }
+        }
+        if rec != *r {
+            return Map::As(rec);
+        }
+        map(c, r)
+    }
+
+    // -- EAFile_LoadFileWorker / LoadFileGetSizeWorker ---------------------------------------
+
+    /// Branches (seed % 3): the open failing (0, nothing else called), the allocation failing
+    /// (the file closed, 0), all succeeding (read, close, the buffer). The handle the open
+    /// stores in the frame is the one sized, read and closed (at priority - 1).
+    #[test]
+    fn load_file_worker_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1810__generated, adapt_load_file_worker);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            6,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1810, 0x003e_1810);
+                let scenario = seed % 3;
+                c.bus.write32(REQ, PATH);
+                c.bus.write32(REQ + LREQ_ARG, r.next_u32());
+                fs_script(c, EA_FILE_OPEN, &[(scenario != 0) as u32]);
+                side(c, EA_FILE_OPEN, 1, SP - 0x50, FX_MISC + 0x300 + seed);
+                if scenario == 1 {
+                    alloc_script(c, &[0]);
+                }
+                c.g[A0][0] = (r.next_u32() % 0x20) as u64;
+                c.g[A1][0] = REQ as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    /// The same three branches; the size is also stored in the request (+8) on success.
+    #[test]
+    fn load_file_get_size_worker_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e1948__generated,
+            adapt_load_file_get_size_worker
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            6,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1948, 0x003e_1948);
+                let scenario = seed % 3;
+                c.bus.write32(REQ, PATH);
+                c.bus.write32(REQ + LREQ_ARG, r.next_u32());
+                c.bus.write32(REQ + LREQ_SIZE, 0x1234_5678);
+                fs_script(c, EA_FILE_OPEN, &[(scenario != 0) as u32]);
+                side(c, EA_FILE_OPEN, 1, SP - 0x60, FX_MISC + 0x300 + seed);
+                if scenario == 1 {
+                    alloc_script(c, &[0]);
+                }
+                c.g[A0][0] = (r.next_u32() % 0x20) as u64;
+                c.g[A1][0] = REQ as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- the priority-call wrappers ------------------------------------------------------------
+
+    /// The request in the frame (path, tag, flag) and the worker passed to the priority call.
+    #[test]
+    fn load_file_ex_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e18c8__generated, adapt_load_file_ex);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e18c8, 0x003e_18c8);
+                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn load_file_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1908__generated, adapt_load_file);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1908, 0x003e_1908);
+                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    /// Branches (seed % 2): a null `size_out` (nothing stored) or not (the frame's +8 word, which
+    /// the priority call's fake writes, stored there).
+    fn size_fixture(c: &mut Cpu, seed: u32, salt: u64, entry: u32) {
+        let mut r = base_w3(c, seed, salt, entry);
+        c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+        side(
+            c,
+            EA_FILE_CALL_WITH_PRIORITY,
+            1,
+            SP - 0x40 + LREQ_SIZE,
+            r.next_u32(),
+        );
+        c.g[A0][0] = PATH as u64;
+        c.g[A1][0] = if seed % 2 == 0 {
+            0
+        } else {
+            (FX_MISC + 0x200) as u64
+        };
+        c.g[A2][0] = sx(r.next_u32());
+    }
+
+    #[test]
+    fn load_file_get_size_ex_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e1a10__generated,
+            adapt_load_file_get_size_ex
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| size_fixture(c, seed, 0x3e1a10, 0x003e_1a10),
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn load_file_get_size_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e1a70__generated,
+            adapt_load_file_get_size
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| size_fixture(c, seed, 0x3e1a70, 0x003e_1a70),
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_LoadFileIntoWorker / Ex / Into --------------------------------------------------
+
+    /// Branches: the open failing; the byte limit (request +8) zero, negative (both: no limit,
+    /// 0x7fffffff) or positive (that many bytes).
+    #[test]
+    fn load_file_into_worker_matches() {
+        const LIMITS: [u32; 4] = [0, 0xffff_ff00, 0x100, 0x7fff_0000];
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e1ad0__generated,
+            adapt_load_file_into_worker
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            8,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1ad0, 0x003e_1ad0);
+                c.bus.write32(REQ, PATH);
+                c.bus.write32(REQ + 4, FX_MISC + 0x500);
+                c.bus.write32(REQ + 8, LIMITS[(seed / 2 % 4) as usize]);
+                fs_script(c, EA_FILE_OPEN, &[seed % 2]);
+                side(c, EA_FILE_OPEN, 1, SP - 0x50, FX_MISC + 0x300 + seed);
+                c.g[A0][0] = (r.next_u32() % 0x20) as u64;
+                c.g[A1][0] = REQ as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn load_file_into_ex_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1b68__generated, adapt_load_file_into_ex);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1b68, 0x003e_1b68);
+                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = (FX_MISC + 0x500) as u64;
+                c.g[A2][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn load_file_into_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1bb8__generated, adapt_load_file_into);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1bb8, 0x003e_1bb8);
+                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = (FX_MISC + 0x500) as u64;
+                c.g[A2][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_LoadFilesWorker / Ex / LoadFiles ------------------------------------------------
+
+    const LIST_PATHS: u32 = FX_MISC + 0x200;
+    const LIST_RESULTS: u32 = FX_MISC + 0x280;
+
+    /// Branches: the count zero or negative (1 at once, nothing loaded); one, two or three files
+    /// with `EAFile_LoadFile` giving buffers (1), a null in the middle (every file still loaded,
+    /// 0), a null at the end.
+    #[test]
+    fn load_files_worker_matches() {
+        const SCRIPTS: [&[u32]; 3] = [&[BUF_A, BUF_B], &[BUF_A, 0, BUF_B], &[BUF_A, BUF_B, 0]];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1c00__generated, adapt_load_files_worker);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            18,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1c00, 0x003e_1c00);
+                let count = [0u32, 0xffff_fffe, 1, 2, 3, 3][(seed % 6) as usize];
+                c.bus.write32(REQ, count);
+                c.bus.write32(REQ + 4, LIST_PATHS);
+                c.bus.write32(REQ + 8, LIST_RESULTS);
+                c.bus.write32(REQ + 0xc, r.next_u32());
+                for i in 0..3 {
+                    c.bus.write32(LIST_PATHS + 4 * i, PATH + 0x20 * i);
+                    c.bus.write32(LIST_RESULTS + 4 * i, 0x5555_0000 + i);
+                }
+                fs_script(c, EA_FILE_LOAD_FILE, SCRIPTS[(seed / 6 % 3) as usize]);
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = REQ as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    /// Branches (seed % 3): the count zero or negative (0, nothing queued) or positive.
+    fn files_fixture(c: &mut Cpu, seed: u32, salt: u64, entry: u32) {
+        let mut r = base_w3(c, seed, salt, entry);
+        c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+        c.g[A0][0] = sx([0u32, 0xffff_fff0, 5][(seed % 3) as usize]);
+        c.g[A1][0] = LIST_PATHS as u64;
+        c.g[A2][0] = LIST_RESULTS as u64;
+        c.g[A3][0] = sx(r.next_u32());
+        // The priority call's result: 1 (success) or not.
+        fs_script(c, EA_FILE_CALL_WITH_PRIORITY, &[(seed / 3 % 2) as u32]);
+    }
+
+    #[test]
+    fn load_files_ex_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1c98__generated, adapt_load_files_ex);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            6,
+            &|c, seed| files_fixture(c, seed, 0x3e1c98, 0x003e_1c98),
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn load_files_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1d00__generated, adapt_load_files);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            6,
+            &|c, seed| files_fixture(c, seed, 0x3e1d00, 0x003e_1d00),
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_LoadBigHeaderWorker / Ex / LoadBigHeader ------------------------------------------
+
+    /// Branches (seed): the open failing; the first allocation failing (the file closed); not a
+    /// big file (the buffer freed); a big file with a header of 0x100 bytes, of 2704 (both: the
+    /// first buffer is the result) or of 2705 and 0x2000 (a header buffer allocated, the first
+    /// copied into it and freed, the rest read); the second allocation failing (the first freed).
+    #[test]
+    fn load_big_header_worker_matches() {
+        // (open, first alloc, is a big file, header size, second alloc)
+        const CASES: [(u32, u32, u32, u32, u32); 8] = [
+            (0, BUF_A, 1, 0x100, BUF_B),
+            (1, 0, 1, 0x100, BUF_B),
+            (1, BUF_A, 0, 0x100, BUF_B),
+            (1, BUF_A, 1, 0x100, BUF_B),
+            (1, BUF_A, 1, 2704, BUF_B),
+            (1, BUF_A, 1, 2705, BUF_B),
+            (1, BUF_A, 1, 0x2000, BUF_B),
+            (1, BUF_A, 1, 0x2000, 0),
+        ];
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e1d68__generated,
+            adapt_load_big_header_worker
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            8,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1d68, 0x003e_1d68);
+                let (open, first, big, header, second) = CASES[seed as usize % 8];
+                c.bus.write32(REQ, PATH);
+                c.bus.write32(REQ + 8, r.next_u32());
+                fs_script(c, EA_FILE_OPEN, &[open]);
+                side(c, EA_FILE_OPEN, 1, SP - 0x80, FX_MISC + 0x300 + seed);
+                alloc_script(c, &[first, second]);
+                fs_script(c, BIG_FILE_GET_TYPE, &[big]);
+                fs_script(c, BIG_FILE_GET_HEADER_SIZE, &[header]);
+                c.g[A0][0] = (r.next_u32() % 0x20) as u64;
+                c.g[A1][0] = REQ as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn load_big_header_ex_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e1ec8__generated,
+            adapt_load_big_header_ex
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1ec8, 0x003e_1ec8);
+                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn load_big_header_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1f08__generated, adapt_load_big_header);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e1f08, 0x003e_1f08);
+                c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_GetUnpackedSize / ReadUnpackedSize ----------------------------------------------
+
+    /// Branches (seed % 2): the load into the scratch buffer failing (0, the size not read) or
+    /// succeeding (the size read from the buffer in the frame).
+    #[test]
+    fn get_unpacked_size_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e2130__generated, adapt_get_unpacked_size);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                base_w3(c, seed, 0x3e2130, 0x003e_2130);
+                fs_script(c, EA_FILE_LOAD_FILE_INTO, &[seed % 2]);
+                c.g[A0][0] = PATH as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn read_unpacked_size_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e2168__generated,
+            adapt_read_unpacked_size
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                base_w3(c, seed, 0x3e2168, 0x003e_2168);
+                fs_script(c, EA_FILE_LOAD_FILE_INTO, &[seed % 2]);
+                c.g[A0][0] = PATH as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_LoadDecompressed / LoadDecompressedInto and their thunks --------------------------
+
+    /// Branches (the table): the load failing (0); a size read of 0 or an unpacked size of 0 (the
+    /// loaded buffer returned as it is); the copy's allocation failing (the loaded buffer freed,
+    /// 0); the unpacked buffer's allocation failing (0); the unpack failing (0); all succeeding.
+    #[test]
+    fn load_decompressed_matches() {
+        // (loaded buffer, size read, unpacked size, allocations, RefPack result)
+        type Case = (u32, u32, u32, &'static [u32], u32);
+        const CASES: [Case; 7] = [
+            (0, 0x200, 0x400, &[BUF_A, BUF_B], 1),
+            (BUF_A, 0, 0x400, &[BUF_A, BUF_B], 1),
+            (BUF_A, 0x200, 0, &[BUF_A, BUF_B], 1),
+            (BUF_A, 0x200, 0x400, &[0], 1),
+            (BUF_A, 0x200, 0x400, &[BUF_A, 0], 1),
+            (BUF_A, 0x200, 0x400, &[BUF_A, BUF_B], 0),
+            (BUF_A, 0x200, 0x400, &[BUF_A, BUF_B], 1),
+        ];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e2190__generated, adapt_load_decompressed);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            7,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e2190, 0x003e_2190);
+                let (loaded, size, unpacked, allocs, refpack) = CASES[seed as usize % 7];
+                fs_script(c, EA_FILE_LOAD_FILE_GET_SIZE, &[loaded]);
+                side(c, EA_FILE_LOAD_FILE_GET_SIZE, 1, SP - 0x90, size);
+                fs_script(c, EAC_GET_UNPACKED_SIZE, &[unpacked]);
+                fs_script(c, REFPACK_UNPACK, &[refpack]);
+                alloc_script(c, allocs);
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    /// Branches (the table): the load failing; a size read that is 0 or negative, or an unpacked
+    /// size that is 0 or negative (the loaded buffer copied as it is); the allocation failing;
+    /// the unpack failing; unpacked data copied with no limit, a limit below and a limit above
+    /// the size; the loaded data copied with a limit below its size.
+    #[test]
+    fn load_decompressed_into_matches() {
+        // (loaded buffer, size read, unpacked size, allocations, RefPack result, limit)
+        type Case = (u32, u32, u32, &'static [u32], u32, u32);
+        const CASES: [Case; 12] = [
+            (0, 0x200, 0x400, &[BUF_B], 1, 0),
+            (BUF_A, 0, 0x400, &[BUF_B], 1, 0),
+            (BUF_A, 0xffff_ff00, 0x400, &[BUF_B], 1, 0),
+            (BUF_A, 0x200, 0, &[BUF_B], 1, 0x80),
+            (BUF_A, 0x200, 0xffff_fff0, &[BUF_B], 1, 0x1000),
+            (BUF_A, 0x200, 0x400, &[0], 1, 0),
+            (BUF_A, 0x200, 0x400, &[BUF_B], 0, 0),
+            (BUF_A, 0x200, 0x400, &[BUF_B], 1, 0),
+            (BUF_A, 0x200, 0x400, &[BUF_B], 1, 0x100),
+            (BUF_A, 0x200, 0x400, &[BUF_B], 1, 0x1000),
+            (BUF_A, 0x200, 0x400, &[BUF_B], 1, 0xffff_ff00),
+            (BUF_A, 0x200, 0x400, &[BUF_B], 1, 0x400),
+        ];
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e2310__generated,
+            adapt_load_decompressed_into
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| {
+                base_w3(c, seed, 0x3e2310, 0x003e_2310);
+                let (loaded, size, unpacked, allocs, refpack, max) = CASES[seed as usize % 12];
+                fs_script(c, EA_FILE_LOAD_FILE_GET_SIZE, &[loaded]);
+                side(c, EA_FILE_LOAD_FILE_GET_SIZE, 1, SP - 0x90, size);
+                fs_script(c, EAC_GET_UNPACKED_SIZE, &[unpacked]);
+                fs_script(c, REFPACK_UNPACK, &[refpack]);
+                alloc_script(c, allocs);
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = (FX_MISC + 0x600) as u64;
+                c.g[A2][0] = sx(max);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    /// The forwarding wrappers: the arguments reach `EAFile_LoadDecompressed` (path, tag) and
+    /// `EAFile_LoadDecompressedInto` (path, destination, limit).
+    #[test]
+    fn load_decompressed_thunk_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e22f0__generated,
+            adapt_load_decompressed_thunk
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e22f0, 0x003e_22f0);
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn load_decompressed_into_thunk_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e2470__generated,
+            adapt_load_decompressed_into_thunk
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e2470, 0x003e_2470);
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = sx(r.next_u32());
+                c.g[A2][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_PlatformInit ----------------------------------------------------------------------
+
+    /// Branches (seed % 2): the host only (flags | 2, host in use) or the disc as well (flags |
+    /// 3, disc in use); the flags the callback registration leaves are what the old body re-reads.
+    #[test]
+    fn platform_init_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003e3020__generated,
+            adapt_platform_init,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e3020, 0x003e_3020);
+                c.bus.write32(SET_AVAILABLE, r.next_u32());
+                c.bus.write32(SET_CURRENT, r.next_u32());
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = (seed % 2) as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_ResolvePath -----------------------------------------------------------------------
+
+    /// Branches (the table): no prefix on the disc (kind 1: nothing joined but the path) and on
+    /// the host (kind 2: the device, the current directory, the path); a path with a leading
+    /// separator or tilde (no current directory); the `boot` prefix (3 characters skipped, kind
+    /// 1); the host device prefix (its length skipped, kind 2); another prefix with the disc in
+    /// use or with no `:` in its second character (returned at once, `kind_out` untouched) or a
+    /// drive-letter prefix on the host; a null `kind_out`. The joined path is written by the
+    /// last `strcat` (a side effect of the fake) and its backslashes turned into slashes.
+    #[test]
+    fn resolve_path_matches() {
+        // (source, file system in use, strchr, strncmp results, last strcat, kind_out given)
+        type Case = (&'static [u8], u32, u32, &'static [u32], u32, bool);
+        const CASES: [Case; 11] = [
+            (b"dir\\file.txt\0", 1, 0, &[], 2, true),
+            (b"dir\\file.txt\0", 2, 0, &[], 3, true),
+            (b"\\a\\b\0", 2, 0, &[], 2, true),
+            (b"/a/b\0", 1, 0, &[], 1, true),
+            (b"~x\0", 2, 0, &[], 2, false),
+            (b"cd:\\a\\b.big\0", 2, 1, &[0], 1, true),
+            (b"host:\\a\\b\0", 1, 1, &[1, 0], 2, true),
+            (b"x:\\a\0", 1, 1, &[1, 1], 0, true),
+            (b"xx\\a\0", 2, 1, &[1, 1], 0, true),
+            (b"ab:\\a\\b\0", 2, 1, &[1, 1], 3, true),
+            (b"ab:\\a\\b\0", 2, 1, &[1, 1], 3, false),
+        ];
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003e3098__generated,
+            adapt_resolve_path,
+            11,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e3098, 0x003e_3098);
+                let (src, current, colon, cmps, nth, kind_out) = CASES[seed as usize % 11];
+                put(c, PATH, src);
+                put(c, FX_MISC + 0x80, b"host\0");
+                put(c, FX_MISC + 0x90, b"cd\0");
+                c.bus.write32(SET_DEVICE, FX_MISC + 0x80);
+                c.bus.write32(SET_BOOT_PREFIX, FX_MISC + 0x90);
+                c.bus.write32(SET_CURRENT, current);
+                for i in 0..0x10 {
+                    c.bus.write8(FX_MISC + 0x400 + i, 0xee);
+                }
+                fs_script(c, STRCHR, &[colon * (FX_MISC + 0x108)]);
+                script(c, STRLEN, &[4]);
+                if !cmps.is_empty() {
+                    script(c, STRNCMP, cmps);
+                }
+                if nth != 0 {
+                    // The joined path: two backslashes (turned into slashes).
+                    side(c, STRCAT, nth, FX_MISC + 0x400, 0x5c5c);
+                }
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = (FX_MISC + 0x400) as u64;
+                c.g[A2][0] = if kind_out {
+                    (FX_MISC + 0x200) as u64
+                } else {
+                    0
+                };
+                c.bus.write32(FX_MISC + 0x200, r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_PlatformWrite -----------------------------------------------------------------------
+
+    /// The seek (the file system byte of the descriptor dropped), the write and the completion
+    /// with 1; the result is 0.
+    #[test]
+    fn platform_write_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e3478__generated, adapt_platform_write);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w3(c, seed, 0x3e3478, 0x003e_3478);
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = (FX_MISC + 0x500) as u64;
+                c.g[A2][0] = sx(r.next_u32());
+                c.g[A3][0] = sx(r.next_u32() % 0x1000);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // =========================================================================================
+    // The CD directory table, the host file service and the small platform functions
+    // (`target/gate/native/n3/list-n3-w4-eafile.txt`). [`base_w4`] is [`base_w3`] with the
+    // callees these functions make opened (the host file calls, libc, the path and table
+    // functions); scripts and side effects are the request layer's ([`fs_script`], [`side`]).
+    // =========================================================================================
+
+    macro_rules! hook_w4 {
+        ($(($addr:literal, $slot:path)),* $(,)?) => {
+            fn hook_w4() {
+                $( fakes::hook(addr_of_mut!($slot), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+            }
+        };
+    }
+
+    hook_w4! {
+        (0x0042_7d60, ssx3_ee::s15::OVERRIDE_00427D60),
+        (0x0042_7fe8, ssx3_ee::s15::OVERRIDE_00427FE8),
+        (0x0042_83a0, ssx3_ee::s15::OVERRIDE_004283A0),
+        (0x0041_605c, ssx3_ee::s15::OVERRIDE_0041605C),
+        (0x0041_8ef8, ssx3_ee::s15::OVERRIDE_00418EF8),
+        (0x0041_87e8, ssx3_ee::s15::OVERRIDE_004187E8),
+        (0x003e_36f8, ssx3_ee::s14::OVERRIDE_003E36F8),
+        (0x003e_4508, ssx3_ee::s14::OVERRIDE_003E4508),
+        (0x003e_48d8, ssx3_ee::s14::OVERRIDE_003E48D8),
+        (0x003e_44b0, ssx3_ee::s14::OVERRIDE_003E44B0),
+        (0x003e_3d78, ssx3_ee::s14::OVERRIDE_003E3D78),
+        (0x003d_e4d0, ssx3_ee::s14::OVERRIDE_003DE4D0),
+        (0x003e_3098, ssx3_ee::s14::OVERRIDE_003E3098),
+        (0x0031_7fc0, ssx3_ee::s10::OVERRIDE_00317FC0),
+        // `EA_MemCopy` too: a fixture's side effect writes the copied name.
+        (0x003e_6574, ssx3_ee::s14::OVERRIDE_003E6574),
+    }
+
+    /// [`base_w3`] with this list's extra fakes open.
+    fn base_w4(c: &mut Cpu, seed: u32, salt: u64, entry: u32) -> Rng {
+        let r = base_w3(c, seed, salt, entry);
+        hook_w4();
+        r
+    }
+
+    // -- EAFile_PlatformGetLsn ----------------------------------------------------------------
+
+    /// Branches (seed): device 1 with the entry's sector written through the stack word by the
+    /// callee, device 1 with the word left alone (the garbage in it is the result), devices 2,
+    /// 0 and 3 (the word cleared, result 0), device -1.
+    #[test]
+    fn platform_get_lsn_matches() {
+        const HANDLES: [u32; 6] = [
+            0x0100_0005,
+            0x0100_0abc,
+            0x0200_0007,
+            0x0000_0009,
+            0x0300_0001,
+            0xff00_0001,
+        ];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e3538__generated, adapt_platform_get_lsn);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            6,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3e3538, 0x003e_3538);
+                c.bus.write32(SP - 0x20, r.next_u32());
+                if seed == 0 {
+                    side(c, EA_FILE_CD_GET_ENTRY, 1, SP - 0x20, 0x1234_5678);
+                }
+                c.g[A0][0] = sx(HANDLES[seed as usize]);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_DelayTicks --------------------------------------------------------------------
+
+    /// The clock advances by `ticks & 0xffff` scanlines and the function returns; an event that
+    /// falls due on the way is delivered once, the clock then goes on to the end. (Typed only:
+    /// the old body made a semaphore and an alarm.)
+    #[test]
+    fn delay_ticks_advances_the_clock() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static EVENTS: AtomicU32 = AtomicU32::new(0);
+        fn count_event(c: &mut Cpu) -> bool {
+            EVENTS.fetch_add(1, Ordering::SeqCst);
+            c.next_event = u64::MAX;
+            false
+        }
+        for (ticks, expect) in [(0u32, 0u64), (3, 3), (0x1_0005, 5), (0xffff, 0xffff)] {
+            let mut c = crate::difftest::fresh();
+            c.next_event = u64::MAX;
+            c.cycles = 1000;
+            c.g[A0][0] = ticks as u64;
+            c.g[RA][0] = 0x1234;
+            adapt_delay_ticks(&mut c);
+            assert_eq!(c.cycles, 1000 + expect * HSYNC_CYCLES, "ticks {ticks:#x}");
+            assert_eq!(c.pc, 0x1234);
+        }
+        let mut c = crate::difftest::fresh();
+        c.hooks.event = count_event;
+        c.cycles = 1000;
+        c.next_event = 1000 + HSYNC_CYCLES + 7;
+        c.g[A0][0] = 3;
+        c.g[RA][0] = 0x1234;
+        EVENTS.store(0, Ordering::SeqCst);
+        adapt_delay_ticks(&mut c);
+        assert_eq!(EVENTS.load(Ordering::SeqCst), 1);
+        assert_eq!(c.cycles, 1000 + 3 * HSYNC_CYCLES);
+    }
+
+    // -- EAFile_HashName ----------------------------------------------------------------------
+
+    /// Names of 0 (the loop's first round reads the byte before the name), 1, 2, 3, 5, 7, 9 and
+    /// 16 characters, random bytes (high ones: signed) around and in them, random seeds.
+    #[test]
+    fn hash_name_matches() {
+        const LENS: [u32; 8] = [0, 1, 2, 5, 9, 16, 3, 7];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e36f8__generated, adapt_hash_name);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            8,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3e36f8, 0x003e_36f8);
+                for i in 0..0x20 {
+                    c.bus.write8(PATH - 0x10 + i, r.next_u32() as u8);
+                }
+                script(c, STRLEN, &[LENS[seed as usize]]);
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_CdBuildHashTable --------------------------------------------------------------
+
+    /// Branches (seed): name length setting 0x20 (the names copied), 0 and negative (not);
+    /// counts 0, 1, 3 and negative (no entry hashed, the sort still runs); no collision, one
+    /// (a second round with the new seed) and two (a third).
+    #[test]
+    fn cd_build_hash_table_matches() {
+        const NAMELENS: [u32; 3] = [0x20, 0, 0xffff_fff0];
+        const COUNTS: [u32; 4] = [0, 1, 3, 0xffff_ffff];
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e39a8__generated,
+            adapt_cd_build_hash_table
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            36,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3e39a8, 0x003e_39a8);
+                let collide = seed / 12 % 3;
+                c.bus.write32(SET_NAMELEN, NAMELENS[(seed % 3) as usize]);
+                for k in 0..3 {
+                    let e = FX_REQS + 0x108 * k;
+                    c.bus.write32(e + 0x100, r.next_u32());
+                    c.bus.write32(e + 0x104, r.next_u32());
+                }
+                if collide >= 1 {
+                    side(c, QSORT, 1, HASH_COLLISIONS, 3);
+                }
+                if collide >= 2 {
+                    side2(c, QSORT, 2, HASH_COLLISIONS, 5);
+                }
+                c.g[A0][0] = FX_REQS as u64;
+                c.g[A1][0] = FX_HEADERS as u64;
+                c.g[A2][0] = sx(COUNTS[(seed / 3 % 4) as usize]);
+                c.g[A3][0] = sx(r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_CdRemount ---------------------------------------------------------------------
+
+    /// Flags with both bits 1 and 2 (6, 7, 15: bits cleared, the disc mounted) and without (2, 0).
+    #[test]
+    fn cd_remount_matches() {
+        const FLAGS: [u32; 5] = [6, 7, 2, 0xf, 0];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e4000__generated, adapt_cd_remount);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            5,
+            &|c, seed| {
+                base_w4(c, seed, 0x3e4000, 0x003e_4000);
+                c.bus.write32(CD_FLAGS, FLAGS[seed as usize]);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_CdLookup ----------------------------------------------------------------------
+
+    /// The fixture (seed): six names (a leading `/`, backslashes, lower case, a high byte whose
+    /// ctype entry sits below the table, the empty name, `/` alone, one letter) and four search
+    /// results (absent, the first, the third, the sixth entry).
+    fn lookup_setup(c: &mut Cpu, seed: u32) {
+        const NAMES: [&[u8]; 6] = [
+            b"/ab\\Cd.x\0",
+            b"data\\Mix.pak\0",
+            b"\xe9x\\y\0",
+            b"\0",
+            b"/\0",
+            b"A\0",
+        ];
+        let mut r = base_w4(c, seed, 0x3e4508, 0x003e_4508);
+        put(c, PATH, NAMES[(seed % 6) as usize]);
+        for ch in b'a'..=b'z' {
+            c.bus.write8(CTYPE_TABLE + ch as u32, 2);
+        }
+        c.bus.write8(CTYPE_TABLE.wrapping_sub(0x17), 2);
+        c.bus.write32(CD_SORTED, r.next_u32());
+        c.bus.write32(CD_FILES, FX_REQS);
+        c.bus.write32(CD_COUNT, 8);
+        c.bus.write32(SET_NAMELEN, 0x20);
+        let found = match seed / 6 % 4 {
+            0 => 0,
+            1 => FX_REQS,
+            2 => FX_REQS + 2 * 0x2c,
+            _ => FX_REQS + 5 * 0x2c,
+        };
+        fs_script(c, BSEARCH, &[found]);
+        c.bus.write32(FX_MISC + 0x300, r.next_u32());
+        c.g[A0][0] = PATH as u64;
+        c.g[A1][0] = sx(r.next_u32());
+        c.g[A2][0] = (FX_MISC + 0x300) as u64;
+    }
+
+    /// The hash, the search and the index stored: the calls, the index word and the result.
+    #[test]
+    fn cd_lookup_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e4508__generated, adapt_cd_lookup);
+        fakes::boundary_mapped(old, typed, 24, &lookup_setup, lmap, &[]);
+    }
+
+    /// The normalised path both sides leave in the frame (the callees are fakes that do not
+    /// read it): equal, and for the first name `/AB/CD.X`.
+    #[test]
+    fn cd_lookup_path_matches() {
+        fn path(f: fn(&mut Cpu), seed: u32) -> Vec<u8> {
+            let mut c = crate::difftest::fresh();
+            lookup_setup(&mut c, seed);
+            f(&mut c);
+            (0..0x100).map(|i| c.bus.read8(SP - 0x160 + i)).collect()
+        }
+        for seed in 0..6 {
+            let old = path(ssx3_ee::s14::f_003e4508__generated, seed);
+            let typed = path(adapt_cd_lookup, seed);
+            assert_eq!(old, typed, "name {seed}");
+            if seed == 0 {
+                assert_eq!(&typed[..9], b"/AB/CD.X\0");
+            }
+        }
+    }
+
+    // -- EAFile_CdGetEntry --------------------------------------------------------------------
+
+    /// Entries 1 to 3; the name, size and sector outputs each given or null (the stride is the
+    /// name length setting plus 12).
+    #[test]
+    fn cd_get_entry_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e48d8__generated, adapt_cd_get_entry);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            24,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3e48d8, 0x003e_48d8);
+                c.bus.write32(SET_NAMELEN, 0x20);
+                c.bus.write32(CD_FILES, FX_REQS);
+                for k in 0..3 {
+                    c.bus.write32(FX_REQS + 0x2c * k + 4, r.next_u32());
+                    c.bus.write32(FX_REQS + 0x2c * k + 8, r.next_u32());
+                }
+                c.bus.write32(FX_MISC + 0x300, r.next_u32());
+                c.bus.write32(FX_MISC + 0x304, r.next_u32());
+                let pick = |on: bool, a: u32| if on { a as u64 } else { 0 };
+                c.g[A0][0] = (1 + seed % 3) as u64;
+                c.g[A1][0] = pick(seed / 3 % 2 == 0, FX_MISC + 0x340);
+                c.g[A2][0] = pick(seed / 6 % 2 == 0, FX_MISC + 0x300);
+                c.g[A3][0] = pick(seed / 12 % 2 == 0, FX_MISC + 0x304);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_CdFindEntry -------------------------------------------------------------------
+
+    /// The lookup failing (0), and succeeding with index 1, 2 and 3 (written to the stack word
+    /// by the callee): the entry's address.
+    #[test]
+    fn cd_find_entry_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e4968__generated, adapt_cd_find_entry);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3e4968, 0x003e_4968);
+                c.bus.write32(SET_NAMELEN, 0x20);
+                c.bus.write32(CD_FILES, FX_REQS);
+                c.bus.write32(SP - 0x20, r.next_u32());
+                fs_script(c, EA_FILE_CD_LOOKUP, &[(seed != 0) as u32]);
+                if seed != 0 {
+                    side(c, EA_FILE_CD_LOOKUP, 1, SP - 0x20, seed);
+                }
+                c.g[A0][0] = PATH as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_PathExists, GetPathSizeChecked, GetPathSize -----------------------------------
+
+    /// The path function's answer (seed): 1 with the size 0x1234 written, 1 with nothing
+    /// written (size 0), 0 with a size written (the checked one returns 0, the unchecked the
+    /// size), 2.
+    fn parse_fixture(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = base_w4(c, seed, entry as u64, entry);
+        c.bus.write32(SP - 0x20, r.next_u32());
+        fs_script(c, EA_FILE_PARSE_BIG_PATH, &[[1, 1, 0, 2][seed as usize]]);
+        if seed == 0 || seed == 2 {
+            let size = if seed == 2 { 0x77 } else { 0x1234 };
+            side(c, EA_FILE_PARSE_BIG_PATH, 1, SP - 0x20, size);
+        }
+        c.g[A0][0] = PATH as u64;
+    }
+
+    #[test]
+    fn path_exists_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s10::f_00317f38__generated, adapt_path_exists);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| parse_fixture(c, seed, 0x0031_7f38),
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn get_path_size_checked_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s10::f_00317f60__generated,
+            adapt_get_path_size_checked
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| parse_fixture(c, seed, 0x0031_7f60),
+            lmap,
+            &[],
+        );
+    }
+
+    #[test]
+    fn get_path_size_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s10::f_00317f98__generated, adapt_get_path_size);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| parse_fixture(c, seed, 0x0031_7f98),
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_EmptyStub, EAFile_EmptyStub_Wrapper ---------------------------------------------
+
+    #[test]
+    fn empty_stub_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s10::f_00317fc0__generated,
+            adapt_empty_stub,
+            2,
+            &|c, seed| {
+                base_w4(c, seed, 0x317fc0, 0x0031_7fc0);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    /// The stub is called once.
+    #[test]
+    fn empty_stub_wrapper_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s10::f_00317fc8__generated,
+            adapt_empty_stub_wrapper,
+            2,
+            &|c, seed| {
+                base_w4(c, seed, 0x317fc8, 0x0031_7fc8);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_Write -------------------------------------------------------------------------
+
+    /// The chunked transfer called with the caller's arguments (the priority in `t0`).
+    #[test]
+    fn write_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003dec80__generated, adapt_write);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3dec80, 0x003d_ec80);
+                for reg in [A0, A1, A2, A3] {
+                    c.g[reg][0] = sx(r.next_u32());
+                }
+                c.g[T0][0] = sx(r.next_u32() % 8);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_CdReset -----------------------------------------------------------------------
+
+    /// Branches (seed): the read accepted at once or after two refusals (a delay each); the
+    /// sync idle at once or busy first (a delay each round); no error, one error (a second
+    /// round) or ten (the drive re-initialised, the retry budget refilled) before success.
+    #[test]
+    fn cd_reset_matches() {
+        const ERRORS: [&[u32]; 3] = [&[0], &[1, 0], &[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0]];
+        const READS: [&[u32]; 2] = [&[1], &[0, 0, 1]];
+        const SYNCS: [&[u32]; 2] = [&[0], &[1, 0]];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e3618__generated, adapt_cd_reset);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            12,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3e3618, 0x003e_3618);
+                script(c, SCE_CD_GET_ERROR, ERRORS[(seed % 3) as usize]);
+                script(c, SCE_CD_READ, READS[(seed / 3 % 2) as usize]);
+                script(c, SCE_CD_SYNC, SYNCS[(seed / 6 % 2) as usize]);
+                c.bus.write32(CD_LBA, r.next_u32() % 0x1000);
+                c.bus.write32(SET_MMODE, r.next_u32());
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_CdScanDir ---------------------------------------------------------------------
+
+    /// One sector of records (`.`, `..`, a file with an unaligned record, a directory, a file
+    /// whose name ends in a dot before `;1`, a file with a one-letter name, the end): the table
+    /// entries added (sector and size words), the directory scanned through the recursive call
+    /// with the path and sector saved around it, one to three sectors (the same one is read
+    /// again; the dot of `ZZ.` is cleared the first time), a table already holding two entries
+    /// or none. The path joins (fake string
+    /// functions) are compared as calls.
+    #[test]
+    fn cd_scan_dir_matches() {
+        fn record(c: &mut Cpu, at: u32, len: u8, flags: u8, lba: u32, size: u32, name: &[u8]) {
+            c.bus.write8(at, len);
+            for i in 0..4 {
+                c.bus.write8(at + 2 + i, (lba >> (8 * i)) as u8);
+                c.bus.write8(at + 0xa + i, (size >> (8 * i)) as u8);
+            }
+            c.bus.write8(at + 0x19, flags);
+            c.bus.write8(at + 0x20, name.len() as u8);
+            put(c, at + 0x21, name);
+        }
+        let sector = DATA + 0x6000;
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003e3758__generated,
+            adapt_cd_scan_dir,
+            6,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3e3758, 0x003e_3758);
+                put(c, sector, &[0u8; 0x100]);
+                record(c, sector, 0x22, 2, 0x10, 0x800, b"\0");
+                record(c, sector + 0x22, 0x22, 2, 0x11, 0x800, b"\x01");
+                record(
+                    c,
+                    sector + 0x44,
+                    0x28,
+                    0,
+                    0x1234_5678,
+                    0x0001_8000,
+                    b"AB.X;1",
+                );
+                record(c, sector + 0x6c, 0x24, 2, 0x2222, 0x2801, b"SUB");
+                record(
+                    c,
+                    sector + 0x90,
+                    0x27,
+                    0,
+                    0x0300_0001,
+                    0x4000_0002,
+                    b"ZZ.;1",
+                );
+                record(c, sector + 0xb7, 0x25, 0, 0x5, 0x6, b"Q;1");
+                script(c, EA_FILE_CD_RESET, &[sector]);
+                // The fourth copy (the name of `ZZ.;1`, three characters) leaves a dot where the
+                // function looks for one (the frame's third byte).
+                side(c, EA_MEM_COPY, 4, SP - 0x9c0, 0x002e_0000);
+                c.bus.write32(DIR_ENTRIES, FX_REQS);
+                c.bus.write32(DIR_COUNT, if seed / 3 == 0 { 0 } else { 2 });
+                c.bus.write32(CD_LBA, r.next_u32());
+                c.g[A0][0] = sx(r.next_u32());
+                c.g[A1][0] = (1 + seed % 3) as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_CdCompareHash -----------------------------------------------------------------
+
+    /// Less, greater (with the high bit), equal (the collision count rises) and the signed edge.
+    #[test]
+    fn cd_compare_hash_matches() {
+        const PAIRS: [(u32, u32); 6] = [
+            (1, 2),
+            (0xffff_fff0, 5),
+            (5, 0xffff_fff0),
+            (7, 7),
+            (0, 0),
+            (0x8000_0000, 0x7fff_ffff),
+        ];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e3968__generated, adapt_cd_compare_hash);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            6,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3e3968, 0x003e_3968);
+                let (a, b) = PAIRS[seed as usize];
+                c.bus.write32(FX_MISC + 0x500, a);
+                c.bus.write32(FX_MISC + 0x504, b);
+                c.bus.write32(HASH_COLLISIONS, r.next_u32());
+                c.g[A0][0] = (FX_MISC + 0x500) as u64;
+                c.g[A1][0] = (FX_MISC + 0x504) as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_Shutdown ----------------------------------------------------------------------
+
+    /// No archive, one and three (header freed, file closed, each); the manager's memory
+    /// present (freed through the allocator option, the word cleared) or not.
+    #[test]
+    fn shutdown_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003dcde0__generated,
+            adapt_shutdown,
+            6,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3dcde0, 0x003d_cde0);
+                bigs(c, [0, 1, 3][(seed % 3) as usize]);
+                for k in 0..3 {
+                    c.bus.write32(FX_HANDLES + H_SIZE * k, r.next_u32());
+                }
+                c.bus
+                    .write32(FS_MEM, if seed / 3 == 0 { 0 } else { FX_MISC + 0x600 });
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_HostWriteFile, EAFile_HostWriteFileChecked --------------------------------------
+
+    const WRITE_LENS: [u32; 6] = [0, 0x10, 0x1000, 0x1001, 0x2500, 0xffff_fff0];
+
+    fn host_write_fixture(c: &mut Cpu, seed: u32, entry: u32, checked: bool) {
+        const WRITES: [&[u32]; 3] = [&[0], &[0xffff_ffff], &[0, 0xffff_ffff]];
+        const CLOSES: [&[u32]; 2] = [&[0], &[0xffff_ffff]];
+        let mut r = base_w4(c, seed, entry as u64, entry);
+        put(c, PATH, b"dir\\file.bin\0");
+        put(c, FX_MISC + 0x80, b"host\0");
+        c.bus.write32(SET_DEVICE, FX_MISC + 0x80);
+        script(c, STRLEN, &[4]);
+        script(c, STRNCMP, &[seed % 2]);
+        fs_script(
+            c,
+            SCE_OPEN,
+            &[if seed / 12 % 2 == 0 { 5 } else { 0xffff_ffff }],
+        );
+        let (wv, cl) = if checked {
+            (seed / 24 % 3, seed / 72 % 2)
+        } else {
+            (0, 0)
+        };
+        fs_script(c, SCE_WRITE, WRITES[wv as usize]);
+        fs_script(c, SCE_CLOSE, CLOSES[cl as usize]);
+        c.g[A0][0] = PATH as u64;
+        c.g[A1][0] = (FX_HEADERS + 0x10 * (r.next_u32() % 4)) as u64;
+        c.g[A2][0] = sx(WRITE_LENS[(seed / 2 % 6) as usize]);
+    }
+
+    /// Branches (seed): the path with the device name in front or not (the device copied
+    /// first), lengths 0, 0x10, 0x1000 (one block), 0x1001 and 0x2500 (several blocks, the
+    /// buffer advancing) and negative; the open refused (0, nothing else called) or not.
+    #[test]
+    fn host_write_file_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e1f48__generated, adapt_host_write_file);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            24,
+            &|c, seed| host_write_fixture(c, seed, 0x003e_1f48, false),
+            lmap,
+            &[],
+        );
+    }
+
+    /// As above, with the first, the second or no write failing (the file left open, 0) and the
+    /// close failing or not.
+    #[test]
+    fn host_write_file_checked_matches() {
+        let (old, typed) = with_v0!(
+            ssx3_ee::s14::f_003e2030__generated,
+            adapt_host_write_file_checked
+        );
+        fakes::boundary_mapped(
+            old,
+            typed,
+            144,
+            &|c, seed| host_write_fixture(c, seed, 0x003e_2030, true),
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_CompleteRequest ---------------------------------------------------------------
+
+    /// Branches (seed bits): no request executing (only the count rises) or one; it cancelled
+    /// (-1), failed (-2) or done (1); with a completion handler (called with the request word,
+    /// the status and the user data) or without; the count back at zero (the queue serviced) or
+    /// not.
+    #[test]
+    fn complete_request_matches() {
+        fakes::boundary_mapped(
+            ssx3_ee::s14::f_003de420__generated,
+            adapt_complete_request,
+            32,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3de420, 0x003d_e420);
+                let req = FX_REQS;
+                c.bus.write32(FS_EXEC, if seed & 1 == 0 { 0 } else { req });
+                c.bus.write32(req, r.next_u32());
+                c.bus.write32(req + OP_CANCELLED, (seed >> 1) & 1);
+                c.bus.write32(req + OP_STATUS, r.next_u32());
+                c.bus.write32(req + OP_USERDATA, r.next_u32());
+                c.bus.write32(
+                    req + OP_CALLBACK,
+                    if (seed >> 2) & 1 == 0 {
+                        0
+                    } else {
+                        fakes::FAKE + 0x50
+                    },
+                );
+                c.bus
+                    .write32(FS_PAUSED, if (seed >> 3) & 1 == 0 { 0 } else { 3 });
+                c.g[A0][0] = ((seed >> 4) & 1) as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_PlatformOpen ------------------------------------------------------------------
+
+    /// Branches (seed): device 1 found (the index tagged) and not found; device 2 with each
+    /// of the eight low flag values (1, 0, 2, 6 pick a mode: the open succeeding or refused;
+    /// the others store -1) and extra high bits; other devices (0, 3).
+    #[test]
+    fn platform_open_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e3208__generated, adapt_platform_open);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            20,
+            &|c, seed| {
+                let mut r = base_w4(c, seed, 0x3e3208, 0x003e_3208);
+                let (kind, found, flags, refused) = match seed {
+                    0 => (1, 1, 5, 0),
+                    1 => (1, 0, 5, 0),
+                    2..=17 => (2, 0, ((seed - 2) / 2) | 0x30, (seed - 2) % 2),
+                    18 => (0, 0, 1, 0),
+                    _ => (3, 0, 1, 0),
+                };
+                put(c, PATH, b"cd:\\a.big\0");
+                side(c, EA_FILE_RESOLVE_PATH, 1, SP - 0x140 + 0x100, kind);
+                fs_script(c, EA_FILE_CD_LOOKUP, &[found]);
+                fs_script(c, SCE_OPEN, &[if refused == 0 { 7 } else { 0xffff_ffff }]);
+                c.bus.write32(FX_MISC + 0x300, r.next_u32() & 0xff_ffff);
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = sx(flags);
+                c.g[A2][0] = (FX_MISC + 0x300) as u64;
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_PlatformClose / PlatformGetSize -----------------------------------------------
+
+    /// Device 2 with the read service positioned in that file (the word set to -1) and in
+    /// another; devices 1, 0, 3 and -1 (nothing).
+    #[test]
+    fn platform_close_matches() {
+        const HANDLES: [u32; 6] = [
+            0x0200_0009,
+            0x0200_0009,
+            0x0100_0009,
+            0x0000_0009,
+            0x0300_0009,
+            0xff00_0009,
+        ];
+        const HOST: [u32; 6] = [9, 4, 9, 9, 9, 9];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e32f8__generated, adapt_platform_close);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            6,
+            &|c, seed| {
+                base_w4(c, seed, 0x3e32f8, 0x003e_32f8);
+                c.bus.write32(HOST_FD, HOST[seed as usize]);
+                c.g[A0][0] = sx(HANDLES[seed as usize]);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    /// Device 1 (the table's size), others (the seek to the end).
+    #[test]
+    fn platform_get_size_matches() {
+        const HANDLES: [u32; 4] = [0x0100_0003, 0x0200_0004, 0x0000_0005, 0x0300_0006];
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e34e8__generated, adapt_platform_get_size);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            4,
+            &|c, seed| {
+                base_w4(c, seed, 0x3e34e8, 0x003e_34e8);
+                c.g[A0][0] = sx(HANDLES[seed as usize]);
+            },
+            lmap,
+            &[],
+        );
+    }
+
+    // -- EAFile_HostReadService ---------------------------------------------------------------
+
+    /// Branches (seed): nothing pending; another file (seek); the same file at another position
+    /// (seek); the same place (no seek); a short read and a failed read (the request completed
+    /// with failure).
+    #[test]
+    fn host_read_service_matches() {
+        let (old, typed) = with_v0!(ssx3_ee::s14::f_003e33b0__generated, adapt_host_read_service);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            7,
+            &|c, seed| {
+                base_w4(c, seed, 0x3e33b0, 0x003e_33b0);
+                c.bus.write32(HOST_REQ, (seed != 0) as u32);
+                c.bus.write32(HOST_REQ + 4, 7);
+                c.bus.write32(HOST_REQ + 8, FX_HEADERS);
+                c.bus.write32(HOST_REQ + 0xc, 0x1000);
+                c.bus.write32(HOST_REQ + 0x10, 0x200);
+                c.bus.write32(HOST_FD, if seed == 1 { 3 } else { 7 });
+                c.bus
+                    .write32(HOST_POS, if seed == 2 { 0x800 } else { 0x1000 });
+                let read = match seed {
+                    4 => 0x100,
+                    5 => 0xffff_ffff,
+                    _ => 0x200,
+                };
+                fs_script(c, SCE_READ, &[read]);
+            },
+            lmap,
             &[],
         );
     }

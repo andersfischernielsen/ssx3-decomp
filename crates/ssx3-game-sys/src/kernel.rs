@@ -22,7 +22,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 use crate::abi;
-use crate::call::{gcall, Unwound};
+use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::ps2f::FpuF32;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1313,6 +1314,1366 @@ fn get_syscall_handler_a(c: &mut Cpu) {
     done(c, ra, r);
 }
 
+// =============================================================================================
+// Cluster n3, list w3-kernel: the kernel boot-time stubs and helpers (syscall wrappers of the
+// patch area, `InitOsd`, `libkernl_CopyArgsToKernel`, the TLB setup, `_InitSys`, the EA timer
+// fold, `exit`, the TTY ring).
+//
+// What each became:
+// - The one-syscall wrappers (`RFU091`, `RFU116_SetSyscall`, `kCopy_*`, `RFU086`): kept as
+//   syscalls through `syscall_fn!` (the machine's kernel answers them), as in list w1/w2.
+// - `FlushCache` calls of `InitOsd` are dropped (the machine has no cache). Everything else
+//   calls the register-level kernel stubs by address (`gcall`), so the call logs match.
+// - Cycle charges and event delivery inside loops are not reproduced.
+
+const IS_OLD_OSD_CONFIG: u32 = 0x0042_c3a8;
+const RFU116_C340: u32 = 0x0042_c340;
+const RFU116_C500: u32 = 0x0042_c500;
+const KCOPY_2_ADDR: u32 = 0x0042_c350;
+const KCOPY_3_ADDR: u32 = 0x0042_c4c0;
+const RFU091_C398: u32 = 0x0042_c398;
+const STRLEN: u32 = 0x0041_6810;
+const SET_HANDLER: u32 = 0x0042_3a50;
+const WAIT_FLAG: u32 = 0x0042_ccb8;
+const PRINTF: u32 = 0x0042_5c28;
+const EXIT_NOW: u32 = 0x0042_c6e8;
+const INIT_MALLOC_SEMA: u32 = 0x0042_c0d8;
+const INIT_SYSCALL_TABLE: u32 = 0x0042_c1f0;
+const INIT_ALARM: u32 = 0x0042_c7c8;
+const INIT_THREAD_HELPER: u32 = 0x0042_4b78;
+const INIT_OSD: u32 = 0x0042_c410;
+const INIT_EXEC: u32 = 0x0042_cbd0;
+const EA_TIMER_GET_TICKS: u32 = 0x003e_4e98;
+const DO_GLOBAL_DTORS: u32 = 0x0040_fb88;
+const CLEANUP: u32 = 0x0041_6fe0;
+const EXIT_RESET_VECTOR: u32 = 0x0010_01c8;
+
+/// The OSD boot-handler table `InitOsd` walks (`{u32 addr, u32 a1}` pairs from `+0`, `+8`, then
+/// three more pairs from `+0x10`) and the handler template it copies.
+const OSD_TABLE: u32 = 0x0045_59f8;
+const OSD_TEMPLATE: u32 = 0x0045_5250;
+/// Kernel RAM the template is copied to, and its size.
+const OSD_HANDLER_DEST: u32 = 0x8007_4000;
+const OSD_TEMPLATE_SIZE: u32 = 0x7a8;
+/// `libkernl_CopyArgsToKernel`'s syscall-hook words (`RFU116_SetSyscall(a, b)`).
+const COPY_ARGS_HOOK: u32 = 0x0045_5a10;
+/// The kernel's TLB refill handler slot and the fixed handler.
+const TLB_HANDLER_SLOT: u32 = 0x0045_64f0;
+const TLB_REFILL_HANDLER: u32 = 0x0042_cfc0;
+/// The kernel TLB configuration: counts at `+0/+4/+8`, the result at `+0xc`, three entry lists
+/// at `+0x10/+0x14/+0x18` (entries are four words).
+const TLB_CFG: u32 = 0x0045_67f0;
+/// The three overflow messages and the header message of the TLB setup.
+const TLB_FMT_HEADER: u32 = 0x0049_ad98;
+const TLB_FMT_OVER1: u32 = 0x0049_add0;
+const TLB_FMT_OVER2: u32 = 0x0049_ade8;
+const TLB_FMT_OVER3: u32 = 0x0049_ae00;
+/// The TTY flag word cleared by `libkernl_ResetTtyInit`, and the fixed ring.
+const TTY_INIT_FLAG: u32 = 0x0045_5168;
+const TTY_RING: u32 = 0x0052_b7c0;
+const TTY_COUNT_OFF: u32 = 0x4;
+const TTY_HEAD_OFF: u32 = 0x8;
+const TTY_TAIL_OFF: u32 = 0xc;
+const TTY_HDR: u32 = 0x10;
+
+syscall_fn!(
+    /// `RFU091` (0x42c398): syscall 0x5b.
+    rfu091_3,
+    rfu091_3_a,
+    0x5b,
+    0x0042_c39c,
+    0x0042_c3a0
+);
+syscall_fn!(
+    /// `kCopy_3` (0x42c4c0): syscall 0x5a.
+    kcopy_3,
+    kcopy_3_a,
+    0x5a,
+    0x0042_c4c4,
+    0x0042_c4c8
+);
+syscall_fn!(
+    /// `RFU116_SetSyscall` (0x42c500): syscall 0x74.
+    rfu116_set_syscall_3,
+    rfu116_set_syscall_3_a,
+    0x74,
+    0x0042_c504,
+    0x0042_c508
+);
+syscall_fn!(
+    /// `RFU116_SetSyscall` (0x42c760): syscall 0x74.
+    rfu116_set_syscall_2,
+    rfu116_set_syscall_2_a,
+    0x74,
+    0x0042_c764,
+    0x0042_c768
+);
+syscall_fn!(
+    /// `kCopy_4` (0x42c770): syscall 0x5a.
+    kcopy_4,
+    kcopy_4_a,
+    0x5a,
+    0x0042_c774,
+    0x0042_c778
+);
+syscall_fn!(
+    /// `RFU091` (0x42c7b8): syscall 0x5b.
+    rfu091_2,
+    rfu091_2_a,
+    0x5b,
+    0x0042_c7bc,
+    0x0042_c7c0
+);
+syscall_fn!(
+    /// `kCopy_5` (0x42cb68): syscall 0x5a.
+    kcopy_5,
+    kcopy_5_a,
+    0x5a,
+    0x0042_cb6c,
+    0x0042_cb70
+);
+syscall_fn!(
+    /// `RFU091` (0x42cbb0): syscall 0x5b.
+    rfu091,
+    rfu091_a,
+    0x5b,
+    0x0042_cbb4,
+    0x0042_cbb8
+);
+syscall_fn!(
+    /// `RFU116_SetSyscall` (0x42cbc0): syscall 0x74.
+    rfu116_set_syscall,
+    rfu116_set_syscall_a,
+    0x74,
+    0x0042_cbc4,
+    0x0042_cbc8
+);
+syscall_fn!(
+    /// `RFU086_WaitEvnetFlag` (0x42ccb8): syscall 0x56.
+    rfu086_wait_evnet_flag,
+    rfu086_wait_evnet_flag_a,
+    0x56,
+    0x0042_ccbc,
+    0x0042_ccc0
+);
+
+/// `InitOsd` (0x42c410): when the OSD config is old (never with the HLE kernel), installs the
+/// OSD boot handler: the kernel hook words, a `kCopy` of the handler template, then one
+/// `RFU091` / `RFU116` pair. The `FlushCache` calls after the copy are dropped.
+pub fn init_osd(c: &mut Cpu) -> R<()> {
+    if gcall(c, IS_OLD_OSD_CONFIG, NO_ARGS)? == 0 {
+        return Ok(());
+    }
+    let (a0, a1) = (rd32(c, OSD_TABLE), rd32(c, OSD_TABLE + 4));
+    gcall(c, RFU116_C340, [a0, a1])?;
+    gcall(
+        c,
+        KCOPY_2_ADDR,
+        [OSD_HANDLER_DEST, OSD_TEMPLATE, OSD_TEMPLATE_SIZE],
+    )?;
+    let (a0, a1) = (rd32(c, OSD_TABLE + 8), rd32(c, OSD_TABLE + 0xc));
+    gcall(c, RFU116_C340, [a0, a1])?;
+    let entry = OSD_TABLE + 0x10;
+    let a0 = rd32(c, entry);
+    let v = gcall(c, RFU091_C398, [a0])?;
+    let a0 = rd32(c, entry);
+    gcall(c, RFU116_C340, [a0, v])?;
+    Ok(())
+}
+
+fn init_osd_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if init_osd(c).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// `libkernl_CopyArgsToKernel(name, argc, argv)` (0x42c510): copies the boot argument strings
+/// into the kernel argument area (`[0x456538]`): a pointer table at the area base (`kCopy` of
+/// the running destination, read from a stack word), the strings from base + 0x40. At most 15
+/// arguments besides `name`. Returns base + 0x40.
+pub fn libkernl_copy_args_to_kernel(c: &mut Cpu, name: u32, argc: i32, argv: u32) -> R<u32> {
+    let base = rd32(c, KERNEL_ARGV_PTR);
+    let strings = base.wrapping_add(0x40);
+    let (h0, h1) = (rd32(c, COPY_ARGS_HOOK), rd32(c, COPY_ARGS_HOOK + 4));
+    with_frame(c, 0x10, |c, slot| {
+        wr32(c, slot, strings);
+        gcall(c, RFU116_C500, [h0, h1])?;
+        let n = if argc < 16 { argc } else { 15 };
+        let mut table = base;
+        // One string: its pointer-table entry, then the bytes at the running destination.
+        let put = |c: &mut Cpu, s: u32, table: &mut u32| -> R<()> {
+            gcall(c, KCOPY_3_ADDR, [*table, slot, 4])?;
+            *table = table.wrapping_add(4);
+            let len = gcall(c, STRLEN, [s])?.wrapping_add(1);
+            let dst = rd32(c, slot);
+            gcall(c, KCOPY_3_ADDR, [dst, s, len])?;
+            let at = rd32(c, slot).wrapping_add(len);
+            wr32(c, slot, at);
+            Ok(())
+        };
+        put(c, name, &mut table)?;
+        for i in 0..n.max(0) as u32 {
+            let s = rd32(c, argv.wrapping_add(4 * i));
+            put(c, s, &mut table)?;
+        }
+        Ok(())
+    })?;
+    Ok(strings)
+}
+
+fn libkernl_copy_args_to_kernel_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (n, argc, v) = (abi::arg(c, 0), abi::arg(c, 1) as i32, abi::arg(c, 2));
+    let r = libkernl_copy_args_to_kernel(c, n, argc, v);
+    done(c, ra, r);
+}
+
+/// `libkernl_InstallTLBRefillHandlers(handler)` (0x42ca80): stores `handler` and installs the
+/// fixed refill handler for exceptions 1..3. Returns `handler`.
+pub fn libkernl_install_tlb_refill_handlers(c: &mut Cpu, handler: u32) -> R<u32> {
+    wr32(c, TLB_HANDLER_SLOT, handler);
+    for n in 1..=3 {
+        gcall(c, SET_HANDLER, [n, TLB_REFILL_HANDLER])?;
+    }
+    Ok(handler)
+}
+
+fn libkernl_install_tlb_refill_handlers_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let h = abi::arg(c, 0);
+    let r = libkernl_install_tlb_refill_handlers(c, h);
+    done(c, ra, r);
+}
+
+/// `SetTLBEntry(index, ..)` (0x42ccc8): for `index - 13 < 35` the result of the TLB event flag
+/// syscall (`RFU086`, arguments passed on), else -1.
+pub fn set_tlb_entry(c: &mut Cpu, index: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
+    if index.wrapping_sub(13) < 35 {
+        gcall(c, WAIT_FLAG, [index, a1, a2, a3])
+    } else {
+        Ok(u32::MAX)
+    }
+}
+
+fn set_tlb_entry_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (i, a1, a2, a3) = (
+        abi::arg(c, 0),
+        abi::arg(c, 1),
+        abi::arg(c, 2),
+        abi::arg(c, 3),
+    );
+    let r = set_tlb_entry(c, i, a1, a2, a3);
+    done(c, ra, r);
+}
+
+/// `printf(fmt, a1, a2, a3, t0, t1)` of the TLB setup (`t0`/`t1` are the fifth and sixth
+/// argument registers).
+fn tlb_printf(c: &mut Cpu, fmt: u32, a: [u32; 5]) -> R<()> {
+    c.g[T0][0] = sx(a[3]);
+    c.g[T1][0] = sx(a[4]);
+    gcall(c, PRINTF, [fmt, a[0], a[1], a[2]])?;
+    Ok(())
+}
+
+/// A table overflow: the message, then `Exit(1)` (which does not return on the machine).
+fn tlb_overflow(c: &mut Cpu, fmt: u32) -> R<()> {
+    tlb_printf(c, fmt, [0; 5])?;
+    gcall(c, EXIT_NOW, [1])?;
+    Ok(())
+}
+
+/// One list of TLB entries: for entries `first..end` (index `t9`, the entry at
+/// `list + 0x10 * (t9 - first)`), the `RFU086` call `(t9, key, w1, w2, w3)`. Returns the next
+/// index.
+fn tlb_walk(c: &mut Cpu, list: u32, first: i32, end: i32) -> R<i32> {
+    let mut t9 = first;
+    while t9 < end {
+        let e = list.wrapping_add(0x10u32.wrapping_mul((t9 - first) as u32));
+        let (a1, a2, a3, t0) = (
+            rd32(c, e),
+            rd32(c, e.wrapping_add(4)),
+            rd32(c, e.wrapping_add(8)),
+            rd32(c, e.wrapping_add(0xc)),
+        );
+        c.g[T0][0] = sx(t0);
+        gcall(c, WAIT_FLAG, [t9 as u32, a1, a2, a3])?;
+        t9 += 1;
+    }
+    Ok(t9.max(first))
+}
+
+/// `libkernl_SetupTLB` (0x42cd98): builds the kernel TLB tables from the configuration at
+/// `0x4567f0`: prints the layout, walks the three entry lists (one `RFU086` call per entry),
+/// stores the wired count at `+0xc` and in CP0 Wired, then maps the remaining entries up to 48
+/// one by one. A list that overflows 48 entries prints and exits. Returns the next free
+/// virtual address (`index << 13`). The messages of the overflow paths are printed without
+/// their numbers (the old body passed stale registers).
+pub fn libkernl_setup_tlb(c: &mut Cpu) -> R<u32> {
+    let n0 = rd32(c, TLB_CFG) as i32;
+    let n1 = rd32(c, TLB_CFG + 4);
+    let n2 = rd32(c, TLB_CFG + 8);
+    let tot1 = (n0 as u32).wrapping_add(n1);
+    tlb_printf(
+        c,
+        TLB_FMT_HEADER,
+        [
+            (n0 as u32).wrapping_sub(1),
+            n0 as u32,
+            tot1.wrapping_sub(1),
+            tot1,
+            tot1.wrapping_add(n2).wrapping_sub(1),
+        ],
+    )?;
+    c.cop0[6] = 0;
+    if n0 >= 49 {
+        tlb_overflow(c, TLB_FMT_OVER1)?;
+    }
+    let list1 = rd32(c, TLB_CFG + 0x10);
+    let mut t9 = tlb_walk(c, list1, 0, n0)?;
+    let end2 = t9.wrapping_add(rd32(c, TLB_CFG + 4) as i32);
+    if end2 >= 49 {
+        tlb_overflow(c, TLB_FMT_OVER2)?;
+    }
+    let list2 = rd32(c, TLB_CFG + 0x14);
+    t9 = tlb_walk(c, list2, t9, end2)?;
+    wr32(c, TLB_CFG + 0xc, t9 as u32);
+    c.cop0[6] = t9 as u32;
+    let n2 = rd32(c, TLB_CFG + 8) as i32;
+    if n2 > 0 {
+        let end3 = t9.wrapping_add(n2);
+        if end3 >= 49 {
+            tlb_overflow(c, TLB_FMT_OVER3)?;
+        }
+        let list3 = rd32(c, TLB_CFG + 0x18);
+        t9 = tlb_walk(c, list3, t9, end3)?;
+    }
+    // The rest of the 48 entries: unmapped, 0x2000 apart below 0xe000_0000 + (t9 << 13).
+    let result = (t9 as u32) << 13;
+    let mut va = result.wrapping_add(0xe000_0000);
+    let mut i = t9;
+    while i < 48 {
+        c.g[T0][0] = 0;
+        gcall(c, WAIT_FLAG, [i as u32, 0, va, 0])?;
+        i += 1;
+        va = va.wrapping_add(0x2000);
+    }
+    Ok(result)
+}
+
+fn libkernl_setup_tlb_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = libkernl_setup_tlb(c);
+    done(c, ra, r);
+}
+
+/// `_InitSys` (0x42c300): kernel start-up: the heap semaphore, the syscall table, the alarm,
+/// the thread helper and the OSD init, then `InitExecPS2` (a tail call: its result).
+pub fn init_sys(c: &mut Cpu) -> R<u32> {
+    for f in [
+        INIT_MALLOC_SEMA,
+        INIT_SYSCALL_TABLE,
+        INIT_ALARM,
+        INIT_THREAD_HELPER,
+        INIT_OSD,
+    ] {
+        gcall(c, f, NO_ARGS)?;
+    }
+    gcall(c, INIT_EXEC, NO_ARGS)
+}
+
+fn init_sys_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = init_sys(c);
+    done(c, ra, r);
+}
+
+/// `RCMP_AV_MS_TIMER_Update(timer)` (0x42e508): folds the ticks since the last update (`[timer]`)
+/// into the 64-bit accumulator at `timer + 8`, scaled by the word at `timer + 0x10` (`>> 12`
+/// unless it is 0x1000), and stores the new tick count at `[timer]`.
+pub fn rcmp_av_ms_timer_update(c: &mut Cpu, timer: u32) -> R<()> {
+    let ticks = gcall(c, EA_TIMER_GET_TICKS, [timer])?;
+    let scale = rd32(c, timer.wrapping_add(0x10));
+    let delta = ticks.wrapping_sub(rd32(c, timer)) as u64;
+    let add = if scale != 0x1000 {
+        (delta * scale as u64) >> 12
+    } else {
+        delta
+    };
+    let acc = c.bus.read64(timer.wrapping_add(8)).wrapping_add(add);
+    c.bus.write64(timer.wrapping_add(8), acc);
+    wr32(c, timer, ticks);
+    Ok(())
+}
+
+fn rcmp_av_ms_timer_update_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let t = abi::arg(c, 0);
+    if rcmp_av_ms_timer_update(c, t).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// `exit(status)` (0x411310): the global destructors, the stdio cleanup, then the reset vector
+/// with `status` (`_exit`; never returns on the machine).
+pub fn exit_3(c: &mut Cpu, status: u32) -> R<u32> {
+    gcall(c, DO_GLOBAL_DTORS, NO_ARGS)?;
+    gcall(c, CLEANUP, NO_ARGS)?;
+    gcall(c, EXIT_RESET_VECTOR, [status])
+}
+
+fn exit_3_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let s = abi::arg(c, 0);
+    let r = exit_3(c, s);
+    done(c, ra, r);
+}
+
+/// `libkernl_ResetTtyInit` (0x424220): clears the TTY-init flag word.
+pub fn libkernl_reset_tty_init(c: &mut Cpu) {
+    wr32(c, TTY_INIT_FLAG, 0);
+}
+
+fn libkernl_reset_tty_init_a(c: &mut Cpu) {
+    libkernl_reset_tty_init(c);
+    abi::ret(c);
+}
+
+/// `libkernl_TtyRingInit(capacity)` (0x424e00): the fixed ring: the capacity word, head and tail
+/// past the header, no bytes. Returns the ring.
+pub fn libkernl_tty_ring_init(c: &mut Cpu, capacity: u32) -> u32 {
+    wr32(c, TTY_RING, capacity);
+    wr32(c, TTY_RING + TTY_HEAD_OFF, TTY_RING + TTY_HDR);
+    wr32(c, TTY_RING + TTY_COUNT_OFF, 0);
+    wr32(c, TTY_RING + TTY_TAIL_OFF, TTY_RING + TTY_HDR);
+    TTY_RING
+}
+
+fn libkernl_tty_ring_init_a(c: &mut Cpu) {
+    let cap = abi::arg(c, 0);
+    let r = libkernl_tty_ring_init(c, cap);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+
+/// `libkernl_TtyRingPush(ring)` (0x424e28): counts one more byte and advances the tail, which
+/// wraps to the buffer start at the end. Returns the count, or the buffer start after a wrap
+/// (what the old body left in `v0`).
+pub fn libkernl_tty_ring_push(c: &mut Cpu, ring: u32) -> u32 {
+    let count = rd32(c, ring.wrapping_add(TTY_COUNT_OFF)).wrapping_add(1);
+    let tail = rd32(c, ring.wrapping_add(TTY_TAIL_OFF)).wrapping_add(1);
+    let cap = rd32(c, ring);
+    wr32(c, ring.wrapping_add(TTY_COUNT_OFF), count);
+    let end = ring.wrapping_add(cap.wrapping_add(TTY_HDR));
+    if tail == end {
+        let start = ring.wrapping_add(TTY_HDR);
+        wr32(c, ring.wrapping_add(TTY_TAIL_OFF), start);
+        start
+    } else {
+        wr32(c, ring.wrapping_add(TTY_TAIL_OFF), tail);
+        count
+    }
+}
+
+fn libkernl_tty_ring_push_a(c: &mut Cpu) {
+    let ring = abi::arg(c, 0);
+    let r = libkernl_tty_ring_push(c, ring);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+
+// =============================================================================================
+// Cluster n3, list w4-kernel: the TTY / SIO console, `printf` and its formatter, the VBlank
+// waits, the kernel's exception handlers and `kCopy` bodies.
+//
+// What each became:
+// - `printf` / `libkernl_vprintf` / `libkernl_PrintDouble` / `libkernl_DoubleToInt`: typed.
+//   The soft 64-bit divisions (`__divdi3`, `__moddi3`, `__udivdi3`, `__umoddi3`), the double
+//   compare / sub / mul / div and `__fixunsdfdi` are plain Rust integer and `f64` arithmetic
+//   (exact, the libgcc routines are IEEE and integer-exact); `__extendsfdf2` stays a call by
+//   address (the old body calls it with the float in `f12`). The output routine is the guest
+//   function pointer at `PUTC_HOOK`, called through `gcall`, as the old body did.
+// - `TtyDeci2Handler`, `TtyInit`, `TtyWrite`, `TtyRead`, `KputcBuffered`, `SioPutc*`: typed over
+//   the guest state they share (`TTY_STATE`, the packet, the receive buffer, the ring); the
+//   Deci2 / printf / ring callees stay calls by address so the call logs match.
+// - Waits for hardware (`SioPutc`'s idle bit, `WaitVBlank*`'s INTC bit, `TtyWrite`'s completion,
+//   `TtyRead`'s byte): a bounded loop in which a scanline passes per round and what is due is
+//   delivered; it halts with a message after about a second.
+// - `WakeupThread` / `SuspendThread`: the helper thread is inert, so (like the `i` forms) nothing:
+//   0.
+// - `TLBExceptionHandler` / `ExceptionReturnHandler`: the exception vectors of a TLB the machine
+//   does not have: they halt with a message.
+// - `kCopy_3/4/5_Impl`: the kernel's byte / word copy loops, typed.
+// - Cycle charges and the old loops' event delivery are not reproduced.
+
+const DECI2_OPEN: u32 = 0x0042_c8a0;
+const DECI2_REQ_SEND: u32 = 0x0042_c910;
+const DECI2_POLL: u32 = 0x0042_c940;
+const DECI2_EX_RECV: u32 = 0x0042_c968;
+const DECI2_EX_SEND: u32 = 0x0042_c9a0;
+const DECI2_KPUTS: u32 = 0x0042_ca58;
+const TTY_RING_INIT: u32 = 0x0042_4e00;
+const TTY_RING_PUSH: u32 = 0x0042_4e28;
+const TTY_RING_POP: u32 = 0x0042_4e68;
+const SIO_PUTC: u32 = 0x0042_5320;
+const VPRINTF: u32 = 0x0042_5638;
+const PRINT_DOUBLE: u32 = 0x0042_54d0;
+const EXTEND_SF_DF2: u32 = 0x0041_3af8;
+const SET_VSYNC_FLAG: u32 = 0x0042_4110;
+const TTY_DECI2_HANDLER: u32 = 0x0042_4ea8;
+
+/// The console state (`sTty`): the Deci2 socket, the pending transmit length, the receive
+/// position, the busy word, the transmit pointer, the receive buffer and the input ring.
+const TTY_STATE: u32 = 0x0052_b8d0;
+const TTY_FD: u32 = 0x0;
+const TTY_WLEN: u32 = 0x4;
+const TTY_POS: u32 = 0x8;
+const TTY_BUSY: u32 = 0xc;
+const TTY_WP: u32 = 0x10;
+const TTY_RXBUF: u32 = 0x14;
+const TTY_INRING: u32 = 0x18;
+/// The transmit packet and the receive buffer (both used through their uncached alias).
+const TTY_PACKET: u32 = 0x0052_b900;
+const TTY_RX: u32 = 0x0052_ba40;
+const UNCACHED: u32 = 0x2000_0000;
+/// The Deci2 tty protocol and the node letters in the packet header.
+const TTY_PROTO: u32 = 0x210;
+/// The console line buffer (`Deci2Kputs`) and its fill count.
+const KPUTC_COUNT: u32 = 0x0045_5174;
+const KPUTC_BUF: u32 = 0x0052_bb80;
+/// The output routine `libkernl_vprintf` calls for every character (`libkernl_putcHook`).
+const PUTC_HOOK: u32 = 0x0045_5178;
+/// Format strings of the tty / double printing diagnostics.
+const FMT_PACKET_BIG: u32 = 0x0049_ab08;
+const FMT_RECV_ERR: u32 = 0x0049_ab30;
+const FMT_SEND_ERR: u32 = 0x0049_ab48;
+const FMT_WLEN_ERR: u32 = 0x0049_ab60;
+const FMT_FRACTION: u32 = 0x0049_ab80;
+const FMT_EXP_POS: u32 = 0x0049_ab88;
+const FMT_EXP_NEG: u32 = 0x0049_ab90;
+/// The SIO port: status (bit 15 set while busy) and transmit register.
+const SIO_STAT: u32 = 0x1000_f130;
+const SIO_TX: u32 = 0x1000_f180;
+const SIO_BUSY: u32 = 0x8000;
+/// INTC status and its VBLANK-start bit.
+const INTC_STAT: u32 = 0x1000_f000;
+const VBLANK_START: u32 = 4;
+/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`) and how many a wait may
+/// let pass (about a second) before it halts.
+const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
+const WAIT_ROUNDS: u32 = 20_000;
+/// How often `PrintDouble` may scale before it halts (a finite non-zero double needs under 330).
+const SCALE_ROUNDS: u32 = 4096;
+
+/// One round of a bounded wait for something the machine finishes over time: a scanline passes
+/// and what is due is delivered. False (after halting) once the wait has gone on for about a
+/// second.
+fn wait_round(c: &mut Cpu, round: &mut u32, pc: u32, what: &str) -> bool {
+    *round += 1;
+    if *round > WAIT_ROUNDS {
+        halt(c, pc, what);
+        return false;
+    }
+    c.cycles += HSYNC_CYCLES;
+    if c.cycles >= c.next_event {
+        let pc = c.pc;
+        c.event();
+        c.pc = pc;
+    }
+    true
+}
+
+/// Call the guest function at `f` with the 64-bit argument `a0` (the other argument registers
+/// zeroed); its full `v0`.
+fn gcall64(c: &mut Cpu, f: u32, a0: u64) -> R<u64> {
+    c.g[A0][0] = a0;
+    for i in 1..4 {
+        c.g[A0 + i][0] = 0;
+    }
+    call_ptr(c, f, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// `libkernl_TtyRingPop(ring)` (0x424e68): counts one byte less and advances the head, which
+/// wraps to the buffer start at the end. Returns the count, or the buffer start after a wrap
+/// (what the old body left in `v0`).
+pub fn libkernl_tty_ring_pop(c: &mut Cpu, ring: u32) -> u32 {
+    let count = rd32(c, ring.wrapping_add(TTY_COUNT_OFF)).wrapping_sub(1);
+    let head = rd32(c, ring.wrapping_add(TTY_HEAD_OFF)).wrapping_add(1);
+    let cap = rd32(c, ring);
+    wr32(c, ring.wrapping_add(TTY_COUNT_OFF), count);
+    let end = ring.wrapping_add(cap.wrapping_add(TTY_HDR));
+    if head == end {
+        let start = ring.wrapping_add(TTY_HDR);
+        wr32(c, ring.wrapping_add(TTY_HEAD_OFF), start);
+        start
+    } else {
+        wr32(c, ring.wrapping_add(TTY_HEAD_OFF), head);
+        count
+    }
+}
+
+fn libkernl_tty_ring_pop_a(c: &mut Cpu) {
+    let ring = abi::arg(c, 0);
+    let r = libkernl_tty_ring_pop(c, ring);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+
+/// `libkernl_SioPutc(ch)` (0x425320): wait for the SIO port to go idle, then send the byte.
+pub fn libkernl_sio_putc(c: &mut Cpu, ch: u32) {
+    let mut round = 0;
+    while rd32(c, SIO_STAT) & SIO_BUSY != 0 {
+        if !wait_round(
+            c,
+            &mut round,
+            0x0042_5328,
+            "SioPutc: the SIO port never goes idle",
+        ) {
+            return;
+        }
+    }
+    wr8(c, SIO_TX, ch);
+}
+
+fn libkernl_sio_putc_a(c: &mut Cpu) {
+    let ch = abi::arg(c, 0);
+    libkernl_sio_putc(c, ch);
+    abi::ret(c);
+}
+
+/// `libkernl_SioPutcCRLF(ch)` (0x425408): a `\r` first when the byte is `\n`, then the byte.
+pub fn libkernl_sio_putc_crlf(c: &mut Cpu, ch: u32) -> R<()> {
+    if ch == 0xa {
+        gcall(c, SIO_PUTC, [0xd])?;
+    }
+    gcall(c, SIO_PUTC, [ch])?;
+    Ok(())
+}
+
+fn libkernl_sio_putc_crlf_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let ch = abi::arg(c, 0);
+    let r = libkernl_sio_putc_crlf(c, ch).map(|_| 0);
+    done(c, ra, r);
+}
+
+/// `libkernl_printf(fmt, ...)` (0x425c28): the register arguments `a1..t3` as the 8-byte slots
+/// of an argument list in a stack frame, formatted by `libkernl_vprintf`. (The result is the
+/// formatter's.)
+pub fn libkernl_printf(c: &mut Cpu, fmt: u32, va: [u64; 7]) -> R<u32> {
+    with_frame(c, 0x90, |c, base| {
+        for (i, v) in va.iter().enumerate() {
+            c.bus.write64(base + 0x58 + 8 * i as u32, *v);
+        }
+        gcall(c, VPRINTF, [fmt, base + 0x58])
+    })
+}
+
+fn libkernl_printf_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let fmt = abi::arg(c, 0);
+    let va = [
+        c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0], c.g[T2][0], c.g[T3][0],
+    ];
+    let r = libkernl_printf(c, fmt, va);
+    done(c, ra, r);
+}
+
+// `WakeupThread(id)` (0x423cd0) and `SuspendThread(id)` (0x423d10): the helper threads are
+// inert (never created), so as for the `i` forms: nothing, 0 (the same body,
+// `i_wakeup_suspend_thread`, installed for both).
+
+/// The output routine: `libkernl_putcHook` (a guest function pointer) with the character as a
+/// signed `char`.
+fn putc(c: &mut Cpu, ch: u8) -> R<()> {
+    let hook = rd32(c, PUTC_HOOK);
+    gcall(c, hook, [ch as i8 as i32 as u32])?;
+    Ok(())
+}
+
+/// Print the digits of `buf` from `cur` (or from the zero-fill start when that is lower) up to
+/// the terminator.
+fn print_buf(c: &mut Cpu, buf: &[u8; 32], zero_fill: Option<usize>, mut cur: usize) -> R<()> {
+    if let Some(z) = zero_fill {
+        if z < cur {
+            cur = z;
+        }
+    }
+    while buf[cur] != 0 {
+        putc(c, buf[cur])?;
+        cur += 1;
+    }
+    Ok(())
+}
+
+/// The next 8-byte argument slot of the list at `*ap`, read as an unsigned of the length
+/// modifier's size (`l`: 64 bits, `h`: 16, none: 32).
+fn va_unsigned(c: &mut Cpu, ap: &mut u32, lmod: u8) -> u64 {
+    let at = *ap;
+    *ap = ap.wrapping_add(8);
+    match lmod {
+        b'l' => c.bus.read64(at),
+        b'h' => c.bus.read16(at) as u64,
+        _ => c.bus.read32(at) as u64,
+    }
+}
+
+/// As [`va_unsigned`], sign-extended (`%d`).
+fn va_signed(c: &mut Cpu, ap: &mut u32, lmod: u8) -> i64 {
+    let at = *ap;
+    *ap = ap.wrapping_add(8);
+    match lmod {
+        b'l' => c.bus.read64(at) as i64,
+        b'h' => c.bus.read16(at) as i16 as i64,
+        _ => c.bus.read32(at) as i32 as i64,
+    }
+}
+
+/// `libkernl_vprintf(fmt, ap)` (0x425638): the printf core. Interrupts are off for the call
+/// (`DIntr`, `EIntr` at the end when they were on). Conversions: `%d %u %x %o` with `h` / `l`
+/// sizes and a zero-fill width of up to 31 (`%0<w>`), `%c`, `%s` (`(null)` for an empty string),
+/// `%e` / `%f` (the argument slot read as a float, zero printed as `0`, otherwise
+/// `PrintDouble` of the widened value); every other conversion prints nothing and its character
+/// is skipped. The argument slots are 8 bytes in guest memory at `ap`. Returns 0 (the old body
+/// left the result of its last call).
+pub fn libkernl_vprintf(c: &mut Cpu, fmt: u32, ap: u32) -> R<u32> {
+    let ints_were_on = gcall(c, DINTR, NO_ARGS)? != 0;
+    let mut fmt = fmt;
+    let mut ap = ap;
+    let mut buf = [0u8; 32];
+    while rd8(c, fmt) != 0 {
+        let ch = rd8(c, fmt) as u8;
+        if ch != b'%' {
+            putc(c, ch)?;
+            fmt = fmt.wrapping_add(1);
+            continue;
+        }
+        let mut zero_fill: Option<usize> = None;
+        let mut lmod = 0u8;
+        let mut p = fmt.wrapping_add(1);
+        loop {
+            let sc = rd8(c, p) as u8;
+            match sc {
+                b'0' => {
+                    let d1 = (rd8(c, p.wrapping_add(1)) as u8 as i8 as i32).wrapping_sub(0x30);
+                    if (d1 & 0xff) < 10 {
+                        let d2 = (rd8(c, p.wrapping_add(2)) as u8 as i8 as i32).wrapping_sub(0x30);
+                        let (w, used) = if (d2 as u32) < 10 {
+                            let w = d1.wrapping_mul(10).wrapping_add(d2);
+                            (if w < 32 { w } else { 31 }, 2)
+                        } else {
+                            (d1, 1)
+                        };
+                        zero_fill = Some(31 - w as usize);
+                        for i in 0..w as usize {
+                            buf[31 - w as usize + i] = b'0';
+                        }
+                        p = p.wrapping_add(used + 1);
+                    } else {
+                        p = p.wrapping_add(1);
+                    }
+                }
+                b'l' | b'h' => {
+                    lmod = sc;
+                    p = p.wrapping_add(1);
+                }
+                b'o' | b'x' | b'u' => {
+                    let mut v = va_unsigned(c, &mut ap, lmod);
+                    buf[31] = 0;
+                    let mut cur = 31;
+                    if v == 0 {
+                        cur -= 1;
+                        buf[cur] = b'0';
+                    } else {
+                        while v != 0 {
+                            cur -= 1;
+                            buf[cur] = match sc {
+                                b'o' => (v & 7) as u8 + b'0',
+                                b'x' => {
+                                    let d = (v & 0xf) as u8;
+                                    if d < 10 {
+                                        d + b'0'
+                                    } else {
+                                        d + 0x57
+                                    }
+                                }
+                                _ => ((v % 10) as u8).wrapping_add(b'0'),
+                            };
+                            v = match sc {
+                                b'o' => v >> 3,
+                                b'x' => v >> 4,
+                                _ => v / 10,
+                            };
+                        }
+                    }
+                    print_buf(c, &buf, zero_fill, cur)?;
+                    fmt = p.wrapping_add(1);
+                    break;
+                }
+                b'd' => {
+                    let mut v = va_signed(c, &mut ap, lmod);
+                    buf[31] = 0;
+                    let mut cur = 31;
+                    if v == 0 {
+                        cur -= 1;
+                        buf[cur] = b'0';
+                    } else {
+                        if v < 0 {
+                            v = v.wrapping_neg();
+                            putc(c, b'-')?;
+                        }
+                        while v != 0 {
+                            cur -= 1;
+                            buf[cur] = ((v % 10) as u64).wrapping_add(0x30) as u8;
+                            v /= 10;
+                        }
+                    }
+                    print_buf(c, &buf, zero_fill, cur)?;
+                    fmt = p.wrapping_add(1);
+                    break;
+                }
+                b'e' | b'f' => {
+                    let at = ap;
+                    ap = ap.wrapping_add(8);
+                    let bits = rd32(c, at);
+                    c.f[12] = bits;
+                    if FpuF32(bits).eq_s(FpuF32::ZERO) {
+                        putc(c, b'0')?;
+                    } else {
+                        gcall(c, EXTEND_SF_DF2, NO_ARGS)?;
+                        let wide = c.g[V0][0];
+                        gcall64(c, PRINT_DOUBLE, wide)?;
+                    }
+                    fmt = p.wrapping_add(1);
+                    break;
+                }
+                b's' => {
+                    let at = ap;
+                    ap = ap.wrapping_add(8);
+                    let s = rd32(c, at);
+                    if rd8(c, s) == 0 {
+                        for ch in *b"(null)" {
+                            putc(c, ch)?;
+                        }
+                    } else {
+                        let mut q = s;
+                        while rd8(c, q) != 0 {
+                            let ch = rd8(c, q) as u8;
+                            putc(c, ch)?;
+                            q = q.wrapping_add(1);
+                        }
+                    }
+                    fmt = p.wrapping_add(1);
+                    break;
+                }
+                b'c' => {
+                    let at = ap;
+                    ap = ap.wrapping_add(8);
+                    let ch = rd8(c, at) as u8;
+                    putc(c, ch)?;
+                    fmt = p.wrapping_add(1);
+                    break;
+                }
+                _ => {
+                    fmt = p.wrapping_add(1);
+                    break;
+                }
+            }
+        }
+    }
+    if ints_were_on {
+        gcall(c, EINTR, NO_ARGS)?;
+    }
+    Ok(0)
+}
+
+fn libkernl_vprintf_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (fmt, ap) = (abi::arg(c, 0), abi::arg(c, 1));
+    let r = libkernl_vprintf(c, fmt, ap);
+    done(c, ra, r);
+}
+
+/// `libkernl_DoubleToInt(x)` (0x425440): the magnitude of the double bits in `a0` as an int (the
+/// sign bit is ignored), rounded up when the fraction is at least 0.75; 0 below 0.5 (zero and
+/// denormals included), 9999 from 2^65 up, otherwise the low 32 bits of the result.
+pub fn libkernl_double_to_int(bits: u64) -> u32 {
+    let a2 = ((bits << 1) >> 53).wrapping_sub(0x433);
+    let e = a2 as i64;
+    if e < -53 {
+        return 0;
+    }
+    if e >= 13 {
+        return 0x270f;
+    }
+    let mut m = ((bits << 12) >> 12) | (0x8000u64 << 37);
+    if e >= 0 {
+        m <<= a2 & 63;
+    } else {
+        let n = 0u64.wrapping_sub(a2);
+        m >>= n.wrapping_sub(2) & 63;
+        m = if m & 3 != 3 { m >> 2 } else { (m >> 2) + 1 };
+    }
+    m as u32
+}
+
+fn libkernl_double_to_int_a(c: &mut Cpu) {
+    let bits = c.g[A0][0];
+    let r = libkernl_double_to_int(bits);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+
+/// `libkernl_PrintDouble(x)` (0x4254d0): prints a double as `0.<d>` and an exponent through
+/// `printf`: `-` first when negative; the value is scaled by 10 into [0.1, 1) counting the
+/// exponent; times 1e6, converted to an integer and read back through `DoubleToInt` as bits (the
+/// old body's quirk, the digits are always 0). Zero, infinities and NaN never leave the scaling
+/// loop of the old body: here they halt after [`SCALE_ROUNDS`] rounds.
+pub fn libkernl_print_double(c: &mut Cpu, bits: u64) -> R<()> {
+    let mut x = f64::from_bits(bits);
+    let mut n: i32 = 0;
+    if x < 0.0 {
+        x = 0.0 - x;
+        putc(c, b'-')?;
+    }
+    let mut rounds = 0;
+    if x < 0.1 {
+        while x < 0.1 {
+            n -= 1;
+            x *= 10.0;
+            rounds += 1;
+            if rounds > SCALE_ROUNDS {
+                halt(
+                    c,
+                    0x0042_5554,
+                    "PrintDouble: the value never scales into range",
+                );
+                return Ok(());
+            }
+        }
+    } else if !(x < 1.0) {
+        while !(x < 1.0) {
+            n += 1;
+            x /= 10.0;
+            rounds += 1;
+            if rounds > SCALE_ROUNDS {
+                halt(
+                    c,
+                    0x0042_55ac,
+                    "PrintDouble: the value never scales into range",
+                );
+                return Ok(());
+            }
+        }
+    }
+    x *= 1_000_000.0;
+    let digits = libkernl_double_to_int(x as u64);
+    gcall(c, PRINTF, [FMT_FRACTION, digits])?;
+    let fmt = if n >= 0 { FMT_EXP_POS } else { FMT_EXP_NEG };
+    gcall(c, PRINTF, [fmt, n as u32])?;
+    Ok(())
+}
+
+fn libkernl_print_double_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let bits = c.g[A0][0];
+    let r = libkernl_print_double(c, bits).map(|_| 0);
+    done(c, ra, r);
+}
+
+/// `libkernl_KputcBuffered(ch)` (0x425358): buffers one character for the Deci2 console: a full
+/// buffer (126 or more) is flushed first through `Deci2Kputs`, a newline ends the line and
+/// flushes it.
+pub fn libkernl_kputc_buffered(c: &mut Cpu, ch: u32) -> R<()> {
+    let mut n = rd32(c, KPUTC_COUNT) as i32;
+    if n >= 126 {
+        wr32(c, KPUTC_COUNT, 0);
+        wr8(c, KPUTC_BUF + 0x7f, 0);
+        gcall(c, DECI2_KPUTS, [KPUTC_BUF])?;
+        n = rd32(c, KPUTC_COUNT) as i32;
+    }
+    let at = KPUTC_BUF.wrapping_add(n as u32);
+    if ch != 0xa {
+        wr32(c, KPUTC_COUNT, (n as u32).wrapping_add(1));
+        wr8(c, at, ch);
+        return Ok(());
+    }
+    wr32(c, KPUTC_COUNT, 0);
+    wr8(c, at, ch);
+    wr8(c, at.wrapping_add(1), 0);
+    gcall(c, DECI2_KPUTS, [KPUTC_BUF])?;
+    Ok(())
+}
+
+fn libkernl_kputc_buffered_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let ch = abi::arg(c, 0);
+    let r = libkernl_kputc_buffered(c, ch).map(|_| 0);
+    done(c, ra, r);
+}
+
+/// `libkernl_TtyInit()` (0x425260): opens the Deci2 tty channel (`0x210`, the handler
+/// `TtyDeci2Handler`) and sets up the state, the transmit packet header and the input ring.
+/// 1, or 0 when the open fails. (`FlushCache` is nothing.)
+pub fn libkernl_tty_init(c: &mut Cpu) -> R<u32> {
+    let fd = gcall(c, DECI2_OPEN, [TTY_PROTO, TTY_STATE, TTY_DECI2_HANDLER])?;
+    wr32(c, TTY_STATE + TTY_FD, fd);
+    if (fd as i32) < 0 {
+        return Ok(0);
+    }
+    let pkt = TTY_PACKET | UNCACHED;
+    wr32(c, TTY_STATE + TTY_BUSY, 0);
+    wr32(c, TTY_STATE + TTY_WLEN, 0);
+    wr32(c, TTY_STATE + TTY_POS, 0);
+    wr32(c, TTY_STATE + TTY_RXBUF, TTY_RX | UNCACHED);
+    wr32(c, TTY_STATE + TTY_WP, pkt);
+    wr16(c, pkt + 4, TTY_PROTO);
+    wr8(c, pkt + 6, 0x45);
+    wr8(c, pkt + 7, 0x48);
+    wr32(c, pkt + 8, 0);
+    wr16(c, pkt + 2, 0);
+    let ring = gcall(c, TTY_RING_INIT, [0x100])?;
+    wr32(c, TTY_STATE + TTY_INRING, ring);
+    Ok(1)
+}
+
+fn libkernl_tty_init_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = libkernl_tty_init(c);
+    done(c, ra, r);
+}
+
+/// `libkernl_TtyWrite(src, count)` (0x425040): with interrupts off, stages up to `count` bytes of
+/// `src` in the Deci2 tty packet (a newline becomes CR LF; the packet takes 256 bytes), sends it
+/// and waits for the handler to clear the busy word. The bytes taken from `src`; -1 when the
+/// console is busy on entry (nothing touched) or the send fails (busy cleared again).
+pub fn libkernl_tty_write(c: &mut Cpu, src: u32, count: i32) -> R<i32> {
+    if rd32(c, TTY_STATE + TTY_BUSY) != 0 {
+        return Ok(-1);
+    }
+    gcall(c, DINTR, NO_ARGS)?;
+    let pkt = TTY_PACKET | UNCACHED;
+    wr32(c, TTY_STATE + TTY_BUSY, 1);
+    wr32(c, TTY_STATE + TTY_WP, pkt);
+    let mut out = pkt + 0xc;
+    let mut staged: i32 = 0;
+    let mut taken: i32 = 0;
+    let mut src = src;
+    let mut left = count;
+    loop {
+        left = left.wrapping_sub(1);
+        if left == -1 {
+            break;
+        }
+        let ch = rd8(c, src);
+        if ch as u8 as i8 == 0xa {
+            wr8(c, out, 0xd);
+            staged += 1;
+            out = out.wrapping_add(1);
+            if staged >= 256 {
+                break;
+            }
+        }
+        wr8(c, out, ch);
+        staged += 1;
+        src = src.wrapping_add(1);
+        out = out.wrapping_add(1);
+        taken += 1;
+        if staged >= 256 {
+            break;
+        }
+    }
+    wr32(c, TTY_STATE + TTY_WLEN, (staged + 12) as u32);
+    let len = rd32(c, TTY_STATE + TTY_WLEN);
+    wr16(c, pkt, len);
+    let dest = rd8(c, pkt + 7) as u8 as i8 as i32 as u32;
+    let fd = rd32(c, TTY_STATE + TTY_FD);
+    let r = gcall(c, DECI2_REQ_SEND, [fd, dest])? as i32;
+    if r < 0 {
+        wr32(c, TTY_STATE + TTY_BUSY, 0);
+        gcall(c, EINTR, NO_ARGS)?;
+        return Ok(-1);
+    }
+    let mut round = 0;
+    while rd32(c, TTY_STATE + TTY_BUSY) != 0 {
+        let fd = rd32(c, TTY_STATE + TTY_FD);
+        gcall(c, DECI2_POLL, [fd])?;
+        if rd32(c, TTY_STATE + TTY_BUSY) == 0 {
+            break;
+        }
+        if !wait_round(
+            c,
+            &mut round,
+            0x0042_5148,
+            "TtyWrite: the send never completes",
+        ) {
+            return Ok(taken);
+        }
+    }
+    gcall(c, EINTR, NO_ARGS)?;
+    Ok(taken)
+}
+
+fn libkernl_tty_write_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (src, count) = (abi::arg(c, 0), abi::arg(c, 1) as i32);
+    let r = libkernl_tty_write(c, src, count).map(|v| v as u32);
+    done(c, ra, r);
+}
+
+/// `libkernl_TtyRead(dst, count)` (0x425190): pops up to `count` bytes of the tty ring into `dst`
+/// (waiting for each byte), stopping after a newline or CR; the bytes stored (0 for a count of
+/// zero or less).
+pub fn libkernl_tty_read(c: &mut Cpu, dst: u32, count: i32) -> R<i32> {
+    if count <= 0 {
+        return Ok(0);
+    }
+    let mut i: i32 = 0;
+    loop {
+        let stored = i + 1;
+        let at = dst.wrapping_add(i as u32);
+        let ring = rd32(c, TTY_STATE + TTY_INRING);
+        let mut round = 0;
+        while rd32(c, ring.wrapping_add(TTY_COUNT_OFF)) == 0 {
+            if !wait_round(c, &mut round, 0x0042_51d8, "TtyRead: no byte comes") {
+                return Ok(i);
+            }
+        }
+        let ring = rd32(c, TTY_STATE + TTY_INRING);
+        let head = rd32(c, ring.wrapping_add(TTY_HEAD_OFF));
+        let b = rd8(c, head);
+        wr8(c, at, b);
+        let ring = rd32(c, TTY_STATE + TTY_INRING);
+        gcall(c, TTY_RING_POP, [ring])?;
+        let ch = rd8(c, at) as u8 as i8;
+        if ch == 0xa || ch == 0xd {
+            return Ok(stored);
+        }
+        i = stored;
+        if i >= count {
+            return Ok(stored);
+        }
+    }
+}
+
+fn libkernl_tty_read_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (dst, count) = (abi::arg(c, 0), abi::arg(c, 1) as i32);
+    let r = libkernl_tty_read(c, dst, count).map(|v| v as u32);
+    done(c, ra, r);
+}
+
+/// `libkernl_TtyDeci2Handler(event, arg, tty)` (0x424ea8): the tty protocol's Deci2 callback.
+/// Event 3: sends the pending transmit bytes (`sceDeci2ExSend`), advancing the pointer and the
+/// length (a failure prints and clears the busy word). Events 1 and 2: with `arg` bytes waiting,
+/// receives them into the receive buffer (`sceDeci2ExRecv`, printing past 0x140 bytes and on an
+/// error); with 0, pushes the received bytes (from offset 12 up to the packet length) onto the
+/// input ring and empties the buffer. Event 4: prints when bytes are still pending and clears
+/// the busy word. Other events: nothing.
+pub fn libkernl_tty_deci2_handler(c: &mut Cpu, event: i32, arg: u32, tty: u32) -> R<()> {
+    match event {
+        3 => {
+            let wlen = rd32(c, tty + TTY_WLEN) & 0xffff;
+            let fd = rd32(c, tty + TTY_FD);
+            let wp = rd32(c, tty + TTY_WP);
+            let r = gcall(c, DECI2_EX_SEND, [fd, wp, wlen])?;
+            if (r as i32) >= 0 {
+                let wp = rd32(c, tty + TTY_WP);
+                let wlen = rd32(c, tty + TTY_WLEN);
+                wr32(c, tty + TTY_WP, wp.wrapping_add(r));
+                wr32(c, tty + TTY_WLEN, wlen.wrapping_sub(r));
+            } else {
+                gcall(c, PRINTF, [FMT_SEND_ERR, r])?;
+                wr32(c, tty + TTY_BUSY, 0);
+            }
+        }
+        4 => {
+            let wlen = rd32(c, tty + TTY_WLEN);
+            if wlen != 0 {
+                gcall(c, PRINTF, [FMT_WLEN_ERR, wlen])?;
+            }
+            wr32(c, tty + TTY_BUSY, 0);
+        }
+        1 | 2 => {
+            if arg != 0 {
+                let pos = rd32(c, tty + TTY_POS);
+                if pos.wrapping_add(arg) >= 0x141 {
+                    gcall(c, PRINTF, [FMT_PACKET_BIG])?;
+                }
+                let pos = rd32(c, tty + TTY_POS);
+                let buf = rd32(c, tty + TTY_RXBUF);
+                let fd = rd32(c, tty + TTY_FD);
+                let r = gcall(c, DECI2_EX_RECV, [fd, buf.wrapping_add(pos), arg & 0xffff])?;
+                if (r as i32) < 0 {
+                    gcall(c, PRINTF, [FMT_RECV_ERR])?;
+                }
+                let pos = rd32(c, tty + TTY_POS);
+                wr32(c, tty + TTY_POS, pos.wrapping_add(r));
+            } else {
+                let buf = rd32(c, tty + TTY_RXBUF);
+                let mut i = 12u32;
+                if i < rd16(c, buf) {
+                    loop {
+                        let buf = rd32(c, tty + TTY_RXBUF);
+                        let ring = rd32(c, tty + TTY_INRING);
+                        let b = rd8(c, buf.wrapping_add(i));
+                        i += 1;
+                        let tail = rd32(c, ring.wrapping_add(TTY_TAIL_OFF));
+                        wr8(c, tail, b);
+                        let ring = rd32(c, tty + TTY_INRING);
+                        gcall(c, TTY_RING_PUSH, [ring])?;
+                        if i >= rd16(c, buf) {
+                            break;
+                        }
+                    }
+                }
+                wr32(c, tty + TTY_POS, 0);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn libkernl_tty_deci2_handler_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (event, arg, tty) = (abi::arg(c, 0) as i32, abi::arg(c, 1), abi::arg(c, 2));
+    let r = libkernl_tty_deci2_handler(c, event, arg, tty).map(|_| 0);
+    done(c, ra, r);
+}
+
+/// `libkernl_WaitVBlankStart()` (0x424230): acknowledges the VBLANK-start bit of INTC (with
+/// interrupts off), waits for it to come up again, acknowledges it again.
+pub fn libkernl_wait_vblank_start(c: &mut Cpu) -> R<()> {
+    let on = gcall(c, DINTR, NO_ARGS)?;
+    wr32(c, INTC_STAT, VBLANK_START);
+    if on != 0 {
+        gcall(c, EINTR, NO_ARGS)?;
+    }
+    let mut round = 0;
+    while rd32(c, INTC_STAT) & VBLANK_START == 0 {
+        if !wait_round(
+            c,
+            &mut round,
+            0x0042_4270,
+            "WaitVBlankStart: VBLANK never comes",
+        ) {
+            return Ok(());
+        }
+    }
+    let on = gcall(c, DINTR, NO_ARGS)?;
+    wr32(c, INTC_STAT, VBLANK_START);
+    if on != 0 {
+        gcall(c, EINTR, NO_ARGS)?;
+    }
+    Ok(())
+}
+
+fn libkernl_wait_vblank_start_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = libkernl_wait_vblank_start(c).map(|_| 0);
+    done(c, ra, r);
+}
+
+/// `libkernl_WaitVBlankOrFlag()` (0x4242c0): as above, but also ends when the flag word the
+/// kernel's `SetVSyncFlag` fills (in this function's frame) is set. The vsync count the kernel
+/// stored next to the flag.
+pub fn libkernl_wait_vblank_or_flag(c: &mut Cpu) -> R<u64> {
+    with_frame(c, 0x20, |c, base| {
+        let flag = base;
+        let count = base | 8;
+        wr32(c, flag, 0);
+        gcall(c, SET_VSYNC_FLAG, [flag, count])?;
+        let on = gcall(c, DINTR, NO_ARGS)?;
+        wr32(c, INTC_STAT, VBLANK_START);
+        if on != 0 {
+            gcall(c, EINTR, NO_ARGS)?;
+        }
+        let mut round = 0;
+        while rd32(c, INTC_STAT) & VBLANK_START == 0 && rd32(c, flag) == 0 {
+            if !wait_round(
+                c,
+                &mut round,
+                0x0042_4310,
+                "WaitVBlankOrFlag: neither VBLANK nor the flag comes",
+            ) {
+                return Ok(0);
+            }
+        }
+        let on = gcall(c, DINTR, NO_ARGS)?;
+        wr32(c, INTC_STAT, VBLANK_START);
+        if on != 0 {
+            gcall(c, EINTR, NO_ARGS)?;
+        }
+        Ok(c.bus.read64(count))
+    })
+}
+
+fn libkernl_wait_vblank_or_flag_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = libkernl_wait_vblank_or_flag(c) {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// `libkernl_TLBExceptionHandler` (0x42cfc0) and `libkernl_ExceptionReturnHandler` (0x42d100):
+/// the TLB refill vector and its return path, which saved and restored the thread context of
+/// the kernel's TLB. The machine has no TLB and takes no TLB exception: halt.
+fn tlb_exception_a(c: &mut Cpu) {
+    let pc = c.pc;
+    halt(
+        c,
+        pc,
+        "a TLB exception: the machine has no TLB (the kernel's refill vector)",
+    );
+}
+
+/// `kCopy_3_Impl(dst, src, count)` (0x42c4d0): copies `count` bytes from `src` to `dst` one at a
+/// time (forwards, so an overlap repeats bytes), returns 0.
+pub fn kcopy_3_impl(c: &mut Cpu, dst: u32, src: u32, count: u32) -> u32 {
+    let (mut dst, mut src) = (dst, src);
+    for _ in 0..count {
+        let b = rd8(c, src);
+        src = src.wrapping_add(1);
+        wr8(c, dst, b);
+        dst = dst.wrapping_add(1);
+    }
+    0
+}
+
+/// The word copy of `kCopy_4_Impl` (0x42c780) and `kCopy_5_Impl` (0x42cb78): `bytes >> 2` words
+/// from `src` to `dst`, returns 0.
+pub fn kcopy_words(c: &mut Cpu, dst: u32, src: u32, bytes: u32) -> u32 {
+    let (mut dst, mut src) = (dst, src);
+    for _ in 0..bytes >> 2 {
+        let w = rd32(c, src);
+        src = src.wrapping_add(4);
+        wr32(c, dst, w);
+        dst = dst.wrapping_add(4);
+    }
+    0
+}
+
+fn kcopy_3_impl_a(c: &mut Cpu) {
+    let (dst, src, n) = (abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));
+    let r = kcopy_3_impl(c, dst, src, n);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+
+fn kcopy_words_a(c: &mut Cpu) {
+    let (dst, src, n) = (abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));
+    let r = kcopy_words(c, dst, src, n);
+    abi::set_ret(c, r);
+    abi::ret(c);
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0042_39c0, exit_a, "_Exit"),
     (0x0042_39e0, load_exec_ps2_a, "_LoadExecPS2"),
@@ -1416,6 +2777,104 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0042_c2f0, rfu116_set_syscall_5_a, "RFU116_SetSyscall"),
     (0x0042_c340, rfu116_set_syscall_4_a, "RFU116_SetSyscall"),
     (0x0042_c350, kcopy_2_a, "kCopy_2"),
+    (0x0042_c398, rfu091_3_a, "RFU091"),
+    (0x0042_c410, init_osd_a, "InitOsd"),
+    (0x0042_c4c0, kcopy_3_a, "kCopy_3"),
+    (0x0042_c500, rfu116_set_syscall_3_a, "RFU116_SetSyscall"),
+    (
+        0x0042_c510,
+        libkernl_copy_args_to_kernel_a,
+        "libkernl_CopyArgsToKernel",
+    ),
+    (0x0042_c760, rfu116_set_syscall_2_a, "RFU116_SetSyscall"),
+    (0x0042_c770, kcopy_4_a, "kCopy_4"),
+    (0x0042_c7b8, rfu091_2_a, "RFU091"),
+    (
+        0x0042_ca80,
+        libkernl_install_tlb_refill_handlers_a,
+        "libkernl_InstallTLBRefillHandlers",
+    ),
+    (0x0042_cb68, kcopy_5_a, "kCopy_5"),
+    (0x0042_cbb0, rfu091_a, "RFU091"),
+    (0x0042_cbc0, rfu116_set_syscall_a, "RFU116_SetSyscall"),
+    (
+        0x0042_ccb8,
+        rfu086_wait_evnet_flag_a,
+        "RFU086_WaitEvnetFlag",
+    ),
+    (0x0042_ccc8, set_tlb_entry_a, "SetTLBEntry"),
+    (0x0042_cd98, libkernl_setup_tlb_a, "libkernl_SetupTLB"),
+    (0x0042_c300, init_sys_a, "_InitSys"),
+    (
+        0x0042_e508,
+        rcmp_av_ms_timer_update_a,
+        "RCMP_AV_MS_TIMER_Update",
+    ),
+    (0x0041_1310, exit_3_a, "exit"),
+    (
+        0x0042_4220,
+        libkernl_reset_tty_init_a,
+        "libkernl_ResetTtyInit",
+    ),
+    (
+        0x0042_4e00,
+        libkernl_tty_ring_init_a,
+        "libkernl_TtyRingInit",
+    ),
+    (
+        0x0042_4e28,
+        libkernl_tty_ring_push_a,
+        "libkernl_TtyRingPush",
+    ),
+    (0x0042_4e68, libkernl_tty_ring_pop_a, "libkernl_TtyRingPop"),
+    (0x0042_5320, libkernl_sio_putc_a, "libkernl_SioPutc"),
+    (
+        0x0042_5408,
+        libkernl_sio_putc_crlf_a,
+        "libkernl_SioPutcCRLF",
+    ),
+    (0x0042_5c28, libkernl_printf_a, "libkernl_printf"),
+    (0x0042_3cd0, i_wakeup_suspend_thread_a, "WakeupThread"),
+    (0x0042_3d10, i_wakeup_suspend_thread_a, "SuspendThread"),
+    (
+        0x0042_4230,
+        libkernl_wait_vblank_start_a,
+        "libkernl_WaitVBlankStart",
+    ),
+    (
+        0x0042_42c0,
+        libkernl_wait_vblank_or_flag_a,
+        "libkernl_WaitVBlankOrFlag",
+    ),
+    (
+        0x0042_4ea8,
+        libkernl_tty_deci2_handler_a,
+        "libkernl_TtyDeci2Handler",
+    ),
+    (0x0042_5040, libkernl_tty_write_a, "libkernl_TtyWrite"),
+    (0x0042_5190, libkernl_tty_read_a, "libkernl_TtyRead"),
+    (0x0042_5260, libkernl_tty_init_a, "libkernl_TtyInit"),
+    (
+        0x0042_5358,
+        libkernl_kputc_buffered_a,
+        "libkernl_KputcBuffered",
+    ),
+    (
+        0x0042_5440,
+        libkernl_double_to_int_a,
+        "libkernl_DoubleToInt",
+    ),
+    (0x0042_54d0, libkernl_print_double_a, "libkernl_PrintDouble"),
+    (0x0042_5638, libkernl_vprintf_a, "libkernl_vprintf"),
+    (0x0042_cfc0, tlb_exception_a, "libkernl_TLBExceptionHandler"),
+    (
+        0x0042_d100,
+        tlb_exception_a,
+        "libkernl_ExceptionReturnHandler",
+    ),
+    (0x0042_c4d0, kcopy_3_impl_a, "kCopy_3_Impl"),
+    (0x0042_c780, kcopy_words_a, "kCopy_4_Impl"),
+    (0x0042_cb78, kcopy_words_a, "kCopy_5_Impl"),
 ];
 
 // =============================================================================================
@@ -1549,6 +3008,10 @@ mod tests {
             if b > 0 {
                 c.bus.write8(SNDGS + 0x176, b - 1);
             }
+        }
+        if addr == 0x0042_c940 {
+            // sceDeci2Poll: the tty handler clears the console's busy word.
+            c.bus.write32(0x0052_b8d0 + 0xc, 0);
         }
         if addr == 0x003c_60e0 {
             // SND_RunServiceCallbacks: the tick advances ten.
@@ -2920,5 +4383,1317 @@ mod tests {
             kmap,
             &[],
         );
+    }
+
+    // ----- List n3-w3-kernel: the boot-time stubs and helpers. The gated fakes below stand in
+    // for the callees that are heavy or never return on the machine (printf, `Exit`, the init
+    // stubs); every call to them is compared (`kmap_w3` keeps what `kmap` would drop).
+
+    fake!(fake_0042c3a8, s15, 0x0042c3a8, f_0042c3a8__generated, S_0);
+    fake!(fake_00425c28, s15, 0x00425c28, f_00425c28__generated, S_0);
+    fake!(fake_0042c6e8, s15, 0x0042c6e8, f_0042c6e8__generated, S_0);
+    fake!(fake_0042c0d8, s15, 0x0042c0d8, f_0042c0d8__generated, S_0);
+    fake!(fake_0042c1f0, s15, 0x0042c1f0, f_0042c1f0__generated, S_0);
+    fake!(fake_0042c7c8, s15, 0x0042c7c8, f_0042c7c8__generated, S_0);
+    fake!(fake_00424b78, s15, 0x00424b78, f_00424b78__generated, S_0);
+    fake!(fake_0042c410, s15, 0x0042c410, f_0042c410__generated, S_0);
+    fake!(fake_0042cbd0, s15, 0x0042cbd0, f_0042cbd0__generated, S_0);
+    fake!(fake_003e4e98, s14, 0x003e4e98, f_003e4e98__generated, S_0);
+    fake!(fake_0040fb88, s15, 0x0040fb88, f_0040fb88__generated, S_0);
+    fake!(fake_00416fe0, s15, 0x00416fe0, f_00416fe0__generated, S_0);
+    fake!(fake_001001c8, s00, 0x001001c8, f_001001c8__generated, S_0);
+
+    fn install_w3_fakes() {
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 13] = [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C3A8),
+                fake_0042c3a8,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425C28),
+                fake_00425c28,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C6E8),
+                fake_0042c6e8,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0D8),
+                fake_0042c0d8,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C1F0),
+                fake_0042c1f0,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C7C8),
+                fake_0042c7c8,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424B78),
+                fake_00424b78,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C410),
+                fake_0042c410,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042CBD0),
+                fake_0042cbd0,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E4E98),
+                fake_003e4e98,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040FB88),
+                fake_0040fb88,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416FE0),
+                fake_00416fe0,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_001001C8),
+                fake_001001c8,
+            ),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+    }
+
+    /// Calls `kmap` would drop (the kernel patch area) that these tests compare: the stubs
+    /// and their syscalls, the fakes' entries.
+    const W3_KEEP: &[u32] = &[
+        0x0042_c0d8,
+        0x0042_c1f0,
+        0x0042_c340,
+        0x0042_c344,
+        0x0042_c350,
+        0x0042_c354,
+        0x0042_c398,
+        0x0042_c39c,
+        0x0042_c3a8,
+        0x0042_c410,
+        0x0042_c4c0,
+        0x0042_c4c4,
+        0x0042_c500,
+        0x0042_c504,
+        0x0042_c6e8,
+        0x0042_c7c8,
+        0x0042_cbd0,
+    ];
+
+    fn kmap_w3(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if W3_KEEP.contains(&(r[0] as u32)) {
+            return Map::Keep;
+        }
+        kmap(c, r)
+    }
+
+    /// Where the wrapped functions leave `v0` (the boundary oracle compares RAM, not registers).
+    const RESULT: u32 = 0x00a4_0000;
+
+    fn store_v0(c: &mut Cpu) {
+        if c.pc < 0xdead_0000 {
+            let v = c.g[V0][0] as u32;
+            c.bus.write32(RESULT, v);
+        }
+    }
+
+    macro_rules! with_result {
+        ($old:ident, $new:ident, $gen:ident, $typed:ident) => {
+            fn $old(c: &mut Cpu) {
+                ssx3_ee::s15::$gen(c);
+                store_v0(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $typed(c);
+                store_v0(c);
+            }
+        };
+    }
+
+    with_result!(
+        copy_args_old,
+        copy_args_new,
+        f_0042c510__generated,
+        libkernl_copy_args_to_kernel_a
+    );
+    with_result!(
+        install_tlb_old,
+        install_tlb_new,
+        f_0042ca80__generated,
+        libkernl_install_tlb_refill_handlers_a
+    );
+    with_result!(
+        set_tlb_entry_old,
+        set_tlb_entry_new,
+        f_0042ccc8__generated,
+        set_tlb_entry_a
+    );
+    with_result!(
+        setup_tlb_old,
+        setup_tlb_new,
+        f_0042cd98__generated,
+        libkernl_setup_tlb_a
+    );
+    with_result!(
+        init_sys_old,
+        init_sys_new,
+        f_0042c300__generated,
+        init_sys_a
+    );
+    with_result!(
+        ring_init_old,
+        ring_init_new,
+        f_00424e00__generated,
+        libkernl_tty_ring_init_a
+    );
+    with_result!(
+        ring_push_old,
+        ring_push_new,
+        f_00424e28__generated,
+        libkernl_tty_ring_push_a
+    );
+
+    macro_rules! w3_stub {
+        ($name:ident, $gen:ident, $addr:literal, $typed:ident) => {
+            stub_test!($name, $gen, $addr, $typed, kernel_map);
+        };
+    }
+    // The one-syscall wrappers: the same syscall, arguments and registers.
+    w3_stub!(
+        rfu091_3_matches,
+        f_0042c398__generated,
+        0x42c398,
+        rfu091_3_a
+    );
+    w3_stub!(kcopy_3_matches, f_0042c4c0__generated, 0x42c4c0, kcopy_3_a);
+    w3_stub!(
+        rfu116_set_syscall_3_matches,
+        f_0042c500__generated,
+        0x42c500,
+        rfu116_set_syscall_3_a
+    );
+    w3_stub!(
+        rfu116_set_syscall_2_matches,
+        f_0042c760__generated,
+        0x42c760,
+        rfu116_set_syscall_2_a
+    );
+    w3_stub!(kcopy_4_matches, f_0042c770__generated, 0x42c770, kcopy_4_a);
+    w3_stub!(
+        rfu091_2_matches,
+        f_0042c7b8__generated,
+        0x42c7b8,
+        rfu091_2_a
+    );
+    w3_stub!(kcopy_5_matches, f_0042cb68__generated, 0x42cb68, kcopy_5_a);
+    w3_stub!(rfu091_matches, f_0042cbb0__generated, 0x42cbb0, rfu091_a);
+    w3_stub!(
+        rfu116_set_syscall_matches,
+        f_0042cbc0__generated,
+        0x42cbc0,
+        rfu116_set_syscall_a
+    );
+    w3_stub!(
+        rfu086_wait_evnet_flag_matches,
+        f_0042ccb8__generated,
+        0x42ccb8,
+        rfu086_wait_evnet_flag_a
+    );
+
+    fn w3_setup(c: &mut Cpu, seed: u32, addr: u32) -> Rng {
+        let r = st(c, seed, addr as u64);
+        c.pc = addr;
+        c.cop0[12] = 0x1000;
+        r
+    }
+
+    fn fill_words(c: &mut Cpu, r: &mut Rng, addr: u32, n: u32) {
+        for i in 0..n {
+            let v = r.next_u32();
+            c.bus.write32(addr + 4 * i, v);
+        }
+    }
+
+    /// `InitOsd`: the OSD config not old (even seeds: nothing else) and old (odd seeds: the
+    /// hook words, the template copy, the `RFU091` / `RFU116` pair); random table words.
+    #[test]
+    fn init_osd_matches() {
+        install_w3_fakes();
+        boundary_mapped(
+            ssx3_ee::s15::f_0042c410__generated,
+            init_osd_a,
+            8,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x42c410);
+                gate(c, &[(0x0042_c3a8, seed % 2)]);
+                fill_words(c, &mut r, OSD_TABLE, 8);
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    /// Strings and argument vectors for the argument copy: 17 arguments, short strings.
+    fn copy_args_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let argv = DATA + 0x3000;
+        for i in 0..17u32 {
+            let s = DATA + 0x3100 + 0x10 * i;
+            c.bus.write32(argv + 4 * i, s);
+            c.bus.write32(s, 0x0067_7261); // "arg"
+        }
+        c.bus.write32(DATA + 0x3100 + 0x200, 0x0000_6e70);
+        c.bus.write32(KERNEL_ARGV_PTR, DATA + 0x4000);
+        fill_words(c, r, COPY_ARGS_HOOK, 2);
+        c.g[A0][0] = (DATA + 0x3100 + 0x200) as u64;
+        // argc: -2, -1, 0, 1, 2, ... 17 (more than 15 clips to 15).
+        c.g[A1][0] = sx((seed as i32 - 2) as u32);
+        c.g[A2][0] = argv as u64;
+    }
+
+    /// `libkernl_CopyArgsToKernel`: negative, zero, small, 15 and over-long `argc`.
+    #[test]
+    fn libkernl_copy_args_to_kernel_matches() {
+        boundary_mapped(
+            copy_args_old,
+            copy_args_new,
+            20,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x42c510);
+                copy_args_fixture(c, &mut r, seed);
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    #[test]
+    fn libkernl_install_tlb_refill_handlers_matches() {
+        boundary_mapped(
+            install_tlb_old,
+            install_tlb_new,
+            8,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x42ca80);
+                c.g[A0][0] = r.next_u32() as u64;
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    /// `SetTLBEntry`: indices below, at and above the range 13..48, and wrapped negatives.
+    #[test]
+    fn set_tlb_entry_matches() {
+        boundary_mapped(
+            set_tlb_entry_old,
+            set_tlb_entry_new,
+            12,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x42ccc8);
+                const IDX: [u32; 12] = [
+                    0,
+                    12,
+                    13,
+                    14,
+                    20,
+                    46,
+                    47,
+                    48,
+                    49,
+                    0xffff_fff3,
+                    0x8000_000d,
+                    30,
+                ];
+                c.g[A0][0] = IDX[seed as usize % 12] as u64;
+                c.g[A1][0] = r.next_u32() as u64;
+                c.g[A2][0] = r.next_u32() as u64;
+                c.g[A3][0] = r.next_u32() as u64;
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    /// `libkernl_SetupTLB`: counts 0..3 per list (also the walk of the remaining entries up to
+    /// 48), the three overflow paths (seeds 8..10) and a negative third count (seed 11).
+    #[test]
+    fn libkernl_setup_tlb_matches() {
+        install_w3_fakes();
+        boundary_mapped(
+            setup_tlb_old,
+            setup_tlb_new,
+            12,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x42cd98);
+                gate(c, &[]);
+                let (mut n0, mut n1, mut n2) = (seed % 4, (seed / 2) % 4, (seed / 3) % 4);
+                match seed {
+                    8 => n0 = 49,
+                    9 => n1 = 60,
+                    10 => n2 = 60,
+                    11 => n2 = u32::MAX,
+                    _ => {}
+                }
+                for (i, v) in [n0, n1, n2].into_iter().enumerate() {
+                    c.bus.write32(TLB_CFG + 4 * i as u32, v);
+                }
+                for i in 0..3u32 {
+                    let list = DATA + 0x5000 + 0x1000 * i;
+                    c.bus.write32(TLB_CFG + 0x10 + 4 * i, list);
+                    fill_words(c, &mut r, list, 4 * 64);
+                }
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    /// `_InitSys`: the six callees in order (fakes), the last one's result.
+    #[test]
+    fn init_sys_matches() {
+        install_w3_fakes();
+        boundary_mapped(
+            init_sys_old,
+            init_sys_new,
+            4,
+            &|c, seed| {
+                w3_setup(c, seed, 0x42c300);
+                gate(c, &[]);
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    /// `RCMP_AV_MS_TIMER_Update`: scale 0x1000 (odd seeds) and others; the tick count above
+    /// and below the stored one.
+    #[test]
+    fn rcmp_av_ms_timer_update_matches() {
+        install_w3_fakes();
+        boundary_mapped(
+            ssx3_ee::s15::f_0042e508__generated,
+            rcmp_av_ms_timer_update_a,
+            12,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x42e508);
+                let timer = DATA + 0x6000;
+                let ticks = r.next_u32() & 0x7fff_ffff;
+                gate(c, &[(0x003e_4e98, ticks)]);
+                c.bus.write32(timer, r.next_u32());
+                c.bus
+                    .write64(timer + 8, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
+                c.bus.write32(
+                    timer + 0x10,
+                    if seed % 2 == 1 { 0x1000 } else { r.next_u32() },
+                );
+                c.g[A0][0] = timer as u64;
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    /// `exit`: the destructors, the cleanup, then the reset vector with the status.
+    #[test]
+    fn exit_3_matches() {
+        install_w3_fakes();
+        boundary_mapped(
+            ssx3_ee::s15::f_00411310__generated,
+            exit_3_a,
+            6,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x411310);
+                gate(c, &[]);
+                c.g[A0][0] = r.next_u32() as u64;
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    #[test]
+    fn libkernl_reset_tty_init_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00424220__generated,
+            libkernl_reset_tty_init_a,
+            4,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x424220);
+                c.bus.write32(TTY_INIT_FLAG, r.next_u32() | 1);
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    #[test]
+    fn libkernl_tty_ring_init_matches() {
+        boundary_mapped(
+            ring_init_old,
+            ring_init_new,
+            6,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x424e00);
+                fill_words(c, &mut r, TTY_RING, 8);
+                c.g[A0][0] = r.next_u32() as u64;
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    /// `libkernl_TtyRingPush`: the tail at the last byte (even seeds: wraps to the start) and
+    /// inside the buffer (odd seeds).
+    #[test]
+    fn libkernl_tty_ring_push_matches() {
+        boundary_mapped(
+            ring_push_old,
+            ring_push_new,
+            8,
+            &|c, seed| {
+                let mut r = w3_setup(c, seed, 0x424e28);
+                let cap = 8 + seed % 4;
+                c.bus.write32(TTY_RING, cap);
+                c.bus.write32(TTY_RING + TTY_COUNT_OFF, r.next_u32() % cap);
+                let tail = if seed % 2 == 0 {
+                    TTY_RING + TTY_HDR + cap - 1
+                } else {
+                    TTY_RING + TTY_HDR + (r.next_u32() % (cap - 1))
+                };
+                c.bus.write32(TTY_RING + TTY_TAIL_OFF, tail);
+                c.g[A0][0] = TTY_RING as u64;
+            },
+            kmap_w3,
+            &[],
+        );
+    }
+
+    // ----- List n3-w4-kernel: the TTY / SIO console, printf and its formatter, the VBlank
+    // waits, the exception vectors and the kCopy bodies. The Deci2 wrappers, the formatter, the
+    // double printer, `__extendsfdf2` and `SioPutc` are gated fakes where a test calls them
+    // (`install_w4_fakes`, `gate`); the soft integer / double helpers the old bodies call are
+    // dropped from both call logs (`kmap_w4`): the typed side computes in Rust.
+
+    fake!(fake_0042c8a0, s15, 0x0042c8a0, f_0042c8a0__generated, S_0);
+    fake!(fake_0042c910, s15, 0x0042c910, f_0042c910__generated, S_0);
+    fake!(fake_0042c940, s15, 0x0042c940, f_0042c940__generated, S_0);
+    fake!(fake_0042c968, s15, 0x0042c968, f_0042c968__generated, S_0);
+    fake!(fake_0042c9a0, s15, 0x0042c9a0, f_0042c9a0__generated, S_0);
+    fake!(fake_0042ca58, s15, 0x0042ca58, f_0042ca58__generated, S_0);
+    fake!(fake_00425638, s15, 0x00425638, f_00425638__generated, S_0);
+    fake!(fake_004254d0, s15, 0x004254d0, f_004254d0__generated, S_0);
+    fake!(fake_00413af8, s15, 0x00413af8, f_00413af8__generated, S_0);
+    fake!(fake_00425320, s15, 0x00425320, f_00425320__generated, S_0);
+
+    /// `SetVSyncFlag(flag, count)`: the flag is set and the vsync count stored at once.
+    fn fake_00424110(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_00424110),
+                ssx3_ee::s15::f_00424110__generated,
+            );
+        }
+        let (flag, count) = (abi::arg(c, 0), abi::arg(c, 1));
+        c.bus.write32(flag, 1);
+        c.bus.write64(count, 0x0000_0003_1234_5678);
+        c.g[V0][0] = 0;
+        abi::ret(c);
+    }
+
+    fn install_w4_fakes() {
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 12] = [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C8A0),
+                fake_0042c8a0,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C910),
+                fake_0042c910,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C940),
+                fake_0042c940,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C968),
+                fake_0042c968,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C9A0),
+                fake_0042c9a0,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042CA58),
+                fake_0042ca58,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425638),
+                fake_00425638,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004254D0),
+                fake_004254d0,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00413AF8),
+                fake_00413af8,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425320),
+                fake_00425320,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425C28),
+                fake_00425c28,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424110),
+                fake_00424110,
+            ),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+    }
+
+    /// The soft integer / double helpers (`__divdi3`, `__moddi3`, `__udivdi3`, `__umoddi3`,
+    /// `__cmpdf2`, `__subdf3`, `__muldf3`, `__divdf3`, `__fixunsdfdi`) and `DoubleToInt` the old
+    /// bodies call and the typed ones replace by Rust arithmetic.
+    const W4_DROP: &[u32] = &[
+        0x0040_fcb0,
+        0x0042_d470,
+        0x0041_1538,
+        0x0042_dad8,
+        0x0041_2500,
+        0x0041_1f70,
+        0x0041_1fd8,
+        0x0041_2280,
+        0x0042_d380,
+        0x0042_5440,
+    ];
+
+    fn kmap_w4(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        // The soft float / double library (0x411400..0x413af8, below `__extendsfdf2`): the
+        // helpers and their callees, whatever their entries.
+        if W4_DROP.contains(&(r[0] as u32)) || (0x0041_1400..0x0041_3af8).contains(&(r[0] as u32)) {
+            return Map::Drop(0);
+        }
+        kmap_w3(c, r)
+    }
+
+    /// The machine for a w4 function: the entry `pc`, the interrupt-enable bit of the status
+    /// register set for odd seeds (so `DIntr` answers both ways).
+    fn w4_setup(c: &mut Cpu, seed: u32, addr: u32) -> Rng {
+        let r = st(c, seed, addr as u64);
+        c.pc = addr;
+        c.cop0[12] = 0x1000 | ((seed & 1) << 16);
+        r
+    }
+
+    /// The console state with random words, the receive buffer and the ring pointed at.
+    fn tty_state(c: &mut Cpu, r: &mut Rng) {
+        fill_words(c, r, TTY_STATE, 8);
+        c.bus.write32(TTY_STATE + TTY_FD, 1 + r.next_u32() % 6);
+        c.bus.write32(TTY_STATE + TTY_RXBUF, TTY_RX | UNCACHED);
+        c.bus.write32(TTY_STATE + TTY_INRING, TTY_RING);
+    }
+
+    with_result!(
+        ring_pop_old,
+        ring_pop_new,
+        f_00424e68__generated,
+        libkernl_tty_ring_pop_a
+    );
+    with_result!(
+        tty_init_old,
+        tty_init_new,
+        f_00425260__generated,
+        libkernl_tty_init_a
+    );
+    with_result!(
+        tty_write_old,
+        tty_write_new,
+        f_00425040__generated,
+        libkernl_tty_write_a
+    );
+    with_result!(
+        tty_read_old,
+        tty_read_new,
+        f_00425190__generated,
+        libkernl_tty_read_a
+    );
+    with_result!(
+        double_to_int_old,
+        double_to_int_new,
+        f_00425440__generated,
+        libkernl_double_to_int_a
+    );
+    with_result!(
+        kcopy3_old,
+        kcopy3_new,
+        f_0042c4d0__generated,
+        kcopy_3_impl_a
+    );
+    with_result!(kcopy4_old, kcopy4_new, f_0042c780__generated, kcopy_words_a);
+    with_result!(kcopy5_old, kcopy5_new, f_0042cb78__generated, kcopy_words_a);
+    with_result!(
+        wait_flag_old,
+        wait_flag_new,
+        f_004242c0__generated,
+        libkernl_wait_vblank_or_flag_a
+    );
+
+    /// `libkernl_TtyRingPop`: the head at the last byte (even seeds: wraps to the start) and
+    /// inside the buffer (odd seeds).
+    #[test]
+    fn libkernl_tty_ring_pop_matches() {
+        boundary_mapped(
+            ring_pop_old,
+            ring_pop_new,
+            8,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x424e68);
+                let cap = 8 + seed % 4;
+                c.bus.write32(TTY_RING, cap);
+                c.bus
+                    .write32(TTY_RING + TTY_COUNT_OFF, 1 + r.next_u32() % cap);
+                let head = if seed % 2 == 0 {
+                    TTY_RING + TTY_HDR + cap - 1
+                } else {
+                    TTY_RING + TTY_HDR + (r.next_u32() % (cap - 1))
+                };
+                c.bus.write32(TTY_RING + TTY_HEAD_OFF, head);
+                c.g[A0][0] = TTY_RING as u64;
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// `libkernl_SioPutc`: the port idle (the machine's SIO status); the byte goes to the
+    /// transmit register (nothing observable in RAM).
+    #[test]
+    fn libkernl_sio_putc_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00425320__generated,
+            libkernl_sio_putc_a,
+            4,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x425320);
+                c.g[A0][0] = (r.next_u32() & 0xff) as u64;
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// `libkernl_SioPutcCRLF`: a newline (even seeds: CR first) and other bytes.
+    #[test]
+    fn libkernl_sio_putc_crlf_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00425408__generated,
+            libkernl_sio_putc_crlf_a,
+            6,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x425408);
+                install_w4_fakes();
+                gate(c, &[]);
+                c.g[A0][0] = if seed % 2 == 0 {
+                    0xa
+                } else {
+                    0x20 + (r.next_u32() % 90) as u64
+                };
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// `printf`: the format and seven argument registers become the argument slots of the
+    /// formatter's call (the formatter is a fake).
+    #[test]
+    fn libkernl_printf_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00425c28__generated,
+            libkernl_printf_a,
+            6,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x425c28);
+                install_w4_fakes();
+                gate(c, &[]);
+                c.g[A0][0] = (DATA + 0x2000 + 0x10 * (r.next_u32() % 16)) as u64;
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// The slots `printf` fills in its frame (the typed side's frame is the old one's).
+    #[test]
+    fn libkernl_printf_fills_the_argument_slots() {
+        install_w4_fakes();
+        let mut c = crate::difftest::fresh();
+        let mut r = w4_setup(&mut c, 3, 0x425c28);
+        gate(&mut c, &[]);
+        let sp = c.g[SP][0] as u32;
+        let regs = [A1, A2, A3, T0, T1, T2, T3];
+        for reg in regs {
+            let v = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            c.g[reg][0] = v;
+        }
+        let want: Vec<u64> = regs.iter().map(|r| c.g[*r][0]).collect();
+        // The formatter fake does not touch the slots: they stay in the dead frame.
+        libkernl_printf_a(&mut c);
+        for (i, w) in want.iter().enumerate() {
+            let at = sp - 0x90 + 0x58 + 8 * i as u32;
+            assert_eq!(c.bus.read64(at), *w, "slot {i}");
+        }
+    }
+
+    // `WakeupThread` / `SuspendThread`: the helper thread is inert; the kernel map drops the
+    // old syscall (answers 0), the typed side does nothing.
+    stub_test!(
+        wakeup_thread_matches,
+        f_00423cd0__generated,
+        0x423cd0,
+        i_wakeup_suspend_thread_a,
+        kernel_map
+    );
+    stub_test!(
+        suspend_thread_matches,
+        f_00423d10__generated,
+        0x423d10,
+        i_wakeup_suspend_thread_a,
+        kernel_map
+    );
+
+    /// The exception vectors halt (the machine has no TLB).
+    #[test]
+    fn tlb_exception_handlers_halt() {
+        for f in [0x0042_cfc0u32, 0x0042_d100] {
+            let mut c = crate::difftest::fresh();
+            c.hooks.fatal = rec_fatal;
+            let before = FATAL.with(|f| f.get());
+            let adapter = TYPED.iter().find(|e| e.0 == f).unwrap().1;
+            adapter(&mut c);
+            assert_eq!(FATAL.with(|f| f.get()), before + 1, "{f:#x}");
+        }
+    }
+
+    /// `kCopy_3_Impl`: counts 0..40, the destination overlapping the source by one byte for
+    /// odd seeds (the forward copy repeats a byte).
+    #[test]
+    fn kcopy_3_impl_matches() {
+        boundary_mapped(
+            kcopy3_old,
+            kcopy3_new,
+            12,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x42c4d0);
+                let src = DATA + 0x7000;
+                let dst = if seed % 2 == 1 {
+                    src + 1
+                } else {
+                    DATA + 0x6000
+                };
+                fill_words(c, &mut r, src, 16);
+                c.g[A0][0] = dst as u64;
+                c.g[A1][0] = src as u64;
+                c.g[A2][0] = if seed == 0 {
+                    0
+                } else {
+                    (r.next_u32() % 41) as u64
+                };
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// `kCopy_4_Impl` and `kCopy_5_Impl`: byte counts 0..80, not always a multiple of four.
+    #[test]
+    fn kcopy_words_match() {
+        for (old, new, addr) in [
+            (
+                kcopy4_old as fn(&mut Cpu),
+                kcopy4_new as fn(&mut Cpu),
+                0x42c780u32,
+            ),
+            (kcopy5_old, kcopy5_new, 0x42cb78),
+        ] {
+            boundary_mapped(
+                old,
+                new,
+                12,
+                &|c, seed| {
+                    let mut r = w4_setup(c, seed, addr);
+                    let src = DATA + 0x7000;
+                    fill_words(c, &mut r, src, 24);
+                    c.g[A0][0] = (DATA + 0x6000) as u64;
+                    c.g[A1][0] = src as u64;
+                    c.g[A2][0] = if seed == 0 {
+                        0
+                    } else {
+                        (r.next_u32() % 81) as u64
+                    };
+                },
+                kmap_w4,
+                &[],
+            );
+        }
+    }
+
+    /// `libkernl_DoubleToInt`: every exponent class (below 0.5, the shifted-right rounding
+    /// both ways, the left shift, 2^65 and up) with random mantissas and both signs.
+    #[test]
+    fn libkernl_double_to_int_matches() {
+        boundary_mapped(
+            double_to_int_old,
+            double_to_int_new,
+            48,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x425440);
+                let exps = [
+                    0u64, 1, 1000, 1021, 1022, 1023, 1030, 1074, 1075, 1076, 1080, 1087, 1088,
+                    1100, 2047,
+                ];
+                let e = exps[seed as usize % exps.len()];
+                let sign = (seed as u64 / 15 % 2) << 63;
+                let mant =
+                    ((r.next_u32() as u64) << 20 ^ r.next_u32() as u64) & 0x000f_ffff_ffff_ffff;
+                c.g[A0][0] = sign | e << 52 | mant;
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// Every `DoubleToInt` rounding step (fraction .75 and above rounds up).
+    #[test]
+    fn libkernl_double_to_int_rounds() {
+        assert_eq!(libkernl_double_to_int(0.0f64.to_bits()), 0);
+        assert_eq!(libkernl_double_to_int(0.49f64.to_bits()), 0);
+        assert_eq!(libkernl_double_to_int(0.5f64.to_bits()), 0);
+        assert_eq!(libkernl_double_to_int(2.0f64.to_bits()), 2);
+        assert_eq!(libkernl_double_to_int(2.75f64.to_bits()), 3);
+        assert_eq!(libkernl_double_to_int(2.5f64.to_bits()), 2);
+        assert_eq!(libkernl_double_to_int((-12345.0f64).to_bits()), 12345);
+        assert_eq!(libkernl_double_to_int(1.0e30f64.to_bits()), 9999);
+    }
+
+    /// `libkernl_PrintDouble`: negative values, values below 0.1 and from 1 up (the scaling
+    /// loops both ways), the printf calls with the digits (0: the old body's quirk) and the
+    /// exponent. Denormals are not tried (the soft multiply's handling of them is not asserted).
+    #[test]
+    fn libkernl_print_double_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_004254d0__generated,
+            libkernl_print_double_a,
+            14,
+            &|c, seed| {
+                w4_setup(c, seed, 0x4254d0);
+                crate::difftest::elf_image(c);
+                install_w4_fakes();
+                gate(c, &[]);
+                c.bus.write32(PUTC_HOOK, FAKE);
+                let xs = [
+                    3.14159265f64,
+                    0.5,
+                    123456.789,
+                    0.0123,
+                    -2.5,
+                    1e300,
+                    1e-300,
+                    0.1,
+                    1.0,
+                    0.99999999,
+                    10.0,
+                    -7.0e-5,
+                    4.0e10,
+                    2.0,
+                ];
+                c.g[A0][0] = xs[seed as usize % xs.len()].to_bits();
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// Zero, infinity and NaN never scale into range: the typed body halts.
+    #[test]
+    fn libkernl_print_double_halts_on_unscalable_values() {
+        for x in [0.0f64, f64::INFINITY, f64::NAN] {
+            let mut c = crate::difftest::fresh();
+            c.hooks.fatal = rec_fatal;
+            c.bus.write32(PUTC_HOOK, FAKE);
+            c.hooks.miss = |c, _| abi::ret(c);
+            let before = FATAL.with(|f| f.get());
+            let _ = libkernl_print_double(&mut c, x.to_bits());
+            assert_eq!(FATAL.with(|f| f.get()), before + 1, "{x}");
+        }
+    }
+
+    /// `libkernl_KputcBuffered`: an empty buffer, a partly filled one, a full one (flushed first)
+    /// and a newline (flushes the line), plain characters and newlines.
+    #[test]
+    fn libkernl_kputc_buffered_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00425358__generated,
+            libkernl_kputc_buffered_a,
+            16,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x425358);
+                install_w4_fakes();
+                gate(c, &[]);
+                let counts = [0u32, 5, 100, 125, 126, 127, 130, 0];
+                c.bus.write32(KPUTC_COUNT, counts[(seed as usize / 2) % 8]);
+                fill_words(c, &mut r, KPUTC_BUF, 8);
+                c.g[A0][0] = if seed % 2 == 1 {
+                    0xa
+                } else {
+                    0x41 + (r.next_u32() % 26) as u64
+                };
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// `libkernl_TtyInit`: the open succeeds (the fake's pointer) or fails (-16, every third
+    /// seed: the state is only the socket word then).
+    #[test]
+    fn libkernl_tty_init_matches() {
+        boundary_mapped(
+            tty_init_old,
+            tty_init_new,
+            12,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x425260);
+                install_w4_fakes();
+                fill_words(c, &mut r, TTY_STATE, 8);
+                fill_words(c, &mut r, TTY_PACKET, 4);
+                fill_words(c, &mut r, TTY_RING, 8);
+                let force: Vec<(u32, u32)> = if seed % 3 == 0 {
+                    vec![(0x0042_c8a0, 0xffff_fff0)]
+                } else {
+                    vec![]
+                };
+                gate(c, &force);
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// `libkernl_TtyWrite`: busy on entry (every fifth seed: -1, nothing touched), counts 0, 3,
+    /// 20, 140, 256 and 300 over text with a newline every fourth byte (CR LF expansion, the
+    /// 256-byte packet filling at a CR or a character), the send failing (-16, seeds 1 mod 7)
+    /// or completing through the poll.
+    #[test]
+    fn libkernl_tty_write_matches() {
+        boundary_mapped(
+            tty_write_old,
+            tty_write_new,
+            24,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x425040);
+                install_w4_fakes();
+                tty_state(c, &mut r);
+                c.bus.write32(TTY_STATE + TTY_BUSY, (seed % 5 == 0) as u32);
+                let force: Vec<(u32, u32)> = if seed % 7 == 1 {
+                    vec![(0x0042_c910, 0xffff_fff0)]
+                } else {
+                    vec![]
+                };
+                gate(c, &force);
+                let src = DATA + 0x3000;
+                for i in 0..400u32 {
+                    let b = if i % 4 == 0 {
+                        0xa
+                    } else {
+                        0x20 + (r.next_u32() % 90) as u8
+                    };
+                    c.bus.write8(src + i, b);
+                }
+                let n = [0u32, 3, 20, 300, 140, 256][seed as usize % 6];
+                c.g[A0][0] = src as u64;
+                c.g[A1][0] = n as u64;
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// `libkernl_TtyRead`: counts 0, -3, 1, 4 and 8 over a ring holding 10 bytes (head inside
+    /// the buffer, or four before its end so the head wraps), a newline or CR planted in the
+    /// stream for some seeds.
+    #[test]
+    fn libkernl_tty_read_matches() {
+        boundary_mapped(
+            tty_read_old,
+            tty_read_new,
+            24,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x425190);
+                tty_state(c, &mut r);
+                let cap = 0x100u32;
+                c.bus.write32(TTY_RING, cap);
+                c.bus.write32(TTY_RING + TTY_COUNT_OFF, 10);
+                let head = if seed % 2 == 1 {
+                    TTY_RING + TTY_HDR + cap - 4
+                } else {
+                    TTY_RING + TTY_HDR + r.next_u32() % 64
+                };
+                c.bus.write32(TTY_RING + TTY_HEAD_OFF, head);
+                c.bus.write32(TTY_RING + TTY_TAIL_OFF, TTY_RING + TTY_HDR);
+                for i in 0..cap {
+                    c.bus
+                        .write8(TTY_RING + TTY_HDR + i, 0x20 + (r.next_u32() % 90) as u8);
+                }
+                if seed % 3 == 0 {
+                    c.bus
+                        .write8(head + 2, if seed % 2 == 0 { 0xa } else { 0xd });
+                }
+                let counts = [0i32, -3, 1, 4, 8, 8];
+                c.g[A0][0] = (DATA + 0x3800) as u64;
+                c.g[A1][0] = counts[seed as usize % 6] as i64 as u64;
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// `libkernl_TtyDeci2Handler`: events 1 and 2 with data (below and past the 0x140-byte
+    /// limit, the receive failing for seeds 3 mod 5) and without (the packet pushed onto the
+    /// ring, a header too short to hold payload for some seeds), 3 (the send succeeding or
+    /// failing, seeds 2 mod 5), 4 (nothing pending, or bytes pending), and the ignored events 0,
+    /// -1, 5 and 7.
+    #[test]
+    fn libkernl_tty_deci2_handler_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00424ea8__generated,
+            libkernl_tty_deci2_handler_a,
+            36,
+            &|c, seed| {
+                let mut r = w4_setup(c, seed, 0x424ea8);
+                install_w4_fakes();
+                tty_state(c, &mut r);
+                let ev: i64 = [1, 2, 3, 4, 5, 0, -1, 3, 4, 1, 2, 7][seed as usize % 12];
+                c.bus.write32(
+                    TTY_STATE + TTY_WLEN,
+                    if seed % 4 == 0 {
+                        0
+                    } else {
+                        r.next_u32() % 0x400
+                    },
+                );
+                c.bus.write32(
+                    TTY_STATE + TTY_POS,
+                    if seed % 3 == 0 {
+                        0x13e
+                    } else {
+                        r.next_u32() % 0x100
+                    },
+                );
+                c.bus.write32(TTY_STATE + TTY_WP, TTY_PACKET | UNCACHED);
+                c.bus.write32(TTY_STATE + TTY_BUSY, 1);
+                c.bus.write32(TTY_RING, 0x100);
+                c.bus.write32(TTY_RING + TTY_COUNT_OFF, r.next_u32() % 8);
+                let at = TTY_RING + TTY_HDR + r.next_u32() % 0x80;
+                c.bus.write32(TTY_RING + TTY_HEAD_OFF, at);
+                c.bus.write32(TTY_RING + TTY_TAIL_OFF, at);
+                let hdr = if seed % 6 == 5 {
+                    9
+                } else {
+                    12 + r.next_u32() % 29
+                };
+                c.bus.write16(TTY_RX, hdr as u16);
+                for i in 2..0x50u32 {
+                    c.bus.write8(TTY_RX + i, (r.next_u32() & 0xff) as u8);
+                }
+                let arg = if (seed / 2) % 2 == 0 {
+                    0
+                } else {
+                    1 + r.next_u32() % 0x200
+                };
+                let mut force: Vec<(u32, u32)> = vec![];
+                if seed % 5 == 2 {
+                    force.push((0x0042_c9a0, 0xffff_fff0));
+                }
+                if seed % 5 == 3 {
+                    force.push((0x0042_c968, 0xffff_fff0));
+                }
+                gate(c, &force);
+                c.g[A0][0] = ev as u64;
+                c.g[A1][0] = arg as u64;
+                c.g[A2][0] = TTY_STATE as u64;
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// `libkernl_vprintf`: plain text, every integer conversion with the three sizes, zero-fill
+    /// widths (one and two digits, clamped, none), `%c` (a negative char too), `%s` (empty:
+    /// `(null)`), `%f` / `%e` (zero, negative zero, a nonzero value), `%%`, unknown conversions,
+    /// digit characters after `%` (skipped), and a `%` at the end of the string.
+    #[test]
+    fn libkernl_vprintf_matches() {
+        const S1: u64 = (DATA + 0x2400) as u64;
+        const S2: u64 = (DATA + 0x2440) as u64;
+        let cases: [(&str, [u64; 4]); 14] = [
+            ("plain text\n", [0; 4]),
+            (
+                "%d|%u|%x|%o|",
+                [(-123i64) as u64, 4_000_000_000, 0xdead, 0o777],
+            ),
+            (
+                "%ld %lu %lx %lo",
+                [i64::MIN as u64, u64::MAX, 0x0123_4567_89ab_cdef, u64::MAX],
+            ),
+            ("%hd %hu %hx %ho", [0x18000, 0x1_ffff, 0x12ab, 0x1_ffff]),
+            ("%05d|%08x|%03o|%02u", [42, 0xbeef, 5, 12345]),
+            ("%031d|%032d|%00d|%0d", [7, 9, 3, 4]),
+            ("%c%c%s%%|%s", [b'A' as u64, 0xe9, S1, S2]),
+            ("%f %e %f %f", [0x3fc0_0000, 0, 0x8000_0000, 1]),
+            ("%z% end", [1, 2, 3, 4]),
+            ("trail%", [1, 2, 3, 4]),
+            ("%5d%-3x|%s", [S1, 2, 3, 4]),
+            ("%lhd %hld", [1, 2, 3, 4]),
+            ("%d%d%d%d", [0, 1, u64::MAX, 0x8000_0000]),
+            ("%", [0; 4]),
+        ];
+        let cases = &cases;
+        boundary_mapped(
+            ssx3_ee::s15::f_00425638__generated,
+            libkernl_vprintf_a,
+            14,
+            &move |c, seed| {
+                w4_setup(c, seed, 0x425638);
+                crate::difftest::elf_image(c);
+                install_w4_fakes();
+                gate(c, &[]);
+                c.bus.write32(PUTC_HOOK, FAKE);
+                let (fmt, args) = cases[seed as usize % cases.len()];
+                let at = DATA + 0x2000;
+                for (i, b) in fmt.bytes().enumerate() {
+                    c.bus.write8(at + i as u32, b);
+                }
+                c.bus.write8(at + fmt.len() as u32, 0);
+                let ap = DATA + 0x2200;
+                for (i, v) in args.iter().enumerate() {
+                    c.bus.write64(ap + 8 * i as u32, *v);
+                }
+                for (i, b) in b"hello\0".iter().enumerate() {
+                    c.bus.write8(DATA + 0x2400 + i as u32, *b);
+                }
+                c.bus.write8(DATA + 0x2440, 0);
+                c.g[A0][0] = at as u64;
+                c.g[A1][0] = ap as u64;
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    /// The formatter's output through a recording output routine (the guest function pointer
+    /// at `PUTC_HOOK`), for the conversions the oracle's fake output cannot show by value.
+    #[test]
+    fn libkernl_vprintf_prints_the_expected_text() {
+        use std::cell::RefCell;
+        thread_local! {
+            static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        }
+        fn put(c: &mut Cpu) {
+            let ch = abi::arg(c, 0) as u8;
+            OUT.with(|o| o.borrow_mut().push(ch));
+            c.g[V0][0] = 0;
+            abi::ret(c);
+        }
+        let run = |fmt: &str, args: &[u64]| -> String {
+            let mut c = crate::difftest::fresh();
+            c.hooks.fatal = rec_fatal;
+            // The output routine at an address the function table maps to nothing: the miss
+            // hook runs it.
+            fn miss(c: &mut Cpu, _: u32) {
+                put(c);
+            }
+            c.hooks.miss = miss;
+            c.bus.write32(PUTC_HOOK, FAKE);
+            let at = DATA + 0x2000;
+            for (i, b) in fmt.bytes().enumerate() {
+                c.bus.write8(at + i as u32, b);
+            }
+            c.bus.write8(at + fmt.len() as u32, 0);
+            let ap = DATA + 0x2200;
+            for (i, v) in args.iter().enumerate() {
+                c.bus.write64(ap + 8 * i as u32, *v);
+            }
+            for (i, b) in b"str\0".iter().enumerate() {
+                c.bus.write8(DATA + 0x2400 + i as u32, *b);
+            }
+            OUT.with(|o| o.borrow_mut().clear());
+            let _ = libkernl_vprintf(&mut c, at, ap);
+            OUT.with(|o| String::from_utf8_lossy(&o.borrow()).into_owned())
+        };
+        let s = (DATA + 0x2400) as u64;
+        assert_eq!(run("a%db", &[(-45i64) as u64]), "a-45b");
+        assert_eq!(
+            run("%u %x %o", &[4_000_000_000, 0xbeef, 8]),
+            "4000000000 beef 10"
+        );
+        assert_eq!(run("%05d|%0x", &[42, 0]), "00042|0");
+        assert_eq!(run("%lu", &[u64::MAX]), "18446744073709551615");
+        assert_eq!(run("%ld", &[i64::MIN as u64]).len(), 20);
+        assert_eq!(run("%hd %hu", &[0x1_8000, 0x1_8000]), "-32768 32768");
+        assert_eq!(run("%c%s|%%%z", &[b'x' as u64, s]), "xstr|");
+        assert_eq!(run("%f", &[0]), "0");
+    }
+
+    /// `WaitVBlankOrFlag` ends at once when the flag is set (the fake `SetVSyncFlag` sets it) and
+    /// returns the stored vsync count.
+    #[test]
+    fn libkernl_wait_vblank_or_flag_matches() {
+        boundary_mapped(
+            wait_flag_old,
+            wait_flag_new,
+            4,
+            &|c, seed| {
+                w4_setup(c, seed, 0x4242c0);
+                install_w4_fakes();
+                gate(c, &[]);
+            },
+            kmap_w4,
+            &[],
+        );
+    }
+
+    #[test]
+    fn libkernl_wait_vblank_or_flag_returns_the_count() {
+        install_w4_fakes();
+        let mut c = crate::difftest::fresh();
+        w4_setup(&mut c, 2, 0x4242c0);
+        gate(&mut c, &[]);
+        libkernl_wait_vblank_or_flag_a(&mut c);
+        assert_eq!(c.g[V0][0], 0x0000_0003_1234_5678);
+    }
+
+    /// With no VBLANK coming (no events, the machine's INTC status clear) the waits halt after
+    /// their bound instead of spinning.
+    #[test]
+    fn vblank_waits_halt_when_nothing_comes() {
+        let mut c = crate::difftest::fresh();
+        c.hooks.fatal = rec_fatal;
+        c.next_event = u64::MAX;
+        c.cop0[12] = 0x1000;
+        let before = FATAL.with(|f| f.get());
+        let _ = libkernl_wait_vblank_start(&mut c);
+        assert_eq!(FATAL.with(|f| f.get()), before + 1);
     }
 }

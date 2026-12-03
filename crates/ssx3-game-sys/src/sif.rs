@@ -1602,6 +1602,643 @@ adapter!(sce_sif_reboot_iop_a, |c| {
     sce_sif_reboot_iop(c, a0)
 });
 
+// --- n3 list w3: the SIF command and RPC-server layer. --------------------------------------
+//
+// What the kernel services became here:
+//
+// * `sceSifSetDChain`/`sceSifSetReg`/`sceSifGetReg`/`Deci2Call` stay syscalls (hardware
+//   settings): the same thin stubs as the other SIF DMA calls (`syscall_stub`).
+// * `sceSifRpc_RequestCall` queued a request for the server thread and woke it with
+//   `iWakeupThread`. No EE thread serves a queue any more (`sceSifRpcLoop` runs the requests
+//   that are queued and halts on an empty queue), so the wake is dropped.
+// * `DIntr`/`EIntr` pairs stay guest calls (the old bodies make them and the callers can still
+//   see them); the typed bodies make the same calls by address.
+// * The retry loops of `sceSifExecRequest` (`sceSifSendCmd`, `sceSifSetDma` until they start)
+//   and the wait of `sceSifInitRpc` (SREG 0) let a scanline pass per round and halt after about
+//   a second (`wait_tick`); the old bodies spun and delivered events instead.
+//
+// Lengths and counts that the old bodies tested as 64-bit signed registers are `i32` here (the
+// game passes properly sign-extended values).
+
+const SEND_CMD_INNER: u32 = 0x0042_6078;
+const ISEND_CMD: u32 = 0x0042_61f0;
+const ISET_DMA: u32 = 0x0042_4170;
+const INIT_CMD: u32 = 0x0042_5d38;
+const EXIT_CMD: u32 = 0x0042_5fb8;
+const GET_FPACKET: u32 = 0x0042_6698;
+const GET_FPACKET2: u32 = 0x0042_66c8;
+const SEARCH_SVDATA: u32 = 0x0042_6a48;
+
+/// Nonzero once `sceSifInitRpc` has brought SIF RPC up (cleared by `sceSifExitRpc`).
+const RPC_INIT: u32 = 0x0045_5180;
+/// The RPC receive/send areas and the SREG announcement packet `sceSifInitRpc` sets up.
+const RPC_ANNOUNCE: u32 = 0x0052_bec0;
+/// The uncached window bit of an address.
+const UNCACHED: u32 = 0x2000_0000;
+
+// `sSifRpcData` pool words (`SIF_RPC_STATE`).
+const RS_FLAG: u32 = 0x00;
+const RS_RECV: u32 = 0x04;
+const RS_COUNT: u32 = 0x08;
+const RS_FREE_LIST: u32 = 0x0c;
+const RS_FREE_END: u32 = 0x10;
+const RS_FIXED: u32 = 0x14;
+const RS_FIXED_COUNT: u32 = 0x18;
+const RS_SEND: u32 = 0x1c;
+const RS_SEND_COUNT: u32 = 0x20;
+const RS_FIXED_NEXT: u32 = 0x24;
+const RS_QUEUES: u32 = 0x28;
+
+// Server data (`sceSifServeData`) words.
+const SD_FUNC: u32 = 0x04;
+const SD_BUF: u32 = 0x08;
+const SD_LEN: u32 = 0x0c;
+const SD_CBUF: u32 = 0x1c;
+const SD_CLEN: u32 = 0x20;
+const SD_PARAM: u32 = 0x24;
+const SD_RBUF: u32 = 0x28;
+const SD_RLEN: u32 = 0x2c;
+const SD_REPLY: u32 = 0x30;
+const SD_PACKET: u32 = 0x34;
+const SD_NEXT: u32 = 0x38;
+const SD_QUEUE_NEXT: u32 = 0x3c;
+const SD_QUEUE: u32 = 0x40;
+
+// Queue (`sceSifQueueData`) words.
+const Q_THREAD: u32 = 0x00;
+const Q_WAKE: u32 = 0x04;
+const Q_SVDATA: u32 = 0x08;
+const Q_HEAD: u32 = 0x0c;
+const Q_TAIL: u32 = 0x10;
+const Q_NEXT: u32 = 0x14;
+
+/// One round of a bounded wait for something the machine finishes over time: a scanline passes
+/// and what is due is delivered. `false` after about a second: the wait halts with a message.
+fn wait_tick(c: &mut Cpu, round: &mut u32, pc: u32, what: &str) -> bool {
+    *round += 1;
+    if *round > MINIT_ROUNDS {
+        halt(c, pc, what);
+        return false;
+    }
+    c.cycles += HSYNC_CYCLES;
+    if c.cycles >= c.next_event {
+        let pc = c.pc;
+        c.event();
+        c.pc = pc;
+    }
+    true
+}
+
+// --- The SIF register and DMA-chain syscalls (kept: hardware settings). ---------------------
+
+/// `int sceSifSetDChain(void)` (0x424180): syscall 0x78.
+fn sce_sif_set_dchain_a(c: &mut Cpu) {
+    syscall_stub(c, 0x78, 0x0042_4184, 0x0042_4188);
+}
+/// `int sceSifSetReg(int reg, unsigned int val)` (0x4241a0): syscall 0x79.
+fn sce_sif_set_reg_a(c: &mut Cpu) {
+    syscall_stub(c, 0x79, 0x0042_41a4, 0x0042_41a8);
+}
+/// `unsigned int sceSifGetReg(int reg)` (0x4241b0): syscall 0x7a.
+fn sce_sif_get_reg_a(c: &mut Cpu) {
+    syscall_stub(c, 0x7a, 0x0042_41b4, 0x0042_41b8);
+}
+/// `int Deci2Call(int func, void* arg)` (0x4241d0): syscall 0x7c.
+fn deci2_call_a(c: &mut Cpu) {
+    syscall_stub(c, 0x7c, 0x0042_41d4, 0x0042_41d8);
+}
+
+// --- Command handler table. -----------------------------------------------------------------
+
+/// `sceSifCmd_ChangeAddrHandler(packet, data)` (0x425ce0): the address word of the packet
+/// (`+0x10`) goes to `data + 8`. Returns the address (what the old body left in `v0`).
+pub fn sce_sif_cmd_change_addr_handler(c: &mut Cpu, packet: u32, data: u32) -> u32 {
+    let addr = rd32(c, packet.wrapping_add(0x10));
+    wr32(c, data.wrapping_add(8), addr);
+    addr
+}
+fn sce_sif_cmd_change_addr_handler_a(c: &mut Cpu) {
+    let (a0, a1) = (abi::arg(c, 0), abi::arg(c, 1));
+    let v = sce_sif_cmd_change_addr_handler(c, a0, a1);
+    abi::set_ret(c, v);
+    abi::ret(c);
+}
+
+/// `int sceSifRemoveCmdHandler(int cid)` (0x426050): clear the handler slot of `cid` in the user
+/// (`cid >= 0`) or system command table (the slot is `cid << 3` bytes in, the high bit shifted
+/// out).
+pub fn sce_sif_remove_cmd_handler(c: &mut Cpu, cid: i32) {
+    let table = if cid >= 0 {
+        CMD_USR_TABLE
+    } else {
+        CMD_SYS_TABLE
+    };
+    let base = rd32(c, CMD_DATA + table);
+    wr32(c, base.wrapping_add((cid as u32) << 3), 0);
+}
+fn sce_sif_remove_cmd_handler_a(c: &mut Cpu) {
+    let a0 = abi::arg(c, 0);
+    sce_sif_remove_cmd_handler(c, a0 as i32);
+    abi::ret(c);
+}
+
+// --- Sending commands. ----------------------------------------------------------------------
+
+/// `_sceSifSendCmd(cmd, flags, pkt, size, data, dest, len)` (0x426078): build the command
+/// packet at `pkt` and start the DMA. A `size` outside `0x10..=0x70` is refused (0). The packet
+/// word 0 gets the size byte (and `len << 8` with data), word 1 `dest`, word 2 `cmd`. With data
+/// (`len > 0`) the transfer list has two entries (the data to `dest`, then the packet to the
+/// command buffer `[0x52bce0]`, attribute 0x44), without it one; flags bit 2 writes the data
+/// back to memory first, bit 0 starts the transfer from interrupt context (`isceSifSetDma`).
+/// The result is the DMA call's.
+#[allow(clippy::too_many_arguments)]
+pub fn sce_sif_send_cmd_inner(
+    c: &mut Cpu,
+    cmd: u32,
+    flags: u32,
+    pkt: u32,
+    size: u32,
+    data: u32,
+    dest: u32,
+    len: i32,
+) -> R<u32> {
+    if size.wrapping_sub(0x10) >= 0x61 {
+        return Ok(0);
+    }
+    scratch(c, 0x40, |c, buf| {
+        let low = rd8(c, pkt) as u32;
+        let mut n = 0u32;
+        if len <= 0 {
+            wr32(c, pkt.wrapping_add(4), 0);
+            wr32(c, pkt, low);
+        } else {
+            wr32(c, pkt.wrapping_add(4), dest);
+            wr32(c, pkt, low | (len as u32) << 8);
+            wr32(c, buf, data);
+            wr32(c, buf + 4, dest);
+            wr32(c, buf + 8, len as u32);
+            wr32(c, buf + 0xc, 0);
+            if flags & 4 != 0 {
+                gcall(c, WRITEBACK, [data, len as u32])?;
+            }
+            n = 1;
+        }
+        let entry = buf + n * 0x10;
+        let target = rd32(c, CMD_DATA + 8);
+        wr32(c, entry, pkt);
+        wr32(c, entry + 4, target);
+        wr32(c, entry + 8, size);
+        wr32(c, entry + 0xc, 0x44);
+        wr32(c, pkt.wrapping_add(8), cmd);
+        wr8(c, pkt, size as u8);
+        n += 1;
+        gcall(c, WRITEBACK, [pkt, size])?;
+        if flags & 1 == 0 {
+            gcall(c, SET_DMA, [buf, n])
+        } else {
+            gcall(c, ISET_DMA, [buf, n])
+        }
+    })
+}
+adapter!(sce_sif_send_cmd_inner_a, |c| {
+    let a = |i| abi::arg(c, i);
+    let (cmd, flags, pkt, size) = (a(0), a(1), a(2), a(3));
+    let (data, dest, len) = (a(4), a(5), a(6));
+    sce_sif_send_cmd_inner(c, cmd, flags, pkt, size, data, dest, len as i32)
+});
+
+/// `isceSifSendCmd(cmd, pkt, size, data, dest, len)` (0x4261f0): `_sceSifSendCmd` with flags 1
+/// (from interrupt context).
+pub fn isce_sif_send_cmd(
+    c: &mut Cpu,
+    cmd: u32,
+    pkt: u32,
+    size: u32,
+    data: u32,
+    dest: u32,
+    len: u32,
+) -> R<u32> {
+    c.g[T0][0] = sx(data);
+    c.g[T1][0] = sx(dest);
+    c.g[T2][0] = sx(len);
+    gcall(c, SEND_CMD_INNER, [cmd, 1, pkt, size])
+}
+adapter!(isce_sif_send_cmd_a, |c| {
+    let a = |i| abi::arg(c, i);
+    let (cmd, pkt, size, data, dest, len) = (a(0), a(1), a(2), a(3), a(4), a(5));
+    isce_sif_send_cmd(c, cmd, pkt, size, data, dest, len)
+});
+
+// --- Bringing SIF RPC up and down. ----------------------------------------------------------
+
+/// `int sceSifInitRpc(void)` (0x426408): the first call (the client word at `RPC_INIT` is 0)
+/// brings the command layer up (`sceSifInitCmd`), sets the RPC pool up (flag 1, 0x20 receive and
+/// send packets through the uncached window, nothing queued), registers the four RPC command
+/// handlers (bind 0x80000008 = `sceSifRpc_RequestEnd`, 0x80000009 = `RequestBind`, 0x8000000a =
+/// `RequestCall`, 0x8000000c = `RequestRData`) with interrupts off, and, when SIF register 2 is
+/// not up yet, announces itself (command 0x80000002), waits for SREG 0 and sets register 2.
+/// Later calls only restore the interrupt state. The result is the last callee's.
+pub fn sce_sif_init_rpc(c: &mut Cpu) -> R<u32> {
+    gcall(c, DINTR, [0u32; 0])?;
+    if rd32(c, RPC_INIT) != 0 {
+        return gcall(c, EINTR, [0u32; 0]);
+    }
+    wr32(c, RPC_INIT, 1);
+    gcall(c, EINTR, [0u32; 0])?;
+    gcall(c, INIT_CMD, [0u32; 0])?;
+    gcall(c, DINTR, [0u32; 0])?;
+    let st = SIF_RPC_STATE;
+    wr32(c, st + RS_SEND_COUNT, 0x20);
+    wr32(c, st + RS_FLAG, 1);
+    wr32(c, st + RS_FIXED, 0x0052_c680 | UNCACHED);
+    wr32(c, st + RS_RECV, 0x0052_be80 | UNCACHED);
+    wr32(c, st + RS_SEND, 0x0052_ce80 | UNCACHED);
+    wr32(c, st + RS_COUNT, 0x20);
+    wr32(c, st + RS_FREE_LIST, 0);
+    wr32(c, st + RS_FREE_END, 0);
+    wr32(c, st + RS_FIXED_COUNT, 0x20);
+    wr32(c, st + RS_FIXED_NEXT, 0);
+    for (cid, handler) in [
+        (0x8000_0008u32, 0x0042_6708u32),
+        (0x8000_0009, 0x0042_6a98),
+        (0x8000_000a, 0x0042_6c88),
+        (0x8000_000c, 0x0042_6820),
+    ] {
+        gcall(c, ADD_CMD_HANDLER, [cid, handler, st])?;
+    }
+    gcall(c, EINTR, [0u32; 0])?;
+    let up = gcall(c, GET_REG, [0x8000_0002])?;
+    if up != 0 {
+        return Ok(up);
+    }
+    wr32(c, RPC_ANNOUNCE + 0xc, 1);
+    c.g[T0][0] = 0;
+    c.g[T1][0] = 0;
+    gcall(c, SEND_CMD, [0x8000_0002, RPC_ANNOUNCE, 0x10, 0])?;
+    let mut round = 0;
+    while gcall(c, GET_SREG, [0])? == 0 {
+        if !wait_tick(
+            c,
+            &mut round,
+            0x0042_6560,
+            "sceSifInitRpc: SREG 0 does not come up (the old body spun for it)",
+        ) {
+            return Ok(0);
+        }
+    }
+    gcall(c, SET_REG, [0x8000_0002, 1])
+}
+adapter!(sce_sif_init_rpc_a, |c| sce_sif_init_rpc(c));
+
+/// `int sceSifExitRpc(void)` (0x4265a8): `sceSifExitCmd`, then the client word is cleared.
+pub fn sce_sif_exit_rpc(c: &mut Cpu) -> R<u32> {
+    gcall(c, EXIT_CMD, [0u32; 0])?;
+    wr32(c, RPC_INIT, 0);
+    Ok(0)
+}
+adapter!(sce_sif_exit_rpc_a, |c| sce_sif_exit_rpc(c));
+
+// --- Packets of the RPC pool. ---------------------------------------------------------------
+
+/// `sceSifRpc_GetFPacket(st)` (0x426698): the next fixed packet, round robin: the counter
+/// (`st + 0x24`) modulo the count (`st + 0x18`; a zero count leaves the counter, as the MIPS
+/// `div` does) picks the 0x40-byte slot of the array at `st + 0x14`; the counter goes up by one.
+pub fn sce_sif_rpc_get_fpacket(c: &mut Cpu, st: u32) -> u32 {
+    let n = rd32(c, st + RS_FIXED_NEXT) as i32;
+    let d = rd32(c, st + RS_FIXED_COUNT) as i32;
+    let slot = (if d == 0 { n } else { n.wrapping_rem(d) }) as u32;
+    let base = rd32(c, st + RS_FIXED);
+    wr32(c, st + RS_FIXED_NEXT, slot.wrapping_add(1));
+    base.wrapping_add(slot << 6)
+}
+adapter!(sce_sif_rpc_get_fpacket_a, |c| {
+    let a0 = abi::arg(c, 0);
+    Ok(sce_sif_rpc_get_fpacket(c, a0))
+});
+
+/// `sceSifRpc_GetFPacket2(st, index)` (0x4266c8): the fixed packet at `index` when it is below
+/// the send count (`st + 0x20`; a negative index is not), else the next one (`GetFPacket`).
+pub fn sce_sif_rpc_get_fpacket2(c: &mut Cpu, st: u32, index: i32) -> R<u32> {
+    if index >= 0 && index < rd32(c, st + RS_SEND_COUNT) as i32 {
+        let base = rd32(c, st + RS_SEND);
+        return Ok(base.wrapping_add((index as u32) << 6));
+    }
+    gcall(c, GET_FPACKET, [st])
+}
+adapter!(sce_sif_rpc_get_fpacket2_a, |c| {
+    let (a0, a1) = (abi::arg(c, 0), abi::arg(c, 1));
+    sce_sif_rpc_get_fpacket2(c, a0, a1 as i32)
+});
+
+/// `sceSifRpc_SearchSvdata(id, holder)` (0x426a48): the server-data entry with this id among
+/// the buckets of the list at `holder + 0x28` (a bucket's entries start at its `+8`, hang
+/// together through `+0x38`, the next bucket is at `+0x14`); 0 when there is none.
+pub fn sce_sif_rpc_search_svdata(c: &mut Cpu, id: u32, holder: u32) -> u32 {
+    let mut bucket = rd32(c, holder + RS_QUEUES);
+    while bucket != 0 {
+        let mut entry = rd32(c, bucket + Q_SVDATA);
+        while entry != 0 {
+            if rd32(c, entry) == id {
+                return entry;
+            }
+            entry = rd32(c, entry + SD_NEXT);
+        }
+        bucket = rd32(c, bucket + Q_NEXT);
+    }
+    0
+}
+adapter!(sce_sif_rpc_search_svdata_a, |c| {
+    let (a0, a1) = (abi::arg(c, 0), abi::arg(c, 1));
+    Ok(sce_sif_rpc_search_svdata(c, a0, a1))
+});
+
+// --- The command handlers of the RPC server side. -------------------------------------------
+
+/// `sceSifRpc_RequestBind(pkt, st)` (0x426a98): answer a bind request: take a fixed packet,
+/// copy the client words (`+0x14`, `+0x1c`) into it, mark it 0x80000009, look the server data
+/// up by the id in the request (`+0x20`): with a hit the packet carries the server and its
+/// buffer words (`+8`, `+0x14` of the entry), without zeros; send it as command 0x80000008
+/// (`isceSifSendCmd`, 0x40 bytes). The result is the send's.
+pub fn sce_sif_rpc_request_bind(c: &mut Cpu, pkt: u32, st: u32) -> R<u32> {
+    let out = gcall(c, GET_FPACKET, [st])?;
+    let client_a = rd32(c, pkt + 0x1c);
+    let client_b = rd32(c, pkt + 0x14);
+    wr32(c, out + 0x1c, client_a);
+    wr32(c, out + 0x14, client_b);
+    wr32(c, out + 0x20, 0x8000_0009);
+    let id = rd32(c, pkt + 0x20);
+    let sd = gcall(c, SEARCH_SVDATA, [id, st])?;
+    wr32(c, out + 0x24, sd);
+    if sd != 0 {
+        let a = rd32(c, sd + 8);
+        wr32(c, out + 0x28, a);
+        let b = rd32(c, sd + 0x14);
+        wr32(c, out + 0x2c, b);
+    } else {
+        wr32(c, out + 0x28, 0);
+        wr32(c, out + 0x2c, 0);
+    }
+    c.g[T0][0] = 0;
+    c.g[T1][0] = 0;
+    gcall(c, ISEND_CMD, [0x8000_0008, out, 0x40, 0])
+}
+adapter!(sce_sif_rpc_request_bind_a, |c| {
+    let (a0, a1) = (abi::arg(c, 0), abi::arg(c, 1));
+    sce_sif_rpc_request_bind(c, a0, a1)
+});
+
+/// `sceSifRpc_RequestCall(pkt)` (0x426c88): queue a call request: the server data
+/// `sd = [pkt + 0x34]` goes on its queue `q = [sd + 0x40]` (head when the queue is empty, else
+/// behind the tail; it becomes the tail), then takes the call's words from the packet. The old
+/// body then woke the queue's thread (`iWakeupThread`) unless its id was negative or its wake
+/// word set: no EE thread serves the queue, so nothing is woken.
+pub fn sce_sif_rpc_request_call(c: &mut Cpu, pkt: u32) {
+    let sd = rd32(c, pkt + 0x34);
+    let q = rd32(c, sd + SD_QUEUE);
+    if rd32(c, q + Q_HEAD) != 0 {
+        let tail = rd32(c, q + Q_TAIL);
+        wr32(c, tail + SD_QUEUE_NEXT, sd);
+    } else {
+        wr32(c, q + Q_HEAD, sd);
+    }
+    wr32(c, q + Q_TAIL, sd);
+    let words = [
+        (SD_CLEN, 0x14),
+        (SD_CBUF, 0x1c),
+        (SD_PARAM, 0x20),
+        (SD_LEN, 0x24),
+        (SD_RBUF, 0x28),
+        (SD_RLEN, 0x2c),
+        (SD_REPLY, 0x30),
+        (SD_PACKET, 0x10),
+    ];
+    for (to, from) in words {
+        let v = rd32(c, pkt + from);
+        wr32(c, sd + to, v);
+    }
+}
+adapter!(sce_sif_rpc_request_call_a, |c| {
+    let a0 = abi::arg(c, 0);
+    sce_sif_rpc_request_call(c, a0);
+    Ok(0)
+});
+
+// --- Queues and requests. -------------------------------------------------------------------
+
+/// `sceSifGetNextRequest(q)` (0x4271d8): with interrupts off, take the head request of the
+/// queue (the queue's "busy" word `+4` becomes 1 and the head its next one) or, when empty, clear
+/// the busy word. The head (0 when empty) is the result.
+pub fn sce_sif_get_next_request(c: &mut Cpu, q: u32) -> R<u32> {
+    gcall(c, DINTR, [0u32; 0])?;
+    let head = rd32(c, q + Q_HEAD);
+    if head != 0 {
+        let next = rd32(c, head + SD_QUEUE_NEXT);
+        wr32(c, q + Q_WAKE, 1);
+        wr32(c, q + Q_HEAD, next);
+    } else {
+        wr32(c, q + Q_WAKE, 0);
+    }
+    gcall(c, EINTR, [0u32; 0])?;
+    Ok(head)
+}
+adapter!(sce_sif_get_next_request_a, |c| {
+    let a0 = abi::arg(c, 0);
+    sce_sif_get_next_request(c, a0)
+});
+
+/// `sceSifSetRpcQueue(q, thread)` (0x426f48): with interrupts off, initialise the queue (thread
+/// id, everything else 0) and append it to the pool's queue list (`SIF_RPC_STATE + 0x28`).
+/// The result is `EIntr`'s.
+pub fn sce_sif_set_rpc_queue(c: &mut Cpu, q: u32, thread: u32) -> R<u32> {
+    gcall(c, DINTR, [0u32; 0])?;
+    wr32(c, q + Q_THREAD, thread);
+    wr32(c, q + Q_WAKE, 0);
+    let head = rd32(c, SIF_RPC_STATE + RS_QUEUES);
+    for off in [Q_SVDATA, Q_HEAD, Q_TAIL, Q_NEXT] {
+        wr32(c, q + off, 0);
+    }
+    if head == 0 {
+        wr32(c, SIF_RPC_STATE + RS_QUEUES, q);
+    } else {
+        let mut last = head;
+        loop {
+            let next = rd32(c, last + Q_NEXT);
+            if next == 0 {
+                break;
+            }
+            last = next;
+        }
+        wr32(c, last + Q_NEXT, q);
+    }
+    gcall(c, EINTR, [0u32; 0])
+}
+adapter!(sce_sif_set_rpc_queue_a, |c| {
+    let (a0, a1) = (abi::arg(c, 0), abi::arg(c, 1));
+    sce_sif_set_rpc_queue(c, a0, a1)
+});
+
+/// Unlink `entry` from the singly linked list whose head word is at `head` and whose next
+/// pointers are `next` bytes into a node: a head match drops it directly, otherwise the node
+/// before it skips it. Returns the node the old bodies left in their result: the entry itself
+/// for a head match, the node before it, or 0 when it is not in the list.
+fn unlink(c: &mut Cpu, head: u32, entry: u32, next: u32) -> u32 {
+    let mut node = rd32(c, head);
+    if node == entry {
+        let n = rd32(c, node + next);
+        wr32(c, head, n);
+    } else if node != 0 {
+        let mut following = rd32(c, node + next);
+        if following == entry {
+            let n = rd32(c, entry + next);
+            wr32(c, node + next, n);
+        } else {
+            loop {
+                node = following;
+                if node == 0 {
+                    break;
+                }
+                following = rd32(c, node + next);
+                if following == entry {
+                    let n = rd32(c, entry + next);
+                    wr32(c, node + next, n);
+                    break;
+                }
+            }
+        }
+    }
+    node
+}
+
+/// `sceSifRemoveRpc(entry, holder)` (0x4270b0): with interrupts off, unlink the RPC entry from
+/// the server's list (head word `holder + 8`, next `+0x38`). The result is the node found
+/// before it (see `unlink`).
+pub fn sce_sif_remove_rpc(c: &mut Cpu, entry: u32, holder: u32) -> R<u32> {
+    gcall(c, DINTR, [0u32; 0])?;
+    let node = unlink(c, holder + 8, entry, SD_NEXT);
+    gcall(c, EINTR, [0u32; 0])?;
+    Ok(node)
+}
+adapter!(sce_sif_remove_rpc_a, |c| {
+    let (a0, a1) = (abi::arg(c, 0), abi::arg(c, 1));
+    sce_sif_remove_rpc(c, a0, a1)
+});
+
+/// `sceSifRemoveRpcQueue(q)` (0x427148): with interrupts off, unlink the queue from the pool's
+/// queue list (head word `SIF_RPC_STATE + 0x28`, next `+0x14`).
+pub fn sce_sif_remove_rpc_queue(c: &mut Cpu, q: u32) -> R<u32> {
+    gcall(c, DINTR, [0u32; 0])?;
+    let node = unlink(c, SIF_RPC_STATE + RS_QUEUES, q, Q_NEXT);
+    gcall(c, EINTR, [0u32; 0])?;
+    Ok(node)
+}
+adapter!(sce_sif_remove_rpc_queue_a, |c| {
+    let a0 = abi::arg(c, 0);
+    sce_sif_remove_rpc_queue(c, a0)
+});
+
+/// `sceSifExecRequest(sd)` (0x427230): run one queued request. The server function
+/// (`sd + 4`) gets the parameter, buffer and length words (`+0x24`, `+8`, `+0xc`); its result
+/// is the reply buffer address and the reply length is `[sd + 0x2c]` when it is nonzero (else
+/// 0). A positive buffer length and reply length are written back to memory. Then a fixed
+/// packet is taken with interrupts off (`GetFPacket2` with the index in the high half of the
+/// flags `[sd + 0x34]` when bit 2 is set, else `GetFPacket`), marked 0x8000000a and filled with
+/// the client word, and the reply goes out: with a reply flag (`sd + 0x30`) as command
+/// 0x80000008 through `sceSifSendCmd` (retried until it is accepted), without by one or two
+/// `sceSifSetDma` entries (the reply data, then the packet; retried until started). The retries
+/// wait with `wait_tick`.
+pub fn sce_sif_exec_request(c: &mut Cpu, sd: u32) -> R<u32> {
+    let func = rd32(c, sd + SD_FUNC);
+    let params = [
+        rd32(c, sd + SD_PARAM),
+        rd32(c, sd + SD_BUF),
+        rd32(c, sd + SD_LEN),
+    ];
+    let result = gcall(c, func, params)?;
+    let reply_len = if result != 0 {
+        rd32(c, sd + SD_RLEN) as i32
+    } else {
+        0
+    };
+    let len = rd32(c, sd + SD_LEN) as i32;
+    if len > 0 {
+        let buf = rd32(c, sd + SD_BUF);
+        gcall(c, WRITEBACK, [buf, len as u32])?;
+    }
+    if reply_len > 0 {
+        gcall(c, WRITEBACK, [result, reply_len as u32])?;
+    }
+    gcall(c, DINTR, [0u32; 0])?;
+    let flags = rd32(c, sd + SD_PACKET);
+    let reply = if flags & 4 == 0 {
+        gcall(c, GET_FPACKET, [SIF_RPC_STATE])?
+    } else {
+        gcall(c, GET_FPACKET2, [SIF_RPC_STATE, flags >> 16])?
+    };
+    gcall(c, EINTR, [0u32; 0])?;
+    wr32(c, reply + 0x20, 0x8000_000a);
+    let client = rd32(c, sd + SD_CBUF);
+    wr32(c, reply + 0x1c, client);
+    if rd32(c, sd + SD_REPLY) != 0 {
+        let dest = rd32(c, sd + SD_RBUF);
+        let mut round = 0;
+        loop {
+            c.g[T0][0] = sx(dest);
+            c.g[T1][0] = sx(reply_len as u32);
+            let r = gcall(c, SEND_CMD, [0x8000_0008, reply, 0x40, result])?;
+            if r != 0 {
+                return Ok(r);
+            }
+            if !wait_tick(
+                c,
+                &mut round,
+                0x0042_72fc,
+                "sceSifExecRequest: sceSifSendCmd keeps failing (the old body retried)",
+            ) {
+                return Ok(0);
+            }
+        }
+    }
+    wr32(c, reply + 0x18, 0);
+    wr32(c, reply + 0x10, 0);
+    scratch(c, 0x20, |c, buf| {
+        let mut n = 0u32;
+        if reply_len > 0 {
+            let dest = rd32(c, sd + SD_RBUF);
+            wr32(c, buf, result);
+            wr32(c, buf + 4, dest);
+            wr32(c, buf + 8, reply_len as u32);
+            wr32(c, buf + 0xc, 0);
+            n = 1;
+        }
+        let entry = buf + n * 0x10;
+        let packet_dest = rd32(c, sd + SD_CLEN);
+        wr32(c, entry, reply);
+        wr32(c, entry + 4, packet_dest);
+        wr32(c, entry + 8, 0x40);
+        wr32(c, entry + 0xc, 0);
+        n += 1;
+        let mut round = 0;
+        loop {
+            let id = gcall(c, SET_DMA, [buf, n])?;
+            if id != 0 {
+                return Ok(id);
+            }
+            if !wait_tick(
+                c,
+                &mut round,
+                0x0042_73b0,
+                "sceSifExecRequest: sceSifSetDma keeps failing (the old body retried)",
+            ) {
+                return Ok(0);
+            }
+        }
+    })
+}
+adapter!(sce_sif_exec_request_a, |c| {
+    let a0 = abi::arg(c, 0);
+    sce_sif_exec_request(c, a0)
+});
+
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0042_68f0, sce_sif_get_other_data_a, "sceSifGetOtherData"),
@@ -1728,6 +2365,62 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0042_bf08, sce_sif_is_alive_iop_a, "sceSifIsAliveIop"),
     (0x0042_bf30, sce_sif_sync_iop_a, "sceSifSyncIop"),
     (0x0042_bf68, sce_sif_reboot_iop_a, "sceSifRebootIop"),
+    (0x0042_4180, sce_sif_set_dchain_a, "sceSifSetDChain"),
+    (0x0042_41a0, sce_sif_set_reg_a, "sceSifSetReg"),
+    (0x0042_41b0, sce_sif_get_reg_a, "sceSifGetReg"),
+    (0x0042_41d0, deci2_call_a, "Deci2Call"),
+    (
+        0x0042_5ce0,
+        sce_sif_cmd_change_addr_handler_a,
+        "sceSifCmd_ChangeAddrHandler",
+    ),
+    (
+        0x0042_6050,
+        sce_sif_remove_cmd_handler_a,
+        "sceSifRemoveCmdHandler",
+    ),
+    (0x0042_61f0, isce_sif_send_cmd_a, "isceSifSendCmd"),
+    (0x0042_6078, sce_sif_send_cmd_inner_a, "_sceSifSendCmd"),
+    (0x0042_6408, sce_sif_init_rpc_a, "sceSifInitRpc"),
+    (0x0042_65a8, sce_sif_exit_rpc_a, "sceSifExitRpc"),
+    (
+        0x0042_6698,
+        sce_sif_rpc_get_fpacket_a,
+        "sceSifRpc_GetFPacket",
+    ),
+    (
+        0x0042_66c8,
+        sce_sif_rpc_get_fpacket2_a,
+        "sceSifRpc_GetFPacket2",
+    ),
+    (
+        0x0042_6a48,
+        sce_sif_rpc_search_svdata_a,
+        "sceSifRpc_SearchSvdata",
+    ),
+    (
+        0x0042_6a98,
+        sce_sif_rpc_request_bind_a,
+        "sceSifRpc_RequestBind",
+    ),
+    (
+        0x0042_6c88,
+        sce_sif_rpc_request_call_a,
+        "sceSifRpc_RequestCall",
+    ),
+    (0x0042_6f48, sce_sif_set_rpc_queue_a, "sceSifSetRpcQueue"),
+    (0x0042_70b0, sce_sif_remove_rpc_a, "sceSifRemoveRpc"),
+    (
+        0x0042_7148,
+        sce_sif_remove_rpc_queue_a,
+        "sceSifRemoveRpcQueue",
+    ),
+    (
+        0x0042_71d8,
+        sce_sif_get_next_request_a,
+        "sceSifGetNextRequest",
+    ),
+    (0x0042_7230, sce_sif_exec_request_a, "sceSifExecRequest"),
 ];
 
 // =============================================================================================
@@ -1793,6 +2486,15 @@ mod tests {
     }
 
     fn fake_leaf(c: &mut Cpu, addr: u32) {
+        // A callee that answers 0 for its next n calls (`fail_n`).
+        let fails_at = 0x00a5_0000 + ((addr >> 2) & 0xfff) * 4;
+        let fails = c.bus.read32(fails_at);
+        if fails != 0 {
+            c.bus.write32(fails_at, fails - 1);
+            c.g[V0][0] = 0;
+            abi::ret(c);
+            return;
+        }
         let forced = c.bus.read32(FORCE + ((addr >> 2) & 0xfff) * 4);
         let mut v0 = if forced != 0 {
             sx(forced.wrapping_sub(1))
@@ -3407,5 +4109,753 @@ mod tests {
         });
         assert_eq!(r.ok(), Some(0x00ff_ffc0));
         assert_eq!(c.g[ssx3_ee_rt::cpu::reg::SP][0], 0x0100_0000);
+    }
+
+    // =========================================================================================
+    // Cluster n3 (`list-n3-w3-sif.txt`): the command and RPC-server layer.
+
+    use crate::difftest::fakes::{Map, FAKE};
+
+    /// Fixture area of this list's tests, answer-script words and the `v0` capture word.
+    const W3: u32 = 0x00b0_0000;
+    const V0_SLOT: u32 = 0x00a5_8000;
+    /// `fake_leaf` answers 0 for the first `n` calls of a callee (`fail_n`).
+    const FAILS: u32 = 0x00a5_0000;
+    /// A server function the fakes answer nonzero, and one the map answers 0.
+    const FAKE_FN: u32 = FAKE + 0x10;
+    const FAKE_ZERO: u32 = FAKE + 0x20;
+
+    /// The callee `addr` answers 0 for its next `n` calls (`u32::MAX`: always).
+    fn fail_n(c: &mut Cpu, addr: u32, n: u32) {
+        c.bus.write32(FAILS + ((addr >> 2) & 0xfff) * 4, n);
+    }
+
+    fake!(fake_00426078, 0x00426078, f_00426078__generated);
+    fake!(fake_004261f0, 0x004261f0, f_004261f0__generated);
+    fake!(fake_00424170, 0x00424170, f_00424170__generated);
+    fake!(fake_00425d38, 0x00425d38, f_00425d38__generated);
+    fake!(fake_00425fb8, 0x00425fb8, f_00425fb8__generated);
+    fake!(fake_00426698, 0x00426698, f_00426698__generated);
+    fake!(fake_004266c8, 0x004266c8, f_004266c8__generated);
+    fake!(fake_00426a48, 0x00426a48, f_00426a48__generated);
+
+    /// The w3 callees' fakes (the send body, the interrupt-context DMA start, the command layer
+    /// init/exit, the packet and server-data lookups), on top of the w2 set.
+    fn install_fakes_w3() {
+        install_fakes_w2();
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 8] = [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426078),
+                fake_00426078,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004261F0),
+                fake_004261f0,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424170),
+                fake_00424170,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425D38),
+                fake_00425d38,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425FB8),
+                fake_00425fb8,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426698),
+                fake_00426698,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004266C8),
+                fake_004266c8,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426A48),
+                fake_00426a48,
+            ),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+    }
+
+    /// An old body and a typed adapter that also store `v0` (in `V0_SLOT`), so the result is
+    /// compared as RAM.
+    macro_rules! v0w {
+        ($old:ident, $gen:ident, $new:ident, $adapter:ident) => {
+            fn $old(c: &mut Cpu) {
+                ssx3_ee::s15::$gen(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(V0_SLOT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adapter(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(V0_SLOT, v);
+            }
+        };
+    }
+
+    /// `n` singly linked nodes of 0x40 bytes from `base` (next pointer `next` bytes in, the
+    /// last one 0), every other word random.
+    fn chain(c: &mut Cpu, r: &mut Rng, base: u32, n: u32, next: u32) {
+        for i in 0..n {
+            let at = base + 0x40 * i;
+            fill_words(c, r, at, 16);
+            let to = if i + 1 < n { at + 0x40 } else { 0 };
+            c.bus.write32(at + next, to);
+        }
+    }
+
+    // --- The syscall stubs (kept as syscalls). ------------------------------------------------
+
+    stub_test!(
+        sce_sif_set_dchain_matches,
+        f_00424180__generated,
+        sce_sif_set_dchain_a,
+        0x424180
+    );
+    stub_test!(
+        sce_sif_set_reg_matches,
+        f_004241a0__generated,
+        sce_sif_set_reg_a,
+        0x4241a0
+    );
+    stub_test!(
+        sce_sif_get_reg_matches,
+        f_004241b0__generated,
+        sce_sif_get_reg_a,
+        0x4241b0
+    );
+    stub_test!(
+        deci2_call_matches,
+        f_004241d0__generated,
+        deci2_call_a,
+        0x4241d0
+    );
+
+    // --- The command handler table. -------------------------------------------------------
+
+    v0w!(
+        old_change,
+        f_00425ce0__generated,
+        new_change,
+        sce_sif_cmd_change_addr_handler_a
+    );
+
+    /// The address word is copied (random each seed), and is the result.
+    #[test]
+    fn sce_sif_cmd_change_addr_handler_matches() {
+        boundary_mapped(
+            old_change,
+            new_change,
+            8,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x425ce0, 0x425ce0);
+                fill_words(c, &mut r, W3 + 0x100, 8);
+                fill_words(c, &mut r, W3 + 0x200, 8);
+                set_args(c, &[W3 + 0x100, W3 + 0x200]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    /// User ids (0, 1, 3, 5) and system ids (bit 31 set: the high bit shifts out), the slot
+    /// cleared out of tables whose words are all nonzero.
+    #[test]
+    fn sce_sif_remove_cmd_handler_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00426050__generated,
+            sce_sif_remove_cmd_handler_a,
+            14,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x426050, 0x426050);
+                let (sys, usr) = (W3 + 0x1000, W3 + 0x2000);
+                fill_words(c, &mut r, sys, 0x40);
+                fill_words(c, &mut r, usr, 0x40);
+                c.bus.write32(CMD_DATA + CMD_SYS_TABLE, sys);
+                c.bus.write32(CMD_DATA + CMD_USR_TABLE, usr);
+                let cid =
+                    [0u32, 1, 3, 5, 0x8000_0001, 0x8000_0003, 0x8000_0004][(seed % 7) as usize];
+                set_args(c, &[cid]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    // --- Sending commands. ----------------------------------------------------------------
+
+    v0w!(
+        old_send_inner,
+        f_00426078__generated,
+        new_send_inner,
+        sce_sif_send_cmd_inner_a
+    );
+
+    /// Sizes 0x10, 0x40, 0x70 (sent), 0x71 and 0x0f (refused: 0); lengths 0 and -4 (the empty
+    /// arm), 8 and 12 (the data arm); flags 0, 1, 4, 5 (the DMA start from thread/interrupt
+    /// context crossed with the write-back).
+    #[test]
+    fn _sce_sif_send_cmd_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            old_send_inner,
+            new_send_inner,
+            80,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x426078, 0x426078);
+                fill_words(c, &mut r, W3 + 0x100, 8);
+                fill_words(c, &mut r, W3 + 0x400, 8);
+                c.bus.write32(CMD_DATA + 8, r.next_u32());
+                let size = [0x10u32, 0x40, 0x70, 0x71, 0x0f][(seed % 5) as usize];
+                let len = [0u32, 0xffff_fffc, 8, 12][(seed / 5 % 4) as usize];
+                let flags = [0u32, 1, 4, 5][(seed / 20 % 4) as usize];
+                set_args(
+                    c,
+                    &[
+                        0x8000_0000 + seed,
+                        flags,
+                        W3 + 0x100,
+                        size,
+                        W3 + 0x400,
+                        W3 + 0x500 + seed,
+                        len,
+                    ],
+                );
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    v0w!(
+        old_isend,
+        f_004261f0__generated,
+        new_isend,
+        isce_sif_send_cmd_a
+    );
+
+    /// The six arguments move into `_sceSifSendCmd`'s places (flags 1): the callee's `a0-a3`
+    /// are compared, its `t` registers set by the typed side the same way.
+    #[test]
+    fn isce_sif_send_cmd_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            old_isend,
+            new_isend,
+            8,
+            &|c, seed| {
+                st(c, seed, 0x4261f0, 0x4261f0);
+                set_args(
+                    c,
+                    &[
+                        0x8000_0001 + seed,
+                        W3 + 0x100,
+                        0x10 + seed,
+                        W3 + 0x400,
+                        W3 + 0x500,
+                        12 + seed,
+                    ],
+                );
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    // --- Bringing SIF RPC up and down. ----------------------------------------------------
+
+    v0w!(
+        old_init_rpc,
+        f_00426408__generated,
+        new_init_rpc,
+        sce_sif_init_rpc_a
+    );
+
+    /// Seed % 3: already up (interrupts only); first start with SIF register 2 already set;
+    /// first start announcing (SREG 0 answers 0 twice, then up) and setting register 2. The
+    /// pool, the announcement packet and the register answers are random/forced.
+    #[test]
+    fn sce_sif_init_rpc_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            old_init_rpc,
+            new_init_rpc,
+            9,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x426408, 0x426408);
+                fill_words(c, &mut r, SIF_RPC_STATE, 12);
+                fill_words(c, &mut r, RPC_ANNOUNCE, 8);
+                match seed % 3 {
+                    0 => c.bus.write32(RPC_INIT, 1 + seed),
+                    1 => {
+                        c.bus.write32(RPC_INIT, 0);
+                        force(c, GET_REG, 5 + seed);
+                    }
+                    _ => {
+                        c.bus.write32(RPC_INIT, 0);
+                        force(c, GET_REG, 0);
+                        fail_n(c, GET_SREG, 2);
+                    }
+                }
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    /// The typed start alone: SREG 0 never comes up, the bounded wait halts once.
+    #[test]
+    fn init_rpc_halts_when_sreg_stays_down() {
+        install_fakes_w3();
+        let mut c = crate::difftest::fresh();
+        st(&mut c, 2, 9, 0x426408);
+        c.bus.write32(RPC_INIT, 0);
+        force(&mut c, GET_REG, 0);
+        fail_n(&mut c, GET_SREG, u32::MAX);
+        c.g[RA][0] = 0x1234;
+        c.hooks.event = |c| {
+            c.next_event = c.cycles + 1_000_000;
+            false
+        };
+        FATAL.with(|f| f.set(0));
+        sce_sif_init_rpc_a(&mut c);
+        assert_eq!(FATAL.with(|f| f.get()), 1);
+        assert_eq!(c.pc, 0x1234);
+    }
+
+    /// `sceSifExitCmd` then the client word cleared (random before).
+    #[test]
+    fn sce_sif_exit_rpc_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            ssx3_ee::s15::f_004265a8__generated,
+            sce_sif_exit_rpc_a,
+            4,
+            &|c, seed| {
+                st(c, seed, 0x4265a8, 0x4265a8);
+                c.bus.write32(RPC_INIT, 0x100 + seed);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    // --- Packets of the RPC pool. ---------------------------------------------------------
+
+    v0w!(
+        old_get_fpacket,
+        f_00426698__generated,
+        new_get_fpacket,
+        sce_sif_rpc_get_fpacket_a
+    );
+
+    /// Counts 0 (the counter is left), 1, 7, -1; counters 0, 0x40, -5 and `i32::MIN` (the
+    /// -1 count with `i32::MIN` is the MIPS `div` overflow: remainder 0).
+    #[test]
+    fn sce_sif_rpc_get_fpacket_matches() {
+        boundary_mapped(
+            old_get_fpacket,
+            new_get_fpacket,
+            16,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x426698, 0x426698);
+                let st_ = W3 + 0x100;
+                fill_words(c, &mut r, st_, 16);
+                c.bus
+                    .write32(st_ + 0x18, [0u32, 1, 7, 0xffff_ffff][(seed % 4) as usize]);
+                c.bus.write32(
+                    st_ + 0x24,
+                    [0u32, 0x40, 0xffff_fffb, 0x8000_0000][(seed / 4 % 4) as usize],
+                );
+                set_args(c, &[st_]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    v0w!(
+        old_get_fpacket2,
+        f_004266c8__generated,
+        new_get_fpacket2,
+        sce_sif_rpc_get_fpacket2_a
+    );
+
+    /// Index -1 and 3/9 (at/past the count 3) take the next packet through `GetFPacket` (the
+    /// call is compared); 0 and 2 index the send array.
+    #[test]
+    fn sce_sif_rpc_get_fpacket2_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            old_get_fpacket2,
+            new_get_fpacket2,
+            10,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x4266c8, 0x4266c8);
+                let st_ = W3 + 0x100;
+                fill_words(c, &mut r, st_, 16);
+                c.bus.write32(st_ + 0x20, 3);
+                let idx = [0xffff_ffffu32, 0, 2, 3, 9][(seed % 5) as usize];
+                set_args(c, &[st_, idx]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    v0w!(
+        old_search,
+        f_00426a48__generated,
+        new_search,
+        sce_sif_rpc_search_svdata_a
+    );
+
+    /// Three buckets (entries E0-E2, none, E3-E4); the id is in the first entry, in the middle
+    /// of the first bucket, in the last entry (past an empty bucket), absent; and an empty
+    /// bucket list.
+    #[test]
+    fn search_svdata_matches() {
+        boundary_mapped(
+            old_search,
+            new_search,
+            20,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x426a48, 0x426a48);
+                let holder = W3 + 0x100;
+                fill_words(c, &mut r, holder, 16);
+                let (b0, b1, b2) = (W3 + 0x400, W3 + 0x500, W3 + 0x580);
+                let (e0, e3) = (W3 + 0x600, W3 + 0x700);
+                for b in [b0, b1, b2] {
+                    fill_words(c, &mut r, b, 8);
+                }
+                c.bus.write32(b0 + 8, e0);
+                c.bus.write32(b0 + 0x14, b1);
+                c.bus.write32(b1 + 8, 0);
+                c.bus.write32(b1 + 0x14, b2);
+                c.bus.write32(b2 + 8, e3);
+                c.bus.write32(b2 + 0x14, 0);
+                chain(c, &mut r, e0, 3, 0x38);
+                chain(c, &mut r, e3, 2, 0x38);
+                let ids = [e0, e0 + 0x40, e0 + 0x80, e3, e3 + 0x40];
+                for (i, e) in ids.iter().enumerate() {
+                    c.bus.write32(*e, 0x0b0b_0000 + 16 * seed + i as u32);
+                }
+                let mode = seed % 5;
+                c.bus.write32(holder + 0x28, if mode == 4 { 0 } else { b0 });
+                let want = match mode {
+                    0 => 0x0b0b_0000 + 16 * seed,
+                    1 => 0x0b0b_0000 + 16 * seed + 1,
+                    2 => 0x0b0b_0000 + 16 * seed + 4,
+                    3 => 0x0c0c_0000 + seed,
+                    _ => 0x0b0b_0000 + 16 * seed,
+                };
+                set_args(c, &[want, holder]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    // --- The command handlers of the RPC server side. -------------------------------------
+
+    v0w!(
+        old_bind,
+        f_00426a98__generated,
+        new_bind,
+        sce_sif_rpc_request_bind_a
+    );
+
+    /// The server data is found (the packet takes its words) or not (zeros); either way the
+    /// reply goes out through `isceSifSendCmd` (its arguments compared, result returned).
+    #[test]
+    fn request_bind_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            old_bind,
+            new_bind,
+            8,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x426a98, 0x426a98);
+                let (pkt, sd, pool) = (W3 + 0x200, W3 + 0x300, W3 + 0x100);
+                fill_words(c, &mut r, pkt, 16);
+                fill_words(c, &mut r, sd, 16);
+                fill_words(c, &mut r, pool, 16);
+                force(c, SEARCH_SVDATA, if seed % 2 == 0 { sd } else { 0 });
+                set_args(c, &[pkt, pool]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    /// Seed % 6: an empty queue or one with a tail (linked behind it), crossed with a thread id
+    /// that is negative, a wake word set, or the wake case (the old body's `iWakeupThread`,
+    /// dropped by the map: the typed side wakes nothing).
+    #[test]
+    fn request_call_matches() {
+        boundary_mapped(
+            ssx3_ee::s15::f_00426c88__generated,
+            sce_sif_rpc_request_call_a,
+            12,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x426c88, 0x426c88);
+                let (pkt, sd, q, tail) = (W3 + 0x100, W3 + 0x300, W3 + 0x400, W3 + 0x500);
+                fill_words(c, &mut r, pkt, 16);
+                fill_words(c, &mut r, sd, 24);
+                fill_words(c, &mut r, q, 8);
+                fill_words(c, &mut r, tail, 24);
+                c.bus.write32(pkt + 0x34, sd);
+                c.bus.write32(sd + 0x40, q);
+                c.bus.write32(q + 0xc, if seed % 2 == 0 { 0 } else { tail });
+                c.bus.write32(q + 0x10, tail);
+                match seed / 2 % 3 {
+                    0 => c.bus.write32(q, 0x8000_0001),
+                    1 => {
+                        c.bus.write32(q, 3);
+                        c.bus.write32(q + 4, 1);
+                    }
+                    _ => {
+                        c.bus.write32(q, 3);
+                        c.bus.write32(q + 4, 0);
+                    }
+                }
+                set_args(c, &[pkt]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    // --- Queues and requests. -------------------------------------------------------------
+
+    v0w!(
+        old_next_request,
+        f_004271d8__generated,
+        new_next_request,
+        sce_sif_get_next_request_a
+    );
+
+    /// An empty queue (busy word cleared) and one with requests (taken: busy set, head moves
+    /// on); `DIntr`/`EIntr` compared.
+    #[test]
+    fn sce_sif_get_next_request_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            old_next_request,
+            new_next_request,
+            6,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x4271d8, 0x4271d8);
+                let (q, e) = (W3 + 0x100, W3 + 0x200);
+                fill_words(c, &mut r, q, 8);
+                chain(c, &mut r, e, 2, 0x3c);
+                c.bus.write32(q + 0xc, if seed % 2 == 0 { 0 } else { e });
+                set_args(c, &[q]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    v0w!(
+        old_set_queue,
+        f_00426f48__generated,
+        new_set_queue,
+        sce_sif_set_rpc_queue_a
+    );
+
+    /// The pool's queue list: empty (the queue becomes its head), one queue, three queues (the
+    /// walk goes to the last).
+    #[test]
+    fn sce_sif_set_rpc_queue_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            old_set_queue,
+            new_set_queue,
+            9,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x426f48, 0x426f48);
+                let q = W3 + 0x100;
+                fill_words(c, &mut r, q, 8);
+                let n = seed % 3;
+                chain(c, &mut r, W3 + 0x400, [0, 1, 3][n as usize], 0x14);
+                c.bus
+                    .write32(SIF_RPC_STATE + 0x28, if n == 0 { 0 } else { W3 + 0x400 });
+                set_args(c, &[q, 0x10 + seed]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    v0w!(
+        old_remove_rpc,
+        f_004270b0__generated,
+        new_remove_rpc,
+        sce_sif_remove_rpc_a
+    );
+
+    /// Seed % 7: the entry is the head, the second, the third (the walk), the last, not in the
+    /// list, and the list is empty; the seventh is the head again.
+    #[test]
+    fn sce_sif_remove_rpc_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            old_remove_rpc,
+            new_remove_rpc,
+            14,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x4270b0, 0x4270b0);
+                let (holder, list) = (W3 + 0x100, W3 + 0x400);
+                fill_words(c, &mut r, holder, 16);
+                chain(c, &mut r, list, 4, 0x38);
+                fill_words(c, &mut r, W3 + 0x800, 16);
+                let mode = seed % 7;
+                c.bus.write32(holder + 8, if mode == 5 { 0 } else { list });
+                let entry = match mode {
+                    0 | 6 => list,
+                    1 => list + 0x40,
+                    2 => list + 0x80,
+                    3 => list + 0xc0,
+                    _ => W3 + 0x800,
+                };
+                set_args(c, &[entry, holder]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    v0w!(
+        old_remove_queue,
+        f_00427148__generated,
+        new_remove_queue,
+        sce_sif_remove_rpc_queue_a
+    );
+
+    /// As `sceSifRemoveRpc`, over the pool's queue list (head word `SIF_RPC_STATE + 0x28`,
+    /// next pointer `+0x14`).
+    #[test]
+    fn sce_sif_remove_rpc_queue_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            old_remove_queue,
+            new_remove_queue,
+            14,
+            &|c, seed| {
+                let mut r = st(c, seed, 0x427148, 0x427148);
+                let list = W3 + 0x400;
+                chain(c, &mut r, list, 4, 0x14);
+                fill_words(c, &mut r, W3 + 0x800, 16);
+                let mode = seed % 7;
+                c.bus
+                    .write32(SIF_RPC_STATE + 0x28, if mode == 5 { 0 } else { list });
+                let entry = match mode {
+                    0 | 6 => list,
+                    1 => list + 0x40,
+                    2 => list + 0x80,
+                    3 => list + 0xc0,
+                    _ => W3 + 0x800,
+                };
+                set_args(c, &[entry]);
+            },
+            kernel_map,
+            &[],
+        );
+    }
+
+    /// The server function's answer: 0 for `FAKE_ZERO`, else the fakes' (nonzero).
+    fn exec_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == FAKE_ZERO {
+            return Map::AsWith(*r, 0);
+        }
+        kernel_map(c, r)
+    }
+
+    /// The server request at `sd` for `seed` (digits: the function's answer, the buffer
+    /// length, the reply length, the reply flag, the packet flags) and the callee answers.
+    fn exec_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = st(c, seed, 0x427230, 0x427230);
+        let sd = W3 + 0x100;
+        fill_words(c, &mut r, sd, 0x20);
+        let func = [FAKE_FN, FAKE_ZERO][(seed % 2) as usize];
+        let len = [0u32, 0x40, 0xffff_fffc][(seed / 2 % 3) as usize];
+        let rlen = [0u32, 0x30, 0xffff_fff8][(seed / 6 % 3) as usize];
+        let reply_flag = [0u32, 5][(seed / 18 % 2) as usize];
+        let packet_flags = [0u32, 4][(seed / 36 % 2) as usize] | (1 + seed % 3) << 16;
+        c.bus.write32(sd + 4, func);
+        c.bus.write32(sd + 8, W3 + 0x1000);
+        c.bus.write32(sd + 0xc, len);
+        c.bus.write32(sd + 0x28, W3 + 0x2000);
+        c.bus.write32(sd + 0x2c, rlen);
+        c.bus.write32(sd + 0x30, reply_flag);
+        c.bus.write32(sd + 0x34, packet_flags);
+        // The first digit above 71: a failing send (twice) and a failing DMA start (once).
+        let fail = seed / 72;
+        fail_n(c, SEND_CMD, 2 * fail);
+        fail_n(c, SET_DMA, fail);
+        set_args(c, &[sd]);
+    }
+
+    /// Server answers 0 or nonzero (the reply length is then read); buffer and reply lengths
+    /// 0, positive, negative (the write-backs); packet by `GetFPacket` or `GetFPacket2`; reply
+    /// by `sceSifSendCmd` (failing twice first) or by one or two `sceSifSetDma` entries (failing
+    /// once first). The SetDma descriptors live on the stack, outside the compared RAM; their
+    /// count and the call arguments are compared.
+    #[test]
+    fn sce_sif_exec_request_matches() {
+        install_fakes_w3();
+        boundary_mapped(
+            ssx3_ee::s15::f_00427230__generated,
+            sce_sif_exec_request_a,
+            144,
+            &exec_fixture,
+            exec_map,
+            &[],
+        );
+    }
+
+    /// The typed reply by `sceSifSendCmd` that is never accepted halts once.
+    #[test]
+    fn exec_request_halts_when_the_send_never_works() {
+        install_fakes_w3();
+        let mut c = crate::difftest::fresh();
+        exec_fixture(&mut c, 1);
+        c.bus.write32(W3 + 0x100 + 0x30, 5);
+        fail_n(&mut c, SEND_CMD, u32::MAX);
+        c.g[RA][0] = 0x1234;
+        c.hooks.event = |c| {
+            c.next_event = c.cycles + 1_000_000;
+            false
+        };
+        FATAL.with(|f| f.set(0));
+        sce_sif_exec_request_a(&mut c);
+        assert_eq!(FATAL.with(|f| f.get()), 1);
+        assert_eq!(c.pc, 0x1234);
+    }
+
+    /// The typed reply by `sceSifSetDma` that never starts halts once.
+    #[test]
+    fn exec_request_halts_when_the_dma_never_starts() {
+        install_fakes_w3();
+        let mut c = crate::difftest::fresh();
+        exec_fixture(&mut c, 1);
+        c.bus.write32(W3 + 0x100 + 0x30, 0);
+        fail_n(&mut c, SET_DMA, u32::MAX);
+        c.g[RA][0] = 0x1234;
+        c.hooks.event = |c| {
+            c.next_event = c.cycles + 1_000_000;
+            false
+        };
+        FATAL.with(|f| f.set(0));
+        sce_sif_exec_request_a(&mut c);
+        assert_eq!(FATAL.with(|f| f.get()), 1);
+        assert_eq!(c.pc, 0x1234);
     }
 }

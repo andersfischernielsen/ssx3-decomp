@@ -108,3 +108,11 @@ kernel services the function no longer uses, and anything uncertain.
 - **Same unit, same state struct.** Typed state shared by a signaller and a waiter is one
   `#[derive(Default)]` struct reached with `c.state::<T>()`; the signaller calls `c.wake()`.
 
+- **A wait for something the machine finishes over time must let time pass.** Native code
+  charges no cycles, so a loop that polls a hardware register, an IOP answer (a SIF register)
+  or a timer tick never sees it change unless each round advances the clock and delivers what is
+  due: `c.cycles += HSYNC_CYCLES; if c.cycles >= c.next_event { c.event(); }` (one scanline,
+  `294_912_000 * 1001 / 60_000 / 263`), with a bound of about a second of scanlines and a halt
+  after it. A loop over guest state only the game changes (a list walk) needs no time.
+- **`SP` in a sys test module is the difftest stack constant** (`crate::difftest::SP`, a `u32`),
+  not the register index: write `c.g[ssx3_ee_rt::cpu::reg::SP]` there.

@@ -170,6 +170,32 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         adapt_debug_console_output,
         "Debug_ConsoleOutput",
     ),
+    (0x003b_47f8, adapt_eac_unpack, "EAC_Unpack"),
+    (0x003b_8de8, adapt_midi_update_fade, "SNDMIDI_UpdateFade"),
+    (
+        0x003b_8ee8,
+        adapt_midi_notes_finished,
+        "SNDMIDI_NotesFinished",
+    ),
+    (0x003b_8f78, adapt_midi_note_on, "SNDMIDI_NoteOn"),
+    (0x003b_9140, adapt_midi_note_off, "SNDMIDI_NoteOff"),
+    (
+        0x003b_91e0,
+        adapt_midi_control_change,
+        "SNDMIDI_ControlChange",
+    ),
+    (0x003b_93c8, adapt_midi_pitch_bend, "SNDMIDI_PitchBend"),
+    (0x003b_97d8, adapt_midi_init, "SNDMIDI_Init"),
+    (0x003b_98c0, adapt_midi_stop_all, "SNDMIDI_StopAll"),
+    (0x003b_9920, adapt_midi_stop, "SNDMIDI_Stop"),
+    (0x003b_9b68, adapt_midi_set_pitch, "SNDMIDI_SetPitch"),
+    (0x003b_9c20, adapt_midi_set_pan, "SNDMIDI_SetPan"),
+    (0x003b_9dc8, adapt_midi_resume, "SNDMIDI_Resume"),
+    (0x003b_9e48, adapt_midi_set_volume, "SNDMIDI_SetVolume"),
+    (0x003b_9f38, adapt_midi_fade_volume, "SNDMIDI_FadeVolume"),
+    (0x003b_9fc8, adapt_midi_get_status, "SNDMIDI_GetStatus"),
+    (0x003d_2068, adapt_path_copy_event, "PATHI_copyevent"),
+    (0x003d_2138, adapt_pending_item_flag, "PendingItem_Bit26"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -2057,6 +2083,789 @@ fn adapt_debug_console_output(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Boundary tests against the generated bodies.
 
+// ---------------------------------------------------------------------------
+// The MIDI sequencer (`SNDMIDI_*`), EAC_Unpack and two path-event helpers
+// (`target/gate/native/n3/list-n3-w3-ealib2.txt`).
+//
+// - the sequence table (`0x50a120`, sixteen records of 0x70 bytes) and the note voice table
+//   (`0x50a820`, 24 records of 8 bytes) keep their addresses and layout (the sound code that is
+//   still register-level reads them); the field names below are descriptive;
+// - the sound library calls (`SND_*`, the sound lock, `SNDMIDI_GetSlot`) stay `gcall`s by address,
+//   also `SNDMIDI_Stop` and `SNDMIDI_GetStatus` of this list;
+// - the play options `SNDMIDI_NoteOn` hands `SND_Play` live in a small guest stack frame;
+// - event delivery inside the loops is not reproduced (native code charges no cycles).
+//
+// Not reproduced on purpose: `v0` of the functions the C++ declares `void` (`SNDMIDI_NoteOn`,
+// `NoteOff`, `ControlChange`, `PitchBend`), and the argument registers the old bodies left stale
+// for callees that take fewer arguments.
+
+/// The sequence table: sixteen records of 0x70 bytes.
+const MIDI_SEQS: u32 = 0x0050_a120;
+const MIDI_SEQ_SIZE: u32 = 0x70;
+const MIDI_SEQ_COUNT: u32 = 16;
+/// The note voice table: 24 records of 8 bytes.
+const MIDI_VOICES: u32 = 0x0050_a820;
+const MIDI_VOICE_COUNT: u32 = 24;
+/// The last voice slot handed out (round robin).
+const MIDI_VOICE_NEXT: u32 = 0x0044_c474;
+/// The sequencer shutdown hook of the sound driver state (`sndgs + 0x1e8`).
+const MIDI_RESTORE_HOOK: u32 = 0x0050_aad0;
+/// `SNDMIDI_Service` (the 100 Hz client) and `SNDMIDI_Shutdown` (the shutdown hook).
+const MIDI_SERVICE: u32 = 0x003b_96b8;
+const MIDI_SHUTDOWN: u32 = 0x003b_9880;
+
+// Sequence record fields.
+/// Read position in the song data.
+const SQ_READ: u32 = 0x08;
+/// Loop start.
+const SQ_LOOP: u32 = 0x0c;
+/// The handle (sequence number | slot), -1 when free.
+const SQ_HANDLE: u32 = 0x10;
+/// Volume, 16.16.
+const SQ_VOL: u32 = 0x14;
+/// High half of the volume (signed).
+const SQ_VOL_HI: u32 = 0x16;
+/// Volume step per tick.
+const SQ_FADE: u32 = 0x18;
+/// Volume fade target.
+const SQ_TARGET: u32 = 0x1c;
+/// Base azimuth.
+const SQ_AZIMUTH: u32 = 0x20;
+/// Pitch multiplier.
+const SQ_PITCH: u32 = 0x22;
+/// Remaining loop repeats (0x7f or more: forever).
+const SQ_REPEATS: u32 = 0x26;
+/// State: 0 idle, 2 stopped, 3 playing, 5 paused.
+const SQ_STATUS: u32 = 0x28;
+/// Bank handle (16 bit) and drum bank handle (16 bit).
+const SQ_BANK: u32 = 0x2c;
+const SQ_DRUM_BANK: u32 = 0x2e;
+/// Sixteen channel words: pan (bits 0-9), volume (10-16), bend (17-23), program (24-31).
+const SQ_CHANNELS: u32 = 0x30;
+
+// Note voice fields.
+const NV_HANDLE: u32 = 0;
+const NV_SEQ: u32 = 4;
+const NV_CHANNEL: u32 = 5;
+const NV_KEY: u32 = 6;
+const NV_VELOCITY: u32 = 7;
+
+// Callees that are still register-level (called by address).
+const SND_LOCK: u32 = 0x003b_58a0;
+const SND_UNLOCK: u32 = 0x003b_58d8;
+const SND_ADD_TICK_CALLBACK: u32 = 0x003b_5910;
+const SND_SET_VOLUME: u32 = 0x003b_85f0;
+const SND_SET_PITCH: u32 = 0x003b_8790;
+const SND_SET_PAN: u32 = 0x003b_8c00;
+const SND_STOP: u32 = 0x003b_89e0;
+const SND_HANDLE_TO_CHANNEL: u32 = 0x003b_a6e8;
+const SND_INIT_PLAY_PARAMS: u32 = 0x003b_a020;
+const SND_PLAY: u32 = 0x003b_6820;
+const SND_CHANNEL_KEY_OFF: u32 = 0x003c_7138;
+const SND_MIDI_TO_VOLUME: u32 = 0x003b_c570;
+const SND_SET_PITCH_BEND: u32 = 0x003b_c6b8;
+const MIDI_GET_SLOT: u32 = 0x003b_8d98;
+const MIDI_STOP: u32 = 0x003b_9920;
+const MIDI_GET_STATUS: u32 = 0x003b_9fc8;
+const REFPACK_UNPACK: u32 = 0x003b_4740;
+const LIBC_MEMCPY: u32 = 0x0041_605c;
+const PATH_DEBUG_PRINTF: u32 = 0x003d_1658;
+
+/// `PATHI_selectedPlayer`, `PATHI_debugFlags` and the format string of the buffer-full message.
+const PATH_SELECTED_PLAYER: u32 = 0x0044_f420;
+const PATH_DEBUG_FLAGS: u32 = 0x0044_f43c;
+const PATH_COPY_EVENT_MESSAGE: u32 = 0x0049_5b48;
+
+fn rb(c: &mut Cpu, a: u32) -> u8 {
+    c.lbu(a) as u8
+}
+
+fn wb(c: &mut Cpu, a: u32, v: u8) {
+    c.sb(a, v as u64);
+}
+
+fn rh(c: &mut Cpu, a: u32) -> u16 {
+    c.lhu(a) as u16
+}
+
+fn wh(c: &mut Cpu, a: u32, v: u16) {
+    c.sh(a, v as u64);
+}
+
+fn seq_addr(slot: u32) -> u32 {
+    MIDI_SEQS.wrapping_add(slot.wrapping_mul(MIDI_SEQ_SIZE))
+}
+
+fn voice_addr(i: u32) -> u32 {
+    MIDI_VOICES.wrapping_add(i << 3)
+}
+
+/// Whether the note voice at `v` belongs to sequence slot `slot` (a signed byte against the
+/// register, as the old bodies compared).
+fn voice_of(c: &mut Cpu, v: u32, slot: u32) -> bool {
+    rb(c, v + NV_SEQ) as i8 as i32 == slot as i32
+}
+
+/// The channel word of the sequence record `seq` for the (signed) channel byte `chan`.
+fn channel_word(c: &mut Cpu, seq: u32, chan: u8) -> u32 {
+    let at = seq
+        .wrapping_add(SQ_CHANNELS)
+        .wrapping_add((chan as i8 as i32 as u32) << 2);
+    rw(c, at)
+}
+
+/// `volume * scale >> 7` (the 32-bit multiply and the logical shift of the old bodies).
+fn scaled_volume(volume: u32, scale: i32) -> u32 {
+    (volume as i32).wrapping_mul(scale) as u32 >> 7
+}
+
+/// `void* EAC_Unpack(dst, src, ...)` (0x3b47f8): `RefPack_Unpack` with the same arguments;
+/// its result.
+pub fn eac_unpack(c: &mut Cpu, a: [u32; 4]) -> Result<u32, Unwound> {
+    gcall(c, REFPACK_UNPACK, a)
+}
+
+/// `int SNDI_midiupdatefade(int slot)` (0x3b8de8): step the volume fade of a sequence; stop the
+/// sequence when the volume turns negative (result 1), else give every note voice of the slot
+/// its channel volume times the sequence volume / 128.
+pub fn midi_update_fade(c: &mut Cpu, slot: u32) -> Result<u32, Unwound> {
+    let seq = seq_addr(slot);
+    let fade = rw(c, seq + SQ_FADE) as i32;
+    let mut vol = (rw(c, seq + SQ_VOL) as i32).wrapping_add(fade);
+    ww(c, seq + SQ_VOL, vol as u32);
+    let target = rw(c, seq + SQ_TARGET) as i32;
+    let before_target = if fade >= 0 {
+        vol < target
+    } else {
+        target < vol
+    };
+    if !before_target {
+        vol = target;
+        ww(c, seq + SQ_VOL, target as u32);
+        ww(c, seq + SQ_FADE, 0);
+    }
+    if vol < 0 {
+        let handle = rw(c, seq + SQ_HANDLE);
+        gcall(c, MIDI_STOP, [handle])?;
+        return Ok(1);
+    }
+    for i in 0..MIDI_VOICE_COUNT {
+        let v = voice_addr(i);
+        if !voice_of(c, v, slot) {
+            continue;
+        }
+        let handle = rw(c, v + NV_HANDLE);
+        if (handle as i32) < 0 {
+            continue;
+        }
+        let chan = rb(c, v + NV_CHANNEL);
+        let channel_volume = (channel_word(c, seq, chan) >> 10) & 0x7f;
+        let high = rh(c, seq + SQ_VOL_HI) as i16 as i32;
+        gcall(
+            c,
+            SND_SET_VOLUME,
+            [handle, scaled_volume(channel_volume, high)],
+        )?;
+    }
+    Ok(0)
+}
+
+/// `int SNDI_midiseqover(int slot)` (0x3b8ee8): 1 when no note voice of the slot is still
+/// sounding, else 0.
+pub fn midi_notes_finished(c: &mut Cpu, slot: u32) -> Result<u32, Unwound> {
+    for i in 0..MIDI_VOICE_COUNT {
+        let v = voice_addr(i);
+        if !voice_of(c, v, slot) {
+            continue;
+        }
+        let handle = rw(c, v + NV_HANDLE);
+        if (handle as i32) < 0 {
+            continue;
+        }
+        if (gcall(c, SND_HANDLE_TO_CHANNEL, [handle])? as i32) >= 0 {
+            return Ok(0);
+        }
+    }
+    Ok(1)
+}
+
+/// `void SNDI_midiparsenoteon(slot, MIDI channel word*, ch, key)` (0x3b8f78): look (round robin
+/// from the last slot handed out, 25 tries) for a note voice whose sound has ended; with none,
+/// skip the velocity byte. Otherwise play the channel's patch (the drum bank on channel 9 when
+/// the sequence has one) with the channel volume, velocity, azimuth, pitch and bend, and
+/// remember sequence, channel, key and velocity in the voice.
+pub fn midi_note_on(
+    c: &mut Cpu,
+    slot: u32,
+    channel_state: u32,
+    ch: u32,
+    key: u32,
+) -> Result<(), Unwound> {
+    let seq = seq_addr(slot);
+    let first = (rw(c, MIDI_VOICE_NEXT) as i32).wrapping_add(1);
+    let end = first.wrapping_add(24);
+    ww(c, MIDI_VOICE_NEXT, first as u32);
+    let mut voice = None;
+    let mut i = first;
+    while i < end {
+        let index = i.wrapping_rem(24);
+        ww(c, MIDI_VOICE_NEXT, index as u32);
+        let v = MIDI_VOICES.wrapping_add((index as u32) << 3);
+        let handle = rw(c, v + NV_HANDLE);
+        if (gcall(c, SND_HANDLE_TO_CHANNEL, [handle])? as i32) < 0 {
+            voice = Some(v);
+            break;
+        }
+        i = i.wrapping_add(1);
+    }
+    let Some(v) = voice else {
+        let pos = rw(c, seq + SQ_READ);
+        ww(c, seq + SQ_READ, pos.wrapping_add(1));
+        return Ok(());
+    };
+    // The play options (`SNDPLAYOPTS`): volume at +0, bend +1, key +2, velocity +3, azimuth +8,
+    // pitch multiplier +0xc.
+    let handle = framed(c, 0x40, |c, opts| {
+        gcall(c, SND_INIT_PLAY_PARAMS, [opts])?;
+        let word = rw(c, channel_state);
+        let high = rh(c, seq + SQ_VOL_HI) as i16 as i32;
+        let volume = scaled_volume((word >> 10) & 0x7f, high);
+        let azimuth = (((word & 0x3ff) << 6).wrapping_add(rh(c, seq + SQ_AZIMUTH) as u32)) & 0xffff;
+        let pitch = rh(c, seq + SQ_PITCH);
+        let pos = rw(c, seq + SQ_READ);
+        let velocity = rb(c, pos);
+        wb(c, opts, volume as u8);
+        wb(c, opts + 3, velocity);
+        wh(c, opts + 8, azimuth as u16);
+        wh(c, opts + 0xc, pitch);
+        wb(c, opts + 1, ((word >> 17) & 0x7f) as u8);
+        let drum_bank = rh(c, seq + SQ_DRUM_BANK) as i16;
+        let (bank, patch) = if ch == 9 && drum_bank >= 0 {
+            wb(c, opts + 2, 0x3c);
+            (drum_bank as i32 as u32, key)
+        } else {
+            let program = rb(c, channel_state + 3) as i8 as i32 as u32;
+            wb(c, opts + 2, key as u8);
+            (rh(c, seq + SQ_BANK) as i16 as i32 as u32, program)
+        };
+        gcall(c, SND_PLAY, [bank, patch, opts])
+    })?;
+    ww(c, v + NV_HANDLE, handle);
+    let pos = rw(c, seq + SQ_READ);
+    let velocity = rb(c, pos);
+    wb(c, v + NV_VELOCITY, velocity);
+    ww(c, seq + SQ_READ, pos.wrapping_add(1));
+    if (handle as i32) >= 0 {
+        wb(c, v + NV_KEY, key as u8);
+        wb(c, v + NV_CHANNEL, ch as u8);
+        wb(c, v + NV_SEQ, slot as u8);
+    }
+    Ok(())
+}
+
+/// `void SNDI_midiparsenoteoff(slot, channel, key)` (0x3b9140): skip the velocity byte and key
+/// off the first note voice of the sequence with that channel and key that still sounds.
+pub fn midi_note_off(c: &mut Cpu, slot: u32, channel: u32, key: u32) -> Result<(), Unwound> {
+    let seq = seq_addr(slot);
+    let pos = rw(c, seq + SQ_READ);
+    ww(c, seq + SQ_READ, pos.wrapping_add(1));
+    for i in 0..MIDI_VOICE_COUNT {
+        let v = voice_addr(i);
+        if voice_of(c, v, slot)
+            && rb(c, v + NV_CHANNEL) as i8 as i32 == channel as i32
+            && rb(c, v + NV_KEY) as i8 as i32 == key as i32
+            && (rb(c, v + NV_VELOCITY) as i8) >= 0
+        {
+            let handle = rw(c, v + NV_HANDLE);
+            gcall(c, SND_CHANNEL_KEY_OFF, [handle])?;
+            wb(c, v + NV_VELOCITY, 0xff);
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// `void SNDI_midiparsecontrol(slot, MIDI channel word*, channel, controller)` (0x3b91e0):
+/// controller 20 sets the loop start, 30 loops back (the value byte gives the repeat count,
+/// 0x7f or more is forever), 7 sets the channel volume and 10 the channel pan and applies them
+/// to the channel's note voices; others skip their value byte.
+pub fn midi_control_change(
+    c: &mut Cpu,
+    slot: u32,
+    channel_state: u32,
+    channel: u32,
+    controller: u32,
+) -> Result<(), Unwound> {
+    let seq = seq_addr(slot);
+    let pos = rw(c, seq + SQ_READ);
+    match controller {
+        20 => {
+            let start = pos.wrapping_add(1);
+            ww(c, seq + SQ_READ, start);
+            ww(c, seq + SQ_LOOP, start);
+        }
+        30 => {
+            let mut repeats = rb(c, seq + SQ_REPEATS);
+            if repeats >= 0x7f {
+                repeats = rb(c, pos);
+                wb(c, seq + SQ_REPEATS, repeats);
+            }
+            if repeats != 0 {
+                wb(c, seq + SQ_REPEATS, repeats - 1);
+                let start = rw(c, seq + SQ_LOOP);
+                ww(c, seq + SQ_READ, start);
+            } else {
+                ww(c, seq + SQ_READ, pos.wrapping_add(1));
+            }
+        }
+        7 => {
+            let value = (rb(c, pos) & 0x7f) as u32;
+            let word = rw(c, channel_state);
+            ww(c, channel_state, (word & 0xfffe_03ff) | (value << 10));
+            ww(c, seq + SQ_READ, pos.wrapping_add(1));
+            for i in 0..MIDI_VOICE_COUNT {
+                let v = voice_addr(i);
+                if voice_of(c, v, slot) && rb(c, v + NV_CHANNEL) as i8 as i32 == channel as i32 {
+                    let handle = rw(c, v + NV_HANDLE);
+                    let volume = (rw(c, channel_state) >> 10) & 0x7f;
+                    let high = rh(c, seq + SQ_VOL_HI) as i16 as i32;
+                    gcall(c, SND_SET_VOLUME, [handle, scaled_volume(volume, high)])?;
+                }
+            }
+        }
+        10 => {
+            let value = rb(c, pos) as u32;
+            ww(c, seq + SQ_READ, pos.wrapping_add(1));
+            let pan = gcall(c, SND_MIDI_TO_VOLUME, [value])?;
+            let word = rw(c, channel_state);
+            ww(
+                c,
+                channel_state,
+                (word & 0xffff_fc00) | ((pan as i32 >> 6) as u32 & 0x3ff),
+            );
+            for i in 0..MIDI_VOICE_COUNT {
+                let v = voice_addr(i);
+                if voice_of(c, v, slot) && rb(c, v + NV_CHANNEL) as i8 as i32 == channel as i32 {
+                    let handle = rw(c, v + NV_HANDLE);
+                    let pan = rw(c, channel_state) & 0x3ff;
+                    let azimuth =
+                        ((pan << 6).wrapping_add(rh(c, seq + SQ_AZIMUTH) as u32)) & 0xffff;
+                    gcall(c, SND_SET_PAN, [handle, azimuth, 0])?;
+                }
+            }
+        }
+        _ => ww(c, seq + SQ_READ, pos.wrapping_add(1)),
+    }
+    Ok(())
+}
+
+/// `void SNDI_midiparsepitchbend(slot, MIDI channel word*, channel, data)` (0x3b93c8): the next
+/// stream byte (high) and `data` (low) make a 14-bit value; its high seven bits (value / 128)
+/// become the channel's bend, which every note voice of the channel gets.
+pub fn midi_pitch_bend(
+    c: &mut Cpu,
+    slot: u32,
+    channel_state: u32,
+    channel: u32,
+    data: u32,
+) -> Result<(), Unwound> {
+    let seq = seq_addr(slot);
+    let pos = rw(c, seq + SQ_READ);
+    ww(c, seq + SQ_READ, pos.wrapping_add(1));
+    let value = ((rb(c, pos) as i32) << 7).wrapping_add(data as i32);
+    // `value / 128` (rounds toward zero).
+    let rounded = if value >= 0 {
+        value
+    } else {
+        value.wrapping_add(0x7f)
+    };
+    let bend = (rounded >> 7) as u32 & 0x7f;
+    let word = rw(c, channel_state);
+    ww(c, channel_state, (word & 0xff01_ffff) | (bend << 17));
+    for i in 0..MIDI_VOICE_COUNT {
+        let v = voice_addr(i);
+        if voice_of(c, v, slot) && rb(c, v + NV_CHANNEL) as i8 as i32 == channel as i32 {
+            let handle = rw(c, v + NV_HANDLE);
+            let bend = (rw(c, channel_state) >> 17) & 0x7f;
+            gcall(c, SND_SET_PITCH_BEND, [handle, bend])?;
+        }
+    }
+    Ok(())
+}
+
+/// `int SNDmidiinit()` (0x3b97d8): under the sound lock, free the 24 note voices and the sixteen
+/// sequences, register the 100 Hz client and the shutdown hook. 0.
+pub fn midi_init(c: &mut Cpu) -> Result<u32, Unwound> {
+    gcall(c, SND_LOCK, [])?;
+    for i in 0..MIDI_VOICE_COUNT {
+        let v = voice_addr(i);
+        wb(c, v + NV_CHANNEL, 0xff);
+        wb(c, v + NV_KEY, 0);
+        wb(c, v + NV_VELOCITY, 0);
+        ww(c, v + NV_HANDLE, u32::MAX);
+    }
+    for i in 0..MIDI_SEQ_COUNT {
+        let seq = seq_addr(i);
+        ww(c, seq + SQ_HANDLE, u32::MAX);
+        wb(c, seq + SQ_STATUS, 0);
+    }
+    gcall(c, SND_ADD_TICK_CALLBACK, [MIDI_SERVICE])?;
+    ww(c, MIDI_RESTORE_HOOK, MIDI_SHUTDOWN);
+    gcall(c, SND_UNLOCK, [])?;
+    Ok(0)
+}
+
+/// `int SNDmidistopall()` (0x3b98c0): under the sound lock, `SNDMIDI_Stop` on each of the sixteen
+/// sequences' handles. 0.
+pub fn midi_stop_all(c: &mut Cpu) -> Result<u32, Unwound> {
+    gcall(c, SND_LOCK, [])?;
+    for i in 0..MIDI_SEQ_COUNT {
+        let handle = rw(c, seq_addr(i) + SQ_HANDLE);
+        gcall(c, MIDI_STOP, [handle])?;
+    }
+    gcall(c, SND_UNLOCK, [])?;
+    Ok(0)
+}
+
+/// `int SNDseqstop(int handle)` (0x3b9920): stop the sequence of `handle`: every note voice of
+/// its slot is stopped (a live handle runs `SND_Stop`) and freed, the slot gets status 2 and
+/// handle -1. -1 when the slot is idle, 0 when stopped, the handle's (negative) slot lookup
+/// result otherwise.
+pub fn midi_stop(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
+    let slot = gcall(c, MIDI_GET_SLOT, [handle])?;
+    if (slot as i32) < 0 {
+        return Ok(slot);
+    }
+    let seq = seq_addr(slot);
+    if rb(c, seq + SQ_STATUS) == 0 {
+        return Ok(u32::MAX);
+    }
+    for i in 0..MIDI_VOICE_COUNT {
+        let v = voice_addr(i);
+        if !voice_of(c, v, slot) {
+            continue;
+        }
+        let voice_handle = rw(c, v + NV_HANDLE);
+        if (voice_handle as i32) >= 0 {
+            gcall(c, SND_STOP, [voice_handle])?;
+        }
+        wb(c, v + NV_CHANNEL, 0xff);
+        wb(c, v + NV_KEY, 0);
+        wb(c, v + NV_VELOCITY, 0);
+        ww(c, v + NV_HANDLE, u32::MAX);
+    }
+    wb(c, seq + SQ_STATUS, 2);
+    ww(c, seq + SQ_HANDLE, u32::MAX);
+    Ok(0)
+}
+
+/// `int SNDMIDI_pitchmult(int handle, int pitch)` (0x3b9b68): for a playing sequence whose pitch
+/// multiplier differs, store it and give it to every live note voice of the slot. 0; -1 when the
+/// sequence is not playing; the slot lookup's negative result for a bad handle.
+pub fn midi_set_pitch(c: &mut Cpu, handle: u32, pitch: u32) -> Result<u32, Unwound> {
+    let slot = gcall(c, MIDI_GET_SLOT, [handle])?;
+    if (slot as i32) < 0 {
+        return Ok(slot);
+    }
+    let seq = seq_addr(slot);
+    if pitch == rh(c, seq + SQ_PITCH) as u32 {
+        return Ok(0);
+    }
+    if rb(c, seq + SQ_STATUS) != 3 {
+        return Ok(u32::MAX);
+    }
+    wh(c, seq + SQ_PITCH, pitch as u16);
+    for i in 0..MIDI_VOICE_COUNT {
+        let v = voice_addr(i);
+        if !voice_of(c, v, slot) {
+            continue;
+        }
+        let voice_handle = rw(c, v + NV_HANDLE);
+        if (voice_handle as i32) >= 0 {
+            gcall(c, SND_SET_PITCH, [voice_handle, pitch])?;
+        }
+    }
+    Ok(0)
+}
+
+/// `int SNDMIDI_azimuth(int handle, int pan)` (0x3b9c20): the pan twin of `midi_set_pitch`: the
+/// sequence's base azimuth changes and every live note voice gets its channel's pan plus it.
+pub fn midi_set_pan(c: &mut Cpu, handle: u32, pan: u32) -> Result<u32, Unwound> {
+    let slot = gcall(c, MIDI_GET_SLOT, [handle])?;
+    if (slot as i32) < 0 {
+        return Ok(slot);
+    }
+    let seq = seq_addr(slot);
+    if pan == rh(c, seq + SQ_AZIMUTH) as u32 {
+        return Ok(0);
+    }
+    if rb(c, seq + SQ_STATUS) != 3 {
+        return Ok(u32::MAX);
+    }
+    wh(c, seq + SQ_AZIMUTH, pan as u16);
+    for i in 0..MIDI_VOICE_COUNT {
+        let v = voice_addr(i);
+        if !voice_of(c, v, slot) {
+            continue;
+        }
+        let voice_handle = rw(c, v + NV_HANDLE);
+        if (voice_handle as i32) >= 0 {
+            let chan = rb(c, v + NV_CHANNEL);
+            let channel_pan = channel_word(c, seq, chan) & 0x3ff;
+            let azimuth = ((rh(c, seq + SQ_AZIMUTH) as u32) + (channel_pan << 6)) & 0xffff;
+            gcall(c, SND_SET_PAN, [voice_handle, azimuth, 0])?;
+        }
+    }
+    Ok(0)
+}
+
+/// `int SNDseqresume(int handle)` (0x3b9dc8): under the sound lock, a paused sequence (5) plays
+/// again (3); the sequence's status (`SNDMIDI_GetStatus`), or the negative slot lookup result.
+pub fn midi_resume(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
+    gcall(c, SND_LOCK, [])?;
+    let mut result = gcall(c, MIDI_GET_SLOT, [handle])?;
+    if (result as i32) >= 0 {
+        let seq = seq_addr(result);
+        if rb(c, seq + SQ_STATUS) == 5 {
+            wb(c, seq + SQ_STATUS, 3);
+        }
+        result = gcall(c, MIDI_GET_STATUS, [handle])?;
+    }
+    gcall(c, SND_UNLOCK, [])?;
+    Ok(result)
+}
+
+/// `int SNDseqvol(int handle, int volume)` (0x3b9e48): set the sequence volume (`volume << 16`,
+/// the fade step cleared) of a playing sequence and give every live note voice of the slot its
+/// channel volume times `volume` / 128. 0 (also when unchanged); -1 when not playing; the
+/// negative slot lookup result.
+pub fn midi_set_volume(c: &mut Cpu, handle: u32, volume: u32) -> Result<u32, Unwound> {
+    let slot = gcall(c, MIDI_GET_SLOT, [handle])?;
+    if (slot as i32) < 0 {
+        return Ok(slot);
+    }
+    let seq = seq_addr(slot);
+    let target = volume << 16;
+    let unchanged = rw(c, seq + SQ_VOL) == target;
+    ww(c, seq + SQ_FADE, 0);
+    if unchanged {
+        return Ok(0);
+    }
+    if rb(c, seq + SQ_STATUS) != 3 {
+        return Ok(u32::MAX);
+    }
+    ww(c, seq + SQ_VOL, target);
+    for i in 0..MIDI_VOICE_COUNT {
+        let v = voice_addr(i);
+        if !voice_of(c, v, slot) {
+            continue;
+        }
+        let voice_handle = rw(c, v + NV_HANDLE);
+        if (voice_handle as i32) >= 0 {
+            let chan = rb(c, v + NV_CHANNEL);
+            let channel_volume = (channel_word(c, seq, chan) >> 10) & 0x7f;
+            gcall(
+                c,
+                SND_SET_VOLUME,
+                [voice_handle, scaled_volume(channel_volume, volume as i32)],
+            )?;
+        }
+    }
+    Ok(0)
+}
+
+/// `int SNDseqautovol(int handle, int frames, int volume)` (0x3b9f38): fade a playing sequence
+/// to `volume << 16` in `frames` steps (at least 1): target at +0x1c, step `(target - current) /
+/// frames` at +0x18. 0, or the negative slot lookup result.
+pub fn midi_fade_volume(
+    c: &mut Cpu,
+    handle: u32,
+    frames: u32,
+    volume: u32,
+) -> Result<u32, Unwound> {
+    let slot = gcall(c, MIDI_GET_SLOT, [handle])?;
+    if (slot as i32) < 0 {
+        return Ok(slot);
+    }
+    let seq = seq_addr(slot);
+    if rb(c, seq + SQ_STATUS) != 3 {
+        return Ok(0);
+    }
+    let current = rw(c, seq + SQ_VOL) as i32;
+    let target = volume << 16;
+    let frames = if (frames as i32) > 0 {
+        frames as i32
+    } else {
+        1
+    };
+    ww(c, seq + SQ_TARGET, target);
+    let step = (target as i32).wrapping_sub(current) / frames;
+    ww(c, seq + SQ_FADE, step as u32);
+    Ok(0)
+}
+
+/// `int SNDseqstatus(int handle)` (0x3b9fc8): the sequence's status byte, 6 for a playing one
+/// that is fading, or the negative slot lookup result.
+pub fn midi_get_status(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
+    let slot = gcall(c, MIDI_GET_SLOT, [handle])?;
+    if (slot as i32) < 0 {
+        return Ok(slot);
+    }
+    let seq = seq_addr(slot);
+    let status = rb(c, seq + SQ_STATUS) as i8 as i32 as u32;
+    if status != 3 {
+        return Ok(status);
+    }
+    Ok(if rw(c, seq + SQ_FADE) != 0 { 6 } else { 3 })
+}
+
+/// `unsigned PATHI_copyevent(void* event)` (0x3d2068): copy a path event after the events the
+/// sixteen slots of the selected player already hold in its event buffer (`player + 0x11c` to
+/// `player + 0x91c`); its address, or 0 (with a message when the debug flags ask) when it does
+/// not fit.
+pub fn path_copy_event(c: &mut Cpu, event: u32) -> Result<u32, Unwound> {
+    let player = rw(c, PATH_SELECTED_PLAYER);
+    let limit = player.wrapping_add(0x91c);
+    let slots = player.wrapping_add(0xdc);
+    let mut cur = player.wrapping_add(0x11c);
+    let size = ((rh(c, event + 0xe) as u32 & 0x3f) << 4) + 0x10;
+    for i in 0..16 {
+        let held = rw(c, slots + 4 * i);
+        if (cur..limit).contains(&held) {
+            cur = cur.wrapping_add(((rh(c, held + 0xe) as u32 & 0x3f) << 4) + 0x10);
+        }
+    }
+    if cur.wrapping_add(size) < limit {
+        gcall(c, LIBC_MEMCPY, [cur, event, size])?;
+        return Ok(cur);
+    }
+    if rw(c, PATH_DEBUG_FLAGS) & 0x120 != 0 {
+        gcall(
+            c,
+            PATH_DEBUG_PRINTF,
+            [PATH_COPY_EVENT_MESSAGE, size, limit.wrapping_sub(cur)],
+        )?;
+    }
+    Ok(0)
+}
+
+/// `int PATHI_isPendingItemSkipped(void* event, int itemType)` (0x3d2138): bit 26 of the word at
+/// +8 of the first item of type `item_type` (byte +9) in the first pending event of the selected
+/// player (sixteen slots at `player + 0xdc`) with the same number (byte +0xc) as `event`; 0 when
+/// there is none.
+pub fn pending_item_flag(c: &mut Cpu, event: u32, item_type: u32) -> u32 {
+    let player = rw(c, PATH_SELECTED_PLAYER);
+    let slots = player.wrapping_add(0xdc);
+    for i in 0..16 {
+        let pending = rw(c, slots + 4 * i);
+        if pending == 0 || rb(c, pending + 0xc) != rb(c, event + 0xc) {
+            continue;
+        }
+        let count = rh(c, pending + 0xe) as u32 & 0x3f;
+        for j in 0..count {
+            let item = pending.wrapping_add(0x10 + 0x10 * j);
+            if rb(c, item + 9) as u32 == item_type {
+                return (rw(c, item + 8) >> 26) & 1;
+            }
+        }
+    }
+    0
+}
+
+fn adapt_eac_unpack(c: &mut Cpu) {
+    let a = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
+    guest_ret(c, |c| eac_unpack(c, a).map(Some));
+}
+
+fn adapt_midi_update_fade(c: &mut Cpu) {
+    let slot = arg(c, 0);
+    guest_ret(c, |c| midi_update_fade(c, slot).map(Some));
+}
+
+fn adapt_midi_notes_finished(c: &mut Cpu) {
+    let slot = arg(c, 0);
+    guest_ret(c, |c| midi_notes_finished(c, slot).map(Some));
+}
+
+fn adapt_midi_note_on(c: &mut Cpu) {
+    let (slot, state, ch, key) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    guest_ret(c, |c| midi_note_on(c, slot, state, ch, key).map(|_| None));
+}
+
+fn adapt_midi_note_off(c: &mut Cpu) {
+    let (slot, channel, key) = (arg(c, 0), arg(c, 1), arg(c, 2));
+    guest_ret(c, |c| midi_note_off(c, slot, channel, key).map(|_| None));
+}
+
+fn adapt_midi_control_change(c: &mut Cpu) {
+    let (slot, state, channel, controller) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    guest_ret(c, |c| {
+        midi_control_change(c, slot, state, channel, controller).map(|_| None)
+    });
+}
+
+fn adapt_midi_pitch_bend(c: &mut Cpu) {
+    let (slot, state, channel, data) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    guest_ret(c, |c| {
+        midi_pitch_bend(c, slot, state, channel, data).map(|_| None)
+    });
+}
+
+fn adapt_midi_init(c: &mut Cpu) {
+    guest_ret(c, |c| midi_init(c).map(Some));
+}
+
+fn adapt_midi_stop_all(c: &mut Cpu) {
+    guest_ret(c, |c| midi_stop_all(c).map(Some));
+}
+
+fn adapt_midi_stop(c: &mut Cpu) {
+    let handle = arg(c, 0);
+    guest_ret(c, |c| midi_stop(c, handle).map(Some));
+}
+
+fn adapt_midi_set_pitch(c: &mut Cpu) {
+    let (handle, pitch) = (arg(c, 0), arg(c, 1));
+    guest_ret(c, |c| midi_set_pitch(c, handle, pitch).map(Some));
+}
+
+fn adapt_midi_set_pan(c: &mut Cpu) {
+    let (handle, pan) = (arg(c, 0), arg(c, 1));
+    guest_ret(c, |c| midi_set_pan(c, handle, pan).map(Some));
+}
+
+fn adapt_midi_resume(c: &mut Cpu) {
+    let handle = arg(c, 0);
+    guest_ret(c, |c| midi_resume(c, handle).map(Some));
+}
+
+fn adapt_midi_set_volume(c: &mut Cpu) {
+    let (handle, volume) = (arg(c, 0), arg(c, 1));
+    guest_ret(c, |c| midi_set_volume(c, handle, volume).map(Some));
+}
+
+fn adapt_midi_fade_volume(c: &mut Cpu) {
+    let (handle, frames, volume) = (arg(c, 0), arg(c, 1), arg(c, 2));
+    guest_ret(c, |c| midi_fade_volume(c, handle, frames, volume).map(Some));
+}
+
+fn adapt_midi_get_status(c: &mut Cpu) {
+    let handle = arg(c, 0);
+    guest_ret(c, |c| midi_get_status(c, handle).map(Some));
+}
+
+fn adapt_path_copy_event(c: &mut Cpu) {
+    let event = arg(c, 0);
+    guest_ret(c, |c| path_copy_event(c, event).map(Some));
+}
+
+fn adapt_pending_item_flag(c: &mut Cpu) {
+    let (event, item_type) = (arg(c, 0), arg(c, 1));
+    let v = pending_item_flag(c, event, item_type);
+    set_ret(c, v);
+    ret(c);
+}
+
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
@@ -2089,7 +2898,7 @@ mod tests {
     /// `StreamFile_FreeRequest` advances the request list head.
     const F_FREE_ADVANCES: u32 = 2;
 
-    const CALLEES: [u32; 47] = [
+    const CALLEES: [u32; 66] = [
         STREAM_VALIDATE,
         STREAM_RING_IN_RANGE,
         STREAM_CONSUME_BYTES,
@@ -2137,6 +2946,25 @@ mod tests {
         DEBUG_SET_CHANNEL_FLAG,
         DEBUG_SET_CHANNEL_STATE,
         DEBUG_VPRINTF,
+        REFPACK_UNPACK,
+        MIDI_GET_SLOT,
+        SND_LOCK,
+        SND_UNLOCK,
+        SND_ADD_TICK_CALLBACK,
+        SND_SET_VOLUME,
+        SND_SET_PITCH,
+        SND_SET_PAN,
+        SND_STOP,
+        SND_HANDLE_TO_CHANNEL,
+        SND_INIT_PLAY_PARAMS,
+        SND_PLAY,
+        SND_CHANNEL_KEY_OFF,
+        SND_MIDI_TO_VOLUME,
+        SND_SET_PITCH_BEND,
+        MIDI_STOP,
+        MIDI_GET_STATUS,
+        LIBC_MEMCPY,
+        PATH_DEBUG_PRINTF,
     ];
 
     fn script_slot(addr: u32) -> u32 {
@@ -2277,6 +3105,25 @@ mod tests {
         (0x003e_5a78, s14, OVERRIDE_003E5A78),
         (0x003e_5aa8, s14, OVERRIDE_003E5AA8),
         (0x003e_5c78, s14, OVERRIDE_003E5C78),
+        (0x003b_4740, s13, OVERRIDE_003B4740),
+        (0x003b_8d98, s13, OVERRIDE_003B8D98),
+        (0x003b_58a0, s13, OVERRIDE_003B58A0),
+        (0x003b_58d8, s13, OVERRIDE_003B58D8),
+        (0x003b_5910, s13, OVERRIDE_003B5910),
+        (0x003b_85f0, s13, OVERRIDE_003B85F0),
+        (0x003b_8790, s13, OVERRIDE_003B8790),
+        (0x003b_8c00, s13, OVERRIDE_003B8C00),
+        (0x003b_89e0, s13, OVERRIDE_003B89E0),
+        (0x003b_a6e8, s13, OVERRIDE_003BA6E8),
+        (0x003b_a020, s13, OVERRIDE_003BA020),
+        (0x003b_6820, s13, OVERRIDE_003B6820),
+        (0x003c_7138, s13, OVERRIDE_003C7138),
+        (0x003b_c570, s13, OVERRIDE_003BC570),
+        (0x003b_c6b8, s13, OVERRIDE_003BC6B8),
+        (0x003b_9920, s13, OVERRIDE_003B9920),
+        (0x003b_9fc8, s13, OVERRIDE_003B9FC8),
+        (0x0041_605c, s15, OVERRIDE_0041605C),
+        (0x003d_1658, s14, OVERRIDE_003D1658),
     }
 
     /// Every call of the old body is compared as it is.
@@ -3195,7 +4042,7 @@ mod tests {
     /// Bytes `Debug_VPrintf`'s fake copies (from `a2 - 0x10`) to [`SPILL`]: the spilled variadic
     /// registers of `Debug_Printf` and `Debug_PrintfChannel2` are only visible through it.
     const SPILL_LEN: u32 = GATE + 0x1c;
-    const SPILL: u32 = GATE + 0x1000;
+    const SPILL: u32 = GATE + 0x2000;
 
     /// A pointer-like value (small, positive, so a register holds it the same either way).
     fn ptr_like(r: &mut Rng) -> u32 {
@@ -3722,10 +4569,523 @@ mod tests {
         }
     );
 
+    // =========================================================================================
+    // The MIDI sequencer, EAC_Unpack and the path-event helpers
+    // (`target/gate/native/n3/list-n3-w3-ealib2.txt`). The sequence and voice tables are random
+    // with controlled fields; `SNDMIDI_GetSlot`, `SND_HandleToChannel`, `SND_Play`,
+    // `SND_MidiToVolume`, `SNDMIDI_GetStatus` answer from scripts. The callees that take fewer
+    // than four arguments are compared up to the last nonzero argument of the typed side.
+    // =========================================================================================
+
+    /// A channel word, then the song data the read position points into.
+    const MIDI_STATE: u32 = DATA + 0x7000;
+    const MIDI_SONG: u32 = DATA + 0x7100;
+    const MIDI_LOOP_AT: u32 = DATA + 0x7180;
+
+    /// The sequence table random, the note voices random but for their sequence, channel and key
+    /// (each matches `slot`, `chan`, `key` in three of four), velocity (negative in one of four)
+    /// and handle (negative in one of four); the read position at [`MIDI_SONG`] with random song
+    /// data and a random channel word at [`MIDI_STATE`].
+    fn midi_fixture(c: &mut Cpu, r: &mut Rng, slot: u32, chan: u32, key: u32) {
+        fill(c, r, MIDI_SEQS, MIDI_SEQ_COUNT * MIDI_SEQ_SIZE / 4);
+        for i in 0..MIDI_VOICE_COUNT {
+            let k = r.next_u32();
+            let v = voice_addr(i);
+            let other = |same: bool, value: u32| if same { value } else { value + 1 };
+            c.bus
+                .write8(v + NV_SEQ, other(k & 3 != 0, slot) as u8 & 0x0f);
+            c.bus
+                .write8(v + NV_CHANNEL, other((k >> 2) & 3 != 0, chan) as u8);
+            c.bus
+                .write8(v + NV_KEY, other((k >> 4) & 3 != 0, key) as u8);
+            c.bus.write8(
+                v + NV_VELOCITY,
+                if (k >> 6) & 3 == 0 {
+                    0xff
+                } else {
+                    (k >> 8) as u8 & 0x7f
+                },
+            );
+            let handle = if (k >> 16) & 3 == 0 {
+                u32::MAX
+            } else {
+                0x1000 + i
+            };
+            c.bus.write32(v + NV_HANDLE, handle);
+        }
+        fill(c, r, MIDI_STATE, 1);
+        fill(c, r, MIDI_SONG, 8);
+        put(c, seq_addr(slot) + SQ_READ, MIDI_SONG);
+        put(c, seq_addr(slot) + SQ_LOOP, MIDI_LOOP_AT);
+    }
+
+    const NEG: u32 = 0xffff_ffff;
+
+    // EAC_Unpack: RefPack_Unpack with the four argument registers, its result.
+    typed_test!(
+        eac_unpack_matches,
+        ssx3_ee::s13::f_003b47f8__generated,
+        adapt_eac_unpack,
+        4,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_47f8);
+            for i in 0..4 {
+                let v = ptr_like(&mut r);
+                set_a(c, i, v);
+            }
+        }
+    );
+
+    // SNDMIDI_UpdateFade: the fade up (not reached, reached, step 0 above and below the target)
+    // and down (not reached, reached), the volume turning negative (SNDMIDI_Stop, result 1),
+    // random fields; the note voices of the slot with live and dead handles, other slots' ones.
+    typed_test!(
+        midi_update_fade_matches,
+        ssx3_ee::s13::f_003b8de8__generated,
+        adapt_midi_update_fade,
+        128,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_8de8);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 0, 0);
+            let seq = seq_addr(slot);
+            let (vol, fade, target) = match (seed / 16) % 8 {
+                0 => (0x1_0000u32, 0x1000u32, 0x10_0000u32),
+                1 => (0x1_0000, 0x1000, 0x1_0000),
+                2 => (0x10_0000, 0xffff_f000, 0x1_0000),
+                3 => (0x1_0000, 0xffff_f000, 0x1_0000),
+                4 => (0x1_0000, 0xfffe_0000, 0xfffe_0000),
+                5 => (0x5000_0000, 0, 0x1000),
+                6 => (0x4_0000, 0, 0x5_0000),
+                _ => (r.next_u32(), r.next_u32() >> 12, r.next_u32()),
+            };
+            put(c, seq + SQ_VOL, vol);
+            put(c, seq + SQ_FADE, fade);
+            put(c, seq + SQ_TARGET, target);
+            set_a(c, 0, slot);
+        }
+    );
+
+    // SNDMIDI_NotesFinished: none sounding (every handle ends), the first live voice sounding,
+    // sounding after two ended ones; voices of the slot and of others, live and dead handles.
+    typed_test!(
+        midi_notes_finished_matches,
+        ssx3_ee::s13::f_003b8ee8__generated,
+        adapt_midi_notes_finished,
+        48,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_8ee8);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 0, 0);
+            let answers: &[u32] = match (seed / 16) % 3 {
+                0 => &[NEG],
+                1 => &[3],
+                _ => &[NEG, NEG, 7],
+            };
+            script(c, SND_HANDLE_TO_CHANNEL, answers);
+            set_a(c, 0, slot);
+        }
+    );
+
+    // SNDMIDI_NoteOn: the round robin counter (0, 10, 23, negative, large), a voice found at
+    // the first try, the fourth, the thirteenth or never (the velocity byte is skipped), drum
+    // bank on channel 9, channel 9 without a drum bank, another channel; the play handle
+    // negative or not (the voice remembers sequence, channel and key only when it is not).
+    typed_test!(
+        midi_note_on_matches,
+        ssx3_ee::s13::f_003b8f78__generated,
+        adapt_midi_note_on,
+        120,
+        false,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_8f78);
+            let slot = seed % 16;
+            let key = r.next_u32() % 128;
+            midi_fixture(c, &mut r, slot, 0, key);
+            let seq = seq_addr(slot);
+            put(
+                c,
+                MIDI_VOICE_NEXT,
+                [0, 10, 23, 0xffff_ffe0, 1000][(seed % 5) as usize],
+            );
+            let thirteen = [5u32, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, NEG];
+            let answers: &[u32] = match (seed / 5) % 4 {
+                0 => &[NEG],
+                1 => &[5, 5, 5, NEG],
+                2 => &[5],
+                _ => &thirteen,
+            };
+            script(c, SND_HANDLE_TO_CHANNEL, answers);
+            let channel_case = (seed / 20) % 3;
+            let ch = [9, 9, 3][channel_case as usize];
+            c.bus.write16(
+                seq + SQ_DRUM_BANK,
+                if channel_case == 1 { 0xffff } else { 5 },
+            );
+            let play = if (seed / 60) % 2 == 0 { 0x1234 } else { NEG };
+            script(c, SND_PLAY, &[play]);
+            set_a(c, 0, slot);
+            set_a(c, 1, MIDI_STATE);
+            set_a(c, 2, ch);
+            set_a(c, 3, key);
+        }
+    );
+
+    // SNDMIDI_NoteOff: a matching sounding voice (keyed off, velocity -1), a matching one with a
+    // negative velocity skipped, none matching (all of another sequence).
+    typed_test!(
+        midi_note_off_matches,
+        ssx3_ee::s13::f_003b9140__generated,
+        adapt_midi_note_off,
+        64,
+        false,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_9140);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 1, 60);
+            if (seed / 16) % 4 == 3 {
+                for i in 0..MIDI_VOICE_COUNT {
+                    c.bus
+                        .write8(voice_addr(i) + NV_SEQ, ((slot + 3) & 15) as u8);
+                }
+            }
+            set_a(c, 0, slot);
+            set_a(c, 1, 1);
+            set_a(c, 2, 60);
+        }
+    );
+
+    // SNDMIDI_ControlChange: controllers 20, 30 (repeat count forever with value byte 0, 3 or
+    // 0x7f, count 5, count 0, 0xff), 7, 10 (pan result positive and negative), another one.
+    typed_test!(
+        midi_control_change_matches,
+        ssx3_ee::s13::f_003b91e0__generated,
+        adapt_midi_control_change,
+        224,
+        false,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_91e0);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 2, 0);
+            let seq = seq_addr(slot);
+            let controller = [20, 30, 30, 30, 7, 10, 3][(seed % 7) as usize];
+            c.bus.write8(
+                seq + SQ_REPEATS,
+                [0x7f, 5, 0, 0xff][((seed / 7) % 4) as usize],
+            );
+            c.bus
+                .write8(MIDI_SONG, [0, 3, 0x7f, 0x40][((seed / 28) % 4) as usize]);
+            script(
+                c,
+                SND_MIDI_TO_VOLUME,
+                &[[0x1234, 0xffff_fe00][((seed / 2) % 2) as usize]],
+            );
+            set_a(c, 0, slot);
+            set_a(c, 1, MIDI_STATE);
+            set_a(c, 2, 2);
+            set_a(c, 3, controller);
+        }
+    );
+
+    // SNDMIDI_PitchBend: the data byte small, large and negative (the value / 128 rounding
+    // toward zero), random song bytes.
+    typed_test!(
+        midi_pitch_bend_matches,
+        ssx3_ee::s13::f_003b93c8__generated,
+        adapt_midi_pitch_bend,
+        64,
+        false,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_93c8);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 2, 0);
+            let data = [0x10, 0x7f, 0xffff_d000, 0xffff_fff0][((seed / 16) % 4) as usize];
+            set_a(c, 0, slot);
+            set_a(c, 1, MIDI_STATE);
+            set_a(c, 2, 2);
+            set_a(c, 3, data);
+        }
+    );
+
+    // SNDMIDI_Init: random tables, random hook word.
+    typed_test!(
+        midi_init_matches,
+        ssx3_ee::s13::f_003b97d8__generated,
+        adapt_midi_init,
+        3,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_97d8);
+            midi_fixture(c, &mut r, 0, 0, 0);
+            put(c, MIDI_RESTORE_HOOK, r.next_u32());
+            put(c, MIDI_VOICE_NEXT, r.next_u32());
+        }
+    );
+
+    // SNDMIDI_StopAll: SNDMIDI_Stop on each of the sixteen handles.
+    typed_test!(
+        midi_stop_all_matches,
+        ssx3_ee::s13::f_003b98c0__generated,
+        adapt_midi_stop_all,
+        4,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_98c0);
+            midi_fixture(c, &mut r, 0, 0, 0);
+        }
+    );
+
+    /// A sequence record `slot` with status `status`, `GetSlot` answering `slot` (`bad`: -8).
+    fn midi_slot(c: &mut Cpu, slot: u32, bad: bool, status: u8) -> u32 {
+        script(c, MIDI_GET_SLOT, &[if bad { 0xffff_fff8 } else { slot }]);
+        let seq = seq_addr(slot);
+        c.bus.write8(seq + SQ_STATUS, status);
+        seq
+    }
+
+    // SNDMIDI_Stop: a bad handle, an idle slot, a stopped one with live and dead voice handles.
+    typed_test!(
+        midi_stop_matches,
+        ssx3_ee::s13::f_003b9920__generated,
+        adapt_midi_stop,
+        64,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_9920);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 0, 0);
+            let case = (seed / 16) % 4;
+            midi_slot(c, slot, case == 0, [3, 0, 2, 5][case as usize]);
+            set_a(c, 0, ptr_like(&mut r));
+        }
+    );
+
+    // SNDMIDI_SetPitch: a bad handle, the same pitch, a sequence that is not playing, a playing
+    // one (pitch with bits above 16: stored truncated).
+    typed_test!(
+        midi_set_pitch_matches,
+        ssx3_ee::s13::f_003b9b68__generated,
+        adapt_midi_set_pitch,
+        64,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_9b68);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 0, 0);
+            let case = (seed / 16) % 4;
+            let seq = midi_slot(c, slot, case == 0, if case == 2 { 2 } else { 3 });
+            let pitch = if case == 1 {
+                c.bus.read16(seq + SQ_PITCH) as u32
+            } else {
+                r.next_u32() & 0x1_ffff
+            };
+            set_a(c, 0, ptr_like(&mut r));
+            set_a(c, 1, pitch);
+        }
+    );
+
+    // SNDMIDI_SetPan: as SetPitch, with the voices' channel pans added to the azimuth.
+    typed_test!(
+        midi_set_pan_matches,
+        ssx3_ee::s13::f_003b9c20__generated,
+        adapt_midi_set_pan,
+        64,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_9c20);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 0, 0);
+            let case = (seed / 16) % 4;
+            let seq = midi_slot(c, slot, case == 0, if case == 2 { 2 } else { 3 });
+            let pan = if case == 1 {
+                c.bus.read16(seq + SQ_AZIMUTH) as u32
+            } else {
+                r.next_u32() & 0x1_ffff
+            };
+            set_a(c, 0, ptr_like(&mut r));
+            set_a(c, 1, pan);
+        }
+    );
+
+    // SNDMIDI_Resume: a bad handle, a paused sequence (5, becomes 3), another status; the lock,
+    // the status call and the unlock in order.
+    typed_test!(
+        midi_resume_matches,
+        ssx3_ee::s13::f_003b9dc8__generated,
+        adapt_midi_resume,
+        24,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_9dc8);
+            let slot = (seed / 3) % 16;
+            midi_fixture(c, &mut r, slot, 0, 0);
+            let case = seed % 3;
+            midi_slot(c, slot, case == 0, if case == 1 { 5 } else { 2 });
+            script(c, MIDI_GET_STATUS, &[r.next_u32() % 8]);
+            set_a(c, 0, ptr_like(&mut r));
+        }
+    );
+
+    // SNDMIDI_SetVolume: a bad handle, an unchanged volume, a sequence that is not playing, a
+    // playing one (the voices' channel volumes scaled).
+    typed_test!(
+        midi_set_volume_matches,
+        ssx3_ee::s13::f_003b9e48__generated,
+        adapt_midi_set_volume,
+        64,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_9e48);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 0, 0);
+            let case = (seed / 16) % 4;
+            let seq = midi_slot(c, slot, case == 0, if case == 2 { 2 } else { 3 });
+            let volume = r.next_u32() & 0x7fff;
+            if case == 1 {
+                put(c, seq + SQ_VOL, volume << 16);
+            }
+            set_a(c, 0, ptr_like(&mut r));
+            set_a(c, 1, volume);
+        }
+    );
+
+    // SNDMIDI_FadeVolume: a bad handle, a sequence that is not playing, a playing one with
+    // frames 5, 1, 0 and negative.
+    typed_test!(
+        midi_fade_volume_matches,
+        ssx3_ee::s13::f_003b9f38__generated,
+        adapt_midi_fade_volume,
+        64,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_9f38);
+            let slot = seed % 16;
+            midi_fixture(c, &mut r, slot, 0, 0);
+            let case = (seed / 16) % 4;
+            midi_slot(c, slot, case == 0, if case == 1 { 2 } else { 3 });
+            let frames = [5, 1, 0, 0xffff_fff0][((seed / 4) % 4) as usize];
+            set_a(c, 0, ptr_like(&mut r));
+            set_a(c, 1, frames);
+            set_a(c, 2, r.next_u32() & 0x7fff);
+        }
+    );
+
+    // SNDMIDI_GetStatus: a bad handle, a status other than 3 (also a negative byte), 3 with the
+    // fade step 0 (3) and nonzero (6).
+    typed_test!(
+        midi_get_status_matches,
+        ssx3_ee::s13::f_003b9fc8__generated,
+        adapt_midi_get_status,
+        32,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003b_9fc8);
+            let slot = (seed / 4) % 16;
+            midi_fixture(c, &mut r, slot, 0, 0);
+            let case = seed % 4;
+            let status = [3, [2, 0xfe][((seed / 2) % 2) as usize], 3, 3][case as usize];
+            let seq = midi_slot(c, slot, case == 0, status);
+            put(
+                c,
+                seq + SQ_FADE,
+                if case == 3 { r.next_u32() | 1 } else { 0 },
+            );
+            set_a(c, 0, ptr_like(&mut r));
+        }
+    );
+
+    const PATH_PLAYER: u32 = DATA + 0x1_0000;
+    const PATH_EVENT: u32 = DATA + 0x7000;
+
+    // PATHI_copyevent: no held events or a few at random places (below the buffer, inside it,
+    // past it), the event fitting; held events filling the buffer (two of 0x400 bytes) so the
+    // event does not fit, with the debug flags set (message) and not.
+    typed_test!(
+        path_copy_event_matches,
+        ssx3_ee::s14::f_003d2068__generated,
+        adapt_path_copy_event,
+        64,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003d_2068);
+            put(c, PATH_SELECTED_PLAYER, PATH_PLAYER);
+            let case = seed % 4;
+            let slots = PATH_PLAYER + 0xdc;
+            for i in 0..16 {
+                put(c, slots + 4 * i, 0);
+            }
+            if case >= 2 {
+                put(c, slots, PATH_PLAYER + 0x11c);
+                c.bus.write16(PATH_PLAYER + 0x11c + 0xe, 0x3f);
+                put(c, slots + 4, PATH_PLAYER + 0x520);
+                c.bus.write16(PATH_PLAYER + 0x520 + 0xe, 0x3f | 0x40);
+            } else {
+                for i in 0..16 {
+                    let at = match r.next_u32() % 4 {
+                        0 => 0,
+                        1 => PATH_PLAYER + 0x10,
+                        2 => PATH_PLAYER + 0x11c + 0x40 * (r.next_u32() % 0x20),
+                        _ => PATH_PLAYER + 0x1000,
+                    };
+                    put(c, slots + 4 * i, at);
+                    if at != 0 {
+                        c.bus.write16(at + 0xe, (r.next_u32() % 4) as u16);
+                    }
+                }
+            }
+            let size_units = if case == 1 { 0x3f } else { r.next_u32() % 8 };
+            c.bus.write16(PATH_EVENT + 0xe, size_units as u16 | 0x80);
+            put(
+                c,
+                PATH_DEBUG_FLAGS,
+                [0x120, 0x1, 0x120, 0x21][case as usize],
+            );
+            set_a(c, 0, PATH_EVENT);
+        }
+    );
+
+    // PendingItem_Bit26: no pending events, a match by number and item type (bit 26 set and
+    // clear), a number match without the item type, an event with count 0, pending events of
+    // other numbers.
+    typed_test!(
+        pending_item_flag_matches,
+        ssx3_ee::s14::f_003d2138__generated,
+        adapt_pending_item_flag,
+        96,
+        true,
+        |c: &mut Cpu, seed: u32| {
+            let mut r = base(c, seed, 0x003d_2138);
+            put(c, PATH_SELECTED_PLAYER, PATH_PLAYER);
+            let key = (seed % 5) as u8;
+            c.bus.write8(PATH_EVENT + 0xc, key);
+            for i in 0..16u32 {
+                let obj = DATA + 0x9000 + 0x100 * i;
+                let at = if r.next_u32() % 4 == 0 { 0 } else { obj };
+                put(c, PATH_PLAYER + 0xdc + 4 * i, at);
+                c.bus
+                    .write8(obj + 0xc, if r.next_u32() % 3 != 0 { key } else { key + 1 });
+                c.bus.write16(
+                    obj + 0xe,
+                    (r.next_u32() % 8) as u16 | ((r.next_u32() % 2) << 6) as u16,
+                );
+                for j in 0..8 {
+                    let item = obj + 0x10 + 0x10 * j;
+                    c.bus.write8(item + 9, (r.next_u32() % 4) as u8);
+                    put(c, item + 8, r.next_u32());
+                }
+            }
+            set_a(c, 0, PATH_EVENT);
+            set_a(c, 1, (seed / 5) % 4);
+        }
+    );
+
     /// The unit lists every function once.
     #[test]
     fn typed_lists_every_function() {
-        assert_eq!(TYPED.len(), 51);
+        assert_eq!(TYPED.len(), 69);
         let mut seen = std::collections::BTreeSet::new();
         for (a, _, _) in TYPED {
             assert!(seen.insert(*a), "{a:#x} listed twice");
