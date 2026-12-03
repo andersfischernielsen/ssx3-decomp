@@ -203,60 +203,75 @@ pub fn fov(s: &dyn Settings) -> f32 {
         .unwrap_or(1.0)
 }
 
-/// Render at the surface's pixel size (or the aspect box in it,
-/// `aspect_box`) and widen the view to its aspect, unless a fixed size
-/// (`SSX3_RENDER_SIZE`) is asked for.
+/// Render at the surface's pixel size and widen the view to its aspect,
+/// unless a fixed size (`SSX3_RENDER_SIZE`) is asked for.
 pub fn follows_surface(s: &dyn Settings) -> bool {
     render_size(s).is_none()
 }
 
-/// `SSX3_ASPECT=4:3|16:9`: the image keeps that aspect inside the window
-/// (letterboxed or pillarboxed) instead of filling it.
-pub fn aspect_box(s: &dyn Settings) -> Option<f32> {
-    match s.get("SSX3_ASPECT").as_deref() {
-        Some("4:3") => Some(4.0 / 3.0),
-        Some("16:9") => Some(16.0 / 9.0),
-        _ => None,
+/// How the 4:3 front end fills a wide surface (`SSX3_MENU_ASPECT`): `Fill`
+/// (the default) crops it to fill the surface, `Stock` shows it whole at
+/// 4:3 with bars at the sides. Races follow the surface either way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MenuAspect {
+    Stock,
+    Fill,
+}
+
+/// The [`MenuAspect`] a stored `SSX3_MENU_ASPECT` value chooses: `"4:3"` is
+/// `Stock`, anything else (unset by default) is `Fill`.
+fn menu_aspect(s: &dyn Settings) -> MenuAspect {
+    match s.get(crate::settings_menu::ASPECT_KEY).as_deref() {
+        Some("4:3") => MenuAspect::Stock,
+        _ => MenuAspect::Fill,
     }
 }
 
 /// `SSX3_MENU_FILL_HEIGHT` default: the share of the frame's height the
-/// cover shows. 0.75 is the undistorted 16:9 fill but cuts the menu's
+/// `Fill` menu shows. 0.75 is the undistorted 16:9 fill but cuts the menu's
 /// title and button hints; 0.88 keeps them for a slight horizontal stretch.
 const MENU_FILL_HEIGHT: f32 = 0.88;
 
 /// The `SSX3_MENU_FILL_HEIGHT` values accepted.
 const MENU_FILL_HEIGHTS: RangeInclusive<f32> = 0.5..=1.0;
 
-/// `SSX3_ASPECT=cover`: the region of the frame to show filling the surface
-/// as (offset x, offset y, scale x, scale y), or `None` for the whole frame.
-/// The front end and the pause menu drop the side bars around the
-/// renderer's squeezed 2D layer; races keep the full wide frame.
-pub fn cover_crop(s: &dyn Settings, cpu: &Cpu) -> Option<[f32; 4]> {
+/// What a front end shows this frame: the region of the frame to show as
+/// (offset x, offset y, scale x, scale y) — `None` is the whole frame —
+/// and the aspect to fit that region to, where 0 fills the surface.
+/// On the front end and the pause menu, `Fill` crops the side bars around
+/// the renderer's squeezed 2D layer away and fills the surface, while
+/// `Stock` fits that same central region to 4:3 with bars at the sides;
+/// a race shows the whole frame filling the surface either way.
+pub fn menu_present(s: &dyn Settings, cpu: &Cpu) -> (Option<[f32; 4]>, f32) {
     let fill_h = s
         .get("SSX3_MENU_FILL_HEIGHT")
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|f| MENU_FILL_HEIGHTS.contains(f))
         .unwrap_or(MENU_FILL_HEIGHT);
-    cover_rect(
-        s.get("SSX3_ASPECT").as_deref() == Some("cover"),
+    menu_rect(
+        menu_aspect(s),
         ssx3_core::view::hud_squeeze(),
         ssx3_core::view::screen(|a| cpu.bus.ram_u32(a), cpu.g[reg::GP][0] as u32),
         fill_h,
     )
 }
 
-/// [`cover_crop`] from its inputs: the central `squeeze` × `fill_h` region.
-fn cover_rect(
-    cover: bool,
+/// [`menu_present`] from its inputs: the central `squeeze`-wide region of
+/// the frame, at the full height for `Stock` (fitted to 4:3) or the
+/// central `fill_h` of it for `Fill` (fitted to the whole surface).
+fn menu_rect(
+    aspect: MenuAspect,
     squeeze: f32,
     screen: ssx3_core::view::Screen,
     fill_h: f32,
-) -> Option<[f32; 4]> {
-    if cover && squeeze > 0.0 && squeeze < 1.0 && screen != ssx3_core::view::Screen::Race {
-        Some([(1.0 - squeeze) / 2.0, (1.0 - fill_h) / 2.0, squeeze, fill_h])
-    } else {
-        None
+) -> (Option<[f32; 4]>, f32) {
+    if squeeze <= 0.0 || squeeze >= 1.0 || screen == ssx3_core::view::Screen::Race {
+        return (None, 0.0);
+    }
+    let x = (1.0 - squeeze) / 2.0;
+    match aspect {
+        MenuAspect::Stock => (Some([x, 0.0, squeeze, 1.0]), 4.0 / 3.0),
+        MenuAspect::Fill => (Some([x, (1.0 - fill_h) / 2.0, squeeze, fill_h]), 0.0),
     }
 }
 
@@ -308,7 +323,33 @@ pub fn resolution(s: &dyn Settings) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{cover_rect, lensfx_visibility, MENU_FILL_HEIGHT};
+    use super::{lensfx_visibility, menu_aspect, menu_rect, MenuAspect, MENU_FILL_HEIGHT};
+    use crate::Settings;
+
+    struct OneSetting(Option<&'static str>);
+
+    impl Settings for OneSetting {
+        fn get(&self, key: &str) -> Option<String> {
+            match key {
+                "SSX3_MENU_ASPECT" => self.0.map(str::to_string),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn stored_aspect_values_pick_their_menu() {
+        // Only "4:3" is Stock; the unset default and the values earlier
+        // settings files hold ("cover", "16:9") all keep the Fill menu.
+        assert_eq!(menu_aspect(&OneSetting(Some("4:3"))), MenuAspect::Stock);
+        for stored in [None, Some(""), Some("cover"), Some("16:9"), Some("wide")] {
+            assert_eq!(
+                menu_aspect(&OneSetting(stored)),
+                MenuAspect::Fill,
+                "{stored:?}"
+            );
+        }
+    }
 
     /// A 16×16 query at (8, 8), light depth 1000, over a 64×64 Z buffer.
     fn query(x: f32, y: f32) -> [f32; 10] {
@@ -361,34 +402,55 @@ mod tests {
     }
 
     #[test]
-    fn cover_fills_the_front_end_and_keeps_races_whole() {
+    fn fill_crops_the_front_end_and_stock_boxes_it() {
         use ssx3_core::view::Screen::{FrontEnd, Paused, Race};
-        let close = |r: Option<[f32; 4]>, e: [f32; 4]| {
-            let r = r.expect("a crop");
+        let close = |r: (Option<[f32; 4]>, f32), e: [f32; 4], aspect: f32| {
+            let crop = r.0.expect("a crop");
             assert!(
-                r.iter().zip(e).all(|(a, b)| (a - b).abs() < 1e-6),
-                "{r:?} != {e:?}"
+                crop.iter().zip(e).all(|(a, b)| (a - b).abs() < 1e-6),
+                "{crop:?} != {e:?}"
             );
+            assert_eq!(r.1, aspect);
         };
         let h = MENU_FILL_HEIGHT;
         for screen in [FrontEnd, Paused] {
+            // Fill: the central squeeze × fill_h region, fitted to the
+            // whole surface (aspect 0).
             close(
-                cover_rect(true, 0.75, screen, 0.75),
+                menu_rect(MenuAspect::Fill, 0.75, screen, 0.75),
                 [0.125, 0.125, 0.75, 0.75],
+                0.0,
             );
             close(
-                cover_rect(true, 0.75, screen, h),
+                menu_rect(MenuAspect::Fill, 0.75, screen, h),
                 [0.125, (1.0 - h) / 2.0, 0.75, h],
+                0.0,
+            );
+            // Stock: the same central region at the full height, fitted
+            // to 4:3 so the menu shows whole with bars at the sides.
+            close(
+                menu_rect(MenuAspect::Stock, 0.75, screen, h),
+                [0.125, 0.0, 0.75, 1.0],
+                4.0 / 3.0,
             );
         }
         // A 1920x1200 output squeezes the 2D layer to 5/6 of its width.
         close(
-            cover_rect(true, 5.0 / 6.0, FrontEnd, h),
+            menu_rect(MenuAspect::Fill, 5.0 / 6.0, FrontEnd, h),
             [1.0 / 12.0, (1.0 - h) / 2.0, 5.0 / 6.0, h],
+            0.0,
         );
-        assert_eq!(cover_rect(true, 0.75, Race, h), None);
-        assert_eq!(cover_rect(true, 1.0, FrontEnd, h), None);
-        assert_eq!(cover_rect(true, 0.0, FrontEnd, h), None);
-        assert_eq!(cover_rect(false, 0.75, FrontEnd, h), None);
+        close(
+            menu_rect(MenuAspect::Stock, 5.0 / 6.0, FrontEnd, h),
+            [1.0 / 12.0, 0.0, 5.0 / 6.0, 1.0],
+            4.0 / 3.0,
+        );
+        // Races keep the full wide frame under both choices, and a frame
+        // with no squeeze (a 4:3 or narrower surface) is shown whole.
+        for aspect_choice in [MenuAspect::Fill, MenuAspect::Stock] {
+            assert_eq!(menu_rect(aspect_choice, 0.75, Race, h), (None, 0.0));
+            assert_eq!(menu_rect(aspect_choice, 1.0, FrontEnd, h), (None, 0.0));
+            assert_eq!(menu_rect(aspect_choice, 0.0, FrontEnd, h), (None, 0.0));
+        }
     }
 }

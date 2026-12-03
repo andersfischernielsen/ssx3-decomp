@@ -535,11 +535,11 @@ impl Engine {
 
     // ------------------------------------------------------------ image
 
-    /// The front end's surface is `w`×`h` pixels: render at that size (the
-    /// aspect box in it, `SSX3_ASPECT`, at `SSX3_RESOLUTION`) and widen the
-    /// game's view to its aspect (and `SSX3_FOV`), unless a fixed size
-    /// (`SSX3_RENDER_SIZE`) is set. The renderer draws offscreen: a lost
-    /// and recreated surface needs nothing more than this call with its size.
+    /// The front end's surface is `w`×`h` pixels: render at that size (at
+    /// `SSX3_RESOLUTION`) and widen the game's view to its aspect (and
+    /// `SSX3_FOV`), unless a fixed size (`SSX3_RENDER_SIZE`) is set. The
+    /// renderer draws offscreen: a lost and recreated surface needs
+    /// nothing more than this call with its size.
     pub fn set_surface_size(&mut self, w: u32, h: u32) {
         self.surface = Some((w, h));
         self.follow_surface();
@@ -551,17 +551,12 @@ impl Engine {
             return;
         }
         if let Some(g) = self.gfx.as_ref() {
-            let (bw, bh) = match self.aspect_box() {
-                Some(a) if w as f32 / h as f32 > a => ((h as f32 * a).round() as u32, h),
-                Some(a) => (w, (w as f32 / a).round() as u32),
-                None => (w, h),
-            };
             let k = self.resolution();
             g.set_output_size(Some((
-                ((bw as f32 * k).round() as u32).max(64),
-                ((bh as f32 * k).round() as u32).max(64),
+                ((w as f32 * k).round() as u32).max(64),
+                ((h as f32 * k).round() as u32).max(64),
             )));
-            ssx3_ps2::frame_sink::set_view(bw as f32 / bh as f32, self.fov());
+            ssx3_ps2::frame_sink::set_view(w as f32 / h as f32, self.fov());
         }
     }
 
@@ -597,17 +592,14 @@ impl Engine {
         render::follows_surface(&*self.settings)
     }
 
-    /// `SSX3_ASPECT=4:3|16:9`: the image keeps that aspect inside the
-    /// surface (boxed) instead of filling it.
-    pub fn aspect_box(&self) -> Option<f32> {
-        render::aspect_box(&*self.settings)
-    }
-
-    /// `SSX3_ASPECT=cover`: the region of the frame to show filling the
-    /// surface this frame (offset x, offset y, scale x, scale y); `None` is
-    /// the whole frame.
-    pub fn cover_crop(&self) -> Option<[f32; 4]> {
-        render::cover_crop(&*self.settings, &self.cpu)
+    /// What to show this frame: the region of the frame to show as
+    /// (offset x, offset y, scale x, scale y) — `None` is the whole
+    /// frame — and the aspect to fit that region to, where 0 fills the
+    /// surface. `SSX3_MENU_ASPECT` chooses only how the 4:3 front end fills a
+    /// wide surface (`Fill` crops it, `Stock` boxes it at 4:3); races
+    /// show the whole frame filling the surface either way.
+    pub fn menu_present(&self) -> (Option<[f32; 4]>, f32) {
+        render::menu_present(&*self.settings, &self.cpu)
     }
 
     /// `SSX3_FOV`: field of view relative to the game's.

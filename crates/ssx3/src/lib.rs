@@ -448,14 +448,14 @@ impl App {
         if let Some(p) = self.presenter.as_mut() {
             // Rendering at the window's size fills it exactly.
             let native_fill = self.engine.native_image() && self.engine.follows_surface();
-            let aspect = if native_fill {
-                self.engine.aspect_box().unwrap_or(0.0)
+            let (crop, menu_aspect) = self.engine.menu_present();
+            let aspect = if native_fill || crop.is_some() {
+                menu_aspect
             } else {
                 display_aspect(self.engine.cpu())
             };
-            let crop = self.engine.cover_crop();
             p.set_crop(crop);
-            p.set_aspect(if crop.is_some() { 0.0 } else { aspect });
+            p.set_aspect(aspect);
             match self.menu_open {
                 true => {
                     let view = self.menu.view(&settings::Desktop);
@@ -597,28 +597,17 @@ impl App {
     }
 }
 
-/// The aspect ratio to show the game at. SSX3_ASPECT=4:3 / 16:9 / stretch
-/// overrides; by default it follows the game's own widescreen option
-/// (options word at 0x535610, bits 20-21: off, 16:9 letterboxed in a 4:3
-/// image, anamorphic), so anamorphic is shown at 16:9. `cover` is like the
-/// default, with the front end filling the window (see `show`).
+/// The aspect ratio to show the game at on the emulated-GS path: the
+/// game's own widescreen option (options word at 0x535610, bits 20-21:
+/// off, 16:9 letterboxed in a 4:3 image, anamorphic), so anamorphic is
+/// shown at 16:9. `SSX3_MENU_ASPECT` never boxes this path: it only chooses
+/// how the front end fills a wide native surface (see `show`).
 fn display_aspect(cpu: &Cpu) -> f32 {
-    static FORCED: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
-    let forced = *FORCED.get_or_init(|| match ssx3_core::config::var("SSX3_ASPECT")?.as_str() {
-        "stretch" => Some(0.0),
-        "16:9" => Some(16.0 / 9.0),
-        "4:3" => Some(4.0 / 3.0),
-        "cover" => None,
-        v => {
-            eprintln!("SSX3_ASPECT={v}: expected 4:3, 16:9 or stretch");
-            None
-        }
-    });
-    forced.unwrap_or(if (cpu.bus.ram_u32(0x0053_5610) >> 20) & 3 == 2 {
+    if (cpu.bus.ram_u32(0x0053_5610) >> 20) & 3 == 2 {
         16.0 / 9.0
     } else {
         4.0 / 3.0
-    })
+    }
 }
 
 pub use headless::run as run_headless;
