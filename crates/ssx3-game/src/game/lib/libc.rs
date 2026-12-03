@@ -285,18 +285,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::misc::callee::WRITE;
     pub(crate) use crate::game::misc::libm_wrap::GETREENT;
 
-    /// `void __do_global_dtors(void)` (0x40fb88): runs the destructor list.
-    pub const DO_GLOBAL_DTORS: Callee = Callee {
-        addr: 0x0040_fb88,
-        f: ee::s15::__do_global_dtors,
-    };
-
-    /// `void _cleanup(void)` (0x416fe0): flushes and closes stdio.
-    pub const CLEANUP: Callee = Callee {
-        addr: 0x0041_6fe0,
-        f: ee::s15::_cleanup,
-    };
-
     /// `void *EndOfHeap(void)` (0x423d80): the current break (heap top).
     pub const END_OF_HEAP: Callee = Callee {
         addr: 0x0042_3d80,

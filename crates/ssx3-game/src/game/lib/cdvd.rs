@@ -1,6 +1,6 @@
 //! `src/lib/cdvd.cpp`: hand-written CD/DVD (`libcdvd_*`, `sceCd*`) replacements.
 
-use crate::call::Callee;
+#[cfg(test)]
 use ssx3_ee as ee;
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -9,19 +9,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // Shared direct-call targets (address, readable alias in the generated shard).
-
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    /// `sceSifAddCmdHandler` (`0x0042_6020`).
-    pub(crate) const ADD_CMD_HANDLER: Callee = Callee {
-        addr: 0x0042_6020,
-        f: ee::s15::sceSifAddCmdHandler,
-    };
-
-    pub(crate) use crate::game::lib::kernel::DINTR;
-}
 
 #[cfg(test)]
 pub(crate) mod tests {

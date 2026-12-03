@@ -82,8 +82,6 @@ pub(crate) mod oc445_callee {}
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::events::driven;
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
 
     // ------------------------------------------------------- StreamFile_OnClose
@@ -189,126 +187,9 @@ pub(crate) mod tests {
         oc445_f_get_at OC445_P_GET_AT 0x0039_7870 s13 OVERRIDE_00397870 f_00397870__generated OC445_K_GET_AT;
     }
 
-    use crate::difftest::events::check_events;
-    use crate::difftest::events::schedule;
-
     thread_local! {
         /// `pc` of the first event a generated body delivers.
         static FIRST_EVENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    }
-
-    pub(crate) use crate::game::lib::eafile::tests::oc697_slot;
-    pub(crate) use crate::game::lib::eafile::tests::OC697_CTRL;
-    pub(crate) use crate::game::lib::eafile::tests::OC697_MAGIC;
-    pub(crate) use crate::game::lib::eafile::tests::OC697_SCRIPT;
-    pub(crate) use crate::game::lib::eafile::tests::OC697_SECTORS;
-    pub(crate) use crate::game::lib::eafile::tests::OC697_SECT_NEXT;
-    pub(crate) use crate::game::lib::eafile::tests::OC697_SECT_ON;
-
-    pub(crate) use crate::game::lib::eafile::tests::oc697_open;
-    pub(crate) use crate::game::lib::eafile::tests::oc697_reset_scripts;
-
-    pub(crate) use crate::game::lib::eafile::ea_file_cd_reset;
-    pub(crate) use crate::game::lib::eafile::ea_file_cd_scan_dir;
-    pub(crate) use crate::game::lib::eafile::tests::oc697_scan_setup;
-
-    /// The logging fake (every register to the call log, maybe an unwind),
-    /// then the scripted result and the sector copy.
-    pub(crate) fn oc697_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let dest = c.g[A2][0] as u32;
-        fakes::fake(c, addr, ra);
-        if c.pc != ra {
-            return;
-        }
-        let base = OC697_SCRIPT + oc697_slot(addr) * 0x40;
-        let n = c.bus.read32(base);
-        if n != 0 {
-            let i = c.bus.read32(base + 4);
-            c.bus.write32(base + 4, i.wrapping_add(1));
-            let v = c.bus.read32(base + 8 + 4 * (i % n));
-            c.g[V0][0] = sx(v);
-        }
-        if addr == 0x0040_1df8 && c.bus.read32(OC697_SECT_ON) != 0 {
-            let i = c.bus.read32(OC697_SECT_NEXT);
-            c.bus.write32(OC697_SECT_NEXT, i.wrapping_add(1));
-            let src = OC697_SECTORS + if i == 0 { 0 } else { 0x800 };
-            for w in 0..0x200 {
-                let v = c.bus.read32(src + 4 * w);
-                c.bus.write32(dest + 4 * w, v);
-            }
-        }
-    }
-
-    macro_rules! oc697_fakes {
-        ($($fake:ident, $prev:ident, $addr:literal, $slot:path, $gen:path;)*) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC697_CTRL) != OC697_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc697_fake_call(c, $addr)
-                }
-            )*
-            pub(crate) fn oc697_hook_all() {
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc697_fakes! {
-        oc697_fake_cd_init, OC697_PREV_CD_INIT, 0x0040_1718,
-            ee::s15::OVERRIDE_00401718, ee::s15::f_00401718__generated;
-        oc697_fake_cd_mmode, OC697_PREV_CD_MMODE, 0x0040_2450,
-            ee::s15::OVERRIDE_00402450, ee::s15::f_00402450__generated;
-        oc697_fake_cd_disk_ready, OC697_PREV_CD_DISK_READY, 0x0040_1bf0,
-            ee::s15::OVERRIDE_00401BF0, ee::s15::f_00401bf0__generated;
-        oc697_fake_cd_read, OC697_PREV_CD_READ, 0x0040_1df8,
-            ee::s15::OVERRIDE_00401DF8, ee::s15::f_00401df8__generated;
-        oc697_fake_cd_sync, OC697_PREV_CD_SYNC, 0x0040_13e8,
-            ee::s15::OVERRIDE_004013E8, ee::s15::f_004013e8__generated;
-        oc697_fake_cd_get_error, OC697_PREV_CD_GET_ERROR, 0x0040_2300,
-            ee::s15::OVERRIDE_00402300, ee::s15::f_00402300__generated;
-        oc697_fake_wait_sema, OC697_PREV_WAIT_SEMA, 0x0042_3de0,
-            ee::s15::OVERRIDE_00423DE0, ee::s15::f_00423de0__generated;
-        oc697_fake_delay_ticks, OC697_PREV_DELAY_TICKS, 0x003e_35b0,
-            ee::s14::OVERRIDE_003E35B0, ee::s14::f_003e35b0__generated;
-        oc697_fake_complete_request, OC697_PREV_COMPLETE_REQUEST, 0x003d_e420,
-            ee::s14::OVERRIDE_003DE420, ee::s14::f_003de420__generated;
-    }
-
-    driven!(oc697_reset_gen, ee::s14::f_003e3618__generated);
-
-    driven!(oc697_reset_hand, ea_file_cd_reset);
-
-    /// `EAFile_CdReset` on a running thread with events due in the poll
-    /// loops (read retry, busy sync, error retry).
-    #[test]
-    fn ea_file_cd_reset_events() {
-        check_events(oc697_reset_gen, oc697_reset_hand, 96, &|c, seed| {
-            let mut r = Rng(0x003e_3618 ^ (seed as u64).wrapping_mul(0x9e37_79b9));
-            oc697_open(c, u32::MAX);
-            oc697_reset_scripts(c, 1 + seed / 3 % 2, 2 + seed / 6 % 11);
-            c.bus.write32(0x0045_0c60, r.next_u32());
-            schedule(c, &mut r, seed, 0x003e_3618)
-        });
-    }
-
-    driven!(oc697_scan_gen, ee::s14::f_003e3758__generated);
-
-    driven!(oc697_scan_hand, ea_file_cd_scan_dir);
-
-    /// `EAFile_CdScanDir` on a running thread with events due at its back
-    /// edges (the record walk, the next sector).
-    #[test]
-    fn ea_file_cd_scan_dir_events() {
-        check_events(oc697_scan_gen, oc697_scan_hand, 60, &|c, seed| {
-            let mut r = Rng(0x003e_3758 ^ (seed as u64).wrapping_mul(0x9e37_79b9));
-            oc697_open(c, u32::MAX);
-            oc697_scan_setup(c, seed, &mut r);
-            schedule(c, &mut r, seed, 0x003e_3758)
-        });
     }
 
     // -------------------------------------------------------------------
