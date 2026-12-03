@@ -1,0 +1,1675 @@
+//! `src/scripter/ssxscriptengine.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
+//! `list-n6-scripter-ssxscriptengine-8`): the script engine's small members (the skip-delay and
+//! view/camera setters, the list-entry and aux-list wrappers, the list transfer, the movie spawn
+//! by id, the view-object removal, the bank unload, the view activation), `Shutdown` (the engine
+//! purge) and the end-of-race cut-scene queue (`cSSXScriptEngine::AppendEndEventSequence`).
+//!
+//! The engine stays in guest RAM where the register-level code still reads it, through named
+//! offsets: the movie (`+0x500`), the data-instance manager (`+0x51c`), the movie-list table
+//! (`+0x52c`: a pointer to a count word; `+0x530`: 12-byte records with the movie key at `+4`),
+//! the script lists (`+0x54c`: an array of 0xcc-byte `ScriptList` records, its count at `-0x10`;
+//! `+0x544` and `+0x548` are the arrays' companions), the skip delay (`+0x554`), the aux lists
+//! (`+0x624`, the same layout) and the view objects (`+0x6d0`, two of 0x120 bytes). Script
+//! objects keep their kind at `+0`.
+//!
+//! Calls into code that is still register-level (including functions of other lists of this
+//! unit) are `gcall`s by address, so the call logs match the old bodies'. The argument registers
+//! the old body hands on untouched (`a1`..`a3` of the entry, a stale `a1` the previous call left)
+//! are passed on where the callee may read them. Where the old body leaves path-dependent garbage
+//! in registers for a callee whose arity is known (the BE library getters, `EA_MemFree`, the
+//! script-surface setter, the virtual calls that take only `this`), only the real arguments are
+//! passed: the oracle (`same_call`) ignores stale trailing registers.
+//!
+//! `QueueRaceCutscene` is a dispatcher whose back edges are loops; it is a plain function here.
+//! Its stack locals (the three cast indices, the table copy, the 0x64-byte copy of the location
+//! record of which only `segmentID` is read) are Rust values; the record is read once, as the
+//! copy was.
+//!
+//! Not reproduced on purpose: cycle charges, event delivery at the loop back edges, stack frames
+//! and saved registers, the scratch values the old bodies left in registers (and `v0` of the
+//! void functions beyond what the last callee answered), the `HI`/`LO` the `mult`s left.
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, gvcall, Unwound};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+/// No arguments (the callee takes none).
+const NO_ARGS: [u32; 0] = [];
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `ScriptEngine_GetInstance()`: the live script database.
+const GET_INSTANCE: u32 = 0x0027_d2e8;
+/// `ScriptEngine_SetObjBindingFilter(engine, index, filter)`.
+const SET_OBJ_BINDING_FILTER: u32 = 0x0027_d0c0;
+/// `ScriptViewObj_Reset(view)`.
+const VIEW_RESET: u32 = 0x0028_1a50;
+/// `ScriptEngine_GetSeqInstance(engine, key)`.
+const GET_SEQ_INSTANCE: u32 = 0x0028_2c18;
+/// `ScriptEngine_IsPlayingScript(engine, seq)`.
+const IS_PLAYING_SCRIPT: u32 = 0x0027_9370;
+/// `FocusMan_AddFocusBox(manager, box)`.
+const FOCUS_ADD_BOX: u32 = 0x0010_33b0;
+/// `ScriptObj_Activate(obj, flag)`.
+const SCRIPT_OBJ_ACTIVATE: u32 = 0x0028_3430;
+/// `ScriptEngine_FindBankSlotById(engine, id, 2)`.
+const FIND_BANK_SLOT_BY_ID: u32 = 0x0027_b578;
+/// `ScriptEngine_UnloadBank(engine, slot)`.
+const UNLOAD_BANK: u32 = 0x0027_b410;
+/// `ScriptEngine_ListAddChoice(engine, index, category, bits, now, main, support0, support1)`.
+const ENGINE_LIST_ADD_CHOICE: u32 = 0x0027_8e50;
+/// `ScriptEngine_StopAll(engine)`.
+const STOP_ALL: u32 = 0x0027_8a98;
+/// `ScriptEngine_KillAllProcesses(engine)`.
+const KILL_ALL_PROCESSES: u32 = 0x0028_23f0;
+/// `ScriptObj_Unregister(obj)`: the view objects and the two objects at `+0x91c`, `+0x938`.
+const OBJ_UNREGISTER: u32 = 0x0028_32d8;
+/// `ScriptEngine_UnloadWorldScripts(engine)`.
+const UNLOAD_WORLD_SCRIPTS: u32 = 0x0027_8cd8;
+/// `DataInstanceMan_RemoveAll(manager)`.
+const DATA_INSTANCES_REMOVE_ALL: u32 = 0x0027_5b08;
+/// `ScriptMovie_Stop(movie)`.
+const MOVIE_STOP: u32 = 0x0028_3818;
+/// `ScriptList_dtor(list, 0)`.
+const LIST_DTOR: u32 = 0x0027_5d90;
+/// `EA_MemFree(ptr)`.
+const MEM_FREE: u32 = 0x0031_7e98;
+/// `WorldPainter_SetScriptSurfaceMode(mode)`.
+const SET_SCRIPT_SURFACE_MODE: u32 = 0x002e_f368;
+/// `ScriptEngine_ExitScriptMode(engine)`.
+const EXIT_SCRIPT_MODE: u32 = 0x0027_bf90;
+/// `ScriptList_TakeFrom(dst, src)`.
+const LIST_TAKE_FROM: u32 = 0x0027_6198;
+/// `ScriptList_GetEntryExtType(list, entry)` / `ScriptList_GetEntryScriptIndex(list, entry)`.
+const LIST_GET_ENTRY_EXT_TYPE: u32 = 0x0027_6a08;
+const LIST_GET_ENTRY_SCRIPT_INDEX: u32 = 0x0027_6a78;
+/// `ScriptList_IsNextReady(list)`.
+const LIST_IS_NEXT_READY: u32 = 0x0027_7100;
+/// `ScriptList_AddChoice(list, category, bits, now, main, support0, support1)`.
+const LIST_ADD_CHOICE: u32 = 0x0027_5ed0;
+/// `ScriptList_Prepare(list, mode)`.
+const LIST_PREPARE: u32 = 0x0027_6270;
+/// `ScriptList_Start(list, a, b)`.
+const LIST_START: u32 = 0x0027_6388;
+/// `ScriptList_Stop(list, 1)`.
+const LIST_STOP: u32 = 0x0027_6868;
+/// `ScriptEngine_PollAsyncLoads(engine)`.
+const POLL_ASYNC_LOADS: u32 = 0x0027_8918;
+/// `ScriptList_GetState(list)`.
+const LIST_GET_STATE: u32 = 0x0027_6b98;
+/// `ScriptEngine_SpawnScript(engine, index)`.
+const SPAWN_SCRIPT: u32 = 0x0027_95d0;
+/// `ScriptEngine_GetScriptObj(engine, index)`.
+const GET_SCRIPT_OBJ: u32 = 0x0027_d320;
+/// `ScriptViewObj_RemoveCam(view, obj)`.
+const VIEW_REMOVE_CAM: u32 = 0x0028_11e8;
+/// `ScriptViewObj_SetTransition(view, 0)`.
+const VIEW_SET_TRANSITION: u32 = 0x0028_12e0;
+/// `ScriptEngine_RemoveScriptObj(engine, index)`.
+const REMOVE_SCRIPT_OBJ: u32 = 0x0027_cf88;
+/// `BELibrary_GetInstance()` / `BELibrary_GetInterface(instance, id)`.
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+/// `BE_GetRiderAltCharacter(index)` (`cBELibrary::getCheatCharacterID`).
+const BE_GET_CHEAT_CHARACTER: u32 = 0x0014_a0b0;
+/// `BENewRaceInt_GetTrackInfo(race)` (`cBENewRaceInterface::getLocation`): the location record.
+const BE_GET_LOCATION: u32 = 0x0014_4bc0;
+/// `BENewPlayerInt_GetHumanRider(players, 0)`.
+const BE_GET_HUMAN_RIDER: u32 = 0x0014_6e98;
+/// `BENewPlayerInt_GetPeakFlag(players, index, segment, first)` (`isRivalChallengePlayed`).
+const BE_IS_RIVAL_PLAYED: u32 = 0x0014_6150;
+/// `BENewPlayerInt_GetCharacter(players, index)` (`getRiderCharID`).
+const BE_GET_RIDER_CHAR: u32 = 0x0014_7398;
+/// `BENewPlayerInt_GetPeakFlagB(players, index, char, segment, first)` (`isRivalEventLocked`).
+const BE_IS_RIVAL_LOCKED: u32 = 0x0014_64d0;
+/// `BENewPlayerInt_SetPeakFlag(players, index, segment, first, value)`
+/// (`setRivalChallengePlayed`).
+const BE_SET_RIVAL_PLAYED: u32 = 0x0014_6320;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+/// The global script engine (`gp - 0x84c`) and the world (`gp - 0x848`).
+const GP_ENGINE: u32 = 0x84c;
+const GP_WORLD: u32 = 0x848;
+
+// The engine.
+const E_MOVIE: u32 = 0x500;
+const E_DATA_INSTANCES: u32 = 0x51c;
+const E_MOVIES_HDR: u32 = 0x52c;
+const E_MOVIES: u32 = 0x530;
+const E_LISTS_FREE: u32 = 0x544;
+const E_LISTS_COUNT: u32 = 0x548;
+const E_LISTS_A: u32 = 0x54c;
+const E_SKIP_DELAY: u32 = 0x554;
+const E_LISTS_B: u32 = 0x624;
+const E_VIEWS: u32 = 0x6d0;
+/// The two objects unregistered after the views.
+const E_UNREG_A: u32 = 0x91c;
+const E_UNREG_B: u32 = 0x938;
+/// A `ScriptList` and a view object; the bank slots to unload; the view objects.
+const LIST_SIZE: u32 = 0xcc;
+const VIEW_SIZE: u32 = 0x120;
+const BANK_SLOTS: u32 = 10;
+const VIEW_COUNT: u32 = 2;
+/// A list array keeps its element count 0x10 bytes before its first element.
+const ARRAY_HEADER: u32 = 0x10;
+/// A movie-list record: size and the key's offset.
+const MOVIE_SIZE: u32 = 0xc;
+const MOVIE_KEY: u32 = 0x4;
+/// `FindBankSlotById`'s third argument.
+const BANK_MODE: u32 = 2;
+
+/// A script object: the kind (`+0`: 1 a camera, 2 a view), the camera's view slot (`+0x7c`), the
+/// view's class record (`+0xc`) whose `+0x48` is the `this` delta and `+0x4c` the callback
+/// that gives the view slot.
+const OBJ_KIND: u32 = 0x0;
+const KIND_CAMERA: u32 = 1;
+const KIND_VIEW: u32 = 2;
+const OBJ_CAM_SLOT: u32 = 0x7c;
+const OBJ_CLASS: u32 = 0xc;
+const CLASS_DELTA: u32 = 0x48;
+const CLASS_CALLBACK: u32 = 0x4c;
+
+/// A view object (`ScriptViewObj`): the object index (`+4`), the view index (`+0xf8`), the focus
+/// box (`+0x100`) and the "box added" flag (`+0x110`).
+const VIEW_OBJ_INDEX: u32 = 0x4;
+const VIEW_VIEW_INDEX: u32 = 0xf8;
+const VIEW_FOCUS_BOX: u32 = 0x100;
+const VIEW_BOX_ADDED: u32 = 0x110;
+/// The scripted camera object's owner word.
+const CAM_OWNER: u32 = 0x10;
+
+// The world (`gp - 0x848`): the game-mode manager (`+0xc0`, `+0x98` "last heat") and the game
+// (`+0x84`: the view manager `+0x84` with the view count at `+0x10`, the AI `+0xc`, whose `+0xa4`
+// is the focus manager).
+const W_GAME_MODE_MAN: u32 = 0xc0;
+const GMM_LAST_HEAT: u32 = 0x98;
+const W_GAME: u32 = 0x84;
+const GAME_VIEW_MAN: u32 = 0x84;
+const VIEW_MAN_COUNT: u32 = 0x10;
+const GAME_AI: u32 = 0xc;
+const AI_FOCUS: u32 = 0xa4;
+// The AI: the riders by AI index (`+0x28`, six), the slots (`+0x40`), the first slot (`+0x48`),
+// the other slot (`+0x5c`), the counts (`+0x78` riders, `+0x7c` slots, `+0x80` first, `+0x84`
+// other). A slot keeps its rider at `+0x18`; a rider's sub-object (its vtable pointer) is at
+// `+0x6c0`: slot 7 gives the AI index, slot 8 whether the rider is human.
+const AI_RIDERS: u32 = 0x28;
+const AI_SLOTS: u32 = 0x40;
+const AI_FIRST: u32 = 0x48;
+const AI_OTHER: u32 = 0x5c;
+const AI_RIDER_COUNT: u32 = 0x78;
+const AI_SLOT_COUNT: u32 = 0x7c;
+const AI_FIRST_COUNT: u32 = 0x80;
+const AI_OTHER_COUNT: u32 = 0x84;
+const SLOT_RIDER: u32 = 0x18;
+const RIDER_SUB: u32 = 0x6c0;
+const SUB_SLOT_AI_INDEX: u32 = 7;
+const SUB_SLOT_HUMAN: u32 = 8;
+/// The race record (`cBENewRaceInterface_newRace`): the game mode (signed byte `+0x48`; 4 is
+/// free ride) and the game path (byte `+0x49`; 0 the career); the location record's segment id
+/// is at `+0x54` of that record.
+const NEW_RACE: u32 = 0x0053_5bc8;
+const RACE_MODE: u32 = 0x48;
+const RACE_PATH: u32 = 0x49;
+const MODE_FREE_RIDE: i64 = 4;
+const LOCATION_SEGMENT: u32 = 0x54;
+/// The ranking by AI index (`cGameModeMan_iRanking`), the AI index by rank
+/// (`cGameModeMan_iCharRank`) and the podium script category table (`D_00481E90`, four words:
+/// by the best human rank, 3 is "none").
+const RANKING: u32 = 0x0053_6730;
+const CHAR_RANK: u32 = 0x0053_6708;
+const PODIUM_TABLE: u32 = 0x0048_1e90;
+/// Script categories: the champion's podium, with a cheat character, and the two rival scenes.
+const CATEGORY_PODIUM_CHAMPION: u32 = 9;
+const CATEGORY_PODIUM_CHAMPION_CHEAT: u32 = 10;
+const CATEGORY_RIVAL_A: u32 = 0x18;
+const CATEGORY_RIVAL_B: u32 = 0x19;
+/// `BELibrary_GetInterface` ids: the race and the players.
+const BE_RACE: u32 = 0;
+const BE_PLAYERS: u32 = 1;
+/// The NIS list the cut-scenes are added to.
+const NIS_MAIN: u32 = 0;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// A word at any alignment (the old body copied the record with `ldl`/`ldr`).
+fn rd32_any(c: &mut Cpu, a: u32) -> u32 {
+    if a & 3 == 0 {
+        return rd32(c, a);
+    }
+    let mut v = 0;
+    for i in 0..4u32 {
+        v |= (c.lbu(a.wrapping_add(i)) as u32) << (8 * i);
+    }
+    v
+}
+
+/// The global script engine (`gp - 0x84c`).
+fn global_engine(c: &mut Cpu) -> u32 {
+    let gp = c.g[GP][0] as u32;
+    rd32(c, gp.wrapping_sub(GP_ENGINE))
+}
+
+/// The world (`gp - 0x848`).
+fn world(c: &mut Cpu) -> u32 {
+    let gp = c.g[GP][0] as u32;
+    rd32(c, gp.wrapping_sub(GP_WORLD))
+}
+
+/// A call with the registers `t0..t3` (the fifth to eighth argument) set too.
+fn gcall_t(c: &mut Cpu, f: u32, a: [u32; 4], t: [u32; 4]) -> R<u32> {
+    for (i, v) in t.iter().enumerate() {
+        c.g[T0 + i][0] = sx(*v);
+    }
+    gcall(c, f, a)
+}
+
+/// The entry `index` of the list array at engine field `table` (the 32-bit product wraps, as
+/// the `mult` does).
+fn list_entry(c: &mut Cpu, engine: u32, table: u32, index: u32) -> u32 {
+    let base = rd32(c, engine.wrapping_add(table));
+    base.wrapping_add(index.wrapping_mul(LIST_SIZE))
+}
+
+// --- Setters. ----------------------------------------------------------------------------------
+
+/// `void ScriptEngine_ClearSkipDelayOnEnter(engine)` (0x278710): the skip delay cleared.
+pub fn script_engine_clear_skip_delay_on_enter(c: &mut Cpu, this: u32) {
+    wr32(c, this.wrapping_add(E_SKIP_DELAY), 0);
+}
+
+/// `void ScriptEngine_ClearSkipDelayOnExit(engine)` (0x278718): the skip delay cleared.
+pub fn script_engine_clear_skip_delay_on_exit(c: &mut Cpu, this: u32) {
+    wr32(c, this.wrapping_add(E_SKIP_DELAY), 0);
+}
+
+/// `void ScriptEngine_SetSkipDelay(engine, delay)` (0x278de8): the skip delay (60 Hz frames).
+pub fn script_engine_set_skip_delay(c: &mut Cpu, this: u32, delay: u32) {
+    wr32(c, this.wrapping_add(E_SKIP_DELAY), delay);
+}
+
+/// `void ScriptObjCam_SetOwner(cam, owner)` (0x27d680).
+pub fn script_obj_cam_set_owner(c: &mut Cpu, this: u32, owner: u32) {
+    wr32(c, this.wrapping_add(CAM_OWNER), owner);
+}
+
+/// `void ScriptViewObj_SetViewIndex(view, index)` (0x281160).
+pub fn script_view_obj_set_view_index(c: &mut Cpu, this: u32, index: u32) {
+    wr32(c, this.wrapping_add(VIEW_VIEW_INDEX), index);
+}
+
+// --- The list wrappers. ------------------------------------------------------------------------
+
+/// `int ScriptEngine_ListTransfer(engine, from, to)` (0x278ff8): 1 when the lists are the same,
+/// else `ScriptList_TakeFrom(list[from], list[to])` (`to` stays in `a2`, the array base is left
+/// in `a3`).
+pub fn script_engine_list_transfer(c: &mut Cpu, this: u32, from: u32, to: u32) -> R<u32> {
+    if from == to {
+        return Ok(1);
+    }
+    let base = rd32(c, this.wrapping_add(E_LISTS_A));
+    let dst = to.wrapping_mul(LIST_SIZE).wrapping_add(base);
+    let src = from.wrapping_mul(LIST_SIZE).wrapping_add(base);
+    gcall(c, LIST_TAKE_FROM, [src, dst, to, base])
+}
+
+/// The entry of list array A at `index` handed to `f` with `a1 = a2` (`a2`, `a3` stay).
+fn list_entry_call(c: &mut Cpu, f: u32, this: u32, index: u32, a2: u32, a3: u32) -> R<u32> {
+    let entry = list_entry(c, this, E_LISTS_A, index);
+    gcall(c, f, [entry, a2, a2, a3])
+}
+
+/// `int ScriptEngine_ListGetEntryExtType(engine, index, a2)` (0x279178): the extended type of the
+/// list entry (`ScriptList_GetEntryExtType(entry, a2)`).
+pub fn script_engine_list_get_entry_ext_type(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    a2: u32,
+    a3: u32,
+) -> R<u32> {
+    list_entry_call(c, LIST_GET_ENTRY_EXT_TYPE, this, index, a2, a3)
+}
+
+/// `int ScriptEngine_ListGetEntryScriptIndex(engine, index, a2)` (0x2791a8): the script index of
+/// the list entry.
+pub fn script_engine_list_get_entry_script_index(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    a2: u32,
+    a3: u32,
+) -> R<u32> {
+    list_entry_call(c, LIST_GET_ENTRY_SCRIPT_INDEX, this, index, a2, a3)
+}
+
+/// `bool ScriptEngine_ListIsNextReady(engine, index)` (0x279270): `ScriptList_IsNextReady` on the
+/// list entry (`a1` carries the entry's byte offset, as the compiled code left it).
+pub fn script_engine_list_is_next_ready(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    a2: u32,
+    a3: u32,
+) -> R<u32> {
+    let entry = list_entry(c, this, E_LISTS_A, index);
+    gcall(
+        c,
+        LIST_IS_NEXT_READY,
+        [entry, index.wrapping_mul(LIST_SIZE), a2, a3],
+    )
+}
+
+// --- The aux lists. ----------------------------------------------------------------------------
+
+/// `void ScriptEngine_AuxListAdd(engine, index, choice, flag)` (0x2793b8): `ScriptList_AddChoice`
+/// on the aux entry with `a2` = 8 for a nonzero `flag` (else 0) and `a3` = 0; the entry's `t0..t2`
+/// are the callee's remaining arguments and `t3` holds the entry's byte offset.
+pub fn script_engine_aux_list_add(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    choice: u32,
+    flag: u32,
+    t: [u32; 3],
+) -> R<u32> {
+    let offset = index.wrapping_mul(LIST_SIZE);
+    let list = list_entry(c, this, E_LISTS_B, index);
+    let a2 = if flag != 0 { 8 } else { 0 };
+    gcall_t(
+        c,
+        LIST_ADD_CHOICE,
+        [list, choice, a2, 0],
+        [t[0], t[1], t[2], offset],
+    )
+}
+
+/// `void ScriptEngine_AuxListPrepare(engine, index, flag)` (0x2793f8): `ScriptList_Prepare` on the
+/// aux entry with mode 2, or 0 when `flag` is zero.
+pub fn script_engine_aux_list_prepare(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    flag: u32,
+    a3: u32,
+) -> R<u32> {
+    let entry = list_entry(c, this, E_LISTS_B, index);
+    let mode = if flag == 0 { 0 } else { 2 };
+    gcall(c, LIST_PREPARE, [entry, mode, flag, a3])
+}
+
+/// `void ScriptEngine_AuxListStart(engine, index)` (0x279428): `ScriptList_Start(entry, 0, 0)`.
+pub fn script_engine_aux_list_start(c: &mut Cpu, this: u32, index: u32, a3: u32) -> R<u32> {
+    let entry = list_entry(c, this, E_LISTS_B, index);
+    gcall(c, LIST_START, [entry, 0, 0, a3])
+}
+
+/// `void ScriptEngine_AuxListStop(engine, index)` (0x279458): `ScriptList_Stop(entry, 1)`.
+pub fn script_engine_aux_list_stop(c: &mut Cpu, this: u32, index: u32, a2: u32, a3: u32) -> R<u32> {
+    let entry = list_entry(c, this, E_LISTS_B, index);
+    gcall(c, LIST_STOP, [entry, 1, a2, a3])
+}
+
+/// `int ScriptEngine_AuxListGetState(engine, index)` (0x2794e0): pump the async loaders, then
+/// `ScriptList_GetState` on the aux entry.
+pub fn script_engine_aux_list_get_state(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    a2: u32,
+    a3: u32,
+) -> R<u32> {
+    gcall(c, POLL_ASYNC_LOADS, [this, index, a2, a3])?;
+    let entry = list_entry(c, this, E_LISTS_B, index);
+    gcall(c, LIST_GET_STATE, [entry, index, a2, a3])
+}
+
+// --- Spawn by id, view-object removal, bank unload. ---------------------------------------------
+
+/// `int ScriptEngine_SpawnScriptById(engine, id)` (0x2796b8): `ScriptEngine_SpawnScript(engine,
+/// i)` for the first record of the movie list whose key is `id` (its answer); -1 when none is.
+pub fn script_engine_spawn_script_by_id(
+    c: &mut Cpu,
+    this: u32,
+    id: u32,
+    a2: u32,
+    a3: u32,
+) -> R<u32> {
+    let header = rd32(c, this.wrapping_add(E_MOVIES_HDR));
+    if (rd32(c, header) as i32) > 0 {
+        let mut i = 0u32;
+        loop {
+            let base = rd32(c, this.wrapping_add(E_MOVIES));
+            let record = base.wrapping_add(i.wrapping_mul(MOVIE_SIZE));
+            if rd32(c, record.wrapping_add(MOVIE_KEY)) == id {
+                return gcall(c, SPAWN_SCRIPT, [this, i, a2, a3]);
+            }
+            let header = rd32(c, this.wrapping_add(E_MOVIES_HDR));
+            i = i.wrapping_add(1);
+            if (i as i32) >= (rd32(c, header) as i32) {
+                break;
+            }
+        }
+    }
+    Ok(u32::MAX)
+}
+
+/// `void ScriptEngine_v03(engine, index)` (0x279da8): the removal of the script object in slot
+/// `index`. A camera object (kind 1) removes its view object's camera; a view object (kind 2)
+/// runs its class callback (it gives the view slot) and clears that view's transition; then the
+/// object itself is removed.
+pub fn script_engine_v03(c: &mut Cpu, this: u32, index: u32, a2: u32, a3: u32) -> R<()> {
+    let obj = gcall(c, GET_SCRIPT_OBJ, [this, index, a2, a3])?;
+    let view_of = |slot: u32| {
+        slot.wrapping_mul(VIEW_SIZE)
+            .wrapping_add(E_VIEWS)
+            .wrapping_add(this)
+    };
+    let kind = rd32(c, obj.wrapping_add(OBJ_KIND));
+    if kind == KIND_CAMERA {
+        let slot = rd32(c, obj.wrapping_add(OBJ_CAM_SLOT));
+        gcall(c, VIEW_REMOVE_CAM, [view_of(slot), obj, a2, a3])?;
+    } else if kind == KIND_VIEW {
+        let class = rd32(c, obj.wrapping_add(OBJ_CLASS));
+        let delta = c.lh(class.wrapping_add(CLASS_DELTA)) as u32;
+        let callback = rd32(c, class.wrapping_add(CLASS_CALLBACK));
+        let slot = gcall(c, callback, [obj.wrapping_add(delta), obj, a2, a3])?;
+        gcall(c, VIEW_SET_TRANSITION, [view_of(slot), 0, a2, a3])?;
+    }
+    gcall(c, REMOVE_SCRIPT_OBJ, [this, index, a2, a3])?;
+    Ok(())
+}
+
+/// `void ScriptEngine_UnloadScriptBank(engine, id)` (0x279888): the bank slot of `id`
+/// (`FindBankSlotById(engine, id, 2)`); when found (not negative), `UnloadBank(engine, slot)`.
+pub fn script_engine_unload_script_bank(c: &mut Cpu, this: u32, id: u32, a3: u32) -> R<()> {
+    let slot = gcall(c, FIND_BANK_SLOT_BY_ID, [this, id, BANK_MODE, a3])?;
+    if (slot as i32) >= 0 {
+        gcall(c, UNLOAD_BANK, [this, slot, BANK_MODE, a3])?;
+    }
+    Ok(())
+}
+
+/// `void ScriptViewObj_Activate(view, flag)` (0x281370): bind the object filter in the script
+/// engine, reset the view and, when the global engine's sequence is playing, add the focus box
+/// (`+0x100`) to the focus manager and set `+0x110`; then activate the base `ScriptObj`.
+pub fn script_view_obj_activate(c: &mut Cpu, this: u32, flag: u32, a2: u32, a3: u32) -> R<()> {
+    let engine = gcall(c, GET_INSTANCE, [this, flag, a2, a3])?;
+    let index = rd32(c, this.wrapping_add(VIEW_OBJ_INDEX));
+    gcall(c, SET_OBJ_BINDING_FILTER, [engine, index, flag, a3])?;
+    gcall(c, VIEW_RESET, [this, index, flag, a3])?;
+    let global = global_engine(c);
+    let seq = gcall(c, GET_SEQ_INSTANCE, [global, flag, flag, a3])?;
+    let global = global_engine(c);
+    let playing = gcall(c, IS_PLAYING_SCRIPT, [global, seq, flag, a3])?;
+    let w = world(c);
+    if playing != 0 {
+        let game = rd32(c, w.wrapping_add(W_GAME));
+        let ai = rd32(c, game.wrapping_add(GAME_AI));
+        let focus = rd32(c, ai.wrapping_add(AI_FOCUS));
+        gcall(
+            c,
+            FOCUS_ADD_BOX,
+            [focus, this.wrapping_add(VIEW_FOCUS_BOX), flag, a3],
+        )?;
+        wr32(c, this.wrapping_add(VIEW_BOX_ADDED), 1);
+    }
+    gcall(c, SCRIPT_OBJ_ACTIVATE, [this, flag, flag, a3])?;
+    Ok(())
+}
+
+// --- Shutdown. ---------------------------------------------------------------------------------
+
+/// The teardown of a list array at engine field `field` (`+0x54c`, `+0x624`): when there is one,
+/// `ScriptList_dtor` on its elements from the last down to the first, then the array's block
+/// (`array - 0x10`) is freed.
+fn purge_table(c: &mut Cpu, engine: u32, field: u32, a2: u32, a3: u32) -> R<()> {
+    let table = rd32(c, engine.wrapping_add(field));
+    if table == 0 {
+        return Ok(());
+    }
+    let count = rd32(c, table.wrapping_sub(ARRAY_HEADER));
+    let end = count.wrapping_mul(LIST_SIZE).wrapping_add(table);
+    if table != end {
+        let mut at = end.wrapping_sub(LIST_SIZE);
+        loop {
+            gcall(c, LIST_DTOR, [at, 0, a2, a3])?;
+            let head = rd32(c, engine.wrapping_add(field));
+            let more = head != at;
+            at = at.wrapping_sub(LIST_SIZE);
+            if !more {
+                break;
+            }
+        }
+    }
+    let head = rd32(c, engine.wrapping_add(field));
+    gcall(c, MEM_FREE, [head.wrapping_sub(ARRAY_HEADER)])?;
+    Ok(())
+}
+
+/// `void ScriptEngine_Shutdown(engine)` (0x278590; `cSSXScriptEngine::Purge`): stop every script,
+/// kill the processes, unregister the view objects and the two objects after them, unload the
+/// world's scripts and the ten banks, remove the data instances, stop the movie, tear down both
+/// list arrays (and free the free-list block), leave script mode and clear the array pointers
+/// and the counter. `a1..a3` of the entry reach the first calls as they were; the bank unloads
+/// take the bank index in `a1`, the two calls after them its end (10).
+pub fn script_engine_shutdown(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
+    gcall(c, STOP_ALL, [this, a1, a2, a3])?;
+    gcall(c, KILL_ALL_PROCESSES, [this, a1, a2, a3])?;
+    for k in 0..VIEW_COUNT {
+        let view = this
+            .wrapping_add(E_VIEWS)
+            .wrapping_add(k.wrapping_mul(VIEW_SIZE));
+        gcall(c, OBJ_UNREGISTER, [view, a1, a2, a3])?;
+    }
+    gcall(
+        c,
+        OBJ_UNREGISTER,
+        [this.wrapping_add(E_UNREG_A), a1, a2, a3],
+    )?;
+    gcall(
+        c,
+        OBJ_UNREGISTER,
+        [this.wrapping_add(E_UNREG_B), a1, a2, a3],
+    )?;
+    gcall(c, UNLOAD_WORLD_SCRIPTS, [this, a1, a2, a3])?;
+    for slot in 0..BANK_SLOTS {
+        gcall(c, UNLOAD_BANK, [this, slot, a2, a3])?;
+    }
+    gcall(
+        c,
+        DATA_INSTANCES_REMOVE_ALL,
+        [this.wrapping_add(E_DATA_INSTANCES), BANK_SLOTS, a2, a3],
+    )?;
+    gcall(
+        c,
+        MOVIE_STOP,
+        [this.wrapping_add(E_MOVIE), BANK_SLOTS, a2, a3],
+    )?;
+    purge_table(c, this, E_LISTS_A, a2, a3)?;
+    let free = rd32(c, this.wrapping_add(E_LISTS_FREE));
+    if free != 0 {
+        gcall(c, MEM_FREE, [free])?;
+    }
+    purge_table(c, this, E_LISTS_B, a2, a3)?;
+    gcall(c, SET_SCRIPT_SURFACE_MODE, [0])?;
+    gcall(c, EXIT_SCRIPT_MODE, [this])?;
+    wr32(c, this.wrapping_add(E_LISTS_B), 0);
+    wr32(c, this.wrapping_add(E_LISTS_A), 0);
+    wr32(c, this.wrapping_add(E_LISTS_FREE), 0);
+    wr32(c, this.wrapping_add(E_LISTS_COUNT), 0);
+    Ok(())
+}
+
+// --- The end-of-race cut-scenes. -----------------------------------------------------------------
+
+/// A virtual call of a rider's sub-object (`rider + 0x6c0`): `this` only.
+fn rider_call(c: &mut Cpu, rider: u32, slot: u32) -> R<u32> {
+    gvcall(c, rider.wrapping_add(RIDER_SUB), 0, slot, &[])
+}
+
+/// Whether the value is one of the 11 cheat characters 10..=20.
+fn is_cheat_range(v: u32) -> bool {
+    v.wrapping_sub(10) < 11
+}
+
+/// `void ScriptEngine_QueueRaceCutscene()` (0x27ac60; `cSSXScriptEngine::AppendEndEventSequence`):
+/// when a race (not free ride) is over on the last heat with one view, queue the podium script in
+/// NIS list 0 if a human finished in the top three (career path only): the category by the best
+/// human rank, the champion's one replaced when the champion is a cheat character, with the
+/// first three riders by rank as the cast. Then, on the career path for the race modes below 4,
+/// queue the rival scenes (categories 0x18 and 0x19, cast: the first AI index) unless the rival
+/// challenge was played or is locked or the human is a cheat character, and mark it played.
+pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
+    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let econ = gcall(c, BE_GET_INTERFACE, [be, BE_RACE])?;
+    let mode = c.lb(NEW_RACE + RACE_MODE) as i8 as i64;
+    if mode == MODE_FREE_RIDE {
+        return Ok(());
+    }
+    let w = world(c);
+    let gmm = rd32(c, w.wrapping_add(W_GAME_MODE_MAN));
+    if rd32(c, gmm.wrapping_add(GMM_LAST_HEAT)) == 0 {
+        return Ok(());
+    }
+    let game = rd32(c, w.wrapping_add(W_GAME));
+    let view_man = rd32(c, game.wrapping_add(GAME_VIEW_MAN));
+    if rd32(c, view_man.wrapping_add(VIEW_MAN_COUNT)) != 1 {
+        return Ok(());
+    }
+    let ai = rd32(c, game.wrapping_add(GAME_AI));
+
+    // A human in the top three of the ranking (career path only).
+    let mut found = false;
+    if c.lb(NEW_RACE + RACE_PATH) == 0 && (rd32(c, ai.wrapping_add(AI_SLOT_COUNT)) as i32) > 0 {
+        let mut i = 0u32;
+        loop {
+            let slot = rd32(c, ai.wrapping_add(AI_SLOTS).wrapping_add(i << 2));
+            let rider = rd32(c, slot.wrapping_add(SLOT_RIDER));
+            let index = rider_call(c, rider, SUB_SLOT_AI_INDEX)?;
+            i += 1;
+            let rank = rd32(c, RANKING.wrapping_add(index << 2)) as i32;
+            if rank < 3 {
+                found = true;
+                break;
+            }
+            if (i as i32) >= (rd32(c, ai.wrapping_add(AI_SLOT_COUNT)) as i32) {
+                break;
+            }
+        }
+    }
+
+    if found {
+        // The cast: the AI index at each of the first three ranks (-1 past the riders); `best`
+        // is the last rank whose rider is human (3 for none).
+        let mut ids = [0u32; 3];
+        let mut best = 3u32;
+        for (j, id) in ids.iter_mut().enumerate() {
+            let rank = rd32(c, CHAR_RANK.wrapping_add(4 * j as u32));
+            *id = rank;
+            let count = rd32(c, ai.wrapping_add(AI_RIDER_COUNT)) as i32;
+            if (rank as i32) >= count {
+                *id = u32::MAX;
+            } else {
+                let rider = rd32(c, ai.wrapping_add(AI_RIDERS).wrapping_add(rank << 2));
+                if rider_call(c, rider, SUB_SLOT_HUMAN)? != 0 {
+                    best = j as u32;
+                }
+            }
+        }
+        let category = if best != 0 {
+            rd32(c, PODIUM_TABLE.wrapping_add(4 * best))
+        } else {
+            let champion = rd32(c, ai.wrapping_add(AI_RIDERS).wrapping_add(ids[0] << 2));
+            let index = rider_call(c, champion, SUB_SLOT_AI_INDEX)?;
+            let cheat = gcall(c, BE_GET_CHEAT_CHARACTER, [index])?;
+            if is_cheat_range(cheat) || cheat == 0x1c {
+                CATEGORY_PODIUM_CHAMPION_CHEAT
+            } else {
+                CATEGORY_PODIUM_CHAMPION
+            }
+        };
+        let engine = global_engine(c);
+        gcall_t(
+            c,
+            ENGINE_LIST_ADD_CHOICE,
+            [engine, NIS_MAIN, category, 1],
+            [0, ids[0], ids[1], ids[2]],
+        )?;
+    }
+
+    // The rival scenes: career path, race modes 0..=3.
+    if c.lb(NEW_RACE + RACE_PATH) != 0 || (mode as u64) >= 4 {
+        return Ok(());
+    }
+    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let players = gcall(c, BE_GET_INTERFACE, [be, BE_PLAYERS])?;
+    let location = gcall(c, BE_GET_LOCATION, [econ])?;
+    let segment = rd32_any(c, location.wrapping_add(LOCATION_SEGMENT));
+    let first = (mode == 0) as u32;
+    let human = gcall(c, BE_GET_HUMAN_RIDER, [players, 0])?;
+    let played = gcall(c, BE_IS_RIVAL_PLAYED, [players, human, segment, first])?;
+    let cheat = gcall(c, BE_GET_CHEAT_CHARACTER, [human])?;
+    if is_cheat_range(cheat) {
+        return Ok(());
+    }
+    let character = gcall(c, BE_GET_RIDER_CHAR, [players, human])?;
+    let locked = gcall_t(
+        c,
+        BE_IS_RIVAL_LOCKED,
+        [players, human, character, segment],
+        [first, 0, 0, 0],
+    )?;
+    if locked != 0 || played != 0 {
+        return Ok(());
+    }
+    let mut rival = u32::MAX;
+    if (rd32(c, ai.wrapping_add(AI_FIRST_COUNT)) as i32) > 0 {
+        let slot = rd32(c, ai.wrapping_add(AI_FIRST));
+        let rider = rd32(c, slot.wrapping_add(SLOT_RIDER));
+        rival = rider_call(c, rider, SUB_SLOT_AI_INDEX)?;
+    } else if (rd32(c, ai.wrapping_add(AI_OTHER_COUNT)) as i32) > 0 {
+        let slot = rd32(c, ai.wrapping_add(AI_OTHER));
+        let rider = rd32(c, slot.wrapping_add(SLOT_RIDER));
+        rival = rider_call(c, rider, SUB_SLOT_AI_INDEX)?;
+    }
+    let engine = global_engine(c);
+    gcall_t(
+        c,
+        ENGINE_LIST_ADD_CHOICE,
+        [engine, NIS_MAIN, CATEGORY_RIVAL_A, 1],
+        [0, rival, u32::MAX, u32::MAX],
+    )?;
+    let engine = global_engine(c);
+    gcall_t(
+        c,
+        ENGINE_LIST_ADD_CHOICE,
+        [engine, NIS_MAIN, CATEGORY_RIVAL_B, 3],
+        [0, rival, u32::MAX, u32::MAX],
+    )?;
+    gcall_t(
+        c,
+        BE_SET_RIVAL_PLAYED,
+        [players, human, segment, first],
+        [1, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
+// --- Adapters for the override table. ------------------------------------------------------------
+
+/// Finish a function that made calls: its result and the caller's return address back (nothing
+/// if a callee unwound).
+fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done`], for a function with no result (`v0` is the last callee's).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_clear_skip_delay_on_enter(c: &mut Cpu) {
+    script_engine_clear_skip_delay_on_enter(c, arg(c, 0));
+    ret(c);
+}
+
+fn a_clear_skip_delay_on_exit(c: &mut Cpu) {
+    script_engine_clear_skip_delay_on_exit(c, arg(c, 0));
+    ret(c);
+}
+
+fn a_set_skip_delay(c: &mut Cpu) {
+    script_engine_set_skip_delay(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_cam_set_owner(c: &mut Cpu) {
+    script_obj_cam_set_owner(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_view_set_view_index(c: &mut Cpu) {
+    script_view_obj_set_view_index(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_list_transfer(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_list_transfer(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done(c, ra, r);
+}
+
+fn a_list_get_entry_ext_type(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_list_get_entry_ext_type(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r);
+}
+
+fn a_list_get_entry_script_index(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r =
+        script_engine_list_get_entry_script_index(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r);
+}
+
+fn a_list_is_next_ready(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_list_is_next_ready(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r);
+}
+
+fn a_aux_list_add(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let t = [arg(c, 4), arg(c, 5), arg(c, 6)];
+    let r = script_engine_aux_list_add(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), t);
+    done(c, ra, r);
+}
+
+fn a_aux_list_prepare(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_aux_list_prepare(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r);
+}
+
+fn a_aux_list_start(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_aux_list_start(c, arg(c, 0), arg(c, 1), arg(c, 3));
+    done(c, ra, r);
+}
+
+fn a_aux_list_stop(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_aux_list_stop(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r);
+}
+
+fn a_aux_list_get_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_aux_list_get_state(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r);
+}
+
+fn a_spawn_script_by_id(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_spawn_script_by_id(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r);
+}
+
+fn a_v03(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_v03(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_unload_script_bank(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_unload_script_bank(c, arg(c, 0), arg(c, 1), arg(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_view_activate(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_view_obj_activate(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_shutdown(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_shutdown(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_queue_race_cutscene(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_queue_race_cutscene(c);
+    done_void(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0028_1370, a_view_activate, "ScriptViewObj_Activate"),
+    (
+        0x0027_8710,
+        a_clear_skip_delay_on_enter,
+        "ScriptEngine_ClearSkipDelayOnEnter",
+    ),
+    (
+        0x0027_9888,
+        a_unload_script_bank,
+        "ScriptEngine_UnloadScriptBank",
+    ),
+    (0x0027_d680, a_cam_set_owner, "ScriptObjCam_SetOwner"),
+    (
+        0x0028_1160,
+        a_view_set_view_index,
+        "ScriptViewObj_SetViewIndex",
+    ),
+    (
+        0x0027_ac60,
+        a_queue_race_cutscene,
+        "ScriptEngine_QueueRaceCutscene",
+    ),
+    (0x0027_8590, a_shutdown, "ScriptEngine_Shutdown"),
+    (
+        0x0027_8718,
+        a_clear_skip_delay_on_exit,
+        "ScriptEngine_ClearSkipDelayOnExit",
+    ),
+    (0x0027_8de8, a_set_skip_delay, "ScriptEngine_SetSkipDelay"),
+    (0x0027_8ff8, a_list_transfer, "ScriptEngine_ListTransfer"),
+    (
+        0x0027_9178,
+        a_list_get_entry_ext_type,
+        "ScriptEngine_ListGetEntryExtType",
+    ),
+    (
+        0x0027_91a8,
+        a_list_get_entry_script_index,
+        "ScriptEngine_ListGetEntryScriptIndex",
+    ),
+    (
+        0x0027_9270,
+        a_list_is_next_ready,
+        "ScriptEngine_ListIsNextReady",
+    ),
+    (0x0027_93b8, a_aux_list_add, "ScriptEngine_AuxListAdd"),
+    (
+        0x0027_93f8,
+        a_aux_list_prepare,
+        "ScriptEngine_AuxListPrepare",
+    ),
+    (0x0027_9428, a_aux_list_start, "ScriptEngine_AuxListStart"),
+    (0x0027_9458, a_aux_list_stop, "ScriptEngine_AuxListStop"),
+    (
+        0x0027_94e0,
+        a_aux_list_get_state,
+        "ScriptEngine_AuxListGetState",
+    ),
+    (
+        0x0027_96b8,
+        a_spawn_script_by_id,
+        "ScriptEngine_SpawnScriptById",
+    ),
+    (0x0027_9da8, a_v03, "ScriptEngine_v03"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, Map};
+    use crate::difftest::{Rng, DATA, GAME_GP};
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    const SEEDS: u32 = 300;
+    /// Where the wrappers store `v0`.
+    const RES: u32 = DATA + 0x5c00;
+    /// This file's gate word of the fake callees (the real bodies run when it is off), their
+    /// call counter, the counter of the virtual calls, the table of scripted answers (one word
+    /// per entry of `FAKED`; `HASHV` means "a pointer from a hash of the call index and
+    /// target") and the answers of the virtual calls (by call index modulo 16).
+    const GATE: u32 = DATA + 0x5800;
+    const COUNTER: u32 = GATE + 4;
+    const VCOUNT: u32 = GATE + 0xc;
+    const ANS_TABLE: u32 = GATE + 0x40;
+    const ANS_SEQ: u32 = GATE + 0x200;
+    const MAGIC: u32 = 0x5e08_0008;
+    const HASHV: u32 = 0x5eed_5eed;
+
+    // Fixture data in `DATA + 0xd000..0xde00`. Tests use disjoint subsets of these roles: the
+    // engine (with the list arrays' headers, the movie table, the script object of the removal
+    // and the view object), or the race fixture (world, game-mode manager, game, view manager,
+    // AI, two slots and riders with their vtables, the location record).
+    const ENGINE: u32 = DATA + 0xd000;
+    const VIEW_OBJ: u32 = DATA + 0xd600;
+    const WORLD: u32 = DATA + 0xd000;
+    const GMM: u32 = DATA + 0xd100;
+    const GAME: u32 = DATA + 0xd200;
+    const VIEW_MAN: u32 = DATA + 0xd300;
+    const AI: u32 = DATA + 0xd400;
+    const SLOT_A: u32 = DATA + 0xd500;
+    const SLOT_B: u32 = DATA + 0xd520;
+    const OBJ: u32 = DATA + 0xd980;
+    const OBJ_CLASS_AT: u32 = DATA + 0xda00;
+    const MOVIES_HDR: u32 = DATA + 0xdb00;
+    const MOVIES: u32 = DATA + 0xdb20;
+    /// A rider's only read word is `+0x6c0` (the sub-object's vtable pointer): the riders sit
+    /// so that it lands on 0xd900 and 0xd910.
+    const RIDER_A: u32 = DATA + 0xd900 - RIDER_SUB;
+    const RIDER_B: u32 = DATA + 0xd910 - RIDER_SUB;
+    const SUB_VT_A: u32 = DATA + 0xd920;
+    const SUB_VT_B: u32 = DATA + 0xd980;
+    const TABLE_A: u32 = DATA + 0xdc10;
+    const TABLE_B: u32 = DATA + 0xdd10;
+    const LOCATION: u32 = DATA + 0xdc00;
+    const ENGINE_G: u32 = DATA + 0xdd00;
+
+    macro_rules! store_v0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(RES, v);
+            }
+        };
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    /// `words` random words from `at`.
+    fn noise(c: &mut Cpu, r: &mut Rng, at: u32, words: u32) {
+        for w in 0..words {
+            let v = r.next_u32();
+            put32(c, at + 4 * w, v);
+        }
+    }
+
+    /// The eight argument registers as the compiled caller leaves 32-bit values (sign-extended):
+    /// `first`, then random words (the registers the functions hand on untouched).
+    fn args8(c: &mut Cpu, r: &mut Rng, first: &[u32]) {
+        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            let v = match first.get(i) {
+                Some(v) => *v,
+                None => r.next_u32(),
+            };
+            c.g[reg][0] = sx(v);
+        }
+    }
+
+    /// The virtual and function-pointer calls (target `FAKE`) answer the word of `ANS_SEQ`
+    /// picked by their call index.
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == fakes::FAKE {
+            let n = c.bus.read32(VCOUNT);
+            c.bus.write32(VCOUNT, n + 1);
+            let v = c.bus.read32(ANS_SEQ + 4 * (n & 15));
+            Map::AsWith(*r, v as u64)
+        } else {
+            Map::Keep
+        }
+    }
+
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e08_0008 ^ entry as u64, 0);
+                c.pc = entry;
+                fix(c, &mut r, seed);
+            },
+            map,
+            &[],
+        );
+    }
+
+    // --- Fake callees (gated by `GATE`). --------------------------------------------------------
+
+    const FAKED: &[u32] = &[
+        GET_INSTANCE,
+        SET_OBJ_BINDING_FILTER,
+        VIEW_RESET,
+        GET_SEQ_INSTANCE,
+        IS_PLAYING_SCRIPT,
+        FOCUS_ADD_BOX,
+        SCRIPT_OBJ_ACTIVATE,
+        FIND_BANK_SLOT_BY_ID,
+        UNLOAD_BANK,
+        ENGINE_LIST_ADD_CHOICE,
+        STOP_ALL,
+        KILL_ALL_PROCESSES,
+        OBJ_UNREGISTER,
+        UNLOAD_WORLD_SCRIPTS,
+        DATA_INSTANCES_REMOVE_ALL,
+        MOVIE_STOP,
+        LIST_DTOR,
+        MEM_FREE,
+        SET_SCRIPT_SURFACE_MODE,
+        EXIT_SCRIPT_MODE,
+        LIST_TAKE_FROM,
+        LIST_GET_ENTRY_EXT_TYPE,
+        LIST_GET_ENTRY_SCRIPT_INDEX,
+        LIST_IS_NEXT_READY,
+        LIST_ADD_CHOICE,
+        LIST_PREPARE,
+        LIST_START,
+        LIST_STOP,
+        POLL_ASYNC_LOADS,
+        LIST_GET_STATE,
+        SPAWN_SCRIPT,
+        GET_SCRIPT_OBJ,
+        VIEW_REMOVE_CAM,
+        VIEW_SET_TRANSITION,
+        REMOVE_SCRIPT_OBJ,
+        BE_GET_INSTANCE,
+        BE_GET_INTERFACE,
+        BE_GET_CHEAT_CHARACTER,
+        BE_GET_LOCATION,
+        BE_GET_HUMAN_RIDER,
+        BE_IS_RIVAL_PLAYED,
+        BE_GET_RIDER_CHAR,
+        BE_IS_RIVAL_LOCKED,
+        BE_SET_RIVAL_PLAYED,
+    ];
+
+    /// What a fake callee answers: the scripted word for its target, else a pointer from a hash
+    /// of the call index and the target (both sides make the same calls in the same order).
+    fn fake_answer(c: &mut Cpu, addr: u32) {
+        let n = c.bus.read32(COUNTER);
+        c.bus.write32(COUNTER, n + 1);
+        let h = fakes::mix(((n as u64) << 32) ^ addr as u64);
+        let slot = FAKED
+            .iter()
+            .position(|a| *a == addr)
+            .expect("a faked callee");
+        let scripted = c.bus.read32(ANS_TABLE + 4 * slot as u32);
+        let v0 = if scripted == HASHV {
+            0x0080_0000 + (h as u32 & 0x3fff0)
+        } else {
+            scripted
+        };
+        c.g[V0][0] = sx(v0);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gate_fakes {
+        ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
+            $(
+                static $prev: AtomicUsize = AtomicUsize::new(0);
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, &$prev, $generated);
+                    }
+                    fake_answer(c, $addr);
+                }
+            )*
+            /// Hook the fakes into the override slots (once per process) and gate them on for
+            /// this machine, every answer unscripted, the virtual calls answering 0.
+            fn arm(c: &mut Cpu) {
+                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                c.bus.write32(GATE, MAGIC);
+                c.bus.write32(COUNTER, 0);
+                c.bus.write32(VCOUNT, 0);
+                for i in 0..FAKED.len() as u32 {
+                    c.bus.write32(ANS_TABLE + 4 * i, HASHV);
+                }
+                for i in 0..16 {
+                    c.bus.write32(ANS_SEQ + 4 * i, 0);
+                }
+            }
+        };
+    }
+
+    gate_fakes! {
+        (fk_get_instance, PV_GET_INSTANCE, GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0027D2E8, ssx3_ee::s07::f_0027d2e8__generated),
+        (fk_set_obj_binding_filter, PV_SET_OBJ_BINDING_FILTER, SET_OBJ_BINDING_FILTER, ssx3_ee::s07::OVERRIDE_0027D0C0, ssx3_ee::s07::f_0027d0c0__generated),
+        (fk_view_reset, PV_VIEW_RESET, VIEW_RESET, ssx3_ee::s07::OVERRIDE_00281A50, ssx3_ee::s07::f_00281a50__generated),
+        (fk_get_seq_instance, PV_GET_SEQ_INSTANCE, GET_SEQ_INSTANCE, ssx3_ee::s07::OVERRIDE_00282C18, ssx3_ee::s07::f_00282c18__generated),
+        (fk_is_playing_script, PV_IS_PLAYING_SCRIPT, IS_PLAYING_SCRIPT, ssx3_ee::s07::OVERRIDE_00279370, ssx3_ee::s07::f_00279370__generated),
+        (fk_focus_add_box, PV_FOCUS_ADD_BOX, FOCUS_ADD_BOX, ssx3_ee::s00::OVERRIDE_001033B0, ssx3_ee::s00::f_001033b0__generated),
+        (fk_script_obj_activate, PV_SCRIPT_OBJ_ACTIVATE, SCRIPT_OBJ_ACTIVATE, ssx3_ee::s07::OVERRIDE_00283430, ssx3_ee::s07::f_00283430__generated),
+        (fk_find_bank_slot_by_id, PV_FIND_BANK_SLOT_BY_ID, FIND_BANK_SLOT_BY_ID, ssx3_ee::s07::OVERRIDE_0027B578, ssx3_ee::s07::f_0027b578__generated),
+        (fk_unload_bank, PV_UNLOAD_BANK, UNLOAD_BANK, ssx3_ee::s07::OVERRIDE_0027B410, ssx3_ee::s07::f_0027b410__generated),
+        (fk_engine_list_add_choice, PV_ENGINE_LIST_ADD_CHOICE, ENGINE_LIST_ADD_CHOICE, ssx3_ee::s07::OVERRIDE_00278E50, ssx3_ee::s07::f_00278e50__generated),
+        (fk_stop_all, PV_STOP_ALL, STOP_ALL, ssx3_ee::s07::OVERRIDE_00278A98, ssx3_ee::s07::f_00278a98__generated),
+        (fk_kill_all_processes, PV_KILL_ALL_PROCESSES, KILL_ALL_PROCESSES, ssx3_ee::s07::OVERRIDE_002823F0, ssx3_ee::s07::f_002823f0__generated),
+        (fk_obj_unregister, PV_OBJ_UNREGISTER, OBJ_UNREGISTER, ssx3_ee::s07::OVERRIDE_002832D8, ssx3_ee::s07::f_002832d8__generated),
+        (fk_unload_world_scripts, PV_UNLOAD_WORLD_SCRIPTS, UNLOAD_WORLD_SCRIPTS, ssx3_ee::s07::OVERRIDE_00278CD8, ssx3_ee::s07::f_00278cd8__generated),
+        (fk_data_instances_remove_all, PV_DATA_INSTANCES_REMOVE_ALL, DATA_INSTANCES_REMOVE_ALL, ssx3_ee::s07::OVERRIDE_00275B08, ssx3_ee::s07::f_00275b08__generated),
+        (fk_movie_stop, PV_MOVIE_STOP, MOVIE_STOP, ssx3_ee::s07::OVERRIDE_00283818, ssx3_ee::s07::f_00283818__generated),
+        (fk_list_dtor, PV_LIST_DTOR, LIST_DTOR, ssx3_ee::s07::OVERRIDE_00275D90, ssx3_ee::s07::f_00275d90__generated),
+        (fk_mem_free, PV_MEM_FREE, MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
+        (fk_set_script_surface_mode, PV_SET_SCRIPT_SURFACE_MODE, SET_SCRIPT_SURFACE_MODE, ssx3_ee::s09::OVERRIDE_002EF368, ssx3_ee::s09::f_002ef368__generated),
+        (fk_exit_script_mode, PV_EXIT_SCRIPT_MODE, EXIT_SCRIPT_MODE, ssx3_ee::s07::OVERRIDE_0027BF90, ssx3_ee::s07::f_0027bf90__generated),
+        (fk_list_take_from, PV_LIST_TAKE_FROM, LIST_TAKE_FROM, ssx3_ee::s07::OVERRIDE_00276198, ssx3_ee::s07::f_00276198__generated),
+        (fk_list_get_entry_ext_type, PV_LIST_GET_ENTRY_EXT_TYPE, LIST_GET_ENTRY_EXT_TYPE, ssx3_ee::s07::OVERRIDE_00276A08, ssx3_ee::s07::f_00276a08__generated),
+        (fk_list_get_entry_script_index, PV_LIST_GET_ENTRY_SCRIPT_INDEX, LIST_GET_ENTRY_SCRIPT_INDEX, ssx3_ee::s07::OVERRIDE_00276A78, ssx3_ee::s07::f_00276a78__generated),
+        (fk_list_is_next_ready, PV_LIST_IS_NEXT_READY, LIST_IS_NEXT_READY, ssx3_ee::s07::OVERRIDE_00277100, ssx3_ee::s07::f_00277100__generated),
+        (fk_list_add_choice, PV_LIST_ADD_CHOICE, LIST_ADD_CHOICE, ssx3_ee::s07::OVERRIDE_00275ED0, ssx3_ee::s07::f_00275ed0__generated),
+        (fk_list_prepare, PV_LIST_PREPARE, LIST_PREPARE, ssx3_ee::s07::OVERRIDE_00276270, ssx3_ee::s07::f_00276270__generated),
+        (fk_list_start, PV_LIST_START, LIST_START, ssx3_ee::s07::OVERRIDE_00276388, ssx3_ee::s07::f_00276388__generated),
+        (fk_list_stop, PV_LIST_STOP, LIST_STOP, ssx3_ee::s07::OVERRIDE_00276868, ssx3_ee::s07::f_00276868__generated),
+        (fk_poll_async_loads, PV_POLL_ASYNC_LOADS, POLL_ASYNC_LOADS, ssx3_ee::s07::OVERRIDE_00278918, ssx3_ee::s07::f_00278918__generated),
+        (fk_list_get_state, PV_LIST_GET_STATE, LIST_GET_STATE, ssx3_ee::s07::OVERRIDE_00276B98, ssx3_ee::s07::f_00276b98__generated),
+        (fk_spawn_script, PV_SPAWN_SCRIPT, SPAWN_SCRIPT, ssx3_ee::s07::OVERRIDE_002795D0, ssx3_ee::s07::f_002795d0__generated),
+        (fk_get_script_obj, PV_GET_SCRIPT_OBJ, GET_SCRIPT_OBJ, ssx3_ee::s07::OVERRIDE_0027D320, ssx3_ee::s07::f_0027d320__generated),
+        (fk_view_remove_cam, PV_VIEW_REMOVE_CAM, VIEW_REMOVE_CAM, ssx3_ee::s07::OVERRIDE_002811E8, ssx3_ee::s07::f_002811e8__generated),
+        (fk_view_set_transition, PV_VIEW_SET_TRANSITION, VIEW_SET_TRANSITION, ssx3_ee::s07::OVERRIDE_002812E0, ssx3_ee::s07::f_002812e0__generated),
+        (fk_remove_script_obj, PV_REMOVE_SCRIPT_OBJ, REMOVE_SCRIPT_OBJ, ssx3_ee::s07::OVERRIDE_0027CF88, ssx3_ee::s07::f_0027cf88__generated),
+        (fk_be_get_instance, PV_BE_GET_INSTANCE, BE_GET_INSTANCE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_ee::s01::f_0014dc80__generated),
+        (fk_be_get_interface, PV_BE_GET_INTERFACE, BE_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_ee::s01::f_0014dd58__generated),
+        (fk_be_get_cheat_character, PV_BE_GET_CHEAT_CHARACTER, BE_GET_CHEAT_CHARACTER, ssx3_ee::s01::OVERRIDE_0014A0B0, ssx3_ee::s01::f_0014a0b0__generated),
+        (fk_be_get_location, PV_BE_GET_LOCATION, BE_GET_LOCATION, ssx3_ee::s01::OVERRIDE_00144BC0, ssx3_ee::s01::f_00144bc0__generated),
+        (fk_be_get_human_rider, PV_BE_GET_HUMAN_RIDER, BE_GET_HUMAN_RIDER, ssx3_ee::s01::OVERRIDE_00146E98, ssx3_ee::s01::f_00146e98__generated),
+        (fk_be_is_rival_played, PV_BE_IS_RIVAL_PLAYED, BE_IS_RIVAL_PLAYED, ssx3_ee::s01::OVERRIDE_00146150, ssx3_ee::s01::f_00146150__generated),
+        (fk_be_get_rider_char, PV_BE_GET_RIDER_CHAR, BE_GET_RIDER_CHAR, ssx3_ee::s01::OVERRIDE_00147398, ssx3_ee::s01::f_00147398__generated),
+        (fk_be_is_rival_locked, PV_BE_IS_RIVAL_LOCKED, BE_IS_RIVAL_LOCKED, ssx3_ee::s01::OVERRIDE_001464D0, ssx3_ee::s01::f_001464d0__generated),
+        (fk_be_set_rival_played, PV_BE_SET_RIVAL_PLAYED, BE_SET_RIVAL_PLAYED, ssx3_ee::s01::OVERRIDE_00146320, ssx3_ee::s01::f_00146320__generated),
+    }
+
+    /// Script the answer of the callee at `addr`.
+    fn ans(c: &mut Cpu, addr: u32, v: u32) {
+        let slot = FAKED
+            .iter()
+            .position(|a| *a == addr)
+            .expect("a faked callee");
+        c.bus.write32(ANS_TABLE + 4 * slot as u32, v);
+    }
+
+    // --- Fixtures. -------------------------------------------------------------------------------
+
+    /// A machine with the fakes armed, the engine words random and `gp - 0x848` / `gp - 0x84c`
+    /// pointing at the world and the global engine.
+    fn engine(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        noise(c, r, ENGINE, 0x258);
+        put32(c, GAME_GP - GP_WORLD, WORLD);
+        put32(c, GAME_GP - GP_ENGINE, ENGINE_G);
+    }
+
+    /// A list array at `table` with `count` elements (its header word).
+    fn array(c: &mut Cpu, table: u32, count: u32) {
+        put32(c, table - ARRAY_HEADER, count);
+    }
+
+    // --- Tests. ---------------------------------------------------------------------------------
+
+    /// The five setters, each with a random object and value.
+    #[test]
+    fn clear_skip_delay_on_enter_boundary() {
+        run(
+            ssx3_ee::s07::f_00278710__generated,
+            a_clear_skip_delay_on_enter,
+            0x0027_8710,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                args8(c, r, &[ENGINE]);
+            },
+        );
+    }
+
+    #[test]
+    fn clear_skip_delay_on_exit_boundary() {
+        run(
+            ssx3_ee::s07::f_00278718__generated,
+            a_clear_skip_delay_on_exit,
+            0x0027_8718,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                args8(c, r, &[ENGINE]);
+            },
+        );
+    }
+
+    #[test]
+    fn set_skip_delay_boundary() {
+        run(
+            ssx3_ee::s07::f_00278de8__generated,
+            a_set_skip_delay,
+            0x0027_8de8,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                let delay = r.next_u32();
+                args8(c, r, &[ENGINE, delay]);
+            },
+        );
+    }
+
+    #[test]
+    fn cam_set_owner_boundary() {
+        run(
+            ssx3_ee::s07::f_0027d680__generated,
+            a_cam_set_owner,
+            0x0027_d680,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                let owner = r.next_u32();
+                args8(c, r, &[ENGINE, owner]);
+            },
+        );
+    }
+
+    #[test]
+    fn view_set_view_index_boundary() {
+        run(
+            ssx3_ee::s07::f_00281160__generated,
+            a_view_set_view_index,
+            0x0028_1160,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                let index = r.next_u32();
+                args8(c, r, &[ENGINE, index]);
+            },
+        );
+    }
+
+    /// The same array (no transfer, answer 1) and two different ones (the callee called with the
+    /// two entries, `to` and the array base).
+    #[test]
+    fn list_transfer_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00278ff8__generated);
+        store_v0!(t, a_list_transfer);
+        run(o, t, 0x0027_8ff8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let from = pick(r, &[0, 1, 2, 5, 0xffff_ffff]);
+            let to = pick(r, &[from, 0, 3, 7]);
+            args8(c, r, &[ENGINE, from, to]);
+        });
+    }
+
+    /// Both entry-reading wrappers: random list base, index and `a2`/`a3`.
+    #[test]
+    fn list_get_entry_ext_type_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00279178__generated);
+        store_v0!(t, a_list_get_entry_ext_type);
+        run(o, t, 0x0027_9178, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 4, 0xffff_ffff]);
+            args8(c, r, &[ENGINE, index]);
+        });
+    }
+
+    #[test]
+    fn list_get_entry_script_index_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_002791a8__generated);
+        store_v0!(t, a_list_get_entry_script_index);
+        run(o, t, 0x0027_91a8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 4, 0xffff_ffff]);
+            args8(c, r, &[ENGINE, index]);
+        });
+    }
+
+    /// `a1` of the callee is the entry's byte offset.
+    #[test]
+    fn list_is_next_ready_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00279270__generated);
+        store_v0!(t, a_list_is_next_ready);
+        run(o, t, 0x0027_9270, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 4, 0xffff_ffff]);
+            args8(c, r, &[ENGINE, index]);
+        });
+    }
+
+    /// `flag` zero and nonzero (`a2` 0 or 8), random `t0..t2`.
+    #[test]
+    fn aux_list_add_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_002793b8__generated);
+        store_v0!(t, a_aux_list_add);
+        run(o, t, 0x0027_93b8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 4, 0xffff_ffff]);
+            let choice = r.next_u32();
+            let flag = pick(r, &[0, 1, 0x1234]);
+            args8(c, r, &[ENGINE, index, choice, flag]);
+        });
+    }
+
+    /// `flag` zero (mode 0) and nonzero (mode 2).
+    #[test]
+    fn aux_list_prepare_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_002793f8__generated);
+        store_v0!(t, a_aux_list_prepare);
+        run(o, t, 0x0027_93f8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 4, 0xffff_ffff]);
+            let flag = pick(r, &[0, 1, 0x1234]);
+            args8(c, r, &[ENGINE, index, flag]);
+        });
+    }
+
+    #[test]
+    fn aux_list_start_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00279428__generated);
+        store_v0!(t, a_aux_list_start);
+        run(o, t, 0x0027_9428, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 4, 0xffff_ffff]);
+            args8(c, r, &[ENGINE, index]);
+        });
+    }
+
+    #[test]
+    fn aux_list_stop_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00279458__generated);
+        store_v0!(t, a_aux_list_stop);
+        run(o, t, 0x0027_9458, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 4, 0xffff_ffff]);
+            args8(c, r, &[ENGINE, index]);
+        });
+    }
+
+    /// The poll, then the state of the entry (the poll's registers handed on).
+    #[test]
+    fn aux_list_get_state_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_002794e0__generated);
+        store_v0!(t, a_aux_list_get_state);
+        run(o, t, 0x0027_94e0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 4, 0xffff_ffff]);
+            args8(c, r, &[ENGINE, index]);
+        });
+    }
+
+    /// The movie table: no records, a negative count (no search) and 1, 3 or 5 records; the id
+    /// the first, a middle or the last record's, or none (-1).
+    #[test]
+    fn spawn_script_by_id_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_002796b8__generated);
+        store_v0!(t, a_spawn_script_by_id);
+        run(o, t, 0x0027_96b8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            put32(c, ENGINE + E_MOVIES_HDR, MOVIES_HDR);
+            put32(c, ENGINE + E_MOVIES, MOVIES);
+            let count = pick(r, &[0, 1, 3, 5, 5, 0xffff_fffe]);
+            put32(c, MOVIES_HDR, count);
+            for k in 0..5u32 {
+                let rec = MOVIES + k * MOVIE_SIZE;
+                noise(c, r, rec, 3);
+                put32(c, rec + MOVIE_KEY, 0x100 + k);
+            }
+            let id = 0x100 + pick(r, &[0, 1, 2, 3, 4, 9]);
+            args8(c, r, &[ENGINE, id]);
+        });
+    }
+
+    /// The script object of a camera (kind 1, a random view slot), a view (kind 2: the class
+    /// record with a random delta and the callback, answered a random view slot), another kind
+    /// and kind 0; then the removal.
+    #[test]
+    fn v03_boundary() {
+        run(
+            ssx3_ee::s07::f_00279da8__generated,
+            a_v03,
+            0x0027_9da8,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                ans(c, GET_SCRIPT_OBJ, OBJ);
+                noise(c, r, OBJ, 0x20);
+                let kind = pick(r, &[1, 2, 3, 0, 1, 2]);
+                put32(c, OBJ + OBJ_KIND, kind);
+                let slot = pick(r, &[0, 1, 5]);
+                put32(c, OBJ + OBJ_CAM_SLOT, slot);
+                put32(c, OBJ + OBJ_CLASS, OBJ_CLASS_AT);
+                let delta = pick(r, &[0, 8, 0x10, 0xfff8, 0xffe0, 0x7ffc]);
+                c.bus.write16(OBJ_CLASS_AT + CLASS_DELTA, delta as u16);
+                put32(c, OBJ_CLASS_AT + CLASS_CALLBACK, fakes::FAKE);
+                let view = pick(r, &[0, 1, 2, 7]);
+                put32(c, ANS_SEQ, view);
+                let index = r.next_u32();
+                args8(c, r, &[ENGINE, index]);
+            },
+        );
+    }
+
+    /// The slot found (0, 5, the top positive) and not found (negative): the unload with it.
+    #[test]
+    fn unload_script_bank_boundary() {
+        run(
+            ssx3_ee::s07::f_00279888__generated,
+            a_unload_script_bank,
+            0x0027_9888,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                let slot = pick(r, &[0, 5, 0x7fff_ffff, 0xffff_ffff, 0x8000_0000]);
+                ans(c, FIND_BANK_SLOT_BY_ID, slot);
+                let id = r.next_u32();
+                args8(c, r, &[ENGINE, id]);
+            },
+        );
+    }
+
+    /// The view object (an index word, a focus-manager chain behind the world), the sequence
+    /// playing (a nonzero answer: the focus box added, `+0x110` set) and not.
+    #[test]
+    fn view_activate_boundary() {
+        run(
+            ssx3_ee::s07::f_00281370__generated,
+            a_view_activate,
+            0x0028_1370,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                put32(c, WORLD + W_GAME, GAME);
+                put32(c, GAME + GAME_AI, AI);
+                noise(c, r, AI + AI_FOCUS, 1);
+                let playing = pick(r, &[0, 1, 0x1234, 0xffff_ffff]);
+                ans(c, IS_PLAYING_SCRIPT, playing);
+                let flag = pick(r, &[0, 1, 0xdead]);
+                args8(c, r, &[VIEW_OBJ, flag]);
+            },
+        );
+    }
+
+    /// Both list arrays absent or present with 0, 1 or 2 elements (the destructors from the last
+    /// down), the free-list block present or not; random `a1..a3`.
+    #[test]
+    fn shutdown_boundary() {
+        run(
+            ssx3_ee::s07::f_00278590__generated,
+            a_shutdown,
+            0x0027_8590,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                for (field, table) in [(E_LISTS_A, TABLE_A), (E_LISTS_B, TABLE_B)] {
+                    let present = pick(r, &[0, 1, 1]) != 0;
+                    put32(c, ENGINE + field, if present { table } else { 0 });
+                    array(c, table, pick(r, &[0, 1, 2]));
+                }
+                let free = pick(r, &[0, 1]);
+                put32(
+                    c,
+                    ENGINE + E_LISTS_FREE,
+                    if free != 0 { DATA + 0xdd80 } else { 0 },
+                );
+                args8(c, r, &[ENGINE]);
+            },
+        );
+    }
+
+    // --- The race cut-scene queue. ---------------------------------------------------------------
+
+    /// The race fixture: the world chain, the AI with its riders (a rider's sub-object vtable has
+    /// slots 7 and 8 set to fakes with a random delta), two slots, the race record, the ranking,
+    /// the rank-to-AI table and the podium script table, the location record (aligned or not),
+    /// the answers of the virtual calls (the sequence) and of the callees.
+    fn race(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        put32(c, GAME_GP - GP_WORLD, WORLD);
+        put32(c, GAME_GP - GP_ENGINE, ENGINE_G);
+        put32(c, WORLD + W_GAME_MODE_MAN, GMM);
+        put32(c, WORLD + W_GAME, GAME);
+        put32(c, GAME + GAME_VIEW_MAN, VIEW_MAN);
+        put32(c, GAME + GAME_AI, AI);
+        // The last heat usually, one view usually.
+        put32(c, GMM + GMM_LAST_HEAT, pick(r, &[1, 1, 1, 0]));
+        put32(c, VIEW_MAN + VIEW_MAN_COUNT, pick(r, &[1, 1, 1, 2]));
+        // Riders by AI index (also index -1), two slots, the vtables.
+        for k in 0..7u32 {
+            let rider = if k % 2 == 0 { RIDER_A } else { RIDER_B };
+            put32(c, AI + AI_RIDERS - 4 + 4 * k, rider);
+        }
+        put32(c, AI + AI_SLOTS, SLOT_A);
+        put32(c, AI + AI_SLOTS + 4, SLOT_B);
+        put32(c, AI + AI_SLOTS + 8, SLOT_A);
+        put32(c, AI + AI_FIRST, SLOT_A);
+        put32(c, AI + AI_OTHER, SLOT_B);
+        put32(c, SLOT_A + SLOT_RIDER, RIDER_A);
+        put32(c, SLOT_B + SLOT_RIDER, RIDER_B);
+        put32(c, RIDER_A + RIDER_SUB, SUB_VT_A);
+        put32(c, RIDER_B + RIDER_SUB, SUB_VT_B);
+        for vt in [SUB_VT_A, SUB_VT_B] {
+            for slot in [SUB_SLOT_AI_INDEX, SUB_SLOT_HUMAN] {
+                let delta = pick(r, &[0, 8, 0x10, 0xfff8, 0xffe0, 0x7ffc]);
+                c.bus.write16(vt + 8 * slot, delta as u16);
+                put32(c, vt + 8 * slot + 4, fakes::FAKE);
+            }
+        }
+        put32(c, AI + AI_RIDER_COUNT, pick(r, &[0, 1, 3, 6]));
+        put32(c, AI + AI_SLOT_COUNT, pick(r, &[0, 1, 2, 3, 3]));
+        put32(c, AI + AI_FIRST_COUNT, pick(r, &[0, 1, 2]));
+        put32(c, AI + AI_OTHER_COUNT, pick(r, &[0, 1, 2]));
+        // The race record: mode (-1, 0..=5), path (career mostly).
+        let mode = pick(r, &[0, 1, 2, 3, 0, 4, 5, 0xffff_ffff]);
+        c.bus.write8(NEW_RACE + RACE_MODE, mode as u8);
+        c.bus
+            .write8(NEW_RACE + RACE_PATH, pick(r, &[0, 0, 0, 1]) as u8);
+        // The ranking by AI index (the answers of slot 7 are 0..=7), who stands where, the table.
+        for k in 0..8u32 {
+            put32(
+                c,
+                RANKING + 4 * k,
+                pick(r, &[0, 1, 2, 3, 4, 5, 0xffff_ffff]),
+            );
+        }
+        for k in 0..3u32 {
+            put32(
+                c,
+                CHAR_RANK + 4 * k,
+                pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 5]),
+            );
+        }
+        noise(c, r, PODIUM_TABLE, 4);
+        // The virtual calls' answers: small indices and booleans.
+        for k in 0..16u32 {
+            put32(c, ANS_SEQ + 4 * k, pick(r, &[0, 1, 2, 3, 4, 5, 6, 7]));
+        }
+        // The location record, aligned to 8 or only to 4.
+        let loc = LOCATION + pick(r, &[0, 4]);
+        noise(c, r, LOCATION, 0x1c);
+        ans(c, BE_GET_LOCATION, loc);
+        ans(c, BE_GET_HUMAN_RIDER, pick(r, &[0, 1, 2, 9]));
+        ans(
+            c,
+            BE_GET_CHEAT_CHARACTER,
+            pick(r, &[0, 9, 10, 15, 20, 21, 0x1c, 0xffff_ffff]),
+        );
+        ans(c, BE_IS_RIVAL_PLAYED, pick(r, &[0, 0, 1]));
+        ans(c, BE_IS_RIVAL_LOCKED, pick(r, &[0, 0, 1]));
+        ans(c, BE_GET_RIDER_CHAR, pick(r, &[0, 3, 12]));
+    }
+
+    /// Free ride, not the last heat, two views, a negative mode (nothing), a career race with a
+    /// human in the top three (the podium choice: a category from the table by the best human
+    /// rank, the champion's cheat check at rank 0), the rival scenes (played, locked, a cheat
+    /// character: nothing; first or other rider as the rival) and non-career paths. Random
+    /// entry registers. A callee that unwinds is not reached.
+    #[test]
+    fn queue_race_cutscene_boundary() {
+        run(
+            ssx3_ee::s07::f_0027ac60__generated,
+            a_queue_race_cutscene,
+            0x0027_ac60,
+            600,
+            &|c, r, _| {
+                race(c, r);
+                args8(c, r, &[]);
+            },
+        );
+    }
+}
