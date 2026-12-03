@@ -41987,28 +41987,10 @@ pub(crate) mod callee {
         f: ee::s15::fflush,
     };
 
-    /// `int __svfscanf(...)`: the `sscanf` core.
-    pub const SVFSCANF: Callee = Callee {
-        addr: 0x0041_7ab8,
-        f: ee::s15::__svfscanf,
-    };
-
-    /// `double strtod(const char*, char**)` (0x41a7e8).
-    pub const STRTOD: Callee = Callee {
-        addr: 0x0041_a7e8,
-        f: ee::s15::strtod,
-    };
-
     /// `long strtol(const char*, char**, int)` (0x41e9e0).
     pub const STRTOL: Callee = Callee {
         addr: 0x0041_e9e0,
         f: ee::s15::strtol,
-    };
-
-    /// `vfprintf` dispatch (already ported in `game/lib/libc.rs`).
-    pub const VFPRINTF_DISPATCH: Callee = Callee {
-        addr: 0x0041_b658,
-        f: ee::s15::vfprintf_dispatch,
     };
 
     /// `void *_malloc_r(reent*, size_t)` (excluded big function; generated).
@@ -42059,30 +42041,6 @@ pub(crate) mod callee {
         f: ee::s15::__cmpdf2,
     };
 
-    /// `long long __muldi3(...)` (gcc runtime; generated).
-    pub const MULDI3: Callee = Callee {
-        addr: 0x0041_14d0,
-        f: ee::s15::__muldi3,
-    };
-
-    /// `char *ecvt(double, int, int*, int*)` (0x418df8).
-    pub const ECVT: Callee = Callee {
-        addr: 0x0041_8df8,
-        f: ee::s15::ecvt,
-    };
-
-    /// `char *gcvt(double, int, char*)` (0x418e68).
-    pub const GCVT_DISPATCH: Callee = Callee {
-        addr: 0x0041_8e68,
-        f: ee::s15::gcvt,
-    };
-
-    /// `char *vfprintf_StrReverse(char*)` (0x41ae70).
-    pub const STR_REVERSE: Callee = Callee {
-        addr: 0x0041_ae70,
-        f: ee::s15::vfprintf_StrReverse,
-    };
-
     /// `int vfprintf_BufferedWrite(int fd, const char *buf, size_t len, int mode)`
     /// (0x41b550).
     pub const BUFFERED_WRITE: Callee = Callee {
@@ -42112,12 +42070,6 @@ pub(crate) mod callee {
     pub const STD: Callee = Callee {
         addr: 0x0041_ff40,
         f: ee::s15::f_0041ff40,
-    };
-
-    /// `size_t fread_bcopy(void *dst, const void *src, size_t n)` (0x420228).
-    pub const FREAD_BCOPY: Callee = Callee {
-        addr: 0x0042_0228,
-        f: ee::s15::f_00420228,
     };
 
     /// `Bigint *_Balloc(reent*, int)` (generated).
@@ -42278,12 +42230,6 @@ pub(crate) mod callee {
     pub const DECODE_SLEB128: Callee = Callee {
         addr: 0x0041_3b80,
         f: ee::s15::decode_sleb128,
-    };
-
-    /// Frame-table initializer (`frame_init`, 0x414008).
-    pub const FRAME_INIT: Callee = Callee {
-        addr: 0x0041_4008,
-        f: ee::s15::frame_init,
     };
 
     /// `double __adddf3(double, double)` (0x411f18).

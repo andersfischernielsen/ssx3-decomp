@@ -566,11 +566,6 @@ pub(crate) mod callee {
         f: ee::s00::ComputerActorRider_ThinkWipeout,
     };
 
-    pub const VFIPRINTF_R: Callee = Callee {
-        addr: 0x0041_ca70,
-        f: ee::s15::_vfiprintf_r,
-    };
-
     /// `EA_MemSet(block, 0, 8)`: the original calls it through the table.
     pub const EA_MEM_SET: u32 = 0x003e_6448;
 }
