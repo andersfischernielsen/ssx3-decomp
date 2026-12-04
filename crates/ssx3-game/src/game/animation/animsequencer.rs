@@ -217,22 +217,8 @@ pub(crate) mod tests {
 
     use std::ptr::addr_of_mut;
 
-    /// Where the bump allocator fake keeps its next block, and the value the
-    /// plane-check fake stores as `worstCase`.
-    pub(crate) const OC684_BUMP: u32 = OC423_CTRL + 0x100;
-
     #[allow(dead_code)]
     pub(crate) const OC684_WORST: u32 = OC423_CTRL + 0x80;
-
-    pub(crate) fn oc684_w(c: &mut Cpu, addr: u32, v: u32) {
-        c.bus.write32(addr, v);
-    }
-
-    /// Gate on, the scripted result words and the allocator heap start.
-    pub(crate) fn oc684_gate(c: &mut Cpu) {
-        oc684_w(c, OC423_CTRL, OC423_MAGIC);
-        oc684_w(c, OC684_BUMP, DATA + 0x20_0000);
-    }
 
     oc423_fake!(
         oc684_fake_alloc_buf,

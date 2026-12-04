@@ -908,16 +908,6 @@ pub(crate) mod callee {
         f: ee::s08::cPS2MemCard_SetState,
     };
 
-    pub const MENU_SYS_ITEM_CTOR: Callee = Callee {
-        addr: 0x002c_a258,
-        f: ee::s09::MenuSysItem_ctor,
-    };
-
-    pub const MENU_SYS_ITEM_DRAW_ROW_2: Callee = Callee {
-        addr: 0x002c_a988,
-        f: ee::s09::MenuSysItem_DrawRow,
-    };
-
     pub const CUT_SCENE_TRANSITION_SAVE_VIEWPORT: Callee = Callee {
         addr: 0x002e_aa28,
         f: ee::s09::cCutSceneTransitionMan_SaveViewport,
@@ -958,11 +948,6 @@ pub(crate) mod callee {
         f: ee::s12::TexMan_LoadTexture,
     };
 
-    pub const UI_LIST_RESET: Callee = Callee {
-        addr: 0x0039_7930,
-        f: ee::s13::UIList_Reset,
-    };
-
     pub const UI_LIST_PUSH_BACK_2: Callee = Callee {
         addr: 0x0039_7910,
         f: ee::s13::UIList_PushBack,
@@ -1001,11 +986,6 @@ pub(crate) mod callee {
     pub const RIDER_METRIX_FINISH_BOARD_PRESS: Callee = Callee {
         addr: 0x0011_9a38,
         f: ee::s00::RiderMetrix_FinishBoardPress,
-    };
-
-    pub const ALGORITHM_LIST_DTOR: Callee = Callee {
-        addr: 0x0015_c940,
-        f: ee::s01::AlgorithmList_dtor,
     };
 
     pub const CHASE_CAMERA_ALGORITHM_CTOR: Callee = Callee {

@@ -1048,56 +1048,6 @@ pub(crate) mod callee {
         f: ee::s07::Replay_StepFrame,
     };
 
-    pub const C00275498: Callee = Callee {
-        addr: 0x00275498,
-        f: ee::s07::ScriptAnimBankMan_dtor,
-    };
-
-    pub const C002758C0: Callee = Callee {
-        addr: 0x002758c0,
-        f: ee::s07::DataInstanceMan_dtor,
-    };
-
-    pub const C00275B98: Callee = Callee {
-        addr: 0x00275b98,
-        f: ee::s07::DataInstanceMan_AddBigEntries,
-    };
-
-    pub const C00275CF8: Callee = Callee {
-        addr: 0x00275cf8,
-        f: ee::s07::DataInstanceMan_AllocInfo,
-    };
-
-    pub const C00278308: Callee = Callee {
-        addr: 0x00278308,
-        f: ee::s07::ScriptEngine_UnloadMaster,
-    };
-
-    pub const C00278E50: Callee = Callee {
-        addr: 0x00278e50,
-        f: ee::s07::ScriptEngine_ListAddChoice,
-    };
-
-    pub const C00281ED8: Callee = Callee {
-        addr: 0x00281ed8,
-        f: ee::s07::ScriptEngine_ScriptDbDtor,
-    };
-
-    pub const C00283228: Callee = Callee {
-        addr: 0x00283228,
-        f: ee::s07::ScriptObj_dtor,
-    };
-
-    pub const C00283518: Callee = Callee {
-        addr: 0x00283518,
-        f: ee::s07::ScriptSoundBankMan_dtor,
-    };
-
-    pub const C002837C8: Callee = Callee {
-        addr: 0x002837c8,
-        f: ee::s07::ScriptMovie_dtor,
-    };
-
     pub const C0028BB10: Callee = Callee {
         addr: 0x0028bb10,
         f: ee::s07::SndBankMan_dtor,

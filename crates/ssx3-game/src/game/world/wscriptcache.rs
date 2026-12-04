@@ -541,11 +541,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::wscript::wscriptman::callee::AV_PLAYER_INIT;
 
-    pub const SCRIPT_SOUND_BANK_MAN_FIND_BANK: Callee = Callee {
-        addr: 0x0028_36d8,
-        f: ee::s07::f_002836d8,
-    };
-
     pub const SSX_AUDIO_SYSTEM_PAUSE: Callee = Callee {
         addr: 0x0029_ce28,
         f: ee::s08::f_0029ce28,
@@ -589,16 +584,6 @@ pub(crate) mod callee {
     pub const CUT_SCENE_TRANSITION_MAN_INIT: Callee = Callee {
         addr: 0x002e_aa28,
         f: ee::s09::f_002eaa28,
-    };
-
-    pub const WSCRIPT_MAN_COLLECT_SET_GET_COUNT: Callee = Callee {
-        addr: 0x0030_c468,
-        f: ee::s10::f_0030c468,
-    };
-
-    pub const WSCRIPT_MAN_COLLECT_SET_ADD_ITEMS: Callee = Callee {
-        addr: 0x0030_c4a8,
-        f: ee::s10::f_0030c4a8,
     };
 
     pub const SPRINTF_2: Callee = Callee {
@@ -669,11 +654,6 @@ pub(crate) mod callee {
     pub const BE_SCORE_INT_GET_HIGH_SCORE_TABLE: Callee = Callee {
         addr: 0x0014_ab20,
         f: ee::s01::f_0014ab20,
-    };
-
-    pub const CHASE_CAMERA_ALGORITHM_CTOR_2: Callee = Callee {
-        addr: 0x0016_2318,
-        f: ee::s01::f_00162318,
     };
 
     pub const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: Callee = Callee {

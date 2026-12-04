@@ -1243,46 +1243,6 @@ pub(crate) mod callee {
         f: ee::s07::cVoipMan_dtor,
     };
 
-    pub const SCRIPT_LIST_GET_PLAY_STATUS: Callee = Callee {
-        addr: 0x0027_6bd8,
-        f: ee::s07::ScriptList_GetPlayStatus,
-    };
-
-    pub const SCRIPT_LIST_COUNT: Callee = Callee {
-        addr: 0x0027_6ca8,
-        f: ee::s07::ScriptList_Count,
-    };
-
-    pub const SCRIPT_ENGINE_CHOOSE_SCRIPT: Callee = Callee {
-        addr: 0x0027_b0c0,
-        f: ee::s07::ScriptEngine_ChooseScript,
-    };
-
-    pub const SCRIPT_ENGINE_GET_PROCESS: Callee = Callee {
-        addr: 0x0028_2cb0,
-        f: ee::s07::ScriptEngine_GetProcess,
-    };
-
-    pub const IN_SEQ_CHANNEL_SET_LISTENER: Callee = Callee {
-        addr: 0x0027_4240,
-        f: ee::s07::InSeq_ChannelSetListener,
-    };
-
-    pub const IN_SEQ_INSTANCE_PAUSE: Callee = Callee {
-        addr: 0x0027_49e8,
-        f: ee::s07::InSeq_InstancePause,
-    };
-
-    pub const IN_SEQ_INSTANCE_RESUME: Callee = Callee {
-        addr: 0x0027_4a08,
-        f: ee::s07::InSeq_InstanceResume,
-    };
-
-    pub const SCRIPT_CMD_QUEUE_CLEAR: Callee = Callee {
-        addr: 0x0028_3c20,
-        f: ee::s07::ScriptCmdQueue_Clear,
-    };
-
     pub const SND_BANK_UNLOAD: Callee = Callee {
         addr: 0x0028_b528,
         f: ee::s07::SndBank_Unload,
@@ -1334,8 +1294,6 @@ pub(crate) mod callee {
 
     pub const STRCPY_2: u32 = 0x0041_66f4;
 
-    pub const SECTION_MAN_GET_WORLD_SECTION_INDEX: u32 = 0x0022_e0c8;
-
     pub const LOBBY_LIST_COUNT: Callee = Callee {
         addr: 0x003e_e550,
         f: ee::s14::Lobby_ListGetCount,
@@ -1386,24 +1344,9 @@ pub(crate) mod callee {
         f: ee::s07::BuddyMan_CountMessagesFromAt,
     };
 
-    pub const INSEQ_GET_INSTANCE: Callee = Callee {
-        addr: 0x0027_2cc0,
-        f: ee::s07::InSeq_GetInstance,
-    };
-
-    pub const INSEQ_INSTANCE_START: Callee = Callee {
-        addr: 0x0027_4830,
-        f: ee::s07::InSeq_InstanceStart,
-    };
-
     pub const SCRIPT_LIST_ADD: Callee = Callee {
         addr: 0x0027_5dd8,
         f: ee::s07::ScriptList_Add,
-    };
-
-    pub const SCRIPT_LIST_SKIP: Callee = Callee {
-        addr: 0x0027_66d0,
-        f: ee::s07::ScriptList_Skip,
     };
 
     pub const SSX_AUDIO_GET_CHANNEL_VOLUME: Callee = Callee {
@@ -1506,11 +1449,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0014dd58,
     };
 
-    pub const GAME_CAMERA_SET_CONTROLLER: Callee = Callee {
-        addr: 0x0015_dfd8,
-        f: ee::s01::f_0015dfd8,
-    };
-
     pub const LOBBY_MENU_ON_LOBBY_EVENT: Callee = Callee {
         addr: 0x0017_d6f0,
         f: ee::s02::f_0017d6f0,
@@ -1519,11 +1457,6 @@ pub(crate) mod callee {
     pub const LOBBY_MAN_FORWARD_EVENT_TO_UI: Callee = Callee {
         addr: 0x0025_9230,
         f: ee::s06::f_00259230,
-    };
-
-    pub const CAMERA_TRIGGER_MAN_UPDATE_TRIGGERS: Callee = Callee {
-        addr: 0x0016_d1b8,
-        f: ee::s02::f_0016d1b8,
     };
 
     pub const VID_ENGINE_PLAYER_DTOR: Callee = Callee {
@@ -1564,21 +1497,6 @@ pub(crate) mod callee {
     pub const VOIP_RPC_SET_PARAMS: Callee = Callee {
         addr: 0x003f_6c10,
         f: ee::s14::f_003f6c10,
-    };
-
-    pub const REPLAY_SET_STATE: Callee = Callee {
-        addr: 0x0026_f4a0,
-        f: ee::s07::f_0026f4a0,
-    };
-
-    pub const REPLAY_HIGHLIGHT_SLOT_CLEAR: Callee = Callee {
-        addr: 0x0026_e800,
-        f: ee::s07::f_0026e800,
-    };
-
-    pub const REPLAY_SAVE_EMIT: Callee = Callee {
-        addr: 0x0027_1058,
-        f: ee::s07::f_00271058,
     };
 
     pub const MC_MANAGER_REQUEST_CARD_INFO: Callee = Callee {
@@ -1666,11 +1584,6 @@ pub(crate) mod callee {
         f: ee::s07::cVoipMan_Stop,
     };
 
-    pub const REPLAY_CACHE_FREE: Callee = Callee {
-        addr: 0x0026_d130,
-        f: ee::s07::ReplayCache_Free,
-    };
-
     pub const REPLAY_RESTORE_SNAPSHOT: Callee = Callee {
         addr: 0x0026_db88,
         f: ee::s07::Replay_RestoreSnapshot,
@@ -1681,66 +1594,6 @@ pub(crate) mod callee {
         f: ee::s07::Replay_FreeSnapshot,
     };
 
-    pub const REPLAY_END_PLAYBACK: Callee = Callee {
-        addr: 0x0026_f980,
-        f: ee::s07::Replay_EndPlayback,
-    };
-
-    pub const IN_SEQ_CHANNEL_RELEASE: Callee = Callee {
-        addr: 0x0027_3a00,
-        f: ee::s07::InSeq_ChannelRelease,
-    };
-
-    pub const IN_SEQ_HEAP_DELETE: Callee = Callee {
-        addr: 0x0027_24e8,
-        f: ee::s07::InSeq_HeapDelete,
-    };
-
-    pub const SCRIPT_ANIM_BANK_MAN_FIND_BANK: Callee = Callee {
-        addr: 0x0027_5718,
-        f: ee::s07::ScriptAnimBankMan_FindBank,
-    };
-
-    pub const SCRIPT_ENGINE_POLL_ASYNC_LOADS_2: Callee = Callee {
-        addr: 0x0027_8918,
-        f: ee::s07::ScriptEngine_PollAsyncLoads,
-    };
-
-    pub const SCRIPT_ENGINE_IS_BANK_SLOT_LOADED: Callee = Callee {
-        addr: 0x0027_bf50,
-        f: ee::s07::ScriptEngine_IsBankSlotLoaded,
-    };
-
-    pub const SCRIPT_LIST_IS_CURRENT_SKIPPABLE: Callee = Callee {
-        addr: 0x0027_70c0,
-        f: ee::s07::ScriptList_IsCurrentSkippable,
-    };
-
-    pub const SCRIPT_LIST_GET_STATE: Callee = Callee {
-        addr: 0x0027_6b98,
-        f: ee::s07::ScriptList_GetState,
-    };
-
-    pub const SCRIPT_LIST_GET_FIELD_B0: Callee = Callee {
-        addr: 0x0027_72b8,
-        f: ee::s07::ScriptList_GetFieldB0,
-    };
-
-    pub const SCRIPT_LIST_IS_PLAYING_SCRIPT: Callee = Callee {
-        addr: 0x0027_71c8,
-        f: ee::s07::ScriptList_IsPlayingScript,
-    };
-
-    pub const SCRIPT_ENGINE_FIND_BANK_SLOT_BY_ID: Callee = Callee {
-        addr: 0x0027_b578,
-        f: ee::s07::ScriptEngine_FindBankSlotById,
-    };
-
-    pub const SCRIPT_ENGINE_CANCEL_BANK_LOAD: Callee = Callee {
-        addr: 0x0027_b4b8,
-        f: ee::s07::ScriptEngine_CancelBankLoad,
-    };
-
     // Called through the function table (`call_indirect` in the original).
     pub const UI_STATE_CTOR_2: u32 = 0x0039_e2a0;
 
@@ -1748,13 +1601,9 @@ pub(crate) mod callee {
 
     pub const UI_LIST_CLOSE_ALL_POPUPS: u32 = 0x0039_f698;
 
-    pub const EA_MEM_FREE_2: u32 = 0x0031_7e98;
-
     pub const FEMODULE_SET_PREVIEW_VISIBLE: u32 = 0x001a_0570;
 
     pub const SSX_APP_START_FE_MODULE: u32 = 0x0022_8238;
-
-    pub const LOC_STRING_TABLE_DTOR: u32 = 0x002c_6d70;
 
     pub const BENEW_PLAYER_INT_IS_MESSAGE_FLAG_SET: u32 = 0x0014_7980;
 
@@ -1770,8 +1619,6 @@ pub(crate) mod callee {
 
     pub const MENU_SYS_EVENT: u32 = 0x0020_ab50;
 
-    pub const REPLAY_STREAM_WRITE: u32 = 0x003e_6574;
-
     pub const LOBBY_MAN_REQUEST_FREE: u32 = 0x003e_81c8;
 
     pub const LOBBY_API_ADD_REQUEST: u32 = 0x003e_8b10;
@@ -1781,8 +1628,6 @@ pub(crate) mod callee {
     pub const VOIP_RPC_DISABLE_VOICE: u32 = 0x003f_6b50;
 
     pub const VID_ENGINE_PLAYER_REQUEST: u32 = 0x003e_7218;
-
-    pub const APP_SOMETHING: u32 = 0x0011_73b8;
 
     pub const MEMITTER_FREE_DATA: Callee = Callee {
         addr: 0x0037_15b0,
@@ -1807,11 +1652,6 @@ pub(crate) mod callee {
     pub const RCMP_FRAME_NUMBER: Callee = Callee {
         addr: 0x003b_0580,
         f: ee::s13::f_003b0580,
-    };
-
-    pub const CAM_CONTROLLER_SET_ALGORITHM: Callee = Callee {
-        addr: 0x0015_cf28,
-        f: ee::s01::f_0015cf28,
     };
 
     pub const FE_STATE_ON_ACTIVATE_2: Callee = Callee {
@@ -1914,61 +1754,6 @@ pub(crate) mod callee {
         f: ee::s07::f_00264e50,
     };
 
-    pub const SCRIPT_LIST_IS_PLAYING_SCRIPT_2: Callee = Callee {
-        addr: 0x0027_71c8,
-        f: ee::s07::f_002771c8,
-    };
-
-    pub const SCRIPT_DATA_GET_INFO_2: Callee = Callee {
-        addr: 0x0027_c070,
-        f: ee::s07::f_0027c070,
-    };
-
-    pub const SCRIPT_ENGINE_DESTROY_SCRIPT_DATABASE: Callee = Callee {
-        addr: 0x0028_2020,
-        f: ee::s07::f_00282020,
-    };
-
-    pub const SCRIPT_ENGINE_REMOVE_ALL_SCRIPT_OBJS: Callee = Callee {
-        addr: 0x0027_d050,
-        f: ee::s07::f_0027d050,
-    };
-
-    pub const SCRIPT_ENGINE_GET_INSTANCE_SCRIPT_2: Callee = Callee {
-        addr: 0x0027_a668,
-        f: ee::s07::f_0027a668,
-    };
-
-    pub const SCRIPT_MOVIE_STOP: Callee = Callee {
-        addr: 0x0028_3818,
-        f: ee::s07::f_00283818,
-    };
-
-    pub const REPLAY_HIGHLIGHT_SLOT_CLEAR_2: Callee = Callee {
-        addr: 0x0026_e800,
-        f: ee::s07::f_0026e800,
-    };
-
-    pub const INSEQ_SPAN_TRACK_STOP: Callee = Callee {
-        addr: 0x0027_2ec0,
-        f: ee::s07::f_00272ec0,
-    };
-
-    pub const INSEQ_EVENT_TRACK_STOP: Callee = Callee {
-        addr: 0x0027_32c8,
-        f: ee::s07::f_002732c8,
-    };
-
-    pub const INSEQ_RAMP_TRACK_STOP: Callee = Callee {
-        addr: 0x0027_3630,
-        f: ee::s07::f_00273630,
-    };
-
-    pub const INSEQ_HEAP_DELETE: Callee = Callee {
-        addr: 0x0027_24e8,
-        f: ee::s07::f_002724e8,
-    };
-
     pub const EA_MEM_FREE_3: u32 = 0x0031_7e98;
 
     pub const FLOAT_TO_UINT: u32 = 0x0041_39f8;
@@ -1989,8 +1774,6 @@ pub(crate) mod callee {
 
     pub const FE_STATE_UPDATE_BUTTONS_TEXT: u32 = 0x0019_8340;
 
-    pub const MESSAGE_CENTER_MESSAGE: u32 = 0x002e_f378;
-
     pub const AUDIO_APPLY_OUTPUT_MODE: u32 = 0x002b_3a70;
 
     pub const SOUND_PLAYER_SET_BY_INDEX: u32 = 0x0025_34a8;
@@ -2006,8 +1789,6 @@ pub(crate) mod callee {
     pub const CBXSTRING_CTOR: u32 = 0x0031_8260;
 
     pub const KEYBOARD_POPUP_SHOW: u32 = 0x0020_ab50;
-
-    pub const MEMORY_FREE: u32 = 0x0025_23a8;
 
     pub const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
 
@@ -2082,10 +1863,6 @@ pub(crate) mod callee {
     };
 
     // s06
-    pub const MC_MANAGER_END_OPERATION_2: Callee = Callee {
-        addr: 0x0023_ea30,
-        f: ee::s06::f_0023ea30,
-    };
 
     pub const BUDDY_MAN_SET_PRESENCE_ADDR: u32 = 0x0026_2768;
 
@@ -2098,26 +1875,6 @@ pub(crate) mod callee {
     pub const BUDDY_MAN_GET_ROSTER_COUNT: Callee = Callee {
         addr: 0x0026_2598,
         f: ee::s07::f_00262598,
-    };
-
-    pub const SCRIPT_LIST_STOP: Callee = Callee {
-        addr: 0x0027_6868,
-        f: ee::s07::f_00276868,
-    };
-
-    pub const SCRIPT_OBJ_CAM_SET_OWNER: Callee = Callee {
-        addr: 0x0027_d680,
-        f: ee::s07::f_0027d680,
-    };
-
-    pub const SCRIPT_ENGINE_OBJ_TABLE_CTOR: Callee = Callee {
-        addr: 0x0027_cdd0,
-        f: ee::s07::f_0027cdd0,
-    };
-
-    pub const SCRIPT_ENGINE_RESET_PROCESS_TABLE: Callee = Callee {
-        addr: 0x0028_28b8,
-        f: ee::s07::f_002828b8,
     };
 
     pub const SND_BANK_UNLOAD_2: Callee = Callee {
@@ -2133,16 +1890,6 @@ pub(crate) mod callee {
     pub const SND_BANK_FREE_MEMORY_2: Callee = Callee {
         addr: 0x0028_b650,
         f: ee::s07::f_0028b650,
-    };
-
-    pub const REPLAY_RECORD_SNAPSHOT: Callee = Callee {
-        addr: 0x0026_d760,
-        f: ee::s07::f_0026d760,
-    };
-
-    pub const REPLAY_ADD_SNAPSHOT: Callee = Callee {
-        addr: 0x0026_d740,
-        f: ee::s07::f_0026d740,
     };
 
     // s08
@@ -2187,15 +1934,6 @@ pub(crate) mod callee {
     };
 
     // s09
-    pub const MENU_SYS_PAGE_SELECT_NEXT: Callee = Callee {
-        addr: 0x002c_ab08,
-        f: ee::s09::f_002cab08,
-    };
-
-    pub const MENU_SYS_ITEM_MEASURE_ROW: Callee = Callee {
-        addr: 0x002c_a4c8,
-        f: ee::s09::f_002ca4c8,
-    };
 
     pub const SNOW_BOX_RESET: Callee = Callee {
         addr: 0x002e_4f10,
@@ -2264,8 +2002,6 @@ pub(crate) mod callee {
     pub const SPRINTF_2: u32 = 0x0041_7828;
 
     pub const UI_OBJECT_SHOW_CLAMP_ALPHA_HALF: u32 = 0x0019_4498;
-
-    pub const C_LUNO_TABLE_DTOR: u32 = 0x0022_4df0;
 
     pub const STR_HASH_4: Callee = Callee {
         addr: 0x0031_7670,

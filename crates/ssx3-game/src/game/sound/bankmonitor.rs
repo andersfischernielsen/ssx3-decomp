@@ -1026,8 +1026,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::dirtysock::tagsunk::callee::BANK_MONITOR_INSTANCE_RESET;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::BANK_MONITOR_INSTANCE_RESUME;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::BE_LIBRARY_GET_INTERFACE_2 as BE_LIBRARY_GET_INTERFACE;
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::EATIMER_REMOVE_CALLBACK;
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::PATH_PLAT_REFRESH_STATUS;
@@ -1115,11 +1113,6 @@ pub(crate) mod callee {
         f: ee::s06::f_00233aa0,
     };
 
-    pub const PS2_MEMCARD_CREATE: Callee = Callee {
-        addr: 0x002c_22c8,
-        f: ee::s08::f_002c22c8,
-    };
-
     pub const LOBBY_LIST_GET_AT: Callee = Callee {
         addr: 0x003e_e560,
         f: ee::s14::f_003ee560,
@@ -1160,44 +1153,9 @@ pub(crate) mod callee {
         f: ee::s07::f_0026ba88,
     };
 
-    pub const SCRIPT_LIST_ADD_CHOICE: Callee = Callee {
-        addr: 0x0027_5ed0,
-        f: ee::s07::f_00275ed0,
-    };
-
-    pub const SCRIPT_ENGINE_POLL_ASYNC_LOADS: Callee = Callee {
-        addr: 0x0027_8918,
-        f: ee::s07::f_00278918,
-    };
-
-    pub const SSX_AUDIO_SYSTEM_GET_INSTANCE: Callee = Callee {
-        addr: 0x0028_b180,
-        f: ee::s07::f_0028b180,
-    };
-
-    pub const SSX_AUDIO_SYSTEM_END_SCRIPT_MUSIC: Callee = Callee {
-        addr: 0x0028_e888,
-        f: ee::s07::f_0028e888,
-    };
-
-    pub const WORLD_PAINTER_SET_SCRIPT_SURFACE_MODE: Callee = Callee {
-        addr: 0x002e_f368,
-        f: ee::s09::f_002ef368,
-    };
-
-    pub const SCRIPT_BINDING_CTOR: Callee = Callee {
-        addr: 0x0028_2f60,
-        f: ee::s07::f_00282f60,
-    };
-
     pub const SCRIPT_ENGINE_GET_INSTANCE: Callee = Callee {
         addr: 0x0027_d2e8,
         f: ee::s07::f_0027d2e8,
-    };
-
-    pub const SND_BANK_MAN_UNLOAD_MEMORY_BANK: Callee = Callee {
-        addr: 0x0028_be90,
-        f: ee::s07::f_0028be90,
     };
 
     pub const MUSIC_PLAYER_GET_SONG_TAG: Callee = Callee {
@@ -1233,36 +1191,6 @@ pub(crate) mod callee {
     pub const USTR_TO_ASCII: Callee = Callee {
         addr: 0x002c_2580,
         f: ee::s08::f_002c2580,
-    };
-
-    pub const MENU_SYS_ITEM_DRAW_ROW: Callee = Callee {
-        addr: 0x002c_a988,
-        f: ee::s09::f_002ca988,
-    };
-
-    pub const WSCRIPT_MAN_CALL_TASK_FUNC: Callee = Callee {
-        addr: 0x0030_ada8,
-        f: ee::s10::f_0030ada8,
-    };
-
-    pub const WSCRIPT_PROCESS_LIST_REMOVE: Callee = Callee {
-        addr: 0x0030_b2d0,
-        f: ee::s10::f_0030b2d0,
-    };
-
-    pub const WSCRIPT_PROCESS_LIST_PUSH_FRONT: Callee = Callee {
-        addr: 0x0030_b260,
-        f: ee::s10::f_0030b260,
-    };
-
-    pub const BE_LIBRARY_GET_INSTANCE_3: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::f_0014dc80,
-    };
-
-    pub const BE_MISSION_INT_GET_COLLECTED_COUNT: Callee = Callee {
-        addr: 0x0015_3498,
-        f: ee::s01::f_00153498,
     };
 
     pub const CROWD_MAN3D_GROUP_CREATE_MESHES: Callee = Callee {
