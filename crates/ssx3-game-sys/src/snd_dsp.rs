@@ -15,14 +15,10 @@
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! callee-saved spills, the scratch registers (`f1`..`f19`, VU0 `vf` registers, `at`, `v1`, ...)
 //! the old bodies left behind, and the `FCC` bit the compares left.
-//!
-//! Left register-level: `SND_DspResample_Process` (0x3cb540): the non-unity-rate half is
-//! hand-written MMI/VU0 code that reads `s0`, `s1`, `s2`, `t7` as pointers its caller sets up
-//! outside the ABI.
 
 use crate::abi::{arg, div, farg, mult, ret, set_fret, set_ret};
 use crate::call::{gcall, Unwound};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -438,9 +434,190 @@ pub fn sinf(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
 
 // --- DSP stages. -----------------------------------------------------------------------------------
 
+/// The resampler stage (`SND_DspResample`): the step per output sample (16.16; `0x10000` passes
+/// the input through), the fractional read position, the started flag, how many of the four
+/// frame samples were taken, and the last four input samples (the next block's look-back).
+const RS_STEP: u32 = 0x1c;
+const RS_POS: u32 = 0x20;
+const RS_STARTED: u32 = 0x24;
+const RS_TAKEN: u32 = 0x26;
+const RS_FRAME: u32 = 0x28;
+/// The step that passes the input through (one input sample per output sample, 16.16).
+const RS_UNITY: u32 = 0x1_0000;
+/// Outputs per block of the interpolating loop (the old body's four VU0 quads).
+const RS_BLOCK: u32 = 16;
+/// `1 / 65536` (VU0 `vf1.x` in the old body): a 16-bit fraction to `[0, 1)`.
+const RS_FRACTION: u32 = 0x3780_0000;
+
+/// The upstream stage of `o` called as the resampler calls it: `(stage, a1, a2, a3)` with the
+/// channel byte in `t0`; `None` without an upstream stage.
+fn resample_upstream(c: &mut Cpu, o: u32, a1: u32, a2: u32, a3: u32) -> R<Option<i32>> {
+    let stage = lw(c, o.wrapping_add(DSP_UPSTREAM));
+    if stage == 0 {
+        return Ok(None);
+    }
+    let method = lw(c, stage);
+    c.g[T0][0] = c.lbu(o.wrapping_add(DSP_CHANNEL));
+    Ok(Some(gcall(c, method, [stage, a1, a2, a3])? as i32))
+}
+
+/// The end of the input (an upstream result `<= 0`): the stage counts as started, its frame is
+/// cleared, the result goes back as it is.
+fn resample_ended(c: &mut Cpu, o: u32, r: i32) -> u32 {
+    if lh(c, o.wrapping_add(RS_STARTED)) == 0 {
+        sh(c, o.wrapping_add(RS_STARTED), 1);
+    }
+    for k in 0..4 {
+        sw(c, o.wrapping_add(RS_FRAME + 4 * k), 0);
+    }
+    r as u32
+}
+
+/// Copy the four words at `src` to the stage's frame.
+fn resample_keep_frame(c: &mut Cpu, o: u32, src: u32) {
+    for k in 0..4 {
+        let v = lw(c, src.wrapping_add(4 * k));
+        sw(c, o.wrapping_add(RS_FRAME + 4 * k), v);
+    }
+}
+
+/// `int SND_DspResample_Process(SND_DspResample *o, int n, float *in, float *out)` (0x3cb540):
+/// the DSP chain's sample-rate stage, `n` output samples.
+///
+/// At step `0x10000` the upstream stage writes straight to `out`: before it, the frame samples
+/// not yet taken (`4 - taken`) go first (once started), or the request grows by them (first
+/// call); afterwards the last four samples become the frame. Otherwise the upstream stage fills
+/// `in` after the frame's four samples (or `taken` zeros on the first call) with the
+/// `(step * n + pos) >> 16` samples needed, and each output is the linear interpolation
+/// `x0 + (x1 - x0) * frac / 65536` between the two samples around its 16.16 position, computed
+/// with VU0 float rules 16 at a time; the position's fraction and the four samples from its
+/// integer part on are kept.
+///
+/// The block loop needs `n` to be a positive multiple of 16 (every caller asks for whole
+/// blocks). The old loop ends on a pointer compare and never ends otherwise, writing on through
+/// memory; here that halts the machine with a message instead (the one exit that differs from
+/// the old body).
+///
+/// Returns `n`, or the upstream's result when it is `<= 0` (the input ended). The old body is
+/// hand-written MMI/VU0 code; it reads no register its caller does not pass (`s0`..`s7`, `t6`..`t9`
+/// are its scratch, written before they are read). Not reproduced: its scratch GPRs, `vf1`..`vf13`
+/// (the sound pass saves and restores VU0 around the mix), `SA`, `HI`/`LO`, the stack frame.
+pub fn dsp_resample_process(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32) -> R<u32> {
+    let step = lw(c, o.wrapping_add(RS_STEP));
+    if step == RS_UNITY {
+        return resample_pass_through(c, o, n, input, out);
+    }
+    let pos = lw(c, o.wrapping_add(RS_POS));
+    let mut need = ((step as i32).wrapping_mul(n as i32) as u32).wrapping_add(pos) >> 16;
+    let mut cur = input;
+    if lh(c, o.wrapping_add(RS_STARTED)) != 0 {
+        for k in 0..4 {
+            let v = lw(c, o.wrapping_add(RS_FRAME + 4 * k));
+            sw(c, cur.wrapping_add(4 * k), v);
+        }
+        cur = cur.wrapping_add(16);
+    } else {
+        let taken = lh(c, o.wrapping_add(RS_TAKEN));
+        need = need.wrapping_add(4).wrapping_sub(taken as u32);
+        // `in` is the caller's buffer, apart from the stage object: `taken` is read once.
+        for _ in 0..taken {
+            sw(c, cur, 0);
+            cur = cur.wrapping_add(4);
+        }
+    }
+    if (need as i32) > 0 {
+        if let Some(r) = resample_upstream(c, o, need, out, cur)? {
+            if r <= 0 {
+                return Ok(resample_ended(c, o, r));
+            }
+        }
+    }
+    // The samples start `4 - taken` before the cursor (the frame's untaken ones).
+    if lh(c, o.wrapping_add(RS_STARTED)) == 0 {
+        sh(c, o.wrapping_add(RS_STARTED), 1);
+    } else {
+        let taken = lh(c, o.wrapping_add(RS_TAKEN));
+        cur = cur.wrapping_sub((4i32.wrapping_sub(taken) as u32) << 2);
+    }
+
+    if (n as i32) <= 0 || !n.is_multiple_of(RS_BLOCK) {
+        return Err(stuck_halt(
+            c,
+            "SND_DspResample_Process: the output count is not a positive multiple of 16 \
+             (the old block loop never ends)",
+        ));
+    }
+    // RS_BLOCK outputs per block: positions pos + step * m, m = 0..RS_BLOCK.
+    let step = lw(c, o.wrapping_add(RS_STEP));
+    let mut pos = lw(c, o.wrapping_add(RS_POS));
+    let end = out.wrapping_add(n << 2);
+    let scale = VuF32(RS_FRACTION);
+    let mut at = out;
+    loop {
+        // All of a block's outputs are computed before any is stored, as the old body loads
+        // its 16 inputs before its `sqc2`s: `out` may be the input buffer.
+        let mut y = [0u32; RS_BLOCK as usize];
+        for (m, y) in y.iter_mut().enumerate() {
+            let p = pos.wrapping_add(step.wrapping_mul(m as u32));
+            let t = VuF32(float::from_fixed((p & 0xffff) as i32, 0)) * scale;
+            let src = cur.wrapping_add((p >> 16) << 2);
+            let x0 = VuF32(lw(c, src));
+            let x1 = VuF32(lw(c, src.wrapping_add(4)));
+            *y = ((x1 - x0) * t + x0).0;
+        }
+        for (m, y) in y.iter().enumerate() {
+            sw(c, at.wrapping_add(4 * m as u32), *y);
+        }
+        pos = pos.wrapping_add(step.wrapping_mul(RS_BLOCK));
+        at = at.wrapping_add(4 * RS_BLOCK);
+        if at == end {
+            break;
+        }
+    }
+    let taken = lh(c, o.wrapping_add(RS_TAKEN));
+    let src = cur.wrapping_add(((pos >> 16).wrapping_sub(taken as u32)) << 2);
+    resample_keep_frame(c, o, src);
+    sw(c, o.wrapping_add(RS_POS), pos & 0xffff);
+    Ok(n)
+}
+
+/// [`dsp_resample_process`] at step [`RS_UNITY`].
+fn resample_pass_through(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32) -> R<u32> {
+    let mut at = out;
+    let mut count = n;
+    if lh(c, o.wrapping_add(RS_STARTED)) != 0 {
+        // `out` is the caller's buffer, apart from the stage object: `taken` is read once.
+        let taken = lh(c, o.wrapping_add(RS_TAKEN));
+        for k in taken..4 {
+            let v = lw(c, o.wrapping_add(RS_FRAME).wrapping_add((k as u32) << 2));
+            sw(c, at, v);
+            at = at.wrapping_add(4);
+        }
+    } else {
+        let taken = lh(c, o.wrapping_add(RS_TAKEN));
+        count = n.wrapping_add(4).wrapping_sub(taken as u32);
+    }
+    let r = match resample_upstream(c, o, count, input, at)? {
+        Some(r) => r,
+        None => n as i32,
+    };
+    if r <= 0 {
+        return Ok(resample_ended(c, o, r));
+    }
+    let src = if lh(c, o.wrapping_add(RS_STARTED)) != 0 {
+        at.wrapping_add(n << 2).wrapping_sub(0x10)
+    } else {
+        let taken = lh(c, o.wrapping_add(RS_TAKEN));
+        sh(c, o.wrapping_add(RS_STARTED), 1);
+        at.wrapping_add((n.wrapping_sub(taken as u32)) << 2)
+    };
+    resample_keep_frame(c, o, src);
+    Ok(n)
+}
+
 /// `void SND_DspResample_SetRate(SND_DspResample* r, int rate)` (0x3cb538): store the rate.
 pub fn dsp_resample_set_rate(c: &mut Cpu, r: u32, rate: u32) {
-    sw(c, r.wrapping_add(0x1c), rate);
+    sw(c, r.wrapping_add(RS_STEP), rate);
 }
 
 /// `void SND_DspResample_Init(SND_DspResample* self)` (0x3cbb28): install the process method and
@@ -737,6 +914,12 @@ fn a_dsp_resample_set_rate(c: &mut Cpu) {
 fn a_dsp_clip16_process(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = dsp_clip16_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r);
+}
+
+fn a_dsp_resample_process(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dsp_resample_process(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     done(c, ra, r);
 }
 
@@ -2952,6 +3135,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "SND_DspResample_SetRate",
     ),
     (0x003c_a6a8, a_dsp_clip16_process, "SND_DspClip16_Process"),
+    (
+        0x003c_b540,
+        a_dsp_resample_process,
+        "SND_DspResample_Process",
+    ),
     (0x003c_7828, a_mix_add_ramp16, "SND_MixAddRamp16"),
     (0x003b_5f98, a_fire_events, "SND_FireEvents"),
     (0x003c_7600, a_mix_declick16, "SND_MixDeclick16"),
@@ -3545,6 +3733,90 @@ mod tests {
             fill(c, r, out, 0x40);
             args(c, &[obj, count, input, out]);
         });
+    }
+
+    /// `SND_DspResample_Process`: pass-through (step `0x10000`) and resampling steps from a
+    /// quarter to twice the rate; started or not, 0..4 frame samples taken; no upstream stage, a
+    /// faked one (a positive count, or -1: the input ended), or a real leaf answering 0; counts
+    /// 16..128; samples in range, edge patterns and raw bits. The machine's registers are
+    /// scrambled, `s0`..`s2` and `t7` included: the old body reads none of them before writing.
+    #[test]
+    fn dsp_resample_process_boundary() {
+        store_v0!(o, ee::s14::f_003cb540__generated);
+        store_v0!(t, a_dsp_resample_process);
+        run(o, t, 0x003c_b540, 480, &|c, r, seed| {
+            let obj = DATA;
+            let stage = DATA + 0x100;
+            let input = DATA + 0x1000;
+            let out = DATA + 0x3000;
+            let upstream = seed % 5;
+            c.bus
+                .write32(obj + DSP_UPSTREAM, if upstream == 0 { 0 } else { stage });
+            c.bus.write8(obj + DSP_CHANNEL, r.next_u32() as u8);
+            c.bus
+                .write32(stage, if upstream == 1 { LEAF_ZERO } else { FAKE });
+            if upstream == 2 {
+                c.bus.write32(fakes::LOG_RESULTS, 0xffff_ffff);
+            }
+            let step = if seed % 3 == 0 {
+                0x1_0000
+            } else {
+                0x4000 + r.next_u32() % 0x1_c000
+            };
+            c.bus.write32(obj + RS_STEP, step);
+            c.bus.write32(obj + RS_POS, r.next_u32() & 0xffff);
+            c.bus.write16(obj + RS_STARTED, ((seed / 3) & 1) as u16);
+            c.bus.write16(obj + RS_TAKEN, ((seed / 6) % 5) as u16);
+            let sample = |r: &mut Rng| match r.next_u32() % 6 {
+                0 => r.edge_f32(),
+                1 => r.next_u32(),
+                _ => r.f32(32768.0),
+            };
+            for i in 0..4 {
+                let v = sample(r);
+                c.bus.write32(obj + RS_FRAME + 4 * i, v);
+            }
+            for i in 0..0x400 {
+                let v = sample(r);
+                c.bus.write32(input + 4 * i, v);
+            }
+            for i in 0..0x100 {
+                let v = sample(r);
+                c.bus.write32(out + 4 * i, v);
+            }
+            let n = 16 * (1 + (seed / 30) % 8);
+            args(c, &[obj, n, input + 0x40, out + 0x40]);
+        });
+    }
+
+    thread_local! {
+        static HALTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    fn count_halt(_: &mut Cpu, _: u32, _: &str) {
+        HALTS.with(|h| h.set(h.get() + 1));
+    }
+
+    /// `SND_DspResample_Process` with an output count the old block loop never finishes (0, not
+    /// a multiple of 16, negative): the typed body halts once, before it writes an output.
+    #[test]
+    fn dsp_resample_process_halts_on_partial_block() {
+        for n in [0u32, 8, 17, 0xffff_fff0] {
+            let mut c = crate::difftest::fresh();
+            fakes::machine(&mut c, n, 0x5e5a, 0);
+            c.hooks.fatal = count_halt;
+            let (obj, input, out) = (DATA, DATA + 0x1000, DATA + 0x3000);
+            c.bus.write32(obj + DSP_UPSTREAM, 0);
+            c.bus.write32(obj + RS_STEP, 0x8000);
+            c.bus.write32(obj + RS_POS, 0);
+            c.bus.write16(obj + RS_STARTED, 1);
+            c.bus.write16(obj + RS_TAKEN, 0);
+            c.bus.write32(out, 0x1234_5678);
+            HALTS.with(|h| h.set(0));
+            assert!(dsp_resample_process(&mut c, obj, n, input, out).is_err());
+            assert_eq!(HALTS.with(|h| h.get()), 1, "n = {n:#x}");
+            assert_eq!(c.bus.read32(out), 0x1234_5678, "n = {n:#x}");
+        }
     }
 
     /// `SND_DspDistortion_Process`: the upstream stage as for the clip stage; clip levels random
