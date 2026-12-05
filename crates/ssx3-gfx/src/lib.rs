@@ -2053,7 +2053,7 @@ impl Inner {
                     ..base.key
                 };
                 both.lightmap = Some(both.bind);
-                (both.bind, both.ubo) = (base.bind, base.ubo);
+                (both.bind, both.ubo, both.u) = (base.bind, base.ubo, base.u);
                 range(&mut both, fused.layers);
                 if let Some(fans) = fused.base_fans {
                     range(&mut base, fans);
@@ -2163,19 +2163,16 @@ impl Inner {
             });
             lightmaps.insert(bind, group);
         }
+        // The key each item draws with: its keyed pipeline once made, the
+        // generic one until then.
+        let mut frag_keys = Vec::with_capacity(items.len());
         for it in &items {
-            if it.lightmap.is_some() {
-                self.pipes.get_layers(&self.dev, it.key);
-                continue;
-            }
-            match it.gpu {
-                Some(g) => {
-                    self.pipes.get_gpu(&self.dev, it.key, g.program, it.lit);
-                }
-                None => {
-                    self.pipes.get(&self.dev, it.key);
-                }
-            }
+            let u = (!dbg.no_keyed).then_some(&it.u);
+            frag_keys.push(match (it.lightmap, it.gpu) {
+                (Some(_), _) => self.pipes.get_layers(&self.dev, it.key, u),
+                (None, Some(g)) => self.pipes.get_gpu(&self.dev, it.key, g.program, it.lit, u),
+                (None, None) => self.pipes.get(&self.dev, it.key, u),
+            });
         }
         // The renderer's own passes: AO before the game's post passes, the
         // rest before the HUD (or at the end of a frame without them).
@@ -2425,8 +2422,14 @@ impl Inner {
         // pass starts with none).
         #[derive(Default, PartialEq)]
         struct Last {
-            /// (With whether it is the terrain layers' pipeline.)
-            pipe: Option<(draw::PipeKey, Option<ssx3_render::gpu::Program>, bool)>,
+            /// (With whether it is the terrain layers' pipeline, and its
+            /// key if it is a keyed one.)
+            pipe: Option<(
+                draw::PipeKey,
+                Option<ssx3_render::gpu::Program>,
+                bool,
+                Option<draw::FragKey>,
+            )>,
             group0: Option<(usize, u32)>,
             group1: bool,
             constant: Option<u64>,
@@ -2613,22 +2616,23 @@ impl Inner {
                 continue;
             }
             let layers = it.lightmap.is_some();
-            if last.pipe != Some((it.key, program, layers)) {
+            let fk = frag_keys[k];
+            if last.pipe != Some((it.key, program, layers, fk)) {
                 // (The GPU programs' pipelines have another layout, the
                 // terrain layers' one more: their bind groups are set
                 // again.)
                 if last
                     .pipe
-                    .is_some_and(|(_, p, l)| p.is_some() != program.is_some() || l != layers)
+                    .is_some_and(|(_, p, l, _)| p.is_some() != program.is_some() || l != layers)
                 {
                     last.group0 = None;
                     last.group1 = false;
                 }
-                last.pipe = Some((it.key, program, layers));
+                last.pipe = Some((it.key, program, layers, fk));
                 pass.set_pipeline(match program {
-                    Some(_) if layers => self.pipes.cached_layers(it.key),
-                    Some(p) => self.pipes.cached_gpu(it.key, p, it.lit),
-                    None => self.pipes.cached(it.key),
+                    Some(_) if layers => self.pipes.cached_layers(it.key, fk),
+                    Some(p) => self.pipes.cached_gpu(it.key, p, it.lit, fk),
+                    None => self.pipes.cached(it.key, fk),
                 });
             }
             if let Some(bind) = it.lightmap {

@@ -146,6 +146,7 @@ Add `[skip release]` to a commit message to skip it.
 | `SSX3_DEPTH_SYNC=0` | Light queries read the latest depth instead of the frame two back |
 | `SSX3_PACKETLESS_SKIP=Name,...` | Keep these draw functions generated |
 | `SSX3_CLIP_DEPTH=0` | The GPU programs' GS depth written per pixel by the fragment shader (exact to the GS's depth rules) instead of from the vertices (clip distances, unclipped depth; ~1.6 ms a frame faster at 1080p, a few pixels differ where surfaces meet). Without the device features the renderer uses the per-pixel path anyway |
+| `SSX3_GFX_KEYED=0` | No keyed pipelines: every draw takes the generic pipeline, whose fragment stage branches on the batch's uniforms. A keyed pipeline has that state compiled in and takes less GPU time; on Metal some of its pixels differ, mostly by one level, where a blend rounds a tie |
 
 ## Diagnostics
 
