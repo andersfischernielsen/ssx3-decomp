@@ -367,15 +367,6 @@ pub(crate) mod callee {
     /// `StatsProcess_RenderStub`.
     pub const STATS_PROCESS_RENDER_STUB: u32 = 0x002d_21b8;
 
-    /// `ScriptEngine_PushFreeNode`.
-    pub const SCRIPT_ENGINE_PUSH_FREE_NODE: u32 = 0x0027_bd90;
-
-    /// `ScriptObj_Deactivate`.
-    pub const SCRIPT_OBJ_DEACTIVATE: u32 = 0x0028_3440;
-
-    /// `ScriptDummyObj_ReadFields`.
-    pub const SCRIPT_DUMMY_OBJ_READ_FIELDS: u32 = 0x0027_cbb0;
-
     /// `PathData_ReadFloat`.
     pub const PATH_DATA_READ_FLOAT: u32 = 0x0026_ba88;
 
@@ -418,9 +409,6 @@ pub(crate) mod callee {
     /// `LobbyMan_RequestStatsPage`.
     pub const LOBBY_MAN_REQUEST_STATS_PAGE: u32 = 0x0025_e348;
 
-    /// `UStr_FromAscii_2`.
-    pub const USTR_FROM_ASCII: u32 = 0x002c_2540;
-
     /// `PATH_SetTrackControlValue`.
     pub const PATH_SET_TRACK_CONTROL_VALUE: u32 = 0x003d_0d70;
 
@@ -432,9 +420,6 @@ pub(crate) mod callee {
 
     /// `StreamBuffer_GetStatus`.
     pub const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
-
-    /// `MenuSys_GetInputCode`.
-    pub const MENU_SYS_GET_INPUT_CODE: u32 = 0x002c_c248;
 
     /// `IrradianceRef_GetEntry`.
     pub const IRRADIANCE_REF_GET_ENTRY: u32 = 0x002e_e010;

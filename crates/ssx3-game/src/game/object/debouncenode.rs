@@ -195,16 +195,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::wscript::wscriptman::callee::CROWD_MAN3D_GROUP_CREATE_MESHES_2;
     pub(crate) use crate::game::wscript::wscriptman::callee::CROWD_MAN3D_GROUP_FREE_MESHES;
 
-    pub const HAS_OBJECT_SCRIPT1: Callee = Callee {
-        addr: 0x0030_a270,
-        f: ee::s10::f_0030a270,
-    };
-
-    pub const HAS_OBJECT_SCRIPT3: Callee = Callee {
-        addr: 0x0030_a2e8,
-        f: ee::s10::f_0030a2e8,
-    };
-
     pub const GET_OBJECT_SLOT: Callee = Callee {
         addr: 0x003a_d120,
         f: ee::s13::f_003ad120,
@@ -250,12 +240,6 @@ pub(crate) mod callee {
     pub const SPLINE_MODIFIER_IS_NODE_VISIBLE: Callee = Callee {
         addr: 0x0034_5638,
         f: ee::s11::SplineModifier_IsNodeVisible,
-    };
-
-    /// `void ScriptViewObj_BindCamSlot(ScriptViewObj*, int, int)` (0x281ac8).
-    pub const SCRIPT_VIEW_OBJ_BIND_CAM_SLOT: Callee = Callee {
-        addr: 0x0028_1ac8,
-        f: ee::s07::ScriptViewObj_BindCamSlot,
     };
 
     // Crowd / modifier nodes (shard 11).

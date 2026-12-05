@@ -404,26 +404,6 @@ pub(crate) mod callee {
         f: ee::s11::Rail_FindNearestPoint,
     };
 
-    pub const SCRIPT_ENGINE_GET_INSTANCE: Callee = Callee {
-        addr: 0x0027_d2e8,
-        f: ee::s07::f_0027d2e8,
-    };
-
-    pub const SCRIPT_ENGINE_BINDING_HAS_PROCESS: Callee = Callee {
-        addr: 0x0027_d2c8,
-        f: ee::s07::f_0027d2c8,
-    };
-
-    pub const MENU_SYS_ITEM_CTOR: Callee = Callee {
-        addr: 0x002c_a258,
-        f: ee::s09::f_002ca258,
-    };
-
-    pub const MENU_SYS_ITEM_DRAW_ROW: Callee = Callee {
-        addr: 0x002c_a988,
-        f: ee::s09::f_002ca988,
-    };
-
     pub const MEMCARD_SJIS_CHAR_TO_ASCII: Callee = Callee {
         addr: 0x002c_2430,
         f: ee::s08::f_002c2430,
@@ -432,21 +412,6 @@ pub(crate) mod callee {
     pub const PS2_MEMCARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
         f: ee::s08::f_002c48c0,
-    };
-
-    pub const WSCRIPT_PROCESS_LIST_CONTAINS: Callee = Callee {
-        addr: 0x0030_b428,
-        f: ee::s10::f_0030b428,
-    };
-
-    pub const WSCRIPT_PROCESS_LIST_REMOVE: Callee = Callee {
-        addr: 0x0030_b2d0,
-        f: ee::s10::f_0030b2d0,
-    };
-
-    pub const WSCRIPT_PROCESS_LIST_PUSH_FRONT: Callee = Callee {
-        addr: 0x0030_b260,
-        f: ee::s10::f_0030b260,
     };
 
     pub const POSITION_MODIFIER_CTOR: Callee = Callee {
@@ -462,26 +427,6 @@ pub(crate) mod callee {
     pub const SSX_AUDIO_SYSTEM_RESTART_PEAK_MUSIC: Callee = Callee {
         addr: 0x0028_ef90,
         f: ee::s07::f_0028ef90,
-    };
-
-    pub const SCRIPT_ENGINE_STOP_PROCESS_SEQ: Callee = Callee {
-        addr: 0x0028_2338,
-        f: ee::s07::f_00282338,
-    };
-
-    pub const SCRIPT_ENGINE_KILL_PROCESS: Callee = Callee {
-        addr: 0x0028_2540,
-        f: ee::s07::f_00282540,
-    };
-
-    pub const SCRIPT_ENGINE_GET_PROCESS: Callee = Callee {
-        addr: 0x0028_2cb0,
-        f: ee::s07::f_00282cb0,
-    };
-
-    pub const SCRIPT_ENGINE_LAUNCH_PENDING_PROCESS: Callee = Callee {
-        addr: 0x0028_2908,
-        f: ee::s07::f_00282908,
     };
 
     pub const WORLD_OBJ_CTOR_2: Callee = Callee {

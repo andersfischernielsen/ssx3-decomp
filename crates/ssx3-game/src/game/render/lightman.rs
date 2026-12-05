@@ -536,9 +536,7 @@ pub(crate) fn gp(c: &Cpu, o: i32) -> u32 {
 pub(crate) trait Oc49Mem {
     fn ldw(&mut self, a: u32) -> u64;
     fn ldh(&mut self, a: u32) -> u64;
-    fn ldhu(&mut self, a: u32) -> u64;
     fn stw(&mut self, a: u32, v: u64);
-    fn sth(&mut self, a: u32, v: u64);
 }
 
 impl Oc49Mem for Cpu {
@@ -551,16 +549,8 @@ impl Oc49Mem for Cpu {
         Addr(a).lh(self)
     }
     #[inline(always)]
-    fn ldhu(&mut self, a: u32) -> u64 {
-        Addr(a).lhu(self)
-    }
-    #[inline(always)]
     fn stw(&mut self, a: u32, v: u64) {
         Addr(a).sw(self, v);
-    }
-    #[inline(always)]
-    fn sth(&mut self, a: u32, v: u64) {
-        Addr(a).sh(self, v);
     }
 }
 

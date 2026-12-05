@@ -291,30 +291,6 @@ pub(crate) mod callee {
     };
 
     // s07
-    pub const REPLAY_FIND_SNAPSHOT: Callee = Callee {
-        addr: 0x0026_e448,
-        f: ee::s07::f_0026e448,
-    };
-
-    pub const RUN_LIST_SEEK: Callee = Callee {
-        addr: 0x0026_d4d8,
-        f: ee::s07::f_0026d4d8,
-    };
-
-    pub const SCRIPT_LIST_ON_SEQ_ADVANCE: Callee = Callee {
-        addr: 0x0027_7310,
-        f: ee::s07::f_00277310,
-    };
-
-    pub const SCRIPT_ENGINE_GET_SEQ_PROCESS_ID: Callee = Callee {
-        addr: 0x0028_2be0,
-        f: ee::s07::f_00282be0,
-    };
-
-    pub const REPLAY_REQUEST_INSTANT_REPLAY: Callee = Callee {
-        addr: 0x0027_0658,
-        f: ee::s07::f_00270658,
-    };
 
     // s08
     pub const USTR_TO_ASCII: Callee = Callee {
@@ -328,16 +304,8 @@ pub(crate) mod callee {
     };
 
     // s09
-    pub const MENU_SYS_ITEM_DRAW_ROW: Callee = Callee {
-        addr: 0x002c_a988,
-        f: ee::s09::f_002ca988,
-    };
 
     // s10
-    pub const WSCRIPT_MAN_RESET_COLLECT_SET: Callee = Callee {
-        addr: 0x0030_c390,
-        f: ee::s10::f_0030c390,
-    };
 
     pub const OPERATOR_NEW_NAMED: Callee = Callee {
         addr: 0x0031_7e30,
@@ -386,11 +354,6 @@ pub(crate) mod callee {
         f: ee::s13::f_00397718,
     };
 
-    pub const UI_LIST_FIRST: Callee = Callee {
-        addr: 0x0039_7840,
-        f: ee::s13::f_00397840,
-    };
-
     pub const UI_LIST_DELETE_ALL: Callee = Callee {
         addr: 0x0039_7948,
         f: ee::s13::f_00397948,
@@ -434,8 +397,6 @@ pub(crate) mod callee {
     pub const MEMCPY: u32 = 0x0041_605c;
 
     pub const STRCPY: u32 = 0x0041_66f4;
-
-    pub const CVT_FLOAT_TO_INT: u32 = 0x0041_3af8;
 
     pub const C_UI_SCREEN_GET_OBJECT_BY_HASH_NAME: u32 = 0x0039_d860;
 

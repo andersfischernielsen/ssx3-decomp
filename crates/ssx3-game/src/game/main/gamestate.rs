@@ -499,21 +499,6 @@ pub(crate) mod callee {
         f: ee::s01::Bolts_FindBoltIndex,
     };
 
-    pub const SCRIPT_CMD_QUEUE_AT_2: Callee = Callee {
-        addr: 0x0028_3d70,
-        f: ee::s07::ScriptCmdQueue_At,
-    };
-
-    pub const SCRIPT_LIST_IS_MOVIE_ENTRY: Callee = Callee {
-        addr: 0x0027_7dd8,
-        f: ee::s07::ScriptList_IsMovieEntry,
-    };
-
-    pub const SCRIPT_ENGINE_GET_PROCESS_IN_SEQ: Callee = Callee {
-        addr: 0x0028_2bf0,
-        f: ee::s07::ScriptEngine_GetProcessInSeq,
-    };
-
     pub const SECTION_ALLOCATOR_CTOR: Callee = Callee {
         addr: 0x003a_77b0,
         f: ee::s13::SectionAllocator_ctor,
@@ -577,46 +562,6 @@ pub(crate) mod callee {
     pub const SSX_AUDIO_SYSTEM_GET_LANGUAGE_MASK: Callee = Callee {
         addr: 0x0029_f198,
         f: ee::s08::SSXAudioSystem_GetLanguageMask,
-    };
-
-    pub const MENU_SYS_PAGE_VALIDATE_SELECTION: Callee = Callee {
-        addr: 0x002c_aab0,
-        f: ee::s09::MenuSysPage_ValidateSelection,
-    };
-
-    pub const MENU_SYS_PAGE_SELECT_NEXT: Callee = Callee {
-        addr: 0x002c_ab08,
-        f: ee::s09::MenuSysPage_SelectNext,
-    };
-
-    pub const MENU_SYS_PAGE_SELECT_PREV: Callee = Callee {
-        addr: 0x002c_abe0,
-        f: ee::s09::MenuSysPage_SelectPrev,
-    };
-
-    pub const MENU_SYS_ITEM_HANDLE_INPUT: Callee = Callee {
-        addr: 0x002c_a2b0,
-        f: ee::s09::MenuSysItem_HandleInput,
-    };
-
-    pub const MENU_SYS_ITEM_IS_DISABLED: Callee = Callee {
-        addr: 0x002c_a3b0,
-        f: ee::s09::MenuSysItem_IsDisabled,
-    };
-
-    pub const MENU_SYS_ITEM_GET_INPUT_CODE: Callee = Callee {
-        addr: 0x002c_a3e8,
-        f: ee::s09::MenuSysItem_GetInputCode,
-    };
-
-    pub const SCRIPT_BINDING_PAUSE_SEQ: Callee = Callee {
-        addr: 0x0028_3038,
-        f: ee::s07::ScriptBinding_PauseSeq,
-    };
-
-    pub const SCRIPT_BINDING_RESUME_SEQ: Callee = Callee {
-        addr: 0x0028_3060,
-        f: ee::s07::ScriptBinding_ResumeSeq,
     };
 
     pub const GAME_ANIM_MAP_UNREGISTER_BANK: Callee = Callee {

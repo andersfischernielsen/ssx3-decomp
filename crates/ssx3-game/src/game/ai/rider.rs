@@ -928,11 +928,6 @@ pub(crate) mod callee {
         f: ee::s08::SSXAudioSystem_StopTrickMeterSound,
     };
 
-    pub const SCRIPT_OBJ_DEACTIVATE: Callee = Callee {
-        addr: 0x0028_3440,
-        f: ee::s07::ScriptObj_Deactivate,
-    };
-
     pub const CODEC_POP_FREE_FRAME: Callee = Callee {
         addr: 0x003b_10d0,
         f: ee::s13::PS2_SONY_CODEC_INTERNAL_PopFreeFrame,
@@ -966,16 +961,6 @@ pub(crate) mod callee {
     pub const BENEW_PLAYER_INT_GET_SLOT: Callee = Callee {
         addr: 0x0014_7798,
         f: ee::s01::BENewPlayerInt_GetSlot,
-    };
-
-    pub const SCRIPT_ENGINE_GET_PROCESS: Callee = Callee {
-        addr: 0x0028_2cb0,
-        f: ee::s07::ScriptEngine_GetProcess,
-    };
-
-    pub const IN_SEQ_PLAY: Callee = Callee {
-        addr: 0x0027_2ad0,
-        f: ee::s07::InSeq_Play,
     };
 
     pub const CROWD_MAN_GROUP_FREE: Callee = Callee {

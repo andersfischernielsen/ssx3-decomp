@@ -130,31 +130,6 @@ pub(crate) mod callee {
         f: ee::s08::WorldTriggerManager_dtor,
     };
 
-    pub const MENU_SYS_PAGE_VALIDATE_SELECTION: Callee = Callee {
-        addr: 0x002c_aab0,
-        f: ee::s09::MenuSysPage_ValidateSelection,
-    };
-
-    pub const MENU_SYS_ITEM_ON_FOCUS: Callee = Callee {
-        addr: 0x002c_a368,
-        f: ee::s09::MenuSysItem_OnFocus,
-    };
-
-    pub const WSCRIPT_PROCESS_JUMP_TO_TASK: Callee = Callee {
-        addr: 0x0030_7ec0,
-        f: ee::s10::WScriptProcess_JumpToTask,
-    };
-
-    pub const WSCRIPT_PROCESS_GOTO_TASK: Callee = Callee {
-        addr: 0x0030_7f58,
-        f: ee::s10::WScriptProcess_GotoTask,
-    };
-
-    pub const WSCRIPT_MAN_RESET_COMMAND_QUEUE: Callee = Callee {
-        addr: 0x0030_c760,
-        f: ee::s10::WScriptMan_ResetCommandQueue,
-    };
-
     pub const MODIFIER_BLOCK_FORWARD_V43: Callee = Callee {
         addr: 0x0035_3020,
         f: ee::s11::ModifierBlock_ForwardV43,
@@ -214,7 +189,6 @@ pub(crate) mod callee {
     // the frontend base states).
     pub const STRLEN_COPY: u32 = 0x0041_66f4;
     // strcpy (newlib)
-    pub const WORLD_GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
 
     pub const EA_MEM_FREE: u32 = 0x0031_7e98;
 

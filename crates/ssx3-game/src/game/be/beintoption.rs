@@ -112,26 +112,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::camera::camera::callee::BE_OPTION_GET_MAX_HANDICAP;
 
-    pub const REPLAY_FIND_SNAPSHOT: Callee = Callee {
-        addr: 0x0026_e448,
-        f: ee::s07::Replay_FindSnapshot,
-    };
-
-    pub const INSEQ_GET_INSTANCE: Callee = Callee {
-        addr: 0x0027_2cc0,
-        f: ee::s07::InSeq_GetInstance,
-    };
-
-    pub const INSEQ_INSTANCE_STOP: Callee = Callee {
-        addr: 0x0027_4918,
-        f: ee::s07::InSeq_InstanceStop,
-    };
-
-    pub const SCRIPT_ENGINE_CLEAR_PROCESS: Callee = Callee {
-        addr: 0x0028_2c88,
-        f: ee::s07::ScriptEngine_ClearProcess,
-    };
-
     pub const STREAM_ARRAY_STOP: Callee = Callee {
         addr: 0x002a_ae40,
         f: ee::s08::StreamArray_Stop,

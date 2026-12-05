@@ -316,11 +316,6 @@ pub(crate) mod callee {
         f: ee::s04::cFEStateTrophyRoom_LoadTrophyTextures,
     };
 
-    pub const SECTION_MAN_FIND_LOGICAL_SECTION: Callee = Callee {
-        addr: 0x0022_e0e0,
-        f: ee::s05::SectionMan_FindLogicalSection,
-    };
-
     pub const APP_MODULE_TRY_EXIT: Callee = Callee {
         addr: 0x0023_1cf0,
         f: ee::s06::AppModule_TryExit,
@@ -334,51 +329,6 @@ pub(crate) mod callee {
     pub const USB_KB_DEFAULT_CONNECT_CB: Callee = Callee {
         addr: 0x003f_6358,
         f: ee::s14::UsbKb_DefaultConnectCb,
-    };
-
-    pub const WORLD_STATE_STREAM_RESET: Callee = Callee {
-        addr: 0x0026_d628,
-        f: ee::s07::WorldStateStream_Reset,
-    };
-
-    pub const REPLAY_STREAM_CTOR: Callee = Callee {
-        addr: 0x0026_e8e0,
-        f: ee::s07::ReplayStream_ctor,
-    };
-
-    pub const REPLAY_FIND_NEXT_SNAPSHOT: Callee = Callee {
-        addr: 0x0026_e468,
-        f: ee::s07::Replay_FindNextSnapshot,
-    };
-
-    pub const REPLAY_FIND_PREV_SNAPSHOT: Callee = Callee {
-        addr: 0x0026_e490,
-        f: ee::s07::Replay_FindPrevSnapshot,
-    };
-
-    pub const REPLAY_SNAP_TO_SNAPSHOT: Callee = Callee {
-        addr: 0x0026_e4b8,
-        f: ee::s07::Replay_SnapToSnapshot,
-    };
-
-    pub const REPLAY_SET_STATE_2: Callee = Callee {
-        addr: 0x0026_f4a0,
-        f: ee::s07::Replay_SetState,
-    };
-
-    pub const SCRIPT_LIST_ADD_MOVIE: Callee = Callee {
-        addr: 0x0027_6048,
-        f: ee::s07::ScriptList_AddMovie,
-    };
-
-    pub const SCRIPT_LIST_POLL_LOADING: Callee = Callee {
-        addr: 0x0027_7778,
-        f: ee::s07::ScriptList_PollLoading,
-    };
-
-    pub const SCRIPT_CMD_QUEUE_AT: Callee = Callee {
-        addr: 0x0028_3d70,
-        f: ee::s07::ScriptCmdQueue_At,
     };
 
     pub const SCRIPT_ENGINE_UNLOAD_WORLD_SCRIPTS: Callee = Callee {

@@ -505,16 +505,6 @@ pub(crate) mod callee {
         f: ee::s01::BERewardInt_CountSetBits,
     };
 
-    pub const CHASE_CAMERA_ALGORITHM_CTOR: Callee = Callee {
-        addr: 0x0016_2318,
-        f: ee::s01::ChaseCameraAlgorithm_ctor,
-    };
-
-    pub const BUILTIN_DELETE: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::__builtin_delete,
-    };
-
     pub const RIDER_METRIX_CLEAR_PEAK_A4: Callee = Callee {
         addr: 0x0011_76f8,
         f: ee::s00::RiderMetrix_ClearPeakA4,

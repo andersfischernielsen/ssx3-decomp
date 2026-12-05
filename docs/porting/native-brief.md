@@ -178,3 +178,6 @@ kernel services the function no longer uses, and anything uncertain.
   dropped part of a range (the plugin's 2000-instruction page) left two long functions without
   their tails until it was fixed. When the old body stops in the middle of straight-line code,
   check the real instructions after it.
+- **The oracle compares `f12` and `f13` only.** A callee that takes three or more floats
+  (`cTransitionMan_Start(in, hold, out)`) needs `f14`.. set too, and its fake should record them
+  into RAM; `ScriptList_Start` left `f14` stale and the event's fade from black ran for seconds.

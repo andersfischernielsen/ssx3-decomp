@@ -652,25 +652,10 @@ pub(crate) mod callee {
         f: ee::s08::cPS2MemCard_SetState,
     };
 
-    pub const CONSOLE_CONFIG_CTOR: Callee = Callee {
-        addr: 0x002c_7478,
-        f: ee::s08::cPS2ConsoleConfig_ctor,
-    };
-
     /// `strcpy` (0x4166f4, s15).
     pub const STRCPY: Callee = Callee {
         addr: 0x0041_66f4,
         f: ee::s15::strcpy,
-    };
-
-    pub const MENU_ITEM_MEASURE_ROW: Callee = Callee {
-        addr: 0x002c_a4c8,
-        f: ee::s09::MenuSysItem_MeasureRow,
-    };
-
-    pub const STATS_MAN_CTOR: Callee = Callee {
-        addr: 0x002d_21c0,
-        f: ee::s09::SSXStatsMan_ctor,
     };
 
     pub const AI_VFX_MAN_CTOR: Callee = Callee {
@@ -682,9 +667,6 @@ pub(crate) mod callee {
         addr: 0x002f_0548,
         f: ee::s09::PS2VisualEffectsMan_ctor,
     };
-
-    /// `World_GetSectionScriptFunc` (0x3a6d18, s13).
-    pub const WORLD_GET_SECTION_SCRIPT_FUNC: u32 = 0x003a_6d18;
 
     pub const WORLD_OBJ_CTOR: Callee = Callee {
         addr: 0x0034_fb90,

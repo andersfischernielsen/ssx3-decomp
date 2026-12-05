@@ -1783,10 +1783,6 @@ pub(crate) mod callee {
 
     // Same-shard direct calls (`jal`, emitted by the generator as the shard's
     // readable alias).
-    pub const FE_LOCALE_UNLOAD_TABLE: Callee = Callee {
-        addr: 0x0019_5a50,
-        f: ee::s02::FELocale_UnloadTable,
-    };
 
     pub const FE_MODULE_RIDER_PREVIEW_CTOR: Callee = Callee {
         addr: 0x0019_e3d0,
@@ -1873,24 +1869,9 @@ pub(crate) mod callee {
         f: ee::s05::GameModule_ctor,
     };
 
-    pub const MC_MANAGER_END_PROGRESS: Callee = Callee {
-        addr: 0x0024_1180,
-        f: ee::s06::f_00241180,
-    };
-
     pub const MC_MANAGER_SET_MODE: Callee = Callee {
         addr: 0x0023_d570,
         f: ee::s06::MCManager_SetMode,
-    };
-
-    pub const MC_MANAGER_END_OPERATION_2: Callee = Callee {
-        addr: 0x0023_ea30,
-        f: ee::s06::MCManager_EndOperation,
-    };
-
-    pub const MC_MANAGER_REQUEST_CARD_INFO_2: Callee = Callee {
-        addr: 0x0023_fb20,
-        f: ee::s06::MCManager_RequestCardInfo,
     };
 
     pub const LOBBY_MAN_GET_ROOM_NAME: Callee = Callee {
