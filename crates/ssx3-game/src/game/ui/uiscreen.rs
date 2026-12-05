@@ -1861,6 +1861,8 @@ pub fn ui_state_render(c: &mut Cpu) {
         let frame = Frame::open(c, 0x40);
         frame.save(c, S1, 0x10);
         let this = abi::arg(c, 0);
+        // (Responsive menus: this state's parts follow the window's edges.)
+        let layout = crate::menu_layout::state(c, this);
         c.g[S1][0] = sx(this);
         frame.save(c, S0, 0x20);
         frame.save_ra(c, 0);
@@ -1918,6 +1920,7 @@ pub fn ui_state_render(c: &mut Cpu) {
         frame.restore_ra(c, 0);
         frame.restore_fpr(c, 20, 0x30);
         frame.close(c);
+        layout.finished();
         Ok(())
     })
 }

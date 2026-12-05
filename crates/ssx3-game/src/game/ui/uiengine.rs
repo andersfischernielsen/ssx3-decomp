@@ -2264,6 +2264,8 @@ pub fn c_ui_group_render(c: &mut Cpu) {
                     let func = ui_vector_lw(c, vt, 0x8c);
                     c.g[V0][0] = func;
                     c.g[A0][0] = sx((node as u32).wrapping_add(delta as u32));
+                    // (Responsive menus: where this child's draws go.)
+                    let _part = crate::menu_layout::part(c, node as u32);
                     call_ptr(c, func as u32, 0x0039_88dc)?;
                 }
                 let node = c.g[S0][0];

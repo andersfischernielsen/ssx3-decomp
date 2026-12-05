@@ -142,8 +142,120 @@ pub struct Recorded {
     pub cmd: Cmd,
 }
 
+/// Where the 2D draws recorded while it is set ([`set_x_map`]) go
+/// horizontally: a part of a menu moved or stretched across a window wider
+/// than the 4:3 the menu was drawn for. `x` becomes `scale * x + offset` in
+/// the 2D view's units, which a float strip's vertices are in; a GIF
+/// vertex's X is `gif_origin` (the view's x 0) plus `gif_per_unit` a unit.
+/// Only the recorded draw changes: the game's memory never sees the map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct XMap {
+    pub scale: f32,
+    pub offset: f32,
+    pub gif_origin: f32,
+    pub gif_per_unit: f32,
+    /// `(at, to)`, view units: a vertex the map puts left of `at` goes to
+    /// `to` instead (a part's left end cut at a line, or pushed past the
+    /// window's edge).
+    pub floor: Option<(f32, f32)>,
+}
+
+impl XMap {
+    fn gif_x(&self, x: u16) -> u16 {
+        let mut moved = self.gif_origin
+            + self.scale * (x as f32 - self.gif_origin)
+            + self.offset * self.gif_per_unit;
+        if let Some((at, to)) = self.floor {
+            if moved < self.gif_origin + at * self.gif_per_unit {
+                moved = self.gif_origin + to * self.gif_per_unit;
+            }
+        }
+        moved.round().clamp(0.0, u16::MAX as f32) as u16
+    }
+
+    /// Apply the map to a recorded draw: float strips and GIF data move,
+    /// VU1 programs with their own vertex formats (3D models) stay.
+    pub fn apply(&self, cmd: &mut Cmd) {
+        match cmd {
+            Cmd::Strip { verts, .. } => {
+                for v in verts {
+                    let mut x = self.scale * f32::from_bits(v[2] as u32) + self.offset;
+                    if let Some((at, to)) = self.floor {
+                        if x < at {
+                            x = to;
+                        }
+                    }
+                    v[2] = v[2] & !0xffff_ffff | x.to_bits() as u128;
+                }
+            }
+            Cmd::Vu(steps) => {
+                for step in steps {
+                    if let Step::Gif(data) = step {
+                        crate::gif::map_vertex_x(data, |x| self.gif_x(x));
+                    }
+                }
+            }
+            Cmd::Ribbon { .. } | Cmd::Post { .. } | Cmd::Link(_) => {}
+        }
+    }
+}
+
+/// One side of a menu's gap fill, colours as RGB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FillSide {
+    /// At the layout's edge: top, bottom.
+    pub seam: [[u8; 3]; 2],
+    /// At the window's edge: top, bottom.
+    pub edge: [[u8; 3]; 2],
+}
+
+/// What fills the sides of a window wider than a menu's layout: a gradient
+/// from the layout's edge to the window's on each side, drawn under the
+/// frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fill {
+    pub left: FillSide,
+    pub right: FillSide,
+}
+
+/// A responsive menu screen drawn this frame ([`set_menu`]): how far its
+/// parts spread (`ssx3_core::view::menu_spread`: 0 at 4:3, 1/3 at 16:9 and
+/// wider) and its gap fill.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Menu {
+    pub spread: f32,
+    pub fill: Fill,
+}
+
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static LIST: Mutex<Vec<Recorded>> = Mutex::new(Vec::new());
+static X_MAP: Mutex<Option<XMap>> = Mutex::new(None);
+/// Whether [`X_MAP`] holds a map (a draw recorded without one skips its
+/// lock).
+static X_MAPPED: AtomicBool = AtomicBool::new(false);
+static MENU: Mutex<Option<Menu>> = Mutex::new(None);
+
+/// The map for the draws recorded from now on (`None`: as drawn); the map
+/// it replaces. Game thread: the caller puts the old one back when the part
+/// it set this one for is drawn. Only draws recorded while it is set move,
+/// so a part's draws must be recorded inside its subtree's render, not
+/// queued and recorded later.
+pub fn set_x_map(map: Option<XMap>) -> Option<XMap> {
+    let mut x = X_MAP.lock().unwrap();
+    X_MAPPED.store(map.is_some(), Ordering::Relaxed);
+    std::mem::replace(&mut *x, map)
+}
+
+/// The responsive menu screen this frame draws (game thread).
+pub fn set_menu(menu: Menu) {
+    *MENU.lock().unwrap() = Some(menu);
+}
+
+/// The menu set since the last call (taken with [`take`], for the frame
+/// being published).
+pub fn take_menu() -> Option<Menu> {
+    MENU.lock().unwrap().take()
+}
 
 /// Captures are recorded (a renderer takes them); `SSX3_DIRECT=0` keeps
 /// them off.
@@ -160,9 +272,22 @@ pub fn active() -> bool {
 }
 
 /// Record a capture (game thread).
-pub fn record(r: Recorded) {
+pub fn record(mut r: Recorded) {
     if active() {
+        if X_MAPPED.load(Ordering::Relaxed) {
+            if let Some(map) = *X_MAP.lock().unwrap() {
+                map.apply(&mut r.cmd);
+            }
+        }
         LIST.lock().unwrap().push(r);
+    }
+}
+
+/// Put back captures taken out with [`split_off`] (checks): as they were
+/// recorded, already mapped.
+pub fn put_back(rs: impl IntoIterator<Item = Recorded>) {
+    if active() {
+        LIST.lock().unwrap().extend(rs);
     }
 }
 
@@ -463,6 +588,80 @@ pub fn decode_cmd(r: &mut Bytes) -> Option<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x_map_moves_strips_and_gif_vertices_alike() {
+        // The 2D view's x 0 at X 28672, 12.8 X a unit (the game's values).
+        let map = XMap {
+            scale: 1.5,
+            offset: -40.0,
+            gif_origin: 28672.0,
+            gif_per_unit: 12.8,
+            floor: None,
+        };
+        let vert = |x: f32, y: f32| {
+            [
+                7u128,
+                0x80,
+                x.to_bits() as u128 | (y.to_bits() as u128) << 32 | 0x9u128 << 64,
+            ]
+        };
+        let gif_x = |x: f32| (28672.0 + 12.8 * x) as u128;
+        // REGLIST {UV, XYZ2} x 2: one sprite from x 100 to 200.
+        let tag = 2u128 | 1 << 15 | 1 << 58 | 2 << 60 | 0x53 << 64;
+        let sprite = |x0: f32, x1: f32| {
+            vec![
+                tag,
+                0x11 | (gif_x(x0) | 0x7000 << 16) << 64,
+                0x22 | (gif_x(x1) | 0x7100 << 16) << 64,
+            ]
+        };
+        let mut strip = Cmd::Strip {
+            entry: 0x12b8,
+            prim: 0x5c,
+            verts: vec![vert(100.0, 50.0), vert(200.0, 60.0)],
+        };
+        let mut vu = Cmd::Vu(vec![Step::Gif(sprite(100.0, 200.0))]);
+        map.apply(&mut strip);
+        map.apply(&mut vu);
+        // 100 -> 110, 200 -> 260; y, colour and the rest stay.
+        assert_eq!(
+            strip,
+            Cmd::Strip {
+                entry: 0x12b8,
+                prim: 0x5c,
+                verts: vec![vert(110.0, 50.0), vert(260.0, 60.0)],
+            }
+        );
+        assert_eq!(vu, Cmd::Vu(vec![Step::Gif(sprite(110.0, 260.0))]));
+        // With a floor, a vertex the map puts left of 150 goes to 120: 60
+        // -> 50 -> 120; 200 -> 260 as before.
+        let floored = XMap {
+            floor: Some((150.0, 120.0)),
+            ..map
+        };
+        let mut strip = Cmd::Strip {
+            entry: 0x12b8,
+            prim: 0x5c,
+            verts: vec![vert(60.0, 50.0), vert(200.0, 60.0)],
+        };
+        let mut vu = Cmd::Vu(vec![Step::Gif(sprite(60.0, 200.0))]);
+        floored.apply(&mut strip);
+        floored.apply(&mut vu);
+        assert_eq!(
+            strip,
+            Cmd::Strip {
+                entry: 0x12b8,
+                prim: 0x5c,
+                verts: vec![vert(120.0, 50.0), vert(260.0, 60.0)],
+            }
+        );
+        assert_eq!(vu, Cmd::Vu(vec![Step::Gif(sprite(120.0, 260.0))]));
+        // Other captures are not 2D parts.
+        let mut link = Cmd::Link(0x1234);
+        map.apply(&mut link);
+        assert_eq!(link, Cmd::Link(0x1234));
+    }
 
     #[test]
     fn strip_batches_overlap_by_two() {
