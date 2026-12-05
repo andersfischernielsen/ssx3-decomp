@@ -728,6 +728,7 @@ pub(super) fn build(
         casters: None,
         sun: None,
         game_time: 0.0,
+        menu: None,
     }
 }
 

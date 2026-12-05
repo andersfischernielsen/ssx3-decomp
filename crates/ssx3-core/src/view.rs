@@ -4,11 +4,13 @@
 //! aspect and field of view, the squeeze of the 2D layer, and which screen
 //! the game is showing.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 static ASPECT: AtomicU32 = AtomicU32::new(0);
 static FOV: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static HUD_SQUEEZE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+static MENU_ASPECT: AtomicU8 = AtomicU8::new(MenuAspect::Fill as u8);
+static LAYOUT: std::sync::Mutex<Settle> = std::sync::Mutex::new(Settle::new());
 
 /// The view the game is rendered for: `aspect` (width / height; 0: the game's
 /// own) and the field-of-view multiplier `fov` (1: the game's).
@@ -41,6 +43,99 @@ pub fn set_hud_squeeze(s: f32) {
 /// The squeeze set with [`set_hud_squeeze`] (1 until a window sets it).
 pub fn hud_squeeze() -> f32 {
     f32::from_bits(HUD_SQUEEZE.load(Ordering::Acquire))
+}
+
+/// How the 4:3 front end fills a wide surface (`SSX3_MENU_ASPECT`): `Fill`
+/// (the default) crops it to fill the surface, `Stock` shows it whole at
+/// 4:3 with bars at the sides, `Dynamic` lays the parts of a menu with a
+/// layout table out across the surface. Races follow the surface either
+/// way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum MenuAspect {
+    Stock,
+    Fill,
+    Dynamic,
+}
+
+/// Set the [`MenuAspect`] (the engine, from its setting).
+pub fn set_menu_aspect(aspect: MenuAspect) {
+    MENU_ASPECT.store(aspect as u8, Ordering::Release);
+}
+
+/// The [`MenuAspect`] chosen (`Fill` until the engine sets one).
+pub fn menu_aspect() -> MenuAspect {
+    match MENU_ASPECT.load(Ordering::Acquire) {
+        x if x == MenuAspect::Stock as u8 => MenuAspect::Stock,
+        x if x == MenuAspect::Dynamic as u8 => MenuAspect::Dynamic,
+        _ => MenuAspect::Fill,
+    }
+}
+
+/// How far the parts of a responsive menu spread from the 4:3 layout toward
+/// the window's edges at 2D squeeze `squeeze`, as a share of the 4:3 layer's
+/// half width: 0 at 4:3, 1/3 at 16:9 and at anything wider (past 16:9 the
+/// layout stays a centred 16:9 box).
+pub fn menu_spread(squeeze: f32) -> f32 {
+    if squeeze > 0.0 && squeeze < 1.0 {
+        1.0 / squeeze.max(0.75) - 1.0
+    } else {
+        0.0
+    }
+}
+
+/// How many rendered frames a new window size must hold before the menus
+/// are laid out for it (a window being dragged relays out once, at the end;
+/// 12 frames, a fifth of a second at 60, is not noticed as a delay). While
+/// a window narrows, the parts keep the wider layout for those frames, so
+/// the outermost can be cut off at the window's edges until it settles.
+const SETTLE_FRAMES: u32 = 12;
+
+/// A squeeze that follows another once that one has stopped changing: the
+/// first value at once, later ones after [`SETTLE_FRAMES`] frames unchanged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Settle {
+    settled: f32,
+    seen: f32,
+    frames: u32,
+}
+
+impl Settle {
+    const fn new() -> Self {
+        Self {
+            settled: 0.0,
+            seen: 0.0,
+            frames: 0,
+        }
+    }
+
+    /// One rendered frame at squeeze `now`: the settled squeeze.
+    fn frame(&mut self, now: f32) -> f32 {
+        if now != self.seen {
+            self.seen = now;
+            self.frames = 0;
+        }
+        self.frames = self.frames.saturating_add(1);
+        if self.settled == 0.0 || self.frames >= SETTLE_FRAMES {
+            self.settled = now;
+        }
+        self.settled
+    }
+}
+
+/// The renderer's squeeze at one rendered frame ([`hud_squeeze`] then), for
+/// [`layout_squeeze`].
+pub fn layout_frame(squeeze: f32) {
+    LAYOUT.lock().unwrap().frame(squeeze);
+}
+
+/// The squeeze the responsive menus are laid out for: [`hud_squeeze`] once
+/// the window's size has settled (1 until a frame is rendered).
+pub fn layout_squeeze() -> f32 {
+    match LAYOUT.lock().unwrap().settled {
+        s if s > 0.0 => s,
+        _ => 1.0,
+    }
 }
 
 /// What the game is showing, as far as the view cares.
@@ -89,6 +184,50 @@ pub fn screen(ram_u32: impl Fn(u32) -> u32, gp: u32) -> Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_spread_is_zero_at_4_3_full_at_16_9_and_fixed_beyond() {
+        let squeeze = |aspect: f32| ((4.0f32 / 3.0) / aspect).min(1.0);
+        assert_eq!(menu_spread(squeeze(4.0 / 3.0)), 0.0);
+        assert_eq!(menu_spread(squeeze(5.0 / 4.0)), 0.0);
+        assert_eq!(menu_spread(1.0), 0.0);
+        assert_eq!(menu_spread(0.0), 0.0);
+        // Half way in width between 4:3 and 16:9 is half the spread.
+        let mid = menu_spread(squeeze((4.0 / 3.0 + 16.0 / 9.0) / 2.0));
+        assert!((mid - 1.0 / 6.0).abs() < 1e-6, "{mid}");
+        let full = menu_spread(squeeze(16.0 / 9.0));
+        assert!((full - 1.0 / 3.0).abs() < 1e-6, "{full}");
+        for wide in [2.17f32, 21.0 / 9.0, 32.0 / 9.0] {
+            assert_eq!(menu_spread(squeeze(wide)), menu_spread(0.75));
+        }
+        // It grows with the window in between.
+        let mut last = 0.0;
+        for aspect in [1.4f32, 1.5, 1.6, 1.7] {
+            let s = menu_spread(squeeze(aspect));
+            assert!(s > last && s < full);
+            last = s;
+        }
+    }
+
+    #[test]
+    fn layout_follows_the_window_once_its_size_holds() {
+        let mut s = Settle::new();
+        // The first size at once.
+        assert_eq!(s.frame(0.75), 0.75);
+        // A drag: every frame another size, the layout stays.
+        for i in 0..40 {
+            assert_eq!(s.frame(0.76 + i as f32 * 0.001), 0.75);
+        }
+        // The final size, held: the layout follows on the last frame.
+        for _ in 0..SETTLE_FRAMES - 1 {
+            assert_eq!(s.frame(0.9), 0.75);
+        }
+        assert_eq!(s.frame(0.9), 0.9);
+        assert_eq!(s.frame(0.9), 0.9);
+        // A size that comes back within the window does not count twice.
+        assert_eq!(s.frame(0.8), 0.9);
+        assert_eq!(s.frame(0.9), 0.9);
+    }
 
     #[test]
     fn screen_follows_the_race_chain_and_the_pause_flag() {
