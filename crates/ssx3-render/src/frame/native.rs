@@ -49,6 +49,7 @@ fn ad_block(writes: &[(u8, Option<u64>)]) -> Option<Event> {
     Some(Event::Direct(crate::vif::Direct {
         qwords: q,
         native: true,
+        capture: None,
     }))
 }
 
@@ -394,8 +395,8 @@ impl Native<'_> {
                 let n = self.vif.events.len();
                 for e in &mut self.vif.events[..n] {
                     match e {
-                        Event::Call(c) => c.native = true,
-                        Event::Direct(d) => d.native = true,
+                        Event::Call(c) => (c.native, c.capture) = (true, Some(k as u32)),
+                        Event::Direct(d) => (d.native, d.capture) = (true, Some(k as u32)),
                         _ => {}
                     }
                 }
@@ -480,6 +481,7 @@ impl Native<'_> {
                 Event::Direct(crate::vif::Direct {
                     qwords: vec![EMPTY_TAG],
                     native: true,
+                    capture: None,
                 })
             };
             self.push(Owner::Post, d());
@@ -760,6 +762,7 @@ pub fn compare(walked: &Built, native: &Built, max: usize) -> Vec<String> {
                 Event::Direct(crate::vif::Direct {
                     qwords: q,
                     native: false,
+                    capture: None,
                 })
             }
             e => e.clone(),

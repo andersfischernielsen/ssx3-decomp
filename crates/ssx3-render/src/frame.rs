@@ -1574,8 +1574,8 @@ pub fn build_cached(
                     // (Everything from it is native, chains included.)
                     for e in &mut w.vif.events[first..] {
                         match e {
-                            Event::Call(c) => c.native = true,
-                            Event::Direct(d) => d.native = true,
+                            Event::Call(c) => (c.native, c.capture) = (true, Some(k as u32)),
+                            Event::Direct(d) => (d.native, d.capture) = (true, Some(k as u32)),
                             _ => {}
                         }
                     }

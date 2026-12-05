@@ -158,6 +158,9 @@ pub struct XMap {
     /// goes to `to` instead (a part's left end cut at a line, or the ends on
     /// the window's edge pushed past it).
     pub floor: Option<(f32, f32, f32)>,
+    /// The draws stay inside the menu's layout box, which is narrower than
+    /// the window past 16:9 ([`Menu::boxed`]).
+    pub boxed: bool,
 }
 
 impl XMap {
@@ -222,10 +225,14 @@ pub struct Fill {
 /// A responsive menu screen drawn this frame ([`set_menu`]): how far its
 /// parts spread (`ssx3_core::view::menu_spread`: 0 at 4:3, 1/3 at 16:9 and
 /// wider) and its gap fill.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
     pub spread: f32,
     pub fill: Fill,
+    /// The captures (by [`Recorded::start`]) recorded under a map that keeps
+    /// them inside the layout box ([`XMap::boxed`]): the renderer clips them
+    /// at the box, so beside it only the gap fill shows.
+    pub boxed: Vec<u32>,
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -276,8 +283,14 @@ pub fn active() -> bool {
 pub fn record(mut r: Recorded) {
     if active() {
         if X_MAPPED.load(Ordering::Relaxed) {
-            if let Some(map) = *X_MAP.lock().unwrap() {
+            let map = *X_MAP.lock().unwrap();
+            if let Some(map) = map {
                 map.apply(&mut r.cmd);
+                if map.boxed {
+                    if let Some(menu) = MENU.lock().unwrap().as_mut() {
+                        menu.boxed.push(r.start);
+                    }
+                }
             }
         }
         LIST.lock().unwrap().push(r);
@@ -599,6 +612,7 @@ mod tests {
             gif_origin: 28672.0,
             gif_per_unit: 12.8,
             floor: None,
+            boxed: false,
         };
         let vert = |x: f32, y: f32| {
             [
@@ -662,6 +676,51 @@ mod tests {
         let mut link = Cmd::Link(0x1234);
         map.apply(&mut link);
         assert_eq!(link, Cmd::Link(0x1234));
+    }
+
+    #[test]
+    fn a_boxed_map_marks_its_captures_in_the_menu() {
+        let r = |start: u32| Recorded {
+            start,
+            end: start + 0x40,
+            first_tag: 0,
+            cmd: Cmd::Link(0),
+        };
+        let map = |boxed: bool| XMap {
+            scale: 1.0,
+            offset: 0.0,
+            gif_origin: 0.0,
+            gif_per_unit: 1.0,
+            floor: None,
+            boxed,
+        };
+        ACTIVE.store(true, Ordering::Relaxed);
+        set_menu(Menu {
+            spread: 1.0 / 3.0,
+            fill: Fill {
+                left: FillSide {
+                    seam: [[0; 3]; 2],
+                    edge: [[0; 3]; 2],
+                },
+                right: FillSide {
+                    seam: [[0; 3]; 2],
+                    edge: [[0; 3]; 2],
+                },
+            },
+            boxed: Vec::new(),
+        });
+        set_x_map(Some(map(true)));
+        record(r(0x100));
+        set_x_map(Some(map(false)));
+        record(r(0x200));
+        set_x_map(None);
+        record(r(0x300));
+        set_x_map(Some(map(true)));
+        record(r(0x400));
+        set_x_map(None);
+        assert_eq!(take_menu().map(|m| m.boxed), Some(vec![0x100, 0x400]));
+        assert_eq!(take().len(), 4);
+        ACTIVE.store(false, Ordering::Relaxed);
     }
 
     #[test]

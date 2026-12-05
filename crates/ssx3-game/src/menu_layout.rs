@@ -39,6 +39,8 @@ pub(crate) struct Part {
     left: f32,
     right: f32,
     floor: Floor,
+    /// Past 16:9 its draws are cut at the layout box ([`Part::in_box`]).
+    boxed: bool,
 }
 
 /// Where a part's draws end at the left, after its map.
@@ -74,6 +76,7 @@ impl Part {
             left,
             right,
             floor: Floor::Mapped,
+            boxed: true,
         }
     }
 
@@ -91,11 +94,29 @@ impl Part {
         }
     }
 
+    /// Past 16:9 the part's art that reaches past the layout box is drawn
+    /// over the gap fill, not cut at the box (a shape that would read as
+    /// truncated there).
+    const fn past_box(self) -> Self {
+        Part {
+            boxed: false,
+            ..self
+        }
+    }
+
     /// The part's map (scale, offset) when the window's edges are `edge`
     /// units out from the 4:3 layout's.
     fn map(&self, edge: f32) -> (f32, f32) {
         let k = edge * (self.right - self.left) / (self.x1 - self.x0);
         (1.0 + k, edge * self.left - k * self.x0)
+    }
+
+    /// Past 16:9 the part stays inside the layout box ([`XMap::boxed`]),
+    /// where it is cut, so beside the box only the gap fill shows; unless
+    /// it is drawn [`Part::past_box`] or an end follows a line past the
+    /// window's edges (the popup's dim).
+    fn in_box(&self) -> bool {
+        self.boxed && self.left.abs() <= 1.0 && self.right.abs() <= 1.0
     }
 
     /// The map's floor ([`XMap::floor`]) when the layout's edges are
@@ -133,8 +154,9 @@ const BEYOND: f32 = 6.0;
 /// edge to edge.
 const FRAME: &[Part] = &[
     // The orange frame with its "3", the bottom bar and blue banner. (It
-    // and the backdrop meet the window's left edge: a bleed past it.)
-    Part::shift(0x0a7f_2263, LEFT).bleed(),
+    // and the backdrop meet the window's left edge: a bleed past it. Past
+    // 16:9 the "3"'s loops reach past the box: drawn whole.)
+    Part::shift(0x0a7f_2263, LEFT).bleed().past_box(),
     // The backdrop's gradient, its light field and its mountain.
     Part::span(0x07ac_4687, 0.0, 640.0, LEFT, RIGHT).bleed(),
     Part::span(0x00ab_3c45, 191.0, 641.0, LEFT, RIGHT),
@@ -227,31 +249,33 @@ const LODGE: &[Part] = &[
     // Title and the item descriptions.
     Part::shift(0x0bd5_4c95, LEFT),
     Part::shift(0x0327_7174, LEFT),
-    // The dashed line and the backdrop's lower band.
+    // The dashed line and the backdrop's lower band (its slanted left end
+    // reaches past the box past 16:9: drawn whole).
     Part::span(0x05c5_de78, 121.0, 561.0, LEFT, RIGHT),
-    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT),
+    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT).past_box(),
 ];
 
 /// The orange-framed screens' fill: blue beside the frame, white beside
-/// the list.
+/// the list (the art's colour at the box's right edge, measured at
+/// 2520x1080: 253,254,254 top to bottom).
 const FE_ORANGE: Fill = Fill {
     left: FillSide {
         seam: [[0x6f, 0xa0, 0xc4], [0x4a, 0x75, 0x95]],
         edge: [[0x52, 0x7f, 0xa6], [0x3e, 0x6a, 0x8c]],
     },
     right: FillSide {
-        seam: [[0xf7, 0xfa, 0xfc], [0xf7, 0xfa, 0xfc]],
+        seam: [[0xfd, 0xfe, 0xfe], [0xfd, 0xfe, 0xfe]],
         edge: [[0xe6, 0xf0, 0xf6], [0xe6, 0xf0, 0xf6]],
     },
 };
 
 /// The lodge's: its backdrop runs from white at the left to blue. The
-/// right seam is the art's right-edge colour measured at 2520x1080
-/// (116,168,201 at the box edge, top and bottom rows alike), its edge
-/// 10 % darker.
+/// seams are the art's colours at the box's edges measured at 2520x1080
+/// (255,255,255 at the left, 116,168,201 at the right, top and bottom rows
+/// alike), the right edge 10 % darker.
 const FE_ORANGE_LODGE: Fill = Fill {
     left: FillSide {
-        seam: [[0xf7, 0xfa, 0xfc], [0xf7, 0xfa, 0xfc]],
+        seam: [[0xff, 0xff, 0xff], [0xff, 0xff, 0xff]],
         edge: [[0xe6, 0xf0, 0xf6], [0xe6, 0xf0, 0xf6]],
     },
     right: FillSide {
@@ -360,7 +384,11 @@ pub(crate) fn state(c: &Cpu, state: u32) -> StateGuard {
         return off;
     }
     if let Some(fill) = template.fill {
-        direct::set_menu(Menu { spread, fill });
+        direct::set_menu(Menu {
+            spread,
+            fill,
+            boxed: Vec::new(),
+        });
     }
     *ACTIVE.lock().unwrap() = Some(Active {
         template,
@@ -416,6 +444,7 @@ pub(crate) fn part(c: &mut Cpu, node: u32) -> PartGuard {
         gif_origin: origin,
         gif_per_unit: per_unit,
         floor: part.floor(a.edge, a.boxed),
+        boxed: a.boxed && part.in_box(),
     }))))
 }
 
@@ -546,6 +575,15 @@ mod tests {
         for (i, t) in TEMPLATES.iter().enumerate() {
             assert!(TEMPLATES[i + 1..].iter().all(|u| u.state != t.state));
         }
+        // Past 16:9 every screen part stays in the layout box but the
+        // frame (its "3") and the lodge's lower band; the popup's dim
+        // covers the whole window.
+        for t in TEMPLATES.iter().filter(|t| t.fill.is_some()) {
+            for p in t.parts.iter().flat_map(|l| l.iter()) {
+                assert_eq!(p.in_box(), ![0x0a7f_2263, 0x007d_f0a5].contains(&p.id));
+            }
+        }
+        assert!(!POPUP[0].in_box());
     }
 
     #[test]

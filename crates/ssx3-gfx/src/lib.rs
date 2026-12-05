@@ -708,7 +708,7 @@ impl Renderer {
     /// The responsive menu the image on screen shows, if any: kept with
     /// the image (the presenter does not wait for a frame being rendered).
     pub fn menu(&self) -> Option<ssx3_render::direct::Menu> {
-        self.1.present.lock().unwrap().as_ref()?.2
+        self.1.present.lock().unwrap().as_ref()?.2.clone()
     }
 
     /// Primitives drawn into other frame buffers (debug).
@@ -1286,8 +1286,11 @@ impl Inner {
         self.render_one(built, mem);
         self.pipes.flush_due();
         if !self.present.is_empty() {
-            *self.shared.present.lock().unwrap() =
-                Some((self.present.clone(), web_time::Instant::now(), built.menu));
+            *self.shared.present.lock().unwrap() = Some((
+                self.present.clone(),
+                web_time::Instant::now(),
+                built.menu.clone(),
+            ));
         }
     }
 
@@ -1883,6 +1886,23 @@ impl Inner {
             let Some([sx, sy, sw, sh]) = scissor else {
                 continue;
             };
+            // A menu part kept in the layout box: its scissor ends there.
+            let (sx, sw) = match self
+                .gs
+                .menu_box
+                .filter(|_| b.tag.boxed && st.target == self.gs.main_fbp)
+            {
+                Some((l, r)) => {
+                    let px = |v: f32| (v * fx).round().max(0.0) as u32;
+                    let (l, r) = (px(l).max(sx), px(r).min(sx + sw));
+                    if r <= l {
+                        continue;
+                    }
+                    (l, r - l)
+                }
+                None => (sx, sw),
+            };
+            let scissor = Some([sx, sy, sw, sh]);
             // (Vertex bounds in target pixels, a pixel's margin: the GPU
             // samples at pixel centres.)
             let bounds = match b.gpu {
@@ -3394,8 +3414,9 @@ impl Build {
         b.gs.gif(&flip[split..]);
         // A laid-out menu past 16:9: its gap fill, right after the flip
         // packet's clear, under everything else.
-        if let Some(menu) = built.menu {
-            if let Some(edges) = menu_box(menu.spread, b.hud_squeeze, w as f32) {
+        if let Some(menu) = &built.menu {
+            b.gs.menu_box = menu_box(menu.spread, b.hud_squeeze, w as f32);
+            if let Some(edges) = b.gs.menu_box {
                 menu_fill(&mut b.gs, &menu.fill, edges);
             }
         }
@@ -3443,6 +3464,15 @@ impl Build {
                     sc.spawn(|| plan.work());
                 }
             }
+            // A capture (by its index) the menu keeps in its layout box.
+            let boxed = |k: u32| {
+                built.menu.as_ref().is_some_and(|m| {
+                    built
+                        .direct
+                        .get(k as usize)
+                        .is_some_and(|r| m.boxed.contains(&r.start))
+                })
+            };
             for (i, (owner, ev)) in built.events.iter().enumerate() {
                 if matches!(owner, Owner::Payload(n) if skip.contains(n)) {
                     continue;
@@ -3465,10 +3495,19 @@ impl Build {
                     Owner::Prelude(n) | Owner::Payload(n) => Some(*n),
                     _ => None,
                 };
-                // The batches' tag: the draw's material (none between draws).
+                // The batches' tag: the draw's material (none between draws),
+                // and whether the capture it comes from stays in the menu's
+                // layout box.
                 let m = n.and_then(|n| draws.get(n)).map(|d| d.state.material);
+                let capture = match ev {
+                    Event::Native { index, .. } => Some(*index),
+                    Event::Call(c) => c.capture,
+                    Event::Direct(d) => d.capture,
+                    _ => None,
+                };
                 b.gs.tag = gs::Tag {
                     terrain: matches!(m, Some(Material::Bezier1 | Material::Bezier2)),
+                    boxed: capture.is_some_and(boxed),
                     ..Default::default()
                 };
                 if let Some(n) = n {
