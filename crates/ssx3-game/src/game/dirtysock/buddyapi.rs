@@ -470,11 +470,6 @@ pub(crate) mod callee {
         f: ee::s15::FlushCache,
     };
 
-    pub const SCE_SIF_INIT_CMD: Callee = Callee {
-        addr: 0x0042_5d38,
-        f: ee::s15::sceSifInitCmd,
-    };
-
     pub const SCE_SIF_SEND_CMD: Callee = Callee {
         addr: 0x0042_61b0,
         f: ee::s15::sceSifSendCmd,

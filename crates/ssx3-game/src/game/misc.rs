@@ -19290,96 +19290,6 @@ pub fn refpack_get_sizes(c: &mut Cpu) {
     })
 }
 
-/// Forward half of `memmove`: `src >= dst`, 16-byte then 8-byte chunks for
-/// aligned bodies of 32+ bytes, bytes otherwise. Returns `dst` in `v0`.
-pub(crate) fn memmove_forward(c: &mut Cpu) {
-    c.cycles += 3;
-    c.g[V0][0] = (c.g[A2][0] < 0x20u64) as u64;
-    if c.g[V0][0] == 0 {
-        c.cycles += 4;
-        c.g[V0][0] = c.g[A1][0] | c.g[V1][0];
-        c.g[V0][0] &= 0xf;
-        if c.g[V0][0] == 0 {
-            c.cycles += 1;
-            c.g[A3][0] = c.g[V1][0];
-            loop {
-                c.cycles += 11;
-                c.lq(3, c.g[A1][0] as u32);
-                c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x20));
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x10));
-                c.g[A0][0] = (c.g[A2][0] < 0x20u64) as u64;
-                c.sq(3, c.g[A3][0] as u32);
-                c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x10));
-                c.lq(2, c.g[A1][0] as u32);
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x10));
-                c.sq(2, c.g[A3][0] as u32);
-                let more = c.g[A0][0] == 0u64;
-                c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x10));
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0041_6184);
-                }
-            }
-            c.cycles += 3;
-            c.g[V0][0] = (c.g[A2][0] < 0x8u64) as u64;
-            if c.g[V0][0] == 0 {
-                loop {
-                    c.cycles += 7;
-                    c.g[V1][0] = c.ld(c.g[A1][0] as u32);
-                    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x8));
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x8));
-                    c.g[V0][0] = (c.g[A2][0] < 0x8u64) as u64;
-                    c.sd(c.g[A3][0] as u32, c.g[V1][0]);
-                    let more = c.g[V0][0] == 0u64;
-                    c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x8));
-                    if !more {
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0041_61bc);
-                    }
-                }
-                c.cycles += 1;
-                c.g[V1][0] = c.g[A3][0];
-            } else {
-                c.g[V1][0] = c.g[A3][0];
-            }
-            c.cycles += 1;
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x1));
-        } else {
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x1));
-        }
-    } else {
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x1));
-    }
-    c.cycles += 3;
-    c.g[V0][0] = 0xffffffffffffffff;
-    let empty = c.g[A2][0] == c.g[V0][0];
-    c.g[A0][0] = c.g[V0][0];
-    if !empty {
-        loop {
-            c.cycles += 7;
-            c.g[V0][0] = c.lbu(c.g[A1][0] as u32);
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x1));
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-            c.sb(c.g[V1][0] as u32, c.g[V0][0]);
-            let more = c.g[A2][0] != c.g[A0][0];
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0041_61ec);
-            }
-        }
-    }
-    c.cycles += 2;
-    c.g[V0][0] = c.g[T0][0];
-    abi::ret(c);
-}
-
 /// `fseek` epilogue: restore the 0x100 frame and return.
 pub(crate) fn finish_fseek(c: &mut Cpu) {
     c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xf0));
@@ -36990,29 +36900,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `memmove_forward`'s 32+ gate tests `(src | dst) & 0xf`: src and dst
-    /// sharing a nonzero low nibble must still take the byte loop.
-    #[test]
-    fn memmove_forward_matches() {
-        check(
-            ee::s15::f_0041610c__generated,
-            crate::game::lib::libc::memmove,
-            32,
-            &|c, seed| {
-                let mut r = Rng(0x6158 ^ seed as u64);
-                scramble(c, &mut r);
-                for j in 0..0x100u32 {
-                    c.bus.write8(DATA + j, 0x44);
-                    c.bus.write8(DATA + 0x400 + j, (j * 7 + 1) as u8);
-                }
-                let o = [1u32, 4, 8, 12][seed as usize % 4];
-                c.g[A0][0] = (DATA + o) as u64;
-                c.g[A1][0] = (DATA + 0x400 + o) as u64;
-                c.g[A2][0] = [32u64, 40, 47, 0x50][seed as usize / 4 % 4];
-            },
-        );
-    }
-
     // ------------------------------------------------- `FILE` fixtures
 
     /// The scratch `FILE`.
@@ -42064,24 +41951,6 @@ pub(crate) mod callee {
         f: ee::s15::strcpy,
     };
 
-    /// `int _open_r(reent*, const char*, int, ...)` (returns the fd).
-    pub const OPEN_R: Callee = Callee {
-        addr: 0x0041_fcb0,
-        f: ee::s15::_open_r,
-    };
-
-    /// `_ctype_`-style flag word for a `FILE` open mode.
-    pub const SFLAGS: Callee = Callee {
-        addr: 0x0042_0180,
-        f: ee::s15::__sflags,
-    };
-
-    /// Finds a free `__sFILE` slot.
-    pub const SFP: Callee = Callee {
-        addr: 0x0042_0010,
-        f: ee::s15::__sfp,
-    };
-
     /// First-use `stdio` setup.
     pub const SINIT: Callee = Callee {
         addr: 0x0042_00f0,
@@ -42092,12 +41961,6 @@ pub(crate) mod callee {
     pub const FSTAT_R: Callee = Callee {
         addr: 0x0041_fbf0,
         f: ee::s15::_fstat_r,
-    };
-
-    /// `int fseek(FILE*, long, int)` (0x417008).
-    pub const FSEEK: Callee = Callee {
-        addr: 0x0041_7008,
-        f: ee::s15::fseek,
     };
 
     /// Walks the `__sFILE` glue list (`_fwalk`, 0x417418).
@@ -42124,40 +41987,10 @@ pub(crate) mod callee {
         f: ee::s15::fflush,
     };
 
-    /// `int __svfscanf(...)`: the `sscanf` core.
-    pub const SVFSCANF: Callee = Callee {
-        addr: 0x0041_7ab8,
-        f: ee::s15::__svfscanf,
-    };
-
-    /// `double strtod(const char*, char**)` (0x41a7e8).
-    pub const STRTOD: Callee = Callee {
-        addr: 0x0041_a7e8,
-        f: ee::s15::strtod,
-    };
-
     /// `long strtol(const char*, char**, int)` (0x41e9e0).
     pub const STRTOL: Callee = Callee {
         addr: 0x0041_e9e0,
         f: ee::s15::strtol,
-    };
-
-    /// `vfprintf` dispatch (already ported in `game/lib/libc.rs`).
-    pub const VFPRINTF_DISPATCH: Callee = Callee {
-        addr: 0x0041_b658,
-        f: ee::s15::vfprintf_dispatch,
-    };
-
-    /// The global `malloc` lock (generated, tiny).
-    pub const MALLOC_LOCK: Callee = Callee {
-        addr: 0x0041_8ca8,
-        f: ee::s15::__malloc_lock,
-    };
-
-    /// The global `malloc` unlock (generated, tiny).
-    pub const MALLOC_UNLOCK: Callee = Callee {
-        addr: 0x0041_8d08,
-        f: ee::s15::__malloc_unlock,
     };
 
     /// `void *_malloc_r(reent*, size_t)` (excluded big function; generated).
@@ -42166,22 +41999,10 @@ pub(crate) mod callee {
         f: ee::s15::_malloc_r,
     };
 
-    /// `void _free_r(reent*, void*)` (0x41e340).
-    pub const FREE_R: Callee = Callee {
-        addr: 0x0041_e340,
-        f: ee::s15::_free_r,
-    };
-
     /// `double _strtod_r(reent*, const char*, char**)`.
     pub const STRTOD_R: Callee = Callee {
         addr: 0x0041_98d8,
         f: ee::s15::_strtod_r,
-    };
-
-    /// `unsigned long _strtoul_r(reent*, const char*, char**, int)` (0x41a840).
-    pub const STRTOUL_R: Callee = Callee {
-        addr: 0x0041_a840,
-        f: ee::s15::_strtoul_r,
     };
 
     /// `char *fcvtbuf(double, int, int*, int*)` (0x4218d8).
@@ -42220,36 +42041,6 @@ pub(crate) mod callee {
         f: ee::s15::__cmpdf2,
     };
 
-    /// `long long __muldi3(...)` (gcc runtime; generated).
-    pub const MULDI3: Callee = Callee {
-        addr: 0x0041_14d0,
-        f: ee::s15::__muldi3,
-    };
-
-    /// `char *fcvt(double, int, int*, int*)` (0x418d48).
-    pub const FCVT: Callee = Callee {
-        addr: 0x0041_8d48,
-        f: ee::s15::fcvt,
-    };
-
-    /// `char *ecvt(double, int, int*, int*)` (0x418df8).
-    pub const ECVT: Callee = Callee {
-        addr: 0x0041_8df8,
-        f: ee::s15::ecvt,
-    };
-
-    /// `char *gcvt(double, int, char*)` (0x418e68).
-    pub const GCVT_DISPATCH: Callee = Callee {
-        addr: 0x0041_8e68,
-        f: ee::s15::gcvt,
-    };
-
-    /// `char *vfprintf_StrReverse(char*)` (0x41ae70).
-    pub const STR_REVERSE: Callee = Callee {
-        addr: 0x0041_ae70,
-        f: ee::s15::vfprintf_StrReverse,
-    };
-
     /// `int vfprintf_BufferedWrite(int fd, const char *buf, size_t len, int mode)`
     /// (0x41b550).
     pub const BUFFERED_WRITE: Callee = Callee {
@@ -42261,30 +42052,6 @@ pub(crate) mod callee {
     pub const WRITE: Callee = Callee {
         addr: 0x0042_4368,
         f: ee::s15::_write,
-    };
-
-    /// `void *_sbrk_r(reent*, ptrdiff_t)` (generated).
-    pub const SBRK_R: Callee = Callee {
-        addr: 0x0041_fd70,
-        f: ee::s15::_sbrk_r,
-    };
-
-    /// `int malloc_trim(reent *r, size_t pad)` (0x41e638).
-    pub const MALLOC_TRIM: Callee = Callee {
-        addr: 0x0041_e638,
-        f: ee::s15::f_0041e638,
-    };
-
-    /// `long _strtol_r(reent*, const char*, char**, int)` (0x41e7a8).
-    pub const STRTOL_R: Callee = Callee {
-        addr: 0x0041_e7a8,
-        f: ee::s15::f_0041e7a8,
-    };
-
-    /// `struct lconv *_localeconv_r(reent*)` (generated).
-    pub const LOCALECONV_R: Callee = Callee {
-        addr: 0x0041_ec08,
-        f: ee::s15::_localeconv_r,
     };
 
     /// `void *memset(void*, int, size_t)` (0x416210).
@@ -42303,12 +42070,6 @@ pub(crate) mod callee {
     pub const STD: Callee = Callee {
         addr: 0x0041_ff40,
         f: ee::s15::f_0041ff40,
-    };
-
-    /// `size_t fread_bcopy(void *dst, const void *src, size_t n)` (0x420228).
-    pub const FREAD_BCOPY: Callee = Callee {
-        addr: 0x0042_0228,
-        f: ee::s15::f_00420228,
     };
 
     /// `Bigint *_Balloc(reent*, int)` (generated).
@@ -42469,12 +42230,6 @@ pub(crate) mod callee {
     pub const DECODE_SLEB128: Callee = Callee {
         addr: 0x0041_3b80,
         f: ee::s15::decode_sleb128,
-    };
-
-    /// Frame-table initializer (`frame_init`, 0x414008).
-    pub const FRAME_INIT: Callee = Callee {
-        addr: 0x0041_4008,
-        f: ee::s15::frame_init,
     };
 
     /// `double __adddf3(double, double)` (0x411f18).

@@ -32,7 +32,7 @@ pub fn snd_job(mut cx: Ctx) -> Fut {
             c.g[GP][0] = gp;
             c.g[SP][0] = sp;
             c.g[RA][0] = sx(THREAD_EXIT);
-            if !(crate::game::lib::snd::SND_TASK.run)(c, arg) {
+            if ssx3_game_sys::snd_ee::ee_thread_pass(c).is_err() {
                 return;
             }
         }

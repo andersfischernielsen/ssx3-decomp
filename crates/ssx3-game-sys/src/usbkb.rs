@@ -392,6 +392,498 @@ pub fn sce_usb_kb_clear_rbuf(c: &mut Cpu, idx: u32) -> R<i32> {
 /// `libusbkb_RpcEndCallback` (0x40c8b0): used to `iSignalSema` the driver lock; nothing now.
 pub fn rpc_end_callback(_c: &mut Cpu) {}
 
+// --- Keyboard state (the per-keyboard array at `[BASE]`, `STRIDE` bytes each) ---------------
+//
+// `sKbPort`: four words (`ledMode`, code type, arrangement, read mode), then the repeat state
+// and the 4-entry key ring. `sKbData` (a report): LED, modifiers, key count, 62 key halfwords.
+
+const P_CODE_TYPE: u32 = 0x4;
+const P_ARRANGEMENT: u32 = 0x8;
+const P_READ_MODE: u32 = 0xc;
+const P_STATE: u32 = 0x10;
+const P_COUNT: u32 = 0x14;
+const P_DELAY: u32 = 0x18;
+const P_RATE: u32 = 0x1c;
+const P_LAST: u32 = 0x20;
+const P_RING: u32 = 0x22;
+const P_WR: u32 = 0x2c;
+const P_RD: u32 = 0x30;
+const P_N: u32 = 0x34;
+
+const D_LED: u32 = 0x0;
+const D_MOD: u32 = 0x4;
+const D_N: u32 = 0x8;
+const D_KEYS: u32 = 0xc;
+const D_SIZE: u32 = 0x88;
+
+/// The previous report (`libusbkb_state.prev`, an `sKbData`), and the receive buffer the
+/// server filled (`SEND2`): LED, key count, modifiers, reserved, key codes.
+const PREV: u32 = 0x0052_9008;
+const RECV: u32 = SEND2;
+
+/// Keypad conversion table: two rows (Num Lock off/on) of 21 `{raw byte, pad, code}` entries.
+const KEYPAD_TABLE: u32 = 0x0049_8fc8;
+const KEYPAD_ROW: u32 = 0x54;
+/// Raw-code tables per arrangement (256 plain halfwords, then 256 shifted), and the message
+/// printed for an unknown arrangement.
+const CNV_TABLES: [u32; 3] = [0x0049_83c8, 0x0049_87c8, 0x0049_8bc8];
+const MSG_BAD_ARRANGEMENT: u32 = 0x0049_83b0;
+
+const CNV_RAW_CODE: u32 = 0x0040_d268;
+const CNV_KEYPAD_CODE: u32 = 0x0040_d3c0;
+const CONVERT_KEY_CODES: u32 = 0x0040_d118;
+const KEY_BUF_PUSH: u32 = 0x0040_d040;
+const KEY_BUF_POP: u32 = 0x0040_d0b0;
+const RESET_KEY_BUF: u32 = 0x0040_d010;
+
+fn rd16(c: &mut Cpu, a: u32) -> u32 {
+    c.bus.read16(a) as u32
+}
+fn rd8(c: &mut Cpu, a: u32) -> u32 {
+    c.bus.read8(a) as u32
+}
+fn wr16(c: &mut Cpu, a: u32, v: u32) {
+    c.bus.write16(a, v as u16)
+}
+
+/// Keyboard `idx`'s state entry (no range check, as the driver has none).
+fn port(c: &mut Cpu, idx: u32) -> u32 {
+    rd(c, BASE).wrapping_add(idx.wrapping_mul(STRIDE))
+}
+
+/// A call with six register arguments (`a0..a3`, `t0`, `t1`).
+fn call6(c: &mut Cpu, f: u32, a: [u32; 6]) -> R<u32> {
+    const REGS: [usize; 6] = [A0, A1, A2, A3, T0, T1];
+    for (r, v) in REGS.iter().zip(a) {
+        c.g[*r][0] = sx(v);
+    }
+    call_ptr(c, f, JOB_RA)?;
+    Ok(c.g[V0][0] as u32)
+}
+
+/// `int sceUsbKbSetRepeat(int idx, int delay, int rate)` (0x40c728): set the repeat delay and
+/// rate (both non-negative) and restart the count. -11 for a negative delay, -12 for a negative
+/// rate; the keyboard index is not checked.
+pub fn sce_usb_kb_set_repeat(c: &mut Cpu, idx: i32, delay: i32, rate: i32) -> i32 {
+    if delay < 0 {
+        return BAD_INDEX;
+    }
+    if rate < 0 {
+        return BAD_MODE;
+    }
+    let p = port(c, idx as u32);
+    wr(c, p + P_RATE, rate as u32);
+    wr(c, p + P_DELAY, delay as u32);
+    wr(c, p + P_COUNT, 0);
+    0
+}
+
+/// `int sceUsbKbSetCodeType(int idx, unsigned type)` (0x40c770): 0 raw codes, 1 converted. -11
+/// for a bad index (signed), -12 for a bad type.
+pub fn sce_usb_kb_set_code_type(c: &mut Cpu, idx: i32, ty: u32) -> i32 {
+    if idx >= rd(c, COUNT) as i32 {
+        return BAD_INDEX;
+    }
+    if ty >= 2 {
+        return BAD_MODE;
+    }
+    let p = port(c, idx as u32);
+    wr(c, p + P_CODE_TYPE, ty);
+    0
+}
+
+/// `int sceUsbKbSetArrangement(int idx, unsigned arr)` (0x40c7c0): the key layout 0..=2. -11
+/// for a bad index (signed), -12 for a bad layout.
+pub fn sce_usb_kb_set_arrangement(c: &mut Cpu, idx: i32, arr: u32) -> i32 {
+    if idx >= rd(c, COUNT) as i32 {
+        return BAD_INDEX;
+    }
+    if arr >= 3 {
+        return BAD_MODE;
+    }
+    let p = port(c, idx as u32);
+    wr(c, p + P_ARRANGEMENT, arr);
+    0
+}
+
+/// `int sceUsbKbSetReadMode(int idx, unsigned mode)` (0x40d430): 0 converted keys, 1 raw
+/// reports. A change clears the repeat count, the ring positions, the repeated key and the
+/// previous report's key count. -11 for a bad index (signed), -12 for a bad mode.
+pub fn sce_usb_kb_set_read_mode(c: &mut Cpu, idx: i32, mode: u32) -> i32 {
+    if idx >= rd(c, COUNT) as i32 {
+        return BAD_INDEX;
+    }
+    if mode >= 2 {
+        return BAD_MODE;
+    }
+    let p = port(c, idx as u32);
+    if rd(c, p + P_READ_MODE) != mode {
+        wr(c, p + P_COUNT, 0);
+        wr(c, p + P_WR, 0);
+        wr(c, p + P_RD, 0);
+        wr(c, PREV + D_N, 0);
+        wr16(c, p + P_LAST, 0);
+        wr(c, p + P_READ_MODE, mode);
+    }
+    0
+}
+
+/// `void libusbkb_ResetKeyBuf(int idx)` (0x40d010): empty keyboard `idx`'s key ring and clear
+/// its repeat count. (The old body left 0 in `v0`.)
+pub fn libusbkb_reset_key_buf(c: &mut Cpu, idx: u32) {
+    let p = port(c, idx);
+    wr(c, p + P_COUNT, 0);
+    wr(c, p + P_N, 0);
+    wr(c, p + P_WR, 0);
+    wr(c, p + P_RD, 0);
+}
+
+/// `int libusbkb_KeyBufPush(int idx, int code)` (0x40d040): queue the low 16 bits of `code`
+/// in the 4-entry ring. -1 when full (signed count test), else 0.
+pub fn libusbkb_key_buf_push(c: &mut Cpu, idx: u32, code: u32) -> i32 {
+    let p = port(c, idx);
+    if (rd(c, p + P_N) as i32) >= 4 {
+        return -1;
+    }
+    let w = rd(c, p + P_WR);
+    wr16(c, p.wrapping_add(w << 1).wrapping_add(P_RING), code);
+    let w = w.wrapping_add(1);
+    wr(c, p + P_WR, w);
+    if (w as i32) >= 4 {
+        wr(c, p + P_WR, 0);
+    }
+    let n = rd(c, p + P_N).wrapping_add(1);
+    wr(c, p + P_N, n);
+    0
+}
+
+/// `int libusbkb_KeyBufPop(int idx, u16 *out)` (0x40d0b0): the oldest queued key into `*out`.
+/// -1 when empty (signed count test), else 0.
+pub fn libusbkb_key_buf_pop(c: &mut Cpu, idx: u32, out: u32) -> i32 {
+    let p = port(c, idx);
+    if (rd(c, p + P_N) as i32) <= 0 {
+        return -1;
+    }
+    let r = rd(c, p + P_RD);
+    let key = rd16(c, p.wrapping_add(r << 1).wrapping_add(P_RING));
+    wr16(c, out, key);
+    let r = r.wrapping_add(1);
+    wr(c, p + P_RD, r);
+    if (r as i32) >= 4 {
+        wr(c, p + P_RD, 0);
+    }
+    let n = rd(c, p + P_N).wrapping_sub(1);
+    wr(c, p + P_N, n);
+    0
+}
+
+/// `unsigned libusbkb_CnvKeypadCode(int leds, int raw)` (0x40d3c0): look `raw & 0xff` up in the
+/// keypad table row `leds & 1` (Num Lock). A match gives its code with bit 0x4000 set, else
+/// the byte itself.
+pub fn libusbkb_cnv_keypad_code(c: &mut Cpu, leds: u32, raw: u32) -> u32 {
+    let row = KEYPAD_TABLE.wrapping_add((leds & 1) * KEYPAD_ROW);
+    let raw = raw & 0xff;
+    for i in 0..21 {
+        let e = row + i * 4;
+        if rd8(c, e) == raw {
+            return rd16(c, e + 2) | 0x4000;
+        }
+    }
+    raw
+}
+
+/// `unsigned short sceUsbKbCnvRawCode(int arr, int mods, int leds, unsigned short raw)`
+/// (0x40d268): map a raw HID code to a character code through the layout table (shifted half
+/// when `mods & 0x22`). 0 gives 0, codes from 0x100 come back unchanged; a 0x4000 entry is a
+/// keypad key (`libusbkb_CnvKeypadCode`), 0x8000 gives the raw code with bit 15 set; Caps Lock
+/// (`leds & 2`) upper-cases letters, and lower-cases them again while shifted. An unknown
+/// arrangement prints a message and reads through a null table.
+pub fn sce_usb_kb_cnv_raw_code(c: &mut Cpu, arr: i32, mods: u32, leds: u32, raw: u32) -> R<u32> {
+    let up = mods & 0x22 != 0;
+    let ch = raw & 0xffff;
+    let table = match usize::try_from(arr).ok().and_then(|a| CNV_TABLES.get(a)) {
+        Some(t) => t + ((up as u32) << 9),
+        None => {
+            gcall(c, PRINTF, [MSG_BAD_ARRANGEMENT])?;
+            0
+        }
+    };
+    if ch == 0 {
+        return Ok(0);
+    }
+    if ch >= 0x100 {
+        return Ok(ch);
+    }
+    let mut cc = rd16(c, table.wrapping_add(ch << 1));
+    if cc == 0x4000 {
+        cc = gcall(c, CNV_KEYPAD_CODE, [leds & 0xff, ch & 0xff])?;
+    }
+    if cc == 0x8000 {
+        cc = ch | 0x8000;
+    }
+    let caps = leds & 2 != 0;
+    if cc.wrapping_sub(0x61) & 0xffff < 0x1a && caps {
+        cc = cc.wrapping_sub(0x20) & 0xffff;
+    }
+    if cc.wrapping_sub(0x41) & 0xffff < 0x1a && caps && up {
+        cc = cc.wrapping_add(0x20) & 0xffff;
+    }
+    Ok(cc)
+}
+
+/// `int libusbkb_ConvertKeyCodes(int idx, int mods, int leds, int count, u16 *src, u16 *dst)`
+/// (0x40d118): copy up to `count` codes from `src` to `dst` (it may be `src`), stopping at a 0
+/// code: unchanged for code type 0, through `sceUsbKbCnvRawCode` with the keyboard's
+/// arrangement for type 1 (any other type writes nothing). Returns how many were written.
+pub fn libusbkb_convert_key_codes(
+    c: &mut Cpu,
+    idx: u32,
+    mods: u32,
+    leds: u32,
+    count: i32,
+    src: u32,
+    dst: u32,
+) -> R<i32> {
+    let p = port(c, idx);
+    let ty = rd(c, p + P_CODE_TYPE);
+    if ty > 1 {
+        return Ok(0);
+    }
+    let arr = rd(c, p + P_ARRANGEMENT);
+    let mut i: i32 = 0;
+    if count > 0 && rd16(c, src) != 0 {
+        loop {
+            let at = (i as u32) << 1;
+            let code = rd16(c, src.wrapping_add(at));
+            let v = if ty == 0 {
+                code
+            } else {
+                gcall(c, CNV_RAW_CODE, [arr, mods & 0xff, leds & 0xff, code])? & 0xffff
+            };
+            wr16(c, dst.wrapping_add(at), v);
+            i += 1;
+            if !(i < count && rd16(c, src.wrapping_add((i as u32) << 1)) != 0) {
+                break;
+            }
+        }
+    }
+    Ok(i)
+}
+
+/// `int libusbkb_SetLEDStatusCallback()` / `libusbkb_SetLEDModeCallback()` (0x40cf48,
+/// 0x40cf68, the same body): 0 when the reply echoes the keyboard number sent, else -1.
+pub fn libusbkb_led_callback(c: &mut Cpu) -> i32 {
+    if rd8(c, RECV + 1) == rd8(c, SEND + 1) {
+        0
+    } else {
+        -1
+    }
+}
+
+/// `int libusbkb_ReadCallback()` (0x40c980): the result handler of the read request. Turns the
+/// HID report in [`RECV`] into key codes in the caller's report (`[REQ_OUT]`, an `sKbData`) for
+/// keyboard `[REQ_KB]`, with key repeat. -1 when the report's count byte is 0xff, else 0.
+///
+/// Raw mode (read mode 1): the report's LED, modifiers and non-zero keys (one 0 key when there
+/// are none) are converted and returned. Otherwise the repeat state advances first (state 1:
+/// after `delay` counts the ring is emptied and the repeated key queued, state 2: it is queued
+/// again every `rate` counts); a report without keys returns one queued key (with the previous
+/// LED and modifiers) or none, a first code of 1 (roll-over) stops the repeat and returns
+/// none, anything else returns the codes missing from the previous report (`PREV`) after
+/// emptying the ring, and the report becomes the previous one.
+///
+/// The current report (`cur`) lives in a scratch frame because the register-level
+/// `libusbkb_ConvertKeyCodes` is handed pointers to its keys, and the previous report is a
+/// byte copy of it (including the unwritten bytes, as the original copies the whole struct).
+pub fn libusbkb_read_callback(c: &mut Cpu) -> R<i32> {
+    // The old body's 0x1a0-byte frame: `cur` at sp+0, the held-key conversion at sp+0x90, the
+    // popped key at sp+0x110.
+    with_stack(c, 0x1a0, read_callback_body)
+}
+
+fn read_callback_body(c: &mut Cpu, cur: u32) -> R<i32> {
+    let held = cur + 0x90;
+    let key = cur + 0x110;
+    let out = rd(c, REQ_OUT);
+    let kb = rd(c, REQ_KB);
+    let p = port(c, kb);
+    let count = rd8(c, RECV + 1);
+    if count == 0xff {
+        return Ok(-1);
+    }
+    let out_keys = out.wrapping_add(D_KEYS);
+
+    if rd(c, p + P_READ_MODE) == 1 {
+        let leds = rd8(c, RECV);
+        let mods = rd8(c, RECV + 2);
+        wr(c, out + D_LED, leds);
+        wr(c, out + D_N, count);
+        wr(c, out + D_MOD, mods);
+        if count == 0 {
+            return Ok(0);
+        }
+        let mut j = 0;
+        for i in 0..count {
+            let k = rd8(c, RECV + 4 + i);
+            if k != 0 {
+                wr16(c, out_keys.wrapping_add(j << 1), k);
+                j += 1;
+            }
+        }
+        wr(c, out + D_N, j);
+        if j == 0 {
+            wr16(c, out_keys, 0);
+            wr(c, out + D_N, 1);
+        }
+        let n = rd(c, out + D_N);
+        call6(
+            c,
+            CONVERT_KEY_CODES,
+            [kb, mods & 0xff, leds & 0xff, n, out_keys, out_keys],
+        )?;
+        return Ok(0);
+    }
+
+    // The repeat advances first.
+    let rep_last = |c: &mut Cpu| rd16(c, p + P_LAST);
+    let int = |c: &mut Cpu, a: u32| rd(c, a) as i32;
+    match int(c, p + P_STATE) {
+        1 if int(c, p + P_COUNT) >= int(c, p + P_DELAY) => {
+            wr(c, p + P_COUNT, 0);
+            gcall(c, RESET_KEY_BUF, [kb])?;
+            if int(c, p + P_DELAY) >= 2 {
+                gcall(c, KEY_BUF_PUSH, [kb, 0])?;
+            }
+            let last = rep_last(c);
+            gcall(c, KEY_BUF_PUSH, [kb, last])?;
+            if int(c, p + P_RATE) >= 2 {
+                gcall(c, KEY_BUF_PUSH, [kb, 0])?;
+            }
+            wr(c, p + P_STATE, 2);
+        }
+        2 if int(c, p + P_COUNT) >= int(c, p + P_RATE) => {
+            wr(c, p + P_COUNT, 0);
+            let last = rep_last(c);
+            gcall(c, KEY_BUF_PUSH, [kb, last])?;
+            if int(c, p + P_RATE) >= 2 {
+                gcall(c, KEY_BUF_PUSH, [kb, 0])?;
+            }
+        }
+        _ => {}
+    }
+
+    if count == 0 {
+        if gcall(c, KEY_BUF_POP, [kb, key])? == 0 {
+            let k = rd16(c, key);
+            wr(c, out + D_N, 1);
+            wr16(c, out_keys, k);
+            let (led, mods) = (rd(c, PREV + D_LED), rd(c, PREV + D_MOD));
+            wr(c, out + D_LED, led);
+            wr(c, out + D_MOD, mods);
+        } else {
+            wr(c, out + D_N, 0);
+        }
+        return Ok(0);
+    }
+    if rd8(c, RECV + 4) == 1 {
+        wr(c, p + P_STATE, 0);
+        wr(c, out + D_N, 0);
+        return Ok(0);
+    }
+
+    // The report's non-zero keys, as the current report.
+    let leds = rd8(c, RECV);
+    let mods = rd8(c, RECV + 2);
+    wr(c, cur + D_LED, leds);
+    wr(c, cur + D_MOD, mods);
+    let mut j = 0;
+    for i in 0..count {
+        let k = rd8(c, RECV + 4 + i);
+        if k != 0 {
+            wr16(c, (cur + D_KEYS).wrapping_add(j << 1), k);
+            j += 1;
+        }
+    }
+    wr(c, cur + D_N, j);
+    gcall(c, RESET_KEY_BUF, [kb])?;
+    let first = rd16(c, cur + D_KEYS);
+    if first == 0 || mods != rd(c, PREV + D_MOD) {
+        wr16(c, out_keys, 0);
+        wr(c, out + D_N, 1);
+        wr16(c, p + P_LAST, 0);
+        wr(c, out + D_LED, leds);
+        wr(c, out + D_MOD, mods);
+        wr(c, p + P_STATE, 0);
+    } else {
+        let n = j as i32;
+        if rd16(c, PREV + D_KEYS) != 0 {
+            // Only the keys the previous report did not have.
+            let mut k = 0u32;
+            for i in 0..n {
+                let ck = rd16(c, (cur + D_KEYS).wrapping_add((i as u32) << 1));
+                let mut jj = 0i32;
+                while jj < int(c, PREV + D_N)
+                    && ck != rd16(c, (PREV + D_KEYS).wrapping_add((jj as u32) << 1))
+                {
+                    jj += 1;
+                }
+                if jj == int(c, PREV + D_N) {
+                    wr16(c, out_keys.wrapping_add(k << 1), ck);
+                    k += 1;
+                }
+            }
+            wr(c, out + D_N, k);
+        } else {
+            for i in 0..n as u32 {
+                let ck = rd16(c, (cur + D_KEYS).wrapping_add(i << 1));
+                wr16(c, out_keys.wrapping_add(i << 1), ck);
+            }
+            wr(c, out + D_N, n as u32);
+        }
+        wr(c, out + D_LED, leds);
+        wr(c, out + D_MOD, mods);
+        let on = rd(c, out + D_N);
+        call6(
+            c,
+            CONVERT_KEY_CODES,
+            [kb, mods & 0xff, leds & 0xff, on, out_keys, out_keys],
+        )?;
+        let on = int(c, out + D_N);
+        if on > 0 {
+            let last = rd16(c, out_keys.wrapping_add(((on - 1) as u32) << 1));
+            wr16(c, p + P_LAST, last);
+            if int(c, p + P_DELAY) > 0 && int(c, p + P_RATE) > 0 {
+                wr(c, p + P_STATE, 1);
+            }
+        } else {
+            let cn = int(c, cur + D_N);
+            call6(
+                c,
+                CONVERT_KEY_CODES,
+                [kb, mods & 0xff, leds & 0xff, cn as u32, cur + D_KEYS, held],
+            )?;
+            let last = rep_last(c);
+            let mut i = 0i32;
+            while i < cn && rd16(c, held.wrapping_add((i as u32) << 1)) != last {
+                i += 1;
+            }
+            if i == cn {
+                wr(c, p + P_STATE, 0);
+                wr(c, out + D_N, 1);
+                wr16(c, out_keys, 0);
+                wr(c, out + D_LED, leds);
+                wr(c, out + D_MOD, mods);
+            }
+        }
+    }
+    // The report becomes the previous one: all of the struct, written or not.
+    for i in 0..D_SIZE {
+        let b = c.bus.read8(cur + i);
+        c.bus.write8(PREV + i, b);
+    }
+    Ok(0)
+}
+
 // --- Register adapters (what the override table installs) -------------------------------
 
 /// Finish an adapter: the result in `v0`, back to the caller (`ra` was clobbered by the calls
@@ -469,11 +961,85 @@ fn a_rpc_end_callback(c: &mut Cpu) {
     ret(c);
 }
 
+/// Finish a leaf adapter (no call clobbered `ra`): the result in `v0`, back to the caller.
+fn leaf(c: &mut Cpu, v: i32) {
+    set_ret(c, v as u32);
+    ret(c);
+}
+
+fn a_set_repeat(c: &mut Cpu) {
+    let v = sce_usb_kb_set_repeat(c, arg(c, 0) as i32, arg(c, 1) as i32, arg(c, 2) as i32);
+    leaf(c, v);
+}
+
+fn a_set_code_type(c: &mut Cpu) {
+    let v = sce_usb_kb_set_code_type(c, arg(c, 0) as i32, arg(c, 1));
+    leaf(c, v);
+}
+
+fn a_set_arrangement(c: &mut Cpu) {
+    let v = sce_usb_kb_set_arrangement(c, arg(c, 0) as i32, arg(c, 1));
+    leaf(c, v);
+}
+
+fn a_set_read_mode(c: &mut Cpu) {
+    let v = sce_usb_kb_set_read_mode(c, arg(c, 0) as i32, arg(c, 1));
+    leaf(c, v);
+}
+
+fn a_reset_key_buf(c: &mut Cpu) {
+    libusbkb_reset_key_buf(c, arg(c, 0));
+    leaf(c, 0);
+}
+
+fn a_key_buf_push(c: &mut Cpu) {
+    let v = libusbkb_key_buf_push(c, arg(c, 0), arg(c, 1));
+    leaf(c, v);
+}
+
+fn a_key_buf_pop(c: &mut Cpu) {
+    let v = libusbkb_key_buf_pop(c, arg(c, 0), arg(c, 1));
+    leaf(c, v);
+}
+
+fn a_cnv_keypad_code(c: &mut Cpu) {
+    let v = libusbkb_cnv_keypad_code(c, arg(c, 0), arg(c, 1));
+    leaf(c, v as i32);
+}
+
+fn a_led_callback(c: &mut Cpu) {
+    let v = libusbkb_led_callback(c);
+    leaf(c, v);
+}
+
+fn a_cnv_raw_code(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = sce_usb_kb_cnv_raw_code(c, arg(c, 0) as i32, arg(c, 1), arg(c, 2), arg(c, 3))
+        .map(|v| v as i32);
+    finish(c, ra, r);
+}
+
+fn a_convert_key_codes(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = libusbkb_convert_key_codes(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3) as i32,
+        arg(c, 4),
+        arg(c, 5),
+    );
+    finish(c, ra, r);
+}
+
+fn a_read_callback(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = libusbkb_read_callback(c);
+    finish(c, ra, r);
+}
+
 /// The replacements of this unit: (address, register adapter, name).
-///
-/// `libusbkb_ReadCallback` (0x40c980) is not here: it makes no kernel call (it only decodes the
-/// HID report through `KeyBufPush/Pop/ResetKeyBuf` and `ConvertKeyCodes`), so its old body
-/// stays installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_c028, a_init, "sceUsbKbInit"),
     (0x0040_c220, a_end, "sceUsbKbEnd"),
@@ -486,6 +1052,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_c8b0, a_rpc_end_callback, "libusbkb_RpcEndCallback"),
     (0x0040_c8c0, a_sync_result, "libusbkb_SyncResult"),
     (0x0040_d4a0, a_clear_rbuf, "sceUsbKbClearRbuf"),
+    (0x0040_c728, a_set_repeat, "sceUsbKbSetRepeat"),
+    (0x0040_c770, a_set_code_type, "sceUsbKbSetCodeType"),
+    (0x0040_c7c0, a_set_arrangement, "sceUsbKbSetArrangement"),
+    (0x0040_c980, a_read_callback, "libusbkb_ReadCallback"),
+    (0x0040_d010, a_reset_key_buf, "libusbkb_ResetKeyBuf"),
+    (0x0040_d040, a_key_buf_push, "libusbkb_KeyBufPush"),
+    (0x0040_d0b0, a_key_buf_pop, "libusbkb_KeyBufPop"),
+    (0x0040_d118, a_convert_key_codes, "libusbkb_ConvertKeyCodes"),
+    (0x0040_d268, a_cnv_raw_code, "sceUsbKbCnvRawCode"),
+    (0x0040_d3c0, a_cnv_keypad_code, "libusbkb_CnvKeypadCode"),
+    (0x0040_d430, a_set_read_mode, "sceUsbKbSetReadMode"),
+    (0x0040_cf48, a_led_callback, "libusbkb_SetLEDStatusCallback"),
+    (0x0040_cf68, a_led_callback, "libusbkb_SetLEDModeCallback"),
 ];
 
 #[cfg(all(test, feature = "ee-reference"))]
@@ -869,6 +1448,437 @@ mod tests {
             },
             map,
             &[SEMA..SEMA + 4, COUNT + 0x90..COUNT + 0xa0],
+        );
+    }
+
+    // --- The key code and keyboard state functions ------------------------------------------
+
+    /// The result in `v0` goes to RAM, so the oracle compares it.
+    const RES: u32 = DATA + 0x6300;
+    fn keep(c: &mut Cpu) {
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(RES, v);
+    }
+
+    /// An old/typed pair of wrappers that keep the result.
+    macro_rules! pair {
+        ($old:ident, $new:ident, $gen:path, $typed:ident) => {
+            fn $old(c: &mut Cpu) {
+                $gen(c);
+                keep(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $typed(c);
+                keep(c);
+            }
+        };
+    }
+
+    pair!(
+        o_set_repeat,
+        n_set_repeat,
+        ssx3_ee::s15::f_0040c728__generated,
+        a_set_repeat
+    );
+    pair!(
+        o_set_code_type,
+        n_set_code_type,
+        ssx3_ee::s15::f_0040c770__generated,
+        a_set_code_type
+    );
+    pair!(
+        o_set_arrangement,
+        n_set_arrangement,
+        ssx3_ee::s15::f_0040c7c0__generated,
+        a_set_arrangement
+    );
+    pair!(
+        o_set_read_mode,
+        n_set_read_mode,
+        ssx3_ee::s15::f_0040d430__generated,
+        a_set_read_mode
+    );
+    pair!(
+        o_reset,
+        n_reset,
+        ssx3_ee::s15::f_0040d010__generated,
+        a_reset_key_buf
+    );
+    pair!(
+        o_push,
+        n_push,
+        ssx3_ee::s15::f_0040d040__generated,
+        a_key_buf_push
+    );
+    pair!(
+        o_pop,
+        n_pop,
+        ssx3_ee::s15::f_0040d0b0__generated,
+        a_key_buf_pop
+    );
+    pair!(
+        o_keypad,
+        n_keypad,
+        ssx3_ee::s15::f_0040d3c0__generated,
+        a_cnv_keypad_code
+    );
+    pair!(
+        o_raw,
+        n_raw,
+        ssx3_ee::s15::f_0040d268__generated,
+        a_cnv_raw_code
+    );
+    pair!(
+        o_convert,
+        n_convert,
+        ssx3_ee::s15::f_0040d118__generated,
+        a_convert_key_codes
+    );
+    pair!(
+        o_led_status,
+        n_led_status,
+        ssx3_ee::s15::f_0040cf48__generated,
+        a_led_callback
+    );
+    pair!(
+        o_led_mode,
+        n_led_mode,
+        ssx3_ee::s15::f_0040cf68__generated,
+        a_led_callback
+    );
+    pair!(
+        o_read_cb,
+        n_read_cb,
+        ssx3_ee::s15::f_0040c980__generated,
+        a_read_callback
+    );
+
+    /// A value from `t`, chosen by the seed and a salt (the picks of one seed are independent).
+    fn pick<T: Copy>(seed: u32, salt: u32, t: &[T]) -> T {
+        let h = (seed ^ salt.wrapping_mul(0x9e37_79b9)).wrapping_mul(0x85eb_ca6b);
+        let h = (h ^ (h >> 15)).wrapping_mul(0xc2b2_ae35);
+        t[(h >> 8) as usize % t.len()]
+    }
+
+    const RECV_BUF: u32 = SEND2;
+
+    /// `setup`, then the keyboard state with small random values in every field the functions
+    /// of this group read: code type 0..=3, arrangement 0..=3 (3 is invalid: the message
+    /// path), read mode 0/1, repeat state 0..=3, count/delay/rate in -1..=3, a ring of random
+    /// keys, write/read positions 0..=5 and a count of -1..=5 (so full, empty and out-of-range
+    /// rings occur); the previous report and the receive buffer (count byte 0xff, 0, or 1..=6,
+    /// first code 1 sometimes, modifiers that match the previous report or not, keys that
+    /// overlap the previous ones); the pending request's keyboard and output buffer.
+    fn rich(c: &mut Cpu, seed: u32, pc: u32) {
+        setup(c, seed, pc);
+        let mut s = seed.wrapping_mul(0x9e37_79b9) | 1;
+        let mut rnd = move |m: u32| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s % m
+        };
+        c.bus.write32(COUNT, rnd(5));
+        for i in 0..4 {
+            let p = STATES + i * STRIDE;
+            c.bus.write32(p, rnd(2));
+            c.bus.write32(p + P_CODE_TYPE, rnd(4));
+            c.bus.write32(p + P_ARRANGEMENT, rnd(4));
+            c.bus.write32(p + P_READ_MODE, rnd(2));
+            c.bus.write32(p + P_STATE, rnd(4));
+            c.bus.write32(p + P_COUNT, rnd(5).wrapping_sub(1));
+            c.bus.write32(p + P_DELAY, rnd(5).wrapping_sub(1));
+            c.bus.write32(p + P_RATE, rnd(5).wrapping_sub(1));
+            c.bus.write16(p + P_LAST, rnd(8) as u16);
+            for k in 0..4 {
+                c.bus.write16(p + P_RING + 2 * k, rnd(0x40) as u16);
+            }
+            c.bus.write32(p + P_WR, rnd(6));
+            c.bus.write32(p + P_RD, rnd(6));
+            c.bus.write32(p + P_N, rnd(7).wrapping_sub(1));
+        }
+        c.bus.write32(PREV + D_LED, rnd(4));
+        c.bus
+            .write32(PREV + D_MOD, [0, 2, 0x22, 1][rnd(4) as usize]);
+        c.bus.write32(PREV + D_N, rnd(5).wrapping_sub(1));
+        for k in 0..8 {
+            c.bus.write16(
+                PREV + D_KEYS + 2 * k,
+                [0, 4, 5, 6, 7, 0x20][rnd(6) as usize],
+            );
+        }
+        c.bus.write8(RECV_BUF, rnd(256) as u8);
+        c.bus.write8(
+            RECV_BUF + 1,
+            [0xff, 0, 1, 2, 3, 4, 6, 3, 2][rnd(9) as usize],
+        );
+        c.bus
+            .write8(RECV_BUF + 2, [0, 2, 0x22, 1, 0x20][rnd(5) as usize]);
+        c.bus.write8(RECV_BUF + 3, 0);
+        for k in 0..8 {
+            let v = if k == 0 && rnd(6) == 0 {
+                1
+            } else {
+                [0, 4, 5, 6, 7, 0x20, 0x59][rnd(7) as usize]
+            };
+            c.bus.write8(RECV_BUF + 4 + k, v);
+        }
+        c.bus.write32(REQ_KB, rnd(4));
+        c.bus.write32(REQ_OUT, OUT);
+        for k in 0..0x30 {
+            c.bus.write32(OUT + 4 * k, 0x7777_0000 + k);
+        }
+        // Source and destination of the code conversion.
+        for k in 0..8 {
+            let v = [0, 4, 5, 0x1d, 0x29, 0x59, 0x80, 0x100, 0x1_0004][rnd(9) as usize];
+            c.bus.write16(DATA + 0x4000 + 2 * k, v as u16);
+            c.bus.write16(DATA + 0x5000 + 2 * k, 0x5a5a);
+        }
+    }
+
+    #[test]
+    fn set_repeat() {
+        // Negative delay (-11), negative rate (-12), set; indexes in and out of range.
+        fakes::boundary_mapped(
+            o_set_repeat,
+            n_set_repeat,
+            200,
+            &|c, seed| {
+                rich(c, seed, 0x0040_c728);
+                let idx = pick(seed, 1, &[0, 1, 2, 3, 5, 0xffff_ffff]);
+                c.g[A0][0] = sx(idx);
+                c.g[A1][0] = sx(pick(seed, 2, &[0, 1, 30, 0xffff_ffff, 0x8000_0000]));
+                c.g[A2][0] = sx(pick(seed, 3, &[0, 2, 7, 0xffff_ffff]));
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn set_code_type() {
+        // Bad index (-11, signed), bad type (-12, unsigned), set.
+        fakes::boundary_mapped(
+            o_set_code_type,
+            n_set_code_type,
+            200,
+            &|c, seed| {
+                rich(c, seed, 0x0040_c770);
+                c.g[A0][0] = sx(pick(seed, 1, &[0, 1, 2, 3, 5, 0xffff_ffff]));
+                c.g[A1][0] = sx(pick(seed, 2, &[0, 1, 2, 0xffff_ffff]));
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn set_arrangement() {
+        fakes::boundary_mapped(
+            o_set_arrangement,
+            n_set_arrangement,
+            200,
+            &|c, seed| {
+                rich(c, seed, 0x0040_c7c0);
+                c.g[A0][0] = sx(pick(seed, 1, &[0, 1, 2, 3, 5, 0xffff_ffff]));
+                c.g[A1][0] = sx(pick(seed, 2, &[0, 1, 2, 3, 0xffff_ffff]));
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn set_read_mode() {
+        // Bad index, bad mode, the mode unchanged (no clearing) and changed (clearing).
+        fakes::boundary_mapped(
+            o_set_read_mode,
+            n_set_read_mode,
+            200,
+            &|c, seed| {
+                rich(c, seed, 0x0040_d430);
+                c.g[A0][0] = sx(pick(seed, 1, &[0, 1, 2, 3, 5, 0xffff_ffff]));
+                c.g[A1][0] = sx(pick(seed, 2, &[0, 1, 1, 0, 2, 0xffff_ffff]));
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn reset_key_buf() {
+        fakes::boundary_mapped(
+            o_reset,
+            n_reset,
+            64,
+            &|c, seed| {
+                rich(c, seed, 0x0040_d010);
+                c.g[A0][0] = sx(pick(seed, 1, &[0, 1, 2, 3]));
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn key_buf_push() {
+        // Full (count >= 4, also out of range), room with the write position wrapping or not.
+        fakes::boundary_mapped(
+            o_push,
+            n_push,
+            300,
+            &|c, seed| {
+                rich(c, seed, 0x0040_d040);
+                c.g[A0][0] = sx(pick(seed, 1, &[0, 1, 2, 3]));
+                c.g[A1][0] = sx(pick(seed, 2, &[0, 1, 0x1234, 0x1_ffff, 0xffff_ffff]));
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn key_buf_pop() {
+        // Empty (count <= 0), a key with the read position wrapping or not.
+        fakes::boundary_mapped(
+            o_pop,
+            n_pop,
+            300,
+            &|c, seed| {
+                rich(c, seed, 0x0040_d0b0);
+                c.g[A0][0] = sx(pick(seed, 1, &[0, 1, 2, 3]));
+                c.g[A1][0] = sx(OUT + 0x20);
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn cnv_keypad_code() {
+        // Both rows; codes from the table (entry 0, a later entry, the last) and codes that
+        // are not in it (the byte comes back).
+        fakes::boundary_mapped(
+            o_keypad,
+            n_keypad,
+            300,
+            &|c, seed| {
+                rich(c, seed, 0x0040_d3c0);
+                let mode = pick(seed, 1, &[0, 1, 2, 3, 0xffff_fffe, 0xffff_ffff]);
+                let row = KEYPAD_TABLE + (mode & 1) * KEYPAD_ROW;
+                let from_table = pick(seed, 2, &[0u32, 1, 5, 10, 20, 21]);
+                let raw = if seed % 3 == 0 {
+                    pick(seed, 3, &[0x1_0000u32, 0x55, 0xff, 0x100, 0x7b])
+                } else {
+                    c.bus.read8(row + from_table * 4) as u32 | pick(seed, 4, &[0, 0x300])
+                };
+                c.g[A0][0] = sx(mode);
+                c.g[A1][0] = sx(raw);
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn cnv_raw_code() {
+        // Arrangements 0..=2 and the message arm (3, negative); raw 0, from 0x100, table
+        // codes (plain, keypad 0x4000, 0x8000, letters); shift and caps in every combination.
+        fakes::boundary_mapped(
+            o_raw,
+            n_raw,
+            1200,
+            &|c, seed| {
+                rich(c, seed, 0x0040_d268);
+                c.g[A0][0] = sx(pick(seed, 1, &[0, 1, 2, 0, 1, 2, 3, 0xffff_ffff]));
+                c.g[A1][0] = sx(pick(seed, 2, &[0, 2, 0x20, 0x22, 0x13, 1]));
+                c.g[A2][0] = sx(pick(seed, 3, &[0, 1, 2, 3, 0x1_0002, 6]));
+                let raw = if seed % 2 == 0 {
+                    pick(seed, 4, &[0u32, 0x100, 0x1_0004, 0xffff, 0x2_0000])
+                } else {
+                    (pick(
+                        seed,
+                        5,
+                        &[
+                            0u32, 1, 4, 5, 0x1d, 0x1e, 0x28, 0x2c, 0x53, 0x59, 0x62, 0x63, 0x87,
+                        ],
+                    )
+                    .wrapping_add(seed / 3 % 7))
+                        & 0xff
+                };
+                c.g[A3][0] = sx(raw);
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn convert_key_codes() {
+        // Code types 0 (copy), 1 (through CnvRawCode, arrangements 0..=3), 2/3 (nothing); counts
+        // -1..=6; sources with a zero code at the start, in the middle or none; in place.
+        fakes::boundary_mapped(
+            o_convert,
+            n_convert,
+            1200,
+            &|c, seed| {
+                rich(c, seed, 0x0040_d118);
+                c.g[A0][0] = sx(pick(seed, 1, &[0, 1, 2, 3]));
+                c.g[A1][0] = sx(pick(seed, 2, &[0, 2, 0x22, 0x1ff]));
+                c.g[A2][0] = sx(pick(seed, 3, &[0, 2, 3, 0x102]));
+                c.g[A3][0] = sx(pick(seed, 4, &[0xffff_ffff, 0, 1, 3, 6, 8]));
+                let src = DATA + 0x4000;
+                c.g[T0][0] = sx(src);
+                c.g[T1][0] = sx(if seed % 4 == 0 { src } else { DATA + 0x5000 });
+            },
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn led_callbacks() {
+        // The reply echoes the keyboard number (0) or not (-1); both entry points.
+        fn fixture(c: &mut Cpu, seed: u32, pc: u32) {
+            rich(c, seed, pc);
+            let a = pick(seed, 1, &[0u8, 1, 2]);
+            let b = pick(seed, 2, &[0u8, 1, 2]);
+            c.bus.write8(SEND + 1, a);
+            c.bus.write8(RECV_BUF + 1, b);
+        }
+        fakes::boundary_mapped(
+            o_led_status,
+            n_led_status,
+            64,
+            &|c, seed| fixture(c, seed, 0x0040_cf48),
+            map,
+            SKIP,
+        );
+        fakes::boundary_mapped(
+            o_led_mode,
+            n_led_mode,
+            64,
+            &|c, seed| fixture(c, seed, 0x0040_cf68),
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn read_callback() {
+        // No report (0xff, -1); raw mode (with and without keys); repeat state 1 (before and at
+        // the delay, delay and rate below and above 2) and 2; an empty report (a queued key or
+        // none); roll-over (first code 1); a first zero code or changed modifiers; new keys
+        // against an empty and a filled previous report; no new keys (the held keys are
+        // looked up); repeat start (delay and rate set) or not. Code types 0..=3 and
+        // arrangements 0..=3 reach the real conversion (and its message arm).
+        fakes::boundary_mapped(
+            o_read_cb,
+            n_read_cb,
+            3000,
+            &|c, seed| rich(c, seed, 0x0040_c980),
+            map,
+            SKIP,
         );
     }
 }

@@ -2408,12 +2408,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::dirtysock::dnasauth::tests::G_LOAD_ELF;
 
-    /// Gate word of this module's fakes (own address and magic in the machine's
-    /// RAM: other tests' machines run the real bodies).
-    pub(crate) const OC1486_CTRL: u32 = DATA + 0xf_f000;
-
-    pub(crate) const OC1486_MAGIC: u32 = 0x1486_f00d;
-
     macro_rules! oc1486_fakes {
         ($($name:ident, $addr:expr, $slot:path, $gen:path;)*) => {
             $(
@@ -2424,15 +2418,10 @@ pub(crate) mod tests {
                     fakes::fake_call(c, $addr);
                 }
             )*
-            pub(crate) fn oc1486_hook() {
-                $( fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name)); )*
-            }
         };
     }
 
-    oc1486_fakes! {
-        oc1486_fake_service_queue, 0x003d_dfa8, ee::s14::OVERRIDE_003DDFA8, ee::s14::f_003ddfa8__generated;
-    }
+    oc1486_fakes! {}
 
     #[test]
     fn vu0_save_context_matches() {

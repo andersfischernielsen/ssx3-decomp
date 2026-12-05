@@ -154,6 +154,13 @@ const DELAY_THREAD: u32 = 0x0040_0838;
 const CALLBACK_CMD: u32 = 0x0040_0908;
 const INSTALL_POFF: u32 = 0x0040_0e30;
 const READ_RPC_END: u32 = 0x0040_0b48;
+const LAYER_SEARCH: u32 = 0x0040_0ea8;
+const POFF_HANDLER: u32 = 0x0040_0dd8;
+const ADD_CMD_HANDLER: u32 = 0x0042_6020;
+/// The power-off callback (`sceCdPOffCallback`'s first argument), its `gp`, its argument.
+const POFF_CB: u32 = 0x0052_64c8;
+const POFF_CB_GP: u32 = 0x0052_64cc;
+const POFF_CB_ARG: u32 = 0x0052_64d0;
 
 // ---------------------------------------------------------------------------
 // Helpers.
@@ -962,6 +969,60 @@ pub fn cd_init(c: &mut Cpu, mode: i64) -> R<u32> {
     Ok(ret)
 }
 
+/// `libcdvd_InstallPOffHandler()` (0x400e30): raise the handler flag, install
+/// `libcdvd_POffCmdHandler` as the SIF command handler `0x80000012` with interrupts off (turned
+/// back on when they were on), clear the flag, record the handler as installed. Returns 1.
+pub fn install_poff_handler(c: &mut Cpu) -> R<u32> {
+    wr(c, SETUP_FLAG, 1);
+    let was_enabled = gcall(c, DINTR, [])?;
+    gcall(c, ADD_CMD_HANDLER, [0x8000_0012, POFF_HANDLER, 0])?;
+    if was_enabled != 0 {
+        gcall(c, EINTR, [])?;
+    }
+    wr(c, SETUP_FLAG, 0);
+    wr(c, POFF_STATE, 1);
+    Ok(1)
+}
+
+/// `libcdvd_POffCmdHandler()` (0x400dd8): the power-off SIF command handler. Calls the installed
+/// callback (`[0x5264c8]`) with its argument and its `gp`, unless there is none or the install
+/// flag is up. No result of its own.
+pub fn poff_cmd_handler(c: &mut Cpu) -> R<()> {
+    let callback = rd(c, POFF_CB);
+    if callback == 0 || rd(c, SETUP_FLAG) != 0 {
+        return Ok(());
+    }
+    let gp = c.g[GP][0];
+    c.g[GP][0] = sx(rd(c, POFF_CB_GP));
+    let arg = rd(c, POFF_CB_ARG);
+    gcall(c, callback, [arg])?;
+    c.g[GP][0] = gp;
+    Ok(())
+}
+
+/// `sceCdPOffCallback(cb, arg)` (0x400d58): install the power-off callback (with the caller's
+/// `gp`) and its argument, installing the SIF handler first when `[0x451640]` is negative.
+/// Returns the previous callback.
+pub fn cd_poff_callback(c: &mut Cpu, cb: u32, arg: u32, gp: u32) -> R<u32> {
+    if (rd(c, POFF_STATE) as i32) < 0 {
+        gcall(c, INSTALL_POFF, [])?;
+    }
+    let was_enabled = gcall(c, DINTR, [])?;
+    let old = rd(c, POFF_CB);
+    wr(c, POFF_CB_ARG, arg);
+    wr(c, POFF_CB, cb);
+    wr(c, POFF_CB_GP, gp);
+    if was_enabled != 0 {
+        gcall(c, EINTR, [])?;
+    }
+    Ok(old)
+}
+
+/// `sceCdSearchFile(&file, name)` (0x4011c0): `sceCdLayerSearchFile(file, name, 0)`.
+pub fn cd_search_file(c: &mut Cpu, file: u32, name: u32) -> R<u32> {
+    gcall(c, LAYER_SEARCH, [file, name, 0])
+}
+
 // ---------------------------------------------------------------------------
 // The register adapters (installed over the old bodies).
 
@@ -976,6 +1037,25 @@ fn run(c: &mut Cpu, f: impl FnOnce(&mut Cpu) -> R<Option<u32>>) {
         c.g[RA][0] = ra;
         abi::ret(c);
     }
+}
+
+fn a_install_poff_handler(c: &mut Cpu) {
+    run(c, |c| install_poff_handler(c).map(Some))
+}
+
+fn a_poff_cmd_handler(c: &mut Cpu) {
+    run(c, |c| poff_cmd_handler(c).map(|_| None))
+}
+
+fn a_cd_poff_callback(c: &mut Cpu) {
+    let (cb, arg) = (abi::arg(c, 0), abi::arg(c, 1));
+    let gp = c.g[GP][0] as u32;
+    run(c, |c| cd_poff_callback(c, cb, arg, gp).map(Some))
+}
+
+fn a_cd_search_file(c: &mut Cpu) {
+    let (file, name) = (abi::arg(c, 0), abi::arg(c, 1));
+    run(c, |c| cd_search_file(c, file, name).map(Some))
 }
 
 fn a_sema_init(c: &mut Cpu) {
@@ -1149,7 +1229,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0040_0c00, a_sema_init, "libcdvd_SemaInit"),
     (0x0040_0cb8, a_exit, "libcdvd_Exit"),
+    (0x0040_0d58, a_cd_poff_callback, "sceCdPOffCallback"),
+    (0x0040_0dd8, a_poff_cmd_handler, "libcdvd_POffCmdHandler"),
+    (
+        0x0040_0e30,
+        a_install_poff_handler,
+        "libcdvd_InstallPOffHandler",
+    ),
     (0x0040_0ea8, a_cd_layer_search_file, "sceCdLayerSearchFile"),
+    (0x0040_11c0, a_cd_search_file, "sceCdSearchFile"),
     (0x0040_11e0, a_ncmd_pre_check, "libcdvd_NCmdPreCheck"),
     (0x0040_1350, a_ncmd_disk_ready, "libcdvd_NCmdDiskReady"),
     (0x0040_13e8, a_cd_sync, "sceCdSync"),
@@ -1246,7 +1334,7 @@ mod halt_tests {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{boundary_mapped, kernel_map, machine, mix, stub_name, Map, FAKE};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee as ee;
     use ssx3_ee_rt::funcs::{register_functions, FnEntry};
 
@@ -1282,6 +1370,8 @@ mod tests {
         DELAY_THREAD,
         CALLBACK_CMD,
         INSTALL_POFF,
+        ADD_CMD_HANDLER,
+        LAYER_SEARCH,
     ];
 
     fn param(c: &mut Cpu, i: u32) -> u32 {
@@ -1398,6 +1488,8 @@ mod tests {
             OVERRIDE_00400838,
             OVERRIDE_00400908,
             OVERRIDE_00400E30,
+            OVERRIDE_00426020,
+            OVERRIDE_00400EA8,
         );
     }
 
@@ -1696,6 +1788,52 @@ mod tests {
         arg(c, 2, seed);
     }
 
+    /// Interrupts on or off (DIntr answer, so the EIntr tail is taken or not), the handler flag,
+    /// the installed state (negative: install first), the old callback (empty or set).
+    fn s_poff_common(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let mut r = base(c, seed, entry);
+        c.bus.write32(CTRL + 0x20 + 16, seed % 2);
+        c.bus
+            .write32(POFF_STATE, [0, u32::MAX, 1][(seed / 2 % 3) as usize]);
+        c.bus.write32(POFF_CB, [0, FAKE][(seed / 6 % 2) as usize]);
+        c.bus.write32(POFF_CB_GP, r.next_u32());
+        c.bus.write32(POFF_CB_ARG, r.next_u32());
+        c.g[GP][0] = sx(GAME_GP + 0x40);
+        r
+    }
+
+    fn s_install_poff_handler(c: &mut Cpu, seed: u32) {
+        s_poff_common(c, seed, 0x0040_0e30);
+    }
+
+    /// No callback, a callback with the flag up (suppressed), a callback called.
+    fn s_poff_cmd_handler(c: &mut Cpu, seed: u32) {
+        s_poff_common(c, seed, 0x0040_0dd8);
+        match seed % 3 {
+            0 => c.bus.write32(POFF_CB, 0),
+            1 => {
+                c.bus.write32(POFF_CB, FAKE);
+                c.bus.write32(SETUP_FLAG, 1);
+            }
+            _ => {
+                c.bus.write32(POFF_CB, FAKE);
+                c.bus.write32(SETUP_FLAG, 0);
+            }
+        }
+    }
+
+    fn s_cd_poff_callback(c: &mut Cpu, seed: u32) {
+        let mut r = s_poff_common(c, seed, 0x0040_0d58);
+        arg(c, 0, [0, FAKE, r.next_u32()][(seed % 3) as usize]);
+        arg(c, 1, r.next_u32());
+    }
+
+    fn s_search_file(c: &mut Cpu, seed: u32) {
+        s_poff_common(c, seed, 0x0040_11c0);
+        arg(c, 0, DATA + 0x3000);
+        arg(c, 1, DATA + 0x200);
+    }
+
     fn s_disk_ready_old(c: &mut Cpu, seed: u32) {
         base(c, seed, 0x0040_19f8);
         arg(c, 0, if seed % 2 == 0 { 8 } else { seed % 5 });
@@ -1881,6 +2019,38 @@ mod tests {
         a_cd_layer_search_file,
         200,
         s_layer_search_file,
+        true
+    );
+    typed_test!(
+        install_poff_handler_typed_matches,
+        f_00400e30__generated,
+        a_install_poff_handler,
+        60,
+        s_install_poff_handler,
+        true
+    );
+    typed_test!(
+        poff_cmd_handler_typed_matches,
+        f_00400dd8__generated,
+        a_poff_cmd_handler,
+        60,
+        s_poff_cmd_handler,
+        false
+    );
+    typed_test!(
+        cd_poff_callback_typed_matches,
+        f_00400d58__generated,
+        a_cd_poff_callback,
+        120,
+        s_cd_poff_callback,
+        true
+    );
+    typed_test!(
+        cd_search_file_typed_matches,
+        f_004011c0__generated,
+        a_cd_search_file,
+        20,
+        s_search_file,
         true
     );
     typed_test!(
