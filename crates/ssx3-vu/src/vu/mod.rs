@@ -70,10 +70,16 @@ pub mod vu0lib;
 /// Behind the `microcode` feature (off by default): the game runs VU0's
 /// program by hand (`vu0lib`) and the VU1 programs only on the emulated GS
 /// path.
-#[cfg(feature = "microcode")]
+#[cfg(all(feature = "microcode", ssx3_generated_vu))]
 #[path = "../../../../generated/vu/mod.rs"]
 #[rustfmt::skip] // generated code (not in git)
 pub mod generated;
+
+/// Without `generated/vu/mod.rs` (a fresh checkout): no programs.
+#[cfg(all(feature = "microcode", not(ssx3_generated_vu)))]
+pub mod generated {
+    pub static PROGRAMS: &[super::ProgramEntry] = &[];
+}
 
 use crate::Qword;
 use decode::EfuLatency;

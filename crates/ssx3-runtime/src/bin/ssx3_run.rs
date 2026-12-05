@@ -16,7 +16,7 @@ fn main() {
         Ok(e) => e,
         Err(e) => {
             eprintln!("could not read {path}: {e}");
-            eprintln!("run tools/extract-from-iso.sh first");
+            eprintln!("run `cargo extract` first");
             std::process::exit(1);
         }
     };

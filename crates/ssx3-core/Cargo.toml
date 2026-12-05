@@ -7,3 +7,4 @@ license.workspace = true
 
 [dependencies]
 foldhash = { version = "0.2", default-features = false }
+miniz_oxide = "0.8"

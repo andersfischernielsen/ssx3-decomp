@@ -33,7 +33,8 @@ members = [
     "examples/plugins/hello",
     "crates/ssx3",
     "crates/ssx3-game",
-    "generated/iop/*",
+    "crates/ssx3-iop-gen",
+    "crates/ssx3-tools",
 ]
 
 [workspace.package]

@@ -1,5 +1,5 @@
 //! The Windows executable's icon: `SSX3_ICON` names an `.ico` (made from the
-//! game's logo by `tools/bundle.py`, which sets it); without it there is none.
+//! game's logo by `ssx3-tools bundle`, which sets it); without it there is none.
 //! The window's own icon is set at run time on every OS (`src/icon.rs`).
 
 fn main() {
