@@ -362,14 +362,14 @@ mod tests {
         // value reads back but is never stored.
         with_temp_store(
             "SSX3_FOV = 1.2\n",
-            &[("SSX3_ASPECT", Some("cover"))],
+            &[("SSX3_MENU_ASPECT", Some("cover"))],
             || {
-                assert_eq!(get("SSX3_ASPECT").as_deref(), Some("cover"));
+                assert_eq!(get("SSX3_MENU_ASPECT").as_deref(), Some("cover"));
                 Desktop.set("SSX3_TICK_HZ", "120");
                 let text = settings_file();
                 assert!(text.contains("SSX3_FOV = 1.2\n"), "{text}");
                 assert!(text.contains("SSX3_TICK_HZ = 120\n"), "{text}");
-                assert!(!text.contains("SSX3_ASPECT"), "{text}");
+                assert!(!text.contains("SSX3_MENU_ASPECT"), "{text}");
             },
         );
     }
@@ -502,7 +502,7 @@ mod tests {
         // The `(env)` marker reads the process environment, the engine's
         // env-first precedence: the fixture's env-set row needs it set.
         with_temp_store(
-            "SSX3_FOV = 1.2\nSSX3_ASPECT = cover\nSSX3_TICK_HZ = 120\nSSX3_SUN = flare\n",
+            "SSX3_FOV = 1.2\nSSX3_MENU_ASPECT = cover\nSSX3_TICK_HZ = 120\nSSX3_SUN = flare\n",
             &[("SSX3_FOV", Some("1.2"))],
             || {
                 let mut h = 0xcbf29ce484222325u64;
@@ -531,7 +531,7 @@ mod tests {
 
     /// `golden_draw_hashes` over the fixture above (a restart row stepped,
     /// a live row stepped, an env-set row, a debug row).
-    const GOLDEN_DRAW_HASHES: u64 = 13803755194567369201;
+    const GOLDEN_DRAW_HASHES: u64 = 14189939172531427409;
 
     /// The desktop wiring, end to end: stepping a restart row through
     /// `Menu` over the desktop store shows the stepped value and latches

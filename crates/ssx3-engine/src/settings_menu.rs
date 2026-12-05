@@ -5,6 +5,12 @@
 
 use crate::Settings;
 
+/// The variable the menu-aspect choice is stored under. It is named in
+/// this one place (the row below and the engine's read of it), so
+/// renaming the variable is a one-line change here plus the settings
+/// files, docs and front ends that spell it.
+pub const ASPECT_KEY: &str = "SSX3_MENU_ASPECT";
+
 /// One setting: its variable, label, the values offered (`""` is the
 /// default, the variable unset), whether a change applies at once, and
 /// whether it is one of the debug group's (drawn apart, never saved).
@@ -57,14 +63,9 @@ pub const ITEMS: &[Item<'static>] = &[
         debug: false,
     },
     Item {
-        key: "SSX3_ASPECT",
-        label: "Aspect ratio",
-        choices: &[
-            ("", "Fill window"),
-            ("16:9", "16:9"),
-            ("4:3", "4:3 (original)"),
-            ("cover", "Cover (menus fill)"),
-        ],
+        key: ASPECT_KEY,
+        label: "Menu aspect",
+        choices: &[("", "Fill (16:9)"), ("4:3", "Stock (4:3)")],
         live: true,
         debug: false,
     },
@@ -503,7 +504,7 @@ mod tests {
     fn open_full() -> (MemSettings, Menu<'static>) {
         let settings = MemSettings::with(&[
             ("SSX3_FOV", "1.2"),
-            ("SSX3_ASPECT", "cover"),
+            ("SSX3_MENU_ASPECT", "cover"),
             ("SSX3_TICK_HZ", "120"),
             ("SSX3_SUN", "flare"),
         ]);
