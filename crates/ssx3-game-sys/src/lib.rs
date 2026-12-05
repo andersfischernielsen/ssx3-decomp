@@ -18,30 +18,80 @@ pub use ssx3_game_base::{abi, call, events, guest, mmi, ps2f};
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod cdvd;
+pub mod crt;
+pub mod deci2;
 pub mod dirtyrpc;
+pub mod dma;
+pub mod dtoa;
 pub mod eafile;
+pub mod ealib;
+pub mod eh;
 pub mod execman;
 pub mod fs;
 pub mod gfxman;
+pub mod graph;
 pub mod kernel;
+pub mod malloc;
 pub mod mc;
 pub mod mpeg;
+pub mod pad;
+pub mod rtti;
+pub mod scf;
 pub mod sif;
+pub mod snd;
+pub mod snd_cfg;
+pub mod snd_chan;
+pub mod snd_dec;
+pub mod snd_dsp;
+pub mod snd_ee;
+pub mod snd_fx;
+pub mod snd_util;
+pub mod sndenc;
+pub mod sndstrm;
+pub mod softfp;
+pub mod speech;
+pub mod stdio;
+pub mod string;
 pub mod usbkb;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         cdvd::TYPED,
+        crt::TYPED,
+        deci2::TYPED,
         dirtyrpc::TYPED,
+        dma::TYPED,
+        dtoa::TYPED,
         eafile::TYPED,
+        ealib::TYPED,
+        eh::TYPED,
         execman::TYPED,
         fs::TYPED,
         gfxman::TYPED,
+        graph::TYPED,
         kernel::TYPED,
+        malloc::TYPED,
         mc::TYPED,
         mpeg::TYPED,
+        pad::TYPED,
+        rtti::TYPED,
+        scf::TYPED,
         sif::TYPED,
+        snd::TYPED,
+        snd_dec::TYPED,
+        snd_dsp::TYPED,
+        snd_cfg::TYPED,
+        snd_chan::TYPED,
+        snd_ee::TYPED,
+        snd_fx::TYPED,
+        snd_util::TYPED,
+        sndenc::TYPED,
+        sndstrm::TYPED,
+        softfp::TYPED,
+        speech::TYPED,
+        stdio::TYPED,
+        string::TYPED,
         usbkb::TYPED,
     ]
     .concat()

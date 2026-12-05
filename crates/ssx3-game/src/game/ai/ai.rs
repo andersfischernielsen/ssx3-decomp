@@ -891,16 +891,6 @@ pub(crate) mod callee {
         f: ee::s01::f_00156858,
     };
 
-    pub const EA_FILE_FREE_FILE_HANDLE: Callee = Callee {
-        addr: 0x003d_e8c0,
-        f: ee::s14::EAFile_FreeFileHandle,
-    };
-
-    pub const EA_FILE_FREE_REQUEST: Callee = Callee {
-        addr: 0x003d_e7b0,
-        f: ee::s14::EAFile_FreeRequest,
-    };
-
     pub const SPCH_FIND_BANK_TYPE: Callee = Callee {
         addr: 0x003d_8330,
         f: ee::s14::SPCH_FindBankType,

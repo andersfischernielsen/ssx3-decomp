@@ -108,3 +108,39 @@ kernel services the function no longer uses, and anything uncertain.
 - **Same unit, same state struct.** Typed state shared by a signaller and a waiter is one
   `#[derive(Default)]` struct reached with `c.state::<T>()`; the signaller calls `c.wake()`.
 
+- **A wait for something the machine finishes over time must let time pass.** Native code
+  charges no cycles, so a loop that polls a hardware register, an IOP answer (a SIF register)
+  or a timer tick never sees it change unless each round advances the clock and delivers what is
+  due: `c.cycles += HSYNC_CYCLES; if c.cycles >= c.next_event { c.event(); }` (one scanline,
+  `294_912_000 * 1001 / 60_000 / 263`), with a bound of about a second of scanlines and a halt
+  after it. A loop over guest state only the game changes (a list walk) needs no time.
+- **`SP` in a sys test module is the difftest stack constant** (`crate::difftest::SP`, a `u32`),
+  not the register index: write `c.g[ssx3_ee_rt::cpu::reg::SP]` there.
+- **Jump tables and other `.rodata` the old body reads are zero in the test machine.** A
+  generated body that dispatches through a table then "calls" pc 0 (`old: [0, ...]` in the
+  call log). Write the table words from `orig/SLUS_207.72` into the fixture (or load the image
+  with `fakes::elf_image`), and keep fixture tables inside their real extent: a write past the
+  end lands in the next table the old body reads.
+- **Stack words the old body reads but never writes** (stale `done` flags, a soft-float
+  helper's scratch) differ between the old frame and the typed one: zero the stack window in
+  the fixture, so both sides read the same thing, instead of copying the garbage.
+- **Plain `lw`/`sw`/`lh`/`sh` on an unaligned address faults on the PS2.** Keep fixture
+  pointers aligned wherever the old body uses plain loads and stores; only `lwl`/`lwr`/`ldl`/
+  `ldr` paths take unaligned pointers.
+- **Leftover FPU registers are not outputs.** When a fake callee returns a float, give it a
+  result that depends on its arguments; otherwise the old body stores whatever its own
+  constants left in `f0`, and the test compares register leftovers.
+- **Native paths come first.** If the code being replaced went through a hook (`sif_rpc`,
+  `kick`, ...) before falling back to a guest stub, the typed body keeps that order; the
+  boundary test then sets the hook to answer `None` for the stub path, and a second test checks
+  the hook path.
+- **`a(c, b(c))` does not compile** (two mutable borrows of `c`): read into a local first.
+- **An argument the old body passes through in a register is a real argument.** A wrapper
+  that calls on without touching `a1`..`a3` hands its own arguments to the callee
+  (`SNDSTRM_CalcMemSizeEx` passes the chunk count on to `SNDSTRM_CalcMemSize`). `gcall` zeroes
+  what it is not given, and the oracle ignores trailing zero arguments, so a faked callee does
+  not catch the loss: read the old body's call sites and pass every register it leaves set.
+- **A wait on the machine advances to the next event, at most a scanline.** A fixed scanline
+  per poll overshoots the old polling loop and shifts the game's timing (the gate drifts by
+  megabytes); `step = (next_event - cycles).clamp(1, HSYNC_CYCLES)` keeps it close.
+

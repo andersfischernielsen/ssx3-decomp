@@ -17346,6 +17346,7 @@ pub fn ssx_audio_system_start_ambience_loop(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 
 /// The sound library's event-handler table (`D_0050A8E8`).
+#[cfg(test)]
 pub(crate) const SND_EVENT_TABLE: u32 = 0x0050_a8e8;
 
 // ---------------------------------------------------------------------------
@@ -50359,8 +50360,6 @@ pub(crate) mod tests {
         );
     }
 
-    pub(crate) use crate::game::ealib::seg_2dcae8::strchr;
-
     /// `SSXAudioSystem_StartObjectLoop` on the audio world fixture of the
     /// soundsys tests (real memset, GetChannelGainPtr, SetRadiusVanish and
     /// `Audio_PlayPushedSound` with no bank loaded; the real
@@ -50762,60 +50761,6 @@ pub(crate) mod tests {
         c.g[A1][0] = RIDER_A as u64;
         c.g[A2][0] = RIDER_B as u64;
         r
-    }
-
-    crate::difftest::events::driven!(strchr_gen, ee::s15::f_00416404__generated);
-
-    crate::difftest::events::driven!(strchr_hand, strchr);
-
-    /// `strchr`: strings of 0..~6000 bytes at every alignment (byte, 8-byte
-    /// and 16-byte paths), searching for a byte of the string (early, late,
-    /// in the first block), a byte not in it, or the NUL itself (`ch` with
-    /// junk above the low byte); events delivered (or unwinding) inside the
-    /// loops.
-    #[test]
-    fn strchr_matches() {
-        use crate::difftest::events::{check_events, schedule};
-        use crate::difftest::{fill, scramble};
-        check_events(strchr_gen, strchr_hand, 600, &|c, seed| {
-            let mut r = Rng(0x7374_7263_6872 ^ (seed as u64) << 20);
-            scramble(c, &mut r);
-            fill(c, &mut r, DATA, 0x2000);
-            let s = DATA
-                + 0x10 * (r.next_u32() % 32)
-                + match r.next_u32() % 3 {
-                    0 => 0,
-                    1 => 8,
-                    _ => r.next_u32() % 16,
-                };
-            let len = match r.next_u32() % 6 {
-                0 => r.next_u32() % 8,
-                1 => r.next_u32() % 40,
-                2 => [7, 8, 9, 15, 16, 17, 31, 32, 33][(r.next_u32() % 9) as usize],
-                3 => r.next_u32() % 300,
-                4 => r.next_u32() % 2000,
-                _ => 3000 + r.next_u32() % 3000,
-            };
-            // Bytes 1..=0xfe; 0xff never appears (the "absent" search).
-            for i in 0..len {
-                let b = match r.next_u32() % 6 {
-                    0 => [1u8, 0x7f, 0x80, 0xfe, 2][(r.next_u32() % 5) as usize],
-                    _ => (r.next_u32() as u8).clamp(1, 0xfe),
-                };
-                c.bus.write8(s + i, b);
-            }
-            c.bus.write8(s + len, 0);
-            let ch = match r.next_u32() % 5 {
-                0 => 0xff,
-                1 => 0,
-                _ if len == 0 => 0x41,
-                2 => c.bus.read8(s + r.next_u32() % len.min(20)) as u32,
-                _ => c.bus.read8(s + r.next_u32() % len) as u32,
-            };
-            c.g[A0][0] = sx(s);
-            c.g[A1][0] = (r.next_u32() as u64) << 32 | (r.next_u32() & 0xffff_ff00 | ch) as u64;
-            schedule(c, &mut r, seed, 0x0041_6404)
-        });
     }
 
     /// `CrowdAudio_PitchBendCallback`: the real `CrowdAudio_UpdatePitchBend`
