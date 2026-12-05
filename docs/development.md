@@ -3,7 +3,7 @@
 ## Build and regenerate
 
 ```sh
-tools/bootstrap.sh                                   # fresh checkout: translate EE, VU, IOP into generated/
+cargo setup                                          # fresh checkout: extract, translate EE, VU, IOP into generated/
 ./target/release/recomp-ee                           # regenerate generated/ee (host-thread form)
 cargo build --profile game -p ssx3                   # window + headless
 ```
@@ -24,7 +24,6 @@ differential tests, which compare each port with its generated body, and by
 `SSX3_SHADOW`.
 
 ```sh
-python3 tools/setup.py --stubs-only     # only the IOP stub crate
 cargo build --profile game -p ssx3 --bins
 # with the real generated code in generated/ee (differential tests, SSX3_SHADOW):
 cargo test --profile game -p ssx3-game --features ssx3-game/ee-reference --lib

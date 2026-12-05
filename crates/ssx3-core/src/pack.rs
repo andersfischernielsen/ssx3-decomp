@@ -1,4 +1,4 @@
-//! The game data packed for a standalone build (`tools/bundle.py`).
+//! The game data packed for a standalone build (`ssx3-tools bundle`, `cargo pack`).
 //!
 //! A pack is the disc image without what the game never reads: the padding
 //! files (`PAD0.000`, `PAD1.000`) and all-zero sectors. It serves the same
@@ -123,7 +123,7 @@ impl Pack {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BuildPhase {
     /// Scanning the image for kept sectors (disc padding and all-zero
-    /// sectors are dropped, like `tools/bundle.py`).
+    /// sectors are dropped, like the pack tool did).
     Scan,
     /// Writing the pack header, extent table and kept sectors.
     Write,
@@ -143,7 +143,7 @@ pub struct BuildOptions<'a> {
 /// What [`Pack::build`] wrote.
 #[derive(Debug)]
 pub struct BuildReport {
-    /// Sectors in the source image (`len / 2048`, like `bundle.py`).
+    /// Sectors in the source image (`len / 2048`).
     pub sectors: u32,
     /// Kept (non-padding, non-zero) runs.
     pub extents: u32,
@@ -151,14 +151,13 @@ pub struct BuildReport {
     pub kept_bytes: u64,
 }
 
-/// Disc files the game never reads (`tools/bundle.py` `SKIP`).
+/// Disc files the game never reads.
 const SKIP_FILES: [&str; 2] = ["/PAD0.000", "/PAD1.000"];
 
 /// Sectors are read in chunks; the writer still decides per sector, so
 /// the bytes match a sector-at-a-time build bit for bit.
 const SCAN_SECTORS_PER_READ: u64 = 256;
-/// Kept data is copied in slices of at most this many bytes (`bundle.py`
-/// copies `64 << 20`).
+/// Kept data is copied in slices of at most this many bytes.
 const WRITE_CHUNK: usize = 64 << 20;
 
 fn cancelled(options: &BuildOptions<'_>) -> bool {
@@ -171,10 +170,9 @@ fn report(options: &BuildOptions<'_>, phase: BuildPhase, done: u64, total: u64) 
     }
 }
 
-/// Sectors of the padding files (`SKIP_FILES`) in `source`, mirroring
-/// `tools/bundle.py:iso_files` (root record at PVD sector 16, byte
-/// offsets 2/10/25/32/33, `;1` version suffixes, records never straddle
-/// sectors). Only what the pack build needs: the skip bitset.
+/// Sectors of the padding files (`SKIP_FILES`) in `source` (root record at
+/// PVD sector 16, byte offsets 2/10/25/32/33, `;1` version suffixes, records
+/// never straddle sectors). Only what the pack build needs: the skip bitset.
 fn pad_sectors(source: &mut dyn Source, total: u32) -> std::io::Result<Vec<bool>> {
     let invalid =
         || std::io::Error::new(std::io::ErrorKind::InvalidData, "unreadable ISO directory");
@@ -242,10 +240,9 @@ impl Pack {
     /// [`Source::read_at`] so a file, a content URI or a security-scoped
     /// handle all work) and write it to `out`.
     ///
-    /// The bytes match `tools/bundle.py:make_pack` exactly: the same
-    /// header (`SSX3PAK1`, total sectors, run count), the same extent
-    /// table (kept runs of non-padding, non-zero sectors) and the same
-    /// kept data. `bundle.py` also stamps `.stamp` files and refuses
+    /// The pack: the header (`SSX3PAK1`, total sectors, run count), the
+    /// extent table (kept runs of non-padding, non-zero sectors) and the
+    /// kept data. `ssx3-tools pack` stamps `.stamp` files and refuses
     /// non-USA images; caching and the USA gate stay with the caller.
     pub fn build(
         source: &mut dyn Source,
@@ -261,7 +258,7 @@ impl Pack {
         }
         let total = total as u32;
         let skip = pad_sectors(source, total)?;
-        // Runs of kept, non-zero sectors, exactly like `bundle.py`.
+        // Runs of kept, non-zero sectors.
         let mut extents: Vec<(u32, u32)> = Vec::new();
         let zero = [0u8; SECTOR];
         let mut buf = vec![0u8; SCAN_SECTORS_PER_READ as usize * SECTOR];

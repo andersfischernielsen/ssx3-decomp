@@ -1,6 +1,6 @@
 //! Validates the ELF loader against the real `SLUS_207.72` image.
 //!
-//! The image is extracted from the disc by `tools/extract-from-iso.sh` into
+//! The image is extracted from the disc by `cargo extract` into
 //! `orig/`. When it is absent (e.g. a fresh clone) each test skips rather than
 //! failing, so the suite stays useful without committing the copyrighted data.
 
@@ -15,7 +15,7 @@ fn load() -> Option<Elf> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(ELF_PATH);
     if !path.exists() {
         eprintln!(
-            "skipping: {} not found (run tools/extract-from-iso.sh)",
+            "skipping: {} not found (run `cargo extract`)",
             path.display()
         );
         return None;

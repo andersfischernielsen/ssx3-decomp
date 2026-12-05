@@ -22,8 +22,9 @@ VER=1.00
 VMODE=NTSC
 ```
 
-`tools/extract-from-iso.sh` mounts the image and copies `SLUS_207.72` and
-`SYSTEM.CNF` into `orig/` (gitignored).
+`cargo extract` reads the image (ISO9660, no mounting) and copies `SLUS_207.72` and
+`SYSTEM.CNF` into `orig/` (gitignored), checking the executable's SHA-256; `cargo iso-ls IMAGE`
+lists the files.
 
 ## The executable
 
