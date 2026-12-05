@@ -21,10 +21,9 @@
 //! VU0 macro instructions are. `f12` of a call is set where the callee takes a float; the `f13`
 //! and the VU0 registers the old bodies left behind are scratch and not reproduced.
 //!
-//! Algorithmic cameras: the generated body and the old port of `BuildMatrixFromScript` stop the
-//! algorithmic mode before the final X rotation (the generator cut the function at `0x27f8b0`,
-//! the instructions `0x27f8b0..0x27f930` of the real code are missing in both). The typed body
-//! matches them (`ALGORITHMIC_X_ROTATION` is false); the game's code applies the rotation.
+//! Algorithmic cameras: `BuildMatrixFromScript` ends with the X rotation (`0x27f8b0..0x27f930`),
+//! which an older generated body and the old port missed (the boundary export took only the first
+//! 2000 instructions of a function).
 //!
 //! Not reproduced on purpose: cycle charges, event delivery at the loop back edges, stack frames
 //! and saved registers, resume entries of the dispatcher-shaped old bodies, the scratch values
@@ -240,8 +239,6 @@ const GP_MANUAL_DEG2RAD: u32 = 0x479c;
 const GP_TARGET_DEG2RAD: u32 = 0x4798;
 const GP_SUBJECT_DEG2RAD: u32 = 0x4794;
 const GP_ALGORITHMIC_DEG2RAD: u32 = 0x4790;
-/// The scripted camera algorithmic mode's final X rotation (see the module comment).
-const ALGORITHMIC_X_ROTATION: bool = false;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -1132,9 +1129,7 @@ fn camera_algorithmic(c: &mut Cpu, this: u32, owner: u32) -> R<()> {
         mat = mat_mul(&mat, &r);
         let angle = rd32(c, this.wrapping_add(O_ROT_X));
         let r = rotation(c, angle, AXIS_X, sc)?;
-        if ALGORITHMIC_X_ROTATION {
-            mat = mat_mul(&mat, &r);
-        }
+        mat = mat_mul(&mat, &r);
         wr_mat(c, this.wrapping_add(O_MATRIX), &mat);
         Ok(())
     })

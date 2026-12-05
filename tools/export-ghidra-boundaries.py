@@ -42,9 +42,17 @@ def function_addresses(base: str) -> list[int]:
 
 
 def runs_for(base: str, addr: int) -> list[tuple[int, int]]:
-    items = get_json(
-        f"{base}/disassemble_function?address=0x{addr:08x}&limit=100000"
-    )["data"]["items"]
+    # The plugin answers at most 2000 instructions per call (`has_more`): page through them, or
+    # the tail of a long function is lost (and the recompiler skips it).
+    items, offset = [], 0
+    while True:
+        data = get_json(
+            f"{base}/disassemble_function?address=0x{addr:08x}&offset={offset}&limit=100000"
+        )["data"]
+        items += data["items"]
+        offset += len(data["items"])
+        if not data.get("has_more") or not data["items"]:
+            break
     addrs = sorted(int(it["address"], 16) for it in items)
     runs: list[tuple[int, int]] = []
     for a in addrs:

@@ -3964,24 +3964,407 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu) {
         if t {
             break 'b_36f7fc;
         } else {
-            c.cycles += 17;
-            c.lwc1(0, gp(c, -0x2834));
-            c.lwc1(1, gp(c, -0x2830));
-            c.min_s(7, 7, 0);
-            c.lwc1(2, gp(c, -0x282c));
-            c.mfc1(2, 7);
-            c.lqc2(4, at(c, A0, 0x60));
-            c.qmtc2(2, 3);
-            c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-            c.sqc2(5, at(c, SP, 0x90));
-            c.mul_s(1, 7, 1);
-            c.lq(2, at(c, SP, 0x90));
-            c.sq(2, at(c, SP, 0x80));
-            c.add_s(1, 1, 2);
-            c.lqc2(3, c.g[SP][0] as u32);
-            c.lqc2(4, at(c, SP, 0x80));
-            c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-            c.sqc2(5, at(c, SP, 0x90));
+            'b_36f498: {
+                c.cycles += 39;
+                c.lwc1(0, gp(c, -0x2834));
+                c.lwc1(1, gp(c, -0x2830));
+                c.min_s(7, 7, 0);
+                c.lwc1(2, gp(c, -0x282c));
+                c.mfc1(2, 7);
+                c.lqc2(4, at(c, A0, 0x60));
+                c.qmtc2(2, 3);
+                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+                c.sqc2(5, at(c, SP, 0x90));
+                c.mul_s(1, 7, 1);
+                c.lq(2, at(c, SP, 0x90));
+                c.sq(2, at(c, SP, 0x80));
+                c.add_s(1, 1, 2);
+                c.lqc2(3, c.g[SP][0] as u32);
+                c.lqc2(4, at(c, SP, 0x80));
+                c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                c.sqc2(5, at(c, SP, 0x90));
+                c.lq(2, at(c, SP, 0x90));
+                c.mul_s(2, 7, 1);
+                c.sq(2, at(c, SP, 0x70));
+                c.mfc1(3, 2);
+                c.lqc2(4, at(c, SP, 0x40));
+                c.qmtc2(3, 3);
+                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+                c.sqc2(5, at(c, SP, 0xa0));
+                c.lq(2, at(c, SP, 0xa0));
+                c.sq(2, at(c, SP, 0x90));
+                c.lqc2(3, at(c, SP, 0x70));
+                c.lqc2(4, at(c, SP, 0x90));
+                c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                c.sqc2(5, at(c, SP, 0xa0));
+                c.lq(2, at(c, SP, 0xa0));
+                c.lwc1(0, c.g[A1][0] as u32);
+                c.sq(2, at(c, SP, 0x60));
+                c.lwc1(1, at(c, SP, 0x60));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, c.g[A1][0] as u32);
+                    break 'b_36f498;
+                } else {
+                    break 'b_36f498;
+                }
+            }
+            'b_36f4b0: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x64));
+                c.lwc1(0, at(c, A1, 0x4));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x4));
+                    break 'b_36f4b0;
+                } else {
+                    break 'b_36f4b0;
+                }
+            }
+            'b_36f4c8: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x68));
+                c.lwc1(0, at(c, A1, 0x8));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x8));
+                    break 'b_36f4c8;
+                } else {
+                    break 'b_36f4c8;
+                }
+            }
+            'b_36f4e0: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x60));
+                c.lwc1(0, at(c, A1, 0x10));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x10));
+                    break 'b_36f4e0;
+                } else {
+                    break 'b_36f4e0;
+                }
+            }
+            'b_36f4f8: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x64));
+                c.lwc1(0, at(c, A1, 0x14));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x14));
+                    break 'b_36f4f8;
+                } else {
+                    break 'b_36f4f8;
+                }
+            }
+            'b_36f510: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x68));
+                c.lwc1(0, at(c, A1, 0x18));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x18));
+                    break 'b_36f510;
+                } else {
+                    break 'b_36f510;
+                }
+            }
+            'b_36f590: {
+                c.cycles += 32;
+                c.mfc1(3, 7);
+                c.lqc2(4, at(c, A0, 0x60));
+                c.qmtc2(3, 3);
+                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+                c.sqc2(5, at(c, SP, 0x90));
+                c.lq(2, at(c, SP, 0x90));
+                c.sq(2, at(c, SP, 0x80));
+                c.lqc2(3, c.g[SP][0] as u32);
+                c.lqc2(4, at(c, SP, 0x80));
+                c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                c.sqc2(5, at(c, SP, 0x90));
+                c.lq(2, at(c, SP, 0x90));
+                c.sq(2, at(c, SP, 0x70));
+                c.mfc1(3, 2);
+                c.lqc2(4, at(c, SP, 0x50));
+                c.qmtc2(3, 3);
+                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+                c.sqc2(5, at(c, SP, 0xa0));
+                c.lq(2, at(c, SP, 0xa0));
+                c.sq(2, at(c, SP, 0x90));
+                c.lqc2(3, at(c, SP, 0x70));
+                c.lqc2(4, at(c, SP, 0x90));
+                c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                c.sqc2(5, at(c, SP, 0xa0));
+                c.lq(2, at(c, SP, 0xa0));
+                c.lwc1(0, c.g[A1][0] as u32);
+                c.sq(2, at(c, SP, 0x60));
+                c.lwc1(1, at(c, SP, 0x60));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, c.g[A1][0] as u32);
+                    break 'b_36f590;
+                } else {
+                    break 'b_36f590;
+                }
+            }
+            'b_36f5a8: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x64));
+                c.lwc1(0, at(c, A1, 0x4));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x4));
+                    break 'b_36f5a8;
+                } else {
+                    break 'b_36f5a8;
+                }
+            }
+            'b_36f5c0: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x68));
+                c.lwc1(0, at(c, A1, 0x8));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x8));
+                    break 'b_36f5c0;
+                } else {
+                    break 'b_36f5c0;
+                }
+            }
+            'b_36f5d8: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x60));
+                c.lwc1(0, at(c, A1, 0x10));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x10));
+                    break 'b_36f5d8;
+                } else {
+                    break 'b_36f5d8;
+                }
+            }
+            'b_36f5f0: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x64));
+                c.lwc1(0, at(c, A1, 0x14));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x14));
+                    break 'b_36f5f0;
+                } else {
+                    break 'b_36f5f0;
+                }
+            }
+            'b_36f608: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x68));
+                c.lwc1(0, at(c, A1, 0x18));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x18));
+                    break 'b_36f608;
+                } else {
+                    break 'b_36f608;
+                }
+            }
+            'b_36f688: {
+                c.cycles += 32;
+                c.mfc1(3, 7);
+                c.lqc2(4, at(c, A0, 0x60));
+                c.qmtc2(3, 3);
+                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+                c.sqc2(5, at(c, SP, 0x90));
+                c.lq(2, at(c, SP, 0x90));
+                c.sq(2, at(c, SP, 0x80));
+                c.lqc2(3, at(c, SP, 0x10));
+                c.lqc2(4, at(c, SP, 0x80));
+                c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                c.sqc2(5, at(c, SP, 0x90));
+                c.lq(2, at(c, SP, 0x90));
+                c.sq(2, at(c, SP, 0x70));
+                c.mfc1(3, 2);
+                c.lqc2(4, at(c, SP, 0x40));
+                c.qmtc2(3, 3);
+                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+                c.sqc2(5, at(c, SP, 0xa0));
+                c.lq(2, at(c, SP, 0xa0));
+                c.sq(2, at(c, SP, 0x90));
+                c.lqc2(3, at(c, SP, 0x70));
+                c.lqc2(4, at(c, SP, 0x90));
+                c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                c.sqc2(5, at(c, SP, 0xa0));
+                c.lq(2, at(c, SP, 0xa0));
+                c.lwc1(0, c.g[A1][0] as u32);
+                c.sq(2, at(c, SP, 0x60));
+                c.lwc1(1, at(c, SP, 0x60));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, c.g[A1][0] as u32);
+                    break 'b_36f688;
+                } else {
+                    break 'b_36f688;
+                }
+            }
+            'b_36f6a0: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x64));
+                c.lwc1(0, at(c, A1, 0x4));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x4));
+                    break 'b_36f6a0;
+                } else {
+                    break 'b_36f6a0;
+                }
+            }
+            'b_36f6b8: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x68));
+                c.lwc1(0, at(c, A1, 0x8));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x8));
+                    break 'b_36f6b8;
+                } else {
+                    break 'b_36f6b8;
+                }
+            }
+            'b_36f6d0: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x60));
+                c.lwc1(0, at(c, A1, 0x10));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x10));
+                    break 'b_36f6d0;
+                } else {
+                    break 'b_36f6d0;
+                }
+            }
+            'b_36f6e8: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x64));
+                c.lwc1(0, at(c, A1, 0x14));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x14));
+                    break 'b_36f6e8;
+                } else {
+                    break 'b_36f6e8;
+                }
+            }
+            'b_36f700: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x68));
+                c.lwc1(0, at(c, A1, 0x18));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x18));
+                    break 'b_36f700;
+                } else {
+                    break 'b_36f700;
+                }
+            }
+            'b_36f780: {
+                c.cycles += 32;
+                c.mfc1(3, 7);
+                c.lqc2(4, at(c, A0, 0x60));
+                c.qmtc2(3, 3);
+                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+                c.sqc2(5, at(c, SP, 0x90));
+                c.lq(2, at(c, SP, 0x90));
+                c.sq(2, at(c, SP, 0x80));
+                c.lqc2(3, at(c, SP, 0x10));
+                c.lqc2(4, at(c, SP, 0x80));
+                c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                c.sqc2(5, at(c, SP, 0x90));
+                c.lq(2, at(c, SP, 0x90));
+                c.sq(2, at(c, SP, 0x70));
+                c.mfc1(3, 2);
+                c.lqc2(4, at(c, SP, 0x50));
+                c.qmtc2(3, 3);
+                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+                c.sqc2(5, at(c, SP, 0xa0));
+                c.lq(2, at(c, SP, 0xa0));
+                c.sq(2, at(c, SP, 0x90));
+                c.lqc2(3, at(c, SP, 0x70));
+                c.lqc2(4, at(c, SP, 0x90));
+                c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                c.sqc2(5, at(c, SP, 0xa0));
+                c.lq(2, at(c, SP, 0xa0));
+                c.lwc1(0, c.g[A1][0] as u32);
+                c.sq(2, at(c, SP, 0x60));
+                c.lwc1(1, at(c, SP, 0x60));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, c.g[A1][0] as u32);
+                    break 'b_36f780;
+                } else {
+                    break 'b_36f780;
+                }
+            }
+            'b_36f798: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x64));
+                c.lwc1(0, at(c, A1, 0x4));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x4));
+                    break 'b_36f798;
+                } else {
+                    break 'b_36f798;
+                }
+            }
+            'b_36f7b0: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x68));
+                c.lwc1(0, at(c, A1, 0x8));
+                c.c_lt_s(1, 0);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x8));
+                    break 'b_36f7b0;
+                } else {
+                    break 'b_36f7b0;
+                }
+            }
+            'b_36f7c8: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x60));
+                c.lwc1(0, at(c, A1, 0x10));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x10));
+                    break 'b_36f7c8;
+                } else {
+                    break 'b_36f7c8;
+                }
+            }
+            'b_36f7e0: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x64));
+                c.lwc1(0, at(c, A1, 0x14));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x14));
+                    break 'b_36f7e0;
+                } else {
+                    break 'b_36f7e0;
+                }
+            }
+            'b_36f7f8: {
+                c.cycles += 6;
+                c.lwc1(1, at(c, SP, 0x68));
+                c.lwc1(0, at(c, A1, 0x18));
+                c.c_lt_s(0, 1);
+                if c.fcc() {
+                    c.swc1(1, at(c, A1, 0x18));
+                    break 'b_36f7f8;
+                } else {
+                    break 'b_36f7f8;
+                }
+            }
+            c.cycles += 1;
+            c.mtc1(0, 0);
             break 'b_36f7fc;
         }
     }
