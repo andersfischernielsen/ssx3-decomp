@@ -17,6 +17,10 @@ use ssx3_ee_rt::funcs::GuestFn;
 pub mod list;
 pub mod locale;
 pub mod menu;
+pub mod menu_10;
+pub mod menu_11;
+pub mod menu_8;
+pub mod menu_9;
 pub mod objectinterface;
 pub mod statemachine;
 
@@ -28,6 +32,10 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         menu::TYPED,
         objectinterface::TYPED,
         statemachine::TYPED,
+        menu_8::TYPED,
+        menu_9::TYPED,
+        menu_10::TYPED,
+        menu_11::TYPED,
     ]
     .concat()
 }
