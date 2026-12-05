@@ -39,9 +39,9 @@ VU_PLACEHOLDER = ("//! Placeholder; tools/setup.py replaces it.\nuse crate::vu::
                   "pub static PROGRAMS: &[ProgramEntry] = &[];\n")
 
 
-def run(cmd):
+def run(cmd, env=None):
     print("+", " ".join(cmd), flush=True)
-    subprocess.run(cmd, check=True, cwd=ROOT)
+    subprocess.run(cmd, check=True, cwd=ROOT, env=env)
 
 
 def extract(iso):
@@ -71,6 +71,27 @@ def extract(iso):
                  f"       expected {EXPECTED_SHA256} (SSX 3, USA, SLUS-20772).\n"
                  "       Other regions or revisions are not supported.")
     print("orig/SLUS_207.72 OK (SHA-256 matches SSX 3 USA)")
+
+
+def check_iso(iso):
+    """Check that `iso` is the SSX 3 (USA) disc, from its executable's hash,
+    without extracting anything (tools/bundle.py, which needs no files from
+    the disc beyond the pack it makes, still wants this check)."""
+    if not os.path.isfile(iso):
+        sys.exit(f"error: disc image not found: {iso}\n"
+                 "Put your image at the repository root as 'SSX 3 (USA).iso' or pass --iso.")
+    with open(iso, "rb") as f:
+        files = {p: (lba, size) for p, lba, size in iso_files(f)}
+        if "/SLUS_207.72" not in files:
+            sys.exit("error: SLUS_207.72 is not on the image: not the SSX 3 (USA) disc")
+        lba, size = files["/SLUS_207.72"]
+        f.seek(lba * SECTOR)
+        sha = hashlib.sha256(f.read(size)).hexdigest()
+    if sha != EXPECTED_SHA256:
+        sys.exit(f"error: the disc image's SLUS_207.72 has SHA-256 {sha}\n"
+                 f"       expected {EXPECTED_SHA256} (SSX 3, USA, SLUS-20772).\n"
+                 "       Other regions or revisions are not supported.")
+    print("disc image OK (SLUS_207.72 SHA-256 matches SSX 3 USA)")
 
 
 def stubs():
@@ -114,13 +135,12 @@ def main(argv=None):
         # Empty registry so ssx3-vu builds; vu_recomp then translates the microcode.
         vu_placeholder()
         run(["cargo", "run", "--release", "-p", "ssx3-ps2", "--bin", "vu_recomp"])
-    run(["cargo", "run", "--release", "-p", "ssx3-recomp", "--bin", "recomp-ee", "--", *recomp_args])
-
-
-def is_set_up():
-    """Whether the generated game exists (a real one, not the stubs)."""
-    lib = os.path.join(ROOT, "generated", "ee", "game", "src", "lib.rs")
-    return os.path.isfile(lib) and "FnEntry; 0]" not in open(lib).read() and not needs_vu()
+    # recomp-ee reads the disc image for its IOP modules from SSX3_ISO (or
+    # the default image at the repository root), so pass this run's --iso on:
+    # without it an --iso elsewhere silently leaves the IOP stub in place.
+    env = dict(os.environ, SSX3_ISO=os.path.abspath(a.iso))
+    run(["cargo", "run", "--release", "-p", "ssx3-recomp", "--bin", "recomp-ee", "--", *recomp_args],
+        env=env)
 
 
 if __name__ == "__main__":
