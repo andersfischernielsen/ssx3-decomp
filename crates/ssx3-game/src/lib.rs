@@ -167,6 +167,39 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend_from_slice(snd_lib::OVERRIDES);
     // The native system libraries last: they replace the register-level bodies above.
     v.extend(ssx3_game_sys::typed());
+    // The typed game areas.
+    let n_before_areas = v.len();
+    v.extend(ssx3_game_path::typed());
+    v.extend(ssx3_game_scripter::typed());
+    v.extend(ssx3_game_camera::typed());
+    v.extend(ssx3_game_replay::typed());
+    v.extend(ssx3_game_util::typed());
+    v.extend(ssx3_game_wscript::typed());
+    v.extend(ssx3_game_movie::typed());
+    v.extend(ssx3_game_animation::typed());
+    v.extend(ssx3_game_input::typed());
+    v.extend(ssx3_game_luno::typed());
+    v.extend(ssx3_game_mem::typed());
+    // Debug aid: `SSX3_SKIP_TYPED=lo-hi,..` (hex) leaves the typed replacements in those
+    // address ranges out, so the register-level bodies installed above run instead.
+    if let Ok(spec) = std::env::var("SSX3_SKIP_TYPED") {
+        let ranges: Vec<(u32, u32)> = spec
+            .split(',')
+            .filter_map(|r| {
+                let (a, b) = r.split_once('-')?;
+                Some((
+                    u32::from_str_radix(a, 16).ok()?,
+                    u32::from_str_radix(b, 16).ok()?,
+                ))
+            })
+            .collect();
+        let keep = n_before_areas;
+        let area = v.split_off(keep);
+        v.extend(
+            area.into_iter()
+                .filter(|e| !ranges.iter().any(|&(a, b)| e.0 >= a && e.0 < b)),
+        );
+    }
     v
 }
 

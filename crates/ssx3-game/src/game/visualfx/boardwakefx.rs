@@ -432,12 +432,6 @@ pub(crate) mod callee {
         f: ee::s09::cSplashManager_AddSplashAllViews,
     };
 
-    /// Same-shard direct calls (`jal`).
-    pub const ANIM_SEQ_LIST_GET_AT: Callee = Callee {
-        addr: 0x0031_4760,
-        f: ee::s10::AnimSeqList_GetAt,
-    };
-
     pub const RIDER_COMPUTE_LOD: Callee = Callee {
         addr: 0x0012_1f30,
         f: ee::s00::Rider_ComputeLOD,
@@ -450,8 +444,6 @@ pub(crate) mod callee {
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
     pub const RIDER_MODEL_RENDER: u32 = 0x0031_0640;
-
-    pub const FLAGS64_TEST: u32 = 0x0014_46a0;
 
     pub const MATH_COS: u32 = 0x0031_c040;
 

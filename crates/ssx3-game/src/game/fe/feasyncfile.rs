@@ -3271,11 +3271,6 @@ pub(crate) mod callee {
         f: ee::s06::f_00244880,
     };
 
-    pub const LUNO_VM_REGISTER_DTOR: Callee = Callee {
-        addr: 0x0022_5b90,
-        f: ee::s05::f_00225b90,
-    };
-
     pub const UI_OBJECT_DTOR: Callee = Callee {
         addr: 0x0039_fc48,
         f: ee::s13::f_0039fc48,
@@ -3284,11 +3279,6 @@ pub(crate) mod callee {
     pub const CAM_CONTROLLER_DTOR: Callee = Callee {
         addr: 0x0015_cc10,
         f: ee::s01::f_0015cc10,
-    };
-
-    pub const GAME_ANIM_MAP_SET_HANDLE: Callee = Callee {
-        addr: 0x0031_4ef0,
-        f: ee::s10::f_00314ef0,
     };
 
     pub const CAMERA_TRIGGER_LIST_CTOR: Callee = Callee {
@@ -3500,8 +3490,6 @@ pub(crate) mod callee {
 
     pub const BE_GET_BE_2: u32 = 0x001a_1cb8;
 
-    pub const SPRINTF_5: u32 = 0x0041_7828;
-
     pub const VSPRINTF: u32 = 0x0041_86c8;
 
     pub const CAM_CONTROLLER_CTOR: u32 = 0x0015_cba0;
@@ -3537,8 +3525,6 @@ pub(crate) mod callee {
     pub const SPHERE_TREE_COLLIDE_AABB_NODE: u32 = 0x0032_d028;
 
     pub const SPHERE_TREE_COLLIDE_SPHERE: u32 = 0x0032_c898;
-
-    pub const PS2_PAD_CTOR: u32 = 0x0032_6df0;
 
     pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME_2: u32 = 0x0039_7cc0;
 
@@ -3732,11 +3718,6 @@ pub(crate) mod callee {
     pub const SYNC_PROCESS_CTOR: Callee = Callee {
         addr: 0x0035_4850,
         f: ee::s11::f_00354850,
-    };
-
-    pub const MDF_FILE_CREATE_MODEL: Callee = Callee {
-        addr: 0x0031_4cb0,
-        f: ee::s10::f_00314cb0,
     };
 
     pub const FE_MEMCARD_START_PROFILE_SEARCH: Callee = Callee {
@@ -4291,16 +4272,6 @@ pub(crate) mod callee {
     pub const SCRIPT_BINDING_BIND: Callee = Callee {
         addr: 0x0028_2fb8,
         f: ee::s07::ScriptBinding_Bind,
-    };
-
-    pub const INPUT_PREPROC_NEXT_CHAR: Callee = Callee {
-        addr: 0x0032_6478,
-        f: ee::s10::InputPreproc_NextChar,
-    };
-
-    pub const INPUT_PREPROC_EMPTY_STUB: Callee = Callee {
-        addr: 0x0032_6a20,
-        f: ee::s10::InputPreproc_EmptyStub,
     };
 
     pub const BXSTRING_CTOR_COPY: Callee = Callee {

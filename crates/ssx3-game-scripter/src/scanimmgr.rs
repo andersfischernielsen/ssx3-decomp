@@ -1,0 +1,722 @@
+//! `src/scripter/scanimmgr.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
+//! `list-n6-scripter-scanimmgr-1`): the script animation bank manager (`cScriptAnimBankManager`).
+//!
+//! The manager stays in guest RAM where the register-level code still reads it, through named
+//! offsets: the memory flags (`+0x0`), the entry count (`+0x4`), the entry array (`+0x8`) and the
+//! vtable (`+0xc`; slot 2, at `+0x10`, unlinks an entry). An entry (0x14 bytes) is the user id
+//! (`+0x0`, -1 free), the bank number (`+0x4`, its low byte indexes the animation database's bank
+//! table), the bank data (`+0x8`, null when the entry is free), the count of non-empty animations
+//! (`+0xc`) and the table of their indices (`+0x10`).
+//!
+//! Calls into code that is still register-level (the allocator, the animation database, the
+//! `cAdfDataSource` constructor and destructor) and the functions of this file that call each
+//! other are `gcall`s / `gvcall`s by address, so the call logs match the old bodies'. An argument
+//! register is passed on only where the old body leaves it set straight from its own entry (a
+//! callee in between may clobber the others, and the callees here ignore them).
+//!
+//! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
+//! saved registers, the scratch values the old bodies left in registers.
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, gvcall, Unwound};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Finish a function that made calls: its result and the caller's return address back (nothing
+/// if a callee unwound).
+fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done`], for a function with no result (`v0` is not touched).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `operator new(size, tag, flags, 0)` (`operator_new_named`).
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+/// `EA_MemAllocNamed(size, tag, flags, 0)`.
+const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+/// `EA_MemFree(ptr)`.
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+/// `__builtin_delete(ptr)`.
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+/// `cAdfDataSource_ctor(mem, data)`: the bank object.
+const ADF_CTOR: u32 = 0x0031_1220;
+/// `AdfDataSource_dtor(obj, 3)`.
+const ADF_DTOR: u32 = 0x0031_12c8;
+/// `AnimDataBase_FreeChanCaches(table)`.
+const ANIM_DB_FREE_CHAN_CACHES: u32 = 0x0031_1110;
+/// `ScriptAnimBankMan_RemoveAll(self)`.
+const REMOVE_ALL: u32 = 0x0027_5698;
+/// `ScriptAnimBankMan_FindBank(self, id)`.
+const FIND_BANK: u32 = 0x0027_5718;
+/// `ScriptAnimBankMan_FindFreeEntry(self)`.
+const FIND_FREE_ENTRY: u32 = 0x0027_57f0;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+/// `gp + 0xd08`: the animation database (`cAnimDataBase_TheAnimDataBase`), a table of bank
+/// objects indexed by the entries' bank number.
+const GP_ANIM_DB: u32 = 0xd08;
+/// The manager's vtable (installed by the constructor, `ScriptAnimBankMan` at 0x4825d8).
+const VTABLE: u32 = 0x0048_25d8;
+/// The allocation tags: `tScriptAnimBankInfo`, `cAdfDataSource`, `pTableAnimID`.
+const STR_BANK_INFO: u32 = 0x0048_1a80;
+const STR_ADF_DATA_SOURCE: u32 = 0x0048_1a98;
+const STR_TABLE_ANIM_ID: u32 = 0x0048_1aa8;
+
+// The manager.
+const M_FLAGS: u32 = 0x0;
+const M_COUNT: u32 = 0x4;
+const M_ENTRIES: u32 = 0x8;
+const M_VTABLE: u32 = 0xc;
+/// The vtable slot that unlinks an entry (`slot * 8` = `+0x10`: `{ i16 delta; i16; u32 fn }`).
+const SLOT_UNLINK: u32 = 2;
+
+// An entry.
+const ENTRY_SIZE: u32 = 0x14;
+const E_ID: u32 = 0x0;
+const E_BANK_NUM: u32 = 0x4;
+const E_DATA: u32 = 0x8;
+const E_USED: u32 = 0xc;
+const E_MAP: u32 = 0x10;
+
+// The bank object (`cAdfDataSource`): the header (`+0x4`, whose halfword at `+0x2` counts the
+// items) and the items (`+0x8`, 0x14 bytes each, the pointer first).
+const B_HEADER: u32 = 0x4;
+const B_ITEMS: u32 = 0x8;
+const H_COUNT: u32 = 0x2;
+const ITEM_SIZE: u32 = 0x14;
+
+// --- Entry scans. ------------------------------------------------------------------------------
+
+/// `ScriptAnimBank* ScriptAnimBankMan_FindFreeEntry(ScriptAnimBankMan* self)` (0x2757f0): the
+/// first entry whose data pointer is null, or 0.
+pub fn script_anim_bank_man_find_free_entry(c: &mut Cpu, this: u32) -> u32 {
+    let count = rd32(c, this.wrapping_add(M_COUNT)) as i32;
+    let mut entry = rd32(c, this.wrapping_add(M_ENTRIES));
+    for _ in 0..count.max(0) {
+        if rd32(c, entry.wrapping_add(E_DATA)) == 0 {
+            return entry;
+        }
+        entry = entry.wrapping_add(ENTRY_SIZE);
+    }
+    0
+}
+
+/// `ScriptAnimBank* ScriptAnimBankMan_FindBank(ScriptAnimBankMan* self, int id)` (0x275718): the
+/// first entry with data whose user id is `id`, or 0.
+pub fn script_anim_bank_man_find_bank(c: &mut Cpu, this: u32, id: u32) -> u32 {
+    let count = rd32(c, this.wrapping_add(M_COUNT)) as i32;
+    let mut entry = rd32(c, this.wrapping_add(M_ENTRIES));
+    for _ in 0..count.max(0) {
+        if rd32(c, entry.wrapping_add(E_DATA)) != 0 && rd32(c, entry.wrapping_add(E_ID)) == id {
+            return entry;
+        }
+        entry = entry.wrapping_add(ENTRY_SIZE);
+    }
+    0
+}
+
+// --- Removal. ----------------------------------------------------------------------------------
+
+/// `void ScriptAnimBankMan_RemoveBank(ScriptAnimBankMan* self, int id)` (0x275650): when the bank
+/// exists, unlink it through the manager's vtable (slot 2, called with the entry).
+pub fn script_anim_bank_man_remove_bank(c: &mut Cpu, this: u32, id: u32) -> R<()> {
+    let entry = gcall(c, FIND_BANK, [this, id])?;
+    if entry != 0 {
+        gvcall(c, this, M_VTABLE, SLOT_UNLINK, &[entry])?;
+    }
+    Ok(())
+}
+
+/// `void ScriptAnimBankMan_RemoveAll(ScriptAnimBankMan* m)` (0x275698): unlink (vtable slot 2)
+/// every entry that has data. The count and the entry array are read afresh each round (the
+/// unlink may change them).
+pub fn script_anim_bank_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
+    let mut i: i32 = 0;
+    let mut offset: u32 = 0;
+    if (rd32(c, this.wrapping_add(M_COUNT)) as i32) <= 0 {
+        return Ok(());
+    }
+    loop {
+        let entries = rd32(c, this.wrapping_add(M_ENTRIES));
+        let entry = offset.wrapping_add(entries);
+        if rd32(c, entry.wrapping_add(E_DATA)) != 0 {
+            gvcall(c, this, M_VTABLE, SLOT_UNLINK, &[entry])?;
+        }
+        i = i.wrapping_add(1);
+        offset = offset.wrapping_add(ENTRY_SIZE);
+        if i >= rd32(c, this.wrapping_add(M_COUNT)) as i32 {
+            return Ok(());
+        }
+    }
+}
+
+/// `ScriptAnimBankMan_dtor(ScriptAnimBankMan* self, int flags)` (0x275498): the vtable back to
+/// the class's own, unlink everything, free the entry array and delete the object when the low
+/// flag bit is set.
+pub fn script_anim_bank_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
+    gcall(c, REMOVE_ALL, [this, flags])?;
+    let entries = rd32(c, this.wrapping_add(M_ENTRIES));
+    if entries != 0 {
+        gcall(c, EA_MEM_FREE, [entries])?;
+    }
+    if flags & 1 != 0 {
+        gcall(c, BUILTIN_DELETE, [this])?;
+    }
+    Ok(())
+}
+
+/// `void ScriptAnimBankMan_FreeEntry(ScriptAnimBankMan* self, Entry* e)` (0x275760): take the
+/// entry's bank object out of the animation database, purge the database's channel caches,
+/// destroy the object, free the index table (when there are animations) and reset the entry
+/// (id -1, no data, no animations, no table).
+pub fn script_anim_bank_man_free_entry(c: &mut Cpu, _this: u32, entry: u32) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let db = rd32(c, gp.wrapping_add(GP_ANIM_DB));
+    let bank_num = c.lbu(entry.wrapping_add(E_BANK_NUM)) as u32;
+    let slot = db.wrapping_add(bank_num << 2);
+    let object = rd32(c, slot);
+    wr32(c, slot, 0);
+    gcall(c, ANIM_DB_FREE_CHAN_CACHES, [db, entry])?;
+    if object != 0 {
+        gcall(c, ADF_DTOR, [object, 3])?;
+    }
+    if rd32(c, entry.wrapping_add(E_USED)) != 0 {
+        let map = rd32(c, entry.wrapping_add(E_MAP));
+        if map != 0 {
+            gcall(c, EA_MEM_FREE, [map])?;
+        }
+    }
+    wr32(c, entry.wrapping_add(E_MAP), 0);
+    wr32(c, entry.wrapping_add(E_ID), 0xffff_ffff);
+    wr32(c, entry.wrapping_add(E_USED), 0);
+    wr32(c, entry.wrapping_add(E_DATA), 0);
+    Ok(())
+}
+
+// --- Linking. ----------------------------------------------------------------------------------
+
+/// Whether item `i` of the bank object has its pointer set (the items are read afresh: the
+/// old body walked them through the object's pointer each time).
+fn item_set(c: &mut Cpu, bank: u32, i: u32) -> bool {
+    let items = rd32(c, bank.wrapping_add(B_ITEMS));
+    rd32(c, items.wrapping_add(i.wrapping_mul(ITEM_SIZE))) != 0
+}
+
+/// `int ScriptAnimBankMan_AddBank(ScriptAnimBankMan* self, int id, void* data)` (0x275500,
+/// `cScriptAnimBankManager::LinkBank`): the bank number of the entry for `id`. A bank not yet
+/// linked takes the first free entry, is wrapped in a new `cAdfDataSource`, gets its count of
+/// non-empty items and (when there are any) the table of their indices, and is entered in the
+/// animation database at the entry's bank number.
+pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32) -> R<u32> {
+    let found = gcall(c, FIND_BANK, [this, id, data])?;
+    if found != 0 {
+        return Ok(rd32(c, found.wrapping_add(E_BANK_NUM)));
+    }
+    let entry = gcall(c, FIND_FREE_ENTRY, [this, id])?;
+    wr32(c, entry.wrapping_add(E_ID), id);
+    wr32(c, entry.wrapping_add(E_DATA), data);
+    let flags = rd32(c, this.wrapping_add(M_FLAGS));
+    let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x18, STR_ADF_DATA_SOURCE, flags, 0])?;
+    let entry_data = rd32(c, entry.wrapping_add(E_DATA));
+    let bank = gcall(c, ADF_CTOR, [mem, entry_data])?;
+    let header = rd32(c, bank.wrapping_add(B_HEADER));
+    let n = c.lh(header.wrapping_add(H_COUNT)) as u16 as i16 as i32;
+    wr32(c, entry.wrapping_add(E_USED), 0);
+    if n > 0 {
+        for i in 0..n as u32 {
+            if item_set(c, bank, i) {
+                let used = rd32(c, entry.wrapping_add(E_USED));
+                wr32(c, entry.wrapping_add(E_USED), used.wrapping_add(1));
+            }
+        }
+    }
+    let used = rd32(c, entry.wrapping_add(E_USED));
+    if used != 0 {
+        let flags = rd32(c, this.wrapping_add(M_FLAGS));
+        let map = gcall(
+            c,
+            OPERATOR_NEW_NAMED,
+            [used << 2, STR_TABLE_ANIM_ID, flags, 0],
+        )?;
+        wr32(c, entry.wrapping_add(E_MAP), map);
+        if n > 0 {
+            let mut k: u32 = 0;
+            for i in 0..n as u32 {
+                if item_set(c, bank, i) {
+                    let map = rd32(c, entry.wrapping_add(E_MAP));
+                    wr32(c, map.wrapping_add(k << 2), i);
+                    k = k.wrapping_add(1);
+                }
+            }
+        }
+    }
+    let bank_num = c.lbu(entry.wrapping_add(E_BANK_NUM)) as u32;
+    let gp = c.g[GP][0] as u32;
+    let db = rd32(c, gp.wrapping_add(GP_ANIM_DB));
+    wr32(c, db.wrapping_add(bank_num << 2), bank);
+    Ok(rd32(c, entry.wrapping_add(E_BANK_NUM)))
+}
+
+/// `ScriptAnimBankMan* ScriptAnimBankMan_ctor(ScriptAnimBankMan* self, int flags, int count, int
+/// base)` (0x2753b8): the flags, the count and the vtable stored, `count` entries allocated and
+/// initialised (id -1, bank number `base + i`, the rest 0). Gives `self`.
+pub fn script_anim_bank_man_ctor_2(
+    c: &mut Cpu,
+    this: u32,
+    flags: u32,
+    count: u32,
+    base: u32,
+) -> R<u32> {
+    let size = count.wrapping_mul(ENTRY_SIZE);
+    wr32(c, this.wrapping_add(M_FLAGS), flags);
+    wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
+    wr32(c, this.wrapping_add(M_COUNT), count);
+    let entries = gcall(c, OPERATOR_NEW_NAMED, [size, STR_BANK_INFO, flags, 0])?;
+    wr32(c, this.wrapping_add(M_ENTRIES), entries);
+    if (rd32(c, this.wrapping_add(M_COUNT)) as i32) > 0 {
+        let mut number = base;
+        let mut i: i32 = 0;
+        let mut offset: u32 = 0;
+        loop {
+            let at = |c: &mut Cpu, field: u32| {
+                rd32(c, this.wrapping_add(M_ENTRIES))
+                    .wrapping_add(offset)
+                    .wrapping_add(field)
+            };
+            let a = at(c, E_ID);
+            wr32(c, a, 0xffff_ffff);
+            let a = at(c, E_BANK_NUM);
+            wr32(c, a, number);
+            number = number.wrapping_add(1);
+            for field in [E_DATA, E_USED, E_MAP] {
+                let a = at(c, field);
+                wr32(c, a, 0);
+            }
+            i = i.wrapping_add(1);
+            offset = offset.wrapping_add(ENTRY_SIZE);
+            if i >= rd32(c, this.wrapping_add(M_COUNT)) as i32 {
+                break;
+            }
+        }
+    }
+    Ok(this)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn a_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_anim_bank_man_dtor(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_remove_bank(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_anim_bank_man_remove_bank(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_remove_all(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_anim_bank_man_remove_all(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_find_bank(c: &mut Cpu) {
+    let v = script_anim_bank_man_find_bank(c, arg(c, 0), arg(c, 1));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_free_entry(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_anim_bank_man_free_entry(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_find_free_entry(c: &mut Cpu) {
+    let v = script_anim_bank_man_find_free_entry(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_add_bank(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_anim_bank_man_add_bank(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done(c, ra, r);
+}
+
+fn a_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_anim_bank_man_ctor_2(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0027_5498, a_dtor, "ScriptAnimBankMan_dtor"),
+    (0x0027_5650, a_remove_bank, "ScriptAnimBankMan_RemoveBank"),
+    (0x0027_5698, a_remove_all, "ScriptAnimBankMan_RemoveAll"),
+    (0x0027_5718, a_find_bank, "ScriptAnimBankMan_FindBank"),
+    (0x0027_5760, a_free_entry, "ScriptAnimBankMan_FreeEntry"),
+    (
+        0x0027_57f0,
+        a_find_free_entry,
+        "ScriptAnimBankMan_FindFreeEntry",
+    ),
+    (0x0027_5500, a_add_bank, "ScriptAnimBankMan_AddBank"),
+    (0x0027_53b8, a_ctor, "ScriptAnimBankMan_ctor"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, Map};
+    use crate::difftest::{Rng, DATA};
+    use ssx3_ee_rt::cpu::sx;
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    const SEEDS: u32 = 300;
+    /// Where the wrappers store `v0`.
+    const RES: u32 = DATA + 0x6000;
+    const MAGIC: u32 = 0x5d00_00c7;
+
+    macro_rules! store_v0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(RES, v);
+            }
+        };
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    /// Argument registers as the compiled caller leaves 32-bit values (sign-extended); the
+    /// others are zero.
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            c.g[reg][0] = sx(a.get(i).copied().unwrap_or(0));
+        }
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    fn keep(_c: &mut Cpu, _r: &[u64; 7]) -> Map {
+        Map::Keep
+    }
+
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
+    fn run_skip(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        skip: &[std::ops::Range<u32>],
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5d00_c700 ^ entry as u64, 0);
+                c.pc = entry;
+                fix(c, &mut r, seed);
+            },
+            keep,
+            skip,
+        );
+    }
+
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        run_skip(old, typed, entry, seeds, &[], fix)
+    }
+
+    /// Fill `words` words at `at` with random data.
+    fn noise(c: &mut Cpu, r: &mut Rng, at: u32, words: u32) {
+        for w in 0..words {
+            let v = r.next_u32();
+            put32(c, at + 4 * w, v);
+        }
+    }
+
+    macro_rules! gate_fakes {
+        ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
+            $(
+                static $prev: AtomicUsize = AtomicUsize::new(0);
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, &$prev, $generated);
+                    }
+                    fake_answer(c, $addr);
+                }
+            )*
+            /// Hook the fakes into the override slots (once per process) and gate them on for
+            /// this machine.
+            fn arm(c: &mut Cpu) {
+                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    /// The gate of the fake callees (the real bodies run when it is off), their call counter and
+    /// the answers the fixture scripts: the allocator's blocks and the bank object the data
+    /// source constructor gives. Every other fake answers a hash of the call index and target.
+    const GATE: u32 = DATA + 0x5c00;
+    const COUNTER: u32 = GATE + 4;
+    const ANS_OBJ: u32 = GATE + 8;
+    const ANS_ALLOC: u32 = GATE + 0xc;
+    const ANS_BANK: u32 = GATE + 0x10;
+    /// The manager, its entries (ten fit), the vtable, the bank object with its header and items
+    /// (ten fit), the blocks the allocator hands out, the animation database (256 words).
+    const MAN: u32 = DATA + 0x1000;
+    const ENTRIES: u32 = DATA + 0x1100;
+    const VT: u32 = DATA + 0x1400;
+    const BANK: u32 = DATA + 0x1800;
+    const HEADER: u32 = DATA + 0x1840;
+    const ITEMS: u32 = DATA + 0x1900;
+    const BLOCK_OBJ: u32 = DATA + 0x2000;
+    const DB: u32 = DATA + 0x2400;
+    const BLOCK: u32 = DATA + 0x3000;
+
+    fn fake_answer(c: &mut Cpu, addr: u32) {
+        let n = c.bus.read32(COUNTER);
+        c.bus.write32(COUNTER, n + 1);
+        let h = fakes::mix(((n as u64) << 32) ^ addr as u64);
+        let v0 = match addr {
+            EA_MEM_ALLOC_NAMED => c.bus.read32(ANS_OBJ),
+            OPERATOR_NEW_NAMED => c.bus.read32(ANS_ALLOC),
+            ADF_CTOR => c.bus.read32(ANS_BANK),
+            _ => 0x0080_0000 + (h as u32 & 0x3fff0),
+        };
+        c.g[V0][0] = sx(v0);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    gate_fakes! {
+        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
+        (fk_alloc, PV_ALLOC, EA_MEM_ALLOC_NAMED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_ee::s10::f_00317d70__generated),
+        (fk_free, PV_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
+        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
+        (fk_adf_ctor, PV_ADF_CTOR, ADF_CTOR, ssx3_ee::s10::OVERRIDE_00311220, ssx3_ee::s10::f_00311220__generated),
+        (fk_adf_dtor, PV_ADF_DTOR, ADF_DTOR, ssx3_ee::s10::OVERRIDE_003112C8, ssx3_ee::s10::f_003112c8__generated),
+        (fk_purge, PV_PURGE, ANIM_DB_FREE_CHAN_CACHES, ssx3_ee::s10::OVERRIDE_00311110, ssx3_ee::s10::f_00311110__generated),
+    }
+
+    /// The manager at `MAN` with `count` entries at `ENTRIES` (ids from a small set, data set or
+    /// not, random bank numbers, animation counts and tables), the vtable (slot 2 is `{ delta,
+    /// FAKE }`), the database and the scripted answers. The fakes are armed.
+    fn manager(c: &mut Cpu, r: &mut Rng, count: u32) {
+        arm(c);
+        noise(c, r, MAN, 8);
+        put32(c, MAN + M_COUNT, count);
+        put32(c, MAN + M_ENTRIES, ENTRIES);
+        put32(c, MAN + M_VTABLE, VT);
+        let delta = pick(r, &[0, 8, 0x10, 0xfff8, 0xffe0]);
+        c.bus.write16(VT + 8 * SLOT_UNLINK, delta as u16);
+        put32(c, VT + 8 * SLOT_UNLINK + 4, fakes::FAKE);
+        for e in 0..10u32 {
+            let at = ENTRIES + ENTRY_SIZE * e;
+            noise(c, r, at, 5);
+            let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3]);
+            put32(c, at + E_ID, id);
+            let data = pick(r, &[0, 0, 0x0083_0000 + 0x40 * e]);
+            put32(c, at + E_DATA, data);
+            let bank_num = pick(r, &[0, 1, 5, 0x1fe, 0xabcd_0003, 0xff]);
+            put32(c, at + E_BANK_NUM, bank_num);
+            let used = pick(r, &[0, 1, 3]);
+            put32(c, at + E_USED, used);
+            let map = pick(r, &[0, BLOCK + 0x300]);
+            put32(c, at + E_MAP, map);
+        }
+        noise(c, r, DB, 0x100);
+        put32(c, crate::difftest::GAME_GP + GP_ANIM_DB, DB);
+        put32(c, ANS_OBJ, BLOCK_OBJ);
+        put32(c, ANS_ALLOC, BLOCK);
+        put32(c, ANS_BANK, BANK);
+    }
+
+    /// Counts 0 and below, and up to five entries; a miss, a first, a middle and a last hit.
+    #[test]
+    fn find_free_entry_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_002757f0__generated);
+        store_v0!(t, a_find_free_entry);
+        run(o, t, 0x0027_57f0, SEEDS, &|c, r, _| {
+            let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
+            manager(c, r, count);
+            args(c, &[MAN]);
+        });
+    }
+
+    /// Ids present or not, entries without data (a matching id with no data is skipped).
+    #[test]
+    fn find_bank_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00275718__generated);
+        store_v0!(t, a_find_bank);
+        run(o, t, 0x0027_5718, SEEDS, &|c, r, _| {
+            let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
+            manager(c, r, count);
+            let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+            args(c, &[MAN, id]);
+        });
+    }
+
+    /// The bank missing (nothing happens) or found (the vtable's unlink slot called with it).
+    #[test]
+    fn remove_bank_boundary() {
+        run(
+            ssx3_ee::s07::f_00275650__generated,
+            a_remove_bank,
+            0x0027_5650,
+            SEEDS,
+            &|c, r, _| {
+                let count = pick(r, &[0, 1, 3, 5, 10]);
+                manager(c, r, count);
+                let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+                args(c, &[MAN, id]);
+            },
+        );
+    }
+
+    /// Entries with and without data; counts 0 and below.
+    #[test]
+    fn remove_all_boundary() {
+        run(
+            ssx3_ee::s07::f_00275698__generated,
+            a_remove_all,
+            0x0027_5698,
+            SEEDS,
+            &|c, r, _| {
+                let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
+                manager(c, r, count);
+                args(c, &[MAN]);
+            },
+        );
+    }
+
+    /// The entry array set or null; all four flag combinations (bit 0 deletes the object).
+    #[test]
+    fn dtor_boundary() {
+        run(
+            ssx3_ee::s07::f_00275498__generated,
+            a_dtor,
+            0x0027_5498,
+            SEEDS,
+            &|c, r, _| {
+                let count = pick(r, &[0, 1, 3, 5]);
+                manager(c, r, count);
+                let entries = pick(r, &[0, ENTRIES, ENTRIES]);
+                put32(c, MAN + M_ENTRIES, entries);
+                // The class's own vtable (the destructor installs it before unlinking).
+                c.bus.write16(VTABLE + 8 * SLOT_UNLINK, 0);
+                put32(c, VTABLE + 8 * SLOT_UNLINK + 4, fakes::FAKE);
+                let flags = pick(r, &[0, 1, 2, 3]);
+                args(c, &[MAN, flags]);
+            },
+        );
+    }
+
+    /// A bank object in the database slot or not; no animations, animations with no table, and
+    /// animations with one (the table is freed); bank numbers with junk above the low byte.
+    #[test]
+    fn free_entry_boundary() {
+        run(
+            ssx3_ee::s07::f_00275760__generated,
+            a_free_entry,
+            0x0027_5760,
+            SEEDS,
+            &|c, r, _| {
+                manager(c, r, 4);
+                let k = r.next_u32() % 10;
+                let entry = ENTRIES + ENTRY_SIZE * k;
+                // The database slot of the entry's bank number empty now and then.
+                let low = c.bus.read32(entry + E_BANK_NUM) & 0xff;
+                if r.next_u32() % 3 == 0 {
+                    put32(c, DB + 4 * low, 0);
+                }
+                args(c, &[MAN, entry]);
+            },
+        );
+    }
+
+    /// A bank already linked (its number answered); a new one with 0, 1, 3 and 6 items (some
+    /// empty, so with and without the index table) and a negative item count (the halfword
+    /// sign-extends).
+    #[test]
+    fn add_bank_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_00275500__generated);
+        store_v0!(t, a_add_bank);
+        run(o, t, 0x0027_5500, SEEDS, &|c, r, _| {
+            let count = pick(r, &[1, 3, 5, 10]);
+            manager(c, r, count);
+            // A free entry always exists (the last one), so the table is never full.
+            put32(c, ENTRIES + ENTRY_SIZE * (count - 1) + E_DATA, 0);
+            put32(c, BANK + B_HEADER, HEADER);
+            put32(c, BANK + B_ITEMS, ITEMS);
+            let n = pick(r, &[0, 1, 3, 6, 0xffff_ffff]);
+            c.bus.write16(HEADER + H_COUNT, n as u16);
+            for i in 0..10 {
+                let any = r.next_u32() | 1;
+                let p = pick(r, &[0, any]);
+                put32(c, ITEMS + ITEM_SIZE * i, p);
+            }
+            let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+            let data = r.next_u32() | 1;
+            args(c, &[MAN, id, data]);
+        });
+    }
+
+    /// Counts 0, 1, 2, 5 and -1 (no entries initialised); a random base and flags.
+    #[test]
+    fn ctor_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_002753b8__generated);
+        store_v0!(t, a_ctor);
+        run(o, t, 0x0027_53b8, SEEDS, &|c, r, _| {
+            manager(c, r, 0);
+            let flags = r.next_u32();
+            let count = pick(r, &[0, 1, 2, 5, 0xffff_ffff]);
+            let any = r.next_u32();
+            let base = pick(r, &[0, 1, 0xfe, any]);
+            args(c, &[MAN, flags, count, base]);
+        });
+    }
+}

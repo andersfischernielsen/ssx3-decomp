@@ -5920,7 +5920,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::be::bedbreward::rewards_file_load_2 as rewards_file_load;
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::default_3_chase_camera_algorithm_dtor;
     pub(crate) use crate::game::fe::debugfe::fe_ui_input_dtor;
-    pub(crate) use crate::game::input::inputparse::input_parser_parse_all;
     pub(crate) use crate::game::main::gameload::game_module_enter_2 as game_module_enter;
     pub(crate) use crate::game::main::sectionman::section_man_select_peak_lighting;
     pub(crate) use crate::game::object::modifierblock::sky_box_set_section_2 as sky_box_set_section;
@@ -6502,31 +6501,6 @@ pub(crate) mod tests {
     #[test]
     fn fe_ui_input_dtor_matches() {
         in_child("fe_ui_input_dtor_matches", fe_ui_input_dtor_checked);
-    }
-
-    pub(crate) fn input_parser_parse_all_checked() {
-        covered(
-            ee::s10::f_00323098__generated,
-            input_parser_parse_all,
-            200,
-            &|c, seed| {
-                child_machine(c, seed, 0x323098, 6);
-                c.g[A0][0] = (BASE + 0x100) as u64;
-                // First token: end of input (0) or a statement start; then 0..3
-                // further statements before the input ends.
-                w_3(c, CTRL, if seed % 4 == 0 { 0 } else { 1 + seed % 5 });
-                w_3(c, CTRL + 4, (seed / 4) % 4);
-            },
-        );
-    }
-
-    /// `InputParser_ParseAll`: empty input, and 1..4 statements parsed.
-    #[test]
-    fn input_parser_parse_all_matches() {
-        in_child(
-            "input_parser_parse_all_matches",
-            input_parser_parse_all_checked,
-        );
     }
 
     use crate::difftest::put_words;

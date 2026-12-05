@@ -1265,16 +1265,6 @@ pub(crate) mod callee {
         f: ee::s01::f_00153498,
     };
 
-    pub const GAME_ANIM_MAP_FIND_HASH: Callee = Callee {
-        addr: 0x0031_4e88,
-        f: ee::s10::f_00314e88,
-    };
-
-    pub const MEMSET_2: Callee = Callee {
-        addr: 0x0041_6210,
-        f: ee::s15::f_00416210,
-    };
-
     pub const CROWD_MAN3D_GROUP_CREATE_MESHES: Callee = Callee {
         addr: 0x0034_43a8,
         f: ee::s11::f_003443a8,

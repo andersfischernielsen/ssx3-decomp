@@ -900,61 +900,6 @@ pub(crate) mod callee {
         addr: 0x0012_e528,
         f: ee::s00::RiderWipeoutSub_UpdateAnimSpeed,
     };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE00: Callee = Callee {
-        addr: 0x0010_4ca0,
-        f: ee::s00::RiderAnim_SeqEndType00,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE01: Callee = Callee {
-        addr: 0x0010_4a40,
-        f: ee::s00::RiderAnim_SeqEndType01,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE02: Callee = Callee {
-        addr: 0x0010_4a60,
-        f: ee::s00::RiderAnim_SeqEndType02,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE03: Callee = Callee {
-        addr: 0x0010_4b78,
-        f: ee::s00::RiderAnim_SeqEndType03,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE04: Callee = Callee {
-        addr: 0x0010_4c18,
-        f: ee::s00::RiderAnim_SeqEndType04,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE05: Callee = Callee {
-        addr: 0x0010_4b48,
-        f: ee::s00::RiderAnim_SeqEndType05,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE06: Callee = Callee {
-        addr: 0x0010_4c38,
-        f: ee::s00::RiderAnim_SeqEndType06,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE07: Callee = Callee {
-        addr: 0x0010_4b98,
-        f: ee::s00::RiderAnim_SeqEndType07,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE08: Callee = Callee {
-        addr: 0x0010_4bb8,
-        f: ee::s00::RiderAnim_SeqEndType08,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE09: Callee = Callee {
-        addr: 0x0010_4bd8,
-        f: ee::s00::RiderAnim_SeqEndType09,
-    };
-
-    pub const RIDER_ANIM_SEQ_END_TYPE0A: Callee = Callee {
-        addr: 0x0010_4c80,
-        f: ee::s00::RiderAnim_SeqEndType0A,
-    };
 }
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.

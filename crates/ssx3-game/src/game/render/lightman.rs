@@ -212,11 +212,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::wscript::wscriptman::callee::LIGHT_MAN_EMPTY_HOOK_A;
 
-    pub const LUNO_TABLE_DTOR: Callee = Callee {
-        addr: 0x0022_4df0,
-        f: ee::s05::f_00224df0,
-    };
-
     pub const WORLD_GET_FLAG_MANAGER: Callee = Callee {
         addr: 0x002d_1cb0,
         f: ee::s09::World_GetFlagManager,
@@ -270,11 +265,6 @@ pub(crate) mod callee {
     pub const MULTI_SPLINE_MODIFIER_DEBUG_DRAW_PATH: Callee = Callee {
         addr: 0x0034_5430,
         f: ee::s11::MultiSplineModifier_DebugDrawPath,
-    };
-
-    pub const EA_MEMSET: Callee = Callee {
-        addr: 0x003e_6448,
-        f: ee::s14::EA_MemSet,
     };
 
     pub const DMA_WAIT_FROM_SCRATCHPAD: Callee = Callee {

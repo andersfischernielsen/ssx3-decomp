@@ -1,0 +1,6925 @@
+//! `src/input/inputparse.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
+//! `list-n6-input-inputparse-1`): the input script parser's lookups, the expression VM, the
+//! preprocessor's character plumbing and the pad queue.
+//!
+//! Everything stays in guest RAM where the register-level code still reads it: the parser
+//! (`InputParser`: the entry table at `+0x80e8`, 0x44 bytes each, its count at `+0x80e4`), the VM
+//! (`InputVM`: the argument word at `+4`, the 64 variable registers at `+8` and the builtins at
+//! `+0x108`), the preprocessor (`InputPreproc`: output length, capacity and buffer at
+//! `+0/+4/+8`, the current character at `+0xc`), its input cursor (start, length and read
+//! pointer at `+0/+4/+8`, the line number at `+0xc`) and the pad queue (the ring words at
+//! `+0x2ee0/+0x2ee4`, the pad count at `+0x2ee8`, the pad pointers from `+0x2eec`), all through
+//! named offsets.
+//!
+//! Calls into code that is still register-level (and between the functions of this file, whose
+//! old bodies are the callers' authority) are `gcall`s by address, so the call logs match the old
+//! bodies'. Float arguments and results go through `f12` and `f0` as the game's ABI does.
+//!
+//! Floats: the VM does its arithmetic through [`FpuF32`] in the old operation order (the
+//! results reach guest memory). `f12` is written exactly where the old body wrote it (a register
+//! the register-level callees can see); the other FPU scratch registers and the FCC bit the old
+//! body left behind are not reproduced.
+//!
+//! Not reproduced on purpose: cycle charges, event delivery on the loop back edges, stack
+//! frames (except the scratch buffers that register-level callees fill), the callee-saved
+//! register spills, and the register garbage the old bodies left behind.
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+const NO_ARGS: [u32; 0] = [];
+
+// --- Guest functions still called by address. ---------------------------------------------------
+
+/// `strcasecmp`.
+const STRCASECMP: u32 = 0x0041_aa88;
+/// `InputParser_FindIdentifier`.
+const FIND_IDENTIFIER: u32 = 0x0032_1a40;
+/// `InputParser_Error(parser, fmt, ...)`.
+const PARSER_ERROR: u32 = 0x0032_1500;
+/// `InputParser_EmitNode`: compiles an identifier's operand, returns the number of words.
+const EMIT_NODE: u32 = 0x0032_4678;
+/// `InputVM_ReadOperand`, `InputVM_GetRegPtr`, `InputVM_ReadBuiltin`, `InputVM_ReadPadChannel`.
+const VM_READ_OPERAND: u32 = 0x0032_5260;
+const VM_GET_REG_PTR: u32 = 0x0032_52e8;
+const VM_READ_BUILTIN: u32 = 0x0032_5430;
+const VM_READ_PAD_CHANNEL: u32 = 0x0032_52f8;
+/// `Math_Atan`, `Math_Sin`, `Math_Cos`, `logf` and `expf` (float in `f12`, result in `f0`).
+const MATH_ATAN: u32 = 0x0031_c228;
+const MATH_SIN: u32 = 0x0031_bf60;
+const MATH_COS: u32 = 0x0031_c040;
+const LOGF: u32 = 0x0040_da10;
+const EXPF: u32 = 0x0040_d758;
+/// `InputPreproc_Write`, `InputPreproc_WriteString`, `InputPreproc_NextChar`,
+/// `InputPreproc_EmptyStub`.
+const PREPROC_WRITE: u32 = 0x0032_6360;
+const PREPROC_WRITE_STRING: u32 = 0x0032_6308;
+const PREPROC_NEXT_CHAR: u32 = 0x0032_6478;
+const PREPROC_EMPTY_STUB: u32 = 0x0032_6a20;
+/// `operator new(size, tag, 0, 0)`, `EA_MemFree`, `memcpy`, `sprintf`.
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+const MEMCPY: u32 = 0x0041_605c;
+const SPRINTF: u32 = 0x0041_7828;
+/// `PS2Pad_Create(PS2Pad** out, int n)`.
+const PS2_PAD_CREATE: u32 = 0x0032_6d60;
+
+// --- Guest data. ----------------------------------------------------------------------------------
+
+// The parser (`InputParser`).
+/// The entry count lives in the block `0x8000` bytes in, at `+0xe4`.
+const PARSER_BLOCK: u32 = 0x8000;
+const PARSER_COUNT: u32 = 0xe4;
+/// The entry table (`+0x80e8`), 0x44-byte entries: the name first, the entry's value at `+0x40`.
+const PARSER_ENTRIES: u32 = 0x80e8;
+const ENTRY_SIZE: u32 = 0x44;
+const ENTRY_VALUE: u32 = 0x40;
+/// The built-in operand block (`InputParser_BuiltinOperand`).
+const BUILTIN_BLOCK: u32 = 0x40;
+/// The modifier names `LookupModifier` compares against (read-only strings).
+const MODIFIER_NAMES: [u32; 5] = [
+    0x004a_3ef8,
+    0x004a_3f00,
+    0x004a_3f08,
+    0x0048_ddd8,
+    0x004a_3f10,
+];
+/// The error strings `CompileIdentifier` raises.
+const ERR_UNKNOWN_IDENTIFIER: u32 = 0x0048_e208;
+const ERR_OUT_OF_SPACE: u32 = 0x0048_e228;
+/// The terminator word the compiled identifier ends with.
+const END_MARK: u32 = 0x20;
+
+// The VM (`InputVM`).
+/// The argument word the run stores (`+4`); the variable registers (`+8`, one float each); the
+/// builtins (`+0x108`).
+const VM_ARG: u32 = 0x4;
+const VM_REGS: u32 = 0x8;
+const VM_BUILTINS: u32 = 0x108;
+/// Operand ids: variables `< 0x40`, builtins `0x40..0x60`, pad channels `0x60..0x3fc`.
+const OPERAND_VARS: u32 = 0x40;
+const OPERAND_BUILTINS: u32 = 0x20;
+const OPERAND_PAD_BASE: u32 = 0x60;
+const OPERAND_PAD_SPAN: u32 = 0x39c;
+/// The opcode that ends a run.
+const OP_STOP: u32 = 0x20;
+/// `gp`-relative literals of the expression opcodes: the atan2 half-plane corrections (0x13) and
+/// the angle wrap (0x1d).
+const LIT_HALF_PI_NEG: i32 = -0x2e24;
+const LIT_HALF_PI: i32 = -0x2e20;
+const LIT_PI: i32 = -0x2e1c;
+const LIT_PI_SUB: i32 = -0x2e18;
+const LIT_INV_TWO_PI: i32 = -0x2e14;
+const LIT_TWO_PI: i32 = -0x2e10;
+
+// The preprocessor (`InputPreproc`) and its cursor.
+const PP_LEN: u32 = 0x0;
+const PP_CAP: u32 = 0x4;
+const PP_BUF: u32 = 0x8;
+/// The current character (`-1` at the end of the input).
+const PP_CHAR: u32 = 0xc;
+const CUR_START: u32 = 0x0;
+const CUR_LEN: u32 = 0x4;
+const CUR_PTR: u32 = 0x8;
+const CUR_LINE: u32 = 0xc;
+/// The output buffer grows by at least this much (`InputPreproc_Write`).
+const PP_GROW: u32 = 0x400;
+/// The allocation tag of the output buffer.
+const PP_TAG: u32 = 0x0048_e3b8;
+/// The `# <line> "<text>"` format of the line markers.
+const LINE_MARKER_FMT: u32 = 0x0048_e3c8;
+/// The message `SkipLineComment` hands the stub at the end of the input.
+const EOF_MESSAGE: u32 = 0x0048_e3d8;
+const NEWLINE: u32 = 0xa;
+
+// The pad queue (`PadQueue`).
+const PQ_COUNT: u32 = 0x2ee0;
+const PQ_CURSOR: u32 = 0x2ee4;
+const PQ_PADS_LEN: u32 = 0x2ee8;
+const PQ_PADS: u32 = 0x2eec;
+/// The ring size, and the number of pads the queue creates.
+const PQ_RING: i32 = 0x1e;
+const PQ_PAD_COUNT: u32 = 4;
+/// Vtable slots (`{ i16 delta; i16; u32 fn }`): the pad's destructor, the device's actuator
+/// count and the actuator setter.
+const VT_DTOR_DELTA: u32 = 0x8;
+const VT_DTOR_FN: u32 = 0xc;
+const VT_COUNT_DELTA: u32 = 0x18;
+const VT_COUNT_FN: u32 = 0x1c;
+const VT_SET_DELTA: u32 = 0x20;
+const VT_SET_FN: u32 = 0x24;
+/// The flag word of the pad destructor (`3`: destroy and delete).
+const DTOR_DELETE: u32 = 3;
+
+// --- Helpers. -----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// A signed halfword at `a` (a vtable's `this` adjustment).
+fn rd16s(c: &mut Cpu, a: u32) -> u32 {
+    c.lh(a) as u32
+}
+
+/// The float at `gp + off`.
+fn gp_float(c: &mut Cpu, off: i32) -> FpuF32 {
+    let gp = c.g[GP][0] as u32;
+    FpuF32(rd32(c, gp.wrapping_add(off as u32)))
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
+/// fills); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+/// Call `target` with the float `f12` (the game's ABI) and take `f0`.
+fn fcall(c: &mut Cpu, target: u32, f12: FpuF32) -> R<FpuF32> {
+    c.f[12] = f12.0;
+    gcall(c, target, NO_ARGS)?;
+    Ok(FpuF32(c.f[0]))
+}
+
+// --- Parser lookups. ----------------------------------------------------------------------------
+
+/// `int InputParser_LookupModifier(void* parser, const char* name)` (0x3217d0): the index of the
+/// modifier name (the first four names give 0..3), 4 for the fifth, 6 for none. Only `name`
+/// (`a1`) is read.
+pub fn lookup_modifier(c: &mut Cpu, name: u32) -> R<u32> {
+    for (i, text) in MODIFIER_NAMES.iter().enumerate() {
+        if gcall(c, STRCASECMP, [name, *text])? == 0 {
+            return Ok(if i < 4 { i as u32 } else { 4 });
+        }
+    }
+    Ok(6)
+}
+
+/// `InputEntry* InputParser_FindIdentifier(InputParser* self, char* name)` (0x321a40): the first
+/// entry of the parser's table whose name matches `name` (case-insensitively), else null. The
+/// count is read again after every comparison.
+pub fn find_identifier(c: &mut Cpu, parser: u32, name: u32) -> R<u32> {
+    let block = parser.wrapping_add(PARSER_BLOCK);
+    if (rd32(c, block + PARSER_COUNT) as i32) <= 0 {
+        return Ok(0);
+    }
+    let mut entry = parser.wrapping_add(PARSER_ENTRIES);
+    let mut i: i32 = 0;
+    loop {
+        if gcall(c, STRCASECMP, [name, entry])? == 0 {
+            return Ok(entry);
+        }
+        i = i.wrapping_add(1);
+        entry = entry.wrapping_add(ENTRY_SIZE);
+        if i >= rd32(c, block + PARSER_COUNT) as i32 {
+            return Ok(0);
+        }
+    }
+}
+
+/// `char* InputParser_BuiltinOperand(InputParser* p, int index)` (0x321ad0): `index + 0x40`
+/// (the first argument is not used).
+pub fn builtin_operand(index: u32) -> u32 {
+    index.wrapping_add(BUILTIN_BLOCK)
+}
+
+/// `int InputParser_PadChannelOperand(int player, int channel, int base)` (0x321ad8): the operand
+/// id `base + channel * 6 + 0x60` (the player is not used).
+pub fn pad_channel_operand(channel: u32, base: u32) -> u32 {
+    channel
+        .wrapping_mul(6)
+        .wrapping_add(base)
+        .wrapping_add(OPERAND_PAD_BASE)
+}
+
+/// `int InputParser_CompileIdentifier(InputParser* self, char* name, int* out, int room,
+/// int ctx)` (0x3245a8): look the identifier up, let the node emitter write its words at `out`
+/// (it returns how many), and end them with the terminator word. Raises a parser error and
+/// returns -1 when the name is unknown or the words fill the room; else the word count + 1.
+pub fn compile_identifier(
+    c: &mut Cpu,
+    parser: u32,
+    name: u32,
+    out: u32,
+    room: u32,
+    ctx: u32,
+) -> R<u32> {
+    let entry = gcall(c, FIND_IDENTIFIER, [parser, name, out, room])?;
+    if entry == 0 {
+        gcall(c, PARSER_ERROR, [parser, ERR_UNKNOWN_IDENTIFIER, name])?;
+        return Ok(u32::MAX);
+    }
+    let value = rd32(c, entry + ENTRY_VALUE);
+    let words = framed(c, 0x10, |c, local| {
+        wr32(c, local, 0);
+        c.g[T0][0] = sx(room);
+        c.g[T1][0] = sx(ctx);
+        c.g[T2][0] = 0;
+        c.g[T3][0] = 0;
+        gcall(c, EMIT_NODE, [parser, value, local, out])
+    })?;
+    let room = room.wrapping_sub(words) as i32;
+    let out = out.wrapping_add(words << 2);
+    if room <= 0 {
+        gcall(c, PARSER_ERROR, [parser, ERR_OUT_OF_SPACE])?;
+        return Ok(u32::MAX);
+    }
+    wr32(c, out, END_MARK);
+    Ok(words.wrapping_add(1))
+}
+
+// --- The expression VM. -----------------------------------------------------------------------------
+
+/// `InputVM* InputVM_Init(InputVM* vm)` (0x325250): clear the first word, return the object.
+pub fn vm_init(c: &mut Cpu, vm: u32) -> u32 {
+    wr32(c, vm, 0);
+    vm
+}
+
+/// `float* InputVM_GetRegPtr(InputVM* vm, int index)` (0x3252e8): the register slot at
+/// `vm + index * 4 + 8`.
+pub fn vm_get_reg_ptr(vm: u32, index: u32) -> u32 {
+    vm.wrapping_add(index << 2).wrapping_add(VM_REGS)
+}
+
+/// `float InputVM_ReadBuiltin(InputVM* vm, int index)` (0x325430): 0.0 for index 0, else the
+/// builtin float at `vm + index * 4 + 0x108`.
+pub fn vm_read_builtin(c: &mut Cpu, vm: u32, index: u32) -> FpuF32 {
+    if index == 0 {
+        return FpuF32::ZERO;
+    }
+    FpuF32(rd32(
+        c,
+        vm.wrapping_add(index << 2).wrapping_add(VM_BUILTINS),
+    ))
+}
+
+/// `float InputVM_ReadOperand(InputVM* vm, int id)` (0x325260): a variable (`id < 0x40`), a
+/// builtin (`0x40..0x60`, through `InputVM_ReadBuiltin`), pad channel `(id - 0x60) / 6` reading
+/// `(id - 0x60) % 6` (`0x60..0x3fc`, through `InputVM_ReadPadChannel`), else 0.0.
+pub fn vm_read_operand(c: &mut Cpu, vm: u32, id: u32) -> R<FpuF32> {
+    if id < OPERAND_VARS {
+        return Ok(FpuF32(rd32(
+            c,
+            vm.wrapping_add(id << 2).wrapping_add(VM_REGS),
+        )));
+    }
+    let builtin = id.wrapping_sub(OPERAND_VARS);
+    if builtin < OPERAND_BUILTINS {
+        gcall(c, VM_READ_BUILTIN, [vm, builtin])?;
+        return Ok(FpuF32(c.f[0]));
+    }
+    let pad = id.wrapping_sub(OPERAND_PAD_BASE);
+    if pad < OPERAND_PAD_SPAN {
+        gcall(c, VM_READ_PAD_CHANNEL, [vm, pad / 6, pad % 6])?;
+        return Ok(FpuF32(c.f[0]));
+    }
+    Ok(FpuF32::ZERO)
+}
+
+/// `f0 = InputVM_ReadOperand(vm, id)` through the call table (as the old body called it).
+fn operand(c: &mut Cpu, vm: u32, id: u32) -> R<FpuF32> {
+    gcall(c, VM_READ_OPERAND, [vm, id])?;
+    Ok(FpuF32(c.f[0]))
+}
+
+/// `InputVM_GetRegPtr(vm, index)` through the call table.
+fn reg_ptr(c: &mut Cpu, vm: u32, index: u32) -> R<u32> {
+    gcall(c, VM_GET_REG_PTR, [vm, index])
+}
+
+/// `float InputVM_Execute(InputVM* vm, void* arg, const u32* code)` (0x325450): store `arg` at
+/// `vm + 4`, run the opcode stream at `code` up to opcode 0x20, and return operand 0. An opcode
+/// above 0x20 does nothing. An instruction word holds the opcode (bits 0..5), the destination
+/// register (6..11) and two operand ids (12..21 and 22..31); a few opcodes read the first operand
+/// id from bits 6..15 or a skip count from bits 16..31, and opcode 0 is followed by a float word.
+pub fn vm_execute(c: &mut Cpu, vm: u32, arg: u32, code: u32) -> R<FpuF32> {
+    wr32(c, vm + VM_ARG, arg);
+    let mut idx: u32 = 0;
+    loop {
+        let ins = code.wrapping_add(idx << 2);
+        let w = rd32(c, ins);
+        idx = idx.wrapping_add(1);
+        let op = w & 0x3f;
+        if op == OP_STOP {
+            break;
+        }
+        if op < OP_STOP {
+            run_op(c, vm, code, ins, &mut idx, op, w)?;
+        }
+    }
+    operand(c, vm, 0)
+}
+
+/// `dst = (op1 OP op2) ? 1.0 : 0.0` where `one_if` says which result of `cond` stores 1.0 (0x0b
+/// tests equality and stores 1.0 when it fails).
+fn compare(c: &mut Cpu, vm: u32, w: u32, one_if: bool, cond: fn(FpuF32, FpuF32) -> bool) -> R<()> {
+    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
+    let a = operand(c, vm, (w >> 12) & 0x3ff)?;
+    let b = operand(c, vm, w >> 22)?;
+    let v = if cond(a, b) == one_if {
+        FpuF32::ONE
+    } else {
+        FpuF32::ZERO
+    };
+    wr32(c, dst, v.0);
+    Ok(())
+}
+
+/// `dst = op1 OP op2`.
+fn binary(c: &mut Cpu, vm: u32, w: u32, op: fn(FpuF32, FpuF32) -> FpuF32) -> R<()> {
+    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
+    let a = operand(c, vm, (w >> 12) & 0x3ff)?;
+    let b = operand(c, vm, w >> 22)?;
+    wr32(c, dst, op(a, b).0);
+    Ok(())
+}
+
+/// `dst = f(a)` through one of the maths callees (`f12` carries the argument).
+fn unary(c: &mut Cpu, vm: u32, w: u32, target: u32) -> R<()> {
+    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
+    let a = operand(c, vm, (w >> 12) & 0x3ff)?;
+    let v = fcall(c, target, a)?;
+    wr32(c, dst, v.0);
+    Ok(())
+}
+
+/// `dst = max/min`: both operands are read, then the winner is read once more and stored.
+fn pick(c: &mut Cpu, vm: u32, w: u32, a_wins: fn(FpuF32, FpuF32) -> bool) -> R<()> {
+    let (a_idx, b_idx) = ((w >> 12) & 0x3ff, w >> 22);
+    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
+    let a = operand(c, vm, a_idx)?;
+    let b = operand(c, vm, b_idx)?;
+    let v = if a_wins(a, b) {
+        operand(c, vm, a_idx)?
+    } else {
+        operand(c, vm, b_idx)?
+    };
+    wr32(c, dst, v.0);
+    Ok(())
+}
+
+/// The truncation of `a` as a float (`cvt.s.w` of `cvt.w.s`).
+fn trunc(a: FpuF32) -> FpuF32 {
+    FpuF32::from_i32(a.to_i32())
+}
+
+/// One opcode; `w` is the instruction word at `ins`, `idx` the index of the word after it.
+fn run_op(c: &mut Cpu, vm: u32, code: u32, ins: u32, idx: &mut u32, op: u32, w: u32) -> R<()> {
+    let d_idx = (w >> 6) & 0x3f;
+    let a_idx = (w >> 12) & 0x3ff;
+    let b_idx = w >> 22;
+    match op {
+        // `dst = the float word following the instruction`.
+        0 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let at = code.wrapping_add(*idx << 2);
+            *idx = idx.wrapping_add(1);
+            let v = rd32(c, at);
+            wr32(c, dst, v);
+        }
+        // `dst = operand(a)`.
+        1 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let v = operand(c, vm, a_idx)?;
+            wr32(c, dst, v.0);
+        }
+        // Skip `(word >> 16)` words when operand `(word >> 6) & 0x3ff` is zero.
+        2 => {
+            let v = operand(c, vm, (w >> 6) & 0x3ff)?;
+            if v.eq_s(FpuF32::ZERO) {
+                *idx = idx.wrapping_add(c.lhu(ins.wrapping_add(2)) as u32);
+            }
+        }
+        // Skip forward unconditionally.
+        3 => *idx = idx.wrapping_add(c.lhu(ins.wrapping_add(2)) as u32),
+        // `dst = (a != 0) || (b != 0)`, `dst = (a != 0) && (b != 0)`.
+        4 | 5 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let a = operand(c, vm, a_idx)?;
+            let a_set = !a.eq_s(FpuF32::ZERO);
+            let set = if op == 4 {
+                a_set || !operand(c, vm, b_idx)?.eq_s(FpuF32::ZERO)
+            } else {
+                a_set && !operand(c, vm, b_idx)?.eq_s(FpuF32::ZERO)
+            };
+            wr32(c, dst, FpuF32::from_i32(set as i32).0);
+        }
+        // `a > b`, `a >= b` (the compares are `b < a`, `b <= a`), `a < b`, `a <= b`, `a == b`,
+        // `a != b`.
+        6 => compare(c, vm, w, true, |a, b| b.lt(a))?,
+        7 => compare(c, vm, w, true, |a, b| b.le(a))?,
+        8 => compare(c, vm, w, true, |a, b| a.lt(b))?,
+        9 => compare(c, vm, w, true, |a, b| a.le(b))?,
+        10 => compare(c, vm, w, true, |a, b| a.eq_s(b))?,
+        11 => compare(c, vm, w, false, |a, b| a.eq_s(b))?,
+        // `a + b`, `a - b`, `a * b`, `a / b`.
+        12 => binary(c, vm, w, |a, b| a + b)?,
+        13 => binary(c, vm, w, |a, b| a - b)?,
+        14 => binary(c, vm, w, |a, b| a * b)?,
+        15 => binary(c, vm, w, |a, b| a.div(b))?,
+        // `max(a, b)`, `min(a, b)`.
+        16 => pick(c, vm, w, |a, b| b.lt(a))?,
+        17 => pick(c, vm, w, |a, b| a.lt(b))?,
+        // `pow(a, b)` = `exp(log(a) * b)`.
+        18 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let a = operand(c, vm, a_idx)?;
+            let b = operand(c, vm, b_idx)?;
+            let log = fcall(c, LOGF, a)?;
+            let v = fcall(c, EXPF, log * b)?;
+            wr32(c, dst, v.0);
+        }
+        // `atan2(a, b)`: `atan(a / b)` corrected into the half plane, +-pi/2 for `b == 0`.
+        19 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let zero = FpuF32::ZERO;
+            let a = operand(c, vm, a_idx)?;
+            let b = operand(c, vm, b_idx)?;
+            if !b.eq_s(zero) {
+                let mut t = fcall(c, MATH_ATAN, a.div(b))?;
+                c.f[12] = t.0;
+                if b.lt(zero) {
+                    if zero.lt(a) {
+                        t = t + gp_float(c, LIT_PI);
+                    } else {
+                        t = t - gp_float(c, LIT_PI_SUB);
+                    }
+                    c.f[12] = t.0;
+                }
+                wr32(c, dst, t.0);
+            } else if a.eq_s(zero) {
+                wr32(c, dst, a.0);
+            } else if !zero.le(a) {
+                let v = gp_float(c, LIT_HALF_PI_NEG);
+                wr32(c, dst, v.0);
+            } else {
+                let v = gp_float(c, LIT_HALF_PI);
+                wr32(c, dst, v.0);
+            }
+        }
+        // `atan(a)`, `sin(a)`, `cos(a)`, `exp(a)`, `log(a)`.
+        20 => unary(c, vm, w, MATH_ATAN)?,
+        21 => unary(c, vm, w, MATH_SIN)?,
+        22 => unary(c, vm, w, MATH_COS)?,
+        23 => unary(c, vm, w, EXPF)?,
+        24 => unary(c, vm, w, LOGF)?,
+        // `floor(a)`, `ceil(a)`.
+        25 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let a = operand(c, vm, a_idx)?;
+            let mut n = trunc(a);
+            if a.lt(n) {
+                n = n - FpuF32::ONE;
+            }
+            wr32(c, dst, n.0);
+        }
+        26 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let a = operand(c, vm, a_idx)?;
+            let mut n = trunc(a);
+            if n.lt(a) {
+                n = n + FpuF32::ONE;
+            }
+            wr32(c, dst, n.0);
+        }
+        // `abs(a)`, `sqrt(a)`.
+        27 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let a = operand(c, vm, a_idx)?;
+            wr32(c, dst, a.abs().0);
+        }
+        28 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let a = operand(c, vm, a_idx)?;
+            wr32(c, dst, a.sqrt().0);
+        }
+        // `a - floor(a / 2pi + 0.5) * 2pi` (wrap into [-pi, pi)).
+        29 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let a = operand(c, vm, a_idx)?;
+            let half = FpuF32(0x3f00_0000);
+            let inv = gp_float(c, LIT_INV_TWO_PI);
+            let scaled = a * inv + half;
+            let mut n = trunc(scaled);
+            if scaled.lt(n) {
+                n = n - FpuF32::ONE;
+            }
+            let two_pi = gp_float(c, LIT_TWO_PI);
+            let v = a - n * two_pi;
+            wr32(c, dst, v.0);
+        }
+        // `-a`.
+        30 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let a = operand(c, vm, a_idx)?;
+            wr32(c, dst, (-a).0);
+        }
+        // `a == 0 ? 1.0 : 0.0` (logical not).
+        31 => {
+            let dst = reg_ptr(c, vm, d_idx)?;
+            let a = operand(c, vm, a_idx)?;
+            let v = if a.eq_s(FpuF32::ZERO) {
+                FpuF32::ONE
+            } else {
+                FpuF32::ZERO
+            };
+            wr32(c, dst, v.0);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+// --- The preprocessor. ----------------------------------------------------------------------------
+
+/// `void InputPreproc_Write(InputPreproc* p, char ch)` (0x326360): append a character to the
+/// output buffer, growing it (to at least 1.5 times, and 0x400 more) when it is full.
+pub fn preproc_write(c: &mut Cpu, p: u32, ch: u32) -> R<()> {
+    let ch = ch as i8 as i32 as u32;
+    let mut len = rd32(c, p + PP_LEN);
+    let cap = rd32(c, p + PP_CAP);
+    if len == cap {
+        let mut new_cap = len.wrapping_add(PP_GROW) as i32;
+        let tripled = len.wrapping_shl(1).wrapping_add(len) as i32;
+        let grown = tripled.wrapping_add(((tripled as u32) >> 31) as i32) >> 1;
+        if new_cap < grown {
+            new_cap = grown;
+        }
+        let new_cap = new_cap as u32;
+        let new_buf = gcall(c, OPERATOR_NEW_NAMED, [new_cap, PP_TAG, 0, 0])?;
+        let old_buf = rd32(c, p + PP_BUF);
+        let old_cap = rd32(c, p + PP_CAP);
+        gcall(c, MEMCPY, [new_buf, old_buf, old_cap])?;
+        let old_buf = rd32(c, p + PP_BUF);
+        if old_buf != 0 {
+            gcall(c, EA_MEM_FREE, [old_buf])?;
+        }
+        wr32(c, p + PP_BUF, new_buf);
+        wr32(c, p + PP_CAP, new_cap);
+        len = rd32(c, p + PP_LEN);
+    }
+    let buf = rd32(c, p + PP_BUF);
+    c.sb(buf.wrapping_add(len), ch as u64);
+    wr32(c, p + PP_LEN, len.wrapping_add(1));
+    Ok(())
+}
+
+/// `void InputPreproc_WriteString(InputPreproc* p, const char* s)` (0x326308): `Write` every
+/// character up to the NUL (as a signed char).
+pub fn preproc_write_string(c: &mut Cpu, p: u32, s: u32) -> R<()> {
+    let mut s = s;
+    loop {
+        let ch = c.lb(s) as u32;
+        if ch == 0 {
+            return Ok(());
+        }
+        s = s.wrapping_add(1);
+        gcall(c, PREPROC_WRITE, [p, ch])?;
+    }
+}
+
+/// `void InputPreproc_EmitLineMarker(InputPreproc* p, int line, char* text)` (0x326430): format
+/// `# <line> "<text>"` in a 0xb0-byte buffer and write it out.
+pub fn preproc_emit_line_marker(c: &mut Cpu, p: u32, line: u32, text: u32) -> R<()> {
+    framed(c, 0xd0, |c, buf| {
+        gcall(c, SPRINTF, [buf, LINE_MARKER_FMT, line, text])?;
+        gcall(c, PREPROC_WRITE_STRING, [p, buf])?;
+        Ok(())
+    })
+}
+
+/// `int InputPreproc_NextChar(InputPreproc* p, Cursor* cur)` (0x326478): the byte at the read
+/// pointer, which then advances; -1 at the end. The result is also the current character
+/// (`p + 0xc`).
+pub fn preproc_next_char(c: &mut Cpu, p: u32, cur: u32) -> u32 {
+    let start = rd32(c, cur + CUR_START);
+    let len = rd32(c, cur + CUR_LEN);
+    let ptr = rd32(c, cur + CUR_PTR);
+    let ch = if ptr != start.wrapping_add(len) {
+        let byte = c.lbu(ptr) as u32;
+        wr32(c, cur + CUR_PTR, ptr.wrapping_add(1));
+        byte
+    } else {
+        u32::MAX
+    };
+    wr32(c, p + PP_CHAR, ch);
+    ch
+}
+
+/// `void InputPreproc_SkipLineComment(InputPreproc* p, Cursor* cur, void* a, void* b)`
+/// (0x3265c0): skip characters up to the newline; there count the line, write the newline and
+/// step past it. At the end of the input the stub is called with the message (and `a`, `b`).
+pub fn preproc_skip_line_comment(c: &mut Cpu, p: u32, cur: u32, a: u32, b: u32) -> R<()> {
+    let mut ch = rd32(c, p + PP_CHAR);
+    loop {
+        if ch == NEWLINE {
+            let line = rd32(c, cur + CUR_LINE).wrapping_add(1);
+            wr32(c, cur + CUR_LINE, line);
+            let newline = c.lb(p.wrapping_add(PP_CHAR)) as u32;
+            gcall(c, PREPROC_WRITE, [p, newline])?;
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+            return Ok(());
+        }
+        if (ch as i32) < 0 {
+            c.g[T0][0] = sx(EOF_MESSAGE);
+            gcall(c, PREPROC_EMPTY_STUB, [p, cur, a, b])?;
+            return Ok(());
+        }
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        ch = rd32(c, p + PP_CHAR);
+    }
+}
+
+/// `void InputPreproc_SkipLine(InputPreproc* p, Cursor* cur)` (0x326678): consume characters up
+/// to and including the next newline (or the end of the input); a newline also counts a line.
+pub fn preproc_skip_line(c: &mut Cpu, p: u32, cur: u32) -> R<()> {
+    let mut ch = rd32(c, p + PP_CHAR);
+    loop {
+        if (ch as i32) < 0 {
+            return Ok(());
+        }
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        ch = rd32(c, p + PP_CHAR);
+        if ch == NEWLINE {
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+            let line = rd32(c, cur + CUR_LINE).wrapping_add(1);
+            wr32(c, cur + CUR_LINE, line);
+            return Ok(());
+        }
+    }
+}
+
+// --- The pad queue. --------------------------------------------------------------------------------
+
+/// `void PadQueue_Init(PadQueue* q)` (0x326a28): create the pads (`PS2Pad_Create(q + 0x2eec, 4)`),
+/// remember how many came out, and set the ring words (`+0x2ee0` = 0x1d, the write cursor
+/// `+0x2ee4` = 0).
+pub fn pad_queue_init(c: &mut Cpu, q: u32) -> R<()> {
+    let made = gcall(c, PS2_PAD_CREATE, [q + PQ_PADS, PQ_PAD_COUNT])?;
+    wr32(c, q + PQ_PADS_LEN, made);
+    wr32(c, q + PQ_COUNT, (PQ_RING - 1) as u32);
+    wr32(c, q + PQ_CURSOR, 0);
+    Ok(())
+}
+
+/// `void PadQueue_Shutdown(PadQueue* q)` (0x326a68): call the virtual destructor (flag 3) of every
+/// non-null pad. The pad count is read again after every call.
+pub fn pad_queue_shutdown(c: &mut Cpu, q: u32) -> R<()> {
+    if (rd32(c, q + PQ_PADS_LEN) as i32) <= 0 {
+        return Ok(());
+    }
+    let mut i: i32 = 0;
+    let mut slot = q.wrapping_add(PQ_PADS);
+    loop {
+        let pad = rd32(c, slot);
+        if pad != 0 {
+            let vt = rd32(c, pad);
+            let delta = rd16s(c, vt + VT_DTOR_DELTA);
+            let target = rd32(c, vt + VT_DTOR_FN);
+            gcall(c, target, [pad.wrapping_add(delta), DTOR_DELETE, pad])?;
+        }
+        i = i.wrapping_add(1);
+        slot = slot.wrapping_add(4);
+        if i >= rd32(c, q + PQ_PADS_LEN) as i32 {
+            return Ok(());
+        }
+    }
+}
+
+/// `int PadQueue_Flush(PadQueue* q)` (0x326c60): the new count word is `(cursor + 29) % 30`; the
+/// result is `(cursor - old count + 30) % 30` (signed remainders).
+pub fn pad_queue_flush(c: &mut Cpu, q: u32) -> u32 {
+    let cursor = rd32(c, q + PQ_CURSOR);
+    let count = rd32(c, q + PQ_COUNT);
+    let next = (cursor.wrapping_add((PQ_RING - 1) as u32) as i32) % PQ_RING;
+    let wrapped = (cursor.wrapping_sub(count).wrapping_add(PQ_RING as u32) as i32) % PQ_RING;
+    wr32(c, q + PQ_COUNT, next as u32);
+    wrapped as u32
+}
+
+/// `void PadDevice_StopActuators(PadDevice* d)` (0x326cf0): ask the device for its actuator count
+/// (vtable `+0x18`), then for each index below it call the actuator setter (vtable `+0x20`) with
+/// 0.0 in `f12`. The count is asked again before every index; the vtable is read each time.
+pub fn pad_device_stop_actuators(c: &mut Cpu, d: u32) -> R<()> {
+    let mut i: i32 = 0;
+    loop {
+        let vt = rd32(c, d);
+        let delta = rd16s(c, vt + VT_COUNT_DELTA);
+        let target = rd32(c, vt + VT_COUNT_FN);
+        let count = gcall(c, target, [d.wrapping_add(delta)])? as i32;
+        c.f[12] = 0;
+        if i >= count {
+            return Ok(());
+        }
+        let vt = rd32(c, d);
+        let delta = rd16s(c, vt + VT_SET_DELTA);
+        let target = rd32(c, vt + VT_SET_FN);
+        gcall(c, target, [d.wrapping_add(delta), i as u32])?;
+        i = i.wrapping_add(1);
+    }
+}
+
+// --- Adapters. ----------------------------------------------------------------------------------
+
+/// Finish a function that made calls: put the result and the caller's return address back
+/// (nothing if a callee unwound).
+fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done`] for a function with a float result (`f0`).
+fn done_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
+    if let Ok(v) = r {
+        c.f[0] = v.0;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done`] for a function with no result.
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_lookup_modifier(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lookup_modifier(c, arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_find_identifier(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = find_identifier(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_builtin_operand(c: &mut Cpu) {
+    set_ret(c, builtin_operand(arg(c, 1)));
+    ret(c);
+}
+
+fn a_pad_channel_operand(c: &mut Cpu) {
+    set_ret(c, pad_channel_operand(arg(c, 1), arg(c, 2)));
+    ret(c);
+}
+
+fn a_compile_identifier(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = compile_identifier(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
+    done(c, ra, r);
+}
+
+fn a_vm_init(c: &mut Cpu) {
+    let v = vm_init(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_vm_read_operand(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = vm_read_operand(c, arg(c, 0), arg(c, 1));
+    done_f(c, ra, r);
+}
+
+fn a_vm_get_reg_ptr(c: &mut Cpu) {
+    set_ret(c, vm_get_reg_ptr(arg(c, 0), arg(c, 1)));
+    ret(c);
+}
+
+fn a_vm_read_builtin(c: &mut Cpu) {
+    let v = vm_read_builtin(c, arg(c, 0), arg(c, 1));
+    c.f[0] = v.0;
+    ret(c);
+}
+
+fn a_vm_execute(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = vm_execute(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_f(c, ra, r);
+}
+
+fn a_preproc_write_string(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = preproc_write_string(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_preproc_write(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = preproc_write(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_preproc_emit_line_marker(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = preproc_emit_line_marker(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_preproc_next_char(c: &mut Cpu) {
+    let v = preproc_next_char(c, arg(c, 0), arg(c, 1));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_preproc_skip_line_comment(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = preproc_skip_line_comment(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_preproc_skip_line(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = preproc_skip_line(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_pad_queue_init(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = pad_queue_init(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_pad_queue_shutdown(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = pad_queue_shutdown(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_pad_queue_flush(c: &mut Cpu) {
+    let v = pad_queue_flush(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_pad_device_stop_actuators(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = pad_device_stop_actuators(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+// --- List n6-input-inputparse-2: the pads, the lexer, the expression levels. ------------------------
+//
+// Same conventions as above: guest state keeps its address and layout, callees that are still
+// register-level (or whose old bodies the callers are checked against) are `gcall`s by address.
+
+/// `EA_MemAllocNamed(size, tag, flags, 0)`, `__builtin_delete`, `memset`, `strncasecmp`, `strcpy`,
+/// `sscanf`.
+const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+const DELETE: u32 = 0x0031_7e50;
+const MEMSET: u32 = 0x0041_6210;
+const STRNCASECMP: u32 = 0x0041_ab78;
+const STRCPY: u32 = 0x0041_66f4;
+const SSCANF: u32 = 0x0041_78b0;
+/// `PS2Pad_ctor`, `scePadPortClose`.
+const PS2_PAD_CTOR: u32 = 0x0032_6df0;
+const SCE_PAD_PORT_CLOSE: u32 = 0x003f_f8f0;
+/// libpad: the DMA buffer of a port/slot, and the interrupt toggles around its copy.
+const LIBPAD_GET_DMA_BUFFER: u32 = 0x003f_f9a8;
+const DINTR: u32 = 0x0042_c078;
+const EINTR: u32 = 0x0042_c0c0;
+/// libpad calls the pad state machine makes.
+const SCE_PAD_PORT_OPEN: u32 = 0x003f_f708;
+const SCE_PAD_GET_STATE: u32 = 0x003f_fbc0;
+const SCE_PAD_GET_REQ_STATE: u32 = 0x003f_fcd8;
+const SCE_PAD_INFO_ACT: u32 = 0x003f_fd60;
+const SCE_PAD_INFO_MODE: u32 = 0x003f_ffa0;
+const SCE_PAD_SET_MAIN_MODE: u32 = 0x0040_00d8;
+const SCE_PAD_SET_ACT_DIRECT: u32 = 0x0040_0190;
+const SCE_PAD_SET_ACT_ALIGN: u32 = 0x0040_0250;
+const SCE_PAD_INFO_PRESS_MODE: u32 = 0x0040_0490;
+const SCE_PAD_ENTER_PRESS_MODE: u32 = 0x0040_04f0;
+const SCE_PAD_READ: u32 = 0x003f_fa58;
+/// The parser's own functions.
+const PARSER_NEXT_TOKEN: u32 = 0x0032_1af0;
+const PARSER_ALLOC_NODE: u32 = 0x0032_15f8;
+const PARSER_FREE_NODE: u32 = 0x0032_1638;
+const PARSER_SKIP_STATEMENT: u32 = 0x0032_1590;
+const PARSER_LOOKUP_BUTTON: u32 = 0x0032_16e8;
+const PARSER_LOOKUP_MODIFIER: u32 = 0x0032_17d0;
+const PARSER_LOOKUP_BUILTIN_NAME: u32 = 0x0032_1880;
+const PARSER_PARSE_CONDITIONAL: u32 = 0x0032_3268;
+const PARSER_PARSE_ADDITIVE: u32 = 0x0032_3900;
+const PARSER_PARSE_MULTIPLICATIVE: u32 = 0x0032_3a68;
+const PARSER_PARSE_UNARY: u32 = 0x0032_3bd8;
+const PARSER_PARSE_FUNCTION2: u32 = 0x0032_4138;
+const PARSER_PARSE_FUNCTION1: u32 = 0x0032_4398;
+const PARSER_EMIT_BINARY_OP: u32 = 0x0032_4ec8;
+const PARSER_EMIT_UNARY_OP: u32 = 0x0032_50d8;
+const PARSER_PAD_CHANNEL_OPERAND: u32 = 0x0032_1ad8;
+const PARSER_BUILTIN_OPERAND: u32 = 0x0032_1ad0;
+
+// The pad (`PS2Pad`).
+const PD_VTABLE_PAD: u32 = 0x0048_e488;
+const PD_VTABLE_DEVICE: u32 = 0x0048_e4b8;
+const PD_PORT: u32 = 0x04;
+const PD_SLOT: u32 = 0x08;
+const PD_CLEAR: u32 = 0x0c;
+const PD_CLEAR_LEN: u32 = 0x24;
+const PD_ACT_SMALL: u32 = 0x30;
+const PD_LAST_SMALL: u32 = 0x34;
+const PD_ACT_BIG: u32 = 0x38;
+const PD_LAST_BIG: u32 = 0x3c;
+const PD_ACT_DIRECT: u32 = 0x40;
+const PD_PHASE: u32 = 0x48;
+const PD_RETRY: u32 = 0x4c;
+const PD_MODE_SET: u32 = 0x50;
+const PD_PRESSURE: u32 = 0x54;
+const PD_ANALOG: u32 = 0x58;
+const PD_ACTUATOR: u32 = 0x5c;
+const PD_DMA_BUF: u32 = 0x80;
+/// Size and allocation tag/flags of a pad object.
+const PD_SIZE: u32 = 0x180;
+const PD_TAG: u32 = 0x004a_3fb0;
+const PD_ALLOC_FLAGS: u32 = 0x0400_0000;
+/// `gp`-relative literals of `PS2Pad_Update`: the actuator alignment block (an address), the
+/// pressure and stick scale floats.
+const PD_GP_ACT_ALIGN: u32 = 0xec8;
+const PD_GP_PRESSURE_SCALE: i32 = -0x2e0c;
+const PD_GP_STICK_SCALE: i32 = -0x2e08;
+const PAD_ONE: u32 = 0x3f80_0000;
+/// Floats `PS2Pad_Update` writes on a good read.
+const PD_OUT_COUNT: u32 = 0x18;
+
+// libpad's port table: `0x526250 + port * 0x70 + slot * 0x1c`.
+const LP_PORTS: u32 = 0x0052_6250;
+const LP_PORT_STRIDE: u32 = 0x70;
+const LP_SLOT_STRIDE: u32 = 0x1c;
+const LP_OPEN: u32 = 0x10;
+const LP_STATE: u32 = 0x70;
+const LP_REQ_STATE: u32 = 0x71;
+const LP_DATA_LEN: u32 = 0x60;
+const LP_HALF: u32 = 0x80;
+
+// The pad channel list (`InputVM`): the default kind at `+0`, the list at `+4`
+// (`{ int count; Entry e[]; }`, 0x1c-byte entries, the float value at `+4`).
+const VM_DEF_KIND: u32 = 0x0;
+const VM_LIST: u32 = 0x4;
+const PADCH_SIZE: u32 = 0x1c;
+const PADCH_VALUE: u32 = 0x4;
+/// The word each channel kind 1..=4 reads.
+const PADCH_WORD: [u32; 5] = [0, 0x10, 0x8, 0xc, 0x14];
+
+// The parser's expression-level fields.
+const P_TOKEN: u32 = 0x98;
+const P_TEXT: u32 = 0x9c;
+const P_VALUE: u32 = 0xdc;
+const P_CUR_IDENT: u32 = 0x1_08e8;
+const P_ENTRY_EXPR: u32 = 0x40;
+/// The lexer's fields (the tokenizer is the parser's head).
+const TK_BASE: u32 = 0x0;
+const TK_LEN: u32 = 0x4;
+const TK_POS: u32 = 0x8;
+const TK_FNAME: u32 = 0xc;
+const TK_LINE: u32 = 0x8c;
+const TK_LINE_START: u32 = 0x90;
+const TK_TEXT_MAX: u32 = 0x3f;
+const TK_FNAME_MAX: u32 = 0x7f;
+
+// Token kinds.
+const TOK_EOF: u32 = 0;
+const TOK_ERROR: u32 = 1;
+const TOK_IDENT: u32 = 2;
+const TOK_ASSIGN: u32 = 3;
+const TOK_PERIOD: u32 = 4;
+const TOK_SEMICOLON: u32 = 5;
+const TOK_QUESTION: u32 = 6;
+const TOK_COLON: u32 = 7;
+const TOK_COMMA: u32 = 8;
+const TOK_OPEN: u32 = 9;
+const TOK_CLOSE: u32 = 10;
+const TOK_CONSTANT: u32 = 11;
+const TOK_OR: u32 = 12;
+const TOK_AND: u32 = 13;
+const TOK_GR: u32 = 14;
+const TOK_GE: u32 = 15;
+const TOK_LS: u32 = 16;
+const TOK_LE: u32 = 17;
+const TOK_EQ: u32 = 18;
+const TOK_NE: u32 = 19;
+const TOK_PLUS: u32 = 20;
+const TOK_MINUS: u32 = 21;
+const TOK_MUL: u32 = 22;
+const TOK_DIV: u32 = 23;
+const TOK_NOT: u32 = 24;
+const TOK_FIRST_FUNCTION: u32 = 25;
+const TOK_LAST_FUNCTION: u32 = 38;
+/// The keyword strings (token `25 + index`): `max min pow atan2 atan sin cos exp log floor ceil
+/// abs sqrt` and, last, `minradian`.
+const KEYWORDS: [u32; 14] = [
+    0x004a_3f30,
+    0x004a_3f38,
+    0x004a_3f40,
+    0x004a_3f48,
+    0x004a_3f50,
+    0x004a_3f58,
+    0x004a_3f60,
+    0x004a_3f68,
+    0x004a_3f70,
+    0x004a_3f78,
+    0x004a_3f80,
+    0x004a_3f88,
+    0x004a_3f90,
+    0x0048_de50,
+];
+/// The lexer's messages and the `sscanf` format.
+const MSG_PREPROC: u32 = 0x0048_dde8;
+const MSG_PLUS_PLUS: u32 = 0x0048_de08;
+const MSG_IDENT_LONG: u32 = 0x0048_de28;
+const MSG_CONSTANT_LONG: u32 = 0x0048_de60;
+const MSG_MALFORMED_FLOAT: u32 = 0x0048_de80;
+const MSG_UNEXPECTED_CHAR: u32 = 0x0048_dea8;
+const FMT_FLOAT: u32 = 0x004a_3f98;
+
+// Parse node kinds and fields (`{ int type; a; b; c }`).
+const PN_IDENT: u32 = 1;
+const PN_BUTTON: u32 = 2;
+const PN_CONFIG: u32 = 3;
+const PN_CONST: u32 = 4;
+const PN_NEG: u32 = 0x12;
+const PN_NOT: u32 = 0x13;
+const PN_A: u32 = 0x4;
+const PN_B: u32 = 0x8;
+const PN_C: u32 = 0xc;
+/// "No modifier", and `LookupModifier`'s "unknown modifier".
+const MOD_NONE: u32 = 5;
+const MOD_BAD: u32 = 6;
+/// The statement parser's and the term parser's messages.
+const MSG_UNARY_EXPECTED_MODIFIER: u32 = 0x0048_e008;
+const MSG_UNARY_BAD_BUTTON_MODIFIER: u32 = 0x0048_e028;
+const MSG_UNARY_RECURSIVE: u32 = 0x0048_e048;
+const MSG_UNARY_BAD_REF_MODIFIER: u32 = 0x0048_e070;
+const MSG_UNARY_UNEXPECTED_IDENT: u32 = 0x0048_e098;
+const MSG_UNARY_EXPECTED_RPAREN: u32 = 0x0048_e0b8;
+const MSG_UNARY_EXPECTED_TERM: u32 = 0x0048_e0d8;
+const MSG_STMT_EXPECTED_IDENT: u32 = 0x0048_ded0;
+const MSG_STMT_BUTTON_NAME: u32 = 0x0048_def8;
+const MSG_STMT_CONFIG_NAME: u32 = 0x0048_df20;
+const MSG_STMT_DUPLICATE: u32 = 0x0048_df48;
+const MSG_STMT_EXPECTED_ASSIGN: u32 = 0x0048_df68;
+const MSG_STMT_EXPECTED_SEMICOLON: u32 = 0x0048_df88;
+/// `EmitNode`'s messages; the temporary-register pool at `parser + 0x10000`.
+const MSG_EMIT_NO_REGISTER: u32 = 0x0048_e240;
+const MSG_EMIT_BRANCH: u32 = 0x0048_e268;
+const EMIT_POOL: u32 = 0x1_0000;
+const EMIT_POOL_REGS: u32 = 0x8ec;
+const EMIT_POOL_COUNT: u32 = 0x9e8;
+/// The `lookup_builtin_name` strings: `padtype`, `arg`, `config`.
+const BUILTIN_PADTYPE: u32 = 0x004a_3f18;
+const BUILTIN_ARG: u32 = 0x004a_3f20;
+const BUILTIN_CONFIG: u32 = 0x004a_3f28;
+
+fn rd8(c: &mut Cpu, a: u32) -> u32 {
+    c.lbu(a) as u32
+}
+
+fn wr8(c: &mut Cpu, a: u32, v: u32) {
+    c.sb(a, v as u64);
+}
+
+fn wr16(c: &mut Cpu, a: u32, v: u32) {
+    c.sh(a, v as u64);
+}
+
+// --- Pads. ----------------------------------------------------------------------------------------
+
+/// `int PS2Pad_Create(PS2Pad** out, int n)` (0x326d60): allocate and construct `min(n, 2)` pads
+/// (`n` below 3 is kept as it is, so a negative count builds none), store them in `out`, return the
+/// count.
+pub fn ps2_pad_create(c: &mut Cpu, out: u32, n: i32) -> R<u32> {
+    let count = if n < 3 { n } else { 2 };
+    let mut i: i32 = 0;
+    while i < count {
+        let pad = gcall(c, MEM_ALLOC_NAMED, [PD_SIZE, PD_TAG, PD_ALLOC_FLAGS, 0])?;
+        let made = gcall(c, PS2_PAD_CTOR, [pad, i as u32, 0])?;
+        wr32(c, out.wrapping_add((i as u32) << 2), made);
+        i += 1;
+    }
+    Ok(count as u32)
+}
+
+/// `PS2Pad* PS2Pad_ctor(PS2Pad* pad, int port, int slot)` (0x326df0): install the vtable, remember
+/// the port and slot, clear the 0x24 bytes at `+0xc` and the state words; returns `pad`.
+pub fn ps2_pad_ctor(c: &mut Cpu, pad: u32, port: u32, slot: u32) -> R<u32> {
+    wr32(c, pad + PD_PORT, port);
+    wr32(c, pad + PD_SLOT, slot);
+    wr32(c, pad, PD_VTABLE_PAD);
+    gcall(c, MEMSET, [pad + PD_CLEAR, 0, PD_CLEAR_LEN])?;
+    for off in [
+        PD_PRESSURE,
+        PD_ANALOG,
+        PD_MODE_SET,
+        PD_ACTUATOR,
+        PD_PHASE,
+        PD_RETRY,
+    ] {
+        wr32(c, pad + off, 0);
+    }
+    Ok(pad)
+}
+
+/// `void PS2Pad_dtor(PS2Pad* pad, int flags)` (0x326e50): restore the pad vtable, close the port,
+/// restore the device vtable and delete the object when `flags & 1`.
+pub fn ps2_pad_dtor(c: &mut Cpu, pad: u32, flags: u32) -> R<()> {
+    wr32(c, pad, PD_VTABLE_PAD);
+    let port = rd32(c, pad + PD_PORT);
+    let slot = rd32(c, pad + PD_SLOT);
+    gcall(c, SCE_PAD_PORT_CLOSE, [port, slot])?;
+    wr32(c, pad, PD_VTABLE_DEVICE);
+    if flags & 1 != 0 {
+        gcall(c, DELETE, [pad])?;
+    }
+    Ok(())
+}
+
+/// `void PS2Pad_SetActuator(PS2Pad* pad, int mode, float strength)` (0x327740): mode 1 stores
+/// whether the strength is non-zero at `+0x30`; any other mode stores `(int)(strength * 205 + 50)`
+/// clamped to 50..=255 (0 for a zero strength) at `+0x38`. PS2 float arithmetic.
+pub fn ps2pad_set_actuator(c: &mut Cpu, pad: u32, mode: u32, strength: FpuF32) {
+    let off = strength.eq_s(FpuF32::ZERO);
+    if mode == 1 {
+        wr32(c, pad + PD_ACT_SMALL, if off { 0 } else { 1 });
+        return;
+    }
+    let value = if off {
+        0
+    } else {
+        let scaled = strength * FpuF32(0x434d_0000) + FpuF32(0x4248_0000);
+        scaled.to_i32().clamp(50, 255)
+    };
+    wr32(c, pad + PD_ACT_BIG, value as u32);
+}
+
+/// `PadDevice_dtor(PadDevice* d, int flags)` (0x3277d0): restore the device vtable, delete the
+/// object when `flags & 1`.
+pub fn pad_device_dtor(c: &mut Cpu, d: u32, flags: u32) -> R<()> {
+    wr32(c, d, PD_VTABLE_DEVICE);
+    if flags & 1 != 0 {
+        gcall(c, DELETE, [d])?;
+    }
+    Ok(())
+}
+
+/// `AIFwdDiffCache* AIFwdDiffCache_ctor(AIFwdDiffCache* this)` (0x327810): zero the four head
+/// words, return `this`.
+pub fn ai_fwd_diff_cache_ctor(c: &mut Cpu, this: u32) -> u32 {
+    for off in [0, 4, 8, 0xc] {
+        wr32(c, this + off, 0);
+    }
+    this
+}
+
+/// `void AIFwdDiffCache_dtor(AIFwdDiffCache* this, uint flags)` (0x327828): free the blocks at
+/// `+0` and `+8`, delete the object when `flags & 1`.
+pub fn ai_fwd_diff_cache_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    let first = rd32(c, this);
+    if first != 0 {
+        gcall(c, EA_MEM_FREE, [first])?;
+    }
+    let second = rd32(c, this + 8);
+    if second != 0 {
+        gcall(c, EA_MEM_FREE, [second])?;
+    }
+    if flags & 1 != 0 {
+        gcall(c, DELETE, [this])?;
+    }
+    Ok(())
+}
+
+/// Is the libpad port/slot open? (the flag word of its table entry)
+fn libpad_open(c: &mut Cpu, port: u32, slot: u32) -> bool {
+    let entry = LP_PORTS
+        .wrapping_add(port.wrapping_mul(LP_PORT_STRIDE))
+        .wrapping_add(slot.wrapping_mul(LP_SLOT_STRIDE));
+    rd32(c, entry + LP_OPEN) != 0
+}
+
+/// `int scePadRead(int port, int slot, u8* data)` (0x3ffa58): 0 when the port is closed; else, with
+/// interrupts off, copy the current 0x80-byte DMA half to a scratch buffer, copy its first `len`
+/// (`+0x60`) bytes to `data`, turn interrupts back on if they were on, and return `len`.
+pub fn sce_pad_read(c: &mut Cpu, port: u32, slot: u32, data: u32) -> R<u32> {
+    if !libpad_open(c, port, slot) {
+        return Ok(0);
+    }
+    let was_on = gcall(c, DINTR, NO_ARGS)?;
+    let dma = gcall(c, LIBPAD_GET_DMA_BUFFER, [port, slot])?;
+    framed(c, LP_HALF, |c, half| {
+        for i in 0..LP_HALF {
+            let b = rd8(c, dma.wrapping_add(i));
+            wr8(c, half + i, b);
+        }
+        let len = rd32(c, half + LP_DATA_LEN);
+        gcall(c, MEMCPY, [data, half, len])?;
+        if was_on == 1 {
+            gcall(c, EINTR, NO_ARGS)?;
+        }
+        Ok(rd32(c, half + LP_DATA_LEN))
+    })
+}
+
+/// `int scePadGetState(int port, int slot)` (0x3ffbc0): 99 for a closed port; else the DMA
+/// buffer's state byte, with 5 (busy) when it is 6 (stable) and a request is running (2).
+pub fn sce_pad_get_state(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
+    if !libpad_open(c, port, slot) {
+        return Ok(0x63);
+    }
+    let dma = gcall(c, LIBPAD_GET_DMA_BUFFER, [port, slot])?;
+    let state = rd8(c, dma + LP_STATE);
+    if state != 6 {
+        return Ok(state);
+    }
+    if rd8(c, dma + LP_REQ_STATE) != 2 {
+        return Ok(rd8(c, dma + LP_STATE));
+    }
+    Ok(5)
+}
+
+/// `void PadQueue_Poll(PadQueue* q)` (0x326b88): read every device into the queue's current frame
+/// (`record.result = dev->read(record.data, 0x18)`, the device vtable's slot at `+0x10`), then
+/// advance the write cursor modulo 30. The pad count and the cursor are read again each round.
+pub fn pad_queue_poll(c: &mut Cpu, q: u32) -> R<()> {
+    const FRAME_BYTES: u32 = 0x190;
+    const RECORD_BYTES: u32 = 0x64;
+    const READ_SLOT: u32 = 0x10;
+    const READ_BYTES: u32 = 0x18;
+    if (rd32(c, q + PQ_PADS_LEN) as i32) > 0 {
+        let mut i: i32 = 0;
+        let mut slot = q.wrapping_add(PQ_PADS);
+        let mut rec: u32 = 0;
+        loop {
+            let tail = rd32(c, q + PQ_CURSOR);
+            let dev = rd32(c, slot);
+            i = i.wrapping_add(1);
+            slot = slot.wrapping_add(4);
+            let vt = rd32(c, dev);
+            let delta = rd16s(c, vt + READ_SLOT);
+            let read = rd32(c, vt + READ_SLOT + 4);
+            let record = tail
+                .wrapping_mul(FRAME_BYTES)
+                .wrapping_add(q)
+                .wrapping_add(rec);
+            let result = gcall(
+                c,
+                read,
+                [
+                    dev.wrapping_add(delta),
+                    record.wrapping_add(4),
+                    READ_BYTES,
+                    dev,
+                ],
+            )?;
+            let tail = rd32(c, q + PQ_CURSOR);
+            let at = q
+                .wrapping_add(tail.wrapping_mul(FRAME_BYTES))
+                .wrapping_add(rec);
+            wr32(c, at, result);
+            rec = rec.wrapping_add(RECORD_BYTES);
+            if i >= rd32(c, q + PQ_PADS_LEN) as i32 {
+                break;
+            }
+        }
+    }
+    let tail = rd32(c, q + PQ_CURSOR);
+    wr32(c, q + PQ_CURSOR, tail.wrapping_add(1) % (PQ_RING as u32));
+    Ok(())
+}
+
+/// A pressed (active-low) digital button as a float's bits.
+fn pad_button(bits: u32, mask: u32) -> u32 {
+    if bits & mask == 0 {
+        PAD_ONE
+    } else {
+        0
+    }
+}
+
+/// One stick half-axis ramp: `((0x4f - b) * 255) / 0x4f` and `((b - 0xb0) * 255) / 0x4f`
+/// (signed divisions), each clamped to at least 0.
+fn pad_stick(b: u32) -> (i32, i32) {
+    let neg = 0x4fu32.wrapping_sub(b);
+    let pos = b.wrapping_sub(0xb0);
+    let neg_num = (neg << 8).wrapping_sub(neg) as i32;
+    let pos_num = (pos << 8).wrapping_sub(pos) as i32;
+    ((neg_num / 0x4f).max(0), (pos_num / 0x4f).max(0))
+}
+
+/// The 24 floats `PS2Pad_Update` writes after a good read of the 0x20-byte pad packet at `data`:
+/// the d-pad, 12 buttons (pressure bytes over 255 in pressure mode, else 0/1 from the active-low
+/// bits) and 8 stick half-axes (0 unless the pad is analog).
+fn pad_fill(c: &mut Cpu, pad: u32, out: u32, data: u32) {
+    let b2 = rd8(c, data + 2);
+    wr32(c, out, pad_button(b2, 0x01));
+    wr32(c, out + 0x04, pad_button(b2, 0x08));
+    wr32(c, out + 0x08, pad_button(b2, 0x02));
+    wr32(c, out + 0x0c, pad_button(b2, 0x04));
+    if rd32(c, pad + PD_PRESSURE) != 0 {
+        let scale = gp_float(c, PD_GP_PRESSURE_SCALE);
+        for i in 0..12u32 {
+            let b = rd8(c, data + 8 + i);
+            let v = FpuF32::from_i32(b as i32) * scale;
+            wr32(c, out + 0x10 + 4 * i, v.0);
+            if i == 7 {
+                // The old unrolled loop leaves this product in `f12`, which the later
+                // `scePadSetActDirect` call (and the oracle's call log) carries along.
+                c.f[12] = v.0;
+            }
+        }
+    } else {
+        let b3 = rd8(c, data + 3);
+        wr32(c, out + 0x10, pad_button(b2, 0x20));
+        wr32(c, out + 0x14, pad_button(b2, 0x80));
+        wr32(c, out + 0x18, pad_button(b2, 0x10));
+        wr32(c, out + 0x1c, pad_button(b2, 0x40));
+        wr32(c, out + 0x20, pad_button(b3, 0x10));
+        wr32(c, out + 0x24, pad_button(b3, 0x20));
+        wr32(c, out + 0x28, pad_button(b3, 0x40));
+        wr32(c, out + 0x2c, pad_button(b3, 0x80));
+        wr32(c, out + 0x30, pad_button(b3, 0x04));
+        wr32(c, out + 0x34, pad_button(b3, 0x08));
+        wr32(c, out + 0x38, pad_button(b3, 0x01));
+        wr32(c, out + 0x3c, pad_button(b3, 0x02));
+    }
+    if rd32(c, pad + PD_ANALOG) == 0 {
+        for i in 0..8u32 {
+            wr32(c, out + 0x40 + 4 * i, 0);
+        }
+    } else {
+        let scale = gp_float(c, PD_GP_STICK_SCALE);
+        for i in 0..4u32 {
+            let b = rd8(c, data + 4 + i);
+            let (neg, pos) = pad_stick(b);
+            wr32(c, out + 0x40 + 8 * i, (FpuF32::from_i32(neg) * scale).0);
+            wr32(c, out + 0x44 + 8 * i, (FpuF32::from_i32(pos) * scale).0);
+        }
+    }
+}
+
+/// `int PS2Pad_Update(PS2Pad* pad, float* out)` (0x326eb0): one frame of a controller. Open the port
+/// (phase 0), then step the libpad connection state machine on `pad->phase`: probe the id and mode
+/// (1), lock analog mode (2), wait for it (3), ask for and enter pressure mode (4, 5, 6), query
+/// and align the motors (7, 8, 9) and read (10). A good read fills 24 floats at `out` and returns
+/// 0x18, anything else 0; while reading, changed motor values go out through `scePadSetActDirect`.
+pub fn ps2_pad_update(c: &mut Cpu, pad: u32, out: u32) -> R<u32> {
+    if rd32(c, pad + PD_PHASE) == 0 {
+        let port = rd32(c, pad + PD_PORT);
+        let slot = rd32(c, pad + PD_SLOT);
+        let opened = gcall(
+            c,
+            SCE_PAD_PORT_OPEN,
+            [port, slot, pad.wrapping_add(PD_DMA_BUF)],
+        )?;
+        if opened == 1 {
+            wr32(c, pad + PD_PHASE, opened);
+            wr32(c, pad + PD_LAST_BIG, u32::MAX);
+            wr32(c, pad + PD_MODE_SET, 0);
+            wr32(c, pad + PD_ACT_SMALL, 0);
+            wr32(c, pad + PD_LAST_SMALL, u32::MAX);
+            wr32(c, pad + PD_ACT_BIG, 0);
+        }
+    }
+    let port = rd32(c, pad + PD_PORT);
+    let slot = rd32(c, pad + PD_SLOT);
+    let state = gcall(c, SCE_PAD_GET_STATE, [port, slot])?;
+    if state == 0 || state == 7 {
+        wr32(c, pad + PD_MODE_SET, 0);
+        wr32(c, pad + PD_PHASE, 1);
+    }
+    let phase = rd32(c, pad + PD_PHASE);
+    let mut read_ok = false;
+    let mut result = 0;
+    framed(c, 0x80, |c, data| {
+        let port = rd32(c, pad + PD_PORT);
+        let slot = rd32(c, pad + PD_SLOT);
+        match phase {
+            // Stable (6) or busy (2): probe the controller id and mode.
+            1 => {
+                if state == 6 || state == 2 {
+                    wr32(c, pad + PD_PRESSURE, 0);
+                    wr32(c, pad + PD_ANALOG, 0);
+                    wr32(c, pad + PD_ACTUATOR, 0);
+                    let id = gcall(c, SCE_PAD_INFO_MODE, [port, slot, 1, 0])?;
+                    if id != 0 {
+                        let ext = gcall(c, SCE_PAD_INFO_MODE, [port, slot, 2, 0])? as i32;
+                        if ext == 4 {
+                            // A digital DualShock: set the analog mode.
+                            wr32(c, pad + PD_PHASE, 2);
+                        } else if ext >= 5 {
+                            if ext == 7 {
+                                // An analog DualShock.
+                                wr32(c, pad + PD_ANALOG, 1);
+                                wr32(c, pad + PD_PHASE, 2);
+                            }
+                        } else if ext == 0 && id == 4 {
+                            // A plain digital pad: read it directly.
+                            wr32(c, pad + PD_PHASE, 0xa);
+                        }
+                    }
+                }
+            }
+            // Lock analog mode (unless it is already set for an analog pad).
+            2 => {
+                let mut set_mode = true;
+                if rd32(c, pad + PD_ANALOG) != 0 && rd32(c, pad + PD_MODE_SET) != 0 {
+                    set_mode = false;
+                    wr32(c, pad + PD_PHASE, 4);
+                }
+                if set_mode {
+                    let r = gcall(c, SCE_PAD_SET_MAIN_MODE, [port, slot, 1, 3])?;
+                    if r == 1 {
+                        wr32(c, pad + PD_MODE_SET, r);
+                        wr32(c, pad + PD_PHASE, 3);
+                    }
+                }
+            }
+            // Wait for the mode change to finish.
+            3 => {
+                let r = gcall(c, SCE_PAD_GET_STATE, [port, slot])?;
+                if r != 5 {
+                    wr32(c, pad + PD_PHASE, 1);
+                }
+            }
+            // Pressure mode available?
+            4 => {
+                let r = gcall(c, SCE_PAD_INFO_PRESS_MODE, [port, slot])?;
+                wr32(c, pad + PD_PHASE, if r != 1 { 7 } else { 5 });
+            }
+            // Enter pressure mode.
+            5 => {
+                let r = gcall(c, SCE_PAD_ENTER_PRESS_MODE, [port, slot])?;
+                if r == 1 {
+                    wr32(c, pad + PD_RETRY, 0);
+                    wr32(c, pad + PD_PHASE, 6);
+                }
+            }
+            // Wait for the request; five failures settle it (6: pressure mode on, 9: motors on).
+            6 | 9 => {
+                let req = gcall(c, SCE_PAD_GET_REQ_STATE, [port, slot])?;
+                if req == 1 {
+                    wr32(c, pad + PD_PHASE, 1);
+                    wr32(c, pad + PD_MODE_SET, 0);
+                } else if req != 0 {
+                    wr32(c, pad + PD_RETRY, 0);
+                } else {
+                    let tries = rd32(c, pad + PD_RETRY).wrapping_add(1);
+                    wr32(c, pad + PD_RETRY, tries);
+                    if (tries as i32) >= 5 {
+                        if phase == 6 {
+                            wr32(c, pad + PD_PRESSURE, 1);
+                            wr32(c, pad + PD_PHASE, 7);
+                        } else {
+                            wr32(c, pad + PD_ACTUATOR, 1);
+                            wr32(c, pad + PD_PHASE, 0xa);
+                        }
+                    }
+                }
+            }
+            // Motors present? Align them, else go reading.
+            7 => {
+                let r = gcall(c, SCE_PAD_INFO_ACT, [port, slot, u32::MAX, 0])?;
+                wr32(c, pad + PD_PHASE, if r == 0 { 0xa } else { 8 });
+            }
+            8 => {
+                let gp = c.g[GP][0] as u32;
+                let r = gcall(
+                    c,
+                    SCE_PAD_SET_ACT_ALIGN,
+                    [port, slot, gp.wrapping_add(PD_GP_ACT_ALIGN)],
+                )?;
+                if r == 1 {
+                    wr32(c, pad + PD_RETRY, 0);
+                    wr32(c, pad + PD_PHASE, 9);
+                }
+            }
+            // Read; a bad read or a non-zero status byte reprobes.
+            10 => {
+                let len = gcall(c, SCE_PAD_READ, [port, slot, data])?;
+                let status = rd8(c, data);
+                read_ok = len != 0 && status == 0;
+                if !read_ok {
+                    wr32(c, pad + PD_MODE_SET, 0);
+                    wr32(c, pad + PD_PHASE, 1);
+                }
+            }
+            _ => {}
+        }
+        if read_ok {
+            result = PD_OUT_COUNT;
+            pad_fill(c, pad, out, data);
+        }
+        // While reading: send changed motor values.
+        if rd32(c, pad + PD_PHASE) == 0xa {
+            let act_small = rd32(c, pad + PD_ACT_SMALL);
+            let changed = act_small != rd32(c, pad + PD_LAST_SMALL)
+                || rd32(c, pad + PD_ACT_BIG) != rd32(c, pad + PD_LAST_BIG);
+            if changed {
+                let small = rd8(c, pad + PD_ACT_SMALL);
+                let big = rd8(c, pad + PD_ACT_BIG);
+                let big_word = rd32(c, pad + PD_ACT_BIG);
+                wr8(c, pad + PD_ACT_DIRECT, small);
+                wr8(c, pad + PD_ACT_DIRECT + 1, big);
+                wr32(c, pad + PD_LAST_SMALL, act_small);
+                wr32(c, pad + PD_LAST_BIG, big_word);
+                gcall(
+                    c,
+                    SCE_PAD_SET_ACT_DIRECT,
+                    [port, slot, pad.wrapping_add(PD_ACT_DIRECT), big_word],
+                )?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(result)
+}
+
+/// An unsigned word as a float (`cvt.s.w`, doubled after a halving when the top bit is set).
+fn word_to_float(word: u32) -> FpuF32 {
+    if (word as i32) >= 0 {
+        FpuF32::from_i32(word as i32)
+    } else {
+        let f = FpuF32::from_i32(((word >> 1) | (word & 1)) as i32);
+        f + f
+    }
+}
+
+/// `float InputVM_ReadPadChannel(InputVM* vm, int idx, int kind)` (0x3252f8): the value of channel
+/// `idx` of the pad channel list. Kind 0 is the entry's float, kinds 1..=4 one of its unsigned words
+/// (as a float), kind 5 retries with the VM's default kind; an index past the count (or an unknown
+/// kind) gives 0.0.
+pub fn input_vm_read_pad_channel(c: &mut Cpu, vm: u32, idx: i32, kind: u32) -> R<FpuF32> {
+    let mut kind = kind;
+    let mut retried = false;
+    loop {
+        if kind >= 6 {
+            return Ok(FpuF32::ZERO);
+        }
+        if kind == 5 {
+            if retried {
+                // The default kind is itself "default": the old loop never ends.
+                let pc = c.pc;
+                (c.hooks.fatal)(c, pc, "InputVM_ReadPadChannel: default kind is 5");
+                return Err(Unwound);
+            }
+            retried = true;
+            kind = rd32(c, vm + VM_DEF_KIND);
+            continue;
+        }
+        let list = rd32(c, vm + VM_LIST);
+        let count = rd32(c, list) as i32;
+        let in_range = idx < count;
+        let entry = list.wrapping_add((idx as u32).wrapping_mul(PADCH_SIZE));
+        if kind == 0 {
+            return Ok(if in_range {
+                FpuF32(rd32(c, entry + PADCH_VALUE))
+            } else {
+                FpuF32::ZERO
+            });
+        }
+        let word = if in_range {
+            rd32(c, entry + PADCH_WORD[kind as usize])
+        } else {
+            0
+        };
+        return Ok(word_to_float(word));
+    }
+}
+
+// --- The lexer. -------------------------------------------------------------------------------------
+
+/// The character at the read position, or -1 at the end of the input.
+fn tk_peek(c: &mut Cpu, s: u32) -> i32 {
+    let base = rd32(c, s + TK_BASE);
+    let len = rd32(c, s + TK_LEN);
+    let pos = rd32(c, s + TK_POS);
+    if pos < base.wrapping_add(len) {
+        rd8(c, pos) as i32
+    } else {
+        -1
+    }
+}
+
+/// The character after the read position (or -1).
+fn tk_peek1(c: &mut Cpu, s: u32) -> i32 {
+    let base = rd32(c, s + TK_BASE);
+    let len = rd32(c, s + TK_LEN);
+    let pos = rd32(c, s + TK_POS);
+    if pos.wrapping_add(1) < base.wrapping_add(len) {
+        rd8(c, pos.wrapping_add(1)) as i32
+    } else {
+        -1
+    }
+}
+
+/// Step past the current character (not past the end).
+fn tk_adv(c: &mut Cpu, s: u32) {
+    let base = rd32(c, s + TK_BASE);
+    let len = rd32(c, s + TK_LEN);
+    let pos = rd32(c, s + TK_POS);
+    if pos < base.wrapping_add(len) {
+        wr32(c, s + TK_POS, pos.wrapping_add(1));
+    }
+}
+
+fn tk_ws(ch: i32) -> bool {
+    matches!(ch as i8, 0x20 | 9 | 0xa | 0xd)
+}
+
+fn tk_digit(ch: i32) -> bool {
+    (ch as u32).wrapping_sub(0x30) < 10
+}
+
+fn tk_alpha(ch: i32) -> bool {
+    (ch as u32).wrapping_sub(0x61) < 26 || (ch as u32).wrapping_sub(0x41) < 26
+}
+
+/// Skip blanks (not newlines, not the end).
+fn tk_blanks(c: &mut Cpu, s: u32) {
+    loop {
+        let ch = tk_peek(c, s);
+        if !(tk_ws(ch) && ch != -1 && ch != 0xa) {
+            return;
+        }
+        tk_adv(c, s);
+    }
+}
+
+/// Skip to the end of the line (the newline itself stays).
+fn tk_to_eol(c: &mut Cpu, s: u32) {
+    loop {
+        let ch = tk_peek(c, s);
+        if ch == 0xa || ch == -1 {
+            return;
+        }
+        tk_adv(c, s);
+    }
+}
+
+fn tk_error(c: &mut Cpu, s: u32, msg: u32) -> R<()> {
+    gcall(c, PARSER_ERROR, [s, msg])?;
+    Ok(())
+}
+
+/// Append `ch` to the token text at `*p` (63 characters, then an error and on regardless) and step
+/// past it.
+fn tk_push(c: &mut Cpu, s: u32, p: &mut u32, ch: i32, msg: u32) -> R<()> {
+    if p.wrapping_sub(s + P_TEXT) as i32 >= TK_TEXT_MAX as i32 {
+        wr8(c, *p, 0);
+        tk_error(c, s, msg)?;
+        wr32(c, s + P_TOKEN, TOK_ERROR);
+    }
+    wr8(c, *p, ch as u32);
+    *p = p.wrapping_add(1);
+    tk_adv(c, s);
+    Ok(())
+}
+
+/// A `# <line> "<file>"` directive (the `#` is the current character): set the line number and file
+/// name, or report a malformed directive. Returns the character to carry on with.
+fn tk_directive(c: &mut Cpu, s: u32, ch: i32) -> R<i32> {
+    tk_adv(c, s);
+    tk_blanks(c, s);
+    if !tk_digit(tk_peek(c, s)) {
+        tk_error(c, s, MSG_PREPROC)?;
+        tk_to_eol(c, s);
+        return Ok(ch);
+    }
+    wr32(c, s + TK_LINE, 0);
+    while tk_digit(tk_peek(c, s)) {
+        let line = rd32(c, s + TK_LINE);
+        let d = tk_peek(c, s) as u32;
+        wr32(
+            c,
+            s + TK_LINE,
+            line.wrapping_mul(10).wrapping_add(d.wrapping_sub(0x30)),
+        );
+        tk_adv(c, s);
+    }
+    tk_blanks(c, s);
+    if tk_peek(c, s) != 0x22 {
+        tk_error(c, s, MSG_PREPROC)?;
+        tk_to_eol(c, s);
+        return Ok(0x20);
+    }
+    tk_adv(c, s);
+    let mut name = s + TK_FNAME;
+    let mut n: u32 = 0;
+    loop {
+        let pk = tk_peek(c, s);
+        if pk == 0xa || pk == -1 {
+            tk_error(c, s, MSG_PREPROC)?;
+            tk_adv(c, s);
+            break;
+        }
+        if pk == 0x22 {
+            tk_adv(c, s);
+            break;
+        }
+        if n < TK_FNAME_MAX {
+            wr8(c, name, pk as u32);
+            name = name.wrapping_add(1);
+            n += 1;
+        }
+        tk_adv(c, s);
+    }
+    wr8(c, name, 0);
+    tk_blanks(c, s);
+    if tk_peek(c, s) != 0xa {
+        tk_error(c, s, MSG_PREPROC)?;
+        tk_blanks(c, s);
+    } else {
+        tk_adv(c, s);
+    }
+    Ok(tk_peek(c, s))
+}
+
+/// Finish an operator token: its text is `p`'s so far plus the NUL, its kind `tok`.
+fn tk_end(c: &mut Cpu, s: u32, p: u32, tok: u32) {
+    wr8(c, p, 0);
+    wr32(c, s + P_TOKEN, tok);
+}
+
+/// `void InputParser_NextToken(InputParser* s)` (0x321af0, `cInputMapParser::readToken`): read the
+/// next token of an input-map script into the kind (`+0x98`), the text (`+0x9c`) and, for a number,
+/// the value (`+0xdc`, through `sscanf("%f")`). Whitespace, `//` comments and `# <line> "<file>"`
+/// directives (which set the line and file for error messages) are skipped first.
+pub fn input_parser_next_token(c: &mut Cpu, s: u32) -> R<()> {
+    let mut ch;
+    loop {
+        ch = tk_peek(c, s);
+        if ch == 0xa {
+            tk_adv(c, s);
+            wr32(c, s + TK_LINE_START, 1);
+            let line = rd32(c, s + TK_LINE);
+            wr32(c, s + TK_LINE, line.wrapping_add(1));
+        } else if ch == 0x23 && rd32(c, s + TK_LINE_START) != 0 {
+            ch = tk_directive(c, s, ch)?;
+        } else if ch == 0x2f && tk_peek1(c, s) == ch {
+            tk_adv(c, s);
+            tk_adv(c, s);
+            tk_to_eol(c, s);
+            wr32(c, s + TK_LINE_START, 0);
+            ch = 0x20;
+        } else if tk_ws(ch) {
+            tk_adv(c, s);
+        }
+        if !tk_ws(ch) {
+            break;
+        }
+    }
+    let text = s + P_TEXT;
+    let mut p = text;
+    wr32(c, s + TK_LINE_START, 0);
+    ch = tk_peek(c, s);
+    wr8(c, p, ch as u32);
+    p = p.wrapping_add(1);
+    if ch == -1 {
+        tk_adv(c, s);
+        tk_end(c, s, p, TOK_EOF);
+        return Ok(());
+    }
+    // One- and two-character operators: `follow` is the character that extends it.
+    let two = |c: &mut Cpu, p: &mut u32, follow: i32, single: u32, double: u32| {
+        tk_adv(c, s);
+        let next = tk_peek(c, s);
+        if next == follow {
+            wr8(c, *p, next as u32);
+            *p = p.wrapping_add(1);
+            tk_adv(c, s);
+            tk_end(c, s, *p, double);
+        } else {
+            tk_end(c, s, *p, single);
+        }
+    };
+    let one = |c: &mut Cpu, p: u32, tok: u32| {
+        tk_adv(c, s);
+        tk_end(c, s, p, tok);
+    };
+    match ch as u8 as char {
+        '!' => two(c, &mut p, 0x3d, TOK_NOT, TOK_NE),
+        '+' | '-' => {
+            let single = if ch == 0x2b { TOK_PLUS } else { TOK_MINUS };
+            tk_adv(c, s);
+            let next = tk_peek(c, s);
+            if next == 0x2b {
+                wr8(c, p, next as u32);
+                p = p.wrapping_add(1);
+                tk_adv(c, s);
+                wr8(c, p, 0);
+                tk_error(c, s, MSG_PLUS_PLUS)?;
+                wr32(c, s + P_TOKEN, TOK_ERROR);
+            } else {
+                tk_end(c, s, p, single);
+            }
+        }
+        '.' => one(c, p, TOK_PERIOD),
+        '*' => one(c, p, TOK_MUL),
+        '/' => one(c, p, TOK_DIV),
+        '=' => two(c, &mut p, 0x3d, TOK_ASSIGN, TOK_EQ),
+        '<' => two(c, &mut p, 0x3d, TOK_LS, TOK_LE),
+        '>' => two(c, &mut p, 0x3d, TOK_GR, TOK_GE),
+        '&' if tk_peek1(c, s) == ch => {
+            tk_adv(c, s);
+            let second = tk_peek(c, s);
+            wr8(c, p, second as u32);
+            p = p.wrapping_add(1);
+            tk_adv(c, s);
+            tk_end(c, s, p, TOK_AND);
+        }
+        '|' if tk_peek1(c, s) == ch => {
+            tk_adv(c, s);
+            let second = tk_peek(c, s);
+            wr8(c, p, second as u32);
+            p = p.wrapping_add(1);
+            tk_adv(c, s);
+            tk_end(c, s, p, TOK_OR);
+        }
+        '(' => one(c, p, TOK_OPEN),
+        ')' => one(c, p, TOK_CLOSE),
+        ',' => one(c, p, TOK_COMMA),
+        '?' => one(c, p, TOK_QUESTION),
+        ';' => one(c, p, TOK_SEMICOLON),
+        ':' => one(c, p, TOK_COLON),
+        _ if tk_alpha(ch) => {
+            // An identifier, or one of the keywords.
+            tk_adv(c, s);
+            loop {
+                let next = tk_peek(c, s);
+                if tk_alpha(next) || tk_digit(next) || next == 0x5f {
+                    tk_push(c, s, &mut p, next, MSG_IDENT_LONG)?;
+                } else {
+                    break;
+                }
+            }
+            wr8(c, p, 0);
+            let mut tok = TOK_IDENT;
+            for (i, kw) in KEYWORDS.iter().enumerate() {
+                if gcall(c, STRCASECMP, [text, *kw])? == 0 {
+                    tok = TOK_FIRST_FUNCTION + i as u32;
+                    break;
+                }
+            }
+            wr32(c, s + P_TOKEN, tok);
+        }
+        _ if tk_digit(ch) => {
+            // A number: digits, an optional fraction and exponent, an optional `f`.
+            tk_adv(c, s);
+            let mut cur;
+            loop {
+                cur = tk_peek(c, s);
+                if tk_digit(cur) {
+                    tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
+                } else {
+                    break;
+                }
+            }
+            if cur == 0x2e || cur == 0x45 || cur == 0x65 {
+                if cur == 0x2e {
+                    loop {
+                        tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
+                        cur = tk_peek(c, s);
+                        if !tk_digit(cur) {
+                            break;
+                        }
+                    }
+                }
+                if cur == 0x45 || cur == 0x65 {
+                    tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
+                    cur = tk_peek(c, s);
+                    if cur == 0x2d || cur == 0x2b {
+                        tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
+                        cur = tk_peek(c, s);
+                    }
+                    if !tk_digit(cur) {
+                        wr8(c, p, 0);
+                        tk_error(c, s, MSG_MALFORMED_FLOAT)?;
+                        wr32(c, s + P_TOKEN, TOK_ERROR);
+                    }
+                    loop {
+                        tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
+                        cur = tk_peek(c, s);
+                        if !tk_digit(cur) {
+                            break;
+                        }
+                    }
+                }
+            }
+            if cur == 0x66 {
+                tk_adv(c, s);
+                let _ = tk_peek(c, s);
+            }
+            wr8(c, p, 0);
+            gcall(c, SSCANF, [text, FMT_FLOAT, s + P_VALUE])?;
+            wr32(c, s + P_TOKEN, TOK_CONSTANT);
+        }
+        _ => {
+            gcall(c, PARSER_ERROR, [s, MSG_UNEXPECTED_CHAR, ch as u32])?;
+            wr8(c, p, 0);
+            tk_adv(c, s);
+            wr32(c, s + P_TOKEN, TOK_ERROR);
+        }
+    }
+    Ok(())
+}
+
+// --- The parser's lookups and statement. ---------------------------------------------------------
+
+/// The decimal number at `at`, if it is one digit or more, not followed by a letter or `_` (the
+/// number wraps like the 32-bit original's).
+fn builtin_number(c: &mut Cpu, at: u32) -> Option<i32> {
+    let first = rd8(c, at);
+    if first.wrapping_sub(0x30) >= 10 {
+        return None;
+    }
+    let mut n = first.wrapping_sub(0x30) as i32;
+    let mut p = at.wrapping_add(1);
+    while rd8(c, p).wrapping_sub(0x30) < 10 {
+        n = n
+            .wrapping_mul(10)
+            .wrapping_add(rd8(c, p).wrapping_sub(0x30) as i32);
+        p = p.wrapping_add(1);
+    }
+    let next = rd8(c, p);
+    if tk_alpha(next as i32) || next == 0x5f {
+        return None;
+    }
+    Some(n)
+}
+
+/// `int InputParser_LookupBuiltinName(InputParser* self, const char* name)` (0x321880): the config
+/// names of an input map: `padtype` -> 0, `arg<N>` (N < 8) -> N + 1, `config<N>` (N < 23) -> N + 9,
+/// else -1 (case-insensitive prefixes; the number may not run into a letter or `_`).
+pub fn input_parser_lookup_builtin_name(c: &mut Cpu, name: u32) -> R<i32> {
+    if gcall(c, STRCASECMP, [name, BUILTIN_PADTYPE])? == 0 {
+        return Ok(0);
+    }
+    if gcall(c, STRNCASECMP, [name, BUILTIN_ARG, 3])? == 0 {
+        if let Some(n) = builtin_number(c, name.wrapping_add(3)) {
+            if n < 8 {
+                return Ok(n.wrapping_add(1));
+            }
+        }
+    }
+    if gcall(c, STRNCASECMP, [name, BUILTIN_CONFIG, 6])? != 0 {
+        return Ok(-1);
+    }
+    match builtin_number(c, name.wrapping_add(6)) {
+        Some(n) if n < 23 => Ok(n.wrapping_add(9)),
+        _ => Ok(-1),
+    }
+}
+
+/// `void InputParser_ParseStatement(InputParser* p)` (0x3230e0): one `name = expression;`
+/// statement: the name must be an identifier that is no button, config value or defined name; it is
+/// recorded as the next entry (`+0x80e8`, 0x44 bytes each; the count at `+0x80e4`) and its
+/// expression stored at `+0x40`. Every error is reported and the rest of the statement skipped.
+pub fn input_parser_parse_statement(c: &mut Cpu, p: u32) -> R<()> {
+    let skip = |c: &mut Cpu| -> R<()> {
+        gcall(c, PARSER_SKIP_STATEMENT, [p])?;
+        Ok(())
+    };
+    if rd32(c, p + P_TOKEN) != TOK_IDENT {
+        gcall(c, PARSER_ERROR, [p, MSG_STMT_EXPECTED_IDENT])?;
+        return skip(c);
+    }
+    let name = p + P_TEXT;
+    if (gcall(c, PARSER_LOOKUP_BUTTON, [p, name])? as i32) >= 0 {
+        gcall(c, PARSER_ERROR, [p, MSG_STMT_BUTTON_NAME, name])?;
+        return skip(c);
+    }
+    if (gcall(c, PARSER_LOOKUP_BUILTIN_NAME, [p, name])? as i32) >= 0 {
+        gcall(c, PARSER_ERROR, [p, MSG_STMT_CONFIG_NAME, name])?;
+        return skip(c);
+    }
+    if gcall(c, FIND_IDENTIFIER, [p, name])? != 0 {
+        gcall(c, PARSER_ERROR, [p, MSG_STMT_DUPLICATE, name])?;
+        return skip(c);
+    }
+    let block = p.wrapping_add(PARSER_BLOCK);
+    let count = rd32(c, block + PARSER_COUNT);
+    let entry = p
+        .wrapping_add(count.wrapping_mul(ENTRY_SIZE))
+        .wrapping_add(PARSER_ENTRIES);
+    wr32(c, p + P_CUR_IDENT, entry);
+    gcall(c, STRCPY, [entry, name])?;
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    if rd32(c, p + P_TOKEN) != TOK_ASSIGN {
+        gcall(c, PARSER_ERROR, [p, MSG_STMT_EXPECTED_ASSIGN])?;
+        return skip(c);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    let expr = gcall(c, PARSER_PARSE_CONDITIONAL, [p])?;
+    wr32(c, entry + P_ENTRY_EXPR, expr);
+    if expr == 0 {
+        return skip(c);
+    }
+    if rd32(c, p + P_TOKEN) != TOK_SEMICOLON {
+        gcall(c, PARSER_ERROR, [p, MSG_STMT_EXPECTED_SEMICOLON])?;
+        return skip(c);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    let count = rd32(c, block + PARSER_COUNT);
+    wr32(c, block + PARSER_COUNT, count.wrapping_add(1));
+    Ok(())
+}
+
+// --- The expression levels. -----------------------------------------------------------------------
+
+/// How a binary level folds and builds: `(first token, node kind, fold)` pairs for its two
+/// operators, and what the second operator does to a constant right operand it moves into the
+/// left (`a - c` becomes `a + (-c)`, `a / c` becomes `a * (1 / c)`).
+struct Level {
+    next: u32,
+    tokens: [u32; 2],
+    kinds: [u32; 2],
+    /// The kind of the node built for a constant right operand of the second operator.
+    merged_kind: u32,
+    fold: fn(bool, FpuF32, FpuF32) -> FpuF32,
+    invert: fn(FpuF32) -> FpuF32,
+}
+
+/// `operand (op operand)*` over `level.next`, folding constants (left to right; a constant on the
+/// right of a non-constant left is folded into the last constant seen). 0 when an operand fails.
+fn binary_level(c: &mut Cpu, p: u32, level: &Level) -> R<u32> {
+    let mut left = gcall(c, level.next, [p])?;
+    if left == 0 {
+        return Ok(0);
+    }
+    let mut konst = if rd32(c, left) == PN_CONST { left } else { 0 };
+    loop {
+        let token = rd32(c, p + P_TOKEN);
+        let second = if token == level.tokens[0] {
+            false
+        } else if token == level.tokens[1] {
+            true
+        } else {
+            return Ok(left);
+        };
+        let kind = level.kinds[second as usize];
+        gcall(c, PARSER_NEXT_TOKEN, [p])?;
+        let right = gcall(c, level.next, [p])?;
+        if right == 0 {
+            gcall(c, PARSER_FREE_NODE, [p, left])?;
+            return Ok(0);
+        }
+        let right_const = rd32(c, right) == PN_CONST;
+        if right_const && konst != 0 {
+            let a = FpuF32(rd32(c, konst + PN_A));
+            let b = FpuF32(rd32(c, right + PN_A));
+            let v = (level.fold)(second, a, b);
+            wr32(c, konst + PN_A, v.0);
+            gcall(c, PARSER_FREE_NODE, [p, right])?;
+            continue;
+        }
+        let node = if right_const {
+            konst = right;
+            if second {
+                let v = (level.invert)(FpuF32(rd32(c, right + PN_A)));
+                wr32(c, right + PN_A, v.0);
+            }
+            let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+            wr32(c, node + PN_A, left);
+            wr32(c, node, level.merged_kind);
+            node
+        } else {
+            let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+            wr32(c, node + PN_A, left);
+            wr32(c, node, kind);
+            node
+        };
+        left = node;
+        wr32(c, node + PN_B, right);
+    }
+}
+
+fn fold_additive(second: bool, a: FpuF32, b: FpuF32) -> FpuF32 {
+    if second {
+        a - b
+    } else {
+        a + b
+    }
+}
+
+fn fold_multiplicative(second: bool, a: FpuF32, b: FpuF32) -> FpuF32 {
+    if second {
+        a.div(b)
+    } else {
+        a * b
+    }
+}
+
+/// `ParseNode* InputParser_ParseAdditive(InputParser* p)` (0x323900): `term ((+|-) term)*` over
+/// `ParseMultiplicative`, folding constants (node kinds 0xe add, 0xf subtract).
+pub fn input_parser_parse_additive(c: &mut Cpu, p: u32) -> R<u32> {
+    binary_level(
+        c,
+        p,
+        &Level {
+            next: PARSER_PARSE_MULTIPLICATIVE,
+            tokens: [TOK_PLUS, TOK_MINUS],
+            kinds: [0xe, 0xf],
+            merged_kind: 0xe,
+            fold: fold_additive,
+            invert: |a| -a,
+        },
+    )
+}
+
+/// `ParseNode* InputParser_ParseMultiplicative(InputParser* p)` (0x323a68): `unary ((*|/) unary)*`
+/// over `ParseUnary`, folding constants (node kinds 0x10 multiply, 0x11 divide).
+pub fn input_parser_parse_multiplicative(c: &mut Cpu, p: u32) -> R<u32> {
+    binary_level(
+        c,
+        p,
+        &Level {
+            next: PARSER_PARSE_UNARY,
+            tokens: [TOK_MUL, TOK_DIV],
+            kinds: [0x10, 0x11],
+            merged_kind: 0x10,
+            fold: fold_multiplicative,
+            invert: |a| FpuF32::ONE.div(a),
+        },
+    )
+}
+
+/// The constant a comparison of two constants folds to (`1.0` or `0.0`); `None` for a kind that is
+/// no comparison.
+fn fold_compare(kind: u32, left: FpuF32, right: FpuF32) -> Option<FpuF32> {
+    let truth = match kind {
+        8 => right.lt(left),
+        9 => right.le(left),
+        0xa => left.lt(right),
+        0xb => left.le(right),
+        0xc => left.eq_s(right),
+        0xd => !left.eq_s(right),
+        _ => return None,
+    };
+    Some(if truth { FpuF32::ONE } else { FpuF32::ZERO })
+}
+
+/// `ParseNode* InputParser_ParseComparison(InputParser* p)` (0x3236d8): `sum (cmp sum)*` with
+/// `> >= < <= == !=` (tokens 0xe..0x13, node kinds 8..0xd). Two constants compare to a constant 1.0
+/// or 0.0 (the left node is reused, the right one freed); otherwise a binary node. 0 when an
+/// operand fails.
+pub fn input_parser_parse_comparison(c: &mut Cpu, p: u32) -> R<u32> {
+    let mut left = gcall(c, PARSER_PARSE_ADDITIVE, [p])?;
+    if left == 0 {
+        return Ok(0);
+    }
+    loop {
+        let token = rd32(c, p + P_TOKEN);
+        if token.wrapping_sub(TOK_GR) >= 6 {
+            return Ok(left);
+        }
+        let kind = token - 6;
+        gcall(c, PARSER_NEXT_TOKEN, [p])?;
+        let right = gcall(c, PARSER_PARSE_ADDITIVE, [p])?;
+        if right == 0 {
+            gcall(c, PARSER_FREE_NODE, [p, left])?;
+            return Ok(0);
+        }
+        if rd32(c, left) == PN_CONST && rd32(c, right) == PN_CONST {
+            let l = FpuF32(rd32(c, left + PN_A));
+            let r = FpuF32(rd32(c, right + PN_A));
+            if let Some(v) = fold_compare(kind, l, r) {
+                wr32(c, left + PN_A, v.0);
+            }
+            gcall(c, PARSER_FREE_NODE, [p, right])?;
+            continue;
+        }
+        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        wr32(c, node + PN_A, left);
+        wr32(c, node, kind);
+        left = node;
+        wr32(c, node + PN_B, right);
+    }
+}
+
+/// Report a parse error (`Error(p, msg[, arg])`) and fail with 0.
+fn unary_fail(c: &mut Cpu, p: u32, msg: u32, arg: u32) -> R<u32> {
+    gcall(c, PARSER_ERROR, [p, msg, arg])?;
+    Ok(0)
+}
+
+/// A modifier after a `.` (the token after the dot is the current one): its name, looked up; the
+/// "bad" message is raised for an unknown one. `Ok(Err(()))` after an error (the result is 0).
+fn unary_modifier(c: &mut Cpu, p: u32, text: u32, bad_msg: u32) -> R<Result<u32, ()>> {
+    if rd32(c, p + P_TOKEN) != TOK_IDENT {
+        gcall(c, PARSER_ERROR, [p, MSG_UNARY_EXPECTED_MODIFIER])?;
+        return Ok(Err(()));
+    }
+    let modifier = gcall(c, PARSER_LOOKUP_MODIFIER, [p, text])?;
+    if modifier == MOD_BAD {
+        gcall(c, PARSER_ERROR, [p, bad_msg, text])?;
+        return Ok(Err(()));
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    Ok(Ok(modifier))
+}
+
+/// A defined identifier's reference node (`entry` its table entry, `modifier` the modifier): a
+/// constant definition is copied (`{4, value}`), anything else becomes `{1, entry, modifier}`.
+fn unary_reference(c: &mut Cpu, p: u32, entry: u32, modifier: u32) -> R<u32> {
+    let expr = rd32(c, entry + P_ENTRY_EXPR);
+    let kind = rd32(c, expr);
+    if kind == PN_CONST {
+        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        wr32(c, node, kind);
+        let expr = rd32(c, entry + P_ENTRY_EXPR);
+        let value = rd32(c, expr + PN_A);
+        wr32(c, node + PN_A, value);
+        return Ok(node);
+    }
+    let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+    wr32(c, node + PN_A, entry);
+    wr32(c, node, PN_IDENT);
+    wr32(c, node + PN_B, modifier);
+    Ok(node)
+}
+
+/// An identifier token: a button (`buttonN` with an optional `.modifier`), a config value, or a
+/// defined identifier; anything else is an error.
+fn unary_name(c: &mut Cpu, p: u32) -> R<u32> {
+    let text = p + P_TEXT;
+    let button = gcall(c, PARSER_LOOKUP_BUTTON, [p, text])?;
+    if (button as i32) >= 0 {
+        let mut modifier = MOD_NONE;
+        gcall(c, PARSER_NEXT_TOKEN, [p])?;
+        if rd32(c, p + P_TOKEN) == TOK_PERIOD {
+            gcall(c, PARSER_NEXT_TOKEN, [p])?;
+            match unary_modifier(c, p, text, MSG_UNARY_BAD_BUTTON_MODIFIER)? {
+                Ok(m) => modifier = m,
+                Err(()) => return Ok(0),
+            }
+        }
+        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        wr32(c, node + PN_A, button);
+        wr32(c, node, PN_BUTTON);
+        wr32(c, node + PN_B, modifier);
+        return Ok(node);
+    }
+    let config = gcall(c, PARSER_LOOKUP_BUILTIN_NAME, [p, text])?;
+    if (config as i32) >= 0 {
+        gcall(c, PARSER_NEXT_TOKEN, [p])?;
+        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        wr32(c, node + PN_A, config);
+        wr32(c, node, PN_CONFIG);
+        return Ok(node);
+    }
+    let entry = gcall(c, FIND_IDENTIFIER, [p, text])?;
+    if entry == 0 {
+        return unary_fail(c, p, MSG_UNARY_UNEXPECTED_IDENT, text);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    if entry == rd32(c, p + P_CUR_IDENT) {
+        return unary_fail(c, p, MSG_UNARY_RECURSIVE, 0);
+    }
+    let mut modifier = MOD_NONE;
+    if rd32(c, p + P_TOKEN) == TOK_PERIOD {
+        gcall(c, PARSER_NEXT_TOKEN, [p])?;
+        match unary_modifier(c, p, text, MSG_UNARY_BAD_REF_MODIFIER)? {
+            Ok(m) => modifier = m,
+            Err(()) => return Ok(0),
+        }
+    }
+    unary_reference(c, p, entry, modifier)
+}
+
+/// `-term` / `!term`: parse the operand; a constant is folded (negated, or `x == 0 ? 1 : 0`),
+/// anything else wrapped in a `{kind, operand}` node.
+fn unary_prefix(c: &mut Cpu, p: u32, not: bool) -> R<u32> {
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    let operand = gcall(c, PARSER_PARSE_UNARY, [p])?;
+    if operand == 0 {
+        return Ok(0);
+    }
+    if rd32(c, operand) == PN_CONST {
+        let v = FpuF32(rd32(c, operand + PN_A));
+        let folded = if not {
+            if v.eq_s(FpuF32::ZERO) {
+                FpuF32::ONE
+            } else {
+                FpuF32::ZERO
+            }
+        } else {
+            -v
+        };
+        wr32(c, operand + PN_A, folded.0);
+        return Ok(operand);
+    }
+    let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+    wr32(c, node + PN_A, operand);
+    wr32(c, node, if not { PN_NOT } else { PN_NEG });
+    Ok(node)
+}
+
+/// `ParseNode* InputParser_ParseUnary(InputParser* p)` (0x323bd8, `cInputMapParser::parseTerm`): one
+/// term at the current token: a button (`button12.pressed`), a config value, a defined identifier
+/// (constants are copied), a number, unary `+`/`-`/`!` (constants folded), a parenthesised
+/// expression or a built-in function call (`max(a, b)`, `sin(x)`). Returns the node, or 0 after
+/// reporting a syntax error.
+pub fn input_parser_parse_unary(c: &mut Cpu, p: u32) -> R<u32> {
+    let mut token = rd32(c, p + P_TOKEN);
+    loop {
+        match token {
+            TOK_IDENT => return unary_name(c, p),
+            TOK_CONSTANT => {
+                let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+                wr32(c, node, PN_CONST);
+                let value = rd32(c, p + P_VALUE);
+                wr32(c, node + PN_A, value);
+                gcall(c, PARSER_NEXT_TOKEN, [p])?;
+                return Ok(node);
+            }
+            TOK_PLUS => {
+                gcall(c, PARSER_NEXT_TOKEN, [p])?;
+                token = rd32(c, p + P_TOKEN);
+            }
+            TOK_MINUS => return unary_prefix(c, p, false),
+            TOK_NOT => return unary_prefix(c, p, true),
+            TOK_OPEN => {
+                gcall(c, PARSER_NEXT_TOKEN, [p])?;
+                let inner = gcall(c, PARSER_PARSE_CONDITIONAL, [p])?;
+                if rd32(c, p + P_TOKEN) == TOK_CLOSE {
+                    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+                    return Ok(inner);
+                }
+                gcall(c, PARSER_ERROR, [p, MSG_UNARY_EXPECTED_RPAREN])?;
+                gcall(c, PARSER_FREE_NODE, [p, inner])?;
+                return Ok(0);
+            }
+            TOK_FIRST_FUNCTION..=TOK_LAST_FUNCTION => {
+                // `max min pow atan2` take two arguments, the rest one; the node kind follows
+                // the keyword (0x14..).
+                let kind = 0x14 + (token - TOK_FIRST_FUNCTION);
+                gcall(c, PARSER_NEXT_TOKEN, [p])?;
+                let parse = if kind < 0x18 {
+                    PARSER_PARSE_FUNCTION2
+                } else {
+                    PARSER_PARSE_FUNCTION1
+                };
+                return gcall(c, parse, [p, kind]);
+            }
+            _ => return unary_fail(c, p, MSG_UNARY_EXPECTED_TERM, 0),
+        }
+    }
+}
+
+// --- Compiling a node to opcodes. -------------------------------------------------------------------
+
+/// `(word & !0x3f) | op`, the opcode field of an instruction word.
+fn with_op(word: u32, op: u32) -> u32 {
+    (word & !0x3f) | op
+}
+
+/// `InputParser_Error(p, msg)` and the failure result.
+fn emit_fail(c: &mut Cpu, p: u32, msg: u32) -> R<i32> {
+    gcall(c, PARSER_ERROR, [p, msg])?;
+    Ok(-1)
+}
+
+/// `EmitBinaryOp` / `EmitUnaryOp(self, node, dst, code, cap, op, defaultModifier)`.
+#[allow(clippy::too_many_arguments)]
+fn emit_op(
+    c: &mut Cpu,
+    emitter: u32,
+    p: u32,
+    node: u32,
+    dst: u32,
+    code: u32,
+    cap: i32,
+    op: u32,
+    modifier: u32,
+) -> R<i32> {
+    c.g[T0][0] = sx(cap as u32);
+    c.g[T1][0] = sx(op);
+    c.g[T2][0] = sx(modifier);
+    Ok(gcall(c, emitter, [p, node, dst, code])? as i32)
+}
+
+/// A pad channel node (kind 2) or a built-in value node (kind 3): with `*dst == -1` the operand id
+/// becomes the result, else emit `move dst, id` (1 word). `operand` makes the id.
+fn emit_move(c: &mut Cpu, p: u32, dst: u32, code: u32, cap: i32, operand: u32) -> R<i32> {
+    if rd32(c, dst) == u32::MAX {
+        wr32(c, dst, operand);
+        return Ok(0);
+    }
+    if cap <= 0 {
+        return emit_fail(c, p, ERR_OUT_OF_SPACE);
+    }
+    let word = with_op(rd32(c, code), 1);
+    wr32(c, code, word);
+    let word = word & 0xffff_f03f;
+    let dst_field = (rd32(c, dst) & 0x3f) << 6;
+    let src_field = (operand & 0x3ff) << 12;
+    wr32(
+        c,
+        code,
+        (((word | dst_field) & 0xffc0_0fff) | src_field) & 0x003f_ffff,
+    );
+    Ok(1)
+}
+
+/// `int InputParser_EmitNode(InputParser* p, ParseNode* node, int* dst, InputOp* code, int cap,
+/// int defaultModifier)` (0x324678, `cInputMapParser::compileParseNode`): compile one expression
+/// node into input-VM opcodes at `code` (at most `cap` words), the result in register `*dst`
+/// (taken from the parser's temporary pool when negative; -1 lets operand nodes return their
+/// operand id). Returns the number of words written, or -1 after reporting an error. Variables
+/// (kind 1) loop on their expression, conditionals (5) emit `cond; jz; then; jmp; else`, kinds
+/// 6..=33 go to the binary and unary emitters.
+pub fn input_parser_emit_node(
+    c: &mut Cpu,
+    p: u32,
+    node: u32,
+    dst: u32,
+    code: u32,
+    cap: i32,
+    modifier: u32,
+) -> R<i32> {
+    let mut node = node;
+    let mut modifier = modifier;
+    loop {
+        let kind = rd32(c, node);
+        if kind.wrapping_sub(1) >= 0x21 {
+            return Ok(-1);
+        }
+        match kind {
+            1 => {
+                // A variable: compile its expression with the variable's modifier unless that
+                // says "default".
+                let m = rd32(c, node + PN_B);
+                let var = rd32(c, node + PN_A);
+                if m != MOD_NONE {
+                    modifier = m;
+                }
+                node = rd32(c, var + P_ENTRY_EXPR);
+            }
+            2 => {
+                let m = rd32(c, node + PN_B);
+                let channel = rd32(c, node + PN_A);
+                let m = if m == MOD_NONE { modifier } else { m };
+                let operand = gcall(c, PARSER_PAD_CHANNEL_OPERAND, [p, channel, m])?;
+                return emit_move(c, p, dst, code, cap, operand);
+            }
+            3 => {
+                let index = rd32(c, node + PN_A);
+                if rd32(c, dst) == u32::MAX {
+                    let operand = gcall(c, PARSER_BUILTIN_OPERAND, [p, index])?;
+                    wr32(c, dst, operand);
+                    return Ok(0);
+                }
+                if cap <= 0 {
+                    return emit_fail(c, p, ERR_OUT_OF_SPACE);
+                }
+                let word = with_op(rd32(c, code), 1);
+                wr32(c, code, word);
+                let word = word & 0xffff_f03f;
+                let dst_field = (rd32(c, dst) & 0x3f) << 6;
+                wr32(c, code, word | dst_field);
+                let index = rd32(c, node + PN_A);
+                let operand = gcall(c, PARSER_BUILTIN_OPERAND, [p, index])?;
+                let word = rd32(c, code);
+                let src_field = (operand & 0x3ff) << 12;
+                wr32(c, code, ((word & 0xffc0_0fff) | src_field) & 0x003f_ffff);
+                return Ok(1);
+            }
+            4 => return emit_constant(c, p, node, dst, code, cap),
+            5 => return emit_conditional(c, p, node, dst, code, cap, modifier),
+            6..=17 => {
+                return emit_op(
+                    c,
+                    PARSER_EMIT_BINARY_OP,
+                    p,
+                    node,
+                    dst,
+                    code,
+                    cap,
+                    kind - 2,
+                    modifier,
+                )
+            }
+            20..=23 => {
+                return emit_op(
+                    c,
+                    PARSER_EMIT_BINARY_OP,
+                    p,
+                    node,
+                    dst,
+                    code,
+                    cap,
+                    kind - 4,
+                    modifier,
+                )
+            }
+            24..=33 => {
+                return emit_op(
+                    c,
+                    PARSER_EMIT_UNARY_OP,
+                    p,
+                    node,
+                    dst,
+                    code,
+                    cap,
+                    kind - 4,
+                    modifier,
+                )
+            }
+            _ => {
+                // 18 and 19 (negate, not).
+                return emit_op(
+                    c,
+                    PARSER_EMIT_UNARY_OP,
+                    p,
+                    node,
+                    dst,
+                    code,
+                    cap,
+                    kind + 12,
+                    modifier,
+                );
+            }
+        }
+    }
+}
+
+/// Kind 4, a constant: take `*dst` from the pool when it is negative, then emit `load dst` and the
+/// float value (2 words).
+fn emit_constant(c: &mut Cpu, p: u32, node: u32, dst: u32, code: u32, cap: i32) -> R<i32> {
+    if (rd32(c, dst) as i32) < 0 {
+        let pool = p.wrapping_add(EMIT_POOL);
+        let count = rd32(c, pool + EMIT_POOL_COUNT) as i32;
+        if count > 0 {
+            let left = (count as u32).wrapping_sub(1);
+            wr32(c, pool + EMIT_POOL_COUNT, left);
+            let reg = rd32(c, pool.wrapping_add(left << 2) + EMIT_POOL_REGS);
+            wr32(c, dst, reg);
+        }
+        if (rd32(c, dst) as i32) < 0 {
+            return emit_fail(c, p, MSG_EMIT_NO_REGISTER);
+        }
+    }
+    if cap < 2 {
+        return emit_fail(c, p, ERR_OUT_OF_SPACE);
+    }
+    let word = rd32(c, code) & !0x3f;
+    wr32(c, code, word);
+    let dst_field = (rd32(c, dst) & 0x3f) << 6;
+    wr32(c, code, dst_field);
+    let value = rd32(c, node + PN_A);
+    wr32(c, code + 4, value);
+    Ok(2)
+}
+
+/// Kind 5, a conditional: compile the condition into a temporary (a scratch word), emit `jz cond,
+/// +n` (op 2) and give the temporary back, the `then` branch, `jmp +m` (op 3), the `else` branch;
+/// patch both offsets (16 bits, at `+2` of the jump).
+fn emit_conditional(
+    c: &mut Cpu,
+    p: u32,
+    node: u32,
+    dst: u32,
+    code: u32,
+    cap: i32,
+    modifier: u32,
+) -> R<i32> {
+    framed(c, 0x10, |c, cond_slot| {
+        let mut code = code;
+        let mut cap = cap;
+        wr32(c, cond_slot, u32::MAX);
+        let cond_node = rd32(c, node + PN_A);
+        c.g[T0][0] = sx(cap as u32);
+        c.g[T1][0] = sx(modifier);
+        let n1 = gcall(c, EMIT_NODE, [p, cond_node, cond_slot, code])? as i32;
+        if n1 < 0 {
+            return Ok(-1);
+        }
+        code = code.wrapping_add((n1 as u32) << 2);
+        cap = cap.wrapping_sub(n1);
+        if cap <= 0 {
+            return emit_fail(c, p, ERR_OUT_OF_SPACE);
+        }
+        // jz cond.
+        let jz = code;
+        let cond = rd32(c, cond_slot);
+        let word = rd32(c, jz);
+        let word = (with_op(word, 2) & 0xffff_003f) | ((cond & 0x3ff) << 6);
+        wr32(c, jz, word);
+        if cond < 0x40 {
+            // Give the condition's temporary back to the pool.
+            let pool = p.wrapping_add(EMIT_POOL);
+            let count = rd32(c, pool + EMIT_POOL_COUNT);
+            wr32(c, pool.wrapping_add(count << 2) + EMIT_POOL_REGS, cond);
+            wr32(c, pool + EMIT_POOL_COUNT, count.wrapping_add(1));
+        }
+        // The `then` branch after the jz.
+        cap = cap.wrapping_sub(1);
+        let then_node = rd32(c, node + PN_B);
+        c.g[T0][0] = sx(cap as u32);
+        c.g[T1][0] = sx(modifier);
+        let n2 = gcall(c, EMIT_NODE, [p, then_node, dst, jz.wrapping_add(4)])? as i32;
+        if n2 < 0 {
+            return Ok(-1);
+        }
+        let skip = n2.wrapping_add(1);
+        if skip > 0xffff {
+            return emit_fail(c, p, MSG_EMIT_BRANCH);
+        }
+        wr16(c, jz.wrapping_add(2), skip as u32);
+        let jmp = jz.wrapping_add((n2 as u32) << 2).wrapping_add(4);
+        cap = cap.wrapping_sub(n2);
+        if cap <= 0 {
+            return emit_fail(c, p, ERR_OUT_OF_SPACE);
+        }
+        // jmp, then the `else` branch.
+        let word = rd32(c, jmp);
+        wr32(c, jmp, with_op(word, 3) & 0xffff_003f);
+        let else_node = rd32(c, node + PN_C);
+        c.g[T0][0] = sx(cap.wrapping_sub(1) as u32);
+        c.g[T1][0] = sx(modifier);
+        let n3 = gcall(c, EMIT_NODE, [p, else_node, dst, jmp.wrapping_add(4)])? as i32;
+        if n3 < 0 {
+            return Ok(-1);
+        }
+        if n3 > 0xffff {
+            return emit_fail(c, p, MSG_EMIT_BRANCH);
+        }
+        wr16(c, jmp.wrapping_add(2), n3 as u32);
+        Ok(n1.wrapping_add(n2).wrapping_add(n3).wrapping_add(2))
+    })
+}
+
+// --- Adapters (second list). -----------------------------------------------------------------------
+
+fn a_ps2_pad_create(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ps2_pad_create(c, arg(c, 0), arg(c, 1) as i32);
+    done(c, ra, r);
+}
+
+fn a_ps2_pad_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ps2_pad_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done(c, ra, r);
+}
+
+fn a_ps2_pad_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ps2_pad_dtor(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_ps2pad_set_actuator(c: &mut Cpu) {
+    let strength = FpuF32(c.f[12]);
+    ps2pad_set_actuator(c, arg(c, 0), arg(c, 1), strength);
+    ret(c);
+}
+
+fn a_pad_device_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = pad_device_dtor(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_ai_fwd_diff_cache_ctor(c: &mut Cpu) {
+    let v = ai_fwd_diff_cache_ctor(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_ai_fwd_diff_cache_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ai_fwd_diff_cache_dtor(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_ps2_pad_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ps2_pad_update(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_input_vm_read_pad_channel(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_vm_read_pad_channel(c, arg(c, 0), arg(c, 1) as i32, arg(c, 2));
+    done_f(c, ra, r);
+}
+
+fn a_pad_queue_poll(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = pad_queue_poll(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_sce_pad_read(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = sce_pad_read(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done(c, ra, r);
+}
+
+fn a_sce_pad_get_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = sce_pad_get_state(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_lookup_builtin_name(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_lookup_builtin_name(c, arg(c, 1)).map(|v| v as u32);
+    done(c, ra, r);
+}
+
+fn a_next_token(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_next_token(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_parse_comparison(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_comparison(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_parse_additive(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_additive(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_parse_multiplicative(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_multiplicative(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_parse_unary(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_unary(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_emit_node(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_emit_node(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4) as i32,
+        arg(c, 5),
+    )
+    .map(|v| v as u32);
+    done(c, ra, r);
+}
+
+fn a_parse_statement(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_statement(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+// --- List n6-input-inputparse-3: the logical/conditional levels, the function parsers, the opcode
+// emitters, the preprocessor's driver and the pad queue's stop-all. ---------------------------------
+//
+// Same conventions as above. Every callee is a `gcall` by address (the old bodies call through
+// the call table): the typed bodies do not call each other. Where the old body left a stack
+// buffer for a register-level callee (`ProcessFile`'s stream and name, `Directive`'s word and
+// names, the emitters' operand slots) the typed one lays out the same buffer below `sp`
+// ([`framed`]). Not reproduced: cycle charges, event delivery on the loop back edges, the
+// callee-saved spills and the register garbage the old bodies left.
+
+/// `InputParser_ParseStatement`, `InputPreproc_ProcessFile`, `InputPreproc_ProcessText`,
+/// `InputPreproc_EmitLineMarker`, `InputPreproc_SkipLine`, `InputPreproc_SkipLineComment`,
+/// `InputPreproc_SkipBlockComment`, `InputPreproc_Directive`.
+const PARSER_PARSE_STATEMENT: u32 = 0x0032_30e0;
+const PARSER_PARSE_LOGICAL_OR: u32 = 0x0032_33b8;
+const PARSER_PARSE_LOGICAL_AND: u32 = 0x0032_3540;
+const PARSER_PARSE_COMPARISON: u32 = 0x0032_36d8;
+const PREPROC_PROCESS_FILE: u32 = 0x0032_6078;
+const PREPROC_PROCESS_TEXT: u32 = 0x0032_6150;
+const PREPROC_EMIT_LINE_MARKER: u32 = 0x0032_6430;
+const PREPROC_SKIP_LINE: u32 = 0x0032_6678;
+const PREPROC_SKIP_LINE_COMMENT: u32 = 0x0032_65c0;
+const PREPROC_SKIP_BLOCK_COMMENT: u32 = 0x0032_64b0;
+/// `PadDevice_StopActuators`.
+const PAD_DEVICE_STOP_ACTUATORS: u32 = 0x0032_6cf0;
+/// `strcmp`, `strrchr`, `strncpy`, `EAFile_LoadFileGetSizeEx(name, &size, 0)`.
+const STRCMP: u32 = 0x0041_65a8;
+const STRRCHR: u32 = 0x0041_acc0;
+const STRNCPY: u32 = 0x0041_6ce0;
+const EAFILE_LOAD: u32 = 0x003e_1a10;
+
+/// `"%s%s"` and `"include"`.
+const FMT_S_S: u32 = 0x004a_3fa0;
+const STR_INCLUDE: u32 = 0x004a_3fa8;
+
+/// "Expected ':' in expression", "Expected '(' ...", "Expected ',' ...", "Expected ')' ...".
+const MSG_COND_EXPECTED_COLON: u32 = 0x0048_dfa8;
+const MSG_FUNC_EXPECTED_LPAREN: u32 = 0x0048_e198;
+const MSG_FUNC_EXPECTED_COMMA: u32 = 0x0048_e1b8;
+const MSG_FUNC_EXPECTED_RPAREN: u32 = 0x0048_e0b8;
+/// The preprocessor's directive messages.
+const MSG_DIRECTIVE_EOF: u32 = 0x0048_e3f8;
+const MSG_DIRECTIVE_INCLUDE: u32 = 0x0048_e420;
+const MSG_DIRECTIVE_UNKNOWN: u32 = 0x0048_e440;
+
+/// Node kinds the levels build: the select node, `||` and `&&`.
+const PN_SELECT: u32 = 5;
+const PN_OR: u32 = 6;
+const PN_AND: u32 = 7;
+
+/// The gp-relative float literals of `ParseFunction2` (`atan2`'s quadrant constants: +pi,
+/// -pi, and the two half-pi results) and of `ParseFunction1` (`1 / 2pi`, `2pi`).
+const LIT2_PI: i32 = -0x2e34;
+const LIT2_PI_SUB: i32 = -0x2e30;
+const LIT2_HALF_PI_NEG: i32 = -0x2e3c;
+const LIT2_HALF_PI: i32 = -0x2e38;
+const LIT1_INV_TWO_PI: i32 = -0x2e2c;
+const LIT1_TWO_PI: i32 = -0x2e28;
+
+/// Is the constant node `node` (value at `+4`) equal to 0.0 on the FPU compare the parser uses?
+fn const_is_zero(c: &mut Cpu, node: u32) -> bool {
+    FpuF32(rd32(c, node + PN_A)).eq_s(FpuF32::ZERO)
+}
+
+/// `ParseNode* InputParser_ParseConditional(InputParser* p)` (0x323268): `cond ? a : b` over
+/// `ParseLogicalOr` (token 6 `?`, token 7 `:`); a constant condition picks its branch and frees the
+/// other, else a select node (kind 5: `+4` condition, `+8` then, `+0xc` else). 0 after a failure
+/// (the operands parsed so far are freed).
+pub fn input_parser_parse_conditional(c: &mut Cpu, p: u32) -> R<u32> {
+    let cond = gcall(c, PARSER_PARSE_LOGICAL_OR, [p])?;
+    if cond == 0 {
+        return Ok(0);
+    }
+    if rd32(c, p + P_TOKEN) != TOK_QUESTION {
+        return Ok(cond);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    let then = gcall(c, PARSER_PARSE_CONDITIONAL, [p])?;
+    if then == 0 {
+        gcall(c, PARSER_FREE_NODE, [p, cond])?;
+        return Ok(0);
+    }
+    if rd32(c, p + P_TOKEN) != TOK_COLON {
+        gcall(c, PARSER_ERROR, [p, MSG_COND_EXPECTED_COLON])?;
+        gcall(c, PARSER_FREE_NODE, [p, cond])?;
+        gcall(c, PARSER_FREE_NODE, [p, then])?;
+        return Ok(0);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    let other = gcall(c, PARSER_PARSE_CONDITIONAL, [p])?;
+    if other == 0 {
+        gcall(c, PARSER_FREE_NODE, [p, cond])?;
+        gcall(c, PARSER_FREE_NODE, [p, then])?;
+        return Ok(0);
+    }
+    if rd32(c, cond) == PN_CONST {
+        if !const_is_zero(c, cond) {
+            gcall(c, PARSER_FREE_NODE, [p, other])?;
+            return Ok(then);
+        }
+        gcall(c, PARSER_FREE_NODE, [p, then])?;
+        return Ok(other);
+    }
+    let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+    wr32(c, node + PN_A, cond);
+    wr32(c, node, PN_SELECT);
+    wr32(c, node + PN_B, then);
+    wr32(c, node + PN_C, other);
+    Ok(node)
+}
+
+/// `ParseNode* InputParser_ParseLogicalOr(InputParser* p)` (0x3233b8): `a || b ...` over
+/// `ParseLogicalAnd` (token 0xc, node kind 6). Once the chain is a non-zero constant it stays the
+/// constant 1.0 and later operands are freed; a zero constant operand disappears; a non-zero
+/// constant operand becomes the chain's 1.0.
+pub fn input_parser_parse_logical_or(c: &mut Cpu, p: u32) -> R<u32> {
+    let mut left = gcall(c, PARSER_PARSE_LOGICAL_AND, [p])?;
+    if left == 0 {
+        return Ok(0);
+    }
+    let mut truth = rd32(c, left) == PN_CONST && !const_is_zero(c, left);
+    while rd32(c, p + P_TOKEN) == TOK_OR {
+        gcall(c, PARSER_NEXT_TOKEN, [p])?;
+        let right = gcall(c, PARSER_PARSE_LOGICAL_AND, [p])?;
+        if right == 0 {
+            gcall(c, PARSER_FREE_NODE, [p, left])?;
+            return Ok(0);
+        }
+        if truth {
+            wr32(c, left + PN_A, FpuF32::ONE.0);
+            gcall(c, PARSER_FREE_NODE, [p, right])?;
+        } else if rd32(c, right) != PN_CONST {
+            if rd32(c, left) == PN_CONST {
+                gcall(c, PARSER_FREE_NODE, [p, left])?;
+                left = right;
+            } else {
+                let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+                wr32(c, node + PN_A, left);
+                wr32(c, node + PN_B, right);
+                left = node;
+                wr32(c, node, PN_OR);
+            }
+        } else if !const_is_zero(c, right) {
+            wr32(c, right + PN_A, FpuF32::ONE.0);
+            gcall(c, PARSER_FREE_NODE, [p, left])?;
+            left = right;
+            truth = true;
+        } else {
+            gcall(c, PARSER_FREE_NODE, [p, right])?;
+        }
+    }
+    Ok(left)
+}
+
+/// `ParseNode* InputParser_ParseLogicalAnd(InputParser* p)` (0x323540): `a && b ...` over
+/// `ParseComparison` (token 0xd, node kind 7). Once the chain is the constant 0 later operands are
+/// freed; a zero constant operand makes the chain that constant; a non-zero constant operand
+/// disappears (a constant left becomes 1.0).
+pub fn input_parser_parse_logical_and(c: &mut Cpu, p: u32) -> R<u32> {
+    let mut left = gcall(c, PARSER_PARSE_COMPARISON, [p])?;
+    if left == 0 {
+        return Ok(0);
+    }
+    let mut falsy = rd32(c, left) == PN_CONST && const_is_zero(c, left);
+    while rd32(c, p + P_TOKEN) == TOK_AND {
+        gcall(c, PARSER_NEXT_TOKEN, [p])?;
+        let right = gcall(c, PARSER_PARSE_COMPARISON, [p])?;
+        if right == 0 {
+            gcall(c, PARSER_FREE_NODE, [p, left])?;
+            return Ok(0);
+        }
+        if falsy {
+            gcall(c, PARSER_FREE_NODE, [p, right])?;
+        } else if rd32(c, right) != PN_CONST {
+            if rd32(c, left) == PN_CONST {
+                gcall(c, PARSER_FREE_NODE, [p, left])?;
+                left = right;
+            } else {
+                let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+                wr32(c, node + PN_A, left);
+                wr32(c, node + PN_B, right);
+                left = node;
+                wr32(c, node, PN_AND);
+            }
+        } else if const_is_zero(c, right) {
+            gcall(c, PARSER_FREE_NODE, [p, left])?;
+            left = right;
+            falsy = true;
+        } else {
+            gcall(c, PARSER_FREE_NODE, [p, right])?;
+            if rd32(c, left) == PN_CONST {
+                wr32(c, left + PN_A, FpuF32::ONE.0);
+            }
+        }
+    }
+    Ok(left)
+}
+
+/// `ParseNode* InputParser_ParseFunction2(InputParser* p, int op)` (0x324138): the `( a , b )` of
+/// a two-argument function; two constants fold for ops 0x15 min, 0x14 max, 0x16 pow
+/// (`exp(log(a) * b)`) and 0x17 atan2 (into `a`, `b` freed; any other op leaves `a` as it is),
+/// else a binary node `{op, a, b}`. An error is reported and frees the operands parsed so far
+/// (the second operand failing frees nothing, as the original). 0 after a failure.
+pub fn input_parser_parse_function_2(c: &mut Cpu, p: u32, op: u32) -> R<u32> {
+    if rd32(c, p + P_TOKEN) != TOK_OPEN {
+        gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_LPAREN])?;
+        return Ok(0);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    let a = gcall(c, PARSER_PARSE_CONDITIONAL, [p])?;
+    if a == 0 {
+        return Ok(0);
+    }
+    if rd32(c, p + P_TOKEN) != TOK_COMMA {
+        gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_COMMA])?;
+        gcall(c, PARSER_FREE_NODE, [p, a])?;
+        return Ok(0);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    let b = gcall(c, PARSER_PARSE_CONDITIONAL, [p])?;
+    if b == 0 {
+        return Ok(0);
+    }
+    if rd32(c, p + P_TOKEN) != TOK_CLOSE {
+        gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_RPAREN])?;
+        gcall(c, PARSER_FREE_NODE, [p, a])?;
+        gcall(c, PARSER_FREE_NODE, [p, b])?;
+        return Ok(0);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    if rd32(c, a) != PN_CONST || rd32(c, b) != PN_CONST {
+        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        wr32(c, node, op);
+        wr32(c, node + PN_A, a);
+        wr32(c, node + PN_B, b);
+        return Ok(node);
+    }
+    let av = FpuF32(rd32(c, a + PN_A));
+    let bv = FpuF32(rd32(c, b + PN_A));
+    let folded = match op {
+        // `min.s`/`max.s` of (b, a).
+        0x15 => Some(bv.min(av)),
+        0x14 => Some(bv.max(av)),
+        0x16 => {
+            let log = fcall(c, LOGF, av)?;
+            Some(fcall(c, EXPF, log * bv)?)
+        }
+        0x17 => Some(atan2_fold(c, av, bv)?),
+        _ => None,
+    };
+    if let Some(v) = folded {
+        wr32(c, a + PN_A, v.0);
+    }
+    gcall(c, PARSER_FREE_NODE, [p, b])?;
+    Ok(a)
+}
+
+/// `atan2(a, b)` as `ParseFunction2` folds it: `atan(a / b)` moved into the half plane of `b`
+/// (+pi when `b < 0` and `a > 0`, else -pi), +-pi/2 for `b == 0` (0 for `a == 0` too). `f12`
+/// is left as the original left it.
+fn atan2_fold(c: &mut Cpu, a: FpuF32, b: FpuF32) -> R<FpuF32> {
+    let zero = FpuF32::ZERO;
+    if !b.eq_s(zero) {
+        let mut t = fcall(c, MATH_ATAN, a.div(b))?;
+        c.f[12] = t.0;
+        if b.lt(zero) {
+            if zero.lt(a) {
+                t = t + gp_float(c, LIT2_PI);
+            } else {
+                t = t - gp_float(c, LIT2_PI_SUB);
+            }
+            c.f[12] = t.0;
+        }
+        Ok(t)
+    } else if a.eq_s(zero) {
+        Ok(a)
+    } else if !zero.le(a) {
+        Ok(gp_float(c, LIT2_HALF_PI_NEG))
+    } else {
+        Ok(gp_float(c, LIT2_HALF_PI))
+    }
+}
+
+/// `ParseNode* InputParser_ParseFunction1(InputParser* p, int op)` (0x324398): the `( expr )` of a
+/// one-argument function; a constant operand is folded in place for ops 0x18 atan, 0x19 sin,
+/// 0x1a cos, 0x1b exp, 0x1c log, 0x1d floor, 0x1e ceil, 0x1f abs, 0x20 sqrt and 0x21 (wrap into
+/// one period; any other op leaves the value), else a unary node `{op, a}`. 0 after a failure
+/// (a missing `)` frees the operand).
+pub fn input_parser_parse_function_1(c: &mut Cpu, p: u32, op: u32) -> R<u32> {
+    if rd32(c, p + P_TOKEN) != TOK_OPEN {
+        gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_LPAREN])?;
+        return Ok(0);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    let a = gcall(c, PARSER_PARSE_CONDITIONAL, [p])?;
+    if a == 0 {
+        return Ok(0);
+    }
+    if rd32(c, p + P_TOKEN) != TOK_CLOSE {
+        gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_RPAREN])?;
+        gcall(c, PARSER_FREE_NODE, [p, a])?;
+        return Ok(0);
+    }
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    if rd32(c, a) != PN_CONST {
+        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        wr32(c, node, op);
+        wr32(c, node + PN_A, a);
+        return Ok(node);
+    }
+    let v = FpuF32(rd32(c, a + PN_A));
+    let folded = match op {
+        0x18 => Some(fcall(c, MATH_ATAN, v)?),
+        0x19 => Some(fcall(c, MATH_SIN, v)?),
+        0x1a => Some(fcall(c, MATH_COS, v)?),
+        0x1b => Some(fcall(c, EXPF, v)?),
+        0x1c => Some(fcall(c, LOGF, v)?),
+        0x1d => {
+            let mut n = trunc(v);
+            if v.lt(n) {
+                n = n - FpuF32::ONE;
+            }
+            Some(n)
+        }
+        0x1e => {
+            let mut n = trunc(v);
+            if n.lt(v) {
+                n = n + FpuF32::ONE;
+            }
+            Some(n)
+        }
+        0x1f => Some(v.abs()),
+        0x20 => Some(v.sqrt()),
+        0x21 => {
+            // `v - floor(v / 2pi + 0.5) * 2pi`.
+            let half = FpuF32(0x3f00_0000);
+            let inv = gp_float(c, LIT1_INV_TWO_PI);
+            let scaled = v * inv + half;
+            let mut n = trunc(scaled);
+            if scaled.lt(n) {
+                n = n - FpuF32::ONE;
+            }
+            let two_pi = gp_float(c, LIT1_TWO_PI);
+            Some(v - n * two_pi)
+        }
+        _ => None,
+    };
+    if let Some(r) = folded {
+        wr32(c, a + PN_A, r.0);
+    }
+    Ok(a)
+}
+
+/// Give the temporary register `reg` back to the parser's pool (`list[count++] = reg`).
+fn emit_return_register(c: &mut Cpu, p: u32, reg: u32) {
+    let pool = p.wrapping_add(EMIT_POOL);
+    let count = rd32(c, pool + EMIT_POOL_COUNT);
+    wr32(c, pool.wrapping_add(count << 2) + EMIT_POOL_REGS, reg);
+    wr32(c, pool + EMIT_POOL_COUNT, count.wrapping_add(1));
+}
+
+/// Take the destination register from the pool when `*dst` is negative; fail (error reported) when
+/// none is left.
+fn emit_take_destination(c: &mut Cpu, p: u32, dst: u32) -> R<bool> {
+    if (rd32(c, dst) as i32) >= 0 {
+        return Ok(true);
+    }
+    let pool = p.wrapping_add(EMIT_POOL);
+    let count = rd32(c, pool + EMIT_POOL_COUNT) as i32;
+    if count > 0 {
+        let left = (count as u32).wrapping_sub(1);
+        wr32(c, pool + EMIT_POOL_COUNT, left);
+        let reg = rd32(c, pool.wrapping_add(left << 2) + EMIT_POOL_REGS);
+        wr32(c, dst, reg);
+    }
+    if (rd32(c, dst) as i32) < 0 {
+        gcall(c, PARSER_ERROR, [p, MSG_EMIT_NO_REGISTER])?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// `int InputParser_EmitBinaryOp(InputParser* p, ParseNode* node, int* dst, InputOp* code, int
+/// cap, int op, int modifier)` (0x324ec8): compile both operands (`node+4`, `node+8`) with
+/// `EmitNode` into their own result slots, return the slots that are temporaries (below 0x40) to
+/// the pool (the right one first), pick the destination register (`*dst`, from the pool when
+/// negative) and emit the word `op | dst << 6 | left << 12 | right << 22`. Returns the words
+/// written (the operands' and one more), -1 after an error or when no word is left.
+#[allow(clippy::too_many_arguments)]
+pub fn input_parser_emit_binary_op(
+    c: &mut Cpu,
+    p: u32,
+    node: u32,
+    dst: u32,
+    code: u32,
+    cap: i32,
+    op: u32,
+    modifier: u32,
+) -> R<i32> {
+    framed(c, 0x10, |c, slots| {
+        let (left, right) = (slots, slots.wrapping_add(4));
+        wr32(c, left, u32::MAX);
+        let lnode = rd32(c, node + PN_A);
+        c.g[T0][0] = sx(cap as u32);
+        c.g[T1][0] = sx(modifier);
+        let n1 = gcall(c, EMIT_NODE, [p, lnode, left, code])? as i32;
+        if n1 < 0 {
+            return Ok(-1);
+        }
+        let code2 = code.wrapping_add((n1 as u32) << 2);
+        let cap2 = cap.wrapping_sub(n1);
+        wr32(c, right, u32::MAX);
+        let rnode = rd32(c, node + PN_B);
+        c.g[T0][0] = sx(cap2 as u32);
+        c.g[T1][0] = sx(modifier);
+        let n2 = gcall(c, EMIT_NODE, [p, rnode, right, code2])? as i32;
+        if n2 < 0 {
+            return Ok(-1);
+        }
+        let code3 = code2.wrapping_add((n2 as u32) << 2);
+        let cap3 = cap2.wrapping_sub(n2);
+        let (lreg, rreg) = (rd32(c, left), rd32(c, right));
+        if rreg < 0x40 {
+            emit_return_register(c, p, rreg);
+        }
+        if lreg < 0x40 {
+            emit_return_register(c, p, lreg);
+        }
+        if !emit_take_destination(c, p, dst)? {
+            return Ok(-1);
+        }
+        if cap3 <= 0 {
+            gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
+            return Ok(-1);
+        }
+        let word = (rd32(c, code3) & !0x3f) | (op & 0x3f);
+        wr32(c, code3, word);
+        let word = word & 0xffff_f03f;
+        let word = word | ((rd32(c, dst) & 0x3f) << 6);
+        let word = word & 0xffc0_0fff;
+        let word = word | ((lreg & 0x3ff) << 12);
+        let word = word & 0x003f_ffff;
+        wr32(c, code3, word | (rreg << 22));
+        Ok(n1.wrapping_add(n2).wrapping_add(1))
+    })
+}
+
+/// `int InputParser_EmitUnaryOp(InputParser* p, ParseNode* node, int* dst, InputOp* code, int
+/// cap, int op, int modifier)` (0x3250d8): as the binary emitter for the one operand (`node+4`):
+/// the word is `op | dst << 6 | operand << 12`. Returns the words written, -1 after an error.
+#[allow(clippy::too_many_arguments)]
+pub fn input_parser_emit_unary_op(
+    c: &mut Cpu,
+    p: u32,
+    node: u32,
+    dst: u32,
+    code: u32,
+    cap: i32,
+    op: u32,
+    modifier: u32,
+) -> R<i32> {
+    framed(c, 0x10, |c, slot| {
+        wr32(c, slot, u32::MAX);
+        let operand = rd32(c, node + PN_A);
+        c.g[T0][0] = sx(cap as u32);
+        c.g[T1][0] = sx(modifier);
+        let n = gcall(c, EMIT_NODE, [p, operand, slot, code])? as i32;
+        if n < 0 {
+            return Ok(-1);
+        }
+        let code2 = code.wrapping_add((n as u32) << 2);
+        let cap2 = cap.wrapping_sub(n);
+        let reg = rd32(c, slot);
+        if reg < 0x40 {
+            emit_return_register(c, p, reg);
+        }
+        if !emit_take_destination(c, p, dst)? {
+            return Ok(-1);
+        }
+        if cap2 <= 0 {
+            gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
+            return Ok(-1);
+        }
+        let word = (rd32(c, code2) & !0x3f) | (op & 0x3f);
+        wr32(c, code2, word);
+        let word = word & 0xffff_f03f;
+        let word = word | ((rd32(c, dst) & 0x3f) << 6);
+        let word = word & 0xffc0_0fff;
+        let word = word | ((reg & 0x3ff) << 12);
+        wr32(c, code2, word & 0x003f_ffff);
+        Ok(n.wrapping_add(1))
+    })
+}
+
+/// `void InputParser_ParseAll(InputParser* p)` (0x323098): the first token, then statements until
+/// the token kind (`+0x98`) is 0 (the end of the input).
+pub fn input_parser_parse_all(c: &mut Cpu, p: u32) -> R<()> {
+    gcall(c, PARSER_NEXT_TOKEN, [p])?;
+    while rd32(c, p + P_TOKEN) != 0 {
+        gcall(c, PARSER_PARSE_STATEMENT, [p])?;
+    }
+    Ok(())
+}
+
+/// Space, tab or carriage return.
+fn pp_blank(ch: u32) -> bool {
+    ch == 0x20 || ch == 9 || ch == 0xd
+}
+
+/// `[A-Za-z]`.
+fn pp_alpha(ch: u32) -> bool {
+    ch.wrapping_sub(0x61) < 26 || ch.wrapping_sub(0x41) < 26
+}
+
+/// The current character as `lb` leaves it (the byte, sign-extended): what the original hands
+/// to `InputPreproc_Write`.
+fn pp_current_byte(c: &mut Cpu, p: u32) -> u32 {
+    c.lb(p.wrapping_add(PP_CHAR)) as u32
+}
+
+/// `bool InputPreproc_ProcessText(InputPreproc* p, Cursor* cur, a2, a3)` (0x326150): copy one source
+/// line to the output. Leading blanks are written through; `#` starts a directive, `//` a line
+/// comment, `/*` a block comment (each handled by its own function); any other character copies
+/// the rest of the line (counting the line at its newline). True while the current character
+/// is not the end of the input.
+pub fn input_preproc_process_text(c: &mut Cpu, p: u32, cur: u32, a2: u32, a3: u32) -> R<bool> {
+    while pp_blank(rd32(c, p + PP_CHAR)) {
+        let ch = pp_current_byte(c, p);
+        gcall(c, PREPROC_WRITE, [p, ch])?;
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        if (rd32(c, p + PP_CHAR) as i32) < 0 {
+            return Ok(false);
+        }
+    }
+    let ch = rd32(c, p + PP_CHAR);
+    let alive = |c: &mut Cpu| (rd32(c, p + PP_CHAR) as i32) >= 0;
+    if ch == b'#' as u32 {
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        gcall(c, PREPROC_DIRECTIVE, [p, cur, a2, a3])?;
+        return Ok(alive(c));
+    }
+    if ch == b'/' as u32 {
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        let next = rd32(c, p + PP_CHAR);
+        if next == b'/' as u32 {
+            gcall(c, PREPROC_SKIP_LINE_COMMENT, [p, cur, a2, a3])?;
+            return Ok(alive(c));
+        }
+        if next == b'*' as u32 {
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+            gcall(c, PREPROC_SKIP_BLOCK_COMMENT, [p, cur, a2, a3])?;
+            return Ok(alive(c));
+        }
+        gcall(c, PREPROC_WRITE, [p, b'/' as u32])?;
+    }
+    loop {
+        if (rd32(c, p + PP_CHAR) as i32) < 0 {
+            return Ok(false);
+        }
+        let ch = pp_current_byte(c, p);
+        gcall(c, PREPROC_WRITE, [p, ch])?;
+        if rd32(c, p + PP_CHAR) != NEWLINE {
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+            continue;
+        }
+        let line = rd32(c, cur + CUR_LINE).wrapping_add(1);
+        wr32(c, cur + CUR_LINE, line);
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        return Ok(alive(c));
+    }
+}
+
+/// `InputPreproc_Directive` (0x3266e8).
+const PREPROC_DIRECTIVE: u32 = 0x0032_66e8;
+
+/// `void InputPreproc_ProcessFile(InputPreproc* p, const char* path, const char* name)`
+/// (0x326078): load the file `path` + `name` (formatted `"%s%s"` into a work buffer), start its
+/// stream (`{base, size, cur, line = 1}`), read the first character, write the line marker,
+/// preprocess it line by line and free the loaded data.
+pub fn input_preproc_process_file(c: &mut Cpu, p: u32, path: u32, name: u32) -> R<()> {
+    framed(c, 0xb0, |c, buf| {
+        let stream = buf.wrapping_add(0xa0);
+        gcall(c, SPRINTF, [buf, FMT_S_S, path, name])?;
+        let data = gcall(c, EAFILE_LOAD, [buf, stream.wrapping_add(4), 0])?;
+        wr32(c, stream.wrapping_add(8), data);
+        wr32(c, stream.wrapping_add(0xc), 1);
+        wr32(c, stream, data);
+        gcall(c, PREPROC_NEXT_CHAR, [p, stream])?;
+        let line = rd32(c, stream.wrapping_add(0xc));
+        gcall(c, PREPROC_EMIT_LINE_MARKER, [p, line, buf])?;
+        while gcall(c, PREPROC_PROCESS_TEXT, [p, stream, path, name])? != 0 {}
+        let base = rd32(c, stream);
+        if base != 0 {
+            gcall(c, EA_MEM_FREE, [base])?;
+        }
+        Ok(())
+    })
+}
+
+/// Report a preprocessor error through the (empty) stub: `stub(p, cur, path, name, msg)`.
+fn directive_error(c: &mut Cpu, p: u32, cur: u32, path: u32, name: u32, msg: u32) -> R<()> {
+    c.g[T0][0] = sx(msg);
+    gcall(c, PREPROC_EMPTY_STUB, [p, cur, path, name])?;
+    Ok(())
+}
+
+/// A malformed include: report it and skip the rest of the line.
+fn directive_skip(c: &mut Cpu, p: u32, cur: u32, path: u32, name: u32, msg: u32) -> R<()> {
+    directive_error(c, p, cur, path, name, msg)?;
+    gcall(c, PREPROC_SKIP_LINE, [p, cur])?;
+    Ok(())
+}
+
+/// `void InputPreproc_Directive(InputPreproc* p, Cursor* cur, const char* path, const char* name)`
+/// (0x3266e8): a `#` directive (the `#` is consumed). Only `include "file"` is known: the file
+/// name (copied unchecked into a 160-byte buffer) is processed relative to `path`, then the line
+/// marker of the including file (`path` + `name`) is written back. Anything else is reported
+/// and the line skipped; the end of the input right after `#` is reported without a skip.
+pub fn input_preproc_directive(c: &mut Cpu, p: u32, cur: u32, path: u32, fname: u32) -> R<()> {
+    framed(c, 0x150, |c, sp| {
+        let word = sp;
+        let name = sp.wrapping_add(0x10);
+        let marker = sp.wrapping_add(0xb0);
+        while pp_blank(rd32(c, p + PP_CHAR)) {
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        }
+        if (rd32(c, p + PP_CHAR) as i32) <= 0 {
+            return directive_error(c, p, cur, path, fname, MSG_DIRECTIVE_EOF);
+        }
+        // The directive word: up to 15 letters.
+        let mut w = word;
+        while pp_alpha(rd32(c, p + PP_CHAR)) {
+            let b = c.lbu(p.wrapping_add(PP_CHAR));
+            c.sb(w, b);
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+            w = w.wrapping_add(1);
+            if (w.wrapping_sub(word) as i32) >= 15 {
+                break;
+            }
+        }
+        c.sb(w, 0);
+        if gcall(c, STRCMP, [word, STR_INCLUDE])? != 0 {
+            return directive_skip(c, p, cur, path, fname, MSG_DIRECTIVE_UNKNOWN);
+        }
+        while pp_blank(rd32(c, p + PP_CHAR)) {
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        }
+        if rd32(c, p + PP_CHAR) != b'"' as u32 {
+            return directive_skip(c, p, cur, path, fname, MSG_DIRECTIVE_INCLUDE);
+        }
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        // The file name up to the closing quote (not across a newline or the end of the input).
+        let mut n: u32 = 0;
+        while rd32(c, p + PP_CHAR) != b'"' as u32 {
+            let ch = rd32(c, p + PP_CHAR);
+            if (ch as i32) < 0 || ch == NEWLINE {
+                return directive_skip(c, p, cur, path, fname, MSG_DIRECTIVE_INCLUDE);
+            }
+            let b = c.lbu(p.wrapping_add(PP_CHAR));
+            c.sb(name.wrapping_add(n), b);
+            n = n.wrapping_add(1);
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        }
+        c.sb(name.wrapping_add(n), 0);
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        while pp_blank(rd32(c, p + PP_CHAR)) {
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        }
+        let ch = rd32(c, p + PP_CHAR);
+        if (ch as i32) >= 0 && ch != NEWLINE {
+            return directive_skip(c, p, cur, path, fname, MSG_DIRECTIVE_INCLUDE);
+        }
+        if ch == NEWLINE {
+            let line = rd32(c, cur + CUR_LINE).wrapping_add(1);
+            wr32(c, cur + CUR_LINE, line);
+        }
+        gcall(c, PREPROC_PROCESS_FILE, [p, path, name])?;
+        gcall(c, SPRINTF, [marker, FMT_S_S, path, fname])?;
+        let line = rd32(c, cur + CUR_LINE);
+        gcall(c, PREPROC_EMIT_LINE_MARKER, [p, line, marker])?;
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        Ok(())
+    })
+}
+
+/// `void InputPreproc_SkipBlockComment(InputPreproc* p, Cursor* cur, a2, a3)` (0x3264b0): skip a
+/// `/* ... */` comment whose opening has been consumed. A newline is written through (and counted
+/// in `cur`'s line, and a comment with a newline writes nothing for its end); the closing `*/`
+/// ends it, writing one space when no newline was seen. The end of the input first is reported
+/// through the stub.
+pub fn input_preproc_skip_block_comment(c: &mut Cpu, p: u32, cur: u32, a2: u32, a3: u32) -> R<()> {
+    let mut single = true;
+    let mut ch = rd32(c, p + PP_CHAR);
+    loop {
+        if ch == NEWLINE {
+            let line = rd32(c, cur + CUR_LINE).wrapping_add(1);
+            single = false;
+            wr32(c, cur + CUR_LINE, line);
+            let byte = pp_current_byte(c, p);
+            gcall(c, PREPROC_WRITE, [p, byte])?;
+        } else if ch == b'*' as u32 {
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+            ch = rd32(c, p + PP_CHAR);
+            if ch != b'/' as u32 {
+                continue;
+            }
+            gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+            if single {
+                gcall(c, PREPROC_WRITE, [p, 0x20])?;
+            }
+            return Ok(());
+        } else if (ch as i32) < 0 {
+            c.g[T0][0] = sx(EOF_MESSAGE);
+            gcall(c, PREPROC_EMPTY_STUB, [p, cur, a2, a3])?;
+            return Ok(());
+        }
+        gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
+        ch = rd32(c, p + PP_CHAR);
+    }
+}
+
+/// `void InputPreproc_EmptyStub(void)` (0x326a20): does nothing (the error report, compiled out).
+pub fn input_preproc_empty_stub() {}
+
+/// `char* InputPreproc_Run(InputPreproc* p, const char* path, int* size)` (0x325f48): reset the
+/// preprocessor (length 0, capacity 0x800, a fresh 0x800-byte output buffer), split `path` at its
+/// last `/` into the directory (empty without one) and the file name, run `ProcessFile` over
+/// them, copy the output to a buffer of exactly its length, free the work buffer, store the length
+/// in `*size` and return the copy.
+pub fn input_preproc_run(c: &mut Cpu, p: u32, path: u32, size_out: u32) -> R<u32> {
+    wr32(c, p + PP_LEN, 0);
+    wr32(c, p + PP_CAP, 0x800);
+    let work = gcall(c, OPERATOR_NEW_NAMED, [0x800, PP_TAG, 0, 0])?;
+    wr32(c, p + PP_BUF, work);
+    framed(c, 0x100, |c, sp| {
+        let file = sp.wrapping_add(0x80);
+        let slash = gcall(c, STRRCHR, [path, b'/' as u32])?;
+        let after = slash.wrapping_add(1);
+        if slash != 0 {
+            let dir_len = after.wrapping_sub(path);
+            gcall(c, STRNCPY, [sp, path, dir_len])?;
+            c.sb(sp.wrapping_add(dir_len), 0);
+            gcall(c, STRCPY, [file, after])?;
+        } else {
+            c.sb(sp, 0);
+            gcall(c, STRCPY, [file, path])?;
+        }
+        gcall(c, PREPROC_PROCESS_FILE, [p, sp, file])?;
+        Ok(())
+    })?;
+    let len = rd32(c, p + PP_LEN);
+    let copy = gcall(c, OPERATOR_NEW_NAMED, [len, path, 0x100, 0])?;
+    let work = rd32(c, p + PP_BUF);
+    let len = rd32(c, p + PP_LEN);
+    gcall(c, MEMCPY, [copy, work, len])?;
+    let work = rd32(c, p + PP_BUF);
+    if work != 0 {
+        gcall(c, EA_MEM_FREE, [work])?;
+    }
+    let len = rd32(c, p + PP_LEN);
+    wr32(c, size_out, len);
+    Ok(copy)
+}
+
+/// `void PadQueue_StopAllActuators(PadQueue* q)` (0x326ae0): stop the actuators of every pad
+/// device of the queue (the count, re-read after each call, at `+0x2ee8`; the device pointers
+/// from `+0x2eec`).
+pub fn pad_queue_stop_all_actuators(c: &mut Cpu, q: u32) -> R<()> {
+    let mut i: u32 = 0;
+    loop {
+        let count = rd32(c, q + PQ_PADS_LEN) as i32;
+        if (i as i32) >= count {
+            return Ok(());
+        }
+        let device = rd32(c, q + PQ_PADS + 4 * i);
+        gcall(c, PAD_DEVICE_STOP_ACTUATORS, [device])?;
+        i += 1;
+    }
+}
+
+/// `int PadDevice_GetNumActuators(PadDevice*)` (0x327800): no actuators.
+pub fn pad_device_get_num_actuators() -> u32 {
+    0
+}
+
+/// `void PadDevice_SetActuator(PadDevice*, int, float)` (0x327808): ignored.
+pub fn pad_device_set_actuator() {}
+
+/// `int PS2Pad_GetNumActuators(PS2Pad*)` (0x327738): two (small and big motor).
+pub fn ps2_pad_get_num_actuators() -> u32 {
+    2
+}
+
+// --- Adapters (third list). ------------------------------------------------------------------------
+
+fn a_parse_conditional(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_conditional(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_parse_logical_or(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_logical_or(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_parse_logical_and(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_logical_and(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+fn a_parse_function_2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_function_2(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_parse_function_1(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_function_1(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_emit_binary_op(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_emit_binary_op(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4) as i32,
+        arg(c, 5),
+        arg(c, 6),
+    )
+    .map(|v| v as u32);
+    done(c, ra, r);
+}
+
+fn a_emit_unary_op(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_emit_unary_op(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4) as i32,
+        arg(c, 5),
+        arg(c, 6),
+    )
+    .map(|v| v as u32);
+    done(c, ra, r);
+}
+
+fn a_parse_all(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_parser_parse_all(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_process_text(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r =
+        input_preproc_process_text(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)).map(|b| b as u32);
+    done(c, ra, r);
+}
+
+fn a_process_file(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_preproc_process_file(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_directive(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_preproc_directive(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_skip_block_comment(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_preproc_skip_block_comment(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_empty_stub(c: &mut Cpu) {
+    input_preproc_empty_stub();
+    ret(c);
+}
+
+fn a_run(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = input_preproc_run(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done(c, ra, r);
+}
+
+fn a_stop_all_actuators(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = pad_queue_stop_all_actuators(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_get_num_actuators(c: &mut Cpu) {
+    set_ret(c, pad_device_get_num_actuators());
+    ret(c);
+}
+
+fn a_set_actuator(c: &mut Cpu) {
+    pad_device_set_actuator();
+    ret(c);
+}
+
+fn a_ps2_pad_get_num_actuators(c: &mut Cpu) {
+    set_ret(c, ps2_pad_get_num_actuators());
+    ret(c);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0032_17d0, a_lookup_modifier, "InputParser_LookupModifier"),
+    (0x0032_1a40, a_find_identifier, "InputParser_FindIdentifier"),
+    (0x0032_1ad0, a_builtin_operand, "InputParser_BuiltinOperand"),
+    (
+        0x0032_1ad8,
+        a_pad_channel_operand,
+        "InputParser_PadChannelOperand",
+    ),
+    (
+        0x0032_45a8,
+        a_compile_identifier,
+        "InputParser_CompileIdentifier",
+    ),
+    (0x0032_5250, a_vm_init, "InputVM_Init"),
+    (0x0032_5260, a_vm_read_operand, "InputVM_ReadOperand"),
+    (0x0032_52e8, a_vm_get_reg_ptr, "InputVM_GetRegPtr"),
+    (0x0032_5430, a_vm_read_builtin, "InputVM_ReadBuiltin"),
+    (0x0032_5450, a_vm_execute, "InputVM_Execute"),
+    (
+        0x0032_6308,
+        a_preproc_write_string,
+        "InputPreproc_WriteString",
+    ),
+    (0x0032_6360, a_preproc_write, "InputPreproc_Write"),
+    (
+        0x0032_6430,
+        a_preproc_emit_line_marker,
+        "InputPreproc_EmitLineMarker",
+    ),
+    (0x0032_6478, a_preproc_next_char, "InputPreproc_NextChar"),
+    (
+        0x0032_65c0,
+        a_preproc_skip_line_comment,
+        "InputPreproc_SkipLineComment",
+    ),
+    (0x0032_6678, a_preproc_skip_line, "InputPreproc_SkipLine"),
+    (0x0032_6a28, a_pad_queue_init, "PadQueue_Init"),
+    (0x0032_6a68, a_pad_queue_shutdown, "PadQueue_Shutdown"),
+    (0x0032_6c60, a_pad_queue_flush, "PadQueue_Flush"),
+    (
+        0x0032_6cf0,
+        a_pad_device_stop_actuators,
+        "PadDevice_StopActuators",
+    ),
+    (0x0032_6d60, a_ps2_pad_create, "PS2Pad_Create"),
+    (0x0032_6df0, a_ps2_pad_ctor, "PS2Pad_ctor"),
+    (0x0032_6e50, a_ps2_pad_dtor, "PS2Pad_dtor"),
+    (0x0032_7740, a_ps2pad_set_actuator, "PS2Pad_SetActuator"),
+    (0x0032_77d0, a_pad_device_dtor, "PadDevice_dtor"),
+    (0x0032_7810, a_ai_fwd_diff_cache_ctor, "AIFwdDiffCache_ctor"),
+    (0x0032_7828, a_ai_fwd_diff_cache_dtor, "AIFwdDiffCache_dtor"),
+    (0x0032_6eb0, a_ps2_pad_update, "PS2Pad_Update"),
+    (
+        0x0032_52f8,
+        a_input_vm_read_pad_channel,
+        "InputVM_ReadPadChannel",
+    ),
+    (0x0032_6b88, a_pad_queue_poll, "PadQueue_Poll"),
+    (0x003f_fa58, a_sce_pad_read, "scePadRead"),
+    (0x003f_fbc0, a_sce_pad_get_state, "scePadGetState"),
+    (
+        0x0032_1880,
+        a_lookup_builtin_name,
+        "InputParser_LookupBuiltinName",
+    ),
+    (0x0032_1af0, a_next_token, "InputParser_NextToken"),
+    (
+        0x0032_36d8,
+        a_parse_comparison,
+        "InputParser_ParseComparison",
+    ),
+    (0x0032_3900, a_parse_additive, "InputParser_ParseAdditive"),
+    (
+        0x0032_3a68,
+        a_parse_multiplicative,
+        "InputParser_ParseMultiplicative",
+    ),
+    (0x0032_3bd8, a_parse_unary, "InputParser_ParseUnary"),
+    (0x0032_4678, a_emit_node, "InputParser_EmitNode"),
+    (0x0032_30e0, a_parse_statement, "InputParser_ParseStatement"),
+    (
+        0x0032_3268,
+        a_parse_conditional,
+        "InputParser_ParseConditional",
+    ),
+    (
+        0x0032_33b8,
+        a_parse_logical_or,
+        "InputParser_ParseLogicalOr",
+    ),
+    (
+        0x0032_3540,
+        a_parse_logical_and,
+        "InputParser_ParseLogicalAnd",
+    ),
+    (
+        0x0032_4138,
+        a_parse_function_2,
+        "InputParser_ParseFunction2",
+    ),
+    (
+        0x0032_4398,
+        a_parse_function_1,
+        "InputParser_ParseFunction1",
+    ),
+    (0x0032_4ec8, a_emit_binary_op, "InputParser_EmitBinaryOp"),
+    (0x0032_50d8, a_emit_unary_op, "InputParser_EmitUnaryOp"),
+    (0x0032_3098, a_parse_all, "InputParser_ParseAll"),
+    (0x0032_6150, a_process_text, "InputPreproc_ProcessText"),
+    (0x0032_6078, a_process_file, "InputPreproc_ProcessFile"),
+    (0x0032_66e8, a_directive, "InputPreproc_Directive"),
+    (
+        0x0032_64b0,
+        a_skip_block_comment,
+        "InputPreproc_SkipBlockComment",
+    ),
+    (0x0032_6a20, a_empty_stub, "InputPreproc_EmptyStub"),
+    (0x0032_5f48, a_run, "InputPreproc_Run"),
+    (
+        0x0032_6ae0,
+        a_stop_all_actuators,
+        "PadQueue_StopAllActuators",
+    ),
+    (
+        0x0032_7800,
+        a_get_num_actuators,
+        "PadDevice_GetNumActuators",
+    ),
+    (0x0032_7808, a_set_actuator, "PadDevice_SetActuator"),
+    (
+        0x0032_7738,
+        a_ps2_pad_get_num_actuators,
+        "PS2Pad_GetNumActuators",
+    ),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
+    use crate::difftest::{elf_image, Rng, DATA};
+
+    const SEEDS: u32 = 300;
+    /// Where the wrappers store `v0` / `f0`.
+    const RES: u32 = DATA + 0x6000;
+    /// The gate word of this file's fakes (armed by `arm`) and its magic; unique to this file.
+    const GATE: u32 = DATA + 0x3_f000;
+    const MAGIC: u32 = 0x1a9a_5e01;
+    /// The answers of the fakes: `operator new`, `PS2Pad_Create`, the node emitter's word
+    /// counts (by call index), the string `sprintf` writes.
+    const NEW_ANSWER: u32 = GATE + 0x4;
+    const CREATE_ANSWER: u32 = GATE + 0x8;
+    const COMPILE_N: u32 = GATE + 0xc;
+    const COMPILE_SCRIPT: u32 = GATE + 0x20;
+    const SPRINTF_TEXT: u32 = GATE + 0x100;
+    /// The stop-actuators count (answered by the map).
+    const ACT_COUNT: u32 = GATE + 0x10;
+    /// The fixtures' objects.
+    const PARSER: u32 = DATA + 0x1000;
+    const VM: u32 = DATA + 0x100;
+    const CODE: u32 = DATA + 0x400;
+    const PP: u32 = DATA + 0x200;
+    const CUR: u32 = DATA + 0x220;
+    const TEXT: u32 = DATA + 0x300;
+    const BUF: u32 = DATA + 0x4000;
+    const NEWMEM: u32 = DATA + 0x8000;
+    const OUT: u32 = DATA + 0xc000;
+    const QUEUE: u32 = DATA + 0x10000;
+    const VTABLE: u32 = DATA + 0x2000;
+    const DEVICE: u32 = DATA + 0x2100;
+    const NAME: u32 = DATA + 0x2200;
+    /// The vtable's fake targets (no table entry: the machine's `miss` hook answers).
+    const FAKE_DTOR: u32 = fakes::FAKE + 0x20;
+    const FAKE_COUNT: u32 = fakes::FAKE + 0x30;
+    const FAKE_SET: u32 = fakes::FAKE + 0x40;
+
+    macro_rules! store_v0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(RES, v);
+            }
+        };
+    }
+
+    macro_rules! store_f0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.f[0];
+                c.bus.write32(RES, v);
+            }
+        };
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn put_str(c: &mut Cpu, a: u32, s: &str) {
+        for (i, b) in s.bytes().enumerate() {
+            c.bus.write8(a + i as u32, b);
+        }
+        c.bus.write8(a + s.len() as u32, 0);
+    }
+
+    /// Argument registers as the compiled caller leaves 32-bit values (sign-extended).
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, v) in a.iter().enumerate() {
+            c.g[[A0, A1, A2, A3, T0, T1, T2, T3][i]][0] = sx(*v);
+        }
+    }
+
+    fn pick_of(r: &mut Rng, of: &[u32]) -> u32 {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    /// A float's bits: ordinary values, zeros, negatives, now and then arbitrary bits.
+    fn rf(r: &mut Rng) -> u32 {
+        const F: [f32; 14] = [
+            0.0, 0.5, 1.0, -1.0, 0.0078125, 3.5, 0.001, 100.0, -77.25, 127.0, 2.0, -2.5, 6.25,
+            1.5707964,
+        ];
+        if r.next_u32() % 9 == 0 {
+            r.next_u32()
+        } else {
+            F[(r.next_u32() % 14) as usize].to_bits()
+        }
+    }
+
+    fn run_with(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        map: fakes::MapFn,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x1a9a_0000 ^ entry as u64, 0);
+                c.pc = entry;
+                fix(c, &mut r, seed);
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        run_with(old, typed, entry, seeds, fakes::kernel_map, fix)
+    }
+
+    // --- Fake callees (gated by `GATE`: the real bodies run when it is off). ---------------------
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_new(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_new), ssx3_ee::s10::f_00317e30__generated);
+        }
+        let v = c.bus.read32(NEW_ANSWER);
+        answer(c, v);
+    }
+
+    fn fake_free(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_00317e98__generated);
+        }
+        answer(c, 0);
+    }
+
+    fn fake_create(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_create),
+                ssx3_ee::s10::f_00326d60__generated,
+            );
+        }
+        let v = c.bus.read32(CREATE_ANSWER);
+        answer(c, v);
+    }
+
+    fn fake_error(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_error),
+                ssx3_ee::s10::f_00321500__generated,
+            );
+        }
+        answer(c, 0);
+    }
+
+    /// The node emitter: the word counts of the script, by call index.
+    fn fake_emit(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_emit), ssx3_ee::s10::f_00324678__generated);
+        }
+        let n = c.bus.read32(COMPILE_N);
+        c.bus.write32(COMPILE_N, n + 1);
+        let v = c.bus.read32(COMPILE_SCRIPT + 4 * (n % 4));
+        answer(c, v);
+    }
+
+    /// `sprintf`: writes the fixture's text into the buffer (`a0`).
+    fn fake_sprintf(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_sprintf),
+                ssx3_ee::s15::f_00417828__generated,
+            );
+        }
+        let dst = c.g[A0][0] as u32;
+        let mut i = 0;
+        loop {
+            let b = c.bus.read8(SPRINTF_TEXT + i);
+            c.bus.write8(dst + i, b);
+            if b == 0 {
+                break;
+            }
+            i += 1;
+        }
+        answer(c, i);
+    }
+
+    /// Math fakes: `f0 = f12 ^ constant`.
+    fn fake_atan(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_atan), ssx3_ee::s10::f_0031c228__generated);
+        }
+        c.f[0] = c.f[12] ^ 0x11111111;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_sin(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_sin), ssx3_ee::s10::f_0031bf60__generated);
+        }
+        c.f[0] = c.f[12] ^ 0x22222222;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_cos(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_cos), ssx3_ee::s10::f_0031c040__generated);
+        }
+        c.f[0] = c.f[12] ^ 0x4444444;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_logf(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_logf), ssx3_ee::s15::f_0040da10__generated);
+        }
+        c.f[0] = c.f[12] ^ 0x5555555;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_expf(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_expf), ssx3_ee::s15::f_0040d758__generated);
+        }
+        c.f[0] = c.f[12] ^ 0x6666666;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The maths callees as fakes answering `f0` from `f12` (no nested soft-float calls).
+    fn arm_math(c: &mut Cpu) {
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 5] = [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C228),
+                fake_atan,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BF60),
+                fake_sin,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C040),
+                fake_cos,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
+                fake_logf,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
+                fake_expf,
+            ),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    /// Hook the fakes into the override slots (once per process) and gate them on for this
+    /// machine.
+    fn arm(c: &mut Cpu) {
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 6] = [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                fake_new,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_free,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326D60),
+                fake_create,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321500),
+                fake_error,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324678),
+                fake_emit,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                fake_sprintf,
+            ),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    // --- Parser lookups. ----------------------------------------------------------------------------
+
+    /// Each of the five names (the first four give 0..3, the fifth 4), in other letter case, and
+    /// names that are none of them (6).
+    #[test]
+    fn lookup_modifier_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_003217d0__generated);
+        store_v0!(t, a_lookup_modifier);
+        run(o, t, 0x0032_17d0, SEEDS, &|c, r, _| {
+            elf_image(c);
+            let name = match r.next_u32() % 4 {
+                0 | 1 => MODIFIER_NAMES[r.next_u32() as usize % 5],
+                2 => {
+                    // The same name, upper-cased.
+                    let src = MODIFIER_NAMES[r.next_u32() as usize % 5];
+                    let mut i = 0;
+                    loop {
+                        let b = c.bus.read8(src + i);
+                        c.bus.write8(NAME + i, b.to_ascii_uppercase());
+                        if b == 0 {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    NAME
+                }
+                _ => {
+                    put_str(c, NAME, ["zzz", "", "Jump2"][r.next_u32() as usize % 3]);
+                    NAME
+                }
+            };
+            let junk = r.next_u32();
+            args(c, &[junk, name]);
+        });
+    }
+
+    fn parser_fixture(c: &mut Cpu, r: &mut Rng) -> u32 {
+        const NAMES: [&str; 4] = ["jump", "Grind", "spin", "tuck"];
+        let count = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+        put32(c, PARSER + PARSER_BLOCK + PARSER_COUNT, count);
+        for i in 0..4u32 {
+            let e = PARSER + PARSER_ENTRIES + i * ENTRY_SIZE;
+            put_str(c, e, NAMES[i as usize]);
+            let v = r.next_u32();
+            put32(c, e + ENTRY_VALUE, v);
+        }
+        let name = ["JUMP", "grind", "SPIN", "tuck", "nope"][r.next_u32() as usize % 5];
+        put_str(c, NAME, name);
+        NAME
+    }
+
+    /// No, negative and positive counts; a hit at each entry (in other letter case), no hit.
+    #[test]
+    fn find_identifier_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00321a40__generated);
+        store_v0!(t, a_find_identifier);
+        run(o, t, 0x0032_1a40, SEEDS, &|c, r, _| {
+            elf_image(c);
+            let name = parser_fixture(c, r);
+            args(c, &[PARSER, name]);
+        });
+    }
+
+    #[test]
+    fn builtin_operand_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00321ad0__generated);
+        store_v0!(t, a_builtin_operand);
+        run(o, t, 0x0032_1ad0, 40, &|c, r, _| {
+            let (a, b) = (r.next_u32(), r.next_u32());
+            args(c, &[a, b]);
+        });
+    }
+
+    #[test]
+    fn pad_channel_operand_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00321ad8__generated);
+        store_v0!(t, a_pad_channel_operand);
+        run(o, t, 0x0032_1ad8, 60, &|c, r, _| {
+            let (a, b, d) = (
+                r.next_u32(),
+                pick_of(r, &[0, 1, 5, 0xffff_ffff]),
+                r.next_u32(),
+            );
+            args(c, &[a, b, d]);
+        });
+    }
+
+    /// An unknown name (the error, -1); a known one whose words fit, fill the room exactly
+    /// (error) or are more than the room (error); counts 0..4.
+    #[test]
+    fn compile_identifier_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_003245a8__generated);
+        store_v0!(t, a_compile_identifier);
+        run(o, t, 0x0032_45a8, 400, &|c, r, _| {
+            elf_image(c);
+            arm(c);
+            let name = parser_fixture(c, r);
+            for i in 0..4 {
+                let v = pick_of(r, &[0, 1, 2, 3, 4]);
+                put32(c, COMPILE_SCRIPT + 4 * i, v);
+            }
+            let room = pick_of(r, &[0, 1, 2, 3, 5, 8, 0xffff_ffff]);
+            let ctx = r.next_u32();
+            args(c, &[PARSER, name, OUT, room, ctx]);
+        });
+    }
+
+    // --- The VM. ----------------------------------------------------------------------------------
+
+    #[test]
+    fn vm_init_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00325250__generated);
+        store_v0!(t, a_vm_init);
+        run(o, t, 0x0032_5250, 40, &|c, r, _| {
+            let v = r.next_u32();
+            put32(c, VM, v);
+            args(c, &[VM]);
+        });
+    }
+
+    #[test]
+    fn vm_get_reg_ptr_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_003252e8__generated);
+        store_v0!(t, a_vm_get_reg_ptr);
+        run(o, t, 0x0032_52e8, 60, &|c, r, _| {
+            let (a, b) = (r.next_u32(), pick_of(r, &[0, 1, 63, 0x3ff, 0xffff_ffff]));
+            args(c, &[a, b]);
+        });
+    }
+
+    fn vm_fixture(c: &mut Cpu, r: &mut Rng) {
+        for i in 0..64 {
+            let v = rf(r);
+            put32(c, VM + VM_REGS + 4 * i, v);
+        }
+        for i in 0..32 {
+            let v = rf(r);
+            put32(c, VM + VM_BUILTINS + 4 * i, v);
+        }
+    }
+
+    /// Index 0 (0.0) and others.
+    #[test]
+    fn vm_read_builtin_boundary() {
+        store_f0!(o, ssx3_ee::s10::f_00325430__generated);
+        store_f0!(t, a_vm_read_builtin);
+        run(o, t, 0x0032_5430, 100, &|c, r, _| {
+            vm_fixture(c, r);
+            let idx = pick_of(r, &[0, 1, 2, 31, 5]);
+            args(c, &[VM, idx]);
+        });
+    }
+
+    /// Variables (first, last), builtins (first, last), pad channels (first, middle, last,
+    /// remainders 0..5), ids just past the end, and negative ids.
+    #[test]
+    fn vm_read_operand_boundary() {
+        store_f0!(o, ssx3_ee::s10::f_00325260__generated);
+        store_f0!(t, a_vm_read_operand);
+        run(o, t, 0x0032_5260, 400, &|c, r, _| {
+            elf_image(c);
+            vm_fixture(c, r);
+            const IDS: [u32; 22] = [
+                0,
+                5,
+                0x3f,
+                0x40,
+                0x41,
+                0x5f,
+                0x60,
+                0x61,
+                0x65,
+                0x66,
+                0x100,
+                0x3fb,
+                0x3fc,
+                0x3fd,
+                0xffff_ffff,
+                0x8000_0000,
+                0x7fff_ffff,
+                0x37f,
+                0x20,
+                0x62,
+                0x6a,
+                0x400,
+            ];
+            args(c, &[VM, pick_of(r, &IDS)]);
+        });
+    }
+
+    /// One instruction word.
+    fn ins(op: u32, d: u32, a: u32, b: u32) -> u32 {
+        op | (d & 0x3f) << 6 | (a & 0x3ff) << 12 | (b & 0x3ff) << 22
+    }
+
+    /// A random program of up to eight instructions over a few variables, builtins and a pad
+    /// channel, followed by stops: every opcode, the skips (short), the literal load, opcodes
+    /// above the stop (nothing).
+    fn program(c: &mut Cpu, r: &mut Rng) {
+        const OPS: [u32; 34] = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 33, 0x3f,
+        ];
+        const IDS: [u32; 10] = [0, 1, 2, 3, 0x40, 0x41, 0x61, 0x3fc, 4, 5];
+        for i in 0..64 {
+            put32(c, CODE + 4 * i, OP_STOP);
+        }
+        let n = 1 + r.next_u32() % 8;
+        let mut at = CODE;
+        for _ in 0..n {
+            let op = pick_of(r, &OPS);
+            let (d, a, b) = (
+                pick_of(r, &[0, 1, 2, 3, 4, 5]),
+                pick_of(r, &IDS),
+                pick_of(r, &IDS),
+            );
+            let w = match op {
+                2 | 3 => op | (pick_of(r, &IDS) & 0x3ff) << 6 | (r.next_u32() % 4) << 16,
+                _ => ins(op, d, a, b),
+            };
+            put32(c, at, w);
+            at += 4;
+            if op == 0 {
+                let v = rf(r);
+                put32(c, at, v);
+                at += 4;
+            }
+        }
+    }
+
+    /// Random programs with the real operand, register and maths callees on both sides; the result
+    /// is operand 0 (the stored float).
+    #[test]
+    fn vm_execute_boundary() {
+        store_f0!(o, ssx3_ee::s10::f_00325450__generated);
+        store_f0!(t, a_vm_execute);
+        run(o, t, 0x0032_5450, 600, &|c, r, _| {
+            elf_image(c);
+            // Stack words the nested soft-float code reads but never writes: zero them, so the
+            // two frame layouts read the same thing.
+            for w in 0..0x800 {
+                c.bus.write32(crate::difftest::SP - 0x2000 + 4 * w, 0);
+            }
+            arm_math(c);
+            vm_fixture(c, r);
+            program(c, r);
+            let arg1 = r.next_u32();
+            args(c, &[VM, arg1, CODE]);
+        });
+    }
+
+    // --- The preprocessor. ----------------------------------------------------------------------
+
+    /// The output buffer with room (append), full with capacity 0 (no free), 4, 0x40, 0x400 and
+    /// 0x1000 (grown, copied, freed); characters including negative ones.
+    #[test]
+    fn preproc_write_boundary() {
+        run(
+            ssx3_ee::s10::f_00326360__generated,
+            a_preproc_write,
+            0x0032_6360,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                put32(c, NEW_ANSWER, NEWMEM);
+                let cap = pick_of(r, &[0, 4, 0x40, 0x400, 0x1000]);
+                let len = if cap > 0 && r.next_u32() % 3 == 0 {
+                    pick_of(r, &[0, 1, 3]).min(cap - 1)
+                } else {
+                    cap
+                };
+                put32(c, PP + PP_LEN, len);
+                put32(c, PP + PP_CAP, cap);
+                put32(c, PP + PP_BUF, if cap == 0 { 0 } else { BUF });
+                for i in 0..(cap / 4) {
+                    let v = r.next_u32();
+                    put32(c, BUF + 4 * i, v);
+                }
+                args(
+                    c,
+                    &[PP, pick_of(r, &[0x41, 0x0a, 0x80, 0xff, 0x1234_5678, 0])],
+                );
+            },
+        );
+    }
+
+    /// The empty string, a short one, and one with a character above 0x7f.
+    #[test]
+    fn preproc_write_string_boundary() {
+        run(
+            ssx3_ee::s10::f_00326308__generated,
+            a_preproc_write_string,
+            0x0032_6308,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                put32(c, NEW_ANSWER, NEWMEM);
+                let cap = pick_of(r, &[0, 2, 0x400]);
+                put32(c, PP + PP_LEN, 0);
+                put32(c, PP + PP_CAP, cap);
+                put32(c, PP + PP_BUF, if cap == 0 { 0 } else { BUF });
+                let s = ["", "ab", "x y\n"][r.next_u32() as usize % 3];
+                put_str(c, TEXT, s);
+                if r.next_u32() % 4 == 0 {
+                    c.bus.write8(TEXT, 0xe9);
+                    c.bus.write8(TEXT + 1, 0);
+                }
+                args(c, &[PP, TEXT]);
+            },
+        );
+    }
+
+    /// The marker text written through the real `WriteString` and `Write`.
+    #[test]
+    fn preproc_emit_line_marker_boundary() {
+        run(
+            ssx3_ee::s10::f_00326430__generated,
+            a_preproc_emit_line_marker,
+            0x0032_6430,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                put32(c, NEW_ANSWER, NEWMEM);
+                let cap = pick_of(r, &[0, 2, 0x400]);
+                put32(c, PP + PP_LEN, 0);
+                put32(c, PP + PP_CAP, cap);
+                put32(c, PP + PP_BUF, if cap == 0 { 0 } else { BUF });
+                put_str(
+                    c,
+                    SPRINTF_TEXT,
+                    ["# 3 \"a\"", "", "#"][r.next_u32() as usize % 3],
+                );
+                args(c, &[PP, r.next_u32() % 100, TEXT]);
+            },
+        );
+    }
+
+    /// The cursor over `text`: the start, the length, the read pointer (inside or at the end).
+    fn cursor_fixture(c: &mut Cpu, r: &mut Rng, text: &str) {
+        put_str(c, TEXT, text);
+        let len = text.len() as u32;
+        put32(c, CUR + CUR_START, TEXT);
+        put32(c, CUR + CUR_LEN, len);
+        let at = TEXT + r.next_u32() % (len + 1);
+        put32(c, CUR + CUR_PTR, at);
+        let line = r.next_u32() % 50;
+        put32(c, CUR + CUR_LINE, line);
+        let ch = pick_of(r, &[0x41, 0xa, 0xffff_ffff, 0, 0x7f]);
+        put32(c, PP + PP_CHAR, ch);
+    }
+
+    /// A byte inside, a byte at the end (-1), a high byte.
+    #[test]
+    fn preproc_next_char_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00326478__generated);
+        store_v0!(t, a_preproc_next_char);
+        run(o, t, 0x0032_6478, SEEDS, &|c, r, _| {
+            let text = ["", "a", "ab\n", "x", "hello"][r.next_u32() as usize % 5];
+            cursor_fixture(c, r, text);
+            if r.next_u32() % 4 == 0 && !text.is_empty() {
+                c.bus.write8(TEXT, 0xe9);
+            }
+            args(c, &[PP, CUR]);
+        });
+    }
+
+    /// The comment running to a newline, ending at the end of the input (the stub), already at a
+    /// newline or at the end (the current character).
+    #[test]
+    fn preproc_skip_line_comment_boundary() {
+        run(
+            ssx3_ee::s10::f_003265c0__generated,
+            a_preproc_skip_line_comment,
+            0x0032_65c0,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                put32(c, NEW_ANSWER, NEWMEM);
+                put32(c, PP + PP_LEN, 0);
+                put32(c, PP + PP_CAP, 0x400);
+                put32(c, PP + PP_BUF, BUF);
+                let text =
+                    ["", "x", "abc\nd", "\n", "ab\ncd\n", "no newline"][r.next_u32() as usize % 6];
+                cursor_fixture(c, r, text);
+                let (a, b) = (r.next_u32(), r.next_u32());
+                args(c, &[PP, CUR, a, b]);
+            },
+        );
+    }
+
+    #[test]
+    fn preproc_skip_line_boundary() {
+        run(
+            ssx3_ee::s10::f_00326678__generated,
+            a_preproc_skip_line,
+            0x0032_6678,
+            SEEDS,
+            &|c, r, _| {
+                let text =
+                    ["", "x", "abc\nd", "\n", "ab\ncd\n", "no newline"][r.next_u32() as usize % 6];
+                cursor_fixture(c, r, text);
+                args(c, &[PP, CUR]);
+            },
+        );
+    }
+
+    // --- The pad queue. -------------------------------------------------------------------------
+
+    /// Any number of pads created.
+    #[test]
+    fn pad_queue_init_boundary() {
+        run(
+            ssx3_ee::s10::f_00326a28__generated,
+            a_pad_queue_init,
+            0x0032_6a28,
+            60,
+            &|c, r, _| {
+                arm(c);
+                put32(c, CREATE_ANSWER, pick_of(r, &[0, 1, 2, 4, 0xffff_ffff]));
+                let (a, b) = (r.next_u32(), r.next_u32());
+                put32(c, QUEUE + PQ_COUNT, a);
+                put32(c, QUEUE + PQ_CURSOR, b);
+                args(c, &[QUEUE]);
+            },
+        );
+    }
+
+    /// No pads, negative, one and several; null entries are skipped; the destructors answer.
+    #[test]
+    fn pad_queue_shutdown_boundary() {
+        run(
+            ssx3_ee::s10::f_00326a68__generated,
+            a_pad_queue_shutdown,
+            0x0032_6a68,
+            SEEDS,
+            &|c, r, _| {
+                let n = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+                put32(c, QUEUE + PQ_PADS_LEN, n);
+                for i in 0..4 {
+                    let pad = if r.next_u32() % 4 == 0 {
+                        0
+                    } else {
+                        DEVICE + 0x40 * i
+                    };
+                    put32(c, QUEUE + PQ_PADS + 4 * i, pad);
+                    if pad != 0 {
+                        // The pad's vtable: a destructor with a `this` adjustment.
+                        put32(c, pad, VTABLE);
+                    }
+                }
+                let delta = pick_of(r, &[0, 4, 0xfffc]);
+                c.bus.write16(VTABLE + VT_DTOR_DELTA, delta as u16);
+                put32(c, VTABLE + VT_DTOR_FN, FAKE_DTOR);
+                args(c, &[QUEUE]);
+            },
+        );
+    }
+
+    /// Cursors and counts from 0..29 (the wrap), and arbitrary words.
+    #[test]
+    fn pad_queue_flush_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00326c60__generated);
+        store_v0!(t, a_pad_queue_flush);
+        run(o, t, 0x0032_6c60, SEEDS, &|c, r, _| {
+            let (cursor, count) = if r.next_u32() % 3 == 0 {
+                (r.next_u32(), r.next_u32())
+            } else {
+                (r.next_u32() % 30, r.next_u32() % 30)
+            };
+            put32(c, QUEUE + PQ_CURSOR, cursor);
+            put32(c, QUEUE + PQ_COUNT, count);
+            args(c, &[QUEUE]);
+        });
+    }
+
+    /// The count answers from the fixture (0..3 and negative): no setter call, one, several.
+    fn stop_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == FAKE_COUNT {
+            let n = c.bus.read32(ACT_COUNT);
+            // As `lw` leaves it: sign-extended (the old body compares the whole register).
+            return Map::AsWith(*r, n as i32 as i64 as u64);
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    #[test]
+    fn pad_device_stop_actuators_boundary() {
+        run_with(
+            ssx3_ee::s10::f_00326cf0__generated,
+            a_pad_device_stop_actuators,
+            0x0032_6cf0,
+            SEEDS,
+            stop_map,
+            &|c, r, _| {
+                put32(c, ACT_COUNT, pick_of(r, &[0, 1, 2, 3, 0xffff_ffff]));
+                put32(c, DEVICE, VTABLE);
+                c.bus
+                    .write16(VTABLE + VT_COUNT_DELTA, pick_of(r, &[0, 8, 0xfff8]) as u16);
+                put32(c, VTABLE + VT_COUNT_FN, FAKE_COUNT);
+                c.bus
+                    .write16(VTABLE + VT_SET_DELTA, pick_of(r, &[0, 4, 0xfffc]) as u16);
+                put32(c, VTABLE + VT_SET_FN, FAKE_SET);
+                args(c, &[DEVICE]);
+            },
+        );
+    }
+
+    // ===== List n6-input-inputparse-2. =====
+    //
+    // The second list's fakes are gated by their own word (`GATE2`, armed by `arm2`) so the first
+    // list's `arm` fakes (same override slots, `GATE`) never see this list's machines.
+
+    const GATE2: u32 = DATA + 0x3_f800;
+    const MAGIC2: u32 = 0x2b2b_0002;
+    /// Per-fake call counters and answer rows (8 words each, by call index).
+    const G2_COUNT: u32 = GATE2 + 0x10;
+    const G2_ANS: u32 = GATE2 + 0x200;
+    /// The token script of the `NextToken` fake (16 words) and its position.
+    const G2_TOK: u32 = GATE2 + 0x1000;
+    const G2_TOK_IDX: u32 = GATE2 + 0x1040;
+    const G2_POOL_IDX: u32 = GATE2 + 0x1044;
+    /// The `EmitNode` fake's "write `*dst`" flag and values.
+    const G2_EMIT_DST: u32 = GATE2 + 0x1048;
+    /// What the `sscanf` fake stores.
+    const G2_SSCANF: u32 = GATE2 + 0x1060;
+    /// The pad packet the `scePadRead` fake writes (0x20 bytes).
+    const G2_PACKET: u32 = GATE2 + 0x1080;
+
+    /// The fixtures of this list: a parser (the tokenizer is its head), the fake `AllocNode` pool,
+    /// the nodes, the identifier entries, the lexer's text, a pad, libpad's DMA buffer.
+    const PP2: u32 = DATA + 0x5_0000;
+    const NODE_POOL: u32 = DATA + 0x7_0000;
+    const NODES: u32 = DATA + 0x7_1000;
+    const ENTRIES: u32 = DATA + 0x7_2000;
+    const SRC: u32 = DATA + 0x7_3000;
+    const PADO: u32 = DATA + 0x7_4000;
+    const DMA: u32 = DATA + 0x7_5000;
+    const UPD_OUT: u32 = DATA + 0x7_6000;
+    const CODEB: u32 = DATA + 0x7_7000;
+    const DSTW: u32 = DATA + 0x7_8000;
+    const LIST: u32 = DATA + 0x7_4800;
+    const PAD_OUT: u32 = DATA + 0x7_9000;
+    const FAKE_READ: u32 = fakes::FAKE + 0x50;
+
+    macro_rules! fake2 {
+        ($name:ident, $gen:path, $body:expr) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE2) != MAGIC2 {
+                    return fall_back(c, prev_cell($name), $gen);
+                }
+                ($body)(c);
+            }
+        };
+    }
+
+    /// Answer the next word of fake `k`'s row.
+    fn scripted(c: &mut Cpu, k: u32) {
+        let n = c.bus.read32(G2_COUNT + 4 * k);
+        c.bus.write32(G2_COUNT + 4 * k, n + 1);
+        let v = c.bus.read32(G2_ANS + 0x20 * k + 4 * (n % 8));
+        answer(c, v);
+    }
+
+    /// `NextToken`: the next token of the script into the parser's token word.
+    fn fake_next_token_body(c: &mut Cpu) {
+        let p = c.g[A0][0] as u32;
+        let k = c.bus.read32(G2_TOK_IDX);
+        c.bus.write32(G2_TOK_IDX, k + 1);
+        let t = c.bus.read32(G2_TOK + 4 * k.min(15));
+        c.bus.write32(p + P_TOKEN, t);
+        answer(c, 0);
+    }
+
+    /// `AllocNode`: a zeroed node from a pool.
+    fn fake_alloc_node_body(c: &mut Cpu) {
+        let i = c.bus.read32(G2_POOL_IDX);
+        c.bus.write32(G2_POOL_IDX, i + 1);
+        let node = NODE_POOL + 16 * (i % 64);
+        for w in 0..4 {
+            c.bus.write32(node + 4 * w, 0);
+        }
+        answer(c, node);
+    }
+
+    /// `EmitNode` (the recursion): the scripted word count, and `*dst` written from the fixture
+    /// when it asks for it.
+    fn fake_emit_node_body(c: &mut Cpu) {
+        let dst = c.g[A2][0] as u32;
+        let n = c.bus.read32(G2_COUNT + 4 * F2_EMIT_NODE);
+        c.bus.write32(G2_COUNT + 4 * F2_EMIT_NODE, n + 1);
+        let v = c.bus.read32(G2_ANS + 0x20 * F2_EMIT_NODE + 4 * (n % 8));
+        if c.bus.read32(G2_EMIT_DST) != 0 {
+            let w = c.bus.read32(G2_EMIT_DST + 4 + 4 * (n % 4));
+            c.bus.write32(dst, w);
+        }
+        answer(c, v);
+    }
+
+    fn fake_sscanf_body(c: &mut Cpu) {
+        let dst = c.g[A2][0] as u32;
+        let v = c.bus.read32(G2_SSCANF);
+        c.bus.write32(dst, v);
+        answer(c, 1);
+    }
+
+    /// `memcpy(dst, src, n)`: at most 0x100 bytes.
+    fn fake_memcpy_body(c: &mut Cpu) {
+        let (d, s, n) = (
+            c.g[A0][0] as u32,
+            c.g[A1][0] as u32,
+            (c.g[A2][0] as u32).min(0x100),
+        );
+        for i in 0..n {
+            let b = c.bus.read8(s + i);
+            c.bus.write8(d + i, b);
+        }
+        answer(c, d);
+    }
+
+    /// `scePadRead(port, slot, data)`: the fixture's packet into `data`, the scripted length.
+    fn fake_pad_read_body(c: &mut Cpu) {
+        let d = c.g[A2][0] as u32;
+        for i in 0..0x20 {
+            let b = c.bus.read8(G2_PACKET + i);
+            c.bus.write8(d + i, b);
+        }
+        scripted(c, F2_PAD_READ);
+    }
+
+    fn fill_script(c: &mut Cpu, r: &mut Rng, k: u32, of: &[u32]) {
+        for i in 0..8 {
+            let v = pick_of(r, of);
+            put32(c, G2_ANS + 0x20 * k + 4 * i, v);
+        }
+    }
+
+    /// The token script: `of` for the first words, ending in 0 (end of file) so loops end.
+    fn fill_tokens(c: &mut Cpu, r: &mut Rng, of: &[u32]) {
+        for i in 0..15 {
+            let v = pick_of(r, of);
+            put32(c, G2_TOK + 4 * i, v);
+        }
+        put32(c, G2_TOK + 4 * 15, 0);
+    }
+
+    fn mk_node(c: &mut Cpu, at: u32, kind: u32, a: u32, b: u32, d: u32) {
+        put32(c, at, kind);
+        put32(c, at + 4, a);
+        put32(c, at + 8, b);
+        put32(c, at + 12, d);
+    }
+
+    /// Eight nodes at `NODES`: constants (kind 4, a random float) and other kinds.
+    fn node_fixture(c: &mut Cpu, r: &mut Rng) {
+        for i in 0..8 {
+            let at = NODES + 16 * i;
+            if i % 2 == 0 {
+                let v = rf(r);
+                mk_node(c, at, 4, v, 0, 0);
+            } else {
+                let (a, b) = (r.next_u32(), r.next_u32());
+                mk_node(c, at, pick_of(r, &[1, 2, 8, 0xe, 0x10]), a, b, 0);
+            }
+        }
+    }
+
+    fn node_ptrs(of: &[u32]) -> Vec<u32> {
+        of.iter().map(|i| NODES + 16 * i).collect()
+    }
+
+    // ===== List n6-input-inputparse-2: gated fakes (gate word `GATE2`). =====
+
+    const F2_ALLOC_NAMED: u32 = 0;
+    const F2_FREE: u32 = 1;
+    const F2_DELETE: u32 = 2;
+    const F2_CTOR: u32 = 3;
+    const F2_ERROR: u32 = 4;
+    const F2_LOOKUP_BUTTON: u32 = 5;
+    const F2_LOOKUP_MODIFIER: u32 = 6;
+    const F2_LOOKUP_BUILTIN: u32 = 7;
+    const F2_FIND_IDENTIFIER: u32 = 8;
+    const F2_PARSE_CONDITIONAL: u32 = 9;
+    const F2_PARSE_ADDITIVE: u32 = 10;
+    const F2_PARSE_MULT: u32 = 11;
+    const F2_PARSE_UNARY: u32 = 12;
+    const F2_PARSE_FUNC2: u32 = 13;
+    const F2_PARSE_FUNC1: u32 = 14;
+    const F2_EMIT_BINARY: u32 = 15;
+    const F2_EMIT_UNARY: u32 = 16;
+    const F2_SKIP_STATEMENT: u32 = 17;
+    const F2_FREE_NODE: u32 = 18;
+    const F2_EMIT_NODE: u32 = 21;
+    const F2_PORT_CLOSE: u32 = 22;
+    const F2_STRCPY: u32 = 23;
+    const F2_DINTR: u32 = 25;
+    const F2_EINTR: u32 = 26;
+    const F2_DMA_BUFFER: u32 = 27;
+    const F2_PORT_OPEN: u32 = 29;
+    const F2_GET_STATE: u32 = 30;
+    const F2_GET_REQ_STATE: u32 = 31;
+    const F2_INFO_ACT: u32 = 32;
+    const F2_INFO_MODE: u32 = 33;
+    const F2_SET_MAIN_MODE: u32 = 34;
+    const F2_SET_ACT_DIRECT: u32 = 35;
+    const F2_SET_ACT_ALIGN: u32 = 36;
+    const F2_INFO_PRESS_MODE: u32 = 37;
+    const F2_ENTER_PRESS_MODE: u32 = 38;
+    const F2_PAD_READ: u32 = 39;
+
+    fake2!(
+        f2_alloc_named,
+        ssx3_ee::s10::f_00317d70__generated,
+        |c: &mut Cpu| scripted(c, F2_ALLOC_NAMED)
+    );
+    fake2!(
+        f2_free,
+        ssx3_ee::s10::f_00317e98__generated,
+        |c: &mut Cpu| scripted(c, F2_FREE)
+    );
+    fake2!(
+        f2_delete,
+        ssx3_ee::s10::f_00317e50__generated,
+        |c: &mut Cpu| scripted(c, F2_DELETE)
+    );
+    fake2!(
+        f2_ctor,
+        ssx3_ee::s10::f_00326df0__generated,
+        |c: &mut Cpu| scripted(c, F2_CTOR)
+    );
+    fake2!(
+        f2_error,
+        ssx3_ee::s10::f_00321500__generated,
+        |c: &mut Cpu| scripted(c, F2_ERROR)
+    );
+    fake2!(
+        f2_lookup_button,
+        ssx3_ee::s10::f_003216e8__generated,
+        |c: &mut Cpu| scripted(c, F2_LOOKUP_BUTTON)
+    );
+    fake2!(
+        f2_lookup_modifier,
+        ssx3_ee::s10::f_003217d0__generated,
+        |c: &mut Cpu| scripted(c, F2_LOOKUP_MODIFIER)
+    );
+    fake2!(
+        f2_lookup_builtin,
+        ssx3_ee::s10::f_00321880__generated,
+        |c: &mut Cpu| scripted(c, F2_LOOKUP_BUILTIN)
+    );
+    fake2!(
+        f2_find_identifier,
+        ssx3_ee::s10::f_00321a40__generated,
+        |c: &mut Cpu| scripted(c, F2_FIND_IDENTIFIER)
+    );
+    fake2!(
+        f2_parse_conditional,
+        ssx3_ee::s10::f_00323268__generated,
+        |c: &mut Cpu| scripted(c, F2_PARSE_CONDITIONAL)
+    );
+    fake2!(
+        f2_parse_additive,
+        ssx3_ee::s10::f_00323900__generated,
+        |c: &mut Cpu| scripted(c, F2_PARSE_ADDITIVE)
+    );
+    fake2!(
+        f2_parse_mult,
+        ssx3_ee::s10::f_00323a68__generated,
+        |c: &mut Cpu| scripted(c, F2_PARSE_MULT)
+    );
+    fake2!(
+        f2_parse_unary,
+        ssx3_ee::s10::f_00323bd8__generated,
+        |c: &mut Cpu| scripted(c, F2_PARSE_UNARY)
+    );
+    fake2!(
+        f2_parse_func2,
+        ssx3_ee::s10::f_00324138__generated,
+        |c: &mut Cpu| scripted(c, F2_PARSE_FUNC2)
+    );
+    fake2!(
+        f2_parse_func1,
+        ssx3_ee::s10::f_00324398__generated,
+        |c: &mut Cpu| scripted(c, F2_PARSE_FUNC1)
+    );
+    fake2!(
+        f2_emit_binary,
+        ssx3_ee::s10::f_00324ec8__generated,
+        |c: &mut Cpu| scripted(c, F2_EMIT_BINARY)
+    );
+    fake2!(
+        f2_emit_unary,
+        ssx3_ee::s10::f_003250d8__generated,
+        |c: &mut Cpu| scripted(c, F2_EMIT_UNARY)
+    );
+    fake2!(
+        f2_skip_statement,
+        ssx3_ee::s10::f_00321590__generated,
+        |c: &mut Cpu| scripted(c, F2_SKIP_STATEMENT)
+    );
+    fake2!(
+        f2_free_node,
+        ssx3_ee::s10::f_00321638__generated,
+        |c: &mut Cpu| scripted(c, F2_FREE_NODE)
+    );
+    fake2!(
+        f2_next_token,
+        ssx3_ee::s10::f_00321af0__generated,
+        |c: &mut Cpu| fake_next_token_body(c)
+    );
+    fake2!(
+        f2_alloc_node,
+        ssx3_ee::s10::f_003215f8__generated,
+        |c: &mut Cpu| fake_alloc_node_body(c)
+    );
+    fake2!(
+        f2_emit_node,
+        ssx3_ee::s10::f_00324678__generated,
+        |c: &mut Cpu| fake_emit_node_body(c)
+    );
+    fake2!(
+        f2_port_close,
+        ssx3_ee::s15::f_003ff8f0__generated,
+        |c: &mut Cpu| scripted(c, F2_PORT_CLOSE)
+    );
+    fake2!(
+        f2_strcpy,
+        ssx3_ee::s15::f_004166f4__generated,
+        |c: &mut Cpu| scripted(c, F2_STRCPY)
+    );
+    fake2!(
+        f2_sscanf,
+        ssx3_ee::s15::f_004178b0__generated,
+        |c: &mut Cpu| fake_sscanf_body(c)
+    );
+    fake2!(
+        f2_dintr,
+        ssx3_ee::s15::f_0042c078__generated,
+        |c: &mut Cpu| scripted(c, F2_DINTR)
+    );
+    fake2!(
+        f2_eintr,
+        ssx3_ee::s15::f_0042c0c0__generated,
+        |c: &mut Cpu| scripted(c, F2_EINTR)
+    );
+    fake2!(
+        f2_dma_buffer,
+        ssx3_ee::s15::f_003ff9a8__generated,
+        |c: &mut Cpu| scripted(c, F2_DMA_BUFFER)
+    );
+    fake2!(
+        f2_memcpy,
+        ssx3_ee::s15::f_0041605c__generated,
+        |c: &mut Cpu| fake_memcpy_body(c)
+    );
+    fake2!(
+        f2_port_open,
+        ssx3_ee::s15::f_003ff708__generated,
+        |c: &mut Cpu| scripted(c, F2_PORT_OPEN)
+    );
+    fake2!(
+        f2_get_state,
+        ssx3_ee::s15::f_003ffbc0__generated,
+        |c: &mut Cpu| scripted(c, F2_GET_STATE)
+    );
+    fake2!(
+        f2_get_req_state,
+        ssx3_ee::s15::f_003ffcd8__generated,
+        |c: &mut Cpu| scripted(c, F2_GET_REQ_STATE)
+    );
+    fake2!(
+        f2_info_act,
+        ssx3_ee::s15::f_003ffd60__generated,
+        |c: &mut Cpu| scripted(c, F2_INFO_ACT)
+    );
+    fake2!(
+        f2_info_mode,
+        ssx3_ee::s15::f_003fffa0__generated,
+        |c: &mut Cpu| scripted(c, F2_INFO_MODE)
+    );
+    fake2!(
+        f2_set_main_mode,
+        ssx3_ee::s15::f_004000d8__generated,
+        |c: &mut Cpu| scripted(c, F2_SET_MAIN_MODE)
+    );
+    fake2!(
+        f2_set_act_direct,
+        ssx3_ee::s15::f_00400190__generated,
+        |c: &mut Cpu| scripted(c, F2_SET_ACT_DIRECT)
+    );
+    fake2!(
+        f2_set_act_align,
+        ssx3_ee::s15::f_00400250__generated,
+        |c: &mut Cpu| scripted(c, F2_SET_ACT_ALIGN)
+    );
+    fake2!(
+        f2_info_press_mode,
+        ssx3_ee::s15::f_00400490__generated,
+        |c: &mut Cpu| scripted(c, F2_INFO_PRESS_MODE)
+    );
+    fake2!(
+        f2_enter_press_mode,
+        ssx3_ee::s15::f_004004f0__generated,
+        |c: &mut Cpu| scripted(c, F2_ENTER_PRESS_MODE)
+    );
+    fake2!(
+        f2_pad_read,
+        ssx3_ee::s15::f_003ffa58__generated,
+        |c: &mut Cpu| fake_pad_read_body(c)
+    );
+
+    /// Hook the second list's fakes into the override slots (once per process) and gate them on
+    /// for this machine.
+    fn arm2(c: &mut Cpu) {
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 40] = [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                f2_alloc_named,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                f2_free,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                f2_delete,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326DF0),
+                f2_ctor,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321500),
+                f2_error,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003216E8),
+                f2_lookup_button,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003217D0),
+                f2_lookup_modifier,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321880),
+                f2_lookup_builtin,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321A40),
+                f2_find_identifier,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323268),
+                f2_parse_conditional,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323900),
+                f2_parse_additive,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323A68),
+                f2_parse_mult,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323BD8),
+                f2_parse_unary,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324138),
+                f2_parse_func2,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324398),
+                f2_parse_func1,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324EC8),
+                f2_emit_binary,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003250D8),
+                f2_emit_unary,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321590),
+                f2_skip_statement,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321638),
+                f2_free_node,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321AF0),
+                f2_next_token,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003215F8),
+                f2_alloc_node,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324678),
+                f2_emit_node,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF8F0),
+                f2_port_close,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
+                f2_strcpy,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004178B0),
+                f2_sscanf,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
+                f2_dintr,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
+                f2_eintr,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF9A8),
+                f2_dma_buffer,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
+                f2_memcpy,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF708),
+                f2_port_open,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFBC0),
+                f2_get_state,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFCD8),
+                f2_get_req_state,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFD60),
+                f2_info_act,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFFA0),
+                f2_info_mode,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004000D8),
+                f2_set_main_mode,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400190),
+                f2_set_act_direct,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400250),
+                f2_set_act_align,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400490),
+                f2_info_press_mode,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004004F0),
+                f2_enter_press_mode,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFA58),
+                f2_pad_read,
+            ),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+        c.bus.write32(GATE2, MAGIC2);
+    }
+
+    // --- The pads. -----------------------------------------------------------------------------
+
+    /// Counts below, at and above the cap (a negative count builds none); the allocator and
+    /// constructor answers end up in `out`.
+    #[test]
+    fn ps2_pad_create_boundary() {
+        run(
+            ssx3_ee::s10::f_00326d60__generated,
+            a_ps2_pad_create,
+            0x0032_6d60,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                fill_script(c, r, F2_ALLOC_NAMED, &[0x90_0000, 0x90_1000, 0x90_2000]);
+                fill_script(c, r, F2_CTOR, &[0x90_0000, 0x90_1000, 0x90_2000, 0x90_3000]);
+                let n = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 7]);
+                args(c, &[PAD_OUT, n]);
+            },
+        );
+    }
+
+    /// Random pad words; port and slot; the real `memset`.
+    #[test]
+    fn ps2_pad_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00326df0__generated);
+        store_v0!(t, a_ps2_pad_ctor);
+        run(o, t, 0x0032_6df0, SEEDS, &|c, r, _| {
+            for i in 0..0x30 {
+                let v = r.next_u32();
+                put32(c, PADO + 4 * i, v);
+            }
+            let (port, slot) = (r.next_u32() % 3, r.next_u32() % 3);
+            args(c, &[PADO, port, slot]);
+        });
+    }
+
+    /// Flags 0..3: delete or keep.
+    #[test]
+    fn ps2_pad_dtor_boundary() {
+        run(
+            ssx3_ee::s10::f_00326e50__generated,
+            a_ps2_pad_dtor,
+            0x0032_6e50,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                for i in 0..8 {
+                    let v = r.next_u32();
+                    put32(c, PADO + 4 * i, v);
+                }
+                let flags = pick_of(r, &[0, 1, 2, 3]);
+                args(c, &[PADO, flags]);
+            },
+        );
+    }
+
+    /// Mode 1 (on/off) and the scaled mode: zero, small, large (clamped to 255), negative (clamped
+    /// to 50), a denormal (zero for the PS2 compare), NaN and arbitrary bits.
+    #[test]
+    fn ps2pad_set_actuator_boundary() {
+        run(
+            ssx3_ee::s10::f_00327740__generated,
+            a_ps2pad_set_actuator,
+            0x0032_7740,
+            SEEDS,
+            &|c, r, _| {
+                for i in 0..0x20 {
+                    let v = r.next_u32();
+                    put32(c, PADO + 4 * i, v);
+                }
+                const STRENGTH: [u32; 12] = [
+                    0,
+                    0x8000_0000,
+                    0x3f80_0000,
+                    0x3f00_0000,
+                    0x3dcc_cccd,
+                    0x4000_0000,
+                    0xbf80_0000,
+                    0x0000_0001,
+                    0x7fc0_0000,
+                    0x7f80_0000,
+                    0x3f4c_cccd,
+                    0x3c23_d70a,
+                ];
+                c.f[12] = if r.next_u32() % 5 == 0 {
+                    r.next_u32()
+                } else {
+                    pick_of(r, &STRENGTH)
+                };
+                let mode = pick_of(r, &[1, 1, 0, 2, 5]);
+                args(c, &[PADO, mode]);
+            },
+        );
+    }
+
+    #[test]
+    fn pad_device_dtor_boundary() {
+        run(
+            ssx3_ee::s10::f_003277d0__generated,
+            a_pad_device_dtor,
+            0x0032_77d0,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                let v = r.next_u32();
+                put32(c, PADO, v);
+                let flags = pick_of(r, &[0, 1, 2, 3]);
+                args(c, &[PADO, flags]);
+            },
+        );
+    }
+
+    #[test]
+    fn ai_fwd_diff_cache_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00327810__generated);
+        store_v0!(t, a_ai_fwd_diff_cache_ctor);
+        run(o, t, 0x0032_7810, 40, &|c, r, _| {
+            for i in 0..6 {
+                let v = r.next_u32();
+                put32(c, PADO + 4 * i, v);
+            }
+            args(c, &[PADO]);
+        });
+    }
+
+    /// Both blocks, one, none; flag set or clear.
+    #[test]
+    fn ai_fwd_diff_cache_dtor_boundary() {
+        run(
+            ssx3_ee::s10::f_00327828__generated,
+            a_ai_fwd_diff_cache_dtor,
+            0x0032_7828,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                let first = pick_of(r, &[0, 0x90_0000]);
+                let second = pick_of(r, &[0, 0x90_1000]);
+                put32(c, PADO, first);
+                put32(c, PADO + 8, second);
+                let flags = pick_of(r, &[0, 1, 2, 3]);
+                args(c, &[PADO, flags]);
+            },
+        );
+    }
+
+    /// The channel list: kinds 0..4 (the float, the unsigned words with and without the top bit),
+    /// 5 (the default kind, never 5 itself), 6 and above (0.0); indices inside, at and past the
+    /// count, and negative.
+    #[test]
+    fn input_vm_read_pad_channel_boundary() {
+        store_f0!(o, ssx3_ee::s10::f_003252f8__generated);
+        store_f0!(t, a_input_vm_read_pad_channel);
+        run(o, t, 0x0032_52f8, 500, &|c, r, _| {
+            elf_image(c);
+            let def = pick_of(r, &[0, 1, 2, 3, 4, 6, 9]);
+            put32(c, VM + VM_DEF_KIND, def);
+            put32(c, VM + VM_LIST, LIST);
+            let count = pick_of(r, &[0, 1, 2, 3]);
+            put32(c, LIST, count);
+            for i in 0..(3 * 7) {
+                let v = if r.next_u32() % 3 == 0 {
+                    r.next_u32() | 0x8000_0000
+                } else {
+                    rf(r)
+                };
+                put32(c, LIST + 4 + 4 * i, v);
+            }
+            let idx = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 100]);
+            let kind = pick_of(r, &[0, 1, 2, 3, 4, 5, 6, 0x8000_0000, 0xffff_ffff]);
+            args(c, &[VM, idx, kind]);
+        });
+    }
+
+    /// Any number of devices (none, negative, one to four); the read answers.
+    #[test]
+    fn pad_queue_poll_boundary() {
+        run(
+            ssx3_ee::s10::f_00326b88__generated,
+            a_pad_queue_poll,
+            0x0032_6b88,
+            SEEDS,
+            &|c, r, _| {
+                let n = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+                put32(c, QUEUE + PQ_PADS_LEN, n);
+                let cursor = if r.next_u32() % 4 == 0 {
+                    29
+                } else {
+                    r.next_u32() % 30
+                };
+                put32(c, QUEUE + PQ_CURSOR, cursor);
+                put32(c, QUEUE + PQ_COUNT, 7);
+                for i in 0..4 {
+                    put32(c, QUEUE + PQ_PADS + 4 * i, DEVICE + 0x40 * i);
+                    put32(c, DEVICE + 0x40 * i, VTABLE);
+                }
+                let delta = pick_of(r, &[0, 4, 0xfff8]);
+                c.bus.write16(VTABLE + 0x10, delta as u16);
+                put32(c, VTABLE + 0x14, FAKE_READ);
+                args(c, &[QUEUE]);
+            },
+        );
+    }
+
+    /// libpad's port table: a closed port (0) or an open one.
+    fn libpad_fixture(c: &mut Cpu, r: &mut Rng, port: u32, slot: u32) {
+        let open = pick_of(r, &[0, 1, 1, 1]);
+        put32(
+            c,
+            LP_PORTS + port * LP_PORT_STRIDE + slot * LP_SLOT_STRIDE + LP_OPEN,
+            open,
+        );
+    }
+
+    /// A closed port; interrupts on and off around the copy; lengths 0 to 0x60.
+    #[test]
+    fn sce_pad_read_boundary() {
+        store_v0!(o, ssx3_ee::s15::f_003ffa58__generated);
+        store_v0!(t, a_sce_pad_read);
+        run(o, t, 0x003f_fa58, SEEDS, &|c, r, _| {
+            arm2(c);
+            let (port, slot) = (r.next_u32() % 2, r.next_u32() % 3);
+            libpad_fixture(c, r, port, slot);
+            fill_script(c, r, F2_DINTR, &[0, 1]);
+            fill_script(c, r, F2_DMA_BUFFER, &[DMA, DMA + 4]);
+            for i in 0..0x20 {
+                let v = r.next_u32();
+                put32(c, DMA + 4 * i, v);
+                put32(c, DMA + 4 + 4 * i, v ^ 0x5a5a_5a5a);
+            }
+            let len = pick_of(r, &[0, 4, 0x20, 0x60]);
+            put32(c, DMA + LP_DATA_LEN, len);
+            put32(c, DMA + 4 + LP_DATA_LEN, len);
+            args(c, &[port, slot, PAD_OUT]);
+        });
+    }
+
+    /// Closed port (99); state bytes 0, 2, 5, 6, 7 and, when stable, a running request or not.
+    #[test]
+    fn sce_pad_get_state_boundary() {
+        store_v0!(o, ssx3_ee::s15::f_003ffbc0__generated);
+        store_v0!(t, a_sce_pad_get_state);
+        run(o, t, 0x003f_fbc0, SEEDS, &|c, r, _| {
+            arm2(c);
+            let (port, slot) = (r.next_u32() % 2, r.next_u32() % 3);
+            libpad_fixture(c, r, port, slot);
+            fill_script(c, r, F2_DMA_BUFFER, &[DMA]);
+            let state = pick_of(r, &[0, 2, 5, 6, 6, 7]);
+            let req = pick_of(r, &[0, 1, 2, 3]);
+            c.bus.write8(DMA + LP_STATE, state as u8);
+            c.bus.write8(DMA + LP_REQ_STATE, req as u8);
+            args(c, &[port, slot]);
+        });
+    }
+
+    /// Every pad state machine phase (0 to 11), the libpad answers, packets with and without a
+    /// bad status byte, pressure and digital buttons, analog and digital sticks, and motor values
+    /// that changed or not.
+    #[test]
+    fn ps2_pad_update_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00326eb0__generated);
+        store_v0!(t, a_ps2_pad_update);
+        run(o, t, 0x0032_6eb0, 800, &|c, r, _| {
+            elf_image(c);
+            arm2(c);
+            put32(c, PADO + PD_PORT, r.next_u32() % 2);
+            put32(c, PADO + PD_SLOT, r.next_u32() % 2);
+            let phase = pick_of(
+                r,
+                &[0, 0, 1, 1, 2, 3, 4, 5, 6, 6, 7, 8, 9, 9, 10, 10, 10, 10, 11],
+            );
+            put32(c, PADO + PD_PHASE, phase);
+            for off in [PD_ANALOG, PD_PRESSURE, PD_MODE_SET, PD_ACTUATOR] {
+                let v = pick_of(r, &[0, 1]);
+                put32(c, PADO + off, v);
+            }
+            put32(c, PADO + PD_RETRY, r.next_u32() % 7);
+            let small = r.next_u32() % 300;
+            let big = r.next_u32() % 300;
+            put32(c, PADO + PD_ACT_SMALL, small);
+            put32(c, PADO + PD_ACT_BIG, big);
+            let last_small = if r.next_u32() % 2 == 0 {
+                small
+            } else {
+                r.next_u32() % 300
+            };
+            let last_big = if r.next_u32() % 2 == 0 {
+                big
+            } else {
+                r.next_u32() % 300
+            };
+            put32(c, PADO + PD_LAST_SMALL, last_small);
+            put32(c, PADO + PD_LAST_BIG, last_big);
+            fill_script(c, r, F2_PORT_OPEN, &[0, 1, 1, 2]);
+            fill_script(c, r, F2_GET_STATE, &[0, 2, 3, 5, 5, 6, 6, 7]);
+            fill_script(c, r, F2_INFO_MODE, &[0, 1, 2, 4, 4, 5, 6, 7, 7]);
+            fill_script(c, r, F2_GET_REQ_STATE, &[0, 0, 1, 2, 3]);
+            fill_script(c, r, F2_INFO_ACT, &[0, 1]);
+            fill_script(c, r, F2_SET_MAIN_MODE, &[0, 1]);
+            fill_script(c, r, F2_SET_ACT_ALIGN, &[0, 1]);
+            fill_script(c, r, F2_INFO_PRESS_MODE, &[0, 1]);
+            fill_script(c, r, F2_ENTER_PRESS_MODE, &[0, 1]);
+            fill_script(c, r, F2_PAD_READ, &[0, 0x20, 0x20, 0x20]);
+            for i in 0..0x20 {
+                let b = r.next_u32() as u8;
+                c.bus.write8(G2_PACKET + i, b);
+            }
+            let status = if r.next_u32() % 4 == 0 { 0x70 } else { 0 };
+            c.bus.write8(G2_PACKET, status);
+            for i in 0..0x18 {
+                put32(c, UPD_OUT + 4 * i, 0xdead_beef);
+            }
+            args(c, &[PADO, UPD_OUT]);
+        });
+    }
+
+    // --- The lexer. ----------------------------------------------------------------------------
+
+    /// The lexer's tokenizer fixture: the text at `SRC` (NUL terminated), the read position
+    /// `start` bytes in, and the line state.
+    fn lexer_fixture(c: &mut Cpu, r: &mut Rng, text: &[u8], start: u32) {
+        for (i, b) in text.iter().enumerate() {
+            c.bus.write8(SRC + i as u32, *b);
+        }
+        c.bus.write8(SRC + text.len() as u32, 0);
+        put32(c, PP2 + TK_BASE, SRC);
+        put32(c, PP2 + TK_LEN, text.len() as u32);
+        put32(c, PP2 + TK_POS, SRC + start.min(text.len() as u32));
+        put32(c, PP2 + TK_LINE, r.next_u32() % 50);
+        let line_start = pick_of(r, &[0, 1, 1]);
+        put32(c, PP2 + TK_LINE_START, line_start);
+        let tok = r.next_u32();
+        put32(c, PP2 + P_TOKEN, tok);
+        let value = r.next_u32();
+        put32(c, G2_SSCANF, value);
+    }
+
+    /// Random scripts built from pieces: every operator and its two-character forms, the
+    /// keywords, identifiers (also one that is too long), numbers with fractions, exponents (also
+    /// malformed ones) and the `f` suffix (also one that is too long), comments, line directives
+    /// (also malformed ones, a long file name), stray characters and the end of the input.
+    #[test]
+    fn input_parser_next_token_boundary() {
+        run(
+            ssx3_ee::s10::f_00321af0__generated,
+            a_next_token,
+            0x0032_1af0,
+            800,
+            &|c, r, _| {
+                elf_image(c);
+                arm2(c);
+                const PIECES: &[&str] = &[
+                    "foo",
+                    "Bar_9",
+                    "12",
+                    "3.5",
+                    "0.25f",
+                    "1e5",
+                    "2E-3",
+                    "7e",
+                    "1.5e+",
+                    "max",
+                    "SQRT",
+                    "minradian",
+                    "atan2",
+                    "atan",
+                    "log",
+                    "!=",
+                    "==",
+                    "<=",
+                    ">=",
+                    "&&",
+                    "||",
+                    "&",
+                    "|",
+                    "++",
+                    "-+",
+                    "--",
+                    "+-",
+                    "(",
+                    ")",
+                    ",",
+                    "?",
+                    ";",
+                    ":",
+                    "=",
+                    "<",
+                    ">",
+                    "!",
+                    "+",
+                    "-",
+                    "*",
+                    "/",
+                    ".",
+                    "// comment\n",
+                    "\n",
+                    " ",
+                    "\t",
+                    "#",
+                    "# 12 \"file.txt\"\n",
+                    "# x\n",
+                    "# 5 name\n",
+                    "# 7 \"unterminated",
+                    "@",
+                    "$",
+                    "Min",
+                    "pow",
+                    "sin",
+                    "COS",
+                    "exp",
+                    "floor",
+                    "ceil",
+                    "abs",
+                    "5f",
+                ];
+                let mut text: Vec<u8> = Vec::new();
+                let parts = 1 + r.next_u32() % 4;
+                for _ in 0..parts {
+                    match r.next_u32() % 24 {
+                        0 => text.extend_from_slice(&[b'a'; 70]),
+                        1 => text.extend_from_slice(&[b'7'; 70]),
+                        2 => {
+                            text.extend_from_slice(b"# 3 \"");
+                            text.extend_from_slice(&[b'f'; 200]);
+                            text.extend_from_slice(b"\"\n");
+                        }
+                        3 => text.push(0xe9),
+                        4 => text.extend_from_slice(b"1.5e"),
+                        _ => {
+                            let piece = PIECES[r.next_u32() as usize % PIECES.len()];
+                            text.extend_from_slice(piece.as_bytes());
+                        }
+                    }
+                    if r.next_u32() % 2 == 0 {
+                        text.push(pick_of(
+                            r,
+                            &[b' ' as u32, b'\n' as u32, b'\t' as u32, b'\r' as u32],
+                        ) as u8);
+                    }
+                }
+                let start = pick_of(r, &[0, 0, 0, 1, 2]);
+                lexer_fixture(c, r, &text, start);
+                fill_script(c, r, F2_ERROR, &[0]);
+                args(c, &[PP2]);
+            },
+        );
+    }
+
+    // --- The parser. ---------------------------------------------------------------------------
+
+    /// Names for the parser's text field.
+    fn parser_text(c: &mut Cpu, r: &mut Rng) {
+        const NAMES: &[&str] = &["jump", "button3", "arg2", "padtype", "config5", "other"];
+        let name = NAMES[r.next_u32() as usize % NAMES.len()];
+        put_str(c, PP2 + P_TEXT, name);
+    }
+
+    /// Every name check: not an identifier, button, config value, duplicate; the token and the
+    /// expression after the name; a good statement (the count grows).
+    #[test]
+    fn input_parser_parse_statement_boundary() {
+        run(
+            ssx3_ee::s10::f_003230e0__generated,
+            a_parse_statement,
+            0x0032_30e0,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                parser_text(c, r);
+                let first = pick_of(r, &[2, 2, 2, 2, 0, 1, 5]);
+                put32(c, PP2 + P_TOKEN, first);
+                let count = pick_of(r, &[0, 1, 2, 3]);
+                put32(c, PP2 + PARSER_BLOCK + PARSER_COUNT, count);
+                fill_script(
+                    c,
+                    r,
+                    F2_LOOKUP_BUTTON,
+                    &[0xffff_ffff, 0xffff_ffff, 0xffff_ffff, 3, 0],
+                );
+                fill_script(
+                    c,
+                    r,
+                    F2_LOOKUP_BUILTIN,
+                    &[0xffff_ffff, 0xffff_ffff, 0xffff_ffff, 5],
+                );
+                fill_script(c, r, F2_FIND_IDENTIFIER, &[0, 0, 0, ENTRIES]);
+                fill_script(c, r, F2_PARSE_CONDITIONAL, &[0, NODES, NODES + 16, NODES]);
+                for i in 0..4 {
+                    let tok = pick_of(r, &[3, 3, 3, 2]);
+                    let semi = pick_of(r, &[5, 5, 5, 2]);
+                    put32(
+                        c,
+                        G2_TOK + 4 * i,
+                        if i == 0 {
+                            tok
+                        } else if i == 1 {
+                            semi
+                        } else {
+                            0
+                        },
+                    );
+                }
+                put32(c, G2_TOK + 4 * 15, 0);
+                args(c, &[PP2]);
+            },
+        );
+    }
+
+    /// Binary level fixtures: eight nodes, the operand parser answering node pointers (or 0), the
+    /// token script (operators, then the end).
+    fn level_fixture(c: &mut Cpu, r: &mut Rng, next: u32, tokens: &[u32]) {
+        arm2(c);
+        node_fixture(c, r);
+        let ptrs = node_ptrs(&[0, 1, 2, 3, 4, 5, 6, 7]);
+        let mut of = ptrs.clone();
+        of.push(0);
+        fill_script(c, r, next, &of);
+        let first = pick_of(r, tokens);
+        put32(c, PP2 + P_TOKEN, first);
+        fill_tokens(c, r, tokens);
+        args(c, &[PP2]);
+    }
+
+    /// Constants folded left to right (add, subtract), a constant on the right of a non-constant
+    /// left (moved, negated for a subtraction), non-constants, a failing operand.
+    #[test]
+    fn input_parser_parse_additive_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00323900__generated);
+        store_v0!(t, a_parse_additive);
+        run(o, t, 0x0032_3900, 800, &|c, r, _| {
+            level_fixture(c, r, F2_PARSE_MULT, &[0x14, 0x15, 0x14, 0x15, 0x16, 0]);
+        });
+    }
+
+    /// As the additive level, with multiply and divide (the constant on the right becomes its
+    /// reciprocal for a division).
+    #[test]
+    fn input_parser_parse_multiplicative_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00323a68__generated);
+        store_v0!(t, a_parse_multiplicative);
+        run(o, t, 0x0032_3a68, 800, &|c, r, _| {
+            level_fixture(c, r, F2_PARSE_UNARY, &[0x16, 0x17, 0x16, 0x17, 0x14, 0]);
+        });
+    }
+
+    /// All six comparisons of two constants (equal values too), a comparison with a non-constant
+    /// side, a failing operand, a token that is no comparison.
+    #[test]
+    fn input_parser_parse_comparison_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_003236d8__generated);
+        store_v0!(t, a_parse_comparison);
+        run(o, t, 0x0032_36d8, 800, &|c, r, _| {
+            elf_image(c);
+            level_fixture(
+                c,
+                r,
+                F2_PARSE_ADDITIVE,
+                &[0xe, 0xf, 0x10, 0x11, 0x12, 0x13, 0x14, 0],
+            );
+            // Equal constants now and then.
+            if r.next_u32() % 3 == 0 {
+                let v = rf(r);
+                put32(c, NODES + 4, v);
+                put32(c, NODES + 16 * 2 + 4, v);
+            }
+        });
+    }
+
+    /// The term parser: names (buttons with and without modifiers, config values, defined
+    /// identifiers: constants copied, recursive, with modifiers), numbers, unary plus, minus and
+    /// not (constants folded), parentheses, the 14 function keywords, and unexpected tokens.
+    #[test]
+    fn input_parser_parse_unary_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00323bd8__generated);
+        store_v0!(t, a_parse_unary);
+        run(o, t, 0x0032_3bd8, 800, &|c, r, _| {
+            elf_image(c);
+            arm2(c);
+            node_fixture(c, r);
+            let first = pick_of(
+                r,
+                &[
+                    2, 2, 2, 0xb, 0xb, 0x14, 0x15, 0x15, 0x18, 0x18, 9, 9, 0x19, 0x1a, 0x1b, 0x1c,
+                    0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0, 1, 3, 7, 0x27,
+                    0x30,
+                ],
+            );
+            put32(c, PP2 + P_TOKEN, first);
+            parser_text(c, r);
+            let value = rf(r);
+            put32(c, PP2 + P_VALUE, value);
+            fill_tokens(
+                c,
+                r,
+                &[4, 4, 2, 2, 0xa, 0xa, 0xb, 0x15, 0x18, 0x14, 9, 0x19, 0, 5],
+            );
+            // Two identifier entries: one defined as a constant, one as an expression.
+            let (v, w) = (rf(r), 0u32);
+            mk_node(c, NODES + 16 * 8, 4, v, 0, 0);
+            mk_node(c, NODES + 16 * 9, 8, w, 0, 0);
+            put32(c, ENTRIES + P_ENTRY_EXPR, NODES + 16 * 8);
+            put32(c, ENTRIES + 0x44 + P_ENTRY_EXPR, NODES + 16 * 9);
+            let cur = pick_of(r, &[0, ENTRIES, ENTRIES + 0x44]);
+            put32(c, PP2 + P_CUR_IDENT, cur);
+            fill_script(c, r, F2_LOOKUP_BUTTON, &[0xffff_ffff, 0xffff_ffff, 7, 3, 0]);
+            fill_script(c, r, F2_LOOKUP_MODIFIER, &[0, 1, 2, 3, 4, 5, 6, 6]);
+            fill_script(
+                c,
+                r,
+                F2_LOOKUP_BUILTIN,
+                &[0xffff_ffff, 0xffff_ffff, 0, 5, 12],
+            );
+            fill_script(
+                c,
+                r,
+                F2_FIND_IDENTIFIER,
+                &[0, ENTRIES, ENTRIES + 0x44, ENTRIES],
+            );
+            let nodes = node_ptrs(&[0, 1, 2, 3]);
+            let mut of = nodes.clone();
+            of.push(0);
+            fill_script(c, r, F2_PARSE_UNARY, &of);
+            fill_script(c, r, F2_PARSE_CONDITIONAL, &of);
+            fill_script(c, r, F2_PARSE_FUNC2, &of);
+            fill_script(c, r, F2_PARSE_FUNC1, &of);
+            args(c, &[PP2]);
+        });
+    }
+
+    // --- The lookups. --------------------------------------------------------------------------
+
+    /// `padtype`, `arg0`..`arg7` and beyond, `config0`..`config22` and beyond, names that run into
+    /// a letter or `_`, long numbers (the 32-bit wrap), other letter cases, and none of them.
+    #[test]
+    fn input_parser_lookup_builtin_name_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00321880__generated);
+        store_v0!(t, a_lookup_builtin_name);
+        run(o, t, 0x0032_1880, 500, &|c, r, _| {
+            elf_image(c);
+            const NAMES: &[&str] = &[
+                "padtype",
+                "PADTYPE",
+                "padtype2",
+                "arg0",
+                "arg7",
+                "arg8",
+                "ARG3",
+                "arg12",
+                "arg3x",
+                "arg3_",
+                "argx",
+                "arg",
+                "config0",
+                "config22",
+                "config23",
+                "Config5_",
+                "config5a",
+                "config",
+                "config007",
+                "config9",
+                "foo",
+                "",
+                "arg99999999999",
+                "config4294967295",
+                "arg4294967289",
+                "arg1_2",
+                "Arg5",
+                "CONFIG10",
+                "configx",
+                "config1_",
+                "pad",
+                "a",
+                "arg2147483647",
+            ];
+            let name = NAMES[r.next_u32() as usize % NAMES.len()];
+            put_str(c, NAME, name);
+            let junk = r.next_u32();
+            args(c, &[junk, NAME]);
+        });
+    }
+
+    // --- Compiling a node. ---------------------------------------------------------------------
+
+    /// A node of any kind (0..=35: the variable chain, pad channel, built-in, constant,
+    /// conditional, the binary and unary operators, kinds that fail), the destination word (-1,
+    /// registers, temporaries), the room (none to plenty), the modifier, the temporary pool; the
+    /// recursion and the operator emitters answer from scripts.
+    #[test]
+    fn input_parser_emit_node_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00324678__generated);
+        store_v0!(t, a_emit_node);
+        run(o, t, 0x0032_4678, 1500, &|c, r, _| {
+            elf_image(c);
+            arm2(c);
+            let kind = if r.next_u32() % 4 == 0 {
+                pick_of(r, &[1, 5])
+            } else {
+                r.next_u32() % 37
+            };
+            let (a, b, d) = (
+                pick_of(r, &[0, 1, 5, 0x3f, 0x4000]),
+                pick_of(r, &[0, 1, 5, 5, 2]),
+                r.next_u32(),
+            );
+            let node = NODES;
+            if kind == 1 {
+                // A variable: its entry's expression is a node of another kind.
+                let inner = pick_of(r, &[2, 3, 4, 5, 7]);
+                mk_node(c, NODES + 16, inner, a, b, d);
+                put32(c, ENTRIES + P_ENTRY_EXPR, NODES + 16);
+                mk_node(c, node, 1, ENTRIES, b, d);
+            } else {
+                let v = if kind == 4 { rf(r) } else { a };
+                mk_node(c, node, kind, v, b, d);
+            }
+            put32(
+                c,
+                DSTW,
+                pick_of(r, &[0xffff_ffff, 0, 3, 0x3f, 0x40, 0x8000_0000]),
+            );
+            for i in 0..8 {
+                let v = r.next_u32();
+                put32(c, CODEB + 4 * i, v);
+            }
+            let pool = PP2 + EMIT_POOL;
+            put32(c, pool + EMIT_POOL_COUNT, pick_of(r, &[0, 1, 2, 3]));
+            for i in 0..4 {
+                let v = r.next_u32() % 0x40;
+                put32(c, pool + EMIT_POOL_REGS + 4 * i, v);
+            }
+            fill_script(
+                c,
+                r,
+                F2_EMIT_NODE,
+                &[0xffff_ffff, 0, 1, 2, 3, 4, 0xfffe, 0xffff, 0x10000],
+            );
+            put32(c, G2_EMIT_DST, pick_of(r, &[0, 1]));
+            for i in 0..4 {
+                let v = pick_of(r, &[0xffff_ffff, 0, 3, 0x20, 0x40, 0x41]);
+                put32(c, G2_EMIT_DST + 4 + 4 * i, v);
+            }
+            fill_script(c, r, F2_EMIT_BINARY, &[0xffff_ffff, 0, 3, 5, 100]);
+            fill_script(c, r, F2_EMIT_UNARY, &[0xffff_ffff, 0, 3, 5, 100]);
+            let cap = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 5, 100]);
+            let modifier = pick_of(r, &[0, 1, 2, 3, 4, 5, 6]);
+            args(c, &[PP2, node, DSTW, CODEB, cap, modifier]);
+        });
+    }
+
+    // ===== List n6-input-inputparse-3: gated fakes (gate word `GATE3`). =====
+    //
+    // This list's fakes have their own gate (`GATE3`, armed by `arm3`), so the first two lists'
+    // fakes (same override slots, `GATE` and `GATE2`) never answer for these machines and the
+    // other way round. A test arms `arm2` too only for the callees `arm2` fakes (`NextToken`,
+    // `AllocNode`, `FreeNode`, `Error`, `ParseConditional`, `EmitNode`) and `arm3` for the rest;
+    // the slots both sets fake are never called by the same test.
+
+    const GATE3: u32 = DATA + 0x4_1000;
+    const MAGIC3: u32 = 0x3c3c_0003;
+    /// Per-fake call counters (words) and answer rows (8 words each, by call index).
+    const G3_COUNT: u32 = GATE3 + 0x10;
+    const G3_ANS: u32 = GATE3 + 0x200;
+    /// What the file loader fake answers: the data pointer and its size.
+    const G3_LOAD: u32 = GATE3 + 0x800;
+
+    const F3_OR: u32 = 0;
+    const F3_AND: u32 = 1;
+    const F3_CMP: u32 = 2;
+    const F3_DIRECTIVE: u32 = 3;
+    const F3_PROCESS_FILE: u32 = 4;
+    const F3_PROCESS_TEXT: u32 = 5;
+    const F3_NEW: u32 = 6;
+    const F3_STOP: u32 = 7;
+    const F3_LOAD: u32 = 8;
+
+    macro_rules! fake3 {
+        ($name:ident, $gen:path, $body:expr) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE3) != MAGIC3 {
+                    return fall_back(c, prev_cell($name), $gen);
+                }
+                ($body)(c);
+            }
+        };
+    }
+
+    /// Count a call of fake `k`; the index of this call.
+    fn bump3(c: &mut Cpu, k: u32) -> u32 {
+        let n = c.bus.read32(G3_COUNT + 4 * k);
+        c.bus.write32(G3_COUNT + 4 * k, n + 1);
+        n
+    }
+
+    fn row3(c: &mut Cpu, k: u32, n: u32) -> u32 {
+        c.bus.read32(G3_ANS + 0x20 * k + 4 * (n % 8))
+    }
+
+    /// Answer the next word of fake `k`'s row.
+    fn scripted3(c: &mut Cpu, k: u32) {
+        let n = bump3(c, k);
+        let v = row3(c, k, n);
+        answer(c, v);
+    }
+
+    /// Fill fake `k`'s row (8 words) from `of`.
+    fn fill3(c: &mut Cpu, r: &mut Rng, k: u32, of: &[u32]) {
+        for i in 0..8 {
+            let v = pick_of(r, of);
+            put32(c, G3_ANS + 0x20 * k + 4 * i, v);
+        }
+    }
+
+    /// The C string at `a` (at most 0x200 bytes).
+    fn cstr3(c: &mut Cpu, a: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        for i in 0..0x200 {
+            let b = c.bus.read8(a.wrapping_add(i));
+            if b == 0 {
+                break;
+            }
+            out.push(b);
+        }
+        out
+    }
+
+    /// `PadDevice_StopActuators`: the queue's count (`PQ_PADS_LEN`) becomes the scripted word.
+    fn f3_stop_body(c: &mut Cpu) {
+        let n = bump3(c, F3_STOP);
+        let v = row3(c, F3_STOP, n);
+        c.bus.write32(QUEUE + PQ_PADS_LEN, v);
+        answer(c, 0);
+    }
+
+    /// `Directive`: the current character (`self + 0xc`) becomes the scripted word.
+    fn f3_directive_body(c: &mut Cpu) {
+        let p = c.g[A0][0] as u32;
+        let n = bump3(c, F3_DIRECTIVE);
+        let v = row3(c, F3_DIRECTIVE, n);
+        c.bus.write32(p + PP_CHAR, v);
+        answer(c, 0);
+    }
+
+    /// `ProcessFile`: the preprocessor's length word (`self + 0`) becomes the scripted word.
+    fn f3_process_file_body(c: &mut Cpu) {
+        let p = c.g[A0][0] as u32;
+        let n = bump3(c, F3_PROCESS_FILE);
+        let v = row3(c, F3_PROCESS_FILE, n);
+        c.bus.write32(p, v);
+        answer(c, 0);
+    }
+
+    /// `EAFile_LoadFileGetSizeEx(name, &size, 0)`: the first call loads the fixture's data
+    /// (pointer, size), later ones nothing.
+    fn f3_load_body(c: &mut Cpu) {
+        let size_at = c.g[A1][0] as u32;
+        let n = bump3(c, F3_LOAD);
+        let (ptr, size) = if n == 0 {
+            (c.bus.read32(G3_LOAD), c.bus.read32(G3_LOAD + 4))
+        } else {
+            (0, 0)
+        };
+        c.bus.write32(size_at, size);
+        answer(c, ptr);
+    }
+
+    /// `sprintf(dst, "%s%s", a, b)`.
+    fn f3_sprintf_body(c: &mut Cpu) {
+        let dst = c.g[A0][0] as u32;
+        let (a, b) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
+        let mut text = cstr3(c, a);
+        text.extend(cstr3(c, b));
+        for (i, ch) in text.iter().enumerate() {
+            c.bus.write8(dst + i as u32, *ch);
+        }
+        c.bus.write8(dst + text.len() as u32, 0);
+        answer(c, text.len() as u32);
+    }
+
+    fn f3_strcmp_body(c: &mut Cpu) {
+        let (a, b) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+        let (x, y) = (cstr3(c, a), cstr3(c, b));
+        let v = match x.cmp(&y) {
+            std::cmp::Ordering::Less => -1i32,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => 1,
+        };
+        answer(c, v as u32);
+    }
+
+    /// `strrchr(s, ch)`: the last `ch` in `s`, or 0.
+    fn f3_strrchr_body(c: &mut Cpu) {
+        let (s, ch) = (c.g[A0][0] as u32, c.g[A1][0] as u8);
+        let text = cstr3(c, s);
+        let at = text.iter().rposition(|b| *b == ch);
+        answer(c, at.map_or(0, |i| s + i as u32));
+    }
+
+    /// `strncpy(dst, src, n)`: copies up to the NUL, pads with zeros up to `n`.
+    fn f3_strncpy_body(c: &mut Cpu) {
+        let (dst, src, n) = (
+            c.g[A0][0] as u32,
+            c.g[A1][0] as u32,
+            (c.g[A2][0] as u32).min(0x200),
+        );
+        let text = cstr3(c, src);
+        for i in 0..n {
+            let b = text.get(i as usize).copied().unwrap_or(0);
+            c.bus.write8(dst + i, b);
+        }
+        answer(c, dst);
+    }
+
+    fn f3_strcpy_body(c: &mut Cpu) {
+        let (dst, src) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+        let text = cstr3(c, src);
+        for (i, ch) in text.iter().enumerate() {
+            c.bus.write8(dst + i as u32, *ch);
+        }
+        c.bus.write8(dst + text.len() as u32, 0);
+        answer(c, dst);
+    }
+
+    fn f3_memcpy_body(c: &mut Cpu) {
+        let (d, s, n) = (
+            c.g[A0][0] as u32,
+            c.g[A1][0] as u32,
+            (c.g[A2][0] as u32).min(0x100),
+        );
+        for i in 0..n {
+            let b = c.bus.read8(s + i);
+            c.bus.write8(d + i, b);
+        }
+        answer(c, d);
+    }
+
+    /// Math fakes: `f0 = f12 ^ constant` (the argument decides the result).
+    fn f3_math(c: &mut Cpu, k: u32) {
+        c.f[0] = c.f[12] ^ k;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fake3!(f3_or, ssx3_ee::s10::f_003233b8__generated, |c: &mut Cpu| {
+        scripted3(c, F3_OR)
+    });
+    fake3!(
+        f3_and,
+        ssx3_ee::s10::f_00323540__generated,
+        |c: &mut Cpu| scripted3(c, F3_AND)
+    );
+    fake3!(
+        f3_cmp,
+        ssx3_ee::s10::f_003236d8__generated,
+        |c: &mut Cpu| scripted3(c, F3_CMP)
+    );
+    fake3!(
+        f3_statement,
+        ssx3_ee::s10::f_003230e0__generated,
+        |c: &mut Cpu| fake_next_token_body(c)
+    );
+    fake3!(
+        f3_directive,
+        ssx3_ee::s10::f_003266e8__generated,
+        |c: &mut Cpu| f3_directive_body(c)
+    );
+    fake3!(
+        f3_process_file,
+        ssx3_ee::s10::f_00326078__generated,
+        |c: &mut Cpu| f3_process_file_body(c)
+    );
+    fake3!(
+        f3_process_text,
+        ssx3_ee::s10::f_00326150__generated,
+        |c: &mut Cpu| scripted3(c, F3_PROCESS_TEXT)
+    );
+    fake3!(
+        f3_marker,
+        ssx3_ee::s10::f_00326430__generated,
+        |c: &mut Cpu| answer(c, 0)
+    );
+    fake3!(
+        f3_new,
+        ssx3_ee::s10::f_00317e30__generated,
+        |c: &mut Cpu| scripted3(c, F3_NEW)
+    );
+    fake3!(
+        f3_free,
+        ssx3_ee::s10::f_00317e98__generated,
+        |c: &mut Cpu| answer(c, 0)
+    );
+    fake3!(
+        f3_stop,
+        ssx3_ee::s10::f_00326cf0__generated,
+        |c: &mut Cpu| f3_stop_body(c)
+    );
+    fake3!(
+        f3_load,
+        ssx3_ee::s14::f_003e1a10__generated,
+        |c: &mut Cpu| f3_load_body(c)
+    );
+    fake3!(
+        f3_sprintf,
+        ssx3_ee::s15::f_00417828__generated,
+        |c: &mut Cpu| f3_sprintf_body(c)
+    );
+    fake3!(
+        f3_strcmp,
+        ssx3_ee::s15::f_004165a8__generated,
+        |c: &mut Cpu| f3_strcmp_body(c)
+    );
+    fake3!(
+        f3_strrchr,
+        ssx3_ee::s15::f_0041acc0__generated,
+        |c: &mut Cpu| f3_strrchr_body(c)
+    );
+    fake3!(
+        f3_strncpy,
+        ssx3_ee::s15::f_00416ce0__generated,
+        |c: &mut Cpu| f3_strncpy_body(c)
+    );
+    fake3!(
+        f3_strcpy,
+        ssx3_ee::s15::f_004166f4__generated,
+        |c: &mut Cpu| f3_strcpy_body(c)
+    );
+    fake3!(
+        f3_memcpy,
+        ssx3_ee::s15::f_0041605c__generated,
+        |c: &mut Cpu| f3_memcpy_body(c)
+    );
+    fake3!(
+        f3_atan,
+        ssx3_ee::s10::f_0031c228__generated,
+        |c: &mut Cpu| f3_math(c, 0x1111_1111)
+    );
+    fake3!(
+        f3_sin,
+        ssx3_ee::s10::f_0031bf60__generated,
+        |c: &mut Cpu| f3_math(c, 0x2222_2222)
+    );
+    fake3!(
+        f3_cos,
+        ssx3_ee::s10::f_0031c040__generated,
+        |c: &mut Cpu| f3_math(c, 0x0444_4444)
+    );
+    fake3!(
+        f3_log,
+        ssx3_ee::s15::f_0040da10__generated,
+        |c: &mut Cpu| f3_math(c, 0x0555_5555)
+    );
+    fake3!(
+        f3_exp,
+        ssx3_ee::s15::f_0040d758__generated,
+        |c: &mut Cpu| f3_math(c, 0x0666_6666)
+    );
+
+    /// Hook this list's fakes into the override slots (once per process) and gate them on for
+    /// this machine.
+    fn arm3(c: &mut Cpu) {
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 23] = [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003233B8),
+                f3_or,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323540),
+                f3_and,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003236D8),
+                f3_cmp,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003230E0),
+                f3_statement,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003266E8),
+                f3_directive,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326078),
+                f3_process_file,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326150),
+                f3_process_text,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326430),
+                f3_marker,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                f3_new,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                f3_free,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326CF0),
+                f3_stop,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E1A10),
+                f3_load,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                f3_sprintf,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
+                f3_strcmp,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041ACC0),
+                f3_strrchr,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
+                f3_strncpy,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
+                f3_strcpy,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
+                f3_memcpy,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C228),
+                f3_atan,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BF60),
+                f3_sin,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C040),
+                f3_cos,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
+                f3_log,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
+                f3_exp,
+            ),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+        c.bus.write32(GATE3, MAGIC3);
+    }
+
+    /// The parser fixture of the expression tests: the real constants (`.rodata`, the gp literals),
+    /// the `arm2` and `arm3` fakes, eight nodes.
+    fn parse3_fixture(c: &mut Cpu, r: &mut Rng) {
+        elf_image(c);
+        arm2(c);
+        arm3(c);
+        node_fixture(c, r);
+    }
+
+    /// The eight fixture nodes and the end (0), as answers of a scripted operand parser.
+    fn node_answers(of: &[u32]) -> Vec<u32> {
+        let mut v = node_ptrs(of);
+        v.push(0);
+        v
+    }
+
+    /// Every path of the conditional: no condition, no `?`, the "then" failing, a missing `:`, the
+    /// "else" failing, a constant condition (non-zero and zero, so each branch is kept), a
+    /// non-constant one (the select node).
+    #[test]
+    fn input_parser_parse_conditional_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00323268__generated);
+        store_v0!(t, a_parse_conditional);
+        run(o, t, 0x0032_3268, 800, &|c, r, _| {
+            parse3_fixture(c, r);
+            let of = node_answers(&[0, 1, 2, 3, 4, 5, 6, 7]);
+            fill3(c, r, F3_OR, &of);
+            fill_script(c, r, F2_PARSE_CONDITIONAL, &of);
+            let first = pick_of(r, &[6, 6, 6, 6, 0, 2]);
+            put32(c, PP2 + P_TOKEN, first);
+            fill_tokens(c, r, &[7, 7, 7, 6, 0, 2]);
+            args(c, &[PP2]);
+        });
+    }
+
+    /// `a || b ...`: constants (zero and non-zero: the chain turns 1.0, a zero one disappears), a
+    /// constant on one side of a non-constant, two non-constants (the `||` node), a failing
+    /// operand, no operator at all.
+    #[test]
+    fn input_parser_parse_logical_or_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_003233b8__generated);
+        store_v0!(t, a_parse_logical_or);
+        run(o, t, 0x0032_33b8, 1000, &|c, r, _| {
+            parse3_fixture(c, r);
+            let of = node_answers(&[0, 1, 2, 3, 4, 5, 6, 7]);
+            fill3(c, r, F3_AND, &of);
+            let first = pick_of(r, &[0xc, 0xc, 0xc, 0, 2]);
+            put32(c, PP2 + P_TOKEN, first);
+            fill_tokens(c, r, &[0xc, 0xc, 0xc, 0xd, 0]);
+            args(c, &[PP2]);
+        });
+    }
+
+    /// `a && b ...`: as the `||` level (a zero constant makes the chain 0, a non-zero one drops
+    /// out and turns a constant left into 1.0).
+    #[test]
+    fn input_parser_parse_logical_and_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00323540__generated);
+        store_v0!(t, a_parse_logical_and);
+        run(o, t, 0x0032_3540, 1000, &|c, r, _| {
+            parse3_fixture(c, r);
+            let of = node_answers(&[0, 1, 2, 3, 4, 5, 6, 7]);
+            fill3(c, r, F3_CMP, &of);
+            let first = pick_of(r, &[0xd, 0xd, 0xd, 0, 2]);
+            put32(c, PP2 + P_TOKEN, first);
+            fill_tokens(c, r, &[0xd, 0xd, 0xd, 0xc, 0]);
+            args(c, &[PP2]);
+        });
+    }
+
+    /// Both operands constants (min, max, pow, atan2 with `b` zero, negative and positive and `a`
+    /// of each sign, an op that is none of them), non-constants (the binary node), each of the
+    /// three errors and the failing operands.
+    #[test]
+    fn input_parser_parse_function_2_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00324138__generated);
+        store_v0!(t, a_parse_function_2);
+        run(o, t, 0x0032_4138, 2000, &|c, r, _| {
+            parse3_fixture(c, r);
+            let of = node_answers(&[0, 2, 4, 6, 0, 2, 4, 6, 1, 3]);
+            fill_script(c, r, F2_PARSE_CONDITIONAL, &of);
+            let first = pick_of(r, &[9, 9, 9, 9, 9, 0, 1]);
+            put32(c, PP2 + P_TOKEN, first);
+            let (comma, close) = (
+                pick_of(r, &[8, 8, 8, 8, 8, 10, 0]),
+                pick_of(r, &[10, 10, 10, 10, 10, 8, 0]),
+            );
+            put32(c, G2_TOK, comma);
+            put32(c, G2_TOK + 4, close);
+            let op = pick_of(
+                r,
+                &[
+                    0x14, 0x15, 0x16, 0x17, 0x14, 0x15, 0x16, 0x17, 0x13, 0x18, 2,
+                ],
+            );
+            args(c, &[PP2, op]);
+        });
+    }
+
+    /// Every folding op 0x18..=0x21 on constants (random floats, also NaN bits), ops that fold
+    /// nothing, non-constants (the unary node), the missing `(` and `)`, a failing operand.
+    #[test]
+    fn input_parser_parse_function_1_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00324398__generated);
+        store_v0!(t, a_parse_function_1);
+        run(o, t, 0x0032_4398, 2500, &|c, r, _| {
+            parse3_fixture(c, r);
+            let of = node_answers(&[0, 2, 4, 6, 0, 2, 4, 6, 1, 3]);
+            fill_script(c, r, F2_PARSE_CONDITIONAL, &of);
+            let first = pick_of(r, &[9, 9, 9, 9, 9, 9, 9, 0, 1]);
+            put32(c, PP2 + P_TOKEN, first);
+            let close = pick_of(r, &[10, 10, 10, 10, 10, 10, 8, 0]);
+            put32(c, G2_TOK, close);
+            let op = if r.next_u32() % 6 == 0 {
+                pick_of(r, &[0x17, 0x22, 0x30, 2, 0])
+            } else {
+                0x18 + r.next_u32() % 10
+            };
+            args(c, &[PP2, op]);
+        });
+    }
+
+    /// The emitters' fixture: a node with two operands, the destination word, the code buffer, the
+    /// register pool, the operand emitter's word counts (by call index; negative ones fail) and
+    /// the result slots it writes (below and above 0x40, and -1).
+    fn emit3_fixture(c: &mut Cpu, r: &mut Rng) {
+        arm2(c);
+        let (a, b) = (r.next_u32(), r.next_u32());
+        mk_node(c, NODES, 6, a, b, 0);
+        let dst = pick_of(r, &[0xffff_ffff, 0, 3, 0x3f, 0x40, 0x8000_0000]);
+        put32(c, DSTW, dst);
+        for i in 0..8 {
+            let v = r.next_u32();
+            put32(c, CODEB + 4 * i, v);
+        }
+        let pool = PP2 + EMIT_POOL;
+        let count = pick_of(r, &[0, 1, 2, 3]);
+        put32(c, pool + EMIT_POOL_COUNT, count);
+        for i in 0..4 {
+            let v = r.next_u32() % 0x40;
+            put32(c, pool + EMIT_POOL_REGS + 4 * i, v);
+        }
+        fill_script(c, r, F2_EMIT_NODE, &[0xffff_ffff, 0, 1, 2, 3, 4, 5]);
+        let flag = pick_of(r, &[0, 1, 1]);
+        put32(c, G2_EMIT_DST, flag);
+        for i in 0..4 {
+            let v = pick_of(r, &[0xffff_ffff, 0, 3, 0x20, 0x40, 0x41, 0x3f]);
+            put32(c, G2_EMIT_DST + 4 + 4 * i, v);
+        }
+    }
+
+    /// Either operand failing, the slots given back (also none), a destination from the pool, none
+    /// left in the pool, no room (`cap` <= 0 after the operands), and the emitted word.
+    #[test]
+    fn input_parser_emit_binary_op_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00324ec8__generated);
+        store_v0!(t, a_emit_binary_op);
+        run(o, t, 0x0032_4ec8, 2000, &|c, r, _| {
+            emit3_fixture(c, r);
+            let cap = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 5, 100]);
+            let (op, modifier) = (r.next_u32(), pick_of(r, &[0, 1, 5, 6]));
+            args(c, &[PP2, NODES, DSTW, CODEB, cap, op, modifier]);
+        });
+    }
+
+    /// As the binary emitter, for the one operand.
+    #[test]
+    fn input_parser_emit_unary_op_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_003250d8__generated);
+        store_v0!(t, a_emit_unary_op);
+        run(o, t, 0x0032_50d8, 2000, &|c, r, _| {
+            emit3_fixture(c, r);
+            let cap = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 5, 100]);
+            let (op, modifier) = (r.next_u32(), pick_of(r, &[0, 1, 5, 6]));
+            args(c, &[PP2, NODES, DSTW, CODEB, cap, op, modifier]);
+        });
+    }
+
+    /// A token script ending in 0: the statements parsed until then (none when the first token
+    /// is 0).
+    #[test]
+    fn input_parser_parse_all_boundary() {
+        run(
+            ssx3_ee::s10::f_00323098__generated,
+            a_parse_all,
+            0x0032_3098,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                arm3(c);
+                fill_tokens(c, r, &[2, 2, 5, 0, 3, 9]);
+                args(c, &[PP2]);
+            },
+        );
+    }
+
+    /// The preprocessor object with a roomy output buffer (nothing grows).
+    fn pp3_fixture(c: &mut Cpu) {
+        put32(c, PP + PP_LEN, 0);
+        put32(c, PP + PP_CAP, 0x400);
+        put32(c, PP + PP_BUF, BUF);
+    }
+
+    /// Every opening character (blanks and then each of the others, `#` and its directive, `//`
+    /// and `/*` comments, a plain `/`, ordinary text up to the newline, the end of the input at each
+    /// point); the directive answers with a new current character.
+    #[test]
+    fn input_preproc_process_text_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00326150__generated);
+        store_v0!(t, a_process_text);
+        run(o, t, 0x0032_6150, 1000, &|c, r, _| {
+            arm3(c);
+            pp3_fixture(c);
+            const TEXTS: &[&str] = &[
+                "",
+                " x",
+                "\t\r a",
+                "# include\n",
+                "/ x\n",
+                "// c\nz",
+                "/* c */ y",
+                "/* open",
+                "//",
+                "ab\ncd",
+                "/*\n*/z",
+                "  ",
+                "x/y",
+                "\n",
+                "*",
+                "a",
+            ];
+            let text = TEXTS[r.next_u32() as usize % TEXTS.len()];
+            cursor_fixture(c, r, text);
+            let ch = pick_of(
+                r,
+                &[
+                    0x20,
+                    9,
+                    0xd,
+                    0x23,
+                    0x2f,
+                    0x41,
+                    0xa,
+                    0xffff_ffff,
+                    0xe9,
+                    0x2f,
+                    0x23,
+                    0x20,
+                ],
+            );
+            put32(c, PP + PP_CHAR, ch);
+            fill3(c, r, F3_DIRECTIVE, &[0xffff_ffff, 0x41, 0xa, 0x20]);
+            let (a, b) = (r.next_u32(), r.next_u32());
+            args(c, &[PP, CUR, a, b]);
+        });
+    }
+
+    /// Newlines (counted, written, a comment with one writes no space at its end), a lone `*`, `**/`,
+    /// the end of the input inside the comment (the stub).
+    #[test]
+    fn input_preproc_skip_block_comment_boundary() {
+        run(
+            ssx3_ee::s10::f_003264b0__generated,
+            a_skip_block_comment,
+            0x0032_64b0,
+            SEEDS,
+            &|c, r, _| {
+                pp3_fixture(c);
+                const TEXTS: &[&str] = &[
+                    "",
+                    "*/",
+                    "x*/",
+                    "ab\ncd*/",
+                    "a * b */ z",
+                    "**/",
+                    "no end",
+                    "\n\n*/",
+                    "*",
+                    "/",
+                    "a\n",
+                    "*x*/",
+                ];
+                let text = TEXTS[r.next_u32() as usize % TEXTS.len()];
+                cursor_fixture(c, r, text);
+                let ch = pick_of(r, &[0x41, 0xa, 0xffff_ffff, 0x2a, 0x2f, 0xe9]);
+                put32(c, PP + PP_CHAR, ch);
+                let (a, b) = (r.next_u32(), r.next_u32());
+                args(c, &[PP, CUR, a, b]);
+            },
+        );
+    }
+
+    #[test]
+    fn input_preproc_empty_stub_boundary() {
+        run(
+            ssx3_ee::s10::f_00326a20__generated,
+            a_empty_stub,
+            0x0032_6a20,
+            20,
+            &|_c, _r, _| {},
+        );
+    }
+
+    /// The cursor of a directive: `text`, read up to its first character (the current one).
+    fn directive_fixture(c: &mut Cpu, r: &mut Rng, text: &str) {
+        put_str(c, TEXT, text);
+        let len = text.len() as u32;
+        put32(c, CUR + CUR_START, TEXT);
+        put32(c, CUR + CUR_LEN, len);
+        put32(c, CUR + CUR_PTR, TEXT + len.min(1));
+        let line = r.next_u32() % 50;
+        put32(c, CUR + CUR_LINE, line);
+        let first = text.bytes().next().map_or(0xffff_ffff, |b| b as u32);
+        put32(c, PP + PP_CHAR, first);
+    }
+
+    /// `include "file"` with the closing line ends (newline: counted; the end of the input), blanks
+    /// around, an empty name; every error: nothing after `#`, an unknown or empty word, a long
+    /// word, no quote, a newline or the end inside the name, text after the name.
+    #[test]
+    fn input_preproc_directive_boundary() {
+        // `Directive` is void: `v0` is a leftover of its last callee, not an output.
+        run(
+            ssx3_ee::s10::f_003266e8__generated,
+            a_directive,
+            0x0032_66e8,
+            1200,
+            &|c, r, _| {
+                elf_image(c);
+                arm3(c);
+                pp3_fixture(c);
+                const TEXTS: &[&str] = &[
+                    "include \"a.txt\"\n",
+                    " include \"a.txt\"",
+                    "include \"a.txt\" x\n",
+                    "include a\n",
+                    "include \"unterminated",
+                    "include \"a\nb\"\n",
+                    "define x\n",
+                    "",
+                    "   ",
+                    "x",
+                    "includeeeeeeeeeeeeeeeeeee \"a\"",
+                    "include\t\"b/c.txt\"  \r\n",
+                    "include \"\"\n",
+                    "include \"a.txt\"",
+                    "1abc",
+                    "\n",
+                    "includ \"a\"\n",
+                    "include",
+                ];
+                let text = TEXTS[r.next_u32() as usize % TEXTS.len()];
+                directive_fixture(c, r, text);
+                put_str(c, NAME, "dir/");
+                put_str(c, NAME + 0x40, "main.txt");
+                fill3(c, r, F3_PROCESS_FILE, &[0, 5, 0x40]);
+                args(c, &[PP, CUR, NAME, NAME + 0x40]);
+            },
+        );
+    }
+
+    /// The loaded data empty or not (the free), the lines processed until the scripted 0.
+    #[test]
+    fn input_preproc_process_file_boundary() {
+        run(
+            ssx3_ee::s10::f_00326078__generated,
+            a_process_file,
+            0x0032_6078,
+            500,
+            &|c, r, _| {
+                arm3(c);
+                pp3_fixture(c);
+                put_str(c, NAME, "dir/");
+                put_str(c, NAME + 0x40, "file.txt");
+                put_str(c, TEXT, "abc");
+                let (ptr, size) = pick_of_pair(r, &[(0, 0), (TEXT, 3), (TEXT, 0), (TEXT, 3)]);
+                put32(c, G3_LOAD, ptr);
+                put32(c, G3_LOAD + 4, size);
+                fill3(c, r, F3_PROCESS_TEXT, &[1, 1, 0]);
+                // Whatever the row holds, the eighth answer ends the loop.
+                put32(c, G3_ANS + 0x20 * F3_PROCESS_TEXT + 4 * 7, 0);
+                args(c, &[PP, NAME, NAME + 0x40]);
+            },
+        );
+    }
+
+    fn pick_of_pair(r: &mut Rng, of: &[(u32, u32)]) -> (u32, u32) {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    /// Paths with and without a `/` (and an empty one), the work buffer present or not (the free),
+    /// the output lengths from 0 up to the copy's limit.
+    #[test]
+    fn input_preproc_run_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00325f48__generated);
+        store_v0!(t, a_run);
+        run(o, t, 0x0032_5f48, 600, &|c, r, _| {
+            arm3(c);
+            const PATHS: &[&str] = &["dir/sub/file.txt", "file.txt", "/x", "dir/", ""];
+            let path = PATHS[r.next_u32() as usize % PATHS.len()];
+            put_str(c, NAME, path);
+            let (work, copy) = (
+                pick_of(r, &[0, NEWMEM + 0x2000, NEWMEM + 0x2800]),
+                pick_of(r, &[NEWMEM + 0x1000, NEWMEM + 0x1800]),
+            );
+            put32(c, G3_ANS + 0x20 * F3_NEW, work);
+            put32(c, G3_ANS + 0x20 * F3_NEW + 4, copy);
+            let len = pick_of(r, &[0, 5, 0x40, 0x100, 0x7f]);
+            put32(c, G3_ANS + 0x20 * F3_PROCESS_FILE, len);
+            for i in 0..0x40 {
+                let v = r.next_u32();
+                put32(c, NEWMEM + 0x2000 + 4 * i, v);
+                put32(c, NEWMEM + 0x2800 + 4 * i, v);
+            }
+            args(c, &[PP, NAME, OUT]);
+        });
+    }
+
+    /// No devices, negative, several; the count answered anew by each call (shrinking it).
+    #[test]
+    fn pad_queue_stop_all_actuators_boundary() {
+        run(
+            ssx3_ee::s10::f_00326ae0__generated,
+            a_stop_all_actuators,
+            0x0032_6ae0,
+            SEEDS,
+            &|c, r, _| {
+                arm3(c);
+                let n = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+                put32(c, QUEUE + PQ_PADS_LEN, n);
+                for i in 0..4 {
+                    put32(c, QUEUE + PQ_PADS + 4 * i, DEVICE + 0x40 * i);
+                }
+                fill3(c, r, F3_STOP, &[0, 1, 2, 3, 4, 4, 0xffff_ffff]);
+                args(c, &[QUEUE]);
+            },
+        );
+    }
+
+    #[test]
+    fn pad_device_get_num_actuators_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00327800__generated);
+        store_v0!(t, a_get_num_actuators);
+        run(o, t, 0x0032_7800, 20, &|c, r, _| {
+            let a = r.next_u32();
+            args(c, &[a]);
+        });
+    }
+
+    #[test]
+    fn pad_device_set_actuator_boundary() {
+        run(
+            ssx3_ee::s10::f_00327808__generated,
+            a_set_actuator,
+            0x0032_7808,
+            20,
+            &|c, r, _| {
+                let (a, b) = (r.next_u32(), r.next_u32());
+                args(c, &[a, b]);
+                c.f[12] = rf(r);
+            },
+        );
+    }
+
+    #[test]
+    fn ps2_pad_get_num_actuators_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00327738__generated);
+        store_v0!(t, a_ps2_pad_get_num_actuators);
+        run(o, t, 0x0032_7738, 20, &|c, r, _| {
+            let a = r.next_u32();
+            args(c, &[a]);
+        });
+    }
+}

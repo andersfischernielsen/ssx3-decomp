@@ -1166,16 +1166,6 @@ pub(crate) mod callee {
         f: ee::s06::GameState_GotoNext,
     };
 
-    pub const VID_ENGINE_INSTALL_MEM_HOOKS: Callee = Callee {
-        addr: 0x0025_3aa0,
-        f: ee::s06::VidEngine_InstallMemHooks,
-    };
-
-    pub const VID_ENGINE_PLAYER_INIT_OPEN_PARAMS: Callee = Callee {
-        addr: 0x0025_3390,
-        f: ee::s06::VidEnginePlayer_InitOpenParams,
-    };
-
     pub const BUDDY_MAN_CLEAR_LOGIN: Callee = Callee {
         addr: 0x0026_1058,
         f: ee::s06::BuddyMan_ClearLogin,
@@ -1289,11 +1279,6 @@ pub(crate) mod callee {
     pub const INTC_TABLE_ADD_HANDLER: Callee = Callee {
         addr: 0x0036_1f98,
         f: ee::s12::IntcTable_AddHandler,
-    };
-
-    pub const INPUT_PREPROC_WRITE: Callee = Callee {
-        addr: 0x0032_6360,
-        f: ee::s10::InputPreproc_Write,
     };
 
     pub const WORLD_OBJ_CTOR: Callee = Callee {

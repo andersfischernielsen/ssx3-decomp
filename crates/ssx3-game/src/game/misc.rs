@@ -5165,11 +5165,6 @@ pub(crate) const PAD_PORT_SIZE: u64 = 0x70;
 
 pub(crate) const PAD_SLOT_SIZE: u64 = 0x1c;
 
-pub(crate) const MEMCPY: Callee = Callee {
-    addr: 0x0041_605c,
-    f: ee::s15::f_0041605c,
-};
-
 pub(crate) const SYNC_DCACHE: Callee = Callee {
     addr: 0x0042_4698,
     f: ee::s15::f_00424698,
@@ -42360,17 +42355,6 @@ pub(crate) mod callee {
         f: ee::s10::DLHeap_SysTrim,
     };
 
-    /// `VidEnginePlayer_InitOpenParams` (`0x00253390`).
-    pub(crate) const VIDENGINEPLAYER_INIT_OPEN_PARAMS: Callee = Callee {
-        addr: 0x0025_3390,
-        f: ee::s06::VidEnginePlayer_InitOpenParams,
-    };
-
-    /// `VidEnginePlayer_Open` (`0x002534a8`).
-    pub(crate) const VIDENGINEPLAYER_OPEN: Callee = Callee {
-        addr: 0x0025_34a8,
-        f: ee::s06::VidEnginePlayer_Open,
-    };
     pub(crate) use crate::game::mem::memstd::callee::C_BUILTIN_DELETE;
 }
 

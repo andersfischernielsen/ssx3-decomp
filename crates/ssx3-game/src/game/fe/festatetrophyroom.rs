@@ -426,11 +426,6 @@ pub(crate) mod callee {
         f: ee::s10::MEM_ReportPoolStats,
     };
 
-    pub const PS2_PAD_CREATE: Callee = Callee {
-        addr: 0x0032_6d60,
-        f: ee::s10::PS2Pad_Create,
-    };
-
     pub const ANIM_OBJECT_V36: Callee = Callee {
         addr: 0x0034_1fe8,
         f: ee::s11::AnimObject_v36,

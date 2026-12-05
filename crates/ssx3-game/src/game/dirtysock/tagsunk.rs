@@ -1223,11 +1223,6 @@ pub(crate) mod callee {
         f: ee::s06::GameModule_RequestState,
     };
 
-    pub const MEM_ALLOC_NAMED_ALIGNED: Callee = Callee {
-        addr: 0x0025_2980,
-        f: ee::s06::MEM_AllocNamedAligned,
-    };
-
     pub const LOBBY_MAN_SEND_LOCK_CHAL: Callee = Callee {
         addr: 0x0025_fc70,
         f: ee::s06::LobbyMan_SendLockChal,
@@ -1536,11 +1531,6 @@ pub(crate) mod callee {
         f: ee::s06::f_00253418,
     };
 
-    pub const LUNO_TABLE_DTOR: Callee = Callee {
-        addr: 0x0022_4d00,
-        f: ee::s05::f_00224d00,
-    };
-
     pub const SSX_AUDIO_GET_INSTANCE: Callee = Callee {
         addr: 0x0028_b180,
         f: ee::s07::f_0028b180,
@@ -1649,11 +1639,6 @@ pub(crate) mod callee {
     pub const SECTION_MAN_IS_EVENT_LOADED: Callee = Callee {
         addr: 0x0022_d278,
         f: ee::s05::SectionMan_IsEventLoaded,
-    };
-
-    pub const VID_ENGINE_PLAYER_CLOSE: Callee = Callee {
-        addr: 0x0025_35f8,
-        f: ee::s06::VidEnginePlayer_Close,
     };
 
     pub const LOBBY_MAN_DESTROY_LISTS: Callee = Callee {
