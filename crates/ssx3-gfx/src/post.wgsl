@@ -273,12 +273,28 @@ fn wpos(q: vec2<i32>) -> vec3<f32> {
 // no normal spans a depth edge), facing the camera. At the outermost rows
 // and columns the clamped neighbour is `px` itself, so that difference is
 // zero: fall back to the other side instead of normalising a zero cross
-// product. If both sides are the pixel itself, face the camera.
+// product. If both sides are the pixel itself, face the camera. The edge
+// difference is set to zero by coordinate below: on some backends the
+// recomputed position differs from `pc` in the last bits, so the zero
+// tests further down would otherwise never fire at the edge.
 fn surf_normal(px: vec2<i32>, pc: vec3<f32>) -> vec3<f32> {
-    let rx = rpos(px + vec2<i32>(1, 0)) - pc;
-    let lx = pc - rpos(px - vec2<i32>(1, 0));
-    let dy = rpos(px + vec2<i32>(0, 1)) - pc;
-    let uy = pc - rpos(px - vec2<i32>(0, 1));
+    let last = vec2<i32>(p.size) - vec2<i32>(1);
+    var rx = rpos(px + vec2<i32>(1, 0)) - pc;
+    var lx = pc - rpos(px - vec2<i32>(1, 0));
+    var dy = rpos(px + vec2<i32>(0, 1)) - pc;
+    var uy = pc - rpos(px - vec2<i32>(0, 1));
+    if (px.x >= last.x) {
+        rx = vec3<f32>(0.0);
+    }
+    if (px.x <= 0) {
+        lx = vec3<f32>(0.0);
+    }
+    if (px.y >= last.y) {
+        dy = vec3<f32>(0.0);
+    }
+    if (px.y <= 0) {
+        uy = vec3<f32>(0.0);
+    }
     var ex = select(lx, rx, dot(rx, rx) < dot(lx, lx));
     if (dot(ex, ex) == 0.0) {
         ex = rx + lx;
