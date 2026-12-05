@@ -1,7 +1,7 @@
 //! Recorded pipeline descriptors and their background writer.
 //! No driver objects or game data.
 
-use super::{PipeKey, Prewarm};
+use super::{FragKey, PipeKey, Prewarm};
 use ssx3_core::hash::HashSet;
 use ssx3_render::gpu::Program;
 use std::path::{Path, PathBuf};
@@ -15,9 +15,9 @@ const RENDERER: std::ops::Range<usize> = 8..16;
 const COUNT: std::ops::Range<usize> = 16..18;
 const SUM: std::ops::Range<usize> = 18..26;
 const HEADER: usize = SUM.end;
-const RECORD: usize = 16;
+const RECORD: usize = 24;
 // Record layout: kind, blend flag, blend factors and operation, depth state,
-// program, lighting paths, zero padding.
+// program, lighting paths, keyed flag and fragment key, zero padding.
 const KIND: usize = 0;
 const BLEND_FLAG: usize = 1;
 const BLEND_SRC: usize = 2;
@@ -30,10 +30,23 @@ const WRITE_MASK: usize = 7;
 const WRITE_MASK_MAX: u8 = 15;
 const PROGRAM: usize = 8;
 const LIT: std::ops::Range<usize> = 9..13;
+/// A keyed pipeline's [`FragKey`]: flag, then flags, `tfx`, `atst`, `side`,
+/// `src_mode`, `c_kind` (all zero when not keyed).
+const KEYED: usize = 13;
+const K_FLAGS: std::ops::Range<usize> = 14..18;
+const K_TFX: usize = 18;
+const K_ATST: usize = 19;
+const K_SIDE: usize = 20;
+const K_SRC_MODE: usize = 21;
+const K_C_KIND: usize = 22;
 /// `b[PAD..]` is zero.
-const PAD: usize = 13;
-/// Keys past this are created on demand, not recorded; 512 bounds the file to 8 KiB.
+const PAD: usize = 23;
+/// At most this many generic keys are recorded, and as many keyed ones (a
+/// budget of their own: they never take a generic key's place); pipelines
+/// past that are created on demand.
 const MAX_KEYS: usize = 512;
+/// The file's records at most: 1024, so 26 + 1024 × 24 = 24,602 bytes.
+const MAX_RECORDS: usize = 2 * MAX_KEYS;
 const FILE: &str = "ssx3-pipeline-keys.bin";
 /// Present from the start of pipeline setup until its prewarm ends ([`start`]).
 const MARKER: &str = "ssx3-pipeline-prewarm.running";
@@ -148,14 +161,28 @@ const KIND_GPU: u8 = 1;
 const KIND_SHADOW: u8 = 2;
 const KIND_LAYERS: u8 = 3;
 
-fn encode(key: Prewarm) -> [u8; RECORD] {
-    let (kind, pipe, program, lit) = match key {
-        Prewarm::Cpu(k) => (KIND_CPU, Some(k), 0, 0),
-        Prewarm::Gpu(k, p, lit) => (KIND_GPU, Some(k), p as u8, lit),
-        Prewarm::Shadow(p) => (KIND_SHADOW, None, p as u8, 0),
-        Prewarm::Layers(k) => (KIND_LAYERS, Some(k), 0, 0),
+/// `None` for a key the record cannot hold (a fragment-key field over 255).
+fn encode(key: Prewarm) -> Option<[u8; RECORD]> {
+    let (kind, pipe, program, lit, fk) = match key {
+        Prewarm::Cpu(k, fk) => (KIND_CPU, Some(k), 0, 0, fk),
+        Prewarm::Gpu(k, p, lit, fk) => (KIND_GPU, Some(k), p as u8, lit, fk),
+        Prewarm::Shadow(p) => (KIND_SHADOW, None, p as u8, 0, None),
+        Prewarm::Layers(k, fk) => (KIND_LAYERS, Some(k), 0, 0, fk),
     };
     let mut b = [0; RECORD];
+    if let Some(f) = fk {
+        b[KEYED] = 1;
+        b[K_FLAGS].copy_from_slice(&f.flags.to_le_bytes());
+        for (at, v) in [
+            (K_TFX, f.tfx),
+            (K_ATST, f.atst),
+            (K_SIDE, f.side),
+            (K_SRC_MODE, f.src_mode),
+            (K_C_KIND, f.c_kind),
+        ] {
+            b[at] = u8::try_from(v).ok()?;
+        }
+    }
     b[KIND] = kind;
     if let Some(k) = pipe {
         if let Some((src, dst, op)) = k.blend {
@@ -171,15 +198,35 @@ fn encode(key: Prewarm) -> [u8; RECORD] {
     }
     b[PROGRAM] = program;
     b[LIT].copy_from_slice(&lit.to_le_bytes());
-    b
+    Some(b)
+}
+
+/// The record's fragment key: `Some(None)` when not keyed, `None` if invalid.
+fn decode_frag_key(b: &[u8]) -> Option<Option<FragKey>> {
+    match b[KEYED] {
+        0 if b[KEYED..PAD].iter().all(|&v| v == 0) => Some(None),
+        1 => Some(Some(FragKey {
+            flags: u32::from_le_bytes(b[K_FLAGS].try_into().ok()?),
+            tfx: b[K_TFX].into(),
+            atst: b[K_ATST].into(),
+            side: b[K_SIDE].into(),
+            src_mode: b[K_SRC_MODE].into(),
+            c_kind: b[K_C_KIND].into(),
+        })),
+        _ => None,
+    }
 }
 
 fn decode(b: &[u8]) -> Option<Prewarm> {
     if b.len() != RECORD || b[PAD..].iter().any(|&v| v != 0) {
         return None;
     }
+    let fk = decode_frag_key(b)?;
     if b[KIND] == KIND_SHADOW {
-        if b[BLEND_FLAG..PROGRAM].iter().any(|&v| v != 0) || b[LIT].iter().any(|&v| v != 0) {
+        if b[BLEND_FLAG..PROGRAM].iter().any(|&v| v != 0)
+            || b[LIT].iter().any(|&v| v != 0)
+            || fk.is_some()
+        {
             return None;
         }
         return Some(Prewarm::Shadow(Program::from_u8(b[PROGRAM])?));
@@ -210,10 +257,10 @@ fn decode(b: &[u8]) -> Option<Prewarm> {
     };
     let lit = u32::from_le_bytes(b[LIT].try_into().ok()?);
     match b[KIND] {
-        KIND_CPU if b[PROGRAM] == 0 && lit == 0 => Some(Prewarm::Cpu(pipe)),
-        KIND_LAYERS if b[PROGRAM] == 0 && lit == 0 => Some(Prewarm::Layers(pipe)),
+        KIND_CPU if b[PROGRAM] == 0 && lit == 0 => Some(Prewarm::Cpu(pipe, fk)),
+        KIND_LAYERS if b[PROGRAM] == 0 && lit == 0 => Some(Prewarm::Layers(pipe, fk)),
         KIND_GPU if lit <= super::ALL_LIT_PATHS => {
-            Some(Prewarm::Gpu(pipe, Program::from_u8(b[PROGRAM])?, lit))
+            Some(Prewarm::Gpu(pipe, Program::from_u8(b[PROGRAM])?, lit, fk))
         }
         _ => None,
     }
@@ -222,7 +269,7 @@ fn decode(b: &[u8]) -> Option<Prewarm> {
 fn serialize(keys: &[Prewarm], renderer: u64) -> Vec<u8> {
     let mut body = Vec::with_capacity(keys.len() * RECORD);
     for &key in keys {
-        body.extend_from_slice(&encode(key));
+        body.extend_from_slice(&encode(key).expect("recorded keys encode"));
     }
     let mut out = Vec::with_capacity(HEADER + body.len());
     out.extend_from_slice(MAGIC);
@@ -234,7 +281,7 @@ fn serialize(keys: &[Prewarm], renderer: u64) -> Vec<u8> {
 }
 
 fn parse(bytes: &[u8], renderer: u64) -> Option<Vec<Prewarm>> {
-    if bytes.len() < HEADER || bytes.len() > HEADER + MAX_KEYS * RECORD || &bytes[..8] != MAGIC {
+    if bytes.len() < HEADER || bytes.len() > HEADER + MAX_RECORDS * RECORD || &bytes[..8] != MAGIC {
         return None;
     }
     if u64::from_le_bytes(bytes[RENDERER].try_into().ok()?) != renderer {
@@ -242,7 +289,7 @@ fn parse(bytes: &[u8], renderer: u64) -> Option<Vec<Prewarm>> {
     }
     let count = u16::from_le_bytes(bytes[COUNT].try_into().ok()?) as usize;
     let body = &bytes[HEADER..];
-    if count > MAX_KEYS || body.len() != count * RECORD {
+    if count > MAX_RECORDS || body.len() != count * RECORD {
         return None;
     }
     if u64::from_le_bytes(bytes[SUM].try_into().ok()?) != hash(body, FNV_BASIS) {
@@ -422,7 +469,7 @@ impl KeyStore {
     }
 
     fn at(path: PathBuf, renderer: u64, writer: Arc<Writer>, fresh: bool) -> Self {
-        let bytes = read_capped(&path, HEADER + MAX_KEYS * RECORD);
+        let bytes = read_capped(&path, HEADER + MAX_RECORDS * RECORD);
         let keys = (!fresh)
             .then(|| bytes.as_deref().and_then(|b| parse(b, renderer)))
             .flatten();
@@ -450,7 +497,13 @@ impl KeyStore {
     }
 
     pub(super) fn record(&mut self, key: Prewarm) {
-        if self.keys.len() < MAX_KEYS && self.seen.insert(key) {
+        if self.seen.contains(&key) || encode(key).is_none() {
+            return;
+        }
+        let keyed = key.frag_key().is_some();
+        let same_kind = self.keys.iter().filter(|k| k.frag_key().is_some() == keyed);
+        if same_kind.count() < MAX_KEYS {
+            self.seen.insert(key);
             self.keys.push(key);
             self.dirty = true;
             self.flush_due();
@@ -490,7 +543,23 @@ mod tests {
             },
             Program::Mat5Snow,
             3,
+            None,
         )
+    }
+
+    fn keyed_sample() -> Prewarm {
+        let Prewarm::Gpu(k, p, lit, None) = sample() else {
+            unreachable!()
+        };
+        let fk = FragKey {
+            flags: 1 | 2 | 2048 | 0x40000,
+            tfx: 1,
+            atst: 6,
+            side: 2,
+            src_mode: 1,
+            c_kind: 3,
+        };
+        Prewarm::Gpu(k, p, lit, Some(fk))
     }
 
     /// Both directions read one table per enum: every blend and depth state
@@ -537,14 +606,14 @@ mod tests {
                         };
                         let valid =
                             !matches!(op, O::Min | O::Max) || (src, dst) == (F::One, F::One);
-                        for key in [Prewarm::Cpu(key), Prewarm::Layers(key)] {
-                            assert_eq!(decode(&encode(key)), valid.then_some(key));
+                        for key in [Prewarm::Cpu(key, None), Prewarm::Layers(key, None)] {
+                            assert_eq!(decode(&encode(key).unwrap()), valid.then_some(key));
                         }
                     }
                 }
             }
         }
-        let mut dual_source = encode(sample());
+        let mut dual_source = encode(sample()).unwrap();
         dual_source[BLEND_SRC] = 13;
         assert_eq!(decode(&dual_source), None);
     }
@@ -640,9 +709,37 @@ mod tests {
         assert_eq!(read_saved(&path, 16, false), None);
     }
 
+    /// A keyed pipeline's key comes back whole, for each kind it applies to;
+    /// a field the record cannot hold is not recorded.
+    #[test]
+    fn keyed_records_round_trip() {
+        let Prewarm::Gpu(k, _, _, fk) = keyed_sample() else {
+            unreachable!()
+        };
+        for key in [keyed_sample(), Prewarm::Cpu(k, fk), Prewarm::Layers(k, fk)] {
+            assert_eq!(decode(&encode(key).unwrap()), Some(key));
+        }
+        let mut wide = fk.unwrap();
+        wide.c_kind = 256;
+        assert_eq!(encode(Prewarm::Cpu(k, Some(wide))), None);
+        let good = encode(keyed_sample()).unwrap();
+        let refused = |at: usize, v: u8| {
+            let mut b = good;
+            b[at] = v;
+            decode(&b).is_none()
+        };
+        assert!(refused(KEYED, 2)); // keyed flag
+        let mut keyed_shadow = encode(Prewarm::Shadow(Program::Mat6Skin)).unwrap();
+        keyed_shadow[KEYED] = 1;
+        assert!(decode(&keyed_shadow).is_none()); // a keyed shadow pipeline
+        let mut unkeyed = good;
+        unkeyed[KEYED] = 0;
+        assert!(decode(&unkeyed).is_none()); // key fields left without the flag
+    }
+
     #[test]
     fn out_of_range_records_are_refused() {
-        let good = encode(sample());
+        let good = encode(sample()).unwrap();
         assert_eq!(decode(&good), Some(sample()));
         let refused = |at: usize, v: u8| {
             let mut b = good;
@@ -693,12 +790,39 @@ mod tests {
         std::fs::write(&path, b"bad file").unwrap();
         assert!(open(10).keys().is_empty());
         assert_eq!(parse(&std::fs::read(&path).unwrap(), 10), Some(vec![]));
-        let oversized = vec![0; HEADER + MAX_KEYS * RECORD + 1];
+        let oversized = vec![0; HEADER + MAX_RECORDS * RECORD + 1];
         assert!(parse(&oversized, 10).is_none());
         std::fs::write(&path, &oversized).unwrap();
         assert_eq!(read_capped(&path, oversized.len() - 1), Some(vec![]));
         assert!(open(10).keys().is_empty());
         assert_eq!(parse(&std::fs::read(&path).unwrap(), 10), Some(vec![]));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Keyed keys have a budget of their own: recorded first and past it,
+    /// they leave the generic keys all of theirs.
+    #[test]
+    fn keyed_keys_leave_generic_ones_their_budget() {
+        let path = std::env::temp_dir().join(format!("ssx3-keyed-cap-{}", std::process::id()));
+        let mut store = KeyStore::at(path.clone(), 9, Arc::new(Writer::start().unwrap()), true);
+        let Prewarm::Gpu(k, p, _, _) = sample() else {
+            unreachable!()
+        };
+        for flags in 0..600 {
+            let fk = FragKey {
+                flags,
+                ..Default::default()
+            };
+            store.record(Prewarm::Cpu(k, Some(fk)));
+        }
+        for n in 0..600u32 {
+            let write = (n % 16) as u8;
+            store.record(Prewarm::Gpu(PipeKey { write, ..k }, p, n / 16, None));
+        }
+        let keys = store.keys();
+        let generic = keys.iter().filter(|k| k.frag_key().is_none()).count();
+        assert_eq!((generic, keys.len() - generic), (512, 512));
+        drop(store);
         std::fs::remove_file(path).unwrap();
     }
 }

@@ -108,7 +108,7 @@ fn layers_color(v: VLayers) -> vec4<f32> {
     let light = layers_texel(textureSampleBias(light_tex, light_samp, v.stq.xy / v.stq.z, b.lod_bias), v.col);
     var cd = base.rgb;
     var cs = light.rgb;
-    if ((b.flags & 2048u) != 0u) {
+    if ((b_flags() & 2048u) != 0u) {
         cd = sparkle(cd, layers_vout(v, v.base_stq));
     }
     // What the frame holds of the base layer (8 bits), then the GS's blend.
