@@ -15,6 +15,10 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod camera;
+pub mod camera_5;
+pub mod camera_6;
+pub mod camera_7;
+pub mod camera_8;
 pub mod cameraalgolist;
 pub mod cameraalgorithms;
 pub mod cameracontroller;
@@ -26,6 +30,10 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         cameraalgolist::TYPED,
         cameraalgorithms::TYPED,
         cameracontroller::TYPED,
+        camera_5::TYPED,
+        camera_6::TYPED,
+        camera_7::TYPED,
+        camera_8::TYPED,
     ]
     .concat()
 }
