@@ -59,28 +59,13 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0042_c6e8, exit_2, "Exit"),
     (0x0042_c710, exec_osd_2, "ExecOSD"),
     (0x0042_cd58, init_tlb_3, "InitTLB"),
-    (
-        0x0042_c0d8,
-        libkernl_init_malloc_sema,
-        "libkernl_InitMallocSema",
-    ),
     (0x0042_c120, kcopy, "kCopy"),
     (0x0042_c1a8, find_address, "FindAddress"),
     (0x0042_c1b8, get_syscall_handler, "GetSyscallHandler"),
-    (
-        0x0042_c1f0,
-        libkernl_init_syscall_table,
-        "libkernl_InitSyscallTable",
-    ),
     (0x0042_c2f0, rfu116_set_syscall_5, "RFU116_SetSyscall"),
     (0x0042_c340, rfu116_set_syscall_4, "RFU116_SetSyscall"),
     (0x0042_c350, kcopy_2, "kCopy_2"),
     (0x0042_c398, rfu091_3, "RFU091"),
-    (
-        0x0042_c3a8,
-        libkernl_is_old_osd_config,
-        "libkernl_IsOldOsdConfig",
-    ),
     (0x0042_c410, init_osd, "InitOsd"),
     (0x0042_c4c0, kcopy_3, "kCopy_3"),
     (0x0042_c500, rfu116_set_syscall_3, "RFU116_SetSyscall"),
@@ -92,7 +77,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0042_c760, rfu116_set_syscall_2, "RFU116_SetSyscall"),
     (0x0042_c770, kcopy_4, "kCopy_4"),
     (0x0042_c7b8, rfu091_2, "RFU091"),
-    (0x0042_c7c8, init_alarm, "InitAlarm"),
     (
         0x0042_ca80,
         libkernl_install_tlb_refill_handlers,
@@ -101,7 +85,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0042_cb68, kcopy_5, "kCopy_5"),
     (0x0042_cbb0, rfu091, "RFU091"),
     (0x0042_cbc0, rfu116_set_syscall, "RFU116_SetSyscall"),
-    (0x0042_cbd0, init_exec_ps2, "InitExecPS2"),
     (0x0042_ccb8, rfu086_wait_evnet_flag, "RFU086_WaitEvnetFlag"),
     (0x0042_ccc8, set_tlb_entry, "SetTLBEntry"),
     (0x0042_cd98, libkernl_setup_tlb, "libkernl_SetupTLB"),
@@ -135,13 +118,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         libkernl_wait_vblank_or_flag,
         "libkernl_WaitVBlankOrFlag",
     ),
-    (0x0042_4880, disable_intc_guarded, "DisableIntc"),
-    (0x0042_48e8, enable_intc_guarded, "EnableIntc"),
-    (
-        0x0042_4b78,
-        libkernl_init_thread_helper,
-        "libkernl_InitThreadHelper",
-    ),
     (
         0x0042_4ea8,
         libkernl_tty_deci2_handler,
@@ -167,11 +143,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0042_d100,
         libkernl_exception_return_handler,
         "libkernl_ExceptionReturnHandler",
-    ),
-    (
-        0x0042_4aa0,
-        libkernl_intr_helper_thread_2,
-        "libkernl_IntrHelperThread",
     ),
     (0x0042_c4d0, kcopy_3_impl, "kCopy_3_Impl"),
     (0x0042_c780, kcopy_4_impl, "kCopy_4_Impl"),
@@ -199,18 +170,6 @@ pub(crate) mod callee {
     pub(crate) const SET_HANDLER: Callee = Callee {
         addr: 0x0042_3a50,
         f: ee::s15::f_00423a50,
-    };
-
-    /// Direct-call target: CreateSema (0x0042_3da0).
-    pub(crate) const CREATE_SEMA: Callee = Callee {
-        addr: 0x0042_3da0,
-        f: ee::s15::CreateSema,
-    };
-
-    /// Direct-call target: f_00423e40 (0x0042_3e40).
-    pub(crate) const SET_PARAM: Callee = Callee {
-        addr: 0x0042_3e40,
-        f: ee::s15::f_00423e40,
     };
 
     /// Direct-call target: f_00423e50 (0x0042_3e50).
@@ -267,22 +226,10 @@ pub(crate) mod callee {
         f: ee::s15::kCopy,
     };
 
-    /// Direct-call target: f_0042c1a8 (0x0042_c1a8).
-    pub(crate) const FIND_ADDRESS: Callee = Callee {
-        addr: 0x0042_c1a8,
-        f: ee::s15::f_0042c1a8,
-    };
-
     /// Direct-call target: libkernl_InitSyscallTable (0x0042_c1f0).
     pub(crate) const INIT_SYSCALL_TABLE: Callee = Callee {
         addr: 0x0042_c1f0,
         f: ee::s15::libkernl_InitSyscallTable,
-    };
-
-    /// RFU116 set-syscall stub. (`0x0042_c2f0`).
-    pub(crate) const RFU116_SET_SYSCALL_C2F0: Callee = Callee {
-        addr: 0x0042_c2f0,
-        f: ee::s15::f_0042c2f0,
     };
 
     /// RFU116 set-syscall stub. (`0x0042_c340`).
@@ -345,46 +292,10 @@ pub(crate) mod callee {
         f: ee::s15::f_0042c6e8,
     };
 
-    /// RFU116 set-syscall stub. (`0x0042_c760`).
-    pub(crate) const RFU116_SET_SYSCALL_C760: Callee = Callee {
-        addr: 0x0042_c760,
-        f: ee::s15::f_0042c760,
-    };
-
-    /// Direct-call target: kCopy_4 (0x0042_c770).
-    pub(crate) const KCOPY_4: Callee = Callee {
-        addr: 0x0042_c770,
-        f: ee::s15::kCopy_4,
-    };
-
-    /// RFU091 wait stub. (`0x0042_c7b8`).
-    pub(crate) const RFU091_2: Callee = Callee {
-        addr: 0x0042_c7b8,
-        f: ee::s15::f_0042c7b8,
-    };
-
     /// Direct-call target: f_0042c7c8 (0x0042_c7c8).
     pub(crate) const INIT_ALARM: Callee = Callee {
         addr: 0x0042_c7c8,
         f: ee::s15::f_0042c7c8,
-    };
-
-    /// Direct-call target: kCopy_5 (0x0042_cb68).
-    pub(crate) const KCOPY_5: Callee = Callee {
-        addr: 0x0042_cb68,
-        f: ee::s15::kCopy_5,
-    };
-
-    /// RFU091 wait stub. (`0x0042_cbb0`).
-    pub(crate) const RFU091: Callee = Callee {
-        addr: 0x0042_cbb0,
-        f: ee::s15::f_0042cbb0,
-    };
-
-    /// RFU116 set-syscall stub. (`0x0042_cbc0`).
-    pub(crate) const RFU116_SET_SYSCALL_CBC0: Callee = Callee {
-        addr: 0x0042_cbc0,
-        f: ee::s15::f_0042cbc0,
     };
 
     /// Direct-call target: f_0042cbd0 (0x0042_cbd0).
@@ -459,29 +370,12 @@ pub(crate) mod callee {
         f: ee::s15::f_0042ca58,
     };
 
-    pub(crate) use crate::game::dirtysock::buddyapi::callee::{
-        CREATE_THREAD, DELETE_SEMA, GET_THREAD_ID, START_THREAD,
-    };
-
-    pub(crate) use crate::game::lib::cdvd::callee::CHANGE_THREAD_PRIORITY;
-
     /// `SetVSyncFlag` (`0x00424110`).
     pub(crate) const SET_VSYNC_FLAG: Callee = Callee {
         addr: 0x0042_4110,
         f: ee::s15::f_00424110,
     };
 
-    /// `_DisableIntc` (`0x00423af0`).
-    pub(crate) const DISABLE_INTC_FN: Callee = Callee {
-        addr: 0x0042_3af0,
-        f: ee::s15::f_00423af0,
-    };
-
-    /// `_EnableIntc` (`0x00423ae0`).
-    pub(crate) const ENABLE_INTC_FN: Callee = Callee {
-        addr: 0x0042_3ae0,
-        f: ee::s15::f_00423ae0,
-    };
     pub(crate) use crate::game::lib::libc::callee::CLEANUP;
     pub(crate) use crate::game::lib::libc::callee::DO_GLOBAL_DTORS;
 }
@@ -1043,34 +937,6 @@ pub fn init_tlb_2(c: &mut Cpu) {
     })
 }
 
-/// libkernl_InitMallocSema (0x42c0d8): creates the kernel heap semaphore and
-/// the malloc semaphore, publishing both semaphore ids at `0x455248` and `0x45524c`.
-pub fn libkernl_init_malloc_sema(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 18;
-        let frame = Frame::open(c, 0x50);
-        c.g[V0][0] = 0x1;
-        c.sd(frame.at(c, 0x40), c.g[RA][0]);
-        c.g[A0][0] = c.g[SP][0];
-        c.sw(sp(c).wrapping_add(0x28), c.g[V0][0]);
-        c.sw(sp(c).wrapping_add(0x4), c.g[V0][0]);
-        c.sw(sp(c).wrapping_add(0x8), c.g[V0][0]);
-        c.sw(sp(c).wrapping_add(0x24), c.g[V0][0]);
-        callee::CREATE_SEMA.call(c, 0x0042_c0fc)?;
-        c.g[V1][0] = 0x450000;
-        c.g[A0][0] = sx(sp(c).wrapping_add(0x20));
-        c.sw((c.g[V1][0] as u32).wrapping_add(0x5248), c.g[V0][0]);
-        callee::CREATE_SEMA.call(c, 0x0042_c10c)?;
-        c.g[V1][0] = 0x450000;
-        c.g[RA][0] = c.ld(frame.at(c, 0x40));
-        c.sw((c.g[V1][0] as u32).wrapping_add(0x524c), c.g[V0][0]);
-        let ret = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x50));
-        c.pc = ret;
-        Ok(())
-    })
-}
-
 /// Kernel copy syscall 0x5a (`kCopy`, 0x42c120): sets `v1`, traps, delivers
 /// a due event and returns through `ra`.
 pub fn kcopy(c: &mut Cpu) {
@@ -1106,99 +972,6 @@ pub fn get_syscall_handler(c: &mut Cpu) {
     })
 }
 
-/// libkernl_InitSyscallTable (0x42c1f0): installs two handlers from the
-/// table at `0x455238`, then alternates two `FindAddress` searches until
-/// they agree and stores the result.
-pub fn libkernl_init_syscall_table(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 33;
-        let frame = Frame::open(c, 0x80);
-        c.g[V0][0] = 0x450000;
-        c.sd(frame.at(c, 0x50), c.g[S5][0]);
-        c.sd(frame.at(c, 0x40), c.g[S4][0]);
-        c.g[S5][0] = 0x430000;
-        c.sd(frame.at(c, 0x30), c.g[S3][0]);
-        c.g[S4][0] = 0x430000;
-        c.sd(frame.at(c, 0x20), c.g[S2][0]);
-        c.sd(frame.at(c, 0x10), c.g[S1][0]);
-        c.sd(frame.at(c, 0), c.g[S0][0]);
-        frame.save_ra(c, 0x70);
-        c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x5238));
-        c.sd(frame.at(c, 0x60), c.g[S6][0]);
-        c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x5238));
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-        callee::RFU116_SET_SYSCALL_C2F0.call(c, 0x0042_c230)?;
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-        callee::RFU116_SET_SYSCALL_C2F0.call(c, 0x0042_c23c)?;
-        c.g[A0][0] = 0xffffffff80000000;
-        c.g[A1][0] = 0xffffffff80080000;
-        c.g[A2][0] = sx((c.g[S5][0] as u32).wrapping_sub(0x3e98));
-        callee::FIND_ADDRESS.call(c, 0x0042_c24c)?;
-        c.g[S3][0] = c.g[V0][0];
-        c.g[A0][0] = 0xffffffff80000000;
-        c.g[A1][0] = 0xffffffff80080000;
-        c.g[A2][0] = sx((c.g[S4][0] as u32).wrapping_sub(0x3ed0));
-        callee::FIND_ADDRESS.call(c, 0x0042_c260)?;
-        c.g[S1][0] = sx((c.g[S3][0] as u32).wrapping_sub(0x20c));
-        c.g[S2][0] = c.g[V0][0];
-        c.g[S0][0] = sx((c.g[S2][0] as u32).wrapping_sub(0x168));
-        let converged = c.g[S1][0] == c.g[S0][0];
-        c.g[S6][0] = 0x450000;
-        if converged {
-            c.cycles += 1;
-            c.sw((c.g[S6][0] as u32).wrapping_add(0x5230), c.g[S1][0]);
-        } else {
-            c.cycles += 1;
-            c.g[V0][0] = (c.g[S1][0] < c.g[S0][0]) as u64;
-            loop {
-                c.cycles += 2;
-                let at_end = c.g[V0][0] == 0u64;
-                c.g[A0][0] = sx((c.g[S3][0] as u32).wrapping_add(0x4));
-                if !at_end {
-                    c.cycles += 6;
-                    c.g[A1][0] = 0xffffffff80080000;
-                    c.g[A2][0] = sx((c.g[S5][0] as u32).wrapping_sub(0x3e98));
-                    callee::FIND_ADDRESS.call(c, 0x0042_c28c)?;
-                    c.g[S3][0] = c.g[V0][0];
-                    c.g[S1][0] = sx((c.g[S3][0] as u32).wrapping_sub(0x20c));
-                } else {
-                    c.cycles += 6;
-                    c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x4));
-                    c.g[A1][0] = 0xffffffff80080000;
-                    c.g[A2][0] = sx((c.g[S4][0] as u32).wrapping_sub(0x3ed0));
-                    callee::FIND_ADDRESS.call(c, 0x0042_c2a8)?;
-                    c.g[S2][0] = c.g[V0][0];
-                    c.g[S0][0] = sx((c.g[S2][0] as u32).wrapping_sub(0x168));
-                }
-                c.cycles += 2;
-                let done = c.g[S1][0] != c.g[S0][0];
-                c.g[V0][0] = (c.g[S1][0] < c.g[S0][0]) as u64;
-                if !done {
-                    c.cycles += 2;
-                    c.sw((c.g[S6][0] as u32).wrapping_add(0x5230), c.g[S1][0]);
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0042_c278);
-                }
-            }
-        }
-        c.cycles += 10;
-        c.g[RA][0] = c.ld(frame.at(c, 0x70));
-        c.g[S6][0] = c.ld(frame.at(c, 0x60));
-        c.g[S5][0] = c.ld(frame.at(c, 0x50));
-        c.g[S4][0] = c.ld(frame.at(c, 0x40));
-        c.g[S3][0] = c.ld(frame.at(c, 0x30));
-        c.g[S2][0] = c.ld(frame.at(c, 0x20));
-        c.g[S1][0] = c.ld(frame.at(c, 0x10));
-        c.g[S0][0] = c.ld(frame.at(c, 0));
-        frame.restore_ra(c, 0x70);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// Reserved syscall 0x74 (`RFU116_SetSyscall`, 0x42c2f0): sets `v1`, traps,
 /// delivers a due event and returns through `ra`.
 pub fn rfu116_set_syscall_5(c: &mut Cpu) {
@@ -1227,43 +1000,6 @@ pub fn kcopy_2(c: &mut Cpu) {
 /// due event and returns through `ra`.
 pub fn rfu091_3(c: &mut Cpu) {
     syscall_wrapper(c, 0x5b, 0x0042_c39c, 0x0042_c3a0);
-}
-
-/// libkernl_IsOldOsdConfig (0x42c3a8): probes the OSD config version by
-/// writing a test pattern through `SetOsdConfigParam` / `GetOsdConfigParam`;
-/// returns whether the stored version predates the current one.
-pub fn libkernl_is_old_osd_config(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 26;
-        let frame = Frame::open(c, 0x30);
-        c.sd(frame.at(c, 0x10), c.g[S0][0]);
-        frame.save_ra(c, 0x20);
-        c.g[A0][0] = c.g[SP][0];
-        callee::GET_PARAM.call(c, 0x0042_c3bc)?;
-        c.g[V1][0] = c.lw(c.g[SP][0] as u32);
-        c.g[V0][0] = 0xffffffffffff0000;
-        c.g[V0][0] = c.g[V0][0] | 0x1fff;
-        c.g[S0][0] = sx(sp(c).wrapping_add(0x4));
-        c.g[V1][0] = c.g[V1][0] & c.g[V0][0];
-        c.g[A0][0] = c.g[S0][0];
-        c.g[V1][0] = c.g[V1][0] | 0x2000;
-        c.sw(sp(c).wrapping_add(0x4), c.g[V1][0]);
-        callee::SET_PARAM.call(c, 0x0042_c3e0)?;
-        c.g[A0][0] = c.g[S0][0];
-        callee::GET_PARAM.call(c, 0x0042_c3e8)?;
-        c.g[A0][0] = c.g[SP][0];
-        callee::SET_PARAM.call(c, 0x0042_c3f0)?;
-        c.g[V0][0] = c.lw(sp(c).wrapping_add(0x4));
-        c.g[RA][0] = c.ld(frame.at(c, 0x20));
-        c.g[V0][0] = sx((c.g[V0][0] as u32) >> 13);
-        c.g[S0][0] = c.ld(frame.at(c, 0x10));
-        c.g[V0][0] = c.g[V0][0] & 0x7;
-        c.g[V0][0] = (c.g[V0][0] < 0x1u64) as u64;
-        let ret = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x30));
-        c.pc = ret;
-        Ok(())
-    })
 }
 
 /// InitOsd (0x42c410): if the OSD config is old, installs the OSD boot
@@ -1455,83 +1191,6 @@ pub fn rfu091_2(c: &mut Cpu) {
     syscall_wrapper(c, 0x5b, 0x0042_c7bc, 0x0042_c7c0);
 }
 
-/// InitAlarm (0x42c7c8): when Timer 3 mode (bit 8 of `0x10001810`) is clear,
-/// installs the kernel alarm handler (one `RFU116`, two `kCopy`s of the
-/// handler template, cache flushes, then `RFU091`/`RFU116` rounds) and
-/// returns through the entry epilogue.
-pub fn init_alarm(c: &mut Cpu) {
-    const ALARM_FLAG: u32 = 0x1000_1810;
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x40);
-        c.g[V0][0] = 0x10000000;
-        frame.save_ra(c, 0x30);
-        c.g[V0][0] = c.g[V0][0] | 0x1810;
-        c.sd(frame.at(c, 0x20), c.g[S2][0]);
-        c.sd(frame.at(c, 0x10), c.g[S1][0]);
-        c.sd(frame.at(c, 0), c.g[S0][0]);
-        c.g[V1][0] = c.lw(ALARM_FLAG);
-        c.g[V1][0] = c.g[V1][0] & 0x100;
-        let armed = c.g[V1][0] != 0u64;
-        frame.restore_ra(c, 0x30);
-        if !armed {
-            c.cycles += 27;
-            c.g[V0][0] = 0x450000;
-            c.g[S2][0] = 0x2;
-            c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x6180));
-            c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x6180));
-            c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-            c.g[S1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x10));
-            callee::RFU116_SET_SYSCALL_C760.call(c, 0x0042_c810)?;
-            c.g[A1][0] = 0x450000;
-            c.g[A0][0] = 0xffffffff80070000;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x5a18));
-            c.g[A0][0] = c.g[A0][0] | 0x6000;
-            c.g[A2][0] = 0x740;
-            callee::KCOPY_4.call(c, 0x0042_c828)?;
-            c.g[A1][0] = 0x450000;
-            c.g[A0][0] = 0x80000;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x6158));
-            c.g[A0][0] = c.g[A0][0] | 0x2000;
-            c.g[A2][0] = 0x28;
-            callee::KCOPY_4.call(c, 0x0042_c840)?;
-            c.g[A0][0] = 0u64;
-            callee::FLUSH_CACHE.call(c, 0x0042_c848)?;
-            c.g[A0][0] = 0x2;
-            callee::FLUSH_CACHE.call(c, 0x0042_c850)?;
-            c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-            c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
-            callee::RFU116_SET_SYSCALL_C760.call(c, 0x0042_c85c)?;
-            c.g[A0][0] = c.lw(c.g[S1][0] as u32);
-            loop {
-                c.cycles += 9;
-                c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(0x1));
-                callee::RFU091_2.call(c, 0x0042_c868)?;
-                c.g[A0][0] = c.lw(c.g[S1][0] as u32);
-                c.g[A1][0] = c.g[V0][0];
-                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x8));
-                callee::RFU116_SET_SYSCALL_C760.call(c, 0x0042_c878)?;
-                c.g[V0][0] = (c.g[S2][0] < 0x8u64) as u64;
-                if c.g[V0][0] == 0u64 {
-                    c.cycles += 1;
-                    break;
-                }
-                c.g[A0][0] = c.lw(c.g[S1][0] as u32);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0042_c860);
-                }
-            }
-        }
-        c.cycles += 5;
-        c.g[S2][0] = c.ld(frame.at(c, 0x20));
-        c.g[S1][0] = c.ld(frame.at(c, 0x10));
-        c.g[S0][0] = c.ld(frame.at(c, 0));
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// libkernl_InstallTLBRefillHandlers (0x42ca80): stores the caller's
 /// handler address (`a0`) at `0x4564f0` and installs the fixed handler
 /// `0x42cfc0` for exceptions 1..3. Returns the stored address.
@@ -1582,75 +1241,6 @@ pub fn rfu091(c: &mut Cpu) {
 /// delivers a due event and returns through `ra`.
 pub fn rfu116_set_syscall(c: &mut Cpu) {
     syscall_wrapper(c, 0x74, 0x0042_cbc4, 0x0042_cbc8);
-}
-
-/// InitExecPS2 (0x42cbd0): copies a 0x330-byte kernel template into RAM,
-/// flushes the data cache, then installs the boot syscall handlers (three
-/// `RFU116` calls, then five trips of one `RFU091` plus one `RFU116` each)
-/// for the loaded executable.
-pub fn init_exec_ps2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 30;
-        let frame = Frame::open(c, 0x40);
-        c.g[V0][0] = 0x450000;
-        c.sd(frame.at(c, 0x20), c.g[S2][0]);
-        c.sd(frame.at(c, 0x10), c.g[S1][0]);
-        c.g[S2][0] = 0x3;
-        c.sd(frame.at(c, 0), c.g[S0][0]);
-        frame.save_ra(c, 0x30);
-        c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x6540));
-        c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x6540));
-        c.g[S1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x18));
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-        callee::RFU116_SET_SYSCALL_CBC0.call(c, 0x0042_cc00)?;
-        c.g[A1][0] = 0x450000;
-        c.g[A0][0] = 0xffffffff80070000;
-        c.g[A2][0] = 0x330;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x61c0));
-        c.g[A0][0] = c.g[A0][0] | 0x5000;
-        callee::KCOPY_5.call(c, 0x0042_cc18)?;
-        c.g[A0][0] = 0u64;
-        callee::FLUSH_CACHE.call(c, 0x0042_cc20)?;
-        c.g[A0][0] = 0x2;
-        callee::FLUSH_CACHE.call(c, 0x0042_cc28)?;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
-        callee::RFU116_SET_SYSCALL_CBC0.call(c, 0x0042_cc34)?;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
-        c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
-        callee::RFU116_SET_SYSCALL_CBC0.call(c, 0x0042_cc40)?;
-        c.g[A0][0] = c.lw(c.g[S1][0] as u32);
-        loop {
-            c.cycles += 9;
-            c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(0x1));
-            callee::RFU091.call(c, 0x0042_cc50)?;
-            c.g[A0][0] = c.lw(c.g[S1][0] as u32);
-            c.g[A1][0] = c.g[V0][0];
-            c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x8));
-            callee::RFU116_SET_SYSCALL_CBC0.call(c, 0x0042_cc60)?;
-            c.g[V0][0] = (c.g[S2][0] < 0x8u64) as u64;
-            if c.g[V0][0] != 0u64 {
-                c.g[A0][0] = c.lw(c.g[S1][0] as u32);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0042_cc48);
-                }
-            } else {
-                c.cycles += 10;
-                c.g[A0][0] = 0x3;
-                callee::RFU091.call(c, 0x0042_cc74)?;
-                c.g[V1][0] = 0x450000;
-                c.g[RA][0] = c.ld(frame.at(c, 0x30));
-                c.g[S2][0] = c.ld(frame.at(c, 0x20));
-                c.g[S1][0] = c.ld(frame.at(c, 0x10));
-                c.g[S0][0] = c.ld(frame.at(c, 0));
-                c.sw((c.g[V1][0] as u32).wrapping_add(0x6538), c.g[V0][0]);
-                let ret = c.g[RA][0] as u32;
-                c.g[SP][0] = sx(sp(c).wrapping_add(0x40));
-                c.pc = ret;
-                return Ok(());
-            }
-        }
-    })
 }
 
 /// Reserved syscall 0x56 (`RFU086_WaitEvnetFlag`, 0x42ccb8): sets `v1`, traps,
@@ -6745,216 +6335,6 @@ pub fn libkernl_wait_vblank_or_flag(c: &mut Cpu) {
     })
 }
 
-/// `int DisableIntc(int line)` (0x424880): mask an interrupt line,
-/// returning the previous enable state.
-pub fn disable_intc_guarded(c: &mut Cpu) {
-    use callee::*;
-    guest(c, |c| {
-        'b_4248b0: {
-            c.cycles += 10;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[S1][0]);
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[RA][0]);
-            c.g[S1][0] = c.g[A0][0];
-            c.sd(c.g[SP][0] as u32, c.g[S0][0]);
-            c.mfc0(16, 12);
-            c.g[V0][0] = 0x10000;
-            c.g[S0][0] = c.g[S0][0] & c.g[V0][0];
-            let t = c.g[S0][0] == 0u64;
-            if t {
-                break 'b_4248b0;
-            } else {
-                c.cycles += 2;
-                c.g[RA][0] = sx(0x004248b0);
-                DINTR.call(c, 0x004248b0)?;
-                break 'b_4248b0;
-            }
-        }
-        'b_4248d4: {
-            c.cycles += 6;
-            c.g[RA][0] = sx(0x004248b8);
-            c.g[A0][0] = c.g[S1][0];
-            DISABLE_INTC_FN.call(c, 0x004248b8)?;
-            c.g[S1][0] = c.g[V0][0];
-            let t = c.g[S0][0] == 0u64;
-            c.g[V0][0] = c.g[S1][0];
-            if t {
-                break 'b_4248d4;
-            } else {
-                c.cycles += 3;
-                c.g[RA][0] = sx(0x004248d0);
-                callee::EINTR.call(c, 0x004248d0)?;
-                c.g[V0][0] = c.g[S1][0];
-                break 'b_4248d4;
-            }
-        }
-        c.cycles += 5;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[S0][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.pc = t;
-        Ok(())
-    })
-}
-
-/// `int EnableIntc(int line)` (0x4248e8): unmask an interrupt line,
-/// returning the previous enable state.
-pub fn enable_intc_guarded(c: &mut Cpu) {
-    use callee::*;
-    guest(c, |c| {
-        'b_424918: {
-            c.cycles += 10;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[S1][0]);
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[RA][0]);
-            c.g[S1][0] = c.g[A0][0];
-            c.sd(c.g[SP][0] as u32, c.g[S0][0]);
-            c.mfc0(16, 12);
-            c.g[V0][0] = 0x10000;
-            c.g[S0][0] = c.g[S0][0] & c.g[V0][0];
-            let t = c.g[S0][0] == 0u64;
-            if t {
-                break 'b_424918;
-            } else {
-                c.cycles += 2;
-                c.g[RA][0] = sx(0x00424918);
-                DINTR.call(c, 0x00424918)?;
-                break 'b_424918;
-            }
-        }
-        'b_42493c: {
-            c.cycles += 6;
-            c.g[RA][0] = sx(0x00424920);
-            c.g[A0][0] = c.g[S1][0];
-            ENABLE_INTC_FN.call(c, 0x00424920)?;
-            c.g[S1][0] = c.g[V0][0];
-            let t = c.g[S0][0] == 0u64;
-            c.g[V0][0] = c.g[S1][0];
-            if t {
-                break 'b_42493c;
-            } else {
-                c.cycles += 3;
-                c.g[RA][0] = sx(0x00424938);
-                callee::EINTR.call(c, 0x00424938)?;
-                c.g[V0][0] = c.g[S1][0];
-                break 'b_42493c;
-            }
-        }
-        c.cycles += 5;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[S0][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.pc = t;
-        Ok(())
-    })
-}
-
-/// `int libkernl_InitThreadHelper(void)` (0x424b78): create the interrupt
-/// helper's sema and thread, start the thread and drop the caller to
-/// priority 1. Returns the thread id; -1 when a thread id is already set or
-/// a create fails (a failed thread create deletes the sema again).
-pub fn libkernl_init_thread_helper(c: &mut Cpu) {
-    use callee::*;
-    guest(c, |c| {
-        'b_424c38: {
-            'b_424c08: {
-                'b_424c00: {
-                    c.cycles += 7;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x80));
-                    c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[S0][0]);
-                    c.g[S0][0] = 0x450000;
-                    c.sd((c.g[SP][0] as u32).wrapping_add(0x70), c.g[RA][0]);
-                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x5170));
-                    let t = (c.g[V0][0] as i64) > 0;
-                    c.sd((c.g[SP][0] as u32).wrapping_add(0x60), c.g[S1][0]);
-                    if t {
-                        break 'b_424c00;
-                    } else {
-                        c.cycles += 8;
-                        c.g[V0][0] = 0xff;
-                        c.sw((c.g[SP][0] as u32).wrapping_add(0x38), 0u64);
-                        c.sw((c.g[SP][0] as u32).wrapping_add(0x34), c.g[V0][0]);
-                        c.g[RA][0] = sx(0x00424ba8);
-                        c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-                        CREATE_SEMA.call(c, 0x00424ba8)?;
-                        c.g[S1][0] = 0x530000;
-                        let t = (c.g[V0][0] as i64) < 0;
-                        c.sw((c.g[S1][0] as u32).wrapping_sub(0x4c60), c.g[V0][0]);
-                        if t {
-                            break 'b_424c00;
-                        } else {
-                            c.cycles += 17;
-                            c.g[V0][0] = 0x420000;
-                            c.g[V1][0] = 0x530000;
-                            c.g[A1][0] = 0x4a0000;
-                            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4aa0));
-                            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x5060));
-                            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x30f0));
-                            c.g[A2][0] = 0x400;
-                            c.sw((c.g[SP][0] as u32).wrapping_add(0x4), c.g[V0][0]);
-                            c.sw((c.g[SP][0] as u32).wrapping_add(0x8), c.g[V1][0]);
-                            c.g[A0][0] = c.g[SP][0];
-                            c.sw((c.g[SP][0] as u32).wrapping_add(0xc), c.g[A2][0]);
-                            c.sw((c.g[SP][0] as u32).wrapping_add(0x10), c.g[A1][0]);
-                            c.g[RA][0] = sx(0x00424bec);
-                            c.sw((c.g[SP][0] as u32).wrapping_add(0x14), 0u64);
-                            CREATE_THREAD.call(c, 0x00424bec)?;
-                            c.g[A0][0] = c.g[V0][0];
-                            let t = (c.g[A0][0] as i64) >= 0;
-                            c.sw((c.g[S0][0] as u32).wrapping_add(0x5170), c.g[A0][0]);
-                            if t {
-                                break 'b_424c08;
-                            } else {
-                                c.cycles += 2;
-                                c.g[RA][0] = sx(0x00424c00);
-                                c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_sub(0x4c60));
-                                DELETE_SEMA.call(c, 0x00424c00)?;
-                                break 'b_424c00;
-                            }
-                        }
-                    }
-                }
-                c.cycles += 2;
-                let t = true;
-                c.g[V0][0] = 0xffffffffffffffff;
-                if t {
-                    break 'b_424c38;
-                } else {
-                    break 'b_424c08;
-                }
-            }
-            c.cycles += 12;
-            c.g[V0][0] = 0x530000;
-            c.g[V1][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x4c58));
-            c.sw((c.g[V0][0] as u32).wrapping_sub(0x4c58), 0u64);
-            c.g[A1][0] = c.g[V1][0];
-            c.g[RA][0] = sx(0x00424c20);
-            c.sw((c.g[V1][0] as u32).wrapping_add(0x4), 0u64);
-            START_THREAD.call(c, 0x00424c20)?;
-            c.g[RA][0] = sx(0x00424c28);
-            GET_THREAD_ID.call(c, 0x00424c28)?;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[RA][0] = sx(0x00424c34);
-            c.g[A1][0] = 0x1;
-            CHANGE_THREAD_PRIORITY.call(c, 0x00424c34)?;
-            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x5170));
-            break 'b_424c38;
-        }
-        c.cycles += 5;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x70));
-        c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x60));
-        c.g[S0][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x50));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x80));
-        c.pc = t;
-        Ok(())
-    })
-}
-
 /// `void libkernl_TLBExceptionHandler(void)` (0x42cfc0): save the thread
 /// context (GPRs, HI/LO, SA, COP0) on a TLB refill miss.
 pub fn libkernl_tlb_exception_handler(c: &mut Cpu) {
@@ -7162,162 +6542,6 @@ pub fn kcopy_5_impl(c: &mut Cpu) {
     kcopy_words(c, 0x0042_cb88);
 }
 
-/// Internal arms of [`libkernl_intr_helper_thread`] (not guest addresses: they
-/// never reach `c.pc`).
-pub(crate) const ARM_WAKEUP: u32 = 0xfff0_0001;
-
-pub(crate) const ARM_ROTATE: u32 = 0xfff0_0002;
-
-pub(crate) const ARM_SUSPEND: u32 = 0xfff0_0003;
-
-pub(crate) const ARM_PRINTF: u32 = 0xfff0_0004;
-
-/// `void libkernl_IntrHelperThread(void *queue)` (0x00424aa0): the interrupt
-/// helper thread's main. Forever: `WaitSema(sema)`, pop the next 2-byte record
-/// of the queue (`queue[0] & 0x1ff` is the read index; type at `+8 + 2 * idx`,
-/// argument at `+9 + 2 * idx`) and dispatch on its type: 0 `WakeupThread(arg)`,
-/// 1 `RotateThreadReadyQueue(arg)`, 2 `SuspendThread(arg)`, anything else
-/// `printf(fmt)`. It never returns. A `match pc` body so a thread that
-/// unwound inside a callee (the parked `WaitSema`) resumes in the middle:
-/// every return address of the generated body and the loop head are arms. The
-/// generated body charges the whole receive block (12 cycles) before the
-/// `WaitSema` call, so the resume arm after it charges nothing.
-pub fn libkernl_intr_helper_thread_2(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x0042_4aa0 => {
-                    c.cycles += 16;
-                    c.g[SP][0] = sx(sp(c).wrapping_sub(0x80));
-                    c.sd(sp(c).wrapping_add(0x10), c.g[S1][0]);
-                    c.g[S1][0] = c.g[A0][0];
-                    c.sd(sp(c).wrapping_add(0x60), c.g[S6][0]);
-                    c.sd(sp(c).wrapping_add(0x50), c.g[S5][0]);
-                    c.g[S6][0] = 0x530000;
-                    c.sd(sp(c).wrapping_add(0x40), c.g[S4][0]);
-                    c.g[S5][0] = 0x4a0000;
-                    c.sd(sp(c).wrapping_add(0x30), c.g[S3][0]);
-                    c.g[S4][0] = 0x1;
-                    c.sd(sp(c).wrapping_add(0x20), c.g[S2][0]);
-                    c.g[S3][0] = 0x2;
-                    c.sd(sp(c), c.g[S0][0]);
-                    c.g[S2][0] = sx((c.g[S1][0] as u32).wrapping_add(0x8));
-                    c.sd(sp(c).wrapping_add(0x70), c.g[RA][0]);
-                    c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x9));
-                    pc = 0x0042_4ae0;
-                }
-                // loop head: wait for the semaphore
-                0x0042_4ae0 => {
-                    c.cycles += 12;
-                    c.g[A0][0] = c.lw((c.g[S6][0] as u32).wrapping_sub(0x4c60));
-                    Callee {
-                        addr: 0x0042_3de0,
-                        f: ee::s15::WaitSema,
-                    }
-                    .call(c, 0x0042_4ae8)?;
-                    pc = 0x0042_4ae8;
-                }
-                // after WaitSema: pop the record and dispatch on its type
-                0x0042_4ae8 => {
-                    c.g[V1][0] = c.lw(c.g[S1][0] as u32);
-                    c.g[V1][0] &= 0x1ff;
-                    c.g[A0][0] = sx((c.g[V1][0] as u32).wrapping_add(1));
-                    c.g[V1][0] = sx((c.g[V1][0] as u32) << 1);
-                    c.sw(c.g[S1][0] as u32, c.g[A0][0]);
-                    c.g[V0][0] = sx((c.g[S2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                    c.g[A2][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                    c.g[V0][0] = c.lbu(c.g[V0][0] as u32);
-                    let is_rotate = c.g[V0][0] == c.g[S4][0];
-                    c.g[A1][0] = ((c.g[V0][0] as i64) < 2i64) as u64;
-                    if is_rotate {
-                        pc = ARM_ROTATE;
-                        continue;
-                    }
-                    c.cycles += 2;
-                    let not_small = c.g[A1][0] == 0;
-                    c.g[A0][0] = sx((c.g[S5][0] as u32).wrapping_sub(0x5520));
-                    if not_small {
-                        c.cycles += 2;
-                        let is_suspend = c.g[V0][0] == c.g[S3][0];
-                        c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                        if is_suspend {
-                            pc = ARM_SUSPEND;
-                        } else {
-                            c.cycles += 2;
-                            pc = ARM_PRINTF;
-                        }
-                    } else {
-                        c.cycles += 2;
-                        let is_wakeup = c.g[V0][0] == 0;
-                        c.g[V1][0] = c.g[A2][0];
-                        if is_wakeup {
-                            pc = ARM_WAKEUP;
-                        } else {
-                            c.cycles += 2;
-                            pc = ARM_PRINTF;
-                        }
-                    }
-                }
-                // type 0: WakeupThread(arg)
-                ARM_WAKEUP => {
-                    c.cycles += 4;
-                    c.g[A0][0] = c.lbu(c.g[V1][0] as u32);
-                    Callee {
-                        addr: 0x0042_3cd0,
-                        f: ee::s15::WakeupThread,
-                    }
-                    .call(c, 0x0042_4b40)?;
-                    pc = 0x0042_4b40;
-                }
-                // type 1: RotateThreadReadyQueue(arg)
-                ARM_ROTATE => {
-                    c.cycles += 4;
-                    c.g[A0][0] = c.lbu(c.g[A2][0] as u32);
-                    Callee {
-                        addr: 0x0042_3c50,
-                        f: ee::s15::RotateThreadReadyQueue,
-                    }
-                    .call(c, 0x0042_4b50)?;
-                    pc = 0x0042_4b50;
-                }
-                // type 2: SuspendThread(arg)
-                ARM_SUSPEND => {
-                    c.cycles += 4;
-                    c.g[A0][0] = c.lbu(c.g[V1][0] as u32);
-                    Callee {
-                        addr: 0x0042_3d10,
-                        f: ee::s15::SuspendThread,
-                    }
-                    .call(c, 0x0042_4b60)?;
-                    pc = 0x0042_4b60;
-                }
-                // other types: printf(fmt)
-                ARM_PRINTF => {
-                    c.cycles += 4;
-                    Callee {
-                        addr: 0x0042_5c28,
-                        f: ee::s15::libkernl_printf,
-                    }
-                    .call(c, 0x0042_4b70)?;
-                    pc = 0x0042_4b70;
-                }
-                // back edge after any handler
-                0x0042_4b40 | 0x0042_4b50 | 0x0042_4b60 | 0x0042_4b70 => {
-                    if back_edge_unwinds(c, 0x0042_4ae0) {
-                        return Ok(());
-                    }
-                    pc = 0x0042_4ae0;
-                }
-                _ => {
-                    c.jump_out(pc, 0x0042_4aa0, 0x0042_4b78);
-                    return Ok(());
-                }
-            }
-        }
-    })
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -7367,7 +6591,6 @@ pub(crate) mod tests {
     use crate::difftest::events::check_events;
     use crate::difftest::events::schedule;
     use crate::difftest::events::Events;
-    use crate::difftest::fakes::check_reaching;
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::machine;
 
@@ -7739,19 +6962,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn libkernl_init_malloc_sema_matches() {
-        check(
-            ee::s15::f_0042c0d8__generated,
-            libkernl_init_malloc_sema,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 121302, 1);
-                c.pc = 0x0042_c0d8;
-            },
-        );
-    }
-
-    #[test]
     fn kcopy_matches() {
         syscall_test(ee::s15::f_0042c120__generated, kcopy, 121221);
     }
@@ -7777,57 +6987,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn libkernl_init_syscall_table_matches() {
-        let setup = &|c: &mut Cpu, seed: u32| {
-            use crate::difftest::fakes::LOG_RESULTS;
-            machine(c, seed, 121218, 1);
-            c.pc = 0x0042_c1f0;
-            // Force the two `FindAddress` results to agree, so the walk
-            // converges immediately instead of wandering on fake hashes.
-            put_words(c, LOG_RESULTS + 8, &[0x1000, 0xf5c]);
-        };
-        check(
-            ee::s15::f_0042c1f0__generated,
-            libkernl_init_syscall_table,
-            SEEDS,
-            setup,
-        );
-        require_paths(
-            ee::s15::f_0042c1f0__generated,
-            SEEDS,
-            // Converged walk (90) + unwind (43).
-            &[43, 90],
-            setup,
-        );
-    }
-
-    #[test]
-    fn libkernl_init_syscall_table_events() {
-        check_events(
-            ee::s15::f_0042c1f0__generated,
-            libkernl_init_syscall_table,
-            300,
-            &|c, seed| {
-                use crate::difftest::fakes::LOG_RESULTS;
-                let mut r = machine(c, seed, 121218, 0);
-                c.pc = 0x0042_c1f0;
-                // First miss, then agree after one trip round the loop
-                // head, so the walk stays far under the call-trace cap:
-                // even seeds exit through the first arm, odd seeds take
-                // one trip through each arm and exit through the second.
-                // n=0,1 (the two `RFU116` setups) read unwritten words and
-                // return hashes, which the walk discards.
-                if seed % 2 == 0 {
-                    put_words(c, LOG_RESULTS + 8, &[0x1000, 0x1000, 0x10a4]);
-                } else {
-                    put_words(c, LOG_RESULTS + 8, &[0x1000, 0x1000, 0x900000, 0x8fff5c]);
-                }
-                schedule(c, &mut r, seed, 0x0042_c1f0)
-            },
-        );
-    }
-
-    #[test]
     fn rfu116_set_syscall_5_matches() {
         syscall_test(ee::s15::f_0042c2f0__generated, rfu116_set_syscall_5, 121217);
     }
@@ -7845,19 +7004,6 @@ pub(crate) mod tests {
     #[test]
     fn rfu091_3_matches() {
         syscall_test(ee::s15::f_0042c398__generated, rfu091_3, 121213);
-    }
-
-    #[test]
-    fn libkernl_is_old_osd_config_matches() {
-        check(
-            ee::s15::f_0042c3a8__generated,
-            libkernl_is_old_osd_config,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 121212, 1);
-                c.pc = 0x0042_c3a8;
-            },
-        );
     }
 
     #[test]
@@ -7956,43 +7102,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn init_alarm_matches() {
-        check(
-            ee::s15::f_0042c7c8__generated,
-            init_alarm,
-            SEEDS,
-            &|c, seed| {
-                let r = machine(c, seed, 121020, 1);
-                c.pc = 0x0042_c7c8;
-                // Set Timer 3 mode on some seeds so the armed/skip arm runs:
-                // the skip arm returns the 0x10001810 address it built.
-                if seed % 9 == 8 {
-                    c.bus.write32(0x1000_1810, 0x100);
-                }
-                let _ = r;
-            },
-        );
-    }
-
-    #[test]
-    fn init_alarm_events() {
-        check_events(
-            ee::s15::f_0042c7c8__generated,
-            init_alarm,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 121020, 0);
-                // Clear the alarm flag on even seeds so the install path
-                // (and its loop head) runs.
-                if seed % 2 == 0 {
-                    c.bus.write32(0x1000_1810, 0);
-                }
-                schedule(c, &mut r, seed, 0x0042_c7c8)
-            },
-        );
-    }
-
-    #[test]
     fn libkernl_install_tlb_refill_handlers_matches() {
         check(
             ee::s15::f_0042ca80__generated,
@@ -8019,32 +7128,6 @@ pub(crate) mod tests {
     #[test]
     fn rfu116_set_syscall_matches() {
         syscall_test(ee::s15::f_0042cbc0__generated, rfu116_set_syscall, 121007);
-    }
-
-    #[test]
-    fn init_exec_ps2_matches() {
-        check(
-            ee::s15::f_0042cbd0__generated,
-            init_exec_ps2,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 121006, 1);
-                c.pc = 0x0042_cbd0;
-            },
-        );
-    }
-
-    #[test]
-    fn init_exec_ps2_events() {
-        check_events(
-            ee::s15::f_0042cbd0__generated,
-            init_exec_ps2,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 121006, 0);
-                schedule(c, &mut r, seed, 0x0042_cbd0)
-            },
-        );
     }
 
     #[test]
@@ -8401,7 +7484,6 @@ pub(crate) mod tests {
             &setup,
         );
     }
-    use crate::difftest::compare;
     use crate::difftest::fakes;
 
     #[test]
@@ -9494,134 +8576,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `DisableIntc` with interrupts enabled/disabled on entry and distinct
-    /// handler ids; the real `_DisableIntc` runs on both sides.
-    #[test]
-    fn disable_intc_guarded_matches() {
-        check(
-            ee::s15::f_00424880__generated,
-            disable_intc_guarded,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 1_367_003, 1);
-                c.pc = 0x0042_4880;
-                eie(c, seed);
-                c.g[A0][0] = [1, 2, 4][seed as usize / 2 % 3] as u64;
-            },
-        );
-    }
-
-    /// `EnableIntc` with interrupts enabled/disabled on entry and distinct
-    /// handler ids; the real `_EnableIntc` runs on both sides.
-    #[test]
-    fn enable_intc_guarded_matches() {
-        check(
-            ee::s15::f_004248e8__generated,
-            enable_intc_guarded,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 1_367_004, 1);
-                c.pc = 0x0042_48e8;
-                eie(c, seed);
-                c.g[A0][0] = [1, 2, 4][seed as usize / 2 % 3] as u64;
-            },
-        );
-    }
-
-    /// `libkernl_InitThreadHelper` over the already-initialized word and the
-    /// `CreateSema`/`CreateThread` success/failure arms (forced syscall
-    /// results).
-    #[test]
-    fn init_thread_helper_matches() {
-        hook_create_sema();
-        hook_create_thread();
-        check_reaching(
-            ee::s15::f_00424b78__generated,
-            libkernl_init_thread_helper,
-            SEEDS,
-            // The create-thread failure arm's DeleteSema, and the success
-            // tail's ChangeThreadPriority.
-            &[0x0042_4c00, 0x0042_4c34],
-            &|c, seed| {
-                machine(c, seed, 1_367_006, 1);
-                c.pc = 0x0042_4b78;
-                // Thread id word: already set (return -1) or clear.
-                c.bus.write32(0x0045_5170, [1, 0][seed as usize % 2]);
-                c.bus.write32(CREATE_SEMA_GATE, GATE_MAGIC);
-                c.bus.write32(CREATE_THREAD_GATE, GATE_MAGIC);
-                // CreateSema and CreateThread succeed or fail (-1),
-                // independently; sema id 0 takes the success side of the
-                // `<0` check (the sweep left V0==0 uncovered).
-                c.bus.write32(
-                    CREATE_SEMA_RESULT,
-                    [5, 0xffff_ffff, 0][seed as usize / 2 % 3],
-                );
-                c.bus.write32(
-                    CREATE_THREAD_RESULT,
-                    [7, 0xffff_ffff][seed as usize / 4 % 2],
-                );
-            },
-        );
-    }
-
-    /// Gate + forced result for the `CreateSema` fake below.
-    pub(crate) const CREATE_SEMA_GATE: u32 = DATA + 0x66a0;
-
-    pub(crate) const CREATE_SEMA_RESULT: u32 = DATA + 0x66a4;
-
-    /// `CreateSema` with the gate set: report the forced id (sign-extended,
-    /// so -1 steers the failure arms). Anywhere else (or with the gate
-    /// clear): the slot body.
-    pub(crate) fn fake_create_sema(c: &mut Cpu) {
-        if c.bus.read32(CREATE_SEMA_GATE) != GATE_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_create_sema),
-                ee::s15::f_00423da0__generated,
-            );
-        }
-        c.g[V0][0] = c.bus.read32(CREATE_SEMA_RESULT) as i32 as i64 as u64;
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    pub(crate) fn hook_create_sema() {
-        fakes::hook(
-            std::ptr::addr_of_mut!(ee::s15::OVERRIDE_00423DA0),
-            fake_create_sema,
-            fakes::prev_cell(fake_create_sema),
-        );
-    }
-
-    /// Gate + forced result for the `CreateThread` fake below.
-    pub(crate) const CREATE_THREAD_GATE: u32 = DATA + 0x66a8;
-
-    pub(crate) const CREATE_THREAD_RESULT: u32 = DATA + 0x66ac;
-
-    /// `CreateThread` with the gate set: report the forced id
-    /// (sign-extended). Anywhere else (or with the gate clear): the slot
-    /// body.
-    pub(crate) fn fake_create_thread(c: &mut Cpu) {
-        if c.bus.read32(CREATE_THREAD_GATE) != GATE_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_create_thread),
-                ee::s15::f_00423ba0__generated,
-            );
-        }
-        c.g[V0][0] = c.bus.read32(CREATE_THREAD_RESULT) as i32 as i64 as u64;
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    pub(crate) fn hook_create_thread() {
-        fakes::hook(
-            std::ptr::addr_of_mut!(ee::s15::OVERRIDE_00423BA0),
-            fake_create_thread,
-            fakes::prev_cell(fake_create_thread),
-        );
-    }
-
     /// `libkernl_TLBExceptionHandler`: leaf saving the thread state; all
     /// inputs distinctive.
     #[test]
@@ -9691,10 +8645,6 @@ pub(crate) mod tests {
     }
 
     use crate::difftest::fill;
-    use crate::difftest::strict_ok;
-
-    pub(crate) use crate::game::seg::seg_1fbe38::tests::oc1601_install;
-    pub(crate) use crate::game::seg::seg_1fbe38::tests::oc1601_machine;
 
     /// The copy fixture: the event schedule for `seed`, then a2 = `count`,
     /// a0 = dst and a1 = src in DATA, both filled with random words.
@@ -9747,90 +8697,5 @@ pub(crate) mod tests {
                 oc1597_copy_setup(c, seed, 0x0042_cb78, words * 4 + seed % 4)
             },
         );
-    }
-
-    /// Target number of fake calls of the helper-thread resume test.
-    pub(crate) const OC1601_TOTAL: u32 = DATA + 0x21_6020;
-
-    /// The generated helper thread, driven until the fake call number
-    /// `OC1601_TOTAL` unwinds.
-    pub(crate) fn oc1601_helper_generated(c: &mut Cpu) {
-        let total = c.bus.read32(OC1601_TOTAL);
-        c.bus.write32(fakes::LOG_UNWIND_AT, total);
-        ee::s15::f_00424aa0__generated(c);
-    }
-
-    /// The port, driven until the fake call number `OC1601_TOTAL` unwinds.
-    pub(crate) fn oc1601_helper_port(c: &mut Cpu) {
-        let total = c.bus.read32(OC1601_TOTAL);
-        c.bus.write32(fakes::LOG_UNWIND_AT, total);
-        libkernl_intr_helper_thread_2(c);
-    }
-
-    /// The port driven the same way as a native thread would be: every fake
-    /// call unwinds, and the thread is re-entered at the call's return address
-    /// (the fake's results are the same as for a normal return), until call
-    /// number `OC1601_TOTAL` unwinds.
-    pub(crate) fn oc1601_helper_resumed(c: &mut Cpu) {
-        let total = c.bus.read32(OC1601_TOTAL);
-        c.bus.write32(fakes::LOG_UNWIND_AT, 0);
-        libkernl_intr_helper_thread_2(c);
-        while c.pc & 0xffff_0000 == 0xdead_0000 {
-            let n = (c.pc & 0xffff) >> 4;
-            if n >= total {
-                break;
-            }
-            c.bus.write32(fakes::LOG_UNWIND_AT, n + 1);
-            let ret = fakes::logged_returns(c)[n as usize];
-            c.pc = ret;
-            libkernl_intr_helper_thread_2(c);
-        }
-    }
-
-    /// Queue and registers of the helper thread: the read index, 64 records of
-    /// every type (wake, rotate, suspend, two printf kinds).
-    pub(crate) fn oc1601_helper_setup(c: &mut Cpu, seed: u32) {
-        let mut r = oc1601_machine(c, seed, 0x0042_4aa0, 0);
-        let queue = DATA + 0x4000;
-        c.bus.write32(queue, r.next_u32() % 20);
-        for i in 0..64u32 {
-            c.bus.write8(queue + 8 + 2 * i, (r.next_u32() % 5) as u8);
-            c.bus.write8(queue + 9 + 2 * i, r.next_u32() as u8);
-        }
-        c.bus
-            .write32(0x0053_0000u32.wrapping_sub(0x4c60), r.next_u32());
-        c.bus.write32(OC1601_TOTAL, 1 + seed % 11);
-        c.g[A0][0] = queue as u64;
-        c.pc = 0x0042_4aa0;
-    }
-
-    /// `libkernl_IntrHelperThread` over many dispatched records: wake, rotate,
-    /// suspend and printf arms, the loop back edge, ending at a chosen fake
-    /// call's unwind (the thread never returns).
-    #[test]
-    fn libkernl_intr_helper_thread_matches() {
-        oc1601_install();
-        for seed in 0..60 {
-            let r = compare(oc1601_helper_generated, oc1601_helper_port, &|c| {
-                oc1601_helper_setup(c, seed)
-            });
-            assert!(r.hard.is_empty(), "seed {seed}: {:#?}", r.hard);
-            assert!(strict_ok(&r.soft), "seed {seed} (scratch): {:#?}", r.soft);
-        }
-    }
-
-    /// The resume shape: the port unwinding at every call and re-entered at the
-    /// call's return address ends in exactly the state of the generated
-    /// (uninterrupted) body.
-    #[test]
-    fn libkernl_intr_helper_thread_resumes() {
-        oc1601_install();
-        for seed in 0..60 {
-            let r = compare(oc1601_helper_generated, oc1601_helper_resumed, &|c| {
-                oc1601_helper_setup(c, seed)
-            });
-            assert!(r.hard.is_empty(), "seed {seed}: {:#?}", r.hard);
-            assert!(strict_ok(&r.soft), "seed {seed} (scratch): {:#?}", r.soft);
-        }
     }
 }

@@ -224,17 +224,13 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
             std::thread::sleep(std::time::Duration::from_micros((ms * 1000.0) as u64));
         }
         if let Some(log) = &mut state_log {
-            // Guest thread stacks are scheduler state; the main thread's is the
-            // top of RAM under its stack pointer.
+            // The job stacks are scheduler state: the boot job's (InitMainThread's, the top
+            // of RAM) and those `start_job` was given.
             let c = engine.cpu_mut();
-            let mut skip: Vec<(usize, usize)> = ssx3_ps2::m!(c)
-                .kernel
-                .threads
-                .values()
-                .filter(|t| t.stack != 0)
-                .map(|t| (t.stack as usize, (t.stack + t.stack_size) as usize))
-                .collect();
-            skip.push((0x01fe_0000, 0x0200_0000)); // InitMainThread's stack
+            let mut skip: Vec<(usize, usize)> = vec![(0x01fe_0000, 0x0200_0000)];
+            for &(top, size) in &ssx3_ps2::m!(c).kernel.job_stacks {
+                skip.push(((top - size) as usize, top as usize));
+            }
             log.frame(f, &c.bus.ram, &skip);
         }
         if ssx3_ps2::gifstats::enabled() && f % 50 == 0 {

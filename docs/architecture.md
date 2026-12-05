@@ -38,9 +38,8 @@ but the default mode does not use them on the frame path.
  │ captures; texture pages (FrameMem)   │   │ any resolution / aspect                      │
  └──────────────────────────────────────┘   └──────────────────────────────────────────────┘
 
- Still modelled for the game: the EE kernel's semaphores, thread and alarm records (what the
- register-level PS2ExecMan, EndFrame, SND library and libcdvd still call), DMAC/INTC/timer
- registers, the GS register state (detached: it draws nothing), VU0 (macro ops; its
+ Still modelled for the game: interrupt routing and the hardware-setting syscalls (the kernel
+ has no threads, semaphores or alarms any more), DMAC/INTC/timer registers, the GS register state (detached: it draws nothing), VU0 (macro ops; its
  microprogram is hand-written Rust). What remains: plans/single-loop.md, plans/roadmap.md
  ("What is PS2-shaped today"), plans/native-rendering.md (N6).
 ```
@@ -51,7 +50,9 @@ but the default mode does not use them on the frame path.
 | --- | --- |
 | `ssx3-ee-rt` | EE core: `Cpu`, instruction semantics, guest RAM, function table, the `Platform`/`Vu0`/`Hooks` interfaces, the job executor (`exec`). The only dependency of the generated reference code. |
 | `ssx3-vu` | VU0/VU1: state, timing model, fast path, microcode translator, translated microcode (`generated/vu`). Re-exported as `ssx3_ps2::vu`. |
-| `ssx3-ps2` | The machine (`platform::Machine`): DMAC/INTC/timers, VIF, GS + MTGS, IPU, kernel HLE (semaphores, thread records, job registry, native interrupt handlers), SIF HLE and the IOP bridge, the frame sink and the native kick (`kick.rs`). Implements `Platform`. |
+| `ssx3-ps2` | The machine (`platform::Machine`): DMAC/INTC/timers, VIF, GS + MTGS, IPU, what is left of the kernel (job registry and frame poll, interrupt routing to the native handlers, hardware-setting syscalls), SIF HLE and the IOP bridge, the frame sink and the native kick (`kick.rs`). Implements `Platform`. |
+| `ssx3-game-base` | What every hand-written unit builds on: the register ABI, typed guest calls and memory, PS2 floats, event checks, and the differential/boundary oracles for tests. |
+| `ssx3-game-sys` | The PS2 system libraries as native Rust (execution manager handshake, graphics kick, libcdvd, EA file layer, sceFs, libmc, libusbkb, libkernel setup): no kernel threads, semaphores or alarms. |
 | `ssx3-game` | The game's functions as hand-written Rust, the jobs and interrupt handlers (`game/bx`), the native draw functions and RenderFrame (`packetless`), native libmpeg (`movie.rs`). |
 | `ssx3-render` | The typed frame: captures (`direct`), the frame build, the native VU1 programs. |
 | `ssx3-gfx` | The wgpu renderer (window, headless, browser). |
@@ -89,7 +90,7 @@ The full map is [`README.md`](README.md). For this overview:
 - **One job runs at a time.** The game's threads are async jobs on the frame-driving host
   thread's executor (`ssx3-ee-rt/src/exec.rs`), so the shared `Cpu` is never touched
   concurrently by game code. A job suspends only at its awaits (a frame sleep, a yield, a
-  semaphore poll); the kernel schedules nothing. The GS runs on its own host thread
+  counter poll on typed machine state); the kernel schedules nothing. The GS runs on its own host thread
   (`gs::Mtgs`, `SSX3_MTGS=0` turns it off) and, like the rasterizer's worker threads, only
   touches GS-owned state; every GS value the guest can observe is kept on the guest side or read
   after a sync.

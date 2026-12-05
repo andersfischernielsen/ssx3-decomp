@@ -58,10 +58,13 @@ pub const HOOKS: Hooks = Hooks {
     jump_out: crate::machine::jump_out,
     fatal: crate::machine::fatal,
     miss: crate::machine::miss,
-    poll_sema: crate::kernel::poll_sema_hook,
-    signal_sema: crate::kernel::signal_sema_hook,
     thread_id: crate::kernel::thread_id_hook,
     sif_rpc: crate::sif::native_rpc,
+    kick: crate::kick::kick_hook,
+    add_handler: crate::kernel::add_handler_hook,
+    remove_handler: crate::kernel::remove_handler_hook,
+    irq_enable: crate::kernel::irq_enable_hook,
+    start_job: crate::kernel::start_job_hook,
 };
 
 /// A new EE attached to a fresh PS2 machine.

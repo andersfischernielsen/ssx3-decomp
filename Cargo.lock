@@ -2192,11 +2192,34 @@ dependencies = [
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-game-sys",
  "ssx3-mpeg",
  "ssx3-plugin",
  "ssx3-ps2",
  "ssx3-render",
  "ssx3-vu",
+]
+
+[[package]]
+name = "ssx3-game-base"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-ps2",
+]
+
+[[package]]
+name = "ssx3-game-sys"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
 ]
 
 [[package]]

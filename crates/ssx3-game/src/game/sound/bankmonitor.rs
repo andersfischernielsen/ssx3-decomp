@@ -1008,7 +1008,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003d_49d0, path_nearest_entry, "func_003D49D0"),
     (0x0040_a000, fixup_copy_bytes, "func_0040A000"),
     (0x0040_a440, func_0040a440, "func_0040A440"),
-    (0x0040_c8b0, func_0040c8b0, "func_0040C8B0"),
     (0x0040_c928, recv_info_copy, "func_0040C928"),
     (0x0042_c130, word_copy_0042c130, "func_0042C130"),
     (0x0042_c168, scan_words_0042c168, "func_0042C168"),
@@ -35798,16 +35797,6 @@ pub fn recv_info_copy(c: &mut Cpu) {
     ret(c);
 }
 
-/// `func_0040C8B0(void*)` (0x40c8b0): `iSignalSema(*(int*)0x453438)`, a tail
-/// call (the return address is the caller's).
-pub fn func_0040c8b0(c: &mut Cpu) {
-    c.cycles += 3;
-    c.g[V0][0] = 0x0045_0000;
-    c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x3438)).lw(c);
-    c.pc = 0x0042_3dd0;
-    ee::s15::f_00423dd0(c);
-}
-
 /// `PATH_ReturnArg` (0x003d_16e0): straight-line leaf. Mechanical port of the generated body.
 pub fn path_return_arg_003d16e0(c: &mut Cpu) {
     c.cycles += 2;
@@ -49479,18 +49468,6 @@ pub(crate) mod tests {
                 for i in 0..n as u32 {
                     c.bus.write8(0x0052_9142 + i, r.next_u32() as u8);
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn func_0040c8b0_matches() {
-        check(
-            ee::s15::f_0040c8b0__generated,
-            func_0040c8b0,
-            60,
-            &|c, seed| {
-                fakes::machine(c, seed, 0x0040_c8b0, 0);
             },
         );
     }

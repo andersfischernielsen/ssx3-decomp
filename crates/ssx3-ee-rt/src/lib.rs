@@ -27,6 +27,7 @@ pub mod funcs;
 pub mod mmi;
 pub mod platform;
 pub mod prof;
+pub mod state;
 pub mod task;
 pub mod vu0;
 

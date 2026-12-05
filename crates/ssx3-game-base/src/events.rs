@@ -76,3 +76,10 @@ pub enum Resume<S> {
     /// An event asked the thread to unwind; `pc` is the loop head to resume at.
     Unwind,
 }
+
+/// `Resume` for a stage that ended in an unwinding call.
+impl<S> From<crate::call::Unwound> for Resume<S> {
+    fn from(_: crate::call::Unwound) -> Self {
+        Resume::Unwind
+    }
+}

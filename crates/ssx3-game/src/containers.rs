@@ -164,11 +164,6 @@ mod table_callee {
     pub const EA_MEM_ZERO: u32 = 0x003e_6220;
     pub const EA_MUTEX_LOCK: u32 = 0x003e_5700;
     pub const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-    /// Kernel call stubs.
-    pub const GET_THREAD_ID: u32 = 0x0042_3c90;
-    pub const WAIT_SEMA: u32 = 0x0042_3de0;
-    pub const SIGNAL_SEMA: u32 = 0x0042_3dc0;
-    pub const I_SIGNAL_SEMA: u32 = 0x0042_3dd0;
 }
 
 // ---------------------------------------------------------------------------
@@ -563,106 +558,8 @@ impl EAMutex {
 }
 
 /// The kernel's "in interrupt handler" flag (`iSignalSema` must be used).
+#[cfg(test)]
 const IN_INTERRUPT: u32 = 0x0045_0de4;
-
-/// `void EAMutex_Lock(EAMutex* m)` (0x3e5700): re-entry by the owner bumps
-/// the depth; otherwise waits on the semaphore, then takes ownership.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn ea_mutex_lock(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let m = c.g[A0][0];
-        c.g[S0][0] = m;
-        let m = m as u32;
-        call_ptr(c, table_callee::GET_THREAD_ID, 0x003e_5714)?;
-        let owner = lw(c, m + EAMutex::OWNER);
-        c.g[V1][0] = owner;
-        if owner == c.g[V0][0] {
-            c.cycles += 4;
-            let depth = sx((lw(c, m + EAMutex::DEPTH) as u32).wrapping_add(1));
-            c.g[V0][0] = depth;
-            sw(c, m + EAMutex::DEPTH, depth);
-        } else {
-            c.cycles += 8;
-            c.g[A0][0] = lw(c, m + EAMutex::SEMA);
-            call_ptr(c, table_callee::WAIT_SEMA, 0x003e_5738)?;
-            call_ptr(c, table_callee::GET_THREAD_ID, 0x003e_5740)?;
-            let depth = lw(c, m + EAMutex::DEPTH);
-            sw(c, m + EAMutex::OWNER, c.g[V0][0]);
-            let depth = sx((depth as u32).wrapping_add(1));
-            c.g[V1][0] = depth;
-            sw(c, m + EAMutex::DEPTH, depth);
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void EAMutex_Unlock(EAMutex* m)` (0x3e5760): the owner drops one level;
-/// at depth 0 (or when called by another thread) the owner is cleared /
-/// left and the semaphore signalled (`iSignalSema` inside an interrupt
-/// handler).
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn ea_mutex_unlock(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let m = c.g[A0][0];
-        c.g[S0][0] = m;
-        let m = m as u32;
-        call_ptr(c, table_callee::GET_THREAD_ID, 0x003e_5774)?;
-        let owner = lw(c, m + EAMutex::OWNER);
-        c.g[V1][0] = owner;
-        let mine = owner == c.g[V0][0];
-        c.g[V0][0] = 0x0045_0000;
-        let mut signal = true;
-        if mine {
-            c.cycles += 4;
-            let depth = sx((lw(c, m + EAMutex::DEPTH) as u32).wrapping_sub(1));
-            c.g[V0][0] = depth;
-            sw(c, m + EAMutex::DEPTH, depth);
-            if depth != 0 {
-                signal = false;
-            } else {
-                c.cycles += 2;
-                sw(c, m + EAMutex::OWNER, 0);
-                c.g[V0][0] = 0x0045_0000;
-            }
-        }
-        if signal {
-            c.cycles += 3;
-            let in_irq = lw(c, IN_INTERRUPT);
-            c.g[V1][0] = in_irq;
-            if in_irq != 0 {
-                c.cycles += 4;
-                c.g[A0][0] = lw(c, m + EAMutex::SEMA);
-                call_ptr(c, table_callee::I_SIGNAL_SEMA, 0x003e_57ac)?;
-                frame.restore(c, S0, 0x10);
-                c.cycles += 3;
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-            c.cycles += 2;
-            c.g[A0][0] = lw(c, m + EAMutex::SEMA);
-            call_ptr(c, table_callee::SIGNAL_SEMA, 0x003e_57bc)?;
-        }
-        c.cycles += 1;
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // VRAM heap.
@@ -1962,36 +1859,6 @@ pub(crate) mod tests {
                 0
             } else {
                 r.next_u32()
-            },
-        );
-    }
-
-    #[test]
-    fn ea_mutex_lock_matches() {
-        covered(
-            ssx3_ee::s14::f_003e5700__generated,
-            ea_mutex_lock,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x808, 3);
-                let m = ptr(&mut r);
-                c.g[A0][0] = m as u64;
-                mutex_state(c, &mut r, m);
-            },
-        );
-    }
-
-    #[test]
-    fn ea_mutex_unlock_matches() {
-        covered(
-            ssx3_ee::s14::f_003e5760__generated,
-            ea_mutex_unlock,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x809, 2);
-                let m = ptr(&mut r);
-                c.g[A0][0] = m as u64;
-                mutex_state(c, &mut r, m);
             },
         );
     }

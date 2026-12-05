@@ -26,7 +26,6 @@ pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_2;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw as lw_3;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
-pub(crate) use crate::game::fe::feasyncfile::at_2 as at;
 pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_at_2 as lw_at;
 pub(crate) use crate::game::fe::feasyncfile::p_5 as p_2;
@@ -253,7 +252,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         intc_table_end_frame_stub,
         "IntcTable_EndFrameStub",
     ),
-    (0x0036_1f98, intc_table_add_handler, "IntcTable_AddHandler"),
     (
         0x0036_2008,
         intc_table_remove_handler,
@@ -3837,43 +3835,6 @@ pub fn floating_v51(c: &mut Cpu) {
         frame.restore(c, S1, 0x20);
         Addr(p(c.g[S2][0] as u32, 0x12)).sh(c, c.g[V0][0]);
         frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void IntcTable_AddHandler(IntcTable* self, int cause, void* handler,
-/// void* arg)` (0x361f98): register an interrupt handler under the table
-/// lock.
-pub fn intc_table_add_handler(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 28;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x40);
-        frame.save(c, S1, 0x30);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save(c, S2, 0x20);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, S3, 0x10);
-        c.g[S2][0] = c.g[A2][0];
-        c.g[S3][0] = c.g[A3][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0042_4880, 0x0036_1fc8)?;
-        c.g[A1][0] = c.g[S2][0];
-        c.g[A2][0] = c.g[S3][0];
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0042_3a80, 0x0036_1fd8)?;
-        c.g[V1][0] = sx((c.g[S0][0] as u32) << 2);
-        c.g[A0][0] = c.g[S0][0];
-        c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        Addr(at(c, S1, 0)).sw(c, c.g[V0][0]);
-        call_ptr(c, 0x0042_48e8, 0x0036_1fec)?;
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -20862,7 +20823,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_5;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_4 as base_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_4 as be_library_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::globals_4 as globals;
     pub(crate) use crate::game::fe::feasyncfile::tests::pool;
@@ -22228,22 +22188,6 @@ pub(crate) mod tests {
                 w(c, OBJ_2 + 0xc, vt);
                 w(c, OBJ_2 + 0x74, r.next_u32());
                 c.bus.write16(OBJ_2 + 0x12, r.next_u32() as u16);
-            },
-        );
-    }
-
-    #[test]
-    fn intc_table_add_handler_matches() {
-        check(
-            ee::s12::f_00361f98__generated,
-            intc_table_add_handler,
-            40,
-            &|c, seed| {
-                base_3(c, seed, 0x361f_98);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = (seed % 4) as u64;
-                c.g[A2][0] = sx(DATA + 0x3000);
-                c.g[A3][0] = sx(DATA + 0x3400);
             },
         );
     }

@@ -793,16 +793,6 @@ pub(crate) mod callee {
         f: ee::s12::mEmitter_Render,
     };
 
-    pub const VU0_SAVE_CONTEXT: Callee = Callee {
-        addr: 0x0031_a308,
-        f: ee::s10::VU0_SaveContext,
-    };
-
-    pub const VU0_RESTORE_CONTEXT: Callee = Callee {
-        addr: 0x0031_a3c0,
-        f: ee::s10::VU0_RestoreContext,
-    };
-
     pub const MODIFIER_BLOCK_GET_TRANSFORM_BOUNDS: Callee = Callee {
         addr: 0x0035_2b88,
         f: ee::s11::ModifierBlock_GetTransformBounds,

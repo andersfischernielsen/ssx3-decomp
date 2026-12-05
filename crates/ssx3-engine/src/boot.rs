@@ -118,9 +118,6 @@ pub(crate) fn boot(
     for &(entry, handler) in ssx3_game::game::bx::handlers::HANDLERS {
         ssx3_ps2::kernel::register_native_handler(entry, handler);
     }
-    for &entry in ssx3_game::INERT_THREAD_ENTRIES {
-        ssx3_ps2::kernel::register_inert_entry(entry);
-    }
     // The GPU rasterizer is the default for the game (falls back to the CPU
     // when no adapter is usable); SSX3_GS=cpu forces the software path.
     // (The browser: no GS rasterizer at all, see `install_renderer`.)

@@ -1820,12 +1820,6 @@ pub(crate) mod oc445_callee {
         addr: 0x003e_6690,
         f: ee::s14::f_003e6690,
     };
-
-    /// `EA_AddShutdownHandler(fn)`.
-    pub(crate) const EA_ADD_SHUTDOWN_HANDLER: Callee = Callee {
-        addr: 0x003e_4a30,
-        f: ee::s14::f_003e4a30,
-    };
 }
 
 // ---------------------------------------------------------------------------

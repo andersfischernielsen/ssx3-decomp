@@ -26763,12 +26763,7 @@ pub(crate) mod tests {
             let mut r = Rng(0xd990 ^ seed as u64);
             heap_init(c, &mut r);
             c.bus.write32(0x0045_516c, 0x0090_0000);
-            ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-                .kernel
-                .threads
-                .get_mut(&1)
-                .expect("main thread")
-                .heap = 0x0090_0800;
+            ssx3_ps2::platform::machine_of(&mut c.bus.plat).kernel.heap = 0x0090_0800;
             c.g[A0][0] = REENT_3 as u64;
             c.g[A1][0] = 0x100;
             let _ = seed;
@@ -28288,12 +28283,7 @@ pub(crate) mod tests {
         wire_reent(c, r);
         c.bus.write32(0x0045_516c, 0x0090_0000);
         ssx3_ps2::kernel::start_main_thread(c, 0x0041_88c0, 0, 0);
-        ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-            .kernel
-            .threads
-            .get_mut(&1)
-            .expect("main thread")
-            .heap = 0x00a0_0000;
+        ssx3_ps2::platform::machine_of(&mut c.bus.plat).kernel.heap = 0x00a0_0000;
     }
 
     /// Heap history for malloc-family tests: allocate a few blocks of
@@ -28336,12 +28326,7 @@ pub(crate) mod tests {
     /// scheduling or every allocation fails and `_dtoa_r` spins.
     pub(crate) fn heap_schedule(c: &mut Cpu, r: &mut Rng, seed: u32, entry: u32) -> Events {
         let mode = schedule(c, r, seed, entry);
-        ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-            .kernel
-            .threads
-            .get_mut(&1)
-            .expect("main thread")
-            .heap = 0x00a0_0000;
+        ssx3_ps2::platform::machine_of(&mut c.bus.plat).kernel.heap = 0x00a0_0000;
         mode
     }
 

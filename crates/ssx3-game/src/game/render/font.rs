@@ -416,11 +416,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "GraphicsMan_AddView",
     ),
     (
-        0x0039_46e8,
-        graphics_man_remove_interrupt_handlers_003946e8,
-        "GraphicsMan_RemoveInterruptHandlers",
-    ),
-    (
         0x0039_4b68,
         grid_mesh_base_set_scale_00394b68,
         "GridMeshBase_SetScale",
@@ -5403,12 +5398,6 @@ pub fn graphics_man_add_view_00394688(c: &mut Cpu) {
     ret(c);
 }
 
-/// `GraphicsMan_RemoveInterruptHandlers` (0x0039_46e8): straight-line leaf. Mechanical port of the generated body.
-pub fn graphics_man_remove_interrupt_handlers_003946e8(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
 /// `GridMeshBase_SetScale` (0x0039_4b68): straight-line leaf. Mechanical port of the generated body.
 pub fn grid_mesh_base_set_scale_00394b68(c: &mut Cpu) {
     c.cycles += 2;
@@ -8725,20 +8714,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x394688, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `GraphicsMan_RemoveInterruptHandlers` (0x0039_46e8) against the generated body.
-    #[test]
-    fn graphics_man_remove_interrupt_handlers_003946e8_matches() {
-        check(
-            ee::s13::f_003946e8__generated,
-            graphics_man_remove_interrupt_handlers_003946e8,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3946e8, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
