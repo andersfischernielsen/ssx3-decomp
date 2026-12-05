@@ -140,7 +140,7 @@ fn reference(tree: &Path) -> String {
     let text = fs::read_to_string(&table).unwrap_or_default();
     if text.is_empty() || text.contains("FnEntry; 0]") {
         eprintln!(
-            "error: feature ee-reference needs the real generated code in {}; run python3 tools/setup.py",
+            "error: feature ee-reference needs the real generated code in {}; run `cargo setup`",
             tree.display()
         );
         std::process::exit(1);

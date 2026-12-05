@@ -32,4 +32,4 @@ ssx3-iop = { path = "../ssx3-iop" }
 
 # The recompiled IOP sound modules (SSX3_IOP=1); not in the browser.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ssx3-iop-gen = { path = "../../generated/iop/modules" }
+ssx3-iop-gen = { path = "../ssx3-iop-gen" }

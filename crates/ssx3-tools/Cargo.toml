@@ -1,0 +1,10 @@
+[package]
+name = "ssx3-tools"
+description = "Setup, extraction, packing and bundling of SSX 3 from your disc image: the Rust replacement of the old Python scripts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ssx3-core.workspace = true

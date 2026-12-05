@@ -7,19 +7,22 @@
 //! Ghidra program imported from `orig/SLUS_207.72` (language
 //! `r5900:LE:32:default`, image base `0x00100000`, entry `0x00100008`).
 //!
-//! This crate intentionally has no dependencies so it can be reused by the
-//! recompiler, the runtime, and tests alike.
+//! Few dependencies, so it can be reused by the recompiler, the runtime, the
+//! tools and tests alike.
 
 pub mod config;
 pub mod devices;
 pub mod elf;
 pub mod gs;
 pub mod hash;
+pub mod icon;
 pub mod iso;
 pub mod memory;
 pub mod memory_map;
 pub mod pack;
 pub mod platform_paths;
+pub mod png;
+pub mod sha256;
 pub mod syscall;
 pub mod view;
 

@@ -8,7 +8,7 @@ build = "build.rs"
 
 [features]
 # Build against the real translated game code in generated/ee (made by
-# `python3 tools/setup.py`) instead of the skeleton: the differential tests
+# `cargo setup`) instead of the skeleton: the differential tests
 # and tools/shadow compare the hand-written ports with its bodies.
 ee-reference = []
 

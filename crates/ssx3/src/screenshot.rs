@@ -19,7 +19,7 @@ pub fn save(
             "no complete frame available",
         ));
     }
-    let data = crate::png::encode(width, height, rgba);
+    let data = ssx3_core::png::encode(width, height, rgba);
     loop {
         let path = dir.join(format!("ssx3-shot-{next}.png"));
         *next = next
@@ -138,7 +138,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let existing = dir.join("existing.png");
         std::fs::write(&existing, b"keep this capture").unwrap();
-        let data = crate::png::encode(1, 1, &[0]);
+        let data = ssx3_core::png::encode(1, 1, &[0]);
         for fail_flush in [false, true] {
             let path = dir.join(format!("new-{fail_flush}.png"));
             let file = std::fs::OpenOptions::new()

@@ -28,7 +28,6 @@ use winit::window::{Fullscreen, Window, WindowId};
 mod headless;
 mod icon;
 mod plugins_cli;
-mod png;
 mod present;
 mod screenshot;
 mod settings;

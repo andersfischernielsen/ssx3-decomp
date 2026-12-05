@@ -59,7 +59,7 @@ fn main() {
     }
     let root = repo_root();
     let elf = Elf::from_file(root.join("orig/SLUS_207.72"))
-        .expect("orig/SLUS_207.72 (see tools/extract-from-iso.sh)");
+        .expect("orig/SLUS_207.72 (run `cargo extract`)");
     let img = ElfImage(elf);
 
     // Functions with their instruction runs.

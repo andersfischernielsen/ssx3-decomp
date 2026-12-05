@@ -25,7 +25,7 @@ static PATHS: OnceLock<bool> = OnceLock::new();
 ///   checkout (data) or `saves` (saves) for the other. Per-file settings
 ///   (`SSX3_ISO`, `SSX3_MEMCARD`, ...: the environment, then the front end's
 ///   settings, `ssx3_core::config`) still win.
-/// - `find_pack`: a standalone build (`tools/bundle.py`): the disc comes from
+/// - `find_pack`: a standalone build (`cargo pack`/`cargo bundle`): the disc comes from
 ///   the pack in or next to the executable (or in the data root), and the
 ///   memory card and settings live in the save root, else the user's data
 ///   folder (`ssx3_core::platform_paths::save_dir`), unless `SSX3_MEMCARD` /

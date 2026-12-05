@@ -1,0 +1,11 @@
+[package]
+name = "ssx3-iop-gen"
+description = "The recompiled IOP sound modules (generated/iop/modules/src/lib.rs, made by recomp-ee from your disc); an empty registry without it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[dependencies]
+ssx3-iop = { path = "../ssx3-iop" }

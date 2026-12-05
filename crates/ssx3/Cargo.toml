@@ -49,5 +49,5 @@ wgpu = "30.0.1"
 winit = "0.30.13"
 
 [build-dependencies]
-# The Windows executable's icon (tools/bundle.py passes SSX3_ICON).
+# The Windows executable's icon (`ssx3-tools bundle` passes SSX3_ICON).
 embed-resource = "3"

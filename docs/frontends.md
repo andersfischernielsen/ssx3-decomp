@@ -38,7 +38,7 @@ pub struct EngineConfig {
     pub save_root: Option<PathBuf>, // memory card, settings, dumps
     pub cache_root: Option<PathBuf>, // rebuildable files (pipelines)
     pub save_pipelines: bool,      // keep pipelines between runs (default on; the browser turns it off)
-    pub find_pack: bool,            // standalone pack (tools/bundle.py)
+    pub find_pack: bool,            // standalone pack (`cargo pack`)
     pub skip_movies: bool,          // default; SSX3_SKIP_MOVIES overrides
     pub short_memcard_screens: bool, // default true; SSX3_SHORT_MEMCARD_SCREENS overrides
     pub audio: Audio,               // Device (default) | Off | Pull; SSX3_AUDIO overrides
@@ -273,7 +273,7 @@ without it.
 
 ## Using this repository from another one
 
-The generated code is made locally from your own disc (`tools/setup.py`)
+The generated code is made locally from your own disc (`cargo setup`)
 and is never committed, so a front end in another repository cannot depend
 on a published crate. Use this repository as a git submodule:
 
@@ -281,7 +281,7 @@ on a published crate. Use this repository as a git submodule:
 git submodule add https://github.com/andersfischernielsen/ssx3-decomp ssx3
 cd ssx3
 cp /path/to/your/image.iso "SSX 3 (USA).iso"
-python3 tools/setup.py          # orig/, generated/ (ee, iop, vu)
+cargo setup                     # orig/, generated/ (ee, iop, vu)
 ```
 
 Then depend on the engine by path from the front end's own workspace:
@@ -305,7 +305,7 @@ pack, the platform's user folder: Windows `%APPDATA%\SSX3`, macOS
 `~/Library/Application Support/SSX3`, iOS `~/Documents/saves` (backed up and
 visible in Files), elsewhere `$XDG_DATA_HOME/ssx3` (or `~/.local/share/ssx3`;
 an empty or relative variable counts as unset); none on Android, so saves stay
-in `./saves`. Update the submodule and run `tools/setup.py` (with the same
+in `./saves`. Update the submodule and run `cargo setup` (with the same
 options) again when the recompiler changes.
 
 Keep the front end on the public API above. A change that needs more from

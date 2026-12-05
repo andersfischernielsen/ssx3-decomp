@@ -12,8 +12,8 @@ use std::time::Instant;
 
 use ssx3_engine::{Audio, Engine, EngineConfig, EnvSettings};
 
-use crate::png;
 use crate::state_log;
+use ssx3_core::png;
 
 /// Run the game without a window; `plugins` are the Rust plugins linked into
 /// this build.

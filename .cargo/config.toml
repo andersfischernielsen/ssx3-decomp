@@ -3,3 +3,11 @@
 # recompiles anyway, so keep incremental off everywhere.
 [build]
 incremental = false
+
+# Setup and packaging from your disc image (crates/ssx3-tools).
+[alias]
+setup = "run --release -p ssx3-tools -- setup"
+bundle = "run --release -p ssx3-tools -- bundle"
+pack = "run --release -p ssx3-tools -- pack"
+extract = "run --release -p ssx3-tools -- extract"
+iso-ls = "run --release -p ssx3-tools -- iso-ls"
