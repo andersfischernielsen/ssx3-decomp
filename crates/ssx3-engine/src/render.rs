@@ -2,7 +2,6 @@
 
 use std::ops::RangeInclusive;
 
-use ssx3_ps2::cpu::reg;
 use ssx3_ps2::Cpu;
 
 use crate::Settings;
@@ -251,9 +250,20 @@ pub fn menu_present(s: &dyn Settings, cpu: &Cpu) -> (Option<[f32; 4]>, f32) {
     menu_rect(
         menu_aspect(s),
         ssx3_core::view::hud_squeeze(),
-        ssx3_core::view::screen(|a| cpu.bus.ram_u32(a), cpu.g[reg::GP][0] as u32),
+        game_screen(cpu),
         fill_h,
     )
+}
+
+/// The game's `gp`, the base of its globals.
+const GAME_GP: u32 = 0x004a_30f0;
+
+/// The screen the game shows, read from its memory between frames. The
+/// machine is idle then (no guest thread current) and the CPU's registers
+/// are not the game's (`gp` reads 0), so its globals are found from the
+/// game's own `gp`.
+fn game_screen(cpu: &Cpu) -> ssx3_core::view::Screen {
+    ssx3_core::view::screen(|a| cpu.bus.ram_u32(a), GAME_GP)
 }
 
 /// [`menu_present`] from its inputs: the central `squeeze`-wide region of
@@ -323,7 +333,10 @@ pub fn resolution(s: &dyn Settings) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{lensfx_visibility, menu_aspect, menu_rect, MenuAspect, MENU_FILL_HEIGHT};
+    use super::{
+        game_screen, lensfx_visibility, menu_aspect, menu_rect, MenuAspect, GAME_GP,
+        MENU_FILL_HEIGHT,
+    };
     use crate::Settings;
 
     struct OneSetting(Option<&'static str>);
@@ -452,5 +465,20 @@ mod tests {
             assert_eq!(menu_rect(aspect_choice, 1.0, FrontEnd, h), (None, 0.0));
             assert_eq!(menu_rect(aspect_choice, 0.0, FrontEnd, h), (None, 0.0));
         }
+    }
+
+    #[test]
+    fn the_screen_is_read_from_the_game_gp_between_frames() {
+        use ssx3_core::view::Screen::{FrontEnd, Race};
+        let mut cpu = ssx3_ps2::new_cpu();
+        // Between frames the CPU's gp is not the game's.
+        cpu.g[ssx3_ps2::cpu::reg::GP][0] = 0;
+        assert_eq!(game_screen(&cpu), FrontEnd);
+        // The race world, its game module, the AI race manager racing (5).
+        cpu.bus.write32(GAME_GP - 0x848, 0x0010_0000);
+        cpu.bus.write32(0x0010_0000 + 0x84, 0x0011_0000);
+        cpu.bus.write32(0x0011_0000 + 0xc, 0x0012_0000);
+        cpu.bus.write32(0x0012_0000, 5);
+        assert_eq!(game_screen(&cpu), Race);
     }
 }
