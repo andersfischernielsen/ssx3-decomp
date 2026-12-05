@@ -186,8 +186,9 @@ for a front end that runs the renderer's VU1 work elsewhere (below).
    at that size (at `SSX3_RESOLUTION`) and widens the game's view to its
    aspect. Each frame, `menu_present()` says which region of the frame to
    show and at what aspect: `SSX3_MENU_ASPECT` chooses only how the 4:3 front
-   end fills a wide surface (Fill crops it, Stock boxes it at 4:3); races
-   show the whole frame at the surface's aspect either way.
+   end fills a wide surface (Fill crops it, Stock boxes it at 4:3, Dynamic
+   shows the whole frame when the latest image is a laid-out menu and Stock
+   otherwise); races show the whole frame at the surface's aspect either way.
 6. **Lifecycle.**
    - `pause()` / `resume()`: hidden, backgrounded, a menu over the game.
      Paused, `pace` runs nothing and the audio output is silent; `resume`
