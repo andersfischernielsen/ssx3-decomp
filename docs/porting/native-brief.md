@@ -174,3 +174,7 @@ kernel services the function no longer uses, and anything uncertain.
   `fakes::boundary` demands at least `seeds / 4` fake calls and fails a leaf with "fake calls 0".
 - **Give each new test module its own gate word, magic and fixture range.** Modules of one crate
   run in one test process and hook the same override slots.
+- **The generated twin can be wrong too.** It is made from Ghidra's function ranges; an export that
+  dropped part of a range (the plugin's 2000-instruction page) left two long functions without
+  their tails until it was fixed. When the old body stops in the middle of straight-line code,
+  check the real instructions after it.
