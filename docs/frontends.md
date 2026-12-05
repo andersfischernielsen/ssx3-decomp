@@ -82,7 +82,7 @@ impl Engine {
     pub fn set_surface_size(&mut self, w: u32, h: u32);
     pub fn setting_changed(&mut self, key: &str);
     pub fn follows_surface(&self) -> bool;
-    pub fn aspect_box(&self) -> Option<f32>;
+    pub fn menu_present(&self) -> (Option<[f32; 4]>, f32);
 
     // diagnostics
     pub fn frames(&self) -> u64;
@@ -183,8 +183,11 @@ for a front end that runs the renderer's VU1 work elsewhere (below).
    (no copy); `read_image()` gives it as pixels. Blit it to the front end's
    own surface (the window's presenter, the browser's canvas blit). Call
    `set_surface_size(w, h)` at start and on every resize: the engine renders
-   at that size (the `SSX3_ASPECT` box in it, at `SSX3_RESOLUTION`) and
-   widens the game's view to its aspect.
+   at that size (at `SSX3_RESOLUTION`) and widens the game's view to its
+   aspect. Each frame, `menu_present()` says which region of the frame to
+   show and at what aspect: `SSX3_MENU_ASPECT` chooses only how the 4:3 front
+   end fills a wide surface (Fill crops it, Stock boxes it at 4:3); races
+   show the whole frame at the surface's aspect either way.
 6. **Lifecycle.**
    - `pause()` / `resume()`: hidden, backgrounded, a menu over the game.
      Paused, `pace` runs nothing and the audio output is silent; `resume`

@@ -1,5 +1,8 @@
 //! The draw-layer renderer and the image options a front end can change.
 
+use std::ops::RangeInclusive;
+
+use ssx3_ps2::cpu::reg;
 use ssx3_ps2::Cpu;
 
 use crate::Settings;
@@ -184,9 +187,169 @@ fn lensfx_visibility(f: &[f32], w: u32, h: u32, z: &dyn Fn(u32, u32) -> u32) -> 
     }
 }
 
+/// `SSX3_RENDER_SIZE=WxH`: a fixed output size.
+pub fn render_size(s: &dyn Settings) -> Option<(u32, u32)> {
+    let v = s.get("SSX3_RENDER_SIZE")?;
+    let (w, h) = v.split_once(['x', 'X'])?;
+    Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+}
+
+/// `SSX3_FOV=<multiplier>`: field of view relative to the game's (1.2 =
+/// 20% wider, in the projection's tangent).
+pub fn fov(s: &dyn Settings) -> f32 {
+    s.get("SSX3_FOV")
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| *v > 0.1 && *v < 4.0)
+        .unwrap_or(1.0)
+}
+
+/// Render at the surface's pixel size and widen the view to its aspect,
+/// unless a fixed size (`SSX3_RENDER_SIZE`) is asked for.
+pub fn follows_surface(s: &dyn Settings) -> bool {
+    render_size(s).is_none()
+}
+
+/// How the 4:3 front end fills a wide surface (`SSX3_MENU_ASPECT`): `Fill`
+/// (the default) crops it to fill the surface, `Stock` shows it whole at
+/// 4:3 with bars at the sides. Races follow the surface either way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MenuAspect {
+    Stock,
+    Fill,
+}
+
+/// The [`MenuAspect`] a stored `SSX3_MENU_ASPECT` value chooses: `"4:3"` is
+/// `Stock`, anything else (unset by default) is `Fill`.
+fn menu_aspect(s: &dyn Settings) -> MenuAspect {
+    match s.get(crate::settings_menu::ASPECT_KEY).as_deref() {
+        Some("4:3") => MenuAspect::Stock,
+        _ => MenuAspect::Fill,
+    }
+}
+
+/// `SSX3_MENU_FILL_HEIGHT` default: the share of the frame's height the
+/// `Fill` menu shows. 0.75 is the undistorted 16:9 fill but cuts the menu's
+/// title and button hints; 0.88 keeps them for a slight horizontal stretch.
+const MENU_FILL_HEIGHT: f32 = 0.88;
+
+/// The `SSX3_MENU_FILL_HEIGHT` values accepted.
+const MENU_FILL_HEIGHTS: RangeInclusive<f32> = 0.5..=1.0;
+
+/// What a front end shows this frame: the region of the frame to show as
+/// (offset x, offset y, scale x, scale y) — `None` is the whole frame —
+/// and the aspect to fit that region to, where 0 fills the surface.
+/// On the front end and the pause menu, `Fill` crops the side bars around
+/// the renderer's squeezed 2D layer away and fills the surface, while
+/// `Stock` fits that same central region to 4:3 with bars at the sides;
+/// a race shows the whole frame filling the surface either way.
+pub fn menu_present(s: &dyn Settings, cpu: &Cpu) -> (Option<[f32; 4]>, f32) {
+    let fill_h = s
+        .get("SSX3_MENU_FILL_HEIGHT")
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|f| MENU_FILL_HEIGHTS.contains(f))
+        .unwrap_or(MENU_FILL_HEIGHT);
+    menu_rect(
+        menu_aspect(s),
+        ssx3_core::view::hud_squeeze(),
+        ssx3_core::view::screen(|a| cpu.bus.ram_u32(a), cpu.g[reg::GP][0] as u32),
+        fill_h,
+    )
+}
+
+/// [`menu_present`] from its inputs: the central `squeeze`-wide region of
+/// the frame, at the full height for `Stock` (fitted to 4:3) or the
+/// central `fill_h` of it for `Fill` (fitted to the whole surface).
+fn menu_rect(
+    aspect: MenuAspect,
+    squeeze: f32,
+    screen: ssx3_core::view::Screen,
+    fill_h: f32,
+) -> (Option<[f32; 4]>, f32) {
+    if squeeze <= 0.0 || squeeze >= 1.0 || screen == ssx3_core::view::Screen::Race {
+        return (None, 0.0);
+    }
+    let x = (1.0 - squeeze) / 2.0;
+    match aspect {
+        MenuAspect::Stock => (Some([x, 0.0, squeeze, 1.0]), 4.0 / 3.0),
+        MenuAspect::Fill => (Some([x, (1.0 - fill_h) / 2.0, squeeze, fill_h]), 0.0),
+    }
+}
+
+/// The modern graphics options from the settings:
+/// `SSX3_AA`, `SSX3_LOD_BIAS`, `SSX3_AO`, `SSX3_SHADOWS`, `SSX3_BLOOM`,
+/// `SSX3_SNOW`. Unset: the original look.
+pub fn gfx_options(s: &dyn Settings) -> ssx3_gfx::Options {
+    let get = |k: &str| s.get(k);
+    let on = |k: &str| get(k).is_some_and(|v| v != "0");
+    ssx3_gfx::Options {
+        aa: match get("SSX3_AA").as_deref() {
+            Some("fxaa") => ssx3_gfx::Aa::Fxaa,
+            _ => ssx3_gfx::Aa::Off,
+        },
+        lod_bias: get("SSX3_LOD_BIAS")
+            .and_then(|v| v.parse::<f32>().ok())
+            .map_or(0.0, |b| b.clamp(-2.0, 2.0)),
+        ao: match get("SSX3_AO").as_deref() {
+            Some("fast") => ssx3_gfx::Ao::Fast,
+            Some(v) if v != "0" => ssx3_gfx::Ao::Full,
+            _ => ssx3_gfx::Ao::Off,
+        },
+        shadows: on("SSX3_SHADOWS"),
+        bloom: match get("SSX3_BLOOM").as_deref() {
+            Some("modern") => ssx3_gfx::Bloom::Modern,
+            Some("off") => ssx3_gfx::Bloom::Off,
+            _ => ssx3_gfx::Bloom::Original,
+        },
+        snow: on("SSX3_SNOW"),
+    }
+}
+
+/// `SSX3_ANISO=1|2|4|8|16`: anisotropic filtering (16 by default; it
+/// sharpens textures with mipmaps, i.e. texture-pack replacements, seen at a
+/// glancing angle).
+pub fn anisotropy(s: &dyn Settings) -> u16 {
+    s.get("SSX3_ANISO")
+        .and_then(|v| v.parse::<u16>().ok())
+        .map_or(16, |n| n.clamp(1, 16))
+}
+
+/// `SSX3_RESOLUTION=<percent>`: render at that fraction of the window's
+/// pixels (scaled up to fill it).
+pub fn resolution(s: &dyn Settings) -> f32 {
+    s.get("SSX3_RESOLUTION")
+        .and_then(|v| v.parse::<f32>().ok())
+        .map_or(1.0, |p| (p / 100.0).clamp(0.25, 2.0))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::lensfx_visibility;
+    use super::{lensfx_visibility, menu_aspect, menu_rect, MenuAspect, MENU_FILL_HEIGHT};
+    use crate::Settings;
+
+    struct OneSetting(Option<&'static str>);
+
+    impl Settings for OneSetting {
+        fn get(&self, key: &str) -> Option<String> {
+            match key {
+                "SSX3_MENU_ASPECT" => self.0.map(str::to_string),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn stored_aspect_values_pick_their_menu() {
+        // Only "4:3" is Stock; the unset default and the values earlier
+        // settings files hold ("cover", "16:9") all keep the Fill menu.
+        assert_eq!(menu_aspect(&OneSetting(Some("4:3"))), MenuAspect::Stock);
+        for stored in [None, Some(""), Some("cover"), Some("16:9"), Some("wide")] {
+            assert_eq!(
+                menu_aspect(&OneSetting(stored)),
+                MenuAspect::Fill,
+                "{stored:?}"
+            );
+        }
+    }
 
     /// A 16×16 query at (8, 8), light depth 1000, over a 64×64 Z buffer.
     fn query(x: f32, y: f32) -> [f32; 10] {
@@ -237,83 +400,57 @@ mod tests {
             0.0
         );
     }
-}
 
-/// `SSX3_RENDER_SIZE=WxH`: a fixed output size.
-pub fn render_size(s: &dyn Settings) -> Option<(u32, u32)> {
-    let v = s.get("SSX3_RENDER_SIZE")?;
-    let (w, h) = v.split_once(['x', 'X'])?;
-    Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
-}
-
-/// `SSX3_FOV=<multiplier>`: field of view relative to the game's (1.2 =
-/// 20% wider, in the projection's tangent).
-pub fn fov(s: &dyn Settings) -> f32 {
-    s.get("SSX3_FOV")
-        .and_then(|v| v.parse::<f32>().ok())
-        .filter(|v| *v > 0.1 && *v < 4.0)
-        .unwrap_or(1.0)
-}
-
-/// Render at the surface's pixel size (or the aspect box in it,
-/// `aspect_box`) and widen the view to its aspect, unless a fixed size
-/// (`SSX3_RENDER_SIZE`) is asked for.
-pub fn follows_surface(s: &dyn Settings) -> bool {
-    render_size(s).is_none()
-}
-
-/// `SSX3_ASPECT=4:3|16:9`: the image keeps that aspect inside the window
-/// (letterboxed or pillarboxed) instead of filling it.
-pub fn aspect_box(s: &dyn Settings) -> Option<f32> {
-    match s.get("SSX3_ASPECT").as_deref() {
-        Some("4:3") => Some(4.0 / 3.0),
-        Some("16:9") => Some(16.0 / 9.0),
-        _ => None,
+    #[test]
+    fn fill_crops_the_front_end_and_stock_boxes_it() {
+        use ssx3_core::view::Screen::{FrontEnd, Paused, Race};
+        let close = |r: (Option<[f32; 4]>, f32), e: [f32; 4], aspect: f32| {
+            let crop = r.0.expect("a crop");
+            assert!(
+                crop.iter().zip(e).all(|(a, b)| (a - b).abs() < 1e-6),
+                "{crop:?} != {e:?}"
+            );
+            assert_eq!(r.1, aspect);
+        };
+        let h = MENU_FILL_HEIGHT;
+        for screen in [FrontEnd, Paused] {
+            // Fill: the central squeeze × fill_h region, fitted to the
+            // whole surface (aspect 0).
+            close(
+                menu_rect(MenuAspect::Fill, 0.75, screen, 0.75),
+                [0.125, 0.125, 0.75, 0.75],
+                0.0,
+            );
+            close(
+                menu_rect(MenuAspect::Fill, 0.75, screen, h),
+                [0.125, (1.0 - h) / 2.0, 0.75, h],
+                0.0,
+            );
+            // Stock: the same central region at the full height, fitted
+            // to 4:3 so the menu shows whole with bars at the sides.
+            close(
+                menu_rect(MenuAspect::Stock, 0.75, screen, h),
+                [0.125, 0.0, 0.75, 1.0],
+                4.0 / 3.0,
+            );
+        }
+        // A 1920x1200 output squeezes the 2D layer to 5/6 of its width.
+        close(
+            menu_rect(MenuAspect::Fill, 5.0 / 6.0, FrontEnd, h),
+            [1.0 / 12.0, (1.0 - h) / 2.0, 5.0 / 6.0, h],
+            0.0,
+        );
+        close(
+            menu_rect(MenuAspect::Stock, 5.0 / 6.0, FrontEnd, h),
+            [1.0 / 12.0, 0.0, 5.0 / 6.0, 1.0],
+            4.0 / 3.0,
+        );
+        // Races keep the full wide frame under both choices, and a frame
+        // with no squeeze (a 4:3 or narrower surface) is shown whole.
+        for aspect_choice in [MenuAspect::Fill, MenuAspect::Stock] {
+            assert_eq!(menu_rect(aspect_choice, 0.75, Race, h), (None, 0.0));
+            assert_eq!(menu_rect(aspect_choice, 1.0, FrontEnd, h), (None, 0.0));
+            assert_eq!(menu_rect(aspect_choice, 0.0, FrontEnd, h), (None, 0.0));
+        }
     }
-}
-
-/// The modern graphics options from the settings:
-/// `SSX3_AA`, `SSX3_LOD_BIAS`, `SSX3_AO`, `SSX3_SHADOWS`, `SSX3_BLOOM`,
-/// `SSX3_SNOW`. Unset: the original look.
-pub fn gfx_options(s: &dyn Settings) -> ssx3_gfx::Options {
-    let get = |k: &str| s.get(k);
-    let on = |k: &str| get(k).is_some_and(|v| v != "0");
-    ssx3_gfx::Options {
-        aa: match get("SSX3_AA").as_deref() {
-            Some("fxaa") => ssx3_gfx::Aa::Fxaa,
-            _ => ssx3_gfx::Aa::Off,
-        },
-        lod_bias: get("SSX3_LOD_BIAS")
-            .and_then(|v| v.parse::<f32>().ok())
-            .map_or(0.0, |b| b.clamp(-2.0, 2.0)),
-        ao: match get("SSX3_AO").as_deref() {
-            Some("fast") => ssx3_gfx::Ao::Fast,
-            Some(v) if v != "0" => ssx3_gfx::Ao::Full,
-            _ => ssx3_gfx::Ao::Off,
-        },
-        shadows: on("SSX3_SHADOWS"),
-        bloom: match get("SSX3_BLOOM").as_deref() {
-            Some("modern") => ssx3_gfx::Bloom::Modern,
-            Some("off") => ssx3_gfx::Bloom::Off,
-            _ => ssx3_gfx::Bloom::Original,
-        },
-        snow: on("SSX3_SNOW"),
-    }
-}
-
-/// `SSX3_ANISO=1|2|4|8|16`: anisotropic filtering (16 by default; it
-/// sharpens textures with mipmaps, i.e. texture-pack replacements, seen at a
-/// glancing angle).
-pub fn anisotropy(s: &dyn Settings) -> u16 {
-    s.get("SSX3_ANISO")
-        .and_then(|v| v.parse::<u16>().ok())
-        .map_or(16, |n| n.clamp(1, 16))
-}
-
-/// `SSX3_RESOLUTION=<percent>`: render at that fraction of the window's
-/// pixels (scaled up to fill it).
-pub fn resolution(s: &dyn Settings) -> f32 {
-    s.get("SSX3_RESOLUTION")
-        .and_then(|v| v.parse::<f32>().ok())
-        .map_or(1.0, |p| (p / 100.0).clamp(0.25, 2.0))
 }
