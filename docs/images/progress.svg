@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="93" viewBox="0 0 800 93" role="img"
-     aria-label="Ported to Rust: 13119 of 13306 functions">
+     aria-label="Ported to Rust: 11641 of 13306 functions">
   <style>
     .track { fill: #8b949e; fill-opacity: 0.3; }
     .fill { fill: #1e90e0; }
@@ -12,26 +12,26 @@
   </style>
   <text x="0" y="14" class="label strong">All</text>
   <rect x="160" y="3" width="490" height="14" rx="2" class="track"/>
-  <rect x="160" y="3" width="483" height="14" rx="2" class="fill"/>
-  <text x="658" y="14" class="pct">99%</text>
-  <text x="800" y="10" text-anchor="end" class="sub">13,119 / 13,306 functions</text>
-  <text x="800" y="19" text-anchor="end" class="mb">3.20 / 3.26 MB</text>
+  <rect x="160" y="3" width="429" height="14" rx="2" class="fill"/>
+  <text x="658" y="14" class="pct">87%</text>
+  <text x="800" y="10" text-anchor="end" class="sub">11,641 / 13,306 functions</text>
+  <text x="800" y="19" text-anchor="end" class="mb">2.89 / 3.26 MB</text>
   <text x="0" y="38" class="label">Game logic</text>
   <rect x="160" y="27" width="490" height="14" rx="2" class="track"/>
-  <rect x="160" y="27" width="490" height="14" rx="2" class="fill"/>
-  <text x="658" y="38" class="pct">100%</text>
-  <text x="800" y="34" text-anchor="end" class="sub">4,434 / 4,435 functions</text>
-  <text x="800" y="43" text-anchor="end" class="mb">1.08 / 1.08 MB</text>
+  <rect x="160" y="27" width="464" height="14" rx="2" class="fill"/>
+  <text x="658" y="38" class="pct">95%</text>
+  <text x="800" y="34" text-anchor="end" class="sub">4,198 / 4,438 functions</text>
+  <text x="800" y="43" text-anchor="end" class="mb">1.00 / 1.08 MB</text>
   <text x="0" y="62" class="label">Front end, graphics, sound</text>
   <rect x="160" y="51" width="490" height="14" rx="2" class="track"/>
-  <rect x="160" y="51" width="489" height="14" rx="2" class="fill"/>
-  <text x="658" y="62" class="pct">100%</text>
-  <text x="800" y="58" text-anchor="end" class="sub">5,318 / 5,333 functions</text>
-  <text x="800" y="67" text-anchor="end" class="mb">1.43 / 1.44 MB</text>
+  <rect x="160" y="51" width="459" height="14" rx="2" class="fill"/>
+  <text x="658" y="62" class="pct">94%</text>
+  <text x="800" y="58" text-anchor="end" class="sub">4,999 / 5,340 functions</text>
+  <text x="800" y="67" text-anchor="end" class="mb">1.36 / 1.44 MB</text>
   <text x="0" y="86" class="label">Engine, libraries, online</text>
   <rect x="160" y="75" width="490" height="14" rx="2" class="track"/>
-  <rect x="160" y="75" width="466" height="14" rx="2" class="fill"/>
-  <text x="658" y="86" class="pct">95%</text>
-  <text x="800" y="82" text-anchor="end" class="sub">3,367 / 3,538 functions</text>
-  <text x="800" y="91" text-anchor="end" class="mb">0.70 / 0.74 MB</text>
+  <rect x="160" y="75" width="339" height="14" rx="2" class="fill"/>
+  <text x="658" y="86" class="pct">69%</text>
+  <text x="800" y="82" text-anchor="end" class="sub">2,444 / 3,528 functions</text>
+  <text x="800" y="91" text-anchor="end" class="mb">0.52 / 0.74 MB</text>
 </svg>
