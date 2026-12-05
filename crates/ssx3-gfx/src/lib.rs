@@ -1924,8 +1924,14 @@ impl Inner {
                         st.tex.is_some()
                     );
                 }
-                // Glints on bright snow (textured terrain).
-                if opts.snow && b.tag.terrain && st.tex.is_some() {
+                // Glints on bright snow (textured terrain): on its base
+                // layer, not on what is blended over it (the lightmap, the
+                // shine, the shadows).
+                if opts.snow
+                    && b.tag.terrain
+                    && st.tex.is_some()
+                    && matches!(terrain_blend, None | Some(0x2a))
+                {
                     p.u.flags |= 2048;
                 }
                 if zfog {

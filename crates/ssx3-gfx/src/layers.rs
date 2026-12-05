@@ -22,7 +22,7 @@ use ssx3_render::gpu::Program;
 const TME: u32 = 1;
 const TCC: u32 = 2;
 const HALF_STRENGTH: u32 = 512;
-/// Snow glints: either on both layers or on neither.
+/// Snow glints: the base layer's.
 const GLINTS: u32 = 2048;
 
 /// One draw of a batch as the pairing reads it: its pipeline and uniforms.
@@ -99,13 +99,11 @@ fn three_draws(base: Draw, half: Draw, double: Draw) -> bool {
         depth_write,
         write,
     };
-    let textured = |u: &BatchU, extra: u32| {
-        u.flags & !GLINTS == TME | TCC | extra && (u.tfx, u.side) == (0, 0)
-    };
+    let textured =
+        |u: &BatchU, extra: u32| u.flags == TME | TCC | extra && (u.tfx, u.side) == (0, 0);
     let ((bk, bu), (hk, hu), (dk, du)) = (base, half, double);
-    bu.flags & GLINTS == hu.flags & GLINTS
-        && bk == key((F::One, F::Zero, O::Add), true, 0xf)
-        && textured(&bu, 0)
+    bk == key((F::One, F::Zero, O::Add), true, 0xf)
+        && (textured(&bu, 0) || textured(&bu, GLINTS))
         && (bu.src_mode, bu.cs_a, bu.cs_b) == (1, 0.0, 1.0)
         && hk == key((F::One, F::SrcAlpha, O::ReverseSubtract), false, 7)
         && textured(&hu, HALF_STRENGTH)
@@ -331,7 +329,7 @@ mod tests {
         let (base, light) = terrain();
         let [b, h, d] = draws(&base, &light, 212.0).unwrap();
         assert!(three_draws(b, h, d));
-        // With snow glints on both layers too, not on one.
+        // With snow glints on the base layer too, not on the lightmap.
         let glints = |(k, u): Draw| {
             (
                 k,
@@ -341,8 +339,8 @@ mod tests {
                 },
             )
         };
-        assert!(three_draws(glints(b), glints(h), glints(d)));
-        assert!(!three_draws(glints(b), h, d));
+        assert!(three_draws(glints(b), h, d));
+        assert!(!three_draws(glints(b), glints(h), d));
     }
 
     #[test]
