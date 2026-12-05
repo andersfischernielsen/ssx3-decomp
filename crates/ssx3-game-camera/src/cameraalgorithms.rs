@@ -467,7 +467,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{elf_image, Rng, DATA};
 
-    const SEEDS: u32 = 300;
     /// The gate word of the fakes.
     const GATE: u32 = DATA + 0x5000;
     const MAGIC: u32 = 0xca12_0001;
