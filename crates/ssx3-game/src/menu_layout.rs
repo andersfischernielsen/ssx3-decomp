@@ -18,7 +18,7 @@
 
 use ssx3_core::view::MenuAspect;
 use ssx3_ee_rt::Cpu;
-use ssx3_render::direct::{self, Fill, FillSide, Menu, XMap};
+use ssx3_render::direct::{self, Fill, FillSide, FillStop, Menu, XMap};
 use ssx3_render::frame::gm;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -255,17 +255,90 @@ const LODGE: &[Part] = &[
     Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT).past_box(),
 ];
 
+/// Character select: the rider (3D, the 4:3 camera) stays; the stats, the
+/// rider row and the name follow half way right.
+const CHARACTER_SELECT: &[Part] = &[
+    // Title (and its alternate), the dashed line beside the frame.
+    Part::shift(0x0541_d202, LEFT),
+    Part::shift(0x0ee7_27a9, LEFT),
+    Part::shift(0x0e75_f658, LEFT),
+    // The top dashed line (drawn 5..563), the backdrop's lower band and
+    // the right mountain.
+    Part::span(0x05c5_de78, 5.0, 563.0, LEFT, RIGHT),
+    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT),
+    Part::shift(0x0832_d0ce, RIGHT),
+    // Stats: labels and numbers, bars, ticks, the ranking bar.
+    Part::shift(0x08f4_dda3, 0.5),
+    Part::shift(0x0000_3762, 0.5),
+    Part::shift(0x0000_3862, 0.5),
+    Part::shift(0x0000_3962, 0.5),
+    Part::shift(0x0000_3a62, 0.5),
+    Part::shift(0x0000_3b62, 0.5),
+    Part::shift(0x0000_3c62, 0.5),
+    Part::shift(0x0000_3d62, 0.5),
+    Part::shift(0x061a_3f05, 0.5),
+    Part::shift(0x00cf_a1f3, 0.5),
+    Part::shift(0x06cc_88cc, 0.5),
+    Part::shift(0x0870_ff82, 0.5),
+    Part::shift(0x0674_fb82, 0.5),
+    // The rider row, its arrows, the name.
+    Part::shift(0x0648_bf23, 0.5),
+    Part::shift(0x096e_faf4, 0.5),
+    Part::shift(0x06e5_eed4, 0.5),
+    Part::shift(0x0005_3c55, 0.5),
+    // The description; the button legend (text, buttons) with the bottom
+    // banner (the frame's).
+    Part::shift(0x0327_7174, LEFT),
+    Part::shift(0x0069_acf4, LEFT),
+    Part::shift(0x0925_66f3, LEFT),
+];
+
+/// Setup and Rider Details (one layout): like the lodge, the list hugs the
+/// right with its bar, dashed lines, the rider's name and the right-hand
+/// "3".
+const SETUP: &[Part] = &[
+    Part::shift(0x0005_3c55, RIGHT),
+    Part::shift(0x0000_06ec, RIGHT),
+    Part::shift(0x0e75_f658, RIGHT),
+    Part::shift(0x05c5_de78, RIGHT),
+    Part::shift(0x0c48_5b75, RIGHT),
+    Part::shift(0x0d27_e835, RIGHT),
+    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT),
+    // Title, description; the button legend with the bottom banner.
+    Part::shift(0x007b_0b25, LEFT),
+    Part::shift(0x0325_3174, LEFT),
+    Part::shift(0x0069_acf4, LEFT),
+    Part::shift(0x0925_66f3, LEFT),
+    Part::shift(0x09cb_b693, LEFT),
+];
+
+// A gap fill's colours at height `y` down the window ([`FillStop`]).
+const fn stop(y: f32, seam: [u8; 3], edge: [u8; 3]) -> FillStop {
+    FillStop { y, seam, edge }
+}
+
+/// Beside the orange frame on the main menu and selection: the frame
+/// backdrop's blue.
+const ORANGE_LEFT: FillSide = FillSide {
+    stops: &[
+        stop(0.0, [0x6f, 0xa0, 0xc4], [0x52, 0x7f, 0xa6]),
+        stop(1.0, [0x4a, 0x75, 0x95], [0x3e, 0x6a, 0x8c]),
+    ],
+};
+
+/// The window's edge colour beside a white seam.
+const WHITE_EDGE: [u8; 3] = [0xe6, 0xf0, 0xf6];
+
 /// The orange-framed screens' fill: blue beside the frame, white beside
 /// the list (the art's colour at the box's right edge, measured at
 /// 2520x1080: 253,254,254 top to bottom).
 const FE_ORANGE: Fill = Fill {
-    left: FillSide {
-        seam: [[0x6f, 0xa0, 0xc4], [0x4a, 0x75, 0x95]],
-        edge: [[0x52, 0x7f, 0xa6], [0x3e, 0x6a, 0x8c]],
-    },
+    left: ORANGE_LEFT,
     right: FillSide {
-        seam: [[0xfd, 0xfe, 0xfe], [0xfd, 0xfe, 0xfe]],
-        edge: [[0xe6, 0xf0, 0xf6], [0xe6, 0xf0, 0xf6]],
+        stops: &[
+            stop(0.0, [0xfd, 0xfe, 0xfe], WHITE_EDGE),
+            stop(1.0, [0xfd, 0xfe, 0xfe], WHITE_EDGE),
+        ],
     },
 };
 
@@ -275,12 +348,106 @@ const FE_ORANGE: Fill = Fill {
 /// alike), the right edge 10 % darker.
 const FE_ORANGE_LODGE: Fill = Fill {
     left: FillSide {
-        seam: [[0xff, 0xff, 0xff], [0xff, 0xff, 0xff]],
-        edge: [[0xe6, 0xf0, 0xf6], [0xe6, 0xf0, 0xf6]],
+        stops: &[
+            stop(0.0, [0xff, 0xff, 0xff], WHITE_EDGE),
+            stop(1.0, [0xff, 0xff, 0xff], WHITE_EDGE),
+        ],
     },
     right: FillSide {
-        seam: [[0x74, 0xa8, 0xc9], [0x74, 0xa8, 0xc9]],
-        edge: [[0x68, 0x97, 0xb5], [0x68, 0x97, 0xb5]],
+        stops: &[
+            stop(0.0, [0x74, 0xa8, 0xc9], [0x68, 0x97, 0xb5]),
+            stop(1.0, [0x74, 0xa8, 0xc9], [0x68, 0x97, 0xb5]),
+        ],
+    },
+};
+
+// The fills below: the art's colours at the box's edges measured at
+// 2520x1080 and 2346x1080, at the window's edge 10 % darker (white's as
+// above). At the left the seam is the backdrop's strip between the box's
+// edge and the orange frame, down the rows where the fill shows beside it
+// (the frame's own overhang covers the rest).
+
+/// Beside the list on character select: the backdrop's blue
+/// (118,170,203) down past half way, then to white at the bottom.
+const BLUE_TO_WHITE: FillSide = FillSide {
+    stops: &[
+        stop(0.0, [0x76, 0xaa, 0xcb], [0x6a, 0x99, 0xb7]),
+        stop(0.549, [0x76, 0xaa, 0xcb], [0x6a, 0x99, 0xb7]),
+        stop(1.0, [0xf6, 0xfa, 0xfc], WHITE_EDGE),
+    ],
+};
+
+/// Character select's.
+const FE_CHARACTER_SELECT: Fill = Fill {
+    left: FillSide {
+        stops: &[
+            stop(0.0, [0x57, 0x7f, 0x9c], [0x4e, 0x72, 0x8c]),
+            stop(0.0375, [0x57, 0x7f, 0x9c], [0x4e, 0x72, 0x8c]),
+            stop(0.0403, [0x67, 0x96, 0xb8], [0x5d, 0x87, 0xa6]),
+            stop(0.0421, [0x6b, 0x9c, 0xc0], [0x60, 0x8c, 0xad]),
+            stop(0.206, [0x65, 0x95, 0xb8], [0x5b, 0x86, 0xa6]),
+            stop(0.2079, [0x64, 0x91, 0xb3], [0x5a, 0x82, 0xa1]),
+            stop(0.2088, [0x64, 0x8b, 0xa8], [0x5a, 0x7d, 0x97]),
+            stop(0.2097, [0x6d, 0x83, 0x95], [0x62, 0x76, 0x86]),
+            stop(0.3023, [0x4e, 0x74, 0x8f], [0x46, 0x68, 0x81]),
+            stop(0.3042, [0x5d, 0x8a, 0xaa], [0x54, 0x7c, 0x99]),
+            stop(0.3051, [0x62, 0x90, 0xb2], [0x58, 0x82, 0xa0]),
+            stop(0.306, [0x62, 0x91, 0xb3], [0x58, 0x82, 0xa1]),
+            stop(0.5486, [0x59, 0x87, 0xa9], [0x50, 0x7a, 0x98]),
+            stop(0.6403, [0x92, 0xaf, 0xc5], [0x83, 0x9e, 0xb1]),
+            stop(0.719, [0xb9, 0xca, 0xd9], [0xa6, 0xb6, 0xc3]),
+            stop(0.7644, [0xcb, 0xd8, 0xe2], [0xb7, 0xc2, 0xcb]),
+            stop(0.7745, [0xc3, 0xcf, 0xd6], [0xb0, 0xba, 0xc1]),
+            stop(0.7764, [0xc7, 0xd6, 0xdc], [0xb3, 0xc1, 0xc6]),
+            stop(0.7792, [0xd0, 0xe5, 0xee], [0xbb, 0xce, 0xd6]),
+            stop(0.7884, [0xb8, 0xda, 0xe6], [0xa6, 0xc4, 0xcf]),
+            stop(0.7931, [0xb4, 0xd8, 0xe2], [0xa2, 0xc2, 0xcc]),
+            stop(0.8218, [0xc2, 0xdd, 0xe7], [0xaf, 0xc7, 0xd0]),
+            stop(0.9588, [0x7c, 0x9f, 0xb5], [0x70, 0x8f, 0xa3]),
+            stop(0.9616, [0x7e, 0xa0, 0xb6], [0x71, 0x90, 0xa4]),
+            stop(0.9653, [0xf1, 0xf6, 0xf8], [0xd9, 0xdd, 0xdf]),
+            stop(0.9958, [0xf6, 0xf8, 0xf8], [0xdd, 0xdf, 0xdf]),
+            stop(1.0, [0xf6, 0xf8, 0xf8], [0xdd, 0xdf, 0xdf]),
+        ],
+    },
+    right: BLUE_TO_WHITE,
+};
+
+/// Setup's and Rider Details': white at the right (246,250,252).
+const FE_SETUP: Fill = Fill {
+    left: FillSide {
+        stops: &[
+            stop(0.0, [0x6d, 0x9e, 0xc2], [0x62, 0x8e, 0xaf]),
+            stop(0.0005, [0x6d, 0x9e, 0xc2], [0x62, 0x8e, 0xaf]),
+            stop(0.7542, [0x52, 0x7e, 0xa0], [0x4a, 0x71, 0x90]),
+            stop(0.7634, [0x51, 0x7d, 0x9f], [0x49, 0x70, 0x8f]),
+            stop(0.7736, [0x4a, 0x6e, 0x86], [0x43, 0x63, 0x79]),
+            stop(0.7745, [0x4e, 0x72, 0x88], [0x46, 0x67, 0x7a]),
+            stop(0.7755, [0x58, 0x7c, 0x91], [0x4f, 0x70, 0x82]),
+            stop(0.7782, [0x83, 0xb5, 0xca], [0x76, 0xa3, 0xb6]),
+            stop(0.7792, [0x86, 0xbc, 0xd2], [0x79, 0xa9, 0xbd]),
+            stop(0.7801, [0x84, 0xbd, 0xd4], [0x76, 0xaa, 0xbe]),
+            stop(0.7829, [0x75, 0xb8, 0xd1], [0x69, 0xa6, 0xbc]),
+            stop(0.7903, [0x37, 0x93, 0xb4], [0x32, 0x84, 0xa2]),
+            stop(0.7949, [0x2e, 0x8e, 0xae], [0x29, 0x80, 0x9d]),
+            stop(0.8079, [0x49, 0x99, 0xb7], [0x42, 0x8a, 0xa5]),
+            stop(0.9588, [0x3b, 0x74, 0x94], [0x35, 0x68, 0x85]),
+            stop(0.9625, [0x3b, 0x74, 0x95], [0x35, 0x69, 0x86]),
+            stop(0.9644, [0x48, 0x8b, 0xa5], [0x41, 0x7d, 0x94]),
+            stop(0.9745, [0x4d, 0x8e, 0xa6], [0x45, 0x80, 0x95]),
+            stop(0.9755, [0x4c, 0x8b, 0xa2], [0x44, 0x7d, 0x92]),
+            stop(0.9773, [0x3f, 0x7f, 0x95], [0x39, 0x72, 0x86]),
+            stop(0.9829, [0x1a, 0x4e, 0x64], [0x17, 0x46, 0x5a]),
+            stop(0.9838, [0x16, 0x4a, 0x60], [0x14, 0x43, 0x56]),
+            stop(0.9958, [0x19, 0x4c, 0x63], [0x16, 0x44, 0x59]),
+            stop(1.0, [0x19, 0x4c, 0x63], [0x16, 0x44, 0x59]),
+        ],
+    },
+    right: FillSide {
+        stops: &[
+            stop(0.0, [0xf6, 0xfa, 0xfc], WHITE_EDGE),
+            stop(1.0, [0xf6, 0xfa, 0xfc], WHITE_EDGE),
+        ],
     },
 };
 
@@ -310,6 +477,22 @@ const TEMPLATES: &[Template] = &[
         state: 0x27,
         parts: &[LODGE, FRAME],
         fill: Some(FE_ORANGE_LODGE),
+    },
+    Template {
+        state: 0x09,
+        parts: &[CHARACTER_SELECT, FRAME],
+        fill: Some(FE_CHARACTER_SELECT),
+    },
+    // Setup (from character select) and Rider Details (from the lodge).
+    Template {
+        state: 0x0c,
+        parts: &[SETUP, FRAME],
+        fill: Some(FE_SETUP),
+    },
+    Template {
+        state: 0x28,
+        parts: &[SETUP, FRAME],
+        fill: Some(FE_SETUP),
     },
 ];
 
@@ -534,7 +717,13 @@ mod tests {
             assert_eq!(p.floor(EDGE, true), None);
         }
         // The legends on the frame's screens stay with its banner.
-        for (state, legend) in [(0x13, 0x09cb_6f33), (0x27, 0x0069_acf4)] {
+        for (state, legend) in [
+            (0x13, 0x09cb_6f33),
+            (0x27, 0x0069_acf4),
+            (0x09, 0x0069_acf4),
+            (0x0c, 0x0069_acf4),
+            (0x28, 0x0069_acf4),
+        ] {
             let parts = template(state).unwrap().parts;
             let banner = find(parts, 0x0a7f_2263).unwrap();
             assert_eq!(find(parts, legend).unwrap().map(EDGE), banner.map(EDGE));
@@ -547,14 +736,15 @@ mod tests {
     }
 
     #[test]
-    fn states_with_tables_are_the_five_screens() {
-        // The main menu, peak/mode/event selection, the lodge.
-        for state in [0x02, 0x13, 0x27] {
+    fn which_states_have_tables() {
+        // The main menu, peak/mode/event selection, the lodge, character
+        // select, setup and rider details.
+        for state in [0x02, 0x13, 0x27, 0x09, 0x0c, 0x28] {
             assert!(template(state).is_some(), "{state:#x}");
         }
-        // The title, character selection, My Rules: none.
-        for other in [0x01, 0x09, 0x0c, 0x14, 0x29] {
-            assert!(template(other).is_none());
+        // The title, My Rules, the lodge's sub-screens: none.
+        for other in [0x01, 0x14, 0x0e, 0x29, 0x10, 0x23] {
+            assert!(template(other).is_none(), "{other:#x}");
         }
         // A popup's state (id 0, like the background states): its dim
         // covers the window, and it marks no screen of its own.
@@ -576,11 +766,12 @@ mod tests {
             assert!(TEMPLATES[i + 1..].iter().all(|u| u.state != t.state));
         }
         // Past 16:9 every screen part stays in the layout box but the
-        // frame (its "3") and the lodge's lower band; the popup's dim
-        // covers the whole window.
+        // frame (its "3") and the lodge's lower band (its slanted end); the
+        // popup's dim covers the whole window.
         for t in TEMPLATES.iter().filter(|t| t.fill.is_some()) {
             for p in t.parts.iter().flat_map(|l| l.iter()) {
-                assert_eq!(p.in_box(), ![0x0a7f_2263, 0x007d_f0a5].contains(&p.id));
+                let past = p.id == 0x0a7f_2263 || (t.state == 0x27 && p.id == 0x007d_f0a5);
+                assert_eq!(p.in_box(), !past, "{:#x} {:#x}", t.state, p.id);
             }
         }
         assert!(!POPUP[0].in_box());
@@ -613,6 +804,33 @@ mod tests {
                     assert!(ends.contains(&p.left) && ends.contains(&p.right));
                     assert!(p.x1 > p.x0);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn setup_and_rider_details_share_a_table_with_the_list_at_the_right() {
+        assert_eq!(template(0x0c).unwrap().parts, template(0x28).unwrap().parts);
+        let setup = template(0x0c).unwrap().parts;
+        // List, bar and the right-hand "3" hug the right; title left.
+        for id in [0x0005_3c55, 0x0000_06ec, 0x0d27_e835] {
+            assert_eq!(find(setup, id).unwrap().map(EDGE), (1.0, EDGE));
+        }
+        assert_eq!(find(setup, 0x007b_0b25).unwrap().map(EDGE), (1.0, -EDGE));
+        // Character select: the stats and the rider row half way right.
+        let select = template(0x09).unwrap().parts;
+        for id in [0x08f4_dda3, 0x0648_bf23, 0x0005_3c55] {
+            assert_eq!(find(select, id).unwrap().map(EDGE), (1.0, EDGE / 2.0));
+        }
+    }
+
+    #[test]
+    fn fill_stops_run_down_the_window() {
+        for t in TEMPLATES {
+            for side in t.fill.iter().flat_map(|f| [f.left, f.right]) {
+                let s = side.stops;
+                assert!(s.len() >= 2 && s[0].y == 0.0 && s[s.len() - 1].y == 1.0);
+                assert!(s.windows(2).all(|w| w[0].y < w[1].y), "{:#x}", t.state);
             }
         }
     }

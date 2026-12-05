@@ -204,13 +204,21 @@ impl XMap {
     }
 }
 
-/// One side of a menu's gap fill, colours as RGB.
+/// One side of a menu's gap fill: its colours at heights down the window,
+/// a gradient between one and the next.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FillSide {
-    /// At the layout's edge: top, bottom.
-    pub seam: [[u8; 3]; 2],
-    /// At the window's edge: top, bottom.
-    pub edge: [[u8; 3]; 2],
+    /// From the top (`y` 0) to the bottom (`y` 1).
+    pub stops: &'static [FillStop],
+}
+
+/// A [`FillSide`]'s colours (RGB) at height `y` (0 the window's top, 1 its
+/// bottom): at the layout's edge (`seam`) and at the window's (`edge`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FillStop {
+    pub y: f32,
+    pub seam: [u8; 3],
+    pub edge: [u8; 3],
 }
 
 /// What fills the sides of a window wider than a menu's layout: a gradient
@@ -698,14 +706,8 @@ mod tests {
         set_menu(Menu {
             spread: 1.0 / 3.0,
             fill: Fill {
-                left: FillSide {
-                    seam: [[0; 3]; 2],
-                    edge: [[0; 3]; 2],
-                },
-                right: FillSide {
-                    seam: [[0; 3]; 2],
-                    edge: [[0; 3]; 2],
-                },
+                left: FillSide { stops: &[] },
+                right: FillSide { stops: &[] },
             },
             boxed: Vec::new(),
         });
