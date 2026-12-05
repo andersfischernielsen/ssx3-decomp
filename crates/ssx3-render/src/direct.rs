@@ -154,10 +154,10 @@ pub struct XMap {
     pub offset: f32,
     pub gif_origin: f32,
     pub gif_per_unit: f32,
-    /// `(at, to)`, view units: a vertex the map puts left of `at` goes to
-    /// `to` instead (a part's left end cut at a line, or pushed past the
-    /// window's edge).
-    pub floor: Option<(f32, f32)>,
+    /// `(from, at, to)`, view units: a vertex the map puts in `from..at`
+    /// goes to `to` instead (a part's left end cut at a line, or the ends on
+    /// the window's edge pushed past it).
+    pub floor: Option<(f32, f32, f32)>,
 }
 
 impl XMap {
@@ -165,9 +165,10 @@ impl XMap {
         let mut moved = self.gif_origin
             + self.scale * (x as f32 - self.gif_origin)
             + self.offset * self.gif_per_unit;
-        if let Some((at, to)) = self.floor {
-            if moved < self.gif_origin + at * self.gif_per_unit {
-                moved = self.gif_origin + to * self.gif_per_unit;
+        if let Some((from, at, to)) = self.floor {
+            let x = |u: f32| self.gif_origin + u * self.gif_per_unit;
+            if (x(from)..x(at)).contains(&moved) {
+                moved = x(to);
             }
         }
         moved.round().clamp(0.0, u16::MAX as f32) as u16
@@ -180,8 +181,8 @@ impl XMap {
             Cmd::Strip { verts, .. } => {
                 for v in verts {
                     let mut x = self.scale * f32::from_bits(v[2] as u32) + self.offset;
-                    if let Some((at, to)) = self.floor {
-                        if x < at {
+                    if let Some((from, at, to)) = self.floor {
+                        if (from..at).contains(&x) {
                             x = to;
                         }
                     }
@@ -634,16 +635,16 @@ mod tests {
             }
         );
         assert_eq!(vu, Cmd::Vu(vec![Step::Gif(sprite(110.0, 260.0))]));
-        // With a floor, a vertex the map puts left of 150 goes to 120: 60
-        // -> 50 -> 120; 200 -> 260 as before.
+        // With a floor, a vertex the map puts in 40..150 goes to 120: 60
+        // -> 50 -> 120; 200 -> 260 and 20 -> -10 as before.
         let floored = XMap {
-            floor: Some((150.0, 120.0)),
+            floor: Some((40.0, 150.0, 120.0)),
             ..map
         };
         let mut strip = Cmd::Strip {
             entry: 0x12b8,
             prim: 0x5c,
-            verts: vec![vert(60.0, 50.0), vert(200.0, 60.0)],
+            verts: vec![vert(20.0, 40.0), vert(60.0, 50.0), vert(200.0, 60.0)],
         };
         let mut vu = Cmd::Vu(vec![Step::Gif(sprite(60.0, 200.0))]);
         floored.apply(&mut strip);
@@ -653,7 +654,7 @@ mod tests {
             Cmd::Strip {
                 entry: 0x12b8,
                 prim: 0x5c,
-                verts: vec![vert(120.0, 50.0), vert(260.0, 60.0)],
+                verts: vec![vert(-10.0, 40.0), vert(120.0, 50.0), vert(260.0, 60.0)],
             }
         );
         assert_eq!(vu, Cmd::Vu(vec![Step::Gif(sprite(120.0, 260.0))]));

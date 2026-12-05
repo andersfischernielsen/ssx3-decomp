@@ -49,8 +49,11 @@ enum Floor {
     /// Cut at a line that follows the left edge, drawn at this x at 4:3:
     /// nothing reaches past it.
     Pin(f32),
-    /// The vertices on the window's left edge go [`BLEED`] past it, so no
-    /// column at the edge is left uncovered.
+    /// The vertices on the window's left edge (within half a unit) go
+    /// [`BLEED`] past it, so no column at the edge is left uncovered. Only
+    /// when the window's edge is the layout's (16:9 or narrower): past
+    /// 16:9 the gap fill covers the window there, and a part's art that
+    /// reaches past the edge is drawn as it is.
     Bleed,
 }
 
@@ -95,14 +98,15 @@ impl Part {
         (1.0 + k, edge * self.left - k * self.x0)
     }
 
-    /// The map's floor ([`XMap::floor`]) when the window's edges are `edge`
-    /// units out.
-    fn floor(&self, edge: f32) -> Option<(f32, f32)> {
+    /// The map's floor ([`XMap::floor`]) when the layout's edges are
+    /// `edge` units out; `boxed`: the window is wider still (past 16:9).
+    fn floor(&self, edge: f32, boxed: bool) -> Option<(f32, f32, f32)> {
+        let at = LEFT * edge;
         match self.floor {
             Floor::Mapped => None,
-            Floor::Pin(x) => Some((x + LEFT * edge, x + LEFT * edge)),
-            // (Half a unit in: a vertex drawn at x 0 lands on the edge.)
-            Floor::Bleed => Some((LEFT * edge + 0.5, LEFT * edge - BLEED)),
+            Floor::Pin(x) => Some((f32::NEG_INFINITY, x + at, x + at)),
+            Floor::Bleed if boxed => None,
+            Floor::Bleed => Some((at - 0.5, at + 0.5, at - BLEED)),
         }
     }
 }
@@ -298,6 +302,8 @@ struct Active {
     template: &'static Template,
     /// How far the window's edges are from the 4:3 layout's (2D view units).
     edge: f32,
+    /// The window is wider than 16:9: the layout's edges are inside it.
+    boxed: bool,
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -348,7 +354,8 @@ pub(crate) fn state(c: &Cpu, state: u32) -> StateGuard {
     let Some(template) = template(id) else {
         return off;
     };
-    let spread = ssx3_core::view::menu_spread(ssx3_core::view::layout_squeeze());
+    let squeeze = ssx3_core::view::layout_squeeze();
+    let spread = ssx3_core::view::menu_spread(squeeze);
     if spread <= 0.0 || !direct::active() || ssx3_core::view::menu_aspect() != MenuAspect::Dynamic {
         return off;
     }
@@ -358,6 +365,8 @@ pub(crate) fn state(c: &Cpu, state: u32) -> StateGuard {
     *ACTIVE.lock().unwrap() = Some(Active {
         template,
         edge: f32::from_bits(crate::ui::HUD_ORTHO_W) / 2.0 * spread,
+        // (The spread stops at 16:9's.)
+        boxed: 1.0 / squeeze - 1.0 > spread + 1e-4,
     });
     ON.store(true, Ordering::Relaxed);
     StateGuard {
@@ -406,7 +415,7 @@ pub(crate) fn part(c: &mut Cpu, node: u32) -> PartGuard {
         offset,
         gif_origin: origin,
         gif_per_unit: per_unit,
-        floor: part.floor(a.edge),
+        floor: part.floor(a.edge, a.boxed),
     }))))
 }
 
@@ -479,17 +488,21 @@ mod tests {
         let dashed = find(select, 0x05c5_de78).unwrap();
         for edge in [10.0, 50.0, EDGE] {
             let line = at(dashed, edge, SELECT_DASHED);
-            let (cut, to) = bar.floor(edge).unwrap();
-            assert!((cut - line).abs() < 1e-3 && cut == to);
+            for boxed in [false, true] {
+                let (from, cut, to) = bar.floor(edge, boxed).unwrap();
+                assert!(from < -1e6 && (cut - line).abs() < 1e-3 && cut == to);
+            }
         }
-        // The frame and backdrop go a bleed past the window's left edge;
-        // the frame's left end is drawn at x 0.
+        // The frame and backdrop go a bleed past the window's left edge:
+        // their ends drawn at x 0, not the "3" reaching past it (-15).
         let main = template(0x02).unwrap().parts;
         for id in [0x0a7f_2263, 0x07ac_4687] {
             let p = find(main, id).unwrap();
-            let (cut, to) = p.floor(EDGE).unwrap();
-            assert!(at(p, EDGE, 0.0) < cut && to == -EDGE - BLEED);
-            assert!(at(p, EDGE, 1.0) > cut);
+            let (from, cut, to) = p.floor(EDGE, false).unwrap();
+            assert!((from..cut).contains(&at(p, EDGE, 0.0)) && to == -EDGE - BLEED);
+            assert!(at(p, EDGE, 1.0) > cut && at(p, EDGE, -15.0) < from);
+            // Past 16:9 the fill covers the window there: no bleed.
+            assert_eq!(p.floor(EDGE, true), None);
         }
         // The legends on the frame's screens stay with its banner.
         for (state, legend) in [(0x13, 0x09cb_6f33), (0x27, 0x0069_acf4)] {
