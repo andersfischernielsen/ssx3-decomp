@@ -18,6 +18,10 @@ pub mod frameptr;
 pub mod playbackman;
 pub mod replay;
 pub mod replaycache;
+pub mod replaycache_6;
+pub mod replaycache_7;
+pub mod replaycache_8;
+pub mod replaycache_9;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -26,6 +30,10 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         playbackman::TYPED,
         replay::TYPED,
         replaycache::TYPED,
+        replaycache_6::TYPED,
+        replaycache_7::TYPED,
+        replaycache_8::TYPED,
+        replaycache_9::TYPED,
     ]
     .concat()
 }
