@@ -5582,8 +5582,8 @@ mod tests {
         };
     }
 
-    /// `MenuSys_FormatFloat`: records `f12`, writes a text pointer (of the call index and `f12`)
-    /// into the string object, answers it.
+    // `MenuSys_FormatFloat`: records `f12`, writes a text pointer (of the call index and `f12`)
+    // into the string object, answers it.
     gated4!(fake_fmt4, ssx3_ee::s09::f_002cdfd8__generated, c => {
         let buf = c.g[A0][0] as u32;
         let f12 = c.f[12] as u64;
@@ -5593,14 +5593,14 @@ mod tests {
         answer(c, buf);
     });
 
-    /// `MenuSysItem_DrawRow`: records its five arguments, answers a number of its call index.
+    // `MenuSysItem_DrawRow`: records its five arguments, answers a number of its call index.
     gated4!(fake_row4, ssx3_ee::s09::f_002ca988__generated, c => {
         let n = log_regs(c, 2, 5);
         answer(c, 0xd000 + n);
     });
 
-    /// `MenuSysItem_MeasureRow`: records its five arguments, writes a rectangle (of the call
-    /// index) at `a0`, answers `a0`.
+    // `MenuSysItem_MeasureRow`: records its five arguments, writes a rectangle (of the call
+    // index) at `a0`, answers `a0`.
     gated4!(fake_mrow4, ssx3_ee::s09::f_002ca4c8__generated, c => {
         let out = c.g[A0][0] as u32;
         let n = log_regs(c, 3, 5);
@@ -5613,8 +5613,8 @@ mod tests {
         answer(c, out);
     });
 
-    /// `sprintf`: records the format and the 64-bit values (not the buffer: a stack address),
-    /// writes the first value into the buffer.
+    // `sprintf`: records the format and the 64-bit values (not the buffer: a stack address),
+    // writes the first value into the buffer.
     gated4!(fake_spf4, ssx3_ee::s15::f_00417828__generated, c => {
         let nd = if c.bus.read32(SPF_MODE) == 0 { 2 } else { 4 };
         let buf = c.g[A0][0] as u32;
@@ -5631,7 +5631,7 @@ mod tests {
         answer(c, 0x11);
     });
 
-    /// `__extendsfdf2`: records `f12`, answers a 64-bit "double" of the call index and `f12`.
+    // `__extendsfdf2`: records `f12`, answers a 64-bit "double" of the call index and `f12`.
     gated4!(fake_ext4, ssx3_ee::s15::f_00413af8__generated, c => {
         let f12 = c.f[12] as u64;
         let n = log_regs(c, 5, 0);
@@ -5640,14 +5640,14 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     });
 
-    /// `cBXString::~cBXString`: records its two arguments.
+    // `cBXString::~cBXString`: records its two arguments.
     gated4!(fake_dtor4, ssx3_ee::s10::f_00318260__generated, c => {
         let n = log_regs(c, 6, 2);
         answer(c, 0x2200 + n);
     });
 
-    /// `Font_MeasureText`: records its arguments (`f12`, `f13` too), answers a width in `f0` (of the
-    /// call index and the arguments).
+    // `Font_MeasureText`: records its arguments (`f12`, `f13` too), answers a width in `f0` (of the
+    // call index and the arguments).
     gated4!(fake_font4, ssx3_ee::s12::f_00391fb0__generated, c => {
         let (a1, f12, f13) = (c.g[A1][0], c.f[12] as u64, c.f[13] as u64);
         let n = log_regs(c, 7, 4);
@@ -5655,14 +5655,14 @@ mod tests {
         answer(c, 0x55);
     });
 
-    /// `WScriptMan_OnObjectTrigger`.
+    // `WScriptMan_OnObjectTrigger`.
     gated4!(fake_w060, ssx3_ee::s10::f_0030a060__generated, c => {
         let n = log_regs(c, 8, 4);
         answer(c, 0x4000 + (fakes::mix(n as u64) as u32 & 0xff0));
     });
 
-    /// `WScriptMan_HasObjScript3`: answers the scripted word, and moves the manager (so a second
-    /// read of the global shows).
+    // `WScriptMan_HasObjScript3`: answers the scripted word, and moves the manager (so a second
+    // read of the global shows).
     gated4!(fake_w2e8, ssx3_ee::s10::f_0030a2e8__generated, c => {
         let man = c.g[A0][0] as u32;
         log_regs(c, 9, 2);
@@ -5671,13 +5671,13 @@ mod tests {
         answer(c, v);
     });
 
-    /// `WScriptMan_RunObjScript3`.
+    // `WScriptMan_RunObjScript3`.
     gated4!(fake_w548, ssx3_ee::s10::f_0030a548__generated, c => {
         let n = log_regs(c, 10, 2);
         answer(c, 0x5000 + n);
     });
 
-    /// `WScriptMan_RunObjScript5`.
+    // `WScriptMan_RunObjScript5`.
     gated4!(fake_w688, ssx3_ee::s10::f_0030a688__generated, c => {
         let n = log_regs(c, 11, 2);
         answer(c, 0x6000 + n);
@@ -6178,8 +6178,8 @@ mod tests {
         let v = c.bus.read32(PEAK5);
         answer(c, v);
     });
-    /// `WScriptMan_HasKillScript`: answers the scripted word and moves the manager (so a second
-    /// read of the global shows).
+    // `WScriptMan_HasKillScript`: answers the scripted word and moves the manager (so a second
+    // read of the global shows).
     gated5!(fake_has_kill5, ssx3_ee::s10::f_0030a598__generated, c => {
         let man = c.g[A0][0] as u32;
         log_regs(c, 23, 2);
@@ -6205,13 +6205,13 @@ mod tests {
     axis_fake!(fake_down5, 30, ssx3_ee::s09::f_002cc2c0__generated);
     axis_fake!(fake_slow5, 31, ssx3_ee::s09::f_002cc2e0__generated);
     axis_fake!(fake_fine5, 32, ssx3_ee::s09::f_002cc318__generated);
-    /// `Font_DrawText`: records the font, the text and the position.
+    // `Font_DrawText`: records the font, the text and the position.
     gated5!(fake_text5, ssx3_ee::s12::f_00391cb0__generated, c => {
         let n = log_regs(c, 33, 2);
         answer(c, 0x4400 + n);
     });
-    /// `MenuSysItem_DrawRowText`: records its five register arguments, then the style (`t1`) and
-    /// the four colour words `t2` points at.
+    // `MenuSysItem_DrawRowText`: records its five register arguments, then the style (`t1`) and
+    // the four colour words `t2` points at.
     gated5!(fake_drt5, ssx3_ee::s09::f_002ca768__generated, c => {
         let (t1, t2) = (c.g[T1][0] as u32, c.g[T2][0] as u32);
         let mut v = [0u64; 8];
@@ -6223,7 +6223,7 @@ mod tests {
         log4(c, 35, v);
         answer(c, 0x66);
     });
-    /// `MenuSysPage_GetSelectedItem`: the scripted word.
+    // `MenuSysPage_GetSelectedItem`: the scripted word.
     gated5!(fake_sel5, ssx3_ee::s09::f_002cbf30__generated, c => {
         log_regs(c, 36, 1);
         let v = c.bus.read32(SEL5);
@@ -6628,8 +6628,8 @@ mod tests {
         };
     }
 
-    /// The items' draw method: records `this`, the item (`a2`), the distance of `a3` from the
-    /// rectangle pointer `a1` (they point into the draw's frame) and the rectangle's four words.
+    // The items' draw method: records `this`, the item (`a2`), the distance of `a3` from the
+    // rectangle pointer `a1` (they point into the draw's frame) and the rectangle's four words.
     gated6!(fake_item_draw6, ssx3_ee::s09::f_002ca370__generated, c => {
         let (a0, a1, a2, a3) = (
             c.g[A0][0] as u32,
@@ -6666,9 +6666,9 @@ mod tests {
     arrow_fake6!(fake_above6, 41, ssx3_ee::s09::f_002cb8c8__generated);
     arrow_fake6!(fake_below6, 42, ssx3_ee::s09::f_002cbac8__generated);
 
-    /// `MenuSys_BuildQuad`: records the rectangle and the texture window, then the words the box
-    /// draw puts in the vertices (vertex 0's `+8`, `+0x10`, `+0x14`, `+0x18`, `+0x1c`, vertex 3's
-    /// `+0x1c`, `+0x10`, `+8`).
+    // `MenuSys_BuildQuad`: records the rectangle and the texture window, then the words the box
+    // draw puts in the vertices (vertex 0's `+8`, `+0x10`, `+0x14`, `+0x18`, `+0x1c`, vertex 3's
+    // `+0x1c`, `+0x10`, `+8`).
     gated6!(fake_quad6, ssx3_ee::s09::f_002cb350__generated, c => {
         let (v0, r, t) = (
             c.g[A0][0] as u32,
@@ -6690,8 +6690,8 @@ mod tests {
         answer(c, 0x6300 + n);
     });
 
-    /// The graphics manager's tri-strip method: records the count and copies the vertices' words
-    /// to `VLOG6` (the words the callers set; `+0xc` is not set by anyone).
+    // The graphics manager's tri-strip method: records the count and copies the vertices' words
+    // to `VLOG6` (the words the callers set; `+0xc` is not set by anyone).
     gated6!(fake_strip6, ssx3_ee::s09::f_002ca368__generated, c => {
         let (cnt, v) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         let mut w = [0u64; 8];
@@ -6707,7 +6707,7 @@ mod tests {
         answer(c, 0x6400);
     });
 
-    /// `qsort`: records its four arguments and the sort key global.
+    // `qsort`: records its four arguments and the sort key global.
     gated6!(fake_qsort6, ssx3_ee::s15::f_00418ef8__generated, c => {
         let mut v = [0u64; 8];
         for (i, reg) in [A0, A1, A2, A3].iter().enumerate() {
