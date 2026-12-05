@@ -374,16 +374,6 @@ pub(crate) mod callee {
         f: ee::s08::WPData_FindCellIndex,
     };
 
-    pub const INPUT_VM_READ_BUILTIN: Callee = Callee {
-        addr: 0x0032_5430,
-        f: ee::s10::InputVM_ReadBuiltin,
-    };
-
-    pub const INPUT_VM_READ_PAD_CHANNEL: Callee = Callee {
-        addr: 0x0032_52f8,
-        f: ee::s10::InputVM_ReadPadChannel,
-    };
-
     pub const FOCUS_MAN_COLLECT_OCTREE_NODE: Callee = Callee {
         addr: 0x0014_4368,
         f: ee::s01::FocusMan_CollectOctreeNode,

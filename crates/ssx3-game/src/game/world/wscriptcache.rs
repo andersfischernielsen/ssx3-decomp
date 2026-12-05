@@ -601,24 +601,9 @@ pub(crate) mod callee {
         f: ee::s10::f_0030c4a8,
     };
 
-    pub const EA_MEM_FREE_2: Callee = Callee {
-        addr: 0x0031_7e98,
-        f: ee::s10::f_00317e98,
-    };
-
-    pub const MDF_FILE_FREE: Callee = Callee {
-        addr: 0x0031_49d0,
-        f: ee::s10::f_003149d0,
-    };
-
     pub const SPRINTF_2: Callee = Callee {
         addr: 0x0041_7828,
         f: ee::s15::f_00417828,
-    };
-
-    pub const INPUT_PREPROC_WRITE_STRING: Callee = Callee {
-        addr: 0x0032_6308,
-        f: ee::s10::f_00326308,
     };
 
     pub const CINSTANCE_NODE_CTOR_V: Callee = Callee {

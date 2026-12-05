@@ -1,0 +1,2819 @@
+//! `src/animation/animmodel.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
+//! `list-n6-animation-animmodel-1`): the animated model's part visibility, its renderers, the
+//! replay state transfer, the animation data base and the ADF data source.
+//!
+//! The model (`cAnimModel`, called `RiderModel` in the old names), the data base
+//! (`cAnimDataBase`), the data source (`cAdfDataSource`) and the channel caches stay in guest RAM
+//! where the register-level code still reads them (named offsets with the C++ field names below).
+//! Every function is a typed Rust function over guest memory; the `a_*` functions are the thin
+//! register adapters of [`TYPED`].
+//!
+//! Calls into code that is still register-level stay `gcall`s by address (the renderer's vtable
+//! slots, the stream's `write`, `memset`, the cache allocator / decoder / curve evaluator, the
+//! functions of this unit that call each other), so the call logs match the old bodies'.
+//! Buffers a register-level callee fills (the sampled position and rotation of
+//! `RiderModel_SamplePartTransform`) live in a small zeroed frame below `sp` for the duration of
+//! the calls.
+//!
+//! Floats: everything that reaches RAM goes through `FpuF32` (the FPU code) or `VuF32` (the VU0
+//! macro code), in the operation order of the old bodies; the integer MMI trick that completes a
+//! sampled quaternion (`quat_lane`) is written lane by lane on the words.
+//!
+//! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames, the
+//! scratch values the old bodies left in registers (including the VU0 registers and the FPU
+//! condition bit), and the stale stack words a sampled curve buffer would keep when the chunk
+//! has fewer curves than asked for (the buffers are zeroed instead).
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::float;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `memset(dst, value, size)`.
+const MEMSET: u32 = 0x0041_6210;
+/// `cAnimDataBase::initChanCache` (`AnimDataBase_ResetChanCacheTable`).
+const RESET_CHAN_CACHE: u32 = 0x0031_10d0;
+/// `cAnimDataBase::purgeChanCache` (`AnimDataBase_FreeChanCaches`).
+const FREE_CHAN_CACHES: u32 = 0x0031_1110;
+/// `operator delete(void*)`.
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+/// `EA_MemFree(ptr)`.
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+/// `AnimDataBase_AllocChanCache(bank, curves)`.
+const ALLOC_CHAN_CACHE: u32 = 0x0031_0f18;
+/// `AnimDataBase_DecodeChanCache(accessor, data, frames, channels)`.
+const DECODE_CHAN_CACHE: u32 = 0x0031_30a8;
+/// `AnimDataBase_EvalChanCurves(accessor, first, limit, out, frame)`.
+const EVAL_CHAN_CURVES: u32 = 0x0031_2c20;
+/// `AnimDataBase_SampleChannel(db, out, anim, channel, first, max)`.
+const SAMPLE_CHANNEL: u32 = 0x0031_1318;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+// The model (`cAnimModel`).
+const AM_NUM_PARTS: u32 = 0x8;
+const AM_PARTS: u32 = 0xc;
+const AM_NUM_BONES: u32 = 0x10;
+const AM_MAX_PART_INDEX: u32 = 0x14;
+const AM_ALLOW_VARIANCE: u32 = 0x18;
+const AM_PART_INDEX: u32 = 0x1c;
+/// First curve of every curve slot (`boneChannelIndex`).
+const AM_CURVE_BASE: u32 = 0x20;
+const AM_BONES: u32 = 0x2c;
+/// The bone matrices of the shadow pass (`SkelMatrices`), the scaled ones the model pass
+/// concatenates (`SkelMatricesScaled`) and the inverse default matrices (`InvDefaultMatrices`).
+const AM_SKEL: u32 = 0x30;
+const AM_SKEL_SCALED: u32 = 0x34;
+const AM_INV_DEFAULT: u32 = 0x38;
+/// `lodInfo[4]`: `{ NumEntries, Table }`.
+const AM_LOD_INFO: u32 = 0x40;
+/// The scale vector (`ScaleVect`) and its y.
+const AM_SCALE: u32 = 0x140;
+const AM_SCALE_Y: u32 = 0x144;
+/// The mask of enabled parts, and the animation minimum parts mask (64 bits).
+const AM_MASK: u32 = 0x150;
+const AM_MIN_MASK: u32 = 0x158;
+
+// A model part (`sAnimModelPart`, 0x58 bytes).
+const P_SIZE: u32 = 0x58;
+const P_ID: u32 = 0x0;
+const P_FIRST_BONE: u32 = 0x4;
+const P_MASK: u32 = 0x10;
+/// `lods[4]`: `{ used, refs }`, 8 bytes each.
+const P_LODS: u32 = 0x18;
+const P_BONE_NAMES: u32 = 0x38;
+const P_REF_INDEX: u32 = 0x50;
+
+// A LOD reference (`sAnimModelLodRef`, 0x10 bytes).
+const LR_PART: u32 = 0x0;
+const LR_DATA: u32 = 0x4;
+const LR_ENTRIES: u32 = 0x8;
+const LR_TABLE: u32 = 0xc;
+
+// A bone name record (`boneNames[i]`, 0x50 bytes) as the sampler reads it.
+const BN_PARENT: u32 = 0x10;
+const BN_ALT_SLOT: u32 = 0x16;
+/// The four axis selectors of the rotation remap (used in the order +0x1b, +0x18, +0x19, +0x1a).
+const BN_AXIS: u32 = 0x18;
+const BN_SCALE: u32 = 0x40;
+
+// The render context (`gp + 0x2a90`): its vtable pointer.
+const CTX_PTR: u32 = 0x2a90;
+const CTX_VTABLE: u32 = 0x10d8;
+/// The vtable slots the renderers call (`{ i16 delta; i16; u32 fn }` at the offset): the blend
+/// matrix generator, the model draw and the shadow draw.
+const VT_MATRICES: u32 = 0x378;
+const VT_DRAW: u32 = 0x318;
+const VT_DRAW_SHADOW: u32 = 0x320;
+/// The model-pass and shadow-pass matrix arrays (`D_004FC420`, `D_004FD420`).
+const MATS_RENDER: u32 = 0x004f_c420;
+const MATS_SHADOW: u32 = 0x004f_d420;
+
+// The animation data base (`cAnimDataBase`): `gp + 0xd08` holds the table of loaded banks.
+const ANIM_DBS_GP: u32 = 0xd08;
+const DB_SIZE: u32 = 0x3fc;
+
+// The ADF data source (`cAdfDataSource`).
+const ADF_DATA: u32 = 0x0;
+const ADF_ARCHIVE: u32 = 0x4;
+const ADF_ANIMS: u32 = 0x8;
+const ADF_CHUNKS: u32 = 0xc;
+const ADF_TAGS: u32 = 0x10;
+const ADF_CHANNEL_DATA: u32 = 0x14;
+
+// An animation header (`tAdfAnimHeader`, 0x14 bytes).
+const AH_SIZE: u32 = 0x14;
+const AH_CHUNK_INDEX: u32 = 0x4;
+const AH_NUM_PARTS: u32 = 0x8;
+const AH_CHUNKS_PER_PART: u32 = 0xa;
+const AH_NUM_FRAMES: u32 = 0xc;
+const AH_FRAMES_PER_CHUNK: u32 = 0xe;
+
+// A chunk (`tAdfAnimChunk`, 8 bytes).
+const AC_PART_ID: u32 = 0x4;
+const AC_CACHE_SLOT: u32 = 0x5;
+const AC_NUM_FRAMES: u32 = 0x6;
+
+// The channel caches: per part id a pool of nodes (`gChanCache`) and the next node to reuse
+// (`gChanCacheLRU`), 48 words each; a node (`tCmpChanCache`, 0x24 bytes).
+const CHAN_CACHE: u32 = 0x004f_e7a0;
+const CHAN_CACHE_LRU: u32 = 0x004f_e860;
+const CHAN_CACHE_WORDS: u32 = 48;
+const CN_SIZE: u32 = 0x24;
+const CN_ACCESS: u32 = 0x4;
+const CN_PREV: u32 = 0x1c;
+const CN_NEXT: u32 = 0x20;
+
+// The animation state (the anim ref): word 0 is `bank | clip << 8`, the time follows.
+const ST_TIME: u32 = 0x4;
+const ST_ROOT_POS: u32 = 0x20;
+const ST_ROOT_ROT: u32 = 0x30;
+/// Use the alternate curves, scale the position and remap the rotation axes.
+const ST_ALT: u32 = 0x40;
+
+/// The identity transform (position, rotation) at `0x500000 - 0xdd0`, and the origin a root
+/// position is taken relative to (`0x500000 - 0xed0`).
+const IDENTITY_XF: u32 = 0x004f_f230;
+const ROOT_ORIGIN: u32 = 0x004f_f130;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn rd64(c: &mut Cpu, a: u32) -> u64 {
+    c.ld(a)
+}
+
+fn wr64(c: &mut Cpu, a: u32, v: u64) {
+    c.sd(a, v);
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    wr32(c, a, v.0);
+}
+
+/// `gp + off`.
+fn gp(c: &Cpu, off: u32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(off)
+}
+
+/// Four VU lanes (x, y, z, w) from a quadword.
+type Lanes = [VuF32; 4];
+
+fn rd_lanes(c: &mut Cpu, a: u32) -> Lanes {
+    [
+        VuF32(rd32(c, a)),
+        VuF32(rd32(c, a.wrapping_add(4))),
+        VuF32(rd32(c, a.wrapping_add(8))),
+        VuF32(rd32(c, a.wrapping_add(12))),
+    ]
+}
+
+fn wr_lanes(c: &mut Cpu, a: u32, v: Lanes) {
+    for (i, l) in v.iter().enumerate() {
+        wr32(c, a.wrapping_add(4 * i as u32), l.0);
+    }
+}
+
+/// Run `f` with a zeroed scratch frame of `size` bytes below `sp` (the buffers a register-level
+/// callee fills); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    for i in 0..size / 4 {
+        wr32(c, buf + 4 * i, 0);
+    }
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+/// A call with up to eight register arguments (a0-a3, then t0-t3); the unlisted ones of a0-a3
+/// are zeroed by `gcall`.
+fn call(c: &mut Cpu, f: u32, a: &[u32]) -> R<u32> {
+    for (i, v) in a.iter().enumerate().skip(4).take(4) {
+        c.g[T0 + i - 4][0] = sx(*v);
+    }
+    gcall(c, f, a)
+}
+
+/// The adapter epilogue of a function that made calls: its result and the caller's return
+/// address back (nothing if a callee unwound).
+fn done(c: &mut Cpu, ra: u64, r: R<Option<u32>>) {
+    if let Ok(v) = r {
+        if let Some(v) = v {
+            set_ret(c, v);
+        }
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Part visibility. --------------------------------------------------------------------------
+
+/// The part record of part number `part`: `None` when the number is above the maximum, the part
+/// table is missing or the part is unloaded (negative index).
+fn part_entry(c: &mut Cpu, this: u32, part: u32) -> Option<u32> {
+    if (rd32(c, this + AM_MAX_PART_INDEX) as i32) < part as i32 {
+        return None;
+    }
+    let table = rd32(c, this + AM_PART_INDEX);
+    if table == 0 {
+        return None;
+    }
+    let index = rd32(c, table.wrapping_add(part << 2));
+    if (index as i32) < 0 {
+        return None;
+    }
+    let parts = rd32(c, this + AM_PARTS);
+    Some(parts.wrapping_add(index.wrapping_mul(P_SIZE)))
+}
+
+/// `int compareAnimModelPartIds(void* a, void* b)` (0x30db90, `RiderModel_CompareInt`):
+/// `*a - *b`.
+pub fn rider_model_compare_int(c: &mut Cpu, a: u32, b: u32) -> u32 {
+    let x = rd32(c, a);
+    let y = rd32(c, b);
+    x.wrapping_sub(y)
+}
+
+/// `void cAnimModel::setScale(float length, float width)` (0x30dba0, `RiderModel_SetColorScale`):
+/// the scale vector `(length, width, width, 1)`.
+pub fn rider_model_set_color_scale(c: &mut Cpu, this: u32, length: FpuF32, width: FpuF32) {
+    let at = this.wrapping_add(AM_SCALE);
+    wrf(c, at, length);
+    wrf(c, at.wrapping_add(4), width);
+    wrf(c, at.wrapping_add(8), width);
+    wrf(c, at.wrapping_add(12), FpuF32::ONE);
+}
+
+/// `void cAnimModel::enablePart(int i, int channel)` (0x30e9e0, `RiderModel_ShowPart`): OR the
+/// part's mask into the model's and mark its LOD slot `channel` used (all four when negative).
+pub fn rider_model_show_part(c: &mut Cpu, this: u32, part: u32, channel: u32) {
+    let Some(e) = part_entry(c, this, part) else {
+        return;
+    };
+    let mask = rd64(c, this + AM_MASK);
+    let part_mask = rd64(c, e + P_MASK);
+    wr64(c, this + AM_MASK, mask | part_mask);
+    if (channel as i32) < 0 {
+        for k in (0..4).rev() {
+            wr32(c, e + P_LODS + 8 * k, 1);
+        }
+    } else {
+        wr32(c, e.wrapping_add(P_LODS).wrapping_add(channel << 3), 1);
+    }
+}
+
+/// `void cAnimModel::disablePart(int i, int channel)` (0x30ea80, `RiderModel_HidePart`): clear the
+/// part's mask bits from the model's and the LOD slot's used flag (all four when negative); a
+/// single slot keeps the mask when another slot of the part is still used.
+pub fn rider_model_hide_part(c: &mut Cpu, this: u32, part: u32, channel: u32) {
+    let Some(e) = part_entry(c, this, part) else {
+        return;
+    };
+    let mask = rd64(c, this + AM_MASK);
+    let part_mask = rd64(c, e + P_MASK);
+    wr64(c, this + AM_MASK, mask & !part_mask);
+    if (channel as i32) >= 0 {
+        wr32(c, e.wrapping_add(P_LODS).wrapping_add(channel << 3), 0);
+        for k in 0..4 {
+            if rd32(c, e + P_LODS + 8 * k) != 0 {
+                let mask = rd64(c, this + AM_MASK);
+                let part_mask = rd64(c, e + P_MASK);
+                wr64(c, this + AM_MASK, mask | part_mask);
+                return;
+            }
+        }
+    } else {
+        for k in (0..4).rev() {
+            wr32(c, e + P_LODS + 8 * k, 0);
+        }
+    }
+}
+
+/// `void cAnimModel::disableAllParts()` (0x30eb60, `RiderModel_HideAllParts`): clear every LOD
+/// slot of every part and the model's mask.
+pub fn rider_model_hide_all_parts(c: &mut Cpu, this: u32) {
+    let count = rd32(c, this + AM_NUM_PARTS) as i32;
+    if count > 0 {
+        let mut j = 0i32;
+        let mut off = 0u32;
+        loop {
+            for k in 0..4u32 {
+                let parts = rd32(c, this + AM_PARTS);
+                wr32(c, parts.wrapping_add(off).wrapping_add(P_LODS + 8 * k), 0);
+            }
+            j += 1;
+            off = off.wrapping_add(P_SIZE);
+            let count = rd32(c, this + AM_NUM_PARTS) as i32;
+            if j >= count {
+                break;
+            }
+        }
+    }
+    wr64(c, this + AM_MASK, 0);
+}
+
+/// `int cAnimModel::isPartEnabled(int i, int channel)` (0x30ebc0, `RiderModel_IsPartVisible`):
+/// the used flag of the part's LOD slot, 0 for a missing part.
+pub fn rider_model_is_part_visible(c: &mut Cpu, this: u32, part: u32, channel: u32) -> u32 {
+    match part_entry(c, this, part) {
+        None => 0,
+        Some(e) => rd32(c, e.wrapping_add(P_LODS).wrapping_add(channel << 3)),
+    }
+}
+
+/// `void cAnimModel::setModelPartVariant(int i, int variant)` (0x30ec18,
+/// `RiderModel_ShowPartVariant`): make `variant` the part's current variant, enable the part and
+/// mark all four LOD slots used.
+pub fn rider_model_show_part_variant(c: &mut Cpu, this: u32, part: u32, variant: u32) {
+    let Some(e) = part_entry(c, this, part) else {
+        return;
+    };
+    wr32(c, e + P_REF_INDEX, variant);
+    let part_mask = rd64(c, e + P_MASK);
+    let mask = rd64(c, this + AM_MASK);
+    wr64(c, this + AM_MASK, mask | part_mask);
+    for k in (0..4).rev() {
+        wr32(c, e + P_LODS + 8 * k, 1);
+    }
+}
+
+/// `void cAnimModel::addAnimMinPart(int i)` (0x30eca0, `RiderModel_LockPart`): OR the mask of
+/// part `partIndex[i]` into the animation minimum parts mask (no range check).
+pub fn rider_model_lock_part(c: &mut Cpu, this: u32, part: u32) {
+    let table = rd32(c, this + AM_PART_INDEX);
+    let parts = rd32(c, this + AM_PARTS);
+    let index = rd32(c, table.wrapping_add(part << 2));
+    let e = parts.wrapping_add(index.wrapping_mul(P_SIZE));
+    let min = rd64(c, this + AM_MIN_MASK);
+    let part_mask = rd64(c, e + P_MASK);
+    wr64(c, this + AM_MIN_MASK, min | part_mask);
+}
+
+// --- Replay state. -----------------------------------------------------------------------------
+
+/// The stream transfer both replay functions share: the bone array (`bones`, `numBones << 5`
+/// bytes) handed to the stream's vtable slot at `slot` (`{ i16 delta; i16; u32 fn }`; the
+/// function pointer also stays in `a3`, as the old bodies call it).
+fn transfer_bones(c: &mut Cpu, this: u32, stream: u32, slot: u32) -> R<()> {
+    let vt = rd32(c, stream);
+    let size = rd32(c, this + AM_NUM_BONES) << 5;
+    let delta = c.lh(vt.wrapping_add(slot)) as u32;
+    let bones = rd32(c, this + AM_BONES);
+    let f = rd32(c, vt.wrapping_add(slot + 4));
+    call(c, f, &[stream.wrapping_add(delta), bones, size, f])?;
+    Ok(())
+}
+
+/// `void cAnimModel::readFromReplayFrame(cStream* stream)` (0x310ee0, `RiderModel_LoadState`):
+/// the stream's slot 2 reads the bones.
+pub fn rider_model_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
+    transfer_bones(c, this, stream, 0x10)
+}
+
+/// `void cAnimModel::writeToReplayFrame(cStream* stream)` (0x310ea8, `RiderModel_SaveState`): the
+/// stream's slot 1 writes the bones.
+pub fn rider_model_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
+    transfer_bones(c, this, stream, 0x8)
+}
+
+// --- Animation data base and ADF data source. ----------------------------------------------------
+
+/// `void cAnimDataBase::initChanCache()` (0x3110d0, `AnimDataBase_ResetChanCacheTable`): clear
+/// the two 48-entry cache tables.
+pub fn anim_data_base_reset_chan_cache_table(c: &mut Cpu) {
+    for i in 0..CHAN_CACHE_WORDS {
+        wr32(c, CHAN_CACHE + 4 * i, 0);
+        wr32(c, CHAN_CACHE_LRU + 4 * i, 0);
+    }
+}
+
+/// `cAnimDataBase::cAnimDataBase()` (0x311048, `AnimDataBase_ctor`): register the object in the
+/// global at `gp + 0xd08`, clear its 0x3fc bytes and reset the channel caches.
+pub fn anim_data_base_ctor(c: &mut Cpu, this: u32) -> R<u32> {
+    let at = gp(c, ANIM_DBS_GP);
+    wr32(c, at, this);
+    call(c, MEMSET, &[this, 0, DB_SIZE])?;
+    call(c, RESET_CHAN_CACHE, &[this])?;
+    Ok(this)
+}
+
+/// `cAnimDataBase::~cAnimDataBase(int flags)` (0x311088, `AnimDataBase_dtor`): clear the global
+/// at `gp + 0xd08`, purge the channel caches and, when `flags & 1`, delete `this`.
+pub fn anim_data_base_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    let at = gp(c, ANIM_DBS_GP);
+    wr32(c, at, 0);
+    call(c, FREE_CHAN_CACHES, &[this, flags])?;
+    if flags & 1 != 0 {
+        call(c, BUILTIN_DELETE, &[this])?;
+    }
+    Ok(())
+}
+
+/// `void cAdfDataSource::populateFromData(tAdfArchive* data)` (0x311290,
+/// `AdfDataSource_SetData`): publish the archive and its four sections.
+pub fn adf_data_source_set_data(c: &mut Cpu, this: u32, src: u32) {
+    wr32(c, this + ADF_ARCHIVE, src);
+    wr32(c, this + ADF_ANIMS, src.wrapping_add(0x10));
+    let chunks = rd32(c, src.wrapping_add(4));
+    wr32(c, this + ADF_CHUNKS, src.wrapping_add(chunks));
+    let tags = rd32(c, src.wrapping_add(8));
+    wr32(c, this + ADF_TAGS, src.wrapping_add(tags));
+    let channels = rd32(c, src.wrapping_add(0xc));
+    wr32(c, this + ADF_CHANNEL_DATA, src.wrapping_add(channels));
+}
+
+/// `cAdfDataSource::~cAdfDataSource(int flags)` (0x3112c8, `AdfDataSource_dtor`): free the loaded
+/// data and, when `flags & 1`, delete `this`.
+pub fn adf_data_source_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    let data = rd32(c, this + ADF_DATA);
+    if data != 0 {
+        call(c, EA_MEM_FREE, &[data, flags])?;
+    }
+    if flags & 1 != 0 {
+        call(c, BUILTIN_DELETE, &[this])?;
+    }
+    Ok(())
+}
+
+/// `void AnimDataBase_SampleChannel(db, out, anim, channel, firstCurve, maxCurves)` (0x311318,
+/// `cAdfDataSource_getFramePartData`): sample one channel of the anim (`anim + 0`: clip
+/// `<< 8 | bank`, `anim + 4`: the time in seconds) at 30 frames per second, clamped to the last
+/// frame. The clip is stored in chunks; the chunk's channel is taken from the part's decode
+/// cache (moving its node to the most-recently-used end) or decoded into the least recently
+/// used node, then its curves `firstCurve..` (at most `maxCurves` and the chunk's curve count)
+/// are evaluated into `out` at the frame within the chunk.
+pub fn anim_data_base_sample_channel(
+    c: &mut Cpu,
+    db: u32,
+    out: u32,
+    anim: u32,
+    channel: u32,
+    first: u32,
+    max: u32,
+) -> R<()> {
+    const FPS: FpuF32 = FpuF32(0x41f0_0000); // 30.0
+    let anim_word = rd32(c, anim);
+    let clips = rd32(c, db + ADF_ANIMS);
+    let time = rdf(c, anim + ST_TIME);
+    let clip = clips.wrapping_add((anim_word >> 8).wrapping_mul(AH_SIZE));
+    let mut frame = time * FPS;
+    let last = (c.lhu(clip + AH_NUM_FRAMES) as u32).wrapping_sub(1);
+    let last_f = FpuF32::from_i32(last as i32);
+    let past_end = last_f.le(frame);
+    // (chunks per part, chunk, frames per chunk)
+    let (chunks, chunk, chunk_len) = if !past_end {
+        let len = c.lhu(clip + AH_FRAMES_PER_CHUNK) as u32;
+        let whole = frame.to_i32() as u32;
+        let (q, _) = crate::abi::div(c, whole, len.wrapping_sub(1));
+        (c.lhu(clip + AH_CHUNKS_PER_PART) as u32, q, len)
+    } else {
+        let chunks = c.lhu(clip + AH_CHUNKS_PER_PART) as u32;
+        frame = last_f;
+        (
+            chunks,
+            chunks.wrapping_sub(1),
+            c.lhu(clip + AH_FRAMES_PER_CHUNK) as u32,
+        )
+    };
+    let row = channel.wrapping_mul(chunks);
+    let first_chunk = rd32(c, clip + AH_CHUNK_INDEX);
+    let table = rd32(c, db + ADF_CHUNKS);
+    let start = chunk.wrapping_mul(chunk_len.wrapping_sub(1));
+    let desc = table
+        .wrapping_add(first_chunk << 3)
+        .wrapping_add(row << 3)
+        .wrapping_add(chunk << 3);
+    let data = rd32(c, db + ADF_CHANNEL_DATA);
+    let start_f = FpuF32::from_i32(start as i32);
+    let src = data.wrapping_add(rd32(c, desc));
+    let slot = c.lbu(desc + AC_CACHE_SLOT) as u32;
+    let bank = c.lbu(desc + AC_PART_ID) as u32;
+    let curves = c.lbu(src) as u32;
+    frame = frame - start_f;
+    let limit = if (curves as i32) < (max as i32) {
+        curves
+    } else {
+        max
+    };
+    let pool_at = CHAN_CACHE.wrapping_add(bank << 2);
+    let head_at = CHAN_CACHE_LRU.wrapping_add(bank << 2);
+    let node = if slot != 0xff {
+        // cached: move the node to the most-recently-used end (just before the head), unless it
+        // is there already
+        let pool = rd32(c, pool_at);
+        let head = rd32(c, head_at);
+        let node = pool.wrapping_add(slot.wrapping_mul(CN_SIZE));
+        if node == head {
+            let next = rd32(c, node + CN_NEXT);
+            wr32(c, head_at, next);
+        } else {
+            let tail = rd32(c, head.wrapping_add(CN_PREV));
+            if tail != node {
+                let prev = rd32(c, node + CN_PREV);
+                let next = rd32(c, node + CN_NEXT);
+                wr32(c, prev.wrapping_add(CN_NEXT), next);
+                let prev = rd32(c, node + CN_PREV);
+                let next = rd32(c, node + CN_NEXT);
+                wr32(c, next.wrapping_add(CN_PREV), prev);
+                let head = rd32(c, head_at);
+                let tail = rd32(c, head.wrapping_add(CN_PREV));
+                wr32(c, node + CN_PREV, tail);
+                let head = rd32(c, head_at);
+                wr32(c, node + CN_NEXT, head);
+                let head = rd32(c, head_at);
+                let tail = rd32(c, head.wrapping_add(CN_PREV));
+                wr32(c, tail.wrapping_add(CN_NEXT), node);
+                let head = rd32(c, head_at);
+                wr32(c, head.wrapping_add(CN_PREV), node);
+            }
+        }
+        node
+    } else {
+        // not cached: take the least recently used node (the head) and decode the chunk into it
+        let mut node = rd32(c, head_at);
+        let mut new_slot = None;
+        if node == 0 {
+            node = call(c, ALLOC_CHAN_CACHE, &[bank, curves])?;
+        } else {
+            let owner = rd32(c, node);
+            if owner != 0 {
+                // evict: the old owner loses its slot
+                new_slot = Some(c.lbu(owner.wrapping_add(AC_CACHE_SLOT)) as u32);
+                c.sb(owner.wrapping_add(AC_CACHE_SLOT), slot as u64);
+            }
+        }
+        let new_slot = match new_slot {
+            Some(s) => s,
+            None => {
+                // (node - pool) / 0x24, by the multiplicative inverse of 9
+                let pool = rd32(c, pool_at);
+                let scaled = node.wrapping_sub(pool).wrapping_mul(0x38e3_8e39);
+                ((scaled as i32) >> 2) as u32
+            }
+        };
+        c.sb(desc + AC_CACHE_SLOT, new_slot as u64);
+        wr32(c, node, desc);
+        let next = rd32(c, node + CN_NEXT);
+        wr32(c, head_at, next);
+        let data = rd32(c, db + ADF_CHANNEL_DATA);
+        let offset = rd32(c, desc);
+        let frames = c.lhu(desc + AC_NUM_FRAMES) as u32;
+        call(
+            c,
+            DECODE_CHAN_CACHE,
+            &[node + CN_ACCESS, data.wrapping_add(offset), frames, data],
+        )?;
+        node
+    };
+    c.f[12] = frame.0;
+    call(c, EVAL_CHAN_CURVES, &[node + CN_ACCESS, first, limit, out])?;
+    Ok(())
+}
+
+// --- VU0 and MMI building blocks of the part sampler. ----------------------------------------------
+
+/// The first half of the VU0 outer product (`OPMULA.xyz`): `(a.y*b.z, a.z*b.x, a.x*b.y)`.
+fn opmula(a: Lanes, b: Lanes) -> [VuF32; 3] {
+    [a[1] * b[2], a[2] * b[0], a[0] * b[1]]
+}
+
+/// The second half (`OPMSUB.xyz`): `acc - (a.y*b.z, a.z*b.x, a.x*b.y)`.
+fn opmsub(acc: [VuF32; 3], a: Lanes, b: Lanes) -> [VuF32; 3] {
+    [
+        VuF32::msub(acc[0], a[1], b[2]),
+        VuF32::msub(acc[1], a[2], b[0]),
+        VuF32::msub(acc[2], a[0], b[1]),
+    ]
+}
+
+/// The vector `v` rotated by the quaternion `q` (`v + 2 q.w (q x v) + 2 q x (q x v)`, through
+/// two cross products and the accumulator), `w` = 0.
+fn rotate_by_quat(q: Lanes, v: Lanes) -> Lanes {
+    let c6 = opmsub(opmula(q, v), v, q);
+    let c6l = [c6[0], c6[1], c6[2], VuF32::ZERO];
+    let c7 = opmsub(opmula(q, c6l), c6l, q);
+    let one = VuF32::ONE;
+    let mut out = [VuF32::ZERO; 4];
+    for i in 0..3 {
+        let mut acc = v[i] * one;
+        acc = VuF32::madd(acc, c6[i], q[3]);
+        acc = VuF32::madd(acc, c6[i], q[3]);
+        acc = VuF32::madd(acc, c7[i], one);
+        out[i] = VuF32::madd(acc, c7[i], one);
+    }
+    out
+}
+
+/// A root bone's position in the state's frame: a direction (`w == 0`) is only rotated by the root
+/// rotation, a point is taken relative to the origin, rotated and offset by the root position.
+fn position_to_root_frame(c: &mut Cpu, st: u32, p: Lanes) -> Lanes {
+    let rot = rd_lanes(c, st + ST_ROOT_ROT);
+    if FpuF32(p[3].0).eq_s(FpuF32::ZERO) {
+        rotate_by_quat(rot, p)
+    } else {
+        let origin = rd_lanes(c, ROOT_ORIGIN);
+        let d = [
+            p[0] - origin[0],
+            p[1] - origin[1],
+            p[2] - origin[2],
+            p[3] - origin[3],
+        ];
+        let r = rotate_by_quat(rot, d);
+        let root = rd_lanes(c, st + ST_ROOT_POS);
+        [
+            r[0] + root[0],
+            r[1] + root[1],
+            r[2] + root[2],
+            r[3] + root[3],
+        ]
+    }
+}
+
+/// A root bone's rotation in the state's frame: the quaternion product `root * q`.
+fn rotation_to_root_frame(c: &mut Cpu, st: u32, q: Lanes) -> Lanes {
+    let r = rd_lanes(c, st + ST_ROOT_ROT);
+    let one = VuF32::ONE;
+    let prod = [r[0] * q[0], r[1] * q[1], r[2] * q[2], r[3] * q[3]];
+    let cross = opmsub(opmula(r, q), q, r);
+    let mut out = [VuF32::ZERO; 4];
+    for i in 0..3 {
+        let acc = r[i] * q[3];
+        let acc = VuF32::madd(acc, q[i], r[3]);
+        out[i] = VuF32::madd(acc, cross[i], one);
+    }
+    let acc = prod[3] - prod[0];
+    let acc = VuF32::msub(acc, one, prod[1]);
+    out[3] = VuF32::msub(acc, one, prod[2]);
+    out
+}
+
+/// One lane of the quaternion completion: the pair `(A, B)` the MMI/VU0 sequence builds from a
+/// sampled component `v`. The integer part of `v` (rounded toward zero, minus one for values
+/// at or below zero) picks, through its low two bits, whether the lane takes the value or its
+/// negation, and the remainder is folded into `[0, 2)`; `A` is `+-t` and `B` is
+/// `+-sqrt(1 - t^2)` with `t = (r - 1) * (r - 2)`.
+fn quat_lane(v: u32) -> (u32, u32) {
+    let vv = VuF32(v);
+    let one = VuF32::ONE;
+    let zero = VuF32::ZERO;
+    let two = vv + VuF32(v & float::ABS);
+    let below = if two.0 == 0 { u32::MAX } else { 0 };
+    let m4 = float::to_fixed(v, 0).wrapping_add(below);
+    let h = VuF32(float::from_fixed((m4 as i32) >> 1, 0));
+    let g2 = 1u32.wrapping_add(m4);
+    let s4 = m4 << 30;
+    let eq = if s4 == 0 { u32::MAX } else { 0 };
+    let gt = if (s4 as i32) > 0 { u32::MAX } else { 0 };
+    let mask_a = gt | eq;
+    let r = VuF32::msub(vv - h, h, one);
+    let s5 = VuF32::msub(r - one, one, one);
+    let s2 = g2 << 30;
+    let t = s5 * r;
+    let nt = zero - t;
+    let u = VuF32::madd(nt * t, one, one);
+    let a = (nt.0 & mask_a) | (t.0 & !mask_a);
+    let root = FpuF32(u.0).sqrt().0;
+    let eq2 = if s2 == 0 { u32::MAX } else { 0 };
+    let gt2 = if (s2 as i32) > 0 { u32::MAX } else { 0 };
+    let mask_b = eq2 | gt2;
+    let neg = (zero - VuF32(root)).0;
+    let b = (root & mask_b) | (neg & !mask_b);
+    (a, b)
+}
+
+/// The unit quaternion of a sampled vector part (`x`, `y`, `z`): `(B.x, A.x*A.y*B.z, A.x*B.y,
+/// A.x*A.y*A.z)` of the lane pairs.
+fn quat_from_vector_part(v: [u32; 3]) -> [FpuF32; 4] {
+    let (ax, bx) = quat_lane(v[0]);
+    let (ay, by) = quat_lane(v[1]);
+    let (az, bz) = quat_lane(v[2]);
+    let axy = FpuF32(ax) * FpuF32(ay);
+    [
+        FpuF32(bx),
+        axy * FpuF32(bz),
+        FpuF32(ax) * FpuF32(by),
+        axy * FpuF32(az),
+    ]
+}
+
+/// `Xform* RiderModel_SamplePartTransform(Xform* out, RiderModel* model, AnimState* st, int part)`
+/// (0x30ecd8): find the channel of the state's clip that animates `part` (the first one whose
+/// first chunk carries that part id) and sample its bone's position (3 curves, `w` = 1,
+/// scaled by the bone's scale when the state's alt flag is set) and rotation (3 curves, completed
+/// to a unit quaternion whose axes are remapped when the alt flag is set). A root bone (parent
+/// -1) is moved into the state's root frame. With no matching channel the result is the
+/// identity transform. Returns `out` (position at `+0`, rotation at `+0x10`).
+pub fn rider_model_sample_part_transform(
+    c: &mut Cpu,
+    out: u32,
+    model: u32,
+    st: u32,
+    part: u32,
+) -> R<u32> {
+    let dbs_at = gp(c, ANIM_DBS_GP);
+    let dbs = rd32(c, dbs_at);
+    let word = rd32(c, st);
+    let db = rd32(c, dbs.wrapping_add((word & 0xff) << 2));
+    let anims = rd32(c, db + ADF_ANIMS);
+    let clip = anims.wrapping_add((word >> 8).wrapping_mul(AH_SIZE));
+    let channels = c.lhu(clip + AH_NUM_PARTS) as u32;
+    let mut found = None;
+    if channels != 0 {
+        let mut ch = 0u32;
+        loop {
+            let word = rd32(c, st);
+            let db = rd32(c, dbs.wrapping_add((word & 0xff) << 2));
+            let anims = rd32(c, db + ADF_ANIMS);
+            let chunks = rd32(c, db + ADF_CHUNKS);
+            let clip = anims.wrapping_add((word >> 8).wrapping_mul(AH_SIZE));
+            let per_part = c.lhu(clip + AH_CHUNKS_PER_PART) as u32;
+            let first = rd32(c, clip + AH_CHUNK_INDEX);
+            let desc = first
+                .wrapping_add(ch.wrapping_mul(per_part))
+                .wrapping_shl(3)
+                .wrapping_add(chunks);
+            let id = c.lbu(desc + AC_PART_ID);
+            if id == part as i32 as i64 as u64 {
+                found = Some(ch);
+                break;
+            }
+            ch += 1;
+            if (ch as i32) >= (channels as i32) {
+                break;
+            }
+        }
+    }
+    let Some(ch) = found else {
+        // no channel animates the part: the identity transform
+        for i in 0..8 {
+            let w = rd32(c, IDENTITY_XF + 4 * i);
+            wr32(c, out + 4 * i, w);
+        }
+        return Ok(out);
+    };
+    framed(c, 0x80, |c, buf| {
+        let q_buf = buf + 0x10;
+        let pos_buf = buf + 0x20;
+        let rot_buf = buf + 0x30;
+        // The bone of the part and its curve slots.
+        let part_table = rd32(c, model + AM_PART_INDEX);
+        let bone_index = rd32(c, part_table.wrapping_add(part << 2));
+        let parts = rd32(c, model + AM_PARTS);
+        let bone = parts.wrapping_add(bone_index.wrapping_mul(P_SIZE));
+        let alt = rd32(c, st + ST_ALT);
+        let info = rd32(c, bone + P_BONE_NAMES);
+        let slot = rd32(c, bone + P_FIRST_BONE);
+        let curve_base = rd32(c, model + AM_CURVE_BASE);
+        let slot_at = if alt != 0 {
+            let alt_slot = c.lh(info + BN_ALT_SLOT) as u32;
+            curve_base.wrapping_add(alt_slot.wrapping_add(slot) << 2)
+        } else {
+            curve_base.wrapping_add(slot << 2)
+        };
+        // The position: sampled from the curve slot's first curve onward.
+        let first_curve = rd32(c, slot_at);
+        let slot_base = rd32(c, curve_base.wrapping_add(slot << 2));
+        let first = first_curve.wrapping_sub(slot_base);
+        let bank = c.lbu(st) as u32;
+        let state_db = rd32(c, dbs.wrapping_add(bank << 2));
+        call(c, SAMPLE_CHANNEL, &[state_db, pos_buf, st, ch, first, 3])?;
+        let mut p = [
+            VuF32(rd32(c, pos_buf)),
+            VuF32(rd32(c, pos_buf + 4)),
+            VuF32(rd32(c, pos_buf + 8)),
+            VuF32::ONE,
+        ];
+        if rd32(c, st + ST_ALT) != 0 {
+            let scale = info.wrapping_add(BN_SCALE);
+            for (i, l) in p.iter_mut().enumerate() {
+                let s = rdf(c, scale + 4 * i as u32);
+                *l = VuF32((FpuF32(l.0) * s).0);
+            }
+        }
+        let root = (c.lh(info + BN_PARENT) as u16) == 0xffff;
+        if root {
+            p = position_to_root_frame(c, st, p);
+        }
+        // The rotation: the next three curves, completed to a unit quaternion.
+        let bank = c.lbu(st) as u32;
+        let state_db = rd32(c, dbs.wrapping_add(bank << 2));
+        call(
+            c,
+            SAMPLE_CHANNEL,
+            &[state_db, rot_buf, st, ch, first.wrapping_add(3), 3],
+        )?;
+        let v = [rd32(c, rot_buf), rd32(c, rot_buf + 4), rd32(c, rot_buf + 8)];
+        let mut q = quat_from_vector_part(v);
+        for (i, l) in q.iter().enumerate() {
+            wrf(c, q_buf + 4 * i as u32, *l);
+        }
+        if rd32(c, st + ST_ALT) != 0 {
+            // The axis remap: component `sel` of the quaternion, or the negated component
+            // `sel - 4`, for the selectors at +0x1b, +0x18, +0x19, +0x1a.
+            let pick = |c: &mut Cpu, field: u32| -> FpuF32 {
+                let sel = c.lbu(info + BN_AXIS + field) as u32;
+                if sel < 4 {
+                    rdf(c, q_buf + (sel << 2))
+                } else {
+                    -rdf(c, q_buf + ((sel - 4) << 2))
+                }
+            };
+            let w = pick(c, 3);
+            let x = pick(c, 0);
+            let y = pick(c, 1);
+            let z = pick(c, 2);
+            q = [x, y, z, w];
+            for (i, l) in q.iter().enumerate() {
+                wrf(c, q_buf + 4 * i as u32, *l);
+            }
+        }
+        let parent = c.lh(info + BN_PARENT) as u16;
+        let mut ql = [VuF32(q[0].0), VuF32(q[1].0), VuF32(q[2].0), VuF32(q[3].0)];
+        if parent == 0xffff {
+            ql = rotation_to_root_frame(c, st, ql);
+        }
+        wr_lanes(c, out, p);
+        wr_lanes(c, out + 0x10, ql);
+        Ok(out)
+    })
+}
+
+// --- Rendering. ------------------------------------------------------------------------------
+
+/// `out = lhs * rhs` for two 4x4 matrices through VU0 (each row of `rhs` is a combination of the
+/// rows of `lhs`: `MULA`, two `MADDA`, `MADD`).
+fn mat_mul(c: &mut Cpu, lhs: u32, rhs: u32, out: u32) {
+    let l = [
+        rd_lanes(c, lhs),
+        rd_lanes(c, lhs.wrapping_add(0x10)),
+        rd_lanes(c, lhs.wrapping_add(0x20)),
+        rd_lanes(c, lhs.wrapping_add(0x30)),
+    ];
+    let r = [
+        rd_lanes(c, rhs),
+        rd_lanes(c, rhs.wrapping_add(0x10)),
+        rd_lanes(c, rhs.wrapping_add(0x20)),
+        rd_lanes(c, rhs.wrapping_add(0x30)),
+    ];
+    for (k, b) in r.iter().enumerate() {
+        let mut row = [VuF32::ZERO; 4];
+        for (i, lane) in row.iter_mut().enumerate() {
+            let mut acc = l[0][i] * b[0];
+            acc = VuF32::madd(acc, l[1][i], b[1]);
+            acc = VuF32::madd(acc, l[2][i], b[2]);
+            *lane = VuF32::madd(acc, l[3][i], b[3]);
+        }
+        wr_lanes(c, out.wrapping_add(0x10 * k as u32), row);
+    }
+}
+
+/// What differs between the model pass and the shadow pass.
+struct Kind {
+    /// The `gp` offset of the first-use flag.
+    once: u32,
+    /// The model's bone matrix table the bones are concatenated from.
+    table: u32,
+    /// The matrix array the pass fills and hands to the renderer.
+    mats: u32,
+    /// The vtable slot of the part draw.
+    draw: u32,
+    shadow: bool,
+}
+
+const RENDER: Kind = Kind {
+    once: 0x2858,
+    table: AM_SKEL_SCALED,
+    mats: MATS_RENDER,
+    draw: VT_DRAW,
+    shadow: false,
+};
+
+const SHADOW: Kind = Kind {
+    once: 0x285c,
+    table: AM_SKEL,
+    mats: MATS_SHADOW,
+    draw: VT_DRAW_SHADOW,
+    shadow: true,
+};
+
+/// The vtable call that fills the blended matrices of a LOD: `ctx->vt[111](mats, 0, table,
+/// entries)`.
+fn blend_matrices(c: &mut Cpu, ctx: u32, mats: u32, table: u32, entries: u32) -> R<()> {
+    let vt = rd32(c, ctx + CTX_VTABLE);
+    let this = ctx.wrapping_add(c.lh(vt + VT_MATRICES) as u32);
+    let f = rd32(c, vt + VT_MATRICES + 4);
+    call(c, f, &[this, mats, 0, table, entries, 0])?;
+    Ok(())
+}
+
+/// One part to draw: the reference's part block and data, and the part's board id (which picks
+/// the pass's first argument).
+struct Draw {
+    id: u32,
+    part: u32,
+    data: u32,
+}
+
+/// The vtable call that draws one part: the board part id picks the model pass's first argument
+/// (`x`), the others the second (`y`); the model pass also passes the scale's y in `f12`.
+fn draw_part(c: &mut Cpu, k: &Kind, model: u32, ctx: u32, d: &Draw, x: u32, y: u32) -> R<()> {
+    let vt = rd32(c, ctx + CTX_VTABLE);
+    let this = ctx.wrapping_add(c.lh(vt + k.draw) as u32);
+    let f = rd32(c, vt + k.draw + 4);
+    let use_x = if k.shadow {
+        d.id.wrapping_sub(1) < 2
+    } else {
+        d.id == 2
+    };
+    if !k.shadow {
+        c.f[12] = rd32(c, model + AM_SCALE_Y);
+    }
+    call(c, f, &[this, d.part, d.data, if use_x { x } else { y }, 0])?;
+    Ok(())
+}
+
+/// `void cAnimModel::render(int lod, int x, int y)` / `rendershadow` (0x310640 / 0x310948):
+/// concatenate the per-bone matrices into the pass's array, then either draw every part with its
+/// own LOD reference (`AllowVariance`: `refs[refIndex]`, a matrix fill per part) or fill the
+/// LOD's matrices once and draw the parts with the first reference of their LOD.
+fn render_impl(c: &mut Cpu, model: u32, lod: u32, x: u32, y: u32, k: &Kind) -> R<()> {
+    let once_at = gp(c, k.once);
+    let once = rd32(c, once_at);
+    let ctx_at = gp(c, CTX_PTR);
+    let ctx = rd32(c, ctx_at);
+    if once == 0 {
+        wr32(c, once_at, 1);
+    }
+    // The bone matrices.
+    let bones = rd32(c, model + AM_NUM_BONES) as i32;
+    if bones > 0 {
+        let mut i = 0u32;
+        loop {
+            let a = rd32(c, model + k.table);
+            let b = rd32(c, model + AM_INV_DEFAULT);
+            mat_mul(
+                c,
+                a.wrapping_add(i << 6),
+                b.wrapping_add(i << 6),
+                k.mats.wrapping_add(i << 6),
+            );
+            i += 1;
+            let bones = rd32(c, model + AM_NUM_BONES) as i32;
+            if (i as i32) >= bones {
+                break;
+            }
+        }
+    }
+    let lod8 = lod << 3;
+    if rd32(c, model + AM_ALLOW_VARIANCE) != 0 {
+        // Every part with its own reference.
+        let count = rd32(c, model + AM_NUM_PARTS) as i32;
+        if count <= 0 {
+            return Ok(());
+        }
+        let mut i = 0i32;
+        let mut off = 0u32;
+        loop {
+            let parts = rd32(c, model + AM_PARTS);
+            let part = parts.wrapping_add(off);
+            if rd32(c, part + lod8 + P_LODS) != 0 {
+                let refs = rd32(c, part + lod8 + P_LODS + 4);
+                let index = rd32(c, part + P_REF_INDEX);
+                let r = refs.wrapping_add(index << 4);
+                let ref_part = rd32(c, r + LR_PART);
+                if ref_part != 0 {
+                    let table = rd32(c, r + LR_TABLE);
+                    let entries = rd32(c, r + LR_ENTRIES);
+                    blend_matrices(c, ctx, k.mats, table, entries)?;
+                    let parts = rd32(c, model + AM_PARTS);
+                    let id = rd32(c, parts.wrapping_add(off) + P_ID);
+                    let data = rd32(c, r + LR_DATA);
+                    let d = Draw {
+                        id,
+                        part: ref_part,
+                        data,
+                    };
+                    draw_part(c, k, model, ctx, &d, x, y)?;
+                }
+            }
+            let count = rd32(c, model + AM_NUM_PARTS) as i32;
+            i += 1;
+            off = off.wrapping_add(P_SIZE);
+            if i >= count {
+                break;
+            }
+        }
+        return Ok(());
+    }
+    // One matrix set for the whole LOD.
+    let info = model.wrapping_add(lod8);
+    let entries = rd32(c, info + AM_LOD_INFO);
+    let table = rd32(c, info + AM_LOD_INFO + 4);
+    blend_matrices(c, ctx, k.mats, table, entries)?;
+    let count = rd32(c, model + AM_NUM_PARTS) as i32;
+    if count <= 0 {
+        return Ok(());
+    }
+    let mut i = 0i32;
+    let mut off = 0u32;
+    loop {
+        let parts = rd32(c, model + AM_PARTS);
+        let part = parts.wrapping_add(off);
+        if rd32(c, part + lod8 + P_LODS) != 0 {
+            let refs = rd32(c, part + lod8 + P_LODS + 4);
+            let ref_part = rd32(c, refs + LR_PART);
+            if ref_part != 0 {
+                let id = rd32(c, part + P_ID);
+                let data = rd32(c, refs + LR_DATA);
+                let d = Draw {
+                    id,
+                    part: ref_part,
+                    data,
+                };
+                draw_part(c, k, model, ctx, &d, x, y)?;
+            }
+        }
+        let count = rd32(c, model + AM_NUM_PARTS) as i32;
+        i += 1;
+        off = off.wrapping_add(P_SIZE);
+        if i >= count {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `void cAnimModel::render(int lod, int x, int y)` (0x310640, `RiderModel_Render`).
+pub fn rider_model_render(c: &mut Cpu, model: u32, lod: u32, x: u32, y: u32) -> R<()> {
+    render_impl(c, model, lod, x, y, &RENDER)
+}
+
+/// `void cAnimModel::rendershadow(int lod, int x, int y)` (0x310948, `RiderModel_RenderShadow`):
+/// as `render` with the shadow bone table, matrix array and draw slot (ids 1 and 2 take `x`).
+pub fn rider_model_render_shadow(c: &mut Cpu, model: u32, lod: u32, x: u32, y: u32) -> R<()> {
+    render_impl(c, model, lod, x, y, &SHADOW)
+}
+
+// --- Register adapters. --------------------------------------------------------------------------
+
+fn a_compare_int(c: &mut Cpu) {
+    let r = rider_model_compare_int(c, arg(c, 0), arg(c, 1));
+    set_ret(c, r);
+    ret(c);
+}
+
+fn a_set_color_scale(c: &mut Cpu) {
+    let (a, b) = (crate::abi::farg(c, 0), crate::abi::farg(c, 1));
+    rider_model_set_color_scale(c, arg(c, 0), a, b);
+    ret(c);
+}
+
+fn a_show_part(c: &mut Cpu) {
+    rider_model_show_part(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    ret(c);
+}
+
+fn a_hide_part(c: &mut Cpu) {
+    rider_model_hide_part(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    ret(c);
+}
+
+fn a_hide_all_parts(c: &mut Cpu) {
+    rider_model_hide_all_parts(c, arg(c, 0));
+    ret(c);
+}
+
+fn a_is_part_visible(c: &mut Cpu) {
+    let r = rider_model_is_part_visible(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    set_ret(c, r);
+    ret(c);
+}
+
+fn a_show_part_variant(c: &mut Cpu) {
+    rider_model_show_part_variant(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    ret(c);
+}
+
+fn a_lock_part(c: &mut Cpu) {
+    rider_model_lock_part(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_load_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_model_load_state(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r.map(|_| None));
+}
+
+fn a_save_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_model_save_state(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r.map(|_| None));
+}
+
+fn a_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_model_render(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r.map(|_| None));
+}
+
+fn a_render_shadow(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_model_render_shadow(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r.map(|_| None));
+}
+
+fn a_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = anim_data_base_ctor(c, arg(c, 0));
+    done(c, ra, r.map(Some));
+}
+
+fn a_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = anim_data_base_dtor(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r.map(|_| None));
+}
+
+fn a_reset_chan_cache_table(c: &mut Cpu) {
+    anim_data_base_reset_chan_cache_table(c);
+    ret(c);
+}
+
+fn a_adf_set_data(c: &mut Cpu) {
+    adf_data_source_set_data(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_adf_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = adf_data_source_dtor(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r.map(|_| None));
+}
+
+fn a_sample_channel(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = anim_data_base_sample_channel(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+        arg(c, 5),
+    );
+    done(c, ra, r.map(|_| None));
+}
+
+fn a_sample_part_transform(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_model_sample_part_transform(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r.map(Some));
+}
+
+// --- List 2: model loading helpers, the bone lookups, the channel caches and the ADF constructors. -
+
+/// `operator new(size, name, flags, extra)` (`operator_new_named`).
+const OPERATOR_NEW: u32 = 0x0031_7e30;
+/// `EA_MemSet(dst, value, size)`.
+const MEM_FILL: u32 = 0x003e_6448;
+/// `strcmp(a, b)`.
+const STRCMP: u32 = 0x0041_65a8;
+/// `strncmp(a, b, n)`.
+const STRNCMP: u32 = 0x0041_6b18;
+/// `AdfDataSource_SetData(this, archive)`.
+const ADF_SET_DATA: u32 = 0x0031_1290;
+/// `EAFile_LoadDecompressedThunk(name, flags)` (`FILE_loadpack`): the loaded pack.
+const LOAD_PACK: u32 = 0x003e_22f0;
+
+/// The tag strings of the allocations (`str_ModelVariant`, `str_AnimChanCache`) and the "morph"
+/// token (`str_morph`).
+const STR_MODEL_VARIANT: u32 = 0x0048_9c80;
+const STR_ANIM_CHAN_CACHE: u32 = 0x0048_9d50;
+const STR_MORPH: u32 = 0x004a_3df0;
+
+/// The number of LOD reference slots (`numLodRefs`) and the texture file list
+/// (`NumTextureFiles`, `TextureFiles`) of the model.
+const AM_NUM_LOD_REFS: u32 = 0x4;
+const AM_NUM_TEXTURE_FILES: u32 = 0x60;
+const AM_TEXTURE_FILES: u32 = 0x64;
+
+// More of a model part: the morph channel (`PartMorphIndex`), the hot spots and their counts.
+const P_MORPH: u32 = 0xc;
+const P_HOT_SPOTS: u32 = 0x3c;
+const P_MORPH_TARG_INFO: u32 = 0x40;
+const P_NUM_BONES: u32 = 0x44;
+const P_NUM_HOT_SPOTS: u32 = 0x48;
+const P_NUM_MORPH_TARGS: u32 = 0x4c;
+
+/// The stride of a bone name record, and a hot spot (`{ x, y, z, bone }`).
+const BONE_NAME_SIZE: u32 = 0x50;
+const HOT_SPOT_BONE: u32 = 0xc;
+
+/// A channel cache (`gChanCache[part]`): 20 nodes of 0x24 bytes in one block of 0x2d0 bytes.
+const CHAN_CACHE_NODES: u32 = 20;
+const CHAN_CACHE_BLOCK: u32 = 0x2d0;
+/// Bytes of one curve element of a node's array.
+const CURVE_SIZE: u32 = 0x14;
+
+/// `void cAnimModel::addTextureFile(int item)` (0x30db70, `RiderModel_AddModelRef`): append
+/// `item` to the texture file list (no bounds check).
+pub fn rider_model_add_model_ref(c: &mut Cpu, this: u32, item: u32) {
+    let count = rd32(c, this + AM_NUM_TEXTURE_FILES);
+    let at = this.wrapping_add(count << 2).wrapping_add(AM_TEXTURE_FILES);
+    wr32(c, at, item);
+    wr32(c, this + AM_NUM_TEXTURE_FILES, count.wrapping_add(1));
+}
+
+/// `void cAnimModel::addModelPartLOD(int lod, char* part, int index)` (0x30d8b8,
+/// `RiderModel_LoadVariant`): file the part header `part` (its data follows at `+0x60`) under
+/// its id (the signed byte at `+0x52`). A part the model has already gets the LOD marked used
+/// and `refs[index]` set; a new part first gets four zeroed reference arrays of `numLodRefs`
+/// entries ("ModelVariant"), then the same, its bone names, hot spots and morph targets, their
+/// counts and its reference index. The part count is not checked.
+pub fn rider_model_load_variant(c: &mut Cpu, this: u32, lod: u32, part: u32, index: u32) -> R<()> {
+    let data = part.wrapping_add(0x60);
+    let lod8 = lod << 3;
+    let slot16 = index << 4;
+    let id = c.lb(part.wrapping_add(0x52)) as u32;
+    let count = rd32(c, this + AM_NUM_PARTS) as i32;
+    if count > 0 {
+        let mut i = 0i32;
+        let mut off = 0u32;
+        loop {
+            let parts = rd32(c, this + AM_PARTS);
+            let e = parts.wrapping_add(off);
+            if rd32(c, e + P_ID) == id {
+                // known: file this LOD's reference in it
+                wr32(c, e.wrapping_add(lod8).wrapping_add(P_LODS), 1);
+                let refs = rd32(c, e.wrapping_add(lod8).wrapping_add(P_LODS + 4));
+                wr32(c, refs.wrapping_add(slot16), part);
+                let parts = rd32(c, this + AM_PARTS);
+                let e = parts.wrapping_add(off);
+                let refs = rd32(c, e.wrapping_add(lod8).wrapping_add(P_LODS + 4));
+                wr32(c, refs.wrapping_add(slot16).wrapping_add(4), data);
+                return Ok(());
+            }
+            i += 1;
+            off = off.wrapping_add(P_SIZE);
+            let count = rd32(c, this + AM_NUM_PARTS) as i32;
+            if i >= count {
+                break;
+            }
+        }
+    }
+    // A new part entry: four zeroed reference arrays.
+    for k in 0..4u32 {
+        let n = rd32(c, this + AM_NUM_PARTS);
+        let parts = rd32(c, this + AM_PARTS);
+        let slot = n
+            .wrapping_mul(P_SIZE)
+            .wrapping_add(parts)
+            .wrapping_add(P_LODS + 4)
+            .wrapping_add(k << 3);
+        let size = rd32(c, this + AM_NUM_LOD_REFS) << 4;
+        let refs = call(c, OPERATOR_NEW, &[size, STR_MODEL_VARIANT, 0, 0])?;
+        wr32(c, slot, refs);
+        let n = rd32(c, this + AM_NUM_PARTS);
+        let parts = rd32(c, this + AM_PARTS);
+        let at = n
+            .wrapping_mul(P_SIZE)
+            .wrapping_add(parts)
+            .wrapping_add(k << 3);
+        let refs = rd32(c, at + P_LODS + 4);
+        let size = rd32(c, this + AM_NUM_LOD_REFS) << 4;
+        call(c, MEM_FILL, &[refs, 0, size])?;
+    }
+    let n = rd32(c, this + AM_NUM_PARTS);
+    let parts = rd32(c, this + AM_PARTS);
+    let e = n.wrapping_mul(P_SIZE).wrapping_add(parts);
+    wr32(c, e + P_ID, id);
+    wr32(c, e.wrapping_add(lod8).wrapping_add(P_LODS), 1);
+    let refs = rd32(c, e.wrapping_add(lod8).wrapping_add(P_LODS + 4));
+    wr32(c, refs.wrapping_add(slot16), part);
+    wr32(c, refs.wrapping_add(slot16).wrapping_add(4), data);
+    let names = rd32(c, part + 0x18);
+    wr32(c, e + P_BONE_NAMES, data.wrapping_add(names));
+    let morph = rd32(c, part + 0x2c);
+    wr32(c, e + P_MORPH_TARG_INFO, data.wrapping_add(morph));
+    let spots = rd32(c, part + 0x1c);
+    wr32(c, e + P_HOT_SPOTS, data.wrapping_add(spots));
+    let bones = c.lh(part + 0x4a) as u32;
+    wr32(c, e + P_NUM_BONES, bones);
+    let hot = c.lh(part + 0x4e) as u32;
+    wr32(c, e + P_NUM_HOT_SPOTS, hot);
+    let targs = c.lh(part + 0x50) as u32;
+    wr32(c, e + P_NUM_MORPH_TARGS, targs);
+    wr32(c, e + P_REF_INDEX, index);
+    let n = rd32(c, this + AM_NUM_PARTS);
+    wr32(c, this + AM_NUM_PARTS, n.wrapping_add(1));
+    Ok(())
+}
+
+/// `int cAnimModel::findBone(int part, const char* name)` (0x310c48, `RiderModel_FindBone`): the
+/// model-wide index (`firstBone + j`) of the bone called `name` among the part's bone name
+/// records, or -1. The part number goes through the part index table (no range check).
+pub fn rider_model_find_bone(c: &mut Cpu, this: u32, part: u32, name: u32) -> R<u32> {
+    let table = rd32(c, this + AM_PART_INDEX);
+    let index = rd32(c, table.wrapping_add(part << 2));
+    let parts = rd32(c, this + AM_PARTS);
+    let e = parts.wrapping_add(index.wrapping_mul(P_SIZE));
+    let names = rd32(c, e + P_BONE_NAMES);
+    let count = rd32(c, e + P_NUM_BONES) as i32;
+    if count > 0 {
+        let mut j = 0i32;
+        let mut at = names;
+        loop {
+            if call(c, STRCMP, &[at, name])? == 0 {
+                let first = rd32(c, e + P_FIRST_BONE);
+                return Ok(first.wrapping_add(j as u32));
+            }
+            let count = rd32(c, e + P_NUM_BONES) as i32;
+            j += 1;
+            at = at.wrapping_add(BONE_NAME_SIZE);
+            if j >= count {
+                break;
+            }
+        }
+    }
+    Ok(u32::MAX)
+}
+
+/// `u64 cAnimModel::getGraftMask(int part, char* names)` (0x310ce8, `RiderModel_GetBoneMask`):
+/// the mask of a comma-separated list of names for one part. A name sets bit `morph + numBones`
+/// when the part has a morph channel and the name is a prefix of "morph" (compared over the
+/// name's own length), else bit `firstBone + j` of the first bone record whose full name it
+/// is; unknown names add nothing. 0 for a part past the maximum or without an entry.
+pub fn rider_model_get_bone_mask(c: &mut Cpu, this: u32, part: u32, names: u32) -> R<u64> {
+    if (rd32(c, this + AM_MAX_PART_INDEX) as i32) < part as i32 {
+        return Ok(0);
+    }
+    let table = rd32(c, this + AM_PART_INDEX);
+    if table == 0 {
+        return Ok(0);
+    }
+    let index = rd32(c, table.wrapping_add(part << 2));
+    if (index as i32) < 0 {
+        return Ok(0);
+    }
+    let parts = rd32(c, this + AM_PARTS);
+    let e = parts.wrapping_add(index.wrapping_mul(P_SIZE));
+    let mut mask = 0u64;
+    let mut token = names;
+    if c.lb(token) as u8 == 0 {
+        return Ok(0);
+    }
+    loop {
+        // The end of the token: the NUL or the comma.
+        let morph = rd32(c, e + P_MORPH);
+        let mut end = token;
+        loop {
+            let ch = c.lb(end) as u8;
+            if ch == 0 || ch == b',' {
+                break;
+            }
+            end = end.wrapping_add(1);
+        }
+        let len = end.wrapping_sub(token);
+        let mut found = false;
+        if (morph as i32) >= 0 && call(c, STRNCMP, &[token, STR_MORPH, len])? == 0 {
+            let bones = rd32(c, this + AM_NUM_BONES);
+            mask |= 1u64 << (morph.wrapping_add(bones) & 63);
+            found = true;
+        }
+        if !found {
+            let list = rd32(c, e + P_BONE_NAMES);
+            let mut at = list;
+            let mut j = 0u32;
+            loop {
+                let bones = rd32(c, e + P_NUM_BONES) as i32;
+                if (j as i32) >= bones {
+                    break;
+                }
+                let r = call(c, STRNCMP, &[at, token, len])?;
+                let tail = list
+                    .wrapping_add(len)
+                    .wrapping_add(j.wrapping_mul(BONE_NAME_SIZE));
+                if r == 0 && c.lb(tail) as u8 == 0 {
+                    let first = rd32(c, e + P_FIRST_BONE);
+                    mask |= 1u64 << (first.wrapping_add(j) & 63);
+                    break;
+                }
+                at = at.wrapping_add(BONE_NAME_SIZE);
+                j = j.wrapping_add(1);
+            }
+        }
+        // The next token: past the comma, if that is what ended this one.
+        let comma = c.lb(end) as u8 == b',';
+        token = end.wrapping_add(comma as u32);
+        if c.lb(token) as u8 == 0 {
+            return Ok(mask);
+        }
+    }
+}
+
+/// `tCmpChanCache* gGenCacheBucket(int partID, int numChan)` (0x310f18,
+/// `AnimDataBase_AllocChanCache`): build the channel cache of the animation part `part`: a ring
+/// of 20 nodes (one 0x2d0-byte block "AnimChanCache" at `gChanCache[part]`), each node owning an
+/// array of `numChan` 0x14-byte curve elements (`+4`), unused (`+0`) and linked to its
+/// neighbours (`+0x1c` prev, `+0x20` next). The ring closes through the first node's `prev` and
+/// the last node's `next`, and the head also goes to `gChanCacheLRU[part]`. Returns the block.
+pub fn anim_data_base_alloc_chan_cache(c: &mut Cpu, part: u32, curves: u32) -> R<u32> {
+    let pool_at = CHAN_CACHE.wrapping_add(part << 2);
+    let block = call(
+        c,
+        OPERATOR_NEW,
+        &[CHAN_CACHE_BLOCK, STR_ANIM_CHAN_CACHE, 0x2000_0000, 0],
+    )?;
+    wr32(c, pool_at, block);
+    let size = curves.wrapping_mul(CURVE_SIZE);
+    for n in 0..CHAN_CACHE_NODES {
+        let off = n * CN_SIZE;
+        let node = rd32(c, pool_at).wrapping_add(off);
+        wr32(c, node + CN_NEXT, node.wrapping_add(CN_SIZE));
+        let node = rd32(c, pool_at).wrapping_add(off);
+        wr32(c, node + CN_PREV, node.wrapping_sub(CN_SIZE));
+        let node = rd32(c, pool_at).wrapping_add(off);
+        wr32(c, node, 0);
+        let node = rd32(c, pool_at).wrapping_add(off);
+        let array = call(
+            c,
+            OPERATOR_NEW,
+            &[size, STR_ANIM_CHAN_CACHE, 0x2000_0000, 0],
+        )?;
+        wr32(c, node + CN_ACCESS, array);
+    }
+    let head = rd32(c, pool_at);
+    wr32(
+        c,
+        head + CN_PREV,
+        head.wrapping_add((CHAN_CACHE_NODES - 1) * CN_SIZE),
+    );
+    let head = rd32(c, pool_at);
+    wr32(
+        c,
+        head.wrapping_add((CHAN_CACHE_NODES - 1) * CN_SIZE) + CN_NEXT,
+        head,
+    );
+    let head = rd32(c, pool_at);
+    wr32(c, CHAN_CACHE_LRU.wrapping_add(part << 2), head);
+    Ok(head)
+}
+
+/// `void cAnimDataBase::purgeChanCache()` (0x311110, `AnimDataBase_FreeChanCaches`): release
+/// the 48 channel caches. Of each existing cache every node's owner chunk loses its cache slot
+/// (`cacheSlot = 0xff`) and the node's array is freed, then the block itself is freed and the
+/// cache and its LRU head cleared. `flags` (the destructor's) rides along to `EA_MemFree`.
+pub fn anim_data_base_free_chan_caches(c: &mut Cpu, _this: u32, flags: u32) -> R<()> {
+    for i in 0..CHAN_CACHE_WORDS {
+        let at = CHAN_CACHE + 4 * i;
+        if rd32(c, at) == 0 {
+            continue;
+        }
+        for n in 0..CHAN_CACHE_NODES {
+            let node = rd32(c, at).wrapping_add(n * CN_SIZE);
+            let owner = rd32(c, node);
+            if owner != 0 {
+                c.sb(owner.wrapping_add(AC_CACHE_SLOT), 0xff);
+            }
+            let node = rd32(c, at).wrapping_add(n * CN_SIZE);
+            let array = rd32(c, node + CN_ACCESS);
+            if array != 0 {
+                call(c, EA_MEM_FREE, &[array, flags])?;
+            }
+        }
+        let block = rd32(c, at);
+        if block != 0 {
+            call(c, EA_MEM_FREE, &[block, flags])?;
+        }
+        wr32(c, at, 0);
+        wr32(c, CHAN_CACHE_LRU + 4 * i, 0);
+    }
+    Ok(())
+}
+
+/// `cAdfDataSource::cAdfDataSource(tAdfArchive* data)` (0x311220, `cAdfDataSource_ctor`): no
+/// loaded data, then the sections of `data`; returns `this`.
+pub fn oc436_cadf_data_source_ctor(c: &mut Cpu, this: u32, data: u32) -> R<u32> {
+    wr32(c, this + ADF_DATA, 0);
+    call(c, ADF_SET_DATA, &[this, data])?;
+    Ok(this)
+}
+
+/// `cAdfDataSource::cAdfDataSource(const char* name)` (0x311250, `AdfDataSource_ctor`): load the
+/// pack `name`, keep it as the data and populate from it; returns `this`.
+pub fn adf_data_source_ctor_3(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
+    let pack = call(c, LOAD_PACK, &[name, 0])?;
+    wr32(c, this + ADF_DATA, pack);
+    call(c, ADF_SET_DATA, &[this, pack])?;
+    Ok(this)
+}
+
+/// `Vec4 cAnimModel::transformHotSpot(int id, int index)` (0x310458,
+/// `RiderModel_GetPartPointWorld`, `out` in a0): hot spot `index` of the part whose id is `id`
+/// as a world point: its local point (`w` = 1) through the part's scaled bone matrix
+/// (`SkelMatricesScaled[bone + firstBone]`) on VU0. Written to `out` and returned; the root
+/// origin when no part has the id.
+pub fn rider_model_get_part_point_world(
+    c: &mut Cpu,
+    out: u32,
+    this: u32,
+    id: u32,
+    index: u32,
+) -> u32 {
+    let count = rd32(c, this + AM_NUM_PARTS) as i32;
+    if count > 0 {
+        let mut i = 0i32;
+        let mut off = 0u32;
+        loop {
+            let parts = rd32(c, this + AM_PARTS);
+            let part = parts.wrapping_add(off);
+            if rd32(c, part + P_ID) == id {
+                let spots = rd32(c, part + P_HOT_SPOTS);
+                let first = rd32(c, part + P_FIRST_BONE);
+                let spot = spots.wrapping_add(index << 4);
+                let skel = rd32(c, this + AM_SKEL_SCALED);
+                let bone = rd32(c, spot + HOT_SPOT_BONE);
+                let p = [
+                    VuF32(rd32(c, spot)),
+                    VuF32(rd32(c, spot + 4)),
+                    VuF32(rd32(c, spot + 8)),
+                    VuF32::ONE,
+                ];
+                let mat = skel.wrapping_add(bone.wrapping_add(first) << 6);
+                let m = [
+                    rd_lanes(c, mat),
+                    rd_lanes(c, mat.wrapping_add(0x10)),
+                    rd_lanes(c, mat.wrapping_add(0x20)),
+                    rd_lanes(c, mat.wrapping_add(0x30)),
+                ];
+                let mut r = [VuF32::ZERO; 4];
+                for (l, lane) in r.iter_mut().enumerate() {
+                    let mut acc = m[0][l] * p[0];
+                    acc = VuF32::madd(acc, m[1][l], p[1]);
+                    acc = VuF32::madd(acc, m[2][l], p[2]);
+                    *lane = VuF32::madd(acc, m[3][l], p[3]);
+                }
+                wr_lanes(c, out, r);
+                return out;
+            }
+            i += 1;
+            off = off.wrapping_add(P_SIZE);
+            let count = rd32(c, this + AM_NUM_PARTS) as i32;
+            if i >= count {
+                break;
+            }
+        }
+    }
+    for k in 0..4 {
+        let w = rd32(c, ROOT_ORIGIN + 4 * k);
+        wr32(c, out + 4 * k, w);
+    }
+    out
+}
+
+fn a_add_model_ref(c: &mut Cpu) {
+    rider_model_add_model_ref(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_load_variant(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_model_load_variant(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done(c, ra, r.map(|_| None));
+}
+
+fn a_find_bone(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_model_find_bone(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done(c, ra, r.map(Some));
+}
+
+fn a_get_bone_mask(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(mask) = rider_model_get_bone_mask(c, arg(c, 0), arg(c, 1), arg(c, 2)) {
+        c.g[V0][0] = mask;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_alloc_chan_cache(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = anim_data_base_alloc_chan_cache(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r.map(Some));
+}
+
+fn a_free_chan_caches(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = anim_data_base_free_chan_caches(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r.map(|_| None));
+}
+
+fn a_cadf_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = oc436_cadf_data_source_ctor(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r.map(Some));
+}
+
+fn a_adf_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = adf_data_source_ctor_3(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r.map(Some));
+}
+
+fn a_get_part_point_world(c: &mut Cpu) {
+    let r = rider_model_get_part_point_world(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    set_ret(c, r);
+    ret(c);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0030_db90, a_compare_int, "RiderModel_CompareInt"),
+    (0x0030_dba0, a_set_color_scale, "RiderModel_SetColorScale"),
+    (0x0030_e9e0, a_show_part, "RiderModel_ShowPart"),
+    (0x0030_ea80, a_hide_part, "RiderModel_HidePart"),
+    (0x0030_eb60, a_hide_all_parts, "RiderModel_HideAllParts"),
+    (0x0030_ebc0, a_is_part_visible, "RiderModel_IsPartVisible"),
+    (
+        0x0030_ec18,
+        a_show_part_variant,
+        "RiderModel_ShowPartVariant",
+    ),
+    (0x0030_eca0, a_lock_part, "RiderModel_LockPart"),
+    (
+        0x0030_ecd8,
+        a_sample_part_transform,
+        "RiderModel_SamplePartTransform",
+    ),
+    (0x0031_0640, a_render, "RiderModel_Render"),
+    (0x0031_0948, a_render_shadow, "RiderModel_RenderShadow"),
+    (0x0031_0ea8, a_save_state, "RiderModel_SaveState"),
+    (0x0031_0ee0, a_load_state, "RiderModel_LoadState"),
+    (0x0031_1048, a_ctor, "AnimDataBase_ctor"),
+    (0x0031_1088, a_dtor, "AnimDataBase_dtor"),
+    (
+        0x0031_10d0,
+        a_reset_chan_cache_table,
+        "AnimDataBase_ResetChanCacheTable",
+    ),
+    (0x0031_1290, a_adf_set_data, "AdfDataSource_SetData"),
+    (0x0031_12c8, a_adf_dtor, "AdfDataSource_dtor"),
+    (0x0031_1318, a_sample_channel, "AnimDataBase_SampleChannel"),
+    (0x0030_d8b8, a_load_variant, "RiderModel_LoadVariant"),
+    (0x0030_db70, a_add_model_ref, "RiderModel_AddModelRef"),
+    (
+        0x0031_0458,
+        a_get_part_point_world,
+        "RiderModel_GetPartPointWorld",
+    ),
+    (0x0031_0c48, a_find_bone, "RiderModel_FindBone"),
+    (0x0031_0ce8, a_get_bone_mask, "RiderModel_GetBoneMask"),
+    (
+        0x0031_0f18,
+        a_alloc_chan_cache,
+        "AnimDataBase_AllocChanCache",
+    ),
+    (
+        0x0031_1110,
+        a_free_chan_caches,
+        "AnimDataBase_FreeChanCaches",
+    ),
+    (0x0031_1220, a_cadf_ctor, "cAdfDataSource_ctor"),
+    (0x0031_1250, a_adf_ctor, "AdfDataSource_ctor"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+
+    const SEEDS: u32 = 300;
+    /// Where the wrappers store `v0`.
+    const RES: u32 = DATA + 0x6000;
+    /// The gate of the fake callees.
+    const GATE: u32 = DATA + 0x5000;
+    const MAGIC: u32 = 0x5d00_0002;
+    /// The `SampleChannel` fake's call counter.
+    const SC_N: u32 = DATA + 0x5004;
+
+    // The model, its parts, the part index table, the LOD references and the matrix tables.
+    const MODEL: u32 = DATA + 0x100;
+    const PARTS: u32 = DATA + 0x400;
+    const PIDX: u32 = DATA + 0x700;
+    const REFS: u32 = DATA + 0x800;
+    const MATS_A: u32 = DATA + 0x1000;
+    const MATS_B: u32 = DATA + 0x1100;
+    const MATS_C: u32 = DATA + 0x1200;
+    const CTX: u32 = DATA + 0x4000;
+    const VTAB: u32 = DATA + 0x4100;
+
+    macro_rules! store_v0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(RES, v);
+            }
+        };
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    /// Argument registers as the compiled caller leaves 32-bit values (sign-extended).
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, v) in a.iter().enumerate() {
+            c.g[[A0, A1, A2, A3, T0, T1, T2, T3][i]][0] = sx(*v);
+        }
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    /// A float's bits: ordinary values, zeros and negatives, now and then arbitrary bits.
+    fn rf(r: &mut Rng) -> u32 {
+        const F: [f32; 10] = [
+            0.0, 0.5, 1.0, -1.0, 0.0078125, 3.5, 0.001, 100.0, -77.25, 127.0,
+        ];
+        if r.next_u32() % 7 == 0 {
+            r.next_u32()
+        } else {
+            F[(r.next_u32() % 10) as usize].to_bits()
+        }
+    }
+
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5d00_0000 ^ entry as u64, 0);
+                c.pc = entry;
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gated {
+        ($name:ident, $gen:path, |$c:ident| $body:block) => {
+            fn $name($c: &mut Cpu) {
+                if $c.bus.read32(GATE) != MAGIC {
+                    return fall_back($c, prev_cell($name), $gen);
+                }
+                $body
+            }
+        };
+    }
+
+    /// The values the `SampleChannel` fake writes: ordinary, negative, out of the unit range.
+    const SAMPLES: [f32; 16] = [
+        0.0, 0.25, -0.25, 0.5, -0.5, 0.9, -0.9, 1.0, -1.0, 1.5, -1.5, 2.5, 0.1, -0.7, 3.3, 0.333,
+    ];
+
+    // `SampleChannel(db, out, st, channel, first, 3)`: three floats at `out`, picked by the call
+    // index and `first` (so a wrong first curve shows in RAM).
+    gated!(
+        fake_sample_channel,
+        ssx3_ee::s10::f_00311318__generated,
+        |c| {
+            let n = c.bus.read32(SC_N);
+            c.bus.write32(SC_N, n + 1);
+            let out = c.g[A1][0] as u32;
+            let first = c.g[T0][0] as u32;
+            for i in 0..3u32 {
+                let k = n.wrapping_mul(3).wrapping_add(i).wrapping_add(first) % 16;
+                c.bus.write32(out + 4 * i, SAMPLES[k as usize].to_bits());
+            }
+            answer(c, 0);
+        }
+    );
+
+    // `AllocChanCache(bank, curves)`: a node of the bank's pool, picked by the curve count.
+    gated!(fake_alloc, ssx3_ee::s10::f_00310f18__generated, |c| {
+        let bank = c.g[A0][0] as u32;
+        let curves = c.g[A1][0] as u32;
+        let pool = c.bus.read32(CHAN_CACHE + 4 * bank);
+        answer(c, pool + CN_SIZE * (curves & 3));
+    });
+
+    gated!(fake_decode, ssx3_ee::s10::f_003130a8__generated, |c| {
+        answer(c, 0)
+    });
+    gated!(fake_eval, ssx3_ee::s10::f_00312c20__generated, |c| {
+        answer(c, 0)
+    });
+    gated!(fake_free_caches, ssx3_ee::s10::f_00311110__generated, |c| {
+        answer(c, 0)
+    });
+    gated!(fake_ea_free, ssx3_ee::s10::f_00317e98__generated, |c| {
+        answer(c, 0)
+    });
+    gated!(fake_delete, ssx3_ee::s10::f_00317e50__generated, |c| {
+        answer(c, 0)
+    });
+
+    /// Hook the fakes into the override slots (once per process) and gate them on for this
+    /// machine.
+    fn arm(c: &mut Cpu) {
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311318),
+                fake_sample_channel,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00310F18),
+                fake_alloc,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003130A8),
+                fake_decode,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312C20),
+                fake_eval,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311110),
+                fake_free_caches,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_ea_free,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                fake_delete,
+            ),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(SC_N, 0);
+    }
+
+    // --- Fixtures. -----------------------------------------------------------------------------
+
+    /// A model with six parts of random masks and LOD flags, a part table of eight entries
+    /// (indexes into the parts, unloaded ones, a part past the maximum), and the random rest.
+    /// `table_ok`: the part table is never missing.
+    fn model_fix(c: &mut Cpu, r: &mut Rng, table_ok: bool) {
+        fill(c, r, MODEL, 0x58);
+        put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3, 6, 0xffff_ffff]));
+        put32(c, MODEL + AM_PARTS, PARTS);
+        put32(
+            c,
+            MODEL + AM_MAX_PART_INDEX,
+            pick(r, &[0xffff_ffff, 0, 3, 7]),
+        );
+        let table = if !table_ok && r.next_u32() % 6 == 0 {
+            0
+        } else {
+            PIDX
+        };
+        put32(c, MODEL + AM_PART_INDEX, table);
+        for i in 0..10 {
+            let v = if table_ok {
+                pick(r, &[0, 1, 2, 3, 4, 5])
+            } else {
+                pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 5, 0xffff_ffff])
+            };
+            put32(c, PIDX + 4 * i, v);
+        }
+        for p in 0..6 {
+            let e = PARTS + p * P_SIZE;
+            fill(c, r, e, 22);
+            for k in 0..4 {
+                put32(c, e + P_LODS + 8 * k, pick(r, &[0, 1, 0, 1, 2]));
+            }
+        }
+    }
+
+    /// A part's mask has to be able to overlap the model's: a few bits from a small set.
+    fn small_masks(c: &mut Cpu, r: &mut Rng) {
+        for p in 0..6 {
+            let e = PARTS + p * P_SIZE;
+            put32(c, e + P_MASK, pick(r, &[0, 1, 2, 3, 0x10, 0x8000_0000]));
+            put32(c, e + P_MASK + 4, pick(r, &[0, 1, 0x100]));
+        }
+        put32(c, MODEL + AM_MASK, pick(r, &[0, 1, 3, 0x10, 0xffff_ffff]));
+        put32(c, MODEL + AM_MASK + 4, pick(r, &[0, 1, 0x100]));
+    }
+
+    fn visibility(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        table_ok: bool,
+        channels: &'static [u32],
+    ) {
+        run(old, typed, entry, &move |c, r, _| {
+            model_fix(c, r, table_ok);
+            small_masks(c, r);
+            let part = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+            let channel = pick(r, channels);
+            args(c, &[MODEL, part, channel]);
+        });
+    }
+
+    // --- Part visibility. ----------------------------------------------------------------------
+
+    /// Differing, equal and wrapping words.
+    #[test]
+    fn compare_int_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_0030db90__generated);
+        store_v0!(t, a_compare_int);
+        run(o, t, 0x0030_db90, &|c, r, _| {
+            for i in 0..4 {
+                let any = r.next_u32();
+                let v = pick(r, &[0, 1, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff, any]);
+                put32(c, DATA + 0x100 + 4 * i, v);
+            }
+            let (a, b) = (r.next_u32() % 4, r.next_u32() % 4);
+            args(c, &[DATA + 0x100 + 4 * a, DATA + 0x100 + 4 * b]);
+        });
+    }
+
+    /// Random float pairs (zeros, negatives, arbitrary bits).
+    #[test]
+    fn set_color_scale_boundary() {
+        run(
+            ssx3_ee::s10::f_0030dba0__generated,
+            a_set_color_scale,
+            0x0030_dba0,
+            &|c, r, _| {
+                fill(c, r, MODEL, 0x58);
+                c.f[12] = rf(r);
+                c.f[13] = rf(r);
+                args(c, &[MODEL]);
+            },
+        );
+    }
+
+    /// A part past the maximum, a missing table, an unloaded part, a hit with a negative channel
+    /// (all four slots) and with each slot.
+    #[test]
+    fn show_part_boundary() {
+        visibility(
+            ssx3_ee::s10::f_0030e9e0__generated,
+            a_show_part,
+            0x0030_e9e0,
+            false,
+            &[0xffff_ffff, 0, 1, 2, 3],
+        );
+    }
+
+    /// As `show_part`; a single slot leaves the mask set when another slot is still used and
+    /// takes it out when none is (the slots start random).
+    #[test]
+    fn hide_part_boundary() {
+        visibility(
+            ssx3_ee::s10::f_0030ea80__generated,
+            a_hide_part,
+            0x0030_ea80,
+            false,
+            &[0xffff_ffff, 0, 1, 2, 3],
+        );
+    }
+
+    /// No, one, several and a negative count of parts.
+    #[test]
+    fn hide_all_parts_boundary() {
+        run(
+            ssx3_ee::s10::f_0030eb60__generated,
+            a_hide_all_parts,
+            0x0030_eb60,
+            &|c, r, _| {
+                model_fix(c, r, true);
+                args(c, &[MODEL]);
+            },
+        );
+    }
+
+    /// As `show_part`: the used flag of each slot, 0 for a missing part.
+    #[test]
+    fn is_part_visible_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_0030ebc0__generated);
+        store_v0!(t, a_is_part_visible);
+        run(o, t, 0x0030_ebc0, &|c, r, _| {
+            model_fix(c, r, false);
+            let part = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+            let channel = pick(r, &[0, 1, 2, 3]);
+            args(c, &[MODEL, part, channel]);
+        });
+    }
+
+    /// As `show_part`; the variant lands in the part's reference index.
+    #[test]
+    fn show_part_variant_boundary() {
+        run(
+            ssx3_ee::s10::f_0030ec18__generated,
+            a_show_part_variant,
+            0x0030_ec18,
+            &|c, r, _| {
+                model_fix(c, r, false);
+                small_masks(c, r);
+                let part = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+                args(c, &[MODEL, part, r.next_u32() % 5]);
+            },
+        );
+    }
+
+    /// Every part number (no range check; the table is always there).
+    #[test]
+    fn lock_part_boundary() {
+        run(
+            ssx3_ee::s10::f_0030eca0__generated,
+            a_lock_part,
+            0x0030_eca0,
+            &|c, r, _| {
+                model_fix(c, r, true);
+                small_masks(c, r);
+                args(c, &[MODEL, r.next_u32() % 10]);
+            },
+        );
+    }
+
+    // --- Replay state. ---------------------------------------------------------------------------
+
+    /// The stream's vtable: the slot at `slot` holds a delta and a fake method; the stream
+    /// object points at it.
+    fn stream_fix(c: &mut Cpu, r: &mut Rng, slot: u32) -> u32 {
+        const STREAM: u32 = DATA + 0x900;
+        const STREAM_VT: u32 = DATA + 0x940;
+        put32(c, STREAM, STREAM_VT);
+        let delta = pick(r, &[0, 8, 0x10, 0xfff8]);
+        c.bus.write16(STREAM_VT + slot, delta as u16);
+        put32(c, STREAM_VT + slot + 4, FAKE + 0x10);
+        STREAM
+    }
+
+    /// Small, zero and large bone counts; both a positive and a negative slot delta.
+    #[test]
+    fn load_state_boundary() {
+        run(
+            ssx3_ee::s10::f_00310ee0__generated,
+            a_load_state,
+            0x0031_0ee0,
+            &|c, r, _| {
+                fill(c, r, MODEL, 0x58);
+                put32(
+                    c,
+                    MODEL + AM_NUM_BONES,
+                    pick(r, &[0, 1, 5, 0x100, 0xffff_ffff]),
+                );
+                let stream = stream_fix(c, r, 0x10);
+                args(c, &[MODEL, stream]);
+            },
+        );
+    }
+
+    /// As `load_state`, through the other slot.
+    #[test]
+    fn save_state_boundary() {
+        run(
+            ssx3_ee::s10::f_00310ea8__generated,
+            a_save_state,
+            0x0031_0ea8,
+            &|c, r, _| {
+                fill(c, r, MODEL, 0x58);
+                put32(
+                    c,
+                    MODEL + AM_NUM_BONES,
+                    pick(r, &[0, 1, 5, 0x100, 0xffff_ffff]),
+                );
+                let stream = stream_fix(c, r, 0x8);
+                args(c, &[MODEL, stream]);
+            },
+        );
+    }
+
+    // --- Animation data base and ADF data source. ----------------------------------------------
+
+    /// The data base object (0x3fc bytes, random), `gp + 0xd08` random, the cache tables random:
+    /// `memset` and the reset run for real.
+    #[test]
+    fn ctor_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00311048__generated);
+        store_v0!(t, a_ctor);
+        run(o, t, 0x0031_1048, &|c, r, _| {
+            let this = DATA + 0x2000;
+            fill(c, r, this, 0x100);
+            fill(c, r, CHAN_CACHE, 96);
+            put32(c, GAME_GP + ANIM_DBS_GP, r.next_u32());
+            args(c, &[this]);
+        });
+    }
+
+    /// `flags` with and without the delete bit.
+    #[test]
+    fn dtor_boundary() {
+        run(
+            ssx3_ee::s10::f_00311088__generated,
+            a_dtor,
+            0x0031_1088,
+            &|c, r, _| {
+                arm(c);
+                put32(c, GAME_GP + ANIM_DBS_GP, r.next_u32());
+                args(c, &[DATA + 0x2000, r.next_u32() % 4]);
+            },
+        );
+    }
+
+    /// Both tables start random.
+    #[test]
+    fn reset_chan_cache_table_boundary() {
+        run(
+            ssx3_ee::s10::f_003110d0__generated,
+            a_reset_chan_cache_table,
+            0x0031_10d0,
+            &|c, r, _| {
+                fill(c, r, CHAN_CACHE, 96);
+            },
+        );
+    }
+
+    #[test]
+    fn adf_set_data_boundary() {
+        run(
+            ssx3_ee::s10::f_00311290__generated,
+            a_adf_set_data,
+            0x0031_1290,
+            &|c, r, _| {
+                let this = DATA + 0x300;
+                let src = DATA + 0x400;
+                fill(c, r, this, 8);
+                put32(c, src + 4, r.next_u32() % 0x4000);
+                put32(c, src + 8, r.next_u32() % 0x4000);
+                put32(c, src + 0xc, r.next_u32() % 0x4000);
+                args(c, &[this, src]);
+            },
+        );
+    }
+
+    /// No data and data; with and without the delete bit.
+    #[test]
+    fn adf_dtor_boundary() {
+        run(
+            ssx3_ee::s10::f_003112c8__generated,
+            a_adf_dtor,
+            0x0031_12c8,
+            &|c, r, _| {
+                arm(c);
+                let this = DATA + 0x300;
+                fill(c, r, this, 8);
+                put32(c, this, pick(r, &[0, DATA + 0x500]));
+                args(c, &[this, r.next_u32() % 4]);
+            },
+        );
+    }
+
+    const DB: u32 = DATA + 0x1000;
+    const ANIM: u32 = DATA + 0x1040;
+    const CLIPS: u32 = DATA + 0x1100;
+    const DESCS: u32 = DATA + 0x1400;
+    const CDATA: u32 = DATA + 0x2000;
+    const POOLS: u32 = DATA + 0x3000;
+
+    /// The data base (clips, chunk descriptors, channel data), the anim state, the cache pools
+    /// with a ring of four nodes each and their heads.
+    fn sample_channel_fix(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        put32(c, DB + ADF_ANIMS, CLIPS);
+        put32(c, DB + ADF_CHUNKS, DESCS);
+        put32(c, DB + ADF_CHANNEL_DATA, CDATA);
+        let clip = pick(r, &[0, 1, 2]);
+        put32(c, ANIM, clip << 8 | (r.next_u32() & 3));
+        let time = pick(
+            r,
+            &[
+                0,
+                0.01f32.to_bits(),
+                0.2f32.to_bits(),
+                0.5f32.to_bits(),
+                0.6333f32.to_bits(),
+                1.0f32.to_bits(),
+                5.0f32.to_bits(),
+            ],
+        );
+        put32(c, ANIM + ST_TIME, time);
+        for i in 0..3 {
+            let e = CLIPS + i * AH_SIZE;
+            fill(c, r, e, 5);
+            put32(c, e + AH_CHUNK_INDEX, pick(r, &[0, 1, 4]));
+            c.bus
+                .write16(e + AH_CHUNKS_PER_PART, pick(r, &[1, 2, 3]) as u16);
+            c.bus.write16(e + AH_NUM_FRAMES, 20);
+            c.bus
+                .write16(e + AH_FRAMES_PER_CHUNK, pick(r, &[2, 4, 8]) as u16);
+        }
+        // With no head every chunk is uncached, so that a cached node is never searched in an
+        // empty list.
+        let empty = [r.next_u32() % 5 == 0, r.next_u32() % 5 == 0];
+        for i in 0..64 {
+            let e = DESCS + 8 * i;
+            put32(c, e, r.next_u32() % 0x200);
+            let bank = pick(r, &[0, 1]);
+            c.bus.write8(e + AC_PART_ID, bank as u8);
+            let slot = if empty[bank as usize] {
+                0xff
+            } else {
+                pick(r, &[0xff, 0xff, 0, 1, 2, 3])
+            };
+            c.bus.write8(e + AC_CACHE_SLOT, slot as u8);
+            c.bus
+                .write16(e + AC_NUM_FRAMES, (r.next_u32() % 64 + 1) as u16);
+        }
+        fill(c, r, CDATA, 0x200);
+        for bank in 0..2u32 {
+            let pool = POOLS + bank * 0x100;
+            put32(c, CHAN_CACHE + 4 * bank, pool);
+            for n in 0..4u32 {
+                let node = pool + n * CN_SIZE;
+                fill(c, r, node, 9);
+                put32(c, node + CN_PREV, pool + (n + 3) % 4 * CN_SIZE);
+                put32(c, node + CN_NEXT, pool + (n + 1) % 4 * CN_SIZE);
+                let owner = DESCS + 8 * (r.next_u32() % 8);
+                put32(c, node, pick(r, &[0, owner]));
+            }
+            let head = if empty[bank as usize] {
+                0
+            } else {
+                pool + (r.next_u32() % 4) * CN_SIZE
+            };
+            put32(c, CHAN_CACHE_LRU + 4 * bank, head);
+        }
+        let channel = pick(r, &[0, 1]);
+        let first = pick(r, &[0, 3, 6]);
+        let max = pick(r, &[1, 3, 6]);
+        args(c, &[DB, DATA + 0x1800, ANIM, channel, first, max]);
+    }
+
+    /// Frames before and past the end of the clip; cached chunks (the node at the head, the node
+    /// just before it, a node elsewhere in the ring), uncached chunks with an empty list (the
+    /// allocator), with a free node and with an owned node (evicted); chunks with fewer curves
+    /// than asked for.
+    #[test]
+    fn sample_channel_boundary() {
+        run(
+            ssx3_ee::s10::f_00311318__generated,
+            a_sample_channel,
+            0x0031_1318,
+            &|c, r, _| sample_channel_fix(c, r),
+        );
+    }
+
+    // --- The part sampler. ---------------------------------------------------------------------
+
+    const SDBS: u32 = DATA + 0x3000;
+    const SDB: u32 = DATA + 0x3100;
+    const SANIMS: u32 = DATA + 0x3300;
+    const SCHUNKS: u32 = DATA + 0x3400;
+    const ST: u32 = DATA + 0x3200;
+    const SPARTS: u32 = DATA + 0x3600;
+    const SPIDX: u32 = DATA + 0x3780;
+    const SCURVES: u32 = DATA + 0x3800;
+    const SINFO: u32 = DATA + 0x3900;
+    const OUT: u32 = DATA + 0x3f00;
+
+    fn sample_part_fix(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        put32(c, GAME_GP + ANIM_DBS_GP, SDBS);
+        for i in 0..4 {
+            put32(c, SDBS + 4 * i, SDB);
+        }
+        put32(c, SDB + ADF_ANIMS, SANIMS);
+        put32(c, SDB + ADF_CHUNKS, SCHUNKS);
+        for i in 0..2 {
+            let e = SANIMS + i * AH_SIZE;
+            fill(c, r, e, 5);
+            put32(c, e + AH_CHUNK_INDEX, pick(r, &[0, 2]));
+            c.bus
+                .write16(e + AH_NUM_PARTS, pick(r, &[0, 1, 2, 3]) as u16);
+            c.bus
+                .write16(e + AH_CHUNKS_PER_PART, pick(r, &[1, 2]) as u16);
+        }
+        for i in 0..32 {
+            let e = SCHUNKS + 8 * i;
+            fill(c, r, e, 2);
+            c.bus.write8(e + AC_PART_ID, pick(r, &[0, 1, 2, 3]) as u8);
+        }
+        // The state: bank 0, clip 0 or 1, the root position and rotation, the alt flag.
+        fill(c, r, ST, 0x18);
+        put32(c, ST, pick(r, &[0, 1]) << 8);
+        for i in 0..4 {
+            put32(c, ST + ST_ROOT_POS + 4 * i, rf(r));
+            put32(c, ST + ST_ROOT_ROT + 4 * i, rf(r));
+        }
+        put32(c, ST + ST_ALT, pick(r, &[0, 1, 5]));
+        // The model: parts with their curve slot and bone info, the part table, the curve bases.
+        put32(c, MODEL + AM_PARTS, SPARTS);
+        put32(c, MODEL + AM_PART_INDEX, SPIDX);
+        put32(c, MODEL + AM_CURVE_BASE, SCURVES);
+        for p in 0..4 {
+            let e = SPARTS + p * P_SIZE;
+            fill(c, r, e, 22);
+            put32(c, e + P_FIRST_BONE, r.next_u32() % 4);
+            put32(c, e + P_BONE_NAMES, SINFO + p * 0x60);
+            put32(c, SPIDX + 4 * p, pick(r, &[0, 1, 2, 3]));
+            let info = SINFO + p * 0x60;
+            fill(c, r, info, 0x18);
+            c.bus
+                .write16(info + BN_PARENT, pick(r, &[0xffff, 0, 5]) as u16);
+            c.bus
+                .write16(info + BN_ALT_SLOT, pick(r, &[0, 1, 2]) as u16);
+            for k in 0..4 {
+                c.bus.write8(info + BN_AXIS + k, (r.next_u32() % 8) as u8);
+            }
+            for k in 0..4 {
+                let v = if k == 3 {
+                    pick(r, &[0, 1.0f32.to_bits(), 0.5f32.to_bits()])
+                } else {
+                    rf(r)
+                };
+                put32(c, info + BN_SCALE + 4 * k, v);
+            }
+        }
+        for i in 0..16 {
+            put32(c, SCURVES + 4 * i, r.next_u32() % 64);
+        }
+        for i in 0..8 {
+            put32(c, IDENTITY_XF + 4 * i, rf(r));
+        }
+        for i in 0..4 {
+            put32(c, ROOT_ORIGIN + 4 * i, rf(r));
+        }
+        fill(c, r, OUT, 8);
+        let part = pick(r, &[0, 1, 2, 3, 7]);
+        args(c, &[OUT, MODEL, ST, part]);
+    }
+
+    /// No channel for the part (the identity), a channel found first and later; a root and a
+    /// non-root bone; the alt flag off and on (scale, axis remap, a direction and a point
+    /// position); all eight axis selectors; quaternion components below and above one.
+    #[test]
+    fn sample_part_transform_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_0030ecd8__generated);
+        store_v0!(t, a_sample_part_transform);
+        run(o, t, 0x0030_ecd8, &|c, r, _| {
+            fill(c, r, MODEL, 0x58);
+            sample_part_fix(c, r);
+        });
+    }
+
+    // --- The renderers. ------------------------------------------------------------------------
+
+    /// A model with `NUM_BONES` bones and four parts, each with four LODs of references (parts
+    /// with a null part pointer included), the render context with its vtable (`draw` is the
+    /// pass's draw slot), and the first-use flag random.
+    fn render_fix(c: &mut Cpu, r: &mut Rng, draw: u32, once: u32) {
+        fill(c, r, MODEL, 0x58);
+        put32(c, MODEL + AM_NUM_BONES, pick(r, &[0, 1, 3, 0xffff_ffff]));
+        put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3, 4, 0xffff_ffff]));
+        put32(c, MODEL + AM_PARTS, PARTS);
+        put32(c, MODEL + AM_ALLOW_VARIANCE, pick(r, &[0, 1]));
+        put32(c, MODEL + AM_SKEL, MATS_A);
+        put32(c, MODEL + AM_SKEL_SCALED, MATS_B);
+        put32(c, MODEL + AM_INV_DEFAULT, MATS_C);
+        for i in 0..0x30 {
+            put32(c, MATS_A + 4 * i, rf(r));
+            put32(c, MATS_B + 4 * i, rf(r));
+            put32(c, MATS_C + 4 * i, rf(r));
+        }
+        put32(c, MODEL + AM_SCALE_Y, rf(r));
+        for p in 0..4 {
+            let e = PARTS + p * P_SIZE;
+            fill(c, r, e, 22);
+            put32(c, e + P_ID, pick(r, &[0, 1, 2, 3]));
+            put32(c, e + P_REF_INDEX, pick(r, &[0, 1, 2, 3]));
+            for k in 0..4 {
+                let refs = REFS + (p * 4 + k) * 0x40;
+                put32(c, e + P_LODS + 8 * k, pick(r, &[0, 1, 1]));
+                put32(c, e + P_LODS + 8 * k + 4, refs);
+                for q in 0..4 {
+                    let lr = refs + q * 0x10;
+                    put32(c, lr + LR_PART, pick(r, &[0, DATA + 0x8000, DATA + 0x8100]));
+                    put32(c, lr + LR_DATA, r.next_u32());
+                    put32(c, lr + LR_ENTRIES, r.next_u32() % 8);
+                    put32(c, lr + LR_TABLE, r.next_u32());
+                }
+            }
+        }
+        put32(c, GAME_GP + CTX_PTR, CTX);
+        put32(c, CTX + CTX_VTABLE, VTAB);
+        for (i, slot) in [VT_MATRICES, draw].into_iter().enumerate() {
+            let delta = pick(r, &[0, 0x20, 0x40]);
+            c.bus.write16(VTAB + slot, delta as u16);
+            put32(c, VTAB + slot + 4, FAKE + 0x10 * i as u32);
+        }
+        put32(c, GAME_GP + once, pick(r, &[0, 1]));
+        let lod = r.next_u32() % 4;
+        args(c, &[MODEL, lod, r.next_u32(), r.next_u32()]);
+    }
+
+    /// Bones none, one and several (and a negative count); parts none, some and a negative
+    /// count; per-part references and one matrix fill per LOD; unused LODs, null references,
+    /// the board part id and the other ids; the first-use flag set and clear.
+    #[test]
+    fn render_boundary() {
+        run(
+            ssx3_ee::s10::f_00310640__generated,
+            a_render,
+            0x0031_0640,
+            &|c, r, _| render_fix(c, r, VT_DRAW, 0x2858),
+        );
+    }
+
+    /// As `render`, with the shadow pass's table, array and draw slot, and the ids 1 and 2.
+    #[test]
+    fn render_shadow_boundary() {
+        run(
+            ssx3_ee::s10::f_00310948__generated,
+            a_render_shadow,
+            0x0031_0948,
+            &|c, r, _| render_fix(c, r, VT_DRAW_SHADOW, 0x285c),
+        );
+    }
+
+    // --- List 2. -------------------------------------------------------------------------------
+
+    macro_rules! store_v0_64 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RES, v);
+            }
+        };
+    }
+
+    /// The `operator new` fake's call counter.
+    const NEW_N: u32 = DATA + 0x5008;
+    /// The pack the `FILE_loadpack` fake hands out.
+    const PACK: u32 = DATA + 0x2400;
+    /// A part header, the chunk owners, the bone name records, the name strings, the hot spots
+    /// and the scaled bone matrices.
+    const HDR: u32 = DATA + 0x1800;
+    const OWN: u32 = DATA + 0x1400;
+    const NAMES: u32 = DATA + 0x7000;
+    const TOK: u32 = DATA + 0x6800;
+    const HS: u32 = DATA + 0x1400;
+    const SK: u32 = DATA + 0x1000;
+
+    // `operator new`: a block of the test heap by call index (nothing is written into it by the
+    // fake; the typed side and the old body see the same pointers).
+    gated!(fake_new, ssx3_ee::s10::f_00317e30__generated, |c| {
+        let n = c.bus.read32(NEW_N);
+        c.bus.write32(NEW_N, n + 1);
+        answer(c, DATA + 0xa000 + n * 0x400)
+    });
+    gated!(fake_mem_fill, ssx3_ee::s14::f_003e6448__generated, |c| {
+        answer(c, 0)
+    });
+    gated!(fake_load_pack, ssx3_ee::s14::f_003e22f0__generated, |c| {
+        answer(c, PACK)
+    });
+
+    /// [`arm`] and the fakes of list 2.
+    fn arm2(c: &mut Cpu) {
+        arm(c);
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 3] = [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                fake_new,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
+                fake_mem_fill,
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E22F0),
+                fake_load_pack,
+            ),
+        ];
+        for (slot, f) in slots {
+            hook(slot, f, prev_cell(f));
+        }
+        c.bus.write32(NEW_N, 0);
+    }
+
+    fn put_str(c: &mut Cpu, a: u32, s: &[u8]) {
+        for (i, b) in s.iter().enumerate() {
+            c.bus.write8(a + i as u32, *b);
+        }
+        c.bus.write8(a + s.len() as u32, 0);
+    }
+
+    /// One word per call to `RiderModel_AddModelRef`: the count is 0, 1, several or large.
+    #[test]
+    fn add_model_ref_boundary() {
+        run(
+            ssx3_ee::s10::f_0030db70__generated,
+            a_add_model_ref,
+            0x0030_db70,
+            &|c, r, _| {
+                fill(c, r, MODEL, 0x58);
+                put32(c, MODEL + AM_NUM_TEXTURE_FILES, pick(r, &[0, 1, 5, 40]));
+                args(c, &[MODEL, r.next_u32()]);
+            },
+        );
+    }
+
+    /// No, one and several parts; the id of the header (a signed byte, negative too) found in
+    /// the model (an existing part: each LOD, each reference slot) or not (a new part: four
+    /// allocations and fills, the fields from the header, the count).
+    #[test]
+    fn load_variant_boundary() {
+        run(
+            ssx3_ee::s10::f_0030d8b8__generated,
+            a_load_variant,
+            0x0030_d8b8,
+            &|c, r, _| {
+                arm2(c);
+                fill(c, r, MODEL, 0x58);
+                put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3]));
+                put32(c, MODEL + AM_NUM_LOD_REFS, pick(r, &[1, 2, 4]));
+                put32(c, MODEL + AM_PARTS, PARTS);
+                for p in 0..3 {
+                    let e = PARTS + p * P_SIZE;
+                    fill(c, r, e, 22);
+                    put32(c, e + P_ID, pick(r, &[0, 1, 2, 3, 0xffff_ffff]));
+                    for k in 0..4 {
+                        put32(c, e + P_LODS + 8 * k + 4, REFS + (p * 4 + k) * 0x40);
+                    }
+                }
+                fill(c, r, HDR, 0x18);
+                c.bus.write8(HDR + 0x52, pick(r, &[0, 1, 2, 3, 0xff]) as u8);
+                let (lod, index) = (r.next_u32() % 4, r.next_u32() % 4);
+                args(c, &[MODEL, lod, HDR, index]);
+            },
+        );
+    }
+
+    /// The model of the name lookups: three parts of bone name records ("a", "b", "c", "ab"), the
+    /// part index table (`neg`: unmapped parts too), the maximum, the morph channel and the
+    /// counts (0, 1, several and negative).
+    fn bone_names_fix(c: &mut Cpu, r: &mut Rng, neg: bool) {
+        const RECS: [&[u8]; 4] = [b"a", b"b", b"c", b"ab"];
+        fill(c, r, MODEL, 0x58);
+        put32(c, MODEL + AM_PARTS, PARTS);
+        put32(c, MODEL + AM_PART_INDEX, PIDX);
+        put32(
+            c,
+            MODEL + AM_MAX_PART_INDEX,
+            pick(r, &[0xffff_ffff, 2, 9, 9, 9]),
+        );
+        put32(c, MODEL + AM_NUM_BONES, pick(r, &[0, 3, 40, 63]));
+        for i in 0..10 {
+            let v = if neg {
+                pick(r, &[0xffff_ffff, 0, 1, 2, 0, 1, 2])
+            } else {
+                pick(r, &[0, 1, 2])
+            };
+            put32(c, PIDX + 4 * i, v);
+        }
+        for p in 0..3 {
+            let e = PARTS + p * P_SIZE;
+            fill(c, r, e, 22);
+            put32(c, e + P_FIRST_BONE, r.next_u32() % 5);
+            put32(c, e + P_MORPH, pick(r, &[0xffff_ffff, 0, 1, 5]));
+            put32(c, e + P_BONE_NAMES, NAMES + p * 0x400);
+            put32(c, e + P_NUM_BONES, pick(r, &[0, 1, 3, 5, 5, 0xffff_ffff]));
+            for j in 0..5 {
+                let rec = NAMES + p * 0x400 + j * BONE_NAME_SIZE;
+                let s = RECS[(r.next_u32() % 4) as usize];
+                put_str(c, rec, s);
+            }
+        }
+        put_str(c, STR_MORPH, b"morph");
+    }
+
+    /// A name among the records of the parts (the first, a later one, none; "ab" is not "a"),
+    /// parts through the table.
+    #[test]
+    fn find_bone_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00310c48__generated);
+        store_v0!(t, a_find_bone);
+        run(o, t, 0x0031_0c48, &|c, r, _| {
+            bone_names_fix(c, r, false);
+            let name: &[u8] =
+                [b"a" as &[u8], b"b", b"c", b"ab", b"zz"][(r.next_u32() % 5) as usize];
+            put_str(c, TOK, name);
+            let part = r.next_u32() % 10;
+            args(c, &[MODEL, part, TOK]);
+        });
+    }
+
+    /// A part past the maximum, without a table entry (negative index); no names, one and
+    /// several, with a trailing comma and an empty token between commas; names that are a
+    /// prefix of "morph" (with and without a morph channel), bone names that match exactly and
+    /// only by prefix, unknown names.
+    #[test]
+    fn get_bone_mask_boundary() {
+        store_v0_64!(o, ssx3_ee::s10::f_00310ce8__generated);
+        store_v0_64!(t, a_get_bone_mask);
+        run(o, t, 0x0031_0ce8, &|c, r, _| {
+            bone_names_fix(c, r, true);
+            const TOKENS: [&str; 8] = ["a", "b", "c", "morph", "mor", "ab", "zz", ""];
+            let count = r.next_u32() % 5;
+            let mut s = String::new();
+            for i in 0..count {
+                if i > 0 {
+                    s.push(',');
+                }
+                s.push_str(TOKENS[(r.next_u32() % 8) as usize]);
+            }
+            if r.next_u32() % 4 == 0 {
+                s.push(',');
+            }
+            put_str(c, TOK, s.as_bytes());
+            let part = r.next_u32() % 10;
+            args(c, &[MODEL, part, TOK]);
+        });
+    }
+
+    /// The first and a later cache, the head table random before: the block and the 20 nodes
+    /// (each with a curve array), the ring closed and the head set; no and many curves.
+    #[test]
+    fn alloc_chan_cache_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00310f18__generated);
+        store_v0!(t, a_alloc_chan_cache);
+        run(o, t, 0x0031_0f18, &|c, r, _| {
+            arm2(c);
+            fill(c, r, CHAN_CACHE, 96);
+            let part = pick(r, &[0, 1, 5, 47]);
+            args(c, &[part, pick(r, &[0, 1, 3, 100])]);
+        });
+    }
+
+    /// A mix of empty and existing caches (some nodes without an owner or without a curve
+    /// array); `flags` with and without the delete bit. (The table is never empty after the
+    /// nodes: only a callee could clear it.)
+    #[test]
+    fn free_chan_caches_boundary() {
+        run(
+            ssx3_ee::s10::f_00311110__generated,
+            a_free_chan_caches,
+            0x0031_1110,
+            &|c, r, _| {
+                arm(c);
+                fill(c, r, OWN, 6);
+                for i in 0..CHAN_CACHE_WORDS {
+                    let pool = DATA + 0x10000 + i * 0x300;
+                    let live = r.next_u32() % 3 != 0;
+                    put32(c, CHAN_CACHE + 4 * i, if live { pool } else { 0 });
+                    put32(c, CHAN_CACHE_LRU + 4 * i, r.next_u32());
+                    if live {
+                        for n in 0..CHAN_CACHE_NODES {
+                            let node = pool + n * CN_SIZE;
+                            put32(c, node, pick(r, &[0, OWN, OWN + 8, OWN + 16]));
+                            put32(
+                                c,
+                                node + CN_ACCESS,
+                                pick(r, &[0, DATA + 0x500, DATA + 0x600]),
+                            );
+                        }
+                    }
+                }
+                args(c, &[DATA + 0x2000, r.next_u32() % 4]);
+            },
+        );
+    }
+
+    fn adf_archive(c: &mut Cpu, r: &mut Rng, src: u32) {
+        put32(c, src + 4, r.next_u32() % 0x4000);
+        put32(c, src + 8, r.next_u32() % 0x4000);
+        put32(c, src + 0xc, r.next_u32() % 0x4000);
+    }
+
+    /// The data cleared and the sections published (`SetData` runs for real).
+    #[test]
+    fn cadf_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00311220__generated);
+        store_v0!(t, a_cadf_ctor);
+        run(o, t, 0x0031_1220, &|c, r, _| {
+            let this = DATA + 0x300;
+            let src = DATA + 0x400;
+            fill(c, r, this, 8);
+            adf_archive(c, r, src);
+            args(c, &[this, src]);
+        });
+    }
+
+    /// The pack from the loader, kept as the data and published (`SetData` runs for real).
+    #[test]
+    fn adf_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00311250__generated);
+        store_v0!(t, a_adf_ctor);
+        run(o, t, 0x0031_1250, &|c, r, _| {
+            arm2(c);
+            let this = DATA + 0x300;
+            fill(c, r, this, 8);
+            adf_archive(c, r, PACK);
+            args(c, &[this, r.next_u32()]);
+        });
+    }
+
+    /// No, one and several parts (a negative count); the id found in the first or a later part,
+    /// or in none (the origin); hot spots and bone indexes; random matrices.
+    #[test]
+    fn get_part_point_world_boundary() {
+        store_v0!(o, ssx3_ee::s10::f_00310458__generated);
+        store_v0!(t, a_get_part_point_world);
+        run(o, t, 0x0031_0458, &|c, r, _| {
+            fill(c, r, MODEL, 0x58);
+            put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3, 4, 0xffff_ffff]));
+            put32(c, MODEL + AM_PARTS, PARTS);
+            put32(c, MODEL + AM_SKEL_SCALED, SK);
+            for p in 0..4 {
+                let e = PARTS + p * P_SIZE;
+                fill(c, r, e, 22);
+                put32(c, e + P_ID, pick(r, &[0, 1, 2, 3]));
+                put32(c, e + P_FIRST_BONE, r.next_u32() % 3);
+                put32(c, e + P_HOT_SPOTS, HS + p * 0x40);
+                for s in 0..4 {
+                    let h = HS + p * 0x40 + s * 16;
+                    for k in 0..3 {
+                        let v = rf(r);
+                        put32(c, h + 4 * k, v);
+                    }
+                    put32(c, h + HOT_SPOT_BONE, r.next_u32() % 3);
+                }
+            }
+            for i in 0..8 * 16 {
+                let v = rf(r);
+                put32(c, SK + 4 * i, v);
+            }
+            for i in 0..4 {
+                let v = rf(r);
+                put32(c, ROOT_ORIGIN + 4 * i, v);
+            }
+            fill(c, r, OUT, 4);
+            let id = pick(r, &[0, 1, 2, 3, 7]);
+            args(c, &[OUT, MODEL, id, r.next_u32() % 4]);
+        });
+    }
+}

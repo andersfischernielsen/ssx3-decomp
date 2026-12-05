@@ -1,0 +1,2668 @@
+//! `src/replay/frameptr.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
+//! `list-n6-replay-frameptr-1`): the replay stream's buffer and cursor, its object and node
+//! references, and the replay camera helpers.
+//!
+//! State stays in guest RAM where the register-level code still reads it, through named offsets.
+//! A replay stream (`ReplayStream`, vtable at `+0x0`) has its buffer begin at `+0x4`, end at
+//! `+0x8`, cursor at `+0xc` and size / write cursor at `+0x10`; the replay (`Replay`) has its
+//! stream count at `+0x8`, the stream size at `+0x14`, the streams (0x38 bytes each) from
+//! `+0x2c`, the snapshot lists at `+0x3b0` and `+0x3bc`, the camera indices at `+0x630` and
+//! `+0x634`. The riders come from `SSXApp->Game->World`: a count and an inline array of rider
+//! pointers.
+//!
+//! Calls into code that is still register-level (the stream methods of other units, the camera
+//! triggers, `operator new`, `EA_MemFree`, the handle resolver) and the stream's virtual calls are
+//! `gcall`s / `gvcall`s by address, so the call logs match the old bodies'. The same unit's own
+//! functions called by the old bodies (`ReplayStream_AllocBuffer`, `Replay_ApplyCamera`, ...) are
+//! `gcall`s too, until the old bodies are deleted.
+//!
+//! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames, and
+//! the stale argument registers the old bodies pass on to callees that take fewer arguments (the
+//! callees take what is passed here).
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, gvcall, Unwound};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+use ssx3_game_base::tick;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+const REPLAY_STREAM_CTOR: u32 = 0x0026_e8e0;
+const WORLD_STATE_STREAM_RESET: u32 = 0x0026_d628;
+const REPLAY_STREAM_ALLOC_BUFFER: u32 = 0x0026_e908;
+const REPLAY_STREAM_FREE_BUFFER: u32 = 0x0026_e968;
+const REPLAY_SET_STATE: u32 = 0x0026_f4a0;
+const REPLAY_RESET: u32 = 0x0026_f228;
+const SNAPSHOT_LIST_CLEAR: u32 = 0x0026_e5c0;
+const REPLAY_APPLY_CAMERA: u32 = 0x0026_edd8;
+/// `operator new(size, tag, 0, 0)`.
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+/// `EA_MemCopy(dst, src, n)` (the stream write).
+const REPLAY_STREAM_WRITE: u32 = 0x003e_6574;
+/// `InstancesMan_ResolveHandle(manager, id)`.
+const RESOLVE_HANDLE: u32 = 0x0035_12c0;
+const CAMERA_TRIGGER_MAN_UPDATE_MASK1: u32 = 0x0016_d1d8;
+const CAMERA_TRIGGER_MAN_SET_IN_GAME_TRIGGERS: u32 = 0x0016_d1b8;
+/// `ChaseCamController_BeginScriptCamera(camera_owner, camera)`.
+const CAMERA_BEGIN_SCRIPT: u32 = 0x0016_1fa0;
+const CAMERA_SET_OWNER: u32 = 0x0016_1f50;
+/// `GameCamera_SetController(rider, 2)`.
+const RIDER_SET_INPUT_ENABLED: u32 = 0x0015_dfd8;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+/// `SSXApp` pointer (`gp - 0x848`): its `Game` at `+0x84`, the game's rider list at `+0x84` of
+/// that (`{ int count; Rider* riders[]; }`, the pointers inline from `+4`) and the instance
+/// manager at `+0x88` of the game.
+const SSX_APP: u32 = 0x004a_28a8;
+const APP_GAME: u32 = 0x84;
+const GAME_RIDERS: u32 = 0x84;
+const GAME_INSTANCES: u32 = 0x88;
+const RIDERS_COUNT: u32 = 0x0;
+const RIDERS_ARRAY: u32 = 0x4;
+/// `gp + 0x16c8`: the handle tables.
+const HANDLE_TABLES: u32 = 0x004a_47b8;
+/// The camera trigger manager (`0x4c5830`).
+const CAMERA_TRIGGER_MAN: u32 = 0x004c_5830;
+/// The nine replay cameras (`kReplayCameras`).
+const REPLAY_CAMERAS: u32 = 0x0044_5438;
+const CAMERA_COUNT: i32 = 9;
+/// The vtable of `WorldStateStream`, and the allocation tag of the stream buffer.
+const WORLD_STATE_STREAM_VTABLE: u32 = 0x0048_1850;
+const STREAM_BUFFER_TAG: u32 = 0x0048_1730;
+
+// A `ReplayStream`.
+const RS_BEGIN: u32 = 0x4;
+const RS_END: u32 = 0x8;
+const RS_CURSOR: u32 = 0xc;
+const RS_SIZE: u32 = 0x10;
+/// The vtable slots (`{ i16 delta; i16; u32 fn }`): the read at `+0x10` (slot 2), the write at
+/// `+0x8` (slot 1).
+const VT_READ: u32 = 2;
+const VT_WRITE: u32 = 1;
+
+// A `Replay`.
+const R_STATE: u32 = 0x0;
+const R_STREAM_COUNT: u32 = 0x8;
+const R_STREAM_SIZE: u32 = 0x14;
+const R_STREAM_PERSIST: u32 = 0x18;
+const R_STREAMS: u32 = 0x2c;
+const R_STREAM_STRIDE: u32 = 0x38;
+const R_LIST_A: u32 = 0x3b0;
+const R_LIST_B: u32 = 0x3bc;
+const R_CAMERA: u32 = 0x630;
+const R_INSTANT_CAMERA: u32 = 0x634;
+
+/// An object (`+0x78`: its id, `+0x8`: its type).
+const OBJ_ID: u32 = 0x78;
+const OBJ_TYPE: u32 = 0x8;
+/// A node reference (`+0x18`: the object it points at).
+const NODE_OBJECT: u32 = 0x18;
+/// A rider (`+0xa8`: its camera).
+const RIDER_CAMERA: u32 = 0xa8;
+
+/// `Replay_Init`: the streams' size (`0x14000`), the number of streams, and the state they start in.
+const STREAM_SIZE: u32 = 0x1_4000;
+const STREAM_TOTAL: u32 = 0xc_9800;
+const STATE_RESETTING: u32 = 10;
+const STATE_AFTER_10: u32 = 11;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
+/// fills); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+/// `SSXApp->Game->riders`.
+fn riders(c: &mut Cpu) -> u32 {
+    let app = rd32(c, SSX_APP);
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    rd32(c, game.wrapping_add(GAME_RIDERS))
+}
+
+// --- Functions. --------------------------------------------------------------------------------
+
+/// `WorldStateStream* WorldStateStream_ctor(this)` (0x26d5e8): the replay stream's constructor,
+/// the `WorldStateStream` vtable, an empty stream. Returns `this`.
+pub fn world_state_stream_ctor(c: &mut Cpu, this: u32) -> R<u32> {
+    gcall(c, REPLAY_STREAM_CTOR, [this])?;
+    wr32(c, this, WORLD_STATE_STREAM_VTABLE);
+    gcall(c, WORLD_STATE_STREAM_RESET, [this])?;
+    Ok(this)
+}
+
+/// `void ReplayStream_AllocBuffer(this, size)` (0x26e908): allocate the buffer and point the
+/// begin, end and cursor at it; the write cursor is cleared.
+pub fn replay_stream_alloc_buffer(c: &mut Cpu, this: u32, size: u32) -> R<()> {
+    let buf = gcall(c, OPERATOR_NEW_NAMED, [size, STREAM_BUFFER_TAG, 0, 0])?;
+    wr32(c, this + RS_SIZE, 0);
+    wr32(c, this + RS_CURSOR, buf);
+    wr32(c, this + RS_BEGIN, buf);
+    wr32(c, this + RS_END, buf);
+    Ok(())
+}
+
+/// `u32 ReplayStream_SetBuffer(this, buf, len)` (0x26e950): the begin, cursor and size, the end
+/// at `buf + len`. Returns the end.
+pub fn replay_stream_set_buffer(c: &mut Cpu, this: u32, buf: u32, len: u32) -> u32 {
+    let end = buf.wrapping_add(len);
+    wr32(c, this + RS_SIZE, len);
+    wr32(c, this + RS_END, end);
+    wr32(c, this + RS_CURSOR, buf);
+    wr32(c, this + RS_BEGIN, buf);
+    end
+}
+
+/// `void ReplayStream_FreeBuffer(this)` (0x26e968): free the buffer (if there is one) and clear
+/// the block fields.
+pub fn replay_stream_free_buffer(c: &mut Cpu, this: u32) -> R<()> {
+    let buf = rd32(c, this + RS_BEGIN);
+    if buf != 0 {
+        gcall(c, EA_MEM_FREE, [buf])?;
+    }
+    wr32(c, this + RS_SIZE, 0);
+    wr32(c, this + RS_BEGIN, 0);
+    wr32(c, this + RS_END, 0);
+    wr32(c, this + RS_CURSOR, 0);
+    Ok(())
+}
+
+/// `u32 ReplayStream_RewindRead(this)` (0x26e9b0): the cursor back to the begin. Returns the begin.
+pub fn replay_stream_rewind_read(c: &mut Cpu, this: u32) -> u32 {
+    let begin = rd32(c, this + RS_BEGIN);
+    wr32(c, this + RS_CURSOR, begin);
+    begin
+}
+
+/// `u32 ReplayStream_Read(this, dst, n)` (0x26ea20): copy `n` bytes from the cursor to `dst` and
+/// advance the cursor. Returns the new cursor.
+pub fn replay_stream_read(c: &mut Cpu, this: u32, dst: u32, n: u32) -> R<u32> {
+    let cursor = rd32(c, this + RS_CURSOR);
+    gcall(c, REPLAY_STREAM_WRITE, [dst, cursor, n])?;
+    let cursor = rd32(c, this + RS_CURSOR).wrapping_add(n);
+    wr32(c, this + RS_CURSOR, cursor);
+    Ok(cursor)
+}
+
+/// `int ReplayStream_PeekInt(this)` (0x26ea68): read the next four bytes through the stream's
+/// virtual read, restore the cursor, and return the (signed) 16-bit id of the header.
+pub fn replay_stream_peek_int(c: &mut Cpu, this: u32) -> R<u32> {
+    let cursor = rd32(c, this + RS_CURSOR);
+    framed(c, 0x40, |c, hdr| {
+        gvcall(c, this, 0, VT_READ, &[hdr, 4])?;
+        wr32(c, this + RS_CURSOR, cursor);
+        Ok(c.lh(hdr) as u32)
+    })
+}
+
+/// `void* ReplayStream_ReadObjectRef(this)` (0x26eb48): read a 32-bit reference and resolve it:
+/// -1 is none; else the instance manager's resolver, else the two-level handle tables
+/// (`tables[id & 0xff]->+0x1c[id >> 8] >> 8 << 2`, or none).
+pub fn replay_stream_read_object_ref(c: &mut Cpu, this: u32) -> R<u32> {
+    framed(c, 0x30, |c, buf| {
+        wr32(c, buf, 0xffff_ffff);
+        gvcall(c, this, 0, VT_READ, &[buf, 4])?;
+        let id = rd32(c, buf);
+        if id == 0xffff_ffff {
+            return Ok(0);
+        }
+        let app = rd32(c, SSX_APP);
+        let game = rd32(c, app.wrapping_add(APP_GAME));
+        let manager = rd32(c, game.wrapping_add(GAME_INSTANCES));
+        let found = gcall(c, RESOLVE_HANDLE, [manager, id])?;
+        if found != 0 {
+            return Ok(found);
+        }
+        let tables = rd32(c, HANDLE_TABLES);
+        let tables = rd32(c, tables);
+        let row = rd32(c, tables.wrapping_add(8));
+        let row = rd32(c, row.wrapping_add((id & 0xff) << 2));
+        if row == 0 {
+            return Ok(0);
+        }
+        let column = rd32(c, row.wrapping_add(0x1c));
+        let entry = rd32(c, column.wrapping_add((id >> 8) << 2));
+        Ok(if entry >> 8 != 0 {
+            (entry >> 8) << 2
+        } else {
+            0
+        })
+    })
+}
+
+/// `void ReplayStream_WriteObjectRef(out, obj)` (0x26ecd8): write the object's id (or -1) as four
+/// bytes through the stream's virtual write.
+pub fn replay_stream_write_object_ref(c: &mut Cpu, out: u32, obj: u32) -> R<()> {
+    framed(c, 0x20, |c, buf| {
+        let id = if obj == 0 {
+            0xffff_ffff
+        } else {
+            rd32(c, obj + OBJ_ID)
+        };
+        wr32(c, buf, id);
+        gvcall(c, out, 0, VT_WRITE, &[buf, 4])?;
+        Ok(())
+    })
+}
+
+/// `void ReplayStream_WriteNodeRef(out, node)` (0x26ed28): write `{ u32 id; u16 type; }` (the
+/// object's id and type, or -1 and 0 for a node that points at none) through the virtual write.
+pub fn replay_stream_write_node_ref(c: &mut Cpu, out: u32, node: u32) -> R<()> {
+    framed(c, 0x20, |c, rec| {
+        wr32(c, rec, 0xffff_ffff);
+        let obj = rd32(c, node + NODE_OBJECT);
+        if obj == 0 {
+            c.sh(rec + 4, 0);
+        } else {
+            let id = rd32(c, obj + OBJ_ID);
+            wr32(c, rec, id);
+            let ty = c.lhu(obj + OBJ_TYPE);
+            c.sh(rec + 4, ty);
+        }
+        gvcall(c, out, 0, VT_WRITE, &[rec, 8])?;
+        Ok(())
+    })
+}
+
+/// `Replay_SnapshotEmptyHookA` (0x26ed88): empty.
+fn snapshot_empty_hook_a() {}
+
+/// `void Replay_NextCamera(this)` (0x26ed98): step the camera index through the nine cameras and
+/// apply it.
+pub fn replay_next_camera(c: &mut Cpu, this: u32) -> R<()> {
+    let index = (rd32(c, this + R_CAMERA) as i32).wrapping_add(1) % CAMERA_COUNT;
+    wr32(c, this + R_CAMERA, index as u32);
+    gcall(c, REPLAY_APPLY_CAMERA, [this])?;
+    Ok(())
+}
+
+/// `void Replay_ApplyCamera(this)` (0x26edd8): give every rider the replay camera of the current
+/// index.
+pub fn replay_apply_camera(c: &mut Cpu, this: u32) -> R<()> {
+    let list = riders(c);
+    let count = rd32(c, list + RIDERS_COUNT) as i32;
+    if count <= 0 {
+        return Ok(());
+    }
+    for i in 0..count as u32 {
+        let rider = rd32(c, list + RIDERS_ARRAY + 4 * i);
+        let index = rd32(c, this + R_CAMERA);
+        let camera = rd32(c, REPLAY_CAMERAS.wrapping_add(index << 2));
+        let owner = rd32(c, rider + RIDER_CAMERA);
+        gcall(c, CAMERA_BEGIN_SCRIPT, [owner, camera])?;
+    }
+    Ok(())
+}
+
+/// `void Replay_EnableReplayCameras(this)` (0x26ee68): refresh the camera triggers, apply the
+/// replay camera.
+pub fn replay_enable_replay_cameras(c: &mut Cpu, this: u32) -> R<()> {
+    gcall(c, CAMERA_TRIGGER_MAN_UPDATE_MASK1, [CAMERA_TRIGGER_MAN])?;
+    gcall(c, REPLAY_APPLY_CAMERA, [this])?;
+    Ok(())
+}
+
+/// `void Replay_RestoreGameCameras(this)` (0x26eea0): the in-game camera triggers again, every
+/// rider's camera back to the game, the replay's camera index cleared.
+pub fn replay_restore_game_cameras(c: &mut Cpu, this: u32) -> R<()> {
+    gcall(
+        c,
+        CAMERA_TRIGGER_MAN_SET_IN_GAME_TRIGGERS,
+        [CAMERA_TRIGGER_MAN],
+    )?;
+    let list = riders(c);
+    let count = rd32(c, list + RIDERS_COUNT) as i32;
+    if count > 0 {
+        for i in 0..count as u32 {
+            let rider = rd32(c, list + RIDERS_ARRAY + 4 * i);
+            let camera = rd32(c, rider + RIDER_CAMERA);
+            gcall(c, RIDER_SET_INPUT_ENABLED, [rider, 2])?;
+            gcall(c, CAMERA_SET_OWNER, [camera])?;
+        }
+    }
+    wr32(c, this + R_CAMERA, 0);
+    Ok(())
+}
+
+/// `void Replay_EnableInstantReplayCameras(this)` (0x26ef30): refresh the camera triggers and
+/// step the instant-replay camera index through the nine cameras.
+pub fn replay_enable_instant_replay_cameras(c: &mut Cpu, this: u32) -> R<()> {
+    gcall(c, CAMERA_TRIGGER_MAN_UPDATE_MASK1, [CAMERA_TRIGGER_MAN])?;
+    let index = (rd32(c, this + R_INSTANT_CAMERA) as i32).wrapping_add(1) % CAMERA_COUNT;
+    wr32(c, this + R_INSTANT_CAMERA, index as u32);
+    Ok(())
+}
+
+/// `void Replay_RestoreInstantReplayCameras(void)` (0x26ef80): the in-game camera triggers again,
+/// the first rider's camera controller restored.
+pub fn replay_restore_instant_replay_cameras(c: &mut Cpu) -> R<()> {
+    gcall(
+        c,
+        CAMERA_TRIGGER_MAN_SET_IN_GAME_TRIGGERS,
+        [CAMERA_TRIGGER_MAN],
+    )?;
+    let list = riders(c);
+    let first = rd32(c, list + RIDERS_ARRAY);
+    gcall(c, RIDER_SET_INPUT_ENABLED, [first, 2])?;
+    Ok(())
+}
+
+/// `void Replay_Init(this)` (0x26f180): size the streams, allocate each one's buffer, then reset
+/// the replay (state 10).
+pub fn replay_init(c: &mut Cpu, this: u32) -> R<()> {
+    let count = STREAM_TOTAL as i32 / STREAM_SIZE as i32;
+    wr32(c, this + R_STREAM_SIZE, STREAM_SIZE);
+    wr32(c, this + R_STREAM_PERSIST, 0);
+    wr32(c, this + R_STREAM_COUNT, count as u32);
+    let mut stream = this + R_STREAMS;
+    let mut i: i32 = 0;
+    loop {
+        let size = rd32(c, this + R_STREAM_SIZE);
+        gcall(c, REPLAY_STREAM_ALLOC_BUFFER, [stream, size])?;
+        i = i.wrapping_add(1);
+        stream = stream.wrapping_add(R_STREAM_STRIDE);
+        if i >= rd32(c, this + R_STREAM_COUNT) as i32 {
+            break;
+        }
+    }
+    gcall(c, REPLAY_SET_STATE, [this, STATE_RESETTING])?;
+    gcall(c, REPLAY_RESET, [this])?;
+    Ok(())
+}
+
+/// `void Replay_FreeBuffers(this)` (0x26f428): free every stream's buffer and clear both
+/// snapshot lists.
+pub fn replay_free_buffers(c: &mut Cpu, this: u32) -> R<()> {
+    let count = rd32(c, this + R_STREAM_COUNT) as i32;
+    if count > 0 {
+        let mut stream = this + R_STREAMS;
+        let mut i: i32 = 0;
+        loop {
+            gcall(c, REPLAY_STREAM_FREE_BUFFER, [stream])?;
+            i = i.wrapping_add(1);
+            stream = stream.wrapping_add(R_STREAM_STRIDE);
+            if i >= rd32(c, this + R_STREAM_COUNT) as i32 {
+                break;
+            }
+        }
+    }
+    gcall(c, SNAPSHOT_LIST_CLEAR, [this + R_LIST_A])?;
+    gcall(c, SNAPSHOT_LIST_CLEAR, [this + R_LIST_B])?;
+    Ok(())
+}
+
+/// `void Replay_AdvanceFromState10(this)` (0x26f7b8): a replay in state 10 moves on to 11.
+pub fn replay_advance_from_state10(c: &mut Cpu, this: u32) -> R<()> {
+    let state = rd32(c, this + R_STATE);
+    if state == STATE_RESETTING {
+        gcall(c, REPLAY_SET_STATE, [this, STATE_AFTER_10])?;
+    }
+    Ok(())
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+/// Finish a function that made calls: put the result and the caller's return address back
+/// (nothing if a callee unwound).
+fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+macro_rules! adapter {
+    ($name:ident, |$c:ident| $call:expr) => {
+        fn $name($c: &mut Cpu) {
+            let ra = $c.g[RA][0];
+            let r: R<u32> = $call;
+            done($c, ra, r);
+        }
+    };
+}
+
+adapter!(a_world_state_stream_ctor, |c| {
+    let a = arg(c, 0);
+    world_state_stream_ctor(c, a)
+});
+adapter!(a_alloc_buffer, |c| {
+    let (a, b) = (arg(c, 0), arg(c, 1));
+    replay_stream_alloc_buffer(c, a, b).map(|_| 0)
+});
+adapter!(a_free_buffer, |c| {
+    let a = arg(c, 0);
+    replay_stream_free_buffer(c, a).map(|_| 0)
+});
+adapter!(a_read, |c| {
+    let (a, b, n) = (arg(c, 0), arg(c, 1), arg(c, 2));
+    replay_stream_read(c, a, b, n)
+});
+adapter!(a_peek_int, |c| {
+    let a = arg(c, 0);
+    replay_stream_peek_int(c, a)
+});
+adapter!(a_read_object_ref, |c| {
+    let a = arg(c, 0);
+    replay_stream_read_object_ref(c, a)
+});
+adapter!(a_write_object_ref, |c| {
+    let (a, b) = (arg(c, 0), arg(c, 1));
+    replay_stream_write_object_ref(c, a, b).map(|_| 0)
+});
+adapter!(a_write_node_ref, |c| {
+    let (a, b) = (arg(c, 0), arg(c, 1));
+    replay_stream_write_node_ref(c, a, b).map(|_| 0)
+});
+adapter!(a_next_camera, |c| {
+    let a = arg(c, 0);
+    replay_next_camera(c, a).map(|_| 0)
+});
+adapter!(a_apply_camera, |c| {
+    let a = arg(c, 0);
+    replay_apply_camera(c, a).map(|_| 0)
+});
+adapter!(a_enable_replay_cameras, |c| {
+    let a = arg(c, 0);
+    replay_enable_replay_cameras(c, a).map(|_| 0)
+});
+adapter!(a_restore_game_cameras, |c| {
+    let a = arg(c, 0);
+    replay_restore_game_cameras(c, a).map(|_| 0)
+});
+adapter!(a_enable_instant_replay_cameras, |c| {
+    let a = arg(c, 0);
+    replay_enable_instant_replay_cameras(c, a).map(|_| 0)
+});
+adapter!(a_restore_instant_replay_cameras, |c| {
+    replay_restore_instant_replay_cameras(c).map(|_| 0)
+});
+adapter!(a_init, |c| {
+    let a = arg(c, 0);
+    replay_init(c, a).map(|_| 0)
+});
+adapter!(a_free_buffers, |c| {
+    let a = arg(c, 0);
+    replay_free_buffers(c, a).map(|_| 0)
+});
+adapter!(a_advance_from_state10, |c| {
+    let a = arg(c, 0);
+    replay_advance_from_state10(c, a).map(|_| 0)
+});
+
+fn a_set_buffer(c: &mut Cpu) {
+    let r = replay_stream_set_buffer(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    set_ret(c, r);
+    ret(c);
+}
+
+fn a_rewind_read(c: &mut Cpu) {
+    let r = replay_stream_rewind_read(c, arg(c, 0));
+    set_ret(c, r);
+    ret(c);
+}
+
+fn a_snapshot_empty_hook_a(c: &mut Cpu) {
+    snapshot_empty_hook_a();
+    ret(c);
+}
+
+// --- List `list-n6-replay-frameptr-2`: the replay manager (`Replay`, `cReplay` of the reference). ---
+//
+// The manager's fields (C++ names, `include/replay/replay.h`): `State` +0x0, `SaveState` +0x4,
+// `MaxFrames` +0x8, `MaxPlayerHighlights` +0xc, `MaxChapters` +0x10, `SaveFrameTicks` +0x18,
+// `SkipFrameTicks` +0x1c, `SkipFrame` +0x20, `PadNum` +0x28, the frames (`ReplayStream`, 0x38 bytes)
+// from +0x2c, `FrameList` +0x3b0, `FreeFrameList` +0x3bc, `RecordTick` +0x3c8, `EndRecordTick`
+// +0x3cc, `SaveFrame` +0x3d0, `InstantReplayFrame` +0x3d4, `PlaybackTick` +0x484, `PlaybackFrame`
+// +0x488, `InputCache[2]` +0x48c, `Highlight[2]` +0x494 (0xb4 each), `NextFrame` +0x604, `Loaded`
+// +0x608, `EndReplay` +0x60c, `ReplayError` +0x610, `ShowError` +0x614, `Cmd` +0x618,
+// `AutoReplay` +0x61c, `InstantReplay` +0x620, `StartInstantReplay` +0x624, the camera indices at
+// +0x630 / +0x634.
+//
+// Every callee of the old bodies stays a `gcall` / `gvcall` by address (the typed functions of this
+// unit included, until the old bodies are deleted). Only the arguments the callee takes are passed:
+// the stale argument registers the old bodies hand on are not reproduced.
+
+const WORLD_STATE_STREAM_CTOR: u32 = 0x0026_d5e8;
+const SNAPSHOT_LIST_CTOR: u32 = 0x0026_e5a8;
+const SNAPSHOT_LIST_PUSH_BACK: u32 = 0x0026_e5d0;
+const HIGHLIGHT_SLOT_INIT: u32 = 0x0027_2288;
+const REPLAY_EMPTY_RESET_HOOK: u32 = 0x0026_f498;
+const REPLAY_END_PLAYBACK: u32 = 0x0026_f980;
+const REPLAY_FREE_BUFFERS: u32 = 0x0026_f428;
+const REPLAY_SAVE_RESUME_SNAPSHOT: u32 = 0x0026_f7f8;
+const REPLAY_BEGIN_PLAYBACK: u32 = 0x0026_f8a0;
+const REPLAY_HANDLE_INPUT: u32 = 0x0026_fb88;
+const REPLAY_PROCESS_COMMAND: u32 = 0x0026_fe50;
+const REPLAY_NEXT_CAMERA: u32 = 0x0026_ed98;
+const REPLAY_ENABLE_REPLAY_CAMERAS: u32 = 0x0026_ee68;
+const REPLAY_ENABLE_INSTANT_REPLAY_CAMERAS: u32 = 0x0026_ef30;
+const REPLAY_RECORD_SNAPSHOT: u32 = 0x0026_d760;
+const REPLAY_ADD_SNAPSHOT: u32 = 0x0026_d740;
+const REPLAY_RESTORE_SNAPSHOT: u32 = 0x0026_db88;
+const REPLAY_FREE_SNAPSHOT: u32 = 0x0027_0238;
+const REPLAY_PRUNE_SNAPSHOTS: u32 = 0x0027_0538;
+const REPLAY_CANCEL_INSTANT_REPLAY: u32 = 0x0027_0628;
+const REPLAY_END_INSTANT_REPLAY: u32 = 0x0027_0670;
+const REPLAY_CLEAR_ALL_HIGHLIGHTS: u32 = 0x0027_0e18;
+const REPLAY_SEEK_TO_SNAPSHOT: u32 = 0x0027_02f8;
+const REPLAY_SEEK_TO_END: u32 = 0x0027_0378;
+const REPLAY_STEP_FRAME: u32 = 0x0027_03f0;
+const REPLAY_FIND_SNAPSHOT: u32 = 0x0026_e448;
+const REPLAY_SEEK_NEXT_SNAPSHOT: u32 = 0x0026_e528;
+const REPLAY_SEEK_PREV_SNAPSHOT: u32 = 0x0026_e568;
+const REPLAY_CACHE_RESET: u32 = 0x0026_d168;
+const REPLAY_STREAM_REWIND_READ: u32 = 0x0026_e9b0;
+/// `HUFF_decode(src, 0, dst)`: returns the decoded size.
+const HUFF_DECODE: u32 = 0x002c_85a0;
+/// `EA_MemSet(dst, value, n)`.
+const EA_MEM_SET: u32 = 0x003e_6448;
+const OPERATOR_DELETE: u32 = 0x0031_7e50;
+/// `InputBinding_EvalBool(input, id)` and `InputBinding_EvalFloat(input, axis)`.
+const INPUT_EVAL_BOOL: u32 = 0x0032_0c48;
+const INPUT_EVAL_FLOAT: u32 = 0x0032_0bf0;
+/// `GameModule_EndReplayPlayback(game)`.
+const GAME_END_REPLAY_PLAYBACK: u32 = 0x0023_05c8;
+/// `GameViewMan_UpdateCameras(views)`.
+const GAME_VIEWS_UPDATE: u32 = 0x0022_e840;
+/// `ChaseCamController_ClearOverride(camera)`.
+const CHASE_CLEAR_OVERRIDE: u32 = 0x0016_20d0;
+const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+const AUDIO_ON_REPLAY_BEGIN: u32 = 0x0028_f200;
+
+/// `SSXApp +0xb0`: the input of each player (pointer array).
+const APP_INPUTS: u32 = 0xb0;
+/// `Game +0x48 -> +0x14`: the replay speed controller (else the one at `gp + 0x2968`).
+const GAME_SPEED_HOLDER: u32 = 0x48;
+const SPEED_HOLDER_CONTROLLER: u32 = 0x14;
+const SPEED_CONTROLLER_DEFAULT: u32 = 0x004a_5a58;
+/// `Game +0xc -> +0x7c`: the AI's number of players allocated.
+const GAME_AI: u32 = 0xc;
+const AI_PLAYERS_ALLOCATED: u32 = 0x7c;
+/// Vtable slots (`{ i16 delta; i16; u32 fn }`): the speed controller's set (`+0x10`), a frame's
+/// destructor (`+0x38`), a chase controller's `snapCurrent` (`+0x20`, its vtable at `+0x14`).
+const VT_SPEED_SET: u32 = 2;
+const VT_FRAME_DTOR: u32 = 7;
+const VT_SNAP_CURRENT: u32 = 4;
+const CHASE_VTABLE: u32 = 0x14;
+/// `camSubset[]` value of the manual chase camera.
+const CHASE_CAMERA_MANUAL: u32 = 11;
+
+const R_SAVE_STATE: u32 = 0x4;
+const R_MAX_HIGHLIGHTS: u32 = 0xc;
+const R_MAX_CHAPTERS: u32 = 0x10;
+const R_SAVE_FRAME_TICKS: u32 = 0x18;
+const R_SKIP_FRAME_TICKS: u32 = 0x1c;
+const R_SKIP_FRAME: u32 = 0x20;
+const R_PAD_NUM: u32 = 0x28;
+/// The end of the 16 frames.
+const R_STREAMS_END: u32 = 0x3ac;
+const R_RECORD_TICK: u32 = 0x3c8;
+const R_END_RECORD_TICK: u32 = 0x3cc;
+const R_SAVE_FRAME: u32 = 0x3d0;
+const R_INSTANT_FRAME: u32 = 0x3d4;
+const R_PLAYBACK_TICK: u32 = 0x484;
+const R_PLAYBACK_FRAME: u32 = 0x488;
+const R_INPUT_CACHE: u32 = 0x48c;
+const R_HIGHLIGHT: u32 = 0x494;
+const R_NEXT_FRAME: u32 = 0x604;
+const R_LOADED: u32 = 0x608;
+const R_END_REPLAY: u32 = 0x60c;
+const R_REPLAY_ERROR: u32 = 0x610;
+const R_SHOW_ERROR: u32 = 0x614;
+const R_CMD: u32 = 0x618;
+const R_AUTO_REPLAY: u32 = 0x61c;
+const R_INSTANT_REPLAY: u32 = 0x620;
+const R_START_INSTANT: u32 = 0x624;
+/// A highlight slot: `PlayerId` +0x0, `Stats` +0x4 (0xac bytes), `Frame` +0xb0.
+const HIGHLIGHT_STRIDE: u32 = 0xb4;
+const HIGHLIGHT_STATS: u32 = 0x4;
+const HIGHLIGHT_STATS_SIZE: u32 = 0xac;
+const HIGHLIGHT_FRAME: u32 = 0xb0;
+/// A recorded frame (`ReplayFrame`): `Next` +0x14, `FrameStartTick` +0x30.
+const FRAME_NEXT: u32 = 0x14;
+const FRAME_START_TICK: u32 = 0x30;
+
+/// The replay states and commands (`replay.h`).
+const S_RECORDING: u32 = 0;
+const S_GAME_PLAYBACK: u32 = 1;
+const S_INSTANT_PLAYBACK: u32 = 2;
+const S_PLAYBACK_INPUT: u32 = 3;
+const S_PLAYBACK_STEP: u32 = 4;
+const S_PLAYBACK_UPDATE: u32 = 5;
+const S_PLAYBACK_STEP_UPDATE: u32 = 6;
+const S_PLAYBACK_START: u32 = 7;
+const S_PLAYBACK_LOAD: u32 = 8;
+const S_START_AUTO_REPLAY: u32 = 9;
+const S_PRE_RACE: u32 = 10;
+const S_START_RACE: u32 = 11;
+const S_START_RACE_1: u32 = 12;
+const S_REPLAY_END: u32 = 13;
+const S_PAUSED: u32 = 14;
+const CMD_REWIND: u32 = 1;
+const CMD_LAST_FRAME: u32 = 2;
+const CMD_PREV_FRAME: u32 = 3;
+const CMD_NEXT_FRAME: u32 = 4;
+const CMD_STEP: u32 = 5;
+const CMD_TOGGLE_PAUSE: u32 = 6;
+const CMD_PAUSE: u32 = 7;
+const CMD_STOP: u32 = 8;
+
+/// A state of 14 or 15 (paused / not set up): the replay does nothing.
+fn idle_state(state: u32) -> bool {
+    state.wrapping_sub(S_PAUSED) < 2
+}
+
+/// `SSXApp->Inputs[replay->PadNum]`.
+fn pad_input(c: &mut Cpu, this: u32) -> u32 {
+    let player = rd32(c, this + R_PAD_NUM);
+    let app = rd32(c, SSX_APP);
+    rd32(c, app.wrapping_add(APP_INPUTS).wrapping_add(player << 2))
+}
+
+/// `InputBinding_EvalBool(input, id)`.
+fn eval_bool(c: &mut Cpu, input: u32, id: u32) -> R<bool> {
+    gcall(c, INPUT_EVAL_BOOL, [input, id])?;
+    Ok(c.g[V0][0] != 0)
+}
+
+/// `Replay_SetState(this, state)`.
+fn set_state(c: &mut Cpu, this: u32, state: u32) -> R<()> {
+    gcall(c, REPLAY_SET_STATE, [this, state])?;
+    Ok(())
+}
+
+/// `void Replay_SaveResumeSnapshot(this)` (0x26f7f8, `cReplay::pushReplaySaveFrame`): when no
+/// resume snapshot is held (`SaveFrame`), record a full (type 1) snapshot, keep it and add it.
+pub fn replay_save_resume_snapshot(c: &mut Cpu, this: u32) -> R<()> {
+    if rd32(c, this + R_SAVE_FRAME) != 0 {
+        return Ok(());
+    }
+    framed(c, 0x30, |c, desc| {
+        c.sh(desc, 1);
+        c.sb(desc + 2, 0);
+        c.sb(desc + 3, 0);
+        let snapshot = gcall(c, REPLAY_RECORD_SNAPSHOT, [this, desc])?;
+        wr32(c, this + R_SAVE_FRAME, snapshot);
+        gcall(c, REPLAY_ADD_SNAPSHOT, [this, snapshot])?;
+        Ok(())
+    })
+}
+
+/// `Replay_RecordSnapshot(this, {key, 0, 0})` then `Replay_AddSnapshot(this, result)`.
+fn push_snapshot(c: &mut Cpu, this: u32, key: u32) -> R<()> {
+    framed(c, 0x30, |c, desc| {
+        c.sh(desc, key as u64);
+        c.sb(desc + 2, 0);
+        c.sb(desc + 3, 0);
+        let snapshot = gcall(c, REPLAY_RECORD_SNAPSHOT, [this, desc])?;
+        gcall(c, REPLAY_ADD_SNAPSHOT, [this, snapshot])?;
+        Ok(())
+    })
+}
+
+/// The step command (`0x6a` / `0x6b`, `0x67`, `0x66`'s unpause): the command to queue given the
+/// replay state: 7 (pause first) when not in playback input (3); in it, `result` unless the
+/// playback cursor sits on the last recorded tick (then none).
+fn paused_gate(c: &mut Cpu, this: u32, result: u32) -> u32 {
+    if rd32(c, this + R_STATE) != S_PLAYBACK_INPUT {
+        return CMD_PAUSE;
+    }
+    if rd32(c, this + R_PLAYBACK_TICK) == rd32(c, this + R_END_RECORD_TICK) {
+        0
+    } else {
+        result
+    }
+}
+
+/// Queue `command` (0 none) and answer whether there is one.
+fn queue_command(c: &mut Cpu, this: u32, command: u32) -> u32 {
+    wr32(c, this + R_CMD, command);
+    (command != 0) as u32
+}
+
+/// The two speed commands (`0x68` slower to `4`, `0x69` to `3`): not in playback input, pause
+/// first; else set the speed through the controller unless the cursor is at the end (the last
+/// tick; the start for `0x69`), where the command is dropped.
+fn speed_command(c: &mut Cpu, this: u32, speed: u32, at_start_only: bool, command: u32) -> R<u32> {
+    if rd32(c, this + R_STATE) != S_PLAYBACK_INPUT {
+        return Ok(queue_command(c, this, CMD_PAUSE));
+    }
+    let tick = rd32(c, this + R_PLAYBACK_TICK);
+    let at_end = if at_start_only {
+        tick == 0
+    } else {
+        tick == rd32(c, this + R_END_RECORD_TICK)
+    };
+    let (mode, queued) = if at_end { (4, 0) } else { (2, command) };
+    gvcall(c, speed, 0, VT_SPEED_SET, &[mode])?;
+    Ok(queue_command(c, this, queued))
+}
+
+/// `int Replay_HandleInput(Replay* this, int canExit)` (0x26fb88, `cReplay::updateInput`): read
+/// the replay controls of the watching player and queue one command in `Cmd`; true when one was
+/// queued. Nothing happens while a command is pending; none is read during an auto or instant
+/// replay. Bindings, in order: `0x6a` step (arms the hold delay), `0x6b` step held, `0x67`
+/// toggle pause, `0x66` leave (`canExit` ends the playback), `0x68` / `0x69` speed, `0x6c` next
+/// camera.
+///
+/// Tick rate: the hold delay and the every-other-frame toggle count 60 Hz frames, so the hold
+/// logic runs on its own 60 Hz frames (`tick::frame60_due` keyed by `SkipFrame`, restarted by a
+/// new press with `frame60_ran`); nothing changes at 60.
+pub fn replay_handle_input(c: &mut Cpu, this: u32, can_exit: u32) -> R<u32> {
+    let app = rd32(c, SSX_APP);
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    let holder = rd32(c, game.wrapping_add(GAME_SPEED_HOLDER));
+    let held = rd32(c, holder.wrapping_add(SPEED_HOLDER_CONTROLLER));
+    let speed = if held != 0 {
+        held
+    } else {
+        SPEED_CONTROLLER_DEFAULT
+    };
+    if rd32(c, this + R_CMD) != 0 {
+        return Ok(0);
+    }
+    let player = rd32(c, this + R_PAD_NUM);
+    let input = rd32(c, app.wrapping_add(APP_INPUTS).wrapping_add(player << 2));
+    if rd32(c, this + R_AUTO_REPLAY) != 0 || rd32(c, this + R_INSTANT_REPLAY) != 0 {
+        return Ok(queue_command(c, this, 0));
+    }
+
+    // Step: pressed (0x6a) steps at once and arms a 10 frame delay.
+    if eval_bool(c, input, 0x6a)? {
+        wr32(c, this + R_SKIP_FRAME_TICKS, 10);
+        wr32(c, this + R_SKIP_FRAME, 0);
+        tick::frame60_ran(c, this + R_SKIP_FRAME, u32::MAX);
+        let command = paused_gate(c, this, CMD_STEP);
+        return Ok(queue_command(c, this, command));
+    }
+    // Step held (0x6b): after the delay, every other 60 Hz frame.
+    if eval_bool(c, input, 0x6b)? {
+        if !tick::frame60_due(c, this + R_SKIP_FRAME, 0) {
+            return Ok(queue_command(c, this, 0));
+        }
+        let delay = rd32(c, this + R_SKIP_FRAME_TICKS) as i32;
+        if delay > 0 {
+            wr32(c, this + R_SKIP_FRAME_TICKS, (delay - 1) as u32);
+        }
+        let toggle = rd32(c, this + R_SKIP_FRAME) ^ 1;
+        let delay = rd32(c, this + R_SKIP_FRAME_TICKS) as i32;
+        wr32(c, this + R_SKIP_FRAME, toggle);
+        if delay > 0 || toggle != 0 {
+            return Ok(queue_command(c, this, 0));
+        }
+        let command = paused_gate(c, this, CMD_STEP);
+        return Ok(queue_command(c, this, command));
+    }
+    // Toggle pause (0x67).
+    if eval_bool(c, input, 0x67)? {
+        let command = paused_gate(c, this, CMD_TOGGLE_PAUSE);
+        return Ok(queue_command(c, this, command));
+    }
+    // Leave (0x66): end the playback, or pause it first.
+    if eval_bool(c, input, 0x66)? {
+        if can_exit != 0 {
+            let app = rd32(c, SSX_APP);
+            let game = rd32(c, app.wrapping_add(APP_GAME));
+            gcall(c, GAME_END_REPLAY_PLAYBACK, [game])?;
+            wr32(c, this + R_CMD, CMD_STOP);
+        } else if rd32(c, this + R_STATE) != S_PLAYBACK_INPUT {
+            wr32(c, this + R_CMD, CMD_PAUSE);
+        }
+        return Ok(0);
+    }
+    if eval_bool(c, input, 0x68)? {
+        return speed_command(c, this, speed, false, CMD_NEXT_FRAME);
+    }
+    if eval_bool(c, input, 0x69)? {
+        return speed_command(c, this, speed, true, CMD_PREV_FRAME);
+    }
+    // Next camera (0x6c).
+    if eval_bool(c, input, 0x6c)? {
+        gvcall(c, speed, 0, VT_SPEED_SET, &[2])?;
+        gcall(c, REPLAY_NEXT_CAMERA, [this])?;
+    }
+    Ok(queue_command(c, this, 0))
+}
+
+/// States 0 / 12 of `Replay_Update` (recording).
+fn update_record(c: &mut Cpu, this: u32) -> R<()> {
+    set_state(c, this, S_RECORDING)?;
+    let ending = rd32(c, this + R_END_REPLAY);
+    wr32(c, this + R_SAVE_FRAME, 0);
+    if ending != 0 {
+        // A loaded replay keeps its end; else close the recording with a full snapshot.
+        if rd32(c, this + R_LOADED) != 0 {
+            return Ok(());
+        }
+        gcall(c, REPLAY_CANCEL_INSTANT_REPLAY, [this])?;
+        gcall(c, REPLAY_CLEAR_ALL_HIGHLIGHTS, [this])?;
+        gcall(c, REPLAY_PRUNE_SNAPSHOTS, [this])?;
+        push_snapshot(c, this, 1)?;
+        return set_state(c, this, S_REPLAY_END);
+    }
+    if rd32(c, this + R_START_INSTANT) != 0 {
+        let frame = rd32(c, this + R_INSTANT_FRAME);
+        gcall(c, REPLAY_BEGIN_PLAYBACK, [this, frame, 1, 0])?;
+        set_state(c, this, S_INSTANT_PLAYBACK)?;
+        wr32(c, this + R_START_INSTANT, 0);
+        wr32(c, this + R_INSTANT_REPLAY, 1);
+        return Ok(());
+    }
+    if rd32(c, this + R_REPLAY_ERROR) == 0 {
+        // Every 60 ticks: prune, and push a snapshot (a full one at tick 0 and every
+        // `SaveFrameTicks` ticks).
+        let tick = rd32(c, this + R_RECORD_TICK) as i32;
+        if tick.wrapping_rem(60) == 0 {
+            gcall(c, REPLAY_PRUNE_SNAPSHOTS, [this])?;
+            let tick = rd32(c, this + R_RECORD_TICK) as i32;
+            let every = rd32(c, this + R_SAVE_FRAME_TICKS) as i32;
+            let full = tick == 0 || (every != 0 && tick.wrapping_rem(every) == 0);
+            push_snapshot(c, this, full as u32)?;
+        }
+        if rd32(c, this + R_REPLAY_ERROR) == 0 {
+            let seconds = rd32(c, this + R_END_RECORD_TICK).wrapping_add(1);
+            wr32(c, this + R_END_RECORD_TICK, seconds);
+        }
+    }
+    let tick = rd32(c, this + R_RECORD_TICK).wrapping_add(1);
+    wr32(c, this + R_RECORD_TICK, tick);
+    Ok(())
+}
+
+/// `void Replay_Update(Replay* this)` (0x26f4a8, `cReplay::update`): the replay manager's
+/// per-tick step. Counts `ShowError` down, clears `NextFrame`, turns a pending unpause command
+/// (7) into playback input (3), clears `SkipFrame` outside states 3 and 4, then by state:
+/// recording (0 / 12), instant replay (2: input and commands until the cursor reaches the last
+/// recorded tick, then end it and record), playback (3: the skip binding `0x6b`, then the
+/// command), 4 to 7 back to playback input, 8 / 9 start a replay, 11 on to 12, 10 / 13 nothing,
+/// 1 (and anything else) processes the command. The state switch is a native `match` (the old
+/// body read the jump table at 0x481750).
+pub fn replay_update(c: &mut Cpu, this: u32) -> R<()> {
+    if idle_state(rd32(c, this + R_STATE)) {
+        return Ok(());
+    }
+    let errors = rd32(c, this + R_SHOW_ERROR) as i32;
+    if errors > 0 {
+        wr32(c, this + R_SHOW_ERROR, (errors - 1) as u32);
+    }
+    let cmd = rd32(c, this + R_CMD);
+    wr32(c, this + R_NEXT_FRAME, 0);
+    if cmd == CMD_PAUSE {
+        set_state(c, this, S_PLAYBACK_INPUT)?;
+    }
+    if rd32(c, this + R_STATE).wrapping_sub(S_PLAYBACK_INPUT) >= 2 {
+        wr32(c, this + R_SKIP_FRAME, 0);
+    }
+    let state = rd32(c, this + R_STATE);
+    match state {
+        S_START_RACE => set_state(c, this, S_START_RACE_1),
+        S_RECORDING | S_START_RACE_1 => update_record(c, this),
+        S_INSTANT_PLAYBACK => {
+            let tick = rd32(c, this + R_RECORD_TICK).wrapping_sub(1) as i32;
+            let cursor = rd32(c, this + R_PLAYBACK_TICK) as i32;
+            if cursor < tick {
+                gcall(c, REPLAY_HANDLE_INPUT, [this, 0])?;
+                gcall(c, REPLAY_PROCESS_COMMAND, [this])?;
+                Ok(())
+            } else {
+                gcall(c, REPLAY_END_INSTANT_REPLAY, [this])?;
+                update_record(c, this)
+            }
+        }
+        S_PLAYBACK_INPUT => {
+            let input = pad_input(c, this);
+            if input != 0 && eval_bool(c, input, 0x6b)? {
+                gcall(c, REPLAY_HANDLE_INPUT, [this, 0])?;
+            }
+            gcall(c, REPLAY_PROCESS_COMMAND, [this])?;
+            Ok(())
+        }
+        S_START_AUTO_REPLAY => {
+            gcall(c, REPLAY_BEGIN_PLAYBACK, [this, 0, 0, 1])?;
+            set_state(c, this, S_GAME_PLAYBACK)?;
+            wr32(c, this + R_AUTO_REPLAY, 1);
+            Ok(())
+        }
+        S_PLAYBACK_LOAD => {
+            gcall(c, REPLAY_BEGIN_PLAYBACK, [this, 0, 0, 0])?;
+            set_state(c, this, S_PLAYBACK_INPUT)
+        }
+        S_PLAYBACK_STEP..=S_PLAYBACK_START => set_state(c, this, S_PLAYBACK_INPUT),
+        S_PRE_RACE | S_REPLAY_END => Ok(()),
+        _ => {
+            gcall(c, REPLAY_PROCESS_COMMAND, [this])?;
+            Ok(())
+        }
+    }
+}
+
+/// The state after a seek: the cursor at tick 0 -> 6, else 5.
+fn seeked_state(c: &mut Cpu, this: u32) -> R<()> {
+    let state = if rd32(c, this + R_PLAYBACK_TICK) == 0 {
+        S_PLAYBACK_STEP_UPDATE
+    } else {
+        S_PLAYBACK_UPDATE
+    };
+    set_state(c, this, state)
+}
+
+/// `void Replay_ProcessCommand(Replay* this)` (0x26fe50, `cReplay::processInput`): apply the
+/// pending command and clear it. Rewind / last frame / previous key frame / next key frame
+/// seek and step once (state 5, or 6 at tick 0), step steps one frame (state 4), toggle pause
+/// switches 3 and 1, pause enters 3, stop does nothing; no command steps one frame unless in
+/// playback input. The seeks (commands 1 to 4) also redraw: the first view's chase controller
+/// is reset and snapped, then the views update.
+pub fn replay_process_command(c: &mut Cpu, this: u32) -> R<()> {
+    let mut redraw = false;
+    match rd32(c, this + R_CMD) {
+        CMD_REWIND => {
+            gcall(c, REPLAY_SEEK_TO_SNAPSHOT, [this, 0])?;
+            redraw = true;
+            gcall(c, REPLAY_STEP_FRAME, [this, 1])?;
+            seeked_state(c, this)?;
+        }
+        CMD_LAST_FRAME => {
+            gcall(c, REPLAY_SEEK_TO_END, [this])?;
+            redraw = true;
+            gcall(c, REPLAY_STEP_FRAME, [this, 1])?;
+            seeked_state(c, this)?;
+        }
+        CMD_PREV_FRAME => {
+            redraw = true;
+            let tick = rd32(c, this + R_PLAYBACK_TICK);
+            let frame = gcall(c, REPLAY_FIND_SNAPSHOT, [this, tick])?;
+            wr32(c, this + R_PLAYBACK_FRAME, frame);
+            // At the start of its frame (or of the next one): to the frame before.
+            let tick = rd32(c, this + R_PLAYBACK_TICK);
+            let back = if tick == rd32(c, frame.wrapping_add(FRAME_START_TICK)) {
+                true
+            } else {
+                let next = rd32(c, frame.wrapping_add(FRAME_NEXT));
+                next != 0 && rd32(c, next.wrapping_add(FRAME_START_TICK)) == tick
+            };
+            if back {
+                gcall(c, REPLAY_SEEK_PREV_SNAPSHOT, [this])?;
+            }
+            gcall(c, REPLAY_STEP_FRAME, [this, 1])?;
+            seeked_state(c, this)?;
+        }
+        CMD_NEXT_FRAME => {
+            redraw = true;
+            let frame = rd32(c, this + R_PLAYBACK_FRAME);
+            if rd32(c, frame.wrapping_add(FRAME_NEXT)) != 0 {
+                gcall(c, REPLAY_SEEK_NEXT_SNAPSHOT, [this])?;
+                gcall(c, REPLAY_STEP_FRAME, [this, 1])?;
+                set_state(c, this, S_PLAYBACK_UPDATE)?;
+            }
+        }
+        CMD_STEP => {
+            gcall(c, REPLAY_STEP_FRAME, [this, 0])?;
+            set_state(c, this, S_PLAYBACK_STEP)?;
+        }
+        CMD_TOGGLE_PAUSE => {
+            let state = if rd32(c, this + R_STATE) == S_PLAYBACK_INPUT {
+                S_GAME_PLAYBACK
+            } else {
+                S_PLAYBACK_INPUT
+            };
+            set_state(c, this, state)?;
+        }
+        CMD_PAUSE => set_state(c, this, S_PLAYBACK_INPUT)?,
+        CMD_STOP => {}
+        _ => {
+            if rd32(c, this + R_STATE) != S_PLAYBACK_INPUT {
+                wr32(c, this + R_NEXT_FRAME, 1);
+                gcall(c, REPLAY_STEP_FRAME, [this, 0])?;
+            }
+        }
+    }
+    wr32(c, this + R_CMD, 0);
+    if redraw {
+        let views = riders(c);
+        let first = rd32(c, views.wrapping_add(RIDERS_ARRAY));
+        let controller = rd32(c, first.wrapping_add(RIDER_CAMERA));
+        gcall(c, CHASE_CLEAR_OVERRIDE, [controller])?;
+        gvcall(c, controller, CHASE_VTABLE, VT_SNAP_CURRENT, &[])?;
+        gcall(c, GAME_VIEWS_UPDATE, [views])?;
+    }
+    Ok(())
+}
+
+/// `void Replay_UpdateCameraInput(Replay* this)` (0x26fa78, `cReplay::updateCameraSelect`): in
+/// playback input (3), the camera binding `0x6c` refreshes the views; while the current replay
+/// camera is the manual chase camera (11), so does any movement on the axes `0x31`, `0x30`,
+/// `0x32`, `0x33` (compared with 0.0 the way the FPU does).
+pub fn replay_update_camera_input(c: &mut Cpu, this: u32) -> R<()> {
+    if rd32(c, this + R_STATE) != S_PLAYBACK_INPUT {
+        return Ok(());
+    }
+    let input = pad_input(c, this);
+    if eval_bool(c, input, 0x6c)? {
+        let views = riders(c);
+        gcall(c, GAME_VIEWS_UPDATE, [views])?;
+    }
+    let camera = rd32(c, this + R_CAMERA);
+    if rd32(c, REPLAY_CAMERAS.wrapping_add(camera << 2)) != CHASE_CAMERA_MANUAL {
+        return Ok(());
+    }
+    for axis in [0x31, 0x30, 0x32, 0x33] {
+        gcall(c, INPUT_EVAL_FLOAT, [input, axis])?;
+        if !FpuF32(c.f[0]).eq_s(FpuF32::ZERO) {
+            let views = riders(c);
+            gcall(c, GAME_VIEWS_UPDATE, [views])?;
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `void Replay_Reset(Replay* this)` (0x26f228, `cReplay::reset`): unless paused or not set up
+/// (14, 15): empty hook, `SaveState` 15, state 10, clear the playback, record and write
+/// bookkeeping, release the two input caches and clear the two highlight slots (player ids 0 and
+/// 1), empty the frame list and the free list and put all `MaxFrames` frames on the free list,
+/// reset the camera indices, and size the highlight / chapter limits by the AI's player count.
+pub fn replay_reset(c: &mut Cpu, this: u32) -> R<()> {
+    /// Fields cleared to zero, in the compiler's store order.
+    const CLEARED: [u32; 37] = [
+        0x60c, 0x610, 0x614, 0x628, 0x62c, 0x28, 0x608, 0x484, 0x3c8, 0x3cc, 0x488, 0x3d4, 0x3ac,
+        0x3d0, 0x1c, 0x20, 0x618, 0x61c, 0x620, 0x624, 0x63c, 0x650, 0x640, 0x644, 0x648, 0x638,
+        0x64c, 0x654, 0x658, 0x65c, 0x660, 0x664, 0x66c, 0x674, 0x678, 0x67c, 0x668,
+    ];
+    if idle_state(rd32(c, this + R_STATE)) {
+        return Ok(());
+    }
+    gcall(c, REPLAY_EMPTY_RESET_HOOK, [this])?;
+    wr32(c, this + R_SAVE_STATE, 15);
+    set_state(c, this, S_PRE_RACE)?;
+    for off in CLEARED {
+        wr32(c, this + off, 0);
+    }
+    for i in 0..2 {
+        let cache = rd32(c, this + R_INPUT_CACHE + 4 * i);
+        if cache != 0 {
+            gcall(c, REPLAY_CACHE_RESET, [cache])?;
+        }
+        let slot = this + R_HIGHLIGHT + HIGHLIGHT_STRIDE * i;
+        wr32(c, slot + HIGHLIGHT_FRAME, 0);
+        wr32(c, slot, 0xffff_ffff);
+        gcall(
+            c,
+            EA_MEM_SET,
+            [slot + HIGHLIGHT_STATS, 0, HIGHLIGHT_STATS_SIZE],
+        )?;
+        wr32(c, slot, i);
+    }
+    gcall(c, SNAPSHOT_LIST_CLEAR, [this + R_LIST_A])?;
+    gcall(c, SNAPSHOT_LIST_CLEAR, [this + R_LIST_B])?;
+    if rd32(c, this + R_STREAM_COUNT) as i32 > 0 {
+        let mut i: i32 = 0;
+        let mut stream = this + R_STREAMS;
+        loop {
+            gcall(c, SNAPSHOT_LIST_PUSH_BACK, [this + R_LIST_B, stream])?;
+            i = i.wrapping_add(1);
+            stream = stream.wrapping_add(R_STREAM_STRIDE);
+            if i >= rd32(c, this + R_STREAM_COUNT) as i32 {
+                break;
+            }
+        }
+    }
+    wr32(c, this + R_CAMERA, 0);
+    wr32(c, this + R_INSTANT_CAMERA, 0);
+    let app = rd32(c, SSX_APP);
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    let ai = rd32(c, game.wrapping_add(GAME_AI));
+    if rd32(c, ai.wrapping_add(AI_PLAYERS_ALLOCATED)) != 1 {
+        wr32(c, this + R_MAX_HIGHLIGHTS, 1);
+        wr32(c, this + R_MAX_CHAPTERS, 0);
+    } else {
+        wr32(c, this + R_MAX_CHAPTERS, 3);
+        wr32(c, this + R_MAX_HIGHLIGHTS, 3);
+    }
+    Ok(())
+}
+
+/// `Replay* Replay_ctor(Replay* this)` (0x26efb8, `cReplay::cReplay`): construct the 16 frames,
+/// the two snapshot lists and the two highlight slots, enter state 15 and clear the two input
+/// caches. Returns `this`.
+pub fn replay_ctor(c: &mut Cpu, this: u32) -> R<u32> {
+    for i in 0..16 {
+        gcall(
+            c,
+            WORLD_STATE_STREAM_CTOR,
+            [this + R_STREAMS + R_STREAM_STRIDE * i],
+        )?;
+    }
+    gcall(c, SNAPSHOT_LIST_CTOR, [this + R_LIST_A])?;
+    gcall(c, SNAPSHOT_LIST_CTOR, [this + R_LIST_B])?;
+    for i in 0..2 {
+        gcall(
+            c,
+            HIGHLIGHT_SLOT_INIT,
+            [this + R_HIGHLIGHT + HIGHLIGHT_STRIDE * i],
+        )?;
+    }
+    set_state(c, this, 15)?;
+    wr32(c, this + R_INPUT_CACHE + 4, 0);
+    wr32(c, this + R_INPUT_CACHE, 0);
+    Ok(this)
+}
+
+/// `Replay_EmptyResetHook` (0x26f498): empty.
+fn replay_empty_reset_hook() {}
+
+/// `Replay_SnapshotEmptyHookB` (0x26ed90): empty.
+fn replay_snapshot_empty_hook_b() {}
+
+/// `void Replay_SetControllerIndex(Replay* this, int index)` (0x26f898, `setReplayPadNum`).
+pub fn replay_set_controller_index(c: &mut Cpu, this: u32, index: u32) {
+    wr32(c, this + R_PAD_NUM, index);
+}
+
+/// `void* ReplayStream_ReadNodeRef(stream, owner)` (0x26ec08): read an 8 byte `{ u32 id; u16
+/// type; }` record through the stream's virtual read; an id of -1 is no node (0). Else the id
+/// resolves through the two-level handle tables (`tables[id & 0xff]->+0x1c[id >> 8] >> 8 << 2`,
+/// none when the row or entry is empty) and the node (`owner` at `+0xc`, flags at `+0x8` keep
+/// `0xffff0300` and take `type & 0xfcff`) is updated. As the old body does, a missing node
+/// is written through address 0 (the stores at 0x8 and 0xc).
+pub fn replay_stream_read_node_ref(c: &mut Cpu, stream: u32, owner: u32) -> R<u32> {
+    framed(c, 0x40, |c, rec| {
+        wr32(c, rec, 0xffff_ffff);
+        gvcall(c, stream, 0, VT_READ, &[rec, 8])?;
+        let id = rd32(c, rec);
+        if id == 0xffff_ffff {
+            return Ok(0);
+        }
+        let tables = rd32(c, HANDLE_TABLES);
+        let tables = rd32(c, tables);
+        let row = rd32(c, tables.wrapping_add(8));
+        let row = rd32(c, row.wrapping_add((id & 0xff) << 2));
+        let mut node = 0;
+        if row != 0 {
+            let column = rd32(c, row.wrapping_add(0x1c));
+            let entry = rd32(c, column.wrapping_add((id >> 8) << 2));
+            if entry >> 8 != 0 {
+                node = (entry >> 8) << 2;
+            }
+        }
+        wr32(c, node.wrapping_add(0xc), owner);
+        let flags = rd32(c, node.wrapping_add(8));
+        let kind = c.lhu(rec + 4) as u32;
+        wr32(
+            c,
+            node.wrapping_add(8),
+            (flags & 0xffff_0300) | (kind & 0xfcff),
+        );
+        Ok(node)
+    })
+}
+
+/// `void Replay_dtor(Replay* this, int flags)` (0x26f088, `cReplay::~cReplay`): stop a running
+/// replay (state 1 to 9, or negative), run the empty reset hook, free the stream buffers, destroy
+/// the 16 frames last to first through their virtual destructor (slot 7, flags 0; the highlight
+/// slots' destructors are empty) and free `this` when `flags & 1`.
+pub fn replay_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    let state = rd32(c, this + R_STATE) as i32;
+    if state != 0 && state < 10 {
+        gcall(c, REPLAY_END_PLAYBACK, [this])?;
+    }
+    gcall(c, REPLAY_EMPTY_RESET_HOOK, [this])?;
+    gcall(c, REPLAY_FREE_BUFFERS, [this])?;
+    let first = this.wrapping_add(R_STREAMS);
+    if first != 0 {
+        let end = this.wrapping_add(R_STREAMS_END);
+        let mut stream = end.wrapping_sub(R_STREAM_STRIDE);
+        if first != end {
+            loop {
+                gvcall(c, stream, 0, VT_FRAME_DTOR, &[0])?;
+                let more = first != stream;
+                stream = stream.wrapping_sub(R_STREAM_STRIDE);
+                if !more {
+                    break;
+                }
+            }
+        }
+    }
+    if flags & 1 != 0 {
+        gcall(c, OPERATOR_DELETE, [this])?;
+    }
+    Ok(())
+}
+
+/// `int ReplayStream_Decompress(stream, u8** pp, src)` (0x26eab8, `loadBlock`): read the block's
+/// tag from `src` and its size from `*pp`, step over the size, Huffman-decode what follows into
+/// the stream's buffer, step `*pp` past the packed bytes, set the end after the decoded bytes and
+/// rewind the read cursor. Returns 1.
+pub fn replay_stream_decompress(c: &mut Cpu, stream: u32, pp: u32, src: u32) -> R<u32> {
+    framed(c, 0x40, |c, header| {
+        gcall(c, REPLAY_STREAM_WRITE, [header, src, 4])?;
+        let packed = rd32(c, pp);
+        gcall(c, REPLAY_STREAM_WRITE, [header + 4, packed, 4])?;
+        let packed = rd32(c, pp).wrapping_add(4);
+        wr32(c, pp, packed);
+        let buffer = rd32(c, stream + RS_BEGIN);
+        let size = gcall(c, HUFF_DECODE, [packed, 0, buffer])?;
+        let packed_size = rd32(c, header + 4);
+        let after = rd32(c, pp).wrapping_add(packed_size);
+        wr32(c, pp, after);
+        let buffer = rd32(c, stream + RS_BEGIN);
+        wr32(c, stream + RS_END, buffer.wrapping_add(size));
+        gcall(c, REPLAY_STREAM_REWIND_READ, [stream])?;
+        Ok(1)
+    })
+}
+
+/// `void Replay_RestoreResumeSnapshot(Replay* this)` (0x26f850, `popReplaySaveFrame`): restore the
+/// resume snapshot, free it and clear the slot, when there is one.
+pub fn replay_restore_resume_snapshot(c: &mut Cpu, this: u32) -> R<()> {
+    let snapshot = rd32(c, this + R_SAVE_FRAME);
+    if snapshot != 0 {
+        gcall(c, REPLAY_RESTORE_SNAPSHOT, [this, snapshot])?;
+        let snapshot = rd32(c, this + R_SAVE_FRAME);
+        gcall(c, REPLAY_FREE_SNAPSHOT, [this, snapshot])?;
+        wr32(c, this + R_SAVE_FRAME, 0);
+    }
+    Ok(())
+}
+
+/// `void Replay_BeginPlayback(Replay* this, int frame, int instant, int auto)` (0x26f8a0,
+/// `cReplay::startReplay`): unless paused or not set up (14, 15): save the resume snapshot when no
+/// replay is loaded, state 7, clear the command and auto-replay words, store `instant`, seek to
+/// `frame` and step once, then the instant-replay cameras or the replay cameras; a replay that is
+/// neither instant nor automatic also tells the audio system the replay begins.
+pub fn replay_begin_playback(c: &mut Cpu, this: u32, frame: u32, instant: u32, auto: u32) -> R<()> {
+    if idle_state(rd32(c, this + R_STATE)) {
+        return Ok(());
+    }
+    if rd32(c, this + R_LOADED) == 0 {
+        gcall(c, REPLAY_SAVE_RESUME_SNAPSHOT, [this])?;
+    }
+    set_state(c, this, S_PLAYBACK_START)?;
+    wr32(c, this + R_CMD, 0);
+    wr32(c, this + R_AUTO_REPLAY, 0);
+    wr32(c, this + R_INSTANT_REPLAY, instant);
+    gcall(c, REPLAY_SEEK_TO_SNAPSHOT, [this, frame])?;
+    gcall(c, REPLAY_STEP_FRAME, [this, 1])?;
+    if instant != 0 {
+        gcall(c, REPLAY_ENABLE_INSTANT_REPLAY_CAMERAS, [this])?;
+    } else {
+        gcall(c, REPLAY_ENABLE_REPLAY_CAMERAS, [this])?;
+        if auto == 0 {
+            let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
+            gcall(c, AUDIO_ON_REPLAY_BEGIN, [audio])?;
+        }
+    }
+    Ok(())
+}
+
+// --- Adapters (list 2). ------------------------------------------------------------------------
+
+adapter!(a_save_resume_snapshot, |c| {
+    let a = arg(c, 0);
+    replay_save_resume_snapshot(c, a).map(|_| 0)
+});
+adapter!(a_handle_input, |c| {
+    let (a, b) = (arg(c, 0), arg(c, 1));
+    replay_handle_input(c, a, b)
+});
+adapter!(a_update, |c| {
+    let a = arg(c, 0);
+    replay_update(c, a).map(|_| 0)
+});
+adapter!(a_reset, |c| {
+    let a = arg(c, 0);
+    replay_reset(c, a).map(|_| 0)
+});
+adapter!(a_ctor, |c| {
+    let a = arg(c, 0);
+    replay_ctor(c, a)
+});
+adapter!(a_read_node_ref, |c| {
+    let (a, b) = (arg(c, 0), arg(c, 1));
+    replay_stream_read_node_ref(c, a, b)
+});
+adapter!(a_dtor, |c| {
+    let (a, b) = (arg(c, 0), arg(c, 1));
+    replay_dtor(c, a, b).map(|_| 0)
+});
+adapter!(a_process_command, |c| {
+    let a = arg(c, 0);
+    replay_process_command(c, a).map(|_| 0)
+});
+adapter!(a_update_camera_input, |c| {
+    let a = arg(c, 0);
+    replay_update_camera_input(c, a).map(|_| 0)
+});
+adapter!(a_decompress, |c| {
+    let (a, b, d) = (arg(c, 0), arg(c, 1), arg(c, 2));
+    replay_stream_decompress(c, a, b, d)
+});
+adapter!(a_restore_resume_snapshot, |c| {
+    let a = arg(c, 0);
+    replay_restore_resume_snapshot(c, a).map(|_| 0)
+});
+adapter!(a_begin_playback, |c| {
+    let (a, b, d, e) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    replay_begin_playback(c, a, b, d, e).map(|_| 0)
+});
+
+fn a_empty_reset_hook(c: &mut Cpu) {
+    replay_empty_reset_hook();
+    ret(c);
+}
+
+fn a_snapshot_empty_hook_b(c: &mut Cpu) {
+    replay_snapshot_empty_hook_b();
+    ret(c);
+}
+
+fn a_set_controller_index(c: &mut Cpu) {
+    replay_set_controller_index(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0026_d5e8,
+        a_world_state_stream_ctor,
+        "WorldStateStream_ctor",
+    ),
+    (0x0026_e908, a_alloc_buffer, "ReplayStream_AllocBuffer"),
+    (0x0026_e950, a_set_buffer, "ReplayStream_SetBuffer"),
+    (0x0026_e968, a_free_buffer, "ReplayStream_FreeBuffer"),
+    (0x0026_e9b0, a_rewind_read, "ReplayStream_RewindRead"),
+    (0x0026_ea20, a_read, "ReplayStream_Read"),
+    (0x0026_ea68, a_peek_int, "ReplayStream_PeekInt"),
+    (0x0026_eb48, a_read_object_ref, "ReplayStream_ReadObjectRef"),
+    (
+        0x0026_ecd8,
+        a_write_object_ref,
+        "ReplayStream_WriteObjectRef",
+    ),
+    (0x0026_ed28, a_write_node_ref, "ReplayStream_WriteNodeRef"),
+    (
+        0x0026_ed88,
+        a_snapshot_empty_hook_a,
+        "Replay_SnapshotEmptyHookA",
+    ),
+    (0x0026_ed98, a_next_camera, "Replay_NextCamera"),
+    (0x0026_edd8, a_apply_camera, "Replay_ApplyCamera"),
+    (
+        0x0026_ee68,
+        a_enable_replay_cameras,
+        "Replay_EnableReplayCameras",
+    ),
+    (
+        0x0026_eea0,
+        a_restore_game_cameras,
+        "Replay_RestoreGameCameras",
+    ),
+    (
+        0x0026_ef30,
+        a_enable_instant_replay_cameras,
+        "Replay_EnableInstantReplayCameras",
+    ),
+    (
+        0x0026_ef80,
+        a_restore_instant_replay_cameras,
+        "Replay_RestoreInstantReplayCameras",
+    ),
+    (0x0026_f180, a_init, "Replay_Init"),
+    (0x0026_f428, a_free_buffers, "Replay_FreeBuffers"),
+    (
+        0x0026_f7b8,
+        a_advance_from_state10,
+        "Replay_AdvanceFromState10",
+    ),
+    (
+        0x0026_f7f8,
+        a_save_resume_snapshot,
+        "Replay_SaveResumeSnapshot",
+    ),
+    (0x0026_fb88, a_handle_input, "Replay_HandleInput"),
+    (0x0026_f4a8, a_update, "Replay_Update"),
+    (0x0026_f228, a_reset, "Replay_Reset"),
+    (0x0026_efb8, a_ctor, "Replay_ctor"),
+    (0x0026_f498, a_empty_reset_hook, "Replay_EmptyResetHook"),
+    (0x0026_ec08, a_read_node_ref, "ReplayStream_ReadNodeRef"),
+    (
+        0x0026_ed90,
+        a_snapshot_empty_hook_b,
+        "Replay_SnapshotEmptyHookB",
+    ),
+    (0x0026_f088, a_dtor, "Replay_dtor"),
+    (
+        0x0026_f898,
+        a_set_controller_index,
+        "Replay_SetControllerIndex",
+    ),
+    (0x0026_fe50, a_process_command, "Replay_ProcessCommand"),
+    (
+        0x0026_fa78,
+        a_update_camera_input,
+        "Replay_UpdateCameraInput",
+    ),
+    (0x0026_eab8, a_decompress, "ReplayStream_Decompress"),
+    (
+        0x0026_f850,
+        a_restore_resume_snapshot,
+        "Replay_RestoreResumeSnapshot",
+    ),
+    (0x0026_f8a0, a_begin_playback, "Replay_BeginPlayback"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook};
+    use crate::difftest::{elf_image, Rng, DATA};
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    const SEEDS: u32 = 200;
+    /// Gate, call counter, the handle resolver's answer, the id the faked stream read writes,
+    /// and where the wrappers store `v0`.
+    const GATE: u32 = DATA + 0x7000;
+    const MAGIC: u32 = 0x5d00_f7a1;
+    const COUNTER: u32 = DATA + 0x7004;
+    const ANSWER: u32 = DATA + 0x7008;
+    const READ_ID: u32 = DATA + 0x700c;
+    const RES: u32 = DATA + 0x7010;
+    /// The stream's virtual read target: a fake that writes `READ_ID` into the buffer in `a1`.
+    const READER: u32 = 0x0000_4800;
+    const SELF: u32 = DATA + 0x100;
+    const VTABLE: u32 = DATA + 0x80;
+    const TARGET: u32 = DATA + 0x2000;
+    const APP: u32 = DATA + 0x3000;
+    const GAME: u32 = DATA + 0x3100;
+    const LIST: u32 = DATA + 0x3200;
+    const RIDERS: u32 = DATA + 0x3400;
+    const TABLES: u32 = DATA + 0x4000;
+    const LEVEL1: u32 = DATA + 0x4100;
+    const ROWS: u32 = DATA + 0x4200;
+    const ROW: u32 = DATA + 0x4300;
+    const COLUMN: u32 = DATA + 0x4400;
+    const MGR_CHAIN: u32 = DATA + 0x4800;
+
+    macro_rules! store_v0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(RES, v);
+            }
+        };
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            c.g[reg][0] = sx(a.get(i).copied().unwrap_or(0));
+        }
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        let i = r.next_u32() as usize % of.len();
+        of[i]
+    }
+
+    /// The stream read's fake: writes the id of the script into the buffer, then logs as a fake.
+    fn miss(c: &mut Cpu, target: u32) {
+        if target == READER {
+            let buf = c.g[A1][0] as u32;
+            let id = c.bus.read32(READ_ID);
+            c.bus.write32(buf, id);
+        }
+        fakes::fake_call(c, target);
+    }
+
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5d00_0000 ^ entry as u64, 0);
+                c.hooks.miss = miss;
+                c.pc = entry;
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Fake callees (gated by `GATE`). --------------------------------------------------------
+
+    fn fake_answer(c: &mut Cpu, addr: u32) {
+        let n = c.bus.read32(COUNTER);
+        c.bus.write32(COUNTER, n + 1);
+        let h =
+            fakes::mix(((n as u64) << 32) ^ addr as u64 ^ c.g[A0][0] ^ c.g[A1][0].rotate_left(9));
+        let v0 = if addr == RESOLVE_HANDLE {
+            c.bus.read32(ANSWER)
+        } else {
+            0x0080_0000 + (h as u32 & 0x3fff0)
+        };
+        c.g[V0][0] = sx(v0);
+        c.f[0] = h as u32;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gate_fakes {
+        ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
+            $(
+                static $prev: AtomicUsize = AtomicUsize::new(0);
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, &$prev, $generated);
+                    }
+                    fake_answer(c, $addr);
+                }
+            )*
+            /// Hook the fakes into the override slots (once per process) and gate them on for
+            /// this machine.
+            fn arm(c: &mut Cpu) {
+                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gate_fakes! {
+        (fk_stream_ctor, PV_STREAM_CTOR, REPLAY_STREAM_CTOR, ssx3_ee::s07::OVERRIDE_0026E8E0, ssx3_ee::s07::f_0026e8e0__generated),
+        (fk_world_reset, PV_WORLD_RESET, WORLD_STATE_STREAM_RESET, ssx3_ee::s07::OVERRIDE_0026D628, ssx3_ee::s07::f_0026d628__generated),
+        (fk_alloc_buffer, PV_ALLOC_BUFFER, REPLAY_STREAM_ALLOC_BUFFER, ssx3_ee::s07::OVERRIDE_0026E908, ssx3_ee::s07::f_0026e908__generated),
+        (fk_free_buffer, PV_FREE_BUFFER, REPLAY_STREAM_FREE_BUFFER, ssx3_ee::s07::OVERRIDE_0026E968, ssx3_ee::s07::f_0026e968__generated),
+        (fk_set_state, PV_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_ee::s07::f_0026f4a0__generated),
+        (fk_reset, PV_RESET, REPLAY_RESET, ssx3_ee::s07::OVERRIDE_0026F228, ssx3_ee::s07::f_0026f228__generated),
+        (fk_list_clear, PV_LIST_CLEAR, SNAPSHOT_LIST_CLEAR, ssx3_ee::s07::OVERRIDE_0026E5C0, ssx3_ee::s07::f_0026e5c0__generated),
+        (fk_apply_camera, PV_APPLY_CAMERA, REPLAY_APPLY_CAMERA, ssx3_ee::s07::OVERRIDE_0026EDD8, ssx3_ee::s07::f_0026edd8__generated),
+        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
+        (fk_mem_free, PV_MEM_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
+        (fk_copy, PV_COPY, REPLAY_STREAM_WRITE, ssx3_ee::s14::OVERRIDE_003E6574, ssx3_ee::s14::f_003e6574__generated),
+        (fk_resolve, PV_RESOLVE, RESOLVE_HANDLE, ssx3_ee::s11::OVERRIDE_003512C0, ssx3_ee::s11::f_003512c0__generated),
+        (fk_mask1, PV_MASK1, CAMERA_TRIGGER_MAN_UPDATE_MASK1, ssx3_ee::s02::OVERRIDE_0016D1D8, ssx3_ee::s02::f_0016d1d8__generated),
+        (fk_in_game, PV_IN_GAME, CAMERA_TRIGGER_MAN_SET_IN_GAME_TRIGGERS, ssx3_ee::s02::OVERRIDE_0016D1B8, ssx3_ee::s02::f_0016d1b8__generated),
+        (fk_begin_script, PV_BEGIN_SCRIPT, CAMERA_BEGIN_SCRIPT, ssx3_ee::s01::OVERRIDE_00161FA0, ssx3_ee::s01::f_00161fa0__generated),
+        (fk_set_owner, PV_SET_OWNER, CAMERA_SET_OWNER, ssx3_ee::s01::OVERRIDE_00161F50, ssx3_ee::s01::f_00161f50__generated),
+        (fk_input, PV_INPUT, RIDER_SET_INPUT_ENABLED, ssx3_ee::s01::OVERRIDE_0015DFD8, ssx3_ee::s01::f_0015dfd8__generated),
+    }
+
+    // --- Fixtures. -------------------------------------------------------------------------------
+
+    /// A stream vtable at `VTABLE`: the read (`+0x10`) and the write (`+0x8`) slots with a random
+    /// delta; the read points at `READER`, the write at the generic fake.
+    fn vtable(c: &mut Cpu, r: &mut Rng, stream: u32) {
+        put32(c, stream, VTABLE);
+        let d1 = (r.next_u32() as i16 as i32 & !3) as u32;
+        let d2 = (r.next_u32() as i16 as i32 & !3) as u32;
+        c.bus.write16(VTABLE + 8, d1 as u16);
+        put32(c, VTABLE + 0xc, fakes::FAKE);
+        c.bus.write16(VTABLE + 0x10, d2 as u16);
+        put32(c, VTABLE + 0x14, READER);
+    }
+
+    /// `SSXApp` -> game -> rider list of `count` (maybe 0 or -1) riders, each with a camera;
+    /// the instance manager.
+    fn world(c: &mut Cpu, r: &mut Rng, count: u32) {
+        put32(c, SSX_APP, APP);
+        put32(c, APP + APP_GAME, GAME);
+        put32(c, GAME + GAME_RIDERS, LIST);
+        put32(c, GAME + GAME_INSTANCES, MGR_CHAIN);
+        put32(c, LIST + RIDERS_COUNT, count);
+        for i in 0..4 {
+            let rider = RIDERS + 0x100 * i;
+            put32(c, LIST + RIDERS_ARRAY + 4 * i, rider);
+            let cam = r.next_u32();
+            put32(c, rider + RIDER_CAMERA, cam);
+        }
+    }
+
+    /// Several streams, their buffers set or not.
+    #[test]
+    fn world_state_stream_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026d5e8__generated);
+        store_v0!(t, a_world_state_stream_ctor);
+        run(o, t, 0x0026_d5e8, 40, &|c, r, _| {
+            arm(c);
+            put32(c, SELF, r.next_u32());
+            args(c, &[SELF]);
+        });
+    }
+
+    #[test]
+    fn replay_stream_alloc_buffer_boundary() {
+        run(
+            ssx3_ee::s07::f_0026e908__generated,
+            a_alloc_buffer,
+            0x0026_e908,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                for w in 0..6 {
+                    put32(c, SELF + 4 * w, r.next_u32());
+                }
+                let size = r.next_u32();
+                args(c, &[SELF, size]);
+            },
+        );
+    }
+
+    #[test]
+    fn replay_stream_set_buffer_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026e950__generated);
+        store_v0!(t, a_set_buffer);
+        run(o, t, 0x0026_e950, SEEDS, &|c, r, _| {
+            for w in 0..6 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            let (x, y) = (r.next_u32() & !3, r.next_u32());
+            let buf = pick(r, &[DATA + 0x1000, 0, x]);
+            let len = pick(r, &[0, 0x14000, 0xffff_fff0, y]);
+            args(c, &[SELF, buf, len]);
+        });
+    }
+
+    /// A buffer (freed, then cleared) and none (cleared only).
+    #[test]
+    fn replay_stream_free_buffer_boundary() {
+        run(
+            ssx3_ee::s07::f_0026e968__generated,
+            a_free_buffer,
+            0x0026_e968,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                for w in 0..6 {
+                    put32(c, SELF + 4 * w, r.next_u32());
+                }
+                let buf = pick(r, &[0, DATA + 0x1000, 0xffff_0000]);
+                put32(c, SELF + RS_BEGIN, buf);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    #[test]
+    fn replay_stream_rewind_read_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026e9b0__generated);
+        store_v0!(t, a_rewind_read);
+        run(o, t, 0x0026_e9b0, SEEDS, &|c, r, _| {
+            for w in 0..6 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            args(c, &[SELF]);
+        });
+    }
+
+    #[test]
+    fn replay_stream_read_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026ea20__generated);
+        store_v0!(t, a_read);
+        run(o, t, 0x0026_ea20, SEEDS, &|c, r, _| {
+            arm(c);
+            for w in 0..6 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            let (x, y) = (r.next_u32(), r.next_u32());
+            let cursor = pick(r, &[DATA + 0x1000, 0, 0xffff_fff0, x]);
+            put32(c, SELF + RS_CURSOR, cursor);
+            let n = pick(r, &[0, 4, 8, 0x100, y]);
+            args(c, &[SELF, TARGET, n]);
+        });
+    }
+
+    /// Header ids positive and negative (the sign extension of the 16-bit load); the cursor is
+    /// put back.
+    #[test]
+    fn replay_stream_peek_int_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026ea68__generated);
+        store_v0!(t, a_peek_int);
+        run(o, t, 0x0026_ea68, SEEDS, &|c, r, _| {
+            vtable(c, r, SELF);
+            for w in 1..6 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            let x = r.next_u32();
+            let id = pick(r, &[0, 1, 0x7fff, 0x8000, 0xffff, 0x1234_8765, x]);
+            put32(c, READ_ID, id);
+            args(c, &[SELF]);
+        });
+    }
+
+    /// Branches: id -1 (none); the instance manager resolves it; no row for `id & 0xff`; the
+    /// column entry's high bits zero (none) or not (`(entry >> 8) << 2`).
+    #[test]
+    fn replay_stream_read_object_ref_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026eb48__generated);
+        store_v0!(t, a_read_object_ref);
+        run(o, t, 0x0026_eb48, 400, &|c, r, _| {
+            arm(c);
+            vtable(c, r, SELF);
+            world(c, r, 0);
+            put32(c, HANDLE_TABLES, TABLES);
+            put32(c, TABLES, LEVEL1);
+            put32(c, LEVEL1 + 8, ROWS);
+            for k in 0..4 {
+                let row = if r.next_u32() % 4 == 0 { 0 } else { ROW };
+                put32(c, ROWS + 4 * k, row);
+            }
+            put32(c, ROW + 0x1c, COLUMN);
+            for j in 0..4 {
+                let x = r.next_u32();
+                let e = pick(r, &[0, 0xff, 0x100, 0x1234_5600, 0xffff_ff00, x]);
+                put32(c, COLUMN + 4 * j, e);
+            }
+            let id = if r.next_u32() % 5 == 0 {
+                0xffff_ffff
+            } else {
+                (r.next_u32() % 4) | ((r.next_u32() % 4) << 8)
+            };
+            put32(c, READ_ID, id);
+            let answer = pick(r, &[0, 0, 0x0080_1230]);
+            put32(c, ANSWER, answer);
+            args(c, &[SELF]);
+        });
+    }
+
+    #[test]
+    fn replay_stream_write_object_ref_boundary() {
+        run(
+            ssx3_ee::s07::f_0026ecd8__generated,
+            a_write_object_ref,
+            0x0026_ecd8,
+            SEEDS,
+            &|c, r, _| {
+                vtable(c, r, SELF);
+                let obj = pick(r, &[0, TARGET]);
+                put32(c, TARGET + OBJ_ID, r.next_u32());
+                args(c, &[SELF, obj]);
+            },
+        );
+    }
+
+    /// A node with no object, and with one.
+    #[test]
+    fn replay_stream_write_node_ref_boundary() {
+        run(
+            ssx3_ee::s07::f_0026ed28__generated,
+            a_write_node_ref,
+            0x0026_ed28,
+            SEEDS,
+            &|c, r, _| {
+                vtable(c, r, SELF);
+                let obj = pick(r, &[0, TARGET]);
+                put32(c, TARGET + 0x400 + NODE_OBJECT, obj);
+                put32(c, TARGET + OBJ_ID, r.next_u32());
+                put32(c, TARGET + OBJ_TYPE, r.next_u32());
+                args(c, &[SELF, TARGET + 0x400]);
+            },
+        );
+    }
+
+    #[test]
+    fn snapshot_empty_hook_a_boundary() {
+        run(
+            ssx3_ee::s07::f_0026ed88__generated,
+            a_snapshot_empty_hook_a,
+            0x0026_ed88,
+            20,
+            &|_, _, _| {},
+        );
+    }
+
+    /// Camera indices across the wrap (8 -> 0), a negative one and the extremes.
+    #[test]
+    fn replay_next_camera_boundary() {
+        run(
+            ssx3_ee::s07::f_0026ed98__generated,
+            a_next_camera,
+            0x0026_ed98,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                let i = pick(r, &[0, 1, 7, 8, 0xffff_ffff, 0x7fff_ffff, 0x8000_0000, 100]);
+                put32(c, SELF + R_CAMERA, i);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// No, one, several and a negative number of riders; every camera index of the table.
+    #[test]
+    fn replay_apply_camera_boundary() {
+        run(
+            ssx3_ee::s07::f_0026edd8__generated,
+            a_apply_camera,
+            0x0026_edd8,
+            SEEDS,
+            &|c, r, _| {
+                elf_image(c);
+                arm(c);
+                let n = pick(r, &[0, 1, 3, 4, 0xffff_ffff]);
+                world(c, r, n);
+                let i = r.next_u32() % 9;
+                put32(c, SELF + R_CAMERA, i);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    #[test]
+    fn replay_enable_replay_cameras_boundary() {
+        run(
+            ssx3_ee::s07::f_0026ee68__generated,
+            a_enable_replay_cameras,
+            0x0026_ee68,
+            40,
+            &|c, _, _| {
+                arm(c);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    #[test]
+    fn replay_restore_game_cameras_boundary() {
+        run(
+            ssx3_ee::s07::f_0026eea0__generated,
+            a_restore_game_cameras,
+            0x0026_eea0,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                let n = pick(r, &[0, 1, 3, 4, 0xffff_ffff]);
+                world(c, r, n);
+                put32(c, SELF + R_CAMERA, r.next_u32());
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    #[test]
+    fn replay_enable_instant_replay_cameras_boundary() {
+        run(
+            ssx3_ee::s07::f_0026ef30__generated,
+            a_enable_instant_replay_cameras,
+            0x0026_ef30,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                let i = pick(r, &[0, 1, 7, 8, 0xffff_ffff, 0x7fff_ffff, 0x8000_0000, 100]);
+                put32(c, SELF + R_INSTANT_CAMERA, i);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    #[test]
+    fn replay_restore_instant_replay_cameras_boundary() {
+        run(
+            ssx3_ee::s07::f_0026ef80__generated,
+            a_restore_instant_replay_cameras,
+            0x0026_ef80,
+            40,
+            &|c, r, _| {
+                arm(c);
+                world(c, r, 2);
+                args(c, &[]);
+            },
+        );
+    }
+
+    /// The fixed number of streams (ten): the loop runs ten times, then the reset.
+    #[test]
+    fn replay_init_boundary() {
+        run(
+            ssx3_ee::s07::f_0026f180__generated,
+            a_init,
+            0x0026_f180,
+            40,
+            &|c, r, _| {
+                arm(c);
+                for w in 0..8 {
+                    put32(c, SELF + 4 * w, r.next_u32());
+                }
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// No, one, several, a negative count of streams.
+    #[test]
+    fn replay_free_buffers_boundary() {
+        run(
+            ssx3_ee::s07::f_0026f428__generated,
+            a_free_buffers,
+            0x0026_f428,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                let n = pick(r, &[0, 1, 3, 10, 0xffff_ffff]);
+                put32(c, SELF + R_STREAM_COUNT, n);
+                put32(c, SELF + R_STREAM_SIZE, r.next_u32());
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// States 10 (moves on), 14 and 15 (ignored by the old body, no effect either way), others.
+    #[test]
+    fn replay_advance_from_state10_boundary() {
+        run(
+            ssx3_ee::s07::f_0026f7b8__generated,
+            a_advance_from_state10,
+            0x0026_f7b8,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                let x = r.next_u32();
+                let s = pick(r, &[10, 10, 11, 14, 15, 0, 13, 16, 0xffff_ffff, x]);
+                put32(c, SELF + R_STATE, s);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    // =============================================================================================
+    // List `list-n6-replay-frameptr-2`: the replay manager.
+    //
+    // A second gate (`GATE2`, `arm2`) with its own fakes: every callee of these functions answers
+    // from the call index and its target alone (not from stack addresses), `Replay_SetState`
+    // stores the state, `InputBinding_EvalBool` answers from `BIND_MASK`, `InputBinding_EvalFloat`
+    // from `AXIS_BITS`, `Replay_FindSnapshot` answers `SNAP_C` and the memory copy really copies.
+    // Jump tables the old bodies read (0x481750, 0x481790) come from `elf_image`.
+    // =============================================================================================
+
+    const GATE2: u32 = DATA + 0x7020;
+    const MAGIC2: u32 = 0x5d00_f7a2;
+    const COUNTER2: u32 = DATA + 0x7024;
+    /// Bit `id - 0x60` is the answer of `InputBinding_EvalBool(_, id)`.
+    const BIND_MASK: u32 = DATA + 0x7028;
+    /// The bits `InputBinding_EvalFloat(_, 0x30 + n)` leaves in `f0` (four words).
+    const AXIS_BITS: u32 = DATA + 0x7030;
+    /// The record the faked stream read writes after the id.
+    const READ_TYPE: u32 = DATA + 0x7040;
+    const SNAP_A: u32 = DATA + 0x5000;
+    const SNAP_B: u32 = DATA + 0x5100;
+    const SNAP_C: u32 = DATA + 0x5200;
+    const CHASE: u32 = DATA + 0x5300;
+    const CHASE_VT: u32 = DATA + 0x5400;
+    const SPEED_VT: u32 = DATA + 0x5500;
+    const SPEED_OBJ: u32 = DATA + 0x5600;
+    const HOLDER: u32 = DATA + 0x5700;
+    const FRAME_VT: u32 = DATA + 0x5800;
+    const INPUT_OBJ: u32 = DATA + 0x5900;
+    const PP: u32 = DATA + 0x5a00;
+    const BLOCKS: u32 = DATA + 0x5b00;
+    const SRC: u32 = DATA + 0x5c00;
+    const AI_OBJ: u32 = DATA + 0x5d00;
+    const NODES: u32 = DATA + 0x6000;
+
+    fn answer2(c: &mut Cpu, addr: u32) {
+        let n = c.bus.read32(COUNTER2);
+        c.bus.write32(COUNTER2, n + 1);
+        let (a0, a1, a2) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
+        let h = fakes::mix(((n as u64) << 32) ^ addr as u64 ^ a0 as u64);
+        let mut v0 = 0x0080_0000 + (h as u32 & 0x3fff0);
+        c.f[0] = h as u32;
+        match addr {
+            INPUT_EVAL_BOOL => {
+                v0 = (c.bus.read32(BIND_MASK) >> (a1.wrapping_sub(0x60) & 31)) & 1;
+            }
+            INPUT_EVAL_FLOAT => {
+                c.f[0] = c.bus.read32(AXIS_BITS + 4 * (a1.wrapping_sub(0x30) & 3));
+            }
+            REPLAY_SET_STATE => c.bus.write32(a0, a1),
+            REPLAY_FIND_SNAPSHOT => v0 = SNAP_C,
+            REPLAY_STREAM_WRITE => {
+                if a2 <= 16 {
+                    for i in 0..a2 {
+                        let b = c.bus.read8(a1 + i);
+                        c.bus.write8(a0 + i, b);
+                    }
+                }
+            }
+            _ => {}
+        }
+        c.g[V0][0] = sx(v0);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gate2_fakes {
+        ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
+            $(
+                static $prev: AtomicUsize = AtomicUsize::new(0);
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE2) != MAGIC2 {
+                        return fall_back(c, &$prev, $generated);
+                    }
+                    answer2(c, $addr);
+                }
+            )*
+            /// Hook the fakes into the override slots (once per process) and gate them on for
+            /// this machine.
+            fn arm2(c: &mut Cpu) {
+                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                c.bus.write32(GATE2, MAGIC2);
+            }
+        };
+    }
+
+    gate2_fakes! {
+        (fk2_world_state_stream_ctor, PV2_WORLD_STATE_STREAM_CTOR, WORLD_STATE_STREAM_CTOR, ssx3_ee::s07::OVERRIDE_0026D5E8, ssx3_ee::s07::f_0026d5e8__generated),
+        (fk2_snapshot_list_ctor, PV2_SNAPSHOT_LIST_CTOR, SNAPSHOT_LIST_CTOR, ssx3_ee::s07::OVERRIDE_0026E5A8, ssx3_ee::s07::f_0026e5a8__generated),
+        (fk2_snapshot_list_push_back, PV2_SNAPSHOT_LIST_PUSH_BACK, SNAPSHOT_LIST_PUSH_BACK, ssx3_ee::s07::OVERRIDE_0026E5D0, ssx3_ee::s07::f_0026e5d0__generated),
+        (fk2_snapshot_list_clear, PV2_SNAPSHOT_LIST_CLEAR, SNAPSHOT_LIST_CLEAR, ssx3_ee::s07::OVERRIDE_0026E5C0, ssx3_ee::s07::f_0026e5c0__generated),
+        (fk2_highlight_slot_init, PV2_HIGHLIGHT_SLOT_INIT, HIGHLIGHT_SLOT_INIT, ssx3_ee::s07::OVERRIDE_00272288, ssx3_ee::s07::f_00272288__generated),
+        (fk2_replay_empty_reset_hook, PV2_REPLAY_EMPTY_RESET_HOOK, REPLAY_EMPTY_RESET_HOOK, ssx3_ee::s07::OVERRIDE_0026F498, ssx3_ee::s07::f_0026f498__generated),
+        (fk2_replay_set_state, PV2_REPLAY_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_ee::s07::f_0026f4a0__generated),
+        (fk2_replay_end_playback, PV2_REPLAY_END_PLAYBACK, REPLAY_END_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F980, ssx3_ee::s07::f_0026f980__generated),
+        (fk2_replay_free_buffers, PV2_REPLAY_FREE_BUFFERS, REPLAY_FREE_BUFFERS, ssx3_ee::s07::OVERRIDE_0026F428, ssx3_ee::s07::f_0026f428__generated),
+        (fk2_replay_save_resume_snapshot, PV2_REPLAY_SAVE_RESUME_SNAPSHOT, REPLAY_SAVE_RESUME_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026F7F8, ssx3_ee::s07::f_0026f7f8__generated),
+        (fk2_replay_begin_playback, PV2_REPLAY_BEGIN_PLAYBACK, REPLAY_BEGIN_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F8A0, ssx3_ee::s07::f_0026f8a0__generated),
+        (fk2_replay_handle_input, PV2_REPLAY_HANDLE_INPUT, REPLAY_HANDLE_INPUT, ssx3_ee::s07::OVERRIDE_0026FB88, ssx3_ee::s07::f_0026fb88__generated),
+        (fk2_replay_process_command, PV2_REPLAY_PROCESS_COMMAND, REPLAY_PROCESS_COMMAND, ssx3_ee::s07::OVERRIDE_0026FE50, ssx3_ee::s07::f_0026fe50__generated),
+        (fk2_replay_next_camera, PV2_REPLAY_NEXT_CAMERA, REPLAY_NEXT_CAMERA, ssx3_ee::s07::OVERRIDE_0026ED98, ssx3_ee::s07::f_0026ed98__generated),
+        (fk2_replay_enable_replay_cameras, PV2_REPLAY_ENABLE_REPLAY_CAMERAS, REPLAY_ENABLE_REPLAY_CAMERAS, ssx3_ee::s07::OVERRIDE_0026EE68, ssx3_ee::s07::f_0026ee68__generated),
+        (fk2_replay_enable_instant_replay_cameras, PV2_REPLAY_ENABLE_INSTANT_REPLAY_CAMERAS, REPLAY_ENABLE_INSTANT_REPLAY_CAMERAS, ssx3_ee::s07::OVERRIDE_0026EF30, ssx3_ee::s07::f_0026ef30__generated),
+        (fk2_replay_record_snapshot, PV2_REPLAY_RECORD_SNAPSHOT, REPLAY_RECORD_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026D760, ssx3_ee::s07::f_0026d760__generated),
+        (fk2_replay_add_snapshot, PV2_REPLAY_ADD_SNAPSHOT, REPLAY_ADD_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026D740, ssx3_ee::s07::f_0026d740__generated),
+        (fk2_replay_restore_snapshot, PV2_REPLAY_RESTORE_SNAPSHOT, REPLAY_RESTORE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026DB88, ssx3_ee::s07::f_0026db88__generated),
+        (fk2_replay_free_snapshot, PV2_REPLAY_FREE_SNAPSHOT, REPLAY_FREE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_00270238, ssx3_ee::s07::f_00270238__generated),
+        (fk2_replay_prune_snapshots, PV2_REPLAY_PRUNE_SNAPSHOTS, REPLAY_PRUNE_SNAPSHOTS, ssx3_ee::s07::OVERRIDE_00270538, ssx3_ee::s07::f_00270538__generated),
+        (fk2_replay_cancel_instant_replay, PV2_REPLAY_CANCEL_INSTANT_REPLAY, REPLAY_CANCEL_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_00270628, ssx3_ee::s07::f_00270628__generated),
+        (fk2_replay_end_instant_replay, PV2_REPLAY_END_INSTANT_REPLAY, REPLAY_END_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_00270670, ssx3_ee::s07::f_00270670__generated),
+        (fk2_replay_clear_all_highlights, PV2_REPLAY_CLEAR_ALL_HIGHLIGHTS, REPLAY_CLEAR_ALL_HIGHLIGHTS, ssx3_ee::s07::OVERRIDE_00270E18, ssx3_ee::s07::f_00270e18__generated),
+        (fk2_replay_seek_to_snapshot, PV2_REPLAY_SEEK_TO_SNAPSHOT, REPLAY_SEEK_TO_SNAPSHOT, ssx3_ee::s07::OVERRIDE_002702F8, ssx3_ee::s07::f_002702f8__generated),
+        (fk2_replay_seek_to_end, PV2_REPLAY_SEEK_TO_END, REPLAY_SEEK_TO_END, ssx3_ee::s07::OVERRIDE_00270378, ssx3_ee::s07::f_00270378__generated),
+        (fk2_replay_step_frame, PV2_REPLAY_STEP_FRAME, REPLAY_STEP_FRAME, ssx3_ee::s07::OVERRIDE_002703F0, ssx3_ee::s07::f_002703f0__generated),
+        (fk2_replay_find_snapshot, PV2_REPLAY_FIND_SNAPSHOT, REPLAY_FIND_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E448, ssx3_ee::s07::f_0026e448__generated),
+        (fk2_replay_seek_next_snapshot, PV2_REPLAY_SEEK_NEXT_SNAPSHOT, REPLAY_SEEK_NEXT_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E528, ssx3_ee::s07::f_0026e528__generated),
+        (fk2_replay_seek_prev_snapshot, PV2_REPLAY_SEEK_PREV_SNAPSHOT, REPLAY_SEEK_PREV_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E568, ssx3_ee::s07::f_0026e568__generated),
+        (fk2_replay_cache_reset, PV2_REPLAY_CACHE_RESET, REPLAY_CACHE_RESET, ssx3_ee::s07::OVERRIDE_0026D168, ssx3_ee::s07::f_0026d168__generated),
+        (fk2_replay_stream_rewind_read, PV2_REPLAY_STREAM_REWIND_READ, REPLAY_STREAM_REWIND_READ, ssx3_ee::s07::OVERRIDE_0026E9B0, ssx3_ee::s07::f_0026e9b0__generated),
+        (fk2_huff_decode, PV2_HUFF_DECODE, HUFF_DECODE, ssx3_ee::s09::OVERRIDE_002C85A0, ssx3_ee::s09::f_002c85a0__generated),
+        (fk2_ea_mem_set, PV2_EA_MEM_SET, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_ee::s14::f_003e6448__generated),
+        (fk2_replay_stream_write, PV2_REPLAY_STREAM_WRITE, REPLAY_STREAM_WRITE, ssx3_ee::s14::OVERRIDE_003E6574, ssx3_ee::s14::f_003e6574__generated),
+        (fk2_operator_delete, PV2_OPERATOR_DELETE, OPERATOR_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
+        (fk2_input_eval_bool, PV2_INPUT_EVAL_BOOL, INPUT_EVAL_BOOL, ssx3_ee::s10::OVERRIDE_00320C48, ssx3_ee::s10::f_00320c48__generated),
+        (fk2_input_eval_float, PV2_INPUT_EVAL_FLOAT, INPUT_EVAL_FLOAT, ssx3_ee::s10::OVERRIDE_00320BF0, ssx3_ee::s10::f_00320bf0__generated),
+        (fk2_game_end_replay_playback, PV2_GAME_END_REPLAY_PLAYBACK, GAME_END_REPLAY_PLAYBACK, ssx3_ee::s06::OVERRIDE_002305C8, ssx3_ee::s06::f_002305c8__generated),
+        (fk2_game_views_update, PV2_GAME_VIEWS_UPDATE, GAME_VIEWS_UPDATE, ssx3_ee::s05::OVERRIDE_0022E840, ssx3_ee::s05::f_0022e840__generated),
+        (fk2_chase_clear_override, PV2_CHASE_CLEAR_OVERRIDE, CHASE_CLEAR_OVERRIDE, ssx3_ee::s01::OVERRIDE_001620D0, ssx3_ee::s01::f_001620d0__generated),
+        (fk2_audio_get_instance, PV2_AUDIO_GET_INSTANCE, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_ee::s07::f_0028b180__generated),
+        (fk2_audio_on_replay_begin, PV2_AUDIO_ON_REPLAY_BEGIN, AUDIO_ON_REPLAY_BEGIN, ssx3_ee::s07::OVERRIDE_0028F200, ssx3_ee::s07::f_0028f200__generated),
+    }
+
+    /// The stream read's fake writes the id and (for an 8 byte record) the type words.
+    fn miss2(c: &mut Cpu, target: u32) {
+        if target == READER {
+            let (buf, n) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+            let id = c.bus.read32(READ_ID);
+            c.bus.write32(buf, id);
+            if n >= 8 {
+                let kind = c.bus.read32(READ_TYPE);
+                c.bus.write32(buf + 4, kind);
+            }
+        }
+        fakes::fake_call(c, target);
+    }
+
+    fn run2(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5d00_0000 ^ entry as u64, 0);
+                c.hooks.miss = miss2;
+                c.pc = entry;
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// The speed controllers (the game's holder entry or the default one at `gp + 0x2968`) with a
+    /// vtable whose set slot (`+0x10`) calls the generic fake through a random delta.
+    fn controllers(c: &mut Cpu, r: &mut Rng) {
+        let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+        c.bus.write16(SPEED_VT + 0x10, delta as u16);
+        put32(c, SPEED_VT + 0x14, fakes::FAKE);
+        put32(c, SPEED_OBJ, SPEED_VT);
+        put32(c, SPEED_CONTROLLER_DEFAULT, SPEED_VT);
+        put32(c, GAME + GAME_SPEED_HOLDER, HOLDER);
+        let held = pick(r, &[0, SPEED_OBJ, SPEED_OBJ]);
+        put32(c, HOLDER + SPEED_HOLDER_CONTROLLER, held);
+    }
+
+    /// The input of each player: one object, or none for some players.
+    fn inputs(c: &mut Cpu, r: &mut Rng) {
+        for i in 0..4 {
+            let input = pick(r, &[INPUT_OBJ, INPUT_OBJ, INPUT_OBJ, 0]);
+            put32(c, APP + APP_INPUTS + 4 * i, input);
+        }
+    }
+
+    /// The first rider's camera controller: a vtable whose `snapCurrent` slot (`+0x20`) calls the
+    /// generic fake.
+    fn chase(c: &mut Cpu, r: &mut Rng) {
+        put32(c, RIDERS + RIDER_CAMERA, CHASE);
+        put32(c, CHASE + CHASE_VTABLE, CHASE_VT);
+        let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+        c.bus.write16(CHASE_VT + 0x20, delta as u16);
+        put32(c, CHASE_VT + 0x24, fakes::FAKE);
+    }
+
+    #[test]
+    fn replay_save_resume_snapshot_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026f7f8__generated,
+            a_save_resume_snapshot,
+            0x0026_f7f8,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                let x = r.next_u32();
+                let held = pick(r, &[0, 0, x]);
+                put32(c, SELF + R_SAVE_FRAME, held);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// Branches: a pending command; locked by auto / instant replay; each binding alone (0x6a,
+    /// 0x6b held with delay left or run out and the toggle either way, 0x67, 0x66 with and without
+    /// `canExit`, 0x68 / 0x69 at the end or not, 0x6c) in and out of state 3; none; random masks;
+    /// the held speed controller or the default one.
+    #[test]
+    fn replay_handle_input_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026fb88__generated);
+        store_v0!(t, a_handle_input);
+        run2(o, t, 0x0026_fb88, 600, &|c, r, _| {
+            arm2(c);
+            world(c, r, 0);
+            controllers(c, r);
+            inputs(c, r);
+            let x = r.next_u32();
+            let state = pick(r, &[3, 3, 3, 3, 0, 1, 2, 5, 10, x]);
+            put32(c, SELF + R_STATE, state);
+            let cmd = pick(r, &[0, 0, 0, 0, 7, 3]);
+            put32(c, SELF + R_CMD, cmd);
+            let pad = r.next_u32() % 4;
+            put32(c, SELF + R_PAD_NUM, pad);
+            let auto = pick(r, &[0, 0, 0, 0, 0, 1]);
+            put32(c, SELF + R_AUTO_REPLAY, auto);
+            let instant = pick(r, &[0, 0, 0, 0, 0, 1]);
+            put32(c, SELF + R_INSTANT_REPLAY, instant);
+            let tick = pick(r, &[0, 5, x]);
+            let end = if r.next_u32() % 2 == 0 {
+                tick
+            } else {
+                pick(r, &[0, 5, 9])
+            };
+            put32(c, SELF + R_PLAYBACK_TICK, tick);
+            put32(c, SELF + R_END_RECORD_TICK, end);
+            let delay = pick(r, &[0, 1, 5, 10, 0xffff_fffd]);
+            put32(c, SELF + R_SKIP_FRAME_TICKS, delay);
+            let toggle = pick(r, &[0, 1]);
+            put32(c, SELF + R_SKIP_FRAME, toggle);
+            let bit = r.next_u32() % 9;
+            let mask = match bit {
+                0..=6 => 1 << (0x66 - 0x60 + bit),
+                7 => 0,
+                _ => r.next_u32(),
+            };
+            put32(c, BIND_MASK, mask);
+            let can_exit = pick(r, &[0, 1]);
+            args(c, &[SELF, can_exit]);
+        });
+    }
+
+    /// At 120 Hz the hold logic runs every other tick: eight ticks leave the hold state (delay
+    /// run out, toggle, the queued step) as four at 60 Hz.
+    #[test]
+    fn replay_handle_input_rate_120() {
+        let held = |hz: u32, ticks: u32| -> (u32, u32, u32) {
+            let mut c = crate::difftest::fresh();
+            let mut r = fakes::machine(&mut c, 7, 0x5d00_0000 ^ 0x26fb88, 0);
+            c.hooks.miss = miss2;
+            arm2(&mut c);
+            world(&mut c, &mut r, 0);
+            controllers(&mut c, &mut r);
+            inputs(&mut c, &mut r);
+            tick::set_for_test(&mut c, hz);
+            for (off, v) in [
+                (R_STATE, 3),
+                (R_CMD, 0),
+                (R_PAD_NUM, 0),
+                (R_AUTO_REPLAY, 0),
+                (R_INSTANT_REPLAY, 0),
+                (R_PLAYBACK_TICK, 1),
+                (R_END_RECORD_TICK, 2),
+                (R_SKIP_FRAME_TICKS, 3),
+                (R_SKIP_FRAME, 0),
+            ] {
+                put32(&mut c, SELF + off, v);
+            }
+            put32(&mut c, BIND_MASK, 1 << (0x6b - 0x60));
+            for _ in 0..ticks {
+                replay_handle_input(&mut c, SELF, 0).unwrap();
+            }
+            (
+                c.bus.read32(SELF + R_SKIP_FRAME_TICKS),
+                c.bus.read32(SELF + R_SKIP_FRAME),
+                c.bus.read32(SELF + R_CMD),
+            )
+        };
+        let at_60 = held(60, 4);
+        assert_eq!(at_60.2, CMD_STEP);
+        assert_eq!(held(120, 8), at_60);
+    }
+
+    /// Every state (idle 14 / 15, recording, instant replay, playback, the transitions, the
+    /// others) with a pending unpause (7), error counts, an ended / loaded / starting recording,
+    /// ticks at and off the 60 boundary and the save interval, the skip binding held or not, the
+    /// player's input missing or not.
+    #[test]
+    fn replay_update_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026f4a8__generated,
+            a_update,
+            0x0026_f4a8,
+            800,
+            &|c, r, _| {
+                elf_image(c);
+                arm2(c);
+                world(c, r, 0);
+                inputs(c, r);
+                let x = r.next_u32();
+                let state = pick(
+                    r,
+                    &[
+                        0,
+                        0,
+                        1,
+                        2,
+                        2,
+                        2,
+                        3,
+                        3,
+                        3,
+                        4,
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10,
+                        11,
+                        12,
+                        12,
+                        13,
+                        14,
+                        15,
+                        0xffff_ffff,
+                        16,
+                        x,
+                    ],
+                );
+                put32(c, SELF + R_STATE, state);
+                let errors = pick(r, &[0, 1, 5, 0xffff_ffff]);
+                put32(c, SELF + R_SHOW_ERROR, errors);
+                let cmd = pick(r, &[0, 0, 7, 7, 1, 5]);
+                put32(c, SELF + R_CMD, cmd);
+                let end = pick(r, &[0, 0, 1]);
+                put32(c, SELF + R_END_REPLAY, end);
+                let loaded = pick(r, &[0, 1]);
+                put32(c, SELF + R_LOADED, loaded);
+                let start = pick(r, &[0, 0, 1]);
+                put32(c, SELF + R_START_INSTANT, start);
+                put32(c, SELF + R_INSTANT_FRAME, x ^ 0x1234);
+                let error = pick(r, &[0, 0, 1]);
+                put32(c, SELF + R_REPLAY_ERROR, error);
+                let record = pick(
+                    r,
+                    &[0, 1, 59, 60, 61, 120, 180, 0xffff_ffc4, 0x8000_0000, x],
+                );
+                put32(c, SELF + R_RECORD_TICK, record);
+                put32(c, SELF + R_END_RECORD_TICK, x.rotate_left(7));
+                let every = pick(r, &[0, 1, 3, 60, 120, 0xffff_ffff, 7, x]);
+                put32(c, SELF + R_SAVE_FRAME_TICKS, every);
+                let last = record.wrapping_sub(1);
+                let cursor = pick(r, &[last, last.wrapping_sub(1), last.wrapping_sub(5), 0, x]);
+                put32(c, SELF + R_PLAYBACK_TICK, cursor);
+                let pad = r.next_u32() % 4;
+                put32(c, SELF + R_PAD_NUM, pad);
+                let mask = pick(r, &[0, 1 << (0x6b - 0x60), 1 << (0x6b - 0x60), x]);
+                put32(c, BIND_MASK, mask);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// Commands 0 (none) to 9 and out of range; the playback frame with and without a next one;
+    /// the found frame at the playback tick or not, its next frame at it or not; both in and out
+    /// of playback input.
+    #[test]
+    fn replay_process_command_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026fe50__generated,
+            a_process_command,
+            0x0026_fe50,
+            800,
+            &|c, r, _| {
+                elf_image(c);
+                arm2(c);
+                world(c, r, 0);
+                chase(c, r);
+                let cmd = pick(r, &[0, 1, 2, 3, 3, 3, 4, 4, 5, 6, 6, 7, 8, 9, 0xffff_ffff]);
+                put32(c, SELF + R_CMD, cmd);
+                let state = pick(r, &[3, 3, 1, 0, 5]);
+                put32(c, SELF + R_STATE, state);
+                let x = r.next_u32();
+                let tick = pick(r, &[0, 0, 10, x]);
+                put32(c, SELF + R_PLAYBACK_TICK, tick);
+                put32(c, SELF + R_PLAYBACK_FRAME, SNAP_A);
+                let next = pick(r, &[0, SNAP_B]);
+                put32(c, SNAP_A + FRAME_NEXT, next);
+                let start = pick(r, &[tick, tick ^ 1]);
+                put32(c, SNAP_C + FRAME_START_TICK, start);
+                let next = pick(r, &[0, SNAP_B]);
+                put32(c, SNAP_C + FRAME_NEXT, next);
+                let start = pick(r, &[tick, tick.wrapping_add(5)]);
+                put32(c, SNAP_B + FRAME_START_TICK, start);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// In and out of playback input; the binding pressed or not; the camera table entry the manual
+    /// chase camera (11) or not; each axis alone non-zero, all zero (+0 and -0), NaN.
+    #[test]
+    fn replay_update_camera_input_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026fa78__generated,
+            a_update_camera_input,
+            0x0026_fa78,
+            600,
+            &|c, r, _| {
+                arm2(c);
+                world(c, r, 0);
+                inputs(c, r);
+                let state = pick(r, &[3, 3, 3, 3, 0, 1]);
+                put32(c, SELF + R_STATE, state);
+                let pad = r.next_u32() % 4;
+                put32(c, SELF + R_PAD_NUM, pad);
+                let x = r.next_u32();
+                let mask = pick(r, &[0, 1 << (0x6c - 0x60), x]);
+                put32(c, BIND_MASK, mask);
+                for i in 0..9 {
+                    let algo = pick(r, &[11, 11, 2, 0]);
+                    put32(c, REPLAY_CAMERAS + 4 * i, algo);
+                }
+                put32(c, SELF + R_CAMERA, r.next_u32() % 9);
+                for i in 0..4 {
+                    let bits = pick(r, &[0, 0, 0, 0x8000_0000, 0x3f80_0000, 0x7fc0_0000, x]);
+                    put32(c, AXIS_BITS + 4 * i, bits);
+                }
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// Idle states (14, 15) and others; no caches, one or both; no, one, several and a
+    /// negative number of frames; the AI's player count 1 or not.
+    #[test]
+    fn replay_reset_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026f228__generated,
+            a_reset,
+            0x0026_f228,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                world(c, r, 0);
+                put32(c, GAME + GAME_AI, AI_OBJ);
+                let players = pick(r, &[1, 1, 2, 0]);
+                put32(c, AI_OBJ + AI_PLAYERS_ALLOCATED, players);
+                for w in 0..0x1a0 {
+                    put32(c, SELF + 4 * w, r.next_u32());
+                }
+                let state = pick(r, &[14, 15, 0, 10, 3, 13, 0xffff_ffff]);
+                put32(c, SELF + R_STATE, state);
+                let frames = pick(r, &[0, 1, 3, 10, 0xffff_ffff]);
+                put32(c, SELF + R_STREAM_COUNT, frames);
+                for i in 0..2 {
+                    let cache = pick(r, &[0, DATA + 0x5e00]);
+                    put32(c, SELF + R_INPUT_CACHE + 4 * i, cache);
+                }
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    #[test]
+    fn replay_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026efb8__generated);
+        store_v0!(t, a_ctor);
+        run2(o, t, 0x0026_efb8, 40, &|c, r, _| {
+            arm2(c);
+            for w in 0..0x1a0 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            args(c, &[SELF]);
+        });
+    }
+
+    #[test]
+    fn replay_empty_reset_hook_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026f498__generated,
+            a_empty_reset_hook,
+            0x0026_f498,
+            20,
+            &|_, _, _| {},
+        );
+    }
+
+    #[test]
+    fn replay_snapshot_empty_hook_b_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026ed90__generated,
+            a_snapshot_empty_hook_b,
+            0x0026_ed90,
+            20,
+            &|_, _, _| {},
+        );
+    }
+
+    /// An id of -1 (no node), a row that is missing, a column entry with no node (the old body
+    /// then stores through address 0) and with one; random owners, flags and record types.
+    #[test]
+    fn replay_stream_read_node_ref_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026ec08__generated);
+        store_v0!(t, a_read_node_ref);
+        run2(o, t, 0x0026_ec08, 400, &|c, r, _| {
+            vtable(c, r, SELF);
+            put32(c, HANDLE_TABLES, TABLES);
+            put32(c, TABLES, LEVEL1);
+            put32(c, LEVEL1 + 8, ROWS);
+            for k in 0..4 {
+                let row = if r.next_u32() % 4 == 0 { 0 } else { ROW };
+                put32(c, ROWS + 4 * k, row);
+            }
+            put32(c, ROW + 0x1c, COLUMN);
+            for j in 0..4 {
+                let node = NODES + 0x40 * j;
+                let low = r.next_u32() & 0xff;
+                let entry = pick(
+                    r,
+                    &[((node >> 2) << 8) | low, ((node >> 2) << 8) | low, low],
+                );
+                put32(c, COLUMN + 4 * j, entry);
+                put32(c, node + 8, r.next_u32());
+                put32(c, node + 0xc, r.next_u32());
+            }
+            put32(c, 8, r.next_u32());
+            put32(c, 0xc, r.next_u32());
+            let id = if r.next_u32() % 5 == 0 {
+                0xffff_ffff
+            } else {
+                (r.next_u32() % 4) | ((r.next_u32() % 4) << 8)
+            };
+            put32(c, READ_ID, id);
+            let kind = r.next_u32();
+            put32(c, READ_TYPE, kind);
+            let owner = r.next_u32();
+            args(c, &[SELF, owner]);
+        });
+    }
+
+    /// Replay states stopping the playback (1 to 9, negative) or not (0, 10 and up); all sixteen
+    /// frames destroyed last to first through the virtual destructor; `flags` with and without
+    /// the delete bit.
+    #[test]
+    fn replay_dtor_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026f088__generated,
+            a_dtor,
+            0x0026_f088,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                for w in 0..0x1a0 {
+                    put32(c, SELF + 4 * w, r.next_u32());
+                }
+                let state = pick(r, &[0, 1, 5, 9, 10, 13, 0xffff_ffff, 0x7fff_ffff]);
+                put32(c, SELF + R_STATE, state);
+                let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+                c.bus.write16(FRAME_VT + 0x38, delta as u16);
+                put32(c, FRAME_VT + 0x3c, fakes::FAKE);
+                for i in 0..16 {
+                    put32(c, SELF + R_STREAMS + R_STREAM_STRIDE * i, FRAME_VT);
+                }
+                let flags = pick(r, &[0, 1, 2, 3]);
+                args(c, &[SELF, flags]);
+            },
+        );
+    }
+
+    #[test]
+    fn replay_set_controller_index_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026f898__generated,
+            a_set_controller_index,
+            0x0026_f898,
+            40,
+            &|c, r, _| {
+                for w in 0..0x20 {
+                    put32(c, SELF + 4 * w, r.next_u32());
+                }
+                let index = r.next_u32();
+                args(c, &[SELF, index]);
+            },
+        );
+    }
+
+    /// The block header copied by the (real) memory copy: random sizes and tags; the decoder's
+    /// answer; the packed pointer advanced past the size and the packed bytes.
+    #[test]
+    fn replay_stream_decompress_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0026eab8__generated);
+        store_v0!(t, a_decompress);
+        run2(o, t, 0x0026_eab8, SEEDS, &|c, r, _| {
+            arm2(c);
+            for w in 0..6 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            put32(c, PP, BLOCKS);
+            for w in 0..4 {
+                put32(c, BLOCKS + 4 * w, r.next_u32());
+                put32(c, SRC + 4 * w, r.next_u32());
+            }
+            args(c, &[SELF, PP, SRC]);
+        });
+    }
+
+    /// A held resume snapshot (restored, freed, cleared) and none.
+    #[test]
+    fn replay_restore_resume_snapshot_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026f850__generated,
+            a_restore_resume_snapshot,
+            0x0026_f850,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                let x = r.next_u32() | 1;
+                let held = pick(r, &[0, x]);
+                put32(c, SELF + R_SAVE_FRAME, held);
+                args(c, &[SELF]);
+            },
+        );
+    }
+
+    /// Idle states (14, 15) and others; a loaded replay or not; instant, automatic or neither.
+    #[test]
+    fn replay_begin_playback_boundary() {
+        run2(
+            ssx3_ee::s07::f_0026f8a0__generated,
+            a_begin_playback,
+            0x0026_f8a0,
+            SEEDS,
+            &|c, r, _| {
+                arm2(c);
+                let state = pick(r, &[14, 15, 0, 3, 10, 13, 0xffff_ffff]);
+                put32(c, SELF + R_STATE, state);
+                let loaded = pick(r, &[0, 1]);
+                put32(c, SELF + R_LOADED, loaded);
+                let frame = r.next_u32();
+                let instant = pick(r, &[0, 0, 1, 7]);
+                let auto = pick(r, &[0, 1, 3]);
+                args(c, &[SELF, frame, instant, auto]);
+            },
+        );
+    }
+}

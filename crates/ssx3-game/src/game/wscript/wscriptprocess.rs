@@ -5571,7 +5571,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::ai::rider::tests::oc436_machine;
 
     pub(crate) use crate::game::ai::ridermetrix::oc436_rider_metrix_set_grind_orientation;
-    pub(crate) use crate::game::animation::animmodel::oc436_cadf_data_source_ctor;
     pub(crate) use crate::game::camera::camera::tests::SEEDS_5 as SEEDS_6;
     pub(crate) use crate::game::camera::trigger::cameratriggerlist::oc436_camera_trigger_man_clear_data;
     pub(crate) use crate::game::intersect::worldsphtree::oc436_boost_v01;
@@ -5588,7 +5587,7 @@ pub(crate) mod tests {
     #[test]
     fn oc436_one_call_wrappers_match() {
         type Fns = (GuestFn, GuestFn, u64);
-        let all: [Fns; 9] = [
+        let all: [Fns; 8] = [
             (
                 ee::s10::f_00308b58__generated,
                 oc436_wscript_man_create_local_table_thunk,
@@ -5614,11 +5613,6 @@ pub(crate) mod tests {
                 ee::s02::f_0016bf20__generated,
                 oc436_camera_trigger_man_clear_data,
                 0x16bf20,
-            ),
-            (
-                ee::s10::f_00311220__generated,
-                oc436_cadf_data_source_ctor,
-                0x311220,
             ),
             (
                 ee::s07::f_00283180__generated,

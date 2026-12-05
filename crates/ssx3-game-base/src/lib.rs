@@ -18,3 +18,4 @@ pub mod events;
 pub mod guest;
 pub mod mmi;
 pub mod ps2f;
+pub mod tick;

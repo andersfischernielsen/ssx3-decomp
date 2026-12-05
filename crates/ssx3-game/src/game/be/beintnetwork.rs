@@ -194,16 +194,6 @@ pub(crate) mod callee {
         f: ee::s07::SSXAudioSystem_GetViewCount,
     };
 
-    pub const INPUT_VM_INIT: Callee = Callee {
-        addr: 0x0032_5250,
-        f: ee::s10::InputVM_Init,
-    };
-
-    pub const INPUT_VM_EXECUTE: Callee = Callee {
-        addr: 0x0032_5450,
-        f: ee::s10::InputVM_Execute,
-    };
-
     pub const INPUT_MAP_EVAL_FLOAT: Callee = Callee {
         addr: 0x0032_0fa8,
         f: ee::s10::InputMap_EvalFloat,

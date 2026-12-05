@@ -474,11 +474,6 @@ pub(crate) mod callee {
         f: ee::s06::GameState_LoadState,
     };
 
-    pub const VD_TEXTURE_SINK_CTOR: Callee = Callee {
-        addr: 0x0025_4410,
-        f: ee::s06::VD_TextureSink_ctor,
-    };
-
     pub const BE_GET_RIDER_PROFILE: Callee = Callee {
         addr: 0x0014_a0e0,
         f: ee::s01::BE_GetRiderProfile,

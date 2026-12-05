@@ -3010,28 +3010,6 @@ pub(crate) mod callee {
         f: ee::s10::DLHeap_Consolidate,
     };
 
-    /// `VD_FloorLog2` (`0x00254350`).
-    pub(crate) const VD_FLOOR_LOG2: Callee = Callee {
-        addr: 0x0025_4350,
-        f: ee::s06::VD_FloorLog2,
-    };
-
-    /// `VD_TextureSink_SetFrameSize` (`0x002543f0`).
-    pub(crate) const VD_TEXTURE_SINK_SET_FRAME_SIZE: Callee = Callee {
-        addr: 0x0025_43f0,
-        f: ee::s06::VD_TextureSink_SetFrameSize,
-    };
-
-    /// `VD_TextureSink_SetFrameRate` (`0x00254400`).
-    pub(crate) const VD_TEXTURE_SINK_SET_FRAME_RATE: Callee = Callee {
-        addr: 0x0025_4400,
-        f: ee::s06::VD_TextureSink_SetFrameRate,
-    };
-
-    /// `PS2GraphicsMan_SetTextureFilter` (`0x0037d090`), called through the
-    /// function table.
-    pub(crate) const PS2_GRAPHICS_MAN_SET_TEXTURE_FILTER: u32 = 0x0037_d090;
-
     /// `MPEG2_Initialize_Buffer` (`0x003b1228`).
     pub(crate) const MPEG2_INITIALIZE_BUFFER: Callee = Callee {
         addr: 0x003b_1228,
