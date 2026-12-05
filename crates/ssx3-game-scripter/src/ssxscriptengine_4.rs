@@ -1,0 +1,1292 @@
+//! `src/scripter/ssxscriptengine.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
+//! `list-n6-scripter-ssxscriptengine-4`): the script database (`cScriptDatabaseObject`, the
+//! "engine" of the other lists: 20 script object slots, 30 entity records and the listener), its
+//! entity record calls, and the scripted camera object's constructor and `SetBinding`.
+//!
+//! The engine stays in guest RAM where the register-level code still reads it, through named
+//! offsets: the object slots (`+0x0`, 20 words, null when free), the entity records (`+0x50`, 30
+//! of `0x14` bytes) and the listener (`+0x2a8`, a pointer to a gcc 2.9x vtable `{ i16 delta; i16;
+//! u32 fn }` per slot; slot 4 is "accept a value for an owner's entity"). An entity record is the
+//! entity (`+0x0`, null when free), the owner slot (`+0x4`), the value (`+0x8`), the state (`+0xc`)
+//! and the reserved player (`+0x10`). An entity (a binding object) keeps its record index at
+//! `+0x4`. A script object keeps its vtable at `+0xc` (slot 4 sets a value, slot 5 releases it,
+//! slot 6 counts its entities, slot 7 gives entity `i`). The live database is `gp + 0x3ec`.
+//!
+//! Calls into code that is still register-level (including the functions of this file that call
+//! each other) are `gcall`s by address, so the call logs match the old bodies'. Argument registers
+//! the old body hands on untouched are passed on where the callee may read them (`a1` of the
+//! tracks' slot calls carries the function itself, `a2` of the objects' slot calls the object, as
+//! the compiled calls leave them); the virtual calls that take only `this` pass just that.
+//!
+//! The scripted camera's default matrix (`0x4ff1a0`, 64 bytes) is copied with plain word moves
+//! (the old bodies used `lqc2`/`sqc2`; the VU0 registers `vf1`..`vf4` they left behind are scratch).
+//!
+//! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
+//! saved registers, the scratch values the old bodies left in registers (and `v0` of the void
+//! functions).
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, gvcall, Unwound};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Finish a function that made calls: its result and the caller's return address back (nothing
+/// if a callee unwound).
+fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done`], for a function with no result (`v0` is not touched).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `InSeq_ChannelGetTrack(channel, index)`.
+const CHANNEL_GET_TRACK: u32 = 0x0027_42c8;
+/// `ScriptEngine_RemoveAllScriptObjs(engine)`.
+const REMOVE_ALL_SCRIPT_OBJS: u32 = 0x0027_d050;
+/// `ScriptEngine_AddBinding(engine, owner, entity)`.
+const ADD_BINDING: u32 = 0x0027_d330;
+/// `ScriptEngine_RemoveBinding(engine, entity)`.
+const REMOVE_BINDING: u32 = 0x0027_d390;
+/// `ScriptEngine_SetBindingFilter(engine, entity, filter)`.
+const SET_BINDING_FILTER: u32 = 0x0027_d540;
+/// `ScriptEngine_ClearBindingFilter(engine, entity)`.
+const CLEAR_BINDING_FILTER: u32 = 0x0027_d558;
+/// `ScriptEngine_GetInstance()` / `ScriptEngine_GetBindingProcess(engine, entity)`.
+const GET_INSTANCE: u32 = 0x0027_d2e8;
+const GET_BINDING_PROCESS: u32 = 0x0027_d2f0;
+/// `ScriptBinding_ClearListener(entity, 1)`.
+const BINDING_CLEAR_LISTENER: u32 = 0x0028_2f90;
+/// `ScriptObj_ctor(obj, handle)`.
+const SCRIPT_OBJ_CTOR: u32 = 0x0028_3200;
+/// `__builtin_delete(ptr)`.
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+/// The live database pointer (`D_004A34DC`, `gp + 0x3ec`).
+const GP_DATABASE: u32 = 0x3ec;
+/// The engine: object slots, entity records, the listener.
+const E_OBJECTS: u32 = 0x0;
+const OBJECT_SLOTS: u32 = 20;
+const E_RECORDS: u32 = 0x50;
+const RECORD_SIZE: u32 = 0x14;
+const RECORD_COUNT: u32 = 30;
+const E_LISTENER: u32 = 0x2a8;
+/// The engine's class vtable, installed by the constructor and the destructor.
+const ENGINE_VTABLE: u32 = 0x0048_2528;
+/// An entity record: the entity, the owner slot, the value, the state, the reserved player.
+const R_ENTITY: u32 = 0x0;
+const R_OWNER: u32 = 0x4;
+const R_VALUE: u32 = 0x8;
+const R_STATE: u32 = 0xc;
+const R_RESERVED: u32 = 0x10;
+/// The record state of an entity that holds a script process.
+const STATE_PROCESS: u32 = 1;
+/// An entity's record index.
+const ENTITY_INDEX: u32 = 0x4;
+/// The listener's slot 4: accept a value for an owner's entity (`this`, owner, value).
+const L_SLOT_ACCEPT: u32 = 4;
+/// A script object: the vtable (`+0xc`) and its slots (4 set, 5 release, 6 count, 7 entity `i`).
+const O_VTABLE: u32 = 0xc;
+const O_SLOT_SET: u32 = 4;
+const O_SLOT_RELEASE: u32 = 5;
+const O_SLOT_COUNT: u32 = 6;
+const O_SLOT_ENTITY: u32 = 7;
+/// A channel track: its vtable (`+0x4`; slot 4 gives the value pointer, slot 5 the custom data).
+const T_VTABLE: u32 = 0x4;
+const T_SLOT_VALUE: u32 = 4;
+const T_SLOT_CUSTOM: u32 = 5;
+
+/// The scripted camera object (`ScriptObjCam`): vtable, three words cleared, the bound animation
+/// (`+0x14`), the animation's process id (`+0x20`, -1 for none), the matrix (`+0x30`, 64 bytes),
+/// the three offset words (`+0x70`..) and the owner (`+0x7c`).
+const CAM_VTABLE_FIELD: u32 = 0xc;
+const CAM_VTABLE: u32 = 0x0048_20b8;
+const CAM_WORD_10: u32 = 0x10;
+const CAM_ANIM: u32 = 0x14;
+const CAM_WORD_18: u32 = 0x18;
+const CAM_PROCESS: u32 = 0x20;
+const CAM_MATRIX: u32 = 0x30;
+const CAM_OFFSET: u32 = 0x70;
+const CAM_OWNER: u32 = 0x7c;
+/// The default matrix (`D_004FF1A0`).
+const DEFAULT_MATRIX: u32 = 0x004f_f1a0;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+/// The entity record `index` of the engine (the 32-bit product wraps, as the `mult` does).
+fn record(engine: u32, index: u32) -> u32 {
+    engine
+        .wrapping_add(index.wrapping_mul(RECORD_SIZE))
+        .wrapping_add(E_RECORDS)
+}
+
+/// The entity record of the entity `entity` (its index at `+0x4`).
+fn entity_record(c: &mut Cpu, engine: u32, entity: u32) -> u32 {
+    let index = rd32(c, entity.wrapping_add(ENTITY_INDEX));
+    record(engine, index)
+}
+
+/// Slot `slot` of the vtable at `obj + vtoff`: `this` for the call (`obj + delta`) and the function.
+fn vslot(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32) -> (u32, u32) {
+    let vt = rd32(c, obj.wrapping_add(vtoff));
+    let at = vt.wrapping_add(slot * 8);
+    let delta = c.lh(at) as u32;
+    let f = rd32(c, at.wrapping_add(4));
+    (obj.wrapping_add(delta), f)
+}
+
+/// The default matrix to `dst` (`lqc2` x4, then `sqc2` x4).
+fn copy_matrix(c: &mut Cpu, dst: u32) {
+    let mut words = [0u32; 16];
+    for (i, w) in words.iter_mut().enumerate() {
+        *w = rd32(c, DEFAULT_MATRIX + 4 * i as u32);
+    }
+    for (i, w) in words.iter().enumerate() {
+        wr32(c, dst.wrapping_add(4 * i as u32), *w);
+    }
+}
+
+// --- The channel field readers. ----------------------------------------------------------------
+
+/// Call slot `slot` of the vtable of the track (`track + 4`); `a1` carries the function too, as
+/// the compiled call leaves it.
+fn track_call(c: &mut Cpu, track: u32, slot: u32) -> R<u32> {
+    let (this, f) = vslot(c, track, T_VTABLE, slot);
+    gcall(c, f, [this, f])
+}
+
+/// `void ScriptDummyObj_ReadFields(self, int* out)` (0x27cbb0): track 0's value (`*value()`) and
+/// its custom data (`out[0]`, `out[1]`).
+pub fn script_dummy_obj_read_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
+    let track = gcall(c, CHANNEL_GET_TRACK, [this, 0])?;
+    let value = track_call(c, track, T_SLOT_VALUE)?;
+    let first = rd32(c, value);
+    wr32(c, out, first);
+    let track = gcall(c, CHANNEL_GET_TRACK, [this, 0])?;
+    let custom = track_call(c, track, T_SLOT_CUSTOM)?;
+    wr32(c, out.wrapping_add(4), custom);
+    Ok(())
+}
+
+/// `void ScriptAudio_ReadFields(self, int* out)` (0x27cc28): five tracks, two words each:
+/// `out[2i] = *track_i->value()`, `out[2i + 1] = track_i->custom()`.
+pub fn script_audio_read_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
+    for i in 0..5u32 {
+        let track = gcall(c, CHANNEL_GET_TRACK, [this, i])?;
+        let value = track_call(c, track, T_SLOT_VALUE)?;
+        let first = rd32(c, value);
+        wr32(c, out.wrapping_add(8 * i), first);
+        let track = gcall(c, CHANNEL_GET_TRACK, [this, i])?;
+        let custom = track_call(c, track, T_SLOT_CUSTOM)?;
+        wr32(c, out.wrapping_add(8 * i + 4), custom);
+    }
+    Ok(())
+}
+
+// --- Construction. -----------------------------------------------------------------------------
+
+/// `ScriptObjTable* ScriptEngine_ObjTableCtor(self)` (0x27cdd0): the class vtable, the live
+/// database pointer, the 20 object slots cleared and the 30 entity records set to "none" (entity
+/// null, owner and value -1, state 0, reserved player -1). Gives `self`.
+pub fn script_engine_obj_table_ctor(c: &mut Cpu, this: u32) -> u32 {
+    wr32(c, this.wrapping_add(E_LISTENER), ENGINE_VTABLE);
+    let gp = c.g[GP][0] as u32;
+    wr32(c, gp.wrapping_add(GP_DATABASE), this);
+    for i in (0..OBJECT_SLOTS).rev() {
+        wr32(c, this.wrapping_add(E_OBJECTS + 4 * i), 0);
+    }
+    for i in 0..RECORD_COUNT {
+        let rec = record(this, i);
+        wr32(c, rec.wrapping_add(R_ENTITY), 0);
+        wr32(c, rec.wrapping_add(R_OWNER), u32::MAX);
+        wr32(c, rec.wrapping_add(R_VALUE), u32::MAX);
+        wr32(c, rec.wrapping_add(R_STATE), 0);
+        wr32(c, rec.wrapping_add(R_RESERVED), u32::MAX);
+    }
+    this
+}
+
+/// `void ScriptEngine_ObjTableDtor(self, int flags)` (0x27ce58): the class vtable back, every
+/// object removed, the live database pointer cleared, and the object deleted when bit 0 of
+/// `flags` is set.
+pub fn script_engine_obj_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    wr32(c, this.wrapping_add(E_LISTENER), ENGINE_VTABLE);
+    gcall(c, REMOVE_ALL_SCRIPT_OBJS, [this, flags])?;
+    let gp = c.g[GP][0] as u32;
+    wr32(c, gp.wrapping_add(GP_DATABASE), 0);
+    if flags & 1 != 0 {
+        gcall(c, BUILTIN_DELETE, [this])?;
+    }
+    Ok(())
+}
+
+// --- Script objects. ---------------------------------------------------------------------------
+
+/// `int ScriptEngine_AddScriptObj(engine, obj)` (0x27cea8): put `obj` in the first free object
+/// slot (20 when all are taken: nothing is stored) and add each of its entities to the records
+/// (`obj->v06()` counts them, `obj->v07(k)` gives entity `k`). Gives the slot.
+pub fn script_engine_add_script_obj(c: &mut Cpu, this: u32, obj: u32) -> R<u32> {
+    let mut slot = 0;
+    while slot < OBJECT_SLOTS {
+        let at = this.wrapping_add(E_OBJECTS + 4 * slot);
+        if rd32(c, at) == 0 {
+            wr32(c, at, obj);
+            break;
+        }
+        slot += 1;
+    }
+    let count = gvcall(c, obj, O_VTABLE, O_SLOT_COUNT, &[])? as i32;
+    if count > 0 {
+        for k in 0..count as u32 {
+            let entity = gvcall(c, obj, O_VTABLE, O_SLOT_ENTITY, &[k])?;
+            gcall(c, ADD_BINDING, [this, slot, entity])?;
+        }
+    }
+    Ok(slot)
+}
+
+/// `int ScriptEngine_RemoveScriptObj(engine, index)` (0x27cf88): when the slot holds an object,
+/// remove each of its entities and clear the slot (1); 0 for a free slot.
+pub fn script_engine_remove_script_obj(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
+    let at = this.wrapping_add(index << 2);
+    let obj = rd32(c, at);
+    if obj == 0 {
+        return Ok(0);
+    }
+    let count = gvcall(c, obj, O_VTABLE, O_SLOT_COUNT, &[])? as i32;
+    if count > 0 {
+        for k in 0..count as u32 {
+            let entity = gvcall(c, obj, O_VTABLE, O_SLOT_ENTITY, &[k])?;
+            gcall(c, REMOVE_BINDING, [this, entity])?;
+        }
+    }
+    wr32(c, at, 0);
+    Ok(1)
+}
+
+/// `f` for each entity of the object in slot `index` (no check for a free slot, as the old
+/// bodies had none): `obj->v06()` counts them, `obj->v07(k)` gives entity `k`.
+fn each_entity(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    mut f: impl FnMut(&mut Cpu, u32) -> R<()>,
+) -> R<()> {
+    let obj = rd32(c, this.wrapping_add(index << 2));
+    let count = gvcall(c, obj, O_VTABLE, O_SLOT_COUNT, &[])? as i32;
+    if count > 0 {
+        for k in 0..count as u32 {
+            let entity = gvcall(c, obj, O_VTABLE, O_SLOT_ENTITY, &[k])?;
+            f(c, entity)?;
+        }
+    }
+    Ok(())
+}
+
+/// `void ScriptEngine_SetObjBindingFilter(engine, index, filter)` (0x27d0c0): the reserved
+/// player `filter` for every entity of the object in slot `index`.
+pub fn script_engine_set_obj_binding_filter(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    filter: u32,
+) -> R<()> {
+    each_entity(c, this, index, |c, entity| {
+        gcall(c, SET_BINDING_FILTER, [this, entity, filter]).map(|_| ())
+    })
+}
+
+/// `void ScriptEngine_ClearObjBindingFilter(engine, index)` (0x27d170): the reserved player
+/// cleared (-1) for every entity of the object in slot `index`.
+pub fn script_engine_clear_obj_binding_filter(c: &mut Cpu, this: u32, index: u32) -> R<()> {
+    each_entity(c, this, index, |c, entity| {
+        gcall(c, CLEAR_BINDING_FILTER, [this, entity]).map(|_| ())
+    })
+}
+
+// --- Entity records. ---------------------------------------------------------------------------
+
+/// `bool ScriptEngine_BindingHasProcess(engine, int i, int process)` (0x27d2c8): whether the
+/// value of record `i` (the word at `engine + i * 0x14 + 0x58`) is `process`.
+pub fn script_engine_binding_has_process(c: &mut Cpu, this: u32, i: u32, process: u32) -> u32 {
+    let value = rd32(c, record(this, i).wrapping_add(R_VALUE));
+    (value == process) as u32
+}
+
+/// `ScriptEngine* ScriptEngine_GetInstance(void)` (0x27d2e8): the live database.
+pub fn script_engine_get_instance(c: &mut Cpu) -> u32 {
+    let gp = c.g[GP][0] as u32;
+    rd32(c, gp.wrapping_add(GP_DATABASE))
+}
+
+/// `ScriptProcess* ScriptEngine_GetBindingProcess(engine, entity)` (0x27d2f0): the value of the
+/// entity's record when its state says "process", else -1.
+pub fn script_engine_get_binding_process(c: &mut Cpu, this: u32, entity: u32) -> u32 {
+    let rec = entity_record(c, this, entity);
+    if rd32(c, rec.wrapping_add(R_STATE)) != STATE_PROCESS {
+        return u32::MAX;
+    }
+    rd32(c, rec.wrapping_add(R_VALUE))
+}
+
+/// `ScriptObj* ScriptEngine_GetScriptObj(engine, int index)` (0x27d320): the object of slot
+/// `index`.
+pub fn script_engine_get_script_obj(c: &mut Cpu, this: u32, index: u32) -> u32 {
+    rd32(c, this.wrapping_add(index << 2))
+}
+
+/// `int ScriptEngine_RemoveBinding(engine, entity)` (0x27d390): when the record's state says
+/// "process" the entity's listener is cleared (`ClearListener(entity, 1)`); the whole record is
+/// reset to "none" and the held entity's record index reset (the entity word is read after the
+/// call, as the old body did). Gives 1.
+pub fn script_engine_remove_binding(c: &mut Cpu, this: u32, entity: u32) -> R<u32> {
+    let rec = entity_record(c, this, entity);
+    if rd32(c, rec.wrapping_add(R_STATE)) == STATE_PROCESS {
+        gcall(c, BINDING_CLEAR_LISTENER, [entity, 1])?;
+    }
+    let held = rd32(c, rec.wrapping_add(R_ENTITY));
+    wr32(c, held.wrapping_add(ENTITY_INDEX), u32::MAX);
+    wr32(c, rec.wrapping_add(R_RESERVED), u32::MAX);
+    wr32(c, rec.wrapping_add(R_OWNER), u32::MAX);
+    wr32(c, rec.wrapping_add(R_ENTITY), 0);
+    wr32(c, rec.wrapping_add(R_VALUE), u32::MAX);
+    wr32(c, rec.wrapping_add(R_STATE), 0);
+    Ok(1)
+}
+
+/// `void ScriptEngine_ActivateBinding(engine, entity, int value)` (0x27d400): offer `value` to
+/// the listener (slot 4, with the record's owner); when it declines (0) the owner's object sets it
+/// itself (its slot 4, `a2` carries the object). The value and the state 1 go in the record.
+pub fn script_engine_activate_binding(c: &mut Cpu, this: u32, entity: u32, value: u32) -> R<()> {
+    let rec = entity_record(c, this, entity);
+    let owner = rd32(c, rec.wrapping_add(R_OWNER));
+    let (listener, f) = vslot(c, this, E_LISTENER, L_SLOT_ACCEPT);
+    let accepted = gcall(c, f, [listener, owner, value])?;
+    if accepted == 0 {
+        let owner = rd32(c, rec.wrapping_add(R_OWNER));
+        let obj = rd32(c, this.wrapping_add(owner << 2));
+        let (target, f) = vslot(c, obj, O_VTABLE, O_SLOT_SET);
+        gcall(c, f, [target, value, obj])?;
+    }
+    wr32(c, rec.wrapping_add(R_VALUE), value);
+    wr32(c, rec.wrapping_add(R_STATE), 1);
+    Ok(())
+}
+
+/// `void ScriptEngine_DeactivateBinding(engine, entity)` (0x27d4a0): the record's value reset
+/// (-1, state 0) and offered to the listener as it was (slot 4, with the owner); when it declines
+/// (0) the owner's object releases it (its slot 5, `a2` carries the object).
+pub fn script_engine_deactivate_binding(c: &mut Cpu, this: u32, entity: u32) -> R<()> {
+    let rec = entity_record(c, this, entity);
+    let old = rd32(c, rec.wrapping_add(R_VALUE));
+    wr32(c, rec.wrapping_add(R_VALUE), u32::MAX);
+    wr32(c, rec.wrapping_add(R_STATE), 0);
+    let owner = rd32(c, rec.wrapping_add(R_OWNER));
+    let (listener, f) = vslot(c, this, E_LISTENER, L_SLOT_ACCEPT);
+    let accepted = gcall(c, f, [listener, owner, old])?;
+    if accepted == 0 {
+        let owner = rd32(c, rec.wrapping_add(R_OWNER));
+        let obj = rd32(c, this.wrapping_add(owner << 2));
+        let (target, f) = vslot(c, obj, O_VTABLE, O_SLOT_RELEASE);
+        gcall(c, f, [target, old, obj])?;
+    }
+    Ok(())
+}
+
+/// `void ScriptEngine_SetBindingFilter(engine, entity, int filter)` (0x27d540): the entity's
+/// record's reserved player.
+pub fn script_engine_set_binding_filter(c: &mut Cpu, this: u32, entity: u32, filter: u32) {
+    let rec = entity_record(c, this, entity);
+    wr32(c, rec.wrapping_add(R_RESERVED), filter);
+}
+
+/// `void ScriptEngine_ClearBindingFilter(engine, entity)` (0x27d558): the reserved player -1.
+pub fn script_engine_clear_binding_filter(c: &mut Cpu, this: u32, entity: u32) {
+    let rec = entity_record(c, this, entity);
+    wr32(c, rec.wrapping_add(R_RESERVED), u32::MAX);
+}
+
+/// `int ScriptEngine_CollectFreeBindings(engine, int owner, void** out, int max)` (0x27d578): walk
+/// the 30 records and collect the entities (stored at `out`) that are not processes (state not 1)
+/// and are free (reserved player negative) or reserved for `owner`, until `max` are collected
+/// (`max` 0 collects nothing). Gives how many.
+pub fn script_engine_collect_free_bindings(
+    c: &mut Cpu,
+    this: u32,
+    owner: u32,
+    out: u32,
+    max: u32,
+) -> u32 {
+    let mut n = 0u32;
+    let mut out = out;
+    if max == 0 {
+        return 0;
+    }
+    for i in 0..RECORD_COUNT {
+        let rec = record(this, i);
+        let entity = rd32(c, rec.wrapping_add(R_ENTITY));
+        if entity != 0 && rd32(c, rec.wrapping_add(R_STATE)) != STATE_PROCESS {
+            let reserved = rd32(c, rec.wrapping_add(R_RESERVED));
+            if (reserved as i32) < 0 || reserved == owner {
+                wr32(c, out, entity);
+                n = n.wrapping_add(1);
+                out = out.wrapping_add(4);
+            }
+        }
+        if n == max {
+            break;
+        }
+    }
+    n
+}
+
+// --- The scripted camera. ----------------------------------------------------------------------
+
+/// `ScriptObjCam* ScriptObjCam_ctor(self, int owner)` (0x27d5e8): the object base
+/// (`ScriptObj_ctor(self, 1)`), the camera vtable, no process (-1), the three words cleared, the
+/// default matrix, the owner and the three offset words cleared. Gives `self`.
+pub fn script_obj_cam_ctor(c: &mut Cpu, this: u32, owner: u32) -> R<u32> {
+    gcall(c, SCRIPT_OBJ_CTOR, [this, 1])?;
+    wr32(c, this.wrapping_add(CAM_VTABLE_FIELD), CAM_VTABLE);
+    wr32(c, this.wrapping_add(CAM_PROCESS), u32::MAX);
+    wr32(c, this.wrapping_add(CAM_WORD_10), 0);
+    wr32(c, this.wrapping_add(CAM_ANIM), 0);
+    wr32(c, this.wrapping_add(CAM_WORD_18), 0);
+    copy_matrix(c, this.wrapping_add(CAM_MATRIX));
+    wr32(c, this.wrapping_add(CAM_OWNER), owner);
+    for k in 0..3 {
+        wr32(c, this.wrapping_add(CAM_OFFSET + 4 * k), 0);
+    }
+    Ok(this)
+}
+
+/// `void ScriptObjCam_SetBinding(self, anim)` (0x27d688): bind the camera to the animation `anim`.
+/// A new animation: the process of its binding (`GetBindingProcess(GetInstance(), anim)`); a
+/// previous animation is released first (vtable slot 5, with its process id), then the animation
+/// and process are recorded and the new process is set (slot 4). No animation: when one is bound,
+/// the matrix and offsets reset, the process released (slot 5) and the binding cleared.
+pub fn script_obj_cam_set_binding(c: &mut Cpu, this: u32, anim: u32) -> R<()> {
+    if anim != 0 {
+        let instance = gcall(c, GET_INSTANCE, [this, anim])?;
+        let process = gcall(c, GET_BINDING_PROCESS, [instance, anim])?;
+        if rd32(c, this.wrapping_add(CAM_ANIM)) != 0 {
+            let (target, f) = vslot(c, this, CAM_VTABLE_FIELD, O_SLOT_RELEASE);
+            let old = rd32(c, this.wrapping_add(CAM_PROCESS));
+            gcall(c, f, [target, old])?;
+        }
+        wr32(c, this.wrapping_add(CAM_ANIM), anim);
+        wr32(c, this.wrapping_add(CAM_PROCESS), process);
+        let (target, f) = vslot(c, this, CAM_VTABLE_FIELD, O_SLOT_SET);
+        gcall(c, f, [target, process])?;
+    } else if rd32(c, this.wrapping_add(CAM_ANIM)) != 0 {
+        copy_matrix(c, this.wrapping_add(CAM_MATRIX));
+        for k in 0..3 {
+            wr32(c, this.wrapping_add(CAM_OFFSET + 4 * k), 0);
+        }
+        let (target, f) = vslot(c, this, CAM_VTABLE_FIELD, O_SLOT_RELEASE);
+        let old = rd32(c, this.wrapping_add(CAM_PROCESS));
+        gcall(c, f, [target, old])?;
+        wr32(c, this.wrapping_add(CAM_ANIM), 0);
+        wr32(c, this.wrapping_add(CAM_PROCESS), u32::MAX);
+    }
+    Ok(())
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn a_dummy_read_fields(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_dummy_obj_read_fields(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_audio_read_fields(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_audio_read_fields(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_obj_table_ctor(c: &mut Cpu) {
+    let v = script_engine_obj_table_ctor(c, arg(c, 0));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_obj_table_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_obj_table_dtor(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_add_script_obj(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_add_script_obj(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_remove_script_obj(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_remove_script_obj(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_set_obj_binding_filter(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_set_obj_binding_filter(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_clear_obj_binding_filter(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_clear_obj_binding_filter(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_binding_has_process(c: &mut Cpu) {
+    let v = script_engine_binding_has_process(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_get_instance(c: &mut Cpu) {
+    let v = script_engine_get_instance(c);
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_get_binding_process(c: &mut Cpu) {
+    let v = script_engine_get_binding_process(c, arg(c, 0), arg(c, 1));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_get_script_obj(c: &mut Cpu) {
+    let v = script_engine_get_script_obj(c, arg(c, 0), arg(c, 1));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_remove_binding(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_remove_binding(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_activate_binding(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_activate_binding(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_deactivate_binding(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_engine_deactivate_binding(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_set_binding_filter(c: &mut Cpu) {
+    script_engine_set_binding_filter(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    ret(c);
+}
+
+fn a_clear_binding_filter(c: &mut Cpu) {
+    script_engine_clear_binding_filter(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_collect_free_bindings(c: &mut Cpu) {
+    let v = script_engine_collect_free_bindings(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_cam_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_obj_cam_ctor(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_cam_set_binding(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = script_obj_cam_set_binding(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0027_cbb0,
+        a_dummy_read_fields,
+        "ScriptDummyObj_ReadFields",
+    ),
+    (0x0027_cc28, a_audio_read_fields, "ScriptAudio_ReadFields"),
+    (0x0027_cdd0, a_obj_table_ctor, "ScriptEngine_ObjTableCtor"),
+    (0x0027_ce58, a_obj_table_dtor, "ScriptEngine_ObjTableDtor"),
+    (0x0027_cea8, a_add_script_obj, "ScriptEngine_AddScriptObj"),
+    (
+        0x0027_cf88,
+        a_remove_script_obj,
+        "ScriptEngine_RemoveScriptObj",
+    ),
+    (
+        0x0027_d0c0,
+        a_set_obj_binding_filter,
+        "ScriptEngine_SetObjBindingFilter",
+    ),
+    (
+        0x0027_d170,
+        a_clear_obj_binding_filter,
+        "ScriptEngine_ClearObjBindingFilter",
+    ),
+    (
+        0x0027_d2c8,
+        a_binding_has_process,
+        "ScriptEngine_BindingHasProcess",
+    ),
+    (0x0027_d2e8, a_get_instance, "ScriptEngine_GetInstance"),
+    (
+        0x0027_d2f0,
+        a_get_binding_process,
+        "ScriptEngine_GetBindingProcess",
+    ),
+    (0x0027_d320, a_get_script_obj, "ScriptEngine_GetScriptObj"),
+    (0x0027_d390, a_remove_binding, "ScriptEngine_RemoveBinding"),
+    (
+        0x0027_d400,
+        a_activate_binding,
+        "ScriptEngine_ActivateBinding",
+    ),
+    (
+        0x0027_d4a0,
+        a_deactivate_binding,
+        "ScriptEngine_DeactivateBinding",
+    ),
+    (
+        0x0027_d540,
+        a_set_binding_filter,
+        "ScriptEngine_SetBindingFilter",
+    ),
+    (
+        0x0027_d558,
+        a_clear_binding_filter,
+        "ScriptEngine_ClearBindingFilter",
+    ),
+    (
+        0x0027_d578,
+        a_collect_free_bindings,
+        "ScriptEngine_CollectFreeBindings",
+    ),
+    (0x0027_d5e8, a_cam_ctor, "ScriptObjCam_ctor"),
+    (0x0027_d688, a_cam_set_binding, "ScriptObjCam_SetBinding"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, Map};
+    use crate::difftest::{Rng, DATA, GAME_GP};
+    use ssx3_ee_rt::cpu::sx;
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    const SEEDS: u32 = 300;
+    /// Where the wrappers store `v0`.
+    const RES: u32 = DATA + 0x7a00;
+    /// This file's gate word of the fake callees (the real bodies run when it is off), their
+    /// call counter, the answer of the virtual calls and the track the channel answers.
+    const GATE: u32 = DATA + 0x7a40;
+    const COUNTER: u32 = GATE + 4;
+    const ANS_VCALL: u32 = GATE + 8;
+    const ANS_TRACK: u32 = GATE + 0xc;
+    const MAGIC: u32 = 0x5d04_a4a4;
+
+    /// The engine (0x2c0 bytes), the listener's vtable, the script objects (the one in the slots
+    /// and the one to add) and their vtable, an entity (the binding object the calls take), the
+    /// output buffer, the channel (an opaque address), a track, its vtable and the word the value
+    /// pointer points at, the scripted camera and its vtable.
+    const ENGINE: u32 = DATA + 0x9000;
+    const LISTENER_VT: u32 = DATA + 0x9400;
+    const OBJ_VT: u32 = DATA + 0x9500;
+    const OBJ: u32 = DATA + 0x9600;
+    const ADD: u32 = DATA + 0x9700;
+    const ENTITY: u32 = DATA + 0x9800;
+    const OUT: u32 = DATA + 0x9900;
+    const CHANNEL: u32 = DATA + 0x9e00;
+    const TRACK: u32 = DATA + 0x9a00;
+    const TRACK_VT: u32 = DATA + 0x9a80;
+    const VAL: u32 = DATA + 0x9b00;
+    const CAM: u32 = DATA + 0x9c00;
+    const CAM_VT: u32 = DATA + 0x9d00;
+
+    macro_rules! store_v0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0] as u32;
+                c.bus.write32(RES, v);
+            }
+        };
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    /// Argument registers as the compiled caller leaves 32-bit values (sign-extended); the
+    /// others are zero.
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            c.g[reg][0] = sx(a.get(i).copied().unwrap_or(0));
+        }
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    /// `words` random words from `at`.
+    fn noise(c: &mut Cpu, r: &mut Rng, at: u32, words: u32) {
+        for w in 0..words {
+            let v = r.next_u32();
+            put32(c, at + 4 * w, v);
+        }
+    }
+
+    /// The virtual calls answer from `ANS_VCALL` (the miss hook cannot answer zero).
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == fakes::FAKE {
+            Map::AsWith(*r, c.bus.read32(ANS_VCALL) as u64)
+        } else {
+            Map::Keep
+        }
+    }
+
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5d04_a400 ^ entry as u64, 0);
+                c.pc = entry;
+                fix(c, &mut r, seed);
+            },
+            map,
+            &[],
+        );
+    }
+
+    // --- Fake callees (gated by `GATE`). --------------------------------------------------------
+
+    /// What a fake callee answers: the track the fixture scripted for the channel, everything else
+    /// a pointer from a hash of the call index and the target (both sides make the same calls in
+    /// the same order).
+    fn fake_answer(c: &mut Cpu, addr: u32) {
+        let n = c.bus.read32(COUNTER);
+        c.bus.write32(COUNTER, n + 1);
+        let h = fakes::mix(((n as u64) << 32) ^ addr as u64);
+        let v0 = match addr {
+            CHANNEL_GET_TRACK => c.bus.read32(ANS_TRACK),
+            _ => 0x0080_0000 + (h as u32 & 0x3fff0),
+        };
+        c.g[V0][0] = sx(v0);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gate_fakes {
+        ($(($fake:ident, $prev:ident, $addr:expr, $slot:path, $generated:path)),* $(,)?) => {
+            $(
+                static $prev: AtomicUsize = AtomicUsize::new(0);
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, &$prev, $generated);
+                    }
+                    fake_answer(c, $addr);
+                }
+            )*
+            /// Hook the fakes into the override slots (once per process) and gate them on for
+            /// this machine.
+            fn arm(c: &mut Cpu) {
+                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                c.bus.write32(GATE, MAGIC);
+                c.bus.write32(COUNTER, 0);
+                c.bus.write32(ANS_VCALL, 0);
+                c.bus.write32(ANS_TRACK, 0);
+            }
+        };
+    }
+
+    gate_fakes! {
+        (fk_get_track, PV_GET_TRACK, CHANNEL_GET_TRACK, ssx3_ee::s07::OVERRIDE_002742C8, ssx3_ee::s07::f_002742c8__generated),
+        (fk_remove_all, PV_REMOVE_ALL, REMOVE_ALL_SCRIPT_OBJS, ssx3_ee::s07::OVERRIDE_0027D050, ssx3_ee::s07::f_0027d050__generated),
+        (fk_add_binding, PV_ADD_BINDING, ADD_BINDING, ssx3_ee::s07::OVERRIDE_0027D330, ssx3_ee::s07::f_0027d330__generated),
+        (fk_remove_binding, PV_REMOVE_BINDING, REMOVE_BINDING, ssx3_ee::s07::OVERRIDE_0027D390, ssx3_ee::s07::f_0027d390__generated),
+        (fk_set_filter, PV_SET_FILTER, SET_BINDING_FILTER, ssx3_ee::s07::OVERRIDE_0027D540, ssx3_ee::s07::f_0027d540__generated),
+        (fk_clear_filter, PV_CLEAR_FILTER, CLEAR_BINDING_FILTER, ssx3_ee::s07::OVERRIDE_0027D558, ssx3_ee::s07::f_0027d558__generated),
+        (fk_get_instance, PV_GET_INSTANCE, GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0027D2E8, ssx3_ee::s07::f_0027d2e8__generated),
+        (fk_get_binding_process, PV_GET_BINDING_PROCESS, GET_BINDING_PROCESS, ssx3_ee::s07::OVERRIDE_0027D2F0, ssx3_ee::s07::f_0027d2f0__generated),
+        (fk_clear_listener, PV_CLEAR_LISTENER, BINDING_CLEAR_LISTENER, ssx3_ee::s07::OVERRIDE_00282F90, ssx3_ee::s07::f_00282f90__generated),
+        (fk_obj_ctor, PV_OBJ_CTOR, SCRIPT_OBJ_CTOR, ssx3_ee::s07::OVERRIDE_00283200, ssx3_ee::s07::f_00283200__generated),
+        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
+    }
+
+    // --- Fixtures. -------------------------------------------------------------------------------
+
+    /// Slots of a vtable at `vt` set to `{ delta, FAKE }` (a random delta each).
+    fn fake_slots(c: &mut Cpu, r: &mut Rng, vt: u32, slots: &[u32]) {
+        for slot in slots {
+            let delta = pick(r, &[0, 8, 0x10, 0xfff8, 0xffe0, 0x7ffc]);
+            c.bus.write16(vt + 8 * slot, delta as u16);
+            put32(c, vt + 8 * slot + 4, fakes::FAKE);
+        }
+    }
+
+    /// The engine: every word random, then the listener (slot 4 a fake) and the objects `OBJ` and
+    /// `ADD` (random words, the vtable `OBJ_VT` with slots 4 to 7 fakes). The fakes are armed.
+    fn engine(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        noise(c, r, ENGINE, 0xb0);
+        put32(c, ENGINE + E_LISTENER, LISTENER_VT);
+        fake_slots(c, r, LISTENER_VT, &[L_SLOT_ACCEPT]);
+        for obj in [OBJ, ADD] {
+            noise(c, r, obj, 8);
+            put32(c, obj + O_VTABLE, OBJ_VT);
+        }
+        fake_slots(c, r, OBJ_VT, &[4, 5, 6, 7]);
+    }
+
+    /// The entity the calls take, with record index `index` (and random other words).
+    fn entity(c: &mut Cpu, r: &mut Rng, index: u32) {
+        noise(c, r, ENTITY, 8);
+        put32(c, ENTITY + ENTITY_INDEX, index);
+    }
+
+    /// The record `index`: the entity it holds (`OBJ`, so the reset write lands in the fixture),
+    /// the owner slot and the state.
+    fn set_record(c: &mut Cpu, index: u32, entity: u32, owner: u32, state: u32) {
+        let rec = record(ENGINE, index);
+        put32(c, rec + R_ENTITY, entity);
+        put32(c, rec + R_OWNER, owner);
+        put32(c, rec + R_STATE, state);
+    }
+
+    /// All 20 object slots hold `OBJ`.
+    fn all_objects(c: &mut Cpu) {
+        for k in 0..OBJECT_SLOTS {
+            put32(c, ENGINE + E_OBJECTS + 4 * k, OBJ);
+        }
+    }
+
+    /// A channel whose track (a random delta in both vtable slots, both fakes) is answered by the
+    /// channel call; the slot calls answer the pointer `VAL` (random content), which the value
+    /// call dereferences and the custom call stores as it is; the output buffer random.
+    fn channel(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        put32(c, ANS_TRACK, TRACK);
+        noise(c, r, TRACK, 4);
+        put32(c, TRACK + T_VTABLE, TRACK_VT);
+        fake_slots(c, r, TRACK_VT, &[T_SLOT_VALUE, T_SLOT_CUSTOM]);
+        noise(c, r, VAL, 4);
+        put32(c, ANS_VCALL, VAL);
+        noise(c, r, OUT, 12);
+        noise(c, r, CHANNEL, 8);
+    }
+
+    /// The default matrix (`.rodata`, zero in the test machine) random.
+    fn matrix(c: &mut Cpu, r: &mut Rng) {
+        noise(c, r, DEFAULT_MATRIX, 16);
+    }
+
+    // --- Tests. ---------------------------------------------------------------------------------
+
+    /// A random delta in both track vtable slots; the value pointer's word and the custom data
+    /// stored (two channel reads, track index 0).
+    #[test]
+    fn dummy_read_fields_boundary() {
+        run(
+            ssx3_ee::s07::f_0027cbb0__generated,
+            a_dummy_read_fields,
+            0x0027_cbb0,
+            SEEDS,
+            &|c, r, _| {
+                channel(c, r);
+                args(c, &[CHANNEL, OUT]);
+            },
+        );
+    }
+
+    /// As the dummy: five tracks, indices 0 to 4, ten words stored.
+    #[test]
+    fn audio_read_fields_boundary() {
+        run(
+            ssx3_ee::s07::f_0027cc28__generated,
+            a_audio_read_fields,
+            0x0027_cc28,
+            SEEDS,
+            &|c, r, _| {
+                channel(c, r);
+                args(c, &[CHANNEL, OUT]);
+            },
+        );
+    }
+
+    /// Random engine contents: the vtable, the live pointer, 20 slots and 30 records set.
+    #[test]
+    fn obj_table_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027cdd0__generated);
+        store_v0!(t, a_obj_table_ctor);
+        run(o, t, 0x0027_cdd0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let live = r.next_u32();
+            put32(c, GAME_GP + GP_DATABASE, live);
+            args(c, &[ENGINE]);
+        });
+    }
+
+    /// Five flag combinations (bit 0 deletes the object); the live pointer set before.
+    #[test]
+    fn obj_table_dtor_boundary() {
+        run(
+            ssx3_ee::s07::f_0027ce58__generated,
+            a_obj_table_dtor,
+            0x0027_ce58,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                put32(c, GAME_GP + GP_DATABASE, ENGINE);
+                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+                args(c, &[ENGINE, flags]);
+            },
+        );
+    }
+
+    /// The first free slot at 0, 1, 5, 19 or none (20: nothing stored); the object with no
+    /// entities (answer 0), one, two and three.
+    #[test]
+    fn add_script_obj_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027cea8__generated);
+        store_v0!(t, a_add_script_obj);
+        run(o, t, 0x0027_cea8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let first_free = pick(r, &[0, 1, 5, 19, 20]);
+            for k in 0..OBJECT_SLOTS {
+                let v = if k < first_free {
+                    OBJ
+                } else if k == first_free {
+                    0
+                } else {
+                    pick(r, &[0, OBJ])
+                };
+                put32(c, ENGINE + E_OBJECTS + 4 * k, v);
+            }
+            let count = pick(r, &[0, 1, 2, 3]);
+            put32(c, ANS_VCALL, count);
+            args(c, &[ENGINE, ADD]);
+        });
+    }
+
+    /// A free slot (0 returned); an object with no entities (answer 0), one, two, three.
+    #[test]
+    fn remove_script_obj_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027cf88__generated);
+        store_v0!(t, a_remove_script_obj);
+        run(o, t, 0x0027_cf88, SEEDS, &|c, r, _| {
+            engine(c, r);
+            for k in 0..OBJECT_SLOTS {
+                let v = pick(r, &[0, OBJ]);
+                put32(c, ENGINE + E_OBJECTS + 4 * k, v);
+            }
+            let count = pick(r, &[0, 1, 2, 3]);
+            put32(c, ANS_VCALL, count);
+            let index = pick(r, &[0, 1, 7, 19]);
+            args(c, &[ENGINE, index]);
+        });
+    }
+
+    /// No entities (answer 0), one, two, three; a random filter and slot.
+    #[test]
+    fn set_obj_binding_filter_boundary() {
+        run(
+            ssx3_ee::s07::f_0027d0c0__generated,
+            a_set_obj_binding_filter,
+            0x0027_d0c0,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                all_objects(c);
+                let count = pick(r, &[0, 1, 2, 3]);
+                put32(c, ANS_VCALL, count);
+                let index = pick(r, &[0, 1, 7, 19]);
+                let filter = r.next_u32();
+                args(c, &[ENGINE, index, filter]);
+            },
+        );
+    }
+
+    /// As the set test, without the filter.
+    #[test]
+    fn clear_obj_binding_filter_boundary() {
+        run(
+            ssx3_ee::s07::f_0027d170__generated,
+            a_clear_obj_binding_filter,
+            0x0027_d170,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                all_objects(c);
+                let count = pick(r, &[0, 1, 2, 3]);
+                put32(c, ANS_VCALL, count);
+                let index = pick(r, &[0, 1, 7, 19]);
+                args(c, &[ENGINE, index]);
+            },
+        );
+    }
+
+    /// The record's word equal to the process or not; records 0 to 29.
+    #[test]
+    fn binding_has_process_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027d2c8__generated);
+        store_v0!(t, a_binding_has_process);
+        run(o, t, 0x0027_d2c8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let i = r.next_u32() % RECORD_COUNT;
+            let process = pick(r, &[0, 1, 0xffff_ffff, 0x1234_5678]);
+            let word = pick(r, &[process, process, 7, 0x1234_5678]);
+            put32(c, record(ENGINE, i) + R_VALUE, word);
+            args(c, &[ENGINE, i, process]);
+        });
+    }
+
+    /// A random live pointer.
+    #[test]
+    fn get_instance_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027d2e8__generated);
+        store_v0!(t, a_get_instance);
+        run(o, t, 0x0027_d2e8, SEEDS, &|c, r, _| {
+            let live = r.next_u32();
+            put32(c, GAME_GP + GP_DATABASE, live);
+            args(c, &[]);
+        });
+    }
+
+    /// The record's state 1 (the value returned: random) or not (-1 returned).
+    #[test]
+    fn get_binding_process_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027d2f0__generated);
+        store_v0!(t, a_get_binding_process);
+        run(o, t, 0x0027_d2f0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = r.next_u32() % RECORD_COUNT;
+            entity(c, r, index);
+            let state = pick(r, &[0, 1, 1, 2, 0xffff_ffff]);
+            put32(c, record(ENGINE, index) + R_STATE, state);
+            args(c, &[ENGINE, ENTITY]);
+        });
+    }
+
+    /// Slots 0, 1, 7, 19 (any word, the pointer or null).
+    #[test]
+    fn get_script_obj_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027d320__generated);
+        store_v0!(t, a_get_script_obj);
+        run(o, t, 0x0027_d320, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 7, 19]);
+            args(c, &[ENGINE, index]);
+        });
+    }
+
+    /// The record's state 1 (the listener of the entity cleared, called with `a1` = 1) and other
+    /// states; the record's entity `OBJ` (its index word reset).
+    #[test]
+    fn remove_binding_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027d390__generated);
+        store_v0!(t, a_remove_binding);
+        run(o, t, 0x0027_d390, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = r.next_u32() % RECORD_COUNT;
+            entity(c, r, index);
+            let state = pick(r, &[0, 1, 1, 2, 0xffff_ffff]);
+            set_record(c, index, OBJ, 3, state);
+            args(c, &[ENGINE, ENTITY]);
+        });
+    }
+
+    /// The listener accepts (answer 1 or another word: nothing more) or declines (0: the owner's
+    /// object's slot 4 is called with the object in `a2`).
+    #[test]
+    fn activate_binding_boundary() {
+        run(
+            ssx3_ee::s07::f_0027d400__generated,
+            a_activate_binding,
+            0x0027_d400,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                all_objects(c);
+                let index = r.next_u32() % RECORD_COUNT;
+                entity(c, r, index);
+                let owner = pick(r, &[0, 1, 7, 19]);
+                set_record(c, index, OBJ, owner, 0);
+                let accepted = pick(r, &[0, 0, 1, 0x1234]);
+                put32(c, ANS_VCALL, accepted);
+                let value = r.next_u32();
+                args(c, &[ENGINE, ENTITY, value]);
+            },
+        );
+    }
+
+    /// As the activate test: the old value (random, now and then -1) offered; declined, the
+    /// object's slot 5 called.
+    #[test]
+    fn deactivate_binding_boundary() {
+        run(
+            ssx3_ee::s07::f_0027d4a0__generated,
+            a_deactivate_binding,
+            0x0027_d4a0,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                all_objects(c);
+                let index = r.next_u32() % RECORD_COUNT;
+                entity(c, r, index);
+                let owner = pick(r, &[0, 1, 7, 19]);
+                set_record(c, index, OBJ, owner, 1);
+                let value = pick(r, &[0xffff_ffff, 5, 0x1234_5678]);
+                put32(c, record(ENGINE, index) + R_VALUE, value);
+                let accepted = pick(r, &[0, 0, 1, 0x1234]);
+                put32(c, ANS_VCALL, accepted);
+                args(c, &[ENGINE, ENTITY]);
+            },
+        );
+    }
+
+    /// Records 0 to 29, a random filter.
+    #[test]
+    fn set_binding_filter_boundary() {
+        run(
+            ssx3_ee::s07::f_0027d540__generated,
+            a_set_binding_filter,
+            0x0027_d540,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                let index = r.next_u32() % RECORD_COUNT;
+                entity(c, r, index);
+                let filter = r.next_u32();
+                args(c, &[ENGINE, ENTITY, filter]);
+            },
+        );
+    }
+
+    /// Records 0 to 29.
+    #[test]
+    fn clear_binding_filter_boundary() {
+        run(
+            ssx3_ee::s07::f_0027d558__generated,
+            a_clear_binding_filter,
+            0x0027_d558,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                let index = r.next_u32() % RECORD_COUNT;
+                entity(c, r, index);
+                args(c, &[ENGINE, ENTITY]);
+            },
+        );
+    }
+
+    /// Records free (entity null), process records (state 1), reserved for the key, reserved for
+    /// another player and free of reservation (negative); `max` 0, 1, 3, 10, 30 and 100 (some
+    /// runs end on `max`, some on the 30th record), the key 5 or 7 (or -1).
+    #[test]
+    fn collect_free_bindings_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027d578__generated);
+        store_v0!(t, a_collect_free_bindings);
+        run(o, t, 0x0027_d578, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let key = pick(r, &[5, 7, 0xffff_ffff]);
+            for i in 0..RECORD_COUNT {
+                let rec = record(ENGINE, i);
+                let entity = pick(r, &[0, 0x0090_0000 + 0x10 * i, 0x0090_0000 + 0x10 * i]);
+                let state = pick(r, &[0, 1, 2, 0xffff_ffff]);
+                let reserved = pick(r, &[0xffff_ffff, key, 5, 7, 9, 0x8000_0000]);
+                put32(c, rec + R_ENTITY, entity);
+                put32(c, rec + R_STATE, state);
+                put32(c, rec + R_RESERVED, reserved);
+            }
+            noise(c, r, OUT, 0x40);
+            let max = pick(r, &[0, 1, 3, 10, 30, 100]);
+            args(c, &[ENGINE, key, OUT, max]);
+        });
+    }
+
+    /// Random camera contents: the base constructor called with 1, the vtable, the words and
+    /// the matrix set.
+    #[test]
+    fn cam_ctor_boundary() {
+        store_v0!(o, ssx3_ee::s07::f_0027d5e8__generated);
+        store_v0!(t, a_cam_ctor);
+        run(o, t, 0x0027_d5e8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            matrix(c, r);
+            noise(c, r, CAM, 0x20);
+            let owner = r.next_u32();
+            args(c, &[CAM, owner]);
+        });
+    }
+
+    /// A camera with no animation or one bound; the argument no animation or `anim`: bind (the
+    /// process looked up; a previous animation released first), unbind (matrix reset, the process
+    /// released) and nothing (no animation either way).
+    #[test]
+    fn cam_set_binding_boundary() {
+        run(
+            ssx3_ee::s07::f_0027d688__generated,
+            a_cam_set_binding,
+            0x0027_d688,
+            SEEDS,
+            &|c, r, _| {
+                engine(c, r);
+                matrix(c, r);
+                noise(c, r, CAM, 0x20);
+                put32(c, CAM + CAM_VTABLE_FIELD, CAM_VT);
+                fake_slots(c, r, CAM_VT, &[4, 5]);
+                let bound = pick(r, &[0, 0x0093_0000, 0x0093_0010]);
+                put32(c, CAM + CAM_ANIM, bound);
+                let anim = pick(r, &[0, 0x0094_0000, 0x0094_0020]);
+                args(c, &[CAM, anim]);
+            },
+        );
+    }
+}
