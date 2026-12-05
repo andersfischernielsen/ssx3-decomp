@@ -477,39 +477,9 @@ pub(crate) mod callee {
         f: ee::s07::ScriptList_Prepare,
     };
 
-    pub const SCRIPT_LIST_SET_PAUSED_NESTED: Callee = Callee {
-        addr: 0x0027_66b0,
-        f: ee::s07::ScriptList_SetPausedNested,
-    };
-
-    pub const SCRIPT_LIST_GET_ENTRY_TYPE: Callee = Callee {
-        addr: 0x0027_6998,
-        f: ee::s07::ScriptList_GetEntryType,
-    };
-
-    pub const SCRIPT_ENGINE_STOP_MAIN_LISTS: Callee = Callee {
-        addr: 0x0027_90f8,
-        f: ee::s07::ScriptEngine_StopMainLists,
-    };
-
-    pub const SCRIPT_ENGINE_STOP_AUX_LISTS: Callee = Callee {
-        addr: 0x0027_9488,
-        f: ee::s07::ScriptEngine_StopAuxLists,
-    };
-
-    pub const SNAPSHOT_LIST_REMOVE: Callee = Callee {
-        addr: 0x0026_e608,
-        f: ee::s07::SnapshotList_Remove,
-    };
-
     pub const PATH_DATA_PARSE: Callee = Callee {
         addr: 0x0026_adf0,
         f: ee::s07::PathData_Parse,
-    };
-
-    pub const WORLD_STATE_RESTORE: Callee = Callee {
-        addr: 0x0026_dbd0,
-        f: ee::s07::WorldState_Restore,
     };
 
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
@@ -540,16 +510,6 @@ pub(crate) mod callee {
     pub const POPUP_SET_WRAPPED_TEXT: Callee = Callee {
         addr: 0x001c_97e0,
         f: ee::s03::f_001c97e0,
-    };
-
-    pub const WSCRIPT_MISSION_CTOR: Callee = Callee {
-        addr: 0x0030_7128,
-        f: ee::s10::f_00307128,
-    };
-
-    pub const WSCRIPT_PROCESS_LIST_PUSH_FRONT_2: Callee = Callee {
-        addr: 0x0030_b2c0,
-        f: ee::s10::f_0030b2c0,
     };
 
     pub const MULTIPARTICLE_MAN_CLEAR: Callee = Callee {
@@ -759,9 +719,6 @@ pub(crate) mod addr {
 
     /// `func_002523A8` (UI engine teardown).
     pub const UI_ENGINE_TEARDOWN: u32 = 0x0025_23a8;
-
-    /// `sprintf`.
-    pub const SPRINTF: u32 = 0x0041_7828;
 
     /// `fmodf`.
     pub const FMODF: u32 = 0x0040_d8d0;

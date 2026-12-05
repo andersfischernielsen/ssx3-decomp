@@ -2934,60 +2934,6 @@ pub(crate) mod callee {
     };
 
     // Replay / script engine (shard 7).
-    pub const REPLAY_CACHE_RESET: Callee = Callee {
-        addr: 0x0026_d168,
-        f: ee::s07::f_0026d168,
-    };
-
-    pub const WORLD_STATE_WRITE: Callee = Callee {
-        addr: 0x0026_d818,
-        f: ee::s07::f_0026d818,
-    };
-
-    pub const SCRIPT_LIST_STOP: Callee = Callee {
-        addr: 0x0027_6868,
-        f: ee::s07::f_00276868,
-    };
-
-    pub const SCRIPT_ENGINE_GET_PROCESS: Callee = Callee {
-        addr: 0x0028_2cb0,
-        f: ee::s07::f_00282cb0,
-    };
-
-    pub const IN_SEQ_INSTANCE_UPDATE: Callee = Callee {
-        addr: 0x0027_4a30,
-        f: ee::s07::f_00274a30,
-    };
-
-    pub const IN_SEQ_INSTANCE_PAUSE: Callee = Callee {
-        addr: 0x0027_49e8,
-        f: ee::s07::f_002749e8,
-    };
-
-    pub const SCRIPT_ENGINE_ALLOC_PROCESS: Callee = Callee {
-        addr: 0x0028_2c38,
-        f: ee::s07::f_00282c38,
-    };
-
-    pub const IN_SEQ_INSTANCE_SET_USER_DATA: Callee = Callee {
-        addr: 0x0027_4c10,
-        f: ee::s07::f_00274c10,
-    };
-
-    pub const SCRIPT_ENGINE_GET_INSTANCE_2: Callee = Callee {
-        addr: 0x0027_d2e8,
-        f: ee::s07::f_0027d2e8,
-    };
-
-    pub const SCRIPT_ENGINE_ACTIVATE_BINDING: Callee = Callee {
-        addr: 0x0027_d400,
-        f: ee::s07::f_0027d400,
-    };
-
-    pub const SCRIPT_CMD_QUEUE_IS_FULL: Callee = Callee {
-        addr: 0x0028_3c58,
-        f: ee::s07::f_00283c58,
-    };
 
     // Audio (shard 8).
     pub const BANK_MONITOR_PAUSE_ALL: Callee = Callee {
@@ -3011,20 +2957,6 @@ pub(crate) mod callee {
     };
 
     // Menu items (shard 9).
-    pub const MENU_SYS_ITEM_IS_VISIBLE: Callee = Callee {
-        addr: 0x002c_a378,
-        f: ee::s09::f_002ca378,
-    };
-
-    pub const MENU_SYS_ITEM_IS_DISABLED: Callee = Callee {
-        addr: 0x002c_a3b0,
-        f: ee::s09::f_002ca3b0,
-    };
-
-    pub const MENU_SYS_ITEM_CTOR: Callee = Callee {
-        addr: 0x002c_a258,
-        f: ee::s09::f_002ca258,
-    };
 
     pub const NET_FE_STATE_CTOR_5: Callee = Callee {
         addr: 0x001a_8500,
@@ -3034,11 +2966,6 @@ pub(crate) mod callee {
     pub const UI_LIST_CTOR_2: Callee = Callee {
         addr: 0x0039_77e8,
         f: ee::s13::f_003977e8,
-    };
-
-    pub const UI_LIST_RESET: Callee = Callee {
-        addr: 0x0039_7930,
-        f: ee::s13::f_00397930,
     };
 
     pub const OPERATOR_NEW_NAMED: Callee = Callee {
@@ -3064,11 +2991,6 @@ pub(crate) mod callee {
     pub const MEMCARD_INSTALL_CALLBACKS: Callee = Callee {
         addr: 0x001d_5488,
         f: ee::s04::f_001d5488,
-    };
-
-    pub const PLAYBACK_RESTORE_WORLD: Callee = Callee {
-        addr: 0x0026_cc18,
-        f: ee::s07::f_0026cc18,
     };
 
     pub const WORLD_CHUNK_RESOLVE_HOOK: Callee = Callee {
@@ -3196,21 +3118,6 @@ pub(crate) mod callee {
         f: ee::s03::f_001bdfd8,
     };
 
-    pub const SCRIPT_CMD_QUEUE_AT_3: Callee = Callee {
-        addr: 0x0028_3d70,
-        f: ee::s07::f_00283d70,
-    };
-
-    pub const SCRIPT_LIST_IS_MOVIE_ENTRY_2: Callee = Callee {
-        addr: 0x0027_7dd8,
-        f: ee::s07::f_00277dd8,
-    };
-
-    pub const SCRIPT_ENGINE_GET_PROCESS_STATE: Callee = Callee {
-        addr: 0x0028_2798,
-        f: ee::s07::f_00282798,
-    };
-
     pub const UI_SCREEN_FIND_OBJECT_2: Callee = Callee {
         addr: 0x0039_d860,
         f: ee::s13::f_0039d860,
@@ -3274,11 +3181,6 @@ pub(crate) mod callee {
     pub const UI_OBJECT_DTOR: Callee = Callee {
         addr: 0x0039_fc48,
         f: ee::s13::f_0039fc48,
-    };
-
-    pub const CAM_CONTROLLER_DTOR: Callee = Callee {
-        addr: 0x0015_cc10,
-        f: ee::s01::f_0015cc10,
     };
 
     pub const CAMERA_TRIGGER_LIST_CTOR: Callee = Callee {
@@ -3361,39 +3263,9 @@ pub(crate) mod callee {
         f: ee::s08::f_002a7b08,
     };
 
-    pub const SCRIPT_OBJ_ACTIVATE_2: Callee = Callee {
-        addr: 0x0028_3430,
-        f: ee::s07::f_00283430,
-    };
-
-    pub const SCRIPT_OBJ_CAM_BUILD_MATRIX_FROM_SCRIPT: Callee = Callee {
-        addr: 0x0027_d970,
-        f: ee::s07::f_0027d970,
-    };
-
-    pub const SCRIPT_BINDING_CTOR: Callee = Callee {
-        addr: 0x0028_2f60,
-        f: ee::s07::f_00282f60,
-    };
-
-    pub const SCRIPT_OBJ_CTOR: Callee = Callee {
-        addr: 0x0028_3200,
-        f: ee::s07::f_00283200,
-    };
-
     pub const PS2_MEM_CARD_CLEAR_DIR_CACHE: Callee = Callee {
         addr: 0x002c_5278,
         f: ee::s08::f_002c5278,
-    };
-
-    pub const CHASE_CAMERA_ALGORITHM_RESET_FOR_RIDER: Callee = Callee {
-        addr: 0x0016_6c60,
-        f: ee::s02::f_00166c60,
-    };
-
-    pub const CHASE_CAMERA_ALGORITHM_INIT_FROM_RIDER: Callee = Callee {
-        addr: 0x0016_6550,
-        f: ee::s02::f_00166550,
     };
 
     pub const UI_LIST_NODE_IS_SENTINEL_2: u32 = 0x0039_7718;
@@ -3434,14 +3306,6 @@ pub(crate) mod callee {
 
     pub const STRCMP: u32 = 0x0041_65a8;
 
-    pub const SCRIPT_DATA_GET_BANK_LIST: u32 = 0x0027_c078;
-
-    pub const SCRIPT_ENGINE_UNREGISTER_SCRIPT: u32 = 0x0028_2178;
-
-    pub const SCRIPT_ANIM_BANK_MAN_REMOVE_BANK: u32 = 0x0027_5650;
-
-    pub const SCRIPT_SOUND_BANK_MAN_REMOVE_BANK: u32 = 0x0028_3610;
-
     pub const CUI_TEXT_SCROLL_CLEAR_LINES: u32 = 0x003a_18c0;
 
     pub const UI_LIST_DELETE_ALL_2: u32 = 0x0039_7948;
@@ -3453,12 +3317,6 @@ pub(crate) mod callee {
     pub const WORLD_CACHE_STREAMER_UPDATE_VIEW: u32 = 0x003a_9d60;
 
     pub const GAME_MODULE_DTOR: u32 = 0x001a_85d0;
-
-    pub const CAMERA_TRIGGER_MAN_SET_IN_GAME_TRIGGERS: u32 = 0x0016_d1b8;
-
-    pub const RIDER_SET_INPUT_ENABLED: u32 = 0x0015_dfd8;
-
-    pub const CAMERA_SET_OWNER: u32 = 0x0016_1f50;
 
     pub const WORLD_OBJ_CTOR_3: u32 = 0x0034_fb00;
 
@@ -3492,21 +3350,7 @@ pub(crate) mod callee {
 
     pub const VSPRINTF: u32 = 0x0041_86c8;
 
-    pub const CAM_CONTROLLER_CTOR: u32 = 0x0015_cba0;
-
     pub const MEM_ALLOC: u32 = 0x0031_7d70;
-
-    pub const MANUAL_CAM_ALGO_CTOR: u32 = 0x0015_fd08;
-
-    pub const EDITOR_CAM_ALGO_CTOR: u32 = 0x0015_ffb0;
-
-    pub const MANUAL_CAM_SELECT_ALGORITHM: u32 = 0x0015_cf80;
-
-    pub const SND_LIST_FIND_BANK: u32 = 0x0028_36d8;
-
-    pub const SND_LIST_FIND_FREE_ENTRY: u32 = 0x0028_3760;
-
-    pub const SND_BANK_MAN_LOAD_BANK_FROM_MEMORY: u32 = 0x0028_be60;
 
     pub const UI_OBJECT_CTOR_2: u32 = 0x0039_e318;
 
@@ -3541,11 +3385,6 @@ pub(crate) mod callee {
     pub const BUILTIN_DELETE_6: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::f_00317e50,
-    };
-
-    pub const OPERATOR_NEW: Callee = Callee {
-        addr: 0x0031_7e30,
-        f: ee::s10::f_00317e30,
     };
 
     pub const EA_MEM_FREE_4: Callee = Callee {
@@ -3603,26 +3442,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002b24c0,
     };
 
-    pub const REPLAY_COUNT_SAVE_SNAPSHOTS: Callee = Callee {
-        addr: 0x0027_12f8,
-        f: ee::s07::f_002712f8,
-    };
-
-    pub const IN_SEQ_CHANNEL_GET_LENGTH: Callee = Callee {
-        addr: 0x0027_4348,
-        f: ee::s07::f_00274348,
-    };
-
-    pub const ALGORITHM_LIST_PUSH_2: Callee = Callee {
-        addr: 0x0015_c988,
-        f: ee::s01::f_0015c988,
-    };
-
-    pub const ALGORITHM_LIST_CLEAR: Callee = Callee {
-        addr: 0x0015_cb08,
-        f: ee::s01::f_0015cb08,
-    };
-
     pub const SND_BANK_IS_LOADED_WITH_NAME: Callee = Callee {
         addr: 0x0028_b830,
         f: ee::s07::f_0028b830,
@@ -3678,31 +3497,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002b67d8,
     };
 
-    pub const DATA_INSTANCE_FREE_INFO: Callee = Callee {
-        addr: 0x0027_5cd0,
-        f: ee::s07::f_00275cd0,
-    };
-
-    pub const SCRIPT_CMD_QUEUE_AT_4: Callee = Callee {
-        addr: 0x0028_3d70,
-        f: ee::s07::f_00283d70,
-    };
-
-    pub const SCRIPT_LIST_IS_MOVIE_ENTRY_3: Callee = Callee {
-        addr: 0x0027_7dd8,
-        f: ee::s07::f_00277dd8,
-    };
-
-    pub const SCRIPT_ENGINE_GET_PROCESS_STATE_2: Callee = Callee {
-        addr: 0x0028_2798,
-        f: ee::s07::f_00282798,
-    };
-
-    pub const SCRIPT_LIST_SET_PAUSED: Callee = Callee {
-        addr: 0x0027_7c08,
-        f: ee::s07::f_00277c08,
-    };
-
     pub const AVALANCHE_DESTROY_ALL: Callee = Callee {
         addr: 0x002d_9b40,
         f: ee::s09::f_002d9b40,
@@ -3750,11 +3544,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0014e9c0,
     };
 
-    pub const WORLD_STATE_CREATE_OBJECT: Callee = Callee {
-        addr: 0x0026_ded8,
-        f: ee::s07::f_0026ded8,
-    };
-
     pub const AUDIO_LEVEL_TO_VOLUME_2: Callee = Callee {
         addr: 0x0028_73d8,
         f: ee::s07::f_002873d8,
@@ -3766,7 +3555,6 @@ pub(crate) mod callee {
     };
 
     // `call_indirect` targets the generator left as table calls.
-    pub const MEMCPY_2: u32 = 0x003e_6574;
 
     pub const STRCASECMP: u32 = 0x0041_aa88;
 
@@ -3818,10 +3606,6 @@ pub(crate) mod callee {
     pub const SND_BANK_LOAD: u32 = 0x0028_bd10;
 
     pub const AVALANCHE_RESET_ONE: u32 = 0x0037_15b0;
-
-    pub const REPLAY_GET_WORLD: u32 = 0x0012_baf0;
-
-    pub const WORLD_STATE_FINALIZE: u32 = 0x0035_4c98;
 
     pub const PATH_PLAT_RESUME: u32 = 0x003b_58a0;
 
@@ -3963,11 +3747,6 @@ pub(crate) mod callee {
         f: ee::s01::f_00147798,
     };
 
-    pub const MENU_SYS_SET_ACTIVE: Callee = Callee {
-        addr: 0x002c_c0b8,
-        f: ee::s09::f_002cc0b8,
-    };
-
     pub const SND_LOAD_QUEUE_FLUSH: Callee = Callee {
         addr: 0x0028_a230,
         f: ee::s07::f_0028a230,
@@ -4021,46 +3800,6 @@ pub(crate) mod callee {
     pub const CBXSTRING_ASSIGN: Callee = Callee {
         addr: 0x0031_8448,
         f: ee::s10::f_00318448,
-    };
-
-    pub const MENU_SYS_SET_ACTIVE_2: Callee = Callee {
-        addr: 0x002c_c0b8,
-        f: ee::s09::f_002cc0b8,
-    };
-
-    pub const SCRIPT_ENGINE_CHOOSE_SCRIPT: Callee = Callee {
-        addr: 0x0027_b0c0,
-        f: ee::s07::f_0027b0c0,
-    };
-
-    pub const SCRIPT_ENGINE_POP_FREE_NODE: Callee = Callee {
-        addr: 0x0027_bd78,
-        f: ee::s07::f_0027bd78,
-    };
-
-    pub const SCRIPT_ENGINE_START_SCRIPT: Callee = Callee {
-        addr: 0x0028_21a0,
-        f: ee::s07::f_002821a0,
-    };
-
-    pub const SCRIPT_ENGINE_PUSH_FREE_NODE_2: Callee = Callee {
-        addr: 0x0027_bd90,
-        f: ee::s07::f_0027bd90,
-    };
-
-    pub const SCRIPT_ENGINE_SET_BINDING_FILTER: Callee = Callee {
-        addr: 0x0027_d540,
-        f: ee::s07::f_0027d540,
-    };
-
-    pub const INSEQ_STOP: Callee = Callee {
-        addr: 0x0027_2b58,
-        f: ee::s07::f_00272b58,
-    };
-
-    pub const INSEQ_INSTANCE_RELEASE: Callee = Callee {
-        addr: 0x0027_46f8,
-        f: ee::s07::f_002746f8,
     };
 
     pub const BOLT_FILE_ACQUIRE: Callee = Callee {
@@ -4155,9 +3894,6 @@ pub(crate) mod callee {
 
     /// The engine allocator (`cMemMan_alloc`), reached as a table call.
     pub const MALLOC: u32 = 0x0031_7d70;
-
-    /// `cMemMan_free`.
-    pub const FREE: u32 = 0x0031_7e50;
 
     pub const VEC3_MAX_COMPONENT: Callee = Callee {
         addr: 0x0017_31c0,
@@ -4269,11 +4005,6 @@ pub(crate) mod callee {
         f: ee::s04::MessageCenter_SetFlag,
     };
 
-    pub const SCRIPT_BINDING_BIND: Callee = Callee {
-        addr: 0x0028_2fb8,
-        f: ee::s07::ScriptBinding_Bind,
-    };
-
     pub const BXSTRING_CTOR_COPY: Callee = Callee {
         addr: 0x0031_7fe8,
         f: ee::s10::cBXString_ctor_copy,
@@ -4372,26 +4103,6 @@ pub(crate) mod callee {
         f: ee::s01::BELibrary_GetInterface,
     };
 
-    pub const SCRIPT_ENGINE_TICK_PROCESS: Callee = Callee {
-        addr: 0x0028_2450,
-        f: ee::s07::ScriptEngine_TickProcess,
-    };
-
-    pub const SCRIPT_ENGINE_GET_PROCESS_IN_SEQ_3: Callee = Callee {
-        addr: 0x0028_2bf0,
-        f: ee::s07::ScriptEngine_GetProcessInSeq,
-    };
-
-    pub const SCRIPT_VIEW_OBJ_UPDATE: Callee = Callee {
-        addr: 0x0028_1100,
-        f: ee::s07::ScriptViewObj_Update,
-    };
-
-    pub const SCRIPT_ENGINE_REMOVE_BINDING: Callee = Callee {
-        addr: 0x0027_d390,
-        f: ee::s07::ScriptEngine_RemoveBinding,
-    };
-
     pub const BANK_MONITOR_KILL_TIMERS_BY_CALLBACK: Callee = Callee {
         addr: 0x002a_dde0,
         f: ee::s08::BankMonitor_KillTimersByCallback,
@@ -4430,31 +4141,6 @@ pub(crate) mod callee {
     pub const BE_NEW_PLAYER_INT_GET_CHARACTER_BY_SLOT: Callee = Callee {
         addr: 0x0014_7488,
         f: ee::s01::BENewPlayerInt_GetCharacterBySlot,
-    };
-
-    pub const LUNO_VM_REGISTER_AS_ID: Callee = Callee {
-        addr: 0x0022_6620,
-        f: ee::s05::LunoVMRegister_AsId,
-    };
-
-    pub const LUNO_TABLE_FIND: Callee = Callee {
-        addr: 0x0022_5248,
-        f: ee::s05::cLunoTable_Find,
-    };
-
-    pub const LUNO_VM_PASS_THROUGH: Callee = Callee {
-        addr: 0x0022_24a8,
-        f: ee::s05::LunoVM_PassThrough,
-    };
-
-    pub const LUNO_VM_CALL: Callee = Callee {
-        addr: 0x0022_24b8,
-        f: ee::s05::LunoVM_Call,
-    };
-
-    pub const LUNO_VM_REGISTER_DTOR_2: Callee = Callee {
-        addr: 0x0022_5b90,
-        f: ee::s05::LunoVMRegister_dtor,
     };
 
     pub const MEM_ALLOC_NAMED_128: Callee = Callee {
@@ -4582,26 +4268,6 @@ pub(crate) mod callee {
         f: ee::s02::cFEStateOptionsDeviceSelect_ctor,
     };
 
-    pub const RIDER_IS_LOADED: Callee = Callee {
-        addr: 0x0011_d640,
-        f: ee::s00::Rider_IsLoaded,
-    };
-
-    pub const RIDER_GET_CHARACTER: Callee = Callee {
-        addr: 0x0012_3128,
-        f: ee::s00::Rider_GetCharacter,
-    };
-
-    pub const SCRIPT_RIDER_GET_PARAMS: Callee = Callee {
-        addr: 0x0027_c958,
-        f: ee::s07::ScriptRider_GetParams,
-    };
-
-    pub const RIDER_SCRIPT_OBJ_MATCHES_RIDER_SLOT: Callee = Callee {
-        addr: 0x0028_0560,
-        f: ee::s07::RiderScriptObj_MatchesRiderSlot,
-    };
-
     pub const C_FE_STATE_CHAR_EQUIP_BUY_SELECTED_ITEM: Callee = Callee {
         addr: 0x0019_be80,
         f: ee::s03::cFEStateCharEquip_BuySelectedItem,
@@ -4650,26 +4316,6 @@ pub(crate) mod callee {
     pub const PATH_PLAT_REMOVE_BANK: Callee = Callee {
         addr: 0x002a_e328,
         f: ee::s08::PATH_PlatRemoveBank,
-    };
-
-    pub const MENU_SYS_ITEM_IS_DISABLED_3: Callee = Callee {
-        addr: 0x002c_a3b0,
-        f: ee::s09::MenuSysItem_IsDisabled,
-    };
-
-    pub const ISEQ_HEAP_ALLOC: Callee = Callee {
-        addr: 0x0027_2308,
-        f: ee::s07::InSeq_HeapAlloc,
-    };
-
-    pub const ISEQ_SPAN_TRACK_ACTIVATE_KEY: Callee = Callee {
-        addr: 0x0027_30c0,
-        f: ee::s07::InSeq_SpanTrackActivateKey,
-    };
-
-    pub const ISEQ_SPAN_TRACK_NEXT_KEY: Callee = Callee {
-        addr: 0x0027_3140,
-        f: ee::s07::InSeq_SpanTrackNextKey,
     };
 
     pub const PS2_GRID_MESH_CTOR: Callee = Callee {
@@ -4853,8 +4499,6 @@ pub(crate) mod table {
     pub const VOIP_RPC_SET_PARAMS: u32 = 0x003f_6c10;
 
     pub const AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
-
-    pub const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
 
     pub const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 
@@ -105228,12 +104872,6 @@ pub(crate) mod tests {
     pub(crate) const BE_8: u32 = DATA + 0x1_0000;
 
     pub(crate) const W_6: u32 = DATA + 0x1_4000;
-
-    /// `{ short delta; void (*fn)(); }` at `vt + off`.
-    pub(crate) fn slot_11(c: &mut Cpu, vt: u32, off: u32, target: u32) {
-        c.bus.write16(vt + off, 0);
-        w(c, vt + off + 4, target);
-    }
 
     pub(crate) fn run_9(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
         for (i, a) in args.iter().enumerate() {

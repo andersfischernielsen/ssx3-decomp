@@ -1064,8 +1064,10 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
                     let step = FpuF32(rd32(c, GAME_GP_ADDR.wrapping_sub(0x4804)));
                     let secs_in = FpuF32::from_i32(t_in as i32) * step;
                     let secs_hold = FpuF32::from_i32(t_hold as i32) * step;
+                    let secs_out = FpuF32::from_i32(out as i32) * step;
                     c.f[12] = secs_in.0;
                     c.f[13] = secs_hold.0;
+                    c.f[14] = secs_out.0;
                     cut_time = secs_in;
                     a1 = 2;
                     a2 = first;
@@ -3108,6 +3110,9 @@ mod tests {
     const WIDE_PAUSE: u32 = DATA + 0x5024;
     /// Where the entries handed to `ScriptCmdQueue_Push` are recorded (0x20 each, by call index).
     const PUSHED: u32 = DATA + 0x5200;
+    /// `f14` / `f15` at each `cTransitionMan_Start` (the out time and the spare float argument:
+    /// the call log compares `f12` / `f13` only).
+    const TRANSITION_FLOATS: u32 = DATA + 0x5100;
     /// The source list of `TakeFrom` and the video key of `GetMovieInfo`.
     const SRC: u32 = DATA + 0x7000;
     const KEY: u32 = DATA + 0x7200;
@@ -3210,6 +3215,11 @@ mod tests {
                 let v = c.bus.read32(a1.wrapping_add(4 * w));
                 c.bus.write32(at + 4 * w, v);
             }
+        }
+        if addr == TRANSITION_START {
+            let at = TRANSITION_FLOATS + 8 * (n % 8);
+            c.bus.write32(at, c.f[14]);
+            c.bus.write32(at + 4, c.f[15]);
         }
         if addr == QUEUE_POP && a1 != 0 {
             for w in 0..7u32 {

@@ -500,11 +500,6 @@ pub(crate) mod callee {
         f: ee::s07::f_002829d0,
     };
 
-    pub const SEQ_LISTENER_ON_STOP: Callee = Callee {
-        addr: 0x0028_2a18,
-        f: ee::s07::f_00282a18,
-    };
-
     pub const GET_SEQ_PROCESS_ID: Callee = Callee {
         addr: 0x0028_2be0,
         f: ee::s07::f_00282be0,
@@ -513,56 +508,6 @@ pub(crate) mod callee {
     pub const SCRIPT_LIST_ON_SEQ_START: Callee = Callee {
         addr: 0x0027_72c0,
         f: ee::s07::f_002772c0,
-    };
-
-    pub const SCRIPT_LIST_ON_SEQ_STOPPED: Callee = Callee {
-        addr: 0x0027_7400,
-        f: ee::s07::f_00277400,
-    };
-
-    pub const SCRIPT_BINDING_CLEAR_LISTENER: Callee = Callee {
-        addr: 0x0028_2f90,
-        f: ee::s07::f_00282f90,
-    };
-
-    pub const MENU_ITEM_GET_INPUT_CODE: Callee = Callee {
-        addr: 0x002c_a3e8,
-        f: ee::s09::f_002ca3e8,
-    };
-
-    pub const MENU_ITEM_IS_DISABLED: Callee = Callee {
-        addr: 0x002c_a3b0,
-        f: ee::s09::f_002ca3b0,
-    };
-
-    pub const MENU_ITEM_HANDLE_INPUT: Callee = Callee {
-        addr: 0x002c_a2b0,
-        f: ee::s09::f_002ca2b0,
-    };
-
-    pub const MENU_PAGE_VALIDATE_SELECTION: Callee = Callee {
-        addr: 0x002c_aab0,
-        f: ee::s09::f_002caab0,
-    };
-
-    pub const MENU_PUSH_PAGE: Callee = Callee {
-        addr: 0x002c_c3b8,
-        f: ee::s09::f_002cc3b8,
-    };
-
-    pub const MENU_FORMAT_FLOAT: Callee = Callee {
-        addr: 0x002c_dfd8,
-        f: ee::s09::f_002cdfd8,
-    };
-
-    pub const MENU_ITEM_DRAW_ROW: Callee = Callee {
-        addr: 0x002c_a988,
-        f: ee::s09::f_002ca988,
-    };
-
-    pub const IN_SEQ_INSTANCE_SETUP: Callee = Callee {
-        addr: 0x0027_45c0,
-        f: ee::s07::f_002745c0,
     };
 
     pub const LIGHT_MAN_EMPTY_HOOK: Callee = Callee {
@@ -623,21 +568,6 @@ pub(crate) mod callee {
     pub const SPEECH_SET_EVENT_CONTEXT: Callee = Callee {
         addr: 0x002b_1458,
         f: ee::s08::SpeechSystem_SetEventContext,
-    };
-
-    pub const SCRIPT_POP_FREE_NODE: Callee = Callee {
-        addr: 0x0027_bd78,
-        f: ee::s07::ScriptEngine_PopFreeNode,
-    };
-
-    pub const SCRIPT_PUSH_FREE_NODE: Callee = Callee {
-        addr: 0x0027_bd90,
-        f: ee::s07::ScriptEngine_PushFreeNode,
-    };
-
-    pub const SCRIPT_START_SCRIPT: Callee = Callee {
-        addr: 0x0028_21a0,
-        f: ee::s07::ScriptEngine_StartScript,
     };
 
     pub const MOD_OBJ_RUN_SCRIPT_EVENT: Callee = Callee {
@@ -755,12 +685,6 @@ pub(crate) mod table_callee {
     pub const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 
     pub const SSX_AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
-
-    pub const RIDER_REMOVE_SCRIPT_OBJECT: u32 = 0x0016_92d8;
-
-    pub const RIDER_SET_SCRIPT_STATE: u32 = 0x0015_dfd8;
-
-    pub const RIDER_SCRIPT_CLEANUP: u32 = 0x0016_2170;
 
     pub const UI_TEXT_SET_RICH_STRING: u32 = 0x003a_0e90;
 

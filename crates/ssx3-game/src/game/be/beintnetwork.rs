@@ -193,11 +193,6 @@ pub(crate) mod callee {
         addr: 0x0028_b1f8,
         f: ee::s07::SSXAudioSystem_GetViewCount,
     };
-
-    pub const INPUT_MAP_EVAL_FLOAT: Callee = Callee {
-        addr: 0x0032_0fa8,
-        f: ee::s10::InputMap_EvalFloat,
-    };
 }
 
 // D_0045A280

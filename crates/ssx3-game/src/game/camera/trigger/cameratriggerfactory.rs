@@ -671,9 +671,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::camera::camera::callee::CHASE_CAMERA_ALGORITHM_CTOR;
 
-    pub(crate) use crate::game::be::beintmission::callee::BE_LIBRARY_GET_INSTANCE;
-    pub(crate) use crate::game::be::beintmission::callee::BE_LIBRARY_GET_INTERFACE;
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::BOUNDED_CAMERA_ALGORITHM_BASE_CTOR;
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_DELETE;
@@ -716,16 +713,6 @@ pub(crate) mod callee {
     pub const DYNAMIC_EMITTER_RESET: Callee = Callee {
         addr: 0x0037_0d60,
         f: ee::s12::f_00370d60,
-    };
-
-    pub const MC_END_OPERATION: Callee = Callee {
-        addr: 0x0023_ea30,
-        f: ee::s06::f_0023ea30,
-    };
-
-    pub const MC_ON_OPERATION_DONE: Callee = Callee {
-        addr: 0x0023_ea90,
-        f: ee::s06::f_0023ea90,
     };
 
     pub const BUY_POPUP_RESET: Callee = Callee {
@@ -922,8 +909,6 @@ pub(crate) mod callee {
     pub const UI_LISTBOX_SET_ITEM_TEXT: u32 = 0x0039_a7f0;
 
     pub const SET_ITEM_YEAR: u32 = 0x0039_a7a8;
-
-    pub const BE_MISSION_SET_COLLECTED: u32 = 0x0015_3b00;
 
     pub const MSG_PRINTF: u32 = 0x0041_7828;
 
