@@ -146,11 +146,11 @@ Rules: every change stays RAM-identical under the gate (or is a pure data-layout
 The end state is a game with no PS2 semantics: typed Rust over typed state, driven by one loop.
 What is left, in the order it unblocks the rest (details and per-run counts: `single-loop.md`):
 
-1. **Kernel users.** `PS2ExecMan` (frame wait, VSync, worker queue), `PS2GraphicsMan_EndFrame` and
-   the kick handshake, the SND library's threads and mutexes, libcdvd and the EA file layer still
-   own semaphores. Type them, replace the semaphore with a flag or a direct call, then delete the
-   kernel's thread, semaphore, alarm and handler-registration services and the `Thread`/`Context`
-   records.
+1. **Kernel users.** ✅ (C3) No game function creates, signals or waits on a semaphore, starts a
+   thread, sets an alarm or registers a handler through the kernel: the PS2 system libraries are
+   native Rust in `ssx3-game-sys`, and the kernel's thread, semaphore, alarm and
+   handler-registration services and records are deleted. Left: interrupt routing and the
+   hardware-setting syscalls (`single-loop.md`, "What is left of the kernel").
 2. **Guest RAM as storage.** Locals on guest stacks (`Frame::open`), mutex and queue structs in
    RAM, register-level callers of typed callees. Typed state in Rust, with the RAM layout kept
    only while a register-level reader remains.

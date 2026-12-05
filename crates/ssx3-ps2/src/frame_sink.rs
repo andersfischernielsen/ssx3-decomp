@@ -355,15 +355,14 @@ impl Mem for EeMem<'_> {
     }
 }
 
-/// `SignalSema(id)` from the EE: if it is the kick semaphore, the frame was
-/// just published.
-pub fn on_signal_sema(c: &mut Cpu, id: i32) {
+/// A frame was queued (`PS2GraphicsMan_EndFrame`'s kick).
+pub fn on_frame(c: &mut Cpu) {
     let mem = EeMem {
         ram: &c.bus.ram,
         spr: &c.bus.spr,
     };
     let g = frame::word(&mem, frame::addr::GM_PTR);
-    if g == 0 || frame::word(&mem, g + frame::gm::KICK_SEMA) as i32 != id {
+    if g == 0 {
         return;
     }
     let mut guard = SINK.lock().unwrap();

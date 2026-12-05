@@ -76,16 +76,25 @@ pub struct Hooks {
     pub fatal: fn(&mut Cpu, u32, &str),
     /// No translated code at the target of an indirect call (`pc`).
     pub miss: fn(&mut Cpu, u32),
-    /// Take one count of semaphore `id` if there is one (`PollSema` without the guest call):
-    /// how a job waits for a semaphore.
-    pub poll_sema: fn(&mut Cpu, i32) -> bool,
-    /// Signal semaphore `id` from a handler (`iSignalSema` without the guest call).
-    pub signal_sema: fn(&mut Cpu, i32),
     /// The id of the thread whose job is being polled (`GetThreadId`, without the syscall).
     pub thread_id: fn(&mut Cpu) -> u32,
     /// A SIF RPC done natively (the typed libsif): the machine answers it directly, or `None`
     /// when it cannot (the recompiled IOP is in use) and the caller falls back to the packets.
     pub sif_rpc: fn(&mut Cpu, SifRpc) -> Option<[u32; 3]>,
+    /// The graphics manager's kick: `interrupt` false when a frame was queued (`EndFrame`),
+    /// true from the VBlank handler (the display may flip); the kick runs after the handlers.
+    pub kick: fn(&mut Cpu, bool),
+    /// Route interrupt `cause` (a DMAC channel when `dmac`) to the native handler registered
+    /// for `entry`, called with `arg`; the handler's id (`AddIntcHandler`/`AddDmacHandler`).
+    pub add_handler: fn(&mut Cpu, bool, u32, u32, u32) -> i32,
+    /// Remove handler `id` (`RemoveIntcHandler`/`RemoveDmacHandler`).
+    pub remove_handler: fn(&mut Cpu, bool, i32),
+    /// Mask (`false`) or unmask interrupt `cause` (a DMAC channel when `dmac`); true when that
+    /// changed it (`EnableIntc`/`DisableIntc`/`EnableDmac`/`DisableDmac`).
+    pub irq_enable: fn(&mut Cpu, bool, u32, bool) -> bool,
+    /// Start the job registered for `entry` with `arg` in `a0` and the given `gp` and `sp`;
+    /// its id (what `CreateThread` + `StartThread` became).
+    pub start_job: fn(&mut Cpu, u32, u32, u32, u32) -> i32,
 }
 
 /// A SIF RPC request for [`Hooks::sif_rpc`].
@@ -131,12 +140,19 @@ fn no_fatal(_: &mut Cpu, pc: u32, msg: &str) {
 fn no_thread(_: &mut Cpu) -> u32 {
     0
 }
-fn no_signal(_: &mut Cpu, _: i32) {}
-fn no_poll(_: &mut Cpu, _: i32) -> bool {
-    false
-}
 fn no_sif(_: &mut Cpu, _: SifRpc) -> Option<[u32; 3]> {
     None
+}
+fn no_kick(_: &mut Cpu, _: bool) {}
+fn no_add_handler(_: &mut Cpu, _: bool, _: u32, _: u32, _: u32) -> i32 {
+    panic!("add_handler without a platform");
+}
+fn no_remove_handler(_: &mut Cpu, _: bool, _: i32) {}
+fn no_irq_enable(_: &mut Cpu, _: bool, _: u32, _: bool) -> bool {
+    false
+}
+fn no_start_job(_: &mut Cpu, entry: u32, _: u32, _: u32, _: u32) -> i32 {
+    panic!("start_job({entry:#x}) without a platform");
 }
 fn no_miss(_: &mut Cpu, pc: u32) {
     panic!("no translated code at {pc:#x}");
@@ -151,10 +167,13 @@ impl Hooks {
         jump_out: no_jump_out,
         fatal: no_fatal,
         miss: no_miss,
-        poll_sema: no_poll,
-        signal_sema: no_signal,
         thread_id: no_thread,
         sif_rpc: no_sif,
+        kick: no_kick,
+        add_handler: no_add_handler,
+        remove_handler: no_remove_handler,
+        irq_enable: no_irq_enable,
+        start_job: no_start_job,
     };
 }
 
@@ -183,6 +202,8 @@ pub struct Cpu {
     /// RAM, scratchpad, and the hardware model (`bus.plat`).
     pub bus: Bus,
     pub hooks: Hooks,
+    /// Typed per-machine state of the native game ([`crate::state`]).
+    pub state: crate::state::State,
 }
 
 const MAX_DEPTH: u32 = 160;
@@ -205,6 +226,7 @@ impl Cpu {
             depth: 0,
             bus: Bus::new(plat),
             hooks,
+            state: Default::default(),
         })
     }
 

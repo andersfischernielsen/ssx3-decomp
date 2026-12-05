@@ -46,7 +46,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003c_9360, snd_dec_utk_decode_mem, "SND_DecUtk_DecodeMem"),
     (0x003c_0858, snd_save_vu0_context, "SND_SaveVu0Context"),
     (0x003c_d690, snd_utk_synthesize, "SND_UtkSynthesize"),
-    (0x003c_1578, snd_sif_cmd_handler, "SND_SifCmdHandler"),
     (0x003b_89e0, snd_stop, "SND_Stop"),
     (0x003c_8f48, snd_dsp_insert_sorted, "SND_DspInsertSorted"),
     (0x003b_5e98, snd_mem_free, "SND_MemFree"),
@@ -73,10 +72,6 @@ mod callee {
         addr: 0x003c_2440,
         f: ee::s13::SND_ChannelStopVoices,
     };
-    pub const SND_SIF_DMA_COMPLETE: Callee = Callee {
-        addr: 0x003c_4918,
-        f: ee::s13::SND_SifDmaComplete,
-    };
     pub const SND_MEM_CLAMP_BLOCK: Callee = Callee {
         addr: 0x003b_5ba0,
         f: ee::s13::SND_MemClampBlock,
@@ -96,10 +91,7 @@ mod callee {
 }
 
 /// Cross-shard calls the compiler emitted as `call_indirect` (function table).
-mod table_callee {
-    /// Kernel syscall wrapper `iSignalSema(sema)`.
-    pub const I_SIGNAL_SEMA: u32 = 0x0042_3dd0;
-}
+mod table_callee {}
 
 // ---------------------------------------------------------------------------
 // Views.
@@ -116,14 +108,7 @@ mod snd_state {
 
 /// The driver's second global block (`0x510000 - 0x5300`, the sound
 /// thread's synchronisation state), as offsets.
-mod snd_sync {
-    /// Base address (`lui 0x51; addiu -0x5300`).
-    pub const BASE: u32 = 0x0050_ad00;
-    /// The sound thread's wake-up semaphore.
-    pub const SEMA: u32 = 0x1aa4;
-    /// The tag of the last completed SIF transfer.
-    pub const SIF_DONE_TAG: u32 = 0x1b04;
-}
+mod snd_sync {}
 
 /// The UTK bit reader `{ u8* ptr; u32 bits; int count; }`.
 mod bits {
@@ -309,54 +294,6 @@ fn stop_exit(c: &mut Cpu, frame: Frame) -> Flow {
 
 // ---------------------------------------------------------------------------
 // SIF and VU0 context.
-
-/// `int SND_SifCmdHandler(SifCmdPacket* pkt)` 0x3c1578: the SIF command
-/// handler of the sound library (interrupt context). Command 2 reports a
-/// finished SIF DMA (`SND_SifDmaComplete(pkt->tag)`); command 0 records the
-/// tag the IOP finished and wakes the sound thread (`iSignalSema`); others
-/// are ignored.
-pub fn snd_sif_cmd_handler(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x10);
-        let pkt = reg(c, A0);
-        frame.save_ra(c, 0);
-        let cmd = lw_at(c, pkt, 0x10);
-        set_reg(c, V1, cmd);
-        set_reg(c, V0, slt(cmd, 3)); // leftover
-        if cmd == 2 {
-            c.cycles += 4;
-            let tag = lw_at(c, pkt, 0xc);
-            set_reg(c, A0, tag);
-            callee::SND_SIF_DMA_COMPLETE.call(c, 0x003c_15b0)?;
-            frame.restore_ra(c, 0);
-        } else {
-            c.cycles += 2;
-            frame.restore_ra(c, 0);
-            if (cmd as i64) < 3 {
-                c.cycles += 2;
-                set_reg(c, V0, snd::STATE_HI); // leftover
-                if cmd == 0 {
-                    c.cycles += 6;
-                    let tag = lw_at(c, pkt, 0xc);
-                    set_reg(c, V1, tag);
-                    let sync = sx(snd_sync::BASE);
-                    set_reg(c, V0, sync);
-                    let sema = lw_at(c, sync, snd_sync::SEMA);
-                    set_reg(c, A0, sema);
-                    sw_at(c, sync, snd_sync::SIF_DONE_TAG, tag);
-                    call_ptr(c, table_callee::I_SIGNAL_SEMA, 0x003c_15cc)?;
-                    frame.restore_ra(c, 0);
-                } else {
-                    c.cycles += 2;
-                }
-            }
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `SND_SaveVu0Context(Vu0Context* ctx)` 0x3c0858: save the VU0 macro-mode
 /// state the sound thread may clobber: vf1..vf31 at `ctx + 0x00..0x1e0`,
@@ -1537,7 +1474,7 @@ pub fn snd_dec_utk_decode_mem(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::events::{check_events, driven, schedule};
-    use crate::difftest::fakes::{covered, machine, ptr};
+    use crate::difftest::fakes::{machine, ptr};
     use crate::difftest::{check, check_lohi, check_paths, fill, Rng, DATA};
     use ssx3_ee::{s13, s14};
 
@@ -1631,26 +1568,6 @@ mod tests {
             let mut r = machine(c, seed, 3, 0);
             stop_setup(c, &mut r);
             schedule(c, &mut r, seed, stop::START)
-        });
-    }
-
-    #[test]
-    fn sif_cmd_handler() {
-        covered(s13::f_003c1578, snd_sif_cmd_handler, 200, &|c, seed| {
-            let mut r = machine(c, seed, 4, 1);
-            let pkt = ptr(&mut r);
-            fill(c, &mut r, pkt, 8);
-            let cmd = match r.next_u32() % 6 {
-                0 | 1 => 0,
-                2 => 1,
-                3 => 2,
-                4 => 3 + r.next_u32() % 4,
-                _ => r.next_u32(),
-            };
-            c.bus.write32(pkt + 0x10, cmd);
-            // SND_SifDmaComplete's state: no pending transfers.
-            c.bus.write32(pkt + 0xc, r.next_u32() % 4);
-            c.g[A0][0] = r64!(&mut r, pkt);
         });
     }
 

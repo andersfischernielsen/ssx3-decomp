@@ -51,10 +51,6 @@ async fn crt_entry(cx: &mut Ctx) -> Flow {
     Ok(())
 }
 
-use crate::game::bx::memblockman::{
-    EXEC_FRAME_SEMA, EXEC_POST_WAIT_SLOT, EXEC_PRE_WAIT_SLOT, EXEC_VT, EXEC_WAITING, POLL_SEMA,
-};
-
 /// `call_ptr` for the main thread's chain: the jobs of this file run for their addresses.
 pub(crate) async fn acall(cx: &mut Ctx, target: u32, ret: u32) -> Flow {
     let c = cx.cpu();
@@ -67,41 +63,12 @@ pub(crate) async fn acall(cx: &mut Ctx, target: u32, ret: u32) -> Flow {
             cx.cpu().pc = ret;
         }
         0x0031_aa58 => {
-            Box::pin(wait_frame(cx, a0)).await?;
+            Box::pin(ssx3_game_sys::execman::wait_frame(cx, a0)).await?;
             cx.cpu().pc = ret;
         }
         _ => return call_ptr(cx.cpu(), target, ret),
     }
     returned(cx.cpu(), ret)
-}
-
-/// `WaitSema(id)` for a job: poll the semaphore (`PollSema` takes a count when there is one)
-/// and give the frame driver the machine back until there is.
-pub(crate) async fn wait_sema(cx: &mut Ctx, id: u32) -> Flow {
-    loop {
-        let c = cx.cpu();
-        if (c.hooks.poll_sema)(c, id as i32) {
-            return Ok(());
-        }
-        cx.yield_now().await;
-    }
-}
-
-/// `cPS2ExecutionMan::wait` (`PS2ExecMan_WaitFrame`, 0x31aa58): mark the manager waiting, run
-/// the pre-wait hook, wait for the frame semaphore (the VSync task signals it), clear the flag,
-/// drain the semaphore, run the post-wait hook.
-async fn wait_frame(cx: &mut Ctx, this: u32) -> Flow {
-    use crate::call::{gcall, gvcall};
-    let c = cx.cpu();
-    c.sw(this + EXEC_WAITING, 1);
-    gvcall(c, this, EXEC_VT, EXEC_PRE_WAIT_SLOT / 8, &[])?;
-    let sema = c.lw(this + EXEC_FRAME_SEMA) as u32;
-    wait_sema(cx, sema).await?;
-    let c = cx.cpu();
-    c.sw(this + EXEC_WAITING, 0);
-    while gcall(c, POLL_SEMA, [sema])? == sema {}
-    gvcall(c, this, EXEC_VT, EXEC_POST_WAIT_SLOT / 8, &[])?;
-    Ok(())
 }
 
 /// The main thread (crt0's entry) as a registered job (`NATIVE_JOBS`).

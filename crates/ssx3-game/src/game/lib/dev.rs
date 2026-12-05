@@ -1841,7 +1841,6 @@ pub(crate) mod tests {
     use crate::difftest::events::check_events;
     use crate::difftest::events::driven;
     use crate::difftest::events::schedule;
-    use crate::difftest::events::Events;
     use crate::difftest::fakes::machine;
     use crate::difftest::require_paths;
     use crate::difftest::DATA;
@@ -2924,41 +2923,9 @@ pub(crate) mod tests {
 
     driven!(sce_gs_sync_path_hand_driven, sce_gs_sync_path);
 
-    /// `sceDmaPause` (0x3fe5c8): as an alarm callback it pauses the channel
-    /// whose CHCR address is the alarm id (its first argument), clearing STR.
-    pub(crate) const DMA_PAUSE: u32 = 0x003f_e5c8;
-
-    /// `sceGsResetPath` (0x3fdab0): as an alarm callback it resets VIF1
-    /// (FBRST.RST empties the FIFO) and streams `RESET_PACKET` back in.
-    pub(crate) const GS_RESET_PATH: u32 = 0x003f_dab0;
-
-    /// VIF1 and GIF DMA channel control registers: the alarm ids of the
-    /// pauses (`sceDmaPause` reads its channel from the id).
-    pub(crate) const VIF1_CHCR: u32 = 0x1000_9000;
-    pub(crate) const GIF_CHCR: u32 = 0x1000_a000;
-
     /// VIF1 FBRST (bit 2 STP stalls the VIF) and the VIF1 FIFO.
     pub(crate) const VIF1_FBRST: u32 = 0x1000_3c10;
     pub(crate) const VIF1_FIFO: u32 = 0x1000_5000;
-
-    /// Alarm id of the path reset (any id the pauses do not use).
-    pub(crate) const RESET_ALARM: u32 = 0x0000_0101;
-
-    /// Queue a kernel alarm `delay` cycles from now that runs `callback`
-    /// with the alarm id `id` as its first argument.
-    pub(crate) fn alarm_in(c: &mut Cpu, id: u32, callback: u32, delay: u64) {
-        let due = c.cycles + delay;
-        let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-        m.kernel.alarms.insert(
-            id as i32,
-            ssx3_ps2::kernel::Alarm {
-                callback,
-                arg: 0,
-                gp: crate::difftest::GAME_GP,
-                due,
-            },
-        );
-    }
 
     /// A transfer in flight on DMA channel `ch` (STR set; the model runs a
     /// transfer the moment CHCR is written, so only a pause clears it).
@@ -2971,59 +2938,6 @@ pub(crate) mod tests {
     pub(crate) fn vif1_fifo_stalled(c: &mut Cpu, q: u128) {
         c.bus.write32(VIF1_FBRST, 4);
         c.bus.write128(VIF1_FIFO, q);
-    }
-
-    /// `int sceGsSyncPath(0)`: the wait for the VIF1 and GIF channels and
-    /// the VIF1 FIFO to drain, with real events on a running thread. Kernel
-    /// alarms pause the busy channels and reset the path a few hundred
-    /// cycles in, so each wait ends; the first event lands in the VIF1
-    /// channel, GIF channel or VIF1 FIFO wait (or all three in turn). With
-    /// events off no alarm can fire, so those seeds sample the same busy
-    /// state instead (mode 1).
-    #[test]
-    fn sce_gs_sync_path_events() {
-        check_events(
-            sce_gs_sync_path_gen_driven,
-            sce_gs_sync_path_hand_driven,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x1250_0016, 0);
-                c.pc = 0x003f_db18;
-                // VIF NOPs (op 0, no i-bit): the reset packet drains at once.
-                for i in 0..8 {
-                    c.bus.write32(RESET_PACKET + 4 * i, 0x0000_1100 | (i + 1));
-                }
-                let band = seed / 3 % 4;
-                let delay = 60 + 40 * (seed / 12 % 8) as u64;
-                let q = (r.next_u32() as u128) << 96 | 0x0123_4567_89ab_cdef;
-                let mode = schedule(c, &mut r, seed, 0x003f_db18);
-                if band == 0 || band == 3 {
-                    channel_busy(c, 1);
-                }
-                if band == 1 || band == 3 {
-                    channel_busy(c, 2);
-                }
-                if band == 2 || band == 3 {
-                    vif1_fifo_stalled(c, q);
-                }
-                if mode == Events::Off {
-                    c.g[A0][0] = 1;
-                    return mode;
-                }
-                c.g[A0][0] = 0;
-                match band {
-                    0 => alarm_in(c, VIF1_CHCR, DMA_PAUSE, delay),
-                    1 => alarm_in(c, GIF_CHCR, DMA_PAUSE, delay),
-                    2 => alarm_in(c, RESET_ALARM, GS_RESET_PATH, delay),
-                    _ => {
-                        alarm_in(c, VIF1_CHCR, DMA_PAUSE, delay);
-                        alarm_in(c, GIF_CHCR, DMA_PAUSE, delay + 80);
-                        alarm_in(c, RESET_ALARM, GS_RESET_PATH, delay + 160);
-                    }
-                }
-                mode
-            },
-        );
     }
 
     /// `int sceGsSyncPath(0)` with one stage busy for good (VIF1 channel,

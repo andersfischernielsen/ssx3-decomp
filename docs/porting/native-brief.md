@@ -86,3 +86,25 @@ kernel services the function no longer uses, and anything uncertain.
 ## Lessons
 
 (The orchestrator appends pitfalls more than one writer hit.)
+
+- **Crossing the kernel boundary (C3).** Test a rewrite that drops kernel calls with
+  `fakes::boundary_mapped(old, typed, seeds, setup, map, skip)` and the generated twin as `old`:
+  `kernel_map` drops semaphore, thread-id, priority, cache and thread-lifecycle calls (a semaphore
+  call answers its id), turns `CreateThread`+`StartThread` into `hook::START_JOB`, handler calls
+  into `hook::ADD_HANDLER`/`REMOVE_HANDLER` and interrupt masks into `hook::IRQ_ENABLE`; wrap it
+  for what a unit maps differently, and list the RAM the old body wrote kernel ids into in `skip`.
+  The map applies to both sides and to real (traced) callees; pointers into the test stack count
+  as equal.
+- **Dispatcher-shaped old bodies need `c.pc` set** to their entry in the fixture (a generated
+  body that starts with `if c.pc != ENTRY { return entries(c) }` otherwise jumps to 0).
+- **Callee answers must end the old body's loops.** A fake that keeps a retry or spin loop going
+  runs into the cycle budget ("runaway on test data"); script answers that end every loop within
+  a few rounds, and leave branches only an endless old loop reaches to a typed-only test.
+- **Debug prints of stack-derived values** (an RPC's failure code, `Deci2Call` buffers) are not
+  worth matching: answer the callee with a gated fake so both sides print the same thing.
+- **A function the old body calls through the call table stays a `gcall` by address** in the
+  typed body (same-unit calls included) so the call logs match; direct Rust calls come after the
+  old bodies are deleted.
+- **Same unit, same state struct.** Typed state shared by a signaller and a waiter is one
+  `#[derive(Default)]` struct reached with `c.state::<T>()`; the signaller calls `c.wake()`.
+

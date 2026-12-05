@@ -216,8 +216,6 @@ pub(crate) mod callee {
     // strcpy (newlib)
     pub const WORLD_GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
 
-    pub const I_SIGNAL_SEMA: u32 = 0x0042_3dc0;
-
     pub const EA_MEM_FREE: u32 = 0x0031_7e98;
 
     pub const UI_STATE_V13: u32 = 0x0039_e510;

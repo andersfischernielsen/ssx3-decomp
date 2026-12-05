@@ -251,10 +251,6 @@ mod callee {
 
 /// Cross-shard calls the compiler emitted as `call_indirect` (function table).
 mod table_callee {
-    /// Kernel syscall wrappers.
-    pub const GET_THREAD_ID: u32 = 0x0042_3c90;
-    pub const WAIT_SEMA: u32 = 0x0042_3de0;
-    pub const SIGNAL_SEMA: u32 = 0x0042_3dc0;
     pub const SND_LOCK: u32 = 0x003b_58a0;
     pub const SND_UNLOCK: u32 = 0x003b_58d8;
     pub const SND_SET_PITCH: u32 = 0x003b_8790;
@@ -320,16 +316,7 @@ mod chan {
 
 /// The driver's recursive mutex (`SND_MutexLock`), addressed as
 /// `0x510000 - 0x5300 + off`.
-mod snd_mutex {
-    /// Base the code addresses the fields from.
-    pub const BASE: u32 = 0x0050_ad00;
-    /// The semaphore id.
-    pub const SEMA: u32 = 0x1b10;
-    /// Owning thread id, -1 when free.
-    pub const OWNER: u32 = 0x1b14;
-    /// Nesting count.
-    pub const COUNT: u32 = 0x1b18;
-}
+mod snd_mutex {}
 
 /// `BankMonitorInstance` (0xc0 bytes): one playing sound effect.
 mod bmi {
@@ -1390,13 +1377,6 @@ enum ChannelLoop {
     Epilogue,
 }
 
-/// `Resume` for a stage that ended in an unwinding call.
-impl From<Unwound> for Resume<ChannelLoop> {
-    fn from(_: Unwound) -> Self {
-        Resume::Unwind
-    }
-}
-
 /// Run `stage`, mapping a call that unwound to [`Resume::Unwind`].
 #[inline(always)]
 fn stage(f: impl FnOnce() -> Result<Resume<ChannelLoop>, Unwound>) -> Resume<ChannelLoop> {
@@ -1669,95 +1649,6 @@ pub fn snd_default_unlock(c: &mut Cpu) {
     )
 }
 
-/// The mutex field `off` (from [`snd_mutex::BASE`]).
-#[inline]
-fn mutex_field(off: u32) -> Addr {
-    Addr(snd_mutex::BASE + off)
-}
-
-/// `SND_MutexLock()` 0x3c3380: a recursive mutex on a semaphore. A thread
-/// that doesn't own it waits on the semaphore (`WaitSema` may switch
-/// threads) and takes ownership; then the nesting count goes up.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn snd_mutex_lock(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        frame.save_ra(c, 0);
-        call_ptr(c, table_callee::GET_THREAD_ID, 0x003c_3398)?;
-        let tid = reg(c, V0);
-        set_reg(c, S1, tid);
-        set_reg(c, V0, snd::STATE_HI);
-        set_reg(c, S0, sx(snd_mutex::BASE));
-        let owner = mutex_field(snd_mutex::OWNER).lw(c);
-        set_reg(c, V1, owner);
-        if owner != tid {
-            c.cycles += 4;
-            let v = mutex_field(snd_mutex::SEMA).lw(c);
-            set_reg(c, A0, v);
-            call_ptr(c, table_callee::WAIT_SEMA, 0x003c_33bc)?;
-            mutex_field(snd_mutex::OWNER).sw(c, tid);
-        }
-        c.cycles += 8;
-        let count = sx((mutex_field(snd_mutex::COUNT).lw(c) as u32).wrapping_add(1));
-        set_reg(c, V0, count);
-        mutex_field(snd_mutex::COUNT).sw(c, count);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `SND_MutexUnlock()` 0x3c33e0: the owner decrements the nesting count and
-/// gives up ownership at 0. Then, as a separate test, whenever the count is
-/// below 1 the semaphore is signalled, even when the caller wasn't the
-/// owner (a quirk of the original).
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn snd_mutex_unlock(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        call_ptr(c, table_callee::GET_THREAD_ID, 0x003c_33f0)?;
-        let tid = reg(c, V0);
-        set_reg(c, A1, snd::STATE_HI);
-        set_reg(c, A0, sx(snd_mutex::BASE));
-        let owner = mutex_field(snd_mutex::OWNER).lw(c);
-        set_reg(c, V1, owner);
-        if owner == tid {
-            c.cycles += 6;
-            let count = sx((mutex_field(snd_mutex::COUNT).lw(c) as u32).wrapping_sub(1));
-            set_reg(c, V0, count);
-            mutex_field(snd_mutex::COUNT).sw(c, count);
-            let count = mutex_field(snd_mutex::COUNT).lw(c);
-            set_reg(c, V1, count);
-            if count == 0 {
-                c.cycles += 3;
-                set_reg(c, V0, u64::MAX);
-                mutex_field(snd_mutex::OWNER).sw(c, u64::MAX);
-            }
-        }
-        c.cycles += 3;
-        let count = mutex_field(snd_mutex::COUNT).lw(c);
-        set_reg(c, V0, count);
-        frame.restore_ra(c, 0);
-        if (count as i64) <= 0 {
-            c.cycles += 4;
-            let v = mutex_field(snd_mutex::SEMA).lw(c);
-            set_reg(c, A0, v);
-            call_ptr(c, table_callee::SIGNAL_SEMA, 0x003c_3444)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `SND_Service(rate)` 0x3b5540: the sound thread's service call, made
 /// `rate` times a second. It keeps the driver at 100 ticks a second: after
 /// counting this call it runs `SND_Tick` until the tick counter exceeds
@@ -1836,7 +1727,7 @@ pub fn snd_service(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::events::{check_events, driven, schedule};
-    use crate::difftest::fakes::{covered, machine, ptr, vtable, FAKE, LOG_RESULTS};
+    use crate::difftest::fakes::{covered, machine, ptr, vtable, FAKE};
     use crate::difftest::{
         check, check_lohi, check_paths, fill, require_paths, Rng, DATA, GAME_GP,
     };
@@ -2500,41 +2391,6 @@ mod tests {
     }
 
     // --- SND mutex and service ---------------------------------------------
-
-    fn mutex_setup(c: &mut Cpu, r: &mut Rng) {
-        let tid = 1 + r.next_u32() % 4;
-        let owner = match r.next_u32() % 3 {
-            0 => tid,
-            1 => u32::MAX,
-            _ => 1 + r.next_u32() % 4,
-        };
-        c.bus.write32(LOG_RESULTS, tid);
-        c.bus.write32(snd_mutex::BASE + snd_mutex::OWNER, owner);
-        c.bus.write32(
-            snd_mutex::BASE + snd_mutex::COUNT,
-            (r.next_u32() % 4).wrapping_sub(1),
-        );
-        c.bus
-            .write32(snd_mutex::BASE + snd_mutex::SEMA, r.next_u32() % 8);
-    }
-
-    #[test]
-    fn mutex_lock_unlock() {
-        for (g, h) in [
-            (
-                s13::f_003c3380__generated as fn(&mut Cpu),
-                snd_mutex_lock as fn(&mut Cpu),
-            ),
-            (s13::f_003c33e0__generated, snd_mutex_unlock),
-            (s13::f_003b5860__generated, snd_default_lock),
-            (s13::f_003b5880__generated, snd_default_unlock),
-        ] {
-            covered(g, h, 400, &|c, seed| {
-                let mut r = machine(c, seed, 26, 2);
-                mutex_setup(c, &mut r);
-            });
-        }
-    }
 
     fn service_setup(c: &mut Cpu, r: &mut Rng) {
         let base = snd::STATE.0;

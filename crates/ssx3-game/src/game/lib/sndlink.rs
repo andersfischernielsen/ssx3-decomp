@@ -34,7 +34,6 @@ const SEND_CMD: u32 = 0x0042_61b0;
 const ISEND_CMD: u32 = 0x0042_61f0;
 // The handler's globals.
 const TICK_OPT: u32 = 0x0050_c804;
-const TICK_SEMA: u32 = 0x0050_c7a4;
 
 /// `SND_SifSetDma`'s body: one transfer to the IOP, its id recorded. `false` when the machine
 /// does not take the DMA directly.
@@ -153,8 +152,8 @@ pub fn snd_user_cmd(c: &mut Cpu, opt: u32, kind: u32) -> u32 {
     match kind {
         0 => {
             c.sw(TICK_OPT, opt as u64);
-            let sema = c.lw(TICK_SEMA) as i32;
-            (c.hooks.signal_sema)(c, sema);
+            c.state::<ssx3_game_sys::kernel::SndSync>().signals += 1;
+            c.wake();
         }
         2 => dma_complete(c, opt),
         _ => {}
