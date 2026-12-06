@@ -41,9 +41,9 @@ still ran would panic with its address. `python3 tools/prod_generated.py --check
 `every_function_has_a_port` fails if a function has no registered port.
 
 CI runs from a clean checkout without a disc, extracted assets, or translated
-game code. It checks the committed Cargo lockfiles, builds the optional emulated
-GS path, and runs engine and desktop frontend unit tests plus the game's port
-coverage, menu layout, and tick-rate tests. The no-game-material check remains
+game code. It checks the committed Cargo lockfiles and runs engine and desktop
+frontend unit tests, the game's port coverage and menu layout tests, and the
+tick-rate tests that work with the skeleton. The no-game-material check remains
 separate. Replay and differential tests that need the disc or translated bodies
 still run locally.
 
