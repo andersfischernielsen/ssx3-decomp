@@ -74,7 +74,7 @@ fn open_program(path: Option<&str>) -> Program {
     let path = path.unwrap_or("orig/SLUS_207.72");
     Program::open(path).unwrap_or_else(|e| {
         eprintln!("could not open {path}: {e}");
-        eprintln!("run tools/extract-from-iso.sh first");
+        eprintln!("run `cargo extract` first");
         std::process::exit(1);
     })
 }

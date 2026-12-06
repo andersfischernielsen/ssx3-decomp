@@ -119,7 +119,7 @@ pub struct EngineConfig {
     /// Keep compiled pipelines between runs in the cache root (default on);
     /// a front end without files, like the browser, turns it off.
     pub save_pipelines: bool,
-    /// Look for a standalone pack (`tools/bundle.py`); see [`init_paths`].
+    /// Look for a standalone pack (`cargo bundle`); see [`init_paths`].
     pub find_pack: bool,
     /// Skip the boot movies unless the `SSX3_SKIP_MOVIES` setting says
     /// otherwise (scripted input timings assume they are skipped).

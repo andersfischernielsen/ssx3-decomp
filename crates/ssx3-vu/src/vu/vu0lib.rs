@@ -967,7 +967,12 @@ mod typed_tests {
     }
 }
 
-#[cfg(all(test, feature = "microcode", not(target_arch = "wasm32")))]
+#[cfg(all(
+    test,
+    feature = "microcode",
+    ssx3_generated_vu,
+    not(target_arch = "wasm32")
+))]
 mod tests {
     use super::super::capture::{ArchState, Record};
     use super::super::generated::vu_27649fa55223cbbf as translated;

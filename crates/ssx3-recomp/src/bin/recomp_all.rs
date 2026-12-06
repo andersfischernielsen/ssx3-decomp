@@ -30,7 +30,7 @@ fn main() {
 
     let program = Program::open("orig/SLUS_207.72").unwrap_or_else(|e| {
         eprintln!("could not open orig/SLUS_207.72: {e}");
-        eprintln!("run tools/extract-from-iso.sh first");
+        eprintln!("run `cargo extract` first");
         std::process::exit(1);
     });
 

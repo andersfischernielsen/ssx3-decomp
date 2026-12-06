@@ -24,8 +24,5 @@ jobs:
         with:
           components: rustfmt
 
-      - name: Stub crates for the generated code
-        run: python3 tools/setup.py --stubs-only
-
       - name: Check formatting
         run: cargo fmt --all --check
