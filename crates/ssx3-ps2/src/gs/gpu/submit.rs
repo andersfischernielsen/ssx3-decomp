@@ -26,8 +26,8 @@ pub(super) struct Job {
     pub after: Option<AfterSubmit>,
 }
 
-/// A hook run with a job's submission index once it is submitted.
-pub(super) type AfterSubmit = Box<dyn FnOnce(&wgpu::SubmissionIndex) + Send>;
+/// A hook run after submission, with an index if the backend provides one.
+pub(super) type AfterSubmit = Box<dyn FnOnce(Option<wgpu::SubmissionIndex>) + Send>;
 
 struct Done {
     count: Mutex<u64>,
@@ -149,9 +149,9 @@ fn run(rx: Receiver<Job>, dev: wgpu::Device, q: wgpu::Queue, done: Arc<Done>) {
             });
         }
         if let Some(f) = job.after {
-            f(&idx);
+            f(idx.clone());
         }
-        inflight.push_back(idx);
+        inflight.extend(idx);
         while inflight.len() > MAX_INFLIGHT {
             let old = inflight.pop_front().expect("inflight");
             gpu_wait::wait(Site::GsSubmitInflight, || {
