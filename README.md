@@ -55,15 +55,15 @@ Tested on macOS (Apple Silicon), Linux, and Windows.
 git clone https://github.com/andersfischernielsen/ssx3-decomp.git
 cd ssx3-decomp
 cp /path/to/your/image.iso "SSX 3 (USA).iso"   # or set SSX3_ISO
-python3 tools/setup.py                         # extract, check, recompile into generated/
+cargo setup                                    # extract, check, recompile into generated/
 cargo run --profile game -p ssx3
 ```
 
-Run `setup.py` again after pulling changes to the recompiler. The first build compiles
+Run `cargo setup` again after pulling changes to the recompiler. The first build compiles
 about 55 MB of generated Rust; later builds are incremental. The binary is
 `target/game/ssx3`.
 
-Standalone build: `python3 tools/bundle.py` packs the game data into a build that runs
+Standalone build: `cargo bundle` packs the game data into a build that runs
 without the ISO or the repository: `dist/SSX3.app` on macOS, one executable on Linux and
 Windows (`tools/bundle/Dockerfile` builds the Linux one anywhere). 
 It contains the game and is for your own use only. Do not share it.
@@ -119,20 +119,20 @@ the frame driver's stack (`docs/plans/single-loop.md`). There are no coroutines 
 front-end stack switching, so the browser needs no JSPI. More in [`docs/architecture.md`](docs/architecture.md).
 
 Front ends for other platforms live in their own repositories and use this one as a git
-submodule (the generated code is made locally by `tools/setup.py`): the engine API and
+submodule (the generated code is made locally by `cargo setup`): the engine API and
 what a front end does are in [`docs/frontends.md`](docs/frontends.md).
 
 ## Tools
 
-Mostly Python 3, run from the repository root.
+Setup and packaging are Rust (`crates/ssx3-tools`, the `cargo setup`, `bundle`, `pack`, `extract` and `iso-ls` aliases); the rest is mostly Python 3, run from the repository root.
 
 | Area | Tools |
 | --- | --- |
-| Setup and packaging | `setup.py` (extract, check, recompile; `bootstrap.sh` and `extract-from-iso.sh` are the POSIX-shell versions), `bundle.py` (standalone builds; `bundle_icon.py` makes the icon from the game's logo, `bundle/Dockerfile` is a Linux build environment), `upscale-textures.py` (AI-upscaled texture packs). |
+| Setup and packaging | `ssx3-tools` (`cargo setup`: extract, check, recompile; `cargo extract`; `cargo pack`; `cargo bundle`: standalone builds with the icon from the game's logo; `cargo iso-ls`; `bundle/Dockerfile` is a Linux build environment), `upscale-textures.py` (AI-upscaled texture packs). |
 | Porting to Rust | `pick_wave.py` (choose the next functions by runtime hotness from a `callgraph.py`/`SSX3_CALLPROF` profile), `refsrc.py`, `refbody.py`, `refindex.py`, `refdossier2.py` (look up the matching C++ decompilation and write per-function dossiers), `integrate_wave.py` (install ported modules: regenerate, test, build, RAM gate), `reorg_modules.py` (move ports into the source-tree layout). |
 | Verification | `scenarios.py` (scripted headless scenarios), `bisect_overrides.py` (find the port that makes a run differ), `compare-file-logs.py`, `vu-diff/` (our VU against ps2-web-recomp's interpreter, step by step), `run-headless.sh`, `contact_sheet.py` (a page of headless screenshots). |
 | Tick rate | `scan_framerate.py`, `scan_tick_patterns.py` (find 60 Hz assumptions), `tick_ab.py` (the same race at 60 Hz and N Hz, side by side). |
-| Ghidra and inspection | `export-ghidra-functions.py`, `export-ghidra-boundaries.py`, `export-ghidra-disasm.py`, `import-ghidra-names.py`, `ghidra_create_discovered.py` (keep the function inventory and Ghidra in sync), `iso-ls.py` (files on the disc), `mcls.py` (files on a memory card image), `pine.py` (read and write PCSX2's memory for comparisons). |
+| Ghidra and inspection | `export-ghidra-functions.py`, `export-ghidra-boundaries.py`, `export-ghidra-disasm.py`, `import-ghidra-names.py`, `ghidra_create_discovered.py` (keep the function inventory and Ghidra in sync), `cargo iso-ls` (files on the disc), `mcls.py` (files on a memory card image), `pine.py` (read and write PCSX2's memory for comparisons). |
 
 ## Contributing
 
@@ -149,8 +149,8 @@ Mostly Python 3, run from the repository root.
 - Exactness is the rule. A scripted headless race must give identical RAM before and
   after a change unless the change is meant to alter behaviour
   (`python3 tools/integrate_wave.py gate`).
-- CI builds and tests every crate that doesn't need the disc (`python3 tools/setup.py
-  --stubs-only` gives the same setup locally). Changes to `ssx3-game` or the game itself
+- CI builds and tests every crate that doesn't need the disc (a fresh checkout builds:
+  the generated code is optional). Changes to `ssx3-game` or the game itself
   need the differential tests and the RAM gate, run locally.
 - **Never commit game material**: the disc or its files, `generated/` code, disassembly,
   RAM/VRAM dumps, or screenshots of large parts of the game.
