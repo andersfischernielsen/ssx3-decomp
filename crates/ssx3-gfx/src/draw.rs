@@ -52,6 +52,89 @@ pub struct PipeKey {
     pub write: u8, // ColorWrites bits
 }
 
+/// The batch state the fragment stage branches on (`KEYED` in draw.wgsl): a
+/// keyed pipeline has it as constants, so its shader holds only the branches
+/// its draws take. The values stay in the uniforms too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FragKey {
+    flags: u32,
+    tfx: u32,
+    atst: u32,
+    side: u32,
+    src_mode: u32,
+    c_kind: u32,
+}
+
+impl FragKey {
+    /// `u`'s state as `shade` (draw.wgsl) reads it, with the flags of the
+    /// lighting paths `lit` (gpuvu.wgsl `gpu_fragment`; 0 for the CPU-vertex
+    /// stage). What the stage does not read is zero, so draws that differ
+    /// only there share a pipeline.
+    fn of(u: &BatchU, lit: u32) -> FragKey {
+        const SHADE_FLAGS: u32 = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 2048 | 262144;
+        const TEXTURED: u32 = 1;
+        /// TCC, the texture alpha flags and the depth-indexed texel.
+        const TEXTURED_ONLY: u32 = 2 | 16 | 32 | 256;
+        const TEXTURE_ALPHA: u32 = 16;
+        const TEXTURE_ALPHA_FIXED: u32 = 32;
+        const DEST_ALPHA_TEST: u32 = 64;
+        const DEST_ALPHA_PASS: u32 = 128;
+        let lighting = LIT_FLAGS
+            .iter()
+            .filter(|&&(_, path)| lit & path != 0)
+            .fold(0, |flags, &(flag, _)| flags | flag);
+        let mut flags = u.flags & (SHADE_FLAGS | lighting);
+        if flags & TEXTURED == 0 {
+            flags &= !TEXTURED_ONLY;
+        }
+        if flags & TEXTURE_ALPHA == 0 {
+            flags &= !TEXTURE_ALPHA_FIXED;
+        }
+        if flags & DEST_ALPHA_TEST == 0 {
+            flags &= !DEST_ALPHA_PASS;
+        }
+        FragKey {
+            flags,
+            tfx: if flags & TEXTURED != 0 { u.tfx } else { 0 },
+            atst: if u.side != 0 { u.atst } else { 0 },
+            side: u.side,
+            src_mode: u.src_mode,
+            c_kind: u.c_kind,
+        }
+    }
+
+    /// `u`'s state as the terrain layers' stage reads it: the glint flag only
+    /// (gpuvu/terrain_layers.wgsl).
+    fn layers(u: &BatchU) -> FragKey {
+        const GLINTS: u32 = 2048;
+        FragKey {
+            flags: u.flags & GLINTS,
+            ..Default::default()
+        }
+    }
+}
+
+/// The fragment stage's constants: with the lighting paths `lit` of a
+/// GPU-vertex pipeline, and the key's of a keyed one.
+fn fragment_constants(key: Option<FragKey>, lit: Option<u32>) -> Vec<(&'static str, f64)> {
+    let mut c = Vec::new();
+    if let Some(lit) = lit {
+        c.push(("LIT", lit as f64));
+    }
+    if let Some(k) = key {
+        c.extend([
+            ("KEYED", 1.0),
+            ("K_FLAGS", k.flags as f64),
+            ("K_TFX", k.tfx as f64),
+            ("K_ATST", k.atst as f64),
+            ("K_SIDE", k.side as f64),
+            ("K_SRC_MODE", k.src_mode as f64),
+            ("K_C_KIND", k.c_kind as f64),
+        ]);
+    }
+    c
+}
+
 /// What one draw of a batch needs: pipeline, uniforms, blend constant.
 pub struct Plan {
     pub key: PipeKey,
@@ -370,12 +453,16 @@ pub fn lit_paths(lighting: bool, show: f32, flags: u32) -> u32 {
     if show != 0.0 {
         return ALL_LIT_PATHS;
     }
-    [(16384, 1), (4096, 2), (65536, 4), (131072, 8), (32768, 16)]
+    LIT_FLAGS
         .iter()
         .filter(|(f, _)| flags & f != 0)
         .map(|(_, b)| b)
         .sum()
 }
+
+/// The batch flag of each lighting path and its `LIT` bit (gpuvu.wgsl
+/// `gpu_fragment`).
+const LIT_FLAGS: [(u32, u32); 5] = [(16384, 1), (4096, 2), (65536, 4), (131072, 8), (32768, 16)];
 
 /// The module of the terrain's two layers in one draw (layers.rs): the
 /// GPU-vertex module (with its clip-depth entry points if `clip_depth`) and
@@ -437,7 +524,7 @@ pub struct Pipelines {
     module: wgpu::ShaderModule,
     pub layout: wgpu::BindGroupLayout,
     pl: wgpu::PipelineLayout,
-    cache: HashMap<PipeKey, wgpu::RenderPipeline>,
+    cache: HashMap<(PipeKey, Option<FragKey>), wgpu::RenderPipeline>,
     /// GPU-computed vertices (gpuvu.wgsl after draw.wgsl): bind group 1
     /// holds the calls' uniforms and inputs.
     gpu_module: wgpu::ShaderModule,
@@ -446,8 +533,16 @@ pub struct Pipelines {
     pub gpu_layout: wgpu::BindGroupLayout,
     gpu_pl: wgpu::PipelineLayout,
     /// (Keyed also by the lighting paths compiled in: [`lit_paths`].)
-    gpu_cache: HashMap<(PipeKey, ssx3_render::gpu::Program, u32), wgpu::RenderPipeline>,
+    gpu_cache:
+        HashMap<(PipeKey, ssx3_render::gpu::Program, u32, Option<FragKey>), wgpu::RenderPipeline>,
     prewarm_rx: Option<std::sync::mpsc::Receiver<(Prewarm, wgpu::RenderPipeline)>>,
+    /// Sent to the prewarm thread and not back yet.
+    prewarming: ssx3_core::hash::HashSet<Prewarm>,
+    /// Keyed pipelines a draw needed before they were made ([`Pipelines::keyed_ready`]).
+    keyed: Option<Keyed>,
+    /// Starts of that thread left: each one, failed or not, spends one; a
+    /// thread that died is started again while any are left.
+    keyed_starts: u8,
     key_store: Option<persist::KeyStore>,
     /// Setup with the saved files in progress: until prewarm ends.
     start: Option<persist::StartMark>,
@@ -465,7 +560,7 @@ pub struct Pipelines {
     /// lightmap and its sampler, laid out as the cut-outs').
     layers_module: wgpu::ShaderModule,
     layers_pl: wgpu::PipelineLayout,
-    layers_cache: HashMap<PipeKey, wgpu::RenderPipeline>,
+    layers_cache: HashMap<(PipeKey, Option<FragKey>), wgpu::RenderPipeline>,
 }
 
 impl Pipelines {
@@ -761,6 +856,9 @@ impl Pipelines {
             gpu_pl,
             gpu_cache: HashMap::default(),
             prewarm_rx: None,
+            prewarming: Default::default(),
+            keyed: None,
+            keyed_starts: KEYED_STARTS,
             key_store: writer.and_then(|w| persist::KeyStore::open(w, fresh)),
             driver_cache,
             start: start.map(|(mark, _)| mark),
@@ -772,70 +870,146 @@ impl Pipelines {
 
     /// Compile descriptors recorded on earlier runs while boot proceeds.
     /// Draws still create a pipeline on demand if the worker has not finished it.
+    /// Keyed ones too, after the generic ones (a draw takes the generic
+    /// pipeline until its keyed one is made), unless `SSX3_GFX_KEYED=0`.
     pub fn prewarm_recorded(&mut self, dev: &wgpu::Device) {
         // Setup ends here with nothing to prewarm, else when the worker does.
         let mark = self.start.take();
-        let keys = self
+        let no_keyed = crate::debug::get().no_keyed;
+        let mut keys: Vec<Prewarm> = self
             .key_store
             .as_ref()
-            .map_or_else(Vec::new, persist::KeyStore::keys);
+            .map_or_else(Vec::new, persist::KeyStore::keys)
+            .into_iter()
+            .filter(|k| !no_keyed || k.frag_key().is_none())
+            .collect();
+        keys.sort_by_key(|k| k.frag_key().is_some());
         if keys.is_empty() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         self.prewarm_rx = Some(rx);
-        let (dev, clip_depth) = (dev.clone(), self.clip_depth);
-        let (gpu_module, gpu_pl) = (self.gpu_module.clone(), self.gpu_pl.clone());
-        let (module, pl) = (self.module.clone(), self.pl.clone());
-        let (shadow_module, shadow_pl) = (self.shadow_module.clone(), self.shadow_pl.clone());
-        let (layers_module, layers_pl) = (self.layers_module.clone(), self.layers_pl.clone());
-        let driver_cache = self.driver_cache.as_ref().map(|d| d.cache.clone());
+        self.prewarming = keys.iter().copied().collect();
+        let maker = self.maker(dev);
         // If the thread cannot start, draws create their pipelines on demand.
         let spawned = std::thread::Builder::new()
             .name("pipeline-prewarm".into())
             .spawn(move || {
                 let _mark = mark;
                 for key in keys {
-                    let made = (
-                        key,
-                        match key {
-                            Prewarm::Gpu(k, p, lit) => gpu_pipeline(
-                                &dev,
-                                &gpu_module,
-                                &gpu_pl,
-                                clip_depth,
-                                k,
-                                p,
-                                lit,
-                                driver_cache.as_ref(),
-                            ),
-                            Prewarm::Cpu(k) => {
-                                cpu_pipeline(&dev, &module, &pl, k, driver_cache.as_ref())
-                            }
-                            Prewarm::Shadow(p) => shadow_pipeline(
-                                &dev,
-                                &shadow_module,
-                                &shadow_pl,
-                                p,
-                                driver_cache.as_ref(),
-                            ),
-                            Prewarm::Layers(k) => layers_pipeline(
-                                &dev,
-                                &layers_module,
-                                &layers_pl,
-                                clip_depth,
-                                k,
-                                driver_cache.as_ref(),
-                            ),
-                        },
-                    );
-                    if tx.send(made).is_err() {
+                    if tx.send((key, maker.make(key))).is_err() {
                         return;
                     }
                 }
             });
         if spawned.is_err() {
             self.prewarm_rx = None;
+            self.prewarming.clear();
+        }
+    }
+
+    /// What another thread needs to make any of these pipelines.
+    fn maker(&self, dev: &wgpu::Device) -> Maker {
+        Maker {
+            dev: dev.clone(),
+            module: self.module.clone(),
+            pl: self.pl.clone(),
+            gpu_module: self.gpu_module.clone(),
+            gpu_pl: self.gpu_pl.clone(),
+            clip_depth: self.clip_depth,
+            shadow_module: self.shadow_module.clone(),
+            shadow_pl: self.shadow_pl.clone(),
+            layers_module: self.layers_module.clone(),
+            layers_pl: self.layers_pl.clone(),
+            driver_cache: self.driver_cache.as_ref().map(|d| d.cache.clone()),
+        }
+    }
+
+    fn has(&self, key: Prewarm) -> bool {
+        match key {
+            Prewarm::Gpu(k, p, lit, fk) => self.gpu_cache.contains_key(&(k, p, lit, fk)),
+            Prewarm::Cpu(k, fk) => self.cache.contains_key(&(k, fk)),
+            Prewarm::Shadow(p) => self.shadow_cache.contains_key(&p),
+            Prewarm::Layers(k, fk) => self.layers_cache.contains_key(&(k, fk)),
+        }
+    }
+
+    /// (A draw that raced a worker made its own: keep that one.)
+    fn insert(&mut self, key: Prewarm, pipe: wgpu::RenderPipeline) {
+        match key {
+            Prewarm::Gpu(k, p, lit, fk) => {
+                self.gpu_cache.entry((k, p, lit, fk)).or_insert(pipe);
+            }
+            Prewarm::Cpu(k, fk) => {
+                self.cache.entry((k, fk)).or_insert(pipe);
+            }
+            Prewarm::Shadow(p) => {
+                self.shadow_cache.entry(p).or_insert(pipe);
+            }
+            Prewarm::Layers(k, fk) => {
+                self.layers_cache.entry((k, fk)).or_insert(pipe);
+            }
+        }
+    }
+
+    /// Whether keyed pipeline `key` can draw now. If not, it is made on a
+    /// thread of its own (the render thread never waits for a keyed
+    /// compile) and recorded for the next start: its draws take the generic
+    /// pipeline until it arrives.
+    fn keyed_ready(&mut self, dev: &wgpu::Device, key: Prewarm) -> bool {
+        if self.has(key) {
+            return true;
+        }
+        self.drain_prewarm();
+        self.drain_keyed();
+        if self.has(key) {
+            return true;
+        }
+        if self.prewarming.contains(&key) {
+            return false;
+        }
+        if self.keyed.is_none() && self.keyed_starts > 0 {
+            self.keyed_starts -= 1;
+            self.keyed = Keyed::start(self.maker(dev));
+        }
+        let Some(keyed) = &mut self.keyed else {
+            return false;
+        };
+        if keyed.pending.contains(&key) {
+            return false;
+        }
+        if keyed.tx.send(key).is_err() {
+            // The thread has died: a later miss starts another.
+            self.keyed = None;
+            return false;
+        }
+        keyed.pending.insert(key);
+        self.note_new(key);
+        false
+    }
+
+    fn drain_keyed(&mut self) {
+        let Some(keyed) = &mut self.keyed else { return };
+        let mut made = Vec::new();
+        let died = loop {
+            match keyed.rx.try_recv() {
+                Ok(m) => made.push(m),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
+            }
+        };
+        for (key, _) in &made {
+            keyed.pending.remove(key);
+        }
+        if died {
+            // A later miss starts another; what it was making is asked again.
+            self.keyed = None;
+        }
+        for (key, pipe) in made {
+            self.insert(key, pipe);
+            if let Some(store) = &mut self.driver_cache {
+                store.mark_dirty();
+            }
         }
     }
 
@@ -851,25 +1025,17 @@ impl Pipelines {
     }
 
     fn drain_prewarm(&mut self) {
-        let Some(rx) = &self.prewarm_rx else { return };
         loop {
+            let Some(rx) = &self.prewarm_rx else { return };
             match rx.try_recv() {
-                // (A draw that raced the worker made its own: keep that one.)
-                Ok((Prewarm::Gpu(k, p, lit), pipe)) => {
-                    self.gpu_cache.entry((k, p, lit)).or_insert(pipe);
-                }
-                Ok((Prewarm::Cpu(k), pipe)) => {
-                    self.cache.entry(k).or_insert(pipe);
-                }
-                Ok((Prewarm::Shadow(p), pipe)) => {
-                    self.shadow_cache.entry(p).or_insert(pipe);
-                }
-                Ok((Prewarm::Layers(k), pipe)) => {
-                    self.layers_cache.entry(k).or_insert(pipe);
+                Ok((key, pipe)) => {
+                    self.prewarming.remove(&key);
+                    self.insert(key, pipe);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.prewarm_rx = None;
+                    self.prewarming.clear();
                     // A driver update empties the loaded cache: the writer
                     // compares what prewarm built with what is on disk.
                     if let Some(store) = &mut self.driver_cache {
@@ -912,76 +1078,110 @@ impl Pipelines {
         k: PipeKey,
         p: ssx3_render::gpu::Program,
         lit: u32,
+        fk: Option<FragKey>,
     ) -> &wgpu::RenderPipeline {
-        &self.gpu_cache[&(k, p, lit)]
+        &self.gpu_cache[&(k, p, lit, fk)]
     }
 
-    /// The pipeline for `k` with the vertices of program `p` computed on
-    /// the GPU (`vs_<program>`, no vertex buffer).
+    /// Makes the pipeline for `k` with the vertices of program `p` computed
+    /// on the GPU (`vs_<program>`, no vertex buffer), and with uniforms `u`
+    /// the one keyed with their [`FragKey`] once it is ready: the key to draw
+    /// with ([`Pipelines::keyed_ready`]).
     pub fn get_gpu(
         &mut self,
         dev: &wgpu::Device,
         k: PipeKey,
         p: ssx3_render::gpu::Program,
         lit: u32,
-    ) -> &wgpu::RenderPipeline {
-        if !self.gpu_cache.contains_key(&(k, p, lit)) {
+        u: Option<&BatchU>,
+    ) -> Option<FragKey> {
+        let keyed = u.map(|u| Prewarm::Gpu(k, p, lit, Some(FragKey::of(u, lit))));
+        if keyed.is_some_and(|key| self.has(key)) {
+            return keyed.and_then(Prewarm::frag_key);
+        }
+        if !self.gpu_cache.contains_key(&(k, p, lit, None)) {
             self.drain_prewarm();
         }
-        if !self.gpu_cache.contains_key(&(k, p, lit)) {
-            self.note_new(Prewarm::Gpu(k, p, lit));
+        if !self.gpu_cache.contains_key(&(k, p, lit, None)) {
+            self.note_new(Prewarm::Gpu(k, p, lit, None));
         }
         let (module, pl, clip_depth) = (&self.gpu_module, &self.gpu_pl, self.clip_depth);
         let driver = self.driver_cache.as_ref().map(|d| &d.cache);
         self.gpu_cache
-            .entry((k, p, lit))
-            .or_insert_with(|| gpu_pipeline(dev, module, pl, clip_depth, k, p, lit, driver))
+            .entry((k, p, lit, None))
+            .or_insert_with(|| gpu_pipeline(dev, module, pl, clip_depth, k, p, lit, None, driver));
+        self.keyed(dev, keyed)
+    }
+
+    /// `key`'s fragment key if that keyed pipeline can draw now
+    /// ([`Pipelines::keyed_ready`]).
+    fn keyed(&mut self, dev: &wgpu::Device, key: Option<Prewarm>) -> Option<FragKey> {
+        key.filter(|&key| self.keyed_ready(dev, key))
+            .and_then(Prewarm::frag_key)
     }
 
     /// A pipeline made earlier with [`Pipelines::get_layers`].
-    pub fn cached_layers(&self, k: PipeKey) -> &wgpu::RenderPipeline {
-        &self.layers_cache[&k]
+    pub fn cached_layers(&self, k: PipeKey, fk: Option<FragKey>) -> &wgpu::RenderPipeline {
+        &self.layers_cache[&(k, fk)]
     }
 
-    /// The pipeline for `k` of the terrain's two layers in one draw
-    /// (layers.rs).
-    pub fn get_layers(&mut self, dev: &wgpu::Device, k: PipeKey) -> &wgpu::RenderPipeline {
-        if !self.layers_cache.contains_key(&k) {
+    /// Makes the pipeline for `k` of the terrain's two layers in one draw
+    /// (layers.rs): the key to draw with, as [`Pipelines::get_gpu`].
+    pub fn get_layers(
+        &mut self,
+        dev: &wgpu::Device,
+        k: PipeKey,
+        u: Option<&BatchU>,
+    ) -> Option<FragKey> {
+        let keyed = u.map(|u| Prewarm::Layers(k, Some(FragKey::layers(u))));
+        if keyed.is_some_and(|key| self.has(key)) {
+            return keyed.and_then(Prewarm::frag_key);
+        }
+        if !self.layers_cache.contains_key(&(k, None)) {
             self.drain_prewarm();
         }
-        if !self.layers_cache.contains_key(&k) {
-            self.note_new(Prewarm::Layers(k));
+        if !self.layers_cache.contains_key(&(k, None)) {
+            self.note_new(Prewarm::Layers(k, None));
         }
         let (module, pl, clip_depth) = (&self.layers_module, &self.layers_pl, self.clip_depth);
         let driver = self.driver_cache.as_ref().map(|d| &d.cache);
         self.layers_cache
-            .entry(k)
-            .or_insert_with(|| layers_pipeline(dev, module, pl, clip_depth, k, driver))
+            .entry((k, None))
+            .or_insert_with(|| layers_pipeline(dev, module, pl, clip_depth, k, None, driver));
+        self.keyed(dev, keyed)
     }
 
     /// A pipeline made earlier with [`Pipelines::get`].
-    pub fn cached(&self, k: PipeKey) -> &wgpu::RenderPipeline {
-        &self.cache[&k]
+    pub fn cached(&self, k: PipeKey, fk: Option<FragKey>) -> &wgpu::RenderPipeline {
+        &self.cache[&(k, fk)]
     }
 
-    pub fn get(&mut self, dev: &wgpu::Device, k: PipeKey) -> &wgpu::RenderPipeline {
-        if !self.cache.contains_key(&k) {
+    /// Makes the pipeline for `k`: the key to draw with, as
+    /// [`Pipelines::get_gpu`].
+    pub fn get(&mut self, dev: &wgpu::Device, k: PipeKey, u: Option<&BatchU>) -> Option<FragKey> {
+        let keyed = u.map(|u| Prewarm::Cpu(k, Some(FragKey::of(u, 0))));
+        if keyed.is_some_and(|key| self.has(key)) {
+            return keyed.and_then(Prewarm::frag_key);
+        }
+        if !self.cache.contains_key(&(k, None)) {
             self.drain_prewarm();
         }
-        if !self.cache.contains_key(&k) {
-            self.note_new(Prewarm::Cpu(k));
+        if !self.cache.contains_key(&(k, None)) {
+            self.note_new(Prewarm::Cpu(k, None));
         }
         let (module, pl) = (&self.module, &self.pl);
         let driver = self.driver_cache.as_ref().map(|d| &d.cache);
         self.cache
-            .entry(k)
-            .or_insert_with(|| cpu_pipeline(dev, module, pl, k, driver))
+            .entry((k, None))
+            .or_insert_with(|| cpu_pipeline(dev, module, pl, k, None, driver));
+        self.keyed(dev, keyed)
     }
 
     /// Once a frame: takes in what prewarm has finished and has the writer
     /// thread save what was recorded, when due.
     pub fn flush_due(&mut self) {
         self.drain_prewarm();
+        self.drain_keyed();
         if let Some(store) = &mut self.key_store {
             store.flush_due();
         }
@@ -991,12 +1191,105 @@ impl Pipelines {
     }
 }
 
+/// A pipeline recorded for the next start: its kind and key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Prewarm {
-    Gpu(PipeKey, ssx3_render::gpu::Program, u32),
-    Cpu(PipeKey),
+    Gpu(PipeKey, ssx3_render::gpu::Program, u32, Option<FragKey>),
+    Cpu(PipeKey, Option<FragKey>),
     Shadow(ssx3_render::gpu::Program),
-    Layers(PipeKey),
+    Layers(PipeKey, Option<FragKey>),
+}
+
+impl Prewarm {
+    fn frag_key(self) -> Option<FragKey> {
+        match self {
+            Prewarm::Gpu(.., fk) | Prewarm::Cpu(_, fk) | Prewarm::Layers(_, fk) => fk,
+            Prewarm::Shadow(_) => None,
+        }
+    }
+}
+
+/// What a thread other than the render thread needs to make a pipeline.
+struct Maker {
+    dev: wgpu::Device,
+    module: wgpu::ShaderModule,
+    pl: wgpu::PipelineLayout,
+    gpu_module: wgpu::ShaderModule,
+    gpu_pl: wgpu::PipelineLayout,
+    clip_depth: bool,
+    shadow_module: wgpu::ShaderModule,
+    shadow_pl: wgpu::PipelineLayout,
+    layers_module: wgpu::ShaderModule,
+    layers_pl: wgpu::PipelineLayout,
+    driver_cache: Option<wgpu::PipelineCache>,
+}
+
+impl Maker {
+    fn make(&self, key: Prewarm) -> wgpu::RenderPipeline {
+        let (dev, cache) = (&self.dev, self.driver_cache.as_ref());
+        match key {
+            Prewarm::Gpu(k, p, lit, fk) => gpu_pipeline(
+                dev,
+                &self.gpu_module,
+                &self.gpu_pl,
+                self.clip_depth,
+                k,
+                p,
+                lit,
+                fk,
+                cache,
+            ),
+            Prewarm::Cpu(k, fk) => cpu_pipeline(dev, &self.module, &self.pl, k, fk, cache),
+            Prewarm::Shadow(p) => {
+                shadow_pipeline(dev, &self.shadow_module, &self.shadow_pl, p, cache)
+            }
+            Prewarm::Layers(k, fk) => layers_pipeline(
+                dev,
+                &self.layers_module,
+                &self.layers_pl,
+                self.clip_depth,
+                k,
+                fk,
+                cache,
+            ),
+        }
+    }
+}
+
+/// The thread that makes keyed pipelines draws needed before prewarm had
+/// them, one at a time, in the order asked.
+struct Keyed {
+    tx: std::sync::mpsc::Sender<Prewarm>,
+    rx: std::sync::mpsc::Receiver<(Prewarm, wgpu::RenderPipeline)>,
+    /// Asked for and not back yet.
+    pending: ssx3_core::hash::HashSet<Prewarm>,
+}
+
+/// How often [`Keyed`] may be started in a run: after that, keyed draws
+/// that missed stay generic.
+const KEYED_STARTS: u8 = 3;
+
+impl Keyed {
+    /// `None` if the thread cannot start.
+    fn start(maker: Maker) -> Option<Keyed> {
+        let (tx, jobs) = std::sync::mpsc::channel::<Prewarm>();
+        let (done, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("pipeline-keyed".into())
+            .spawn(move || {
+                for key in jobs {
+                    if done.send((key, maker.make(key))).is_err() {
+                        return;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Keyed {
+            tx,
+            rx,
+            pending: Default::default(),
+        })
+    }
 }
 
 /// The pipeline of the terrain's two layers in one draw
@@ -1007,6 +1300,7 @@ fn layers_pipeline(
     pl: &wgpu::PipelineLayout,
     clip_depth: bool,
     k: PipeKey,
+    fk: Option<FragKey>,
     cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     let blend = k.blend.map(|(s, d, op)| wgpu::BlendState {
@@ -1017,6 +1311,7 @@ fn layers_pipeline(
         },
         alpha: wgpu::BlendComponent::REPLACE,
     });
+    let constants = fragment_constants(fk, None);
     dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("ssx3-gfx terrain layers"),
         layout: Some(pl),
@@ -1046,7 +1341,10 @@ fn layers_pipeline(
             } else {
                 "fs_terrain_layers"
             }),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &constants,
+                ..Default::default()
+            },
             targets: &[Some(wgpu::ColorTargetState {
                 format: COLOR_FORMAT,
                 blend,
@@ -1112,9 +1410,11 @@ fn gpu_pipeline(
     k: PipeKey,
     p: ssx3_render::gpu::Program,
     lit: u32,
+    fk: Option<FragKey>,
     cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     let entry = p.vs_entry();
+    let constants = fragment_constants(fk, Some(lit));
     let blend = k.blend.map(|(s, d, op)| wgpu::BlendState {
         color: wgpu::BlendComponent {
             src_factor: s,
@@ -1149,9 +1449,10 @@ fn gpu_pipeline(
             module,
             entry_point: Some(if clip_depth { "fs_gpu_nd" } else { "fs_gpu" }),
             // The lighting paths the draw can take; the others are
-            // compiled out (`LIT`, gpuvu.wgsl).
+            // compiled out (`LIT`, gpuvu.wgsl). A keyed pipeline: its
+            // batch state too (`KEYED`, draw.wgsl).
             compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &[("LIT", lit as f64)],
+                constants: &constants,
                 ..Default::default()
             },
             targets: &[Some(wgpu::ColorTargetState {
@@ -1171,8 +1472,10 @@ fn cpu_pipeline(
     module: &wgpu::ShaderModule,
     pl: &wgpu::PipelineLayout,
     k: PipeKey,
+    fk: Option<FragKey>,
     cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
+    let constants = fragment_constants(fk, None);
     let attrs =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32x4];
     let blend = k.blend.map(|(s, d, op)| wgpu::BlendState {
@@ -1211,7 +1514,10 @@ fn cpu_pipeline(
         fragment: Some(wgpu::FragmentState {
             module,
             entry_point: Some("fs"),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &constants,
+                ..Default::default()
+            },
             targets: &[Some(wgpu::ColorTargetState {
                 format: COLOR_FORMAT,
                 blend,
@@ -1368,15 +1674,140 @@ mod tests {
             });
             let mut pipes = Pipelines::new(&dev);
             assert_eq!(pipes.clip_depth, features == clip);
-            pipes.get_layers(
-                &dev,
-                PipeKey {
-                    blend: None,
-                    depth: wgpu::CompareFunction::GreaterEqual,
-                    depth_write: true,
-                    write: 0xf,
-                },
-            );
+            let key = PipeKey {
+                blend: None,
+                depth: wgpu::CompareFunction::GreaterEqual,
+                depth_write: true,
+                write: 0xf,
+            };
+            pipes.get_layers(&dev, key, None);
+        }
+    }
+
+    /// A keyed pipeline's constants exist in each module that draws with
+    /// them, and every fragment entry point compiles with them, with and
+    /// without the clip-depth entry points and the lighting paths: naga's
+    /// override pass, as the backends run it when they create the pipeline.
+    #[test]
+    fn keyed_fragment_stages_are_valid() {
+        use wgpu::naga::{back::pipeline_constants::process_overrides, front::wgsl, valid};
+        let key = FragKey {
+            flags: 1 | 2 | 2048 | 16384,
+            tfx: 1,
+            atst: 6,
+            side: 2,
+            src_mode: 1,
+            c_kind: 2,
+        };
+        let gpu = GPUVU_SOURCES.join("\n") + "\n" + NO_SHADOW;
+        let layers = &["fs_terrain_layers", "fs_terrain_layers_nd"];
+        let modules: [(String, &[&str], Option<u32>); 7] = [
+            (include_str!("draw.wgsl").into(), &["fs"], None),
+            (gpu.clone(), &["fs_gpu", "fs_gpu_nd"], Some(0)),
+            (gpu, &["fs_gpu", "fs_gpu_nd"], Some(ALL_LIT_PATHS)),
+            (clip_depth_source(), &["fs_gpu", "fs_gpu_nd"], Some(0)),
+            (
+                clip_depth_source(),
+                &["fs_gpu", "fs_gpu_nd"],
+                Some(ALL_LIT_PATHS),
+            ),
+            (layers_source(false), layers, None),
+            (layers_source(true), layers, None),
+        ];
+        for (source, entries, lit) in modules {
+            let module = wgsl::parse_str(&source).expect("WGSL");
+            let info =
+                valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
+                    .validate(&module)
+                    .expect("a valid module");
+            let constants = fragment_constants(Some(key), lit)
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect();
+            for &entry in entries {
+                let stage = Some((wgpu::naga::ShaderStage::Fragment, entry));
+                process_overrides(&module, &info, stage, &constants)
+                    .unwrap_or_else(|e| panic!("{entry}: {e}"));
+            }
+        }
+    }
+
+    /// Draws that differ only in state their fragment stage does not read
+    /// share a keyed pipeline; state it reads still tells them apart.
+    #[test]
+    fn frag_keys_leave_out_what_the_stage_does_not_read() {
+        let u = |flags, tfx, atst, side| BatchU {
+            flags,
+            tfx,
+            atst,
+            side,
+            ..Default::default()
+        };
+        let cpu = |u: BatchU| FragKey::of(&u, 0);
+        // Untextured: TCC, the texture alpha flags, the depth-indexed texel
+        // and the texture function are not read; textured, they are.
+        assert_eq!(cpu(u(4, 0, 0, 0)), cpu(u(4 | 2 | 16 | 32 | 256, 3, 0, 0)));
+        assert_ne!(cpu(u(1, 0, 0, 0)), cpu(u(1, 3, 0, 0)));
+        assert_ne!(cpu(u(1, 0, 0, 0)), cpu(u(1 | 2, 0, 0, 0)));
+        // The fixed texture alpha only with the texture alpha flag.
+        assert_eq!(cpu(u(1, 0, 0, 0)), cpu(u(1 | 32, 0, 0, 0)));
+        assert_ne!(cpu(u(1 | 16, 0, 0, 0)), cpu(u(1 | 16 | 32, 0, 0, 0)));
+        // Which destination alpha passes only with the destination alpha test.
+        assert_eq!(cpu(u(0, 0, 0, 0)), cpu(u(128, 0, 0, 0)));
+        assert_ne!(cpu(u(64, 0, 0, 0)), cpu(u(64 | 128, 0, 0, 0)));
+        // The alpha test only with a side to keep.
+        assert_eq!(cpu(u(0, 0, 6, 0)), cpu(u(0, 0, 2, 0)));
+        assert_ne!(cpu(u(0, 0, 6, 1)), cpu(u(0, 0, 2, 1)));
+        // A lighting path's flag only where that path is compiled in (`LIT`
+        // 1: the terrain's, flag 16384), never on the CPU-vertex stage.
+        assert_eq!(cpu(u(16384, 0, 0, 0)), cpu(u(0, 0, 0, 0)));
+        assert_eq!(
+            FragKey::of(&u(16384, 0, 0, 0), 2),
+            FragKey::of(&u(0, 0, 0, 0), 2)
+        );
+        assert_ne!(
+            FragKey::of(&u(16384, 0, 0, 0), 1),
+            FragKey::of(&u(0, 0, 0, 0), 1)
+        );
+        // The terrain layers: the glint flag only.
+        let busy = BatchU {
+            src_mode: 1,
+            c_kind: 2,
+            ..u(1 | 2 | 4 | 2048, 3, 6, 2)
+        };
+        assert_eq!(FragKey::layers(&busy), FragKey::layers(&u(2048, 0, 0, 0)));
+        assert_ne!(FragKey::layers(&busy), FragKey::layers(&u(0, 0, 0, 0)));
+    }
+
+    /// Fragment code reads the keyed fields through the `b_*()` functions
+    /// (draw.wgsl): a direct read takes the uniform in a keyed pipeline too,
+    /// drawing the same but no longer compiled for its draws. (The shadow
+    /// pass, shadow.wgsl, has no keyed pipelines.)
+    #[test]
+    fn shaders_read_keyed_fields_through_their_functions() {
+        const FIELDS: [&str; 6] = ["flags", "tfx", "atst", "side", "src_mode", "c_kind"];
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || "_.".contains(c));
+        let sources = GPUVU_SOURCES
+            .iter()
+            .chain(&LAYERS_SOURCES)
+            .chain(&[include_str!("gpuvu/clip_depth.wgsl")]);
+        for source in sources {
+            for line in source.lines() {
+                let code = line.split("//").next().unwrap_or_default();
+                if code.trim_start().starts_with("fn b_") {
+                    continue;
+                }
+                for field in FIELDS {
+                    let read = format!("b.{field}");
+                    for (at, _) in code.match_indices(&read) {
+                        let (before, after) = (&code[..at], &code[at + read.len()..]);
+                        assert!(
+                            word(before.chars().last()) || word(after.chars().next()),
+                            "a direct read of {read}: {line}"
+                        );
+                    }
+                }
+            }
         }
     }
 

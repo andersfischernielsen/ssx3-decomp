@@ -41,6 +41,26 @@ struct Batch {
 }
 
 @group(0) @binding(0) var<uniform> b: Batch;
+
+// A keyed pipeline (draw.rs `FragKey`) has the batch state the fragment stage
+// branches on as constants too: the uniforms' values, known when the pipeline
+// is compiled, so the branches its draws never take are left out of it.
+// Fragment code reads these fields through the b_*() functions below.
+override KEYED: bool = false;
+override K_FLAGS: u32 = 0u;
+override K_TFX: u32 = 0u;
+override K_ATST: u32 = 0u;
+override K_SIDE: u32 = 0u;
+override K_SRC_MODE: u32 = 0u;
+override K_C_KIND: u32 = 0u;
+
+fn b_flags() -> u32 { return select(b.flags, K_FLAGS, KEYED); }
+fn b_tfx() -> u32 { return select(b.tfx, K_TFX, KEYED); }
+fn b_atst() -> u32 { return select(b.atst, K_ATST, KEYED); }
+fn b_side() -> u32 { return select(b.side, K_SIDE, KEYED); }
+fn b_src_mode() -> u32 { return select(b.src_mode, K_SRC_MODE, KEYED); }
+fn b_c_kind() -> u32 { return select(b.c_kind, K_C_KIND, KEYED); }
+
 @group(0) @binding(1) var tex: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
 @group(0) @binding(3) var dst: texture_2d<f32>;
@@ -92,7 +112,7 @@ fn vs(v: VIn) -> VOut {
 fn alpha_ok(a: f32) -> bool {
     let ai = i32(a);
     let r = i32(b.aref);
-    switch b.atst {
+    switch b_atst() {
         case 0u: { return false; }
         case 1u: { return true; }
         case 2u: { return ai < r; }
@@ -163,10 +183,13 @@ fn lit_linear(c: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
 const COL_EPS: f32 = 0.01;
 
 fn shade(v: VOut) -> vec4<f32> {
-    if ((b.flags & 64u) != 0u) {
+    let flags = b_flags();
+    let side = b_side();
+    let src_mode = b_src_mode();
+    if ((flags & 64u) != 0u) {
         // Destination alpha bit 7 (stored as a/128, so a >= 128 is 1.0).
         let da = textureLoad(dst, vec2<i32>(v.pos.xy), 0).a;
-        if ((da > 0.996) != ((b.flags & 128u) != 0u)) {
+        if ((da > 0.996) != ((flags & 128u) != 0u)) {
             discard;
         }
     }
@@ -174,22 +197,22 @@ fn shade(v: VOut) -> vec4<f32> {
     // error short, 127.99998: the GS's integer interpolation keeps it.)
     var rgb = floor(v.col.rgb + COL_EPS);
     var a = floor(v.col.a + COL_EPS);
-    if ((b.flags & 1u) != 0u) {
+    if ((flags & 1u) != 0u) {
         let uv = v.stq.xy / v.stq.z;
         var ts = textureSampleBias(tex, samp, uv, b.lod_bias);
-        if ((b.flags & 256u) != 0u) {
+        if ((flags & 256u) != 0u) {
             let z = u32(round(textureLoad(zsnap, vec2<i32>(v.pos.xy), 0) * b.zscale));
             ts = textureLoad(tex, vec2<i32>(i32((z >> 8u) & 255u), 0), 0);
         }
         var t = floor(ts * 255.0 + 0.5);
-        if ((b.flags & 16u) != 0u) {
+        if ((flags & 16u) != 0u) {
             t.a = floor(ts.a * 128.0 + 0.5);
-            if ((b.flags & 32u) != 0u) {
+            if ((flags & 32u) != 0u) {
                 t.a = select(b.ta.x, b.ta.y, t.a >= 128.0);
             }
         }
-        let tcc = (b.flags & 2u) != 0u;
-        switch b.tfx {
+        let tcc = (flags & 2u) != 0u;
+        switch b_tfx() {
             case 0u: {
                 rgb = floor(t.rgb * rgb / 128.0);
                 if (tcc) { a = floor(t.a * a / 128.0); }
@@ -210,7 +233,7 @@ fn shade(v: VOut) -> vec4<f32> {
         rgb = min(rgb, vec3<f32>(255.0));
         a = min(a, 255.0);
     }
-    if ((b.flags & 2048u) != 0u) {
+    if ((flags & 2048u) != 0u) {
         rgb = sparkle(rgb, v);
     }
     if (hdr) {
@@ -218,40 +241,40 @@ fn shade(v: VOut) -> vec4<f32> {
     } else {
         rgb = min(rgb * pre_fog, vec3<f32>(255.0));
     }
-    if ((b.flags & 4u) != 0u) {
+    if ((flags & 4u) != 0u) {
         let f = clamp(floor(v.fog), 0.0, 255.0);
         rgb = floor((f * rgb + (255.0 - f) * b.fogcol.rgb) / 255.0);
     }
-    if (b.side != 0u) {
+    if (side != 0u) {
         let ok = alpha_ok(a);
-        if ((b.side == 1u && !ok) || (b.side == 2u && ok)) {
+        if ((side == 1u && !ok) || (side == 2u && ok)) {
             discard;
         }
     }
     var c = 1.0;
-    if (b.c_kind == 2u) {
+    if (b_c_kind() == 2u) {
         c = b.fix;
     } else {
         c = a / 128.0;
-        if ((b.flags & 512u) != 0u) {
+        if ((flags & 512u) != 0u) {
             c = c * 0.5;
         }
     }
     var out = rgb / 255.0;
     // (Flag 262144: black, the exposure fit's occluders.)
-    if ((b.flags & 262144u) != 0u) {
+    if ((flags & 262144u) != 0u) {
         out = vec3<f32>(0.0);
     }
-    if (b.src_mode == 1u) {
+    if (src_mode == 1u) {
         out = out * abs(b.cs_a * c + b.cs_b);
-    } else if (b.src_mode == 2u) {
+    } else if (src_mode == 2u) {
         out = vec3<f32>(c);
     }
     var oa = a;
-    if ((b.flags & 512u) != 0u) {
+    if ((flags & 512u) != 0u) {
         oa = a * 0.5;
     }
-    if ((b.flags & 8u) != 0u) {
+    if ((flags & 8u) != 0u) {
         oa = max(oa, 128.0);
     }
     return vec4<f32>(out, oa / 128.0);

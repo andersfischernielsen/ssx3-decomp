@@ -333,10 +333,10 @@ fn gpu_fragment(v: VOut) -> FsOut {
     let d = gs_depth(v);
     // The renderer's lighting multiplies the colour before the fog (in
     // `shade`): fogged-out distant terrain stays the fog's colour.
-    let terrain = (LIT & 1u) != 0u && (b.flags & 16384u) != 0u && v.wp.w > 0.5 && v.nrm.w > 0.5;
-    let receiver = (LIT & 2u) != 0u && !terrain && (b.flags & 4096u) != 0u && v.wp.w > 0.5
-        && b.src_mode != 2u;
-    let decal = (LIT & 4u) != 0u && (b.flags & 65536u) != 0u;
+    let terrain = (LIT & 1u) != 0u && (b_flags() & 16384u) != 0u && v.wp.w > 0.5 && v.nrm.w > 0.5;
+    let receiver = (LIT & 2u) != 0u && !terrain && (b_flags() & 4096u) != 0u && v.wp.w > 0.5
+        && b_src_mode() != 2u;
+    let decal = (LIT & 4u) != 0u && (b_flags() & 65536u) != 0u;
     var t: mat3x3<f32>;
     var s = 0.0;
     var spray = false;
@@ -348,7 +348,7 @@ fn gpu_fragment(v: VOut) -> FsOut {
             pre_fog = terrain_light(v.wp.xyz, normalize(c))[0];
             hdr = true;
         }
-    } else if ((LIT & 8u) != 0u && (b.flags & 131072u) != 0u && v.wp.w > 0.5) {
+    } else if ((LIT & 8u) != 0u && (b_flags() & 131072u) != 0u && v.wp.w > 0.5) {
         // Snow spray (flag 131072): its colour is the baked light where it
         // flew up; neutral, lit as the terrain there (facing up). (The
         // glowing effects are additive: not flagged.)
@@ -375,7 +375,7 @@ fn gpu_fragment(v: VOut) -> FsOut {
     // The bake's colour only (flag 32768, real-time lighting): its source
     // (premultiplied: what it subtracts) less its grey part, and the
     // destination kept (alpha 1: the blend scales it by As).
-    if ((LIT & 16u) != 0u && (b.flags & 32768u) != 0u) {
+    if ((LIT & 16u) != 0u && (b_flags() & 32768u) != 0u) {
         let c = o.color.rgb;
         o.color = vec4<f32>(max(c - vec3<f32>(min(min(c.r, c.g), c.b)), vec3<f32>(0.0)), 1.0);
     }
@@ -394,7 +394,7 @@ fn gpu_fragment(v: VOut) -> FsOut {
     }
     if (sh.p.w == 8.0) {
         // (The opaque layers of the lit draws only.)
-        let opaque = (b.src_mode == 0u && b.c_kind != 1u) || (b.src_mode == 1u && b.cs_a == 0.0 && b.cs_b == 1.0);
+        let opaque = (b_src_mode() == 0u && b_c_kind() != 1u) || (b_src_mode() == 1u && b.cs_a == 0.0 && b.cs_b == 1.0);
         if (!(terrain || receiver) || !opaque || v.wp.w < 0.5) {
             discard;
         }
@@ -403,7 +403,7 @@ fn gpu_fragment(v: VOut) -> FsOut {
         return o;
     }
     if (decal && sh.p.w == 7.0) {
-        o.color = vec4<f32>(v.col.rgb / 128.0 * select(1.0, o.color.a, b.src_mode == 1u), o.color.a);
+        o.color = vec4<f32>(v.col.rgb / 128.0 * select(1.0, o.color.a, b_src_mode() == 1u), o.color.a);
     }
     if (terrain) {
         if (sh.p.w == 4.0) {
@@ -418,8 +418,8 @@ fn gpu_fragment(v: VOut) -> FsOut {
         // (On the opaque layer and the plain alpha blend (premultiplied by
         // As, as `shade` gives it: riders); the other blends would add or
         // subtract the view's colours.)
-        let lerp = b.src_mode == 1u && b.cs_a == 1.0 && b.cs_b == 0.0;
-        let plain = (b.src_mode == 0u && b.c_kind != 1u) || (b.src_mode == 1u && b.cs_a == 0.0 && b.cs_b == 1.0);
+        let lerp = b_src_mode() == 1u && b.cs_a == 1.0 && b.cs_b == 0.0;
+        let plain = (b_src_mode() == 0u && b_c_kind() != 1u) || (b_src_mode() == 1u && b.cs_a == 0.0 && b.cs_b == 1.0);
         if (!plain && !lerp) {
             discard;
         }
