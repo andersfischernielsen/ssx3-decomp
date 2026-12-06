@@ -161,6 +161,9 @@ pub struct XMap {
     /// The draws stay inside the menu's layout box, which is narrower than
     /// the window past 16:9 ([`Menu::boxed`]).
     pub boxed: bool,
+    /// Their left side is open: they reach the window's left edge, cut only
+    /// at the box's right edge ([`Menu::open_left`]).
+    pub open_left: bool,
 }
 
 impl XMap {
@@ -213,12 +216,11 @@ pub struct FillSide {
     pub edge: [[u8; 3]; 2],
 }
 
-/// What fills the sides of a window wider than a menu's layout: a gradient
-/// from the layout's edge to the window's on each side, drawn under the
-/// frame.
+/// What fills the right side of a window wider than a menu's layout: a
+/// gradient from the layout's edge to the window's, drawn under the frame.
+/// (At the left the menu's backdrop goes on to the window's edge.)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fill {
-    pub left: FillSide,
     pub right: FillSide,
 }
 
@@ -233,6 +235,8 @@ pub struct Menu {
     /// them inside the layout box ([`XMap::boxed`]): the renderer clips them
     /// at the box, so beside it only the gap fill shows.
     pub boxed: Vec<u32>,
+    /// Those of them cut only at the box's right edge ([`XMap::open_left`]).
+    pub open_left: Vec<u32>,
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -387,6 +391,9 @@ pub fn record(mut r: Recorded) {
                 if map.boxed {
                     if let Some(menu) = MENU.lock().unwrap().as_mut() {
                         menu.boxed.push(r.start);
+                        if map.open_left {
+                            menu.open_left.push(r.start);
+                        }
                     }
                 }
             }
@@ -716,6 +723,7 @@ mod tests {
             gif_per_unit: 12.8,
             floor: None,
             boxed: false,
+            open_left: false,
         };
         let vert = |x: f32, y: f32| {
             [
@@ -883,39 +891,39 @@ mod tests {
             first_tag: 0,
             cmd: Cmd::Link(0),
         };
-        let map = |boxed: bool| XMap {
+        let map = |boxed: bool, open_left: bool| XMap {
             scale: 1.0,
             offset: 0.0,
             gif_origin: 0.0,
             gif_per_unit: 1.0,
             floor: None,
             boxed,
+            open_left,
         };
         ACTIVE.store(true, Ordering::Relaxed);
         set_menu(Menu {
             spread: 1.0 / 3.0,
             fill: Fill {
-                left: FillSide {
-                    seam: [[0; 3]; 2],
-                    edge: [[0; 3]; 2],
-                },
                 right: FillSide {
                     seam: [[0; 3]; 2],
                     edge: [[0; 3]; 2],
                 },
             },
             boxed: Vec::new(),
+            open_left: Vec::new(),
         });
-        set_x_map(Some(map(true)));
+        set_x_map(Some(map(true, false)));
         record(r(0x100));
-        set_x_map(Some(map(false)));
+        set_x_map(Some(map(false, false)));
         record(r(0x200));
         set_x_map(None);
         record(r(0x300));
-        set_x_map(Some(map(true)));
+        set_x_map(Some(map(true, true)));
         record(r(0x400));
         set_x_map(None);
-        assert_eq!(take_menu().map(|m| m.boxed), Some(vec![0x100, 0x400]));
+        let menu = take_menu().unwrap();
+        assert_eq!(menu.boxed, vec![0x100, 0x400]);
+        assert_eq!(menu.open_left, vec![0x400]);
         assert_eq!(take().len(), 4);
         ACTIVE.store(false, Ordering::Relaxed);
     }

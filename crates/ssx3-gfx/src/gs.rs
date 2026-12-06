@@ -129,6 +129,8 @@ pub struct Tag {
     /// A menu part kept inside the layout box (`Menu::boxed`): its scissor
     /// ends at [`Gs::menu_box`].
     pub boxed: bool,
+    /// Of those, one cut only at the box's right edge (`Menu::open_left`).
+    pub open_left: bool,
 }
 
 /// A batch of GPU-computed vertices: one call's triangle list.
@@ -317,7 +319,7 @@ pub struct Gs {
     pub hud: bool,
     pub hud_squeeze: f32,
     /// This frame's menu layout box past 16:9, frame px `(left, right)`:
-    /// the gap fill is drawn outside it and [`Tag::boxed`] batches inside.
+    /// the gap fill is drawn right of it and [`Tag::boxed`] batches inside.
     pub menu_box: Option<(f32, f32)>,
     /// The tag of the batches now coming.
     pub tag: Tag,
