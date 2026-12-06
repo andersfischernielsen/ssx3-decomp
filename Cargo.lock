@@ -2155,7 +2155,7 @@ name = "ssx3-core"
 version = "0.1.0"
 dependencies = [
  "foldhash",
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
 ]
 
 [[package]]
