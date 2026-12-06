@@ -302,10 +302,11 @@ const CHARACTER_SELECT: &[Part] = &[
     Part::shift(0x0541_d202, LEFT),
     Part::shift(0x0ee7_27a9, LEFT),
     Part::shift(0x0e75_f658, LEFT),
-    // The top dashed line (drawn 5..563), the backdrop's lower band and
-    // the right mountain.
+    // The top dashed line (drawn 5..563), the backdrop's lower band (on to
+    // the window's left edge past 16:9, as the backdrop) and the right
+    // mountain.
     Part::span(0x05c5_de78, 5.0, 563.0, LEFT, RIGHT),
-    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT),
+    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT).to_window_left(),
     Part::shift(0x0832_d0ce, RIGHT),
     // Stats: labels and numbers, bars, ticks, the ranking bar.
     Part::shift(0x08f4_dda3, 0.5),
@@ -343,7 +344,7 @@ const SETUP: &[Part] = &[
     Part::shift(0x05c5_de78, RIGHT),
     Part::shift(0x0c48_5b75, RIGHT),
     Part::shift(0x0d27_e835, RIGHT),
-    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT),
+    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT).to_window_left(),
     // Title, description; the button legend with the bottom banner.
     Part::shift(0x007b_0b25, LEFT),
     Part::shift(0x0325_3174, LEFT),
@@ -761,15 +762,13 @@ mod tests {
         }
         // Past 16:9 every screen part stays in the layout box but the
         // frame (its "3") and the lodge's lower band (its slanted end); the
-        // popup's dim covers the whole window. The backdrop's gradient and
-        // mountain, and the lodge's lower band, go on to the window's left
-        // edge.
+        // popup's dim covers the whole window. The backdrop's gradient,
+        // mountain and lower band go on to the window's left edge.
         for t in TEMPLATES.iter().filter(|t| t.fill.is_some()) {
             for p in t.parts.iter().flat_map(|l| l.iter()) {
                 let past = p.id == 0x0a7f_2263 || (t.state == 0x27 && p.id == 0x007d_f0a5);
                 assert_eq!(p.in_box(), !past, "{:#x} {:#x}", t.state, p.id);
-                let open = [0x07ac_4687, 0x08fd_646e].contains(&p.id)
-                    || (t.state == 0x27 && p.id == 0x007d_f0a5);
+                let open = [0x07ac_4687, 0x08fd_646e, 0x007d_f0a5].contains(&p.id);
                 assert_eq!(p.open_left, open, "{:#x} {:#x}", t.state, p.id);
             }
         }
