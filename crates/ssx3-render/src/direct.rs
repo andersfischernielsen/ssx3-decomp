@@ -161,6 +161,9 @@ pub struct XMap {
     /// The draws stay inside the menu's layout box, which is narrower than
     /// the window past 16:9 ([`Menu::boxed`]).
     pub boxed: bool,
+    /// Their left side is open: they reach the window's left edge, cut only
+    /// at the box's right edge ([`Menu::open_left`]).
+    pub open_left: bool,
 }
 
 impl XMap {
@@ -221,12 +224,11 @@ pub struct FillStop {
     pub edge: [u8; 3],
 }
 
-/// What fills the sides of a window wider than a menu's layout: a gradient
-/// from the layout's edge to the window's on each side, drawn under the
-/// frame.
+/// What fills the right side of a window wider than a menu's layout: a
+/// gradient from the layout's edge to the window's, drawn under the frame.
+/// (At the left the menu's backdrop goes on to the window's edge.)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fill {
-    pub left: FillSide,
     pub right: FillSide,
 }
 
@@ -241,6 +243,8 @@ pub struct Menu {
     /// them inside the layout box ([`XMap::boxed`]): the renderer clips them
     /// at the box, so beside it only the gap fill shows.
     pub boxed: Vec<u32>,
+    /// Those of them cut only at the box's right edge ([`XMap::open_left`]).
+    pub open_left: Vec<u32>,
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -250,6 +254,104 @@ static X_MAP: Mutex<Option<XMap>> = Mutex::new(None);
 /// lock).
 static X_MAPPED: AtomicBool = AtomicBool::new(false);
 static MENU: Mutex<Option<Menu>> = Mutex::new(None);
+static SPRITE: Mutex<Option<Sprite>> = Mutex::new(None);
+/// Whether [`SPRITE`] holds an edit (a draw recorded without one skips its
+/// lock).
+static SPRITE_SET: AtomicBool = AtomicBool::new(false);
+
+/// A sprite (a four-vertex [`Cmd::Strip`]) drawn somewhere else than the
+/// game put it ([`set_sprite`]): a responsive menu's snowflake carried on
+/// past its authored path. Only the recorded draw changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sprite {
+    /// The quad redrawn as `o + s * u + t * v` (view units), `(s, t)` each
+    /// vertex's place (0 or 1) in the drawn quad's bounds; `None`: where it
+    /// was drawn.
+    pub quad: Option<[[f32; 2]; 3]>,
+    /// Then moved by this (view units).
+    pub shift: [f32; 2],
+    /// The colour (RGBA, 0 to 128) instead of the drawn one.
+    pub rgba: Option<[u32; 4]>,
+    /// Alpha times `past[0]` for the share of the quad left of the 4:3
+    /// layout (x < 0) and `past[1]` for the share right of it (x > 640),
+    /// so a fade comes in while the quad crosses the layout's edge.
+    pub past: [f32; 2],
+    /// The window's edges (view units): alpha fades to nothing over the
+    /// last `ramp` units before either.
+    pub edges: [f32; 2],
+    pub ramp: f32,
+}
+
+impl Sprite {
+    pub fn apply(&self, cmd: &mut Cmd) {
+        let Cmd::Strip { verts, .. } = cmd else {
+            return;
+        };
+        if verts.len() != 4 {
+            return;
+        }
+        let x = |v: &[u128; 3]| f32::from_bits(v[2] as u32);
+        let y = |v: &[u128; 3]| f32::from_bits((v[2] >> 32) as u32);
+        if let Some([o, u, w]) = self.quad {
+            let (x0, x1) = verts
+                .iter()
+                .map(x)
+                .fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+            let (y0, y1) = verts
+                .iter()
+                .map(y)
+                .fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+            for v in verts.iter_mut() {
+                let s = if x(v) > (x0 + x1) / 2.0 { 1.0 } else { 0.0 };
+                let t = if y(v) > (y0 + y1) / 2.0 { 1.0 } else { 0.0 };
+                set_xy(v, o[0] + s * u[0] + t * w[0], o[1] + s * u[1] + t * w[1]);
+            }
+        }
+        for v in verts.iter_mut() {
+            set_xy(v, x(v) + self.shift[0], y(v) + self.shift[1]);
+        }
+        let (x0, x1) = verts
+            .iter()
+            .map(x)
+            .fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        // How much of the quad lies between `a` and `b`.
+        let share = |a: f32, b: f32| match x1 - x0 {
+            w if w > 0.0 => ((b - a) / w).clamp(0.0, 1.0),
+            _ => f32::from(u8::from(b > a)),
+        };
+        let past = 1.0
+            - share(x0, 0.0) * (1.0 - self.past[0].clamp(0.0, 1.0))
+            - share(640.0, x1) * (1.0 - self.past[1].clamp(0.0, 1.0));
+        for v in verts.iter_mut() {
+            if let Some(rgba) = self.rgba {
+                v[1] = rgba
+                    .iter()
+                    .enumerate()
+                    .fold(0, |w, (i, &c)| w | (c as u128) << (32 * i));
+            }
+            let x = x(v);
+            let inside = ((x - self.edges[0]).min(self.edges[1] - x) / self.ramp).clamp(0.0, 1.0);
+            let a = ((v[1] >> 96) as u32 as f32 * past.max(0.0) * inside) as u32;
+            v[1] = v[1] & !(0xffff_ffffu128 << 96) | (a as u128) << 96;
+        }
+    }
+}
+
+fn set_xy(v: &mut [u128; 3], x: f32, y: f32) {
+    v[2] = v[2] & !0xffff_ffff_ffff_ffffu128 | x.to_bits() as u128 | (y.to_bits() as u128) << 32;
+}
+
+/// The edit for the draws recorded from now on (`None`: as drawn). Game
+/// thread, like [`set_x_map`].
+pub fn set_sprite(sprite: Option<Sprite>) {
+    SPRITE_SET.store(sprite.is_some(), Ordering::Relaxed);
+    *SPRITE.lock().unwrap() = sprite;
+}
+
+/// Whether a responsive menu screen is drawn this frame ([`set_menu`]).
+pub fn menu_drawn() -> bool {
+    MENU.lock().unwrap().is_some()
+}
 
 /// The map for the draws recorded from now on (`None`: as drawn); the map
 /// it replaces. Game thread: the caller puts the old one back when the part
@@ -297,8 +399,16 @@ pub fn record(mut r: Recorded) {
                 if map.boxed {
                     if let Some(menu) = MENU.lock().unwrap().as_mut() {
                         menu.boxed.push(r.start);
+                        if map.open_left {
+                            menu.open_left.push(r.start);
+                        }
                     }
                 }
+            }
+        }
+        if SPRITE_SET.load(Ordering::Relaxed) {
+            if let Some(sprite) = *SPRITE.lock().unwrap() {
+                sprite.apply(&mut r.cmd);
             }
         }
         LIST.lock().unwrap().push(r);
@@ -621,6 +731,7 @@ mod tests {
             gif_per_unit: 12.8,
             floor: None,
             boxed: false,
+            open_left: false,
         };
         let vert = |x: f32, y: f32| {
             [
@@ -687,6 +798,100 @@ mod tests {
     }
 
     #[test]
+    fn a_sprite_edit_redraws_moves_and_fades_the_quad() {
+        // A 10 x 10 quad at (100, 50) in the icon's vertex order, alpha 40.
+        let vert = |x: f32, y: f32| {
+            [
+                0,
+                40u128 << 96 | 128,
+                x.to_bits() as u128 | (y.to_bits() as u128) << 32,
+            ]
+        };
+        let quad = || Cmd::Strip {
+            entry: 0x12b8,
+            prim: 0x5c,
+            verts: vec![
+                vert(100.0, 50.0),
+                vert(110.0, 50.0),
+                vert(100.0, 60.0),
+                vert(110.0, 60.0),
+            ],
+        };
+        let xya = |cmd: &Cmd| match cmd {
+            Cmd::Strip { verts, .. } => verts
+                .iter()
+                .map(|v| {
+                    (
+                        f32::from_bits(v[2] as u32),
+                        f32::from_bits((v[2] >> 32) as u32),
+                        (v[1] >> 96) as u32,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            _ => unreachable!(),
+        };
+        let edit = Sprite {
+            quad: None,
+            shift: [0.0, 0.0],
+            rgba: None,
+            past: [1.0, 1.0],
+            edges: [-200.0, 840.0],
+            ramp: 120.0,
+        };
+        // Nothing changes inside the window away from its edges.
+        let mut cmd = quad();
+        edit.apply(&mut cmd);
+        assert_eq!(cmd, quad());
+        // Redrawn as a parallelogram, moved, coloured.
+        let mut cmd = quad();
+        Sprite {
+            quad: Some([[0.0, 0.0], [20.0, 0.0], [5.0, 30.0]]),
+            shift: [1.0, 2.0],
+            rgba: Some([128, 64, 32, 100]),
+            ..edit
+        }
+        .apply(&mut cmd);
+        assert_eq!(
+            xya(&cmd),
+            [
+                (1.0, 2.0, 100),
+                (21.0, 2.0, 100),
+                (6.0, 32.0, 100),
+                (26.0, 32.0, 100)
+            ]
+        );
+        let Cmd::Strip { verts, .. } = &cmd else {
+            unreachable!()
+        };
+        assert_eq!(verts[0][1] & 0xffff_ffff, 128);
+        assert_eq!(verts[0][1] >> 32 & 0xffff_ffff, 64);
+        // Faded inside the window's right edge, per vertex.
+        let mut cmd = quad();
+        Sprite {
+            shift: [680.0, 0.0],
+            ..edit
+        }
+        .apply(&mut cmd);
+        assert_eq!(
+            xya(&cmd).iter().map(|v| v.2).collect::<Vec<_>>(),
+            [20, 16, 20, 16]
+        );
+        // Past the layout's right edge: times `past[1]`; left: `past[0]`;
+        // half past the right edge: halfway.
+        for (shift, a) in [(600.0, 10), (-200.0, 30), (0.0, 40), (535.0, 25)] {
+            let mut cmd = quad();
+            Sprite {
+                shift: [shift, 0.0],
+                past: [0.75, 0.25],
+                edges: [-1000.0, 2000.0],
+                ..edit
+            }
+            .apply(&mut cmd);
+            assert_eq!(xya(&cmd)[0].2, a, "{shift}");
+        }
+    }
+
+    #[test]
     fn a_boxed_map_marks_its_captures_in_the_menu() {
         let r = |start: u32| Recorded {
             start,
@@ -694,33 +899,36 @@ mod tests {
             first_tag: 0,
             cmd: Cmd::Link(0),
         };
-        let map = |boxed: bool| XMap {
+        let map = |boxed: bool, open_left: bool| XMap {
             scale: 1.0,
             offset: 0.0,
             gif_origin: 0.0,
             gif_per_unit: 1.0,
             floor: None,
             boxed,
+            open_left,
         };
         ACTIVE.store(true, Ordering::Relaxed);
         set_menu(Menu {
             spread: 1.0 / 3.0,
             fill: Fill {
-                left: FillSide { stops: &[] },
                 right: FillSide { stops: &[] },
             },
             boxed: Vec::new(),
+            open_left: Vec::new(),
         });
-        set_x_map(Some(map(true)));
+        set_x_map(Some(map(true, false)));
         record(r(0x100));
-        set_x_map(Some(map(false)));
+        set_x_map(Some(map(false, false)));
         record(r(0x200));
         set_x_map(None);
         record(r(0x300));
-        set_x_map(Some(map(true)));
+        set_x_map(Some(map(true, true)));
         record(r(0x400));
         set_x_map(None);
-        assert_eq!(take_menu().map(|m| m.boxed), Some(vec![0x100, 0x400]));
+        let menu = take_menu().unwrap();
+        assert_eq!(menu.boxed, vec![0x100, 0x400]);
+        assert_eq!(menu.open_left, vec![0x400]);
         assert_eq!(take().len(), 4);
         ACTIVE.store(false, Ordering::Relaxed);
     }

@@ -777,26 +777,27 @@ fn menu_box(spread: f32, squeeze: f32, width: f32) -> Option<(f32, f32)> {
     }
 }
 
-/// Horizontal bands in each side of a menu's gap fill between one of its
-/// stops and the next (the gradient from one's colours to the other's, a
+/// Horizontal bands in a menu's gap fill between one of its stops and
+/// the next (the gradient from one's colours to the other's, a
 /// band at a time).
 const FILL_BANDS: usize = 8;
 
-/// How far (px) each side of the gap fill runs under the layout box: the
+/// How far (px) the gap fill runs under the layout box: the
 /// art's own edge can land a pixel past the box, and a black seam column
 /// showed between fill and art at 21:9.
 const FILL_OVERLAP: f32 = 1.0;
 
-/// How far (px) past the window's edge each side's edge colour runs, as a
-/// strip of its own: the fill from x 0 left the window's first two columns
-/// as the last frame drew them, a line down the left edge at 21:9.
+/// How far (px) past the window's edge the fill's edge colour runs, as a
+/// strip of its own: a fill ending at the window's edge left its last
+/// columns as the last frame drew them, a line down the edge at 21:9.
 const FILL_OUTSIDE: f32 = 4.0;
 
 /// Draw a menu's gap fill on `gs` (the frame begun, after its clear): the
-/// sides outside the layout box `(left, right)`, each a gradient from the
+/// side right of the layout box (`right`, frame px), a gradient from the
 /// box's edge (`seam`) to the window's (`edge`) and down from stop to stop,
 /// then the edge colour on past the window's edge, as one untextured batch.
-fn menu_fill(gs: &mut gs::Gs, fill: &ssx3_render::direct::Fill, (left, right): (f32, f32)) {
+/// (Left of the box the menu's backdrop goes on.)
+fn menu_fill(gs: &mut gs::Gs, fill: &ssx3_render::direct::Fill, right: f32) {
     let (w, h) = (gs.size.0 as f32, gs.size.1 as f32);
     let mix = |c: [[u8; 3]; 2], t: f32| -> [f32; 3] {
         std::array::from_fn(|i| (c[0][i] as f32 + (c[1][i] as f32 - c[0][i] as f32) * t).round())
@@ -809,53 +810,38 @@ fn menu_fill(gs: &mut gs::Gs, fill: &ssx3_render::direct::Fill, (left, right): (
     };
     let first = gs.verts.len() as u32;
     let mut outside = Vec::new();
-    // (x0, x1) and whether the window's edge is x0 (left) or x1 (right).
-    let sides = [
-        (&fill.left, 0.0, left + FILL_OVERLAP, true),
-        (&fill.right, right - FILL_OVERLAP, w, false),
-    ];
-    for (side, x0, x1, edge_at_x0) in sides {
-        for pair in side.stops.windows(2) {
-            let (top, bottom) = (&pair[0], &pair[1]);
-            let (seam, edge) = ([top.seam, bottom.seam], [top.edge, bottom.edge]);
-            for band in 0..FILL_BANDS {
-                let (t0, t1) = (
-                    band as f32 / FILL_BANDS as f32,
-                    (band + 1) as f32 / FILL_BANDS as f32,
-                );
-                let at = |t: f32| h * (top.y + (bottom.y - top.y) * t);
-                let (y0, y1) = (at(t0), at(t1));
-                let (seam, edge) = (
-                    (mix(seam, t0), mix(seam, t1)),
-                    (mix(edge, t0), mix(edge, t1)),
-                );
-                let (at_x0, at_x1) = if edge_at_x0 {
-                    (edge, seam)
-                } else {
-                    (seam, edge)
-                };
-                gs.verts.extend([
-                    vtx(x0, y0, at_x0.0),
-                    vtx(x1, y0, at_x1.0),
-                    vtx(x1, y1, at_x1.1),
-                    vtx(x0, y0, at_x0.0),
-                    vtx(x1, y1, at_x1.1),
-                    vtx(x0, y1, at_x0.1),
-                ]);
-                let (o0, o1) = if edge_at_x0 {
-                    (x0 - FILL_OUTSIDE, x0)
-                } else {
-                    (x1, x1 + FILL_OUTSIDE)
-                };
-                outside.extend([
-                    vtx(o0, y0, edge.0),
-                    vtx(o1, y0, edge.0),
-                    vtx(o1, y1, edge.1),
-                    vtx(o0, y0, edge.0),
-                    vtx(o1, y1, edge.1),
-                    vtx(o0, y1, edge.1),
-                ]);
-            }
+    let (x0, x1) = (right - FILL_OVERLAP, w);
+    for pair in fill.right.stops.windows(2) {
+        let (top, bottom) = (&pair[0], &pair[1]);
+        let (seam, edge) = ([top.seam, bottom.seam], [top.edge, bottom.edge]);
+        for band in 0..FILL_BANDS {
+            let (t0, t1) = (
+                band as f32 / FILL_BANDS as f32,
+                (band + 1) as f32 / FILL_BANDS as f32,
+            );
+            let at = |t: f32| h * (top.y + (bottom.y - top.y) * t);
+            let (y0, y1) = (at(t0), at(t1));
+            let (seam, edge) = (
+                (mix(seam, t0), mix(seam, t1)),
+                (mix(edge, t0), mix(edge, t1)),
+            );
+            gs.verts.extend([
+                vtx(x0, y0, seam.0),
+                vtx(x1, y0, edge.0),
+                vtx(x1, y1, edge.1),
+                vtx(x0, y0, seam.0),
+                vtx(x1, y1, edge.1),
+                vtx(x0, y1, seam.1),
+            ]);
+            let (o0, o1) = (x1, x1 + FILL_OUTSIDE);
+            outside.extend([
+                vtx(o0, y0, edge.0),
+                vtx(o1, y0, edge.0),
+                vtx(o1, y1, edge.1),
+                vtx(o0, y0, edge.0),
+                vtx(o1, y1, edge.1),
+                vtx(o0, y1, edge.1),
+            ]);
         }
     }
     gs.verts.extend(outside);
@@ -1912,7 +1898,8 @@ impl Inner {
             let Some([sx, sy, sw, sh]) = scissor else {
                 continue;
             };
-            // A menu part kept in the layout box: its scissor ends there.
+            // A menu part kept in the layout box: its scissor ends there
+            // (at the right only for one open at the left).
             let (sx, sw) = match self
                 .gs
                 .menu_box
@@ -1920,7 +1907,8 @@ impl Inner {
             {
                 Some((l, r)) => {
                     let px = |v: f32| (v * fx).round().max(0.0) as u32;
-                    let (l, r) = (px(l).max(sx), px(r).min(sx + sw));
+                    let l = if b.tag.open_left { sx } else { px(l).max(sx) };
+                    let r = px(r).min(sx + sw);
                     if r <= l {
                         continue;
                     }
@@ -3442,8 +3430,8 @@ impl Build {
         // packet's clear, under everything else.
         if let Some(menu) = &built.menu {
             b.gs.menu_box = menu_box(menu.spread, b.hud_squeeze, w as f32);
-            if let Some(edges) = b.gs.menu_box {
-                menu_fill(&mut b.gs, &menu.fill, edges);
+            if let Some((_, right)) = b.gs.menu_box {
+                menu_fill(&mut b.gs, &menu.fill, right);
             }
         }
         b.display_fbp = (split > 0)
@@ -3490,14 +3478,14 @@ impl Build {
                     sc.spawn(|| plan.work());
                 }
             }
-            // A capture (by its index) the menu keeps in its layout box.
+            // A capture (by its index) the menu keeps in its layout box,
+            // and whether it is open at the box's left.
             let boxed = |k: u32| {
-                built.menu.as_ref().is_some_and(|m| {
-                    built
-                        .direct
-                        .get(k as usize)
-                        .is_some_and(|r| m.boxed.contains(&r.start))
-                })
+                let m = built.menu.as_ref()?;
+                let r = built.direct.get(k as usize)?;
+                m.boxed
+                    .contains(&r.start)
+                    .then(|| m.open_left.contains(&r.start))
             };
             for (i, (owner, ev)) in built.events.iter().enumerate() {
                 if matches!(owner, Owner::Payload(n) if skip.contains(n)) {
@@ -3531,9 +3519,11 @@ impl Build {
                     Event::Direct(d) => d.capture,
                     _ => None,
                 };
+                let cut = capture.and_then(boxed);
                 b.gs.tag = gs::Tag {
                     terrain: matches!(m, Some(Material::Bezier1 | Material::Bezier2)),
-                    boxed: capture.is_some_and(boxed),
+                    boxed: cut.is_some(),
+                    open_left: cut == Some(true),
                     ..Default::default()
                 };
                 if let Some(n) = n {
@@ -3862,85 +3852,75 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn menu_fill_is_one_batch_of_two_gradients_outside_the_box() {
+    fn menu_fill_is_one_batch_of_a_gradient_right_of_the_box() {
         use ssx3_render::direct::{Fill, FillSide, FillStop};
-        let mut gs = gs::Gs::default();
-        gs.begin((640, 448), 0x20, 0x80);
         const fn stop(y: f32, seam: [u8; 3], edge: [u8; 3]) -> FillStop {
             FillStop { y, seam, edge }
         }
-        const LEFT: &[FillStop] = &[
+        const RIGHT: &[FillStop] = &[
             stop(0.0, [100, 0, 0], [10, 10, 10]),
             stop(1.0, [0, 100, 0], [30, 30, 30]),
-        ];
-        const RIGHT: &[FillStop] = &[
-            stop(0.0, [200, 200, 200], [0, 0, 250]),
-            stop(1.0, [200, 200, 200], [0, 0, 250]),
         ];
         const KNEE: &[FillStop] = &[
             stop(0.0, [100, 100, 100], [90, 90, 90]),
             stop(0.25, [100, 100, 100], [90, 90, 90]),
             stop(1.0, [255, 255, 255], [230, 230, 230]),
         ];
-        let fill = Fill {
-            left: FillSide { stops: LEFT },
-            right: FillSide { stops: RIGHT },
-        };
-        menu_fill(&mut gs, &fill, (50.0, 590.0));
-        assert_eq!(gs.batches.len(), 1);
-        let b = &gs.batches[0];
-        assert_eq!((b.first, b.count), (0, (2 * 2 * FILL_BANDS * 6) as u32));
-        assert_eq!((b.state.target, b.state.tex), (0x20, None));
-        let at = |i: usize| {
-            let v = &gs.verts[i];
-            (v.pos[0], v.pos[1], [v.col[0], v.col[1], v.col[2]])
-        };
-        // Left: from the window's edge to 1 px under the box, edge colour
-        // at the window, seam colour at the box, top to bottom.
-        assert_eq!(at(0), (0.0, 0.0, [10.0, 10.0, 10.0]));
-        assert_eq!(at(1), (51.0, 0.0, [100.0, 0.0, 0.0]));
-        let last = 6 * FILL_BANDS - 1;
-        assert_eq!(at(last), (0.0, 448.0, [30.0, 30.0, 30.0]));
-        assert_eq!(at(last - 3), (51.0, 448.0, [0.0, 100.0, 0.0]));
-        // Half way down: half way between the top and bottom colours.
-        assert_eq!(at(6 * FILL_BANDS / 2 + 1), (51.0, 224.0, [50.0, 50.0, 0.0]));
-        // Right: from 1 px under the box to the window's edge.
-        assert_eq!(at(6 * FILL_BANDS), (589.0, 0.0, [200.0, 200.0, 200.0]));
-        assert_eq!(at(6 * FILL_BANDS + 1), (640.0, 0.0, [0.0, 0.0, 250.0]));
-        // Then each side's edge colour past the window's edge.
-        let outside = 2 * 6 * FILL_BANDS;
-        assert_eq!(at(outside), (-FILL_OUTSIDE, 0.0, [10.0, 10.0, 10.0]));
-        assert_eq!(at(outside + 1), (0.0, 0.0, [10.0, 10.0, 10.0]));
-        assert_eq!(
-            at(outside + 6 * FILL_BANDS),
-            (640.0, 0.0, [0.0, 0.0, 250.0])
-        );
-        assert_eq!(
-            at(outside + 6 * FILL_BANDS + 1),
-            (640.0 + FILL_OUTSIDE, 0.0, [0.0, 0.0, 250.0])
-        );
-        // A side with a stop between: flat to a quarter of the way down,
-        // then to white; the bands run from stop to stop.
-        let fill = Fill {
-            right: FillSide { stops: KNEE },
-            ..fill
-        };
         let mut gs = gs::Gs::default();
         gs.begin((640, 448), 0x20, 0x80);
-        menu_fill(&mut gs, &fill, (50.0, 590.0));
-        let at = |i: usize| {
+        menu_fill(
+            &mut gs,
+            &Fill {
+                right: FillSide { stops: RIGHT },
+            },
+            590.0,
+        );
+        assert_eq!(gs.batches.len(), 1);
+        let b = &gs.batches[0];
+        assert_eq!((b.first, b.count), (0, (2 * FILL_BANDS * 6) as u32));
+        assert_eq!((b.state.target, b.state.tex), (0x20, None));
+        let at = |gs: &gs::Gs, i: usize| {
             let v = &gs.verts[i];
             (v.pos[0], v.pos[1], [v.col[0], v.col[1], v.col[2]])
         };
-        let right = 6 * FILL_BANDS;
-        let fills = right + 2 * 6 * FILL_BANDS;
+        // From 1 px under the box to the window's edge, seam colour at the
+        // box, edge colour at the window, top to bottom.
+        assert_eq!(at(&gs, 0), (589.0, 0.0, [100.0, 0.0, 0.0]));
+        assert_eq!(at(&gs, 1), (640.0, 0.0, [10.0, 10.0, 10.0]));
+        let last = 6 * FILL_BANDS - 1;
+        assert_eq!(at(&gs, last), (589.0, 448.0, [0.0, 100.0, 0.0]));
+        assert_eq!(at(&gs, last - 3), (640.0, 448.0, [30.0, 30.0, 30.0]));
+        // Half way down: half way between the top and bottom colours.
+        assert_eq!(
+            at(&gs, 6 * FILL_BANDS / 2),
+            (589.0, 224.0, [50.0, 50.0, 0.0])
+        );
+        // Then the edge colour past the window's edge.
+        let outside = 6 * FILL_BANDS;
+        assert_eq!(at(&gs, outside), (640.0, 0.0, [10.0, 10.0, 10.0]));
+        assert_eq!(
+            at(&gs, outside + 1),
+            (640.0 + FILL_OUTSIDE, 0.0, [10.0, 10.0, 10.0])
+        );
+        // A stop between: flat to a quarter of the way down, then to
+        // white; the bands run from stop to stop.
+        let mut gs = gs::Gs::default();
+        gs.begin((640, 448), 0x20, 0x80);
+        menu_fill(
+            &mut gs,
+            &Fill {
+                right: FillSide { stops: KNEE },
+            },
+            590.0,
+        );
+        let fills = 2 * 6 * FILL_BANDS;
         assert_eq!(gs.verts.len(), 2 * fills);
-        assert_eq!(at(right), (589.0, 0.0, [100.0; 3]));
-        assert_eq!(at(right + 6 * FILL_BANDS - 1).1, 112.0);
-        assert_eq!(at(right + 6 * FILL_BANDS - 2), (640.0, 112.0, [90.0; 3]));
-        assert_eq!(at(right + 6 * FILL_BANDS), (589.0, 112.0, [100.0; 3]));
-        assert_eq!(at(fills - 1).1, 448.0);
-        assert_eq!(at(fills - 2), (640.0, 448.0, [230.0; 3]));
+        assert_eq!(at(&gs, 0), (589.0, 0.0, [100.0; 3]));
+        assert_eq!(at(&gs, 6 * FILL_BANDS - 1).1, 112.0);
+        assert_eq!(at(&gs, 6 * FILL_BANDS - 2), (640.0, 112.0, [90.0; 3]));
+        assert_eq!(at(&gs, 6 * FILL_BANDS), (589.0, 112.0, [100.0; 3]));
+        assert_eq!(at(&gs, fills - 1).1, 448.0);
+        assert_eq!(at(&gs, fills - 2), (640.0, 448.0, [230.0; 3]));
     }
 
     #[test]

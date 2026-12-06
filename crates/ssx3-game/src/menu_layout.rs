@@ -12,9 +12,10 @@
 //!
 //! The parts spread with the window from 4:3 to 16:9
 //! (`ssx3_core::view::menu_spread`, for the window's size once it has
-//! settled); past 16:9 the layout stays a 16:9 box and the renderer fills
-//! the sides with the table's [`Fill`]. A screen without a table is not
-//! touched (the presenter shows it at 4:3).
+//! settled); past 16:9 the layout stays a 16:9 box. At its left the
+//! backdrop goes on to the window's edge ([`Part::to_window_left`]); at its
+//! right the renderer fills the side with the table's [`Fill`]. A screen
+//! without a table is not touched (the presenter shows it at 4:3).
 
 use ssx3_core::view::MenuAspect;
 use ssx3_ee_rt::Cpu;
@@ -41,6 +42,8 @@ pub(crate) struct Part {
     floor: Floor,
     /// Past 16:9 its draws are cut at the layout box ([`Part::in_box`]).
     boxed: bool,
+    /// Past 16:9 it reaches the window's left edge ([`Part::to_window_left`]).
+    open_left: bool,
 }
 
 /// Where a part's draws end at the left, after its map.
@@ -77,6 +80,7 @@ impl Part {
             right,
             floor: Floor::Mapped,
             boxed: true,
+            open_left: false,
         }
     }
 
@@ -104,11 +108,36 @@ impl Part {
         }
     }
 
+    /// Past 16:9 the part goes on to the window's left edge instead of
+    /// stopping at the layout box (the backdrop): a span's end on the left
+    /// edge is put on the window's, and its draws are cut only at the box's
+    /// right edge, so the window's left side shows the backdrop itself.
+    const fn to_window_left(self) -> Self {
+        Part {
+            open_left: true,
+            ..self
+        }
+    }
+
     /// The part's map (scale, offset) when the window's edges are `edge`
     /// units out from the 4:3 layout's.
     fn map(&self, edge: f32) -> (f32, f32) {
         let k = edge * (self.right - self.left) / (self.x1 - self.x0);
         (1.0 + k, edge * self.left - k * self.x0)
+    }
+
+    /// [`Part::map`] when the layout's edges are `edge` units out and the
+    /// window's `window` (further past 16:9): a span's end on the left edge
+    /// that goes on to the window's edge ([`Part::to_window_left`]) is put
+    /// there.
+    fn map_to(&self, edge: f32, window: f32) -> (f32, f32) {
+        let (scale, offset) = self.map(edge);
+        let d = window - edge;
+        if !(self.open_left && self.left == LEFT && self.right != LEFT && d > 0.0) {
+            return (scale, offset);
+        }
+        let s = d / (self.x1 - self.x0);
+        (scale + s, offset - d - s * self.x0)
     }
 
     /// Past 16:9 the part stays inside the layout box ([`XMap::boxed`]),
@@ -120,14 +149,19 @@ impl Part {
     }
 
     /// The map's floor ([`XMap::floor`]) when the layout's edges are
-    /// `edge` units out; `boxed`: the window is wider still (past 16:9).
-    fn floor(&self, edge: f32, boxed: bool) -> Option<(f32, f32, f32)> {
+    /// `edge` units out and the window's `window` (further past 16:9). A
+    /// part that goes on to the window's left edge bleeds past it there.
+    fn floor(&self, edge: f32, window: f32) -> Option<(f32, f32, f32)> {
         let at = LEFT * edge;
+        let boxed = window > edge;
         match self.floor {
             Floor::Mapped => None,
             Floor::Pin(x) => Some((f32::NEG_INFINITY, x + at, x + at)),
-            Floor::Bleed if boxed => None,
-            Floor::Bleed => Some((at - 0.5, at + 0.5, at - BLEED)),
+            Floor::Bleed if boxed && !self.open_left => None,
+            Floor::Bleed => {
+                let at = LEFT * window;
+                Some((at - 0.5, at + 0.5, at - BLEED))
+            }
         }
     }
 }
@@ -157,10 +191,14 @@ const FRAME: &[Part] = &[
     // and the backdrop meet the window's left edge: a bleed past it. Past
     // 16:9 the "3"'s loops reach past the box: drawn whole.)
     Part::shift(0x0a7f_2263, LEFT).bleed().past_box(),
-    // The backdrop's gradient, its light field and its mountain.
-    Part::span(0x07ac_4687, 0.0, 640.0, LEFT, RIGHT).bleed(),
+    // The backdrop's gradient, its light field and its mountain. (The
+    // gradient and the mountain go on to the window's left edge past 16:9:
+    // the mountain's art reaches 63 units past the box.)
+    Part::span(0x07ac_4687, 0.0, 640.0, LEFT, RIGHT)
+        .bleed()
+        .to_window_left(),
     Part::span(0x00ab_3c45, 191.0, 641.0, LEFT, RIGHT),
-    Part::shift(0x08fd_646e, LEFT),
+    Part::shift(0x08fd_646e, LEFT).to_window_left(),
     // The header: bullet, line, line end, logo.
     Part::shift(0x0a79_1585, LEFT),
     // (Draw extent probed 296..520: its right end meets the logo's left
@@ -249,10 +287,12 @@ const LODGE: &[Part] = &[
     // Title and the item descriptions.
     Part::shift(0x0bd5_4c95, LEFT),
     Part::shift(0x0327_7174, LEFT),
-    // The dashed line and the backdrop's lower band (its slanted left end
-    // reaches past the box past 16:9: drawn whole).
+    // The dashed line and the backdrop's lower band (past 16:9 its left
+    // end goes on to the window's edge, its slanted right end drawn whole).
     Part::span(0x05c5_de78, 121.0, 561.0, LEFT, RIGHT),
-    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT).past_box(),
+    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT)
+        .past_box()
+        .to_window_left(),
 ];
 
 /// Character select: the rider (3D, the 4:3 camera) stays; the stats, the
@@ -317,23 +357,13 @@ const fn stop(y: f32, seam: [u8; 3], edge: [u8; 3]) -> FillStop {
     FillStop { y, seam, edge }
 }
 
-/// Beside the orange frame on the main menu and selection: the frame
-/// backdrop's blue.
-const ORANGE_LEFT: FillSide = FillSide {
-    stops: &[
-        stop(0.0, [0x6f, 0xa0, 0xc4], [0x52, 0x7f, 0xa6]),
-        stop(1.0, [0x4a, 0x75, 0x95], [0x3e, 0x6a, 0x8c]),
-    ],
-};
-
 /// The window's edge colour beside a white seam.
 const WHITE_EDGE: [u8; 3] = [0xe6, 0xf0, 0xf6];
 
-/// The orange-framed screens' fill: blue beside the frame, white beside
-/// the list (the art's colour at the box's right edge, measured at
-/// 2520x1080: 253,254,254 top to bottom).
+/// The orange-framed screens' fill: white beside the list (the art's
+/// colour at the box's right edge, measured at 2520x1080: 253,254,254 top
+/// to bottom).
 const FE_ORANGE: Fill = Fill {
-    left: ORANGE_LEFT,
     right: FillSide {
         stops: &[
             stop(0.0, [0xfd, 0xfe, 0xfe], WHITE_EDGE),
@@ -343,16 +373,9 @@ const FE_ORANGE: Fill = Fill {
 };
 
 /// The lodge's: its backdrop runs from white at the left to blue. The
-/// seams are the art's colours at the box's edges measured at 2520x1080
-/// (255,255,255 at the left, 116,168,201 at the right, top and bottom rows
-/// alike), the right edge 10 % darker.
+/// seam is the art's colour at the box's right edge measured at 2520x1080
+/// (116,168,201, top and bottom rows alike), the window's edge 10 % darker.
 const FE_ORANGE_LODGE: Fill = Fill {
-    left: FillSide {
-        stops: &[
-            stop(0.0, [0xff, 0xff, 0xff], WHITE_EDGE),
-            stop(1.0, [0xff, 0xff, 0xff], WHITE_EDGE),
-        ],
-    },
     right: FillSide {
         stops: &[
             stop(0.0, [0x74, 0xa8, 0xc9], [0x68, 0x97, 0xb5]),
@@ -361,11 +384,9 @@ const FE_ORANGE_LODGE: Fill = Fill {
     },
 };
 
-// The fills below: the art's colours at the box's edges measured at
+// The fills below: the art's colours at the box's right edge measured at
 // 2520x1080 and 2346x1080, at the window's edge 10 % darker (white's as
-// above). At the left the seam is the backdrop's strip between the box's
-// edge and the orange frame, down the rows where the fill shows beside it
-// (the frame's own overhang covers the rest).
+// above).
 
 /// Beside the list on character select: the backdrop's blue
 /// (118,170,203) down past half way, then to white at the bottom.
@@ -379,70 +400,11 @@ const BLUE_TO_WHITE: FillSide = FillSide {
 
 /// Character select's.
 const FE_CHARACTER_SELECT: Fill = Fill {
-    left: FillSide {
-        stops: &[
-            stop(0.0, [0x57, 0x7f, 0x9c], [0x4e, 0x72, 0x8c]),
-            stop(0.0375, [0x57, 0x7f, 0x9c], [0x4e, 0x72, 0x8c]),
-            stop(0.0403, [0x67, 0x96, 0xb8], [0x5d, 0x87, 0xa6]),
-            stop(0.0421, [0x6b, 0x9c, 0xc0], [0x60, 0x8c, 0xad]),
-            stop(0.206, [0x65, 0x95, 0xb8], [0x5b, 0x86, 0xa6]),
-            stop(0.2079, [0x64, 0x91, 0xb3], [0x5a, 0x82, 0xa1]),
-            stop(0.2088, [0x64, 0x8b, 0xa8], [0x5a, 0x7d, 0x97]),
-            stop(0.2097, [0x6d, 0x83, 0x95], [0x62, 0x76, 0x86]),
-            stop(0.3023, [0x4e, 0x74, 0x8f], [0x46, 0x68, 0x81]),
-            stop(0.3042, [0x5d, 0x8a, 0xaa], [0x54, 0x7c, 0x99]),
-            stop(0.3051, [0x62, 0x90, 0xb2], [0x58, 0x82, 0xa0]),
-            stop(0.306, [0x62, 0x91, 0xb3], [0x58, 0x82, 0xa1]),
-            stop(0.5486, [0x59, 0x87, 0xa9], [0x50, 0x7a, 0x98]),
-            stop(0.6403, [0x92, 0xaf, 0xc5], [0x83, 0x9e, 0xb1]),
-            stop(0.719, [0xb9, 0xca, 0xd9], [0xa6, 0xb6, 0xc3]),
-            stop(0.7644, [0xcb, 0xd8, 0xe2], [0xb7, 0xc2, 0xcb]),
-            stop(0.7745, [0xc3, 0xcf, 0xd6], [0xb0, 0xba, 0xc1]),
-            stop(0.7764, [0xc7, 0xd6, 0xdc], [0xb3, 0xc1, 0xc6]),
-            stop(0.7792, [0xd0, 0xe5, 0xee], [0xbb, 0xce, 0xd6]),
-            stop(0.7884, [0xb8, 0xda, 0xe6], [0xa6, 0xc4, 0xcf]),
-            stop(0.7931, [0xb4, 0xd8, 0xe2], [0xa2, 0xc2, 0xcc]),
-            stop(0.8218, [0xc2, 0xdd, 0xe7], [0xaf, 0xc7, 0xd0]),
-            stop(0.9588, [0x7c, 0x9f, 0xb5], [0x70, 0x8f, 0xa3]),
-            stop(0.9616, [0x7e, 0xa0, 0xb6], [0x71, 0x90, 0xa4]),
-            stop(0.9653, [0xf1, 0xf6, 0xf8], [0xd9, 0xdd, 0xdf]),
-            stop(0.9958, [0xf6, 0xf8, 0xf8], [0xdd, 0xdf, 0xdf]),
-            stop(1.0, [0xf6, 0xf8, 0xf8], [0xdd, 0xdf, 0xdf]),
-        ],
-    },
     right: BLUE_TO_WHITE,
 };
 
 /// Setup's and Rider Details': white at the right (246,250,252).
 const FE_SETUP: Fill = Fill {
-    left: FillSide {
-        stops: &[
-            stop(0.0, [0x6d, 0x9e, 0xc2], [0x62, 0x8e, 0xaf]),
-            stop(0.0005, [0x6d, 0x9e, 0xc2], [0x62, 0x8e, 0xaf]),
-            stop(0.7542, [0x52, 0x7e, 0xa0], [0x4a, 0x71, 0x90]),
-            stop(0.7634, [0x51, 0x7d, 0x9f], [0x49, 0x70, 0x8f]),
-            stop(0.7736, [0x4a, 0x6e, 0x86], [0x43, 0x63, 0x79]),
-            stop(0.7745, [0x4e, 0x72, 0x88], [0x46, 0x67, 0x7a]),
-            stop(0.7755, [0x58, 0x7c, 0x91], [0x4f, 0x70, 0x82]),
-            stop(0.7782, [0x83, 0xb5, 0xca], [0x76, 0xa3, 0xb6]),
-            stop(0.7792, [0x86, 0xbc, 0xd2], [0x79, 0xa9, 0xbd]),
-            stop(0.7801, [0x84, 0xbd, 0xd4], [0x76, 0xaa, 0xbe]),
-            stop(0.7829, [0x75, 0xb8, 0xd1], [0x69, 0xa6, 0xbc]),
-            stop(0.7903, [0x37, 0x93, 0xb4], [0x32, 0x84, 0xa2]),
-            stop(0.7949, [0x2e, 0x8e, 0xae], [0x29, 0x80, 0x9d]),
-            stop(0.8079, [0x49, 0x99, 0xb7], [0x42, 0x8a, 0xa5]),
-            stop(0.9588, [0x3b, 0x74, 0x94], [0x35, 0x68, 0x85]),
-            stop(0.9625, [0x3b, 0x74, 0x95], [0x35, 0x69, 0x86]),
-            stop(0.9644, [0x48, 0x8b, 0xa5], [0x41, 0x7d, 0x94]),
-            stop(0.9745, [0x4d, 0x8e, 0xa6], [0x45, 0x80, 0x95]),
-            stop(0.9755, [0x4c, 0x8b, 0xa2], [0x44, 0x7d, 0x92]),
-            stop(0.9773, [0x3f, 0x7f, 0x95], [0x39, 0x72, 0x86]),
-            stop(0.9829, [0x1a, 0x4e, 0x64], [0x17, 0x46, 0x5a]),
-            stop(0.9838, [0x16, 0x4a, 0x60], [0x14, 0x43, 0x56]),
-            stop(0.9958, [0x19, 0x4c, 0x63], [0x16, 0x44, 0x59]),
-            stop(1.0, [0x19, 0x4c, 0x63], [0x16, 0x44, 0x59]),
-        ],
-    },
     right: FillSide {
         stops: &[
             stop(0.0, [0xf6, 0xfa, 0xfc], WHITE_EDGE),
@@ -511,6 +473,9 @@ struct Active {
     edge: f32,
     /// The window is wider than 16:9: the layout's edges are inside it.
     boxed: bool,
+    /// How far the window's edges are from the 4:3 layout's (past 16:9
+    /// further than `edge`).
+    window: f32,
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -571,13 +536,21 @@ pub(crate) fn state(c: &Cpu, state: u32) -> StateGuard {
             spread,
             fill,
             boxed: Vec::new(),
+            open_left: Vec::new(),
         });
     }
+    let half = f32::from_bits(crate::ui::HUD_ORTHO_W) / 2.0;
+    // (The spread stops at 16:9's.)
+    let boxed = 1.0 / squeeze - 1.0 > spread + 1e-4;
     *ACTIVE.lock().unwrap() = Some(Active {
         template,
-        edge: f32::from_bits(crate::ui::HUD_ORTHO_W) / 2.0 * spread,
-        // (The spread stops at 16:9's.)
-        boxed: 1.0 / squeeze - 1.0 > spread + 1e-4,
+        edge: half * spread,
+        boxed,
+        window: if boxed {
+            half * (1.0 / squeeze - 1.0)
+        } else {
+            half * spread
+        },
     });
     ON.store(true, Ordering::Relaxed);
     StateGuard {
@@ -620,14 +593,15 @@ pub(crate) fn part(c: &mut Cpu, node: u32) -> PartGuard {
     if gm == 0 || !(per_unit > 0.0 && per_unit.is_finite() && origin.is_finite()) {
         return PartGuard(None);
     }
-    let (scale, offset) = part.map(a.edge);
+    let (scale, offset) = part.map_to(a.edge, a.window);
     PartGuard(Some(direct::set_x_map(Some(XMap {
         scale,
         offset,
         gif_origin: origin,
         gif_per_unit: per_unit,
-        floor: part.floor(a.edge, a.boxed),
+        floor: part.floor(a.edge, a.window),
         boxed: a.boxed && part.in_box(),
+        open_left: a.boxed && part.open_left,
     }))))
 }
 
@@ -700,8 +674,8 @@ mod tests {
         let dashed = find(select, 0x05c5_de78).unwrap();
         for edge in [10.0, 50.0, EDGE] {
             let line = at(dashed, edge, SELECT_DASHED);
-            for boxed in [false, true] {
-                let (from, cut, to) = bar.floor(edge, boxed).unwrap();
+            for window in [edge, 2.0 * edge] {
+                let (from, cut, to) = bar.floor(edge, window).unwrap();
                 assert!(from < -1e6 && (cut - line).abs() < 1e-3 && cut == to);
             }
         }
@@ -710,11 +684,31 @@ mod tests {
         let main = template(0x02).unwrap().parts;
         for id in [0x0a7f_2263, 0x07ac_4687] {
             let p = find(main, id).unwrap();
-            let (from, cut, to) = p.floor(EDGE, false).unwrap();
+            let (from, cut, to) = p.floor(EDGE, EDGE).unwrap();
             assert!((from..cut).contains(&at(p, EDGE, 0.0)) && to == -EDGE - BLEED);
             assert!(at(p, EDGE, 1.0) > cut && at(p, EDGE, -15.0) < from);
-            // Past 16:9 the fill covers the window there: no bleed.
-            assert_eq!(p.floor(EDGE, true), None);
+        }
+        // Past 16:9 the frame stops at the box (no bleed: nothing of it is
+        // at the window's edge); the backdrop goes on to the window's left
+        // edge and bleeds past it there, its right end at the box's.
+        let frame = find(main, 0x0a7f_2263).unwrap();
+        assert_eq!(frame.floor(EDGE, 2.0 * EDGE), None);
+        let backdrop = find(main, 0x07ac_4687).unwrap();
+        let (scale, offset) = backdrop.map_to(EDGE, 2.0 * EDGE);
+        assert!((offset - -2.0 * EDGE).abs() < 1e-3);
+        assert!((scale * 640.0 + offset - (640.0 + EDGE)).abs() < 1e-3);
+        assert_eq!(
+            backdrop.floor(EDGE, 2.0 * EDGE),
+            Some((-2.0 * EDGE - 0.5, -2.0 * EDGE + 0.5, -2.0 * EDGE - BLEED))
+        );
+        // Up to 16:9, and for every other part, the same map.
+        for t in TEMPLATES {
+            for p in t.parts.iter().flat_map(|l| l.iter()) {
+                assert_eq!(p.map_to(EDGE, EDGE), p.map(EDGE));
+                if !p.open_left || p.left == p.right {
+                    assert_eq!(p.map_to(EDGE, 2.0 * EDGE), p.map(EDGE), "{:#x}", p.id);
+                }
+            }
         }
         // The legends on the frame's screens stay with its banner.
         for (state, legend) in [
@@ -767,11 +761,16 @@ mod tests {
         }
         // Past 16:9 every screen part stays in the layout box but the
         // frame (its "3") and the lodge's lower band (its slanted end); the
-        // popup's dim covers the whole window.
+        // popup's dim covers the whole window. The backdrop's gradient and
+        // mountain, and the lodge's lower band, go on to the window's left
+        // edge.
         for t in TEMPLATES.iter().filter(|t| t.fill.is_some()) {
             for p in t.parts.iter().flat_map(|l| l.iter()) {
                 let past = p.id == 0x0a7f_2263 || (t.state == 0x27 && p.id == 0x007d_f0a5);
                 assert_eq!(p.in_box(), !past, "{:#x} {:#x}", t.state, p.id);
+                let open = [0x07ac_4687, 0x08fd_646e].contains(&p.id)
+                    || (t.state == 0x27 && p.id == 0x007d_f0a5);
+                assert_eq!(p.open_left, open, "{:#x} {:#x}", t.state, p.id);
             }
         }
         assert!(!POPUP[0].in_box());
@@ -827,7 +826,7 @@ mod tests {
     #[test]
     fn fill_stops_run_down_the_window() {
         for t in TEMPLATES {
-            for side in t.fill.iter().flat_map(|f| [f.left, f.right]) {
+            for side in t.fill.iter().map(|f| f.right) {
                 let s = side.stops;
                 assert!(s.len() >= 2 && s[0].y == 0.0 && s[s.len() - 1].y == 1.0);
                 assert!(s.windows(2).all(|w| w[0].y < w[1].y), "{:#x}", t.state);
