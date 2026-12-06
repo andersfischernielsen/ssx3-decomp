@@ -130,6 +130,7 @@ impl<K: std::hash::Hash + Eq> BakeBlur<K> {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = t.create_view(&Default::default());
         let sv = src.create_view(&wgpu::TextureViewDescriptor {

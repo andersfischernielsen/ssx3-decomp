@@ -170,7 +170,7 @@ pub struct Inner {
     /// (The flag: mapped; the browser cannot wait for it.)
     pending_depth: Option<(
         wgpu::Buffer,
-        wgpu::SubmissionIndex,
+        Option<wgpu::SubmissionIndex>,
         f32,
         u32,
         u32,
@@ -496,6 +496,7 @@ impl Renderer {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
             .create_view(&Default::default());
         queue.write_texture(
@@ -902,6 +903,7 @@ impl Inner {
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | extra,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = mk(
@@ -996,6 +998,7 @@ impl Inner {
                         | wgpu::TextureUsages::TEXTURE_BINDING
                         | extra,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 })
             };
             let color = mk(
@@ -1071,6 +1074,7 @@ impl Inner {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         for (lv, l) in levels.iter().enumerate() {
             let bytes: Vec<u8> = l.rgba.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -1196,6 +1200,7 @@ impl Inner {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let bytes: Vec<u8> = px.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.queue.write_texture(
@@ -2915,6 +2920,7 @@ impl Inner {
                             | wgpu::TextureUsages::COPY_DST
                             | wgpu::TextureUsages::COPY_SRC,
                         view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+                        texture_binding_view_dimension: None,
                     })
                 })
                 .collect();
@@ -2968,7 +2974,7 @@ impl Inner {
                 if cfg!(target_arch = "wasm32") {
                     let _ = this.dev.poll(wgpu::PollType::Poll);
                 } else {
-                    wait_gpu(Site::GfxDepthSync, &this.dev, Some(prev_idx));
+                    wait_gpu(Site::GfxDepthSync, &this.dev, prev_idx);
                 }
                 let t_copy = web_time::Instant::now();
                 this.depth_parts[0] += (t_copy - t_wait).as_secs_f64() * 1e3;

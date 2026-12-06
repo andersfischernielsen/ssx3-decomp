@@ -243,6 +243,7 @@ impl Presenter {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let vram_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -446,7 +447,7 @@ impl Presenter {
     /// Draw a GPU GS frame (on this presenter's device) to the window.
     #[cfg(feature = "emu-gs")]
     pub fn render_gpu(&mut self, frame: &ssx3_ps2::gs::gpu::GpuFrame) -> Result<(), PresentError> {
-        let srgb = self.config.format.is_srgb() as u32;
+        let srgb = self.config.format.has_srgb_suffix() as u32;
         let dims = [frame.width, frame.height, srgb, 0u32];
         let bytes: Vec<u8> = dims.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.queue.write_buffer(&self.buffer_path.dims, 0, &bytes);
@@ -548,6 +549,7 @@ impl Presenter {
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = tex.create_view(&Default::default());
             let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -622,6 +624,7 @@ impl Presenter {
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = self
                 .tex
