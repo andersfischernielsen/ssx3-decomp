@@ -29,11 +29,14 @@ const PLAYER_COUNT: u32 = 0x0053_5bfc;
 /// `AI_Init` and the yield calls the awaits replace.
 const AI_INIT: u32 = 0x0012_8818;
 
-/// A guest call: the given words go to `a0..` (the argument registers not listed keep what they
-/// hold), the callee's `v0` comes back.
+/// A guest call: the given words go to `a0..a3` (zero when not listed), then `t0..t3` (the ones not
+/// listed keep what they hold); the callee's `v0` comes back.
 fn call(c: &mut Cpu, f: u32, args: &[u32]) -> Result<u32, Unwound> {
     for i in 0..4 {
         c.g[A0 + i][0] = sx(args.get(i).copied().unwrap_or(0));
+    }
+    for (i, &v) in args.iter().enumerate().skip(4) {
+        c.g[T0 + i - 4][0] = sx(v);
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0] as u32)
@@ -311,6 +314,8 @@ pub(crate) async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
             file.wrapping_add(off),
             0x4a_0000 + 0x2a88,
             0,
+            1,        // owned: copy the texels, the file is freed below
+            u32::MAX, // id -1: a fresh texture slot
         ],
     )?; // graphics vslot: texture from .ssh
     let menu_sys = lw(c, this + GAME_MENU_SYS);
