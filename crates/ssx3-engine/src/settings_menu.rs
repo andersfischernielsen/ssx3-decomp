@@ -65,7 +65,11 @@ pub const ITEMS: &[Item<'static>] = &[
     Item {
         key: ASPECT_KEY,
         label: "Menu aspect",
-        choices: &[("", "Fill (16:9)"), ("4:3", "Stock (4:3)")],
+        choices: &[
+            ("", "Fill (16:9)"),
+            ("4:3", "Stock (4:3)"),
+            ("dynamic", "Dynamic"),
+        ],
         live: true,
         debug: false,
     },

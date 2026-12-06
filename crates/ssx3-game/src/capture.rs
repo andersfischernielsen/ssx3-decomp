@@ -1256,7 +1256,7 @@ fn debug() -> bool {
 }
 
 /// The PS2GraphicsMan (`gp+0x2a90`).
-fn gm_of(c: &mut Cpu) -> u32 {
+pub(crate) fn gm_of(c: &mut Cpu) -> u32 {
     c.bus.read32(c.g[GP][0] as u32 + 0x2a90)
 }
 

@@ -368,6 +368,7 @@ pub fn on_frame(c: &mut Cpu) {
     let mut guard = SINK.lock().unwrap();
     let Some(s) = guard.as_mut() else {
         ssx3_render::direct::take();
+        ssx3_render::direct::take_menu();
         return;
     };
     let t0 = web_time::Instant::now();
@@ -380,6 +381,7 @@ pub fn on_frame(c: &mut Cpu) {
     .map(|o| frame::word(&mem, g + o));
     let snap_id = advance_pages(c.bus.ram.len());
     let direct = std::sync::Arc::new(ssx3_render::direct::take());
+    let menu = ssx3_render::direct::take_menu();
     if let Some(tx) = build_thread(s) {
         // The typed frame is built on the build thread from a snapshot of
         // EE memory (the pages written since the buffer's last fill), so
@@ -391,6 +393,7 @@ pub fn on_frame(c: &mut Cpu) {
             gm: g,
             snap,
             direct,
+            menu,
         });
         // For the next frame (this one's projection is already built).
         apply_view(c, g);
@@ -411,7 +414,8 @@ pub fn on_frame(c: &mut Cpu) {
         spr: &c.bus.spr,
         snap: snap_id,
     };
-    let (built, carry) = s.builder.build(g, &live, direct.clone());
+    let (mut built, carry) = s.builder.build(g, &live, direct.clone());
+    built.menu = menu;
     let t_built = t0.elapsed().as_secs_f64() * 1e3;
     // What the renderer reads afterwards: the frame's textures (pages kept
     // from frame to frame while unwritten), or all of memory for a frame
@@ -504,6 +508,7 @@ struct Job {
     gm: u32,
     snap: Box<DumpMem>,
     direct: std::sync::Arc<Vec<ssx3_render::direct::Recorded>>,
+    menu: Option<ssx3_render::direct::Menu>,
 }
 
 /// Frames handed to the build thread, and those it has passed to the sink.
@@ -542,7 +547,8 @@ fn build_thread(s: &mut Sink) -> Option<std::sync::mpsc::SyncSender<Job>> {
             .spawn(move || {
                 for job in rx {
                     let t0 = web_time::Instant::now();
-                    let (built, carry) = builder.build(job.gm, &*job.snap, job.direct);
+                    let (mut built, carry) = builder.build(job.gm, &*job.snap, job.direct);
+                    built.menu = job.menu;
                     // The renderer reads the frame's textures (pages kept
                     // from frame to frame while unwritten); the snapshot
                     // goes back to the pool, so fewer are in flight and
