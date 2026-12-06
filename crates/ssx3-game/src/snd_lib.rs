@@ -13,9 +13,8 @@
 //! - the software mixer (`SND_EeMix`), the DSP chain helpers and the
 //!   clip-to-16-bit stage;
 //! - the sample decoders: EA-XA ADPCM (`SND_EaxaDecode`,
-//!   `SND_DecEaxa_DecodeStream`) and the UTK (MicroTalk) speech codec (bit
-//!   reader, excitation, reflection coefficients to LPC, interpolation,
-//!   synthesis, the decode loops);
+//!   `SND_DecEaxa_DecodeStream`; the UTK speech codec's helpers are native in
+//!   `ssx3_game_sys::snd_dec`);
 //! - the SIF command handler and the VU0 context saver the sound thread
 //!   uses around its work.
 //!
@@ -27,7 +26,7 @@
 //! [`crate::sound::snd`] (package A5).
 
 use crate::abi::{self, addu, reg, set_reg};
-use crate::call::{call_ptr, guest, Callee, Flow, Frame};
+use crate::call::{guest, Callee, Flow, Frame};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::sound::snd;
@@ -39,13 +38,7 @@ use ssx3_ee_rt::Cpu;
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003b_8ab8, snd_is_handle_done, "SND_IsHandleDone"),
-    (0x003c_d1f8, snd_utk_read_bits, "SND_UtkReadBits"),
-    (0x003c_d260, snd_utk_skip_bits, "SND_UtkSkipBits"),
-    (0x003c_d518, snd_utk_interpolate, "SND_UtkInterpolate"),
-    (0x003c_d590, snd_utk_rc_to_lpc, "SND_UtkRcToLpc"),
-    (0x003c_9360, snd_dec_utk_decode_mem, "SND_DecUtk_DecodeMem"),
     (0x003c_0858, snd_save_vu0_context, "SND_SaveVu0Context"),
-    (0x003c_d690, snd_utk_synthesize, "SND_UtkSynthesize"),
     (0x003b_89e0, snd_stop, "SND_Stop"),
     (0x003c_8f48, snd_dsp_insert_sorted, "SND_DspInsertSorted"),
     (0x003b_5e98, snd_mem_free, "SND_MemFree"),
@@ -76,18 +69,6 @@ mod callee {
         addr: 0x003b_5ba0,
         f: ee::s13::SND_MemClampBlock,
     };
-    pub const SND_UTK_RC_TO_LPC: Callee = Callee {
-        addr: 0x003c_d590,
-        f: ee::s14::SND_UtkRcToLpc,
-    };
-    pub const SND_UTK_LPC_FILTER: Callee = Callee {
-        addr: 0x003c_e410,
-        f: ee::s14::SND_UtkLpcFilter,
-    };
-    pub const SND_UTK_DECODE: Callee = Callee {
-        addr: 0x003c_de68,
-        f: ee::s14::SND_UtkDecode,
-    };
 }
 
 /// Cross-shard calls the compiler emitted as `call_indirect` (function table).
@@ -109,28 +90,6 @@ mod snd_state {
 /// The driver's second global block (`0x510000 - 0x5300`, the sound
 /// thread's synchronisation state), as offsets.
 mod snd_sync {}
-
-/// The UTK bit reader `{ u8* ptr; u32 bits; int count; }`.
-mod bits {
-    /// Next byte to shift in.
-    pub const PTR: u32 = 0x0;
-    /// Bit buffer (consumed from the low end).
-    pub const BUF: u32 = 0x4;
-    /// Valid bits in the buffer.
-    pub const COUNT: u32 = 0x8;
-    /// The `(1 << n) - 1` mask table (`0x450000 - 0x1740`).
-    pub const MASKS: u32 = 0x0044_e8c0;
-}
-
-/// UTK decoder state offsets.
-mod utk {
-    /// The 12 reflection coefficients.
-    pub const RC: u32 = 0x114;
-    /// The synthesis filter history.
-    pub const HISTORY: u32 = 0x144;
-    /// The excitation buffer (`float[]`).
-    pub const EXCITATION: u32 = 0x684;
-}
 
 /// A DSP node in the driver's sorted chains: next at +8, prev at +0x10,
 /// priority (`u16`) at +0x18.
@@ -401,123 +360,6 @@ pub fn snd_dsp_insert_sorted(c: &mut Cpu) {
         sw_at(c, head, 0, node);
     }
     abi::ret(c);
-}
-
-// ---------------------------------------------------------------------------
-// UTK (MicroTalk) speech decoder.
-
-/// `u32 SND_UtkReadBits(BitReader* br, int n)` 0x3cd1f8: take the low `n`
-/// bits of the bit buffer and shift them out; when fewer than 8 bits are
-/// left, refill one byte from the input.
-pub fn snd_utk_read_bits(c: &mut Cpu) {
-    c.cycles += 15;
-    let br = reg(c, A0);
-    let n = reg(c, A1);
-    set_reg(c, A3, br);
-    let mask_at = addu(sll(n, 2), sx(bits::MASKS));
-    set_reg(c, V1, mask_at);
-    let buf = lw_at(c, br, bits::BUF);
-    let mask = Addr(mask_at as u32).lw(c);
-    set_reg(c, V0, mask);
-    let count = lw_at(c, br, bits::COUNT);
-    set_reg(c, A0, count);
-    let rest = srl(buf, n as u32);
-    set_reg(c, T0, rest);
-    let value = buf & mask;
-    set_reg(c, A2, value);
-    sw_at(c, br, bits::BUF, rest);
-    let left = sx((count as u32).wrapping_sub(n as u32));
-    set_reg(c, A1, left);
-    let low = slt(left, 8);
-    set_reg(c, V0, low);
-    sw_at(c, br, bits::COUNT, left);
-    if low != 0 {
-        c.cycles += 9;
-        refill_byte(c, br, left, rest);
-    }
-    c.cycles += 2;
-    set_reg(c, V0, value);
-    abi::ret(c);
-}
-
-/// The bit reader's one-byte refill (shared tail of read/skip): `buf |=
-/// *ptr++ << count; count += 8`, leaving the registers as the original
-/// (a0 count+8, v0 ptr+1, v1 the new buffer).
-fn refill_byte(c: &mut Cpu, br: u64, left: u64, rest: u64) {
-    let p = lw_at(c, br, bits::PTR);
-    let count = addiu(left, 8);
-    set_reg(c, A0, count);
-    let byte = Addr(p as u32).lbu(c);
-    let next = addiu(p, 1);
-    set_reg(c, V0, next);
-    sw_at(c, br, bits::COUNT, count);
-    let shifted = sll(byte, left as u32);
-    sw_at(c, br, bits::PTR, next);
-    let buf = rest | shifted;
-    set_reg(c, V1, buf);
-    sw_at(c, br, bits::BUF, buf);
-}
-
-/// `SND_UtkSkipBits(BitReader* br, int n)` 0x3cd260: drop `n` bits, refilling
-/// a byte when fewer than 8 are left.
-pub fn snd_utk_skip_bits(c: &mut Cpu) {
-    c.cycles += 9;
-    let br = reg(c, A0);
-    let n = reg(c, A1);
-    set_reg(c, A2, br);
-    let buf = lw_at(c, br, bits::BUF);
-    set_reg(c, V0, buf);
-    let count = lw_at(c, br, bits::COUNT);
-    set_reg(c, V1, count);
-    let rest = srl(buf, n as u32);
-    set_reg(c, A3, rest);
-    let left = sx((count as u32).wrapping_sub(n as u32));
-    set_reg(c, A1, left);
-    sw_at(c, br, bits::BUF, rest);
-    let low = slt(left, 8);
-    set_reg(c, V0, low);
-    sw_at(c, br, bits::COUNT, left);
-    if low != 0 {
-        c.cycles += 9;
-        refill_byte(c, br, left, rest);
-    }
-    c.cycles += 2;
-    abi::ret(c);
-}
-
-/// `SND_UtkSynthesize(UtkState* s, int offset, int blocks)` 0x3cd690:
-/// convert the frame's reflection coefficients to LPC coefficients (on the
-/// stack) and run the 12-tap LPC synthesis filter in place over `blocks`
-/// blocks of 12 excitation samples starting at sample `offset`.
-pub fn snd_utk_synthesize(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x60);
-        frame.save(c, S1, 0x50);
-        let state = reg(c, A0);
-        set_reg(c, S0, state);
-        frame.save(c, S2, 0x40);
-        set_reg(c, S1, reg(c, A1));
-        set_reg(c, S2, reg(c, A2));
-        frame.save_ra(c, 0x30);
-        set_reg(c, A0, addiu(state, utk::RC as i32));
-        set_reg(c, A1, reg(c, SP));
-        callee::SND_UTK_RC_TO_LPC.call(c, 0x003c_d6bc)?;
-        let exc = addiu(sll(reg(c, S1), 2), utk::EXCITATION as i32);
-        set_reg(c, S1, exc);
-        set_reg(c, A0, reg(c, S2));
-        set_reg(c, A2, addiu(state, utk::HISTORY as i32));
-        set_reg(c, A3, addu(state, exc));
-        set_reg(c, A1, reg(c, SP));
-        callee::SND_UTK_LPC_FILTER.call(c, 0x003c_d6d8)?;
-        frame.restore(c, S0, 0x60);
-        frame.restore(c, S1, 0x50);
-        frame.restore(c, S2, 0x40);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1239,237 +1081,6 @@ pub fn snd_channel_release(c: &mut Cpu) {
     abi::ret(c);
 }
 
-// ---------------------------------------------------------------------------
-// UTK interpolation / RC->LPC / decode entry points (package E1).
-
-/// `void SND_UtkInterpolate(float* p)` 0x3cd518: one interpolation pass of
-/// the UTK synthesis filter. Starting at `p`, 54 output samples are written
-/// at `p + 8*i`, each the weighted sum of the five inputs around it with the
-/// coefficients 0.5953, -0.0456 and 0.0180 (in f7, f6, f5). `v0` counts down
-/// from 106 by 2 per iteration and is negative on return.
-pub fn snd_utk_interpolate(c: &mut Cpu) {
-    use crate::ps2f::FpuF32;
-    c.cycles += 10;
-    // The coefficient literals are materialised through `at` into f5..f7.
-    c.g[AT][0] = 0x3f18_ee49;
-    c.f[7] = c.g[AT][0] as u32;
-    c.g[V0][0] = 0x6a;
-    c.g[AT][0] = 0xffff_ffff_bdea_aefb;
-    c.f[6] = c.g[AT][0] as u32;
-    c.g[AT][0] = 0x3c93_b945;
-    c.f[5] = c.g[AT][0] as u32;
-    loop {
-        c.cycles += 18;
-        let a0 = c.g[A0][0] as u32;
-        c.lwc1(2, a0.wrapping_add(4));
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(2));
-        c.lwc1(0, a0.wrapping_sub(4));
-        c.lwc1(3, a0.wrapping_sub(0xc));
-        c.lwc1(4, a0.wrapping_add(0xc));
-        c.f[0] = (FpuF32(c.f[0]) + FpuF32(c.f[2])).0; // add_s f0, f0, f2
-        c.lwc1(1, a0.wrapping_sub(0x14));
-        c.f[3] = (FpuF32(c.f[3]) + FpuF32(c.f[4])).0; // add_s f3, f3, f4
-        c.lwc1(2, a0.wrapping_add(0x14));
-        c.f[0] = (FpuF32(c.f[0]) * FpuF32(c.f[7])).0; // mul_s f0, f0, f7
-        c.f[1] = (FpuF32(c.f[1]) + FpuF32(c.f[2])).0; // add_s f1, f1, f2
-        c.f[3] = (FpuF32(c.f[3]) * FpuF32(c.f[6])).0; // mul_s f3, f3, f6
-        c.f[1] = (FpuF32(c.f[1]) * FpuF32(c.f[5])).0; // mul_s f1, f1, f5
-        c.f[0] = (FpuF32(c.f[0]) + FpuF32(c.f[3])).0; // add_s f0, f0, f3
-        c.f[0] = (FpuF32(c.f[0]) + FpuF32(c.f[1])).0; // add_s f0, f0, f1
-        c.swc1(0, a0);
-        let more = (c.g[V0][0] as i64) >= 0;
-        c.g[A0][0] = sx(a0.wrapping_add(8));
-        if !more {
-            c.cycles += 2;
-            abi::ret(c);
-            return;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x003c_d540);
-        }
-    }
-}
-
-/// `void SND_UtkRcToLpc(float* rc, float* lpc)` 0x3cd590: convert the 11
-/// reflection coefficients at `rc` to LPC coefficients at `lpc` with the
-/// Levinson-Durbin recursion (the intermediate working set lives in the
-/// frame at `sp..sp+0x60`). No calls; the recursion loops carry the usual
-/// back-edge event checks.
-pub fn snd_utk_rc_to_lpc(c: &mut Cpu) {
-    use crate::ps2f::FpuF32;
-    c.cycles += 6;
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x60));
-    c.g[A3][0] = 0xa;
-    c.g[T2][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-    c.g[V1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x2c));
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x28));
-    // Copy rc[10..=0] down to sp+0x04..=sp+0x2c.
-    loop {
-        c.cycles += 7;
-        c.lwc1(0, c.g[V0][0] as u32);
-        c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_sub(1));
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(4));
-        c.swc1(0, c.g[V1][0] as u32);
-        let more = (c.g[A3][0] as i64) >= 0;
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(4));
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x003c_d5a8);
-        }
-    }
-    c.cycles += 5;
-    c.g[AT][0] = 0x3f80_0000;
-    c.f[0] = c.g[AT][0] as u32;
-    c.g[T0][0] = 0;
-    c.g[T3][0] = c.g[T2][0];
-    c.swc1(0, c.g[SP][0] as u32);
-    let a0 = c.g[A0][0] as u32;
-    let a1 = c.g[A1][0] as u32;
-    let sp = c.g[SP][0] as u32;
-    loop {
-        c.cycles += 10;
-        c.lwc1(0, a0.wrapping_add(0x2c));
-        c.g[A3][0] = 0xa;
-        c.lwc1(1, sp.wrapping_add(0x2c));
-        c.g[V1][0] = sx((c.g[T0][0] as u32) << 2);
-        c.f[0] = (-FpuF32(c.f[0])).0; // neg_s f0, f0
-        c.g[T1][0] = sx((c.g[T0][0] as u32).wrapping_add(1));
-        c.g[V0][0] = sx(sp.wrapping_add(0x28));
-        c.g[A2][0] = sx(a0.wrapping_add(0x28));
-        c.f[3] = (FpuF32(c.f[0]) * FpuF32(c.f[1])).0; // mul_s f3, f0, f1
-        loop {
-            c.cycles += 11;
-            c.lwc1(0, c.g[A2][0] as u32);
-            c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_sub(1));
-            c.lwc1(2, c.g[V0][0] as u32);
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(4));
-            c.f[1] = (FpuF32(c.f[0]) * FpuF32(c.f[2])).0; // mul_s f1, f0, f2
-            c.f[3] = (FpuF32(c.f[3]) - FpuF32(c.f[1])).0; // sub_s f3, f3, f1
-            c.f[0] = (FpuF32(c.f[0]) * FpuF32(c.f[3])).0; // mul_s f0, f0, f3
-            c.f[0] = (FpuF32(c.f[0]) + FpuF32(c.f[2])).0; // add_s f0, f0, f2
-            c.swc1(0, (c.g[V0][0] as u32).wrapping_add(4));
-            let more = (c.g[A3][0] as i64) >= 0;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(4));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x003c_d600);
-            }
-        }
-        // Tail 0x3cd670: one more reflection step.
-        c.cycles += 4;
-        c.swc1(3, sp);
-        c.g[V0][0] = sx((c.g[T3][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        let small = (c.g[T0][0] as i64) <= 0;
-        c.swc1(3, c.g[V0][0] as u32);
-        if !small {
-            c.cycles += 5;
-            c.g[V0][0] = sx((c.g[T0][0] as u32).wrapping_sub(1));
-            c.g[A3][0] = c.g[T0][0];
-            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-            c.g[A2][0] = c.g[A1][0];
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[T2][0] as u32));
-            loop {
-                c.cycles += 8;
-                c.lwc1(0, c.g[A2][0] as u32);
-                c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_sub(1));
-                c.lwc1(1, c.g[V0][0] as u32);
-                c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(4));
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(4));
-                c.f[0] = (FpuF32(c.f[0]) * FpuF32(c.f[1])).0; // mul_s f0, f0, f1
-                let more = c.g[A3][0] != 0;
-                c.f[3] = (FpuF32(c.f[3]) - FpuF32(c.f[0])).0; // sub_s f3, f3, f0
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x003c_d650);
-                }
-            }
-        }
-        c.cycles += 5;
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(a1));
-        c.g[T0][0] = c.g[T1][0];
-        c.g[V0][0] = ((c.g[T0][0] as i64) < 12i64) as u64;
-        let more = c.g[V0][0] != 0;
-        c.swc1(3, c.g[V1][0] as u32);
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x003c_d5d8);
-        }
-    }
-    c.cycles += 2;
-    c.g[SP][0] = sx(sp.wrapping_add(0x60));
-    abi::ret(c);
-}
-
-/// `int SND_DecUtk_DecodeMem(UtkDecoder* d, int samples, int, int)` 0x3c9360:
-/// decode up to `d->remaining - d->pos` samples into the buffer at `d->buf`
-/// (plus the cursor at `sp`), then zero the leftover; returns 1, or -1 when
-/// nothing remains to decode.
-pub fn snd_dec_utk_decode_mem(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x40);
-        let d = c.g[A0][0];
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = d;
-        frame.save_ra(c, 0x10);
-        c.g[S1][0] = c.g[A1][0];
-        let v0 = Addr((d as u32).wrapping_add(0x20)).lw(c);
-        c.g[V0][0] = v0;
-        let v1 = Addr((d as u32).wrapping_add(0x1c)).lw(c);
-        c.g[V1][0] = v1;
-        let less = (v0 < v1) as u64;
-        c.g[V0][0] = less;
-        let t = less != 0;
-        Addr(frame.at(c, 0)).sw(c, c.g[A3][0]);
-        if !t {
-            c.cycles += 2;
-            c.g[V0][0] = u64::MAX;
-        } else {
-            c.cycles += 14;
-            c.g[A0][0] = Addr((d as u32).wrapping_add(0x28)).lw(c);
-            c.g[A1][0] = sx(frame.at(c, 0));
-            c.g[A2][0] = c.g[S1][0];
-            callee::SND_UTK_DECODE.call(c, 0x003c_93a4)?;
-            c.g[A2][0] = c.g[V0][0];
-            let a0 = Addr(frame.at(c, 0)).lw(c);
-            c.g[A0][0] = a0;
-            let v0 = Addr((d as u32).wrapping_add(0x20)).lw(c);
-            c.g[V0][0] = v0;
-            c.g[V1][0] = sx((c.g[A2][0] as u32) << 2);
-            c.g[A0][0] = sx((a0 as u32).wrapping_add(c.g[V1][0] as u32));
-            c.g[A1][0] = ((c.g[A2][0] as i64) < (c.g[S1][0] as i64)) as u64;
-            c.g[V0][0] = sx((v0 as u32).wrapping_add(c.g[A2][0] as u32));
-            Addr((d as u32).wrapping_add(0x20)).sw(c, c.g[V0][0]);
-            let t = c.g[A1][0] == 0;
-            Addr(frame.at(c, 0)).sw(c, c.g[A0][0]);
-            if !t {
-                c.cycles += 4;
-                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_sub(c.g[A2][0] as u32));
-                c.g[A1][0] = 0;
-                c.g[A2][0] = sx((c.g[S1][0] as u32) << 2);
-                call_ptr(c, 0x0041_6210, 0x003c_93dc)?;
-            }
-            c.cycles += 1;
-            c.g[V0][0] = 1;
-        }
-        c.cycles += 5;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1627,110 +1238,6 @@ mod tests {
             dsp_chain(c, &mut r);
             schedule(c, &mut r, seed, 0x003c_8f48)
         });
-    }
-
-    fn bit_reader(c: &mut Cpu, r: &mut Rng) {
-        crate::difftest::elf_image(c);
-        let br = ptr(r);
-        let input = DATA + 0x20_0000;
-        fill(c, r, input, 4);
-        c.bus.write32(br, input + r.next_u32() % 8);
-        c.bus.write32(br + 4, r.next_u32());
-        c.bus.write32(br + 8, 8 + r.next_u32() % 25);
-        c.g[A0][0] = r64!(r, br);
-        c.g[A1][0] = r64!(r, r.next_u32() % 17);
-    }
-
-    #[test]
-    fn utk_read_and_skip_bits() {
-        check_paths(
-            s14::f_003cd1f8,
-            snd_utk_read_bits,
-            SEEDS,
-            &[17, 26],
-            &|c, seed| {
-                let mut r = machine(c, seed, 8, 0);
-                bit_reader(c, &mut r);
-            },
-        );
-        check_paths(
-            s14::f_003cd260,
-            snd_utk_skip_bits,
-            SEEDS,
-            &[11, 20],
-            &|c, seed| {
-                let mut r = machine(c, seed, 9, 0);
-                bit_reader(c, &mut r);
-            },
-        );
-    }
-
-    #[test]
-    fn utk_synthesize() {
-        check(s14::f_003cd690, snd_utk_synthesize, SEEDS, &|c, seed| {
-            let mut r = machine(c, seed, 10, 0);
-            let s = ptr(&mut r);
-            for i in 0..0x400 {
-                c.bus.write32(s + 4 * i, r.f32(1.0));
-            }
-            c.g[A0][0] = r64!(&mut r, s);
-            c.g[A1][0] = r64!(&mut r, r.next_u32() % 64);
-            c.g[A2][0] = sx(r.next_u32() % 5);
-        });
-    }
-
-    #[test]
-    fn utk_interpolate() {
-        check(s14::f_003cd518, snd_utk_interpolate, SEEDS, &|c, seed| {
-            let mut r = machine(c, seed, 19, 0);
-            let a0 = DATA + 0x4000;
-            for i in 0..0x100 {
-                c.bus.write32(a0 - 0x20 + i * 4, r.edge_f32());
-            }
-            c.g[A0][0] = r64!(&mut r, a0);
-        });
-    }
-
-    #[test]
-    fn utk_rc_to_lpc() {
-        check(s14::f_003cd590, snd_utk_rc_to_lpc, SEEDS, &|c, seed| {
-            let mut r = machine(c, seed, 22, 0);
-            let a0 = DATA + 0x2000;
-            for i in 0..0x40 {
-                c.bus.write32(a0 + i * 4, r.edge_f32());
-            }
-            let a1 = DATA + 0x3000;
-            for i in 0..0x80 {
-                c.bus.write32(a1 + i * 4, r.edge_f32());
-            }
-            c.g[A0][0] = r64!(&mut r, a0);
-            c.g[A1][0] = r64!(&mut r, a1);
-        });
-    }
-
-    #[test]
-    fn dec_utk_decode_mem() {
-        check(
-            s14::f_003c9360,
-            snd_dec_utk_decode_mem,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 21, 0);
-                let d = DATA + 0x1000;
-                fill(c, &mut r, d, 0x30);
-                let out = DATA + 0x8000;
-                fill(c, &mut r, out, 0x40);
-                // `d->pos < d->remaining` makes it decode; otherwise it returns -1.
-                let less = seed % 4 != 0;
-                c.bus.write32(d + 0x1c, if less { 0x1000 } else { 0 });
-                c.bus.write32(d + 0x20, if less { 0 } else { 0x2000 });
-                c.bus.write32(d + 0x28, out);
-                c.g[A0][0] = r64!(&mut r, d);
-                c.g[A1][0] = r64!(&mut r, r.next_u32() % 0x100);
-                c.g[A2][0] = r64!(&mut r, r.next_u32());
-                c.g[A3][0] = r64!(&mut r, r.next_u32());
-            },
-        );
     }
 
     // --- allocator ---------------------------------------------------------
