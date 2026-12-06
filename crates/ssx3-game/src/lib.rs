@@ -47,6 +47,7 @@ pub mod game;
 pub use ssx3_game_base::guest;
 #[cfg(feature = "math")]
 pub mod math;
+mod menu_flakes;
 mod menu_layout;
 pub use ssx3_game_base::mmi;
 pub mod movie;
