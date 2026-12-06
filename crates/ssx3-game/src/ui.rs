@@ -118,7 +118,7 @@ pub struct HudElem(pub Addr);
 
 /// The width of the HUD's virtual screen: the orthographic projection the
 /// game sets for 2D (`SetOrtho(0, 0, 640, 480, ...)`, float bits).
-const HUD_ORTHO_W: u32 = 0x4420_0000;
+pub(crate) const HUD_ORTHO_W: u32 = 0x4420_0000;
 
 /// `SSX3_HUD_EDGE` ("Race HUD at screen edges" in F10): how far the race
 /// HUD's anchored elements slide toward the frame's edges, in pixels of the
@@ -407,7 +407,8 @@ pub fn rider_metrix_remove_hud_message(c: &mut Cpu) {
 pub mod ui_state {
     /// Intrusive list node: `{prev +0, next +4}`.
     pub const NEXT: u32 = 0x4;
-    /// The state's id (a `StrHash` of its name).
+    /// The state's id, a small number (2 the main menu, 0x13 event
+    /// selection, 0x27 the lodge: `crate::menu_layout`).
     pub const ID: u32 = 0xc;
     /// Flags: bit 3 visible, bit 5 active (popup on top), bits 8..13 phase.
     pub const FLAGS: u32 = 0x1c;

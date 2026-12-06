@@ -47,6 +47,9 @@ pub struct VuCall {
     /// Made from a captured command (`Vif1::native`), not decoded. Not part
     /// of equality.
     pub native: bool,
+    /// The capture it was played from: its index in the frame's captures
+    /// (`Built::direct`). Not part of equality.
+    pub capture: Option<u32>,
 }
 
 impl VuCall {
@@ -83,6 +86,9 @@ pub struct Direct {
     pub qwords: Vec<u128>,
     /// From a captured command (`Vif1::native`). Not part of equality.
     pub native: bool,
+    /// The capture it was played from: its index in the frame's captures
+    /// (`Built::direct`). Not part of equality.
+    pub capture: Option<u32>,
 }
 
 impl PartialEq for Direct {
@@ -379,6 +385,7 @@ impl Vif1 {
                 self.push_event(Event::Direct(Direct {
                     qwords,
                     native: false,
+                    capture: None,
                 }));
             }
             _ if op & 0x60 == 0x60 => self.unpack(cmd, data),
@@ -415,6 +422,7 @@ impl Vif1 {
                 Step::Gif(q) => self.push_event(Event::Direct(Direct {
                     qwords: q.clone(),
                     native: true,
+                    capture: None,
                 })),
                 Step::MaskPath3(m) => self.push_event(Event::MaskPath3(*m)),
                 Step::Raw(q) => self.write(q),
@@ -469,6 +477,7 @@ impl Vif1 {
             shared: None,
             src: None,
             native: false,
+            capture: None,
         }));
     }
 
