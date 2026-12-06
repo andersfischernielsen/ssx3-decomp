@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use ssx3_ps2::cpu::reg;
+use ssx3_core::view::MenuAspect;
 use ssx3_ps2::Cpu;
 
 use crate::Settings;
@@ -52,6 +52,7 @@ pub(crate) fn install_renderer(
     r.set_want_depth(native);
     r.set_anisotropy(anisotropy(s));
     r.set_options(gfx_options(s));
+    ssx3_core::view::set_menu_aspect(menu_aspect(s));
     // SSX3_RENDER_SIZE=WxH: render at that size, widened to its aspect.
     if let Some((w, h)) = render_size(s) {
         r.set_output_size(Some((w, h)));
@@ -209,20 +210,13 @@ pub fn follows_surface(s: &dyn Settings) -> bool {
     render_size(s).is_none()
 }
 
-/// How the 4:3 front end fills a wide surface (`SSX3_MENU_ASPECT`): `Fill`
-/// (the default) crops it to fill the surface, `Stock` shows it whole at
-/// 4:3 with bars at the sides. Races follow the surface either way.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum MenuAspect {
-    Stock,
-    Fill,
-}
-
 /// The [`MenuAspect`] a stored `SSX3_MENU_ASPECT` value chooses: `"4:3"` is
-/// `Stock`, anything else (unset by default) is `Fill`.
-fn menu_aspect(s: &dyn Settings) -> MenuAspect {
+/// `Stock`, `"dynamic"` is `Dynamic`, anything else (unset by default) is
+/// `Fill`. The engine also hands it to the game ([`ssx3_core::view`]).
+pub(crate) fn menu_aspect(s: &dyn Settings) -> MenuAspect {
     match s.get(crate::settings_menu::ASPECT_KEY).as_deref() {
         Some("4:3") => MenuAspect::Stock,
+        Some("dynamic") => MenuAspect::Dynamic,
         _ => MenuAspect::Fill,
     }
 }
@@ -242,28 +236,48 @@ const MENU_FILL_HEIGHTS: RangeInclusive<f32> = 0.5..=1.0;
 /// the renderer's squeezed 2D layer away and fills the surface, while
 /// `Stock` fits that same central region to 4:3 with bars at the sides;
 /// a race shows the whole frame filling the surface either way.
-pub fn menu_present(s: &dyn Settings, cpu: &Cpu) -> (Option<[f32; 4]>, f32) {
+pub fn menu_present(
+    s: &dyn Settings,
+    cpu: &Cpu,
+    gfx: Option<&ssx3_gfx::Renderer>,
+) -> (Option<[f32; 4]>, f32) {
     let fill_h = s
         .get("SSX3_MENU_FILL_HEIGHT")
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|f| MENU_FILL_HEIGHTS.contains(f))
         .unwrap_or(MENU_FILL_HEIGHT);
+    let aspect = menu_aspect(s);
     menu_rect(
-        menu_aspect(s),
+        aspect,
         ssx3_core::view::hud_squeeze(),
-        ssx3_core::view::screen(|a| cpu.bus.ram_u32(a), cpu.g[reg::GP][0] as u32),
+        game_screen(cpu),
         fill_h,
+        aspect == MenuAspect::Dynamic && gfx.is_some_and(|r| r.menu().is_some()),
     )
+}
+
+/// The game's `gp`, the base of its globals.
+const GAME_GP: u32 = 0x004a_30f0;
+
+/// The screen the game shows, read from its memory between frames. The
+/// machine is idle then (no guest thread current) and the CPU's registers
+/// are not the game's (`gp` reads 0), so its globals are found from the
+/// game's own `gp`.
+fn game_screen(cpu: &Cpu) -> ssx3_core::view::Screen {
+    ssx3_core::view::screen(|a| cpu.bus.ram_u32(a), GAME_GP)
 }
 
 /// [`menu_present`] from its inputs: the central `squeeze`-wide region of
 /// the frame, at the full height for `Stock` (fitted to 4:3) or the
 /// central `fill_h` of it for `Fill` (fitted to the whole surface).
+/// `Dynamic` shows the whole frame when the latest image is a laid-out
+/// menu (`laid_out`), else the Stock rect.
 fn menu_rect(
     aspect: MenuAspect,
     squeeze: f32,
     screen: ssx3_core::view::Screen,
     fill_h: f32,
+    laid_out: bool,
 ) -> (Option<[f32; 4]>, f32) {
     if squeeze <= 0.0 || squeeze >= 1.0 || screen == ssx3_core::view::Screen::Race {
         return (None, 0.0);
@@ -272,6 +286,8 @@ fn menu_rect(
     match aspect {
         MenuAspect::Stock => (Some([x, 0.0, squeeze, 1.0]), 4.0 / 3.0),
         MenuAspect::Fill => (Some([x, (1.0 - fill_h) / 2.0, squeeze, fill_h]), 0.0),
+        MenuAspect::Dynamic if laid_out => (None, 0.0),
+        MenuAspect::Dynamic => (Some([x, 0.0, squeeze, 1.0]), 4.0 / 3.0),
     }
 }
 
@@ -323,7 +339,10 @@ pub fn resolution(s: &dyn Settings) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{lensfx_visibility, menu_aspect, menu_rect, MenuAspect, MENU_FILL_HEIGHT};
+    use super::{
+        game_screen, lensfx_visibility, menu_aspect, menu_rect, MenuAspect, GAME_GP,
+        MENU_FILL_HEIGHT,
+    };
     use crate::Settings;
 
     struct OneSetting(Option<&'static str>);
@@ -342,6 +361,10 @@ mod tests {
         // Only "4:3" is Stock; the unset default and the values earlier
         // settings files hold ("cover", "16:9") all keep the Fill menu.
         assert_eq!(menu_aspect(&OneSetting(Some("4:3"))), MenuAspect::Stock);
+        assert_eq!(
+            menu_aspect(&OneSetting(Some("dynamic"))),
+            MenuAspect::Dynamic
+        );
         for stored in [None, Some(""), Some("cover"), Some("16:9"), Some("wide")] {
             assert_eq!(
                 menu_aspect(&OneSetting(stored)),
@@ -417,40 +440,71 @@ mod tests {
             // Fill: the central squeeze × fill_h region, fitted to the
             // whole surface (aspect 0).
             close(
-                menu_rect(MenuAspect::Fill, 0.75, screen, 0.75),
+                menu_rect(MenuAspect::Fill, 0.75, screen, 0.75, false),
                 [0.125, 0.125, 0.75, 0.75],
                 0.0,
             );
             close(
-                menu_rect(MenuAspect::Fill, 0.75, screen, h),
+                menu_rect(MenuAspect::Fill, 0.75, screen, h, false),
                 [0.125, (1.0 - h) / 2.0, 0.75, h],
                 0.0,
             );
             // Stock: the same central region at the full height, fitted
             // to 4:3 so the menu shows whole with bars at the sides.
             close(
-                menu_rect(MenuAspect::Stock, 0.75, screen, h),
+                menu_rect(MenuAspect::Stock, 0.75, screen, h, false),
                 [0.125, 0.0, 0.75, 1.0],
                 4.0 / 3.0,
             );
         }
         // A 1920x1200 output squeezes the 2D layer to 5/6 of its width.
         close(
-            menu_rect(MenuAspect::Fill, 5.0 / 6.0, FrontEnd, h),
+            menu_rect(MenuAspect::Fill, 5.0 / 6.0, FrontEnd, h, false),
             [1.0 / 12.0, (1.0 - h) / 2.0, 5.0 / 6.0, h],
             0.0,
         );
         close(
-            menu_rect(MenuAspect::Stock, 5.0 / 6.0, FrontEnd, h),
+            menu_rect(MenuAspect::Stock, 5.0 / 6.0, FrontEnd, h, false),
             [1.0 / 12.0, 0.0, 5.0 / 6.0, 1.0],
             4.0 / 3.0,
         );
         // Races keep the full wide frame under both choices, and a frame
         // with no squeeze (a 4:3 or narrower surface) is shown whole.
         for aspect_choice in [MenuAspect::Fill, MenuAspect::Stock] {
-            assert_eq!(menu_rect(aspect_choice, 0.75, Race, h), (None, 0.0));
-            assert_eq!(menu_rect(aspect_choice, 1.0, FrontEnd, h), (None, 0.0));
-            assert_eq!(menu_rect(aspect_choice, 0.0, FrontEnd, h), (None, 0.0));
+            assert_eq!(menu_rect(aspect_choice, 0.75, Race, h, false), (None, 0.0));
+            assert_eq!(
+                menu_rect(aspect_choice, 1.0, FrontEnd, h, false),
+                (None, 0.0)
+            );
+            assert_eq!(
+                menu_rect(aspect_choice, 0.0, FrontEnd, h, false),
+                (None, 0.0)
+            );
         }
+        // Dynamic: whole frame for a laid-out menu, Stock otherwise.
+        assert_eq!(
+            menu_rect(MenuAspect::Dynamic, 0.75, FrontEnd, h, true),
+            (None, 0.0)
+        );
+        close(
+            menu_rect(MenuAspect::Dynamic, 0.75, FrontEnd, h, false),
+            [0.125, 0.0, 0.75, 1.0],
+            4.0 / 3.0,
+        );
+    }
+
+    #[test]
+    fn the_screen_is_read_from_the_game_gp_between_frames() {
+        use ssx3_core::view::Screen::{FrontEnd, Race};
+        let mut cpu = ssx3_ps2::new_cpu();
+        // Between frames the CPU's gp is not the game's.
+        cpu.g[ssx3_ps2::cpu::reg::GP][0] = 0;
+        assert_eq!(game_screen(&cpu), FrontEnd);
+        // The race world, its game module, the AI race manager racing (5).
+        cpu.bus.write32(GAME_GP - 0x848, 0x0010_0000);
+        cpu.bus.write32(0x0010_0000 + 0x84, 0x0011_0000);
+        cpu.bus.write32(0x0011_0000 + 0xc, 0x0012_0000);
+        cpu.bus.write32(0x0012_0000, 5);
+        assert_eq!(game_screen(&cpu), Race);
     }
 }

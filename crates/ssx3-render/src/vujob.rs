@@ -468,6 +468,7 @@ mod tests {
                 shared: (k == 1).then(|| vec![((next() % 1024) as u16, next() as u128)].into()),
                 src: (k == 3).then_some(42),
                 native: false,
+                capture: None,
             })
             .collect();
         let refs: Vec<JobCall> = calls
@@ -595,6 +596,7 @@ mod tests {
                 shared: Some(shared.clone()),
                 src: Some(5 << 16 | k as u64),
                 native: false,
+                capture: None,
             })
             .collect();
         let items: Vec<JobItem> = calls
