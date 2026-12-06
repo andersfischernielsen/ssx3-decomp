@@ -109,9 +109,101 @@ impl GifReader {
     }
 }
 
+/// Whether a register (a PACKED descriptor, or the register an A+D or
+/// REGLIST write names) is a vertex kick: XYZF2, XYZ2, XYZF3, XYZ3.
+fn is_vertex(reg: u8) -> bool {
+    matches!(reg, 0x04 | 0x05 | 0x0c | 0x0d)
+}
+
+/// Replace the X of every vertex in whole GIF packets (`data` starts at a
+/// tag) by `f(X)`. X is the low 16 bits of a vertex register in every
+/// format (PACKED, A+D, REGLIST): 12.4 fixed point with the window offset
+/// in it. Y, Z and every other register stay.
+pub fn map_vertex_x(data: &mut [u128], mut f: impl FnMut(u16) -> u16) {
+    let mut put = |q: &mut u128, shift: u32| {
+        let x = f((*q >> shift) as u16);
+        *q = *q & !(0xffff << shift) | (x as u128) << shift;
+    };
+    let mut at = 0;
+    while at < data.len() {
+        let tag = data[at];
+        at += 1;
+        let nloop = (tag & 0x7fff) as usize;
+        let nreg = match ((tag >> 60) & 0xf) as usize {
+            0 => 16,
+            n => n,
+        };
+        let regs = (tag >> 64) as u64;
+        let desc = |k: usize| ((regs >> (4 * (k % nreg))) & 0xf) as u8;
+        match (tag >> 58) & 3 {
+            // PACKED: one qword per register.
+            0 => {
+                let n = (nloop * nreg).min(data.len() - at);
+                for (k, q) in data[at..at + n].iter_mut().enumerate() {
+                    let d = desc(k);
+                    if is_vertex(d) || d == 0xe && is_vertex((*q >> 64) as u8) {
+                        put(q, 0);
+                    }
+                }
+                at += n;
+            }
+            // REGLIST: two 64-bit registers per qword.
+            1 => {
+                let n = (nloop * nreg).min(2 * (data.len() - at));
+                for k in (0..n).filter(|&k| is_vertex(desc(k))) {
+                    put(&mut data[at + k / 2], 64 * (k as u32 % 2));
+                }
+                at += n.div_ceil(2);
+            }
+            // IMAGE.
+            _ => at += nloop,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vertex_x_is_mapped_in_every_format() {
+        let xyz = |x: u64, y: u64, z: u64| x | y << 16 | z << 32;
+        let mut data = vec![
+            // REGLIST {PRIM, RGBAQ}, then REGLIST {ST, XYZ2, ST, XYZ2} x 2
+            // (a glyph run of two sprites).
+            tag(1, 1, 2, 0x10),
+            0x56 | 0x1234u128 << 64,
+            tag(2, 1, 4, 0x5252),
+            0x1111 | (xyz(100, 200, 7) as u128) << 64,
+            0x2222 | (xyz(132, 232, 7) as u128) << 64,
+            0x3333 | (xyz(140, 200, 7) as u128) << 64,
+            0x4444 | (xyz(172, 232, 7) as u128) << 64,
+            // PACKED {RGBAQ, XYZ2} x 2, then A+D {XYZ2, ALPHA_1}.
+            tag(2, 0, 2, 0x51),
+            0x80,
+            0x300 | 0x400u128 << 32 | 0x9u128 << 64,
+            0x80,
+            0x340 | 0x440u128 << 32 | 0x9u128 << 64,
+            tag(2, 0, 1, 0xe),
+            (0x05u128 << 64) | xyz(0x500, 0x600, 0x70) as u128,
+            (0x42u128 << 64) | 0x44,
+            // IMAGE data that looks like vertices stays.
+            tag(1, 2, 0, 0),
+            0x05u128 << 64 | 0x777,
+        ];
+        let before = data.clone();
+        map_vertex_x(&mut data, |x| x + 16);
+        let mut want = before.clone();
+        for (i, shift) in [(3, 64), (4, 64), (5, 64), (6, 64), (9, 0), (11, 0), (13, 0)] {
+            want[i] += 16u128 << shift;
+        }
+        assert_eq!(data, want);
+        // The identity map changes nothing, short data does not panic.
+        map_vertex_x(&mut data, |x| x);
+        assert_eq!(data, want);
+        map_vertex_x(&mut data[..4], |x| x);
+        map_vertex_x(&mut [tag(4, 1, 2, 0x55)], |x| x);
+    }
 
     fn tag(nloop: u32, flg: u32, nreg: u32, regs: u64) -> u128 {
         nloop as u128

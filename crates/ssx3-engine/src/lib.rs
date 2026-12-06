@@ -592,6 +592,10 @@ impl Engine {
                     g.set_options(self.gfx_options());
                 }
             }
+            settings_menu::ASPECT_KEY => {
+                ssx3_core::view::set_menu_aspect(render::menu_aspect(&*self.settings));
+                self.follow_surface();
+            }
             // The renderer's debug knobs.
             k if ssx3_gfx::DEBUG_KNOBS.contains(&k) => {
                 ssx3_gfx::set_debug_knob(k, &self.settings.get(k).unwrap_or_default());
@@ -612,7 +616,7 @@ impl Engine {
     /// wide surface (`Fill` crops it, `Stock` boxes it at 4:3); races
     /// show the whole frame filling the surface either way.
     pub fn menu_present(&self) -> (Option<[f32; 4]>, f32) {
-        render::menu_present(&*self.settings, &self.cpu)
+        render::menu_present(&*self.settings, &self.cpu, self.gfx.as_ref())
     }
 
     /// `SSX3_FOV`: field of view relative to the game's.

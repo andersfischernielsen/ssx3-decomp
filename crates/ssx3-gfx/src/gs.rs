@@ -126,6 +126,11 @@ pub struct Tag {
     /// The post pass it belongs to (`RenderDepthFog` / `RenderBloom` /
     /// `RenderColorFilter`).
     pub post: Option<ssx3_render::direct::PostKind>,
+    /// A menu part kept inside the layout box (`Menu::boxed`): its scissor
+    /// ends at [`Gs::menu_box`].
+    pub boxed: bool,
+    /// Of those, one cut only at the box's right edge (`Menu::open_left`).
+    pub open_left: bool,
 }
 
 /// A batch of GPU-computed vertices: one call's triangle list.
@@ -313,6 +318,9 @@ pub struct Gs {
     /// `hud_squeeze` around the frame's centre, main target only).
     pub hud: bool,
     pub hud_squeeze: f32,
+    /// This frame's menu layout box past 16:9, frame px `(left, right)`:
+    /// the gap fill is drawn right of it and [`Tag::boxed`] batches inside.
+    pub menu_box: Option<(f32, f32)>,
     /// The tag of the batches now coming.
     pub tag: Tag,
     /// This frame's terrain camera (ambient occlusion).
@@ -377,6 +385,7 @@ impl Gs {
 
     /// Start a frame: drop the previous frame's geometry.
     pub fn begin(&mut self, size: (u32, u32), fbp: u32, zbp: u32) {
+        self.menu_box = None;
         self.verts.clear();
         self.batches.clear();
         self.gpu.calls.clear();

@@ -69,6 +69,10 @@ pub mod gm {
     pub const QUEUED_VIF2: u32 = 0x5aac;
     pub const QUEUED_GIF1: u32 = 0x5ab0;
     pub const QUEUED_GIF2: u32 = 0x5ab4;
+    /// The 2D view's GS X per unit and at x 0, floats (what `DrawGlyphs`
+    /// and the sprites place their vertices with).
+    pub const X_SCALE: u32 = 0x6af0;
+    pub const X_ORIGIN: u32 = 0x6b20;
     /// Per view, 0x20 bytes (`PS2GraphicsMan_RenderDepthFog`).
     pub const DEPTH_FOG: u32 = 0x6c64;
     /// Per view, 0x18 bytes: scale rgb, offset rgb (`RenderColorFilter`).
@@ -950,6 +954,9 @@ pub struct Built {
     /// tick rate at build (the effect clock for `b.time` in `draw.wgsl`;
     /// the frame sink sets it from the frame's memory).
     pub game_time: f32,
+    /// The responsive menu screen the frame draws, if one
+    /// (`crate::direct::set_menu`; the frame sink sets it).
+    pub menu: Option<crate::direct::Menu>,
 }
 
 /// Inputs carried from frame to frame.
@@ -1567,8 +1574,8 @@ pub fn build_cached(
                     // (Everything from it is native, chains included.)
                     for e in &mut w.vif.events[first..] {
                         match e {
-                            Event::Call(c) => c.native = true,
-                            Event::Direct(d) => d.native = true,
+                            Event::Call(c) => (c.native, c.capture) = (true, Some(k as u32)),
+                            Event::Direct(d) => (d.native, d.capture) = (true, Some(k as u32)),
                             _ => {}
                         }
                     }
@@ -2030,6 +2037,7 @@ pub fn build_cached(
         casters: None,
         sun: None,
         game_time: 0.0,
+        menu: None,
     }
 }
 
