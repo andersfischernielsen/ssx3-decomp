@@ -9,12 +9,17 @@
 //! predictor state at 0x94... Those are accessed through the named offsets in [`utk`] and
 //! [`eaxa`].
 //!
-//! The decoders' helpers that are not on this unit's list (`SND_UtkReadBits`, `SND_UtkSkipBits`,
-//! `SND_UtkInterpolate`, `SND_UtkSynthesize`, `SND_EaxaDecodeRawBlock`, `memcpy`, `memset`, the
-//! stream pops, ...) stay `gcall`s by address, in the order and with the arguments of the old
-//! bodies. Buffers the old bodies kept in their stack frames and that a callee reads or writes
-//! (the excitation scratch, the `{0, 0, 1}` decoder state, the output cursor) live in a scratch
-//! block below `sp` for the length of the call.
+//! The UTK bit reader, interpolation and synthesis helpers (`SND_UtkReadBits`, `SND_UtkSkipBits`,
+//! `SND_UtkInterpolate`, `SND_UtkRcToLpc`, `SND_UtkSynthesize`) and `SND_DecUtk_DecodeMem` are
+//! native here too (they were register-level ports in `ssx3-game`, charging cycles inside the
+//! sound pass's mix). The decoders' own copies and clears are local helpers ([`mem_copy`],
+//! [`mem_zero`]) instead of calls of newlib's `memcpy`/`memset`: every caller of a decoder is
+//! native and reads only `v0`, so the registers those bodies left (`a0 = -1`, `v1`, the upper
+//! halves of `v0`/`v1`) reach no one. The helpers that are not native (the stream pops, ...)
+//! stay `gcall`s by address, in the order and with the arguments of the old bodies. Buffers the
+//! old bodies kept in their stack frames and that a callee reads or writes (the excitation
+//! scratch, the `{0, 0, 1}` decoder state, the output cursor) live in a scratch block below `sp`
+//! for the length of the call.
 //!
 //! Float arithmetic is the PS2 FPU's (`FpuF32`: truncating, no NaN/inf, flushed denormals): the
 //! samples reach guest memory. The old `SND_UtkLpcFilter` could switch to host `f32` with
@@ -47,6 +52,9 @@ const UTK_DECODE_EXCITATION: u32 = 0x003c_d2b0;
 /// `SND_UtkInterpolate(samples)` and `SND_UtkSynthesize(state, index, blocks)` (`filter`).
 const UTK_INTERPOLATE: u32 = 0x003c_d518;
 const UTK_SYNTHESIZE: u32 = 0x003c_d690;
+/// `SND_UtkRcToLpc(rc, lpc)` and `SND_UtkLpcFilter(blocks, lpc, history, x)`.
+const UTK_RC_TO_LPC: u32 = 0x003c_d590;
+const UTK_LPC_FILTER: u32 = 0x003c_e410;
 /// `SND_UtkDecodeFrame(state)` (`decodemut`).
 const UTK_DECODE_FRAME: u32 = 0x003c_d878;
 /// `SND_UtkDecode(state, &dst, n)`, `SND_UtkSetState`, `SND_UtkSetInput`.
@@ -75,9 +83,6 @@ const SNDSTRM_POP_BLOCK: u32 = 0x003c_6de0;
 /// `SND_MemAlloc` / `SND_MemFree`.
 const SND_MEM_ALLOC: u32 = 0x003b_5c60;
 const SND_MEM_FREE: u32 = 0x003b_5e98;
-/// libc `memcpy` and `memset`.
-const MEMCPY: u32 = 0x0041_605c;
-const MEMSET: u32 = 0x0041_6210;
 /// The decoder library's allocator and deallocator function pointers (`CODANew`, `CODADelete`).
 const CODA_NEW: u32 = 0x0051_7604;
 const CODA_DELETE: u32 = 0x0051_7608;
@@ -97,6 +102,8 @@ const PCM16_SCALAR: u32 = 0x003c_9da0;
 
 // --- Tables in the game image. -------------------------------------------------------------
 
+/// The bit reader's `(1 << n) - 1` masks.
+const UTK_BIT_MASKS: u32 = 0x0044_e8c0;
 /// The MicroTalk reflection-coefficient quantiser (`coeff_table`).
 const RC_TABLE: u32 = 0x0044_e8e8;
 /// The EA-XA predictor coefficients (`c0[p]` at `+4 p`, `c1[p]` at `+0x10 + 4 p`).
@@ -454,6 +461,158 @@ pub fn utk_lpc_filter(c: &mut Cpu, blocks: u32, coefs: u32, hist: u32, x: u32) {
     }
 }
 
+// --- The bit reader and the synthesis helpers. -----------------------------------------------
+
+/// Taps of the UTK synthesis filter (`coeff[12]`, `output[12]`, the LPC block).
+const LPC_ORDER: usize = 12;
+
+/// `u32 SND_UtkReadBits(Utk *st, int n)` (0x3cd1f8, `getbits`): the low `n` bits of the shift
+/// register (masked with `UTK_BIT_MASKS[n]`), which then moves `n` bits on; below 8 bits left it
+/// takes the next input byte in above them.
+pub fn utk_read_bits(c: &mut Cpu, st: u32, n: u32) -> u32 {
+    let mask = rw(c, UTK_BIT_MASKS.wrapping_add(n << 2));
+    let value = rw(c, st.wrapping_add(utk::SHIFTREG)) & mask;
+    utk_skip_bits(c, st, n);
+    value
+}
+
+/// `void SND_UtkSkipBits(Utk *st, int n)` (0x3cd260, `discardbits`): drop `n` bits; below 8 bits
+/// left the next input byte goes in above the rest.
+pub fn utk_skip_bits(c: &mut Cpu, st: u32, n: u32) {
+    let rest = rw(c, st.wrapping_add(utk::SHIFTREG)) >> (n & 31);
+    let left = rw(c, st.wrapping_add(utk::BITCOUNT)).wrapping_sub(n);
+    ww(c, st.wrapping_add(utk::SHIFTREG), rest);
+    ww(c, st.wrapping_add(utk::BITCOUNT), left);
+    if (left as i32) < 8 {
+        let p = rw(c, st.wrapping_add(utk::DATAPTR));
+        let byte = rb(c, p);
+        ww(c, st.wrapping_add(utk::BITCOUNT), left.wrapping_add(8));
+        ww(c, st.wrapping_add(utk::DATAPTR), p.wrapping_add(1));
+        ww(
+            c,
+            st.wrapping_add(utk::SHIFTREG),
+            rest | (byte << (left & 31)),
+        );
+    }
+}
+
+/// `void SND_UtkInterpolate(float *p)` (0x3cd518): fill the 54 samples (every other one of a
+/// subframe) a reduced-bandwidth subframe did not code, `p[2 i]` from its odd neighbours:
+/// `(p[2i-1] + p[2i+1]) * 0.5974 + (p[2i-3] + p[2i+3]) * -0.1146 + (p[2i-5] + p[2i+5]) * 0.0180`,
+/// in that order of operations.
+pub fn utk_interpolate(c: &mut Cpu, p: u32) {
+    let (c1, c3, c5) = (
+        FpuF32(0x3f18_ee49),
+        FpuF32(0xbdea_aefb),
+        FpuF32(0x3c93_b945),
+    );
+    for i in 0..utk::SUBFRAME / 2 {
+        let at = p.wrapping_add(8 * i);
+        let x = |c: &mut Cpu, k: i32| rf(c, at.wrapping_add((4 * k) as u32));
+        let near = (x(c, -1) + x(c, 1)) * c1;
+        let mid = (x(c, -3) + x(c, 3)) * c3;
+        let far = (x(c, -5) + x(c, 5)) * c5;
+        wf(c, at, near + mid + far);
+    }
+}
+
+/// `void SND_UtkRcToLpc(const float rc[12], float lpc[12])` (0x3cd590): the reflection
+/// coefficients to the 12 LPC taps by the step-up recursion the old body runs, in its order of
+/// operations (each product and sum rounded as `mul.s`/`sub.s`/`add.s` do). Its two 12-float
+/// working arrays were in its stack frame; here they are locals. The old body reads the taps it
+/// already stored back from `lpc`; each is written once and nothing else writes there, so the
+/// taps are kept in a local copy as well.
+pub fn utk_rc_to_lpc(c: &mut Cpu, rc: u32, lpc: u32) {
+    const LAST: usize = LPC_ORDER - 1;
+    let rc_at = |c: &mut Cpu, k: usize| rf(c, rc.wrapping_add(4 * k as u32));
+    // tmp[0] = 1, tmp[1..=LAST] = rc[0..LAST]; w[t] is the step's value before the correction.
+    let mut tmp = [FpuF32::ZERO; LPC_ORDER];
+    for k in (0..LAST).rev() {
+        tmp[k + 1] = rc_at(c, k);
+    }
+    tmp[0] = FpuF32::ONE;
+    let mut w = [FpuF32::ZERO; LPC_ORDER];
+    let mut a = [FpuF32::ZERO; LPC_ORDER];
+    for t in 0..LPC_ORDER {
+        let mut acc = -rc_at(c, LAST) * tmp[LAST];
+        for k in (0..LAST).rev() {
+            let r = rc_at(c, k);
+            acc = acc - r * tmp[k];
+            tmp[k + 1] = r * acc + tmp[k];
+        }
+        tmp[0] = acc;
+        w[t] = acc;
+        for j in 0..t {
+            acc = acc - a[j] * w[t - 1 - j];
+        }
+        a[t] = acc;
+        wf(c, lpc.wrapping_add(4 * t as u32), acc);
+    }
+}
+
+/// `void SND_UtkSynthesize(Utk *u, int index, int blocks)` (0x3cd690, `filter`): the frame's
+/// reflection coefficients to LPC taps (in a 12-float block below `sp`, where the old body kept
+/// them in its frame), then the synthesis filter over `blocks` blocks of `data[index..]` with the
+/// filter history.
+pub fn utk_synthesize(c: &mut Cpu, u: u32, index: u32, blocks: u32) -> R<()> {
+    scratch(c, 4 * LPC_ORDER as u32, |c, lpc| {
+        gcall(c, UTK_RC_TO_LPC, [u.wrapping_add(utk::COEFF), lpc])?;
+        let x = u.wrapping_add(index << 2).wrapping_add(utk::DATA);
+        gcall(
+            c,
+            UTK_LPC_FILTER,
+            [blocks, lpc, u.wrapping_add(utk::OUTPUT), x],
+        )?;
+        Ok(())
+    })
+}
+
+/// The one-shot `DecUtk` (`SND_DecUtk_DecodeMem`'s object, not the `DU_*` stream layout): the
+/// sound's length in samples, the samples handed out so far, the MicroTalk decoder.
+const DM_END: u32 = 0x1c;
+const DM_POS: u32 = 0x20;
+const DM_DECODER: u32 = 0x28;
+
+/// `int SND_DecUtk_DecodeMem(DecUtk *d, int n, int, float *out)` (0x3c9360,
+/// `SFILTER_unpackmtf`): decode up to `n` samples of a one-shot MicroTalk sound to `out` and zero
+/// the rest of the request when the sound ends inside it. Returns 1, or -1 once the whole sound
+/// was handed out before the call.
+pub fn dec_utk_decode_mem(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
+    if rw(c, d.wrapping_add(DM_POS)) >= rw(c, d.wrapping_add(DM_END)) {
+        return Ok(u32::MAX);
+    }
+    scratch(c, 0x10, |c, cursor| {
+        ww(c, cursor, out);
+        let decoder = rw(c, d.wrapping_add(DM_DECODER));
+        let k = gcall(c, UTK_DECODE, [decoder, cursor, n])?;
+        let at = rw(c, cursor).wrapping_add(k << 2);
+        let pos = rw(c, d.wrapping_add(DM_POS)).wrapping_add(k);
+        ww(c, d.wrapping_add(DM_POS), pos);
+        ww(c, cursor, at);
+        if (k as i32) < (n as i32) {
+            mem_zero(c, at, n.wrapping_sub(k));
+        }
+        Ok(1)
+    })
+}
+
+/// The decoders' `memcpy`: `words` sample words forward from `src` to `dst` (the old bodies
+/// called newlib's `memcpy` with `4 * words` bytes between float buffers; they never overlap
+/// here: a decoder's own state to the caller's output).
+fn mem_copy(c: &mut Cpu, dst: u32, src: u32, words: u32) {
+    for i in 0..words {
+        let w = rw(c, src.wrapping_add(4 * i));
+        ww(c, dst.wrapping_add(4 * i), w);
+    }
+}
+
+/// The decoders' `memset(dst, 0, 4 * words)` over a float buffer.
+fn mem_zero(c: &mut Cpu, dst: u32, words: u32) {
+    for i in 0..words {
+        ww(c, dst.wrapping_add(4 * i), 0);
+    }
+}
+
 /// `void SND_UtkDecodeExcitation(Utk *st, int voiced, float *out, int stride)` (0x3cd2b0,
 /// `readsamples`): decode the 108-sample excitation of a subframe into every `stride`-th sample
 /// of `out`.
@@ -721,7 +880,7 @@ pub fn utk_decode(c: &mut Cpu, u: u32, dst_pp: u32, n: u32) -> R<u32> {
             let bytes = (take as u32) << 2;
             let src = u.wrapping_add(utk::DATA).wrapping_add(first << 2);
             todo = todo.wrapping_sub(take);
-            gcall(c, MEMCPY, [dst, src, bytes])?;
+            mem_copy(c, dst, src, take as u32);
             let dst = rw(c, u.wrapping_add(utk::DST)).wrapping_add(bytes);
             let avail = rw(c, u.wrapping_add(utk::BUFFRAMES)).wrapping_sub(take as u32);
             ww(c, u.wrapping_add(utk::DST), dst);
@@ -1056,7 +1215,7 @@ pub fn dec_eaxa_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
                     } else {
                         if n > 0 && rw(c, at(DX_UNRELEASED)) != 0 {
                             let dst = rw(c, cursor);
-                            gcall(c, MEMSET, [dst, 0, (n as u32) << 2])?;
+                            mem_zero(c, dst, n as u32);
                         }
                         n = 0;
                     }
@@ -1436,7 +1595,7 @@ pub fn dec_utk_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
             if block == 0 {
                 if n > 0 && rw(c, at(DS_PREV)) != 0 {
                     let dst = rw(c, cursor);
-                    gcall(c, MEMSET, [dst, 0, (n as u32) << 2])?;
+                    mem_zero(c, dst, n as u32);
                 }
                 ww(c, at(DS_TOTAL), 0);
                 n = 0;
@@ -1574,7 +1733,7 @@ pub fn dec_pcm16_decode_mem(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
         gcall(c, PCM16_TO_FLOAT, [first, samples, buf])?;
     }
     let rest = n.wrapping_sub(first);
-    gcall(c, MEMSET, [buf.wrapping_add(first << 2), 0, rest << 2])?;
+    mem_zero(c, buf.wrapping_add(first << 2), rest << 2);
     Ok(1)
 }
 
@@ -1612,6 +1771,39 @@ fn a_utk_decode_excitation(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = utk_decode_excitation(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     done_void(c, ra, r);
+}
+
+fn a_utk_read_bits(c: &mut Cpu) {
+    let v = utk_read_bits(c, arg(c, 0), arg(c, 1));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_utk_skip_bits(c: &mut Cpu) {
+    utk_skip_bits(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_utk_interpolate(c: &mut Cpu) {
+    utk_interpolate(c, arg(c, 0));
+    ret(c);
+}
+
+fn a_utk_rc_to_lpc(c: &mut Cpu) {
+    utk_rc_to_lpc(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_utk_synthesize(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = utk_synthesize(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_dec_utk_decode_mem(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dec_utk_decode_mem(c, arg(c, 0), arg(c, 1), arg(c, 3));
+    done(c, ra, r);
 }
 
 fn a_utk_set_mode(c: &mut Cpu) {
@@ -2045,7 +2237,7 @@ pub fn dec_pcm16_decode_stream(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> 
                     ww(c, at(PS_SAMPLE), block);
                     if block == 0 {
                         if rw(c, at(PS_HANDED)) != 0 {
-                            gcall(c, MEMSET, [buf, 0, (n as u32) << 2])?;
+                            mem_zero(c, buf, (n as u32) << 2);
                         }
                         break;
                     }
@@ -2102,7 +2294,7 @@ pub fn dec_eaxa_decode_mem(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
         ww(c, s, zero_from);
         if got < n as i32 {
             let rest = (n as i32).wrapping_sub(got);
-            gcall(c, MEMSET, [zero_from, 0, (rest as u32) << 2])?;
+            mem_zero(c, zero_from, (rest as u32) << 2);
             return Ok(got.wrapping_add(rest) as u32);
         }
         Ok(got as u32)
@@ -2385,6 +2577,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x003c_e0d8, a_utk_set_mode, "SND_UtkSetMode"),
     (0x003c_e410, a_utk_lpc_filter, "SND_UtkLpcFilter"),
+    (0x003c_d1f8, a_utk_read_bits, "SND_UtkReadBits"),
+    (0x003c_d260, a_utk_skip_bits, "SND_UtkSkipBits"),
+    (0x003c_d518, a_utk_interpolate, "SND_UtkInterpolate"),
+    (0x003c_d590, a_utk_rc_to_lpc, "SND_UtkRcToLpc"),
+    (0x003c_d690, a_utk_synthesize, "SND_UtkSynthesize"),
+    (0x003c_9360, a_dec_utk_decode_mem, "SND_DecUtk_DecodeMem"),
     (0x003c_d878, a_utk_decode_frame, "SND_UtkDecodeFrame"),
     (0x003c_de68, a_utk_decode, "SND_UtkDecode"),
     (0x003c_9520, a_dec_utk_decode_loop, "SND_DecUtk_DecodeLoop"),
@@ -2660,6 +2858,38 @@ mod tests {
         h!(s14, OVERRIDE_003CD878, fake_utk_decode_frame);
     }
 
+    /// newlib's `memcpy` and `memset`, which the old bodies called and the native decoders do
+    /// without ([`mem_copy`], [`mem_zero`]): what they did shows in RAM, which is compared.
+    const MEMCPY: u32 = 0x0041_605c;
+    const MEMSET: u32 = 0x0041_6210;
+
+    fn copy_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            MEMCPY | MEMSET => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    /// Where the wrapped bodies leave their 64-bit `v0` (the boundary oracle compares RAM, not
+    /// registers; all 64 bits, so a wrong sign extension shows).
+    const RET_AT: u32 = DATA + 0x7e00;
+
+    /// Wrap a body (old or typed) so that its `v0` lands in RAM.
+    macro_rules! with_v0 {
+        ($old:ident, $oldf:expr, $typed:ident, $typedf:expr) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RET_AT, v);
+            }
+            fn $typed(c: &mut Cpu) {
+                ($typedf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RET_AT, v);
+            }
+        };
+    }
+
     /// Boundary run: a scrambled machine with the game image at `entry` (the generated twin
     /// needs `pc`), then `fix`.
     fn run(
@@ -2680,7 +2910,7 @@ mod tests {
                 c.pc = entry;
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            copy_map,
             &[],
         );
     }
@@ -2964,6 +3194,142 @@ mod tests {
 
     // --- UTK: filter, excitation, frame. -------------------------------------------------
 
+    /// A bit reader over random input: bit counts on both sides of the refill, a random shift
+    /// register, and a width 0..=9 (`UTK_BIT_MASKS` has ten entries; the table after it is not
+    /// masks, and the decoder reads at most 8 bits).
+    fn reader(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        bytes(c, r, IN, 0x100);
+        word(c, READER + utk::DATAPTR, IN + r.next_u32() % 64);
+        word(c, READER + utk::SHIFTREG, r.next_u32());
+        word(c, READER + utk::BITCOUNT, 8 + r.next_u32() % 25);
+        args(c, &[READER, seed % 10]);
+    }
+
+    /// `SND_UtkReadBits` / `SND_UtkSkipBits` over [`reader`]'s states.
+    #[test]
+    fn utk_read_bits_boundary() {
+        with_v0!(o, ssx3_ee::s14::f_003cd1f8__generated, t, a_utk_read_bits);
+        run(o, t, 0x003c_d1f8, SEEDS * 3, &reader);
+    }
+
+    #[test]
+    fn utk_skip_bits_boundary() {
+        run(
+            ssx3_ee::s14::f_003cd260__generated,
+            a_utk_skip_bits,
+            0x003c_d260,
+            SEEDS * 3,
+            &reader,
+        );
+    }
+
+    /// `SND_UtkInterpolate`: sample-range floats, and edge patterns (zeros, denormals, the
+    /// largest values, NaN/inf bit patterns).
+    #[test]
+    fn utk_interpolate_boundary() {
+        run(
+            ssx3_ee::s14::f_003cd518__generated,
+            a_utk_interpolate,
+            0x003c_d518,
+            SEEDS,
+            &|c, r, seed| {
+                let p = ARR + 0x40;
+                if seed % 2 == 0 {
+                    floats(c, r, p - 0x20, 0x100, 30000.0);
+                } else {
+                    edge_floats(c, r, p - 0x20, 0x100);
+                }
+                args(c, &[p]);
+            },
+        );
+    }
+
+    /// `SND_UtkRcToLpc`: coefficients in the quantiser's range (below 1 in magnitude), and edge
+    /// patterns; the output starts as garbage (the recursion reads back what it wrote).
+    #[test]
+    fn utk_rc_to_lpc_boundary() {
+        run(
+            ssx3_ee::s14::f_003cd590__generated,
+            a_utk_rc_to_lpc,
+            0x003c_d590,
+            SEEDS * 2,
+            &|c, r, seed| {
+                if seed % 2 == 0 {
+                    floats(c, r, ARR, 12, 0.99);
+                } else {
+                    edge_floats(c, r, ARR, 12);
+                }
+                edge_floats(c, r, ARR + 0x100, 12);
+                args(c, &[ARR, ARR + 0x100]);
+            },
+        );
+    }
+
+    /// `SND_UtkSynthesize`: the real `SND_UtkRcToLpc` and `SND_UtkLpcFilter` run; every
+    /// subframe offset the decoder uses and past it, 0..4 blocks.
+    #[test]
+    fn utk_synthesize_boundary() {
+        run(
+            ssx3_ee::s14::f_003cd690__generated,
+            a_utk_synthesize,
+            0x003c_d690,
+            HEAVY,
+            &|c, r, seed| {
+                utk_obj(c, r, U, IN);
+                args(c, &[U, (seed * 7) % 64, seed % 5]);
+            },
+        );
+    }
+
+    /// `SND_DecUtk_DecodeMem`: already at the end (-1), a full decode, a short one (the rest
+    /// cleared: the old body's `memset`), nothing decoded, and a negative decode result;
+    /// requests 0..255.
+    #[test]
+    fn dec_utk_decode_mem_boundary() {
+        with_v0!(
+            o,
+            ssx3_ee::s14::f_003c9360__generated,
+            t,
+            a_dec_utk_decode_mem
+        );
+        run(o, t, 0x003c_9360, SEEDS * 2, &|c, r, seed| {
+            word(c, GATE, MAGIC);
+            word(c, CALLS_DECODE, 0);
+            bytes(c, r, OBJ, 0x40);
+            let n = r.next_u32() % 0x100;
+            let ended = seed % 5 == 0;
+            word(
+                c,
+                OBJ + DM_END,
+                if ended {
+                    0x100
+                } else {
+                    0x1000 + r.next_u32() % 0x100
+                },
+            );
+            word(
+                c,
+                OBJ + DM_POS,
+                if ended {
+                    0x100 + r.next_u32() % 4
+                } else {
+                    r.next_u32() % 0x1000
+                },
+            );
+            word(c, OBJ + DM_DECODER, U);
+            let k = match seed % 4 {
+                0 => n,
+                1 => r.next_u32() % (n + 1),
+                2 => 0,
+                _ => 0xffff_ffff,
+            };
+            word(c, SCRIPT, k);
+            floats(c, r, OUT - 0x10, 0x120, 1.0);
+            let junk = r.next_u32();
+            args(c, &[OBJ, n, junk, OUT]);
+        });
+    }
+
     /// One to three blocks, and the counts below one (one block still runs); finite and edge
     /// floats.
     #[test]
@@ -3192,30 +3558,13 @@ mod tests {
 
     // --- Second list: decoder objects, allocator hooks, PCM16. ----------------------------
 
-    /// Where the wrapped bodies leave their 64-bit `v0` (the boundary oracle compares RAM, not
-    /// registers), the second gate (the stream tests fake only the popping, releasing and
-    /// decoding calls: the state calls run for real, so the states built for them are
-    /// compared through the decoder object) and the scripted "last block" answers.
-    const RET_AT: u32 = DATA + 0x7e00;
+    /// The second gate (the stream tests fake only the popping, releasing and decoding calls:
+    /// the state calls run for real, so the states built for them are compared through the
+    /// decoder object) and the scripted "last block" answers.
     const GATE2: u32 = GATE + 0x20;
     const MAGIC2: u32 = 0x5dec_0d02;
     const SCRIPT_LAST: u32 = GATE + 0xc0;
 
-    /// Wrap a body (old or typed) so that its `v0` lands in RAM.
-    macro_rules! with_v0 {
-        ($old:ident, $oldf:expr, $typed:ident, $typedf:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RET_AT, v);
-            }
-            fn $typed(c: &mut Cpu) {
-                ($typedf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RET_AT, v);
-            }
-        };
-    }
     with_v0!(
         old_utk_reset,
         ssx3_ee::s14::f_003cddb8__generated,
