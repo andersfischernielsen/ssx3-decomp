@@ -777,8 +777,9 @@ fn menu_box(spread: f32, squeeze: f32, width: f32) -> Option<(f32, f32)> {
     }
 }
 
-/// Horizontal bands in a menu's gap fill (the gradient from its top
-/// colour to its bottom one, a band at a time).
+/// Horizontal bands in a menu's gap fill between one of its stops and
+/// the next (the gradient from one's colours to the other's, a
+/// band at a time).
 const FILL_BANDS: usize = 8;
 
 /// How far (px) the gap fill runs under the layout box: the
@@ -786,10 +787,16 @@ const FILL_BANDS: usize = 8;
 /// showed between fill and art at 21:9.
 const FILL_OVERLAP: f32 = 1.0;
 
+/// How far (px) past the window's edge the fill's edge colour runs, as a
+/// strip of its own: a fill ending at the window's edge left its last
+/// columns as the last frame drew them, a line down the edge at 21:9.
+const FILL_OUTSIDE: f32 = 4.0;
+
 /// Draw a menu's gap fill on `gs` (the frame begun, after its clear): the
 /// side right of the layout box (`right`, frame px), a gradient from the
-/// box's edge (`seam`) to the window's (`edge`) and from top to bottom, as
-/// one untextured batch. (Left of the box the menu's backdrop goes on.)
+/// box's edge (`seam`) to the window's (`edge`) and down from stop to stop,
+/// then the edge colour on past the window's edge, as one untextured batch.
+/// (Left of the box the menu's backdrop goes on.)
 fn menu_fill(gs: &mut gs::Gs, fill: &ssx3_render::direct::Fill, right: f32) {
     let (w, h) = (gs.size.0 as f32, gs.size.1 as f32);
     let mix = |c: [[u8; 3]; 2], t: f32| -> [f32; 3] {
@@ -802,26 +809,42 @@ fn menu_fill(gs: &mut gs::Gs, fill: &ssx3_render::direct::Fill, right: f32) {
         stq: [0.0, 0.0, 1.0, 0.0],
     };
     let first = gs.verts.len() as u32;
-    let (side, x0, x1) = (&fill.right, right - FILL_OVERLAP, w);
-    for band in 0..FILL_BANDS {
-        let (t0, t1) = (
-            band as f32 / FILL_BANDS as f32,
-            (band + 1) as f32 / FILL_BANDS as f32,
-        );
-        let (y0, y1) = (h * t0, h * t1);
-        let (seam, edge) = (
-            (mix(side.seam, t0), mix(side.seam, t1)),
-            (mix(side.edge, t0), mix(side.edge, t1)),
-        );
-        gs.verts.extend([
-            vtx(x0, y0, seam.0),
-            vtx(x1, y0, edge.0),
-            vtx(x1, y1, edge.1),
-            vtx(x0, y0, seam.0),
-            vtx(x1, y1, edge.1),
-            vtx(x0, y1, seam.1),
-        ]);
+    let mut outside = Vec::new();
+    let (x0, x1) = (right - FILL_OVERLAP, w);
+    for pair in fill.right.stops.windows(2) {
+        let (top, bottom) = (&pair[0], &pair[1]);
+        let (seam, edge) = ([top.seam, bottom.seam], [top.edge, bottom.edge]);
+        for band in 0..FILL_BANDS {
+            let (t0, t1) = (
+                band as f32 / FILL_BANDS as f32,
+                (band + 1) as f32 / FILL_BANDS as f32,
+            );
+            let at = |t: f32| h * (top.y + (bottom.y - top.y) * t);
+            let (y0, y1) = (at(t0), at(t1));
+            let (seam, edge) = (
+                (mix(seam, t0), mix(seam, t1)),
+                (mix(edge, t0), mix(edge, t1)),
+            );
+            gs.verts.extend([
+                vtx(x0, y0, seam.0),
+                vtx(x1, y0, edge.0),
+                vtx(x1, y1, edge.1),
+                vtx(x0, y0, seam.0),
+                vtx(x1, y1, edge.1),
+                vtx(x0, y1, seam.1),
+            ]);
+            let (o0, o1) = (x1, x1 + FILL_OUTSIDE);
+            outside.extend([
+                vtx(o0, y0, edge.0),
+                vtx(o1, y0, edge.0),
+                vtx(o1, y1, edge.1),
+                vtx(o0, y0, edge.0),
+                vtx(o1, y1, edge.1),
+                vtx(o0, y1, edge.1),
+            ]);
+        }
     }
+    gs.verts.extend(outside);
     let scissor = (((w as u64) - 1) << 16) | (((h as u64) - 1) << 48);
     gs.batches.push(gs::Batch {
         state: gs::DrawState {
@@ -3830,33 +3853,74 @@ mod tests {
 
     #[test]
     fn menu_fill_is_one_batch_of_a_gradient_right_of_the_box() {
-        use ssx3_render::direct::{Fill, FillSide};
+        use ssx3_render::direct::{Fill, FillSide, FillStop};
+        const fn stop(y: f32, seam: [u8; 3], edge: [u8; 3]) -> FillStop {
+            FillStop { y, seam, edge }
+        }
+        const RIGHT: &[FillStop] = &[
+            stop(0.0, [100, 0, 0], [10, 10, 10]),
+            stop(1.0, [0, 100, 0], [30, 30, 30]),
+        ];
+        const KNEE: &[FillStop] = &[
+            stop(0.0, [100, 100, 100], [90, 90, 90]),
+            stop(0.25, [100, 100, 100], [90, 90, 90]),
+            stop(1.0, [255, 255, 255], [230, 230, 230]),
+        ];
         let mut gs = gs::Gs::default();
         gs.begin((640, 448), 0x20, 0x80);
-        let fill = Fill {
-            right: FillSide {
-                seam: [[100, 0, 0], [0, 100, 0]],
-                edge: [[10, 10, 10], [30, 30, 30]],
+        menu_fill(
+            &mut gs,
+            &Fill {
+                right: FillSide { stops: RIGHT },
             },
-        };
-        menu_fill(&mut gs, &fill, 590.0);
+            590.0,
+        );
         assert_eq!(gs.batches.len(), 1);
         let b = &gs.batches[0];
-        assert_eq!((b.first, b.count), (0, (FILL_BANDS * 6) as u32));
+        assert_eq!((b.first, b.count), (0, (2 * FILL_BANDS * 6) as u32));
         assert_eq!((b.state.target, b.state.tex), (0x20, None));
-        let at = |i: usize| {
+        let at = |gs: &gs::Gs, i: usize| {
             let v = &gs.verts[i];
             (v.pos[0], v.pos[1], [v.col[0], v.col[1], v.col[2]])
         };
         // From 1 px under the box to the window's edge, seam colour at the
         // box, edge colour at the window, top to bottom.
-        assert_eq!(at(0), (589.0, 0.0, [100.0, 0.0, 0.0]));
-        assert_eq!(at(1), (640.0, 0.0, [10.0, 10.0, 10.0]));
+        assert_eq!(at(&gs, 0), (589.0, 0.0, [100.0, 0.0, 0.0]));
+        assert_eq!(at(&gs, 1), (640.0, 0.0, [10.0, 10.0, 10.0]));
         let last = 6 * FILL_BANDS - 1;
-        assert_eq!(at(last), (589.0, 448.0, [0.0, 100.0, 0.0]));
-        assert_eq!(at(last - 3), (640.0, 448.0, [30.0, 30.0, 30.0]));
+        assert_eq!(at(&gs, last), (589.0, 448.0, [0.0, 100.0, 0.0]));
+        assert_eq!(at(&gs, last - 3), (640.0, 448.0, [30.0, 30.0, 30.0]));
         // Half way down: half way between the top and bottom colours.
-        assert_eq!(at(6 * FILL_BANDS / 2), (589.0, 224.0, [50.0, 50.0, 0.0]));
+        assert_eq!(
+            at(&gs, 6 * FILL_BANDS / 2),
+            (589.0, 224.0, [50.0, 50.0, 0.0])
+        );
+        // Then the edge colour past the window's edge.
+        let outside = 6 * FILL_BANDS;
+        assert_eq!(at(&gs, outside), (640.0, 0.0, [10.0, 10.0, 10.0]));
+        assert_eq!(
+            at(&gs, outside + 1),
+            (640.0 + FILL_OUTSIDE, 0.0, [10.0, 10.0, 10.0])
+        );
+        // A stop between: flat to a quarter of the way down, then to
+        // white; the bands run from stop to stop.
+        let mut gs = gs::Gs::default();
+        gs.begin((640, 448), 0x20, 0x80);
+        menu_fill(
+            &mut gs,
+            &Fill {
+                right: FillSide { stops: KNEE },
+            },
+            590.0,
+        );
+        let fills = 2 * 6 * FILL_BANDS;
+        assert_eq!(gs.verts.len(), 2 * fills);
+        assert_eq!(at(&gs, 0), (589.0, 0.0, [100.0; 3]));
+        assert_eq!(at(&gs, 6 * FILL_BANDS - 1).1, 112.0);
+        assert_eq!(at(&gs, 6 * FILL_BANDS - 2), (640.0, 112.0, [90.0; 3]));
+        assert_eq!(at(&gs, 6 * FILL_BANDS), (589.0, 112.0, [100.0; 3]));
+        assert_eq!(at(&gs, fills - 1).1, 448.0);
+        assert_eq!(at(&gs, fills - 2), (640.0, 448.0, [230.0; 3]));
     }
 
     #[test]
