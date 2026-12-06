@@ -27,6 +27,9 @@ pub struct Dbg {
     /// `SSX3_GFX_VUCHECK=1`: compare the parallel VU1 calls with a
     /// sequential run.
     pub vucheck: bool,
+    /// `SSX3_GFX_KEYED=0`: no keyed pipelines (`draw::FragKey`): every draw
+    /// takes the generic one.
+    pub no_keyed: bool,
 }
 
 pub fn get() -> &'static Dbg {
@@ -80,6 +83,7 @@ pub fn get() -> &'static Dbg {
             texlog: var("SSX3_GFX_TEXLOG").and_then(|v| v.parse().ok()),
             planlog: var("SSX3_GFX_PLANLOG").and_then(|v| u64::from_str_radix(&v, 16).ok()),
             vucheck: var("SSX3_GFX_VUCHECK").is_some(),
+            no_keyed: var("SSX3_GFX_KEYED").is_some_and(|v| v == "0"),
         }
     })
 }
