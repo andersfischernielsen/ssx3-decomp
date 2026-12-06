@@ -33,15 +33,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-  
+
       - name: Python tools
         run: python3 -m py_compile tools/*.py
 
+      - name: Standalone mutation tool
+        run: cargo check --locked --manifest-path tools/mutant-spans/Cargo.toml
+
       - name: Test
         run: >
-          cargo test
+          cargo test --locked --features ssx3-gfx/emu-gs
           -p ssx3-ee-rt -p ssx3-recomp -p ssx3-vu -p ssx3-ps2 -p ssx3-iop -p ssx3-core
-          -p ssx3-mc -p ssx3-mpeg -p ssx3-snd -p ssx3-gfx
+          -p ssx3-mc -p ssx3-mpeg -p ssx3-snd -p ssx3-gfx -p ssx3-gs
           -p ssx3-plugin -p ssx3-plugin-hello -p ssx3-tools
 
   hand-written:
@@ -67,16 +70,15 @@ jobs:
       - name: No generated bodies in production code
         run: python3 tools/prod_generated.py --check
 
-      - name: Build ssx3-game and its tests
-        run: cargo test -p ssx3-game --lib --no-run
-
-      - name: Every function has a port
-        run: cargo test -p ssx3-game --lib every_function_has_a_port
+      # These tests don't call translated game code. The other game tests
+      # can be compiled with the skeleton but may need the real oracle to run.
+      - name: Game port coverage, menu layout and tick rate
+        run: >
+          cargo test --locked -p ssx3-game --lib --
+          every_function_has_a_port menu_layout::tests tick::tests
 
       - name: Build the binaries
-        run: cargo build -p ssx3 --bins
+        run: cargo build --locked -p ssx3 --bins
 
-      # Unit tests of the frontend that run no game code (the skeleton's
-      # bodies panic).
-      - name: Frontend tests
-        run: cargo test -p ssx3 --lib screenshot::tests
+      - name: Engine and frontend unit tests
+        run: cargo test --locked -p ssx3-engine -p ssx3 --lib
