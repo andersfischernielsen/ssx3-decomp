@@ -15,7 +15,7 @@ ssx3-mpeg = { path = "../ssx3-mpeg" }
 ssx3-snd = { path = "../ssx3-snd" }
 ssx3-render = { path = "../ssx3-render" }
 pollster = "1.0.1"
-wgpu = "30.0.1"
+wgpu = "31.0.0"
 # std::time on native; performance.now() in the browser.
 web-time = "1"
 

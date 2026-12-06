@@ -450,13 +450,19 @@ fn page_span(p: &Pages) -> Option<(u32, u32)> {
 /// Identity of a decoded texture level (see `plan_decodes`).
 type DecKey = ([u32; 3], [u32; 4], u32, u32);
 
+#[derive(Clone)]
+enum ReadbackSubmission {
+    Pending,
+    Submitted(Option<wgpu::SubmissionIndex>),
+}
+
 /// The latent readback buffer (see `GpuGs::latent_read`).
 struct Latent {
     buf: wgpu::Buffer,
     /// Set when the mapping of the last copy completed.
     ready: Arc<std::sync::atomic::AtomicBool>,
     /// The submission of the last copy, once submitted.
-    idx: Arc<std::sync::Mutex<Option<wgpu::SubmissionIndex>>>,
+    idx: Arc<std::sync::Mutex<ReadbackSubmission>>,
     /// Pages of the copy in flight or mapped.
     pending: Option<Pages>,
     /// Pages read this frame.
@@ -636,7 +642,7 @@ impl GpuGs {
             latent: Latent {
                 buf: mk("gs-latent", VRAM_BYTES, U::MAP_READ | U::COPY_DST),
                 ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                idx: Arc::new(std::sync::Mutex::new(None)),
+                idx: Arc::new(std::sync::Mutex::new(ReadbackSubmission::Pending)),
                 pending: None,
                 want: Pages::default(),
             },
@@ -1806,7 +1812,7 @@ impl GpuGs {
         let q = &self.ctx.queue;
         let idx = q.submit(std::iter::once(enc.finish()));
         if let Some(f) = self.after_submit_hook.take() {
-            f(&idx);
+            f(idx.clone());
         }
         if let (Some(p), true) = (&self.prof, passes > 0) {
             let slice = p.read.slice(0..passes as u64 * 16);
@@ -1850,7 +1856,7 @@ impl GpuGs {
             p.read.unmap();
         }
         self.after_submit();
-        self.inflight.push_back(idx);
+        self.inflight.extend(idx);
         while self.inflight.len() > MAX_INFLIGHT {
             let old = self.inflight.pop_front().expect("inflight");
             gpu_wait::wait(Site::GsInflightCap, || {
@@ -1899,10 +1905,10 @@ impl GpuGs {
             let ready = self.latent.ready.clone();
             ready.store(false, std::sync::atomic::Ordering::Release);
             let idx = self.latent.idx.clone();
-            *idx.lock().unwrap() = None;
+            *idx.lock().unwrap() = ReadbackSubmission::Pending;
             let buf = self.latent.buf.clone();
             self.after_submit_hook = Some(Box::new(move |i| {
-                *idx.lock().unwrap() = Some(i.clone());
+                *idx.lock().unwrap() = ReadbackSubmission::Submitted(i);
                 buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
                     ready.store(r.is_ok(), std::sync::atomic::Ordering::Release);
                 });
@@ -1948,14 +1954,14 @@ impl GpuGs {
             // Only that submission: not the drawing queued since.
             let t0 = web_time::Instant::now();
             let idx = loop {
-                if let Some(i) = self.latent.idx.lock().unwrap().clone() {
+                if let ReadbackSubmission::Submitted(i) = self.latent.idx.lock().unwrap().clone() {
                     break i;
                 }
                 std::thread::yield_now();
             };
             gpu_wait::wait(Site::GsLatentIdx, || {
                 let _ = self.ctx.device.poll(wgpu::PollType::Wait {
-                    submission_index: Some(idx),
+                    submission_index: idx,
                     timeout: None,
                 });
             });

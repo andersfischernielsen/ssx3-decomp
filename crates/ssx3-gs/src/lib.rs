@@ -183,6 +183,7 @@ impl GsRenderer {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let vram_view = vram_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
