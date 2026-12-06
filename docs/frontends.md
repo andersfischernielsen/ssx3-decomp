@@ -252,7 +252,7 @@ can run them elsewhere (helper workers) through `ssx3_engine::vu`:
 
 | Item | What it is |
 | --- | --- |
-| `set_offload(f: Offload, workers)` | Install the offload: `f` gets a frame's jobs (`Vec<Vec<u8>>`, one per chunk, split for `workers` at a time), starts them and returns a `Collect`, a function that waits for the results (bytes, in order). |
+| `set_offload(f: Offload, workers)` | Install the offload: `f` gets a frame's jobs (`Vec<Vec<u8>>`, one per chunk, split for `workers` at a time), starts them and returns a `Collect`, a function that waits for one result per job (bytes, in input order). |
 | `set_store(Box<dyn SharedStore + Send>)` | Optional: where the input replayed calls share (the same every frame) is kept, so jobs reference it instead of carrying it. `SharedStore::offset(key, bytes)` stores `bytes()` once and returns its offset, or `None` (the job carries it). |
 | `run_job(job, store) -> Vec<u8>` | Run one job; `store` is what the `SharedStore` holds (empty without one). |
 

@@ -3222,10 +3222,22 @@ impl VuPlan<'_> {
             Some((_, collect)) => collect(),
             None => (OFFLOAD.get().unwrap().0)(self.jobs())(),
         };
+        self.complete_offload(results);
+        true
+    }
+
+    fn complete_offload(&self, results: Vec<Vec<u8>>) {
+        assert_eq!(
+            results.len(),
+            self.done.len(),
+            "VU offload must return one result per chunk"
+        );
         for (j, r) in results.into_iter().enumerate() {
             *self.done[j].0.lock().unwrap() = Some(ssx3_render::vujob::decode(&r));
         }
-        true
+        // A rebuilt plan still has start images even when its jobs ran as prefetch.
+        self.next
+            .store(self.done.len(), std::sync::atomic::Ordering::Relaxed);
     }
 
     fn wait(&self, j: usize) -> VuChunk {
@@ -3860,6 +3872,62 @@ fn grow_buffer(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn prefetched_vu_results_are_not_recomputed() {
+        use ssx3_render::{vif::VuCall, vujob};
+
+        let call = |slot, value| VuCall {
+            entry: Some(0x40),
+            top: 0,
+            itop: 0,
+            input: vec![(slot, value)],
+            shared: None,
+            src: None,
+            native: false,
+            capture: None,
+        };
+        let first = call(0x392, 0x8000);
+        let second = call(0x392, 0x1_8000);
+        let hash = Some(ssx3_render::mat6::HASH);
+        let calls = [
+            vujob::JobItem::Call((0, &first, hash, None)),
+            vujob::JobItem::Call((1, &second, hash, None)),
+        ];
+        let initial = Box::new([7; vujob::MEM]);
+        let (_, after_first) = VuPlan::run(&calls[..1], initial.clone());
+        let (expected_out, expected_mem) = VuPlan::run(&calls, initial.clone());
+        assert_eq!(expected_out.len(), calls.len());
+        let results = [(&initial, &calls[..1]), (&after_first, &calls[1..])]
+            .map(|(mem, items)| vujob::run(&vujob::encode(mem, items), &[]));
+        let plan = VuPlan {
+            vu0: initial.clone(),
+            calls: calls.into(),
+            bounds: vec![0, 1],
+            starts: [&initial, &after_first]
+                .map(|mem| Mutex::new(Some(mem.clone())))
+                .into(),
+            done: (0..2).map(|_| Default::default()).collect(),
+            chunk_of: [(0, 0), (1, 1)].into_iter().collect(),
+            next: Default::default(),
+            threads: 1,
+        };
+
+        plan.complete_offload(results.into());
+        let mut receiver = VuReceiver::default();
+        for (event, output) in expected_out {
+            assert_eq!(receiver.take(&plan, event), Some(output));
+        }
+        let mut vu = initial;
+        receiver.finish(&plan, &mut vu);
+        assert!(vu == expected_mem, "prefetched VU memory was overwritten");
+        assert!(
+            plan.starts
+                .iter()
+                .all(|start| start.lock().unwrap().is_some()),
+            "the receiver reran a prefetched chunk"
+        );
+    }
 
     #[test]
     fn menu_fill_is_one_batch_of_a_gradient_right_of_the_box() {
