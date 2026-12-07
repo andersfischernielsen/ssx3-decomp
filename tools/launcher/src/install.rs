@@ -172,22 +172,32 @@ fn update_with(
         .read(true)
         .write(true)
         .open(home.join("build.lock"))?;
+    with_build_lock(lock, || {
+        let log = File::create(home.join("build.log"))?;
+        let slot = if installed(home)?.is_some_and(|i| !i.slot) {
+            "1"
+        } else {
+            "0"
+        };
+        let out = home.join(slot);
+        build(&out, &log)?;
+        ensure!(
+            bundle_path(&out).exists(),
+            "No game bundle found in {}",
+            out.display()
+        );
+        save(home, "installed", &format!("{slot} {tag}\n"))
+    })
+}
+
+fn with_build_lock(lock: File, build: impl FnOnce() -> Result<()>) -> Result<()> {
     lock.try_lock()
         .context("Another launcher may already be building")?;
-    let log = File::create(home.join("build.log"))?;
-    let slot = if installed(home)?.is_some_and(|i| !i.slot) {
-        "1"
-    } else {
-        "0"
-    };
-    let out = home.join(slot);
-    build(&out, &log)?;
-    ensure!(
-        bundle_path(&out).exists(),
-        "No game bundle found in {}",
-        out.display()
-    );
-    save(home, "installed", &format!("{slot} {tag}\n"))
+    let result = build();
+    // On Unix a concurrently forked child can still hold this file description until exec.
+    // Closing our descriptor alone would leave the next build locked out in that window.
+    lock.unlock().context("Releasing launcher build lock")?;
+    result
 }
 
 pub fn update(home: &Path, iso: &Path, tag: &str, mut show: impl FnMut(&[u8])) -> Result<()> {
@@ -228,6 +238,24 @@ pub fn play(home: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn build_lock_releases_even_if_a_descriptor_was_inherited() -> Result<()> {
+        let file = tempfile::NamedTempFile::new()?;
+        let lock = file.reopen()?;
+        let _inherited = lock.try_clone()?;
+        let next = file.reopen()?;
+        let result = with_build_lock(lock, || {
+            assert!(matches!(
+                next.try_lock(),
+                Err(std::fs::TryLockError::WouldBlock)
+            ));
+            bail!("build failed")
+        });
+        assert_eq!(result.unwrap_err().to_string(), "build failed");
+        with_build_lock(next, || Ok(()))
+    }
 
     #[test]
     fn full_log_still_drains_all_child_output() {
