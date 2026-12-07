@@ -1,0 +1,22 @@
+[package]
+name = "ssx3-launcher"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+flate2 = "1"
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "thread-pool", "x11", "wayland"] }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+tar = "0.4"
+tempfile = "3"
+ureq = { version = "3", features = ["json"] }
+webbrowser = "1"
+
+[profile.release]
+strip = true

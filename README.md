@@ -55,6 +55,33 @@ You need:
 
 Tested on macOS (Apple Silicon), Linux, and Windows.
 
+### Desktop launcher
+Download the standalone launcher (`SSX3-Launcher`) for your OS and CPU from [GitHub Releases](https://github.com/andersfischernielsen/ssx3-decomp/releases/latest).
+
+Extract the archive before opening it (on Windows, run the `.exe` directly).
+Install [stable Rust](https://rustup.rs/) and the platform build tools listed above (Linux/X11 needs `libxkbcommon-x11-0` on Debian/Ubuntu).
+
+The launcher shows the latest published release tag.
+Choose your own USA ISO, then click **Update and build** to download that tag's
+source archive and run `cargo bundle`.
+
+The build can take a while. **Play** runs the last successful bundle,
+even offline or without the ISO and toolchain.
+
+The launcher is not a game installer and does not download the disc.
+
+The builds, ISO path and `build.log` are under `ssx3-launcher` in
+- `~/Library/Application Support` (macOS)
+- `%LOCALAPPDATA%` (Windows)
+- `$XDG_DATA_HOME` (Linux, normally `~/.local/share`).
+
+Allow space for two bundles when updating: a failed rebuild does not replace the playable copy.
+
+To build just the launcher from source (no ISO needed), run
+`cargo build --locked --release --manifest-path tools/launcher/Cargo.toml`.
+
+### Manual setup
+
 ```sh
 git clone https://github.com/andersfischernielsen/ssx3-decomp.git
 cd ssx3-decomp

@@ -1,0 +1,230 @@
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::release;
+
+fn command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    // Finder does not load shell profiles; rustup normally lives here.
+    let mut paths: Vec<_> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    if let Some(home) = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|p| p.join(".cargo")))
+    {
+        paths.push(home.join("bin"));
+    }
+    if let Ok(path) = std::env::join_paths(paths) {
+        cmd.env("PATH", path);
+    }
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+fn output(cmd: &mut Command) -> Result<String> {
+    let p = cmd
+        .output()
+        .with_context(|| format!("Cannot run {}", cmd.get_program().to_string_lossy()))?;
+    ensure!(
+        p.status.success(),
+        "{}: {} ({})",
+        cmd.get_program().to_string_lossy(),
+        String::from_utf8_lossy(&p.stderr).trim(),
+        p.status
+    );
+    Ok(String::from_utf8(p.stdout)?.trim().to_owned())
+}
+
+pub fn missing_tools() -> Vec<&'static str> {
+    ["cargo", "rustc"]
+        .into_iter()
+        .filter(|p| output(command(p).arg("--version")).is_err())
+        .collect()
+}
+
+fn logged(cmd: &mut Command, log: &File) -> Result<()> {
+    writeln!(&*log, "+ {cmd:?}")?;
+    let status = cmd
+        .stdout(log.try_clone()?)
+        .stderr(log.try_clone()?)
+        .status()
+        .with_context(|| format!("Cannot start {}", cmd.get_program().to_string_lossy()))?;
+    ensure!(
+        status.success(),
+        "{} failed ({status})",
+        cmd.get_program().to_string_lossy()
+    );
+    Ok(())
+}
+
+fn read_optional(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("Cannot read {}", path.display())),
+    }
+}
+
+pub fn save(home: &Path, name: &str, content: &str) -> Result<()> {
+    fs::create_dir_all(home)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(home)?;
+    tmp.write_all(content.as_bytes())?;
+    tmp.persist(home.join(name))?;
+    Ok(())
+}
+
+pub fn disc(home: &Path) -> Result<PathBuf> {
+    Ok(read_optional(&home.join("disc-path"))?
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("SSX3_ISO").map(PathBuf::from))
+        .unwrap_or_else(|| home.join("SSX 3 (USA).iso")))
+}
+
+#[derive(Debug)]
+pub struct Install {
+    slot: bool,
+    pub revision: String,
+    pub bundle: PathBuf,
+}
+
+fn bundle_path(dir: &Path) -> PathBuf {
+    let arch = std::env::consts::ARCH;
+    dir.join(if cfg!(target_os = "macos") {
+        "SSX3.app".into()
+    } else if cfg!(windows) {
+        format!("ssx3-windows-{arch}.exe")
+    } else {
+        format!("ssx3-linux-{arch}")
+    })
+}
+
+pub fn installed(home: &Path) -> Result<Option<Install>> {
+    let Some(record) = read_optional(&home.join("installed"))? else {
+        return Ok(None);
+    };
+    let Some((slot @ ("0" | "1"), rev)) = record.trim_end().split_once(' ') else {
+        bail!(
+            "Invalid installation record: {}",
+            home.join("installed").display()
+        );
+    };
+    ensure!(
+        release::valid_tag(rev) || (rev.len() == 40 && rev.bytes().all(|c| c.is_ascii_hexdigit())),
+        "Invalid installed revision"
+    );
+    Ok(Some(Install {
+        slot: slot == "1",
+        revision: rev.to_owned(),
+        bundle: bundle_path(&home.join(slot)),
+    }))
+}
+
+fn update_with(
+    home: &Path,
+    iso: &Path,
+    tag: &str,
+    build: impl FnOnce(&Path, &File) -> Result<()>,
+) -> Result<()> {
+    ensure!(iso.is_file(), "Disc image not found: {}", iso.display());
+    fs::create_dir_all(home)?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(home.join("build.lock"))?;
+    lock.try_lock()
+        .context("Another launcher may already be building")?;
+    let log = File::create(home.join("build.log"))?;
+    let slot = if installed(home)?.is_some_and(|i| !i.slot) {
+        "1"
+    } else {
+        "0"
+    };
+    let out = home.join(slot);
+    writeln!(&log, "Building source release {tag}")?;
+    build(&out, &log)?;
+    ensure!(
+        bundle_path(&out).exists(),
+        "No game bundle found in {}",
+        out.display()
+    );
+    save(home, "installed", &format!("{slot} {tag}\n"))
+}
+
+pub fn update(home: &Path, iso: &Path, tag: &str) -> Result<()> {
+    let iso = std::path::absolute(iso)?;
+    update_with(home, &iso, tag, |out, log| {
+        let source = tempfile::tempdir_in(home)?;
+        let repo = release::download(tag, source.path()).context("Downloading release source")?;
+        logged(
+            command("cargo")
+                // ssx3-tools embeds its source directory; do not reuse it across archives.
+                .env("CARGO_TARGET_DIR", repo.join("target"))
+                .current_dir(repo)
+                .args(["bundle", "--iso"])
+                .arg(&iso)
+                .arg("--out")
+                .arg(out),
+            log,
+        )
+    })
+}
+
+pub fn play(home: &Path) -> Result<()> {
+    let game = installed(home)?.context("No built game yet")?.bundle;
+    if cfg!(target_os = "macos") {
+        output(Command::new("open").current_dir(home).arg(game))?;
+    } else {
+        Command::new(&game)
+            .current_dir(home)
+            .spawn()
+            .map_err(|e| anyhow!("Cannot open {}: {e}", game.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_publishes_only_a_successful_bundle() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path().join("player data");
+        let iso = tmp.path().join("my disc.iso");
+        let build = |out: &Path, _: &File| {
+            fs::create_dir_all(out)?;
+            fs::write(bundle_path(out), "playable")?;
+            Ok(())
+        };
+        assert!(update_with(&home, &iso, "v1.0.0", build).is_err());
+        File::create(&iso)?;
+        update_with(&home, &iso, "v1.0.0", build)?;
+        let old = installed(&home)?.unwrap();
+        assert_eq!(old.revision, "v1.0.0");
+        let failure = update_with(&home, &iso, "v1.0.1", |out, _| {
+            fs::create_dir_all(out)?;
+            fs::write(bundle_path(out), "partial")?;
+            bail!("failed build")
+        });
+        assert!(failure.is_err());
+        assert_eq!(installed(&home)?.unwrap().bundle, old.bundle);
+        assert_eq!(fs::read_to_string(&old.bundle)?, "playable");
+        update_with(&home, &iso, "v1.0.1", build)?;
+        let next = installed(&home)?.unwrap();
+        assert_ne!(next.slot, old.slot);
+        assert_eq!(next.revision, "v1.0.1");
+        fs::remove_file(iso)?;
+        assert!(installed(&home)?.unwrap().bundle.exists());
+        Ok(())
+    }
+}
