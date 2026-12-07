@@ -5,7 +5,7 @@ mod install;
 mod release;
 
 use iced::widget::{button, column, row, scrollable, text};
-use iced::{window, Element, Subscription, Task};
+use iced::{window, Element, Fill, Subscription, Task};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
@@ -62,6 +62,7 @@ impl Launcher {
             let mut log = build_log::BuildLog::default();
             log.append(b"Build started\nCompiling\nBundling\nBuild complete");
             state.log = Some(log);
+            state.latest = Some("v0.1.0".into());
             return (state, Task::none());
         }
         match install::disc(&state.home) {
@@ -119,14 +120,8 @@ impl Launcher {
                 self.phase = Phase::Idle;
                 self.status = match result {
                     Ok(tag) => {
-                        let label = if self.game.as_ref().is_some_and(|i| i.revision == tag) {
-                            "Up to date"
-                        } else {
-                            "New version available"
-                        };
-                        let message = format!("{label}: {tag}");
                         self.latest = Some(tag);
-                        message
+                        String::new()
                     }
                     Err(err) => format!("Update check failed: {err}"),
                 };
@@ -210,6 +205,16 @@ impl Launcher {
         Task::none()
     }
 
+    fn version_label(&self) -> Option<String> {
+        let tag = self.latest.as_ref()?;
+        let label = if self.game.as_ref().is_some_and(|i| &i.revision == tag) {
+            "Up to date"
+        } else {
+            "New version available"
+        };
+        Some(format!("{label}: {tag}"))
+    }
+
     fn view(&self) -> Element<'_, Message> {
         let idle = self.phase == Phase::Idle;
         let building = self.phase == Phase::Building;
@@ -231,21 +236,40 @@ impl Launcher {
                 button("Check again").on_press_maybe(idle.then_some(Message::Check))
             ]
             .spacing(8),
-            text(&self.status),
-            row![
-                button("Update and build").on_press_maybe(
-                    (idle && self.ready && self.latest.is_some() && self.iso.is_file())
-                        .then_some(Message::Build)
-                ),
-                button("Play")
-                    .on_press_maybe((!building && self.game.is_some()).then_some(Message::Play))
-            ]
-            .spacing(8),
         ];
+        if !self.status.is_empty() {
+            content = content.push(text(&self.status));
+        }
         if let Some(log) = &self.log {
             content = content.push(log.view());
         }
-        scrollable(content.spacing(12).padding(20)).into()
+        let mut update = column![].width(Fill).spacing(4);
+        if idle {
+            if let Some(label) = self.version_label() {
+                update = update.push(text(label).size(14).width(Fill).center());
+            }
+        }
+        let actions = row![
+            update.push(
+                button(text("Update and build").width(Fill).center())
+                    .width(Fill)
+                    .on_press_maybe(
+                        (idle && self.ready && self.latest.is_some() && self.iso.is_file())
+                            .then_some(Message::Build)
+                    )
+            ),
+            button(text("Play").width(Fill).center())
+                .width(Fill)
+                .on_press_maybe((!building && self.game.is_some()).then_some(Message::Play))
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::End);
+        column![scrollable(content.spacing(12)).height(Fill), actions]
+            .width(Fill)
+            .height(Fill)
+            .spacing(12)
+            .padding(20)
+            .into()
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -287,10 +311,14 @@ mod tests {
         let (mut launcher, _) = Launcher::new(PathBuf::new(), true);
         let tag = "v0.1.137";
         let _ = launcher.update(Message::Latest(Ok(tag.into())));
-        assert_eq!(launcher.status, "New version available: v0.1.137");
+        assert_eq!(
+            launcher.version_label().as_deref(),
+            Some("New version available: v0.1.137")
+        );
         assert_eq!(launcher.latest.as_deref(), Some(tag));
         let _ = launcher.update(Message::Check);
         let _ = launcher.update(Message::Latest(Err("offline".into())));
         assert!(launcher.latest.is_none());
+        assert!(launcher.version_label().is_none());
     }
 }
