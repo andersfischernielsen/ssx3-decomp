@@ -17,7 +17,8 @@
 //! right the renderer fills the side with the table's [`Fill`]. A screen
 //! without a table is not touched (the presenter shows it at 4:3).
 
-use ssx3_core::view::MenuAspect;
+use ssx3_core::view::{MenuAspect, Screen};
+use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::Cpu;
 use ssx3_render::direct::{self, Fill, FillSide, FillStop, Menu, XMap};
 use ssx3_render::frame::gm;
@@ -46,7 +47,7 @@ pub(crate) struct Part {
     open_left: bool,
 }
 
-/// Where a part's draws end at the left, after its map.
+/// Where a part's draws end, after its map: an endpoint clamp.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Floor {
     /// Where the map puts them.
@@ -54,6 +55,10 @@ enum Floor {
     /// Cut at a line that follows the left edge, drawn at this x at 4:3:
     /// nothing reaches past it.
     Pin(f32),
+    /// Cut at a line that follows the part's right end, drawn at this x at
+    /// 4:3: nothing reaches past it (vertices at or past the line collapse
+    /// onto it).
+    PinRight(f32),
     /// The vertices on the window's left edge (within half a unit) go
     /// [`BLEED`] past it, so no column at the edge is left uncovered. Only
     /// when the window's edge is the layout's (16:9 or narrower): past
@@ -87,6 +92,13 @@ impl Part {
     const fn pinned(self, x: f32) -> Self {
         Part {
             floor: Floor::Pin(x),
+            ..self
+        }
+    }
+
+    const fn pinned_right(self, x: f32) -> Self {
+        Part {
+            floor: Floor::PinRight(x),
             ..self
         }
     }
@@ -157,6 +169,10 @@ impl Part {
         match self.floor {
             Floor::Mapped => None,
             Floor::Pin(x) => Some((f32::NEG_INFINITY, x + at, x + at)),
+            Floor::PinRight(x) => {
+                let cut = x + edge * self.right;
+                Some((cut, f32::INFINITY, cut))
+            }
             Floor::Bleed if boxed && !self.open_left => None,
             Floor::Bleed => {
                 let at = LEFT * window;
@@ -353,7 +369,130 @@ const SETUP: &[Part] = &[
     Part::shift(0x09cb_b693, LEFT),
 ];
 
-// A gap fill's colours at height `y` down the window ([`FillStop`]).
+/// Equip Gear and Buy Gear (one state): main-menu style, the list box
+/// beside the frame follows half way with its bar stretched from the
+/// frame; the rider stays; money and outfit bars hug the right.
+const GEAR: &[Part] = &[
+    // The list box: its dark band (0..245, under the header group), the
+    // selection bar (0..244, from the frame to the dashed edge), category
+    // title, list, dashed edge, scroll arrows and bar, the lower dashed
+    // line (3..241), the item's picture.
+    Part::span(0x0892_2694, 0.0, 244.9, LEFT, -0.5),
+    Part::span(0x0000_06ec, 0.0, 244.0, LEFT, -0.5),
+    Part::shift(0x0eb7_b087, -0.5),
+    Part::shift(0x09e9_c4d3, -0.5),
+    Part::shift(0x0e75_f658, -0.5),
+    Part::shift(0x0d67_1fa5, -0.5),
+    Part::shift(0x0689_9ec0, -0.5),
+    Part::shift(0x099d_bbde, -0.5),
+    Part::span(0x0107_6492, 3.0, 241.0, LEFT, -0.5),
+    Part::shift(0x0696_3731, -0.5),
+    // The top dashed line (-33..525), the lower band.
+    Part::span(0x05c5_de78, -33.0, 525.0, LEFT, RIGHT),
+    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT).to_window_left(),
+    // Money ("You have", "Cost"), the outfit bars.
+    Part::shift(0x00b6_7793, RIGHT),
+    Part::shift(0x0665_1533, RIGHT),
+    // Title, description, and the description's banner (a part of its own
+    // here; under the frame group on the other screens): with the frame,
+    // the banner drawn whole past 16:9 as there. The button legend with
+    // the banner.
+    Part::shift(0x041d_1362, LEFT),
+    Part::shift(0x0c37_a134, LEFT),
+    Part::shift(0x0170_2662, LEFT).past_box(),
+    Part::shift(0x09cb_b693, LEFT),
+];
+
+/// Buy Attributes: the table (labels, arrows, bars, values) follows half
+/// way left with its dashed edge; the cost column half way right.
+const BUY_ATTRIBUTES: &[Part] = &[
+    Part::shift(0x08fe_2f35, -0.5),
+    Part::shift(0x0e75_f658, -0.5),
+    Part::shift(0x0883_c100, -0.5),
+    Part::shift(0x0838_6d40, -0.5),
+    Part::shift(0x061a_3f05, -0.5),
+    Part::shift(0x00cf_a1f3, -0.5),
+    Part::shift(0x0b6e_07a0, -0.5),
+    Part::shift(0x06a6_84d5, -0.5),
+    Part::shift(0x072c_cc33, -0.5),
+    Part::shift(0x0004_884b, -0.5),
+    Part::shift(0x0ccd_9549, -0.5),
+    // The selection bar (-4..465) and the dashed line (-98..381): from the
+    // frame to the table's right end.
+    Part::span(0x0000_06ec, -4.0, 465.0, LEFT, -0.5),
+    Part::span(0x05c5_de78, -98.0, 381.0, LEFT, -0.5),
+    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT).to_window_left(),
+    // The cost column, its header, the total.
+    Part::shift(0x0a67_e464, 0.5),
+    Part::shift(0x03fe_dc3c, 0.5),
+    Part::shift(0x0b20_dc25, 0.5),
+    Part::shift(0x0dde_b8a4, 0.5),
+    // Title, description; the button legend with the bottom banner.
+    Part::shift(0x035d_3a43, LEFT),
+    Part::shift(0x09ee_0c5e, LEFT),
+    Part::shift(0x09cb_b693, LEFT),
+];
+
+/// Where the playlist's top dotted rule ends (Music's selection bar ends
+/// with it): game-x, measured; a deliberate deviation from Stock.
+const PLAYLIST_RULE_END: f32 = 649.0;
+
+/// Music: the playlist (check boxes, list, its dashed lines) a quarter of
+/// the way right; the selection bar ends at the dashed line's right end
+/// ([`PLAYLIST_RULE_END`], where the playlist's top dotted rule ends)
+/// instead of running past the window's edge as in Stock: a deliberate
+/// deviation, so the bar matches the playlist.
+const MUSIC: &[Part] = &[
+    Part::shift(0x0005_3c55, 0.25),
+    Part::shift(0x0057_1cb4, 0.25),
+    Part::shift(0x0000_06ec, 0.25)
+        .past_box()
+        .pinned_right(PLAYLIST_RULE_END),
+    Part::shift(0x0e75_f658, 0.25),
+    Part::shift(0x05c5_de78, 0.25),
+    Part::span(0x007d_f0a5, -9.0, 652.0, LEFT, RIGHT).to_window_left(),
+    // Title, description; the button legend with the bottom banner.
+    Part::shift(0x0bee_acbf, LEFT),
+    Part::shift(0x0c37_a134, LEFT),
+    Part::shift(0x09cb_b693, LEFT),
+];
+
+/// Save Game: the slot list follows half way left, its bar and dashed
+/// line stretch to the right; the card's header box stretches with them.
+const SAVE_GAME: &[Part] = &[
+    // Slot numbers, names, the dashed edge, the slot's text.
+    Part::shift(0x0000_0031, -0.5),
+    Part::shift(0x0000_0032, -0.5),
+    Part::shift(0x0000_0033, -0.5),
+    Part::shift(0x0000_0034, -0.5),
+    Part::shift(0x0000_0035, -0.5),
+    Part::shift(0x0000_0036, -0.5),
+    Part::shift(0x0765_3c55, -0.5),
+    Part::shift(0x0e75_f658, -0.5),
+    Part::shift(0x0f06_f0f5, -0.5),
+    // The selection bar (63..596; it ends where Stock's does, short of
+    // the window's right edge) and the dashed line (63..501).
+    Part::span(0x0000_06ec, 63.0, 596.0, -0.5, RIGHT),
+    Part::span(0x05c5_de78, 63.0, 501.0, -0.5, RIGHT),
+    // The header box (92..534) and its label, at the box's centre.
+    Part::span(0x0837_6202, 92.0, 534.0, -0.5, RIGHT),
+    Part::shift(0x0545_8ef4, 0.25),
+    Part::shift(0x0007_b035, RIGHT),
+    // The right-hand "3" (under the frame group here), the screen's own
+    // backdrop (in place of the frame's; on to the window's left edge past
+    // 16:9 as that one).
+    Part::shift(0x0d27_e835, RIGHT),
+    Part::span(0x0af9_8a67, 0.0, 640.0, LEFT, RIGHT)
+        .bleed()
+        .to_window_left(),
+    // Title, description; the button legend with the bottom banner.
+    Part::shift(0x006a_fdc5, LEFT),
+    Part::shift(0x0220_6ce5, LEFT),
+    Part::shift(0x0069_acf4, LEFT),
+    Part::shift(0x0925_66f3, LEFT),
+];
+
+/// A gap fill's colours at height `y` down the window ([`FillStop`]).
 const fn stop(y: f32, seam: [u8; 3], edge: [u8; 3]) -> FillStop {
     FillStop { y, seam, edge }
 }
@@ -389,8 +528,9 @@ const FE_ORANGE_LODGE: Fill = Fill {
 // 2520x1080 and 2346x1080, at the window's edge 10 % darker (white's as
 // above).
 
-/// Beside the list on character select: the backdrop's blue
-/// (118,170,203) down past half way, then to white at the bottom.
+/// Beside the list on character select and the gear screens: the
+/// backdrop's blue (118,170,203) down past half way, then to white at the
+/// bottom.
 const BLUE_TO_WHITE: FillSide = FillSide {
     stops: &[
         stop(0.0, [0x76, 0xaa, 0xcb], [0x6a, 0x99, 0xb7]),
@@ -399,7 +539,7 @@ const BLUE_TO_WHITE: FillSide = FillSide {
     ],
 };
 
-/// Character select's.
+/// Character select's, and Equip/Buy Gear's.
 const FE_CHARACTER_SELECT: Fill = Fill {
     right: BLUE_TO_WHITE,
 };
@@ -410,6 +550,31 @@ const FE_SETUP: Fill = Fill {
         stops: &[
             stop(0.0, [0xf6, 0xfa, 0xfc], WHITE_EDGE),
             stop(1.0, [0xf6, 0xfa, 0xfc], WHITE_EDGE),
+        ],
+    },
+};
+
+/// Music's: at the right, the blue down to a sixth of the way, then to
+/// white.
+const FE_MUSIC: Fill = Fill {
+    right: FillSide {
+        stops: &[
+            stop(0.0, [0x76, 0xaa, 0xcb], [0x6a, 0x99, 0xb7]),
+            stop(0.177, [0x76, 0xaa, 0xcb], [0x6a, 0x99, 0xb7]),
+            stop(1.0, [0xf9, 0xfc, 0xfd], WHITE_EDGE),
+        ],
+    },
+};
+
+/// Save Game's: at the right, the blue down to half way, white from three
+/// quarters.
+const FE_SAVE_GAME: Fill = Fill {
+    right: FillSide {
+        stops: &[
+            stop(0.0, [0x76, 0xaa, 0xcb], [0x6a, 0x99, 0xb7]),
+            stop(0.5, [0x76, 0xaa, 0xcb], [0x6a, 0x99, 0xb7]),
+            stop(0.75, [0xff, 0xff, 0xff], WHITE_EDGE),
+            stop(1.0, [0xff, 0xff, 0xff], WHITE_EDGE),
         ],
     },
 };
@@ -457,10 +622,36 @@ const TEMPLATES: &[Template] = &[
         parts: &[SETUP, FRAME],
         fill: Some(FE_SETUP),
     },
+    // The lodge's sub-screens.
+    Template {
+        state: 0x0e,
+        parts: &[GEAR, FRAME],
+        fill: Some(FE_CHARACTER_SELECT),
+    },
+    Template {
+        state: 0x29,
+        parts: &[BUY_ATTRIBUTES, FRAME],
+        fill: Some(FE_ORANGE),
+    },
+    Template {
+        state: 0x10,
+        parts: &[MUSIC, FRAME],
+        fill: Some(FE_MUSIC),
+    },
+    Template {
+        state: 0x23,
+        parts: &[SAVE_GAME, FRAME],
+        fill: Some(FE_SAVE_GAME),
+    },
 ];
 
-fn template(state: u32) -> Option<&'static Template> {
-    TEMPLATES.iter().find(|t| t.state == state)
+/// The template for state id `state` while the game shows `screen()`. The
+/// tables are the front end's: over a race some of the ids name other
+/// screens (0x29 the pause menu's frame, 0x10 its Audio page). Only a
+/// popup (0x00) is the same on both.
+fn template(state: u32, screen: impl Fn() -> Screen) -> Option<&'static Template> {
+    let template = TEMPLATES.iter().find(|t| t.state == state)?;
+    (state == 0x00 || screen() == Screen::FrontEnd).then_some(template)
 }
 
 fn find(parts: &[&'static [Part]], id: u32) -> Option<&'static Part> {
@@ -524,7 +715,9 @@ pub(crate) fn state(c: &Cpu, state: u32) -> StateGuard {
         finished: false,
     };
     let id = c.bus.ram_u32(state.wrapping_add(crate::ui::ui_state::ID));
-    let Some(template) = template(id) else {
+    let gp = c.g[GP][0] as u32;
+    let screen = || ssx3_core::view::screen(|a| c.bus.ram_u32(a), gp);
+    let Some(template) = template(id, screen) else {
         return off;
     };
     let squeeze = ssx3_core::view::layout_squeeze();
@@ -614,6 +807,11 @@ mod tests {
     /// out: 106.67 units.
     const EDGE: f32 = 320.0 / 3.0;
 
+    /// The template for a state in the front end.
+    fn fe(state: u32) -> Option<&'static Template> {
+        template(state, || Screen::FrontEnd)
+    }
+
     fn at(p: &Part, edge: f32, x: f32) -> f32 {
         let (scale, offset) = p.map(edge);
         scale * x + offset
@@ -668,7 +866,7 @@ mod tests {
         // The select screens' selection bar: left end lands on the
         // dashed line's left end at full spread, right end unchanged; it
         // is cut at the dashed line at any spread.
-        let select = template(0x13).unwrap().parts;
+        let select = fe(0x13).unwrap().parts;
         let bar = find(select, 0x0000_76ec).unwrap();
         assert!((at(bar, EDGE, -55.0) - -61.7).abs() < 0.5);
         assert!((at(bar, EDGE, 240.0) - (240.0 + EDGE)).abs() < 1e-3);
@@ -682,7 +880,7 @@ mod tests {
         }
         // The frame and backdrop go a bleed past the window's left edge:
         // their ends drawn at x 0, not the "3" reaching past it (-15).
-        let main = template(0x02).unwrap().parts;
+        let main = fe(0x02).unwrap().parts;
         for id in [0x0a7f_2263, 0x07ac_4687] {
             let p = find(main, id).unwrap();
             let (from, cut, to) = p.floor(EDGE, EDGE).unwrap();
@@ -718,14 +916,18 @@ mod tests {
             (0x09, 0x0069_acf4),
             (0x0c, 0x0069_acf4),
             (0x28, 0x0069_acf4),
+            (0x0e, 0x09cb_b693),
+            (0x29, 0x09cb_b693),
+            (0x10, 0x09cb_b693),
+            (0x23, 0x0069_acf4),
         ] {
-            let parts = template(state).unwrap().parts;
+            let parts = fe(state).unwrap().parts;
             let banner = find(parts, 0x0a7f_2263).unwrap();
             assert_eq!(find(parts, legend).unwrap().map(EDGE), banner.map(EDGE));
         }
         // The title line's right end (drawn 296..520) meets the logo's
         // left end (520, shifted by the edge) at any spread.
-        let line = find(template(0x02).unwrap().parts, 0x00ac_d7a5).unwrap();
+        let line = find(fe(0x02).unwrap().parts, 0x00ac_d7a5).unwrap();
         assert!((at(line, EDGE, 520.0) - (520.0 + EDGE)).abs() < 1e-3);
         assert!((at(line, 40.0, 520.0) - 560.0).abs() < 1e-3);
     }
@@ -733,17 +935,17 @@ mod tests {
     #[test]
     fn which_states_have_tables() {
         // The main menu, peak/mode/event selection, the lodge, character
-        // select, setup and rider details.
-        for state in [0x02, 0x13, 0x27, 0x09, 0x0c, 0x28] {
-            assert!(template(state).is_some(), "{state:#x}");
+        // select, setup and rider details, the lodge's sub-screens.
+        for state in [0x02, 0x13, 0x27, 0x09, 0x0c, 0x28, 0x0e, 0x29, 0x10, 0x23] {
+            assert!(fe(state).is_some(), "{state:#x}");
         }
-        // The title, My Rules, the lodge's sub-screens: none.
-        for other in [0x01, 0x14, 0x0e, 0x29, 0x10, 0x23] {
-            assert!(template(other).is_none(), "{other:#x}");
+        // The title, My Rules: none.
+        for other in [0x01, 0x14] {
+            assert!(fe(other).is_none(), "{other:#x}");
         }
         // A popup's state (id 0, like the background states): its dim
         // covers the window, and it marks no screen of its own.
-        let popup = template(0x00).unwrap();
+        let popup = fe(0x00).unwrap();
         assert!(popup.fill.is_none());
         let dim = find(popup.parts, 0x0885_e124).unwrap();
         // At 32:9 the window's edge is 5 × the 16:9 edge out.
@@ -752,7 +954,7 @@ mod tests {
         assert_eq!(dim.map(0.0), (1.0, 0.0));
         // Selection's three pages are groups of one state: each has its
         // entry in that state's table.
-        let select = template(0x13).unwrap().parts;
+        let select = fe(0x13).unwrap().parts;
         for page in [0x0ba2_533b, 0x0328_a1dc, 0x0a3f_5134] {
             assert_eq!(find(select, page).map(|p| p.left), Some(RIGHT));
         }
@@ -761,14 +963,22 @@ mod tests {
             assert!(TEMPLATES[i + 1..].iter().all(|u| u.state != t.state));
         }
         // Past 16:9 every screen part stays in the layout box but the
-        // frame (its "3") and the lodge's lower band (its slanted end); the
-        // popup's dim covers the whole window. The backdrop's gradient,
-        // mountain and lower band go on to the window's left edge.
+        // frame (its "3"; the gear screens' banner, a part of its own
+        // there), the lodge's lower band (its slanted end) and music's
+        // selection bar (at the playlist rule's end); the popup's dim covers
+        // the whole window. The backdrop's gradient (save's own backdrop on
+        // save), mountain and lower band go on to the window's left edge.
         for t in TEMPLATES.iter().filter(|t| t.fill.is_some()) {
+            let past = |id: u32| match t.state {
+                0x27 => id == 0x007d_f0a5,
+                0x0e => id == 0x0170_2662,
+                0x10 => id == 0x0000_06ec,
+                _ => false,
+            };
             for p in t.parts.iter().flat_map(|l| l.iter()) {
-                let past = p.id == 0x0a7f_2263 || (t.state == 0x27 && p.id == 0x007d_f0a5);
+                let past = p.id == 0x0a7f_2263 || past(p.id);
                 assert_eq!(p.in_box(), !past, "{:#x} {:#x}", t.state, p.id);
-                let open = [0x07ac_4687, 0x08fd_646e, 0x007d_f0a5].contains(&p.id);
+                let open = [0x07ac_4687, 0x0af9_8a67, 0x08fd_646e, 0x007d_f0a5].contains(&p.id);
                 assert_eq!(p.open_left, open, "{:#x} {:#x}", t.state, p.id);
             }
         }
@@ -777,18 +987,14 @@ mod tests {
 
     #[test]
     fn a_screen_s_own_entry_comes_before_the_shared_one() {
-        let main = template(0x02).unwrap().parts;
+        let main = fe(0x02).unwrap().parts;
         // The list is the main menu's, the frame is shared.
         assert_eq!(find(main, 0x0005_3c55).map(|p| p.left), Some(-0.5));
         assert_eq!(find(main, 0x0a7f_2263).map(|p| p.left), Some(LEFT));
         assert_eq!(find(main, 0x1234_5678), None);
         // The same object id sits elsewhere on another screen: the dashed
         // edge is beside the panel on the main menu, the map on the others.
-        let side = |state: u32| {
-            find(template(state).unwrap().parts, 0x0e75_f658)
-                .unwrap()
-                .left
-        };
+        let side = |state: u32| find(fe(state).unwrap().parts, 0x0e75_f658).unwrap().left;
         assert_eq!(side(0x02), -0.5);
         assert_eq!(side(0x13), RIGHT);
         assert_eq!(side(0x27), RIGHT);
@@ -808,17 +1014,52 @@ mod tests {
 
     #[test]
     fn setup_and_rider_details_share_a_table_with_the_list_at_the_right() {
-        assert_eq!(template(0x0c).unwrap().parts, template(0x28).unwrap().parts);
-        let setup = template(0x0c).unwrap().parts;
+        assert_eq!(fe(0x0c).unwrap().parts, fe(0x28).unwrap().parts);
+        let setup = fe(0x0c).unwrap().parts;
         // List, bar and the right-hand "3" hug the right; title left.
         for id in [0x0005_3c55, 0x0000_06ec, 0x0d27_e835] {
             assert_eq!(find(setup, id).unwrap().map(EDGE), (1.0, EDGE));
         }
         assert_eq!(find(setup, 0x007b_0b25).unwrap().map(EDGE), (1.0, -EDGE));
         // Character select: the stats and the rider row half way right.
-        let select = template(0x09).unwrap().parts;
+        let select = fe(0x09).unwrap().parts;
         for id in [0x08f4_dda3, 0x0648_bf23, 0x0005_3c55] {
             assert_eq!(find(select, id).unwrap().map(EDGE), (1.0, EDGE / 2.0));
+        }
+    }
+
+    #[test]
+    fn lodge_sub_screens() {
+        // Equip/Buy Gear: the description's banner (a part of its own
+        // there) goes with the frame, as on the other screens.
+        let gear = fe(0x0e).unwrap().parts;
+        let frame = find(gear, 0x0a7f_2263).unwrap().map(EDGE);
+        assert_eq!(find(gear, 0x0170_2662).unwrap().map(EDGE), frame);
+        // Music: the selection bar ends at the dashed line's right end
+        // (649, where the playlist's top dotted rule ends) instead of
+        // running past the window's edge as in Stock: a deliberate deviation.
+        let bar = find(fe(0x10).unwrap().parts, 0x0000_06ec).unwrap();
+        for edge in [EDGE, 240.0] {
+            let end = 649.0 + 0.25 * edge;
+            assert!((at(bar, edge, 649.0) - end).abs() < 1e-3);
+            assert_eq!(bar.floor(edge, edge), Some((end, f32::INFINITY, end)));
+        }
+        assert!(!bar.in_box());
+        // Save Game: the bar ends where Stock's does, as far short of the
+        // window's right edge.
+        let bar = find(fe(0x23).unwrap().parts, 0x0000_06ec).unwrap();
+        assert!((at(bar, EDGE, 596.0) - (596.0 + EDGE)).abs() < 1e-3);
+    }
+
+    /// Over a race only the popup's table applies: the pause menu's frame
+    /// and its Audio page have ids of front-end screens.
+    #[test]
+    fn the_tables_are_the_front_end_s() {
+        for t in TEMPLATES {
+            assert!(template(t.state, || Screen::FrontEnd).is_some());
+            for over in [Screen::Race, Screen::Paused] {
+                assert_eq!(template(t.state, || over).is_some(), t.state == 0x00);
+            }
         }
     }
 
