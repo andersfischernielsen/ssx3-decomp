@@ -1534,7 +1534,12 @@ fn hw_clip() -> bool {
     HW_CLIP.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-pub fn plan_gpu_strip(entry: u32, top: u32, mem: &mut [u8; 16384]) -> Option<crate::gpu::GpuCall> {
+pub fn plan_gpu_strip(
+    entry: u32,
+    top: u32,
+    mem: &mut [u8; 16384],
+    whole: bool,
+) -> Option<crate::gpu::GpuCall> {
     let top = (top & 0x3ff) as u16;
     let mut m = Mem(mem);
     let m = &mut m;
@@ -1567,12 +1572,13 @@ pub fn plan_gpu_strip(entry: u32, top: u32, mem: &mut [u8; 16384]) -> Option<cra
     let mut pre = Vec::new();
     let mut fanned = Vec::new();
     let hw = hw_clip();
+    let whole = whole || hw;
     let clip = float_strip_clip(
         m,
         top,
         n,
         &mut |p| {
-            if !hw {
+            if !whole {
                 pre.extend_from_slice(p)
             }
         },
@@ -1597,9 +1603,9 @@ pub fn plan_gpu_strip(entry: u32, top: u32, mem: &mut [u8; 16384]) -> Option<cra
         ]
     };
     let verts: Vec<[V; 4]> = (0..n).map(|k| vertex(m, k)).collect();
-    // (With hardware clipping the triangles the program clips into fans
-    // are drawn whole.)
-    let drawn = (2..n as usize).filter(|&k| !clip[k].1 || (hw && fanned[k]));
+    // (With hardware clipping, or `whole`, the triangles the program clips
+    // into fans are drawn whole.)
+    let drawn = (2..n as usize).filter(|&k| !clip[k].1 || (whole && fanned[k]));
     // (Over the drawn triangles' vertices, as the GS side takes it.)
     let alpha_of = |k: usize| verts[k][1][3] & 0xff;
     let alpha_max = drawn
@@ -1671,6 +1677,8 @@ pub fn plan_strip_cmd(
     if entry != 0x12b8 {
         return Vec::new();
     }
+    let whole = prim & crate::direct::WHOLE != 0;
+    let prim = prim & !crate::direct::WHOLE;
     let regs: u128 = if prim == 0x5c { 0x412 } else { 0x41f };
     SCRATCH.with_borrow_mut(|mem| {
         let mut outs = Vec::new();
@@ -1693,7 +1701,7 @@ pub fn plan_strip_cmd(
                     m.st(t.wrapping_add(2 + 3 * j as u16 + l as u16), q4(q));
                 }
             }
-            match plan_gpu_strip(0x12b8, top, mem) {
+            match plan_gpu_strip(0x12b8, top, mem, whole) {
                 Some(c) => outs.push(Out::Gpu(c)),
                 None => {
                     let mut gif = Vec::new();
@@ -1739,7 +1747,7 @@ pub fn plan_ribbon_cmd(
             for &(a, q) in writes {
                 m.st(t.wrapping_add(a), q4(q));
             }
-            match plan_gpu_strip(0x3a08, top, mem) {
+            match plan_gpu_strip(0x3a08, top, mem, false) {
                 Some(c) => outs.push(Out::Gpu(c)),
                 None => {
                     let mut gif = Vec::new();
@@ -1983,7 +1991,7 @@ mod tests {
                 &mut VuState::default(),
                 &mut |p| kicks.push(p.to_vec())
             ));
-            let call = plan_gpu_strip(entry, top as u32, &mut mem).expect("planned");
+            let call = plan_gpu_strip(entry, top as u32, &mut mem, false).expect("planned");
             // Memory: all but the per-vertex output.
             let out = (top + OUT + 1) as usize..(top + OUT + 1 + 3 * n) as usize;
             for q in (0..1024).filter(|q| !out.contains(q)) {

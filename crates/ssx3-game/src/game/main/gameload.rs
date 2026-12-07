@@ -1220,7 +1220,11 @@ pub fn app_module_render_fade(c: &mut Cpu) {
         c.swc1(21, sp0 + 0x24);
         c.swc1(21, sp0 + 0x28);
         c.swc1(21, sp0 + 0x2c);
-        call_ptr(c, 0x0038_ec40, 0x0023_1f30)?;
+        {
+            let opaque = f32::from_bits(c.f[23]) >= 1.0;
+            let _cover = crate::menu_layout::fade(opaque);
+            call_ptr(c, 0x0038_ec40, 0x0023_1f30)?;
+        }
 
         // Pop the state.
         let gp = c.g[GP][0] as u32;
