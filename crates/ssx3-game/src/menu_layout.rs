@@ -101,7 +101,7 @@ const REACH_TOL: f32 = 0.5;
 
 impl Part {
     const fn shift(id: u32, edge: f32) -> Self {
-        Self::span(id, 0.0, 1.0, edge, edge)
+        Self::span(id, 0.0, 640.0, edge, edge)
     }
 
     const fn span(id: u32, x0: f32, x1: f32, left: f32, right: f32) -> Self {
@@ -178,7 +178,7 @@ impl Part {
         }
     }
 
-    /// What of the part reaches the 4:3 layout's edges goes on to the
+    /// What of the part reaches its authored span's ends goes on to the
     /// window's at any width ([`XMap::reach`]); the rest of it moves as the
     /// part does. (A backdrop in colours that run down the screen, a dim with
     /// a hole for its panel.)
@@ -276,6 +276,15 @@ const BEYOND: f32 = 6.0;
 /// The id of a state's root group: its entry is for every object of the state
 /// without one of its own.
 const ROOT: u32 = 0;
+
+/// Press START: the blue field and its vertical white gradient cover the
+/// window, even while the next menu starts drawing behind the title.
+/// The logo, mountains, prompt and copyright keep their authored size.
+const TITLE: &[Part] = &[
+    Part::shift(0x07ac_4687, 0.0).reaching(),
+    // Its endpoints are one unit right of the blue field's.
+    Part::span(0x00ab_3c45, 1.0, 641.0, 0.0, 0.0).reaching(),
+];
 
 /// What the orange-framed screens share: the frame and the mountain at the
 /// left, the logo at the right, the backdrop and the header's line from
@@ -808,6 +817,7 @@ const TRANSITION: &[Part] = &[
 const EVENT_CARD_CLASS: u32 = 0x0047_c948;
 const KEYBOARD_CLASS: u32 = 0x0046_bec8;
 const TRANSITION_CLASS: u32 = 0x0046_bb88;
+const TITLE_CLASS: u32 = 0x0046_bab8;
 
 /// Where the pause menu's bars and its bottom band change from their left
 /// piece to their right one.
@@ -1045,6 +1055,7 @@ const fn covered(state: u32, parts: &'static [&'static [Part]]) -> Template {
 }
 
 const EVENT_CARD_TEMPLATE: Template = covered(0x00, &[EVENT_CARD, PAGE, FRAME]);
+const TITLE_TEMPLATE: Template = covered(0x00, &[TITLE]);
 const KEYBOARD_TEMPLATE: Template = Template {
     state: 0x00,
     parts: &[KEYBOARD],
@@ -1204,6 +1215,7 @@ const TEMPLATES: &[Template] = &[
 /// same over a race.
 fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'static Template> {
     match (state, class) {
+        (0x00, TITLE_CLASS) => return Some(&TITLE_TEMPLATE),
         (0x00, EVENT_CARD_CLASS) => return Some(&EVENT_CARD_TEMPLATE),
         (0x00, KEYBOARD_CLASS) => return Some(&KEYBOARD_TEMPLATE),
         (0x00, TRANSITION_CLASS) => return Some(&TRANSITION_TEMPLATE),
@@ -1292,8 +1304,8 @@ impl Active {
                 .carried
                 .then_some((right + edge - AT_EDGE, right + self.window + BLEED)),
             reach: part.reaching.then_some([
-                (mapped(0.0) + REACH_TOL, -self.window - past_left),
-                (mapped(right) - REACH_TOL, right + self.window + REACH),
+                (mapped(part.x0) + REACH_TOL, -self.window - past_left),
+                (mapped(part.x1) - REACH_TOL, right + self.window + REACH),
             ]),
         }
     }
@@ -1673,8 +1685,9 @@ mod tests {
         ] {
             assert_eq!(fe(state).unwrap().fill, Some(Fill::COVERED), "{state:#x}");
         }
-        // The title; Video calibration (shown at 4:3 while it is up,
-        // see `CALIBRATION_UP`): none.
+        // The title is selected by class under id 0, not by id 1. Video
+        // calibration (shown at 4:3 while it is up, see `CALIBRATION_UP`):
+        // none.
         for other in [0x01, 0x03, 0x1b] {
             assert!(fe(other).is_none(), "{other:#x}");
         }
@@ -1826,6 +1839,23 @@ mod tests {
             unreachable!()
         };
         f32::from_bits(verts[0][2] as u32)
+    }
+
+    #[test]
+    fn title_backdrop_fills_the_window_without_stretching_the_logo_or_prompt() {
+        let title = template(0x00, TITLE_CLASS, || Screen::FrontEnd).unwrap();
+        assert_eq!(title.fill, Some(Fill::COVERED));
+        for (width, edge) in WIDTHS {
+            assert!(put(title, width, 0x07ac_4687, 0.0) < -edge);
+            assert!(put(title, width, 0x07ac_4687, 640.0) > 640.0 + edge);
+            assert!(put(title, width, 0x00ab_3c45, 1.0) < -edge);
+            assert!(put(title, width, 0x00ab_3c45, 641.0) > 640.0 + edge);
+            for id in [0x0073_5e22, 0x0079_8b7c] {
+                for x in [70.0, 581.0] {
+                    assert_eq!(put(title, width, id, x), x);
+                }
+            }
+        }
     }
 
     #[test]

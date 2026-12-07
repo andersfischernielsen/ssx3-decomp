@@ -57,6 +57,9 @@ through the native renderer too.
 | `SSX3_RENDER_SCALE=2` (up to 8) | N× internal resolution (native renderer; with `SSX3_RENDER=emu SSX3_RENDER_NATIVE=all`, the emulated GS's). |
 | `SSX3_RENDER=shadow` | Both: the native renderer draws next to the emulated GS, which is shown (headless writes `frameNNNNN-gfx.png` too). |
 
+In Dynamic mode the Press START title backdrop and its fade fill the window;
+the logo and lettering keep their original proportions.
+
 **Real-time lighting: tuning and debugging.** These apply with `SSX3_SHADOWS=1`
 (except `SSX3_BAKED=no-sub|no-add|sub-only`, which apply either way). The first group
 also changes while the game runs: the settings overlay (F10) has them as its last rows,
