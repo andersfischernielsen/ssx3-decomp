@@ -15,7 +15,10 @@
 //! settled); past 16:9 the layout stays a 16:9 box. At its left the
 //! backdrop goes on to the window's edge ([`Part::to_window_left`]); at its
 //! right the renderer fills the side with the table's [`Fill`]. A screen
-//! without a table is not touched (the presenter shows it at 4:3).
+//! drawn over the race (the pause menu) instead has its backdrop and bars
+//! spread to the window's edges at any width, what is read on it staying
+//! where it is at 16:9 ([`Part::held`]). A screen without a table is not
+//! touched (the presenter shows it at 4:3).
 
 use ssx3_core::view::{MenuAspect, Screen};
 use ssx3_ee_rt::cpu::reg::GP;
@@ -45,6 +48,10 @@ pub(crate) struct Part {
     boxed: bool,
     /// Past 16:9 it reaches the window's left edge ([`Part::to_window_left`]).
     open_left: bool,
+    /// On an uncapped screen it stays where it is at 16:9 ([`Part::held`]).
+    held: bool,
+    /// Its right end goes on to the window's edge ([`Part::carried`]).
+    carried: bool,
 }
 
 /// Where a part's draws end, after its map: an endpoint clamp.
@@ -71,6 +78,10 @@ enum Floor {
 /// unit, 2.25 px at 1080 high.
 const BLEED: f32 = 1.0;
 
+/// How far before the layout's right edge a [`Part::carried`] part's art may
+/// end and still go on to the window's (the pause menu's bar ends at 639).
+const AT_EDGE: f32 = 1.5;
+
 impl Part {
     const fn shift(id: u32, edge: f32) -> Self {
         Self::span(id, 0.0, 1.0, edge, edge)
@@ -86,6 +97,8 @@ impl Part {
             floor: Floor::Mapped,
             boxed: true,
             open_left: false,
+            held: false,
+            carried: false,
         }
     }
 
@@ -127,6 +140,21 @@ impl Part {
     const fn to_window_left(self) -> Self {
         Part {
             open_left: true,
+            ..self
+        }
+    }
+
+    /// On a screen that spreads past 16:9 ([`Template::uncapped`]) the part
+    /// stays where it is at 16:9.
+    const fn held(self) -> Self {
+        Part { held: true, ..self }
+    }
+
+    /// What of the part ends at the layout's right edge goes on to the
+    /// window's ([`XMap::carry`]).
+    const fn carried(self) -> Self {
+        Part {
+            carried: true,
             ..self
         }
     }
@@ -189,8 +217,13 @@ struct Template {
     /// Searched in order; the first entry for an id is the one used.
     parts: &'static [&'static [Part]],
     /// The screen's gap fill; `None` for a state drawn over another's
-    /// screen (a popup), which leaves that screen's fill and mark alone.
+    /// screen (a popup), which leaves that screen's fill and mark alone,
+    /// and for an `uncapped` one.
     fill: Option<Fill>,
+    /// The parts spread with the window past 16:9 too, to its edges, but
+    /// for the [`Part::held`] ones (no 16:9 box, so no gap fill): a screen
+    /// drawn over the race, which fills any width.
+    uncapped: bool,
 }
 
 const LEFT: f32 = -1.0;
@@ -492,6 +525,126 @@ const SAVE_GAME: &[Part] = &[
     Part::shift(0x0925_66f3, LEFT),
 ];
 
+/// Where the pause menu's bars and its bottom band change from their left
+/// piece to their right one.
+const PAUSE_SEAM: f32 = 383.0;
+
+/// The pause menu's frame (over the race): the top and bottom bars stretch
+/// left of their right-hand pieces ([`PAUSE_SEAM`]), which hug the right with the
+/// MCOMM widget; the backdrop spans, its mountain under the widget. The
+/// parts on the window's left edge bleed past it. Past 16:9 the widget, the
+/// mountain and the bottom band's right piece stay where they are at 16:9,
+/// the widget's bar carried on to the window's edge.
+const PAUSE_FRAME: &[Part] = &[
+    // The top bar: pieces left of the tab, the piece with the tab, the
+    // signal bars and the MCOMM widget.
+    top_bar(0x0000_6d43),
+    top_bar(0x0000_6d42),
+    top_bar(0x055b_6514),
+    top_bar(0x0655_b714),
+    Part::shift(0x0000_6d41, RIGHT).held().carried(),
+    Part::shift(0x05bc_1154, RIGHT).held().carried(),
+    Part::shift(0x072f_dfb3, RIGHT).held(),
+    Part::shift(0x093e_3fd4, RIGHT).held(),
+    // The bottom bar, as the top.
+    Part::span(0x0d5d_60b4, 0.0, PAUSE_SEAM, LEFT, RIGHT).bleed(),
+    Part::span(0x0bd5_d754, 0.0, PAUSE_SEAM, LEFT, RIGHT).bleed(),
+    Part::shift(0x05dc_4a54, RIGHT).carried(),
+    // The bottom band: its left piece spans, its right piece hugs the
+    // right. (The left piece's end slants from 444 to 383 along the right
+    // piece's: stretched by its lower corner, it stays under that.)
+    Part::span(0x07a1_22e7, -12.0, PAUSE_SEAM, LEFT, RIGHT),
+    Part::shift(0x0cbb_69a7, RIGHT).held(),
+    // The backdrop (drawn 0..1150: its overhang past 640 goes off the
+    // window's right edge) and its mountain.
+    Part::span(0x07ac_4687, 0.0, 640.0, LEFT, RIGHT).bleed(),
+    Part::shift(0x08fd_646e, RIGHT).held(),
+    Part::shift(0x03a6_4367, RIGHT).held(),
+];
+
+/// A piece of the pause menu's top bar left of the MCOMM widget: from the
+/// window's left edge to the widget.
+const fn top_bar(id: u32) -> Part {
+    Part::span(id, 0.0, PAUSE_SEAM, LEFT, RIGHT)
+        .bleed()
+        .held()
+        .to_window_left()
+}
+
+/// The pause menu's list (a state of its own): the icons and the list
+/// half way left, the pale panel behind the icons from the left edge to
+/// them, the description left; the button legend on the bottom band's
+/// right piece. All of it stays where it is at 16:9 past that.
+const PAUSE_LIST: &[Part] = &[
+    Part::shift(0x0005_3c55, -0.5).held(),
+    Part::shift(0x064e_4980, -0.5).held(),
+    Part::span(0x0846_0dc9, -15.0, 180.0, LEFT, -0.5)
+        .held()
+        .to_window_left(),
+    Part::shift(0x0325_3174, LEFT).held(),
+    Part::shift(0x09cb_b693, RIGHT).held(),
+];
+
+/// The bar behind the selected row of one of Transport's lists.
+const fn transport_bar(id: u32) -> Part {
+    Part::span(id, -56.0, 240.0, LEFT, 0.0)
+        .held()
+        .to_window_left()
+}
+
+/// The pause menu's pages: Audio, Options and, free riding, Transport,
+/// Session Menu and the Message Center. The header, the description and
+/// the lists that start under them left, the button legend on the bottom
+/// band's right piece; the rest (Options' list, the maps) stays in the
+/// middle. Past 16:9 all of it stays where it is there, but for the left
+/// end of Transport's bars, which goes on to the window's edge.
+const PAUSE_PAGE: &[Part] = &[
+    // The header (Options' own, the others') and its banner's pieces.
+    Part::shift(0x0073_a63d, LEFT).held(),
+    Part::shift(0x0a8b_05e5, LEFT).held(),
+    Part::shift(0x00b2_b7e2, LEFT).held(),
+    Part::shift(0x0b2b_7e50, LEFT).held(),
+    Part::shift(0x0b2b_7e51, LEFT).held(),
+    Part::shift(0x0b2b_7e52, LEFT).held(),
+    Part::shift(0x0b2b_7e53, LEFT).held(),
+    // The description (Audio's; Options' and the messages'; the maps').
+    Part::shift(0x0c37_a134, LEFT).held(),
+    Part::shift(0x0325_3174, LEFT).held(),
+    Part::shift(0x0c35_a534, LEFT).held(),
+    // Audio's check boxes and playlist.
+    Part::shift(0x0057_1cb4, LEFT).held(),
+    Part::shift(0x0c58_3950, LEFT).held(),
+    // Transport: "Select Peak" stays over its list, the bars behind its
+    // lists (peaks, goals, events) come from the left edge, and the map's
+    // cursor is not drawn where the game parks it, past the 4:3 edge.
+    Part::shift(0x0b7b_0065, 0.0),
+    transport_bar(0x0000_76ec),
+    transport_bar(0x0007_6dec),
+    transport_bar(0x0000_6bec),
+    Part::shift(0x0af9_6be2, 0.0).pinned_right(640.0),
+    // Session Menu's list; the messages, their columns' heads and arrow.
+    Part::shift(0x0110_5a87, LEFT).held(),
+    Part::shift(0x0781_a584, LEFT).held(),
+    Part::shift(0x0902_a8d3, LEFT).held(),
+    Part::shift(0x0985_bbde, LEFT).held(),
+    // The button legend.
+    Part::shift(0x09cb_b693, RIGHT).held(),
+    Part::shift(0x0925_66f3, RIGHT).held(),
+    Part::shift(0x09c5_62b3, RIGHT).held(),
+    Part::shift(0x0cc5_6353, RIGHT).held(),
+];
+
+/// The classes (vtables) of [`PAUSE_PAGE`]'s states: Audio, Options,
+/// Transport, Session Menu, Message Center. (All but Audio have id 0x00,
+/// as popups and the results have.)
+const PAUSE_PAGE_CLASSES: [u32; 5] = [
+    0x0046_9448,
+    0x0047_2b88,
+    0x0047_33f8,
+    0x0047_3320,
+    0x0047_4318,
+];
+
 /// A gap fill's colours at height `y` down the window ([`FillStop`]).
 const fn stop(y: f32, seam: [u8; 3], edge: [u8; 3]) -> FillStop {
     FillStop { y, seam, edge }
@@ -584,74 +737,128 @@ const FE_SAVE_GAME: Fill = Fill {
 /// the gap fill too; the box stays in the middle.
 const POPUP: &[Part] = &[Part::span(0x0885_e124, 0.0, 640.0, -BEYOND, BEYOND)];
 
+/// The pause menu's frame over a race: the `uncapped` state that marks the
+/// frame as a laid-out menu (the others are drawn over it).
+const PAUSE_FRAME_STATE: u32 = 0x29;
+/// The pause menu's list.
+const PAUSE_LIST_STATE: u32 = 0x037e_ebb5;
+
 const TEMPLATES: &[Template] = &[
     Template {
         state: 0x00,
         parts: &[POPUP],
         fill: None,
+        uncapped: false,
     },
     Template {
         state: 0x02,
         parts: &[MAIN_MENU, FRAME],
         fill: Some(FE_ORANGE),
+        uncapped: false,
     },
     // Peak, mode and event selection: one state, a page group each.
     Template {
         state: 0x13,
         parts: &[SELECT_EVENT, FRAME],
         fill: Some(FE_ORANGE),
+        uncapped: false,
     },
     Template {
         state: 0x27,
         parts: &[LODGE, FRAME],
         fill: Some(FE_ORANGE_LODGE),
+        uncapped: false,
     },
     Template {
         state: 0x09,
         parts: &[CHARACTER_SELECT, FRAME],
         fill: Some(FE_CHARACTER_SELECT),
+        uncapped: false,
     },
     // Setup (from character select) and Rider Details (from the lodge).
     Template {
         state: 0x0c,
         parts: &[SETUP, FRAME],
         fill: Some(FE_SETUP),
+        uncapped: false,
     },
     Template {
         state: 0x28,
         parts: &[SETUP, FRAME],
         fill: Some(FE_SETUP),
+        uncapped: false,
     },
     // The lodge's sub-screens.
     Template {
         state: 0x0e,
         parts: &[GEAR, FRAME],
         fill: Some(FE_CHARACTER_SELECT),
+        uncapped: false,
     },
     Template {
         state: 0x29,
         parts: &[BUY_ATTRIBUTES, FRAME],
         fill: Some(FE_ORANGE),
+        uncapped: false,
     },
     Template {
         state: 0x10,
         parts: &[MUSIC, FRAME],
         fill: Some(FE_MUSIC),
+        uncapped: false,
     },
     Template {
         state: 0x23,
         parts: &[SAVE_GAME, FRAME],
         fill: Some(FE_SAVE_GAME),
+        uncapped: false,
+    },
+    // The pause menu, drawn over the race out to the window's edges at any
+    // width: its frame (bars, backdrop, MCOMM), and over that its list or
+    // a page.
+    Template {
+        state: PAUSE_FRAME_STATE,
+        parts: &[PAUSE_FRAME],
+        fill: None,
+        uncapped: true,
+    },
+    Template {
+        state: PAUSE_LIST_STATE,
+        parts: &[PAUSE_LIST],
+        fill: None,
+        uncapped: true,
+    },
+    Template {
+        state: 0x10,
+        parts: &[PAUSE_PAGE],
+        fill: None,
+        uncapped: true,
+    },
+    Template {
+        state: 0x00,
+        parts: &[PAUSE_PAGE],
+        fill: None,
+        uncapped: true,
     },
 ];
 
-/// The template for state id `state` while the game shows `screen()`. The
-/// tables are the front end's: over a race some of the ids name other
-/// screens (0x29 the pause menu's frame, 0x10 its Audio page). Only a
-/// popup (0x00) is the same on both.
-fn template(state: u32, screen: impl Fn() -> Screen) -> Option<&'static Template> {
-    let template = TEMPLATES.iter().find(|t| t.state == state)?;
-    (state == 0x00 || screen() == Screen::FrontEnd).then_some(template)
+/// The template for state id `state` of class `class` while the game shows
+/// `screen()`. Some ids name several screens: 0x29 is Buy Attributes and the
+/// pause menu's frame, 0x10 Music and its Audio page, 0x00 its other pages,
+/// popups and the results. The `uncapped` tables are the pause menu's, over a
+/// race; the others are the front end's, but for the popup's, which is the
+/// same over a race.
+fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'static Template> {
+    let mut named = TEMPLATES.iter().filter(|t| t.state == state).peekable();
+    named.peek()?;
+    let race = screen() != Screen::FrontEnd;
+    let pause = race
+        && ([PAUSE_FRAME_STATE, PAUSE_LIST_STATE].contains(&state)
+            || PAUSE_PAGE_CLASSES.contains(&class));
+    if race && !pause && state != 0x00 {
+        return None;
+    }
+    named.find(|t| t.uncapped == pause)
 }
 
 fn find(parts: &[&'static [Part]], id: u32) -> Option<&'static Part> {
@@ -661,13 +868,60 @@ fn find(parts: &[&'static [Part]], id: u32) -> Option<&'static Part> {
 /// The template drawing now.
 struct Active {
     template: &'static Template,
+    /// How far its parts spread ([`Menu::spread`]).
+    spread: f32,
     /// How far the window's edges are from the 4:3 layout's (2D view units).
     edge: f32,
+    /// `edge` at 16:9 for a wider window: for the [`Part::held`] parts.
+    held: f32,
     /// The window is wider than 16:9: the layout's edges are inside it.
     boxed: bool,
     /// How far the window's edges are from the 4:3 layout's (past 16:9
     /// further than `edge`).
     window: f32,
+}
+
+impl Active {
+    /// `template` at 2D squeeze `squeeze` (a 4:3 window's width over this
+    /// one's); `None` when nothing spreads (4:3 and narrower).
+    fn new(template: &'static Template, squeeze: f32) -> Option<Self> {
+        let at_16_9 = ssx3_core::view::menu_spread(squeeze);
+        let window = 1.0 / squeeze - 1.0;
+        if at_16_9 <= 0.0 {
+            return None;
+        }
+        let spread = if template.uncapped { window } else { at_16_9 };
+        let half = f32::from_bits(crate::ui::HUD_ORTHO_W) / 2.0;
+        let boxed = window > spread + 1e-4;
+        Some(Active {
+            template,
+            spread,
+            edge: half * spread,
+            held: half * at_16_9,
+            boxed,
+            window: half * if boxed { window } else { spread },
+        })
+    }
+
+    /// The map for `part`'s draws, the 2D view's x 0 at GIF x `origin` with
+    /// `per_unit` GIF units to one of its own.
+    fn x_map(&self, part: &Part, origin: f32, per_unit: f32) -> XMap {
+        let edge = if part.held { self.held } else { self.edge };
+        let (scale, offset) = part.map_to(edge, self.window);
+        let right = f32::from_bits(crate::ui::HUD_ORTHO_W);
+        XMap {
+            scale,
+            offset,
+            gif_origin: origin,
+            gif_per_unit: per_unit,
+            floor: part.floor(edge, self.window),
+            boxed: self.boxed && part.in_box(),
+            open_left: self.boxed && part.open_left,
+            carry: part
+                .carried
+                .then_some((right + edge - AT_EDGE, right + self.window + BLEED)),
+        }
+    }
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -717,39 +971,33 @@ pub(crate) fn state(c: &Cpu, state: u32) -> StateGuard {
     let id = c.bus.ram_u32(state.wrapping_add(crate::ui::ui_state::ID));
     let gp = c.g[GP][0] as u32;
     let screen = || ssx3_core::view::screen(|a| c.bus.ram_u32(a), gp);
-    let Some(template) = template(id, screen) else {
+    let class = c
+        .bus
+        .ram_u32(state.wrapping_add(crate::ui::ui_state_vt::VPTR));
+    let Some(template) = template(id, class, screen) else {
         return off;
     };
-    let squeeze = ssx3_core::view::layout_squeeze();
-    let spread = ssx3_core::view::menu_spread(squeeze);
-    if spread <= 0.0 || !direct::active() || ssx3_core::view::menu_aspect() != MenuAspect::Dynamic {
+    let Some(active) = Active::new(template, ssx3_core::view::layout_squeeze()) else {
+        return off;
+    };
+    if !direct::active() || ssx3_core::view::menu_aspect() != MenuAspect::Dynamic {
         return off;
     }
-    if let Some(fill) = template.fill {
+    let marked =
+        template.fill.is_some() || template.uncapped && template.state == PAUSE_FRAME_STATE;
+    if marked {
         direct::set_menu(Menu {
-            spread,
-            fill,
+            spread: active.spread,
+            fill: template.fill,
             boxed: Vec::new(),
             open_left: Vec::new(),
         });
     }
-    let half = f32::from_bits(crate::ui::HUD_ORTHO_W) / 2.0;
-    // (The spread stops at 16:9's.)
-    let boxed = 1.0 / squeeze - 1.0 > spread + 1e-4;
-    *ACTIVE.lock().unwrap() = Some(Active {
-        template,
-        edge: half * spread,
-        boxed,
-        window: if boxed {
-            half * (1.0 / squeeze - 1.0)
-        } else {
-            half * spread
-        },
-    });
+    *ACTIVE.lock().unwrap() = Some(active);
     ON.store(true, Ordering::Relaxed);
     StateGuard {
         laid_out: true,
-        marked: template.fill.is_some(),
+        marked,
         ..off
     }
 }
@@ -787,16 +1035,9 @@ pub(crate) fn part(c: &mut Cpu, node: u32) -> PartGuard {
     if gm == 0 || !(per_unit > 0.0 && per_unit.is_finite() && origin.is_finite()) {
         return PartGuard(None);
     }
-    let (scale, offset) = part.map_to(a.edge, a.window);
-    PartGuard(Some(direct::set_x_map(Some(XMap {
-        scale,
-        offset,
-        gif_origin: origin,
-        gif_per_unit: per_unit,
-        floor: part.floor(a.edge, a.window),
-        boxed: a.boxed && part.in_box(),
-        open_left: a.boxed && part.open_left,
-    }))))
+    PartGuard(Some(direct::set_x_map(Some(
+        a.x_map(part, origin, per_unit),
+    ))))
 }
 
 #[cfg(test)]
@@ -809,7 +1050,7 @@ mod tests {
 
     /// The template for a state in the front end.
     fn fe(state: u32) -> Option<&'static Template> {
-        template(state, || Screen::FrontEnd)
+        template(state, 0, || Screen::FrontEnd)
     }
 
     fn at(p: &Part, edge: f32, x: f32) -> f32 {
@@ -958,9 +1199,12 @@ mod tests {
         for page in [0x0ba2_533b, 0x0328_a1dc, 0x0a3f_5134] {
             assert_eq!(find(select, page).map(|p| p.left), Some(RIGHT));
         }
-        // One template per state.
+        // One template per state, or two apart: one capped in the front
+        // end, one uncapped over a race.
         for (i, t) in TEMPLATES.iter().enumerate() {
-            assert!(TEMPLATES[i + 1..].iter().all(|u| u.state != t.state));
+            for u in TEMPLATES[i + 1..].iter().filter(|u| u.state == t.state) {
+                assert!(!t.uncapped && u.uncapped, "{:#x}", t.state);
+            }
         }
         // Past 16:9 every screen part stays in the layout box but the
         // frame (its "3"; the gear screens' banner, a part of its own
@@ -1051,15 +1295,127 @@ mod tests {
         assert!((at(bar, EDGE, 596.0) - (596.0 + EDGE)).abs() < 1e-3);
     }
 
-    /// Over a race only the popup's table applies: the pause menu's frame
-    /// and its Audio page have ids of front-end screens.
+    /// The pause menu's frame, its Audio page and its Options page have ids
+    /// of other screens.
     #[test]
-    fn the_tables_are_the_front_end_s() {
+    fn over_a_race_only_the_pause_s_tables_apply() {
         for t in TEMPLATES {
-            assert!(template(t.state, || Screen::FrontEnd).is_some());
+            let uncapped = |screen, class| {
+                template(t.state, class, || screen).map(|found| {
+                    assert_eq!(found.state, t.state);
+                    found.uncapped
+                })
+            };
+            let both = |uncapped| {
+                let mut named = TEMPLATES.iter().filter(|o| o.state == t.state);
+                named.any(|o| o.uncapped == uncapped).then_some(uncapped)
+            };
+            assert_eq!(uncapped(Screen::FrontEnd, 0), both(false));
             for over in [Screen::Race, Screen::Paused] {
-                assert_eq!(template(t.state, || over).is_some(), t.state == 0x00);
+                assert_eq!(uncapped(over, PAUSE_PAGE_CLASSES[1]), both(true));
+                let alone = match t.state {
+                    PAUSE_FRAME_STATE | PAUSE_LIST_STATE => Some(true),
+                    0x00 => Some(false),
+                    _ => None,
+                };
+                assert_eq!(uncapped(over, 0), alone);
             }
+        }
+    }
+
+    #[test]
+    fn a_pause_page_is_told_by_its_class() {
+        const DESCRIPTION: u32 = 0x0325_3174;
+        const DIM: u32 = 0x0885_e124;
+        for over in [Screen::Race, Screen::Paused] {
+            let has = |state, class, id| {
+                let t = template(state, class, || over).unwrap();
+                find(t.parts, id).is_some()
+            };
+            // Audio; Options, Transport, Session Menu, Message Center.
+            for (state, class) in [
+                (0x10, 0x0046_9448),
+                (0x00, 0x0047_2b88),
+                (0x00, 0x0047_33f8),
+                (0x00, 0x0047_3320),
+                (0x00, 0x0047_4318),
+            ] {
+                assert!(has(state, class, DESCRIPTION), "{class:#x}");
+            }
+            // The Yes/No popups (Quit, Restart, any other) are no pages.
+            for class in [0x0047_48f8, 0x0047_49d0, 0x0047_4c58] {
+                assert!(has(0x00, class, DIM), "{class:#x}");
+                assert!(!has(0x00, class, DESCRIPTION), "{class:#x}");
+                assert!(template(0x10, class, || over).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn the_pause_reaches_the_window_s_edges() {
+        let template = |state| template(state, PAUSE_PAGE_CLASSES[1], || Screen::Paused).unwrap();
+        let at = |m: &XMap, x: f32| m.scale * x + m.offset;
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-2, "{a} is not {b}");
+        assert!(Active::new(template(0x29), 1.0).is_none());
+        // The window's width over 4:3's, its edge (units out) and the edge at
+        // 16:9 or narrower: 1600, 1920, 1921, 2520 and 3840 by 1080.
+        for (width, edge, held) in [
+            (1600.0, 35.5556, 35.5556),
+            (1920.0, 106.6667, 106.6667),
+            (1921.0, 106.8889, 106.6667),
+            (2520.0, 240.0, 106.6667),
+            (3840.0, 533.3333, 106.6667),
+        ] {
+            let map = |state, id| {
+                let t = template(state);
+                let a = Active::new(t, 1440.0 / width).unwrap();
+                a.x_map(find(t.parts, id).unwrap(), 0.0, 16.0)
+            };
+            // The bars and the backdrop run from edge to edge, the top one
+            // to the widget.
+            let top = map(0x29, 0x0000_6d43);
+            near(at(&top, 0.0), -edge);
+            near(at(&top, 383.0), 383.0 + held);
+            let bottom = map(0x29, 0x0d5d_60b4);
+            near(at(&bottom, 0.0), -edge);
+            near(at(&bottom, 383.0), 383.0 + edge);
+            near(at(&map(0x29, 0x07ac_4687), 640.0), 640.0 + edge);
+            // The widget's bar goes on from its end (639) to the window's.
+            let (from, to) = map(0x29, 0x0000_6d41).carry.unwrap();
+            assert!((from..to).contains(&(639.0 + held)) && to > 640.0 + edge);
+            // The widget, the mountain, the legend and the band under it
+            // stay at 16:9's place, as does the text.
+            for (state, id, offset) in [
+                (0x29, 0x0000_6d41, held),
+                (0x29, 0x072f_dfb3, held),
+                (0x29, 0x08fd_646e, held),
+                (0x29, 0x0cbb_69a7, held),
+                (0x037e_ebb5, 0x09cb_b693, held),
+                (0x037e_ebb5, 0x0325_3174, -held),
+                (0x037e_ebb5, 0x0005_3c55, -0.5 * held),
+                (0x10, 0x0925_66f3, held),
+                (0x10, 0x0c58_3950, -held),
+                (0x00, 0x09c5_62b3, held),
+                (0x00, 0x0325_3174, -held),
+            ] {
+                let m = map(state, id);
+                assert_eq!(m.scale, 1.0, "{id:#x}");
+                near(m.offset, offset);
+            }
+            // The panel behind the icons: from the window's edge to them.
+            let panel = map(0x037e_ebb5, 0x0846_0dc9);
+            near(at(&panel, -15.0), -15.0 - edge);
+            near(at(&panel, 180.0), 180.0 - 0.5 * held);
+            // Transport's bars: from the window's edge to the list.
+            for id in [0x0000_76ec, 0x0007_6dec, 0x0000_6bec] {
+                let bar = map(0x00, id);
+                near(at(&bar, -56.0), -56.0 - edge);
+                near(at(&bar, 240.0), 240.0);
+            }
+            // Its cursor stays on the map; parked past 640 it has no width.
+            let cursor = map(0x00, 0x0af9_6be2);
+            assert_eq!((cursor.scale, cursor.offset), (1.0, 0.0));
+            assert_eq!(cursor.floor, Some((640.0, f32::INFINITY, 640.0)));
         }
     }
 

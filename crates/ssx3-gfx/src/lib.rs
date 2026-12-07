@@ -3452,8 +3452,8 @@ impl Build {
         // packet's clear, under everything else.
         if let Some(menu) = &built.menu {
             b.gs.menu_box = menu_box(menu.spread, b.hud_squeeze, w as f32);
-            if let Some((_, right)) = b.gs.menu_box {
-                menu_fill(&mut b.gs, &menu.fill, right);
+            if let (Some((_, right)), Some(fill)) = (b.gs.menu_box, &menu.fill) {
+                menu_fill(&mut b.gs, fill, right);
             }
         }
         b.display_fbp = (split > 0)

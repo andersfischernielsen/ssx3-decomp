@@ -164,6 +164,10 @@ pub struct XMap {
     /// Their left side is open: they reach the window's left edge, cut only
     /// at the box's right edge ([`Menu::open_left`]).
     pub open_left: bool,
+    /// `(from, to)`, view units: a quad whose right end the map puts at or
+    /// past `from` goes on to `to`, drawn with that end's texels and colours
+    /// (a bar whose art stops at the layout's edge, carried on past it).
+    pub carry: Option<(f32, f32)>,
 }
 
 impl XMap {
@@ -185,7 +189,7 @@ impl XMap {
     pub fn apply(&self, cmd: &mut Cmd) {
         match cmd {
             Cmd::Strip { verts, .. } => {
-                for v in verts {
+                for v in verts.iter_mut() {
                     let mut x = self.scale * f32::from_bits(v[2] as u32) + self.offset;
                     if let Some((from, at, to)) = self.floor {
                         if (from..at).contains(&x) {
@@ -193,6 +197,9 @@ impl XMap {
                         }
                     }
                     v[2] = v[2] & !0xffff_ffff | x.to_bits() as u128;
+                }
+                if let Some((from, to)) = self.carry {
+                    carry_right(verts, from, to);
                 }
             }
             Cmd::Vu(steps) => {
@@ -234,11 +241,13 @@ pub struct Fill {
 
 /// A responsive menu screen drawn this frame ([`set_menu`]): how far its
 /// parts spread (`ssx3_core::view::menu_spread`: 0 at 4:3, 1/3 at 16:9 and
-/// wider) and its gap fill.
+/// wider; or the window's own, out to its edges at any width) and its gap
+/// fill (`None`: a screen that reaches the window's edges, with nothing
+/// beside it).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
     pub spread: f32,
-    pub fill: Fill,
+    pub fill: Option<Fill>,
     /// The captures (by [`Recorded::start`]) recorded under a map that keeps
     /// them inside the layout box ([`XMap::boxed`]): the renderer clips them
     /// at the box, so beside it only the gap fill shows.
@@ -335,6 +344,27 @@ impl Sprite {
             v[1] = v[1] & !(0xffff_ffffu128 << 96) | (a as u128) << 96;
         }
     }
+}
+
+/// [`XMap::carry`] on a quad (a strip of four; longer ones stay, so a
+/// draw's batches are the packet's): a second one from its right end to
+/// `to`, joined by triangles without area.
+fn carry_right(verts: &mut Vec<[u128; 3]>, from: f32, to: f32) {
+    let &[v0, v1, v2, v3] = verts.as_slice() else {
+        return;
+    };
+    let x = |v: &[u128; 3]| f32::from_bits(v[2] as u32);
+    let quad = [v0, v1, v2, v3];
+    let end = quad.iter().map(x).fold(f32::MIN, f32::max);
+    let mut right = quad.into_iter().filter(|v| x(v) == end);
+    let (Some(a), Some(b), None) = (right.next(), right.next(), right.next()) else {
+        return;
+    };
+    if !(from..to).contains(&end) {
+        return;
+    }
+    let carried = |v: [u128; 3]| [v[0], v[1], v[2] & !0xffff_ffff | to.to_bits() as u128];
+    verts.extend([v3, a, a, b, carried(a), carried(b)]);
 }
 
 fn set_xy(v: &mut [u128; 3], x: f32, y: f32) {
@@ -721,6 +751,78 @@ pub fn decode_cmd(r: &mut Bytes) -> Option<Cmd> {
 mod tests {
     use super::*;
 
+    /// A quad that ends at the layout's edge gets a second one to the
+    /// window's, its texels and colours the first one's right end's; one that
+    /// ends before it stays as it is.
+    #[test]
+    fn a_map_carries_a_right_end_on() {
+        let vert = |tag: u128, x: f32, y: f32| {
+            let xy = x.to_bits() as u128 | (y.to_bits() as u128) << 32;
+            [tag, tag << 8, 7 << 96 | xy]
+        };
+        let map = |carry| XMap {
+            scale: 1.0,
+            offset: 100.0,
+            gif_origin: 0.0,
+            gif_per_unit: 16.0,
+            floor: None,
+            boxed: false,
+            open_left: false,
+            carry,
+        };
+        // Both vertex orders: the right end last, and at every other vertex.
+        for (xs, right) in [
+            ([0.0, 0.0, 40.0, 40.0], [2, 3]),
+            ([0.0, 40.0, 0.0, 40.0], [1, 3]),
+        ] {
+            let quad = || Cmd::Strip {
+                entry: 0x12b8,
+                prim: 0x5c,
+                verts: (0..4)
+                    .map(|i| vert(i as u128 + 1, xs[i], i as f32))
+                    .collect(),
+            };
+            let mut plain = quad();
+            map(None).apply(&mut plain);
+            let mut short = quad();
+            map(Some((141.0, 200.0))).apply(&mut short);
+            assert_eq!(short, plain);
+            let mut carried = quad();
+            map(Some((139.5, 200.0))).apply(&mut carried);
+            let (Cmd::Strip { verts: p, .. }, Cmd::Strip { verts: c, .. }) = (&plain, &carried)
+            else {
+                unreachable!()
+            };
+            let [a, b] = right.map(|i| p[i]);
+            let to = |i: usize| vert(i as u128 + 1, 200.0, i as f32);
+            let more = [p[3], a, a, b, to(right[0]), to(right[1])];
+            assert_eq!(c[..4], p[..]);
+            assert_eq!(c[4..], more);
+        }
+        // Only a quad with an upright right end in `from..to`.
+        let count = |xs: &[f32], carry| {
+            let mut strip = Cmd::Strip {
+                entry: 0x12b8,
+                prim: 0x5c,
+                verts: xs.iter().map(|&x| vert(1, x, 0.0)).collect(),
+            };
+            map(Some(carry)).apply(&mut strip);
+            let Cmd::Strip { verts, .. } = strip else {
+                unreachable!()
+            };
+            verts.len()
+        };
+        let quad = [0.0, 0.0, 40.0, 40.0];
+        assert_eq!(count(&quad, (140.0, 200.0)), 10);
+        assert_eq!(count(&quad, (100.0, 140.0)), 4);
+        assert_eq!(count(&[0.0, 0.0, 30.0, 40.0], (100.0, 200.0)), 4);
+        assert_eq!(count(&[40.0; 4], (100.0, 200.0)), 4);
+        // (A longer strip would spill into a batch its packet has not.)
+        let long = [&[0.0; 68][..], &[40.0; 2]].concat();
+        assert_eq!(count(&long, (100.0, 200.0)), 70);
+        assert_eq!(count(&[], (100.0, 200.0)), 0);
+    }
+
     #[test]
     fn x_map_moves_strips_and_gif_vertices_alike() {
         // The 2D view's x 0 at X 28672, 12.8 X a unit (the game's values).
@@ -732,6 +834,7 @@ mod tests {
             floor: None,
             boxed: false,
             open_left: false,
+            carry: None,
         };
         let vert = |x: f32, y: f32| {
             [
@@ -907,13 +1010,12 @@ mod tests {
             floor: None,
             boxed,
             open_left,
+            carry: None,
         };
         ACTIVE.store(true, Ordering::Relaxed);
         set_menu(Menu {
             spread: 1.0 / 3.0,
-            fill: Fill {
-                right: FillSide { stops: &[] },
-            },
+            fill: None,
             boxed: Vec::new(),
             open_left: Vec::new(),
         });

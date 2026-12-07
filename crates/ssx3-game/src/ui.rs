@@ -527,7 +527,7 @@ pub mod ui_state_mgr {
 }
 
 /// `UIState` virtual slots (vptr at +8; byte offsets into the vtable).
-mod ui_state_vt {
+pub(crate) mod ui_state_vt {
     pub const VPTR: u32 = 0x8;
     /// Slot 12, `Update`.
     pub const UPDATE: u32 = 0x60;
