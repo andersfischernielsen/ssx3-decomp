@@ -233,7 +233,7 @@ impl Launcher {
             text(disc),
             row![
                 button("Choose ISO…").on_press_maybe((!building).then_some(Message::Choose)),
-                button("Check again").on_press_maybe(idle.then_some(Message::Check))
+                button("Check for updates").on_press_maybe(idle.then_some(Message::Check))
             ]
             .spacing(8),
         ];
