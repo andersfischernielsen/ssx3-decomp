@@ -270,8 +270,9 @@ fn game_screen(cpu: &Cpu) -> ssx3_core::view::Screen {
 /// [`menu_present`] from its inputs: the central `squeeze`-wide region of
 /// the frame, at the full height for `Stock` (fitted to 4:3) or the
 /// central `fill_h` of it for `Fill` (fitted to the whole surface).
-/// `Dynamic` shows the whole frame when the latest image is a laid-out
-/// menu (`laid_out`), else the Stock rect.
+/// `Dynamic` shows the whole course under a pause overlay, including before
+/// the first widget is drawn. In the front end it uses the Stock rect unless
+/// the latest image is a laid-out menu (`laid_out`).
 fn menu_rect(
     aspect: MenuAspect,
     squeeze: f32,
@@ -279,7 +280,7 @@ fn menu_rect(
     fill_h: f32,
     laid_out: bool,
 ) -> (Option<[f32; 4]>, f32) {
-    if squeeze <= 0.0 || squeeze >= 1.0 || screen == ssx3_core::view::Screen::Race {
+    if squeeze <= 0.0 || squeeze >= 1.0 || screen.full_course(aspect) {
         return (None, 0.0);
     }
     let x = (1.0 - squeeze) / 2.0;
@@ -494,17 +495,34 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_pause_keeps_the_course_framed_before_the_menu_draws() {
+        use ssx3_core::view::Screen::{Paused, Race};
+        for squeeze in [0.75, (4.0 / 3.0) / 2.5] {
+            for (screen, laid_out) in [(Race, false), (Paused, false), (Paused, true)] {
+                assert_eq!(
+                    menu_rect(
+                        MenuAspect::Dynamic,
+                        squeeze,
+                        screen,
+                        MENU_FILL_HEIGHT,
+                        laid_out
+                    ),
+                    (None, 0.0)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_screen_is_read_from_the_game_gp_between_frames() {
         use ssx3_core::view::Screen::{FrontEnd, Race};
         let mut cpu = ssx3_ps2::new_cpu();
         // Between frames the CPU's gp is not the game's.
         cpu.g[ssx3_ps2::cpu::reg::GP][0] = 0;
         assert_eq!(game_screen(&cpu), FrontEnd);
-        // The race world, its game module, the AI race manager racing (5).
-        cpu.bus.write32(GAME_GP - 0x848, 0x0010_0000);
-        cpu.bus.write32(0x0010_0000 + 0x84, 0x0011_0000);
-        cpu.bus.write32(0x0011_0000 + 0xc, 0x0012_0000);
-        cpu.bus.write32(0x0012_0000, 5);
+        cpu.bus.write32(GAME_GP + 0x2a74, 0x0010_0000);
+        cpu.bus.write32(0x0010_0000, 0x0011_0000);
+        cpu.bus.write32(0x0011_0000, 0x0047_d110);
         assert_eq!(game_screen(&cpu), Race);
     }
 }
