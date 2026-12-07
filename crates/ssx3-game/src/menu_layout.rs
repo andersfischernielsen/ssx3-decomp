@@ -57,6 +57,8 @@ pub(crate) struct Part {
     /// What of it reaches the layout's edges goes on to the window's
     /// ([`Part::reaching`]).
     reaching: bool,
+    /// It follows the window's edges, not the layout's ([`Part::on_window`]).
+    on_window: bool,
 }
 
 /// Where a part's draws end, after its map: an endpoint clamp.
@@ -115,6 +117,7 @@ impl Part {
             held: false,
             carried: false,
             reaching: false,
+            on_window: false,
         }
     }
 
@@ -182,6 +185,16 @@ impl Part {
     const fn reaching(self) -> Self {
         Part {
             reaching: true,
+            boxed: false,
+            ..self
+        }
+    }
+
+    /// Past 16:9 the part follows the window's edges instead of the layout
+    /// box's (art cut off at the 4:3 edge).
+    const fn on_window(self) -> Self {
+        Part {
+            on_window: true,
             boxed: false,
             ..self
         }
@@ -560,14 +573,15 @@ const SAVE_GAME: &[Part] = &[
 /// Inside the frame's bar at the left (drawn 0..23).
 const FRAME_BAR: f32 = 10.0;
 
-/// What the pages under Rider Details share, before [`FRAME`]:
+/// What the pages under Rider Details and My Rules share, before [`FRAME`]:
 /// their backdrop, plain colours that run down the screen, covers the window
 /// at any width ([`Fill::COVERED`]), as does the header line right of the logo;
 /// the description, its banner and the button legend go with the frame.
 const PAGE: &[Part] = &[
-    // The backdrop: its colour, the white that fades in over it, the right
-    // mountain.
+    // The backdrop: its colour (My Rules' under an id of its own), the white
+    // that fades in over it, the right mountain.
     Part::shift(0x07ac_4687, 0.0).reaching(),
+    Part::shift(0x0ac4_6840, 0.0).reaching(),
     Part::shift(0x007d_f0a5, 0.0).reaching(),
     Part::shift(0x0832_d0ce, RIGHT).past_box(),
     Part::shift(0x0cf8_9245, RIGHT).reaching(),
@@ -633,6 +647,32 @@ const UBERTRICKS: &[Part] = &[
     Part::shift(0x05a8_9112, LEFT),
 ];
 
+/// My Rules: as setup, the list hugs the right with its values, its bar and
+/// its dashed lines.
+const MY_RULES: &[Part] = &[
+    Part::shift(0x005b_0b25, LEFT),
+    Part::shift(0x0005_3c55, RIGHT),
+    Part::shift(0x0000_06ec, RIGHT),
+    Part::shift(0x0e75_f658, RIGHT),
+    Part::shift(0x05c5_de78, RIGHT),
+];
+
+/// The event card, shown while an event loads: the title and the event's
+/// facts go with the frame, its picture and the progress under it right, as
+/// on event selection. The mountain is cut off at its right end, so that
+/// stays on the window's edge. The trees run on past the window at the right
+/// as they are.
+const EVENT_CARD: &[Part] = &[
+    Part::shift(0x0d28_52b5, LEFT),
+    Part::shift(0x0598_a63e, LEFT),
+    Part::shift(0x0b5d_d1cf, LEFT),
+    Part::shift(0x0c58_3958, LEFT),
+    Part::shift(0x0382_6988, RIGHT),
+    Part::shift(0x0000_0025, RIGHT),
+    Part::shift(0x0efd_5af4, RIGHT),
+    Part::shift(0x08f9_7494, RIGHT).on_window(),
+];
+
 /// The on-screen keyboard (Player Name), over Rider Details: the panel and
 /// its keys half way right, where they hide the list as in Stock (the list
 /// hugs the right); its dim, with a hole for the panel, covers the window.
@@ -641,7 +681,9 @@ const KEYBOARD: &[Part] = &[
     Part::shift(0x07a1_575d, 0.5).reaching(),
 ];
 
-/// The keyboard's class (vtable): its state's id is 0, like the popups'.
+/// The classes (vtables) of the states with id 0 that have a table of their
+/// own in the front end.
+const EVENT_CARD_CLASS: u32 = 0x0047_c948;
 const KEYBOARD_CLASS: u32 = 0x0046_bec8;
 
 /// Where the pause menu's bars and its bottom band change from their left
@@ -879,6 +921,7 @@ const fn covered(state: u32, parts: &'static [&'static [Part]]) -> Template {
     }
 }
 
+const EVENT_CARD_TEMPLATE: Template = covered(0x00, &[EVENT_CARD, PAGE, FRAME]);
 const KEYBOARD_TEMPLATE: Template = Template {
     state: 0x00,
     parts: &[KEYBOARD],
@@ -931,6 +974,7 @@ const TEMPLATES: &[Template] = &[
         fill: Some(FE_SETUP),
         uncapped: false,
     },
+    covered(0x14, &[MY_RULES, PAGE, FRAME]),
     // Rider Details' pages: Rewards, its categories' lists (a class each),
     // Trophies, a peak's, Ubertrick Setup, Career Highlights, Rider Profile.
     covered(0x2e, &[CENTRED, PAGE, FRAME]),
@@ -1001,8 +1045,10 @@ const TEMPLATES: &[Template] = &[
 /// race; the others are the front end's, but for the popup's, which is the
 /// same over a race.
 fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'static Template> {
-    if (state, class) == (0x00, KEYBOARD_CLASS) {
-        return Some(&KEYBOARD_TEMPLATE);
+    match (state, class) {
+        (0x00, EVENT_CARD_CLASS) => return Some(&EVENT_CARD_TEMPLATE),
+        (0x00, KEYBOARD_CLASS) => return Some(&KEYBOARD_TEMPLATE),
+        _ => {}
     }
     let mut named = TEMPLATES.iter().filter(|t| t.state == state).peekable();
     named.peek()?;
@@ -1061,7 +1107,13 @@ impl Active {
     /// The map for `part`'s draws, the 2D view's x 0 at GIF x `origin` with
     /// `per_unit` GIF units to one of its own.
     fn x_map(&self, part: &Part, origin: f32, per_unit: f32) -> XMap {
-        let edge = if part.held { self.held } else { self.edge };
+        let edge = match part {
+            Part { held: true, .. } => self.held,
+            Part {
+                on_window: true, ..
+            } => self.window,
+            _ => self.edge,
+        };
         let (scale, offset) = part.map_to(edge, self.window);
         let right = f32::from_bits(crate::ui::HUD_ORTHO_W);
         let mapped = |x: f32| scale * x + offset;
@@ -1353,6 +1405,7 @@ mod tests {
             (0x29, 0x09cb_b693),
             (0x10, 0x09cb_b693),
             (0x23, 0x0069_acf4),
+            (0x14, 0x09cb_b693),
             (0x2e, 0x0069_acf4),
             (0x2b, 0x0069_acf4),
             (0x2a, 0x0925_66f3),
@@ -1375,12 +1428,12 @@ mod tests {
         for state in [0x02, 0x13, 0x27, 0x09, 0x0c, 0x28, 0x0e, 0x29, 0x10, 0x23] {
             assert!(fe(state).is_some(), "{state:#x}");
         }
-        // Rider Details' pages.
-        for state in [0x2e, 0x2f, 0x2b, 0x2c, 0x12, 0x2a, 0x0f] {
+        // Rider Details' pages, My Rules.
+        for state in [0x2e, 0x2f, 0x2b, 0x2c, 0x12, 0x2a, 0x0f, 0x14] {
             assert_eq!(fe(state).unwrap().fill, Some(Fill::COVERED), "{state:#x}");
         }
-        // The title, My Rules: none.
-        for other in [0x01, 0x14] {
+        // The title, Options: none.
+        for other in [0x01, 0x03] {
             assert!(fe(other).is_none(), "{other:#x}");
         }
         // A popup's state (id 0, like the background states): its dim
@@ -1526,12 +1579,15 @@ mod tests {
 
     #[test]
     fn a_covering_backdrop_reaches_the_window_s_edges() {
-        let covering = TEMPLATES.iter().filter(|t| t.fill == Some(Fill::COVERED));
+        let covering = TEMPLATES
+            .iter()
+            .chain([&EVENT_CARD_TEMPLATE])
+            .filter(|t| t.fill == Some(Fill::COVERED));
         for t in covering {
             for (width, edge) in WIDTHS {
                 // The colours, as drawn (a few units past the layout or
                 // just on its edges), and nothing in between.
-                for id in [0x07ac_4687, 0x007d_f0a5] {
+                for id in [0x07ac_4687, 0x0ac4_6840, 0x007d_f0a5] {
                     for x in [-9.0, 0.0] {
                         assert!(put(t, width, id, x) < -edge, "{:#x} {id:#x}", t.state);
                     }
@@ -1592,6 +1648,23 @@ mod tests {
                     0x05a8_9112,
                 ],
             ),
+            // My Rules: names and values, bar, the two dashed lines.
+            (
+                fe(0x14).unwrap(),
+                RIGHT,
+                &[0x0005_3c55, 0x0000_06ec, 0x0e75_f658, 0x05c5_de78],
+            ),
+            // The event card: title and facts; picture and progress.
+            (
+                &EVENT_CARD_TEMPLATE,
+                LEFT,
+                &[0x0d28_52b5, 0x0598_a63e, 0x0b5d_d1cf, 0x0c58_3958],
+            ),
+            (
+                &EVENT_CARD_TEMPLATE,
+                RIGHT,
+                &[0x0382_6988, 0x0000_0025, 0x0efd_5af4],
+            ),
         ];
         for (t, side, ids) in groups {
             for (width, edge) in WIDTHS {
@@ -1612,11 +1685,16 @@ mod tests {
     }
 
     #[test]
-    fn the_keyboard_is_told_by_class() {
+    fn the_event_card_and_the_keyboard_are_told_by_class() {
         let of = |class| template(0x00, class, || Screen::FrontEnd).unwrap();
         // A popup's dim is the popup's only.
         let dim = |t: &Template| find(t.parts, 0x0885_e124).is_some();
-        assert!(dim(of(0)) && !dim(of(KEYBOARD_CLASS)));
+        assert!(dim(of(0)) && !dim(of(EVENT_CARD_CLASS)) && !dim(of(KEYBOARD_CLASS)));
+        // The card's mountain ends at the 4:3 edge: on the window's.
+        for (width, edge) in WIDTHS {
+            let end = put(of(EVENT_CARD_CLASS), width, 0x08f9_7494, 640.0);
+            assert!((end - 640.0 - edge).abs() < 0.1);
+        }
         // The keyboard marks no screen. Its panel, every key and its dim's
         // hole move together, half as far as the list they hide; the dim
         // covers the window.
