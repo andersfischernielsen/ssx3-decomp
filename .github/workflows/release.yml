@@ -2,25 +2,86 @@ name: Release
 
 # Every push to main becomes a patch release: the next vMAJOR.MINOR.PATCH after
 # the latest existing semver tag (PATCH + 1; the first one counts up from the
-# workspace version in Cargo.toml). Source only: no artifacts, no builds (the
-# game's builds need disc data that never goes into CI). Nothing is committed
+# workspace version in Cargo.toml). Only launchers are attached; game bundles
+# need private disc data and are never built in CI. Nothing is committed
 # back; the tag is created by `gh release create` on the pushed commit.
 # Put `[skip release]` in a commit message to skip its release.
 on:
+  pull_request:
+    paths: ['tools/launcher/**', '.github/workflows/release.yml']
   push:
     branches: [main]
   workflow_dispatch:
 
 # One release at a time, in push order: never cancel a queued or running one.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  launcher:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip release]'))
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos-arm64
+          - os: macos-15-intel
+            platform: macos-x64
+          - os: ubuntu-22.04
+            platform: linux-x64
+          - os: windows-latest
+            platform: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Test launcher
+        run: uv run --no-project --python 3.13 -m unittest discover -s tools/launcher
+      - name: Package launcher (no game data)
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          src="$GITHUB_WORKSPACE/tools/launcher/launcher.py"
+          name=SSX3-Launcher
+          package() {
+            uv run --no-project --python 3.13 --with pyinstaller==6.16.0 \
+              -m PyInstaller --name "$name" "$@" "$src"
+          }
+          case "$PLATFORM" in
+            macos-*)
+              package --windowed
+              "dist/$name.app/Contents/MacOS/$name" --smoke-test
+              ditto -c -k --keepParent "dist/$name.app" "$name-$PLATFORM.zip"
+              ;;
+            linux-*)
+              package
+              xvfb-run -a "dist/$name/$name" --smoke-test
+              tar -C dist -czf "$name-$PLATFORM.tar.gz" "$name"
+              ;;
+            windows-*)
+              package --windowed --onefile
+              "dist/$name.exe" --smoke-test
+              cp "dist/$name.exe" "$name-$PLATFORM.exe"
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-${{ matrix.platform }}
+          path: ${{ runner.temp }}/SSX3-Launcher-${{ matrix.platform }}.*
+          if-no-files-found: error
+
   release:
+    needs: launcher
     name: Tag and release
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -65,6 +126,12 @@ jobs:
           echo "Next release: $tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: launcher-*
+          path: launcher-assets
+          merge-multiple: true
+
       - name: Create the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -72,7 +139,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          gh release create "$TAG" \
+          gh release create "$TAG" launcher-assets/SSX3-Launcher-* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$SHA" \
             --title "$TAG" \

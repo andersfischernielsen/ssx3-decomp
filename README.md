@@ -55,6 +55,23 @@ You need:
 
 Tested on macOS (Apple Silicon), Linux, and Windows.
 
+**Desktop launcher (no clone or Python required):** Download `SSX3-Launcher` for
+your OS and CPU from [GitHub Releases](https://github.com/andersfischernielsen/ssx3-decomp/releases/latest).
+Extract the archive before opening it (on Windows, run the `.exe` directly).
+Install Git, stable Rust and the platform build tools listed above. Choose your
+own USA ISO, then click **Update and build**. Checking for updates does not
+change any files in the checkout. The button downloads `main` into a private
+clone and runs `cargo bundle`; the first build can take a while. **Play** runs
+the last successful bundle, even offline or without the ISO and toolchain.
+The launcher is not a game installer and does not download the disc.
+
+The clone, builds, ISO path and `build.log` are under `ssx3-launcher` in
+`~/Library/Application Support` (macOS), `%LOCALAPPDATA%` (Windows), or
+`$XDG_DATA_HOME` (Linux, normally `~/.local/share`). Allow space for two
+bundles when updating: a failed rebuild does not replace the playable copy.
+
+**Manual setup:**
+
 ```sh
 git clone https://github.com/andersfischernielsen/ssx3-decomp.git
 cd ssx3-decomp
