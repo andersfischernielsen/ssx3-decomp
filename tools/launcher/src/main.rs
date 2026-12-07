@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod build_log;
 mod install;
 mod release;
 
@@ -15,6 +16,7 @@ enum Message {
     Latest(Result<String, String>),
     Choose,
     Build,
+    Log(Vec<u8>),
     Built(Result<(), String>),
     Play,
     Close,
@@ -36,6 +38,7 @@ struct Launcher {
     needs_rust: bool,
     latest: Option<String>,
     status: String,
+    log: Option<build_log::BuildLog>,
     game: Option<install::Install>,
     smoke: bool,
 }
@@ -51,10 +54,14 @@ impl Launcher {
             needs_rust: false,
             latest: None,
             status: String::new(),
+            log: None,
             game: None,
             smoke,
         };
         if smoke {
+            let mut log = build_log::BuildLog::default();
+            log.append(b"Build started\nCompiling\nBundling\nBuild complete");
+            state.log = Some(log);
             return (state, Task::none());
         }
         match install::disc(&state.home) {
@@ -148,15 +155,27 @@ impl Launcher {
                     return Task::none();
                 };
                 self.phase = Phase::Building;
+                self.log = Some(build_log::BuildLog::default());
                 self.status = format!(
                     "Downloading and building {tag}…\nLog: {}",
                     self.home.join("build.log").display()
                 );
                 let (home, iso) = (self.home.clone(), self.iso.clone());
-                return Task::perform(
-                    async move { install::update(&home, &iso, &tag).map_err(|e| format!("{e:#}")) },
-                    Message::Built,
-                );
+                let (mut sender, messages) = iced::futures::channel::mpsc::channel(16);
+                std::thread::spawn(move || {
+                    use iced::futures::{executor::block_on, SinkExt};
+                    let result = install::update(&home, &iso, &tag, |bytes| {
+                        let _ = block_on(sender.send(Message::Log(bytes.to_vec())));
+                    });
+                    let _ =
+                        block_on(sender.send(Message::Built(result.map_err(|e| format!("{e:#}")))));
+                });
+                return Task::stream(messages);
+            }
+            Message::Log(bytes) => {
+                if let Some(log) = &mut self.log {
+                    log.append(&bytes);
+                }
             }
             Message::Built(result) => {
                 self.phase = Phase::Idle;
@@ -203,32 +222,30 @@ impl Launcher {
         if self.needs_rust {
             tools = tools.push(button("Get Rust (rustup.rs)").on_press(Message::GetRust));
         }
-        scrollable(
-            column![
-                text("SSX 3 Launcher").size(28),
-                tools,
-                text(disc),
-                row![
-                    button("Choose ISO…").on_press_maybe((!building).then_some(Message::Choose)),
-                    button("Check again").on_press_maybe(idle.then_some(Message::Check))
-                ]
-                .spacing(8),
-                text(&self.status),
-                row![
-                    button("Update and build").on_press_maybe(
-                        (idle && self.ready && self.latest.is_some() && self.iso.is_file())
-                            .then_some(Message::Build)
-                    ),
-                    button("Play").on_press_maybe(
-                        (!building && self.game.is_some()).then_some(Message::Play)
-                    )
-                ]
-                .spacing(8),
+        let mut content = column![
+            text("SSX 3 Launcher").size(28),
+            tools,
+            text(disc),
+            row![
+                button("Choose ISO…").on_press_maybe((!building).then_some(Message::Choose)),
+                button("Check again").on_press_maybe(idle.then_some(Message::Check))
             ]
-            .spacing(12)
-            .padding(20),
-        )
-        .into()
+            .spacing(8),
+            text(&self.status),
+            row![
+                button("Update and build").on_press_maybe(
+                    (idle && self.ready && self.latest.is_some() && self.iso.is_file())
+                        .then_some(Message::Build)
+                ),
+                button("Play")
+                    .on_press_maybe((!building && self.game.is_some()).then_some(Message::Play))
+            ]
+            .spacing(8),
+        ];
+        if let Some(log) = &self.log {
+            content = content.push(log.view());
+        }
+        scrollable(content.spacing(12).padding(20)).into()
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -255,7 +272,7 @@ fn main() -> iced::Result {
         Launcher::view,
     )
     .title("SSX 3 Launcher")
-    .window_size((540., 340.))
+    .window_size((540., 400.))
     .exit_on_close_request(false)
     .subscription(Launcher::subscription)
     .run()

@@ -65,7 +65,8 @@ The launcher shows the latest published release tag.
 Choose your own USA ISO, then click **Update and build** to download that tag's
 source archive and run `cargo bundle`.
 
-The build can take a while. **Play** runs the last successful bundle,
+The build can take a while. The launcher shows live output in a three-line
+scrollable panel; scroll up for recent output or open `build.log` for the full log. **Play** runs the last successful bundle,
 even offline or without the ISO and toolchain.
 
 The launcher is not a game installer and does not download the disc.
