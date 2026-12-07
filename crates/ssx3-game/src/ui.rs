@@ -163,8 +163,8 @@ pub(crate) fn hud_slide_x(c: &Cpu, x: f32) -> f32 {
     let width = f32::from_bits(HUD_ORTHO_W);
     let edge = hud_edge(width);
     if edge <= 0.5
-        || ssx3_core::view::screen(|a| c.bus.ram_u32(a), c.g[GP][0] as u32)
-            != ssx3_core::view::Screen::Race
+        || !ssx3_core::view::screen(|a| c.bus.ram_u32(a), c.g[GP][0] as u32)
+            .full_course(ssx3_core::view::menu_aspect())
     {
         return x;
     }
