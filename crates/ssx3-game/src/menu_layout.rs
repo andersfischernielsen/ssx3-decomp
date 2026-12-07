@@ -751,6 +751,17 @@ const CONTROLLER: &[Part] = &[
     Part::shift(0x05c5_de78, 0.0),
 ];
 
+/// Previews: as Options, the list, its bar and dashed lines hug the
+/// right, the title (with the frame's orange mark behind it at the left
+/// here) and the description ([`PAGE`]'s `0x0c37_a134`) go with the frame.
+const PREVIEWS: &[Part] = &[
+    Part::shift(0x091b_a3d3, LEFT),
+    Part::shift(0x0005_3c55, RIGHT),
+    Part::shift(0x0000_06ec, RIGHT),
+    Part::shift(0x0e75_f658, RIGHT),
+    Part::shift(0x05c5_de78, RIGHT),
+];
+
 /// Save/Load: the list, its bar and dashed lines hug the right, as
 /// Options'; the title goes with the frame.
 const SAVE_LOAD: &[Part] = &[
@@ -1119,6 +1130,7 @@ const TEMPLATES: &[Template] = &[
     covered(0x1f, &[CONTROLLER, OPTIONS_BACKDROP, PAGE, FRAME]),
     covered(0x20, &[SAVE_LOAD, OPTIONS_BACKDROP, PAGE, FRAME]),
     covered(0x24, &[CREDITS, OPTIONS_BACKDROP, PAGE, FRAME]),
+    covered(0x05, &[PREVIEWS, OPTIONS_BACKDROP, PAGE, FRAME]),
     // Screen position (over Game Options): its dim covers the window, as
     // a popup's does; the panel and arrows it centres stay as they are.
     Template {
@@ -1654,10 +1666,10 @@ mod tests {
         for state in [0x02, 0x13, 0x27, 0x09, 0x0c, 0x28, 0x0e, 0x29, 0x10, 0x23] {
             assert!(fe(state).is_some(), "{state:#x}");
         }
-        // Rider Details' pages, My Rules, Options and its pages.
+        // Rider Details' pages, My Rules, Options and its pages, Previews.
         for state in [
             0x2e, 0x2f, 0x2b, 0x2c, 0x12, 0x2a, 0x0f, 0x14, 0x18, 0x1c, 0x1d, 0x1e, 0x1f, 0x20,
-            0x24,
+            0x24, 0x05,
         ] {
             assert_eq!(fe(state).unwrap().fill, Some(Fill::COVERED), "{state:#x}");
         }
@@ -1966,6 +1978,14 @@ mod tests {
                     0x0e75_f658,
                     0x05c5_de78,
                 ],
+            ),
+            // Previews: title and description with the frame; list,
+            // bar and dashed lines right.
+            (fe(0x05).unwrap(), LEFT, &[0x091b_a3d3, 0x0c37_a134]),
+            (
+                fe(0x05).unwrap(),
+                RIGHT,
+                &[0x0005_3c55, 0x0000_06ec, 0x0e75_f658, 0x05c5_de78],
             ),
             // Save/Load: title with the frame; list right.
             (fe(0x20).unwrap(), LEFT, &[0x0a38_2a54]),
