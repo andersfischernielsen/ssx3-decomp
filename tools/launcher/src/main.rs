@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod install;
+mod release;
 
 use iced::widget::{button, column, row, scrollable, text};
 use iced::{window, Element, Subscription, Task};
@@ -10,6 +11,7 @@ use std::path::PathBuf;
 enum Message {
     Check,
     Tools(Vec<&'static str>),
+    GetRust,
     Latest(Result<String, String>),
     Choose,
     Build,
@@ -31,6 +33,8 @@ struct Launcher {
     phase: Phase,
     tools: String,
     ready: bool,
+    needs_rust: bool,
+    latest: Option<String>,
     status: String,
     game: Option<install::Install>,
     smoke: bool,
@@ -42,8 +46,10 @@ impl Launcher {
             home,
             iso: PathBuf::new(),
             phase: Phase::Idle,
-            tools: "Checking Git and Rust…".into(),
+            tools: "Checking Rust…".into(),
             ready: false,
+            needs_rust: false,
+            latest: None,
             status: String::new(),
             game: None,
             smoke,
@@ -77,37 +83,43 @@ impl Launcher {
                     }
                 }
                 self.phase = Phase::Checking;
+                self.latest = None;
                 self.status = "Checking for updates…".into();
                 return Task::perform(async { install::missing_tools() }, Message::Tools);
             }
             Message::Tools(missing) => {
                 self.ready = missing.is_empty();
+                self.needs_rust = !self.ready;
                 self.tools = if self.ready {
-                    "Git and Rust ready.".into()
+                    "Rust ready.".into()
                 } else {
-                    format!("Missing or not working: {}. Install Git and stable Rust (rustup.rs), then check again.", missing.join(", "))
+                    format!(
+                        "Missing or not working: {}. Install stable Rust, then check again.",
+                        missing.join(", ")
+                    )
                 };
-                if !missing.contains(&"git") {
-                    return Task::perform(
-                        async {
-                            install::latest(install::REMOTE.as_ref()).map_err(|e| format!("{e:#}"))
-                        },
-                        Message::Latest,
-                    );
+                return Task::perform(
+                    async { release::latest().map_err(|e| format!("{e:#}")) },
+                    Message::Latest,
+                );
+            }
+            Message::GetRust => {
+                if let Err(e) = webbrowser::open("https://rustup.rs/") {
+                    self.status = format!("Open https://rustup.rs/ in your browser: {e}");
                 }
-                self.phase = Phase::Idle;
-                self.status = "Cannot check for updates without Git.".into();
             }
             Message::Latest(result) => {
                 self.phase = Phase::Idle;
                 self.status = match result {
-                    Ok(rev) => {
-                        let label = if self.game.as_ref().is_some_and(|i| i.revision == rev) {
+                    Ok(tag) => {
+                        let label = if self.game.as_ref().is_some_and(|i| i.revision == tag) {
                             "Up to date"
                         } else {
-                            "Available to build"
+                            "New version available"
                         };
-                        format!("{label}: main {}", &rev[..8])
+                        let message = format!("{label}: {tag}");
+                        self.latest = Some(tag);
+                        message
                     }
                     Err(err) => format!("Update check failed: {err}"),
                 };
@@ -132,14 +144,17 @@ impl Launcher {
                 if self.phase != Phase::Idle || !self.ready || !self.iso.is_file() {
                     return Task::none();
                 }
+                let Some(tag) = self.latest.clone() else {
+                    return Task::none();
+                };
                 self.phase = Phase::Building;
                 self.status = format!(
-                    "Updating and building…\nLog: {}",
+                    "Downloading and building {tag}…\nLog: {}",
                     self.home.join("build.log").display()
                 );
                 let (home, iso) = (self.home.clone(), self.iso.clone());
                 return Task::perform(
-                    async move { install::update(&home, &iso).map_err(|e| format!("{e:#}")) },
+                    async move { install::update(&home, &iso, &tag).map_err(|e| format!("{e:#}")) },
                     Message::Built,
                 );
             }
@@ -184,10 +199,14 @@ impl Launcher {
         } else {
             "Choose your SSX 3 (USA) disc image.".into()
         };
+        let mut tools = column![text(&self.tools)];
+        if self.needs_rust {
+            tools = tools.push(button("Get Rust (rustup.rs)").on_press(Message::GetRust));
+        }
         scrollable(
             column![
                 text("SSX 3 Launcher").size(28),
-                text(&self.tools),
+                tools,
                 text(disc),
                 row![
                     button("Choose ISO…").on_press_maybe((!building).then_some(Message::Choose)),
@@ -197,7 +216,8 @@ impl Launcher {
                 text(&self.status),
                 row![
                     button("Update and build").on_press_maybe(
-                        (idle && self.ready && self.iso.is_file()).then_some(Message::Build)
+                        (idle && self.ready && self.latest.is_some() && self.iso.is_file())
+                            .then_some(Message::Build)
                     ),
                     button("Play").on_press_maybe(
                         (!building && self.game.is_some()).then_some(Message::Play)
@@ -239,4 +259,21 @@ fn main() -> iced::Result {
     .exit_on_close_request(false)
     .subscription(Launcher::subscription)
     .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_and_selects_the_advertised_release() {
+        let (mut launcher, _) = Launcher::new(PathBuf::new(), true);
+        let tag = "v0.1.137";
+        let _ = launcher.update(Message::Latest(Ok(tag.into())));
+        assert_eq!(launcher.status, "New version available: v0.1.137");
+        assert_eq!(launcher.latest.as_deref(), Some(tag));
+        let _ = launcher.update(Message::Check);
+        let _ = launcher.update(Message::Latest(Err("offline".into())));
+        assert!(launcher.latest.is_none());
+    }
 }

@@ -55,17 +55,20 @@ You need:
 
 Tested on macOS (Apple Silicon), Linux, and Windows.
 
-**Desktop launcher:** Download the standalone [Iced](https://book.iced.rs/) launcher (`SSX3-Launcher`) for
+**Desktop launcher:** Download the standalone launcher (`SSX3-Launcher`) for
 your OS and CPU from [GitHub Releases](https://github.com/andersfischernielsen/ssx3-decomp/releases/latest).
 Extract the archive before opening it (on Windows, run the `.exe` directly).
-Install Git, stable Rust and the platform build tools listed above. Choose your
-own USA ISO, then click **Update and build**. Checking for updates does not
-change any files in the checkout. The button downloads `main` into a private
-clone and runs `cargo bundle`; the first build can take a while. **Play** runs
+Install [stable Rust](https://rustup.rs/) and the platform build tools listed
+above (Linux/X11 also needs `libxkbcommon-x11-0` on Debian/Ubuntu).
+The launcher shows the latest published release tag
+(for example, **New version available: v0.1.137**) and offers a **Get Rust**
+link if the toolchain is missing. Choose your own USA ISO, then click **Update
+and build** to download that tag's source archive and run `cargo bundle`.
+The build can take a while. **Play** runs
 the last successful bundle, even offline or without the ISO and toolchain.
 The launcher is not a game installer and does not download the disc.
 
-The clone, builds, ISO path and `build.log` are under `ssx3-launcher` in
+The builds, ISO path and `build.log` are under `ssx3-launcher` in
 `~/Library/Application Support` (macOS), `%LOCALAPPDATA%` (Windows), or
 `$XDG_DATA_HOME` (Linux, normally `~/.local/share`). Allow space for two
 bundles when updating: a failed rebuild does not replace the playable copy.

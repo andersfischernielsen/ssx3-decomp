@@ -7,8 +7,6 @@ name: Release
 # back; the tag is created by `gh release create` on the pushed commit.
 # Put `[skip release]` in a commit message to skip its release.
 on:
-  pull_request:
-    paths: ['tools/launcher/**', '.github/workflows/release.yml']
   push:
     branches: [main]
   workflow_dispatch:
@@ -24,8 +22,8 @@ permissions:
 jobs:
   launcher:
     if: >-
-      github.event_name == 'pull_request' ||
-      (github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip release]'))
+      github.ref == 'refs/heads/main' &&
+      !contains(github.event.head_commit.message, '[skip release]')
     strategy:
       matrix:
         include:
@@ -47,7 +45,7 @@ jobs:
           workspaces: tools/launcher
       - name: Linux window libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev xvfb xauth
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev xvfb xauth
       - name: Build and test Iced launcher
         working-directory: tools/launcher
         run: |

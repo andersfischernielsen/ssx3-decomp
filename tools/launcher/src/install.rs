@@ -1,11 +1,10 @@
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub const REMOTE: &str = "https://github.com/andersfischernielsen/ssx3-decomp.git";
+use crate::release;
 
 fn command(program: &str) -> Command {
     let mut cmd = Command::new(program);
@@ -21,7 +20,7 @@ fn command(program: &str) -> Command {
     if let Ok(path) = std::env::join_paths(paths) {
         cmd.env("PATH", path);
     }
-    cmd.env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
+    cmd.stdin(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -45,30 +44,10 @@ fn output(cmd: &mut Command) -> Result<String> {
 }
 
 pub fn missing_tools() -> Vec<&'static str> {
-    ["git", "cargo", "rustc"]
+    ["cargo", "rustc"]
         .into_iter()
         .filter(|p| output(command(p).arg("--version")).is_err())
         .collect()
-}
-
-pub fn latest(remote: &OsStr) -> Result<String> {
-    let refs = output(
-        command("git")
-            .args([
-                "-c",
-                "http.lowSpeedLimit=1",
-                "-c",
-                "http.lowSpeedTime=15",
-                "ls-remote",
-                "--exit-code",
-            ])
-            .arg(remote)
-            .arg("refs/heads/main"),
-    )?;
-    refs.split_once('\t')
-        .map(|(sha, _)| sha.to_owned())
-        .filter(|sha| sha.len() == 40 && sha.bytes().all(|c| c.is_ascii_hexdigit()))
-        .context("No valid main revision found")
 }
 
 fn logged(cmd: &mut Command, log: &File) -> Result<()> {
@@ -138,7 +117,7 @@ pub fn installed(home: &Path) -> Result<Option<Install>> {
         );
     };
     ensure!(
-        rev.len() == 40 && rev.bytes().all(|c| c.is_ascii_hexdigit()),
+        release::valid_tag(rev) || (rev.len() == 40 && rev.bytes().all(|c| c.is_ascii_hexdigit())),
         "Invalid installed revision"
     );
     Ok(Some(Install {
@@ -148,54 +127,11 @@ pub fn installed(home: &Path) -> Result<Option<Install>> {
     }))
 }
 
-fn checkout(home: &Path, remote: &OsStr, log: &File) -> Result<(PathBuf, String)> {
-    let repo = home.join("source");
-    let git = |args: &[&str]| output(command("git").current_dir(&repo).args(args));
-    if repo.exists() {
-        ensure!(
-            git(&["branch", "--show-current"])? == "main"
-                && git(&["status", "--porcelain"])?.is_empty(),
-            "{} is not a clean main checkout",
-            repo.display()
-        );
-        logged(
-            command("git")
-                .current_dir(&repo)
-                .arg("fetch")
-                .arg(remote)
-                .arg("refs/heads/main"),
-            log,
-        )?;
-        // Never overwrite local changes or build an unadvertised local commit.
-        git(&["merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"])
-            .context("Checkout has diverged from main")?;
-        logged(
-            command("git")
-                .current_dir(&repo)
-                .args(["merge", "--ff-only", "FETCH_HEAD"]),
-            log,
-        )?;
-    } else {
-        let staging = tempfile::tempdir_in(home)?;
-        let dest = staging.path().join("source");
-        logged(
-            command("git")
-                .args(["clone", "--single-branch", "--branch", "main"])
-                .arg(remote)
-                .arg(&dest),
-            log,
-        )?;
-        fs::rename(dest, &repo)?;
-    }
-    let rev = git(&["rev-parse", "HEAD"])?;
-    Ok((repo, rev))
-}
-
 fn update_with(
     home: &Path,
     iso: &Path,
-    remote: &OsStr,
-    bundle: impl FnOnce(&Path, &Path, &Path, &File) -> Result<()>,
+    tag: &str,
+    build: impl FnOnce(&Path, &File) -> Result<()>,
 ) -> Result<()> {
     ensure!(iso.is_file(), "Disc image not found: {}", iso.display());
     fs::create_dir_all(home)?;
@@ -208,30 +144,34 @@ fn update_with(
     lock.try_lock()
         .context("Another launcher may already be building")?;
     let log = File::create(home.join("build.log"))?;
-    let (repo, rev) = checkout(home, remote, &log)?;
     let slot = if installed(home)?.is_some_and(|i| !i.slot) {
         "1"
     } else {
         "0"
     };
     let out = home.join(slot);
-    bundle(&repo, iso, &out, &log)?;
+    writeln!(&log, "Building source release {tag}")?;
+    build(&out, &log)?;
     ensure!(
         bundle_path(&out).exists(),
         "No game bundle found in {}",
         out.display()
     );
-    save(home, "installed", &format!("{slot} {rev}\n"))
+    save(home, "installed", &format!("{slot} {tag}\n"))
 }
 
-pub fn update(home: &Path, iso: &Path) -> Result<()> {
+pub fn update(home: &Path, iso: &Path, tag: &str) -> Result<()> {
     let iso = std::path::absolute(iso)?;
-    update_with(home, &iso, REMOTE.as_ref(), |repo, iso, out, log| {
+    update_with(home, &iso, tag, |out, log| {
+        let source = tempfile::tempdir_in(home)?;
+        let repo = release::download(tag, source.path()).context("Downloading release source")?;
         logged(
             command("cargo")
+                // ssx3-tools embeds its source directory; do not reuse it across archives.
+                .env("CARGO_TARGET_DIR", repo.join("target"))
                 .current_dir(repo)
                 .args(["bundle", "--iso"])
-                .arg(iso)
+                .arg(&iso)
                 .arg("--out")
                 .arg(out),
             log,
@@ -260,31 +200,18 @@ mod tests {
     fn update_publishes_only_a_successful_bundle() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let home = tmp.path().join("player data");
-        let remote = tmp.path().join("upstream");
-        fs::create_dir(&remote)?;
-        let git = |args: &[&str]| output(command("git").current_dir(&remote).args(args));
-        git(&["init", "-b", "main"])?;
-        git(&["config", "user.name", "Test"])?;
-        git(&["config", "user.email", "test@example.invalid"])?;
-        git(&["config", "commit.gpgsign", "false"])?;
-        git(&["commit", "--allow-empty", "-m", "first"])?;
-        let first = latest(remote.as_os_str())?;
-        assert!(!home.exists(), "checking must not clone");
         let iso = tmp.path().join("my disc.iso");
-        let build = |repo: &Path, image: &Path, out: &Path, _: &File| {
-            assert_eq!(repo, home.join("source"));
-            assert_eq!(image, iso);
+        let build = |out: &Path, _: &File| {
             fs::create_dir_all(out)?;
             fs::write(bundle_path(out), "playable")?;
             Ok(())
         };
-        assert!(update_with(&home, &iso, remote.as_os_str(), build).is_err());
+        assert!(update_with(&home, &iso, "v1.0.0", build).is_err());
         File::create(&iso)?;
-        update_with(&home, &iso, remote.as_os_str(), build)?;
+        update_with(&home, &iso, "v1.0.0", build)?;
         let old = installed(&home)?.unwrap();
-        assert_eq!(old.revision, first);
-        git(&["commit", "--allow-empty", "-m", "update"])?;
-        let failure = update_with(&home, &iso, remote.as_os_str(), |_, _, out, _| {
+        assert_eq!(old.revision, "v1.0.0");
+        let failure = update_with(&home, &iso, "v1.0.1", |out, _| {
             fs::create_dir_all(out)?;
             fs::write(bundle_path(out), "partial")?;
             bail!("failed build")
@@ -292,10 +219,10 @@ mod tests {
         assert!(failure.is_err());
         assert_eq!(installed(&home)?.unwrap().bundle, old.bundle);
         assert_eq!(fs::read_to_string(&old.bundle)?, "playable");
-        update_with(&home, &iso, remote.as_os_str(), build)?;
+        update_with(&home, &iso, "v1.0.1", build)?;
         let next = installed(&home)?.unwrap();
         assert_ne!(next.slot, old.slot);
-        assert_eq!(next.revision, latest(remote.as_os_str())?);
+        assert_eq!(next.revision, "v1.0.1");
         fs::remove_file(iso)?;
         assert!(installed(&home)?.unwrap().bundle.exists());
         Ok(())
