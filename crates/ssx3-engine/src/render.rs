@@ -280,14 +280,14 @@ fn menu_rect(
     fill_h: f32,
     laid_out: bool,
 ) -> (Option<[f32; 4]>, f32) {
-    if squeeze <= 0.0 || squeeze >= 1.0 || screen == ssx3_core::view::Screen::Race {
+    if squeeze <= 0.0 || squeeze >= 1.0 || screen.full_course(aspect) {
         return (None, 0.0);
     }
     let x = (1.0 - squeeze) / 2.0;
     match aspect {
         MenuAspect::Stock => (Some([x, 0.0, squeeze, 1.0]), 4.0 / 3.0),
         MenuAspect::Fill => (Some([x, (1.0 - fill_h) / 2.0, squeeze, fill_h]), 0.0),
-        MenuAspect::Dynamic if laid_out || screen == ssx3_core::view::Screen::Paused => (None, 0.0),
+        MenuAspect::Dynamic if laid_out => (None, 0.0),
         MenuAspect::Dynamic => (Some([x, 0.0, squeeze, 1.0]), 4.0 / 3.0),
     }
 }

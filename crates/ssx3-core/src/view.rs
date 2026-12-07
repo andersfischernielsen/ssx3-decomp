@@ -149,6 +149,14 @@ pub enum Screen {
     Paused,
 }
 
+impl Screen {
+    /// The course is presented edge to edge, so any race HUD still being
+    /// drawn belongs at the window's edges too.
+    pub fn full_course(self, aspect: MenuAspect) -> bool {
+        self == Self::Race || (self == Self::Paused && aspect == MenuAspect::Dynamic)
+    }
+}
+
 /// `cGame`, the application module that renders the course, including its
 /// flythrough and pause overlay. The load screen is a separate module even
 /// while it is constructing the race world.
