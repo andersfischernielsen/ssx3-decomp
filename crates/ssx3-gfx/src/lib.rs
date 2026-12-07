@@ -797,7 +797,9 @@ const FILL_OUTSIDE: f32 = 4.0;
 /// side right of the layout box (`right`, frame px), a gradient from the
 /// box's edge (`seam`) to the window's (`edge`) and down from stop to stop,
 /// then the edge colour on past the window's edge, as one untextured batch.
-/// (Left of the box the menu's backdrop goes on.)
+/// (Left of the box the menu's backdrop goes on.) For a fill whose screen's
+/// backdrop covers the window ([`ssx3_render::direct::Fill::covers_window`])
+/// it starts past the window's left edge.
 fn menu_fill(gs: &mut gs::Gs, fill: &ssx3_render::direct::Fill, right: f32) {
     let (w, h) = (gs.size.0 as f32, gs.size.1 as f32);
     let mix = |c: [[u8; 3]; 2], t: f32| -> [f32; 3] {
@@ -811,7 +813,12 @@ fn menu_fill(gs: &mut gs::Gs, fill: &ssx3_render::direct::Fill, right: f32) {
     };
     let first = gs.verts.len() as u32;
     let mut outside = Vec::new();
-    let (x0, x1) = (right - FILL_OVERLAP, w);
+    let x0 = if fill.covers_window {
+        -FILL_OUTSIDE
+    } else {
+        right - FILL_OVERLAP
+    };
+    let x1 = w;
     for pair in fill.right.stops.windows(2) {
         let (top, bottom) = (&pair[0], &pair[1]);
         let (seam, edge) = ([top.seam, bottom.seam], [top.edge, bottom.edge]);
@@ -3950,6 +3957,7 @@ mod tests {
             &mut gs,
             &Fill {
                 right: FillSide { stops: RIGHT },
+                covers_window: false,
             },
             590.0,
         );
@@ -3988,6 +3996,7 @@ mod tests {
             &mut gs,
             &Fill {
                 right: FillSide { stops: KNEE },
+                covers_window: false,
             },
             590.0,
         );
@@ -3999,6 +4008,25 @@ mod tests {
         assert_eq!(at(&gs, 6 * FILL_BANDS), (589.0, 112.0, [100.0; 3]));
         assert_eq!(at(&gs, fills - 1).1, 448.0);
         assert_eq!(at(&gs, fills - 2), (640.0, 448.0, [230.0; 3]));
+        // Under a backdrop that covers the window: black, the whole width.
+        let mut gs = gs::Gs::default();
+        gs.begin((640, 448), 0x20, 0x80);
+        menu_fill(&mut gs, &Fill::COVERED, 590.0);
+        assert_eq!(at(&gs, 0), (-FILL_OUTSIDE, 0.0, [0.0; 3]));
+        assert_eq!(at(&gs, 6 * FILL_BANDS - 2), (640.0, 448.0, [0.0; 3]));
+        // The same black stops without the mark fill only right of the box:
+        // the colours alone do not select whole-window coverage.
+        let mut gs = gs::Gs::default();
+        gs.begin((640, 448), 0x20, 0x80);
+        menu_fill(
+            &mut gs,
+            &Fill {
+                covers_window: false,
+                ..Fill::COVERED
+            },
+            590.0,
+        );
+        assert_eq!(at(&gs, 0), (589.0, 0.0, [0.0; 3]));
     }
 
     #[test]

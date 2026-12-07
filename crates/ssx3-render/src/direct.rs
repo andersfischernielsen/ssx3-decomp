@@ -168,6 +168,10 @@ pub struct XMap {
     /// past `from` goes on to `to`, drawn with that end's texels and colours
     /// (a bar whose art stops at the layout's edge, carried on past it).
     pub carry: Option<(f32, f32)>,
+    /// `[(at, to); 2]`, view units, left then right: a vertex the map puts at
+    /// or past `at` on that side goes to `to`, those between stay (a backdrop
+    /// or a dim that covers the layout, made to cover the window).
+    pub reach: Option<[(f32, f32); 2]>,
 }
 
 impl XMap {
@@ -180,6 +184,10 @@ impl XMap {
             if (x(from)..x(at)).contains(&moved) {
                 moved = x(to);
             }
+        }
+        if let Some(sides) = self.reach {
+            let gif = |u: f32| self.gif_origin + u * self.gif_per_unit;
+            moved = reach(moved, sides.map(|(at, to)| (gif(at), gif(to))));
         }
         moved.round().clamp(0.0, u16::MAX as f32) as u16
     }
@@ -196,6 +204,9 @@ impl XMap {
                             x = to;
                         }
                     }
+                    if let Some(sides) = self.reach {
+                        x = reach(x, sides);
+                    }
                     v[2] = v[2] & !0xffff_ffff | x.to_bits() as u128;
                 }
                 if let Some((from, to)) = self.carry {
@@ -211,6 +222,17 @@ impl XMap {
             }
             Cmd::Ribbon { .. } | Cmd::Post { .. } | Cmd::Link(_) => {}
         }
+    }
+}
+
+/// [`XMap::reach`] on one vertex's x.
+fn reach(x: f32, [(left, to_left), (right, to_right)]: [(f32, f32); 2]) -> f32 {
+    if x <= left {
+        to_left
+    } else if x >= right {
+        to_right
+    } else {
+        x
     }
 }
 
@@ -237,6 +259,32 @@ pub struct FillStop {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fill {
     pub right: FillSide,
+    /// The screen's own backdrop covers the whole window, so the fill
+    /// starts past the window's left edge instead of only right of the
+    /// layout box. Set only by [`Fill::COVERED`].
+    pub covers_window: bool,
+}
+
+impl Fill {
+    /// For a screen whose own backdrop covers the window ([`XMap::reach`]):
+    /// black from edge to edge under it. (The backdrop is a shade
+    /// translucent and the game's clear ends at the layout box, which would
+    /// show through it as a step of a level or two.)
+    pub const COVERED: Self = {
+        const fn black(y: f32) -> FillStop {
+            FillStop {
+                y,
+                seam: [0; 3],
+                edge: [0; 3],
+            }
+        }
+        Fill {
+            right: FillSide {
+                stops: &[black(0.0), black(1.0)],
+            },
+            covers_window: true,
+        }
+    };
 }
 
 /// A responsive menu screen drawn this frame ([`set_menu`]): how far its
@@ -769,6 +817,7 @@ mod tests {
             boxed: false,
             open_left: false,
             carry,
+            reach: None,
         };
         // Both vertex orders: the right end last, and at every other vertex.
         for (xs, right) in [
@@ -823,6 +872,38 @@ mod tests {
         assert_eq!(count(&[], (100.0, 200.0)), 0);
     }
 
+    /// A dim with a hole: its outer vertices go to the window's edges, the
+    /// hole's move with the part; strips and GIF vertices alike.
+    #[test]
+    fn a_map_reaches_the_window_s_edges() {
+        let map = XMap {
+            scale: 1.0,
+            offset: 50.0,
+            gif_origin: 28672.0,
+            gif_per_unit: 12.0,
+            floor: None,
+            boxed: false,
+            open_left: false,
+            carry: None,
+            reach: Some([(50.5, -241.0), (689.5, 881.0)]),
+        };
+        let moved = [(-1.0, -241.0), (0.0, -241.0), (46.0, 96.0)]
+            .into_iter()
+            .chain([(600.0, 650.0), (640.0, 881.0), (642.0, 881.0)]);
+        for (x, to) in moved {
+            let gif = |x: f32| (28672.0 + 12.0 * x) as u16;
+            assert_eq!(map.gif_x(gif(x)), gif(to), "{x}");
+            let strip = |x: f32| Cmd::Strip {
+                entry: 0x12b8,
+                prim: 0x5c,
+                verts: vec![[7, 0x80, x.to_bits() as u128 | 9 << 64]],
+            };
+            let mut cmd = strip(x);
+            map.apply(&mut cmd);
+            assert_eq!(cmd, strip(to), "{x}");
+        }
+    }
+
     #[test]
     fn x_map_moves_strips_and_gif_vertices_alike() {
         // The 2D view's x 0 at X 28672, 12.8 X a unit (the game's values).
@@ -835,6 +916,7 @@ mod tests {
             boxed: false,
             open_left: false,
             carry: None,
+            reach: None,
         };
         let vert = |x: f32, y: f32| {
             [
@@ -1011,6 +1093,7 @@ mod tests {
             boxed,
             open_left,
             carry: None,
+            reach: None,
         };
         ACTIVE.store(true, Ordering::Relaxed);
         set_menu(Menu {
