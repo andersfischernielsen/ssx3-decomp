@@ -119,13 +119,14 @@ def rust_dirs():
 
 def registered():
     """Addresses with a hand-written Rust replacement: the entries of every
-    `OVERRIDES` table under crates/ssx3-game/src. Lines in overrides.txt that
-    only hold a slot for the generated body do not count."""
+    `OVERRIDES`, `CORE` and `TYPED` table under crates/*/src (ssx3-game and
+    the area crates split out of it). Lines in overrides.txt that only hold a
+    slot for the generated body do not count."""
     import glob
 
     done = set()
-    pat = re.compile(r"(?:pub(?:\(crate\))? )?(?:const|static) (?:OVERRIDES|CORE)[^=]*=\s*&?\[")
-    for path in glob.glob(os.path.join(ROOT, "crates/ssx3-game/src/**/*.rs"), recursive=True):
+    pat = re.compile(r"(?:pub(?:\(crate\))? )?(?:const|static) (?:OVERRIDES|CORE|TYPED)[^=]*=\s*&?\[")
+    for path in glob.glob(os.path.join(ROOT, "crates/*/src/**/*.rs"), recursive=True):
         text = open(path).read()
         for m in pat.finditer(text):
             end = text.index("];", m.end())
