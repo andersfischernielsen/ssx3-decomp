@@ -1,6 +1,6 @@
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -50,17 +50,48 @@ pub fn missing_tools() -> Vec<&'static str> {
         .collect()
 }
 
-fn logged(cmd: &mut Command, log: &File) -> Result<()> {
-    writeln!(&*log, "+ {cmd:?}")?;
-    let status = cmd
-        .stdout(log.try_clone()?)
-        .stderr(log.try_clone()?)
-        .status()
-        .with_context(|| format!("Cannot start {}", cmd.get_program().to_string_lossy()))?;
+fn stream_log(
+    mut output: impl Read,
+    mut log: impl Write,
+    show: &mut impl FnMut(&[u8]),
+) -> io::Result<()> {
+    let mut written = Ok(());
+    let mut buf = [0; 8192];
+    loop {
+        let n = match output.read(&mut buf) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if n == 0 {
+            return written;
+        }
+        // Keep draining and showing output even if the on-disk log is full.
+        if written.is_ok() {
+            written = log.write_all(&buf[..n]);
+        }
+        show(&buf[..n]);
+    }
+}
+
+fn logged(mut cmd: Command, mut log: &File, show: &mut impl FnMut(&[u8])) -> Result<()> {
+    let header = format!("+ {cmd:?}\n");
+    log.write_all(header.as_bytes())?;
+    show(header.as_bytes());
+    let program = cmd.get_program().to_owned();
+    let (output, writer) = io::pipe()?;
+    let mut child = cmd
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
+        .spawn()
+        .with_context(|| format!("Cannot start {}", program.to_string_lossy()))?;
+    drop(cmd); // Only the child should hold the write end while we wait for EOF.
+    let copy = stream_log(output, log, show);
+    let status = child.wait()?;
+    copy.context("Streaming build output to build.log")?;
     ensure!(
         status.success(),
         "{} failed ({status})",
-        cmd.get_program().to_string_lossy()
+        program.to_string_lossy()
     );
     Ok(())
 }
@@ -150,7 +181,6 @@ fn update_with(
         "0"
     };
     let out = home.join(slot);
-    writeln!(&log, "Building source release {tag}")?;
     build(&out, &log)?;
     ensure!(
         bundle_path(&out).exists(),
@@ -160,22 +190,25 @@ fn update_with(
     save(home, "installed", &format!("{slot} {tag}\n"))
 }
 
-pub fn update(home: &Path, iso: &Path, tag: &str) -> Result<()> {
+pub fn update(home: &Path, iso: &Path, tag: &str, mut show: impl FnMut(&[u8])) -> Result<()> {
     let iso = std::path::absolute(iso)?;
     update_with(home, &iso, tag, |out, log| {
+        let header = format!("Building source release {tag}\n");
+        let mut log = log;
+        log.write_all(header.as_bytes())?;
+        show(header.as_bytes());
         let source = tempfile::tempdir_in(home)?;
         let repo = release::download(tag, source.path()).context("Downloading release source")?;
-        logged(
-            command("cargo")
-                // ssx3-tools embeds its source directory; do not reuse it across archives.
-                .env("CARGO_TARGET_DIR", repo.join("target"))
-                .current_dir(repo)
-                .args(["bundle", "--iso"])
-                .arg(&iso)
-                .arg("--out")
-                .arg(out),
-            log,
-        )
+        let mut cargo = command("cargo");
+        cargo
+            // ssx3-tools embeds its source directory; do not reuse it across archives.
+            .env("CARGO_TARGET_DIR", repo.join("target"))
+            .current_dir(repo)
+            .args(["bundle", "--iso"])
+            .arg(&iso)
+            .arg("--out")
+            .arg(out);
+        logged(cargo, log, &mut show)
     })
 }
 
@@ -195,6 +228,48 @@ pub fn play(home: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_log_still_drains_all_child_output() {
+        let bytes = 256 * 1024;
+        let mut seen = 0;
+        let mut disk = [0; 16];
+        let error = stream_log(io::repeat(b'x').take(bytes), &mut disk[..], &mut |chunk| {
+            seen += chunk.len() as u64;
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::WriteZero);
+        assert_eq!(seen, bytes);
+    }
+
+    #[test]
+    fn failed_command_streams_both_outputs_and_keeps_the_full_log() -> Result<()> {
+        let tmp = tempfile::NamedTempFile::new()?;
+        let mut cmd = if cfg!(windows) {
+            command("cmd")
+        } else {
+            command("sh")
+        };
+        if cfg!(windows) {
+            cmd.args([
+                "/d",
+                "/c",
+                "echo compiling & echo diagnostic 1>&2 & exit /b 3",
+            ]);
+        } else {
+            cmd.args(["-c", "echo compiling; echo diagnostic >&2; exit 3"]);
+        }
+        let mut seen = Vec::new();
+        assert!(logged(cmd, tmp.as_file(), &mut |b| seen.extend_from_slice(b)).is_err());
+        assert_eq!(seen, fs::read(tmp.path())?);
+        let lines: Vec<_> = std::str::from_utf8(&seen)?
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .collect();
+        assert_eq!(lines, ["compiling", "diagnostic"]);
+        Ok(())
+    }
 
     #[test]
     fn update_publishes_only_a_successful_bundle() -> Result<()> {
