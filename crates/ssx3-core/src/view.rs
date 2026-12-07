@@ -1,5 +1,5 @@
 //! How the game is placed in the window, shared between the renderer (which
-//! knows the window's size), the frame sink (which writes the projection the
+//! knows the window's size), the app loop (which writes the projection the
 //! game renders with) and the game code that lays out the screens: the view's
 //! aspect and field of view, the squeeze of the 2D layer, and which screen
 //! the game is showing.
@@ -149,29 +149,39 @@ pub enum Screen {
     Paused,
 }
 
-/// The screen being shown, from the game's memory (`ram_u32` reads a word of
-/// EE RAM, `gp` is the game's global pointer).
-///
-/// A race is on screen when the race world (`gp - 0x848`) is non-null, its game
-/// module (+0x84) holds the AI race manager (+0xc) and the manager's first
-/// word, the race state, is 2 or more (2 game init, 4 countdown, 5 racing /
-/// free ride). It is paused when the audio system's pause flags (`gp - 0x6a0`)
-/// have bit 0 set. The front end's menu flow word (`gp - 0xb5c`) does not
-/// change between the front end and a race and is no use here.
+/// `cGame`, the application module that renders the course, including its
+/// flythrough and pause overlay. The load screen is a separate module even
+/// while it is constructing the race world.
+fn renders_course(module_vtable: u32) -> bool {
+    module_vtable == 0x0047_d110
+}
+
+/// The 3D projection's X/Y scales. Course cameras follow the window and FOV
+/// even when an overlay pauses the simulation. Front-end models use the
+/// authored camera because the renderer already fits their UI layer to 4:3.
+pub fn projection_scales(module_vtable: u32, aspect: f32, fov: f32) -> [f32; 2] {
+    if !renders_course(module_vtable) {
+        return [1.0; 2];
+    }
+    let x = if aspect > 0.0 {
+        (4.0 / 3.0) / aspect
+    } else {
+        1.0
+    };
+    [x / fov, 1.0 / fov]
+}
+
+/// The screen being drawn by the app manager's active (not loading) module.
 pub fn screen(ram_u32: impl Fn(u32) -> u32, gp: u32) -> Screen {
     if gp == 0 {
         return Screen::FrontEnd;
     }
-    let world = ram_u32(gp.wrapping_sub(0x848));
-    if world == 0 {
+    let app = ram_u32(gp.wrapping_add(0x2a74));
+    if app == 0 {
         return Screen::FrontEnd;
     }
-    let module = ram_u32(world.wrapping_add(0x84));
-    if module == 0 {
-        return Screen::FrontEnd;
-    }
-    let ai = ram_u32(module.wrapping_add(0xc));
-    if ai == 0 || ram_u32(ai) < 2 {
+    let module = ram_u32(app);
+    if module == 0 || !renders_course(ram_u32(module)) {
         return Screen::FrontEnd;
     }
     if ram_u32(gp.wrapping_sub(0x6a0)) & 1 != 0 {
@@ -230,7 +240,17 @@ mod tests {
     }
 
     #[test]
-    fn screen_follows_the_race_chain_and_the_pause_flag() {
+    fn course_projection_preserves_shape_and_vertical_fov_as_the_window_widens() {
+        for aspect in [4.0 / 3.0, 16.0 / 9.0, 2.5] {
+            let [x, y] = projection_scales(0x0047_d110, aspect, 1.5);
+            assert!((x * aspect - y * (4.0 / 3.0)).abs() < 1e-6);
+            assert_eq!(y, 1.0 / 1.5);
+            assert_eq!(projection_scales(0x0047_d788, aspect, 1.5), [1.0; 2]);
+        }
+    }
+
+    #[test]
+    fn screen_follows_the_module_drawing_not_the_one_loading() {
         let gp = 0x5000;
         let mut m = std::collections::HashMap::new();
         let ram = |m: &std::collections::HashMap<u32, u32>| {
@@ -239,12 +259,13 @@ mod tests {
         };
         assert_eq!(screen(ram(&m), 0), Screen::FrontEnd);
         assert_eq!(screen(ram(&m), gp), Screen::FrontEnd);
-        m.insert(gp - 0x848, 0x100);
-        m.insert(0x100 + 0x84, 0x200);
-        m.insert(0x200 + 0xc, 0x300);
-        m.insert(0x300, 1);
+        m.insert(gp + 0x2a74, 0x100);
+        m.insert(0x100, 0x200);
+        m.insert(0x200, 0x0047_d788); // cGameLoadScreen
+        m.insert(0x100 + 4, 0x300);
+        m.insert(0x300, 0x0047_d110); // cGame
         assert_eq!(screen(ram(&m), gp), Screen::FrontEnd);
-        m.insert(0x300, 5);
+        m.insert(0x100, 0x300);
         assert_eq!(screen(ram(&m), gp), Screen::Race);
         m.insert(gp - 0x6a0, 0xffff_ffdb);
         assert_eq!(screen(ram(&m), gp), Screen::Paused);

@@ -11,6 +11,8 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::exec::Ctx;
 use ssx3_ee_rt::Cpu;
 
+mod view;
+
 /// The return address the guest sees for these calls.
 const RET: u32 = 0x0031_6f34;
 
@@ -173,16 +175,11 @@ pub(crate) async fn app_main_loop(cx: &mut Ctx, this: u32) -> Flow {
         }
         // Render (virtual slot 7 of the active module) once a frame's updates ran.
         let lock = c.lw(this + LOCK_30_FPS) as u32;
-        let due = if lock == 1 {
-            count >= 2 && {
-                let active = c.lw(this + ACTIVE) as u32;
-                vcall(c, active, 0, 7, 0, 0)? != 0
-            }
-        } else {
-            lock == 0 && count != 0 && {
-                let active = c.lw(this + ACTIVE) as u32;
-                vcall(c, active, 0, 7, 0, 0)? != 0
-            }
+        let render = (lock == 1 && count >= 2) || (lock == 0 && count != 0);
+        let due = render && {
+            let active = c.lw(this + ACTIVE) as u32;
+            view::apply(c, active);
+            vcall(c, active, 0, 7, 0, 0)? != 0
         };
         if due {
             check_halt(c, this)?;
