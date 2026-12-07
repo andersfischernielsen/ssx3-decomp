@@ -1093,6 +1093,14 @@ const TEMPLATES: &[Template] = &[
         fill: Some(FE_SETUP),
         uncapped: false,
     },
+    // Rider Details from Setup Character (the rider stands at the left):
+    // the same layout as Setup's and the lodge's Rider Details.
+    Template {
+        state: 0x0d,
+        parts: &[SETUP, FRAME],
+        fill: Some(FE_SETUP),
+        uncapped: false,
+    },
     covered(0x14, &[MY_RULES, PAGE, FRAME]),
     // Rider Details' pages: Rewards, its categories' lists (a class each),
     // Trophies, a peak's, Ubertrick Setup, Career Highlights, Rider Profile.
@@ -1742,6 +1750,8 @@ mod tests {
     #[test]
     fn setup_and_rider_details_share_a_table_with_the_list_at_the_right() {
         assert_eq!(fe(0x0c).unwrap().parts, fe(0x28).unwrap().parts);
+        // Rider Details from Setup Character shares the same table.
+        assert_eq!(fe(0x0d).unwrap().parts, fe(0x28).unwrap().parts);
         let setup = fe(0x0c).unwrap().parts;
         // List, bar and the right-hand "3" hug the right; title left.
         for id in [0x0005_3c55, 0x0000_06ec, 0x0d27_e835] {
