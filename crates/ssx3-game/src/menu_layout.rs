@@ -14,7 +14,9 @@
 //! (`ssx3_core::view::menu_spread`, for the window's size once it has
 //! settled); past 16:9 the layout stays a 16:9 box. At its left the
 //! backdrop goes on to the window's edge ([`Part::to_window_left`]); at its
-//! right the renderer fills the side with the table's [`Fill`]. A screen
+//! right the renderer fills the side with the table's [`Fill`]; or, where it
+//! is plain colours that run down the screen, it covers the window itself
+//! ([`Part::reaching`]). A screen
 //! drawn over the race (the pause menu) instead has its backdrop and bars
 //! spread to the window's edges at any width, what is read on it staying
 //! where it is at 16:9 ([`Part::held`]). A screen without a table is not
@@ -52,6 +54,9 @@ pub(crate) struct Part {
     held: bool,
     /// Its right end goes on to the window's edge ([`Part::carried`]).
     carried: bool,
+    /// What of it reaches the layout's edges goes on to the window's
+    /// ([`Part::reaching`]).
+    reaching: bool,
 }
 
 /// Where a part's draws end, after its map: an endpoint clamp.
@@ -78,9 +83,19 @@ enum Floor {
 /// unit, 2.25 px at 1080 high.
 const BLEED: f32 = 1.0;
 
+/// How far past the window's edges a [`Part::reaching`] part goes: enough
+/// that no column at an edge is left as the last frame drew it at 32:9 (where
+/// [`BLEED`] leaves two).
+const REACH: f32 = 4.0;
+
 /// How far before the layout's right edge a [`Part::carried`] part's art may
 /// end and still go on to the window's (the pause menu's bar ends at 639).
 const AT_EDGE: f32 = 1.5;
+
+/// How far inside the layout's edge a [`Part::reaching`] part's vertex may
+/// be drawn and still count as reaching it, allowing for edge vertices drawn
+/// a fraction inside the edge rather than exactly on it.
+const REACH_TOL: f32 = 0.5;
 
 impl Part {
     const fn shift(id: u32, edge: f32) -> Self {
@@ -99,6 +114,7 @@ impl Part {
             open_left: false,
             held: false,
             carried: false,
+            reaching: false,
         }
     }
 
@@ -155,6 +171,18 @@ impl Part {
     const fn carried(self) -> Self {
         Part {
             carried: true,
+            ..self
+        }
+    }
+
+    /// What of the part reaches the 4:3 layout's edges goes on to the
+    /// window's at any width ([`XMap::reach`]); the rest of it moves as the
+    /// part does. (A backdrop in colours that run down the screen, a dim with
+    /// a hole for its panel.)
+    const fn reaching(self) -> Self {
+        Part {
+            reaching: true,
+            boxed: false,
             ..self
         }
     }
@@ -231,6 +259,10 @@ const RIGHT: f32 = 1.0;
 /// Past the window's edges at any shape up to 32:9 (there the window's edge
 /// is 5 times the 16:9 one out): what a full-screen overlay stretches to.
 const BEYOND: f32 = 6.0;
+
+/// The id of a state's root group: its entry is for every object of the state
+/// without one of its own.
+const ROOT: u32 = 0;
 
 /// What the orange-framed screens share: the frame and the mountain at the
 /// left, the logo at the right, the backdrop and the header's line from
@@ -525,6 +557,93 @@ const SAVE_GAME: &[Part] = &[
     Part::shift(0x0925_66f3, LEFT),
 ];
 
+/// Inside the frame's bar at the left (drawn 0..23).
+const FRAME_BAR: f32 = 10.0;
+
+/// What the pages under Rider Details share, before [`FRAME`]:
+/// their backdrop, plain colours that run down the screen, covers the window
+/// at any width ([`Fill::COVERED`]), as does the header line right of the logo;
+/// the description, its banner and the button legend go with the frame.
+const PAGE: &[Part] = &[
+    // The backdrop: its colour, the white that fades in over it, the right
+    // mountain.
+    Part::shift(0x07ac_4687, 0.0).reaching(),
+    Part::shift(0x007d_f0a5, 0.0).reaching(),
+    Part::shift(0x0832_d0ce, RIGHT).past_box(),
+    Part::shift(0x0cf8_9245, RIGHT).reaching(),
+    // The description (its ids), its banner where that is a part of its own,
+    // the legend (text and buttons; on some pages in a group).
+    Part::shift(0x0c37_a134, LEFT),
+    Part::shift(0x0325_3174, LEFT),
+    Part::shift(0x0327_7174, LEFT),
+    Part::shift(0x0411_24f0, LEFT),
+    Part::shift(0x0170_2662, LEFT).past_box(),
+    Part::shift(0x09cb_b693, LEFT),
+    Part::shift(0x0069_acf4, LEFT),
+    Part::shift(0x0925_66f3, LEFT),
+];
+
+/// Rewards, its categories' lists, Career Highlights and Rider Profile: the
+/// title goes with the frame; the panel, grid or list stays in the middle,
+/// whole.
+const CENTRED: &[Part] = &[
+    Part::shift(0x0edb_df93, LEFT),
+    Part::shift(0x0ca8_5a45, LEFT),
+    Part::shift(0x0d9e_32f8, LEFT),
+    Part::shift(0x0f03_0a96, LEFT),
+];
+
+/// Trophies: the title and the peaks (numbered boxes and dashed lines, names,
+/// selection bar) go with the frame; the mountain, the medals on it and their
+/// key stay in the middle.
+const TROPHIES: &[Part] = &[
+    Part::shift(0x0ca8_5a45, LEFT),
+    // (The lines start under the frame's bar, not past it.)
+    Part::shift(0x0899_17f4, LEFT).pinned(FRAME_BAR),
+    Part::shift(0x0005_3c55, LEFT),
+    Part::shift(0x0c00_ab85, LEFT),
+    Part::shift(0x08fd_646e, 0.0),
+];
+
+/// A peak's trophies: the title and the goals (pictures, names, selection
+/// bar, a dashed line each) go with the frame; the selected goal's events
+/// stay in the middle.
+const TROPHY_LIST: &[Part] = &[
+    Part::shift(0x0ca8_5a45, LEFT),
+    Part::shift(0x06f0_2a54, LEFT),
+    Part::shift(0x0005_3c55, LEFT),
+    Part::shift(0x0c00_ab05, LEFT),
+    Part::shift(0x05c5_de78, LEFT),
+    Part::shift(0x05c9_1e78, LEFT),
+    Part::shift(0x05ca_5e78, LEFT),
+    Part::shift(0x05cb_9e78, LEFT),
+];
+
+/// Ubertrick Setup: the title, the list (bar and dashed lines) and how to do
+/// the trick (text and its two buttons) go with the frame; the panel, its
+/// tricks and the rider stay in the middle.
+const UBERTRICKS: &[Part] = &[
+    Part::shift(0x0acc_b4bb, LEFT),
+    Part::shift(0x0c5a_3d9e, LEFT),
+    Part::shift(0x0aa9_2dd4, LEFT),
+    Part::shift(0x05c5_de78, LEFT),
+    Part::shift(0x0e75_f658, LEFT),
+    Part::shift(0x03eb_1d0f, LEFT),
+    Part::shift(0x05a8_9110, LEFT),
+    Part::shift(0x05a8_9112, LEFT),
+];
+
+/// The on-screen keyboard (Player Name), over Rider Details: the panel and
+/// its keys half way right, where they hide the list as in Stock (the list
+/// hugs the right); its dim, with a hole for the panel, covers the window.
+const KEYBOARD: &[Part] = &[
+    Part::shift(ROOT, 0.5),
+    Part::shift(0x07a1_575d, 0.5).reaching(),
+];
+
+/// The keyboard's class (vtable): its state's id is 0, like the popups'.
+const KEYBOARD_CLASS: u32 = 0x0046_bec8;
+
 /// Where the pause menu's bars and its bottom band change from their left
 /// piece to their right one.
 const PAUSE_SEAM: f32 = 383.0;
@@ -663,6 +782,7 @@ const FE_ORANGE: Fill = Fill {
             stop(1.0, [0xfd, 0xfe, 0xfe], WHITE_EDGE),
         ],
     },
+    covers_window: false,
 };
 
 /// The lodge's: its backdrop runs from white at the left to blue. The
@@ -675,6 +795,7 @@ const FE_ORANGE_LODGE: Fill = Fill {
             stop(1.0, [0x74, 0xa8, 0xc9], [0x68, 0x97, 0xb5]),
         ],
     },
+    covers_window: false,
 };
 
 // The fills below: the art's colours at the box's right edge measured at
@@ -695,6 +816,7 @@ const BLUE_TO_WHITE: FillSide = FillSide {
 /// Character select's, and Equip/Buy Gear's.
 const FE_CHARACTER_SELECT: Fill = Fill {
     right: BLUE_TO_WHITE,
+    covers_window: false,
 };
 
 /// Setup's and Rider Details': white at the right (246,250,252).
@@ -705,6 +827,7 @@ const FE_SETUP: Fill = Fill {
             stop(1.0, [0xf6, 0xfa, 0xfc], WHITE_EDGE),
         ],
     },
+    covers_window: false,
 };
 
 /// Music's: at the right, the blue down to a sixth of the way, then to
@@ -717,6 +840,7 @@ const FE_MUSIC: Fill = Fill {
             stop(1.0, [0xf9, 0xfc, 0xfd], WHITE_EDGE),
         ],
     },
+    covers_window: false,
 };
 
 /// Save Game's: at the right, the blue down to half way, white from three
@@ -730,6 +854,7 @@ const FE_SAVE_GAME: Fill = Fill {
             stop(1.0, [0xff, 0xff, 0xff], WHITE_EDGE),
         ],
     },
+    covers_window: false,
 };
 
 /// A confirmation popup (the lodge's Quit, in a state of id 0 of its own):
@@ -742,6 +867,24 @@ const POPUP: &[Part] = &[Part::span(0x0885_e124, 0.0, 640.0, -BEYOND, BEYOND)];
 const PAUSE_FRAME_STATE: u32 = 0x29;
 /// The pause menu's list.
 const PAUSE_LIST_STATE: u32 = 0x037e_ebb5;
+
+/// The template of a screen whose own backdrop covers the window
+/// ([`Part::reaching`]).
+const fn covered(state: u32, parts: &'static [&'static [Part]]) -> Template {
+    Template {
+        state,
+        parts,
+        fill: Some(Fill::COVERED),
+        uncapped: false,
+    }
+}
+
+const KEYBOARD_TEMPLATE: Template = Template {
+    state: 0x00,
+    parts: &[KEYBOARD],
+    fill: None,
+    uncapped: false,
+};
 
 const TEMPLATES: &[Template] = &[
     Template {
@@ -788,6 +931,15 @@ const TEMPLATES: &[Template] = &[
         fill: Some(FE_SETUP),
         uncapped: false,
     },
+    // Rider Details' pages: Rewards, its categories' lists (a class each),
+    // Trophies, a peak's, Ubertrick Setup, Career Highlights, Rider Profile.
+    covered(0x2e, &[CENTRED, PAGE, FRAME]),
+    covered(0x2f, &[CENTRED, PAGE, FRAME]),
+    covered(0x2b, &[TROPHIES, PAGE, FRAME]),
+    covered(0x2c, &[TROPHY_LIST, PAGE, FRAME]),
+    covered(0x12, &[UBERTRICKS, PAGE, FRAME]),
+    covered(0x2a, &[CENTRED, PAGE, FRAME]),
+    covered(0x0f, &[CENTRED, PAGE, FRAME]),
     // The lodge's sub-screens.
     Template {
         state: 0x0e,
@@ -849,6 +1001,9 @@ const TEMPLATES: &[Template] = &[
 /// race; the others are the front end's, but for the popup's, which is the
 /// same over a race.
 fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'static Template> {
+    if (state, class) == (0x00, KEYBOARD_CLASS) {
+        return Some(&KEYBOARD_TEMPLATE);
+    }
     let mut named = TEMPLATES.iter().filter(|t| t.state == state).peekable();
     named.peek()?;
     let race = screen() != Screen::FrontEnd;
@@ -909,6 +1064,7 @@ impl Active {
         let edge = if part.held { self.held } else { self.edge };
         let (scale, offset) = part.map_to(edge, self.window);
         let right = f32::from_bits(crate::ui::HUD_ORTHO_W);
+        let mapped = |x: f32| scale * x + offset;
         XMap {
             scale,
             offset,
@@ -920,11 +1076,20 @@ impl Active {
             carry: part
                 .carried
                 .then_some((right + edge - AT_EDGE, right + self.window + BLEED)),
+            reach: part.reaching.then_some([
+                (mapped(0.0) + REACH_TOL, -self.window - REACH),
+                (mapped(right) - REACH_TOL, right + self.window + REACH),
+            ]),
         }
     }
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
+/// The last screen drawn (not a state over one, id 0) has a table. A keyboard
+/// is drawn before the screen it is over, so it goes by the last frame's: over
+/// one without a table (Options, shown at 4:3) it stays as it is.
+static SCREEN_LAID_OUT: AtomicBool = AtomicBool::new(false);
+
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 
 /// Ends a state's layout when its `UIState_Render` returns
@@ -943,6 +1108,9 @@ impl StateGuard {
     /// The state's render returned.
     pub(crate) fn finished(mut self) {
         self.finished = true;
+        if self.marked {
+            SCREEN_LAID_OUT.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -954,6 +1122,7 @@ impl Drop for StateGuard {
             direct::set_x_map(None);
             if self.marked && !self.finished {
                 direct::take_menu();
+                SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
             }
         }
     }
@@ -962,7 +1131,7 @@ impl Drop for StateGuard {
 /// `UIState_Render(state)` starts: lay its parts out while the guard lives,
 /// when the state has a table, the menus are `Dynamic` and the window is
 /// wider than 4:3.
-pub(crate) fn state(c: &Cpu, state: u32) -> StateGuard {
+pub(crate) fn state(c: &mut Cpu, state: u32) -> StateGuard {
     let off = StateGuard {
         laid_out: false,
         marked: false,
@@ -975,16 +1144,28 @@ pub(crate) fn state(c: &Cpu, state: u32) -> StateGuard {
         .bus
         .ram_u32(state.wrapping_add(crate::ui::ui_state_vt::VPTR));
     let Some(template) = template(id, class, screen) else {
+        if id != 0 {
+            SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
+        }
         return off;
     };
-    let Some(active) = Active::new(template, ssx3_core::view::layout_squeeze()) else {
-        return off;
-    };
-    if !direct::active() || ssx3_core::view::menu_aspect() != MenuAspect::Dynamic {
+    if class == KEYBOARD_CLASS && !SCREEN_LAID_OUT.load(Ordering::Relaxed) {
         return off;
     }
     let marked =
         template.fill.is_some() || template.uncapped && template.state == PAUSE_FRAME_STATE;
+    let Some(active) = Active::new(template, ssx3_core::view::layout_squeeze()) else {
+        if marked {
+            SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
+        }
+        return off;
+    };
+    if !direct::active() || ssx3_core::view::menu_aspect() != MenuAspect::Dynamic {
+        if marked {
+            SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
+        }
+        return off;
+    }
     if marked {
         direct::set_menu(Menu {
             spread: active.spread,
@@ -992,6 +1173,11 @@ pub(crate) fn state(c: &Cpu, state: u32) -> StateGuard {
             boxed: Vec::new(),
             open_left: Vec::new(),
         });
+    }
+    if let Some(root) = find(template.parts, ROOT) {
+        if let Some((origin, per_unit)) = view_x(c) {
+            direct::set_x_map(Some(active.x_map(root, origin, per_unit)));
+        }
     }
     *ACTIVE.lock().unwrap() = Some(active);
     ON.store(true, Ordering::Relaxed);
@@ -1029,15 +1215,21 @@ pub(crate) fn part(c: &mut Cpu, node: u32) -> PartGuard {
     let Some(part) = find(a.template.parts, id) else {
         return PartGuard(None);
     };
-    let gm = crate::capture::gm_of(c);
-    let per_unit = f32::from_bits(c.bus.ram_u32(gm.wrapping_add(gm::X_SCALE)));
-    let origin = f32::from_bits(c.bus.ram_u32(gm.wrapping_add(gm::X_ORIGIN)));
-    if gm == 0 || !(per_unit > 0.0 && per_unit.is_finite() && origin.is_finite()) {
+    let Some((origin, per_unit)) = view_x(c) else {
         return PartGuard(None);
-    }
+    };
     PartGuard(Some(direct::set_x_map(Some(
         a.x_map(part, origin, per_unit),
     ))))
+}
+
+/// Where the 2D view's x 0 is in GIF X, and GIF units to one of its own.
+fn view_x(c: &mut Cpu) -> Option<(f32, f32)> {
+    let gm = crate::capture::gm_of(c);
+    let per_unit = f32::from_bits(c.bus.ram_u32(gm.wrapping_add(gm::X_SCALE)));
+    let origin = f32::from_bits(c.bus.ram_u32(gm.wrapping_add(gm::X_ORIGIN)));
+    (gm != 0 && per_unit > 0.0 && per_unit.is_finite() && origin.is_finite())
+        .then_some((origin, per_unit))
 }
 
 #[cfg(test)]
@@ -1161,6 +1353,9 @@ mod tests {
             (0x29, 0x09cb_b693),
             (0x10, 0x09cb_b693),
             (0x23, 0x0069_acf4),
+            (0x2e, 0x0069_acf4),
+            (0x2b, 0x0069_acf4),
+            (0x2a, 0x0925_66f3),
         ] {
             let parts = fe(state).unwrap().parts;
             let banner = find(parts, 0x0a7f_2263).unwrap();
@@ -1179,6 +1374,10 @@ mod tests {
         // select, setup and rider details, the lodge's sub-screens.
         for state in [0x02, 0x13, 0x27, 0x09, 0x0c, 0x28, 0x0e, 0x29, 0x10, 0x23] {
             assert!(fe(state).is_some(), "{state:#x}");
+        }
+        // Rider Details' pages.
+        for state in [0x2e, 0x2f, 0x2b, 0x2c, 0x12, 0x2a, 0x0f] {
+            assert_eq!(fe(state).unwrap().fill, Some(Fill::COVERED), "{state:#x}");
         }
         // The title, My Rules: none.
         for other in [0x01, 0x14] {
@@ -1212,7 +1411,9 @@ mod tests {
         // selection bar (at the playlist rule's end); the popup's dim covers
         // the whole window. The backdrop's gradient (save's own backdrop on
         // save), mountain and lower band go on to the window's left edge.
-        for t in TEMPLATES.iter().filter(|t| t.fill.is_some()) {
+        // (The screens whose backdrop covers the window: a test of their own.)
+        let boxed = |t: &&Template| t.fill.is_some_and(|f| f != Fill::COVERED);
+        for t in TEMPLATES.iter().filter(boxed) {
             let past = |id: u32| match t.state {
                 0x27 => id == 0x007d_f0a5,
                 0x0e => id == 0x0170_2662,
@@ -1293,6 +1494,189 @@ mod tests {
         // window's right edge.
         let bar = find(fe(0x23).unwrap().parts, 0x0000_06ec).unwrap();
         assert!((at(bar, EDGE, 596.0) - (596.0 + EDGE)).abs() < 1e-3);
+    }
+
+    /// The window's width over 4:3's and its edge (units out): 1600, 1920,
+    /// 2520 and 3840 by 1080.
+    const WIDTHS: [(f32, f32); 4] = [
+        (1600.0, 35.5556),
+        (1920.0, 106.6667),
+        (2520.0, 240.0),
+        (3840.0, 533.3333),
+    ];
+
+    /// Where `t` puts the x of one of its objects (or of one without an entry
+    /// of its own) in a window `width` wide.
+    fn put(t: &'static Template, width: f32, id: u32, x: f32) -> f32 {
+        let a = Active::new(t, 1440.0 / width).unwrap();
+        let Some(part) = find(t.parts, id).or_else(|| find(t.parts, ROOT)) else {
+            return x;
+        };
+        let mut drawn = direct::Cmd::Strip {
+            entry: 0x12b8,
+            prim: 0x5c,
+            verts: vec![[0, 0, x.to_bits() as u128]],
+        };
+        a.x_map(part, 0.0, 16.0).apply(&mut drawn);
+        let direct::Cmd::Strip { verts, .. } = drawn else {
+            unreachable!()
+        };
+        f32::from_bits(verts[0][2] as u32)
+    }
+
+    #[test]
+    fn a_covering_backdrop_reaches_the_window_s_edges() {
+        let covering = TEMPLATES.iter().filter(|t| t.fill == Some(Fill::COVERED));
+        for t in covering {
+            for (width, edge) in WIDTHS {
+                // The colours, as drawn (a few units past the layout or
+                // just on its edges), and nothing in between.
+                for id in [0x07ac_4687, 0x007d_f0a5] {
+                    for x in [-9.0, 0.0] {
+                        assert!(put(t, width, id, x) < -edge, "{:#x} {id:#x}", t.state);
+                    }
+                    for x in [640.0, 652.0] {
+                        assert!(put(t, width, id, x) > 640.0 + edge, "{:#x}", t.state);
+                    }
+                    assert!((put(t, width, id, 411.0) - 411.0).abs() < 0.1);
+                    assert!(!find(t.parts, id).unwrap().in_box());
+                }
+                // The header's line, from the logo on.
+                assert!(put(t, width, 0x0cf8_9245, 646.0) > 640.0 + edge);
+            }
+        }
+    }
+
+    /// What belongs together keeps its spacing at any width: each group moves
+    /// whole, or (`0.0`) not at all.
+    #[test]
+    fn a_page_s_groups_move_whole() {
+        let groups: &[(&'static Template, f32, &[u32])] = &[
+            // Rewards' and the lists' titles; the grid, the names and prices
+            // under it (no entries).
+            (fe(0x2e).unwrap(), LEFT, &[0x0edb_df93]),
+            (fe(0x2f).unwrap(), LEFT, &[0x0ca8_5a45]),
+            (fe(0x2f).unwrap(), 0.0, &[0x0005_3c55, 0x0000_06ec]),
+            // Trophies: boxes and lines, names, bar; the mountain.
+            (
+                fe(0x2b).unwrap(),
+                LEFT,
+                &[0x0ca8_5a45, 0x0899_17f4, 0x0005_3c55, 0x0c00_ab85],
+            ),
+            (fe(0x2b).unwrap(), 0.0, &[0x08fd_646e]),
+            // A peak's: pictures, names, bar, the four dashed lines.
+            (
+                fe(0x2c).unwrap(),
+                LEFT,
+                &[
+                    0x06f0_2a54,
+                    0x0005_3c55,
+                    0x0c00_ab05,
+                    0x05c5_de78,
+                    0x05c9_1e78,
+                    0x05ca_5e78,
+                    0x05cb_9e78,
+                ],
+            ),
+            // Ubertrick Setup: list, bar, lines, the text and its buttons.
+            (
+                fe(0x12).unwrap(),
+                LEFT,
+                &[
+                    0x0c5a_3d9e,
+                    0x0aa9_2dd4,
+                    0x05c5_de78,
+                    0x0e75_f658,
+                    0x03eb_1d0f,
+                    0x05a8_9110,
+                    0x05a8_9112,
+                ],
+            ),
+        ];
+        for (t, side, ids) in groups {
+            for (width, edge) in WIDTHS {
+                for id in *ids {
+                    for x in [60.0, 500.0] {
+                        let to = x + side * edge.min(EDGE);
+                        let at = put(t, width, *id, x);
+                        assert!((at - to).abs() < 0.1, "{:#x} {id:#x}: {at}", t.state);
+                    }
+                }
+            }
+        }
+        // Trophies' lines start under the frame's bar, not left of it.
+        for (width, edge) in WIDTHS {
+            let start = put(fe(0x2b).unwrap(), width, 0x0899_17f4, -8.0);
+            assert!((0.0..23.0).contains(&(start + edge.min(EDGE))));
+        }
+    }
+
+    #[test]
+    fn the_keyboard_is_told_by_class() {
+        let of = |class| template(0x00, class, || Screen::FrontEnd).unwrap();
+        // A popup's dim is the popup's only.
+        let dim = |t: &Template| find(t.parts, 0x0885_e124).is_some();
+        assert!(dim(of(0)) && !dim(of(KEYBOARD_CLASS)));
+        // The keyboard marks no screen. Its panel, every key and its dim's
+        // hole move together, half as far as the list they hide; the dim
+        // covers the window.
+        let keyboard = of(KEYBOARD_CLASS);
+        assert!(keyboard.fill.is_none());
+        for (width, edge) in WIDTHS {
+            for id in [0x07a1_575d, 0x1234_5678] {
+                let to = 46.0 + 0.5 * edge.min(EDGE);
+                assert!((put(keyboard, width, id, 46.0) - to).abs() < 0.1);
+            }
+            assert!(put(keyboard, width, 0x07a1_575d, -1.0) < -edge);
+            assert!(put(keyboard, width, 0x07a1_575d, 642.0) > 640.0 + edge);
+        }
+    }
+
+    /// The remembered screen is set only by a marked screen that finishes,
+    /// and cleared by one that unwinds unfinished. (One test: the flag is a
+    /// shared static.)
+    #[test]
+    fn the_remembered_screen_counts_only_finished_marked_screens() {
+        let laid_out = || SCREEN_LAID_OUT.load(Ordering::Relaxed);
+        let guard = |marked: bool| StateGuard {
+            laid_out: true,
+            marked,
+            finished: false,
+        };
+        SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
+        // A marked screen that finishes counts (a keyboard over Rider
+        // Details finds it laid out); one that unwinds does not, and
+        // undoes a finished one before it, its frame being discarded.
+        guard(true).finished();
+        assert!(laid_out());
+        drop(guard(true));
+        assert!(!laid_out());
+        // An unmarked state (a popup, keyboard or page over a screen)
+        // finishing or unwinding changes nothing.
+        guard(false).finished();
+        assert!(!laid_out());
+        guard(true).finished();
+        drop(guard(false));
+        assert!(laid_out());
+        SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
+    }
+
+    /// A vertex just inside a reaching part's layout edge still goes to the
+    /// window's edge ([`REACH_TOL`]); one further inside stays.
+    #[test]
+    fn a_reaching_vertex_just_inside_the_edge_still_reaches_it() {
+        let page = fe(0x2e).unwrap();
+        for (width, edge) in WIDTHS {
+            // The page backdrop is drawn from 0 to 640, mapped as drawn.
+            let inside = REACH_TOL - 0.1;
+            assert!(put(page, width, 0x07ac_4687, inside) < -edge, "at {width}");
+            assert!(put(page, width, 0x07ac_4687, 640.0 - inside) > 640.0 + edge);
+            let outside = REACH_TOL + 0.1;
+            assert!((put(page, width, 0x07ac_4687, outside) - outside).abs() < 0.01);
+            assert!(
+                (put(page, width, 0x07ac_4687, 640.0 - outside) - (640.0 - outside)).abs() < 0.01
+            );
+        }
     }
 
     /// The pause menu's frame, its Audio page and its Options page have ids
