@@ -38,40 +38,47 @@ jobs:
           - os: windows-latest
             platform: windows-x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-      - name: Test launcher
-        run: uv run --no-project --python 3.13 -m unittest discover -s tools/launcher
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/launcher
+      - name: Linux window libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev xvfb xauth
+      - name: Build and test Iced launcher
+        working-directory: tools/launcher
+        run: |
+          cargo test --locked --release
+          cargo build --locked --release
       - name: Package launcher (no game data)
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -eu
+          src="$PWD/tools/launcher"
+          bin="$src/target/release/ssx3-launcher"
           cd "$RUNNER_TEMP"
-          src="$GITHUB_WORKSPACE/tools/launcher/launcher.py"
           name=SSX3-Launcher
-          package() {
-            uv run --no-project --python 3.13 --with pyinstaller==6.16.0 \
-              -m PyInstaller --name "$name" "$@" "$src"
-          }
           case "$PLATFORM" in
             macos-*)
-              package --windowed
-              "dist/$name.app/Contents/MacOS/$name" --smoke-test
-              ditto -c -k --keepParent "dist/$name.app" "$name-$PLATFORM.zip"
+              mkdir -p "$name.app/Contents/MacOS"
+              cp "$src/Info.plist" "$name.app/Contents/"
+              cp "$bin" "$name.app/Contents/MacOS/"
+              codesign --force --sign - "$name.app"
+              "$name.app/Contents/MacOS/ssx3-launcher" --smoke-test
+              ditto -c -k --keepParent "$name.app" "$name-$PLATFORM.zip"
               ;;
             linux-*)
-              package
-              xvfb-run -a "dist/$name/$name" --smoke-test
-              tar -C dist -czf "$name-$PLATFORM.tar.gz" "$name"
+              xvfb-run -a "$bin" --smoke-test
+              tar -C "$src/target/release" -czf "$name-$PLATFORM.tar.gz" ssx3-launcher
               ;;
             windows-*)
-              package --windowed --onefile
-              "dist/$name.exe" --smoke-test
-              cp "dist/$name.exe" "$name-$PLATFORM.exe"
+              "$bin.exe" --smoke-test
+              cp "$bin.exe" "$name-$PLATFORM.exe"
               ;;
           esac
       - uses: actions/upload-artifact@v4

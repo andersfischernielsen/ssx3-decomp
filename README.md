@@ -55,7 +55,7 @@ You need:
 
 Tested on macOS (Apple Silicon), Linux, and Windows.
 
-**Desktop launcher (no clone or Python required):** Download `SSX3-Launcher` for
+**Desktop launcher:** Download the standalone [Iced](https://book.iced.rs/) launcher (`SSX3-Launcher`) for
 your OS and CPU from [GitHub Releases](https://github.com/andersfischernielsen/ssx3-decomp/releases/latest).
 Extract the archive before opening it (on Windows, run the `.exe` directly).
 Install Git, stable Rust and the platform build tools listed above. Choose your
@@ -69,6 +69,8 @@ The clone, builds, ISO path and `build.log` are under `ssx3-launcher` in
 `~/Library/Application Support` (macOS), `%LOCALAPPDATA%` (Windows), or
 `$XDG_DATA_HOME` (Linux, normally `~/.local/share`). Allow space for two
 bundles when updating: a failed rebuild does not replace the playable copy.
+To build just the launcher from source (no ISO needed), run
+`cargo build --locked --release --manifest-path tools/launcher/Cargo.toml`.
 
 **Manual setup:**
 

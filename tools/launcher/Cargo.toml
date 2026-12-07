@@ -1,0 +1,17 @@
+[package]
+name = "ssx3-launcher"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "thread-pool", "x11", "wayland"] }
+rfd = "0.15"
+tempfile = "3"
+
+[profile.release]
+strip = true
