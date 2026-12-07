@@ -50,35 +50,44 @@ pub fn missing_tools() -> Vec<&'static str> {
         .collect()
 }
 
+fn stream_log(
+    mut output: impl Read,
+    mut log: impl Write,
+    show: &mut impl FnMut(&[u8]),
+) -> io::Result<()> {
+    let mut written = Ok(());
+    let mut buf = [0; 8192];
+    loop {
+        let n = match output.read(&mut buf) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if n == 0 {
+            return written;
+        }
+        // Keep draining and showing output even if the on-disk log is full.
+        if written.is_ok() {
+            written = log.write_all(&buf[..n]);
+        }
+        show(&buf[..n]);
+    }
+}
+
 fn logged(mut cmd: Command, mut log: &File, show: &mut impl FnMut(&[u8])) -> Result<()> {
     let header = format!("+ {cmd:?}\n");
     log.write_all(header.as_bytes())?;
     show(header.as_bytes());
     let program = cmd.get_program().to_owned();
-    let (mut output, writer) = io::pipe()?;
+    let (output, writer) = io::pipe()?;
     let mut child = cmd
         .stdout(writer.try_clone()?)
         .stderr(writer)
         .spawn()
         .with_context(|| format!("Cannot start {}", program.to_string_lossy()))?;
     drop(cmd); // Only the child should hold the write end while we wait for EOF.
-    let copy = (|| -> io::Result<()> {
-        let mut buf = [0; 8192];
-        loop {
-            let n = match output.read(&mut buf) {
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                result => result?,
-            };
-            if n == 0 {
-                return Ok(());
-            }
-            log.write_all(&buf[..n])?;
-            show(&buf[..n]);
-        }
-    })();
-    drop(output);
+    let copy = stream_log(output, log, show);
     let status = child.wait()?;
-    copy?;
+    copy.context("Streaming build output to build.log")?;
     ensure!(
         status.success(),
         "{} failed ({status})",
@@ -219,6 +228,19 @@ pub fn play(home: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_log_still_drains_all_child_output() {
+        let bytes = 256 * 1024;
+        let mut seen = 0;
+        let mut disk = [0; 16];
+        let error = stream_log(io::repeat(b'x').take(bytes), &mut disk[..], &mut |chunk| {
+            seen += chunk.len() as u64;
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::WriteZero);
+        assert_eq!(seen, bytes);
+    }
 
     #[test]
     fn failed_command_streams_both_outputs_and_keeps_the_full_log() -> Result<()> {
