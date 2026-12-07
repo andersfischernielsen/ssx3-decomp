@@ -32,9 +32,13 @@ VU0 macro ops are still PS2-shaped; the game's threads are already async jobs on
 See [`docs/plans/roadmap.md`](docs/plans/roadmap.md) and
 [known limitations](docs/investigation/limitations.md).
 
-![Snow Jam at 2560x1080](docs/images/ultrawide.jpg)
-
-![Metro City at night at 1920x1080](docs/images/metro-city-night.jpg)
+![Main menu](docs/images/1.jpeg)
+![Race start](docs/images/2.jpeg)
+![Snow jam](docs/images/3.jpeg)
+![Snow jam](docs/images/4.jpeg)
+![Snow jam](docs/images/5.jpeg)
+![Snow jam](docs/images/6.jpeg)
+![Snow jam](docs/images/7.jpeg)
 
 https://github.com/user-attachments/assets/2059e982-d7d4-4111-bcfc-18b237a24752
 
