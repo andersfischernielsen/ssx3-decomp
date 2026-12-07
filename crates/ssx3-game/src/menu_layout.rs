@@ -673,6 +673,107 @@ const EVENT_CARD: &[Part] = &[
     Part::shift(0x08f9_7494, RIGHT).on_window(),
 ];
 
+/// What the Options pages share on top of [`PAGE`] and [`FRAME`]: their
+/// backdrop (a gradient down the screen, drawn 0..640) covers the window.
+const OPTIONS_BACKDROP: &[Part] = &[Part::shift(0x0af9_8a67, 0.0).reaching()];
+
+/// Options: the list (names, bar, dashed lines) hugs the right, as Rider
+/// Details' does; the title goes with the frame.
+const OPTIONS_MAIN: &[Part] = &[
+    Part::shift(0x091b_a3d3, LEFT),
+    Part::shift(0x0005_3c55, RIGHT),
+    Part::shift(0x0000_06ec, RIGHT),
+    Part::shift(0x0e75_f658, RIGHT),
+    Part::shift(0x05c5_de78, RIGHT),
+];
+
+/// Game Options: the rows (name and value either side of the vertical
+/// dashed line; the list object, not the description object below), their
+/// bar and arrows and both dashed lines stay whole in the middle; the
+/// title goes with the frame. The description is [`PAGE`]'s `0x0325_3174`
+/// (its own draws start at x 48, at the banner's left): not listed here,
+/// so it keeps that entry.
+const GAME_OPTIONS: &[Part] = &[
+    Part::shift(0x094d_ea53, LEFT),
+    Part::shift(0x0005_3c55, 0.0),
+    Part::shift(0x0c5b_56f4, 0.0),
+    Part::shift(0x0e75_f658, 0.0),
+    Part::shift(0x05c5_de78, 0.0),
+];
+
+/// Sound Options: as Game Options; the sliders keep their boxes with the
+/// names (the list object). The description `0x0327_3174` (its own draws
+/// start at x 48) goes with the frame, as the other pages' does; [`PAGE`]'s
+/// near-namesake `0x0327_7174` is Save/Load's, not this one.
+const SOUND_OPTIONS: &[Part] = &[
+    Part::shift(0x0475_46d3, LEFT),
+    Part::shift(0x0327_3174, LEFT),
+    Part::shift(0x0005_3c55, 0.0),
+    Part::shift(0x006f_25c5, 0.0),
+    Part::shift(0x0c5b_56f4, 0.0),
+    Part::shift(0x0e75_f658, 0.0),
+    Part::shift(0x05c5_de78, 0.0),
+];
+
+/// HUD Options: the selector (box, arrows, value) and the preview panel
+/// stay whole in the middle; the title and the description (one object per
+/// HUD mode, each starting at x 48) go with the frame.
+const HUD_OPTIONS: &[Part] = &[
+    Part::shift(0x0129_c613, LEFT),
+    Part::shift(0x0340_09ac, LEFT),
+    Part::shift(0x0e5c_aa9c, LEFT),
+    Part::shift(0x034d_8bc5, LEFT),
+    Part::shift(0x0837_67e8, 0.0),
+    Part::shift(0x069a_38f4, 0.0),
+    Part::shift(0x09a9_cf34, 0.0),
+    Part::shift(0x0005_3c55, 0.0),
+    Part::shift(0x04d9_6546, 0.0),
+    Part::shift(0x0e75_f658, 0.0),
+    Part::shift(0x05c5_de78, 0.0),
+];
+
+/// Controller Settings: the pad picture and its labels stay whole in the
+/// middle, and the rows under them as Game Options'; the title, its
+/// subtitle and the help text (one object per row, each starting at x 48;
+/// `0x01e4_6e1e` is the vibration row's) go with the frame.
+const CONTROLLER: &[Part] = &[
+    Part::shift(0x07db_5562, LEFT),
+    Part::shift(0x0e30_3d74, LEFT),
+    Part::shift(0x01e4_6e1e, LEFT),
+    Part::shift(0x0d60_c562, LEFT),
+    Part::shift(0x0365_6bc5, LEFT),
+    Part::shift(0x02c8_befe, 0.0),
+    Part::shift(0x0897_6274, 0.0),
+    Part::shift(0x0a6b_545c, 0.0),
+    Part::shift(0x0005_3c55, 0.0),
+    Part::shift(0x0c5b_56f4, 0.0),
+    Part::shift(0x0e75_f658, 0.0),
+    Part::shift(0x05c5_de78, 0.0),
+];
+
+/// Save/Load: the list, its bar and dashed lines hug the right, as
+/// Options'; the title goes with the frame.
+const SAVE_LOAD: &[Part] = &[
+    Part::shift(0x0a38_2a54, LEFT),
+    Part::shift(0x0005_3c55, RIGHT),
+    Part::shift(0x0000_06ec, RIGHT),
+    Part::shift(0x0e75_f658, RIGHT),
+    Part::shift(0x05c5_de78, RIGHT),
+];
+
+/// Credits: the panel and its dashed lines stay in the middle with the
+/// scrolling names. The names are not recorded draws (no draw of a pass
+/// is one of them; the presenter shows them at the layout's centre), so
+/// moving the panel would tear the names from it: centred is the only
+/// whole layout, and the frame's mark then sits over the panel's top
+/// corner as in Stock.
+const CREDITS: &[Part] = &[
+    Part::shift(0x0c9d_e7f3, LEFT),
+    Part::shift(0x0122_a8e5, 0.0),
+    Part::shift(0x0e75_f658, 0.0),
+    Part::shift(0x05c5_de78, 0.0),
+];
+
 /// The on-screen keyboard (Player Name), over Rider Details: the panel and
 /// its keys half way right, where they hide the list as in Stock (the list
 /// hugs the right); its dim, with a hole for the panel, covers the window.
@@ -1002,6 +1103,25 @@ const TEMPLATES: &[Template] = &[
     covered(0x12, &[UBERTRICKS, PAGE, FRAME]),
     covered(0x2a, &[CENTRED, PAGE, FRAME]),
     covered(0x0f, &[CENTRED, PAGE, FRAME]),
+    // Options and its pages.
+    covered(0x18, &[OPTIONS_MAIN, OPTIONS_BACKDROP, PAGE, FRAME]),
+    covered(0x1c, &[GAME_OPTIONS, OPTIONS_BACKDROP, PAGE, FRAME]),
+    covered(0x1d, &[SOUND_OPTIONS, OPTIONS_BACKDROP, PAGE, FRAME]),
+    covered(0x1e, &[HUD_OPTIONS, OPTIONS_BACKDROP, PAGE, FRAME]),
+    covered(0x1f, &[CONTROLLER, OPTIONS_BACKDROP, PAGE, FRAME]),
+    covered(0x20, &[SAVE_LOAD, OPTIONS_BACKDROP, PAGE, FRAME]),
+    covered(0x24, &[CREDITS, OPTIONS_BACKDROP, PAGE, FRAME]),
+    // Screen position (over Game Options): its dim covers the window, as
+    // a popup's does; the panel and arrows it centres stay as they are.
+    Template {
+        state: 0x0746_461e,
+        parts: &[POPUP],
+        fill: None,
+        uncapped: false,
+    },
+    // Video calibration (0x1b) has no table: while it is up the frame is
+    // shown at 4:3 on black ([`CALIBRATION_UP`]), as a screen without a
+    // table is.
     // The lodge's sub-screens.
     Template {
         state: 0x0e,
@@ -1162,8 +1282,19 @@ impl Active {
 static ON: AtomicBool = AtomicBool::new(false);
 /// The last screen drawn (not a state over one, id 0) has a table. A keyboard
 /// is drawn before the screen it is over, so it goes by the last frame's: over
-/// one without a table (Options, shown at 4:3) it stays as it is.
+/// one without a table (shown at 4:3) it stays as it is.
 static SCREEN_LAID_OUT: AtomicBool = AtomicBool::new(false);
+
+/// Video calibration's state id. It hides the whole screen, so it is not
+/// widened: while it is up, the frame shows as a screen without a table
+/// (4:3, on black).
+const CALIBRATION_STATE: u32 = 0x1b;
+
+/// Video calibration is drawn in this frame. It is drawn before the page
+/// under it in the frame, so the page goes by it (as [`SCREEN_LAID_OUT`]
+/// guides the keyboard): a page drawn under it keeps no layout and marks
+/// nothing, and its render ending ends the hold.
+static CALIBRATION_UP: AtomicBool = AtomicBool::new(false);
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 
@@ -1177,6 +1308,9 @@ pub(crate) struct StateGuard {
     /// The state marked the frame ([`direct::set_menu`]).
     marked: bool,
     finished: bool,
+    /// The state was drawn under Video calibration ([`CALIBRATION_UP`]):
+    /// its render ending ends the hold.
+    calibration: bool,
 }
 
 impl StateGuard {
@@ -1191,6 +1325,9 @@ impl StateGuard {
 
 impl Drop for StateGuard {
     fn drop(&mut self) {
+        if self.calibration {
+            CALIBRATION_UP.store(false, Ordering::Relaxed);
+        }
         if self.laid_out {
             ON.store(false, Ordering::Relaxed);
             *ACTIVE.lock().unwrap() = None;
@@ -1211,6 +1348,7 @@ pub(crate) fn state(c: &mut Cpu, state: u32) -> StateGuard {
         laid_out: false,
         marked: false,
         finished: false,
+        calibration: false,
     };
     let id = c.bus.ram_u32(state.wrapping_add(crate::ui::ui_state::ID));
     let gp = c.g[GP][0] as u32;
@@ -1218,6 +1356,18 @@ pub(crate) fn state(c: &mut Cpu, state: u32) -> StateGuard {
     let class = c
         .bus
         .ram_u32(state.wrapping_add(crate::ui::ui_state_vt::VPTR));
+    // Video calibration hides the whole screen: it holds the page under
+    // it at 4:3 for the frame (it is drawn first in the frame).
+    if id == CALIBRATION_STATE {
+        CALIBRATION_UP.store(true, Ordering::Relaxed);
+        return off;
+    }
+    if CALIBRATION_UP.load(Ordering::Relaxed) {
+        return StateGuard {
+            calibration: true,
+            ..off
+        };
+    }
     let Some(template) = template(id, class, screen) else {
         if id != 0 {
             SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
@@ -1496,14 +1646,25 @@ mod tests {
         for state in [0x02, 0x13, 0x27, 0x09, 0x0c, 0x28, 0x0e, 0x29, 0x10, 0x23] {
             assert!(fe(state).is_some(), "{state:#x}");
         }
-        // Rider Details' pages, My Rules.
-        for state in [0x2e, 0x2f, 0x2b, 0x2c, 0x12, 0x2a, 0x0f, 0x14] {
+        // Rider Details' pages, My Rules, Options and its pages.
+        for state in [
+            0x2e, 0x2f, 0x2b, 0x2c, 0x12, 0x2a, 0x0f, 0x14, 0x18, 0x1c, 0x1d, 0x1e, 0x1f, 0x20,
+            0x24,
+        ] {
             assert_eq!(fe(state).unwrap().fill, Some(Fill::COVERED), "{state:#x}");
         }
-        // The title, Options: none.
-        for other in [0x01, 0x03] {
+        // The title; Video calibration (shown at 4:3 while it is up,
+        // see `CALIBRATION_UP`): none.
+        for other in [0x01, 0x03, 0x1b] {
             assert!(fe(other).is_none(), "{other:#x}");
         }
+        // Screen position: only its dim has a table (it covers the
+        // window, as a popup's); it marks no screen of its own.
+        let screen_pos = fe(0x0746_461e).unwrap();
+        assert!(screen_pos.fill.is_none());
+        let dim = find(screen_pos.parts, 0x0885_e124).unwrap();
+        assert!(at(dim, EDGE, 0.0) <= -5.0 * EDGE);
+        assert!(at(dim, EDGE, 640.0) >= 640.0 + 5.0 * EDGE);
         // A popup's state (id 0, like the background states): its dim
         // covers the window, and it marks no screen of its own.
         let popup = fe(0x00).unwrap();
@@ -1722,6 +1883,95 @@ mod tests {
                 RIGHT,
                 &[0x0005_3c55, 0x0000_06ec, 0x0e75_f658, 0x05c5_de78],
             ),
+            // Options: title with the frame; list, bar, dashed lines right.
+            (fe(0x18).unwrap(), LEFT, &[0x091b_a3d3]),
+            (
+                fe(0x18).unwrap(),
+                RIGHT,
+                &[0x0005_3c55, 0x0000_06ec, 0x0e75_f658, 0x05c5_de78],
+            ),
+            // Game and Sound Options: rows (the list object), bar,
+            // sliders, dashed lines whole in the middle; titles and the
+            // descriptions with the frame.
+            (fe(0x1c).unwrap(), LEFT, &[0x094d_ea53, 0x0325_3174]),
+            (
+                fe(0x1c).unwrap(),
+                0.0,
+                &[0x0005_3c55, 0x0c5b_56f4, 0x0e75_f658, 0x05c5_de78],
+            ),
+            (fe(0x1d).unwrap(), LEFT, &[0x0475_46d3, 0x0327_3174]),
+            (
+                fe(0x1d).unwrap(),
+                0.0,
+                &[
+                    0x0005_3c55,
+                    0x006f_25c5,
+                    0x0c5b_56f4,
+                    0x0e75_f658,
+                    0x05c5_de78,
+                ],
+            ),
+            // HUD Options: selector and preview whole in the middle;
+            // title and descriptions with the frame.
+            (
+                fe(0x1e).unwrap(),
+                LEFT,
+                &[0x0129_c613, 0x0340_09ac, 0x0e5c_aa9c, 0x034d_8bc5],
+            ),
+            (
+                fe(0x1e).unwrap(),
+                0.0,
+                &[
+                    0x0837_67e8,
+                    0x069a_38f4,
+                    0x09a9_cf34,
+                    0x0005_3c55,
+                    0x04d9_6546,
+                    0x0e75_f658,
+                    0x05c5_de78,
+                ],
+            ),
+            // Controller Settings: pad and labels, rows, whole in the
+            // middle; title, subtitle and help text with the frame.
+            (
+                fe(0x1f).unwrap(),
+                LEFT,
+                &[
+                    0x07db_5562,
+                    0x0e30_3d74,
+                    0x01e4_6e1e,
+                    0x0d60_c562,
+                    0x0365_6bc5,
+                ],
+            ),
+            (
+                fe(0x1f).unwrap(),
+                0.0,
+                &[
+                    0x02c8_befe,
+                    0x0897_6274,
+                    0x0a6b_545c,
+                    0x0005_3c55,
+                    0x0c5b_56f4,
+                    0x0e75_f658,
+                    0x05c5_de78,
+                ],
+            ),
+            // Save/Load: title with the frame; list right.
+            (fe(0x20).unwrap(), LEFT, &[0x0a38_2a54]),
+            (
+                fe(0x20).unwrap(),
+                RIGHT,
+                &[0x0005_3c55, 0x0000_06ec, 0x0e75_f658, 0x05c5_de78],
+            ),
+            // Credits: title with the frame; panel in the middle with
+            // the (unrecorded) scrolling names.
+            (fe(0x24).unwrap(), LEFT, &[0x0c9d_e7f3]),
+            (
+                fe(0x24).unwrap(),
+                0.0,
+                &[0x0122_a8e5, 0x0e75_f658, 0x05c5_de78],
+            ),
             // The event card: title and facts; picture and progress.
             (
                 &EVENT_CARD_TEMPLATE,
@@ -1788,6 +2038,7 @@ mod tests {
             laid_out: true,
             marked,
             finished: false,
+            calibration: false,
         };
         SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
         // A marked screen that finishes counts (a keyboard over Rider
@@ -1805,6 +2056,47 @@ mod tests {
         drop(guard(false));
         assert!(laid_out());
         SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
+    }
+
+    /// The Options pages' own backdrop (drawn 0..640) covers the window at
+    /// any width, like the Rider Details pages'.
+    #[test]
+    fn the_options_backdrop_covers_the_window() {
+        for state in [0x18, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x24] {
+            let t = fe(state).unwrap();
+            for (width, edge) in WIDTHS {
+                for x in [-9.0, 0.0] {
+                    assert!(
+                        put(t, width, 0x0af9_8a67, x) < -edge,
+                        "{state:#x} at {width}"
+                    );
+                }
+                for x in [640.0, 652.0] {
+                    assert!(put(t, width, 0x0af9_8a67, x) > 640.0 + edge, "{state:#x}");
+                }
+                assert!(!find(t.parts, 0x0af9_8a67).unwrap().in_box());
+            }
+        }
+    }
+
+    /// The calibration hold lasts only until the screen drawn under it
+    /// ends its render: that screen's guard carries it away, an unrelated
+    /// guard does not. (One test: the flag is a shared static.)
+    #[test]
+    fn calibration_holds_until_the_screen_under_it_ends() {
+        let held = || CALIBRATION_UP.load(Ordering::Relaxed);
+        let guard = |calibration: bool| StateGuard {
+            laid_out: false,
+            marked: false,
+            finished: false,
+            calibration,
+        };
+        CALIBRATION_UP.store(true, Ordering::Relaxed);
+        drop(guard(false));
+        assert!(held(), "an unrelated state does not end the hold");
+        drop(guard(true));
+        assert!(!held(), "the screen under it ends the hold");
+        CALIBRATION_UP.store(false, Ordering::Relaxed);
     }
 
     /// A vertex just inside a reaching part's layout edge still goes to the
