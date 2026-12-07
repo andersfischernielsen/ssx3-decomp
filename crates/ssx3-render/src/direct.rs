@@ -19,6 +19,17 @@ use std::sync::Mutex;
 
 use crate::vif::VifRegs;
 
+/// In a [`Cmd::Strip`]'s `prim`: the triangles that cross the program's
+/// guard band are drawn whole, the GPU clipping them, not as the program's
+/// fans (which stop at the band, and are textured in an untextured strip
+/// too). For a strip [`XMap::reach`] took out to a wide window's edges.
+/// Only recorded UI strips carry it, the ones [`crate::mat3::plan_strip_cmd`]
+/// plans for the GPU strip planner; packet strips and ribbons never do. If
+/// [`crate::mat3::plan_gpu_strip`] returns `None` for a marked batch, it
+/// falls back to the program's fans and clips at the guard band as the
+/// program does, losing the widened coverage.
+pub const WHOLE: u32 = 1 << 31;
+
 /// What a captured draw function drew.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
@@ -28,7 +39,8 @@ pub enum Cmd {
     /// overlap by two.
     Strip {
         entry: u32,
-        /// PRIM: 0x5c textured, 0x4c untextured.
+        /// PRIM: 0x5c textured, 0x4c untextured; with [`WHOLE`] when a map
+        /// stretched it.
         prim: u32,
         /// Per vertex {STQ (f32), RGBA (i32), XYZW (f32)}.
         verts: Vec<[u128; 3]>,
@@ -196,7 +208,7 @@ impl XMap {
     /// VU1 programs with their own vertex formats (3D models) stay.
     pub fn apply(&self, cmd: &mut Cmd) {
         match cmd {
-            Cmd::Strip { verts, .. } => {
+            Cmd::Strip { prim, verts, .. } => {
                 for v in verts.iter_mut() {
                     let mut x = self.scale * f32::from_bits(v[2] as u32) + self.offset;
                     if let Some((from, at, to)) = self.floor {
@@ -205,7 +217,11 @@ impl XMap {
                         }
                     }
                     if let Some(sides) = self.reach {
-                        x = reach(x, sides);
+                        let to = reach(x, sides);
+                        if to != x {
+                            *prim |= WHOLE;
+                        }
+                        x = to;
                     }
                     v[2] = v[2] & !0xffff_ffff | x.to_bits() as u128;
                 }
@@ -893,14 +909,17 @@ mod tests {
         for (x, to) in moved {
             let gif = |x: f32| (28672.0 + 12.0 * x) as u16;
             assert_eq!(map.gif_x(gif(x)), gif(to), "{x}");
-            let strip = |x: f32| Cmd::Strip {
+            let strip = |x: f32, prim: u32| Cmd::Strip {
                 entry: 0x12b8,
-                prim: 0x5c,
+                prim,
                 verts: vec![[7, 0x80, x.to_bits() as u128 | 9 << 64]],
             };
-            let mut cmd = strip(x);
+            let mut cmd = strip(x, 0x5c);
             map.apply(&mut cmd);
-            assert_eq!(cmd, strip(to), "{x}");
+            // (Only one it takes to an edge is marked.)
+            let reached = to != x + map.offset;
+            let prim = if reached { 0x5c | WHOLE } else { 0x5c };
+            assert_eq!(cmd, strip(to, prim), "{x}");
         }
     }
 
@@ -980,6 +999,78 @@ mod tests {
         let mut link = Cmd::Link(0x1234);
         map.apply(&mut link);
         assert_eq!(link, Cmd::Link(0x1234));
+    }
+
+    /// The loading fade's rectangle (its own view: -1..0 is the layout) taken
+    /// to a 32:9 window's edges crosses the guard band: one untextured draw
+    /// out to there, without the program's fans.
+    #[test]
+    fn a_strip_reaching_past_the_guard_band_is_drawn_whole() {
+        let f = |v: [f32; 4]| {
+            v.iter()
+                .rev()
+                .fold(0u128, |q, x| q << 32 | x.to_bits() as u128)
+        };
+        let header = [
+            f([0.5, 0.0, 0.0, 0.0]),
+            f([0.0, 0.4375, 0.0, 0.0]),
+            f([0.0, 0.0, 2.0, 0.0]),
+            f([-0.25, -0.21875, -1.0, 1.0]),
+            f([1024.0, 1024.0, -8388467.5, 0.0]),
+            f([2559.5, 2495.5, 8388467.5, 0.0]),
+        ];
+        let regs = VifRegs {
+            base: 0x10,
+            ofst: 0x1f0,
+            tops: 0x10,
+            ..Default::default()
+        };
+        // The clipper's fans, the triangles and the leftmost clip x.
+        let plan = |to_left: f32, whole: bool| {
+            let vert = |x: f32, y: f32| [0, 64u128 << 96, f([x, y, 0.0, 1.0])];
+            let mut cmd = Cmd::Strip {
+                entry: 0x12b8,
+                prim: 0x4c,
+                verts: vec![
+                    vert(-1.0, -1.0),
+                    vert(1.0, -1.0),
+                    vert(-1.0, 1.0),
+                    vert(1.0, 1.0),
+                ],
+            };
+            XMap {
+                scale: 1.0,
+                offset: 0.0,
+                gif_origin: 0.0,
+                gif_per_unit: 1.0,
+                floor: None,
+                boxed: false,
+                open_left: false,
+                carry: None,
+                reach: Some([(-1.0, to_left), (1.0, 1.0)]),
+            }
+            .apply(&mut cmd);
+            if let (Cmd::Strip { prim, .. }, false) = (&mut cmd, whole) {
+                *prim &= !WHOLE;
+            }
+            let outs = super::plan(&cmd, regs, &header, &[0; 16384]);
+            let [Out::Gpu(call)] = outs.as_slice() else {
+                panic!("{outs:?}");
+            };
+            assert_eq!(call.tag >> 47 & 0x7ff, 0x4c, "untextured");
+            let left = call
+                .data
+                .chunks_exact(crate::mat3::gpu_strip::VERTEX_QWORDS)
+                .map(|v| f32::from_bits(v[2][0]))
+                .fold(f32::MAX, f32::min);
+            (!call.pre.is_empty(), call.indices.len() / 3, left)
+        };
+        assert_eq!(plan(-1.84, true), (false, 2, -1.17));
+        // As the program does it: fans for the triangles past the band.
+        let (fans, triangles, _) = plan(-1.84, false);
+        assert!(fans && triangles < 2);
+        // Inside the band the mark changes nothing.
+        assert_eq!(plan(-1.4, true), plan(-1.4, false));
     }
 
     #[test]

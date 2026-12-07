@@ -681,10 +681,21 @@ const KEYBOARD: &[Part] = &[
     Part::shift(0x07a1_575d, 0.5).reaching(),
 ];
 
+/// The fades between the front end's screens, drawn over them: the white one,
+/// and the white behind the snowflakes that blow in the main menu. Both cover
+/// the window; the snowflakes stay. At the left they end where most screens'
+/// backdrops do ([`BLEED`]): past it they would stay on the window's edge at
+/// 32:9, in the two columns those screens never draw.
+const TRANSITION: &[Part] = &[
+    Part::shift(0x0c30_4a22, 0.0).reaching().bleed(),
+    Part::shift(0x0a8b_f5e6, 0.0).reaching().bleed(),
+];
+
 /// The classes (vtables) of the states with id 0 that have a table of their
 /// own in the front end.
 const EVENT_CARD_CLASS: u32 = 0x0047_c948;
 const KEYBOARD_CLASS: u32 = 0x0046_bec8;
+const TRANSITION_CLASS: u32 = 0x0046_bb88;
 
 /// Where the pause menu's bars and its bottom band change from their left
 /// piece to their right one.
@@ -929,6 +940,13 @@ const KEYBOARD_TEMPLATE: Template = Template {
     uncapped: false,
 };
 
+const TRANSITION_TEMPLATE: Template = Template {
+    state: 0x00,
+    parts: &[TRANSITION],
+    fill: None,
+    uncapped: false,
+};
+
 const TEMPLATES: &[Template] = &[
     Template {
         state: 0x00,
@@ -1048,6 +1066,7 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
     match (state, class) {
         (0x00, EVENT_CARD_CLASS) => return Some(&EVENT_CARD_TEMPLATE),
         (0x00, KEYBOARD_CLASS) => return Some(&KEYBOARD_TEMPLATE),
+        (0x00, TRANSITION_CLASS) => return Some(&TRANSITION_TEMPLATE),
         _ => {}
     }
     let mut named = TEMPLATES.iter().filter(|t| t.state == state).peekable();
@@ -1117,6 +1136,10 @@ impl Active {
         let (scale, offset) = part.map_to(edge, self.window);
         let right = f32::from_bits(crate::ui::HUD_ORTHO_W);
         let mapped = |x: f32| scale * x + offset;
+        let past_left = match part.floor {
+            Floor::Bleed => BLEED,
+            _ => REACH,
+        };
         XMap {
             scale,
             offset,
@@ -1129,7 +1152,7 @@ impl Active {
                 .carried
                 .then_some((right + edge - AT_EDGE, right + self.window + BLEED)),
             reach: part.reaching.then_some([
-                (mapped(0.0) + REACH_TOL, -self.window - REACH),
+                (mapped(0.0) + REACH_TOL, -self.window - past_left),
                 (mapped(right) - REACH_TOL, right + self.window + REACH),
             ]),
         }
@@ -1204,6 +1227,11 @@ pub(crate) fn state(c: &mut Cpu, state: u32) -> StateGuard {
     if class == KEYBOARD_CLASS && !SCREEN_LAID_OUT.load(Ordering::Relaxed) {
         return off;
     }
+    // Drawn after the screens it fades: over ones without a table (shown at
+    // 4:3) it stays as it is.
+    if class == TRANSITION_CLASS && !direct::menu_drawn() {
+        return off;
+    }
     let marked =
         template.fill.is_some() || template.uncapped && template.state == PAUSE_FRAME_STATE;
     let Some(active) = Active::new(template, ssx3_core::view::layout_squeeze()) else {
@@ -1273,6 +1301,46 @@ pub(crate) fn part(c: &mut Cpu, node: u32) -> PartGuard {
     PartGuard(Some(direct::set_x_map(Some(
         a.x_map(part, origin, per_unit),
     ))))
+}
+
+/// `AppModule_RenderFade` is about to draw its black rectangle: cover the
+/// window with it while the guard lives, when the menus are `Dynamic` and the
+/// window is wider than 4:3. An `opaque` one stays as it is on any screen:
+/// the game draws nothing else in that frame (the front end's render and
+/// `GameModule_Render` alike stop there), so it is black already, and a
+/// race's first lens flares are tested against the depth the last one left.
+pub(crate) fn fade(opaque: bool) -> PartGuard {
+    if !direct::active() || ssx3_core::view::menu_aspect() != MenuAspect::Dynamic {
+        return PartGuard(None);
+    }
+    let map = fade_map(opaque, ssx3_core::view::layout_squeeze());
+    PartGuard(map.map(|m| direct::set_x_map(Some(m))))
+}
+
+/// [`fade`]'s map at 2D squeeze `squeeze`; `None` for an opaque fade (see
+/// [`fade`]) and at 4:3 and narrower. The rectangle runs from -1 to 1 in a
+/// view of its own whose -1..0 is the 4:3 layout: its left end is on the
+/// layout's edge, its right end a layout's width past the other one.
+fn fade_map(opaque: bool, squeeze: f32) -> Option<XMap> {
+    if opaque {
+        return None;
+    }
+    let window = (1.0 / squeeze - 1.0) / 2.0;
+    if window <= 0.0 {
+        return None;
+    }
+    let past = window + REACH / f32::from_bits(crate::ui::HUD_ORTHO_W);
+    Some(XMap {
+        scale: 1.0,
+        offset: 0.0,
+        gif_origin: 0.0,
+        gif_per_unit: 1.0,
+        floor: None,
+        boxed: false,
+        open_left: false,
+        carry: None,
+        reach: Some([(-1.0, -1.0 - past), (1.0, past.max(1.0))]),
+    })
 }
 
 /// Where the 2D view's x 0 is in GIF X, and GIF units to one of its own.
@@ -1755,6 +1823,36 @@ mod tests {
                 (put(page, width, 0x07ac_4687, 640.0 - outside) - (640.0 - outside)).abs() < 0.01
             );
         }
+    }
+
+    /// Both fades cover the window at any width, and nothing between their
+    /// ends moves.
+    #[test]
+    fn the_fades_cover_the_window() {
+        let t = template(0x00, TRANSITION_CLASS, || Screen::FrontEnd).unwrap();
+        assert!(t.fill.is_none(), "drawn over a screen: it marks nothing");
+        for width in [1920.0, 2340.0, 2520.0, 3840.0] {
+            let window = (width / 1440.0 - 1.0) * 320.0;
+            for id in [0x0c30_4a22, 0x0a8b_f5e6] {
+                // (Where a screen's own backdrop ends: nothing would draw
+                // over what they left past it.)
+                let left = put(t, width, id, 0.0);
+                assert!((left + window + BLEED).abs() < 0.01, "{id:#x} at {width}");
+                assert!(put(t, width, id, 639.9) > 640.0 + window, "{id:#x}");
+                assert_eq!(put(t, width, id, 320.0), 320.0);
+            }
+            let reach = fade_map(false, 1440.0 / width).unwrap().reach.unwrap();
+            let [(left, to_left), (right, to_right)] = reach;
+            assert_eq!((left, right), (-1.0, 1.0), "the rectangle's ends");
+            // Its view's -1..0 is the layout's 0..640.
+            assert!((to_left + 1.0) * 640.0 < -window, "at {width}");
+            assert!((to_right + 1.0) * 640.0 > 640.0 + window, "at {width}");
+        }
+        assert_eq!(fade_map(false, 1.0), None, "4:3: as drawn");
+        // An opaque black fade is never widened, on any screen; a partial
+        // one is, past 4:3.
+        assert_eq!(fade_map(true, 1440.0 / 2520.0), None);
+        assert!(fade_map(false, 1440.0 / 2520.0).is_some());
     }
 
     /// The pause menu's frame, its Audio page and its Options page have ids
