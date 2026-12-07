@@ -79,7 +79,7 @@ jobs:
               cp "$bin.exe" "$name-$PLATFORM.exe"
               ;;
           esac
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: launcher-${{ matrix.platform }}
           path: ${{ runner.temp }}/SSX3-Launcher-${{ matrix.platform }}.*
@@ -131,7 +131,7 @@ jobs:
           echo "Next release: $tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: launcher-*
           path: launcher-assets
