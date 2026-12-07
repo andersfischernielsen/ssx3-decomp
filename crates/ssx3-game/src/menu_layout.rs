@@ -622,8 +622,7 @@ const TEMPLATES: &[Template] = &[
         parts: &[SETUP, FRAME],
         fill: Some(FE_SETUP),
     },
-    // The lodge's sub-screens. (0x29 over a race is the pause menu's
-    // frame.)
+    // The lodge's sub-screens.
     Template {
         state: 0x0e,
         parts: &[GEAR, FRAME],
@@ -646,15 +645,13 @@ const TEMPLATES: &[Template] = &[
     },
 ];
 
-/// The template for state id `state` (`screen`: what the game shows, read
-/// only for the one id that names two screens).
+/// The template for state id `state` while the game shows `screen()`. The
+/// tables are the front end's: over a race some of the ids name other
+/// screens (0x29 the pause menu's frame, 0x10 its Audio page). Only a
+/// popup (0x00) is the same on both.
 fn template(state: u32, screen: impl Fn() -> Screen) -> Option<&'static Template> {
-    // 0x29 over a race is the pause menu's frame: this table is the
-    // front-end Buy Attributes only.
-    if state == 0x29 && screen() != Screen::FrontEnd {
-        return None;
-    }
-    TEMPLATES.iter().find(|t| t.state == state)
+    let template = TEMPLATES.iter().find(|t| t.state == state)?;
+    (state == 0x00 || screen() == Screen::FrontEnd).then_some(template)
 }
 
 fn find(parts: &[&'static [Part]], id: u32) -> Option<&'static Part> {
@@ -1054,16 +1051,16 @@ mod tests {
         assert!((at(bar, EDGE, 596.0) - (596.0 + EDGE)).abs() < 1e-3);
     }
 
+    /// Over a race only the popup's table applies: the pause menu's frame
+    /// and its Audio page have ids of front-end screens.
     #[test]
-    fn state_0x29_is_buy_attributes_in_the_front_end_only() {
-        let attributes = template(0x29, || Screen::FrontEnd).unwrap();
-        assert!(find(attributes.parts, 0x08fe_2f35).is_some());
-        // Over a race it is the pause menu's frame: not laid out.
-        for over in [Screen::Race, Screen::Paused] {
-            assert!(template(0x29, || over).is_none());
+    fn the_tables_are_the_front_end_s() {
+        for t in TEMPLATES {
+            assert!(template(t.state, || Screen::FrontEnd).is_some());
+            for over in [Screen::Race, Screen::Paused] {
+                assert_eq!(template(t.state, || over).is_some(), t.state == 0x00);
+            }
         }
-        // A state's id with one screen does not read which.
-        assert!(template(0x02, || unreachable!()).is_some());
     }
 
     #[test]
