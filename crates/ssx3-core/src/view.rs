@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 static ASPECT: AtomicU32 = AtomicU32::new(0);
 static FOV: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static HUD_SQUEEZE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+static SAFE_SIDE: AtomicU32 = AtomicU32::new(0);
 static MENU_ASPECT: AtomicU8 = AtomicU8::new(MenuAspect::Fill as u8);
 static LAYOUT: std::sync::Mutex<Settle> = std::sync::Mutex::new(Settle::new());
 
@@ -43,6 +44,18 @@ pub fn set_hud_squeeze(s: f32) {
 /// The squeeze set with [`set_hud_squeeze`] (1 until a window sets it).
 pub fn hud_squeeze() -> f32 {
     f32::from_bits(HUD_SQUEEZE.load(Ordering::Acquire))
+}
+
+/// The share of the window's width to keep the race HUD clear of at each
+/// side (a phone's notch or rounded corners; 0 on a plain window).
+pub fn set_safe_side(share: f32) {
+    let share = if share > 0.0 { share.min(0.5) } else { 0.0 };
+    SAFE_SIDE.store(share.to_bits(), Ordering::Release);
+}
+
+/// The share set with [`set_safe_side`] (0 until a front end sets one).
+pub fn safe_side() -> f32 {
+    f32::from_bits(SAFE_SIDE.load(Ordering::Acquire))
 }
 
 /// How the 4:3 front end fills a wide surface (`SSX3_MENU_ASPECT`): `Fill`

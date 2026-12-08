@@ -198,6 +198,7 @@ pub struct Engine {
     paused: bool,
     audio_interrupted: bool,
     surface: Option<(u32, u32)>,
+    safe_sides: (f32, f32),
     plugins: ssx3_plugin::Loaded,
     /// VSyncs a [`Engine::step`] has been returned for. A slice of the game
     /// can run through several VSyncs before the machine hands control back
@@ -263,6 +264,7 @@ impl Engine {
             paused: false,
             audio_interrupted: false,
             surface: None,
+            safe_sides: (0.0, 0.0),
             plugins,
         }
     }
@@ -558,8 +560,20 @@ impl Engine {
         self.follow_surface();
     }
 
+    /// The surface's outer `left` and `right` pixels are covered or cut off
+    /// (a notch, rounded corners): the race HUD keeps clear of them, the
+    /// picture still fills the surface. The HUD stays centred, so the larger
+    /// side counts for both. Call it when the surface's size or its insets
+    /// change; a plain window never needs to.
+    pub fn set_safe_area(&mut self, left: f32, right: f32) {
+        self.safe_sides = (left, right);
+        self.follow_surface();
+    }
+
     fn follow_surface(&self) {
         let Some((w, h)) = self.surface else { return };
+        let (left, right) = self.safe_sides;
+        ssx3_core::view::set_safe_side(left.max(right) / w.max(1) as f32);
         if w == 0 || h == 0 || !self.follows_surface() || !ssx3_ps2::frame_sink::native() {
             return;
         }
