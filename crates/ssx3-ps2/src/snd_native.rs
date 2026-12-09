@@ -35,6 +35,10 @@ pub struct NativeSnd {
     next_tick: Option<u64>,
     sink: ssx3_iop::audio::Sink,
     pub ticks: u64,
+    /// EE cycle the last tick (scheduled or extra) actually ran: the extra
+    /// gate measures the gap from stamps, never from the schedule (which runs
+    /// ahead while extras borrow from the future).
+    last_tick: u64,
     /// The EE sent a tag buffer since the last tick (it answers each tick's
     /// command 1 with the next one: voice commands and the PCM it mixed).
     tag_fresh: bool,
@@ -54,6 +58,7 @@ fn state(c: &mut Cpu) -> &mut NativeSnd {
             next_tick: None,
             sink: ssx3_iop::audio::Sink::from_env(),
             ticks: 0,
+            last_tick: 0,
             tag_fresh: false,
         })
     })
@@ -98,6 +103,30 @@ pub fn user_cmd0(c: &mut Cpu, packet: &[u8]) -> Option<u32> {
 /// this often.
 const RT_POLL_CYCLES: u64 = crate::machine::EE_CLOCK / 4000;
 
+/// Space real-time extra ticks half a sound period apart to limit bursts
+/// while the sink is low. Measure from execution time: extras advance the
+/// schedule ahead of the EE clock.
+const MIN_EXTRA_GAP: u64 = TICK_EE_CYCLES / 2;
+
+/// Whether a real-time extra tick may run now: the sink is below lead, the EE
+/// answered the last tick with a fresh tag buffer, and at least
+/// [`MIN_EXTRA_GAP`] EE cycles passed since a tick actually ran. Below half
+/// the lead the gap gives way: the gap caps extras at two per period of EE
+/// time, too few to feed the sink when the guest runs under half speed.
+fn extra_due(cycles: u64, last_tick: u64, queued: Option<usize>, lead: usize, fresh: bool) -> bool {
+    let Some(q) = queued else { return false };
+    let spaced = cycles.saturating_sub(last_tick) >= MIN_EXTRA_GAP;
+    fresh && q < lead && (spaced || q < lead / 2)
+}
+
+/// Record that a tick ran at `now`: stamp it and advance the schedule one
+/// period. Both `service()` loops and the tests below sequence ticks through
+/// here, so the tests drive the real bookkeeping.
+fn advance_tick(due: u64, now: u64, last_tick: &mut u64) -> u64 {
+    *last_tick = now;
+    due.wrapping_add(TICK_EE_CYCLES)
+}
+
 /// An EE → IOP DMA to `[dst, dst + size)` (`SifSetDma`): note a new tag
 /// buffer.
 pub fn note_dma(c: &mut Cpu, dst: u32, size: u32) {
@@ -126,8 +155,10 @@ pub fn service(c: &mut Cpu) -> Option<u64> {
     let mut due = s.next_tick?;
     while c.cycles >= due {
         run_tick(c);
-        due += TICK_EE_CYCLES;
-        m!(c).sif.native_snd.as_mut().unwrap().next_tick = Some(due);
+        let now = c.cycles;
+        let s = m!(c).sif.native_snd.as_mut().unwrap();
+        due = advance_tick(due, now, &mut s.last_tick);
+        s.next_tick = Some(due);
     }
     if !crate::machine::realtime() {
         return Some(due);
@@ -141,12 +172,17 @@ pub fn service(c: &mut Cpu) -> Option<u64> {
     };
     let fresh = |c: &mut Cpu| m!(c).sif.native_snd.as_ref().is_some_and(|s| s.tag_fresh);
     let lead = (crate::machine::audio_lead_frames() as usize).max(2880);
-    if queued(c).is_some_and(|q| q < lead) && fresh(c) {
-        // One tick per fresh buffer; the EE answers within its own time and
-        // the next service call (every RT_POLL_CYCLES) can run another.
+    // Extras borrow from the future: the next one waits at least
+    // MIN_EXTRA_GAP after the tick that actually ran last.
+    let last = m!(c).sif.native_snd.as_ref().unwrap().last_tick;
+    if extra_due(c.cycles, last, queued(c), lead, fresh(c)) {
+        // One tick per fresh buffer, spaced at least MIN_EXTRA_GAP apart; the
+        // EE answers within its own time and a later service call runs another.
         run_tick(c);
-        due += TICK_EE_CYCLES;
-        m!(c).sif.native_snd.as_mut().unwrap().next_tick = Some(due);
+        let now = c.cycles;
+        let s = m!(c).sif.native_snd.as_mut().unwrap();
+        due = advance_tick(due, now, &mut s.last_tick);
+        s.next_tick = Some(due);
     }
     Some(due.min(c.cycles + RT_POLL_CYCLES))
 }
@@ -197,4 +233,100 @@ pub fn status(c: &Cpu) -> Option<String> {
         s.ticks,
         s.ticks as f64 * 512.0 / 48000.0
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LEAD: usize = 4096;
+    /// Below lead but not below half of it: extras keep their spacing.
+    const LOW: Option<usize> = Some(LEAD / 2);
+
+    #[test]
+    fn extras_stay_spaced_when_the_schedule_runs_ahead() {
+        // Drive the same sequence service() runs and show the gap holds.
+        let mut due = 10 * TICK_EE_CYCLES;
+        let mut last = 0u64;
+        let mut fired = Vec::new();
+        for now in (0..8 * TICK_EE_CYCLES).step_by(100_000) {
+            while now >= due {
+                due = advance_tick(due, now, &mut last);
+            }
+            if extra_due(now, last, LOW, LEAD, true) {
+                fired.push(now);
+                due = advance_tick(due, now, &mut last);
+            }
+        }
+        assert!(!fired.is_empty());
+        for w in fired.windows(2) {
+            assert!(w[1] - w[0] >= MIN_EXTRA_GAP, "{w:?}");
+        }
+        // Half-tick spacing: about two extras per tick period, not eight.
+        let per_tick = fired.len() as f64 / 8.0;
+        assert!((1.5..=2.5).contains(&per_tick), "{per_tick}");
+    }
+
+    #[test]
+    fn after_an_extra_the_next_waits_for_the_gap() {
+        // The stamp is the extra's own cycle, not the schedule's (which
+        // already ran ahead).
+        let mut due = 10 * TICK_EE_CYCLES;
+        let mut last = 0u64;
+        due = advance_tick(due, 0, &mut last);
+        assert_eq!(last, 0);
+        assert!(extra_due(MIN_EXTRA_GAP, last, LOW, LEAD, true));
+        due = advance_tick(due, MIN_EXTRA_GAP, &mut last);
+        assert_eq!(last, MIN_EXTRA_GAP);
+        assert_eq!(due, 12 * TICK_EE_CYCLES);
+        // Immediate retry denied: the stamp is now, not due - TICK.
+        assert!(!extra_due(MIN_EXTRA_GAP + 1, last, LOW, LEAD, true));
+        assert!(extra_due(2 * MIN_EXTRA_GAP, last, LOW, LEAD, true));
+    }
+
+    #[test]
+    fn a_nearly_empty_sink_refills_without_the_gap() {
+        // A guest under half speed gets too few extras from the gap alone.
+        let low = Some(LEAD / 2 - 1);
+        assert!(extra_due(1, 0, low, LEAD, true));
+        assert!(!extra_due(1, 0, LOW, LEAD, true));
+        assert!(!extra_due(1, 0, low, LEAD, false));
+    }
+
+    #[test]
+    fn a_late_scheduled_tick_starts_the_extra_gap() {
+        // No device: the tick mixes into a sink that plays nothing.
+        ssx3_iop::audio::set_output(ssx3_iop::audio::Output::Off);
+        let mut c = crate::new_cpu();
+        let due = 3 * TICK_EE_CYCLES;
+        let now = due + MIN_EXTRA_GAP / 2;
+        c.cycles = now;
+        {
+            let s = state(&mut c);
+            s.next_tick = Some(due);
+            s.last_tick = 0;
+            s.tag_fresh = false;
+        }
+        let _ = service(&mut c);
+        let s = mr!(&c).sif.native_snd.as_ref().unwrap();
+        assert_eq!(s.ticks, 1);
+        assert_eq!(s.next_tick, Some(due + TICK_EE_CYCLES));
+        assert_eq!(s.last_tick, now);
+        assert!(!extra_due(now + 1, s.last_tick, LOW, LEAD, true));
+        assert!(!extra_due(
+            now + MIN_EXTRA_GAP - 1,
+            s.last_tick,
+            LOW,
+            LEAD,
+            true
+        ));
+        assert!(extra_due(now + MIN_EXTRA_GAP, s.last_tick, LOW, LEAD, true));
+    }
+
+    #[test]
+    fn stale_buffer_or_full_queue_never_fires() {
+        assert!(!extra_due(u64::MAX, 0, Some(0), LEAD, false));
+        assert!(!extra_due(u64::MAX, 0, Some(LEAD), LEAD, true));
+        assert!(!extra_due(u64::MAX, 0, None, LEAD, true));
+    }
 }
