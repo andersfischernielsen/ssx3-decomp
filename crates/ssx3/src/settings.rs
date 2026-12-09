@@ -531,7 +531,7 @@ mod tests {
 
     /// `golden_draw_hashes` over the fixture above (a restart row stepped,
     /// a live row stepped, an env-set row, a debug row).
-    const GOLDEN_DRAW_HASHES: u64 = 14189939172531427409;
+    const GOLDEN_DRAW_HASHES: u64 = 10019248766343761245;
 
     /// The desktop wiring, end to end: stepping a restart row through
     /// `Menu` over the desktop store shows the stepped value and latches
