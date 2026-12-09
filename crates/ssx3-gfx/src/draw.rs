@@ -538,6 +538,10 @@ pub struct Pipelines {
     prewarm_rx: Option<std::sync::mpsc::Receiver<(Prewarm, wgpu::RenderPipeline)>>,
     /// Sent to the prewarm thread and not back yet.
     prewarming: ssx3_core::hash::HashSet<Prewarm>,
+    /// Prewarmed pipelines whose keys no draw has asked for since a renderer
+    /// change, until one does ([`Pipelines::claim`]): that is what keeps a
+    /// key in the file, so one this renderer never draws with leaves it.
+    carried: HashMap<Prewarm, wgpu::RenderPipeline>,
     /// Keyed pipelines a draw needed before they were made ([`Pipelines::keyed_ready`]).
     keyed: Option<Keyed>,
     /// Starts of that thread left: each one, failed or not, spends one; a
@@ -857,6 +861,7 @@ impl Pipelines {
             gpu_cache: HashMap::default(),
             prewarm_rx: None,
             prewarming: Default::default(),
+            carried: HashMap::default(),
             keyed: None,
             keyed_starts: KEYED_STARTS,
             key_store: writer.and_then(|w| persist::KeyStore::open(w, fresh)),
@@ -868,18 +873,25 @@ impl Pipelines {
         }
     }
 
-    /// Compile descriptors recorded on earlier runs while boot proceeds.
-    /// Draws still create a pipeline on demand if the worker has not finished it.
-    /// Keyed ones too, after the generic ones (a draw takes the generic
-    /// pipeline until its keyed one is made), unless `SSX3_GFX_KEYED=0`.
+    /// Compile descriptors recorded on earlier runs, on a background worker
+    /// while boot proceeds. Draws still create a pipeline on demand if the
+    /// worker has not finished it. Keyed ones too, after the generic ones (a
+    /// draw takes the generic pipeline until its keyed one is made), unless
+    /// `SSX3_GFX_KEYED=0`.
+    ///
+    /// The keys of a stale file (another renderer's) are the exception: the
+    /// generic ones, and each keyed variant's generic fallback, compile
+    /// synchronously during setup, and only the variants use the worker.
+    /// What is made from them waits in `carried` for a draw to ask for it.
     pub fn prewarm_recorded(&mut self, dev: &wgpu::Device) {
         // Setup ends here with nothing to prewarm, else when the worker does.
         let mark = self.start.take();
         let no_keyed = crate::debug::get().no_keyed;
-        let mut keys: Vec<Prewarm> = self
+        let (keys, stale) = self
             .key_store
             .as_ref()
-            .map_or_else(Vec::new, persist::KeyStore::keys)
+            .map_or_else(Default::default, |s| (s.keys(), s.stale()));
+        let mut keys: Vec<Prewarm> = keys
             .into_iter()
             .filter(|k| !no_keyed || k.frag_key().is_none())
             .collect();
@@ -887,10 +899,35 @@ impl Pipelines {
         if keys.is_empty() {
             return;
         }
+        let maker = self.maker(dev);
+        if stale {
+            // Compile the generic set now, during setup, instead of racing
+            // the first ride frames on the render thread. Keyed variants
+            // keep their generic fallback and compile on the background
+            // thread (below), as on a miss.
+            let (mut generic, keyed): (Vec<Prewarm>, Vec<Prewarm>) =
+                keys.into_iter().partition(|k| k.frag_key().is_none());
+            // Each keyed variant's generic fallback is compiled here too.
+            for key in keyed.iter().map(|k| k.generic()) {
+                if !generic.contains(&key) {
+                    generic.push(key);
+                }
+            }
+            for key in generic {
+                let pipe = maker.make(key);
+                self.carried.insert(key, pipe);
+            }
+            if let Some(store) = &mut self.driver_cache {
+                store.mark_dirty();
+            }
+            if keyed.is_empty() {
+                return;
+            }
+            keys = keyed;
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         self.prewarm_rx = Some(rx);
         self.prewarming = keys.iter().copied().collect();
-        let maker = self.maker(dev);
         // If the thread cannot start, draws create their pipelines on demand.
         let spawned = std::thread::Builder::new()
             .name("pipeline-prewarm".into())
@@ -952,6 +989,19 @@ impl Pipelines {
         }
     }
 
+    /// A draw's first use of a pipeline that waited in `carried`: moves it
+    /// to its cache and records that its key was asked for.
+    fn claim(&mut self, key: Prewarm) -> bool {
+        let Some(pipe) = self.carried.remove(&key) else {
+            return false;
+        };
+        self.insert(key, pipe);
+        if let Some(store) = &mut self.key_store {
+            store.record(key);
+        }
+        true
+    }
+
     /// Whether keyed pipeline `key` can draw now. If not, it is made on a
     /// thread of its own (the render thread never waits for a keyed
     /// compile) and recorded for the next start: its draws take the generic
@@ -962,7 +1012,7 @@ impl Pipelines {
         }
         self.drain_prewarm();
         self.drain_keyed();
-        if self.has(key) {
+        if self.has(key) || self.claim(key) {
             return true;
         }
         if self.prewarming.contains(&key) {
@@ -1015,7 +1065,11 @@ impl Pipelines {
 
     /// A pipeline the worker had not finished: record it for the next start,
     /// and note that the driver may have compiled something worth keeping.
+    /// (One waiting in `carried` is there already: [`Pipelines::claim`].)
     fn note_new(&mut self, key: Prewarm) {
+        if self.claim(key) {
+            return;
+        }
         if let Some(store) = &mut self.key_store {
             store.record(key);
         }
@@ -1030,7 +1084,12 @@ impl Pipelines {
             match rx.try_recv() {
                 Ok((key, pipe)) => {
                     self.prewarming.remove(&key);
-                    self.insert(key, pipe);
+                    let store = self.key_store.as_ref();
+                    if store.is_some_and(|s| s.unasked(key)) {
+                        self.carried.insert(key, pipe);
+                    } else {
+                        self.insert(key, pipe);
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -1205,6 +1264,17 @@ impl Prewarm {
         match self {
             Prewarm::Gpu(.., fk) | Prewarm::Cpu(_, fk) | Prewarm::Layers(_, fk) => fk,
             Prewarm::Shadow(_) => None,
+        }
+    }
+
+    /// The same pipeline without its fragment key: the fallback a keyed
+    /// draw uses until its variant is ready.
+    fn generic(self) -> Prewarm {
+        match self {
+            Prewarm::Gpu(k, p, lit, _) => Prewarm::Gpu(k, p, lit, None),
+            Prewarm::Cpu(k, _) => Prewarm::Cpu(k, None),
+            Prewarm::Layers(k, _) => Prewarm::Layers(k, None),
+            Prewarm::Shadow(p) => Prewarm::Shadow(p),
         }
     }
 }
@@ -1809,6 +1879,112 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A stale generic key is made before prewarm returns, with no
+    /// background receiver left behind, and counts as asked for only once a
+    /// draw asks for it.
+    #[test]
+    fn stale_generic_key_is_ready_without_background_work() {
+        let (dev, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::empty(),
+            ..Default::default()
+        });
+        let dir = std::env::temp_dir().join(format!("ssx3-sync-prewarm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keys.bin");
+        let writer = || std::sync::Arc::new(persist::Writer::start().unwrap());
+        let key = Prewarm::Gpu(
+            PipeKey {
+                blend: None,
+                depth: wgpu::CompareFunction::GreaterEqual,
+                depth_write: true,
+                write: 15,
+            },
+            ssx3_render::gpu::Program::Mat5Snow,
+            0,
+            None,
+        );
+        let mut store = persist::KeyStore::at(path.clone(), 9, writer(), true);
+        store.record(key);
+        drop(store);
+        let mut pipes = Pipelines::new(&dev);
+        pipes.key_store = Some(persist::KeyStore::at(path.clone(), 10, writer(), false));
+        pipes.prewarm_recorded(&dev);
+        let Prewarm::Gpu(k, p, lit, _) = key else {
+            unreachable!()
+        };
+        assert!(pipes.carried.contains_key(&key));
+        assert!(pipes.prewarm_rx.is_none());
+        assert!(pipes.key_store.as_ref().unwrap().unasked(key));
+        assert_eq!(pipes.get_gpu(&dev, k, p, lit, None), None);
+        assert!(pipes.gpu_cache.contains_key(&(k, p, lit, None)) && pipes.carried.is_empty());
+        assert!(!pipes.key_store.as_ref().unwrap().unasked(key));
+        // (The stale file's rewrite is on the writer thread: wait for it.)
+        drop(pipes);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    /// A stale keyed variant goes through the background thread: its generic
+    /// fallback pipeline is made before prewarm returns. Each counts as
+    /// asked for only once a draw asks for it.
+    #[test]
+    fn keyed_stale_key_uses_the_background_thread() {
+        let (dev, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::empty(),
+            ..Default::default()
+        });
+        let dir = std::env::temp_dir().join(format!("ssx3-keyed-prewarm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keys.bin");
+        let writer = || std::sync::Arc::new(persist::Writer::start().unwrap());
+        let key = Prewarm::Gpu(
+            PipeKey {
+                blend: Some((
+                    wgpu::BlendFactor::One,
+                    wgpu::BlendFactor::DstAlpha,
+                    wgpu::BlendOperation::Add,
+                )),
+                depth: wgpu::CompareFunction::GreaterEqual,
+                depth_write: true,
+                write: 15,
+            },
+            ssx3_render::gpu::Program::Mat5Snow,
+            0,
+            Some(FragKey {
+                flags: 1,
+                tfx: 1,
+                atst: 6,
+                side: 0,
+                src_mode: 0,
+                c_kind: 0,
+            }),
+        );
+        let mut store = persist::KeyStore::at(path.clone(), 9, writer(), true);
+        store.record(key);
+        drop(store);
+        let mut pipes = Pipelines::new(&dev);
+        pipes.key_store = Some(persist::KeyStore::at(path.clone(), 10, writer(), false));
+        pipes.prewarm_recorded(&dev);
+        // Generic fallback made now:
+        assert!(pipes.carried.contains_key(&key.generic()));
+        // Keyed work went to the background thread:
+        assert!(pipes.prewarm_rx.is_some());
+        // What it makes waits to be asked for too (the fallback never is here).
+        while pipes.prewarm_rx.is_some() {
+            pipes.drain_prewarm();
+            std::thread::yield_now();
+        }
+        assert!(pipes.carried.contains_key(&key) && !pipes.has(key));
+        assert!(pipes.key_store.as_ref().unwrap().unasked(key));
+        assert!(pipes.keyed_ready(&dev, key));
+        assert!(!pipes.key_store.as_ref().unwrap().unasked(key));
+        assert_eq!(pipes.key_store.as_ref().unwrap().keys(), vec![key]);
+        // (The stale file's rewrite is on the writer thread: wait for it.)
+        drop(pipes);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]
