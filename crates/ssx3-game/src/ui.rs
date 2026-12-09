@@ -177,6 +177,17 @@ pub(crate) fn hud_slide_x(c: &Cpu, x: f32) -> f32 {
     }
 }
 
+/// Narrow the sprite width stored at `width` so a picture drawn flat over a
+/// race's 3D view keeps its shape in a wide window
+/// (`ssx3_core::view::flat_width`; as stored at 4:3 and headless).
+pub(crate) fn keep_round(c: &mut Cpu, width: u32) {
+    let k = ssx3_core::view::flat_width();
+    if k != 1.0 {
+        let w = Addr(width).read_fpu(c);
+        Addr(width).write_fpu(c, FpuF32((f32::from_bits(w.0) * k).to_bits()));
+    }
+}
+
 impl HudElem {
     /// `short x, y`.
     pub fn pos(self, i: u32) -> Addr {

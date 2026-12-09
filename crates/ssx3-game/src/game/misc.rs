@@ -2839,6 +2839,7 @@ pub(crate) fn draw_sun_body(c: &mut Cpu, fx: u32) -> Result<bool, crate::call::U
     c.g[V1][0] = c.lw(oc224_at(c, S0, renderer::VTABLE));
     c.g[A0][0] = c.lh(oc224_at(c, V1, 0x270));
     c.swc1(20, sp.wrapping_add(0x20));
+    crate::ui::keep_round(c, sp.wrapping_add(0x20));
     c.swc1(20, sp.wrapping_add(0x24));
     c.swc1(21, sp.wrapping_add(0x34));
     c.swc1(22, sp.wrapping_add(0x44));
