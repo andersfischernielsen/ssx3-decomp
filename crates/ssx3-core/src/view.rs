@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 static ASPECT: AtomicU32 = AtomicU32::new(0);
 static FOV: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static HUD_SQUEEZE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+static SAFE_SIDE: AtomicU32 = AtomicU32::new(0);
 static MENU_ASPECT: AtomicU8 = AtomicU8::new(MenuAspect::Fill as u8);
 static LAYOUT: std::sync::Mutex<Settle> = std::sync::Mutex::new(Settle::new());
 
@@ -34,6 +35,22 @@ pub fn fov() -> f32 {
     }
 }
 
+/// The width that keeps a picture drawn flat over the 3D view (the sun and
+/// its lens flares) in its 4:3 proportions, relative to its authored width:
+/// the view is widened for the window, these are sized in pixels of the 4:3
+/// frame and would be stretched with it.
+pub fn flat_width() -> f32 {
+    flat_width_at(aspect())
+}
+
+fn flat_width_at(aspect: f32) -> f32 {
+    if aspect > 0.0 {
+        (4.0 / 3.0) / aspect
+    } else {
+        1.0
+    }
+}
+
 /// The renderer's squeeze of the 2D layer around the frame's centre (1: none;
 /// below 1: the 4:3 layer is narrower than a wider window).
 pub fn set_hud_squeeze(s: f32) {
@@ -43,6 +60,18 @@ pub fn set_hud_squeeze(s: f32) {
 /// The squeeze set with [`set_hud_squeeze`] (1 until a window sets it).
 pub fn hud_squeeze() -> f32 {
     f32::from_bits(HUD_SQUEEZE.load(Ordering::Acquire))
+}
+
+/// The share of the window's width to keep the race HUD clear of at each
+/// side (a phone's notch or rounded corners; 0 on a plain window).
+pub fn set_safe_side(share: f32) {
+    let share = if share > 0.0 { share.min(0.5) } else { 0.0 };
+    SAFE_SIDE.store(share.to_bits(), Ordering::Release);
+}
+
+/// The share set with [`set_safe_side`] (0 until a front end sets one).
+pub fn safe_side() -> f32 {
+    f32::from_bits(SAFE_SIDE.load(Ordering::Acquire))
 }
 
 /// How the 4:3 front end fills a wide surface (`SSX3_MENU_ASPECT`): `Fill`
@@ -171,12 +200,7 @@ pub fn projection_scales(module_vtable: u32, aspect: f32, fov: f32) -> [f32; 2] 
     if !renders_course(module_vtable) {
         return [1.0; 2];
     }
-    let x = if aspect > 0.0 {
-        (4.0 / 3.0) / aspect
-    } else {
-        1.0
-    };
-    [x / fov, 1.0 / fov]
+    [flat_width_at(aspect) / fov, 1.0 / fov]
 }
 
 /// The screen being drawn by the app manager's active (not loading) module.
@@ -202,6 +226,18 @@ pub fn screen(ram_u32: impl Fn(u32) -> u32, gp: u32) -> Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flat_pictures_keep_their_shape() {
+        // Width and height of a square picture on a window of that aspect,
+        // whose 4:3 frame is stretched over it.
+        for aspect in [1.0f32, 4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0] {
+            let stretch = aspect / (4.0 / 3.0);
+            assert!((flat_width_at(aspect) * stretch - 1.0).abs() < 1e-6);
+        }
+        assert_eq!(flat_width_at(4.0 / 3.0), 1.0);
+        assert_eq!(flat_width_at(0.0), 1.0, "the game's own view");
+    }
 
     #[test]
     fn menu_spread_is_zero_at_4_3_full_at_16_9_and_fixed_beyond() {

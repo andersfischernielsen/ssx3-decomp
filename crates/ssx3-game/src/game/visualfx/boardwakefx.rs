@@ -12821,6 +12821,7 @@ pub fn lens_fx_draw_flare_set(c: &mut Cpu) {
                 c.swc1(0, scratch.wrapping_add(4));
                 c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_add(1));
                 c.swc1(0, scratch);
+                crate::ui::keep_round(c, scratch);
                 c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(FLARE_STRIDE));
                 let vt = c.lw((rend as u32).wrapping_add(VTABLE));
                 c.g[V0][0] = vt;
