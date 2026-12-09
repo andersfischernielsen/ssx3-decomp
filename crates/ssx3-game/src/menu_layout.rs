@@ -794,6 +794,55 @@ const CREDITS: &[Part] = &[
     Part::shift(0x05c5_de78, 0.0),
 ];
 
+/// What the loading screens share, in the event card's style: the
+/// "Loading" text and its percentage together at the right, the mountain
+/// at the right on the window's edge. (The backdrop, the frame and the
+/// header are [`PAGE`]'s and [`FRAME`]'s; the trees and mountains are
+/// strips drawn wider than the layout, shown whole when the screen is
+/// presented wide.)
+const LOADING: &[Part] = &[
+    Part::shift(0x0000_0025, RIGHT),
+    Part::shift(0x0efd_5af4, RIGHT),
+    Part::shift(0x08f9_7494, RIGHT).on_window(),
+];
+
+/// Into and out of the lodge: the large mountain on the window's edge, the
+/// radio and the light on it above the "Loading" text.
+const LOAD_LODGE: &[Part] = &[
+    Part::shift(0x08f9_746e, RIGHT).on_window(),
+    Part::shift(0x0000_76a1, RIGHT),
+    Part::shift(0x0000_687d, RIGHT),
+];
+
+/// Basic Controls, shown while Conquer the Mountain loads: the title and
+/// its subtitle with the frame, the pad picture with all its labels and
+/// leader lines whole in the middle (the Controller Settings objects).
+/// Its backdrop is drawn 1..641, as the title's light field.
+const LOAD_CONTROLS: &[Part] = &[
+    Part::span(0x07ac_4687, 1.0, 641.0, 0.0, 0.0).reaching(),
+    Part::shift(0x07db_5562, LEFT),
+    Part::shift(0x0e30_3d74, LEFT),
+    Part::shift(0x02c8_befe, 0.0),
+    Part::shift(0x0897_6274, 0.0),
+    Part::shift(0x0a6b_545c, 0.0),
+];
+
+/// The front-end load (after a race, or multiplayer stats): the title and
+/// the event's facts with the frame, as the event card's.
+const LOAD_FE: &[Part] = &[
+    Part::shift(0x0ff6_3ef9, LEFT),
+    Part::shift(0x0b5d_d1cf, LEFT),
+    Part::shift(0x0c58_3959, LEFT),
+];
+
+/// Hints and Tips, shown while a load runs: the title with the frame, the
+/// rider picture and its text whole at Stock's spacing in the middle.
+const LOAD_HINT: &[Part] = &[
+    Part::shift(0x0332_2253, LEFT),
+    Part::shift(0x038a_1250, 0.0),
+    Part::shift(0x04d1_0733, 0.0),
+];
+
 /// The on-screen keyboard (Player Name), over Rider Details: the panel and
 /// its keys half way right, where they hide the list as in Stock (the list
 /// hugs the right); its dim, with a hole for the panel, covers the window.
@@ -818,6 +867,14 @@ const EVENT_CARD_CLASS: u32 = 0x0047_c948;
 const KEYBOARD_CLASS: u32 = 0x0046_bec8;
 const TRANSITION_CLASS: u32 = 0x0046_bb88;
 const TITLE_CLASS: u32 = 0x0046_bab8;
+/// The loading screens (id 0, told by class): into Conquer the Mountain
+/// (Basic Controls), the hint screen, out of the lodge, the front-end
+/// load (results and multiplayer stats) and into the lodge.
+const LOAD_CONQUER_CLASS: u32 = 0x0047_c7a8;
+const LOAD_HINT_CLASS: u32 = 0x0047_c6d8;
+const LOAD_OUT_LODGE_CLASS: u32 = 0x0047_c878;
+const LOAD_FE_CLASS: u32 = 0x0047_c608;
+const LOAD_IN_LODGE_CLASS: u32 = 0x0047_c538;
 
 /// Where the pause menu's bars and its bottom band change from their left
 /// piece to their right one.
@@ -1056,6 +1113,10 @@ const fn covered(state: u32, parts: &'static [&'static [Part]]) -> Template {
 
 const EVENT_CARD_TEMPLATE: Template = covered(0x00, &[EVENT_CARD, PAGE, FRAME]);
 const TITLE_TEMPLATE: Template = covered(0x00, &[TITLE]);
+const LOAD_CONTROLS_TEMPLATE: Template = covered(0x00, &[LOAD_CONTROLS, LOADING, PAGE, FRAME]);
+const LOAD_HINT_TEMPLATE: Template = covered(0x00, &[LOAD_HINT, LOADING, PAGE, FRAME]);
+const LOAD_LODGE_TEMPLATE: Template = covered(0x00, &[LOAD_LODGE, LOADING, PAGE, FRAME]);
+const LOAD_FE_TEMPLATE: Template = covered(0x00, &[LOAD_FE, LOADING, PAGE, FRAME]);
 const KEYBOARD_TEMPLATE: Template = Template {
     state: 0x00,
     parts: &[KEYBOARD],
@@ -1219,6 +1280,12 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
         (0x00, EVENT_CARD_CLASS) => return Some(&EVENT_CARD_TEMPLATE),
         (0x00, KEYBOARD_CLASS) => return Some(&KEYBOARD_TEMPLATE),
         (0x00, TRANSITION_CLASS) => return Some(&TRANSITION_TEMPLATE),
+        (0x00, LOAD_CONQUER_CLASS) => return Some(&LOAD_CONTROLS_TEMPLATE),
+        (0x00, LOAD_HINT_CLASS) => return Some(&LOAD_HINT_TEMPLATE),
+        (0x00, LOAD_FE_CLASS) => return Some(&LOAD_FE_TEMPLATE),
+        (0x00, LOAD_OUT_LODGE_CLASS) | (0x00, LOAD_IN_LODGE_CLASS) => {
+            return Some(&LOAD_LODGE_TEMPLATE)
+        }
         _ => {}
     }
     let mut named = TEMPLATES.iter().filter(|t| t.state == state).peekable();
@@ -2085,6 +2152,102 @@ mod tests {
             }
             assert!(put(keyboard, width, 0x07a1_575d, -1.0) < -edge);
             assert!(put(keyboard, width, 0x07a1_575d, 642.0) > 640.0 + edge);
+        }
+    }
+
+    #[test]
+    fn the_loading_screens_are_told_by_class() {
+        let of = |class| template(0x00, class, || Screen::FrontEnd).unwrap();
+        // Each loading screen covers the window (its backdrop reaches).
+        for class in [
+            LOAD_CONQUER_CLASS,
+            LOAD_HINT_CLASS,
+            LOAD_OUT_LODGE_CLASS,
+            LOAD_FE_CLASS,
+            LOAD_IN_LODGE_CLASS,
+        ] {
+            assert_eq!(of(class).fill, Some(Fill::COVERED), "{class:#x}");
+        }
+        // The backdrop reaches the window's edges at any width.
+        for (width, edge) in WIDTHS {
+            for class in [LOAD_CONQUER_CLASS, LOAD_HINT_CLASS, LOAD_FE_CLASS] {
+                let t = of(class);
+                // Where its ends are drawn.
+                let left = if class == LOAD_CONQUER_CLASS {
+                    0.9
+                } else {
+                    0.0
+                };
+                assert!(
+                    put(t, width, 0x07ac_4687, left) < -edge,
+                    "{class:#x} at {width}"
+                );
+                assert!(
+                    put(t, width, 0x07ac_4687, left + 639.9) > 640.0 + edge,
+                    "{class:#x} at {width}"
+                );
+                // The header's line runs on past the logo to the window's
+                // edge.
+                assert!(
+                    put(t, width, 0x0cf8_9245, 640.0) > 640.0 + edge,
+                    "{class:#x} at {width}"
+                );
+            }
+        }
+        // The "Loading" text and its percentage move together, at the
+        // right; the mountain goes on to the window's edge.
+        for (width, edge) in WIDTHS {
+            for class in [LOAD_CONQUER_CLASS, LOAD_HINT_CLASS, LOAD_FE_CLASS] {
+                let t = of(class);
+                for id in [0x0000_0025, 0x0efd_5af4] {
+                    let at = put(t, width, id, 500.0);
+                    assert!(
+                        (at - 500.0 - edge.min(EDGE)).abs() < 0.1,
+                        "{class:#x} {id:#x}"
+                    );
+                }
+                let end = put(t, width, 0x08f9_7494, 640.0);
+                assert!((end - 640.0 - edge).abs() < 0.1, "{class:#x}");
+            }
+        }
+        // Basic Controls: title and subtitle with the frame; the pad
+        // picture and its labels whole in the middle.
+        let controls = of(LOAD_CONQUER_CLASS);
+        for (width, edge) in WIDTHS {
+            for id in [0x07db_5562, 0x0e30_3d74] {
+                assert!((put(controls, width, id, 100.0) - 100.0 + edge.min(EDGE)).abs() < 0.1);
+            }
+            for id in [0x02c8_befe, 0x0897_6274, 0x0a6b_545c] {
+                assert_eq!(put(controls, width, id, 300.0), 300.0);
+            }
+        }
+        // The lodge's loads: the radio and its light with the "Loading"
+        // text, the mountain on the window's edge.
+        for class in [LOAD_OUT_LODGE_CLASS, LOAD_IN_LODGE_CLASS] {
+            let lodge = of(class);
+            for (width, edge) in WIDTHS {
+                for id in [0x0efd_5af4, 0x0000_76a1, 0x0000_687d] {
+                    let at = put(lodge, width, id, 518.0);
+                    assert!((at - 518.0 - edge.min(EDGE)).abs() < 0.1, "{id:#x}");
+                }
+                let end = put(lodge, width, 0x08f9_746e, 640.0);
+                assert!((end - 640.0 - edge).abs() < 0.1, "{class:#x}");
+            }
+        }
+        // The front-end load: title and facts with the frame.
+        let fe = of(LOAD_FE_CLASS);
+        for (width, edge) in WIDTHS {
+            for id in [0x0ff6_3ef9, 0x0b5d_d1cf, 0x0c58_3959] {
+                assert!((put(fe, width, id, 100.0) - 100.0 + edge.min(EDGE)).abs() < 0.1);
+            }
+        }
+        // Hints: title with the frame; rider picture and text whole.
+        let hint = of(LOAD_HINT_CLASS);
+        for (width, edge) in WIDTHS {
+            assert!((put(hint, width, 0x0332_2253, 100.0) - 100.0 + edge.min(EDGE)).abs() < 0.1);
+            for id in [0x038a_1250, 0x04d1_0733] {
+                assert_eq!(put(hint, width, id, 300.0), 300.0);
+            }
         }
     }
 
