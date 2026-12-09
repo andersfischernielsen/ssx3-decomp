@@ -75,8 +75,8 @@ pub const ITEMS: &[Item<'static>] = &[
     },
     Item {
         key: "SSX3_HUD_EDGE",
-        label: "Race HUD at screen edges",
-        choices: &[("", "On"), ("0", "Off (centred, 4:3)")],
+        label: "HUD aspect",
+        choices: &[("", "Fill"), ("16:9", "16:9"), ("0", "Stock (4:3)")],
         live: true,
         debug: false,
     },
