@@ -12,6 +12,8 @@
 *.lock~
 !/Cargo.lock
 !/tools/mutant-spans/Cargo.lock
+!/tools/launcher/Cargo.lock
+/tools/launcher/target/
 
 # OS
 .DS_Store
