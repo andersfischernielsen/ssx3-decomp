@@ -3,14 +3,12 @@
 
 use crate::abi::r32;
 use crate::abi::ret;
-use crate::call;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -19,7 +17,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0011_3b10, ai_set_race_state, "AI_SetRaceState"),
     (0x0011_6950, trick_build_name, "Trick_BuildName"),
     (
         0x0011_3e18,
@@ -70,38 +67,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 // ---------------------------------------------------------------------------
 // AI manager: race-state selection.
-
-pub(crate) const AI_SELECT_RACE_STATE: Callee = Callee {
-    addr: 0x0011_3b48,
-    f: ssx3_ee::s00::f_00113b48,
-};
-
-/// `void AI_SetRaceState(AI *ai, int state)` (0x113b10): when the state
-/// changes, remember the old one (+4), snapshot the path pointer (+0x98 into
-/// +0x9c) and reselect.
-pub fn ai_set_race_state(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x10);
-        let ai = c.g[A0][0];
-        c.g[V1][0] = ai;
-        frame.save_ra(c, 0);
-        c.g[A2][0] = Addr(ai as u32).lw(c);
-        if c.g[A1][0] == c.g[A2][0] {
-            c.g[RA][0] = c.ld(frame.at(c, 0));
-        } else {
-            c.cycles += 5;
-            c.g[V0][0] = Addr(ai as u32).off(0x98).lw(c);
-            Addr(ai as u32).off(0x4).sw(c, c.g[A2][0]);
-            Addr(ai as u32).off(0x9c).sw(c, c.g[V0][0]);
-            AI_SELECT_RACE_STATE.call(c, 0x0011_3b38)?;
-            c.g[RA][0] = c.ld(frame.at(c, 0));
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Trick_BuildName (0x116950, seg_14B10.cpp `gGenTrickName`)
@@ -440,33 +405,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::machine;
 
     use crate::difftest::DATA;
-
-    pub(crate) use crate::game::ai::ai::tests::race_state_table;
-    pub(crate) use crate::game::lib::kernel::tests::SEEDS;
-
-    #[test]
-    fn ai_set_race_state_matches() {
-        check(
-            ssx3_ee::s00::f_00113b10,
-            ai_set_race_state,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 74, 0);
-                race_state_table(c, seed);
-                let ai = DATA + 0x400;
-                let state = (seed % 10) as u32;
-                let cur = if seed % 4 == 0 {
-                    state
-                } else {
-                    r.next_u32() % 10
-                };
-                c.bus.write32(ai, cur);
-                c.bus.write32(ai + 0x98, r.next_u32());
-                c.g[A0][0] = ai as u64;
-                c.g[A1][0] = state as u64;
-            },
-        );
-    }
 
     /// Trick_BuildName: random trick ids into name-part tables
     /// whose slots point at empty or short strings (both copy shapes), and

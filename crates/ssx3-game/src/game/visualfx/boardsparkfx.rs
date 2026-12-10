@@ -17,9 +17,6 @@ pub(crate) use crate::game::visualfx::boardwakefx::addiu;
 pub(crate) use crate::game::visualfx::boardwakefx::at;
 pub(crate) use crate::game::visualfx::boardwakefx::back_edge;
 pub(crate) use crate::game::visualfx::boardwakefx::copy_quad;
-pub(crate) use crate::game::visualfx::boardwakefx::fconst;
-pub(crate) use crate::game::visualfx::boardwakefx::gp;
-pub(crate) use crate::game::visualfx::boardwakefx::p;
 pub(crate) use crate::game::visualfx::boardwakefx::vadd;
 pub(crate) use crate::game::visualfx::boardwakefx::vmul_bc;
 pub(crate) use crate::game::visualfx::boardwakefx::APP;
@@ -32,7 +29,6 @@ use ssx3_ee_rt::Cpu;
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x002d_abc8, c_board_spark_fx_update, "cBoardSparkFX_Update"),
-    (0x002d_b478, board_spark_fx_render, "cBoardSparkFX_Render"),
     (0x002d_a390, board_spark_fx_ctor, "cBoardSparkFX_ctor"),
     (0x002d_a8e8, board_spark_fx_dtor, "cBoardSparkFX_dtor"),
 ];
@@ -73,38 +69,13 @@ pub(crate) mod spark {
     pub const BURST: u32 = 0x74;
 
     pub const GRIND: u32 = 0x78;
-
-    /// Argument passed to the trail renderer.
-    pub const TRAIL_ARG: u32 = 0x28;
-
-    /// The three quad positions.
-    pub const QUADS: u32 = 0x30;
-
-    /// Their sizes.
-    pub const SIZES: u32 = 0x60;
-
-    /// Draw the connected trail strip.
-    pub const DRAW_TRAIL: u32 = 0x70;
-
-    /// Draw the three spark quads.
-    pub const DRAW_QUADS: u32 = 0x74;
-
-    /// Saved renderer state for the trail (20 bytes).
-    pub const TRAIL_STATE: u32 = 0x7c;
-
-    /// Saved renderer state for the quads (20 bytes).
-    pub const QUAD_STATE: u32 = 0x90;
 }
 
 // ---------------------------------------------------------------------------
 // Board wake strip rendering.
 
 /// The renderer object (`cGfx`) at gp-0x854.
-pub(crate) mod gfx {
-
-    pub(crate) use crate::game::visualfx::boardwakefx::gfx::STATE_TOP;
-    pub(crate) use crate::game::visualfx::boardwakefx::gfx::VTABLE;
-}
+pub(crate) mod gfx {}
 
 /// The character id that always grinds sparks.
 pub(crate) const SPARK_CHARACTER: u64 = 9;
@@ -793,197 +764,6 @@ pub(crate) fn spark_burst(c: &mut Cpu, sp: u32, gp: u32) -> bool {
     true
 }
 
-/// `PushState`: copy the current 20-byte renderer state one slot up and leave
-/// the new top in v0 (as the original's `stateTop[1] = stateTop[0];
-/// stateTop++`). Returns the new top.
-pub(crate) fn push_renderer_state(c: &mut Cpu) -> u32 {
-    let gfxp = c.lw(gp(c, -0x854));
-    c.g[V0][0] = c.lw(p(gfxp as u32, gfx::STATE_TOP));
-    let top = r32(c, V0);
-    c.ldl(3, p(top, 7));
-    c.ldr(3, p(top, 0));
-    c.ldl(5, p(top, 0xf));
-    c.ldr(5, p(top, 8));
-    c.g[A2][0] = c.lw(p(top, 0x10));
-    c.sdl(3, p(top, 0x1b));
-    c.sdr(3, p(top, 0x14));
-    c.sdl(5, p(top, 0x23));
-    c.sdr(5, p(top, 0x1c));
-    c.sw(p(top, 0x24), c.g[A2][0]);
-    c.g[V1][0] = c.lw(p(gfxp as u32, gfx::STATE_TOP));
-    c.g[A1][0] = gfxp;
-    c.g[V1][0] = sx(r32(c, V1).wrapping_add(0x14));
-    c.sw(p(gfxp as u32, gfx::STATE_TOP), c.g[V1][0]);
-    c.g[V0][0] = c.lw(p(r32(c, A1), gfx::STATE_TOP));
-    r32(c, V0)
-}
-
-/// `void cBoardSparkFX_Render(Spark* self)` (0x2db478): step the spark
-/// emitter, then (if enabled) draw the trail strip and the three spark quads
-/// as textured, coloured quads, each in its own pushed renderer state.
-pub fn board_spark_fx_render(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0x80);
-        frame.save(c, S0, 0x70);
-        frame.save(c, S1, 0x60);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x50);
-        frame.save(c, S3, 0x40);
-        frame.save(c, S4, 0x30);
-        frame.save(c, S5, 0x20);
-        frame.save_ra(c, 0x10);
-        let self_at = r32(c, S0);
-        let sp0 = sp(c);
-        // Advance the spark emitter when it has live particles.
-        c.g[A0][0] = c.lw(p(self_at, spark::EMITTER));
-        c.g[V0][0] = c.lw(p(r32(c, A0), 0x1e0));
-        if (c.g[V0][0] as i64) <= 0 {
-            c.g[V0][0] = c.lw(p(self_at, spark::DRAW_TRAIL));
-        } else {
-            c.cycles += 3;
-            c.g[A1][0] = 7;
-            call_ptr(c, 0x0037_1688, 0x002d_b4b4)?;
-            c.g[V0][0] = c.lw(p(self_at, spark::DRAW_TRAIL));
-        }
-        // The connected trail strip.
-        c.cycles += 2;
-        let no_trail = c.g[V0][0] == 0;
-        c.g[A0][0] = c.lw(gp(c, -0x854));
-        if !no_trail {
-            c.cycles += 37;
-            let top = push_renderer_state(c);
-            c.ldl(3, p(self_at, spark::TRAIL_STATE + 7));
-            c.ldr(3, p(self_at, spark::TRAIL_STATE));
-            c.ldl(4, p(self_at, spark::TRAIL_STATE + 0xf));
-            c.ldr(4, p(self_at, spark::TRAIL_STATE + 8));
-            c.g[A1][0] = c.lw(p(self_at, spark::TRAIL_STATE + 0x10));
-            c.sdl(3, p(top, 7));
-            c.sdr(3, p(top, 0));
-            c.sdl(4, p(top, 0xf));
-            c.sdr(4, p(top, 8));
-            c.sw(p(top, 0x10), c.g[A1][0]);
-            c.g[A2][0] = c.lw(gp(c, -0x854));
-            c.g[A1][0] = c.lw(p(self_at, spark::TRAIL_ARG));
-            c.g[V0][0] = c.lw(p(r32(c, A2), gfx::VTABLE));
-            c.g[A0][0] = c.lh(p(r32(c, V0), 0x290));
-            c.g[V1][0] = c.lw(p(r32(c, V0), 0x294));
-            let target = r32(c, V1);
-            c.g[A0][0] = sx(r32(c, A2).wrapping_add(r32(c, A0)));
-            call_ptr(c, target, 0x002d_b544)?;
-            c.g[A0][0] = c.lw(gp(c, -0x854));
-            c.g[V0][0] = c.lw(p(r32(c, A0), gfx::STATE_TOP));
-            c.g[V0][0] = sx(r32(c, V0).wrapping_sub(0x14));
-            c.sw(p(r32(c, A0), gfx::STATE_TOP), c.g[V0][0]);
-        }
-        // The three spark quads.
-        c.cycles += 3;
-        c.g[V0][0] = c.lw(p(self_at, spark::DRAW_QUADS));
-        if c.g[V0][0] != 0 {
-            c.cycles += 30;
-            let top = push_renderer_state(c);
-            c.ldl(7, p(self_at, spark::QUAD_STATE + 7));
-            c.ldr(7, p(self_at, spark::QUAD_STATE));
-            c.ldl(3, p(self_at, spark::QUAD_STATE + 0xf));
-            c.ldr(3, p(self_at, spark::QUAD_STATE + 8));
-            c.g[A0][0] = c.lw(p(self_at, spark::QUAD_STATE + 0x10));
-            c.sdl(7, p(top, 7));
-            c.sdr(7, p(top, 0));
-            c.sdl(3, p(top, 0xf));
-            c.sdr(3, p(top, 8));
-            c.sw(p(top, 0x10), c.g[A0][0]);
-            // One-time setup of the shared sprite UVs and colour.
-            c.g[V1][0] = c.lw(gp(c, 0x23e8));
-            let t = c.g[V1][0] != 0;
-            c.g[V0][0] = c.lw(gp(c, 0x23f8));
-            if !t {
-                c.cycles += 5;
-                c.g[V0][0] = 1;
-                c.sw(gp(c, 0x23e0), 0);
-                c.sw(gp(c, 0x23e8), c.g[V0][0]);
-                c.sw(gp(c, 0x23e4), 0);
-                c.g[V0][0] = c.lw(gp(c, 0x23f8));
-            }
-            c.cycles += 2;
-            let t = c.g[V0][0] != 0;
-            c.g[V0][0] = c.lw(gp(c, 0x23fc));
-            if !t {
-                c.cycles += 7;
-                fconst(c, 0, 0x3f80_0000);
-                c.g[V0][0] = 1;
-                c.sw(gp(c, 0x23f8), c.g[V0][0]);
-                c.swc1(0, gp(c, 0x23f4));
-                c.swc1(0, gp(c, 0x23f0));
-                c.g[V0][0] = c.lw(gp(c, 0x23fc));
-            }
-            c.cycles += 2;
-            let t = c.g[V0][0] != 0;
-            c.g[S3][0] = 0x004d_0000;
-            if !t {
-                c.cycles += 9;
-                fconst(c, 0, 0x3f80_0000);
-                c.g[V0][0] = sx(r32(c, S3).wrapping_add(0x57a0));
-                c.g[V1][0] = 1;
-                c.swc1(0, p(r32(c, V0), 0xc));
-                c.sw(gp(c, 0x23fc), c.g[V1][0]);
-                c.swc1(0, p(r32(c, S3), 0x57a0));
-                c.swc1(0, p(r32(c, V0), 4));
-                c.swc1(0, p(r32(c, V0), 8));
-            }
-            c.cycles += 7;
-            c.g[S1][0] = sx(self_at.wrapping_add(spark::SIZES));
-            c.g[S5][0] = sx(r32(c, GP).wrapping_add(0x23e0));
-            c.g[S4][0] = sx(r32(c, GP).wrapping_add(0x23f0));
-            c.g[S0][0] = sx(self_at.wrapping_add(spark::QUADS));
-            c.g[S2][0] = 2;
-            c.lwc1(0, r32(c, S1));
-            loop {
-                c.cycles += 18;
-                c.g[A1][0] = c.g[S0][0];
-                c.g[T2][0] = c.lw(gp(c, 0x2a90));
-                c.g[A2][0] = sx(sp0);
-                c.swc1(0, p(sp0, 4));
-                c.g[A3][0] = c.g[S5][0];
-                c.swc1(0, sp0);
-                c.g[T0][0] = c.g[S4][0];
-                c.g[T1][0] = sx(r32(c, S3).wrapping_add(0x57a0));
-                c.g[S0][0] = sx(r32(c, S0).wrapping_add(0x10));
-                c.g[V1][0] = c.lw(p(r32(c, T2), gfx::VTABLE));
-                c.g[S1][0] = sx(r32(c, S1).wrapping_add(4));
-                c.g[S2][0] = sx(r32(c, S2).wrapping_sub(1));
-                c.g[A0][0] = c.lh(p(r32(c, V1), 0x270));
-                c.g[V0][0] = c.lw(p(r32(c, V1), 0x274));
-                let target = r32(c, V0);
-                c.g[A0][0] = sx(r32(c, T2).wrapping_add(r32(c, A0)));
-                call_ptr(c, target, 0x002d_b698)?;
-                if (c.g[S2][0] as i64) >= 0 {
-                    c.lwc1(0, r32(c, S1));
-                    if event_due(c) {
-                        deliver_event_here(c, 0x002d_b658);
-                    }
-                    continue;
-                }
-                c.cycles += 5;
-                c.g[V1][0] = c.lw(gp(c, -0x854));
-                c.g[V0][0] = c.lw(p(r32(c, V1), gfx::STATE_TOP));
-                c.g[V0][0] = sx(r32(c, V0).wrapping_sub(0x14));
-                c.sw(p(r32(c, V1), gfx::STATE_TOP), c.g[V0][0]);
-                break;
-            }
-        }
-        frame.restore(c, S0, 0x70);
-        c.cycles += 8;
-        frame.restore(c, S1, 0x60);
-        frame.restore(c, S2, 0x50);
-        frame.restore(c, S3, 0x40);
-        frame.restore(c, S4, 0x30);
-        frame.restore(c, S5, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// `cBoardSparkFX* cBoardSparkFX_ctor(cBoardSparkFX* self, Rider* rider)`
 /// (0x2da390): constructs the embedded rider sub-object when `rider` is set,
 /// copies two spark tables, allocates the emitter, particle and parameter
@@ -1624,7 +1404,7 @@ pub(crate) fn board_fx_dtor_tail(c: &mut Cpu, frame: Frame, free_ret: u32) -> Fl
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::check;
+
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::machine;
     use crate::difftest::fakes::FAKE;
@@ -1633,10 +1413,9 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
     pub(crate) use crate::game::visualfx::boardwakefx::tests::delta;
-    pub(crate) use crate::game::visualfx::boardwakefx::tests::gp_at;
+
     pub(crate) use crate::game::visualfx::boardwakefx::tests::slot;
     pub(crate) use crate::game::visualfx::boardwakefx::tests::SEEDS;
-    pub(crate) use crate::game::visualfx::boardwakefx::tests::SEEDS_2;
 
     #[test]
     fn c_board_spark_fx_update_matches() {
@@ -1739,70 +1518,6 @@ pub(crate) mod tests {
                 c.bus
                     .write32(GAME_GP + 0x1638, (r.next_u32() % 3 == 0) as u32);
                 c.bus.write32(GAME_GP + RAND_SEED, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn board_spark_fx_render_matches() {
-        check(
-            ee::s09::f_002db478__generated,
-            board_spark_fx_render,
-            SEEDS_2,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2db4, 2);
-                let (s, em, gfx, state, vt1, ctx2, vt2) = (
-                    DATA,
-                    DATA + 0x5000,
-                    DATA + 0x1000,
-                    DATA + 0x2000,
-                    DATA + 0x3000,
-                    DATA + 0x7000,
-                    DATA + 0x7200,
-                );
-                // Emitter step: enabled = 0 makes the real callee return at once.
-                c.bus.write32(em + 0x174, 0);
-                c.bus.write32(em + 0x1e0, seed % 2);
-                // The renderers' state stack and virtual tables.
-                c.bus.write32(gp_at(-0x854), gfx);
-                c.bus.write32(gfx + 0xe84, state);
-                c.bus.write32(gfx + 0x10d8, vt1);
-                c.bus.write16(vt1 + 0x290, (r.next_u32() & 0x7c) as u16);
-                c.bus.write32(vt1 + 0x294, FAKE);
-                c.bus.write32(gp_at(0x2a90), ctx2);
-                c.bus.write32(ctx2 + 0x10d8, vt2);
-                c.bus.write16(vt2 + 0x270, (r.next_u32() & 0x7c) as u16);
-                c.bus.write32(vt2 + 0x274, FAKE);
-                // The one-time UV/colour globals.
-                c.bus
-                    .write32(gp_at(0x23e8), if seed % 3 == 0 { 0 } else { 1 });
-                c.bus
-                    .write32(gp_at(0x23f8), if seed % 4 == 0 { 0 } else { 1 });
-                c.bus
-                    .write32(gp_at(0x23fc), if seed % 5 == 0 { 0 } else { 1 });
-                c.bus.write32(gp_at(0x23e0), r.next_u32());
-                c.bus.write32(gp_at(0x23e4), r.next_u32());
-                c.bus.write32(gp_at(0x23f0), r.next_u32());
-                c.bus.write32(gp_at(0x23f4), r.next_u32());
-                for k in 0..4u32 {
-                    c.bus.write32(0x004d_57a0 + 4 * k, r.edge_f32());
-                }
-                // The spark object.
-                c.bus.write32(s + 0x20, em);
-                c.bus.write32(s + 0x28, r.next_u32());
-                for k in 0..12u32 {
-                    c.bus.write32(s + 0x30 + 4 * k, r.edge_f32());
-                }
-                for k in 0..3u32 {
-                    c.bus.write32(s + 0x60 + 4 * k, r.edge_f32());
-                }
-                for k in 0..5u32 {
-                    c.bus.write32(s + 0x7c + 4 * k, r.next_u32());
-                    c.bus.write32(s + 0x90 + 4 * k, r.next_u32());
-                }
-                c.bus.write32(s + 0x70, if seed % 6 == 0 { 0 } else { 1 });
-                c.bus.write32(s + 0x74, if seed % 7 == 0 { 0 } else { 1 });
-                c.g[A0][0] = sx(s);
             },
         );
     }

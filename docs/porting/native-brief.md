@@ -229,3 +229,12 @@ kernel services the function no longer uses, and anything uncertain.
 - **Keep fixture-only imports inside test modules.** A normal-library unused-import fix can
   remove imports that shared legacy fixtures still need; repair test compilation before
   applying compiler-guided fixture cleanup.
+- **Preserve observable 64-bit ABI values.** `GetHumanRider` tests the whole returned index
+  for its sign before using the low word as an offset; `AI_UpdateRivals` compares the whole
+  level with 4. Exercise noncanonical high words and record wide forwarded arguments in RAM.
+- **A full buffer can pass its end pointer to the next callee.** Pose evaluation's 64-track
+  buffer is `0x1400` bytes inside a `0x1470`-byte ABI frame; keep that layout in the adapter
+  so the full-buffer end pointer remains inside its scratch lifetime.
+- **Do not silently clamp a broken callee contract.** `ThinkPrewind` asks for 12 events:
+  negative or zero counts scan none, 1..12 scan exactly that many, and a larger count halts
+  with a message instead of reading beyond the buffer or dropping events.

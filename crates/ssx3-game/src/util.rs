@@ -28,13 +28,8 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0041_6210, memset, "memset"),
     (0x0041_605c, memcpy, "memcpy"),
-    (0x003e_6574, ea_mem_copy, "EA_MemCopy"),
-    (0x003e_6448, ea_mem_set, "EA_MemSet"),
     (0x0041_6810, strlen, "strlen"),
-    (0x0041_65a8, strcmp, "strcmp"),
-    (0x0041_66f4, strcpy, "strcpy"),
     (0x0041_6ce0, strncpy, "strncpy"),
     (0x003d_bca0, ustr_len, "UStr_Len"),
     (0x002c_2508, ustr_copy, "UStr_Copy"),
@@ -260,167 +255,6 @@ pub fn memcpy(c: &mut Cpu) {
     ret(c);
 }
 
-/// `EA_MemCopy(dst, src, n)` (0x3e6574): EA's copy, no return value.
-///
-/// For `n >= 18` it first copies single bytes until `dst` is 16-byte
-/// aligned (testing `--n <= 0` before each byte, an exit that cannot fire
-/// for such `n`); if `src` is then aligned too it copies 128 bytes per
-/// iteration (four `lq` then four `sq`, twice), then 8 bytes per iteration.
-/// Everything else goes byte by byte. Counts are signed.
-///
-/// Leaves t0 = the alignment test, t1..t4 = the last data loaded.
-pub fn ea_mem_copy(c: &mut Cpu) {
-    const ALIGN_HEAD: u32 = 0x003e_665c;
-    const BLOCK_HEAD: u32 = 0x003e_65a0;
-    const DOUBLE_HEAD: u32 = 0x003e_65fc;
-    const BYTE_HEAD: u32 = 0x003e_6630;
-    c.cycles += 3;
-    let small = (c.g[A2][0] as i64) < 18;
-    c.g[T0][0] = c.g[A0][0] & 0xf;
-    'bytes: {
-        if small {
-            break 'bytes;
-        }
-        c.cycles += 2;
-        let (mut dst, mut src, mut n) = (r32(c, A0), r32(c, A1), r32(c, A2));
-        if c.g[T0][0] != 0 {
-            // Single bytes until dst is aligned.
-            loop {
-                c.cycles += 3;
-                c.g[T0][0] = (dst & 0xf) as u64;
-                if dst & 0xf == 0 {
-                    break;
-                }
-                c.cycles += 3;
-                n = n.wrapping_sub(1);
-                set_word(c, A2, n);
-                let b = c.lbu(src);
-                c.g[T1][0] = b;
-                if n as i32 <= 0 {
-                    c.cycles += 2;
-                    ret(c);
-                    return;
-                }
-                c.cycles += 4;
-                src = src.wrapping_add(1);
-                c.sb(dst, b);
-                dst = dst.wrapping_add(1);
-                set_word(c, A0, dst);
-                set_word(c, A1, src);
-                if event_due(c) {
-                    deliver_event_here(c, ALIGN_HEAD);
-                    (dst, src, n) = (r32(c, A0), r32(c, A1), r32(c, A2));
-                }
-            }
-        }
-        c.cycles += 3;
-        c.g[T0][0] = (src & 0xf) as u64;
-        if src & 0xf != 0 {
-            set_word(c, A0, dst);
-            set_word(c, A1, src);
-            set_word(c, A2, n);
-            break 'bytes;
-        }
-        // 128 bytes per iteration while n >= 128 (n is biased by -128).
-        c.cycles += 3;
-        n = n.wrapping_sub(0x80);
-        if n as i32 >= 0 {
-            loop {
-                c.cycles += 20;
-                for half in [0u32, 0x40] {
-                    let mut v = [0u128; 4];
-                    for (i, x) in v.iter_mut().enumerate() {
-                        *x = c.bus.read128(src.wrapping_add(half + 0x10 * i as u32));
-                    }
-                    for (i, x) in v.iter().enumerate() {
-                        c.bus.write128(dst.wrapping_add(half + 0x10 * i as u32), *x);
-                    }
-                    for (i, x) in v.iter().enumerate() {
-                        set_gpr128(c, T1 + i, *x);
-                    }
-                }
-                n = n.wrapping_sub(0x80);
-                src = src.wrapping_add(0x80);
-                dst = dst.wrapping_add(0x80);
-                if (n as i32) < 0 {
-                    break;
-                }
-                if event_due(c) {
-                    set_word(c, A0, dst);
-                    set_word(c, A1, src);
-                    set_word(c, A2, n);
-                    deliver_event_here(c, BLOCK_HEAD);
-                    (dst, src, n) = (r32(c, A0), r32(c, A1), r32(c, A2));
-                }
-            }
-        }
-        // 8 bytes per iteration while n >= 8 (n is biased by -8).
-        c.cycles += 3;
-        n = n.wrapping_add(0x78);
-        if n as i32 >= 0 {
-            loop {
-                c.cycles += 7;
-                let d = c.ld(src);
-                c.g[T1][0] = d;
-                src = src.wrapping_add(8);
-                c.sd(dst, d);
-                n = n.wrapping_sub(8);
-                dst = dst.wrapping_add(8);
-                if (n as i32) < 0 {
-                    // The generated code re-tests the (false) condition.
-                    c.cycles += 2;
-                    break;
-                }
-                if event_due(c) {
-                    set_word(c, A0, dst);
-                    set_word(c, A1, src);
-                    set_word(c, A2, n);
-                    deliver_event_here(c, DOUBLE_HEAD);
-                    (dst, src, n) = (r32(c, A0), r32(c, A1), r32(c, A2));
-                }
-            }
-        }
-        c.cycles += 1;
-        n = n.wrapping_add(8);
-        set_word(c, A0, dst);
-        set_word(c, A1, src);
-        set_word(c, A2, n);
-    }
-    // The byte tail: `n` is decremented before the test, so the loop runs
-    // while the count before the decrement was positive.
-    c.cycles += 3;
-    let mut n = r32(c, A2).wrapping_sub(1);
-    set_word(c, A2, n);
-    if n as i32 >= 0 {
-        let (mut dst, mut src) = (r32(c, A0), r32(c, A1));
-        loop {
-            c.cycles += 7;
-            n = n.wrapping_sub(1);
-            let b = c.lbu(src);
-            c.g[T1][0] = b;
-            src = src.wrapping_add(1);
-            c.sb(dst, b);
-            dst = dst.wrapping_add(1);
-            if (n as i32) < 0 {
-                c.cycles += 2;
-                break;
-            }
-            if event_due(c) {
-                set_word(c, A0, dst);
-                set_word(c, A1, src);
-                set_word(c, A2, n);
-                deliver_event_here(c, BYTE_HEAD);
-                (dst, src, n) = (r32(c, A0), r32(c, A1), r32(c, A2));
-            }
-        }
-        set_word(c, A0, dst);
-        set_word(c, A1, src);
-        set_word(c, A2, n);
-    }
-    c.cycles += 2;
-    ret(c);
-}
-
 // ---------------------------------------------------------------------------
 // memset / EA_MemSet (dispatcher shape: resumable at their loop heads).
 
@@ -610,242 +444,6 @@ fn memset_bytes(c: &mut Cpu, resume: bool) -> Resume<MemsetStage> {
         (p, n) = (r32(c, V1), r32(c, A2));
     }
     Resume::Done
-}
-
-const EA_MEM_SET: u32 = 0x003e_6448;
-const EA_MEM_SET_END: u32 = 0x003e_6574;
-/// Resume points (loop heads with an event check).
-const EA_MEM_SET_BLOCKS: u32 = 0x003e_64c8;
-const EA_MEM_SET_WORDS16: u32 = 0x003e_6508;
-const EA_MEM_SET_WORD_STEP: u32 = 0x003e_6530;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum EaMemSetStage {
-    Entry,
-    /// 64 bytes per iteration (eight `sd` of the doubled word in v1).
-    Blocks,
-    /// 16 bytes per iteration (four `sw`).
-    Words16,
-    /// 4 bytes per iteration; `resume` enters at the count step after a
-    /// store (0x3e6530).
-    Words4 {
-        resume: bool,
-    },
-}
-
-/// The signed count in a2 (the original compares the whole register).
-#[inline]
-fn count(c: &Cpu) -> i64 {
-    c.g[A2][0] as i64
-}
-
-/// `a2 += k`, `a0 += step` (32-bit adds, as `addiu` leaves them).
-#[inline]
-fn advance(c: &mut Cpu, k: i32, step: u32) {
-    set_word(c, A2, r32(c, A2).wrapping_add(k as u32));
-    set_word(c, A0, r32(c, A0).wrapping_add(step));
-}
-
-/// `EA_MemSet(dst, word, n)` (0x3e6448): fills `n` bytes (a signed count)
-/// with the 32-bit pattern `word`, no return value.
-///
-/// It aligns `dst` with at most one byte, one halfword and one word store
-/// (each only if enough bytes remain), then, if at least 64 bytes remain,
-/// stores 64 bytes per iteration from a doubleword built on the stack (the
-/// word written twice below `sp` and read back with `ld`), then 16 bytes,
-/// then 4 bytes per iteration, and finishes with a halfword and a byte.
-/// The stores take the low bytes of `word` regardless of the address.
-///
-/// Like `memset` it is a `match pc` dispatcher whose loops return on an
-/// unwind request, so its loop heads are entry points too.
-pub fn ea_mem_set(c: &mut Cpu) {
-    let mut stage = match c.pc {
-        EA_MEM_SET => EaMemSetStage::Entry,
-        EA_MEM_SET_BLOCKS => EaMemSetStage::Blocks,
-        EA_MEM_SET_WORDS16 => EaMemSetStage::Words16,
-        EA_MEM_SET_WORD_STEP => EaMemSetStage::Words4 { resume: true },
-        pc => {
-            c.jump_out(pc, EA_MEM_SET, EA_MEM_SET_END);
-            return;
-        }
-    };
-    loop {
-        let flow = match stage {
-            EaMemSetStage::Entry => ea_mem_set_entry(c),
-            EaMemSetStage::Blocks => ea_mem_set_blocks(c),
-            EaMemSetStage::Words16 => ea_mem_set_words16(c),
-            EaMemSetStage::Words4 { resume } => ea_mem_set_words4(c, resume),
-        };
-        match flow {
-            Resume::Go(s) => stage = s,
-            Resume::Done => {
-                ea_mem_set_tail(c);
-                return;
-            }
-            Resume::Unwind => return,
-        }
-    }
-}
-
-/// One alignment step: if the previous size test (v0) passed and `dst` is
-/// misaligned at `width`, store `width` bytes. Leaves v0 = `n < next`.
-fn ea_mem_set_align(c: &mut Cpu, width: u32, next: i64) {
-    c.cycles += 2;
-    let enough = c.g[V0][0] == 0;
-    c.g[V0][0] = (count(c) < next) as u64;
-    if !enough {
-        return;
-    }
-    c.cycles += 3;
-    let misaligned = c.g[A0][0] & width as u64;
-    c.g[V0][0] = (count(c) < next) as u64;
-    if misaligned == 0 {
-        return;
-    }
-    c.cycles += 4;
-    match width {
-        2 => c.sh(r32(c, A0), c.g[A1][0]),
-        _ => c.sw(r32(c, A0), c.g[A1][0]),
-    }
-    advance(c, -(width as i32), width);
-    c.g[V0][0] = (count(c) < next) as u64;
-}
-
-/// Reserve the stack slot, align `dst`, and pick the widest loop.
-fn ea_mem_set_entry(c: &mut Cpu) -> Resume<EaMemSetStage> {
-    c.cycles += 2;
-    set_word(c, SP, r32(c, SP).wrapping_sub(0x10));
-    // A byte if n > 0 and dst is odd. Leaves v0 = n < 2.
-    if count(c) <= 0 {
-        c.cycles += 1;
-        c.g[V0][0] = (count(c) < 2) as u64;
-    } else {
-        c.cycles += 3;
-        c.g[V0][0] = (count(c) < 2) as u64;
-        if c.g[A0][0] & 1 != 0 {
-            c.cycles += 3;
-            c.sb(r32(c, A0), c.g[A1][0]);
-            advance(c, -1, 1);
-            c.cycles += 1;
-            c.g[V0][0] = (count(c) < 2) as u64;
-        }
-    }
-    // A halfword, then a word.
-    ea_mem_set_align(c, 2, 4);
-    ea_mem_set_align(c, 4, 64);
-    // The 64-byte loop needs at least 64 bytes (v0 = n < 64).
-    c.cycles += 2;
-    let blocks = c.g[V0][0] == 0;
-    c.g[V0][0] = (count(c) < 16) as u64;
-    if !blocks {
-        return ea_mem_set_words16_check(c);
-    }
-    // Double the word through the stack slot: sw sp+4, sw sp, ld sp.
-    c.cycles += 3;
-    let sp = r32(c, SP);
-    c.sw(sp.wrapping_add(4), c.g[A1][0]);
-    c.sw(sp, c.g[A1][0]);
-    c.g[V1][0] = c.ld(sp);
-    Resume::Go(EaMemSetStage::Blocks)
-}
-
-/// 64 bytes per iteration while `n >= 64`.
-fn ea_mem_set_blocks(c: &mut Cpu) -> Resume<EaMemSetStage> {
-    loop {
-        c.cycles += 12;
-        let (dst, pattern) = (r32(c, A0), c.g[V1][0]);
-        for i in 0..8 {
-            c.sd(dst.wrapping_add(8 * i), pattern);
-        }
-        advance(c, -0x40, 0x40);
-        let done = count(c) < 64;
-        c.g[V0][0] = done as u64;
-        if done {
-            break;
-        }
-        if back_edge_unwinds(c, EA_MEM_SET_BLOCKS) {
-            return Resume::Unwind;
-        }
-    }
-    c.cycles += 1;
-    c.g[V0][0] = (count(c) < 16) as u64;
-    ea_mem_set_words16_check(c)
-}
-
-/// Enter the 16-byte loop if at least 16 bytes remain (v0 = n < 16).
-fn ea_mem_set_words16_check(c: &mut Cpu) -> Resume<EaMemSetStage> {
-    c.cycles += 2;
-    let enough = c.g[V0][0] == 0;
-    c.g[V0][0] = (count(c) < 4) as u64;
-    if !enough {
-        return Resume::Go(EaMemSetStage::Words4 { resume: false });
-    }
-    c.cycles += 1;
-    Resume::Go(EaMemSetStage::Words16)
-}
-
-/// 16 bytes per iteration (four `sw`) while `n >= 16`.
-fn ea_mem_set_words16(c: &mut Cpu) -> Resume<EaMemSetStage> {
-    loop {
-        c.cycles += 8;
-        let dst = r32(c, A0);
-        for i in 0..4 {
-            c.sw(dst.wrapping_add(4 * i), c.g[A1][0]);
-        }
-        advance(c, -0x10, 0x10);
-        let done = count(c) < 16;
-        c.g[V0][0] = done as u64;
-        if done {
-            break;
-        }
-        if back_edge_unwinds(c, EA_MEM_SET_WORDS16) {
-            return Resume::Unwind;
-        }
-    }
-    c.cycles += 2;
-    c.g[V0][0] = (count(c) < 4) as u64;
-    Resume::Go(EaMemSetStage::Words4 { resume: false })
-}
-
-/// 4 bytes per iteration while `n >= 4` (enters with v0 = n < 4).
-fn ea_mem_set_words4(c: &mut Cpu, resume: bool) -> Resume<EaMemSetStage> {
-    let mut store = !resume;
-    loop {
-        if store {
-            c.cycles += 4;
-            if c.g[V0][0] != 0 {
-                break;
-            }
-            c.sw(r32(c, A0), c.g[A1][0]);
-            if back_edge_unwinds(c, EA_MEM_SET_WORD_STEP) {
-                return Resume::Unwind;
-            }
-        }
-        store = true;
-        c.cycles += 3;
-        advance(c, -4, 4);
-        c.g[V0][0] = (count(c) < 4) as u64;
-    }
-    Resume::Done
-}
-
-/// A halfword and a byte if they remain; free the stack slot and return.
-fn ea_mem_set_tail(c: &mut Cpu) {
-    c.cycles += 3;
-    let lt2 = count(c) < 2;
-    c.g[V0][0] = lt2 as u64;
-    if !lt2 {
-        c.cycles += 3;
-        c.sh(r32(c, A0), c.g[A1][0]);
-        advance(c, -2, 2);
-    }
-    c.cycles += 2;
-    if count(c) > 0 {
-        c.sb(r32(c, A0), c.g[A1][0]);
-    }
-    c.cycles += 2;
-    set_word(c, SP, r32(c, SP).wrapping_add(0x10));
-    ret(c);
 }
 
 // ---------------------------------------------------------------------------
@@ -1619,7 +1217,6 @@ mod tests {
     driven!(gen_memcpy, ssx3_ee::s15::f_0041605c__generated);
     driven!(hand_memcpy, memcpy);
     driven!(gen_ea_mem_copy, ssx3_ee::s14::f_003e6574__generated);
-    driven!(hand_ea_mem_copy, ea_mem_copy);
 
     #[test]
     fn memcpy_matches() {
@@ -1631,25 +1228,6 @@ mod tests {
             c.g[A1][0] = sx(src);
             c.g[A2][0] = sx(n);
             schedule(c, &mut r, seed, 0x0041_605c)
-        });
-    }
-
-    #[test]
-    fn ea_mem_copy_matches() {
-        check_events(gen_ea_mem_copy, hand_ea_mem_copy, 600, &|c, seed| {
-            let mut r = Rng(0x4541_636f_7079 ^ (seed as u64) << 20);
-            scramble(c, &mut r);
-            let (dst, src, n) = copy_setup(c, &mut r, true);
-            c.g[A0][0] = sx(dst);
-            c.g[A1][0] = sx(src);
-            // Negative counts copy nothing.
-            let n = if r.next_u32() % 20 == 0 {
-                0u32.wrapping_sub(r.next_u32() % 5)
-            } else {
-                n
-            };
-            c.g[A2][0] = sx(n);
-            schedule(c, &mut r, seed, 0x003e_6574)
         });
     }
 
@@ -1699,7 +1277,6 @@ mod tests {
     driven!(gen_memset, ssx3_ee::s15::f_00416210__generated);
     driven!(hand_memset, memset);
     driven!(gen_ea_mem_set, ssx3_ee::s14::f_003e6448__generated);
-    driven!(hand_ea_mem_set, ea_mem_set);
 
     #[test]
     fn memset_matches() {
@@ -1710,23 +1287,6 @@ mod tests {
             c.g[A0][0] = sx(dst);
             c.g[A2][0] = sx(n);
             schedule(c, &mut r, seed, 0x0041_6210)
-        });
-    }
-
-    #[test]
-    fn ea_mem_set_matches() {
-        check_events(gen_ea_mem_set, hand_ea_mem_set, 600, &|c, seed| {
-            let mut r = Rng(0x4541_7365_74 ^ (seed as u64) << 20);
-            scramble(c, &mut r);
-            let (dst, _, n) = copy_setup(c, &mut r, false);
-            let n = if r.next_u32() % 20 == 0 {
-                0u32.wrapping_sub(r.next_u32() % 5)
-            } else {
-                n
-            };
-            c.g[A0][0] = sx(dst);
-            c.g[A2][0] = sx(n);
-            schedule(c, &mut r, seed, 0x003e_6448)
         });
     }
 

@@ -174,11 +174,15 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    hardware-setting syscalls (`single-loop.md`, "What is left of the kernel").
 2. **Guest RAM as storage.** Locals on guest stacks (`Frame::open`), mutex and queue structs in
    RAM, register-level callers of typed callees. Typed state in Rust, with the RAM layout kept
-   only while a register-level reader remains.
+   only while a register-level reader remains. The AI cleanup removes 557 replaced bodies;
+   nine remain for direct register-level callers. Rider placement keeps only pointer-taking
+   callees' ABI buffers in its adapter, not its locals.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game
    thread) stay bit-exact where the gate needs them; typed call sites remove the VU0 library.
+   `Rider_UpdateVisibility` now uses a typed sphere/plane test, checked against the real VU0
+   microprogram over 20,000 edge-valued cases. The util/object frustum walks remain.
 5. **Hardware state.** DMAC/INTC/timer registers and the VIF model the frame build replays
    through (`native-rendering.md`, N6).
 6. **Oracle and generated code**: see "Delete the generated code".

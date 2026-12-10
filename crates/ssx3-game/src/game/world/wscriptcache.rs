@@ -641,16 +641,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003b1290,
     };
 
-    pub const RIDER_SET_SUB_STATE: Callee = Callee {
-        addr: 0x0011_fec8,
-        f: ee::s00::f_0011fec8,
-    };
-
-    pub const RIDER_SET_MAIN_STATE: Callee = Callee {
-        addr: 0x0011_fe78,
-        f: ee::s00::f_0011fe78,
-    };
-
     pub const BE_SCORE_INT_GET_HIGH_SCORE_TABLE: Callee = Callee {
         addr: 0x0014_ab20,
         f: ee::s01::f_0014ab20,

@@ -107,11 +107,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         world_get_seconds_per_tick,
         "World_GetSecondsPerTick",
     ),
-    (
-        0x0022_e0e0,
-        section_man_find_logical_section,
-        "SectionMan_FindLogicalSection",
-    ),
     (0x002c_1cd8, quad_tree_find_leaf, "QuadTree_FindLeaf"),
     (0x002d_1928, noise_fractal_1d, "Noise_Fractal1D"),
     (0x0022_a5a0, nash_collect_instances, "Nash_CollectInstances"),
@@ -276,10 +271,6 @@ const BEZIER_MAN_GP: u32 = 0x1158;
 const PROCESS_LIST_GP: u32 = 0x2898;
 /// The six priorities `GameModule_RenderProcessLists` renders, in order.
 const RENDER_PRIORITIES: u32 = 0x0044_28d8;
-/// SectionMan's logical-section table, 0x10 bytes per entry; the search
-/// starts at +4 of the first entry (`0x442168 + 4`).
-const LOGICAL_SECTIONS: u32 = 0x0044_2168;
-const LOGICAL_SECTION_COUNT: u64 = 50;
 
 #[inline(always)]
 fn gp_minus(c: &Cpu, off: u32) -> u32 {
@@ -780,41 +771,6 @@ pub fn world_get_seconds_per_tick(c: &mut Cpu) {
     c.f[0] = c
         .bus
         .read32((app as u32).wrapping_add(APP_SECONDS_PER_TICK));
-    ret(c);
-}
-
-/// `SectionMan_FindLogicalSection(this, worldSection)` (0x22e0e0): the
-/// logical id (0..49) whose table entry holds `worldSection` (compared as
-/// a whole 64-bit register), or 50. Leaves the index in v1 and the entry
-/// pointer in a0.
-pub fn section_man_find_logical_section(c: &mut Cpu) {
-    const HEAD: u32 = 0x0022_e0f0;
-    c.cycles += 4;
-    c.g[V0][0] = sx(LOGICAL_SECTIONS);
-    c.g[V1][0] = 0;
-    c.g[A0][0] = sx(LOGICAL_SECTIONS + 4);
-    loop {
-        c.cycles += 3;
-        c.g[V0][0] = lw(c, r32(c, A0));
-        if c.g[A1][0] == c.g[V0][0] {
-            c.cycles += 2;
-            c.g[V0][0] = c.g[V1][0];
-            break;
-        }
-        c.g[V1][0] = sx(r32(c, V1).wrapping_add(1));
-        c.cycles += 3;
-        let more = (c.g[V1][0] as i64) < LOGICAL_SECTION_COUNT as i64;
-        c.g[V0][0] = more as u64;
-        c.g[A0][0] = sx(r32(c, A0).wrapping_add(0x10));
-        if !more {
-            c.cycles += 2;
-            c.g[V0][0] = LOGICAL_SECTION_COUNT;
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, HEAD);
-        }
-    }
     ret(c);
 }
 
@@ -2370,36 +2326,6 @@ mod tests {
                 c.bus.write32(app + 0x84, module);
             });
         }
-    }
-
-    #[test]
-    fn section_man_find_logical_section() {
-        let setup = |c: &mut Cpu, r: &mut Rng| {
-            scramble(c, r);
-            for i in 0..50 {
-                // Small values so that some repeat.
-                c.bus
-                    .write32(super::LOGICAL_SECTIONS + 4 + 0x10 * i, r.next_u32() % 80);
-            }
-            let v = r.next_u32() % 100;
-            // Upper bits: sign extension (can match) or garbage (cannot).
-            c.g[A1][0] = if r.next_u32() % 4 == 0 {
-                (r.next_u32() as u64) << 32 | v as u64
-            } else {
-                v as u64
-            };
-        };
-        let gen = ssx3_ee::s05::f_0022e0e0__generated;
-        let hand = super::section_man_find_logical_section;
-        check_events(gen, hand, SEEDS, &|c, seed| {
-            let mut r = Rng(0x7365_6374 ^ (seed as u64) << 20);
-            setup(c, &mut r);
-            schedule(c, &mut r, seed, 0x0022_e0e0)
-        });
-        require_paths(gen, SEEDS, &[9, 15, 306], &|c, seed| {
-            let mut r = Rng(0x7365_6374 ^ (seed as u64) << 20);
-            setup(c, &mut r);
-        });
     }
 
     /// A quadtree at DATA: inverse cell size, origin, root index and a
