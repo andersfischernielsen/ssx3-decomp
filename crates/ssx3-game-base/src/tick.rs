@@ -117,6 +117,10 @@ pub enum PerTick {
     /// A factor applied per tick (`v *= k`, or the kept share of a blend
     /// `k * old + (1 - k) * new`): `k ^ (60 / rate)`.
     Decay,
+    /// A share taken per tick (`v += k * (target - v)`): the taken share
+    /// rescales as `1 - (1 - k) ^ (60 / rate)`, the same fixed point and
+    /// the composition of the 60 Hz steps.
+    Share,
     /// `v = v * k - b` per tick, `b` in the entry given: `k' = k ^ (60 /
     /// rate)` and `b' = b * (1 - k') / (1 - k)`, the same fixed point and
     /// the composition of the 60 Hz steps.
@@ -254,6 +258,9 @@ pub const PER_TICK: &[(u32, u32, PerTick)] = &[
     // RollerModifier_Update (0x35e850): a rolling object's damping decays
     // *0.8333 per tick.
     (0x004a_0714, 0x3f55_5555, PerTick::Decay),
+    // Rider_ApplyWindForce (0x125970): each tick takes the share k = 0.015
+    // of the gap to the wind speed (v += k * (speed - v)).
+    (0x0049_b88c, 0x3c75_c290, PerTick::Share),
 ];
 
 /// The value of [`PER_TICK`] entries at `hz`: (entry, bits) pairs, the
@@ -273,6 +280,9 @@ pub fn per_tick_values(hz: u32) -> Vec<(u32, u32)> {
         match kind {
             PerTick::Step => out.push((a, ((f(bits) / q) as f32).to_bits())),
             PerTick::Decay => out.push((a, (f(bits).powf(1.0 / q) as f32).to_bits())),
+            PerTick::Share => {
+                out.push((a, ((1.0 - (1.0 - f(bits)).powf(1.0 / q)) as f32).to_bits()))
+            }
             PerTick::Affine(b) => {
                 let k = f(bits);
                 let k2 = k.powf(1.0 / q);

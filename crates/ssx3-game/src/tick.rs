@@ -76,6 +76,18 @@ mod tests {
             // A decay: q ticks keep as much as one at 60.
             let k = f(&v, 0x0049_b7d8);
             assert!((k.powf(q) - 0.956).abs() < 1e-6, "{hz}: {k}");
+            // A taken share: q ticks at the rescaled share take as much of
+            // the gap as one tick at 60 (0.015 of it).
+            let share = f(&v, 0x0049_b88c);
+            let share60 = f(&v60, 0x0049_b88c);
+            let mut x = 1000.0;
+            for _ in 0..hz / 60 {
+                x += share * (2000.0 - x);
+            }
+            assert!(
+                (x - (1000.0 + share60 * 1000.0)).abs() < 1e-6,
+                "{hz}: share {x}"
+            );
             // The rumble: q steps of the converted map equal one at 60.
             let (a, b) = (f(&v, 0x0049_b890), f(&v, 0x0049_b894));
             let (a0, b0) = (f(&v60, 0x0049_b890), f(&v60, 0x0049_b894));
