@@ -1,7 +1,6 @@
 //! `src/ai/computer.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
 use crate::abi::r32;
 use crate::call::call_ptr;
 use crate::call::guest;
@@ -141,17 +140,6 @@ pub(crate) mod cruise {
 // ---------------------------------------------------------------------------
 // AI path progress.
 
-/// A `gp_2`-relative address (globals and the `.lit4` constant pool).
-#[inline(always)]
-pub(crate) fn gp_2(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
-
-#[inline(always)]
-pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
-    c.lw(a)
-}
-
 /// FPU register `n`.
 #[inline(always)]
 pub(crate) fn fr_2(c: &Cpu, n: usize) -> FpuF32 {
@@ -163,21 +151,6 @@ pub(crate) fn fr_2(c: &Cpu, n: usize) -> FpuF32 {
 pub(crate) fn setf_2(c: &mut Cpu, n: usize, v: FpuF32) -> FpuF32 {
     c.f[n] = v.0;
     v
-}
-
-/// `lwc1 fN, a`.
-#[inline(always)]
-pub(crate) fn ldf_2(c: &mut Cpu, n: usize, a: u32) -> FpuF32 {
-    let v = Addr(a).read_fpu(c);
-    setf_2(c, n, v)
-}
-
-/// `c.lt.s fA, fB`, leaving FCR31 set.
-#[inline(always)]
-pub(crate) fn lt_2(c: &mut Cpu, a: usize, b: usize) -> bool {
-    let r = fr_2(c, a).lt(fr_2(c, b));
-    abi::set_fcc(c, r);
-    r
 }
 
 // 6.2831855
@@ -1087,7 +1060,6 @@ pub(crate) mod tests {
 
     use crate::difftest::check;
 
-    use crate::difftest::fakes;
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::FAKE;
@@ -1104,28 +1076,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::movie::movieplayer::tests::STUB;
 
     use ssx3_ee as ee;
-
-    /// The `gp_2`-relative `.lit4` constants these functions read (a test
-    /// machine's RAM starts empty; the game image holds them).
-    pub(crate) fn literals(c: &mut Cpu) {
-        put_words(c, GAME_GP - 0x2de8, &[0x5015_02f9, 0xd015_02f9]);
-        // The angle-wrap pool around `gp_2 - 0x7d18`.
-        put_words(
-            c,
-            GAME_GP - 0x7d18,
-            &[
-                0xbfc9_0fdb,
-                0x3fc9_0fdb,
-                0x4049_0fdb,
-                0x4049_0fdb,
-                0x3e22_f983,
-                0x40c9_0fdb,
-                0x3f86_0a93,
-            ],
-        );
-        // 0.036 / 4.0086374
-        put_words(c, GAME_GP - 0x7070, &[0x3d13_74bc, 0x4080_46c2]);
-    }
 
     #[test]
     fn rider_base_update_main_state_matches() {
@@ -1359,78 +1309,7 @@ pub(crate) mod tests {
 
     // ------------------------------------------------ OverlapList_FindClosestContact
 
-    /// Control block of the fake `OverlapList_CollideVolume`: a magic word
-    /// (other tests' machines never have it, so their calls run the real
-    /// body), the contact count and the template contacts to copy out.
-    pub(crate) const FCC_CTRL: u32 = 0x00a0_0000;
-
-    pub(crate) const FCC_MAGIC: u32 = 0xc011_1de5;
-
-    /// `OverlapList_CollideVolume` for the fixture: copy `count` template
-    /// contacts to `a2` and return the count (the real body needs a whole
-    /// world of collision objects).
-    pub(crate) fn fake_collide_volume(c: &mut Cpu) {
-        if c.bus.read32(FCC_CTRL) != FCC_MAGIC {
-            return fakes::fall_back(c, &FCC_PREV, ssx3_ee::s11::f_00333ef8__generated);
-        }
-        let count = c.bus.read32(FCC_CTRL + 4);
-        let template = c.bus.read32(FCC_CTRL + 8);
-        let out = c.g[A2][0] as u32;
-        for i in 0..count * 0x20 {
-            let w = c.bus.read32(template + 4 * i);
-            c.bus.write32(out + 4 * i, w);
-        }
-        c.cycles += 40 + count as u64;
-        c.g[V0][0] = count as u64;
-        c.g[V1][0] = 0x1234;
-        abi::ret(c);
-    }
-
-    /// What the slots of [`fake_collide_volume`] and [`fake_closest_point`]
-    /// held before them.
-    static FCC_PREV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-    static UDF_PREV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-    /// Hooks the gated fakes ([`fake_collide_volume`],
-    /// [`fake_closest_point`]) in their callees' slots once for the whole
-    /// test process: without their magic word in a machine's RAM they run
-    /// what the slot held before, so other tests are unaffected (and no test
-    /// restores a slot under another one running in parallel).
-    pub(crate) fn install_fake_slots() {
-        use std::ptr::addr_of_mut;
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_00333EF8),
-            fake_collide_volume,
-            &FCC_PREV,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026A638),
-            fake_closest_point,
-            &UDF_PREV,
-        );
-    }
-
     // ------------------------------------------------ Rider_UpdateDistToFinish
-
-    /// Control block of the fake `Path_GetClosestPointFrom`: magic word
-    /// (other tests run the real body) and the distance along it returns.
-    pub(crate) const UDF_CTRL: u32 = 0x00a1_0000;
-
-    pub(crate) const UDF_MAGIC: u32 = 0x0d15_7f1e;
-
-    /// `Path_GetClosestPointFrom` for the fixture: return the chosen
-    /// distance along the path in f0 (the real one walks a course path).
-    pub(crate) fn fake_closest_point(c: &mut Cpu) {
-        if c.bus.read32(UDF_CTRL) != UDF_MAGIC {
-            return fakes::fall_back(c, &UDF_PREV, ssx3_ee::s07::f_0026a638__generated);
-        }
-        c.f[0] = c.bus.read32(UDF_CTRL + 4);
-        c.f[1] = 0x4000_0000;
-        c.g[V0][0] = 0x55;
-        c.cycles += 31;
-        abi::ret(c);
-    }
 
     // ------------------------------------------------------ AI_UpdateRiderRelations
 

@@ -16,6 +16,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod list;
 pub mod locale;
+pub mod math_sincos;
 pub mod menu;
 pub mod menu_10;
 pub mod menu_11;
@@ -30,6 +31,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         list::TYPED,
         locale::TYPED,
+        math_sincos::TYPED,
         menu::TYPED,
         objectinterface::TYPED,
         statemachine::TYPED,

@@ -2267,6 +2267,7 @@ dependencies = [
  "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game-base",
+ "ssx3-game-util",
  "ssx3-ps2",
 ]
 

@@ -258,6 +258,8 @@ kernel services the function no longer uses, and anything uncertain.
 - **Inventory installed tables, not old overrides.** Native tables can use named `u32`
   address constants. The old lib area listed 67 entries, but 63 were already installed
   by `ssx3-game-sys`; do not launch duplicate rewrites from that stale inventory.
+  A legacy `OVERRIDES` entry is not itself proof of a native body: scalar math can
+  already use typed locals but still charge cycles. Check the installed implementation.
 - **Shared VU state needs a consumer proof.** Matching produced RAM does not prove that
   VF/ACC/VI leftovers are dead. Check the installed consumers, trace live lanes in
   remaining macro code, and compare old/native builds followed by real consumers from
@@ -273,3 +275,26 @@ kernel services the function no longer uses, and anything uncertain.
   clobber caller-saved arguments. Prove what the actual fallback implementations read
   and exercise those clobbers in the fixture; do not carry stale registers as native
   state just to satisfy an over-specified fake.
+- **A no-read callee need not overwrite an argument.** A manual argument proof must
+  also check the caller's continuation when the incoming value can survive the call.
+  Resolve indirect sites to concrete class families, not just inferred prototype arity;
+  include continuation-only destructor sites and only valid tables for that method.
+- **Check the actual vtable base.** `WorldStateStream` is `0x481850`, not its first
+  method at `0x481858`; both it and `ReplayStream` (`0x481898`) use slot 2 for `Read`
+  and slot 3 for `ReadObjectRef`. Assert actual table words in interface fixtures.
+- **Delete an obsolete ABI buffer with its last legacy consumer.** After moving
+  `Math_SinCos` to a tested pure core and deleting its old body, `EvaluateMatrix`
+  keeps the sine/cosine pairs in Rust. Its boundary composes the real old leaf and
+  maps only that internal call out of the log; external-call journals stay intact.
+- **Prune the actual legacy caller closure.** Inspected callees can live in top-level
+  modules or other areas. Plan their deletions together: an old caller scheduled for
+  deletion must not falsely root another replaced body. Keep genuine external callers.
+  An empty override table does not make its module dead: other areas can still use
+  its shared register helpers, constants and fixtures.
+- **Keep test-only names in test scope.** After old-body deletion, qualify names in
+  test helpers/macros or import them inside the test module; a production import fix
+  can otherwise remove a name that only the test build uses.
+- **Finish a shared math helper's legacy users.** Removing its cycle charges can
+  break register-level users' differential tests. Type those scalar users too rather
+  than restoring cycle accounting; preserve their volatile outputs in the adapters
+  and compare the whole register file from randomized state.

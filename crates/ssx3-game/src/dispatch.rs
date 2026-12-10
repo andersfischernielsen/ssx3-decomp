@@ -57,9 +57,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         rider_static_state_update,
         "RiderStaticState_Update",
     ),
-    (0x0031_7e30, operator_new_named, "operator_new_named"),
-    (0x0031_7d70, ea_mem_alloc_named, "EA_MemAllocNamed"),
-    (0x0031_7e50, builtin_delete, "__builtin_delete"),
     (
         0x0039_5370,
         ps2_graphics_man_set_viewport_rect,
@@ -92,14 +89,6 @@ mod callee {
         addr: 0x0031_7d70,
         f: ee::s10::EA_MemAllocNamed,
     };
-    pub const MEM_ALLOC_INTERNAL: Callee = Callee {
-        addr: 0x0031_9a90,
-        f: ee::s10::MEM_AllocInternal,
-    };
-    pub const MEM_FREE_INTERNAL: Callee = Callee {
-        addr: 0x0031_9b48,
-        f: ee::s10::MEM_FreeInternal,
-    };
 }
 
 /// Cross-shard direct calls the compiler emitted as `call_indirect(c, addr)`:
@@ -110,8 +99,6 @@ mod table_callee {
     pub const CAMERA_BASE_UPDATE_MATRICES: u32 = 0x0015_d928;
 
     pub const MATH_ATAN: u32 = 0x0031_c228;
-    pub const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-    pub const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 }
 
 // ---------------------------------------------------------------------------
@@ -126,8 +113,6 @@ const SND_LOCK_DEPTH: u32 = SND_GLOBALS + 0x176;
 /// `EAFile` request table pointer (0x30-byte records).
 const EAFILE_REQUESTS: u32 = 0x0051_9ad8;
 
-/// The allocator's mutex (`EAMutex`).
-const MEM_MUTEX: u32 = 0x0053_8b00;
 /// The game's `gp`-relative float constants used by `CameraBase_GetYaw`
 /// (gp-0x6cc0 .. gp-0x6cb4: the yaw for a zero/negative cos, and the
 /// quadrant corrections).
@@ -506,106 +491,6 @@ pub fn operator_new_named(c: &mut Cpu) {
     )
 }
 
-/// The block alignment `EA_MemAllocNamed` derives from its flags: the
-/// explicit `4 << ((flags >> 24) & 0xf)` if that field is set, else 0x80
-/// for flag 0x400, else 16 (8 for blocks under 16 bytes). Computed with the
-/// original's branchless register sequence, whose leftovers (v0, v1, a0..a2)
-/// are visible to the mutex call.
-fn alloc_alignment(c: &mut Cpu, size: u64, flags: u64) -> u64 {
-    let big_align = sx(((flags & 0x400) as u32) << 21);
-    let big_mask = sx(((big_align as u32) as i32 >> 31) as u32); // -1 with 0x400
-    let small = sx(((size as u32).wrapping_sub(0x10) as i32 >> 31) as u32); // -1 below 16
-    let shift = sx((small as u32).wrapping_add(4)); // 3 or 4
-    let field = sx(flags as u32 >> 24) & 0xf;
-    let default = sx((big_mask as u32).wrapping_add(1) << (shift as u32 & 31)); // 0, 8 or 16
-    let explicit = sx(4u32 << (field as u32 & 31));
-    let no_field = sx(((field as u32).wrapping_sub(1) as i32 >> 31) as u32);
-    let mut align = (big_mask & 0x80) | default;
-    if no_field == 0 {
-        align = explicit;
-    }
-    // Registers as the sequence leaves them.
-    c.g[V0][0] = explicit;
-    c.g[V1][0] = shift;
-    c.g[A0][0] = field;
-    c.g[A1][0] = default;
-    c.g[A2][0] = no_field;
-    align
-}
-
-/// `EA_MemAllocNamed(size, name, flags, extra)` (0x317d70): under the
-/// allocator mutex, `MEM_AllocInternal(size, alignment(flags), flags,
-/// extra)`. Returns the block. 48 cycles plus the callees.
-pub fn ea_mem_alloc_named(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 48;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S3, 0x20);
-        let flags = c.g[A2][0];
-        c.g[S3][0] = flags;
-        frame.save(c, S4, 0x10);
-        let size = c.g[A0][0];
-        c.g[S4][0] = size;
-        frame.save(c, S0, 0x50);
-        frame.save(c, S1, 0x40);
-        frame.save(c, S2, 0x30);
-        let align = alloc_alignment(c, size, flags);
-        c.g[S0][0] = align;
-        c.g[S1][0] = MEM_MUTEX as u64;
-        frame.save_ra(c, 0);
-        let extra = c.g[A3][0];
-        c.g[S2][0] = extra;
-
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_LOCK, 0x0031_7dec)?;
-        c.g[A0][0] = size;
-        c.g[A1][0] = align;
-        c.g[A2][0] = flags;
-        c.g[A3][0] = extra;
-        callee::MEM_ALLOC_INTERNAL.call(c, 0x0031_7e00)?;
-        let block = c.g[V0][0];
-        c.g[S0][0] = block;
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_UNLOCK, 0x0031_7e0c)?;
-        c.g[V0][0] = block;
-
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore(c, S4, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `__builtin_delete(p)` (0x317e50): `MEM_FreeInternal(p)` under the
-/// allocator mutex. 18 cycles plus the callees.
-pub fn builtin_delete(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 18;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = MEM_MUTEX as u64;
-        let block = c.g[A0][0];
-        c.g[S1][0] = block;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_LOCK, 0x0031_7e74)?;
-        c.g[A0][0] = block;
-        callee::MEM_FREE_INTERNAL.call(c, 0x0031_7e7c)?;
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_UNLOCK, 0x0031_7e84)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `CameraBase_GetYaw(cam)` (0x15d780): the yaw of the camera quaternion
 /// (x, y, z, w at +0x30): `s = 2(y·x − w·z)`, `k = 1 − 2(z² + x²)`, then
 /// `atan(k / s)` with quadrant corrections, or a constant when `s` is 0.
@@ -877,7 +762,7 @@ pub fn ps2_graphics_man_set_scissor_clamped(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use crate::difftest::fakes::*;
-    use crate::difftest::{check, Rng, DATA, GAME_GP};
+    use crate::difftest::{check, DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::Cpu;
 
@@ -1138,66 +1023,6 @@ mod tests {
                 crate::difftest::fill(c, &mut r, rect, 4);
                 let vt = vtable(c, &mut r, &[0xb8]);
                 c.bus.write32(gm + 0x10d8, vt);
-            },
-        );
-    }
-    fn alloc_setup(c: &mut Cpu, r: &mut Rng) {
-        c.g[A0][0] = match r.next_u32() % 4 {
-            0 => (r.next_u32() % 0x20) as u64,
-            1 => (r.next_u32() % 0x400) as u64,
-            2 => (r.next_u32() % 0x10_0000) as u64,
-            _ => r.next_u32() as u64 | (r.next_u32() as u64) << 32,
-        };
-        let mut flags = r.next_u32() as u64 | (r.next_u32() as u64) << 32;
-        if r.next_u32() % 2 == 0 {
-            flags &= !0x0f00_0000;
-        }
-        c.g[A2][0] = flags;
-        if r.next_u32() % 2 == 0 {
-            c.g[A3][0] = 0;
-        }
-        // Sometimes the mutex is already held by "this thread" (fake
-        // GetThreadId result 0x42 for the first syscall).
-        if r.next_u32() % 2 == 0 {
-            c.bus.write32(super::MEM_MUTEX + 4, 0x42);
-            c.bus.write32(LOG_RESULTS, 0x42);
-            c.bus.write32(super::MEM_MUTEX + 8, r.next_u32() % 4);
-        }
-    }
-
-    #[test]
-    fn ea_mem_alloc_named() {
-        for (gen, hand) in [
-            (
-                ssx3_ee::s10::f_00317d70__generated as fn(&mut Cpu),
-                super::ea_mem_alloc_named as fn(&mut Cpu),
-            ),
-            (
-                ssx3_ee::s10::f_00317e30__generated,
-                super::operator_new_named,
-            ),
-        ] {
-            covered(gen, hand, SEEDS, &|c, seed| {
-                let mut r = machine(c, seed, 19, 6);
-                alloc_setup(c, &mut r);
-            });
-        }
-    }
-
-    #[test]
-    fn builtin_delete() {
-        covered(
-            ssx3_ee::s10::f_00317e50__generated,
-            super::builtin_delete,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 20, 6);
-                alloc_setup(c, &mut r);
-                c.g[A0][0] = if r.next_u32() % 4 == 0 {
-                    0
-                } else {
-                    ptr(&mut r) as u64
-                };
             },
         );
     }

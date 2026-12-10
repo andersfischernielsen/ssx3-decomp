@@ -6,7 +6,6 @@ use crate::abi::r32;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
-use crate::call::Flow;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
@@ -109,11 +108,6 @@ pub(crate) mod callee {
     pub const USB_KEYBOARD_UPDATE: Callee = Callee {
         addr: 0x0026_68e8,
         f: ee::s07::cUsbKeyboard_Update,
-    };
-
-    pub const MODIFIER_BLOCK_GET_TRANSFORM_BOUNDS: Callee = Callee {
-        addr: 0x0035_2b88,
-        f: ee::s11::ModifierBlock_GetTransformBounds,
     };
 
     pub const NET_ACCOUNT_MEM_CTOR: Callee = Callee {
@@ -497,36 +491,42 @@ pub(crate) fn slew(c: &mut Cpu, param: u32) {
 
 /// The low word of a register.
 #[inline(always)]
+#[cfg(test)]
 pub(crate) fn r(c: &Cpu, reg: usize) -> u32 {
     c.g[reg][0] as u32
 }
 
 /// The address `reg + off`.
 #[inline(always)]
+#[cfg(test)]
 pub(crate) fn at(c: &Cpu, reg: usize, off: u32) -> u32 {
     r(c, reg).wrapping_add(off)
 }
 
 /// A `gp_2`-relative global.
 #[inline(always)]
+#[cfg(test)]
 pub(crate) fn gp_2(c: &Cpu, off: i32) -> u32 {
     r(c, GP).wrapping_add(off as u32)
 }
 
 /// The current stack pointer.
 #[inline(always)]
+#[cfg(test)]
 pub(crate) fn sp_2(c: &Cpu) -> u32 {
     r(c, SP)
 }
 
 /// `slt`-style signed compare of two registers (64-bit).
 #[inline(always)]
+#[cfg(test)]
 pub(crate) fn slt(c: &Cpu, a: usize, b: usize) -> u64 {
     ((c.g[a][0] as i64) < (c.g[b][0] as i64)) as u64
 }
 
 /// Register, memory and VU0-idiom operations, issued op for op as the
 /// compiled code does.
+#[cfg(test)]
 pub(crate) trait Ops {
     /// `reg = sx(v)`.
     fn set_r(&mut self, reg: usize, v: u32);
@@ -551,8 +551,7 @@ pub(crate) trait Ops {
     /// `|[a]|` (VU0 `sqrt`), into `reg` (`cfc2` of Q) and `f{fr}`.
     #[cfg(test)]
     fn vlen(&mut self, a: u32, reg: usize, fr: usize);
-    /// `vf5 = vf3 / |vf3|` (after [`Ops::vlen2`]).
-    fn vnorm(&mut self);
+
     /// `vf5 = [v] * reg.x` (`vf4 = [v]`, `vf3 = reg`).
     fn vscale(&mut self, v: u32, reg: usize);
     /// `vf5 = [a] - [b]` (`vf3 = [a]`, `vf4 = [b]`).
@@ -568,6 +567,7 @@ pub(crate) trait Ops {
     fn vstore(&mut self, vf: usize, tmp: u32, reg: usize, to: &[u32]);
 }
 
+#[cfg(test)]
 impl Ops for Cpu {
     #[inline(always)]
     fn set_r(&mut self, reg: usize, v: u32) {
@@ -626,12 +626,7 @@ impl Ops for Cpu {
         self.cfc2(reg, 22);
         self.mtc1(reg, fr);
     }
-    #[inline]
-    fn vnorm(&mut self) {
-        self.vu0().rsqrt(0, 3, 4, 0);
-        self.vu0().waitq();
-        self.vu0().mul(0b1111, 5, 3, Src::Q);
-    }
+
     #[inline]
     fn vscale(&mut self, v: u32, reg: usize) {
         self.lqc2(4, v);
@@ -670,69 +665,6 @@ impl Ops for Cpu {
     }
 }
 
-/// The epilogue of the rider collision functions: callee-saved GPRs and
-/// FPRs back, `ra`, `sp_2 += size`, return.
-pub(crate) fn epilogue(
-    c: &mut Cpu,
-    gprs: &[(usize, u32)],
-    fprs: &[(usize, u32)],
-    ra_at: u32,
-    size: u32,
-) {
-    let s = sp_2(c);
-    for &(reg, off) in gprs {
-        c.lq(reg, p(s, off));
-    }
-    c.g[RA][0] = c.ld(p(s, ra_at));
-    for &(f, off) in fprs {
-        c.lwc1(f, p(s, off));
-    }
-    let ra = r(c, RA);
-    c.set_r(SP, s.wrapping_add(size));
-    c.pc = ra;
-}
-
-/// The prologue: `sp_2 -= size`, the callee-saved GPRs (`sq`), `ra` (`sd`)
-/// and FPRs (`swc1`).
-pub(crate) fn prologue(
-    c: &mut Cpu,
-    size: u32,
-    gprs: &[(usize, u32)],
-    ra_at: u32,
-    fprs: &[(usize, u32)],
-) {
-    c.set_r(SP, sp_2(c).wrapping_sub(size));
-    let s = sp_2(c);
-    for &(reg, off) in gprs {
-        c.sq(reg, p(s, off));
-    }
-    c.sd(p(s, ra_at), c.g[RA][0]);
-    for &(f, off) in fprs {
-        c.swc1(f, p(s, off));
-    }
-}
-
-/// A gcc 2.9x virtual call on `obj` (`vt = obj->+0xc`... read by the
-/// caller): `a0 = obj + lh(vt + slot)`, target `lw(vt + slot + 4)` in
-/// `func_reg`, `jalr` returning to `ret`. `vt_reg` holds the vtable.
-pub(crate) fn vcall(
-    c: &mut Cpu,
-    obj_reg: usize,
-    vt_reg: usize,
-    slot: u32,
-    func_reg: usize,
-    ret: u32,
-) -> Flow {
-    let vt = r(c, vt_reg);
-    let delta = c.lh(p(vt, slot));
-    c.g[A0][0] = delta;
-    let func = c.lw(p(vt, slot + 4));
-    c.g[func_reg][0] = func;
-    let this = r(c, obj_reg).wrapping_add(r(c, A0));
-    c.set_r(A0, this);
-    call_ptr(c, func as u32, ret)
-}
-
 // ---------------------------------------------------------------------------
 // Walls.
 
@@ -752,7 +684,7 @@ pub(crate) fn anim_layer_is(
     which: u64,
     ret_layer: u32,
     ret_is: u32,
-) -> Flow {
+) -> crate::call::Flow {
     c.lw_r(A0, at(c, rider_reg, 0x784));
     c.g[A1][0] = 1;
     call_ptr(c, callee::ANIM_LAYER_SEQUENCE, ret_layer)?;
@@ -764,7 +696,7 @@ pub(crate) fn anim_layer_is(
 
 /// Knock the other rider (s0) down when its timer (`s5+0x18`) allows, it
 /// is not tumbling, is within range and in front.
-pub(crate) fn rider_pair_knock_down(c: &mut Cpu) -> Flow {
+pub(crate) fn rider_pair_knock_down(c: &mut Cpu) -> crate::call::Flow {
     c.cycles += 7;
     callee::AI_GET_FRAME_COUNTER_2.call(c, 0x0010_7bec)?;
     c.lw_r(V1, at(c, S5, 0x18));
@@ -1443,8 +1375,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::w as w_2;
 
     use ssx3_ee as ee;
-
-    pub(crate) const SEEDS: u32 = 250;
 
     pub(crate) fn f(x: f32) -> u32 {
         x.to_bits()

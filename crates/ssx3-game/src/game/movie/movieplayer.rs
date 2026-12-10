@@ -60,43 +60,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::U_STR_SPRINTF;
 
-    /// `MEM_PoolNNFree(base, block)`: push the block onto the size class's
-    /// free list.
-    pub const POOL8_FREE: Callee = Callee {
-        addr: 0x0032_0488,
-        f: ee::s10::MEM_Pool8Free,
-    };
-
-    pub const POOL16_FREE: Callee = Callee {
-        addr: 0x0032_0498,
-        f: ee::s10::MEM_Pool16Free,
-    };
-
-    pub const POOL32_FREE: Callee = Callee {
-        addr: 0x0032_04a8,
-        f: ee::s10::MEM_Pool32Free,
-    };
-
-    pub const POOL64_FREE: Callee = Callee {
-        addr: 0x0032_04b8,
-        f: ee::s10::MEM_Pool64Free,
-    };
-
-    pub const POOL128_FREE: Callee = Callee {
-        addr: 0x0032_04d0,
-        f: ee::s10::MEM_Pool128Free,
-    };
-
-    pub const POOL256_FREE: Callee = Callee {
-        addr: 0x0032_04e8,
-        f: ee::s10::MEM_Pool256Free,
-    };
-
-    pub const POOL512_FREE: Callee = Callee {
-        addr: 0x0032_0500,
-        f: ee::s10::MEM_Pool512Free,
-    };
-
     pub const SET_TIMED_EVENT: Callee = Callee {
         addr: 0x0010_e028,
         f: ee::s00::Rider_SetTimedEvent,

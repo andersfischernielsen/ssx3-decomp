@@ -180,9 +180,13 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    replaced bodies and their dead helpers; two memory-card helpers, `memcpy` and `strlen`
    now use typed locals in `ssx3-game-lib`. Eleven old library bodies remain conservatively
    rooted by cross-module or test references; the two EH fragments still need caller-chain work.
-   Intersection has 148 original entries and 75 inspected object helpers typed so far;
-   26 original entries and final old-body cleanup remain. The single-bone matrix helper
-   uses typed math with its live register/VU compatibility outputs confined to the adapter.
+   Intersection's 174 original entries and 134 inspected callees are native in area crates;
+   the cleanup deletes 307 replaced bodies and their dead helpers/fixtures. Among these
+   entries, only the allocator's `operator_new_named` old body retains direct Rust callers.
+   All 473 omitted-register pairs are resolved, including a conservative call-return recheck.
+   The single-bone, matrix-product and spline helpers use typed math with their live
+   register/VU compatibility outputs preserved; frame evaluation uses Rust-local trig pairs.
+   Scalar sine/cosine are pure typed math, with full volatile compatibility in their adapters.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game

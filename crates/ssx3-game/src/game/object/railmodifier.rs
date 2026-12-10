@@ -3,9 +3,7 @@
 
 use crate::abi;
 use crate::abi::r32;
-use crate::abi::reg;
 use crate::abi::ret;
-use crate::abi::set_reg;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
@@ -13,14 +11,12 @@ use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Unwound;
-use crate::call::VSlot;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::ai::computer::sd;
 pub(crate) use crate::game::be::beintnetwork::ldl;
 pub(crate) use crate::game::be::beintnetwork::sdl;
-pub(crate) use crate::game::be::beprepoststate::ea;
 pub(crate) use crate::game::bx::bxstringctor::gp_4 as gp;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_2;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw as lw_3;
@@ -43,10 +39,6 @@ pub(crate) use crate::game::intersect::aifwddiff::oc230_sll;
 pub(crate) use crate::game::intersect::worldsphtree::forward_to_arg_vtable;
 pub(crate) use crate::game::object::instanceman::OC339_OBJ_VTABLE;
 pub(crate) use crate::game::render::graphicsman::RegMem;
-pub(crate) use crate::game::render::lightman::addu as addu_2;
-pub(crate) use crate::game::render::lightman::off;
-pub(crate) use crate::game::render::lightman::Oc49Mem;
-pub(crate) use crate::game::render::particle::this_with_delta;
 pub(crate) use crate::game::sound::asyncsys::lw;
 pub(crate) use crate::game::visualfx::worldlightman::deleting_dtor;
 pub(crate) use crate::game::visualfx::worldlightman::DELETE;
@@ -106,24 +98,9 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "TexFlipModifier_ctor_2",
     ),
     (
-        0x0035_f378,
-        tex_flip_modifier_set_frame,
-        "TexFlipModifier_SetFrame",
-    ),
-    (
-        0x0035_f3a8,
-        tex_flip_modifier_apply_frame,
-        "TexFlipModifier_ApplyFrame",
-    ),
-    (
         0x0035_f410,
         tex_flip_modifier_update,
         "TexFlipModifier_Update",
-    ),
-    (
-        0x0035_f598,
-        texflip_modifier_handle_event,
-        "TexFlipModifier_HandleEvent",
     ),
     (0x0035_f688, tex_flip_modifier_save, "TexFlipModifier_Save"),
     (
@@ -140,11 +117,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0035_f7d0,
         uv_scroll_modifier_update,
         "UVScrollModifier_Update",
-    ),
-    (
-        0x0035_fb30,
-        uv_scroll_modifier_set_param,
-        "UVScrollModifier_SetParam",
     ),
     (0x0036_0768, game_process_v11, "GameProcess_v11"),
     (0x0036_07a0, typed_process_is_type, "TypedProcess_IsType"),
@@ -171,22 +143,15 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "RailModifierListNode_dtor",
     ),
     (0x0036_0da0, mod_obj_v03, "ModObj_v03"),
-    (0x0036_0dd8, mod_obj_v51, "ModObj_v51"),
     (0x0036_1068, anim_object_v30, "AnimObject_v30"),
-    (0x0036_10e0, mod_obj_get_matrix_at, "ModObj_GetMatrixAt"),
     (0x0036_1158, anim_object_v53, "AnimObject_v53"),
     (0x0036_1170, anim_object_v31, "AnimObject_v31"),
-    (0x0036_11d8, intersect_info_dtor, "IntersectInfo_dtor"),
     (0x0036_1340, intersect_info_dtor_3, "IntersectInfo_dtor_3"),
     (0x0036_1400, anim_teeter_dtor, "AnimTeeter_dtor"),
     (0x0036_1460, anim_teeter_v31, "AnimTeeter_v31"),
     (0x0036_1488, boost_modifier_v01, "BoostModifier_v01"),
     (0x0036_15a8, float_rail_v49, "FloatRail_v49"),
     (0x0036_15c0, spring_rail_v49, "SpringRail_v49"),
-    (0x0036_1778, floating_v45, "Floating_v45"),
-    (0x0036_17b8, floating_v27, "Floating_v27"),
-    (0x0036_1800, floating_v29, "Floating_v29"),
-    (0x0036_1858, floating_v51, "Floating_v51"),
     (0x0036_18c8, position_modifier_v01, "PositionModifier_v01"),
     (
         0x0036_1918,
@@ -200,7 +165,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         magnet_modifier_set_transform_bounds,
         "MagnetModifier_SetTransformBounds",
     ),
-    (0x0036_1a60, magnet_modifier_v18, "MagnetModifier_v18"),
     (
         0x0036_1aa8,
         ava_spline_modifier_v01,
@@ -216,7 +180,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         spline_modifier_set_transform_bounds,
         "SplineModifier_SetTransformBounds",
     ),
-    (0x0036_1b90, spline_modifier_v18, "SplineModifier_v18"),
     (
         0x0036_1bf0,
         multi_spline_modifier_set_transform_bounds,
@@ -301,17 +264,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "RailModifier_UpdateBounds",
     ),
     (
-        0x0036_1940,
-        position_modifier_get_matrix,
-        "PositionModifier_GetMatrix",
-    ),
-    (
         0x0036_66f8,
         tex_man_reset_usage_table,
         "TexMan_ResetUsageTable",
     ),
     (0x0035_c4e0, rail_modifier_v03, "RailModifier_v03"),
-    (0x0036_1098, mod_obj_get_matrices, "ModObj_GetMatrices"),
     (
         0x0036_5f68,
         vram_heap_nodes_to_scratchpad,
@@ -326,21 +283,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0035_fd98,
         uv_scroll_modifier_save,
         "UVScrollModifier_Save",
-    ),
-    (
-        0x0035_30d0,
-        modifier_block_free_transform,
-        "ModifierBlock_FreeTransform",
-    ),
-    (
-        0x0035_3188,
-        modifier_block_free_boost,
-        "ModifierBlock_FreeBoost",
-    ),
-    (
-        0x0035_31d0,
-        modifier_block_free_particles,
-        "ModifierBlock_FreeParticles",
     ),
     (0x0036_0840, sync_process_id_equals, "SyncProcess_IdEquals"),
     (
@@ -360,7 +302,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "RailModifier_BuildRailNodes",
     ),
     (0x0036_1038, object_v01, "Object_v01"),
-    (0x0036_1290, intersect_info_dtor_2, "IntersectInfo_dtor_2"),
     (
         0x0036_12c0,
         intersect_info_reset_matrix,
@@ -522,11 +463,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0036_69f0, vram_heap_evict_range, "VramHeap_EvictRange"),
     (0x0035_cfe0, rail_modifier_v04_0035cfe0, "RailModifier_v04"),
     (
-        0x0035_ed88,
-        roller_modifier_update_transform_0035ed88,
-        "RollerModifier_UpdateTransform",
-    ),
-    (
         0x0035_fdd0,
         sync_process_return_self,
         "SyncProcess_ReturnSelf",
@@ -535,11 +471,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0036_0720,
         game_process_update_00360720,
         "GameProcess_Update",
-    ),
-    (
-        0x0036_0728,
-        game_process_post_update_00360728,
-        "GameProcess_PostUpdate",
     ),
     (
         0x0036_0730,
@@ -596,14 +527,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0036_0950, world_obj_v21_00360950, "WorldObj_v21"),
     (0x0036_0958, world_obj_v22_00360958, "WorldObj_v22"),
     (0x0036_0960, world_obj_v23_00360960, "WorldObj_v23"),
-    (0x0036_0970, world_obj_v24_00360970, "WorldObj_v24"),
     (0x0036_0980, world_obj_v25_00360980, "WorldObj_v25"),
-    (0x0036_0990, world_obj_v26_00360990, "WorldObj_v26"),
-    (
-        0x0036_0998,
-        world_obj_get_matrices_00360998,
-        "WorldObj_GetMatrices",
-    ),
     (0x0036_09a0, world_obj_v28_003609a0, "WorldObj_v28"),
     (
         0x0036_09a8,
@@ -633,8 +557,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         world_obj_apply_impulse_00360a08,
         "WorldObj_ApplyImpulse",
     ),
-    (0x0036_0a10, world_obj_v44_00360a10, "WorldObj_v44"),
-    (0x0036_0a18, world_obj_v45_00360a18, "WorldObj_v45"),
     (0x0036_0a20, world_obj_v46_00360a20, "WorldObj_v46"),
     (
         0x0036_0a50,
@@ -670,8 +592,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         restore_node_handle_event_00360ae8,
         "RestoreNode_HandleEvent",
     ),
-    (0x0036_0af0, boost_v49_00360af0, "Boost_v49"),
-    (0x0036_0af8, boost_v50_00360af8, "Boost_v50"),
     (
         0x0036_0b30,
         transform_modifier_update_00360b30,
@@ -686,11 +606,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0036_0b40,
         transform_modifier_post_update_00360b40,
         "TransformModifier_PostUpdate",
-    ),
-    (
-        0x0036_0b48,
-        transform_modifier_handle_event_00360b48,
-        "TransformModifier_HandleEvent",
     ),
     (
         0x0036_0b50,
@@ -723,11 +638,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "TransformModifier_Render",
     ),
     (
-        0x0036_0b80,
-        transform_modifier_get_transform_bounds_00360b80,
-        "TransformModifier_GetTransformBounds",
-    ),
-    (
         0x0036_0b88,
         transform_modifier_set_transform_bounds_00360b88,
         "TransformModifier_SetTransformBounds",
@@ -751,11 +661,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0036_0bb0,
         transform_modifier_has_transform_changed_00360bb0,
         "TransformModifier_HasTransformChanged",
-    ),
-    (
-        0x0036_0bb8,
-        transform_modifier_get_matrix_00360bb8,
-        "TransformModifier_GetMatrix",
     ),
     (
         0x0036_0bc0,
@@ -808,11 +713,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "BoostModifier_BaseV02",
     ),
     (
-        0x0036_0c60,
-        boost_modifier_base_handle_event_00360c60,
-        "BoostModifier_BaseHandleEvent",
-    ),
-    (
         0x0036_0c68,
         boost_modifier_base_v04_00360c68,
         "BoostModifier_BaseV04",
@@ -846,11 +746,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0036_0d08,
         particle_modifier_base_render_00360d08,
         "ParticleModifier_BaseRender",
-    ),
-    (
-        0x0036_0d10,
-        particle_modifier_base_handle_event_00360d10,
-        "ParticleModifier_BaseHandleEvent",
     ),
     (
         0x0036_0d20,
@@ -888,7 +783,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         anim_object_base_v53_00361080,
         "AnimObject_BaseV53",
     ),
-    (0x0036_1090, anim_object_v26_00361090, "AnimObject_v26"),
     (0x0036_1150, anim_object_v19_00361150, "AnimObject_v19"),
     (0x0036_1198, anim_object_v17_00361198, "AnimObject_v17"),
     (0x0036_1458, anim_teeter_v19_00361458, "AnimTeeter_v19"),
@@ -897,22 +791,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         boost_modifier_get_type_003614b8,
         "BoostModifier_GetType",
     ),
-    (
-        0x0036_14c0,
-        boost_modifier_v09_003614c0,
-        "BoostModifier_v09",
-    ),
-    (
-        0x0036_14c8,
-        boost_modifier_v10_003614c8,
-        "BoostModifier_v10",
-    ),
     (0x0036_14f8, debounce_v40_003614f8, "Debounce_v40"),
     (0x0036_1528, conveyor_v19_00361528, "Conveyor_v19"),
     (0x0036_1558, flex_bridge_v19_00361558, "FlexBridge_v19"),
     (0x0036_1560, flex_bridge_v38_00361560, "FlexBridge_v38"),
-    (0x0036_1568, flex_bridge_v44_00361568, "FlexBridge_v44"),
-    (0x0036_1570, flex_bridge_v45_00361570, "FlexBridge_v45"),
     (0x0036_1578, flex_rail_v47_00361578, "FlexRail_v47"),
     (0x0036_1580, flex_rail_v48_00361580, "FlexRail_v48"),
     (
@@ -928,8 +810,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0036_1598, flex_rail_v49_00361598, "FlexRail_v49"),
     (0x0036_15a0, flex_rail_v46_003615a0, "FlexRail_v46"),
     (0x0036_1768, floating_v19_00361768, "Floating_v19"),
-    (0x0036_1770, floating_v44_00361770, "Floating_v44"),
-    (0x0036_17b0, floating_v26_003617b0, "Floating_v26"),
     (
         0x0036_18f8,
         position_modifier_update_003618f8,
@@ -944,11 +824,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0036_1908,
         position_modifier_get_type_00361908,
         "PositionModifier_GetType",
-    ),
-    (
-        0x0036_1910,
-        position_modifier_get_transform_bounds_00361910,
-        "PositionModifier_GetTransformBounds",
     ),
     (
         0x0036_1930,
@@ -981,16 +856,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "MagnetModifier_HasTransformChanged",
     ),
     (
-        0x0036_1a20,
-        magnet_modifier_v20_00361a20,
-        "MagnetModifier_v20",
-    ),
-    (
-        0x0036_1a28,
-        magnet_modifier_get_transform_bounds_00361a28,
-        "MagnetModifier_GetTransformBounds",
-    ),
-    (
         0x0036_1a48,
         magnet_modifier_get_transform_radius_00361a48,
         "MagnetModifier_GetTransformRadius",
@@ -1004,11 +869,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0036_1a58,
         magnet_modifier_get_type_00361a58,
         "MagnetModifier_GetType",
-    ),
-    (
-        0x0036_1ad8,
-        ava_spline_modifier_get_transform_bounds_00361ad8,
-        "AvaSplineModifier_GetTransformBounds",
     ),
     (
         0x0036_1af8,
@@ -1041,11 +901,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "SplineModifier_ClearTransformFinished",
     ),
     (
-        0x0036_1b58,
-        spline_modifier_get_transform_bounds_00361b58,
-        "SplineModifier_GetTransformBounds",
-    ),
-    (
         0x0036_1b78,
         spline_modifier_get_transform_radius_00361b78,
         "SplineModifier_GetTransformRadius",
@@ -1064,11 +919,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0036_1bd8,
         spline_modifier_get_type_00361bd8,
         "SplineModifier_GetType",
-    ),
-    (
-        0x0036_1be0,
-        multi_spline_modifier_get_transform_bounds_00361be0,
-        "MultiSplineModifier_GetTransformBounds",
     ),
     (
         0x0036_1c10,
@@ -1096,11 +946,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "RollerModifier_v09",
     ),
     (
-        0x0036_1d18,
-        roller_modifier_get_transform_bounds_00361d18,
-        "RollerModifier_GetTransformBounds",
-    ),
-    (
         0x0036_1d20,
         roller_modifier_get_transform_radius_00361d20,
         "RollerModifier_GetTransformRadius",
@@ -1109,16 +954,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0036_1d28,
         roller_modifier_set_transform_radius_00361d28,
         "RollerModifier_SetTransformRadius",
-    ),
-    (
-        0x0036_1d30,
-        roller_modifier_get_matrix_00361d30,
-        "RollerModifier_GetMatrix",
-    ),
-    (
-        0x0036_1d38,
-        roller_modifier_v19_00361d38,
-        "RollerModifier_v19",
     ),
     (
         0x0036_1d40,
@@ -1224,8 +1059,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::fepopup::callee::C00362478;
     pub(crate) use crate::game::fe::fepopup::callee::C00362660;
 
-    pub(crate) use crate::game::fe::festaterewards::callee::TEXFLIP_SET_FRAME;
-
     pub(crate) use crate::game::main::gamestate::callee::INTC_TABLE_CLEAR_SLOTS;
     pub(crate) use crate::game::main::gamestate::callee::INTC_TABLE_INSTALL_VIF_VU_HANDLERS;
 
@@ -1234,8 +1067,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::INTC_TABLE_ADD_HANDLER;
 
     pub(crate) use crate::game::worldpainter::quadtree::callee::BUILTIN_DELETE_2 as BUILTIN_DELETE;
-
-    pub(crate) use crate::game::worldpainter::quadtree::callee::GET_TRANSFORM_BOUNDS;
 
     pub(crate) use crate::game::worldpainter::quadtree::callee::INTC_REMOVE_HANDLER;
 
@@ -1302,113 +1133,6 @@ pub fn uv_scroll_modifier_ctor(c: &mut Cpu) {
     c.f[1] = desc.off(0x14).read_fpu(c).0;
     this.off(0x3c).write_fpu(c, FpuF32(c.f[1]));
     c.g[SP][0] = sx(sp.wrapping_add(0x10));
-    abi::ret(c);
-}
-
-/// `void UVScrollModifier_SetParam(UVScrollModifier *m, int param, float v)`
-/// (0x35fb30): store `v` into the field selected by `param`, clamped to the
-/// parameter's range.
-pub fn uv_scroll_modifier_set_param(c: &mut Cpu) {
-    let this = Addr(abi::arg(c, 0));
-    c.cycles += 4;
-    c.g[V0][0] = sx(abi::arg(c, 1).wrapping_sub(0xc8));
-    c.g[V0][0] = (c.g[V0][0] < 0x2) as u64;
-    if c.g[V0][0] == 0 {
-        c.g[V0][0] = sx(abi::arg(c, 1).wrapping_sub(0xca));
-        c.cycles += 3;
-        c.g[V0][0] = (c.g[V0][0] < 0x2) as u64;
-        if c.g[V0][0] == 0 {
-            c.g[V0][0] = sx(abi::arg(c, 1).wrapping_sub(0xcc));
-            c.cycles += 3;
-            c.g[V0][0] = (c.g[V0][0] < 0x2) as u64;
-            if c.g[V0][0] == 0 {
-                c.cycles += 2;
-                abi::ret(c);
-                return;
-            }
-            // param 0xcc/0xcd: field 0x34/0x30, range [-4, 4]
-            c.cycles += 5;
-            c.g[AT][0] = 0xffff_ffff_c080_0000;
-            c.f[0] = 0xc080_0000;
-            let cc = FpuF32(c.f[0]).le(FpuF32(c.f[12]));
-            abi::set_fcc(c, cc);
-            if cc {
-                c.cycles += 6;
-                c.g[AT][0] = 0x4080_0000;
-                c.f[0] = 0x4080_0000;
-                let cc2 = FpuF32(c.f[12]).le(FpuF32(c.f[0]));
-                abi::set_fcc(c, cc2);
-                c.g[V0][0] = 0xcc;
-                if cc2 {
-                    c.cycles += 2;
-                    if abi::arg(c, 1) != 0xcc {
-                        this.off(0x34).write_fpu(c, FpuF32(c.f[12]));
-                    } else {
-                        c.cycles += 2;
-                        this.off(0x30).write_fpu(c, FpuF32(c.f[12]));
-                        abi::ret(c);
-                        return;
-                    }
-                }
-            }
-        } else {
-            // param 0xca/0xcb: field 0xc/0x8, range [0, 60]
-            c.cycles += 4;
-            c.f[0] = 0;
-            let cc = FpuF32(c.f[0]).le(FpuF32(c.f[12]));
-            abi::set_fcc(c, cc);
-            if cc {
-                c.cycles += 6;
-                c.g[AT][0] = 0x4270_0000;
-                c.f[0] = 0x4270_0000;
-                let cc2 = FpuF32(c.f[12]).le(FpuF32(c.f[0]));
-                abi::set_fcc(c, cc2);
-                c.g[V0][0] = 0xca;
-                if cc2 {
-                    c.cycles += 2;
-                    if abi::arg(c, 1) != 0xca {
-                        c.cycles += 2;
-                        this.off(0xc).write_fpu(c, FpuF32(c.f[12]));
-                        abi::ret(c);
-                        return;
-                    }
-                    c.cycles += 2;
-                    this.off(8).write_fpu(c, FpuF32(c.f[12]));
-                    abi::ret(c);
-                    return;
-                }
-            }
-        }
-    } else {
-        // param 0xc8/0xc9: field 0x3c/0x38, range [-1, 1]
-        c.cycles += 5;
-        c.g[AT][0] = 0xffff_ffff_bf80_0000;
-        c.f[0] = 0xbf80_0000;
-        let cc = FpuF32(c.f[0]).le(FpuF32(c.f[12]));
-        abi::set_fcc(c, cc);
-        if cc {
-            c.cycles += 6;
-            c.g[AT][0] = 0x3f80_0000;
-            c.f[0] = 0x3f80_0000;
-            let cc2 = FpuF32(c.f[12]).le(FpuF32(c.f[0]));
-            abi::set_fcc(c, cc2);
-            c.g[V0][0] = 0xc9;
-            if cc2 {
-                c.cycles += 2;
-                if abi::arg(c, 1) != 0xc9 {
-                    c.cycles += 2;
-                    this.off(0x3c).write_fpu(c, FpuF32(c.f[12]));
-                    abi::ret(c);
-                    return;
-                }
-                c.cycles += 2;
-                this.off(0x38).write_fpu(c, FpuF32(c.f[12]));
-                abi::ret(c);
-                return;
-            }
-        }
-    }
-    c.cycles += 2;
     abi::ret(c);
 }
 
@@ -2633,37 +2357,6 @@ pub fn defer_man_compute_sort_key(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// `RailModifier *SplineModifier_v18(RailModifier *self)` (0x00361b90):
-/// rebuild the rail when `+0x58` is set (`vt[3](this)`), then return
-/// `this + 0x60`.
-pub fn spline_modifier_v18(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = c.ldw(off(c.g[S0][0] as u32, 0x58));
-        let rebuild = c.g[V0][0] != 0;
-        c.g[V0][0] = sx(off(c.g[S0][0] as u32, 0x60));
-        if rebuild {
-            c.cycles += 6;
-            c.g[V0][0] = c.ldw(c.g[S0][0] as u32);
-            c.g[A0][0] = c.ldh(off(c.g[V0][0] as u32, 0x18));
-            c.g[V1][0] = c.ldw(off(c.g[V0][0] as u32, 0x1c));
-            let target = c.g[V1][0] as u32;
-            c.g[A0][0] = addu_2(c.g[S0][0], c.g[A0][0]);
-            call_ptr(c, target, 0x0036_1bc0)?;
-            c.g[V0][0] = sx(off(c.g[S0][0] as u32, 0x60));
-        }
-        c.cycles += 4;
-        frame.restore_ra(c, 0);
-        frame.restore(c, S0, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `RollerModifier_dtor` (0x360b00): vtable at `+0`.
 pub fn roller_modifier_dtor(c: &mut Cpu) {
     deleting_dtor(c, 0, 0x0049_13f8, 0x0036_0b24);
@@ -2674,11 +2367,6 @@ pub fn boost_modifier_base_dtor(c: &mut Cpu) {
     deleting_dtor(c, 0x4, 0x0049_13b8, 0x0036_0c4c);
 }
 
-/// `IntersectInfo_dtor` (0x3611d8): vtable at `+0x84`.
-pub fn intersect_info_dtor(c: &mut Cpu) {
-    deleting_dtor(c, 0x84, 0x0049_0af0, 0x0036_11fc);
-}
-
 /// `IntersectInfo_dtor_3` (0x361340): vtable at `+0x84`.
 pub fn intersect_info_dtor_3(c: &mut Cpu) {
     deleting_dtor(c, 0x84, 0x0049_0af0, 0x0036_1364);
@@ -2687,31 +2375,6 @@ pub fn intersect_info_dtor_3(c: &mut Cpu) {
 /// `BoostModifier_v01` (0x361488): vtable at `+0x4`.
 pub fn boost_modifier_v01(c: &mut Cpu) {
     deleting_dtor(c, 0x4, 0x0049_13b8, 0x0036_14ac);
-}
-
-/// `TexFlipModifier_SetFrame(TexFlipModifier* m, int frame)` (0x35f378):
-/// clamp `frame` to `< count` (else `count-1`), store it at `+0x14` and apply
-/// it to the flip textures.
-pub fn tex_flip_modifier_set_frame(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x10);
-        c.g[A2][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A3][0] = Addr(c.g[A2][0] as u32).off(0x20).lw(c);
-        c.g[V0][0] = sx((c.g[A3][0] as u32).wrapping_sub(1));
-        c.g[V1][0] = ((c.g[A1][0] as i64) < (c.g[A3][0] as i64)) as u64;
-        if c.g[V1][0] != 0 {
-            c.g[V0][0] = c.g[A1][0];
-        }
-        let this = c.g[A2][0] as u32;
-        let v = c.g[V0][0];
-        Addr(this).off(0x14).sw(c, v);
-        call_ptr(c, 0x0035_f3a8, 0x0035_f39c)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2787,30 +2450,6 @@ pub fn intc_table_vu1_handler(c: &mut Cpu) {
         c.ei();
         frame.restore_ra(c, 0x100);
         c.g[V0][0] = 0x1;
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `int Floating_v45(Floating* self)` (0x361778): the floating transform's id,
-/// either from the bound modifier block or the cached word.
-pub fn floating_v45(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x10);
-        let this = c.g[A0][0];
-        c.g[V0][0] = this;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = Addr(this as u32).off(0x1c).lw(c);
-        if c.g[A0][0] != 0 {
-            c.cycles += 2;
-            callee::GET_TRANSFORM_BOUNDS.call(c, 0x0036_17a0)?;
-        } else {
-            c.cycles += 2;
-            c.g[V0][0] = Addr(this as u32).off(0x78).lw(c);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
     })
@@ -2898,70 +2537,6 @@ pub fn uv_scroll_modifier_ctor_2(c: &mut Cpu) {
         c.g[A0][0] = sx(r32(c, A3).wrapping_add(r32(c, A0)));
         call_ptr(c, ctor, 0x0035_f7b8)?;
         c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `Vec4* MagnetModifier_v18(MagnetModifier* m)` (0x361a60): update the
-/// modifier when it has a target (`+0x50`) and return its magnet vector
-/// (`+0x60`).
-pub fn magnet_modifier_v18(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = c.lw(r32(c, S0).wrapping_add(0x50));
-        let idle = c.g[V0][0] == 0;
-        c.g[V0][0] = sx(r32(c, S0).wrapping_add(0x60));
-        if !idle {
-            c.cycles += 6;
-            c.g[V0][0] = c.lw(r32(c, S0));
-            let vt = r32(c, V0);
-            c.g[A0][0] = c.lh(vt.wrapping_add(0x18));
-            c.g[V1][0] = c.lw(vt.wrapping_add(0x1c));
-            let method = r32(c, V1);
-            c.g[A0][0] = sx(r32(c, S0).wrapping_add(r32(c, A0)));
-            call_ptr(c, method, 0x0036_1a90)?;
-            c.g[V0][0] = sx(r32(c, S0).wrapping_add(0x60));
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `int Floating_v27(self)` (0x3617b8): call the rail modifier's flush slot
-/// (0x198/0x19c) when bit 0 of `+0x12` is set, then return `+0x74`.
-pub fn floating_v27(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let this = c.g[S0][0] as u32;
-        c.g[V0][0] = Addr(this).off(0x12).lhu(c);
-        c.g[V0][0] &= 1;
-        if c.g[V0][0] != 0 {
-            c.cycles += 6;
-            c.g[V0][0] = Addr(this).off(0xc).lw(c);
-            let vt = c.g[V0][0] as u32;
-            c.g[A0][0] = Addr(vt).off(0x198).lh(c);
-            c.g[V1][0] = Addr(vt).off(0x19c).lw(c);
-            let target = c.g[V1][0] as u32;
-            c.g[RA][0] = sx(0x0036_17ec);
-            c.g[A0][0] = sx(this.wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x0036_17ec)?;
-        }
-        c.g[V0][0] = Addr(this).off(0x74).lw(c);
-        c.cycles += 4;
         frame.restore(c, S0, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
@@ -3132,43 +2707,6 @@ pub fn anim_teeter_dtor(c: &mut Cpu) {
     })
 }
 
-/// `Elem* Floating_v29(Floating* self, int index)` (0x361800): wake the
-/// element through its virtual if the float flag is set, and return
-/// `&self->elems[index]`.
-pub fn floating_v29(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(r32(c, S0)).off(0x12).lhu(c);
-        c.g[V0][0] &= 0x1;
-        let idle = c.g[V0][0] == 0;
-        c.g[S1][0] = c.g[A1][0];
-        if !idle {
-            c.cycles += 5;
-            c.g[V0][0] = Addr(r32(c, S0)).off(0xc).lw(c);
-            c.g[A0][0] = Addr(r32(c, V0)).off(0x198).lh(c);
-            c.g[V1][0] = Addr(r32(c, V0)).off(0x19c).lw(c);
-            let target = r32(c, V1);
-            c.g[RA][0] = sx(0x0036_1838);
-            c.g[A0][0] = this_with_delta(c.g[S0][0], c.g[A0][0]);
-            call_ptr(c, target, 0x0036_1838)?;
-        }
-        c.cycles += 8;
-        c.g[V1][0] = Addr(r32(c, S0)).off(0x74).lw(c);
-        c.g[V0][0] = sx(r32(c, S1) << 6);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        c.g[V0][0] = sx(r32(c, V1).wrapping_add(r32(c, V0)));
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `lwc1 fN, a`: load the 32-bit pattern into FPU register `n`.
 #[inline(always)]
 pub(crate) fn ldf(c: &mut Cpu, n: usize, a: u32) -> FpuF32 {
@@ -3219,17 +2757,6 @@ pub fn typed_process_is_type(c: &mut Cpu) {
     let tag = Addr(abi::arg(c, 0)).off(0x10).lh(c);
     c.g[V0][0] = tag ^ c.g[A1][0];
     c.g[V0][0] = (c.g[V0][0] < 1) as u64;
-    abi::ret(c);
-}
-
-/// `void ModObj_v51(ModObj* this)` (0x360dd8): clear the low flag bit (bit 0)
-/// of the 16-bit word at `+0x12`.
-pub fn mod_obj_v51(c: &mut Cpu) {
-    c.cycles += 4;
-    let flags = Addr(abi::arg(c, 0)).off(0x12);
-    let v = flags.lhu(c) & 0xfffe;
-    c.g[V0][0] = v;
-    flags.sh(c, v);
     abi::ret(c);
 }
 
@@ -3465,43 +2992,6 @@ pub fn anim_combo_v31(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Objects, audio and script.
 
-/// `void* ModObj_GetMatrixAt(ModObj* self, int index)` (0x3610E0): the matrix
-/// element array at `+0x44`, or the transform modifier's matrix when bit 0 of
-/// the flags at `+0x26` is set.
-pub fn mod_obj_get_matrix_at(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A1][0];
-        c.g[V0][0] = c.lhu(ea(c.g[S0][0], 0x26));
-        c.g[V0][0] &= 1;
-        let has_modifier = c.g[V0][0] != 0;
-        c.g[A1][0] = sx(ea(c.g[S0][0], 0x14));
-        if has_modifier {
-            c.cycles += 5;
-            c.g[V0][0] = c.lw(ea(c.g[S0][0], 0x20));
-            c.g[A0][0] = c.lh(ea(c.g[V0][0], 0x198));
-            c.g[V1][0] = c.lw(ea(c.g[V0][0], 0x19c));
-            let method = c.g[V1][0] as u32;
-            c.g[A0][0] = sx(ea(c.g[A1][0], c.g[A0][0] as u32));
-            call_ptr(c, method, 0x0036_111c)?;
-        }
-        c.cycles += 8;
-        c.g[V1][0] = c.lw(ea(c.g[S0][0], 0x44));
-        c.g[V0][0] = sx((c.g[S1][0] as u32) << 6);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        c.g[V0][0] = sx(ea(c.g[V1][0], c.g[V0][0] as u32));
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Texture flip modifier.
 
@@ -3672,53 +3162,6 @@ pub fn roller_modifier_save(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Replay, audio, INI, mission scan, lobby and widget hooks.
 
-/// `TexFlipModifier_ApplyFrame(mod)` 0x35f3a8: for each entry, copy the
-/// current flip table's 16-bit value into the modifier's output record.
-pub fn tex_flip_modifier_apply_frame(c: &mut Cpu) {
-    c.cycles += 4;
-    let this = abi::arg(c, 0);
-    c.g[A2][0] = sx(this);
-    c.g[V0][0] = lw_at(c, this, 0x1c);
-    c.g[A1][0] = 0;
-    if (c.g[V0][0] as i64) > 0 {
-        c.cycles += 2;
-        c.g[A3][0] = sx(p(this, 0x48));
-        loop {
-            c.cycles += 8;
-            c.g[V1][0] = lw_at(c, this, 0x18);
-            c.g[A0][0] = sx(r32(c, A1) << 2);
-            c.g[V0][0] = Addr(p(r32(c, V1), 0x94)).lw(c);
-            c.g[V0][0] = sx(r32(c, V0).wrapping_add(r32(c, A0)));
-            c.g[V1][0] = Addr(p(r32(c, V0), 4)).lw(c);
-            c.g[V1][0] = Addr(p(r32(c, V1), 0x10)).lw(c);
-            if c.g[V1][0] == 0 {
-                c.g[V0][0] = lw_at(c, this, 0x1c);
-            } else {
-                c.cycles += 6;
-                c.g[V0][0] = lw_at(c, this, 0x14);
-                c.g[V0][0] = sx(r32(c, V0) << 2);
-                c.g[V0][0] = sx(r32(c, V1).wrapping_add(r32(c, V0)));
-                c.g[V1][0] = Addr(p(r32(c, V0), 4)).lhu(c);
-                Addr(r32(c, A3)).sh(c, c.g[V1][0]);
-                c.g[V0][0] = lw_at(c, this, 0x1c);
-            }
-            c.cycles += 4;
-            c.g[A1][0] = sx(r32(c, A1).wrapping_add(1));
-            c.g[V0][0] = ((c.g[A1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[A3][0] = sx(r32(c, A3).wrapping_add(0x14));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_f3c0);
-            }
-        }
-    }
-    c.cycles += 2;
-    abi::ret(c);
-}
-
 /// `TexMan_InitTable(self)` (0x3670e0): zero the table header and link the
 /// 499 free-list entries.
 pub fn tex_man_init_table(c: &mut Cpu) {
@@ -3798,43 +3241,6 @@ pub fn tex_flip_modifier_ctor_2(c: &mut Cpu) {
         c.g[V0][0] = c.g[S1][0];
         frame.restore(c, S0, 0x20);
         frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `Floating_v51(self)` (0x361858): copy the transformed value through the
-/// object's two vtable entries and clear the "floating" flag bit.
-pub fn floating_v51(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 27;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S2, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save(c, S1, 0x20);
-        frame.save(c, S0, 0x30);
-        c.g[S0][0] = Addr(p(c.g[S2][0] as u32, 0xc)).lw(c);
-        c.g[S1][0] = Addr(p(c.g[S0][0] as u32, 0x108)).lh(c);
-        c.g[A0][0] = Addr(p(c.g[S0][0] as u32, 0xc0)).lh(c);
-        c.g[V0][0] = Addr(p(c.g[S0][0] as u32, 0xc4)).lw(c);
-        c.g[S1][0] = sx((c.g[S2][0] as u32).wrapping_add(c.g[S1][0] as u32));
-        let target = c.g[V0][0] as u32;
-        c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, target, 0x0036_188c)?;
-        c.g[V1][0] = Addr(p(c.g[S0][0] as u32, 0x10c)).lw(c);
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A2][0] = Addr(p(c.g[S2][0] as u32, 0x74)).lw(c);
-        let target = c.g[V1][0] as u32;
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, target, 0x0036_18a0)?;
-        c.g[V0][0] = Addr(p(c.g[S2][0] as u32, 0x12)).lhu(c);
-        frame.restore(c, S0, 0x30);
-        c.g[V0][0] = c.g[V0][0] & 0xfffe;
-        frame.restore(c, S1, 0x20);
-        Addr(p(c.g[S2][0] as u32, 0x12)).sh(c, c.g[V0][0]);
-        frame.restore(c, S2, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -4338,123 +3744,6 @@ pub fn vramheap_free_all(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Tex-flip modifier.
-
-/// `void TexFlipModifier_HandleEvent(TexFlipModifier* self, int id, void* v)`
-/// (0x35f598): event 300 stores the speed, 301 selects a frame from a float
-/// (rounding up) and 302 advances to the next frame cyclically.
-pub fn texflip_modifier_handle_event(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        c.g[A2][0] = c.g[A0][0];
-        c.g[V0][0] = 0x12d;
-        let is301 = c.g[A1][0] == c.g[V0][0];
-        frame.save_ra(c, 0);
-
-        'outer: {
-            if is301 {
-                c.cycles += 5;
-                c.mtc1(0, 0);
-                c.c_le_s(0, 12);
-                if !c.fcc() {
-                    break 'outer;
-                }
-                c.cycles += 5;
-                c.g[AT][0] = 0x4110_0000;
-                c.mtc1(1, 0);
-                c.c_lt_s(12, 0);
-                if !c.fcc() {
-                    break 'outer;
-                }
-                'round: {
-                    c.cycles += 5;
-                    c.cvt_w_s(1, 12);
-                    c.cvt_s_w(1, 1);
-                    c.c_lt_s(1, 12);
-                    if !c.fcc() {
-                        break 'round;
-                    }
-                    c.cycles += 3;
-                    c.g[AT][0] = 0x3f80_0000;
-                    c.mtc1(1, 0);
-                    c.add_s(1, 1, 0);
-                }
-                c.cycles += 8;
-                c.cvt_w_s(0, 1);
-                c.mfc1(2, 0);
-                c.g[A0][0] = c.g[A2][0];
-                c.g[A1][0] = c.g[V0][0];
-                c.sw(Addr(r(c, A2)).off(0x14).0, c.g[V0][0]);
-                callee::TEXFLIP_SET_FRAME.call(c, 0x0035_f644)?;
-                break 'outer;
-            }
-
-            'switch: {
-                c.cycles += 3;
-                c.g[V0][0] = ((c.g[A1][0] as i64) < 302) as u64;
-                let large = c.g[V0][0] == 0;
-                c.g[V0][0] = 0x12c;
-                if !large {
-                    c.cycles += 2;
-                    let is300 = c.g[A1][0] == c.g[V0][0];
-                    frame.restore_ra(c, 0);
-                    if !is300 {
-                        c.cycles += 2;
-                        break 'outer;
-                    }
-                    // event 300: speed = v
-                    c.cycles += 2;
-                    // The stored speed is the per-tick timer step; the script
-                    // value is per 60 Hz frame, so at a higher rate the same
-                    // flips per second need a smaller step (60 is unchanged).
-                    let hz = crate::tick::rate(c);
-                    if hz != 60 {
-                        let k = FpuF32::from_f32(60.0 / hz as f32);
-                        c.f[12] = (FpuF32(c.f[12]) * k).0;
-                    }
-                    c.swc1(12, Addr(r(c, A2)).off(0x8).0);
-                    break 'switch;
-                }
-
-                c.cycles += 3;
-                c.g[V0][0] = 0x12e;
-                let is302 = c.g[A1][0] == c.g[V0][0];
-                frame.restore_ra(c, 0);
-                if !is302 {
-                    c.cycles += 2;
-                    break 'outer;
-                }
-
-                // event 302: next frame, cycling at count.
-                {
-                    c.cycles += 6;
-                    c.g[V0][0] = Addr(r(c, A2)).off(0x14).lw(c);
-                    c.g[V1][0] = Addr(r(c, A2)).off(0x20).lw(c);
-                    c.g[V0][0] = sx(p(r(c, V0), 0x1));
-                    c.g[V1][0] = ((c.g[V0][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                    let inside = c.g[V1][0] != 0;
-                    c.sw(Addr(r(c, A2)).off(0x14).0, c.g[V0][0]);
-                    if !inside {
-                        c.cycles += 2;
-                        c.g[V0][0] = 1;
-                        c.sw(Addr(r(c, A2)).off(0x14).0, c.g[V0][0]);
-                    }
-                }
-                c.cycles += 3;
-                c.g[A0][0] = c.g[A2][0];
-                c.g[A1][0] = Addr(r(c, A0)).off(0x14).lw(c);
-                callee::TEXFLIP_SET_FRAME.call(c, 0x0035_f678)?;
-                break 'switch;
-            }
-            c.cycles += 1;
-        }
-
-        c.cycles += 2;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Functions.
@@ -5809,46 +5098,6 @@ pub fn tex_man_reset_usage_table(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // PositionModifier_GetMatrix (0x361940)
 
-/// PositionModifier: non-zero when the matrix is stale.
-pub(crate) const POSMOD_DIRTY: u32 = 0x44;
-
-/// The matrix.
-pub(crate) const POSMOD_MATRIX: u32 = 0x50;
-
-/// Vtable slot that rebuilds the matrix.
-pub(crate) const SLOT_POSMOD_UPDATE: u32 = 0x18;
-
-/// `Matrix* PositionModifier::GetMatrix(PositionModifier* m)` (0x361940):
-/// rebuilds the matrix through the virtual update (slot 0x18) when the
-/// dirty word (+0x44) is set, and returns the matrix at +0x50.
-pub fn position_modifier_get_matrix(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        set_reg(c, S0, reg(c, A0));
-        let m = r32(c, S0);
-        let dirty = Addr(m.wrapping_add(POSMOD_DIRTY)).lw(c);
-        set_reg(c, V0, sx(m.wrapping_add(POSMOD_MATRIX)));
-        if dirty != 0 {
-            c.cycles += 6;
-            let vt = Addr(m).lw(c);
-            set_reg(c, V0, vt);
-            let slot = VSlot::read(c, vt, SLOT_POSMOD_UPDATE);
-            set_reg(c, V1, slot.func);
-            set_reg(c, A0, slot.this(sx(m)));
-            call_ptr(c, slot.func as u32, 0x0036_1970)?;
-            set_reg(c, V0, sx(m.wrapping_add(POSMOD_MATRIX)));
-        }
-        c.cycles += 4;
-        frame.restore_ra(c, 0);
-        frame.restore(c, S0, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ------------------------------------------------ RailModifier_UpdateBounds
 
 /// `void RailModifier_UpdateBounds(RailModifier* self)` (0x35c040): if the
@@ -5969,52 +5218,6 @@ pub fn rail_modifier_v03(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // ModObj_GetMatrices (0x361098)
 
-/// ModObj: the embedded transform modifier (`+0x14`, its vtable at `+0x20`),
-/// the flags (`+0x26`, bit 0: the modifier is active) and the matrix array.
-pub(crate) const MODOBJ_MODIFIER: u32 = 0x14;
-
-pub(crate) const MODOBJ_MODIFIER_VT: u32 = 0x20;
-
-pub(crate) const MODOBJ_FLAGS: u32 = 0x26;
-
-pub(crate) const MODOBJ_MATRICES: u32 = 0x44;
-
-/// The modifier's "update matrices" vtable slot.
-pub(crate) const MODIFIER_UPDATE_SLOT: u32 = 0x198;
-
-/// `Matrix* ModObj_GetMatrices(ModObj* self)` (0x361098): the object's
-/// matrix array (`+0x44`), first letting the active transform modifier
-/// update it (virtual slot 0x198 on the embedded modifier at `+0x14`).
-pub fn mod_obj_get_matrices(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let this = r32(c, S0);
-        c.g[V0][0] = Addr(this.wrapping_add(MODOBJ_FLAGS)).lhu(c) & 1;
-        c.g[A1][0] = sx(this.wrapping_add(MODOBJ_MODIFIER));
-        if c.g[V0][0] != 0 {
-            c.cycles += 5;
-            c.g[V0][0] = Addr(this.wrapping_add(MODOBJ_MODIFIER_VT)).lw(c);
-            let vt = r32(c, V0);
-            c.g[A0][0] = Addr(vt.wrapping_add(MODIFIER_UPDATE_SLOT)).lh(c);
-            c.g[V1][0] = Addr(vt.wrapping_add(MODIFIER_UPDATE_SLOT + 4)).lw(c);
-            let method = r32(c, V1);
-            c.g[A0][0] = sx(r32(c, A1).wrapping_add(r32(c, A0)));
-            call_ptr(c, method, 0x0036_10cc)?;
-        }
-        c.cycles += 5;
-        let this = r32(c, S0);
-        c.g[V0][0] = Addr(this.wrapping_add(MODOBJ_MATRICES)).lw(c);
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // VramHeap_NodesFromScratchpad (railmodifier.cpp).
 
@@ -6130,137 +5333,11 @@ pub fn uv_scroll_modifier_save(c: &mut Cpu) {
     });
 }
 
-/// `void ModifierBlock::FreeParticles()` (0x3531d0): deletes every link of
-/// the block's particle list (+0x10; each link's `next` at +0, its vtable at
-/// +8) through its deleting destructor (`link->~Link(3)`, vtable +8).
-pub fn modifier_block_free_particles(c: &mut Cpu) {
-    const PARTICLES: u32 = 0x10;
-    const LINK_NEXT: u32 = 0x0;
-    const LINK_VTABLE: u32 = 0x8;
-    const DELETE: u32 = 0x8;
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let head = c.lw((c.g[A0][0] as u32).wrapping_add(PARTICLES));
-        c.g[A0][0] = head;
-        frame.restore(c, S0, 0x10);
-        if head != 0 {
-            c.cycles += 2;
-            c.g[A2][0] = head;
-            loop {
-                c.cycles += 2;
-                let link = c.g[A2][0] as u32;
-                c.g[S0][0] = c.lw(link.wrapping_add(LINK_NEXT));
-                if link != 0 {
-                    c.cycles += 6;
-                    let vt = c.lw(link.wrapping_add(LINK_VTABLE));
-                    c.g[V0][0] = vt;
-                    c.g[A1][0] = 0x3;
-                    let delta = c.lh((vt as u32).wrapping_add(DELETE));
-                    let dtor = c.lw((vt as u32).wrapping_add(DELETE + 4));
-                    c.g[V1][0] = dtor;
-                    c.g[A0][0] = sx(link.wrapping_add(delta as u32));
-                    call_ptr(c, dtor as u32, 0x0035_3210)?;
-                }
-                c.cycles += 3;
-                c.g[A2][0] = c.g[S0][0];
-                frame.restore(c, S0, 0x10);
-                if c.g[A2][0] == 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0035_31f0);
-                }
-            }
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // ModifierBlock_FreeTransform (0x3530d0)
 
-/// ModifierBlock: the transform modifier at +0x0.
-pub(crate) const MODIFIER_BLOCK_TRANSFORM: u32 = 0x0;
-
-/// `void ModifierBlock_FreeTransform(ModifierBlock* self)` (0x3530d0): when
-/// the block has a transform modifier, deletes it through its virtual
-/// destructor (vtable +0x8, flags 3: destroy and free) and clears the slot.
-pub fn modifier_block_free_transform(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let block = c.g[S0][0] as u32;
-        let transform = c.lw(block.wrapping_add(MODIFIER_BLOCK_TRANSFORM));
-        c.g[A2][0] = transform;
-        c.g[A1][0] = 0x3;
-        if transform != 0 {
-            c.cycles += 6;
-            let vt = c.lw(transform as u32);
-            c.g[V0][0] = vt;
-            c.g[A0][0] = c.lh((vt as u32).wrapping_add(0x8));
-            c.g[V1][0] = c.lw((vt as u32).wrapping_add(0xc));
-            let dtor = c.g[V1][0] as u32;
-            c.g[A0][0] = sx((transform as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, dtor, 0x0035_3100)?;
-            c.sw(
-                (c.g[S0][0] as u32).wrapping_add(MODIFIER_BLOCK_TRANSFORM),
-                0,
-            );
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // ModifierBlock_FreeBoost (0x353188).
-
-/// Modifier block: `+0xc` the boost object (vtable at `+4`, slot 1 its
-/// deleting destructor).
-pub(crate) const MOD_BLOCK_BOOST: u32 = 0xc;
-
-/// `void ModifierBlock_FreeBoost(ModifierBlock* self)` (0x353188): delete
-/// the boost object, if any (virtual destructor, flags 3), and clear it.
-pub fn modifier_block_free_boost(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A2][0] = Addr(r32(c, S0)).off(MOD_BLOCK_BOOST).lw(c);
-        c.g[A1][0] = 3;
-        if c.g[A2][0] != 0 {
-            c.cycles += 6;
-            let boost = r32(c, A2);
-            c.g[V0][0] = Addr(boost).off(4).lw(c);
-            let vt = r32(c, V0);
-            c.g[A0][0] = Addr(vt).off(8).lh(c);
-            c.g[V1][0] = Addr(vt).off(0xc).lw(c);
-            c.g[A0][0] = sx(boost.wrapping_add(r32(c, A0)));
-            let dtor = r32(c, V1);
-            call_ptr(c, dtor, 0x0035_31b8)?;
-            Addr(r32(c, S0)).off(MOD_BLOCK_BOOST).sw(c, 0);
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // SyncProcess_IdEquals (0x360840)
@@ -6748,34 +5825,6 @@ pub fn object_v01(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // IntersectInfo_dtor_2 (0x361290)
-
-/// The `cMeshAnimFrame` vtable-instance pointer written at `+0x84`
-/// (`D_00490AF0`).
-pub(crate) const OC320_MESH_ANIM_FRAME_VT: u32 = 0x0049_0af0;
-
-/// `void cMeshAnimFrame::~cMeshAnimFrame(this, int flags)` (0x361290): the
-/// deleting destructor variant: install the base vtable pointer at `+0x84`,
-/// and when `flags & 1` is set, `operator delete(this)`.
-pub fn intersect_info_dtor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = 0x490000;
-        frame.save_ra(c, 0);
-        c.g[V0][0] = sx(OC320_MESH_ANIM_FRAME_VT);
-        c.g[A1][0] = c.g[A1][0] & 0x1;
-        let plain = c.g[A1][0] == 0;
-        c.sw((c.g[A0][0] as u32).wrapping_add(0x84), c.g[V0][0]);
-        if !plain {
-            c.cycles += 2;
-            call_ptr(c, 0x0031_7e50, 0x0036_12b4)?;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // IntersectInfo_ResetMatrix (0x3612c0)
@@ -19650,12 +18699,6 @@ pub fn rail_modifier_v04_0035cfe0(c: &mut Cpu) {
     ret(c);
 }
 
-/// `RollerModifier_UpdateTransform` (0x0035_ed88): straight-line leaf. Mechanical port of the generated body.
-pub fn roller_modifier_update_transform_0035ed88(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
 /// `SyncProcess_ReturnSelf` (0x0035_fdd0): straight-line leaf: 11 store(s). Mechanical port of the generated body.
 pub fn sync_process_return_self(c: &mut Cpu) {
     c.cycles += 15;
@@ -19678,12 +18721,6 @@ pub fn sync_process_return_self(c: &mut Cpu) {
 
 /// `GameProcess_Update` (0x0036_0720): straight-line leaf. Mechanical port of the generated body.
 pub fn game_process_update_00360720(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
-/// `GameProcess_PostUpdate` (0x0036_0728): straight-line leaf. Mechanical port of the generated body.
-pub fn game_process_post_update_00360728(c: &mut Cpu) {
     c.cycles += 2;
     ret(c);
 }
@@ -19843,33 +18880,11 @@ pub fn world_obj_v23_00360960(c: &mut Cpu) {
     ret(c);
 }
 
-/// `WorldObj_v24` (0x0036_0970): straight-line leaf: 1 load(s). Mechanical port of the generated body.
-pub fn world_obj_v24_00360970(c: &mut Cpu) {
-    c.cycles += 3;
-    c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
-    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x10));
-    ret(c);
-}
-
 /// `WorldObj_v25` (0x0036_0980): straight-line leaf: 1 load(s). Mechanical port of the generated body.
 pub fn world_obj_v25_00360980(c: &mut Cpu) {
     c.cycles += 3;
     c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
     c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x10));
-    ret(c);
-}
-
-/// `WorldObj_v26` (0x0036_0990): straight-line leaf. Mechanical port of the generated body.
-pub fn world_obj_v26_00360990(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0u64;
-    ret(c);
-}
-
-/// `WorldObj_GetMatrices` (0x0036_0998): straight-line leaf. Mechanical port of the generated body.
-pub fn world_obj_get_matrices_00360998(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0u64;
     ret(c);
 }
 
@@ -19958,20 +18973,6 @@ pub fn world_obj_apply_impulse_00360a08(c: &mut Cpu) {
     ret(c);
 }
 
-/// `WorldObj_v44` (0x0036_0a10): straight-line leaf. Mechanical port of the generated body.
-pub fn world_obj_v44_00360a10(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0u64;
-    ret(c);
-}
-
-/// `WorldObj_v45` (0x0036_0a18): straight-line leaf. Mechanical port of the generated body.
-pub fn world_obj_v45_00360a18(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0u64;
-    ret(c);
-}
-
 /// `WorldObj_v46` (0x0036_0a20): straight-line leaf. Mechanical port of the generated body.
 pub fn world_obj_v46_00360a20(c: &mut Cpu) {
     c.cycles += 2;
@@ -20039,18 +19040,6 @@ pub fn restore_node_handle_event_00360ae8(c: &mut Cpu) {
     ret(c);
 }
 
-/// `Boost_v49` (0x0036_0af0): straight-line leaf. Mechanical port of the generated body.
-pub fn boost_v49_00360af0(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
-/// `Boost_v50` (0x0036_0af8): straight-line leaf. Mechanical port of the generated body.
-pub fn boost_v50_00360af8(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
 /// `TransformModifier_Update` (0x0036_0b30): straight-line leaf. Mechanical port of the generated body.
 pub fn transform_modifier_update_00360b30(c: &mut Cpu) {
     c.cycles += 2;
@@ -20065,12 +19054,6 @@ pub fn transform_modifier_update_transform_00360b38(c: &mut Cpu) {
 
 /// `TransformModifier_PostUpdate` (0x0036_0b40): straight-line leaf. Mechanical port of the generated body.
 pub fn transform_modifier_post_update_00360b40(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
-/// `TransformModifier_HandleEvent` (0x0036_0b48): straight-line leaf. Mechanical port of the generated body.
-pub fn transform_modifier_handle_event_00360b48(c: &mut Cpu) {
     c.cycles += 2;
     ret(c);
 }
@@ -20114,13 +19097,6 @@ pub fn transform_modifier_render_00360b78(c: &mut Cpu) {
     ret(c);
 }
 
-/// `TransformModifier_GetTransformBounds` (0x0036_0b80): straight-line leaf. Mechanical port of the generated body.
-pub fn transform_modifier_get_transform_bounds_00360b80(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0u64;
-    ret(c);
-}
-
 /// `TransformModifier_SetTransformBounds` (0x0036_0b88): straight-line leaf. Mechanical port of the generated body.
 pub fn transform_modifier_set_transform_bounds_00360b88(c: &mut Cpu) {
     c.cycles += 2;
@@ -20149,13 +19125,6 @@ pub fn transform_modifier_v16_00360ba8(c: &mut Cpu) {
 
 /// `TransformModifier_HasTransformChanged` (0x0036_0bb0): straight-line leaf. Mechanical port of the generated body.
 pub fn transform_modifier_has_transform_changed_00360bb0(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0u64;
-    ret(c);
-}
-
-/// `TransformModifier_GetMatrix` (0x0036_0bb8): straight-line leaf. Mechanical port of the generated body.
-pub fn transform_modifier_get_matrix_00360bb8(c: &mut Cpu) {
     c.cycles += 2;
     c.g[V0][0] = 0u64;
     ret(c);
@@ -20227,12 +19196,6 @@ pub fn boost_modifier_base_v02_00360c58(c: &mut Cpu) {
     ret(c);
 }
 
-/// `BoostModifier_BaseHandleEvent` (0x0036_0c60): straight-line leaf. Mechanical port of the generated body.
-pub fn boost_modifier_base_handle_event_00360c60(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
 /// `BoostModifier_BaseV04` (0x0036_0c68): straight-line leaf: 1 load(s). Mechanical port of the generated body.
 pub fn boost_modifier_base_v04_00360c68(c: &mut Cpu) {
     c.cycles += 2;
@@ -20274,12 +19237,6 @@ pub fn particle_modifier_base_update_00360d00(c: &mut Cpu) {
 
 /// `ParticleModifier_BaseRender` (0x0036_0d08): straight-line leaf. Mechanical port of the generated body.
 pub fn particle_modifier_base_render_00360d08(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
-/// `ParticleModifier_BaseHandleEvent` (0x0036_0d10): straight-line leaf. Mechanical port of the generated body.
-pub fn particle_modifier_base_handle_event_00360d10(c: &mut Cpu) {
     c.cycles += 2;
     ret(c);
 }
@@ -20338,13 +19295,6 @@ pub fn anim_object_base_v53_00361080(c: &mut Cpu) {
     ret(c);
 }
 
-/// `AnimObject_v26` (0x0036_1090): straight-line leaf. Mechanical port of the generated body.
-pub fn anim_object_v26_00361090(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0x1;
-    ret(c);
-}
-
 /// `AnimObject_v19` (0x0036_1150): straight-line leaf. Mechanical port of the generated body.
 pub fn anim_object_v19_00361150(c: &mut Cpu) {
     c.cycles += 2;
@@ -20373,18 +19323,6 @@ pub fn boost_modifier_get_type_003614b8(c: &mut Cpu) {
     ret(c);
 }
 
-/// `BoostModifier_v09` (0x0036_14c0): straight-line leaf. Mechanical port of the generated body.
-pub fn boost_modifier_v09_003614c0(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
-/// `BoostModifier_v10` (0x0036_14c8): straight-line leaf. Mechanical port of the generated body.
-pub fn boost_modifier_v10_003614c8(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
 /// `Debounce_v40` (0x0036_14f8): straight-line leaf. Mechanical port of the generated body.
 pub fn debounce_v40_003614f8(c: &mut Cpu) {
     c.cycles += 2;
@@ -20409,20 +19347,6 @@ pub fn flex_bridge_v19_00361558(c: &mut Cpu) {
 pub fn flex_bridge_v38_00361560(c: &mut Cpu) {
     c.cycles += 2;
     c.g[V0][0] = 0x1;
-    ret(c);
-}
-
-/// `FlexBridge_v44` (0x0036_1568): straight-line leaf. Mechanical port of the generated body.
-pub fn flex_bridge_v44_00361568(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0x1;
-    ret(c);
-}
-
-/// `FlexBridge_v45` (0x0036_1570): straight-line leaf. Mechanical port of the generated body.
-pub fn flex_bridge_v45_00361570(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x90));
     ret(c);
 }
 
@@ -20471,20 +19395,6 @@ pub fn floating_v19_00361768(c: &mut Cpu) {
     ret(c);
 }
 
-/// `Floating_v44` (0x0036_1770): straight-line leaf. Mechanical port of the generated body.
-pub fn floating_v44_00361770(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0x1;
-    ret(c);
-}
-
-/// `Floating_v26` (0x0036_17b0): straight-line leaf. Mechanical port of the generated body.
-pub fn floating_v26_003617b0(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0x1;
-    ret(c);
-}
-
 /// `PositionModifier_Update` (0x0036_18f8): straight-line leaf. Mechanical port of the generated body.
 pub fn position_modifier_update_003618f8(c: &mut Cpu) {
     c.cycles += 2;
@@ -20502,13 +19412,6 @@ pub fn position_modifier_has_transform_changed_00361900(c: &mut Cpu) {
 pub fn position_modifier_get_type_00361908(c: &mut Cpu) {
     c.cycles += 2;
     c.g[V0][0] = 0x3;
-    ret(c);
-}
-
-/// `PositionModifier_GetTransformBounds` (0x0036_1910): straight-line leaf. Mechanical port of the generated body.
-pub fn position_modifier_get_transform_bounds_00361910(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x10));
     ret(c);
 }
 
@@ -20556,20 +19459,6 @@ pub fn magnet_modifier_has_transform_changed_00361a10(c: &mut Cpu) {
     ret(c);
 }
 
-/// `MagnetModifier_v20` (0x0036_1a20): straight-line leaf. Mechanical port of the generated body.
-pub fn magnet_modifier_v20_00361a20(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0x1;
-    ret(c);
-}
-
-/// `MagnetModifier_GetTransformBounds` (0x0036_1a28): straight-line leaf. Mechanical port of the generated body.
-pub fn magnet_modifier_get_transform_bounds_00361a28(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x20));
-    ret(c);
-}
-
 /// `MagnetModifier_GetTransformRadius` (0x0036_1a48): straight-line leaf: 1 load(s). Mechanical port of the generated body.
 pub fn magnet_modifier_get_transform_radius_00361a48(c: &mut Cpu) {
     c.cycles += 2;
@@ -20587,13 +19476,6 @@ pub fn magnet_modifier_set_transform_radius_00361a50(c: &mut Cpu) {
 pub fn magnet_modifier_get_type_00361a58(c: &mut Cpu) {
     c.cycles += 2;
     c.g[V0][0] = 0x6;
-    ret(c);
-}
-
-/// `AvaSplineModifier_GetTransformBounds` (0x0036_1ad8): straight-line leaf. Mechanical port of the generated body.
-pub fn ava_spline_modifier_get_transform_bounds_00361ad8(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x10));
     ret(c);
 }
 
@@ -20639,13 +19521,6 @@ pub fn spline_modifier_clear_transform_finished_00361b50(c: &mut Cpu) {
     ret(c);
 }
 
-/// `SplineModifier_GetTransformBounds` (0x0036_1b58): straight-line leaf. Mechanical port of the generated body.
-pub fn spline_modifier_get_transform_bounds_00361b58(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x10));
-    ret(c);
-}
-
 /// `SplineModifier_GetTransformRadius` (0x0036_1b78): straight-line leaf: 1 load(s). Mechanical port of the generated body.
 pub fn spline_modifier_get_transform_radius_00361b78(c: &mut Cpu) {
     c.cycles += 2;
@@ -20671,14 +19546,6 @@ pub fn spline_modifier_has_transform_changed_00361b88(c: &mut Cpu) {
 pub fn spline_modifier_get_type_00361bd8(c: &mut Cpu) {
     c.cycles += 2;
     c.g[V0][0] = 0x1;
-    ret(c);
-}
-
-/// `MultiSplineModifier_GetTransformBounds` (0x0036_1be0): straight-line leaf: 1 load(s). Mechanical port of the generated body.
-pub fn multi_spline_modifier_get_transform_bounds_00361be0(c: &mut Cpu) {
-    c.cycles += 3;
-    c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x3c));
-    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x30));
     ret(c);
 }
 
@@ -20717,13 +19584,6 @@ pub fn roller_modifier_v09_00361cf8(c: &mut Cpu) {
     ret(c);
 }
 
-/// `RollerModifier_GetTransformBounds` (0x0036_1d18): straight-line leaf. Mechanical port of the generated body.
-pub fn roller_modifier_get_transform_bounds_00361d18(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x220));
-    ret(c);
-}
-
 /// `RollerModifier_GetTransformRadius` (0x0036_1d20): straight-line leaf: 1 load(s). Mechanical port of the generated body.
 pub fn roller_modifier_get_transform_radius_00361d20(c: &mut Cpu) {
     c.cycles += 2;
@@ -20735,20 +19595,6 @@ pub fn roller_modifier_get_transform_radius_00361d20(c: &mut Cpu) {
 pub fn roller_modifier_set_transform_radius_00361d28(c: &mut Cpu) {
     c.cycles += 2;
     c.swc1(12, (c.g[A0][0] as u32).wrapping_add(0x24));
-    ret(c);
-}
-
-/// `RollerModifier_GetMatrix` (0x0036_1d30): straight-line leaf. Mechanical port of the generated body.
-pub fn roller_modifier_get_matrix_00361d30(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x240));
-    ret(c);
-}
-
-/// `RollerModifier_v19` (0x0036_1d38): straight-line leaf. Mechanical port of the generated body.
-pub fn roller_modifier_v19_00361d38(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x240));
     ret(c);
 }
 
@@ -20814,10 +19660,8 @@ pub(crate) mod tests {
     pub(crate) use crate::game::ai::rider::tests::clear_2;
     pub(crate) use crate::game::be::bedbreward::tests::alloc_ready as alloc_ready_2;
 
-    pub(crate) use crate::game::be::beprepoststate::tests::belib;
     pub(crate) use crate::game::be::beprepoststate::tests::w;
-    pub(crate) use crate::game::be::beprepoststate::tests::SEEDS as SEEDS_8;
-    pub(crate) use crate::game::bx::bxstring::tests::SEEDS as SEEDS_2;
+
     pub(crate) use crate::game::camera::cameracontroller::tests::heap_block;
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::base_6 as base_8;
 
@@ -20835,8 +19679,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ4;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_2;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_15 as SEEDS_11;
@@ -20844,10 +19687,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::fepopup::tests::base_14 as base_9;
     pub(crate) use crate::game::fe::fepopup::tests::check_all_3 as check_all;
-
-    pub(crate) use crate::game::fe::festaterewards::tests::base_9 as base_7;
-
-    pub(crate) use crate::game::fe::festaterewards::tests::strict;
 
     pub(crate) use crate::game::intersect::worldsphtree::tests::forward_setup;
 
@@ -20861,7 +19700,7 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::render::particle::tests::slot;
     pub(crate) use crate::game::render::particle::tests::vt;
-    pub(crate) use crate::game::render::particle::tests::vtable_2;
+
     pub(crate) use crate::game::render::particle::tests::SEEDS;
     pub(crate) use crate::game::render::particle::tests::SEEDS_7 as SEEDS_6;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::clear;
@@ -20895,31 +19734,6 @@ pub(crate) mod tests {
                 for off in [4u32, 8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c] {
                     c.bus.write32(desc + off, r.edge_f32());
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn uv_scroll_modifier_set_param_matches() {
-        check(
-            ssx3_ee::s12::f_0035fb30,
-            uv_scroll_modifier_set_param,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x102c ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A0][0] = DATA as u64;
-                let p = match seed % 8 {
-                    0 => 0xc8,
-                    1 => 0xc9,
-                    2 => 0xca,
-                    3 => 0xcb,
-                    4 => 0xcc,
-                    5 => 0xcd,
-                    _ => 0xc0 + (seed % 4),
-                };
-                c.g[A1][0] = p as u64;
-                c.f[12] = r.edge_f32();
             },
         );
     }
@@ -21262,23 +20076,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn spline_modifier_v18_matches() {
-        covered(
-            ssx3_ee::s12::f_00361b90__generated,
-            spline_modifier_v18,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361b90, 1);
-                let selfp = DATA;
-                c.g[A0][0] = selfp as u64;
-                let vt = vtable(c, &mut r, &[0x18]);
-                c.bus.write32(selfp, vt);
-                c.bus.write32(selfp + 0x58, (seed % 2) as u32);
-            },
-        );
-    }
-
-    #[test]
     fn roller_modifier_dtor_matches() {
         dtor_case(
             ee::s12::f_00360b00__generated,
@@ -21297,15 +20094,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn intersect_info_dtor_matches() {
-        dtor_case(
-            ee::s12::f_003611d8__generated,
-            intersect_info_dtor,
-            0x3611d8,
-        );
-    }
-
-    #[test]
     fn intersect_info_dtor_3_matches() {
         dtor_case(
             ee::s12::f_00361340__generated,
@@ -21317,23 +20105,6 @@ pub(crate) mod tests {
     #[test]
     fn boost_modifier_v01_matches() {
         dtor_case(ee::s12::f_00361488__generated, boost_modifier_v01, 0x361488);
-    }
-
-    #[test]
-    fn tex_flip_modifier_set_frame_matches() {
-        check(
-            ee::s12::f_0035f378__generated,
-            tex_flip_modifier_set_frame,
-            SEEDS_2,
-            &|c, seed| {
-                machine(c, seed, 0x35f378, 0);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (seed % 7) as u64;
-                // The frame count at +0x20 and no textures in the apply loop.
-                c.bus.write32(DATA + 0x20, seed % 5);
-                c.bus.write32(DATA + 0x1c, 0);
-            },
-        );
     }
 
     /// The shared destructor fixture: half the seeds free a null object (the
@@ -21429,27 +20200,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn floating_v45_matches() {
-        check(
-            ee::s12::f_00361778__generated,
-            floating_v45,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3617_78, 0);
-                c.g[A0][0] = sx(DATA + 0x100);
-                let bound = seed % 3 != 0;
-                c.bus
-                    .write32(DATA + 0x100 + 0x1c, if bound { DATA + 0x300 } else { 0 });
-                c.bus.write32(DATA + 0x100 + 0x78, r.next_u32());
-                fill(c, &mut r, DATA + 0x300, 0x40);
-                // The bound block's first word is its wrapped object: no object,
-                // no virtual call.
-                c.bus.write32(DATA + 0x300, 0);
-            },
-        );
-    }
-
-    #[test]
     fn intc_table_remove_vif_vu_handlers_matches() {
         check(
             ee::s12::f_00361e80__generated,
@@ -21504,44 +20254,8 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn magnet_modifier_v18_matches() {
-        covered(
-            ee::s12::f_00361a60__generated,
-            magnet_modifier_v18,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x36_1a60, 1);
-                let obj = DATA + 0x1000;
-                c.bus
-                    .write32(obj + 0x50, if seed % 2 == 0 { 0 } else { DATA + 0x2000 });
-                let vt = vtable(c, &mut r, &[0x18]);
-                c.bus.write32(obj, vt);
-                c.g[A0][0] = sx(obj);
-            },
-        );
-    }
-
     // -----------------------------------------------------------------------
     // 0x3617b8 Floating_v27.
-
-    #[test]
-    fn floating_v27_matches() {
-        check(
-            ee::s12::f_003617b8__generated,
-            floating_v27,
-            24,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3617_b8, 1);
-                let this = DATA + 0x100;
-                c.g[A0][0] = sx(this);
-                c.bus.write16(this + 0x12, (r.next_u32() & 1) as u16);
-                c.bus.write32(this + 0x74, r.next_u32());
-                let vt = vtable(c, &mut r, &[0x198]);
-                c.bus.write32(this + 0xc, vt);
-            },
-        );
-    }
 
     // ------------------------------------------------------------------
     // Interrupts and textures.
@@ -21635,27 +20349,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn floating_v29_matches() {
-        check(
-            ee::s12::f_00361800__generated,
-            floating_v29,
-            SEEDS_6,
-            &|c, seed| {
-                let mut r = common(c, seed, 0x361800, 1);
-                let this = DATA + 0x100;
-                let vt = DATA + 0x300;
-                clear(c, this, 0x100);
-                clear(c, vt, 0x200);
-                c.bus.write16(this + 0x12, (seed % 2) as u16);
-                c.bus.write32(this + 0xc, vt);
-                vtable_2(c, vt, &[(0x198, 0, FAKE)]);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = r.next_u32() as u64 & 0x3f;
-            },
-        );
-    }
-
     pub(crate) const SEEDS_7: u32 = 300;
 
     pub(crate) fn rng(tag: u32, seed: u32) -> Rng {
@@ -21692,21 +20385,6 @@ pub(crate) mod tests {
                 } else {
                     (r.next_u32() as u64) << 32 | r.next_u32() as u64
                 };
-            },
-        );
-    }
-
-    #[test]
-    fn mod_obj_v51_matches() {
-        check(
-            ee::s12::f_00360dd8__generated,
-            mod_obj_v51,
-            SEEDS_7,
-            &|c, seed| {
-                let mut r = rng(0x0036_0dd8, seed);
-                scramble(c, &mut r);
-                c.g[A0][0] = sx(DATA);
-                c.bus.write16(DATA + 0x12, r.next_u32() as u16);
             },
         );
     }
@@ -21990,25 +20668,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- object transforms
 
-    #[test]
-    fn mod_obj_get_matrix_at_matches() {
-        check(
-            ee::s12::f_003610e0__generated,
-            mod_obj_get_matrix_at,
-            SEEDS_8,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0036_10e0, 1);
-                belib(c);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (r.next_u32() % 64) as u64;
-                h(c, DATA + 0x26, if seed % 2 == 0 { 0 } else { 1 });
-                w(c, DATA + 0x44, DATA + 0x3000);
-                let vt = vtable(c, &mut r, &[0x198]);
-                w(c, DATA + 0x20, vt);
-            },
-        );
-    }
-
     // ------------------------------------------------------------------
     // Misc.
 
@@ -22111,37 +20770,6 @@ pub(crate) mod tests {
     // returns 1
 
     #[test]
-    fn tex_flip_modifier_apply_frame_matches() {
-        check(
-            ee::s12::f_0035f3a8__generated,
-            tex_flip_modifier_apply_frame,
-            30,
-            &|c, seed| {
-                fakes::machine(c, seed, 0x35f3a8, 0);
-                c.g[A0][0] = OBJ as u64;
-                let count: u32 = match seed % 3 {
-                    0 => 0,
-                    1 => 1,
-                    _ => 2,
-                };
-                w_3(c, OBJ + 0x1c, count);
-                w_3(c, OBJ + 0x18, OBJ2);
-                w_3(c, OBJ + 0x14, 0);
-                w_3(c, OBJ2 + 0x94, OBJ3);
-                w_3(c, OBJ3 + 4, OBJ4);
-                w_3(c, OBJ3 + 8, OBJ2 + 0x200);
-                if seed % 2 == 0 {
-                    w_3(c, OBJ4 + 0x10, OBJ3 + 0x400);
-                    w_3(c, OBJ3 + 0x400 + 4, 0x1234);
-                } else {
-                    w_3(c, OBJ4 + 0x10, 0);
-                    w_3(c, OBJ2 + 0x200 + 0x10, 0);
-                }
-            },
-        );
-    }
-
-    #[test]
     fn tex_man_init_table_matches() {
         check(
             ee::s12::f_003670e0__generated,
@@ -22170,24 +20798,6 @@ pub(crate) mod tests {
                 w(c, OBJ2_2, vt);
                 w(c, OBJ_2 + 0x18, 0);
                 w(c, OBJ_2 + 0x14, 0);
-            },
-        );
-    }
-
-    #[test]
-    fn floating_v51_matches() {
-        covered(
-            ee::s12::f_00361858__generated,
-            floating_v51,
-            6,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0036_1858, 2);
-                c.g[GP][0] = GAME_GP as u64;
-                c.g[A0][0] = OBJ_2 as u64;
-                let vt = vtable(c, &mut r, &[0xc0, 0x108]);
-                w(c, OBJ_2 + 0xc, vt);
-                w(c, OBJ_2 + 0x74, r.next_u32());
-                c.bus.write16(OBJ_2 + 0x12, r.next_u32() as u16);
             },
         );
     }
@@ -22303,48 +20913,6 @@ pub(crate) mod tests {
     }
 
     // -------------------------------------------------------- tex flip
-
-    #[test]
-    fn texflip_modifier_handle_event_matches() {
-        strict(
-            ee::s12::f_0035f598__generated,
-            texflip_modifier_handle_event,
-            90,
-            &|c, seed| {
-                let mut r = base_7(c, seed, 0x35f5, 6);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = match seed % 5 {
-                    0 => 300,
-                    1 => 301,
-                    2 => 302,
-                    3 => 299,
-                    _ => 303,
-                };
-                c.f[12] = r.edge_f32();
-                w(c, DATA + 0x8, 0);
-                w(c, DATA + 0x14, (seed % 4) as u32);
-                w(c, DATA + 0x20, 1 + (seed % 4) as u32);
-            },
-        );
-    }
-
-    /// Event 300's speed is the per-tick timer step: the same flip rate per
-    /// second is `v * 60/rate` at another rate.
-    #[test]
-    fn texflip_modifier_handle_event_speed_follows_the_rate() {
-        fn speed(hz: u32) -> f32 {
-            let mut c = crate::difftest::fresh();
-            crate::tick::set_for_test(&mut c, hz);
-            c.g[A0][0] = DATA as u64;
-            c.g[A1][0] = 300;
-            c.f[12] = 1.0f32.to_bits();
-            texflip_modifier_handle_event(&mut c);
-            f32::from_bits(c.bus.read32(DATA + 0x8))
-        }
-        assert_eq!(speed(60), 1.0);
-        assert_eq!(speed(120), 0.5);
-        assert_eq!(speed(240), 0.25);
-    }
 
     #[test]
     fn tex_flip_modifier_ctor_matches() {
@@ -22728,32 +21296,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `PositionModifier_GetMatrix`: the dirty word zero (no call) or not;
-    /// the update slot is a fake (logs, sometimes unwinds).
-    #[test]
-    fn position_modifier_get_matrix_matches() {
-        const M: u32 = DATA;
-        const VT: u32 = DATA + 0x1000;
-        covered(
-            ee::s12::f_00361940__generated,
-            position_modifier_get_matrix,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361940, 1);
-                c.pc = 0x0036_1940;
-                c.bus.write32(M, VT);
-                c.bus.write32(
-                    M + POSMOD_DIRTY,
-                    if seed % 3 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                c.bus
-                    .write16(VT + SLOT_POSMOD_UPDATE, (r.next_u32() as u16) & 0x00fc);
-                c.bus.write32(VT + SLOT_POSMOD_UPDATE + 4, FAKE);
-                c.g[A0][0] = sx(M);
-            },
-        );
-    }
-
     // ------------------------------------------------ RailModifier_UpdateBounds
 
     /// `RailModifier_UpdateBounds`: "has bounds" is a fake (nonzero) or the
@@ -22871,28 +21413,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `ModObj_GetMatrices`: modifier active or not; the modifier's update
-    /// slot is a fake (logging the call, sometimes unwinding).
-    #[test]
-    fn mod_obj_get_matrices_matches() {
-        use crate::difftest::fakes::vtable;
-        check(
-            ee::s12::f_00361098__generated,
-            mod_obj_get_matrices,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0036_1098, 1);
-                c.pc = 0x0036_1098;
-                c.g[A0][0] = sx(DATA);
-                let flags = (r.next_u32() & 0xfffe) as u16 | (seed % 2) as u16;
-                c.bus.write16(DATA + MODOBJ_FLAGS, flags);
-                c.bus.write32(DATA + MODOBJ_MATRICES, DATA + 0x3000);
-                let vt = vtable(c, &mut r, &[MODIFIER_UPDATE_SLOT]);
-                c.bus.write32(DATA + MODOBJ_MODIFIER_VT, vt);
-            },
-        );
-    }
-
     // (fakes imported above)
 
     // ------------------------------------------------------- vram heap
@@ -22975,83 +21495,6 @@ pub(crate) mod tests {
                 c.bus.write32(out, vt);
                 c.g[A0][0] = sx(DATA + 0x100);
                 c.g[A1][0] = sx(out);
-            },
-        );
-    }
-
-    /// `ModifierBlock_FreeParticles`: an empty list, or 1..5 links (each
-    /// `next` at +0, a vtable at +8 whose delete slot (+8) is a fake).
-    #[test]
-    fn modifier_block_free_particles_matches() {
-        const BLOCK: u32 = DATA + 0x100;
-        const LINKS: u32 = DATA + 0x1000;
-        covered(
-            ee::s11::f_003531d0__generated,
-            modifier_block_free_particles,
-            200,
-            &|c, seed| {
-                let links = seed % 6;
-                let mut r = machine(c, seed, 0x3531d0, links);
-                c.pc = 0x0035_31d0;
-                let vt = DATA + 0x400;
-                c.bus.write16(vt + 8, (r.next_u32() % 0x20) as u16 & !3);
-                c.bus.write32(vt + 0xc, FAKE);
-                let link = |i: u32| if i < links { LINKS + 0x40 * i } else { 0 };
-                fill(c, &mut r, BLOCK, 8);
-                c.bus.write32(BLOCK + 0x10, link(0));
-                for i in 0..links {
-                    c.bus.write32(link(i), link(i + 1));
-                    c.bus.write32(link(i) + 8, vt);
-                }
-                c.g[A0][0] = sx(BLOCK);
-            },
-        );
-    }
-
-    /// `ModifierBlock_FreeTransform`: no transform, or one whose destructor
-    /// is a fake (sometimes unwinding).
-    #[test]
-    fn modifier_block_free_transform_matches() {
-        covered(
-            ee::s11::f_003530d0__generated,
-            modifier_block_free_transform,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0035_30d0, 1);
-                c.pc = 0x0035_30d0;
-                let block = DATA + 0x20_0000 + 0x100;
-                let transform = DATA + 0x20_0000 + 0x200;
-                if seed % 4 == 0 {
-                    c.bus.write32(block + MODIFIER_BLOCK_TRANSFORM, 0);
-                } else {
-                    c.bus.write32(block + MODIFIER_BLOCK_TRANSFORM, transform);
-                    let vt = vtable(c, &mut r, &[0x8]);
-                    c.bus.write32(transform, vt);
-                }
-                c.g[A0][0] = sx(block);
-            },
-        );
-    }
-
-    /// ModifierBlock_FreeBoost: no boost object, or one whose destructor
-    /// slot is a fake (logs `this` and flags; some calls unwind).
-    #[test]
-    fn modifier_block_free_boost_matches() {
-        fakes::covered(
-            ee::s11::f_00353188__generated,
-            modifier_block_free_boost,
-            200,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x353188, 1);
-                let block = DATA + 0x100;
-                let boost = DATA + 0x200;
-                fill(c, &mut r, block, 8);
-                let vt = fakes::vtable(c, &mut r, &[8]);
-                c.bus.write32(boost + 4, vt);
-                c.bus
-                    .write32(block + 0xc, if seed % 4 == 0 { 0 } else { boost });
-                c.g[A0][0] = sx(block);
-                c.pc = 0x0035_3188;
             },
         );
     }
@@ -23332,32 +21775,6 @@ pub(crate) mod tests {
     use crate::difftest::RA as SENTINEL;
 
     // -- 0x00361290 IntersectInfo_dtor_2 -------------------------------------
-
-    /// A `cMeshAnimFrame` at DATA; the deleting destructor variant (`flags
-    /// & 1`) calls `operator delete`, the plain one does not. Other flag bits
-    /// are masked away (and stay masked in `a1`).
-    #[test]
-    fn intersect_info_dtor_2_matches() {
-        use crate::game::ai::aianimeventmap::tests::alloc_setup;
-        check(
-            ee::s12::f_00361290__generated,
-            intersect_info_dtor_2,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x36_1290, 0);
-                alloc_setup(c, &mut r);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0xfffe | 1,
-                    _ => (r.next_u32() & !1) as u64,
-                };
-                c.g[RA][0] = SENTINEL as u64;
-                c.pc = 0x0036_1290;
-            },
-        );
-    }
 
     pub(crate) use crate::game::animation::rideranim::tests::CTRL;
     pub(crate) use crate::game::animation::rideranim::tests::MAGIC;
@@ -25423,20 +23840,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `RollerModifier_UpdateTransform` (0x0035_ed88) against the generated body.
-    #[test]
-    fn roller_modifier_update_transform_0035ed88_matches() {
-        check(
-            ee::s11::f_0035ed88__generated,
-            roller_modifier_update_transform_0035ed88,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x35ed88, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `SyncProcess_ReturnSelf` (0x0035_fdd0) against the generated body.
     #[test]
     fn sync_process_return_self_matches() {
@@ -25472,20 +23875,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x360720, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `GameProcess_PostUpdate` (0x0036_0728) against the generated body.
-    #[test]
-    fn game_process_post_update_00360728_matches() {
-        check(
-            ee::s12::f_00360728__generated,
-            game_process_post_update_00360728,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360728, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
@@ -25817,22 +24206,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `WorldObj_v24` (0x0036_0970) against the generated body.
-    #[test]
-    fn world_obj_v24_00360970_matches() {
-        check(
-            ee::s12::f_00360970__generated,
-            world_obj_v24_00360970,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x360970, 0);
-                leaf_fill(c, &mut r, 0x0080_2000, 0x2000, false, 0x0080_2000);
-                c.g[A0][0] = sx(0x0080_2000 + 16 * (r.next_u32() % 32));
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `WorldObj_v25` (0x0036_0980) against the generated body.
     #[test]
     fn world_obj_v25_00360980_matches() {
@@ -25844,34 +24217,6 @@ pub(crate) mod tests {
                 let mut r = machine(c, seed, 0x360980, 0);
                 leaf_fill(c, &mut r, 0x0080_2000, 0x2000, false, 0x0080_2000);
                 c.g[A0][0] = sx(0x0080_2000 + 16 * (r.next_u32() % 32));
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `WorldObj_v26` (0x0036_0990) against the generated body.
-    #[test]
-    fn world_obj_v26_00360990_matches() {
-        check(
-            ee::s12::f_00360990__generated,
-            world_obj_v26_00360990,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360990, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `WorldObj_GetMatrices` (0x0036_0998) against the generated body.
-    #[test]
-    fn world_obj_get_matrices_00360998_matches() {
-        check(
-            ee::s12::f_00360998__generated,
-            world_obj_get_matrices_00360998,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360998, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
@@ -26059,34 +24404,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `WorldObj_v44` (0x0036_0a10) against the generated body.
-    #[test]
-    fn world_obj_v44_00360a10_matches() {
-        check(
-            ee::s12::f_00360a10__generated,
-            world_obj_v44_00360a10,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360a10, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `WorldObj_v45` (0x0036_0a18) against the generated body.
-    #[test]
-    fn world_obj_v45_00360a18_matches() {
-        check(
-            ee::s12::f_00360a18__generated,
-            world_obj_v45_00360a18,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360a18, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `WorldObj_v46` (0x0036_0a20) against the generated body.
     #[test]
     fn world_obj_v46_00360a20_matches() {
@@ -26241,34 +24558,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `Boost_v49` (0x0036_0af0) against the generated body.
-    #[test]
-    fn boost_v49_00360af0_matches() {
-        check(
-            ee::s12::f_00360af0__generated,
-            boost_v49_00360af0,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360af0, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `Boost_v50` (0x0036_0af8) against the generated body.
-    #[test]
-    fn boost_v50_00360af8_matches() {
-        check(
-            ee::s12::f_00360af8__generated,
-            boost_v50_00360af8,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360af8, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `TransformModifier_Update` (0x0036_0b30) against the generated body.
     #[test]
     fn transform_modifier_update_00360b30_matches() {
@@ -26306,20 +24595,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x360b40, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `TransformModifier_HandleEvent` (0x0036_0b48) against the generated body.
-    #[test]
-    fn transform_modifier_handle_event_00360b48_matches() {
-        check(
-            ee::s12::f_00360b48__generated,
-            transform_modifier_handle_event_00360b48,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360b48, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
@@ -26409,20 +24684,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `TransformModifier_GetTransformBounds` (0x0036_0b80) against the generated body.
-    #[test]
-    fn transform_modifier_get_transform_bounds_00360b80_matches() {
-        check(
-            ee::s12::f_00360b80__generated,
-            transform_modifier_get_transform_bounds_00360b80,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360b80, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `TransformModifier_SetTransformBounds` (0x0036_0b88) against the generated body.
     #[test]
     fn transform_modifier_set_transform_bounds_00360b88_matches() {
@@ -26488,20 +24749,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x360bb0, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `TransformModifier_GetMatrix` (0x0036_0bb8) against the generated body.
-    #[test]
-    fn transform_modifier_get_matrix_00360bb8_matches() {
-        check(
-            ee::s12::f_00360bb8__generated,
-            transform_modifier_get_matrix_00360bb8,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360bb8, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
@@ -26647,20 +24894,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `BoostModifier_BaseHandleEvent` (0x0036_0c60) against the generated body.
-    #[test]
-    fn boost_modifier_base_handle_event_00360c60_matches() {
-        check(
-            ee::s12::f_00360c60__generated,
-            boost_modifier_base_handle_event_00360c60,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360c60, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `BoostModifier_BaseV04` (0x0036_0c68) against the generated body.
     #[test]
     fn boost_modifier_base_v04_00360c68_matches() {
@@ -26756,20 +24989,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x360d08, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `ParticleModifier_BaseHandleEvent` (0x0036_0d10) against the generated body.
-    #[test]
-    fn particle_modifier_base_handle_event_00360d10_matches() {
-        check(
-            ee::s12::f_00360d10__generated,
-            particle_modifier_base_handle_event_00360d10,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x360d10, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
@@ -26887,20 +25106,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `AnimObject_v26` (0x0036_1090) against the generated body.
-    #[test]
-    fn anim_object_v26_00361090_matches() {
-        check(
-            ee::s12::f_00361090__generated,
-            anim_object_v26_00361090,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x361090, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `AnimObject_v19` (0x0036_1150) against the generated body.
     #[test]
     fn anim_object_v19_00361150_matches() {
@@ -26961,34 +25166,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `BoostModifier_v09` (0x0036_14c0) against the generated body.
-    #[test]
-    fn boost_modifier_v09_003614c0_matches() {
-        check(
-            ee::s12::f_003614c0__generated,
-            boost_modifier_v09_003614c0,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3614c0, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `BoostModifier_v10` (0x0036_14c8) against the generated body.
-    #[test]
-    fn boost_modifier_v10_003614c8_matches() {
-        check(
-            ee::s12::f_003614c8__generated,
-            boost_modifier_v10_003614c8,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3614c8, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `Debounce_v40` (0x0036_14f8) against the generated body.
     #[test]
     fn debounce_v40_003614f8_matches() {
@@ -27042,35 +25219,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x361560, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `FlexBridge_v44` (0x0036_1568) against the generated body.
-    #[test]
-    fn flex_bridge_v44_00361568_matches() {
-        check(
-            ee::s12::f_00361568__generated,
-            flex_bridge_v44_00361568,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x361568, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `FlexBridge_v45` (0x0036_1570) against the generated body.
-    #[test]
-    fn flex_bridge_v45_00361570_matches() {
-        check(
-            ee::s12::f_00361570__generated,
-            flex_bridge_v45_00361570,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361570, 0);
-                c.g[A0][0] = leaf_val(&mut r);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
@@ -27175,34 +25323,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `Floating_v44` (0x0036_1770) against the generated body.
-    #[test]
-    fn floating_v44_00361770_matches() {
-        check(
-            ee::s12::f_00361770__generated,
-            floating_v44_00361770,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x361770, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `Floating_v26` (0x0036_17b0) against the generated body.
-    #[test]
-    fn floating_v26_003617b0_matches() {
-        check(
-            ee::s12::f_003617b0__generated,
-            floating_v26_003617b0,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3617b0, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `PositionModifier_Update` (0x0036_18f8) against the generated body.
     #[test]
     fn position_modifier_update_003618f8_matches() {
@@ -27242,21 +25362,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x361908, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `PositionModifier_GetTransformBounds` (0x0036_1910) against the generated body.
-    #[test]
-    fn position_modifier_get_transform_bounds_00361910_matches() {
-        check(
-            ee::s12::f_00361910__generated,
-            position_modifier_get_transform_bounds_00361910,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361910, 0);
-                c.g[A0][0] = leaf_val(&mut r);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
@@ -27357,35 +25462,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `MagnetModifier_v20` (0x0036_1a20) against the generated body.
-    #[test]
-    fn magnet_modifier_v20_00361a20_matches() {
-        check(
-            ee::s12::f_00361a20__generated,
-            magnet_modifier_v20_00361a20,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x361a20, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `MagnetModifier_GetTransformBounds` (0x0036_1a28) against the generated body.
-    #[test]
-    fn magnet_modifier_get_transform_bounds_00361a28_matches() {
-        check(
-            ee::s12::f_00361a28__generated,
-            magnet_modifier_get_transform_bounds_00361a28,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361a28, 0);
-                c.g[A0][0] = leaf_val(&mut r);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `MagnetModifier_GetTransformRadius` (0x0036_1a48) against the generated body.
     #[test]
     fn magnet_modifier_get_transform_radius_00361a48_matches() {
@@ -27425,21 +25501,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x361a58, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `AvaSplineModifier_GetTransformBounds` (0x0036_1ad8) against the generated body.
-    #[test]
-    fn ava_spline_modifier_get_transform_bounds_00361ad8_matches() {
-        check(
-            ee::s12::f_00361ad8__generated,
-            ava_spline_modifier_get_transform_bounds_00361ad8,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361ad8, 0);
-                c.g[A0][0] = leaf_val(&mut r);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
@@ -27539,21 +25600,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `SplineModifier_GetTransformBounds` (0x0036_1b58) against the generated body.
-    #[test]
-    fn spline_modifier_get_transform_bounds_00361b58_matches() {
-        check(
-            ee::s12::f_00361b58__generated,
-            spline_modifier_get_transform_bounds_00361b58,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361b58, 0);
-                c.g[A0][0] = leaf_val(&mut r);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `SplineModifier_GetTransformRadius` (0x0036_1b78) against the generated body.
     #[test]
     fn spline_modifier_get_transform_radius_00361b78_matches() {
@@ -27612,22 +25658,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x361bd8, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `MultiSplineModifier_GetTransformBounds` (0x0036_1be0) against the generated body.
-    #[test]
-    fn multi_spline_modifier_get_transform_bounds_00361be0_matches() {
-        check(
-            ee::s12::f_00361be0__generated,
-            multi_spline_modifier_get_transform_bounds_00361be0,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361be0, 0);
-                leaf_fill(c, &mut r, 0x0080_2000, 0x2000, false, 0x0080_2000);
-                c.g[A0][0] = sx(0x0080_2000 + 16 * (r.next_u32() % 32));
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
@@ -27708,21 +25738,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `RollerModifier_GetTransformBounds` (0x0036_1d18) against the generated body.
-    #[test]
-    fn roller_modifier_get_transform_bounds_00361d18_matches() {
-        check(
-            ee::s12::f_00361d18__generated,
-            roller_modifier_get_transform_bounds_00361d18,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361d18, 0);
-                c.g[A0][0] = leaf_val(&mut r);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
     /// `RollerModifier_GetTransformRadius` (0x0036_1d20) against the generated body.
     #[test]
     fn roller_modifier_get_transform_radius_00361d20_matches() {
@@ -27751,36 +25766,6 @@ pub(crate) mod tests {
                 leaf_fill(c, &mut r, 0x0080_2000, 0x2000, false, 0x0080_2000);
                 c.g[A0][0] = sx(0x0080_2000 + 16 * (r.next_u32() % 32));
                 c.f[12] = r.edge_f32();
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `RollerModifier_GetMatrix` (0x0036_1d30) against the generated body.
-    #[test]
-    fn roller_modifier_get_matrix_00361d30_matches() {
-        check(
-            ee::s12::f_00361d30__generated,
-            roller_modifier_get_matrix_00361d30,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361d30, 0);
-                c.g[A0][0] = leaf_val(&mut r);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `RollerModifier_v19` (0x0036_1d38) against the generated body.
-    #[test]
-    fn roller_modifier_v19_00361d38_matches() {
-        check(
-            ee::s12::f_00361d38__generated,
-            roller_modifier_v19_00361d38,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361d38, 0);
-                c.g[A0][0] = leaf_val(&mut r);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );

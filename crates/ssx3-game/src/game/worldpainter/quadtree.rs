@@ -678,11 +678,6 @@ pub(crate) mod callee {
         f: ee::s11::ModObj_ctor_2,
     };
 
-    pub const GET_TRANSFORM_BOUNDS: Callee = Callee {
-        addr: 0x0035_2b88,
-        f: ee::s11::ModifierBlock_GetTransformBounds,
-    };
-
     pub const INTC_REMOVE_HANDLER: Callee = Callee {
         addr: 0x0036_2008,
         f: ee::s12::IntcTable_RemoveHandler,
