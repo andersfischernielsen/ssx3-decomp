@@ -23,6 +23,22 @@ Detailed status of the native work: `native-rendering.md` (N1-N6).
 Runtime and kernel: `single-loop.md`; review and layout history: `port-architecture.md`.
 Open issues: `../investigation/limitations.md`.
 
+## Standing decisions
+
+- **As much hand-written native Rust as possible**, for performance. 
+  A register-level port does not count as native: the VU0 library with
+  emulated VF/VI/ACC/flags is not what "VU0 in native Rust" means; VU0 call sites become
+  typed functions on game data with the same arithmetic.
+- **PS2 floats stay exact** where the game's state depends on them.
+- **VU1 microcode does not matter**: it lives only in the reference build.
+- **wgpu** is the graphics API (no direct Metal, Vulkan or OpenGL backends).
+- **No new art** (models, normal maps, materials). Where the native lighting and the
+  artists' bake disagree, realistic sun lighting wins; the bake's tone is matched.
+- **This repository is for computers** (desktop and the browser); other platforms are
+  front ends in their own repositories (`../frontends.md`).
+- **Plugins are generic**: SSX Tricky now, On Tour later and community maps without a
+  disc, in Rust only (`plugins.md`).
+
 ## Phase 1: full static recompilation, playable natively ✅
 
 Everything the game executes is statically translated (EE: 13,306 functions, mostly structured Rust, no runtime decode; VU microprograms; the IOP sound, pad and memory-card modules) and the game is playable at full speed: boot, movies, menus, memory-card save/load, every course and mode scripted in `tools/scenarios.py`. 

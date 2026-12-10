@@ -70,6 +70,17 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 | Areas (n6) | Eleven game areas are typed Rust in their own crates (`ssx3-game-<area>`, 979 functions): path, scripter, camera, replay, util, wscript, movie, animation, input, luno, mem. Each with a boundary test; the old bodies of path, luno, mem, animation and input are deleted. `LunoVM_Execute` lets time pass on a backward jump and halts with a message on a loop that never ends. Debug aid: `SSX3_SKIP_TYPED` (docs/options.md). Open: `RiderModel_BlendAnimPose`, `RiderModel_Setup`, `WScriptMan_FocusLeave`, three MCManager states. | ✅ Nine events and eight scenarios clean. Bugs found in-game and fixed: arguments the boundary oracle could not see dropped (`WScriptMan_CallFunc`, `WorldState_Write`, `Replay_BeginHighlight`), and a stack buffer smaller than the old frame (`ScriptMovie_Open`). An audit of all eleven crates (`SSX3_DIFF_ARGS_AUDIT`, callee register use from the disassembly, buffer sizes against the old frames) found one more deviation, kept on purpose: `WScriptMan_CollectItem` passes 0 where the original passes a stale register. Gate re-baselined (copy `ds1-n5`; 26.5k bytes differ: timing). |
 | Areas (n6b) | The rest of the camera (72 functions), replay (`replaycache`, 75), scripter (`ssxscriptengine`, 172) and util (`menu`, 66) units, one crate per stacked PR, in new modules `<unit>_<k>.rs`. A forwarding thunk that loads its target into an argument register was found by the oracle (`MenuSysGroupItem_PageForwardV03`/`V04`). Found on the way: `tools/export-ghidra-boundaries.py` did not page (the plugin answers at most 2000 instructions), so functions longer than that lost their straight-line tails in the generated code and in the ports made from it: `ScriptObjCam_BuildMatrixFromScript` (the algorithmic camera's X rotation) and `Emitter_ComputeDescBounds` (a bounds fold); fixed, with the shards kept as `generated/ee-symbols.tsv` records them. | ✅ Crate tests, the dropped-argument audit, nine events and eight scenarios clean; gate re-baselined (copy `ds1-n6`; 556 bytes differ: timing). |
 
+## Areas left
+
+By area, one area finished before the next, one crate (`ssx3-game-<area>`) per stacked PR; 
+PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
+Override counts per area (2026-12-05): ai 447 (in progress, `feat/native-n7`), fe 2515, sound
+829, dirtysock 791, object 767, be 544, main 512, render 485, worldpainter 419, visualfx 373, ui
+342, bx 341, world 294, seg 263, intersect 174, lib 68. Hardware state (DMAC/INTC/timers/VIF,
+`native-rendering.md` N6) comes last. Lists are cut by MIPS byte budget (about 3000 bytes per
+list); list `k >= 2` of a unit goes in the module `<unit>_<k>.rs`, and each module has its own
+gate word and magic.
+
 ## What is left of the kernel
 
 `ssx3-ps2/src/kernel.rs` keeps the job registry and the frame poll (`run_steps`, re-polled while
@@ -116,6 +127,10 @@ Profile of the game thread (`SSX3_EVENT=ARA1`, 2400 frames; the race starts at a
 2. `dsymutil target/profiling/ssx3-headless -o target/profiling/ssx3-headless.dSYM`.
 3. `SSX3_EVENT=ARA1 SSX3_INPUT="450:4000:2000" samply record --save-only --unstable-presymbolicate -o BASE.json.gz -- target/profiling/ssx3-headless 2400`.
 4. `python3 tools/prof_report.py BASE` (the game thread is `ssx3-headless`).
+5. For inlined frames: `atos -i -o target/profiling/ssx3-headless.dSYM/Contents/Resources/DWARF/ssx3-headless -l 0x100000000 <addresses>`
+   (frame addresses plus 0x100000000; put a sentinel `0x1` between addresses to split the
+   blocks). samply's inline frames are per symbol, not per address; atos cannot read the DWARF
+   inside `.rlib` members without the dSYM.
 
 The kernel costs nothing in it (`reschedule`, `run_steps`, `service_events` each below 1%).
 One heavy process at a time.
