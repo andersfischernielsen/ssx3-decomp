@@ -642,6 +642,14 @@ const TROPHY_LIST: &[Part] = &[
     Part::shift(0x05cb_9e78, LEFT),
 ];
 
+/// The reward preview: the title goes with the frame; the picture and its
+/// name stay in the middle, whole — the picture is centred already, and
+/// moving it would tear it from the name text drawn with it.
+const PREVIEW: &[Part] = &[
+    Part::shift(0x0ca8_5a45, LEFT),
+    Part::shift(0x0c46_86c5, 0.0),
+];
+
 /// Ubertrick Setup: the title, the list (bar and dashed lines) and how to do
 /// the trick (text and its two buttons) go with the frame; the panel, its
 /// tricks and the rider stay in the middle.
@@ -875,6 +883,8 @@ const LOAD_HINT_CLASS: u32 = 0x0047_c6d8;
 const LOAD_OUT_LODGE_CLASS: u32 = 0x0047_c878;
 const LOAD_FE_CLASS: u32 = 0x0047_c608;
 const LOAD_IN_LODGE_CLASS: u32 = 0x0047_c538;
+/// The reward preview (id 0x30, told by class).
+const PREVIEW_CLASS: u32 = 0x0046_99f8;
 
 /// Where the pause menu's bars and its bottom band change from their left
 /// piece to their right one.
@@ -1117,6 +1127,7 @@ const LOAD_CONTROLS_TEMPLATE: Template = covered(0x00, &[LOAD_CONTROLS, LOADING,
 const LOAD_HINT_TEMPLATE: Template = covered(0x00, &[LOAD_HINT, LOADING, PAGE, FRAME]);
 const LOAD_LODGE_TEMPLATE: Template = covered(0x00, &[LOAD_LODGE, LOADING, PAGE, FRAME]);
 const LOAD_FE_TEMPLATE: Template = covered(0x00, &[LOAD_FE, LOADING, PAGE, FRAME]);
+const PREVIEW_TEMPLATE: Template = covered(0x30, &[PREVIEW, PAGE, FRAME]);
 const KEYBOARD_TEMPLATE: Template = Template {
     state: 0x00,
     parts: &[KEYBOARD],
@@ -1286,6 +1297,7 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
         (0x00, LOAD_OUT_LODGE_CLASS) | (0x00, LOAD_IN_LODGE_CLASS) => {
             return Some(&LOAD_LODGE_TEMPLATE)
         }
+        (0x30, PREVIEW_CLASS) => return Some(&PREVIEW_TEMPLATE),
         _ => {}
     }
     let mut named = TEMPLATES.iter().filter(|t| t.state == state).peekable();
@@ -2248,6 +2260,28 @@ mod tests {
             for id in [0x038a_1250, 0x04d1_0733] {
                 assert_eq!(put(hint, width, id, 300.0), 300.0);
             }
+        }
+    }
+
+    #[test]
+    fn the_reward_preview_is_told_by_class() {
+        let of = |class| template(0x30, class, || Screen::FrontEnd);
+        // The preview covers the window (its backdrop reaches).
+        assert_eq!(of(PREVIEW_CLASS).unwrap().fill, Some(Fill::COVERED));
+        // Any other class at this id has no table.
+        assert!(of(0x469f48).is_none());
+        // The backdrop reaches the window's edges at any width.
+        for (width, edge) in WIDTHS {
+            let t = of(PREVIEW_CLASS).unwrap();
+            assert!(put(t, width, 0x07ac_4687, 0.0) < -edge);
+            assert!(put(t, width, 0x07ac_4687, 639.9) > 640.0 + edge);
+        }
+        // The title goes with the frame; the picture and its name stay
+        // whole in the middle.
+        let t = of(PREVIEW_CLASS).unwrap();
+        for (width, edge) in WIDTHS {
+            assert!((put(t, width, 0x0ca8_5a45, 100.0) - 100.0 + edge.min(EDGE)).abs() < 0.1);
+            assert_eq!(put(t, width, 0x0c46_86c5, 300.0), 300.0);
         }
     }
 
