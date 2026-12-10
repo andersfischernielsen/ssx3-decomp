@@ -17,10 +17,15 @@ use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::vu0::Src;
+#[cfg(test)]
 use ssx3_ee_rt::vu0::W;
+#[cfg(test)]
 use ssx3_ee_rt::vu0::X;
+#[cfg(test)]
 use ssx3_ee_rt::vu0::Y;
+#[cfg(test)]
 use ssx3_ee_rt::vu0::Z;
 use ssx3_ee_rt::Cpu;
 
