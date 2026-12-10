@@ -80,7 +80,12 @@ bake).
 - Fitting (`tools/fit_lighting.py`): reference shots of all 20 race and
   freestyle courses taken once (scenario inputs, every 150 frames of play,
   the default look); per course one bake-free run (`SSX3_SHADOW_DEBUG=
-  no-sub,lightlog`).
+  no-sub,lightlog`). Keep the reference set out of git (game material) and
+  never rerun the scenarios per iteration: render only the frames needed and
+  compare numerically (full resolution, per region), not by eye on downscaled
+  sheets (that misled once). Sun shadows are compared with the bake off
+  (`no-sub`), never against frames with the baked shadows: the bake is art
+  and does not follow the sun.
 - Findings: the bake's light (REF / NOSUB on snow) is mostly not
   directional: N·L with the key light (or any sun direction) explains
   little of it (fit error 0.12 against 0.13–0.14 for a constant; on the

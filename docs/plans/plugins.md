@@ -32,6 +32,11 @@ Consequences:
   yet known.
 - The original SSX is the furthest from SSX 3 (older `wd*` files). Its courses
   mostly share names with Tricky's, so every ID is namespaced by plugin.
+- Tricky and SSX 3 share the Bezier patch record: the same 16 processed
+  control points, in reverse order, with the constant term at index 15. 
+  An SSX 3 world is an `.sdb` index plus `.ssb` RefPack chunks of typed 
+  resources per location; `GameModule_LoadWorld` builds `data/worlds/<name>`
+  from the event record.
 - The movie containers differ (`MPCh` against `SCHl`); a plugin that wants its
   movies needs a reader.
 - A disc check accepts a list of serials: the original SSX image here is PAL.

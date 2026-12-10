@@ -178,6 +178,10 @@ kernel services the function no longer uses, and anything uncertain.
   dropped part of a range (the plugin's 2000-instruction page) left two long functions without
   their tails until it was fixed. When the old body stops in the middle of straight-line code,
   check the real instructions after it.
+- **Arguments five to eight (`t0`..`t3`) and delay-slot arguments.** The oracle does not compare
+  `t0`..`t3`: a fake for a callee that takes them records them into RAM. The old register-level
+  Rust sometimes dropped an argument the call's delay slot sets (`RiderMetrix` passes `a3 = 4`
+  to `ShowHUDText` there): read the instruction after each `jal`, not only the ones before it.
 - **The oracle compares `f12` and `f13` only.** A callee that takes three or more floats
   (`cTransitionMan_Start(in, hold, out)`) needs `f14`.. set too, and its fake should record them
   into RAM; `ScriptList_Start` left `f14` stale and the event's fade from black ran for seconds.
