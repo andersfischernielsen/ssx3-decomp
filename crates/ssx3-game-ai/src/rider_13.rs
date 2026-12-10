@@ -1,0 +1,1204 @@
+//! `src/ai/rider.cpp` and `src/ai/ai.cpp`, native (cluster n7, list `list-n7-ai-rider-13`):
+//! `Rider_SetSlew3And4Targets` (`cRider::setupCrouchBrake`), `Rider_HandleBoostInput`
+//! (`cRider::setupBoostWarp`), `Rider_UpdateTweakLayerAnim` (`cRider::checkForPunch`),
+//! `Rider_BeginFrame` and `Rider_UpdateImpacts`.
+//!
+//! The rider, its animation controller and the sequences stay in guest RAM at their layout,
+//! through the named offsets below; every temporary of the old bodies (the FPU registers, the
+//! stack scratch, the saved registers) is a Rust value.
+//!
+//! Floats: FPU code goes through [`FpuF32`] in the old operation order, the VU0 vector code
+//! (impulse decay, side negation, the dot product of the slew) through [`VuF32`] lane by lane.
+//! The `.lit4` constants are read through `gp` as the old bodies do (they follow the tick rate).
+//! `Rider_SetSlew3And4Targets` keeps the rate conversion of the old port (`rate_step_60`,
+//! `smoothing_60`: the identity at 60 Hz).
+//!
+//! `f12`/`f13`: the tweak function leaves `f12` at -1.0 / a `.lit4` value before the calls that
+//! take them and `f12`/`f13` at the weight and fade time for `AnimSequence_SetWeightFade`; the
+//! typed body writes them at the same points, so later calls see what the old body left.
+//!
+//! Not reproduced on purpose: cycle charges, the old frames and register saves, FPR/VU leftovers,
+//! the stack scratch (`sq v0, sp`). Kernel services: none.
+
+use crate::abi::{arg, arg64, farg, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+use ssx3_game_base::tick;
+
+type R<T> = Result<T, Unwound>;
+type V4 = [VuF32; 4];
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
+const IS_CONTROL_MODE3: u32 = 0x0014_48a8;
+const OVERLAP_LIST_GATHER_ALL: u32 = 0x0033_2db8;
+const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
+const PROBE_GROUND: u32 = 0x0012_42b0;
+const UPDATE_TARGET_SPEED: u32 = 0x0011_b3f8;
+const CHECK_RESET_PATH: u32 = 0x0011_6120;
+const GET_MAIN_STATE: u32 = 0x0011_fe98;
+const UPDATE_BOOST_TIMERS: u32 = 0x0012_00d0;
+const UPDATE_LEG_IK_BLEND: u32 = 0x0012_0d90;
+const RECORD_CHEAT_CODE_INPUT: u32 = 0x002f_6ac8;
+const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+const AUDIO_START_BOOST_SOUND: u32 = 0x0029_8d90;
+const AUDIO_PLAY_BOOST_EMPTY_SOUND: u32 = 0x0029_9368;
+const AUDIO_STOP_BOOST_SOUND: u32 = 0x0029_92d8;
+const LAYER_ENTRY: u32 = 0x0031_1ae8;
+const LAYER_SEQ: u32 = 0x0031_1b20;
+const LAYER_ANIM_ID: u32 = 0x0031_2aa0;
+const PLAY_ANIM: u32 = 0x0031_28e8;
+const FADE_OUT_LAYER: u32 = 0x0031_1e88;
+const SET_WEIGHT_FADE: u32 = 0x0031_3a10;
+const FLAGS_TEST: u32 = 0x0014_46a0;
+const FLAGS_TEST_SECOND: u32 = 0x0014_46b8;
+
+// --- Offsets and constants. --------------------------------------------------------------------
+
+// Slew record of the rider.
+const BRAKE_CUR: u32 = 0x214;
+const BRAKE_STEP: u32 = 0x218;
+const BRAKE_TARGET: u32 = 0x21c;
+const CROUCH_CUR: u32 = 0x220;
+const CROUCH_STEP: u32 = 0x224;
+const CROUCH_TARGET: u32 = 0x228;
+const VEL: u32 = 0x1e0;
+const GROUND_FORWARD: u32 = 0x3a0;
+const LEAN: u32 = 0x1f0;
+
+// Boost.
+const BOOST_METER: u32 = 0x2f8;
+const BOOST_LEVEL: u32 = 0x2fc;
+const BOOST_DRAIN_HOLD: u32 = 0x2e8;
+const BOOST_DRAIN_ON: u32 = 0x304;
+const BOOST_DRAIN_COUNT: u32 = 0x2f4;
+const R_PAD: u32 = 0x77c;
+
+// Tweak animations.
+const R_ANIM: u32 = 0x784;
+const T_SIDE: u32 = 0x1a0;
+const T_TIME_SCALE: u32 = 0x300;
+const T_SWITCH_SIDE: u32 = 0x320;
+const T_ATTACK_DIR: u32 = 0x340;
+const T_BLEND: u32 = 0x350;
+const T_EVENT_OWNER: u32 = 0x8c0;
+const CTRL_EVENT_OWNER: u32 = 0x20;
+const SEQ_FADE: u32 = 0x90;
+const SEQ_WEIGHT: u32 = 0x94;
+const SEQ_TARGET: u32 = 0x98;
+const SEQ_FADE_TIME: u32 = 0x9c;
+const SEQ_FLAGS: u32 = 0xb0;
+const ANIM_BOTH: u32 = 0x142;
+const ANIM_LEFT: u32 = 0x143;
+const ANIM_RIGHT: u32 = 0x144;
+const ANIM_BOTH_FROM: u32 = 0x145;
+const ANIM_LEFT_OUT: u32 = 0x146;
+const ANIM_RIGHT_OUT: u32 = 0x147;
+const STATE_BOTH: u32 = 3;
+const STATE_ONE: u32 = 0xd;
+const MINUS_ONE: u32 = 0xbf80_0000;
+
+// BeginFrame / UpdateImpacts.
+const COUNTER_3FC: u32 = 0x3fc;
+const COUNTER_AA4: u32 = 0xaa4;
+const BOUNDS: u32 = 0x400;
+const FINISH_TIME: u32 = 0x470;
+const VISITED_IDS: u32 = 0x5b8;
+const R_MODEL: u32 = 0x780;
+const OVERLAPS: u32 = 0x860;
+const AI_INDEX: u32 = 0x86c;
+const BOARD_ROOT_BONE: u32 = 0x8a0;
+const MODEL_OFFSET: u32 = 0x9d0;
+const COUNTER_A30: u32 = 0xa30;
+const IN_NIS: u32 = 0xac4;
+const PROBE_AT_BONE: u32 = 0xafc;
+const POSITION: u32 = 0x110;
+const MODEL_BONES: u32 = 0x2c;
+const LIST_STAMP: u32 = 0x4;
+const APP_MODULE: u32 = 0x84;
+const MODULE_TREE: u32 = 0x20;
+const TREE_STAMP: u32 = 0xa0;
+const MODULE_CONTROL: u32 = 0x34;
+const CONTROL_MODE: u32 = 0x70;
+const DEFAULT_MODEL_OFFSET: u32 = 0x0050_0000 - 0xee0;
+const IMPULSE: u32 = 0x3e0;
+const ACCUM: u32 = 0x3f0;
+const ACCUM2: u32 = 0x3f4;
+const AIR: u32 = 0x788;
+
+// `.lit4` words (`gp - n`).
+const LIT_BRAKE_RELEASE_STEP: u32 = 0x7c20;
+const LIT_CROUCH_RELEASE_STEP: u32 = 0x7c1c;
+const LIT_CROUCH_FLOOR: u32 = 0x7c18;
+const LIT_CROUCH_K: u32 = 0x7c14;
+const LIT_CROUCH_FLOOR_STEP: u32 = 0x7c10;
+const LIT_SMALL: u32 = 0x7c0c;
+const LIT_LOW: u32 = 0x7c08;
+const LIT_BRAKE_LO: u32 = 0x7c04;
+const LIT_BRAKE_K: u32 = 0x7c00;
+const LIT_TWO_THIRDS: u32 = 0x7bfc;
+const LIT_ONE_THIRD: u32 = 0x7bf8;
+const LIT_DRAIN: u32 = 0x7bf4;
+const LIT_FADE_BOTH: u32 = 0x7b24;
+const LIT_BLEND_STEP: u32 = 0x7b20;
+const LIT_FADE_ONE: u32 = 0x7b1c;
+const LIT_FINISH_STEP: u32 = 0x7920;
+const LIT_IMPULSE_DECAY: u32 = 0x791c;
+const LIT_ACCUM_DECAY: u32 = 0x7918;
+const LIT_ACCUM2_DECAY: u32 = 0x7914;
+const GP_APP: u32 = 0x848;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    wr32(c, a, v.0);
+}
+
+fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
+    let gp = c.g[GP][0] as u32;
+    rdf(c, gp.wrapping_sub(off))
+}
+
+fn rdq(c: &mut Cpu, a: u32) -> V4 {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+fn wrq(c: &mut Cpu, a: u32, v: V4) {
+    let q =
+        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
+    c.bus.write128(a, q);
+}
+
+/// The four-lane dot product the old body builds in `vf4.x` (`vmul`, `adda.x`, `madda.x`,
+/// `madd.x` with `vf6.x = 1`).
+fn vdot(a: V4, b: V4) -> VuF32 {
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::madd(acc, VuF32::ONE, p[3])
+}
+
+fn rate_step_60(c: &mut Cpu, x: FpuF32) -> FpuF32 {
+    let hz = tick::rate(c);
+    if hz == 60 {
+        x
+    } else {
+        x * FpuF32::from_f32(60.0f32 / hz as f32)
+    }
+}
+
+fn smoothing_60(c: &mut Cpu, a: FpuF32) -> FpuF32 {
+    let hz = tick::rate(c);
+    if hz == 60 {
+        a
+    } else {
+        let a = a.to_f32();
+        FpuF32::from_f32(1.0 - (1.0 - a).powf(60.0 / hz as f32))
+    }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_SetSlew3And4Targets. ----------------------------------------------------------------
+
+/// `void Rider_SetSlew3And4Targets(Rider* r, float crouch /*f12*/, float brake /*f13*/)`
+/// (0x113f88): crouch and brake exclude each other: while one is asked for and the other is still
+/// non-zero, only the other is sent to 0. Otherwise the crouch slew gets `crouch` (0 while
+/// braking) with a step proportional to the distance (floored), and the brake slew gets `brake`,
+/// signed by the lean side, cleared while crouching or moving backward, with a step
+/// `k * min(max(|d|, lo), 1)`.
+pub fn rider_set_slew3_and4_targets(c: &mut Cpu, r: u32, crouch: FpuF32, brake: FpuF32) {
+    let zero = FpuF32::ZERO;
+    let mut crouch = crouch;
+    let mut brake = brake;
+
+    // Crouching asked for while still braking: release the brake first.
+    if zero.lt(crouch) && !rdf(c, r + BRAKE_CUR).eq_s(zero) {
+        let raw = lit(c, LIT_BRAKE_RELEASE_STEP);
+        let step = rate_step_60(c, raw);
+        wrf(c, r + BRAKE_TARGET, zero);
+        wrf(c, r + BRAKE_STEP, step);
+        return;
+    }
+    // Braking asked for while still crouched: stand up first.
+    let crouch_cur = rdf(c, r + CROUCH_CUR);
+    if zero.lt(brake) && !crouch_cur.eq_s(zero) {
+        let raw = lit(c, LIT_CROUCH_RELEASE_STEP);
+        let step = rate_step_60(c, raw);
+        wrf(c, r + CROUCH_TARGET, zero);
+        wrf(c, r + CROUCH_STEP, step);
+        return;
+    }
+
+    // Slew #4 (crouch): no crouching while the brake is still on.
+    if zero.lt(crouch) && !rdf(c, r + BRAKE_CUR).eq_s(zero) {
+        crouch = zero;
+    }
+    let delta = crouch - crouch_cur;
+    let floor = lit(c, LIT_CROUCH_FLOOR);
+    let dist = delta.abs();
+    let step = if floor.le(dist) {
+        let raw = lit(c, LIT_CROUCH_K);
+        dist * smoothing_60(c, raw)
+    } else {
+        let raw = lit(c, LIT_CROUCH_FLOOR_STEP);
+        rate_step_60(c, raw)
+    };
+
+    // Slew #3 (brake): cleared while crouching or moving backward.
+    wrf(c, r + CROUCH_TARGET, crouch);
+    wrf(c, r + CROUCH_STEP, step);
+    if zero.lt(brake) {
+        if zero.lt(rdf(c, r + CROUCH_CUR)) {
+            brake = zero;
+        } else {
+            let v = rdq(c, r + VEL);
+            let g = rdq(c, r + GROUND_FORWARD);
+            if fpu_of(vdot(v, g)).lt(zero) {
+                brake = zero;
+            }
+        }
+    }
+    let brake_cur = rdf(c, r + BRAKE_CUR);
+
+    // Powerslide side: flip the target when leaning the other way.
+    let small = lit(c, LIT_SMALL);
+    let size = brake_cur.abs();
+    let mut flip = false;
+    let mut checked = false;
+    if size.le(small) {
+        let lean = rdf(c, r + LEAN);
+        flip = lean.lt(zero);
+        checked = flip;
+    }
+    if !checked {
+        let lo = lit(c, LIT_LOW);
+        if brake_cur.lt(lo) {
+            flip = rdf(c, r + LEAN).lt(small);
+        }
+    }
+    if flip {
+        brake = -brake;
+    }
+    let delta = brake - brake_cur;
+
+    let lo = lit(c, LIT_BRAKE_LO);
+    let dist = delta.abs();
+    let one = FpuF32::ONE;
+    let above = lo.le(dist);
+    let clamped = if above { dist.min(one) } else { lo };
+    let raw = lit(c, LIT_BRAKE_K);
+    let step = if above && !one.lt(dist) {
+        clamped * smoothing_60(c, raw)
+    } else {
+        rate_step_60(c, clamped * raw)
+    };
+    wrf(c, r + BRAKE_TARGET, brake);
+    wrf(c, r + BRAKE_STEP, step);
+}
+
+fn fpu_of(v: VuF32) -> FpuF32 {
+    FpuF32(v.0)
+}
+
+fn a_rider_set_slew3_and4_targets(c: &mut Cpu) {
+    let (r, crouch, brake) = (arg(c, 0), farg(c, 0), farg(c, 1));
+    rider_set_slew3_and4_targets(c, r, crouch, brake);
+    c.pc = c.g[RA][0] as u32;
+}
+
+// --- Rider_HandleBoostInput. -------------------------------------------------------------------
+
+/// `void Rider_HandleBoostInput(Rider* r, int held, int pressed)` (0x114130): the boost button.
+/// A press is recorded for the cheat-code reader. While boost is held with meter left, the first
+/// tick picks the level from the meter (> 2/3: 1, > 1/3: 0.625, else 0.25) and starts the boost
+/// sound; the meter then drains by a fixed step per tick when `+0x2e8 == 0`, `+0x304` is set and
+/// `+0x2f4 < 10`. Held with an empty meter, a press plays the "empty" sound. Otherwise a running
+/// boost sound is stopped and the level cleared.
+pub fn rider_handle_boost_input(c: &mut Cpu, r: u32, held: bool, pressed: u64) -> R<()> {
+    let zero = FpuF32::ZERO;
+    if pressed != 0 {
+        let pad = rd32(c, r + R_PAD);
+        gcall(c, RECORD_CHEAT_CODE_INPUT, [pad.wrapping_add(0xd20), 0])?;
+    }
+    if held {
+        let meter = rdf(c, r + BOOST_METER);
+        if zero.lt(meter) {
+            if rdf(c, r + BOOST_LEVEL).eq_s(zero) {
+                let level = if lit(c, LIT_TWO_THIRDS).lt(meter) {
+                    0x3f80_0000
+                } else if lit(c, LIT_ONE_THIRD).lt(meter) {
+                    0x3f20_0000
+                } else {
+                    0x3e80_0000
+                };
+                wr32(c, r + BOOST_LEVEL, level);
+                let inst = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
+                gcall(c, AUDIO_START_BOOST_SOUND, [inst, r, pressed as u32])?;
+            }
+            if rdf(c, r + BOOST_DRAIN_HOLD).eq_s(zero)
+                && rd32(c, r + BOOST_DRAIN_ON) != 0
+                && (rd32(c, r + BOOST_DRAIN_COUNT) as i32) < 10
+            {
+                let m = rdf(c, r + BOOST_METER);
+                let d = lit(c, LIT_DRAIN);
+                wrf(c, r + BOOST_METER, m - d);
+            }
+            return Ok(());
+        }
+        if pressed != 0 {
+            let inst = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
+            gcall(c, AUDIO_PLAY_BOOST_EMPTY_SOUND, [inst, r])?;
+        }
+    }
+    // Not boosting: stop a running boost sound, clear the level.
+    if zero.lt(rdf(c, r + BOOST_LEVEL)) {
+        let inst = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
+        gcall(c, AUDIO_STOP_BOOST_SOUND, [inst, r])?;
+    }
+    wr32(c, r + BOOST_LEVEL, 0);
+    Ok(())
+}
+
+fn a_rider_handle_boost_input(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (r, held, pressed) = (arg(c, 0), arg64(c, 1) != 0, arg64(c, 2));
+    let res = rider_handle_boost_input(c, r, held, pressed);
+    done_void(c, ra, res);
+}
+
+// --- Rider_UpdateTweakLayerAnim. ---------------------------------------------------------------
+
+fn anim(c: &mut Cpu, r: u32) -> u32 {
+    rd32(c, r + R_ANIM)
+}
+
+fn layer_entry(c: &mut Cpu, r: u32, layer: u32) -> R<u32> {
+    let a = anim(c, r);
+    gcall(c, LAYER_ENTRY, [a, layer])
+}
+
+fn layer_seq(c: &mut Cpu, r: u32, layer: u32) -> R<u32> {
+    let a = anim(c, r);
+    gcall(c, LAYER_SEQ, [a, layer])
+}
+
+/// `Flags64_Test(layer 1's sequence flags, bit)`.
+fn seq_flag(c: &mut Cpu, r: u32, bit: u32) -> R<bool> {
+    let seq = layer_seq(c, r, 1)?;
+    Ok(gcall(c, FLAGS_TEST, [seq.wrapping_add(SEQ_FLAGS), bit])? != 0)
+}
+
+/// The layer-1 sequence finished: bit 2 of both flag words.
+fn seq_done(c: &mut Cpu, r: u32) -> R<bool> {
+    let seq = layer_seq(c, r, 1)?;
+    let flags = seq.wrapping_add(SEQ_FLAGS);
+    if gcall(c, FLAGS_TEST, [flags, 2])? != 0 {
+        Ok(gcall(c, FLAGS_TEST_SECOND, [flags, 2])? != 0)
+    } else {
+        Ok(false)
+    }
+}
+
+/// Stamp the rider's event owner on the controller, then play `id` (f12 = -1.0).
+fn play_stamped(c: &mut Cpu, r: u32, id: u32, flags: u32) -> R<()> {
+    let ctrl = anim(c, r);
+    let owner = c.ld(r + T_EVENT_OWNER);
+    c.sd(ctrl.wrapping_add(CTRL_EVENT_OWNER), owner);
+    c.f[12] = MINUS_ONE;
+    let a = anim(c, r);
+    gcall(c, PLAY_ANIM, [a, id, flags])?;
+    Ok(())
+}
+
+fn clear_owner(c: &mut Cpu, r: u32) {
+    let ctrl = anim(c, r);
+    c.sd(ctrl.wrapping_add(CTRL_EVENT_OWNER), u64::MAX);
+}
+
+/// Layer 1's sequence weight fade = 1.0, and fade layer 0 out over the time at `gp - lit_off`.
+fn fade_out(c: &mut Cpu, r: u32, lit_off: u32) -> R<()> {
+    let seq = layer_seq(c, r, 1)?;
+    let t = lit(c, lit_off);
+    c.f[12] = t.0;
+    wr32(c, seq.wrapping_add(SEQ_FADE), 0x3f80_0000);
+    let a = anim(c, r);
+    gcall(c, FADE_OUT_LAYER, [a, 0])?;
+    Ok(())
+}
+
+/// The vector negated through VU0 (`vmul` by -1.0 on every lane).
+fn negate(v: V4) -> V4 {
+    let m = VuF32(MINUS_ONE);
+    [v[0] * m, v[1] * m, v[2] * m, v[3] * m]
+}
+
+/// Layer 1 in the "both hands" state.
+fn layer_both(c: &mut Cpu, r: u32, left: bool, right: bool) -> R<()> {
+    if !(left && right) {
+        return fade_out(c, r, LIT_FADE_BOTH);
+    }
+    if !seq_done(c, r)? {
+        return Ok(());
+    }
+    let seq = layer_seq(c, r, 1)?;
+    wr32(c, seq.wrapping_add(SEQ_FADE), 0);
+    play_stamped(c, r, ANIM_BOTH_FROM, 0)?;
+    // Layer 1's weight, target and fade time, onto layer 0.
+    let seq = layer_seq(c, r, 1)?;
+    let weight = rdf(c, seq.wrapping_add(SEQ_WEIGHT));
+    let seq = layer_seq(c, r, 1)?;
+    let target = rdf(c, seq.wrapping_add(SEQ_TARGET));
+    let seq = layer_seq(c, r, 1)?;
+    let fade = rdf(c, seq.wrapping_add(SEQ_FADE_TIME));
+    let seq0 = layer_seq(c, r, 0)?;
+    wrf(c, seq0.wrapping_add(SEQ_WEIGHT), weight);
+    wrf(c, seq0.wrapping_add(SEQ_TARGET), weight);
+    if !fade.eq_s(FpuF32::ZERO) {
+        let seq0 = layer_seq(c, r, 0)?;
+        c.f[12] = target.0;
+        c.f[13] = fade.0;
+        gcall(c, SET_WEIGHT_FADE, [seq0])?;
+    }
+    clear_owner(c, r);
+    Ok(())
+}
+
+/// Layer 1 in the "one hand" state.
+fn layer_one(c: &mut Cpu, r: u32, left: bool, right: bool) -> R<()> {
+    let a = anim(c, r);
+    let id = gcall(c, LAYER_ANIM_ID, [a, 1])?;
+    let switched = rd32(c, r + T_SWITCH_SIDE) != 0;
+    let matches = id == if switched { ANIM_LEFT } else { ANIM_RIGHT };
+    let active = if left {
+        !right && matches
+    } else {
+        right && !matches
+    };
+    if !active {
+        return fade_out(c, r, LIT_FADE_ONE);
+    }
+    if seq_done(c, r)? {
+        let seq = layer_seq(c, r, 1)?;
+        wr32(c, seq.wrapping_add(SEQ_FADE), 0);
+        let ctrl = anim(c, r);
+        let owner = c.ld(r + T_EVENT_OWNER);
+        c.sd(ctrl.wrapping_add(CTRL_EVENT_OWNER), owner);
+        let out = if id == ANIM_LEFT {
+            ANIM_LEFT_OUT
+        } else {
+            ANIM_RIGHT_OUT
+        };
+        c.f[12] = MINUS_ONE;
+        let a = anim(c, r);
+        gcall(c, PLAY_ANIM, [a, out, 0])?;
+        clear_owner(c, r);
+    }
+    // Layer 0 also one-handed: step the blend towards 1 and copy it to layer 0's weight/target.
+    if layer_entry(c, r, 0)? == STATE_ONE {
+        let step_lit = lit(c, LIT_BLEND_STEP);
+        let step = rdf(c, r + T_TIME_SCALE) * step_lit;
+        let blend = rdf(c, r + T_BLEND);
+        let one = FpuF32::ONE;
+        let new = if (step + one).lt(blend) {
+            blend - step
+        } else if blend.lt(one - step) {
+            blend + step
+        } else {
+            one
+        };
+        wrf(c, r + T_BLEND, new);
+        let seq = layer_seq(c, r, 0)?;
+        let b = rdf(c, r + T_BLEND);
+        wrf(c, seq.wrapping_add(SEQ_WEIGHT), b);
+        wrf(c, seq.wrapping_add(SEQ_TARGET), b);
+    }
+    // Attack direction: the side vector, negated for the side's own animation.
+    let mut side = rdq(c, r + T_SIDE);
+    if matches {
+        side = negate(side);
+    }
+    wrq(c, r + T_ATTACK_DIR, side);
+    Ok(())
+}
+
+/// The input part: start the tweak animation for the held inputs unless layer 1 still plays an
+/// unfinished tweak (then 1 at once). Returns whether layer 1 plays a tweak afterwards.
+fn tweak_start(c: &mut Cpu, r: u32, left: bool, right: bool) -> R<u32> {
+    let id;
+    if left && right {
+        // Both inputs: busy while a one-handed tweak plays unfinished or "both" has not ended.
+        if layer_entry(c, r, 1)? == STATE_ONE && seq_flag(c, r, 0)? && !seq_flag(c, r, 1)? {
+            return Ok(1);
+        }
+        if layer_entry(c, r, 1)? == STATE_BOTH && !seq_flag(c, r, 1)? {
+            return Ok(1);
+        }
+        id = Some(ANIM_BOTH);
+    } else if left || right {
+        // One input: busy while "both" plays unfinished or a one-handed one has not ended.
+        if layer_entry(c, r, 1)? == STATE_BOTH && seq_flag(c, r, 0)? && !seq_flag(c, r, 1)? {
+            return Ok(1);
+        }
+        if layer_entry(c, r, 1)? == STATE_ONE && !seq_flag(c, r, 1)? {
+            return Ok(1);
+        }
+        let switched = rd32(c, r + T_SWITCH_SIDE) != 0;
+        let side = rdq(c, r + T_SIDE);
+        if left {
+            wrq(c, r + T_ATTACK_DIR, negate(side));
+            id = Some(if switched { ANIM_LEFT } else { ANIM_RIGHT });
+        } else {
+            wrq(c, r + T_ATTACK_DIR, side);
+            id = Some(if switched { ANIM_RIGHT } else { ANIM_LEFT });
+        }
+    } else {
+        id = None;
+    }
+    if let Some(id) = id {
+        play_stamped(c, r, id, 1)?;
+        clear_owner(c, r);
+        wr32(c, r + T_BLEND, 0);
+    }
+    if layer_entry(c, r, 1)? == STATE_BOTH {
+        return Ok(1);
+    }
+    Ok((layer_entry(c, r, 1)? == STATE_ONE) as u32)
+}
+
+/// `bool Rider_UpdateTweakLayerAnim(Rider* r, int left, int right)` (0x1163b0): drive the "tweak"
+/// (grab-style hand) animations on the animation layers from the two inputs: settle layer 1's
+/// "both hands" (state 3) and "one hand" (state 0xd) animations, then start the animation for
+/// the inputs held now. Returns whether layer 1 plays a tweak afterwards (or 1 at once while one
+/// is still busy).
+pub fn rider_update_tweak_layer_anim(c: &mut Cpu, r: u32, left: u64, right: u64) -> R<u32> {
+    let (left, right) = (left != 0, right != 0);
+    if layer_entry(c, r, 1)? == STATE_BOTH {
+        layer_both(c, r, left, right)?;
+    }
+    if layer_entry(c, r, 1)? == STATE_ONE {
+        layer_one(c, r, left, right)?;
+    }
+    tweak_start(c, r, left, right)
+}
+
+fn a_rider_update_tweak_layer_anim(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (r, left, right) = (arg(c, 0), arg64(c, 1), arg64(c, 2));
+    if let Ok(v) = rider_update_tweak_layer_anim(c, r, left, right) {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_BeginFrame. -------------------------------------------------------------------------
+
+/// `void Rider_BeginFrame(Rider* r)` (0x120f20): per-tick setup of a rider. Clears two counters;
+/// re-gathers the overlap list and finds the nearby lights on the rider's turn (frame counter
+/// modulo 3 against the AI index modulo 3), when the list's stamp differs from the world tree's,
+/// or while the camera control is in mode 3 or 1; in a scripted scene probes the ground; resets
+/// the model offset and the visited ids, updates the target speed, and advances the finish clock
+/// once the rider has finished.
+pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
+    wr32(c, r + COUNTER_3FC, 0);
+    wr32(c, r + COUNTER_AA4, 0);
+    let counter = gcall(c, AI_GET_FRAME_COUNTER, [0u32; 0])? as i32;
+    let index = rd32(c, r + AI_INDEX) as i32;
+    let gather = if counter.wrapping_rem(3) == index.wrapping_rem(3) {
+        true
+    } else {
+        let gp = c.g[GP][0] as u32;
+        let app = rd32(c, gp.wrapping_sub(GP_APP));
+        let list = rd32(c, r + OVERLAPS);
+        let module = rd32(c, app + APP_MODULE);
+        let list_stamp = rd32(c, list + LIST_STAMP);
+        let tree = rd32(c, module + MODULE_TREE);
+        let tree_stamp = rd32(c, tree + TREE_STAMP);
+        if list_stamp != tree_stamp {
+            true
+        } else {
+            let control = rd32(c, module + MODULE_CONTROL);
+            if gcall(c, IS_CONTROL_MODE3, [control])? != 0 {
+                true
+            } else {
+                rd32(c, control + CONTROL_MODE) ^ 1 == 0
+            }
+        }
+    };
+    if gather {
+        let list = rd32(c, r + OVERLAPS);
+        gcall(c, OVERLAP_LIST_GATHER_ALL, [list, r + BOUNDS])?;
+        gcall(c, FIND_NEARBY_LIGHTS, [r])?;
+    }
+    // A scripted scene: probe the ground.
+    if rd32(c, r + IN_NIS) != 0 {
+        let mut at = r + POSITION;
+        if rd32(c, r + PROBE_AT_BONE) != 0 {
+            let model = rd32(c, r + R_MODEL);
+            let bone = rd32(c, r + BOARD_ROOT_BONE);
+            let bones = rd32(c, model + MODEL_BONES);
+            at = bones.wrapping_add(bone << 5);
+        }
+        gcall(c, PROBE_GROUND, [r, at])?;
+    }
+    // Resets, then the target speed.
+    let q = c.bus.read128(DEFAULT_MODEL_OFFSET);
+    wr32(c, r + COUNTER_A30, 0);
+    c.bus.write128(r + MODEL_OFFSET, q);
+    wr32(c, r + VISITED_IDS, u32::MAX);
+    gcall(c, UPDATE_TARGET_SPEED, [r])?;
+    // The finish clock runs once the line is crossed.
+    let t = rdf(c, r + FINISH_TIME);
+    if FpuF32::ZERO.le(t) {
+        let step = lit(c, LIT_FINISH_STEP);
+        wrf(c, r + FINISH_TIME, t + step);
+    }
+    Ok(())
+}
+
+fn a_rider_begin_frame(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let res = rider_begin_frame(c, arg(c, 0));
+    done_void(c, ra, res);
+}
+
+// --- Rider_UpdateImpacts. ----------------------------------------------------------------------
+
+/// `void Rider_UpdateImpacts(Rider* r)` (0x1210b0): decays the impulse vector (VU0 `vmul` by
+/// 0.98) and the two impact accumulators, then puts the rider back on the course
+/// (`Rider_CheckResetPath(r, 0, 2)`) after a hard impact (`+0x3f0 > 4.5`), or, when riding (main
+/// state 1, or 2 with the handler in state 1), after a fall of more than 45 units in air modes 1
+/// and 3 or a second accumulator above 5. Always ends with the boost timers and the leg IK blend.
+pub fn rider_update_impacts(c: &mut Cpu, r: u32) -> R<()> {
+    let decay = VuF32(lit(c, LIT_IMPULSE_DECAY).0);
+    let q = rdq(c, r + IMPULSE);
+    wrq(
+        c,
+        r + IMPULSE,
+        [q[0] * decay, q[1] * decay, q[2] * decay, q[3] * decay],
+    );
+    let d1 = lit(c, LIT_ACCUM_DECAY);
+    let a1 = rdf(c, r + ACCUM) * d1;
+    let d2 = lit(c, LIT_ACCUM2_DECAY);
+    let a2 = rdf(c, r + ACCUM2) * d2;
+    wrf(c, r + ACCUM, a1);
+    wrf(c, r + ACCUM2, a2);
+    if FpuF32(0x4090_0000).lt(a1) {
+        gcall(c, CHECK_RESET_PATH, [r, 0, 2])?;
+    } else {
+        let riding = if gcall(c, GET_MAIN_STATE, [r])? == 1 {
+            true
+        } else if gcall(c, GET_MAIN_STATE, [r])? != 2 {
+            false
+        } else {
+            let owner = rd32(c, r + R_PAD);
+            rd32(c, owner + 0x30) == 1
+        };
+        if riding {
+            let air = rd32(c, r + AIR);
+            let mode = rd32(c, air + 0xac);
+            let mut reset = false;
+            if mode == 1 || mode == 3 {
+                let h0 = rdf(c, air + 0xa0);
+                let h1 = rdf(c, air + 0x98);
+                reset = FpuF32(0x4234_0000).lt(h1 - h0);
+            }
+            if !reset {
+                reset = FpuF32(0x40a0_0000).lt(rdf(c, r + ACCUM2));
+            }
+            if reset {
+                gcall(c, CHECK_RESET_PATH, [r, 0, 2])?;
+            }
+        }
+    }
+    gcall(c, UPDATE_BOOST_TIMERS, [r])?;
+    gcall(c, UPDATE_LEG_IK_BLEND, [r])?;
+    Ok(())
+}
+
+fn a_rider_update_impacts(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let res = rider_update_impacts(c, arg(c, 0));
+    done_void(c, ra, res);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0011_3f88,
+        a_rider_set_slew3_and4_targets,
+        "Rider_SetSlew3And4Targets",
+    ),
+    (
+        0x0011_4130,
+        a_rider_handle_boost_input,
+        "Rider_HandleBoostInput",
+    ),
+    (
+        0x0011_63b0,
+        a_rider_update_tweak_layer_anim,
+        "Rider_UpdateTweakLayerAnim",
+    ),
+    (0x0012_0f20, a_rider_begin_frame, "Rider_BeginFrame"),
+    (0x0012_10b0, a_rider_update_impacts, "Rider_UpdateImpacts"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, Rng, DATA};
+    use ssx3_ee_rt::cpu::sx;
+
+    const GATE: u32 = DATA + 0x6420;
+    const MAGIC: u32 = 0x5e07_0042;
+
+    // Fixture data lives in `DATA+0x10000..0x40000`.
+    const RIDER: u32 = DATA + 0x30000;
+    const CTRL: u32 = DATA + 0x31000;
+    const SEQS: u32 = DATA + 0x32000; // 0x100 a layer
+    const APP: u32 = DATA + 0x33000;
+    const MODULE: u32 = DATA + 0x33100;
+    const TREE: u32 = DATA + 0x33200;
+    const CONTROL: u32 = DATA + 0x33300;
+    const LIST: u32 = DATA + 0x33400;
+    const OWNER: u32 = DATA + 0x33500;
+    const AIRP: u32 = DATA + 0x33600;
+    const MODEL: u32 = DATA + 0x33700;
+    const BONES: u32 = DATA + 0x33800;
+    /// Scripts of the answering fakes: 0x100 bytes each (words 0..0x30 answers, `+0xf8` the
+    /// call counter).
+    const FX: u32 = DATA + 0x34000;
+    const RES: u32 = DATA + 0x37000;
+
+    const K_FRAME: u32 = 0;
+    const K_MODE3: u32 = 1;
+    const K_MAIN: u32 = 2;
+    const K_ENTRY: u32 = 3;
+    const K_ID: u32 = 4;
+    const K_TEST: u32 = 5;
+    const K_TEST2: u32 = 6;
+
+    fn answer(c: &mut Cpu, k: u32) -> u32 {
+        let base = FX + 0x100 * k;
+        let n = c.bus.read32(base + 0xf8);
+        c.bus.write32(base + 0xf8, n + 1);
+        c.bus.read32(base + 4 * n.min(0x2f))
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let v: u32 = $body;
+                    $c.g[V0][0] = sx(v);
+                    $c.pc = $c.g[RA][0] as u32;
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    // The fakes only answer; the oracle compares every call (target, a0-a3, f12, f13) itself.
+    gated_fakes! {
+        fake_frame s00 OVERRIDE_001298C8 f_001298c8__generated |c| { answer(c, K_FRAME) }
+        fake_mode3 s01 OVERRIDE_001448A8 f_001448a8__generated |c| { answer(c, K_MODE3) }
+        fake_gather s11 OVERRIDE_00332DB8 f_00332db8__generated |c| { let _ = c; 0 }
+        fake_lights s00 OVERRIDE_00122088 f_00122088__generated |c| { let _ = c; 0 }
+        fake_probe s00 OVERRIDE_001242B0 f_001242b0__generated |c| { let _ = c; 0 }
+        fake_target s00 OVERRIDE_0011B3F8 f_0011b3f8__generated |c| { let _ = c; 0 }
+        fake_reset s00 OVERRIDE_00116120 f_00116120__generated |c| { let _ = c; 0 }
+        fake_main s00 OVERRIDE_0011FE98 f_0011fe98__generated |c| { answer(c, K_MAIN) }
+        fake_timers s00 OVERRIDE_001200D0 f_001200d0__generated |c| { let _ = c; 0 }
+        fake_leg s00 OVERRIDE_00120D90 f_00120d90__generated |c| { let _ = c; 0 }
+        fake_cheat s09 OVERRIDE_002F6AC8 f_002f6ac8__generated |c| { let _ = c; 0 }
+        fake_inst s07 OVERRIDE_0028B180 f_0028b180__generated |c| { let _ = c; 0x0080_1230 }
+        fake_start s08 OVERRIDE_00298D90 f_00298d90__generated |c| { let _ = c; 0 }
+        fake_empty s08 OVERRIDE_00299368 f_00299368__generated |c| { let _ = c; 0 }
+        fake_stop s08 OVERRIDE_002992D8 f_002992d8__generated |c| { let _ = c; 0 }
+        fake_entry s10 OVERRIDE_00311AE8 f_00311ae8__generated |c| { answer(c, K_ENTRY) }
+        fake_seq s10 OVERRIDE_00311B20 f_00311b20__generated |c| {
+            SEQS + 0x100 * (c.g[A1][0] as u32 & 3)
+        }
+        fake_id s10 OVERRIDE_00312AA0 f_00312aa0__generated |c| { answer(c, K_ID) }
+        fake_play s10 OVERRIDE_003128E8 f_003128e8__generated |c| { let _ = c; 0 }
+        fake_fadeout s10 OVERRIDE_00311E88 f_00311e88__generated |c| { let _ = c; 0 }
+        fake_setw s10 OVERRIDE_00313A10 f_00313a10__generated |c| { let _ = c; 0 }
+        fake_test s01 OVERRIDE_001446A0 f_001446a0__generated |c| { answer(c, K_TEST) }
+        fake_test2 s01 OVERRIDE_001446B8 f_001446b8__generated |c| { answer(c, K_TEST2) }
+    }
+
+    fn setup_rider(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
+        let mut r = fakes::machine(c, seed, salt, 0);
+        elf_image(c);
+        arm(c);
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        for off in (0..0xb00).step_by(4) {
+            let w = r.next_u32();
+            c.bus.write32(RIDER + off, w);
+        }
+        c.g[A0][0] = sx(RIDER);
+        r
+    }
+
+    fn script(c: &mut Cpu, k: u32, r: &mut Rng, choices: &[u32]) {
+        for i in 0..0x30u32 {
+            let v = choices[(r.next_u32() as usize) % choices.len()];
+            c.bus.write32(FX + 0x100 * k + 4 * i, v);
+        }
+    }
+
+    fn store_v0(c: &mut Cpu) {
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(RES, v);
+    }
+
+    fn fl(r: &mut Rng, zero_pct: u32) -> u32 {
+        match r.next_u32() % 100 {
+            x if x < zero_pct => 0,
+            x if x < zero_pct + 20 => r.f32(0.01),
+            x if x < zero_pct + 40 => r.f32(1.0),
+            x if x < zero_pct + 45 => 1.0f32.to_bits(),
+            x if x < zero_pct + 50 => r.edge_f32(),
+            _ => r.f32(3.0),
+        }
+    }
+
+    fn old_slew(c: &mut Cpu) {
+        ssx3_ee::s00::f_00113f88__generated(c);
+    }
+    fn new_slew(c: &mut Cpu) {
+        a_rider_set_slew3_and_4_targets_wrap(c);
+    }
+    fn a_rider_set_slew3_and_4_targets_wrap(c: &mut Cpu) {
+        a_rider_set_slew3_and4_targets(c);
+    }
+
+    /// `Rider_SetSlew3And4Targets`. By seed: crouch and brake asked for (positive), zero,
+    /// negative or edge, the other slew still on (non-zero current) or settled (the two early
+    /// returns, the crouch zeroed while braking), the crouch distance above and below the floor,
+    /// the brake cleared while crouching, moving backward (dot product negative) or forward, the
+    /// brake settled or not with both lean signs (flip), the brake distance below, inside and
+    /// above the clamps (the `min(.., 1)`). Not reachable: none.
+    #[test]
+    fn rider_set_slew3_and4_targets_boundary() {
+        fakes::boundary_mapped(
+            old_slew,
+            new_slew,
+            2400,
+            &|c, seed| {
+                let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x113f88);
+                c.f[12] = fl(&mut r, 30);
+                c.f[13] = fl(&mut r, 30);
+                for off in [BRAKE_CUR, CROUCH_CUR, LEAN] {
+                    let v = fl(&mut r, 40);
+                    c.bus.write32(RIDER + off, v);
+                }
+                for k in 0..4 {
+                    let a = r.f32(20.0);
+                    let b = r.f32(1.0);
+                    c.bus.write32(RIDER + VEL + 4 * k, a);
+                    c.bus.write32(RIDER + GROUND_FORWARD + 4 * k, b);
+                }
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// Typed only: at 120 Hz the fixed per-tick step of the release paths is halved.
+    #[test]
+    fn rider_set_slew3_and4_targets_follows_the_rate() {
+        let run = |hz: u32| -> f32 {
+            let mut c = crate::difftest::fresh();
+            let _ = setup_rider(&mut c, 1, 0x5e07_0042_0000 ^ 0x113f89);
+            tick::set_for_test(&mut c, hz);
+            c.bus.write32(RIDER + BRAKE_CUR, 0.5f32.to_bits());
+            rider_set_slew3_and4_targets(
+                &mut c,
+                RIDER,
+                FpuF32::from_f32(1.0),
+                FpuF32::from_f32(0.0),
+            );
+            f32::from_bits(c.bus.read32(RIDER + BRAKE_STEP))
+        };
+        let (a, b) = (run(60), run(120));
+        assert!((a - 2.0 * b).abs() < 1e-6, "{a} vs {b}");
+    }
+
+    fn old_boost(c: &mut Cpu) {
+        ssx3_ee::s00::f_00114130__generated(c);
+    }
+    fn new_boost(c: &mut Cpu) {
+        a_rider_handle_boost_input(c);
+    }
+
+    /// `Rider_HandleBoostInput`. By seed: held or not, pressed or not (the cheat-code record,
+    /// the empty sound with an empty meter, the stop with a positive level), the meter empty,
+    /// below 1/3, between the thresholds and above 2/3 (levels 0.25, 0.625, 1), the level zero
+    /// (first tick: start sound) or running, the drain hold zero or not, the drain flag, the
+    /// count below and at 10 (the meter drains). Not reachable: none.
+    #[test]
+    fn rider_handle_boost_input_boundary() {
+        fakes::boundary_mapped(
+            old_boost,
+            new_boost,
+            1200,
+            &|c, seed| {
+                let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x114130);
+                c.bus.write32(RIDER + R_PAD, CTRL);
+                let meter = match r.next_u32() % 6 {
+                    0 => 0,
+                    1 => r.f32(0.3).abs_bits(),
+                    2 => 0.5f32.to_bits(),
+                    3 => 0.9f32.to_bits(),
+                    4 => 1.0f32.to_bits(),
+                    _ => (-0.5f32).to_bits(),
+                };
+                c.bus.write32(RIDER + BOOST_METER, meter);
+                let level = match r.next_u32() % 3 {
+                    0 => 0,
+                    1 => 0.25f32.to_bits(),
+                    _ => (-1.0f32).to_bits(),
+                };
+                c.bus.write32(RIDER + BOOST_LEVEL, level);
+                let hold = if r.next_u32() % 3 == 0 { r.f32(1.0) } else { 0 };
+                c.bus.write32(RIDER + BOOST_DRAIN_HOLD, hold);
+                let on = r.next_u32() % 3;
+                c.bus.write32(RIDER + BOOST_DRAIN_ON, on);
+                let count = (r.next_u32() % 14) as i32 - 2;
+                c.bus.write32(RIDER + BOOST_DRAIN_COUNT, count as u32);
+                let held = (r.next_u32() % 3 != 0) as i64;
+                let pressed = (r.next_u32() % 2) as i64;
+                c.g[A1][0] = held as u64;
+                c.g[A2][0] = pressed as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    trait AbsBits {
+        fn abs_bits(self) -> u32;
+    }
+    impl AbsBits for u32 {
+        fn abs_bits(self) -> u32 {
+            self & 0x7fff_ffff
+        }
+    }
+
+    fn old_tweak(c: &mut Cpu) {
+        ssx3_ee::s00::f_001163b0__generated(c);
+        store_v0(c);
+    }
+    fn new_tweak(c: &mut Cpu) {
+        a_rider_update_tweak_layer_anim(c);
+        store_v0(c);
+    }
+
+    /// `Rider_UpdateTweakLayerAnim`. By seed: left/right input every combination; the layer
+    /// entry answers from {3, 0xd, 0, 5} per call (the both-hands and one-hand settle paths,
+    /// the busy returns, the final result); the sequence-flag tests from {0, 1, 2} (done or not,
+    /// started or not); the animation id from {0x143, 0x144, 0x142, other} with the switch flag
+    /// both ways (matches, active or fading out, the out animation of each side); the weight
+    /// fade time zero or not (`SetWeightFade`); the blend around both edges of the step; the
+    /// side vector with zero and edge lanes (negated or not). Not reachable: none.
+    #[test]
+    fn rider_update_tweak_layer_anim_boundary() {
+        fakes::boundary_mapped(
+            old_tweak,
+            new_tweak,
+            4000,
+            &|c, seed| {
+                let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x1163b0);
+                c.bus.write32(RIDER + R_ANIM, CTRL);
+                let state_pick: &[u32] = if seed % 2 == 0 {
+                    &[3, 0xd, 0, 5, 3, 0xd]
+                } else {
+                    &[0xd, 3, 0xd, 0]
+                };
+                script(c, K_ENTRY, &mut r, state_pick);
+                script(c, K_ID, &mut r, &[0x143, 0x144, 0x143, 0x144, 0x142, 0x77]);
+                script(c, K_TEST, &mut r, &[0, 1, 1, 2]);
+                script(c, K_TEST2, &mut r, &[0, 1, 2, 1]);
+                for layer in 0..4u32 {
+                    for off in [SEQ_WEIGHT, SEQ_TARGET] {
+                        let v = r.f32(1.0);
+                        c.bus.write32(SEQS + 0x100 * layer + off, v);
+                    }
+                    let fade = if r.next_u32() % 3 == 0 { 0 } else { r.f32(2.0) };
+                    c.bus.write32(SEQS + 0x100 * layer + SEQ_FADE_TIME, fade);
+                }
+                let sw = r.next_u32() % 2;
+                c.bus.write32(RIDER + T_SWITCH_SIDE, sw);
+                let ts = if r.next_u32() % 4 == 0 { 0 } else { r.f32(3.0) };
+                c.bus.write32(RIDER + T_TIME_SCALE, ts);
+                let step = 0.0111f32 * f32::from_bits(ts);
+                let blend = match r.next_u32() % 5 {
+                    0 => (1.0 + step + 0.01).to_bits(),
+                    1 => (1.0 - step - 0.01).to_bits(),
+                    2 => 1.0f32.to_bits(),
+                    3 => 0,
+                    _ => r.f32(2.0),
+                };
+                c.bus.write32(RIDER + T_BLEND, blend);
+                for k in 0..4 {
+                    let w = match r.next_u32() % 5 {
+                        0 => 0,
+                        1 => r.edge_f32(),
+                        _ => r.f32(5.0),
+                    };
+                    c.bus.write32(RIDER + T_SIDE + 4 * k, w);
+                }
+                let lv = r.next_u32() % 2;
+                let rv = r.next_u32() % 2;
+                c.g[A1][0] = lv as u64;
+                c.g[A2][0] = rv as u64;
+                let owner = r.next_u32();
+                c.bus.write32(RIDER + T_EVENT_OWNER, owner);
+                c.bus.write32(RIDER + T_EVENT_OWNER + 4, owner ^ 0x55);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    fn old_begin(c: &mut Cpu) {
+        ssx3_ee::s00::f_00120f20__generated(c);
+    }
+    fn new_begin(c: &mut Cpu) {
+        a_rider_begin_frame(c);
+    }
+
+    /// `Rider_BeginFrame`. By seed: the frame counter (negative too) against the AI index modulo
+    /// 3 (the rider's turn or not), the list stamp equal to the tree's or not, the camera
+    /// control in mode 3, 1 or another (gather or not), the scripted scene on or off with the
+    /// probe at the position or at the board root bone, the finish time negative, zero or
+    /// positive (the clock). Not reachable: none.
+    #[test]
+    fn rider_begin_frame_boundary() {
+        fakes::boundary_mapped(
+            old_begin,
+            new_begin,
+            1600,
+            &|c, seed| {
+                let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x120f20);
+                let gp = c.g[GP][0] as u32;
+                c.bus.write32(gp - GP_APP, APP);
+                c.bus.write32(APP + APP_MODULE, MODULE);
+                c.bus.write32(MODULE + MODULE_TREE, TREE);
+                c.bus.write32(MODULE + MODULE_CONTROL, CONTROL);
+                c.bus.write32(RIDER + OVERLAPS, LIST);
+                let stamp = r.next_u32();
+                c.bus.write32(TREE + TREE_STAMP, stamp);
+                let ls = if r.next_u32() % 2 == 0 {
+                    stamp
+                } else {
+                    stamp ^ 1
+                };
+                c.bus.write32(LIST + LIST_STAMP, ls);
+                let mode = [0u32, 1, 3, 2][(r.next_u32() % 4) as usize];
+                c.bus.write32(CONTROL + CONTROL_MODE, mode);
+                script(
+                    c,
+                    K_FRAME,
+                    &mut r,
+                    &[0, 1, 2, 3, 4, 5, 7, u32::MAX, (-5i32) as u32],
+                );
+                script(c, K_MODE3, &mut r, &[0, 1]);
+                c.bus.write32(RIDER + AI_INDEX, r.next_u32() % 7);
+                let nis = r.next_u32() % 2;
+                c.bus.write32(RIDER + IN_NIS, nis);
+                c.bus.write32(RIDER + R_MODEL, MODEL);
+                c.bus.write32(MODEL + MODEL_BONES, BONES);
+                c.bus.write32(RIDER + BOARD_ROOT_BONE, r.next_u32() % 4);
+                let ft = [0u32, 0x8000_0000, 0x3f80_0000, 0xbf80_0000, r.f32(10.0)]
+                    [(r.next_u32() % 5) as usize];
+                c.bus.write32(RIDER + FINISH_TIME, ft);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    fn old_impacts(c: &mut Cpu) {
+        ssx3_ee::s00::f_001210b0__generated(c);
+    }
+    fn new_impacts(c: &mut Cpu) {
+        a_rider_update_impacts(c);
+    }
+
+    /// `Rider_UpdateImpacts`. By seed: the first accumulator around 4.5 / 0.956 (hard impact),
+    /// the main state 1, 2 (owner state 1 or not) or other (twice answered), the air mode 1, 3
+    /// or other, the fall height above and below 45, the second accumulator around 5 / 0.9783.
+    /// Not reachable: none.
+    #[test]
+    fn rider_update_impacts_boundary() {
+        fakes::boundary_mapped(
+            old_impacts,
+            new_impacts,
+            1600,
+            &|c, seed| {
+                let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x1210b0);
+                c.bus.write32(RIDER + R_PAD, OWNER);
+                c.bus.write32(RIDER + AIR, AIRP);
+                let o = r.next_u32() % 2;
+                c.bus.write32(OWNER + 0x30, o);
+                let mode = [1u32, 3, 0, 2][(r.next_u32() % 4) as usize];
+                c.bus.write32(AIRP + 0xac, mode);
+                let h0 = r.f32(100.0);
+                let drop = [44.0f32, 46.0, 10.0, 100.0][(r.next_u32() % 4) as usize];
+                c.bus.write32(AIRP + 0xa0, h0);
+                c.bus
+                    .write32(AIRP + 0x98, (f32::from_bits(h0) + drop).to_bits());
+                let a1 =
+                    [4.5f32 / 0.956 + 0.01, 4.4 / 0.956, 0.0, 2.0][(r.next_u32() % 4) as usize];
+                let a2 = [5.2f32 / 0.9783, 4.8 / 0.9783, 0.0, 1.0][(r.next_u32() % 4) as usize];
+                c.bus.write32(RIDER + ACCUM, a1.to_bits());
+                c.bus.write32(RIDER + ACCUM2, a2.to_bits());
+                script(c, K_MAIN, &mut r, &[1, 2, 0, 1, 2]);
+                for k in 0..4 {
+                    let v = r.f32(5.0);
+                    c.bus.write32(RIDER + IMPULSE + 4 * k, v);
+                }
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

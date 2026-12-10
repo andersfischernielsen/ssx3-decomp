@@ -1,0 +1,1629 @@
+//! `rider` (rider AI and physics), native (cluster n7, list `list-n7-ai-rider-16`):
+//! `Player_ApplyRumble` (0x125b18), `Rider_UpdateSphereTree` (0x106828), `Rider_TryAirReverse`
+//! (0x114db8), `Rider_GetTrickSkillFactor` (0x120038), `Rider_IsOnGround_Wrapper` (0x122cd0),
+//! `Player_UpdateRumble` (0x1278e8), `Rider_ToggleStance` (0x115168), `Rider_GetCharacter`
+//! (0x123128), `Rider_GetPlayerCharacterInfo` (0x123168), `Rider_BuildLightSet` (0x1220d8) and
+//! `Player_SaveState` (0x128660).
+//!
+//! The riders, the player, the pad and the light set stay in guest RAM at their layout (other
+//! areas still read them), through the named offsets below. Every intermediate vector, scalar and
+//! the buffers the old bodies kept in their frames are Rust values; the buffers a register-level
+//! callee fills (the sine/cosine pair, the hips position and the light direction temporary) live
+//! in a small scratch frame below `sp` (`framed`), as large as the old frame gave the callee.
+//!
+//! Calls into code that is still register-level (the back end, the pad, the animation controller,
+//! the irradiance library, the air predictor, this unit's own functions) are `gcall`/`gvcall`s by
+//! address; every argument register the old body leaves set for a callee that reads it is passed.
+//!
+//! Floats: FPU code goes through [`FpuF32`], the VU0 macro code (dot products, normalisation,
+//! cross products, the quaternion rotation) through [`VuF32`], in the old operation order. The
+//! `.lit4` constants are read through `gp` as the old bodies do.
+//!
+//! Not reproduced on purpose: cycle charges, the old frames and callee-saved register saves,
+//! VU0/FPU register leftovers, event delivery in the old copy loops, stale argument registers
+//! for callees that do not read them. `f12` is left as the old bodies leave it at each call
+//! (untouched unless they set it). Kernel services: none.
+
+use crate::abi::{arg, arg64, set_ret};
+use crate::call::{gcall, gvcall, Unwound};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `PadDevice_StopActuators(pad)`.
+const PAD_STOP_ACTUATORS: u32 = 0x0032_6cf0;
+/// `Player_ApplyRumble(rumble, pad, active)`.
+const PLAYER_APPLY_RUMBLE: u32 = 0x0012_5b18;
+/// `RiderSphereTree_UpdateFromBones(tree)`.
+const SPHERE_TREE_UPDATE: u32 = 0x0032_9ae0;
+/// `Rider_IsOnGround(rider)`.
+const RIDER_IS_ON_GROUND: u32 = 0x0012_31a8;
+/// `RiderBase_SaveState(player, stream)`.
+const RIDER_BASE_SAVE_STATE: u32 = 0x0011_1ac0;
+/// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, id)`.
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+/// `BECharInt_GetAttrib2Factor(iface, aiIndex, statsIndex)` (float in `f0`).
+const BE_GET_ATTRIB2_FACTOR: u32 = 0x0014_9690;
+/// `BENewPlayerInt_GetRiderCharID(iface, aiIndex)`, `_GetAltCharacter(iface, aiIndex)`,
+/// `_GetVibration(iface, padId)`.
+const BE_GET_RIDER_CHAR_ID: u32 = 0x0014_7398;
+const BE_GET_ALT_CHARACTER: u32 = 0x0014_7410;
+const BE_GET_VIBRATION: u32 = 0x0014_74e8;
+/// `Rider_BuildWorldMatrix(rider)`, `Rider_ToggleStance(rider)`,
+/// `AirPredictor_Prime(predictor, position, ground)` (`f12` = time).
+const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
+const RIDER_TOGGLE_STANCE: u32 = 0x0011_5168;
+const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
+/// `AnimController_RotateRoots(ctrl)` (`f12` = angle), `Math_SinCos(&sin, &cos)` (`f12` = angle).
+const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
+const MATH_SIN_COS: u32 = 0x0031_be50;
+/// `Rider_GetHipsPosition(out, rider)`.
+const RIDER_GET_HIPS_POSITION: u32 = 0x0011_ff48;
+/// The irradiance library and the world painter.
+const IRRADIANCE_CLEAR: u32 = 0x0038_9260;
+const WORLD_PAINTER_GET_VIEW_IRRADIANCE: u32 = 0x002e_dfb8;
+const WORLD_PAINTER_GET_LIGHTING30: u32 = 0x002e_efa8;
+const IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT: u32 = 0x0038_9cb8;
+const IRRADIANCE_ADD_DYNAMIC_LIGHT: u32 = 0x0038_a6a8;
+const VEC3_ADD_TO: u32 = 0x0038_9558;
+const IRRADIANCE_ADD_DIRECTIONAL: u32 = 0x0038_9520;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+/// The pad's vtable slots (`{ i16 delta; i16; fn }`, 8 bytes each): `+0x18` the status query,
+/// `+0x20` the motor setter `(this, motor)` with `f12` the level.
+const PAD_SLOT_STATUS: u32 = 3;
+const PAD_SLOT_MOTOR: u32 = 4;
+/// The player: its rider, its pad, and the rumble state (two floats: heavy and light level).
+const PL_RIDER: u32 = 0x18;
+const PL_PAD: u32 = 0xdf4;
+const PL_RUMBLE: u32 = 0xdfc;
+/// The rider's vtable (`+0x6c0`), slot 7 (`+0x38`): the AI / view index getter.
+const R_VTABLE: u32 = 0x6c0;
+const AI_INDEX_SLOT: u32 = 7;
+/// The rider's AI index (`+0x86c`) and stats index (`+0xb34`).
+const R_AI_INDEX: u32 = 0x86c;
+const R_STATS_INDEX: u32 = 0xb34;
+/// The rider's collision sphere tree.
+const R_SPHERE_TREE: u32 = 0xaa0;
+
+/// The air reverse: position, orientation quaternion, velocity, up, ground point, character,
+/// pivot bone index and the air predictor.
+const R_POS: u32 = 0x110;
+const R_ROT: u32 = 0x120;
+const R_VEL: u32 = 0x170;
+const R_UP: u32 = 0x180;
+const R_GROUND: u32 = 0x1e0;
+const R_CHARACTER: u32 = 0x780;
+const R_PIVOT_BONE: u32 = 0x89c;
+const R_PREDICTOR: u32 = 0x788;
+/// Predictor: surface index, landing normal and point, state (1 or 3: a landing ahead).
+const PRED_SURFACE: u32 = 0x90;
+const PRED_NORMAL: u32 = 0x10;
+const PRED_POINT: u32 = 0x20;
+const PRED_STATE: u32 = 0xac;
+/// The world: `*(gp - 0x848)`; its game at `+0x84`; the game's surface table at `+0x44`
+/// (`0xb0` bytes per surface, a plane pointer at `+0x44` of an entry).
+const GP_WORLD: u32 = 0x848;
+const WORLD_GAME: u32 = 0x84;
+const GAME_SURFACES: u32 = 0x44;
+const SURFACE_SIZE: u32 = 0xb0;
+const SURFACE_PLANE: u32 = 0x44;
+/// The surface whose landing plane is the rider's own.
+const SURFACE_OWN_PLANE: u32 = 0x12;
+/// Character: bone table pointer and the per-axis scales (`x`, `y`, `z`, `w`).
+const CH_BONES: u32 = 0x24;
+const CH_SCALE_X: u32 = 0x140;
+const CH_SCALE_Y: u32 = 0x144;
+const CH_SCALE_Z: u32 = 0x148;
+const CH_SCALE_W: u32 = 0x14c;
+/// `.lit4` through `gp`: the velocity-into-ground limit (277.8), the along-plane limit (0.9),
+/// the prime time (3333.3); the reverse limit (`-0.0`) and the zero origin in the data.
+const LIT_VEL_LIMIT: u32 = 0x7b94;
+const LIT_HEIGHT_LIMIT: u32 = 0x7b90;
+const LIT_PRIME_TIME: u32 = 0x7b8c;
+const REVERSE_LIMIT: u32 = 0x004a_0ea8;
+const ORIGIN: u32 = 0x004f_f130;
+
+/// The stance change: flag, animation controller, the two mirrored direction quadwords and the
+/// negated floats and the last one.
+const R_STANCE_FLAG: u32 = 0x320;
+const R_STANCE_ANIM: u32 = 0x784;
+const R_DIR_A: u32 = 0x3a0;
+const R_DIR_B: u32 = 0x3b0;
+const NEGATED: [u32; 9] = [
+    0x1f0, 0x1f8, 0x214, 0x21c, 0x208, 0x210, 0x1fc, 0x204, 0x280,
+];
+const NEGATED_LAST: u32 = 0x288;
+/// Animation controller: stance copy, root translation and root rotation quaternion.
+const ANIM_STANCE: u32 = 0x18;
+const ANIM_ROOT_POS: u32 = 0x30;
+const ANIM_ROOT_ROT: u32 = 0x40;
+/// `.lit4`: the half turn pi and the switch-stance root angle; the rotation axis in the data.
+const LIT_PI: u32 = 0x7b88;
+const LIT_HALF_ANGLE: u32 = 0x7b84;
+const ROOT_AXIS: u32 = 0x004f_f160;
+
+/// The light set: the handler, the eight dynamic light pointers, the irradiance, the handler's
+/// directional block (`{x, y, z, n}`, `n` points of 12 bytes at `+0x10`, `n` directions of 16
+/// bytes at `+0x50`).
+const R_HANDLER: u32 = 0x77c;
+const R_DYNAMIC_LIGHTS: u32 = 0x794;
+const R_LIGHTS: u32 = 0x7c0;
+const HANDLER_LIGHTS: u32 = 0xd30;
+const BLOCK_COUNT: u32 = 0xc;
+const BLOCK_POINTS: u32 = 0x10;
+const BLOCK_DIRECTIONS: u32 = 0x50;
+
+/// Four VU lanes (x, y, z, w), as stored in a quadword.
+type V4 = [VuF32; 4];
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+/// A `gp`-relative word (`gp - off`).
+fn gp_word(c: &mut Cpu, off: u32) -> u32 {
+    let gp = c.g[GP][0] as u32;
+    rd32(c, gp.wrapping_sub(off))
+}
+
+/// A `.lit4` constant at `gp - off`.
+fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
+    FpuF32(gp_word(c, off))
+}
+
+/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
+fn rdq(c: &mut Cpu, a: u32) -> V4 {
+    let q = c.bus.read128(a & !15);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+/// `sq` / `sqc2`.
+fn wrq(c: &mut Cpu, a: u32, v: V4) {
+    let q =
+        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
+    c.bus.write128(a & !15, q);
+}
+
+/// `vsub.xyzw`.
+fn vsub(a: V4, b: V4) -> V4 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+/// `vadd.xyzw`.
+fn vadd(a: V4, b: V4) -> V4 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+}
+
+/// `vmulx.xyzw`: every lane times a scalar.
+fn vscale(a: V4, s: VuF32) -> V4 {
+    [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
+}
+
+/// The four-lane dot product the old body builds in `vf4.x`: `vmul`, then `adda.x` (lane x plus
+/// lane y), `madda.x` and `madd.x` with `vf6.x = 1` (plus lane z, plus lane w).
+fn vdot(a: V4, b: V4) -> VuF32 {
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::madd(acc, VuF32::ONE, p[3])
+}
+
+/// `a * rsqrt(dot(a, a))`: `rsqrt` (Q = `vf0.w / sqrt(x)`) then `vmul` by Q on all four lanes.
+fn vnormalize(a: V4) -> V4 {
+    let q = VuF32::rsqrt(VuF32::ONE, vdot(a, a));
+    vscale(a, q)
+}
+
+/// `opmula` then `opmsub` (`vf4 = a`, `vf5 = b`): the cross product `a x b` (xyz).
+fn vcross(a: V4, b: V4) -> V4 {
+    let acc = [a[1] * b[2], a[2] * b[0], a[0] * b[1]];
+    [
+        VuF32::msub(acc[0], b[1], a[2]),
+        VuF32::msub(acc[1], b[2], a[0]),
+        VuF32::msub(acc[2], b[0], a[1]),
+        VuF32::ZERO,
+    ]
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
+/// reads and fills); the callee's own frame lies below it and `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+/// `rider->GetAIIndex()`: slot 7 of the vtable at `+0x6c0` (the base is also passed in `a1`).
+fn ai_index(c: &mut Cpu, rider: u32) -> R<u32> {
+    let base = rider.wrapping_add(R_VTABLE);
+    gvcall(c, base, 0, AI_INDEX_SLOT, &[base])
+}
+
+/// `BELibrary_GetInterface(BELibrary_GetInstance(), id)`.
+fn be_interface(c: &mut Cpu, id: u32) -> R<u32> {
+    let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
+    gcall(c, BE_GET_INTERFACE, [lib, id])
+}
+
+// --- Player_ApplyRumble. -----------------------------------------------------------------------
+
+/// `void Player_ApplyRumble(Rumble* r /*a0*/, Pad* pad /*a1*/, long active /*a2*/)` (0x125b18):
+/// `r` is two floats (heavy, light level). Inactive: both cleared and the pad's motors stopped.
+/// Active: the heavy level decays (`x * k - drop`, floored at zero), the light level decays
+/// (`x * k`), and when the pad answers 2 from its slot `+0x18` the two motors are set through slot
+/// `+0x20`: motor `m` to `max(max((light - b) * s, (heavy - a) / d), 0)` with (a, b) = (2, 0.5)
+/// for motor 0 and (100, 70) for motor 1.
+pub fn player_apply_rumble(c: &mut Cpu, r: u32, pad: u32, active: bool) -> R<()> {
+    if !active {
+        wr32(c, r, 0);
+        wr32(c, r.wrapping_add(4), 0);
+        gcall(c, PAD_STOP_ACTUATORS, [pad])?;
+        return Ok(());
+    }
+    // The decays.
+    let heavy = rdf(c, r);
+    let k = lit(c, 0x7860);
+    let drop = lit(c, 0x785c);
+    let decayed = heavy * k - drop;
+    let new_heavy = if FpuF32::ZERO.le(decayed) {
+        decayed
+    } else {
+        FpuF32::ZERO
+    };
+    let light = rdf(c, r.wrapping_add(4));
+    let k = lit(c, 0x7858);
+    wr32(c, r, new_heavy.0);
+    wr32(c, r.wrapping_add(4), (light * k).0);
+
+    // The pad answers 2 when it has rumble motors.
+    if gvcall(c, pad, 0, PAD_SLOT_STATUS, &[pad])? != 2 {
+        return Ok(());
+    }
+    // Motor 0 and motor 1: (heavy - a) / d against (light - b) * s, floored at zero.
+    for (motor, (a, b, d_off, s_off)) in [
+        (0u32, (0x4000_0000u32, 0x3f00_0000u32, 0x7854u32, 0x7850u32)),
+        (1, (0x42c8_0000, 0x428c_0000, 0x784c, 0x7848)),
+    ] {
+        let heavy = rdf(c, r);
+        let light = rdf(c, r.wrapping_add(4));
+        let d = lit(c, d_off);
+        let s = lit(c, s_off);
+        let from_heavy = (heavy - FpuF32(a)).div(d);
+        let level = ((light - FpuF32(b)) * s).max(from_heavy).max(FpuF32::ZERO);
+        c.f[12] = level.0;
+        gvcall(c, pad, 0, PAD_SLOT_MOTOR, &[motor])?;
+    }
+    Ok(())
+}
+
+fn a_player_apply_rumble(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (r, pad, active) = (arg(c, 0), arg(c, 1), arg64(c, 2) != 0);
+    if player_apply_rumble(c, r, pad, active).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_UpdateSphereTree. -------------------------------------------------------------------
+
+/// `void Rider_UpdateSphereTree(Rider* rider)` (0x106828): move the collision spheres onto the
+/// bones: `RiderSphereTree_UpdateFromBones(rider->sphereTree)`. The other argument registers go
+/// on unchanged, and so does the result.
+pub fn rider_update_sphere_tree(c: &mut Cpu, args: [u32; 4]) -> R<u32> {
+    let tree = rd32(c, args[0].wrapping_add(R_SPHERE_TREE));
+    gcall(c, SPHERE_TREE_UPDATE, [tree, args[1], args[2], args[3]])
+}
+
+fn a_rider_update_sphere_tree(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let args = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
+    if rider_update_sphere_tree(c, args).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_TryAirReverse. ----------------------------------------------------------------------
+
+/// `bool Rider_TryAirReverse(Rider* rider)` (0x114db8): in the air with a landing predicted
+/// (predictor state 1 or 3), check the rider is above the landing plane (`up . A >= 0`), moving
+/// into the ground slowly enough (`vel . ground <= 277.8`) and along the plane (`vel . A <= 0.9`),
+/// and that the velocity and the plane's second axis, flattened against `A` and normalised,
+/// oppose each other (`n1 . n2 <= -0.0`). Then flip: the pivot bone, scaled by the character's
+/// scale and taken from the origin (z cleared), doubled, rotated by the orientation quaternion
+/// and added to the position; rebuild the world matrix, toggle the stance and re-prime the air
+/// predictor. `A` is the rider's up (its own plane: surface 0x12 or a plane pointer in the
+/// table) or the predictor's landing point.
+pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
+    let pred = rd32(c, rider.wrapping_add(R_PREDICTOR));
+    let state = rd32(c, pred.wrapping_add(PRED_STATE));
+    if state != 1 && state != 3 {
+        return Ok(false);
+    }
+
+    // The plane: `a` (the direction the rider must be above) and `b` (its second axis).
+    let world = gp_word(c, GP_WORLD);
+    let surface = rd32(c, pred.wrapping_add(PRED_SURFACE));
+    let game = rd32(c, world.wrapping_add(WORLD_GAME));
+    let up = rdq(c, rider.wrapping_add(R_UP));
+    let table = rd32(c, game.wrapping_add(GAME_SURFACES));
+    let entry = table.wrapping_add(surface.wrapping_mul(SURFACE_SIZE));
+    let own_plane = if surface == SURFACE_OWN_PLANE {
+        true
+    } else {
+        rd32(c, entry.wrapping_add(SURFACE_PLANE)) != 0
+    };
+    let (a, b) = if own_plane {
+        (up, rdq(c, rider.wrapping_add(R_GROUND)))
+    } else {
+        (
+            rdq(c, pred.wrapping_add(PRED_POINT)),
+            rdq(c, pred.wrapping_add(PRED_NORMAL)),
+        )
+    };
+
+    // Above the plane ...
+    if FpuF32(vdot(up, a).0).lt(FpuF32::ZERO) {
+        return Ok(false);
+    }
+    // ... moving into the ground slowly enough ...
+    let vel = rdq(c, rider.wrapping_add(R_VEL));
+    let ground = rdq(c, rider.wrapping_add(R_GROUND));
+    let limit = lit(c, LIT_VEL_LIMIT);
+    if limit.lt(FpuF32(vdot(vel, ground).0)) {
+        return Ok(false);
+    }
+    // ... and along the plane's own direction.
+    let limit = lit(c, LIT_HEIGHT_LIMIT);
+    let along = vdot(vel, a);
+    if limit.lt(FpuF32(along.0)) {
+        return Ok(false);
+    }
+
+    // The velocity and the second axis without their components along `a`, normalised.
+    let n1 = vnormalize(vsub(vel, vscale(a, along)));
+    let along_b = vdot(b, a);
+    let n2 = vnormalize(vsub(b, vscale(a, along_b)));
+    let limit = FpuF32(rd32(c, REVERSE_LIMIT));
+    if limit.lt(FpuF32(vdot(n1, n2).0)) {
+        return Ok(false);
+    }
+
+    // The flip: the pivot bone scaled by the character's scale, relative to the origin (z
+    // cleared), doubled and rotated by the orientation.
+    let ch = rd32(c, rider.wrapping_add(R_CHARACTER));
+    let bone_index = rd32(c, rider.wrapping_add(R_PIVOT_BONE));
+    let bones = rd32(c, ch.wrapping_add(CH_BONES));
+    let bone = (bone_index << 4).wrapping_add(bones);
+    let scale_w = rdf(c, ch.wrapping_add(CH_SCALE_W));
+    let scale_x = rdf(c, ch.wrapping_add(CH_SCALE_X));
+    let bw = rdf(c, bone.wrapping_add(0xc));
+    let bx = rdf(c, bone);
+    let bw = bw * scale_w;
+    let scale_y = rdf(c, ch.wrapping_add(CH_SCALE_Y));
+    let bx = bx * scale_x;
+    let by = rdf(c, bone.wrapping_add(4));
+    let scale_z = rdf(c, ch.wrapping_add(CH_SCALE_Z));
+    let bz = rdf(c, bone.wrapping_add(8));
+    let by = by * scale_y;
+    let bz = bz * scale_z;
+    let scaled = [VuF32(bx.0), VuF32(by.0), VuF32(bz.0), VuF32(bw.0)];
+    let origin = rdq(c, ORIGIN);
+    let mut rel = vsub(scaled, origin);
+    rel[2] = VuF32::ZERO;
+    let two = vscale(rel, VuF32(0x4000_0000));
+
+    // Rotate by the orientation quaternion (VU0 macro sequence): `v + q.w * 2 * (q x v) + 2 *
+    // (q x (q x v))`, each step a rounded multiply-add.
+    let q = rdq(c, rider.wrapping_add(R_ROT));
+    let v6 = vcross(q, two);
+    let v7 = vcross(q, v6);
+    let mut rotated = [VuF32::ZERO; 4];
+    for k in 0..3 {
+        let acc = two[k] * VuF32::ONE;
+        let acc = VuF32::madd(acc, v6[k], q[3]);
+        let acc = VuF32::madd(acc, v6[k], q[3]);
+        let acc = VuF32::madd(acc, v7[k], VuF32::ONE);
+        rotated[k] = VuF32::madd(acc, v7[k], VuF32::ONE);
+    }
+    let pos = rdq(c, rider.wrapping_add(R_POS));
+    wrq(c, rider.wrapping_add(R_POS), vadd(pos, rotated));
+
+    // The registers the old body leaves for its callees: `a1` the bone table, `a2` 0x12, `a3`
+    // the low word of the up quadword.
+    let extra = [bones, SURFACE_OWN_PLANE, up[0].0];
+    gcall(
+        c,
+        RIDER_BUILD_WORLD_MATRIX,
+        [rider, extra[0], extra[1], extra[2]],
+    )?;
+    gcall(
+        c,
+        RIDER_TOGGLE_STANCE,
+        [rider, extra[0], extra[1], extra[2]],
+    )?;
+    let pred = rd32(c, rider.wrapping_add(R_PREDICTOR));
+    c.f[12] = lit(c, LIT_PRIME_TIME).0;
+    gcall(
+        c,
+        AIR_PREDICTOR_PRIME,
+        [
+            pred,
+            rider.wrapping_add(R_POS),
+            rider.wrapping_add(R_GROUND),
+            extra[2],
+        ],
+    )?;
+    Ok(true)
+}
+
+fn a_rider_try_air_reverse(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(r) = rider_try_air_reverse(c, arg(c, 0)) {
+        set_ret(c, r as u32);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_GetTrickSkillFactor. ----------------------------------------------------------------
+
+/// `float Rider_GetTrickSkillFactor(Rider* rider)` (0x120038): `1 + 0.2999 * attribute`, the
+/// attribute from the back end's character interface
+/// (`BECharInt_GetAttrib2Factor(iface 3, aiIndex, statsIndex)`).
+pub fn rider_get_trick_skill_factor(c: &mut Cpu, rider: u32) -> R<FpuF32> {
+    let iface = be_interface(c, 3)?;
+    let stats = rd32(c, rider.wrapping_add(R_STATS_INDEX));
+    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    gcall(c, BE_GET_ATTRIB2_FACTOR, [iface, ai, stats])?;
+    let attrib = FpuF32(c.f[0]);
+    let scale = lit(c, 0x7960);
+    Ok(attrib * scale + FpuF32::ONE)
+}
+
+fn a_rider_get_trick_skill_factor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(f) = rider_get_trick_skill_factor(c, arg(c, 0)) {
+        c.f[0] = f.0;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_IsOnGround_Wrapper. -----------------------------------------------------------------
+
+/// `bool Rider_IsOnGround_Wrapper(Rider* rider)` (0x122cd0): forwards to `Rider_IsOnGround`
+/// with the registers as they came, and answers what it answers.
+pub fn rider_is_on_ground_wrapper(c: &mut Cpu, args: [u32; 4]) -> R<u32> {
+    gcall(c, RIDER_IS_ON_GROUND, args)
+}
+
+fn a_rider_is_on_ground_wrapper(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let args = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
+    if rider_is_on_ground_wrapper(c, args).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Player_UpdateRumble. ----------------------------------------------------------------------
+
+/// `void Player_UpdateRumble(Player* player)` (0x1278e8): with a pad (`+0xdf4`), ask the back end
+/// whether the pad's player has vibration on (`BENewPlayerInt_GetVibration(iface 1, padId)`, the
+/// pad id from the rider's slot-7 getter); the flag passed on is 0 without vibration, and with it
+/// `!(setting != 0 && setting < 10)` for the setting word behind `world->game->+0x28`. Then
+/// `Player_ApplyRumble(&player->rumble, pad, flag)`.
+pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
+    let pad = rd32(c, player.wrapping_add(PL_PAD));
+    if pad == 0 {
+        return Ok(());
+    }
+    let iface = be_interface(c, 1)?;
+    // `rider->input.GetPadId()`: slot 7 of the vtable at rider + 0x6c0, `a1` = the delta.
+    let rider = rd32(c, player.wrapping_add(PL_RIDER));
+    let base = rider.wrapping_add(R_VTABLE);
+    let vt = rd32(c, base);
+    let delta = c.lh(vt.wrapping_add(AI_INDEX_SLOT * 8)) as u32;
+    let method = rd32(c, vt.wrapping_add(AI_INDEX_SLOT * 8 + 4));
+    let pad_id = gcall(c, method, [base.wrapping_add(delta), delta])?;
+    let vibration = gcall(c, BE_GET_VIBRATION, [iface, pad_id])? != 0;
+    let world = gp_word(c, GP_WORLD);
+    let mut flag = 0u32;
+    if vibration {
+        let game = rd32(c, world.wrapping_add(WORLD_GAME));
+        let p = rd32(c, game.wrapping_add(0x28));
+        let setting = rd32(c, p) as i32;
+        let low = setting != 0 && setting < 10;
+        flag = (!low) as u32;
+    }
+    let pad = rd32(c, player.wrapping_add(PL_PAD));
+    gcall(
+        c,
+        PLAYER_APPLY_RUMBLE,
+        [player.wrapping_add(PL_RUMBLE), pad, flag],
+    )?;
+    Ok(())
+}
+
+fn a_player_update_rumble(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if player_update_rumble(c, arg(c, 0)).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_ToggleStance. -----------------------------------------------------------------------
+
+/// `Math_SinCos(angle)` through its out pointers: `(sin, cos)` bits, `f12` = the angle.
+fn sin_cos(c: &mut Cpu, angle: u32) -> R<(u32, u32)> {
+    c.f[12] = angle;
+    framed(c, 0x10, |c, buf| {
+        gcall(c, MATH_SIN_COS, [buf, buf.wrapping_add(4)])?;
+        let sin = rd32(c, buf);
+        let cos = rd32(c, buf.wrapping_add(4));
+        Ok((sin, cos))
+    })
+}
+
+/// `void Rider_ToggleStance(Rider* rider)` (0x115168): flip the stance flag (`+0x320`), rotate the
+/// animation roots by a half turn (`AnimController_RotateRoots(ctrl)`, `f12` = pi), reset the root
+/// transform (zero translation, the rotation `{axis * sin, cos}` about the root axis by pi/2 for
+/// the switch stance or by -0 otherwise), copy the stance to the controller (`+0x18`), and mirror
+/// the rider's direction quadwords (times -1 on VU0) and the lateral floats (sign flipped).
+pub fn rider_toggle_stance(c: &mut Cpu, rider: u32) -> R<()> {
+    c.f[12] = lit(c, LIT_PI).0;
+    let flag = rd32(c, rider.wrapping_add(R_STANCE_FLAG)) ^ 1;
+    let ctrl = rd32(c, rider.wrapping_add(R_STANCE_ANIM));
+    wr32(c, rider.wrapping_add(R_STANCE_FLAG), flag);
+    gcall(c, ANIM_ROTATE_ROOTS, [ctrl])?;
+
+    // The root transform.
+    let switch = rd32(c, rider.wrapping_add(R_STANCE_FLAG)) != 0;
+    let ctrl = rd32(c, rider.wrapping_add(R_STANCE_ANIM));
+    let angle = if switch {
+        lit(c, LIT_HALF_ANGLE).0
+    } else {
+        // `clear f12; neg.s f12`: minus zero.
+        0x8000_0000
+    };
+    let origin = rdq(c, ORIGIN);
+    wrq(c, ctrl.wrapping_add(ANIM_ROOT_POS), origin);
+    let (sin, cos) = sin_cos(c, angle)?;
+    let sin = FpuF32(sin);
+    let ax = rdf(c, ROOT_AXIS);
+    let ay = rdf(c, ROOT_AXIS + 4);
+    let az = rdf(c, ROOT_AXIS + 8);
+    let quat = [
+        VuF32((sin * ax).0),
+        VuF32((sin * ay).0),
+        VuF32((sin * az).0),
+        VuF32(cos),
+    ];
+    wrq(c, ctrl.wrapping_add(ANIM_ROOT_ROT), quat);
+
+    // The stance copy and the mirrored state.
+    let flag = rd32(c, rider.wrapping_add(R_STANCE_FLAG));
+    let ctrl = rd32(c, rider.wrapping_add(R_STANCE_ANIM));
+    wr32(c, ctrl.wrapping_add(ANIM_STANCE), flag);
+    let minus_one = VuF32(0xbf80_0000);
+    for off in [R_DIR_A, R_DIR_B] {
+        let q = rdq(c, rider.wrapping_add(off));
+        wrq(c, rider.wrapping_add(off), vscale(q, minus_one));
+    }
+    for off in NEGATED.into_iter().chain([NEGATED_LAST]) {
+        let v = rdf(c, rider.wrapping_add(off));
+        wr32(c, rider.wrapping_add(off), (-v).0);
+    }
+    Ok(())
+}
+
+fn a_rider_toggle_stance(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if rider_toggle_stance(c, arg(c, 0)).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_GetCharacter / Rider_GetPlayerCharacterInfo. ----------------------------------------
+
+/// `int Rider_GetCharacter(Rider* rider)` (0x123128):
+/// `BENewPlayerInt_GetRiderCharID(BELibrary_GetInterface(.., 1), rider->aiIndex)`.
+pub fn rider_get_character(c: &mut Cpu, rider: u32) -> R<u32> {
+    let iface = be_interface(c, 1)?;
+    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    gcall(c, BE_GET_RIDER_CHAR_ID, [iface, ai])
+}
+
+/// `int Rider_GetPlayerCharacterInfo(Rider* rider)` (0x123168): the alternate-character byte of
+/// the rider's slot, `BENewPlayerInt_GetAltCharacter(iface 1, rider->aiIndex)`.
+pub fn rider_get_player_character_info(c: &mut Cpu, rider: u32) -> R<u32> {
+    let iface = be_interface(c, 1)?;
+    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    gcall(c, BE_GET_ALT_CHARACTER, [iface, ai])
+}
+
+fn a_rider_get_character(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if rider_get_character(c, arg(c, 0)).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_rider_get_player_character_info(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if rider_get_player_character_info(c, arg(c, 0)).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_BuildLightSet. ----------------------------------------------------------------------
+
+/// Copy three words (`lwc1`/`swc1`: exact bits) from `src` to `dst`.
+fn copy3(c: &mut Cpu, src: u32, dst: u32) {
+    for k in 0..3 {
+        let w = rd32(c, src.wrapping_add(4 * k));
+        wr32(c, dst.wrapping_add(4 * k), w);
+    }
+}
+
+/// `void Rider_BuildLightSet(Rider* rider)` (0x1220d8): rebuild the irradiance at `+0x7c0`: clear
+/// it, copy the view's ambient set (`WorldPainter_GetViewIrradiance(index)`, 0xa0 bytes), add the
+/// camera-relative light at the hips (`WorldPainter_GetLighting30`, its float in `f12`), each of
+/// the eight dynamic lights (null ones skipped), and, when the rider handler has them, its
+/// directional block: the offset vector, then one directional light per entry.
+pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
+    let lights = rider.wrapping_add(R_LIGHTS);
+    gcall(c, IRRADIANCE_CLEAR, [lights])?;
+    let index = ai_index(c, rider)?;
+    let view = gcall(c, WORLD_PAINTER_GET_VIEW_IRRADIANCE, [index])?;
+    // Two quadwords a step, five steps.
+    for k in 0..5u32 {
+        let src = view.wrapping_add(0x20 * k);
+        let dst = lights.wrapping_add(0x20 * k);
+        let a = c.bus.read128(src & !15);
+        let b = c.bus.read128(src.wrapping_add(0x10) & !15);
+        c.bus.write128(dst & !15, a);
+        c.bus.write128(dst.wrapping_add(0x10) & !15, b);
+    }
+
+    // `buf` + 0 is the hips quadword (filled by the callee), `buf` + 0x10 the vec3 temporary.
+    framed(c, 0x20, |c, buf| {
+        let tmp = buf.wrapping_add(0x10);
+        gcall(c, RIDER_GET_HIPS_POSITION, [buf, rider])?;
+        let index = ai_index(c, rider)?;
+        gcall(c, WORLD_PAINTER_GET_LIGHTING30, [index])?;
+        c.f[12] = c.f[0];
+        gcall(c, IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT, [lights, buf])?;
+        for i in 0..8u32 {
+            let light = rd32(c, rider.wrapping_add(R_DYNAMIC_LIGHTS + 4 * i));
+            if light != 0 {
+                gcall(c, IRRADIANCE_ADD_DYNAMIC_LIGHT, [lights, buf, light])?;
+            }
+        }
+
+        // The handler's directional block.
+        let handler = rd32(c, rider.wrapping_add(R_HANDLER));
+        if handler == 0 {
+            return Ok(());
+        }
+        let block = handler.wrapping_add(HANDLER_LIGHTS);
+        copy3(c, block, tmp);
+        gcall(c, VEC3_ADD_TO, [lights, tmp])?;
+        if (rd32(c, block.wrapping_add(BLOCK_COUNT)) as i32) > 0 {
+            let mut i = 0u32;
+            loop {
+                copy3(c, block.wrapping_add(BLOCK_POINTS + 12 * i), tmp);
+                let dir = block.wrapping_add(BLOCK_DIRECTIONS + 0x10 * i);
+                gcall(c, IRRADIANCE_ADD_DIRECTIONAL, [lights, dir, tmp])?;
+                i += 1;
+                if (i as i32) >= (rd32(c, block.wrapping_add(BLOCK_COUNT)) as i32) {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+fn a_rider_build_light_set(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if rider_build_light_set(c, arg(c, 0)).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Player_SaveState. -------------------------------------------------------------------------
+
+/// `void Player_SaveState(Player* player, Stream* stream)` (0x128660): the rider base's save,
+/// with the registers as they came.
+pub fn player_save_state(c: &mut Cpu, args: [u32; 4]) -> R<()> {
+    gcall(c, RIDER_BASE_SAVE_STATE, args)?;
+    Ok(())
+}
+
+fn a_player_save_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let args = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
+    if player_save_state(c, args).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0012_5b18, a_player_apply_rumble, "Player_ApplyRumble"),
+    (
+        0x0010_6828,
+        a_rider_update_sphere_tree,
+        "Rider_UpdateSphereTree",
+    ),
+    (0x0011_4db8, a_rider_try_air_reverse, "Rider_TryAirReverse"),
+    (
+        0x0012_0038,
+        a_rider_get_trick_skill_factor,
+        "Rider_GetTrickSkillFactor",
+    ),
+    (
+        0x0012_2cd0,
+        a_rider_is_on_ground_wrapper,
+        "Rider_IsOnGround_Wrapper",
+    ),
+    (0x0012_78e8, a_player_update_rumble, "Player_UpdateRumble"),
+    (0x0011_5168, a_rider_toggle_stance, "Rider_ToggleStance"),
+    (0x0012_3128, a_rider_get_character, "Rider_GetCharacter"),
+    (
+        0x0012_3168,
+        a_rider_get_player_character_info,
+        "Rider_GetPlayerCharacterInfo",
+    ),
+    (0x0012_20d8, a_rider_build_light_set, "Rider_BuildLightSet"),
+    (0x0012_8660, a_player_save_state, "Player_SaveState"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, Rng, DATA, GAME_GP, SP};
+
+    /// The gate word of this module's fakes and its magic.
+    const GATE: u32 = DATA + 0x6450;
+    const MAGIC: u32 = 0x5e07_0045;
+
+    // Fixture data lives in `DATA+0x10000..0x40000`.
+    /// The call counter, the script of random words the scripted callees answer from, the
+    /// answers (pad status, vibration), the result word.
+    const COUNTER: u32 = DATA + 0x10f00;
+    const ANS_STATUS: u32 = DATA + 0x10f10;
+    const ANS_VIBRATION: u32 = DATA + 0x10f14;
+    const RESULT: u32 = DATA + 0x10f20;
+    const SCRIPT: u32 = DATA + 0x10f40;
+    /// What the fakes record what they were handed to.
+    const REC: u32 = DATA + 0x38000;
+    const REC_NEXT: u32 = DATA + 0x37ff0;
+
+    const RIDER: u32 = DATA + 0x12000;
+    const PLAYER: u32 = DATA + 0x14000;
+    const PAD: u32 = DATA + 0x16000;
+    const PAD_VT: u32 = DATA + 0x17000;
+    const RIDER_VT: u32 = DATA + 0x17400;
+    const CHAR: u32 = DATA + 0x18000;
+    const BONES: u32 = DATA + 0x18400;
+    const PRED: u32 = DATA + 0x19000;
+    const WORLD: u32 = DATA + 0x1a000;
+    const GAME: u32 = DATA + 0x1a100;
+    const TABLE: u32 = DATA + 0x1b000;
+    const SETTING_PTR: u32 = DATA + 0x1a200;
+    const SETTING: u32 = DATA + 0x1a210;
+    const CTRL: u32 = DATA + 0x1c000;
+    const HANDLER: u32 = DATA + 0x1d000;
+    const VIEW: u32 = DATA + 0x1e000;
+    const DYN: u32 = DATA + 0x1e400;
+    const TREE: u32 = DATA + 0x1e800;
+    const RUMBLE: u32 = DATA + 0x1ec00;
+
+    /// Callee stand-ins for the virtual methods: the pad status and motor setter, the rider's
+    /// slot-7 getter (all hooked below with these addresses).
+    const FN_STATUS: u32 = 0x0011_fe98;
+    const FN_MOTOR: u32 = 0x0011_fee8;
+    const FN_INDEX: u32 = 0x0010_e028;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn reg32(c: &Cpu, r: usize) -> u32 {
+        c.g[r][0] as u32
+    }
+
+    /// A stack pointer (the two sides lay their buffers out differently) as one marker.
+    fn np(v: u32) -> u32 {
+        if (SP.wrapping_sub(0x4000)..SP).contains(&v) {
+            0x5757_0000
+        } else {
+            v
+        }
+    }
+
+    fn rec_words(c: &mut Cpu, words: &[u32]) {
+        let mut p = c.bus.read32(REC_NEXT);
+        if p == 0 {
+            p = REC;
+        }
+        for w in words {
+            c.bus.write32(p, *w);
+            p += 4;
+        }
+        c.bus.write32(REC_NEXT, p);
+    }
+
+    /// The next word of the script.
+    fn scripted(c: &mut Cpu) -> u32 {
+        let n = c.bus.read32(COUNTER);
+        c.bus.write32(COUNTER, n + 1);
+        c.bus.read32(SCRIPT + 4 * (n % 16))
+    }
+
+    /// A normal float from a word.
+    fn normal(w: u32) -> u32 {
+        0x3f00_0000 | (w & 0x8000_0000) | (w & 0x007f_ffff)
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let v: u32 = $body;
+                    $c.g[V0][0] = sx(v);
+                    $c.pc = $c.g[RA][0] as u32;
+                }
+            )*
+
+            /// Hook the fakes into the override slots (once per process) and open the gate for
+            /// this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_stop_actuators s10 OVERRIDE_00326CF0 f_00326cf0__generated |c| {
+            let a0 = reg32(c, A0);
+            rec_words(c, &[1, np(a0)]);
+            0
+        }
+        // The pad's status method (this = pad + delta).
+        fake_status s00 OVERRIDE_0011FE98 f_0011fe98__generated |c| {
+            let a0 = reg32(c, A0);
+            rec_words(c, &[2, np(a0)]);
+            c.bus.read32(ANS_STATUS)
+        }
+        // The pad's motor method (this, motor; f12 = level).
+        fake_motor s00 OVERRIDE_0011FEE8 f_0011fee8__generated |c| {
+            let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
+            rec_words(c, &[3, np(a0), a1, f12]);
+            0
+        }
+        // The rider's slot-7 getter (this = base + delta; it reads no other argument).
+        fake_index s00 OVERRIDE_0010E028 f_0010e028__generated |c| {
+            let a0 = reg32(c, A0);
+            rec_words(c, &[4, np(a0)]);
+            scripted(c) & 0xff
+        }
+        fake_sphere s10 OVERRIDE_00329AE0 f_00329ae0__generated |c| {
+            let a = [reg32(c, A0), reg32(c, A1), reg32(c, A2), reg32(c, A3)];
+            rec_words(c, &[5, a[0], a[1], a[2], a[3]]);
+            scripted(c)
+        }
+        fake_on_ground s00 OVERRIDE_001231A8 f_001231a8__generated |c| {
+            let a = [reg32(c, A0), reg32(c, A1), reg32(c, A2), reg32(c, A3)];
+            rec_words(c, &[6, a[0], a[1], a[2], a[3]]);
+            scripted(c)
+        }
+        fake_save_state s00 OVERRIDE_00111AC0 f_00111ac0__generated |c| {
+            let a = [reg32(c, A0), reg32(c, A1), reg32(c, A2), reg32(c, A3)];
+            rec_words(c, &[7, a[0], a[1], a[2], a[3]]);
+            0
+        }
+        fake_be_instance s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| {
+            rec_words(c, &[8]);
+            0x0081_0000 | (scripted(c) & 0xfff0)
+        }
+        fake_be_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            rec_words(c, &[9, a0, a1]);
+            0x0082_0000 | (scripted(c) & 0xfff0)
+        }
+        // The attribute depends on the character ids the caller passed.
+        fake_attrib s01 OVERRIDE_00149690 f_00149690__generated |c| {
+            let (a0, a1, a2) = (reg32(c, A0), reg32(c, A1), reg32(c, A2));
+            rec_words(c, &[10, a0, a1, a2]);
+            let w = a1.wrapping_mul(0x9e37_79b1) ^ a2.rotate_left(11) ^ scripted(c);
+            c.f[0] = normal(w);
+            0
+        }
+        fake_char_id s01 OVERRIDE_00147398 f_00147398__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            rec_words(c, &[11, a0, a1]);
+            scripted(c)
+        }
+        fake_alt_char s01 OVERRIDE_00147410 f_00147410__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            rec_words(c, &[12, a0, a1]);
+            scripted(c)
+        }
+        fake_vibration s01 OVERRIDE_001474E8 f_001474e8__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            rec_words(c, &[13, a0, a1]);
+            c.bus.read32(ANS_VIBRATION)
+        }
+        fake_build_matrix s00 OVERRIDE_0011E098 f_0011e098__generated |c| {
+            let a0 = reg32(c, A0);
+            rec_words(c, &[14, a0]);
+            0
+        }
+        fake_toggle s00 OVERRIDE_00115168 f_00115168__generated |c| {
+            let a0 = reg32(c, A0);
+            rec_words(c, &[15, a0]);
+            0
+        }
+        fake_prime s00 OVERRIDE_001135B8 f_001135b8__generated |c| {
+            let (a0, a1, a2, f12) = (reg32(c, A0), reg32(c, A1), reg32(c, A2), c.f[12]);
+            rec_words(c, &[16, a0, a1, a2, f12]);
+            0
+        }
+        fake_rotate_roots s10 OVERRIDE_00311B48 f_00311b48__generated |c| {
+            let (a0, f12) = (reg32(c, A0), c.f[12]);
+            rec_words(c, &[17, a0, f12]);
+            0
+        }
+        // The sine and cosine of the angle, written through the pointers like the real one.
+        fake_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
+            let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
+            rec_words(c, &[18, f12]);
+            let x = f32::from_bits(f12);
+            c.bus.write32(a0, x.sin().to_bits());
+            c.bus.write32(a1, x.cos().to_bits());
+            0
+        }
+        fake_apply_rumble s00 OVERRIDE_00125B18 f_00125b18__generated |c| {
+            let (a0, a1, a2) = (reg32(c, A0), reg32(c, A1), c.g[A2][0]);
+            rec_words(c, &[19, a0, a1, a2 as u32, (a2 >> 32) as u32]);
+            0
+        }
+        fake_irr_clear s12 OVERRIDE_00389260 f_00389260__generated |c| {
+            let a0 = reg32(c, A0);
+            rec_words(c, &[20, a0]);
+            0
+        }
+        fake_view_irr s09 OVERRIDE_002EDFB8 f_002edfb8__generated |c| {
+            let a0 = reg32(c, A0);
+            rec_words(c, &[21, a0]);
+            VIEW
+        }
+        // Writes the hips quadword through the pointer, like the real one.
+        fake_hips s00 OVERRIDE_0011FF48 f_0011ff48__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            rec_words(c, &[22, np(a0), a1]);
+            for k in 0..4 {
+                let w = scripted(c);
+                c.bus.write32(a0 + 4 * k, w);
+            }
+            0
+        }
+        fake_lighting30 s09 OVERRIDE_002EEFA8 f_002eefa8__generated |c| {
+            let a0 = reg32(c, A0);
+            rec_words(c, &[23, a0]);
+            c.f[0] = normal(a0.wrapping_mul(0x9e37_79b1) ^ scripted(c));
+            0
+        }
+        fake_camera_light s12 OVERRIDE_00389CB8 f_00389cb8__generated |c| {
+            let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
+            let q: Vec<u32> = (0..4).map(|k| c.bus.read32(a1 + 4 * k)).collect();
+            rec_words(c, &[24, a0, np(a1), f12, q[0], q[1], q[2], q[3]]);
+            0
+        }
+        fake_dynamic_light s12 OVERRIDE_0038A6A8 f_0038a6a8__generated |c| {
+            let (a0, a1, a2) = (reg32(c, A0), reg32(c, A1), reg32(c, A2));
+            let q: Vec<u32> = (0..4).map(|k| c.bus.read32(a1 + 4 * k)).collect();
+            rec_words(c, &[25, a0, np(a1), a2, q[0], q[1], q[2], q[3]]);
+            0
+        }
+        fake_vec3_add s12 OVERRIDE_00389558 f_00389558__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            let q: Vec<u32> = (0..3).map(|k| c.bus.read32(a1 + 4 * k)).collect();
+            rec_words(c, &[26, a0, np(a1), q[0], q[1], q[2]]);
+            0
+        }
+        fake_directional s12 OVERRIDE_00389520 f_00389520__generated |c| {
+            let (a0, a1, a2) = (reg32(c, A0), reg32(c, A1), reg32(c, A2));
+            let q: Vec<u32> = (0..3).map(|k| c.bus.read32(a2 + 4 * k)).collect();
+            rec_words(c, &[27, a0, a1, np(a2), q[0], q[1], q[2]]);
+            0
+        }
+    }
+
+    /// A scrambled machine at `entry`, the image loaded (the `.lit4` pool), the fakes armed with a
+    /// script of random words, the stack window zeroed (the old body reads stack words it never
+    /// wrote), then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_0045_0000 ^ entry as u64, 0);
+                c.pc = entry;
+                arm(c);
+                elf_image(c);
+                for off in (0..0x400).step_by(4) {
+                    put32(c, SP - 0x400 + off, 0);
+                }
+                put32(c, COUNTER, 0);
+                put32(c, REC_NEXT, 0);
+                put32(c, RESULT, 0);
+                for i in 0..16 {
+                    let w = r.next_u32();
+                    put32(c, SCRIPT + 4 * i, w);
+                }
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// A random float: mostly in `[-range, range)`, now and then an edge value.
+    fn rf(r: &mut Rng, range: f32) -> u32 {
+        if r.next_u32() % 12 == 0 {
+            r.edge_f32()
+        } else {
+            r.f32(range)
+        }
+    }
+
+    fn put_quad(c: &mut Cpu, a: u32, q: [u32; 4]) {
+        for (i, w) in q.iter().enumerate() {
+            put32(c, a + 4 * i as u32, *w);
+        }
+    }
+
+    fn vec4(r: &mut Rng, range: f32, w_zero: bool) -> [u32; 4] {
+        let w = if w_zero { 0 } else { rf(r, range) };
+        [rf(r, range), rf(r, range), rf(r, range), w]
+    }
+
+    /// The old and the typed bodies of the value-returning functions store `v0` (or `f0`) into
+    /// RAM so the oracle compares the result.
+    fn store_v0(c: &mut Cpu) {
+        let v = c.g[V0][0] as u32;
+        put32(c, RESULT, v);
+    }
+
+    fn store_f0(c: &mut Cpu) {
+        let v = c.f[0];
+        put32(c, RESULT, v);
+    }
+
+    fn fill_rider(c: &mut Cpu, r: &mut Rng) {
+        for off in (0..0x900).step_by(4) {
+            let w = r.next_u32();
+            put32(c, RIDER + off, w);
+        }
+    }
+
+    fn set_world(c: &mut Cpu) {
+        put32(c, GAME_GP - GP_WORLD, WORLD);
+        put32(c, WORLD + WORLD_GAME, GAME);
+    }
+
+    // --- Player_ApplyRumble. -------------------------------------------------------------------
+
+    fn old_apply_rumble(c: &mut Cpu) {
+        ssx3_ee::s00::f_00125b18__generated(c);
+    }
+
+    fn new_apply_rumble(c: &mut Cpu) {
+        a_player_apply_rumble(c);
+    }
+
+    /// A level around the thresholds of the two motors (and the decay's floor).
+    fn level(r: &mut Rng) -> u32 {
+        match r.next_u32() % 8 {
+            0 => 0,
+            1 => 1.0f32.to_bits(),
+            2 => rf(r, 1.0),
+            3 => r.f32(5.0),
+            4 => r.f32(150.0),
+            5 => r.f32(1.0) | 0x8000_0000,
+            6 => r.edge_f32(),
+            _ => r.f32(80.0),
+        }
+    }
+
+    /// `Player_ApplyRumble`. By seed: inactive (`a2` zero; 1 in 4) or active (1, or only the upper
+    /// word set); both levels around zero, the thresholds and edge values (the heavy decay's floor
+    /// both ways, every `max` both ways); the pad answering 2 or not from its status slot; both
+    /// vtable deltas signed. Not reachable: none.
+    #[test]
+    fn player_apply_rumble_boundary() {
+        run(
+            old_apply_rumble,
+            new_apply_rumble,
+            0x0012_5b18,
+            1200,
+            &|c, r, seed| {
+                let (h, l) = (level(r), level(r));
+                put32(c, RUMBLE, h);
+                put32(c, RUMBLE + 4, l);
+                put32(c, PAD, PAD_VT);
+                let d1 = (r.next_u32() % 0x200) as i16 - 0x100;
+                let d2 = (r.next_u32() % 0x200) as i16 - 0x100;
+                put32(
+                    c,
+                    PAD_VT + 0x18,
+                    d1 as u16 as u32 | (r.next_u32() & 0xffff_0000),
+                );
+                put32(c, PAD_VT + 0x1c, FN_STATUS);
+                put32(
+                    c,
+                    PAD_VT + 0x20,
+                    d2 as u16 as u32 | (r.next_u32() & 0xffff_0000),
+                );
+                put32(c, PAD_VT + 0x24, FN_MOTOR);
+                put32(
+                    c,
+                    ANS_STATUS,
+                    if seed % 4 == 3 { r.next_u32() % 4 } else { 2 },
+                );
+                c.g[A0][0] = sx(RUMBLE);
+                c.g[A1][0] = sx(PAD);
+                c.g[A2][0] = match seed % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 1 << 32,
+                    _ => r.next_u32() as u64 | 1,
+                };
+            },
+        );
+    }
+
+    // --- Rider_UpdateSphereTree / Rider_IsOnGround_Wrapper / Player_SaveState. -----------------
+
+    fn old_sphere(c: &mut Cpu) {
+        ssx3_ee::s00::f_00106828__generated(c);
+        store_v0(c);
+    }
+
+    fn new_sphere(c: &mut Cpu) {
+        a_rider_update_sphere_tree(c);
+        store_v0(c);
+    }
+
+    /// `Rider_UpdateSphereTree`: the tree pointer is loaded from the rider; the other registers
+    /// reach the callee (recorded). Branches: none (straight line).
+    #[test]
+    fn rider_update_sphere_tree_boundary() {
+        run(old_sphere, new_sphere, 0x0010_6828, 200, &|c, r, _| {
+            put32(c, RIDER + R_SPHERE_TREE, TREE + 16 * (r.next_u32() % 8));
+            c.g[A0][0] = sx(RIDER);
+            for reg in [A1, A2, A3] {
+                c.g[reg][0] = sx(r.next_u32());
+            }
+        });
+    }
+
+    fn old_on_ground(c: &mut Cpu) {
+        ssx3_ee::s00::f_00122cd0__generated(c);
+        store_v0(c);
+    }
+
+    fn new_on_ground(c: &mut Cpu) {
+        a_rider_is_on_ground_wrapper(c);
+        store_v0(c);
+    }
+
+    /// `Rider_IsOnGround_Wrapper`: all four argument registers reach the callee and its answer
+    /// comes back. Branches: none (straight line).
+    #[test]
+    fn rider_is_on_ground_wrapper_boundary() {
+        run(
+            old_on_ground,
+            new_on_ground,
+            0x0012_2cd0,
+            200,
+            &|c, r, _| {
+                for reg in [A0, A1, A2, A3] {
+                    c.g[reg][0] = sx(r.next_u32());
+                }
+            },
+        );
+    }
+
+    fn old_save_state(c: &mut Cpu) {
+        ssx3_ee::s00::f_00128660__generated(c);
+    }
+
+    fn new_save_state(c: &mut Cpu) {
+        a_player_save_state(c);
+    }
+
+    /// `Player_SaveState`: the registers reach the callee unchanged. Branches: none.
+    #[test]
+    fn player_save_state_boundary() {
+        run(
+            old_save_state,
+            new_save_state,
+            0x0012_8660,
+            200,
+            &|c, r, _| {
+                for reg in [A0, A1, A2, A3] {
+                    c.g[reg][0] = sx(r.next_u32());
+                }
+            },
+        );
+    }
+
+    // --- Rider_GetTrickSkillFactor. ------------------------------------------------------------
+
+    fn old_trick(c: &mut Cpu) {
+        ssx3_ee::s00::f_00120038__generated(c);
+        store_f0(c);
+    }
+
+    fn new_trick(c: &mut Cpu) {
+        a_rider_get_trick_skill_factor(c);
+        store_f0(c);
+    }
+
+    /// `Rider_GetTrickSkillFactor`: random indices (the attribute answer depends on them) and
+    /// attribute floats of both signs, so the multiply and the add see many values; the scale is
+    /// the image's `.lit4`. Branches: none (straight line).
+    #[test]
+    fn rider_get_trick_skill_factor_boundary() {
+        run(old_trick, new_trick, 0x0012_0038, 500, &|c, r, _| {
+            put32(c, RIDER + R_AI_INDEX, r.next_u32() % 8);
+            put32(c, RIDER + R_STATS_INDEX, r.next_u32() % 40);
+            c.g[A0][0] = sx(RIDER);
+        });
+    }
+
+    // --- Rider_GetCharacter / Rider_GetPlayerCharacterInfo. ------------------------------------
+
+    fn old_get_character(c: &mut Cpu) {
+        ssx3_ee::s00::f_00123128__generated(c);
+        store_v0(c);
+    }
+
+    fn new_get_character(c: &mut Cpu) {
+        a_rider_get_character(c);
+        store_v0(c);
+    }
+
+    /// `Rider_GetCharacter`: random AI index; the interface and instance answers are scripted.
+    /// Branches: none (straight line).
+    #[test]
+    fn rider_get_character_boundary() {
+        run(
+            old_get_character,
+            new_get_character,
+            0x0012_3128,
+            300,
+            &|c, r, _| {
+                put32(c, RIDER + R_AI_INDEX, r.next_u32());
+                c.g[A0][0] = sx(RIDER);
+            },
+        );
+    }
+
+    fn old_get_info(c: &mut Cpu) {
+        ssx3_ee::s00::f_00123168__generated(c);
+        store_v0(c);
+    }
+
+    fn new_get_info(c: &mut Cpu) {
+        a_rider_get_player_character_info(c);
+        store_v0(c);
+    }
+
+    /// `Rider_GetPlayerCharacterInfo`: as `Rider_GetCharacter`, another callee. Branches: none.
+    #[test]
+    fn rider_get_player_character_info_boundary() {
+        run(old_get_info, new_get_info, 0x0012_3168, 300, &|c, r, _| {
+            put32(c, RIDER + R_AI_INDEX, r.next_u32());
+            c.g[A0][0] = sx(RIDER);
+        });
+    }
+
+    // --- Player_UpdateRumble. ------------------------------------------------------------------
+
+    fn old_update_rumble(c: &mut Cpu) {
+        ssx3_ee::s00::f_001278e8__generated(c);
+    }
+
+    fn new_update_rumble(c: &mut Cpu) {
+        a_player_update_rumble(c);
+    }
+
+    /// `Player_UpdateRumble`. By seed: no pad (1 in 5: nothing happens); the vibration answer 0 or
+    /// not; the setting word 0, below 10, 10, above and negative (every outcome of the flag); the
+    /// rider's slot-7 delta signed. Not reachable: none.
+    #[test]
+    fn player_update_rumble_boundary() {
+        run(
+            old_update_rumble,
+            new_update_rumble,
+            0x0012_78e8,
+            800,
+            &|c, r, seed| {
+                set_world(c);
+                put32(c, GAME + 0x28, SETTING_PTR);
+                put32(c, SETTING_PTR, SETTING);
+                let setting = match r.next_u32() % 6 {
+                    0 => 0,
+                    1 => r.next_u32() % 10,
+                    2 => 10,
+                    3 => 10 + r.next_u32() % 100,
+                    4 => (-(r.next_u32() as i32 % 50)) as u32,
+                    _ => 9,
+                };
+                put32(c, SETTING, setting);
+                put32(c, ANS_VIBRATION, (seed % 3 != 0) as u32);
+                put32(c, PLAYER + PL_PAD, if seed % 5 == 4 { 0 } else { PAD });
+                put32(c, PLAYER + PL_RIDER, RIDER);
+                put32(c, RIDER + R_VTABLE, RIDER_VT);
+                let d = (r.next_u32() % 0x100) as i16 - 0x80;
+                put32(
+                    c,
+                    RIDER_VT + AI_INDEX_SLOT * 8,
+                    d as u16 as u32 | (r.next_u32() & 0xffff_0000),
+                );
+                put32(c, RIDER_VT + AI_INDEX_SLOT * 8 + 4, FN_INDEX);
+                c.g[A0][0] = sx(PLAYER);
+            },
+        );
+    }
+
+    // --- Rider_ToggleStance. -------------------------------------------------------------------
+
+    fn old_toggle(c: &mut Cpu) {
+        ssx3_ee::s00::f_00115168__generated(c);
+    }
+
+    fn new_toggle(c: &mut Cpu) {
+        a_rider_toggle_stance(c);
+    }
+
+    /// `Rider_ToggleStance`. By seed: the flag 0, 1 or a random word (after the xor: switch stance
+    /// or not, both branches); random axis, origin, direction quadwords and the negated floats
+    /// (edge values among them: the VU multiply by -1 against the plain sign flip); the sine and
+    /// cosine come from the host through the pointers. Not reachable: none.
+    #[test]
+    fn rider_toggle_stance_boundary() {
+        run(old_toggle, new_toggle, 0x0011_5168, 800, &|c, r, seed| {
+            fill_rider(c, r);
+            for off in (0..0x100).step_by(4) {
+                let w = r.next_u32();
+                put32(c, CTRL + off, w);
+            }
+            let flag = match seed % 3 {
+                0 => 0,
+                1 => 1,
+                _ => r.next_u32(),
+            };
+            put32(c, RIDER + R_STANCE_FLAG, flag);
+            put32(c, RIDER + R_STANCE_ANIM, CTRL);
+            for off in [R_DIR_A, R_DIR_B] {
+                let q = vec4(r, 4.0, false);
+                put_quad(c, RIDER + off, q);
+            }
+            for off in NEGATED.into_iter().chain([NEGATED_LAST]) {
+                let w = rf(r, 3.0);
+                put32(c, RIDER + off, w);
+            }
+            let origin = vec4(r, 1.0, false);
+            put_quad(c, ORIGIN, origin);
+            for k in 0..3 {
+                let w = rf(r, 1.0);
+                put32(c, ROOT_AXIS + 4 * k, w);
+            }
+            c.g[A0][0] = sx(RIDER);
+        });
+    }
+
+    // --- Rider_BuildLightSet. ------------------------------------------------------------------
+
+    fn old_lights(c: &mut Cpu) {
+        ssx3_ee::s00::f_001220d8__generated(c);
+    }
+
+    fn new_lights(c: &mut Cpu) {
+        a_rider_build_light_set(c);
+    }
+
+    /// `Rider_BuildLightSet`. By seed: the dynamic lights each null or not; no handler (1 in 4) or
+    /// a handler with a directional block of -1..4 entries (the count test and the loop both
+    /// ways, one or several rounds); random view irradiance and light data. The slot-7 getter, the
+    /// hips quadword (written through the buffer), the lighting float (in `f12`) and each light
+    /// call are recorded with the buffer contents they were given. Not reachable: none.
+    #[test]
+    fn rider_build_light_set_boundary() {
+        run(old_lights, new_lights, 0x0012_20d8, 1000, &|c, r, seed| {
+            fill_rider(c, r);
+            for off in (0..0xa0).step_by(4) {
+                let w = r.next_u32();
+                put32(c, VIEW + off, w);
+            }
+            put32(c, RIDER + R_VTABLE, RIDER_VT);
+            let d = (r.next_u32() % 0x100) as i16 - 0x80;
+            put32(
+                c,
+                RIDER_VT + AI_INDEX_SLOT * 8,
+                d as u16 as u32 | (r.next_u32() & 0xffff_0000),
+            );
+            put32(c, RIDER_VT + AI_INDEX_SLOT * 8 + 4, FN_INDEX);
+            for i in 0..8 {
+                let l = if r.next_u32() % 3 == 0 {
+                    0
+                } else {
+                    DYN + 0x20 * i
+                };
+                put32(c, RIDER + R_DYNAMIC_LIGHTS + 4 * i, l);
+            }
+            put32(
+                c,
+                RIDER + R_HANDLER,
+                if seed % 4 == 3 { 0 } else { HANDLER },
+            );
+            for off in (0..0x1000).step_by(4) {
+                let w = r.next_u32();
+                put32(c, HANDLER + off, w);
+            }
+            let count = (r.next_u32() % 6) as i32 - 1;
+            put32(c, HANDLER + HANDLER_LIGHTS + BLOCK_COUNT, count as u32);
+            c.g[A0][0] = sx(RIDER);
+        });
+    }
+
+    // --- Rider_TryAirReverse. ------------------------------------------------------------------
+
+    fn old_reverse(c: &mut Cpu) {
+        ssx3_ee::s00::f_00114db8__generated(c);
+        store_v0(c);
+    }
+
+    fn new_reverse(c: &mut Cpu) {
+        a_rider_try_air_reverse(c);
+        store_v0(c);
+    }
+
+    /// `Rider_TryAirReverse`. By seed: the predictor state 1, 3 or another (early exit); the
+    /// surface 0x12 (the rider's own plane), another with a null plane pointer in the table (the
+    /// predictor's landing plane) or a non-null one (own plane); the up, ground, velocity,
+    /// landing point and normal mostly small random vectors (so `up . A`, `vel . ground`,
+    /// `vel . A` and `n1 . n2` each fall on either side of their limit: every early exit and the
+    /// full flip), with a large velocity (the `277.8` limit) and edge floats now and then; random
+    /// bone table, scales, orientation and axis data; the pivot bone index 0..3. The three callees
+    /// are recorded with their arguments. Not reachable: none by construction (the flip is reached
+    /// by roughly one seed in six).
+    #[test]
+    fn rider_try_air_reverse_boundary() {
+        run(
+            old_reverse,
+            new_reverse,
+            0x0011_4db8,
+            3000,
+            &|c, r, seed| {
+                fill_rider(c, r);
+                set_world(c);
+                put32(c, GAME + GAME_SURFACES, TABLE);
+                for off in (0..0x1000).step_by(4) {
+                    let w = r.next_u32();
+                    put32(c, TABLE + off, w);
+                }
+                let surface = match seed % 4 {
+                    0 => SURFACE_OWN_PLANE,
+                    _ => r.next_u32() % 8,
+                };
+                let entry = TABLE + surface * SURFACE_SIZE;
+                put32(
+                    c,
+                    entry + SURFACE_PLANE,
+                    if r.next_u32() % 2 == 0 {
+                        0
+                    } else {
+                        r.next_u32() | 1
+                    },
+                );
+                for off in (0..0x100).step_by(4) {
+                    let w = r.next_u32();
+                    put32(c, PRED + off, w);
+                }
+                let state = match r.next_u32() % 8 {
+                    0 => r.next_u32() % 6,
+                    1..=3 => 1,
+                    _ => 3,
+                };
+                put32(c, PRED + PRED_STATE, state);
+                put32(c, PRED + PRED_SURFACE, surface);
+                put32(c, RIDER + R_PREDICTOR, PRED);
+                let w_zero = seed % 5 != 0;
+                let up = vec4(r, 1.0, w_zero);
+                put_quad(c, RIDER + R_UP, up);
+                let range = if seed % 9 == 0 { 800.0 } else { 3.0 };
+                let vel = vec4(r, range, w_zero);
+                put_quad(c, RIDER + R_VEL, vel);
+                let ground = vec4(r, 1.0, w_zero);
+                put_quad(c, RIDER + R_GROUND, ground);
+                let point = vec4(r, 1.0, w_zero);
+                put_quad(c, PRED + PRED_POINT, point);
+                let normal = vec4(r, 1.0, w_zero);
+                put_quad(c, PRED + PRED_NORMAL, normal);
+                let pos = vec4(r, 100.0, false);
+                put_quad(c, RIDER + R_POS, pos);
+                let rot = vec4(r, 1.0, false);
+                put_quad(c, RIDER + R_ROT, rot);
+                put32(c, RIDER + R_CHARACTER, CHAR);
+                put32(c, RIDER + R_PIVOT_BONE, r.next_u32() % 4);
+                put32(c, CHAR + CH_BONES, BONES);
+                for off in [CH_SCALE_X, CH_SCALE_Y, CH_SCALE_Z, CH_SCALE_W] {
+                    let w = rf(r, 2.0);
+                    put32(c, CHAR + off, w);
+                }
+                for k in 0..4 {
+                    let q = vec4(r, 3.0, false);
+                    put_quad(c, BONES + 16 * k, q);
+                }
+                let origin = vec4(r, 1.0, false);
+                put_quad(c, ORIGIN, origin);
+                c.g[A0][0] = sx(RIDER);
+            },
+        );
+    }
+}

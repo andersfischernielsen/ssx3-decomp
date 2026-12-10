@@ -7,6 +7,7 @@ members = [
     "crates/ssx3-game-base",
     "crates/ssx3-game-sys",
     "crates/ssx3-game-path",
+    "crates/ssx3-game-ai",
     "crates/ssx3-game-scripter",
     "crates/ssx3-game-camera",
     "crates/ssx3-game-replay",

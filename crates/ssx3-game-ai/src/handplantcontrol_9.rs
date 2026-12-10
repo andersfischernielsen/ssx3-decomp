@@ -1,0 +1,1036 @@
+//! `src/ai/control/handplantcontrol.cpp`, native (`docs/plans/single-loop.md`, cluster n7, list
+//! `list-n7-ai-handplantcontrol-9`): the hand-plant and wipeout-sub state constructors
+//! (`cHandplantMotion::cHandplantMotion`, `cWipeoutControl::cWipeoutControl`), `RiderAnim_dtor`,
+//! `RiderHandplantState_Setup` (`cHandplantMotion_init`) and `RiderHandplantState_Exit`.
+//!
+//! Guest state stays in guest RAM at its address and layout (the register-level rider code still
+//! reads it), through the named offsets below. Calls into code that is still register-level are
+//! `gcall`s by address, so the call logs match the old bodies'.
+//!
+//! The constructors: a gcc 2.9x constructor of an object with a virtual `cRider` base. With the
+//! in-charge flag the rider base is constructed in place (`this + rider_at`, linked at
+//! `this + rider_ptr`); then the rider's three vtable words are pointed at the class' own. As a
+//! base subobject (flag zero) the script-object vtable (0x48 bytes) and the rider vtable (0xb0
+//! bytes) are copied into the constructor's frame (`sp+0` and `sp+0x50`), their `this` deltas
+//! (the halfword at `+8` of each) adjusted by the subobject offset, and the rider's vtable words
+//! (`+0x6e8`, `+0x6c0`) pointed at the copies. The rider keeps pointers into that frame after the
+//! constructor returned, so the frame has the old size (0x130) and the same offsets.
+//!
+//! `Setup` (frame 0xe0): the rider's pose and the spline end points are copied into the state, the
+//! approach direction, tangent speed and rail flag are computed, the toeside side comes from the
+//! forward vector of the ideal orientation and the flattened spline normal, and the snap rotation
+//! (axis, angle and rate over the duration) from the rider's orientation to the ideal one. The
+//! buffers `Math_SinCos` writes keep the old frame's offsets (`sp+0x90/0x94` and `sp+0x98/0x9c`);
+//! the rest of the frame's scratch is Rust values.
+//!
+//! Floats: FPU arithmetic and compares go through [`FpuF32`], the VU0 macro code (the subtract,
+//! the four-lane dot, `vsqrt`, `vrsqrt` normalise, the outer product, the quaternion product, the
+//! scale by `Q`) through [`VuF32`] lane by lane in the old instruction order. `f12` is set exactly
+//! where the old body sets it for `Math_Asin`, `Math_SinCos` and `Math_Sin`.
+//!
+//! Not reproduced on purpose: cycle charges, the stack saves of `s0`/`ra`/`f20`-`f22`, VU0
+//! register / accumulator / Q leftovers, event delivery inside the vtable copy loops, and the
+//! stale argument registers the callees do not read (`a1`-`a3` of the math calls, `a1` and up of
+//! `UpdateVelocity`). Kernel services: none.
+
+use crate::abi::{arg, farg, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+/// Four VU lanes (x, y, z, w).
+type V4 = [VuF32; 4];
+
+const NO_ARGS: [u32; 0] = [];
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+/// `cRider::cRider(rider)`.
+const RIDER_CTOR: u32 = 0x0011_b698;
+/// `AnimController::~AnimController(this, flags)`.
+const ANIM_CONTROLLER_DTOR: u32 = 0x0031_1958;
+/// `RiderHandplantState_UpdateVelocity(this)`.
+const UPDATE_VELOCITY: u32 = 0x0013_9548;
+/// `Math_Asin(f12)` (the result in `f0`), `Math_SinCos(&sin, &cos)` (the angle in `f12`) and
+/// `Math_Sin(f12)` (the result in `f0`).
+const MATH_ASIN: u32 = 0x0031_c128;
+const MATH_SIN_COS: u32 = 0x0031_be50;
+const MATH_SIN: u32 = 0x0031_bf60;
+
+// --- Constructors. -----------------------------------------------------------------------------
+
+/// What differs between the constructors: where the `cRider` lives in the object, where the
+/// pointer to it is kept, and the class' own vtables (`0x460000 - script_vt`, `- rider_vt`).
+struct CtorLayout {
+    rider_at: u32,
+    rider_ptr: u32,
+    script_vt: u32,
+    rider_vt: u32,
+}
+
+const HANDPLANT_LAYOUT: CtorLayout = CtorLayout {
+    rider_at: 0xb0,
+    rider_ptr: 0xa0,
+    script_vt: 0x6a40,
+    rider_vt: 0x69f8,
+};
+
+const WIPEOUT_SUB_LAYOUT: CtorLayout = CtorLayout {
+    rider_at: 0x90,
+    rider_ptr: 0x80,
+    script_vt: 0x73f0,
+    rider_vt: 0x73a8,
+};
+
+/// The base the vtables are addressed from (`lui 0x46`).
+const VT_BASE: u32 = 0x46_0000;
+/// The script rider's vtable (shared by every class), `VT_BASE - 0x6470`.
+const SCRIPT_RIDER_VT: u32 = 0x6470;
+/// The rider's vtable words: the script object, the script rider and the rider itself.
+const R_SCRIPT_OBJ_VT: u32 = 0x6e8;
+const R_SCRIPT_RIDER_VT: u32 = 0x6d0;
+const R_VT: u32 = 0x6c0;
+/// The constructor's frame, and what is copied into it: the script-object vtable (0x48 bytes) at
+/// `sp+0`, the rider vtable (0xb0 bytes) at `sp+0x50`; the `this` delta is the halfword at `+8`.
+const CTOR_FRAME: u32 = 0x130;
+const SCRIPT_VT_SIZE: u32 = 0x48;
+const RIDER_VT_COPY: u32 = 0x50;
+const RIDER_VT_SIZE: u32 = 0xb0;
+const VT_DELTA: u32 = 0x8;
+
+/// `T* T_ctor(T* this, bool inChrg)`: the rider base and its vtables; returns `this`.
+fn rider_ctor(c: &mut Cpu, this: u32, in_chrg: u32, l: &CtorLayout) -> R<u32> {
+    framed(c, CTOR_FRAME, |c, buf| {
+        if in_chrg != 0 {
+            let rider = this.wrapping_add(l.rider_at);
+            wr32(c, this.wrapping_add(l.rider_ptr), rider);
+            gcall(c, RIDER_CTOR, [rider, in_chrg])?;
+        }
+        let rider = rd32(c, this.wrapping_add(l.rider_ptr));
+        let script_vt = VT_BASE.wrapping_sub(l.script_vt);
+        let rider_vt = VT_BASE.wrapping_sub(l.rider_vt);
+        wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
+        wr32(
+            c,
+            rider.wrapping_add(R_SCRIPT_RIDER_VT),
+            VT_BASE.wrapping_sub(SCRIPT_RIDER_VT),
+        );
+        wr32(c, rider.wrapping_add(R_VT), rider_vt);
+        if in_chrg == 0 {
+            // A base subobject: where the whole object starts, from the rider's address.
+            let delta = this.wrapping_sub(rider.wrapping_sub(l.rider_at));
+            // The script-object vtable to sp, its delta adjusted; the rider points at the copy.
+            for i in 0..SCRIPT_VT_SIZE / 4 {
+                let w = rd32(c, script_vt.wrapping_add(4 * i));
+                wr32(c, buf.wrapping_add(4 * i), w);
+            }
+            wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), buf);
+            let d = c.lhu(script_vt.wrapping_add(VT_DELTA)) as u32;
+            c.sh(buf.wrapping_add(VT_DELTA), d.wrapping_add(delta) as u64);
+            // The rider vtable to sp+0x50, likewise.
+            let copy = buf.wrapping_add(RIDER_VT_COPY);
+            for i in 0..RIDER_VT_SIZE / 4 {
+                let w = rd32(c, rider_vt.wrapping_add(4 * i));
+                wr32(c, copy.wrapping_add(4 * i), w);
+            }
+            wr32(c, rider.wrapping_add(R_VT), copy);
+            let d = c.lhu(rider_vt.wrapping_add(VT_DELTA)) as u32;
+            c.sh(copy.wrapping_add(VT_DELTA), d.wrapping_add(delta) as u64);
+        }
+        Ok(this)
+    })
+}
+
+/// `RiderWipeoutSub* RiderWipeoutSub_ctor(this, bool inChrg)` (0x142388,
+/// `cWipeoutControl::cWipeoutControl`): the rider base at `this+0x90` (linked at `this+0x80`).
+pub fn rider_wipeout_sub_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32> {
+    rider_ctor(c, this, in_chrg, &WIPEOUT_SUB_LAYOUT)
+}
+
+/// `RiderHandplantState* RiderHandplantState_ctor(this, bool inChrg)` (0x141480,
+/// `cHandplantMotion::cHandplantMotion`): the rider base at `this+0xb0` (linked at `this+0xa0`).
+pub fn rider_handplant_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32> {
+    rider_ctor(c, this, in_chrg, &HANDPLANT_LAYOUT)
+}
+
+// --- RiderAnim_dtor. ---------------------------------------------------------------------------
+
+/// `void cRiderAnim::~cRiderAnim(this, flags)` (0x144610): runs the `AnimController` destructor
+/// on `this`; the flags register goes on to it untouched. Returns what it returned.
+pub fn rider_anim_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
+    gcall(c, ANIM_CONTROLLER_DTOR, [this, flags])
+}
+
+// --- RiderHandplantState_Exit. -----------------------------------------------------------------
+
+/// `RiderHandplantState` fields: the exit velocity quad (`+0x10`) and the rider (`+0xa0`); the
+/// rider's velocity quad (`+0x1e0`).
+const S_EXIT_VEL: u32 = 0x10;
+const S_RIDER: u32 = 0xa0;
+const RD_VELOCITY: u32 = 0x1e0;
+
+/// `void RiderHandplantState_Exit(RiderHandplantState* self)` (0x139178): runs
+/// `RiderHandplantState_UpdateVelocity` and stores the quad it leaves at `this+0x10` into the
+/// rider's velocity.
+pub fn rider_handplant_state_exit(c: &mut Cpu, this: u32) -> R<()> {
+    gcall(c, UPDATE_VELOCITY, [this])?;
+    let q = c.bus.read128(this.wrapping_add(S_EXIT_VEL));
+    let rider = rd32(c, this.wrapping_add(S_RIDER));
+    c.bus.write128(rider.wrapping_add(RD_VELOCITY), q);
+    Ok(())
+}
+
+// --- RiderHandplantState_Setup. ----------------------------------------------------------------
+
+/// `RiderHandplantState` fields written by the setup (offsets from `this`).
+const S_INIT_POS: u32 = 0x00;
+const S_SPLINE_DIR: u32 = 0x20;
+const S_SPLINE_POS: u32 = 0x30;
+const S_APPROACH_DIR: u32 = 0x40;
+const S_SNAP_AXIS: u32 = 0x70;
+const S_SNAP_RATE: u32 = 0x80;
+const S_ENTER_SEC: u32 = 0x84;
+const S_ELAPSED_SEC: u32 = 0x88;
+const S_INIT_TANGENT_SPEED: u32 = 0x8c;
+const S_IS_RAIL_SPLINE: u32 = 0x90;
+const S_IS_TOESIDE: u32 = 0x94;
+
+/// The rider fields the setup reads.
+const RD_INIT_POS: u32 = 0x110;
+/// The orientation quaternion (x, y, z, w).
+const RD_ORIENT: u32 = 0x120;
+const RD_UP: u32 = 0x1c0;
+const RD_TOESIDE_FLIP: u32 = 0x320;
+const RD_POSE: u32 = 0x780;
+const RD_BONE_INDEX: u32 = 0x8a8;
+
+/// The pose's bone list (0x20-byte entries), and the spline hit's fields.
+const MODEL_BONES: u32 = 0x2c;
+const HIT_POS: u32 = 0x0;
+const HIT_NORMAL: u32 = 0x10;
+const HIT_OBJ: u32 = 0x58;
+const OBJ_FLAGS: u32 = 0x1c;
+
+/// Game constants at fixed addresses: the exit velocity, the rider's X axis (`t4vect_XAxis`) and
+/// the cross operand.
+const EXIT_VEL_CONST: u32 = 0x004f_f120;
+const X_AXIS_CONST: u32 = 0x004f_f140;
+const CROSS_AXIS_CONST: u32 = 0x004f_f160;
+
+/// `.lit4` constants at `gp - off`: 0.001 (the axis length threshold), then pi/2 and 1e-5 for the
+/// snap angle (the negative-`w` branch reads its own copies).
+const LIT_LEN_EPS: u32 = 0x7218;
+const LIT_HALF_PI: u32 = 0x7214;
+const LIT_ANGLE_EPS: u32 = 0x7210;
+const LIT_HALF_PI_NEG: u32 = 0x720c;
+const LIT_ANGLE_EPS_NEG: u32 = 0x7208;
+
+/// The setup's frame; `Math_SinCos` writes (sin, cos) at `sp+0x90` for the first rotation and at
+/// `sp+0x98` for the second.
+const SETUP_FRAME: u32 = 0xe0;
+const F_SIN_COS_1: u32 = 0x90;
+const F_SIN_COS_2: u32 = 0x98;
+
+const HALF: FpuF32 = FpuF32(0x3f00_0000);
+const NEG_HALF: FpuF32 = FpuF32(0xbf00_0000);
+const MINUS_ONE: FpuF32 = FpuF32(0xbf80_0000);
+
+/// One rotation step: `ideal = (sin(a) * axis, cos(a)) * ideal` with `a = asin(min(len, 1)) / 2`
+/// and `axis = raw / len` (through `Q = 1 / len`).
+fn snap_step(c: &mut Cpu, raw: V4, len: FpuF32, ideal: V4, sin_cos_at: u32) -> R<V4> {
+    let q = VuF32::div(VuF32::ONE, vu(len));
+    let axis = [raw[0] * q, raw[1] * q, raw[2] * q];
+    c.f[12] = len.min(FpuF32::ONE).0;
+    gcall(c, MATH_ASIN, NO_ARGS)?;
+    let asin = FpuF32(c.f[0]);
+    c.f[12] = (asin * HALF).0;
+    gcall(c, MATH_SIN_COS, [sin_cos_at, sin_cos_at.wrapping_add(4)])?;
+    let sin = rdf(c, sin_cos_at);
+    let cos = rdf(c, sin_cos_at.wrapping_add(4));
+    let rot: V4 = [
+        vu(sin * fp(axis[0])),
+        vu(sin * fp(axis[1])),
+        vu(sin * fp(axis[2])),
+        vu(cos),
+    ];
+    Ok(qmul(rot, ideal))
+}
+
+/// `void RiderHandplantState_Setup(RiderHandplantState* this, sHit* hit, float duration /*f12*/)`
+/// (`cHandplantMotion_init`, 0x138ba0). Copies the rider's pose and the spline end points into
+/// the state, the approach direction, the tangent speed and rail flag, the toeside side from the
+/// forward vector and the spline normal, and the snap rotation (axis, angle and rate over the
+/// duration) from the rider's orientation to the ideal one.
+pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: FpuF32) -> R<()> {
+    framed(c, SETUP_FRAME, |c, buf| {
+        // The spline's copies.
+        let rider = rd32(c, this.wrapping_add(S_RIDER));
+        copy_q(
+            c,
+            rider.wrapping_add(RD_INIT_POS),
+            this.wrapping_add(S_INIT_POS),
+        );
+        copy_q(c, EXIT_VEL_CONST, this.wrapping_add(S_EXIT_VEL));
+        copy_q(
+            c,
+            hit.wrapping_add(HIT_NORMAL),
+            this.wrapping_add(S_SPLINE_DIR),
+        );
+        copy_q(
+            c,
+            hit.wrapping_add(HIT_POS),
+            this.wrapping_add(S_SPLINE_POS),
+        );
+
+        // ApproachDir = Normalize(SplinePos - bone), bone = pose bones[index].
+        let pose = rd32(c, rider.wrapping_add(RD_POSE));
+        let index = rd32(c, rider.wrapping_add(RD_BONE_INDEX));
+        let bones = rd32(c, pose.wrapping_add(MODEL_BONES));
+        let bone = bones.wrapping_add(index << 5);
+        let spline_pos = rdq(c, this.wrapping_add(S_SPLINE_POS));
+        let bone_pos = rdq(c, bone);
+        let approach = vnormalize(vsub(spline_pos, bone_pos));
+        wrf(c, this.wrapping_add(S_ENTER_SEC), duration);
+        wrq(c, this.wrapping_add(S_APPROACH_DIR), approach);
+        wr32(c, this.wrapping_add(S_ELAPSED_SEC), 0);
+
+        // InitTangentSpeed = Dot(rider velocity, SplineDir).
+        let velocity = rdq(c, rider.wrapping_add(RD_VELOCITY));
+        let spline_dir = rdq(c, this.wrapping_add(S_SPLINE_DIR));
+        wr32(
+            c,
+            this.wrapping_add(S_INIT_TANGENT_SPEED),
+            vdot(velocity, spline_dir).0,
+        );
+
+        // IsRailSpline = hit->obj ? hit->obj->flags & 1 : 0.
+        let obj = rd32(c, hit.wrapping_add(HIT_OBJ));
+        let rail = if obj == 0 {
+            0
+        } else {
+            rd32(c, obj.wrapping_add(OBJ_FLAGS)) & 1
+        };
+        wr32(c, this.wrapping_add(S_IS_RAIL_SPLINE), rail);
+
+        // The ideal orientation starts as the rider's; the first rotation turns it about
+        // Cross(up, cross operand) when that axis is longer than 0.001.
+        let len_eps = lit(c, LIT_LEN_EPS);
+        let mut ideal = rdq(c, rider.wrapping_add(RD_ORIENT));
+        let up = rdq(c, rider.wrapping_add(RD_UP));
+        let cross_operand = rdq(c, CROSS_AXIS_CONST);
+        let cross = vcross(up, cross_operand);
+        let len = fp(VuF32::sqrt(vdot(cross, cross)));
+        if len_eps.lt(len) {
+            ideal = snap_step(c, cross, len, ideal, buf.wrapping_add(F_SIN_COS_1))?;
+        }
+
+        // fwd from the ideal orientation, the flat spline normal n, and
+        // IsToeside = Dot(n, fwd) < 0.
+        let (ix, iy, iz, iw) = (fp(ideal[0]), fp(ideal[1]), fp(ideal[2]), fp(ideal[3]));
+        let yy_zz = iy * iy + iz * iz;
+        let fwd_x = FpuF32::ONE - (yy_zz + yy_zz);
+        let xz_wy = ix * iz - iw * iy;
+        let fwd_z = xz_wy + xz_wy;
+        let xy_wz = ix * iy + iw * iz;
+        let fwd_y = xy_wz + xy_wz;
+        let fwd: V4 = [vu(fwd_x), vu(fwd_y), vu(fwd_z), VuF32::ZERO];
+        let dir = rdq(c, this.wrapping_add(S_SPLINE_DIR));
+        let flat = [dir[0], dir[1], VuF32::ZERO, dir[3]];
+        let mut normal = vnormalize(flat);
+        let toeside = fp(vdot(normal, fwd)).lt(FpuF32::ZERO);
+        wr32(c, this.wrapping_add(S_IS_TOESIDE), toeside as u32);
+        if toeside {
+            let flip = vu(MINUS_ONE);
+            normal = [
+                normal[0] * flip,
+                normal[1] * flip,
+                normal[2] * flip,
+                normal[3] * flip,
+            ];
+        }
+        // The rider's flag flips the toeside side.
+        let rider_now = rd32(c, this.wrapping_add(S_RIDER));
+        if rd32(c, rider_now.wrapping_add(RD_TOESIDE_FLIP)) != 0 {
+            let side = rd32(c, this.wrapping_add(S_IS_TOESIDE));
+            wr32(c, this.wrapping_add(S_IS_TOESIDE), side ^ 1);
+        }
+
+        // axis = Cross(fwd, n); the second rotation turns fwd onto n when that axis is longer
+        // than 0.001.
+        let cross2 = vcross(fwd, normal);
+        let len2 = fp(VuF32::sqrt(vdot(cross2, cross2)));
+        if len_eps.lt(len2) {
+            ideal = snap_step(c, cross2, len2, ideal, buf.wrapping_add(F_SIN_COS_2))?;
+        }
+
+        // Snap rotation: delta = ideal * Conj(rider orientation); its angle from w.
+        let rider_now = rd32(c, this.wrapping_add(S_RIDER));
+        let o = rdq(c, rider_now.wrapping_add(RD_ORIENT));
+        let conj: V4 = [vu(-fp(o[0])), vu(-fp(o[1])), vu(-fp(o[2])), o[3]];
+        let delta = qmul(ideal, conj);
+        let w = fp(delta[3]);
+        let (angle, to_axis, factor) = if FpuF32::ZERO.lt(w) {
+            // w > 0: ang = (pi/2 - Asin(min(w, 1))) * 2.
+            c.f[12] = w.min(FpuF32::ONE).0;
+            gcall(c, MATH_ASIN, NO_ARGS)?;
+            let asin = FpuF32(c.f[0]);
+            let half_pi = lit(c, LIT_HALF_PI);
+            let eps = lit(c, LIT_ANGLE_EPS);
+            let d = half_pi - asin;
+            let angle = d + d;
+            (angle, eps.le(angle), HALF)
+        } else {
+            // w <= 0: ang = (pi/2 - Asin(-max(w, -1))) * 2.
+            c.f[12] = (-w.max(MINUS_ONE)).0;
+            gcall(c, MATH_ASIN, NO_ARGS)?;
+            let asin = FpuF32(c.f[0]);
+            let half_pi = lit(c, LIT_HALF_PI_NEG);
+            let eps = lit(c, LIT_ANGLE_EPS_NEG);
+            let d = half_pi - asin;
+            let angle = d + d;
+            (angle, eps.le(angle), NEG_HALF)
+        };
+        wrf(c, this.wrapping_add(S_SNAP_RATE), angle);
+        if to_axis {
+            // SnapRotationAxis = deltaRot.xyz / Sin(ang * +-0.5).
+            c.f[12] = (angle * factor).0;
+            gcall(c, MATH_SIN, NO_ARGS)?;
+            let sin = FpuF32(c.f[0]);
+            let q = VuF32::div(VuF32::ONE, vu(sin));
+            let axis: V4 = [delta[0] * q, delta[1] * q, delta[2] * q, VuF32::ZERO * q];
+            wrq(c, this.wrapping_add(S_SNAP_AXIS), axis);
+        } else {
+            // SnapRotationAxis = t4vect_XAxis.
+            copy_q(c, X_AXIS_CONST, this.wrapping_add(S_SNAP_AXIS));
+        }
+
+        // SnapRotationRate /= EnterSec.
+        let rate = rdf(c, this.wrapping_add(S_SNAP_RATE));
+        let enter = rdf(c, this.wrapping_add(S_ENTER_SEC));
+        wrf(c, this.wrapping_add(S_SNAP_RATE), rate.div(enter));
+        Ok(())
+    })
+}
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    wr32(c, a, v.0);
+}
+
+/// A `.lit4` constant at `gp - off`.
+fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
+    let a = (c.g[GP][0] as u32).wrapping_sub(off);
+    rdf(c, a)
+}
+
+/// A VU result as an FPU value (the bits move through `qmfc2` / `mtc1`).
+fn fp(v: VuF32) -> FpuF32 {
+    FpuF32(v.0)
+}
+
+fn vu(f: FpuF32) -> VuF32 {
+    VuF32(f.0)
+}
+
+/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
+fn rdq(c: &mut Cpu, a: u32) -> V4 {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+fn wrq(c: &mut Cpu, a: u32, v: V4) {
+    let q =
+        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
+    c.bus.write128(a, q);
+}
+
+/// `lq` then `sq`: a quadword moved bit for bit.
+fn copy_q(c: &mut Cpu, from: u32, to: u32) {
+    let q = c.bus.read128(from);
+    c.bus.write128(to, q);
+}
+
+fn vsub(a: V4, b: V4) -> V4 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+/// The four-lane dot product the old code builds in `vf4.x`: `vmul`, then `adda.x` (lane x plus
+/// lane y), `madda.x` and `madd.x` with `vf6.x = 1` (plus lane z, plus lane w).
+fn vdot(a: V4, b: V4) -> VuF32 {
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::madd(acc, VuF32::ONE, p[3])
+}
+
+/// `a / |a|` through `vrsqrt` (Q = 1 / sqrt(dot)) and a scale by Q.
+fn vnormalize(a: V4) -> V4 {
+    let q = VuF32::rsqrt(VuF32::ONE, vdot(a, a));
+    [a[0] * q, a[1] * q, a[2] * q, a[3] * q]
+}
+
+/// `opmula` then `opmsub` and `w = w - w`: the cross product `a x b`.
+fn vcross(a: V4, b: V4) -> V4 {
+    let acc = [a[1] * b[2], a[2] * b[0], a[0] * b[1]];
+    [
+        VuF32::msub(acc[0], b[1], a[2]),
+        VuF32::msub(acc[1], b[2], a[0]),
+        VuF32::msub(acc[2], b[0], a[1]),
+        VuF32::ZERO,
+    ]
+}
+
+/// The quaternion product `a (x) b` the old body builds in `vf8`: the vector part is
+/// `a.xyz * b.w + b.xyz * a.w + a.xyz x b.xyz` (accumulated in that order), `w` is
+/// `a.w b.w - a.x b.x - a.y b.y - a.z b.z`.
+fn qmul(a: V4, b: V4) -> V4 {
+    let one = VuF32::ONE;
+    let prod = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let cross = vcross(a, b);
+    let mut out = [VuF32::ZERO; 4];
+    for i in 0..3 {
+        let acc = a[i] * b[3];
+        let acc = VuF32::madd(acc, b[i], a[3]);
+        out[i] = VuF32::madd(acc, cross[i], one);
+    }
+    let acc = prod[3] - prod[0];
+    let acc = VuF32::msub(acc, one, prod[1]);
+    out[3] = VuF32::msub(acc, one, prod[2]);
+    out
+}
+
+/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
+/// and fill, at the offsets the old body used); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+// --- Register adapters. ------------------------------------------------------------------------
+
+/// Finish a function that made calls: put the caller's return address back (nothing if a callee
+/// unwound).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done_void`], leaving the function's result in `v0`.
+fn done_val(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_rider_handplant_state_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_handplant_state_ctor(c, arg(c, 0), arg(c, 1));
+    done_val(c, ra, r);
+}
+
+fn a_rider_wipeout_sub_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_wipeout_sub_ctor(c, arg(c, 0), arg(c, 1));
+    done_val(c, ra, r);
+}
+
+fn a_rider_anim_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_anim_dtor(c, arg(c, 0), arg(c, 1));
+    done_val(c, ra, r);
+}
+
+fn a_rider_handplant_state_setup(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let duration = farg(c, 0);
+    let r = rider_handplant_state_setup(c, arg(c, 0), arg(c, 1), duration);
+    done_void(c, ra, r);
+}
+
+fn a_rider_handplant_state_exit(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_handplant_state_exit(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0014_1480,
+        a_rider_handplant_state_ctor,
+        "RiderHandplantState_ctor",
+    ),
+    (
+        0x0014_2388,
+        a_rider_wipeout_sub_ctor,
+        "RiderWipeoutSub_ctor",
+    ),
+    (0x0014_4610, a_rider_anim_dtor, "RiderAnim_dtor"),
+    (
+        0x0013_8ba0,
+        a_rider_handplant_state_setup,
+        "RiderHandplantState_Setup",
+    ),
+    (
+        0x0013_9178,
+        a_rider_handplant_state_exit,
+        "RiderHandplantState_Exit",
+    ),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, put_vec, Rng, DATA};
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
+
+    /// This module's gate word and magic (other modules of the crate hook the same slots), and
+    /// its fixture data in `DATA+0x10000..0x40000`.
+    const GATE: u32 = DATA + 0x63e0;
+    const MAGIC: u32 = 0x5e07_003e;
+
+    /// The state, its rider, the pose model, the bones, the spline hit and its object.
+    const THIS: u32 = DATA + 0x2_0000;
+    const RIDER: u32 = DATA + 0x2_1000;
+    const MODEL: u32 = DATA + 0x2_2000;
+    const BONES: u32 = DATA + 0x2_3000;
+    const HIT: u32 = DATA + 0x2_4000;
+    const OBJ: u32 = DATA + 0x2_5000;
+    /// The constructor fixtures: the object and the rider a base subobject points at.
+    const CTHIS: u32 = DATA + 0x2_6000;
+    const CRIDER: u32 = DATA + 0x2_7000;
+    /// Where the wrappers leave the result register for the oracle.
+    const RESULT: u32 = DATA + 0x2_8000;
+    /// When nonzero, the answer (`f0`) of the `Math_Asin` fake.
+    const FX_ASIN: u32 = DATA + 0x2_8100;
+
+    const SEEDS: u32 = 400;
+
+    thread_local! {
+        /// The callees of every gated fake call made in this test thread.
+        static HITS: RefCell<BTreeSet<u32>> = const { RefCell::new(BTreeSet::new()) };
+    }
+
+    fn record(target: u32) {
+        HITS.with(|h| {
+            h.borrow_mut().insert(target);
+        });
+    }
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fb(x: u32) -> f64 {
+        f32::from_bits(x) as f64
+    }
+
+    fn bf(x: f64) -> u32 {
+        (x as f32).to_bits()
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident $addr:literal |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    record($addr);
+                    $body
+                }
+            )*
+
+            // Hook the fakes into the override slots (once per process) and open the gate for
+            // this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    // Each fake answers from its arguments only (the oracle compares the target, `a0`-`a3`,
+    // `f12` and `f13` of every call); `UpdateVelocity` writes the exit velocity the state's
+    // `Exit` hands on, `Math_SinCos` the sine and cosine the setup reads back.
+    gated_fakes! {
+        fake_rider_ctor s00 OVERRIDE_0011B698 f_0011b698__generated 0x0011_b698 |c| answer(c, 0);
+        fake_update_velocity s01 OVERRIDE_00139548 f_00139548__generated 0x0013_9548 |c| {
+            let this = c.g[A0][0] as u32;
+            for i in 0..4u32 {
+                let w = fakes::mix((this as u64) << 8 ^ i as u64) as u32;
+                c.bus.write32(this + S_EXIT_VEL + 4 * i, w);
+            }
+            answer(c, 0)
+        };
+        fake_anim_dtor s10 OVERRIDE_00311958 f_00311958__generated 0x0031_1958 |c| {
+            let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(9)) as u32;
+            answer(c, h)
+        };
+        fake_asin s10 OVERRIDE_0031C128 f_0031c128__generated 0x0031_c128 |c| {
+            let f12 = c.f[12];
+            let fixed = c.bus.read32(FX_ASIN);
+            c.f[0] = if fixed != 0 {
+                fixed
+            } else {
+                bf(fb(f12).clamp(-1.0, 1.0).asin())
+            };
+            answer(c, 0)
+        };
+        fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated 0x0031_be50 |c| {
+            let (a0, a1, f12) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.f[12]);
+            c.bus.write32(a0, bf(fb(f12).sin()));
+            c.bus.write32(a1, bf(fb(f12).cos()));
+            answer(c, 0)
+        };
+        fake_sin s10 OVERRIDE_0031BF60 f_0031bf60__generated 0x0031_bf60 |c| {
+            let f12 = c.f[12];
+            c.f[0] = bf(fb(f12).sin());
+            answer(c, 0)
+        };
+    }
+
+    fn fill(c: &mut Cpu, r: &mut Rng, at: u32, bytes: u32) {
+        for i in (0..bytes).step_by(4) {
+            let w = r.next_u32();
+            c.bus.write32(at + i, w);
+        }
+    }
+
+    // --- The constructors. -----------------------------------------------------------------
+
+    /// The fixture: the object at a random 16-byte offset in its window; odd seeds in charge
+    /// (`a1` nonzero: the rider base built in place), even seeds a base subobject (`a1` zero, the
+    /// rider pointer at the rider fixture at a random offset). Random vtable sources (the
+    /// script-object 0x48 bytes and the rider 0xb0 bytes, so the delta halfwords and the copies
+    /// are checked) and a random stack.
+    fn ctor_setup(c: &mut Cpu, seed: u32, pc: u32, l: &CtorLayout) {
+        let mut r = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ pc as u64, 0);
+        arm(c);
+        c.pc = pc;
+        let this = CTHIS + 0x10 * (r.next_u32() % 8);
+        fill(c, &mut r, this, 0x100);
+        fill(c, &mut r, CRIDER, 0x800);
+        fill(c, &mut r, VT_BASE - l.script_vt, SCRIPT_VT_SIZE);
+        fill(c, &mut r, VT_BASE - l.rider_vt, RIDER_VT_SIZE);
+        let in_charge = seed % 2 == 1;
+        if !in_charge {
+            let rider = CRIDER + 0x10 * (r.next_u32() % 16);
+            c.bus.write32(this + l.rider_ptr, rider);
+        }
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = if in_charge {
+            sx(1 + r.next_u32() % 3)
+        } else {
+            0
+        };
+    }
+
+    fn store_result(c: &mut Cpu) {
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(RESULT, v);
+    }
+
+    fn old_handplant_ctor(c: &mut Cpu) {
+        ssx3_ee::s01::f_00141480__generated(c);
+        store_result(c);
+    }
+
+    fn new_handplant_ctor(c: &mut Cpu) {
+        a_rider_handplant_state_ctor(c);
+        store_result(c);
+    }
+
+    fn old_wipeout_ctor(c: &mut Cpu) {
+        ssx3_ee::s01::f_00142388__generated(c);
+        store_result(c);
+    }
+
+    fn new_wipeout_ctor(c: &mut Cpu) {
+        a_rider_wipeout_sub_ctor(c);
+        store_result(c);
+    }
+
+    /// `RiderHandplantState_ctor`: in charge (the rider constructed at `this+0xb0`, the pointer
+    /// stored) and as a base subobject (both vtable copies and their delta halfwords, the
+    /// rider's vtable words pointing into the 0x130 frame); the result is `this`.
+    #[test]
+    fn rider_handplant_state_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_handplant_ctor,
+            new_handplant_ctor,
+            SEEDS,
+            &|c, seed| ctor_setup(c, seed, 0x0014_1480, &HANDPLANT_LAYOUT),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// `RiderWipeoutSub_ctor`: the same two paths with this class' offsets and vtables.
+    #[test]
+    fn rider_wipeout_sub_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_wipeout_ctor,
+            new_wipeout_ctor,
+            SEEDS,
+            &|c, seed| ctor_setup(c, seed, 0x0014_2388, &WIPEOUT_SUB_LAYOUT),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- RiderAnim_dtor. -------------------------------------------------------------------
+
+    fn old_dtor(c: &mut Cpu) {
+        ssx3_ee::s01::f_00144610__generated(c);
+        store_result(c);
+    }
+
+    fn new_dtor(c: &mut Cpu) {
+        a_rider_anim_dtor(c);
+        store_result(c);
+    }
+
+    /// `RiderAnim_dtor`: forwards `this` and the flags register to the `AnimController` dtor
+    /// (flags zero and nonzero) and returns its answer.
+    #[test]
+    fn rider_anim_dtor_boundary() {
+        fakes::boundary_mapped(
+            old_dtor,
+            new_dtor,
+            200,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ 0x144610, 0);
+                arm(c);
+                c.pc = 0x0014_4610;
+                c.g[A0][0] = sx(CTHIS + 0x10 * (r.next_u32() % 64));
+                c.g[A1][0] = if seed % 3 == 0 {
+                    0
+                } else {
+                    sx(r.next_u32() & 7)
+                };
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- RiderHandplantState_Exit. ---------------------------------------------------------
+
+    fn old_exit(c: &mut Cpu) {
+        ssx3_ee::s01::f_00139178__generated(c);
+    }
+
+    fn new_exit(c: &mut Cpu) {
+        a_rider_handplant_state_exit(c);
+    }
+
+    /// `Exit`: `UpdateVelocity` (its fake writes a new exit velocity into the state) and the
+    /// copy of that quad into the rider's velocity.
+    #[test]
+    fn rider_handplant_state_exit_boundary() {
+        fakes::boundary_mapped(
+            old_exit,
+            new_exit,
+            100,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ 0x139178, 0);
+                arm(c);
+                c.pc = 0x0013_9178;
+                fill(c, &mut r, THIS, 0x100);
+                fill(c, &mut r, RIDER, 0x300);
+                c.bus.write32(THIS + S_RIDER, RIDER);
+                c.g[A0][0] = sx(THIS);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- RiderHandplantState_Setup. --------------------------------------------------------
+
+    fn rand_vec(r: &mut Rng) -> [u32; 4] {
+        [r.f32(4.0), r.f32(4.0), r.f32(4.0), r.f32(4.0)]
+    }
+
+    fn rand_quat(r: &mut Rng) -> [u32; 4] {
+        [r.f32(1.0), r.f32(1.0), r.f32(1.0), r.f32(1.0)]
+    }
+
+    /// Twice the game's cross operand (its cross product with it is zero).
+    fn cross_axis_doubled(c: &mut Cpu) -> [u32; 4] {
+        let mut v = [0u32; 4];
+        for (i, lane) in v.iter_mut().take(3).enumerate() {
+            let d = f32::from_bits(c.bus.read32(CROSS_AXIS_CONST + 4 * i as u32));
+            *lane = (d * 2.0).to_bits();
+        }
+        v
+    }
+
+    /// By `seed % 6` (and `seed / 6` for the rider's flip flag):
+    /// - 0 and 5: random orientation, `up`, normal and the rest;
+    /// - 1: the rider's orientation is the identity (so is the ideal one), `up` along the cross
+    ///   operand (the first rotation off) and the normal along +X (the second one off, not
+    ///   toeside): `w = 1`, the angle below 1e-5, the X axis;
+    /// - 2: the orientation is zero (so `w = 0`: the negative-`w` branch), `up` and the normal as
+    ///   in 1, and the `Math_Asin` fake answers the branch's own pi/2 (the angle is zero: the X
+    ///   axis);
+    /// - 3: as 1 with the normal along -X (the toeside side, the normal flipped);
+    /// - 4: the orientation is zero with a random `up` and normal (`w = 0`, a big angle: the
+    ///   axis from `Math_Sin`, the rotations on).
+    fn setup_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ 0x138ba0, 0);
+        elf_image(c);
+        arm(c);
+        c.pc = 0x0013_8ba0;
+        fill(c, &mut r, THIS, 0xb0);
+        fill(c, &mut r, RIDER, 0x900);
+        c.g[A0][0] = sx(THIS);
+        c.g[A1][0] = sx(HIT);
+        // Duration: positive, and zero on some seeds (the final division by zero).
+        c.f[12] = if seed % 11 == 0 {
+            0
+        } else {
+            (0.25f32 + (seed % 8) as f32 * 0.5).to_bits()
+        };
+
+        let mode = seed % 6;
+        let (orientation, up, dir) = match mode {
+            1 => (
+                [0, 0, 0, 0x3f80_0000],
+                cross_axis_doubled(c),
+                [0x3f80_0000, 0, 0, 0],
+            ),
+            2 => ([0; 4], cross_axis_doubled(c), [0x3f80_0000, 0, 0, 0]),
+            3 => (
+                [0, 0, 0, 0x3f80_0000],
+                cross_axis_doubled(c),
+                [0xbf80_0000, 0, 0, 0],
+            ),
+            4 => ([0; 4], rand_vec(&mut r), rand_vec(&mut r)),
+            _ => (rand_quat(&mut r), rand_vec(&mut r), rand_vec(&mut r)),
+        };
+        let fixed_asin = if mode == 2 {
+            let gp = c.g[GP][0] as u32;
+            c.bus.read32(gp - LIT_HALF_PI_NEG)
+        } else {
+            0
+        };
+        c.bus.write32(FX_ASIN, fixed_asin);
+        put_vec(c, RIDER + RD_ORIENT, orientation);
+        put_vec(c, RIDER + RD_INIT_POS, rand_vec(&mut r));
+        put_vec(c, RIDER + RD_VELOCITY, rand_vec(&mut r));
+        put_vec(c, RIDER + RD_UP, up);
+        c.bus
+            .write32(RIDER + RD_TOESIDE_FLIP, u32::from((seed / 6) % 2 == 1));
+        c.bus.write32(RIDER + RD_POSE, MODEL);
+        c.bus.write32(RIDER + RD_BONE_INDEX, r.next_u32() % 3);
+        c.bus.write32(MODEL + MODEL_BONES, BONES);
+        for i in 0..0x40 {
+            c.bus.write32(BONES + 4 * i, r.f32(4.0));
+        }
+        c.bus.write32(THIS + S_RIDER, RIDER);
+        // The spline hit: position, normal, and an object (random flags) or none.
+        put_vec(c, HIT + HIT_POS, rand_vec(&mut r));
+        put_vec(c, HIT + HIT_NORMAL, dir);
+        let obj = if seed % 3 == 0 { 0 } else { OBJ };
+        c.bus.write32(HIT + HIT_OBJ, obj);
+        c.bus.write32(OBJ + OBJ_FLAGS, r.next_u32());
+    }
+
+    fn old_setup(c: &mut Cpu) {
+        ssx3_ee::s01::f_00138ba0__generated(c);
+    }
+
+    fn new_setup(c: &mut Cpu) {
+        a_rider_handplant_state_setup(c);
+    }
+
+    /// `Setup`. By seed: the rail flag from no object, an object with bit 0 set and one with it
+    /// clear (random flags); the first rotation on (random `up`) and off (`up` along the cross
+    /// operand); the toeside side from the sign of the dot product (random seeds, and the fixed
+    /// -X normal), with the rider's flip flag set and clear; the second rotation on (random
+    /// normals) and off (identity or zero ideal, normal along +-X); the snap angle from `w > 0`
+    /// (random orientations, the identity) and `w <= 0` (the zero orientation); the axis from
+    /// `Math_Sin` (a big angle) and from the X axis constant (an angle below 1e-5, in both
+    /// branches); a zero duration. Not reached: `w <= 0` from a nonzero orientation (the old
+    /// code's products are `|q|^2` times a cosine of at most a half turn).
+    #[test]
+    fn rider_handplant_state_setup_boundary() {
+        HITS.with(|h| h.borrow_mut().clear());
+        fakes::boundary_mapped(
+            old_setup,
+            new_setup,
+            SEEDS,
+            &setup_fixture,
+            fakes::kernel_map,
+            &[],
+        );
+        if !matches!(
+            std::env::var("SSX3_DIFF_SEEDS").as_deref(),
+            Err(_) | Ok("all")
+        ) {
+            return;
+        }
+        HITS.with(|h| {
+            let h = h.borrow();
+            for target in [0x0031_c128u32, 0x0031_be50, 0x0031_bf60] {
+                assert!(h.contains(&target), "{target:#x} not reached");
+            }
+        });
+    }
+
+    /// Typed side only: the identity and zero cases keep the X axis; the toeside side is the
+    /// mode's (3) xor the rider's flip flag.
+    #[test]
+    fn rider_handplant_state_setup_identity() {
+        for seed in [1u32, 7, 13, 2, 8, 3, 9] {
+            let mut c = crate::difftest::fresh();
+            setup_fixture(&mut c, seed);
+            a_rider_handplant_state_setup(&mut c);
+            let x_axis: Vec<u32> = (0..4).map(|i| c.bus.read32(X_AXIS_CONST + 4 * i)).collect();
+            let axis: Vec<u32> = (0..4)
+                .map(|i| c.bus.read32(THIS + S_SNAP_AXIS + 4 * i))
+                .collect();
+            assert_eq!(axis, x_axis, "seed {seed}");
+            let toeside = c.bus.read32(THIS + S_IS_TOESIDE);
+            let flip = c.bus.read32(RIDER + RD_TOESIDE_FLIP);
+            let expect = u32::from(seed % 6 == 3) ^ flip;
+            assert_eq!(toeside, expect, "seed {seed}");
+        }
+    }
+}

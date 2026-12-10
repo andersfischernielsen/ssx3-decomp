@@ -1,0 +1,135 @@
+# Dropped-argument audit of ssx3-game-ai (SSX3_DIFF_ARGS_AUDIT + tools/argreads.py): callees the typed side
+# called with fewer argument registers than the old body left set. Columns: callee, name, register, scanner, status.
+0x00100348	ComputerActorRider_ComputeSteer	a2	?	scanner undecided: check by hand
+0x00100348	ComputerActorRider_ComputeSteer	a3	?	scanner undecided: check by hand
+0x001048c0	RiderAnim_UpdateSeqType00	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x001048c0	RiderAnim_UpdateSeqType00	a2	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x00104d38	RiderAnim_SetRider	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x00104d50	RiderAnim_SetActor	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x00104d68	RiderAnim_SaveState	a3	?	scanner undecided: check by hand
+0x00104de0	RiderAnim_LoadState	a3	?	scanner undecided: check by hand
+0x00105d98	Rider_HandleImpact	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x00105d98	Rider_HandleImpact	a2	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x00108e88	ComputerActorRider_Init	a3	?	scanner undecided: check by hand
+0x0010aa70	ComputerActorRider_ThinkPrewind	a3	?	scanner undecided: check by hand
+0x0010c0a8	ComputerActorRider_SetCruiseCrouch	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x0010c140	ComputerActorRider_CrouchAndBoost	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x0010c450	ComputerActorRider_GetAggressionMode	a3	?	scanner undecided: check by hand
+0x0010c758	ComputerActorRider_InitDifficulty	a3	?	scanner undecided: check by hand
+0x0010cab8	ComputerActorRider_InitDifficulty_2	a3	?	scanner undecided: check by hand
+0x0010e558	Rider_OnSplitMarker	a1	READ	fixed in this PR (passed through)
+0x0010fc30	AI_CountRidersOnPath	a2	?	scanner undecided: check by hand
+0x0010fc30	AI_CountRidersOnPath	a3	?	scanner undecided: check by hand
+0x00111538	RiderBase_SetSubState	a3	?	scanner undecided: check by hand
+0x00111948	RiderBase_UpdateFX	a2	?	scanner undecided: check by hand
+0x00111948	RiderBase_UpdateFX	a3	?	scanner undecided: check by hand
+0x001119f8	RiderBase_RenderFX	a2	?	scanner undecided: check by hand
+0x001119f8	RiderBase_RenderFX	a3	?	scanner undecided: check by hand
+0x00111ac0	RiderBase_SaveState	a3	?	scanner undecided: check by hand
+0x00111d98	RiderBase_LoadState	a3	?	scanner undecided: check by hand
+0x00113648	AirPredictor_Update	a2	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x00113b10	AI_SetRaceState	a3	?	scanner undecided: check by hand
+0x00113b48	AI_SelectRaceState	a3	?	scanner undecided: check by hand
+0x00113c20	AI_UpdateRaceState	a2	READ	one parameter (Ghidra): scanner false positive
+0x00113c20	AI_UpdateRaceState	a3	?	scanner undecided: check by hand
+0x00116378	Rider_TryEnterFinishLine	a3	?	scanner undecided: check by hand
+0x001179e0	RiderMetrix_RemoveHUDMessage	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x001194c0	RiderMetrix_OnSplitMarker	a2	?	scanner undecided: check by hand
+0x001194c0	RiderMetrix_OnSplitMarker	a3	?	scanner undecided: check by hand
+0x00119608	RiderMetrix_AwardBonusPoints	a1	READ	fixed in this PR (passed through)
+0x00119bb0	RiderMetrix_GetRecoveryBoost	a1	READ	fixed in this PR (passed through)
+0x00119ef8	RiderMetrix_AwardPoints	a2	READ	fixed in this PR (passed through)
+0x0011c0e0	Rider_HasRenderSlot	a2	?	scanner undecided: check by hand
+0x0011c0e0	Rider_HasRenderSlot	a3	?	scanner undecided: check by hand
+0x0011c230	Rider_Load	a2	?	scanner undecided: check by hand
+0x0011c230	Rider_Load	a3	?	scanner undecided: check by hand
+0x0011c298	Rider_LoadStep	a1	?	scanner undecided: check by hand
+0x0011c298	Rider_LoadStep	a2	?	scanner undecided: check by hand
+0x0011c298	Rider_LoadStep	a3	?	scanner undecided: check by hand
+0x0011d660	Rider_Place	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x0011d660	Rider_Place	a2	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x0011d660	Rider_Place	a3	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x0011fe78	Rider_SetMainState	a3	?	scanner undecided: check by hand
+0x0011fec8	Rider_SetSubState	a3	?	scanner undecided: check by hand
+0x00121068	Rider_ProcessControlInput	a3	?	scanner undecided: check by hand
+0x001216e0	Rider_UpdateMainState	a2	?	scanner undecided: check by hand
+0x001216e0	Rider_UpdateMainState	a3	?	scanner undecided: check by hand
+0x00121750	Rider_PostUpdateMainState	a2	?	scanner undecided: check by hand
+0x00121750	Rider_PostUpdateMainState	a3	?	scanner undecided: check by hand
+0x00121f30	Rider_ComputeLOD	a2	?	scanner undecided: check by hand
+0x00121f30	Rider_ComputeLOD	a3	?	scanner undecided: check by hand
+0x00122278	Rider_UpdateVisibility	a1	READ	one parameter (Ghidra): scanner false positive
+0x00122278	Rider_UpdateVisibility	a2	?	scanner undecided: check by hand
+0x00122278	Rider_UpdateVisibility	a3	?	scanner undecided: check by hand
+0x00122448	Rider_RenderModel	a2	?	scanner undecided: check by hand
+0x00122448	Rider_RenderModel	a3	?	scanner undecided: check by hand
+0x001241c0	Quat_FromEuler	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x001242b0	Rider_ProbeGround	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x001242b0	Rider_ProbeGround	a2	?	scanner undecided: check by hand
+0x001242b0	Rider_ProbeGround	a3	?	scanner undecided: check by hand
+0x00125970	Rider_ApplyWindForce	a3	?	scanner undecided: check by hand
+0x00125b18	Player_ApplyRumble	a3	?	scanner undecided: check by hand
+0x0012ae38	AI_DestroyComputerRiders	a3	?	scanner undecided: check by hand
+0x0012aed0	AI_DestroyActorRiders	a3	?	scanner undecided: check by hand
+0x0012af68	AI_DestroyMissionRiders	a3	?	scanner undecided: check by hand
+0x0012bb20	AI_UpdateRaceTimeLimit	a3	?	scanner undecided: check by hand
+0x0012c0c0	RiderGateSub_UpdateWaitPush	a3	?	scanner undecided: check by hand
+0x0012d848	RiderWipeoutSub_UpdateRecover	a3	?	scanner undecided: check by hand
+0x00130228	RiderBoardPressSub_UpdateStart	a3	?	scanner undecided: check by hand
+0x00132620	RiderRailslideSub_SetRail	a3	?	scanner undecided: check by hand
+0x001326c8	RiderRailslideSub_PlayEnterAnim	a3	?	scanner undecided: check by hand
+0x00136c40	RiderWipeoutState_Enter	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x001399e0	RiderAirState_Enter	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x00139a20	RiderAirState_Update	a3	?	scanner undecided: check by hand
+0x0013a968	RiderAirState_PlayLandAnim2	a3	?	scanner undecided: check by hand
+0x0013d818	RiderGroundState_Update	a3	?	scanner undecided: check by hand
+0x0013f178	RiderGroundState_PostUpdate	a3	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x001441b8	DangerMan_GetRiderDangerLevel	a2	?	scanner undecided: check by hand
+0x001441b8	DangerMan_GetRiderDangerLevel	a3	?	scanner undecided: check by hand
+0x0014dd58	BELibrary_GetInterface	a3	?	scanner undecided: check by hand
+0x0022e0e0	SectionMan_FindLogicalSection	a1	READ	fixed in this PR (passed through)
+0x002306a8	GameModule_GetSplashManager	a1	READ	fixed in this PR (passed through)
+0x00270870	Replay_OnRiderLand	a3	?	scanner undecided: check by hand
+0x00270970	Replay_OnRiderReset	a2	?	scanner undecided: check by hand
+0x00270970	Replay_OnRiderReset	a3	?	scanner undecided: check by hand
+0x00270ab0	Replay_OnRiderCheckpoint	a3	?	scanner undecided: check by hand
+0x002898a8	SSXAudioSystem_UpdateRiderWorldPaint	a2	?	scanner undecided: check by hand
+0x002898a8	SSXAudioSystem_UpdateRiderWorldPaint	a3	?	scanner undecided: check by hand
+0x00289af8	SSXAudioSystem_RiderRelease	a3	?	scanner undecided: check by hand
+0x00296310	SSXAudioSystem_PlayWipeoutImpact	a2	?	scanner undecided: check by hand
+0x00296310	SSXAudioSystem_PlayWipeoutImpact	a3	?	scanner undecided: check by hand
+0x00296868	SSXAudioSystem_StartWipeoutLoop	a2	?	scanner undecided: check by hand
+0x00296868	SSXAudioSystem_StartWipeoutLoop	a3	?	scanner undecided: check by hand
+0x00296e80	SSXAudioSystem_StartWipeoutLoop2	a2	?	scanner undecided: check by hand
+0x00296e80	SSXAudioSystem_StartWipeoutLoop2	a3	?	scanner undecided: check by hand
+0x00298488	SSXAudioSystem_PlayRiderCollisionSound	a3	?	scanner undecided: check by hand
+0x0029b3c0	SSXAudioSystem_StopTrickMeterSound	a3	?	scanner undecided: check by hand
+0x002ad550	BankMonitor_FindInstance	a3	?	scanner undecided: check by hand
+0x002ad5f0	BankMonitor_StopHandle	a3	?	scanner undecided: check by hand
+0x002d4c08	cAngerFX_Update	a2	?	scanner undecided: check by hand
+0x002d4c08	cAngerFX_Update	a3	?	scanner undecided: check by hand
+0x002d5048	cAngerFX_Render	a2	?	scanner undecided: check by hand
+0x002d5048	cAngerFX_Render	a3	?	scanner undecided: check by hand
+0x002df920	cDynamicSprayFX_Update	a3	?	scanner undecided: check by hand
+0x002e39d8	cPlayerPulseFX_Update	a2	?	scanner undecided: check by hand
+0x002e39d8	cPlayerPulseFX_Update	a3	?	scanner undecided: check by hand
+0x002e3af8	cPlayerPulseFX_Render	a2	?	scanner undecided: check by hand
+0x002e3af8	cPlayerPulseFX_Render	a3	?	scanner undecided: check by hand
+0x002e4578	cTransitionMan_Stop	a3	?	scanner undecided: check by hand
+0x002ea480	cBoardTrailFX_Render	a2	?	scanner undecided: check by hand
+0x002ea480	cBoardTrailFX_Render	a3	?	scanner undecided: check by hand
+0x002ee570	WorldPainter_GetWeather20	a3	?	scanner undecided: check by hand
+0x002eefa8	WorldPainter_GetLighting30	a3	?	scanner undecided: check by hand
+0x002ef0a0	WorldPainter_GetWeather28	a3	?	scanner undecided: check by hand
+0x002ef248	WorldPainter_SaveViewState	a3	?	scanner undecided: check by hand
+0x002ef2d8	WorldPainter_LoadViewState	a3	?	scanner undecided: check by hand
+0x002f6518	RiderBase_UpdateCheatCode	a2	?	scanner undecided: check by hand
+0x002f6518	RiderBase_UpdateCheatCode	a3	?	scanner undecided: check by hand
+0x00312790	AnimController_GetCurrentAnimLength	a3	?	scanner undecided: check by hand
+0x00312820	AnimController_GetCurrentAnimTriggerTime	a3	?	scanner undecided: check by hand
+0x003128e8	AnimController_PlayAnim	a3	?	scanner undecided: check by hand
+0x00313cf0	AnimSequence_SetTrackTime	a2	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x00326cf0	PadDevice_StopActuators	a1	?	scanner undecided: check by hand
+0x00326cf0	PadDevice_StopActuators	a3	?	scanner undecided: check by hand
+0x00389cb8	Irradiance_AddCameraRelativeLight	a2	?	scanner undecided: check by hand
+0x00389cb8	Irradiance_AddCameraRelativeLight	a3	?	scanner undecided: check by hand

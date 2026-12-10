@@ -668,6 +668,11 @@ pub fn compare_boundary(
 /// The words of RAM that differ between two machines (pages written in either), except those in
 /// `skip`; at most eight are listed, then a total.
 pub fn ram_diff(a: &Cpu, b: &Cpu, skip: std::ops::Range<u32>) -> Vec<String> {
+    ram_diff_skipping(a, b, &[skip])
+}
+
+/// [`ram_diff`] leaving out several ranges (the counts cover only the compared words).
+pub fn ram_diff_skipping(a: &Cpu, b: &Cpu, skip: &[std::ops::Range<u32>]) -> Vec<String> {
     let mut out = Vec::new();
     let mut diffs = 0;
     let n = a.bus.ram.len().min(b.bus.ram.len());
@@ -675,7 +680,7 @@ pub fn ram_diff(a: &Cpu, b: &Cpu, skip: std::ops::Range<u32>) -> Vec<String> {
         a.bus.dirty[p / 64] >> (p % 64) & 1 != 0 || b.bus.dirty[p / 64] >> (p % 64) & 1 != 0
     }) {
         for i in (page * 4096..page * 4096 + 4096).step_by(4) {
-            if skip.contains(&(i as u32)) {
+            if skip.iter().any(|r| r.contains(&(i as u32))) {
                 continue;
             }
             if a.bus.ram[i..i + 4] != b.bus.ram[i..i + 4] {

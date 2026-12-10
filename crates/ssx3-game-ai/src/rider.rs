@@ -1,0 +1,917 @@
+//! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-1`): `Rider_PlaceAtStart`
+//! (`cRider_putAtDropOffBC`) and `Rider_HandleWallRailContact` (`cRider_checkRailBodyCollisions`).
+//!
+//! The rider object and the records the register-level code still reads stay in guest RAM at
+//! their layout, through the named offsets below (the C++ field names where the reference has
+//! them). State only these functions use (the rail axis, the push-out vectors, the distances) is
+//! Rust values. Callees that are still register-level are `gcall`s by address, with every
+//! argument register the old body left set for them; the floats they read (`f12`) are set where
+//! the old body set them. The buffers they fill or read (the contact record, the rail record, the
+//! impact record, the push-out vectors, the start position and direction) live in a scratch frame
+//! below `sp` of the size the old body's frame gave them.
+//!
+//! Floats: FPU arithmetic goes through [`FpuF32`] and the VU0 macro code (vector add, subtract,
+//! scale by a register, the four-lane dot product built from `adda`/`madda`/`madd` with
+//! `vf6.x = 1`, `sqrt`, `rsqrt` and `div` into Q) through [`VuF32`], lane by lane, in the old
+//! instruction order. All four lanes of every vector take part (`w` too), exactly as the old
+//! body's `xyzw` operations did.
+//!
+//! Not reproduced on purpose: cycle charges, event delivery, the old frame's callee-saved
+//! register and FPR saves, VU0 register/accumulator/Q leftovers, FCC leftovers, scratch values
+//! left in registers, and the argument registers the old body left stale for callees that do not
+//! read them. The three words of the impact record (`+0x34..+0x3f`) that the old body never wrote
+//! (stack garbage) are zeroed. Kernel services: none.
+
+use crate::abi::{arg, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+/// Four VU lanes (x, y, z, w), as stored in a quadword.
+type V4 = [VuF32; 4];
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `int Rider_GetMainState(Rider*)`.
+const GET_MAIN_STATE: u32 = 0x0011_fe98;
+/// `float Rider_GetStartPoseAngle(Rider*)` (`f0`).
+const GET_START_POSE_ANGLE: u32 = 0x0011_5b08;
+/// `Rider_Place(Rider*, Vec4* pos, Vec4* dir, int type)`, the snap radius in `f12`.
+const PLACE: u32 = 0x0011_d660;
+/// `PathData_FindMarker(table, type, id)` (`cPathSys_getStartpoint`).
+const FIND_MARKER: u32 = 0x0026_b5e0;
+/// `int OverlapList_FindNearestRail(list, bone, Contact* out, int mask)`, the reach in `f12`.
+const OVERLAP_LIST_FIND_NEAREST_RAIL: u32 = 0x0033_4680;
+/// `int Rider_FindRail(Rider*, RailRecord* out)`.
+const FIND_RAIL: u32 = 0x0010_8a48;
+/// `int Rider_IsOnGround(Rider*)`.
+const IS_ON_GROUND: u32 = 0x0012_31a8;
+/// `void Rider_Translate(Rider*, Vec4* by)`.
+const TRANSLATE: u32 = 0x0010_6538;
+/// `void Rider_DeflectAlongWall(Rider*, Contact*, int mesh)`.
+const DEFLECT_ALONG_WALL: u32 = 0x0010_65b0;
+/// `void Rider_BuildWorldMatrix(Rider*)`.
+const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
+/// `void Rider_HandleImpact(Rider*, CollideInfo*, int mesh)`.
+const HANDLE_IMPACT: u32 = 0x0010_5d98;
+
+// --- Guest data and struct offsets. ------------------------------------------------------------
+
+/// `Rider.mAIIndex`: the start marker id of this rider.
+const R_START_ID: u32 = 0x86c;
+/// The rider's velocity (`mVelocity`, a Vec4).
+const R_VELOCITY: u32 = 0x1e0;
+/// The ground up vector (`mUp`, a Vec4).
+const R_UP: u32 = 0x370;
+/// The rider's skeleton object (`+0x780`); its `+0x2c` is the bone array (32 bytes a bone: the
+/// position quadword, then the orientation quaternion at `+0x10`).
+const R_SKELETON: u32 = 0x780;
+const SKEL_BONES: u32 = 0x2c;
+/// The index of the board bone the rail test starts from.
+const R_RAIL_BONE: u32 = 0x89c;
+/// The rider's overlap list.
+const R_OVERLAP_LIST: u32 = 0x860;
+/// A bone's orientation quaternion (x, y, z, w) at `+0x10..+0x1c`.
+const BONE_QUAT: u32 = 0x10;
+
+/// The start marker (`sPathEntry`): position at `+8` (x, y, z), direction at `+0x14`.
+const MARKER_POS: u32 = 0x8;
+const MARKER_DIR: u32 = 0x14;
+/// The marker table and type `Rider_PlaceAtStart` asks for.
+const MARKER_TABLE: u32 = 0x004d_33a0;
+const MARKER_TYPE: u32 = 2;
+/// The type `Rider_PlaceAtStart` places with.
+const PLACE_TYPE_START: u32 = 0x11f;
+
+/// The contact record (`tIntersectInfo`, 0x80 bytes) `OverlapList_FindNearestRail` fills: the
+/// contact position, the normal, the surface velocity, the mesh index and the instance record.
+const CONTACT_POS: u32 = 0x00;
+const CONTACT_NORMAL: u32 = 0x10;
+const CONTACT_VEL: u32 = 0x20;
+const CONTACT_MESH: u32 = 0x4c;
+const CONTACT_INST: u32 = 0x50;
+/// The instance record's owner object (`+0xc`) and the owner's method table (`+0xc` again).
+const INST_OWNER: u32 = 0xc;
+const OWNER_VTABLE: u32 = 0xc;
+/// The owner's method table: slot `{ i16 delta; i16; fn }` told of the contact, and told of the
+/// per-frame push-out.
+const VT_CONTACT: u32 = 0x150;
+const VT_PUSH: u32 = 0x158;
+/// The world singleton (`gp - 0x848`) and its int word (`+0x10`) the push-out is scaled by
+/// (converted with `cvt.s.w`).
+const GP_WORLD: u32 = 0x848;
+const WORLD_RATE_WORD: u32 = 0x10;
+
+/// `.lit4` words (`gp`-relative): the speed under which the rider is "not moving" (0.001), the
+/// factor of the moving-away test (-0.2), the length under which the push-out direction is the
+/// contact normal (0.001) and the minimum push-out speed added (55.5555..).
+const LIT_SLOW_SPEED: u32 = 0x7ea4;
+const LIT_AWAY_FACTOR: u32 = 0x7ea0;
+const LIT_SHORT_PUSH: u32 = 0x7e9c;
+const LIT_PUSH_SPEED: u32 = 0x7e98;
+/// The snap radius `Rider_PlaceAtStart` places with (2999.94).
+const LIT_START_SNAP: u32 = 0x798c;
+
+/// How far (in world units) the rail search reaches (300.0, in `f12`).
+const RAIL_REACH_BITS: u32 = 0x4396_0000;
+/// The clamp of the distance along the board axis, and the distance under which the rider is
+/// pushed out: 50.0.
+const FIFTY: FpuF32 = FpuF32(0x4248_0000);
+const MINUS_FIFTY: FpuF32 = FpuF32(0xc248_0000);
+/// -1.0.
+const MINUS_ONE: FpuF32 = FpuF32(0xbf80_0000);
+/// The main state `Rider_GetMainState` answers while grinding.
+const STATE_GRINDING: u32 = 4;
+
+/// The scratch frame of `Rider_HandleWallRailContact` (the old frame's locals reached 0x1b0): the
+/// contact record `OverlapList_FindNearestRail` fills (`sp+0x10`, 0x80 bytes), the vector
+/// `Rider_Translate` reads (`sp+0xb0`), the rail record `Rider_FindRail` fills (`sp+0xd0`, 0x80
+/// bytes), the impact record `Rider_HandleImpact` reads (`sp+0x150`, 0x40 bytes) and the
+/// push-out vector the owner's push slot reads (`sp+0x190`).
+const WALL_FRAME: u32 = 0x1b0;
+const FR_CONTACT: u32 = 0x10;
+const FR_SHIFT: u32 = 0xb0;
+const FR_RAIL: u32 = 0xd0;
+const FR_IMPACT: u32 = 0x150;
+const FR_PUSH: u32 = 0x190;
+/// The impact record (`tCollideInfo`): position, direction of travel, push-out direction, and the
+/// speed into the wall at `+0x30`.
+const IMPACT_POS: u32 = 0x00;
+const IMPACT_DIR: u32 = 0x10;
+const IMPACT_PUSH_DIR: u32 = 0x20;
+const IMPACT_SPEED: u32 = 0x30;
+/// The scratch frame of `Rider_PlaceAtStart` (the old frame's locals reached 0x30): the direction
+/// (`sp+0`) and the position (`sp+0x10`) handed to `Rider_Place`.
+const START_FRAME: u32 = 0x30;
+const FR_START_DIR: u32 = 0x00;
+const FR_START_POS: u32 = 0x10;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    wr32(c, a, v.0);
+}
+
+/// The sign-extended halfword at `a`, as a 32-bit value (a `this` adjustment).
+fn rd16s(c: &mut Cpu, a: u32) -> u32 {
+    c.lh(a) as u32
+}
+
+/// A `.lit4` constant at `gp - off`.
+fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
+    let gp = c.g[GP][0] as u32;
+    rdf(c, gp.wrapping_sub(off))
+}
+
+/// A VU result as an FPU value (the bits move through `cfc2`/`qmfc2` and `mtc1`) and back.
+fn fp(v: VuF32) -> FpuF32 {
+    FpuF32(v.0)
+}
+
+fn vu(f: FpuF32) -> VuF32 {
+    VuF32(f.0)
+}
+
+/// A quadword (`lq`/`lqc2`: the low four address bits are ignored).
+fn rdq(c: &mut Cpu, a: u32) -> V4 {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+fn wrq(c: &mut Cpu, a: u32, v: V4) {
+    let q =
+        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
+    c.bus.write128(a, q);
+}
+
+/// `vadd.xyzw` / `vsub.xyzw`.
+fn vadd(a: V4, b: V4) -> V4 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+}
+
+fn vsub(a: V4, b: V4) -> V4 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+/// `vmulx.xyzw` / `vmulq`: every lane times a scalar (the scalar's bits come from a GPR or Q).
+fn vscale(a: V4, s: VuF32) -> V4 {
+    [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
+}
+
+/// The four-lane dot product the old body builds in `vf4.x`: `vmul`, then `adda.x` (lane x plus
+/// lane y), `madda.x` and `madd.x` with `vf6.x = 1` (plus lane z, plus lane w).
+fn vdot(a: V4, b: V4) -> VuF32 {
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::madd(acc, VuF32::ONE, p[3])
+}
+
+/// `sqrt(dot(a, a))` through the VU's `sqrt` (the value that lands in Q).
+fn vlength(a: V4) -> VuF32 {
+    VuF32::sqrt(vdot(a, a))
+}
+
+/// `vrsqrt Q, vf0w, dot` and `vmulq`: the vector times `1 / sqrt(dot(a, a))`.
+fn vnormalize(a: V4) -> V4 {
+    let q = VuF32::rsqrt(VuF32::ONE, vdot(a, a));
+    vscale(a, q)
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
+/// reads and fills); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+/// Call the method in slot `slot` of the owner's table (`owner + 0xc`): `this = owner + delta`,
+/// then `rest`.
+fn owner_call(c: &mut Cpu, owner: u32, slot: u32, rest: &[u32]) -> R<u32> {
+    let vt = rd32(c, owner.wrapping_add(OWNER_VTABLE));
+    let delta = rd16s(c, vt.wrapping_add(slot));
+    let func = rd32(c, vt.wrapping_add(slot + 4));
+    let mut a = [0u32; 4];
+    a[0] = owner.wrapping_add(delta);
+    a[1..=rest.len()].copy_from_slice(rest);
+    gcall(c, func, &a[..=rest.len()])
+}
+
+/// The owner of the instance record the contact hit (`contact.Inst->owner`), or 0.
+fn contact_owner(c: &mut Cpu, contact: u32) -> u32 {
+    let inst = rd32(c, contact.wrapping_add(CONTACT_INST));
+    if inst == 0 {
+        return 0;
+    }
+    rd32(c, inst.wrapping_add(INST_OWNER))
+}
+
+/// Finish a function that made calls: put the result and the caller's return address back
+/// (nothing if a callee unwound).
+fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_PlaceAtStart. -----------------------------------------------------------------------
+
+/// `void Rider_PlaceAtStart(Rider* self)` (0x11dd98, `cRider_putAtDropOffBC`): look up the start
+/// marker of the rider's id, build its position `(m+8, m+0xc, m+0x10, 1)` and direction
+/// `(m+0x14, m+0x18, m+0x1c, 0)`, move the position along the direction by the start-pose angle
+/// (`Rider_GetStartPoseAngle`) and place the rider with type 0x11f and the 2999.94 snap radius.
+/// The marker is not checked for null (as before: a null marker reads the words at 8..0x1c).
+pub fn rider_place_at_start(c: &mut Cpu, this: u32) -> R<()> {
+    let id = rd32(c, this.wrapping_add(R_START_ID));
+    let marker = gcall(c, FIND_MARKER, [MARKER_TABLE, MARKER_TYPE, id])?;
+    let dir = [
+        VuF32(rd32(c, marker.wrapping_add(MARKER_DIR))),
+        VuF32(rd32(c, marker.wrapping_add(MARKER_DIR + 4))),
+        VuF32(rd32(c, marker.wrapping_add(MARKER_DIR + 8))),
+        VuF32::ZERO,
+    ];
+    let pos = [
+        VuF32(rd32(c, marker.wrapping_add(MARKER_POS))),
+        VuF32(rd32(c, marker.wrapping_add(MARKER_POS + 4))),
+        VuF32(rd32(c, marker.wrapping_add(MARKER_POS + 8))),
+        VuF32::ONE,
+    ];
+    gcall(c, GET_START_POSE_ANGLE, [this])?;
+    let angle = VuF32(c.f[0]);
+    let pos = vadd(pos, vscale(dir, angle));
+    let snap = lit(c, LIT_START_SNAP);
+    framed(c, START_FRAME, |c, buf| {
+        wrq(c, buf + FR_START_DIR, dir);
+        wrq(c, buf + FR_START_POS, pos);
+        c.f[12] = snap.0;
+        gcall(
+            c,
+            PLACE,
+            [
+                this,
+                buf + FR_START_POS,
+                buf + FR_START_DIR,
+                PLACE_TYPE_START,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+fn a_rider_place_at_start(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_place_at_start(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+// --- Rider_HandleWallRailContact. ---------------------------------------------------------------
+
+/// `bool Rider_HandleWallRailContact(Rider* r)` (0x106f78, `cRider_checkRailBodyCollisions`):
+/// unless grinding already, look for a rail along the wall the board touches
+/// (`OverlapList_FindNearestRail` from the board bone, reach 300). When the rider is slow or not
+/// moving away from the contact, the contact is within 50 of the board axis and `Rider_FindRail`
+/// finds no rail to jump on, the rider is pushed off: the contact normal is made to face the
+/// velocity, the surface's owner is told, the rider is translated out when closer than 50, its
+/// velocity loses the part into the wall (plus a margin), the owner is told the per-frame
+/// push-out, the rider is deflected along the wall (when its main state is 0) and the impact is
+/// handled. Returns whether the rider was pushed off.
+pub fn rider_handle_wall_rail_contact(c: &mut Cpu, r: u32) -> R<u32> {
+    let state = gcall(c, GET_MAIN_STATE, [r])?;
+    if state == STATE_GRINDING {
+        return Ok(0);
+    }
+    framed(c, WALL_FRAME, |c, buf| wall_rail_contact(c, r, buf))
+}
+
+/// Everything after the grinding check.
+fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
+    let contact = buf + FR_CONTACT;
+    let skeleton = rd32(c, r.wrapping_add(R_SKELETON));
+    let index = rd32(c, r.wrapping_add(R_RAIL_BONE));
+    let bones = rd32(c, skeleton.wrapping_add(SKEL_BONES));
+    let bone = bones.wrapping_add(index << 5);
+
+    // The board axis from the bone quaternion, in the order the compiler scheduled it:
+    // (2 (qy qx - qw qz), 1 - 2 (qz qz + qx qx), 2 (qy qz + qw qx), 0).
+    let qx = rdf(c, bone.wrapping_add(BONE_QUAT));
+    let qy = rdf(c, bone.wrapping_add(BONE_QUAT + 4));
+    let qz = rdf(c, bone.wrapping_add(BONE_QUAT + 8));
+    let qw = rdf(c, bone.wrapping_add(BONE_QUAT + 12));
+    let xx = qx * qx;
+    let zz = qz * qz;
+    let yz = qy * qz;
+    let wx = qw * qx;
+    let zz_xx = zz + xx;
+    let yx = qy * qx;
+    let wz = qw * qz;
+    let yz_wx = yz + wx;
+    let two_zz_xx = zz_xx + zz_xx;
+    let x = yx - wz;
+    let z = yz_wx + yz_wx;
+    let y = FpuF32::ONE - two_zz_xx;
+    let x = x + x;
+    let axis: V4 = [vu(x), vu(y), vu(z), VuF32::ZERO];
+
+    // OverlapList_FindNearestRail(list, bone, &contact, 1), reach 300 in f12.
+    let list = rd32(c, r.wrapping_add(R_OVERLAP_LIST));
+    c.f[12] = RAIL_REACH_BITS;
+    let found = gcall(c, OVERLAP_LIST_FIND_NEAREST_RAIL, [list, bone, contact, 1])?;
+    if found == 0 {
+        return Ok(0);
+    }
+
+    let vel_at = r.wrapping_add(R_VELOCITY);
+    let bone_pos = rdq(c, bone);
+    let pos = rdq(c, contact + CONTACT_POS);
+    let vel = rdq(c, vel_at);
+
+    // A moving rider must not be moving away from the contact.
+    let speed = fp(vlength(vel));
+    let slow = lit(c, LIT_SLOW_SPEED);
+    if slow.lt(speed) {
+        let d = vsub(pos, bone_pos);
+        let away = lit(c, LIT_AWAY_FACTOR);
+        let limit = speed * away;
+        let along_vel = fp(vdot(d, vel));
+        if along_vel.lt(limit) {
+            return Ok(0);
+        }
+    }
+
+    // The contact's distance along the board axis (clamped to +-50) and the vector from the
+    // contact to that point of the rail; farther than 50 is no contact.
+    let d = vsub(pos, bone_pos);
+    let along = fp(vdot(axis, d));
+    let t = if MINUS_FIFTY.le(along) {
+        along.min(FIFTY)
+    } else {
+        MINUS_FIFTY
+    };
+    let on_axis = vscale(axis, vu(t));
+    let point = vadd(bone_pos, on_axis);
+    let to_point = vsub(point, pos);
+    let distance = fp(vlength(to_point));
+    if FIFTY.lt(distance) {
+        return Ok(0);
+    }
+
+    // A rail to jump on wins.
+    if gcall(c, FIND_RAIL, [r, buf + FR_RAIL])? != 0 {
+        return Ok(0);
+    }
+
+    // Push the rider off the rail. The normal faces the velocity; `speed_in` is the speed
+    // against the wall (|dot(vel, n)|).
+    let mut normal = rdq(c, contact + CONTACT_NORMAL);
+    let dot = fp(vdot(vel, normal));
+    let mut speed_in = dot;
+    if dot.lt(FpuF32::ZERO) {
+        speed_in = -dot;
+        normal = vscale(normal, vu(MINUS_ONE));
+        wrq(c, contact + CONTACT_NORMAL, normal);
+    }
+
+    // contact.Inst->owner->contact(&contact)
+    let owner = contact_owner(c, contact);
+    if owner != 0 {
+        owner_call(c, owner, VT_CONTACT, &[contact, owner])?;
+    }
+
+    // The impact record: the contact point (as the owner left it), the direction of travel, the
+    // speed against the wall, and (below) the push-out direction.
+    let pos = rdq(c, contact + CONTACT_POS);
+    let normal = rdq(c, contact + CONTACT_NORMAL);
+    let vel_now = rdq(c, vel_at);
+    let bone_pos = rdq(c, bone);
+    let impact = buf + FR_IMPACT;
+    wrq(c, impact + IMPACT_POS, pos);
+    wrq(c, impact + IMPACT_DIR, vnormalize(vel_now));
+    wrf(c, impact + IMPACT_SPEED, speed_in);
+    wr32(c, impact + IMPACT_SPEED + 4, 0);
+    wr32(c, impact + IMPACT_SPEED + 8, 0);
+    wr32(c, impact + IMPACT_SPEED + 12, 0);
+
+    // The push-out direction: from the contact to the bone, without its part along the normal,
+    // (flattened onto the ground plane when on the ground), normalised (the normal when too
+    // short).
+    let to_bone = vsub(bone_pos, pos);
+    let along_normal = vscale(normal, vdot(to_bone, normal));
+    let mut push = vsub(to_bone, along_normal);
+    if gcall(c, IS_ON_GROUND, [r])? != 0 {
+        let up = rdq(c, r.wrapping_add(R_UP));
+        let along_up = vscale(up, vdot(push, up));
+        push = vsub(push, along_up);
+    }
+    let length = fp(vlength(push));
+    let short = lit(c, LIT_SHORT_PUSH);
+    if length.lt(short) {
+        push = normal;
+    } else {
+        let inverse = VuF32::div(VuF32::ONE, vu(length));
+        push = vscale(push, inverse);
+    }
+    wrq(c, impact + IMPACT_PUSH_DIR, push);
+
+    // Closer than 50 along the push-out direction: translate out to 50.
+    let inside = fp(vdot(to_point, push));
+    if inside.lt(FIFTY) {
+        let shift = vscale(push, vu(FIFTY - inside));
+        wrq(c, buf + FR_SHIFT, shift);
+        gcall(c, TRANSLATE, [r, buf + FR_SHIFT])?;
+    }
+
+    // The velocity loses its relative part into the wall (plus a margin); the owner is told the
+    // per-frame change scaled by the world's rate word.
+    let old_vel = rdq(c, vel_at);
+    let surface_vel = rdq(c, contact + CONTACT_VEL);
+    let relative = vsub(surface_vel, old_vel);
+    let margin = lit(c, LIT_PUSH_SPEED);
+    let into = fp(vdot(push, relative)).max(FpuF32::ZERO) + margin;
+    let kick = vscale(push, vu(into));
+    let current = rdq(c, vel_at);
+    wrq(c, vel_at, vadd(current, kick));
+    let new_vel = rdq(c, vel_at);
+    let change = vsub(old_vel, new_vel);
+    let gp = c.g[GP][0] as u32;
+    let world = rd32(c, gp.wrapping_sub(GP_WORLD));
+    let rate = FpuF32::from_i32(rd32(c, world.wrapping_add(WORLD_RATE_WORD)) as i32);
+    wrq(c, buf + FR_PUSH, vscale(change, vu(rate)));
+    let owner = contact_owner(c, contact);
+    if owner != 0 {
+        owner_call(c, owner, VT_PUSH, &[contact, buf + FR_PUSH, owner])?;
+    }
+
+    // Not grinding: deflect along the wall (with the push-out direction as the normal) and
+    // rebuild the matrix.
+    let state = gcall(c, GET_MAIN_STATE, [r])?;
+    if state == 0 {
+        let mesh = rd32(c, contact + CONTACT_MESH);
+        wrq(c, contact + CONTACT_NORMAL, push);
+        gcall(c, DEFLECT_ALONG_WALL, [r, contact, mesh])?;
+        gcall(c, BUILD_WORLD_MATRIX, [r])?;
+    }
+    let mesh = rd32(c, contact + CONTACT_MESH);
+    gcall(c, HANDLE_IMPACT, [r, impact, mesh])?;
+    Ok(1)
+}
+
+fn a_rider_handle_wall_rail_contact(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_handle_wall_rail_contact(c, arg(c, 0));
+    done(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0011_dd98, a_rider_place_at_start, "Rider_PlaceAtStart"),
+    (
+        0x0010_6f78,
+        a_rider_handle_wall_rail_contact,
+        "Rider_HandleWallRailContact",
+    ),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, Rng, DATA, GAME_GP};
+
+    /// The gate word of this module's fakes and its magic.
+    const GATE: u32 = DATA + 0x6030;
+    const MAGIC: u32 = 0x5e07_0003;
+
+    // Fixture data lives in `DATA+0x10000..0x40000`.
+    /// The marker, the rider, the skeleton and its bones, the overlap list, the instance record,
+    /// its owner, the owner's method table, the world singleton, the contact the fake rail search
+    /// hands out.
+    const MARKER: u32 = DATA + 0x10000;
+    const THIS: u32 = DATA + 0x11000;
+    const SKEL: u32 = DATA + 0x12800;
+    const BONES: u32 = DATA + 0x13000;
+    const OVERLAP: u32 = DATA + 0x12900;
+    const INST: u32 = DATA + 0x14000;
+    const OWNER: u32 = DATA + 0x14100;
+    const VT: u32 = DATA + 0x14200;
+    const WORLD: u32 = DATA + 0x14300;
+    const CSRC: u32 = DATA + 0x14400;
+    /// The answers and counters of the fakes.
+    const FX: u32 = DATA + 0x15000;
+    /// Two answers of `Rider_GetMainState` (first and later calls).
+    const FX_MAIN: u32 = FX;
+    const FX_MAIN_COUNT: u32 = FX + 8;
+    const FX_FOUND: u32 = FX + 0xc;
+    const FX_RAIL: u32 = FX + 0x10;
+    const FX_GROUND: u32 = FX + 0x14;
+    const FX_ANGLE: u32 = FX + 0x18;
+    const FX_MARKER: u32 = FX + 0x1c;
+    const FX_PERTURB: u32 = FX + 0x20;
+    /// The record the fakes write what they were handed to (and its next-free pointer).
+    const REC: u32 = DATA + 0x38000;
+    const REC_NEXT: u32 = DATA + 0x37ff0;
+    /// Where the wrappers store `v0`.
+    const RES: u32 = DATA + 0x37fe0;
+    /// The functions the owner's method table points at (two real functions with gated fakes).
+    const SLOT_CONTACT_FN: u32 = 0x0011_d640;
+    const SLOT_PUSH_FN: u32 = 0x0011_fee8;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn putq(c: &mut Cpu, a: u32, q: [u32; 4]) {
+        for (i, w) in q.iter().enumerate() {
+            c.bus.write32(a + 4 * i as u32, *w);
+        }
+    }
+
+    /// Append words to the fakes' record.
+    fn rec_words(c: &mut Cpu, words: &[u32]) {
+        let mut p = c.bus.read32(REC_NEXT);
+        if p == 0 {
+            p = REC;
+        }
+        for w in words {
+            c.bus.write32(p, *w);
+            p += 4;
+        }
+        c.bus.write32(REC_NEXT, p);
+    }
+
+    /// Append `len` bytes of memory to the record.
+    fn rec_mem(c: &mut Cpu, a: u32, len: u32) {
+        let words: Vec<u32> = (0..len / 4).map(|i| c.bus.read32(a + 4 * i)).collect();
+        rec_words(c, &words);
+    }
+
+    fn copy_mem(c: &mut Cpu, from: u32, to: u32, len: u32) {
+        for i in 0..len / 4 {
+            let w = c.bus.read32(from + 4 * i);
+            c.bus.write32(to + 4 * i, w);
+        }
+    }
+
+    fn reg32(c: &Cpu, r: usize) -> u32 {
+        c.g[r][0] as u32
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let v: u32 = $body;
+                    $c.g[V0][0] = sx(v);
+                    $c.pc = $c.g[RA][0] as u32;
+                }
+            )*
+
+            /// Hook the fakes into the override slots (once per process) and open the gate
+            /// for this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        // The start marker lookup: the fixture's marker (or null).
+        fake_find_marker s07 OVERRIDE_0026B5E0 f_0026b5e0__generated |c| {
+            c.bus.read32(FX_MARKER)
+        }
+        // The start pose angle: a float from the fixture in f0.
+        fake_pose_angle s00 OVERRIDE_00115B08 f_00115b08__generated |c| {
+            c.f[0] = c.bus.read32(FX_ANGLE);
+            0
+        }
+        // Rider_Place: records the position and direction buffers and the snap radius.
+        fake_place s00 OVERRIDE_0011D660 f_0011d660__generated |c| {
+            let (p, d) = (reg32(c, A1), reg32(c, A2));
+            rec_mem(c, p, 0x10);
+            rec_mem(c, d, 0x10);
+            let f12 = c.f[12];
+            rec_words(c, &[f12]);
+            0
+        }
+        // Rider_GetMainState: the first and second answers of the fixture.
+        fake_main_state s00 OVERRIDE_0011FE98 f_0011fe98__generated |c| {
+            let n = c.bus.read32(FX_MAIN_COUNT);
+            c.bus.write32(FX_MAIN_COUNT, n + 1);
+            c.bus.read32(FX_MAIN + 4 * n.min(1))
+        }
+        // OverlapList_FindNearestRail: fills the contact buffer from the fixture's contact.
+        fake_find_nearest_rail s11 OVERRIDE_00334680 f_00334680__generated |c| {
+            let out = reg32(c, A2);
+            copy_mem(c, CSRC, out, 0x80);
+            c.bus.read32(FX_FOUND)
+        }
+        fake_find_rail s00 OVERRIDE_00108A48 f_00108a48__generated |c| {
+            c.bus.read32(FX_RAIL)
+        }
+        fake_on_ground s00 OVERRIDE_001231A8 f_001231a8__generated |c| {
+            c.bus.read32(FX_GROUND)
+        }
+        // Rider_Translate: records the vector.
+        fake_translate s00 OVERRIDE_00106538 f_00106538__generated |c| {
+            let v = reg32(c, A1);
+            rec_mem(c, v, 0x10);
+            0
+        }
+        // Rider_DeflectAlongWall: records the contact normal.
+        fake_deflect s00 OVERRIDE_001065B0 f_001065b0__generated |c| {
+            let k = reg32(c, A1);
+            rec_mem(c, k + CONTACT_NORMAL, 0x10);
+            0
+        }
+        fake_build_matrix s00 OVERRIDE_0011E098 f_0011e098__generated |c| {
+            let _ = &c;
+            0
+        }
+        // Rider_HandleImpact: records the impact record (without its unwritten tail).
+        fake_handle_impact s00 OVERRIDE_00105D98 f_00105d98__generated |c| {
+            let i = reg32(c, A1);
+            rec_mem(c, i, 0x34);
+            0
+        }
+        // The owner's contact method: records the contact and (when the fixture says so) moves
+        // the contact point and normal, as an owner may.
+        fake_owner_contact s00 OVERRIDE_0011D640 f_0011d640__generated |c| {
+            let k = reg32(c, A1);
+            rec_mem(c, k, 0x80);
+            if c.bus.read32(FX_PERTURB) != 0 {
+                put32(c, k + CONTACT_POS, 0x40f0_0000);
+                put32(c, k + CONTACT_NORMAL + 4, 0xbe80_0000);
+            }
+            0
+        }
+        // The owner's push method: records the push-out vector.
+        fake_owner_push s00 OVERRIDE_0011FEE8 f_0011fee8__generated |c| {
+            let v = reg32(c, A2);
+            rec_mem(c, v, 0x10);
+            0
+        }
+    }
+
+    fn store_v0(c: &mut Cpu) {
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(RES, v);
+    }
+
+    fn old_place(c: &mut Cpu) {
+        ssx3_ee::s00::f_0011dd98__generated(c);
+    }
+
+    fn new_place(c: &mut Cpu) {
+        a_rider_place_at_start(c);
+    }
+
+    fn old_wall(c: &mut Cpu) {
+        ssx3_ee::s00::f_00106f78__generated(c);
+        store_v0(c);
+    }
+
+    fn new_wall(c: &mut Cpu) {
+        a_rider_handle_wall_rail_contact(c);
+        store_v0(c);
+    }
+
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        salt: u64,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_0003_0000 ^ salt, 0);
+                elf_image(c);
+                arm(c);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// A random float in `[-range, range)` (bits).
+    fn rf(r: &mut Rng, range: f32) -> u32 {
+        r.f32(range)
+    }
+
+    /// A random quadword whose `w` lane is zero, one, a small value or an edge float.
+    fn quad(r: &mut Rng, range: f32) -> [u32; 4] {
+        let w = match r.next_u32() % 4 {
+            0 => 0,
+            1 => 0x3f80_0000,
+            2 => rf(r, 2.0),
+            _ => r.edge_f32(),
+        };
+        [rf(r, range), rf(r, range), rf(r, range), w]
+    }
+
+    /// `Rider_PlaceAtStart`: a marker with edge floats (null for some seeds: the words at
+    /// 8..0x1c of address 0), the pose angle an edge float, zero or a random one, and the start
+    /// id random. The function has one path; the fakes record the position and direction handed
+    /// to the placement (so the add of the scaled direction is compared) and the snap radius.
+    #[test]
+    fn rider_place_at_start_boundary() {
+        run(old_place, new_place, 0x11dd98, 200, &|c, r, seed| {
+            for i in 0..8 {
+                let w = r.edge_f32();
+                put32(c, MARKER + 4 * i, w);
+            }
+            put32(c, FX_MARKER, if seed % 6 == 0 { 0 } else { MARKER });
+            let angle = match seed % 4 {
+                0 => r.edge_f32(),
+                1 => 0,
+                _ => rf(r, 50.0),
+            };
+            put32(c, FX_ANGLE, angle);
+            put32(c, THIS + R_START_ID, r.next_u32());
+            c.g[A0][0] = sx(THIS);
+        });
+    }
+
+    /// The unit-length normals of the "push-out vector is zero" fixtures.
+    const UNIT_Y: [u32; 4] = [0, 0x3f80_0000, 0, 0];
+    const UNIT_MINUS_Y: [u32; 4] = [0, 0xbf80_0000, 0, 0];
+
+    /// `Rider_HandleWallRailContact`. By seed: grinding on entry (1 in 9); no rail found (1 in
+    /// 8); a still rider (velocity zero, 1 in 6) or a moving one (moving away or not: random
+    /// geometry); the contact near (scale 3, 20) or far (80) from the board axis; a rail to jump
+    /// on (1 in 5); the normal facing against or along the velocity (random); no instance, an
+    /// instance without owner, or an owner (told twice; the first method may move the contact
+    /// point and normal); on the ground or not; a push-out direction that is zero (the normal is
+    /// parallel to the contact-to-bone vector: 1 in 13) or not; inside 50 (translate) or not;
+    /// main state 0 (deflect and rebuild) or not at the second look. Every `w` lane is zero, one,
+    /// small or an edge float. Not reachable: a callee unwinding.
+    #[test]
+    fn rider_handle_wall_rail_contact_boundary() {
+        run(old_wall, new_wall, 0x106f78, 900, &|c, r, seed| {
+            // The rider.
+            put32(c, THIS + R_SKELETON, SKEL);
+            put32(c, SKEL + SKEL_BONES, BONES);
+            let idx = seed % 4;
+            put32(c, THIS + R_RAIL_BONE, idx);
+            put32(c, THIS + R_OVERLAP_LIST, OVERLAP);
+            let scale = [3.0f32, 20.0, 80.0][(seed / 6 % 3) as usize];
+            let parallel = seed % 13 == 0;
+            let edge = seed % 17 == 0;
+            // The contact (what the rail search hands out).
+            let pos = quad(r, scale);
+            let mut normal = quad(r, 1.0);
+            normal[3] = 0;
+            if parallel {
+                normal = if seed % 2 == 0 { UNIT_Y } else { UNIT_MINUS_Y };
+            }
+            putq(c, CSRC, pos);
+            putq(c, CSRC + CONTACT_NORMAL, normal);
+            let svel = quad(r, 5.0);
+            putq(c, CSRC + CONTACT_VEL, svel);
+            for i in 0x12..0x20 {
+                let w = r.next_u32();
+                put32(c, CSRC + 4 * i, w);
+            }
+            put32(c, CSRC + CONTACT_MESH, r.next_u32());
+            let inst_mode = seed / 4 % 4;
+            put32(
+                c,
+                CSRC + CONTACT_INST,
+                if inst_mode == 0 { 0 } else { INST },
+            );
+            put32(c, INST + INST_OWNER, if inst_mode == 1 { 0 } else { OWNER });
+            put32(c, OWNER + OWNER_VTABLE, VT);
+            for (slot, f) in [(VT_CONTACT, SLOT_CONTACT_FN), (VT_PUSH, SLOT_PUSH_FN)] {
+                let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+                c.bus.write16(VT + slot, delta as u16);
+                put32(c, VT + slot + 4, f);
+            }
+            // The bones: the board bone's position and orientation.
+            for b in 0..4u32 {
+                let at = BONES + 32 * b;
+                let mut bp = quad(r, scale);
+                if parallel && b == idx {
+                    // The bone straight above/below the contact along the normal.
+                    let t = rf(r, 30.0);
+                    bp = [pos[0], t, pos[2], pos[3]];
+                }
+                putq(c, at, bp);
+                let q = quad(r, 1.0);
+                putq(c, at + BONE_QUAT, q);
+            }
+            // Velocity and up.
+            let vel = if seed % 6 == 0 {
+                [0, 0, 0, 0]
+            } else if edge {
+                [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()]
+            } else {
+                quad(r, 10.0)
+            };
+            putq(c, THIS + R_VELOCITY, vel);
+            let up = quad(r, 1.0);
+            putq(c, THIS + R_UP, up);
+            // The world singleton.
+            put32(c, GAME_GP - GP_WORLD, WORLD);
+            put32(c, WORLD + WORLD_RATE_WORD, r.next_u32() % 200);
+            // The fakes' answers.
+            put32(c, FX_MAIN, if seed % 9 == 0 { 4 } else { seed % 3 });
+            put32(
+                c,
+                FX_MAIN + 4,
+                if seed / 5 % 3 == 0 { 0 } else { 1 + seed % 2 },
+            );
+            put32(
+                c,
+                FX_FOUND,
+                if seed % 8 == 1 { 0 } else { 0x3f80_0000 | seed },
+            );
+            put32(c, FX_RAIL, (seed % 5 == 2) as u32);
+            put32(c, FX_GROUND, (seed / 3 % 2) as u32);
+            put32(c, FX_PERTURB, (seed / 7 % 2 == 0 && !parallel) as u32);
+            c.g[A0][0] = sx(THIS);
+        });
+    }
+}

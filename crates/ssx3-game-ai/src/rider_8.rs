@@ -1,0 +1,1022 @@
+//! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-8`): `Rider_SolveLegIK`,
+//! `Rider_UpdateBoardLean`, `Rider_GetMainStateName` and `cRider_getMass`.
+//!
+//! The rider object, its model (bone offsets, bone transforms `{pos, quat}`, scale), the leg
+//! index triple and the transforms the functions fill stay in guest RAM at their layout, through
+//! the named offsets below. Everything the old bodies parked on their stacks (the scaled bone
+//! vectors, the intermediate quaternions and positions) is Rust values; the only buffers left in
+//! a scratch frame below `sp` are the ones a register-level callee fills (`Math_SinCos`'s two
+//! floats, `Quat_Slerp`'s result), sized as the old frames gave them. Callees that are still
+//! register-level are `gcall`s by address with the argument registers the old bodies set; the
+//! floats they read (`f12`) are set where the old bodies set them.
+//!
+//! Floats: the FPU arithmetic (bone length products, the knee cosine, the dead zones, the angle
+//! scaling, the mass) goes through [`FpuF32`] and the VU0 macro code (vector add, subtract and
+//! scale by a register, the four-lane dot product, `rsqrt`, `sqrt` and `div` into Q, the outer
+//! product, the quaternion product and the vector rotation) through [`VuF32`], lane by lane in the
+//! old instruction order. All four lanes of every vector take part, as the old `xyzw` operations
+//! did.
+//!
+//! Not reproduced on purpose: cycle charges, event delivery, the old frames' callee-saved
+//! register and FPR saves, VU0 register/accumulator/Q leftovers, FCC leftovers, the dead stack
+//! stores of the scaled bone vectors, and the argument registers the old bodies left stale for
+//! callees that do not read them. Kernel services: none.
+
+use crate::abi::{arg, set_fret, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+/// Four VU lanes (x, y, z, w), as stored in a quadword.
+type V4 = [VuF32; 4];
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `Quat_Slerp(Quat* out, const Quat* from, const Quat* to)`, the blend in `f12`.
+const QUAT_SLERP: u32 = 0x0031_bcb0;
+/// `Math_SinCos(float angle, float* sin, float* cos)`, the angle in `f12`.
+const MATH_SIN_COS: u32 = 0x0031_be50;
+/// `float Math_Asin(float)` (`f12` in, `f0` out).
+const MATH_ASIN: u32 = 0x0031_c128;
+/// `char* RiderBase_GetMainStateName(RiderBase*)`.
+const BASE_GET_MAIN_STATE_NAME: u32 = 0x0011_1830;
+/// `BELibrary* BELibrary_GetInstance()`.
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+/// `void* BELibrary_GetInterface(BELibrary*, int which)`.
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+/// `int BE_GetRiderCharDBWeight(iface, rider_index)`.
+const BE_GET_WEIGHT: u32 = 0x0014_ef30;
+/// `float BECharInt_GetAttrib5Factor(iface, rider_index, kind)` (`f0`).
+const BE_GET_ATTRIB: u32 = 0x0014_8f50;
+
+// --- Guest data and struct offsets. ------------------------------------------------------------
+
+/// The rider's model (`+0x780`): its bone offset table (`+0x24`, 16 bytes a bone), the bone
+/// transform array (`+0x2c`, 32 bytes a bone: position quadword, orientation quaternion at
+/// `+0x10`) and the scale vector (`+0x140`, x y z w).
+const R_MODEL: u32 = 0x780;
+const MODEL_BONE_OFFSETS: u32 = 0x24;
+const MODEL_BONES: u32 = 0x2c;
+const MODEL_SCALE: u32 = 0x140;
+/// The orientation quaternion of a transform.
+const XF_QUAT: u32 = 0x10;
+/// The leg's bone indices: hip, knee, foot.
+const LEG_HIP: u32 = 0;
+const LEG_KNEE: u32 = 4;
+const LEG_FOOT: u32 = 8;
+
+/// The roll input (`+0x208`), the pitch input (`+0x1f0`), the dead zone (`+0x214`), the spin
+/// input (`+0x250`), the body offset vector (`+0x3b0`) and the index of the pivot bone (`+0x8a0`).
+const R_ROLL: u32 = 0x208;
+const R_PITCH: u32 = 0x1f0;
+const R_DEAD_ZONE: u32 = 0x214;
+const R_SPIN: u32 = 0x250;
+const R_BODY_OFFSET: u32 = 0x3b0;
+const R_PIVOT_BONE: u32 = 0x8a0;
+/// `cRider.aiIndex` (`+0x86c`), the collision-toughness kind (`+0xb34`) and the mass scale
+/// (`+0x2fc`).
+const R_AI_INDEX: u32 = 0x86c;
+const R_TOUGHNESS_KIND: u32 = 0xb34;
+const R_MASS_SCALE: u32 = 0x2fc;
+/// The rider's base object (`+0x77c`).
+const R_BASE: u32 = 0x77c;
+
+/// Global vectors (`.bss`, set up at boot): the bone pivot subtracted before rotating a bone
+/// offset, and the rotation axes.
+const PIVOT: u32 = 0x004f_f130;
+const AXIS_X: u32 = 0x004f_f140;
+const AXIS_Z: u32 = 0x004f_f150;
+const AXIS_Y: u32 = 0x004f_f160;
+
+/// `.lit4` words (`gp - off`): the knee angle's quarter turn, the epsilon of the swing axis, the
+/// roll and pitch factors of the lean, the spin factor, and the toughness factor of the mass.
+const LIT_QUARTER_TURN: u32 = 0x7978;
+const LIT_SWING_EPS: u32 = 0x7974;
+const LIT_LEAN_ROLL: u32 = 0x7970;
+const LIT_LEAN_PITCH: u32 = 0x796c;
+const LIT_LEAN_SPIN: u32 = 0x7968;
+const LIT_TOUGHNESS: u32 = 0x7964;
+
+const HALF: FpuF32 = FpuF32(0x3f00_0000);
+const MINUS_ONE: VuF32 = VuF32(0xbf80_0000);
+/// The weight of the body offset by the pitch input (45.0) and the mass scale step (10.0).
+const PITCH_BODY: FpuF32 = FpuF32(0x4234_0000);
+const MASS_SCALE_STEP: FpuF32 = FpuF32(0x4120_0000);
+/// `BELibrary_GetInterface` kinds: the character weights and the collision attributes.
+const IFACE_WEIGHT: u32 = 2;
+const IFACE_COLLISION: u32 = 3;
+
+/// The old frames' lowest register save: the scratch buffers below `sp` that the register-level
+/// callees fill (`Math_SinCos` writes at `+0x70..0x88` in the lean frame, at `+0x120..0x130` in
+/// the leg frame; `Quat_Slerp` at `+0`).
+const LEG_FRAME: u32 = 0x130;
+const LEAN_FRAME: u32 = 0x90;
+/// The sine and cosine words the leg solver gets from the two `Math_SinCos` calls.
+const LEG_KNEE_SINCOS: u32 = 0x120;
+const LEG_SWING_SINCOS: u32 = 0x128;
+/// The lean's three `Math_SinCos` result pairs: roll, pitch, spin.
+const LEAN_ROLL_SINCOS: u32 = 0x70;
+const LEAN_PITCH_SINCOS: u32 = 0x78;
+const LEAN_SPIN_SINCOS: u32 = 0x80;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+/// A `.lit4` constant at `gp - off`.
+fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
+    let gp = c.g[GP][0] as u32;
+    rdf(c, gp.wrapping_sub(off))
+}
+
+/// A VU result as an FPU value (the bits move through `qmfc2`/`mtc1`) and back.
+fn fp(v: VuF32) -> FpuF32 {
+    FpuF32(v.0)
+}
+
+fn vu(f: FpuF32) -> VuF32 {
+    VuF32(f.0)
+}
+
+/// A quadword (`lq`/`lqc2`: the low four address bits are ignored).
+fn rdq(c: &mut Cpu, a: u32) -> V4 {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+fn wrq(c: &mut Cpu, a: u32, v: V4) {
+    let q =
+        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
+    c.bus.write128(a, q);
+}
+
+/// `lq` then `sq`: a quadword copied through a GPR.
+fn copy_quad(c: &mut Cpu, from: u32, to: u32) {
+    let q = c.bus.read128(from);
+    c.bus.write128(to, q);
+}
+
+fn vadd(a: V4, b: V4) -> V4 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+}
+
+fn vsub(a: V4, b: V4) -> V4 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+/// `vmulx.xyzw`: every lane times a scalar (the scalar's bits come from a GPR).
+fn vscale(a: V4, s: VuF32) -> V4 {
+    [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
+}
+
+/// The four-lane dot product the old body builds in `vf4.x`: `vmul`, then `adda.x` (lane x plus
+/// lane y), `madda.x` and `madd.x` with `vf6.x = 1` (plus lane z, plus lane w).
+fn vdot(a: V4, b: V4) -> VuF32 {
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::madd(acc, VuF32::ONE, p[3])
+}
+
+/// `vrsqrt Q, vf0w, dot` and `vmulq`: the vector times `1 / sqrt(dot(a, a))`.
+fn vnormalize(a: V4) -> V4 {
+    let q = VuF32::rsqrt(VuF32::ONE, vdot(a, a));
+    vscale(a, q)
+}
+
+/// `OPMULA` + `OPMSUB` (and `w = w - w` = 0): the cross product `a x b`.
+fn cross(a: V4, b: V4) -> V4 {
+    [
+        VuF32::msub(a[1] * b[2], b[1], a[2]),
+        VuF32::msub(a[2] * b[0], b[2], a[0]),
+        VuF32::msub(a[0] * b[1], b[0], a[1]),
+        VuF32::ZERO,
+    ]
+}
+
+/// The vector `v` rotated by the quaternion `q`: `v * 1 + c1 * q.w + c1 * q.w + c2 * 1 + c2 * 1`
+/// with `c1 = q x v` and `c2 = q x c1` (`MULA`, two `MADDA` by `q.w`, `MADDA` and `MADD` by
+/// `vf0.w`); `w` is `w - w` = 0.
+fn rotate(q: V4, v: V4) -> V4 {
+    let c1 = cross(q, v);
+    let c2 = cross(q, c1);
+    let mut out = [VuF32::ZERO; 4];
+    for i in 0..3 {
+        let mut acc = v[i] * VuF32::ONE;
+        acc = VuF32::madd(acc, c1[i], q[3]);
+        acc = VuF32::madd(acc, c1[i], q[3]);
+        acc = VuF32::madd(acc, c2[i], VuF32::ONE);
+        out[i] = VuF32::madd(acc, c2[i], VuF32::ONE);
+    }
+    out
+}
+
+/// The quaternion product `a * b` as the old code computes it: `xyz = a.xyz * b.w + b.xyz * a.w
+/// + a x b`, `w = a.w b.w - a.x b.x - a.y b.y - a.z b.z`.
+fn qmul(a: V4, b: V4) -> V4 {
+    let cr = cross(a, b);
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let mut out = [VuF32::ZERO; 4];
+    for i in 0..3 {
+        let acc = VuF32::madd(a[i] * b[3], b[i], a[3]);
+        out[i] = VuF32::madd(acc, cr[i], VuF32::ONE);
+    }
+    let acc = p[3] - p[0];
+    let acc = VuF32::msub(acc, VuF32::ONE, p[1]);
+    out[3] = VuF32::msub(acc, VuF32::ONE, p[2]);
+    out
+}
+
+/// The quaternion `{axis * sin, cos}` from the three words of a global axis (`FpuF32` products,
+/// as the old body's `mul.s`).
+fn axis_quat(c: &mut Cpu, axis: u32, sin: FpuF32, cos: FpuF32) -> V4 {
+    let ax = rdf(c, axis);
+    let ay = rdf(c, axis + 4);
+    let az = rdf(c, axis + 8);
+    [vu(sin * ax), vu(sin * ay), vu(sin * az), vu(cos)]
+}
+
+/// `Math_SinCos(angle)` into the scratch pair at `at`: the sine and the cosine.
+fn sin_cos(c: &mut Cpu, angle: FpuF32, at: u32) -> R<(FpuF32, FpuF32)> {
+    c.f[12] = angle.0;
+    gcall(c, MATH_SIN_COS, [at, at + 4])?;
+    let sin = rdf(c, at);
+    let cos = rdf(c, at + 4);
+    Ok((sin, cos))
+}
+
+/// `Math_Asin(value)`: the result (`f0`).
+fn asin(c: &mut Cpu, value: FpuF32) -> R<FpuF32> {
+    c.f[12] = value.0;
+    gcall(c, MATH_ASIN, [0u32; 0])?;
+    Ok(FpuF32(c.f[0]))
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
+/// reads and fills); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+/// Finish a function that made calls: the caller's return address back (nothing if a callee
+/// unwound).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done_void`], with a word result in `v0`.
+fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done_void`], with a float result in `f0`.
+fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
+    if let Ok(v) = r {
+        set_fret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_SolveLegIK. ---------------------------------------------------------------------------
+
+/// `void Rider_SolveLegIK(Rider* r, const int bones[3], const Xform* target, float blend)`
+/// (0x11f3d8): `bones` = {hip, knee, foot}. The foot transform moves to the target (`blend ==
+/// 1`) or towards it (position lerp, `Quat_Slerp` for the orientation); the knee angle follows
+/// from the two bone lengths (the x of the scaled bone offsets) and the hip-foot distance (the
+/// cosine, clamped to [-1, 1], through `Math_Asin`); the hip is swung about `knee x foot` so that
+/// the leg reaches the foot (when the axis is longer than the epsilon); the knee transform is
+/// written last, hanging off the hip.
+pub fn rider_solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32) -> R<()> {
+    framed(c, LEG_FRAME, |c, buf| {
+        solve_leg_ik(c, r, leg, target, blend, buf)
+    })
+}
+
+fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: u32) -> R<()> {
+    // The foot: onto the target, or towards it.
+    let full = blend.eq_s(FpuF32::ONE);
+    let model = rd32(c, r.wrapping_add(R_MODEL));
+    let foot_index = rd32(c, leg.wrapping_add(LEG_FOOT));
+    let bones = rd32(c, model.wrapping_add(MODEL_BONES));
+    let foot = bones.wrapping_add(foot_index << 5);
+    if full {
+        copy_quad(c, target, foot);
+        copy_quad(c, target.wrapping_add(XF_QUAT), foot.wrapping_add(XF_QUAT));
+    } else {
+        // foot.pos += (target.pos - foot.pos) * blend
+        let delta = vsub(rdq(c, target), rdq(c, foot));
+        let step = vscale(delta, vu(blend));
+        let moved = vadd(rdq(c, foot), step);
+        wrq(c, foot, moved);
+        c.f[12] = blend.0;
+        gcall(
+            c,
+            QUAT_SLERP,
+            [
+                buf,
+                foot.wrapping_add(XF_QUAT),
+                target.wrapping_add(XF_QUAT),
+            ],
+        )?;
+        copy_quad(c, buf, foot.wrapping_add(XF_QUAT));
+    }
+
+    // Bone lengths: the x of the scaled offsets of the knee and foot bones.
+    let model = rd32(c, r.wrapping_add(R_MODEL));
+    let knee_index = rd32(c, leg.wrapping_add(LEG_KNEE));
+    let offsets = rd32(c, model.wrapping_add(MODEL_BONE_OFFSETS));
+    let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
+    let upper_at = offsets.wrapping_add(knee_index << 4);
+    let upper = rdf(c, upper_at) * scale_x;
+    let upper2 = upper * upper;
+    let bones = rd32(c, model.wrapping_add(MODEL_BONES));
+    let knee = bones.wrapping_add(knee_index << 5);
+    let foot_index = rd32(c, leg.wrapping_add(LEG_FOOT));
+    let offsets = rd32(c, model.wrapping_add(MODEL_BONE_OFFSETS));
+    let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
+    let lower_at = offsets.wrapping_add(foot_index << 4);
+    let lower = rdf(c, lower_at) * scale_x;
+    let hip_index = rd32(c, leg.wrapping_add(LEG_HIP));
+    let hip = bones.wrapping_add(hip_index << 5);
+    let lower2 = lower * lower;
+    let toward_foot = vsub(rdq(c, foot), rdq(c, hip));
+    let product = upper * lower;
+
+    // The cosine of the knee by the law of cosines, clamped.
+    let dist2 = fp(vdot(toward_foot, toward_foot));
+    let t = dist2 - upper2;
+    let t = t - lower2;
+    let t = t * HALF;
+    let cos = t.div(product);
+    let minus_one = fp(MINUS_ONE);
+    let clamped = if minus_one.le(cos) {
+        cos.min(FpuF32::ONE)
+    } else {
+        minus_one
+    };
+
+    // The knee: rotate about AXIS_Y by asin(cos) - pi/2.
+    let angle = asin(c, clamped)?;
+    let quarter = lit(c, LIT_QUARTER_TURN);
+    let angle = angle - quarter;
+    let knee_local = [vu(upper), VuF32::ZERO, VuF32::ZERO, VuF32::ONE];
+    let (sin, cos) = sin_cos(c, angle * HALF, buf + LEG_KNEE_SINCOS)?;
+    let knee_quat = axis_quat(c, AXIS_Y, sin, cos);
+    let eps = lit(c, LIT_SWING_EPS);
+
+    // Where the knee and the foot end up from the (unswung) hip.
+    let hip_quat = rdq(c, hip + XF_QUAT);
+    let hip_knee = qmul(hip_quat, knee_quat);
+    let pivot = rdq(c, PIVOT);
+    let off = vsub(knee_local, pivot);
+    let rot = rotate(hip_quat, off);
+    let hip_pos = rdq(c, hip);
+    let knee_pos = vadd(rot, hip_pos);
+    let foot_local = [vu(lower), VuF32::ZERO, VuF32::ZERO, VuF32::ONE];
+    let pivot = rdq(c, PIVOT);
+    let off = vsub(foot_local, pivot);
+    let rot = rotate(hip_knee, off);
+    let reached = vadd(rot, knee_pos);
+    let hip_pos = rdq(c, hip);
+    let reached_dir = vsub(reached, hip_pos);
+
+    // The swing axis: reached-foot direction x wanted-foot direction.
+    let n_reached = vnormalize(reached_dir);
+    let n_wanted = vnormalize(toward_foot);
+    let axis = cross(n_reached, n_wanted);
+    let len = fp(VuF32::sqrt(vdot(axis, axis)));
+    if eps.lt(len) {
+        let axis = vscale(axis, VuF32::div(VuF32::ONE, vu(len)));
+        let angle = asin(c, len)?;
+        let (sin, cos) = sin_cos(c, angle * HALF, buf + LEG_SWING_SINCOS)?;
+        let swing = [
+            vu(sin * fp(axis[0])),
+            vu(sin * fp(axis[1])),
+            vu(sin * fp(axis[2])),
+            vu(cos),
+        ];
+        let hip_quat = rdq(c, hip + XF_QUAT);
+        let swung = qmul(swing, hip_quat);
+        wrq(c, hip + XF_QUAT, swung);
+    }
+
+    // The knee transform from the (swung) hip.
+    let hip_quat = rdq(c, hip + XF_QUAT);
+    let knee_rot = qmul(hip_quat, knee_quat);
+    let pivot = rdq(c, PIVOT);
+    let off = vsub(knee_local, pivot);
+    let hip_quat = rdq(c, hip + XF_QUAT);
+    let rot = rotate(hip_quat, off);
+    let hip_pos = rdq(c, hip);
+    let pos = vadd(rot, hip_pos);
+    wrq(c, knee, pos);
+    wrq(c, knee + XF_QUAT, knee_rot);
+    Ok(())
+}
+
+fn a_rider_solve_leg_ik(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (r, leg, target) = (arg(c, 0), arg(c, 1), arg(c, 2));
+    let blend = FpuF32(c.f[12]);
+    let res = rider_solve_leg_ik(c, r, leg, target, blend);
+    done_void(c, ra, res);
+}
+
+// --- Rider_UpdateBoardLean. ----------------------------------------------------------------------
+
+/// `sign(v) * max(|v| - 2|dead|, 0)`.
+fn dead_zone(c: &mut Cpu, value_at: u32, dead_at: u32) -> FpuF32 {
+    let dead = rdf(c, dead_at).abs();
+    let v = rdf(c, value_at);
+    let dead2 = dead + dead;
+    let mag = v.abs();
+    let res = mag - dead2;
+    if res.lt(FpuF32::ZERO) {
+        FpuF32::ZERO
+    } else if v.lt(FpuF32::ZERO) {
+        -res
+    } else {
+        res
+    }
+}
+
+/// `void Rider_UpdateBoardLean(Rider* r, Xform* xf)` (0x11fa10): roll (`+0x208`) and pitch
+/// (`+0x1f0`) beyond twice the dead zone (`+0x214`) rotate `xf` (`{pos, quat}`) about the pivot
+/// bone (`+0x8a0`) by quaternions about the X and Z axes; the spin input (`+0x250`) yaws it;
+/// finally `xf.pos += +0x3b0 * scale.x * pitch * 45`.
+pub fn rider_update_board_lean(c: &mut Cpu, r: u32, xf: u32) -> R<()> {
+    framed(c, LEAN_FRAME, |c, buf| board_lean(c, r, xf, buf))
+}
+
+fn board_lean(c: &mut Cpu, r: u32, xf: u32, buf: u32) -> R<()> {
+    let roll = dead_zone(c, r.wrapping_add(R_ROLL), r.wrapping_add(R_DEAD_ZONE));
+    let pitch = dead_zone(c, r.wrapping_add(R_PITCH), r.wrapping_add(R_DEAD_ZONE));
+    if !pitch.eq_s(FpuF32::ZERO) || !roll.eq_s(FpuF32::ZERO) {
+        lean_board(c, r, xf, roll, pitch, buf)?;
+    }
+    let spin = rdf(c, r.wrapping_add(R_SPIN));
+    if !spin.eq_s(FpuF32::ZERO) {
+        spin_board(c, xf, spin, buf)?;
+    }
+
+    // xf.pos += body offset * scale.x * (pitch input * 45)
+    let model = rd32(c, r.wrapping_add(R_MODEL));
+    let pitch_in = rdf(c, r.wrapping_add(R_PITCH));
+    let scaled = pitch_in * PITCH_BODY;
+    let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
+    let k = scale_x * scaled;
+    let body = rdq(c, r.wrapping_add(R_BODY_OFFSET));
+    let shift = vscale(body, vu(k));
+    let pos = vadd(rdq(c, xf), shift);
+    wrq(c, xf, pos);
+    Ok(())
+}
+
+/// The lean rotation: the pivot bone's scaled offset less the pivot is rotated by `xf` and added
+/// to its position; `xf.rot` is turned about X by the roll and about Z by the pitch (half angles
+/// through `Math_SinCos`); the offset is taken back out rotated by the new orientation.
+fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32, buf: u32) -> R<()> {
+    let model = rd32(c, r.wrapping_add(R_MODEL));
+    let bone = rd32(c, r.wrapping_add(R_PIVOT_BONE));
+    let offsets = rd32(c, model.wrapping_add(MODEL_BONE_OFFSETS));
+    let at = (bone << 4).wrapping_add(offsets);
+    let scale = model.wrapping_add(MODEL_SCALE);
+    let mut offset = [VuF32::ZERO; 4];
+    for (i, lane) in offset.iter_mut().enumerate() {
+        let b = rdf(c, at.wrapping_add(4 * i as u32));
+        let s = rdf(c, scale.wrapping_add(4 * i as u32));
+        *lane = vu(b * s);
+    }
+    let pivot = rdq(c, PIVOT);
+    let d = vsub(offset, pivot);
+
+    // xf.pos += rotate(xf.rot, offset - pivot)
+    let k_roll = lit(c, LIT_LEAN_ROLL);
+    let roll_angle = roll * k_roll;
+    let xf_quat = rdq(c, xf + XF_QUAT);
+    let rot = rotate(xf_quat, d);
+    let roll_angle = roll_angle * HALF;
+    let k_pitch = lit(c, LIT_LEAN_PITCH);
+    let pos = vadd(rdq(c, xf), rot);
+    wrq(c, xf, pos);
+
+    // xf.rot *= {X * sin, cos} of the roll
+    let (sin, cos) = sin_cos(c, roll_angle, buf + LEAN_ROLL_SINCOS)?;
+    let pitch_angle = pitch * k_pitch;
+    let qx = axis_quat(c, AXIS_X, sin, cos);
+    let pitch_angle = pitch_angle * HALF;
+    let xf_quat = rdq(c, xf + XF_QUAT);
+    let turned = qmul(xf_quat, qx);
+    wrq(c, xf + XF_QUAT, turned);
+
+    // xf.rot *= {Z * sin, cos} of the pitch
+    let (sin, cos) = sin_cos(c, pitch_angle, buf + LEAN_PITCH_SINCOS)?;
+    let qz = axis_quat(c, AXIS_Z, sin, cos);
+    let xf_quat = rdq(c, xf + XF_QUAT);
+    let turned = qmul(xf_quat, qz);
+    wrq(c, xf + XF_QUAT, turned);
+
+    // xf.pos += rotate(xf.rot, -(offset - pivot))
+    let back = vscale(d, MINUS_ONE);
+    let xf_quat = rdq(c, xf + XF_QUAT);
+    let rot = rotate(xf_quat, back);
+    let pos = vadd(rdq(c, xf), rot);
+    wrq(c, xf, pos);
+    Ok(())
+}
+
+/// The spin yaw: `xf.rot *= {X * sin, cos}` of `spin * k * 0.5`.
+fn spin_board(c: &mut Cpu, xf: u32, spin: FpuF32, buf: u32) -> R<()> {
+    let k = lit(c, LIT_LEAN_SPIN);
+    let angle = spin * k;
+    let angle = angle * HALF;
+    let (sin, cos) = sin_cos(c, angle, buf + LEAN_SPIN_SINCOS)?;
+    let q = axis_quat(c, AXIS_X, sin, cos);
+    let xf_quat = rdq(c, xf + XF_QUAT);
+    let turned = qmul(xf_quat, q);
+    wrq(c, xf + XF_QUAT, turned);
+    Ok(())
+}
+
+fn a_rider_update_board_lean(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (r, xf) = (arg(c, 0), arg(c, 1));
+    let res = rider_update_board_lean(c, r, xf);
+    done_void(c, ra, res);
+}
+
+// --- Rider_GetMainStateName. ---------------------------------------------------------------------
+
+/// `char* Rider_GetMainStateName(Rider* r)` (0x11fea8): the base object's
+/// `RiderBase_GetMainStateName`. A forwarding wrapper: the callee gets `a1..a3` as they came.
+pub fn rider_get_main_state_name(c: &mut Cpu, r: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
+    let base = rd32(c, r.wrapping_add(R_BASE));
+    gcall(c, BASE_GET_MAIN_STATE_NAME, [base, a1, a2, a3])
+}
+
+fn a_rider_get_main_state_name(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (r, a1, a2, a3) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let res = rider_get_main_state_name(c, r, a1, a2, a3);
+    done_word(c, ra, res);
+}
+
+// --- cRider_getMass. -----------------------------------------------------------------------------
+
+/// `float cRider_getMass(cRider* r)` (0x11ff98): the rider's weight from the character database,
+/// scaled by the collision-toughness factor (`1.5003352 * attrib + 1`) and by the mass scale
+/// (`10 * +0x2fc + 1`).
+pub fn rider_get_mass(c: &mut Cpu, r: u32) -> R<FpuF32> {
+    // weight = getWeight(getInterface(getInstance(), 2), r->aiIndex)
+    let lib = gcall(c, BE_GET_INSTANCE, [r])?;
+    let iface = gcall(c, BE_GET_INTERFACE, [lib, IFACE_WEIGHT])?;
+    let index = rd32(c, r.wrapping_add(R_AI_INDEX));
+    let weight = gcall(c, BE_GET_WEIGHT, [iface, index])?;
+    // attrib = getAttrib(getInterface(getInstance(), 3), r->aiIndex, r->toughnessKind)
+    let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
+    let iface = gcall(c, BE_GET_INTERFACE, [lib, IFACE_COLLISION])?;
+    let index = rd32(c, r.wrapping_add(R_AI_INDEX));
+    let kind = rd32(c, r.wrapping_add(R_TOUGHNESS_KIND));
+    gcall(c, BE_GET_ATTRIB, [iface, index, kind])?;
+    let attrib = FpuF32(c.f[0]);
+
+    // weight * (attrib * 1.5003352 + 1) * (massScale * 10 + 1)
+    let k = lit(c, LIT_TOUGHNESS);
+    let weight = FpuF32::from_i32(weight as i32);
+    let scale = rdf(c, r.wrapping_add(R_MASS_SCALE));
+    let toughness = attrib * k;
+    let toughness = toughness + FpuF32::ONE;
+    let scale = scale * MASS_SCALE_STEP;
+    let weight = weight * toughness;
+    let scale = scale + FpuF32::ONE;
+    Ok(weight * scale)
+}
+
+fn a_rider_get_mass(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = arg(c, 0);
+    let res = rider_get_mass(c, r);
+    done_float(c, ra, res);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0011_f3d8, a_rider_solve_leg_ik, "Rider_SolveLegIK"),
+    (
+        0x0011_fa10,
+        a_rider_update_board_lean,
+        "Rider_UpdateBoardLean",
+    ),
+    (
+        0x0011_fea8,
+        a_rider_get_main_state_name,
+        "Rider_GetMainStateName",
+    ),
+    (0x0011_ff98, a_rider_get_mass, "cRider_getMass"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, Rng, DATA};
+
+    /// The gate word of this module's fakes and its magic.
+    const GATE: u32 = DATA + 0x6590;
+    const MAGIC: u32 = 0x5e07_0059;
+
+    // Fixture data lives in `DATA+0x10000..0x40000`.
+    const RIDER: u32 = DATA + 0x10000;
+    const MODEL: u32 = DATA + 0x11000;
+    const BONE_OFFSETS: u32 = DATA + 0x11400;
+    const BONES: u32 = DATA + 0x11800;
+    const LEG: u32 = DATA + 0x12000;
+    const TARGET: u32 = DATA + 0x12100;
+    const XF: u32 = DATA + 0x12200;
+    const BASE_OBJ: u32 = DATA + 0x12400;
+    const LIB: u32 = DATA + 0x12500;
+    /// Where the wrappers store `v0` and `f0`.
+    const RES: u32 = DATA + 0x13f00;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn putq(c: &mut Cpu, a: u32, q: [u32; 4]) {
+        for (i, w) in q.iter().enumerate() {
+            c.bus.write32(a + 4 * i as u32, *w);
+        }
+    }
+
+    fn reg32(c: &Cpu, r: usize) -> u32 {
+        c.g[r][0] as u32
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let v: u32 = $body;
+                    $c.g[V0][0] = sx(v);
+                    $c.pc = $c.g[RA][0] as u32;
+                }
+            )*
+
+            /// Hook the fakes into the override slots (once per process) and open the gate
+            /// for this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        // Math_SinCos: the sine and cosine words (functions of the angle in f12) at a0 and a1.
+        fake_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
+            let (p, q) = (reg32(c, A0), reg32(c, A1));
+            let a = FpuF32(c.f[12]);
+            let sin = a * HALF;
+            let cos = FpuF32::ONE - sin * sin;
+            c.bus.write32(p, sin.0);
+            c.bus.write32(q, cos.0);
+            0
+        }
+        // Math_Asin: f0 from f12 (pi/2 at 1.0, as the real one).
+        fake_asin s10 OVERRIDE_0031C128 f_0031c128__generated |c| {
+            let a = FpuF32(c.f[12]);
+            c.f[0] = (a * FpuF32(0x3fc9_0fdb)).0;
+            0
+        }
+        // Quat_Slerp: out = from + to * blend, lane by lane.
+        fake_slerp s10 OVERRIDE_0031BCB0 f_0031bcb0__generated |c| {
+            let (out, from, to) = (reg32(c, A0), reg32(c, A1), reg32(c, A2));
+            let t = FpuF32(c.f[12]);
+            for i in 0..4 {
+                let f = FpuF32(c.bus.read32(from + 4 * i));
+                let o = FpuF32(c.bus.read32(to + 4 * i));
+                c.bus.write32(out + 4 * i, (f + o * t).0);
+            }
+            0
+        }
+        // RiderBase_GetMainStateName: a string address from the object.
+        fake_state_name s00 OVERRIDE_00111830 f_00111830__generated |c| {
+            reg32(c, A0) ^ 0x1234_5670
+        }
+        // BELibrary_GetInstance: the library address.
+        fake_instance s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| {
+            let _ = &c;
+            LIB
+        }
+        // BELibrary_GetInterface: a function of the library and the kind.
+        fake_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| {
+            reg32(c, A0).wrapping_mul(3) ^ (reg32(c, A1) << 8)
+        }
+        // BE_GetRiderCharDBWeight: an int weight from the interface and the index.
+        fake_weight s01 OVERRIDE_0014EF30 f_0014ef30__generated |c| {
+            ((reg32(c, A0) ^ reg32(c, A1).wrapping_mul(0x9e37)) >> 4) & 0x3ff
+        }
+        // BECharInt_GetAttrib5Factor: a float in f0 from the interface, index and kind.
+        fake_attrib s01 OVERRIDE_00148F50 f_00148f50__generated |c| {
+            let n = (reg32(c, A0) ^ reg32(c, A1) ^ reg32(c, A2).wrapping_mul(5)) & 0xff;
+            c.f[0] = (FpuF32::from_i32(n as i32 - 100) * FpuF32(0x3c23_d70a)).0;
+            0
+        }
+    }
+
+    fn store_v0(c: &mut Cpu) {
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(RES, v);
+    }
+
+    fn store_f0(c: &mut Cpu) {
+        let v = c.f[0];
+        c.bus.write32(RES, v);
+    }
+
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        salt: u64,
+        pc: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_0059_0000 ^ salt, 0);
+                elf_image(c);
+                arm(c);
+                c.pc = pc;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// A random float in `[-range, range)` (bits).
+    fn rf(r: &mut Rng, range: f32) -> u32 {
+        r.f32(range)
+    }
+
+    /// A random quadword with every lane in `[-range, range)`.
+    fn quad(r: &mut Rng, range: f32) -> [u32; 4] {
+        [rf(r, range), rf(r, range), rf(r, range), rf(r, range)]
+    }
+
+    /// A scale factor in `[0.2, 2.2)`.
+    fn scale(r: &mut Rng) -> u32 {
+        ((r.next_u32() % 100) as f32 * 0.02 + 0.2).to_bits()
+    }
+
+    /// The model, the bone tables, and the global axes (zero in the test image).
+    fn model_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, range: f32) {
+        put32(c, RIDER + R_MODEL, MODEL);
+        put32(c, MODEL + MODEL_BONE_OFFSETS, BONE_OFFSETS);
+        put32(c, MODEL + MODEL_BONES, BONES);
+        for i in 0..4 {
+            let s = if seed % 29 == 3 {
+                r.edge_f32()
+            } else {
+                scale(r)
+            };
+            put32(c, MODEL + MODEL_SCALE + 4 * i, s);
+        }
+        for b in 0..8u32 {
+            let mut q = quad(r, 30.0);
+            if seed % 7 == 0 && b < 2 {
+                q[0] = 0;
+            }
+            putq(c, BONE_OFFSETS + 16 * b, q);
+            let pos = quad(r, range);
+            putq(c, BONES + 32 * b, pos);
+            let quat = quad(r, 1.0);
+            putq(c, BONES + 32 * b + XF_QUAT, quat);
+        }
+        for a in [PIVOT, AXIS_X, AXIS_Z, AXIS_Y] {
+            let mut q = quad(r, 1.0);
+            q[3] = 0;
+            if a == PIVOT {
+                q = quad(r, 5.0);
+            }
+            putq(c, a, q);
+        }
+    }
+
+    fn old_leg(c: &mut Cpu) {
+        ssx3_ee::s00::f_0011f3d8__generated(c);
+    }
+
+    fn new_leg(c: &mut Cpu) {
+        a_rider_solve_leg_ik(c);
+    }
+
+    /// `Rider_SolveLegIK`. By seed: blend exactly 1 (copy; 1 in 3), a fraction (lerp and
+    /// `Quat_Slerp`) or an edge float (1 in 11); bone positions within 2, 20, 80 or 400 of the
+    /// origin (the knee cosine below -1, inside, and above 1 in turn); the leg indices distinct
+    /// (1 in 5), all the same bone (hip = foot: the wanted direction is zero, the swing axis
+    /// is shorter than the epsilon; 1 in 5) or random in 0..4 (aliasing between foot, hip and
+    /// knee writes); the x of the first two bone offsets zero for 1 in 7 (division by zero);
+    /// edge scale floats for 1 in 29. The swing is taken (random geometry) and skipped (zero
+    /// direction). Not reachable: a callee unwinding.
+    #[test]
+    fn rider_solve_leg_ik_boundary() {
+        run(
+            old_leg,
+            new_leg,
+            0x11f3d8,
+            0x0011_f3d8,
+            900,
+            &|c, r, seed| {
+                let range = [2.0f32, 20.0, 80.0, 400.0][(seed % 4) as usize];
+                model_fixture(c, r, seed, range);
+                let idx = match seed / 4 % 5 {
+                    0 => [0, 1, 2],
+                    1 => [3, 3, 3],
+                    _ => [r.next_u32() % 4, r.next_u32() % 4, r.next_u32() % 4],
+                };
+                for (i, v) in idx.iter().enumerate() {
+                    put32(c, LEG + 4 * i as u32, *v);
+                }
+                let pos = quad(r, range);
+                putq(c, TARGET, pos);
+                let quat = quad(r, 1.0);
+                putq(c, TARGET + XF_QUAT, quat);
+                let blend = if seed % 3 == 0 {
+                    0x3f80_0000
+                } else if seed % 11 == 5 {
+                    r.edge_f32()
+                } else {
+                    rf(r, 1.0)
+                };
+                c.f[12] = blend;
+                c.g[A0][0] = sx(RIDER);
+                c.g[A1][0] = sx(LEG);
+                c.g[A2][0] = sx(TARGET);
+                c.g[A3][0] = 0;
+            },
+        );
+    }
+
+    fn old_lean(c: &mut Cpu) {
+        ssx3_ee::s00::f_0011fa10__generated(c);
+    }
+
+    fn new_lean(c: &mut Cpu) {
+        a_rider_update_board_lean(c);
+    }
+
+    /// An input value of the lean: zero, inside the dead zone, large positive, large negative.
+    fn lean_input(r: &mut Rng, kind: u32) -> u32 {
+        match kind % 4 {
+            0 => 0,
+            1 => rf(r, 0.4),
+            2 => (3.0 + (r.next_u32() % 100) as f32 * 0.1).to_bits(),
+            _ => (-3.0 - (r.next_u32() % 100) as f32 * 0.1).to_bits(),
+        }
+    }
+
+    /// `Rider_UpdateBoardLean`. By seed: roll and pitch each zero, inside the dead zone (the
+    /// dead zone is 0..0.5 either sign), large positive or large negative (all 16 pairs: both
+    /// signs of the dead-zone result, neither input leaning, one leaning, both); the spin input
+    /// zero (1 in 3) or random; the pivot bone random in 0..4; the transform's position and
+    /// quaternion random; the body offset, the pitch input and the model scale random (edge
+    /// float scale for 1 in 29). Not reachable: a callee unwinding.
+    #[test]
+    fn rider_update_board_lean_boundary() {
+        run(
+            old_lean,
+            new_lean,
+            0x11fa10,
+            0x0011_fa10,
+            800,
+            &|c, r, seed| {
+                model_fixture(c, r, seed, 50.0);
+                let roll = lean_input(r, seed);
+                let pitch = lean_input(r, seed / 4);
+                put32(c, RIDER + R_ROLL, roll);
+                put32(c, RIDER + R_PITCH, pitch);
+                let dead = rf(r, 0.5);
+                put32(c, RIDER + R_DEAD_ZONE, dead);
+                let spin = if seed % 3 == 0 { 0 } else { rf(r, 3.0) };
+                put32(c, RIDER + R_SPIN, spin);
+                put32(c, RIDER + R_PIVOT_BONE, r.next_u32() % 4);
+                let body = quad(r, 3.0);
+                putq(c, RIDER + R_BODY_OFFSET, body);
+                let pos = quad(r, 50.0);
+                putq(c, XF, pos);
+                let quat = quad(r, 1.0);
+                putq(c, XF + XF_QUAT, quat);
+                c.g[A0][0] = sx(RIDER);
+                c.g[A1][0] = sx(XF);
+            },
+        );
+    }
+
+    fn old_name(c: &mut Cpu) {
+        ssx3_ee::s00::f_0011fea8__generated(c);
+        store_v0(c);
+    }
+
+    fn new_name(c: &mut Cpu) {
+        a_rider_get_main_state_name(c);
+        store_v0(c);
+    }
+
+    /// `Rider_GetMainStateName`. One path: the base object pointer is random, `a1..a3` are
+    /// random (the callee gets them as they came; the call log compares all four arguments).
+    /// The result (`v0`) is stored and compared.
+    #[test]
+    fn rider_get_main_state_name_boundary() {
+        run(
+            old_name,
+            new_name,
+            0x11fea8,
+            0x0011_fea8,
+            100,
+            &|c, r, _| {
+                let base = BASE_OBJ + 16 * (r.next_u32() % 4);
+                put32(c, RIDER + R_BASE, base);
+                c.g[A0][0] = sx(RIDER);
+                let (a1, a2, a3) = (r.next_u32(), r.next_u32(), r.next_u32());
+                c.g[A1][0] = sx(a1);
+                c.g[A2][0] = sx(a2);
+                c.g[A3][0] = sx(a3);
+            },
+        );
+    }
+
+    fn old_mass(c: &mut Cpu) {
+        ssx3_ee::s00::f_0011ff98__generated(c);
+        store_f0(c);
+    }
+
+    fn new_mass(c: &mut Cpu) {
+        a_rider_get_mass(c);
+        store_f0(c);
+    }
+
+    /// `cRider_getMass`. One path: the rider's index and toughness kind random (they reach the
+    /// fakes, which answer from them), the mass scale random, an edge float for 1 in 5, or zero
+    /// for 1 in 7. The result (`f0`) is stored and compared.
+    #[test]
+    fn rider_get_mass_boundary() {
+        run(
+            old_mass,
+            new_mass,
+            0x11ff98,
+            0x0011_ff98,
+            300,
+            &|c, r, seed| {
+                put32(c, RIDER + R_AI_INDEX, r.next_u32());
+                put32(c, RIDER + R_TOUGHNESS_KIND, r.next_u32());
+                let s = if seed % 7 == 0 {
+                    0
+                } else if seed % 5 == 0 {
+                    r.edge_f32()
+                } else {
+                    rf(r, 0.5)
+                };
+                put32(c, RIDER + R_MASS_SCALE, s);
+                c.g[A0][0] = sx(RIDER);
+            },
+        );
+    }
+}

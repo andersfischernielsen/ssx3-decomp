@@ -1,0 +1,1021 @@
+//! `ai` (rider AI and physics), native (`docs/plans/single-loop.md`, cluster n7, list
+//! `list-n7-ai-ai-17`): the AI manager's `AI_Init`, `AI_SetupMissionRider`,
+//! `AI_IsRiderInSpecialList`, `AI_PathDataUpdate_Wrapper`, `AI_InitAllTrackPaths` and
+//! `AI_ResetListedRiderRenderSlots`, and the board press sub-state's `RiderBoardPressSub_UpdateEnd`,
+//! `_CheckSwitch` and `_CheckJump`.
+//!
+//! The AI manager, its rider records, the riders and the board press sub-state stay in guest RAM
+//! where the register-level code still reads them, through the named offsets below. Everything the
+//! bodies call (the focus and danger managers, the rider helpers, the animation controller, the
+//! metrix and the audio system, the rider's vtable slots) is still register-level:
+//! `gcall`/`gvcall` by address, so the call logs match the old bodies'.
+//!
+//! Floats go through `FpuF32` in the old operation order. `f12` is set where the old bodies set it
+//! (`-1.0` for `AnimController_PlayAnim`, `1.0` for `Rider_LaunchIntoAir`, the metrix's press-end
+//! score, which the callee leaves in `f0`, for `Rider_AddBoost`) and is left alone otherwise.
+//!
+//! Not reproduced on purpose: cycle charges, event delivery inside the store and pass loops, stack
+//! frames and saved registers, the stale argument registers the old bodies leave behind for
+//! callees that do not read them (`a1`/`a2` of `RiderBoardPressSub_FinishPress`, `a1` of the hook
+//! of `AI_Init`), the FPU condition bit and the FPU leftovers (`f0`..`f2`, `f20`).
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, gvcall, Unwound};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+/// `FocusMan_Reset(focusman)`, `DangerMan_Reset(dangerman)`, `AI_SetRaceState(ai, state)`,
+/// `AI_LoadAnimDataSources(ai)`, `AI_ResetRiders(ai, mode)`, `AI_CreateMissionRider(ai)`.
+const FOCUS_MAN_RESET: u32 = 0x0010_3358;
+const DANGER_MAN_RESET: u32 = 0x0010_1688;
+const AI_SET_RACE_STATE: u32 = 0x0011_3b10;
+const AI_LOAD_ANIM_DATA_SOURCES: u32 = 0x0012_b280;
+const AI_RESET_RIDERS: u32 = 0x0012_97c8;
+const AI_CREATE_MISSION_RIDER: u32 = 0x0012_9c00;
+/// `PathData_GetField4C(paths)`, the path-file loaded check of the wrapper.
+const PATH_DATA_CHECK: u32 = 0x0026_ade8;
+/// `Rider_InitTrackPaths(rider, 0)`.
+const RIDER_INIT_TRACK_PATHS: u32 = 0x0011_2180;
+/// `AI_IsRiderInSpecialList(ai, idx)`.
+const AI_IS_RIDER_IN_SPECIAL_LIST: u32 = 0x0012_a1f0;
+/// `AnimController_GetLayerAnimId(ctrl, layer)`, `AnimController_PlayAnim(ctrl, anim, flags)`
+/// (blend in `f12`).
+const ANIM_LAYER_ID: u32 = 0x0031_2aa0;
+const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
+/// `RiderMetrix_FinishBoardPress(metrix)` (answers the press score in `f0`),
+/// `Rider_AddBoost(rider, flag)` (the score in `f12`), `Rider_GetMainState(rider)`,
+/// `Rider_ResetGrindOrientation(rider)`, `Rider_SetSubState(rider, state)` (the control state),
+/// `Rider_SetMainState(rider, state)` (the motion state), `Rider_TurnAroundIfBackward(rider)`,
+/// `Rider_EmptyStanceHook(rider)` (`cRider_verifyRailslideModeDEBUG`), `Rider_LaunchIntoAir(rider)`
+/// (the pop in `f12`).
+const METRIX_FINISH_BOARD_PRESS: u32 = 0x0011_9a38;
+const RIDER_ADD_BOOST: u32 = 0x0010_e098;
+const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
+const RIDER_RESET_GRIND_ORIENTATION: u32 = 0x0011_5640;
+const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
+const RIDER_SET_MAIN_STATE: u32 = 0x0011_fe78;
+const RIDER_TURN_AROUND_IF_BACKWARD: u32 = 0x0011_4cc0;
+const RIDER_VERIFY_RAILSLIDE_MODE: u32 = 0x0011_6930;
+const RIDER_LAUNCH_INTO_AIR: u32 = 0x0011_4298;
+/// `RiderRailslideSub_PlayEnterAnim(sub, 0)` (the handler's sub at `+0x2b0`),
+/// `RiderBoardPressSub_FinishPress(sub)` (`cBoardPressControl_blendOutOfPivot`) and
+/// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
+const RAILSLIDE_PLAY_ENTER_ANIM: u32 = 0x0013_26c8;
+const BOARD_PRESS_BLEND_OUT_OF_PIVOT: u32 = 0x0013_1428;
+const AUDIO_PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+/// The value of `gp` the game runs with (globals are addressed relative to it).
+const GP_BASE: u32 = 0x004a_30f0;
+/// `gp - 0x848`: the world (its `+0xc0` the character table); `gp + 0x410`: the audio system.
+const G_WORLD: i32 = -0x848;
+const G_AUDIO: i32 = 0x410;
+/// The float constants the board press bodies load from the `.lit4` pool, as offsets from `gp`:
+/// the scale of the press axis (a signed six-bit field to a float) and the 1/60 of the slew rate.
+const LIT_PRESS_SCALE: i32 = -0x76a4;
+const LIT_RATE_SCALE: i32 = -0x76a0;
+/// `gPaths` (0x4d33a0), the path data the wrapper hands on.
+const G_PATHS: u32 = 0x004d_33a0;
+/// The ranking of the six special characters (`cGameModeMan_iCharRank`): six words.
+const CHAR_RANK: u32 = 0x0053_6708;
+const CHAR_RANK_COUNT: u32 = 6;
+
+/// The AI manager: the rider array (`+0x28`, `AI_NUM_RIDERS` entries), the computer records
+/// (`+0x48`, `AI_NUM_COMPUTERS` entries), the counts (`+0x78`, `+0x80`), the focus manager
+/// (`+0xa4`), the danger manager (`+0xa8`) and the block of the init hook (`+0xcc`: `+0x30` the
+/// offset into the AI, `+0x34` the hook).
+const AI_RIDERS: u32 = 0x28;
+const AI_COMPUTERS: u32 = 0x48;
+const AI_NUM_RIDERS: u32 = 0x78;
+const AI_NUM_COMPUTERS: u32 = 0x80;
+const AI_FOCUSMAN: u32 = 0xa4;
+const AI_DANGERMAN: u32 = 0xa8;
+const AI_HOOK_BLOCK: u32 = 0xcc;
+const HOOK_ARG_OFFSET: u32 = 0x30;
+const HOOK_FN: u32 = 0x34;
+/// The single words `AI_Init` clears first, in the old order (the last is the state at `+0`).
+const AI_INIT_CLEARED: [u32; 11] = [
+    0x10, 0x14, 0x90, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x1c, 0x98, 0x0,
+];
+/// The word runs it clears afterwards, `(last word, count)`, each cleared downwards: six words
+/// ending at `+0x3c`, one at `+0x70`, five ending at `+0x58`; and after the hook two ending at
+/// `+0x24`.
+const AI_INIT_RUNS_A: [(u32, u32); 3] = [(0x3c, 6), (0x70, 1), (0x58, 5)];
+const AI_INIT_RUNS_B: [(u32, u32); 1] = [(0x24, 2)];
+
+/// A computer record's rider (`+0x18`).
+const REC_RIDER: u32 = 0x18;
+/// The rider: the render-slot state (`+0x884`: nonzero while it is safe to render) and its tick
+/// (`+0x888`); the vtable (`+0x6c0`, slot 7 at `+0x38` answers the character index).
+const R_RENDER_SAFE: u32 = 0x884;
+const R_RENDER_TICK: u32 = 0x888;
+const R_VTABLE: u32 = 0x6c0;
+const SLOT_CHARACTER: u32 = 0x38 / 8;
+/// The object at `gp - 0x854` whose vtable (`+0x10d8`) slot `0x390` answers the frame count.
+const G_FRAME_OWNER: i32 = -0x854;
+const OWNER_VTABLE: u32 = 0x10d8;
+const SLOT_FRAME_COUNT: u32 = 0x390 / 8;
+
+/// The board press sub-state: the state (`+0`), the ollie latch (`+0x10`) and the rider (`+0x14`).
+const BP_STATE: u32 = 0x0;
+const BP_OLLIE_HELD: u32 = 0x10;
+const BP_RIDER: u32 = 0x14;
+const BP_STATE_INTO: u32 = 0;
+/// The board press command word (the ollie button, bit 17) and the press axis (`+4`, a signed
+/// six-bit field in bits 0..5).
+const CMD_BUTTONS: u32 = 0x0;
+const CMD_BOARD_PRESS: u32 = 0x4;
+const BUTTON_OLLIE: u32 = 0x20000;
+/// The rider: the pivot (`mSlewed[12].cur`, `+0x280`), the press depth (`mSlewed[10]`: `cur`
+/// `+0x268`, `rate` `+0x26c`, `target` `+0x270`), the spin rate (`+0x2dc`), the time scale
+/// (`+0x300`), the rail-slide mode (`+0x328`), the press mode (`+0x330`, 1 nose and 2 tail), the
+/// handler (`+0x77c`, its rail-slide sub-state at `+0x2b0`), the animation controller (`+0x784`)
+/// and the metrix (`+0x790`).
+const R_PIVOT: u32 = 0x280;
+const R_DEPTH_CUR: u32 = 0x268;
+const R_DEPTH_RATE: u32 = 0x26c;
+const R_DEPTH_TARGET: u32 = 0x270;
+const R_SPIN_RATE: u32 = 0x2dc;
+const R_TIME_SCALE: u32 = 0x300;
+const R_RAILSLIDE_MODE: u32 = 0x328;
+const R_PRESS_MODE: u32 = 0x330;
+const R_HANDLER: u32 = 0x77c;
+const R_ANIM: u32 = 0x784;
+const R_METRIX: u32 = 0x790;
+const HANDLER_RAILSLIDE_SUB: u32 = 0x2b0;
+/// The layer queried for the playing animation, and the animations: the release clips, the press
+/// clips, the reverse clips, the pivot clips (which stop a reverse) and the ollie clips.
+const LAYER: u32 = 2;
+const AID_TAIL_OUTOF: u32 = 0x21;
+const AID_NOSE_OUTOF: u32 = 0x19;
+const AID_TAIL_INTO: u32 = 0x20;
+const AID_NOSE_INTO: u32 = 0x18;
+const AID_NOSE_CHANGE_FAKIE: u32 = 0x17;
+const AID_TAIL_CHANGE_FAKIE: u32 = 0x1f;
+const AID_TAIL_PIVOT_L: u32 = 0x1d;
+const AID_TAIL_PIVOT_R: u32 = 0x1e;
+const AID_NOSE_PIVOT_L: u32 = 0x25;
+const AID_NOSE_PIVOT_R: u32 = 0x26;
+const AID_TAIL_OLLIE: u32 = 0x23;
+const AID_NOSE_OLLIE: u32 = 0x1b;
+/// The press modes, the motion states and the control states the bodies switch to.
+const PM_NOSE: u32 = 1;
+const PM_TAIL: u32 = 2;
+const MS_GROUND: u32 = 0;
+const MS_AIR: u32 = 1;
+const MS_RAILSLIDE: u32 = 4;
+const CS_CRUISE: u32 = 0;
+const CS_SPIN: u32 = 5;
+const CS_RAILSLIDE: u32 = 7;
+
+const HALF: FpuF32 = FpuF32(0x3f00_0000);
+const NEG_HALF: FpuF32 = FpuF32(0xbf00_0000);
+const MINUS_ONE: u32 = 0xbf80_0000;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+/// A word at `gp + off`.
+fn gp_word(c: &mut Cpu, off: i32) -> u32 {
+    rd32(c, GP_BASE.wrapping_add(off as u32))
+}
+
+/// A float of the `.lit4` pool at `gp + off`.
+fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
+    FpuF32(gp_word(c, off))
+}
+
+/// `AnimController_PlayAnim(ctrl, anim, 0)` with the blend `-1.0` in `f12`.
+fn play_anim(c: &mut Cpu, ctrl: u32, anim: u32) -> R<()> {
+    c.f[12] = MINUS_ONE;
+    gcall(c, ANIM_PLAY_ANIM, [ctrl, anim, 0])?;
+    Ok(())
+}
+
+// --- The AI manager. ---------------------------------------------------------------------------
+
+/// `void AI_Init(cAI* self)` (0x128818): reset the focus and danger managers, clear the counters
+/// and flags, set the race state to 1, clear the rider and record tables, load the animation data
+/// sources, call the hook of the block at `self + 0xcc` (its argument `self + offset`), reset the
+/// riders and clear the two words at `+0x20`.
+pub fn ai_init(c: &mut Cpu, this: u32) -> R<()> {
+    let focus = rd32(c, this + AI_FOCUSMAN);
+    gcall(c, FOCUS_MAN_RESET, [focus])?;
+    let danger = rd32(c, this + AI_DANGERMAN);
+    gcall(c, DANGER_MAN_RESET, [danger])?;
+    for off in AI_INIT_CLEARED {
+        wr32(c, this + off, 0);
+    }
+    gcall(c, AI_SET_RACE_STATE, [this, 1])?;
+    for (last, n) in AI_INIT_RUNS_A {
+        for i in 0..n {
+            wr32(c, (this + last).wrapping_sub(4 * i), 0);
+        }
+    }
+    gcall(c, AI_LOAD_ANIM_DATA_SOURCES, [this])?;
+    let block = rd32(c, this + AI_HOOK_BLOCK);
+    let offset = c.lh(block.wrapping_add(HOOK_ARG_OFFSET)) as u32;
+    let hook = rd32(c, block.wrapping_add(HOOK_FN));
+    gcall(c, hook, [this.wrapping_add(offset)])?;
+    gcall(c, AI_RESET_RIDERS, [this, 1])?;
+    for (last, n) in AI_INIT_RUNS_B {
+        for i in 0..n {
+            wr32(c, (this + last).wrapping_sub(4 * i), 0);
+        }
+    }
+    Ok(())
+}
+
+/// `void AI_SetupMissionRider(cAI* self)` (0x128ac0): create the mission riders (a no-op once
+/// they are loaded), then reset the riders with mode 0.
+pub fn ai_setup_mission_rider(c: &mut Cpu, this: u32) -> R<()> {
+    gcall(c, AI_CREATE_MISSION_RIDER, [this])?;
+    gcall(c, AI_RESET_RIDERS, [this, 0])?;
+    Ok(())
+}
+
+/// `int AI_IsRiderInSpecialList(cAI* ai, int idx)` (0x12a1f0): whether the character of
+/// the word `idx` of the table at `world + 0xc0`, from its `+0x18` (`iCharacters[idx]`) is one of the six ranked
+/// characters. 1 or 0.
+pub fn ai_is_rider_in_special_list(c: &mut Cpu, idx: u32) -> u32 {
+    let world = gp_word(c, G_WORLD);
+    let table = rd32(c, world.wrapping_add(0xc0));
+    let character = rd32(c, table.wrapping_add(idx << 2).wrapping_add(0x18));
+    let mut found = 0;
+    for i in 0..CHAR_RANK_COUNT {
+        if rd32(c, CHAR_RANK + 4 * i) == character {
+            found = 1;
+        }
+    }
+    found
+}
+
+/// `void AI_PathDataUpdate_Wrapper(void)` (0x12a4d0): the path-file loaded check on `gPaths`.
+pub fn ai_path_data_update_wrapper(c: &mut Cpu) -> R<()> {
+    gcall(c, PATH_DATA_CHECK, [G_PATHS])?;
+    Ok(())
+}
+
+/// `void AI_InitAllTrackPaths(cAI* self)` (0x12a4f0): `Rider_InitTrackPaths(rider, 0)` for every
+/// allocated rider (`self->Riders[0..count]`, the count read again after each call).
+pub fn ai_init_all_track_paths(c: &mut Cpu, this: u32) -> R<()> {
+    if (rd32(c, this + AI_NUM_RIDERS) as i32) > 0 {
+        let mut i = 0u32;
+        loop {
+            let rider = rd32(c, this + AI_RIDERS + 4 * i);
+            i += 1;
+            gcall(c, RIDER_INIT_TRACK_PATHS, [rider, 0])?;
+            if (i as i32) >= rd32(c, this + AI_NUM_RIDERS) as i32 {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `void AI_ResetListedRiderRenderSlots(cAI* self)` (0x12a998): for each listed computer
+/// (`count` records at `self + 0x48`, count at `+0x80` read again after each record), a rider
+/// that is safe to render and whose character is in the special list gets the render flag cleared
+/// and its tick set to the frame count plus 4 (the tick is -1 in between, for the callee).
+pub fn ai_reset_listed_rider_render_slots(c: &mut Cpu, this: u32) -> R<()> {
+    let mut count = rd32(c, this + AI_NUM_COMPUTERS) as i32;
+    let mut i = 0u32;
+    while (i as i32) < count {
+        let rec = rd32(c, this + AI_COMPUTERS + 4 * i);
+        let rider = rd32(c, rec + REC_RIDER);
+        if rd32(c, rider + R_RENDER_SAFE) != 0 {
+            let character = gvcall(c, rider + R_VTABLE, 0, SLOT_CHARACTER, &[])?;
+            let special = gcall(c, AI_IS_RIDER_IN_SPECIAL_LIST, [this, character])?;
+            let owner = gp_word(c, G_FRAME_OWNER);
+            if special != 0 {
+                let rec = rd32(c, this + AI_COMPUTERS + 4 * i);
+                let rider = rd32(c, rec + REC_RIDER);
+                wr32(c, rider + R_RENDER_TICK, u32::MAX);
+                wr32(c, rider + R_RENDER_SAFE, 0);
+                let rec = rd32(c, this + AI_COMPUTERS + 4 * i);
+                let frames = gvcall(c, owner, OWNER_VTABLE, SLOT_FRAME_COUNT, &[])?;
+                let rider = rd32(c, rec + REC_RIDER);
+                wr32(c, rider + R_RENDER_TICK, frames.wrapping_add(4));
+            }
+        }
+        count = rd32(c, this + AI_NUM_COMPUTERS) as i32;
+        i += 1;
+    }
+    Ok(())
+}
+
+// --- The board press sub-state. ----------------------------------------------------------------
+
+/// `void RiderBoardPressSub_UpdateEnd(sub, in)` (0x1304e0, `cBoardPressControl_handleExitState`):
+/// the exit step. While a release clip plays and the press depth is above zero, a press of the
+/// other way (beyond half) starts the press clip again, sets the press mode and the depth target
+/// 1, and goes back to the into state; otherwise it scores the end of a nose or tail press, then
+/// leaves for the railslide (in the rail motion) or the cruise.
+pub fn rider_board_press_sub_update_end(c: &mut Cpu, this: u32, input: u32) -> R<()> {
+    let rider = rd32(c, this + BP_RIDER);
+    let anim = rd32(c, rider + R_ANIM);
+    let id = gcall(c, ANIM_LAYER_ID, [anim, LAYER])?;
+    if id == AID_TAIL_OUTOF || id == AID_NOSE_OUTOF {
+        let rider = rd32(c, this + BP_RIDER);
+        if FpuF32::ZERO.lt(rdf(c, rider + R_DEPTH_CUR)) {
+            let raw = rd32(c, input + CMD_BOARD_PRESS);
+            let field = ((raw << 26) as i32) >> 26;
+            let scale = lit(c, LIT_PRESS_SCALE);
+            let press = FpuF32::from_i32(field) * scale;
+            let again = (press.lt(NEG_HALF) && id == AID_TAIL_OUTOF)
+                || (HALF.lt(press) && id == AID_NOSE_OUTOF);
+            if again {
+                let tail = press.lt(FpuF32::ZERO);
+                let rider = rd32(c, this + BP_RIDER);
+                let anim = rd32(c, rider + R_ANIM);
+                let (clip, mode) = if tail {
+                    (AID_TAIL_INTO, PM_TAIL)
+                } else {
+                    (AID_NOSE_INTO, PM_NOSE)
+                };
+                play_anim(c, anim, clip)?;
+                let rider = rd32(c, this + BP_RIDER);
+                wr32(c, rider + R_PRESS_MODE, mode);
+                let rider = rd32(c, this + BP_RIDER);
+                let time_scale = rdf(c, rider + R_TIME_SCALE);
+                let rate_scale = lit(c, LIT_RATE_SCALE);
+                wr32(c, rider + R_DEPTH_TARGET, FpuF32::ONE.0);
+                let rate = (time_scale + time_scale) * rate_scale;
+                wr32(c, rider + R_DEPTH_RATE, rate.0);
+                wr32(c, this + BP_STATE, BP_STATE_INTO);
+            }
+            return Ok(());
+        }
+    }
+    let rider = rd32(c, this + BP_RIDER);
+    let mode = rd32(c, rider + R_PRESS_MODE);
+    if mode.wrapping_sub(1) < 2 {
+        let metrix = rd32(c, rider + R_METRIX);
+        gcall(c, METRIX_FINISH_BOARD_PRESS, [metrix])?;
+        // The score is the callee's answer in `f0`, handed on in `f12`.
+        c.f[12] = c.f[0];
+        let rider = rd32(c, this + BP_RIDER);
+        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    }
+    let rider = rd32(c, this + BP_RIDER);
+    if gcall(c, RIDER_GET_MAIN_STATE, [rider])? == MS_RAILSLIDE {
+        let rider = rd32(c, this + BP_RIDER);
+        let handler = rd32(c, rider + R_HANDLER);
+        gcall(
+            c,
+            RAILSLIDE_PLAY_ENTER_ANIM,
+            [handler.wrapping_add(HANDLER_RAILSLIDE_SUB), 0],
+        )?;
+        let rider = rd32(c, this + BP_RIDER);
+        gcall(c, RIDER_SET_SUB_STATE, [rider, CS_RAILSLIDE])?;
+    } else {
+        let rider = rd32(c, this + BP_RIDER);
+        gcall(c, RIDER_RESET_GRIND_ORIENTATION, [rider])?;
+        let rider = rd32(c, this + BP_RIDER);
+        gcall(c, RIDER_SET_SUB_STATE, [rider, CS_CRUISE])?;
+    }
+    Ok(())
+}
+
+/// `int RiderBoardPressSub_CheckSwitch(sub)` (0x1306b0, `cBoardPressControl_checkForFakie`): 1
+/// while a reverse plays or when one was started (on the ground, not spinning, turned around),
+/// else 0.
+pub fn rider_board_press_sub_check_switch(c: &mut Cpu, this: u32) -> R<u32> {
+    let rider = rd32(c, this + BP_RIDER);
+    let anim = rd32(c, rider + R_ANIM);
+    let id = gcall(c, ANIM_LAYER_ID, [anim, LAYER])?;
+    if id == AID_NOSE_CHANGE_FAKIE || id == AID_TAIL_CHANGE_FAKIE {
+        return Ok(1);
+    }
+    if id == AID_NOSE_PIVOT_L
+        || id == AID_NOSE_PIVOT_R
+        || id == AID_TAIL_PIVOT_L
+        || id == AID_TAIL_PIVOT_R
+    {
+        return Ok(0);
+    }
+    let rider = rd32(c, this + BP_RIDER);
+    if gcall(c, RIDER_GET_MAIN_STATE, [rider])? != MS_GROUND {
+        return Ok(0);
+    }
+    let rider = rd32(c, this + BP_RIDER);
+    if !rdf(c, rider + R_SPIN_RATE).eq_s(FpuF32::ZERO) {
+        return Ok(0);
+    }
+    if gcall(c, RIDER_TURN_AROUND_IF_BACKWARD, [rider])? == 0 {
+        return Ok(0);
+    }
+    let rider = rd32(c, this + BP_RIDER);
+    let mode = rd32(c, rider + R_PRESS_MODE);
+    let anim = rd32(c, rider + R_ANIM);
+    let (clip, next) = if mode != PM_NOSE {
+        (AID_TAIL_CHANGE_FAKIE, PM_NOSE)
+    } else {
+        (AID_NOSE_CHANGE_FAKIE, PM_TAIL)
+    };
+    play_anim(c, anim, clip)?;
+    let rider = rd32(c, this + BP_RIDER);
+    wr32(c, rider + R_PRESS_MODE, next);
+    Ok(1)
+}
+
+/// `int RiderBoardPressSub_CheckJump(sub, cmd)` (0x1307b8, `cBoardPressControl_checkForOllie`):
+/// latch the ollie button and, when it is let go while latched, finish the pivot, play the ollie
+/// clip (tail for a pivot beyond half), clear a rail style and launch the rider into the air.
+/// 1 when the ollie started, else 0.
+pub fn rider_board_press_sub_check_jump(c: &mut Cpu, this: u32, cmd: u32) -> R<u32> {
+    if rd32(c, cmd + CMD_BUTTONS) & BUTTON_OLLIE != 0 {
+        wr32(c, this + BP_OLLIE_HELD, 1);
+    }
+    let mut let_go = false;
+    if rd32(c, this + BP_OLLIE_HELD) != 0 {
+        let_go = rd32(c, cmd + CMD_BUTTONS) & BUTTON_OLLIE == 0;
+    }
+    let rider = rd32(c, this + BP_RIDER);
+    let speed = rdf(c, rider + R_PIVOT).abs();
+    if !let_go {
+        return Ok(0);
+    }
+    gcall(c, BOARD_PRESS_BLEND_OUT_OF_PIVOT, [this])?;
+    let clip = if HALF.lt(speed) {
+        AID_TAIL_OLLIE
+    } else {
+        AID_NOSE_OLLIE
+    };
+    let rider = rd32(c, this + BP_RIDER);
+    let anim = rd32(c, rider + R_ANIM);
+    play_anim(c, anim, clip)?;
+    let rider = rd32(c, this + BP_RIDER);
+    if rd32(c, rider + R_RAILSLIDE_MODE) != 0 {
+        wr32(c, rider + R_RAILSLIDE_MODE, 0);
+        let rider = rd32(c, this + BP_RIDER);
+        gcall(c, RIDER_VERIFY_RAILSLIDE_MODE, [rider])?;
+    }
+    c.f[12] = FpuF32::ONE.0;
+    let rider = rd32(c, this + BP_RIDER);
+    gcall(c, RIDER_LAUNCH_INTO_AIR, [rider])?;
+    let rider = rd32(c, this + BP_RIDER);
+    gcall(c, RIDER_SET_MAIN_STATE, [rider, MS_AIR])?;
+    let rider = rd32(c, this + BP_RIDER);
+    gcall(c, RIDER_SET_SUB_STATE, [rider, CS_SPIN])?;
+    let rider = rd32(c, this + BP_RIDER);
+    let audio = gp_word(c, G_AUDIO);
+    gcall(c, AUDIO_PLAY_TAKEOFF_SOUND, [audio, rider])?;
+    Ok(1)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+/// Finish a function that made calls and has no result: put the caller's return address back
+/// (nothing if a callee unwound).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// The same for a function with a result in `v0`.
+fn done_value(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+macro_rules! void_adapter {
+    ($name:ident, $f:ident $(, $i:expr)*) => {
+        fn $name(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            let r = $f(c $(, arg(c, $i))*);
+            done_void(c, ra, r);
+        }
+    };
+}
+
+macro_rules! value_adapter {
+    ($name:ident, $f:ident $(, $i:expr)*) => {
+        fn $name(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            let r = $f(c $(, arg(c, $i))*);
+            done_value(c, ra, r);
+        }
+    };
+}
+
+void_adapter!(a_ai_init, ai_init, 0);
+void_adapter!(a_ai_setup_mission_rider, ai_setup_mission_rider, 0);
+void_adapter!(a_ai_path_data_update_wrapper, ai_path_data_update_wrapper);
+void_adapter!(a_ai_init_all_track_paths, ai_init_all_track_paths, 0);
+void_adapter!(
+    a_ai_reset_listed_rider_render_slots,
+    ai_reset_listed_rider_render_slots,
+    0
+);
+void_adapter!(
+    a_rider_board_press_sub_update_end,
+    rider_board_press_sub_update_end,
+    0,
+    1
+);
+value_adapter!(
+    a_rider_board_press_sub_check_switch,
+    rider_board_press_sub_check_switch,
+    0
+);
+value_adapter!(
+    a_rider_board_press_sub_check_jump,
+    rider_board_press_sub_check_jump,
+    0,
+    1
+);
+
+/// A leaf with a result: `v0`, then back to the caller.
+fn a_ai_is_rider_in_special_list(c: &mut Cpu) {
+    let idx = arg(c, 1);
+    let v = ai_is_rider_in_special_list(c, idx);
+    set_ret(c, v);
+    ret(c);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0012_8818, a_ai_init, "AI_Init"),
+    (
+        0x0012_8ac0,
+        a_ai_setup_mission_rider,
+        "AI_SetupMissionRider",
+    ),
+    (
+        0x0012_a1f0,
+        a_ai_is_rider_in_special_list,
+        "AI_IsRiderInSpecialList",
+    ),
+    (
+        0x0012_a4d0,
+        a_ai_path_data_update_wrapper,
+        "AI_PathDataUpdate_Wrapper",
+    ),
+    (
+        0x0012_a4f0,
+        a_ai_init_all_track_paths,
+        "AI_InitAllTrackPaths",
+    ),
+    (
+        0x0012_a998,
+        a_ai_reset_listed_rider_render_slots,
+        "AI_ResetListedRiderRenderSlots",
+    ),
+    (
+        0x0013_04e0,
+        a_rider_board_press_sub_update_end,
+        "RiderBoardPressSub_UpdateEnd",
+    ),
+    (
+        0x0013_06b0,
+        a_rider_board_press_sub_check_switch,
+        "RiderBoardPressSub_CheckSwitch",
+    ),
+    (
+        0x0013_07b8,
+        a_rider_board_press_sub_check_jump,
+        "RiderBoardPressSub_CheckJump",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use ssx3_ee_rt::cpu::sx;
+
+    const SEEDS: u32 = 300;
+    /// The gate word of the fakes (the real bodies run when it is off) and its magic.
+    const GATE: u32 = DATA + 0x6170;
+    const MAGIC: u32 = 0x5e07_0017;
+    /// The call counter, the scripts of random words (integer and float) the scripted callees
+    /// answer from, the table of animation ids the id query answers from, and the word the
+    /// result of a function is stored in (so the oracle compares it).
+    const COUNTER: u32 = DATA + 0x10f00;
+    const SCRIPT: u32 = DATA + 0x10f40;
+    const FSCRIPT: u32 = DATA + 0x10fa0;
+    const ID_TABLE: u32 = DATA + 0x11000;
+    const RES: u32 = DATA + 0x11040;
+    /// Fixture data: the AI manager, its hook block, the records and riders, the world, the
+    /// press sub-state, its rider, controller, handler and command.
+    const AI: u32 = DATA + 0x12000;
+    const BLOCK: u32 = DATA + 0x12800;
+    const RECS: u32 = DATA + 0x13000;
+    const RIDERS: u32 = DATA + 0x14000;
+    const VTS: u32 = DATA + 0x18000;
+    const WORLD: u32 = DATA + 0x19000;
+    const TABLE: u32 = DATA + 0x19100;
+    const OWNER: u32 = DATA + 0x19800;
+    const OWNER_VT: u32 = DATA + 0x19900;
+    const SELF: u32 = DATA + 0x20000;
+    const CMD: u32 = DATA + 0x20400;
+    const RIDER: u32 = DATA + 0x21000;
+    const ANIM: u32 = DATA + 0x22000;
+    const METRIX: u32 = DATA + 0x22100;
+    const HANDLER: u32 = DATA + 0x22200;
+    /// A guest function with an override slot, used as the vtable method.
+    const VMETH: u32 = 0x0011_d660;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    /// A float: mostly one of the given values, sometimes an edge case.
+    fn fpick(r: &mut Rng, of: &[f32]) -> u32 {
+        match r.next_u32() % 8 {
+            0 => r.edge_f32(),
+            _ => of[r.next_u32() as usize % of.len()].to_bits(),
+        }
+    }
+
+    // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The next word of the script.
+    fn scripted(c: &mut Cpu) -> u32 {
+        let n = c.bus.read32(COUNTER);
+        c.bus.write32(COUNTER, n + 1);
+        c.bus.read32(SCRIPT + 4 * (n % 16))
+    }
+
+    /// The float of the script slot the last `scripted` call used.
+    fn fscripted(c: &mut Cpu) -> u32 {
+        let n = c.bus.read32(COUNTER).wrapping_sub(1);
+        c.bus.read32(FSCRIPT + 4 * (n % 16))
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident $ans:expr;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let f: fn(&mut Cpu) -> u32 = $ans;
+                    let v = f(c);
+                    answer(c, v)
+                }
+            )*
+
+            // Hook the fakes into the override slots (once per process) and open the gate for
+            // this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_focus_reset s00 OVERRIDE_00103358 f_00103358__generated scripted;
+        fake_danger_reset s00 OVERRIDE_00101688 f_00101688__generated scripted;
+        fake_race_state s00 OVERRIDE_00113B10 f_00113b10__generated scripted;
+        fake_load_sources s00 OVERRIDE_0012B280 f_0012b280__generated scripted;
+        fake_reset_riders s00 OVERRIDE_001297C8 f_001297c8__generated scripted;
+        fake_create_mission s00 OVERRIDE_00129C00 f_00129c00__generated scripted;
+        fake_path_check s07 OVERRIDE_0026ADE8 f_0026ade8__generated scripted;
+        fake_init_track_paths s00 OVERRIDE_00112180 f_00112180__generated scripted;
+        fake_special s00 OVERRIDE_0012A1F0 f_0012a1f0__generated |c| scripted(c) % 2;
+        fake_vmeth s00 OVERRIDE_0011D660 f_0011d660__generated scripted;
+        fake_layer_id s10 OVERRIDE_00312AA0 f_00312aa0__generated |c| {
+            let w = scripted(c);
+            c.bus.read32(ID_TABLE + 4 * ((w >> 4) % 8))
+        };
+        fake_play_anim s10 OVERRIDE_003128E8 f_003128e8__generated scripted;
+        fake_finish_press s00 OVERRIDE_00119A38 f_00119a38__generated |c| {
+            let w = scripted(c);
+            c.f[0] = fscripted(c);
+            w
+        };
+        fake_add_boost s00 OVERRIDE_0010E098 f_0010e098__generated scripted;
+        fake_main_state s00 OVERRIDE_0011FE98 f_0011fe98__generated |c| {
+            [0, 4, 4, 1, 0, 4, 2, 4][(scripted(c) >> 3) as usize % 8]
+        };
+        fake_grind_orientation s00 OVERRIDE_00115640 f_00115640__generated scripted;
+        fake_set_sub_state s00 OVERRIDE_0011FEC8 f_0011fec8__generated scripted;
+        fake_set_main_state s00 OVERRIDE_0011FE78 f_0011fe78__generated scripted;
+        fake_turn_around s00 OVERRIDE_00114CC0 f_00114cc0__generated |c| scripted(c) % 2;
+        fake_verify_railslide s00 OVERRIDE_00116930 f_00116930__generated scripted;
+        fake_launch s00 OVERRIDE_00114298 f_00114298__generated scripted;
+        fake_enter_anim s01 OVERRIDE_001326C8 f_001326c8__generated scripted;
+        fake_blend_out s00 OVERRIDE_00131428 f_00131428__generated scripted;
+        fake_takeoff_sound s07 OVERRIDE_00294170 f_00294170__generated scripted;
+    }
+
+    /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed
+    /// with scripts of random words, the stack window zeroed (the old body reads stack words it
+    /// never wrote), the constants the bodies load through `gp`, then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_0017 ^ entry as u64, 0);
+                c.pc = entry;
+                arm(c);
+                for off in (0..0x400).step_by(4) {
+                    put32(c, crate::difftest::SP - 0x400 + off, 0);
+                }
+                put32(c, COUNTER, 0);
+                put32(c, RES, 0xdead_beef);
+                for i in 0..16 {
+                    let w = r.next_u32();
+                    put32(c, SCRIPT + 4 * i, w);
+                    let f = fpick(
+                        &mut r,
+                        &[0.0, -0.0, 0.25, 0.5, 0.9, 1.0, -0.5, 2.0, 0.7, -1.2, 3.0],
+                    );
+                    put32(c, FSCRIPT + 4 * i, f);
+                }
+                put32(c, GAME_GP.wrapping_sub(0x76a4), 0x3d04_2108);
+                put32(c, GAME_GP.wrapping_sub(0x76a0), 0x3c88_8889);
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// Store the result of a function in `RES`, after the old body and after the typed one.
+    fn store_v0(c: &mut Cpu) {
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(RES, v);
+    }
+
+    /// The press fixture: the sub-state at `SELF` (random words, then the rider), the rider's
+    /// fields the three bodies read (random, then set from the seed), the controller, the
+    /// metrix, the handler, the id table and the command word.
+    fn press_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, ids: &[u32]) {
+        fill(c, r, SELF, 0x40);
+        put32(c, SELF + BP_RIDER, RIDER);
+        fill(c, r, RIDER, 0x400);
+        put32(c, RIDER + R_ANIM, ANIM);
+        put32(c, RIDER + R_METRIX, METRIX);
+        put32(c, RIDER + R_HANDLER, HANDLER);
+        let depth = fpick(r, &[-1.0, 0.0, 0.5, 1.0, 2.0]);
+        put32(c, RIDER + R_DEPTH_CUR, depth);
+        let pivot = fpick(r, &[-1.0, -0.3, 0.0, 0.4, 0.5, 0.51, 1.0]);
+        put32(c, RIDER + R_PIVOT, pivot);
+        let spin = fpick(r, &[0.0, 0.0, -0.0, 1.0]);
+        put32(c, RIDER + R_SPIN_RATE, spin);
+        let scale = fpick(r, &[1.0, 0.5, 2.0, 0.0]);
+        put32(c, RIDER + R_TIME_SCALE, scale);
+        let rail = pick(r, &[0, 0, 1, 3]);
+        put32(c, RIDER + R_RAILSLIDE_MODE, rail);
+        put32(c, RIDER + R_PRESS_MODE, seed % 4);
+        for i in 0..8 {
+            let id = pick(r, ids);
+            put32(c, ID_TABLE + 4 * i, id);
+        }
+        // The command: the ollie bit now and then, the press axis as a signed six-bit field.
+        let ollie = if r.next_u32() % 2 == 0 {
+            BUTTON_OLLIE
+        } else {
+            0
+        };
+        let buttons = (r.next_u32() & !BUTTON_OLLIE) | ollie;
+        put32(c, CMD + CMD_BUTTONS, buttons);
+        let axis = r.next_u32();
+        put32(c, CMD + CMD_BOARD_PRESS, axis);
+        let audio = r.next_u32();
+        put32(c, GAME_GP.wrapping_add(G_AUDIO as u32), audio);
+        c.g[A0][0] = sx(SELF);
+        c.g[A1][0] = sx(CMD);
+    }
+
+    // Branches: all calls are the gated fakes; the single-word stores, the runs, the hook block's
+    // offset negative or positive, the hook at `FAKE` (the miss hook).
+    #[test]
+    fn ai_init_boundary() {
+        run(
+            ssx3_ee::s00::f_00128818__generated,
+            a_ai_init,
+            0x0012_8818,
+            &|c, r, seed| {
+                fill(c, r, AI, 0x40);
+                put32(c, AI + AI_HOOK_BLOCK, BLOCK);
+                let delta = (r.next_u32() as i16 as i32 & !3) as u16;
+                c.bus.write16(BLOCK + HOOK_ARG_OFFSET, delta);
+                put32(c, BLOCK + HOOK_FN, FAKE + 0x10 * (seed % 3));
+                c.g[A0][0] = sx(AI);
+            },
+        );
+    }
+
+    // Branches: none; the two calls.
+    #[test]
+    fn ai_setup_mission_rider_boundary() {
+        run(
+            ssx3_ee::s00::f_00128ac0__generated,
+            a_ai_setup_mission_rider,
+            0x0012_8ac0,
+            &|c, r, _| {
+                fill(c, r, AI, 0x40);
+                c.g[A0][0] = sx(AI);
+            },
+        );
+    }
+
+    fn old_special(c: &mut Cpu) {
+        ssx3_ee::s00::f_0012a1f0__generated(c);
+        store_v0(c);
+    }
+
+    fn typed_special(c: &mut Cpu) {
+        a_ai_is_rider_in_special_list(c);
+        store_v0(c);
+    }
+
+    // Branches: the character is in the rank table (any of the six slots) or not.
+    #[test]
+    fn ai_is_rider_in_special_list_boundary() {
+        run(old_special, typed_special, 0x0012_a1f0, &|c, r, seed| {
+            put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+            put32(c, WORLD + 0xc0, TABLE);
+            for i in 0..CHAR_RANK_COUNT {
+                let rank = 2 + i;
+                put32(c, CHAR_RANK + 4 * i, rank);
+            }
+            let idx = seed % 8;
+            for i in 0..8 {
+                let character = match r.next_u32() % 3 {
+                    0 => 2 + r.next_u32() % 6,
+                    _ => r.next_u32() % 12,
+                };
+                put32(c, TABLE + 0x18 + 4 * i, character);
+            }
+            c.g[A0][0] = sx(AI);
+            c.g[A1][0] = sx(idx);
+        });
+    }
+
+    // Branches: none; the one call with `gPaths`.
+    #[test]
+    fn ai_path_data_update_wrapper_boundary() {
+        run(
+            ssx3_ee::s00::f_0012a4d0__generated,
+            a_ai_path_data_update_wrapper,
+            0x0012_a4d0,
+            &|_, _, _| {},
+        );
+    }
+
+    // Branches: the count zero, negative, one, two, three and four (the loop runs once or more).
+    #[test]
+    fn ai_init_all_track_paths_boundary() {
+        run(
+            ssx3_ee::s00::f_0012a4f0__generated,
+            a_ai_init_all_track_paths,
+            0x0012_a4f0,
+            &|c, r, seed| {
+                fill(c, r, AI, 0x40);
+                let count = [0u32, 1, 3, 2, (-2i32) as u32, 4][(seed % 6) as usize];
+                put32(c, AI + AI_NUM_RIDERS, count);
+                c.g[A0][0] = sx(AI);
+            },
+        );
+    }
+
+    // Branches: the count zero, negative or up to four; a rider safe to render or not; the
+    // character in the special list or not (the script's parity).
+    #[test]
+    fn ai_reset_listed_rider_render_slots_boundary() {
+        run(
+            ssx3_ee::s00::f_0012a998__generated,
+            a_ai_reset_listed_rider_render_slots,
+            0x0012_a998,
+            &|c, r, seed| {
+                fill(c, r, AI, 0x40);
+                let count = match seed % 6 {
+                    0 => 0,
+                    1 => (-1i32) as u32,
+                    n => n - 1,
+                };
+                put32(c, AI + AI_NUM_COMPUTERS, count);
+                for i in 0..4 {
+                    let rec = RECS + 0x40 * i;
+                    let rider = RIDERS + 0x1000 * i;
+                    let vt = VTS + 0x100 * i;
+                    put32(c, AI + AI_COMPUTERS + 4 * i, rec);
+                    put32(c, rec + REC_RIDER, rider);
+                    let safe = r.next_u32() % 2;
+                    put32(c, rider + R_RENDER_SAFE, safe);
+                    put32(c, rider + R_RENDER_TICK, 0x1234_5678);
+                    put32(c, rider + R_VTABLE, vt);
+                    let delta = (r.next_u32() as i16 as i32 & !3) as u16;
+                    c.bus.write16(vt + 0x38, delta);
+                    put32(c, vt + 0x3c, VMETH);
+                }
+                put32(c, GAME_GP.wrapping_sub(0x854), OWNER);
+                put32(c, OWNER + OWNER_VTABLE, OWNER_VT);
+                let delta = (r.next_u32() as i16 as i32 & !3) as u16;
+                c.bus.write16(OWNER_VT + 0x390, delta);
+                put32(c, OWNER_VT + 0x394, VMETH);
+                c.g[A0][0] = sx(AI);
+            },
+        );
+    }
+
+    // Branches: the animation is a release clip (0x21 or 0x19) or not; the depth above zero or
+    // not; the press beyond -0.5 or +0.5 the right way or not; negative or not (tail or nose
+    // clip); the press mode in 1..2 or not (the end scored, `f12` from the callee's `f0`); the
+    // motion state the rail one or not.
+    #[test]
+    fn rider_board_press_sub_update_end_boundary() {
+        run(
+            ssx3_ee::s00::f_001304e0__generated,
+            a_rider_board_press_sub_update_end,
+            0x0013_04e0,
+            &|c, r, seed| {
+                press_fixture(c, r, seed, &[0x21, 0x19, 0x21, 0x19, 0x20, 9]);
+            },
+        );
+    }
+
+    fn old_switch(c: &mut Cpu) {
+        ssx3_ee::s00::f_001306b0__generated(c);
+        store_v0(c);
+    }
+
+    fn typed_switch(c: &mut Cpu) {
+        a_rider_board_press_sub_check_switch(c);
+        store_v0(c);
+    }
+
+    // Branches: the reverse clips (1), the pivot clips (0), another clip; the motion state the
+    // ground or not; the spin rate zero or not; turned around or not; the press mode nose or
+    // not (the clip and the new mode).
+    #[test]
+    fn rider_board_press_sub_check_switch_boundary() {
+        run(old_switch, typed_switch, 0x0013_06b0, &|c, r, seed| {
+            press_fixture(
+                c,
+                r,
+                seed,
+                &[0x17, 0x1f, 0x25, 0x26, 0x1d, 0x1e, 9, 9, 9, 5],
+            );
+        });
+    }
+
+    fn old_jump(c: &mut Cpu) {
+        ssx3_ee::s00::f_001307b8__generated(c);
+        store_v0(c);
+    }
+
+    fn typed_jump(c: &mut Cpu) {
+        a_rider_board_press_sub_check_jump(c);
+        store_v0(c);
+    }
+
+    // Branches: the ollie bit set or not (the latch set); latched or not; let go or not; the
+    // pivot beyond half or not (tail or nose clip); the rail-slide mode set or not.
+    #[test]
+    fn rider_board_press_sub_check_jump_boundary() {
+        run(old_jump, typed_jump, 0x0013_07b8, &|c, r, seed| {
+            press_fixture(c, r, seed, &[9]);
+            let latched = r.next_u32() % 2;
+            put32(c, SELF + BP_OLLIE_HELD, latched);
+        });
+    }
+}

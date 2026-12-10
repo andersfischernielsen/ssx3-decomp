@@ -1,0 +1,643 @@
+//! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-29`): `Rider_AlignStanceToRail`
+//! (0x115358), `Rider_GetGateChargeAngle` (0x115ab0), `Player_ResetRumble` (0x1278c0) and
+//! `Player_SetRumbleLevel` (0x1278e0).
+//!
+//! The rider, its animation controller and the player record stay in guest RAM at their layout
+//! (other areas still read them), through the named offsets below. The scratch the old body kept
+//! in its frame (the axis handed to `Rider_RotateAroundAxis`, the sine and cosine of the lean)
+//! lives in a scratch frame of the old frame's size (`0xd0`, below `sp`) because register-level
+//! callees read through pointers to it.
+//!
+//! Floats: the rail alignment's vector code (the quaternion product `axis (x) up` with the axis'
+//! `w` cleared: `mul`, `opmula`/`opmsub`, `mula`/`madda`, `suba`/`msuba`/`msub`, `madd`) goes
+//! through [`VuF32`] lane by lane in the old order; the lean's sine scaling and the gate angle go
+//! through [`FpuF32`]. `f12` is left exactly as the old body left it at each call (the entry
+//! value, then the lean angles).
+//!
+//! Not reproduced on purpose: cycle charges, the old frame's saves, the stack copies of the axis
+//! (`sp+0x10..0x38`) no callee reads, VU0 register and accumulator leftovers, stale `a1..a3` for
+//! callees that read only `a0`. Kernel services: none.
+
+use crate::abi::{arg, farg, ret, set_fret};
+use crate::call::{gcall, Unwound};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+/// Four VU lanes (x, y, z, w), as stored in a quadword.
+type V4 = [VuF32; 4];
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `void Rider_BuildWorldMatrix(Rider*)`.
+const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
+/// `void Rider_ToggleStance(Rider*)`.
+const TOGGLE_STANCE: u32 = 0x0011_5168;
+/// `void Rider_RotateAroundAxis(Rider*, Vec4* axis)`, the angle in `f12`.
+const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
+/// `AnimController_RotateRoots(anim)`, the angle in `f12`.
+const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
+/// `void Math_SinCos(float angle /*f12*/, float* sin, float* cos)`.
+const MATH_SIN_COS: u32 = 0x0031_be50;
+/// `void Rider_EmptyStanceHook(Rider*)`.
+const EMPTY_STANCE_HOOK: u32 = 0x0011_6930;
+/// `cBE::getInterface()` / `BELibrary_GetInterface(be, 2)` / the knee-offset getter.
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const BE_GET_KNEE_OFFSET: u32 = 0x0014_efa8;
+
+// --- Guest data and struct offsets. ------------------------------------------------------------
+
+/// `cRider` fields of the rail alignment: the flag (`+0x320`), the mode (`+0x328`), the up vector
+/// (`+0x120`), the board axis (`+0x1c0`) and the animation controller (`+0x784`).
+const R_FLAG: u32 = 0x320;
+const R_MODE: u32 = 0x328;
+const R_UP: u32 = 0x120;
+const R_AXIS: u32 = 0x1c0;
+const R_ANIM: u32 = 0x784;
+/// The rider's index into the start gate's table (`+0x86c`).
+const R_GATE_INDEX: u32 = 0x86c;
+/// The animation controller's two quadwords the lean writes (an axis, a rotation quaternion).
+const ANIM_TURN_AXIS: u32 = 0x30;
+const ANIM_TURN_QUAT: u32 = 0x40;
+/// `.data`: the animation's rotation axis (a quadword) and the up vector (x, y, z).
+const DATA_ANIM_AXIS: u32 = 0x004f_f130;
+const DATA_UP: u32 = 0x004f_f160;
+/// The player record's rumble words.
+const P_RUMBLE_A: u32 = 0xdfc;
+const P_RUMBLE_LEVEL: u32 = 0xe00;
+
+/// The mode 4 lean (`.lit4` `gp - off`: the rider's turn angle and the sine's angle, the sin/cos
+/// slot in the frame) and the mirrored one of the other modes.
+const LEAN_4: Lean = Lean {
+    axis_angle: 0x7b80,
+    sin_angle: 0x7b7c,
+    out: 0x60,
+};
+const LEAN_OTHER: Lean = Lean {
+    axis_angle: 0x7b78,
+    sin_angle: 0x7b74,
+    out: 0x68,
+};
+
+/// The old frame's size; the axis quad is at `+0`.
+const FRAME: u32 = 0xd0;
+const F_AXIS: u32 = 0;
+/// The start gate's charge angle: `75 + (-90) * offset` (the constants' bits).
+const GATE_SCALE: FpuF32 = FpuF32(0xc2b4_0000);
+const GATE_BASE: FpuF32 = FpuF32(0x4296_0000);
+
+struct Lean {
+    axis_angle: u32,
+    sin_angle: u32,
+    out: u32,
+}
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+/// A `.lit4` constant at `gp - off`.
+fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
+    let gp = c.g[GP][0] as u32;
+    rdf(c, gp.wrapping_sub(off))
+}
+
+/// A quadword (`lq`/`lqc2`: the low four address bits are ignored).
+fn rdq(c: &mut Cpu, a: u32) -> V4 {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+fn wrq(c: &mut Cpu, a: u32, v: V4) {
+    let q =
+        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
+    c.bus.write128(a, q);
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp`; `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+/// `opmula` then `opmsub` (`vf4 = a`, `vf5 = b`) and `w = 0`: the cross product `a x b`.
+fn vcross(a: V4, b: V4) -> V4 {
+    let acc = [a[1] * b[2], a[2] * b[0], a[0] * b[1]];
+    [
+        VuF32::msub(acc[0], b[1], a[2]),
+        VuF32::msub(acc[1], b[2], a[0]),
+        VuF32::msub(acc[2], b[0], a[1]),
+        VuF32::ZERO,
+    ]
+}
+
+/// The quaternion product `a (x) b` the old body builds in `vf8`: the vector part is
+/// `a.xyz * b.w + b.xyz * a.w + a x b` (accumulated in that order), `w` is
+/// `a.w b.w - a.x b.x - a.y b.y - a.z b.z`.
+fn qmul(a: V4, b: V4) -> V4 {
+    let one = VuF32::ONE;
+    let prod = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let cross = vcross(a, b);
+    let mut out = [VuF32::ZERO; 4];
+    for i in 0..3 {
+        let acc = a[i] * b[3];
+        let acc = VuF32::madd(acc, b[i], a[3]);
+        out[i] = VuF32::madd(acc, cross[i], one);
+    }
+    let acc = prod[3] - prod[0];
+    let acc = VuF32::msub(acc, one, prod[1]);
+    out[3] = VuF32::msub(acc, one, prod[2]);
+    out
+}
+
+// --- Rider_AlignStanceToRail. ------------------------------------------------------------------
+
+/// The new up vector: `(axis, w cleared) (x) up`, written to the rider, then the world matrix and
+/// the stance are rebuilt.
+fn rebuild(c: &mut Cpu, r: u32) -> R<()> {
+    let axis = rdq(c, r.wrapping_add(R_AXIS));
+    let a = [axis[0], axis[1], axis[2], VuF32::ZERO];
+    let up = rdq(c, r.wrapping_add(R_UP));
+    let new_up = qmul(a, up);
+    wrq(c, r.wrapping_add(R_UP), new_up);
+    gcall(c, BUILD_WORLD_MATRIX, [r])?;
+    gcall(c, TOGGLE_STANCE, [r])?;
+    Ok(())
+}
+
+/// The board lean: turn the rider about its axis and the animation roots by one angle, set the
+/// animation's axis quad, take the sine and cosine of the second angle and write the rotation
+/// quaternion (the up vector times the sine, the cosine).
+fn lean(c: &mut Cpu, r: u32, buf: u32, l: &Lean) -> R<()> {
+    let axis = rdq(c, r.wrapping_add(R_AXIS));
+    wrq(c, buf + F_AXIS, axis);
+    let angle = lit(c, l.axis_angle);
+    c.f[12] = angle.0;
+    gcall(c, ROTATE_AROUND_AXIS, [r, buf + F_AXIS])?;
+    let anim = rd32(c, r.wrapping_add(R_ANIM));
+    c.f[12] = angle.0;
+    gcall(c, ANIM_ROTATE_ROOTS, [anim])?;
+    let anim = rd32(c, r.wrapping_add(R_ANIM));
+    let sin_angle = lit(c, l.sin_angle);
+    c.f[12] = sin_angle.0;
+    let anim_axis = rdq(c, DATA_ANIM_AXIS);
+    wrq(c, anim.wrapping_add(ANIM_TURN_AXIS), anim_axis);
+    gcall(c, MATH_SIN_COS, [buf + l.out, buf + l.out + 4])?;
+    let sin = rdf(c, buf + l.out);
+    let cos = rdf(c, buf + l.out + 4);
+    let up_x = rdf(c, DATA_UP);
+    let up_y = rdf(c, DATA_UP + 4);
+    let up_z = rdf(c, DATA_UP + 8);
+    let z = sin * up_z;
+    let x = sin * up_x;
+    let y = sin * up_y;
+    wrq(
+        c,
+        anim.wrapping_add(ANIM_TURN_QUAT),
+        [VuF32(x.0), VuF32(y.0), VuF32(z.0), VuF32(cos.0)],
+    );
+    Ok(())
+}
+
+/// `void Rider_AlignStanceToRail(cRider* self)` (0x115358): while grinding a rail the rider's up
+/// vector is re-derived as `axis (x) up` for mode 2 (when the flag at `+0x320` is clear) and
+/// mode 1 (when it is set), the world matrix and stance rebuilt; any other mode rebuilds when the
+/// flag is set and then turns the board by a lean (mode 4 and the others differ in their angle
+/// pair). Every path ends in `Rider_EmptyStanceHook`.
+pub fn rider_align_stance_to_rail(c: &mut Cpu, r: u32) -> R<()> {
+    framed(c, FRAME, |c, buf| {
+        let mode = rd32(c, r.wrapping_add(R_MODE));
+        let flag = rd32(c, r.wrapping_add(R_FLAG));
+        match mode {
+            2 => {
+                if flag == 0 {
+                    rebuild(c, r)?;
+                }
+            }
+            1 => {
+                if flag != 0 {
+                    rebuild(c, r)?;
+                }
+            }
+            _ => {
+                if flag != 0 {
+                    rebuild(c, r)?;
+                }
+                let mode = rd32(c, r.wrapping_add(R_MODE));
+                if mode == 4 {
+                    lean(c, r, buf, &LEAN_4)?;
+                } else {
+                    lean(c, r, buf, &LEAN_OTHER)?;
+                }
+            }
+        }
+        gcall(c, EMPTY_STANCE_HOOK, [r])?;
+        Ok(())
+    })
+}
+
+fn a_rider_align_stance_to_rail(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if rider_align_stance_to_rail(c, arg(c, 0)).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_GetGateChargeAngle. -----------------------------------------------------------------
+
+/// `float Rider_GetGateChargeAngle(Rider* r)` (0x115ab0): the knee-offset value of the rider's
+/// gate index (`+0x86c`) through the BE interface 2, as `75 + (-90) * offset`.
+pub fn rider_get_gate_charge_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
+    let be = gcall(c, BE_GET_INSTANCE, [r])?;
+    let iface = gcall(c, BE_GET_INTERFACE, [be, 2])?;
+    let index = rd32(c, r.wrapping_add(R_GATE_INDEX));
+    gcall(c, BE_GET_KNEE_OFFSET, [iface, index])?;
+    let offset = FpuF32(c.f[0]);
+    Ok(offset * GATE_SCALE + GATE_BASE)
+}
+
+fn a_rider_get_gate_charge_angle(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = rider_get_gate_charge_angle(c, arg(c, 0)) {
+        set_fret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rumble. -----------------------------------------------------------------------------------
+
+/// `void Player_ResetRumble(Player* p)` (0x1278c0): clear the rumble words.
+pub fn player_reset_rumble(c: &mut Cpu, p: u32) {
+    c.sw(p.wrapping_add(P_RUMBLE_A), 0);
+    c.sw(p.wrapping_add(P_RUMBLE_LEVEL), 0);
+}
+
+/// `void Player_SetRumbleLevel(Player* p, float level)` (0x1278e0).
+pub fn player_set_rumble_level(c: &mut Cpu, p: u32, level: FpuF32) {
+    c.sw(p.wrapping_add(P_RUMBLE_LEVEL), level.0 as u64);
+}
+
+fn a_player_reset_rumble(c: &mut Cpu) {
+    player_reset_rumble(c, arg(c, 0));
+    ret(c);
+}
+
+fn a_player_set_rumble_level(c: &mut Cpu) {
+    player_set_rumble_level(c, arg(c, 0), farg(c, 0));
+    ret(c);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0011_5358,
+        a_rider_align_stance_to_rail,
+        "Rider_AlignStanceToRail",
+    ),
+    (
+        0x0011_5ab0,
+        a_rider_get_gate_charge_angle,
+        "Rider_GetGateChargeAngle",
+    ),
+    (0x0012_78c0, a_player_reset_rumble, "Player_ResetRumble"),
+    (
+        0x0012_78e0,
+        a_player_set_rumble_level,
+        "Player_SetRumbleLevel",
+    ),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, DATA, GAME_GP};
+
+    /// The gate word of this module's fakes and its magic.
+    const GATE: u32 = DATA + 0x6530;
+    const MAGIC: u32 = 0x5e07_0053;
+
+    // Fixture data lives in `DATA+0x10000..0x40000`.
+    const RIDER: u32 = DATA + 0x1_0000;
+    const ANIM: u32 = DATA + 0x1_1000;
+    const PLAYER: u32 = DATA + 0x1_2000;
+    /// The `f0` the knee-offset fake answers.
+    const FX_F0: u32 = DATA + 0x2_0000;
+    /// What the fakes record their calls to, and where the wrappers store `f0`.
+    const REC: u32 = DATA + 0x3_8000;
+    const REC_NEXT: u32 = DATA + 0x3_7ff0;
+    const RES: u32 = DATA + 0x3_7fe0;
+
+    fn rec_words(c: &mut Cpu, words: &[u32]) {
+        let mut p = c.bus.read32(REC_NEXT);
+        if p == 0 {
+            p = REC;
+        }
+        for w in words {
+            c.bus.write32(p, *w);
+            p += 4;
+        }
+        c.bus.write32(REC_NEXT, p);
+    }
+
+    fn reg32(c: &Cpu, r: usize) -> u32 {
+        c.g[r][0] as u32
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn putq(c: &mut Cpu, a: u32, q: [u32; 4]) {
+        for (i, w) in q.iter().enumerate() {
+            c.bus.write32(a + 4 * i as u32, *w);
+        }
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let v: u32 = $body;
+                    $c.g[V0][0] = sx(v);
+                    $c.pc = $c.g[RA][0] as u32;
+                }
+            )*
+
+            // Hook the fakes into the override slots (once per process) and open the gate
+            // for this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    // Each fake records only the registers its callee reads, and `f12`.
+    gated_fakes! {
+        fake_build s00 OVERRIDE_0011E098 f_0011e098__generated |c| {
+            let (a0, f12) = (reg32(c, A0), c.f[12]);
+            let mut w = vec![1, a0, f12];
+            // The up vector the rebuild reads.
+            for i in 0..4 {
+                w.push(c.bus.read32(a0.wrapping_add(R_UP) + 4 * i));
+            }
+            rec_words(c, &w);
+            0
+        }
+        fake_toggle s00 OVERRIDE_00115168 f_00115168__generated |c| {
+            let (a0, f12) = (reg32(c, A0), c.f[12]);
+            rec_words(c, &[2, a0, f12]);
+            0
+        }
+        fake_hook s00 OVERRIDE_00116930 f_00116930__generated |c| {
+            let (a0, f12) = (reg32(c, A0), c.f[12]);
+            rec_words(c, &[3, a0, f12]);
+            0
+        }
+        fake_rotate s00 OVERRIDE_0011DFE0 f_0011dfe0__generated |c| {
+            let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
+            let mut w = vec![4, a0, a1, f12];
+            for i in 0..4 {
+                w.push(c.bus.read32(a1 + 4 * i));
+            }
+            rec_words(c, &w);
+            0
+        }
+        fake_roots s10 OVERRIDE_00311B48 f_00311b48__generated |c| {
+            let (a0, f12) = (reg32(c, A0), c.f[12]);
+            rec_words(c, &[5, a0, f12]);
+            0
+        }
+        // Math_SinCos: a sine and a cosine that depend on the angle, written through a0 and a1.
+        fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
+            let (sin_at, cos_at, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
+            rec_words(c, &[6, sin_at, cos_at, f12]);
+            c.bus.write32(sin_at, 0x3e00_0000 | (f12 & 0xffff) | (f12 & 0x8000_0000));
+            c.bus.write32(cos_at, 0x3f40_0000 | ((f12 >> 3) & 0xffff));
+            0
+        }
+        fake_instance s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| {
+            let a0 = reg32(c, A0);
+            rec_words(c, &[7, a0]);
+            a0 ^ 0x0012_3450
+        }
+        fake_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            rec_words(c, &[8, a0, a1]);
+            a0.rotate_left(5) ^ a1
+        }
+        fake_knee s01 OVERRIDE_0014EFA8 f_0014efa8__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            rec_words(c, &[9, a0, a1]);
+            c.f[0] = c.bus.read32(FX_F0);
+            0
+        }
+    }
+
+    fn old_align(c: &mut Cpu) {
+        ssx3_ee::s00::f_00115358__generated(c);
+    }
+
+    fn new_align(c: &mut Cpu) {
+        a_rider_align_stance_to_rail(c);
+    }
+
+    /// `Rider_AlignStanceToRail`. By seed: the mode 2, 1, 0, 3, 4, 5 (and the repeats of 2, 1 and
+    /// 4) with the flag set or clear (the rebuild alone, the rebuild and a lean, a lean alone, the
+    /// hook alone), the mode 4 lean and the mirrored one; the axis and up quads random (one seed
+    /// in seven with huge values, so the products overflow and clamp; one in five with zero or
+    /// edge `w` lanes); the lean angles and the animation's axis and up constants random; `f12`
+    /// holds a stale value at entry (it must reach the rebuild calls and the hook unchanged when
+    /// there is no lean). Not reachable: a callee unwinding.
+    #[test]
+    fn rider_align_stance_to_rail_boundary() {
+        fakes::boundary_mapped(
+            old_align,
+            new_align,
+            360,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_0053_0000 ^ 0x11_5358, 0);
+                elf_image(c);
+                arm(c);
+                c.g[GP][0] = GAME_GP as u64;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                c.pc = 0x0011_5358;
+                c.f[12] = 0x3f00_1234 ^ seed;
+                let modes = [2u32, 1, 0, 3, 4, 5, 2, 1, 4];
+                put32(c, RIDER + R_MODE, modes[(seed % 9) as usize]);
+                put32(c, RIDER + R_FLAG, (seed / 9) & 1);
+                put32(c, RIDER + R_ANIM, ANIM);
+                let range = if seed % 7 == 0 { 1.0e30 } else { 4.0 };
+                for off in [R_AXIS, R_UP] {
+                    let w = match r.next_u32() % 5 {
+                        0 if seed % 5 == 0 => 0,
+                        1 if seed % 5 == 0 => r.edge_f32(),
+                        _ => r.f32(range),
+                    };
+                    let q = [r.f32(range), r.f32(range), r.f32(range), w];
+                    putq(c, RIDER + off, q);
+                }
+                for off in [0x7b80u32, 0x7b7c, 0x7b78, 0x7b74] {
+                    let v = r.f32(3.0);
+                    put32(c, GAME_GP - off, v);
+                }
+                let k = [r.f32(2.0), r.f32(2.0), r.f32(2.0), r.f32(2.0)];
+                putq(c, DATA_ANIM_AXIS, k);
+                for i in 0..4 {
+                    let v = r.f32(if seed % 11 == 0 { 1.0e30 } else { 2.0 });
+                    put32(c, DATA_UP + 4 * i, v);
+                }
+                // Stale words where the lean writes.
+                for i in 0..0x20 {
+                    let v = r.next_u32();
+                    put32(c, ANIM + 4 * i, v);
+                }
+                c.g[A0][0] = sx(RIDER);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    fn old_gate(c: &mut Cpu) {
+        ssx3_ee::s00::f_00115ab0__generated(c);
+        let f0 = c.f[0];
+        c.bus.write32(RES, f0);
+    }
+
+    fn new_gate(c: &mut Cpu) {
+        a_rider_get_gate_charge_angle(c);
+        let f0 = c.f[0];
+        c.bus.write32(RES, f0);
+    }
+
+    /// `Rider_GetGateChargeAngle`. By seed: the gate index random (0..3, and a full word), the
+    /// knee offset `f0` of the last call random, zero, one, huge or an edge float (the scale and
+    /// the sum round and clamp); `f0` is stored by the wrappers.
+    #[test]
+    fn rider_get_gate_charge_angle_boundary() {
+        fakes::boundary_mapped(
+            old_gate,
+            new_gate,
+            300,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_0053_0000 ^ 0x11_5ab0, 0);
+                elf_image(c);
+                arm(c);
+                c.g[GP][0] = GAME_GP as u64;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                c.pc = 0x0011_5ab0;
+                c.f[12] = 0x3f00_1234 ^ seed;
+                let index = if seed % 4 == 0 {
+                    r.next_u32()
+                } else {
+                    r.next_u32() % 4
+                };
+                put32(c, RIDER + R_GATE_INDEX, index);
+                let f0 = match seed % 6 {
+                    0 => 0,
+                    1 => 0x3f80_0000,
+                    2 => r.f32(1.0e30),
+                    3 => r.edge_f32(),
+                    _ => r.f32(2.0),
+                };
+                put32(c, FX_F0, f0);
+                c.f[0] = 0x4000_0000 ^ seed;
+                c.g[A0][0] = sx(RIDER);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    fn old_reset(c: &mut Cpu) {
+        ssx3_ee::s00::f_001278c0__generated(c);
+    }
+
+    fn new_reset(c: &mut Cpu) {
+        a_player_reset_rumble(c);
+    }
+
+    /// `Player_ResetRumble`: both rumble words are cleared whatever they held.
+    #[test]
+    fn player_reset_rumble_boundary() {
+        fakes::boundary_mapped(
+            old_reset,
+            new_reset,
+            120,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_0053_0000 ^ 0x12_78c0, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                c.pc = 0x0012_78c0;
+                for off in [P_RUMBLE_A, P_RUMBLE_LEVEL, 0xdf8, 0xe04] {
+                    let v = r.next_u32();
+                    put32(c, PLAYER + off, v);
+                }
+                c.g[A0][0] = sx(PLAYER);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    fn old_level(c: &mut Cpu) {
+        ssx3_ee::s00::f_001278e0__generated(c);
+    }
+
+    fn new_level(c: &mut Cpu) {
+        a_player_set_rumble_level(c);
+    }
+
+    /// `Player_SetRumbleLevel`: `f12` (random, zero, edge floats) lands in the level word.
+    #[test]
+    fn player_set_rumble_level_boundary() {
+        fakes::boundary_mapped(
+            old_level,
+            new_level,
+            120,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_0053_0000 ^ 0x12_78e0, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                c.pc = 0x0012_78e0;
+                c.f[12] = if seed % 3 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(2.0)
+                };
+                for off in [P_RUMBLE_A, P_RUMBLE_LEVEL] {
+                    let v = r.next_u32();
+                    put32(c, PLAYER + off, v);
+                }
+                c.g[A0][0] = sx(PLAYER);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}
