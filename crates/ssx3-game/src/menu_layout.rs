@@ -705,6 +705,9 @@ const MY_RULES: &[Part] = &[
 /// as they are.
 const EVENT_CARD: &[Part] = &[
     Part::shift(0x0d28_52b5, LEFT),
+    // (Multi Play's: the title and the course.)
+    Part::shift(0x0e49_dd35, LEFT),
+    Part::shift(0x04b6_b834, LEFT),
     Part::shift(0x0598_a63e, LEFT),
     Part::shift(0x0b5d_d1cf, LEFT),
     Part::shift(0x0c58_3958, LEFT),
@@ -893,12 +896,117 @@ const TRANSITION: &[Part] = &[
     Part::shift(0x0a8b_f5e6, 0.0).reaching().bleed(),
 ];
 
+/// What the online screens share, before [`PAGE`] and [`FRAME`]: the orange
+/// mark behind the logo and the "Online" tag under it go with the logo; the
+/// header's line starts at 280 here; the button legend (texts and buttons in
+/// one group, on the frame's band) goes with the frame. The panels, their
+/// lists and texts have no entry: they stay in the middle, whole, at Stock's
+/// spacing.
+const ONLINE: &[Part] = &[
+    // (The mark's round end is drawn past the screen's right edge, to 649:
+    // past 16:9 it is drawn whole.)
+    Part::shift(0x0688_4d63, RIGHT).past_box(),
+    Part::shift(0x0046_ffbf, RIGHT),
+    Part::span(0x00ac_d7a5, 280.0, 524.0, LEFT, RIGHT),
+    Part::shift(0x08ae_9c40, LEFT),
+    Part::shift(0x0fb1_f600, LEFT),
+    // The backdrop's light field (drawn 361..641) stays where it starts and
+    // goes on to the window's right edge, over the blue that covers the
+    // window ([`PAGE`]). Lobby's and the Membership Agreement's backdrop is
+    // one object, drawn 0..642: it covers the window.
+    Part::span(0x00ab_3c45, 0.0, 641.0, 0.0, 0.0).reaching(),
+    Part::span(0x0000_0687, 0.0, 642.0, 0.0, 0.0).reaching(),
+    // Two objects parked right of the screen (drawn from 815) stay out of
+    // sight at any width.
+    Part::shift(0x07b9_c5c5, RIGHT),
+    Part::shift(0x0f31_bd45, RIGHT),
+];
+
+/// The title of the screens on the way in (Select Network Configuration,
+/// Select Login Type, Use Another Account, Create new Account, Select
+/// Persona, Edit my Account): with the frame.
+const ONLINE_SIGN_IN: &[Part] = &[
+    Part::shift(0x0f9b_bea5, LEFT),
+    Part::shift(0x09c9_7625, LEFT),
+];
+
+/// The title of the screens past the Online Main Menu (on Select Persona the
+/// same id is the text in a panel): with the frame.
+const ONLINE_TITLE: &[Part] = &[Part::shift(0x005b_0b25, LEFT)];
+
+/// The Online Main Menu and SSX World: the dashed rule under the panel runs
+/// off the screen at the right (drawn 125..643), so its right end follows the
+/// right edge; its left end stays under the panel.
+const ONLINE_MENU: &[Part] = &[Part::span(0x05c5_de78, 125.0, 643.0, 0.0, RIGHT)];
+
+/// SSX World: the orange "3" cut off at the screen's left edge (the mark
+/// that sits behind the logo on the other screens) follows that edge, with
+/// the frame; past 16:9 it is drawn whole, as the frame's.
+const SSX_WORLD: &[Part] = &[Part::shift(0x0688_4d63, LEFT).past_box()];
+
+/// Lobby: the title goes with the frame's "3"; the dashed rule over the two
+/// panels runs off the screen at the right (drawn 159..677).
+const LOBBY: &[Part] = &[
+    Part::shift(0x09e1_6025, LEFT),
+    Part::span(0x05c5_de78, 159.0, 677.0, 0.0, RIGHT),
+];
+
+/// A lobby room: its name, the title, goes with the frame.
+const ROOM: &[Part] = &[Part::shift(0x013b_b775, LEFT)];
+
+/// Bragging Rights, before [`ONLINE`]: its backdrop (drawn -1..639), frame,
+/// band and button legend have ids of their own.
+const BRAGGING_RIGHTS: &[Part] = &[
+    Part::span(0x07ac_4687, -1.0, 639.0, 0.0, 0.0).reaching(),
+    Part::shift(0x07f2_2720, LEFT).bleed().past_box(),
+    Part::shift(0x0702_6670, LEFT).past_box(),
+    Part::shift(0x0a7c_2d93, LEFT),
+    Part::shift(0x09a8_5645, LEFT),
+    Part::shift(0x07f7_6170, LEFT),
+    Part::shift(0x081a_8545, LEFT),
+    Part::shift(0x0d83_3743, LEFT),
+];
+
+/// High Scores: the tab bar runs from edge to edge of the screen (its end
+/// pieces are drawn from 0 and to 640), so its ends go on to the layout's;
+/// the tabs stay over the table.
+const HIGH_SCORES: &[Part] = &[Part {
+    boxed: true,
+    ..Part::shift(0x024c_1523, 0.0).reaching()
+}];
+
+/// An online popup (EA Messenger, Quick Matchup, Create Room, Help, Challenge,
+/// Challenge Received, and "Your opponent has quit the game" over a race): its
+/// dim (drawn 0..640) covers the whole window, as [`POPUP`]'s; the box stays
+/// where it is.
+const ONLINE_POPUP: &[Part] = &[Part::span(0x0e8d_0604, 0.0, 640.0, -BEYOND, BEYOND)];
+
+/// EA Messenger's strip of light down the screen's left edge (drawn 4..15)
+/// goes with the frame.
+const EA_MESSENGER: &[Part] = &[Part::shift(0x04ed_a762, LEFT)];
+
+/// The on-screen keyboard over an online screen or popup (Find Player, Create
+/// New Persona, the account and room names, Chat) or a race (Chat): it stays
+/// in the middle with the panel it is over; its dim (Chat's has an id of its
+/// own) covers the window.
+const KEYBOARD_CENTRED: &[Part] = &[
+    Part::shift(0x07a1_575d, 0.0).reaching(),
+    Part::shift(0x07a1_65b7, 0.0).reaching(),
+];
+
+/// Messages (Chat, from Multi Play Results), over a race: a popup whose pale
+/// backdrop (drawn 0..640) covers the whole window, as [`POPUP`]'s dim; the
+/// box stays in the middle.
+const RACE_CHAT: &[Part] = &[Part::span(0x07ac_4687, 0.0, 640.0, -BEYOND, BEYOND)];
+
 /// The classes (vtables) of the states with id 0 that have a table of their
 /// own in the front end.
 const EVENT_CARD_CLASS: u32 = 0x0047_c948;
 const KEYBOARD_CLASS: u32 = 0x0046_bec8;
 const TRANSITION_CLASS: u32 = 0x0046_bb88;
 const TITLE_CLASS: u32 = 0x0046_bab8;
+/// Messages, over an online race.
+const RACE_CHAT_CLASS: u32 = 0x0047_3248;
 /// The loading screens (id 0, told by class): into Conquer the Mountain
 /// (Basic Controls), the hint screen, out of the lodge, the front-end
 /// load (results and multiplayer stats) and into the lodge.
@@ -909,6 +1017,8 @@ const LOAD_FE_CLASS: u32 = 0x0047_c608;
 const LOAD_IN_LODGE_CLASS: u32 = 0x0047_c538;
 /// The reward preview (id 0x30, told by class).
 const PREVIEW_CLASS: u32 = 0x0046_99f8;
+/// Bragging Rights (id 0x14, as My Rules, told by class).
+const BRAGGING_RIGHTS_CLASS: u32 = 0x0046_af68;
 
 /// Where the pause menu's bars and its bottom band change from their left
 /// piece to their right one.
@@ -1162,8 +1272,16 @@ const fn popup(state: u32) -> Template {
     }
 }
 
+/// The template of an online popup.
+const fn online_popup(state: u32) -> Template {
+    Template {
+        parts: &[ONLINE_POPUP],
+        ..popup(state)
+    }
+}
+
 const RACE_POPUP_TEMPLATE: Template = Template {
-    parts: &[POPUP, POPUP_HAZE],
+    parts: &[POPUP, POPUP_HAZE, ONLINE_POPUP],
     ..popup(0x00)
 };
 const EVENT_CARD_TEMPLATE: Template = covered(0x00, &[EVENT_CARD, PAGE, FRAME]);
@@ -1173,11 +1291,22 @@ const LOAD_HINT_TEMPLATE: Template = covered(0x00, &[LOAD_HINT, LOADING, PAGE, F
 const LOAD_LODGE_TEMPLATE: Template = covered(0x00, &[LOAD_LODGE, LOADING, PAGE, FRAME]);
 const LOAD_FE_TEMPLATE: Template = covered(0x00, &[LOAD_FE, LOADING, PAGE, FRAME]);
 const PREVIEW_TEMPLATE: Template = covered(0x30, &[PREVIEW, PAGE, FRAME]);
+const BRAGGING_RIGHTS_TEMPLATE: Template = covered(0x14, &[BRAGGING_RIGHTS, ONLINE, PAGE, FRAME]);
 const KEYBOARD_TEMPLATE: Template = Template {
     state: 0x00,
     parts: &[KEYBOARD],
     fill: None,
     uncapped: false,
+};
+
+const KEYBOARD_CENTRED_TEMPLATE: Template = Template {
+    parts: &[KEYBOARD_CENTRED],
+    ..KEYBOARD_TEMPLATE
+};
+
+const RACE_CHAT_TEMPLATE: Template = Template {
+    parts: &[RACE_CHAT],
+    ..popup(0x00)
 };
 
 const TRANSITION_TEMPLATE: Template = Template {
@@ -1296,6 +1425,41 @@ const TEMPLATES: &[Template] = &[
         fill: Some(FE_SAVE_GAME),
         uncapped: false,
     },
+    // The online screens: Select Network Configuration, Select Login Type,
+    // Use Another Account, Create new Account, Select Persona, Edit my
+    // Account, the Online Main Menu, Lobby, a room, High Scores, Server News
+    // and the Membership Agreement (one id, a class each), SSX World, Quick
+    // Messages.
+    covered(0x31, &[ONLINE_SIGN_IN, ONLINE, PAGE, FRAME]),
+    covered(0x33, &[ONLINE_SIGN_IN, ONLINE, PAGE, FRAME]),
+    covered(0x35, &[ONLINE_SIGN_IN, ONLINE, PAGE, FRAME]),
+    covered(0x4d, &[ONLINE_SIGN_IN, ONLINE, PAGE, FRAME]),
+    covered(0x38, &[ONLINE_SIGN_IN, ONLINE, PAGE, FRAME]),
+    covered(0x50, &[ONLINE_SIGN_IN, ONLINE, PAGE, FRAME]),
+    covered(0x3b, &[ONLINE_TITLE, ONLINE_MENU, ONLINE, PAGE, FRAME]),
+    covered(0x3c, &[LOBBY, ONLINE, PAGE, FRAME]),
+    covered(0x3d, &[ROOM, ONLINE, PAGE, FRAME]),
+    covered(0x42, &[ONLINE_TITLE, HIGH_SCORES, ONLINE, PAGE, FRAME]),
+    covered(0x43, &[ONLINE_TITLE, ONLINE, PAGE, FRAME]),
+    covered(
+        0x4a,
+        &[ONLINE_TITLE, SSX_WORLD, ONLINE_MENU, ONLINE, PAGE, FRAME],
+    ),
+    covered(0x4b, &[ONLINE_TITLE, ONLINE, PAGE, FRAME]),
+    // Character Matchup, both riders either side of the middle: its title is
+    // centred over them (the sign-in screens' title id), so it stays.
+    covered(0x41, &[ONLINE, PAGE, FRAME]),
+    // The popups over them: EA Messenger, Create Room, Quick Matchup, Help,
+    // Challenge, Challenge Received.
+    Template {
+        parts: &[ONLINE_POPUP, EA_MESSENGER],
+        ..popup(0x46)
+    },
+    online_popup(0x47),
+    online_popup(0x48),
+    online_popup(0x4c),
+    online_popup(0x3f),
+    online_popup(0x40),
     // The pause menu, drawn over the race out to the window's edges at any
     // width: its frame (bars, backdrop, MCOMM), and over that its list or
     // a page.
@@ -1337,6 +1501,7 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
         (0x00, EVENT_CARD_CLASS) => return Some(&EVENT_CARD_TEMPLATE),
         (0x00, KEYBOARD_CLASS) => return Some(&KEYBOARD_TEMPLATE),
         (0x00, TRANSITION_CLASS) => return Some(&TRANSITION_TEMPLATE),
+        (0x00, RACE_CHAT_CLASS) => return Some(&RACE_CHAT_TEMPLATE),
         (0x00, LOAD_CONQUER_CLASS) => return Some(&LOAD_CONTROLS_TEMPLATE),
         (0x00, LOAD_HINT_CLASS) => return Some(&LOAD_HINT_TEMPLATE),
         (0x00, LOAD_FE_CLASS) => return Some(&LOAD_FE_TEMPLATE),
@@ -1344,6 +1509,7 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
             return Some(&LOAD_LODGE_TEMPLATE)
         }
         (0x30, PREVIEW_CLASS) => return Some(&PREVIEW_TEMPLATE),
+        (0x14, BRAGGING_RIGHTS_CLASS) => return Some(&BRAGGING_RIGHTS_TEMPLATE),
         _ => {}
     }
     let mut named = TEMPLATES.iter().filter(|t| t.state == state).peekable();
@@ -1360,6 +1526,33 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
         }
     }
     named.find(|t| t.uncapped == pause)
+}
+
+/// The keyboard's template: in the middle over a race or an `online` screen,
+/// beside the list that hugs the right over another `laid_out` one (Rider
+/// Details).
+fn keyboard(screen: Screen, laid_out: bool, online: bool) -> Option<&'static Template> {
+    if screen != Screen::FrontEnd || laid_out && online {
+        Some(&KEYBOARD_CENTRED_TEMPLATE)
+    } else {
+        laid_out.then_some(&KEYBOARD_TEMPLATE)
+    }
+}
+
+/// The screen has the online screens' parts ([`ONLINE`]).
+fn is_online(template: &Template) -> bool {
+    template.parts.contains(&ONLINE)
+}
+
+/// The template of a popup with no laid-out screen under it (`laid_out`:
+/// "Verifying Account", on the way out of an online race): its haze shows,
+/// as over a race. Any other template as it is.
+fn over(template: &'static Template, laid_out: bool) -> &'static Template {
+    if !laid_out && template.parts.contains(&POPUP) {
+        &RACE_POPUP_TEMPLATE
+    } else {
+        template
+    }
 }
 
 fn find(parts: &[&'static [Part]], id: u32) -> Option<&'static Part> {
@@ -1445,6 +1638,9 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// is drawn before the screen it is over, so it goes by the last frame's: over
 /// one without a table (shown at 4:3) it stays as it is.
 static SCREEN_LAID_OUT: AtomicBool = AtomicBool::new(false);
+/// That screen is an online one: its panels stay in the middle, so a keyboard
+/// over it does too ([`keyboard`]).
+static SCREEN_ONLINE: AtomicBool = AtomicBool::new(false);
 
 /// Video calibration's state id. It hides the whole screen, so it is not
 /// widened: while it is up, the frame shows as a screen without a table
@@ -1468,6 +1664,8 @@ pub(crate) struct StateGuard {
     laid_out: bool,
     /// The state marked the frame ([`direct::set_menu`]).
     marked: bool,
+    /// The state is an online screen ([`is_online`]).
+    online: bool,
     finished: bool,
     /// The state was drawn under Video calibration ([`CALIBRATION_UP`]):
     /// its render ending ends the hold.
@@ -1480,6 +1678,7 @@ impl StateGuard {
         self.finished = true;
         if self.marked {
             SCREEN_LAID_OUT.store(true, Ordering::Relaxed);
+            SCREEN_ONLINE.store(self.online, Ordering::Relaxed);
         }
     }
 }
@@ -1508,6 +1707,7 @@ pub(crate) fn state(c: &mut Cpu, state: u32) -> StateGuard {
     let off = StateGuard {
         laid_out: false,
         marked: false,
+        online: false,
         finished: false,
         calibration: false,
     };
@@ -1535,9 +1735,20 @@ pub(crate) fn state(c: &mut Cpu, state: u32) -> StateGuard {
         }
         return off;
     };
-    if class == KEYBOARD_CLASS && !SCREEN_LAID_OUT.load(Ordering::Relaxed) {
-        return off;
-    }
+    let template = if class == KEYBOARD_CLASS {
+        let laid_out = SCREEN_LAID_OUT.load(Ordering::Relaxed);
+        let online = SCREEN_ONLINE.load(Ordering::Relaxed);
+        match keyboard(screen(), laid_out, online) {
+            Some(t) => t,
+            None => return off,
+        }
+    } else {
+        template
+    };
+    // Drawn after the screen it is over, or before it (then the last frame's
+    // counts, as for the keyboard).
+    let laid_out = direct::menu_drawn() || SCREEN_LAID_OUT.load(Ordering::Relaxed);
+    let template = over(template, laid_out);
     // Drawn after the screens it fades: over ones without a table (shown at
     // 4:3) it stays as it is.
     if class == TRANSITION_CLASS && !direct::menu_drawn() {
@@ -1575,6 +1786,7 @@ pub(crate) fn state(c: &mut Cpu, state: u32) -> StateGuard {
     StateGuard {
         laid_out: true,
         marked,
+        online: is_online(template),
         ..off
     }
 }
@@ -1841,9 +2053,11 @@ mod tests {
         // Over a race, a confirm popup's haze covers the window as well.
         for over in [Screen::Race, Screen::Paused] {
             let popup = template(0x00, 0x0046_c890, || over).unwrap();
-            assert_eq!(popup.parts.concat().len(), 2);
+            assert_eq!(popup.parts.concat().len(), 3);
             covers(find(popup.parts, 0x0885_e124).unwrap());
             covers(find(popup.parts, 0x05cb_ab62).unwrap());
+            // "Your opponent has quit the game", after an online race.
+            covers(find(popup.parts, 0x0e8d_0604).unwrap());
         }
         // Selection's three pages are groups of one state: each has its
         // entry in that state's table.
@@ -2175,7 +2389,14 @@ mod tests {
             (
                 &EVENT_CARD_TEMPLATE,
                 LEFT,
-                &[0x0d28_52b5, 0x0598_a63e, 0x0b5d_d1cf, 0x0c58_3958],
+                &[
+                    0x0d28_52b5,
+                    0x0e49_dd35,
+                    0x04b6_b834,
+                    0x0598_a63e,
+                    0x0b5d_d1cf,
+                    0x0c58_3958,
+                ],
             ),
             (
                 &EVENT_CARD_TEMPLATE,
@@ -2370,18 +2591,314 @@ mod tests {
         }
     }
 
+    /// The online screens' states: the way in, the Online Main Menu and what
+    /// it opens, Character Matchup.
+    const ONLINE_SIGN_IN_STATES: [u32; 6] = [0x31, 0x33, 0x35, 0x4d, 0x38, 0x50];
+    const ONLINE_MENU_STATES: [u32; 5] = [0x3b, 0x42, 0x43, 0x4a, 0x4b];
+    const LOBBY_STATE: u32 = 0x3c;
+    const ROOM_STATE: u32 = 0x3d;
+    const CHARACTER_MATCHUP_STATE: u32 = 0x41;
+
+    fn online_states() -> impl Iterator<Item = u32> {
+        ONLINE_SIGN_IN_STATES
+            .into_iter()
+            .chain(ONLINE_MENU_STATES)
+            .chain([LOBBY_STATE, ROOM_STATE, CHARACTER_MATCHUP_STATE])
+    }
+
+    /// An online screen's frame follows the layout's edges, its backdrop
+    /// covers the window, and its panels (no entry) stay where Stock has
+    /// them.
+    #[test]
+    fn the_online_screens_keep_their_panels_in_the_middle() {
+        for state in online_states() {
+            let t = fe(state).unwrap();
+            assert_eq!(t.fill, Some(Fill::COVERED), "{state:#x}");
+            assert!(is_online(t), "{state:#x}");
+            for (width, edge) in WIDTHS {
+                let moved = edge.min(EDGE);
+                // The blue covers the window; the light field starts where
+                // it does in Stock and goes on to the window's right edge;
+                // so does the backdrop that is one object.
+                assert!(put(t, width, 0x07ac_4687, 0.0) < -edge, "{state:#x}");
+                assert!(put(t, width, 0x07ac_4687, 639.9) > 640.0 + edge);
+                assert_eq!(put(t, width, 0x00ab_3c45, 360.9), 360.9);
+                assert!(put(t, width, 0x00ab_3c45, 640.9) > 640.0 + edge);
+                assert!(put(t, width, 0x0000_0687, 0.0) < -edge);
+                assert!(put(t, width, 0x0000_0687, 642.0) > 640.0 + edge);
+                assert_eq!(put(t, width, 0x0000_0687, 320.0), 320.0);
+                // The "Online" tag goes with the logo, the legend with the
+                // frame and its band; the header's line runs between them.
+                let logo = put(t, width, 0x0aba_3a9f, 560.0);
+                assert!((logo - 560.0 - moved).abs() < 0.1, "{state:#x}");
+                assert_eq!(put(t, width, 0x0046_ffbf, 560.0), logo);
+                let frame = put(t, width, 0x0a7f_2263, 100.0);
+                assert!((frame - 100.0 + moved).abs() < 0.1, "{state:#x}");
+                for id in [0x08ae_9c40, 0x0fb1_f600, 0x0170_2662] {
+                    assert_eq!(put(t, width, id, 100.0), frame, "{state:#x} {id:#x}");
+                }
+                assert!((put(t, width, 0x00ac_d7a5, 280.0) - 280.0 + moved).abs() < 0.1);
+                assert!((put(t, width, 0x00ac_d7a5, 524.0) - 524.0 - moved).abs() < 0.1);
+                // The panels, their rows, selection bar and texts.
+                for id in [0x0f5b_e21e, 0x023b_9c14, 0x0000_06ec, 0x0c58_3950] {
+                    for x in [70.0, 300.0, 590.0] {
+                        assert_eq!(put(t, width, id, x), x, "{state:#x} {id:#x}");
+                    }
+                }
+                // What is parked right of the screen stays right of the
+                // window, and past 16:9 is cut at the layout box.
+                for id in [0x07b9_c5c5, 0x0f31_bd45] {
+                    assert!(put(t, width, id, 815.0) > 640.0 + moved, "{state:#x}");
+                    assert!(find(t.parts, id).unwrap().in_box());
+                }
+            }
+        }
+        // No other screen counts as online.
+        assert!(!is_online(fe(0x02).unwrap()) && !is_online(fe(0x18).unwrap()));
+    }
+
+    /// The mark behind the logo goes with it; on SSX World the same object
+    /// is the "3" at the left edge, with the frame. Both are drawn whole
+    /// past 16:9.
+    #[test]
+    fn the_online_mark_goes_with_the_logo_or_the_frame() {
+        for state in online_states() {
+            let t = fe(state).unwrap();
+            let mark = find(t.parts, 0x0688_4d63).unwrap();
+            assert!(!mark.in_box(), "{state:#x}");
+            let with = if state == 0x4a {
+                0x0a7f_2263
+            } else {
+                0x0aba_3a9f
+            };
+            for (width, _) in WIDTHS {
+                let by = put(t, width, with, 100.0) - 100.0;
+                assert_eq!(put(t, width, 0x0688_4d63, 500.0), 500.0 + by, "{state:#x}");
+            }
+        }
+    }
+
+    /// A title at the left goes with the frame. Select Persona's panel text
+    /// has the id that is the title past the Online Main Menu, and Character
+    /// Matchup's centred title the id that is the title on the way in: both
+    /// stay.
+    #[test]
+    fn the_online_titles_go_with_the_frame() {
+        let sign_in = [0x0f9b_bea5, 0x09c9_7625];
+        let titles = |state: u32| -> (&[u32], &[u32]) {
+            match state {
+                LOBBY_STATE => (&[0x09e1_6025], &[]),
+                ROOM_STATE => (&[0x013b_b775], &[]),
+                CHARACTER_MATCHUP_STATE => (&[], &[0x0f9b_bea5, 0x005b_0b25]),
+                s if ONLINE_SIGN_IN_STATES.contains(&s) => {
+                    (&[0x0f9b_bea5, 0x09c9_7625], &[0x005b_0b25])
+                }
+                _ => (&[0x005b_0b25], &[]),
+            }
+        };
+        assert!(sign_in
+            .iter()
+            .all(|id| find(&[ONLINE_SIGN_IN], *id).is_some()));
+        for state in online_states() {
+            let t = fe(state).unwrap();
+            let (with_frame, stay) = titles(state);
+            for (width, _) in WIDTHS {
+                let frame = put(t, width, 0x0a7f_2263, 100.0);
+                for id in with_frame {
+                    assert_eq!(put(t, width, *id, 100.0), frame, "{state:#x} {id:#x}");
+                }
+                for id in stay {
+                    assert_eq!(put(t, width, *id, 100.0), 100.0, "{state:#x} {id:#x}");
+                }
+            }
+        }
+    }
+
+    /// A popup with no laid-out screen under it has a haze that covers the
+    /// window; over one, the screen hides it and it stays as it is.
+    #[test]
+    fn a_popup_over_no_screen_has_a_haze_that_covers_the_window() {
+        let popup = fe(0x00).unwrap();
+        let haze = |t: &Template| find(t.parts, 0x05cb_ab62).is_some();
+        assert!(!haze(over(popup, true)) && haze(over(popup, false)));
+        for t in TEMPLATES.iter().filter(|t| t.fill.is_some()) {
+            assert!(std::ptr::eq(over(t, false), t), "{:#x}", t.state);
+        }
+    }
+
+    /// Bragging Rights has My Rules' id and is told by class: an online screen
+    /// whose frame, title and legend follow the left edge, its panel staying.
+    #[test]
+    fn bragging_rights_is_an_online_screen_told_by_class() {
+        let t = template(0x14, BRAGGING_RIGHTS_CLASS, || Screen::FrontEnd).unwrap();
+        assert!(is_online(t) && t.fill == Some(Fill::COVERED));
+        assert!(!is_online(fe(0x14).unwrap()));
+        for (width, edge) in WIDTHS {
+            let moved = edge.min(EDGE);
+            // The backdrop, drawn -1..639, covers the window.
+            assert!(put(t, width, 0x07ac_4687, -1.0) < -edge);
+            assert!(put(t, width, 0x07ac_4687, 638.9) > 640.0 + edge);
+            // Frame, band, title; the legend's two buttons and texts.
+            for id in [
+                0x07f2_2720,
+                0x0702_6670,
+                0x0a7c_2d93,
+                0x09a8_5645,
+                0x07f7_6170,
+                0x081a_8545,
+                0x0d83_3743,
+            ] {
+                assert!((put(t, width, id, 100.0) - 100.0 + moved).abs() < 0.1);
+            }
+            let tag = put(t, width, 0x0046_ffbf, 560.0);
+            assert!((tag - 560.0 - moved).abs() < 0.1);
+            // The panel, the explanation over it, the names and the rows.
+            for id in [0x0d60_8b15, 0x0cf4_4f8f, 0x00b0_b231, 0x0f67_c524] {
+                assert_eq!(put(t, width, id, 100.0), 100.0, "{id:#x}");
+            }
+        }
+    }
+
+    /// A dashed rule that runs off the screen at the right (the Online Main
+    /// Menu's and SSX World's, Lobby's) keeps its left end and runs off the
+    /// layout's right edge; one that ends on the screen stays as it is. High
+    /// Scores' tab bar goes on to the layout's edges (past 16:9 it is cut
+    /// there), its tabs staying.
+    #[test]
+    fn the_online_rules_and_tab_bar_run_to_the_edges() {
+        for state in online_states() {
+            let t = fe(state).unwrap();
+            let ends = match state {
+                0x3b | 0x4a => Some((125.0, 643.0)),
+                LOBBY_STATE => Some((159.0, 677.0)),
+                _ => None,
+            };
+            for (width, edge) in WIDTHS {
+                let moved = edge.min(EDGE);
+                match ends {
+                    Some((x0, x1)) => {
+                        let start = put(t, width, 0x05c5_de78, x0);
+                        assert!((start - x0).abs() < 0.1, "{state:#x}");
+                        let end = put(t, width, 0x05c5_de78, x1);
+                        assert!((end - x1 - moved).abs() < 0.1, "{state:#x}");
+                    }
+                    None => {
+                        for x in [67.0, 625.0] {
+                            assert_eq!(put(t, width, 0x05c5_de78, x), x, "{state:#x}");
+                        }
+                    }
+                }
+                // The vertical rule stays with the panel on every screen.
+                assert_eq!(put(t, width, 0x0e75_f658, 563.0), 563.0, "{state:#x}");
+            }
+        }
+        let scores = fe(0x42).unwrap();
+        assert!(find(scores.parts, 0x024c_1523).unwrap().in_box());
+        for (width, edge) in WIDTHS {
+            assert!(put(scores, width, 0x024c_1523, 0.0) < -edge);
+            assert!(put(scores, width, 0x024c_1523, 639.9) > 640.0 + edge);
+            for x in [33.0, 222.0, 595.0] {
+                assert_eq!(put(scores, width, 0x024c_1523, x), x);
+            }
+        }
+    }
+
+    /// An online popup's state marks no screen; only its dim moves, to cover
+    /// the window, and EA Messenger's strip of light at the left goes with the
+    /// frame. The box, its rows and its legend stay.
+    #[test]
+    fn an_online_popup_stays_where_it_is_under_a_dim_that_covers_the_window() {
+        for state in [0x46, 0x47, 0x48, 0x4c, 0x3f, 0x40] {
+            let popup = fe(state).unwrap();
+            assert!(popup.fill.is_none() && !popup.uncapped, "{state:#x}");
+            assert!(!is_online(popup));
+            let dim = find(popup.parts, 0x0e8d_0604).unwrap();
+            assert!(at(dim, EDGE, 0.0) <= -5.0 * EDGE);
+            assert!(at(dim, EDGE, 640.0) >= 640.0 + 5.0 * EDGE);
+            assert_eq!(dim.map(0.0), (1.0, 0.0));
+            assert!(!dim.in_box());
+            for (width, edge) in WIDTHS {
+                for id in [
+                    0x0077_67c0,
+                    0x0004_8a31,
+                    0x08ae_9c40,
+                    0x0c58_3950,
+                    0x0f9b_bea5,
+                ] {
+                    for x in [83.0, 271.0, 598.0] {
+                        assert_eq!(put(popup, width, id, x), x, "{state:#x} {id:#x}");
+                    }
+                }
+                let strip = put(popup, width, 0x04ed_a762, 4.0);
+                let moved = if state == 0x46 { edge.min(EDGE) } else { 0.0 };
+                assert!((strip - 4.0 + moved).abs() < 0.1, "{state:#x} at {width}");
+            }
+        }
+    }
+
+    /// Messages over an online race is told by class: it marks no screen,
+    /// its backdrop covers the window and its box stays.
+    #[test]
+    fn the_race_chat_s_backdrop_covers_the_window() {
+        for screen in [Screen::Race, Screen::FrontEnd] {
+            let chat = template(0x00, RACE_CHAT_CLASS, || screen).unwrap();
+            assert!(chat.fill.is_none() && !chat.uncapped);
+            assert!(find(chat.parts, 0x0885_e124).is_none());
+            let backdrop = find(chat.parts, 0x07ac_4687).unwrap();
+            assert!(at(backdrop, EDGE, 0.0) <= -5.0 * EDGE);
+            assert!(at(backdrop, EDGE, 640.0) >= 640.0 + 5.0 * EDGE);
+            assert!(!backdrop.in_box());
+            for (width, _) in WIDTHS {
+                for id in [0x0077_67c0, 0x0000_6ef2, 0x0000_06ec] {
+                    for x in [85.0, 320.0, 550.0] {
+                        assert_eq!(put(chat, width, id, x), x, "{id:#x}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Over an online screen or a race the keyboard stays in the middle (the
+    /// panel it belongs to does) and its dim covers the window; over the
+    /// others it moves beside the list, or stays 4:3 with the screen.
+    #[test]
+    fn the_keyboard_stays_in_the_middle_over_an_online_screen() {
+        let beside = keyboard(Screen::FrontEnd, true, false).unwrap();
+        assert_eq!(beside.parts, KEYBOARD_TEMPLATE.parts);
+        assert!(keyboard(Screen::FrontEnd, false, true).is_none());
+        for centred in [
+            keyboard(Screen::FrontEnd, true, true),
+            keyboard(Screen::Race, true, false),
+            keyboard(Screen::Race, false, false),
+        ] {
+            let centred = centred.unwrap();
+            assert!(centred.fill.is_none() && !centred.uncapped);
+            for (width, edge) in WIDTHS {
+                assert_eq!(put(centred, width, 0x1234_5678, 46.0), 46.0);
+                for dim in [0x07a1_575d, 0x07a1_65b7] {
+                    assert_eq!(put(centred, width, dim, 46.0), 46.0);
+                    assert!(put(centred, width, dim, -1.0) < -edge);
+                    assert!(put(centred, width, dim, 642.0) > 640.0 + edge);
+                }
+            }
+        }
+    }
+
     /// The remembered screen is set only by a marked screen that finishes,
     /// and cleared by one that unwinds unfinished. (One test: the flag is a
     /// shared static.)
     #[test]
     fn the_remembered_screen_counts_only_finished_marked_screens() {
         let laid_out = || SCREEN_LAID_OUT.load(Ordering::Relaxed);
-        let guard = |marked: bool| StateGuard {
+        let online = || SCREEN_ONLINE.load(Ordering::Relaxed);
+        let screen = |marked: bool, online: bool| StateGuard {
             laid_out: true,
             marked,
+            online,
             finished: false,
             calibration: false,
         };
+        let guard = |marked: bool| screen(marked, false);
         SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
         // A marked screen that finishes counts (a keyboard over Rider
         // Details finds it laid out); one that unwinds does not, and
@@ -2397,6 +2914,14 @@ mod tests {
         guard(true).finished();
         drop(guard(false));
         assert!(laid_out());
+        // The screen that finished last says whether a keyboard stays in
+        // the middle; a popup over it changes nothing.
+        screen(true, true).finished();
+        assert!(laid_out() && online());
+        screen(false, false).finished();
+        assert!(online());
+        guard(true).finished();
+        assert!(laid_out() && !online());
         SCREEN_LAID_OUT.store(false, Ordering::Relaxed);
     }
 
@@ -2430,6 +2955,7 @@ mod tests {
         let guard = |calibration: bool| StateGuard {
             laid_out: false,
             marked: false,
+            online: false,
             finished: false,
             calibration,
         };
