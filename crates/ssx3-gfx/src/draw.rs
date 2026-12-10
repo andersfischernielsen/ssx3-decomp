@@ -242,7 +242,24 @@ fn compare(test: u64) -> wgpu::CompareFunction {
 /// doubled (Cd + Cd), the stored alpha separately.
 /// (The terrain's lightmap pass, which is such a blend, is drawn with its
 /// base layer instead where `layers::pairs` finds the two.)
-pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32) -> Vec<Plan> {
+pub fn plans(
+    st: &DrawState,
+    size: (u32, u32),
+    rt_psm: Option<u32>,
+    as_max: f32,
+) -> impl Iterator<Item = Plan> {
+    let alpha = st.ctx.alpha;
+    let half =
+        st.prim & (1 << 6) != 0 && (alpha >> 4) & 3 == 0 && (alpha >> 6) & 3 == 2 && as_max > 128.0;
+    plans_unsplit(st, size, rt_psm)
+        .into_iter()
+        .flatten()
+        .flat_map(move |p| split(p, half).into_iter().flatten())
+}
+
+/// The draws of one of a batch's unsplit draws ([`plans`]): `half` for a
+/// blend drawn at half strength and doubled.
+fn split(p: Plan, half: bool) -> [Option<Plan>; 3] {
     use wgpu::BlendFactor as F;
     let reads_as = |k: &PipeKey| {
         k.blend.is_some_and(|(s, d, _)| {
@@ -251,15 +268,11 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
                 .any(|f| matches!(f, F::SrcAlpha | F::OneMinusSrcAlpha))
         })
     };
-    let alpha = st.ctx.alpha;
-    let half =
-        st.prim & (1 << 6) != 0 && (alpha >> 4) & 3 == 0 && (alpha >> 6) & 3 == 2 && as_max > 128.0;
-    let mut out = Vec::new();
-    for p in plans_unsplit(st, size, rt_psm) {
-        if half && p.key.blend.is_some() && p.key.write & 7 != 0 {
-            let last_z = p.key.depth_write;
-            let alpha_too = p.key.write & 8 != 0;
-            out.push(Plan {
+    if half && p.key.blend.is_some() && p.key.write & 7 != 0 {
+        let last_z = p.key.depth_write;
+        let alpha_too = p.key.write & 8 != 0;
+        return [
+            Some(Plan {
                 key: PipeKey {
                     depth_write: false,
                     write: p.key.write & 7,
@@ -270,8 +283,8 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
                     ..p.u
                 },
                 constant: p.constant,
-            });
-            out.push(Plan {
+            }),
+            Some(Plan {
                 key: PipeKey {
                     blend: Some((F::Dst, F::One, wgpu::BlendOperation::Add)),
                     depth_write: last_z && !alpha_too,
@@ -286,27 +299,25 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
                     ..p.u
                 },
                 constant: p.constant,
-            });
-            if alpha_too {
-                out.push(Plan {
-                    key: PipeKey {
-                        blend: None,
-                        write: 8,
-                        ..p.key
-                    },
-                    u: p.u,
-                    constant: p.constant,
-                });
-            }
-            continue;
-        }
-        if p.u.flags & 8 == 0 || p.key.write & 8 == 0 || p.key.write & 7 == 0 || !reads_as(&p.key) {
-            out.push(p);
-            continue;
-        }
-        // Colour with the true As (no depth write, so the alpha draw still
-        // passes the same depth test), then the stored alpha.
-        out.push(Plan {
+            }),
+            alpha_too.then_some(Plan {
+                key: PipeKey {
+                    blend: None,
+                    write: 8,
+                    ..p.key
+                },
+                u: p.u,
+                constant: p.constant,
+            }),
+        ];
+    }
+    if p.u.flags & 8 == 0 || p.key.write & 8 == 0 || p.key.write & 7 == 0 || !reads_as(&p.key) {
+        return [Some(p), None, None];
+    }
+    // Colour with the true As (no depth write, so the alpha draw still
+    // passes the same depth test), then the stored alpha.
+    [
+        Some(Plan {
             key: PipeKey {
                 depth_write: false,
                 write: p.key.write & 7,
@@ -317,8 +328,8 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
                 ..p.u
             },
             constant: p.constant,
-        });
-        out.push(Plan {
+        }),
+        Some(Plan {
             key: PipeKey {
                 blend: None,
                 write: 8,
@@ -326,12 +337,13 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
             },
             u: p.u,
             constant: p.constant,
-        });
-    }
-    out
+        }),
+        None,
+    ]
 }
 
-fn plans_unsplit(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>) -> Vec<Plan> {
+/// A batch's draws before [`split`]: one, or two for an alpha test.
+fn plans_unsplit(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>) -> [Option<Plan>; 2] {
     let c = &st.ctx;
     let abe = st.prim & (1 << 6) != 0;
     let (bl, src_mode, cs_a, cs_b, c_kind) = if abe {
@@ -391,18 +403,20 @@ fn plans_unsplit(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>) -> Vec<P
     let atst = (c.test >> 1) & 7;
     let afail = (c.test >> 12) & 3;
     if !ate || atst == 1 {
-        return vec![Plan {
-            key: base,
-            u,
-            constant: fix,
-        }];
+        return [
+            Some(Plan {
+                key: base,
+                u,
+                constant: fix,
+            }),
+            None,
+        ];
     }
-    let mut out = Vec::new();
-    out.push(Plan {
+    let pass = Plan {
         key: base,
         u: BatchU { side: 1, ..u },
         constant: fix,
-    });
+    };
     let fail = match afail {
         0 => None,
         1 => Some(PipeKey {
@@ -416,14 +430,14 @@ fn plans_unsplit(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>) -> Vec<P
             ..base
         }),
     };
-    if let Some(k) = fail {
-        out.push(Plan {
-            key: k,
+    [
+        Some(pass),
+        fail.map(|key| Plan {
+            key,
             u: BatchU { side: 2, ..u },
             constant: fix,
-        });
-    }
-    out
+        }),
+    ]
 }
 
 /// The GPU-vertex shader module: the GS stages (draw.wgsl), the shared
@@ -1675,7 +1689,7 @@ mod tests {
 
     #[test]
     fn blend_reads_source_alpha() {
-        let p = plans(&blended(0, 0), (512, 448), None, 128.0);
+        let p: Vec<Plan> = plans(&blended(0, 0), (512, 448), None, 128.0).collect();
         assert_eq!(p.len(), 1);
         assert_eq!(
             p[0].key.blend,
@@ -1692,7 +1706,7 @@ mod tests {
     fn fba_does_not_change_the_blend_factor() {
         // The GS blends with As and stores As | 0x80: colour with the true
         // As first (FBA off, no depth write), then the stored alpha alone.
-        let p = plans(&blended(1, 0), (512, 448), None, 128.0);
+        let p: Vec<Plan> = plans(&blended(1, 0), (512, 448), None, 128.0).collect();
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].key.write, 7);
         assert_eq!(p[0].u.flags & 8, 0);
@@ -1710,7 +1724,7 @@ mod tests {
         // then Cd + Cd; the depth write on the last draw.
         let mut st = blended(0, 0xff00_0000);
         st.ctx.alpha = 0x81;
-        let p = plans(&st, (512, 448), None, 212.0);
+        let p: Vec<Plan> = plans(&st, (512, 448), None, 212.0).collect();
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].u.flags & 512, 512);
         assert!(!p[0].key.depth_write);
@@ -1725,10 +1739,10 @@ mod tests {
         assert_eq!((p[1].u.src_mode, p[1].u.c_kind, p[1].u.fix), (2, 2, 1.0));
         assert!(p[1].key.depth_write);
         // As never above 1.0: one draw.
-        assert_eq!(plans(&st, (512, 448), None, 128.0).len(), 1);
+        assert_eq!(plans(&st, (512, 448), None, 128.0).count(), 1);
         // With a D term (Cs·As + Cd) halving would be wrong: one draw.
         st.ctx.alpha = 0x48;
-        assert_eq!(plans(&st, (512, 448), None, 212.0).len(), 1);
+        assert_eq!(plans(&st, (512, 448), None, 212.0).count(), 1);
     }
 
     /// The terrain layers' module and pipeline, with the depth from the
@@ -1990,7 +2004,7 @@ mod tests {
     #[test]
     fn fba_alone_needs_no_split() {
         // Alpha masked off (FBMSK 0xff000000): one colour draw.
-        let p = plans(&blended(1, 0xff00_0000), (512, 448), None, 128.0);
+        let p: Vec<Plan> = plans(&blended(1, 0xff00_0000), (512, 448), None, 128.0).collect();
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].key.write, 7);
     }
