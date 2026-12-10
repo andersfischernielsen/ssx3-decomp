@@ -131,7 +131,7 @@ def functions(text):
     mask = mask_rust(text)
     test_module = TEST_MODULE.search(mask)
     test_start = test_module.start() if test_module else len(text)
-    pattern = r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)\b"
+    pattern = r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)\b"
     result = []
     for match in re.finditer(pattern, mask):
         if result and match.start() < result[-1].end:

@@ -66,6 +66,18 @@ const FAKES: &[(u32, GuestFn, &str)] = &[(0x20, fake, "Fake")];
         self.assertEqual([fn.name for fn in functions(source)], ["outer", "next"])
         self.assertEqual(erase("abcdef", [(1, 4), (2, 3), (3, 5)]), "af")
 
+    def test_const_helpers_follow_production_reachability(self):
+        source = """
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(0x10, old, "Old")];
+pub fn old() { old_layout(); }
+pub(crate) const fn old_layout() -> u32 { 4 }
+pub const fn kept_layout() -> u32 { 8 }
+"""
+        result, _, removed, _ = plan({0x10}, {"unit": source}, "kept_layout();")
+        self.assertEqual(removed, {("unit", "old"), ("unit", "old_layout")})
+        self.assertNotIn("fn old_layout", result["unit"])
+        self.assertIn("fn kept_layout", result["unit"])
+
     def test_retained_test_keeps_its_fixture_helper(self):
         source = """
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(0x10, kept, "Kept")];
