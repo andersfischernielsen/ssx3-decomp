@@ -249,7 +249,7 @@ fn plan_inner(
     match hash {
         crate::mat3::HASH => match entry {
             0x12b8 | 0x3a08 if !skipped(STRIPS) => {
-                crate::mat3::plan_gpu_strip(entry, top, mem).map(|c| vec![c])
+                crate::mat3::plan_gpu_strip(entry, top, mem, false).map(|c| vec![c])
             }
             0x12b8 | 0x3a08 => None,
             _ => crate::mat3::plan_gpu(entry, top, itop, kept, mem).map(|c| vec![c]),

@@ -2,8 +2,8 @@ name: Release
 
 # Every push to main becomes a patch release: the next vMAJOR.MINOR.PATCH after
 # the latest existing semver tag (PATCH + 1; the first one counts up from the
-# workspace version in Cargo.toml). Source only: no artifacts, no builds (the
-# game's builds need disc data that never goes into CI). Nothing is committed
+# workspace version in Cargo.toml). Only launchers are attached; game bundles
+# need private disc data and are never built in CI. Nothing is committed
 # back; the tag is created by `gh release create` on the pushed commit.
 # Put `[skip release]` in a commit message to skip its release.
 on:
@@ -13,14 +13,80 @@ on:
 
 # One release at a time, in push order: never cancel a queued or running one.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  launcher:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      !contains(github.event.head_commit.message, '[skip release]')
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos-arm64
+          - os: macos-15-intel
+            platform: macos-x64
+          - os: ubuntu-22.04
+            platform: linux-x64
+          - os: windows-latest
+            platform: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/launcher
+      - name: Linux window libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev xvfb xauth
+      - name: Build and test Iced launcher
+        working-directory: tools/launcher
+        run: |
+          cargo test --locked --release
+          cargo build --locked --release
+      - name: Package launcher (no game data)
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -eu
+          src="$PWD/tools/launcher"
+          bin="$src/target/release/ssx3-launcher"
+          cd "$RUNNER_TEMP"
+          name=SSX3-Launcher
+          case "$PLATFORM" in
+            macos-*)
+              mkdir -p "$name.app/Contents/MacOS"
+              cp "$src/Info.plist" "$name.app/Contents/"
+              cp "$bin" "$name.app/Contents/MacOS/"
+              codesign --force --sign - "$name.app"
+              "$name.app/Contents/MacOS/ssx3-launcher" --smoke-test
+              ditto -c -k --keepParent "$name.app" "$name-$PLATFORM.zip"
+              ;;
+            linux-*)
+              xvfb-run -a "$bin" --smoke-test
+              tar -C "$src/target/release" -czf "$name-$PLATFORM.tar.gz" ssx3-launcher
+              ;;
+            windows-*)
+              "$bin.exe" --smoke-test
+              cp "$bin.exe" "$name-$PLATFORM.exe"
+              ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: launcher-${{ matrix.platform }}
+          path: ${{ runner.temp }}/SSX3-Launcher-${{ matrix.platform }}.*
+          if-no-files-found: error
+
   release:
+    needs: launcher
     name: Tag and release
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -65,6 +131,12 @@ jobs:
           echo "Next release: $tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: launcher-*
+          path: launcher-assets
+          merge-multiple: true
+
       - name: Create the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -72,7 +144,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          gh release create "$TAG" \
+          gh release create "$TAG" launcher-assets/SSX3-Launcher-* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$SHA" \
             --title "$TAG" \

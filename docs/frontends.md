@@ -80,6 +80,7 @@ impl Engine {
     pub fn native_image(&self) -> bool;
     pub fn read_image(&self) -> Option<(u32, u32, Vec<u32>)>;
     pub fn set_surface_size(&mut self, w: u32, h: u32);
+    pub fn set_safe_area(&mut self, left: f32, right: f32);
     pub fn setting_changed(&mut self, key: &str);
     pub fn follows_surface(&self) -> bool;
     pub fn menu_present(&self) -> (Option<[f32; 4]>, f32);
@@ -184,10 +185,13 @@ for a front end that runs the renderer's VU1 work elsewhere (below).
    own surface (the window's presenter, the browser's canvas blit). Call
    `set_surface_size(w, h)` at start and on every resize: the engine renders
    at that size (at `SSX3_RESOLUTION`) and widens the game's view to its
-   aspect. Each frame, `menu_present()` says which region of the frame to
+   aspect. On a screen with a notch or rounded corners, `set_safe_area(left,
+   right)` gives the pixels covered at each side, which the race HUD keeps
+   clear of. Each frame, `menu_present()` says which region of the frame to
    show and at what aspect: `SSX3_MENU_ASPECT` chooses only how the 4:3 front
-   end fills a wide surface (Fill crops it, Stock boxes it at 4:3); races
-   show the whole frame at the surface's aspect either way.
+   end fills a wide surface (Fill crops it, Stock boxes it at 4:3, Dynamic
+   shows the whole frame when the latest image is a laid-out menu and Stock
+   otherwise); races show the whole frame at the surface's aspect either way.
 6. **Lifecycle.**
    - `pause()` / `resume()`: hidden, backgrounded, a menu over the game.
      Paused, `pace` runs nothing and the audio output is silent; `resume`
@@ -251,7 +255,7 @@ can run them elsewhere (helper workers) through `ssx3_engine::vu`:
 
 | Item | What it is |
 | --- | --- |
-| `set_offload(f: Offload, workers)` | Install the offload: `f` gets a frame's jobs (`Vec<Vec<u8>>`, one per chunk, split for `workers` at a time), starts them and returns a `Collect`, a function that waits for the results (bytes, in order). |
+| `set_offload(f: Offload, workers)` | Install the offload: `f` gets a frame's jobs (`Vec<Vec<u8>>`, one per chunk, split for `workers` at a time), starts them and returns a `Collect`, a function that waits for one result per job (bytes, in input order). |
 | `set_store(Box<dyn SharedStore + Send>)` | Optional: where the input replayed calls share (the same every frame) is kept, so jobs reference it instead of carrying it. `SharedStore::offset(key, bytes)` stores `bytes()` once and returns its offset, or `None` (the job carries it). |
 | `run_job(job, store) -> Vec<u8>` | Run one job; `store` is what the `SharedStore` holds (empty without one). |
 

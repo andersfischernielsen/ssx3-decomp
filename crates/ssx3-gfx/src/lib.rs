@@ -170,7 +170,7 @@ pub struct Inner {
     /// (The flag: mapped; the browser cannot wait for it.)
     pending_depth: Option<(
         wgpu::Buffer,
-        wgpu::SubmissionIndex,
+        Option<wgpu::SubmissionIndex>,
         f32,
         u32,
         u32,
@@ -232,10 +232,16 @@ pub struct Shared {
     /// depth thread, woken for it.
     depth_wanted: std::sync::atomic::AtomicU64,
     depth_thread: std::sync::OnceLock<std::thread::Thread>,
-    /// The latest frame's images (in-between ones first) and when they
-    /// were ready.
-    present: Mutex<Option<(Vec<wgpu::Texture>, web_time::Instant)>>,
+    present: Mutex<Option<Presented>>,
 }
+
+/// The latest frame's images (in-between ones first), when they were ready,
+/// and the responsive menu they show, if any.
+type Presented = (
+    Vec<wgpu::Texture>,
+    web_time::Instant,
+    Option<ssx3_render::direct::Menu>,
+);
 
 /// A frame's depth for the depth thread: none, or its readback in flight.
 enum DepthPost {
@@ -490,6 +496,7 @@ impl Renderer {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
             .create_view(&Default::default());
         queue.write_texture(
@@ -699,6 +706,12 @@ impl Renderer {
         self.0.lock().unwrap().stats
     }
 
+    /// The responsive menu the image on screen shows, if any: kept with
+    /// the image (the presenter does not wait for a frame being rendered).
+    pub fn menu(&self) -> Option<ssx3_render::direct::Menu> {
+        self.1.present.lock().unwrap().as_ref()?.2.clone()
+    }
+
     /// Primitives drawn into other frame buffers (debug).
     pub fn dropped_fbp(&self) -> Vec<((u32, u32, u32), u64)> {
         let mut v: Vec<_> = self
@@ -754,6 +767,114 @@ impl ssx3_ps2::frame_sink::FrameSink for Renderer {
     }
 }
 
+/// The responsive menu's layout box in frame px: `(left, right)`, or
+/// `None` at or under 16:9 (the box reaches the edges: no fill).
+fn menu_box(spread: f32, squeeze: f32, width: f32) -> Option<(f32, f32)> {
+    let left = width / 2.0 * (1.0 - squeeze * (1.0 + spread));
+    if left < 0.5 {
+        None
+    } else {
+        Some((left, width - left))
+    }
+}
+
+/// Horizontal bands in a menu's gap fill between one of its stops and
+/// the next (the gradient from one's colours to the other's, a
+/// band at a time).
+const FILL_BANDS: usize = 8;
+
+/// How far (px) the gap fill runs under the layout box: the
+/// art's own edge can land a pixel past the box, and a black seam column
+/// showed between fill and art at 21:9.
+const FILL_OVERLAP: f32 = 1.0;
+
+/// How far (px) past the window's edge the fill's edge colour runs, as a
+/// strip of its own: a fill ending at the window's edge left its last
+/// columns as the last frame drew them, a line down the edge at 21:9.
+const FILL_OUTSIDE: f32 = 4.0;
+
+/// Draw a menu's gap fill on `gs` (the frame begun, after its clear): the
+/// side right of the layout box (`right`, frame px), a gradient from the
+/// box's edge (`seam`) to the window's (`edge`) and down from stop to stop,
+/// then the edge colour on past the window's edge, as one untextured batch.
+/// (Left of the box the menu's backdrop goes on.) For a fill whose screen's
+/// backdrop covers the window ([`ssx3_render::direct::Fill::covers_window`])
+/// it starts past the window's left edge.
+fn menu_fill(gs: &mut gs::Gs, fill: &ssx3_render::direct::Fill, right: f32) {
+    let (w, h) = (gs.size.0 as f32, gs.size.1 as f32);
+    let mix = |c: [[u8; 3]; 2], t: f32| -> [f32; 3] {
+        std::array::from_fn(|i| (c[0][i] as f32 + (c[1][i] as f32 - c[0][i] as f32) * t).round())
+    };
+    let vtx = |x: f32, y: f32, col: [f32; 3]| gs::Vtx {
+        pos: [x, y, 0.0],
+        fog: 0.0,
+        col: [col[0], col[1], col[2], 128.0],
+        stq: [0.0, 0.0, 1.0, 0.0],
+    };
+    let first = gs.verts.len() as u32;
+    let mut outside = Vec::new();
+    let x0 = if fill.covers_window {
+        -FILL_OUTSIDE
+    } else {
+        right - FILL_OVERLAP
+    };
+    let x1 = w;
+    for pair in fill.right.stops.windows(2) {
+        let (top, bottom) = (&pair[0], &pair[1]);
+        let (seam, edge) = ([top.seam, bottom.seam], [top.edge, bottom.edge]);
+        for band in 0..FILL_BANDS {
+            let (t0, t1) = (
+                band as f32 / FILL_BANDS as f32,
+                (band + 1) as f32 / FILL_BANDS as f32,
+            );
+            let at = |t: f32| h * (top.y + (bottom.y - top.y) * t);
+            let (y0, y1) = (at(t0), at(t1));
+            let (seam, edge) = (
+                (mix(seam, t0), mix(seam, t1)),
+                (mix(edge, t0), mix(edge, t1)),
+            );
+            gs.verts.extend([
+                vtx(x0, y0, seam.0),
+                vtx(x1, y0, edge.0),
+                vtx(x1, y1, edge.1),
+                vtx(x0, y0, seam.0),
+                vtx(x1, y1, edge.1),
+                vtx(x0, y1, seam.1),
+            ]);
+            let (o0, o1) = (x1, x1 + FILL_OUTSIDE);
+            outside.extend([
+                vtx(o0, y0, edge.0),
+                vtx(o1, y0, edge.0),
+                vtx(o1, y1, edge.1),
+                vtx(o0, y0, edge.0),
+                vtx(o1, y1, edge.1),
+                vtx(o0, y1, edge.1),
+            ]);
+        }
+    }
+    gs.verts.extend(outside);
+    let scissor = (((w as u64) - 1) << 16) | (((h as u64) - 1) << 48);
+    gs.batches.push(gs::Batch {
+        state: gs::DrawState {
+            prim: 0,
+            ctx: gs::Ctx {
+                scissor,
+                zbuf: 1 << 32,
+                frame: gs.main_fbp as u64,
+                ..Default::default()
+            },
+            texa: 0x80 << 32,
+            fogcol: 0,
+            tex: None,
+            target: gs.main_fbp,
+        },
+        tag: gs::Tag::default(),
+        first,
+        count: gs.verts.len() as u32 - first,
+        gpu: None,
+    });
+}
+
 impl Inner {
     /// This frame has no depth: hand that over (with the depth thread at
     /// once, else with the next frame's).
@@ -789,6 +910,7 @@ impl Inner {
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | extra,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = mk(
@@ -883,6 +1005,7 @@ impl Inner {
                         | wgpu::TextureUsages::TEXTURE_BINDING
                         | extra,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 })
             };
             let color = mk(
@@ -958,6 +1081,7 @@ impl Inner {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         for (lv, l) in levels.iter().enumerate() {
             let bytes: Vec<u8> = l.rgba.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -1083,6 +1207,7 @@ impl Inner {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let bytes: Vec<u8> = px.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.queue.write_texture(
@@ -1185,8 +1310,11 @@ impl Inner {
         self.render_one(built, mem);
         self.pipes.flush_due();
         if !self.present.is_empty() {
-            *self.shared.present.lock().unwrap() =
-                Some((self.present.clone(), web_time::Instant::now()));
+            *self.shared.present.lock().unwrap() = Some((
+                self.present.clone(),
+                web_time::Instant::now(),
+                built.menu.clone(),
+            ));
         }
     }
 
@@ -1215,6 +1343,7 @@ impl Inner {
 
     fn render_one(&mut self, built: &Built, mem: &(dyn Mem + Sync)) {
         self.stats.frames += 1;
+        ssx3_core::view::layout_frame(self.hud_squeeze);
         let t_start = web_time::Instant::now();
         let mut b = self.take_build();
         self.world_casters = built.casters.clone();
@@ -1781,6 +1910,25 @@ impl Inner {
             let Some([sx, sy, sw, sh]) = scissor else {
                 continue;
             };
+            // A menu part kept in the layout box: its scissor ends there
+            // (at the right only for one open at the left).
+            let (sx, sw) = match self
+                .gs
+                .menu_box
+                .filter(|_| b.tag.boxed && st.target == self.gs.main_fbp)
+            {
+                Some((l, r)) => {
+                    let px = |v: f32| (v * fx).round().max(0.0) as u32;
+                    let l = if b.tag.open_left { sx } else { px(l).max(sx) };
+                    let r = px(r).min(sx + sw);
+                    if r <= l {
+                        continue;
+                    }
+                    (l, r - l)
+                }
+                None => (sx, sw),
+            };
+            let scissor = Some([sx, sy, sw, sh]);
             // (Vertex bounds in target pixels, a pixel's margin: the GPU
             // samples at pixel centres.)
             let bounds = match b.gpu {
@@ -2053,7 +2201,7 @@ impl Inner {
                     ..base.key
                 };
                 both.lightmap = Some(both.bind);
-                (both.bind, both.ubo) = (base.bind, base.ubo);
+                (both.bind, both.ubo, both.u) = (base.bind, base.ubo, base.u);
                 range(&mut both, fused.layers);
                 if let Some(fans) = fused.base_fans {
                     range(&mut base, fans);
@@ -2163,19 +2311,16 @@ impl Inner {
             });
             lightmaps.insert(bind, group);
         }
+        // The key each item draws with: its keyed pipeline once made, the
+        // generic one until then.
+        let mut frag_keys = Vec::with_capacity(items.len());
         for it in &items {
-            if it.lightmap.is_some() {
-                self.pipes.get_layers(&self.dev, it.key);
-                continue;
-            }
-            match it.gpu {
-                Some(g) => {
-                    self.pipes.get_gpu(&self.dev, it.key, g.program, it.lit);
-                }
-                None => {
-                    self.pipes.get(&self.dev, it.key);
-                }
-            }
+            let u = (!dbg.no_keyed).then_some(&it.u);
+            frag_keys.push(match (it.lightmap, it.gpu) {
+                (Some(_), _) => self.pipes.get_layers(&self.dev, it.key, u),
+                (None, Some(g)) => self.pipes.get_gpu(&self.dev, it.key, g.program, it.lit, u),
+                (None, None) => self.pipes.get(&self.dev, it.key, u),
+            });
         }
         // The renderer's own passes: AO before the game's post passes, the
         // rest before the HUD (or at the end of a frame without them).
@@ -2425,8 +2570,14 @@ impl Inner {
         // pass starts with none).
         #[derive(Default, PartialEq)]
         struct Last {
-            /// (With whether it is the terrain layers' pipeline.)
-            pipe: Option<(draw::PipeKey, Option<ssx3_render::gpu::Program>, bool)>,
+            /// (With whether it is the terrain layers' pipeline, and its
+            /// key if it is a keyed one.)
+            pipe: Option<(
+                draw::PipeKey,
+                Option<ssx3_render::gpu::Program>,
+                bool,
+                Option<draw::FragKey>,
+            )>,
             group0: Option<(usize, u32)>,
             group1: bool,
             constant: Option<u64>,
@@ -2613,22 +2764,23 @@ impl Inner {
                 continue;
             }
             let layers = it.lightmap.is_some();
-            if last.pipe != Some((it.key, program, layers)) {
+            let fk = frag_keys[k];
+            if last.pipe != Some((it.key, program, layers, fk)) {
                 // (The GPU programs' pipelines have another layout, the
                 // terrain layers' one more: their bind groups are set
                 // again.)
                 if last
                     .pipe
-                    .is_some_and(|(_, p, l)| p.is_some() != program.is_some() || l != layers)
+                    .is_some_and(|(_, p, l, _)| p.is_some() != program.is_some() || l != layers)
                 {
                     last.group0 = None;
                     last.group1 = false;
                 }
-                last.pipe = Some((it.key, program, layers));
+                last.pipe = Some((it.key, program, layers, fk));
                 pass.set_pipeline(match program {
-                    Some(_) if layers => self.pipes.cached_layers(it.key),
-                    Some(p) => self.pipes.cached_gpu(it.key, p, it.lit),
-                    None => self.pipes.cached(it.key),
+                    Some(_) if layers => self.pipes.cached_layers(it.key, fk),
+                    Some(p) => self.pipes.cached_gpu(it.key, p, it.lit, fk),
+                    None => self.pipes.cached(it.key, fk),
                 });
             }
             if let Some(bind) = it.lightmap {
@@ -2775,6 +2927,7 @@ impl Inner {
                             | wgpu::TextureUsages::COPY_DST
                             | wgpu::TextureUsages::COPY_SRC,
                         view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+                        texture_binding_view_dimension: None,
                     })
                 })
                 .collect();
@@ -2828,7 +2981,7 @@ impl Inner {
                 if cfg!(target_arch = "wasm32") {
                     let _ = this.dev.poll(wgpu::PollType::Poll);
                 } else {
-                    wait_gpu(Site::GfxDepthSync, &this.dev, Some(prev_idx));
+                    wait_gpu(Site::GfxDepthSync, &this.dev, prev_idx);
                 }
                 let t_copy = web_time::Instant::now();
                 this.depth_parts[0] += (t_copy - t_wait).as_secs_f64() * 1e3;
@@ -3076,10 +3229,22 @@ impl VuPlan<'_> {
             Some((_, collect)) => collect(),
             None => (OFFLOAD.get().unwrap().0)(self.jobs())(),
         };
+        self.complete_offload(results);
+        true
+    }
+
+    fn complete_offload(&self, results: Vec<Vec<u8>>) {
+        assert_eq!(
+            results.len(),
+            self.done.len(),
+            "VU offload must return one result per chunk"
+        );
         for (j, r) in results.into_iter().enumerate() {
             *self.done[j].0.lock().unwrap() = Some(ssx3_render::vujob::decode(&r));
         }
-        true
+        // A rebuilt plan still has start images even when its jobs ran as prefetch.
+        self.next
+            .store(self.done.len(), std::sync::atomic::Ordering::Relaxed);
     }
 
     fn wait(&self, j: usize) -> VuChunk {
@@ -3290,6 +3455,14 @@ impl Build {
             .unwrap_or(0);
         label(&mut b.gs, "flip".into());
         b.gs.gif(&flip[split..]);
+        // A laid-out menu past 16:9: its gap fill, right after the flip
+        // packet's clear, under everything else.
+        if let Some(menu) = &built.menu {
+            b.gs.menu_box = menu_box(menu.spread, b.hud_squeeze, w as f32);
+            if let (Some((_, right)), Some(fill)) = (b.gs.menu_box, &menu.fill) {
+                menu_fill(&mut b.gs, fill, right);
+            }
+        }
         b.display_fbp = (split > 0)
             .then(|| d.draw_fbp + (d.fb_width.div_ceil(64) * d.fb_height.div_ceil(32)).max(1));
         let mode = dbg.path3;
@@ -3334,6 +3507,15 @@ impl Build {
                     sc.spawn(|| plan.work());
                 }
             }
+            // A capture (by its index) the menu keeps in its layout box,
+            // and whether it is open at the box's left.
+            let boxed = |k: u32| {
+                let m = built.menu.as_ref()?;
+                let r = built.direct.get(k as usize)?;
+                m.boxed
+                    .contains(&r.start)
+                    .then(|| m.open_left.contains(&r.start))
+            };
             for (i, (owner, ev)) in built.events.iter().enumerate() {
                 if matches!(owner, Owner::Payload(n) if skip.contains(n)) {
                     continue;
@@ -3356,10 +3538,21 @@ impl Build {
                     Owner::Prelude(n) | Owner::Payload(n) => Some(*n),
                     _ => None,
                 };
-                // The batches' tag: the draw's material (none between draws).
+                // The batches' tag: the draw's material (none between draws),
+                // and whether the capture it comes from stays in the menu's
+                // layout box.
                 let m = n.and_then(|n| draws.get(n)).map(|d| d.state.material);
+                let capture = match ev {
+                    Event::Native { index, .. } => Some(*index),
+                    Event::Call(c) => c.capture,
+                    Event::Direct(d) => d.capture,
+                    _ => None,
+                };
+                let cut = capture.and_then(boxed);
                 b.gs.tag = gs::Tag {
                     terrain: matches!(m, Some(Material::Bezier1 | Material::Bezier2)),
+                    boxed: cut.is_some(),
+                    open_left: cut == Some(true),
                     ..Default::default()
                 };
                 if let Some(n) = n {
@@ -3686,6 +3879,179 @@ fn grow_buffer(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn prefetched_vu_results_are_not_recomputed() {
+        use ssx3_render::{vif::VuCall, vujob};
+
+        let call = |slot, value| VuCall {
+            entry: Some(0x40),
+            top: 0,
+            itop: 0,
+            input: vec![(slot, value)],
+            shared: None,
+            src: None,
+            native: false,
+            capture: None,
+        };
+        let first = call(0x392, 0x8000);
+        let second = call(0x392, 0x1_8000);
+        let hash = Some(ssx3_render::mat6::HASH);
+        let calls = [
+            vujob::JobItem::Call((0, &first, hash, None)),
+            vujob::JobItem::Call((1, &second, hash, None)),
+        ];
+        let initial = Box::new([7; vujob::MEM]);
+        let (_, after_first) = VuPlan::run(&calls[..1], initial.clone());
+        let (expected_out, expected_mem) = VuPlan::run(&calls, initial.clone());
+        assert_eq!(expected_out.len(), calls.len());
+        let results = [(&initial, &calls[..1]), (&after_first, &calls[1..])]
+            .map(|(mem, items)| vujob::run(&vujob::encode(mem, items), &[]));
+        let plan = VuPlan {
+            vu0: initial.clone(),
+            calls: calls.into(),
+            bounds: vec![0, 1],
+            starts: [&initial, &after_first]
+                .map(|mem| Mutex::new(Some(mem.clone())))
+                .into(),
+            done: (0..2).map(|_| Default::default()).collect(),
+            chunk_of: [(0, 0), (1, 1)].into_iter().collect(),
+            next: Default::default(),
+            threads: 1,
+        };
+
+        plan.complete_offload(results.into());
+        let mut receiver = VuReceiver::default();
+        for (event, output) in expected_out {
+            assert_eq!(receiver.take(&plan, event), Some(output));
+        }
+        let mut vu = initial;
+        receiver.finish(&plan, &mut vu);
+        assert!(vu == expected_mem, "prefetched VU memory was overwritten");
+        assert!(
+            plan.starts
+                .iter()
+                .all(|start| start.lock().unwrap().is_some()),
+            "the receiver reran a prefetched chunk"
+        );
+    }
+
+    #[test]
+    fn menu_fill_is_one_batch_of_a_gradient_right_of_the_box() {
+        use ssx3_render::direct::{Fill, FillSide, FillStop};
+        const fn stop(y: f32, seam: [u8; 3], edge: [u8; 3]) -> FillStop {
+            FillStop { y, seam, edge }
+        }
+        const RIGHT: &[FillStop] = &[
+            stop(0.0, [100, 0, 0], [10, 10, 10]),
+            stop(1.0, [0, 100, 0], [30, 30, 30]),
+        ];
+        const KNEE: &[FillStop] = &[
+            stop(0.0, [100, 100, 100], [90, 90, 90]),
+            stop(0.25, [100, 100, 100], [90, 90, 90]),
+            stop(1.0, [255, 255, 255], [230, 230, 230]),
+        ];
+        let mut gs = gs::Gs::default();
+        gs.begin((640, 448), 0x20, 0x80);
+        menu_fill(
+            &mut gs,
+            &Fill {
+                right: FillSide { stops: RIGHT },
+                covers_window: false,
+            },
+            590.0,
+        );
+        assert_eq!(gs.batches.len(), 1);
+        let b = &gs.batches[0];
+        assert_eq!((b.first, b.count), (0, (2 * FILL_BANDS * 6) as u32));
+        assert_eq!((b.state.target, b.state.tex), (0x20, None));
+        let at = |gs: &gs::Gs, i: usize| {
+            let v = &gs.verts[i];
+            (v.pos[0], v.pos[1], [v.col[0], v.col[1], v.col[2]])
+        };
+        // From 1 px under the box to the window's edge, seam colour at the
+        // box, edge colour at the window, top to bottom.
+        assert_eq!(at(&gs, 0), (589.0, 0.0, [100.0, 0.0, 0.0]));
+        assert_eq!(at(&gs, 1), (640.0, 0.0, [10.0, 10.0, 10.0]));
+        let last = 6 * FILL_BANDS - 1;
+        assert_eq!(at(&gs, last), (589.0, 448.0, [0.0, 100.0, 0.0]));
+        assert_eq!(at(&gs, last - 3), (640.0, 448.0, [30.0, 30.0, 30.0]));
+        // Half way down: half way between the top and bottom colours.
+        assert_eq!(
+            at(&gs, 6 * FILL_BANDS / 2),
+            (589.0, 224.0, [50.0, 50.0, 0.0])
+        );
+        // Then the edge colour past the window's edge.
+        let outside = 6 * FILL_BANDS;
+        assert_eq!(at(&gs, outside), (640.0, 0.0, [10.0, 10.0, 10.0]));
+        assert_eq!(
+            at(&gs, outside + 1),
+            (640.0 + FILL_OUTSIDE, 0.0, [10.0, 10.0, 10.0])
+        );
+        // A stop between: flat to a quarter of the way down, then to
+        // white; the bands run from stop to stop.
+        let mut gs = gs::Gs::default();
+        gs.begin((640, 448), 0x20, 0x80);
+        menu_fill(
+            &mut gs,
+            &Fill {
+                right: FillSide { stops: KNEE },
+                covers_window: false,
+            },
+            590.0,
+        );
+        let fills = 2 * 6 * FILL_BANDS;
+        assert_eq!(gs.verts.len(), 2 * fills);
+        assert_eq!(at(&gs, 0), (589.0, 0.0, [100.0; 3]));
+        assert_eq!(at(&gs, 6 * FILL_BANDS - 1).1, 112.0);
+        assert_eq!(at(&gs, 6 * FILL_BANDS - 2), (640.0, 112.0, [90.0; 3]));
+        assert_eq!(at(&gs, 6 * FILL_BANDS), (589.0, 112.0, [100.0; 3]));
+        assert_eq!(at(&gs, fills - 1).1, 448.0);
+        assert_eq!(at(&gs, fills - 2), (640.0, 448.0, [230.0; 3]));
+        // Under a backdrop that covers the window: black, the whole width.
+        let mut gs = gs::Gs::default();
+        gs.begin((640, 448), 0x20, 0x80);
+        menu_fill(&mut gs, &Fill::COVERED, 590.0);
+        assert_eq!(at(&gs, 0), (-FILL_OUTSIDE, 0.0, [0.0; 3]));
+        assert_eq!(at(&gs, 6 * FILL_BANDS - 2), (640.0, 448.0, [0.0; 3]));
+        // The same black stops without the mark fill only right of the box:
+        // the colours alone do not select whole-window coverage.
+        let mut gs = gs::Gs::default();
+        gs.begin((640, 448), 0x20, 0x80);
+        menu_fill(
+            &mut gs,
+            &Fill {
+                covers_window: false,
+                ..Fill::COVERED
+            },
+            590.0,
+        );
+        assert_eq!(at(&gs, 0), (589.0, 0.0, [0.0; 3]));
+    }
+
+    #[test]
+    fn menu_box_reaches_the_edges_at_16_9_and_opens_beyond() {
+        let squeeze = |aspect: f32| ((4.0f32 / 3.0) / aspect).min(1.0);
+        let spread = |a: f32| ssx3_core::view::menu_spread(squeeze(a));
+        // 4:3 and 16:9: no box (the layout reaches the edges).
+        assert_eq!(
+            menu_box(spread(4.0 / 3.0), squeeze(4.0 / 3.0), 1440.0),
+            None
+        );
+        assert_eq!(
+            menu_box(spread(16.0 / 9.0), squeeze(16.0 / 9.0), 1920.0),
+            None
+        );
+        // 2.17 and 21:9: a centred 16:9 box.
+        for (aspect, w) in [(2.17f32, 2346.0), (21.0 / 9.0, 2520.0)] {
+            let (l, r) = menu_box(spread(aspect), squeeze(aspect), w).expect("a box");
+            assert!((r - (w - l)).abs() < 1e-3);
+            assert!(l > 0.5 && r < w - 0.5);
+        }
+        // Exactly: squeeze*(1+spread) is the 16:9 fraction past 16:9.
+        let (l, r) = menu_box(1.0 / 3.0, 0.6, 2000.0).unwrap();
+        assert!((l - 200.0).abs() < 1e-3 && (r - 1800.0).abs() < 1e-3);
+    }
 
     #[test]
     fn mesh_arena_buffer_sizes() {

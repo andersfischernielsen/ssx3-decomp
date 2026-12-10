@@ -65,14 +65,18 @@ pub const ITEMS: &[Item<'static>] = &[
     Item {
         key: ASPECT_KEY,
         label: "Menu aspect",
-        choices: &[("", "Fill (16:9)"), ("4:3", "Stock (4:3)")],
+        choices: &[
+            ("", "Fill (16:9)"),
+            ("4:3", "Stock (4:3)"),
+            ("dynamic", "Dynamic"),
+        ],
         live: true,
         debug: false,
     },
     Item {
         key: "SSX3_HUD_EDGE",
-        label: "Race HUD at screen edges",
-        choices: &[("", "On"), ("0", "Off (centred, 4:3)")],
+        label: "HUD aspect",
+        choices: &[("", "Fill"), ("16:9", "16:9"), ("0", "Stock (4:3)")],
         live: true,
         debug: false,
     },

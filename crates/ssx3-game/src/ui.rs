@@ -118,21 +118,18 @@ pub struct HudElem(pub Addr);
 
 /// The width of the HUD's virtual screen: the orthographic projection the
 /// game sets for 2D (`SetOrtho(0, 0, 640, 480, ...)`, float bits).
-const HUD_ORTHO_W: u32 = 0x4420_0000;
+pub(crate) const HUD_ORTHO_W: u32 = 0x4420_0000;
 
-/// `SSX3_HUD_EDGE` ("Race HUD at screen edges" in F10): how far the race
-/// HUD's anchored elements slide toward the frame's edges, in pixels of the
-/// HUD's virtual screen (positions only, the elements keep their size and
-/// their spacing: one delta per side). Elements in the left third slide
+/// How far the race HUD's anchored elements slide toward the frame's edges
+/// to sit where they did relative to them in the authored frame, in pixels
+/// of the HUD's virtual screen (positions only, the elements keep their size
+/// and their spacing: one delta per side). Elements in the left third slide
 /// left, in the right third right, the middle stays.
 ///
 /// The renderer squeezes the HUD space around its centre by the window's
 /// squeeze (`ssx3_core::view::hud_squeeze`, from the window's size), so the
-/// delta that puts an element where it sat relative to the window's edge in
-/// the authored frame is half the width times `1 / squeeze - 1`: it follows
-/// the window as it is resized, and is 0 when the layer fills it (4:3,
-/// headless, tests). Unset (the default) is that delta; `0` is the HUD as
-/// authored (inset); a number is a fixed delta.
+/// delta is half the width times `1 / squeeze - 1`: it follows the window as
+/// it is resized, and is 0 when the layer fills it (4:3, headless, tests).
 fn auto_edge(squeeze: f32, width: f32) -> f32 {
     if squeeze > 0.0 && squeeze < 1.0 {
         width / 2.0 * (1.0 / squeeze - 1.0)
@@ -141,17 +138,40 @@ fn auto_edge(squeeze: f32, width: f32) -> f32 {
     }
 }
 
-fn hud_edge(width: f32) -> f32 {
-    let auto = auto_edge(ssx3_core::view::hud_squeeze(), width);
-    match ssx3_core::config::var("SSX3_HUD_EDGE") {
-        None => auto,
-        Some(v) if v.is_empty() => auto,
-        Some(v) => v
-            .parse::<f32>()
-            .ok()
-            .filter(|d| (0.0..=width / 2.0).contains(d))
-            .unwrap_or(auto),
+/// The delta for an `SSX3_HUD_EDGE` value ("HUD aspect" in F10):
+/// unset is the window's edges ([`auto_edge`]), `16:9` the edges of a centred
+/// 16:9 box, both clear of `safe`, the share of the window's width covered at
+/// each side, but never further in than the authored HUD; `0` is the HUD as
+/// authored (centred 4:3) and another number a fixed delta.
+fn edge_for(value: &str, squeeze: f32, safe: f32, width: f32) -> f32 {
+    let value = value.trim();
+    if let Some(fixed) = value
+        .parse::<f32>()
+        .ok()
+        .filter(|d| (0.0..=width / 2.0).contains(d))
+    {
+        return fixed;
     }
+    let auto = auto_edge(squeeze, width);
+    if auto == 0.0 {
+        return 0.0;
+    }
+    // (The window's width is `width / squeeze` of the HUD's pixels.)
+    let clear = (auto - safe * width / squeeze).max(0.0);
+    if value == "16:9" {
+        clear.min(auto_edge(0.75, width))
+    } else {
+        clear
+    }
+}
+
+fn hud_edge(width: f32) -> f32 {
+    edge_for(
+        &ssx3_core::config::var("SSX3_HUD_EDGE").unwrap_or_default(),
+        ssx3_core::view::hud_squeeze(),
+        ssx3_core::view::safe_side(),
+        width,
+    )
 }
 
 /// `x` (in the HUD's virtual screen) slid toward the frame's edge by the race
@@ -163,8 +183,8 @@ pub(crate) fn hud_slide_x(c: &Cpu, x: f32) -> f32 {
     let width = f32::from_bits(HUD_ORTHO_W);
     let edge = hud_edge(width);
     if edge <= 0.5
-        || ssx3_core::view::screen(|a| c.bus.ram_u32(a), c.g[GP][0] as u32)
-            != ssx3_core::view::Screen::Race
+        || !ssx3_core::view::screen(|a| c.bus.ram_u32(a), c.g[GP][0] as u32)
+            .full_course(ssx3_core::view::menu_aspect())
     {
         return x;
     }
@@ -174,6 +194,17 @@ pub(crate) fn hud_slide_x(c: &Cpu, x: f32) -> f32 {
         x + edge
     } else {
         x
+    }
+}
+
+/// Narrow the sprite width stored at `width` so a picture drawn flat over a
+/// race's 3D view keeps its shape in a wide window
+/// (`ssx3_core::view::flat_width`; as stored at 4:3 and headless).
+pub(crate) fn keep_round(c: &mut Cpu, width: u32) {
+    let k = ssx3_core::view::flat_width();
+    if k != 1.0 {
+        let w = Addr(width).read_fpu(c);
+        Addr(width).write_fpu(c, FpuF32((f32::from_bits(w.0) * k).to_bits()));
     }
 }
 
@@ -407,7 +438,8 @@ pub fn rider_metrix_remove_hud_message(c: &mut Cpu) {
 pub mod ui_state {
     /// Intrusive list node: `{prev +0, next +4}`.
     pub const NEXT: u32 = 0x4;
-    /// The state's id (a `StrHash` of its name).
+    /// The state's id, a small number (2 the main menu, 0x13 event
+    /// selection, 0x27 the lodge: `crate::menu_layout`).
     pub const ID: u32 = 0xc;
     /// Flags: bit 3 visible, bit 5 active (popup on top), bits 8..13 phase.
     pub const FLAGS: u32 = 0x1c;
@@ -526,7 +558,7 @@ pub mod ui_state_mgr {
 }
 
 /// `UIState` virtual slots (vptr at +8; byte offsets into the vtable).
-mod ui_state_vt {
+pub(crate) mod ui_state_vt {
     pub const VPTR: u32 = 0x8;
     /// Slot 12, `Update`.
     pub const UPDATE: u32 = 0x60;
@@ -2287,6 +2319,38 @@ mod tests {
             // x = 0 slid left by `edge`, then squeezed around the centre.
             let on_screen = w / 2.0 + (0.0 - edge - w / 2.0) * squeeze;
             assert!(on_screen.abs() < 1e-3, "aspect {aspect}: {on_screen}");
+        }
+    }
+
+    /// Where each `SSX3_HUD_EDGE` value puts the HUD's left edge, as a share
+    /// of the window's width.
+    #[test]
+    fn hud_position_values() {
+        let w = f32::from_bits(super::HUD_ORTHO_W);
+        let left = |value: &str, aspect: f32, safe: f32| {
+            let squeeze = ((4.0f32 / 3.0) / aspect).min(1.0);
+            0.5 - (0.5 + super::edge_for(value, squeeze, safe, w) / w) * squeeze
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} is not {b}");
+        let (wide, hd) = (21.0 / 9.0, 16.0 / 9.0);
+        for aspect in [hd, wide] {
+            near(left("", aspect, 0.0), 0.0);
+            near(left("wide", aspect, 0.0), 0.0);
+            // The covered side is kept clear of.
+            near(left("", aspect, 0.05), 0.05);
+            // Never further in than the authored 4:3 HUD.
+            let authored = (1.0 - (4.0 / 3.0) / aspect) / 2.0;
+            near(left("0", aspect, 0.0), authored);
+            near(left("", aspect, 0.5), authored);
+        }
+        // A centred 16:9 box, unless more than that is covered.
+        near(left("16:9", hd, 0.0), 0.0);
+        near(left("16:9", wide, 0.0), (1.0 - hd / wide) / 2.0);
+        near(left("16:9", wide, 0.05), (1.0 - hd / wide) / 2.0);
+        near(left("16:9", hd, 0.05), 0.05);
+        // A 4:3 window shows the HUD as authored.
+        for value in ["", "16:9", "0"] {
+            near(left(value, 4.0 / 3.0, 0.05), 0.0);
         }
     }
 

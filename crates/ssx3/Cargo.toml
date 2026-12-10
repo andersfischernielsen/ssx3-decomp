@@ -45,7 +45,7 @@ ssx3-ee-rt = { path = "../ssx3-ee-rt" }
 ssx3-engine = { path = "../ssx3-engine", default-features = false }
 ssx3-game = { path = "../ssx3-game", default-features = false, features = ["packages"] }
 ssx3-iop = { path = "../ssx3-iop" }
-wgpu = "30.0.1"
+wgpu = "31.0.0"
 winit = "0.30.13"
 
 [build-dependencies]

@@ -989,15 +989,16 @@ fn checked_ram(c: &mut Cpu, name: &'static str, native: fn(&mut Cpu), packets: f
     let mut nat = rec_native
         .iter()
         .filter(|x| !matches!(&x.cmd, Cmd::Vu(v) if v.is_empty()));
-    for x in &rec_packets {
+    // (Put back as recorded: a responsive menu's map is already applied.)
+    direct::put_back(rec_packets.iter().map(|x| {
         let mut x = x.clone();
         if keep_native() {
             if let Some(n) = nat.next() {
                 x.cmd = n.cmd.clone();
             }
         }
-        direct::record(x);
-    }
+        x
+    }));
     report(name, bad, uncovered);
 }
 
@@ -1070,15 +1071,17 @@ pub(crate) fn checked(
         let mut nat = rec_native
             .iter()
             .filter(|x| !matches!(&x.cmd, Cmd::Vu(v) if v.is_empty()));
-        for x in &r {
+        // (Put back as recorded: a responsive menu's map is already
+        // applied.)
+        direct::put_back(r.iter().map(|x| {
             let mut x = x.clone();
             if keep_native() {
                 if let Some(n) = nat.next() {
                     x.cmd = n.cmd.clone();
                 }
             }
-            direct::record(x);
-        }
+            x
+        }));
         r
     };
     let mut bad = Vec::new();

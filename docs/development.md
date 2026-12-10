@@ -13,7 +13,26 @@ slot) or the recompiler. A change to `ssx3-ee-rt` recompiles all generated
 crates (`archive/crate-split.md`).
 
 **Machine limits (8 GB):** one heavy process at a time: a build (`-j 4`) or
-one headless run, never two runs or a run during a build.
+one headless run, never two runs or a run during a build. A build chained with
+two parallel runs can exhausted swap and the kernel watchdog rebooted. 
+Before starting a run, check that no `cargo`, `rustc` or `ssx3-headless` process
+ is alive; run bisects one step after the other.
+
+**Time limits:** every game run (events, scenarios, gate) and every other long
+command runs under a time limit, so a hang is noticed (a typed function once hung
+an event for two hours unseen). macOS has no `timeout`: use a small Python killer
+(`subprocess` with `start_new_session=True`, `os.killpg` on expiry, exit 124 and
+print `TIMEOUT`). 
+Limits from normal run times: an event at 1600 frames about 300 s, a scenario or 
+the gate about 900 s. A `TIMEOUT` is a failure: sample the process's stack 
+(`sample <pid>`) before killing it.
+
+**Worktrees:** a second working tree shares the main checkout's `target/` (never a
+second target directory: about 18 GB), and links `generated/*`, `orig/`,
+`target/gate` and the ISO into it (excluded in `.git/info/exclude`). The gate in a
+worktree needs `SSX3_ISO` and a copy of `saves/ssx3-mc0.ps2`; without the memory
+card the replay differs. One agent session per tree: two sessions running waves in
+one tree raced, duplicated writers and pushed without a green suite.
 
 ## Running without the generated code
 
@@ -39,6 +58,13 @@ gate` and the `SSX3_EVENT` runs finish and leave the baseline RAM; a body that
 still ran would panic with its address. `python3 tools/prod_generated.py --check`
 (CI) fails if production code uses a generated body, and the test
 `every_function_has_a_port` fails if a function has no registered port.
+
+CI runs from a clean checkout without a disc, extracted assets, or translated
+game code. It checks the committed Cargo lockfiles and runs engine and desktop
+frontend unit tests, the game's port coverage and menu layout tests, and the
+tick-rate tests that work with the skeleton. The no-game-material check remains
+separate. Replay and differential tests that need the disc or translated bodies
+still run locally.
 
 ## Headless runs
 
@@ -71,12 +97,21 @@ the replay for the gate and the scenarios.
   a port against its generated body (needs `--features ssx3-game/ee-reference`), a typed rewrite against the old register-level body (`difftest::fakes::boundary`) from random states
   (`porting/native-brief.md`, "Tests").
 - **Replay gate:** the race replay's RAM must stay identical
-  (`tools/integrate_wave.py gate`).
+  (`tools/integrate_wave.py gate`). The baseline (`target/gate/base/ds1.bin`)
+  holds on macOS it was recorded on (aarch64) only. A Linux build replays
+  deterministically but ends about 365 KB different (game counters off by one,
+  then divergence), most likely because the VU EFU's `sin`/`atan2`
+  (`crates/ssx3-vu/src/vu/mod.rs`) use the host libm and the toolchain is not
+  pinned. Accepted: never compare another platform's RAM dumps with it. The fix,
+  if ever wanted: a deterministic EFU (the PS2's polynomials)
+  and a `rust-toolchain.toml`.
 - **Scenario harness:** `scripts/scenarios.sh OUT LIST` runs every scenario
   of `tools/scenarios.py` (all races and freestyle events of the three peaks
   with boost and tricks, random menu input, ...) with the ports in `LIST`
   installed and skipped, and compares the RAM; `tools/bisect_overrides.py`
-  finds the port behind a difference.
+  finds the port behind a difference. It is expensive: run it once, then
+  localise each difference with single-scenario runs and fix it under unit
+  tests, instead of rerunning the whole harness.
 - **Mutation testing:** `tools/mutants.py` makes small changes to a PR's
   hand-written bodies and reruns their tests; a change no test fails on marks
   a line the tests do not check (`porting/mutation-testing.md`).
@@ -116,6 +151,33 @@ decompilation, `../devvydont-ssx3`, by address),
 `CARGO_TARGET_DIR=target-prof cargo build --profile game -p ssx3 --bin ssx3-headless --features callprof`,
 then `SSX3_CALLPROF=edges.tsv:5000:5300`.
 
+Writer lists: a writer costs about 139k tokens fixed plus about 37 tokens per
+MIPS byte, so lists of about 20 small functions (one large function alone)
+are the cheapest without a drop in quality. Small model writers skip
+about 45% of what they get (long bodies, resumable dispatchers): restage the
+leftovers for fresh larger model writers; dispatcher-shaped functions go to the
+orchestrator (`tools/port_dispatcher.py`). A three-wave cycle (about 240
+picked functions) took 2.5-4 hours including the full suite.
+
+Dead code after deleting old bodies: cargo reports a warning once even when
+the library and the test target both have it, so check `cargo test ... --lib
+--no-run` and `--tests` separately (dead in both: delete; only in the library:
+`#[cfg(test)]`; only in the tests: delete). A dead gated-fake macro invocation
+goes whole. `cargo fix --lib` strips imports only the tests use: run
+`cargo fix --tests` instead.
+
+## Git and pull requests
+
+- Game material never enters git: `orig/`, `generated/ee`, `generated/iop`,
+  `generated/vu`, the ISO, `saves/`, WAVs, RAM dumps, reference screenshots.
+  Never force-add an ignored file. CI's no-game-material check guards this.
+- Stacked PRs: the repository allows squash merges only and deletes merged
+  head branches. Merge a stack in order: retarget the next PR to `main`, squash
+  it, then `git rebase --update-refs --onto origin/main <old tip of the merged
+  branch> <top branch>` and force-push the rest before the next merge.
+- CI follows stable Rust; a new stable release can add lints that fail CI's 
+  warning check.
+
 ## Finding your way through the game
 
 `scripts/explore.sh OUT "INPUT" FRAMES [FIRST [EVERY]]` takes screenshots
@@ -146,6 +208,7 @@ Add `[skip release]` to a commit message to skip it.
 | `SSX3_DEPTH_SYNC=0` | Light queries read the latest depth instead of the frame two back |
 | `SSX3_PACKETLESS_SKIP=Name,...` | Keep these draw functions generated |
 | `SSX3_CLIP_DEPTH=0` | The GPU programs' GS depth written per pixel by the fragment shader (exact to the GS's depth rules) instead of from the vertices (clip distances, unclipped depth; ~1.6 ms a frame faster at 1080p, a few pixels differ where surfaces meet). Without the device features the renderer uses the per-pixel path anyway |
+| `SSX3_GFX_KEYED=0` | No keyed pipelines: every draw takes the generic pipeline, whose fragment stage branches on the batch's uniforms. A keyed pipeline has that state compiled in and takes less GPU time; on Metal some of its pixels differ, mostly by one level, where a blend rounds a tie |
 
 ## Diagnostics
 

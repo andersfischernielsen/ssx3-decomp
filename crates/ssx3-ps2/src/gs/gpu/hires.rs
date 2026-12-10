@@ -95,6 +95,7 @@ fn texture(
             | wgpu::TextureUsages::TEXTURE_BINDING
             | extra,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
     .create_view(&Default::default())
 }

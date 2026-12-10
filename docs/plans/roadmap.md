@@ -23,6 +23,22 @@ Detailed status of the native work: `native-rendering.md` (N1-N6).
 Runtime and kernel: `single-loop.md`; review and layout history: `port-architecture.md`.
 Open issues: `../investigation/limitations.md`.
 
+## Standing decisions
+
+- **As much hand-written native Rust as possible**, for performance. 
+  A register-level port does not count as native: the VU0 library with
+  emulated VF/VI/ACC/flags is not what "VU0 in native Rust" means; VU0 call sites become
+  typed functions on game data with the same arithmetic.
+- **PS2 floats stay exact** where the game's state depends on them.
+- **VU1 microcode does not matter**: it lives only in the reference build.
+- **wgpu** is the graphics API (no direct Metal, Vulkan or OpenGL backends).
+- **No new art** (models, normal maps, materials). Where the native lighting and the
+  artists' bake disagree, realistic sun lighting wins; the bake's tone is matched.
+- **This repository is for computers** (desktop and the browser); other platforms are
+  front ends in their own repositories (`../frontends.md`).
+- **Plugins are generic**: SSX Tricky now, On Tour later and community maps without a
+  disc, in Rust only (`plugins.md`).
+
 ## Phase 1: full static recompilation, playable natively ✅
 
 Everything the game executes is statically translated (EE: 13,306 functions, mostly structured Rust, no runtime decode; VU microprograms; the IOP sound, pad and memory-card modules) and the game is playable at full speed: boot, movies, menus, memory-card save/load, every course and mode scripted in `tools/scenarios.py`. 
@@ -115,11 +131,20 @@ own design:
 Done when a release build contains no generated EE code and no register-file
 CPU, and the reference job (if kept) is the only user of `generated/`.
 
-## Optional: browser (WebAssembly) 🟡
+## Native temporal upscaling ⬜
 
-The browser front end (its own repository, [`../frontends.md`](../frontends.md)): the game in a Web Worker (the game's threads are jobs on one stack: no JSPI needed), the disc image read with `FileReaderSync`, `ssx3-gfx` drawing with WebGPU. 
+Target MetalFX Temporal on macOS, DLSS 4.5 Super Resolution on Windows and
+Linux (RTX/Vulkan), and FSR 4.1.2 on supported Windows GPUs. Native Linux
+FSR 4 is contingent on a verified, redistributable runtime. Keep native
+resolution as the default; frame generation and browser support are out of
+scope.
 
-Lowest-priority target: avoid new blocking GPU readbacks.
+Split scene and HUD resolution, then build shared depth, motion-vector, and
+jitter inputs while validating GPU interop on each platform. Done when the
+active scaler and its fallback are verified on real hardware, with GPU
+timings and race captures checked for ghosting and HUD sharpness. See
+[Native temporal upscaling](../investigation/native-upscaling.md) for the
+backend matrix, renderer changes, and acceptance checks.
 
 ## Performance ⬜
 
@@ -136,10 +161,6 @@ Profile of the game thread after the single-loop rework (2026-12-01, `SSX3_EVENT
 | Per-frame allocations (`RibbonInput::verts_join`, `draw_model`, `bone_batch`) | about 2% | Reusable buffers. |
 
 Rules: every change stays RAM-identical under the gate (or is a pure data-layout change on the render side); profile again after each item.
-
-## Final task ⬜
-
-- Light glows/flares must be occluded by geometry: `../investigation/flare-occlusion.md`. Parked on 2026-10-15, but explicitly required. Confirm against PCSX2.
 
 ## What is PS2-shaped today ⬜
 
