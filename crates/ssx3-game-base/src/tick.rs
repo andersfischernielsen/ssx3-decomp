@@ -170,6 +170,12 @@ pub const PER_TICK: &[(u32, u32, PerTick)] = &[
     (0x0049_b7d4, 0x3f7a_e148, PerTick::Decay),
     (0x0049_b7d8, 0x3f74_bc6a, PerTick::Decay),
     (0x0049_b7dc, 0x3f7a_740e, PerTick::Decay),
+    // RiderGroundState_Exit (0x13f410): the take-off rate cache for three
+    // rider slews, consumed once per tick by Rider_UpdateSlewedParams:
+    // +0x2c0 (spine twist, +0x2bc) and +0x20c (board roll, +0x208) from
+    // 0x49c148, +0x2cc (knee offset, +0x2c8) from 0x49c14c.
+    (0x0049_c148, 0x3d4c_ccce, PerTick::Step),
+    (0x0049_c14c, 0x3fd5_5556, PerTick::Step),
     // RiderGroundState_Update (0x13d818): the ground wobble's phase advances
     // speed * 2.65 per tick.
     (0x0049_c13c, 0x4029_999a, PerTick::Step),

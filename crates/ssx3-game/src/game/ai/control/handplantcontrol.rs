@@ -22117,6 +22117,98 @@ pub(crate) mod tests {
         }
     }
 
+    // Take-off slew triples cached by RiderGroundState_Exit (values;
+    // rate is +4, target +8).
+    const TWIST: u32 = 0x2bc;
+    const KNEE: u32 = 0x2c8;
+    const ROLL: u32 = 0x208;
+    // Pool words, addressed the way the binary does (gp-0x6fa8/0x6fa4).
+    const POOL_148: u32 = GAME_GP.wrapping_sub(0x6fa8);
+    const POOL_14C: u32 = GAME_GP.wrapping_sub(0x6fa4);
+
+    /// The two pool words straight from the executable image
+    /// (`orig/SLUS_207.72`, file offset = address - 0xFF000: 0x49c148
+    /// holds 0x3d4cccce, 0x49c14c holds 0x3fd55556).
+    fn image_pool_words() -> (u32, u32) {
+        const IMG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
+        const OFF_148: usize = 0x49c148 - 0xFF000;
+        const OFF_14C: usize = 0x49c14c - 0xFF000;
+        let d = std::fs::read(IMG).expect("orig/SLUS_207.72");
+        let w = |off: usize| u32::from_le_bytes([d[off], d[off + 1], d[off + 2], d[off + 3]]);
+        (w(OFF_148), w(OFF_14C))
+    }
+
+    /// Fixture + image-seeded pool + the real `patch_per_tick` + Exit.
+    fn exit_with_patched_pool(hz: u32) -> Box<Cpu> {
+        use crate::tick;
+        let mut c = crate::difftest::fresh();
+        let _ = ground_enter_exit_fixture(&mut c, 3, 10_000, u32::MAX);
+        // Seed after the fixture, which randomizes these entries.
+        let (w148, w14c) = image_pool_words();
+        c.bus.write32(POOL_148, w148);
+        c.bus.write32(POOL_14C, w14c);
+        tick::patch_per_tick(&mut c, hz);
+        tick::set_for_test(&mut c, hz);
+        rider_ground_state_exit(&mut c);
+        c
+    }
+
+    /// `RiderGroundState_Exit` caches the take-off slew rates scaled to
+    /// the tick rate: exact stock bits at 60 Hz, halved at 120,
+    /// quartered at 240.
+    #[test]
+    fn rider_ground_state_exit_caches_scaled_rates() {
+        use crate::tick;
+        // Stock words from the image: the executable's 0.05 is
+        // 0x3d4cccce, one ULP above Rust's `0.05f32` (0x3d4ccccd).
+        // The runtime guard compares exact bits, so the table must carry
+        // the image word, not the rounded literal.
+        let (stock148, stock14c) = image_pool_words();
+        assert_eq!(stock148, 0x3d4c_ccce, "image word 0x49c148");
+        assert_eq!(stock14c, 0x3fd5_5556, "image word 0x49c14c");
+        // Independently expected scaled words (stock / (hz/60); the
+        // divisor is a power of two, so these are exact).
+        let want = [
+            (60u32, 0x3d4c_ccce, 0x3fd5_5556),
+            (120, 0x3ccc_ccce, 0x3f55_5556),
+            (240, 0x3c4c_ccce, 0x3ed5_5556),
+        ];
+        for (hz, w148, w14c) in want {
+            let mut c = exit_with_patched_pool(hz);
+            // Runtime behavior first: what Exit actually cached.
+            assert_eq!(
+                c.bus.read32(GSE_RIDER + TWIST + 4),
+                w148,
+                "{hz} Hz twist rate"
+            );
+            assert_eq!(
+                c.bus.read32(GSE_RIDER + ROLL + 4),
+                w148,
+                "{hz} Hz roll rate"
+            );
+            assert_eq!(
+                c.bus.read32(GSE_RIDER + KNEE + 4),
+                w14c,
+                "{hz} Hz knee rate"
+            );
+            // Then the table/image agreement behind it.
+            assert_eq!(tick::per_tick_at(hz, 0x0049_c148, stock148), w148);
+            assert_eq!(tick::per_tick_at(hz, 0x0049_c14c, stock14c), w14c);
+        }
+    }
+
+    /// Exit's cache plus one 60 Hz frame of slewing ends equal at every
+    /// rate. The knee's step is larger than the helper's starts, so its
+    /// rate is covered by the cached bits above.
+    #[test]
+    fn rider_ground_state_exit_slew_follows_the_rate() {
+        for triple in [TWIST, ROLL] {
+            crate::tick::assert_slew_follows_the_rate(GSE_RIDER + triple, &|hz| {
+                exit_with_patched_pool(hz)
+            });
+        }
+    }
+
     #[test]
     fn rider_init_data_matches() {
         check(
