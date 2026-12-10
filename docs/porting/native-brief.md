@@ -267,3 +267,9 @@ kernel services the function no longer uses, and anything uncertain.
   ABI; a synthetic address has no body for the argument audit. Keep the existing
   supplied-argument journals when correcting targets, and prove ignored arguments
   against the old callee and Ghidra rather than shrinking the journal.
+  The same vtable family is not enough: `Read` is not an implementation of the
+  `Write` slot, even when their argument layouts match.
+- **Fallback calls do not inherit a made-up register contract.** A preceding callee can
+  clobber caller-saved arguments. Prove what the actual fallback implementations read
+  and exercise those clobbers in the fixture; do not carry stale registers as native
+  state just to satisfy an over-specified fake.

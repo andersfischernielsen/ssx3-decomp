@@ -1023,6 +1023,10 @@ mod tests {
     const SCRIPT: u32 = DATA + 0x10f40;
     const RESULT: u32 = DATA + 0x10ff0;
     const JOURNAL: u32 = DATA + 0x11000;
+    /// The real-consumer tests: the velocity pointers the beings answer (16 whole registers)
+    /// and the registers the original caller hands back (`snapshot`).
+    const VELOCITIES: u32 = DATA + 0x10e80;
+    const SNAPSHOT: u32 = DATA + 0x10c00;
     /// Fixture data (all 16-aligned): the riders, the v-tables (the stream's, the riders', the
     /// boost's and the modifier's), the stream, the object under test, the constructor's
     /// parameters, the world, the tick-rate object, the owner and its block, the quads.
@@ -1128,6 +1132,9 @@ mod tests {
     fn journal(c: &mut Cpu, tag: u64, regs: &[u64]) -> (u32, u32) {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
+        if c.state::<ChildMode>().ran {
+            reached(1);
+        }
         let at = JOURNAL + 0x40 * (n % 32);
         put64(c, at, tag);
         for (i, v) in regs.iter().enumerate() {
@@ -1144,6 +1151,113 @@ mod tests {
     fn answer(c: &mut Cpu, v: u64) {
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
+    }
+
+    /// What the `applyBoost` call of a boost caller (`Boost_Update`, `BoostModifier_v02`) runs in
+    /// the real-consumer tests: the scripted fake (every other test), the original child, or
+    /// world23's native one. Kept in the machine's typed state: no guest word differs between
+    /// the two runs.
+    #[derive(Default, Clone, Copy, PartialEq)]
+    enum Child {
+        #[default]
+        Scripted,
+        Original,
+        Native,
+    }
+
+    #[derive(Default)]
+    struct ChildMode {
+        child: Child,
+        /// The word whose sign every `applyBoost` a being gets flips (the caller's factor: the
+        /// next rider takes the other of `applyBoost` and `applyDrag`); zero for none.
+        flip_at: u32,
+        /// A child or a real `applyDrag` has returned: the calls after it are the tail.
+        ran: bool,
+    }
+
+    thread_local! {
+        /// Native children run, journaled calls made after a child or drag returned, real
+        /// `applyDrag` runs (of this thread's test).
+        static REACHED: std::cell::Cell<[u32; 3]> = const { std::cell::Cell::new([0; 3]) };
+    }
+
+    fn reached(which: usize) {
+        REACHED.with(|r| {
+            let mut v = r.get();
+            v[which] += 1;
+            r.set(v);
+        });
+    }
+
+    /// The native replacement world23 installed at `address`, from its public table.
+    fn world23_child(address: u32) -> GuestFn {
+        crate::worldsphtree_23::TYPED
+            .iter()
+            .find(|entry| entry.0 == address)
+            .map(|entry| entry.1)
+            .expect("world23 replaces the child")
+    }
+
+    /// The `applyBoost` child of a boost caller: the scripted answer of call `n`, or the body the
+    /// mode selects (`original`, or world23's at `native`) with the caller-saved registers it
+    /// left replaced by what any callee may leave (the same for both: `clobber`), `v0` the
+    /// scripted answer. The callee-saved registers, the FPU, the vector unit and RAM are the
+    /// child's own.
+    fn child_body(c: &mut Cpu, n: u32, original: fn(&mut Cpu), native: u32) -> u64 {
+        let mode = c.state::<ChildMode>().child;
+        let body: fn(&mut Cpu) = match mode {
+            Child::Scripted => return scripted(c, n),
+            Child::Original => original,
+            Child::Native => {
+                reached(0);
+                world23_child(native)
+            }
+        };
+        body(c);
+        c.state::<ChildMode>().ran = true;
+        clobber(c, n);
+        scripted(c, n)
+    }
+
+    /// The caller-saved integer registers (but `v0`) after a call: a function of the call number
+    /// alone. A child's own leftovers (stale arguments, temporaries) are not a contract; the
+    /// callee-saved ones are.
+    fn clobber(c: &mut Cpu, n: u32) {
+        let h = fakes::mix(n as u64 ^ 0xc10b_be40_0000_0000);
+        let regs = [
+            AT, V1, A0, A1, A2, A3, T0, T1, T2, T3, T4, T5, T6, T7, T8, T9,
+        ];
+        for (i, reg) in regs.into_iter().enumerate() {
+            c.g[reg][0] = fakes::mix(h + i as u64);
+        }
+    }
+
+    /// The `applyDrag` method of a boost caller: scripted, or (when a child runs for real) the
+    /// original body, a real consumer of the vector state the child left.
+    fn drag_body(c: &mut Cpu, n: u32, original: fn(&mut Cpu)) -> u64 {
+        if c.state::<ChildMode>().child == Child::Scripted {
+            return scripted(c, n);
+        }
+        reached(2);
+        original(c);
+        c.state::<ChildMode>().ran = true;
+        c.g[V0][0]
+    }
+
+    /// The velocity a being answers in the real-consumer tests, a whole register.
+    fn velocity_answer(c: &mut Cpu, n: u32) -> u64 {
+        if c.state::<ChildMode>().child == Child::Scripted {
+            return scripted(c, n);
+        }
+        c.bus.read64(VELOCITIES + 8 * (n % 16))
+    }
+
+    fn flip_factor(c: &mut Cpu) {
+        let at = c.state::<ChildMode>().flip_at;
+        if at != 0 {
+            let v = c.bus.read32(at);
+            c.bus.write32(at, v ^ 0x8000_0000);
+        }
     }
 
     macro_rules! gated_fakes {
@@ -1221,7 +1335,7 @@ mod tests {
         };
         fake_rider_get_velocity s01 OVERRIDE_00140910 f_00140910__generated |c| {
             let n = method(c, RIDER_GET_VELOCITY, &[A0]);
-            scripted(c, n)
+            velocity_answer(c, n)
         };
         fake_rider_is_intersecting s00 OVERRIDE_00108C28 f_00108c28__generated |c| {
             let n = method(c, RIDER_IS_INTERSECTING, &[A0, A1]);
@@ -1232,6 +1346,7 @@ mod tests {
             let buffer = c.g[A1][0] as u32;
             let quad = c.bus.read128(buffer);
             c.bus.write128(CAPTURE + 0x10 * (n % 16), quad);
+            flip_factor(c);
             scripted(c, n)
         };
         fake_rider_is_computer s01 OVERRIDE_00140BC8 f_00140bc8__generated |c| {
@@ -1244,11 +1359,11 @@ mod tests {
         };
         fake_node_apply_boost s11 OVERRIDE_00341818 f_00341818__generated |c| {
             let n = method(c, NODE_APPLY_BOOST, &[A0, A1]);
-            scripted(c, n)
+            child_body(c, n, ssx3_ee::s11::f_00341818__generated, NODE_APPLY_BOOST)
         };
         fake_node_apply_drag s11 OVERRIDE_00341770 f_00341770__generated |c| {
             let n = method(c, NODE_APPLY_DRAG, &[A0, A1]);
-            scripted(c, n)
+            drag_body(c, n, ssx3_ee::s11::f_00341770__generated)
         };
         fake_node_start s12 OVERRIDE_00360AF0 f_00360af0__generated |c| {
             let n = method(c, NODE_START, &[A0]);
@@ -1261,11 +1376,11 @@ mod tests {
         };
         fake_modifier_apply_boost s11 OVERRIDE_00342A88 f_00342a88__generated |c| {
             let n = method(c, MODIFIER_APPLY_BOOST, &[A0, A1]);
-            scripted(c, n)
+            child_body(c, n, ssx3_ee::s11::f_00342a88__generated, MODIFIER_APPLY_BOOST)
         };
         fake_modifier_apply_drag s11 OVERRIDE_003429E0 f_003429e0__generated |c| {
             let n = method(c, MODIFIER_APPLY_DRAG, &[A0, A1]);
-            scripted(c, n)
+            drag_body(c, n, ssx3_ee::s11::f_003429e0__generated)
         };
         fake_modifier_start s12 OVERRIDE_003614C0 f_003614c0__generated |c| {
             let n = method(c, MODIFIER_START, &[A0]);
@@ -1919,5 +2034,179 @@ mod tests {
                 args64(c, &[this, stream]);
             },
         );
+    }
+
+    // --- The real consumers of the `applyBoost` children (world23). ----------------------------
+
+    /// The node's max speed (`cBoostNode`; the modifier keeps its mode there).
+    const B_MAX_SPEED: u32 = 0x30;
+
+    /// A float of the list, as bits (no edge cases: the fixtures' data are physical values).
+    fn plain(r: &mut Rng, of: &[f32]) -> u32 {
+        of[r.next_u32() as usize % of.len()].to_bits()
+    }
+
+    /// A direction quad at `at`, with no direction (x, y, z all zero) one time in four.
+    fn direction(c: &mut Cpu, r: &mut Rng, at: u32) {
+        let vals = [0.0f32, 1.0, -1.0, 0.5, 2.0, -0.25];
+        let mut q: [u32; 4] = std::array::from_fn(|_| plain(r, &vals));
+        if r.next_u32() % 4 == 0 {
+            q[..3].fill(0);
+        }
+        put_vec(c, at, q);
+    }
+
+    /// What both real-consumer fixtures share: the beings answer "intersecting" mostly, the
+    /// riders (none to four), the 16 velocity quads and the whole-register pointers the beings'
+    /// `getVelocity` returns, the `Q` register (the scramble leaves it), the factor at `this +
+    /// factor_at` flipping at every `applyBoost` a being gets, and the `applyBoost` and
+    /// `applyDrag` entries of the v-table `vt` without a `this` adjustment (the real ones have
+    /// none; the children read the object's fields).
+    fn consumer_world(c: &mut Cpu, r: &mut Rng, factor_at: u32, vt: u32, slots: [u32; 2]) {
+        let vals = [0.0f32, 1.0, -1.0, 0.5, 2.0, -0.25, 3.0];
+        for k in 0..16 {
+            let value = pick64(r, &[0, 1, 1, 1, 1, 2, !0]);
+            put64(c, SCRIPT + 8 * k, value);
+            let q: [u32; 4] = std::array::from_fn(|_| fpick(r, &vals));
+            put_vec(c, QUADS + 0x10 * k, q);
+            let lane = 4 * (r.next_u32() % 4);
+            let pointer = junk(r, QUADS + 0x10 * k + lane);
+            put64(c, VELOCITIES + 8 * k, pointer);
+        }
+        let riders = pick64(r, &[0, 1, 2, 2, 3, 4]);
+        put64(c, COUNT_WORD, riders);
+        for slot in slots {
+            put32(c, vt + slot, r.next_u32() << 16);
+        }
+        let q = r.next_u32();
+        c.bus.plat.write_ctrl(22, q);
+        c.state::<ChildMode>().flip_at = THIS + factor_at;
+    }
+
+    /// Run the original caller `caller` with its `applyBoost` child `child`, then store what it
+    /// must hand back whatever the child was: `v0`, the callee-saved registers and `sp`.
+    fn with_child(c: &mut Cpu, child: Child, caller: fn(&mut Cpu)) {
+        c.state::<ChildMode>().child = child;
+        caller(c);
+        let regs = [V0, S0, S1, S2, S3, S4, S5, S6, S7, FP, GP, SP, RA];
+        for (i, reg) in regs.iter().enumerate() {
+            let v = c.g[*reg][0];
+            put64(c, SNAPSHOT + 8 * i as u32, v);
+        }
+        for k in 0..12 {
+            let v = c.f[20 + k as usize];
+            put32(c, SNAPSHOT + 0x70 + 4 * k, v);
+        }
+    }
+
+    macro_rules! consumer_pair {
+        ($original:ident, $native:ident, $caller:expr) => {
+            fn $original(c: &mut Cpu) {
+                with_child(c, Child::Original, $caller)
+            }
+
+            fn $native(c: &mut Cpu) {
+                with_child(c, Child::Native, $caller)
+            }
+        };
+    }
+
+    consumer_pair!(
+        update_original_child,
+        update_native_child,
+        ssx3_ee::s11::f_003415d0__generated
+    );
+    consumer_pair!(
+        modifier_original_child,
+        modifier_native_child,
+        ssx3_ee::s11::f_00342880__generated
+    );
+
+    fn reset_reached() {
+        REACHED.with(|r| r.set([0; 3]));
+    }
+
+    /// The fixtures reached what the tests claim (with all seeds): native children ran, the
+    /// caller made calls after them, the real `applyDrag` ran between them.
+    fn assert_reached() {
+        if crate::difftest::seed_count(SEEDS) < SEEDS {
+            return;
+        }
+        let [native, tail, drag] = REACHED.with(|r| r.get());
+        assert!(native >= 30, "native children run: {native}");
+        assert!(tail >= native, "calls after a child: {tail}");
+        assert!(drag >= 5, "real applyDrag runs: {drag}");
+    }
+
+    // The old `Boost_Update` as the consumer of its `applyBoost` child 0x341818: the original
+    // child against world23's native one, the rest of the original caller (the next riders, the
+    // real `applyDrag` 0x341770 when the factor turns negative between them, `getRiderCount`,
+    // the end hook, expire) running from the same seeded machine: random `VF`/`ACC`/`Q`/FPU/FCC,
+    // the factor flipped by every rider's `applyBoost`, beings answering with velocity quads
+    // (direction none or not, kinds 0..3 so type 2 too). Compared: every call and its arguments
+    // (the child's calls to the being included), the quads the beings were given, the caller's
+    // object, the journal, and the registers the caller hands back (`snapshot`). The callers
+    // above `Boost_Update` (`ProcessList_UpdatePriority`) are not run.
+    #[test]
+    fn boost_update_real_child_tail() {
+        reset_reached();
+        run(
+            update_original_child,
+            update_native_child,
+            0x0034_15d0,
+            &|c, r| {
+                fill(c, r, THIS, 0x40);
+                put32(c, THIS + B_VTABLE, BOOST_VT);
+                let kind = pick(r, &[0, 0, 1, 2, 2, 3, 0xffff_ffff]);
+                put32(c, THIS + B_KIND, kind);
+                let count = pick(r, &[0xffff_ffff, 0, 0, 1, 1, 2, 3]);
+                put32(c, THIS + B_COUNT, count);
+                let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
+                put32(c, THIS + B_RECORD, record);
+                direction(c, r, THIS + B_DATA);
+                let speed = plain(r, &[0.0, 1.0, 2.0, 5.0, -1.0, 0.5]);
+                put32(c, THIS + B_MAX_SPEED, speed);
+                let factor = plain(r, &[-1.0, -0.5, 0.0, 0.25, 0.5, 1.0, 1.0, 2.0]);
+                put32(c, THIS + B_FACTOR, factor);
+                mutation(c, r, &[0, 1, 2, 3]);
+                let slots = [BOOST_APPLY_BOOST, BOOST_APPLY_DRAG];
+                consumer_world(c, r, B_FACTOR, BOOST_VT, slots);
+                args64(c, &[sx(THIS)]);
+            },
+        );
+        assert_reached();
+    }
+
+    // `BoostModifier_v02` as the consumer of its `applyBoost` child 0x342a88, as above (the
+    // direction at `this + 0x10`, the limit at `+ 0x20`, the gain, whose sign picks the method,
+    // at `+ 0x24`; the real `applyDrag` is 0x3429e0). The callers above it are not run.
+    #[test]
+    fn boost_modifier_v02_real_child_tail() {
+        reset_reached();
+        run(
+            modifier_original_child,
+            modifier_native_child,
+            0x0034_2880,
+            &|c, r| {
+                fill(c, r, THIS, 0x40);
+                put32(c, THIS + M_VTABLE, MODIFIER_VT);
+                let mode = pick(r, &[0, 1, 1, 1, 2, 0xffff_ffff]);
+                put32(c, THIS + M_MODE, mode);
+                let count = pick(r, &[0xffff_ffff, 0, 0, 1, 1, 2, 3]);
+                put32(c, THIS + M_COUNT, count);
+                let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
+                put32(c, THIS + M_RECORD, record);
+                direction(c, r, THIS + M_POS);
+                let limit = plain(r, &[0.0, 1.0, 2.0, 5.0, -1.0, 0.5]);
+                put32(c, THIS + M_SCALE, limit);
+                let gain = plain(r, &[-1.0, -0.5, 0.0, 0.25, 0.5, 1.0, 1.0, 2.0]);
+                put32(c, THIS + M_FACTOR, gain);
+                mutation(c, r, &[0, 1, 2]);
+                let slots = [MOD_APPLY_BOOST, MOD_APPLY_DRAG];
+                consumer_world(c, r, M_FACTOR, MODIFIER_VT, slots);
+                args64(c, &[sx(THIS)]);
+            },
+        );
+        assert_reached();
     }
 }
