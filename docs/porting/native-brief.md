@@ -214,3 +214,6 @@ kernel services the function no longer uses, and anything uncertain.
 - **State-entry dispatchers forward the previous state.** `RiderBase_EnterMainState` passes
   `a1` through to the air and wipeout states. A fixture with `a1 = 0` hides its loss; exercise
   zero, 5 and other previous states, and have those states' fakes record the argument.
+- **An animation getter's virtual query still takes the animation id.**
+  `AnimController_GetCurrentAnimLength` forwards `a1` to the slot-4 query. Make a fake query
+  record the id; a fixed answer alone hides its loss even when callers pass the id correctly.
