@@ -2187,6 +2187,7 @@ dependencies = [
  "ssx3-game-base",
  "ssx3-game-camera",
  "ssx3-game-input",
+ "ssx3-game-intersect",
  "ssx3-game-lib",
  "ssx3-game-luno",
  "ssx3-game-mem",
@@ -2249,6 +2250,17 @@ dependencies = [
 
 [[package]]
 name = "ssx3-game-input"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
+]
+
+[[package]]
+name = "ssx3-game-intersect"
 version = "0.1.0"
 dependencies = [
  "ssx3-core",
