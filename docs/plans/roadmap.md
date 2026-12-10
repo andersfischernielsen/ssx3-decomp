@@ -180,6 +180,9 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    replaced bodies and their dead helpers; two memory-card helpers, `memcpy` and `strlen`
    now use typed locals in `ssx3-game-lib`. Eleven old library bodies remain conservatively
    rooted by cross-module or test references; the two EH fragments still need caller-chain work.
+   Intersection has 132 original entries and 24 inspected object helpers typed so far;
+   42 original entries and final old-body cleanup remain. The single-bone matrix helper
+   uses typed math with its live register/VU compatibility outputs confined to the adapter.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game

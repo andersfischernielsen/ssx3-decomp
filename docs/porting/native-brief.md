@@ -262,3 +262,8 @@ kernel services the function no longer uses, and anything uncertain.
   VF/ACC/VI leftovers are dead. Check the installed consumers, trace live lanes in
   remaining macro code, and compare old/native builds followed by real consumers from
   the same randomized state. Preserve lanes the actual caller does not reload.
+- **Virtual fakes need the real interface.** Use gated override-slot fakes at actual
+  implementations of the same vtable slot. An arbitrary real address can have another
+  ABI; a synthetic address has no body for the argument audit. Keep the existing
+  supplied-argument journals when correcting targets, and prove ignored arguments
+  against the old callee and Ghidra rather than shrinking the journal.

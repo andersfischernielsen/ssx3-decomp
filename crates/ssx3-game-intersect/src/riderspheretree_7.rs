@@ -9,7 +9,8 @@
 //! The trees, hulls, meshes, collider objects and hit records stay in guest RAM where the
 //! register-level code still reads them, through the named offsets below. The callees that are
 //! still register-level (`RiderSphereTree_Assign` and `_Scale`, the tree's triangle and box
-//! collisions, the collider's triangle, swept and box tests through its vtable, `EA_MemCopy`,
+//! collisions, the collider's `IsTriInt`, `Is2SidedTriInt` and `IsInBoxTransformed` through its
+//! vtable, `EA_MemCopy`,
 //! `EA_MemSet`, the allocator) are called by address with the registers the old bodies set for
 //! them: the whole 64-bit registers they got (`call64`), `t0`..`t3` and `f12` where the callee
 //! takes them.
@@ -121,12 +122,13 @@ const HIT_F70: u32 = 0x70;
 /// The size of a hit record.
 const HIT_SHIFT: u32 = 7;
 /// The collider object: the "use the normal" flag, the direction quad and the vtable pointer;
-/// the vtable's `{ short delta; fn }` entries of the triangle, swept and box tests.
+/// the vtable's `{ short delta; fn }` entries of `IsTriInt`, `Is2SidedTriInt` and
+/// `IsInBoxTransformed` (slots 4, 5 and 9 of `cWorldIntersectType`).
 const CO_USE_NORMAL: u32 = 0x8;
 const CO_DIR: u32 = 0x10;
 const CO_VTABLE: u32 = 0x50;
 const VT_TRI: u32 = 0x20;
-const VT_SWEPT: u32 = 0x28;
+const VT_TRI_2SIDED: u32 = 0x28;
 const VT_BOX: u32 = 0x48;
 /// The leaf mesh: the triangle count (a halfword), the index bytes, the boxes (0x18 bytes, the
 /// maximum corner at +0xc), the vertices and the normals (16 bytes each).
@@ -620,7 +622,8 @@ fn faces_away(c: &mut Cpu, this: u32, mesh: u32, tri: u32, limit: u32) -> (bool,
     (limit.lt(fp(vdot(normal, dir))), normal_at)
 }
 
-/// The collider's triangle (or swept) test, through its vtable, on triangle `tri` of the mesh:
+/// The collider's triangle test (`IsTriInt`, or `Is2SidedTriInt`), through its vtable, on
+/// triangle `tri` of the mesh:
 /// the three vertices from the index bytes, the normal, and the scratch buffer for the contact
 /// point, the hit normal and the depth.
 fn leaf_hit(
@@ -630,7 +633,7 @@ fn leaf_hit(
     mesh: u32,
     tri: u32,
     normal_at: u32,
-    swept: bool,
+    two_sided: bool,
 ) -> R<bool> {
     let indices = tri
         .wrapping_mul(3)
@@ -642,7 +645,7 @@ fn leaf_hit(
         *v = verts.wrapping_add(index << 4);
     }
     let vtable = rd32(c, this.wrapping_add(CO_VTABLE));
-    let entry = vtable.wrapping_add(if swept { VT_SWEPT } else { VT_TRI });
+    let entry = vtable.wrapping_add(if two_sided { VT_TRI_2SIDED } else { VT_TRI });
     let delta = c.lh(entry) as u32;
     let f = rd32(c, entry.wrapping_add(4));
     let hit = call64(
@@ -714,7 +717,7 @@ fn record_boxed(c: &mut Cpu, out: u32, buf: u32, tri: u32) {
     wr32(c, out.wrapping_add(HIT_F54), 0);
 }
 
-/// `Collide_MeshLeafTriangles(this, mesh, swept, out)` (0x32c0f8): the collider against every
+/// `Collide_MeshLeafTriangles(this, mesh, two_sided, out)` (0x32c0f8): the collider against every
 /// triangle of a leaf mesh, a hit record per hit (the number of hits is returned). Triangles
 /// whose normal faces away are skipped; a mesh of ten triangles or fewer is walked triangle
 /// by triangle (the triangle count re-read after every record), a larger one box by box,
@@ -723,11 +726,11 @@ pub fn collide_mesh_leaf_triangles(
     c: &mut Cpu,
     this: u32,
     mesh: u32,
-    swept: u32,
+    two_sided: u32,
     out: u32,
 ) -> R<u32> {
     framed(c, 0xe0, |c, buf| {
-        let swept = swept != 0;
+        let two_sided = two_sided != 0;
         let count = c.lhu(mesh.wrapping_add(LM_NUM_TRIS)) as u32;
         let mut hits = 0u32;
         if count < SMALL_MESH {
@@ -738,7 +741,7 @@ pub fn collide_mesh_leaf_triangles(
             let mut tri = 0u32;
             loop {
                 let (skip, normal_at) = faces_away(c, this, mesh, tri, LIT_LIMIT_SMALL);
-                if !skip && leaf_hit(c, buf, this, mesh, tri, normal_at, swept)? {
+                if !skip && leaf_hit(c, buf, this, mesh, tri, normal_at, two_sided)? {
                     record_small(c, out, buf, tri);
                     hits += 1;
                     out = out.wrapping_add(1 << HIT_SHIFT);
@@ -767,7 +770,7 @@ pub fn collide_mesh_leaf_triangles(
                 let end = (c.lhu(mesh.wrapping_add(LM_NUM_TRIS)) as u32).min(first + TRIS_PER_BOX);
                 for tri in first..end {
                     let (skip, normal_at) = faces_away(c, this, mesh, tri, LIT_LIMIT_BOXED);
-                    if !skip && leaf_hit(c, buf, this, mesh, tri, normal_at, swept)? {
+                    if !skip && leaf_hit(c, buf, this, mesh, tri, normal_at, two_sided)? {
                         let record = out.wrapping_add(hits << HIT_SHIFT);
                         record_boxed(c, record, buf, tri);
                         hits += 1;
@@ -1094,8 +1097,9 @@ mod tests {
         c.bus.read64(SCRIPT + 8 * (n % 16))
     }
 
-    /// The collider's triangle or swept test: the whole registers it is called with, then the
-    /// scripted contact point, normal and depth through `t1`, `t2` and `t3`.
+    /// The collider's `IsTriInt` / `Is2SidedTriInt` (`this, a, b, c, normal, ipos, inorm,
+    /// param`): the whole registers it is called with, then the scripted contact point, normal
+    /// and depth through `t1`, `t2` and `t3`.
     fn leaf_call(c: &mut Cpu, tag: u64) -> u64 {
         let (n, _) = log_regs(c, &ARG_REGS, tag);
         let q = quad_at(n);
@@ -1186,9 +1190,11 @@ mod tests {
             c.bus.write128(at, q);
             scripted(c, n)
         };
-        fake_leaf_triangle s10 OVERRIDE_00310120 f_00310120__generated |c| leaf_call(c, 8);
-        fake_leaf_swept s10 OVERRIDE_00310458 f_00310458__generated |c| leaf_call(c, 9);
-        fake_leaf_box s10 OVERRIDE_00310530 f_00310530__generated |c| {
+        // The collider's virtuals: the entries of `cWorldSphTree_vtbl` (0x48E5F0) at slots 4, 5
+        // and 9, `CollSphereTree_CollideTriangle`, `_CollideTriangle2Sided` and `_OverlapsAABB`.
+        fake_leaf_triangle s11 OVERRIDE_00330788 f_00330788__generated |c| leaf_call(c, 8);
+        fake_leaf_two_sided s11 OVERRIDE_00330828 f_00330828__generated |c| leaf_call(c, 9);
+        fake_leaf_box s11 OVERRIDE_00330540 f_00330540__generated |c| {
             let (n, _) = log_regs(c, &[A0, A1, A2], 10);
             scripted(c, n)
         };
@@ -1760,9 +1766,9 @@ mod tests {
         put_vec(c, THIS + CO_DIR, dir);
         put32(c, THIS + CO_VTABLE, VTABLE);
         for (slot, f) in [
-            (VT_TRI, 0x0031_0120),
-            (VT_SWEPT, 0x0031_0458),
-            (VT_BOX, 0x0031_0530),
+            (VT_TRI, 0x0033_0788),
+            (VT_TRI_2SIDED, 0x0033_0828),
+            (VT_BOX, 0x0033_0540),
         ] {
             let delta = pick(r, &[0x10, 0x20, 0x30, 0xfff0, 0xffd0, 0x8010]);
             let upper = r.next_u32() & 0xffff_0000;
@@ -1788,7 +1794,7 @@ mod tests {
         }
         script(c, r);
         quads(c, r);
-        let swept = pick64(
+        let two_sided = pick64(
             r,
             &[
                 0,
@@ -1801,14 +1807,14 @@ mod tests {
         );
         let out = pick(r, outs);
         let (this, mesh, out) = (junk(r, THIS), junk(r, MESH), junk(r, out));
-        args64(c, &[this, mesh, swept, out]);
+        args64(c, &[this, mesh, two_sided, out]);
     }
 
     // Branches: no triangles; one to ten (triangle by triangle) and eleven to thirty (box by
     // box, ten triangles per box, the last box short); the collider not using the normal, or
     // using it (the dot product against both limits: culled, equal, kept; the normals include
-    // zeros); the swept test or the triangle test (whole `a2`: nonzero only in the upper half
-    // is not swept); the vtable's deltas (negative too) and callees; each callee answering
+    // zeros); `Is2SidedTriInt` or `IsTriInt` (whole `a2`: nonzero only in the upper half
+    // selects `IsTriInt`); the vtable's deltas (negative too) and callees; each callee answering
     // zero, nonzero in the low word, in the upper half only, or all ones (the answer is tested
     // whole); the box test missing or hitting; the hit records (every field, the positions and
     // normals from the callee's buffer) written for the hits in order.

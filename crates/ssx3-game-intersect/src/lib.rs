@@ -17,6 +17,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 pub mod aifwddiff;
 pub mod aifwddiff_2;
 pub mod aifwddiff_3;
+pub mod object_base;
+pub mod object_bounds;
 pub mod riderspheretree;
 pub mod riderspheretree_10;
 pub mod riderspheretree_11;
@@ -61,6 +63,8 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         aifwddiff::TYPED,
         aifwddiff_2::TYPED,
         aifwddiff_3::TYPED,
+        object_base::TYPED,
+        object_bounds::TYPED,
         riderspheretree::TYPED,
         riderspheretree_10::TYPED,
         riderspheretree_11::TYPED,
