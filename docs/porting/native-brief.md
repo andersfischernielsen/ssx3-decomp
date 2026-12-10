@@ -185,3 +185,26 @@ kernel services the function no longer uses, and anything uncertain.
 - **The oracle compares `f12` and `f13` only.** A callee that takes three or more floats
   (`cTransitionMan_Start(in, hold, out)`) needs `f14`.. set too, and its fake should record them
   into RAM; `ScriptList_Start` left `f14` stale and the event's fade from black ran for seconds.
+- **The old hand-written Rust can be wrong where the generated twin is right.** It dropped
+  delay-slot instructions (`RiderMetrix_UpdateTrickHUD` lost the `addiu a3, zero, 4` in the
+  delay slot of a `jal`, so `ShowHUDText` got a stale `a3`) and early `move aN, aM`
+  (`RiderBase_HandleSubStateInput` starts with `move a2, a0`). Take every argument register from
+  the generated twin or the disassembly.
+- **`f12` holds whatever the old body last put there**, not only explicit float arguments: a
+  length moved from VU0 `Q` through `cfc2`/`mtc1` for a compare (`Rider_UpdateSkeleton`), the
+  `f0` of a previous callee copied with `mov.s` (`Rider_AddBoost` takes its amount that way), or
+  `-1.0` left from a `PlayAnim`. Set `c.f[12]` at the same points.
+- **Read-only data is zero in the test machine.** Jump tables, `.lit4`/`.sdata` constants and
+  `.bss` vectors the old body reads must come from `difftest::elf_image(c)` or be written by the
+  fixture; otherwise the old side jumps to pc 0 or computes with 0.0 (`ComputerActorRider_ScorePathBranch`
+  with pi = 0) and the typed side, which embeds the real constants, looks wrong.
+- **A fake records only the registers its callee reads.** Recording a stale `a2`/`a3` makes the
+  two sides differ in RAM although the calls are equivalent; so does a fake whose answer hashes a
+  register the callee does not take (`AsyncFile_Load` in `Rider_LoadStep`'s test).
+- **Store `v0`/`f0` for the oracle only when the function returns one**, and a tail call that
+  passes the callee's answer through keeps all 64 bits of `v0` (do not `set_ret` a `u32`).
+- **Fake every callee that can run away on random data.** A real generated body looping on a
+  fixture word exceeds the cycle budget ("runaway on test data").
+- **Skip ranges in `boundary_mapped` are excluded before the RAM diff is counted**
+  (`difftest::ram_diff_skipping`): register spills deep in the stack by real callees can be
+  skipped with a range below the compared window.
