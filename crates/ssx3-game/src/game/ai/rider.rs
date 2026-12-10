@@ -30133,6 +30133,102 @@ pub(crate) mod tests {
         );
     }
 
+    /// `Rider_ApplyWindForce` (0x125970) relaxes the along-wind velocity
+    /// toward the wind speed by the taken share `k = 0.015` per tick
+    /// (`PerTick::Share` rescales it to the same share per 60 Hz frame):
+    /// one 60 Hz frame of updates ends on the same velocity at every rate.
+    #[test]
+    fn wind_push_follows_the_rate() {
+        fn cell(hz: u32, vx0: f32) -> Vec<f32> {
+            let mut c = crate::difftest::fresh();
+            machine(&mut c, 7, 0x125970, 0);
+            crate::tick::set_for_test(&mut c, hz);
+            wf(&mut c, -0x7878, 1388.888_9);
+            wf(&mut c, -0x7874, 27.777_779);
+            wf(&mut c, -0x7870, 277.777_77);
+            wf(&mut c, -0x786c, 0.017_453_293);
+            wf(&mut c, -0x7868, 81.487_33);
+            wf(&mut c, -0x7864, 0.015_000_001);
+            crate::tick::patch_per_tick(&mut c, hz);
+            // Wind along +X at weather angle 0: idx 0 -> dir_y, idx 0x80 -> dir_x.
+            const DIR_TABLE: u32 = 0x0050_4fb8;
+            const DIR_LEN: u32 = 0x280;
+            const DIR_QTR: u32 = 0x80;
+            for i in 0..DIR_LEN {
+                c.bus.write32(DIR_TABLE + 4 * i, 0);
+            }
+            c.bus.write32(DIR_TABLE + 4 * DIR_QTR, 1.0f32.to_bits());
+            // Weather: 30 units at 0 deg (game speed 833.333 units/s).
+            let fv = OBJ + 0x100;
+            c.bus.write32(fv, 30.0f32.to_bits());
+            c.bus.write32(fv + 4, 0.0f32.to_bits());
+            c.bus.write32(fakes::LOG_RESULTS, fv);
+            c.bus.write32(fakes::LOG_RESULTS + 4, fv + 4);
+            let rider = RIDER;
+            c.g[ssx3_ee_rt::cpu::reg::A0][0] = rider as u64;
+            w(&mut c, rider + rider::IS_HUMAN, 1);
+            w(&mut c, rider + rider::AI_INDEX, 0);
+            put_vec(&mut c, rider + rider::VELOCITY, [vx0.to_bits(), 0, 0, 0]);
+            // Owner with main state 0 (ground): the AddVelocity tail skips
+            // the air-predictor prime.
+            let owner = OBJ + 0x200;
+            w(&mut c, rider + rider::HANDLER, owner);
+            const MAIN_OFF: u32 = 0xde0;
+            w(&mut c, owner + MAIN_OFF, 0);
+            // Slot 0x20 (AddVelocity): the delta backs out rider::BASE.
+            const ADDVEL_SLOT: u32 = 0x20;
+            c.bus
+                .write16(VT + ADDVEL_SLOT, (-(rider::BASE as i16)) as u16);
+            c.bus.write32(VT + 0x24, 0x0012_50a8);
+            w(&mut c, rider + rider::BASE, VT);
+            let mut frames = Vec::new();
+            for _ in 0..60 {
+                for _ in 0..hz / 60 {
+                    // Re-arm the two LOG_RESULTS weather fakes: fake()
+                    // indexes forced results by LOG_COUNT.
+                    c.bus.write32(fakes::LOG_COUNT, 0);
+                    // Re-arm the rider: an outrunning call leaves the
+                    // direction-table address in A0.
+                    c.g[ssx3_ee_rt::cpu::reg::A0][0] = rider as u64;
+                    rider_apply_wind_force(&mut c);
+                }
+                frames.push(f32::from_bits(c.bus.read32(rider + rider::VELOCITY)));
+            }
+            frames
+        }
+        // Below, half-way to, and past the wind speed (no push past it).
+        let mut rest60first = 0.0f32;
+        for vx0 in [0.0f32, 400.0, 2000.0] {
+            let got = [60u32, 120, 240].map(|hz| cell(hz, vx0));
+            if vx0 == 0.0 {
+                rest60first = got[0][0];
+            }
+            for i in 0..60 {
+                let end = [got[0][i], got[1][i], got[2][i]];
+                assert!(
+                    end.iter().all(|v| (v - end[0]).abs() < 0.05),
+                    "from {vx0} frame {i}: 60/120/240 end on {end:?}"
+                );
+                if vx0 == 2000.0 {
+                    for v in end {
+                        assert_eq!(
+                            v.to_bits(),
+                            2000.0f32.to_bits(),
+                            "outrun frame {i}: push past the wind"
+                        );
+                    }
+                }
+            }
+        }
+        // Independently specified: the first 60 Hz push from rest is
+        // k * wind = 0.015 * 833.333 ~= 12.5. A disabled push (or a
+        // fixture that never reaches the rider) fails here.
+        assert!(
+            (rest60first - 12.5).abs() < 0.05,
+            "first 60 Hz push from rest: {rest60first}, want ~12.5"
+        );
+    }
+
     #[test]
     fn rider_update_heading_and_audio_matches() {
         check(

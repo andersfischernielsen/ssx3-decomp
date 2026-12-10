@@ -400,10 +400,11 @@ Classified in `docs/plans/tick/t4-a..e.tsv` (e: the readers of the AI frame
 counter); about 85 were real. Fixed:
 
 - Single-site `.lit4` constants: `tick::PER_TICK` rewrites them for the rate
-  like the 1/60 entries (step `k*60/rate`, factor `k^(60/rate)`, affine
-  decay): boost drain (4x fast at 240 Hz), target-speed blend, impact decays,
-  ground wobble, tweak layer, spin/flip lean, rumble, wipeout meter, the
-  HUD's pulse/blink/fade/timer steps.
+  like the 1/60 entries (step `k*60/rate`, factor `k^(60/rate)`, taken
+  share `1-(1-k)^(60/rate)`, affine decay): boost drain (4x fast at 240 Hz),
+  target-speed blend, impact decays, ground wobble, tweak layer, spin/flip
+  lean, rumble, wipeout meter, wind push, the HUD's pulse/blink/fade/timer
+  steps.
 - Hand-written conversions: chase camera smoothing (target height, camera
   height, ground FOV, follow distance and its boost fall, pitch), anger glow
   ramp and pulse counters, board wake blends, air streamer ring/fade/scroll,
