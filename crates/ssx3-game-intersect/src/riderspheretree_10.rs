@@ -36,7 +36,7 @@
 //! arithmetic where its `mult`/`addiu`/`addu` have it. The other functions take their arguments
 //! as the low words callers always pass sign-extended.
 
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::{arg, arg64, farg, ret, set_fret, set_reg, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
@@ -259,8 +259,9 @@ pub fn vec3_neg_dot(c: &mut Cpu, a: u32, b: u32) -> FpuF32 {
 /// `ClosestPointOnSegment(out, a, b, p)` (0x330128): the point of the segment `a`..`b` nearest
 /// to `p`: `a` when the projection is at or before it, `b` when at or past the segment length,
 /// `a + dir * t` between. `out` may alias an input (every input is read before it is written).
-/// Returns `out`.
-pub fn closest_point_on_segment(c: &mut Cpu, out: u32, a: u32, b: u32, p: u32) -> u32 {
+/// Returns `out` as it came: the old body answers `move v0, a0`, the whole register, while only
+/// its low word addresses memory.
+pub fn closest_point_on_segment(c: &mut Cpu, out: u64, a: u32, b: u32, p: u32) -> u64 {
     let qp = rdq(c, p);
     let qa = rdq(c, a);
     let to_p = vsub(qp, qa);
@@ -277,7 +278,7 @@ pub fn closest_point_on_segment(c: &mut Cpu, out: u32, a: u32, b: u32, p: u32) -
     } else {
         vadd(qa, vscale(dir, vu(t)))
     };
-    wrq(c, out, point);
+    wrq(c, out as u32, point);
     out
 }
 
@@ -490,8 +491,8 @@ fn a_vec3_neg_dot(c: &mut Cpu) {
 }
 
 fn a_closest_point_on_segment(c: &mut Cpu) {
-    let v = closest_point_on_segment(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
+    let v = closest_point_on_segment(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    set_reg(c, V0, v);
     ret(c);
 }
 
@@ -807,6 +808,18 @@ mod tests {
         };
     }
 
+    /// The same, storing all 64 bits of `v0` (at `RESULT` and `RESULT + 4`): for the functions
+    /// that hand a pointer argument back whole.
+    macro_rules! wrapped64 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0];
+                put64(c, RESULT, v);
+            }
+        };
+    }
+
     macro_rules! wrapped_f0 {
         ($name:ident, $f:expr) => {
             fn $name(c: &mut Cpu) {
@@ -887,13 +900,23 @@ mod tests {
         });
     }
 
-    wrapped!(old_closest, ssx3_ee::s11::f_00330128__generated);
-    wrapped!(typed_closest, a_closest_point_on_segment);
+    wrapped64!(old_closest, ssx3_ee::s11::f_00330128__generated);
+    wrapped64!(typed_closest, a_closest_point_on_segment);
+
+    /// A register holding the address `v` with an upper half that is canonical (0), a
+    /// noncanonical constant or random: only the low word addresses memory.
+    fn with_high(r: &mut Rng, v: u32) -> u64 {
+        let random = r.next_u32();
+        let hi = pick(r, &[0, 0x1234_5678, 0xffff_ffff, 0x8000_0000, random]);
+        ((hi as u64) << 32) | v as u64
+    }
 
     // Leaf. The projection of the point before the segment (`a`), at it (`a` again), inside
     // (`a + dir * t`), at or past the far end (`b`); a zero-length segment (`a == b`); random
-    // and edge lanes; the output a fresh quad or aliasing `a`, `b` or `p`. The returned
-    // pointer and the stored point are compared.
+    // and edge lanes; the output a fresh quad or aliasing `a`, `b` or `p`. All four address
+    // registers get canonical or noncanonical upper halves (only their low words address
+    // memory); the old body answers `a0` whole (`move v0, a0`), so all 64 bits of the answer
+    // are compared along with the stored point.
     #[test]
     fn closest_point_on_segment_boundary() {
         run(old_closest, typed_closest, 0x0033_0128, &|c, r| {
@@ -920,10 +943,10 @@ mod tests {
             put_vec(c, V_P, p);
             put_vec(c, V_OUT, [0x1111_1111; 4]);
             let out = pick(r, &[V_OUT, V_OUT, V_OUT, V_A, V_B, V_P]);
-            args(c, &[out, V_A, V_B, V_P]);
+            let regs = [out, V_A, V_B, V_P].map(|v| with_high(r, v));
+            args64(c, &regs);
         });
     }
-
     wrapped!(old_tree_node, ssx3_ee::s10::f_0032cbf8__generated);
     wrapped!(typed_tree_node, a_sphere_tree_collide_tree_node);
 

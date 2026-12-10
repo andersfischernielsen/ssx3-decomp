@@ -205,6 +205,8 @@ kernel services the function no longer uses, and anything uncertain.
   register the callee does not take (`AsyncFile_Load` in `Rider_LoadStep`'s test).
 - **Store `v0`/`f0` for the oracle only when the function returns one**, and a tail call that
   passes the callee's answer through keeps all 64 bits of `v0` (do not `set_ret` a `u32`).
+  Capture a whole-register pointer/handle result with `sd`, not `sw`, and seed its upper
+  words: a low-word-only fixture hid `ClosestPointOnSegment` truncating `move v0,a0`.
 - **Fake every callee that can run away on random data.** A real generated body looping on a
   fixture word exceeds the cycle budget ("runaway on test data").
 - **Skip ranges in `boundary_mapped` are excluded before the RAM diff is counted**
