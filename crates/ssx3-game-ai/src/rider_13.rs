@@ -1150,6 +1150,8 @@ mod tests {
                 let ft = [0u32, 0x8000_0000, 0x3f80_0000, 0xbf80_0000, r.f32(10.0)]
                     [(r.next_u32() % 5) as usize];
                 c.bus.write32(RIDER + FINISH_TIME, ft);
+                let at_bone = r.next_u32() % 2;
+                c.bus.write32(RIDER + PROBE_AT_BONE, at_bone);
             },
             fakes::kernel_map,
             &[],
