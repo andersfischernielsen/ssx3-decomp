@@ -133,6 +133,10 @@ games are:
     resolution) emptied the device: choppy sound. The window logs the gaps
     (`audio gaps ... lead ... ms`); `SSX3_AUDIO=null` is a silent device
     drained in real time for headless tests.
+  - Extras run at least half a tick of EE time apart (`MIN_EXTRA_GAP`).
+    One per fresh buffer with no spacing chained 2-8 ticks into one game
+    step (long steps on a slow device). Below half the lead the spacing
+    gives way, so a guest under half speed still feeds the device.
 - Replays, headless runs and the gate never use it (`SSX3_CATCHUP=1` turns
   catch-up on in `ssx3-headless` for tests, one VSync per frame; with `SSX3_SLOW_FRAME_MS` it simulates a
   slow host). This replaces the old `SSX3_HOST_CLOCK`, which skipped EE
