@@ -229,6 +229,9 @@ kernel services the function no longer uses, and anything uncertain.
 - **Keep fixture-only imports inside test modules.** A normal-library unused-import fix can
   remove imports that shared legacy fixtures still need; repair test compilation before
   applying compiler-guided fixture cleanup.
+- **Keep `#[cfg(test)]` separate from additional feature gates.** The production-code scanner
+  recognizes that exact attribute; use a second `#[cfg(feature = "ee-reference")]` on
+  boundary modules that need the generated oracle.
 - **Preserve observable 64-bit ABI values.** `GetHumanRider` tests the whole returned index
   for its sign before using the low word as an offset; `AI_UpdateRivals` compares the whole
   level with 4. Exercise noncanonical high words and record wide forwarded arguments in RAM.

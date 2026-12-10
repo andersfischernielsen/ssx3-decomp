@@ -1088,7 +1088,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002d_f920, a_spray_update, "cDynamicSprayFX_Update"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};

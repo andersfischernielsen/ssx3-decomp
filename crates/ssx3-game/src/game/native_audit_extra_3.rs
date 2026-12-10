@@ -618,7 +618,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002d_a1c0, a_avalanche_info, "Avalanche_GetProximityInfo"),
 ];
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
