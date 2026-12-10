@@ -208,3 +208,6 @@ kernel services the function no longer uses, and anything uncertain.
 - **Skip ranges in `boundary_mapped` are excluded before the RAM diff is counted**
   (`difftest::ram_diff_skipping`): register spills deep in the stack by real callees can be
   skipped with a range below the compared window.
+- **Argument-audit output paths must be absolute.** Cargo runs each test binary from its crate
+  directory; `SSX3_DIFF_ARGS_AUDIT=target/gate/...` can silently write nothing. Give the absolute
+  path and confirm the audit file exists before running `tools/argreads.py`.
