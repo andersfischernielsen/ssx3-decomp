@@ -193,19 +193,43 @@ const EDGE_X: Edge = Edge {
 /// One strip of the packet: grid offsets in vertex order, and whether it is
 /// a zipper (whose clip handlers save a mark at qw511.w).
 struct Strip {
-    offsets: Vec<u16>,
+    offsets: [u16; STRIP_MAX],
+    len: usize,
     /// Pairs before the leftover points (zippers).
     short: Option<usize>,
+}
+
+/// The longest strip: a zipper of 6 pairs and two more points.
+const STRIP_MAX: usize = 14;
+/// Points of a zipper's inner row.
+const ZIPPER_INNER: u16 = 6;
+
+impl Strip {
+    fn new(short: Option<usize>) -> Strip {
+        Strip {
+            offsets: [0; STRIP_MAX],
+            len: 0,
+            short,
+        }
+    }
+    fn push(&mut self, offset: u16) {
+        self.offsets[self.len] = offset;
+        self.len += 1;
+    }
+    fn offsets(&self) -> &[u16] {
+        &self.offsets[..self.len]
+    }
 }
 
 /// Interior strips: `count` two-row strips of columns 1-6 from `first`.
 fn interior(first: u16, count: u16) -> impl Iterator<Item = Strip> {
     (0..count).map(move |s| {
         let a = first + 8 * s;
-        Strip {
-            offsets: (0..12).map(|i| a + (i % 2) * 8 + i / 2).collect(),
-            short: None,
+        let mut strip = Strip::new(None);
+        for i in 0..12 {
+            strip.push(a + (i % 2) * 8 + i / 2);
         }
+        strip
     })
 }
 
@@ -213,41 +237,47 @@ fn interior(first: u16, count: u16) -> impl Iterator<Item = Strip> {
 /// alternating, then two more of the longer list if it is longer.
 fn zipper(e: &Edge, lods: Lods) -> Strip {
     let l = lods.0[e.lod];
-    let inner: Vec<u16> = (0..6).map(|k| e.inner + k * e.stride).collect();
-    let outer: Vec<u16> = (0..l).map(|k| e.outer + k * e.stride).collect();
-    let (long, short) = if 6 > l {
-        (inner, outer)
+    let (long, long_len, short, short_len) = if ZIPPER_INNER > l {
+        (e.inner, ZIPPER_INNER, e.outer, l)
     } else {
-        (outer, inner)
+        (e.outer, l, e.inner, ZIPPER_INNER)
     };
-    let mut offsets = Vec::new();
-    for k in 0..short.len() {
-        offsets.push(long[k]);
-        offsets.push(short[k]);
+    let at = |row: u16, len: u16, k: u16| {
+        assert!(k < len, "zipper point {k} of {len}");
+        row + k * e.stride
+    };
+    let mut strip = Strip::new(Some(short_len as usize));
+    for k in 0..short_len {
+        strip.push(at(long, long_len, k));
+        strip.push(at(short, short_len, k));
     }
-    if long.len() > short.len() {
-        offsets.push(long[short.len()]);
-        offsets.push(long[short.len() + 1]);
+    if long_len > short_len {
+        strip.push(at(long, long_len, short_len));
+        strip.push(at(long, long_len, short_len + 1));
     }
-    Strip {
-        offsets,
-        short: Some(short.len()),
-    }
+    strip
 }
 
 /// The two packets: (slot, NLOOP, strips).
 fn packets(lods: Lods) -> [(u16, u16, Vec<Strip>); 2] {
     let l = lods.0;
-    let mut a: Vec<Strip> = interior(0x09, 3).collect();
+    let mut a: Vec<Strip> = Vec::with_capacity(5);
+    a.extend(interior(0x09, 3));
     a.push(zipper(&EDGE_Z, lods));
     a.push(zipper(&EDGE_Y, lods));
-    let mut b: Vec<Strip> = interior(0x21, 2).collect();
+    let mut b: Vec<Strip> = Vec::with_capacity(4);
+    b.extend(interior(0x21, 2));
     b.push(zipper(&EDGE_W, lods));
     b.push(zipper(&EDGE_X, lods));
     [
         (PACKET_A, l[Z] + 0x30 + l[Y], a),
         (PACKET_B, l[W] + 0x24 + l[X], b),
     ]
+}
+
+/// Room for a draw's strips ([`gpu::Strips`]): the two packets' nine.
+fn strips_room() -> gpu::Strips {
+    gpu::Strips::with_capacity(2, 9, 9 * STRIP_MAX)
 }
 
 /// The mark a zipper clip handler saves at qw511.w for vertex `i`.
@@ -510,20 +540,15 @@ fn draw(m: &mut Mem, pos: u16, uv: u16, kick: &mut dyn FnMut(&[u128]), gpu: Gpu)
     let packets = packets(lods);
     if let Some(out) = gpu {
         // (The RGBA slots are the packets': the draws take the colour.)
-        let mut strips = gpu::Strips::default();
+        let mut strips = strips_room();
         for (slot, nloop, ss) in &packets {
             m.isw(*slot, 0, nloop | EOP);
             strips.packet(*slot);
             for s in ss {
-                let verts: Vec<Vertex> = s
-                    .offsets
-                    .iter()
-                    .map(|&o| Vertex {
-                        pos: pos.wrapping_add(o),
-                        uv: uv.wrapping_add(o),
-                    })
-                    .collect();
-                strips.strip(&verts);
+                strips.strip_from(s.offsets().iter().map(|&o| Vertex {
+                    pos: pos.wrapping_add(o),
+                    uv: uv.wrapping_add(o),
+                }));
             }
         }
         gpu::draw(m, &strips, colour, 0, 2, out);
@@ -549,7 +574,7 @@ fn draw(m: &mut Mem, pos: u16, uv: u16, kick: &mut dyn FnMut(&[u128]), gpu: Gpu)
         let mut out = slot + 1;
         for s in strips {
             let verts: Vec<Vertex> = s
-                .offsets
+                .offsets()
                 .iter()
                 .map(|&o| Vertex {
                     pos: pos.wrapping_add(o),
@@ -572,31 +597,23 @@ fn pass2_st(m: &mut Mem, top: u16, ret: u16, kick: &mut dyn FnMut(&[u128]), gpu:
     let uv2 = top.wrapping_add(UV2);
     border_uvs(m, uv2, lods.uv_steps(m));
     if let Some(out) = gpu {
-        let mut strips = gpu::Strips::default();
+        let mut strips = strips_room();
         for (slot, _, ss) in packets(lods) {
             strips.packet(slot);
             for s in &ss {
-                let verts: Vec<Vertex> = s
-                    .offsets
-                    .iter()
-                    .map(|&o| Vertex {
-                        pos: 0,
-                        uv: uv2.wrapping_add(o),
-                    })
-                    .collect();
-                strips.strip(&verts);
+                strips.strip_from(s.offsets().iter().map(|&o| Vertex {
+                    pos: 0,
+                    uv: uv2.wrapping_add(o),
+                }));
             }
         }
         gpu::rewrite_st(m, &strips, out);
         return;
     }
     for (slot, _, strips) in packets(lods) {
-        let addrs = strips.iter().flat_map(|s| {
-            s.offsets
-                .iter()
-                .map(|&o| uv2.wrapping_add(o))
-                .collect::<Vec<_>>()
-        });
+        let addrs = strips
+            .iter()
+            .flat_map(|s| s.offsets().iter().map(|&o| uv2.wrapping_add(o)));
         rewrite_st(m, slot + 1, addrs);
         kick(&m.gif_packet(slot));
     }
