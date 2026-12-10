@@ -42,9 +42,11 @@ is binding; the orchestrator adds lessons at the end after each cluster.
   keeps its address and layout: read and write it through named offsets (constants with the C++
   field name), not magic numbers. State only your code uses becomes a Rust value.
 - **Calls into code that is still register-level** go through `crate::call::gcall(c, addr, [args])`
-  (the unlisted argument registers are zeroed) and `gvcall(obj, vtoff, slot, args)` for gcc 2.9x
+  (unlisted a0-a3 are zeroed) and `gvcall(obj, vtoff, slot, args)` for gcc 2.9x
   vtable slots (`{i16 delta; i16; u32 fn}`, `this = obj + delta`). Eight register arguments
-  (a0-a3, t0-t3); the ninth is on the stack at the caller's `sp+0`. Check `Result` (`Unwound`
+  exist (a0-a3, t0-t3), but `gcall` currently sets only a0-a3: set consumed t0-t3 explicitly
+  in the call ABI helper, not by appending to its argument slice. The ninth is on the stack
+  at the caller's `sp+0`. Check `Result` (`Unwound`
   ends the function). Calls to functions already typed are direct Rust calls.
 - **Kernel services disappear.** A semaphore wait that polls becomes a poll hook or an `.await`
   point in a job (`Ctx::sleep`, `Ctx::yield_now`, `Hooks::poll_sema`); a mutex is its owner/depth
@@ -220,6 +222,9 @@ kernel services the function no longer uses, and anything uncertain.
 - **Guest calls can change the state you just read.** Keep guest pointer, stance, position
   and axis reads at their original points across calls. `Rider_Place` has a boundary fixture
   whose callees repoint the animation controller and change that state.
+- **Output stores can change the next input read without a call.** Newton refinement stores
+  `*u`, then reads `*v`, and reloads the segment and patch each step. Preserve that order;
+  test shared parameter words and parameters inside an input object before hoisting loads.
 - **A vtable chain has read ordering too.** The visibility box builder caches the table and
   reads the test's `this` delta before the builder call, but reads its function pointer after
   it. A fake that changes the delta, function and table catches unsafe hoisting or rereading.
@@ -240,6 +245,8 @@ kernel services the function no longer uses, and anything uncertain.
 - **Preserve observable 64-bit ABI values.** `GetHumanRider` tests the whole returned index
   for its sign before using the low word as an offset; `AI_UpdateRivals` compares the whole
   level with 4. Exercise noncanonical high words and record wide forwarded arguments in RAM.
+  A depth/level comparison can be signed 64-bit even when its next `addiu` or shift uses
+  only the low word; ordinary 32-bit callers do not justify narrowing the comparison.
 - **A full buffer can pass its end pointer to the next callee.** Pose evaluation's 64-track
   buffer is `0x1400` bytes inside a `0x1470`-byte ABI frame; keep that layout in the adapter
   so the full-buffer end pointer remains inside its scratch lifetime.
