@@ -972,7 +972,8 @@ pub struct Carry {
 struct Plan {
     /// Draw skeletons in emission order (payload/prelude empty).
     draws: Vec<Draw>,
-    /// Draw index ranges of the three layer ranges.
+    /// Draw index ranges of the three layer ranges: one after the other,
+    /// together every draw.
     ranges: [Range<usize>; 3],
     thresholds: [u32; 2],
     num_sorted: u32,

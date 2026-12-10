@@ -80,7 +80,7 @@ fn bone_batch(c: &mut Cpu, bones: u32, palette: u32, steps: &mut Vec<Step>) {
     let mut data = Vec::with_capacity(4 * n as usize);
     for i in 0..n {
         let b = r32(c, idx + 4 * i);
-        data.extend(qwords(c, bones.wrapping_add(b.wrapping_mul(0x40)), 4));
+        extend_qwords(&mut data, c, bones.wrapping_add(b.wrapping_mul(0x40)), 4);
     }
     steps.push(Step::Cycle(0x0101));
     steps.push(Step::Write {

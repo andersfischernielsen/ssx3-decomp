@@ -352,6 +352,11 @@ fn qwords(c: &mut Cpu, a: u32, n: u32) -> Vec<u128> {
     (0..n).map(|i| q(c, a + 16 * i)).collect()
 }
 
+/// [`qwords`] appended to `out`.
+fn extend_qwords(out: &mut Vec<u128>, c: &mut Cpu, a: u32, n: u32) {
+    out.extend((0..n).map(|i| q(c, a + 16 * i)));
+}
+
 /// Push the render state (`*curState` copied to the next slot, which
 /// becomes current).
 fn push_state(c: &mut Cpu, gm: u32) -> u32 {
@@ -460,7 +465,7 @@ fn ring_batches(c: &mut Cpu, e: u32, per: i32, batches: i32) -> Vec<RingBatch> {
 /// wrapped part from the start, the entry at `end`.
 fn ring_part(c: &mut Cpu, ring: u32, b: &RingBatch) -> Vec<u128> {
     let mut v = qwords(c, ring + 16 * b.i1 as u32, b.first.max(0) as u32);
-    v.extend(qwords(c, ring, b.wrap.max(0) as u32));
+    extend_qwords(&mut v, c, ring, b.wrap.max(0) as u32);
     v.push(q(c, ring + 16 * b.end as u32));
     v
 }
@@ -575,7 +580,7 @@ fn draw_trail_with(c: &mut Cpu, entry: u32, view_ret: u32) {
         .collect();
     data.push(0);
     data.push(q4([0x3f80_0000, 0x3f80_0000, 0, 0]));
-    data.extend(qwords(c, d, 5));
+    extend_qwords(&mut data, c, d, 5);
     vu_draw(c, gm, vec![(0, data)], entry);
     let st = r32(c, gm + gmf::CUR_STATE);
     state_word(c, st, 1, !3, 0);
@@ -624,8 +629,8 @@ pub fn draw_patch_fx(c: &mut Cpu) {
     }
     w32(c, bm + 0x43c, n as u32);
     let mut data = qwords(c, patch + 0x40, 16);
-    data.extend(qwords(c, bm + 0x3e0, 4));
-    data.extend(qwords(c, bm + 0x420, 2));
+    extend_qwords(&mut data, c, bm + 0x3e0, 4);
+    extend_qwords(&mut data, c, bm + 0x420, 2);
     let start = r32(c, cursor);
     w32(c, cursor, start + 0x10);
     record(
