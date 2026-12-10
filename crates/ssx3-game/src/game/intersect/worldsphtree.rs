@@ -43397,4 +43397,26 @@ pub(crate) mod tests {
             },
         );
     }
+
+    /// `Boost_v01`'s destructor against the generated body: the vtable word (+0xc) becomes the
+    /// base class's table whatever it held, then the object goes to `WorldObj_dtor`. A third of
+    /// the seeds unwind at the call.
+    #[test]
+    fn boost_v01_matches() {
+        crate::difftest::fakes::check_reaching(
+            ssx3_ee::s11::f_003415a8__generated,
+            oc436_boost_v01,
+            200,
+            &[0x0034_15c4],
+            &|c, seed| {
+                let mut r = crate::game::ai::rider::tests::oc436_machine(c, seed, 0x0034_15a8, 1);
+                let boost = DATA + 0x1000 + 4 * (r.next_u32() % 0x40);
+                for word in 0..8 {
+                    let held = r.next_u32();
+                    c.bus.write32(boost + 4 * word, held);
+                }
+                c.g[A0][0] = sx(boost);
+            },
+        );
+    }
 }

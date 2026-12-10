@@ -1454,4 +1454,20 @@ pub(crate) mod tests {
             },
         );
     }
+
+    /// `ModObj_RunScriptEvent19b8` against the generated body: the object and the two event
+    /// words (random registers) move down one argument for `WScriptMan_ObjTriggerHook`. A third
+    /// of the seeds unwind at the call.
+    #[test]
+    fn mod_obj_run_script_event_19b8_matches() {
+        crate::difftest::fakes::check_reaching(
+            ssx3_ee::s11::f_0034fe00__generated,
+            oc436_mod_obj_run_script_event_19b8,
+            200,
+            &[0x0034_fe18],
+            &|c, seed| {
+                crate::game::ai::rider::tests::oc436_machine(c, seed, 0x0034_fe00, 1);
+            },
+        );
+    }
 }
