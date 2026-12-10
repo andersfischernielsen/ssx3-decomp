@@ -42,6 +42,12 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
 - Long builds: wrap heavy commands in `caffeinate -s`. **One heavy process at a time** (a build, a test run or a game run), never two in parallel.
 - Test runs always log to a file (`cargo test ... > target/gate/<name>.log 2>&1`, never piped through `tail` or `grep` alone) and are watched with Monitor, not polled. Use `-- --test-threads=N` or `--nocapture` as needed.
 - No `sed -i` (macOS), no `timeout`; use python for edits in shell scripts.
+- Tools for the loop (in `tools/`, not the session scratchpad, which gets cleared):
+  - `tlimit.py SECONDS cmd...`: every game run and long build under a time limit (TIMEOUT is a failure).
+  - `mkarea.py CLUSTER AREA "DESC" BUDGET`: a new area crate with placeholder modules, registered in the workspace and `ssx3-game`, and the writer lists cut by MIPS byte budget.
+  - `native_runs.py OUTDIR [GATE_OUT]`: the nine events, the eight scenarios and the replay gate, one at a time.
+  - `bisect_typed.py CRATE [EVENT]`: which typed function of a crate makes a run halt (`SSX3_SKIP_TYPED` halving).
+  - `argreads.py ELF AUDIT`: for the dropped-argument audit (`SSX3_DIFF_ARGS_AUDIT`), whether each callee really reads the register the typed side did not pass (`READ`, `no`, `?` = check by hand); check every `READ` against the old body and Ghidra's parameter list.
 
 ### Orchestrator
 
@@ -58,12 +64,13 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
    - build the tests (`cargo test --profile game -p ssx3-game --lib --no-run`, log to a file); fix mechanical compile errors yourself (u32/u64, double borrow, `?` outside a `Flow` function, a `&mut Cpu` kept across an `.await`);
    - run the new boundary tests and the strict tests of the touched units (`SSX3_DIFF_STRICT=args cargo test --profile game -p ssx3-game --features ssx3-game/ee-reference --lib <unit>::`); send semantic failures back to the same writer with the failing output (in `"x vs y"` lines x is the old body);
    - a writer that cannot find the cause after one round, or a fixture that cannot be bounded: keep the old body installed, say so, and list the function as open. Never leave an override pointing at a function without a passing test.
+   - the dropped-argument audit: run the crate's tests with `SSX3_DIFF_ARGS_AUDIT=<file>`, then `tools/argreads.py orig/SLUS_207.72 <file>`; fix every real `READ` (check it against the old body and Ghidra's parameter list) and write the pairs left to check by hand to `docs/porting/<area>-dropped-args.tsv` (callee, name, register, scanner verdict, status).
 7. **Install and gate.** Repoint the override table entry to the typed function, `cargo build --profile game -p ssx3 --bins` (no warnings; CI denies them), then:
    - the nine events (`SSX3_EVENT=ARA1 BRA2 CRA3 DRA4 ERA5 ASS1 ABA1 BHP1 ABC1:6`, `target/game/ssx3-headless 1600`): no panic;
    - the eight scenarios (`tools/scenarios.py`: a race, a freestyle, an event at each peak, Conquer The Mountain, lodge, fresh card, monkey): no halt;
    - the replay gate `python3 tools/integrate_wave.py gate`: the replay finishes; the RAM differs from the baseline by design (native code charges no cycles, layouts change): keep the old baseline as `ds1-<step>.bin`, record the new one, say so in the PR;
    - the syscall counts of the cluster's construct dropped as planned (write the before and after into `docs/plans/single-loop.md`).
-8. **Delete.** When no register-level caller remains, delete the old body (and its generated-oracle test if the oracle no longer applies), the semaphore/thread/handler creation it needed, and the kernel service nothing calls any more (a call to a removed service halts with a message). `cargo fmt --all`, no warnings in `cargo test --profile game -p ssx3-game --lib --no-run` and `cargo build --profile game -p ssx3 --bins`.
+8. **Delete.** First resolve the open pairs in `docs/porting/<area>-dropped-args.tsv` (fix the real ones, mark the rest, delete the file when none are left). When no register-level caller remains, delete the old body (and its generated-oracle test if the oracle no longer applies), the semaphore/thread/handler creation it needed, and the kernel service nothing calls any more (a call to a removed service halts with a message). `cargo fmt --all`, no warnings in `cargo test --profile game -p ssx3-game --lib --no-run` and `cargo build --profile game -p ssx3 --bins`.
 9. **Finish.** Update the docs the cluster touched (`docs/plans/single-loop.md` status and counts, `docs/plans/roadmap.md` "What is PS2-shaped today", `docs/architecture.md` if the picture changed) and add new writer lessons to `docs/porting/native-brief.md` in the same commit. Commit briefly, push, update the PR description (what changed, counts before and after, what was re-baselined, what is left). The full strict suite (about 50 minutes, log to a file) runs once at the end of a milestone and after a change to shared test code (`difftest`, `fakes`), not per cluster. Then the next cluster. Stop at a pushed point when the session is running out of context or tokens.
 
 ### Writer rules (summary; the full brief is `docs/porting/native-brief.md`)
