@@ -3,7 +3,9 @@
 ## Ghidra and the GhidraMCP backend
 
 In agent sessions the `mcp__ghidra__*` tools load with ToolSearch (`+ghidra decompile`);
-the REST endpoints below are the fallback.
+the REST endpoints below are the fallback. If the tools are missing, check that the
+MCP server is configured for this repository and not only for another project. The project
+is `SSX 3.gpr`.
 
 ### Install
 

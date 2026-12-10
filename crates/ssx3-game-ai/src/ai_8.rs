@@ -1,0 +1,1089 @@
+//! `ai` (rider AI and physics), native (`docs/plans/single-loop.md`, cluster n7, list
+//! `list-n7-ai-ai-8`): the AI manager's race time limit (`AI_UpdateRaceTimeLimit`, 0x12bb20) and
+//! the spin sub-state's grab-trick state machine (`RiderSpinSub_UpdateTrick`, 0x1352a8).
+//!
+//! The manager, the sub-state, the rider and the animation sequences stay in guest RAM where the
+//! register-level code still reads them, through the named offsets below. Everything the old
+//! bodies call (the BE library, the animation controller, the BAGT trick interface, the rider
+//! metrix, the replay, the game comm) is still register-level: `gcall` by address, so the call
+//! logs match the old bodies'.
+//!
+//! The time limit's countdown, hard limit and sync-check cadence are plain Rust control flow
+//! over the manager's words; the two loops (force every unfinished rider to finish, start the
+//! countdown from the first finisher) walk the actor array directly.
+//!
+//! The trick machine keeps the argument registers the old body leaves for its callees where the
+//! oracle (or a callee) sees them: `f12` is tracked as a value (`Trk::f12`: the float argument of
+//! `PlayAnim`/`FadeOutLayer`/`Rider_AddBoost`, left stale between calls exactly as the old body
+//! leaves it), `a3` carries the uber flag to the four BAGT getters that take it, and the
+//! results the old body compares as 64-bit values (`GetLayerAnimEntry`, `Flags64_Test`, the
+//! `0x1b6` "no animation" answers) are read from the full `v0`.
+//!
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers (the 0x70 and
+//! 0x90 byte frames with their `s0`..`s6`/`f20`/`f21` saves, all restored by the old bodies),
+//! the stale argument registers the old bodies leave behind for callees that do not read them
+//! (`a1`..`a3` of the BE library, `a1` of `AI_GetSyncChecksum`, `Rider_OnFinishRace` and
+//! `Rider_GetTrickSkillFactor`, the argument registers of the argument-less
+//! `BELibrary_GetInstance`/`SSXAudioSystem_GetInstance`), the event delivery inside the loops
+//! (`c.next_event`), and the FPU leftovers (`f0`, `f1`, `f20`, `f21`).
+//!
+//! Uncertain: whether `Rider_AddBoost` reads its `a2`/`a3` (the old body leaves stale values
+//! there); the decompiler shows it taking the float, the rider and the constant 1.
+
+use crate::abi::{arg, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `BELibrary_GetInstance()` and `BELibrary_GetInterface(library, id)`.
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+/// `AI_GetSyncChecksum(ai)`, `AI_AllPlayersFinished(ai)` and `Rider_OnFinishRace(rider)`.
+const AI_GET_SYNC_CHECKSUM: u32 = 0x0012_b420;
+const AI_ALL_PLAYERS_FINISHED: u32 = 0x0012_a250;
+const RIDER_ON_FINISH_RACE: u32 = 0x0012_5108;
+/// `Replay_StopRecording(replay)` and `cGameComm_SendSyncCheck(comm, tick, checksum)`.
+const REPLAY_STOP_RECORDING: u32 = 0x0026_fa50;
+const GAME_COMM_SEND_SYNC_CHECK: u32 = 0x0025_8f20;
+
+/// `Rider_GetTrickSkillFactor(rider)` (answers a float in `f0`).
+const RIDER_GET_TRICK_SKILL_FACTOR: u32 = 0x0012_0038;
+/// `AnimController_GetLayerSequence(ctrl, layer)`, `GetLayerAnimEntry(ctrl, layer)` (a 64-bit
+/// answer), `PlayAnim(ctrl, anim, flag)` and `FadeOutLayer(ctrl, layer)` (both with `f12`).
+const GET_LAYER_SEQUENCE: u32 = 0x0031_1b20;
+const GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
+const PLAY_ANIM: u32 = 0x0031_28e8;
+const FADE_OUT_LAYER: u32 = 0x0031_1e88;
+/// `Flags64_Test(flags, bit)` (a 64-bit answer).
+const FLAGS64_TEST: u32 = 0x0014_46a0;
+/// The BAGT trick interface: `GetTrickFieldN(iface, rider_index, trick)` and the four getters
+/// that also take the uber flag in `a3`.
+const TRICK_FIELD0: u32 = 0x0015_00d8;
+const TRICK_FIELD2: u32 = 0x0015_00f8;
+const TRICK_FIELD4: u32 = 0x0015_0118;
+const TRICK_FIELD6: u32 = 0x0015_0138;
+const TRICK_FIELD8: u32 = 0x0015_0158;
+const TRICK_FIELD_A: u32 = 0x0015_0178;
+const TRICK_ANIM: u32 = 0x0015_0198;
+const TRICK_ANIM2: u32 = 0x0015_02c8;
+const TRICK_VALUE: u32 = 0x0015_03f8;
+/// `RiderMetrix_AddTrick(metrix, value)` and `CompleteTrick(metrix, value)` (both answer a
+/// float in `f0`), `Rider_AddBoost(rider, 1)` with the float in `f12`.
+const METRIX_ADD_TRICK: u32 = 0x0011_9708;
+const METRIX_COMPLETE_TRICK: u32 = 0x0011_97d8;
+const RIDER_ADD_BOOST: u32 = 0x0010_e098;
+/// `SSXAudioSystem_GetInstance()` and `PlayGrabTrickSound(audio, rider)`.
+const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+const AUDIO_PLAY_GRAB_TRICK_SOUND: u32 = 0x0029_a530;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+/// The world slot (`gp - 0x848`) and the game comm slot (`gp - 0x204`).
+const GP_WORLD: u32 = 0x848;
+const GP_GAME_COMM: u32 = 0x204;
+/// The world: the BE library handle (`+0x78`) and the session (`+0x84`); the session: its state
+/// (`+0x214`) and its replay (`+0x28`).
+const WORLD_BE: u32 = 0x78;
+const WORLD_SESSION: u32 = 0x84;
+const SESSION_STATE: u32 = 0x214;
+const SESSION_REPLAY: u32 = 0x28;
+/// The race-active flag and the race mode byte.
+const RACE_ACTIVE: u32 = 0x0053_4b30;
+const RACE_MODE: u32 = 0x0053_5c12;
+
+/// The AI manager: its state (5: racing, 3: waiting for the session), the race ticks (`+8`),
+/// the countdown after the first finisher (`+0x18`, -1: done), the actor array (`+0x40`) and its
+/// count (`+0x7c`). An actor points at its rider at `+0x18`; the rider holds its finish time
+/// (`+0x470`, negative: not finished) and the forced-finish flag (`+0x480`).
+const AI_STATE: u32 = 0x0;
+const AI_TIMER: u32 = 0x8;
+const AI_COUNTDOWN: u32 = 0x18;
+const AI_RIDERS: u32 = 0x40;
+const AI_RIDER_COUNT: u32 = 0x7c;
+const ACTOR_RIDER: u32 = 0x18;
+const RIDER_FINISH_TIME: u32 = 0x470;
+const RIDER_FORCED_FINISH: u32 = 0x480;
+/// The last tick at which a first finisher starts a countdown, the hard time limit, the longest
+/// countdown (2 minutes) and the sync-check period.
+const LAST_COUNTDOWN_START: i32 = 0xd32b;
+const TIME_LIMIT: u32 = 0xd3a4;
+const MAX_COUNTDOWN: i32 = 0x1c20;
+const SYNC_PERIOD: i32 = 60;
+
+/// The spin sub-state: the trick state (`+4`), the requested trick (`+8`, -1: none) and the
+/// rider (`+0x58`).
+const SPIN_STATE: u32 = 0x4;
+const SPIN_TRICK: u32 = 0x8;
+const SPIN_RIDER: u32 = 0x58;
+/// The rider: the float checked before the hold animation (`+0x2f0`), the uber level (`+0x2f4`),
+/// the hold-animation flags (`+0xb2c`), the BAGT rider index (`+0x86c`), the animation
+/// controller (`+0x784`) and the metrix (`+0x790`).
+const RIDER_HOLD_SCALE: u32 = 0x2f0;
+const RIDER_UBER_LEVEL: u32 = 0x2f4;
+const RIDER_HOLD_FLAGS: u32 = 0xb2c;
+const RIDER_TRICK_INDEX: u32 = 0x86c;
+const RIDER_ANIM: u32 = 0x784;
+const RIDER_METRIX: u32 = 0x790;
+/// An animation sequence: its playback speed (`+0x90`) and its flag word (`+0xb0`).
+const SEQ_SPEED: u32 = 0x90;
+const SEQ_FLAGS: u32 = 0xb0;
+/// The `.lit4` fade times (`gp - off`): the "completed by another trick" fade, the "held" fade
+/// (both layers), the "released" fade and the "chained" fade.
+const LIT_FADE_DONE: u32 = 0x735c;
+const LIT_FADE_HELD: u32 = 0x7358;
+const LIT_FADE_RELEASED: u32 = 0x7354;
+const LIT_FADE_CHAIN: u32 = 0x7350;
+/// `-1.0f`, the playback speed `PlayAnim` is given.
+const MINUS_ONE: u32 = 0xbf80_0000;
+/// The BAGT "no animation" answer.
+const NO_ANIM: u64 = 0x1b6;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// A call that answers the full `v0` (the old body compares some answers as 64-bit values).
+fn gcall64(c: &mut Cpu, f: u32, a: &[u32]) -> R<u64> {
+    gcall(c, f, a)?;
+    Ok(c.g[V0][0])
+}
+
+// --- AI_UpdateRaceTimeLimit. -------------------------------------------------------------------
+
+/// What the time-limit checks end with.
+#[derive(Clone, Copy, PartialEq)]
+enum Limit {
+    /// The unfinished riders were forced to finish: stop the replay recording.
+    Stop,
+    /// Nothing more to do.
+    Join,
+    /// Straight to the sync check.
+    Tail,
+}
+
+/// Force every rider that has not finished (finish time below zero) to finish
+/// (`Rider_OnFinishRace` with the forced flag set).
+fn force_finish_all(c: &mut Cpu, this: u32) -> R<()> {
+    let mut i = 0i32;
+    let mut slot = this + AI_RIDERS;
+    loop {
+        let actor = rd32(c, slot);
+        let rider = rd32(c, actor + ACTOR_RIDER);
+        let time = FpuF32(rd32(c, rider + RIDER_FINISH_TIME));
+        if !FpuF32(0).le(time) {
+            wr32(c, rider + RIDER_FORCED_FINISH, 1);
+            let actor = rd32(c, slot);
+            let rider = rd32(c, actor + ACTOR_RIDER);
+            gcall(c, RIDER_ON_FINISH_RACE, [rider])?;
+        }
+        let count = rd32(c, this + AI_RIDER_COUNT) as i32;
+        i = i.wrapping_add(1);
+        slot += 4;
+        if i >= count {
+            return Ok(());
+        }
+    }
+}
+
+/// For each finished rider (while the game comm is neither in a menu nor paused: `+0x8c` and
+/// `+0x48` both zero) set the countdown to the time left until the limit, at most 2 minutes.
+fn start_countdown(c: &mut Cpu, this: u32, count: i32) {
+    let gp = c.g[GP][0] as u32;
+    let comm = rd32(c, gp.wrapping_sub(GP_GAME_COMM));
+    let mut left = count;
+    let mut slot = this + AI_RIDERS;
+    loop {
+        let actor = rd32(c, slot);
+        let rider = rd32(c, actor + ACTOR_RIDER);
+        let finished = FpuF32(0).le(FpuF32(rd32(c, rider + RIDER_FINISH_TIME)));
+        left = left.wrapping_sub(1);
+        if finished && rd32(c, comm + 0x8c) == 0 && rd32(c, comm + 0x48) == 0 {
+            let timer = rd32(c, this + AI_TIMER);
+            let remaining = TIME_LIMIT.wrapping_sub(timer) as i32;
+            let v = if remaining < 7201 {
+                remaining
+            } else {
+                MAX_COUNTDOWN
+            };
+            wr32(c, this + AI_COUNTDOWN, v as u32);
+        }
+        slot += 4;
+        if left == 0 {
+            return;
+        }
+    }
+}
+
+/// The running countdown: count it down; at zero force everyone to finish.
+fn countdown_step(c: &mut Cpu, this: u32, countdown: i32) -> R<Limit> {
+    if countdown <= 0 {
+        return Ok(Limit::Join);
+    }
+    let left = countdown.wrapping_sub(1);
+    wr32(c, this + AI_COUNTDOWN, left as u32);
+    if left > 0 {
+        return Ok(Limit::Join);
+    }
+    let count = rd32(c, this + AI_RIDER_COUNT) as i32;
+    if count > 0 {
+        force_finish_all(c, this)?;
+    }
+    Ok(Limit::Stop)
+}
+
+/// No countdown yet: start one when someone has finished before tick 0xd32b; at the hard limit
+/// force everyone to finish.
+fn time_limit_step(c: &mut Cpu, this: u32) -> R<Limit> {
+    let mut timer = rd32(c, this + AI_TIMER) as i32;
+    if timer <= LAST_COUNTDOWN_START {
+        let all = gcall64(c, AI_ALL_PLAYERS_FINISHED, &[this])?;
+        if all == 0 {
+            let count = rd32(c, this + AI_RIDER_COUNT) as i32;
+            if count > 0 {
+                start_countdown(c, this, count);
+            }
+        }
+        timer = rd32(c, this + AI_TIMER) as i32;
+    }
+    if timer < TIME_LIMIT as i32 {
+        return Ok(Limit::Tail);
+    }
+    if gcall64(c, AI_ALL_PLAYERS_FINISHED, &[this])? != 0 {
+        return Ok(Limit::Tail);
+    }
+    let count = rd32(c, this + AI_RIDER_COUNT) as i32;
+    if count > 0 {
+        force_finish_all(c, this)?;
+    }
+    Ok(Limit::Stop)
+}
+
+/// `void AI_UpdateRaceTimeLimit(AI* self)` (0x12bb20): the race time limit. Every second (60
+/// ticks) a sync checksum is taken. While racing (state 5, or 3 with the session in state 3) in
+/// race modes 0 and 4: once someone finishes before tick 0xd32b a countdown starts (up to 2
+/// minutes, never past the limit); when it runs out, or at the hard limit 0xd3a4 (if not
+/// everyone has finished), every unfinished rider is forced to finish, the replay stops
+/// recording and the countdown is marked done (-1). Then, unless the replay is in states 1-9,
+/// the sync check is sent every second.
+pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let world = rd32(c, gp.wrapping_sub(GP_WORLD));
+    let library = rd32(c, world + WORLD_BE);
+    gcall(c, BE_GET_INTERFACE, [library, 7])?;
+    if rd32(c, RACE_ACTIVE) == 0 {
+        return Ok(());
+    }
+    let timer = rd32(c, this + AI_TIMER) as i32;
+    let mut checksum = 0u32;
+    if timer % SYNC_PERIOD == 0 {
+        checksum = gcall(c, AI_GET_SYNC_CHECKSUM, [this])?;
+    }
+    let state = rd32(c, this + AI_STATE);
+    if state != 5 {
+        if state != 3 {
+            return Ok(());
+        }
+        let world = rd32(c, gp.wrapping_sub(GP_WORLD));
+        let session = rd32(c, world + WORLD_SESSION);
+        if rd32(c, session + SESSION_STATE) != state {
+            return Ok(());
+        }
+    }
+    let instance = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
+    gcall(c, BE_GET_INTERFACE, [instance, 0])?;
+    let mode = c.lb(RACE_MODE) as u8;
+    let limit = if mode == 0 || mode == 4 {
+        let countdown = rd32(c, this + AI_COUNTDOWN) as i32;
+        if countdown >= 0 {
+            countdown_step(c, this, countdown)?
+        } else {
+            time_limit_step(c, this)?
+        }
+    } else {
+        Limit::Tail
+    };
+    if limit == Limit::Stop {
+        // Time is up: stop the replay, countdown done.
+        let world = rd32(c, gp.wrapping_sub(GP_WORLD));
+        let session = rd32(c, world + WORLD_SESSION);
+        let replay = rd32(c, session + SESSION_REPLAY);
+        gcall(c, REPLAY_STOP_RECORDING, [replay])?;
+        wr32(c, this + AI_COUNTDOWN, u32::MAX);
+    }
+    // Send the sync check every second unless the replay is busy (states 1-9).
+    let world = rd32(c, gp.wrapping_sub(GP_WORLD));
+    let session = rd32(c, world + WORLD_SESSION);
+    let replay = rd32(c, session + SESSION_REPLAY);
+    let replay_state = rd32(c, replay) as i32;
+    if replay_state != 0 && replay_state < 10 {
+        return Ok(());
+    }
+    let timer = rd32(c, this + AI_TIMER);
+    if (timer as i32) % SYNC_PERIOD != 0 {
+        return Ok(());
+    }
+    let comm = rd32(c, gp.wrapping_sub(GP_GAME_COMM));
+    gcall(c, GAME_COMM_SEND_SYNC_CHECK, [comm, timer, checksum])?;
+    Ok(())
+}
+
+// --- RiderSpinSub_UpdateTrick. -----------------------------------------------------------------
+
+/// The trick machine's registers: the sub-state, the BAGT interface (`s2`), the trick skill
+/// factor (`f21`), the uber flag (`s5`) and the `f12` the old body leaves for its callees.
+struct Trk {
+    this: u32,
+    iface: u32,
+    skill: u32,
+    hi: u32,
+    f12: u32,
+}
+
+impl Trk {
+    /// Call `f` with the current `f12`; the full `v0`.
+    fn call(&self, c: &mut Cpu, f: u32, a: &[u32]) -> R<u64> {
+        c.f[12] = self.f12;
+        gcall64(c, f, a)
+    }
+
+    fn rider(&self, c: &mut Cpu) -> u32 {
+        rd32(c, self.this + SPIN_RIDER)
+    }
+
+    fn cur(&self, c: &mut Cpu) -> u32 {
+        rd32(c, self.this + SPIN_TRICK)
+    }
+
+    fn set_state(&self, c: &mut Cpu, v: u32) {
+        wr32(c, self.this + SPIN_STATE, v);
+    }
+
+    /// The animation sequence of `layer` of the rider's controller.
+    fn seq(&self, c: &mut Cpu, rider: u32, layer: u32) -> R<u32> {
+        let ctrl = rd32(c, rider + RIDER_ANIM);
+        Ok(self.call(c, GET_LAYER_SEQUENCE, &[ctrl, layer])? as u32)
+    }
+
+    /// Whether `bit` of the flags of layer 2's sequence is set.
+    fn flag(&self, c: &mut Cpu, rider: u32, bit: u32) -> R<bool> {
+        let seq = self.seq(c, rider, 2)?;
+        Ok(self.call(c, FLAGS64_TEST, &[seq + SEQ_FLAGS, bit])? != 0)
+    }
+
+    /// Store the trick skill factor as the playback speed of `layer`.
+    fn set_skill(&self, c: &mut Cpu, rider: u32, layer: u32) -> R<()> {
+        let seq = self.seq(c, rider, layer)?;
+        wr32(c, seq + SEQ_SPEED, self.skill);
+        Ok(())
+    }
+
+    /// The animation entry of layer 2.
+    fn entry(&self, c: &mut Cpu, rider: u32) -> R<u64> {
+        let ctrl = rd32(c, rider + RIDER_ANIM);
+        self.call(c, GET_LAYER_ANIM_ENTRY, &[ctrl, 2])
+    }
+
+    /// `GetTrickFieldN(iface, rider index, trick)` of the current trick (full `v0`).
+    fn field(&self, c: &mut Cpu, f: u32, rider: u32) -> R<u64> {
+        let index = rd32(c, rider + RIDER_TRICK_INDEX);
+        let cur = self.cur(c);
+        self.call(c, f, &[self.iface, index, cur])
+    }
+
+    /// The getters that also take the uber flag, for the current trick.
+    fn field_hi(&self, c: &mut Cpu, f: u32, rider: u32) -> R<u64> {
+        let trick = self.cur(c);
+        self.field_for(c, f, rider, trick)
+    }
+
+    /// The same for an explicit trick (`a2`).
+    fn field_for(&self, c: &mut Cpu, f: u32, rider: u32, trick: u32) -> R<u64> {
+        let index = rd32(c, rider + RIDER_TRICK_INDEX);
+        self.call(c, f, &[self.iface, index, trick, self.hi])
+    }
+
+    /// `PlayAnim(controller of `rider`, anim, flag)` at speed -1.
+    fn play(&mut self, c: &mut Cpu, rider: u32, anim: u64, flag: u32) -> R<()> {
+        let ctrl = rd32(c, rider + RIDER_ANIM);
+        self.f12 = MINUS_ONE;
+        self.call(c, PLAY_ANIM, &[ctrl, anim as u32, flag])?;
+        Ok(())
+    }
+
+    /// `FadeOutLayer(controller of `rider`, layer)` with the fade time `time`.
+    fn fade(&mut self, c: &mut Cpu, rider: u32, layer: u32, time: u32) -> R<()> {
+        let ctrl = rd32(c, rider + RIDER_ANIM);
+        self.f12 = time;
+        self.call(c, FADE_OUT_LAYER, &[ctrl, layer])?;
+        Ok(())
+    }
+
+    /// Score (`AddTrick`) or complete (`CompleteTrick`) a trick value on the metrix of
+    /// `rider`, then add the boost it answered to the sub-state's rider.
+    fn score(&mut self, c: &mut Cpu, f: u32, rider: u32, value: u64) -> R<()> {
+        let metrix = rd32(c, rider + RIDER_METRIX);
+        self.call(c, f, &[metrix, value as u32])?;
+        self.f12 = c.f[0];
+        let r = self.rider(c);
+        self.call(c, RIDER_ADD_BOOST, &[r, 1])?;
+        Ok(())
+    }
+
+    /// Play the hold animation `f` (`GetTrickField6` or `GetTrickAnim`) on the rider.
+    fn play_hold(&mut self, c: &mut Cpu, rider: u32, f: u32) -> R<()> {
+        let v = if f == TRICK_ANIM {
+            self.field_hi(c, f, rider)?
+        } else {
+            self.field(c, f, rider)?
+        };
+        self.play(c, rider, v, 0)
+    }
+}
+
+/// `bool RiderSpinSub_UpdateTrick(RiderSpinSub* this, int trick, int held)` (0x1352a8): the
+/// grab-trick state machine of an airborne rider, once per tick. `trick` is the requested trick
+/// index (-1 none), `held` whether the trick button is held.
+///
+/// - Reads the rider's trick skill factor (the playback speed of the trick layer) and the BAGT
+///   trick interface; the uber flag is the rider's uber level >= 5.
+/// - State 0: a new trick starts its wind-up animation on layer 2 (on top of a playing kind-0x12
+///   trick: blended), no trick stops the layer (anim 0x11f, speed -1); once the wind-up has
+///   started (flag 0), 1.
+/// - State 1: at the hold point (flag 1) the trick is scored (`RiderMetrix_AddTrick`,
+///   `Rider_AddBoost`), the layer is stopped and the "held" animation, if any, starts on layer
+///   1; 2.
+/// - State 2: a different trick completes this one and fades layer 1 (5); holding fades both
+///   layers, plays the hold pose (the uber variant when the rider's scale is nonzero and the
+///   flag allows), the grab sound; 3.
+/// - State 3: still held at the hold point scores again and plays the loop pose (kind 0x13:
+///   fields 8/A, else the uber value/anim2 tables); 4. Otherwise once the layer reached a hold,
+///   loop or end point the trick is scored and completed; 5.
+/// - State 4: released or changed: completed, layer 1 faded; 5.
+/// - State 5: when layer 2 ends (anim kind 2 or flag 3), a held new trick on a kind-0x14 layer
+///   chains (3), else back to 0 with no trick.
+///
+/// Returns whether layer 2 plays a trick animation (kind 0x12..0x14).
+pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: bool) -> R<bool> {
+    let gp = c.g[GP][0] as u32;
+    let mut u = Trk {
+        this,
+        iface: 0,
+        skill: 0,
+        hi: 0,
+        f12: c.f[12],
+    };
+    let rider0 = u.rider(c);
+    u.call(c, RIDER_GET_TRICK_SKILL_FACTOR, &[rider0])?;
+    u.skill = c.f[0];
+    let library = u.call(c, BE_GET_INSTANCE, &[])? as u32;
+    u.iface = u.call(c, BE_GET_INTERFACE, &[library, 6])? as u32;
+    let rider0 = u.rider(c);
+    let mut state = rd32(c, this + SPIN_STATE);
+    let level = rd32(c, rider0 + RIDER_UBER_LEVEL) as i32;
+    u.hi = (level >= 5) as u32;
+
+    // State 0.
+    if state == 0 {
+        let cur = u.cur(c) as i32;
+        if trick != -1 {
+            if cur == trick {
+                let seq = u.seq(c, rider0, 2)?;
+                if u.call(c, FLAGS64_TEST, &[seq + SEQ_FLAGS, 0])? != 0 {
+                    u.set_state(c, 1);
+                }
+            } else {
+                wr32(c, this + SPIN_TRICK, trick as u32);
+                let entry = u.entry(c, rider0)?;
+                let s0 = u.rider(c);
+                let anim = u.field(c, TRICK_FIELD0, s0)?;
+                u.play(c, s0, anim, (entry == 0x12) as u32)?;
+                let r = u.rider(c);
+                u.set_skill(c, r, 2)?;
+            }
+        } else if cur != -1 {
+            let seq = u.seq(c, rider0, 2)?;
+            u.f12 = MINUS_ONE;
+            wr32(c, seq + SEQ_SPEED, MINUS_ONE);
+            let r = u.rider(c);
+            u.play(c, r, 0x11f, 0)?;
+            wr32(c, this + SPIN_TRICK, trick as u32);
+        }
+        state = rd32(c, this + SPIN_STATE);
+    }
+
+    // State 1: the hold point scores the trick and starts the "held" animation.
+    if state == 1 {
+        let r = u.rider(c);
+        if u.flag(c, r, 1)? {
+            let s0 = u.rider(c);
+            let value = u.field(c, TRICK_FIELD4, s0)?;
+            u.score(c, METRIX_ADD_TRICK, s0, value)?;
+            let r = u.rider(c);
+            let seq = u.seq(c, r, 2)?;
+            wr32(c, seq + SEQ_SPEED, 0);
+            let r = u.rider(c);
+            if u.field(c, TRICK_FIELD2, r)? != NO_ANIM {
+                let s0 = u.rider(c);
+                let anim = u.field(c, TRICK_FIELD2, s0)?;
+                u.play(c, s0, anim, 0)?;
+                let r = u.rider(c);
+                u.set_skill(c, r, 1)?;
+            }
+            u.set_state(c, 2);
+        }
+        state = rd32(c, this + SPIN_STATE);
+    }
+
+    // State 2: a different trick completes this one; holding plays the hold pose.
+    if state == 2 {
+        let a2 = u.cur(c);
+        if trick == a2 as i32 {
+            if held {
+                let r = u.rider(c);
+                let fade = rd32(c, gp.wrapping_sub(LIT_FADE_HELD));
+                u.fade(c, r, 1, fade)?;
+                let r = u.rider(c);
+                u.fade(c, r, 2, fade)?;
+                let v1 = u.rider(c);
+                let scale = FpuF32(rd32(c, v1 + RIDER_HOLD_SCALE));
+                let mut uber_anim = false;
+                if !scale.eq_s(FpuF32(0)) && rd32(c, v1 + RIDER_HOLD_FLAGS) & 1 != 0 {
+                    let anim = u.field_hi(c, TRICK_ANIM, v1)?;
+                    uber_anim = anim != NO_ANIM;
+                }
+                let s0 = u.rider(c);
+                if uber_anim {
+                    u.play_hold(c, s0, TRICK_ANIM)?;
+                } else {
+                    u.play_hold(c, s0, TRICK_FIELD6)?;
+                }
+                let audio = u.call(c, AUDIO_GET_INSTANCE, &[])? as u32;
+                let r = u.rider(c);
+                u.call(c, AUDIO_PLAY_GRAB_TRICK_SOUND, &[audio, r])?;
+                let r = u.rider(c);
+                u.set_skill(c, r, 2)?;
+                u.set_state(c, 3);
+            }
+        } else {
+            let s0 = u.rider(c);
+            let index = rd32(c, s0 + RIDER_TRICK_INDEX);
+            let value = u.call(c, TRICK_FIELD4, &[u.iface, index, a2])?;
+            u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
+            let r = u.rider(c);
+            let fade = rd32(c, gp.wrapping_sub(LIT_FADE_DONE));
+            u.fade(c, r, 1, fade)?;
+            let r = u.rider(c);
+            u.set_skill(c, r, 2)?;
+            u.set_state(c, 5);
+        }
+        state = rd32(c, this + SPIN_STATE);
+    }
+
+    // State 3: scored again at the hold point, else completed once the layer reached a hold,
+    // loop or end point.
+    if state == 3 {
+        let cur = u.cur(c) as i32;
+        let at_hold = if trick != cur || !held {
+            false
+        } else {
+            let r = u.rider(c);
+            u.flag(c, r, 1)?
+        };
+        if at_hold {
+            let r = u.rider(c);
+            let seq = u.seq(c, r, 2)?;
+            wr32(c, seq + SEQ_SPEED, 0);
+            let r = u.rider(c);
+            let entry = u.entry(c, r)?;
+            let s0 = u.rider(c);
+            if entry == 0x13 {
+                let value = u.field(c, TRICK_FIELD_A, s0)?;
+                u.score(c, METRIX_ADD_TRICK, s0, value)?;
+                let r = u.rider(c);
+                if u.field(c, TRICK_FIELD8, r)? != NO_ANIM {
+                    let s0 = u.rider(c);
+                    let anim = u.field(c, TRICK_FIELD8, s0)?;
+                    u.play(c, s0, anim, 0)?;
+                    let r = u.rider(c);
+                    u.set_skill(c, r, 1)?;
+                }
+            } else {
+                let value = u.field_hi(c, TRICK_VALUE, s0)?;
+                u.score(c, METRIX_ADD_TRICK, s0, value)?;
+                let r = u.rider(c);
+                if u.field_hi(c, TRICK_ANIM2, r)? != NO_ANIM {
+                    let s0 = u.rider(c);
+                    let anim = u.field_hi(c, TRICK_ANIM2, s0)?;
+                    u.play(c, s0, anim, 0)?;
+                    let r = u.rider(c);
+                    u.set_skill(c, r, 1)?;
+                }
+            }
+            u.set_state(c, 4);
+        } else {
+            let r = u.rider(c);
+            let mut done = u.flag(c, r, 1)?;
+            if !done {
+                let r = u.rider(c);
+                done = u.flag(c, r, 3)?;
+            }
+            if !done {
+                let r = u.rider(c);
+                done = u.flag(c, r, 2)?;
+            }
+            if done {
+                let r = u.rider(c);
+                let entry = u.entry(c, r)?;
+                let s0 = u.rider(c);
+                if entry == 0x13 {
+                    let value = u.field(c, TRICK_FIELD_A, s0)?;
+                    u.score(c, METRIX_ADD_TRICK, s0, value)?;
+                    let s0 = u.rider(c);
+                    let value = u.field(c, TRICK_FIELD_A, s0)?;
+                    u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
+                } else {
+                    let value = u.field_hi(c, TRICK_VALUE, s0)?;
+                    u.score(c, METRIX_ADD_TRICK, s0, value)?;
+                    let s0 = u.rider(c);
+                    let value = u.field_hi(c, TRICK_VALUE, s0)?;
+                    u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
+                }
+                u.set_state(c, 5);
+            }
+        }
+        state = rd32(c, this + SPIN_STATE);
+    }
+
+    // State 4: released or changed: completed, layer 1 faded.
+    if state == 4 {
+        let cur = u.cur(c) as i32;
+        if trick != cur || !held {
+            let r = u.rider(c);
+            let entry = u.entry(c, r)?;
+            let s0 = u.rider(c);
+            if entry == 0x13 {
+                let value = u.field(c, TRICK_FIELD_A, s0)?;
+                u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
+            } else {
+                let value = u.field_hi(c, TRICK_VALUE, s0)?;
+                u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
+            }
+            let r = u.rider(c);
+            let fade = rd32(c, gp.wrapping_sub(LIT_FADE_RELEASED));
+            u.fade(c, r, 1, fade)?;
+            let r = u.rider(c);
+            u.set_skill(c, r, 2)?;
+            u.set_state(c, 5);
+        }
+    }
+
+    // State 5: when layer 2 ends, a held new trick on a kind-0x14 layer chains, else reset.
+    let r = u.rider(c);
+    let entry = u.entry(c, r)?;
+    if rd32(c, this + SPIN_STATE) == 5 {
+        let mut ended = entry == 2;
+        if !ended {
+            let r = u.rider(c);
+            ended = u.flag(c, r, 3)?;
+        }
+        if ended {
+            let mut chained = false;
+            if entry == 0x14 && held && trick != -1 {
+                let r = u.rider(c);
+                chained = u.field_for(c, TRICK_ANIM, r, trick as u32)? != NO_ANIM;
+            }
+            if chained {
+                let r = u.rider(c);
+                wr32(c, this + SPIN_TRICK, trick as u32);
+                let fade = rd32(c, gp.wrapping_sub(LIT_FADE_CHAIN));
+                u.fade(c, r, 1, fade)?;
+                let s0 = u.rider(c);
+                let anim = u.field_hi(c, TRICK_ANIM, s0)?;
+                u.play(c, s0, anim, 1)?;
+                let r = u.rider(c);
+                u.set_skill(c, r, 2)?;
+                u.set_state(c, 3);
+            } else {
+                u.set_state(c, 0);
+                wr32(c, this + SPIN_TRICK, u32::MAX);
+            }
+        }
+    }
+    Ok((entry as u32).wrapping_sub(0x12) < 3)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+/// Finish a function that made calls and has no result: put the caller's return address back
+/// (nothing if a callee unwound).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_ai_update_race_time_limit(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let this = arg(c, 0);
+    let r = ai_update_race_time_limit(c, this);
+    done_void(c, ra, r);
+}
+
+fn a_rider_spin_sub_update_trick(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let this = arg(c, 0);
+    let trick = arg(c, 1) as i32;
+    let held = c.g[A2][0] != 0;
+    if let Ok(v) = rider_spin_sub_update_trick(c, this, trick, held) {
+        set_ret(c, v as u32);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0012_bb20,
+        a_ai_update_race_time_limit,
+        "AI_UpdateRaceTimeLimit",
+    ),
+    (
+        0x0013_52a8,
+        a_rider_spin_sub_update_trick,
+        "RiderSpinSub_UpdateTrick",
+    ),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use ssx3_ee_rt::cpu::sx;
+
+    const SEEDS_LIMIT: u32 = 600;
+    const SEEDS_TRICK: u32 = 1200;
+    /// The gate word of the fakes (the real bodies run when it is off) and its magic.
+    const GATE: u32 = DATA + 0x6220;
+    const MAGIC: u32 = 0x5e07_0022;
+    /// The call counter and the script of random words the scripted callees answer from.
+    const COUNTER: u32 = DATA + 0x10f00;
+    const SCRIPT: u32 = DATA + 0x10f40;
+    /// The time limit: the manager, the actors (0x40 apart), the riders (0x1000 apart), the
+    /// world, its session, the replay and the game comm.
+    const MANAGER: u32 = DATA + 0x10000;
+    const ACTORS: u32 = DATA + 0x11000;
+    const RIDERS: u32 = DATA + 0x12000;
+    const WORLD: u32 = DATA + 0x1a000;
+    const SESSION: u32 = DATA + 0x1a100;
+    const REPLAY: u32 = DATA + 0x1a200;
+    const COMM: u32 = DATA + 0x1a300;
+    /// The trick machine: the sub-state, the rider, the controller, the metrix, the sequences
+    /// (0x200 apart, one per layer 0..3).
+    const SELF: u32 = DATA + 0x20000;
+    const RIDER: u32 = DATA + 0x21000;
+    const CTRL: u32 = DATA + 0x22000;
+    const METRIX: u32 = DATA + 0x22100;
+    const SEQS: u32 = DATA + 0x23000;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        let i = r.next_u32() as usize % of.len();
+        of[i]
+    }
+
+    /// A float: mostly one of the given values, sometimes an edge case.
+    fn fpick(r: &mut Rng, of: &[f32]) -> u32 {
+        match r.next_u32() % 8 {
+            0 => r.edge_f32(),
+            _ => of[r.next_u32() as usize % of.len()].to_bits(),
+        }
+    }
+
+    // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The next word of the script.
+    fn scripted(c: &mut Cpu) -> u32 {
+        let n = c.bus.read32(COUNTER);
+        c.bus.write32(COUNTER, n + 1);
+        c.bus.read32(SCRIPT + 4 * (n % 16))
+    }
+
+    /// A normal float from a word (sign and fraction of the word, exponent 0).
+    fn normal(w: u32) -> u32 {
+        0x3f00_0000 | (w & 0x8000_0000) | (w & 0x007f_ffff)
+    }
+
+    /// An answer that is the "no animation" word a third of the time.
+    fn maybe_none(c: &mut Cpu) -> u32 {
+        let w = scripted(c);
+        if w % 3 == 0 {
+            0x1b6
+        } else {
+            w
+        }
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident $ans:expr;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let f: fn(&mut Cpu) -> u32 = $ans;
+                    let v = f(c);
+                    answer(c, v)
+                }
+            )*
+
+            /// Hook the fakes into the override slots (once per process) and open the gate for
+            /// this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_be_instance s01 OVERRIDE_0014DC80 f_0014dc80__generated scripted;
+        fake_be_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated scripted;
+        fake_sync_checksum s00 OVERRIDE_0012B420 f_0012b420__generated scripted;
+        fake_all_finished s00 OVERRIDE_0012A250 f_0012a250__generated |c| scripted(c) % 2;
+        fake_on_finish s00 OVERRIDE_00125108 f_00125108__generated scripted;
+        fake_replay_stop s07 OVERRIDE_0026FA50 f_0026fa50__generated scripted;
+        fake_send_sync s06 OVERRIDE_00258F20 f_00258f20__generated scripted;
+        fake_skill s00 OVERRIDE_00120038 f_00120038__generated |c| {
+            let w = scripted(c);
+            c.f[0] = normal(w);
+            w
+        };
+        fake_layer_seq s10 OVERRIDE_00311B20 f_00311b20__generated |c| {
+            SEQS + 0x200 * (c.g[A1][0] as u32 & 3)
+        };
+        fake_layer_entry s10 OVERRIDE_00311AE8 f_00311ae8__generated |c| {
+            let w = scripted(c);
+            [0x12, 0x13, 0x14, 2, 0x11, 5, 0x15, 0xffff_ffff][(w >> 3) as usize % 8]
+        };
+        fake_play_anim s10 OVERRIDE_003128E8 f_003128e8__generated scripted;
+        fake_fade_out s10 OVERRIDE_00311E88 f_00311e88__generated scripted;
+        fake_flags_test s01 OVERRIDE_001446A0 f_001446a0__generated |c| {
+            (scripted(c) % 3 != 0) as u32
+        };
+        fake_field0 s01 OVERRIDE_001500D8 f_001500d8__generated scripted;
+        fake_field2 s01 OVERRIDE_001500F8 f_001500f8__generated maybe_none;
+        fake_field4 s01 OVERRIDE_00150118 f_00150118__generated scripted;
+        fake_field6 s01 OVERRIDE_00150138 f_00150138__generated scripted;
+        fake_field8 s01 OVERRIDE_00150158 f_00150158__generated maybe_none;
+        fake_field_a s01 OVERRIDE_00150178 f_00150178__generated scripted;
+        fake_trick_anim s01 OVERRIDE_00150198 f_00150198__generated maybe_none;
+        fake_trick_anim2 s01 OVERRIDE_001502C8 f_001502c8__generated maybe_none;
+        fake_trick_value s01 OVERRIDE_001503F8 f_001503f8__generated scripted;
+        fake_add_trick s00 OVERRIDE_00119708 f_00119708__generated |c| {
+            let w = scripted(c);
+            c.f[0] = normal(w.rotate_left(7));
+            w
+        };
+        fake_complete_trick s00 OVERRIDE_001197D8 f_001197d8__generated |c| {
+            let w = scripted(c);
+            c.f[0] = normal(w.rotate_left(11));
+            w
+        };
+        fake_add_boost s00 OVERRIDE_0010E098 f_0010e098__generated scripted;
+        fake_audio_instance s07 OVERRIDE_0028B180 f_0028b180__generated scripted;
+        fake_grab_sound s08 OVERRIDE_0029A530 f_0029a530__generated scripted;
+    }
+
+    /// A scrambled machine at `entry`, the fakes armed with a script of random words, the stack
+    /// window zeroed (the old body reads stack words it never wrote), then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_0022 ^ entry as u64, 0);
+                c.pc = entry;
+                arm(c);
+                for off in (0..0x400).step_by(4) {
+                    put32(c, crate::difftest::SP - 0x400 + off, 0);
+                }
+                put32(c, COUNTER, 0);
+                for i in 0..16 {
+                    let w = r.next_u32();
+                    put32(c, SCRIPT + 4 * i, w);
+                }
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    fn arg_regs(c: &mut Cpu, a: &[u32]) {
+        for (i, v) in a.iter().enumerate() {
+            c.g[[A0, A1, A2, A3][i]][0] = sx(*v);
+        }
+    }
+
+    // --- AI_UpdateRaceTimeLimit. ---------------------------------------------------------------
+
+    fn limit_fixture(c: &mut Cpu, r: &mut Rng) {
+        fill(c, r, MANAGER, 0x24);
+        let state = pick(r, &[5, 5, 5, 3, 3, 0, 7]);
+        put32(c, MANAGER + AI_STATE, state);
+        // Multiples of 60 and not, both sides of 0xd32b and the hard limit 0xd3a4 (54180, a
+        // multiple of 60), and negative ticks.
+        let timer = pick(
+            r,
+            &[
+                0,
+                59,
+                60,
+                120,
+                61,
+                54059,
+                54060,
+                54179,
+                54180,
+                54181,
+                54240,
+                7200,
+                0xffff_ffc4,
+                0xffff_ffff,
+            ],
+        );
+        put32(c, MANAGER + AI_TIMER, timer);
+        let countdown = pick(r, &[u32::MAX, u32::MAX, u32::MAX, 0, 1, 2, 5, 100]);
+        put32(c, MANAGER + AI_COUNTDOWN, countdown);
+        let count = pick(r, &[0, 1, 2, 3, 6]);
+        put32(c, MANAGER + AI_RIDER_COUNT, count);
+        for k in 0..6u32 {
+            let actor = ACTORS + 0x40 * k;
+            let rider = RIDERS + 0x1000 * k;
+            put32(c, MANAGER + AI_RIDERS + 4 * k, actor);
+            put32(c, actor + ACTOR_RIDER, rider);
+            fill(c, r, rider, 0x122);
+            let time = fpick(r, &[-1.0, 0.0, -0.0, 12.5, 1.0e6, -1.0e-3]);
+            put32(c, rider + RIDER_FINISH_TIME, time);
+        }
+        // The world chain, the session state the waiting state compares with, the replay state
+        // (idle, recording 1..9, other), the game comm flags and the race flags.
+        put32(c, GAME_GP.wrapping_sub(GP_WORLD), WORLD);
+        fill(c, r, WORLD, 0x40);
+        put32(c, WORLD + WORLD_SESSION, SESSION);
+        fill(c, r, SESSION, 0x90);
+        put32(c, SESSION + SESSION_STATE, pick(r, &[3, 3, 3, 4, 5]));
+        put32(c, SESSION + SESSION_REPLAY, REPLAY);
+        put32(c, REPLAY, pick(r, &[0, 0, 0, 1, 5, 9, 10, 11]));
+        put32(c, GAME_GP.wrapping_sub(GP_GAME_COMM), COMM);
+        fill(c, r, COMM, 0x40);
+        put32(c, COMM + 0x8c, pick(r, &[0, 0, 0, 1]));
+        put32(c, COMM + 0x48, pick(r, &[0, 0, 0, 1]));
+        put32(c, RACE_ACTIVE, pick(r, &[0, 1, 1, 1, 1]));
+        let mode = pick(r, &[0, 4, 0, 4, 1, 2]);
+        c.bus.write8(RACE_MODE, mode as u8);
+        arg_regs(c, &[MANAGER]);
+    }
+
+    // Branches: the race flag off; the sync checksum (tick a multiple of 60 or not, negative);
+    // state 5, state 3 with the session in state 3 or not, other states; the race modes 0/4 or
+    // not; the running countdown (0, 1, 2.., ticking to zero: riders forced to finish, replay
+    // stopped, countdown -1); no countdown (-1): the first-finisher countdown (before 0xd32b,
+    // with finished and unfinished riders, comm flags set or clear, left time under and over 2
+    // minutes), the hard limit with everyone finished or not (forced finish, stop); no riders;
+    // the replay busy (1..9) or idle (0, 10+) for the sync check, tick a multiple of 60 or not.
+    #[test]
+    fn ai_update_race_time_limit_boundary() {
+        run(
+            ssx3_ee::s00::f_0012bb20__generated,
+            a_ai_update_race_time_limit,
+            0x0012_bb20,
+            SEEDS_LIMIT,
+            &|c, r, _| limit_fixture(c, r),
+        );
+    }
+
+    // --- RiderSpinSub_UpdateTrick. -------------------------------------------------------------
+
+    fn trick_fixture(c: &mut Cpu, r: &mut Rng) {
+        fill(c, r, SELF, 0x30);
+        fill(c, r, RIDER, 0x2d2);
+        let state = pick(r, &[0, 0, 1, 2, 2, 3, 3, 4, 4, 5, 5, 5, 6]);
+        put32(c, SELF + SPIN_STATE, state);
+        let cur = pick(r, &[u32::MAX, u32::MAX, 0, 1, 5]);
+        put32(c, SELF + SPIN_TRICK, cur);
+        put32(c, SELF + SPIN_RIDER, RIDER);
+        let level = pick(r, &[0, 3, 4, 5, 6, u32::MAX]);
+        put32(c, RIDER + RIDER_UBER_LEVEL, level);
+        let scale = fpick(r, &[0.0, -0.0, 0.5, 2.0]);
+        put32(c, RIDER + RIDER_HOLD_SCALE, scale);
+        put32(c, RIDER + RIDER_HOLD_FLAGS, r.next_u32());
+        put32(c, RIDER + RIDER_ANIM, CTRL);
+        put32(c, RIDER + RIDER_METRIX, METRIX);
+        // The sequences the layers' stores land in.
+        fill(c, r, SEQS, 0x200);
+        // The `.lit4` fade times.
+        for off in [
+            LIT_FADE_DONE,
+            LIT_FADE_HELD,
+            LIT_FADE_RELEASED,
+            LIT_FADE_CHAIN,
+        ] {
+            let w = fpick(r, &[0.1, 0.25, 0.5, 1.0, 2.0]);
+            put32(c, GAME_GP.wrapping_sub(off), w);
+        }
+        let trick = pick(r, &[u32::MAX, 0, 1, 5, 7]);
+        let held = pick(r, &[0, 1, 1, 2]);
+        arg_regs(c, &[SELF, trick, held]);
+    }
+
+    // Branches (random scripted answers over 1200 seeds): states 0..6; state 0 with a new
+    // trick (other trick playing: kind 0x12 or not), the same trick (flag 0 set or not) and no
+    // trick (stopping the layer or already stopped); state 1 at the hold point or not (the
+    // held animation or the "none" answer); state 2 with another trick, the same trick held
+    // (zero scale, uber flag clear or set, uber animation or "none") and not held; state 3 at
+    // the hold point (kind 0x13 or not, with the hold animation or "none"), or released with
+    // flag 1, 3 or 2 (kind 0x13 or not) or none; state 4 released (kind 0x13 or not) or still
+    // held; state 5 with layer 2 ending (entry 2, or flag 3), kind 0x14 chaining (trick -1,
+    // not held, "none" answer: reset); the result for entries 0x11..0x15.
+    #[test]
+    fn rider_spin_sub_update_trick_boundary() {
+        run(
+            ssx3_ee::s01::f_001352a8__generated,
+            a_rider_spin_sub_update_trick,
+            0x0013_52a8,
+            SEEDS_TRICK,
+            &|c, r, _| trick_fixture(c, r),
+        );
+    }
+}

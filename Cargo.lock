@@ -2182,6 +2182,7 @@ dependencies = [
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game-ai",
  "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-game-camera",
@@ -2200,6 +2201,17 @@ dependencies = [
  "ssx3-ps2",
  "ssx3-render",
  "ssx3-vu",
+]
+
+[[package]]
+name = "ssx3-game-ai"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
 ]
 
 [[package]]

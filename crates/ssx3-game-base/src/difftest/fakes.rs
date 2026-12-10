@@ -132,24 +132,12 @@ fn boundary_inner(
                 "seed {seed}: call {i} (target, a0-a3, f12, f13): {x:x?} vs {y:x?}"
             );
         }
-        let d: Vec<String> = super::ram_diff(&a, &b, sp.wrapping_sub(0x1000)..sp)
-            .into_iter()
-            .filter(|l| !skipped(l, skip))
-            .collect();
+        let mut ranges = vec![sp.wrapping_sub(0x1000)..sp];
+        ranges.extend(skip.iter().cloned());
+        let d = super::ram_diff_skipping(&a, &b, &ranges);
         assert!(d.is_empty(), "seed {seed}: {d:#?}");
     }
     assert!(total_calls >= min_calls, "fake calls {total_calls}");
-}
-
-/// Whether a [`super::ram_diff`] line is about a word in `skip`.
-fn skipped(line: &str, skip: &[std::ops::Range<u32>]) -> bool {
-    let hex = line
-        .split(|ch: char| !ch.is_ascii_hexdigit() && ch != 'x')
-        .find_map(|w| {
-            w.strip_prefix("0x")
-                .and_then(|h| u32::from_str_radix(h, 16).ok())
-        });
-    hex.is_some_and(|a| skip.iter().any(|r| r.contains(&a)))
 }
 
 /// `check`, and also require that for each address in `rets` some seed's
