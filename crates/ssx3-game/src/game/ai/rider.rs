@@ -544,10 +544,12 @@ pub(crate) trait Ops {
     fn vdot_regs(&mut self, rhs: u8);
     /// `dot([a], [b])` into `vf4.w` (`vf3 = [a]`, `vf5 = [b]`), then
     /// `reg = vf4` (`qmfc2`) and `f{fr} = reg` (`mtc1`).
+    #[cfg(test)]
     fn vdot(&mut self, a: u32, b: u32, reg: usize, fr: usize);
     /// `|[a]|^2` into `vf4.w` (`vf3 = [a]`).
     fn vlen2(&mut self, a: u32);
     /// `|[a]|` (VU0 `sqrt`), into `reg` (`cfc2` of Q) and `f{fr}`.
+    #[cfg(test)]
     fn vlen(&mut self, a: u32, reg: usize, fr: usize);
     /// `vf5 = vf3 / |vf3|` (after [`Ops::vlen2`]).
     fn vnorm(&mut self);
@@ -556,8 +558,10 @@ pub(crate) trait Ops {
     /// `vf5 = [a] - [b]` (`vf3 = [a]`, `vf4 = [b]`).
     fn vsub(&mut self, a: u32, b: u32);
     /// `vf5 = [a] + [b]` (`vf3 = [a]`, `vf4 = [b]`).
+    #[cfg(test)]
     fn vadd(&mut self, a: u32, b: u32);
     /// `vf4 = [v] / reg` (`Q = vf0.w / vf3.x` with `vf3 = reg`).
+    #[cfg(test)]
     fn vdiv(&mut self, v: u32, reg: usize);
     /// `sqc2 vf{vf}, tmp`, `lq reg, tmp`, then `sq reg` to each of `to`
     /// (the compiler's VU0-to-memory round trip through a GPR).
@@ -600,6 +604,7 @@ impl Ops for Cpu {
         v.madd(0b1000, 4, 6, Src::Bc(4, W));
     }
     #[inline]
+    #[cfg(test)]
     fn vdot(&mut self, a: u32, b: u32, reg: usize, fr: usize) {
         self.lqc2(3, a);
         self.lqc2(5, b);
@@ -613,6 +618,7 @@ impl Ops for Cpu {
         self.vdot_regs(3);
     }
     #[inline]
+    #[cfg(test)]
     fn vlen(&mut self, a: u32, reg: usize, fr: usize) {
         self.vlen2(a);
         self.vu0().sqrt(4, 0);
@@ -639,12 +645,14 @@ impl Ops for Cpu {
         self.vu0().sub(0b1111, 5, 3, Src::Vec(4));
     }
     #[inline]
+    #[cfg(test)]
     fn vadd(&mut self, a: u32, b: u32) {
         self.lqc2(3, a);
         self.lqc2(4, b);
         self.vu0().add(0b1111, 5, 3, Src::Vec(4));
     }
     #[inline]
+    #[cfg(test)]
     fn vdiv(&mut self, v: u32, reg: usize) {
         self.qmtc2(reg, 3);
         self.vu0().div(0, 3, 3, 0);
