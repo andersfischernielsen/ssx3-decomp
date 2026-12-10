@@ -258,9 +258,8 @@ pub const PER_TICK: &[(u32, u32, PerTick)] = &[
     // RollerModifier_Update (0x35e850): a rolling object's damping decays
     // *0.8333 per tick.
     (0x004a_0714, 0x3f55_5555, PerTick::Decay),
-    // Rider_ApplyWindForce (0x125970): the along-wind taken share
-    // (v += k * (speed - v) per tick, k = 0.015) relaxes v toward the wind
-    // speed once per 60 Hz frame at any rate.
+    // Rider_ApplyWindForce (0x125970): each tick takes the share k = 0.015
+    // of the gap to the wind speed (v += k * (speed - v)).
     (0x0049_b88c, 0x3c75_c290, PerTick::Share),
 ];
 
