@@ -14,30 +14,10 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
-pub mod gcc;
-pub mod libc;
-pub mod libc_2;
-pub mod libc_3;
-pub mod libc_4;
-pub mod libc_5;
-pub mod libc_6;
-pub mod libc_7;
 pub mod mc;
-pub mod scf;
+pub mod memory;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
-    [
-        gcc::TYPED,
-        libc::TYPED,
-        libc_2::TYPED,
-        libc_3::TYPED,
-        libc_4::TYPED,
-        libc_5::TYPED,
-        libc_6::TYPED,
-        libc_7::TYPED,
-        mc::TYPED,
-        scf::TYPED,
-    ]
-    .concat()
+    [mc::TYPED, memory::TYPED].concat()
 }

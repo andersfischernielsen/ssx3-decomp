@@ -229,6 +229,11 @@ kernel services the function no longer uses, and anything uncertain.
 - **Keep fixture-only imports inside test modules.** A normal-library unused-import fix can
   remove imports that shared legacy fixtures still need; repair test compilation before
   applying compiler-guided fixture cleanup.
+- **Delete dead fixtures from a test-only build's diagnostics.** Use
+  `cargo test --lib --no-run`, not `cargo check --lib --tests` or `cargo fix --tests`:
+  the latter also check the normal library and can call test-needed constants dead.
+  `target.test` in a compiler message describes the Cargo target, not that invocation's
+  `cfg(test)`; confirm the main compiler artifact's `profile.test` is true.
 - **Keep `#[cfg(test)]` separate from additional feature gates.** The production-code scanner
   recognizes that exact attribute; use a second `#[cfg(feature = "ee-reference")]` on
   boundary modules that need the generated oracle.
