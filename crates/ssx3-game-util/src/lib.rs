@@ -23,6 +23,7 @@ pub mod menu_8;
 pub mod menu_9;
 pub mod objectinterface;
 pub mod statemachine;
+pub mod vu_cache;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -36,6 +37,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         menu_9::TYPED,
         menu_10::TYPED,
         menu_11::TYPED,
+        vu_cache::TYPED,
     ]
     .concat()
 }

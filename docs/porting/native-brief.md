@@ -256,3 +256,7 @@ kernel services the function no longer uses, and anything uncertain.
 - **Inventory installed tables, not old overrides.** Native tables can use named `u32`
   address constants. The old lib area listed 67 entries, but 63 were already installed
   by `ssx3-game-sys`; do not launch duplicate rewrites from that stale inventory.
+- **Shared VU state needs a consumer proof.** Matching produced RAM does not prove that
+  VF/ACC/VI leftovers are dead. Check the installed consumers, trace live lanes in
+  remaining macro code, and compare old/native builds followed by real consumers from
+  the same randomized state. Preserve lanes the actual caller does not reload.
