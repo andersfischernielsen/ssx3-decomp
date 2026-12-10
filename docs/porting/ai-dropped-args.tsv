@@ -78,8 +78,8 @@
 0x00130228	RiderBoardPressSub_UpdateStart	a3	?	scanner undecided: check by hand
 0x00132620	RiderRailslideSub_SetRail	a3	?	scanner undecided: check by hand
 0x001326c8	RiderRailslideSub_PlayEnterAnim	a3	?	scanner undecided: check by hand
-0x00136c40	RiderWipeoutState_Enter	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
-0x001399e0	RiderAirState_Enter	a1	READ	read by the callee; seen in a test where the address stands in for a fake vtable target: check the real call sites
+0x00136c40	RiderWipeoutState_Enter	a1	READ	fixed in cleanup: RiderBase_EnterMainState forwards the previous state; boundary regression records a1
+0x001399e0	RiderAirState_Enter	a1	READ	fixed in cleanup: RiderBase_EnterMainState forwards the previous state; boundary regression records a1
 0x00139a20	RiderAirState_Update	a3	?	scanner undecided: check by hand
 0x0013a968	RiderAirState_PlayLandAnim2	a3	?	scanner undecided: check by hand
 0x0013d818	RiderGroundState_Update	a3	?	scanner undecided: check by hand

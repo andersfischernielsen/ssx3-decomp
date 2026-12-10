@@ -488,10 +488,9 @@ pub fn rider_base_exit_main_state(c: &mut Cpu, this: u32) -> R<()> {
     call_state_method(c, this, &EXIT_METHODS, 0)
 }
 
-/// `void RiderBase_EnterMainState(RiderBase* self)` (0x111380): the `Enter` of the current main
-/// state.
-pub fn rider_base_enter_main_state(c: &mut Cpu, this: u32) -> R<()> {
-    call_state_method(c, this, &ENTER_METHODS, 0)
+/// `void RiderBase_EnterMainState(RiderBase* self, unsigned previous)` (0x111380).
+pub fn rider_base_enter_main_state(c: &mut Cpu, this: u32, previous: u32) -> R<()> {
+    call_state_method(c, this, &ENTER_METHODS, previous)
 }
 
 /// `void RiderBase_UpdateMainState(RiderBase* self)` (0x111408): the `Update` of the current main
@@ -635,7 +634,7 @@ fn a_rider_base_exit_main_state(c: &mut Cpu) {
 
 fn a_rider_base_enter_main_state(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = rider_base_enter_main_state(c, arg(c, 0));
+    let r = rider_base_enter_main_state(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
@@ -744,6 +743,7 @@ mod tests {
     const A_VT_RESULT: u32 = ANS + 8;
     const A_SPLASH: u32 = ANS + 12;
     const T_STATE: u32 = ANS + 0x10;
+    const ENTER_PREVIOUS: u32 = ANS + 0x30;
     const T_Q: u32 = ANS + 0x40;
     /// The objects.
     const F: u32 = DATA + 0x10000;
@@ -949,8 +949,14 @@ mod tests {
         fake_st_13c5a0 s01 OVERRIDE_0013C5A0 f_0013c5a0__generated |c| answer(c, 0);
         fake_st_139178 s01 OVERRIDE_00139178 f_00139178__generated |c| answer(c, 0);
         fake_st_13c7a8 s01 OVERRIDE_0013C7A8 f_0013c7a8__generated |c| answer(c, 0);
-        fake_st_1399e0 s01 OVERRIDE_001399E0 f_001399e0__generated |c| answer(c, 0);
-        fake_st_136c40 s01 OVERRIDE_00136C40 f_00136c40__generated |c| answer(c, 0);
+        fake_st_1399e0 s01 OVERRIDE_001399E0 f_001399e0__generated |c| {
+            put32(c, ENTER_PREVIOUS, c.g[A1][0] as u32);
+            answer(c, 0)
+        };
+        fake_st_136c40 s01 OVERRIDE_00136C40 f_00136c40__generated |c| {
+            put32(c, ENTER_PREVIOUS, c.g[A1][0] as u32);
+            answer(c, 0)
+        };
         fake_st_13ad20 s01 OVERRIDE_0013AD20 f_0013ad20__generated |c| answer(c, 0);
         fake_st_138b48 s01 OVERRIDE_00138B48 f_00138b48__generated |c| answer(c, 0);
         fake_st_13d818 s01 OVERRIDE_0013D818 f_0013d818__generated |c| answer(c, 0);
@@ -1331,6 +1337,13 @@ mod tests {
         args(c, &[RIDER]);
     }
 
+    fn enter_main_state_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        main_state_fixture(c, r, seed);
+        put32(c, ENTER_PREVIOUS, 0);
+        let previous = [0, 5, r.next_u32(), 1][(seed / 12 % 4) as usize];
+        args(c, &[RIDER, previous]);
+    }
+
     #[test]
     fn rider_base_exit_main_state_boundary() {
         run(
@@ -1349,7 +1362,7 @@ mod tests {
             a_rider_base_enter_main_state,
             0x0011_1380,
             SEEDS,
-            &main_state_fixture,
+            &enter_main_state_fixture,
         );
     }
 

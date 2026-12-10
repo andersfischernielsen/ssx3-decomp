@@ -211,3 +211,6 @@ kernel services the function no longer uses, and anything uncertain.
 - **Argument-audit output paths must be absolute.** Cargo runs each test binary from its crate
   directory; `SSX3_DIFF_ARGS_AUDIT=target/gate/...` can silently write nothing. Give the absolute
   path and confirm the audit file exists before running `tools/argreads.py`.
+- **State-entry dispatchers forward the previous state.** `RiderBase_EnterMainState` passes
+  `a1` through to the air and wipeout states. A fixture with `a1 = 0` hides its loss; exercise
+  zero, 5 and other previous states, and have those states' fakes record the argument.
