@@ -217,3 +217,15 @@ kernel services the function no longer uses, and anything uncertain.
 - **An animation getter's virtual query still takes the animation id.**
   `AnimController_GetCurrentAnimLength` forwards `a1` to the slot-4 query. Make a fake query
   record the id; a fixed answer alone hides its loss even when callers pass the id correctly.
+- **Guest calls can change the state you just read.** Keep guest pointer, stance, position
+  and axis reads at their original points across calls. `Rider_Place` has a boundary fixture
+  whose callees repoint the animation controller and change that state.
+- **A vtable chain has read ordering too.** The visibility box builder caches the table and
+  reads the test's `this` delta before the builder call, but reads its function pointer after
+  it. A fake that changes the delta, function and table catches unsafe hoisting or rereading.
+- **A scanner's unknown branch is not evidence of no argument.** `argreads.py` follows
+  COP1/COP2 branches, handles likely delay-slot kills and R5900's three-operand multiply,
+  and preserves an unknown taken path. Check the real virtual signature by hand.
+- **Keep fixture-only imports inside test modules.** A normal-library unused-import fix can
+  remove imports that shared legacy fixtures still need; repair test compilation before
+  applying compiler-guided fixture cleanup.

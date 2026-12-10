@@ -89,12 +89,30 @@ def close_delimiter(mask, start):
     raise ValueError(f"unclosed {opening} at {start}")
 
 
-def attached_start(text, start):
+def attached_start(text, start, mask=None):
     while start:
         previous = text.rfind("\n", 0, start - 1) + 1
         line = text[previous:start].strip()
-        if line.startswith("///") or line.startswith("#["):
+        if not line or line.startswith("///") or line.startswith("#["):
             start = previous
+        elif line.endswith("]"):
+            mask = mask if mask is not None else mask_rust(text)
+            end = start
+            while end and mask[end - 1].isspace():
+                end -= 1
+            opening, depth = end - 1, 1
+            while opening:
+                opening -= 1
+                if mask[opening] == "]":
+                    depth += 1
+                elif mask[opening] == "[":
+                    depth -= 1
+                    if depth == 0:
+                        break
+            attribute = text.rfind("\n", 0, opening) + 1
+            if depth or opening == 0 or mask[opening - 1] != "#" or mask[attribute:opening - 1].strip():
+                break
+            start = attribute
         else:
             break
     return start
@@ -122,7 +140,7 @@ def functions(text):
         if opening < 0:
             raise ValueError(f"missing body for {match[1]}")
         end = close_delimiter(mask, opening)
-        result.append(Function(match[1], attached_start(text, match.start()), end,
+        result.append(Function(match[1], attached_start(text, match.start(), mask), end,
                                mask[opening:end], match.start() >= test_start))
     return result
 
@@ -149,6 +167,50 @@ def erase(text, ranges):
     for start, end in reversed(merged):
         text = text[:start] + text[end:]
     return text
+
+
+def prune_test_references(text, obsolete):
+    """Remove obsolete macro-generated tests and their forwarding helpers."""
+    obsolete = set(obsolete)
+    while True:
+        mask = mask_rust(text)
+        module = TEST_MODULE.search(mask)
+        if module is None:
+            return text
+        fs = functions(text)
+        definitions = []
+        for match in re.finditer(r"\bmacro_rules!\s*\w+\s*[\{(]", mask):
+            opening = match.end() - 1
+            definitions.append((match.start(), close_delimiter(mask, opening)))
+        ranges = []
+        for match in re.finditer(r"\b\w+!\s*[\{(\[]", mask):
+            if match.start() < module.end() or any(
+                start <= match.start() < end
+                for start, end in definitions + [(fn.start, fn.end) for fn in fs]
+            ):
+                continue
+            opening = match.end() - 1
+            end = close_delimiter(mask, opening)
+            tokens = re.findall(r"\b\w+\b", mask[opening:end])
+            if obsolete.intersection(tokens):
+                if tokens:
+                    obsolete.add(tokens[0])
+                if mask[end:end + 1] == ";":
+                    end += 1
+                ranges.append((match.start(), end))
+        for fn in fs:
+            if fn.test and obsolete.intersection(re.findall(r"\b\w+\b", fn.body)):
+                obsolete.add(fn.name)
+                ranges.append((fn.start, fn.end))
+        # Individual old-body imports remain after their generated tests disappear.
+        for match in re.finditer(r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s+[^;]+;", mask):
+            if match.start() >= module.end() and "{" not in match[0] and obsolete.intersection(
+                re.findall(r"\b\w+\b", match[0])
+            ):
+                ranges.append((match.start(), match.end()))
+        if not ranges:
+            return text
+        text = erase(text, ranges)
 
 
 def plan(typed_addresses, sources, external_text):
@@ -190,19 +252,45 @@ def plan(typed_addresses, sources, external_text):
         live.add(key)
         for token in bodies.get(key, ()):
             pending.extend(names.get(token, set()) - live)
+    obsolete = {name for path, name in replaced - live}
+    invalid_tests = set()
+    changed = True
+    while changed:
+        changed = False
+        for path, fs in items.items():
+            for fn in fs:
+                key = (path, fn.name)
+                if fn.test and key not in invalid_tests and obsolete.intersection(
+                    re.findall(r"\b\w+\b", fn.body)
+                ):
+                    invalid_tests.add(key)
+                    obsolete.add(fn.name)
+                    changed = True
+    pending = []
+    for path, fs in items.items():
+        for fn in fs:
+            if fn.test and (path, fn.name) not in invalid_tests:
+                for token in re.findall(r"\b\w+\b", fn.body):
+                    pending.extend(names.get(token, set()) - (replaced - live))
+    while pending:
+        key = pending.pop()
+        if key in live:
+            continue
+        live.add(key)
+        for token in bodies.get(key, ()):
+            pending.extend(names.get(token, set()) - live)
     removed = set(bodies) - live
-    # Do not treat tests as production roots, but keep fixtures for retained bodies.
-    removed_names = {name for _, name in removed}
+    deleted_names = {name for _, name in removed} - {name for _, name in live}
     results = {}
     for path, text in sources.items():
         ranges = [(start, end) for address, _, _, start, end in entries[path]
                   if address in typed_addresses]
         for fn in items[path]:
-            if (path, fn.name) in removed or (
-                fn.test and removed_names.intersection(re.findall(r"\b\w+\b", fn.body))
-            ):
+            if (path, fn.name) in removed or (path, fn.name) in invalid_tests:
                 ranges.append((fn.start, fn.end))
-        results[path] = erase(text, ranges)
+        results[path] = prune_test_references(
+            erase(text, ranges), deleted_names
+        )
     return results, replaced, removed, replaced & live
 
 
