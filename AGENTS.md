@@ -44,7 +44,7 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
 - No `sed -i` (macOS), no `timeout`; use python for edits in shell scripts.
 - Tools for the loop (in `tools/`, not the session scratchpad, which gets cleared):
   - `tlimit.py SECONDS cmd...`: every game run and long build under a time limit (TIMEOUT is a failure).
-  - `mkarea.py CLUSTER AREA "DESC" BUDGET`: a new area crate with placeholder modules, registered in the workspace and `ssx3-game`, and the writer lists cut by MIPS byte budget.
+  - `mkarea.py CLUSTER AREA "DESC" BUDGET`: a new area crate with placeholder modules, registered in the workspace and `ssx3-game`, and the writer lists cut by MIPS byte budget. Excludes addresses already installed by native crates/tables, including named address constants; old `OVERRIDES` alone are not a remaining-work inventory.
   - `native_runs.py OUTDIR [GATE_OUT]`: the nine events, the eight scenarios and the replay gate, one at a time.
   - `bisect_typed.py CRATE [EVENT]`: which typed function of a crate makes a run halt (`SSX3_SKIP_TYPED` halving).
   - `argreads.py ELF AUDIT`: for the dropped-argument audit (`SSX3_DIFF_ARGS_AUDIT`), whether each callee really reads the register the typed side did not pass (`READ`, `no`, `?` = check by hand); follows coprocessor branches and keeps an unknown branch path unknown. Check every `READ` against the old body and Ghidra's parameter list.

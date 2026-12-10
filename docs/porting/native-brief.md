@@ -241,3 +241,6 @@ kernel services the function no longer uses, and anything uncertain.
 - **Do not silently clamp a broken callee contract.** `ThinkPrewind` asks for 12 events:
   negative or zero counts scan none, 1..12 scan exactly that many, and a larger count halts
   with a message instead of reading beyond the buffer or dropping events.
+- **Inventory installed tables, not old overrides.** Native tables can use named `u32`
+  address constants. The old lib area listed 67 entries, but 63 were already installed
+  by `ssx3-game-sys`; do not launch duplicate rewrites from that stale inventory.

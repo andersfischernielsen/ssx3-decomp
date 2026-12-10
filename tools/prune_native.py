@@ -151,10 +151,40 @@ def table_entries(text, name):
         return []
     opening = match.end() - 1
     end = close_delimiter(mask_rust(text), opening)
-    pattern = r'\(\s*(0x[0-9a-fA-F_]+),\s*(\w+),\s*"([^"]+)"\s*,?\s*\)\s*,?'
-    return [(int(m[1].replace("_", ""), 16), m[2], m[3],
-             opening + m.start(), opening + m.end())
-            for m in re.finditer(pattern, text[opening:end])]
+    constants = {
+        m[1]: int(m[2].replace("_", ""), 0)
+        for m in re.finditer(
+            r"\bconst\s+(\w+)\s*:\s*u32\s*=\s*(0x[0-9a-fA-F_]+|[0-9_]+)\s*;",
+            mask_rust(text),
+        )
+    }
+    pattern = r'\(\s*(0x[0-9a-fA-F_]+|\w+),\s*(\w+),\s*"([^"]+)"\s*,?\s*\)\s*,?'
+    entries = []
+    for m in re.finditer(pattern, text[opening:end]):
+        token = m[1]
+        if token.startswith("0x") or token.isdecimal():
+            address = int(token.replace("_", ""), 0)
+        elif token in constants:
+            address = constants[token]
+        else:
+            raise ValueError(f"{name}: unresolved address constant {token}")
+        entries.append((address, m[2], m[3], opening + m.start(), opening + m.end()))
+    return entries
+
+
+def installed_typed_addresses(root=Path(".")):
+    """Read only TYPED tables registered by the game's native installation chain."""
+    game = root / "crates/ssx3-game/src/lib.rs"
+    text = game.read_text()
+    sources = set()
+    for crate in re.findall(r"\bv\.extend\(ssx3_game_(\w+)::typed\(\)\)", text):
+        src = root / "crates" / f"ssx3-game-{crate.replace('_', '-')}" / "src"
+        for module in re.findall(r"\b([\w:]+)::TYPED\b", (src / "lib.rs").read_text()):
+            sources.add(src / (module.replace("::", "/") + ".rs"))
+    for module in re.findall(r"\bv\.extend_from_slice\(game::([\w:]+)::TYPED\)", text):
+        sources.add(game.parent / "game" / (module.replace("::", "/") + ".rs"))
+    return {address for path in sources
+            for address, *_ in table_entries(path.read_text(), "TYPED")}
 
 
 def erase(text, ranges):
@@ -183,7 +213,7 @@ def prune_test_references(text, obsolete):
             opening = match.end() - 1
             definitions.append((match.start(), close_delimiter(mask, opening)))
         ranges = []
-        for match in re.finditer(r"\b\w+!\s*[\{(\[]", mask):
+        for match in re.finditer(r"\b(?:\w+::)*\w+!\s*[\{(\[]", mask):
             if match.start() < module.end() or any(
                 start <= match.start() < end
                 for start, end in definitions + [(fn.start, fn.end) for fn in fs]
@@ -289,7 +319,7 @@ def plan(typed_addresses, sources, external_text):
             if (path, fn.name) in removed or (path, fn.name) in invalid_tests:
                 ranges.append((fn.start, fn.end))
         results[path] = prune_test_references(
-            erase(text, ranges), deleted_names
+            erase(text, ranges), deleted_names | {name for _, name in invalid_tests}
         )
     return results, replaced, removed, replaced & live
 
