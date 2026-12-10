@@ -1,0 +1,451 @@
+//! `src/ai/control/handplantcontrol.cpp`, native (`docs/plans/single-loop.md`, cluster n7, list
+//! `list-n7-ai-handplantcontrol-13`): three more rider sub-state destructors (`RiderResetSub`,
+//! `Rider_DerivedDtor_458928`, `RiderHandplantSub`: the same gcc 2.9x destructor as list 12, with
+//! their own vtable addresses and rider-pointer offsets), `DangerMan_ReleaseDanger`, the
+//! `RiderAnim` constructor and the `RiderTuning` static-init thunk.
+//!
+//! The destructors point the rider's three vtable words at the class' own; as a base subobject
+//! (flags zero) the script-object vtable (0x48 bytes) and the rider vtable (0xb0 bytes) are copied
+//! into the destructor's frame (`sp+0`, `sp+0x50`, 0x130 bytes, as the old body: the rider keeps
+//! pointers into it), their `this` deltas adjusted. Flags bit 1 runs the base `cRider` destructor,
+//! bit 0 deletes `this`.
+//!
+//! Guest state stays in guest RAM at its address and layout; callees are `gcall`s by address.
+//!
+//! Not reproduced on purpose: cycle charges, the stack saves of `s0`/`s1`/`ra`, stale argument
+//! registers the callees do not read, leftover temporaries, event delivery inside the copy loops.
+//! Kernel services: none.
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, Unwound};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+/// `cRider::~cRider(rider, 0)` and `__builtin_delete(this)`.
+const RIDER_DTOR: u32 = 0x0011_b978;
+const DELETE: u32 = 0x0031_7e50;
+
+/// The base the vtables are addressed from (`lui 0x46`).
+const VT_BASE: u32 = 0x46_0000;
+/// The script rider's vtable (shared by every class), `VT_BASE - 0x6470`.
+const SCRIPT_RIDER_VT: u32 = 0x6470;
+/// The rider's vtable words: the script object, the script rider and the rider itself.
+const R_SCRIPT_OBJ_VT: u32 = 0x6e8;
+const R_SCRIPT_RIDER_VT: u32 = 0x6d0;
+const R_VT: u32 = 0x6c0;
+/// The destructor's frame, and what is copied into it: the script-object vtable (0x48 bytes) at
+/// `sp+0`, the rider vtable (0xb0 bytes) at `sp+0x50`; the `this` delta is the halfword at `+8`.
+const FRAME: u32 = 0x130;
+const SCRIPT_VT_SIZE: u32 = 0x48;
+const RIDER_VT_COPY: u32 = 0x50;
+const RIDER_VT_SIZE: u32 = 0xb0;
+const VT_DELTA: u32 = 0x8;
+
+/// What differs between the destructors: `VT_BASE - script_vt` is the script-object vtable (the
+/// rider vtable is `0x48` above it in the data page, `VT_BASE - (script_vt - 0x48)`), `rider_ptr`
+/// the offset of the rider pointer in `this`, and `rider_at` what is subtracted from the rider
+/// pointer to find where the whole object starts.
+struct Layout {
+    script_vt: u32,
+    rider_ptr: u32,
+    rider_at: u32,
+}
+
+const RESET: Layout = Layout {
+    script_vt: 0x75e0,
+    rider_ptr: 0x8,
+    rider_at: 0x10,
+};
+const DERIVED_458928: Layout = Layout {
+    script_vt: 0x76d8,
+    rider_ptr: 0x0,
+    rider_at: 0x10,
+};
+const HANDPLANT: Layout = Layout {
+    script_vt: 0x77d0,
+    rider_ptr: 0x14,
+    rider_at: 0x20,
+};
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Run `f` with a frame of `size` bytes below `sp` (the vtable copies the rider points at, at the
+/// offsets the old body used); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+/// `void T_dtor(T* this, int flags)`: the rider's vtable words, the frame copies for a base
+/// subobject (flags zero), the base `cRider` destructor (bit 1) and the delete (bit 0).
+fn sub_dtor(c: &mut Cpu, this: u32, flags: u32, l: &Layout) -> R<()> {
+    framed(c, FRAME, |c, buf| {
+        let rider = rd32(c, this.wrapping_add(l.rider_ptr));
+        let script_vt = VT_BASE.wrapping_sub(l.script_vt);
+        let rider_vt = VT_BASE.wrapping_sub(l.script_vt - SCRIPT_VT_SIZE);
+        wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
+        wr32(
+            c,
+            rider.wrapping_add(R_SCRIPT_RIDER_VT),
+            VT_BASE.wrapping_sub(SCRIPT_RIDER_VT),
+        );
+        wr32(c, rider.wrapping_add(R_VT), rider_vt);
+        if flags == 0 {
+            // A base subobject: where the whole object starts, from the rider's address.
+            let delta = this.wrapping_sub(rider.wrapping_sub(l.rider_at));
+            // The script-object vtable to sp, its delta adjusted; the rider points at the copy.
+            for i in 0..SCRIPT_VT_SIZE / 4 {
+                let w = rd32(c, script_vt.wrapping_add(4 * i));
+                wr32(c, buf.wrapping_add(4 * i), w);
+            }
+            wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), buf);
+            let d = c.lhu(script_vt.wrapping_add(VT_DELTA)) as u32;
+            c.sh(buf.wrapping_add(VT_DELTA), d.wrapping_add(delta) as u64);
+            // The rider vtable to sp+0x50, likewise.
+            let copy = buf.wrapping_add(RIDER_VT_COPY);
+            for i in 0..RIDER_VT_SIZE / 4 {
+                let w = rd32(c, rider_vt.wrapping_add(4 * i));
+                wr32(c, copy.wrapping_add(4 * i), w);
+            }
+            wr32(c, rider.wrapping_add(R_VT), copy);
+            let d = c.lhu(rider_vt.wrapping_add(VT_DELTA)) as u32;
+            c.sh(copy.wrapping_add(VT_DELTA), d.wrapping_add(delta) as u64);
+        }
+        if flags & 2 != 0 {
+            let rider = rd32(c, this.wrapping_add(l.rider_ptr));
+            gcall(c, RIDER_DTOR, [rider, 0])?;
+        }
+        if flags & 1 != 0 {
+            gcall(c, DELETE, [this])?;
+        }
+        Ok(())
+    })
+}
+
+/// `void RiderResetSub_dtor(this, flags)` (0x142630).
+pub fn rider_reset_sub_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    sub_dtor(c, this, flags, &RESET)
+}
+
+/// `void Rider_DerivedDtor_458928(this, flags)` (0x142790).
+pub fn rider_derived_dtor_458928(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    sub_dtor(c, this, flags, &DERIVED_458928)
+}
+
+/// `void RiderHandplantSub_dtor(this, flags)` (0x1428f0).
+pub fn rider_handplant_sub_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    sub_dtor(c, this, flags, &HANDPLANT)
+}
+
+/// `DangerMan` fields: the danger count, and a source's state (`2` is free).
+const MAN_ACTIVE: u32 = 0x704;
+const SOURCE_STATE: u32 = 0x8;
+const SOURCE_FREE: u32 = 2;
+
+/// `void DangerMan_ReleaseDanger(DangerMan* m, Danger* d)` (0x1441a0): the source becomes free
+/// and the manager's live count goes down by one.
+pub fn danger_man_release_danger(c: &mut Cpu, man: u32, source: u32) {
+    c.sw(source.wrapping_add(SOURCE_STATE), SOURCE_FREE as u64);
+    let n = c.lw(man.wrapping_add(MAN_ACTIVE)) as u32;
+    c.sw(man.wrapping_add(MAN_ACTIVE), n.wrapping_sub(1) as u64);
+}
+
+/// `AnimController_ctor(this)`.
+const ANIM_CONTROLLER_CTOR: u32 = 0x0031_18d0;
+/// `RiderTuning_StaticInit(mode, mask)`.
+const RIDER_TUNING_STATIC_INIT: u32 = 0x0013_fb20;
+/// `RiderAnim` fields: the vtable word (`0x458458`) and two cleared words.
+const ANIM_VTABLE: u32 = 0x58;
+const ANIM_CLEAR_A: u32 = 0x60;
+const ANIM_CLEAR_B: u32 = 0x64;
+const RIDER_ANIM_VTABLE: u32 = VT_BASE.wrapping_sub(0x7ba8);
+
+/// `RiderAnim* RiderAnim_ctor(RiderAnim* this)` (0x144630): the base `AnimController_ctor`, then
+/// the vtable word and the two cleared words; returns `this`.
+pub fn rider_anim_ctor(c: &mut Cpu, this: u32) -> R<u32> {
+    gcall(c, ANIM_CONTROLLER_CTOR, [this])?;
+    c.sw(this.wrapping_add(ANIM_CLEAR_A), 0);
+    c.sw(this.wrapping_add(ANIM_VTABLE), RIDER_ANIM_VTABLE as u64);
+    c.sw(this.wrapping_add(ANIM_CLEAR_B), 0);
+    Ok(this)
+}
+
+/// `void RiderTuning_StaticInitThunk(void)` (0x1448b8): `RiderTuning_StaticInit(1, 0xffff)`.
+pub fn rider_tuning_static_init_thunk(c: &mut Cpu) -> R<()> {
+    gcall(c, RIDER_TUNING_STATIC_INIT, [1, 0xffff])?;
+    Ok(())
+}
+
+// --- Register adapters. ------------------------------------------------------------------------
+
+/// Finish a function that made calls: put the result (if any) and the caller's return address
+/// back (nothing if a callee unwound).
+fn done(c: &mut Cpu, ra: u64, r: R<Option<u32>>) {
+    if let Ok(v) = r {
+        if let Some(v) = v {
+            set_ret(c, v);
+        }
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+macro_rules! dtor_adapters {
+    ($($adapter:ident $typed:ident;)*) => {
+        $(
+            fn $adapter(c: &mut Cpu) {
+                let ra = c.g[RA][0];
+                let r = $typed(c, arg(c, 0), arg(c, 1));
+                done(c, ra, r.map(|_| None));
+            }
+        )*
+    };
+}
+
+dtor_adapters! {
+    a_reset rider_reset_sub_dtor;
+    a_derived rider_derived_dtor_458928;
+    a_handplant rider_handplant_sub_dtor;
+}
+
+fn a_release_danger(c: &mut Cpu) {
+    danger_man_release_danger(c, arg(c, 0), arg(c, 1));
+    ret(c);
+}
+
+fn a_rider_anim_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_anim_ctor(c, arg(c, 0));
+    done(c, ra, r.map(Some));
+}
+
+fn a_static_init_thunk(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_tuning_static_init_thunk(c);
+    done(c, ra, r.map(|_| None));
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0014_2630, a_reset, "RiderResetSub_dtor"),
+    (0x0014_2790, a_derived, "Rider_DerivedDtor_458928"),
+    (0x0014_28f0, a_handplant, "RiderHandplantSub_dtor"),
+    (0x0014_41a0, a_release_danger, "DangerMan_ReleaseDanger"),
+    (0x0014_4630, a_rider_anim_ctor, "RiderAnim_ctor"),
+    (
+        0x0014_48b8,
+        a_static_init_thunk,
+        "RiderTuning_StaticInitThunk",
+    ),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{Rng, DATA};
+
+    /// This module's gate word and magic (other modules of the crate hook the same slots), where
+    /// the wrappers store `v0`, and its fixture data in `DATA+0x10000..0x40000`.
+    const GATE_WORD: u32 = DATA + 0x6330;
+    const MAGIC: u32 = 0x5e07_0033;
+    const RES: u32 = DATA + 0x6338;
+
+    const THIS: u32 = DATA + 0x2_0000;
+    const RIDER: u32 = DATA + 0x2_1000;
+
+    const SEEDS: u32 = 400;
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE_WORD) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            // Hook the fakes into the override slots (once per process) and open the gate for
+            // this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE_WORD, MAGIC);
+            }
+        };
+    }
+
+    // Each fake answers from its arguments only; the tuning init also records `a0`/`a1`.
+    gated_fakes! {
+        fake_rider_dtor s00 OVERRIDE_0011B978 f_0011b978__generated |c| {
+            let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(9)) as u32;
+            answer(c, h)
+        };
+        fake_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| {
+            let h = fakes::mix(c.g[A0][0]) as u32;
+            answer(c, h)
+        };
+        fake_anim_ctor s10 OVERRIDE_003118D0 f_003118d0__generated |c| {
+            let h = fakes::mix(c.g[A0][0] ^ 0x77) as u32;
+            answer(c, h)
+        };
+        fake_static_init s01 OVERRIDE_0013FB20 f_0013fb20__generated |c| {
+            let (a0, a1) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+            c.bus.write32(RES + 8, a0);
+            c.bus.write32(RES + 12, a1);
+            let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(9)) as u32;
+            answer(c, h)
+        };
+    }
+
+    fn fill(c: &mut Cpu, r: &mut Rng, at: u32, bytes: u32) {
+        for i in (0..bytes).step_by(4) {
+            let w = r.next_u32();
+            c.bus.write32(at + i, w);
+        }
+    }
+
+    /// Run `f`, then store `v0` (the constructor's result) where the oracle sees it.
+    fn store_v0(c: &mut Cpu, f: fn(&mut Cpu)) {
+        f(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RES, v);
+    }
+
+    /// The destructor fixture: the object at a random 16-byte offset with its rider pointer at
+    /// the layout's offset, random vtable sources (so the delta halfwords and copies are
+    /// checked), and the flags `seed % 8`: zero (the frame copies), 1, 2, 3, and 4..7.
+    fn dtor_setup(c: &mut Cpu, seed: u32, pc: u32, l: &Layout) {
+        let mut r = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ pc as u64, 0);
+        arm(c);
+        c.pc = pc;
+        let this = THIS + 0x10 * (r.next_u32() % 8);
+        fill(c, &mut r, THIS, 0x100);
+        fill(c, &mut r, RIDER, 0x800);
+        fill(c, &mut r, VT_BASE - l.script_vt, 0x100);
+        let rider = RIDER + 0x10 * (r.next_u32() % 16);
+        c.bus.write32(this + l.rider_ptr, rider);
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = (seed % 8) as u64;
+    }
+
+    macro_rules! dtor_tests {
+        ($($test:ident $adapter:ident $pc:literal $layout:ident $gen:ident;)*) => {
+            $(
+                #[test]
+                fn $test() {
+                    fn old(c: &mut Cpu) {
+                        ssx3_ee::s01::$gen(c);
+                    }
+                    fakes::boundary_mapped(
+                        old,
+                        $adapter,
+                        SEEDS,
+                        &|c, seed| dtor_setup(c, seed, $pc, &$layout),
+                        fakes::kernel_map,
+                        &[],
+                    );
+                }
+            )*
+        };
+    }
+
+    // Each destructor against its generated twin: flags zero (both vtable copies with their
+    // delta halfwords), 1 (delete), 2 (the rider destructor), 3 (both, in that order), 4..7.
+    dtor_tests! {
+        rider_reset_sub_dtor_boundary a_reset 0x0014_2630 RESET f_00142630__generated;
+        rider_derived_dtor_458928_boundary a_derived 0x0014_2790 DERIVED_458928 f_00142790__generated;
+        rider_handplant_sub_dtor_boundary a_handplant 0x0014_28f0 HANDPLANT f_001428f0__generated;
+    }
+
+    /// The release: junk state and counts (including zero, which wraps).
+    #[test]
+    fn danger_man_release_danger_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s01::f_001441a0__generated,
+            a_release_danger,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ 0x1441a0, 0);
+                arm(c);
+                c.pc = 0x0014_41a0;
+                let man = THIS;
+                let src = THIS + 0x1000 + 0x1c * (seed % 8);
+                fill(c, &mut r, man + MAN_ACTIVE, 4);
+                fill(c, &mut r, src, 0x1c);
+                if seed % 3 == 0 {
+                    c.bus.write32(man + MAN_ACTIVE, 0);
+                }
+                c.g[A0][0] = sx(man);
+                c.g[A1][0] = sx(src);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// The constructor: the base constructor call, the three words and the result `this`.
+    #[test]
+    fn rider_anim_ctor_boundary() {
+        fn old(c: &mut Cpu) {
+            store_v0(c, ssx3_ee::s01::f_00144630__generated);
+        }
+        fn typed(c: &mut Cpu) {
+            store_v0(c, a_rider_anim_ctor);
+        }
+        fakes::boundary_mapped(
+            old,
+            typed,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ 0x144630, 0);
+                arm(c);
+                c.pc = 0x0014_4630;
+                c.bus.write64(RES, 0);
+                let this = THIS + 0x10 * (seed % 8);
+                fill(c, &mut r, THIS, 0x100);
+                c.g[A0][0] = sx(this);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// The thunk: `RiderTuning_StaticInit(1, 0xffff)`, the arguments recorded into RAM.
+    #[test]
+    fn rider_tuning_static_init_thunk_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s01::f_001448b8__generated,
+            a_static_init_thunk,
+            100,
+            &|c, seed| {
+                let _ = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ 0x1448b8, 0);
+                arm(c);
+                c.pc = 0x0014_48b8;
+                c.bus.write64(RES + 8, 0);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

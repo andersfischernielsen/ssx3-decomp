@@ -1,0 +1,1607 @@
+//! `src/ai/computer.cpp` (`ComputerActorRider`, the rider AI), native (`docs/plans/single-loop.md`,
+//! cluster n7, list `list-n7-ai-computer-2`): the start-gate steering step, the per-level
+//! difficulty tables, the "should the path reset" check, the human-rider helpers, the attack target
+//! search and the timed event deadline.
+//!
+//! The AI actor and the rider stay in guest RAM where the register-level code still reads them,
+//! through the named offsets below. Calls into code that is still register-level (the frame
+//! counter, the random generator, the arctangent, the rider state getters, the aggression
+//! interface, the rider's virtual `getAIIndex`) stay `gcall`/`gvcall`s by address, so the call logs
+//! match the old bodies'. The old bodies leave a float in `f12` for the calls after the angle
+//! computations (the angle, or the angle error in the attack search); the boundary oracle compares
+//! `f12` and `f13` at every call, so the typed bodies set `f12` where the old ones did.
+//!
+//! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order. The `.lit4`
+//! constants are read from guest memory (`gp - off`) where the old bodies loaded them (the tick
+//! pass patches that pool).
+//!
+//! Tick rate (`ssx3_game_base::tick`): the conversions the hand-written ports had stay, all exact
+//! at 60: the start-gate clock is converted to 60 Hz frames before `180 - now` and its jitter
+//! re-roll period is `ticks_from_frames60(20)`; the wrong-way and stuck limits of the path-reset
+//! check are `ticks_from_frames60(61)` / `(223)`; the attack cooldown is `ticks_from_frames60(120)`;
+//! the timed event deadline `seconds * 60` is converted when positive. The `% 6` of the attack
+//! search is a load spread and stays in ticks.
+//!
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames (the velocity copies of
+//! the old bodies), register and FCC leftovers, and the stale `a0`..`a3` of calls whose callee does
+//! not take them (`AI_GetFrameCounter`, `Math_Atan`, `RandU`, the aggression instance getter).
+
+use crate::abi::{arg, farg, set_ret};
+use crate::call::{gcall, gvcall, Unwound};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+use ssx3_game_base::tick;
+
+type R<T> = Result<T, Unwound>;
+
+const NO_ARGS: [u32; 0] = [];
+
+// --- Guest functions still called by address. ----------------------------------------------------
+
+/// `int AI_GetFrameCounter()` (0x1298c8): the AI tick counter.
+const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
+/// `u32 RandU()` (0x317810).
+const RAND_U: u32 = 0x0031_7810;
+/// `Math_Atan(x in f12)` (0x31c228): `f0` out.
+const MATH_ATAN: u32 = 0x0031_c228;
+/// `int Rider_GetMainState(rider)` (0x11fe98).
+const GET_MAIN_STATE: u32 = 0x0011_fe98;
+/// `int Rider_GetSubState(rider)` (0x11fee8).
+const GET_SUB_STATE: u32 = 0x0011_fee8;
+/// `Rider* ComputerActorRider_GetHumanRider(self)` (0x10deb0).
+const GET_HUMAN_RIDER: u32 = 0x0010_deb0;
+/// `float Rider_GetDistToFinish(rider)` (0x113128): answers a float in `f0`.
+const GET_DIST_TO_FINISH: u32 = 0x0011_3128;
+/// `BEAggressionInt* BEAggressionInt_GetInstance()` (0x155a50).
+const AGGRESSION_INSTANCE: u32 = 0x0015_5a50;
+/// `int BEAggressionInt_GetRivalLevel(instance, rider_index, rival_index)` (0x155b50).
+const AGGRESSION_RIVAL_LEVEL: u32 = 0x0015_5b50;
+/// `ComputerActorRider_InitDifficulty(self)` (0x10c758).
+const INIT_DIFFICULTY: u32 = 0x0010_c758;
+
+// --- Guest data. ---------------------------------------------------------------------------------
+
+/// The value of `gp` the game runs with (globals and `.lit4` constants are addressed relative to it).
+const GP_BASE: u32 = 0x004a_30f0;
+/// The AI manager pointer, at `gp - 0x848`.
+const AI_MANAGER_PTR: u32 = GP_BASE - 0x848;
+
+// --- Field offsets (`docs/investigation/structs/rider.md`, the AI actor layout). -----------------
+
+/// The AI actor (`ComputerActorRider`): the rider object it drives.
+const AI_RIDER: u32 = 0x18;
+/// The start-gate steering jitter (-1..1, f32).
+const AI_GATE_JITTER: u32 = 0xdf0;
+/// Skill value A / B (B is scaled by 0.01 at the end of `ApplyDifficulty`).
+const AI_SKILL_A: u32 = 0xdf8;
+const AI_SKILL_B: u32 = 0xdfc;
+/// The path direction (negative: the course runs the other way).
+const AI_DIR: u32 = 0xe70;
+/// Frames the rider has been stuck / heading the wrong way.
+const AI_STUCK_TIME: u32 = 0xe74;
+const AI_WRONG_TIME: u32 = 0xe78;
+
+/// The rider object (`ai->+0x18`): the motion object inside it (vtable pointer at its first word;
+/// slot 7 answers the rider's index in the race), the velocity quad, the heading, the speed, the
+/// distance to finish and the tuning record's fields.
+const R_MOTION: u32 = 0x6c0;
+const SLOT_AI_INDEX: u32 = 7;
+const R_VELOCITY: u32 = 0x1b0;
+const R_HEADING: u32 = 0x4cc;
+const R_SPEED: u32 = 0x4c8;
+const R_DIST_TO_FINISH: u32 = 0x4d0;
+const R_AIR_PREDICTOR: u32 = 0x788;
+const AIRPRED_HEIGHT: u32 = 0xa0;
+const R_FAR_BEHIND: u32 = 0xdc;
+const R_FAR_AHEAD: u32 = 0xe0;
+const R_TUNE_BOOST: u32 = 0xe4;
+/// `+0xf0`: set when the rider has an opponent record; `+0xf8`: its id.
+const R_HAS_ID: u32 = 0xf0;
+const R_ID: u32 = 0xf8;
+/// The AI frame counter at the last attack.
+const R_LAST_ATTACK: u32 = 0xf4;
+/// The six rider links (stride 0x24): character at `+0`, model at `+4`, and, per other rider,
+/// the distance at `+8` and the direction at `+0xc`.
+const LINK_SIZE: u32 = 0x24;
+const LINKS: u32 = 6;
+const LINK_DIST: u32 = 0x8;
+const LINK_ANGLE: u32 = 0xc;
+/// Timed event (boost timer) words of the rider.
+const R_TIMER_DEADLINE: u32 = 0x354;
+const R_TIMER_MODE: u32 = 0x358;
+/// The AI manager: the rider list holder (`+0x84`), its array (`+0xc`), the rider count at `+0x78`
+/// of the array.
+const AIM_HOLDER: u32 = 0x84;
+const HOLDER_ARRAY: u32 = 0xc;
+const ARRAY_COUNT: u32 = 0x78;
+/// The trick counters: fifteen triplets, at `+0xef4 - 0x78`, `+0xef4 - 0x3c` and `+0xef4`.
+const R_TRICK_COUNTS: u32 = 0xef4;
+const TRICK_TRIPLETS: u32 = 15;
+
+/// The control word with its steering field (6 bits at 12..17) cleared.
+const STEER_MASK: u32 = 0xfffc_0fff;
+
+// --- Helpers. ------------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    wr32(c, a, v.0);
+}
+
+/// A `.lit4` constant at `gp - off`.
+fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
+    rdf(c, GP_BASE.wrapping_sub(off))
+}
+
+/// An FPU constant.
+fn fc(x: f32) -> FpuF32 {
+    FpuF32::from_f32(x)
+}
+
+/// `div` remainder as the hardware leaves it (`d == 0`: `n`; `MIN / -1`: 0).
+fn rem_s(n: i32, d: i32) -> i32 {
+    if d == 0 {
+        n
+    } else if n == i32::MIN && d == -1 {
+        0
+    } else {
+        n % d
+    }
+}
+
+/// `cvt.w.s` then `cvt.s.w`, minus one when that rounded up: the FPU floor of the old bodies.
+fn floor_fpu(x: FpuF32) -> FpuF32 {
+    let t = FpuF32::from_i32(x.to_i32());
+    if x.lt(t) {
+        t - fc(1.0)
+    } else {
+        t
+    }
+}
+
+/// `x - floor(x * inv_two_pi + 0.5) * two_pi` (the angle wrapped into -pi..pi); the two `.lit4`
+/// offsets are the constants' places below `gp`.
+fn wrap_angle(c: &mut Cpu, x: FpuF32, inv_two_pi: u32, two_pi: u32) -> FpuF32 {
+    let inv = lit(c, inv_two_pi);
+    let whole = floor_fpu(x * inv + fc(0.5));
+    let tp = lit(c, two_pi);
+    x - whole * tp
+}
+
+/// The `.lit4` entries (offsets below `gp`) an arctangent quadrant fix-up uses.
+struct AtanLits {
+    /// `+pi/2`: x is 0 and `0 <= y`.
+    half_pos: u32,
+    /// `-pi/2`: x is 0 and `y < 0`.
+    half_neg: u32,
+    /// Added when `x < 0` and `0 < y`.
+    pi_add: u32,
+    /// Subtracted when `x < 0` and not `0 < y`.
+    pi_sub: u32,
+}
+
+/// `atan2(y, x)` the way the AI code builds it: 0 / plus-minus pi/2 for `x == 0`, else
+/// `Math_Atan(y / x)` with a pi fix-up for `x < 0`. The old bodies leave the angle in `f12`
+/// (`f12 = y / x` while `Math_Atan` runs), and so do these.
+fn heading_angle(c: &mut Cpu, x: FpuF32, y: FpuF32, l: AtanLits) -> R<FpuF32> {
+    let angle = if x.eq_s(FpuF32::ZERO) {
+        if y.eq_s(FpuF32::ZERO) {
+            y
+        } else if FpuF32::ZERO.le(y) {
+            lit(c, l.half_pos)
+        } else {
+            lit(c, l.half_neg)
+        }
+    } else {
+        c.f[12] = y.div(x).0;
+        gcall(c, MATH_ATAN, NO_ARGS)?;
+        let a = FpuF32(c.f[0]);
+        if x.lt(FpuF32::ZERO) {
+            if FpuF32::ZERO.lt(y) {
+                a + lit(c, l.pi_add)
+            } else {
+                a - lit(c, l.pi_sub)
+            }
+        } else {
+            a
+        }
+    };
+    c.f[12] = angle.0;
+    Ok(angle)
+}
+
+/// The rider's velocity (x, y) from the quad at `rider + 0x1b0` (`lq`: low address bits ignored).
+fn velocity_xy(c: &mut Cpu, rider: u32) -> (FpuF32, FpuF32) {
+    let q = c.bus.read128(rider.wrapping_add(R_VELOCITY));
+    (FpuF32(q as u32), FpuF32((q >> 32) as u32))
+}
+
+/// `rider->getAIIndex()`: virtual slot 7 of the motion object inside the rider.
+fn ai_index(c: &mut Cpu, ai: u32) -> R<i32> {
+    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    Ok(gvcall(c, rider.wrapping_add(R_MOTION), 0, SLOT_AI_INDEX, &[])? as i32)
+}
+
+// --- ThinkGate. ----------------------------------------------------------------------------------
+
+/// `void ComputerActorRider_ThinkGate(ComputerActorRider *ai, ControlInput *in)` (0x10b790): the
+/// AI's steering input at the start gate.
+///
+/// `t = 180 - now` (60 Hz frames left of the start countdown; `now` is the AI frame counter, in
+/// ticks). Riders with an index below 4 push off (steer +31, `0x1f000`) once
+/// `t < 33 - (index - 1) * 10`; riders below index 3 lean back (steer -31, `0x21000`) while
+/// `t < 72`. Otherwise the gate jitter `+0xdf0` (a random -1..1, re-rolled every 20 frames) is
+/// written, scaled by 31, into the 6-bit steering field.
+///
+/// Tick rate: off 60 `now` is converted to 60 Hz frames (`now * 60 / rate`) so the thresholds
+/// keep their wall-clock times; the re-roll period is `ticks_from_frames60(20)`.
+pub fn computer_actor_rider_think_gate(c: &mut Cpu, ai: u32, input: u32) -> R<()> {
+    let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)? as i32;
+    let rate = tick::rate(c);
+    let frames = if rate != 60 {
+        fc(((now as f64) * 60.0 / rate as f64) as f32)
+    } else {
+        FpuF32::from_i32(now)
+    };
+    let left = fc(180.0) - frames;
+    let index = ai_index(c, ai)?;
+    let push_before = fc(33.0) - FpuF32::from_i32(index.wrapping_sub(1).wrapping_mul(10));
+
+    // The steering bits to or into the cleared field, once one of the two cases applies.
+    let mut steer: Option<u32> = None;
+    if left.lt(push_before) {
+        let index = ai_index(c, ai)?;
+        if index < 4 {
+            steer = Some(0x1_f000);
+        }
+    }
+    if steer.is_none() && left.lt(fc(72.0)) {
+        let index = ai_index(c, ai)?;
+        if index < 3 {
+            steer = Some(0x2_1000);
+        }
+    }
+    if let Some(bits) = steer {
+        let w = rd32(c, input);
+        wr32(c, input, (w & STEER_MASK) | bits);
+        return Ok(());
+    }
+
+    // Re-roll the jitter every 20 frames.
+    let tick_now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)? as i32;
+    let period = tick::ticks_from_frames60(c, 20) as i32;
+    let jitter = if rem_s(tick_now, period) == 0 {
+        // A random 0..1 (the unsigned u32 as a float), scaled.
+        let r = gcall(c, RAND_U, NO_ARGS)?;
+        let f = if (r as i32) < 0 {
+            let half = FpuF32::from_i32(((r >> 1) | (r & 1)) as i32);
+            half + half
+        } else {
+            FpuF32::from_i32(r as i32)
+        };
+        let k = lit(c, 0x7e0c);
+        wrf(c, ai.wrapping_add(AI_GATE_JITTER), f * k);
+        // A random sign.
+        let r = gcall(c, RAND_U, NO_ARGS)?;
+        let mut j = rdf(c, ai.wrapping_add(AI_GATE_JITTER));
+        if r & 1 == 0 {
+            j = -j;
+            wrf(c, ai.wrapping_add(AI_GATE_JITTER), j);
+        }
+        j
+    } else {
+        rdf(c, ai.wrapping_add(AI_GATE_JITTER))
+    };
+    // steer = (int)(jitter * 31) & 0x3f.
+    let n = (jitter * fc(31.0)).to_i32() as u32;
+    let w = rd32(c, input);
+    wr32(c, input, (w & STEER_MASK) | ((n & 0x3f) << 12));
+    Ok(())
+}
+
+// --- ApplyDifficulty. ----------------------------------------------------------------------------
+
+/// A skill value source: a `.lit4` offset below `gp`, or 0 for the immediate 100.0.
+fn skill(c: &mut Cpu, off: u32) -> FpuF32 {
+    if off == 0 {
+        fc(100.0)
+    } else {
+        lit(c, off)
+    }
+}
+
+/// Table A (levels 1..5, every mode): skill A, skill B, the rider's far-behind threshold, far-ahead
+/// threshold and the boost flag it stores (`.lit4` offsets below `gp`; 0 is 100.0).
+const LEVELS_A: [(u32, u32, u32, u32, u32); 5] = [
+    (0, 0x7dd4, 0x7dd0, 0x7dcc, 0),
+    (0x7dc4, 0x7dc8, 0x7dc0, 0x7dbc, 1),
+    (0x7db4, 0x7db8, 0x7db0, 0x7dac, 1),
+    (0x7da4, 0x7da8, 0x7da0, 0x7d9c, 1),
+    (0x7d94, 0x7d98, 0x7d90, 0x7d8c, 1),
+];
+/// Mode 0 overrides: skill A, skill B, far-ahead threshold.
+const LEVELS_MODE0: [(u32, u32, u32); 5] = [
+    (0, 0x7d88, 0x7d84),
+    (0x7d80, 0x7d7c, 0x7d78),
+    (0x7d74, 0x7d70, 0x7d6c),
+    (0x7d68, 0x7d64, 0x7d24),
+    (0x7d60, 0x7d5c, 0x7d58),
+];
+/// Mode 2 overrides: skill A, skill B, far-ahead threshold (level 1: both skills 100.0).
+const LEVELS_MODE2: [(u32, u32, u32); 5] = [
+    (0, 0, 0x7d54),
+    (0x7d50, 0x7d4c, 0x7d48),
+    (0x7d44, 0x7d40, 0x7d3c),
+    (0x7d38, 0x7d34, 0x7d30),
+    (0x7d2c, 0x7d28, 0x7d24),
+];
+
+/// `void ComputerActorRider_ApplyDifficulty(ComputerActorRider *self, int level, int mode)`
+/// (0x10c4f8): choose the AI's skill values and the rider's tuning record for a difficulty level
+/// 1..5 (table A); modes 0 and 2 then override both skills and the far-ahead threshold. Skill B is
+/// finally scaled by 0.01 (`.lit4` at `gp - 0x7d20`). An unknown level changes nothing but that
+/// scaling. (The old body dispatched through the jump tables at `0x456a90`, `0x456ab0` and
+/// `0x456ad0`.)
+pub fn computer_actor_rider_apply_difficulty(c: &mut Cpu, this: u32, level: u32, mode: u32) {
+    let i = level.wrapping_sub(1);
+    let in_range = i < 5;
+    if in_range {
+        let (a, b, behind, ahead, boost) = LEVELS_A[i as usize];
+        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let va = skill(c, a);
+        let vb = skill(c, b);
+        wrf(c, this.wrapping_add(AI_SKILL_A), va);
+        wrf(c, this.wrapping_add(AI_SKILL_B), vb);
+        let v = lit(c, behind);
+        wrf(c, rider.wrapping_add(R_FAR_BEHIND), v);
+        let v = lit(c, ahead);
+        wrf(c, rider.wrapping_add(R_FAR_AHEAD), v);
+        wr32(c, rider.wrapping_add(R_TUNE_BOOST), boost);
+    }
+    let table = match mode {
+        0 => Some(&LEVELS_MODE0),
+        2 => Some(&LEVELS_MODE2),
+        _ => None,
+    };
+    if let (Some(t), true) = (table, in_range) {
+        let (a, b, ahead) = t[i as usize];
+        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let va = skill(c, a);
+        let vb = skill(c, b);
+        wrf(c, this.wrapping_add(AI_SKILL_A), va);
+        wrf(c, this.wrapping_add(AI_SKILL_B), vb);
+        let v = lit(c, ahead);
+        wrf(c, rider.wrapping_add(R_FAR_AHEAD), v);
+    }
+    let b = rdf(c, this.wrapping_add(AI_SKILL_B));
+    let k = lit(c, 0x7d20);
+    wrf(c, this.wrapping_add(AI_SKILL_B), b * k);
+}
+
+// --- InitDifficulty_2. ---------------------------------------------------------------------------
+
+/// `void ComputerActorRider_InitDifficulty_2(ComputerActorRider *self)` (0x10cab8): a tail wrapper
+/// around `ComputerActorRider_InitDifficulty` (which reads `a0` only); answers the callee's `v0`.
+pub fn computer_actor_rider_init_difficulty_2(c: &mut Cpu, this: u32) -> R<u32> {
+    gcall(c, INIT_DIFFICULTY, [this])
+}
+
+// --- ResetTrickCounts. ---------------------------------------------------------------------------
+
+/// `void ComputerActorRider_ResetTrickCounts(Rider *self)` (0x10d170): zero the fifteen trick-count
+/// triplets (`+0xef4 - 0x78`, `+0xef4 - 0x3c` and `+0xef4`, four bytes apart).
+pub fn computer_actor_rider_reset_trick_counts(c: &mut Cpu, this: u32) {
+    let base = this.wrapping_add(R_TRICK_COUNTS);
+    for k in 0..TRICK_TRIPLETS {
+        let a = base.wrapping_add(4 * k);
+        wr32(c, a.wrapping_sub(0x78), 0);
+        wr32(c, a.wrapping_sub(0x3c), 0);
+        wr32(c, a, 0);
+    }
+}
+
+// --- ShouldResetPath. ----------------------------------------------------------------------------
+
+/// `int ComputerActorRider_ShouldResetPath(ComputerActorRider *self)` (0x10d1a0):
+/// `d = wrap(heading - atan2(vel.y, vel.x))`. While the course runs the other way (`dir < 0`) a
+/// heading error over pi/3 counts a wrong-way frame (`+0xe78`), otherwise the counter clears. Then
+/// the rider's main state: 2 adds a stuck frame (`+0xe74`); 4 with wrong-way frames resets at once
+/// (answers 1); 1 or a speed below 1000 clears the stuck counter, and an air predictor height over
+/// 30 in state 1 resets (answers 1); anything else adds a stuck frame. Reports stuck when the
+/// wrong-way frames reach the limit (`61` frames) or the stuck counter its (`223` frames), except
+/// in sub state 8, where the verdict stands; any other sub state needs `dir < 0` as well.
+///
+/// Tick rate: the two limits are `ticks_from_frames60` of 61 and 223 (exact at 60).
+pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> {
+    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let (x, y) = velocity_xy(c, rider);
+    let angle = heading_angle(
+        c,
+        x,
+        y,
+        AtanLits {
+            half_pos: 0x7d14,
+            half_neg: 0x7d18,
+            pi_add: 0x7d10,
+            pi_sub: 0x7d0c,
+        },
+    )?;
+
+    // d = wrap(heading - angle).
+    let heading = rdf(c, rider.wrapping_add(R_HEADING));
+    let err = heading - angle;
+    let d = wrap_angle(c, err, 0x7d08, 0x7d04);
+    let dir = rd32(c, this.wrapping_add(AI_DIR)) as i32;
+    let wrong_time = if dir >= 0 {
+        0
+    } else {
+        let limit = lit(c, 0x7d00);
+        if limit.lt(d.abs()) {
+            rd32(c, this.wrapping_add(AI_WRONG_TIME)).wrapping_add(1)
+        } else {
+            0
+        }
+    };
+    wr32(c, this.wrapping_add(AI_WRONG_TIME), wrong_time);
+
+    let wrong_limit = tick::ticks_from_frames60(c, 61) as i64;
+    let mut wrong = !((wrong_time as i32 as i64) < wrong_limit);
+    let mut add_stuck = false;
+    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    if gcall(c, GET_MAIN_STATE, [rider])? == 2 {
+        wrong = false;
+        add_stuck = true;
+    } else {
+        // State 4 with wrong-way frames resets at once.
+        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        if gcall(c, GET_MAIN_STATE, [rider])? == 4
+            && (rd32(c, this.wrapping_add(AI_WRONG_TIME)) as i32) > 0
+        {
+            return Ok(1);
+        }
+        // State 1 or a speed below 1000 clears the stuck counter.
+        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let mut check_predictor = true;
+        if gcall(c, GET_MAIN_STATE, [rider])? == 1 {
+            wr32(c, this.wrapping_add(AI_STUCK_TIME), 0);
+        } else {
+            let rider = rd32(c, this.wrapping_add(AI_RIDER));
+            let speed = rdf(c, rider.wrapping_add(R_SPEED));
+            if speed.lt(fc(1000.0)) {
+                wr32(c, this.wrapping_add(AI_STUCK_TIME), 0);
+            } else {
+                add_stuck = true;
+                check_predictor = false;
+            }
+        }
+        if check_predictor {
+            // State 1 with the predictor more than 30 above resets.
+            wrong = false;
+            let rider = rd32(c, this.wrapping_add(AI_RIDER));
+            if gcall(c, GET_MAIN_STATE, [rider])? == 1 {
+                let rider = rd32(c, this.wrapping_add(AI_RIDER));
+                let pred = rd32(c, rider.wrapping_add(R_AIR_PREDICTOR));
+                let height = rdf(c, pred.wrapping_add(AIRPRED_HEIGHT));
+                if fc(30.0).lt(height) {
+                    return Ok(1);
+                }
+            }
+        }
+    }
+    if add_stuck {
+        let s = rd32(c, this.wrapping_add(AI_STUCK_TIME)).wrapping_add(1);
+        wr32(c, this.wrapping_add(AI_STUCK_TIME), s);
+    }
+
+    // stuck = wrong || stuck frames at the limit.
+    let stuck_limit = tick::ticks_from_frames60(c, 223) as i64;
+    let stuck_time = rd32(c, this.wrapping_add(AI_STUCK_TIME)) as i32 as i64;
+    let stuck = wrong || !(stuck_time < stuck_limit);
+    // Sub state 8 keeps the verdict; any other needs dir < 0 too.
+    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    if gcall(c, GET_SUB_STATE, [rider])? == 8 {
+        return Ok(stuck as u32);
+    }
+    if stuck {
+        let dir = rd32(c, this.wrapping_add(AI_DIR)) as i32;
+        Ok((dir < 0) as u32)
+    } else {
+        Ok(0)
+    }
+}
+
+// --- Human rider helpers. ------------------------------------------------------------------------
+
+/// `int ComputerActorRider_FindHumanRiderIndex(ComputerActor *self)` (0x10d8f8): the index of the
+/// first of the six rider links (`+0x18`, stride 0x24) whose character and model words are both
+/// set, or -1.
+pub fn computer_actor_rider_find_human_rider_index(c: &mut Cpu, this: u32) -> u32 {
+    let links = rd32(c, this.wrapping_add(AI_RIDER));
+    for i in 0..LINKS {
+        let link = links.wrapping_add(i * LINK_SIZE);
+        if rd32(c, link) != 0 && rd32(c, link.wrapping_add(4)) != 0 {
+            return i;
+        }
+    }
+    u32::MAX
+}
+
+/// The shared tail of `IsFarBehindHuman` / `IsFarAheadOfHuman`: the human rider's finish distance
+/// minus this actor's rider's (`+0x4d0`), against the rider's threshold at `threshold_off`.
+fn far_from_human(c: &mut Cpu, this: u32, threshold_off: u32, behind: bool) -> R<u32> {
+    let human = gcall(c, GET_HUMAN_RIDER, [this])?;
+    if human == 0 {
+        return Ok(0);
+    }
+    gcall(c, GET_DIST_TO_FINISH, [human])?;
+    let human_dist = FpuF32(c.f[0]);
+    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let own = rdf(c, rider.wrapping_add(R_DIST_TO_FINISH));
+    let threshold = rdf(c, rider.wrapping_add(threshold_off));
+    let diff = human_dist - own;
+    let far = if behind {
+        diff.lt(threshold)
+    } else {
+        threshold.lt(diff)
+    };
+    Ok(far as u32)
+}
+
+/// `bool ComputerActorRider_IsFarBehindHuman(ComputerActorRider *self)` (0x10d938): false without a
+/// human rider; else the human's finish distance minus this actor's rider's is below the rider's
+/// threshold (`+0xdc`).
+pub fn computer_actor_rider_is_far_behind_human(c: &mut Cpu, this: u32) -> R<u32> {
+    far_from_human(c, this, R_FAR_BEHIND, true)
+}
+
+/// `bool ComputerActorRider_IsFarAheadOfHuman(ComputerActorRider *self)` (0x10d990): false without
+/// a human rider; else the rider's threshold (`+0xe0`) is below the human's finish distance minus
+/// this actor's rider's.
+pub fn computer_actor_rider_is_far_ahead_of_human(c: &mut Cpu, this: u32) -> R<u32> {
+    far_from_human(c, this, R_FAR_AHEAD, false)
+}
+
+/// `bool ComputerActorRider_IsRivalTarget(ComputerActor *self, uint id)` (0x10d9e8): false unless
+/// the actor's rider (`+0x18`) has an opponent record (`+0xf0`) whose id (`+0xf8`) equals `id`.
+pub fn computer_actor_rider_is_rival_target(c: &mut Cpu, this: u32, id: u32) -> u32 {
+    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    if rd32(c, rider.wrapping_add(R_HAS_ID)) != 0 {
+        (rd32(c, rider.wrapping_add(R_ID)) == id) as u32
+    } else {
+        0
+    }
+}
+
+// --- FindAttackTarget. ---------------------------------------------------------------------------
+
+/// `bool ComputerActorRider_FindAttackTarget(ComputerActorRider *ai, int *side)` (0x10dbf0): on
+/// every 6th tick, look for another rider (not our own index) closer than 200 whose direction
+/// differs from our velocity's heading by between pi/6 and 5 pi/6, against whom the aggression
+/// interface gives a rival level of at least 3, when the last attack is more than 120 frames
+/// old. Writes the side (`error > 0`) to `*side`, stamps the attack time (rider `+0xf4`) and
+/// answers 1; else 0.
+///
+/// The old body leaves the heading error (`angle - the other rider's direction`) in `f12` for the
+/// calls after it, and so does this one.
+///
+/// Tick rate: the cooldown is `ticks_from_frames60(120)` ticks (exact at 60). The `% 6` spreads
+/// the search over ticks and stays in ticks.
+pub fn computer_actor_rider_find_attack_target(c: &mut Cpu, ai: u32, side: u32) -> R<u32> {
+    let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)? as i32;
+    if rem_s(now, 6) != 0 {
+        return Ok(0);
+    }
+    let mgr = rd32(c, AI_MANAGER_PTR);
+    let holder = rd32(c, mgr.wrapping_add(AIM_HOLDER));
+    let array = rd32(c, holder.wrapping_add(HOLDER_ARRAY));
+    let count = rd32(c, array.wrapping_add(ARRAY_COUNT)) as i32;
+    if count <= 0 {
+        return Ok(0);
+    }
+    let lo = lit(c, 0x7cdc);
+    let hi = lit(c, 0x7cd8);
+    let mut i: i32 = 0;
+    loop {
+        if attack_candidate(c, ai, side, i as u32, lo, hi)? {
+            return Ok(1);
+        }
+        i = i.wrapping_add(1);
+        let count = rd32(c, array.wrapping_add(ARRAY_COUNT)) as i32;
+        if i >= count {
+            return Ok(0);
+        }
+    }
+}
+
+/// One rider `i` of `FindAttackTarget`: true when it is the target (`*side` and the attack time
+/// are written), false to go on with the next one.
+fn attack_candidate(c: &mut Cpu, ai: u32, side: u32, i: u32, lo: FpuF32, hi: FpuF32) -> R<bool> {
+    // Not ourselves.
+    let own = ai_index(c, ai)? as u32;
+    if own == i {
+        return Ok(false);
+    }
+    // Closer than 200.
+    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    let link = rider.wrapping_add(i.wrapping_mul(LINK_SIZE));
+    if !rdf(c, link.wrapping_add(LINK_DIST)).lt(fc(200.0)) {
+        return Ok(false);
+    }
+
+    // The direction of our velocity; the error against the one to rider i, wrapped.
+    let (x, y) = velocity_xy(c, rider);
+    let angle = heading_angle(
+        c,
+        x,
+        y,
+        AtanLits {
+            half_pos: 0x7cd0,
+            half_neg: 0x7cd4,
+            pi_add: 0x7ce0,
+            pi_sub: 0x7ce0,
+        },
+    )?;
+    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    let link = rider.wrapping_add(i.wrapping_mul(LINK_SIZE));
+    let other = rdf(c, link.wrapping_add(LINK_ANGLE));
+    let err = angle - other;
+    c.f[12] = err.0;
+    let d = wrap_angle(c, err, 0x7ccc, 0x7cc8);
+    let ad = d.abs();
+    // |d| between lo and hi.
+    if !lo.lt(ad) || !ad.lt(hi) {
+        return Ok(false);
+    }
+
+    // A rival (level 3 or more).
+    let instance = gcall(c, AGGRESSION_INSTANCE, NO_ARGS)?;
+    let index = ai_index(c, ai)?;
+    let level = gcall(c, AGGRESSION_RIVAL_LEVEL, [instance, index as u32, i])? as i32;
+    if level < 3 {
+        return Ok(false);
+    }
+
+    // The cooldown: last attack + 120 frames is before now.
+    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    let last = rd32(c, rider.wrapping_add(R_LAST_ATTACK));
+    let cooldown = tick::ticks_from_frames60(c, 120);
+    let deadline = last.wrapping_add(cooldown) as i32;
+    let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)? as i32;
+    if !(deadline < now) {
+        return Ok(false);
+    }
+
+    // Attack: *side = d > 0; stamp the time.
+    wr32(c, side, FpuF32::ZERO.lt(d) as u32);
+    let stamp = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
+    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    wr32(c, rider.wrapping_add(R_LAST_ATTACK), stamp);
+    Ok(true)
+}
+
+// --- Rider_SetTimedEvent. ------------------------------------------------------------------------
+
+/// `void Rider_SetTimedEvent(Rider *self, int mode, float seconds)` (0x10e028): the boost timer.
+/// `mode == 0` clears it (`+0x358 = 0`, deadline `+0x354 = -1`); otherwise `+0x358 = mode` and the
+/// deadline is the AI frame counter plus `seconds * 60` (truncated).
+///
+/// Tick rate: the counter it is added to counts ticks (one per tick), so off 60 a positive
+/// `seconds * 60` is converted with `ticks_from_frames60` (exact at 60).
+pub fn rider_set_timed_event(c: &mut Cpu, this: u32, mode: u32, seconds: FpuF32) -> R<()> {
+    if mode == 0 {
+        wr32(c, this.wrapping_add(R_TIMER_MODE), 0);
+        wr32(c, this.wrapping_add(R_TIMER_DEADLINE), u32::MAX);
+        return Ok(());
+    }
+    let mut frames = (seconds * fc(60.0)).to_i32();
+    if tick::rate(c) != 60 && frames > 0 {
+        frames = tick::ticks_from_frames60(c, frames as u32) as i32;
+    }
+    let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
+    wr32(c, this.wrapping_add(R_TIMER_MODE), mode);
+    wr32(
+        c,
+        this.wrapping_add(R_TIMER_DEADLINE),
+        now.wrapping_add(frames as u32),
+    );
+    Ok(())
+}
+
+// --- Adapters. -----------------------------------------------------------------------------------
+
+/// Put the caller's return address back (nothing if a callee unwound).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// The same with a 32-bit result in `v0`.
+fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_computer_actor_rider_think_gate(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = computer_actor_rider_think_gate(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_computer_actor_rider_apply_difficulty(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    computer_actor_rider_apply_difficulty(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, Ok(()));
+}
+
+fn a_computer_actor_rider_init_difficulty_2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = computer_actor_rider_init_difficulty_2(c, arg(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_computer_actor_rider_reset_trick_counts(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    computer_actor_rider_reset_trick_counts(c, arg(c, 0));
+    done_void(c, ra, Ok(()));
+}
+
+fn a_computer_actor_rider_should_reset_path(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = computer_actor_rider_should_reset_path(c, arg(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_computer_actor_rider_find_human_rider_index(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = computer_actor_rider_find_human_rider_index(c, arg(c, 0));
+    done_u32(c, ra, Ok(v));
+}
+
+fn a_computer_actor_rider_is_far_behind_human(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = computer_actor_rider_is_far_behind_human(c, arg(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_computer_actor_rider_is_far_ahead_of_human(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = computer_actor_rider_is_far_ahead_of_human(c, arg(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_computer_actor_rider_is_rival_target(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = computer_actor_rider_is_rival_target(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, Ok(v));
+}
+
+fn a_computer_actor_rider_find_attack_target(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = computer_actor_rider_find_attack_target(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_rider_set_timed_event(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let seconds = farg(c, 0);
+    let r = rider_set_timed_event(c, arg(c, 0), arg(c, 1), seconds);
+    done_void(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0010_b790,
+        a_computer_actor_rider_think_gate,
+        "ComputerActorRider_ThinkGate",
+    ),
+    (
+        0x0010_c4f8,
+        a_computer_actor_rider_apply_difficulty,
+        "ComputerActorRider_ApplyDifficulty",
+    ),
+    (
+        0x0010_cab8,
+        a_computer_actor_rider_init_difficulty_2,
+        "ComputerActorRider_InitDifficulty_2",
+    ),
+    (
+        0x0010_d170,
+        a_computer_actor_rider_reset_trick_counts,
+        "ComputerActorRider_ResetTrickCounts",
+    ),
+    (
+        0x0010_d1a0,
+        a_computer_actor_rider_should_reset_path,
+        "ComputerActorRider_ShouldResetPath",
+    ),
+    (
+        0x0010_d8f8,
+        a_computer_actor_rider_find_human_rider_index,
+        "ComputerActorRider_FindHumanRiderIndex",
+    ),
+    (
+        0x0010_d938,
+        a_computer_actor_rider_is_far_behind_human,
+        "ComputerActorRider_IsFarBehindHuman",
+    ),
+    (
+        0x0010_d990,
+        a_computer_actor_rider_is_far_ahead_of_human,
+        "ComputerActorRider_IsFarAheadOfHuman",
+    ),
+    (
+        0x0010_d9e8,
+        a_computer_actor_rider_is_rival_target,
+        "ComputerActorRider_IsRivalTarget",
+    ),
+    (
+        0x0010_dbf0,
+        a_computer_actor_rider_find_attack_target,
+        "ComputerActorRider_FindAttackTarget",
+    ),
+    (0x0010_e028, a_rider_set_timed_event, "Rider_SetTimedEvent"),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, put_vec, put_words, Rng, DATA, GAME_GP, SP as STACK};
+    use ssx3_ee_rt::cpu::sx;
+
+    const SEEDS: u32 = 400;
+    /// The gate word of this unit's fakes (the real bodies run when it is off), the words where
+    /// the wrappers store `v0`, and the call counters of the fakes.
+    const GATE: u32 = DATA + 0x6280;
+    const MAGIC: u32 = 0x5e07_0028;
+    const RESF: u32 = DATA + 0x6284;
+    const RES: u32 = DATA + 0x6288;
+    const CNT: u32 = DATA + 0x62c0;
+    /// Fixture data (`DATA + 0x10000..0x40000`): the answers the fakes give.
+    const ANS: u32 = DATA + 0x30000;
+    const A_SUB_STATE: u32 = ANS;
+    const A_HUMAN: u32 = ANS + 4;
+    const A_DIST: u32 = ANS + 8;
+    const A_INST: u32 = ANS + 12;
+    const A_INIT_V0: u32 = ANS + 16;
+    /// Tables the fakes index by their call counter (mod 4 or 6).
+    const T_FC: u32 = ANS + 0x40;
+    const T_RAND: u32 = ANS + 0x60;
+    const T_IDX: u32 = ANS + 0x80;
+    const T_MAIN: u32 = ANS + 0xa0;
+    const T_LVL: u32 = ANS + 0xc0;
+    /// The objects.
+    const F: u32 = DATA + 0x10000;
+    const AI: u32 = F;
+    const RIDER: u32 = F + 0x1000;
+    const INPUT: u32 = F + 0x2100;
+    const VT: u32 = F + 0x2200;
+    const AIMGR: u32 = F + 0x2800;
+    const HOLDER: u32 = F + 0x2900;
+    const ARRAY: u32 = F + 0x2a00;
+    const AIR: u32 = F + 0x3200;
+    const OUT: u32 = F + 0x3300;
+    /// A guest function with an override slot, the target of the `getAIIndex` virtual method.
+    const AIINDEX_FN: u32 = 0x0010_bc98;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    /// Argument registers as the compiled caller leaves 32-bit values (sign-extended).
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, v) in a.iter().enumerate() {
+            c.g[[A0, A1, A2, A3, T0, T1, T2, T3][i]][0] = sx(*v);
+        }
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        let i = r.next_u32() as usize % of.len();
+        of[i]
+    }
+
+    fn pickf(r: &mut Rng, of: &[f32]) -> u32 {
+        let i = r.next_u32() as usize % of.len();
+        of[i].to_bits()
+    }
+
+    fn put_lit(c: &mut Cpu, off: u32, v: u32) {
+        put32(c, GAME_GP - off, v);
+    }
+
+    macro_rules! store_v0 {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RES, v);
+            }
+        };
+    }
+
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
+    /// window zeroed (words the old body reads but never writes), then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e07_2800 ^ entry as u64, 0);
+                c.pc = entry;
+                for a in (STACK - 0x400..STACK).step_by(4) {
+                    c.bus.write32(a, 0);
+                }
+                c.bus.write64(RES, 0);
+                c.bus.write32(RESF, 0);
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Fake callees (gated by `GATE`: the real bodies run when it is off). ---------------------
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn answer_f(c: &mut Cpu, bits: u32) {
+        c.f[0] = bits;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The next call index of fake counter `k`.
+    fn next_call(c: &mut Cpu, k: u32) -> u32 {
+        let n = c.bus.read32(CNT + 4 * k);
+        c.bus.write32(CNT + 4 * k, n + 1);
+        n
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            /// Hook the fakes into the override slots (once per process) and open the gate for
+            /// this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+                for k in 0..8 {
+                    c.bus.write32(CNT + 4 * k, 0);
+                }
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_frame_counter s00 OVERRIDE_001298C8 f_001298c8__generated |c| {
+            let n = next_call(c, 0);
+            let v = c.bus.read32(T_FC + 4 * (n % 4));
+            answer(c, v)
+        };
+        fake_rand s10 OVERRIDE_00317810 f_00317810__generated |c| {
+            let n = next_call(c, 1);
+            let v = c.bus.read32(T_RAND + 4 * (n % 4));
+            answer(c, v)
+        };
+        fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated |c| {
+            let x = FpuF32(c.f[12]);
+            answer_f(c, (x * fc(0.5) + fc(0.25)).0)
+        };
+        fake_index s00 OVERRIDE_0010BC98 f_0010bc98__generated |c| {
+            let n = next_call(c, 2);
+            let v = c.bus.read32(T_IDX + 4 * (n % 4));
+            answer(c, v)
+        };
+        fake_main_state s00 OVERRIDE_0011FE98 f_0011fe98__generated |c| {
+            let n = next_call(c, 3);
+            let v = c.bus.read32(T_MAIN + 4 * (n % 6));
+            answer(c, v)
+        };
+        fake_sub_state s00 OVERRIDE_0011FEE8 f_0011fee8__generated |c| {
+            let v = c.bus.read32(A_SUB_STATE);
+            answer(c, v)
+        };
+        fake_human s00 OVERRIDE_0010DEB0 f_0010deb0__generated |c| {
+            let v = c.bus.read32(A_HUMAN);
+            answer(c, v)
+        };
+        fake_dist s00 OVERRIDE_00113128 f_00113128__generated |c| {
+            let v = c.bus.read32(A_DIST);
+            answer_f(c, v)
+        };
+        fake_agg_instance s01 OVERRIDE_00155A50 f_00155a50__generated |c| {
+            let v = c.bus.read32(A_INST);
+            answer(c, v)
+        };
+        fake_agg_level s01 OVERRIDE_00155B50 f_00155b50__generated |c| {
+            let n = next_call(c, 4);
+            let v = c.bus.read32(T_LVL + 4 * (n % 4));
+            answer(c, v)
+        };
+        fake_init_difficulty s00 OVERRIDE_0010C758 f_0010c758__generated |c| {
+            let v = c.bus.read32(A_INIT_V0);
+            answer(c, v)
+        };
+    }
+
+    /// The rider at `rider` with the motion object's vtable (slot 7: a random `this` delta and the
+    /// faked `getAIIndex`) and the answers of the index fake.
+    fn motion_fixture(c: &mut Cpu, r: &mut Rng, rider: u32) {
+        put32(c, rider + R_MOTION, VT);
+        let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+        c.bus.write16(VT + 0x38, delta as u16);
+        put32(c, VT + 0x3c, AIINDEX_FN);
+        for i in 0..4 {
+            let v = pick(r, &[0, 1, 2, 3, 4, 5, 0xffff_ffff, 3, 1, 2]);
+            put32(c, T_IDX + 4 * i, v);
+        }
+    }
+
+    // --- ThinkGate. --------------------------------------------------------------------------------
+
+    /// The gate step: the clock around the push-off / lean-back thresholds for every rider index
+    /// (0..5, -1), the second index query failing the `< 4` / `< 3` tests, the jitter re-rolled or
+    /// kept (the second counter on / off the 20-tick period), the random answers with and without
+    /// the top bit and with an odd / even sign roll, and the input word with random old bits.
+    fn gate_fixture(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        fill(c, r, AI, 0x400);
+        fill(c, r, RIDER, 0x400);
+        fill(c, r, INPUT, 4);
+        put32(c, AI + AI_RIDER, RIDER);
+        motion_fixture(c, r, RIDER);
+        let now = pick(
+            r,
+            &[
+                0,
+                100,
+                120,
+                140,
+                150,
+                157,
+                160,
+                167,
+                170,
+                175,
+                177,
+                179,
+                180,
+                181,
+                200,
+                108,
+                114,
+                0x7fff_ffff,
+                0x8000_0000,
+            ],
+        );
+        put32(c, T_FC, now);
+        let second = pick(r, &[0, 20, 40, 21, 0xffff_ffec, 7, 0x8000_0000, 60]);
+        put32(c, T_FC + 4, second);
+        for i in 0..4 {
+            let v = r.next_u32();
+            put32(c, T_RAND + 4 * i, v);
+        }
+        let k = pick(r, &[0x3c23_d70a, 0x3c23_d70a, 0x3f80_0000, 0]);
+        put_lit(c, 0x7e0c, k);
+        args(c, &[AI, INPUT]);
+    }
+
+    #[test]
+    fn think_gate_boundary() {
+        run(
+            ssx3_ee::s00::f_0010b790__generated,
+            a_computer_actor_rider_think_gate,
+            0x0010_b790,
+            2000,
+            &|c, r, _| gate_fixture(c, r),
+        );
+    }
+
+    /// Typed only, at 120 Hz: the clock is halved into 60 Hz frames, so tick 240 is 120 frames
+    /// (60 left: the lean-back window for index 1) while at 60 Hz tick 240 is long past the
+    /// push-off time.
+    #[test]
+    fn think_gate_rate() {
+        for (hz, bits) in [(60u32, 0x1_f000u32), (120, 0x2_1000)] {
+            let mut c = crate::difftest::fresh();
+            let mut r = Rng(0x5e07_2801);
+            gate_fixture(&mut c, &mut r);
+            tick::set_for_test(&mut c, hz);
+            put32(&mut c, T_FC, 240);
+            for i in 0..4 {
+                put32(&mut c, T_IDX + 4 * i, 1);
+            }
+            put32(&mut c, INPUT, 0);
+            let res = computer_actor_rider_think_gate(&mut c, AI, INPUT);
+            assert!(res.is_ok());
+            assert_eq!(c.bus.read32(INPUT), bits, "rate {hz}");
+        }
+    }
+
+    // --- ApplyDifficulty. --------------------------------------------------------------------------
+
+    /// Every level (0, 1..5, 6, large, -1, minimum) in every mode (0, 2, others): the `.lit4`
+    /// entries hold distinct random floats (so a wrong source shows), the jump tables hold the
+    /// real targets (the old body dispatches through them).
+    #[test]
+    fn apply_difficulty_boundary() {
+        run(
+            ssx3_ee::s00::f_0010c4f8__generated,
+            a_computer_actor_rider_apply_difficulty,
+            0x0010_c4f8,
+            SEEDS,
+            &|c, r, seed| {
+                fill(c, r, AI, 0x400);
+                fill(c, r, RIDER, 0x400);
+                put32(c, AI + AI_RIDER, RIDER);
+                put_words(
+                    c,
+                    0x456a90,
+                    &[0x10c524, 0x10c55c, 0x10c584, 0x10c5ac, 0x10c5d4],
+                );
+                put_words(
+                    c,
+                    0x456ab0,
+                    &[0x10c638, 0x10c650, 0x10c664, 0x10c678, 0x10c688],
+                );
+                put_words(
+                    c,
+                    0x456ad0,
+                    &[0x10c6cc, 0x10c6ec, 0x10c700, 0x10c714, 0x10c728],
+                );
+                for off in (0x7d20..=0x7dd4u32).step_by(4) {
+                    let v = r.f32(100_000.0);
+                    put_lit(c, off, v);
+                }
+                let level = match seed % 12 {
+                    s @ 0..=6 => s,
+                    7 => 100,
+                    8 => 0xffff_ffff,
+                    9 => 0x8000_0000,
+                    s => s - 9,
+                };
+                let mode = pick(r, &[0, 0, 2, 2, 1, 3, 0xffff_ffff]);
+                args(c, &[AI, level, mode]);
+            },
+        );
+    }
+
+    // --- InitDifficulty_2. -------------------------------------------------------------------------
+
+    /// The forwarder: `InitDifficulty` (a fake) gets `this`, its `v0` comes back.
+    #[test]
+    fn init_difficulty_2_boundary() {
+        store_v0!(o, ssx3_ee::s00::f_0010cab8__generated);
+        store_v0!(t, a_computer_actor_rider_init_difficulty_2);
+        run(o, t, 0x0010_cab8, 100, &|c, r, _| {
+            arm(c);
+            let v = pick(r, &[0, 1, 0xffff_ffff, 0x1234_5678]);
+            put32(c, A_INIT_V0, v);
+            let this = pick(r, &[AI, AI + 0x40, RIDER]);
+            args(c, &[this]);
+        });
+    }
+
+    // --- ResetTrickCounts. -------------------------------------------------------------------------
+
+    /// The fifteen triplets are zeroed and nothing around them is touched (random words all
+    /// around, the base moved by a few quadwords).
+    #[test]
+    fn reset_trick_counts_boundary() {
+        run(
+            ssx3_ee::s00::f_0010d170__generated,
+            a_computer_actor_rider_reset_trick_counts,
+            0x0010_d170,
+            SEEDS,
+            &|c, r, seed| {
+                fill(c, r, RIDER, 0x800);
+                args(c, &[RIDER + 0x10 * (seed % 4)]);
+            },
+        );
+    }
+
+    // --- ShouldResetPath. --------------------------------------------------------------------------
+
+    /// The velocity in the structured modes (x and y zero, positive or negative: all the angle
+    /// cases, the arctangent fake landing on either side of the quadrant fix-ups) or random, the
+    /// heading error around pi/3, the direction negative or not, the wrong-way and stuck counters
+    /// around their limits, every main state per call (1, 2, 3, 4, 0), the speed around 1000, the
+    /// predictor height around 30 and the sub state 8 or not. Wild runs put random floats into the
+    /// `.lit4` entries.
+    fn reset_fixture(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        fill(c, r, AI, 0x400);
+        fill(c, r, RIDER, 0x400);
+        fill(c, r, AIR, 0x40);
+        put32(c, AI + AI_RIDER, RIDER);
+        put32(c, RIDER + R_AIR_PREDICTOR, AIR);
+        let axis = [0.0f32, 1.0, -1.0, 2.0, -2.0, 5.0];
+        if r.next_u32() % 4 == 0 {
+            let v = [r.f32(50.0), r.f32(50.0), r.f32(50.0), r.f32(50.0)];
+            put_vec(c, RIDER + R_VELOCITY, v);
+        } else {
+            let v = [pickf(r, &axis), pickf(r, &axis), 0, 0];
+            put_vec(c, RIDER + R_VELOCITY, v);
+        }
+        let heading = pickf(r, &[0.0, 1.0, -1.0, 1.5, -1.5, 3.0, -3.0, 0.5, 7.0, 0.25]);
+        put32(c, RIDER + R_HEADING, heading);
+        let speed = pickf(r, &[0.0, 500.0, 999.0, 1000.0, 1500.0, 3000.0]);
+        put32(c, RIDER + R_SPEED, speed);
+        let h = pickf(r, &[0.0, 30.0, 31.0, 15.0, -5.0, 100.0]);
+        put32(c, AIR + AIRPRED_HEIGHT, h);
+        let dir = pick(
+            r,
+            &[0, 0xffff_ffff, 1, 0x8000_0000, 0xffff_fffb, 0xffff_ffff],
+        );
+        put32(c, AI + AI_DIR, dir);
+        let wrong = pick(r, &[0, 1, 60, 61, 62, 0xffff_ffff, 100, 59]);
+        put32(c, AI + AI_WRONG_TIME, wrong);
+        let stuck = pick(r, &[0, 222, 223, 224, 100, 0xffff_ffff, 221]);
+        put32(c, AI + AI_STUCK_TIME, stuck);
+        for i in 0..6 {
+            let v = pick(r, &[1, 2, 3, 4, 0, 1, 2, 4, 1]);
+            put32(c, T_MAIN + 4 * i, v);
+        }
+        let sub = pick(r, &[8, 3, 0, 8]);
+        put32(c, A_SUB_STATE, sub);
+        let real: [(u32, u32); 7] = [
+            (0x7d18, 0xbfc9_0fdb),
+            (0x7d14, 0x3fc9_0fdb),
+            (0x7d10, 0x4049_0fdb),
+            (0x7d0c, 0x4049_0fdb),
+            (0x7d08, 0x3e22_f983),
+            (0x7d04, 0x40c9_0fdb),
+            (0x7d00, 0x3f86_0a92),
+        ];
+        let wild = r.next_u32() % 6 == 0;
+        for (off, bits) in real {
+            let v = if wild { r.edge_f32() } else { bits };
+            put_lit(c, off, v);
+        }
+        args(c, &[AI]);
+    }
+
+    #[test]
+    fn should_reset_path_boundary() {
+        store_v0!(o, ssx3_ee::s00::f_0010d1a0__generated);
+        store_v0!(t, a_computer_actor_rider_should_reset_path);
+        run(o, t, 0x0010_d1a0, 3000, &|c, r, _| reset_fixture(c, r));
+    }
+
+    /// Typed only, at 120 Hz: the stuck limit is 446 ticks (223 frames), so in main state 2 (one
+    /// more stuck tick, the verdict kept in sub state 8) a counter of 444 does not report, 445
+    /// does, where at 60 Hz both are far past 223.
+    #[test]
+    fn should_reset_path_rate() {
+        for (hz, stuck, reports) in [(120u32, 444u32, false), (120, 445, true), (60, 444, true)] {
+            let mut c = crate::difftest::fresh();
+            let mut r = Rng(0x5e07_2802);
+            reset_fixture(&mut c, &mut r);
+            tick::set_for_test(&mut c, hz);
+            put_vec(&mut c, RIDER + R_VELOCITY, [0, 0, 0, 0]);
+            put32(&mut c, AI + AI_DIR, 1);
+            put32(&mut c, AI + AI_STUCK_TIME, stuck);
+            put32(&mut c, AI + AI_WRONG_TIME, 0);
+            for i in 0..6 {
+                put32(&mut c, T_MAIN + 4 * i, 2);
+            }
+            put32(&mut c, A_SUB_STATE, 8);
+            let res = computer_actor_rider_should_reset_path(&mut c, AI);
+            assert_eq!(res.ok(), Some(reports as u32), "rate {hz} stuck {stuck}");
+        }
+    }
+
+    // --- Human rider helpers. ----------------------------------------------------------------------
+
+    /// The six links with the character and model words zero or set in every combination (the
+    /// first complete one wins, none gives -1).
+    #[test]
+    fn find_human_rider_index_boundary() {
+        store_v0!(o, ssx3_ee::s00::f_0010d8f8__generated);
+        store_v0!(t, a_computer_actor_rider_find_human_rider_index);
+        run(o, t, 0x0010_d8f8, SEEDS, &|c, r, _| {
+            fill(c, r, AI, 0x40);
+            fill(c, r, RIDER, 0x400);
+            put32(c, AI + AI_RIDER, RIDER);
+            for i in 0..LINKS {
+                let a = pick(r, &[0, 0, 0x1234, 0xffff_ffff]);
+                let b = pick(r, &[0, 0, 0x1234, 0x8000_0000]);
+                put32(c, RIDER + i * LINK_SIZE, a);
+                put32(c, RIDER + i * LINK_SIZE + 4, b);
+            }
+            args(c, &[AI]);
+        });
+    }
+
+    fn far_fixture(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        fill(c, r, AI, 0x40);
+        fill(c, r, RIDER, 0x400);
+        put32(c, AI + AI_RIDER, RIDER);
+        let h = pick(r, &[0, 0x1234, 0x1234, 0xffff_ffff]);
+        put32(c, A_HUMAN, h);
+        let f = [0.0f32, 100.0, 500.0, -50.0, 1000.0, 250.0, -250.0, 5.0];
+        let d = pickf(r, &f);
+        put32(c, A_DIST, d);
+        let own = pickf(r, &f);
+        put32(c, RIDER + R_DIST_TO_FINISH, own);
+        let behind = pickf(r, &f);
+        put32(c, RIDER + R_FAR_BEHIND, behind);
+        let ahead = pickf(r, &f);
+        put32(c, RIDER + R_FAR_AHEAD, ahead);
+        if r.next_u32() % 5 == 0 {
+            let v = r.edge_f32();
+            put32(c, A_DIST, v);
+        }
+        args(c, &[AI]);
+    }
+
+    /// No human rider (the second call is not made), or the distance difference below / equal /
+    /// above the threshold.
+    #[test]
+    fn is_far_behind_human_boundary() {
+        store_v0!(o, ssx3_ee::s00::f_0010d938__generated);
+        store_v0!(t, a_computer_actor_rider_is_far_behind_human);
+        run(o, t, 0x0010_d938, SEEDS, &|c, r, _| far_fixture(c, r));
+    }
+
+    #[test]
+    fn is_far_ahead_of_human_boundary() {
+        store_v0!(o, ssx3_ee::s00::f_0010d990__generated);
+        store_v0!(t, a_computer_actor_rider_is_far_ahead_of_human);
+        run(o, t, 0x0010_d990, SEEDS, &|c, r, _| far_fixture(c, r));
+    }
+
+    /// With and without an opponent record, the id equal or not (sign-extended arguments, as the
+    /// compiled callers pass an `int`).
+    #[test]
+    fn is_rival_target_boundary() {
+        store_v0!(o, ssx3_ee::s00::f_0010d9e8__generated);
+        store_v0!(t, a_computer_actor_rider_is_rival_target);
+        run(o, t, 0x0010_d9e8, SEEDS, &|c, r, _| {
+            fill(c, r, AI, 0x40);
+            fill(c, r, RIDER, 0x400);
+            put32(c, AI + AI_RIDER, RIDER);
+            let has = pick(r, &[0, 1, 0xffff_ffff]);
+            put32(c, RIDER + R_HAS_ID, has);
+            let id = pick(r, &[0, 5, 0xffff_ffff, 0x8000_0000]);
+            put32(c, RIDER + R_ID, id);
+            let arg_id = if r.next_u32() % 2 == 0 {
+                id
+            } else {
+                pick(r, &[0, 5, 6, 0xffff_ffff])
+            };
+            args(c, &[AI, arg_id]);
+        });
+    }
+
+    // --- FindAttackTarget. -------------------------------------------------------------------------
+
+    /// Every branch of the search: the counter on / off the 6-tick spread, no or several riders
+    /// (up to six), our own index skipped, the distance around 200, the heading error inside and
+    /// outside the pi/6..5 pi/6 window (the arctangent fake and the quadrant fix-ups, velocity
+    /// zero in either axis too), the rival level above / below 3, the last attack inside / outside
+    /// the cooldown, and both sides of the error sign. One run in three is biased towards the
+    /// attack.
+    fn attack_fixture(c: &mut Cpu, r: &mut Rng) {
+        arm(c);
+        fill(c, r, AI, 0x400);
+        fill(c, r, RIDER, 0x400);
+        fill(c, r, OUT, 4);
+        put32(c, AI + AI_RIDER, RIDER);
+        motion_fixture(c, r, RIDER);
+        put32(c, AI_MANAGER_PTR, AIMGR);
+        put32(c, AIMGR + AIM_HOLDER, HOLDER);
+        put32(c, HOLDER + HOLDER_ARRAY, ARRAY);
+        let easy = r.next_u32() % 3 == 0;
+        let count = pick(r, &[0, 1, 2, 3, 5, 6, 0xffff_ffff, 2, 3, 4]);
+        put32(c, ARRAY + ARRAY_COUNT, count);
+        for i in 0..LINKS {
+            let dist = if easy && r.next_u32() % 4 != 0 {
+                100.0f32.to_bits()
+            } else {
+                pickf(r, &[50.0, 150.0, 199.0, 200.0, 300.0, -5.0])
+            };
+            put32(c, RIDER + i * LINK_SIZE + LINK_DIST, dist);
+            let ang = if easy && r.next_u32() % 4 != 0 {
+                (-0.75f32).to_bits()
+            } else {
+                pickf(r, &[-0.75, 0.0, 1.0, 1.5, 3.0, 4.0, 6.0, -2.0, 0.5])
+            };
+            put32(c, RIDER + i * LINK_SIZE + LINK_ANGLE, ang);
+        }
+        let last = pick(r, &[0, 100, 1000, 0xffff_ffff, 0x7fff_ff00, 0, 50]);
+        put32(c, RIDER + R_LAST_ATTACK, last);
+        let axis = [0.0f32, 1.0, -1.0, 2.0, -2.0];
+        let (vx, vy) = if easy && r.next_u32() % 4 != 0 {
+            (1.0f32.to_bits(), 0)
+        } else {
+            (pickf(r, &axis), pickf(r, &axis))
+        };
+        put_vec(c, RIDER + R_VELOCITY, [vx, vy, 0, 0]);
+        // The counter: first a multiple of 6 most of the time, then the "now" and the stamp.
+        let first = if r.next_u32() % 4 != 0 {
+            pick(r, &[0, 6, 12, 1200, 1800, 0xffff_fffa])
+        } else {
+            pick(r, &[7, 13, 1201, 0xffff_ffff])
+        };
+        put32(c, T_FC, first);
+        let now = pick(r, &[0, 1000, 1200, 2000, 0xffff_fff0, 50, 150, 130, 1000]);
+        put32(c, T_FC + 4, now);
+        let stamp = r.next_u32();
+        put32(c, T_FC + 8, stamp);
+        put32(c, A_INST, 0x1234);
+        for i in 0..4 {
+            let v = if easy {
+                pick(r, &[3, 4, 3, 5, 2])
+            } else {
+                pick(r, &[0, 1, 2, 3, 4, 5, 0xffff_ffff, 3])
+            };
+            put32(c, T_LVL + 4 * i, v);
+        }
+        let real: [(u32, u32); 7] = [
+            (0x7ce0, 0x4049_0fdb),
+            (0x7cdc, 0x3f06_0a92),
+            (0x7cd8, 0x4027_8d36),
+            (0x7cd4, 0xbfc9_0fdb),
+            (0x7cd0, 0x3fc9_0fdb),
+            (0x7ccc, 0x3e22_f983),
+            (0x7cc8, 0x40c9_0fdb),
+        ];
+        let wild = r.next_u32() % 8 == 0;
+        for (off, bits) in real {
+            let v = if wild { r.edge_f32() } else { bits };
+            put_lit(c, off, v);
+        }
+        args(c, &[AI, OUT]);
+    }
+
+    #[test]
+    fn find_attack_target_boundary() {
+        store_v0!(o, ssx3_ee::s00::f_0010dbf0__generated);
+        store_v0!(t, a_computer_actor_rider_find_attack_target);
+        run(o, t, 0x0010_dbf0, 3000, &|c, r, _| attack_fixture(c, r));
+    }
+
+    /// Typed only, at 120 Hz: the cooldown is 240 ticks. With the last attack at 1000 and the
+    /// clock at 1200 a 60 Hz run attacks (1120 < 1200) and a 120 Hz run does not (1240).
+    #[test]
+    fn find_attack_target_rate() {
+        for (hz, attacks) in [(60u32, true), (120, false)] {
+            let mut c = crate::difftest::fresh();
+            let mut r = Rng(0x5e07_2803);
+            attack_fixture(&mut c, &mut r);
+            tick::set_for_test(&mut c, hz);
+            put32(&mut c, ARRAY + ARRAY_COUNT, 2);
+            for i in 0..LINKS {
+                put32(
+                    &mut c,
+                    RIDER + i * LINK_SIZE + LINK_DIST,
+                    100.0f32.to_bits(),
+                );
+                put32(
+                    &mut c,
+                    RIDER + i * LINK_SIZE + LINK_ANGLE,
+                    (-0.75f32).to_bits(),
+                );
+            }
+            put32(&mut c, RIDER + R_LAST_ATTACK, 1000);
+            put_vec(&mut c, RIDER + R_VELOCITY, [1.0f32.to_bits(), 0, 0, 0]);
+            for i in 0..3 {
+                put32(&mut c, T_FC + 4 * i, 1200);
+            }
+            for i in 0..4 {
+                put32(&mut c, T_LVL + 4 * i, 3);
+                put32(&mut c, T_IDX + 4 * i, 5);
+            }
+            let lits: [(u32, u32); 7] = [
+                (0x7ce0, 0x4049_0fdb),
+                (0x7cdc, 0x3f06_0a92),
+                (0x7cd8, 0x4027_8d36),
+                (0x7cd4, 0xbfc9_0fdb),
+                (0x7cd0, 0x3fc9_0fdb),
+                (0x7ccc, 0x3e22_f983),
+                (0x7cc8, 0x40c9_0fdb),
+            ];
+            for (off, bits) in lits {
+                put_lit(&mut c, off, bits);
+            }
+            let res = computer_actor_rider_find_attack_target(&mut c, AI, OUT);
+            assert_eq!(res.ok(), Some(attacks as u32), "rate {hz}");
+        }
+    }
+
+    // --- Rider_SetTimedEvent. ----------------------------------------------------------------------
+
+    /// Mode 0 (clears) and others (including negative); the seconds zero, fractional, whole,
+    /// negative, huge and an edge bit pattern; the counter answered by the fake.
+    #[test]
+    fn set_timed_event_boundary() {
+        run(
+            ssx3_ee::s00::f_0010e028__generated,
+            a_rider_set_timed_event,
+            0x0010_e028,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                fill(c, r, RIDER, 0x400);
+                let now = pick(r, &[0, 1000, 0xffff_ff00, 7, 0x7fff_ffff]);
+                put32(c, T_FC, now);
+                let mode = pick(r, &[0, 0, 1, 2, 5, 0xffff_ffff]);
+                let secs = if r.next_u32() % 8 == 0 {
+                    r.edge_f32()
+                } else {
+                    pickf(
+                        r,
+                        &[0.0, 0.5, 1.0, 2.0, 2.5, -1.0, 1.0e10, 0.0166, 30.0, -0.0],
+                    )
+                };
+                c.f[12] = secs;
+                args(c, &[RIDER, mode]);
+            },
+        );
+    }
+
+    /// Typed only, at 120 Hz: one second is 120 ticks (60 frames converted), a negative duration
+    /// is not converted, and the clear is the same at any rate.
+    #[test]
+    fn set_timed_event_rate() {
+        for (hz, secs, mode, deadline) in [
+            (60u32, 1.0f32, 1u32, 1060u32),
+            (120, 1.0, 1, 1120),
+            (120, -1.0, 1, 940),
+            (120, 1.0, 0, 0xffff_ffff),
+        ] {
+            let mut c = crate::difftest::fresh();
+            let mut r = Rng(0x5e07_2804);
+            arm(&mut c);
+            fill(&mut c, &mut r, RIDER, 0x400);
+            tick::set_for_test(&mut c, hz);
+            put32(&mut c, T_FC, 1000);
+            let res = rider_set_timed_event(&mut c, RIDER, mode, fc(secs));
+            assert!(res.is_ok());
+            assert_eq!(
+                c.bus.read32(RIDER + R_TIMER_DEADLINE),
+                deadline,
+                "rate {hz}"
+            );
+            assert_eq!(c.bus.read32(RIDER + R_TIMER_MODE), mode, "rate {hz}");
+        }
+    }
+}

@@ -1,0 +1,1015 @@
+//! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-21`): `Rider_UpdateScriptSounds`
+//! (`cRider::DoInSeqSoundUpdate`), `Rider_GetEquippedBolts` (`cRider::collectWornParts`) and
+//! `Rider_LoadBoltModels` (`cRider::parsePartsFromBuf`).
+//!
+//! The rider, the script event and its sound nodes, the audio system's bank manager (the play
+//! option arrays it keeps per slot) and the bolt database and profile stay in guest RAM at their
+//! layout, through the named offsets below. Every temporary the old bodies kept in registers or
+//! in their frames (the four "keep" marks of the stop pass, the event's position pointer, the
+//! sound ids) is a Rust value. What a register-level callee fills or reads through a pointer
+//! lives in a scratch frame below `sp` of the size the old frame gave it: `Rider_UpdateScriptSounds`
+//! two result words (the old frame had them at `sp+0x10` and `sp+0x14`), `Rider_LoadBoltModels` the
+//! 16-byte MDF archive and the 52-entry list (`sp+0` up to `sp+0xe0`, where the old frame saved `ra`).
+//!
+//! Floats: the only float is the event time compare of `Rider_UpdateScriptSounds` (`(float)node.frame
+//! == when`, `cvt.s.w` and `c.eq.s`), through [`FpuF32`]. `f12` (`when`) is left as it came in,
+//! and set to zero before each `BankMonitor_StopHandle` call, as the old body did (its fade-out
+//! argument).
+//!
+//! Not reproduced on purpose: cycle charges, the old frames' register and FPR saves, FCC, `v0`/`v1`/
+//! `at` and `hi`/`lo` leftovers, the stale argument registers the old bodies left for callees that
+//! do not read them (`a1`..`a3` of the instance getters, `a3` of `BankMonitor_FindInstance` and
+//! `BankMonitor_StopHandle`, the registers of `Audio_PlayPushedSound` past `a0`, `a2`/`a3` of
+//! `SSXAudioSystem_GetRiderListenerIndex`, and `a0` of `Bolts_GetDB`). The stop pass's "keep" marks
+//! lived on the stack and were indexed by the event's slot without a bound; a slot of 4 or more
+//! (never in the game's scripts) wrote into the old frame and is ignored here. Kernel services:
+//! none. `gcall`'s 32-bit results are used where the old bodies test a register a callee answered.
+
+use crate::abi::{arg, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::guest::Addr;
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+const NO_ARGS: [u32; 0] = [];
+
+// --- Guest functions still called by address. ------------------------------------------------
+
+/// `SSXAudioSystem* SSXAudioSystem_GetInstance()` (`cAudioInterface_bxAudio`).
+const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+/// `int BankMonitor_FindInstance(bank, handle, 1)` (`BANKMONITOR_GetHandle`).
+const FIND_INSTANCE: u32 = 0x002a_d550;
+/// `void BankMonitor_StopHandle(bank, handle, 1, float fade /*f12*/)`.
+const STOP_HANDLE: u32 = 0x002a_d5f0;
+/// `RiderScriptObj_GetSoundBankEntry(obj, sound id, int* game sound index, int* type)`.
+const SOUND_BANK_ENTRY: u32 = 0x0028_0548;
+/// `void* memset(void* dst, int value, unsigned size)`.
+const MEMSET: u32 = 0x0041_6210;
+/// `float* SSXAudioSystem_GetChannelGainPtr(snd, volume class, index)`.
+const GET_GAIN_PTR: u32 = 0x0028_7968;
+/// `int SSXAudioSystem_GetRiderListenerIndex(snd, rider)`.
+const GET_LISTENER_INDEX: u32 = 0x0028_8a20;
+/// `int Audio_PlayPushedSound(snd)`: starts the pushed play slot, answers its handle.
+const PLAY_PUSHED: u32 = 0x0029_06b8;
+
+/// `BELibrary* BELibrary_GetInstance()` (`cBE_getBE`).
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+/// `BEInterface* BELibrary_GetInterface(be, kind)`.
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+/// `int BE_GetRiderCharacter(rider index)` (`cBELibrary_getCharacterID`).
+const GET_CHARACTER_ID: u32 = 0x0014_a080;
+/// `int BE_GetRiderAltCharacter(rider index)` (`cBELibrary_getCheatCharacterID`).
+const GET_CHEAT_CHARACTER_ID: u32 = 0x0014_a0b0;
+/// `BoltDB* Bolts_GetDB()` (the argument is never read).
+const GET_BOLT_DB: u32 = 0x0014_bdb8;
+/// `BoltDef* Bolts_GetCharBolts(db, character)`.
+const GET_CHAR_BOLTS: u32 = 0x0014_d998;
+/// `int Bolts_GetCharBoltCount(db, character)`.
+const GET_NUM_CHAR_BOLTS: u32 = 0x0014_d988;
+/// `Profile* BEBoltInt_GetRiderProfileData(interface, rider index)`.
+const GET_RIDER_CHAR_PROFILE: u32 = 0x0014_ad50;
+/// `Rider_GetEquippedBolts(rider, list)` (this unit).
+const RIDER_GET_EQUIPPED_BOLTS: u32 = 0x0011_bbe8;
+
+/// `MdfFile_ctor(arc)`, `MdfFile_SetData(arc, data)`, `MdfFile_CreateModelByName(arc, name)`,
+/// `RiderModel_LoadVariant(model, lod, part, 0)` and `MdfFile_dtor(arc, flags)`.
+const MDF_CTOR: u32 = 0x0031_4978;
+const MDF_SET_DATA: u32 = 0x0031_4a18;
+const MDF_GET_MODEL_PART: u32 = 0x0031_4c00;
+const ADD_MODEL_PART_LOD: u32 = 0x0030_d8b8;
+const MDF_DTOR: u32 = 0x0031_4988;
+
+// --- Guest struct offsets. ----------------------------------------------------------------------
+
+/// Rider: the position (`+0x110`), the script object embedded at `+0x6d0`, the anim model
+/// (`+0x780`), the rider's AI index (`+0x86c`) and the four scripted-sound handles (`-1` = none).
+const R_POSITION: u32 = 0x110;
+const R_SCRIPT_OBJ: u32 = 0x6d0;
+const R_MODEL: u32 = 0x780;
+const R_AI_INDEX: u32 = 0x86c;
+const R_SCRIPT_SOUND_IDS: u32 = 0xb08;
+
+/// The script event: its sound list head (`+0xc`).
+const EV_SOUNDS: u32 = 0xc;
+/// A sound node (`tSound`): the script sound id, the frame it starts at (an int), the slot of the
+/// rider's handle table, the custom data (its first byte is the volume) and the next node.
+const SN_ID: u32 = 0x0;
+const SN_FRAME: u32 = 0x4;
+const SN_SLOT: u32 = 0xc;
+const SN_CUSTOM: u32 = 0x1c;
+const SN_NEXT: u32 = 0x20;
+
+/// The audio system: the bank manager (`+0`), the arrays of the sound type (`+4`) and of the game
+/// sound index (`+8`) per play slot, and `+0x118`, the cell that points at the bank manager the
+/// monitor code goes through.
+const SND_BANK_MAN: u32 = 0x0;
+const SND_TYPES: u32 = 0x4;
+const SND_INDICES: u32 = 0x8;
+const SND_MONITOR_REF: u32 = 0x118;
+
+/// The bank manager: the bank monitor sub-object (`+0x1d8`), whose `+4` is the 24-byte default play
+/// option record, and the current play slot (`+0x1f4`, the monitor's `+0x1c`). All other
+/// offsets are from the bank manager.
+const BM_MONITOR: u32 = 0x1d8;
+const BM_DEFAULT_OPTS: u32 = 0x1dc;
+const BM_SLOT: u32 = 0x1f4;
+/// Inline per-slot positions (4-byte elements).
+const BM_POSITIONS: u32 = 0x1fc;
+/// Pointers to per-slot arrays (4-byte elements unless noted); the offsets are of the pointer.
+const BM_ARR_34: u32 = BM_MONITOR + 0x34;
+const BM_BASE_VOL: u32 = BM_MONITOR + 0x38;
+const BM_VOL_CONTROL: u32 = BM_MONITOR + 0x3c;
+/// The array of 24-byte play option records (`vol` first), and the inline 8-byte per-slot
+/// callback records.
+const BM_OPTS: u32 = BM_MONITOR + 0x20;
+const BM_CALLBACKS: u32 = BM_MONITOR + 0x40;
+const BM_ARR_60: u32 = BM_MONITOR + 0x60;
+const BM_VIEWPORT: u32 = BM_MONITOR + 0x64;
+const BM_ARR_68: u32 = BM_MONITOR + 0x68;
+const BM_ARR_6C: u32 = BM_MONITOR + 0x6c;
+/// The delay records (16 bytes per slot: time, count, feedback, level).
+const BM_DELAY: u32 = BM_MONITOR + 0x70;
+const BM_ARR_74: u32 = BM_MONITOR + 0x74;
+const BM_ARR_78: u32 = BM_MONITOR + 0x78;
+const BM_ARR_7C: u32 = BM_MONITOR + 0x7c;
+const BM_ARR_80: u32 = BM_MONITOR + 0x80;
+const BM_ARR_84: u32 = BM_MONITOR + 0x84;
+
+/// Play slot defaults of a pushed script sound: the delay record, the volume map and the flag.
+const DELAY_TIME: u32 = 100;
+const DELAY_FEEDBACK: u32 = 90;
+const DELAY_LEVEL: u32 = 50;
+const MAP_TO_MAX_VOL: u32 = 0x7f;
+/// The size of a play option record, and the volume class the gain pointer is taken for.
+const OPTS_SIZE: u32 = 0x18;
+const VOLUME_CLASS: u32 = 4;
+
+/// The size of a bolt entry and the four model part names it holds from `+0x18`.
+const BOLT_SIZE: u32 = 0x38;
+const BOLT_LOD_NAMES: u32 = 0x18;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
+/// reads and fills); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Rider_UpdateScriptSounds. -----------------------------------------------------------------
+
+/// `*(*(bm + array) + slot * 4) = value` with `slot = *(bm + 0x1f4)`: one per-slot array of the
+/// bank manager `bm`.
+fn put_slot(c: &mut Cpu, bm: u32, array: u32, value: u32) {
+    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+    let base = rd32(c, bm.wrapping_add(array));
+    wr32(c, base.wrapping_add(slot << 2), value);
+}
+
+/// `*(*(bm + 0x1d8 + 0x70) + slot * 16 + field) = value`: a field of the slot's delay record.
+fn put_delay(c: &mut Cpu, bm: u32, field: u32, value: u32) {
+    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+    let base = rd32(c, bm.wrapping_add(BM_DELAY));
+    wr32(c, base.wrapping_add(slot << 4).wrapping_add(field), value);
+}
+
+/// The bank monitor of the audio system `snd` (`**(snd + 0x118) + 0x1d8`).
+fn monitor(c: &mut Cpu, snd: u32) -> u32 {
+    let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
+    rd32(c, cell).wrapping_add(BM_MONITOR)
+}
+
+/// Push a fresh play slot on the bank manager `bm` (the inlined `OPTS_Open`): the slot index goes up
+/// by one, its option record is the default one and every per-slot array gets the defaults of a
+/// scripted sound (no position, delay 100/90/50, volume map 127, close on end). `bm` is the
+/// audio system's own bank manager (`*snd`).
+fn push_play_slot(c: &mut Cpu, bm: u32) -> R<()> {
+    let slot = rd32(c, bm.wrapping_add(BM_SLOT)).wrapping_add(1);
+    wr32(c, bm.wrapping_add(BM_SLOT), slot);
+    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+    let opts = rd32(c, bm.wrapping_add(BM_OPTS));
+    let record = slot.wrapping_mul(OPTS_SIZE).wrapping_add(opts);
+    // The record is the 24-byte default (three unaligned doublewords, loaded before they are
+    // stored).
+    let src = bm.wrapping_add(BM_DEFAULT_OPTS);
+    let words = [
+        Addr(src).read_u64_unaligned(c),
+        Addr(src.wrapping_add(8)).read_u64_unaligned(c),
+        Addr(src.wrapping_add(16)).read_u64_unaligned(c),
+    ];
+    for (k, w) in words.into_iter().enumerate() {
+        Addr(record.wrapping_add(8 * k as u32)).write_u64_unaligned(c, w);
+    }
+    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+    wr32(c, bm.wrapping_add(slot << 2).wrapping_add(BM_POSITIONS), 0);
+    put_slot(c, bm, BM_ARR_34, 0);
+    // The base volume starts as the record's volume byte (sign-extended).
+    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+    let slot2 = rd32(c, bm.wrapping_add(BM_SLOT));
+    let opts = rd32(c, bm.wrapping_add(BM_OPTS));
+    let base = rd32(c, bm.wrapping_add(BM_BASE_VOL));
+    let vol = c.lb(slot2.wrapping_mul(OPTS_SIZE).wrapping_add(opts)) as u32;
+    wr32(c, (slot << 2).wrapping_add(base), vol);
+    put_slot(c, bm, BM_VOL_CONTROL, 0);
+    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+    let callbacks = bm.wrapping_add(BM_CALLBACKS).wrapping_add(slot << 3);
+    gcall(c, MEMSET, [callbacks, 0, 8])?;
+    put_slot(c, bm, BM_ARR_60, 0);
+    put_slot(c, bm, BM_VIEWPORT, 0);
+    put_slot(c, bm, BM_ARR_68, 0);
+    put_slot(c, bm, BM_ARR_6C, 0);
+    put_delay(c, bm, 4, 0);
+    put_delay(c, bm, 0, DELAY_TIME);
+    put_delay(c, bm, 8, DELAY_FEEDBACK);
+    put_delay(c, bm, 0xc, DELAY_LEVEL);
+    put_slot(c, bm, BM_ARR_74, 0);
+    put_slot(c, bm, BM_ARR_80, 0);
+    put_slot(c, bm, BM_ARR_84, 0);
+    put_slot(c, bm, BM_ARR_78, MAP_TO_MAX_VOL);
+    put_slot(c, bm, BM_ARR_7C, 1);
+    Ok(())
+}
+
+/// `void Rider_UpdateScriptSounds(Rider* rider, ScriptEvent* ev, float when, int flags)`
+/// (0x125448; the adapter takes `when` from `f12`, `flags` from `a2`): forget the rider's sound
+/// handles whose bank instance is gone; with `flags & 1` start each of the event's sounds that is
+/// due at `when` (push a fresh play slot with the defaults, the sound's type and index, its volume
+/// clamped to 0..127, the master gain, the rider's position and its listener; play it and keep the
+/// handle in the node's slot) and stop there; else with `flags & 2` stop every handle whose slot the
+/// event does not list.
+pub fn rider_update_script_sounds(
+    c: &mut Cpu,
+    rider: u32,
+    ev: u32,
+    flags: u32,
+    when: FpuF32,
+) -> R<()> {
+    let ids = rider.wrapping_add(R_SCRIPT_SOUND_IDS);
+    let snd = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
+
+    // Forget handles whose bank instance is gone.
+    for i in 0..4u32 {
+        let at = ids.wrapping_add(4 * i);
+        let handle = rd32(c, at);
+        if (handle as i32) >= 0 {
+            let bank = monitor(c, snd);
+            let found = gcall(c, FIND_INSTANCE, [bank, handle, 1])?;
+            if found == 0 {
+                wr32(c, at, u32::MAX);
+            }
+        }
+    }
+
+    if flags & 1 != 0 {
+        // Key event: start the sounds due at `when`.
+        let mut node = rd32(c, ev.wrapping_add(EV_SOUNDS));
+        if node == 0 {
+            return Ok(());
+        }
+        let position = rider.wrapping_add(R_POSITION);
+        return framed(c, 0x20, |c, buf| {
+            // The two result words of the sound lookup: the game sound index and the type.
+            let (index_out, type_out) = (buf, buf.wrapping_add(4));
+            loop {
+                let frame = rd32(c, node.wrapping_add(SN_FRAME)) as i32;
+                if !FpuF32::from_i32(frame).eq_s(when) {
+                    return Ok(());
+                }
+                wr32(c, index_out, 0);
+                wr32(c, type_out, 0);
+                let sound_id = rd32(c, node.wrapping_add(SN_ID));
+                gcall(
+                    c,
+                    SOUND_BANK_ENTRY,
+                    [
+                        rider.wrapping_add(R_SCRIPT_OBJ),
+                        sound_id,
+                        index_out,
+                        type_out,
+                    ],
+                )?;
+                let bm = rd32(c, snd.wrapping_add(SND_BANK_MAN));
+                let sound_type = rd32(c, type_out);
+                let game_index = rd32(c, index_out);
+                push_play_slot(c, bm)?;
+
+                // The slot's sound type and game sound index.
+                let bm = rd32(c, snd.wrapping_add(SND_BANK_MAN));
+                let types = rd32(c, snd.wrapping_add(SND_TYPES));
+                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+                wr32(c, (slot << 2).wrapping_add(types), sound_type);
+                let bm = rd32(c, snd.wrapping_add(SND_BANK_MAN));
+                let indices = rd32(c, snd.wrapping_add(SND_INDICES));
+                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+                wr32(c, (slot << 2).wrapping_add(indices), game_index);
+
+                // The volume: the node's byte is the base volume, the option record gets it
+                // clamped to 0..127.
+                let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
+                let custom = rd32(c, node.wrapping_add(SN_CUSTOM));
+                let bm = rd32(c, cell);
+                let volume = c.lb(custom) as u32;
+                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+                let base = rd32(c, bm.wrapping_add(BM_BASE_VOL));
+                wr32(c, (slot << 2).wrapping_add(base), volume);
+                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+                let current = rd32(c, bm.wrapping_add(BM_SLOT));
+                let base = rd32(c, bm.wrapping_add(BM_BASE_VOL));
+                let opts = rd32(c, bm.wrapping_add(BM_OPTS));
+                let base_volume = rd32(c, (current << 2).wrapping_add(base)) as i32;
+                let record = slot.wrapping_mul(OPTS_SIZE).wrapping_add(opts);
+                let clamped = if base_volume >= 127 {
+                    0x7f
+                } else if base_volume < 0 {
+                    0
+                } else {
+                    base_volume as u8
+                };
+                c.sb(record, clamped as u64);
+
+                // The master gain, the rider's position and its listener.
+                let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
+                let gain = gcall(c, GET_GAIN_PTR, [snd, VOLUME_CLASS, 0])?;
+                let bm = rd32(c, cell);
+                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+                let controls = rd32(c, bm.wrapping_add(BM_VOL_CONTROL));
+                wr32(c, (slot << 2).wrapping_add(controls), gain);
+                let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
+                let bm = rd32(c, cell);
+                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+                wr32(
+                    c,
+                    bm.wrapping_add(slot << 2).wrapping_add(BM_POSITIONS),
+                    position,
+                );
+                let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
+                let listener = gcall(c, GET_LISTENER_INDEX, [snd, rider])?;
+                let bm = rd32(c, cell);
+                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+                let viewports = rd32(c, bm.wrapping_add(BM_VIEWPORT));
+                wr32(c, (slot << 2).wrapping_add(viewports), listener);
+
+                // Play it and keep the handle.
+                let handle = gcall(c, PLAY_PUSHED, [snd])?;
+                let slot = rd32(c, node.wrapping_add(SN_SLOT));
+                wr32(c, ids.wrapping_add(slot << 2), handle);
+                node = rd32(c, node.wrapping_add(SN_NEXT));
+                if node == 0 {
+                    return Ok(());
+                }
+            }
+        });
+    }
+
+    if flags & 2 != 0 {
+        // End of the sequence: stop the handles of the slots the event does not list.
+        let mut keep = [true; 4];
+        let mut node = rd32(c, ev.wrapping_add(EV_SOUNDS));
+        while node != 0 {
+            let slot = rd32(c, node.wrapping_add(SN_SLOT));
+            if let Some(k) = keep.get_mut(slot as usize) {
+                *k = false;
+            }
+            node = rd32(c, node.wrapping_add(SN_NEXT));
+        }
+        for (i, kept) in keep.into_iter().enumerate() {
+            if !kept {
+                continue;
+            }
+            let at = ids.wrapping_add(4 * i as u32);
+            let handle = rd32(c, at);
+            if (handle as i32) >= 0 {
+                let bank = monitor(c, snd);
+                // The fade-out time argument is 0.0.
+                c.f[12] = 0;
+                gcall(c, STOP_HANDLE, [bank, handle, 1])?;
+                wr32(c, at, u32::MAX);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn a_rider_update_script_sounds(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let when = FpuF32(c.f[12]);
+    let r = rider_update_script_sounds(c, arg(c, 0), arg(c, 1), arg(c, 2), when);
+    done_void(c, ra, r);
+}
+
+// --- Rider_GetEquippedBolts. -------------------------------------------------------------------
+
+/// The profile's map from a bolt's item index (`+4` of the bolt entry, a halfword) to a slot
+/// index (halfwords, `+0x288`), and the 4-byte slots from `+0x290` whose flags halfword (`+2`) has
+/// bit `0x10` when the item is equipped.
+const PROFILE_MAP: u32 = 0x288;
+const PROFILE_SLOTS: u32 = 0x290;
+const BOLT_ITEM: u32 = 0x4;
+const SLOT_FLAGS: u32 = 0x2;
+const SLOT_EQUIPPED: u32 = 0x10;
+
+/// `int Rider_GetEquippedBolts(Rider* rider, BoltDef** list)` (0x11bbe8): fill `list` with the
+/// bolt entries (0x38 bytes) of the rider's character that count as equipped: all of the cheat
+/// character's if the rider has one, else those whose profile slot has the flag `0x10` (an
+/// entry whose map value is negative reads its flags at address 2, as the old code did).
+/// Returns the count.
+pub fn rider_get_equipped_bolts(c: &mut Cpu, rider: u32, list: u32) -> R<u32> {
+    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let interface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
+    let ai_index = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let character = gcall(c, GET_CHARACTER_ID, [ai_index])?;
+    let ai_index = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let cheat = gcall(c, GET_CHEAT_CHARACTER_ID, [ai_index])?;
+    let db = gcall(c, GET_BOLT_DB, NO_ARGS)?;
+    let mut n: u32 = 0;
+    if cheat != 0 {
+        // The cheat character: all of its bolts.
+        let first = gcall(c, GET_CHAR_BOLTS, [db, cheat])?;
+        let count = gcall(c, GET_NUM_CHAR_BOLTS, [db, cheat])? as i32;
+        if count <= 0 {
+            return Ok(0);
+        }
+        for i in 0..count as u32 {
+            wr32(
+                c,
+                list.wrapping_add(4 * i),
+                first.wrapping_add(BOLT_SIZE * i),
+            );
+            n += 1;
+        }
+        return Ok(n);
+    }
+    // Everyone else: the bolts the profile has equipped.
+    let ai_index = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    let profile = gcall(c, GET_RIDER_CHAR_PROFILE, [interface, ai_index])?;
+    let count = gcall(c, GET_NUM_CHAR_BOLTS, [db, character])? as i32;
+    let first = gcall(c, GET_CHAR_BOLTS, [db, character])?;
+    if count <= 0 {
+        return Ok(0);
+    }
+    for i in 0..count as u32 {
+        let entry = first.wrapping_add(BOLT_SIZE * i);
+        let item = c.lh(entry.wrapping_add(BOLT_ITEM)) as u32;
+        let map = rd32(c, profile.wrapping_add(PROFILE_MAP));
+        let slot = c.lh(map.wrapping_add(item << 1)) as i32;
+        let slot_at = if slot < 0 {
+            0
+        } else {
+            profile
+                .wrapping_add(PROFILE_SLOTS)
+                .wrapping_add((slot as u32) << 2)
+        };
+        let flags = c.lhu(slot_at.wrapping_add(SLOT_FLAGS)) as u32;
+        if flags & SLOT_EQUIPPED != 0 {
+            wr32(c, list.wrapping_add(4 * n), entry);
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+fn a_rider_get_equipped_bolts(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_get_equipped_bolts(c, arg(c, 0), arg(c, 1));
+    done_word(c, ra, r);
+}
+
+// --- Rider_LoadBoltModels. ---------------------------------------------------------------------
+
+/// `void Rider_LoadBoltModels(Rider* rider, void* mdfData)` (0x11c138): open the MDF archive on
+/// `mdfData`; for each equipped bolt (a list of at most 52) and each of its four model part
+/// names, look the part up in the archive and add it as LOD `j` to the rider's anim model; close
+/// the archive.
+pub fn rider_load_bolt_models(c: &mut Cpu, rider: u32, mdf_data: u32) -> R<()> {
+    // The 16-byte archive and the 52-entry list below it, up to where the old frame saved `ra`.
+    framed(c, 0xe0, |c, buf| {
+        let archive = buf;
+        let list = buf.wrapping_add(0x10);
+        gcall(c, MDF_CTOR, [archive])?;
+        gcall(c, MDF_SET_DATA, [archive, mdf_data])?;
+        let count = gcall(c, RIDER_GET_EQUIPPED_BOLTS, [rider, list])? as i32;
+        if count > 0 {
+            for i in 0..count as u32 {
+                let bolt = rd32(c, list.wrapping_add(4 * i));
+                for j in 0..4u32 {
+                    let name = rd32(c, bolt.wrapping_add(BOLT_LOD_NAMES + 4 * j));
+                    if name != 0 {
+                        let part = gcall(c, MDF_GET_MODEL_PART, [archive, name])?;
+                        if part != 0 {
+                            let model = rd32(c, rider.wrapping_add(R_MODEL));
+                            gcall(c, ADD_MODEL_PART_LOD, [model, j, part, 0])?;
+                        }
+                    }
+                }
+            }
+        }
+        gcall(c, MDF_DTOR, [archive, 2])?;
+        Ok(())
+    })
+}
+
+fn a_rider_load_bolt_models(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_load_bolt_models(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0012_5448,
+        a_rider_update_script_sounds,
+        "Rider_UpdateScriptSounds",
+    ),
+    (
+        0x0011_bbe8,
+        a_rider_get_equipped_bolts,
+        "Rider_GetEquippedBolts",
+    ),
+    (
+        0x0011_c138,
+        a_rider_load_bolt_models,
+        "Rider_LoadBoltModels",
+    ),
+];
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA};
+
+    /// The gate word of this module's fakes and its magic.
+    const GATE: u32 = DATA + 0x64b0;
+    const MAGIC: u32 = 0x5e07_004b;
+
+    // Fixture data lives in `DATA+0x10000..0x40000`.
+
+    // --- Rider_GetEquippedBolts and Rider_LoadBoltModels. ---
+    const RIDER: u32 = DATA + 0x10100;
+    const LIST: u32 = DATA + 0x10200;
+    /// Where the wrappers store the answer (`v0`) of a function that returns a value.
+    const RET: u32 = DATA + 0x10040;
+    /// The fakes' answers: per rider index (`& 7`) the character and the cheat character, per
+    /// character (`& 7`) the bolt count.
+    const FX: u32 = DATA + 0x11000;
+    const FX_CHAR: u32 = FX;
+    const FX_CHEAT: u32 = FX + 0x20;
+    const FX_COUNT: u32 = FX + 0x40;
+    const BE: u32 = DATA + 0x11f00;
+    const IFACE: u32 = DATA + 0x11f10;
+    const DB: u32 = DATA + 0x11f20;
+    /// Eight profiles of 0x400 bytes (map pointer at `+0x288`, slots from `+0x290`), the maps of
+    /// 0x40 bytes each, and the bolt entries of 0x100 bytes per character.
+    const PROFILE: u32 = DATA + 0x12000;
+    const KEYS: u32 = DATA + 0x14000;
+    const BOLTS: u32 = DATA + 0x15000;
+    /// `Rider_LoadBoltModels`: the count the fake of `Rider_GetEquippedBolts` answers, the entries
+    /// it lists (0x40 bytes each, the names at `+0x18`), the model and the MDF data.
+    const FX_LB_COUNT: u32 = DATA + 0x11100;
+    const ENTRIES: u32 = DATA + 0x18000;
+    const MODEL: u32 = DATA + 0x19000;
+    const MDF: u32 = DATA + 0x19100;
+
+    // --- Rider_UpdateScriptSounds. ---
+    const SND: u32 = DATA + 0x20000;
+    /// The bank manager behind `*snd`, and the one behind `**(snd + 0x118)` (the same in most
+    /// fixtures); each with its pool of arrays.
+    const TRACK_A: u32 = DATA + 0x21000;
+    const TRACK_B: u32 = DATA + 0x23000;
+    const POOL_A: u32 = DATA + 0x25000;
+    const POOL_B: u32 = DATA + 0x27000;
+    const CELL: u32 = DATA + 0x20100;
+    const BANK_ARR: u32 = DATA + 0x20200;
+    const INDEX_ARR: u32 = DATA + 0x20300;
+    const SRIDER: u32 = DATA + 0x29000;
+    const EVENT: u32 = DATA + 0x29800;
+    const NODES: u32 = DATA + 0x2a000;
+    const VOLS: u32 = DATA + 0x2a800;
+    /// The answers of the fakes: which handles `FindInstance` finds (a bit mask by handle & 31)
+    /// and the counter of pushed sounds played (the handle answered).
+    const FX_ALIVE: u32 = DATA + 0x2b000;
+    const FX_PLAYED: u32 = DATA + 0x2b004;
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let v: u32 = $body;
+                    $c.g[V0][0] = sx(v);
+                    $c.pc = $c.g[RA][0] as u32;
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    fn reg32(c: &Cpu, r: usize) -> u32 {
+        c.g[r][0] as u32
+    }
+
+    // The fakes answer from their real arguments only (a wrong argument gives a different
+    // answer, which the data flowing on exposes); the oracle compares every call's `a0`..`a3`
+    // and `f12`.
+    gated_fakes! {
+        fake_be s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| {
+            BE
+        }
+        fake_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            if a0 == BE && a1 == 9 { IFACE } else { 0xbad0_0001 }
+        }
+        fake_char s01 OVERRIDE_0014A080 f_0014a080__generated |c| {
+            let a0 = reg32(c, A0);
+            c.bus.read32(FX_CHAR + 4 * (a0 & 7))
+        }
+        fake_cheat s01 OVERRIDE_0014A0B0 f_0014a0b0__generated |c| {
+            let a0 = reg32(c, A0);
+            c.bus.read32(FX_CHEAT + 4 * (a0 & 7))
+        }
+        fake_db s01 OVERRIDE_0014BDB8 f_0014bdb8__generated |c| {
+            DB
+        }
+        fake_char_bolts s01 OVERRIDE_0014D998 f_0014d998__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            if a0 == DB { BOLTS + 0x100 * (a1 & 7) } else { 0xbad0_0002 }
+        }
+        fake_num_bolts s01 OVERRIDE_0014D988 f_0014d988__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            if a0 == DB { c.bus.read32(FX_COUNT + 4 * (a1 & 7)) } else { 0xbad0_0003 }
+        }
+        fake_profile s01 OVERRIDE_0014AD50 f_0014ad50__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            if a0 == IFACE { PROFILE + 0x400 * (a1 & 7) } else { 0xbad0_0004 }
+        }
+        // `Rider_LoadBoltModels`' callees: the equipped list (written through `a1`), the MDF
+        // archive and the part lookup (a part for names with bit 4 set, none otherwise).
+        fake_equipped s00 OVERRIDE_0011BBE8 f_0011bbe8__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            if a0 != RIDER { 0xbad0_0006 } else {
+                let n = c.bus.read32(FX_LB_COUNT);
+                for k in 0..(n as i32).clamp(0, 52) as u32 {
+                    c.bus.write32(a1 + 4 * k, ENTRIES + 0x40 * k);
+                }
+                n
+            }
+        }
+        fake_mdf_ctor s10 OVERRIDE_00314978 f_00314978__generated |c| {
+            0
+        }
+        fake_mdf_set s10 OVERRIDE_00314A18 f_00314a18__generated |c| {
+            0
+        }
+        fake_mdf_part s10 OVERRIDE_00314C00 f_00314c00__generated |c| {
+            let a1 = reg32(c, A1);
+            if a1 & 0x10 != 0 { 0x0070_0000 + (a1 & 0xff) } else { 0 }
+        }
+        fake_add_lod s10 OVERRIDE_0030D8B8 f_0030d8b8__generated |c| {
+            0
+        }
+        fake_mdf_dtor s10 OVERRIDE_00314988 f_00314988__generated |c| {
+            0
+        }
+        // `Rider_UpdateScriptSounds`' callees.
+        fake_audio s07 OVERRIDE_0028B180 f_0028b180__generated |c| {
+            SND
+        }
+        fake_find s08 OVERRIDE_002AD550 f_002ad550__generated |c| {
+            let handle = reg32(c, A1);
+            let alive = c.bus.read32(FX_ALIVE);
+            (alive >> (handle & 31)) & 1
+        }
+        fake_stop s08 OVERRIDE_002AD5F0 f_002ad5f0__generated |c| {
+            0
+        }
+        fake_sound_entry s07 OVERRIDE_00280548 f_00280548__generated |c| {
+            let (a1, a2, a3) = (reg32(c, A1), reg32(c, A2), reg32(c, A3));
+            c.bus.write32(a2, a1.wrapping_mul(3).wrapping_add(7));
+            c.bus.write32(a3, a1.wrapping_mul(5).wrapping_add(1));
+            0
+        }
+        fake_memset s15 OVERRIDE_00416210 f_00416210__generated |c| {
+            let (a0, a2) = (reg32(c, A0), reg32(c, A2));
+            for k in 0..a2 {
+                c.bus.write8(a0 + k, 0);
+            }
+            a0
+        }
+        fake_gain s07 OVERRIDE_00287968 f_00287968__generated |c| {
+            let (a1, a2) = (reg32(c, A1), reg32(c, A2));
+            0x0090_0000 + a1 * 0x10 + a2
+        }
+        fake_listener s07 OVERRIDE_00288A20 f_00288a20__generated |c| {
+            let (a0, a1) = (reg32(c, A0), reg32(c, A1));
+            if a0 == SND { (a1 >> 4) & 0xffff } else { 0xbad0_0005 }
+        }
+        fake_play s07 OVERRIDE_002906B8 f_002906b8__generated |c| {
+            let n = c.bus.read32(FX_PLAYED);
+            c.bus.write32(FX_PLAYED, n + 1);
+            0x30 + n
+        }
+    }
+
+    fn zero_stack(c: &mut Cpu) {
+        for a in (crate::difftest::SP - 0x400..crate::difftest::SP).step_by(4) {
+            c.bus.write32(a, 0);
+        }
+    }
+
+    // --- Rider_GetEquippedBolts ---
+
+    fn old_geb(c: &mut Cpu) {
+        ssx3_ee::s00::f_0011bbe8__generated(c);
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(RET, v);
+    }
+
+    fn new_geb(c: &mut Cpu) {
+        a_rider_get_equipped_bolts(c);
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(RET, v);
+    }
+
+    fn setup_geb(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, 0x5e07_004b_0000 ^ 0x11bbe8, 0);
+        arm(c);
+        zero_stack(c);
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        c.pc = 0x0011_bbe8;
+        c.g[A0][0] = sx(RIDER);
+        c.g[A1][0] = sx(LIST);
+        // The list is stale: only what the function writes may change.
+        fill(c, &mut r, LIST, 0x10);
+        c.bus.write32(RIDER + R_AI_INDEX, r.next_u32());
+        let cheat_mode = seed % 3 == 0;
+        for k in 0..8u32 {
+            c.bus.write32(FX_CHAR + 4 * k, r.next_u32());
+            let cheat = if cheat_mode && r.next_u32() % 5 != 0 {
+                1 + r.next_u32() % 6
+            } else {
+                0
+            };
+            c.bus.write32(FX_CHEAT + 4 * k, cheat);
+            let count = match r.next_u32() % 8 {
+                0 => 0,
+                1 => u32::MAX,
+                n => 1 + n % 4,
+            };
+            c.bus.write32(FX_COUNT + 4 * k, count);
+        }
+        for p in 0..8u32 {
+            let base = PROFILE + 0x400 * p;
+            c.bus.write32(base + PROFILE_MAP, KEYS + 0x40 * p);
+            for k in 0..6u32 {
+                let slot = match r.next_u32() % 5 {
+                    0 => 0xffff,
+                    n => n - 1,
+                };
+                c.bus.write16(KEYS + 0x40 * p + 2 * k, slot as u16);
+            }
+            for s in 0..4u32 {
+                c.bus.write32(base + PROFILE_SLOTS + 4 * s, r.next_u32());
+                let mask: u16 = if r.next_u32() % 2 == 0 { 0x10 } else { 0xffff };
+                let flags = r.next_u32() as u16 & mask;
+                c.bus.write16(base + PROFILE_SLOTS + 4 * s + 2, flags);
+            }
+        }
+        for k in 0..8u32 {
+            for i in 0..4u32 {
+                let item = match r.next_u32() % 8 {
+                    0 => 0xffff,
+                    n => n % 6,
+                };
+                c.bus
+                    .write16(BOLTS + 0x100 * k + BOLT_SIZE * i + BOLT_ITEM, item as u16);
+            }
+        }
+    }
+
+    /// `Rider_GetEquippedBolts`, the answer stored in RAM. By seed: the cheat character (a third
+    /// of the seeds; its count 0, -1 or 1..4: the `count <= 0` return and the copy loop) and the
+    /// profile path (count 0 or -1, which returns at once, and 1..4 entries whose item maps to a
+    /// slot of the profile or to -1, which reads the flags at address 2, the flags having bit
+    /// 0x10 in half the slots or random bits); the AI index, character, cheat and count answers
+    /// by index, so an argument swapped between the character and the cheat id, or a stale
+    /// register, changes the data; the list pre-filled with random words. Not reachable: none (a
+    /// callee unwinding is covered by the machine's unwind index).
+    #[test]
+    fn rider_get_equipped_bolts_boundary() {
+        fakes::boundary_mapped(old_geb, new_geb, 700, &setup_geb, fakes::kernel_map, &[]);
+    }
+
+    // --- Rider_LoadBoltModels ---
+
+    fn old_lbm(c: &mut Cpu) {
+        ssx3_ee::s00::f_0011c138__generated(c);
+    }
+
+    fn new_lbm(c: &mut Cpu) {
+        a_rider_load_bolt_models(c);
+    }
+
+    fn setup_lbm(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, 0x5e07_004b_0000 ^ 0x11c138, 0);
+        arm(c);
+        zero_stack(c);
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        c.pc = 0x0011_c138;
+        c.g[A0][0] = sx(RIDER);
+        c.g[A1][0] = sx(MDF);
+        c.bus.write32(RIDER + R_MODEL, MODEL);
+        let n = match seed % 6 {
+            0 => 0,
+            1 => u32::MAX,
+            2 => 1,
+            k => k,
+        };
+        c.bus.write32(FX_LB_COUNT, n);
+        for k in 0..8u32 {
+            for j in 0..4u32 {
+                let name = match r.next_u32() % 3 {
+                    0 => 0,
+                    _ => 0x0060_0000 + (r.next_u32() & 0xff),
+                };
+                c.bus
+                    .write32(ENTRIES + 0x40 * k + BOLT_LOD_NAMES + 4 * j, name);
+            }
+        }
+    }
+
+    /// `Rider_LoadBoltModels`. By seed: the equipped count 0, -1, 1, 3, 4 and 5 (the empty list
+    /// still opens and closes the archive); entries whose four names are each absent, a name the
+    /// archive has (bit 4 set: the part is added at that LOD) or one it has not. The archive and
+    /// the list are stack buffers (compared as stack pointers); the equipped list is written by
+    /// the fake of `Rider_GetEquippedBolts` through the list pointer, so a mis-sized or
+    /// misplaced list shows in the names looked up. Not reachable: none.
+    #[test]
+    fn rider_load_bolt_models_boundary() {
+        fakes::boundary_mapped(old_lbm, new_lbm, 600, &setup_lbm, fakes::kernel_map, &[]);
+    }
+
+    // --- Rider_UpdateScriptSounds ---
+
+    fn old_uss(c: &mut Cpu) {
+        ssx3_ee::s00::f_00125448__generated(c);
+    }
+
+    fn new_uss(c: &mut Cpu) {
+        a_rider_update_script_sounds(c);
+    }
+
+    /// One bank manager: the slot index and the pointers into a pool of arrays (0x100 bytes
+    /// apart; `unaligned` moves the option records off a doubleword boundary).
+    fn setup_track(c: &mut Cpu, track: u32, pool: u32, slot: u32, unaligned: u32) {
+        c.bus.write32(track + BM_SLOT, slot);
+        c.bus.write32(track + BM_OPTS, pool + 0x1400 + unaligned);
+        for (k, f) in [
+            BM_ARR_34,
+            BM_BASE_VOL,
+            BM_VOL_CONTROL,
+            BM_ARR_60,
+            BM_VIEWPORT,
+            BM_ARR_68,
+            BM_ARR_6C,
+            BM_DELAY,
+            BM_ARR_74,
+            BM_ARR_78,
+            BM_ARR_7C,
+            BM_ARR_80,
+            BM_ARR_84,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            c.bus.write32(track + f, pool + 0x100 * k as u32 + 0x100);
+        }
+    }
+
+    fn setup_uss(c: &mut Cpu, seed: u32) {
+        let mut r: Rng = fakes::machine(c, seed, 0x5e07_004b_0000 ^ 0x125448, 0);
+        arm(c);
+        zero_stack(c);
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        c.pc = 0x0012_5448;
+        let split = seed % 4 == 3;
+        let slot = (seed % 2).wrapping_sub(1);
+        let unaligned = if seed % 5 < 2 { 4 } else { 0 };
+        c.bus.write32(SND + SND_BANK_MAN, TRACK_A);
+        c.bus.write32(SND + SND_TYPES, BANK_ARR);
+        c.bus.write32(SND + SND_INDICES, INDEX_ARR);
+        c.bus.write32(SND + SND_MONITOR_REF, CELL);
+        c.bus.write32(CELL, if split { TRACK_B } else { TRACK_A });
+        setup_track(c, TRACK_A, POOL_A, slot, unaligned);
+        fill(c, &mut r, TRACK_A + BM_DEFAULT_OPTS, 6);
+        if split {
+            setup_track(c, TRACK_B, POOL_B, slot, unaligned);
+        }
+        // The pools hold stale words.
+        fill(c, &mut r, POOL_A, 0x600);
+        fill(c, &mut r, POOL_B, 0x600);
+        // The rider's handles: none, small (alive or not by the mask) or negative but not -1.
+        for i in 0..4 {
+            let id = match r.next_u32() % 4 {
+                0 => u32::MAX,
+                1 => 0x8000_0000 | r.next_u32() % 100,
+                _ => r.next_u32() % 100,
+            };
+            c.bus.write32(SRIDER + R_SCRIPT_SOUND_IDS + 4 * i, id);
+        }
+        let alive = if r.next_u32() % 3 == 0 {
+            0
+        } else {
+            r.next_u32()
+        };
+        c.bus.write32(FX_ALIVE, alive);
+        c.bus.write32(FX_PLAYED, 0);
+        // The event: up to three sounds, all due at `when` (an integer-valued float, or off by
+        // one in the last, or a fractional `when` that nothing equals).
+        let when = (r.next_u32() % 50) as i32;
+        let frac = seed % 11 == 5;
+        let when_bits = if frac {
+            (when as f32 + 0.5).to_bits()
+        } else {
+            (when as f32).to_bits()
+        };
+        c.f[12] = when_bits;
+        let n = match seed % 13 {
+            0 => 0,
+            k => (k / 2) % 4,
+        };
+        let mut next = 0u32;
+        for k in (0..n).rev() {
+            let e = NODES + 0x40 * k;
+            c.bus.write32(e + SN_ID, r.next_u32() % 64);
+            let late = k + 1 == n && r.next_u32() % 4 == 0;
+            c.bus.write32(e + SN_FRAME, (when + late as i32) as u32);
+            c.bus.write32(e + SN_SLOT, r.next_u32() % 4);
+            let vol = [0xfbu8, 0, 50, 127, 126, 0x80, 1, 100][(r.next_u32() % 8) as usize];
+            c.bus.write8(VOLS + k, vol);
+            c.bus.write32(e + SN_CUSTOM, VOLS + k);
+            c.bus.write32(e + SN_NEXT, next);
+            next = e;
+        }
+        c.bus.write32(EVENT + EV_SOUNDS, next);
+        c.g[A0][0] = sx(SRIDER);
+        c.g[A1][0] = sx(EVENT);
+        // Both passes, either, neither, and flag bits the function ignores.
+        c.g[A2][0] = [0u64, 1, 2, 3, 4, 5, 6, 7][((seed / 3) % 8) as usize];
+    }
+
+    /// `Rider_UpdateScriptSounds`. By seed: `flags` 0..7 (start pass, stop pass, both, neither,
+    /// and the ignored bit 4); the rider's four handles unset, negative but not -1 or alive/gone
+    /// by a mask (the forget pass finds and keeps or clears them); the event with 0..3 sounds on
+    /// slots 0..3 (duplicates included), the last one sometimes off by one frame (the start loop
+    /// stops there) and a fractional `when` (the first node never matches), volumes below zero,
+    /// zero, at the 126/127 clamp edge and above it as signed bytes; the play slot starting at -1
+    /// or 0, one bank manager or two different ones for `*snd` and `**(snd+0x118)`, and option
+    /// records on and off a doubleword boundary (the unaligned doubleword copy); stale pools
+    /// and a stale stack. The sound lookup writes its two answers through the stack pointers
+    /// (so a swapped pair shows in the type and index arrays), the pushed sound answers
+    /// a running count. Not reachable: a slot of 4 or more in the stop pass (the old body wrote
+    /// on its stack).
+    #[test]
+    fn rider_update_script_sounds_boundary() {
+        fakes::boundary_mapped(old_uss, new_uss, 1300, &setup_uss, fakes::kernel_map, &[]);
+    }
+}

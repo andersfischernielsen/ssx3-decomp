@@ -42,6 +42,12 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
 - Long builds: wrap heavy commands in `caffeinate -s`. **One heavy process at a time** (a build, a test run or a game run), never two in parallel.
 - Test runs always log to a file (`cargo test ... > target/gate/<name>.log 2>&1`, never piped through `tail` or `grep` alone) and are watched with Monitor, not polled. Use `-- --test-threads=N` or `--nocapture` as needed.
 - No `sed -i` (macOS), no `timeout`; use python for edits in shell scripts.
+- Tools for the loop (in `tools/`, not the session scratchpad, which gets cleared):
+  - `tlimit.py SECONDS cmd...`: every game run and long build under a time limit (TIMEOUT is a failure).
+  - `mkarea.py CLUSTER AREA "DESC" BUDGET`: a new area crate with placeholder modules, registered in the workspace and `ssx3-game`, and the writer lists cut by MIPS byte budget.
+  - `native_runs.py OUTDIR [GATE_OUT]`: the nine events, the eight scenarios and the replay gate, one at a time.
+  - `bisect_typed.py CRATE [EVENT]`: which typed function of a crate makes a run halt (`SSX3_SKIP_TYPED` halving).
+  - `argreads.py ELF AUDIT`: for the dropped-argument audit (`SSX3_DIFF_ARGS_AUDIT`), whether each callee really reads the register the typed side did not pass (`READ`, `no`, `?` = check by hand); check every `READ` against the old body and Ghidra's parameter list.
 
 ### Orchestrator
 
