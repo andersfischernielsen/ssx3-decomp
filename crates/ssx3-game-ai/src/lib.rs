@@ -51,6 +51,8 @@ pub mod computer_7;
 pub mod computer_8;
 pub mod computer_9;
 pub mod dangerman;
+pub mod focus_nodes;
+pub mod focus_update;
 pub mod handplantcontrol;
 pub mod handplantcontrol_10;
 pub mod handplantcontrol_11;
@@ -149,6 +151,8 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         computer_8::TYPED,
         computer_9::TYPED,
         dangerman::TYPED,
+        focus_nodes::TYPED,
+        focus_update::TYPED,
         handplantcontrol::TYPED,
         handplantcontrol_10::TYPED,
         handplantcontrol_11::TYPED,

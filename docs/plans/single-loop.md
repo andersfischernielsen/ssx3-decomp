@@ -74,6 +74,19 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 | Area lib (n9, #191) | Constant-aware inventory found 63 of 67 legacy entries already installed by `ssx3-game-sys`, including `_dtoa_r` and `_gcvt` (the old open list was stale). Two memory-card helpers and the inspected `memcpy`/`strlen` callees are now native in `ssx3-game-lib`. Deleted 56 replaced old bodies and their dead helpers/fixtures; eleven old library bodies remain conservatively rooted by cross-module or test references. The two EH fragments remain dedicated caller-chain work. `mkarea.py` now excludes installed native tables instead of scheduling duplicate rewrites. All three scanner-unknown argument pairs are resolved by hand as unused incoming registers. | ✅ 12 new strict boundaries, 40 retained library/coverage tests, 228 system-library boundaries and 14 tool tests pass; production and test compilation have no warnings. Nine events, eight scenarios and replay finish without a halt. Gate re-baselined (old copy `ds1-n9-before.bin`; 94,244 bytes differ). No kernel service changed; no syscall-count reduction planned. |
 | Area intersect (n10, #193) | All 174 original entries and 108 inspected callees are native in `ssx3-game-intersect`. Another 26 inspected callees are native in mem (13), wscript (5), util (three VU-cache helpers and pure `Math_SinCos`/`Math_Sin`/`Math_Cos`), replay (1) and animation (1): 308 new installed entries. Typed bicubic grid math replaces VU0 execution; its output bank and VI1 bridge remain for legacy readers. Matrix/spline helpers preserve live VF/ACC outputs; frame evaluation keeps trig pairs in Rust locals. Deleted 307 replaced old bodies and their dead helpers/fixtures. Among these entries, only `operator_new_named` retains an old body for direct Rust callers. | ✅ Strict crate runs pass: intersect 411, mem 88, util 275 plus three new scalar-trig tests, wscript 188 (one pre-existing ignored test), plus the new bone boundary, two bone-caller/event tests and replay-write boundary. Scalar trig also matches the complete GPR/FPR file from randomized state and charges no cycles. All 473 omitted-register pairs are closed: 371 scanner `no`, 102 manual proofs; the open-pairs file is deleted. A stricter entry-value recheck gives 431 `no` and 42 manually closed pairs, including four stock-scanner `no` pairs whose call continuations needed checking. Fixed a truncated pointer return and actual-slot virtual fixtures without weakening supplied-argument journals. The production build and 16 remaining root math/coverage tests pass without warnings. Nine events, eight scenarios and the 6000-frame replay finish without a halt. Gate re-baselined (old copy `ds1-n10-before.bin`; 1,956,764 bytes differ). No kernel service changed; no syscall-count reduction planned. |
 
+The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
+no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
+`gcall` silently dropped arguments five through eight. The former stopped game
+updates at GO; the latter let a collision hint overwrite an octree node and
+overflow the recursive focus traversal. Registration context, eight-argument
+forwarding and iterative native focus walks now pass the saved-profile 120 Hz
+menu replay: screenshots at frames 8000/12000/17000 show the race clock advancing
+from 00:04 to 01:19 and course progress from 2% to 29%, over 9000 event frames
+without a stall or crash. The native focus update also passes 13 strict boundaries,
+with Rust-owned boxes, keys and scratch lists and live manager fields kept in RAM.
+#193 remains draft pending the final gates and integration of newer main commits;
+the recorded n10 baseline below is not evidence of progressing gameplay.
+
 The n10 replay baseline is 32 MiB. SHA-256 before:
 `d6d3d04295e4b25a9a27c65bbd532d8ec1251f0476a789b082cd06569633ffb3`;
 after: `1e337287e7c5a1a9796b73d0f43c12916e741101ded88f9df54e1d7ad89ff815`.

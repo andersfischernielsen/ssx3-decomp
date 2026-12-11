@@ -44,8 +44,9 @@ is binding; the orchestrator adds lessons at the end after each cluster.
 - **Calls into code that is still register-level** go through `crate::call::gcall(c, addr, [args])`
   (unlisted a0-a3 are zeroed) and `gvcall(obj, vtoff, slot, args)` for gcc 2.9x
   vtable slots (`{i16 delta; i16; u32 fn}`, `this = obj + delta`). Eight register arguments
-  exist (a0-a3, t0-t3), but `gcall` currently sets only a0-a3: set consumed t0-t3 explicitly
-  in the call ABI helper, not by appending to its argument slice. The ninth is on the stack
+  exist (a0-a3, t0-t3), and `gcall` forwards all eight supplied words. Unspecified t0-t3
+  remain untouched for bridges that prepare whole-register arguments explicitly.
+  More than eight arguments are rejected; the ninth is on the stack
   at the caller's `sp+0`. Check `Result` (`Unwound`
   ends the function). Calls to functions already typed are direct Rust calls.
 - **Kernel services disappear.** A semaphore wait that polls becomes a poll hook or an `.await`
@@ -298,3 +299,25 @@ kernel services the function no longer uses, and anything uncertain.
   break register-level users' differential tests. Type those scalar users too rather
   than restoring cycle accounting; preserve their volatile outputs in the adapters
   and compare the whole register file from randomized state.
+- **Registered callbacks own their legacy global base.** Jobs swap their GPRs out
+  between polls, so the idle host's `gp` is not the registering job's. Capture the
+  registration context and restore the interrupted host after an IRQ; do not read
+  a singleton through idle `gp=0` or hardcode one module's global base.
+- **A no-halt run can still be frozen.** Require advancing application updates,
+  then verify gameplay actually passes GO with a moving clock/course. The native
+  run gate rejects 300 VSyncs without an update and uses copied memory cards.
+- **Native tree walks must not grow the host stack.** Use typed iterative cursors
+  for recursive traversals. Preserve preorder and re-read each sibling after the
+  preceding subtree returns; callbacks can change child links and object chains.
+  Keep child keys in Rust, and compose the real old traversal in the boundary.
+- **Test the actual ABI helper, not just its callers' first four arguments.**
+  `gcall` used to accept longer slices but forward only four words. A lost fifth
+  collision-hint argument retained an octree pointer; remembering a hit corrupted
+  the tree and made focus traversal recurse forever. The helper now forwards eight,
+  and the ground-probe fake records its consumed `t0` into RAM. The general oracle's
+  `t0`-`t3`/`f14`-`f15` gap remains open; do not rely on its seven-word call log alone.
+- **Scratch collections are Rust values, live fields are still live.** Compose the
+  real old collectors, sort and copy in the boundary rather than manufacturing a
+  native guest frame. Keep the manager's layout for remaining readers and re-read
+  its fields after callbacks or aliasing writes. An unsigned-key sort with reversed
+  input-index ties matches the old merge sort without recursively allocating lists.
