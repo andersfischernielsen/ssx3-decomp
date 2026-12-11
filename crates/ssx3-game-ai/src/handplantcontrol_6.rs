@@ -758,6 +758,17 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    /// Counts a machine's fake calls; the one numbered `fakes::LOG_UNWIND_AT` unwinds.
+    fn unwinds(c: &mut Cpu) -> bool {
+        let n = c.bus.read32(fakes::LOG_COUNT);
+        c.bus.write32(fakes::LOG_COUNT, n + 1);
+        if n == c.bus.read32(fakes::LOG_UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+            return true;
+        }
+        false
+    }
+
     /// The scripted answer of kind `kind`.
     fn next(c: &mut Cpu, kind: u32) -> u32 {
         c.bus.read32(SCRIPT + kind * 0x40 + 4)
@@ -771,6 +782,9 @@ mod tests {
                         return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
                     }
                     record($addr, $c.g[A1][0] as u32);
+                    if unwinds($c) {
+                        return;
+                    }
                     $body
                 }
             )*
@@ -1369,11 +1383,17 @@ mod tests {
     #[test]
     fn rider_ground_state_compute_boost_accel_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
+        // The seeds past `SEEDS` unwind at one of the five calls.
         fakes::boundary_mapped(
             old_boost,
             typed_boost,
-            SEEDS,
-            &boost_setup,
+            SEEDS + 300,
+            &|c, seed| {
+                boost_setup(c, seed);
+                if seed >= SEEDS {
+                    c.bus.write32(fakes::LOG_UNWIND_AT, seed % 5);
+                }
+            },
             fakes::kernel_map,
             &[],
         );

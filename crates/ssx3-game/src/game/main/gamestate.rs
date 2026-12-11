@@ -2657,15 +2657,16 @@ pub fn input_sync_pack_sample(c: &mut Cpu) {
     c.pc = ra;
 }
 
-/// `InputSync_UnpackSample(this, src, dst)` (0x237be8): copy the packed
-/// sample's bit count and expand up to 24 channels of 8-bit values into
-/// floats, zeroing the channels whose mask bit is clear.
+/// `InputSync_UnpackSample(this, sample, packed)` (0x237be8): copy the
+/// packed sample's channel count to `sample` and expand up to 24 channels of
+/// 8-bit values into its floats, zeroing the channels whose mask bit is
+/// clear. `packed` is the count, three mask bytes, then a byte per set bit.
 pub fn input_sync_unpack_sample(c: &mut Cpu) {
     guest(c, |c| {
         c.cycles += 18;
         let this = abi::arg(c, 0);
-        let src = abi::arg(c, 1);
-        let dst = abi::arg(c, 2);
+        let sample = abi::arg(c, 1);
+        let packed = abi::arg(c, 2);
         let frame = Frame::open(c, 0x40);
         frame.save(c, S0, 0x30);
         frame.save(c, S1, 0x20);
@@ -2673,24 +2674,24 @@ pub fn input_sync_unpack_sample(c: &mut Cpu) {
         frame.save(c, S2, 0x10);
         c.g[S1][0] = abi::arg64(c, 1);
         frame.save_ra(c, 0);
-        c.g[S2][0] = sx(src.wrapping_add(4));
+        c.g[S2][0] = sx(sample.wrapping_add(4));
         c.g[A1][0] = 0;
         c.g[A0][0] = c.g[S2][0];
-        c.g[V0][0] = Addr(dst).lbu(c);
+        c.g[V0][0] = Addr(packed).lbu(c);
         c.g[A2][0] = 0x60;
-        Addr(src).sw(c, c.g[V0][0]);
+        Addr(sample).sw(c, c.g[V0][0]);
         callee::EA_MEM_SET.call(c, 0x0023_7c20)?;
 
-        c.g[V0][0] = Addr(src).lw(c);
+        c.g[V0][0] = Addr(sample).lw(c);
         c.g[T0][0] = 0;
         let none = (c.g[V0][0] as i64) <= 0;
         c.g[A1][0] = 0;
         if !none {
             c.cycles += 4;
             c.lwc1(1, gp(c, -0x5160));
-            c.g[T1][0] = sx(src.wrapping_add(4));
+            c.g[T1][0] = sx(packed.wrapping_add(4));
             c.g[A3][0] = c.g[S2][0];
-            c.g[A2][0] = sx(src.wrapping_add(1));
+            c.g[A2][0] = sx(packed.wrapping_add(1));
             loop {
                 c.cycles += 8;
                 c.g[V0][0] = sx((((c.g[A1][0] as u32) as i32) >> 3) as u32);
@@ -2715,7 +2716,7 @@ pub fn input_sync_unpack_sample(c: &mut Cpu) {
                     c.swc1(0, abi::r32(c, A3));
                 }
                 c.cycles += 5;
-                c.g[V0][0] = Addr(src).lw(c);
+                c.g[V0][0] = Addr(sample).lw(c);
                 c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(1));
                 c.g[V0][0] = ((c.g[A1][0] as i64) < (c.g[V0][0] as i64)) as u64;
                 let more = c.g[V0][0] != 0;
@@ -3815,7 +3816,7 @@ pub(crate) const UPDATE_FRAME: u32 = 0x160;
 /// The shared epilogue block (restores s0..s4 and `ra`, returns).
 pub(crate) const UPDATE_EPILOGUE: u32 = 0x0023_7924;
 
-/// `InputSync_UnpackSample(this, src, dst)` (0x237be8).
+/// `InputSync_UnpackSample(this, sample, packed)` (0x237be8).
 pub(crate) const UPDATE_UNPACK_SAMPLE: Callee = Callee {
     addr: 0x0023_7be8,
     f: ee::s06::f_00237be8,
@@ -7505,22 +7506,31 @@ pub(crate) mod tests {
 
     #[test]
     fn input_sync_unpack_sample_matches() {
+        /// The channels of a full sample.
+        const CHANNELS: u32 = 24;
         check(
             ee::s06::f_00237be8__generated,
             input_sync_unpack_sample,
             SEEDS,
             &|c, seed| {
-                let _ = machine(c, seed, 0x237b, 0);
-                let src = DATA + 0x2000;
-                let dst = DATA + 0x2400;
+                let mut r = machine(c, seed, 0x237b, 0);
+                let sample = DATA + 0x2000;
+                let packed = DATA + 0x2400;
                 c.g[A0][0] = 0;
-                c.g[A1][0] = src as u64;
-                c.g[A2][0] = dst as u64;
-                let count = (seed % 5) as u32;
-                c.bus.write8(src, count as u8);
-                for i in 0..4 {
-                    c.bus.write8(src + 1 + i, (seed >> i) as u8);
-                    c.bus.write8(src + 4 + i, 0x10 + i as u8);
+                c.g[A1][0] = sample as u64;
+                c.g[A2][0] = packed as u64;
+                // What the sample held goes: its count and 24 floats.
+                fill(c, &mut r, sample, 1 + CHANNELS);
+                // The scale the value bytes are multiplied by (zero on a bare test machine,
+                // where every float would come out 0).
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(0x5160), (1.0f32 / 255.0).to_bits());
+                // The packed sample is the third argument: the channel count (up to 24, the
+                // mask's three bytes), the mask, then a byte per channel in the mask.
+                let count = [0, 1, 7, 8, 9, 16, 23, 24][(seed % 8) as usize];
+                c.bus.write8(packed, count);
+                for i in 1..4 + CHANNELS {
+                    c.bus.write8(packed + i, r.next_u32() as u8);
                 }
             },
         );

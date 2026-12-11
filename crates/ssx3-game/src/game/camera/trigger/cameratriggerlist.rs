@@ -955,4 +955,24 @@ pub(crate) mod tests {
             },
         );
     }
+
+    /// `CameraTriggerMan_ClearData` against the generated body: the manager's first word is
+    /// cleared whatever it held, then the manager goes to `CameraTriggerMan_ResetHeader`, whose
+    /// result stays in `v0`. A third of the seeds unwind at the call.
+    #[test]
+    fn camera_trigger_man_clear_data_matches() {
+        crate::difftest::fakes::check_reaching(
+            ssx3_ee::s02::f_0016bf20__generated,
+            oc436_camera_trigger_man_clear_data,
+            200,
+            &[0x0016_bf34],
+            &|c, seed| {
+                let mut r = crate::game::ai::rider::tests::oc436_machine(c, seed, 0x0016_bf20, 1);
+                let man = DATA + 0x1000 + 4 * (r.next_u32() % 0x40);
+                let held = r.next_u32() | 1;
+                c.bus.write32(man, held);
+                c.g[A0][0] = sx(man);
+            },
+        );
+    }
 }
