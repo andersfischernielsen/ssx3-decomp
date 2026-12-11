@@ -1417,7 +1417,10 @@ pub fn plan_gpu(
         // (Pass 2's alpha is pass 1's: `Gs::gpu_draw` takes it from there.)
         alpha_max = 0.0;
     }
-    let mut indices = Vec::new();
+    let triangles: usize = (0..mesh.strips)
+        .map(|s| (m.ilw(mesh.lengths().wrapping_add(s), 0) as usize).saturating_sub(2))
+        .sum();
+    let mut indices = Vec::with_capacity(3 * triangles);
     let mut first = 0u32;
     for s in 0..mesh.strips {
         let len = m.ilw(mesh.lengths().wrapping_add(s), 0) as u32;

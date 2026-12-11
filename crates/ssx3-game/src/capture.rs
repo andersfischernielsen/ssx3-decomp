@@ -554,26 +554,44 @@ fn draw_tri_strip(c: &mut Cpu) {
 /// TOP, qword). Built from the emitter's arguments and the vertex rings
 /// exactly as its UNPACKs place them (literal ports below).
 pub(crate) struct RibbonInput {
+    /// Per call, its qwords ([`RibbonForm::Calls`]).
     pub calls: Vec<Vec<(u16, u128)>>,
     cur: Vec<(u16, u128)>,
-    /// Per call, the UNPACKs as the packet has them (offset, data).
+    /// Per call, the UNPACKs as the packet has them (offset, data)
+    /// ([`RibbonForm::Steps`]).
     segs: Vec<Vec<(u16, Vec<u128>)>>,
     seg_cur: Vec<(u16, Vec<u128>)>,
+    form: RibbonForm,
+    /// Program starts so far.
+    starts: usize,
+}
+
+/// The form of a ribbon's input its user reads (only that one is built).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RibbonForm {
+    /// [`RibbonInput::calls`]: an emitter's capture.
+    Calls,
+    /// [`RibbonInput::steps`]: a packetless draw.
+    Steps,
 }
 
 impl RibbonInput {
-    fn new() -> Self {
+    fn new(form: RibbonForm) -> Self {
         Self {
             calls: Vec::new(),
             cur: Vec::new(),
             segs: Vec::new(),
             seg_cur: Vec::new(),
+            form,
+            starts: 0,
         }
     }
     /// `n` vertices (3 qwords each) from guest memory at `src`, unpacked at
     /// offset `at`; `None` for a count the packet could not have.
     fn verts(&mut self, c: &mut Cpu, at: u32, src: u32, n: i32) -> Option<()> {
-        self.seg_cur.push((at as u16, Vec::new()));
+        if self.form == RibbonForm::Steps {
+            self.seg_cur.push((at as u16, Vec::new()));
+        }
         self.verts_join(c, at, src, n)
     }
     /// [`Self::verts`] in the same UNPACK as the previous ones.
@@ -581,12 +599,22 @@ impl RibbonInput {
         if !(0..=0x48).contains(&n) {
             return None;
         }
-        self.cur.reserve(3 * n as usize);
-        self.seg_cur.last_mut()?.1.reserve(3 * n as usize);
-        for i in 0..3 * n as u32 {
-            let q = qword(c, src.wrapping_add(16 * i));
-            self.cur.push(((at + i) as u16, q));
-            self.seg_cur.last_mut()?.1.push(q);
+        let qwords = 3 * n as u32;
+        match self.form {
+            RibbonForm::Calls => {
+                self.cur.reserve(qwords as usize);
+                for i in 0..qwords {
+                    let q = qword(c, src.wrapping_add(16 * i));
+                    self.cur.push(((at + i) as u16, q));
+                }
+            }
+            RibbonForm::Steps => {
+                let seg = &mut self.seg_cur.last_mut()?.1;
+                seg.reserve(qwords as usize);
+                for i in 0..qwords {
+                    seg.push(qword(c, src.wrapping_add(16 * i)));
+                }
+            }
         }
         Some(())
     }
@@ -595,13 +623,17 @@ impl RibbonInput {
         let n = n as u128;
         let q0 = (2 * n) | tag_lo as u128 | (regs as u128) << 64;
         let q1 = 3 * n | n << 32 | (step.0 as u128) << 64 | (alpha.0 as u128) << 96;
-        self.cur.push((0, q0));
-        self.cur.push((1, q1));
-        self.seg_cur.push((0, vec![q0, q1]));
+        match self.form {
+            RibbonForm::Calls => self.cur.extend([(0, q0), (1, q1)]),
+            RibbonForm::Steps => self.seg_cur.push((0, vec![q0, q1])),
+        }
     }
     fn start(&mut self) {
-        self.calls.push(std::mem::take(&mut self.cur));
-        self.segs.push(std::mem::take(&mut self.seg_cur));
+        match self.form {
+            RibbonForm::Calls => self.calls.push(std::mem::take(&mut self.cur)),
+            RibbonForm::Steps => self.segs.push(std::mem::take(&mut self.seg_cur)),
+        }
+        self.starts += 1;
     }
     /// The calls as the packet's VIFcodes leave them: per UNPACK its
     /// STCYCL and the write, then the program start.
@@ -666,7 +698,14 @@ fn emit_board_wake_strips(c: &mut Cpu) {
                 g(T1),
                 g(T2),
             );
-            board_wake_input(c, entry, FpuF32(c.f[12]), FpuF32(c.f[13]), args)
+            board_wake_input(
+                c,
+                entry,
+                FpuF32(c.f[12]),
+                FpuF32(c.f[13]),
+                args,
+                RibbonForm::Calls,
+            )
         })
         .flatten();
     capture_ribbon(c, previous(0x003885e0), input);
@@ -680,15 +719,16 @@ pub(crate) fn board_wake_input(
     alpha: FpuF32,
     step: FpuF32,
     args: (u32, i32, i32, i32, u32, u32),
+    form: RibbonForm,
 ) -> Option<(u32, RibbonInput)> {
     let mut alpha = alpha;
     let (rings, mut p5, p6, mut p7, ia, ib) = args;
     let ring_a = c.bus.read32(rings.wrapping_add(4 * ia));
     let ring_b = c.bus.read32(rings.wrapping_add(4 * ib));
-    let mut r = RibbonInput::new();
+    let mut r = RibbonInput::new(form);
     let mut first = true;
     while p7 != 0 {
-        if p7 < 0 || p6 <= 0 || r.calls.len() > 64 {
+        if p7 < 0 || p6 <= 0 || r.starts > 64 {
             return None;
         }
         let n = p7.min(0x24);
@@ -737,7 +777,14 @@ fn emit_shadow_strips(c: &mut Cpu) {
             let entry = ribbon_entry(c, 0x12b0);
             let g = |r: usize| c.g[r][0] as u32;
             let args = (g(A1), g(A2) as i32, g(A3) as i32, g(T0), g(T1), g(T2) != 0);
-            shadow_input(c, entry, FpuF32(c.f[12]), FpuF32(c.f[13]), args)
+            shadow_input(
+                c,
+                entry,
+                FpuF32(c.f[12]),
+                FpuF32(c.f[13]),
+                args,
+                RibbonForm::Calls,
+            )
         })
         .flatten();
     capture_ribbon(c, previous(0x00387ec0), input);
@@ -751,6 +798,7 @@ pub(crate) fn shadow_input(
     alpha: FpuF32,
     step: FpuF32,
     args: (u32, i32, i32, u32, u32, bool),
+    form: RibbonForm,
 ) -> Option<(u32, RibbonInput)> {
     let mut alpha = alpha;
     let (rings, mut p5, mut p6, ia, ib, textured) = args;
@@ -764,9 +812,9 @@ pub(crate) fn shadow_input(
     let tag_lo = 0x8000 | prim << 47 | 1 << 46 | 3 << 60;
     // The closing pair's default (a game global, -1/-1 when unused).
     let default_pair = c.bus.read32(0x004a_43a8) as u64 | (c.bus.read32(0x004a_43ac) as u64) << 32;
-    let mut r = RibbonInput::new();
+    let mut r = RibbonInput::new(form);
     while p6 != 0 {
-        if p6 < 0 || r.calls.len() > 64 {
+        if p6 < 0 || r.starts > 64 {
             return None;
         }
         let n = p6.min(0x24);

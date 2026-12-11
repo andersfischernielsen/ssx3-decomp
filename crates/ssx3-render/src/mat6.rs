@@ -728,7 +728,8 @@ fn tag_regs_are(t: V, nreg: u32, regs: u64) -> bool {
 /// shader drops a triangle with a vertex outside the guard band, as the
 /// program's CLIP history does.
 fn culled_strip_indices(counts: &[u16]) -> (Vec<u32>, u32) {
-    let mut tris = Vec::new();
+    let triangles = counts.iter().map(|&n| (n as usize).saturating_sub(2)).sum();
+    let mut tris = Vec::with_capacity(triangles);
     let mut first = 0u32;
     for &n in counts {
         tris.extend((2..n as u32).map(|k| first + k));

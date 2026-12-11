@@ -500,7 +500,7 @@ pub fn draw_line_shape(c: &mut Cpu) {
         rgbaq as u128 | 1 << 64,
         (n | 0x1001_4000_0000_8000) as u128 | 4 << 64,
     ];
-    data.extend(qwords(c, matrix, 4));
+    extend_qwords(&mut data, c, matrix, 4);
     data.push(n as u128);
     let start = empty_packet(c, gm);
     record(
