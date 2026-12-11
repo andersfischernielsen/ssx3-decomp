@@ -1128,9 +1128,16 @@ const FE_SAVE_GAME: Fill = Fill {
 /// fill too; the box stays in the middle.
 const POPUP: &[Part] = &[Part::span(0x0885_e124, 0.0, 640.0, -BEYOND, BEYOND)];
 
+/// The haze a confirm popup (saving a replay or the records) lays behind its
+/// dim, over a race. The front end's screens hide it, and it would cover
+/// their gap fill.
+const POPUP_HAZE: &[Part] = &[Part::span(0x05cb_ab62, 0.0, 640.0, -BEYOND, BEYOND)];
+
 /// The pause menu's frame over a race: the `uncapped` state that marks the
 /// frame as a laid-out menu (the others are drawn over it).
 const PAUSE_FRAME_STATE: u32 = 0x29;
+/// The replay's overlay over a race; the Replay Menu popup is a part of it.
+const REPLAY_STATE: u32 = 0x0b8c_75a9;
 /// The pause menu's list.
 const PAUSE_LIST_STATE: u32 = 0x037e_ebb5;
 
@@ -1155,6 +1162,10 @@ const fn popup(state: u32) -> Template {
     }
 }
 
+const RACE_POPUP_TEMPLATE: Template = Template {
+    parts: &[POPUP, POPUP_HAZE],
+    ..popup(0x00)
+};
 const EVENT_CARD_TEMPLATE: Template = covered(0x00, &[EVENT_CARD, PAGE, FRAME]);
 const TITLE_TEMPLATE: Template = covered(0x00, &[TITLE]);
 const LOAD_CONTROLS_TEMPLATE: Template = covered(0x00, &[LOAD_CONTROLS, LOADING, PAGE, FRAME]);
@@ -1182,6 +1193,7 @@ const TEMPLATES: &[Template] = &[
     // save the options.
     popup(0x07),
     popup(0x0f42_7633),
+    popup(REPLAY_STATE),
     Template {
         state: 0x02,
         parts: &[MAIN_MENU, FRAME],
@@ -1317,8 +1329,8 @@ const TEMPLATES: &[Template] = &[
 /// `screen()`. Some ids name several screens: 0x29 is Buy Attributes and the
 /// pause menu's frame, 0x10 Music and its Audio page, 0x00 its other pages,
 /// popups and the results. The `uncapped` tables are the pause menu's, over a
-/// race; the others are the front end's, but for the popup's, which is the
-/// same over a race.
+/// race; the others are the front end's, but for the popups' (id 0, and the
+/// replay's), which are over a race too.
 fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'static Template> {
     match (state, class) {
         (0x00, TITLE_CLASS) => return Some(&TITLE_TEMPLATE),
@@ -1340,8 +1352,12 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
     let pause = race
         && ([PAUSE_FRAME_STATE, PAUSE_LIST_STATE].contains(&state)
             || PAUSE_PAGE_CLASSES.contains(&class));
-    if race && !pause && state != 0x00 {
-        return None;
+    if race && !pause {
+        match state {
+            0x00 => return Some(&RACE_POPUP_TEMPLATE),
+            REPLAY_STATE => {}
+            _ => return None,
+        }
     }
     named.find(|t| t.uncapped == pause)
 }
@@ -1807,17 +1823,27 @@ mod tests {
             assert!(fe(other).is_none(), "{other:#x}");
         }
         // The popups (id 0, like the background states; buying an item; the
-        // options' reset and save) and Screen position: only the dim has a
-        // table (it covers the window), and they mark no screen of their own.
-        for state in [0x00, 0x07, 0x0f42_7633, 0x0746_461e] {
+        // options' reset and save; the replay's menu) and Screen position:
+        // only the dim has a table (it covers the window), and they mark no
+        // screen of their own.
+        let covers = |part: &Part| {
+            // At 32:9 the window's edge is 5 × the 16:9 edge out.
+            assert!(at(part, EDGE, 0.0) <= -5.0 * EDGE);
+            assert!(at(part, EDGE, 640.0) >= 640.0 + 5.0 * EDGE);
+            assert_eq!(part.map(0.0), (1.0, 0.0));
+        };
+        for state in [0x00, 0x07, 0x0f42_7633, 0x0746_461e, REPLAY_STATE] {
             let popup = fe(state).unwrap();
             assert!(popup.fill.is_none(), "{state:#x}");
             assert_eq!(popup.parts.concat().len(), 1, "{state:#x}");
-            let dim = find(popup.parts, 0x0885_e124).unwrap();
-            // At 32:9 the window's edge is 5 × the 16:9 edge out.
-            assert!(at(dim, EDGE, 0.0) <= -5.0 * EDGE);
-            assert!(at(dim, EDGE, 640.0) >= 640.0 + 5.0 * EDGE);
-            assert_eq!(dim.map(0.0), (1.0, 0.0));
+            covers(find(popup.parts, 0x0885_e124).unwrap());
+        }
+        // Over a race, a confirm popup's haze covers the window as well.
+        for over in [Screen::Race, Screen::Paused] {
+            let popup = template(0x00, 0x0046_c890, || over).unwrap();
+            assert_eq!(popup.parts.concat().len(), 2);
+            covers(find(popup.parts, 0x0885_e124).unwrap());
+            covers(find(popup.parts, 0x05cb_ab62).unwrap());
         }
         // Selection's three pages are groups of one state: each has its
         // entry in that state's table.
@@ -1855,6 +1881,7 @@ mod tests {
             }
         }
         assert!(!POPUP[0].in_box());
+        assert!(!POPUP_HAZE[0].in_box());
     }
 
     #[test]
@@ -2482,7 +2509,7 @@ mod tests {
                 assert_eq!(uncapped(over, PAUSE_PAGE_CLASSES[1]), both(true));
                 let alone = match t.state {
                     PAUSE_FRAME_STATE | PAUSE_LIST_STATE => Some(true),
-                    0x00 => Some(false),
+                    0x00 | REPLAY_STATE => Some(false),
                     _ => None,
                 };
                 assert_eq!(uncapped(over, 0), alone);
