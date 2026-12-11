@@ -861,6 +861,7 @@
 0x00316a00    BlockMan_ctor
 0x00316a20    BlockMan_AlignSize
 0x00316cd0    App_ctor
+0x00317520    App_GetExecMan
 0x00317550    App_LoadProgressSetTarget
 0x0031a088    MEM_IsPoolPointer
 0x0031a130    MEM_GetPoolBlockSize
@@ -5354,6 +5355,7 @@
 0x0021d1a0    HUD_DrawMeterBar
 0x002f1150    RiderBase_UpdateAttackFX
 0x002bd698    tWPIGD_Weather_Blend
+0x00101a28    FocusMan_CollectNodeObjects
 # Phase 2 wave: oc205, oc206, oc207, oc208, oc209, oc210, oc211, oc212
 0x00377458    PS2GraphicsMan_SetOrtho
 0x00389cb8    Irradiance_AddCameraRelativeLight
@@ -5618,6 +5620,7 @@
 0x003019c8    WScriptFn_GetObjectSlot32
 0x002f4690    LensFX_DrawFlareSet
 0x00313dd0    AnimSequence_Save
+0x003174a8    PS2ExecMan_InvokeCallback
 0x001048c0    RiderAnim_UpdateSeqType00
 0x00135cb0    RiderSpinSub_GetFlipProgress
 0x0015ec98    GameCamera_UpdateStreamView
@@ -5653,6 +5656,7 @@
 0x0022c790    GameModule_RenderLensFlares
 0x002b0290    SpeechInstance_IsStreamReady
 0x003c6c28    SNDSTRM_GetFreeBlocks
+0x00317328    App_InvokeExecCallback
 0x002b2160    SongInstance_SetVolume
 0x003c6ab8    SNDSTRM_PushBlock
 0x00411f18    __adddf3
@@ -5665,6 +5669,7 @@
 0x0020ed20    cOVStateHUD1P_UpdateRaceProgress
 0x0031f2c8    DLHeap_Memalign
 0x00346070    DynamicParticleModifier_Render
+0x00317348    App_VSyncTick
 0x002af6c0    PATH_PlatSetVolume
 0x003c7ab0    SND_EeVoiceMixRamp
 0x0022a368    Nash_ClassifyInstances
@@ -5802,6 +5807,7 @@
 0x002b3d10    MusicPlayer_SetVolumePercent
 0x003e2490    EAFile_StrICmp
 0x00309c88    WScriptMan_CallFunc
+0x00317500    App_VSyncCallback
 0x00225068    cLunoTable_Assign
 0x003dfe88    StreamFile_ClassifyChunk
 0x00112a50    Rider_SelectAIPath
@@ -5836,6 +5842,7 @@
 0x0011a228    RiderMetrix_FinishTrick
 0x002f04e0    PS2AIVisualEffectsMan_Render
 0x0032fac0    CollHull_CollideAABB
+0x00227f58    SSXApp_Tick
 0x00320368    MEM_Pool64Alloc
 0x002e3110    LensFX_UpdateCallback
 0x001127f0    Rider_SelectRacePath
@@ -10649,6 +10656,7 @@
 0x002dbac0    cCrowdAnim2D_Update
 0x00245f50    cFEStateProgressiveVerifyPS2_Init
 0x001b4cd8    cFEStateNetConfig_LoadConfigList
+0x00101b60    FocusMan_Update
 # tick rate: UI animation values between 60 Hz frames (and the screen whose timeline clocks them)
 0x003975e0    UIAnim_Apply
 0x0039d778    UIScreen_Update

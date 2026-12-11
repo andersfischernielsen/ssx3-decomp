@@ -5,7 +5,6 @@ use crate::abi;
 use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Flow;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
@@ -567,7 +566,7 @@ pub(crate) mod tests {
         );
     }
 
-    use crate::difftest::fakes::{covered, machine};
+    use crate::difftest::fakes::{covered, machine, FAKE};
 
     pub(crate) use crate::game::lib::gcc::tests::focus_man_setup;
 

@@ -321,3 +321,6 @@ kernel services the function no longer uses, and anything uncertain.
   native guest frame. Keep the manager's layout for remaining readers and re-read
   its fields after callbacks or aliasing writes. An unsigned-key sort with reversed
   input-index ties matches the old merge sort without recursively allocating lists.
+- **`overrides.txt` is still the complete port inventory.** Keep its entries after
+  deleting old bodies; remove only the old unit's `OVERRIDES` entry. The native
+  table still needs the address listed, as `overrides_txt_matches_table` checks.
