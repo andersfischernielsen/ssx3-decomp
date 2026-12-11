@@ -187,6 +187,12 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    The single-bone, matrix-product and spline helpers use typed math with their live
    register/VU compatibility outputs preserved; frame evaluation uses Rust-local trig pairs.
    Scalar sine/cosine are pure typed math, with full volatile compatibility in their adapters.
+   The event-freeze repair adds eight app/input/focus entries (316 new entries in n10) and
+   rewrites the remaining recursive AI focus collector. Focus boxes, keys and temporary
+   collections are Rust values; live manager fields keep their layout. Registered IRQs retain
+   their registering global base, and the shared call bridge forwards all eight arguments.
+   A saved-profile 120 Hz Snow Jam menu replay passes over 9000 event frames; final gates are
+   pending. After this stack lands, the remaining areas proceed largest-first, starting with fe.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game

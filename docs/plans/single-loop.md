@@ -33,8 +33,9 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
   across an `.await`. Each job owns a register file (`Regs`, including pc and depth), swapped in
   for a poll, so register-level callees keep working. Suspension points: `Ctx::sleep(frames)`,
   `Ctx::yield_now()`, a semaphore through `Hooks::poll_sema`. `Ctx::child()` runs a nested job.
-- **Typed guest calls** (`ssx3-game/src/call.rs`): `gcall(c, addr, args)` zeroes the unlisted
-  argument registers; `gvcall(obj, vtoff, slot, args)` calls a gcc 2.9x vtable slot
+- **Typed guest calls** (`ssx3-game-base/src/call.rs`): `gcall(c, addr, args)` forwards up to eight
+  words, zeroes unlisted a0-a3, and preserves unspecified t0-t3 for manually prepared ABI bridges;
+  `gvcall(obj, vtoff, slot, args)` calls a gcc 2.9x vtable slot
   (`{i16 delta; i16; u32 fn}`). The EE ABI passes eight register arguments (a0-a3, t0-t3), the
   ninth at the caller's `sp+0`.
 - **Threads are jobs.** `register_thread_job(entry, job)`; `StartThread` of a registered entry
