@@ -267,7 +267,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0039_56e0, ps2_graphics_man_v98, "PS2GraphicsMan_v98"),
     (0x0039_5750, ps2_graphics_man_v33, "PS2GraphicsMan_v33"),
     (0x0039_5fa0, ps2_graphics_man_v68, "PS2GraphicsMan_v68"),
-    (0x0039_5288, ps2_graphics_man_ctor, "PS2GraphicsMan_ctor"),
     (
         0x0039_53b0,
         ps2_graphics_man_get_fog_state,
@@ -3522,70 +3521,6 @@ pub fn ps2_graphics_man_get_flip_count(c: &mut Cpu) {
     ret(c);
     let gfx = c.g[A0][0] as u32;
     c.g[V0][0] = Addr(gfx.wrapping_add(0x5a74)).lw(c);
-}
-
-/// `PS2GraphicsMan* PS2GraphicsMan_ctor(PS2GraphicsMan* self)` (0x395288):
-/// run the base-class constructor (`cGraphicsMan_ctor`, 0x3691f8), set the
-/// vtable word at `self+0x10d8` (0x493260), burn the two short counted
-/// loops the compiler left (12 and 4 passes, no stores in the generated
-/// body) and return `self`.
-pub fn ps2_graphics_man_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        c.g[RA][0] = sx(0x0039_529c);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, 0x0036_91f8, 0x0039_529c)?;
-        c.g[V0][0] = 0x49_0000;
-        c.g[A0][0] = u64::MAX;
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x3260));
-        c.g[V1][0] = 0xb;
-        let vtable = c.g[V0][0];
-        Addr((c.g[S0][0] as u32).wrapping_add(0x10d8)).sw(c, vtable);
-        'l_3952b0: loop {
-            c.cycles += 7;
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x1));
-            let more = c.g[V1][0] != c.g[A0][0];
-            c.g[V0][0] = 0x7;
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x0039_52b0);
-                }
-                continue 'l_3952b0;
-            } else {
-                break 'l_3952b0;
-            }
-        }
-        c.cycles += 7;
-        c.g[V1][0] = u64::MAX;
-        c.g[V0][0] = 0x1;
-        c.g[V1][0] = u64::MAX;
-        c.g[V0][0] = 0x1;
-        c.g[V1][0] = u64::MAX;
-        c.g[V0][0] = 0x3;
-        c.g[V1][0] = u64::MAX;
-        'l_3952e8: loop {
-            c.cycles += 7;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x1));
-            let more = c.g[V0][0] != c.g[V1][0];
-            frame.restore_ra(c, 0);
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x0039_52e8);
-                }
-                continue 'l_3952e8;
-            } else {
-                break 'l_3952e8;
-            }
-        }
-        c.cycles += 4;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, 16, 0x10);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `void Renderer_GlobalCtors()` (0x3970f8): run the renderer unit's static
@@ -7161,7 +7096,6 @@ pub(crate) mod tests {
         );
     }
 
-    use crate::difftest::fresh;
     use crate::difftest::require_paths;
 
     // -- Constructor and destructor -----------------------------------------
@@ -7220,78 +7154,7 @@ pub(crate) mod tests {
         require_paths(ee::s13::f_00395268__generated, 120, &[18], &setup);
     }
 
-    pub(crate) const PS2GM_CTOR_THIS: u32 = DATA + 0x1_0030;
-
-    /// A graphics manager to construct: its first 0x1300 bytes (base
-    /// fields, the vtable word and the render-slot arrays) filled with
-    /// random words.
-    pub(crate) fn ps2_graphics_man_ctor_fixture(c: &mut Cpu, seed: u32) -> Rng {
-        let mut r = Rng(0x3952_8800 ^ (seed as u64) << 12);
-        scramble(c, &mut r);
-        c.g[GP][0] = sx(GAME_GP);
-        fill(c, &mut r, PS2GM_CTOR_THIS, 0x1300 / 4);
-        c.g[A0][0] = sx(PS2GM_CTOR_THIS);
-        c.pc = 0x0039_5288;
-        r
-    }
-
-    /// Cycles the base `GraphicsMan_ctor` takes on the fixture.
-    pub(crate) fn ps2_graphics_man_ctor_base_cycles(seed: u32) -> u64 {
-        let mut c = fresh();
-        ps2_graphics_man_ctor_fixture(&mut c, seed);
-        c.pc = 0x0036_91f8;
-        let before = c.cycles;
-        ee::s12::GraphicsMan_ctor(&mut c);
-        assert_eq!(c.pc, crate::difftest::RA, "GraphicsMan_ctor did not return");
-        c.cycles - before
-    }
-
-    /// The constructor's own charges: 10 + 12*7 + 7 + 4*7 + 4.
-    pub(crate) const PS2GM_CTOR_OWN_CYCLES: u64 = 133;
-
-    #[test]
-    fn ps2_graphics_man_ctor_matches_gfx1() {
-        let total = PS2GM_CTOR_OWN_CYCLES + ps2_graphics_man_ctor_base_cycles(0);
-        check_paths(
-            ee::s13::f_00395288__generated,
-            crate::game::render::font::ps2_graphics_man_ctor,
-            100,
-            &[total],
-            &|c, seed| {
-                ps2_graphics_man_ctor_fixture(c, seed);
-            },
-        );
-    }
-
     driven!(gen_ps2_graphics_man_ctor, ee::s13::f_00395288__generated);
-
-    driven!(
-        hand_ps2_graphics_man_ctor_gfx1,
-        crate::game::render::font::ps2_graphics_man_ctor
-    );
-
-    /// Events at the back edges of both counting loops (0x3952b0 and
-    /// 0x3952e8): the first event is due after the base constructor has
-    /// returned, somewhere inside the two loops.
-    #[test]
-    fn ps2_graphics_man_ctor_events_gfx1() {
-        let base = ps2_graphics_man_ctor_base_cycles(0);
-        check_events(
-            gen_ps2_graphics_man_ctor,
-            hand_ps2_graphics_man_ctor_gfx1,
-            150,
-            &|c, seed| {
-                let mut r = ps2_graphics_man_ctor_fixture(c, seed / 3);
-                let mode = schedule(c, &mut r, seed, 0x0039_5288);
-                if mode != Events::Off {
-                    // Loop back edges are at +7..+77 and +98..+112 after the
-                    // base constructor returns.
-                    c.next_event = c.cycles + 10 + base + (r.next_u32() % 113) as u64;
-                }
-                mode
-            },
-        );
-    }
 
     // -- Small accessors -----------------------------------------------------
 
@@ -7556,7 +7419,7 @@ pub(crate) mod tests {
         );
     }
     pub(crate) use crate::game::render::particle::tests::oc690_gfx_leaf;
-    pub(crate) use crate::game::render::particle::tests::GFX;
+
     pub(crate) use crate::game::render::particle::tests::SEEDS_13 as SEEDS_5;
 
     /// `GetFogState`, `ClearLights`, `v110`, `GetFlipCount`: leaf accessors.
@@ -7597,24 +7460,6 @@ pub(crate) mod tests {
             ps2_graphics_man_get_flip_count,
             SEEDS_5,
             flips,
-        );
-    }
-
-    /// `PS2GraphicsMan_ctor`: the real base constructor (0x3691f8: short
-    /// memset calls on `gfx`) and the two delay loops. Events are not
-    /// scheduled (see the report).
-    #[test]
-    fn ps2_graphics_man_ctor_matches() {
-        let setup: &dyn Fn(&mut Cpu, u32) = &|c, seed| {
-            let _ = machine(c, seed, 0x690_0009, 0);
-            c.pc = 0x0039_5288;
-            c.g[A0][0] = GFX as u64;
-        };
-        check(
-            ee::s13::f_00395288__generated,
-            ps2_graphics_man_ctor,
-            16,
-            setup,
         );
     }
 

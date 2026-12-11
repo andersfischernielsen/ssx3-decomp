@@ -22,7 +22,6 @@ use ssx3_ee_rt::Cpu;
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0035_4b38, process_list_shutdown, "ProcessList_Shutdown"),
-    (0x0035_4c08, process_list_add, "ProcessList_Add"),
     (0x0035_4e48, process_list_remove, "ProcessList_Remove"),
     (0x0035_4ea8, process_list_first, "ProcessList_First"),
     (0x0035_4ed0, process_list_last, "ProcessList_Last"),
@@ -69,53 +68,6 @@ pub(crate) mod callee {
 
 // ---------------------------------------------------------------------------
 // Process list.
-
-/// `void ProcessList_Add(ProcessList *list, void *entry, uint index)`
-/// (0x354c08): insert `entry` into the list at `index`, on the used or free
-/// side depending on the slot's flag.
-pub fn process_list_add(c: &mut Cpu) {
-    c.cycles += 8;
-    let list = abi::arg(c, 0);
-    let entry = c.g[A1][0];
-    c.g[V0][0] = 0x44;
-    c.g[V1][0] = Addr(list).off(4).lw(c);
-    c.g[A2][0] = sx(abi::mult(c, c.g[A2][0] as u32, 0x44));
-    c.g[V1][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-    c.g[V0][0] = c.lw(c.g[V1][0] as u32);
-    c.g[V0][0] &= 0x1;
-    if c.g[V0][0] == 0 {
-        c.g[V1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x8));
-        c.cycles += 13;
-        Addr(entry as u32).off(4).sw(c, c.g[V1][0]);
-        c.g[V0][0] = Addr(list).off(4).lw(c);
-        c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x8));
-        Addr(c.g[V1][0] as u32).off(8).sw(c, entry);
-        c.g[V0][0] = Addr(list).off(4).lw(c);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4));
-        Addr(entry as u32).off(8).sw(c, c.g[V0][0]);
-        c.g[V1][0] = Addr(list).off(4).lw(c);
-        c.g[V1][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        Addr(c.g[V1][0] as u32).off(8).sw(c, entry);
-    } else {
-        c.g[V1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
-        c.cycles += 14;
-        Addr(entry as u32).off(4).sw(c, c.g[V1][0]);
-        c.g[V0][0] = Addr(list).off(4).lw(c);
-        c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x28));
-        Addr(c.g[V1][0] as u32).off(8).sw(c, entry);
-        c.g[V0][0] = Addr(list).off(4).lw(c);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x24));
-        Addr(entry as u32).off(8).sw(c, c.g[V0][0]);
-        c.g[V1][0] = Addr(list).off(4).lw(c);
-        c.g[V1][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        Addr(c.g[V1][0] as u32).off(0x28).sw(c, entry);
-    }
-    abi::ret(c);
-}
 
 /// `void ProcessList_Remove(void *entry)` (0x354e48): unlink an entry from its
 /// doubly linked list.
@@ -712,30 +664,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_15 as SEEDS_2;
 
     use ssx3_ee as ee;
-
-    #[test]
-    fn process_list_add_matches() {
-        check_lohi(
-            ssx3_ee::s11::f_00354c08,
-            process_list_add,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x101f ^ seed as u64);
-                scramble(c, &mut r);
-                let index = (seed % 4) as u32;
-                let base = DATA + 0x200;
-                let slot = base + index * 0x44;
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (DATA as u64 + 0x100) | ((r.next_u32() as u64) << 32);
-                c.g[A2][0] = index as u64;
-                c.bus.write32(DATA + 4, base);
-                let flag = if seed % 2 == 0 { 0 } else { 1 };
-                c.bus.write32(slot, flag);
-                c.bus.write32(slot + 8, DATA + 0x300);
-                c.bus.write32(slot + 0x28, DATA + 0x400);
-            },
-        );
-    }
 
     #[test]
     fn process_list_remove_matches() {

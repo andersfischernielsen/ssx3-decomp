@@ -23,7 +23,8 @@ def regs(w):
         if fn in (0, 2, 3): return {rt}, {rd}                         # shifts by sa
         if fn in (0x10, 0x12): return set(), {rd}                     # mfhi/mflo
         if fn in (0x11, 0x13): return {rs}, set()
-        if fn in (0x18, 0x19, 0x1a, 0x1b): return {rs, rt}, set()      # mult/div
+        if fn in (0x18, 0x19): return {rs, rt}, {rd}                  # R5900 mult writes rd
+        if fn in (0x1a, 0x1b): return {rs, rt}, set()                  # div
         if fn == 0xc or fn == 0xd: return set(), set()               # syscall/break
         return {rs, rt}, {rd}
     if op == 1: return {rs}, set()                                    # REGIMM branches
@@ -47,8 +48,8 @@ def regs(w):
         return set(), set()
     return set(), set()
 def is_branch(w):
-    op = w >> 26
-    return op in (1, 4, 5, 6, 7, 0x14, 0x15, 0x16, 0x17)
+    op = w >> 26; rs = (w >> 21) & 31
+    return op in (1, 4, 5, 6, 7, 0x14, 0x15, 0x16, 0x17) or (op in (0x11, 0x12) and rs == 8)
 def target(a, w): return (a + 4 + (((w & 0xffff) ^ 0x8000) - 0x8000) * 4) & 0xffffffff
 memo = {}
 def reads(a, r, depth=0, seen=None):
@@ -56,6 +57,7 @@ def reads(a, r, depth=0, seen=None):
     if (a, r) in seen or depth > 6: return '?'
     seen.add((a, r))
     pc = a
+    answer = 'no'
     for _ in range(400):
         w = word(pc)
         if w is None: return '?'
@@ -64,39 +66,40 @@ def reads(a, r, depth=0, seen=None):
         if op == 0 and fn == 8:  # jr: delay slot then leave (return or tail jump)
             d = word(pc + 4) or 0; dr, dw = regs(d)
             if r in dr: return 'READ'
-            if r in dw: return 'no'
-            if ((w >> 21) & 31) == 31: return 'no'
+            if r in dw: return answer
+            if ((w >> 21) & 31) == 31: return answer
             return '?'  # tail jump through a register
         if r in rd_: return 'READ'
         if op == 3 or (op == 0 and fn == 9):  # call: delay slot, then the callee
             d = word(pc + 4) or 0; dr, dw = regs(d)
             if r in dr: return 'READ'
-            if r in dw: return 'no'
+            if r in dw: return answer
             if op == 3:
                 t = (pc & 0xf0000000) | ((w & 0x3ffffff) << 2)
                 x = reads(t, r, depth + 1, seen)
                 if x != 'no': return x
             else:
                 return '?'
-            return 'no'  # caller-saved: dead after a call
+            return answer  # caller-saved: dead after a call
         if op == 2:  # j
             d = word(pc + 4) or 0; dr, dw = regs(d)
             if r in dr: return 'READ'
-            if r in dw: return 'no'
+            if r in dw: return answer
             pc = (pc & 0xf0000000) | ((w & 0x3ffffff) << 2); continue
         if is_branch(w):
             d = word(pc + 4) or 0; dr, dw = regs(d)
-            likely = op in (0x14, 0x15, 0x16, 0x17) or (op == 1 and ((w >> 16) & 31) in (2, 3))
+            likely = op in (0x14, 0x15, 0x16, 0x17) or (op == 1 and ((w >> 16) & 31) in (2, 3)) or (op in (0x11, 0x12) and ((w >> 16) & 2) != 0)
             if r in dr: return 'READ'
             t = target(pc, w)
-            x = reads(t, r, depth + 1, set(seen)) if not (r in dw and not likely) else 'no'
+            x = reads(t, r, depth + 1, set(seen)) if r not in dw else 'no'
             if x == 'READ': return 'READ'
-            if r in dw and not likely: return 'no'
+            if x == '?': answer = '?'
+            if r in dw and not likely: return answer
             pc += 8; continue
-        if r in wr: return 'no'
+        if r in wr: return answer
         pc += 4
     return '?'
-names = {'a1': 5, 'a2': 6, 'a3': 7, 't0': 8, 't1': 9}
+names = {'a0': 4, 'a1': 5, 'a2': 6, 'a3': 7, 't0': 8, 't1': 9, 't2': 10, 't3': 11}
 pairs = set()
 for l in open(sys.argv[2]):
     p = l.split()

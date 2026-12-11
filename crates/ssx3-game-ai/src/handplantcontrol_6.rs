@@ -803,6 +803,9 @@ mod tests {
             let v = next(c, K_FRAME);
             answer(c, v)
         };
+        // `Rider_UpdateSpeedAnims`, run by `Rider_UpdateSlewedParams` before its slews (the rate
+        // test below drives that consumer).
+        fake_speed_anims s00 OVERRIDE_00120378 f_00120378__generated 0x0012_0378 |c| answer(c, 0);
         fake_be s01 OVERRIDE_0014DC80 f_0014dc80__generated 0x0014_dc80 |c| answer(c, BEP);
         fake_be_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated 0x0014_dd58 |c| answer(c, IFACEP);
         fake_attrib0 s01 OVERRIDE_001494C0 f_001494c0__generated 0x0014_94c0 |c| {
@@ -915,6 +918,104 @@ mod tests {
         };
         assert_eq!(stamp(60), 4500);
         assert_eq!(stamp(120), 4000);
+    }
+
+    /// The three slews `Exit` resets: the value slot (its rate cache is at `+4`, its target at
+    /// `+8`).
+    const TWIST: u32 = R_EXIT_SLEW_A - 4;
+    const ROLL: u32 = R_EXIT_SLEW_B - 4;
+    const KNEE: u32 = R_EXIT_SLEW_C - 4;
+
+    /// `Exit` through its adapter on the boundary fixture at `hz`: the game image's own `.lit4`
+    /// words, rewritten by the real `tick::patch_per_tick`, the rate set the way the game holds
+    /// it.
+    fn exit_at_rate(hz: u32) -> Box<Cpu> {
+        let mut c = crate::difftest::fresh();
+        exit_setup(&mut c, 3);
+        // After the fixture, which writes random pool words.
+        crate::difftest::elf_image(&mut c);
+        tick::patch_per_tick(&mut c, hz);
+        tick::set_for_test(&mut c, hz);
+        a_rider_ground_state_exit(&mut c);
+        c
+    }
+
+    /// `Exit` caches the take-off slew rates scaled to the tick rate: the executable's bits at
+    /// 60 Hz, halved at 120, quartered at 240.
+    #[test]
+    fn rider_ground_state_exit_caches_scaled_rates() {
+        let mut image = crate::difftest::fresh();
+        crate::difftest::elf_image(&mut image);
+        assert_eq!(GAME_GP - LIT_EXIT_A, 0x0049_c148);
+        assert_eq!(GAME_GP - LIT_EXIT_B, 0x0049_c14c);
+        let stock_a = image.bus.read32(GAME_GP - LIT_EXIT_A);
+        let stock_b = image.bus.read32(GAME_GP - LIT_EXIT_B);
+        // The executable's 0.05 is 0x3d4cccce, one ULP above Rust's `0.05f32` (0x3d4ccccd), and
+        // `patch_per_tick` leaves an entry alone unless it holds the exact stock bits.
+        assert_eq!(stock_a, 0x3d4c_ccce, "image word 0x49c148");
+        assert_eq!(stock_b, 0x3fd5_5556, "image word 0x49c14c");
+        // Stock divided by hz / 60: a power of two, so exact.
+        for (hz, want_a, want_b) in [
+            (60u32, 0x3d4c_ccce, 0x3fd5_5556),
+            (120, 0x3ccc_ccce, 0x3f55_5556),
+            (240, 0x3c4c_ccce, 0x3ed5_5556),
+        ] {
+            let mut c = exit_at_rate(hz);
+            // What Exit cached, first.
+            assert_eq!(
+                c.bus.read32(RIDER + R_EXIT_SLEW_A),
+                want_a,
+                "{hz} Hz twist rate"
+            );
+            assert_eq!(
+                c.bus.read32(RIDER + R_EXIT_SLEW_B),
+                want_a,
+                "{hz} Hz roll rate"
+            );
+            assert_eq!(
+                c.bus.read32(RIDER + R_EXIT_SLEW_C),
+                want_b,
+                "{hz} Hz knee rate"
+            );
+            // Then the table behind it.
+            assert_eq!(tick::per_tick_at(hz, 0x0049_c148, stock_a), want_a);
+            assert_eq!(tick::per_tick_at(hz, 0x0049_c14c, stock_b), want_b);
+        }
+    }
+
+    /// Exit's cache, then one 60 Hz frame of the real `Rider_UpdateSlewedParams` (`hz / 60`
+    /// updates), ends on the same value at every rate: moved by the 60 Hz rate, or on the target
+    /// when it is within reach.
+    #[test]
+    fn rider_ground_state_exit_slew_follows_the_rate() {
+        // (value slot, the 60 Hz rate, starts, tolerance).
+        let cases: [(u32, f32, [f32; 4], f32); 3] = [
+            (TWIST, 0.05, [-0.8, -0.01, 0.01, 0.8], 2e-6),
+            (ROLL, 0.05, [-0.8, -0.01, 0.01, 0.8], 2e-6),
+            (KNEE, 5.0 / 3.0, [-5.0, -0.8, 0.8, 5.0], 1e-5),
+        ];
+        for (slot, rate60, starts, tol) in cases {
+            for start in starts {
+                let got = [60u32, 120, 240].map(|hz| {
+                    let mut c = exit_at_rate(hz);
+                    c.bus.write32(RIDER + slot, start.to_bits());
+                    for _ in 0..hz / 60 {
+                        let done = crate::rider_11::rider_update_slewed_params(&mut c, RIDER);
+                        assert!(done.is_ok());
+                    }
+                    f32::from_bits(c.bus.read32(RIDER + slot))
+                });
+                let want = if start.abs() <= rate60 {
+                    0.0
+                } else {
+                    start - start.signum() * rate60
+                };
+                assert!(
+                    got.iter().all(|v| (v - want).abs() < tol),
+                    "slot {slot:#x} from {start}: 60/120/240 Hz end on {got:?}, want {want}"
+                );
+            }
+        }
     }
 
     // --- LoadState. -----------------------------------------------------------------------

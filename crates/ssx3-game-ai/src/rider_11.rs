@@ -5,31 +5,34 @@
 //!
 //! The rider, the world and the draw context stay in guest RAM at their layout (register-level
 //! code still reads them), through the named offsets below. Everything else (the slewed
-//! values, the heading arithmetic, the level-of-detail ratio, the visibility flags) is Rust
-//! values. Callees that are still register-level are `gcall`/`gvcall`s by address with exactly
-//! the argument registers the old body set (the unset ones are zeroed); the floats they read
-//! (`f12`) are set where the old body set them. The buffers they fill (the sine/cosine pair of
-//! the level-of-detail ratio, the box record the visibility test builds) live in a scratch
-//! frame below `sp` of the size the old frame gave them.
+//! values, the heading arithmetic, the level-of-detail ratio, the visibility flags, the
+//! frustum walk) is Rust values. Callees that are still register-level are `gcall`/`gvcall`s
+//! by address with exactly the argument registers the old body set (the unset ones are
+//! zeroed); the floats they read (`f12`) are set by the `*_f12` call helpers right before the
+//! call, and the one that answers in `f0` through `gvcall_f0`.
+//!
+//! Two legacy callees take a RAM buffer, and only their shims know it: `legacy_sincos`
+//! (`Math_SinCos`'s two out-pointers) and `drawer_box_on_screen` (the box record the drawer's
+//! box builder fills for its box test). Each puts a scratch frame below `sp` for the calls and
+//! answers Rust values; the function bodies have no frames, no locals in guest memory. A shim
+//! goes with the rewrite of its callee.
 //!
 //! Floats: all FPU code (`add.s`, `sub.s`, `mul.s`, `div.s`, `sqrt.s`, the compares) goes
-//! through [`FpuF32`] in the old operation order; the one VU0 expression (the `z` lane of
-//! the matrix-times-vector product in `Rider_ComputeLOD`: `mula`, `madda`, `madda`, `madd` on
-//! the four rows) goes through [`VuF32`] lane by lane. The `.lit4` constants are read through
-//! `gp` as the old bodies do.
-//!
-//! The visibility test's frustum walk keeps its VU0 macro code on the machine (`lqc2`, `ctc2`,
-//! `vcallmsr`, `cfc2`): the microprogram it runs (the sphere-in-five-planes test, VU0 entry
-//! 0x828) is VU0 code, not a game function.
+//! through [`FpuF32`] in the old operation order; the VU0 expressions (the `z` lane of the
+//! matrix-times-vector product in `Rider_ComputeLOD`: `mula`, `madda`, `madda`, `madd` on the
+//! four rows; the sphere against five planes of the visibility test, the VU0 microprogram
+//! at 0x828: [`sphere_inside_planes`]) go through [`VuF32`] lane by lane. The `.lit4`
+//! constants are read through `gp` as the old bodies do.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the frustum loop, the old
 //! frames (callee-saved register and FPR saves, the vector copies on the stack), VU0
-//! register/accumulator leftovers, FPR and FCC leftovers, and the argument registers the old
-//! bodies left stale for callees that do not read them. `f12` is set where the old body leaves
-//! it for the next call. Kernel services: none.
+//! register/accumulator/integer-register leftovers (`vf1..vf7`, `ACC`, `vi1`, `vi27`, the MAC
+//! flags the frustum microprogram left), FPR and FCC leftovers, and the argument registers the
+//! old bodies left stale for callees that do not read them. `f12` is set where the old body
+//! leaves it for the next call. Kernel services: none.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{gcall, gvcall, Unwound};
+use crate::call::{gcall, gvcall, Unwound, VSlot};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -139,12 +142,10 @@ const VT_VIEW_MATRIX: u32 = 0x118 / 8;
 const VT_VIEW_ANGLE: u32 = 0xe8 / 8;
 const VT_SET_RENDER_STATE: u32 = 0x228 / 8;
 const VT_SET_DRAW: u32 = 0xd8 / 8;
-/// The method table's byte offsets the box test reads: the box builder (`+0x158`, takes the
-/// result buffer first), the `this` adjustment of the box test (`+0x2e8`) and the box test
-/// (`+0x2ec`).
+/// The method table's byte offsets of the two slots the box test uses: the box builder (`+0x158`;
+/// it takes the result buffer first, then `this`) and the box test (`+0x2e8`).
 const OFF_BOX_BUILD: u32 = 0x158;
-const OFF_BOX_THIS: u32 = 0x2e8;
-const OFF_BOX_TEST: u32 = 0x2ec;
+const OFF_BOX_TEST: u32 = 0x2e8;
 /// The world singleton (`gp - 0x848`): its instance manager (`+0x84`), whose own manager
 /// (`+0x84`) has a "shadows on" flag (`+0x14`), and whose occlusion list (`+0x8c`) holds the
 /// instance count (`+0x10c`), the candidate mask (`+0x110`) and the instances from `+8`.
@@ -191,18 +192,16 @@ const LOD_FAR: FpuF32 = FpuF32(0x4120_0000);
 /// The position record the draw setter is given the second time (a static, `0x4ff120`).
 const RENDER_DEFAULT_POS: u32 = 0x004f_f120;
 
-/// The microprogram address `vcallmsr` runs for the frustum test (VU0 `0x828`, as `0x828 / 8`
-/// in `vi27`). `vf1..vf5` hold the planes, `vf6` the sphere.
-const FRUSTUM_MICROPROGRAM: u32 = 0x828 >> 3;
+/// The clip planes of an occluder instance (the frustum microprogram's `vf1..vf5`).
 const PLANES: usize = 5;
+/// The sign bit of a float (the MAC x sign flag of the frustum microprogram).
+const SIGN_BIT: u32 = 0x8000_0000;
 
-/// The scratch frames: the old frames' locals below their register saves. `Rider_ComputeLOD`
-/// kept the sine/cosine pair at `sp+0x20` (frame locals reach `0x30`); the visibility test
-/// kept the box record at `sp` (locals reach `0x40`).
-const LOD_FRAME: u32 = 0x30;
-const FR_SIN: u32 = 0x20;
-const FR_COS: u32 = 0x24;
-const VIS_FRAME: u32 = 0x40;
+/// The legacy ABIs' buffers (scratch frames below `sp`): the sine/cosine pair `Math_SinCos`
+/// fills (sine, then cosine) and the box record the drawer's box builder fills for the box
+/// test.
+const SINCOS_PAIR: u32 = 0x10;
+const BOX_RECORD: u32 = 0x40;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -220,11 +219,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 
 fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
     wr32(c, a, v.0);
-}
-
-/// The sign-extended halfword at `a`, as a 32-bit value (a `this` adjustment).
-fn rd16s(c: &mut Cpu, a: u32) -> u32 {
-    c.lh(a) as u32
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -262,8 +256,20 @@ fn gcall64(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
+/// `gvcall` of a method taking a float in `f12` (the register-level callee reads it there).
+fn gvcall_f12(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, f12: FpuF32, a: &[u32]) -> R<u32> {
+    c.f[12] = f12.0;
+    gvcall(c, obj, vtoff, slot, a)
+}
+
+/// `gvcall` of a method that answers a float in `f0`.
+fn gvcall_f0(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a: &[u32]) -> R<FpuF32> {
+    gvcall(c, obj, vtoff, slot, a)?;
+    Ok(FpuF32(c.f[0]))
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
+/// reads and fills, for the legacy-ABI shims only); `sp` is put back.
 fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     let old = c.g[SP][0];
     let buf = (old as u32).wrapping_sub(size);
@@ -391,46 +397,52 @@ fn a_rider_update_heading_and_audio(c: &mut Cpu) {
 
 // --- Rider_ComputeLOD. -------------------------------------------------------------------------
 
+/// The `z` lane of `vf12 = M * v` (the VU0 sequence `vmulax`, `vmadday`, `vmaddaz`, `vmaddw`
+/// over the four rows `m`: the accumulator starts as `row0.z * v.x`, each next row adds
+/// `row.z * v.lane` with its own rounding).
+fn depth(m: &[V4; 4], v: V4) -> FpuF32 {
+    let acc = m[0][2] * v[0];
+    let acc = VuF32::madd(acc, m[1][2], v[1]);
+    let acc = VuF32::madd(acc, m[2][2], v[2]);
+    FpuF32(VuF32::madd(acc, m[3][2], v[3]).0)
+}
+
+/// `void Math_SinCos(float angle, float* sin, float* cos)` through its legacy ABI: the angle in
+/// `f12` and the two answers through out-pointers, which are a scratch pair below `sp` for the
+/// call. The sine and the cosine.
+fn legacy_sincos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
+    framed(c, SINCOS_PAIR, |c, pair| {
+        c.f[12] = angle.0;
+        gcall(c, MATH_SINCOS, [pair, pair.wrapping_add(4)])?;
+        Ok((rdf(c, pair), rdf(c, pair.wrapping_add(4))))
+    })
+}
+
 /// `void Rider_ComputeLOD(Rider* r)` (0x121f30): the rider's position (the base object's slot
 /// `+0x28`) transformed by the drawer's view matrix gives a depth `z` (the `z` lane of the
 /// matrix-times-vector product); the drawer's view angle `a` gives the ratio `sin a / cos a`;
 /// `z * ratio * 0.01` below 6 is level of detail 0, below 10 level 1, else 2 (`+0x898`).
 pub fn rider_compute_lod(c: &mut Cpu, r: u32) -> R<()> {
-    framed(c, LOD_FRAME, |c, buf| {
-        let d = drawer(c);
-        let m = gvcall(c, d, DRAWER_VT, VT_VIEW_MATRIX, &[d])?;
-        let base = r.wrapping_add(R_BASE);
-        let v = gvcall(c, base, 0, BASE_SLOT_POSITION, &[base])?;
-        // The z lane of `vf12 = M * v`: `mula.x`, `madda.y`, `madda.z`, `madd.w` on the rows.
-        let vec = rdq(c, v);
-        let m0 = rdq(c, m);
-        let m1 = rdq(c, m.wrapping_add(0x10));
-        let m2 = rdq(c, m.wrapping_add(0x20));
-        let m3 = rdq(c, m.wrapping_add(0x30));
-        let acc = m0[2] * vec[0];
-        let acc = VuF32::madd(acc, m1[2], vec[1]);
-        let acc = VuF32::madd(acc, m2[2], vec[2]);
-        let z = FpuF32(VuF32::madd(acc, m3[2], vec[3]).0);
+    let d = drawer(c);
+    let m = gvcall(c, d, DRAWER_VT, VT_VIEW_MATRIX, &[d])?;
+    let base = r.wrapping_add(R_BASE);
+    let v = gvcall(c, base, 0, BASE_SLOT_POSITION, &[base])?;
+    let rows = std::array::from_fn(|k| rdq(c, m.wrapping_add(0x10 * k as u32)));
+    let z = depth(&rows, rdq(c, v));
 
-        let d = drawer(c);
-        gvcall(c, d, DRAWER_VT, VT_VIEW_ANGLE, &[d])?;
-        c.f[12] = c.f[0];
-        gcall(c, MATH_SINCOS, [buf + FR_SIN, buf + FR_COS])?;
-        let sin = rdf(c, buf + FR_SIN);
-        let cos = rdf(c, buf + FR_COS);
-        let ratio = sin.div(cos);
-        let scale = lit(c, LIT_LOD_SCALE);
-        let scaled = z * ratio * scale;
-        let lod = if scaled.lt(LOD_NEAR) {
-            0
-        } else if scaled.lt(LOD_FAR) {
-            1
-        } else {
-            2
-        };
-        wr32(c, r.wrapping_add(R_LOD), lod);
-        Ok(())
-    })
+    let d = drawer(c);
+    let angle = gvcall_f0(c, d, DRAWER_VT, VT_VIEW_ANGLE, &[d])?;
+    let (sin, cos) = legacy_sincos(c, angle)?;
+    let scaled = z * sin.div(cos) * lit(c, LIT_LOD_SCALE);
+    let lod = if scaled.lt(LOD_NEAR) {
+        0
+    } else if scaled.lt(LOD_FAR) {
+        1
+    } else {
+        2
+    };
+    wr32(c, r.wrapping_add(R_LOD), lod);
+    Ok(())
 }
 
 fn a_rider_compute_lod(c: &mut Cpu) {
@@ -441,99 +453,105 @@ fn a_rider_compute_lod(c: &mut Cpu) {
 
 // --- Rider_UpdateVisibility. -------------------------------------------------------------------
 
-/// One projection test of the box pair `(min, max)` through the drawer's method table: builds
-/// the box record in `buf` (`+0x158`: result buffer first, then the drawer adjusted by its
-/// delta), then asks the box test (`+0x2ec`: the drawer adjusted by `+0x2e8`, the two boxes,
-/// the record). Answers whether the boxes are on screen (the test answers 1 when they are
-/// outside; the old body tests the whole register).
-fn box_on_screen(c: &mut Cpu, buf: u32, min: u32, max: u32) -> R<bool> {
-    let d = drawer(c);
-    let w = rd32(c, d.wrapping_add(DRAWER_VT));
-    let this_delta = rd16s(c, w.wrapping_add(OFF_BOX_THIS));
-    let build_delta = rd16s(c, w.wrapping_add(OFF_BOX_BUILD));
-    let build = rd32(c, w.wrapping_add(OFF_BOX_BUILD + 4));
-    gcall(c, build, [buf, d.wrapping_add(build_delta)])?;
-    let test = rd32(c, w.wrapping_add(OFF_BOX_TEST));
-    let outside = gcall64(c, test, [d.wrapping_add(this_delta), min, max, buf])?;
-    Ok(outside ^ 1 != 0)
+/// One projection test of the box pair `(min, max)` through the drawer's method table, in its
+/// legacy ABI: the box builder (`+0x158`: the record buffer first, then the drawer adjusted by
+/// its delta) fills a record, a scratch buffer below `sp` for the two calls, then the box test
+/// (`+0x2e8`: the drawer adjusted by its delta, the two boxes, the record) reads it. Answers
+/// whether the boxes are on screen (the test answers 1 when they are outside; the old body
+/// tests the whole register). The sequencing is the old body's: the table pointer is read once,
+/// the test's `this` before the builder runs, the test's function pointer after it (the
+/// builder may rewrite its slot).
+fn drawer_box_on_screen(c: &mut Cpu, min: u32, max: u32) -> R<bool> {
+    framed(c, BOX_RECORD, |c, record| {
+        let d = drawer(c);
+        let vt = rd32(c, d.wrapping_add(DRAWER_VT));
+        let test_this = d.wrapping_add(c.lh(vt.wrapping_add(OFF_BOX_TEST)) as u32);
+        let build = VSlot::read(c, vt as u64, OFF_BOX_BUILD);
+        gcall(c, build.func as u32, [record, build.this(d as u64) as u32])?;
+        let test_fn = rd32(c, vt.wrapping_add(OFF_BOX_TEST + 4));
+        let outside = gcall64(c, test_fn, [test_this, min, max, record])?;
+        Ok(outside ^ 1 != 0)
+    })
+}
+
+/// The frustum microprogram (VU0 `0x828`) on values: whether the sphere `s` (centre xyz, radius
+/// w) is on the positive side of all five `planes` (xyz the normal, w the offset), inside the
+/// occluder's volume. The microprogram scales each plane's xyz by the centre (`mul.xyz`), sums
+/// the distance in `ACC.x` as `x + y`, `+ 1 * z`, `+ 1 * w` (`vf7.x = 1`: each step rounded),
+/// and takes the MAC x sign of `ACC.x - 1 * radius`: set means the sphere is not entirely in
+/// front of the plane (the sign bit alone, so `-0` counts as set). It answers `vi1 = 1` when no
+/// plane sets it; its early exits on the first set sign skip the other planes' work and change
+/// no result.
+pub fn sphere_inside_planes(planes: &[V4; PLANES], s: V4) -> bool {
+    planes.iter().all(|p| {
+        let (x, y, z) = (p[0] * s[0], p[1] * s[1], p[2] * s[2]);
+        let distance = VuF32::madd(VuF32::madd(x + y, VuF32::ONE, z), VuF32::ONE, p[3]);
+        VuF32::msub(distance, VuF32::ONE, s[3]).0 & SIGN_BIT == 0
+    })
+}
+
+/// The five clip planes of an occluder instance (`+0x50`, quadwords).
+fn clip_planes(c: &mut Cpu, inst: u32) -> [V4; PLANES] {
+    std::array::from_fn(|q| {
+        rdq(
+            c,
+            inst.wrapping_add(INST_CLIP).wrapping_add(0x10 * q as u32),
+        )
+    })
+}
+
+/// Whether one of the instances of the world's candidate list (the occlusion list: the
+/// instances whose bit is set in its mask) hides the rider's sphere (`+0x420`): the sphere
+/// is inside the instance's five planes.
+fn hidden_by_occluder(c: &mut Cpu, r: u32) -> bool {
+    let w = world(c);
+    let man = rd32(c, w.wrapping_add(WORLD_INSTANCES_MAN));
+    let list = rd32(c, man.wrapping_add(MAN_OCCLUSION));
+    let count = rd32(c, list.wrapping_add(OCC_COUNT)) as i32;
+    let mask = rd32(c, list.wrapping_add(OCC_MASK));
+    let sphere = rdq(c, r.wrapping_add(R_SPHERE));
+    (0..count)
+        .filter(|&i| mask & (1u32 << (i & 31)) != 0)
+        .any(|i| {
+            let slot = list
+                .wrapping_add(OCC_INSTANCES)
+                .wrapping_add(8u32.wrapping_mul(i as u32));
+            let inst = rd32(c, slot);
+            sphere_inside_planes(&clip_planes(c, inst), sphere)
+        })
+}
+
+/// Whether the rider's boxes are on screen (the rider is in its drawn render state): the box
+/// test of the rider's boxes (`+0x400`, `+0x410`); with a handler (`+0x150`) and the rider off
+/// screen, the same test against the model handler's boxes (`+0x77c + 0x80/0x90`) decides and
+/// is the answer; with no handler, an occluder that hides the rider's sphere clears it. (The
+/// old body walked the occluders also when the rider was off screen; the walk reads only, so
+/// it is skipped.)
+fn rider_on_screen(c: &mut Cpu, r: u32) -> R<bool> {
+    let mut on = drawer_box_on_screen(c, r.wrapping_add(R_BOX_MIN), r.wrapping_add(R_BOX_MAX))?;
+    if rd32(c, r.wrapping_add(R_HANDLER)) != 0 {
+        if !on {
+            let h = rd32(c, r.wrapping_add(R_MODEL));
+            on = drawer_box_on_screen(c, h.wrapping_add(MODEL_BOX0), h.wrapping_add(MODEL_BOX1))?;
+        }
+        if rd32(c, r.wrapping_add(R_HANDLER)) != 0 {
+            return Ok(on);
+        }
+    }
+    Ok(on && !hidden_by_occluder(c, r))
 }
 
 /// `int Rider_UpdateVisibility(Rider* r)` (0x122278): refreshes the on-screen flag (`+0xb18`)
-/// and returns it. A rider that is not in the drawn render state (render flag 0, kind other
-/// than 7, or the visibility-block word set) is off screen. Otherwise the projection test of
-/// the rider's boxes (`+0x400`, `+0x410`) sets the flag; with a handler (`+0x150`) and the
-/// rider off screen, the same test against the model handler's boxes (`+0x77c + 0x80/0x90`)
-/// decides, and the flag is the answer. With no handler, the frustum test of the rider's sphere
-/// (`+0x420`) against each candidate instance of the world's occlusion list (VU0 microprogram
-/// 0x828: it answers `vi1 == 1` when the sphere is outside the instance's planes) clears the
-/// flag when any instance hides it.
+/// and returns it. A rider that is not in the drawn render state (render flag `+0x884` 0, kind
+/// `+0x880` other than 7, or the visibility-block word `+0xad0` set) is off screen; otherwise
+/// the flag is [`rider_on_screen`].
 pub fn rider_update_visibility(c: &mut Cpu, r: u32) -> R<u32> {
-    let off_screen = rd32(c, r.wrapping_add(R_RENDER_FLAG)) == 0
-        || rd32(c, r.wrapping_add(R_RENDER_KIND)) != RENDER_KIND_DRAWN
-        || rd32(c, r.wrapping_add(R_VIS_BLOCK)) != 0;
-    if off_screen {
-        wr32(c, r.wrapping_add(R_ON_SCREEN), 0);
-        return Ok(0);
-    }
-    framed(c, VIS_FRAME, |c, buf| {
-        let on = box_on_screen(c, buf, r.wrapping_add(R_BOX_MIN), r.wrapping_add(R_BOX_MAX))?;
-        wr32(c, r.wrapping_add(R_ON_SCREEN), on as u32);
-        if rd32(c, r.wrapping_add(R_HANDLER)) != 0 {
-            if !on {
-                let h = rd32(c, r.wrapping_add(R_MODEL));
-                let on = box_on_screen(
-                    c,
-                    buf,
-                    h.wrapping_add(MODEL_BOX0),
-                    h.wrapping_add(MODEL_BOX1),
-                )?;
-                wr32(c, r.wrapping_add(R_ON_SCREEN), on as u32);
-            }
-            if rd32(c, r.wrapping_add(R_HANDLER)) != 0 {
-                return Ok(rd32(c, r.wrapping_add(R_ON_SCREEN)));
-            }
-        }
-        // No handler: the frustum test can clear the flag. It walks the world's candidate
-        // list (the instances whose bit is set in the mask).
-        let w = world(c);
-        let man = rd32(c, w.wrapping_add(WORLD_INSTANCES_MAN));
-        let list = rd32(c, man.wrapping_add(MAN_OCCLUSION));
-        let count = rd32(c, list.wrapping_add(OCC_COUNT)) as i32;
-        let mask = rd32(c, list.wrapping_add(OCC_MASK));
-        let mut hidden = false;
-        let mut i = 0i32;
-        while i < count {
-            if mask & (1u32 << (i & 31)) != 0 {
-                let inst = rd32(
-                    c,
-                    list.wrapping_add(OCC_INSTANCES).wrapping_add(8 * i as u32),
-                );
-                for q in 0..PLANES {
-                    c.lqc2(
-                        1 + q,
-                        inst.wrapping_add(INST_CLIP).wrapping_add(0x10 * q as u32),
-                    );
-                }
-                c.lqc2(6, r.wrapping_add(R_SPHERE));
-                // `vi27` (the microprogram address) comes from `a3`.
-                c.g[A3][0] = sx(FRUSTUM_MICROPROGRAM);
-                c.ctc2(7, 27);
-                c.vu0().vnop();
-                c.vu0().vnop();
-                c.vcallmsr();
-                c.cfc2(3, 1);
-                if c.g[V1][0] == 1 {
-                    hidden = true;
-                    break;
-                }
-            }
-            i += 1;
-        }
-        if hidden {
-            wr32(c, r.wrapping_add(R_ON_SCREEN), 0);
-        }
-        Ok(rd32(c, r.wrapping_add(R_ON_SCREEN)))
-    })
+    let drawn = rd32(c, r.wrapping_add(R_RENDER_FLAG)) != 0
+        && rd32(c, r.wrapping_add(R_RENDER_KIND)) == RENDER_KIND_DRAWN
+        && rd32(c, r.wrapping_add(R_VIS_BLOCK)) == 0;
+    let on = drawn && rider_on_screen(c, r)?;
+    wr32(c, r.wrapping_add(R_ON_SCREEN), on as u32);
+    Ok(on as u32)
 }
 
 fn a_rider_update_visibility(c: &mut Cpu) {
@@ -576,7 +594,6 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
             &[r.wrapping_add(R_RENDER_MATRIX), 1, d],
         )?;
         let d = drawer(c);
-        c.f[12] = 0;
         let packet = rd32(c, d.wrapping_add(DRAWER_PACKET));
         let flags = rd32(c, packet.wrapping_add(PACKET_FLAGS));
         wr32(
@@ -584,13 +601,26 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
             packet.wrapping_add(PACKET_FLAGS),
             (flags & 0xffff_ff83) | 0x14,
         );
-        gvcall(c, d, DRAWER_VT, VT_SET_DRAW, &[r.wrapping_add(R_POS), d])?;
+        gvcall_f12(
+            c,
+            d,
+            DRAWER_VT,
+            VT_SET_DRAW,
+            FpuF32::ZERO,
+            &[r.wrapping_add(R_POS), d],
+        )?;
         let model = rd32(c, r.wrapping_add(R_SKELETON));
         let lod = rd32(c, r.wrapping_add(R_LOD));
         gcall(c, RIDER_MODEL_RENDER, [model, lod, switch_b, switch_a])?;
         let d = drawer(c);
-        c.f[12] = 0;
-        gvcall(c, d, DRAWER_VT, VT_SET_DRAW, &[RENDER_DEFAULT_POS, d])?;
+        gvcall_f12(
+            c,
+            d,
+            DRAWER_VT,
+            VT_SET_DRAW,
+            FpuF32::ZERO,
+            &[RENDER_DEFAULT_POS, d],
+        )?;
     }
     // The shadow flag.
     let w = world(c);
@@ -760,6 +790,11 @@ mod tests {
     const ANS_V: u32 = DATA + 0x28100;
     const ANS_F: u32 = DATA + 0x28200;
     const ANS_N: u32 = DATA + 0x28300;
+    /// Scripted side effects of the methods behind the `FAKE` addresses: per method `k`, two
+    /// `{ address, value }` word stores made when it is called (an address of 0: none).
+    const ANS_POKE: u32 = DATA + 0x28500;
+    /// A second method table (the box slots' offsets), for a builder that swaps the table.
+    const VT_ALT: u32 = DATA + 0x29000;
     /// The words the direct fakes answer from.
     const FX_GROUND: u32 = DATA + 0x28400;
     const FX_WRAPPER: u32 = DATA + 0x28404;
@@ -772,7 +807,7 @@ mod tests {
     }
 
     /// The methods behind the `FAKE` addresses: logged like every fake call, then answered
-    /// from the script (`v0` and `f0`).
+    /// from the script (`v0` and `f0`) and their stores made.
     fn miss(c: &mut Cpu, target: u32) {
         fakes::fake_call(c, target);
         let k = target.wrapping_sub(fakes::FAKE) / 0x10;
@@ -786,6 +821,13 @@ mod tests {
             }
             if flags & 2 != 0 {
                 c.f[0] = c.bus.read32(ANS_F + 4 * k);
+            }
+            for store in 0..2 {
+                let at = ANS_POKE + 16 * k + 8 * store;
+                let (to, v) = (c.bus.read32(at), c.bus.read32(at + 4));
+                if to != 0 {
+                    c.bus.write32(to, v);
+                }
             }
         }
     }
@@ -858,6 +900,9 @@ mod tests {
         for k in 0..16 {
             c.bus.write32(ANS_FLAGS + 4 * k, 0);
             c.bus.write32(ANS_N + 4 * k, 0);
+            for word in 0..4 {
+                c.bus.write32(ANS_POKE + 16 * k + 4 * word, 0);
+            }
         }
         for off in (0..0xb40).step_by(4) {
             let w = r.next_u32();
@@ -1144,28 +1189,126 @@ mod tests {
         store_v0(c, a_rider_update_visibility);
     }
 
-    /// The frustum microprogram: `vi1 = vi14` (run by the reference interpreter); `vi14` is
-    /// what the fixture wants the test to answer.
-    fn put_frustum_microprogram(c: &mut Cpu, answer: u32) {
+    /// The old body's frustum walk runs the VU0 microprogram at 0x828: the machine's executor
+    /// for it is the hand-written routine of `ssx3-vu` (no program is loaded in the test).
+    fn use_vu0_routines(c: &mut Cpu) {
         ssx3_ps2::platform::machine_of(&mut c.bus.plat)
             .hw
             .vu0
-            .fallback = Some(ssx3_ps2::vu::reference::run_program);
-        let at = 0x1100_0000 + 0x828;
-        c.bus.write32(at, 0x8000_7070); // IADD vi1, vi14, vi0
-        c.bus.write32(at + 4, 0x4000_02ff); // NOP, E
-        c.g[14][0] = answer as u64;
-        c.ctc2(14, 14);
+            .fallback = Some(ssx3_ps2::vu::vu0lib::run);
+    }
+
+    /// A sphere (centre, radius) for the frustum test: usually a moderate centre and a small
+    /// radius (zero, minus zero, an edge float or positive), now and then four edge floats.
+    fn sphere_words(r: &mut Rng) -> [u32; 4] {
+        if r.next_u32() % 8 == 0 {
+            return [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
+        }
+        let radius = match r.next_u32() % 5 {
+            0 => 0,
+            1 => 0x8000_0000,
+            2 => r.edge_f32(),
+            _ => r.f32(2.0) & 0x7fff_ffff,
+        };
+        [r.f32(10.0), r.f32(10.0), r.f32(10.0), radius]
+    }
+
+    fn signed_zero(r: &mut Rng) -> u32 {
+        (r.next_u32() & 1) << 31
+    }
+
+    /// The five clip planes of an occluder for the sphere `s`, by kind (one in eight each): random
+    /// words, edge floats, signed zeros (the `-0` distances), a surface that touches the sphere
+    /// (offset exactly the radius minus the centre's distance: the sign of the rounding error),
+    /// the sphere in front of all five (twice as likely), one plane (any of the five) behind
+    /// it, or random offsets.
+    fn plane_words(r: &mut Rng, s: [u32; 4]) -> [[u32; 4]; PLANES] {
+        let [cx, cy, cz, radius] = s.map(f32::from_bits);
+        let kind = r.next_u32() % 8;
+        let behind = (r.next_u32() % PLANES as u32) as usize;
+        std::array::from_fn(|q| {
+            match kind {
+                0 => return [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
+                1 => return [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()],
+                2 => {
+                    return [
+                        signed_zero(r),
+                        signed_zero(r),
+                        signed_zero(r),
+                        signed_zero(r),
+                    ]
+                }
+                _ => {}
+            }
+            let n = [r.f32(2.0), r.f32(2.0), r.f32(2.0)].map(f32::from_bits);
+            let centre_distance = n[0] * cx + n[1] * cy + n[2] * cz;
+            let margin = pick(r, &[0.001f32, 0.5, 20.0]);
+            let gap = match kind {
+                3 => 0.0,
+                4 | 5 => margin,
+                6 if q == behind => -margin,
+                6 => margin,
+                _ => f32::from_bits(r.f32(20.0)),
+            };
+            let offset = radius - centre_distance + gap;
+            [
+                n[0].to_bits(),
+                n[1].to_bits(),
+                n[2].to_bits(),
+                offset.to_bits(),
+            ]
+        })
+    }
+
+    /// A quadword of words as the VU lanes.
+    fn lanes(q: [u32; 4]) -> V4 {
+        q.map(VuF32)
+    }
+
+    /// The frustum test on values against the hand-written routine of `ssx3-vu` for the
+    /// microprogram 0x828 (the one the old body's `vcallmsr` runs; that routine is checked
+    /// against the translated microcode in `ssx3-vu`): the same answer (`vi1 == 1`) on random
+    /// planes and spheres with edge floats, signed zeros, touching surfaces and one plane
+    /// behind, so each of the five planes decides the answer and both answers occur. Not
+    /// reachable: none.
+    #[test]
+    fn sphere_inside_planes_matches_microprogram() {
+        use ssx3_ps2::vu::{vu0lib, Vu, VuExit};
+        let mut r = Rng(0x5e07_0828);
+        let mut seen = [0u32; 2];
+        // One unit for all seeds: the program writes `vf7`, `vi1`, `vi2` and the accumulator
+        // before it reads them, and `vf0` stays the constant; the inputs are set per seed.
+        let mut vu = Vu::new(0);
+        for _ in 0..20000 {
+            let s = sphere_words(&mut r);
+            let planes = plane_words(&mut r, s);
+            for (q, p) in planes.iter().enumerate() {
+                vu.vf[1 + q] = *p;
+            }
+            vu.vf[6] = s;
+            vu.start(0x828);
+            let VuExit::End = vu0lib::run(&mut vu, 0x828, &mut |_| {}) else {
+                panic!("the microprogram did not end");
+            };
+            let want = vu.vi[1] == 1;
+            let got = sphere_inside_planes(&planes.map(lanes), lanes(s));
+            assert_eq!(got, want, "planes {planes:x?} sphere {s:x?}");
+            seen[want as usize] += 1;
+        }
+        assert!(seen.iter().all(|&n| n > 1000), "answers {seen:?}");
     }
 
     /// By seed: the render flag 0, the kind other than 7, the visibility-block word set (each an
     /// early off-screen return) or drawn; the box test answering 1 (outside), 0, 2 or a large
     /// value (inside), first and second; a handler flag set or not (with it: first test on
     /// screen, or off screen and the second test deciding; without: the frustum walk with no
-    /// instances, masks with no bit set, the first bit, other bits, and the microprogram
-    /// answering 1 (hidden), 0 or 2), instance counts 0..4 and negative ones. Not reachable: a
-    /// count above 32 (the mask repeats; the loop is the same) and a handler flag that a
-    /// callee clears between the two reads.
+    /// instances, masks with no bit set, the first bit, other bits, and the five planes of
+    /// each instance hiding the sphere or not (the real microprogram's answers)), instance
+    /// counts 0..4 and negative ones; the box builder leaving the table alone, rewriting the
+    /// test's slot (a new delta and another method: the old body reads the delta before the
+    /// builder runs and the method after it) or swapping the table pointer (the old body keeps
+    /// the table it read). Not reachable: a count above 32 (the mask repeats; the loop is the
+    /// same) and a handler flag that a callee clears between the two reads.
     #[test]
     fn rider_update_visibility_boundary() {
         fakes::boundary_mapped(
@@ -1174,19 +1317,49 @@ mod tests {
             1200,
             &|c, seed| {
                 let mut r = machine(c, seed, 0x122278);
-                put_frustum_microprogram(c, pick(&mut r, &[0u32, 1, 1, 2]));
+                use_vu0_routines(c);
                 c.bus.write32(GAME_GP - GP_DRAWER, DRAWER);
                 c.bus.write32(GAME_GP - GP_WORLD, WORLD_OBJ);
                 c.bus.write32(DRAWER + DRAWER_VT, WTAB);
-                c.bus.write16(WTAB + OFF_BOX_BUILD, delta(&mut r));
+                let (build_delta, test_delta) = (delta(&mut r), delta(&mut r));
+                c.bus.write16(WTAB + OFF_BOX_BUILD, build_delta);
                 c.bus.write32(WTAB + OFF_BOX_BUILD + 4, fakes::FAKE + 0x10);
-                c.bus.write16(WTAB + OFF_BOX_THIS, delta(&mut r));
-                c.bus.write32(WTAB + OFF_BOX_TEST, fakes::FAKE + 0x20);
+                c.bus.write16(WTAB + OFF_BOX_TEST, test_delta);
+                c.bus.write32(WTAB + OFF_BOX_TEST + 4, fakes::FAKE + 0x20);
                 c.bus.write32(ANS_FLAGS + 8, 1);
                 let answer = |r: &mut Rng| pick(r, &[0u32, 1, 1, 2, 0x7fff_ffff]);
                 let (a0, a1) = (answer(&mut r), answer(&mut r));
                 c.bus.write32(ANS_V + 16, a0);
                 c.bus.write32(ANS_V + 20, a1);
+                // The builder is method 1; the test it may redirect to is method 4.
+                c.bus.write32(ANS_FLAGS + 16, 1);
+                let (a2, a3) = (answer(&mut r), answer(&mut r));
+                c.bus.write32(ANS_V + 32, a2);
+                c.bus.write32(ANS_V + 36, a3);
+                let rewritten = test_delta.wrapping_add(4 * (1 + (r.next_u32() % 8) as u16));
+                let builder_stores = ANS_POKE + 16;
+                match r.next_u32() % 3 {
+                    1 => {
+                        let stores = [
+                            (WTAB + OFF_BOX_TEST, rewritten as u32),
+                            (WTAB + OFF_BOX_TEST + 4, fakes::FAKE + 0x40),
+                        ];
+                        for (i, (to, v)) in stores.into_iter().enumerate() {
+                            c.bus.write32(builder_stores + 8 * i as u32, to);
+                            c.bus.write32(builder_stores + 8 * i as u32 + 4, v);
+                        }
+                    }
+                    2 => {
+                        c.bus.write16(VT_ALT + OFF_BOX_BUILD, build_delta);
+                        c.bus
+                            .write32(VT_ALT + OFF_BOX_BUILD + 4, fakes::FAKE + 0x10);
+                        c.bus.write16(VT_ALT + OFF_BOX_TEST, rewritten);
+                        c.bus.write32(VT_ALT + OFF_BOX_TEST + 4, fakes::FAKE + 0x40);
+                        c.bus.write32(builder_stores, DRAWER + DRAWER_VT);
+                        c.bus.write32(builder_stores + 4, VT_ALT);
+                    }
+                    _ => {}
+                }
                 let early = r.next_u32() % 5;
                 c.bus
                     .write32(RIDER + R_RENDER_FLAG, if early == 0 { 0 } else { 1 });
@@ -1200,7 +1373,7 @@ mod tests {
                 let handler = r.next_u32() % 2;
                 c.bus.write32(RIDER + R_HANDLER, handler);
                 c.bus.write32(RIDER + R_MODEL, MODEL);
-                let sphere = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
+                let sphere = sphere_words(&mut r);
                 put_vec(c, RIDER + R_SPHERE, sphere);
                 c.bus.write32(WORLD_OBJ + WORLD_INSTANCES_MAN, MAN);
                 c.bus.write32(MAN + MAN_OCCLUSION, LIST);
@@ -1212,9 +1385,8 @@ mod tests {
                 for i in 0..4u32 {
                     let inst = INSTANCES + 0x100 * i;
                     c.bus.write32(LIST + OCC_INSTANCES + 8 * i, inst);
-                    for q in 0..5u32 {
-                        let plane = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                        put_vec(c, inst + INST_CLIP + 0x10 * q, plane);
+                    for (q, plane) in plane_words(&mut r, sphere).iter().enumerate() {
+                        put_vec(c, inst + INST_CLIP + 0x10 * q as u32, *plane);
                     }
                 }
                 c.g[A0][0] = sx(RIDER);

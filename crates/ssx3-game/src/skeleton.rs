@@ -29,9 +29,10 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
+pub use ssx3_game_animation::bone_matrix::build_bone_matrix;
+
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0031_0120, build_bone_matrix, "RiderModel_BuildBoneMatrix"),
     (
         0x0031_03f0,
         build_bone_matrices,
@@ -46,16 +47,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0032_c590, sphere_tree_get_radius, "SphereTree_GetRadius"),
     (0x0032_c630, sphere_tree_translate, "SphereTree_Translate"),
     (0x0031_b088, det2x2, "Math_Det2x2"),
-    (0x0026_ac48, path_get_length, "Path_GetLength"),
     (0x0031_0530, translate, "RiderModel_Translate"),
     (0x0031_0200, apply_pose, "RiderModel_ApplyPose"),
     (0x0031_4760, anim_seq_list_get_at, "AnimSeqList_GetAt"),
     (0x0031_45f8, anim_seq_list_remove, "AnimSeqList_Remove"),
-    (
-        0x0031_2598,
-        anim_controller_evaluate_pose,
-        "AnimController_EvaluatePose",
-    ),
     (0x0031_23c0, anim_controller_update, "AnimController_Update"),
     (0x0037_dee0, project_point, "PS2GraphicsMan_ProjectPoint"),
     (
@@ -212,136 +207,12 @@ fn add4(a: Vec4, b: Vec4) -> Vec4 {
     }
 }
 
-/// A quaternion as a 3x3 rotation matrix plus the VU0 intermediates.
-struct QuatRows {
-    /// Rows 0..2 (w lanes 0).
-    rows: [Vec4; 3],
-    /// Doubled cross terms `(2yz, 2zx, 2xy)` (vf8.xyz).
-    cross: [VuF32; 3],
-}
-
-/// The game's quaternion → rotation rows (shared VU0 sequence of
-/// `Rider_BuildWorldMatrix` and `RiderModel_BuildBoneMatrix`; row-vector
-/// convention):
-///
-/// ```text
-/// row0 = (1 - 2y² - 2z²,  2xy + 2zw,      2zx - 2yw,     0)
-/// row1 = (2xy - 2zw,      1 - 2z² - 2x²,  2yz + 2xw,     0)
-/// row2 = (2zx + 2yw,      2yz - 2xw,      1 - 2x² - 2y², 0)
-/// ```
-///
-/// Operation order: `d = q + q`, squares `d*q`, w products `d*q.w`, cross
-/// products by OPMULA then `MADD + 0*0`; diagonal `(1 - a) - 1*b` (SUBA,
-/// MSUB), off-diagonals `(0 + c) ± 1*e` (ADDA, MADD/MSUB). Each MADD/MSUB
-/// rounds once.
-fn quat_rows(q: Vec4) -> QuatRows {
-    let (one, zero) = (VuF32::ONE, VuF32::ZERO);
-    let (x2, y2, z2) = (q.x + q.x, q.y + q.y, q.z + q.z);
-    let (sx, sy, sz) = (x2 * q.x, y2 * q.y, z2 * q.z);
-    let (xw, yw, zw) = (x2 * q.w, y2 * q.w, z2 * q.w);
-    let yz = VuF32::madd(y2 * q.z, zero, zero);
-    let zx = VuF32::madd(z2 * q.x, zero, zero);
-    let xy = VuF32::madd(x2 * q.y, zero, zero);
-    QuatRows {
-        rows: [
-            Vec4 {
-                x: VuF32::msub(one - sy, one, sz),
-                y: VuF32::madd(zero + xy, one, zw),
-                z: VuF32::msub(zero + zx, one, yw),
-                w: zero,
-            },
-            Vec4 {
-                x: VuF32::msub(zero + xy, one, zw),
-                y: VuF32::msub(one - sz, one, sx),
-                z: VuF32::madd(zero + yz, one, xw),
-                w: zero,
-            },
-            Vec4 {
-                x: VuF32::madd(zero + zx, one, yw),
-                y: VuF32::msub(zero + yz, one, xw),
-                z: VuF32::msub(one - sx, one, sy),
-                w: zero,
-            },
-        ],
-        cross: [yz, zx, xy],
-    }
-}
-
 /// Read a 4x4 matrix (four quadword rows).
 fn read_mat(c: &mut Cpu, a: Addr) -> [Vec4; 4] {
     std::array::from_fn(|i| a.off(0x10 * i as u32).read_vec4(c))
 }
 
 // ------------------------------------------------------------ replacements
-
-/// `RiderModel_BuildBoneMatrix(model, bone, xform)` (0x310120): build the
-/// bone's local matrix from its transform and the scaled skinning matrix.
-///
-/// ```text
-/// L[bone] = | R(xform.rot) |      S[bone] = | L.row0 * scale.x |
-///           | xform.pos    |                | L.row1 * scale.y |
-///                                           | L.row2 * scale.z |
-///                                           | L.row3 * scale.w |
-/// ```
-///
-/// `R` is [`quat_rows`] of the raw (not renormalised) quaternion; `L`'s
-/// translation row keeps `pos.w`. VU0 macro code, 55 cycles, no calls; the
-/// skinning pass reloads `L` from memory (and re-reads the matrix pointer),
-/// as the original does.
-pub fn build_bone_matrix(c: &mut Cpu) {
-    c.cycles += 55;
-    let model = RiderModel(Addr(abi::arg(c, 0)));
-    let offset = abi::arg(c, 1) << 6;
-    let xform = BoneXform(Addr(abi::arg(c, 2)));
-
-    let local = Addr(ptr(c, model.local_matrices()).0.wrapping_add(offset));
-    let q = xform.rot().read_vec4(c);
-    let pos = xform.pos().read_vec4(c);
-    let r = quat_rows(q);
-    local.off(0x30).write_vec4(c, pos);
-    for (i, row) in r.rows.iter().enumerate() {
-        local.off(0x10 * i as u32).write_vec4(c, *row);
-    }
-
-    // Skinning matrix: each row of L times one lane of the scale.
-    let local = Addr(ptr(c, model.local_matrices()).0.wrapping_add(offset));
-    let skin_base = ptr(c, model.skin_matrices());
-    let skin = skin_base.off(offset);
-    let s = model.scale().read_vec4(c);
-    let l = read_mat(c, local);
-    let scaled = [
-        scale4(l[0], s.x),
-        scale4(l[1], s.y),
-        scale4(l[2], s.z),
-        scale4(l[3], s.w),
-    ];
-    for (i, row) in scaled.iter().enumerate() {
-        skin.off(0x10 * i as u32).write_vec4(c, *row);
-    }
-
-    // Registers and VU0 state as the original leaves them.
-    set_word(c, V0, skin_base.0);
-    set_word(c, V1, local.0);
-    set_word(c, A1, skin.0);
-    vu0_scratch::set_vf(c, 1, 0b1111, s);
-    vu0_scratch::set_vf(c, 3, 0b1111, pos);
-    for i in 0..4 {
-        vu0_scratch::set_vf(c, 4 + i, 0b1111, l[i]);
-        vu0_scratch::set_vf(c, 8 + i, 0b1111, scaled[i]);
-    }
-    vu0_scratch::set_vf(c, 12, 0b1111, r.rows[2]);
-    // The last ADDAs of the row code: x = 0 + zx, y = 0 + yz, z = 0 + zx.
-    let [yz, zx, _] = r.cross;
-    let zero = VuF32::ZERO;
-    let acc = Vec4 {
-        x: zero + zx,
-        y: zero + yz,
-        z: zero + zx,
-        w: zero,
-    };
-    vu0_scratch::set_acc(c, 0b1110, acc);
-    abi::ret(c);
-}
 
 const BUILD_BONE_MATRIX: Callee = Callee {
     addr: 0x0031_0120,
@@ -510,46 +381,6 @@ pub fn det2x2(c: &mut Cpu) {
     let ad = a * d;
     abi::set_fpr(c, 12, ad);
     abi::set_fret(c, ad - b * cc);
-    abi::ret(c);
-}
-
-/// `Path_GetLength(path)` (0x26ac48): the sum of the segment lengths
-/// (`segments[i].len` at `+0x18 → i*0x10 + 0xc`, count at `+8` read once),
-/// added in order with FPU `add.s`, in f0 (and f1). Inside the loop f0 holds
-/// the current segment's length, v0 the next length's address and v1 the
-/// remaining count. Structured loop at 0x26ac60.
-pub fn path_get_length(c: &mut Cpu) {
-    const HEAD: u32 = 0x0026_ac60;
-    c.cycles += 4;
-    let path = Addr(abi::arg(c, 0));
-    let count = path.off(8).lw(c);
-    c.g[V1][0] = count;
-    let mut sum = FpuF32::ZERO;
-    c.f[1] = sum.0;
-    if count as i64 > 0 {
-        c.cycles += 2;
-        let lens = ptr(c, path.off(0x18)).off(0xc);
-        set_word(c, V0, lens.0);
-        loop {
-            c.cycles += 7;
-            let p = Addr(r32(c, V0));
-            let len = p.read_fpu(c);
-            let left = r32(c, V1).wrapping_sub(1);
-            set_word(c, V1, left);
-            set_word(c, V0, p.off(0x10).0);
-            sum = FpuF32(c.f[1]) + len;
-            c.f[0] = len.0;
-            c.f[1] = sum.0;
-            if c.g[V1][0] == 0 {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, HEAD);
-            }
-        }
-    }
-    c.cycles += 2;
-    c.f[0] = c.f[1];
     abi::ret(c);
 }
 
@@ -1173,108 +1004,6 @@ pub fn anim_seq_list_remove(c: &mut Cpu) {
         frame.restore(c, S0, 0x20);
         frame.restore(c, S1, 0x10);
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-const ANIM_SEQ_LIST_COLLECT_TRACKS: Callee = Callee {
-    addr: 0x0031_4418,
-    f: ee::s10::AnimSeqList_CollectTracks,
-};
-const RIDER_MODEL_BLEND_ANIM_POSE: Callee = Callee {
-    addr: 0x0030_f2b0,
-    f: ee::s10::RiderModel_BlendAnimPose,
-};
-
-/// Size of one track entry gathered by `AnimSeqList_CollectTracks`.
-const TRACK_SIZE: u32 = 0x50;
-/// Capacity of the track buffer on the stack.
-const MAX_TRACKS: u32 = 0x40;
-
-/// `AnimController_EvaluatePose(ac, out)` (0x312598): gather the active
-/// tracks of all six layers into a 64-entry buffer on the stack and blend
-/// them into the model's pose:
-///
-/// ```text
-/// n = 0
-/// for layer in 0..6: n += AnimSeqList_CollectTracks(&ac->layers[layer], &tracks[n], 64 - n)
-/// RiderModel_BlendAnimPose(ac->model, n, tracks, out)
-/// ```
-///
-/// Frame 0x1470: the track buffer at sp+0 (64 × 0x50), ra at +0x1400, s5..s0
-/// at +0x1410..+0x1460. The buffer's (empty) element constructor loop
-/// survives as 64 iterations of 7 cycles with an event check on each back
-/// edge (head 0x3125d0); the layer loop's head is 0x3125f8.
-pub fn anim_controller_evaluate_pose(c: &mut Cpu) {
-    const CTOR_HEAD: u32 = 0x0031_25d0;
-    const LAYER_HEAD: u32 = 0x0031_25f8;
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x1470);
-        frame.save(c, S1, 0x1450);
-        frame.save(c, S2, 0x1440);
-        frame.save(c, S5, 0x1410);
-        frame.save(c, S0, 0x1460);
-        frame.save(c, S3, 0x1430);
-        frame.save(c, S4, 0x1420);
-        frame.save_ra(c, 0x1400);
-        c.g[V0][0] = 0x3f;
-        c.g[V1][0] = u64::MAX;
-        c.g[S1][0] = 0;
-        c.g[S2][0] = c.g[A0][0];
-        c.g[S5][0] = c.g[A1][0];
-        let ac = AnimController(Addr(r32(c, S2)));
-        // The track buffer's trivial constructor loop (v0 = 63 .. -1).
-        loop {
-            c.cycles += 7;
-            set_word(c, V0, r32(c, V0).wrapping_sub(1));
-            c.g[S0][0] = 0;
-            if c.g[V0][0] == c.g[V1][0] {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, CTOR_HEAD);
-            }
-        }
-        c.cycles += 3;
-        c.g[S4][0] = TRACK_SIZE as u64;
-        c.g[S3][0] = MAX_TRACKS as u64;
-        mult_reg(c, V0, S1, S4);
-        loop {
-            c.cycles += 11;
-            // Registers at the call: list, &tracks[n], room left.
-            let layer = r32(c, S0);
-            set_word(c, A2, r32(c, S3).wrapping_sub(r32(c, S1)));
-            set_word(c, S0, layer.wrapping_add(1));
-            set_word(c, A1, r32(c, V0).wrapping_add(crate::call::sp(c)));
-            c.g[V0][0] = ac.layers().lw(c);
-            set_word(c, A0, r32(c, V0).wrapping_add(layer << 3));
-            ANIM_SEQ_LIST_COLLECT_TRACKS.call(c, 0x0031_2614)?;
-            addu_reg(c, S1, S1, V0);
-            let more = (c.g[S0][0] as i64) < LAYERS;
-            c.g[V0][0] = more as u64;
-            mult_reg(c, V0, S1, S4);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, LAYER_HEAD);
-            }
-        }
-        c.cycles += 14;
-        c.g[A0][0] = ac.model().lw(c);
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A3][0] = c.g[S5][0];
-        c.g[A2][0] = c.g[SP][0];
-        RIDER_MODEL_BLEND_ANIM_POSE.call(c, 0x0031_2638)?;
-        frame.restore(c, S0, 0x1460);
-        frame.restore(c, S1, 0x1450);
-        frame.restore(c, S2, 0x1440);
-        frame.restore(c, S3, 0x1430);
-        frame.restore(c, S4, 0x1420);
-        frame.restore(c, S5, 0x1410);
-        frame.restore_ra(c, 0x1400);
         frame.close(c);
         Ok(())
     })
@@ -2169,24 +1898,6 @@ mod tests {
     }
 
     #[test]
-    fn build_bone_matrix() {
-        check(
-            ee::s10::f_00310120__generated,
-            super::build_bone_matrix,
-            400,
-            &|c, seed| {
-                let mut r = rng(seed, 1);
-                scramble(c, &mut r);
-                model(c, &mut r, seed, 16);
-                let bone = r.next_u32() % 16;
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = bone as u64 | (r.next_u32() as u64) << 32;
-                c.g[A2][0] = (DATA + 0x1000 + 0x20 * bone) as u64;
-            },
-        );
-    }
-
-    #[test]
     fn build_bone_matrices() {
         check_paths(
             ee::s10::f_003103f0__generated,
@@ -2348,52 +2059,7 @@ mod tests {
         );
     }
 
-    /// A path at DATA with `n` segments (lengths at DATA+0x100+i*0x10+0xc).
-    fn path(c: &mut Cpu, r: &mut Rng, n: u32) {
-        fill(c, r, DATA, 0x400);
-        c.bus.write32(DATA + 8, n);
-        c.bus.write32(DATA + 0x18, DATA + 0x100);
-        for i in 0..n.min(40) {
-            c.bus.write32(DATA + 0x10c + 0x10 * i, r.f32(500.0));
-        }
-    }
-
-    #[test]
-    fn path_get_length() {
-        check_paths(
-            ee::s07::f_0026ac48__generated,
-            super::path_get_length,
-            300,
-            &[6, 15, 22],
-            &|c, seed| {
-                let mut r = rng(seed, 10);
-                scramble(c, &mut r);
-                let n = [0, 1, 2, 7, (-4i32) as u32][(seed % 5) as usize];
-                path(c, &mut r, n);
-                c.g[A0][0] = DATA as u64;
-            },
-        );
-    }
-
     driven!(gen_path_get_length, ee::s07::f_0026ac48__generated);
-    driven!(hand_path_get_length, super::path_get_length);
-
-    #[test]
-    fn path_get_length_events() {
-        check_events(
-            gen_path_get_length,
-            hand_path_get_length,
-            300,
-            &|c, seed| {
-                let mut r = rng(seed, 11);
-                scramble(c, &mut r);
-                let n = 4 + r.next_u32() % 30;
-                path(c, &mut r, n);
-                c.g[A0][0] = DATA as u64;
-                schedule(c, &mut r, seed, 0x0026_ac48)
-            },
-        );
-    }
 
     /// A skeleton at DATA: `segs` segments (at DATA+0x400) of up to
     /// `max_bones` bones each over 16 bones; bone definitions with random
@@ -2615,20 +2281,6 @@ mod tests {
     }
 
     #[test]
-    fn anim_controller_evaluate_pose() {
-        use crate::difftest::fakes::machine;
-        check(
-            ee::s10::f_00312598__generated,
-            super::anim_controller_evaluate_pose,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 19, 0);
-                anim_controller(c, &mut r, 2);
-            },
-        );
-    }
-
-    #[test]
     fn anim_controller_update() {
         use crate::difftest::fakes::{covered, machine};
         covered(
@@ -2643,17 +2295,6 @@ mod tests {
     }
 
     driven!(gen_evaluate_pose, ee::s10::f_00312598__generated);
-    driven!(hand_evaluate_pose, super::anim_controller_evaluate_pose);
-
-    #[test]
-    fn anim_controller_evaluate_pose_events() {
-        use crate::difftest::fakes::machine;
-        check_events(gen_evaluate_pose, hand_evaluate_pose, 300, &|c, seed| {
-            let mut r = machine(c, seed, 21, 0);
-            anim_controller(c, &mut r, 2);
-            schedule(c, &mut r, seed, 0x0031_2598)
-        });
-    }
 
     driven!(gen_update, ee::s10::f_003123c0__generated);
     driven!(hand_update, super::anim_controller_update);

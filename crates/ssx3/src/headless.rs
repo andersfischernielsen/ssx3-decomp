@@ -39,6 +39,7 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
             Some((n.parse().ok()?, f.parse().ok()?))
         });
     let started = std::time::Instant::now();
+    let debug_jobs = ssx3_core::config::var_os("SSX3_DEBUG_JOBS").is_some();
     let shot_every: u64 = args
         .iter()
         .position(|a| a == "--shot-every")
@@ -255,6 +256,23 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
         }
         if f % 60 == 0 || !alive {
             eprintln!("[{:6.1}s] {}", t0.elapsed().as_secs_f64(), engine.status());
+            let c = engine.cpu_mut();
+            let app = c.bus.read32(ssx3_game::tick::APPMAN_PTR);
+            if app != 0 {
+                let updates = c.bus.read32(app + 0x1c);
+                eprintln!("          game updates {updates}");
+                if debug_jobs {
+                    let exec = c.bus.read32(app + 8);
+                    let waiting = c.bus.read32(exec + 0x1c);
+                    let vsync_busy = c.bus.read32(exec + 0x4038);
+                    let status = c.cop0[12];
+                    let hw = &ssx3_ps2::m!(c).hw;
+                    eprintln!(
+                        "          exec {exec:#x} waiting {waiting} vsync busy {vsync_busy}, status {status:#x} intc {:x}/{:x}",
+                        hw.i_stat, hw.i_mask
+                    );
+                }
+            }
             if let Some(s) = ssx3_ps2::iop_bridge::status(engine.cpu()) {
                 eprintln!("          {s}");
             }

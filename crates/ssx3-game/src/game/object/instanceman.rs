@@ -4,7 +4,6 @@
 use crate::abi;
 use crate::abi::addu;
 use crate::abi::r32;
-use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
@@ -19,9 +18,6 @@ pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
 pub(crate) use crate::game::intersect::worldsphtree::save_field_block;
 pub(crate) use crate::game::main::ssxapp::oc429_at;
-pub(crate) use crate::game::render::lightman::gp;
-pub(crate) use crate::game::render::lightman::off;
-pub(crate) use crate::game::render::lightman::Oc49Mem;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
@@ -58,33 +54,13 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "IntersectInfo_EvalDerivative",
     ),
     (
-        0x0035_1800,
-        intersect_info_evaluate_matrix,
-        "IntersectInfo_EvaluateMatrix",
-    ),
-    (
-        0x0035_1948,
-        intersect_info_mul_matrix,
-        "IntersectInfo_MulMatrix",
-    ),
-    (
         0x0035_2708,
         mesh_anim_kill_restorable,
         "MeshAnim_KillRestorable",
     ),
     (0x0035_2a58, mesh_anim_save, "MeshAnim_Save"),
-    (
-        0x0035_1538,
-        intersect_info_evaluate,
-        "IntersectInfo_Evaluate",
-    ),
     (0x0035_2810, mesh_anim_render, "MeshAnim_Render"),
     (0x0035_2500, mesh_anim_update, "MeshAnim_Update"),
-    (
-        0x0035_1a80,
-        intersect_info_find_key_segment,
-        "IntersectInfo_FindKeySegment",
-    ),
     (0x0035_1b40, mesh_anim_ctor_2, "MeshAnim_ctor_2"),
     (0x0035_13d0, intersect_info_clear, "IntersectInfo_Clear"),
     (
@@ -125,10 +101,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_OBJ_REPLACE_WITH_DEAD_NODE;
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_OBJ_RUN_KILL_SCRIPT_2 as WORLD_OBJ_RUN_KILL_SCRIPT;
-
-    pub(crate) use crate::game::render::lightman::callee::INTERSECT_INFO_EVALUATE;
-
-    pub(crate) use crate::game::render::lightman::callee::MATH_SIN_COS;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::WORLD_OBJ_SAVE;
 }
@@ -222,102 +194,6 @@ pub fn intersect_info_get_duration(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// `void IntersectInfo_EvaluateMatrix(IntersectInfo *self)` (0x00351800):
-/// run the evaluation pass, then build the rotation matrix from
-/// `-rot * pi/180` (three `Math_SinCos` calls) and the translation.
-pub fn intersect_info_evaluate_matrix(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 81;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x40);
-        frame.save_ra(c, 0x30);
-        c.g[S0][0] = c.g[A0][0];
-        callee::INTERSECT_INFO_EVALUATE.call(c, 0x0035_1814)?;
-        // r[k] = -self->rot[k] * deg2rad, at sp+0..8.
-        let selfp = c.g[S0][0] as u32;
-        c.lwc1(2, off(selfp, 0x50));
-        c.g[A0][0] = sx(off(c.g[SP][0] as u32, 0x10));
-        c.lwc1(3, off(selfp, 0x54));
-        c.g[A1][0] = sx(off(c.g[SP][0] as u32, 0x14));
-        c.lwc1(1, off(selfp, 0x58));
-        c.neg_s(2, 2);
-        c.neg_s(3, 3);
-        c.lwc1(0, gp(c, -0x2a90));
-        c.neg_s(1, 1);
-        c.mul_s(2, 2, 0);
-        c.mul_s(3, 3, 0);
-        c.mul_s(1, 1, 0);
-        c.mov_s(12, 2);
-        c.swc1(2, c.g[SP][0] as u32);
-        c.swc1(3, off(c.g[SP][0] as u32, 4));
-        c.swc1(1, off(c.g[SP][0] as u32, 8));
-        let sp = c.g[SP][0] as u32;
-        for k in 0..3u32 {
-            if k > 0 {
-                c.lwc1(12, off(sp, 4 * k));
-                c.g[A0][0] = sx(off(sp, 0x10 + 8 * k));
-                c.g[A1][0] = sx(off(sp, 0x14 + 8 * k));
-            }
-            let ret = 0x0035_1858 + 0x10 * k;
-            callee::MATH_SIN_COS.call(c, ret)?;
-        }
-        // The matrix, from sc[0] = (sx, cx), sc[1] = (sy, cy), sc[2] = (sz, cz).
-        let s = c.g[SP][0] as u32;
-        let selfp = c.g[S0][0] as u32;
-        c.lwc1(0, off(s, 0x10)); // sx
-        c.lwc1(4, off(s, 0x18)); // sy
-        c.lwc1(7, off(s, 0x14)); // cx
-        c.neg_s(12, 0);
-        c.lwc1(10, off(s, 0x20)); // sz
-        c.mul_s(8, 0, 4); // sxsy
-        c.lwc1(9, off(s, 0x24)); // cz
-        c.mul_s(2, 7, 4); // cxsy
-        c.mul_s(17, 7, 10); // cxsz
-        c.g[AT][0] = 0x3f80_0000;
-        c.mtc1(1, 1);
-        c.lwc1(3, off(s, 0x1c)); // cy
-        c.mul_s(15, 0, 9); // sx*cz
-        c.mul_s(16, 8, 10); // sxsy*sz
-        c.swc1(1, off(selfp, 0xcc));
-        c.mul_s(1, 7, 9); // cx*cz
-        c.lwc1(11, off(selfp, 0x44));
-        c.mul_s(5, 17, 4); // cxsz*sy
-        c.lwc1(13, off(selfp, 0x48));
-        c.mul_s(0, 0, 10); // sx*sz
-        c.lwc1(14, off(selfp, 0x4c));
-        c.mul_s(2, 2, 9); // cxsy*cz
-        c.swc1(11, off(selfp, 0xc0));
-        c.neg_s(6, 3);
-        c.swc1(13, off(selfp, 0xc4));
-        c.mul_s(8, 8, 9); // sxsy*cz
-        c.swc1(14, off(selfp, 0xc8));
-        c.mul_s(7, 7, 3); // cx*cy
-        c.swc1(4, off(selfp, 0x98));
-        c.mul_s(12, 12, 3); // -sx*cy
-        c.stw(off(selfp, 0x9c), 0);
-        c.sub_s(0, 0, 2);
-        c.stw(off(selfp, 0xac), 0);
-        c.add_s(5, 5, 15);
-        c.swc1(7, off(selfp, 0xb8));
-        c.sub_s(1, 1, 16);
-        c.swc1(12, off(selfp, 0xa8));
-        c.mul_s(6, 6, 10); // -cy*sz
-        c.swc1(0, off(selfp, 0xb0));
-        c.add_s(8, 8, 17);
-        c.swc1(5, off(selfp, 0xb4));
-        c.mul_s(3, 3, 9); // cy*cz
-        c.swc1(1, off(selfp, 0xa4));
-        c.swc1(6, off(selfp, 0x94));
-        c.swc1(8, off(selfp, 0xa0));
-        c.swc1(3, off(selfp, 0x90));
-        c.stw(off(selfp, 0xbc), 0);
-        frame.restore(c, S0, 0x40);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void MeshAnim_Save(MeshAnim* self, Stream* stream)` (0x352a58): 0x0c
 /// bytes at `+0x1c`.
 pub fn mesh_anim_save(c: &mut Cpu) {
@@ -403,68 +279,6 @@ pub fn mesh_anim_kill_restorable(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Instance manager.
-
-/// `IntersectInfo_MulMatrix(self, m)` (0x351948): `dst = m * dst` through the
-/// VU0 matrix-multiply routine, then copy the result back.
-pub fn intersect_info_mul_matrix(c: &mut Cpu) {
-    c.cycles += 49;
-    let m = abi::arg(c, 1);
-    c.g[SP][0] = sx(sp(c).wrapping_sub(0x80));
-    let dst = abi::arg(c, 0).wrapping_add(0x90);
-    c.g[A0][0] = sx(dst);
-    c.g[V0][0] = sx(sp(c).wrapping_add(0x40));
-
-    let tmp = sp(c).wrapping_add(0x40);
-    c.lqc2(4, m);
-    c.lqc2(5, m.wrapping_add(0x10));
-    c.lqc2(6, m.wrapping_add(0x20));
-    c.lqc2(7, m.wrapping_add(0x30));
-    c.lqc2(8, dst);
-    c.lqc2(9, dst.wrapping_add(0x10));
-    c.lqc2(10, dst.wrapping_add(0x20));
-    c.lqc2(11, dst.wrapping_add(0x30));
-    c.vu0().mula(0b1111, 4, Src::Bc(8, X));
-    c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
-    c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
-    c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
-    c.vu0().mula(0b1111, 4, Src::Bc(9, X));
-    c.vu0().madda(0b1111, 5, Src::Bc(9, Y));
-    c.vu0().madda(0b1111, 6, Src::Bc(9, Z));
-    c.vu0().madd(0b1111, 13, 7, Src::Bc(9, W));
-    c.vu0().mula(0b1111, 4, Src::Bc(10, X));
-    c.vu0().madda(0b1111, 5, Src::Bc(10, Y));
-    c.vu0().madda(0b1111, 6, Src::Bc(10, Z));
-    c.vu0().madd(0b1111, 14, 7, Src::Bc(10, W));
-    c.vu0().mula(0b1111, 4, Src::Bc(11, X));
-    c.vu0().madda(0b1111, 5, Src::Bc(11, Y));
-    c.vu0().madda(0b1111, 6, Src::Bc(11, Z));
-    c.vu0().madd(0b1111, 15, 7, Src::Bc(11, W));
-    c.sqc2(12, tmp);
-    c.sqc2(13, tmp.wrapping_add(0x10));
-    c.sqc2(14, tmp.wrapping_add(0x20));
-    c.sqc2(15, tmp.wrapping_add(0x30));
-    // Copy the result through a second temporary and store it into `dst`.
-    c.lqc2(1, tmp);
-    c.lqc2(2, tmp.wrapping_add(0x10));
-    c.lqc2(3, tmp.wrapping_add(0x20));
-    c.lqc2(4, tmp.wrapping_add(0x30));
-    c.sqc2(1, sp(c));
-    c.sqc2(2, sp(c).wrapping_add(0x10));
-    c.sqc2(3, sp(c).wrapping_add(0x20));
-    c.sqc2(4, sp(c).wrapping_add(0x30));
-    c.lqc2(1, sp(c));
-    c.lqc2(2, sp(c).wrapping_add(0x10));
-    c.lqc2(3, sp(c).wrapping_add(0x20));
-    c.lqc2(4, sp(c).wrapping_add(0x30));
-    c.sqc2(1, dst);
-    c.sqc2(2, dst.wrapping_add(0x10));
-    c.sqc2(3, dst.wrapping_add(0x20));
-    c.sqc2(4, dst.wrapping_add(0x30));
-
-    let ra = abi::r32(c, RA);
-    c.g[SP][0] = sx(sp(c).wrapping_add(0x80));
-    c.pc = ra;
-}
 
 /// `IntersectInfo_EvalDerivative` (0x00351660): evaluate the 16 parametric
 /// curve segments of the intersect info at `t` (f12) and store the velocity
@@ -608,141 +422,6 @@ pub fn intersect_info_eval_derivative(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // IntersectInfo_Evaluate (0x351538)
-
-/// IntersectInfo: +0 current segment index per animated channel, +0x40 the
-/// curve set, +0x44 16 output floats.
-pub(crate) const II_CURVE_SET: u32 = 0x40;
-
-pub(crate) const II_OUT: u32 = 0x44;
-
-/// Curve set: +0x18 mask of animated channels, +0x20 curve pointers (one per
-/// animated channel).
-pub(crate) const CS_MASK: u32 = 0x18;
-
-pub(crate) const CS_CURVES: u32 = 0x20;
-
-/// Curve: +0 segment count, +4 segments (0x18 bytes: cubic a b c d, then
-/// the time range [start, end)).
-pub(crate) const CURVE_SEGS: u32 = 0x4;
-
-pub(crate) const SEG_SIZE: u64 = 0x18;
-
-pub(crate) const SEG_START: u32 = 0x10;
-
-pub(crate) const SEG_END: u32 = 0x14;
-
-pub(crate) const INTERSECT_INFO_FIND_KEY_SEGMENT: Callee = Callee {
-    addr: 0x0035_1a80,
-    f: ee::s11::IntersectInfo_FindKeySegment,
-};
-
-/// `void IntersectInfo_Evaluate(IntersectInfo* self, float t)` (0x351538):
-/// evaluate the animated channels of 16 at time `t`. For each channel whose
-/// mask bit is set, the current cubic segment is used when `t` is in its
-/// range, else `IntersectInfo_FindKeySegment` finds (and stores) the right
-/// one; the output is `((a t + b) t + c) t + d`.
-pub fn intersect_info_evaluate(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 20;
-        let frame = Frame::open(c, 0x90);
-        frame.save(c, S0, 0x70);
-        frame.save(c, S2, 0x50);
-        frame.save(c, S3, 0x40);
-        frame.save(c, S4, 0x30);
-        c.g[S3][0] = c.g[A0][0];
-        frame.save(c, S5, 0x20);
-        c.g[S0][0] = c.g[S3][0]; // current segment index of the channel
-        frame.save(c, S6, 0x10);
-        c.g[S5][0] = 1; // channel mask bit
-        frame.save_fpr(c, 20, 0x80);
-        c.g[S2][0] = addu(c.g[S0][0], II_OUT as u64);
-        frame.save(c, S1, 0x60);
-        let t = abi::farg(c, 0);
-        abi::set_fpr(c, 20, t);
-        frame.save_ra(c, 0);
-        c.g[S6][0] = SEG_SIZE;
-        c.g[S4][0] = 0xf;
-        let this = Addr(c.g[S3][0] as u32);
-        c.g[V0][0] = this.off(II_CURVE_SET).lw(c);
-        c.g[S1][0] = Addr(c.g[V0][0] as u32).off(CS_CURVES).lw(c);
-        loop {
-            c.cycles += 8;
-            c.g[V1][0] = this.off(II_CURVE_SET).lw(c);
-            c.g[S4][0] = addu(c.g[S4][0], (-1i64) as u64);
-            c.g[A1][0] = Addr(c.g[S1][0] as u32).lw(c);
-            c.g[A2][0] = 0;
-            c.g[V0][0] = Addr(c.g[V1][0] as u32).off(CS_MASK).lw(c);
-            c.g[V0][0] &= c.g[S5][0];
-            let animated = c.g[V0][0] != 0;
-            c.g[S5][0] = sx((c.g[S5][0] as u32) << 1);
-            if animated {
-                c.cycles += 13;
-                c.g[V0][0] = Addr(c.g[S0][0] as u32).lw(c);
-                c.g[A0][0] = c.g[A1][0];
-                c.g[V1][0] = Addr(c.g[A1][0] as u32).off(CURVE_SEGS).lw(c);
-                abi::set_fpr(c, 12, t);
-                c.mult(0, V0, V0, S6);
-                c.g[A1][0] = c.g[S0][0];
-                c.g[S1][0] = addu(c.g[S1][0], 4);
-                c.g[V0][0] = addu(c.g[V1][0], c.g[V0][0]);
-                let seg = Addr(c.g[V0][0] as u32);
-                let start = seg.off(SEG_START).read_fpu(c);
-                abi::set_fpr(c, 0, start);
-                let after_start = start.le(t);
-                abi::set_fcc(c, after_start);
-                c.g[S0][0] = addu(c.g[S0][0], 4);
-                if after_start {
-                    c.cycles += 5;
-                    let end = seg.off(SEG_END).read_fpu(c);
-                    abi::set_fpr(c, 0, end);
-                    let before_end = t.lt(end);
-                    abi::set_fcc(c, before_end);
-                    if before_end {
-                        c.g[A2][0] = 1;
-                    }
-                }
-                c.cycles += 2;
-                if c.g[A2][0] == 0 {
-                    c.cycles += 3;
-                    INTERSECT_INFO_FIND_KEY_SEGMENT.call(c, 0x0035_1600)?;
-                }
-                let seg = Addr(c.g[V0][0] as u32);
-                let a = seg.read_fpu(c);
-                c.cycles += 10;
-                let b = seg.off(4).read_fpu(c);
-                let cc = seg.off(8).read_fpu(c);
-                let d = seg.off(0xc).read_fpu(c);
-                let v = ((a * t + b) * t + cc) * t + d;
-                abi::set_fpr(c, 1, b);
-                abi::set_fpr(c, 2, cc);
-                abi::set_fpr(c, 3, d);
-                abi::set_fpr(c, 0, v);
-                Addr(c.g[S2][0] as u32).write_fpu(c, v);
-            }
-            c.cycles += 2;
-            let more = (c.g[S4][0] as i64) >= 0;
-            c.g[S2][0] = addu(c.g[S2][0], 4);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_1588);
-            }
-        }
-        c.cycles += 11;
-        frame.restore(c, S0, 0x70);
-        frame.restore(c, S1, 0x60);
-        frame.restore(c, S2, 0x50);
-        frame.restore(c, S3, 0x40);
-        frame.restore(c, S4, 0x30);
-        frame.restore(c, S5, 0x20);
-        frame.restore(c, S6, 0x10);
-        frame.restore_ra(c, 0);
-        frame.restore_fpr(c, 20, 0x80);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // MeshAnim_Render (0x352810)
@@ -1268,110 +947,6 @@ pub(crate) fn mesh_anim_update_epilogue(c: &mut Cpu, frame: Frame) {
 
 // ---------------------------------------------------------------------------
 // IntersectInfo_FindKeySegment (0x351a80)
-
-/// Range table: `count` at +0, `entries` pointer at +4; each 0x18-byte entry
-/// holds its key range `[lo, hi)` at +0x10/+0x14.
-pub(crate) const IKS_COUNT: u32 = 0x0;
-
-pub(crate) const IKS_ENTRIES: u32 = 0x4;
-
-pub(crate) const IKS_ENTRY_SIZE: u32 = 0x18;
-
-pub(crate) const IKS_LO: u32 = 0x10;
-
-pub(crate) const IKS_HI: u32 = 0x14;
-
-/// `sImRange* IntersectInfo_FindKeySegment(sImRangeTable* t, int* cur, float x)`
-/// (0x351a80): find the key segment containing `x`, trying the one after the
-/// cached cursor first (`lo <= x < hi`), else scanning from the start for the
-/// first entry with `x < hi` (the last entry when none matches). Updates the
-/// cursor and returns the entry.
-pub fn intersect_info_find_key_segment(c: &mut Cpu) {
-    use crate::guest::Addr;
-    use crate::ps2f::FpuF32;
-    let table = Addr(r32(c, A0));
-    let cur = Addr(r32(c, A1));
-    let x = FpuF32(c.f[12]);
-
-    c.cycles += 7;
-    let next = sx((cur.lw(c) as u32).wrapping_add(1));
-    c.g[A2][0] = next;
-    cur.sw(c, next);
-    let count = table.off(IKS_COUNT).lw(c);
-    let in_table = (next as i64) < (count as i64);
-    c.g[V0][0] = IKS_ENTRY_SIZE as u64;
-    'scan: {
-        if in_table {
-            // Fast path: the entry after the cursor.
-            c.cycles += 8;
-            c.g[V1][0] = table.off(IKS_ENTRIES).lw(c);
-            c.mult(0, V0, A2, V0);
-            c.g[A2][0] = crate::abi::addu(c.g[V1][0], c.g[V0][0]);
-            let e = Addr(r32(c, A2));
-            let lo = e.off(IKS_LO).read_fpu(c);
-            c.f[0] = lo.0;
-            let above_lo = lo.le(x);
-            crate::abi::set_fcc(c, above_lo);
-            c.g[A3][0] = 0;
-            if above_lo {
-                c.cycles += 5;
-                let hi = e.off(IKS_HI).read_fpu(c);
-                c.f[0] = hi.0;
-                if crate::abi::c_lt_s(c, x, hi) {
-                    c.g[A3][0] = 1;
-                }
-            }
-            c.cycles += 2;
-            if c.g[A3][0] != 0 {
-                break 'scan;
-            }
-            c.g[A2][0] = table.off(IKS_ENTRIES).lw(c);
-        } else {
-            c.cycles += 1;
-            c.g[A2][0] = table.off(IKS_ENTRIES).lw(c);
-        }
-
-        // Scan from the start.
-        c.cycles += 5;
-        cur.sw(c, 0);
-        c.g[V0][0] = sx((table.off(IKS_COUNT).lw(c) as u32).wrapping_sub(1));
-        if (c.g[V0][0] as i64) <= 0 {
-            break 'scan;
-        }
-        loop {
-            c.cycles += 5;
-            let hi = Addr(r32(c, A2)).off(IKS_HI).read_fpu(c);
-            c.f[0] = hi.0;
-            let below = crate::abi::c_lt_s(c, x, hi);
-            c.g[V0][0] = 1;
-            if !below {
-                c.cycles += 1;
-                c.g[V0][0] = 0;
-            }
-            c.cycles += 2;
-            if below {
-                break 'scan;
-            }
-            c.cycles += 8;
-            let i = sx((cur.lw(c) as u32).wrapping_add(1));
-            cur.sw(c, i);
-            let last = sx((table.off(IKS_COUNT).lw(c) as u32).wrapping_sub(1));
-            c.g[V0][0] = last;
-            let more = (i as i64) < (last as i64);
-            c.g[V1][0] = more as u64;
-            c.g[A2][0] = crate::abi::addu(c.g[A2][0], IKS_ENTRY_SIZE as u64);
-            if !more {
-                break 'scan;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_1af8);
-            }
-        }
-    }
-    c.cycles += 2;
-    c.g[V0][0] = c.g[A2][0];
-    ret(c);
-}
 
 // ---------------------------------------------------------------------------
 // MeshAnim_ctor_2 (0x351b40)
@@ -2655,15 +2230,12 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_5 as be_library;
-    pub(crate) use crate::game::fe::feasyncfile::tests::game_globals;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::heap_init_5 as heap_init;
     pub(crate) use crate::game::fe::feasyncfile::tests::w;
     pub(crate) use crate::game::fe::feasyncfile::tests::world_3 as world;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_16 as SEEDS_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_8 as SEEDS_2;
-
-    pub(crate) use crate::game::input::inputmap::tests::put_f32;
 
     pub(crate) use crate::game::intersect::worldsphtree::tests::save_test;
 
@@ -2742,28 +2314,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn intersect_info_evaluate_matrix_matches() {
-        check(
-            ssx3_ee::s11::f_00351800__generated,
-            intersect_info_evaluate_matrix,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x3518_00 ^ seed as u64);
-                crate::difftest::scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                let selfp = DATA;
-                c.g[A0][0] = selfp as u64;
-                c.bus.write32(selfp + 0x40, 0);
-                for k in 0..3 {
-                    put_f32(c, selfp + 0x50 + 4 * k, r.f32(360.0));
-                    put_f32(c, selfp + 0x44 + 4 * k, r.f32(1000.0));
-                }
-                put_f32(c, GAME_GP.wrapping_sub(0x2a90), 0x3c8e_fa36);
-            },
-        );
-    }
-
-    #[test]
     fn mesh_anim_save_matches() {
         save_test(
             ee::s11::f_00352a58__generated,
@@ -2793,28 +2343,6 @@ pub(crate) mod tests {
                     _ => 7,
                 };
                 w(c, this + 0x6b0, dead);
-            },
-        );
-    }
-
-    #[test]
-    fn intersect_info_mul_matrix_matches() {
-        check(
-            ee::s11::f_00351948__generated,
-            intersect_info_mul_matrix,
-            SEEDS_3,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3519, 0);
-                game_globals(c);
-                let this = DATA;
-                let m = DATA + 0x2000;
-                c.g[A0][0] = this as u64;
-                c.g[A1][0] = m as u64;
-                for i in 0..32 {
-                    c.bus.write32(m + 4 * i, r.edge_f32());
-                    c.bus.write32(this + 0x90 + 4 * i, r.edge_f32());
-                }
-                let _ = seed;
             },
         );
     }
@@ -2861,58 +2389,6 @@ pub(crate) mod tests {
                         w(c, seg + 0x14, 0x4120_0000); // 10.0
                     }
                 }
-            },
-        );
-    }
-
-    /// IntersectInfo_Evaluate: random channel masks, `t` inside the current
-    /// segment, in the next one, elsewhere and outside all of them (the real
-    /// FindKeySegment searches).
-    #[test]
-    fn intersect_info_evaluate_matches() {
-        check(
-            ee::s11::f_00351538__generated,
-            intersect_info_evaluate,
-            240,
-            &|c, seed| {
-                let mut r = Rng(0x3515_3800 ^ seed as u64);
-                scramble(c, &mut r);
-                let this = DATA;
-                let set = DATA + 0x200;
-                let curves = DATA + 0x300;
-                c.g[A0][0] = sx(this);
-                c.bus.write32(this + II_CURVE_SET, set);
-                let mask = match seed % 4 {
-                    0 => 0xffff,
-                    1 => 0,
-                    _ => r.next_u32() & 0xffff,
-                };
-                c.bus.write32(set + CS_MASK, mask);
-                c.bus.write32(set + CS_CURVES, curves);
-                for i in 0..16 {
-                    let curve = DATA + 0x400 + 0x10 * i;
-                    let segs = DATA + 0x1000 + 0x200 * i;
-                    let count = 1 + r.next_u32() % 5;
-                    c.bus.write32(curves + 4 * i, curve);
-                    c.bus.write32(curve, count);
-                    c.bus.write32(curve + CURVE_SEGS, segs);
-                    for j in 0..count {
-                        let seg = segs + 0x18 * j;
-                        for k in 0..4 {
-                            c.bus.write32(seg + 4 * k, r.f32(3.0));
-                        }
-                        c.bus.write32(seg + SEG_START, (j as f32).to_bits());
-                        c.bus.write32(seg + SEG_END, (j as f32 + 1.0).to_bits());
-                    }
-                    c.bus.write32(this + 4 * i, r.next_u32() % count);
-                    c.bus.write32(this + II_OUT + 4 * i, r.next_u32());
-                }
-                let t = match seed % 5 {
-                    0 => (r.next_u32() % 6) as f32,
-                    1 => -0.5,
-                    _ => (r.next_u32() % 600) as f32 / 100.0,
-                };
-                c.f[12] = t.to_bits();
             },
         );
     }
@@ -3081,45 +2557,6 @@ pub(crate) mod tests {
                 }
                 c.g[A0][0] = sx(me);
                 c.pc = 0x0035_2500;
-            },
-        );
-    }
-
-    /// Range table at DATA (count, entries), cursor at DATA+0x40, entries at
-    /// DATA+0x100 with sorted [lo, hi) ranges; x chosen to hit the cursor's
-    /// next entry, a later one, or none.
-    #[test]
-    fn intersect_info_find_key_segment_matches() {
-        use crate::difftest::{check_lohi, scramble, Rng, DATA};
-        check_lohi(
-            ee::s11::f_00351a80__generated,
-            intersect_info_find_key_segment,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x351a80 ^ (seed as u64) << 8);
-                scramble(c, &mut r);
-                c.pc = 0x0035_1a80;
-                let count = (seed % 7) as i32 - 1; // -1..5
-                let entries = DATA + 0x100;
-                c.bus.write32(DATA, count as u32);
-                c.bus.write32(DATA + 4, entries);
-                for i in 0..8u32 {
-                    let lo = i as f32 * 10.0;
-                    c.bus.write32(entries + i * 0x18 + 0x10, lo.to_bits());
-                    c.bus
-                        .write32(entries + i * 0x18 + 0x14, (lo + 10.0).to_bits());
-                }
-                let cur = (seed / 7 % 6) as i32 - 1;
-                c.bus.write32(DATA + 0x40, cur as u32);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 0x40);
-                c.f[12] = match seed % 5 {
-                    0 => r.f32(100.0),
-                    1 => ((cur + 1) as f32 * 10.0 + 5.0).to_bits(),
-                    2 => ((cur + 1) as f32 * 10.0).to_bits(),
-                    3 => 1000.0f32.to_bits(),
-                    _ => r.edge_f32(),
-                };
             },
         );
     }
@@ -3512,7 +2949,7 @@ pub(crate) mod tests {
                 if c.bus.read32(GATE) != GATE_ON {
                     return fall_back(c, &$prev, $gen);
                 }
-                ret(c);
+                crate::abi::ret(c);
             }
         };
     }

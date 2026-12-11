@@ -512,7 +512,10 @@ fn matrix_pass(
     } else {
         nrm
     };
-    let mut words = vec![0x7800_8040 | n << 16];
+    // (Room for the whole packet: the normals, rounded up to qwords, then
+    // 24 more words and the padding.)
+    let mut words = Vec::with_capacity(3 * n as usize + 28);
+    words.push(0x7800_8040 | n << 16);
     for i in 0..(3 * n).div_ceil(4) {
         let v = q(c, nrm.wrapping_add(16 * i));
         words.extend(v4(v));

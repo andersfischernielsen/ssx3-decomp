@@ -6,7 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_render::direct::{Cmd, Step};
 
 use super::*;
-use crate::capture::{board_wake_input, ribbon_entry};
+use crate::capture::{board_wake_input, ribbon_entry, RibbonForm};
 use crate::ps2f::FpuF32;
 
 /// The GsPkt helper the ribbon and shadow-volume draws clear first.
@@ -34,9 +34,14 @@ pub fn draw_board_wake(c: &mut Cpu) {
     for k in 1..count.max(1) as u32 {
         let entry = ribbon_entry(c, 0x12c0);
         w32(c, gp + 0x12c0, 0);
-        if let Some((e, input)) =
-            board_wake_input(c, entry, alpha, step, (rings, first, size, n, k - 1, k))
-        {
+        if let Some((e, input)) = board_wake_input(
+            c,
+            entry,
+            alpha,
+            step,
+            (rings, first, size, n, k - 1, k),
+            RibbonForm::Steps,
+        ) {
             input.steps(e, &mut steps);
         }
     }
@@ -104,9 +109,14 @@ fn shadow_pass(
         let entry = ribbon_entry(c, 0x12b0);
         w32(c, gp + 0x12b0, 0);
         let (rings, first) = (r32(c, e), r32(c, e + 4) as i32);
-        if let Some((en, input)) =
-            crate::capture::shadow_input(c, entry, alpha, step, (rings, first, n, ia, ib, textured))
-        {
+        if let Some((en, input)) = crate::capture::shadow_input(
+            c,
+            entry,
+            alpha,
+            step,
+            (rings, first, n, ia, ib, textured),
+            RibbonForm::Steps,
+        ) {
             input.steps(en, steps);
         }
     }

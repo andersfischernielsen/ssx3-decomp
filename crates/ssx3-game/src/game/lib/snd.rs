@@ -102,26 +102,6 @@ pub(crate) mod callee {
     use super::Callee;
     use ssx3_ee as ee;
 
-    pub const RIDER_METRIX_ROUNDED_TRICK_POINTS: Callee = Callee {
-        addr: 0x0011_7948,
-        f: ee::s00::RiderMetrix_GetRoundedTrickPoints,
-    };
-
-    pub const RIDER_METRIX_REMOVE_HUD_MESSAGE: Callee = Callee {
-        addr: 0x0011_79e0,
-        f: ee::s00::RiderMetrix_RemoveHUDMessage,
-    };
-
-    pub const RIDER_METRIX_SHOW_HUD_NUMBER: Callee = Callee {
-        addr: 0x0011_7b88,
-        f: ee::s00::RiderMetrix_ShowHUDNumber,
-    };
-
-    pub const RIDER_METRIX_TRICK_BONUS: Callee = Callee {
-        addr: 0x0011_7908,
-        f: ee::s00::RiderMetrix_GetTrickBonus,
-    };
-
     pub const BANK_MONITOR_TIMER_KILL: Callee = Callee {
         addr: 0x002a_d940,
         f: ee::s08::BankMonitor_TimerKill,
@@ -266,49 +246,6 @@ pub(crate) mod tests {
     // argument dance is compared) to pick the "no script" and "run it" paths;
     // the world's script lookup is faked to "not found" (-1, which a forced
     // fake result cannot express) so `RunKillScript` takes its short path.
-
-    static PREV_HAS_KILL: AtomicUsize = AtomicUsize::new(0);
-
-    static PREV_WORLD_OBJECT: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) fn wscript_fake_has_kill_script(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_HAS_KILL);
-        }
-        let ret = c.g[RA][0] as u32;
-        crate::difftest::fakes::fake(c, crate::game::util::menu::WSCRIPT_HAS_KILL_SCRIPT, ret);
-        // The control word: 0 = no kill script, else one.
-        let control = c.bus.read32(crate::difftest::fakes::LOG_RESULTS);
-        c.g[V0][0] = (control != 0) as u64;
-    }
-
-    pub(crate) fn wscript_fake_world_object(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_WORLD_OBJECT);
-        }
-        c.g[V0][0] = u64::MAX;
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    /// Installs the fakes (once per process; see [`crate::difftest::fakes::hook`]).
-    pub(crate) struct WscriptFakeSlots;
-
-    impl WscriptFakeSlots {
-        pub(crate) fn install() -> Self {
-            use std::ptr::addr_of_mut;
-            crate::difftest::fakes::hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A598),
-                wscript_fake_has_kill_script,
-                &PREV_HAS_KILL,
-            );
-            crate::difftest::fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6B78),
-                wscript_fake_world_object,
-                &PREV_WORLD_OBJECT,
-            );
-            Self
-        }
-    }
 
     // -- MeshAnim_RandomizeNodes fake callee ------------------------------
     //

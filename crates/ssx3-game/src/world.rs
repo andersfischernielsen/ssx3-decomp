@@ -83,11 +83,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "ModifierBlock_PostUpdate",
     ),
     (0x0035_2c70, modifier_block_update, "ModifierBlock_Update"),
-    (
-        0x0035_2b88,
-        modifier_block_get_transform_bounds,
-        "ModifierBlock_GetTransformBounds",
-    ),
     (0x0035_6198, mod_obj_update, "ModObj_Update"),
     (
         0x0035_5748,
@@ -102,16 +97,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003a_6928, world_update, "World_Update"),
     (0x003a_8290, c_world_cache_update, "cWorldCache_Update"),
     (0x002d_1be0, world_get_nash, "World_GetNash"),
-    (
-        0x002d_1c70,
-        world_get_seconds_per_tick,
-        "World_GetSecondsPerTick",
-    ),
-    (
-        0x0022_e0e0,
-        section_man_find_logical_section,
-        "SectionMan_FindLogicalSection",
-    ),
     (0x002c_1cd8, quad_tree_find_leaf, "QuadTree_FindLeaf"),
     (0x002d_1928, noise_fractal_1d, "Noise_Fractal1D"),
     (0x0022_a5a0, nash_collect_instances, "Nash_CollectInstances"),
@@ -265,7 +250,7 @@ mod table_callee {
 const APP_GP: u32 = 0x848;
 /// `SSXApp` +0x84: the `GameModule*`; +0x14: seconds per tick (f32).
 const APP_GAME_MODULE: u32 = 0x84;
-const APP_SECONDS_PER_TICK: u32 = 0x14;
+
 /// `GameModule` +0x20: the Nash spatial hash.
 const GAME_MODULE_NASH: u32 = 0x20;
 /// gp offset (negative) of the graphics object (`PS2GraphicsMan*`, 0x4a289c).
@@ -276,10 +261,6 @@ const BEZIER_MAN_GP: u32 = 0x1158;
 const PROCESS_LIST_GP: u32 = 0x2898;
 /// The six priorities `GameModule_RenderProcessLists` renders, in order.
 const RENDER_PRIORITIES: u32 = 0x0044_28d8;
-/// SectionMan's logical-section table, 0x10 bytes per entry; the search
-/// starts at +4 of the first entry (`0x442168 + 4`).
-const LOGICAL_SECTIONS: u32 = 0x0044_2168;
-const LOGICAL_SECTION_COUNT: u64 = 50;
 
 #[inline(always)]
 fn gp_minus(c: &Cpu, off: u32) -> u32 {
@@ -768,53 +749,6 @@ pub fn world_get_nash(c: &mut Cpu) {
     let module = lw(c, (app as u32).wrapping_add(APP_GAME_MODULE));
     c.g[V1][0] = module;
     c.g[V0][0] = lw(c, (module as u32).wrapping_add(GAME_MODULE_NASH));
-    ret(c);
-}
-
-/// `World_GetSecondsPerTick()` (0x2d1c70): `g_App->secondsPerTick` in f0.
-/// 3 cycles; leaves `g_App` in v0.
-pub fn world_get_seconds_per_tick(c: &mut Cpu) {
-    c.cycles += 3;
-    let app = lw(c, gp_minus(c, APP_GP));
-    c.g[V0][0] = app;
-    c.f[0] = c
-        .bus
-        .read32((app as u32).wrapping_add(APP_SECONDS_PER_TICK));
-    ret(c);
-}
-
-/// `SectionMan_FindLogicalSection(this, worldSection)` (0x22e0e0): the
-/// logical id (0..49) whose table entry holds `worldSection` (compared as
-/// a whole 64-bit register), or 50. Leaves the index in v1 and the entry
-/// pointer in a0.
-pub fn section_man_find_logical_section(c: &mut Cpu) {
-    const HEAD: u32 = 0x0022_e0f0;
-    c.cycles += 4;
-    c.g[V0][0] = sx(LOGICAL_SECTIONS);
-    c.g[V1][0] = 0;
-    c.g[A0][0] = sx(LOGICAL_SECTIONS + 4);
-    loop {
-        c.cycles += 3;
-        c.g[V0][0] = lw(c, r32(c, A0));
-        if c.g[A1][0] == c.g[V0][0] {
-            c.cycles += 2;
-            c.g[V0][0] = c.g[V1][0];
-            break;
-        }
-        c.g[V1][0] = sx(r32(c, V1).wrapping_add(1));
-        c.cycles += 3;
-        let more = (c.g[V1][0] as i64) < LOGICAL_SECTION_COUNT as i64;
-        c.g[V0][0] = more as u64;
-        c.g[A0][0] = sx(r32(c, A0).wrapping_add(0x10));
-        if !more {
-            c.cycles += 2;
-            c.g[V0][0] = LOGICAL_SECTION_COUNT;
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, HEAD);
-        }
-    }
     ret(c);
 }
 
@@ -1672,31 +1606,6 @@ pub fn modifier_block_update(c: &mut Cpu) {
     })
 }
 
-/// `ModifierBlock_GetTransformBounds(block)` (0x352b88): the transform
-/// modifier's bounds (slot 12), or null without one.
-pub fn modifier_block_get_transform_bounds(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = lw(c, r32(c, A0));
-        if c.g[A1][0] != 0 {
-            let vt = lw(c, r32(c, A1));
-            c.g[V1][0] = vt;
-            c.cycles += 4;
-            let transform = c.g[A1][0];
-            virtual_call(c, transform, vt, 0x60, V0, 0x0035_2bb4)?;
-        } else {
-            c.cycles += 2;
-            c.g[V0][0] = 0;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `ModObj` fields: +0xc vptr, +0x12 dirty flags (`u16`, bit 0 =
 /// transform changed), +0x1c `ModifierBlock*`, +0x20 countdown.
 mod mod_obj {
@@ -2347,61 +2256,6 @@ mod tests {
 
     // ---------------------------------------------------- world queries
 
-    #[test]
-    fn world_get_nash_and_seconds_per_tick() {
-        for (gen, hand) in [
-            (
-                ssx3_ee::s09::f_002d1be0__generated as GuestFn,
-                super::world_get_nash as GuestFn,
-            ),
-            (
-                ssx3_ee::s09::f_002d1c70__generated,
-                super::world_get_seconds_per_tick,
-            ),
-        ] {
-            check(gen, hand, SEEDS, &|c, seed| {
-                let mut r = Rng(0x6e61_7368 ^ (seed as u64) << 20);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                let app = DATA + 0x100 + 0x10 * (r.next_u32() % 64);
-                let module = DATA + 0x2000 + 0x10 * (r.next_u32() % 64);
-                fill(c, &mut r, DATA, 0x1000);
-                c.bus.write32(GAME_GP - super::APP_GP, app);
-                c.bus.write32(app + 0x84, module);
-            });
-        }
-    }
-
-    #[test]
-    fn section_man_find_logical_section() {
-        let setup = |c: &mut Cpu, r: &mut Rng| {
-            scramble(c, r);
-            for i in 0..50 {
-                // Small values so that some repeat.
-                c.bus
-                    .write32(super::LOGICAL_SECTIONS + 4 + 0x10 * i, r.next_u32() % 80);
-            }
-            let v = r.next_u32() % 100;
-            // Upper bits: sign extension (can match) or garbage (cannot).
-            c.g[A1][0] = if r.next_u32() % 4 == 0 {
-                (r.next_u32() as u64) << 32 | v as u64
-            } else {
-                v as u64
-            };
-        };
-        let gen = ssx3_ee::s05::f_0022e0e0__generated;
-        let hand = super::section_man_find_logical_section;
-        check_events(gen, hand, SEEDS, &|c, seed| {
-            let mut r = Rng(0x7365_6374 ^ (seed as u64) << 20);
-            setup(c, &mut r);
-            schedule(c, &mut r, seed, 0x0022_e0e0)
-        });
-        require_paths(gen, SEEDS, &[9, 15, 306], &|c, seed| {
-            let mut r = Rng(0x7365_6374 ^ (seed as u64) << 20);
-            setup(c, &mut r);
-        });
-    }
-
     /// A quadtree at DATA: inverse cell size, origin, root index and a
     /// node array where children always have larger indices (so walks
     /// end) and the last nodes are leaves.
@@ -2812,21 +2666,6 @@ mod tests {
             &[0x0035_2ca0, 0x0035_2ce8, 0x0035_2d00, 0x0035_31b8],
             &|c, r, seed| {
                 c.g[GP][0] = GAME_GP as u64;
-                c.g[A0][0] = modifier_block(c, r, seed) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn modifier_block_get_transform_bounds() {
-        calls_and_events(
-            ssx3_ee::s11::f_00352b88__generated,
-            super::modifier_block_get_transform_bounds,
-            None,
-            0x4d45,
-            1,
-            &[0x0035_2bb4],
-            &|c, r, seed| {
                 c.g[A0][0] = modifier_block(c, r, seed) as u64;
             },
         );

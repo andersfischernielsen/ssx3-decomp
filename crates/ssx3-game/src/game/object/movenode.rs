@@ -13,7 +13,6 @@ use crate::call::guest;
 use crate::call::sp;
 use crate::call::tail_wrapper;
 use crate::call::Callee;
-use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Target;
 use crate::call::VSlot;
@@ -27,9 +26,7 @@ pub(crate) use crate::game::bx::bxstring::gp;
 pub(crate) use crate::game::fe::debugfe::at as at_3;
 pub(crate) use crate::game::fe::debugfe::r32_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_3;
-pub(crate) use crate::game::fe::feasyncfile::lw_at_2 as lw_at;
 pub(crate) use crate::game::fe::feasyncfile::p as p_3;
-pub(crate) use crate::game::fe::feasyncfile::p as p_4;
 pub(crate) use crate::game::fe::feasyncfile::p as p_5;
 pub(crate) use crate::game::fe::feasyncfile::p as p_6;
 pub(crate) use crate::game::fe::feasyncfile::sw_4 as sw;
@@ -130,16 +127,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         mod_obj_add_roller_modifier,
         "ModObj_AddRollerModifier",
     ),
-    (0x0035_6078, mod_obj_v24, "ModObj_v24"),
-    (0x0035_60c0, mod_obj_v28, "ModObj_v28"),
     (0x0035_6298, mod_obj_render, "ModObj_Render"),
     (0x0035_68b0, mod_obj_v50, "ModObj_v50"),
-    (0x0035_69d0, mod_obj_v44, "ModObj_v44"),
-    (0x0035_6a00, mod_obj_v45, "ModObj_v45"),
     (0x0035_6a70, mod_obj_v39, "ModObj_v39"),
     (0x0035_6ab8, mod_obj_v43, "ModObj_v43"),
     (0x0035_6ae0, mod_obj_v42, "ModObj_v42"),
-    (0x0035_6b08, mod_obj_v36, "ModObj_v36"),
     (0x0035_6bf0, mod_obj_v20, "ModObj_v20"),
     (0x0035_6c48, mod_obj_v21, "ModObj_v21"),
     (0x0035_6d48, mod_obj_v23, "ModObj_v23"),
@@ -211,7 +203,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0035_7e80, multi_particle_ctor_2, "MultiParticle_ctor_2"),
     (0x0035_7fa0, multi_particle_dtor, "MultiParticle_dtor"),
     (0x0035_6b30, mod_obj_save, "ModObj_Save"),
-    (0x0035_6128, mod_obj_v25, "ModObj_v25"),
     (
         0x0035_7bf8,
         multi_particle_man_update,
@@ -222,10 +213,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         multi_particle_man_emit_all,
         "MultiParticleMan_EmitAll",
     ),
-    (0x0035_6a28, mod_obj_v38, "ModObj_v38"),
     (0x0035_67e0, mod_obj_v49, "ModObj_v49"),
     (0x0035_6e98, object_save, "Object_Save"),
-    (0x0035_53c0, mod_obj_dtor, "ModObj_dtor"),
     (0x0035_6db0, object_ctor, "Object_ctor"),
     (0x0035_79a8, particle_save, "Particle_Save"),
     (
@@ -308,11 +297,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "ModObj_AddHaloModifier",
     ),
     (0x0035_6608, mod_obj_v05, "ModObj_v05"),
-    (
-        0x0035_7108,
-        parent_modifier_update_transform,
-        "ParentModifier_UpdateTransform",
-    ),
     (0x0035_7538, magnet_modifier_v21, "MagnetModifier_v21"),
     (
         0x0035_5b30,
@@ -349,7 +333,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ava_spline_modifier_ctor_2_2,
         "AvaSplineModifier_ctor_2",
     ),
-    (0x0035_52d8, mod_obj_ctor_2_3, "ModObj_ctor_2"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -359,8 +342,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub(crate) use crate::game::ai::rider::callee::MODIFIER_BLOCK_GET_TRANSFORM_BOUNDS;
-
     pub(crate) use crate::game::bx::bxstringctor::callee::MULTIPARTICLE_CTOR;
     pub(crate) use crate::game::bx::bxstringctor::callee::MULTIPARTICLE_MAN_CLEAR;
 
@@ -368,7 +349,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::festateload::callee::MODIFIER_BLOCK_FORWARD_V42;
     pub(crate) use crate::game::fe::festateload::callee::MODIFIER_BLOCK_FORWARD_V43;
-    pub(crate) use crate::game::fe::festateload::callee::MODIFIER_BLOCK_HANDLE_EVENT;
 
     pub(crate) use crate::game::fe::festaterewards::callee::MOD_OBJ_RUN_SCRIPT_EVENT;
 
@@ -393,8 +373,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::movie::movieplayer::callee::PARENT_MODIFIER_CTOR;
 
     pub(crate) use crate::game::movie::movieplayer::callee::ROLLER_MODIFIER_CTOR;
-
-    pub(crate) use crate::game::object::debouncenode::callee::GET_TRANSFORM_BOUNDS as GET_TRANSFORM_BOUNDS_2;
 
     pub(crate) use crate::game::render::particle::callee::AVA_SPLINE_MODIFIER_CTOR;
 
@@ -1082,68 +1060,6 @@ pub fn mod_obj_v20(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Move nodes.
 
-/// `int ModObj_v44(ModObj* self)` (0x3569d0): whether the modifier block at
-/// `self + 0x1c` has transform bounds (`ModifierBlock_GetTransformBounds`
-/// non-zero); 0 without a block.
-pub fn mod_obj_v44(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = Addr(abi::arg(c, 0)).off(0x1c).lw(c);
-        let no_block = c.g[A0][0] == 0;
-        c.g[V0][0] = 0;
-        if !no_block {
-            c.cycles += 3;
-            callee::GET_TRANSFORM_BOUNDS_2.call(c, 0x0035_69ec)?;
-            c.g[V0][0] = (0u64 < c.g[V0][0]) as u64;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void* ModObj_v24(ModObj* self)` (0x356078): the first child at
-/// `*(*(self + 0x1c))`; when it exists, dispatch `child + (short)
-/// *(vtable + 0x90)` through `*(vtable + 0x94)` (the child's update), else
-/// return `*(self + 0x18) + 0x10` (the node's own matrix).
-pub fn mod_obj_v24(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        let this = abi::arg(c, 0);
-        c.g[V1][0] = Addr(this).off(0x1c).lw(c);
-        let no_head = c.g[V1][0] == 0;
-        c.g[A1][0] = 0;
-        if !no_head {
-            c.cycles += 1;
-            c.g[A1][0] = Addr(c.g[V1][0] as u32).lw(c);
-        }
-        c.cycles += 2;
-        if c.g[A1][0] != 0 {
-            let child = c.g[A1][0] as u32;
-            c.g[V1][0] = Addr(child).lw(c);
-            c.cycles += 4;
-            c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0x90).lh(c);
-            c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x94).lw(c);
-            let target = c.g[V0][0] as u32;
-            c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x0035_60b4)?;
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(this).off(0x18).lw(c);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x10));
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Particle_Update.
 
@@ -1194,27 +1110,6 @@ pub fn particle_update(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Modifier nodes.
-
-/// `int ModObj_v45(MoveNode* self)` (0x356a00): the transform bounds of the
-/// modifier block at +0x1c (0 when there is none).
-pub fn mod_obj_v45(c: &mut Cpu) {
-    guest(c, |c| -> Flow {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.lw(at(c, A0, 0x1c));
-        let none = c.g[A0][0] == 0;
-        c.g[V0][0] = 0;
-        if !none {
-            c.cycles += 2;
-            callee::MODIFIER_BLOCK_GET_TRANSFORM_BOUNDS.call(c, 0x0035_6a1c)?;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // ModObj_v23.
@@ -1309,27 +1204,6 @@ pub fn mod_obj_v42(c: &mut Cpu) {
         if block != 0 {
             c.cycles += 3;
             callee::MODIFIER_BLOCK_FORWARD_V42.call(c, 0x0035_6afc)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void ModObj_v36(ModObj* self)` (0x356b08): forward an event to the
-/// modifier block's event handler.
-pub fn mod_obj_v36(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = Addr(at_2(abi::arg(c, 0), 0x1c)).lw(c);
-        let block = c.g[A0][0];
-        frame.restore_ra(c, 0);
-        if block != 0 {
-            c.cycles += 3;
-            callee::MODIFIER_BLOCK_HANDLE_EVENT.call(c, 0x0035_6b24)?;
             frame.restore_ra(c, 0);
         }
         c.cycles += 2;
@@ -2012,64 +1886,6 @@ pub fn multi_particle_man_on_section_unload(c: &mut Cpu) {
             frame.close(c);
             return Ok(());
         }
-    })
-}
-
-/// `ModObj_v28(self)` 0x3560c0: forward to the held object's slot +0xb8,
-/// falling back to the modifier's own slot +0xd8 when that returns 0.
-pub fn mod_obj_v28(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let this = abi::arg(c, 0);
-        c.g[S0][0] = sx(this);
-        c.g[V1][0] = lw_at(c, this, 0x1c);
-        c.g[A2][0] = 0;
-        if c.g[V1][0] != 0 {
-            c.cycles += 1;
-            c.g[A2][0] = Addr(r32(c, V1)).lw(c);
-        }
-        c.cycles += 2;
-        let mut v1;
-        if c.g[A2][0] == 0 {
-            v1 = lw_at(c, this, 0xc);
-            c.g[V1][0] = v1;
-        } else {
-            c.cycles += 7;
-            let obj = r32(c, A2);
-            v1 = lw_at(c, obj, 0);
-            c.g[V1][0] = v1;
-            let vt = v1 as u32;
-            c.g[A0][0] = Addr(p_4(vt, 0xb8)).lh(c);
-            c.g[V0][0] = lw_at(c, vt, 0xbc);
-            let func = r32(c, V0);
-            c.g[A0][0] = sx(obj.wrapping_add(r32(c, A0)));
-            call_ptr(c, func, 0x0035_60fc)?;
-            if c.g[V0][0] != 0 {
-                c.cycles += 3;
-                frame.restore(c, S0, 0x10);
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-            c.cycles += 1;
-            v1 = lw_at(c, this, 0xc);
-            c.g[V1][0] = v1;
-        }
-        c.cycles += 5;
-        let vt = v1 as u32;
-        c.g[A0][0] = Addr(p_4(vt, 0xd8)).lh(c);
-        c.g[V0][0] = lw_at(c, vt, 0xdc);
-        let func = r32(c, V0);
-        c.g[A0][0] = sx(this.wrapping_add(r32(c, A0)));
-        call_ptr(c, func, 0x0035_6118)?;
-        c.cycles += 3;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
     })
 }
 
@@ -3240,65 +3056,6 @@ pub fn multi_particle_man_emit_all(c: &mut Cpu) {
 
 // ---------------------------------------------------------------- ModObj_v25
 
-/// ModObj: the default transform (+0x18, its matrix at +0x10) and a handle
-/// to the attached object (+0x1c).
-pub(crate) const MODOBJ_DEFAULT: u32 = 0x18;
-
-pub(crate) const MODOBJ_HANDLE: u32 = 0x1c;
-
-/// The attached object's v-table at +0: `{delta: i16, fn}` slots.
-pub(crate) const MODOBJ_VT_PRIMARY: u32 = 0x98;
-
-pub(crate) const MODOBJ_VT_FALLBACK: u32 = 0x90;
-
-/// `void* ModObj_v25(ModObj* self)` (0x356128): the matrix the object
-/// moves with: the attached object's (virtual 19, else virtual 18), or the
-/// default transform's matrix (+0x10) when nothing is attached.
-pub fn mod_obj_v25(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        let this = r32(c, A0);
-        c.g[V1][0] = Addr(this.wrapping_add(MODOBJ_HANDLE)).lw(c);
-        c.g[S0][0] = 0;
-        if c.g[V1][0] != 0 {
-            c.cycles += 1;
-            c.g[S0][0] = Addr(r32(c, V1)).lw(c);
-        }
-        c.cycles += 2;
-        if c.g[S0][0] == 0 {
-            c.g[V0][0] = Addr(this.wrapping_add(MODOBJ_DEFAULT)).lw(c);
-            c.cycles += 2;
-            c.g[V0][0] = sx(r32(c, V0).wrapping_add(0x10));
-        } else {
-            for (vslot, ret_addr) in [
-                (MODOBJ_VT_PRIMARY, 0x0035_6160),
-                (MODOBJ_VT_FALLBACK, 0x0035_617c),
-            ] {
-                c.cycles += 7;
-                let obj = r32(c, S0);
-                c.g[V1][0] = Addr(obj).lw(c);
-                let vt = r32(c, V1);
-                let delta = Addr(vt.wrapping_add(vslot)).lh(c);
-                c.g[V0][0] = Addr(vt.wrapping_add(vslot + 4)).lw(c);
-                let target = r32(c, V0);
-                c.g[A0][0] = sx(obj.wrapping_add(delta as u32));
-                call_ptr(c, target, ret_addr)?;
-                if c.g[V0][0] != 0 {
-                    break;
-                }
-            }
-        }
-        frame.restore(c, 16, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // MultiParticleMan_Update (0x357bf8)
 
@@ -3353,47 +3110,6 @@ pub fn multi_particle_man_update(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // ModObj_v38 (0x356a28)
-
-/// ModObj: its move-node block (+0x1c), whose first word is the node.
-pub(crate) const MODOBJ_V38_BLOCK: u32 = 0x1c;
-
-/// The node's vtable slot called (delta at +0xa0, function at +0xa4).
-pub(crate) const MODOBJ_V38_SLOT: u32 = 0xa0;
-
-/// `int ModObj_v38(ModObj* self)` (0x356a28): forward to the move-node's
-/// virtual slot 0xa0 (its `delta`-adjusted `this`); 0 when there is no
-/// block or no node.
-pub fn mod_obj_v38(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        let this = r32(c, A0);
-        c.g[V1][0] = Addr(this.wrapping_add(MODOBJ_V38_BLOCK)).lw(c);
-        c.g[V0][0] = 0;
-        if c.g[V1][0] == 0 {
-            c.cycles += 1;
-        } else {
-            c.cycles += 3;
-            c.g[A1][0] = Addr(r32(c, V1)).lw(c);
-            if c.g[A1][0] != 0 {
-                c.cycles += 7;
-                let node = r32(c, A1);
-                c.g[V1][0] = Addr(node).lw(c);
-                let vt = r32(c, V1);
-                c.g[A0][0] = Addr(vt.wrapping_add(MODOBJ_V38_SLOT)).lh(c);
-                c.g[V0][0] = Addr(vt.wrapping_add(MODOBJ_V38_SLOT + 4)).lw(c);
-                let target = r32(c, V0);
-                c.g[A0][0] = sx(node.wrapping_add(r32(c, A0)));
-                call_ptr(c, target, 0x0035_6a5c)?;
-            }
-        }
-        c.cycles += 2;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
 // ---------------------------------------------------------------------------
 // Object_Save
@@ -3629,63 +3345,8 @@ pub fn particle_save(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // ModObj_dtor (0x3553c0)
 
-/// `ModObj` fields used by its destructor.
-pub(crate) const MOD_OBJ_VTABLE: u32 = 0xc;
-
+#[cfg(test)]
 pub(crate) const MOD_OBJ_BLOCK: u32 = 0x1c;
-
-/// The `ModObj` vtable (`D_00491028`).
-pub(crate) const MOD_OBJ_VTABLE_ADDR: u32 = 0x0049_1028;
-
-pub(crate) const MOD_OBJ_V49: Callee = Callee {
-    addr: 0x0035_67e0,
-    f: ee::s11::ModObj_v49,
-};
-
-pub(crate) const MOD_OBJ_BLOCK_DTOR: Callee = Callee {
-    addr: 0x0035_2ae8,
-    f: ee::s11::ModifierBlock_dtor,
-};
-
-pub(crate) const MOD_OBJ_BASE_DTOR: Callee = Callee {
-    addr: 0x0034_fbf0,
-    f: ee::s11::WorldObj_dtor,
-};
-
-/// `ModObj* ModObj_dtor(ModObj* self, int flags)` (0x3553c0): restore the
-/// ModObj vtable, refresh the bounds one last time (`ModObj_v49`), delete
-/// the modifier block if there is one (`ModifierBlock_dtor(block, 3)`), then
-/// run the `WorldObj` destructor with the caller's flags.
-pub fn mod_obj_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 0x49_0000;
-        frame.save(c, S0, 0x20);
-        c.g[V0][0] = sx(MOD_OBJ_VTABLE_ADDR);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0]; // self
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A1][0]; // flags
-        c.sw(r32(c, S0).wrapping_add(MOD_OBJ_VTABLE), c.g[V0][0]);
-        MOD_OBJ_V49.call(c, 0x0035_53e8)?;
-        c.g[A0][0] = c.lw(r32(c, S0).wrapping_add(MOD_OBJ_BLOCK));
-        if c.g[A0][0] != 0 {
-            c.cycles += 3;
-            c.g[A1][0] = 3; // destroy and free
-            MOD_OBJ_BLOCK_DTOR.call(c, 0x0035_53fc)?;
-        }
-        c.g[A0][0] = c.g[S0][0];
-        c.cycles += 7;
-        c.g[A1][0] = c.g[S1][0];
-        MOD_OBJ_BASE_DTOR.call(c, 0x0035_5408)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 pub(crate) mod take_over_callee {
     use super::*;
@@ -4803,116 +4464,6 @@ pub(crate) const AVALANCHE_GRMAN_GP: u32 = 0x2a90;
 // ---------------------------------------------------------------------------
 // ParentModifier_UpdateTransform (0x357108)
 
-/// `cParentModifier`: local position (+0x30), dirty flag (+0x44), parent
-/// node matrix (+0x50), transform translation row (+0x80), mesh/node index
-/// (+0x90), parent instance (+0xa0).
-pub(crate) const PARENT_MOD_LOCAL_POS: u32 = 0x30;
-
-pub(crate) const PARENT_MOD_DIRTY: u32 = 0x44;
-
-pub(crate) const PARENT_MOD_MATRIX: u32 = 0x50;
-
-pub(crate) const PARENT_MOD_TRANSLATION: u32 = 0x80;
-
-pub(crate) const PARENT_MOD_NODE: u32 = 0x90;
-
-pub(crate) const PARENT_MOD_INSTANCE: u32 = 0xa0;
-
-/// `void ParentModifier_UpdateTransform(cParentModifier* this)` (0x357108):
-/// with a parent object (instance `+0xc`), fetch the parent node's matrix
-/// (the object's own node matrix, vtable `+0xe8`, when it has one, vtable
-/// `+0xd0`; else `Instance_GetNodeMatrix`), then translation += matrix *
-/// local position (VU0). Clears the dirty flag either way.
-pub fn parent_modifier_update_transform(c: &mut Cpu) {
-    use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S1, 0x50);
-        frame.save(c, S0, 0x60);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0x40);
-        let this = c.g[S1][0] as u32;
-        let inst = Addr(this + PARENT_MOD_INSTANCE).lw(c);
-        c.g[V0][0] = inst;
-        let obj = ui_vector_lw(c, inst, 0xc);
-        c.g[S0][0] = obj;
-        if obj != 0 {
-            c.cycles += 7;
-            let vt = ui_vector_lw(c, obj, 0xc);
-            c.g[V1][0] = vt;
-            let delta = Addr((vt as u32).wrapping_add(0xd0)).lh(c);
-            let func = ui_vector_lw(c, vt, 0xd4);
-            c.g[V0][0] = func;
-            c.g[A0][0] = sx((obj as u32).wrapping_add(delta as u32));
-            call_ptr(c, func as u32, 0x0035_7140)?;
-            let this = c.g[S1][0] as u32;
-            if c.g[V0][0] != 0 {
-                // The object's own node matrix, copied to +0x50.
-                c.cycles += 17;
-                let obj = c.g[S0][0];
-                let vt = ui_vector_lw(c, obj, 0xc);
-                c.g[V1][0] = vt;
-                c.g[A1][0] = Addr(this + PARENT_MOD_NODE).lw(c);
-                let delta = Addr((vt as u32).wrapping_add(0xe8)).lh(c);
-                let func = ui_vector_lw(c, vt, 0xec);
-                c.g[V0][0] = func;
-                c.g[A0][0] = sx((obj as u32).wrapping_add(delta as u32));
-                call_ptr(c, func as u32, 0x0035_7160)?;
-                let this = c.g[S1][0] as u32;
-                let m = this + PARENT_MOD_MATRIX;
-                c.g[V1][0] = sx(m);
-                crate::game::object::instancenode::vu0_copy_matrix(c, c.g[V0][0] as u32, m);
-            } else {
-                c.g[S0][0] = sx(this + PARENT_MOD_MATRIX);
-                c.cycles += 6;
-                c.g[A0][0] = Addr(this + PARENT_MOD_INSTANCE).lw(c);
-                c.g[A1][0] = Addr(this + PARENT_MOD_NODE).lw(c);
-                c.g[A2][0] = c.g[S0][0];
-                Callee {
-                    addr: 0x0034_fed8,
-                    f: ee::s11::Instance_GetNodeMatrix,
-                }
-                .call(c, 0x0035_719c)?;
-                c.g[V1][0] = c.g[S0][0];
-            }
-            // translation += M * (local position).
-            let this = c.g[S1][0] as u32;
-            let m = c.g[V1][0] as u32;
-            c.lq(V0, this + PARENT_MOD_TRANSLATION);
-            c.cycles += 21;
-            let tmp = frame.at(c, 0);
-            c.sq(V0, tmp + 0x10);
-            c.lqc2(8, this + PARENT_MOD_LOCAL_POS);
-            for i in 0..4u32 {
-                c.lqc2(4 + i as usize, m.wrapping_add(0x10 * i));
-            }
-            c.vu0().mula(0b1111, 4, Src::Bc(8, X));
-            c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
-            c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
-            c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
-            c.sqc2(12, tmp + 0x30);
-            c.lq(V0, tmp + 0x30);
-            c.sq(V0, tmp + 0x20);
-            c.lqc2(3, tmp + 0x10);
-            c.lqc2(4, tmp + 0x20);
-            c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-            c.sqc2(5, tmp + 0x30);
-            c.lq(V0, tmp + 0x30);
-            c.sq(V0, this + PARENT_MOD_TRANSLATION);
-            c.sq(V0, tmp);
-        }
-        let this = c.g[S1][0] as u32;
-        Addr(this + PARENT_MOD_DIRTY).sw(c, 0);
-        c.cycles += 5;
-        frame.restore(c, S0, 0x60);
-        frame.restore(c, S1, 0x50);
-        frame.restore_ra(c, 0x40);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // ModObj_v05 (0x356608)
 
@@ -5390,115 +4941,6 @@ pub fn ava_spline_modifier_ctor_2_2(c: &mut Cpu) {
     })
 }
 
-/// `ModObj* ModObj::ModObj(self, int, Stream* s)` (0x3552d8), the stream
-/// constructor: builds the world-object base (`WorldObj_ctor_2`), sets the
-/// `ModObj` vtable (0x491028), reads `self + 0x20/0x24/0x28` and a block flag
-/// from the stream, creates and loads the modifier block when the flag is set,
-/// runs `ModObj_v48` and sets flag bit 0 of the halfword at +0x12. Returns
-/// `self`.
-pub fn mod_obj_ctor_2_3(c: &mut Cpu) {
-    guest(c, |c| -> Flow {
-        'b_355394: {
-            c.cycles += 42;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.g[S0][0] = c.g[A0][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
-            c.g[RA][0] = sx(0x003552f4);
-            c.g[S1][0] = c.g[A2][0];
-            Callee {
-                addr: 0x0034fb90,
-                f: ee::s11::WorldObj_ctor_2,
-            }
-            .call(c, 0x003552f4)?;
-            c.g[V1][0] = 0x490000;
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x1c), 0u64);
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1028));
-            c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x20));
-            c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V1][0]);
-            c.g[A2][0] = 0x4;
-            c.g[V0][0] = c.lw(c.g[S1][0] as u32);
-            c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x10));
-            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x14));
-            let t = c.g[V1][0] as u32;
-            c.g[RA][0] = sx(0x00355320);
-            c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, t, 0x00355320)?;
-            c.g[A3][0] = c.lw(c.g[S1][0] as u32);
-            c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x24));
-            c.g[A2][0] = 0x4;
-            c.g[A0][0] = c.lh((c.g[A3][0] as u32).wrapping_add(0x10));
-            c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x14));
-            let t = c.g[V0][0] as u32;
-            c.g[RA][0] = sx(0x0035533c);
-            c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, t, 0x0035533c)?;
-            c.g[V1][0] = c.lw(c.g[S1][0] as u32);
-            c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x28));
-            c.g[A2][0] = 0x4;
-            c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x10));
-            c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x14));
-            let t = c.g[V0][0] as u32;
-            c.g[RA][0] = sx(0x00355358);
-            c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, t, 0x00355358)?;
-            c.g[A3][0] = c.lw(c.g[S1][0] as u32);
-            c.g[A1][0] = c.g[SP][0];
-            c.g[A2][0] = 0x4;
-            c.g[A0][0] = c.lh((c.g[A3][0] as u32).wrapping_add(0x10));
-            c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x14));
-            let t = c.g[V1][0] as u32;
-            c.g[RA][0] = sx(0x00355374);
-            c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, t, 0x00355374)?;
-            c.g[V0][0] = c.lw(c.g[SP][0] as u32);
-            let t = c.g[V0][0] == 0u64;
-
-            if t {
-                break 'b_355394;
-            } else {
-                c.cycles += 5;
-                c.g[RA][0] = sx(0x00355388);
-                c.g[A0][0] = c.g[S0][0];
-                Callee {
-                    addr: 0x00355468,
-                    f: ee::s11::ModObj_CreateModifierBlock,
-                }
-                .call(c, 0x00355388)?;
-                c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x1c));
-                c.g[RA][0] = sx(0x00355394);
-                c.g[A1][0] = c.g[S1][0];
-                Callee {
-                    addr: 0x003536d8,
-                    f: ee::s11::ModifierBlock_Load,
-                }
-                .call(c, 0x00355394)?;
-                break 'b_355394;
-            }
-        }
-        c.cycles += 11;
-        c.g[RA][0] = sx(0x0035539c);
-        c.g[A0][0] = c.g[S0][0];
-        Callee {
-            addr: 0x00356780,
-            f: ee::s11::ModObj_v48,
-        }
-        .call(c, 0x0035539c)?;
-        c.g[V1][0] = c.lhu((c.g[S0][0] as u32).wrapping_add(0x12));
-        c.g[V0][0] = c.g[S0][0];
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[V1][0] = c.g[V1][0] | 0x1;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.sh((c.g[S0][0] as u32).wrapping_add(0x12), c.g[V1][0]);
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-        c.pc = t;
-        return Ok(());
-    });
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -5552,18 +4994,13 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_4 as be_library;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::globals_4 as globals;
     pub(crate) use crate::game::fe::feasyncfile::tests::globals_5 as globals_2;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::pool;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::slot_2 as slot_4;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::w_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::w_4;
     pub(crate) use crate::game::fe::feasyncfile::tests::world;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ as OBJ_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::WORLD_2 as WORLD;
     pub(crate) use crate::game::fe::fememcardcallbacks::tests::alloc as alloc_2;
     pub(crate) use crate::game::fe::fepopup::tests::base_14 as base_8;
@@ -5584,8 +5021,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::festaterewards::tests::KEEP_F0;
     pub(crate) use crate::game::fe::ovstatelodge::tests::slot as slot_3;
     pub(crate) use crate::game::fe::ovstatelodge::tests::VT;
-    pub(crate) use crate::game::fe::ovtemplatedialog::tests::ONE_STUB;
-    pub(crate) use crate::game::fe::ovtemplatedialog::tests::ZERO_STUB;
+
     pub(crate) use crate::game::main::gamemode::tests::be_library as be_library_2;
     pub(crate) use crate::game::main::gamemode::tests::SEEDS_2 as SEEDS_6;
     pub(crate) use crate::game::movie::movieplayer::tests::alloc_base;
@@ -5876,65 +5312,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn mod_obj_v44_matches() {
-        covered(
-            ee::s11::f_003569d0__generated,
-            mod_obj_v44,
-            200,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3569, 1);
-                let this = DATA;
-                c.g[A0][0] = sx(this);
-                let block = DATA + 0x100;
-                c.bus
-                    .write32(this + 0x1c, if seed % 3 == 0 { 0 } else { block });
-                if seed % 3 == 1 {
-                    c.bus.write32(block, 0);
-                } else if seed % 3 == 2 {
-                    let obj = DATA + 0x200;
-                    let vt = DATA + 0x300;
-                    c.bus.write32(block, obj);
-                    c.bus.write32(obj, vt);
-                    c.bus.write16(vt + 0x60, 0);
-                    c.bus.write32(vt + 0x64, FAKE);
-                }
-            },
-        );
-    }
-
-    #[test]
-    fn mod_obj_v24_matches() {
-        covered(
-            ee::s11::f_00356078__generated,
-            mod_obj_v24,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3560, 1);
-                let this = DATA;
-                c.g[A0][0] = sx(this);
-                let head = DATA + 0x100;
-                c.bus.write32(this + 0x18, r.next_u32());
-                match seed % 3 {
-                    0 => c.bus.write32(this + 0x1c, 0),
-                    1 => {
-                        c.bus.write32(this + 0x1c, head);
-                        c.bus.write32(head, 0);
-                    }
-                    _ => {
-                        let child = DATA + 0x200;
-                        let vt = DATA + 0x300;
-                        c.bus.write32(this + 0x1c, head);
-                        c.bus.write32(head, child);
-                        c.bus.write32(child, vt);
-                        c.bus.write16(vt + 0x90, (r.next_u32() % 128) as u16);
-                        c.bus.write32(vt + 0x94, FAKE);
-                    }
-                }
-            },
-        );
-    }
-
-    #[test]
     fn particle_update_matches() {
         check(
             ssx3_ee::s11::f_00357950__generated,
@@ -5965,28 +5342,6 @@ pub(crate) mod tests {
                         c.bus.write32(DATA + 0x410, 0);
                     }
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn mod_obj_v45_matches() {
-        covered(
-            ssx3_ee::s11::f_00356a00__generated,
-            mod_obj_v45,
-            150,
-            &|c, seed| {
-                let mut r = machine(c, seed, 73, 1);
-                let movenode = DATA + 0x100;
-                if seed % 3 == 0 {
-                    c.bus.write32(movenode + 0x1c, 0);
-                } else {
-                    let node = DATA + 0x400;
-                    let vt = vtable(c, &mut r, &[0x60]);
-                    c.bus.write32(node, vt);
-                    c.bus.write32(movenode + 0x1c, node);
-                }
-                c.g[A0][0] = sx(movenode);
             },
         );
     }
@@ -6035,19 +5390,6 @@ pub(crate) mod tests {
     fn mod_obj_v42_matches() {
         check(s11::f_00356ae0__generated, mod_obj_v42, 120, &|c, seed| {
             machine(c, seed, 0x356ae0, 1);
-            clear(c, OBJ, 0x40);
-            clear(c, CHILD, 0x100);
-            c.g[A0][0] = sx(OBJ);
-            let block = if seed % 3 == 0 { 0 } else { CHILD };
-            c.bus.write32(OBJ + 0x1c, block);
-        });
-    }
-
-    #[test]
-    fn mod_obj_v36_matches() {
-        check(s11::f_00356b08__generated, mod_obj_v36, 120, &|c, seed| {
-            machine(c, seed, 0x356b08, 1);
-            c.g[A1][0] = 0;
             clear(c, OBJ, 0x40);
             clear(c, CHILD, 0x100);
             c.g[A0][0] = sx(OBJ);
@@ -6524,37 +5866,6 @@ pub(crate) mod tests {
                     c.bus.write32(DATA + 4 * i, v);
                     c.bus.write32(p_3 + 4, 0);
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn mod_obj_v28_matches() {
-        check(
-            ee::s11::f_003560c0__generated,
-            mod_obj_v28,
-            30,
-            &|c, seed| {
-                fakes::machine(c, seed, 0x3560c0, 0);
-                globals(c);
-                c.g[A0][0] = OBJ_3 as u64;
-                if seed % 3 == 0 {
-                    w_3(c, OBJ_3 + 0x1c, 0);
-                } else {
-                    w_3(c, OBJ_3 + 0x1c, OBJ2);
-                    w_3(c, OBJ2, OBJ3);
-                    w_3(c, OBJ3, VT);
-                    slot_4(
-                        c,
-                        VT,
-                        0xb8,
-                        0,
-                        if seed % 2 == 0 { ONE_STUB } else { ZERO_STUB },
-                    );
-                }
-                w_3(c, OBJ_3 + 0xc, OBJ4);
-                w_3(c, OBJ4, VT + 0x100);
-                slot_4(c, VT + 0x100, 0xd8, 0, fakes::FAKE);
             },
         );
     }
@@ -7125,50 +6436,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `ModObj_v25`: no handle, a handle to no object, or an object whose
-    /// first method answers a matrix (a fake) or 0 (the real leaf
-    /// 0x1406c0), then the fallback method (a fake or the leaf); fakes
-    /// unwind at either call.
-    #[test]
-    fn mod_obj_v25_matches() {
-        const RETURN_ZERO_LEAF: u32 = 0x0014_06c0;
-        crate::difftest::fakes::covered(
-            ssx3_ee::s11::f_00356128__generated,
-            mod_obj_v25,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0035_6128, 2);
-                c.pc = 0x0035_6128;
-                let (this, handle, obj) = (DATA + 0x20_0000, DATA + 0x20_0100, DATA + 0x20_0200);
-                c.bus.write32(this + MODOBJ_DEFAULT, r.next_u32());
-                let vt = crate::difftest::fakes::vtable(
-                    c,
-                    &mut r,
-                    &[MODOBJ_VT_PRIMARY, MODOBJ_VT_FALLBACK],
-                );
-                match seed % 4 {
-                    0 => c.bus.write32(this + MODOBJ_HANDLE, 0),
-                    1 => {
-                        c.bus.write32(this + MODOBJ_HANDLE, handle);
-                        c.bus.write32(handle, 0);
-                    }
-                    _ => {
-                        c.bus.write32(this + MODOBJ_HANDLE, handle);
-                        c.bus.write32(handle, obj);
-                        c.bus.write32(obj, vt);
-                        if seed % 8 >= 4 {
-                            c.bus.write32(vt + MODOBJ_VT_PRIMARY + 4, RETURN_ZERO_LEAF);
-                        }
-                        if seed % 16 >= 8 {
-                            c.bus.write32(vt + MODOBJ_VT_FALLBACK + 4, RETURN_ZERO_LEAF);
-                        }
-                    }
-                }
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
     /// MultiParticleMan_Update: any mix of empty and present slots; present
     /// systems have a null or zeroed particle system (Emitter_Update's short exit).
     #[test]
@@ -7191,40 +6458,6 @@ pub(crate) mod tests {
                     let sys = DATA + 0x8000 + 0x400 * k;
                     oc258_w32(c, p + 0x10, if (seed + k) % 2 == 0 { 0 } else { sys });
                     oc258_w32(c, sys, 0);
-                }
-            },
-        );
-    }
-
-    /// ModObj_v38: no block, a block without a node, or a node whose slot
-    /// 0xa0 is a fake method (which may unwind).
-    #[test]
-    fn mod_obj_v38_matches() {
-        use crate::difftest::fakes::{covered, machine, vtable};
-        use crate::difftest::DATA;
-        covered(
-            ee::s11::f_00356a28__generated,
-            mod_obj_v38,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0035_6a28, 1);
-                c.pc = 0x0035_6a28;
-                let this = DATA + 0x100;
-                let block = DATA + 0x200;
-                let node = DATA + 0x300;
-                c.g[A0][0] = sx(this);
-                match seed % 4 {
-                    0 => c.bus.write32(this + MODOBJ_V38_BLOCK, 0),
-                    1 => {
-                        c.bus.write32(this + MODOBJ_V38_BLOCK, block);
-                        c.bus.write32(block, 0);
-                    }
-                    _ => {
-                        c.bus.write32(this + MODOBJ_V38_BLOCK, block);
-                        c.bus.write32(block, node);
-                        let vt = vtable(c, &mut r, &[MODOBJ_V38_SLOT]);
-                        c.bus.write32(node, vt);
-                    }
                 }
             },
         );
@@ -7397,68 +6630,6 @@ pub(crate) mod tests {
                 c.bus.write32(stream, vt);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(stream);
-            },
-        );
-    }
-
-    /// ModObj_dtor: no modifier block, or an empty one (no implementation,
-    /// so the real ModObj_v49 does nothing) allocated from a dlmalloc arena
-    /// and freed by the real ModifierBlock_dtor; the real WorldObj_dtor runs
-    /// on the fixture of `world_obj_dtor_matches` (flags without the delete
-    /// bit). The mutex syscalls are fakes; some unwind.
-    #[test]
-    fn mod_obj_dtor_matches() {
-        use crate::difftest::fakes::{machine, LOG_COUNT, LOG_UNWIND_AT};
-        use crate::difftest::{check, fill, DATA, GAME_GP};
-        use crate::game::bx::cubicspline::tests::oc238_run;
-        check(
-            ee::s11::f_003553c0__generated,
-            mod_obj_dtor,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x35_53c0, 0);
-                let obj = DATA + 0x1000;
-                let inst = DATA + 0x1100;
-                fill(c, &mut r, obj, 8);
-                c.bus.write16(obj + 0x10, (r.next_u32() % 8) as u16);
-                if seed % 3 == 0 {
-                    c.bus.write32(obj + 4, 0);
-                } else {
-                    c.bus.write32(obj + 4, DATA + 0x1200);
-                    c.bus
-                        .write32(obj + 8, if seed % 3 == 1 { 0 } else { DATA + 0x1300 });
-                }
-                c.bus
-                    .write32(obj + 0x18, if seed % 7 == 0 { 0 } else { inst });
-                c.bus.write32(inst + 0x8, r.next_u32());
-                c.bus
-                    .write32(inst + 0xc, if seed % 2 == 0 { obj } else { r.next_u32() });
-                let block = if seed % 4 == 0 {
-                    0
-                } else {
-                    // The game heap over test memory, pools off.
-                    c.bus.write32(GAME_GP + 0xdd8, 0);
-                    oc238_run(
-                        c,
-                        0x0031_ff60,
-                        ee::s10::f_0031ff60,
-                        &[0x004f_f250, (DATA + 0x40000) as u64, 0x40000],
-                    );
-                    let b = oc238_run(c, 0x0031_9e48, ee::s10::f_00319e48, &[0x40, 0]) as u32;
-                    for i in 0..0x10 {
-                        c.bus.write32(b + 4 * i, 0);
-                    }
-                    b
-                };
-                c.bus.write32(obj + MOD_OBJ_BLOCK, block);
-                // Unwind at one of the next calls (the setup made some).
-                if seed % 3 == 1 {
-                    let n = c.bus.read32(LOG_COUNT);
-                    c.bus.write32(LOG_UNWIND_AT, n + r.next_u32() % 6);
-                }
-                c.pc = 0x0035_53c0;
-                c.g[A0][0] = sx(obj);
-                c.g[A1][0] = (r.next_u32() & !1) as u64;
             },
         );
     }
@@ -8082,7 +7253,6 @@ pub(crate) mod tests {
             }
         };
     }
-    pub(crate) use oc336_fake;
 
     /// Install gated fakes in the given override slots, once per test.
     macro_rules! oc336_install {
@@ -8100,7 +7270,6 @@ pub(crate) mod tests {
             });
         }};
     }
-    pub(crate) use oc336_install;
 
     /// `PositionModifier_ctor_2`: vtable, the matrix copy through VU0 and the
     /// flag at +0x44.
@@ -8461,43 +7630,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn parent_modifier_update_transform_matches() {
-        use crate::difftest::fakes::{machine, FAKE};
-        check(
-            ee::s11::f_00357108__generated,
-            parent_modifier_update_transform,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x7108, 2);
-                c.pc = 0x0035_7108;
-                let this = DATA;
-                let inst = DATA + 0x400;
-                let obj = DATA + 0x800;
-                let vt = DATA + 0xc00;
-                fill(c, &mut r, this, 0x30);
-                oc383_floats(c, &mut r, this + PARENT_MOD_LOCAL_POS, 4, 10.0);
-                oc383_floats(c, &mut r, this + PARENT_MOD_TRANSLATION, 4, 100.0);
-                c.bus.write32(this + PARENT_MOD_INSTANCE, inst);
-                // Node -1: Instance_GetNodeMatrix takes the owner's world matrix.
-                c.bus.write32(this + PARENT_MOD_NODE, 0xffff_ffff);
-                fill(c, &mut r, inst, 0x30);
-                c.bus
-                    .write32(inst + 0xc, if seed % 7 == 3 { 0 } else { obj });
-                c.bus.write32(inst + 0x80, DATA + 0x1000);
-                c.bus.write32(obj + 0xc, vt);
-                oc383_vtable(c, &mut r, vt, &[0xd0, 0xe8, 0xc0]);
-                if seed % 2 == 0 {
-                    // "Has a node": a real leaf returning 0.
-                    c.bus.write32(vt + 0xd4, 0x0014_06c0);
-                } else {
-                    c.bus.write32(vt + 0xd4, FAKE);
-                }
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
-    #[test]
     fn mod_obj_v05_matches() {
         use crate::difftest::fakes::machine;
         check(
@@ -8788,39 +7920,6 @@ pub(crate) mod tests {
                 c.g[A1][0] = sx(o);
                 c.g[RA][0] = SENTINEL as u64;
                 c.pc = 0x0035_7798;
-            },
-        );
-    }
-
-    use crate::difftest::SP as TEST_SP;
-
-    pub(crate) use crate::game::object::flexrailnode::tests::FIX;
-
-    pub(crate) use crate::game::object::flexrailnode::tests::oc687_gate;
-    pub(crate) use crate::game::object::flexrailnode::tests::oc687_install_fakes;
-
-    pub(crate) use crate::game::object::animnode::tests::oc687_flag;
-    pub(crate) use crate::game::object::animnode::tests::oc687_stream;
-
-    /// `ModObj_ctor_2`: the block word read last (zero: no block, else the
-    /// block is created and loaded: `ModifierBlock_Load` runs for real on a
-    /// zero header).
-    #[test]
-    fn mod_obj_ctor_2_matches() {
-        oc687_install_fakes();
-        fakes::covered(
-            ee::s11::f_003552d8__generated,
-            mod_obj_ctor_2_3,
-            200,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x35_52d8, 8);
-                oc687_gate(c);
-                c.pc = 0x0035_52d8;
-                let (me, st) = (FIX, FIX + 0x1000);
-                oc687_stream(c, &mut r, st);
-                oc687_flag(c, &mut r, TEST_SP - 0x40, seed % 3 != 0);
-                c.g[A0][0] = me as u64;
-                c.g[A2][0] = st as u64;
             },
         );
     }

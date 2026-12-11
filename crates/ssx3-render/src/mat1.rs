@@ -150,22 +150,23 @@ struct V2 {
     b_offset: u16,
 }
 
-/// The vertex order of `strips` two-row strips of an n-wide grid from
-/// `pos`/`uv`: row k, row k+1 alternating, rows advancing by n.
-fn grid_strips(n: u16, strips: u16, pos: u16, uv: u16) -> Vec<Vec<Vertex>> {
-    (0..strips)
-        .map(|s| {
-            (0..2 * n)
-                .map(|i| {
-                    let off = (s + i % 2) * n + i / 2;
-                    Vertex {
-                        pos: pos.wrapping_add(off),
-                        uv: uv.wrapping_add(off),
-                    }
-                })
-                .collect()
-        })
-        .collect()
+/// The vertex order of two-row strip `s` of an n-wide grid from
+/// `pos`/`uv`: row s, row s+1 alternating.
+fn grid_strip(n: u16, s: u16, pos: u16, uv: u16) -> impl Iterator<Item = Vertex> {
+    (0..2 * n).map(move |i| {
+        let off = (s + i % 2) * n + i / 2;
+        Vertex {
+            pos: pos.wrapping_add(off),
+            uv: uv.wrapping_add(off),
+        }
+    })
+}
+
+/// Room for a draw's strips ([`gpu::Strips`]): two packets of `a` and `b`
+/// strips of the grid's rows.
+fn grid_strips_room(n: u16, a: u16, b: u16) -> gpu::Strips {
+    let strips = a as usize + b as usize;
+    gpu::Strips::with_capacity(2, strips, 2 * n as usize * strips)
 }
 
 /// The return address a `BAL vi15` at `pc` leaves in vi15 (code address / 8).
@@ -360,11 +361,16 @@ fn draw(
         m.st_mask(PACKET_B, m.ld(STRIP_TAG_CTX1), 0b0111);
     }
     if let Some(out) = gpu {
-        let mut strips = gpu::Strips::default();
+        let mut strips = grid_strips_room(g.n, s.a, s.b);
         for (packet, count, off) in [(PACKET_A, s.a, 0), (PACKET_B, s.b, s.b_offset)] {
             strips.packet(packet);
-            for strip in grid_strips(g.n, count, pos.wrapping_add(off), uv.wrapping_add(off)) {
-                strips.strip(&strip);
+            for k in 0..count {
+                strips.strip_from(grid_strip(
+                    g.n,
+                    k,
+                    pos.wrapping_add(off),
+                    uv.wrapping_add(off),
+                ));
             }
         }
         let colour = m.ld(COLOUR);
@@ -376,7 +382,15 @@ fn draw(
     let mut clip = ClipFlags::default();
     for (packet, strips, off) in [(PACKET_A, s.a, 0), (PACKET_B, s.b, s.b_offset)] {
         let mut out = packet + 1;
-        for strip in grid_strips(g.n, strips, pos.wrapping_add(off), uv.wrapping_add(off)) {
+        let mut strip = Vec::with_capacity(2 * g.n as usize);
+        for k in 0..strips {
+            strip.clear();
+            strip.extend(grid_strip(
+                g.n,
+                k,
+                pos.wrapping_add(off),
+                uv.wrapping_add(off),
+            ));
             emit_strip(m, &r, &mut clip, &strip, &mut out, colour, &|_| None, kick);
         }
         kick(&m.gif_packet(packet));
@@ -400,12 +414,12 @@ fn pass2_st(
     if let Some(out) = gpu {
         // The draw's strips with the UV2 of each vertex (as the rewrite
         // walks them: `gpu_ok` checked it covers the strips).
-        let mut strips = gpu::Strips::default();
+        let mut strips = grid_strips_room(n, s.a, s.b);
         for (packet, count, off) in [(PACKET_A, s.a, 0), (PACKET_B, s.b, s.b_offset)] {
             strips.packet(packet);
             let a = top.wrapping_add(off).wrapping_add(UV2);
-            for strip in grid_strips(n, count, 0, a) {
-                strips.strip(&strip);
+            for k in 0..count {
+                strips.strip_from(grid_strip(n, k, 0, a));
             }
         }
         gpu::rewrite_st(m, &strips, out);

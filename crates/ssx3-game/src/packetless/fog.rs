@@ -206,7 +206,7 @@ fn clut_upload(c: &mut Cpu, clut: u32, tbp: u32, gif: &mut Vec<u128>) {
     gif.push(qw(0x10_0000_0010, 0x52));
     gif.push(qw(0, 0x53));
     gif.push(qw(0x0800_0000_0000_0040, 0));
-    gif.extend(qwords(c, clut, 0x40));
+    extend_qwords(gif, c, clut, 0x40);
     gif.push(qw(0x1000_0000_0000_0001, 0xe));
     gif.push(qw(0, 0x3f));
 }

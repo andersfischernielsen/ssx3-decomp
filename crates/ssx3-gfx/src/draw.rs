@@ -242,7 +242,24 @@ fn compare(test: u64) -> wgpu::CompareFunction {
 /// doubled (Cd + Cd), the stored alpha separately.
 /// (The terrain's lightmap pass, which is such a blend, is drawn with its
 /// base layer instead where `layers::pairs` finds the two.)
-pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32) -> Vec<Plan> {
+pub fn plans(
+    st: &DrawState,
+    size: (u32, u32),
+    rt_psm: Option<u32>,
+    as_max: f32,
+) -> impl Iterator<Item = Plan> {
+    let alpha = st.ctx.alpha;
+    let half =
+        st.prim & (1 << 6) != 0 && (alpha >> 4) & 3 == 0 && (alpha >> 6) & 3 == 2 && as_max > 128.0;
+    plans_unsplit(st, size, rt_psm)
+        .into_iter()
+        .flatten()
+        .flat_map(move |p| split(p, half).into_iter().flatten())
+}
+
+/// The draws of one of a batch's unsplit draws ([`plans`]): `half` for a
+/// blend drawn at half strength and doubled.
+fn split(p: Plan, half: bool) -> [Option<Plan>; 3] {
     use wgpu::BlendFactor as F;
     let reads_as = |k: &PipeKey| {
         k.blend.is_some_and(|(s, d, _)| {
@@ -251,15 +268,11 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
                 .any(|f| matches!(f, F::SrcAlpha | F::OneMinusSrcAlpha))
         })
     };
-    let alpha = st.ctx.alpha;
-    let half =
-        st.prim & (1 << 6) != 0 && (alpha >> 4) & 3 == 0 && (alpha >> 6) & 3 == 2 && as_max > 128.0;
-    let mut out = Vec::new();
-    for p in plans_unsplit(st, size, rt_psm) {
-        if half && p.key.blend.is_some() && p.key.write & 7 != 0 {
-            let last_z = p.key.depth_write;
-            let alpha_too = p.key.write & 8 != 0;
-            out.push(Plan {
+    if half && p.key.blend.is_some() && p.key.write & 7 != 0 {
+        let last_z = p.key.depth_write;
+        let alpha_too = p.key.write & 8 != 0;
+        return [
+            Some(Plan {
                 key: PipeKey {
                     depth_write: false,
                     write: p.key.write & 7,
@@ -270,8 +283,8 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
                     ..p.u
                 },
                 constant: p.constant,
-            });
-            out.push(Plan {
+            }),
+            Some(Plan {
                 key: PipeKey {
                     blend: Some((F::Dst, F::One, wgpu::BlendOperation::Add)),
                     depth_write: last_z && !alpha_too,
@@ -286,27 +299,25 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
                     ..p.u
                 },
                 constant: p.constant,
-            });
-            if alpha_too {
-                out.push(Plan {
-                    key: PipeKey {
-                        blend: None,
-                        write: 8,
-                        ..p.key
-                    },
-                    u: p.u,
-                    constant: p.constant,
-                });
-            }
-            continue;
-        }
-        if p.u.flags & 8 == 0 || p.key.write & 8 == 0 || p.key.write & 7 == 0 || !reads_as(&p.key) {
-            out.push(p);
-            continue;
-        }
-        // Colour with the true As (no depth write, so the alpha draw still
-        // passes the same depth test), then the stored alpha.
-        out.push(Plan {
+            }),
+            alpha_too.then_some(Plan {
+                key: PipeKey {
+                    blend: None,
+                    write: 8,
+                    ..p.key
+                },
+                u: p.u,
+                constant: p.constant,
+            }),
+        ];
+    }
+    if p.u.flags & 8 == 0 || p.key.write & 8 == 0 || p.key.write & 7 == 0 || !reads_as(&p.key) {
+        return [Some(p), None, None];
+    }
+    // Colour with the true As (no depth write, so the alpha draw still
+    // passes the same depth test), then the stored alpha.
+    [
+        Some(Plan {
             key: PipeKey {
                 depth_write: false,
                 write: p.key.write & 7,
@@ -317,8 +328,8 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
                 ..p.u
             },
             constant: p.constant,
-        });
-        out.push(Plan {
+        }),
+        Some(Plan {
             key: PipeKey {
                 blend: None,
                 write: 8,
@@ -326,12 +337,13 @@ pub fn plans(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>, as_max: f32)
             },
             u: p.u,
             constant: p.constant,
-        });
-    }
-    out
+        }),
+        None,
+    ]
 }
 
-fn plans_unsplit(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>) -> Vec<Plan> {
+/// A batch's draws before [`split`]: one, or two for an alpha test.
+fn plans_unsplit(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>) -> [Option<Plan>; 2] {
     let c = &st.ctx;
     let abe = st.prim & (1 << 6) != 0;
     let (bl, src_mode, cs_a, cs_b, c_kind) = if abe {
@@ -391,18 +403,20 @@ fn plans_unsplit(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>) -> Vec<P
     let atst = (c.test >> 1) & 7;
     let afail = (c.test >> 12) & 3;
     if !ate || atst == 1 {
-        return vec![Plan {
-            key: base,
-            u,
-            constant: fix,
-        }];
+        return [
+            Some(Plan {
+                key: base,
+                u,
+                constant: fix,
+            }),
+            None,
+        ];
     }
-    let mut out = Vec::new();
-    out.push(Plan {
+    let pass = Plan {
         key: base,
         u: BatchU { side: 1, ..u },
         constant: fix,
-    });
+    };
     let fail = match afail {
         0 => None,
         1 => Some(PipeKey {
@@ -416,14 +430,14 @@ fn plans_unsplit(st: &DrawState, size: (u32, u32), rt_psm: Option<u32>) -> Vec<P
             ..base
         }),
     };
-    if let Some(k) = fail {
-        out.push(Plan {
-            key: k,
+    [
+        Some(pass),
+        fail.map(|key| Plan {
+            key,
             u: BatchU { side: 2, ..u },
             constant: fix,
-        });
-    }
-    out
+        }),
+    ]
 }
 
 /// The GPU-vertex shader module: the GS stages (draw.wgsl), the shared
@@ -538,6 +552,10 @@ pub struct Pipelines {
     prewarm_rx: Option<std::sync::mpsc::Receiver<(Prewarm, wgpu::RenderPipeline)>>,
     /// Sent to the prewarm thread and not back yet.
     prewarming: ssx3_core::hash::HashSet<Prewarm>,
+    /// Prewarmed pipelines whose keys no draw has asked for since a renderer
+    /// change, until one does ([`Pipelines::claim`]): that is what keeps a
+    /// key in the file, so one this renderer never draws with leaves it.
+    carried: HashMap<Prewarm, wgpu::RenderPipeline>,
     /// Keyed pipelines a draw needed before they were made ([`Pipelines::keyed_ready`]).
     keyed: Option<Keyed>,
     /// Starts of that thread left: each one, failed or not, spends one; a
@@ -857,6 +875,7 @@ impl Pipelines {
             gpu_cache: HashMap::default(),
             prewarm_rx: None,
             prewarming: Default::default(),
+            carried: HashMap::default(),
             keyed: None,
             keyed_starts: KEYED_STARTS,
             key_store: writer.and_then(|w| persist::KeyStore::open(w, fresh)),
@@ -868,18 +887,25 @@ impl Pipelines {
         }
     }
 
-    /// Compile descriptors recorded on earlier runs while boot proceeds.
-    /// Draws still create a pipeline on demand if the worker has not finished it.
-    /// Keyed ones too, after the generic ones (a draw takes the generic
-    /// pipeline until its keyed one is made), unless `SSX3_GFX_KEYED=0`.
+    /// Compile descriptors recorded on earlier runs, on a background worker
+    /// while boot proceeds. Draws still create a pipeline on demand if the
+    /// worker has not finished it. Keyed ones too, after the generic ones (a
+    /// draw takes the generic pipeline until its keyed one is made), unless
+    /// `SSX3_GFX_KEYED=0`.
+    ///
+    /// The keys of a stale file (another renderer's) are the exception: the
+    /// generic ones, and each keyed variant's generic fallback, compile
+    /// synchronously during setup, and only the variants use the worker.
+    /// What is made from them waits in `carried` for a draw to ask for it.
     pub fn prewarm_recorded(&mut self, dev: &wgpu::Device) {
         // Setup ends here with nothing to prewarm, else when the worker does.
         let mark = self.start.take();
         let no_keyed = crate::debug::get().no_keyed;
-        let mut keys: Vec<Prewarm> = self
+        let (keys, stale) = self
             .key_store
             .as_ref()
-            .map_or_else(Vec::new, persist::KeyStore::keys)
+            .map_or_else(Default::default, |s| (s.keys(), s.stale()));
+        let mut keys: Vec<Prewarm> = keys
             .into_iter()
             .filter(|k| !no_keyed || k.frag_key().is_none())
             .collect();
@@ -887,10 +913,35 @@ impl Pipelines {
         if keys.is_empty() {
             return;
         }
+        let maker = self.maker(dev);
+        if stale {
+            // Compile the generic set now, during setup, instead of racing
+            // the first ride frames on the render thread. Keyed variants
+            // keep their generic fallback and compile on the background
+            // thread (below), as on a miss.
+            let (mut generic, keyed): (Vec<Prewarm>, Vec<Prewarm>) =
+                keys.into_iter().partition(|k| k.frag_key().is_none());
+            // Each keyed variant's generic fallback is compiled here too.
+            for key in keyed.iter().map(|k| k.generic()) {
+                if !generic.contains(&key) {
+                    generic.push(key);
+                }
+            }
+            for key in generic {
+                let pipe = maker.make(key);
+                self.carried.insert(key, pipe);
+            }
+            if let Some(store) = &mut self.driver_cache {
+                store.mark_dirty();
+            }
+            if keyed.is_empty() {
+                return;
+            }
+            keys = keyed;
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         self.prewarm_rx = Some(rx);
         self.prewarming = keys.iter().copied().collect();
-        let maker = self.maker(dev);
         // If the thread cannot start, draws create their pipelines on demand.
         let spawned = std::thread::Builder::new()
             .name("pipeline-prewarm".into())
@@ -952,6 +1003,19 @@ impl Pipelines {
         }
     }
 
+    /// A draw's first use of a pipeline that waited in `carried`: moves it
+    /// to its cache and records that its key was asked for.
+    fn claim(&mut self, key: Prewarm) -> bool {
+        let Some(pipe) = self.carried.remove(&key) else {
+            return false;
+        };
+        self.insert(key, pipe);
+        if let Some(store) = &mut self.key_store {
+            store.record(key);
+        }
+        true
+    }
+
     /// Whether keyed pipeline `key` can draw now. If not, it is made on a
     /// thread of its own (the render thread never waits for a keyed
     /// compile) and recorded for the next start: its draws take the generic
@@ -962,7 +1026,7 @@ impl Pipelines {
         }
         self.drain_prewarm();
         self.drain_keyed();
-        if self.has(key) {
+        if self.has(key) || self.claim(key) {
             return true;
         }
         if self.prewarming.contains(&key) {
@@ -1015,7 +1079,11 @@ impl Pipelines {
 
     /// A pipeline the worker had not finished: record it for the next start,
     /// and note that the driver may have compiled something worth keeping.
+    /// (One waiting in `carried` is there already: [`Pipelines::claim`].)
     fn note_new(&mut self, key: Prewarm) {
+        if self.claim(key) {
+            return;
+        }
         if let Some(store) = &mut self.key_store {
             store.record(key);
         }
@@ -1030,7 +1098,12 @@ impl Pipelines {
             match rx.try_recv() {
                 Ok((key, pipe)) => {
                     self.prewarming.remove(&key);
-                    self.insert(key, pipe);
+                    let store = self.key_store.as_ref();
+                    if store.is_some_and(|s| s.unasked(key)) {
+                        self.carried.insert(key, pipe);
+                    } else {
+                        self.insert(key, pipe);
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -1205,6 +1278,17 @@ impl Prewarm {
         match self {
             Prewarm::Gpu(.., fk) | Prewarm::Cpu(_, fk) | Prewarm::Layers(_, fk) => fk,
             Prewarm::Shadow(_) => None,
+        }
+    }
+
+    /// The same pipeline without its fragment key: the fallback a keyed
+    /// draw uses until its variant is ready.
+    fn generic(self) -> Prewarm {
+        match self {
+            Prewarm::Gpu(k, p, lit, _) => Prewarm::Gpu(k, p, lit, None),
+            Prewarm::Cpu(k, _) => Prewarm::Cpu(k, None),
+            Prewarm::Layers(k, _) => Prewarm::Layers(k, None),
+            Prewarm::Shadow(p) => Prewarm::Shadow(p),
         }
     }
 }
@@ -1605,7 +1689,7 @@ mod tests {
 
     #[test]
     fn blend_reads_source_alpha() {
-        let p = plans(&blended(0, 0), (512, 448), None, 128.0);
+        let p: Vec<Plan> = plans(&blended(0, 0), (512, 448), None, 128.0).collect();
         assert_eq!(p.len(), 1);
         assert_eq!(
             p[0].key.blend,
@@ -1622,7 +1706,7 @@ mod tests {
     fn fba_does_not_change_the_blend_factor() {
         // The GS blends with As and stores As | 0x80: colour with the true
         // As first (FBA off, no depth write), then the stored alpha alone.
-        let p = plans(&blended(1, 0), (512, 448), None, 128.0);
+        let p: Vec<Plan> = plans(&blended(1, 0), (512, 448), None, 128.0).collect();
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].key.write, 7);
         assert_eq!(p[0].u.flags & 8, 0);
@@ -1640,7 +1724,7 @@ mod tests {
         // then Cd + Cd; the depth write on the last draw.
         let mut st = blended(0, 0xff00_0000);
         st.ctx.alpha = 0x81;
-        let p = plans(&st, (512, 448), None, 212.0);
+        let p: Vec<Plan> = plans(&st, (512, 448), None, 212.0).collect();
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].u.flags & 512, 512);
         assert!(!p[0].key.depth_write);
@@ -1655,10 +1739,10 @@ mod tests {
         assert_eq!((p[1].u.src_mode, p[1].u.c_kind, p[1].u.fix), (2, 2, 1.0));
         assert!(p[1].key.depth_write);
         // As never above 1.0: one draw.
-        assert_eq!(plans(&st, (512, 448), None, 128.0).len(), 1);
+        assert_eq!(plans(&st, (512, 448), None, 128.0).count(), 1);
         // With a D term (Cs·As + Cd) halving would be wrong: one draw.
         st.ctx.alpha = 0x48;
-        assert_eq!(plans(&st, (512, 448), None, 212.0).len(), 1);
+        assert_eq!(plans(&st, (512, 448), None, 212.0).count(), 1);
     }
 
     /// The terrain layers' module and pipeline, with the depth from the
@@ -1811,10 +1895,116 @@ mod tests {
         }
     }
 
+    /// A stale generic key is made before prewarm returns, with no
+    /// background receiver left behind, and counts as asked for only once a
+    /// draw asks for it.
+    #[test]
+    fn stale_generic_key_is_ready_without_background_work() {
+        let (dev, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::empty(),
+            ..Default::default()
+        });
+        let dir = std::env::temp_dir().join(format!("ssx3-sync-prewarm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keys.bin");
+        let writer = || std::sync::Arc::new(persist::Writer::start().unwrap());
+        let key = Prewarm::Gpu(
+            PipeKey {
+                blend: None,
+                depth: wgpu::CompareFunction::GreaterEqual,
+                depth_write: true,
+                write: 15,
+            },
+            ssx3_render::gpu::Program::Mat5Snow,
+            0,
+            None,
+        );
+        let mut store = persist::KeyStore::at(path.clone(), 9, writer(), true);
+        store.record(key);
+        drop(store);
+        let mut pipes = Pipelines::new(&dev);
+        pipes.key_store = Some(persist::KeyStore::at(path.clone(), 10, writer(), false));
+        pipes.prewarm_recorded(&dev);
+        let Prewarm::Gpu(k, p, lit, _) = key else {
+            unreachable!()
+        };
+        assert!(pipes.carried.contains_key(&key));
+        assert!(pipes.prewarm_rx.is_none());
+        assert!(pipes.key_store.as_ref().unwrap().unasked(key));
+        assert_eq!(pipes.get_gpu(&dev, k, p, lit, None), None);
+        assert!(pipes.gpu_cache.contains_key(&(k, p, lit, None)) && pipes.carried.is_empty());
+        assert!(!pipes.key_store.as_ref().unwrap().unasked(key));
+        // (The stale file's rewrite is on the writer thread: wait for it.)
+        drop(pipes);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    /// A stale keyed variant goes through the background thread: its generic
+    /// fallback pipeline is made before prewarm returns. Each counts as
+    /// asked for only once a draw asks for it.
+    #[test]
+    fn keyed_stale_key_uses_the_background_thread() {
+        let (dev, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::empty(),
+            ..Default::default()
+        });
+        let dir = std::env::temp_dir().join(format!("ssx3-keyed-prewarm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keys.bin");
+        let writer = || std::sync::Arc::new(persist::Writer::start().unwrap());
+        let key = Prewarm::Gpu(
+            PipeKey {
+                blend: Some((
+                    wgpu::BlendFactor::One,
+                    wgpu::BlendFactor::DstAlpha,
+                    wgpu::BlendOperation::Add,
+                )),
+                depth: wgpu::CompareFunction::GreaterEqual,
+                depth_write: true,
+                write: 15,
+            },
+            ssx3_render::gpu::Program::Mat5Snow,
+            0,
+            Some(FragKey {
+                flags: 1,
+                tfx: 1,
+                atst: 6,
+                side: 0,
+                src_mode: 0,
+                c_kind: 0,
+            }),
+        );
+        let mut store = persist::KeyStore::at(path.clone(), 9, writer(), true);
+        store.record(key);
+        drop(store);
+        let mut pipes = Pipelines::new(&dev);
+        pipes.key_store = Some(persist::KeyStore::at(path.clone(), 10, writer(), false));
+        pipes.prewarm_recorded(&dev);
+        // Generic fallback made now:
+        assert!(pipes.carried.contains_key(&key.generic()));
+        // Keyed work went to the background thread:
+        assert!(pipes.prewarm_rx.is_some());
+        // What it makes waits to be asked for too (the fallback never is here).
+        while pipes.prewarm_rx.is_some() {
+            pipes.drain_prewarm();
+            std::thread::yield_now();
+        }
+        assert!(pipes.carried.contains_key(&key) && !pipes.has(key));
+        assert!(pipes.key_store.as_ref().unwrap().unasked(key));
+        assert!(pipes.keyed_ready(&dev, key));
+        assert!(!pipes.key_store.as_ref().unwrap().unasked(key));
+        assert_eq!(pipes.key_store.as_ref().unwrap().keys(), vec![key]);
+        // (The stale file's rewrite is on the writer thread: wait for it.)
+        drop(pipes);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
     #[test]
     fn fba_alone_needs_no_split() {
         // Alpha masked off (FBMSK 0xff000000): one colour draw.
-        let p = plans(&blended(1, 0xff00_0000), (512, 448), None, 128.0);
+        let p: Vec<Plan> = plans(&blended(1, 0xff00_0000), (512, 448), None, 128.0).collect();
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].key.write, 7);
     }

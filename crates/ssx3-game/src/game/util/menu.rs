@@ -204,14 +204,6 @@ pub(crate) fn gp_5(c: &Cpu, off: i32) -> u32 {
 // ---------------------------------------------------------------------------
 // WScriptMan_TryRunKillScript (0x2d19e8)
 
-/// The script manager pointer global (`D_004A3DD8`), at `gp + 0xce8`.
-#[cfg(test)]
-pub(crate) const WSCRIPT_MANAGER_GP: u32 = 0xce8;
-
-/// `WScriptMan_HasKillScript` (0x30a598, cross-shard).
-#[cfg(test)]
-pub(crate) const WSCRIPT_HAS_KILL_SCRIPT: u32 = 0x0030_a598;
-
 // ---------------------------------------------------------------------------
 // 0x002d1bf0 World_AddFocusObject
 
