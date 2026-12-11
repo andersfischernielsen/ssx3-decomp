@@ -40471,30 +40471,6 @@ pub(crate) mod callee {
         f: ee::s15::_malloc_r,
     };
 
-    /// `double _strtod_r(reent*, const char*, char**)`.
-    pub const STRTOD_R: Callee = Callee {
-        addr: 0x0041_98d8,
-        f: ee::s15::_strtod_r,
-    };
-
-    /// `char *fcvtbuf(double, int, int*, int*)` (0x4218d8).
-    pub const FCVTBUF: Callee = Callee {
-        addr: 0x0042_18d8,
-        f: ee::s15::fcvtbuf,
-    };
-
-    /// `char *ecvtbuf(double, int, int*, int*)` (0x421a50).
-    pub const ECVTBUF: Callee = Callee {
-        addr: 0x0042_1a50,
-        f: ee::s15::ecvtbuf,
-    };
-
-    /// `char *_gcvt(double, int, char*)` (0x421b98).
-    pub const GCVT: Callee = Callee {
-        addr: 0x0042_1b98,
-        f: ee::s15::_gcvt,
-    };
-
     /// `float __extendsfdf2(double)` (gcc soft-float; generated).
     pub const EXTENDSFDF2: Callee = Callee {
         addr: 0x0041_3af8,
@@ -40513,41 +40489,10 @@ pub(crate) mod callee {
         f: ee::s15::__cmpdf2,
     };
 
-    /// `int vfprintf_BufferedWrite(int fd, const char *buf, size_t len, int mode)`
-    /// (0x41b550).
-    pub const BUFFERED_WRITE: Callee = Callee {
-        addr: 0x0041_b550,
-        f: ee::s15::f_0041b550,
-    };
-
-    /// `ssize_t _write(int, const void*, size_t)` (generated).
-    pub const WRITE: Callee = Callee {
-        addr: 0x0042_4368,
-        f: ee::s15::_write,
-    };
-
     /// `void *memset(void*, int, size_t)` (0x416210).
     pub const MEMSET: Callee = Callee {
         addr: 0x0041_6210,
         f: ee::s15::memset,
-    };
-
-    /// `struct __sFileExt *__sfmoreglue(reent*, int)` (0x41ff98).
-    pub const SFMOREGLUE: Callee = Callee {
-        addr: 0x0041_ff98,
-        f: ee::s15::f_0041ff98,
-    };
-
-    /// `FILE *std(FILE *fp, int flags, int fd, reent *r)` (0x41ff40).
-    pub const STD: Callee = Callee {
-        addr: 0x0041_ff40,
-        f: ee::s15::f_0041ff40,
-    };
-
-    /// `Bigint *_Balloc(reent*, int)` (generated).
-    pub const BALLOC: Callee = Callee {
-        addr: 0x0042_0510,
-        f: ee::s15::_Balloc,
     };
 
     /// `char *_dtoa_r(reent*, double, int, int, int*, int*, char**)`
@@ -40579,12 +40524,6 @@ pub(crate) mod callee {
     pub const PRINT_E: Callee = Callee {
         addr: 0x0042_16e8,
         f: ee::s15::f_004216e8,
-    };
-
-    /// `int __mcmp(Bigint*, Bigint*)` (generated).
-    pub const MCMP: Callee = Callee {
-        addr: 0x0042_0e28,
-        f: ee::s15::__mcmp,
     };
 
     pub(crate) const HUFF_GET_BIG_ENDIAN: Callee = Callee {

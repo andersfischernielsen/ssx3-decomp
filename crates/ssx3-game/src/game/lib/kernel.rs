@@ -27,12 +27,6 @@ pub(crate) mod callee {
         f: ee::s15::f_00425638,
     };
 
-    /// Direct-call target: f_00423e50 (0x0042_3e50).
-    pub(crate) const GET_PARAM: Callee = Callee {
-        addr: 0x0042_3e50,
-        f: ee::s15::f_00423e50,
-    };
-
     /// Direct-call target: f_00424020 (0x0042_4020).
     pub(crate) const FLUSH_CACHE: Callee = Callee {
         addr: 0x0042_4020,

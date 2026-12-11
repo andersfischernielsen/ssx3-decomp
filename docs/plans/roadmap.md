@@ -176,7 +176,10 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    RAM, register-level callers of typed callees. Typed state in Rust, with the RAM layout kept
    only while a register-level reader remains. The AI cleanup removes 557 replaced bodies;
    nine remain for direct register-level callers. Rider placement keeps only pointer-taking
-   callees' ABI buffers in its adapter, not its locals.
+   callees' ABI buffers in its adapter, not its locals. The library follow-up removes 56
+   replaced bodies and their dead helpers; two memory-card helpers, `memcpy` and `strlen`
+   now use typed locals in `ssx3-game-lib`. Eleven old library bodies remain conservatively
+   rooted by cross-module or test references; the two EH fragments still need caller-chain work.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game
