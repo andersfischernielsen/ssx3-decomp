@@ -648,8 +648,6 @@ macro_rules! state_adapter {
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
 state_adapter!(lodge_init_a, lodge_init);
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 state_adapter!(detail_init_a, rider_detail_init);
 state_adapter!(detail_render_a, rider_detail_on_render);
 
@@ -673,8 +671,6 @@ fn detail_ctor_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn lodge_created_a(c: &mut Cpu) {
     let object = abi::arg64(c, 1);
     let ra = c.g[RA][0];
@@ -684,8 +680,6 @@ fn lodge_created_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn lodge_action_a(c: &mut Cpu) {
     let (this, object, message) = (abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2));
     let ra = c.g[RA][0];
@@ -695,8 +689,6 @@ fn lodge_action_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn lodge_child_a(c: &mut Cpu) {
     let (this, child, event) = (abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2));
     let ra = c.g[RA][0];
@@ -706,8 +698,6 @@ fn lodge_child_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn detail_child_a(c: &mut Cpu) {
     let (this, child, event) = (abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2));
     let ra = c.g[RA][0];
@@ -728,8 +718,6 @@ fn detail_created_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn detail_action_a(c: &mut Cpu) {
     let (this, object, message) = (abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2));
     let ra = c.g[RA][0];
@@ -739,8 +727,6 @@ fn detail_action_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn buy_attrib_ctor_a(c: &mut Cpu) {
     let (this, engine) = (abi::arg64(c, 0), abi::arg64(c, 1));
     let ra = c.g[RA][0];
@@ -785,6 +771,25 @@ ctor_adapter!(lodge_ctor_2_a, lodge_ctor_2);
 ctor_adapter!(detail_ctor_2_a, rider_detail_ctor_2);
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x001f_3840,
+        lodge_created_a,
+        "cFEStateLodge_OnWidgetCreated",
+    ),
+    (0x001f_3a38, lodge_action_a, "cFEStateLodge_OnWidgetAction"),
+    (0x001f_3cf0, lodge_child_a, "cFEStateLodge_OnChildEvent"),
+    (0x001f_4050, detail_init_a, "cFEStateLodgeRiderDetail_Init"),
+    (
+        0x001f_4108,
+        detail_child_a,
+        "cFEStateLodgeRiderDetail_OnChildEvent",
+    ),
+    (
+        0x001f_4400,
+        detail_action_a,
+        "cFEStateLodgeRiderDetail_OnWidgetAction",
+    ),
+    (0x001f_4728, buy_attrib_ctor_a, "cFEStateBuyAttrib_ctor"),
     (0x001f_3cc8, lodge_notify_a, "cFEStateLodge_OnWidgetNotify"),
     (0x001f_3ff8, detail_ctor_a, "cFEStateLodgeRiderDetail_ctor"),
     (

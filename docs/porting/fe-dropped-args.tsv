@@ -1,10 +1,10 @@
 callee	name	register	scanner	status	frontier
-0014dd58	BELibrary_GetInterface	a3	?	OPEN-INHERITED-REQUALIFICATION	Live BELibrary slot+8: 001565c8/001530e0/00156390; id-zero getter 001448d8
+0014dd58	BELibrary_GetInterface	a3	?	OPEN-INHERITED-REQUALIFICATION	n14 proves production pre/race/post query/getter NO-READ, not a return kill; n14 caller contexts close in fe-backend-args.tsv, but remaining inherited n12 caller continuations still need requalification
 001a03c0	FEModule_InitRiderPreviews	a1	?	OPEN-INHERITED-REQUALIFICATION	Unowned preview constructor 0019e3d0
 001a03c0	FEModule_InitRiderPreviews	a2	?	OPEN-INHERITED-REQUALIFICATION	Unowned preview constructor 0019e3d0
 001a0420	FEModule_DestroyRiderPreviews	a2	?	OPEN-INHERITED-REQUALIFICATION	Installed 001a04c8 preserves the lane into unowned preview unload 0019eba0
 001a0420	FEModule_DestroyRiderPreviews	a3	?	OPEN-INHERITED-REQUALIFICATION	Installed 001a04c8 preserves the lane into unowned preview unload 0019eba0
-001a16c0	FEUICustom_v05	a3	?	OPEN-INHERITED-REQUALIFICATION	Cached GetInstance can preserve the lane into BELibrary_GetInterface's unresolved live method
+001a16c0	FEUICustom_v05	a3	?	OPEN-INHERITED-REQUALIFICATION	Cached GetInstance and n14-qualified BELibrary may preserve the lane; this inherited caller's own later continuation still needs requalification, independent of the query's NO-READ proof
 001d5428	MemCardStateBase_dtor	a3	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; a downstream UIState_dtor proof does not establish this wrapper's continuation
 00202770	EventSelect_PostInput	a2	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; keyboard direction signatures do not establish its complete continuation
 00202770	EventSelect_PostInput	a3	READ	OPEN-INHERITED-REQUALIFICATION	Unowned entry; inspect actual consumption rather than inferring a kill from keyboard call arity

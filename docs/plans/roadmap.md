@@ -209,8 +209,20 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    FE-crate entries), removing all 143 replaced old bodies and their dead helpers/fixtures.
    Movie options, archive-mount results and stream/request status now have owned result APIs.
    All 168 pairs attributed to its 143 installed boundaries are qualified; this is not a
-   closure claim for the broader 500-test suite. Its 76 assigned-but-uninstalled addresses
-   remain explicit in `docs/porting/fe-held.tsv`, including proof-dependent callers.
+   closure claim for the broader 500-test suite. It left 76 assigned-but-uninstalled addresses,
+   including proof-dependent callers.
+   The larger backend/load-state batch adds 132 entries (125 FE and seven backend
+   query/getter entries; 557 cumulative FE-crate entries), including 19 earlier held callers.
+   All 676 retained strict FE tests pass. Its 158 installed-boundary pairs are
+   qualified in `docs/porting/fe-backend-args.tsv`; concrete query NO-READ proofs
+   include each promoted caller's actual continuation, not a blanket return kill.
+   Six unsupported prototypes were withdrawn after one repair round; 85 assignments
+   remain uninstalled. The cumulative held ledger has 141 unique addresses in
+   `docs/porting/fe-held.tsv`; the 26 inherited n12 proof obligations remain explicit.
+   It deletes 128 replaced bodies and 23 dead production helpers, keeping four
+   bodies for direct callers. The final pruned binary passes nine events, eight
+   scenarios, the 6000-frame replay and 17,900 saved-profile menu frames at 120 Hz,
+   with advancing race clock/course and no stall/crash; the gate is re-baselined.
    Credits activation/render, UberTrick button-icon setup and FE module rendering remain
    old until their private vector/vertex initialization is established by bounded fixtures.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances

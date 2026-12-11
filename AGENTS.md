@@ -29,6 +29,8 @@ Goal: remove PS2 semantics one cluster at a time. A **cluster** is the code that
 
 The orchestrator (you, in the main session) runs clusters: pick one, split it into writer lists, start subagent writers, verify their work, install, re-baseline, push. Writers only write code and tests; the orchestrator does every build and run.
 
+**Batch validation.** Group several writer lists and dependency clusters into a larger area batch before expensive validation. Compile and audit the completed batch together, then run the full crate tests and runtime gates once for that batch, not once per helper list. Smaller checks are for concrete blockers or failure isolation. Every installed entry still needs its passing boundary and argument proof; keep unresolved entries uninstalled. Prune before the final runtime gate where practical.
+
 ### Places and names
 
 - Cluster `N` is one more than the highest in `target/gate/native/` (`nN-*.txt`). Its working directory is `target/gate/native/nN/` (cluster list, dossiers in `ref/`, writer lists `list-nN-W.txt`, logs).

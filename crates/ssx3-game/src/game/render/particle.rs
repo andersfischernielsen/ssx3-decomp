@@ -910,11 +910,6 @@ pub(crate) mod callee {
         f: ee::s01::ChaseCameraAlgorithm_ctor,
     };
 
-    pub const CFE_STATE_CHAR_SELECT_UPDATE_ATTRIBUTE_BARS: Callee = Callee {
-        addr: 0x0018_1bd0,
-        f: ee::s02::cFEStateCharSelect_UpdateAttributeBars,
-    };
-
     pub const BXSTRING_ASSIGN_CSTR: Callee = Callee {
         addr: 0x0031_84e8,
         f: ee::s10::cBXString_assign_cstr,
@@ -949,8 +944,6 @@ pub(crate) mod callee {
     pub const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 
     pub const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-
-    pub const BENEW_PLAYER_INT_GET_CHARACTER_BY_SLOT: u32 = 0x0014_7488;
 
     pub const BENEW_RACE_INT_IS_STATION_TRACK_BY_INDEX: u32 = 0x0014_4cc0;
 

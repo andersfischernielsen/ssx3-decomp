@@ -519,11 +519,6 @@ pub(crate) mod callee {
         f: ee::s07::ScriptEngine_ListStop,
     };
 
-    pub const SCRIPT_ENGINE_LIST_START: Callee = Callee {
-        addr: 0x0027_8f68,
-        f: ee::s07::ScriptEngine_ListStart,
-    };
-
     pub const SSX_AUDIO_SYSTEM_GET_INSTANCE_2: Callee = Callee {
         addr: 0x0028_b180,
         f: ee::s07::SSXAudioSystem_GetInstance,
@@ -622,11 +617,6 @@ pub(crate) mod callee {
     pub const UI_LIST_NODE_DTOR_BODY: Callee = Callee {
         addr: 0x003a_4868,
         f: ee::s13::UIListNode_dtorBody,
-    };
-
-    pub const C_FE_STATE_BRAGGING_RIGHTS_INIT_PLAYER_ROWS: Callee = Callee {
-        addr: 0x0019_26f0,
-        f: ee::s02::cFEStateBraggingRights_InitPlayerRows,
     };
 
     // Cross-shard calls the generator emitted as `call_indirect` (direct

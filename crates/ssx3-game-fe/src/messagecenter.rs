@@ -751,7 +751,6 @@ macro_rules! flow_adapter {
     };
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 flow_adapter!(child_adapter, |c: &mut Cpu| {
     let (this, child, event) = (abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2));
     on_child_event(c, this, child, event)
@@ -769,7 +768,6 @@ flow_adapter!(slots_adapter, |c: &mut Cpu| {
     let this = abi::arg64(c, 0);
     update_slot_icons(c, this)
 });
-#[cfg(all(test, feature = "ee-reference"))]
 flow_adapter!(buy_adapter, |c: &mut Cpu| {
     let (this, song) = (abi::arg64(c, 0), abi::arg64(c, 1));
     buy_song(c, this, song)
@@ -785,7 +783,6 @@ fn compare_adapter(c: &mut Cpu) {
     abi::ret(c);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 flow_adapter!(action_adapter, |c: &mut Cpu| {
     let (this, widget, event) = (abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2));
     let app_slot = (c.g[GP][0] as u32).wrapping_sub(0x848);
@@ -803,12 +800,10 @@ fn notify_adapter(c: &mut Cpu) {
     }
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 flow_adapter!(help_adapter, |c: &mut Cpu| {
     let (this, song) = (abi::arg64(c, 0), abi::arg64(c, 1));
     update_help_text(c, this, song)
 });
-#[cfg(all(test, feature = "ee-reference"))]
 flow_adapter!(info_adapter, |c: &mut Cpu| {
     let (this, song) = (abi::arg64(c, 0), abi::arg64(c, 1));
     let app_slot = (c.g[GP][0] as u32).wrapping_sub(0x848);
@@ -842,22 +837,44 @@ fn price_adapter(c: &mut Cpu) {
     abi::ret(c);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 value_adapter!(format_adapter, |c: &mut Cpu| {
     let amount = abi::arg64(c, 0);
     format_money(c, amount)
 });
-#[cfg(all(test, feature = "ee-reference"))]
 flow_adapter!(created_adapter, |c: &mut Cpu| {
     let (this, widget) = (abi::arg64(c, 0), abi::arg64(c, 1));
     let globals = c.g[GP][0] as u32;
     on_widget_created(c, this, widget, globals)
 });
 
-// BuySong, OnWidgetAction, UpdateHelpText and FormatMoney remain callback-ABI
-// prototypes; OnChildEvent, ShowSongInfo and OnWidgetCreated inherit those holds.
-// Their passing boundary adapters are oracle-test-only, never installed here.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0019_79d8,
+        child_adapter,
+        "cFEStateRequestLine_OnChildEvent",
+    ),
+    (0x0019_88d8, buy_adapter, "cFEStateRequestLine_BuySong"),
+    (
+        0x0019_7500,
+        action_adapter,
+        "cFEStateRequestLine_OnWidgetAction",
+    ),
+    (
+        0x0019_81f8,
+        help_adapter,
+        "cFEStateRequestLine_UpdateHelpText",
+    ),
+    (
+        0x0019_86d0,
+        info_adapter,
+        "cFEStateRequestLine_ShowSongInfo",
+    ),
+    (0x0019_8af0, format_adapter, "FE_FormatMoney"),
+    (
+        0x0019_6f98,
+        created_adapter,
+        "cFEStateRequestLine_OnWidgetCreated",
+    ),
     (
         SONG_COUNT,
         count_adapter,

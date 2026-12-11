@@ -1752,8 +1752,6 @@ pub(crate) mod callee {
 
     pub const CBXSTRING_CTOR: u32 = 0x0031_8260;
 
-    pub const KEYBOARD_POPUP_SHOW: u32 = 0x0020_ab50;
-
     pub const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
 
     pub const AUDIO_SET_OUTPUT: u32 = 0x002a_df80;

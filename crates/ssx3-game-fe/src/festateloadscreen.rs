@@ -1,0 +1,1479 @@
+//! Load-screen and race-state boundaries. Persistent objects retain their shared layout.
+//!
+//! Candidates remain uninstalled until the n14 argument/continuation audit.
+
+use crate::abi;
+use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x0012_8a48,
+        ai_set_rider_order_mode_adapter,
+        "AI_SetRiderOrderMode",
+    ),
+    (
+        0x0023_38c8,
+        c_fe_load_screen_enter_adapter,
+        "cFELoadScreen_Enter",
+    ),
+    (
+        0x0023_39f8,
+        c_fe_load_screen_render_adapter,
+        "cFELoadScreen_Render",
+    ),
+    (
+        0x0023_3a70,
+        c_fe_load_screen_update_adapter,
+        "cFELoadScreen_Update",
+    ),
+    (
+        0x0023_3aa0,
+        game_state_goto_next_adapter,
+        "GameState_GotoNext",
+    ),
+    (
+        0x0023_3b60,
+        game_state_quit_enter_adapter,
+        "GameStateQuit_Enter",
+    ),
+    (
+        0x0023_3c10,
+        game_state_finish_ctor_adapter,
+        "GameStateFinish_ctor",
+    ),
+    (
+        0x0023_3c50,
+        game_state_finish_enter_adapter,
+        "GameStateFinish_Enter",
+    ),
+    (
+        0x0023_4008,
+        game_state_finish_exit_adapter,
+        "GameStateFinish_Exit",
+    ),
+    (
+        0x0023_4120,
+        game_state_finish_load_state_adapter,
+        "GameStateFinish_LoadState",
+    ),
+    (
+        0x0023_4188,
+        game_state_pre_race_load_ctor_adapter,
+        "GameStatePreRaceLoad_ctor",
+    ),
+    (
+        0x0023_4a30,
+        game_state_pre_race_load_load_state_adapter,
+        "GameStatePreRaceLoad_LoadState",
+    ),
+    (
+        0x0028_fa98,
+        ssx_audio_system_stop_loading_screen_loop_adapter,
+        "SSXAudioSystem_StopLoadingScreenLoop",
+    ),
+    (
+        0x0023_3af0,
+        game_state_save_state_adapter,
+        "GameState_SaveState",
+    ),
+    (
+        0x0023_4990,
+        game_state_pre_race_load_save_state_adapter,
+        "GameStatePreRaceLoad_SaveState",
+    ),
+    (
+        0x0023_40b8,
+        game_state_finish_save_state_adapter,
+        "GameStateFinish_SaveState",
+    ),
+    (
+        0x0023_4910,
+        game_state_pre_race_load_check_intro_script_adapter,
+        "GameStatePreRaceLoad_CheckIntroScript",
+    ),
+    (
+        0x0023_3b90,
+        game_state_quit_save_state_adapter,
+        "GameStateQuit_SaveState",
+    ),
+    (
+        0x0023_3bd0,
+        game_state_idle_save_state_adapter,
+        "GameStateIdle_SaveState",
+    ),
+    (
+        0x0023_41d0,
+        game_state_pre_race_load_enter_adapter,
+        "GameStatePreRaceLoad_Enter",
+    ),
+    (
+        0x0023_4750,
+        game_state_pre_race_load_exit_adapter,
+        "GameStatePreRaceLoad_Exit",
+    ),
+    (
+        0x0023_3ad0,
+        game_module_request_overlay_state_global_adapter,
+        "GameModule_RequestOverlayStateGlobal",
+    ),
+    (
+        0x0023_3b28,
+        game_state_load_state_adapter,
+        "GameState_LoadState",
+    ),
+    (
+        0x0023_3bb0,
+        game_state_quit_load_state_adapter,
+        "GameStateQuit_LoadState",
+    ),
+    (
+        0x0023_3bf0,
+        game_state_idle_load_state_adapter,
+        "GameStateIdle_LoadState",
+    ),
+    (
+        0x0023_3b88,
+        game_state_quit_exit_adapter,
+        "GameStateQuit_Exit",
+    ),
+];
+
+mod state {
+    pub const NEXT: u32 = 0;
+    pub const DELAY: u32 = 4;
+    pub const FLAGS: u32 = 8;
+    pub const VTABLE: u32 = 0xc;
+    pub const PHASE: u32 = 0x10;
+    pub const TIMER: u32 = 0x14;
+    pub const LOAD_PHASE: u32 = 0x1c;
+}
+
+mod screen {
+    pub const ENGINE: u32 = 0xc;
+}
+
+mod ai {
+    pub const RIDERS: u32 = 0x28;
+    pub const ORDER_MODE: u32 = 0x74;
+    pub const COUNT: u32 = 0x78;
+    pub const HUMANS: u32 = 0x7c;
+    pub const ACTORS_ENABLED: u32 = 0x8c;
+    pub const VTABLE: u32 = 0xcc;
+    pub const RIDER_ORDER: u32 = 0xec;
+}
+
+const APP: i32 = -0x848;
+const GRAPHICS: i32 = -0x854;
+const SCRIPTS: i32 = -0x84c;
+const GAME: i32 = -0x488;
+const FINISH: i32 = -0x204;
+const GRAPHICS_VTABLE: u32 = 0x10d8;
+const APP_MODULE: u32 = 0x84;
+const GAME_AI: u32 = 0xc;
+const GAME_REPLAY: u32 = 0x28;
+const GAME_UI: u32 = 0x48;
+const APP_MODE_MANAGER: u32 = 0xc0;
+const MODULE_RIDERS: u32 = 0x84;
+const MODULE_HUD: u32 = 0x94;
+const SCRIPT_PHASE: u32 = 0x550;
+const MODE: u32 = 0x0053_5c10;
+const MULTIPLAYER: u32 = 0x0053_5c11;
+
+const GET_BE: u32 = 0x0014_dc80;
+const GET_INTERFACE: u32 = 0x0014_dd58;
+const REQUEST_STATE: u32 = 0x0023_1250;
+const LIST_START: u32 = 0x0027_8f68;
+const LIST_STOP: u32 = 0x0027_90a0;
+const BASE_SAVE: u32 = 0x0023_3af0;
+const BASE_LOAD: u32 = 0x0023_3b28;
+const AUDIO: u32 = 0x0028_b180;
+const ORDER: u32 = 0x0012_8a48;
+const SNAPSHOT_TEXTURES: u32 = 0x0036_9ff8;
+const APP_LOAD_MENU: u32 = 0x0022_8238;
+const SET_CLEAR_COLOR: u32 = 0x0038_9098;
+const START_LOADING_LOOP: u32 = 0x0028_f768;
+
+fn field(object: u64, offset: u32) -> u32 {
+    (object as u32).wrapping_add(offset)
+}
+
+fn subobject(object: u64, offset: u32) -> u64 {
+    sx(field(object, offset))
+}
+
+fn global(c: &Cpu, offset: i32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(offset as u32)
+}
+
+fn singleton(c: &mut Cpu, offset: i32) -> u64 {
+    c.lw(global(c, offset))
+}
+
+fn read(c: &mut Cpu, object: u64, offset: u32) -> u64 {
+    c.lw(field(object, offset))
+}
+
+// Only the genuinely prepared argument prefix is replaced. In particular,
+// BELibrary's cached/default returns are not certificates that a2/a3 died.
+fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
+    assert!(arguments.len() <= 8);
+    for (index, &argument) in arguments.iter().enumerate() {
+        c.g[A0 + index][0] = argument;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+fn method(c: &mut Cpu, object: u64, table_offset: u32, slot: u32) -> (u64, u32) {
+    let table = read(c, object, table_offset);
+    let delta = c.lh(field(table, slot));
+    let target = c.lw(field(table, slot + 4)) as u32;
+    (subobject(object, delta as u32), target)
+}
+
+fn module(c: &mut Cpu) -> u64 {
+    let app = singleton(c, APP);
+    read(c, app, APP_MODULE)
+}
+
+fn hud(c: &mut Cpu) -> u64 {
+    let module = module(c);
+    read(c, module, MODULE_HUD)
+}
+
+fn ai_manager(c: &mut Cpu) -> u64 {
+    let game = singleton(c, GAME);
+    read(c, game, GAME_AI)
+}
+
+fn script_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
+    let engine = singleton(c, SCRIPTS);
+    let mut supplied = [0; 8];
+    supplied[0] = engine;
+    supplied[1..=arguments.len()].copy_from_slice(arguments);
+    legacy_call(c, target, &supplied[..arguments.len() + 1])
+}
+
+pub fn ai_set_rider_order_mode(c: &mut Cpu, this: u64, mode: u64) {
+    c.sw(field(this, ai::ORDER_MODE), mode);
+    let mut index = 0u32;
+    let mut cursor = field(this, ai::RIDERS);
+    if read(c, this, ai::COUNT) as i64 <= 0 {
+        return;
+    }
+    loop {
+        let rider = c.lw(cursor);
+        c.sw(
+            field(rider, ai::RIDER_ORDER),
+            if mode != 0 { u64::from(index) } else { 0 },
+        );
+        index = index.wrapping_add(1);
+        let more = (u64::from(index) as i64) < read(c, this, ai::COUNT) as i64;
+        cursor = cursor.wrapping_add(4);
+        if !more {
+            return;
+        }
+    }
+}
+
+pub fn c_fe_load_screen_enter(c: &mut Cpu) -> Flow {
+    let graphics = singleton(c, GRAPHICS);
+    legacy_call(c, SNAPSHOT_TEXTURES, &[graphics])?;
+    let app = singleton(c, APP);
+    legacy_call(c, APP_LOAD_MENU, &[app])?;
+    c.sw(global(c, 0x1234), 0);
+
+    let graphics = singleton(c, GRAPHICS);
+    let (receiver, target) = method(c, graphics, GRAPHICS_VTABLE, 0x78);
+    assert_eq!(
+        target, SET_CLEAR_COLOR,
+        "cFELoadScreen_Enter: unproved graphics clear-color target"
+    );
+    crate::menu_lifetime_control_support::ps2_graphics_man_set_clear_color_value(
+        c,
+        receiver as u32,
+        [FpuF32(0); 3],
+    );
+
+    // GetThis reads no arguments. StartLoadingScreenLoop overwrites a1/a2/a3
+    // before its first outgoing call, so none carries the discarded Vec3 pointer.
+    let audio = crate::call::gcall(c, AUDIO, [])?;
+    crate::call::gcall(c, START_LOADING_LOOP, [audio])?;
+    Ok(())
+}
+
+pub fn c_fe_load_screen_render(c: &mut Cpu, this: u64) -> Result<u32, Unwound> {
+    let graphics = singleton(c, GRAPHICS);
+    let (receiver, target) = method(c, graphics, GRAPHICS_VTABLE, 0x88);
+    if legacy_call(c, target, &[receiver, graphics])? == 0 {
+        return Ok(0);
+    }
+    let faded = legacy_call(c, 0x0023_1d60, &[this])?;
+    let mut graphics = singleton(c, GRAPHICS);
+    if faded == 0 {
+        let engine = read(c, this, screen::ENGINE);
+        legacy_call(c, 0x0039_7df8, &[engine])?;
+        graphics = singleton(c, GRAPHICS);
+    }
+    let (receiver, target) = method(c, graphics, GRAPHICS_VTABLE, 0xa0);
+    legacy_call(c, target, &[receiver, graphics])?;
+    Ok(1)
+}
+
+pub fn c_fe_load_screen_update(c: &mut Cpu, this: u64) -> Flow {
+    let engine = read(c, this, screen::ENGINE);
+    legacy_call(c, 0x0039_8038, &[engine])?;
+    legacy_call(c, 0x0023_1cb0, &[this])?;
+    Ok(())
+}
+
+pub fn game_state_goto_next(c: &mut Cpu, this: u64) -> Flow {
+    let next = read(c, this, state::NEXT);
+    if next != 0 {
+        let delay = read(c, this, state::DELAY);
+        let game = singleton(c, GAME);
+        legacy_call(c, REQUEST_STATE, &[game, next, delay, 0])?;
+    }
+    Ok(())
+}
+
+pub fn game_state_quit_enter(c: &mut Cpu) -> Flow {
+    let game = singleton(c, GAME);
+    legacy_call(c, REQUEST_STATE, &[game, 10, 0, 0])?;
+    Ok(())
+}
+
+pub fn game_state_finish_ctor(c: &mut Cpu, this: u64) -> u64 {
+    c.sw(field(this, state::NEXT), 0);
+    c.sw(field(this, state::VTABLE), 0x0047_d6e8);
+    c.sw(global(c, GAME), 0);
+    c.sw(field(this, state::VTABLE), 0x0047_d5e0);
+    c.sw(field(this, state::NEXT), 7);
+    c.sw(field(this, state::PHASE), 2);
+    c.sw(field(this, state::DELAY), 0);
+    c.sw(field(this, state::TIMER), 0);
+    this
+}
+
+pub fn game_state_finish_enter(c: &mut Cpu, this: u64) -> Flow {
+    let game = singleton(c, GAME);
+    let replay = read(c, game, GAME_REPLAY);
+    legacy_call(c, 0x0026_fa50, &[replay])?;
+    let game = singleton(c, GAME);
+    let ui = read(c, game, GAME_UI);
+    legacy_call(c, 0x0039_f840, &[subobject(ui, 0x18)])?;
+    script_call(c, LIST_STOP, &[0])?;
+    let ticks = ssx3_game_base::tick::ticks_from_frames60(c, 180);
+    c.sw(field(this, state::PHASE), 0);
+    c.sw(field(this, state::TIMER), u64::from(ticks));
+    let hud = hud(c);
+    legacy_call(c, 0x001f_36c0, &[hud, 4])?;
+    let finish = singleton(c, FINISH);
+    if finish != 0 {
+        legacy_call(c, 0x0024_4880, &[finish])?;
+        c.sw(field(finish, 0x90), 1);
+    }
+    Ok(())
+}
+
+pub fn game_state_finish_exit(c: &mut Cpu, this: u64) -> Flow {
+    let module = module(c);
+    let riders = read(c, module, MODULE_RIDERS);
+    let count = read(c, riders, 0x10) as i64;
+    let mut index = 0i64;
+    while index < count {
+        let module = self::module(c);
+        let riders = read(c, module, MODULE_RIDERS);
+        let rider = read(c, riders, 4u32.wrapping_add((index as u32).wrapping_mul(4)));
+        let camera = read(c, rider, 0xa8);
+        legacy_call(c, 0x0016_2290, &[camera])?;
+        index = index.wrapping_add(1);
+    }
+    // Both stores stay on their original sides of the script callbacks.
+    c.sw(field(this, state::PHASE), 2);
+    script_call(c, LIST_START, &[0, 1, 0])?;
+    script_call(c, 0x0027_8de8, &[1])?;
+    c.sw(field(this, state::NEXT), 7);
+    Ok(())
+}
+
+fn stream_fields(c: &mut Cpu, this: u64, stream: u64, load: bool, fields: &[u32]) -> Flow {
+    legacy_call(c, if load { BASE_LOAD } else { BASE_SAVE }, &[this, stream])?;
+    for &offset in fields {
+        let (receiver, target) = method(c, stream, 0, if load { 0x10 } else { 8 });
+        legacy_call(c, target, &[receiver, subobject(this, offset), 4])?;
+    }
+    Ok(())
+}
+
+pub fn game_state_finish_load_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    stream_fields(c, this, stream, true, &[state::PHASE, state::TIMER])
+}
+
+pub fn game_state_pre_race_load_ctor(c: &mut Cpu, this: u64) -> u64 {
+    c.sw(field(this, state::NEXT), 0);
+    c.sw(field(this, state::VTABLE), 0x0047_d6e8);
+    c.sw(global(c, GAME), 0);
+    c.sw(field(this, state::VTABLE), 0x0047_d530);
+    c.sw(field(this, state::NEXT), 2);
+    c.sw(field(this, state::LOAD_PHASE), 4);
+    c.sw(field(this, state::DELAY), 0);
+    c.sw(field(this, state::PHASE), 0);
+    c.sw(field(this, state::TIMER), 0);
+    c.sw(field(this, state::FLAGS), 0);
+    this
+}
+
+pub fn game_state_pre_race_load_load_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    stream_fields(
+        c,
+        this,
+        stream,
+        true,
+        &[state::PHASE, state::TIMER, state::LOAD_PHASE, state::FLAGS],
+    )
+}
+
+pub fn ssx_audio_system_stop_loading_screen_loop(c: &mut Cpu, this: u64, fade: FpuF32) -> Flow {
+    let instance = read(c, this, 0x62a8);
+    if instance as i64 >= 0 {
+        let monitor = read(c, this, 0x118);
+        let bank = read(c, monitor, 0);
+        c.f[12] = fade.0;
+        legacy_call(c, 0x002a_d5f0, &[subobject(bank, 0x1d8), instance, 1])?;
+        c.sw(field(this, 0x62a8), u64::MAX);
+    }
+    Ok(())
+}
+
+pub fn game_state_save_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    let (receiver, target) = method(c, stream, 0, 8);
+    legacy_call(c, target, &[receiver, this, 4, stream])?;
+    Ok(())
+}
+
+pub fn game_state_pre_race_load_save_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    stream_fields(
+        c,
+        this,
+        stream,
+        false,
+        &[state::PHASE, state::TIMER, state::LOAD_PHASE, state::FLAGS],
+    )
+}
+
+pub fn game_state_finish_save_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    stream_fields(c, this, stream, false, &[state::PHASE, state::TIMER])
+}
+
+pub fn game_state_pre_race_load_check_intro_script(c: &mut Cpu, this: u64) -> Flow {
+    let engine = singleton(c, SCRIPTS);
+    if read(c, engine, SCRIPT_PHASE) == 2 {
+        legacy_call(c, LIST_START, &[engine, 1, 1, 1])?;
+    }
+    let engine = singleton(c, SCRIPTS);
+    if read(c, engine, SCRIPT_PHASE) == 2 {
+        legacy_call(c, LIST_START, &[engine, 0, 1, 1])?;
+    }
+    c.sw(field(this, state::TIMER), 0);
+    let engine = singleton(c, SCRIPTS);
+    if read(c, engine, SCRIPT_PHASE) == 1 {
+        c.sw(field(this, state::TIMER), 1);
+    }
+    Ok(())
+}
+
+pub fn game_state_quit_save_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    legacy_call(c, BASE_SAVE, &[this, stream])?;
+    Ok(())
+}
+
+pub fn game_state_idle_save_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    legacy_call(c, BASE_SAVE, &[this, stream])?;
+    Ok(())
+}
+
+pub fn game_state_pre_race_load_enter(c: &mut Cpu, this: u64, mode: u64) -> Flow {
+    let be = legacy_call(c, GET_BE, &[])?;
+    let race = legacy_call(c, GET_INTERFACE, &[be, 0])?;
+    let be = legacy_call(c, GET_BE, &[])?;
+    let player = legacy_call(c, GET_INTERFACE, &[be, 1])?;
+    let ai = ai_manager(c);
+    legacy_call(c, 0x0011_3b10, &[ai, 3])?;
+    let hud = hud(c);
+    legacy_call(c, 0x001f_36d8, &[hud, 0])?;
+    legacy_call(c, 0x0014_de68, &[0])?;
+    let game = singleton(c, GAME);
+    let replay = read(c, game, GAME_REPLAY);
+    let app = singleton(c, APP);
+    let mode_manager = read(c, app, APP_MODE_MANAGER);
+    legacy_call(c, 0x0026_f228, &[replay])?;
+    let game = singleton(c, GAME);
+    let total = read(c, mode_manager, 0x10);
+    let humans = read(c, mode_manager, 0x14);
+    let count = sx((total as u32).wrapping_sub(humans as u32));
+    let ai = read(c, game, GAME_AI);
+    let base = read(c, ai, ai::HUMANS);
+    legacy_call(c, 0x0014_4d98, &[race, count, game])?;
+    let (receiver, target) = method(c, race, 0xc, 8);
+    legacy_call(c, target, &[receiver])?;
+    let mut index = 0i64;
+    let mut cursor = field(mode_manager, 0x40u32.wrapping_add((base as u32) << 2));
+    while index < count as i64 {
+        let slot = sx((base as u32).wrapping_add(index as u32));
+        let character = c.lw(cursor.wrapping_sub(0x28));
+        legacy_call(c, 0x0014_7338, &[player, slot, character])?;
+        let board = c.lw(cursor);
+        cursor = cursor.wrapping_add(4);
+        legacy_call(c, 0x0014_73d0, &[player, slot, board])?;
+        index = index.wrapping_add(1);
+    }
+    let (receiver, target) = method(c, player, 0xc, 8);
+    legacy_call(c, target, &[receiver])?;
+    if mode == 2 || (mode == 1 && c.lb(MODE) != 4) {
+        script_call(c, LIST_STOP, &[0])?;
+        script_call(c, 0x0027_aaf8, &[u64::from(mode == 2)])?;
+        script_call(c, 0x0027_8f38, &[0])?;
+    }
+    c.sw(field(this, state::LOAD_PHASE), 0);
+    Ok(())
+}
+
+pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
+    script_call(c, LIST_STOP, &[1])?;
+    let be = legacy_call(c, GET_BE, &[])?;
+    legacy_call(c, GET_INTERFACE, &[be, 0])?;
+    let mode = c.lb(MODE);
+    if mode == 0 {
+        let ai = ai_manager(c);
+        legacy_call(c, 0x0012_8958, &[ai])?;
+        let ai = ai_manager(c);
+        legacy_call(c, 0x0012_89f0, &[ai])?;
+    } else {
+        let ai = ai_manager(c);
+        legacy_call(c, 0x0012_8a10, &[ai])?;
+        let game = singleton(c, GAME);
+        let replay = read(c, game, GAME_REPLAY);
+        legacy_call(c, 0x0026_f7b8, &[replay])?;
+    }
+    if mode != 4 {
+        let ai = ai_manager(c);
+        let (receiver, target) = method(c, ai, ai::VTABLE, 0x28);
+        legacy_call(c, target, &[receiver, 3, ai])?;
+        let ai = ai_manager(c);
+        c.sw(field(ai, 0x14), 1);
+    }
+    let ai = ai_manager(c);
+    legacy_call(c, ORDER, &[ai, 0])?;
+    if mode == 0 || mode == 5 {
+        let ai = ai_manager(c);
+        legacy_call(c, ORDER, &[ai, 1])?;
+    } else if mode != 4 {
+        let ai = ai_manager(c);
+        legacy_call(c, ORDER, &[ai, 2])?;
+    }
+    let manager = singleton(c, 0xce8);
+    legacy_call(c, 0x0030_8f38, &[manager])?;
+    let manager = singleton(c, 0xce8);
+    legacy_call(c, 0x0030_8c60, &[manager])?;
+    let ai = ai_manager(c);
+    c.sw(field(ai, ai::ACTORS_ENABLED), 0);
+    legacy_call(c, 0x0011_3b10, &[ai, 3])?;
+    legacy_call(c, 0x0014_de68, &[1])?;
+    let ai = ai_manager(c);
+    legacy_call(c, 0x0012_9160, &[ai])?;
+    if c.lb(MULTIPLAYER) != 0 {
+        let aggression = legacy_call(c, 0x0015_5a50, &[])?;
+        legacy_call(c, 0x0015_5e58, &[aggression])?;
+    }
+    c.sw(field(this, state::TIMER), 0);
+    let module = module(c);
+    let riders = read(c, module, MODULE_RIDERS);
+    if read(c, riders, 0x10) == 1 {
+        let rider = read(c, riders, 4);
+        let owner = read(c, module, 0x10);
+        let side = u32::from(read(c, rider, 0xb0) == 0);
+        let settings = read(c, owner, 0);
+        c.sw(field(settings, 0x250 + 0x50 * side), 0);
+    }
+    Ok(())
+}
+
+// cFELoadScreen_LoadPictures remains open: cBigFile lifetime and an unbounded
+// "|%s%s.ssh" sprintf buffer still cross pointer-only archive/file interfaces.
+// Neither the old 0x70-byte local nor the character table proves a name bound.
+
+pub fn game_module_request_overlay_state_global(c: &mut Cpu, requested: u64) -> Flow {
+    let game = singleton(c, GAME);
+    legacy_call(c, 0x0023_1278, &[game, requested])?;
+    Ok(())
+}
+
+pub fn game_state_load_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    let (receiver, target) = method(c, stream, 0, 0x10);
+    legacy_call(c, target, &[receiver, this, 4, stream])?;
+    Ok(())
+}
+
+pub fn game_state_quit_load_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    legacy_call(c, BASE_LOAD, &[this, stream])?;
+    Ok(())
+}
+
+pub fn game_state_idle_load_state(c: &mut Cpu, this: u64, stream: u64) -> Flow {
+    legacy_call(c, BASE_LOAD, &[this, stream])?;
+    Ok(())
+}
+
+pub fn game_state_quit_exit() {}
+
+macro_rules! flow_adapter {
+    ($adapter:ident, $core:ident $(, $index:tt)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            let return_address = c.g[RA][0];
+            let _arguments = ($(abi::arg64(c, $index),)*);
+            if $core(c $(, _arguments.$index)*).is_ok() {
+                c.g[RA][0] = return_address;
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+pub fn ai_set_rider_order_mode_adapter(c: &mut Cpu) {
+    let (this, mode) = (abi::arg64(c, 0), abi::arg64(c, 1));
+    ai_set_rider_order_mode(c, this, mode);
+    abi::ret(c);
+}
+
+pub fn game_state_finish_ctor_adapter(c: &mut Cpu) {
+    let this = abi::arg64(c, 0);
+    c.g[V0][0] = game_state_finish_ctor(c, this);
+    abi::ret(c);
+}
+
+pub fn game_state_pre_race_load_ctor_adapter(c: &mut Cpu) {
+    let this = abi::arg64(c, 0);
+    c.g[V0][0] = game_state_pre_race_load_ctor(c, this);
+    abi::ret(c);
+}
+
+pub fn c_fe_load_screen_render_adapter(c: &mut Cpu) {
+    let return_address = c.g[RA][0];
+    let this = abi::arg64(c, 0);
+    if let Ok(result) = c_fe_load_screen_render(c, this) {
+        c.g[V0][0] = u64::from(result);
+        c.g[RA][0] = return_address;
+        abi::ret(c);
+    }
+}
+
+flow_adapter!(c_fe_load_screen_enter_adapter, c_fe_load_screen_enter);
+flow_adapter!(c_fe_load_screen_update_adapter, c_fe_load_screen_update, 0);
+flow_adapter!(game_state_goto_next_adapter, game_state_goto_next, 0);
+flow_adapter!(game_state_quit_enter_adapter, game_state_quit_enter);
+flow_adapter!(game_state_finish_enter_adapter, game_state_finish_enter, 0);
+flow_adapter!(game_state_finish_exit_adapter, game_state_finish_exit, 0);
+flow_adapter!(
+    game_state_finish_load_state_adapter,
+    game_state_finish_load_state,
+    0,
+    1
+);
+flow_adapter!(
+    game_state_pre_race_load_load_state_adapter,
+    game_state_pre_race_load_load_state,
+    0,
+    1
+);
+flow_adapter!(game_state_save_state_adapter, game_state_save_state, 0, 1);
+flow_adapter!(
+    game_state_pre_race_load_save_state_adapter,
+    game_state_pre_race_load_save_state,
+    0,
+    1
+);
+flow_adapter!(
+    game_state_finish_save_state_adapter,
+    game_state_finish_save_state,
+    0,
+    1
+);
+flow_adapter!(
+    game_state_pre_race_load_check_intro_script_adapter,
+    game_state_pre_race_load_check_intro_script,
+    0
+);
+flow_adapter!(
+    game_state_quit_save_state_adapter,
+    game_state_quit_save_state,
+    0,
+    1
+);
+flow_adapter!(
+    game_state_idle_save_state_adapter,
+    game_state_idle_save_state,
+    0,
+    1
+);
+flow_adapter!(
+    game_state_pre_race_load_enter_adapter,
+    game_state_pre_race_load_enter,
+    0,
+    1
+);
+flow_adapter!(
+    game_state_pre_race_load_exit_adapter,
+    game_state_pre_race_load_exit,
+    0
+);
+flow_adapter!(game_state_load_state_adapter, game_state_load_state, 0, 1);
+flow_adapter!(
+    game_state_quit_load_state_adapter,
+    game_state_quit_load_state,
+    0,
+    1
+);
+flow_adapter!(
+    game_state_idle_load_state_adapter,
+    game_state_idle_load_state,
+    0,
+    1
+);
+
+pub fn game_state_quit_exit_adapter(c: &mut Cpu) {
+    game_state_quit_exit();
+    abi::ret(c);
+}
+
+pub fn game_module_request_overlay_state_global_adapter(c: &mut Cpu) {
+    let return_address = c.g[RA][0];
+    let requested = abi::arg64(c, 1);
+    if game_module_request_overlay_state_global(c, requested).is_ok() {
+        c.g[RA][0] = return_address;
+        abi::ret(c);
+    }
+}
+
+pub fn ssx_audio_system_stop_loading_screen_loop_adapter(c: &mut Cpu) {
+    let return_address = c.g[RA][0];
+    let this = abi::arg64(c, 0);
+    let fade = FpuF32(c.f[12]);
+    if ssx_audio_system_stop_loading_screen_loop(c, this, fade).is_ok() {
+        c.g[RA][0] = return_address;
+        abi::ret(c);
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP};
+    use ssx3_game_base::difftest::{self, fakes};
+
+    const DATA: u32 = 0x0108_0000;
+    const GATE: u32 = DATA + 0xf000;
+    const MAGIC: u32 = 0x4e31_3404;
+    const THIS: u32 = DATA + 0x10000;
+    const STREAM: u32 = DATA + 0x10100;
+    const AI: u32 = DATA + 0x11000;
+    const RIDER: u32 = DATA + 0x12000;
+    const MODULE: u32 = DATA + 0x14000;
+    const APP_A: u32 = DATA + 0x15000;
+    const APP_B: u32 = DATA + 0x15400;
+    const GAME_A: u32 = DATA + 0x15800;
+    const GAME_B: u32 = DATA + 0x15c00;
+    const MANAGER: u32 = DATA + 0x16000;
+    const HUD: u32 = DATA + 0x16400;
+    const UI: u32 = DATA + 0x16800;
+    const RIDERS: u32 = DATA + 0x16c00;
+    const OPTIONAL: u32 = DATA + 0x17000;
+    const GRAPHICS_A: u32 = DATA + 0x18000;
+    const GRAPHICS_B: u32 = DATA + 0x20000;
+    const RACE: u32 = DATA + 0x29000;
+    const PLAYER: u32 = DATA + 0x29100;
+    const ENGINE: u32 = DATA + 0x2a000;
+    const AUDIO_OBJECT: u32 = DATA + 0x2b000;
+    const BANK_POINTER: u32 = DATA + 0x31800;
+    const SCRIPTS_A: u32 = DATA + 0x31c00;
+    const SCRIPTS_B: u32 = DATA + 0x32400;
+    const CONTROL: u32 = DATA + 0x32c00;
+    const CASE: u32 = CONTROL;
+    const CALL_COUNT: u32 = CONTROL + 4;
+    const UNWIND_AT: u32 = CONTROL + 8;
+    const ENTRY: u32 = CONTROL + 0xc;
+    const RESULT: u32 = CONTROL + 0x10;
+    const BE: u32 = CONTROL + 0x40;
+    const JOURNAL: u32 = DATA + 0x34000;
+
+    macro_rules! fake_callees {
+        ($($name:ident: $address:expr => $segment:ident::$slot:ident, $old:ident;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(
+                            c,
+                            fakes::prev_cell($name),
+                            ssx3_ee::$segment::$old,
+                        );
+                    }
+                    fake(c, $address);
+                }
+            )*
+
+            fn install() {
+                $(
+                    fakes::hook(
+                        std::ptr::addr_of_mut!(ssx3_ee::$segment::$slot),
+                        $name,
+                        fakes::prev_cell($name),
+                    );
+                )*
+            }
+        };
+    }
+
+    fake_callees! {
+        f00113b10: 0x00113b10 => s00::OVERRIDE_00113B10, f_00113b10__generated;
+        f00128958: 0x00128958 => s00::OVERRIDE_00128958, f_00128958__generated;
+        f001289f0: 0x001289f0 => s00::OVERRIDE_001289F0, f_001289f0__generated;
+        f00128a10: 0x00128a10 => s00::OVERRIDE_00128A10, f_00128a10__generated;
+        f00128a48: 0x00128a48 => s00::OVERRIDE_00128A48, f_00128a48__generated;
+        f00129160: 0x00129160 => s00::OVERRIDE_00129160, f_00129160__generated;
+        f00129768: 0x00129768 => s00::OVERRIDE_00129768, f_00129768__generated;
+        f00144928: 0x00144928 => s01::OVERRIDE_00144928, f_00144928__generated;
+        f00144d98: 0x00144d98 => s01::OVERRIDE_00144D98, f_00144d98__generated;
+        f001459b8: 0x001459b8 => s01::OVERRIDE_001459B8, f_001459b8__generated;
+        f00147338: 0x00147338 => s01::OVERRIDE_00147338, f_00147338__generated;
+        f001473d0: 0x001473d0 => s01::OVERRIDE_001473D0, f_001473d0__generated;
+        f0014dc80: 0x0014dc80 => s01::OVERRIDE_0014DC80, f_0014dc80__generated;
+        f0014dd58: 0x0014dd58 => s01::OVERRIDE_0014DD58, f_0014dd58__generated;
+        f0014de68: 0x0014de68 => s01::OVERRIDE_0014DE68, f_0014de68__generated;
+        f00155a50: 0x00155a50 => s01::OVERRIDE_00155A50, f_00155a50__generated;
+        f00155e58: 0x00155e58 => s01::OVERRIDE_00155E58, f_00155e58__generated;
+        f00162290: 0x00162290 => s01::OVERRIDE_00162290, f_00162290__generated;
+        f001f36c0: 0x001f36c0 => s04::OVERRIDE_001F36C0, f_001f36c0__generated;
+        f001f36d8: 0x001f36d8 => s04::OVERRIDE_001F36D8, f_001f36d8__generated;
+        f00228238: 0x00228238 => s05::OVERRIDE_00228238, f_00228238__generated;
+        f00231250: 0x00231250 => s06::OVERRIDE_00231250, f_00231250__generated;
+        f00231278: 0x00231278 => s06::OVERRIDE_00231278, f_00231278__generated;
+        f00231cb0: 0x00231cb0 => s06::OVERRIDE_00231CB0, f_00231cb0__generated;
+        f00231d60: 0x00231d60 => s06::OVERRIDE_00231D60, f_00231d60__generated;
+        f00233af0: 0x00233af0 => s06::OVERRIDE_00233AF0, f_00233af0__generated;
+        f00233b28: 0x00233b28 => s06::OVERRIDE_00233B28, f_00233b28__generated;
+        f00244880: 0x00244880 => s06::OVERRIDE_00244880, f_00244880__generated;
+        f0026e9d0: 0x0026e9d0 => s07::OVERRIDE_0026E9D0, f_0026e9d0__generated;
+        f0026ea20: 0x0026ea20 => s07::OVERRIDE_0026EA20, f_0026ea20__generated;
+        f0026f228: 0x0026f228 => s07::OVERRIDE_0026F228, f_0026f228__generated;
+        f0026f7b8: 0x0026f7b8 => s07::OVERRIDE_0026F7B8, f_0026f7b8__generated;
+        f0026fa50: 0x0026fa50 => s07::OVERRIDE_0026FA50, f_0026fa50__generated;
+        f00278de8: 0x00278de8 => s07::OVERRIDE_00278DE8, f_00278de8__generated;
+        f00278f38: 0x00278f38 => s07::OVERRIDE_00278F38, f_00278f38__generated;
+        f00278f68: 0x00278f68 => s07::OVERRIDE_00278F68, f_00278f68__generated;
+        f002790a0: 0x002790a0 => s07::OVERRIDE_002790A0, f_002790a0__generated;
+        f0027aaf8: 0x0027aaf8 => s07::OVERRIDE_0027AAF8, f_0027aaf8__generated;
+        f0028b180: 0x0028b180 => s07::OVERRIDE_0028B180, f_0028b180__generated;
+        f0028f768: 0x0028f768 => s07::OVERRIDE_0028F768, f_0028f768__generated;
+        f002ad5f0: 0x002ad5f0 => s08::OVERRIDE_002AD5F0, f_002ad5f0__generated;
+        f00308c60: 0x00308c60 => s10::OVERRIDE_00308C60, f_00308c60__generated;
+        f00308f38: 0x00308f38 => s10::OVERRIDE_00308F38, f_00308f38__generated;
+        f00369ff8: 0x00369ff8 => s12::OVERRIDE_00369FF8, f_00369ff8__generated;
+        f00377a10: 0x00377a10 => s12::OVERRIDE_00377A10, f_00377a10__generated;
+        f00395f60: 0x00395f60 => s13::OVERRIDE_00395F60, f_00395f60__generated;
+        f00397df8: 0x00397df8 => s13::OVERRIDE_00397DF8, f_00397df8__generated;
+        f00398038: 0x00398038 => s13::OVERRIDE_00398038, f_00398038__generated;
+        f0039f840: 0x0039f840 => s13::OVERRIDE_0039F840, f_0039f840__generated;
+    }
+
+    // Supplemental whole-word journals for established callee inputs. The raw
+    // log is retained except for the caller-local, proved no-read pairs below.
+    fn consumed(target: u32) -> &'static [usize] {
+        match target {
+            0x0014_7338 | 0x0014_73d0 => &[A1, A2],
+            0x0014_dd58 | 0x0014_4d98 | 0x0027_aaf8 => &[A1],
+            0x0023_1278 | BASE_SAVE | BASE_LOAD | 0x0012_8a48 | 0x0012_9768 | 0x001f_36c0
+            | 0x001f_36d8 | LIST_STOP | 0x0011_3b10 | 0x0027_8de8 | 0x0027_8f38 => &[A0, A1],
+            LIST_START | REQUEST_STATE => &[A0, A1, A2, A3],
+            0x0026_e9d0 | 0x0026_ea20 | 0x002a_d5f0 => &[A0, A1, A2],
+            0x0039_7df8 | 0x0039_8038 | 0x0023_1cb0 | 0x0023_1d60 | 0x0039_5f60 | 0x0039_f840
+            | 0x0024_4880 | 0x0016_2290 | 0x0026_fa50 | 0x0026_f228 | 0x0026_f7b8 | 0x0014_de68
+            | 0x0037_7a10 | 0x0012_8958 | 0x0012_89f0 | 0x0012_8a10 | 0x0012_9160 | 0x0030_8c60
+            | 0x0030_8f38 | SNAPSHOT_TEXTURES | APP_LOAD_MENU | START_LOADING_LOOP => &[A0],
+            _ => &[],
+        }
+    }
+
+    fn fake(c: &mut Cpu, target: u32) {
+        let case = c.bus.read32(CASE);
+        let index = c.bus.read32(CALL_COUNT);
+        assert!(index < 128, "unbounded loading-screen fixture");
+        let record = JOURNAL + index * 0x80;
+        c.bus.write32(CALL_COUNT, index + 1);
+        c.bus.write32(record, target);
+        for &register in consumed(target) {
+            c.bus
+                .write64(record + 8 + (register - A0) as u32 * 8, c.g[register][0]);
+        }
+        if target == 0x002a_d5f0 {
+            c.bus.write32(record + 0x50, c.f[12]);
+        }
+        if c.bus.read32(ENTRY) == 0x0023_38c8
+            && matches!(
+                target,
+                SNAPSHOT_TEXTURES | APP_LOAD_MENU | AUDIO | START_LOADING_LOOP
+            )
+        {
+            let flag = c.bus.read32(global(c, 0x1234));
+            let first_color = c.bus.read32(GRAPHICS_A + 0x6ae0);
+            let second_color = c.bus.read32(GRAPHICS_B + 0x6ae0);
+            c.bus.write32(record + 0x60, flag);
+            c.bus.write32(record + 0x64, first_color);
+            c.bus.write32(record + 0x68, second_color);
+        }
+
+        let result = match target {
+            GET_BE => u64::from(BE),
+            GET_INTERFACE => u64::from(if c.g[A1][0] == 0 { RACE } else { PLAYER }),
+            AUDIO => u64::from(AUDIO_OBJECT),
+            0x0039_5f60 => u64::from(case % 3 != 0),
+            0x0023_1d60 => u64::from(case & 1 != 0),
+            _ => 0,
+        };
+
+        if case & 0x10 != 0 {
+            match target {
+                SNAPSHOT_TEXTURES => c.sw(global(c, APP), u64::from(APP_B)),
+                APP_LOAD_MENU => c.sw(global(c, GRAPHICS), u64::from(GRAPHICS_B)),
+                0x0023_1d60 => {
+                    c.sw(global(c, GRAPHICS), u64::from(GRAPHICS_B));
+                }
+                LIST_START => {
+                    c.sw(global(c, SCRIPTS), u64::from(SCRIPTS_B));
+                    c.sw(SCRIPTS_A + SCRIPT_PHASE, 1);
+                }
+                BASE_SAVE | BASE_LOAD => c.sw(STREAM, 0x0048_1898),
+                _ => {}
+            }
+        }
+        if target == 0x0026_ea20 {
+            let destination = c.g[A1][0] as u32;
+            let value = if destination == STREAM {
+                if case & 1 == 0 {
+                    0x0048_1850
+                } else {
+                    0x0048_1898
+                }
+            } else {
+                case.wrapping_mul(0x10201) ^ index
+            };
+            c.bus.write32(destination, value);
+        }
+        fakes::fake_call(c, target);
+        c.g[V0][0] = result;
+        if c.bus.read32(UNWIND_AT) == index + 1 {
+            c.pc = 0xdead_0000 | ((index + 1) << 4);
+        }
+    }
+
+    fn setup(c: &mut Cpu, case: u32, entry: u32) {
+        install();
+        difftest::elf_image(c);
+        c.g[GP][0] = u64::from(difftest::GAME_GP);
+        c.g[SP][0] = u64::from(difftest::SP);
+        c.g[RA][0] = u64::from(difftest::RA);
+        c.g[A0][0] = u64::from(THIS) | (u64::from(case & 1) << 40);
+        c.g[A1][0] = u64::from(STREAM);
+        c.g[A2][0] = 0x1234_5678_89ab_cdef;
+        c.g[A3][0] = 0xfedc_ba98_7654_3210;
+        c.f[12] = [0, 0x3f80_0000, 0x3f00_0000, 0x8000_0000][case as usize % 4];
+        c.f[13] = 0x3e80_0000;
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(CASE, case);
+        c.bus.write32(CALL_COUNT, 0);
+        c.bus.write32(ENTRY, entry);
+        c.bus
+            .write32(UNWIND_AT, if case & 0x20 != 0 { case % 11 + 1 } else { 0 });
+        c.sw(THIS, 7);
+        c.sw(THIS + state::DELAY, 0xffff_fffd);
+        c.sw(THIS + state::PHASE, u64::from(case % 4));
+        c.sw(THIS + state::TIMER, u64::from(case % 3));
+        c.sw(THIS + state::LOAD_PHASE, u64::from(case % 6));
+        if matches!(entry, 0x0023_39f8 | 0x0023_3a70) {
+            c.sw(
+                THIS + screen::ENGINE,
+                u64::from(if case % 4 == 0 { 0 } else { ENGINE }),
+            );
+        }
+        c.sw(
+            STREAM,
+            if case & 1 == 0 {
+                0x0048_1850
+            } else {
+                0x0048_1898
+            },
+        );
+
+        c.sw(global(c, APP), u64::from(APP_A));
+        c.sw(global(c, GAME), u64::from(GAME_A));
+        c.sw(global(c, GRAPHICS), u64::from(GRAPHICS_A));
+        c.sw(global(c, SCRIPTS), u64::from(SCRIPTS_A));
+        c.sw(
+            global(c, FINISH),
+            u64::from(if case & 1 == 0 { 0 } else { OPTIONAL }),
+        );
+        c.sw(global(c, 0xce8), u64::from(MANAGER));
+        c.sb(MODE, u64::from(case % 7));
+        c.sb(MULTIPLAYER, u64::from((case >> 1) & 1));
+        for app in [APP_A, APP_B] {
+            c.sw(app + APP_MODULE, u64::from(MODULE));
+            c.sw(app + APP_MODE_MANAGER, u64::from(MANAGER));
+        }
+        for game in [GAME_A, GAME_B, MODULE] {
+            c.sw(game + GAME_AI, u64::from(AI));
+            c.sw(game + GAME_REPLAY, u64::from(MANAGER));
+            c.sw(game + GAME_UI, u64::from(UI));
+        }
+        c.sw(MODULE + MODULE_RIDERS, u64::from(RIDERS));
+        c.sw(MODULE + MODULE_HUD, u64::from(HUD));
+        c.sw(MODULE + 0x10, u64::from(CONTROL + 0x84));
+        c.sw(CONTROL + 0x84, u64::from(OPTIONAL + 0x100));
+        c.sw(MANAGER + 0x10, 3);
+        c.sw(MANAGER + 0x14, 1);
+        for index in 0..4 {
+            c.sw(
+                MANAGER + 0x18 + index * 4,
+                u64::from(0x8000_0000u32.wrapping_add(index)),
+            );
+            c.sw(MANAGER + 0x40 + index * 4, u64::from(10 + index));
+            c.sw(
+                AI + ai::RIDERS + index * 4,
+                u64::from(RIDER + index * 0x100),
+            );
+            c.sw(RIDERS + 4 + index * 4, u64::from(RIDER + index * 0x100));
+            c.sw(RIDER + index * 0x100 + 0xa8, u64::from(MANAGER));
+            c.sw(RIDER + index * 0x100 + 0xb0, u64::from(case & 1));
+        }
+        c.sw(
+            RIDERS + 0x10,
+            if case & 8 == 0 {
+                u64::from(case % 4)
+            } else {
+                u64::MAX
+            },
+        );
+        c.sw(AI + ai::COUNT, u64::from(case % 4));
+        c.sw(AI + ai::HUMANS, u64::from(case % 3));
+        c.sw(AI + ai::VTABLE, 0x0045_8488);
+        for graphics in [GRAPHICS_A, GRAPHICS_B] {
+            c.sw(graphics + GRAPHICS_VTABLE, 0x0049_3260);
+        }
+        c.sw(RACE + 0xc, 0x0045_ae58);
+        c.sw(PLAYER + 0xc, 0x0045_ae28);
+        for scripts in [SCRIPTS_A, SCRIPTS_B] {
+            c.sw(scripts + SCRIPT_PHASE, u64::from(case % 3));
+        }
+        if case & 0x10 != 0 {
+            c.sw(SCRIPTS_B + SCRIPT_PHASE, 1);
+        }
+        c.sw(
+            AUDIO_OBJECT + 0x62a8,
+            if case % 3 == 0 {
+                u64::MAX
+            } else {
+                u64::from(case)
+            },
+        );
+        c.sw(AUDIO_OBJECT + 0x118, u64::from(BANK_POINTER));
+        c.sw(BANK_POINTER, u64::from(BANK_POINTER + 0x10));
+        if case & 8 != 0
+            && matches!(
+                entry,
+                0x0023_3af0
+                    | 0x0023_3b28
+                    | 0x0023_3b90
+                    | 0x0023_3bb0
+                    | 0x0023_3bd0
+                    | 0x0023_3bf0
+                    | 0x0023_40b8
+                    | 0x0023_4120
+                    | 0x0023_4990
+                    | 0x0023_4a30
+            )
+        {
+            c.g[A0][0] = u64::from(STREAM) | (u64::from(case & 1) << 40);
+        }
+        c.pc = entry;
+    }
+
+    fn boundary_log(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        let ignored: &[usize] = match (c.bus.read32(ENTRY), call[0] as u32) {
+            // Both the installed ui.rs owner and generated 00397df8 overwrite
+            // a1 with the graphics singleton before reading it. Render then
+            // reloads graphics and explicitly supplies the next call's a1.
+            (0x0023_39f8, 0x0039_7df8) => &[2],
+            // camera_5::chase_cam_controller_restore_default_algorithm loads
+            // the stored algorithm before its first edge. The next iteration
+            // replaces the index scratch; the final ListStart supplies a1.
+            (0x0023_4008, 0x0016_2290) => &[2],
+            _ => return fakes::Map::Keep,
+        };
+        let mut record = *call;
+        for &index in ignored {
+            record[index] = 0;
+        }
+        // Change only the comparison record. In particular, a preserving fake
+        // must return each side's own lanes to its real caller continuation.
+        fakes::Map::As(record)
+    }
+
+    fn boundary(old: GuestFn, typed: GuestFn, entry: u32, setup_extra: impl Fn(&mut Cpu, u32)) {
+        std::thread_local! {
+            static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+        fn map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+            CALLS.with(|count| count.set(count.get() + 1));
+            boundary_log(c, call)
+        }
+        CALLS.with(|count| count.set(0));
+        fakes::boundary_mapped(
+            old,
+            typed,
+            64,
+            &|c, seed| {
+                setup(c, seed, entry);
+                setup_extra(c, seed);
+            },
+            map,
+            &[],
+        );
+        // Preserve boundary()'s minimum-call assertion (both sides are counted).
+        CALLS.with(|count| assert!(count.get() >= 32, "fake calls {}", count.get()));
+    }
+
+    macro_rules! call_boundary {
+        ($test:ident, $entry:expr, $old:ident, $typed:ident) => {
+            #[test]
+            fn $test() {
+                boundary(ssx3_ee::s06::$old, $typed, $entry, |_, _| {});
+            }
+        };
+    }
+
+    #[test]
+    fn boundary_ai_set_rider_order_mode() {
+        fakes::boundary_mapped(
+            ssx3_ee::s00::f_00128a48__generated,
+            ai_set_rider_order_mode_adapter,
+            24,
+            &|c, seed| {
+                setup(c, seed, 0x0012_8a48);
+                c.g[A0][0] = u64::from(AI) | (u64::from(seed & 1) << 40);
+                c.g[A1][0] = [0, 1, 0x8000_0000_0000_0000][seed as usize % 3];
+                c.sw(
+                    AI + ai::COUNT,
+                    match seed % 4 {
+                        0 => u64::MAX,
+                        1 => 0,
+                        2 => 1,
+                        _ => 3,
+                    },
+                );
+                if seed & 4 != 0 {
+                    c.sw(AI + ai::RIDERS, u64::from(AI + ai::COUNT - ai::RIDER_ORDER));
+                }
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    macro_rules! constructor_boundary {
+        ($test:ident, $entry:expr, $old:ident, $typed:ident) => {
+            #[test]
+            fn $test() {
+                fn old(c: &mut Cpu) {
+                    ssx3_ee::s06::$old(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                fn typed(c: &mut Cpu) {
+                    $typed(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                fakes::boundary_mapped(
+                    old,
+                    typed,
+                    12,
+                    &|c, seed| {
+                        setup(c, seed, $entry);
+                        if seed & 2 != 0 {
+                            c.g[A0][0] = u64::from(global(c, GAME).wrapping_sub(0xc))
+                                | (u64::from(seed & 1) << 40);
+                        }
+                    },
+                    fakes::kernel_map,
+                    &[],
+                );
+            }
+        };
+    }
+
+    constructor_boundary!(
+        boundary_game_state_finish_ctor,
+        0x0023_3c10,
+        f_00233c10__generated,
+        game_state_finish_ctor_adapter
+    );
+    constructor_boundary!(
+        boundary_game_state_pre_race_load_ctor,
+        0x0023_4188,
+        f_00234188__generated,
+        game_state_pre_race_load_ctor_adapter
+    );
+
+    #[test]
+    fn boundary_c_fe_load_screen_enter() {
+        std::thread_local! {
+            static PRODUCED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        }
+
+        fn clear_color_producer(c: &mut Cpu) {
+            if c.bus.read32(GATE) != MAGIC || c.bus.read32(ENTRY) != 0x0023_38c8 {
+                return fakes::fall_back(
+                    c,
+                    fakes::prev_cell(clear_color_producer),
+                    ssx3_ee::s12::f_00389098__generated,
+                );
+            }
+            let graphics = abi::arg(c, 0);
+            let color = abi::arg(c, 1);
+            assert_eq!(c.bus.read32(graphics + GRAPHICS_VTABLE), 0x0049_3260);
+            for offset in [0, 4, 8] {
+                assert_eq!(c.bus.read32(color + offset), 0);
+            }
+            fakes::fake_call(c, SET_CLEAR_COLOR);
+            crate::menu_lifetime_control_support::ps2_graphics_man_set_clear_color(
+                c, graphics, color,
+            );
+            PRODUCED.with(|count| count.set(count.get() + 1));
+        }
+
+        fn map(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+            if call[0] == u64::from(SET_CLEAR_COLOR) {
+                fakes::Map::Drop(0)
+            } else {
+                fakes::Map::Keep
+            }
+        }
+
+        PRODUCED.with(|count| count.set(0));
+        fakes::hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00389098),
+            clear_color_producer,
+            fakes::prev_cell(clear_color_producer),
+        );
+        fakes::boundary_mapped(
+            ssx3_ee::s06::f_002338c8__generated,
+            c_fe_load_screen_enter_adapter,
+            64,
+            &|c, seed| {
+                setup(c, seed, 0x0023_38c8);
+                for graphics in [GRAPHICS_A, GRAPHICS_B] {
+                    let table = c.bus.read32(graphics + GRAPHICS_VTABLE);
+                    assert_eq!(table, 0x0049_3260);
+                    assert_eq!(c.bus.read16(table + 0x78) as i16, 0);
+                    assert_eq!(c.bus.read32(table + 0x7c), SET_CLEAR_COLOR);
+                }
+                c.sw(global(c, 0x1234), 0xfedc_ba98);
+                c.sw(GRAPHICS_A + 0x6ae0, 0x1234_5678);
+                c.sw(GRAPHICS_B + 0x6ae0, 0x89ab_cdef);
+            },
+            map,
+            &[],
+        );
+        PRODUCED.with(|count| assert!(count.get() > 0, "clear-color producer was not reached"));
+    }
+
+    call_boundary!(
+        boundary_c_fe_load_screen_update,
+        0x0023_3a70,
+        f_00233a70__generated,
+        c_fe_load_screen_update_adapter
+    );
+    call_boundary!(
+        boundary_game_state_quit_enter,
+        0x0023_3b60,
+        f_00233b60__generated,
+        game_state_quit_enter_adapter
+    );
+    call_boundary!(
+        boundary_game_state_finish_enter,
+        0x0023_3c50,
+        f_00233c50__generated,
+        game_state_finish_enter_adapter
+    );
+    call_boundary!(
+        boundary_game_state_finish_exit,
+        0x0023_4008,
+        f_00234008__generated,
+        game_state_finish_exit_adapter
+    );
+    call_boundary!(
+        boundary_game_state_finish_load_state,
+        0x0023_4120,
+        f_00234120__generated,
+        game_state_finish_load_state_adapter
+    );
+    call_boundary!(
+        boundary_game_state_pre_race_load_load_state,
+        0x0023_4a30,
+        f_00234a30__generated,
+        game_state_pre_race_load_load_state_adapter
+    );
+    call_boundary!(
+        boundary_game_state_save_state,
+        0x0023_3af0,
+        f_00233af0__generated,
+        game_state_save_state_adapter
+    );
+    call_boundary!(
+        boundary_game_state_pre_race_load_save_state,
+        0x0023_4990,
+        f_00234990__generated,
+        game_state_pre_race_load_save_state_adapter
+    );
+    call_boundary!(
+        boundary_game_state_finish_save_state,
+        0x0023_40b8,
+        f_002340b8__generated,
+        game_state_finish_save_state_adapter
+    );
+    call_boundary!(
+        boundary_game_state_pre_race_load_check_intro_script,
+        0x0023_4910,
+        f_00234910__generated,
+        game_state_pre_race_load_check_intro_script_adapter
+    );
+    call_boundary!(
+        boundary_game_state_quit_save_state,
+        0x0023_3b90,
+        f_00233b90__generated,
+        game_state_quit_save_state_adapter
+    );
+    call_boundary!(
+        boundary_game_state_idle_save_state,
+        0x0023_3bd0,
+        f_00233bd0__generated,
+        game_state_idle_save_state_adapter
+    );
+    call_boundary!(
+        boundary_game_state_pre_race_load_exit,
+        0x0023_4750,
+        f_00234750__generated,
+        game_state_pre_race_load_exit_adapter
+    );
+    call_boundary!(
+        boundary_game_state_load_state,
+        0x0023_3b28,
+        f_00233b28__generated,
+        game_state_load_state_adapter
+    );
+    call_boundary!(
+        boundary_game_state_quit_load_state,
+        0x0023_3bb0,
+        f_00233bb0__generated,
+        game_state_quit_load_state_adapter
+    );
+    call_boundary!(
+        boundary_game_state_idle_load_state,
+        0x0023_3bf0,
+        f_00233bf0__generated,
+        game_state_idle_load_state_adapter
+    );
+
+    #[test]
+    fn boundary_game_module_request_overlay_state_global() {
+        boundary(
+            ssx3_ee::s06::f_00233ad0__generated,
+            game_module_request_overlay_state_global_adapter,
+            0x0023_3ad0,
+            |c, seed| {
+                c.g[A1][0] = [0, 7, u64::MAX, 0x1234_5678_89ab_cdef][seed as usize % 4];
+            },
+        );
+    }
+
+    #[test]
+    fn boundary_game_state_goto_next() {
+        boundary(
+            ssx3_ee::s06::f_00233aa0__generated,
+            game_state_goto_next_adapter,
+            0x0023_3aa0,
+            |c, seed| {
+                c.sw(
+                    THIS,
+                    [0, 7, 0x8000_0000, u64::from(THIS)][seed as usize % 4],
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn boundary_c_fe_load_screen_render() {
+        fn old(c: &mut Cpu) {
+            ssx3_ee::s06::f_002339f8__generated(c);
+            if c.pc == difftest::RA {
+                c.bus.write64(RESULT, c.g[V0][0]);
+            }
+        }
+        fn typed(c: &mut Cpu) {
+            c_fe_load_screen_render_adapter(c);
+            if c.pc == difftest::RA {
+                c.bus.write64(RESULT, c.g[V0][0]);
+            }
+        }
+        boundary(old, typed, 0x0023_39f8, |_, _| {});
+    }
+
+    #[test]
+    fn boundary_ssx_audio_system_stop_loading_screen_loop() {
+        boundary(
+            ssx3_ee::s07::f_0028fa98__generated,
+            ssx_audio_system_stop_loading_screen_loop_adapter,
+            0x0028_fa98,
+            |c, seed| {
+                c.g[A0][0] = u64::from(AUDIO_OBJECT) | (u64::from(seed & 1) << 40);
+            },
+        );
+    }
+
+    #[test]
+    fn boundary_game_state_pre_race_load_enter() {
+        boundary(
+            ssx3_ee::s06::f_002341d0__generated,
+            game_state_pre_race_load_enter_adapter,
+            0x0023_41d0,
+            |c, seed| {
+                c.g[A1][0] = [0, 1, 2, 0x100_0000_0001][seed as usize % 4];
+                c.sw(MANAGER + 0x10, u64::from(seed % 4));
+                c.sw(MANAGER + 0x14, u64::from((seed >> 2) % 3));
+            },
+        );
+    }
+
+    #[test]
+    fn boundary_game_state_quit_exit() {
+        fakes::boundary_mapped(
+            ssx3_ee::s06::f_00233b88__generated,
+            game_state_quit_exit_adapter,
+            8,
+            &|c, seed| setup(c, seed, 0x0023_3b88),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

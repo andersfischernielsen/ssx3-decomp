@@ -3,21 +3,20 @@
 
 use crate::abi;
 use crate::abi::r32;
-use crate::abi::ret;
+
 use crate::call;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
-use crate::call::tail_wrapper;
+
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
-use crate::call::Target;
+
 use crate::call::Unwound;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::dirtysock::tagsunk::deleting_dtor;
-pub(crate) use crate::game::fe::festatenethelppopup::fe_state_screen_init;
+
 pub(crate) use crate::game::scripter::ssxscriptengine::p_2 as p;
 use crate::guest::Addr;
 use ssx3_ee as ee;
@@ -33,7 +32,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_load_hint_state_transition_in,
         "cFELoadHintState_TransitionIn",
     ),
-    (0x0024_5b58, c_fe_load_state_dtor, "cFELoadState_dtor"),
     (0x0024_5b80, c_fe_load_state_init, "cFELoadState_Init"),
     (
         0x0024_5c60,
@@ -46,49 +44,14 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cFELoadState_OnWidgetCreated",
     ),
     (
-        0x0024_5d28,
-        c_fe_load_state_in_lodge_dtor,
-        "cFELoadStateInLodge_dtor",
-    ),
-    (
-        0x0024_5d50,
-        c_fe_load_state_in_lodge_init,
-        "cFELoadStateInLodge_Init",
-    ),
-    (
         0x0024_5dc0,
         c_fe_load_state_in_lodge_transition_in,
         "cFELoadStateInLodge_TransitionIn",
     ),
     (
-        0x0024_5e30,
-        game_mode_man_compare_by_score,
-        "GameModeMan_CompareByScore",
-    ),
-    (
-        0x0024_5e78,
-        game_mode_man_compare_by_time,
-        "GameModeMan_CompareByTime",
-    ),
-    (
-        0x0024_5ec0,
-        game_mode_man_compare_standings,
-        "GameModeMan_CompareStandings",
-    ),
-    (
-        0x0024_5f00,
-        generic_stream_pause_dtor,
-        "GenericStreamPause_dtor",
-    ),
-    (
         0x0024_5f50,
         cfe_state_progressive_verify_ps2_init,
         "cFEStateProgressiveVerifyPS2_Init",
-    ),
-    (
-        0x0024_6268,
-        cfe_state_progressive_verify_ps2_on_widget_notify,
-        "cFEStateProgressiveVerifyPS2_OnWidgetNotify",
     ),
     (
         0x0024_64e8,
@@ -106,19 +69,9 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cFELoadHintState_Init",
     ),
     (
-        0x0024_5f30,
-        c_fe_state_progressive_verify_ps2_dtor,
-        "cFEStateProgressiveVerifyPS2_dtor",
-    ),
-    (
         0x0024_6098,
         c_fe_state_progressive_verify_ps2_update,
         "cFEStateProgressiveVerifyPS2_Update",
-    ),
-    (
-        0x0024_61e0,
-        cfe_progressive_verify_on_widget_action,
-        "cFEStateProgressiveVerifyPS2_OnWidgetAction",
     ),
     (
         0x0024_6278,
@@ -137,16 +90,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0024_7e20, ssxapp_global_ctors, "SSXApp_GlobalCtors"),
     (0x0024_7e40, ssxapp_global_dtors, "SSXApp_GlobalDtors"),
-    (
-        0x0024_5b50,
-        c_fe_load_hint_state_on_widget_created_00245b50,
-        "cFELoadHintState_OnWidgetCreated",
-    ),
-    (
-        0x0024_5db8,
-        c_fe_load_state_in_lodge_on_widget_created_00245db8,
-        "cFELoadStateInLodge_OnWidgetCreated",
-    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -175,22 +118,6 @@ pub(crate) fn ui_state_dtor_with_vtable(c: &mut Cpu, vtable: u32, ret: u32) -> F
     frame.restore_ra(c, 0);
     frame.close(c);
     Ok(())
-}
-
-/// `void cFELoadState_dtor(self)` (0x245b58).
-pub fn c_fe_load_state_dtor(c: &mut Cpu) {
-    guest(c, |c| ui_state_dtor_with_vtable(c, 0x39f8, 0x0024_5b74))
-}
-
-/// `void cFELoadStateInLodge_dtor(self)` (0x245d28).
-pub fn c_fe_load_state_in_lodge_dtor(c: &mut Cpu) {
-    guest(c, |c| ui_state_dtor_with_vtable(c, 0x3ac8, 0x0024_5d44))
-}
-
-/// `void GenericStreamPause_dtor(GenericStreamPause *self, int flags)`
-/// (0x245f00): republishes `D_0047DB28` at `self+0`, deletes on bit 0.
-pub fn generic_stream_pause_dtor(c: &mut Cpu) {
-    guest(c, |c| deleting_dtor(c, 0x0047_db28, 0, 0x0024_5f24))
 }
 
 /// `void cFELoadState_OnWidgetCreated(cFELoadState* s, UIWidget* w)`
@@ -245,89 +172,6 @@ pub(crate) fn accept_key_6(c: &mut Cpu) {
     c.g[A2][0] ^= 0x6;
     c.g[V0][0] = if c.g[A2][0] == 0 { 0x101 } else { 0 };
     abi::ret(c);
-}
-
-/// `int cFEStateProgressiveVerifyPS2_OnWidgetNotify(State*, void*, int key)`
-/// (0x00246268).
-pub fn cfe_state_progressive_verify_ps2_on_widget_notify(c: &mut Cpu) {
-    accept_key_6(c);
-}
-
-/// `int GameModeMan_CompareByScore(GameMode** a, GameMode** b)`
-/// (0x00245e30): -1 when b's score is better, else 1 for unequal scores
-/// and 0 for a tie.
-pub fn game_mode_man_compare_by_score(c: &mut Cpu) {
-    c.cycles += 13;
-    let table = 0x0053_6640u32;
-    let ia = Addr(abi::arg(c, 0)).lw(c) as u32;
-    let ib = Addr(abi::arg(c, 1)).lw(c) as u32;
-    c.g[A2][0] = sx((ia << 2).wrapping_add(table));
-    c.g[V1][0] = sx((ib << 2).wrapping_add(table));
-    c.g[A2][0] = Addr(c.g[A2][0] as u32).lw(c);
-    c.g[V1][0] = Addr(c.g[V1][0] as u32).lw(c);
-    c.g[V0][0] = (c.g[V1][0] < c.g[A2][0]) as u64;
-    let better = c.g[V0][0] != 0;
-    c.g[V0][0] = c.g[A2][0] ^ c.g[V1][0];
-    c.cycles += 2;
-    if better {
-        c.g[V0][0] = 0xffff_ffff_ffff_ffff;
-    } else {
-        c.g[V0][0] = (0u64 < c.g[V0][0]) as u64;
-    }
-    abi::ret(c);
-}
-
-/// `int GameModeMan_CompareByTime(GameMode** a, GameMode** b)` (0x00245e78):
-/// the same order with the comparison reversed (a shorter time is better).
-pub fn game_mode_man_compare_by_time(c: &mut Cpu) {
-    c.cycles += 13;
-    let table = 0x0053_6640u32;
-    let ia = Addr(abi::arg(c, 0)).lw(c) as u32;
-    let ib = Addr(abi::arg(c, 1)).lw(c) as u32;
-    c.g[A2][0] = sx((ia << 2).wrapping_add(table));
-    c.g[V1][0] = sx((ib << 2).wrapping_add(table));
-    c.g[A2][0] = Addr(c.g[A2][0] as u32).lw(c);
-    c.g[V1][0] = Addr(c.g[V1][0] as u32).lw(c);
-    c.g[V0][0] = (c.g[A2][0] < c.g[V1][0]) as u64;
-    let better = c.g[V0][0] != 0;
-    c.g[V0][0] = c.g[A2][0] ^ c.g[V1][0];
-    c.cycles += 2;
-    if better {
-        c.g[V0][0] = 0xffff_ffff_ffff_ffff;
-    } else {
-        c.g[V0][0] = (0u64 < c.g[V0][0]) as u64;
-    }
-    abi::ret(c);
-}
-
-/// `int GameModeMan_CompareStandings(GameMode** a, GameMode** b)`
-/// (0x00245ec0): 1 when b's standing is better, else -1 (never 0).
-pub fn game_mode_man_compare_standings(c: &mut Cpu) {
-    c.cycles += 15;
-    let table = 0x0053_6708u32;
-    let ia = Addr(abi::arg(c, 0)).lw(c) as u32;
-    let ib = Addr(abi::arg(c, 1)).lw(c) as u32;
-    c.g[A2][0] = sx(ia << 2);
-    c.g[V1][0] = table as u64;
-    c.g[V0][0] = sx(ib << 2);
-    c.g[A1][0] = 1;
-    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(table));
-    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(table));
-    c.g[A0][0] = c.lw(c.g[A2][0] as u32);
-    c.g[V1][0] = c.lw(c.g[V0][0] as u32);
-    c.g[V0][0] = 0xffff_ffff_ffff_ffff;
-    c.g[V1][0] = ((c.g[V1][0] as i64) < (c.g[A0][0] as i64)) as u64;
-    if c.g[V1][0] != 0 {
-        c.g[V0][0] = c.g[A1][0];
-    }
-    abi::ret(c);
-}
-
-/// `cFELoadStateInLodge_Init(cFELoadStateInLodge* self)` (0x245d50).
-pub fn c_fe_load_state_in_lodge_init(c: &mut Cpu) {
-    guest(c, |c| {
-        fe_state_screen_init(c, 0x0047_bfa0, [0x0024_5d74, 0x0024_5d88, 0x0024_5da0])
-    })
 }
 
 /// `a + o`, 32-bit.
@@ -3762,12 +3606,6 @@ pub fn c_fe_load_hint_state_init(c: &mut Cpu) {
     })
 }
 
-/// `cFEStateProgressiveVerifyPS2_dtor(self)` (0x245f30): forwards to the
-/// base destructor at 0x39e390.
-pub fn c_fe_state_progressive_verify_ps2_dtor(c: &mut Cpu) {
-    tail_wrapper(c, None, Target::Table(0x0039_e390), 0x0024_5f40)
-}
-
 /// `cFEStateProgressiveVerifyPS2_Update(self)` (0x246098): the per-frame
 /// update of the progressive-verify popup. Counts `self+0x4c` down; when it
 /// reaches zero, once (the flag at `self+0x48`), sets the "display mode
@@ -3901,84 +3739,6 @@ pub(crate) fn progressive_verify_first_time(c: &mut Cpu) -> crate::call::Flow {
     call_ptr(c, f, 0x0024_61c4)
 }
 
-/// `cFEStateProgressiveVerifyPS2::OnWidgetAction(self = a0, item = a1, msg = a2)`
-/// (0x2461e0, 132 B). For the widget message 5 on a live item whose hash
-/// (`item+0x38`) equals the hash of the "yes" string, it creates a memory-card
-/// state (584 bytes) and pushes it on the engine's state stack.
-///
-/// Register and cycle behaviour follows the generated body: the S0 reload
-/// happens after each compare, and the end block restores S0 again on the
-/// allocation path, as the compiled code does.
-pub fn cfe_progressive_verify_on_widget_action(c: &mut Cpu) {
-    guest(c, |c| {
-        // Prologue: 0x30-byte frame, s0/s1/ra saved.
-        c.cycles += 6;
-        let f = Frame::open(c, 0x30);
-        f.save(c, S1, 0x10);
-        f.save(c, S0, 0x20);
-        c.g[S1][0] = c.g[A0][0];
-        let no_item = c.g[A1][0] == 0;
-        f.save_ra(c, 0);
-
-        // `reached_end`: the body ran to its end block (cycles and S0 reload
-        // there), not an early exit.
-        let reached_end = if no_item {
-            true
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = 5;
-            let other_msg = c.g[A2][0] != c.g[V0][0];
-            f.restore(c, S0, 0x20);
-            if other_msg {
-                false
-            } else {
-                c.cycles += 6;
-                let item = c.g[A1][0] as u32;
-                c.g[A0][0] = 0x004a_0000u64;
-                c.g[S0][0] = Addr(item).off(0x38).lw(c);
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x2ac8));
-                call_ptr(c, 0x0031_7670, 0x0024_6214)?;
-                let hash_differs = c.g[S0][0] != c.g[V0][0];
-                f.restore(c, S0, 0x20);
-                if hash_differs {
-                    false
-                } else {
-                    // cMemMan_alloc(584, "cFEStateMemCard", 0, 0)
-                    c.cycles += 13;
-                    c.g[A1][0] = sx(0x0048_0000u32.wrapping_sub(0x4688));
-                    c.g[A0][0] = 0x248;
-                    c.g[A2][0] = 0;
-                    c.g[A3][0] = 0;
-                    call_ptr(c, 0x0031_7d70, 0x0024_6234)?;
-                    // func_00186A08(state, self->mpEngine)
-                    let this = c.g[S1][0] as u32;
-                    c.g[A1][0] = Addr(this).off(0x10).lw(c);
-                    c.g[A0][0] = c.g[V0][0];
-                    call_ptr(c, 0x0018_6a08, 0x0024_6240)?;
-                    // cUIStateStack_push(&engine->mStack, state)
-                    c.g[A0][0] = Addr(this).off(0x10).lw(c);
-                    c.g[A1][0] = c.g[V0][0];
-                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
-                    call_ptr(c, 0x0039_f400, 0x0024_6250)?;
-                    true
-                }
-            }
-        };
-
-        if reached_end {
-            c.cycles += 1;
-            f.restore(c, S0, 0x20);
-        }
-
-        // Epilogue.
-        c.cycles += 4;
-        f.restore(c, S1, 0x10);
-        f.restore_ra(c, 0);
-        f.close(c);
-        Ok(())
-    })
-}
-
 /// `SSXApp_GlobalCtors` (0x247e20, 32 B): `SSXApp_StaticInitDestruct(1, 0xffff)`,
 /// the static constructors' pass of the static-init table.
 pub fn ssxapp_global_ctors(c: &mut Cpu) {
@@ -4011,18 +3771,6 @@ pub fn ssxapp_global_dtors(c: &mut Cpu) {
     })
 }
 
-/// `cFELoadHintState_OnWidgetCreated` (0x0024_5b50): straight-line leaf. Mechanical port of the generated body.
-pub fn c_fe_load_hint_state_on_widget_created_00245b50(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
-/// `cFELoadStateInLodge_OnWidgetCreated` (0x0024_5db8): straight-line leaf. Mechanical port of the generated body.
-pub fn c_fe_load_state_in_lodge_on_widget_created_00245db8(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -4037,17 +3785,12 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
 
     pub(crate) use crate::game::ai::ai::tests::belibrary;
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::dtor_setup;
+
     pub(crate) use crate::game::dirtysock::tagsunk::tests::rng_2 as rng;
     pub(crate) use crate::game::fe::feasyncfile::tests::diff;
     pub(crate) use crate::game::fe::feasyncfile::tests::fe_base;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w;
-
-    pub(crate) use crate::game::fe::ovtemplatepausemenu::tests::setup;
-
-    pub(crate) use crate::game::world::worldview::tests::word;
-    pub(crate) use crate::game::world::worldview::tests::SEEDS_5 as SEEDS;
 
     // ---------------------------------------------------------- load states
 
@@ -4061,36 +3804,6 @@ pub(crate) mod tests {
         for off in [0x24u32, 0x2c, 0x30, 0x38, 0x3c] {
             c.bus.write32(DATA + 0x4000 + off, 0);
         }
-    }
-
-    #[test]
-    fn c_fe_load_state_dtor_matches() {
-        check(
-            ssx3_ee::s06::f_00245b58__generated,
-            c_fe_load_state_dtor,
-            80,
-            &|c, seed| load_state_dtor_setup(c, seed, 0x23),
-        );
-    }
-
-    #[test]
-    fn c_fe_load_state_in_lodge_dtor_matches() {
-        check(
-            ssx3_ee::s06::f_00245d28__generated,
-            c_fe_load_state_in_lodge_dtor,
-            80,
-            &|c, seed| load_state_dtor_setup(c, seed, 0x24),
-        );
-    }
-
-    #[test]
-    fn generic_stream_pause_dtor_matches() {
-        check(
-            ee::s06::f_00245f00__generated,
-            generic_stream_pause_dtor,
-            60,
-            &|c, seed| dtor_setup(c, seed, 0x245f00),
-        );
     }
 
     #[test]
@@ -4112,72 +3825,6 @@ pub(crate) mod tests {
     }
 
     // --------------------------------------------------------- game mode tables
-
-    /// The sort keys behind `GameModeMan_Compare*` live in `.bss` tables.
-    pub(crate) fn mode_tables(c: &mut Cpu, r: &mut Rng) {
-        for i in 0..8 {
-            word(c, 0x0053_6640 + 4 * i, r.next_u32());
-            word(c, 0x0053_6708 + 4 * i, r.next_u32());
-        }
-    }
-
-    #[test]
-    fn game_mode_man_compares_match() {
-        check(
-            ssx3_ee::s06::f_00245e30__generated,
-            game_mode_man_compare_by_score,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x245e30, 0);
-                mode_tables(c, &mut r);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 4);
-                word(c, DATA, (r.next_u32() % 8) as u32);
-                word(c, DATA + 4, (r.next_u32() % 8) as u32);
-            },
-        );
-        check(
-            ssx3_ee::s06::f_00245e78__generated,
-            game_mode_man_compare_by_time,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x245e78, 0);
-                mode_tables(c, &mut r);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 4);
-                word(c, DATA, (r.next_u32() % 8) as u32);
-                word(c, DATA + 4, (r.next_u32() % 8) as u32);
-            },
-        );
-        check(
-            ssx3_ee::s06::f_00245ec0__generated,
-            game_mode_man_compare_standings,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x245ec0, 0);
-                mode_tables(c, &mut r);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 4);
-                word(c, DATA, (r.next_u32() % 8) as u32);
-                word(c, DATA + 4, (r.next_u32() % 8) as u32);
-            },
-        );
-    }
-
-    #[test]
-    fn c_fe_load_state_in_lodge_init_matches() {
-        check(
-            ssx3_ee::s06::f_00245d50__generated,
-            c_fe_load_state_in_lodge_init,
-            40,
-            &|c, seed| {
-                let _r = setup(c, seed, 0x245d50);
-                c.g[A0][0] = DATA as u64;
-                c.bus.write32(DATA + 0x10, 0);
-                c.bus.write32(DATA + 0x40, seed);
-            },
-        );
-    }
 
     pub(crate) fn w32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -4740,11 +4387,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::festateloadscreen::tests::OC1016_CTRL;
     pub(crate) use crate::game::fe::festateloadscreen::tests::OC1016_MAGIC;
     pub(crate) use crate::game::sound::ssxaudio::tests::oc1017_setup;
-    pub(crate) use crate::game::sound::ssxaudio::tests::oc1017_w;
-    pub(crate) use crate::game::sound::ssxaudio::tests::OC1017_CTRL;
-
-    pub(crate) use crate::game::sound::ssxaudio::tests::OC1017_OBJ;
-    pub(crate) use crate::game::sound::ssxaudio::tests::OC1017_SELF;
 
     // Fixture objects, all in DATA+0x400000 and up: clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return (DATA..DATA+0x40000).
@@ -5565,19 +5207,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn c_fe_state_progressive_verify_ps2_dtor_matches() {
-        check(
-            ee::s06::f_00245f30__generated,
-            c_fe_state_progressive_verify_ps2_dtor,
-            200,
-            &|c, seed| {
-                oc1016_machine(c, seed, 0x245f30, 4, 0, (seed % 2) as u64);
-                c.g[A0][0] = sx(DATA + 0x1000);
-            },
-        );
-    }
-
-    #[test]
     fn c_fe_state_progressive_verify_ps2_update_matches() {
         check(
             ee::s06::f_00246098__generated,
@@ -5609,28 +5238,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn cfe_progressive_verify_on_widget_action_matches() {
-        check(
-            ee::s06::f_002461e0__generated,
-            cfe_progressive_verify_on_widget_action,
-            300,
-            &|c, seed| {
-                let _ = oc1017_setup(c, seed, 0x0024_61e0);
-                // The hash the callee returns is 0 on even seeds: the item's
-                // hash then matches and the allocation path runs.
-                let zero_hash = seed % 2 == 0;
-                oc1017_w(c, OC1017_CTRL + 0x100, zero_hash as u32);
-                oc1017_w(c, OC1017_OBJ + 0x38, if zero_hash { 0 } else { 0x1234 });
-                oc1017_w(c, OC1017_SELF + 0x10, OC1017_OBJ + 0x800);
-                let item = if seed % 4 == 0 { 0 } else { OC1017_OBJ };
-                c.g[A0][0] = sx(OC1017_SELF);
-                c.g[A1][0] = item as u64;
-                c.g[A2][0] = if seed % 7 == 0 { 4 } else { 5 };
-            },
-        );
-    }
-
-    #[test]
     fn ssxapp_global_ctors_matches() {
         check(
             ee::s06::f_00247e20__generated,
@@ -5650,34 +5257,6 @@ pub(crate) mod tests {
             100,
             &|c, seed| {
                 let _ = oc1017_setup(c, seed, 0x0024_7e40);
-            },
-        );
-    }
-
-    /// `cFELoadHintState_OnWidgetCreated` (0x0024_5b50) against the generated body.
-    #[test]
-    fn c_fe_load_hint_state_on_widget_created_00245b50_matches() {
-        check(
-            ee::s06::f_00245b50__generated,
-            c_fe_load_hint_state_on_widget_created_00245b50,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x245b50, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `cFELoadStateInLodge_OnWidgetCreated` (0x0024_5db8) against the generated body.
-    #[test]
-    fn c_fe_load_state_in_lodge_on_widget_created_00245db8_matches() {
-        check(
-            ee::s06::f_00245db8__generated,
-            c_fe_load_state_in_lodge_on_widget_created_00245db8,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x245db8, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
     }
