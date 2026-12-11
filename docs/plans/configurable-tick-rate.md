@@ -133,6 +133,10 @@ games are:
     resolution) emptied the device: choppy sound. The window logs the gaps
     (`audio gaps ... lead ... ms`); `SSX3_AUDIO=null` is a silent device
     drained in real time for headless tests.
+  - Extras run at least half a tick of EE time apart (`MIN_EXTRA_GAP`).
+    One per fresh buffer with no spacing chained 2-8 ticks into one game
+    step (long steps on a slow device). Below half the lead the spacing
+    gives way, so a guest under half speed still feeds the device.
 - Replays, headless runs and the gate never use it (`SSX3_CATCHUP=1` turns
   catch-up on in `ssx3-headless` for tests, one VSync per frame; with `SSX3_SLOW_FRAME_MS` it simulates a
   slow host). This replaces the old `SSX3_HOST_CLOCK`, which skipped EE
@@ -396,10 +400,11 @@ Classified in `docs/plans/tick/t4-a..e.tsv` (e: the readers of the AI frame
 counter); about 85 were real. Fixed:
 
 - Single-site `.lit4` constants: `tick::PER_TICK` rewrites them for the rate
-  like the 1/60 entries (step `k*60/rate`, factor `k^(60/rate)`, affine
-  decay): boost drain (4x fast at 240 Hz), target-speed blend, impact decays,
-  ground wobble, tweak layer, spin/flip lean, rumble, wipeout meter, the
-  HUD's pulse/blink/fade/timer steps.
+  like the 1/60 entries (step `k*60/rate`, factor `k^(60/rate)`, taken
+  share `1-(1-k)^(60/rate)`, affine decay): boost drain (4x fast at 240 Hz),
+  target-speed blend, impact decays, ground wobble, tweak layer, spin/flip
+  lean, rumble, wipeout meter, wind push, the HUD's pulse/blink/fade/timer
+  steps.
 - Hand-written conversions: chase camera smoothing (target height, camera
   height, ground FOV, follow distance and its boost fall, pitch), anger glow
   ramp and pulse counters, board wake blends, air streamer ring/fade/scroll,
