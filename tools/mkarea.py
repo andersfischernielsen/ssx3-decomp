@@ -9,9 +9,11 @@ writer lists target/gate/native/CLUSTER/list-CLUSTER-AREA-UNIT-K.txt, cut by MIP
 for modules UNIT_K.rs: add those placeholders and give each module its own test gate word and
 magic (see target/gate/native/<cluster>/gates.tsv of earlier clusters).
 
+Skips addresses already installed by native crates/tables, including named u32 constants.
 List columns: address, name, old Rust fn, old Rust file, MIPS bytes.
 """
 import glob, os, re, sys
+from prune_native import installed_typed_addresses
 
 cl, area, desc, budget = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 cr = f'crates/ssx3-game-{area}'
@@ -23,6 +25,8 @@ for l in open('generated/ee-symbols.tsv'):
     p = l.split('\t')
     size[int(p[1], 16)] = int(p[2], 16) - int(p[1], 16)
 units = []
+installed = installed_typed_addresses()
+skipped = 0
 for src in sorted(glob.glob(f'crates/ssx3-game/src/game/{area}/**/*.rs', recursive=True)):
     u = os.path.basename(src)[:-3]
     if u == 'mod':
@@ -32,8 +36,15 @@ for src in sorted(glob.glob(f'crates/ssx3-game/src/game/{area}/**/*.rs', recursi
     if i < 0:
         continue
     ents = re.findall(r'\(\s*(0x[0-9a-f_]+),\s*(\w+),\s*"(\w+)",?\s*\)', s[i:s.index('];', i)])
+    remaining = [entry for entry in ents
+                 if int(entry[0].replace('_', ''), 16) not in installed]
+    skipped += len(ents) - len(remaining)
+    ents = remaining
     if ents:
         units.append((u, src, ents))
+print('already native:', skipped)
+if not units:
+    sys.exit(f'no untyped overrides remain in {area}')
 os.makedirs(cr + '/src', exist_ok=True)
 t = open('crates/ssx3-game-path/Cargo.toml').read().replace('ssx3-game-path', f'ssx3-game-{area}')
 t = re.sub(r'description = ".*"', f'description = "SSX 3\'s {desc} as typed native Rust."', t)

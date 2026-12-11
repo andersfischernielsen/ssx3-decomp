@@ -484,11 +484,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003d_37a0, path_select_branch, "PATH_SelectBranch"),
     (0x003d_54c8, path_update_tick20, "PATH_UpdateTick20"),
     (
-        0x002a_d5f0,
-        bank_monitor_stop_handle,
-        "BankMonitor_StopHandle",
-    ),
-    (
         0x002b_04d8,
         speech_instance_play_event,
         "SpeechInstance_PlayEvent",
@@ -1226,16 +1221,6 @@ pub(crate) mod callee {
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::f_00317e50,
-    };
-
-    pub const RIDER_METRIX_SHOW_HUD_NUMBER: Callee = Callee {
-        addr: 0x0011_7b88,
-        f: ee::s00::f_00117b88,
-    };
-
-    pub const RIDER_METRIX_CLEAR_PEAK_A4: Callee = Callee {
-        addr: 0x0011_76f8,
-        f: ee::s00::f_001176f8,
     };
 
     pub const BE_GET_EVENT_RECORD_INDEX: Callee = Callee {
@@ -7551,58 +7536,6 @@ pub fn speech_instance_play_event(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // 0x002ad5f0 BankMonitor_StopHandle
-
-/// `void BankMonitor_StopHandle(BankMonitor* bm, int id, int kind, float
-/// fade)` (0x2ad5f0): find the playing instance `(kind, id)`; fade it out
-/// over `fade` (`BankMonitorInstance_FadeVolume(inst, -1, 1, fade)`) or,
-/// for no fade, stop it at once (`BankMonitorInstance_Reset`).
-pub fn bank_monitor_stop_handle(c: &mut Cpu) {
-    use crate::ps2f::FpuF32;
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save_fpr(c, 20, 0x10);
-        frame.save_ra(c, 0);
-        c.f[20] = c.f[12]; // fade
-        Callee {
-            addr: 0x002a_d550,
-            f: ee::s08::BankMonitor_FindInstance,
-        }
-        .call(c, 0x002a_d604)?;
-        frame.restore_ra(c, 0);
-        if c.g[V0][0] != 0 {
-            c.cycles += 5;
-            c.f[0] = 0;
-            let no_fade = FpuF32(c.f[20]).eq_s(FpuF32(c.f[0]));
-            crate::abi::set_fcc(c, no_fade);
-            c.g[A0][0] = c.g[V0][0];
-            if !no_fade {
-                c.cycles += 6;
-                c.f[12] = c.f[20];
-                c.g[A1][0] = u64::MAX;
-                c.g[A2][0] = 0x1;
-                Callee {
-                    addr: 0x002a_cb80,
-                    f: ee::s08::BankMonitorInstance_FadeVolume,
-                }
-                .call(c, 0x002a_d630)?;
-            } else {
-                c.cycles += 3;
-                c.g[A0][0] = c.g[V0][0];
-                Callee {
-                    addr: 0x002a_bb38,
-                    f: ee::s08::BankMonitorInstance_Reset,
-                }
-                .call(c, 0x002a_d640)?;
-            }
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 3;
-        frame.restore_fpr(c, 20, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 pub(crate) mod path_music {
 
@@ -41091,57 +41024,6 @@ pub(crate) mod tests {
                 c.bus.write8(REQUEST + 0x24, (seed / 7 % 2) as u8);
                 c.g[A0][0] = sx(INST);
                 c.g[A1][0] = sx(EVENT);
-            },
-        );
-    }
-
-    /// `BankMonitor_StopHandle`: the real `BankMonitor_FindInstance` over
-    /// 64 instances (no match, a match among decoys with the wrong id), a
-    /// zero (also -0.0) or non-zero fade: the real `FadeVolume` / `Reset` on
-    /// instance states (4.., negative) that need no SND call.
-    #[test]
-    fn bank_monitor_stop_handle_matches() {
-        use crate::difftest::fakes::machine;
-        use crate::difftest::{check, DATA};
-        const MONITOR: u32 = DATA + 0x100;
-        const INSTANCES: u32 = DATA + 0x1000;
-        check(
-            ee::s08::f_002ad5f0__generated,
-            bank_monitor_stop_handle,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2a_d5f0, 0);
-                c.pc = 0x002a_d5f0;
-                c.bus.write32(MONITOR + 0x8ec, INSTANCES);
-                for a in (INSTANCES..INSTANCES + 64 * 0xc0).step_by(4) {
-                    c.bus.write32(a, 0);
-                }
-                let kind = if seed % 5 == 0 {
-                    (1 + r.next_u32() % 8).wrapping_neg()
-                } else {
-                    4 + r.next_u32() % 6
-                };
-                let id = r.next_u32() % 50;
-                // Decoys: same kind, other id.
-                for _ in 0..3 {
-                    let k = r.next_u32() % 64;
-                    c.bus.write32(INSTANCES + 0xc0 * k, kind);
-                    c.bus.write32(INSTANCES + 0xc0 * k + 4, id + 1);
-                }
-                if seed % 4 != 0 {
-                    let k = r.next_u32() % 64;
-                    c.bus.write32(INSTANCES + 0xc0 * k, kind);
-                    c.bus.write32(INSTANCES + 0xc0 * k + 4, id);
-                    c.bus.write32(INSTANCES + 0xc0 * k + 0x54, r.next_u32() % 2);
-                }
-                c.g[A0][0] = sx(MONITOR);
-                c.g[A1][0] = sx(id);
-                c.g[A2][0] = sx(kind);
-                c.f[12] = match seed % 6 {
-                    0 => 0,
-                    1 => 0x8000_0000,
-                    _ => r.f32(5.0),
-                };
             },
         );
     }

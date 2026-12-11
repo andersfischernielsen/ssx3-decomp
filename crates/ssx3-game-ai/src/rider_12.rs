@@ -16,7 +16,7 @@
 //!
 //! Tick rate: the "30 - AI index" floor of `Rider_EstimateFinishTime` is a speed per 60 Hz tick
 //! and follows the rate (`rate_step_60`, exact at 60); the `.lit4` steps follow the rate by
-//! themselves.
+//! themselves, and so does the wind push's taken share (`0x49b88c`, `PerTick::Share`).
 //!
 //! Not reproduced on purpose: cycle charges, the old frames' register and FPR saves, FCC, VU0
 //! register and FPR leftovers, and the argument registers the old bodies left stale for callees
@@ -1613,6 +1613,109 @@ mod tests {
             put_ans(c, SL_W20, &[r.f32(720.0)]);
             c.g[A0][0] = sx(RIDER);
         });
+    }
+
+    /// The native `Rider_AddVelocity` behind the base's impulse slot (typed only: the wind-rate
+    /// test applies the push for real instead of recording it).
+    fn fake_add_velocity_native(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_add_velocity_native),
+                ssx3_ee::s00::f_001250a8__generated,
+            );
+        }
+        a_rider_add_velocity(c);
+    }
+
+    /// `Rider_ApplyWindForce` relaxes the along-wind velocity toward the wind speed by the taken
+    /// share `k = 0.015` per tick (`PerTick::Share` rescales it at the other rates): one 60 Hz
+    /// frame of updates ends on the same velocity at every rate. Typed only. The wind is the
+    /// weather's 30 units at 0 degrees (speed 833.33 units/s) along +X of the sine table, the
+    /// per-tick constant is patched by the real `tick::patch_per_tick`, and the push is applied
+    /// by the native `Rider_AddVelocity` through the base's vtable.
+    #[test]
+    fn wind_push_follows_the_rate() {
+        const POOL_K: u32 = 0x0049_b88c;
+        const STOCK_K: u32 = 0x3c75_c290;
+        assert_eq!(GAME_GP - LIT_WIND_IMPULSE, POOL_K);
+        fn cell(hz: u32, vx0: f32) -> Vec<f32> {
+            let mut c = crate::difftest::fresh();
+            let _ = init(&mut c, 7, 0x5e07_0041_0000 ^ 0x125970);
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_001250A8),
+                fake_add_velocity_native,
+                prev_cell(fake_add_velocity_native),
+            );
+            // The image holds the stock `.lit4` words; the patch rescales the share.
+            assert_eq!(c.bus.read32(POOL_K), STOCK_K, "image word 0x49b88c");
+            tick::set_for_test(&mut c, hz);
+            tick::patch_per_tick(&mut c, hz);
+            assert_eq!(
+                c.bus.read32(POOL_K),
+                tick::per_tick_at(hz, POOL_K, STOCK_K),
+                "{hz} Hz share"
+            );
+            // The sine table (512 entries a turn, `cos` 0x80 on): angle 0 is X = 1, Y = 0.
+            for i in 0..0x280u32 {
+                let s = (i as f64 * std::f64::consts::TAU / 512.0).sin() as f32;
+                c.bus.write32(WIND_TABLE + 4 * i, s.to_bits());
+            }
+            assert_eq!(c.bus.read32(WIND_TABLE + 4 * 0x80), 1.0f32.to_bits());
+            assert_eq!(c.bus.read32(WIND_TABLE), 0);
+            // Weather: 30 units at 0 degrees, the same answer for every call.
+            put_ans(&mut c, SL_W28, &[30.0f32.to_bits(); 16]);
+            put_ans(&mut c, SL_W20, &[0.0f32.to_bits(); 16]);
+            // Main state 0 (ground): the AddVelocity tail skips the air-predictor prime.
+            put_ans(&mut c, SL_MAIN, &[0; 16]);
+            put_words(&mut c, RIDER + R_IS_HUMAN, &[1]);
+            put_words(&mut c, RIDER + R_AI_INDEX, &[0]);
+            put_words(&mut c, RIDER + R_VELOCITY, &[vx0.to_bits(), 0, 0, 0]);
+            // Slot 4 of the base's vtable is `Rider_AddVelocity`; its `this` backs out `R_BASE`.
+            c.bus.write32(RIDER + R_BASE, VT);
+            c.bus
+                .write32(VT + 8 * SLOT_ADD_IMPULSE, (-(R_BASE as i32)) as u16 as u32);
+            c.bus.write32(VT + 8 * SLOT_ADD_IMPULSE + 4, 0x0012_50a8);
+            let mut frames = Vec::with_capacity(60);
+            for _ in 0..60 {
+                for _ in 0..hz / 60 {
+                    rider_apply_wind_force(&mut c, RIDER).expect("wind push unwound");
+                }
+                frames.push(f32::from_bits(c.bus.read32(RIDER + R_VELOCITY)));
+            }
+            frames
+        }
+        // Below, half-way to, and past the wind speed (no push past it).
+        let mut rest60_first = 0.0f32;
+        for vx0 in [0.0f32, 400.0, 2000.0] {
+            let got = [60u32, 120, 240].map(|hz| cell(hz, vx0));
+            if vx0 == 0.0 {
+                rest60_first = got[0][0];
+            }
+            for i in 0..60 {
+                let end = [got[0][i], got[1][i], got[2][i]];
+                assert!(
+                    end.iter().all(|v| (v - end[0]).abs() < 0.05),
+                    "from {vx0} frame {i}: 60/120/240 Hz end on {end:?}"
+                );
+                if vx0 == 2000.0 {
+                    for v in end {
+                        assert_eq!(
+                            v.to_bits(),
+                            2000.0f32.to_bits(),
+                            "outrun frame {i}: push past the wind"
+                        );
+                    }
+                }
+            }
+        }
+        // Independently specified: the first 60 Hz push from rest is k * wind speed =
+        // 0.015 * 833.33 = 12.5. A disabled push (or a fixture that never reaches the rider)
+        // fails here.
+        assert!(
+            (rest60_first - 12.5).abs() < 0.05,
+            "first 60 Hz push from rest: {rest60_first}, want ~12.5"
+        );
     }
 
     /// `Rider_EmptyProgressHook`: returns.

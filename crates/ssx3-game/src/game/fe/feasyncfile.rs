@@ -3008,11 +3008,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00348b40,
     };
 
-    pub const SPLINE_MODIFIER_SET_SPEED: Callee = Callee {
-        addr: 0x0035_9688,
-        f: ee::s11::f_00359688,
-    };
-
     pub const AUTOSAVE_UPDATE_ICON: Callee = Callee {
         addr: 0x0021_2360,
         f: ee::s05::f_00212360,
@@ -3036,11 +3031,6 @@ pub(crate) mod callee {
     pub const WORLD_OBJ_CTOR_2: Callee = Callee {
         addr: 0x0034_fb00,
         f: ee::s11::f_0034fb00,
-    };
-
-    pub const WORLD_OBJ_DTOR_2: Callee = Callee {
-        addr: 0x0034_fbf0,
-        f: ee::s11::f_0034fbf0,
     };
 
     pub const WORLD_OBJ_RUN_KILL_SCRIPT_2: Callee = Callee {
@@ -3361,14 +3351,6 @@ pub(crate) mod callee {
     pub const AUDIO_GET_TRACK_TYPE: u32 = 0x002a_1e20;
 
     pub const AUDIO_PLAY_MUSIC: u32 = 0x0028_cf98;
-
-    pub const SPHERE_TREE_COMPUTE_OFFSET: u32 = 0x0032_df28;
-
-    pub const SPHERE_TREE_COLLIDE_SPHERE_NODE: u32 = 0x0032_cdb0;
-
-    pub const SPHERE_TREE_COLLIDE_AABB_NODE: u32 = 0x0032_d028;
-
-    pub const SPHERE_TREE_COLLIDE_SPHERE: u32 = 0x0032_c898;
 
     pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME_2: u32 = 0x0039_7cc0;
 
@@ -3707,11 +3689,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00344ff8,
     };
 
-    pub const SPHERE_TREE_COLLIDE_TREE_NODE: Callee = Callee {
-        addr: 0x0032_cbf8,
-        f: ee::s10::f_0032cbf8,
-    };
-
     pub const FEMODULE_RIDER_PREVIEW_UNLOAD: Callee = Callee {
         addr: 0x0019_eba0,
         f: ee::s03::f_0019eba0,
@@ -3815,26 +3792,6 @@ pub(crate) mod callee {
     pub const BE_BACKUP_CHARACTER: Callee = Callee {
         addr: 0x0015_6950,
         f: ee::s01::f_00156950,
-    };
-
-    pub const RIDER_METRIX_ON_RIDER_RESET: Callee = Callee {
-        addr: 0x0011_9368,
-        f: ee::s00::f_00119368,
-    };
-
-    pub const RIDER_ADD_WIPEOUT_RECOVERY_BOOST: Callee = Callee {
-        addr: 0x0010_f280,
-        f: ee::s00::f_0010f280,
-    };
-
-    pub const RIDER_CHECK_RESET_PATH: Callee = Callee {
-        addr: 0x0011_6120,
-        f: ee::s00::f_00116120,
-    };
-
-    pub const ANIM_CONTROLLER_IS_LAYER_ANIM_FINISHED: Callee = Callee {
-        addr: 0x0031_2ae8,
-        f: ee::s10::f_00312ae8,
     };
 
     pub const UI_OBJECT_CTOR_3: Callee = Callee {
@@ -4343,11 +4300,6 @@ pub(crate) mod callee {
         f: ee::s03::FEModule_RiderPreviewSetVisible,
     };
 
-    pub const RIDER_BASE_RESET_FX: Callee = Callee {
-        addr: 0x0011_1890,
-        f: ee::s00::RiderBase_ResetFX,
-    };
-
     pub const LOAD_INDICATOR_ADVANCE: Callee = Callee {
         addr: 0x0023_1f80,
         f: ee::s06::LoadIndicator_Advance,
@@ -4519,14 +4471,6 @@ pub(crate) mod table {
     pub const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
 
     pub const EAC_UNPACK: u32 = 0x003b_47f8;
-
-    pub const COLL_SPHERE_TREE_TRIANGLE: u32 = 0x0032_ca78;
-
-    pub const COLL_HULL_TRIANGLE: u32 = 0x0032_8030;
-
-    pub const COLL_HULL_TRIANGLE2: u32 = 0x0032_aa28;
-
-    pub const COLL_SPHERE_CALC: u32 = 0x0032_df28;
 
     pub const STR_CASECMP: u32 = 0x0041_aa88;
 }

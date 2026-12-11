@@ -174,11 +174,33 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    hardware-setting syscalls (`single-loop.md`, "What is left of the kernel").
 2. **Guest RAM as storage.** Locals on guest stacks (`Frame::open`), mutex and queue structs in
    RAM, register-level callers of typed callees. Typed state in Rust, with the RAM layout kept
-   only while a register-level reader remains.
+   only while a register-level reader remains. The AI cleanup removes 557 replaced bodies;
+   nine remain for direct register-level callers. Rider placement keeps only pointer-taking
+   callees' ABI buffers in its adapter, not its locals. The library follow-up removes 56
+   replaced bodies and their dead helpers; two memory-card helpers, `memcpy` and `strlen`
+   now use typed locals in `ssx3-game-lib`. Eleven old library bodies remain conservatively
+   rooted by cross-module or test references; the two EH fragments still need caller-chain work.
+   Intersection's 174 original entries and 134 inspected callees are native in area crates;
+   the cleanup deletes 307 replaced bodies and their dead helpers/fixtures. Among these
+   entries, only the allocator's `operator_new_named` old body retains direct Rust callers.
+   All 473 omitted-register pairs are resolved, including a conservative call-return recheck.
+   The single-bone, matrix-product and spline helpers use typed math with their live
+   register/VU compatibility outputs preserved; frame evaluation uses Rust-local trig pairs.
+   Scalar sine/cosine are pure typed math, with full volatile compatibility in their adapters.
+   The event-freeze repair adds eight app/input/focus entries (316 new entries in n10) and
+   rewrites the remaining recursive AI focus collector. Focus boxes, keys and temporary
+   collections are Rust values; live manager fields keep their layout. Registered IRQs retain
+   their registering global base, and the shared call bridge forwards all eight arguments.
+   The final saved-profile 120 Hz Snow Jam menu replay completes 17,900 frames, over 9000
+   in the event, without a stall or crash. All nine events, eight scenarios and the replay gate
+   pass with advancing updates; the gate is re-baselined. After this stack lands, the remaining
+   areas proceed largest-first, starting with fe.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game
    thread) stay bit-exact where the gate needs them; typed call sites remove the VU0 library.
+   `Rider_UpdateVisibility` now uses a typed sphere/plane test, checked against the real VU0
+   microprogram over 20,000 edge-valued cases. The util/object frustum walks remain.
 5. **Hardware state.** DMAC/INTC/timer registers and the VIF model the frame build replays
    through (`native-rendering.md`, N6).
 6. **Oracle and generated code**: see "Delete the generated code".

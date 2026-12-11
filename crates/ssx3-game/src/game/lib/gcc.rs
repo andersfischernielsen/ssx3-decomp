@@ -1,12 +1,9 @@
 //! `src/lib/gcc.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-use crate::call;
 use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Frame;
-use crate::events::event_due;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -17,14 +14,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0040_fbe0, do_global_ctors, "__do_global_ctors"),
-    (0x0041_2f18, tf9exception, "__tf9exception"),
-    (0x0041_5018, tf16_user_type_info, "__tf16__user_type_info"),
-    (0x0041_51f8, tf9type_info, "__tf9type_info"),
-    (0x0042_0180, sflags, "__sflags"),
-    (0x0042_0e28, mcmp, "__mcmp"),
-    (0x0041_5840, dynamic_cast, "__dynamic_cast"),
-    (0x0041_4b98, type_info_eq, "type_info_eq"),
     (
         0x0041_2d4c,
         eh_store_typeinfo_412d4c,
@@ -46,11 +35,6 @@ pub(crate) const ABORT: Callee = Callee {
     f: ssx3_ee::s15::abort,
 };
 
-pub(crate) const STR_CMP: Callee = Callee {
-    addr: 0x0041_65a8,
-    f: ssx3_ee::s15::strcmp,
-};
-
 pub(crate) const MALLOC: Callee = Callee {
     addr: 0x0041_88c0,
     f: ssx3_ee::s15::malloc,
@@ -59,21 +43,6 @@ pub(crate) const MALLOC: Callee = Callee {
 pub(crate) const FREE: Callee = Callee {
     addr: 0x0041_8910,
     f: ssx3_ee::s15::free,
-};
-
-pub(crate) const TF9_TYPE_INFO: Callee = Callee {
-    addr: 0x0041_51f8,
-    f: ssx3_ee::s15::__tf9type_info,
-};
-
-pub(crate) const RTTI_SI: Callee = Callee {
-    addr: 0x0041_4c00,
-    f: ssx3_ee::s15::__rtti_si,
-};
-
-pub(crate) const RTTI_USER: Callee = Callee {
-    addr: 0x0041_4c20,
-    f: ssx3_ee::s15::__rtti_user,
 };
 
 // ---------------------------------------------------------------------------
@@ -92,343 +61,17 @@ pub(crate) fn frame_ld(c: &mut Cpu, f: Frame, off: u32) -> u64 {
 // ---------------------------------------------------------------------------
 // Global constructor/destructor walks.
 
-/// `void __do_global_ctors(void)` (0x40fbe0): walk the constructor table at
-/// `0x440000 - 0x31c8` (word 0 is the count/head marker, the table follows)
-/// and call the entries in reverse.
-pub fn do_global_ctors(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 9;
-        c.g[A3][0] = 0x440000;
-        let frame = Frame::open(c, 0x30);
-        let base = 0x0044_0000u32.wrapping_sub(0x31c8);
-        c.g[A1][0] = Addr(base).lw(c);
-        c.g[V0][0] = 0xffff_ffff_ffff_ffff;
-        frame_sd(c, frame, 0x20, c.g[RA][0]);
-        c.g[V1][0] = sx(base);
-        frame_sd(c, frame, 0x10, c.g[S1][0]);
-        let at_end = c.g[A1][0] != c.g[V0][0];
-        frame_sd(c, frame, 0, c.g[S0][0]);
-        if at_end {
-            // head marker is -1: nothing to run
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(base.wrapping_add(4)).lw(c);
-            let empty = c.g[V0][0] == 0;
-            c.g[A1][0] = 0;
-            if !empty {
-                c.cycles += 4;
-                c.g[A2][0] = 1;
-                c.g[A1][0] = 1;
-                c.g[A0][0] = sx(base);
-                // Scan forward for the terminating zero word; a1 ends one
-                // below it.
-                loop {
-                    c.cycles += 9;
-                    c.g[V1][0] = c.g[A1][0].wrapping_add(1);
-                    c.g[A2][0] = c.g[V1][0];
-                    c.g[V0][0] = c.g[A2][0] << 32;
-                    c.g[V0][0] = ((c.g[V0][0] as i64) >> 32) as u64;
-                    c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                    c.g[V1][0] = Addr(c.g[V0][0] as u32).lw(c);
-                    if c.g[V1][0] == 0 {
-                        break;
-                    }
-                    c.g[A1][0] = c.g[A2][0];
-                    if crate::events::event_due(c) {
-                        crate::events::deliver_event_here(c, 0x0040_fc20);
-                    }
-                }
-            }
-        }
-        // Run the collected entries, highest index first.
-        c.cycles += 4;
-        c.g[S1][0] = c.g[A1][0] << 32;
-        c.g[S1][0] = ((c.g[S1][0] as i64) >> 32) as u64;
-        c.g[V0][0] = 0x440000;
-        if c.g[S1][0] != 0 {
-            c.cycles += 5;
-            c.g[V1][0] = sx((c.g[S1][0] as u32) << 2);
-            c.g[V0][0] = sx(base);
-            c.g[S0][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-            c.g[V0][0] = Addr(c.g[S0][0] as u32).lw(c);
-            loop {
-                c.cycles += 5;
-                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_sub(1));
-                let target = c.g[V0][0] as u32;
-                c.g[RA][0] = sx(0x0040_fc74);
-                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(4));
-                call::call_ptr(c, target, 0x0040_fc74)?;
-                if c.g[S1][0] == 0 {
-                    break;
-                }
-                c.g[V0][0] = Addr(c.g[S0][0] as u32).lw(c);
-                if crate::events::event_due(c) {
-                    crate::events::deliver_event_here(c, 0x0040_fc68);
-                }
-            }
-        }
-        c.cycles += 5;
-        c.g[RA][0] = frame_ld(c, frame, 0x20);
-        c.g[S1][0] = frame_ld(c, frame, 0x10);
-        c.g[S0][0] = frame_ld(c, frame, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 // ---------------------------------------------------------------------------
 // `__tf*` lazy type_info singletons.
-
-/// One lazy type_info singleton. `base` is the address constant the original
-/// keeps in `v1`; `obj` is the (guarded) object address; `pre` optionally runs
-/// a base-class `__tf*` constructor first; `rtti` installs the slots with
-/// `a1` (and `a2` when present).
-pub(crate) struct Singleton {
-    base: u32,
-    obj: u32,
-    pre: Option<(Callee, u32)>,
-    rtti: (Callee, u32),
-    a1: u32,
-    a2: Option<u32>,
-    init_cycles: u64,
-}
-
-pub(crate) fn singleton(c: &mut Cpu, s: Singleton) {
-    call::guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame_sd(c, frame, 0, c.g[S0][0]);
-        frame_sd(c, frame, 0x10, c.g[RA][0]);
-        c.g[V1][0] = sx(s.base);
-        let guard = Addr(s.obj).lw(c);
-        c.g[V0][0] = guard;
-        c.g[S0][0] = sx(s.obj);
-        if guard == 0 {
-            c.cycles += s.init_cycles;
-            if let Some((callee, ret)) = s.pre {
-                callee.call(c, ret)?;
-            }
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = sx(s.a1);
-            if let Some(a2) = s.a2 {
-                c.g[A2][0] = sx(a2);
-            }
-            let (callee, ret) = s.rtti;
-            callee.call(c, ret)?;
-        }
-        c.cycles += 5;
-        c.g[V0][0] = c.g[S0][0];
-        c.g[RA][0] = frame_ld(c, frame, 0x10);
-        c.g[S0][0] = frame_ld(c, frame, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `__tf9exception` (0x412f18).
-pub fn tf9exception(c: &mut Cpu) {
-    singleton(
-        c,
-        Singleton {
-            base: 0x004a_0000,
-            obj: 0x004a_5ba8,
-            pre: None,
-            rtti: (RTTI_USER, 0x0041_2f44),
-            a1: 0x0049_98e0,
-            a2: None,
-            init_cycles: 4,
-        },
-    );
-}
-
-/// `__tf9type_info` (0x4151f8).
-pub fn tf9type_info(c: &mut Cpu) {
-    singleton(
-        c,
-        Singleton {
-            base: 0x004a_0000,
-            obj: 0x004a_5bb0,
-            pre: None,
-            rtti: (RTTI_USER, 0x0041_5224),
-            a1: 0x0049_9ac0,
-            a2: None,
-            init_cycles: 4,
-        },
-    );
-}
-
-/// `__tf16__user_type_info` (0x415018).
-pub fn tf16_user_type_info(c: &mut Cpu) {
-    singleton(
-        c,
-        Singleton {
-            base: 0x0054_0000,
-            obj: 0x0053_ea40,
-            pre: Some((TF9_TYPE_INFO, 0x0041_503c)),
-            rtti: (RTTI_SI, 0x0041_5054),
-            a1: 0x0049_9a88,
-            a2: Some(0x004a_5bb0),
-            init_cycles: 8,
-        },
-    );
-}
 
 // ---------------------------------------------------------------------------
 // newlib bignum / bit helpers.
 
-pub(crate) const ADDDF3: Callee = Callee {
-    addr: 0x0041_1f18,
-    f: ssx3_ee::s15::f_00411f18,
-};
-
-pub(crate) const MULDF3: Callee = Callee {
-    addr: 0x0041_1fd8,
-    f: ssx3_ee::s15::f_00411fd8,
-};
-
+#[cfg(test)]
 pub(crate) const FLOATDIDF: Callee = Callee {
     addr: 0x0041_1438,
     f: ssx3_ee::s15::f_00411438,
 };
-
-/// `int __mcmp(struct _Bigint *a, struct _Bigint *b)` (0x420e28): compare the
-/// magnitudes from the most significant component down; returns the
-/// difference of the lengths when they differ.
-pub fn mcmp(c: &mut Cpu) {
-    c.cycles += 5;
-    let a = c.g[A0][0] as u32;
-    let b = c.g[A1][0] as u32;
-    c.g[V1][0] = Addr(b).off(0x10).lw(c);
-    c.g[V0][0] = Addr(a).off(0x10).lw(c);
-    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(c.g[V1][0] as u32));
-    let same = c.g[V0][0] == 0;
-    c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-    if !same {
-        c.cycles += 2;
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 5;
-    c.g[A3][0] = sx(a.wrapping_add(0x14));
-    c.g[V0][0] = sx(b.wrapping_add(0x14));
-    c.g[A2][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[V1][0] as u32));
-    c.g[V1][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(4));
-    loop {
-        c.cycles += 5;
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(4));
-        c.g[V0][0] = Addr(c.g[A2][0] as u32).lw(c);
-        c.g[A0][0] = Addr(c.g[V1][0] as u32).lw(c);
-        if c.g[V0][0] != c.g[A0][0] {
-            c.g[A0][0] = (c.g[V0][0] < c.g[A0][0]) as u64;
-            c.cycles += 4;
-            c.g[V1][0] = 0x1;
-            c.g[V0][0] = u64::MAX;
-            if c.g[A0][0] == 0 {
-                c.g[V0][0] = c.g[V1][0];
-            }
-            abi::ret(c);
-            return;
-        }
-        c.cycles += 3;
-        c.g[V0][0] = (c.g[A3][0] < c.g[A2][0]) as u64;
-        let more = c.g[V0][0] != 0;
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(4));
-        if !more {
-            c.cycles += 2;
-            c.g[V0][0] = 0;
-            abi::ret(c);
-            return;
-        }
-        if event_due(c) {
-            crate::events::deliver_event_here(c, 0x0042_0e68);
-        }
-    }
-}
-
-/// `int __sflags(struct _reent *r, const char *mode, int *optr)` (0x420180):
-/// decode a stdio mode ("r", "w", "a", optionally with "+"): returns the
-/// `__SL64`/`__SWR`/`__SRD` flags and stores the open flags through `optr`.
-pub fn sflags(c: &mut Cpu) {
-    c.cycles += 4;
-    c.g[V1][0] = Addr(c.g[A1][0] as u32).lb(c);
-    c.g[V0][0] = 0x72; // 'r'
-    let is_r = c.g[V1][0] == c.g[V0][0];
-    c.g[V0][0] = (c.g[V1][0] < 115) as u64; // < 's'
-    if is_r {
-        c.cycles += 4;
-        c.g[T1][0] = 0x4;
-        c.g[A3][0] = 0;
-        c.g[T0][0] = 0;
-    } else {
-        c.cycles += 2; // entry into the first-char class block
-        if c.g[V0][0] != 0 {
-            // first char below 's': only 'a' remains.
-            c.cycles += 2;
-            let is_a = c.g[V1][0] == 0x61; // 'a'
-            c.g[V1][0] = 0x16;
-            if is_a {
-                c.cycles += 4;
-                c.g[T1][0] = 0x108;
-                c.g[A3][0] = 1;
-                c.g[T0][0] = 0x208;
-            } else {
-                c.cycles += 2;
-                c.g[V0][0] = 0;
-                c.cycles += 2;
-                Addr(c.g[A0][0] as u32).sw(c, c.g[V1][0]);
-                abi::ret(c);
-                return;
-            }
-        } else {
-            // first char at or above 's': only 'w' remains.
-            c.cycles += 3;
-            c.g[V0][0] = 0x77; // 'w'
-            let is_w = c.g[V1][0] == c.g[V0][0];
-            c.g[V1][0] = 0x16;
-            if is_w {
-                c.cycles += 4;
-                c.g[T1][0] = 0x8;
-                c.g[A3][0] = 1;
-                c.g[T0][0] = 0x600;
-            } else {
-                c.cycles += 2;
-                c.g[V0][0] = 0;
-                c.cycles += 2;
-                Addr(c.g[A0][0] as u32).sw(c, c.g[V1][0]);
-                abi::ret(c);
-                return;
-            }
-        }
-    }
-    // The "+" (update) suffix, at mode[1] or mode[2].
-    c.cycles += 4;
-    c.g[V0][0] = Addr((c.g[A1][0] as u32).wrapping_add(1)).lb(c);
-    c.g[V1][0] = 0x2b; // '+'
-    if c.g[V0][0] == c.g[V1][0] {
-        c.g[T1][0] = 0x10;
-        c.cycles += 2;
-        c.g[A3][0] = 2;
-        c.g[V1][0] = c.g[A3][0] | c.g[T0][0];
-    } else {
-        c.cycles += 3;
-        c.g[V0][0] = Addr((c.g[A1][0] as u32).wrapping_add(2)).lb(c);
-        let not_plus = c.g[V0][0] != c.g[V1][0];
-        c.g[V1][0] = c.g[A3][0] | c.g[T0][0];
-        if !not_plus {
-            c.cycles += 1;
-            c.g[T1][0] = 0x10;
-            c.cycles += 2;
-            c.g[A3][0] = 2;
-            c.g[V1][0] = c.g[A3][0] | c.g[T0][0];
-        }
-    }
-    c.cycles += 3;
-    c.g[V0][0] = c.g[T1][0];
-    Addr(c.g[A2][0] as u32).sw(c, c.g[V1][0]);
-    abi::ret(c);
-}
 
 // ---------------------------------------------------------------------------
 // __kernel_tanf
@@ -442,14 +85,10 @@ pub fn sflags(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // __floatdidf (0x411438)
 
-pub(crate) const FLOATSIDF: Callee = Callee {
-    addr: 0x0041_2550,
-    f: ee::s15::__floatsidf,
-};
-
 // ---------------------------------------------------------------------------
 // __ieee754_log (0x40db58, fdlibm e_log.c on the soft-float double ABI)
 
+#[cfg(test)]
 pub(crate) const IEEE_LOG_DIVDF3: Callee = Callee {
     addr: 0x0041_2280,
     f: ee::s15::__divdf3,
@@ -482,109 +121,8 @@ pub(crate) mod callee {
 // ---------------------------------------------------------------------------
 // __dynamic_cast (0x00415840)
 
-/// `void *__dynamic_cast(...)` (0x415840): run a dynamic cast through a
-/// chain of handler slots. Kept in the generated block shape.
-pub fn dynamic_cast(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 43;
-        let frame = Frame::open(c, 0x90);
-        c.sd(frame.at(c, 0x70), c.g[S7][0]);
-        c.sd(frame.at(c, 0x60), c.g[S6][0]);
-        c.g[S7][0] = c.g[T1][0];
-        c.sd(frame.at(c, 0x50), c.g[S5][0]);
-        c.g[S6][0] = c.g[A3][0];
-        c.sd(frame.at(c, 0x40), c.g[S4][0]);
-        c.g[S5][0] = c.g[A2][0];
-        c.sd(frame.at(c, 0x30), c.g[S3][0]);
-        c.g[S4][0] = c.g[A1][0];
-        c.sd(frame.at(c, 0x20), c.g[S2][0]);
-        c.sd(frame.at(c, 0x10), c.g[S1][0]);
-        c.sd(frame.at(c, 0), c.g[S0][0]);
-        frame.save_ra(c, 0x80);
-        let t = c.g[A0][0] as u32;
-        c.g[RA][0] = sx(0x0041_5880);
-        c.g[S3][0] = c.g[T0][0];
-        call::call_ptr(c, t, 0x0041_5880)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[S0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x4));
-        c.g[V0][0] = c.lh((c.g[S0][0] as u32).wrapping_add(0x10));
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x10));
-        let t = c.g[S4][0] as u32;
-        c.g[RA][0] = sx(0x0041_5898);
-        c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        call::call_ptr(c, t, 0x0041_5898)?;
-        let t = c.g[S3][0] as u32;
-        c.g[RA][0] = sx(0x0041_58a0);
-        c.g[S2][0] = c.g[V0][0];
-        call::call_ptr(c, t, 0x0041_58a0)?;
-        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[S2][0];
-        c.g[A2][0] = c.g[S5][0];
-        c.g[A3][0] = c.g[S6][0];
-        c.g[T1][0] = c.g[S7][0];
-        let t = c.g[V1][0] as u32;
-        c.g[RA][0] = sx(0x0041_58c0);
-        c.g[T0][0] = c.g[V0][0];
-        call::call_ptr(c, t, 0x0041_58c0)?;
-        c.g[RA][0] = c.ld(frame.at(c, 0x80));
-        c.g[S7][0] = c.ld(frame.at(c, 0x70));
-        c.g[S6][0] = c.ld(frame.at(c, 0x60));
-        c.g[S5][0] = c.ld(frame.at(c, 0x50));
-        c.g[S4][0] = c.ld(frame.at(c, 0x40));
-        c.g[S3][0] = c.ld(frame.at(c, 0x30));
-        c.g[S2][0] = c.ld(frame.at(c, 0x20));
-        c.g[S1][0] = c.ld(frame.at(c, 0x10));
-        c.g[S0][0] = c.ld(frame.at(c, 0));
-        let t = c.g[RA][0] as u32;
-        frame.close(c);
-        c.pc = t;
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // __ieee754_log10 (0x0041f9d8)
-
-/// `bool type_info::operator==(const type_info &) const` (0x414b98):
-/// pointer identity, else compare the mangled names with `strcmp`.
-/// Kept in the generated block shape.
-pub fn type_info_eq(c: &mut Cpu) {
-    call::guest(c, |c| {
-        let frame = Frame::open(c, 0x20);
-        // Equal when the pointers are identical or the type names
-        // compare equal (a null table compares unequal).
-        c.cycles += 5;
-        c.sd(frame.at(c, 0), c.g[S0][0]);
-        frame.save_ra(c, 0x10);
-        c.g[S0][0] = 0u64;
-        if c.g[A1][0] == c.g[A0][0] {
-            c.cycles += 2;
-            c.g[S0][0] = 0x1;
-            c.g[V0][0] = c.g[S0][0];
-        } else {
-            c.cycles += 5;
-            c.g[A0][0] = c.lw(c.g[A0][0] as u32);
-            c.g[RA][0] = sx(0x0041_4bb8);
-            c.g[A1][0] = c.lw(c.g[A1][0] as u32);
-            STR_CMP.call(c, 0x0041_4bb8)?;
-            let mismatched = c.g[V0][0] != 0;
-            c.g[V0][0] = c.g[S0][0];
-            if !mismatched {
-                c.cycles += 2;
-                c.g[S0][0] = 0x1;
-                c.g[V0][0] = c.g[S0][0];
-            }
-        }
-        c.cycles += 4;
-        c.g[RA][0] = c.ld(frame.at(c, 0x10));
-        c.g[S0][0] = c.ld(frame.at(c, 0));
-        let t = c.g[RA][0] as u32;
-        frame.close(c);
-        c.pc = t;
-        Ok(())
-    })
-}
 
 pub(crate) mod throw_save {}
 
@@ -642,162 +180,22 @@ pub(crate) mod tests {
     use crate::difftest::check;
     use crate::difftest::events::check_events;
     use crate::difftest::events::schedule;
-    use crate::difftest::events::Events;
-    use crate::difftest::fakes::covered;
+
     use crate::difftest::fakes::machine;
     use crate::difftest::fakes::FAKE;
-    use crate::difftest::fakes::LOG_RESULTS;
-    use crate::difftest::fill;
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
+
     use ssx3_ee as ee;
-
-    pub(crate) const SEEDS: u32 = 200;
-
-    /// Working base for fixtures: `DATA` with a nonzero low byte, so
-    /// off-by-N addressing slips show as different data.
-    /// Same 16-alignment and LOG clearance as `DATA` (`+0x10`).
-    pub(crate) const DB: u32 = DATA + 0x10;
-
-    /// Scrambled registers, fake hooks and a game-like `gp`.
-    pub(crate) fn plain(gen: GuestFn, hand: GuestFn, salt: u64) {
-        check(gen, hand, SEEDS, &|c, seed| {
-            machine(c, seed, salt, 0);
-            c.g[GP][0] = GAME_GP as u64;
-        });
-    }
 
     // -------------------------------------------------------- ctor/dtor walks
 
-    #[test]
-    fn do_global_ctors_matches() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            let _ = machine(c, seed, 0x102, 1);
-            match seed % 3 {
-                0 => {
-                    c.bus.write32(0x0043_ce38, 0xffff_ffff);
-                }
-                1 => {
-                    c.bus.write32(0x0043_ce38, 1);
-                    c.bus.write32(0x0043_ce3c, 0);
-                }
-                _ => {
-                    c.bus.write32(0x0043_ce38, 1);
-                    c.bus.write32(0x0043_ce3c, FAKE);
-                    c.bus.write32(0x0043_ce40, 0);
-                }
-            }
-        };
-        covered(ssx3_ee::s15::f_0040fbe0, do_global_ctors, SEEDS, &setup);
-    }
-
     // ------------------------------------------------------------- singletons
-
-    pub(crate) fn singleton_test(gen: GuestFn, hand: GuestFn, obj: u32, salt: u64) {
-        check(gen, hand, SEEDS, &|c, seed| {
-            let mut r = machine(c, seed, salt, 0);
-            c.bus
-                .write32(obj, if seed % 3 == 0 { r.next_u32() | 1 } else { 0 });
-        });
-    }
-
-    pub(crate) fn singleton_test_entries(
-        gen: GuestFn,
-        hand: GuestFn,
-        obj: u32,
-        start: u32,
-        salt: u64,
-    ) {
-        check(gen, hand, SEEDS, &|c, seed| {
-            let mut r = machine(c, seed, salt, 0);
-            c.bus
-                .write32(obj, if seed % 3 == 0 { r.next_u32() | 1 } else { 0 });
-            c.pc = start;
-        });
-    }
-
-    #[test]
-    fn tf9exception_matches() {
-        singleton_test(ssx3_ee::s15::f_00412f18, tf9exception, 0x004a_5ba8, 0x121);
-    }
-
-    #[test]
-    fn tf16_user_type_info_matches() {
-        singleton_test_entries(
-            ssx3_ee::s15::f_00415018,
-            tf16_user_type_info,
-            0x0053_ea40,
-            0x0041_5018,
-            0x124,
-        );
-    }
-
-    #[test]
-    fn tf9type_info_matches() {
-        singleton_test(ssx3_ee::s15::f_004151f8, tf9type_info, 0x004a_5bb0, 0x127);
-    }
 
     // ----------------------------------------------------------- type_info dtor
 
     // --------------------------------------------------------- malloc lock
-
-    #[test]
-    fn mcmp_matches() {
-        let setup = |c: &mut Cpu, seed: u32| -> Events {
-            let mut r = machine(c, seed, 63, 0);
-            let a = DATA + 0x1000;
-            let b = DATA + 0x2000;
-            // Long enough that the compare loop reaches a scheduled event.
-            let ka = 16 + r.next_u32() % 96;
-            let kb = if seed % 5 == 0 {
-                1 + r.next_u32() % 96
-            } else {
-                ka
-            };
-            c.bus.write32(a + 0x10, ka);
-            c.bus.write32(b + 0x10, kb);
-            let differ_at = if seed % 2 == 0 {
-                u32::MAX
-            } else {
-                r.next_u32() % ka
-            };
-            for i in 0..96 {
-                let x = r.next_u32();
-                let y = if i == differ_at {
-                    x ^ (1 << (r.next_u32() % 32))
-                } else {
-                    x
-                };
-                c.bus.write32(a + 0x14 + 4 * i, x);
-                c.bus.write32(b + 0x14 + 4 * i, y);
-            }
-            c.g[A0][0] = a as u64;
-            c.g[A1][0] = b as u64;
-            schedule(c, &mut r, seed, 0x0042_0e28)
-        };
-        check_events(ssx3_ee::s15::f_00420e28, mcmp, SEEDS, &setup);
-    }
-
-    #[test]
-    fn sflags_matches() {
-        check(ssx3_ee::s15::f_00420180, sflags, SEEDS, &|c, seed| {
-            machine(c, seed, 72, 0);
-            let mode = DATA + 0x400;
-            let modes: [&[u8]; 10] = [
-                b"r", b"w", b"a", b"x", b"s", b"r+", b"w+", b"a+", b"r+b", b"wb",
-            ];
-            let m = modes[(seed as usize) % modes.len()];
-            for (i, b) in m.iter().enumerate() {
-                c.bus.write8(mode + i as u32, *b);
-            }
-            c.bus.write8(mode + m.len() as u32, 0);
-            c.g[A0][0] = (DATA + 0x500) as u64;
-            c.g[A1][0] = mode as u64;
-            c.g[A2][0] = (DATA + 0x504) as u64;
-        });
-    }
 
     // -------------------------------------------------------------- __muldf3
 
@@ -933,94 +331,6 @@ pub(crate) mod tests {
                 let mode = schedule(c, &mut r, seed, 0x0034_41a8);
                 c.next_event = c.cycles + 20 + (r.next_u32() % 60) as u64;
                 mode
-            },
-        );
-    }
-
-    use crate::difftest::fakes::LOG_UNWIND_AT;
-
-    pub(crate) const SEEDS_5: u32 = 64;
-
-    #[test]
-    fn dynamic_cast_matches() {
-        // Indirect handler calls go through the miss-hook fake; unwind
-        // at the second one so a terminate path can't recurse forever.
-        // The last quarter of seeds never unwind: every call target is
-        // controlled (FAKE or the laid-out chain below), so calls 3-4
-        // and the epilogue run. Fake cycle counts vary with the call
-        // hash, so no `check_paths` total can isolate the full walk;
-        // these seeds compare it.
-        check(
-            ee::s15::f_00415840__generated,
-            dynamic_cast,
-            SEEDS_5,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0041_5840, 0);
-                fill(c, &mut r, DB + 0x400, 16);
-                if seed % 4 == 3 {
-                    // Full walk: no unwind, call 1 returns our block, the
-                    // chain words route call 4 at FAKE, calls 2-3 target
-                    // FAKE directly (call 3's target passes through T0,
-                    // which the first fake clobbers to a hash address that
-                    // still lands in the miss hook).
-                    c.bus.write32(LOG_UNWIND_AT, u32::MAX);
-                    c.bus.write32(LOG_RESULTS, DB + 0x800);
-                    c.bus.write32(DB + 0x804, DB + 0x820);
-                    c.bus.write32(DB + 0x830, 0x20);
-                    c.bus.write32(DB + 0x834, FAKE);
-                    c.g[A0][0] = FAKE as u64;
-                    c.g[A1][0] = FAKE as u64;
-                    c.g[T0][0] = FAKE as u64;
-                } else {
-                    c.bus.write32(LOG_UNWIND_AT, 1);
-                    c.g[A0][0] = FAKE as u64;
-                    c.g[A1][0] = (DB + 0x400) as u64;
-                    c.g[T0][0] = r.next_u32() as u64;
-                }
-                c.g[A2][0] = (DB + 0x500) as u64;
-                c.g[A3][0] = (DB + 0x600) as u64;
-                c.g[T1][0] = r.next_u32() as u64;
-            },
-        );
-    }
-
-    pub(crate) const SEEDS_7: u32 = 64;
-
-    /// Two type-name strings (same or different by seed) with object
-    /// headers pointing at them.
-    pub(crate) fn type_info_objs(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        let n0 = DB + 0x500;
-        let n1 = DB + 0x600;
-        for (i, b) in [b"TestType\0", b"OtherTyq\0"][seed as usize % 2]
-            .iter()
-            .enumerate()
-        {
-            c.bus.write8(n0 + i as u32, *b);
-        }
-        for (i, b) in b"TestType\0".iter().enumerate() {
-            c.bus.write8(n1 + i as u32, *b);
-        }
-        c.bus.write32(DB + 0x400, n0);
-        c.bus.write32(DB + 0x410, n1);
-        let _ = r;
-    }
-
-    #[test]
-    fn type_info_eq_matches() {
-        check(
-            ee::s15::f_00414b98__generated,
-            type_info_eq,
-            SEEDS_7,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0041_4b98, 0);
-                type_info_objs(c, &mut r, seed);
-                // Pointer-equal objects, or two headers (names same/different).
-                c.g[A0][0] = (DB + 0x400) as u64;
-                c.g[A1][0] = if seed % 3 == 0 {
-                    (DB + 0x400) as u64
-                } else {
-                    (DB + 0x410) as u64
-                };
             },
         );
     }

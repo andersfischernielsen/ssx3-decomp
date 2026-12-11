@@ -406,11 +406,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "SSXAudioSystem_ApplyMusicTriggerPaint",
     ),
     (
-        0x0028_9af8,
-        ssx_audio_system_rider_release,
-        "SSXAudioSystem_RiderRelease",
-    ),
-    (
         0x0028_9dc0,
         ssx_audio_system_get_output_mode_option,
         "SSXAudioSystem_GetOutputModeOption",
@@ -11485,31 +11480,11 @@ pub fn ssx_audio_system_apply_music_trigger_paint(c: &mut Cpu) {
     })
 }
 
-/// `SSXAudioSystem_KillRiderTimers` (0x292ae8).
-pub(crate) const RIDER_RELEASE_KILL_TIMERS_CALLEE: Callee = Callee {
-    addr: 0x0029_2ae8,
-    f: ee::s07::SSXAudioSystem_KillRiderTimers,
-};
-
 /// `SSXAudioSystem_OutputModeToOption` (0x289d60).
 pub(crate) const OUTPUT_MODE_TO_OPTION_CALLEE: Callee = Callee {
     addr: 0x0028_9d60,
     f: ee::s07::SSXAudioSystem_OutputModeToOption,
 };
-
-/// `void SSXAudioSystem_RiderRelease(SSXAudioSystem* self)` (0x289af8):
-/// stop the rider timers by forwarding to `SSXAudioSystem_KillRiderTimers`.
-pub fn ssx_audio_system_rider_release(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        RIDER_RELEASE_KILL_TIMERS_CALLEE.call(c, 0x0028_9b08)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `int SSXAudioSystem_GetOutputModeOption(SSXAudioSystem* self)` (0x289dc0):
 /// the option index of the output mode stored at `self+0x62b0`.
@@ -14896,25 +14871,6 @@ pub(crate) mod tests {
             ssx_audio_system_apply_music_trigger_paint,
             300,
             &oc1018_paint_setup,
-        );
-    }
-
-    #[test]
-    fn ssx_audio_system_rider_release_matches() {
-        check(
-            ee::s07::f_00289af8__generated,
-            ssx_audio_system_rider_release,
-            100,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0028_9af8, 2);
-                belib_m2(c);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = 7;
-                c.bus.write32(DATA + 0x118, DATA + 0x100);
-                c.bus.write32(DATA + 0x100, DATA + 0x200);
-                let vt = vtable(c, &mut r, &[0x20]);
-                c.bus.write32(DATA + 0x200 + 0xab0, vt);
-            },
         );
     }
 

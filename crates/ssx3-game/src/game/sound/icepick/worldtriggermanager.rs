@@ -427,9 +427,6 @@ pub(crate) mod callee {
     /// `cWorldSound_UnlinkEmitters`.
     pub const C_WORLD_SOUND_UNLINK_EMITTERS: u32 = 0x002b_6c20;
 
-    /// `RiderMetrix_BankCombo`.
-    pub const RIDER_METRIX_BANK_COMBO: u32 = 0x0011_7718;
-
     /// `__builtin_delete`.
     pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
 }

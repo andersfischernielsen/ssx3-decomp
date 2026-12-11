@@ -172,6 +172,8 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     // The typed game areas.
     let n_before_areas = v.len();
     v.extend(ssx3_game_path::typed());
+    v.extend(ssx3_game_intersect::typed());
+    v.extend(ssx3_game_lib::typed());
     v.extend(ssx3_game_ai::typed());
     v.extend(ssx3_game_scripter::typed());
     v.extend(ssx3_game_camera::typed());
@@ -183,6 +185,14 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(ssx3_game_input::typed());
     v.extend(ssx3_game_luno::typed());
     v.extend(ssx3_game_mem::typed());
+    v.extend_from_slice(game::native_audit_ai_early::TYPED);
+    v.extend_from_slice(game::native_audit_ai_rider::TYPED);
+    v.extend_from_slice(game::native_audit_animation::TYPED);
+    v.extend_from_slice(game::native_audit_core::TYPED);
+    v.extend_from_slice(game::native_audit_extra_1::TYPED);
+    v.extend_from_slice(game::native_audit_extra_3::TYPED);
+    v.extend_from_slice(game::native_audit_extra_4::TYPED);
+    v.extend_from_slice(game::native_audit_fx::TYPED);
     // Debug aid: `SSX3_SKIP_TYPED=lo-hi,..` (hex) leaves the typed replacements in those
     // address ranges out, so the register-level bodies installed above run instead.
     if let Ok(spec) = std::env::var("SSX3_SKIP_TYPED") {

@@ -71,7 +71,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         graphics_man_free_all_textures,
         "GraphicsMan_FreeAllTextures",
     ),
-    (0x0036_a1c0, deferred_delete_push, "DeferredDelete_Push"),
     (0x0036_a2c0, ps2_graphics_man_v94, "PS2GraphicsMan_v94"),
     (
         0x0036_aa60,
@@ -165,11 +164,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0036_a3b0, morton_spread8, "Morton_Spread8"),
     (0x0037_0018, emitter_ctor, "Emitter_ctor"),
     (0x0037_0b60, dynamic_emitter_ctor, "DynamicEmitter_ctor"),
-    (
-        0x0036_a190,
-        graphics_man_destroy_grid_mesh,
-        "GraphicsMan_DestroyGridMesh",
-    ),
     (
         0x0036_98e0,
         ps2_graphics_man_alloc_blended_matrix_history,
@@ -321,26 +315,6 @@ pub(crate) mod g {}
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
 pub(crate) mod table {
     pub(crate) use crate::game::ai::computer::table::DELETE;
-}
-
-/// `void DeferredDelete_Push(void *obj)` (0x36a1c0): append `obj` to the
-/// deferred-delete ring at 0x53ab40 indexed by the count at `gp + 0x2a98`,
-/// linking it to the previous head.
-pub fn deferred_delete_push(c: &mut Cpu) {
-    c.cycles += 9;
-    const RING: u32 = 0x54_0000 - 0x54c0;
-    let count = Addr((c.g[GP][0] as u32).wrapping_add(0x2a98)).lw(c);
-    c.g[A1][0] = count;
-    c.g[V0][0] = 0x54_0000;
-    c.g[V0][0] = sx(0x54_0000u32.wrapping_sub(0x54c0));
-    c.g[A1][0] = sx((count as u32) << 2);
-    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-    let slot = c.g[A1][0] as u32;
-    c.g[V1][0] = Addr(slot).lw(c);
-    Addr(abi::arg(c, 0)).sw(c, c.g[V1][0]);
-    Addr(slot).sw(c, c.g[A0][0]);
-    debug_assert_eq!(slot, RING.wrapping_add((count as u32).wrapping_shl(2)));
-    abi::ret(c);
 }
 
 /// `void PS2GraphicsMan_ResetDepthFogParams(PS2GraphicsMan *man, uint index)`
@@ -7054,26 +7028,6 @@ pub fn emitter_ctor(c: &mut Cpu) {
 
 // -------------------------------------------- GraphicsMan_DestroyGridMesh
 
-pub(crate) const GRAPHICS_MAN_DEFERRED_DELETE_PUSH: Callee = Callee {
-    addr: 0x0036_a1c0,
-    f: ee::s12::DeferredDelete_Push,
-};
-
-/// `void GraphicsMan_DestroyGridMesh(GraphicsMan* gm, GridMesh* mesh)`
-/// (0x0036a190): hand the mesh to the deferred-delete queue.
-pub fn graphics_man_destroy_grid_mesh(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.g[A1][0];
-        GRAPHICS_MAN_DEFERRED_DELETE_PUSH.call(c, 0x0036_a1a0)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // PS2GraphicsMan_AllocBlendedMatrixHistory (0x3698e0)
 
@@ -11006,24 +10960,6 @@ pub(crate) mod tests {
     use ssx3_ee_rt::cpu::sx;
 
     #[test]
-    fn deferred_delete_push_matches() {
-        check(
-            ssx3_ee::s12::f_0036a1c0,
-            deferred_delete_push,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x36a1_c000 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                c.g[A0][0] = DATA as u64;
-                let count = r.next_u32() % 8;
-                c.bus.write32(GAME_GP + 0x2a98, count);
-                c.bus.write32(0x53ab40 + count * 4, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
     fn ps2_graphics_man_reset_depth_fog_params_matches() {
         check(
             ssx3_ee::s12::f_0036aba0,
@@ -11936,41 +11872,7 @@ pub(crate) mod tests {
     use crate::difftest::fakes::fall_back;
     use crate::difftest::fakes::hook;
 
-    pub(crate) use crate::game::object::movenode::tests::oc338_fake;
-    pub(crate) use crate::game::object::movenode::tests::OC338_CTRL;
-    pub(crate) use crate::game::object::movenode::tests::OC338_MAGIC;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
-
-    oc338_fake!(
-        oc338_fake_deferred_push,
-        OC338_PREV_DEFERRED_PUSH,
-        0x0036_a1c0,
-        ee::s12::f_0036a1c0__generated
-    );
-
-    /// `GraphicsMan_DestroyGridMesh`: the mesh goes to a logging fake of
-    /// `DeferredDelete_Push`.
-    #[test]
-    fn graphics_man_destroy_grid_mesh_matches() {
-        hook(
-            addr_of_mut!(ee::s12::OVERRIDE_0036A1C0),
-            oc338_fake_deferred_push,
-            &OC338_PREV_DEFERRED_PUSH,
-        );
-        covered(
-            ee::s12::f_0036a190__generated,
-            graphics_man_destroy_grid_mesh,
-            100,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0036_a190, 1);
-                c.pc = 0x0036_a190;
-                c.bus.write32(OC338_CTRL, OC338_MAGIC);
-                c.g[A0][0] = sx(DATA + 0x5_0000);
-                c.g[A1][0] = sx(DATA + 0x5_1000 + (r.next_u32() & 0xff0));
-            },
-        );
-    }
 
     /// PS2GraphicsMan_AllocBlendedMatrixHistory: a fresh history (the real
     /// allocator), or 0..4 entries of 0..3 weights of which one may equal

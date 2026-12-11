@@ -66,11 +66,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x002b_21e0, song_instance_update, "SongInstance_Update"),
     (
-        0x0028_98a8,
-        ssx_audio_update_rider_world_paint,
-        "SSXAudioSystem_UpdateRiderWorldPaint",
-    ),
-    (
         0x0028_9c98,
         ssx_audio_apply_mix_paint,
         "SSXAudioSystem_ApplyMixPaint",
@@ -270,10 +265,7 @@ mod callee {
         addr: 0x0028_83b0,
         f: ee::s07::SSXAudioSystem_SetMixPreset,
     };
-    pub const APPLY_MIX_PAINT: Callee = Callee {
-        addr: 0x0028_9c98,
-        f: ee::s07::SSXAudioSystem_ApplyMixPaint,
-    };
+
     pub const UPDATE_FADE: Callee = Callee {
         addr: 0x0028_7c48,
         f: ee::s07::SSXAudioSystem_UpdateFade,
@@ -318,22 +310,7 @@ mod callee {
         addr: 0x0028_9688,
         f: ee::s07::f_00289688,
     };
-    pub const RIDER_PAINT_CHANGED: Callee = Callee {
-        addr: 0x0028_d960,
-        f: ee::s07::f_0028d960,
-    };
-    pub const RIDER_PAINT_SET: Callee = Callee {
-        addr: 0x0028_d988,
-        f: ee::s07::f_0028d988,
-    };
-    pub const RIDER_PAINT2_CHANGED: Callee = Callee {
-        addr: 0x0028_99e8,
-        f: ee::s07::f_002899e8,
-    };
-    pub const RIDER_PAINT2_SET: Callee = Callee {
-        addr: 0x0028_99f8,
-        f: ee::s07::f_002899f8,
-    };
+
     pub const RIDER_MUSIC_STATE: Callee = Callee {
         addr: 0x0028_9c18,
         f: ee::s07::f_00289c18,
@@ -483,10 +460,7 @@ mod sys {
     /// Music state (2 = fading in) and the fade-in frame counter.
     pub const MUSIC_FADE_STATE: u32 = 0x6288;
     pub const MUSIC_FADE_FRAMES: u32 = 0x628c;
-    /// Per-player world-paint objects (three sets).
-    pub const PAINT_A: u32 = 0x625c;
-    pub const PAINT_B: u32 = 0x6c80;
-    pub const PAINT_C: u32 = 0x5fa0;
+
     /// Music already started (skips the fade-in).
     pub const MUSIC_STARTED: u32 = 0x5fb4;
     /// The last countdown second a beep was queued for.
@@ -3124,108 +3098,6 @@ fn song_exit(c: &mut Cpu, frame: Frame, restore_s0: bool) {
     frame.close(c);
 }
 
-/// `SSXAudioSystem_UpdateRiderWorldPaint(sys, rider)` 0x2898a8: for player
-/// 0 or 1, look up the world paint at the rider's position (virtual call,
-/// slot +0x28 of the controller; the position quadword is copied to
-/// `sp+0`). When the paint grid changed (`f_0028d960`), sample the two
-/// per-player paint layers at (x, z) with a gp radius (virtual call, slot
-/// +0x10 of each layer at `layer + 4`) and apply them (`f_0028d988`,
-/// `ApplyMixPaint`); then the third layer likewise (`f_002899e8` /
-/// `f_002899f8`).
-pub fn ssx_audio_update_rider_world_paint(c: &mut Cpu) {
-    const SAVED: [(usize, u32); 4] = [(S1, 0x40), (S2, 0x30), (S0, 0x50), (S3, 0x20)];
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x70);
-        save_regs(c, frame, &SAVED);
-        frame.save_ra(c, 0x10);
-        frame.save_fpr(c, 20, 0x60);
-        let (sys, rider) = (reg(c, A0), reg(c, A1));
-        set_reg(c, S2, rider);
-        let player = lw_at(c, rider, rider::ID);
-        set_reg(c, S3, player);
-        let ok = (player < 2) as u64;
-        set_reg(c, V0, ok);
-        set_reg(c, S1, sys);
-        if ok != 0 {
-            c.cycles += 12;
-            let ctl = addiu(rider, rider::CONTROLLER as i32);
-            let vt = lw_at(c, rider, rider::CONTROLLER);
-            set_reg(c, V1, vt);
-            set_reg(c, A1, ctl);
-            virtual_call(c, ctl, vt, 0x28, V0, 0x0028_98f0)?;
-            let pos = reg(c, V0) as u32;
-            c.lq(V1, pos);
-            set_reg(c, A0, sys);
-            let sp = abi::r32(c, SP);
-            c.sq(V1, sp);
-            callee::RIDER_PAINT_CHANGED.call(c, 0x0028_9900)?;
-            let changed = reg(c, V0) != 0;
-            let slot = sx((player as u32) << 2);
-            set_reg(c, S0, slot);
-            if changed {
-                c.cycles += 29;
-                let radius = gp_float(c, -0x45e0);
-                abi::set_fpr(c, 20, radius);
-                let layer = lw_at(c, addu(sys, slot), sys::PAINT_A);
-                set_reg(c, V0, addu(sys, slot));
-                sample_paint(c, layer, 20, 0x0028_9934)?;
-                set_reg(c, A2, reg(c, V0));
-                set_reg(c, A1, rider);
-                set_reg(c, A0, sys);
-                callee::RIDER_PAINT_SET.call(c, 0x0028_9944)?;
-                let base = addu(sys, slot);
-                set_reg(c, S0, base);
-                let layer = lw_at(c, base, sys::PAINT_B);
-                sample_paint(c, layer, 20, 0x0028_996c)?;
-                set_reg(c, A2, reg(c, V0));
-                set_reg(c, A0, sys);
-                set_reg(c, A1, rider);
-                callee::APPLY_MIX_PAINT.call(c, 0x0028_997c)?;
-            }
-            c.cycles += 4;
-            set_reg(c, A0, sys);
-            callee::RIDER_PAINT2_CHANGED.call(c, 0x0028_9984)?;
-            let changed = reg(c, V0) != 0;
-            let slot = sx((player as u32) << 2);
-            set_reg(c, V0, slot);
-            if changed {
-                c.cycles += 14;
-                let base = addu(sys, slot);
-                set_reg(c, V0, base);
-                let layer = lw_at(c, base, sys::PAINT_C);
-                let r = gp_float(c, -0x45dc);
-                c.f[14] = r.0;
-                sample_paint(c, layer, 14, 0x0028_99b4)?;
-                set_reg(c, A0, sys);
-                set_reg(c, A1, rider);
-                set_reg(c, A2, reg(c, V0));
-                callee::RIDER_PAINT2_SET.call(c, 0x0028_99c4)?;
-            }
-        }
-        c.cycles += 8;
-        restore_regs(c, frame, &SAVED);
-        frame.restore_ra(c, 0x10);
-        frame.restore_fpr(c, 20, 0x60);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// Sample a paint layer at the copied position: `f12 = x`, `f13 = sp+4`,
-/// `f14 = radius` (from FPU register `radius`), virtual call slot +0x10 of
-/// the vtable at `layer + 4`.
-fn sample_paint(c: &mut Cpu, layer: u64, radius: usize, ret: u32) -> Flow {
-    set_reg(c, A1, layer);
-    let sp = abi::r32(c, SP);
-    c.f[12] = Addr(sp).read_u32(c);
-    c.f[14] = c.f[radius];
-    c.f[13] = Addr(sp + 4).read_u32(c);
-    let vt = lw_at(c, layer, 4);
-    set_reg(c, V1, vt);
-    virtual_call(c, layer, vt, 0x10, V0, ret)
-}
-
 /// `SSXAudioSystem_UpdateMusicFadeIn(sys)` 0x28f000: while the music player
 /// is in states 1..3 hold it at full volume; otherwise fade it in over
 /// 800 frames (1000 when the player's music state is 1, 1200 when 2),
@@ -4062,32 +3934,6 @@ mod tests {
                 c.g[A1][0] = sx(RIDERS);
                 let paint = if r.next_u32() % 3 == 0 { 0 } else { LAYER };
                 c.g[A2][0] = r64(&mut r, paint);
-            },
-        );
-    }
-
-    #[test]
-    fn update_rider_world_paint() {
-        covered(
-            ssx3_ee::s07::f_002898a8,
-            ssx_audio_update_rider_world_paint,
-            150,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x2c, 4);
-                world(c, &mut r);
-                audio_globals(c, &mut r);
-                c.bus.write32(RIDER + rider::ID, r.next_u32() % 4);
-                for i in 0..2 {
-                    let base = SYS + 4 * i;
-                    for off in [sys::PAINT_A, sys::PAINT_B, sys::PAINT_C] {
-                        c.bus
-                            .write32(base + off, if r.next_u32() % 4 == 0 { 0 } else { LAYER });
-                    }
-                }
-                c.bus.write32(LAYER + 4, VTABLES);
-                c.bus.write32(SYS + 0x608c, pick(&mut r, &[0, 1, 2, 3, 4]));
-                c.g[A0][0] = sx(SYS);
-                c.g[A1][0] = sx(RIDER);
             },
         );
     }

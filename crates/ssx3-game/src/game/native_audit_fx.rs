@@ -1,0 +1,1855 @@
+//! Native versions of the effect callees the n8 dropped-argument audit of the AI crate read
+//! (`docs/porting/ai-dropped-args.tsv`, callees 0x002d0000..0x00310000): the anger, player pulse,
+//! dynamic spray and board trail effects, `cTransitionMan_Stop`, the `WorldPainter` getters and
+//! the view state save/load, and `RiderBase_UpdateCheatCode`. Their old bodies were register-level
+//! (`visualfx/{angerfx,boardwakefx,boardtrailfx,worldlightman,renderstateman}.rs`,
+//! `world_painter.rs`); the generated twins are the oracle of the tests.
+//!
+//! The effect objects, the riders, the `WorldPainter` records at `0x4fa370` (six of 0xf0 bytes)
+//! and the render state stack of the graphics object stay in guest RAM where register-level code
+//! still reads them, through named offsets. Calls into code that is still register-level (the
+//! emitters, the cheat code helpers, the animation and rider state queries, the graphics object's
+//! methods) stay `gcall` / `gvcall` by address; the float and `t0` arguments of those calls are set
+//! where the old body set them.
+//!
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers (a scratch frame
+//! only where a callee reads a buffer, at the old body's offsets), the argument registers the old
+//! bodies left stale, the VU0 registers the vector code used as scratch, the `LO` / `HI` of the
+//! index multiplies and the float register the weather getters leave beside their result. The
+//! final `vel.x < 0 && 0 <= vel.x` check of `RiderBase_UpdateCheatCode` cannot be true and is not
+//! reproduced. The vertex padding word of the effect quads is not written (the old body left it
+//! alone as well).
+
+use crate::abi::{arg, set_ret};
+use crate::call::{gcall, gvcall, Unwound};
+use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+const GP_BASE: u32 = 0x004a_30f0;
+
+/// The `WorldPainter` view records (six of `VIEW_STRIDE` bytes); the word at `+0x20` points at a
+/// pointer to the view's object, whose vtable is at `+4`.
+const VIEW_RECORDS: u32 = 0x0050_0000 - 0x5c90;
+const VIEW_STRIDE: u32 = 0xf0;
+const VIEW_COUNT: u32 = 6;
+const VIEW_OBJECT: u32 = 0x20;
+const VIEW_VTABLE: u32 = 4;
+
+/// `float* RiderBase_ClearCheatCode(this)` and `RiderBase_MatchCheatCode(this)`.
+const CLEAR_CHEAT_CODE: u32 = 0x002f_64f0;
+const MATCH_CHEAT_CODE: u32 = 0x002f_6910;
+/// `BEOverlay_Set(be, 7)`-style call of the cheat code update (`be` is `world + 0x78`).
+const BE_CALL: u32 = 0x0014_dd58;
+/// `sinf(f12)` (result in `f0`).
+const SINE: u32 = 0x0031_c040;
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    wr32(c, a, v.0);
+}
+
+/// The word at `gp + off`.
+fn gp_rd(c: &mut Cpu, off: i32) -> u32 {
+    rd32(c, GP_BASE.wrapping_add(off as u32))
+}
+
+/// The float literal at `gp + off`.
+fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
+    FpuF32(gp_rd(c, off))
+}
+
+fn vec_at(c: &mut Cpu, a: u32) -> Vec4 {
+    Vec4::from_bits(c.bus.read128(a))
+}
+
+fn put_vec(c: &mut Cpu, a: u32, v: Vec4) {
+    c.bus.write128(a, v.to_bits());
+}
+
+/// `a + b` lanewise (`vadd`).
+fn vadd(a: Vec4, b: Vec4) -> Vec4 {
+    Vec4 {
+        x: a.x + b.x,
+        y: a.y + b.y,
+        z: a.z + b.z,
+        w: a.w + b.w,
+    }
+}
+
+/// `v * k` lanewise (`vmulx` / `vmulq`).
+fn vscale(v: Vec4, k: VuF32) -> Vec4 {
+    Vec4 {
+        x: v.x * k,
+        y: v.y * k,
+        z: v.z * k,
+        w: v.w * k,
+    }
+}
+
+/// The squared length the compiled code builds in the x lane: `x*x + y*y`, then the MADDs by
+/// `1.0` of `z*z` and `w*w`.
+fn dot_x(v: Vec4) -> VuF32 {
+    let acc = v.x * v.x + v.y * v.y;
+    let acc = VuF32::madd(acc, VuF32::ONE, v.z * v.z);
+    VuF32::madd(acc, VuF32::ONE, v.w * v.w)
+}
+
+/// The length (`vsqrt`), as the FPU sees it.
+fn vlen(v: Vec4) -> FpuF32 {
+    FpuF32(VuF32::sqrt(dot_x(v)).0)
+}
+
+/// `v / |v|` (`vrsqrt` by `vf0.w`, then the lanewise multiply by `Q`).
+fn vnorm(v: Vec4) -> Vec4 {
+    vscale(v, VuF32::rsqrt(VuF32::ONE, dot_x(v)))
+}
+
+/// A virtual call whose answer is tested as a whole 64-bit register, as the old bodies did.
+fn vcall_nz(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32) -> R<bool> {
+    gvcall(c, obj, vtoff, slot, &[])?;
+    Ok(c.g[V0][0] != 0)
+}
+
+/// Copy `N` bytes (the loads precede the stores, as with the old `ldl`/`ldr` pairs).
+fn copy_bytes<const N: usize>(c: &mut Cpu, from: u32, to: u32) {
+    let mut b = [0u8; N];
+    for (i, v) in b.iter_mut().enumerate() {
+        *v = c.bus.read8(from.wrapping_add(i as u32));
+    }
+    for (i, v) in b.iter().enumerate() {
+        c.bus.write8(to.wrapping_add(i as u32), *v);
+    }
+}
+
+/// Copy one render state entry.
+fn copy_state(c: &mut Cpu, from: u32, to: u32) {
+    copy_bytes::<0x14>(c, from, to);
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
+/// reads, at the offsets the old body used); `sp` is put back.
+fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+// --- WorldPainter getters. -----------------------------------------------------------------------
+
+/// The pointer the view's object answers at vtable slot `slot` and the float it points at.
+fn view_float(c: &mut Cpu, index: u32, field: u32, slot: u32) -> R<(u32, FpuF32)> {
+    let rec = VIEW_RECORDS.wrapping_add(index.wrapping_mul(VIEW_STRIDE));
+    let p = rd32(c, rec.wrapping_add(field));
+    let obj = rd32(c, p);
+    let ptr = gvcall(c, obj, VIEW_VTABLE, slot, &[])?;
+    Ok((ptr, rdf(c, ptr)))
+}
+
+/// `float WorldPainter_GetWeather20(int view)` (0x2ee570): slot 46 of the view's object.
+pub fn world_painter_get_weather20(c: &mut Cpu, view: u32) -> R<(u32, FpuF32)> {
+    view_float(c, view, VIEW_OBJECT, 46)
+}
+
+/// `float WorldPainter_GetLighting30(int view)` (0x2eefa8): slot 42 of the object of the word at
+/// `+0x1c`.
+pub fn world_painter_get_lighting30(c: &mut Cpu, view: u32) -> R<(u32, FpuF32)> {
+    view_float(c, view, 0x1c, 42)
+}
+
+/// `float WorldPainter_GetWeather28(int view)` (0x2ef0a0): slot 47 of the view's object.
+pub fn world_painter_get_weather28(c: &mut Cpu, view: u32) -> R<(u32, FpuF32)> {
+    view_float(c, view, VIEW_OBJECT, 47)
+}
+
+/// One pass over the six views: the object's method at slot `slot` is called twice with `arg`.
+fn view_state_pass(c: &mut Cpu, arg: u32, slot: u32) -> R<()> {
+    let end = VIEW_RECORDS.wrapping_add(VIEW_COUNT * VIEW_STRIDE);
+    let mut rec = VIEW_RECORDS;
+    let mut p = rd32(c, rec.wrapping_add(VIEW_OBJECT));
+    loop {
+        let obj = rd32(c, p);
+        gvcall(c, obj, VIEW_VTABLE, slot, &[arg])?;
+        let p2 = rd32(c, rec.wrapping_add(VIEW_OBJECT));
+        rec = rec.wrapping_add(VIEW_STRIDE);
+        let obj = rd32(c, p2);
+        gvcall(c, obj, VIEW_VTABLE, slot, &[arg])?;
+        if (rec as i32) >= (end as i32) {
+            return Ok(());
+        }
+        p = rd32(c, rec.wrapping_add(VIEW_OBJECT));
+    }
+}
+
+/// `void WorldPainter_SaveViewState(void* state)` (0x2ef248): every view's object saves its
+/// state (slot 0x40) into `state`.
+pub fn world_painter_save_view_state(c: &mut Cpu, state: u32) -> R<()> {
+    view_state_pass(c, state, 0x40)
+}
+
+/// `void WorldPainter_LoadViewState(void* state)` (0x2ef2d8): every view's object loads its
+/// state (slot 0x41) from `state`.
+pub fn world_painter_load_view_state(c: &mut Cpu, state: u32) -> R<()> {
+    view_state_pass(c, state, 0x41)
+}
+
+// --- cTransitionMan_Stop. ------------------------------------------------------------------------
+
+const TM_ACTIVE: u32 = 0x44;
+const TM_FLAG: u32 = 0x40;
+const TM_FIRST: u32 = 0x4c;
+const TM_SECOND: u32 = 0x50;
+const TM_MOVIE: u32 = 0x6c;
+const GFX_OBJECT: i32 = 0x2a90;
+const GFX_SUB: u32 = 0x10d8;
+
+/// `void cTransitionMan_Stop(cTransitionMan* this)` (0x2e4578): when active, clear the flag and
+/// delete the two transition objects (destructor slot 1 with flag 3); when a movie is playing
+/// (`+0x6c` is not -1) ask the graphics object (slot 114) and keep its answer at `+0x80`.
+pub fn transition_stop(c: &mut Cpu, this: u32) -> R<()> {
+    if rd32(c, this.wrapping_add(TM_ACTIVE)) == 0 {
+        return Ok(());
+    }
+    let first = rd32(c, this.wrapping_add(TM_FIRST));
+    wr32(c, this.wrapping_add(TM_ACTIVE), 0);
+    wr32(c, this.wrapping_add(TM_FLAG), 0);
+    if first != 0 {
+        gvcall(c, first, 0, 1, &[3])?;
+    }
+    let second = rd32(c, this.wrapping_add(TM_SECOND));
+    wr32(c, this.wrapping_add(TM_FIRST), 0);
+    if second != 0 {
+        gvcall(c, second, 0, 1, &[3])?;
+    }
+    let movie = rd32(c, this.wrapping_add(TM_MOVIE));
+    wr32(c, this.wrapping_add(TM_SECOND), 0);
+    wr32(c, this.wrapping_add(0x70), 0);
+    if movie != 0xffff_ffff {
+        let gfx = gp_rd(c, GFX_OBJECT);
+        wr32(c, this.wrapping_add(0x7c), 1);
+        let r = gvcall(c, gfx, GFX_SUB, 114, &[])?;
+        wr32(c, this.wrapping_add(0x80), r);
+        wr32(c, this.wrapping_add(0x64), 0);
+        wr32(c, this.wrapping_add(0x60), 0);
+    }
+    wr32(c, this.wrapping_add(0x78), 0);
+    Ok(())
+}
+
+// --- Rider effects. ------------------------------------------------------------------------------
+
+/// The rider's effect sub-object (`rider + 0x6c0`): slot 7 the AI index, 8 and 9 the flags the
+/// effects test.
+const RIDER_SUB: u32 = 0x6c0;
+
+/// The graphics object (`gp - 0x854`) and its render state stack: the top of the stack is the
+/// pointer at `+0xe84`, an entry is 0x14 bytes.
+const GFX_STACK_TOP: u32 = 0xe84;
+const STATE_SIZE: u32 = 0x14;
+
+/// `void cBoardTrailFX_Render(cBoardTrailFX* fx)` (0x2ea480): the trail draws nothing here; it
+/// only pushes a copy of the current render state and pops it again (once the trail has two or
+/// more segments and the rider is not hidden).
+pub fn board_trail_render(c: &mut Cpu, fx: u32) -> R<()> {
+    if gp_rd(c, 0x1428) != 0 {
+        return Ok(());
+    }
+    let segments = if gp_rd(c, 0x142c) == 0 {
+        rd32(c, fx.wrapping_add(0x90))
+    } else {
+        let rider = rd32(c, fx);
+        if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 9)? {
+            return Ok(());
+        }
+        rd32(c, fx.wrapping_add(0x90))
+    };
+    if (segments as i32) < 2 {
+        return Ok(());
+    }
+    let gfx = gp_rd(c, -0x854);
+    let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP));
+    copy_state(c, top, top.wrapping_add(STATE_SIZE));
+    let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP));
+    wr32(
+        c,
+        gfx.wrapping_add(GFX_STACK_TOP),
+        top.wrapping_add(STATE_SIZE),
+    );
+    let gfx = gp_rd(c, -0x854);
+    let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP));
+    wr32(
+        c,
+        gfx.wrapping_add(GFX_STACK_TOP),
+        top.wrapping_sub(STATE_SIZE),
+    );
+    Ok(())
+}
+
+/// `void cPlayerPulseFX_Update(cPlayerPulseFX* this)` (0x2e39d8): advance the pulse phase (`+4`)
+/// by the step literals, wrapped to one period, and blend the two colours (`+8..0x18` and
+/// `+0x18..0x28`) by `sin(phase) * 0.5 + 0.5` into the output colour at `+0x28`.
+pub fn pulse_update(c: &mut Cpu, this: u32) -> R<()> {
+    let rider = rd32(c, this);
+    if !vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
+        return Ok(());
+    }
+    let half = FpuF32(0x3f00_0000);
+    let step = lit(c, 0x24bc) * lit(c, -0x3a30);
+    let advanced = rdf(c, this.wrapping_add(4)) + step;
+    let rounded = advanced * lit(c, -0x3a2c) + half;
+    let mut whole = FpuF32::from_i32(rounded.to_i32());
+    if rounded.lt(whole) {
+        whole = whole - FpuF32::ONE;
+    }
+    let phase = advanced - whole * lit(c, -0x3a28);
+    c.f[12] = phase.0;
+    wrf(c, this.wrapping_add(4), phase);
+    gcall(c, SINE, [])?;
+    let s = FpuF32(c.f[0]);
+    let a = s * half + half;
+    let b = FpuF32::ONE - a;
+    for lane in 0..4u32 {
+        let x = rdf(c, this.wrapping_add(8 + 4 * lane));
+        let y = rdf(c, this.wrapping_add(0x18 + 4 * lane));
+        wrf(c, this.wrapping_add(0x28 + 4 * lane), a * x + b * y);
+    }
+    Ok(())
+}
+
+/// `void RiderBase_UpdateCheatCode(RiderBase* this)` (0x2f6518): once a cheat code of the
+/// controller is matched the rider (`*this`) is put in the "cheat" motion (`+0x2f4 == 11`): its
+/// speed is pulled towards the cheat's max speed (`+0x30c`, blended by `+0x314`) and its heading
+/// towards the cheat's direction (`+0x3a0`) by `+0x310`.
+pub fn rider_base_update_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
+    let rider = rd32(c, this);
+    if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 9)? {
+        return Ok(());
+    }
+    if (gp_rd(c, 0xad0) as i32) >= 2 {
+        gcall(c, CLEAR_CHEAT_CODE, [this])?;
+        let n = gp_rd(c, 0xad0).wrapping_sub(1);
+        wr32(c, GP_BASE.wrapping_add(0xad0), n);
+    }
+    gcall(c, MATCH_CHEAT_CODE, [this])?;
+    let world = gp_rd(c, -0x848);
+    let be = rd32(c, world.wrapping_add(0x78));
+    gcall(c, BE_CALL, [be, 7])?;
+    if rd32(c, 0x0053_0000 + 0x4b30) != 0 {
+        c.sb(this.wrapping_add(4), 0);
+    }
+    let rider = rd32(c, this);
+    if c.lb(this.wrapping_add(4)) as u8 != 1 {
+        wr32(c, rider.wrapping_add(0x308), 1);
+        if rd32(c, rider.wrapping_add(0x2f4)) != 11 {
+            return Ok(());
+        }
+        for off in [0x2f4, 0x2f8, 0x2f0, 0x2ec, 0x2e8] {
+            wr32(c, rider.wrapping_add(off), 0);
+        }
+        wr32(c, rider.wrapping_add(0x304), 1);
+    } else {
+        let hold = 60.0f32.to_bits();
+        wr32(c, rider.wrapping_add(0x2f4), 11);
+        let flag = (c.lbu(this.wrapping_add(7)) as u32 >> 1) & 1;
+        wr32(c, rider.wrapping_add(0x308), flag);
+        wr32(c, rider.wrapping_add(0x2f8), FpuF32::ONE.0);
+        wr32(c, rider.wrapping_add(0x2f0), hold);
+        wr32(c, rider.wrapping_add(0x2ec), hold);
+        wr32(c, rider.wrapping_add(0x2e8), hold);
+        wr32(c, rider.wrapping_add(0x304), 0);
+    }
+    if rd32(c, rider.wrapping_add(0x2f4)) != 11 {
+        return Ok(());
+    }
+    if !FpuF32::ZERO.lt(rdf(c, rider.wrapping_add(0x2fc))) {
+        return Ok(());
+    }
+    let max_speed = rdf(c, rider.wrapping_add(0x30c));
+    let mut len = vlen(vec_at(c, rider.wrapping_add(0x1e0)));
+    if len.lt(max_speed) && !len.eq_s(FpuF32::ZERO) {
+        let dir = vnorm(vec_at(c, rider.wrapping_add(0x1e0)));
+        put_vec(c, rider.wrapping_add(0x1e0), dir);
+        let blend = rdf(c, rider.wrapping_add(0x314));
+        let max_speed = rdf(c, rider.wrapping_add(0x30c));
+        let speed = max_speed * blend + len * (FpuF32::ONE - blend);
+        let v = vec_at(c, rider.wrapping_add(0x1e0));
+        put_vec(c, rider.wrapping_add(0x1e0), vscale(v, VuF32(speed.0)));
+        len = vlen(vec_at(c, rider.wrapping_add(0x1e0)));
+    }
+    let steer = rdf(c, rider.wrapping_add(0x310));
+    if steer.eq_s(FpuF32::ZERO) {
+        return Ok(());
+    }
+    let min_dir = lit(c, -0x3898);
+    if !min_dir.lt(vlen(vec_at(c, rider.wrapping_add(0x3a0)))) {
+        return Ok(());
+    }
+    let min_vel = lit(c, -0x3894);
+    if !min_vel.lt(vlen(vec_at(c, rider.wrapping_add(0x1e0)))) {
+        return Ok(());
+    }
+    let toward = vscale(
+        vnorm(vec_at(c, rider.wrapping_add(0x3a0))),
+        VuF32((len * steer).0),
+    );
+    let keep = vscale(
+        vnorm(vec_at(c, rider.wrapping_add(0x1e0))),
+        VuF32((len * (FpuF32::ONE - steer)).0),
+    );
+    put_vec(c, rider.wrapping_add(0x1e0), vadd(toward, keep));
+    Ok(())
+}
+
+// --- cAngerFX_Update. ----------------------------------------------------------------------------
+
+/// `int AI_GetAngerSource()` / `int AI_PickAngerLevel(source, own_ai, rival_ai)`.
+const ANGER_SOURCE: u32 = 0x0015_5a50;
+const ANGER_PICK: u32 = 0x0015_5b50;
+/// The colours of the four anger levels (16 bytes each, level 4+, 3, 2, below 2).
+const ANGER_COLOURS: u32 = 0x004d_5b30;
+/// The per-slot tables of the glow, indexed by the three counters (period 41, 31, 24).
+const GLOW_A1: u32 = 0x0049_0000 - 0x7160;
+const GLOW_S7: u32 = 0x0049_0000 - 0x70b8;
+const GLOW_A3: u32 = 0x0049_0000 - 0x7010;
+const GLOW_S6: u32 = 0x0049_0000 - 0x6f90;
+const GLOW_FP: u32 = 0x0049_0000 - 0x6f10;
+const GLOW_S5: u32 = 0x0049_0000 - 0x6eb0;
+/// An anger slot (`*(fx + 4) + 0x2c * view`): `+0` level, `+4` colour (its first word is
+/// overwritten by the intensity), `+0x14` and `+0x18` the glows, `+0x1c` the last anger level,
+/// `+0x20`, `+0x24` and `+0x28` the glow counters.
+const SLOT_SIZE: u32 = 0x2c;
+
+/// The game object (`*(*(gp - 0x848) + 0x84)`) of the running world.
+fn world_game(c: &mut Cpu) -> u32 {
+    let world = gp_rd(c, -0x848);
+    rd32(c, world.wrapping_add(0x84))
+}
+
+/// The slot of the view `i` (the rider `other` of the view is not null): its anger level from the
+/// two riders' AI, its colour, its intensity ramp and the three glow counters with the glows they
+/// index. `true` when the update ends (the slot was cleared because the player is out or the
+/// game is split).
+fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> {
+    let rider = rd32(c, this);
+    let slot = rd32(c, this.wrapping_add(4)).wrapping_add(i.wrapping_mul(SLOT_SIZE));
+    let split = {
+        let p = rd32(c, game.wrapping_add(0x28));
+        rd32(c, p)
+    };
+    if rd32(c, rider.wrapping_add(0xac4)) != 0 || (split != 0 && (split as i32) < 10) {
+        wr32(c, slot, 0);
+        return Ok(true);
+    }
+    let source = gcall(c, ANGER_SOURCE, [])?;
+    let own = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 7, &[])?;
+    let rival = gvcall(c, other.wrapping_add(RIDER_SUB), 0, 7, &[])?;
+    let now = gcall(c, ANGER_PICK, [source, own, rival])?;
+    let old = rd32(c, slot.wrapping_add(0x1c));
+    wr32(c, slot.wrapping_add(0x1c), now);
+    let colour = match now as i32 {
+        4.. => 0,
+        3 => 0x10,
+        2 => 0x20,
+        _ => 0x30,
+    };
+    copy_bytes::<0x10>(c, ANGER_COLOURS + colour, slot.wrapping_add(4));
+
+    let level = rdf(c, slot);
+    let next = if (now as i32) >= 2 {
+        let (high, step) = (lit(c, -0x3d38), lit(c, -0x3d34));
+        if high.lt(level) {
+            level - step
+        } else if level.lt(lit(c, -0x3d30)) {
+            level + step
+        } else {
+            FpuF32::ONE
+        }
+    } else {
+        let step = lit(c, -0x3d2c);
+        if step.lt(level) {
+            level - step
+        } else if level.lt(lit(c, -0x3d28)) {
+            level + step
+        } else {
+            FpuF32::ZERO
+        }
+    };
+    wrf(c, slot, next);
+    let intensity = next * lit(c, -0x3d24);
+    wrf(c, slot.wrapping_add(4), intensity);
+
+    let mut t20 = rd32(c, slot.wrapping_add(0x20)) as i32;
+    if t20 > 0 || old != now {
+        t20 = t20.wrapping_add(1).wrapping_rem(0x29);
+        wr32(c, slot.wrapping_add(0x20), t20 as u32);
+    }
+    let mut t24 = rd32(c, slot.wrapping_add(0x24)) as i32;
+    if t24 > 0 || ((now as i32) >= 4 && t20 == 0) {
+        t24 = t24.wrapping_add(1).wrapping_rem(0x1f);
+        wr32(c, slot.wrapping_add(0x24), t24 as u32);
+    }
+    let mut t28 = rd32(c, slot.wrapping_add(0x28)) as i32;
+    let rose = (old as i32) < (now as i32);
+    if t28 > 0 || rose {
+        if rose {
+            t28 = 0;
+        }
+        t28 = t28.wrapping_add(1).wrapping_rem(24);
+        if t20 > 0 || t24 > 0 {
+            t28 = 0;
+        }
+        wr32(c, slot.wrapping_add(0x28), t28 as u32);
+    }
+
+    let (i20, i24, i28) = ((t20 as u32) << 2, (t24 as u32) << 2, (t28 as u32) << 2);
+    let a1 = rdf(c, GLOW_A1.wrapping_add(i20));
+    let s7 = rdf(c, GLOW_S7.wrapping_add(i20));
+    let a3 = rdf(c, GLOW_A3.wrapping_add(i24));
+    let s6 = rdf(c, GLOW_S6.wrapping_add(i24));
+    let fp = rdf(c, GLOW_FP.wrapping_add(i28));
+    let s5 = rdf(c, GLOW_S5.wrapping_add(i28));
+    let level = rdf(c, slot);
+    wrf(c, slot.wrapping_add(0x14), level * a1 * a3 * fp);
+    wrf(c, slot.wrapping_add(0x18), level * s7 * s6 * s5);
+    Ok(false)
+}
+
+/// `void cAngerFX_Update(cAngerFX* this)` (0x2d4c08): one anger slot per view whose rider is
+/// present.
+pub fn anger_update(c: &mut Cpu, this: u32) -> R<()> {
+    let rider = rd32(c, this);
+    if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
+        return Ok(());
+    }
+    let game = world_game(c);
+    let viewman = rd32(c, game.wrapping_add(0x84));
+    if rd32(c, viewman.wrapping_add(0x10)) == 0 {
+        return Ok(());
+    }
+    let mut i = 0u32;
+    loop {
+        let game = world_game(c);
+        let viewman = rd32(c, game.wrapping_add(0x84));
+        let view = rd32(c, viewman.wrapping_add(4).wrapping_add(i << 2));
+        let a = rd32(c, view.wrapping_add(0xa8));
+        let b = rd32(c, a.wrapping_add(0x20));
+        let other = rd32(c, b.wrapping_add(4));
+        if other != 0 && anger_view(c, this, game, i, other)? {
+            return Ok(());
+        }
+        i = i.wrapping_add(1);
+        let game = world_game(c);
+        let viewman = rd32(c, game.wrapping_add(0x84));
+        if i >= rd32(c, viewman.wrapping_add(0x10)) {
+            return Ok(());
+        }
+    }
+}
+
+// --- cAngerFX_Render. ----------------------------------------------------------------------------
+
+/// The render state `cAngerFX_Render` pushes (the default state at `0x501420` copied onto the
+/// stack of the graphics object, then a few bits changed).
+const DEFAULT_STATE: u32 = 0x0050_1420;
+/// The graphics object's vtable slots: the view matrix (35) and the vertex draw (71, called with
+/// the vertex count, the buffer and zero).
+const GFX_MATRIX: u32 = 35;
+const GFX_DRAW: u32 = 71;
+/// A vertex of the effect quads: `uv (3 words + pad)`, `colour (4 ints)`, `position (4 floats)`.
+const VERTEX_SIZE: u32 = 0x30;
+
+/// `v - w` lanewise (`vsub`).
+fn vsub(a: Vec4, b: Vec4) -> Vec4 {
+    Vec4 {
+        x: a.x - b.x,
+        y: a.y - b.y,
+        z: a.z - b.z,
+        w: a.w - b.w,
+    }
+}
+
+/// `v * rows` (the `mula` / `madda` / `madd` chain by the lanes of `v`).
+fn vec_mat(v: Vec4, rows: [Vec4; 4]) -> Vec4 {
+    let lane = |r: [VuF32; 4]| {
+        let acc = r[0] * v.x;
+        let acc = VuF32::madd(acc, r[1], v.y);
+        let acc = VuF32::madd(acc, r[2], v.z);
+        VuF32::madd(acc, r[3], v.w)
+    };
+    Vec4 {
+        x: lane([rows[0].x, rows[1].x, rows[2].x, rows[3].x]),
+        y: lane([rows[0].y, rows[1].y, rows[2].y, rows[3].y]),
+        z: lane([rows[0].z, rows[1].z, rows[2].z, rows[3].z]),
+        w: lane([rows[0].w, rows[1].w, rows[2].w, rows[3].w]),
+    }
+}
+
+/// One vertex of an effect quad: the uv words (the pad word after them is left alone), the
+/// colour ints and the position.
+fn put_vertex(c: &mut Cpu, at: u32, uv: [u32; 3], colour: [u32; 4], pos: Vec4) {
+    for (i, w) in uv.iter().enumerate() {
+        wr32(c, at.wrapping_add(4 * i as u32), *w);
+    }
+    for (i, w) in colour.iter().enumerate() {
+        wr32(c, at.wrapping_add(0x10 + 4 * i as u32), *w);
+    }
+    put_vec(c, at.wrapping_add(0x20), pos);
+}
+
+/// The colour ints the effect quads carry: `(g, b, a)` scaled by 255 and `r` by 128, truncated.
+fn colour_ints(r: FpuF32, g: FpuF32, b: FpuF32, a: FpuF32) -> [u32; 4] {
+    let k = FpuF32(0x437f_0000);
+    [
+        (g * k).to_i32() as u32,
+        (b * k).to_i32() as u32,
+        (a * k).to_i32() as u32,
+        (r * FpuF32(0x4300_0000)).to_i32() as u32,
+    ]
+}
+
+/// Push a copy of the current render state, replace the new top with the default state and set
+/// the blend bits of the effect quads: `word4 |= 0x400000`, (`pulse`: `word4 = word4 &
+/// 0xffffff83 | 0x1c`), `word4 = word4 & !3 | 2`, `word8 &= 0xe00003ff`, `word8 = word8 &
+/// 0xfffffc1f | 0xe0`, and the half word at `+0x10` is the graphics object's value at `half`.
+fn push_effect_state(c: &mut Cpu, gfx: u32, half: u32, pulse: bool) {
+    let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP));
+    copy_state(c, top, top.wrapping_add(STATE_SIZE));
+    let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP)).wrapping_add(STATE_SIZE);
+    wr32(c, gfx.wrapping_add(GFX_STACK_TOP), top);
+    copy_state(c, DEFAULT_STATE, top);
+    let w = rd32(c, top.wrapping_add(4));
+    wr32(c, top.wrapping_add(4), (w & 0xffbf_ffff) | 0x40_0000);
+    if pulse {
+        let w = rd32(c, top.wrapping_add(4));
+        wr32(c, top.wrapping_add(4), (w & 0xffff_ff83) | 0x1c);
+    }
+    let w = rd32(c, top.wrapping_add(4));
+    wr32(c, top.wrapping_add(4), (w & !3) | 2);
+    let w = rd32(c, top.wrapping_add(8));
+    wr32(c, top.wrapping_add(8), w & 0xe000_03ff);
+    let w = rd32(c, top.wrapping_add(8));
+    wr32(c, top.wrapping_add(8), (w & 0xffff_fc1f) | 0xe0);
+    let h = rd32(c, gfx.wrapping_add(half));
+    c.sh(top.wrapping_add(0x10), h as u64);
+}
+
+/// Pop the state `push_effect_state` pushed.
+fn pop_effect_state(c: &mut Cpu, gfx: u32) {
+    let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP));
+    wr32(
+        c,
+        gfx.wrapping_add(GFX_STACK_TOP),
+        top.wrapping_sub(STATE_SIZE),
+    );
+}
+
+/// `void cAngerFX_Render(cAngerFX* this)` (0x2d5048): one camera-facing glow quad at the player's
+/// head bone while the anger level of the current view is not zero, faded between 1000 and 2000
+/// units from the camera.
+pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
+    let rider = rd32(c, this);
+    if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
+        return Ok(());
+    }
+    let game = world_game(c);
+    let viewman = rd32(c, game.wrapping_add(0x84));
+    let cur = rd32(c, viewman.wrapping_add(0x14));
+    let st = rd32(c, this.wrapping_add(4)).wrapping_add(cur.wrapping_mul(SLOT_SIZE));
+    if rdf(c, st).eq_s(FpuF32::ZERO) {
+        return Ok(());
+    }
+    let gfx = gp_rd(c, -0x854);
+    let m = gvcall(c, gfx, GFX_SUB, GFX_MATRIX, &[])?;
+    let rider = rd32(c, this);
+    let bones = rd32(c, rider.wrapping_add(0x780));
+    let bone = rd32(c, rider.wrapping_add(0x8a8));
+    let table = rd32(c, bones.wrapping_add(0x30));
+    let head = vec_at(c, table.wrapping_add(bone << 6).wrapping_add(0x30));
+    let rows = [
+        vec_at(c, m),
+        vec_at(c, m.wrapping_add(0x10)),
+        vec_at(c, m.wrapping_add(0x20)),
+        vec_at(c, m.wrapping_add(0x30)),
+    ];
+    let z = FpuF32(vec_mat(head, rows).z.0);
+    let far = FpuF32(0x44fa_0000);
+    if z.le(FpuF32::ZERO) || far.le(z) {
+        return Ok(());
+    }
+    let zk = z * lit(c, -0x3d20);
+    let glow_b = rdf(c, st.wrapping_add(0x18)) + zk;
+    let glow_a = rdf(c, st.wrapping_add(0x14)) + zk;
+    let fade = if lit(c, -0x3d1c).lt(z) {
+        (far - z) * lit(c, -0x3d18)
+    } else {
+        FpuF32::ONE
+    };
+    let zero = VuF32::ZERO;
+    let column = |c: &mut Cpu, at: u32| Vec4 {
+        x: VuF32(rd32(c, m.wrapping_add(at))),
+        y: VuF32(rd32(c, m.wrapping_add(at + 0x10))),
+        z: VuF32(rd32(c, m.wrapping_add(at + 0x20))),
+        w: zero,
+    };
+    let right = column(c, 0);
+    let up = column(c, 4);
+    let top = vadd(head, vscale(up, VuF32(0x420c_0000)));
+    let up_glow = vscale(up, VuF32((glow_b * FpuF32(0x4190_0000)).0));
+    let mid = vadd(top, up_glow);
+    let side = vscale(right, VuF32((glow_a * FpuF32(0x4110_0000)).0));
+
+    push_effect_state(c, gfx, 0xfac, false);
+    let tint = [
+        rd32(c, st.wrapping_add(4)),
+        rd32(c, st.wrapping_add(8)),
+        rd32(c, st.wrapping_add(0xc)),
+        rd32(c, st.wrapping_add(0x10)),
+    ];
+    let ints = colour_ints(
+        FpuF32(tint[0]) * fade,
+        FpuF32(tint[1]),
+        FpuF32(tint[2]),
+        FpuF32(tint[3]),
+    );
+    framed(c, 0x1a0, |c, buf| {
+        let verts = buf.wrapping_add(0x80);
+        let one = FpuF32::ONE.0;
+        let corners = [
+            ([0, one, one], vsub(top, side)),
+            ([one, one, one], vadd(top, side)),
+            ([0, 0, one], vsub(mid, side)),
+            ([one, 0, one], vadd(mid, side)),
+        ];
+        for (i, (uv, pos)) in corners.into_iter().enumerate() {
+            put_vertex(c, verts.wrapping_add(VERTEX_SIZE * i as u32), uv, ints, pos);
+        }
+        gvcall(c, gfx, GFX_SUB, GFX_DRAW, &[4, verts, 0])
+    })?;
+    let gfx = gp_rd(c, -0x854);
+    pop_effect_state(c, gfx);
+    Ok(())
+}
+
+// --- cPlayerPulseFX_Render. ----------------------------------------------------------------------
+
+/// `BEOverlay* BE_GetCurrent()`.
+const BE_GET: u32 = 0x0014_dc80;
+
+/// `void cPlayerPulseFX_Render(cPlayerPulseFX* this)` (0x2e3af8): the pulse's glow quads around
+/// the player's head (two quads facing the camera, the head's own, and three up the camera's
+/// up axis) when the game state wants the pulse shown.
+pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
+    let world = gp_rd(c, -0x848);
+    let game = rd32(c, world.wrapping_add(0x84));
+    let session = rd32(c, game.wrapping_add(0xc));
+    let mut show = false;
+    if (rd32(c, session.wrapping_add(0x7c)) as i32) >= 2 {
+        let rider = rd32(c, this);
+        if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
+            let game = world_game(c);
+            let viewman = rd32(c, game.wrapping_add(0x84));
+            if rd32(c, viewman.wrapping_add(0x10)) >= 2 {
+                let rider = rd32(c, this);
+                show = rd32(c, viewman.wrapping_add(0x14)) != rd32(c, rider.wrapping_add(0x870));
+            }
+        }
+        let world = gp_rd(c, -0x848);
+        let be = rd32(c, world.wrapping_add(0x78));
+        gcall(c, BE_CALL, [be, 7])?;
+        if rd32(c, 0x0053_0000 + 0x4b30) != 0 {
+            let rider = rd32(c, this);
+            show = rd32(c, rider.wrapping_add(0x87c)) == 0;
+        }
+    } else {
+        let rider = rd32(c, this);
+        if !vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
+            let be = gcall(c, BE_GET, [])?;
+            gcall(c, BE_CALL, [be, 0])?;
+            let mode = c.lb(0x0053_0000 + 0x5c12) as u32;
+            if mode.wrapping_sub(4) < 2 {
+                let game = world_game(c);
+                let player = rd32(c, game.wrapping_add(0x78));
+                show = rd32(c, player.wrapping_add(0x1bc)).wrapping_sub(0xe) < 3;
+            }
+        }
+    }
+    let rider = rd32(c, this);
+    if rd32(c, rider.wrapping_add(0xac4)) != 0 || !show {
+        return Ok(());
+    }
+
+    let gfx = gp_rd(c, -0x854);
+    push_effect_state(c, gfx, 0xffc, true);
+    let m = gvcall(c, gfx, GFX_SUB, GFX_MATRIX, &[])?;
+    let zero = VuF32::ZERO;
+    let column = |c: &mut Cpu, at: u32| Vec4 {
+        x: VuF32(rd32(c, m.wrapping_add(at))),
+        y: VuF32(rd32(c, m.wrapping_add(at + 0x10))),
+        z: VuF32(rd32(c, m.wrapping_add(at + 0x20))),
+        w: zero,
+    };
+    let right = column(c, 0);
+    let up = column(c, 4);
+    let rider = rd32(c, this);
+    let bones = rd32(c, rider.wrapping_add(0x780));
+    let bone = rd32(c, rider.wrapping_add(0x8a8));
+    let table = rd32(c, bones.wrapping_add(0x30));
+    let head = vec_at(c, table.wrapping_add(bone << 6).wrapping_add(0x30));
+    let near = vadd(head, vscale(up, VuF32(lit(c, -0x3a24).0)));
+    let mid = vadd(head, vscale(up, VuF32(lit(c, -0x3a20).0)));
+    let far = vadd(head, vscale(up, VuF32(0x4302_0000)));
+    let side = vscale(right, VuF32(0x42aa_0000));
+    let tint = [
+        rd32(c, this.wrapping_add(0x28)),
+        rd32(c, this.wrapping_add(0x2c)),
+        rd32(c, this.wrapping_add(0x30)),
+        rd32(c, this.wrapping_add(0x34)),
+    ];
+    let (g, b, a) = (FpuF32(tint[1]), FpuF32(tint[2]), FpuF32(tint[3]));
+    let ints = colour_ints(FpuF32(tint[0]), g, b, a);
+    // The quads at the head and at `near` have no red.
+    let dark = colour_ints(FpuF32::ZERO, g, b, a);
+    framed(c, 0x250, |c, buf| {
+        let verts = buf.wrapping_add(0x80);
+        let one = FpuF32::ONE.0;
+        let corners = [
+            ([0, one, one], dark, vsub(head, side)),
+            ([one, one, one], dark, vadd(head, side)),
+            ([0, 0, one], ints, vsub(far, side)),
+            ([one, 0, one], ints, vadd(far, side)),
+            ([0, one, one], ints, vsub(mid, side)),
+            ([one, one, one], ints, vadd(mid, side)),
+            ([0, 0, one], dark, vsub(near, side)),
+            ([one, 0, one], dark, vadd(near, side)),
+        ];
+        for (i, (uv, colour, pos)) in corners.into_iter().enumerate() {
+            put_vertex(
+                c,
+                verts.wrapping_add(VERTEX_SIZE * i as u32),
+                uv,
+                colour,
+                pos,
+            );
+        }
+        gvcall(c, gfx, GFX_SUB, GFX_DRAW, &[8, verts, 0])
+    })?;
+    let gfx = gp_rd(c, -0x854);
+    pop_effect_state(c, gfx);
+    Ok(())
+}
+
+// --- cDynamicSprayFX_Update. ---------------------------------------------------------------------
+
+/// `cDynamicSprayFX_SetupEmitters(fx)` and `cDynamicSprayFX_FindBones(fx)`.
+const SPRAY_SETUP: u32 = 0x002d_f448;
+const SPRAY_BONES: u32 = 0x002d_f4d0;
+/// `int AnimLayer_GetId(anim, layer)`.
+const ANIM_LAYER_ID: u32 = 0x0031_2aa0;
+/// `int RiderBase_GetState(rider)` and `int RiderBase_GetSubState(rider)`.
+const RIDER_STATE: u32 = 0x0011_fe98;
+const RIDER_SUB_STATE: u32 = 0x0011_fee8;
+/// `cDynamicSprayFX_QueueBurst(fx, pos, vel, view, 1, speed)` (`t0 = 1`, the speed in `f12`) and
+/// `cDynamicSprayFX_UpdateEmitterEnables(fx)`.
+const SPRAY_BURST: u32 = 0x002e_23e0;
+const SPRAY_ENABLES: u32 = 0x002e_2550;
+/// The emitters and the word of the spray's config (`*(fx + 0x28)`) that enables each, in the
+/// order they run.
+const SPRAY_EMITTERS: [(u32, u32); 8] = [
+    (0x384, 0x002e_02b8),
+    (0x7a4, 0x002d_fe88),
+    (0x174, 0x002e_0ee8),
+    (0x9b4, 0x002e_1120),
+    (0xbc4, 0x002e_1598),
+    (0xfe4, 0x002e_1a80),
+    (0x1404, 0x002e_2260),
+    (0x11f4, 0x002e_1f70),
+];
+/// The snow colours under the board (0xf0 bytes per surface; the colour is words 1 to 3).
+const SPRAY_COLOURS: u32 = 0x0050_0000 - 0x5c68;
+
+/// `void cDynamicSprayFX_Update(cDynamicSprayFX* this)` (0x2df920): the per-tick update of a
+/// rider's board spray. It sets the emitters and the bones up on first use, picks the spray side
+/// from the trick animation and the stance, measures the rider's lean and speed (and the heading
+/// of the velocity), decides whether the spray is on (not in the air states, not in sub-state 9,
+/// grinding only on a spraying rail), copies the spray bone's matrix rows, queues a burst on a
+/// sudden slow-down (or a rail landing), re-arms the emitters when the rider's enable state
+/// changed, samples the snow colour under the board and runs every enabled emitter.
+pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
+    let at = |off: u32| this.wrapping_add(off);
+    if rd32(c, at(0x60)) != 0 {
+        gcall(c, SPRAY_SETUP, [this])?;
+    }
+    if rd32(c, at(0x80)) == 0 {
+        gcall(c, SPRAY_BONES, [this])?;
+    }
+    wr32(c, at(0x12c), 0);
+
+    let rider = rd32(c, this);
+    let flipped = |c: &mut Cpu| rd32(c, rider.wrapping_add(0x320)) != 0;
+    if rd32(c, rider.wrapping_add(0x330)) != 0 {
+        let layer = rd32(c, rider.wrapping_add(0x784));
+        let anim = gcall(c, ANIM_LAYER_ID, [layer, 2])?;
+        let stance_side = anim.wrapping_sub(0x17) < 6 || anim == 0x25 || anim == 0x26;
+        let side = if stance_side != flipped(c) {
+            FpuF32::ONE
+        } else {
+            -FpuF32::ONE
+        };
+        wrf(c, at(0x12c), side);
+    }
+    let lean = -rdf(c, rider.wrapping_add(0x1f0))
+        * (FpuF32::ONE - rdf(c, rider.wrapping_add(0x214)).abs());
+    let flip = flipped(c);
+    wrf(c, at(0xb4), if flip { -lean } else { lean });
+
+    let velocity = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 2, &[])?;
+    let speed = vlen(vec_at(c, velocity));
+    wrf(c, at(0xb8), speed);
+    wrf(c, at(0xbc), speed.abs());
+    let heading = vec_at(c, rider.wrapping_add(0x1e0));
+    put_vec(c, at(0xc0), heading);
+    if FpuF32::ZERO.lt(speed) {
+        let len = vlen(heading);
+        put_vec(
+            c,
+            at(0xc0),
+            vscale(heading, VuF32::div(VuF32::ONE, VuF32(len.0))),
+        );
+    }
+
+    wr32(c, at(0xb0), 1);
+    let state = gcall(c, RIDER_STATE, [rider])?;
+    wr32(c, at(0xd4), state);
+    let off = state.wrapping_sub(1) < 2
+        || state == 4
+        || gcall(c, RIDER_SUB_STATE, [rider])? == 9
+        || (rd32(c, rider.wrapping_add(0xac4)) != 0
+            && !(rd32(c, rider.wrapping_add(0xad0)) == 0
+                && rd32(c, rider.wrapping_add(0xafc)) != 0
+                && rd32(c, rider.wrapping_add(0xb00)) != 0));
+    if off {
+        wr32(c, at(0xb0), 0);
+    }
+
+    let world = gp_rd(c, -0x848);
+    let bones = rd32(c, rider.wrapping_add(0x780));
+    let rows =
+        rd32(c, bones.wrapping_add(0x30)).wrapping_add(rd32(c, rider.wrapping_add(0x8a4)) << 6);
+    let accel = (rdf(c, at(0x74)) - speed) * lit(c, -0x3b88);
+    for (k, to) in [(0, 0x50), (1, 0x30), (2, 0x40), (3, 0xa0)] {
+        let row = vec_at(c, rows.wrapping_add(0x10 * k));
+        put_vec(c, at(to), row);
+    }
+    let table = rd32(c, world.wrapping_add(0x84));
+    let base = rd32(c, table.wrapping_add(0x44));
+    let view = rd32(c, rider.wrapping_add(0x438));
+    wr32(c, at(0xd0), base.wrapping_add(view.wrapping_mul(0xb0)));
+    let fast = lit(c, -0x3b84);
+    let mut burst = false;
+    if fast.lt(accel) && fast.lt(speed) {
+        burst = gcall(c, RIDER_SUB_STATE, [rider])? != 9;
+    }
+    let mut strength = accel * FpuF32(0x3f00_0000);
+    if rd32(c, rider.wrapping_add(0xac4)) != 0
+        && rd32(c, rider.wrapping_add(0xad0)) == 0
+        && rd32(c, rider.wrapping_add(0xafc)) != 0
+    {
+        burst = lit(c, -0x3b80).le(accel);
+        strength = accel;
+    }
+    // Every later callee sees the strength in `f12`, as the burst does.
+    c.f[12] = strength.0;
+    if rd32(c, at(0xb0)) != 0 && burst {
+        let velocity = rider.wrapping_add(0x370);
+        let pos = vadd(
+            vec_at(c, at(0xa0)),
+            vscale(vec_at(c, velocity), VuF32(0x4120_0000)),
+        );
+        let view = rd32(c, rider.wrapping_add(0x438));
+        c.g[T0][0] = 1;
+        framed(c, 0x70, |c, buf| {
+            put_vec(c, buf, pos);
+            gcall(c, SPRAY_BURST, [this, buf, velocity, view])
+        })?;
+    }
+    let speed = rdf(c, at(0xb8));
+    wrf(c, at(0x74), speed);
+    if rd32(c, at(0x128)) != rd32(c, rider.wrapping_add(0x898)) {
+        gcall(c, SPRAY_ENABLES, [this])?;
+    }
+
+    let surface = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 7, &[])?;
+    let entry = SPRAY_COLOURS.wrapping_add(surface.wrapping_mul(0xf0));
+    let tint = Vec4 {
+        x: VuF32(rd32(c, entry.wrapping_add(4))),
+        y: VuF32(rd32(c, entry.wrapping_add(8))),
+        z: VuF32(rd32(c, entry.wrapping_add(0xc))),
+        w: VuF32(rd32(c, entry)),
+    };
+    put_vec(c, at(0x90), vscale(tint, VuF32(0x4000_0000)));
+    wr32(c, at(0x9c), FpuF32::ONE.0);
+
+    for (enable, emitter) in SPRAY_EMITTERS {
+        let config = rd32(c, at(0x28));
+        if rd32(c, config.wrapping_add(enable)) != 0 {
+            gcall(c, emitter, [this])?;
+        }
+    }
+    Ok(())
+}
+
+// --- Adapters. -----------------------------------------------------------------------------------
+
+/// Finish a function that made calls: put the caller's return address back (nothing if a callee
+/// unwound).
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// As [`done_void`] for the getters: the pointer in `v0` and the float in `f0`.
+fn done_float(c: &mut Cpu, ra: u64, r: R<(u32, FpuF32)>) {
+    if let Ok((p, f)) = r {
+        set_ret(c, p);
+        c.f[0] = f.0;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+macro_rules! void_adapter {
+    ($name:ident, $f:ident) => {
+        fn $name(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            let r = $f(c, arg(c, 0));
+            done_void(c, ra, r);
+        }
+    };
+}
+
+macro_rules! float_adapter {
+    ($name:ident, $f:ident) => {
+        fn $name(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            let r = $f(c, arg(c, 0));
+            done_float(c, ra, r);
+        }
+    };
+}
+
+float_adapter!(a_get_weather20, world_painter_get_weather20);
+float_adapter!(a_get_lighting30, world_painter_get_lighting30);
+float_adapter!(a_get_weather28, world_painter_get_weather28);
+void_adapter!(a_save_view_state, world_painter_save_view_state);
+void_adapter!(a_load_view_state, world_painter_load_view_state);
+void_adapter!(a_transition_stop, transition_stop);
+void_adapter!(a_board_trail_render, board_trail_render);
+void_adapter!(a_pulse_update, pulse_update);
+void_adapter!(a_cheat_code, rider_base_update_cheat_code);
+void_adapter!(a_anger_update, anger_update);
+void_adapter!(a_anger_render, anger_render);
+void_adapter!(a_pulse_render, pulse_render);
+void_adapter!(a_spray_update, spray_update);
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x002e_e570, a_get_weather20, "WorldPainter_GetWeather20"),
+    (0x002e_efa8, a_get_lighting30, "WorldPainter_GetLighting30"),
+    (0x002e_f0a0, a_get_weather28, "WorldPainter_GetWeather28"),
+    (0x002e_f248, a_save_view_state, "WorldPainter_SaveViewState"),
+    (0x002e_f2d8, a_load_view_state, "WorldPainter_LoadViewState"),
+    (0x002e_4578, a_transition_stop, "cTransitionMan_Stop"),
+    (0x002e_a480, a_board_trail_render, "cBoardTrailFX_Render"),
+    (0x002e_39d8, a_pulse_update, "cPlayerPulseFX_Update"),
+    (0x002f_6518, a_cheat_code, "RiderBase_UpdateCheatCode"),
+    (0x002d_4c08, a_anger_update, "cAngerFX_Update"),
+    (0x002d_5048, a_anger_render, "cAngerFX_Render"),
+    (0x002e_3af8, a_pulse_render, "cPlayerPulseFX_Render"),
+    (0x002d_f920, a_spray_update, "cDynamicSprayFX_Update"),
+];
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+
+    const SEEDS: u32 = 200;
+    /// The gate word of the fakes: they answer only while it holds the magic.
+    const GATE: u32 = DATA + 0x7f4;
+    const MAGIC: u32 = 0x4e38_4601;
+    const STACK: u32 = crate::difftest::SP;
+
+    /// Where the wrapper stores `v0` and `f0`, the answers of the fakes (one word per virtual
+    /// slot or hooked callee), the record of the burst call and the vertices of the draw call.
+    const RES: u32 = DATA + 0x2_0000;
+    const ANS: u32 = DATA + 0x2_0010;
+    const REC: u32 = DATA + 0x2_0100;
+    const VERTS: u32 = DATA + 0x2_0200;
+
+    /// The virtual slots the fixtures point at fakes: the fake at index `i` is `FAKE + 0x10 * i`
+    /// and answers the word `ANS[i]`.
+    const V_PTR: u32 = 0;
+    const V_DTOR: u32 = 1;
+    const V_TRANS: u32 = 2;
+    const V_FLAG: u32 = 3;
+    const V_ITER: u32 = 4;
+    const V_SELF: u32 = 5;
+    const V_OTHER: u32 = 6;
+    const V_MAT: u32 = 7;
+    const V_DRAW: u32 = 8;
+    const V_COUNT: u32 = 16;
+    /// The hooked callees that answer (`ANS[A_*]`).
+    const A_BE_GET: u32 = 16;
+    const A_LEVEL: u32 = 17;
+    const A_PICK: u32 = 18;
+    const A_MAIN: u32 = 19;
+    const A_SUB: u32 = 20;
+    const A_ANIM: u32 = 21;
+
+    /// Fixture areas (all within `DATA + 0x2_0000..0x3_0000`).
+    const OBJ: u32 = DATA + 0x2_1000;
+    const RIDER: u32 = DATA + 0x2_2000;
+    const GFX: u32 = DATA + 0x2_3000;
+    const MATRIX: u32 = DATA + 0x2_4400;
+    const VT: u32 = DATA + 0x2_5000;
+    const TOP: u32 = DATA + 0x2_6000;
+    const WORLD: u32 = DATA + 0x2_6200;
+    const GAME_OBJ: u32 = DATA + 0x2_6400;
+    const VIEWMAN: u32 = DATA + 0x2_6600;
+    const SESSION: u32 = DATA + 0x2_6800;
+    const PLAYER: u32 = DATA + 0x2_6a00;
+    const BONES: u32 = DATA + 0x2_6c00;
+    const TABLE: u32 = DATA + 0x2_6e00;
+    const VIEWS: u32 = DATA + 0x2_7000;
+    const STATE: u32 = DATA + 0x2_8000;
+    const RIVAL: u32 = DATA + 0x2_9000;
+    const CHAIN: u32 = DATA + 0x2_a000;
+    const SLOTS: u32 = DATA + 0x2_a800;
+    const SPLIT: u32 = DATA + 0x2_a900;
+    const CONFIG: u32 = DATA + 0x2_b000;
+    const VELOCITY: u32 = DATA + 0x2_d000;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn pick(r: &mut Rng, of: &[u32]) -> u32 {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    fn pickf(r: &mut Rng, of: &[f32]) -> u32 {
+        of[r.next_u32() as usize % of.len()].to_bits()
+    }
+
+    /// Argument registers as the compiled caller leaves 32-bit values (sign-extended).
+    fn args(c: &mut Cpu, a: &[u32]) {
+        for (i, v) in a.iter().enumerate() {
+            c.g[[A0, A1, A2, A3, T0, T1, T2, T3][i]][0] = sx(*v);
+        }
+    }
+
+    /// A vtable slot at byte offset `off`: `{delta, fake index}`.
+    fn vt_slot(c: &mut Cpu, vt: u32, off: u32, delta: i16, idx: u32) {
+        c.bus.write16(vt + off, delta as u16);
+        c.bus.write32(vt + off + 4, fakes::FAKE + 0x10 * idx);
+    }
+
+    fn delta(r: &mut Rng) -> i16 {
+        (r.next_u32() % 8 * 4) as i16
+    }
+
+    /// The calls through a virtual slot (target `FAKE + 0x10 * i`) answer `ANS[i]`; the draw call
+    /// also copies the vertices it was handed into `VERTS`, where the RAM comparison sees them.
+    fn vmap(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        let t = r[0] as u32;
+        if (fakes::FAKE..fakes::FAKE + 0x10 * V_COUNT).contains(&t) {
+            let idx = (t - fakes::FAKE) / 0x10;
+            if idx == V_DRAW {
+                let n = (r[2] as u32).min(8);
+                let buf = r[3] as u32;
+                for i in (0..n * 12).filter(|i| i % 12 != 3) {
+                    let w = c.bus.read32(buf.wrapping_add(4 * i));
+                    c.bus.write32(VERTS + 4 * i, w);
+                }
+            }
+            return Map::AsWith(*r, sx(c.bus.read32(ANS + 4 * idx)));
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    fn ans(c: &mut Cpu, i: u32) -> u32 {
+        c.bus.read32(ANS + 4 * i)
+    }
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn sine(bits: u32) -> u32 {
+        f32::from_bits(bits).sin().to_bits()
+    }
+
+    /// The burst call takes `t0` and the strength in `f12` as well, and reads the position the
+    /// caller built at `a1`; keep them where the RAM comparison sees them.
+    fn record_burst(c: &mut Cpu) {
+        let t0 = c.g[T0][0] as u32;
+        let f12 = c.f[12];
+        let pos = c.bus.read128(c.g[A1][0] as u32);
+        c.bus.write32(REC, t0);
+        c.bus.write32(REC + 4, f12);
+        c.bus.write128(REC + 0x10, pos);
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident $ans:expr;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    let f: fn(&mut Cpu) -> u32 = $ans;
+                    let v = f(c);
+                    answer(c, v)
+                }
+            )*
+
+            // Hook the fakes into the override slots (once per process) and open the gate for
+            // this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_clear_cheat s09 OVERRIDE_002F64F0 f_002f64f0__generated |_| 0;
+        fake_match_cheat s09 OVERRIDE_002F6910 f_002f6910__generated |_| 0;
+        fake_be_call s01 OVERRIDE_0014DD58 f_0014dd58__generated |_| 0;
+        fake_be_get s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| ans(c, A_BE_GET);
+        fake_sine s10 OVERRIDE_0031C040 f_0031c040__generated |c| {
+            c.f[0] = sine(c.f[12]);
+            0
+        };
+        fake_anger_level s01 OVERRIDE_00155A50 f_00155a50__generated |c| ans(c, A_LEVEL);
+        fake_anger_pick s01 OVERRIDE_00155B50 f_00155b50__generated |c| ans(c, A_PICK);
+        fake_main_state s00 OVERRIDE_0011FE98 f_0011fe98__generated |c| ans(c, A_MAIN);
+        fake_sub_state s00 OVERRIDE_0011FEE8 f_0011fee8__generated |c| ans(c, A_SUB);
+        fake_anim_state s10 OVERRIDE_00312AA0 f_00312aa0__generated |c| ans(c, A_ANIM);
+        fake_setup_emitters s09 OVERRIDE_002DF448 f_002df448__generated |_| 0;
+        fake_find_bones s09 OVERRIDE_002DF4D0 f_002df4d0__generated |_| 0;
+        fake_queue_burst s09 OVERRIDE_002E23E0 f_002e23e0__generated |c| {
+            record_burst(c);
+            0
+        };
+        fake_enables s09 OVERRIDE_002E2550 f_002e2550__generated |_| 0;
+        fake_emit_0 s09 OVERRIDE_002E0EE8 f_002e0ee8__generated |_| 0;
+        fake_emit_1 s09 OVERRIDE_002E02B8 f_002e02b8__generated |_| 0;
+        fake_emit_3 s09 OVERRIDE_002DFE88 f_002dfe88__generated |_| 0;
+        fake_emit_4 s09 OVERRIDE_002E1120 f_002e1120__generated |_| 0;
+        fake_emit_5 s09 OVERRIDE_002E1598 f_002e1598__generated |_| 0;
+        fake_emit_7 s09 OVERRIDE_002E1A80 f_002e1a80__generated |_| 0;
+        fake_emit_8 s09 OVERRIDE_002E1F70 f_002e1f70__generated |_| 0;
+        fake_emit_9 s09 OVERRIDE_002E2260 f_002e2260__generated |_| 0;
+    }
+
+    /// A scrambled machine at `entry`, the fakes armed, the stack window and the answers zeroed,
+    /// then `fix`.
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x4e38_4601 ^ entry as u64, 0);
+                c.pc = entry;
+                arm(c);
+                for off in (0..0x400).step_by(4) {
+                    put32(c, STACK - 0x400 + off, 0);
+                }
+                for i in 0..32 {
+                    put32(c, ANS + 4 * i, 0);
+                }
+                fix(c, &mut r, seed);
+            },
+            vmap,
+            &[],
+        );
+    }
+
+    /// Finite float values (the PS2 float has no NaN or infinity).
+    const POOL: [f32; 10] = [0.0, 1.0, -1.0, 0.5, 2.5, -7.25, 100.0, 1500.0, 1e-3, 3.0];
+    const TINT: [f32; 7] = [0.0, 0.25, 0.5, 1.0, 2.0, -1.0, 100.0];
+
+    fn floats(c: &mut Cpu, r: &mut Rng, addr: u32, words: u32, pool: &[f32]) {
+        for i in 0..words {
+            let v = pickf(r, pool);
+            put32(c, addr + 4 * i, v);
+        }
+    }
+
+    /// The float literal at `gp - off`.
+    fn literal(c: &mut Cpu, r: &mut Rng, off: u32, pool: &[f32]) {
+        let v = pickf(r, pool);
+        put32(c, GAME_GP.wrapping_sub(off), v);
+    }
+
+    /// The rider with its sub-object `VT`.
+    fn rider(c: &mut Cpu, r: &mut Rng) {
+        fill(c, r, RIDER, 0x300);
+        put32(c, RIDER + RIDER_SUB, VT);
+    }
+
+    /// The world with its game object and view manager (`count` views, the current one `cur`).
+    fn world_fixture(c: &mut Cpu, count: u32, cur: u32) {
+        put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+        put32(c, WORLD + 0x84, GAME_OBJ);
+        put32(c, GAME_OBJ + 0x84, VIEWMAN);
+        put32(c, VIEWMAN + 0x10, count);
+        put32(c, VIEWMAN + 0x14, cur);
+    }
+
+    /// The graphics object: its object at `+0x10d8` (`VT + 0x200`) answers the matrix (slot 35,
+    /// `MATRIX`) and takes the draw call (slot 71, copied to `VERTS`); the render state stack and
+    /// the default state are random.
+    fn graphics(c: &mut Cpu, r: &mut Rng) {
+        fill(c, r, GFX, 0x480);
+        put32(c, GAME_GP.wrapping_sub(0x854), GFX);
+        put32(c, GFX + GFX_SUB, VT + 0x200);
+        put32(c, GFX + GFX_STACK_TOP, TOP);
+        let d = delta(r);
+        vt_slot(c, VT + 0x200, 0x118, d, V_MAT);
+        let d = delta(r);
+        vt_slot(c, VT + 0x200, 0x238, d, V_DRAW);
+        fill(c, r, TOP, 0x40);
+        fill(c, r, DEFAULT_STATE, 5);
+        put32(c, ANS + 4 * V_MAT, MATRIX);
+        floats(c, r, MATRIX, 16, &POOL);
+    }
+
+    /// The rider's bone table (the bone index at `rider + field`); returns the index.
+    fn bones(c: &mut Cpu, r: &mut Rng, field: u32) -> u32 {
+        put32(c, RIDER + 0x780, BONES);
+        put32(c, BONES + 0x30, TABLE);
+        floats(c, r, TABLE, 0x40, &POOL);
+        let idx = r.next_u32() % 4;
+        put32(c, RIDER + field, idx);
+        idx
+    }
+
+    /// Half of the seeds put the bone at `(0, 0, 0, 1)` so that the distance in front of the
+    /// camera is the matrix's `+0x38` word, which walks over the limits of the fade.
+    fn distance(c: &mut Cpu, r: &mut Rng, seed: u32, bone: u32) {
+        if seed % 2 == 0 {
+            for (i, v) in [0.0f32, 0.0, 0.0, 1.0].into_iter().enumerate() {
+                put32(c, TABLE + (bone << 6) + 0x30 + 4 * i as u32, v.to_bits());
+            }
+            let z = pickf(
+                r,
+                &[-5.0, 0.0, 500.0, 1000.0, 1500.0, 1999.0, 2000.0, 2500.0],
+            );
+            put32(c, MATRIX + 0x38, z);
+        }
+    }
+
+    /// Store `v0` and `f0` where the RAM comparison sees them.
+    macro_rules! store_ret {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let v = c.g[V0][0];
+                let f = c.f[0];
+                c.bus.write64(RES, v);
+                c.bus.write32(RES + 8, f);
+            }
+        };
+    }
+
+    /// The six view records with their objects (`field` points at a pointer to the object, whose
+    /// vtable at `+4` has the slot at byte offset `slot_off` pointing at the fake `idx`).
+    fn views(c: &mut Cpu, r: &mut Rng, field: u32, slot_off: u32, idx: u32) {
+        for i in 0..VIEW_COUNT {
+            let rec = VIEW_RECORDS + i * VIEW_STRIDE;
+            fill(c, r, rec, VIEW_STRIDE / 4);
+            let cell = VIEWS + 0x100 * i;
+            let obj = cell + 0x40;
+            let vt = cell + 0x80;
+            put32(c, rec + field, cell);
+            put32(c, cell, obj);
+            put32(c, obj + VIEW_VTABLE, vt);
+            let d = delta(r);
+            vt_slot(c, vt, slot_off, d, idx);
+        }
+    }
+
+    /// A view index in range (the records beyond the six are not data), the object answering a
+    /// pointer to a float of edge values.
+    fn getter(field: u32, slot_off: u32) -> impl Fn(&mut Cpu, &mut Rng, u32) {
+        move |c, r, seed| {
+            views(c, r, field, slot_off, V_PTR);
+            let f = VIEWS + 0x800;
+            put32(c, ANS + 4 * V_PTR, f);
+            let e = r.edge_f32();
+            put32(c, f, e);
+            args(c, &[seed % VIEW_COUNT]);
+        }
+    }
+
+    /// Views 0..5 (each object has its own vtable delta, so a wrong record shows in `a0`) and
+    /// an edge-valued float behind the answered pointer; both results are compared.
+    #[test]
+    fn world_painter_get_weather20_boundary() {
+        store_ret!(o, ssx3_ee::s09::f_002ee570__generated);
+        store_ret!(t, a_get_weather20);
+        run(o, t, 0x002e_e570, &getter(VIEW_OBJECT, 0x170));
+    }
+
+    /// As above for the word at `+0x1c` and slot 42.
+    #[test]
+    fn world_painter_get_lighting30_boundary() {
+        store_ret!(o, ssx3_ee::s09::f_002eefa8__generated);
+        store_ret!(t, a_get_lighting30);
+        run(o, t, 0x002e_efa8, &getter(0x1c, 0x150));
+    }
+
+    /// As above for slot 47.
+    #[test]
+    fn world_painter_get_weather28_boundary() {
+        store_ret!(o, ssx3_ee::s09::f_002ef0a0__generated);
+        store_ret!(t, a_get_weather28);
+        run(o, t, 0x002e_f0a0, &getter(VIEW_OBJECT, 0x178));
+    }
+
+    /// All six views are visited twice, in order, with the state pointer as the second argument
+    /// (the six objects have different deltas, so the call arguments tell the records apart).
+    #[test]
+    fn world_painter_save_view_state_boundary() {
+        run(
+            ssx3_ee::s09::f_002ef248__generated,
+            a_save_view_state,
+            0x002e_f248,
+            &|c, r, _| {
+                views(c, r, VIEW_OBJECT, 0x200, V_ITER);
+                args(c, &[STATE + (r.next_u32() & 0xff0)]);
+            },
+        );
+    }
+
+    /// As above for the load slot.
+    #[test]
+    fn world_painter_load_view_state_boundary() {
+        run(
+            ssx3_ee::s09::f_002ef2d8__generated,
+            a_load_view_state,
+            0x002e_f2d8,
+            &|c, r, _| {
+                views(c, r, VIEW_OBJECT, 0x208, V_ITER);
+                args(c, &[STATE + (r.next_u32() & 0xff0)]);
+            },
+        );
+    }
+
+    /// Inactive (returns at once), either object missing or present (both delete calls with the
+    /// flag 3 and their order), the movie id -1 or not (the graphics object's answer lands at
+    /// `+0x80`, the cleared words around it).
+    #[test]
+    fn transition_stop_boundary() {
+        run(
+            ssx3_ee::s09::f_002e4578__generated,
+            a_transition_stop,
+            0x002e_4578,
+            &|c, r, seed| {
+                fill(c, r, OBJ, 0x24);
+                let active = if seed % 5 == 0 { 0 } else { r.next_u32() | 1 };
+                put32(c, OBJ + TM_ACTIVE, active);
+                let (a, b) = (OBJ + 0x200, OBJ + 0x300);
+                let first = if seed % 3 == 0 { 0 } else { a };
+                let second = if seed % 4 == 0 { 0 } else { b };
+                put32(c, OBJ + TM_FIRST, first);
+                put32(c, OBJ + TM_SECOND, second);
+                let movie = if seed % 2 == 0 {
+                    0xffff_ffff
+                } else {
+                    r.next_u32()
+                };
+                put32(c, OBJ + TM_MOVIE, movie);
+                for (o, vt) in [(a, VT), (b, VT + 0x100)] {
+                    put32(c, o, vt);
+                    let d = delta(r);
+                    vt_slot(c, vt, 8, d, V_DTOR);
+                }
+                put32(c, GAME_GP + 0x2a90, GFX);
+                put32(c, GFX + GFX_SUB, VT + 0x200);
+                let d = delta(r);
+                vt_slot(c, VT + 0x200, 0x390, d, V_TRANS);
+                let answer = r.next_u32();
+                put32(c, ANS + 4 * V_TRANS, answer);
+                args(c, &[OBJ]);
+            },
+        );
+    }
+
+    /// The render state stack: the two early exits (`gp + 0x1428`, the rider's answer through
+    /// `gp + 0x142c`), the segment count below, at and above two (signed), the pushed copy of
+    /// the 0x14 bytes at the top and the pop.
+    #[test]
+    fn board_trail_render_boundary() {
+        run(
+            ssx3_ee::s09::f_002ea480__generated,
+            a_board_trail_render,
+            0x002e_a480,
+            &|c, r, seed| {
+                fill(c, r, OBJ, 0x40);
+                put32(c, OBJ, RIDER);
+                let segments = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 100]);
+                put32(c, OBJ + 0x90, segments);
+                put32(c, RIDER + RIDER_SUB, VT);
+                let d = delta(r);
+                vt_slot(c, VT, 0x48, d, V_FLAG);
+                put32(c, ANS + 4 * V_FLAG, (seed % 3 == 0) as u32);
+                let hidden = if seed % 6 == 0 { r.next_u32() | 1 } else { 0 };
+                put32(c, GAME_GP + 0x1428, hidden);
+                let mode = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
+                put32(c, GAME_GP + 0x142c, mode);
+                fill(c, r, GFX, 0x400);
+                put32(c, GAME_GP.wrapping_sub(0x854), GFX);
+                put32(c, GFX + GFX_STACK_TOP, TOP);
+                fill(c, r, TOP, 0x20);
+                args(c, &[OBJ]);
+            },
+        );
+    }
+
+    /// `sin` of the new phase blends the colours: the rider's answer zero and not, the phase
+    /// wrapping (the rounding goes both ways), the literals and colours of edge values, the
+    /// phase and the output colour compared as RAM, the phase handed to `sin` as `f12`.
+    #[test]
+    fn pulse_update_boundary() {
+        run(
+            ssx3_ee::s09::f_002e39d8__generated,
+            a_pulse_update,
+            0x002e_39d8,
+            &|c, r, seed| {
+                fill(c, r, OBJ, 0x20);
+                put32(c, OBJ, RIDER);
+                put32(c, RIDER + RIDER_SUB, VT);
+                let d = delta(r);
+                vt_slot(c, VT, 0x40, d, V_FLAG);
+                put32(c, ANS + 4 * V_FLAG, (seed % 5 != 0) as u32);
+                let phase = pickf(r, &[0.0, 0.3, -0.3, 5.9, -5.9, 100.0, 1e-3]);
+                put32(c, OBJ + 4, phase);
+                for off in (8..0x28).step_by(4) {
+                    let v = r.edge_f32();
+                    put32(c, OBJ + off, v);
+                }
+                let dt = pickf(r, &[1.0 / 60.0, 0.5, 2.0, -0.25, 0.0]);
+                put32(c, GAME_GP + 0x24bc, dt);
+                let rate = pickf(r, &[1.0, 6.2831855, 0.5, -3.0]);
+                put32(c, GAME_GP.wrapping_sub(0x3a30), rate);
+                let inv = pickf(r, &[0.15915494, 1.0, 0.25, -2.0]);
+                put32(c, GAME_GP.wrapping_sub(0x3a2c), inv);
+                let period = pickf(r, &[6.2831855, 1.0, 0.5]);
+                put32(c, GAME_GP.wrapping_sub(0x3a28), period);
+                args(c, &[OBJ]);
+            },
+        );
+    }
+
+    /// The matched cheat code of the controller: the rider's flag answer, the code counter
+    /// (cleared down from two and over), the beat flag clearing the state, state 1 (starts the
+    /// motion with 60.0 and the controller bit) and the other states (the motion ends), the
+    /// motion (`+0x2f4 == 11`) pulling the velocity to the cheat's speed and heading with a
+    /// vector of lengths below, at and above the limits, zero steering, and the two thresholds.
+    #[test]
+    fn rider_base_update_cheat_code_boundary() {
+        run(
+            ssx3_ee::s09::f_002f6518__generated,
+            a_cheat_code,
+            0x002f_6518,
+            &|c, r, seed| {
+                fill(c, r, OBJ, 8);
+                fill(c, r, RIDER, 0x100);
+                put32(c, OBJ, RIDER);
+                put32(c, RIDER + RIDER_SUB, VT);
+                let d = delta(r);
+                vt_slot(c, VT, 0x48, d, V_FLAG);
+                put32(c, ANS + 4 * V_FLAG, (seed % 6 == 0) as u32);
+                let counter = pick(r, &[0xffff_ffff, 0, 1, 2, 3]);
+                put32(c, GAME_GP + 0xad0, counter);
+                put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+                let be = r.next_u32();
+                put32(c, WORLD + 0x78, be);
+                put32(c, 0x0053_0000 + 0x4b30, (seed % 5 == 0) as u32);
+                let state = pick(r, &[1, 1, 1, 0, 2, 0xff]);
+                c.bus.write8(OBJ + 4, state as u8);
+                c.bus.write8(OBJ + 7, r.next_u32() as u8);
+                let motion = pick(r, &[11, 11, 11, 0, 5]);
+                put32(c, RIDER + 0x2f4, motion);
+                let live = pickf(r, &[1.0, 2.5, 0.0, -1.0, 1e-30]);
+                put32(c, RIDER + 0x2fc, live);
+                let lanes = [0.0f32, 1.0, -1.0, 3.0, 0.5, 10.0, -7.5, 1e-3];
+                for base in [0x1e0, 0x3a0] {
+                    for l in 0..4 {
+                        let v = pickf(r, &lanes);
+                        put32(c, RIDER + base + 4 * l, v);
+                    }
+                }
+                let max_speed = pickf(r, &[5.0, 50.0, 1.0, 0.0, 1e-3]);
+                put32(c, RIDER + 0x30c, max_speed);
+                let blend = pickf(r, &[0.0, 0.25, 0.5, 1.0]);
+                put32(c, RIDER + 0x314, blend);
+                let steer = pickf(r, &[0.0, 0.3, 1.0, 0.7]);
+                put32(c, RIDER + 0x310, steer);
+                let thr_dir = pickf(r, &[0.0, 0.1, 100.0]);
+                put32(c, GAME_GP.wrapping_sub(0x3898), thr_dir);
+                let thr_vel = pickf(r, &[0.0, 0.1, 100.0]);
+                put32(c, GAME_GP.wrapping_sub(0x3894), thr_vel);
+                args(c, &[OBJ]);
+            },
+        );
+    }
+    /// The rider's own slot-8 answer ends the update at once; otherwise each of up to three
+    /// views (the rival missing for some) gets its slot: the player out or the game split (the
+    /// slot cleared and the update ends), the anger level against its last value (colour, the
+    /// ramp up, down and at the limits for both sides of two, the three counters starting,
+    /// wrapping and resetting, the glows indexed by them) and the pick call's three arguments.
+    #[test]
+    fn anger_update_boundary() {
+        run(
+            ssx3_ee::s09::f_002d4c08__generated,
+            a_anger_update,
+            0x002d_4c08,
+            &|c, r, seed| {
+                rider(c, r);
+                fill(c, r, OBJ, 0x10);
+                put32(c, OBJ, RIDER);
+                put32(c, OBJ + 4, SLOTS);
+                put32(c, RIVAL + RIDER_SUB, VT + 0x100);
+                let (d0, d1, d2) = (delta(r), delta(r), delta(r));
+                vt_slot(c, VT, 0x40, d0, V_FLAG);
+                vt_slot(c, VT, 0x38, d1, V_SELF);
+                vt_slot(c, VT + 0x100, 0x38, d2, V_OTHER);
+                put32(c, ANS + 4 * V_FLAG, (seed % 7 == 0) as u32);
+                put32(c, ANS + 4 * V_SELF, r.next_u32());
+                put32(c, ANS + 4 * V_OTHER, r.next_u32());
+                put32(c, ANS + 4 * A_LEVEL, r.next_u32());
+                let pick_now = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 5]);
+                put32(c, ANS + 4 * A_PICK, pick_now);
+                let out = pick(r, &[0, 0, 0, 1]);
+                put32(c, RIDER + 0xac4, out);
+                world_fixture(c, pick(r, &[0, 1, 2, 3, 3]), 0);
+                let split = pick(r, &[0, 0, 10, 12, 5, 0xffff_fff0]);
+                put32(c, GAME_OBJ + 0x28, SPLIT);
+                put32(c, SPLIT, split);
+                for i in 0..3 {
+                    let view = CHAIN + 0x200 * i;
+                    put32(c, VIEWMAN + 4 + 4 * i, view);
+                    put32(c, view + 0xa8, view + 0x100);
+                    put32(c, view + 0x120, view + 0x180);
+                    let other = if r.next_u32() % 4 == 0 { 0 } else { RIVAL };
+                    put32(c, view + 0x184, other);
+                }
+                fill(c, r, SLOTS, 0x2c);
+                for i in 0..3 {
+                    let s = SLOTS + SLOT_SIZE * i;
+                    put32(c, s, pickf(r, &[0.0, 0.1, 0.5, 0.9, 1.0, 1.1, -0.2]));
+                    put32(c, s + 0x1c, pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 5]));
+                    put32(c, s + 0x20, pick(r, &[0, 0, 5, 40]));
+                    put32(c, s + 0x24, pick(r, &[0, 0, 3, 30]));
+                    put32(c, s + 0x28, pick(r, &[0, 0, 7, 23]));
+                }
+                literal(c, r, 0x3d38, &[1.0, 0.8, 0.0]);
+                literal(c, r, 0x3d34, &[0.1, 0.25, 0.5]);
+                literal(c, r, 0x3d30, &[0.5, 0.9, 1.0]);
+                literal(c, r, 0x3d2c, &[0.1, 0.0, 0.4]);
+                literal(c, r, 0x3d28, &[0.5, 0.2, 0.0]);
+                literal(c, r, 0x3d24, &[1.0, 0.5, 2.0]);
+                floats(c, r, GLOW_A1, 0xc4, &[0.0, 0.25, 0.5, 1.0, 1.5, -0.5, 2.0]);
+                fill(c, r, ANGER_COLOURS, 16);
+                args(c, &[OBJ]);
+            },
+        );
+    }
+
+    /// The slot-8 answer, the current view's slot with level zero or not, the distance in front
+    /// of the camera at and beyond both limits and below and above the fade start (the fade
+    /// scale and the tint alpha), the four vertices with their colour ints, the pushed state and
+    /// its pop.
+    #[test]
+    fn anger_render_boundary() {
+        run(
+            ssx3_ee::s09::f_002d5048__generated,
+            a_anger_render,
+            0x002d_5048,
+            &|c, r, seed| {
+                rider(c, r);
+                fill(c, r, OBJ, 0x10);
+                put32(c, OBJ, RIDER);
+                put32(c, OBJ + 4, SLOTS);
+                let d = delta(r);
+                vt_slot(c, VT, 0x40, d, V_FLAG);
+                put32(c, ANS + 4 * V_FLAG, (seed % 7 == 0) as u32);
+                world_fixture(c, 0, r.next_u32() % 4);
+                fill(c, r, SLOTS, 0x2c);
+                for i in 0..4 {
+                    let s = SLOTS + SLOT_SIZE * i;
+                    put32(c, s, pickf(r, &[0.0, 0.0, 0.7, 1.0]));
+                    for off in [4, 8, 0xc, 0x10] {
+                        put32(c, s + off, pickf(r, &TINT));
+                    }
+                    for off in [0x14, 0x18] {
+                        put32(c, s + off, pickf(r, &[0.0, 0.2, 0.5, -0.3]));
+                    }
+                }
+                graphics(c, r);
+                let bone = bones(c, r, 0x8a8);
+                distance(c, r, seed, bone);
+                literal(c, r, 0x3d20, &[0.0, 0.001, 0.01, 1.0]);
+                literal(c, r, 0x3d1c, &[1000.0, 0.0, 300.0]);
+                literal(c, r, 0x3d18, &[0.001, 1.0]);
+                args(c, &[OBJ]);
+            },
+        );
+    }
+
+    /// Both sides of the game state two: the rider's slot-8 answer, the view count and the
+    /// current view against the rider's, the overlay calls (the current one fetched or the
+    /// world's), the flag words and the head mode byte, the player's state ranges, the rider
+    /// out; then the eight vertices (the head's and the near ones without red), the pushed
+    /// state with the pulse bits and its pop.
+    #[test]
+    fn pulse_render_boundary() {
+        run(
+            ssx3_ee::s09::f_002e3af8__generated,
+            a_pulse_render,
+            0x002e_3af8,
+            &|c, r, seed| {
+                rider(c, r);
+                fill(c, r, OBJ, 0x20);
+                put32(c, OBJ, RIDER);
+                floats(c, r, OBJ + 0x28, 4, &TINT);
+                let d = delta(r);
+                vt_slot(c, VT, 0x40, d, V_FLAG);
+                put32(c, ANS + 4 * V_FLAG, (seed % 3 != 0) as u32);
+                put32(c, ANS + 4 * A_BE_GET, r.next_u32());
+                world_fixture(c, pick(r, &[0, 1, 2, 3]), pick(r, &[0, 1]));
+                put32(c, WORLD + 0x78, r.next_u32());
+                put32(c, GAME_OBJ + 0xc, SESSION);
+                put32(c, SESSION + 0x7c, pick(r, &[0xffff_ffff, 0, 1, 2, 3]));
+                put32(c, GAME_OBJ + 0x78, PLAYER);
+                put32(
+                    c,
+                    PLAYER + 0x1bc,
+                    pick(r, &[0, 0xd, 0xe, 0x10, 0x11, 0x12, 0xff]),
+                );
+                put32(c, RIDER + 0x870, pick(r, &[0, 1]));
+                put32(c, RIDER + 0x87c, pick(r, &[0, 1]));
+                put32(c, RIDER + 0xac4, pick(r, &[0, 0, 0, 1]));
+                put32(c, 0x0053_0000 + 0x4b30, pick(r, &[0, 1]));
+                let mode = pick(r, &[0, 3, 4, 5, 6, 0xff]);
+                c.bus.write8(0x0053_0000 + 0x5c12, mode as u8);
+                graphics(c, r);
+                bones(c, r, 0x8a8);
+                literal(c, r, 0x3a24, &[1.0, 20.0, -5.0, 0.0]);
+                literal(c, r, 0x3a20, &[1.0, 40.0, -5.0, 0.0]);
+                args(c, &[OBJ]);
+            },
+        );
+    }
+
+    /// The spray's setup and bone calls (first use), the side from the trick animation (ranges
+    /// and the two single ids, against the flip), the lean, speed and heading (zero speed and a
+    /// zero heading too), the spray off in the air states, in sub-state 9 and on rails, the
+    /// burst on a sudden slow-down or at a rail landing (`t0`, the strength in `f12` and the
+    /// position it is handed), the enable refresh, the snow colour of each surface and each
+    /// enabled emitter in order.
+    #[test]
+    fn spray_update_boundary() {
+        run(
+            ssx3_ee::s09::f_002df920__generated,
+            a_spray_update,
+            0x002d_f920,
+            &|c, r, seed| {
+                rider(c, r);
+                fill(c, r, OBJ, 0x4c);
+                put32(c, OBJ, RIDER);
+                put32(c, OBJ + 0x28, CONFIG);
+                for (flag, _) in SPRAY_EMITTERS {
+                    put32(c, CONFIG + flag, pick(r, &[0, 0, 1]));
+                }
+                put32(c, OBJ + 0x60, pick(r, &[0, 1]));
+                put32(c, OBJ + 0x80, pick(r, &[0, 5]));
+                put32(c, OBJ + 0x74, pickf(r, &[0.0, 10.0, 100.0, 300.0]));
+                put32(c, OBJ + 0x128, pick(r, &[0, 5]));
+
+                put32(c, RIDER + 0x330, pick(r, &[0, 1]));
+                put32(c, RIDER + 0x320, pick(r, &[0, 1]));
+                put32(c, RIDER + 0x784, r.next_u32());
+                put32(c, RIDER + 0x438, pick(r, &[0, 1, 3]));
+                put32(c, RIDER + 0x898, pick(r, &[0, 5]));
+                put32(c, RIDER + 0xac4, pick(r, &[0, 0, 1]));
+                put32(c, RIDER + 0xad0, pick(r, &[0, 0, 1]));
+                put32(c, RIDER + 0xafc, pick(r, &[0, 1]));
+                put32(c, RIDER + 0xb00, pick(r, &[0, 1]));
+                put32(c, RIDER + 0x1f0, pickf(r, &POOL));
+                put32(c, RIDER + 0x214, pickf(r, &[0.0, 0.5, -0.7, 1.0, 2.0]));
+                floats(c, r, RIDER + 0x1e0, 4, &POOL);
+                floats(c, r, RIDER + 0x370, 4, &POOL);
+                bones(c, r, 0x8a4);
+
+                let (d0, d1) = (delta(r), delta(r));
+                vt_slot(c, VT, 0x10, d0, V_PTR);
+                vt_slot(c, VT, 0x38, d1, V_SELF);
+                put32(c, ANS + 4 * V_PTR, VELOCITY);
+                let lanes: &[f32] = if seed % 9 == 0 {
+                    &[0.0]
+                } else {
+                    &[0.0, 3.0, 4.0, 12.0, -5.0, 30.0]
+                };
+                floats(c, r, VELOCITY, 4, lanes);
+                put32(c, ANS + 4 * V_SELF, r.next_u32() % 4);
+                put32(c, ANS + 4 * A_MAIN, pick(r, &[0, 3, 3, 5, 1, 2, 4]));
+                put32(c, ANS + 4 * A_SUB, pick(r, &[0, 3, 3, 9]));
+                let anim = pick(r, &[0, 0x16, 0x17, 0x1c, 0x1d, 0x25, 0x26, 0x27]);
+                put32(c, ANS + 4 * A_ANIM, anim);
+
+                floats(c, r, SPRAY_COLOURS, 0xf0, &TINT);
+                put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+                put32(c, WORLD + 0x84, GAME_OBJ);
+                put32(c, GAME_OBJ + 0x44, r.next_u32());
+                literal(c, r, 0x3b88, &[1.0, 59.99, 0.5]);
+                literal(c, r, 0x3b84, &[2.0, 20.0, 100.0]);
+                literal(c, r, 0x3b80, &[1.0, 5.0, 27.7, 1000.0]);
+                args(c, &[OBJ]);
+            },
+        );
+    }
+}

@@ -16,8 +16,9 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod inputmap;
 pub mod inputparse;
+pub mod ssxapp;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
-    [inputmap::TYPED, inputparse::TYPED].concat()
+    [inputmap::TYPED, inputparse::TYPED, ssxapp::TYPED].concat()
 }
