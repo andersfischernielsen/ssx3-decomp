@@ -572,11 +572,35 @@ const SAVE_GAME: &[Part] = &[
     Part::span(0x0af9_8a67, 0.0, 640.0, LEFT, RIGHT)
         .bleed()
         .to_window_left(),
-    // Title, description; the button legend with the bottom banner.
+    // Title, description (Load Game's have ids of their own); the button
+    // legend with the bottom banner.
     Part::shift(0x006a_fdc5, LEFT),
+    Part::shift(0x00ff_4fa5, LEFT),
     Part::shift(0x0220_6ce5, LEFT),
+    Part::shift(0x0224_c154, LEFT),
     Part::shift(0x0069_acf4, LEFT),
     Part::shift(0x0925_66f3, LEFT),
+];
+
+/// Save Options, Load Options and Load Replay (one state), over
+/// [`SAVE_GAME`]'s header and backdrop: the list hugs the right, where
+/// Stock's bar runs off the screen.
+const SAVE_OPTIONS: &[Part] = &[
+    // Slot numbers, names, the dashed edge and line, the slot's text, the
+    // selection bar.
+    Part::shift(0x0000_0031, RIGHT),
+    Part::shift(0x0000_0032, RIGHT),
+    Part::shift(0x0000_0033, RIGHT),
+    Part::shift(0x0000_0034, RIGHT),
+    Part::shift(0x0765_3c55, RIGHT),
+    Part::shift(0x0e75_f658, RIGHT),
+    Part::shift(0x05c5_de78, RIGHT),
+    Part::shift(0x0f06_f0f5, RIGHT),
+    Part::shift(0x0000_06ec, RIGHT),
+    // Title, descriptions, the button legend.
+    Part::shift(0x0a22_4a54, LEFT),
+    Part::shift(0x0327_7174, LEFT),
+    Part::shift(0x09cb_b693, LEFT),
 ];
 
 /// Inside the frame's bar at the left (drawn 0..23).
@@ -640,6 +664,14 @@ const TROPHY_LIST: &[Part] = &[
     Part::shift(0x05c9_1e78, LEFT),
     Part::shift(0x05ca_5e78, LEFT),
     Part::shift(0x05cb_9e78, LEFT),
+];
+
+/// The reward preview: the title and the picture's name (on the bottom
+/// banner) go with the frame; the picture stays in the middle, whole.
+const PREVIEW: &[Part] = &[
+    Part::shift(0x0ca8_5a45, LEFT),
+    Part::shift(0x0896_df35, LEFT),
+    Part::shift(0x0c46_86c5, 0.0),
 ];
 
 /// Ubertrick Setup: the title, the list (bar and dashed lines) and how to do
@@ -875,6 +907,8 @@ const LOAD_HINT_CLASS: u32 = 0x0047_c6d8;
 const LOAD_OUT_LODGE_CLASS: u32 = 0x0047_c878;
 const LOAD_FE_CLASS: u32 = 0x0047_c608;
 const LOAD_IN_LODGE_CLASS: u32 = 0x0047_c538;
+/// The reward preview (id 0x30, told by class).
+const PREVIEW_CLASS: u32 = 0x0046_99f8;
 
 /// Where the pause menu's bars and its bottom band change from their left
 /// piece to their right one.
@@ -1089,14 +1123,21 @@ const FE_SAVE_GAME: Fill = Fill {
     covers_window: false,
 };
 
-/// A confirmation popup (the lodge's Quit, in a state of id 0 of its own):
-/// its full-screen dim (one quad, probed 0..642) covers the whole window,
-/// the gap fill too; the box stays in the middle.
+/// A popup (the lodge's Quit, in a state of id 0 of its own): its
+/// full-screen dim (one quad, probed 0..642) covers the whole window, the gap
+/// fill too; the box stays in the middle.
 const POPUP: &[Part] = &[Part::span(0x0885_e124, 0.0, 640.0, -BEYOND, BEYOND)];
+
+/// The haze a confirm popup (saving a replay or the records) lays behind its
+/// dim, over a race. The front end's screens hide it, and it would cover
+/// their gap fill.
+const POPUP_HAZE: &[Part] = &[Part::span(0x05cb_ab62, 0.0, 640.0, -BEYOND, BEYOND)];
 
 /// The pause menu's frame over a race: the `uncapped` state that marks the
 /// frame as a laid-out menu (the others are drawn over it).
 const PAUSE_FRAME_STATE: u32 = 0x29;
+/// The replay's overlay over a race; the Replay Menu popup is a part of it.
+const REPLAY_STATE: u32 = 0x0b8c_75a9;
 /// The pause menu's list.
 const PAUSE_LIST_STATE: u32 = 0x037e_ebb5;
 
@@ -1111,12 +1152,27 @@ const fn covered(state: u32, parts: &'static [&'static [Part]]) -> Template {
     }
 }
 
+/// The template of a popup, drawn over another state's screen.
+const fn popup(state: u32) -> Template {
+    Template {
+        state,
+        parts: &[POPUP],
+        fill: None,
+        uncapped: false,
+    }
+}
+
+const RACE_POPUP_TEMPLATE: Template = Template {
+    parts: &[POPUP, POPUP_HAZE],
+    ..popup(0x00)
+};
 const EVENT_CARD_TEMPLATE: Template = covered(0x00, &[EVENT_CARD, PAGE, FRAME]);
 const TITLE_TEMPLATE: Template = covered(0x00, &[TITLE]);
 const LOAD_CONTROLS_TEMPLATE: Template = covered(0x00, &[LOAD_CONTROLS, LOADING, PAGE, FRAME]);
 const LOAD_HINT_TEMPLATE: Template = covered(0x00, &[LOAD_HINT, LOADING, PAGE, FRAME]);
 const LOAD_LODGE_TEMPLATE: Template = covered(0x00, &[LOAD_LODGE, LOADING, PAGE, FRAME]);
 const LOAD_FE_TEMPLATE: Template = covered(0x00, &[LOAD_FE, LOADING, PAGE, FRAME]);
+const PREVIEW_TEMPLATE: Template = covered(0x30, &[PREVIEW, PAGE, FRAME]);
 const KEYBOARD_TEMPLATE: Template = Template {
     state: 0x00,
     parts: &[KEYBOARD],
@@ -1132,12 +1188,12 @@ const TRANSITION_TEMPLATE: Template = Template {
 };
 
 const TEMPLATES: &[Template] = &[
-    Template {
-        state: 0x00,
-        parts: &[POPUP],
-        fill: None,
-        uncapped: false,
-    },
+    popup(0x00),
+    // The popups with an id of their own: to buy an item, and to reset or
+    // save the options.
+    popup(0x07),
+    popup(0x0f42_7633),
+    popup(REPLAY_STATE),
     Template {
         state: 0x02,
         parts: &[MAIN_MENU, FRAME],
@@ -1205,12 +1261,7 @@ const TEMPLATES: &[Template] = &[
     covered(0x05, &[PREVIEWS, OPTIONS_BACKDROP, PAGE, FRAME]),
     // Screen position (over Game Options): its dim covers the window, as
     // a popup's does; the panel and arrows it centres stay as they are.
-    Template {
-        state: 0x0746_461e,
-        parts: &[POPUP],
-        fill: None,
-        uncapped: false,
-    },
+    popup(0x0746_461e),
     // Video calibration (0x1b) has no table: while it is up the frame is
     // shown at 4:3 on black ([`CALIBRATION_UP`]), as a screen without a
     // table is.
@@ -1236,6 +1287,12 @@ const TEMPLATES: &[Template] = &[
     Template {
         state: 0x23,
         parts: &[SAVE_GAME, FRAME],
+        fill: Some(FE_SAVE_GAME),
+        uncapped: false,
+    },
+    Template {
+        state: 0x21,
+        parts: &[SAVE_OPTIONS, SAVE_GAME, FRAME],
         fill: Some(FE_SAVE_GAME),
         uncapped: false,
     },
@@ -1272,8 +1329,8 @@ const TEMPLATES: &[Template] = &[
 /// `screen()`. Some ids name several screens: 0x29 is Buy Attributes and the
 /// pause menu's frame, 0x10 Music and its Audio page, 0x00 its other pages,
 /// popups and the results. The `uncapped` tables are the pause menu's, over a
-/// race; the others are the front end's, but for the popup's, which is the
-/// same over a race.
+/// race; the others are the front end's, but for the popups' (id 0, and the
+/// replay's), which are over a race too.
 fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'static Template> {
     match (state, class) {
         (0x00, TITLE_CLASS) => return Some(&TITLE_TEMPLATE),
@@ -1286,6 +1343,7 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
         (0x00, LOAD_OUT_LODGE_CLASS) | (0x00, LOAD_IN_LODGE_CLASS) => {
             return Some(&LOAD_LODGE_TEMPLATE)
         }
+        (0x30, PREVIEW_CLASS) => return Some(&PREVIEW_TEMPLATE),
         _ => {}
     }
     let mut named = TEMPLATES.iter().filter(|t| t.state == state).peekable();
@@ -1294,8 +1352,12 @@ fn template(state: u32, class: u32, screen: impl Fn() -> Screen) -> Option<&'sta
     let pause = race
         && ([PAUSE_FRAME_STATE, PAUSE_LIST_STATE].contains(&state)
             || PAUSE_PAGE_CLASSES.contains(&class));
-    if race && !pause && state != 0x00 {
-        return None;
+    if race && !pause {
+        match state {
+            0x00 => return Some(&RACE_POPUP_TEMPLATE),
+            REPLAY_STATE => {}
+            _ => return None,
+        }
     }
     named.find(|t| t.uncapped == pause)
 }
@@ -1742,7 +1804,9 @@ mod tests {
     fn which_states_have_tables() {
         // The main menu, peak/mode/event selection, the lodge, character
         // select, setup and rider details, the lodge's sub-screens.
-        for state in [0x02, 0x13, 0x27, 0x09, 0x0c, 0x28, 0x0e, 0x29, 0x10, 0x23] {
+        for state in [
+            0x02, 0x13, 0x27, 0x09, 0x0c, 0x28, 0x0e, 0x29, 0x10, 0x23, 0x21,
+        ] {
             assert!(fe(state).is_some(), "{state:#x}");
         }
         // Rider Details' pages, My Rules, Options and its pages, Previews.
@@ -1758,22 +1822,29 @@ mod tests {
         for other in [0x01, 0x03, 0x1b] {
             assert!(fe(other).is_none(), "{other:#x}");
         }
-        // Screen position: only its dim has a table (it covers the
-        // window, as a popup's); it marks no screen of its own.
-        let screen_pos = fe(0x0746_461e).unwrap();
-        assert!(screen_pos.fill.is_none());
-        let dim = find(screen_pos.parts, 0x0885_e124).unwrap();
-        assert!(at(dim, EDGE, 0.0) <= -5.0 * EDGE);
-        assert!(at(dim, EDGE, 640.0) >= 640.0 + 5.0 * EDGE);
-        // A popup's state (id 0, like the background states): its dim
-        // covers the window, and it marks no screen of its own.
-        let popup = fe(0x00).unwrap();
-        assert!(popup.fill.is_none());
-        let dim = find(popup.parts, 0x0885_e124).unwrap();
-        // At 32:9 the window's edge is 5 × the 16:9 edge out.
-        assert!(at(dim, EDGE, 0.0) <= -5.0 * EDGE);
-        assert!(at(dim, EDGE, 640.0) >= 640.0 + 5.0 * EDGE);
-        assert_eq!(dim.map(0.0), (1.0, 0.0));
+        // The popups (id 0, like the background states; buying an item; the
+        // options' reset and save; the replay's menu) and Screen position:
+        // only the dim has a table (it covers the window), and they mark no
+        // screen of their own.
+        let covers = |part: &Part| {
+            // At 32:9 the window's edge is 5 × the 16:9 edge out.
+            assert!(at(part, EDGE, 0.0) <= -5.0 * EDGE);
+            assert!(at(part, EDGE, 640.0) >= 640.0 + 5.0 * EDGE);
+            assert_eq!(part.map(0.0), (1.0, 0.0));
+        };
+        for state in [0x00, 0x07, 0x0f42_7633, 0x0746_461e, REPLAY_STATE] {
+            let popup = fe(state).unwrap();
+            assert!(popup.fill.is_none(), "{state:#x}");
+            assert_eq!(popup.parts.concat().len(), 1, "{state:#x}");
+            covers(find(popup.parts, 0x0885_e124).unwrap());
+        }
+        // Over a race, a confirm popup's haze covers the window as well.
+        for over in [Screen::Race, Screen::Paused] {
+            let popup = template(0x00, 0x0046_c890, || over).unwrap();
+            assert_eq!(popup.parts.concat().len(), 2);
+            covers(find(popup.parts, 0x0885_e124).unwrap());
+            covers(find(popup.parts, 0x05cb_ab62).unwrap());
+        }
         // Selection's three pages are groups of one state: each has its
         // entry in that state's table.
         let select = fe(0x13).unwrap().parts;
@@ -1810,6 +1881,7 @@ mod tests {
             }
         }
         assert!(!POPUP[0].in_box());
+        assert!(!POPUP_HAZE[0].in_box());
     }
 
     #[test]
@@ -2251,6 +2323,53 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_reward_preview_is_told_by_class() {
+        let of = |class| template(0x30, class, || Screen::FrontEnd);
+        // The preview covers the window (its backdrop reaches).
+        assert_eq!(of(PREVIEW_CLASS).unwrap().fill, Some(Fill::COVERED));
+        // Any other class at this id has no table.
+        assert!(of(0x469f48).is_none());
+        // The backdrop reaches the window's edges at any width.
+        for (width, edge) in WIDTHS {
+            let t = of(PREVIEW_CLASS).unwrap();
+            assert!(put(t, width, 0x07ac_4687, 0.0) < -edge);
+            assert!(put(t, width, 0x07ac_4687, 639.9) > 640.0 + edge);
+        }
+        // The title and the picture's name go with the frame; the picture
+        // stays whole in the middle.
+        let t = of(PREVIEW_CLASS).unwrap();
+        for (width, edge) in WIDTHS {
+            for id in [0x0ca8_5a45, 0x0896_df35] {
+                assert!((put(t, width, id, 100.0) - 100.0 + edge.min(EDGE)).abs() < 0.1);
+            }
+            assert_eq!(put(t, width, 0x0c46_86c5, 300.0), 300.0);
+        }
+    }
+
+    #[test]
+    fn saved_options_and_replays_hug_the_right() {
+        let t = fe(0x21).unwrap();
+        for (width, edge) in WIDTHS {
+            let layout = edge.min(EDGE);
+            // The list and its bar move whole.
+            for id in [0x0000_0031, 0x0765_3c55, 0x0e75_f658, 0x0000_06ec] {
+                assert!((put(t, width, id, 230.0) - 230.0 - layout).abs() < 0.1);
+            }
+            assert!((put(t, width, 0x0a22_4a54, 66.0) - 66.0 + layout).abs() < 0.1);
+            // The header box and the backdrop are Save Game's.
+            for id in [0x0837_6202, 0x0af9_8a67] {
+                let save_game = fe(0x23).unwrap();
+                assert_eq!(put(t, width, id, 92.0), put(save_game, width, id, 92.0));
+            }
+        }
+        // Load Game's title and description (of ids of their own) go with
+        // the frame as Save Game's.
+        for id in [0x00ff_4fa5, 0x0224_c154] {
+            assert_eq!(find(fe(0x23).unwrap().parts, id).unwrap().left, LEFT);
+        }
+    }
+
     /// The remembered screen is set only by a marked screen that finishes,
     /// and cleared by one that unwinds unfinished. (One test: the flag is a
     /// shared static.)
@@ -2390,7 +2509,7 @@ mod tests {
                 assert_eq!(uncapped(over, PAUSE_PAGE_CLASSES[1]), both(true));
                 let alone = match t.state {
                     PAUSE_FRAME_STATE | PAUSE_LIST_STATE => Some(true),
-                    0x00 => Some(false),
+                    0x00 | REPLAY_STATE => Some(false),
                     _ => None,
                 };
                 assert_eq!(uncapped(over, 0), alone);
