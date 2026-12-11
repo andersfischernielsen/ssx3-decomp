@@ -1,6 +1,13 @@
 import unittest
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 
-from prune_native import erase, functions, mask_rust, plan, prune_test_references, table_entries
+from prune_native import (
+    erase, functions, installed_typed_addresses, mask_rust, plan,
+    prune_test_references, table_entries,
+)
 
 
 class PruneNativeTests(unittest.TestCase):
@@ -60,6 +67,71 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x10, native, "Native")];
 const FAKES: &[(u32, GuestFn, &str)] = &[(0x20, fake, "Fake")];
 """
         self.assertEqual([row[0] for row in table_entries(source, "TYPED")], [0x10])
+
+    def test_table_parser_resolves_named_address_constants(self):
+        source = """
+const ENTRY: u32 = 0x0042_0228;
+pub const TYPED: &[(u32, GuestFn, &str)] = &[(ENTRY, native, "Native")];
+"""
+        self.assertEqual(table_entries(source, "TYPED")[0][:3],
+                         (0x420228, "native", "Native"))
+        with self.assertRaisesRegex(ValueError, "unresolved address constant MISSING"):
+            table_entries(source.replace("(ENTRY,", "(MISSING,"), "TYPED")
+
+    def test_installed_tables_exclude_unregistered_modules(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            game = root / "crates/ssx3-game/src"
+            sys = root / "crates/ssx3-game-sys/src"
+            (game / "game").mkdir(parents=True)
+            sys.mkdir(parents=True)
+            (game / "lib.rs").write_text("""
+v.extend(ssx3_game_sys::typed());
+v.extend_from_slice(game::audit::TYPED);
+""")
+            (sys / "lib.rs").write_text("pub fn typed() { [stdio::TYPED].concat() }")
+            table = 'pub const TYPED: &[(u32, GuestFn, &str)] = &[(ENTRY, native, "N")];'
+            (sys / "stdio.rs").write_text("const ENTRY: u32 = 0x10;\n" + table)
+            (sys / "unused.rs").write_text("const ENTRY: u32 = 0x20;\n" + table)
+            (game / "game/audit.rs").write_text("const ENTRY: u32 = 0x30;\n" + table)
+            self.assertEqual(installed_typed_addresses(root), {0x10, 0x30})
+
+    def test_area_lists_skip_existing_native_constant_entries(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = {
+                "Cargo.toml": 'members = [\n    "crates/ssx3-game-path",\n]\n',
+                "generated/ee-symbols.tsv": "Old\t10\t14\nNew\t20\t24\n",
+                "crates/ssx3-game-path/Cargo.toml":
+                    'name = "ssx3-game-path"\ndescription = "Paths"\n',
+                "crates/ssx3-game-path/src/lib.rs": "pub fn typed() { Vec::new() }",
+                "crates/ssx3-game-sys/src/lib.rs":
+                    "pub fn typed() { [stdio::TYPED].concat() }",
+                "crates/ssx3-game-sys/src/stdio.rs":
+                    'const ENTRY: u32 = 0x10;\n'
+                    'pub const TYPED: &[(u32, GuestFn, &str)] = &[(ENTRY, native, "Old")];',
+                "crates/ssx3-game/Cargo.toml":
+                    'ssx3-game-path = { path = "../ssx3-game-path" }\n',
+                "crates/ssx3-game/src/lib.rs":
+                    "    v.extend(ssx3_game_sys::typed());\n"
+                    "    v.extend(ssx3_game_path::typed());\n",
+                "crates/ssx3-game/src/game/lib/unit.rs":
+                    'pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[\n'
+                    '    (0x10, old, "Old"), (0x20, new, "New"),\n];',
+            }
+            for name, text in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            command = Path(__file__).with_name("mkarea.py").resolve()
+            result = subprocess.run(
+                [sys.executable, str(command), "n1", "lib", "Library", "3000"],
+                cwd=root, capture_output=True, text=True, check=True,
+            )
+            self.assertIn("already native: 1", result.stdout)
+            listing = (root / "target/gate/native/n1/list-n1-lib-unit-1.txt").read_text()
+            self.assertIn("0x00000020\tNew\tnew\t", listing)
+            self.assertNotIn("\tOld\t", listing)
 
     def test_nested_helpers_are_removed_with_their_owner(self):
         source = "fn outer() {\n    fn inner() {}\n}\nfn next() {}"
@@ -137,6 +209,24 @@ mod tests {
         self.assertNotIn("use crate::unit::helper", result["unit"])
         self.assertNotIn("driven!(helper_driven", result["unit"])
         self.assertNotIn("fn helper_events", result["unit"])
+
+    def test_qualified_macro_of_deleted_test_wrapper_is_removed(self):
+        source = """
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(0x10, old, "Old")];
+pub fn old() {}
+#[cfg(test)]
+mod tests {
+    fn noting_resumes() { old(); }
+    crate::difftest::events::driven!(hand_driven, noting_resumes);
+    #[test]
+    fn old_events() { check(hand_driven); }
+}
+"""
+        result, _, _, _ = plan({0x10}, {"unit": source}, "")
+        self.assertNotIn("noting_resumes", result["unit"])
+        self.assertNotIn("driven!", result["unit"])
+        self.assertNotIn("crate::difftest::events::", result["unit"])
+        self.assertNotIn("old_events", result["unit"])
 
     def test_multiline_attributes_are_removed_with_their_function(self):
         source = """

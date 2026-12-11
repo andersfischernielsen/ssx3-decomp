@@ -17,6 +17,7 @@ ssx3-core = { path = "../ssx3-core" }
 ssx3-game-base = { path = "../ssx3-game-base" }
 ssx3-game-sys = { path = "../ssx3-game-sys" }
 ssx3-game-path = { path = "../ssx3-game-path" }
+ssx3-game-lib = { path = "../ssx3-game-lib" }
 ssx3-game-ai = { path = "../ssx3-game-ai" }
 ssx3-game-scripter = { path = "../ssx3-game-scripter" }
 ssx3-game-camera = { path = "../ssx3-game-camera" }
@@ -44,7 +45,7 @@ default = ["packages", "ee-threads"]
 packages = ["math", "anim", "camera", "state", "render", "sound", "util", "dispatch", "rider_states", "skeleton", "world", "ai", "ui", "audio", "containers", "chase", "rider_logic", "world_cache", "world_painter", "graphics", "streaming", "replay_script", "snd_lib", "audio_system"]
 ee-threads = ["dep:ssx3-ee-threads"]
 # The real generated code (differential tests, SSX3_SHADOW): see crates/ssx3-ee.
-ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game-base/ee-reference", "ssx3-game-sys/ee-reference", "ssx3-game-path/ee-reference", "ssx3-game-ai/ee-reference", "ssx3-game-scripter/ee-reference", "ssx3-game-camera/ee-reference", "ssx3-game-replay/ee-reference", "ssx3-game-util/ee-reference", "ssx3-game-wscript/ee-reference", "ssx3-game-movie/ee-reference", "ssx3-game-animation/ee-reference", "ssx3-game-input/ee-reference", "ssx3-game-mem/ee-reference"]
+ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game-base/ee-reference", "ssx3-game-sys/ee-reference", "ssx3-game-path/ee-reference", "ssx3-game-lib/ee-reference", "ssx3-game-ai/ee-reference", "ssx3-game-scripter/ee-reference", "ssx3-game-camera/ee-reference", "ssx3-game-replay/ee-reference", "ssx3-game-util/ee-reference", "ssx3-game-wscript/ee-reference", "ssx3-game-movie/ee-reference", "ssx3-game-animation/ee-reference", "ssx3-game-input/ee-reference", "ssx3-game-mem/ee-reference"]
 # `SSX3_SHADOW` also compares the calls made and the cycle each starts at
 # (build with `--features ssx3-game/shadow-trace`; slows every call).
 shadow-trace = ["ssx3-ee-rt/calltrace"]
