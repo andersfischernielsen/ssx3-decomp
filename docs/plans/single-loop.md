@@ -33,8 +33,9 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
   across an `.await`. Each job owns a register file (`Regs`, including pc and depth), swapped in
   for a poll, so register-level callees keep working. Suspension points: `Ctx::sleep(frames)`,
   `Ctx::yield_now()`, a semaphore through `Hooks::poll_sema`. `Ctx::child()` runs a nested job.
-- **Typed guest calls** (`ssx3-game/src/call.rs`): `gcall(c, addr, args)` zeroes the unlisted
-  argument registers; `gvcall(obj, vtoff, slot, args)` calls a gcc 2.9x vtable slot
+- **Typed guest calls** (`ssx3-game-base/src/call.rs`): `gcall(c, addr, args)` forwards up to eight
+  words, zeroes unlisted a0-a3, and preserves unspecified t0-t3 for manually prepared ABI bridges;
+  `gvcall(obj, vtoff, slot, args)` calls a gcc 2.9x vtable slot
   (`{i16 delta; i16; u32 fn}`). The EE ABI passes eight register arguments (a0-a3, t0-t3), the
   ninth at the caller's `sp+0`.
 - **Threads are jobs.** `register_thread_job(entry, job)`; `StartThread` of a registered entry
@@ -44,7 +45,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 - **Interrupt handlers are Rust** (`game/bx/handlers.rs`, `kernel::register_native_handler`,
   `kernel::run_handler`): SND vblank, renderer vblank start and VIF1 DMAC, ExecMan vblank end,
   VIF1, VU1, the library tick (EATimer), the SIF command interrupt and the sound driver's
-  user-command-1 handler.
+  user-command-1 handler. Registered INTC/DMAC handlers retain their registering GP; delivery
+  restores the interrupted host context instead of inheriting an idle job's global base.
 - **Typed libraries**: SIF RPC bind, call and check-status (`game/lib/sifrpc.rs`, answered
   directly by `Hooks::sif_rpc`/`sif::native_rpc`, since every HLE server finishes at once),
   `sceSifSetDma`/`sceSifDmaStat` (the same hook), the EA and SND mutexes and `EAThread_Yield`
@@ -72,14 +74,45 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 | Areas (n7) | The ai area as its own crate `ssx3-game-ai` (566 installed entries in 10 units and 94 modules; the original report counted 447), each with a boundary test (593 tests). Found on the way: `RiderMetrix_UpdateTrickHUD` dropped the delay-slot `ShowHUDText` argument 4. The argument audit fixed `SectionMan_FindLogicalSection` from two AI paths, `GameModule_GetSplashManager`, `RiderMetrix_GetRecoveryBoost`, `RiderMetrix_AwardBonusPoints`, `RiderMetrix_AwardPoints` and `Rider_OnSplitMarker`; the section argument caused every run to halt, found with `tools/bisect_typed.py`. The open audit pairs and old bodies are handled by n8. | ✅ Crate tests (strict args, 593), nine events and eight scenarios clean; gate re-baselined (copy `ds1-bp2`; 672k bytes differ: the AI runs every frame and charges no cycles now). |
 | Cleanup (n8, #190) | AI old-body cleanup and the expanded callee audit. All 133 original pairs and 168 newly exposed pairs are resolved by hand (301 unique pairs); the open-pairs file is deleted. Fixed previous-state forwarding in `RiderBase_EnterMainState` and animation-id forwarding in `AnimController_GetCurrentAnimLength`, each with a failing-before/passing-after fixture. Of 566 AI entries, deleted 557 old bodies; nine remain for direct callers. Added 71 typed audit callees and deleted 68 of their old bodies (three C-library bodies retain direct callers): 625 replaced bodies deleted in total, plus dead helpers and fixtures. Rider LOD, visibility, model rendering and placement use typed locals; visibility no longer invokes VU0. Three inspected functions remain open: `Rider_HandleImpact`, `cBoardSparkFX_ctor`, `CameraTriggerMan_UpdateForRider`. | ✅ 595 strict AI tests, 90 targeted boundary/coverage tests and 15 tool tests pass; native binaries and test compilation have no warnings. Nine events, eight scenarios and replay finish without a halt. Gate re-baselined (old copy `ds1-n8-before.bin`; 860,754 bytes differ). No kernel service is changed by this cleanup. |
 | Area lib (n9, #191) | Constant-aware inventory found 63 of 67 legacy entries already installed by `ssx3-game-sys`, including `_dtoa_r` and `_gcvt` (the old open list was stale). Two memory-card helpers and the inspected `memcpy`/`strlen` callees are now native in `ssx3-game-lib`. Deleted 56 replaced old bodies and their dead helpers/fixtures; eleven old library bodies remain conservatively rooted by cross-module or test references. The two EH fragments remain dedicated caller-chain work. `mkarea.py` now excludes installed native tables instead of scheduling duplicate rewrites. All three scanner-unknown argument pairs are resolved by hand as unused incoming registers. | ✅ 12 new strict boundaries, 40 retained library/coverage tests, 228 system-library boundaries and 14 tool tests pass; production and test compilation have no warnings. Nine events, eight scenarios and replay finish without a halt. Gate re-baselined (old copy `ds1-n9-before.bin`; 94,244 bytes differ). No kernel service changed; no syscall-count reduction planned. |
+| Area intersect (n10, #193) | All 174 original entries and 108 inspected callees are native in `ssx3-game-intersect`. Another 26 inspected callees are in mem (13), wscript (5), util (6), replay (1) and animation (1). Eight app/input/focus entries bring the total to 316 new installed entries; the existing AI focus traversal is also native. Typed bicubic grid math replaces VU0 execution, retaining compatibility outputs for legacy readers. The app frame handshake and both focus walks/full update use typed state and Rust-owned scratch collections. Deleted 315 replaced registered bodies, the PS2-shaped AI traversal and dead helpers/fixtures. Only `operator_new_named` retains an old body among the original 308 entries for direct Rust callers. | ✅ All 473 scoped intersection argument pairs are closed (431 conservative scanner `no`, 42 manual proofs), plus four focus notification pairs. Final strict native/PS2 runs: 4296 passed, one pre-existing ignore; focused strict root checks: nine passed after the full root run's sole inventory failure was fixed. Production and default test compilation have no warnings. Nine events, eight scenarios and the 6000-frame replay pass with advancing game updates. The saved-profile 120 Hz menu replay completes 17,900 frames, over 9000 in Snow Jam, without a stall or crash. Gate re-baselined: 69,054 bytes differ from `ds1-n10-before.bin`; the invalid no-halt-only baseline is separately retained as `ds1-n10-stalled.bin`. No kernel service removal or syscall-count reduction is claimed. |
+
+The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
+no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
+`gcall` silently dropped arguments five through eight. The former stopped game
+updates at GO; the latter let a collision hint overwrite an octree node and
+overflow the recursive focus traversal. Registration context, eight-argument
+forwarding and iterative native focus walks now pass the saved-profile 120 Hz
+menu replay on the final binary: 17,900 requested frames, last sampled status
+17,880, exit 0, `halted: None`, and no update stall. Screenshots at
+7000/8000/12000/17000 show the Snow Jam event card, then the race clock advancing
+from 00:04 to 01:19 and course progress from 2% through 14% to 28%, over 9000
+event frames without a stall or crash. The native focus update passes 13 strict
+boundaries, with Rust-owned boxes, keys and scratch lists and live manager fields
+kept in RAM. All runs use copied cards; the original saved profile is unchanged.
+Main through `3c50c462` is integrated bottom-to-top; three main rate tests from
+deleted AI units are preserved in native units (32 strict unit tests pass).
+
+The n10 replay baseline is 32 MiB. SHA-256 before:
+`d6d3d04295e4b25a9a27c65bbd532d8ec1251f0476a789b082cd06569633ffb3`;
+after: `8381b2805b9e6f48b23db3d704ab3478a8107032ab81f61eaecfbc9d8a43aeaa`.
+The previous baseline remains in `target/gate/base/ds1-n10-before.bin`; 69,054
+bytes differ. The old no-halt-only n10 baseline
+(`1e337287e7c5a1a9796b73d0f43c12916e741101ded88f9df54e1d7ad89ff815`)
+is retained as `ds1-n10-stalled.bin`; 1,944,462 bytes differ from that invalid
+gameplay baseline. The progressing dump is installed as `target/gate/base/ds1.bin`.
+This native step intentionally re-baselines RAM rather than requiring byte identity
+with the register-level step.
+Final checks also pass: warning-free `cargo test --profile game -p ssx3-game --lib
+--no-run`, `cargo fmt --all --check`, and `tools/prod_generated.py --check`.
 
 ## Areas left
 
-By area, one area finished before the next, one crate (`ssx3-game-<area>`) per stacked PR; 
+By area, largest-first starting with fe after the current stack lands, one area
+finished before the next, one crate (`ssx3-game-<area>`) per stacked PR;
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n9): fe 2513, sound
-882, dirtysock 791, object 767, be 544, main 511, render 484, worldpainter 418, visualfx 356, ui
-342, bx 339, world 294, seg 262, intersect 174. The two library EH fragments remain open above.
+Remaining counts for the requested areas (installed-table inventory after n10): fe 2513, sound
+882, dirtysock 791, object 669, be 544, main 510, render 477, worldpainter 418, visualfx 356, ui
+340, bx 326, world 290, seg 262, intersect 0. The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,
 `native-rendering.md` N6) comes last. Lists are cut by MIPS byte budget (about 3000 bytes per
 list); list `k >= 2` of a unit goes in the module `<unit>_<k>.rs`, and each module has its own
@@ -119,7 +152,11 @@ Next: the interrupt routing and the remaining syscalls become typed calls of the
   eight scenarios (a race, a freestyle, an event at each peak, Conquer The Mountain, lodge, fresh
   card, monkey) without a halt.
 - Full strict suite: `SSX3_DIFF_STRICT=args cargo test --profile game -p ssx3-game --features
-  ssx3-game/ee-reference --lib` (about 50 minutes, log to a file); last result 14,280 passed.
+  ssx3-game/ee-reference --lib` plus the native packages and `ssx3-ps2` (enable each native
+  package's `ee-reference`, log to a file). Last milestone: the root run had 9955 passes,
+  one inventory-only failure and one pre-existing ignore; the inventory was restored and
+  nine focused strict root checks passed. The remaining 17 packages had 4296 passes and
+  one pre-existing ignore. Shared `difftest`/`fakes` code is unchanged.
 - Syscall counts per race run: `SSX3_TRACE_SYSCALLS=1`.
 - Browser smoke test last, after the merge into `main`.
 

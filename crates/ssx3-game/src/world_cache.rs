@@ -58,21 +58,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "AnimController_RotateRoots",
     ),
     (
-        0x0035_a5d8,
-        multi_spline_modifier_v03,
-        "MultiSplineModifier_v03",
-    ),
-    (
         0x0035_abf0,
         multi_spline_modifier_v04,
         "MultiSplineModifier_v04",
     ),
-    (
-        0x0036_1c20,
-        multi_spline_modifier_v18,
-        "MultiSplineModifier_v18",
-    ),
-    (0x0034_dc90, anim_object_v51, "AnimObject_v51"),
     (0x0034_2150, anim_object_save, "AnimObject_Save"),
     (0x0034_e3d8, anim_object_base_save, "AnimObject_BaseSave"),
     (0x0034_1d48, anim_object_v15, "AnimObject_v15"),
@@ -138,10 +127,6 @@ mod callee {
         f: ee::s13::f_003aa028,
     };
 
-    pub const MULTI_SPLINE_MODIFIER_UPDATE_NODES: Callee = Callee {
-        addr: 0x0035_ac20,
-        f: ee::s11::MultiSplineModifier_UpdateNodes,
-    };
     pub const ANIM_OBJECT_BASE_SAVE: Callee = Callee {
         addr: 0x0034_e3d8,
         f: ee::s11::AnimObject_BaseSave,
@@ -488,23 +473,8 @@ mod multi_spline {
     pub const OWNER: u32 = 0x40;
     /// Non-zero when the spline set must be rebuilt first (slot 0x18).
     pub const DIRTY: u32 = 0x30;
-    /// The spline array (`v18` returns `&spline[0]->data`).
-    pub const SPLINES: u32 = 0x44;
-    pub const SLOT_REBUILD: u32 = 0x18;
-}
 
-/// `MultiSplineModifier_v03(this)` (0x35a5d8): forwards to
-/// `MultiSplineModifier_UpdateNodes(this)`.
-pub fn multi_spline_modifier_v03(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        callee::MULTI_SPLINE_MODIFIER_UPDATE_NODES.call(c, 0x0035_a5e8)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
+    pub const SLOT_REBUILD: u32 = 0x18;
 }
 
 /// `MultiSplineModifier_v04(this)` (0x35abf0): calls virtual slot 0x198 of
@@ -521,80 +491,6 @@ pub fn multi_spline_modifier_v04(c: &mut Cpu) {
         let vt = lw(c, (object as u32).wrapping_add(0xc));
         c.g[V1][0] = vt;
         virtual_call(c, object, vt, 0x198, V0, 0x0035_ac14)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `MultiSplineModifier_v18(this)` (0x361c20): rebuilds the splines if
-/// dirty (virtual slot 0x18), then returns `spline[0] + 0x10`.
-pub fn multi_spline_modifier_v18(c: &mut Cpu) {
-    use multi_spline::*;
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = lw(c, at(c, S0, DIRTY));
-        if c.g[V0][0] != 0 {
-            c.cycles += 6;
-            let vt = lw(c, r32(c, S0));
-            c.g[V0][0] = vt;
-            let this = c.g[S0][0];
-            virtual_call(c, this, vt, SLOT_REBUILD, V1, 0x0036_1c50)?;
-        }
-        c.g[V1][0] = lw(c, at(c, S0, SPLINES));
-        c.cycles += 6;
-        frame.restore(c, S0, 0x10);
-        let first = lw(c, r32(c, V1));
-        frame.restore_ra(c, 0);
-        c.g[V0][0] = sx((first as u32).wrapping_add(0x10));
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `AnimObject_v51(this)` (0x34dc90): updates the object's animation and
-/// applies it: `vt[0x1a0](this)`, then the animation component's (`+0x14`,
-/// vtable `this->vt`) slot 0xc0, then its slot 0x108 method with
-/// `(result, this->+0x44)`; finally clears bit 0 of the flags at +0x26.
-pub fn anim_object_v51(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 33;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        frame.save(c, S2, 0x10);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        let vt = lw(c, at(c, S1, 0x20));
-        c.g[V0][0] = vt;
-        let this = c.g[S1][0];
-        virtual_call(c, this, vt, 0x1a0, V1, 0x0034_dcbc)?;
-        let vt = lw(c, at(c, S1, 0x20));
-        c.g[S0][0] = vt;
-        let component = sx(at(c, S1, 0x14));
-        c.g[V1][0] = component;
-        let apply_delta = Addr((vt as u32).wrapping_add(0x108)).lh(c);
-        c.g[S2][0] = addu(component, apply_delta);
-        let get = VSlot::read(c, vt, 0xc0);
-        c.g[V0][0] = get.func;
-        c.g[A0][0] = get.this(component);
-        call_ptr(c, get.func as u32, 0x0034_dcdc)?;
-        let func = lw(c, at(c, S0, 0x10c));
-        c.g[V1][0] = func;
-        c.g[A0][0] = c.g[S2][0];
-        c.g[A2][0] = lw(c, at(c, S1, 0x44));
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, func as u32, 0x0034_dcf0)?;
-        let flags = Addr(at(c, S1, 0x26)).lhu(c) & 0xfffe;
-        c.g[V0][0] = flags;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S2, 0x10);
-        Addr(at(c, S1, 0x26)).sh(c, flags);
-        frame.restore(c, S1, 0x20);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -678,74 +574,7 @@ fn rebuild_if_dirty(c: &mut Cpu, this_reg: usize, ret_addr: u32) -> Flow {
 
 /// `AnimObject` node array (`v52`): `count` at +0x40, `nodes` (0xd0 bytes
 /// each) at +0x48; each node's animation component at +0x84.
-mod anim_nodes {
-    pub const TIME: u32 = 0x04;
-    pub const UPDATED: u32 = 0x10;
-    pub const COUNT: u32 = 0x40;
-    pub const NODES: u32 = 0x48;
-    pub const NODE_SIZE: u32 = 0xd0;
-    pub const NODE_COMPONENT_VPTR: u32 = 0x84;
-    pub const SLOT_SET_TIME: u32 = 0x10;
-}
-
-/// `AnimObject_v52(this)` (0x34e348): sets every node's animation time
-/// (`node->vt[0x10](node, this->time)`, vtable at node+0x84) and marks the
-/// object updated (`+0x10 = 1`).
-pub fn anim_object_v52(c: &mut Cpu) {
-    use anim_nodes::*;
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x10);
-        frame.save_ra(c, 0);
-        let nodes = lw(c, at(c, S0, NODES));
-        c.g[V0][0] = 1;
-        if nodes != 0 {
-            c.cycles += 3;
-            c.g[V0][0] = lw(c, at(c, S0, COUNT));
-            c.g[S1][0] = 0;
-            if c.g[V0][0] as i64 > 0 {
-                c.cycles += 2;
-                c.g[S2][0] = 0;
-                c.g[A1][0] = lw(c, at(c, S0, NODES));
-                loop {
-                    // s1 = index + 1, s2 = byte offset of the node, a1 = nodes.
-                    c.cycles += 13;
-                    c.g[S1][0] = sx(r32(c, S1).wrapping_add(1));
-                    c.f[12] = Addr(at(c, S0, TIME)).read_fpu(c).0;
-                    c.g[A1][0] = addu(c.g[S2][0], c.g[A1][0]);
-                    let vt = lw(c, at(c, A1, NODE_COMPONENT_VPTR));
-                    c.g[V0][0] = vt;
-                    c.g[S2][0] = sx(r32(c, S2).wrapping_add(NODE_SIZE));
-                    let node = c.g[A1][0];
-                    virtual_call(c, node, vt, SLOT_SET_TIME, V1, 0x0034_e3a4)?;
-                    let count = lw(c, at(c, S0, COUNT));
-                    c.g[V0][0] = ((c.g[S1][0] as i64) < count as i64) as u64;
-                    if c.g[V0][0] == 0 {
-                        break;
-                    }
-                    c.g[A1][0] = lw(c, at(c, S0, NODES));
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0034_e380);
-                    }
-                }
-            }
-            c.cycles += 1;
-            c.g[V0][0] = 1;
-        }
-        c.cycles += 7;
-        frame.restore(c, S1, 0x20);
-        Addr(at(c, S0, UPDATED)).sw(c, c.g[V0][0]);
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
+mod anim_nodes {}
 
 /// `AnimObject` playback fields (`v15`).
 mod anim_playback {
@@ -1607,25 +1436,6 @@ mod tests {
     const OBJ: u32 = DATA + 0x200;
 
     #[test]
-    fn multi_spline_modifier_v03() {
-        // UpdateNodes on a modifier with no spline nodes.
-        real_calls(
-            ssx3_ee::s11::f_0035a5d8,
-            super::multi_spline_modifier_v03,
-            0x7633,
-            &[],
-            &|c, r, _| {
-                fill(c, r, OBJ, 0x20);
-                for off in [0x4, 0x30] {
-                    c.bus.write32(OBJ + off, 0);
-                }
-                c.bus.write32(OBJ + 0x1c, 0);
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
-    }
-
-    #[test]
     fn multi_spline_modifier_v04() {
         calls_and_events(
             ssx3_ee::s11::f_0035abf0,
@@ -1641,45 +1451,6 @@ mod tests {
                 c.bus.write32(OBJ + 0x40, owner);
                 c.bus.write32(owner + 0xc, object);
                 c.bus.write32(object + 0xc, VT);
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn multi_spline_modifier_v18() {
-        calls_and_events(
-            ssx3_ee::s12::f_00361c20,
-            super::multi_spline_modifier_v18,
-            None,
-            0x7618,
-            1,
-            &[0x0036_1c50],
-            &|c, r, seed| {
-                put_vtable(c, r);
-                fill(c, r, OBJ, 0x20);
-                c.bus.write32(OBJ, VT);
-                c.bus.write32(OBJ + 0x30, if seed % 2 == 0 { 0 } else { 1 });
-                c.bus.write32(OBJ + 0x44, DATA + 0x400);
-                c.bus.write32(DATA + 0x400, r.next_u32());
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn anim_object_v51() {
-        calls_and_events(
-            ssx3_ee::s11::f_0034dc90,
-            super::anim_object_v51,
-            None,
-            0x4f51,
-            3,
-            &[0x0034_dcbc, 0x0034_dcdc, 0x0034_dcf0],
-            &|c, r, _| {
-                put_vtable(c, r);
-                fill(c, r, OBJ, 0x20);
-                c.bus.write32(OBJ + 0x20, VT);
                 c.g[A0][0] = OBJ as u64;
             },
         );
@@ -1734,31 +1505,6 @@ mod tests {
     }
 
     // ------------------------------------------------- batch 2: loops
-
-    #[test]
-    fn anim_object_v52() {
-        calls_and_events(
-            ssx3_ee::s11::f_0034e348,
-            super::anim_object_v52,
-            Some(0x0034_e348),
-            0x4f52,
-            6,
-            &[0x0034_e3a4],
-            &|c, r, seed| {
-                put_vtable(c, r);
-                fill(c, r, OBJ, 0x20);
-                let nodes = DATA + 0x1000;
-                c.bus
-                    .write32(OBJ + 0x48, if seed % 7 == 0 { 0 } else { nodes });
-                let n = [0u32, 1, 2, 5, 0xffff_fffe][(seed / 7 % 5) as usize];
-                c.bus.write32(OBJ + 0x40, n);
-                for i in 0..6 {
-                    c.bus.write32(nodes + 0xd0 * i + 0x84, VT);
-                }
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
-    }
 
     #[test]
     fn anim_object_v15() {

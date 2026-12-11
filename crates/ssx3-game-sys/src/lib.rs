@@ -17,6 +17,7 @@ pub use ssx3_game_base::{abi, call, events, guest, mmi, ps2f};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod appsync;
 pub mod cdvd;
 pub mod crt;
 pub mod deci2;
@@ -57,6 +58,7 @@ pub mod usbkb;
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
+        appsync::TYPED,
         cdvd::TYPED,
         crt::TYPED,
         deci2::TYPED,

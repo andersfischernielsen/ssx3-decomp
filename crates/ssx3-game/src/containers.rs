@@ -39,7 +39,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "Replay_CancelInstantReplay",
     ),
     (0x0026_d740, replay_add_snapshot, "Replay_AddSnapshot"),
-    (0x0026_e9d0, replay_stream_write, "ReplayStream_Write"),
     (
         0x0030_c820,
         wscript_event_queue_pop,
@@ -52,8 +51,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x003e_6220, ea_mem_zero, "EA_MemZero"),
     (0x0025_23a8, mem_free, "MEM_Free"),
-    (0x0031_7e98, ea_mem_free, "EA_MemFree"),
-    (0x0031_9b48, mem_free_internal, "MEM_FreeInternal"),
     (0x0031_9a90, mem_alloc_internal, "MEM_AllocInternal"),
     (
         0x003e_5700,
@@ -126,22 +123,7 @@ mod callee {
         addr: 0x003e_6448,
         f: ee::s14::EA_MemSet,
     };
-    pub const MEM_FREE_INTERNAL: Callee = Callee {
-        addr: 0x0031_9b48,
-        f: ee::s10::MEM_FreeInternal,
-    };
-    pub const MEM_IS_POOL_POINTER: Callee = Callee {
-        addr: 0x0031_a088,
-        f: ee::s10::MEM_IsPoolPointer,
-    };
-    pub const MEM_POOL_FREE: Callee = Callee {
-        addr: 0x0031_9f68,
-        f: ee::s10::MEM_PoolFree,
-    };
-    pub const MEM_HEAP_FREE: Callee = Callee {
-        addr: 0x0032_00c0,
-        f: ee::s10::MEM_HeapFree,
-    };
+
     pub const MEM_POOL_ALLOC: Callee = Callee {
         addr: 0x0031_9e48,
         f: ee::s10::MEM_PoolAlloc,
@@ -159,11 +141,9 @@ mod callee {
 /// Cross-shard direct calls the generator emitted as `call_indirect` (they
 /// go through the function table like the original).
 mod table_callee {
-    pub const EA_MEM_COPY: u32 = 0x003e_6574;
+
     pub const EA_MEM_FREE: u32 = 0x0031_7e98;
     pub const EA_MEM_ZERO: u32 = 0x003e_6220;
-    pub const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-    pub const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 }
 
 // ---------------------------------------------------------------------------
@@ -238,37 +218,6 @@ pub fn replay_add_snapshot(c: &mut Cpu) {
         c.g[A0][0] = addu(c.g[A0][0], replay::SNAPSHOTS as u64);
         callee::SNAPSHOT_LIST_PUSH_BACK.call(c, 0x0026_d750)?;
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void ReplayStream_Write(ReplayStream* s, const void* src, int n)`
-/// (0x26e9d0): copies `n` bytes to the write cursor (+0x8) and advances it
-/// and the byte count (+0x10). 19 cycles plus the copy.
-pub fn replay_stream_write(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 19;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        let s = c.g[A0][0];
-        c.g[S0][0] = s;
-        frame.save_ra(c, 0);
-        let n = c.g[A2][0];
-        c.g[S1][0] = n;
-        let s = s as u32;
-        c.g[A0][0] = lw(c, s + 0x8);
-        call_ptr(c, table_callee::EA_MEM_COPY, 0x0026_e9f0)?;
-        let cursor = addu(lw(c, s + 0x8), n);
-        c.g[V0][0] = cursor;
-        let count = addu(lw(c, s + 0x10), n);
-        frame.restore_ra(c, 0);
-        c.g[V1][0] = count;
-        sw(c, s + 0x8, cursor);
-        sw(c, s + 0x10, count);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
         frame.close(c);
         Ok(())
     })
@@ -351,8 +300,6 @@ pub fn wscript_event_queue_peek(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Main memory.
 
-/// The allocator's mutex.
-pub(crate) const MEM_MUTEX: u32 = 0x0053_8b00;
 /// The dlmalloc arena of the main heap.
 pub(crate) const MEM_HEAP: u32 = 0x004f_f250;
 
@@ -386,72 +333,6 @@ pub fn mem_free(c: &mut Cpu) {
         c.cycles += 4;
         frame.restore_ra(c, 0);
         c.g[V0][0] = 1;
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void EA_MemFree(void* p)` (0x317e98): `MEM_FreeInternal(p)` under the
-/// allocator mutex. 18 cycles plus the callees.
-pub fn ea_mem_free(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 18;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = MEM_MUTEX as u64;
-        let block = c.g[A0][0];
-        c.g[S1][0] = block;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_LOCK, 0x0031_7ebc)?;
-        c.g[A0][0] = block;
-        callee::MEM_FREE_INTERNAL.call(c, 0x0031_7ec4)?;
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_UNLOCK, 0x0031_7ecc)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void MEM_FreeInternal(void* p)` (0x319b48): null is ignored; pool
-/// blocks go back to their pool (`MEM_PoolFree`), others to the heap
-/// (`MEM_HeapFree(&heap, p)`).
-pub fn mem_free_internal(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        let p = c.g[A0][0];
-        c.g[S0][0] = p;
-        frame.save_ra(c, 0);
-        if p != 0 {
-            c.cycles += 4;
-            callee::MEM_IS_POOL_POINTER.call(c, 0x0031_9b64)?;
-            let pooled = c.g[V0][0] != 0;
-            c.g[A0][0] = 0x0050_0000;
-            if pooled {
-                c.cycles += 4;
-                c.g[A0][0] = p;
-                callee::MEM_POOL_FREE.call(c, 0x0031_9b74)?;
-                frame.restore(c, S0, 0x10);
-                c.cycles += 3;
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-            c.cycles += 3;
-            c.g[A1][0] = p;
-            c.g[A0][0] = MEM_HEAP as u64;
-            callee::MEM_HEAP_FREE.call(c, 0x0031_9b88)?;
-        }
-        c.cycles += 1;
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
     })
@@ -556,10 +437,6 @@ impl EAMutex {
     pub const DEPTH: u32 = 0x8;
     pub const SEMA: u32 = 0xc;
 }
-
-/// The kernel's "in interrupt handler" flag (`iSignalSema` must be used).
-#[cfg(test)]
-const IN_INTERRUPT: u32 = 0x0045_0de4;
 
 // ---------------------------------------------------------------------------
 // VRAM heap.
@@ -1703,31 +1580,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn replay_stream_write_matches() {
-        check(
-            ssx3_ee::s07::f_0026e9d0__generated,
-            replay_stream_write,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x804, 0);
-                fill(c, &mut r, DATA, 0x800);
-                let s = DATA + 0x4000 + 0x10 * (r.next_u32() % 16);
-                c.g[A0][0] = s as u64;
-                c.bus.write32(s + 8, DATA + 0x6000 + r.next_u32() % 64);
-                c.bus.write32(s + 0x10, r.next_u32());
-                c.g[A1][0] = (DATA + r.next_u32() % 0x100) as u64;
-                let n = match r.next_u32() % 4 {
-                    0 => 0,
-                    1 => r.next_u32() % 16,
-                    2 => r.next_u32() % 0x400,
-                    _ => 0u32.wrapping_sub(r.next_u32() % 4),
-                };
-                c.g[A2][0] = sx(n);
-            },
-        );
-    }
-
     // ------------------------------------------------------------ event ring
 
     fn ring_setup(c: &mut Cpu, seed: u32, salt: u64) {
@@ -1831,82 +1683,6 @@ pub(crate) mod tests {
                 };
             },
         );
-    }
-
-    /// The allocator mutex: sometimes held by "this thread" (the first fake
-    /// syscall, `GetThreadId`, returns 0x42), at some depth.
-    pub(crate) fn mutex_state(c: &mut Cpu, r: &mut Rng, m: u32) {
-        match r.next_u32() % 3 {
-            0 => {
-                c.bus.write32(m + 4, 0x42);
-                c.bus.write32(LOG_RESULTS, 0x42);
-                c.bus.write32(m + 8, r.next_u32() % 4);
-            }
-            1 => {
-                c.bus.write32(m + 4, r.next_u32() % 4);
-                c.bus.write32(m + 8, r.next_u32() % 3);
-            }
-            _ => {
-                c.bus.write32(m + 4, 0x42);
-                c.bus.write32(LOG_RESULTS, 0x42);
-                c.bus.write32(m + 8, 1);
-            }
-        }
-        c.bus.write32(m + 0xc, r.next_u32() % 64);
-        c.bus.write32(
-            super::IN_INTERRUPT,
-            if r.next_u32() % 2 == 0 {
-                0
-            } else {
-                r.next_u32()
-            },
-        );
-    }
-
-    /// A pointer to free: null, a pool pointer (the pools' bases are 0 in
-    /// the test machine, so small addresses count as pooled), or a live
-    /// heap block.
-    pub(crate) fn free_target(c: &mut Cpu, r: &mut Rng) -> u64 {
-        let blocks = mem_heap(c, r);
-        match r.next_u32() % 4 {
-            0 => 0,
-            1 => (0x10 + 8 * (r.next_u32() % 0x80)) as u64,
-            _ if !blocks.is_empty() => blocks[(r.next_u32() as usize) % blocks.len()] as u64,
-            _ => 0,
-        }
-    }
-
-    #[test]
-    fn mem_free_internal_matches() {
-        check(
-            ssx3_ee::s10::f_00319b48__generated,
-            mem_free_internal,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x80a, 0);
-                let p = free_target(c, &mut r);
-                c.g[A0][0] = p;
-            },
-        );
-    }
-
-    #[test]
-    fn ea_mem_free_and_mem_free_match() {
-        for (gen, hand, salt) in [
-            (
-                ssx3_ee::s10::f_00317e98__generated as fn(&mut Cpu),
-                ea_mem_free as fn(&mut Cpu),
-                0x80b,
-            ),
-            (ssx3_ee::s06::f_002523a8__generated, mem_free, 0x80c),
-        ] {
-            covered(gen, hand, SEEDS, &|c, seed| {
-                let mut r = machine(c, seed, salt, 4);
-                mutex_state(c, &mut r, super::MEM_MUTEX);
-                let p = free_target(c, &mut r);
-                c.g[A0][0] = p;
-            });
-        }
     }
 
     #[test]

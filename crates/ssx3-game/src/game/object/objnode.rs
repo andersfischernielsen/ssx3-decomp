@@ -6,12 +6,8 @@ use crate::abi::r32;
 use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Frame;
-pub(crate) use crate::game::be::be::vt_call;
-pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw;
-pub(crate) use crate::game::fe::feasyncfile::p_5 as p;
 pub(crate) use crate::game::render::lightman::addu;
 pub(crate) use crate::game::render::lightman::off;
 pub(crate) use crate::game::render::lightman::Oc49Mem;
@@ -24,15 +20,12 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0035_4788, typed_process_ctor_2, "TypedProcess_ctor_2"),
-    (0x0035_48c0, sync_process_ctor_2, "SyncProcess_ctor_2"),
     (0x0035_4948, typed_process_save, "TypedProcess_Save"),
     (0x0035_4980, sync_process_save, "SyncProcess_Save"),
     (0x0035_46c8, game_process_dtor, "GameProcess_dtor"),
     (0x0035_4720, typed_process_ctor, "TypedProcess_ctor"),
     (0x0035_4808, typed_process_dtor, "TypedProcess_dtor"),
     (0x0035_4850, sync_process_ctor, "SyncProcess_ctor"),
-    (0x0035_4688, game_process_ctor_2, "GameProcess_ctor_2"),
     (0x0035_49d0, process_list_ctor, "ProcessList_ctor"),
 ];
 
@@ -95,76 +88,6 @@ pub fn sync_process_save(c: &mut Cpu) {
         frame.restore(c, S1, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
-        Ok(())
-    })
-}
-
-/// `SyncProcess* SyncProcess_ctor_2(SyncProcess* self, int a, Stream* stream)`
-/// (0x3548c0): typed-process base, its vtable and the stream registration.
-pub fn sync_process_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 23;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A2][0];
-        call_ptr(c, 0x0035_4788, 0x0035_48dc)?;
-        c.g[V1][0] = 0x0049_0000;
-        c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x14));
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1e00));
-        c.g[A2][0] = 4;
-        Addr(p(c.g[S0][0], 0xc)).sw(c, c.g[V1][0]);
-        c.g[V0][0] = lw(c, c.g[S1][0] as u32);
-        c.g[A0][0] = Addr(p(c.g[V0][0], 0x10)).lh(c);
-        c.g[V1][0] = lw(c, p(c.g[V0][0], 0x14));
-        let target = c.g[V1][0] as u32;
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, target, 0x0035_4904)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x10);
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void TypedProcess_ctor_2(TypedProcess* p, int, TypeInfo* ti)`
-/// (0x00354788): build the base process, install the type descriptor from
-/// `[ti]`, then bump the constructor count in the type table.
-pub fn typed_process_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 31;
-        c.g[SP][0] = sx(sp(c).wrapping_sub(0x30));
-        c.sq(S0, sp(c).wrapping_add(0x20));
-        c.sq(S1, sp(c).wrapping_add(0x10));
-        c.g[S0][0] = c.g[A0][0];
-        c.sd(sp(c), c.g[RA][0]);
-        c.g[S1][0] = c.g[A2][0];
-        call_ptr(c, 0x0035_4688, 0x0035_47a4)?; // GameProcess_ctor_2
-        c.g[V1][0] = sx(0x0049_1e80);
-        c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x10));
-        c.g[A2][0] = 4;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V1][0]);
-        c.g[V0][0] = c.lw(c.g[S1][0] as u32);
-        let vt = c.g[V0][0];
-        let obj = c.g[S1][0];
-        vt_call(c, vt, 0x10, obj, V1, 0x0035_47cc)?;
-        c.g[A1][0] = c.lh((c.g[S0][0] as u32).wrapping_add(0x10));
-        c.g[A0][0] = sx(0x0044_aff0);
-        c.g[V0][0] = c.g[S0][0];
-        c.g[A1][0] = sx((c.g[A1][0] as u32) << 2);
-        c.lq(S0, sp(c).wrapping_add(0x20));
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        c.lq(S1, sp(c).wrapping_add(0x10));
-        c.g[V1][0] = c.lw(c.g[A1][0] as u32);
-        c.g[RA][0] = c.ld(sp(c));
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(1));
-        c.sw(c.g[A1][0] as u32, c.g[V1][0]);
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x30));
-        abi::ret(c);
         Ok(())
     })
 }
@@ -374,39 +297,6 @@ pub fn typed_process_ctor(c: &mut Cpu) {
     })
 }
 
-/// `ProcessList_Add(list, process, kind)` (0x354c08), called by the
-/// `GameProcess` constructors.
-pub(crate) const OC588_PROCESS_LIST_ADD: Callee = Callee {
-    addr: 0x0035_4c08,
-    f: ee::s11::ProcessList_Add,
-};
-
-/// `GameProcess* GameProcess_ctor_2(GameProcess* self, int kind)` (0x354688):
-/// installs the `GameProcess` vtable at `+0xc` and adds the process to the
-/// global process list; returns `self`.
-pub fn game_process_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x20);
-        c.g[V0][0] = 0x0049_0000;
-        frame.save(c, S0, 0x10);
-        c.g[V0][0] = sx(r32(c, V0).wrapping_add(0x1f00));
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A2][0] = c.g[A1][0];
-        let vtable = c.g[V0][0];
-        Addr(r32(c, S0).wrapping_add(0xc)).sw(c, vtable);
-        c.g[A0][0] = sx(r32(c, GP).wrapping_add(0x2898));
-        c.g[A1][0] = c.g[S0][0];
-        OC588_PROCESS_LIST_ADD.call(c, 0x0035_46b4)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore_ra(c, 0);
-        frame.restore(c, S0, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void ProcessList_ctor(ProcessList* self)` (0x3549d0): an empty list
 /// (both head words cleared); returns `self`.
 pub fn process_list_ctor(c: &mut Cpu) {
@@ -426,21 +316,11 @@ pub(crate) mod tests {
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::machine;
     use crate::difftest::fakes::vtable;
-    use crate::difftest::fakes::FAKE;
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as base;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::clear_4 as clear;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::slot_4 as slot;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w as w_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w_2 as w;
-    pub(crate) use crate::game::fe::feasyncfile::tests::wh;
-
-    pub(crate) use crate::game::object::debouncenode::tests::vtable_2;
     use ssx3_ee as ee;
 
     #[test]
@@ -476,48 +356,6 @@ pub(crate) mod tests {
                 c.g[A1][0] = obj as u64;
                 let vt = vtable(c, &mut r, &[8]);
                 c.bus.write32(obj, vt);
-            },
-        );
-    }
-
-    #[test]
-    fn sync_process_ctor_2_matches() {
-        check(
-            ee::s11::f_003548c0__generated,
-            sync_process_ctor_2,
-            40,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x3548_c0);
-                let s = DATA + 0x100;
-                clear(c, s, 0x100);
-                let stream = DATA + 0x300;
-                clear(c, stream, 0x20);
-                let vt = DATA + 0x400;
-                vtable_2(c, vt, &[(0x10, FAKE + 0x10), (0x14, FAKE + 0x20)]);
-                w(c, stream, vt as u32);
-                c.g[A0][0] = sx(s);
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = sx(stream);
-            },
-        );
-    }
-
-    #[test]
-    fn typed_process_ctor_2_matches() {
-        check(
-            ee::s11::f_00354788__generated,
-            typed_process_ctor_2,
-            80,
-            &|c, seed| {
-                let _ = base_2(c, seed, 0x3547, 2);
-                let proc = DATA;
-                let ti = DATA + 0x600;
-                w_2(c, ti, DATA + 0x700);
-                slot(c, DATA + 0x700, 0x10, FAKE);
-                wh(c, proc + 0x10, (seed % 8) as u16);
-                c.g[A0][0] = sx(proc);
-                c.g[A1][0] = seed as u64;
-                c.g[A2][0] = sx(ti);
             },
         );
     }
@@ -658,27 +496,6 @@ pub(crate) mod tests {
                 c.g[A2][0] = ty as u64 | ((r.next_u32() as u64) << 32);
                 c.g[RA][0] = SENTINEL as u64;
                 c.pc = 0x0035_4720;
-            },
-        );
-    }
-
-    use crate::game::object::spring::tests::oc300_process_list;
-
-    #[test]
-    fn game_process_ctor_2_matches() {
-        check(
-            ee::s11::f_00354688__generated,
-            game_process_ctor_2,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x3546_8800 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                oc300_process_list(c, &mut r);
-                c.g[A0][0] = sx(DATA + 0x100);
-                c.g[A1][0] = (r.next_u32() % 4) as u64;
-                c.g[RA][0] = SENTINEL as u64;
-                c.pc = 0x0035_4688;
             },
         );
     }

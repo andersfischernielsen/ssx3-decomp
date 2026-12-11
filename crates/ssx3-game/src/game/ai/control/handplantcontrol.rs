@@ -62,12 +62,6 @@ pub(crate) mod g {}
 /// Calls the generator emitted as `call_indirect` (cross-shard `jal`).
 pub(crate) mod target {}
 
-/// A `gp_2`-relative global address.
-#[inline(always)]
-pub(crate) fn gp_2(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // Focus manager octree.
 

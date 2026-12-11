@@ -397,11 +397,6 @@ pub(crate) mod callee {
         f: ee::s01::f_00157bf0,
     };
 
-    pub const VEC3_NEG_DOT: Callee = Callee {
-        addr: 0x0033_00f8,
-        f: ee::s11::f_003300f8,
-    };
-
     pub const CBX_STRING_CONCAT_COPY: Callee = Callee {
         addr: 0x0031_8540,
         f: ee::s10::f_00318540,

@@ -40,11 +40,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         wscript_man_run_obj_script3,
         "WScriptMan_RunObjScript3",
     ),
-    (
-        0x0030_a688,
-        wscript_man_run_obj_script5,
-        "WScriptMan_RunObjScript5",
-    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -376,12 +371,6 @@ pub fn wscript_man_has_obj_script3(c: &mut Cpu) {
 /// script handle, look up script 3 and, if present, run it.
 pub fn wscript_man_run_obj_script3(c: &mut Cpu) {
     wscript_man_run_obj_script(c, 3, 0x0030_a56c, 0x0030_a584)
-}
-
-/// `void WScriptMan_RunObjScript5(WScriptMan *m, Obj *o)` (0x30a688): as
-/// [`wscript_man_run_obj_script3`] but for script 5.
-pub fn wscript_man_run_obj_script5(c: &mut Cpu) {
-    wscript_man_run_obj_script(c, 5, 0x0030_a6ac, 0x0030_a6c4)
 }
 
 /// Shared body of `WScriptMan_RunObjScript3`/`5`.
@@ -804,22 +793,6 @@ mod tests {
             SEEDS,
             &|c, seed| {
                 let mut r = machine(c, seed, 12, 0);
-                c.g[A0][0] = DATA as u64;
-                let obj = DATA + 0x100;
-                c.g[A1][0] = obj as u64;
-                setup_script_lookup(c, &mut r, obj);
-            },
-        );
-    }
-
-    #[test]
-    fn wscript_man_run_obj_script5_matches() {
-        check(
-            ssx3_ee::s10::f_0030a688,
-            wscript_man_run_obj_script5,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 13, 0);
                 c.g[A0][0] = DATA as u64;
                 let obj = DATA + 0x100;
                 c.g[A1][0] = obj as u64;

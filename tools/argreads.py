@@ -99,7 +99,7 @@ def reads(a, r, depth=0, seen=None):
         if r in wr: return answer
         pc += 4
     return '?'
-names = {'a1': 5, 'a2': 6, 'a3': 7, 't0': 8, 't1': 9, 't2': 10, 't3': 11}
+names = {'a0': 4, 'a1': 5, 'a2': 6, 'a3': 7, 't0': 8, 't1': 9, 't2': 10, 't3': 11}
 pairs = set()
 for l in open(sys.argv[2]):
     p = l.split()
