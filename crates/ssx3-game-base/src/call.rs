@@ -231,7 +231,10 @@ pub const JOB_RA: u32 = 0x0010_0004;
 /// Unspecified a0..a3 are zeroed. Unspecified t0..t3 retain explicitly prepared ABI arguments.
 pub fn gcall(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>) -> Result<u32, Unwound> {
     let a = a.as_ref();
-    assert!(a.len() <= 8, "gcall accepts at most eight register arguments");
+    assert!(
+        a.len() <= 8,
+        "gcall accepts at most eight register arguments"
+    );
     for i in 0..4 {
         c.g[A0 + i][0] = sx(a.get(i).copied().unwrap_or(0));
     }
