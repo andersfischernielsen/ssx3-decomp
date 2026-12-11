@@ -38,7 +38,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         mem_report_stats_locked,
         "MEM_ReportStatsLocked",
     ),
-    (0x0031_9f68, mem_pool_free, "MEM_PoolFree"),
     (0x0031_a088, mem_is_pool_pointer, "MEM_IsPoolPointer"),
     (0x0031_a130, mem_get_pool_block_size, "MEM_GetPoolBlockSize"),
     (0x0031_a200, mem_report_pool_stats, "MEM_ReportPoolStats"),
@@ -127,36 +126,13 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::festatetrophyroom::callee::MEM_GET_POOL_BLOCK_SIZE;
 
     pub(crate) use crate::game::fe::festatetrophyroom::callee::MEM_REPORT_POOL_STATS;
-
-    pub(crate) use crate::game::movie::movieplayer::callee::POOL128_FREE;
-    pub(crate) use crate::game::movie::movieplayer::callee::POOL16_FREE;
-    pub(crate) use crate::game::movie::movieplayer::callee::POOL256_FREE;
-    pub(crate) use crate::game::movie::movieplayer::callee::POOL32_FREE;
-    pub(crate) use crate::game::movie::movieplayer::callee::POOL512_FREE;
-    pub(crate) use crate::game::movie::movieplayer::callee::POOL64_FREE;
-    pub(crate) use crate::game::movie::movieplayer::callee::POOL8_FREE;
 }
 
 // ---------------------------------------------------------------------------
 // Pool allocator.
 
 /// `gp`-relative offsets of the pool free-list heads, smallest first.
-pub(crate) mod pool {
-
-    pub const P8: i32 = 0x2a70;
-
-    pub const P16: i32 = 0x2a60;
-
-    pub const P32: i32 = 0x2a6c;
-
-    pub const P64: i32 = 0x2a7c;
-
-    pub const P128: i32 = 0x2a84;
-
-    pub const P256: i32 = 0x2a78;
-
-    pub const P512: i32 = 0x2a68;
-}
+pub(crate) mod pool {}
 
 /// `gp`-relative globals used here.
 pub(crate) mod g {}
@@ -354,129 +330,6 @@ pub fn mem_get_pool_block_size(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // VU0 context.
-
-/// `void MEM_PoolFree(void* block)` (0x319f68): find the pool whose base lies
-/// below `block` within the size class's address range and push the block
-/// onto that pool's free list. Blocks outside every range are ignored.
-pub fn mem_pool_free(c: &mut Cpu) {
-    c.cycles += 7;
-    c.g[V1][0] = c.lw(gp(c, pool::P8));
-    c.g[A1][0] = c.g[A0][0];
-    c.g[SP][0] = sx(sp(c).wrapping_sub(0x10));
-    c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_sub(c.g[V1][0] as u32));
-    c.g[V0][0] = (c.g[V0][0] < 0x800) as u64;
-    let outside = c.g[V0][0] == 0;
-    c.sd(sp(c), c.g[RA][0]);
-    if !outside {
-        c.cycles += 4;
-        c.g[A0][0] = c.g[V1][0];
-        if callee::POOL8_FREE.call(c, 0x0031_9f8c).is_err() {
-            return;
-        }
-        c.g[RA][0] = c.ld(sp(c));
-        return mem_pool_free_done(c);
-    }
-    // 16-byte class.
-    c.cycles += 5;
-    c.g[A0][0] = c.lw(gp(c, pool::P16));
-    c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_sub(c.g[A0][0] as u32));
-    c.g[V0][0] = (c.g[V0][0] < 0x2000) as u64;
-    if c.g[V0][0] != 0 {
-        c.cycles += 4;
-        if callee::POOL16_FREE.call(c, 0x0031_9fb0).is_err() {
-            return;
-        }
-        c.g[RA][0] = c.ld(sp(c));
-        return mem_pool_free_done(c);
-    }
-    c.g[A0][0] = c.lw(gp(c, pool::P32));
-    // 32-byte class.
-    c.cycles += 4;
-    c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_sub(c.g[A0][0] as u32));
-    c.g[V0][0] = (c.g[V0][0] < 0x6000) as u64;
-    if c.g[V0][0] != 0 {
-        c.cycles += 4;
-        if callee::POOL32_FREE.call(c, 0x0031_9fd0).is_err() {
-            return;
-        }
-        c.g[RA][0] = c.ld(sp(c));
-        return mem_pool_free_done(c);
-    }
-    c.g[A0][0] = c.lw(gp(c, pool::P64));
-    // 64-byte class: `block - base <= 0x31fff`.
-    c.cycles += 7;
-    c.g[V0][0] = 0x3_0000;
-    c.g[V0][0] = c.g[V0][0] | 0x1fff;
-    c.g[V1][0] = sx((c.g[A1][0] as u32).wrapping_sub(c.g[A0][0] as u32));
-    c.g[V0][0] = (c.g[V0][0] < c.g[V1][0]) as u64;
-    c.g[V0][0] = c.g[V0][0] ^ 0x1;
-    if c.g[V0][0] != 0 {
-        c.cycles += 4;
-        if callee::POOL64_FREE.call(c, 0x0031_9ffc).is_err() {
-            return;
-        }
-        c.g[RA][0] = c.ld(sp(c));
-        return mem_pool_free_done(c);
-    }
-    c.g[A0][0] = c.lw(gp(c, pool::P128));
-    // 128-byte class: `block - base <= 0x257ff`.
-    c.cycles += 7;
-    c.g[V0][0] = 0x2_0000;
-    c.g[V0][0] = c.g[V0][0] | 0x57ff;
-    c.g[V1][0] = sx((c.g[A1][0] as u32).wrapping_sub(c.g[A0][0] as u32));
-    c.g[V0][0] = (c.g[V0][0] < c.g[V1][0]) as u64;
-    c.g[V0][0] = c.g[V0][0] ^ 0x1;
-    if c.g[V0][0] != 0 {
-        c.cycles += 4;
-        if callee::POOL128_FREE.call(c, 0x0031_a028).is_err() {
-            return;
-        }
-        c.g[RA][0] = c.ld(sp(c));
-        return mem_pool_free_done(c);
-    }
-    c.g[A0][0] = c.lw(gp(c, pool::P256));
-    // 256-byte class: `block - base <= 0x1ffff`.
-    c.cycles += 7;
-    c.g[V1][0] = 0x1_0000;
-    c.g[V1][0] = c.g[V1][0] | 0xffff;
-    c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_sub(c.g[A0][0] as u32));
-    c.g[V0][0] = (c.g[V1][0] < c.g[V0][0]) as u64;
-    c.g[V0][0] = c.g[V0][0] ^ 0x1;
-    if c.g[V0][0] != 0 {
-        c.cycles += 4;
-        if callee::POOL256_FREE.call(c, 0x0031_a054).is_err() {
-            return;
-        }
-        c.g[RA][0] = c.ld(sp(c));
-        return mem_pool_free_done(c);
-    }
-    c.g[A0][0] = c.lw(gp(c, pool::P512));
-    // 512-byte class (and the fall-through when the block is below every
-    // pool base, where the unsigned difference reads as huge).
-    c.cycles += 5;
-    c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_sub(c.g[A0][0] as u32));
-    c.g[V0][0] = (c.g[V1][0] < c.g[V0][0]) as u64;
-    c.g[V0][0] = c.g[V0][0] ^ 0x1;
-    let outside = c.g[V0][0] == 0;
-    c.g[RA][0] = c.ld(sp(c));
-    if !outside {
-        c.cycles += 3;
-        if callee::POOL512_FREE.call(c, 0x0031_a078).is_err() {
-            return;
-        }
-        c.g[RA][0] = c.ld(sp(c));
-    }
-    mem_pool_free_done(c);
-}
-
-/// The shared `addiu sp, sp, 0x10; jr ra` of [`mem_pool_free`].
-#[inline(always)]
-pub(crate) fn mem_pool_free_done(c: &mut Cpu) {
-    c.cycles += 2;
-    let ra = c.g[RA][0] as u32;
-    c.g[SP][0] = sx(sp(c).wrapping_add(0x10));
-    c.pc = ra;
-}
 
 /// A `gp_2`-relative global.
 #[inline(always)]
@@ -1580,35 +1433,6 @@ pub(crate) mod tests {
                 write_pool_globals(c);
                 let cands = pool_candidates();
                 c.g[A0][0] = cands[(seed as usize) % cands.len()] as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn mem_pool_free_matches() {
-        const POOLS: [i32; 7] = [0x2a70, 0x2a60, 0x2a6c, 0x2a7c, 0x2a84, 0x2a78, 0x2a68];
-        check(
-            ee::s10::f_00319f68__generated,
-            mem_pool_free,
-            140,
-            &|c, seed| {
-                let mut r = Rng(0x319f_68 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                let block = DATA + 0x2000;
-                c.g[A0][0] = sx(block);
-                // Every pool base starts far above the block; the seed picks one
-                // that is just below it so that size class is chosen.
-                let far = DATA + 0x40_0000;
-                for (k, off) in POOLS.iter().enumerate() {
-                    let base = if k as u32 == seed % 8 {
-                        block - 0x100
-                    } else {
-                        far
-                    };
-                    c.bus.write32((GAME_GP as i32 + *off) as u32, base);
-                }
-                c.bus.write32(block, r.next_u32());
             },
         );
     }

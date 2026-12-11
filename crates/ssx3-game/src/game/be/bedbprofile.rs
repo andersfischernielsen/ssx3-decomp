@@ -79,11 +79,6 @@ pub(crate) mod callee {
         addr: 0x003b_2688,
         f: ee::s13::SHP_PaletteEntriesForBpp,
     };
-
-    pub const CLOSEST_POINT_ON_SEGMENT: Callee = Callee {
-        addr: 0x0033_0128,
-        f: ee::s11::ClosestPointOnSegment,
-    };
 }
 
 /// `int BE_RecordCharProfileEventScore(self, event, rank, score)` (0x152460):

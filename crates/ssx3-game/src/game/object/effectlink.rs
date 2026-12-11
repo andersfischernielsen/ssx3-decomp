@@ -20,8 +20,6 @@ pub(crate) use crate::game::ai::computer::lh_2 as lh;
 pub(crate) use crate::game::ai::computer::sd;
 pub(crate) use crate::game::fe::feasyncfile::at_2 as at;
 pub(crate) use crate::game::fe::feasyncfile::gpr;
-pub(crate) use crate::game::fe::feasyncfile::lw_3;
-pub(crate) use crate::game::fe::feasyncfile::p_5 as p_3;
 pub(crate) use crate::game::fe::fepopup::at as at_2;
 pub(crate) use crate::game::fe::fepopup::ld;
 pub(crate) use crate::game::fe::fepopup::sw_4 as sw;
@@ -59,11 +57,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0034_5798,
         particle_modifier_base_ctor,
         "ParticleModifier_BaseCtor",
-    ),
-    (
-        0x0034_57c8,
-        particle_modifier_base_ctor_2,
-        "ParticleModifier_BaseCtor_2",
     ),
     (
         0x0034_5828,
@@ -141,7 +134,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0034_6350, flex_bridge_ctor, "FlexBridge_ctor"),
     (0x0034_64e0, flex_bridge_ctor_2_2, "FlexBridge_ctor_2"),
-    (0x0034_6568, flex_bridge_dtor, "FlexBridge_dtor"),
     (
         0x0034_6060,
         dynamic_particle_modifier_on_transfer_00346060,
@@ -372,41 +364,6 @@ pub fn halo_modifier_update(c: &mut Cpu) {
     }
     c.cycles += 2;
     abi::ret(c);
-}
-
-/// `ParticleModifier* ParticleModifier_BaseCtor_2(ParticleModifier* self,
-/// void* obj)` (0x3457c8): link-list init, base class from `obj`, and the
-/// global modifier counter.
-pub fn particle_modifier_base_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 23;
-        let frame = Frame::open(c, 0x20);
-        c.g[V0][0] = 0x0049_0000;
-        frame.save(c, S0, 0x10);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x12f8));
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        Addr(c.g[S0][0] as u32).sw(c, 0);
-        Addr(p_3(c.g[S0][0], 8)).sw(c, c.g[V0][0]);
-        Addr(p_3(c.g[S0][0], 4)).sw(c, 0);
-        c.g[V1][0] = lw_3(c, c.g[A1][0] as u32);
-        c.g[A0][0] = Addr(p_3(c.g[V1][0], 0x18)).lh(c);
-        c.g[V0][0] = lw_3(c, p_3(c.g[V1][0], 0x1c));
-        let target = c.g[V0][0] as u32;
-        c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, target, 0x0034_5800)?;
-        c.g[V1][0] = lw_3(c, p_3(c.g[GP][0], 0xf04));
-        Addr(p_3(c.g[S0][0], 0xc)).sw(c, c.g[V0][0]);
-        c.g[V0][0] = c.g[S0][0];
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(1));
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        Addr(p_3(c.g[GP][0], 0xf04)).sw(c, c.g[V1][0]);
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x20));
-        c.pc = ra;
-        Ok(())
-    });
 }
 
 /// `void ParticleModifier_BaseDtor(ParticleModifier* self, int flags)`
@@ -1568,12 +1525,6 @@ pub(crate) const EMITTER_UPDATE: u32 = 0x0037_10d0;
 
 pub(crate) const OPERATOR_NEW_NAMED: u32 = 0x0031_7d20;
 
-pub(crate) const OPERATOR_DELETE: u32 = 0x0031_7e98;
-
-pub(crate) const GET_NASH: u32 = 0x002d_1be0;
-
-pub(crate) const SPATIAL_HASH_UPDATE: u32 = 0x0032_91e0;
-
 pub(crate) const FLEX_WORLD_CTOR: Callee = Callee {
     addr: 0x0034_fb00,
     f: ee::s11::f_0034fb00,
@@ -1584,19 +1535,9 @@ pub(crate) const FLEX_WORLD_CTOR_2: Callee = Callee {
     f: ee::s11::f_0034fb90,
 };
 
-pub(crate) const FLEX_WORLD_DTOR: Callee = Callee {
-    addr: 0x0034_fbf0,
-    f: ee::s11::f_0034fbf0,
-};
-
 pub(crate) const FLEX_SPRINGS_CTOR: Callee = Callee {
     addr: 0x0035_3da8,
     f: ee::s11::f_00353da8,
-};
-
-pub(crate) const FLEX_SPRINGS_DTOR: Callee = Callee {
-    addr: 0x0035_3db8,
-    f: ee::s11::f_00353db8,
 };
 
 pub(crate) const FLEX_SPRINGS_LOAD: Callee = Callee {
@@ -1904,122 +1845,6 @@ pub(crate) fn flex_bridge_ctor_2_body(c: &mut Cpu) -> Flow {
     Ok(())
 }
 
-/// `cFlexBridgeNode::~cFlexBridgeNode` (0x346568): the grid's index and
-/// normal blocks are freed (when set), the grid quad is released through
-/// the graphics world's slot, the springs and the spatial hash are
-/// released, the base destructor runs. Nothing is returned.
-pub fn flex_bridge_dtor(c: &mut Cpu) {
-    guest(c, flex_bridge_dtor_body);
-}
-
-pub(crate) fn flex_bridge_dtor_body(c: &mut Cpu) -> Flow {
-    c.cycles += 13;
-    let frame = Frame::open(c, 0x80);
-    let stk = sp(c);
-    let slot = |off: u32| stk.wrapping_add(off);
-    c.g[V0][0] = 0x490000;
-    frame.save(c, S2, 0x50);
-    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x270));
-    frame.save(c, S3, 0x40);
-    c.g[S2][0] = c.g[A0][0];
-    frame.save(c, S0, 0x70);
-    frame.save(c, S1, 0x60);
-    frame.save_ra(c, 0x30);
-    c.sw((c.g[S2][0] as u32).wrapping_add(0xc), c.g[V0][0]);
-
-    // The index block (0x84).
-    c.g[A0][0] = Addr((c.g[S2][0] as u32).wrapping_add(0x84)).lw(c);
-    let t = c.g[A0][0] == 0;
-    c.g[S3][0] = c.g[A1][0];
-    if !t {
-        c.cycles += 2;
-        call_ptr(c, OPERATOR_DELETE, 0x0034_65a4)?;
-    }
-
-    // The normal block (0x80), then the position block (0x7c).
-    c.cycles += 3;
-    c.g[A0][0] = Addr((c.g[S2][0] as u32).wrapping_add(0x80)).lw(c);
-    if c.g[A0][0] == 0 {
-        c.g[A0][0] = Addr((c.g[S2][0] as u32).wrapping_add(0x7c)).lw(c);
-    } else {
-        c.cycles += 3;
-        call_ptr(c, OPERATOR_DELETE, 0x0034_65b8)?;
-        c.g[A0][0] = Addr((c.g[S2][0] as u32).wrapping_add(0x7c)).lw(c);
-    }
-
-    c.cycles += 2;
-    let t = c.g[A0][0] == 0;
-    c.g[A2][0] = Addr((c.g[GP][0] as u32).wrapping_add(GFX_MANAGER_GP)).lw(c);
-    if !t {
-        c.cycles += 3;
-        call_ptr(c, OPERATOR_DELETE, 0x0034_65cc)?;
-        c.g[A2][0] = Addr((c.g[GP][0] as u32).wrapping_add(GFX_MANAGER_GP)).lw(c);
-    }
-
-    // The grid quad goes back through the world's slot (0x268 / 0x26c).
-    c.cycles += 52;
-    c.g[S1][0] = sx((c.g[S2][0] as u32).wrapping_add(0x90));
-    c.g[A1][0] = Addr((c.g[S2][0] as u32).wrapping_add(0x78)).lw(c);
-    c.g[V0][0] = Addr((c.g[A2][0] as u32).wrapping_add(GFX_WORLD)).lw(c);
-    c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x268)).lh(c);
-    c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x26c)).lw(c);
-    let release = c.g[V1][0] as u32;
-    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, release, 0x0034_65ec)?;
-
-    // Copy the two 16-byte vectors through the stack (quadword moves).
-    c.lq(V1, (c.g[S2][0] as u32).wrapping_add(0xa0));
-    c.lq(V0, (c.g[S2][0] as u32).wrapping_add(0x90));
-    c.sq(V1, slot(0x10));
-    c.sq(V0, slot(0));
-    c.g[AT][0] = 0x3f80_0000;
-    c.mtc1(1, 2);
-    c.g[S0][0] = Addr((c.g[S2][0] as u32).wrapping_add(0x18)).lw(c);
-    c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0x60));
-    c.swc1(0, slot(0x20));
-    c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0x64));
-    c.swc1(1, slot(0x24));
-    c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0x68));
-    c.swc1(2, slot(0x2c));
-    c.swc1(0, slot(0x28));
-    c.lq(V0, slot(0x20));
-    c.sq(V0, (c.g[S2][0] as u32).wrapping_add(0x90));
-    c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0x6c));
-    c.swc1(0, slot(0x20));
-    c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0x70));
-    c.swc1(1, slot(0x24));
-    c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0x74));
-    c.swc1(2, slot(0x2c));
-    c.swc1(0, slot(0x28));
-    c.lq(V0, slot(0x20));
-    c.g[RA][0] = sx(0x0034_6654);
-    c.sq(V0, (c.g[S2][0] as u32).wrapping_add(0xa0));
-    call_ptr(c, GET_NASH, 0x0034_6654)?;
-
-    c.g[A2][0] = c.g[S0][0];
-    c.g[A3][0] = c.g[S1][0];
-    c.g[A0][0] = c.g[V0][0];
-    c.g[T0][0] = c.g[SP][0];
-    c.g[A1][0] = 0;
-    call_ptr(c, SPATIAL_HASH_UPDATE, 0x0034_666c)?;
-
-    c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x50));
-    c.g[A1][0] = 2;
-    FLEX_SPRINGS_DTOR.call(c, 0x0034_6678)?;
-
-    c.g[A0][0] = c.g[S2][0];
-    c.g[A1][0] = c.g[S3][0];
-    FLEX_WORLD_DTOR.call(c, 0x0034_6684)?;
-
-    frame.restore(c, S0, 0x70);
-    frame.restore(c, S1, 0x60);
-    frame.restore(c, S2, 0x50);
-    frame.restore(c, S3, 0x40);
-    frame.restore_ra(c, 0x30);
-    frame.close(c);
-    Ok(())
-}
-
 /// `DynamicParticleModifier_OnTransfer` (0x0034_6060): straight-line leaf: 1 store(s). Mechanical port of the generated body.
 pub fn dynamic_particle_modifier_on_transfer_00346060(c: &mut Cpu) {
     c.cycles += 3;
@@ -2036,7 +1861,7 @@ pub(crate) mod tests {
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::vtable;
-    use crate::difftest::fakes::FAKE;
+
     use crate::difftest::fakes::LOG_RESULTS;
     use crate::difftest::fill;
 
@@ -2045,22 +1870,16 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::animation::animmodel::tests::SEEDS_4;
     pub(crate) use crate::game::bx::bxstring::tests::SEEDS as SEEDS_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as base;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::clear_4 as clear;
-    pub(crate) use crate::game::fe::feasyncfile::tests::gp_at;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::run_4 as run;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w_2 as w;
 
     pub(crate) use crate::game::fe::fepopup::tests::base_14 as base_4;
     pub(crate) use crate::game::fe::fepopup::tests::check_all_3 as check_all;
 
     pub(crate) use crate::game::fe::fereal::tests::base as base_2;
-    pub(crate) use crate::game::object::debouncenode::tests::vtable_2;
+
     pub(crate) use crate::game::visualfx::boardwakefx::tests::f;
     pub(crate) use crate::game::visualfx::boardwakefx::tests::BASE;
     pub(crate) use crate::game::visualfx::boardwakefx::tests::SEEDS_3 as SEEDS;
@@ -2243,28 +2062,6 @@ pub(crate) mod tests {
         assert_eq!(a60, 60.0);
         assert_eq!(halo_angle(120, 120), a60);
         assert_eq!(halo_angle(240, 240), a60);
-    }
-
-    #[test]
-    fn particle_modifier_base_ctor_2_matches() {
-        check(
-            ee::s11::f_003457c8__generated,
-            particle_modifier_base_ctor_2,
-            SEEDS_4,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x3457_c8);
-                let s = DATA + 0x100;
-                clear(c, s, 0x40);
-                let obj = DATA + 0x300;
-                clear(c, obj, 0x20);
-                let vt = DATA + 0x400;
-                vtable_2(c, vt, &[(0x18, FAKE + 0x10), (0x1c, FAKE + 0x20)]);
-                w(c, obj, vt as u32);
-                w(c, gp_at(0xf04), r.next_u32());
-                c.g[A0][0] = sx(s);
-                c.g[A1][0] = sx(obj);
-            },
-        );
     }
 
     #[test]
@@ -3011,8 +2808,6 @@ pub(crate) mod tests {
 
     pub(crate) const FRAME_VT: u32 = DATA + 0x3_5100;
 
-    pub(crate) const IDX_BLOCK: u32 = DATA + 0x3_7000;
-
     /// Gate word and the bump pointer of the gated allocator fakes.
     pub(crate) const OC601_CTRL: u32 = DATA + 0xf_f000;
 
@@ -3403,39 +3198,6 @@ pub(crate) mod tests {
             flex_bridge_ctor_2_2,
             120,
             &|c, seed| ctor_2_setup(c, seed),
-        );
-    }
-
-    /// The node with its index and normal blocks set on odd seeds, its
-    /// instance record, the graphics manager and world (release slot a fake).
-    pub(crate) fn dtor_setup(c: &mut Cpu, seed: u32) {
-        oc601_base(c, seed, 0x3468);
-        oc601_world(c);
-        let blocks = seed % 2 == 1;
-        c.bus.write32(NODE + 0x18, DEF);
-        c.bus.write32(NODE + 0x78, MESH);
-        c.bus
-            .write32(NODE + 0x7c, if blocks { IDX_BLOCK } else { 0 });
-        c.bus.write32(
-            NODE + 0x80,
-            if seed % 4 == 1 { IDX_BLOCK + 0x100 } else { 0 },
-        );
-        c.bus.write32(
-            NODE + 0x84,
-            if seed % 3 == 0 { 0 } else { IDX_BLOCK + 0x200 },
-        );
-        c.g[A0][0] = NODE as u64;
-        c.g[A1][0] = (seed % 5) as u64;
-        c.pc = 0x0034_6568;
-    }
-
-    #[test]
-    fn flex_bridge_dtor_matches() {
-        fakes::covered(
-            ee::s11::f_00346568__generated,
-            flex_bridge_dtor,
-            120,
-            &|c, seed| dtor_setup(c, seed),
         );
     }
 

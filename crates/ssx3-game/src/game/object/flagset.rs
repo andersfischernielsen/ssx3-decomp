@@ -18,9 +18,6 @@ use crate::events::event_due;
 pub(crate) use crate::game::fe::feasyncfile::at;
 pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw_2;
 pub(crate) use crate::game::fe::feasyncfile::p_5 as p_2;
-pub(crate) use crate::game::fe::fereal::close;
-pub(crate) use crate::game::fe::fereal::gp as gp_3;
-pub(crate) use crate::game::fe::fereal::open;
 pub(crate) use crate::game::intersect::worldsphtree::p;
 pub(crate) use crate::game::intersect::worldsphtree::save_field_block;
 pub(crate) use crate::game::intersect::worldsphtree::sp_2;
@@ -71,7 +68,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0034_c4b8, c_flag_manager_dtor, "cFlagManager_dtor"),
     (0x0034_c548, cflag_manager_add_flag, "cFlagManager_AddFlag"),
     (0x0034_c898, c_flag_manager_load, "cFlagManager_Load"),
-    (0x0034_cb80, fence_dtor, "Fence_dtor"),
     (
         0x0034_cde8,
         fence_kick_from_neighbour,
@@ -88,12 +84,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "AnimObject_BuildMatrices",
     ),
     (
-        0x0034_e320,
-        anim_object_get_node_intersect_matrix,
-        "AnimObject_GetNodeIntersectMatrix",
-    ),
-    (0x0034_e348, anim_object_v52, "AnimObject_v52"),
-    (
         0x0034_bca0,
         group_compute_verts,
         "cFlagManager_GroupComputeVerts",
@@ -105,7 +95,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         cflag_manager_group_save,
         "cFlagManager_GroupSave",
     ),
-    (0x0034_dba8, anim_object_base_dtor, "AnimObject_BaseDtor"),
     (
         0x0034_c600,
         c_flag_manager_remove_flag,
@@ -133,11 +122,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0034_cf98, fence_update_verts, "Fence_UpdateVerts"),
     (0x0034_d1e8, fence_build_mesh, "Fence_BuildMesh"),
-    (
-        0x0034_dac8,
-        anim_object_base_ctor_2_2,
-        "AnimObject_BaseCtor_2",
-    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -277,30 +261,6 @@ pub fn fence_add_impulse(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Anim object node intersection matrix.
-
-/// `void* AnimObject_GetNodeIntersectMatrix(AnimObject *o, int node)`
-/// (0x34e320): the intersect matrix of `node`, or a default when there is no
-/// node table.
-pub fn anim_object_get_node_intersect_matrix(c: &mut Cpu) {
-    c.cycles += 3;
-    let node = abi::arg(c, 1);
-    let table = Addr(abi::arg(c, 0)).off(0x48).lw(c);
-    c.g[V1][0] = table;
-    if table == 0 {
-        c.g[V0][0] = 0x500000;
-        c.cycles += 2;
-        c.g[V0][0] = sx(0x500000u32.wrapping_sub(0xe60));
-        abi::ret(c);
-    } else {
-        c.cycles += 5;
-        c.g[V0][0] = 0xd0;
-        let off = abi::mult(c, node, 0xd0);
-        c.g[A0][0] = sx(off);
-        let ptr = off.wrapping_add(table as u32);
-        c.g[V0][0] = sx(ptr.wrapping_add(0x90));
-        abi::ret(c);
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Animation object: bone matrices.
@@ -1053,67 +1013,6 @@ pub fn cflag_manager_group_update(c: &mut Cpu) {
     })
 }
 
-/// `void AnimObject_v52(AnimObject *self)` (0x0034e348): move every flag
-/// element's vertices to `self->time` (virtual slot 2 per element), then
-/// mark the object dirty.
-pub fn anim_object_v52(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x10);
-        frame.save_ra(c, 0);
-        c.g[V0][0] = c.ldw(off(c.g[S0][0] as u32, 0x48));
-        let has_items = c.g[V0][0] != 0;
-        c.g[V0][0] = 1;
-        if has_items {
-            c.cycles += 3;
-            c.g[V0][0] = c.ldw(off(c.g[S0][0] as u32, 0x40));
-            let no_items = (c.g[V0][0] as i64) <= 0;
-            c.g[S1][0] = 0;
-            if !no_items {
-                c.cycles += 2;
-                c.g[S2][0] = 0;
-                c.g[A1][0] = c.ldw(off(c.g[S0][0] as u32, 0x48));
-                loop {
-                    c.cycles += 13;
-                    c.g[S1][0] = sx(off(c.g[S1][0] as u32, 1));
-                    c.lwc1(12, off(c.g[S0][0] as u32, 4));
-                    c.g[A1][0] = addu(c.g[S2][0], c.g[A1][0]);
-                    c.g[V0][0] = c.ldw(off(c.g[A1][0] as u32, 0x84));
-                    c.g[S2][0] = sx(off(c.g[S2][0] as u32, 0xd0));
-                    c.g[A0][0] = c.ldh(off(c.g[V0][0] as u32, 0x10));
-                    c.g[V1][0] = c.ldw(off(c.g[V0][0] as u32, 0x14));
-                    let target = c.g[V1][0] as u32;
-                    c.g[A0][0] = addu(c.g[A1][0], c.g[A0][0]);
-                    call_ptr(c, target, 0x0034_e3a4)?;
-                    c.g[V0][0] = c.ldw(off(c.g[S0][0] as u32, 0x40));
-                    c.g[V0][0] = ((c.g[S1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                    if c.g[V0][0] == 0 {
-                        break;
-                    }
-                    c.g[A1][0] = c.ldw(off(c.g[S0][0] as u32, 0x48));
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0034_e380);
-                    }
-                }
-            }
-            c.cycles += 1;
-            c.g[V0][0] = 1;
-        }
-        c.cycles += 7;
-        frame.restore(c, S1, 0x20);
-        c.stw(off(c.g[S0][0] as u32, 0x10), c.g[V0][0]);
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void Fence_Save(Fence* self, Stream* stream)` (0x34d960): 0x24 bytes at
 /// `+0x1c`.
 pub fn fence_save(c: &mut Cpu) {
@@ -1382,47 +1281,6 @@ pub fn fence_kick_from_neighbour(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     });
-}
-
-/// `void Fence_dtor(Fence* self, int flags)` (0x34cb80): install the deleting
-/// vtable, release the handler object through the world's interface (slot
-/// 77), then run the `WorldObj` destructor.
-pub fn fence_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        open(c, 0x30);
-        c.g[V0][0] = 0x490000;
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x600));
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[S0][0] = c.g[A0][0];
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V0][0]);
-        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x40));
-        let none = c.g[V1][0] == 0;
-        c.g[S1][0] = c.g[A1][0];
-        if !none {
-            c.cycles += 7;
-            c.g[A2][0] = c.lw(gp_3(c, 0x2a90));
-            c.g[A1][0] = c.g[V1][0];
-            c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x10d8));
-            c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x268));
-            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x26c));
-            let target = c.g[V1][0] as u32;
-            c.g[RA][0] = sx(0x0034_cbc8);
-            c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x0034_cbc8)?;
-        }
-        c.cycles += 8;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[S1][0];
-        call_ptr(c, 0x0034_fbf0, 0x0034_cbd4)?;
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        close(c, 0x30);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2871,138 +2729,6 @@ pub fn cflag_manager_group_save(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // AnimObject_BaseDtor (0x34dba8).
-
-/// The base vtable this destructor installs (`+0x20`).
-pub(crate) const ANIM_OBJ_BASE_VTABLE: u32 = 0x0049_0cc8;
-
-pub(crate) const ANIM_OBJ_VTABLE: u32 = 0x20;
-
-/// `+0x14` the embedded ModObj; `+0x44` a cache block, `+0x48` the item
-/// array (`new[]`: count at `-0x10`, 0xd0-byte items with their vtable at
-/// `+0x84`), `+0x4c` a buffer.
-pub(crate) const ANIM_OBJ_MOD_OBJ: u32 = 0x14;
-
-pub(crate) const ANIM_OBJ_CACHE: u32 = 0x44;
-
-pub(crate) const ANIM_OBJ_ITEMS: u32 = 0x48;
-
-pub(crate) const ANIM_OBJ_BUF: u32 = 0x4c;
-
-pub(crate) const ANIM_ITEM_SIZE: u32 = 0xd0;
-
-pub(crate) const ANIM_ITEM_VTABLE: u32 = 0x84;
-
-/// `EA_MemFree(p)` and `operator delete(p)` (through the table).
-pub(crate) const ANIM_EA_MEM_FREE: u32 = 0x0031_7e98;
-
-pub(crate) const ANIM_OPERATOR_DELETE: u32 = 0x0031_7e50;
-
-pub(crate) const ANIM_MOD_OBJ_DTOR: Callee = Callee {
-    addr: 0x0035_53c0,
-    f: ee::s11::ModObj_dtor,
-};
-
-/// `void AnimObject_BaseDtor(AnimObject* self, int flags)` (0x34dba8):
-/// reset the vtable, free the cache, destroy the item array back to front
-/// (virtual destructor slot 1 of each, flags 0) and free it, free the
-/// buffer, destroy the embedded ModObj, and `delete self` when `flags & 1`.
-pub fn anim_object_base_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0x50);
-        c.g[V0][0] = sx(ANIM_OBJ_BASE_VTABLE);
-        frame.save(c, S0, 0x40);
-        frame.save(c, S1, 0x30);
-        frame.save(c, S2, 0x20);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, S3, 0x10);
-        frame.save_ra(c, 0);
-        let me = Addr(r32(c, S1));
-        me.off(ANIM_OBJ_VTABLE).sw(c, c.g[V0][0]);
-        c.g[A0][0] = me.off(ANIM_OBJ_CACHE).lw(c);
-        c.g[S0][0] = c.g[A1][0];
-        if c.g[A0][0] != 0 {
-            c.cycles += 2;
-            call_ptr(c, ANIM_EA_MEM_FREE, 0x0034_dbe4)?;
-        }
-
-        c.cycles += 4;
-        let me = Addr(r32(c, S1));
-        c.g[A1][0] = me.off(ANIM_OBJ_ITEMS).lw(c);
-        c.g[S3][0] = c.g[S0][0] & 1;
-        c.g[S2][0] = sx(me.0.wrapping_add(ANIM_OBJ_MOD_OBJ));
-        if c.g[A1][0] != 0 {
-            c.cycles += 6;
-            let items = r32(c, A1);
-            c.g[V1][0] = Addr(items.wrapping_sub(0x10)).lw(c);
-            c.g[V0][0] = ANIM_ITEM_SIZE as u64;
-            c.mult(0, A0, V1, V0);
-            c.g[S0][0] = sx(r32(c, A0).wrapping_add(items));
-            if c.g[A1][0] == c.g[S0][0] {
-                c.g[A0][0] = me.off(ANIM_OBJ_ITEMS).lw(c);
-            } else {
-                c.cycles += 1;
-                c.g[S0][0] = sx(r32(c, S0).wrapping_sub(ANIM_ITEM_SIZE));
-                loop {
-                    // Item s0's virtual destructor (slot 1), flags 0.
-                    c.cycles += 9;
-                    let item = r32(c, S0);
-                    c.g[A1][0] = 0;
-                    c.g[V0][0] = Addr(item.wrapping_add(ANIM_ITEM_VTABLE)).lw(c);
-                    let vt = r32(c, V0);
-                    c.g[A0][0] = Addr(vt.wrapping_add(8)).lh(c);
-                    c.g[V1][0] = Addr(vt.wrapping_add(0xc)).lw(c);
-                    c.g[A0][0] = sx(item.wrapping_add(r32(c, A0)));
-                    let target = r32(c, V1);
-                    call_ptr(c, target, 0x0034_dc28)?;
-                    let items = Addr(r32(c, S1)).off(ANIM_OBJ_ITEMS).lw(c);
-                    c.g[V0][0] = items;
-                    if items != c.g[S0][0] {
-                        c.g[S0][0] = sx(r32(c, S0).wrapping_sub(ANIM_ITEM_SIZE));
-                        if event_due(c) {
-                            deliver_event_here(c, 0x0034_dc10);
-                        }
-                        continue;
-                    }
-                    c.cycles += 1;
-                    c.g[A0][0] = Addr(r32(c, S1)).off(ANIM_OBJ_ITEMS).lw(c);
-                    break;
-                }
-            }
-            // Free the block (the array starts 0x10 bytes into it).
-            c.cycles += 2;
-            c.g[A0][0] = sx(r32(c, A0).wrapping_sub(0x10));
-            call_ptr(c, ANIM_EA_MEM_FREE, 0x0034_dc40)?;
-        }
-
-        c.cycles += 3;
-        c.g[A0][0] = Addr(r32(c, S1)).off(ANIM_OBJ_BUF).lw(c);
-        if c.g[A0][0] != 0 {
-            c.cycles += 3;
-            call_ptr(c, ANIM_EA_MEM_FREE, 0x0034_dc54)?;
-        }
-        c.g[A0][0] = c.g[S2][0];
-
-        c.cycles += 4;
-        c.g[A1][0] = 0;
-        ANIM_MOD_OBJ_DTOR.call(c, 0x0034_dc60)?;
-        let delete = c.g[S3][0] != 0;
-        frame.restore(c, S0, 0x40);
-        if delete {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, ANIM_OPERATOR_DELETE, 0x0034_dc70)?;
-            frame.restore(c, S0, 0x40);
-        }
-        c.cycles += 6;
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `cFlagManager`: 15 flag groups of 0x188 bytes from +0x20; a group's
 /// item count is at +0x5c.
@@ -4833,109 +4559,11 @@ pub fn fence_build_mesh(c: &mut Cpu) {
     });
 }
 
-/// `cAnimNode* cAnimNode::cAnimNode(self, int, Stream* s)` (0x34dac8), the
-/// stream-loaded animation node: builds the embedded `ModObj` (`ModObj_ctor_2`
-/// on `self + 0x14`), sets the vtable (0x490cc8), allocates one slot per mesh
-/// of the node's model (`operator_new_named`, size `count << 6`), builds the
-/// mesh cache (`AnimObject_AllocNodeInfo`), reads the 20-byte header and one
-/// word from the stream and evaluates the first frame (`AnimObject_v52`).
-/// Returns `self`.
-pub fn anim_object_base_ctor_2_2(c: &mut Cpu) {
-    guest(c, |c| -> Flow {
-        'b_34db38: {
-            c.cycles += 26;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x60));
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
-            c.g[S1][0] = c.g[A0][0];
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-            c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
-            c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x14));
-            c.g[S2][0] = c.g[A2][0];
-            c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.g[A0][0] = c.g[S0][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
-            c.g[RA][0] = sx(0x0034daf8);
-            c.g[S3][0] = sx((c.g[S1][0] as u32).wrapping_add(0x44));
-            Callee {
-                addr: 0x003552d8,
-                f: ee::s11::ModObj_ctor_2,
-            }
-            .call(c, 0x0034daf8)?;
-            c.g[V1][0] = 0x490000;
-            c.g[A1][0] = 0x490000;
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0xcc8));
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x18a8));
-            c.sw((c.g[S1][0] as u32).wrapping_add(0x20), c.g[V1][0]);
-            c.g[A2][0] = 0x20000000;
-            c.g[A3][0] = 0u64;
-            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x18));
-            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x80));
-            c.g[S0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x4));
-            c.g[RA][0] = sx(0x0034db28);
-            c.g[A0][0] = sx((c.g[S0][0] as u32) << 6);
-            call_ptr(c, 0x00317e30, 0x0034db28)?;
-            let t = c.g[S0][0] == 0u64;
-            c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_sub(0x1));
-            if t {
-                break 'b_34db38;
-            } else {
-                c.cycles += 2;
-                c.g[A0][0] = 0xffffffffffffffff;
-                break 'b_34db38;
-            }
-        }
-        c.cycles += 27;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[RA][0] = sx(0x0034db44);
-        c.sw(c.g[S3][0] as u32, c.g[V0][0]);
-        Callee {
-            addr: 0x0034e448,
-            f: ee::s11::AnimObject_AllocNodeInfo,
-        }
-        .call(c, 0x0034db44)?;
-        c.g[V1][0] = c.lw(c.g[S2][0] as u32);
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A2][0] = 0x14;
-        c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x10));
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x14));
-        let t = c.g[V0][0] as u32;
-        c.g[RA][0] = sx(0x0034db60);
-        c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, t, 0x0034db60)?;
-        c.g[V1][0] = c.lw(c.g[S2][0] as u32);
-        c.g[A1][0] = c.g[SP][0];
-        c.g[A2][0] = 0x4;
-        c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x10));
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x14));
-        let t = c.g[V0][0] as u32;
-        c.g[RA][0] = sx(0x0034db7c);
-        c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, t, 0x0034db7c)?;
-        c.g[RA][0] = sx(0x0034db84);
-        c.g[A0][0] = c.g[S1][0];
-        Callee {
-            addr: 0x0034e348,
-            f: ee::s11::AnimObject_v52,
-        }
-        .call(c, 0x0034db84)?;
-        c.g[V0][0] = c.g[S1][0];
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x60));
-        c.pc = t;
-        return Ok(());
-    });
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-    use crate::difftest::check_lohi;
+
     use crate::difftest::elf_image;
 
     use crate::difftest::fakes;
@@ -5015,24 +4643,6 @@ pub(crate) mod tests {
                 c.bus.write32(GAME_GP - 0x2ab4, r.edge_f32());
                 c.bus.write32(GAME_GP - 0x2ab0, r.edge_f32());
                 c.bus.write32(GAME_GP - 0x2aac, r.edge_f32());
-            },
-        );
-    }
-
-    #[test]
-    fn anim_object_get_node_intersect_matrix_matches() {
-        check_lohi(
-            ssx3_ee::s11::f_0034e320,
-            anim_object_get_node_intersect_matrix,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x1016 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (seed % 8) as u64;
-                c.bus
-                    .write32(DATA + 0x48, if seed % 3 == 0 { 0 } else { DATA + 0x100 });
-                c.bus.write32(DATA + 0x100 + 0x90, r.next_u32());
             },
         );
     }
@@ -5286,31 +4896,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn anim_object_v52_matches() {
-        covered(
-            ssx3_ee::s11::f_0034e348__generated,
-            anim_object_v52,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x34e348, 3);
-                let selfp = DATA;
-                c.g[A0][0] = selfp as u64;
-                let items = DATA + 0x1000;
-                let count = seed % 4;
-                c.bus.write32(selfp + 0x40, count);
-                c.bus
-                    .write32(selfp + 0x48, if count == 0 { 0 } else { items });
-                put_f32(c, selfp + 4, r.edge_f32());
-                c.bus.write32(selfp + 0x10, r.next_u32());
-                let vt = vtable(c, &mut r, &[0x10]);
-                for i in 0..3 {
-                    c.bus.write32(items + 0xd0 * i + 0x84, vt);
-                }
-            },
-        );
-    }
-
-    #[test]
     fn fence_save_matches() {
         save_test(ee::s11::f_0034d960__generated, fence_save, 0x34d9_60, 0x1c);
     }
@@ -5346,32 +4931,6 @@ pub(crate) mod tests {
                 w(c, s + 0x3c, if seed % 4 == 0 { 0 } else { 1 });
                 c.g[A0][0] = sx(s);
                 c.g[A1][0] = (seed % 2) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn fence_dtor_matches() {
-        check(
-            ee::s11::f_0034cb80__generated,
-            fence_dtor,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x34_cb80, 1);
-                c.g[A0][0] = sx(DATA);
-                // Even flags: `WorldObj_dtor` passes them on to a process
-                // destructor that would otherwise free the test object.
-                c.g[A1][0] = [0u64, 2, 4][seed as usize % 3];
-                c.bus
-                    .write32(DATA + 0x40, if seed % 3 == 0 { 0 } else { DATA + 0x100 });
-                // The world interface (gp_3+0x2a90), its table at +0x10d8 and slot 77.
-                let vt = DATA + 0x300;
-                c.bus.write16(vt + 0x268, 0);
-                c.bus.write32(vt + 0x26c, FAKE);
-                c.bus.write32(DATA + 0x400 + 0x10d8, vt);
-                c.bus.write32(GAME_GP + 0x2a90, DATA + 0x400);
-                c.bus.write32(DATA + 0x18, DATA + 0x500);
-                let _ = r.next_u32();
             },
         );
     }
@@ -5951,75 +5510,6 @@ pub(crate) mod tests {
                 fill(c, &mut r, group + FLAG_GROUP_ITEMS, 6);
                 c.g[A0][0] = sx(group);
                 c.g[A1][0] = sx(stream);
-            },
-        );
-    }
-
-    /// AnimObject_BaseDtor: the object, its cache, buffer and item array
-    /// (0..4 items of 0xd0 bytes behind the 0x10-byte `new[]` header) are
-    /// allocated from a dlmalloc arena over test memory (pools off) and
-    /// freed by the real EA_MemFree; the items' destructors are fakes (some
-    /// unwind); the embedded ModObj has no modifier block and no node, so the
-    /// real ModObj_dtor takes its short path; flags with and without the
-    /// delete bit (the real operator delete frees the object).
-    #[test]
-    fn anim_object_base_dtor_matches() {
-        use crate::difftest::fakes::{FAKE, LOG_COUNT, LOG_UNWIND_AT};
-        use crate::difftest::GAME_GP;
-        use crate::game::bx::cubicspline::tests::oc238_run;
-        check(
-            ee::s11::f_0034dba8__generated,
-            anim_object_base_dtor,
-            200,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x34dba8, 0);
-                // The game heap over test memory, pools off.
-                c.bus.write32(GAME_GP + 0xdd8, 0);
-                oc238_run(
-                    c,
-                    0x0031_ff60,
-                    ee::s10::f_0031ff60,
-                    &[0x004f_f250, (DATA + 0x40000) as u64, 0x40000],
-                );
-                let alloc = |c: &mut Cpu, size: u64| -> u32 {
-                    oc238_run(c, 0x0031_9e48, ee::s10::f_00319e48, &[size, 0]) as u32
-                };
-                let me = alloc(c, 0x60);
-                fill(c, &mut r, me, 0x18);
-                // ModObj at +0x14: no node (+4), no instance (+0x18), no block (+0x1c).
-                let mod_obj = me + 0x14;
-                c.bus.write32(mod_obj + 4, 0);
-                c.bus.write16(mod_obj + 0x10, (r.next_u32() % 8) as u16);
-                c.bus.write32(mod_obj + 0x18, 0);
-                c.bus.write32(mod_obj + 0x1c, 0);
-                let cache = if seed % 3 == 0 { 0 } else { alloc(c, 0x20) };
-                let buf = if seed % 4 == 1 { 0 } else { alloc(c, 0x30) };
-                let items = if seed % 5 == 2 {
-                    0
-                } else {
-                    let n = r.next_u32() % 5;
-                    let block = alloc(c, (0x10 + 0xd0 * n) as u64);
-                    c.bus.write32(block, n);
-                    let items = block + 0x10;
-                    let vt = DATA + 0x200;
-                    c.bus.write16(vt + 8, ((r.next_u32() % 0x10) & !3) as u16);
-                    c.bus.write32(vt + 0xc, FAKE);
-                    for i in 0..n {
-                        c.bus.write32(items + 0xd0 * i + 0x84, vt);
-                    }
-                    items
-                };
-                c.bus.write32(me + 0x44, cache);
-                c.bus.write32(me + 0x48, items);
-                c.bus.write32(me + 0x4c, buf);
-                // Unwind at one of the next calls (the setup made some).
-                if seed % 3 == 1 {
-                    let n = c.bus.read32(LOG_COUNT);
-                    c.bus.write32(LOG_UNWIND_AT, n + r.next_u32() % 8);
-                }
-                c.g[A0][0] = sx(me);
-                c.g[A1][0] = (r.next_u32() & 0xff) as u64;
-                c.pc = 0x0034_dba8;
             },
         );
     }
@@ -6699,44 +6189,6 @@ pub(crate) mod tests {
                 slot_2(c, GRID_VT, 0x30, 2, 0x10);
                 c.bus.write32(LOG_RESULTS, GRID);
                 c.g[A0][0] = sx(SELF);
-            },
-        );
-    }
-
-    use crate::difftest::SP as TEST_SP;
-
-    pub(crate) use crate::game::object::flexrailnode::tests::FIX as FIX_2;
-
-    pub(crate) use crate::game::object::flexrailnode::tests::oc687_gate;
-    pub(crate) use crate::game::object::flexrailnode::tests::oc687_install_fakes;
-
-    pub(crate) use crate::game::object::animnode::tests::oc687_flag;
-    pub(crate) use crate::game::object::animnode::tests::oc687_stream;
-
-    /// `AnimObject_BaseCtor_2` with the real `ModObj_ctor_2` (and, through it,
-    /// `ModifierBlock_Load` on an all-zero header): the mesh count of the
-    /// node's model is 0, 1, 3 or 0x40 (the allocation size and the `-1`
-    /// slot count), the block word read by `ModObj_ctor_2` zero or not.
-    #[test]
-    fn anim_object_base_ctor_2_matches() {
-        oc687_install_fakes();
-        fakes::covered(
-            ee::s11::f_0034dac8__generated,
-            anim_object_base_ctor_2_2,
-            200,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x34_dac8, 10);
-                oc687_gate(c);
-                c.pc = 0x0034_dac8;
-                let (me, st, model, info) = (FIX_2, FIX_2 + 0x1000, FIX_2 + 0x1400, FIX_2 + 0x1500);
-                oc687_stream(c, &mut r, st);
-                c.bus.write32(me + 0x2c, model);
-                c.bus.write32(model + 0x80, info);
-                c.bus
-                    .write32(info + 4, [0, 1, 3, 0x40][(seed % 4) as usize]);
-                oc687_flag(c, &mut r, TEST_SP - 0xa0, seed % 3 != 0);
-                c.g[A0][0] = me as u64;
-                c.g[A2][0] = st as u64;
             },
         );
     }

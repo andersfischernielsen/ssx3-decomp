@@ -42,9 +42,12 @@ is binding; the orchestrator adds lessons at the end after each cluster.
   keeps its address and layout: read and write it through named offsets (constants with the C++
   field name), not magic numbers. State only your code uses becomes a Rust value.
 - **Calls into code that is still register-level** go through `crate::call::gcall(c, addr, [args])`
-  (the unlisted argument registers are zeroed) and `gvcall(obj, vtoff, slot, args)` for gcc 2.9x
+  (unlisted a0-a3 are zeroed) and `gvcall(obj, vtoff, slot, args)` for gcc 2.9x
   vtable slots (`{i16 delta; i16; u32 fn}`, `this = obj + delta`). Eight register arguments
-  (a0-a3, t0-t3); the ninth is on the stack at the caller's `sp+0`. Check `Result` (`Unwound`
+  exist (a0-a3, t0-t3), and `gcall` forwards all eight supplied words. Unspecified t0-t3
+  remain untouched for bridges that prepare whole-register arguments explicitly.
+  More than eight arguments are rejected; the ninth is on the stack
+  at the caller's `sp+0`. Check `Result` (`Unwound`
   ends the function). Calls to functions already typed are direct Rust calls.
 - **Kernel services disappear.** A semaphore wait that polls becomes a poll hook or an `.await`
   point in a job (`Ctx::sleep`, `Ctx::yield_now`, `Hooks::poll_sema`); a mutex is its owner/depth
@@ -203,6 +206,8 @@ kernel services the function no longer uses, and anything uncertain.
   register the callee does not take (`AsyncFile_Load` in `Rider_LoadStep`'s test).
 - **Store `v0`/`f0` for the oracle only when the function returns one**, and a tail call that
   passes the callee's answer through keeps all 64 bits of `v0` (do not `set_ret` a `u32`).
+  Capture a whole-register pointer/handle result with `sd`, not `sw`, and seed its upper
+  words: a low-word-only fixture hid `ClosestPointOnSegment` truncating `move v0,a0`.
 - **Fake every callee that can run away on random data.** A real generated body looping on a
   fixture word exceeds the cycle budget ("runaway on test data").
 - **Skip ranges in `boundary_mapped` are excluded before the RAM diff is counted**
@@ -220,6 +225,9 @@ kernel services the function no longer uses, and anything uncertain.
 - **Guest calls can change the state you just read.** Keep guest pointer, stance, position
   and axis reads at their original points across calls. `Rider_Place` has a boundary fixture
   whose callees repoint the animation controller and change that state.
+- **Output stores can change the next input read without a call.** Newton refinement stores
+  `*u`, then reads `*v`, and reloads the segment and patch each step. Preserve that order;
+  test shared parameter words and parameters inside an input object before hoisting loads.
 - **A vtable chain has read ordering too.** The visibility box builder caches the table and
   reads the test's `this` delta before the builder call, but reads its function pointer after
   it. A fake that changes the delta, function and table catches unsafe hoisting or rereading.
@@ -240,6 +248,8 @@ kernel services the function no longer uses, and anything uncertain.
 - **Preserve observable 64-bit ABI values.** `GetHumanRider` tests the whole returned index
   for its sign before using the low word as an offset; `AI_UpdateRivals` compares the whole
   level with 4. Exercise noncanonical high words and record wide forwarded arguments in RAM.
+  A depth/level comparison can be signed 64-bit even when its next `addiu` or shift uses
+  only the low word; ordinary 32-bit callers do not justify narrowing the comparison.
 - **A full buffer can pass its end pointer to the next callee.** Pose evaluation's 64-track
   buffer is `0x1400` bytes inside a `0x1470`-byte ABI frame; keep that layout in the adapter
   so the full-buffer end pointer remains inside its scratch lifetime.
@@ -249,3 +259,68 @@ kernel services the function no longer uses, and anything uncertain.
 - **Inventory installed tables, not old overrides.** Native tables can use named `u32`
   address constants. The old lib area listed 67 entries, but 63 were already installed
   by `ssx3-game-sys`; do not launch duplicate rewrites from that stale inventory.
+  A legacy `OVERRIDES` entry is not itself proof of a native body: scalar math can
+  already use typed locals but still charge cycles. Check the installed implementation.
+- **Shared VU state needs a consumer proof.** Matching produced RAM does not prove that
+  VF/ACC/VI leftovers are dead. Check the installed consumers, trace live lanes in
+  remaining macro code, and compare old/native builds followed by real consumers from
+  the same randomized state. Preserve lanes the actual caller does not reload.
+- **Virtual fakes need the real interface.** Use gated override-slot fakes at actual
+  implementations of the same vtable slot. An arbitrary real address can have another
+  ABI; a synthetic address has no body for the argument audit. Keep the existing
+  supplied-argument journals when correcting targets, and prove ignored arguments
+  against the old callee and Ghidra rather than shrinking the journal.
+  The same vtable family is not enough: `Read` is not an implementation of the
+  `Write` slot, even when their argument layouts match.
+- **Fallback calls do not inherit a made-up register contract.** A preceding callee can
+  clobber caller-saved arguments. Prove what the actual fallback implementations read
+  and exercise those clobbers in the fixture; do not carry stale registers as native
+  state just to satisfy an over-specified fake.
+- **A no-read callee need not overwrite an argument.** A manual argument proof must
+  also check the caller's continuation when the incoming value can survive the call.
+  Resolve indirect sites to concrete class families, not just inferred prototype arity;
+  include continuation-only destructor sites and only valid tables for that method.
+- **Check the actual vtable base.** `WorldStateStream` is `0x481850`, not its first
+  method at `0x481858`; both it and `ReplayStream` (`0x481898`) use slot 2 for `Read`
+  and slot 3 for `ReadObjectRef`. Assert actual table words in interface fixtures.
+- **Delete an obsolete ABI buffer with its last legacy consumer.** After moving
+  `Math_SinCos` to a tested pure core and deleting its old body, `EvaluateMatrix`
+  keeps the sine/cosine pairs in Rust. Its boundary composes the real old leaf and
+  maps only that internal call out of the log; external-call journals stay intact.
+- **Prune the actual legacy caller closure.** Inspected callees can live in top-level
+  modules or other areas. Plan their deletions together: an old caller scheduled for
+  deletion must not falsely root another replaced body. Keep genuine external callers.
+  An empty override table does not make its module dead: other areas can still use
+  its shared register helpers, constants and fixtures.
+- **Keep test-only names in test scope.** After old-body deletion, qualify names in
+  test helpers/macros or import them inside the test module; a production import fix
+  can otherwise remove a name that only the test build uses.
+- **Finish a shared math helper's legacy users.** Removing its cycle charges can
+  break register-level users' differential tests. Type those scalar users too rather
+  than restoring cycle accounting; preserve their volatile outputs in the adapters
+  and compare the whole register file from randomized state.
+- **Registered callbacks own their legacy global base.** Jobs swap their GPRs out
+  between polls, so the idle host's `gp` is not the registering job's. Capture the
+  registration context and restore the interrupted host after an IRQ; do not read
+  a singleton through idle `gp=0` or hardcode one module's global base.
+- **A no-halt run can still be frozen.** Require advancing application updates,
+  then verify gameplay actually passes GO with a moving clock/course. The native
+  run gate rejects 300 VSyncs without an update and uses copied memory cards.
+- **Native tree walks must not grow the host stack.** Use typed iterative cursors
+  for recursive traversals. Preserve preorder and re-read each sibling after the
+  preceding subtree returns; callbacks can change child links and object chains.
+  Keep child keys in Rust, and compose the real old traversal in the boundary.
+- **Test the actual ABI helper, not just its callers' first four arguments.**
+  `gcall` used to accept longer slices but forward only four words. A lost fifth
+  collision-hint argument retained an octree pointer; remembering a hit corrupted
+  the tree and made focus traversal recurse forever. The helper now forwards eight,
+  and the ground-probe fake records its consumed `t0` into RAM. The general oracle's
+  `t0`-`t3`/`f14`-`f15` gap remains open; do not rely on its seven-word call log alone.
+- **Scratch collections are Rust values, live fields are still live.** Compose the
+  real old collectors, sort and copy in the boundary rather than manufacturing a
+  native guest frame. Keep the manager's layout for remaining readers and re-read
+  its fields after callbacks or aliasing writes. An unsigned-key sort with reversed
+  input-index ties matches the old merge sort without recursively allocating lists.
+- **`overrides.txt` is still the complete port inventory.** Keep its entries after
+  deleting old bodies; remove only the old unit's `OVERRIDES` entry. The native
+  table still needs the address listed, as `overrides_txt_matches_table` checks.

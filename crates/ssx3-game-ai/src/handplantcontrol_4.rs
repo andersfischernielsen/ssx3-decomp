@@ -1028,6 +1028,7 @@ mod tests {
         fake_attrib s01 OVERRIDE_00148E68 f_00148e68__generated 0x0014_8e68 |c| answer(c, 0);
         fake_ctor s11 OVERRIDE_0032E100 f_0032e100__generated 0x0032_e100 |c| answer(c, 0);
         fake_collide s11 OVERRIDE_00333EF8 f_00333ef8__generated 0x0033_3ef8 |c| {
+            c.bus.write64(DATA + 0x30000, c.g[T0][0]);
             let n = next(c, K_COUNT);
             let dst = c.g[A2][0] as u32;
             for i in 0..(n.min(64) * 0x20) {
@@ -1563,6 +1564,18 @@ mod tests {
             fakes::kernel_map,
             &[sp - 0x2300..sp],
         );
+    }
+
+    #[test]
+    fn rider_ground_state_probe_ground_forwards_the_fifth_hint_argument() {
+        for (seed, hint) in [0, 0x0054_0e40, 0x8000_1000].into_iter().enumerate() {
+            let mut c = crate::difftest::fresh();
+            probe_setup(&mut c, seed as u32);
+            put32(&mut c, RIDER + R_LIST_HINT, hint);
+            c.g[T0][0] = 0x0054_c040;
+            typed_probe(&mut c);
+            assert_eq!(c.bus.read64(DATA + 0x30000), sx(hint));
+        }
     }
 
     /// Typed side only: the fixtures reach no contact, contacts, and several different winners

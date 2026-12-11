@@ -14,9 +14,12 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod allocate;
+pub mod delete;
 pub mod memstd;
+pub mod pool;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
-    [memstd::TYPED].concat()
+    [allocate::TYPED, delete::TYPED, memstd::TYPED, pool::TYPED].concat()
 }

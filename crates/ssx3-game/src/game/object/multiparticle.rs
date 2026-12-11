@@ -26,12 +26,9 @@ pub(crate) use crate::game::fe::feasyncfile::addu;
 pub(crate) use crate::game::fe::feasyncfile::gp as gp_3;
 pub(crate) use crate::game::fe::feasyncfile::gp_13 as gp_2;
 pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
-pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw;
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
 pub(crate) use crate::game::fe::feasyncfile::p as p_4;
-pub(crate) use crate::game::fe::feasyncfile::p as p_6;
 pub(crate) use crate::game::fe::feasyncfile::p_5 as p;
-pub(crate) use crate::game::fe::feasyncfile::sub;
 pub(crate) use crate::game::fe::feasyncfile::sw_r;
 pub(crate) use crate::game::fe::fepopup::at as at_2;
 pub(crate) use crate::game::fe::fepopup::ld;
@@ -100,7 +97,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0035_90c8, anim_combo_kill, "AnimCombo_Kill"),
     (0x0035_90f0, anim_combo_save, "AnimCombo_Save"),
-    (0x0035_9140, anim_combo_v52_2, "AnimCombo_v52"),
     (0x0035_9228, anim_delta_ctor, "AnimDelta_ctor"),
     (0x0035_93d0, anim_delta_v36, "AnimDelta_v36"),
     (0x0035_9410, anim_delta_save, "AnimDelta_Save"),
@@ -109,7 +105,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         multi_particle_emit_at_instances,
         "MultiParticle_EmitAtInstances",
     ),
-    (0x0035_4920, sync_process_dtor, "SyncProcess_dtor"),
     (0x0035_8380, multi_particle_save, "MultiParticle_Save"),
     (0x0035_9460, spline_modifier_ctor, "SplineModifier_ctor"),
     (
@@ -163,23 +158,7 @@ pub(crate) mod callee {
 // AnimCombo_v52 (0x00359140).
 
 /// `cAnimCombo` fields used here.
-pub(crate) mod anim_combo {
-
-    /// `+0x14`/`+0x15`/`+0x17`: per-part enable bytes.
-    pub const PART_A: u32 = 0x14;
-
-    pub const PART_B: u32 = 0x15;
-
-    pub const PART_C: u32 = 0x17;
-
-    /// The object whose vertex arrays are blended.
-    pub const MODEL: u32 = 0x60;
-
-    /// The animation object and its per-part output matrices.
-    pub const ANIM: u32 = 0x7c;
-
-    pub const MATRICES: u32 = 0x84;
-}
+pub(crate) mod anim_combo {}
 
 // ---------------------------------------------------------------------------
 // Particles / modifiers.
@@ -225,11 +204,6 @@ pub(crate) const ANIM_OBJECT_SAVE: Callee = Callee {
     f: ee::s11::f_00342150,
 };
 
-pub(crate) const ANIM_OBJECT_V52: Callee = Callee {
-    addr: 0x0034_e348,
-    f: ee::s11::f_0034e348,
-};
-
 pub(crate) const ANIM_OBJECT_CTOR_2: Callee = Callee {
     addr: 0x0034_1c80,
     f: ee::s11::f_00341c80,
@@ -238,11 +212,6 @@ pub(crate) const ANIM_OBJECT_CTOR_2: Callee = Callee {
 pub(crate) const ANIM_COMBO_SNAPSHOT: Callee = Callee {
     addr: 0x0035_9030,
     f: ee::s11::f_00359030,
-};
-
-pub(crate) const INTERSECT_INFO_MUL_MATRIX: Callee = Callee {
-    addr: 0x0035_1948,
-    f: ee::s11::f_00351948,
 };
 
 /// `AnimCombo_dtor(AnimCombo *this, uint flags)` (0x358e50): set the vtable at
@@ -414,108 +383,6 @@ pub fn anim_combo_save(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `void AnimCombo_v52(AnimCombo *this)` (0x359140): forward to
-/// `AnimObject_v52(this+0x34)` and, when the bones are ready, multiply every
-/// bone matrix into the snapshot buffer.
-pub fn anim_combo_v52(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x60);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S1, 0x50);
-        frame.save(c, S2, 0x40);
-        frame.save(c, S3, 0x30);
-        frame.save(c, S4, 0x20);
-        frame.save(c, S5, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x34));
-        ANIM_OBJECT_V52.call(c, 0x0035_916c)?;
-        c.g[V0][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x7c)).lw(c);
-        if c.g[V0][0] == 0 {
-            frame.restore(c, S0, 0x60);
-            anim_combo_v52_epilogue(c, &frame);
-            return Ok(());
-        }
-        c.cycles += 3;
-        c.g[V0][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x14)).lb(c);
-        if c.g[V0][0] == 0 {
-            c.cycles += 3;
-            c.g[V0][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x17)).lb(c);
-            if c.g[V0][0] == 0 {
-                frame.restore(c, S0, 0x60);
-                anim_combo_v52_epilogue(c, &frame);
-                return Ok(());
-            }
-            c.cycles += 3;
-            c.g[V0][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x15)).lb(c);
-            if c.g[V0][0] == 0 {
-                frame.restore(c, S0, 0x60);
-                anim_combo_v52_epilogue(c, &frame);
-                return Ok(());
-            }
-            c.cycles += 1;
-        }
-        c.g[V1][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x60)).lw(c);
-        c.cycles += 6;
-        c.g[S5][0] = 0;
-        c.g[S2][0] = 0;
-        c.g[S3][0] = Addr(c.g[V1][0] as u32).off(0x80).lw(c);
-        c.g[V0][0] = Addr(c.g[S3][0] as u32).off(4).lw(c);
-        let empty = (c.g[V0][0] as i64) <= 0;
-        c.g[S1][0] = Addr(c.g[S3][0] as u32).off(8).lw(c);
-        if !empty {
-            c.cycles += 2;
-            c.g[S4][0] = 0;
-            loop {
-                c.cycles += 4;
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(8).lw(c);
-                c.g[V1][0] = Addr(c.g[V0][0] as u32).off(0x1c).lw(c);
-                let skip = c.g[V1][0] == 0;
-                c.g[V0][0] = sx((c.g[S5][0] as u32) << 6);
-                if !skip {
-                    c.cycles += 7;
-                    c.g[A0][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x7c)).lw(c);
-                    c.g[A1][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x84)).lw(c);
-                    c.g[S5][0] = sx((c.g[S5][0] as u32).wrapping_add(1));
-                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[S4][0] as u32));
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                    c.g[S4][0] = sx((c.g[S4][0] as u32).wrapping_add(0xd0));
-                    INTERSECT_INFO_MUL_MATRIX.call(c, 0x0035_91ec)?;
-                }
-                c.cycles += 5;
-                c.g[V0][0] = Addr(c.g[S3][0] as u32).off(4).lw(c);
-                c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(1));
-                c.g[V0][0] = ((c.g[S2][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                let more = c.g[V0][0] != 0;
-                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x10));
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0035_91c0);
-                }
-            }
-        }
-        c.cycles += 1;
-        frame.restore(c, S0, 0x60);
-        anim_combo_v52_epilogue(c, &frame);
-        Ok(())
-    })
-}
-
-/// The shared epilogue of [`anim_combo_v52`].
-pub(crate) fn anim_combo_v52_epilogue(c: &mut Cpu, frame: &Frame) {
-    c.cycles += 8;
-    frame.restore(c, S1, 0x50);
-    frame.restore(c, S2, 0x40);
-    frame.restore(c, S3, 0x30);
-    frame.restore(c, S4, 0x20);
-    frame.restore(c, S5, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
 }
 
 /// `void AnimCombo_SnapshotMatrices(AnimCombo *this)` (0x359030): copy each
@@ -1148,117 +1015,6 @@ pub fn railman_ctor_2(c: &mut Cpu) {
     })
 }
 
-/// `void AnimCombo_v52(cAnimCombo* self)`: update the underlying animation
-/// object and, when the combo is playing, multiply every part's matrix with
-/// the animation's transform.
-pub fn anim_combo_v52_2(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_359204: {
-            c.cycles += 14;
-            c.g[SP][0] = sub(c.g[SP][0], 0x70);
-            c.sq(16, p_6(c.g[SP][0] as u32, 0x60));
-            c.g[S0][0] = c.g[A0][0];
-            c.sq(17, p_6(c.g[SP][0] as u32, 0x50));
-            c.sq(18, p_6(c.g[SP][0] as u32, 0x40));
-            c.sq(19, p_6(c.g[SP][0] as u32, 0x30));
-            c.sq(20, p_6(c.g[SP][0] as u32, 0x20));
-            c.sq(21, p_6(c.g[SP][0] as u32, 0x10));
-            c.sd(p_6(c.g[SP][0] as u32, 0), c.g[RA][0]);
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x34));
-            call_ptr(c, 0x0034_e348, 0x0035_916c)?;
-            c.g[V0][0] = lw(c, p_6(c.g[S0][0] as u32, anim_combo::ANIM));
-            if c.g[V0][0] == 0 {
-                c.lq(16, p_6(c.g[SP][0] as u32, 0x60));
-                break 'b_359204;
-            }
-            'b_3591a0: {
-                c.cycles += 3;
-                c.g[V0][0] = c.lb(p_6(c.g[S0][0] as u32, anim_combo::PART_A));
-                if c.g[V0][0] != 0 {
-                    c.g[V1][0] = lw(c, p_6(c.g[S0][0] as u32, anim_combo::MODEL));
-                    break 'b_3591a0;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = c.lb(p_6(c.g[S0][0] as u32, anim_combo::PART_C));
-                if c.g[V0][0] == 0 {
-                    c.lq(16, p_6(c.g[SP][0] as u32, 0x60));
-                    break 'b_359204;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = c.lb(p_6(c.g[S0][0] as u32, anim_combo::PART_B));
-                if c.g[V0][0] == 0 {
-                    c.lq(16, p_6(c.g[SP][0] as u32, 0x60));
-                    break 'b_359204;
-                }
-                c.cycles += 1;
-                c.g[V1][0] = lw(c, p_6(c.g[S0][0] as u32, anim_combo::MODEL));
-                break 'b_3591a0;
-            }
-            'b_359200: {
-                c.cycles += 6;
-                c.g[S5][0] = 0;
-                c.g[S2][0] = 0;
-                c.g[S3][0] = lw(c, p_6(c.g[V1][0] as u32, 0x80));
-                c.g[V0][0] = lw(c, p_6(c.g[S3][0] as u32, 4));
-                let none = (c.g[V0][0] as i64) <= 0;
-                c.g[S1][0] = lw(c, p_6(c.g[S3][0] as u32, 8));
-                if none {
-                    break 'b_359200;
-                }
-                c.cycles += 2;
-                c.g[S4][0] = 0;
-                loop {
-                    'b_3591ec: {
-                        c.cycles += 4;
-                        c.g[V0][0] = lw(c, p_6(c.g[S1][0] as u32, 8));
-                        c.g[V1][0] = lw(c, p_6(c.g[V0][0] as u32, 0x1c));
-                        let empty = c.g[V1][0] == 0;
-                        c.g[V0][0] = sx((c.g[S5][0] as u32) << 6);
-                        if empty {
-                            break 'b_3591ec;
-                        }
-                        c.cycles += 7;
-                        c.g[A0][0] = lw(c, p_6(c.g[S0][0] as u32, anim_combo::ANIM));
-                        c.g[A1][0] = lw(c, p_6(c.g[S0][0] as u32, anim_combo::MATRICES));
-                        c.g[S5][0] = sx((c.g[S5][0] as u32).wrapping_add(1));
-                        c.g[A0][0] = addu(c.g[A0][0], c.g[S4][0]);
-                        c.g[A1][0] = addu(c.g[A1][0], c.g[V0][0]);
-                        c.g[S4][0] = sx((c.g[S4][0] as u32).wrapping_add(0xd0));
-                        call_ptr(c, 0x0035_1948, 0x0035_91ec)?;
-                        break 'b_3591ec;
-                    }
-                    c.cycles += 5;
-                    c.g[V0][0] = lw(c, p_6(c.g[S3][0] as u32, 4));
-                    c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(1));
-                    c.g[V0][0] = ((c.g[S2][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                    let more = c.g[V0][0] != 0;
-                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x10));
-                    if !more {
-                        break 'b_359200;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0035_91c0);
-                    }
-                }
-            }
-            c.cycles += 1;
-            c.lq(16, p_6(c.g[SP][0] as u32, 0x60));
-            break 'b_359204;
-        }
-        c.cycles += 8;
-        c.lq(17, p_6(c.g[SP][0] as u32, 0x50));
-        c.lq(18, p_6(c.g[SP][0] as u32, 0x40));
-        c.lq(19, p_6(c.g[SP][0] as u32, 0x30));
-        c.lq(20, p_6(c.g[SP][0] as u32, 0x20));
-        c.lq(21, p_6(c.g[SP][0] as u32, 0x10));
-        c.g[RA][0] = c.ld(p_6(c.g[SP][0] as u32, 0));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x70));
-        c.pc = t;
-        Ok(())
-    });
-}
-
 /// `void func_00358998(void* railman, int idx)` (0x358998): enable rail
 /// `idx`: fetch its part from the world, disable each collider node's box
 /// (inserted into the spatial hash), then mark the reference unused
@@ -1561,33 +1317,6 @@ pub fn multi_particle_emit_at_instances(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     });
-}
-
-/// `SyncProcess::~SyncProcess()` (0x354920): installs the `SyncProcess`
-/// vtable (0x491e00 at +0xc) and runs the `TypedProcess` destructor (which
-/// returns `this`, or frees it when the delete flag in a1 is set).
-pub fn sync_process_dtor(c: &mut Cpu) {
-    const SYNC_PROCESS_VTABLE: u32 = 0x0049_1e00;
-    const PROCESS_VTABLE: u32 = 0xc;
-    const TYPED_PROCESS_DTOR: Callee = Callee {
-        addr: 0x0035_4808,
-        f: ee::s11::TypedProcess_dtor,
-    };
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[V1][0] = c.g[A0][0];
-        c.g[V0][0] = sx(SYNC_PROCESS_VTABLE);
-        c.sw(
-            (c.g[V1][0] as u32).wrapping_add(PROCESS_VTABLE),
-            sx(SYNC_PROCESS_VTABLE),
-        );
-        TYPED_PROCESS_DTOR.call(c, 0x0035_493c)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 pub(crate) const MP_TEMPLATE: u32 = 0x8;
@@ -3419,9 +3148,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as base;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_5 as be_library_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::diff;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::globals_12 as globals_3;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::pool_allocator_4 as pool_allocator;
 
@@ -3822,52 +3548,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn anim_combo_v52_matches() {
-        diff(
-            ee::s11::f_00359140__generated,
-            anim_combo_v52_2,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x35_9140, 0);
-                globals_3(c);
-                let anim = DATA + 0x400;
-                c.g[A0][0] = sx(DATA);
-                // The animation object: no flags (early exit of AnimObject_v52).
-                w(c, anim + 0x48, 0);
-                w(c, DATA + 0x34, anim);
-                w(
-                    c,
-                    DATA + anim_combo::ANIM,
-                    if seed % 5 == 0 { 0 } else { DATA + 0x4000 },
-                );
-                c.bus.write8(DATA + anim_combo::PART_A, (seed % 2) as u8);
-                c.bus
-                    .write8(DATA + anim_combo::PART_B, ((seed >> 1) % 2) as u8);
-                c.bus
-                    .write8(DATA + anim_combo::PART_C, ((seed >> 2) % 2) as u8);
-                w(c, DATA + anim_combo::MODEL, DATA + 0x6000);
-                w(c, DATA + anim_combo::MATRICES, DATA + 0x5000);
-                // The animation controller's part list.
-                let ctrl = DATA + 0x6000;
-                let count = (seed % 4) as u32;
-                w(c, ctrl + 0x80, DATA + 0x7000);
-                w(c, DATA + 0x7004, count);
-                w(c, DATA + 0x7008, DATA + 0x7100);
-                for i in 0..count {
-                    let part = DATA + 0x7100 + 0x10 * i;
-                    let obj = DATA + 0x7200 + 0x40 * i;
-                    w(c, part + 8, obj);
-                    w(c, obj + 0x1c, if seed % 3 == 0 { 0 } else { r.next_u32() });
-                }
-                for i in 0..8 {
-                    w(c, DATA + 0x4000 + 4 * i, r.next_u32());
-                    w(c, DATA + 0x5000 + 4 * i, r.next_u32());
-                }
-            },
-        );
-    }
-
     pub(crate) const RAIL_MAN: u32 = DATA + 0x1_0000;
 
     pub(crate) const RAIL_REF: u32 = DATA + 0x1_1000;
@@ -3972,26 +3652,6 @@ pub(crate) mod tests {
                         [r.f32(500.0), r.f32(500.0), r.f32(500.0), r.f32(1.0)],
                     );
                 }
-            },
-        );
-    }
-
-    /// `SyncProcess_dtor` with the real `TypedProcess`/`GameProcess`
-    /// destructors on a heap-allocated process (objnode's fixture: linked or
-    /// not, delete flag clear or set).
-    #[test]
-    fn sync_process_dtor_matches() {
-        use crate::game::object::objnode::tests::oc286_heap_process;
-        check(
-            ee::s11::f_00354920__generated,
-            sync_process_dtor,
-            80,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x35_4920, 0);
-                let this = oc286_heap_process(c, &mut r, seed);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx((seed & 3) as u32);
-                c.pc = 0x0035_4920;
             },
         );
     }

@@ -336,7 +336,12 @@ pub async fn vsync_thread(cx: &mut Ctx, this: u32) {
         if c.lw(this + SHUTDOWN) != 0 {
             return;
         }
-        let _ = gcall(c, APP_VSYNC_CALLBACK, [this]);
+        let result = gcall(c, APP_VSYNC_CALLBACK, [this]);
+        if result.is_err() {
+            let pc = c.pc;
+            (c.hooks.fatal)(c, pc, "VSync application callback unwound");
+            return;
+        }
     }
 }
 

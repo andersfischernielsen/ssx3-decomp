@@ -33,6 +33,8 @@ pub struct Handler {
     pub cause: u32,
     pub address: u32,
     pub arg: u32,
+    /// Global base of the registering job, for calls into legacy code.
+    pub gp: u64,
 }
 
 pub struct Kernel {
@@ -172,12 +174,14 @@ pub fn add_handler_hook(c: &mut Cpu, dmac: bool, cause: u32, entry: u32, arg: u3
         crate::machine::fatal(c, pc, &msg);
         return -1;
     }
+    let gp = c.g[28][0];
     let k = &mut m!(c).kernel;
     let h = Handler {
         id: k.next_handler,
         cause,
         address: entry,
         arg,
+        gp,
     };
     k.next_handler += 1;
     if dmac {
@@ -284,6 +288,10 @@ fn ret(c: &mut Cpu, v: i64) {
 /// Run the native handler of `address` as an interrupt would: on the kernel stack, interrupts
 /// off, the interrupted registers saved and restored. Returns the handler's `v0`.
 pub fn run_handler(c: &mut Cpu, address: u32, cause: u32, arg: u32) -> u32 {
+    run_handler_with_gp(c, address, cause, arg, c.g[28][0])
+}
+
+fn run_handler_with_gp(c: &mut Cpu, address: u32, cause: u32, arg: u32, gp: u64) -> u32 {
     let Some(native) = native_handler(address) else {
         let msg = format!("interrupt handler {address:#010x} has no native version");
         let pc = c.pc;
@@ -295,6 +303,7 @@ pub fn run_handler(c: &mut Cpu, address: u32, cause: u32, arg: u32) -> u32 {
     m!(c).kernel.in_handler = true;
     let status = c.cop0[12];
     c.cop0[12] = (status & !0x10001) | 2;
+    c.g[28][0] = gp;
     c.g[29][0] = sx(KERNEL_STACK_TOP - if nested { 0x4000 } else { 0 });
     c.g[31][0] = sx(HANDLER_RETURN);
     c.depth = 0;
@@ -363,7 +372,7 @@ pub fn service(c: &mut Cpu) {
                     .copied()
                     .collect();
                 for h in hs {
-                    if (run_handler(c, h.address, chn, h.arg) as i32) < 0 {
+                    if (run_handler_with_gp(c, h.address, chn, h.arg, h.gp) as i32) < 0 {
                         break;
                     }
                 }
@@ -381,7 +390,7 @@ pub fn service(c: &mut Cpu) {
                     .copied()
                     .collect();
                 for h in hs {
-                    if (run_handler(c, h.address, cause, h.arg) as i32) < 0 {
+                    if (run_handler_with_gp(c, h.address, cause, h.arg, h.gp) as i32) < 0 {
                         break;
                     }
                 }
@@ -692,6 +701,63 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                 syscall_name(n)
             );
             ret(c, 0)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ssx3_ee_rt::exec::Executor;
+
+    const ENTRY: u32 = 0x0000_7100;
+    const APP: u32 = 0x0010_0000;
+    const EXEC: u32 = 0x0011_0000;
+    const HEAP_POINTER: u32 = 0x0012_0000;
+
+    fn signal_frame(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
+        let app = c.bus.read32((c.g[28][0] as u32).wrapping_add(0x2a74));
+        let exec = c.bus.read32(app + 8);
+        if c.bus.read32(exec + 0x4038) == 0 {
+            let count = c.bus.read32(exec + 0x18);
+            c.bus.write32(exec + 0x18, count + 1);
+        }
+        c.g[28][0] = 0xdead_beef;
+        0
+    }
+
+    #[test]
+    fn registered_interrupts_keep_the_jobs_global_base_after_it_is_swapped_out() {
+        register_native_handler(ENTRY, signal_frame);
+        for gp in [0x004a_30f0, 0x004b_30f0] {
+            for dmac in [false, true] {
+                let mut c = crate::new_cpu();
+                c.bus.write32(gp + 0x2a74, APP);
+                c.bus.write32(APP + 8, EXEC);
+                // With idle GP=0 the legacy lookup reads the heap pointer at RAM+8,
+                // whose unrelated nonzero word suppresses the real frame signal.
+                c.bus.write32(8, HEAP_POINTER);
+                c.bus.write32(HEAP_POINTER + 0x4038, 1);
+                let mut jobs = Executor::new();
+                jobs.spawn(&mut c, 1, None, |mut cx| async move {
+                    let c = cx.cpu();
+                    c.g[28][0] = sx(gp);
+                    assert!(add_handler_hook(c, dmac, 3, ENTRY, 0) > 0);
+                });
+                assert_eq!(c.g[28][0], 0, "the job's registers are swapped out");
+                c.cop0[12] = 0x10001;
+                irq_enable_hook(&mut c, dmac, 3, true);
+                if dmac {
+                    m!(&mut c).hw.d_stat |= 1 << 3;
+                } else {
+                    m!(&mut c).hw.i_stat |= 1 << 3;
+                }
+                service(&mut c);
+                assert_eq!(c.bus.read32(EXEC + 0x18), 1, "gp {gp:#x}, dmac {dmac}");
+                assert_eq!(c.g[28][0], 0, "restore the idle host, not the handler");
+                assert_eq!(c.cop0[12], 0x10001);
+                assert!(m!(&mut c).kernel.halted.is_none());
+            }
         }
     }
 }

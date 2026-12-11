@@ -29,11 +29,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003a_6740, world_dtor, "World_dtor"),
     (0x003a_67e0, world_on_game_enter, "World_OnGameEnter"),
     (
-        0x003a_6b78,
-        world_get_object_script_func,
-        "World_GetObjectScriptFunc",
-    ),
-    (
         0x003a_6cc8,
         world_get_object_section_data,
         "World_GetObjectSectionData",
@@ -44,11 +39,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "World_GetSphereTreeAt",
     ),
     (0x003a_6d00, world_get_table_entry, "World_GetTableEntry"),
-    (
-        0x003a_6d18,
-        world_get_section_script_func,
-        "World_GetSectionScriptFunc",
-    ),
     (
         0x003a_6c68,
         world_get_section_mission_count,
@@ -106,8 +96,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::WSCRIPT_CACHE_CTOR;
 
-    pub(crate) use crate::game::object::debouncenode::callee::GET_OBJECT_SLOT;
-
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::WORLD_RESET_SECTIONS;
 }
 
@@ -119,30 +107,6 @@ pub(crate) mod table_callee {
     pub(crate) use crate::game::fe::festaterewards::table_callee::BXSTRING_DTOR;
 
     pub(crate) use crate::game::fe::festaterewards::table_callee::SECTION_TABLE_CTOR;
-}
-
-/// `int World_GetObjectScriptFunc(WScriptCache* cache, WorldObj* obj,
-/// int flag)` (0x3a6b78): the object's script slot — the script table is at
-/// `*(*(cache + 4) + 4)`, records are 12 bytes (`(unsigned char)
-/// *(obj + 0x78)` indexes them), and the returned value is
-/// `tWScriptCache_GetObjectSlot(table + id * 12, obj, flag)`.
-pub fn world_get_object_script_func(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x10);
-        c.g[A3][0] = 0xc;
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(abi::arg(c, 1)).off(0x78).lbu(c);
-        c.g[V1][0] = Addr(abi::arg(c, 0)).off(4).lw(c);
-        // v0 = id * 12 (record stride), in the delay slot.
-        c.mult(0, 2, 2, 7);
-        c.g[A0][0] = Addr(c.g[V1][0] as u32).off(4).lw(c);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        callee::GET_OBJECT_SLOT.call(c, 0x003a_6b9c)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `SphereTree* World_GetSphereTreeAt(World* w, int index)` (0x3a6ce8): the
@@ -374,41 +338,6 @@ pub fn world_ctor(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // World_GetSectionScriptFunc (0x3a6d18)
 // ---------------------------------------------------------------------------
-
-/// World: the section script-cache table (`{?, caches}`), 12-byte caches.
-pub(crate) const WSSF_SCRIPT_TABLE: u32 = 0x4;
-
-pub(crate) const WSSF_TABLE_CACHES: u32 = 0x4;
-
-pub(crate) const WSSF_CACHE_SIZE: u32 = 0xc;
-
-/// `ScriptFunc* World_GetSectionScriptFunc(World* self, int* handle)`
-/// (0x3a6d18): the handle's low byte selects a section's script cache, the
-/// rest the entry; returns `tWScriptCache_GetTableEntry(cache, handle >> 8)`.
-pub fn world_get_section_script_func(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x10);
-        c.g[V1][0] = WSSF_CACHE_SIZE as u64;
-        frame.save_ra(c, 0);
-        let handle = Addr(r32(c, A1)).lw(c) as u32;
-        let table = Addr(r32(c, A0)).off(WSSF_SCRIPT_TABLE).lw(c);
-        c.g[A2][0] = table;
-        let offset = abi::mult(c, handle & 0xff, WSSF_CACHE_SIZE);
-        let caches = Addr(table as u32).off(WSSF_TABLE_CACHES).lw(c);
-        c.g[V0][0] = caches;
-        c.g[A1][0] = sx(handle >> 8);
-        c.g[A0][0] = sx((caches as u32).wrapping_add(offset));
-        Callee {
-            addr: 0x003a_dc50,
-            f: ee::s13::f_003adc50,
-        }
-        .call(c, 0x003a_6d44)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `tWScriptCache_GetMissions` (0x3add70).
 pub(crate) const OC420_GET_MISSIONS: Callee = Callee {
@@ -993,8 +922,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base_4 as alloc_base;
 
     pub(crate) use crate::game::lib::sif::tests::SEEDS as SEEDS_3;
-    pub(crate) use crate::game::object::debouncenode::tests::base;
-    pub(crate) use crate::game::object::debouncenode::tests::SEEDS;
+
     pub(crate) use crate::game::sound::bankmanager::tests::mixed;
     pub(crate) use crate::game::sound::bankmanager::tests::rng;
     pub(crate) use crate::game::sound::bankmanager::tests::SEEDS as SEEDS_2;
@@ -1004,71 +932,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::wscript::wscriptman::tests::w;
 
     use ssx3_ee as ee;
-
-    /// `wscript` fixture addresses.
-    pub(crate) const WORLD: u32 = DATA + 0x200;
-
-    pub(crate) const TABLE: u32 = DATA + 0x300;
-
-    pub(crate) const SLOT1: u32 = DATA + 0x400;
-
-    pub(crate) const SLOT2: u32 = DATA + 0x440;
-
-    pub(crate) const BASE: u32 = DATA + 0x600;
-
-    /// `*(man + 0x28c) -> cache -> +4 -> world -> +4 -> table`, with the
-    /// object's 12-byte table record's type halfword.
-    pub(crate) fn put_script_cache(c: &mut Cpu, man: u32, cache: u32, obj: u32, id: u8, kind: u16) {
-        c.bus.write32(man + 0x28c, cache);
-        c.bus.write32(cache + 4, WORLD);
-        c.bus.write32(WORLD + 4, TABLE);
-        c.bus.write8(obj + 0x78, id);
-        c.bus.write16(TABLE + 12 * id as u32, kind);
-    }
-
-    /// `tWScriptCache_GetObjectSlot` fixture: `obj + 0x88 -> +8` indexes
-    /// `BASE + 4 * flag`, through `slot + 8 -> +0x1c -> BASE`.
-    pub(crate) fn put_object_slots(c: &mut Cpu, obj: u32, slot: u32, word1: u32, word3: u32) {
-        c.bus.write32(obj + 0x88, SLOT1);
-        c.bus.write32(SLOT1 + 8, 0);
-        c.bus.write32(slot + 8, SLOT2);
-        c.bus.write32(SLOT2 + 0x1c, BASE);
-        c.bus.write32(BASE + 4, word1);
-        c.bus.write32(BASE + 12, word3);
-    }
-
-    #[test]
-    fn world_get_object_script_func_matches() {
-        check(
-            ee::s13::f_003a6b78__generated,
-            world_get_object_script_func,
-            SEEDS,
-            &|c, seed| {
-                let _r = base(c, seed, 0x3a6b);
-                let (cache, obj) = (DATA, DATA + 0x140);
-                let id = (seed % 3) as u8;
-                put_script_cache(c, DATA + 0x700, cache, obj, id, 3);
-                let slot = TABLE + 12 * id as u32;
-                match seed % 4 {
-                    0 => c.bus.write32(obj + 0x88, 0),
-                    1 => {
-                        c.bus.write32(obj + 0x88, SLOT1);
-                        c.bus.write32(SLOT1 + 8, 0);
-                    }
-                    2 => {
-                        c.bus.write32(obj + 0x88, SLOT1);
-                        c.bus.write32(SLOT1 + 8, 0xffff_ffff);
-                        c.bus.write32(slot + 8, SLOT2);
-                        c.bus.write32(SLOT2 + 0x1c, BASE);
-                    }
-                    _ => put_object_slots(c, obj, slot, 0x1234, 0x4321),
-                }
-                c.g[A0][0] = sx(cache);
-                c.g[A1][0] = sx(obj);
-                c.g[A2][0] = if seed % 2 == 0 { 1 } else { 3 };
-            },
-        );
-    }
 
     #[test]
     fn world_get_sphere_tree_at_matches() {
@@ -1197,52 +1060,6 @@ pub(crate) mod tests {
             &|c, seed| {
                 alloc_base(c, seed, 0x3a66, 5);
                 c.g[A0][0] = DATA as u64;
-            },
-        );
-    }
-
-    use crate::difftest::fill;
-
-    /// `World_GetSectionScriptFunc`: handles over 4 sections' caches (type 3
-    /// with a function table, or another type: null) and 8 entries; the real
-    /// tWScriptCache_GetTableEntry.
-    #[test]
-    fn world_get_section_script_func_matches() {
-        use crate::difftest::check;
-        const WORLD: u32 = DATA + 0x100;
-        const HANDLE: u32 = DATA + 0x200;
-        const TABLE: u32 = DATA + 0x300;
-        const CACHES: u32 = DATA + 0x400;
-        const HEADER: u32 = DATA + 0x600;
-        const FUNCS: u32 = DATA + 0x800;
-        check(
-            ee::s13::f_003a6d18__generated,
-            world_get_section_script_func,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a_6d18, 0);
-                c.pc = 0x003a_6d18;
-                c.bus.write32(WORLD + WSSF_SCRIPT_TABLE, TABLE);
-                c.bus.write32(TABLE + WSSF_TABLE_CACHES, CACHES);
-                for i in 0..4 {
-                    let cache = CACHES + WSSF_CACHE_SIZE * i;
-                    fill(c, &mut r, cache, 3);
-                    c.bus.write16(
-                        cache,
-                        if (seed + i) % 3 == 0 {
-                            r.next_u32() as u16
-                        } else {
-                            3
-                        },
-                    );
-                    c.bus.write32(cache + 8, HEADER);
-                }
-                c.bus.write32(HEADER + 0x3c, FUNCS);
-                fill(c, &mut r, FUNCS, 8);
-                let handle = (seed % 4) | (seed / 4 % 8) << 8;
-                c.bus.write32(HANDLE, handle);
-                c.g[A0][0] = sx(WORLD);
-                c.g[A1][0] = sx(HANDLE);
             },
         );
     }

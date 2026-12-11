@@ -227,12 +227,19 @@ impl VSlot {
 /// The return address the guest sees for calls made by typed job code (`gcall`).
 pub const JOB_RA: u32 = 0x0010_0004;
 
-/// Call the guest function at `f` with the word arguments `a` (the argument registers it does
-/// not take are zeroed, so nothing stale reaches it); its `v0`.
+/// Call `f` with up to eight word arguments in a0..a3, then t0..t3; its `v0`.
+/// Unspecified a0..a3 are zeroed. Unspecified t0..t3 retain explicitly prepared ABI arguments.
 pub fn gcall(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>) -> Result<u32, Unwound> {
     let a = a.as_ref();
+    assert!(
+        a.len() <= 8,
+        "gcall accepts at most eight register arguments"
+    );
     for i in 0..4 {
         c.g[A0 + i][0] = sx(a.get(i).copied().unwrap_or(0));
+    }
+    for (i, v) in a.iter().copied().enumerate().skip(4) {
+        c.g[T0 + i - 4][0] = sx(v);
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0] as u32)
@@ -248,4 +255,87 @@ pub fn gvcall(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a: &[u32]) -> Result
     let mut args = vec![obj.wrapping_add(delta)];
     args.extend_from_slice(a);
     gcall(c, f, args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TARGET: u32 = 0x4000;
+    const LOG: u32 = 0x8000;
+
+    fn record_args(c: &mut Cpu, target: u32) {
+        assert_eq!(target, TARGET);
+        for (i, r) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            c.bus.write64(LOG + 8 * i as u32, c.g[r][0]);
+        }
+        c.g[V0][0] = 17;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn machine() -> Box<Cpu> {
+        let mut c = Cpu::detached();
+        c.hooks.miss = record_args;
+        c
+    }
+
+    #[test]
+    fn gcall_passes_all_eight_register_arguments() {
+        let mut c = machine();
+        let args = [1, 2, 3, 4, 0x8000_0005, 6, 7, 0xffff_ffff];
+        assert_eq!(gcall(&mut c, TARGET, args).unwrap(), 17);
+        for (i, v) in args.into_iter().enumerate() {
+            assert_eq!(c.bus.read64(LOG + 8 * i as u32), sx(v));
+        }
+    }
+
+    #[test]
+    fn gcall_preserves_manually_prepared_extended_arguments() {
+        let mut c = machine();
+        for (i, r) in [T0, T1, T2, T3].into_iter().enumerate() {
+            c.g[r][0] = 0x1234_5678_0000_0000 + i as u64;
+        }
+        gcall(&mut c, TARGET, [9]).unwrap();
+        for i in 1..4 {
+            assert_eq!(c.bus.read64(LOG + 8 * i), 0);
+        }
+        for i in 0..4 {
+            assert_eq!(
+                c.bus.read64(LOG + 8 * (i + 4)),
+                0x1234_5678_0000_0000 + i as u64
+            );
+        }
+    }
+
+    #[test]
+    fn gvcall_passes_extended_arguments_after_adjusting_this() {
+        let mut c = machine();
+        let (obj, vt) = (0x9000, 0xa000);
+        c.sw(obj + 4, vt as u64);
+        c.sh(vt + 16, (-8i16) as u64);
+        c.sw(vt + 20, TARGET as u64);
+        gvcall(&mut c, obj, 4, 2, &[1, 2, 3, 4, 5, 6, 7]).unwrap();
+        assert_eq!(c.bus.read64(LOG), sx(obj - 8));
+        for i in 1..8 {
+            assert_eq!(c.bus.read64(LOG + 8 * i), i as u64);
+        }
+    }
+
+    #[test]
+    fn gcall_propagates_extended_callee_unwind() {
+        let mut c = machine();
+        c.hooks.miss = |c, target| {
+            record_args(c, target);
+            c.pc = 0xdead_0000;
+        };
+        assert!(gcall(&mut c, TARGET, [1, 2, 3, 4, 5]).is_err());
+        assert_eq!(c.bus.read64(LOG + 32), 5);
+        assert_eq!(c.pc, 0xdead_0000);
+    }
+
+    #[test]
+    #[should_panic(expected = "gcall accepts at most eight register arguments")]
+    fn gcall_rejects_arguments_without_a_register() {
+        gcall(&mut machine(), TARGET, [0; 9]).unwrap();
+    }
 }

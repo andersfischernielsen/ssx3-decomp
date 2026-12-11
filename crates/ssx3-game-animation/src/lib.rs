@@ -16,6 +16,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod animmodel;
 pub mod animsequencer;
+pub mod bone_matrix;
 pub mod gameanimmap;
 pub mod mdfarchive;
 pub mod rideranim;
@@ -26,6 +27,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         animmodel::TYPED,
         animsequencer::TYPED,
+        bone_matrix::TYPED,
         gameanimmap::TYPED,
         mdfarchive::TYPED,
         rideranim::TYPED,

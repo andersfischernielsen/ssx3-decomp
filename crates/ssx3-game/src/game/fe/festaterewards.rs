@@ -635,11 +635,6 @@ pub(crate) mod callee {
         f: ee::s04::MessageCenter_PostMessage,
     };
 
-    pub const TEXFLIP_SET_FRAME: Callee = Callee {
-        addr: 0x0035_f378,
-        f: ee::s12::TexFlipModifier_SetFrame,
-    };
-
     pub const VFX_PLANTS_GET_SWAY_MATRIX: Callee = Callee {
         addr: 0x0038_f2a8,
         f: ee::s12::VfxPlants_GetSwayMatrix,

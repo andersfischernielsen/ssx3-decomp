@@ -93,16 +93,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0034_4fc0, crowd_man3d_group_save, "CrowdMan3d_GroupSave"),
     (0x0034_4ff8, crowd_man3d_group_load, "CrowdMan3d_GroupLoad"),
     (
-        0x0034_5048,
-        spline_modifier_eval_segment,
-        "SplineModifier_EvalSegment",
-    ),
-    (
-        0x0034_5248,
-        spline_modifier_eval_path_at_distance,
-        "SplineModifier_EvalPathAtDistance",
-    ),
-    (
         0x0034_5430,
         multi_spline_modifier_debug_draw_path,
         "MultiSplineModifier_DebugDrawPath",
@@ -195,11 +185,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::wscript::wscriptman::callee::CROWD_MAN3D_GROUP_CREATE_MESHES_2;
     pub(crate) use crate::game::wscript::wscriptman::callee::CROWD_MAN3D_GROUP_FREE_MESHES;
 
-    pub const GET_OBJECT_SLOT: Callee = Callee {
-        addr: 0x003a_d120,
-        f: ee::s13::f_003ad120,
-    };
-
     pub const GET_PLAYER_INSTANCE: Callee = Callee {
         addr: 0x0014_5970,
         f: ee::s01::f_00145970,
@@ -218,16 +203,6 @@ pub(crate) mod callee {
     pub const GET_TRACK_PEAK: Callee = Callee {
         addr: 0x0014_4c78,
         f: ee::s01::f_00144c78,
-    };
-
-    pub const GET_TRANSFORM_BOUNDS: Callee = Callee {
-        addr: 0x0035_2b88,
-        f: ee::s11::f_00352b88,
-    };
-
-    pub const EVAL_SEGMENT: Callee = Callee {
-        addr: 0x0034_5048,
-        f: ee::s11::f_00345048,
     };
 
     /// `void cTransitionMan_Stop(cTransitionMan*)` (0x2e4578): ends the fade.
@@ -272,289 +247,8 @@ pub(crate) mod table {
 // ---------------------------------------------------------------------------
 // Splines.
 
-/// One `basis * quad` apply of the Bezier evaluation: `lqc2 vf8, from;
-/// lqc2 vf4..7, basis; vmulax/vmadday/vmaddaz/vmaddw; sqc2 vf12, to`.
-#[inline(always)]
-pub(crate) fn basis_apply(c: &mut Cpu, basis: u32, from: u32, to: u32) {
-    c.lqc2(8, from);
-    c.lqc2(4, basis);
-    c.lqc2(5, basis.wrapping_add(0x10));
-    c.lqc2(6, basis.wrapping_add(0x20));
-    c.lqc2(7, basis.wrapping_add(0x30));
-    c.vu0().mula(0b1111, 4, Src::Bc(8, X));
-    c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
-    c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
-    c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
-    c.sqc2(12, to);
-}
-
-/// `void SplineModifier_EvalSegment(sDebCurve* self, float t, sDebVec4* pos,
-/// sDebVec4* vel, sDebVec4* acc)` (0x345048): evaluate the cubic
-/// `u = ((c0*t + c1)*t + c2)*t + c3` (and its first/second derivatives) at
-/// `t - self->t0` and map the Bezier position/velocity/acceleration vectors
-/// through the key's 4x4 basis at `self + 0x10`.
-pub fn spline_modifier_eval_segment(c: &mut Cpu) {
-    c.cycles += 93;
-    let curve = abi::arg(c, 0);
-    let (pos, vel, acc) = (abi::arg(c, 1), abi::arg(c, 2), abi::arg(c, 3));
-    let frame_sp = sp(c).wrapping_sub(0x50);
-    c.lwc1(0, curve.wrapping_add(0x84)); // key start time
-    c.g[SP][0] = sx(frame_sp);
-    c.lwc1(1, curve.wrapping_add(0x50)); // c0
-    c.g[V1][0] = sx(curve.wrapping_add(0x10)); // basis
-    let basis = c.g[V1][0] as u32;
-    c.sub_s(12, 12, 0); // t -= t0
-    c.lwc1(2, curve.wrapping_add(0x54)); // c1
-    c.lwc1(7, curve.wrapping_add(0x58)); // c2
-    c.g[AT][0] = 0x4040_0000; // 3.0
-    c.mtc1(1, 6);
-    c.add_s(8, 2, 2); // 2*c1
-    c.mul_s(0, 1, 12); // c0*t
-    c.lwc1(9, curve.wrapping_add(0x5c)); // c3
-    c.mul_s(5, 12, 6); // 3t
-    c.g[AT][0] = 0x40c0_0000; // 6.0
-    c.mtc1(1, 4);
-    c.g[AT][0] = 0x4000_0000; // 2.0
-    c.mtc1(1, 3);
-    c.add_s(0, 0, 2);
-    c.sw(frame_sp.wrapping_add(0x8), 0);
-    c.mul_s(1, 1, 5); // c0*3t
-    c.swc1(3, frame_sp.wrapping_add(0x4)); // 2.0
-    c.sw(frame_sp.wrapping_add(0xc), 0);
-    c.mul_s(0, 0, 12);
-    c.g[AT][0] = 0x3f80_0000; // 1.0
-    c.mtc1(1, 10);
-    c.add_s(1, 1, 8); // c0*3t + 2c1
-    c.add_s(0, 0, 7); // (c0 t + c1) t + c2
-    c.mul_s(1, 1, 12); // *t
-    c.mul_s(0, 0, 12); // *t
-    c.add_s(1, 1, 7); // du = ((..)*t + c2)
-    c.add_s(0, 0, 9); // u = (..)*t + c3
-    c.mul_s(4, 0, 4); // u*6
-    c.mul_s(2, 0, 0); // u*u
-    c.add_s(5, 0, 0); // 2u
-    c.swc1(4, frame_sp); // acceleration input x = u*6
-                         // acc = basis * (u*6, 2, 0, 0) * du
-    basis_apply(c, basis, frame_sp, frame_sp.wrapping_add(0x30));
-    c.mul_s(3, 2, 0); // u^3
-    c.lq(2, frame_sp.wrapping_add(0x30));
-    c.mul_s(6, 2, 6); // 3u^2
-    c.sq(2, frame_sp.wrapping_add(0x20));
-    c.mfc1(4, 1); // du bits into $a0 (low word of g4)
-    c.lqc2(4, frame_sp.wrapping_add(0x20));
-    c.qmtc2(4, 3); // vf3 = (du, *, *, *)
-    c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-    c.sqc2(5, frame_sp.wrapping_add(0x30));
-    c.lq(2, frame_sp.wrapping_add(0x30));
-    c.sq(2, frame_sp.wrapping_add(0x10));
-    c.sq(2, acc);
-    // pos = basis * (u^3, u^2, u, 1)
-    c.swc1(3, frame_sp.wrapping_add(0x10));
-    c.swc1(2, frame_sp.wrapping_add(0x14));
-    c.swc1(0, frame_sp.wrapping_add(0x18));
-    c.swc1(10, frame_sp.wrapping_add(0x1c));
-    basis_apply(
-        c,
-        basis,
-        frame_sp.wrapping_add(0x10),
-        frame_sp.wrapping_add(0x30),
-    );
-    c.lq(2, frame_sp.wrapping_add(0x30));
-    c.sq(2, frame_sp.wrapping_add(0x20));
-    c.sq(2, pos);
-    // vel = basis * (3u^2, 2u, 1, 0)
-    c.swc1(6, frame_sp.wrapping_add(0x20));
-    c.swc1(5, frame_sp.wrapping_add(0x24));
-    c.swc1(10, frame_sp.wrapping_add(0x28));
-    c.sw(frame_sp.wrapping_add(0x2c), 0);
-    basis_apply(
-        c,
-        basis,
-        frame_sp.wrapping_add(0x20),
-        frame_sp.wrapping_add(0x40),
-    );
-    c.lq(2, frame_sp.wrapping_add(0x40));
-    c.sq(2, vel);
-    c.sq(2, frame_sp.wrapping_add(0x30));
-    let ra = c.g[RA][0] as u32;
-    c.g[SP][0] = sx(frame_sp.wrapping_add(0x50));
-    c.pc = ra;
-}
-
 // Stages of `SplineModifier_EvalPathAtDistance` (the generated dispatcher's
 // block labels; the two loop heads are re-entry points after an unwind).
-pub(crate) const EP_ENTRY: u32 = 0x0034_5248;
-
-pub(crate) const EP_TRUNC_NEG: u32 = 0x0034_5274;
-
-pub(crate) const EP_SUB: u32 = 0x0034_5284;
-
-pub(crate) const EP_BACK_ENTRY: u32 = 0x0034_5294;
-
-pub(crate) const EP_BACK: u32 = 0x0034_5298;
-
-pub(crate) const EP_LT: u32 = 0x0034_52b0;
-
-pub(crate) const EP_BACK_TEST: u32 = 0x0034_52c0;
-
-pub(crate) const EP_NEXT: u32 = 0x0034_52cc;
-
-pub(crate) const EP_FWD_ENTRY: u32 = 0x0034_52d4;
-
-pub(crate) const EP_FWD: u32 = 0x0034_52d8;
-
-pub(crate) const EP_NEXT_TEST: u32 = 0x0034_52f0;
-
-pub(crate) const EP_LE: u32 = 0x0034_52f8;
-
-pub(crate) const EP_EVAL: u32 = 0x0034_530c;
-
-/// `void SplineModifier_EvalPathAtDistance(SplineModifier* self, float t,
-/// sDebVec4* pos, sDebVec4* vel, sDebVec4* acc)` (0x345248): reduce `t`
-/// modulo the key's length, walk the key chain backwards to the segment that
-/// starts at or before `t` (while `t < key->t0`), then forwards over segments
-/// that end before `t`, and evaluate that segment. `self + 4` is the key
-/// index, `self + 8` the current key, `self + 0xc` its length. Dispatcher-
-/// shaped in the original: it is re-entered at the two walk loop heads
-/// (0x345298, 0x3452d8) after an unwind.
-pub fn spline_modifier_eval_path_at_distance(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc = c.pc;
-        loop {
-            match pc {
-                EP_ENTRY => {
-                    c.cycles += 11;
-                    c.g[SP][0] = sx(sp(c).wrapping_sub(0x10));
-                    c.g[T0][0] = abi::arg64(c, 0);
-                    c.sd(sp(c), c.g[RA][0]);
-                    c.lwc1(2, Addr(c.g[T0][0] as u32).off(0xc).0);
-                    c.div_s(0, 12, 2);
-                    c.cvt_w_s(1, 0);
-                    c.cvt_s_w(1, 1);
-                    c.c_lt_s(0, 1);
-                    if c.fcc() {
-                        pc = EP_TRUNC_NEG;
-                    } else {
-                        c.mul_s(1, 1, 2);
-                        pc = EP_SUB;
-                    }
-                }
-                EP_TRUNC_NEG => {
-                    c.cycles += 4;
-                    c.g[AT][0] = 0x3f80_0000;
-                    c.mtc1(1, 0);
-                    c.sub_s(1, 1, 0);
-                    c.mul_s(1, 1, 2);
-                    pc = EP_SUB;
-                }
-                EP_SUB => {
-                    c.cycles += 4;
-                    c.g[V0][0] = Addr(c.g[T0][0] as u32).off(0x8).lw(c);
-                    c.lwc1(0, Addr(c.g[V0][0] as u32).off(0x84).0);
-                    c.sub_s(12, 12, 1); // t -= f * length
-                    pc = EP_LT;
-                }
-                EP_BACK_ENTRY => {
-                    c.cycles += 1;
-                    pc = EP_BACK;
-                }
-                EP_BACK => {
-                    c.cycles += 6;
-                    let self_ = c.g[T0][0] as u32;
-                    c.g[V1][0] = Addr(self_).off(4).lw(c);
-                    c.g[V0][0] = Addr(c.g[V0][0] as u32).off(0x60).lw(c);
-                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(1));
-                    Addr(self_).off(4).sw(c, c.g[V1][0]);
-                    Addr(self_).off(8).sw(c, c.g[V0][0]);
-                    c.lwc1(0, Addr(c.g[V0][0] as u32).off(0x84).0);
-                    pc = EP_LT;
-                }
-                EP_LT => {
-                    c.cycles += 4;
-                    c.c_lt_s(12, 0);
-                    if c.fcc() {
-                        pc = EP_BACK_TEST;
-                    } else {
-                        c.g[V0][0] = Addr(c.g[T0][0] as u32).off(8).lw(c);
-                        pc = EP_NEXT;
-                    }
-                }
-                EP_BACK_TEST => {
-                    c.cycles += 3;
-                    c.g[V0][0] = Addr(c.g[V0][0] as u32).off(0x60).lw(c);
-                    let has_prev = c.g[V0][0] != 0;
-                    c.g[V0][0] = Addr(c.g[T0][0] as u32).off(8).lw(c);
-                    if has_prev {
-                        if crate::events::back_edge_unwinds(c, EP_BACK) {
-                            return Ok(());
-                        }
-                        pc = EP_BACK;
-                    } else {
-                        pc = EP_NEXT;
-                    }
-                }
-                EP_NEXT => {
-                    c.cycles += 2;
-                    let _always = true;
-                    c.g[V0][0] = Addr(c.g[V0][0] as u32).off(0x64).lw(c);
-                    pc = if _always { EP_NEXT_TEST } else { EP_FWD_ENTRY };
-                }
-                EP_FWD_ENTRY => {
-                    c.cycles += 1;
-                    pc = EP_FWD;
-                }
-                EP_FWD => {
-                    c.cycles += 6;
-                    let self_ = c.g[T0][0] as u32;
-                    c.g[V1][0] = Addr(self_).off(4).lw(c);
-                    c.g[A0][0] = Addr(c.g[V0][0] as u32).off(0x64).lw(c);
-                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(1));
-                    Addr(self_).off(4).sw(c, c.g[V1][0]);
-                    Addr(self_).off(8).sw(c, c.g[A0][0]);
-                    c.g[V0][0] = Addr(c.g[A0][0] as u32).off(0x64).lw(c);
-                    pc = EP_NEXT_TEST;
-                }
-                EP_NEXT_TEST => {
-                    c.cycles += 2;
-                    if c.g[V0][0] == 0 {
-                        pc = EP_EVAL;
-                    } else {
-                        pc = EP_LE;
-                    }
-                }
-                EP_LE => {
-                    c.cycles += 5;
-                    c.lwc1(0, Addr(c.g[V0][0] as u32).off(0x84).0);
-                    c.c_le_s(0, 12);
-                    if c.fcc() {
-                        c.g[V0][0] = Addr(c.g[T0][0] as u32).off(8).lw(c);
-                        if crate::events::back_edge_unwinds(c, EP_FWD) {
-                            return Ok(());
-                        }
-                        pc = EP_FWD;
-                    } else {
-                        pc = EP_EVAL;
-                    }
-                }
-                EP_EVAL => {
-                    c.cycles += 5;
-                    c.g[RA][0] = sx(0x0034_5314);
-                    c.g[A0][0] = Addr(c.g[T0][0] as u32).off(8).lw(c);
-                    callee::EVAL_SEGMENT.call(c, 0x0034_5314)?;
-                    c.g[RA][0] = c.ld(sp(c));
-                    let ra = c.g[RA][0] as u32;
-                    c.g[SP][0] = sx(sp(c).wrapping_add(0x10));
-                    c.pc = ra;
-                    return Ok(());
-                }
-                other => {
-                    c.jump_out(other, EP_ENTRY, 0x0034_5320);
-                    return Ok(());
-                }
-            }
-        }
-    })
-}
 
 /// The board-wake effect world (`D_004A5B80`, `gp+0x2a90`).
 pub(crate) const BOARD_WAKE_WORLD: i32 = 0x2a90;
@@ -6558,8 +6252,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
 
-    use crate::difftest::put_vec;
-
     use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
@@ -6604,11 +6296,6 @@ pub(crate) mod tests {
 
     pub(crate) const SEEDS: u32 = 250;
 
-    /// A float bit pattern in `[lo, hi)`.
-    pub(crate) fn uf(r: &mut Rng, lo: f32, hi: f32) -> u32 {
-        (lo + (r.next_u32() as f32 / u32::MAX as f32) * (hi - lo)).to_bits()
-    }
-
     pub(crate) fn f(x: f32) -> u32 {
         x.to_bits()
     }
@@ -6619,76 +6306,6 @@ pub(crate) mod tests {
         scramble(c, &mut r);
         c.g[GP][0] = GAME_GP as u64;
         r
-    }
-
-    #[test]
-    fn spline_modifier_eval_segment_matches() {
-        check(
-            ee::s11::f_00345048__generated,
-            spline_modifier_eval_segment,
-            SEEDS,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x3450);
-                let curve = DATA;
-                for i in 0..4u32 {
-                    c.bus.write32(curve + 0x50 + 4 * i, r.edge_f32());
-                }
-                c.bus.write32(curve + 0x84, r.edge_f32());
-                for q in 0..4u32 {
-                    put_vec(
-                        c,
-                        curve + 0x10 + 0x10 * q,
-                        [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()],
-                    );
-                }
-                c.g[A0][0] = sx(curve);
-                c.f[12] = r.edge_f32();
-                c.g[A1][0] = sx(DATA + 0x1000);
-                c.g[A2][0] = sx(DATA + 0x1100);
-                c.g[A3][0] = sx(DATA + 0x1200);
-            },
-        );
-    }
-
-    #[test]
-    fn spline_modifier_eval_path_at_distance_matches() {
-        check(
-            ee::s11::f_00345248__generated,
-            spline_modifier_eval_path_at_distance,
-            SEEDS,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x3452);
-                let node = DATA;
-                let keys = [DATA + 0x1000, DATA + 0x2000, DATA + 0x3000];
-                for (i, &k) in keys.iter().enumerate() {
-                    c.bus.write32(k + 0x84, f(i as f32));
-                    c.bus
-                        .write32(k + 0x60, if i == 0 { 0 } else { keys[i - 1] });
-                    c.bus
-                        .write32(k + 0x64, if i == 2 { 0 } else { keys[i + 1] });
-                    for j in 0..4u32 {
-                        c.bus.write32(k + 0x50 + 4 * j, r.edge_f32());
-                    }
-                    for q in 0..4u32 {
-                        put_vec(
-                            c,
-                            k + 0x10 + 0x10 * q,
-                            [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()],
-                        );
-                    }
-                }
-                let start = (seed % 3) as usize;
-                c.bus.write32(node + 0xc, f(1.0 + (seed % 4) as f32));
-                c.bus.write32(node + 4, start as u32);
-                c.bus.write32(node + 8, keys[start]);
-                c.f[12] = uf(&mut r, -2.0, 4.5);
-                c.g[A0][0] = sx(node);
-                c.g[A1][0] = sx(DATA + 0x5000);
-                c.g[A2][0] = sx(DATA + 0x5100);
-                c.g[A3][0] = sx(DATA + 0x5200);
-                c.pc = EP_ENTRY;
-            },
-        );
     }
 
     // ------------------------------------------ MultiSplineModifier_DebugDrawPath

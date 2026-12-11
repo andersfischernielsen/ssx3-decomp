@@ -34,13 +34,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0031_e1d8, dlheap_large_bin_index, "DLHeap_LargeBinIndex"),
     (0x0031_fbb8, dlheap_usable_size, "DLHeap_UsableSize"),
     (0x0031_ff60, dl_heap_init_arena, "DLHeap_InitArena"),
-    (0x0032_0488, mem_pool8_free, "MEM_Pool8Free"),
-    (0x0032_0498, mem_pool16_free, "MEM_Pool16Free"),
-    (0x0032_04a8, mem_pool32_free, "MEM_Pool32Free"),
-    (0x0032_04b8, mem_pool64_free, "MEM_Pool64Free"),
-    (0x0032_04d0, mem_pool128_free, "MEM_Pool128Free"),
-    (0x0032_04e8, mem_pool256_free, "MEM_Pool256Free"),
-    (0x0032_0500, mem_pool512_free, "MEM_Pool512Free"),
     (
         0x0031_dee0,
         c_csi_cubic_spline_evaluate,
@@ -300,105 +293,10 @@ pub fn dlheap_usable_size(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// `void MEM_Pool8Free(MEM_Pool8 *pool, void *ptr)` (0x320488): push `ptr` on
-/// the pool's free list at +0x800.
-pub fn mem_pool8_free(c: &mut Cpu) {
-    c.cycles += 4;
-    let pool = abi::arg(c, 0);
-    c.g[V0][0] = Addr(pool).off(0x800).lw(c);
-    Addr(c.g[A1][0] as u32).sw(c, c.g[V0][0]);
-    Addr(pool).off(0x800).sw(c, c.g[A1][0]);
-    abi::ret(c);
-}
-
-/// `void MEM_Pool16Free(MEM_Pool16 *pool, void *ptr)` (0x320498): push `ptr`
-/// on the pool's free list at +0x2000.
-pub fn mem_pool16_free(c: &mut Cpu) {
-    c.cycles += 4;
-    let pool = abi::arg(c, 0);
-    c.g[V0][0] = Addr(pool).off(0x2000).lw(c);
-    Addr(c.g[A1][0] as u32).sw(c, c.g[V0][0]);
-    Addr(pool).off(0x2000).sw(c, c.g[A1][0]);
-    abi::ret(c);
-}
-
 // ---------------------------------------------------------------------------
 // Memory-pool free lists: push a block onto the singly linked free list stored
 // at a fixed offset inside the pool's base (the new head is written into the
 // block's `next` word and into the pool head).
-
-/// `void MEM_Pool32Free(void *pool, void *block)` (0x3204a8): push `block` on
-/// the 32-byte pool's free list whose head lives at `pool + 0x6000`.
-pub fn mem_pool32_free(c: &mut Cpu) {
-    c.cycles += 4;
-    let pool = Addr(abi::arg(c, 0));
-    let block = c.g[A1][0];
-    let head = pool.off(0x6000).lw(c);
-    Addr(block as u32).sw(c, head);
-    pool.off(0x6000).sw(c, block);
-    c.g[V0][0] = head;
-    abi::ret(c);
-}
-
-/// `void MEM_Pool64Free(void *pool, void *block)` (0x3204b8): the 64-byte pool
-/// is based at `pool + 0x30000`, head at `+0x2000`.
-pub fn mem_pool64_free(c: &mut Cpu) {
-    c.cycles += 6;
-    let base = sx(abi::arg(c, 0).wrapping_add(0x30000));
-    c.g[V1][0] = 0x30000;
-    c.g[A0][0] = base;
-    let block = c.g[A1][0];
-    let head = Addr(base as u32).off(0x2000).lw(c);
-    Addr(block as u32).sw(c, head);
-    Addr(base as u32).off(0x2000).sw(c, block);
-    c.g[V0][0] = head;
-    abi::ret(c);
-}
-
-/// `void MEM_Pool128Free(void *pool, void *block)` (0x3204d0): 128-byte pool
-/// based at `pool + 0x20000`, head at `+0x5800`.
-pub fn mem_pool128_free(c: &mut Cpu) {
-    c.cycles += 6;
-    let base = sx(abi::arg(c, 0).wrapping_add(0x20000));
-    c.g[V1][0] = 0x20000;
-    c.g[A0][0] = base;
-    let block = c.g[A1][0];
-    let head = Addr(base as u32).off(0x5800).lw(c);
-    Addr(block as u32).sw(c, head);
-    Addr(base as u32).off(0x5800).sw(c, block);
-    c.g[V0][0] = head;
-    abi::ret(c);
-}
-
-/// `void MEM_Pool256Free(void *pool, void *block)` (0x3204e8): 256-byte pool
-/// based at `pool + 0x20000`, head at its very start.
-pub fn mem_pool256_free(c: &mut Cpu) {
-    c.cycles += 6;
-    let base = sx(abi::arg(c, 0).wrapping_add(0x20000));
-    c.g[V1][0] = 0x20000;
-    c.g[A0][0] = base;
-    let block = c.g[A1][0];
-    let head = Addr(base as u32).lw(c);
-    Addr(block as u32).sw(c, head);
-    Addr(base as u32).sw(c, block);
-    c.g[V0][0] = head;
-    abi::ret(c);
-}
-
-/// `void MEM_Pool512Free(void *pool, void *block)` (0x320500): same layout as
-/// the 256-byte pool.
-pub fn mem_pool512_free(c: &mut Cpu) {
-    c.cycles += 6;
-    let base = sx(abi::arg(c, 0).wrapping_add(0x20000));
-    c.g[V1][0] = 0x20000;
-    c.g[A0][0] = base;
-    let block = c.g[A1][0];
-    let head = Addr(base as u32).lw(c);
-    Addr(block as u32).sw(c, head);
-    Addr(base as u32).sw(c, block);
-    c.g[V0][0] = head;
-    abi::ret(c);
-}
 
 /// `DLHeap_InitArena` (0x31FF60): carve a 16-byte aligned block out of an arena
 /// and initialise the heap header in it.
@@ -9839,123 +9737,6 @@ pub(crate) mod tests {
                 for i in 0..16 {
                     c.bus.write32(DATA + 0x100 + i * 4, r.next_u32());
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn mem_pool8_free_matches() {
-        check(ssx3_ee::s10::f_00320488, mem_pool8_free, 100, &|c, seed| {
-            let mut r = Rng(0x201d ^ seed as u64);
-            scramble(c, &mut r);
-            c.g[A0][0] = DATA as u64;
-            c.g[A1][0] = (DATA + 0x100) as u64;
-            c.bus.write32(DATA + 0x800, r.next_u32());
-        });
-    }
-
-    #[test]
-    fn mem_pool16_free_matches() {
-        check(
-            ssx3_ee::s10::f_00320498,
-            mem_pool16_free,
-            100,
-            &|c, seed| {
-                let mut r = Rng(0x201e ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (DATA + 0x100) as u64;
-                c.bus.write32(DATA + 0x2000, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn mem_pool32_free_matches() {
-        check(
-            ssx3_ee::s10::f_003204a8,
-            mem_pool32_free,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x1001 ^ seed as u64);
-                scramble(c, &mut r);
-                let pool = DATA + 0x100;
-                let block = DATA + 0x200;
-                c.g[A0][0] = pool as u64;
-                c.g[A1][0] = (block as u64) | ((r.next_u32() as u64) << 32);
-                c.bus.write32(pool + 0x6000, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn mem_pool64_free_matches() {
-        check(
-            ssx3_ee::s10::f_003204b8,
-            mem_pool64_free,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x1002 ^ seed as u64);
-                scramble(c, &mut r);
-                let pool = DATA + 0x100;
-                let block = DATA + 0x200;
-                c.g[A0][0] = pool as u64;
-                c.g[A1][0] = (block as u64) | ((r.next_u32() as u64) << 32);
-                c.bus.write32(pool + 0x30000 + 0x2000, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn mem_pool128_free_matches() {
-        check(
-            ssx3_ee::s10::f_003204d0,
-            mem_pool128_free,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x1003 ^ seed as u64);
-                scramble(c, &mut r);
-                let pool = DATA + 0x100;
-                let block = DATA + 0x200;
-                c.g[A0][0] = pool as u64;
-                c.g[A1][0] = (block as u64) | ((r.next_u32() as u64) << 32);
-                c.bus.write32(pool + 0x20000 + 0x5800, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn mem_pool256_free_matches() {
-        check(
-            ssx3_ee::s10::f_003204e8,
-            mem_pool256_free,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x1004 ^ seed as u64);
-                scramble(c, &mut r);
-                let pool = DATA + 0x100;
-                let block = DATA + 0x200;
-                c.g[A0][0] = pool as u64;
-                c.g[A1][0] = (block as u64) | ((r.next_u32() as u64) << 32);
-                c.bus.write32(pool + 0x20000, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn mem_pool512_free_matches() {
-        check(
-            ssx3_ee::s10::f_00320500,
-            mem_pool512_free,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x1005 ^ seed as u64);
-                scramble(c, &mut r);
-                let pool = DATA + 0x100;
-                let block = DATA + 0x200;
-                c.g[A0][0] = pool as u64;
-                c.g[A1][0] = (block as u64) | ((r.next_u32() as u64) << 32);
-                c.bus.write32(pool + 0x20000, r.next_u32());
             },
         );
     }

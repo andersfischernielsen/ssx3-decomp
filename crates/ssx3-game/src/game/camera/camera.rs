@@ -52,12 +52,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002e4370,
     };
 
-    /// `SphereTree_ResetTransform` (0x32c540).
-    pub const SPHERE_TREE_RESET_TRANSFORM: Callee = Callee {
-        addr: 0x0032_c540,
-        f: ee::s10::f_0032c540,
-    };
-
     /// `ChaseCameraAlgorithm_ctor` (0x162318).
     pub const CHASE_CAMERA_ALGORITHM_CTOR: Callee = Callee {
         addr: 0x0016_2318,
@@ -2744,10 +2738,6 @@ pub(crate) mod tests {
     // ------------------------------------------------ ChaseCameraAlgorithm_BuildOutputView
 
     // -- 0x001668b8 ChaseCameraAlgorithm_RotateByPitch ------------------------
-
-    pub(crate) fn f(x: f32) -> u32 {
-        x.to_bits()
-    }
 
     // ---------------------------------------------- GameCamera_UpdateStreamView
 

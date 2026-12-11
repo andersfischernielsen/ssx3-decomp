@@ -1,0 +1,3 @@
+callee	name	register	scanner	status	evidence
+0x003e5d30	Debug_Printf	a2	READ	pre-existing-caller-review	Unchanged native memstd.rs:246 passes only channel/text after vsprintf; ealib.rs:1685 and Ghidra confirm variadic spilling. Review the formatted text's argument consumption; outside n10's eight pool functions (their isolated audit is clean).
+0x003e5d30	Debug_Printf	a3	READ	pre-existing-caller-review	Unchanged native memstd.rs:246 passes only channel/text after vsprintf; ealib.rs:1685 and Ghidra confirm variadic spilling. Review the formatted text's argument consumption; outside n10's eight pool functions (their isolated audit is clean).

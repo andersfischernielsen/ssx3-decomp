@@ -85,7 +85,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0039_12a8, vu0_upload_microcode_a, "Vu0_UploadMicrocodeA"),
     (0x0039_1360, vu0_upload_microcode_b, "Vu0_UploadMicrocodeB"),
-    (0x0039_14f8, vu0_read_vi1, "Vu0_ReadVI1"),
     (0x0039_16c0, font_dtor, "Font_dtor"),
     (0x0039_1708, font_load, "Font_Load"),
     (0x0038_ee78, vfx_plants_update, "VfxPlants_Update"),
@@ -100,8 +99,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         vfx_visual_effects_test_render,
         "VfxVisualEffectsTest_Render",
     ),
-    (0x0039_1480, vu0_copy_output_mem, "Vu0_CopyOutputMem"),
-    (0x0039_1418, vu0_load_regs_and_call, "Vu0_LoadRegsAndCall"),
     (
         0x0038_e0a8,
         render2d_transform_point,
@@ -247,19 +244,9 @@ pub(crate) mod callee {
         f: ee::s11::cFlagManager_GroupComputeVerts,
     };
 
-    pub const INTERSECT_INFO_EVALUATE: Callee = Callee {
-        addr: 0x0035_1538,
-        f: ee::s11::IntersectInfo_Evaluate,
-    };
-
     pub const TYPED_PROCESS_SAVE: Callee = Callee {
         addr: 0x0035_4948,
         f: ee::s11::TypedProcess_Save,
-    };
-
-    pub const SYNC_PROCESS_SAVE: Callee = Callee {
-        addr: 0x0035_4980,
-        f: ee::s11::SyncProcess_Save,
     };
 
     pub const MULTI_SPLINE_MODIFIER_DEBUG_DRAW_PATH: Callee = Callee {
@@ -1046,13 +1033,6 @@ pub fn vfx_screen_tint_update(c: &mut Cpu) {
 #[inline(always)]
 pub(crate) fn at(base: u64, off: u32) -> u32 {
     (base as u32).wrapping_add(off)
-}
-
-/// `int Vu0_ReadVI1(void)` (0x3914f8): VU0's VI1 register (`cfc2 $vi1`).
-pub fn vu0_read_vi1(c: &mut Cpu) {
-    c.cycles += 3;
-    c.cfc2(V0, 1);
-    abi::ret(c);
 }
 
 /// `void Font_dtor(Font* f, int flags)` (0x3916c0): free the font and, when
@@ -2275,65 +2255,8 @@ pub fn vfx_visual_effects_test_render(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // 0x00391480 Vu0_CopyOutputMem
 
-/// VU0 data memory (EE address) where the microprograms leave their output.
-pub(crate) const VU0_OUTPUT_MEM: u32 = 0x1100_4200;
-
-/// `void Vu0_CopyOutputMem(int unused, u128* dst)` (0x391480): copy the 100
-/// quadwords of VU0 output memory (`0x11004200`) to `dst`, ten per loop
-/// pass (a0 = source, a1 = destination, a2 = passes left - 1; an event check
-/// at each back edge).
-pub fn vu0_copy_output_mem(c: &mut Cpu) {
-    c.cycles += 4;
-    c.g[A0][0] = VU0_OUTPUT_MEM as u64;
-    c.g[A2][0] = 0x9;
-    loop {
-        c.cycles += 24;
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(1));
-        for k in 0..10u32 {
-            // Alternating v1 / v0, as the original's unrolled body.
-            let reg = if k % 2 == 0 { V1 } else { V0 };
-            c.lq(reg, (c.g[A0][0] as u32).wrapping_add(0x10 * k));
-            if k == 9 {
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0xa0));
-                c.sq(reg, (c.g[A1][0] as u32).wrapping_add(0x90));
-            } else {
-                c.sq(reg, (c.g[A1][0] as u32).wrapping_add(0x10 * k));
-            }
-        }
-        let more = (c.g[A2][0] as i64) >= 0;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0xa0));
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0039_1490);
-        }
-    }
-    c.cycles += 2;
-    ret(c);
-}
-
 // ---------------------------------------------------------------------------
 // Vu0_LoadRegsAndCall (0x391418)
-
-/// `void Vu0_LoadRegsAndCall(void* unused, const Vec4 regs[16])` (0x391418):
-/// loads VF1..VF16 from the 16 quadwords at `regs`, sets VI27 to the
-/// microprogram address 0 and runs the VU0 microprogram there
-/// (`vcallmsr vi27`). Leaves v0 = 0.
-pub fn vu0_load_regs_and_call(c: &mut Cpu) {
-    c.cycles += 25;
-    let regs = r32(c, A1);
-    for vf in 1..=16u32 {
-        c.lqc2(vf as usize, regs.wrapping_add((vf - 1) * 0x10));
-    }
-    // The microprogram address, as VI27 expects it (byte address >> 3).
-    c.g[V0][0] = 0;
-    c.ctc2(V0, 27);
-    c.vu0().vnop();
-    c.vu0().vnop();
-    c.vcallmsr();
-    ret(c);
-}
 
 // ---------------------------------------------------------------------------
 // 2D rendering
@@ -6068,7 +5991,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::globals_4 as globals;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::w as w_3;
 
-    pub(crate) use crate::game::sound::bankmanager::tests::rng;
     pub(crate) use crate::game::sound::bankmanager::tests::SEEDS;
     pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
     pub(crate) use crate::game::wscript::wscriptman::tests::clear_3 as clear;
@@ -6272,20 +6194,6 @@ pub(crate) mod tests {
                 c.bus.write32(g + 0x15b4, r.next_u32());
                 c.bus.write32(g + 0x15b8, r.next_u32());
                 c.bus.write32(g + 0x15bc, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn vu0_read_vi1_matches() {
-        check(
-            ee::s12::f_003914f8__generated,
-            vu0_read_vi1,
-            SEEDS,
-            &|c, seed| {
-                let mut r = rng(0x0039_14f8, seed);
-                scramble(c, &mut r);
-                c.bus.plat.write_ctrl(1, r.next_u32());
             },
         );
     }
@@ -6773,75 +6681,6 @@ pub(crate) mod tests {
                 // Flag on: entry table at gp+0x770 empty (null entry), index 0.
                 c.bus.write32(GAME_GP + 0x770, 0);
                 c.bus.write32(current + 0x4, 0);
-            },
-        );
-    }
-
-    /// Vu0_CopyOutputMem: random VU0 output memory copied to a random
-    /// destination; events off, delivered, or unwind-requesting (ignored at
-    /// the back edges, as in the original) at the loop's back edges.
-    #[test]
-    fn vu0_copy_output_mem_matches() {
-        use crate::difftest::events::schedule;
-        use crate::difftest::{fill, scramble, Rng, DATA};
-        check(
-            ee::s12::f_00391480__generated,
-            vu0_copy_output_mem,
-            120,
-            &|c, seed| {
-                let mut r = Rng(0x0039_1480 ^ (seed as u64) << 8);
-                scramble(c, &mut r);
-                for k in 0..0x190u32 {
-                    c.bus.write32(VU0_OUTPUT_MEM + 4 * k, r.next_u32());
-                }
-                let dst = DATA + 0x1000 + 0x10 * (r.next_u32() % 0x100);
-                fill(c, &mut r, dst, 0x190);
-                c.g[A1][0] = sx(dst);
-                schedule(c, &mut r, seed, 0x0039_1480);
-            },
-        );
-    }
-
-    use crate::difftest::RA as SENTINEL;
-
-    /// A microprogram at VU0 address 0 for `Vu0_LoadRegsAndCall`:
-    /// `vi1 = vi14`, then end. Hand-written microcode has no translation:
-    /// run it with the reference interpreter.
-    pub(crate) fn oc300_put_microprogram_at_0(c: &mut Cpu) {
-        ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-            .hw
-            .vu0
-            .fallback = Some(ssx3_ps2::vu::reference::run_program);
-        let at = 0x1100_0000;
-        c.bus.write32(at, 0x8000_7070); // IADD vi1, vi14, vi0
-        c.bus.write32(at + 4, 0x4000_02ff); // NOP, E
-    }
-
-    /// Loads 16 random quadwords into VF1..VF16 and runs the microprogram
-    /// at address 0.
-    #[test]
-    fn vu0_load_regs_and_call_matches() {
-        check(
-            ee::s12::f_00391418__generated,
-            vu0_load_regs_and_call,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x3914_1800 ^ seed as u64);
-                scramble(c, &mut r);
-                oc300_put_microprogram_at_0(c);
-                c.g[14][0] = r.next_u32() as u64 & 0xffff;
-                c.ctc2(14, 14);
-                let regs = DATA + 0x400 + 0x10 * (r.next_u32() % 16);
-                for q in 0..16u32 {
-                    crate::difftest::put_vec(
-                        c,
-                        regs + 0x10 * q,
-                        [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
-                    );
-                }
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | regs as u64;
-                c.g[RA][0] = SENTINEL as u64;
-                c.pc = 0x0039_1418;
             },
         );
     }

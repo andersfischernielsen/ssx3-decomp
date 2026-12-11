@@ -140,11 +140,6 @@ pub(crate) mod callee {
         f: ee::s11::ModifierBlock_ForwardV42,
     };
 
-    pub const MODIFIER_BLOCK_HANDLE_EVENT: Callee = Callee {
-        addr: 0x0035_2f40,
-        f: ee::s11::ModifierBlock_HandleEvent,
-    };
-
     pub const WSCRIPT_CACHE_SET_DATA: Callee = Callee {
         addr: 0x003a_cc50,
         f: ee::s13::tWScriptCache_SetData,

@@ -29,9 +29,10 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
+pub use ssx3_game_animation::bone_matrix::build_bone_matrix;
+
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0031_0120, build_bone_matrix, "RiderModel_BuildBoneMatrix"),
     (
         0x0031_03f0,
         build_bone_matrices,
@@ -206,136 +207,12 @@ fn add4(a: Vec4, b: Vec4) -> Vec4 {
     }
 }
 
-/// A quaternion as a 3x3 rotation matrix plus the VU0 intermediates.
-struct QuatRows {
-    /// Rows 0..2 (w lanes 0).
-    rows: [Vec4; 3],
-    /// Doubled cross terms `(2yz, 2zx, 2xy)` (vf8.xyz).
-    cross: [VuF32; 3],
-}
-
-/// The game's quaternion → rotation rows (shared VU0 sequence of
-/// `Rider_BuildWorldMatrix` and `RiderModel_BuildBoneMatrix`; row-vector
-/// convention):
-///
-/// ```text
-/// row0 = (1 - 2y² - 2z²,  2xy + 2zw,      2zx - 2yw,     0)
-/// row1 = (2xy - 2zw,      1 - 2z² - 2x²,  2yz + 2xw,     0)
-/// row2 = (2zx + 2yw,      2yz - 2xw,      1 - 2x² - 2y², 0)
-/// ```
-///
-/// Operation order: `d = q + q`, squares `d*q`, w products `d*q.w`, cross
-/// products by OPMULA then `MADD + 0*0`; diagonal `(1 - a) - 1*b` (SUBA,
-/// MSUB), off-diagonals `(0 + c) ± 1*e` (ADDA, MADD/MSUB). Each MADD/MSUB
-/// rounds once.
-fn quat_rows(q: Vec4) -> QuatRows {
-    let (one, zero) = (VuF32::ONE, VuF32::ZERO);
-    let (x2, y2, z2) = (q.x + q.x, q.y + q.y, q.z + q.z);
-    let (sx, sy, sz) = (x2 * q.x, y2 * q.y, z2 * q.z);
-    let (xw, yw, zw) = (x2 * q.w, y2 * q.w, z2 * q.w);
-    let yz = VuF32::madd(y2 * q.z, zero, zero);
-    let zx = VuF32::madd(z2 * q.x, zero, zero);
-    let xy = VuF32::madd(x2 * q.y, zero, zero);
-    QuatRows {
-        rows: [
-            Vec4 {
-                x: VuF32::msub(one - sy, one, sz),
-                y: VuF32::madd(zero + xy, one, zw),
-                z: VuF32::msub(zero + zx, one, yw),
-                w: zero,
-            },
-            Vec4 {
-                x: VuF32::msub(zero + xy, one, zw),
-                y: VuF32::msub(one - sz, one, sx),
-                z: VuF32::madd(zero + yz, one, xw),
-                w: zero,
-            },
-            Vec4 {
-                x: VuF32::madd(zero + zx, one, yw),
-                y: VuF32::msub(zero + yz, one, xw),
-                z: VuF32::msub(one - sx, one, sy),
-                w: zero,
-            },
-        ],
-        cross: [yz, zx, xy],
-    }
-}
-
 /// Read a 4x4 matrix (four quadword rows).
 fn read_mat(c: &mut Cpu, a: Addr) -> [Vec4; 4] {
     std::array::from_fn(|i| a.off(0x10 * i as u32).read_vec4(c))
 }
 
 // ------------------------------------------------------------ replacements
-
-/// `RiderModel_BuildBoneMatrix(model, bone, xform)` (0x310120): build the
-/// bone's local matrix from its transform and the scaled skinning matrix.
-///
-/// ```text
-/// L[bone] = | R(xform.rot) |      S[bone] = | L.row0 * scale.x |
-///           | xform.pos    |                | L.row1 * scale.y |
-///                                           | L.row2 * scale.z |
-///                                           | L.row3 * scale.w |
-/// ```
-///
-/// `R` is [`quat_rows`] of the raw (not renormalised) quaternion; `L`'s
-/// translation row keeps `pos.w`. VU0 macro code, 55 cycles, no calls; the
-/// skinning pass reloads `L` from memory (and re-reads the matrix pointer),
-/// as the original does.
-pub fn build_bone_matrix(c: &mut Cpu) {
-    c.cycles += 55;
-    let model = RiderModel(Addr(abi::arg(c, 0)));
-    let offset = abi::arg(c, 1) << 6;
-    let xform = BoneXform(Addr(abi::arg(c, 2)));
-
-    let local = Addr(ptr(c, model.local_matrices()).0.wrapping_add(offset));
-    let q = xform.rot().read_vec4(c);
-    let pos = xform.pos().read_vec4(c);
-    let r = quat_rows(q);
-    local.off(0x30).write_vec4(c, pos);
-    for (i, row) in r.rows.iter().enumerate() {
-        local.off(0x10 * i as u32).write_vec4(c, *row);
-    }
-
-    // Skinning matrix: each row of L times one lane of the scale.
-    let local = Addr(ptr(c, model.local_matrices()).0.wrapping_add(offset));
-    let skin_base = ptr(c, model.skin_matrices());
-    let skin = skin_base.off(offset);
-    let s = model.scale().read_vec4(c);
-    let l = read_mat(c, local);
-    let scaled = [
-        scale4(l[0], s.x),
-        scale4(l[1], s.y),
-        scale4(l[2], s.z),
-        scale4(l[3], s.w),
-    ];
-    for (i, row) in scaled.iter().enumerate() {
-        skin.off(0x10 * i as u32).write_vec4(c, *row);
-    }
-
-    // Registers and VU0 state as the original leaves them.
-    set_word(c, V0, skin_base.0);
-    set_word(c, V1, local.0);
-    set_word(c, A1, skin.0);
-    vu0_scratch::set_vf(c, 1, 0b1111, s);
-    vu0_scratch::set_vf(c, 3, 0b1111, pos);
-    for i in 0..4 {
-        vu0_scratch::set_vf(c, 4 + i, 0b1111, l[i]);
-        vu0_scratch::set_vf(c, 8 + i, 0b1111, scaled[i]);
-    }
-    vu0_scratch::set_vf(c, 12, 0b1111, r.rows[2]);
-    // The last ADDAs of the row code: x = 0 + zx, y = 0 + yz, z = 0 + zx.
-    let [yz, zx, _] = r.cross;
-    let zero = VuF32::ZERO;
-    let acc = Vec4 {
-        x: zero + zx,
-        y: zero + yz,
-        z: zero + zx,
-        w: zero,
-    };
-    vu0_scratch::set_acc(c, 0b1110, acc);
-    abi::ret(c);
-}
 
 const BUILD_BONE_MATRIX: Callee = Callee {
     addr: 0x0031_0120,
@@ -2018,24 +1895,6 @@ mod tests {
             put_vec(c, DATA + 0x1000 + 0x20 * i, vec(r, 1e4, seed));
             put_vec(c, DATA + 0x1010 + 0x20 * i, vec(r, 1.0, seed));
         }
-    }
-
-    #[test]
-    fn build_bone_matrix() {
-        check(
-            ee::s10::f_00310120__generated,
-            super::build_bone_matrix,
-            400,
-            &|c, seed| {
-                let mut r = rng(seed, 1);
-                scramble(c, &mut r);
-                model(c, &mut r, seed, 16);
-                let bone = r.next_u32() % 16;
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = bone as u64 | (r.next_u32() as u64) << 32;
-                c.g[A2][0] = (DATA + 0x1000 + 0x20 * bone) as u64;
-            },
-        );
     }
 
     #[test]

@@ -14,6 +14,9 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod object_script;
+pub mod object_slots;
+pub mod table_entry;
 pub mod wscriptcompile;
 pub mod wscriptman;
 pub mod wscriptmission;
@@ -22,6 +25,9 @@ pub mod wscriptprocess;
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
+        object_script::TYPED,
+        object_slots::TYPED,
+        table_entry::TYPED,
         wscriptcompile::TYPED,
         wscriptman::TYPED,
         wscriptmission::TYPED,

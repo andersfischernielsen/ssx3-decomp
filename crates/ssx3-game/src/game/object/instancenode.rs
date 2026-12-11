@@ -7,7 +7,6 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
 use crate::call::tail_wrapper;
-use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Target;
@@ -15,13 +14,8 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::be::beintplayer::lh;
 pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw;
-pub(crate) use crate::game::fe::feasyncfile::p_5 as p;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::p as p_2;
-pub(crate) use crate::game::render::lightman::addu;
-pub(crate) use crate::game::render::lightman::off;
-pub(crate) use crate::game::render::lightman::Oc49Mem;
 use crate::guest::Addr;
-use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -33,13 +27,11 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0034_fb90, world_obj_ctor_2, "WorldObj_ctor_2"),
     (
         0x0034_fe28,
         world_obj_replace_with_dead_node,
         "WorldObj_ReplaceWithDeadNode",
     ),
-    (0x0034_fe90, world_obj_save, "WorldObj_Save"),
     (
         0x0035_0698,
         instance_has_anim_nodes,
@@ -50,19 +42,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         instance_get_node_matrix,
         "Instance_GetNodeMatrix",
     ),
-    (0x0034_fbf0, world_obj_dtor, "WorldObj_dtor"),
     (0x0034_fd90, world_obj_kill, "WorldObj_Kill"),
     (0x0035_0570, world_obj_get_bound_box, "WorldObj_GetBoundBox"),
-    (
-        0x0034_fcc0,
-        world_obj_run_kill_script,
-        "WorldObj_RunKillScript",
-    ),
-    (
-        0x0034_fd00,
-        world_obj_kill_restorable,
-        "WorldObj_KillRestorable",
-    ),
     (
         0x0035_0288,
         world_obj_build_matrices_2,
@@ -88,39 +69,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // ---------------------------------------------------------------------------
 // Callees and field offsets.
 
-pub(crate) mod callee {
-
-    pub(crate) use crate::game::render::lightman::callee::SYNC_PROCESS_SAVE;
-}
-
-/// `void WorldObj_Save(WorldObj *self, void *stream)` (0x0034fe90):
-/// `SyncProcess_Save(self, stream)`, then `stream->vt[6](stream + delta,
-/// self)`.
-pub fn world_obj_save(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 18;
-        let frame = Frame::open(c, 0x30);
-        let stream = abi::arg(c, 1);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = sx(stream);
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A0][0];
-        callee::SYNC_PROCESS_SAVE.call(c, 0x0034_feac)?;
-        c.g[V0][0] = c.ldw(c.g[S0][0] as u32);
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A0][0] = c.ldh(off(c.g[V0][0] as u32, 0x30));
-        c.g[V1][0] = c.ldw(off(c.g[V0][0] as u32, 0x34));
-        let target = c.g[V1][0] as u32;
-        c.g[A0][0] = addu(c.g[S0][0], c.g[A0][0]);
-        call_ptr(c, target, 0x0034_fec4)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
+pub(crate) mod callee {}
 
 /// `bool Instance_HasAnimNodes(Instance* self)` (0x350698): true when any of
 /// the anim-nodes list's entries (`+0x80`, count `+4`, entries `+8`, stride
@@ -170,39 +119,6 @@ pub fn instance_has_anim_nodes(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Process nodes.
-
-/// `WorldObj* WorldObj_ctor_2(WorldObj* self, int a1, Stream* stream)`
-/// (0x34fb90): construct the process, install the world-object vtable and ask
-/// the stream for the object's id.
-pub fn world_obj_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 23;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A2][0];
-        call_ptr(c, 0x0035_48c0, 0x0034_fbac)?;
-        c.g[V1][0] = 0x0049_0000;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1c80));
-        Addr(p(c.g[S0][0], 0xc)).sw(c, c.g[V1][0]);
-        c.g[A2][0] = lw(c, c.g[S1][0] as u32);
-        c.g[A0][0] = Addr(p(c.g[A2][0], 0x20)).lh(c);
-        c.g[V0][0] = lw(c, p(c.g[A2][0], 0x24));
-        let target = c.g[V0][0] as u32;
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, target, 0x0034_fbd0)?;
-        Addr(p(c.g[S0][0], 0x18)).sw(c, c.g[V0][0]);
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x10);
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
 /// `WorldObj_ReplaceWithDeadNode(WorldObj* self)` (0x34fe28): tell the node
 /// dtor (vtable slot 1) to release, allocate a 0x1c-byte dead node named
@@ -501,74 +417,6 @@ pub(crate) fn node_matrix_epilogue(c: &mut Cpu, frame: Frame) -> Flow {
 // ---------------------------------------------------------------------------
 // WorldObj_dtor (0x34fbf0, instancenode.cpp)
 
-/// WorldObj fields: vtable (+0xc) and model instance (+0x18; its flags at
-/// +8). `D_00491C80` is the WorldObj vtable.
-pub(crate) const WOD_VTABLE: u32 = 0xc;
-
-pub(crate) const WOD_INSTANCE: u32 = 0x18;
-
-pub(crate) const WOD_INST_FLAGS: u32 = 0x8;
-
-pub(crate) const WOD_VTABLE_ADDR: u64 = 0x0049_1c80;
-
-pub(crate) const WOD_UNLINK: Callee = Callee {
-    addr: 0x0034_fc80,
-    f: ee::s11::WorldObj_UnlinkInstance,
-};
-
-pub(crate) const WOD_BASE_DTOR: Callee = Callee {
-    addr: 0x0035_4920,
-    f: ee::s11::SyncProcess_dtor,
-};
-
-/// `WorldObj::~WorldObj(WorldObj* self, int flags)` (0x34fbf0): unlinks the
-/// model instance from the object, resets its flags (keeps the high half
-/// and bits 8-9, then ORs the high half into the low half and sets bit 1),
-/// and chains to `SyncProcess_dtor`. Frame 0x30 (ra at 0, s1 / s0 at
-/// 0x10 / 0x20).
-pub fn world_obj_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 34;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 0x0049_0000;
-        frame.save(c, S0, 0x20);
-        c.g[V0][0] = WOD_VTABLE_ADDR;
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A1][0];
-        let this = r32(c, S0);
-        c.sw(this.wrapping_add(WOD_VTABLE), c.g[V0][0]);
-        c.g[A1][0] = c.lw(this.wrapping_add(WOD_INSTANCE));
-        WOD_UNLINK.call(c, 0x0034_fc1c)?;
-        let this = r32(c, S0);
-        c.g[A3][0] = c.lw(this.wrapping_add(WOD_INSTANCE));
-        c.g[V1][0] = 0xffff_ffff_ffff_0300;
-        c.g[A0][0] = c.g[S0][0];
-        let inst = r32(c, A3).wrapping_add(WOD_INST_FLAGS);
-        c.g[V0][0] = c.lw(inst);
-        c.g[A1][0] = c.g[S1][0];
-        c.g[V0][0] &= c.g[V1][0];
-        c.sw(inst, c.g[V0][0]);
-        c.g[A2][0] = c.lw(this.wrapping_add(WOD_INSTANCE));
-        let inst = r32(c, A2).wrapping_add(WOD_INST_FLAGS);
-        c.g[V0][0] = c.lw(inst);
-        c.g[V1][0] = sx((r32(c, V0) as i32 >> 16) as u32);
-        c.g[V0][0] |= c.g[V1][0];
-        c.sw(inst, c.g[V0][0]);
-        c.g[V1][0] = c.lw(this.wrapping_add(WOD_INSTANCE));
-        let inst = r32(c, V1).wrapping_add(WOD_INST_FLAGS);
-        c.g[V0][0] = c.lw(inst) | 2;
-        c.sw(inst, c.g[V0][0]);
-        WOD_BASE_DTOR.call(c, 0x0034_fc64)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void WorldObj::Kill()` (0x34fd90): in the instance node (+0x18) flags
 /// word (+8) the low half is replaced by the high half and bit 2 (dead) is
 /// set; then `this->SetState(3)` through vtable (+0xc) slot +8.
@@ -734,95 +582,8 @@ pub fn world_obj_get_bound_box(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // WorldObj_RunKillScript (0x34fcc0).
 
-/// `void *WorldObj_RunKillScript(WorldObj *self)` (0x34fcc0): run the kill
-/// script for the object's instance node (`*(self + 0x18)`), returning
-/// whether one ran.
-pub fn world_obj_run_kill_script(c: &mut Cpu) {
-    crate::call::tail_wrapper(
-        c,
-        Some(0x18),
-        crate::call::Target::Table(0x002d_19e8),
-        0x0034_fcd0,
-    );
-}
-
 // ---------------------------------------------------------------------------
 // WorldObj_KillRestorable (0x34fd00).
-
-/// The object's instance node.
-pub(crate) const WORLDOBJ_KR_NODE: u32 = 0x18;
-
-/// The instance node's flags word.
-pub(crate) const WORLDOBJ_KR_FLAGS: u32 = 0x8;
-
-/// The object's vtable.
-pub(crate) const WORLDOBJ_KR_VTABLE: u32 = 0xc;
-
-/// `void WorldObj_KillRestorable(WorldObj *self, bool runscript)`
-/// (0x34fd00): optionally run the kill script (and keep the object when one
-/// ran); otherwise in the instance node's flags word keep only bits 8-9
-/// (`&= 0xffff0300`), fold the high half into the low one, set the dead bit
-/// and ask the vtable slot +8 (state 3) to expire the object.
-pub fn world_obj_kill_restorable(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let run_script = c.g[A1][0] != 0;
-        c.g[S0][0] = c.g[A0][0];
-        if run_script {
-            c.cycles += 4;
-            WORLD_OBJ_RUN_KILL_SCRIPT.call(c, 0x0034_fd1c)?;
-            if c.g[V0][0] != 0 {
-                frame.restore(c, S0, 0x10);
-                c.cycles += 3;
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-        }
-        c.cycles += 16;
-        let me = r32(c, S0);
-        c.g[A1][0] = Addr(me.wrapping_add(WORLDOBJ_KR_NODE)).lw(c);
-        let mask = 0xffff_ffff_ffff_0300u64;
-        c.g[V1][0] = mask;
-        c.g[V0][0] = Addr(r32(c, A1).wrapping_add(WORLDOBJ_KR_FLAGS)).lw(c);
-        c.g[V0][0] &= c.g[V1][0];
-        c.sw(r32(c, A1).wrapping_add(WORLDOBJ_KR_FLAGS), c.g[V0][0]);
-        c.g[A0][0] = Addr(me.wrapping_add(WORLDOBJ_KR_NODE)).lw(c);
-        c.g[V0][0] = Addr(r32(c, A0).wrapping_add(WORLDOBJ_KR_FLAGS)).lw(c);
-        c.g[V1][0] = sx(((r32(c, V0) as i32) >> 16) as u32);
-        c.g[V0][0] |= c.g[V1][0];
-        c.sw(r32(c, A0).wrapping_add(WORLDOBJ_KR_FLAGS), c.g[V0][0]);
-        c.g[V1][0] = Addr(me.wrapping_add(WORLDOBJ_KR_NODE)).lw(c);
-        c.g[V0][0] = Addr(r32(c, V1).wrapping_add(WORLDOBJ_KR_FLAGS)).lw(c);
-        c.g[V0][0] |= 0x2;
-        let null = c.g[S0][0] == 0;
-        c.sw(r32(c, V1).wrapping_add(WORLDOBJ_KR_FLAGS), c.g[V0][0]);
-        if !null {
-            c.cycles += 6;
-            c.g[V0][0] = Addr(me.wrapping_add(WORLDOBJ_KR_VTABLE)).lw(c);
-            c.g[A1][0] = 0x3;
-            let slot = crate::call::VSlot::read(c, c.g[V0][0], 0x8);
-            c.g[A0][0] = sx(me.wrapping_add(slot.delta as u32));
-            c.g[V1][0] = slot.func;
-            call_ptr(c, slot.func as u32, 0x0034_fd7c)?;
-        }
-        c.cycles += 1;
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `WorldObj_RunKillScript(WorldObj *self)` 0x34fcc0.
-pub(crate) const WORLD_OBJ_RUN_KILL_SCRIPT: Callee = Callee {
-    addr: 0x0034_fcc0,
-    f: ee::s11::WorldObj_RunKillScript,
-};
 
 /// `this + off` read as a word (`lw`), for `cUIVector` code.
 #[inline]
@@ -1011,33 +772,10 @@ pub(crate) mod tests {
 
     use crate::difftest::DATA;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as base;
-    pub(crate) use crate::game::fe::feasyncfile::tests::clear_4 as clear;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::w_2 as w;
     pub(crate) use crate::game::fe::ovtemplatepausemenu::tests::setup;
 
-    pub(crate) use crate::game::object::debouncenode::tests::vtable_2;
     pub(crate) use crate::game::sound::bankmonitor::tests::SEEDS_4 as SEEDS;
     use ssx3_ee as ee;
-
-    #[test]
-    fn world_obj_save_matches() {
-        covered(
-            ssx3_ee::s11::f_0034fe90__generated,
-            world_obj_save,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x34fe90, 3);
-                let this = DATA + 0x100;
-                let stream = DATA + 0x400;
-                c.g[A0][0] = this as u64;
-                c.g[A1][0] = stream as u64;
-                let vt = vtable(c, &mut r, &[8, 0x30]);
-                c.bus.write32(stream, vt);
-            },
-        );
-    }
 
     #[test]
     fn instance_has_anim_nodes_matches() {
@@ -1058,37 +796,6 @@ pub(crate) mod tests {
                     let hit = seed % 2 == 0 && k == seed % 3;
                     c.bus.write32(entries + 0x10 * k + 8, hit as u32);
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn world_obj_ctor_2_matches() {
-        check(
-            ee::s11::f_0034fb90__generated,
-            world_obj_ctor_2,
-            40,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x34fb_90);
-                let s = DATA + 0x100;
-                clear(c, s, 0x100);
-                let stream = DATA + 0x300;
-                clear(c, stream, 0x20);
-                let vt = DATA + 0x400;
-                vtable_2(
-                    c,
-                    vt,
-                    &[
-                        (0x10, FAKE + 0x10),
-                        (0x14, FAKE + 0x20),
-                        (0x20, FAKE + 0x30),
-                        (0x24, FAKE + 0x40),
-                    ],
-                );
-                w(c, stream, vt as u32);
-                c.g[A0][0] = sx(s);
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = sx(stream);
             },
         );
     }
@@ -1172,44 +879,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// WorldObj_dtor: an object at DATA whose instance (DATA+0x100, random
-    /// flags) points back at it or not; the real base destructors run
-    /// (process type counter, process-list unlink with/without neighbours;
-    /// flags without the delete bit, so nothing is freed).
-    #[test]
-    fn world_obj_dtor_matches() {
-        use crate::difftest::{check, fill, scramble, Rng, GAME_GP};
-        check(
-            ee::s11::f_0034fbf0__generated,
-            world_obj_dtor,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x34_fbf0 ^ (seed as u64) << 8);
-                scramble(c, &mut r);
-                c.pc = 0x0034_fbf0;
-                c.g[GP][0] = GAME_GP as u64;
-                let obj = DATA;
-                let inst = DATA + 0x100;
-                fill(c, &mut r, obj, 8);
-                c.bus.write16(obj + 0x10, (r.next_u32() % 8) as u16);
-                if seed % 3 == 0 {
-                    c.bus.write32(obj + 4, 0);
-                } else {
-                    c.bus.write32(obj + 4, DATA + 0x200);
-                    c.bus
-                        .write32(obj + 8, if seed % 3 == 1 { 0 } else { DATA + 0x300 });
-                }
-                c.bus
-                    .write32(obj + WOD_INSTANCE, if seed % 7 == 0 { 0 } else { inst });
-                c.bus.write32(inst + WOD_INST_FLAGS, r.next_u32());
-                c.bus
-                    .write32(inst + 0xc, if seed % 2 == 0 { obj } else { r.next_u32() });
-                c.g[A0][0] = obj as u64;
-                c.g[A1][0] = (r.next_u32() & !1) as u64;
-            },
-        );
-    }
-
     /// `WorldObj_Kill`: an object with a node whose flags word is random
     /// (high half sign bit set or not) and a vtable whose slot +8 is a fake;
     /// on 1 in 8 seeds the object pointer is null (the flag writes go
@@ -1276,85 +945,6 @@ pub(crate) mod tests {
     use crate::difftest::fill;
 
     use crate::difftest::GAME_GP;
-
-    /// The `WScriptMan` fakes are process-global slots, so this module's two
-    /// tests that install them run one at a time (a concurrent `Drop` would
-    /// put the generated body back under the other's feet).
-    pub(crate) static WSCRIPT_SLOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    pub(crate) fn lock_wscript_slots() -> std::sync::MutexGuard<'static, ()> {
-        WSCRIPT_SLOT_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// `WorldObj_RunKillScript`: the instance node's kill script (the faked
-    /// `WScriptMan` looks up the id it is handed).
-    #[test]
-    fn world_obj_run_kill_script_matches() {
-        use crate::difftest::fakes::machine;
-        use crate::difftest::fakes::LOG_RESULTS;
-        use crate::game::lib::snd::tests::{WscriptFakeSlots, FAKE_CTRL, FAKE_MAGIC};
-        use crate::game::util::menu::WSCRIPT_MANAGER_GP;
-        let _guard = lock_wscript_slots();
-        let _slots = WscriptFakeSlots::install();
-        check(
-            ee::s11::f_0034fcc0__generated,
-            world_obj_run_kill_script,
-            160,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x34fcc0, 1);
-                c.pc = 0x0034_fcc0;
-                c.bus.write32(FAKE_CTRL, FAKE_MAGIC);
-                let manager = DATA + 0x100;
-                fill(c, &mut r, manager + 0x280, 8);
-                c.bus.write32(GAME_GP + WSCRIPT_MANAGER_GP, manager);
-                c.bus.write32(manager + 0x28c, DATA + 0x200);
-                c.bus.write32(LOG_RESULTS, (seed % 2) as u32);
-                c.bus.write32(DATA + 0x400 + 0x18, DATA + 0x500);
-                c.g[A0][0] = sx(DATA + 0x400);
-            },
-        );
-    }
-
-    /// `WorldObj_KillRestorable`: an object with an instance (random flags
-    /// word) and a vtable whose slot +8 is a fake; `a1` asks for the kill
-    /// script (which is faked to find one or not), and on 1 in 8 seeds the
-    /// object is null.
-    #[test]
-    fn world_obj_kill_restorable_matches() {
-        use crate::difftest::fakes::covered;
-        use crate::difftest::fakes::machine;
-        use crate::difftest::fakes::vtable;
-        use crate::difftest::fakes::LOG_RESULTS;
-        use crate::game::lib::snd::tests::{WscriptFakeSlots, FAKE_CTRL, FAKE_MAGIC};
-        use crate::game::util::menu::WSCRIPT_MANAGER_GP;
-        const ME: u32 = DATA + 0x400;
-        const NODE: u32 = DATA + 0x800;
-        let _guard = lock_wscript_slots();
-        let _slots = WscriptFakeSlots::install();
-        covered(
-            ee::s11::f_0034fd00__generated,
-            world_obj_kill_restorable,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x34fd00, 2);
-                c.pc = 0x0034_fd00;
-                c.bus.write32(FAKE_CTRL, FAKE_MAGIC);
-                let manager = DATA + 0x100;
-                fill(c, &mut r, manager + 0x280, 8);
-                c.bus.write32(GAME_GP + WSCRIPT_MANAGER_GP, manager);
-                c.bus.write32(manager + 0x28c, DATA + 0x200);
-                c.bus.write32(LOG_RESULTS, (seed % 2) as u32);
-                c.bus.write32(ME + 0x18, NODE);
-                c.bus.write32(NODE + 8, r.next_u32());
-                let vt = vtable(c, &mut r, &[8]);
-                c.bus.write32(ME + 0xc, vt);
-                c.g[A0][0] = if seed % 8 == 0 { 0u64 } else { sx(ME) };
-                c.g[A1][0] = ((seed / 2) % 2) as u64;
-            },
-        );
-    }
 
     use crate::difftest::scramble;
     use crate::difftest::Rng;

@@ -77,11 +77,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003d_0b18, path_queue_append, "PATH_QueueAppend"),
     (0x003d_5450, path_select_map, "PATH_SelectMap"),
     (
-        0x0034_fc78,
-        world_obj_link_instance,
-        "WorldObj_LinkInstance",
-    ),
-    (
         0x0034_fc80,
         world_obj_unlink_instance,
         "WorldObj_UnlinkInstance",
@@ -553,15 +548,6 @@ pub fn path_select_map(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // World objects.
 
-/// `void WorldObj_LinkInstance(Instance* inst, WorldObj* obj)` (0x34fc78):
-/// `obj->instance (+0xc) = inst`. 2 cycles.
-pub fn world_obj_link_instance(c: &mut Cpu) {
-    c.cycles += 2;
-    let obj = Addr(abi::arg(c, 1));
-    obj.off(0xc).sw(c, abi::reg(c, A0));
-    abi::ret(c);
-}
-
 /// `void WorldObj_UnlinkInstance(Instance* inst, WorldObj* obj)` (0x34fc80):
 /// clears `obj->instance` if `obj` is non-null and links `inst`.
 /// 2, +3 when obj is non-null, +2.
@@ -979,24 +965,6 @@ mod tests {
                     1 => 0xffff_ffff, // -1 on 32 bits only
                     2 => 4 + r.next_u32() as u64 % 100,
                     _ => (r.next_u32() % 4) as u64,
-                };
-            },
-        );
-    }
-
-    #[test]
-    fn world_obj_link_instance_matches() {
-        check(
-            ssx3_ee::s11::f_0034fc78__generated,
-            world_obj_link_instance,
-            SEEDS,
-            &|c, seed| {
-                let mut r = rng(seed, 14);
-                junk_regs(c, &mut r);
-                c.g[A0][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                c.g[A1][0] = {
-                    let a = DATA + (r.next_u32() & 0xffc);
-                    ptr(&mut r, a)
                 };
             },
         );

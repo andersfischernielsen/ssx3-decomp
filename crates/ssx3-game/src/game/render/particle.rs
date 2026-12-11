@@ -86,7 +86,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         dynamic_emitter_spawn_at,
         "DynamicEmitter_SpawnAt",
     ),
-    (0x0037_2520, rail_tube_ctor, "RailTube_ctor"),
     (0x0037_2660, rail_tube_dtor, "RailTube_dtor"),
     (0x0037_2aa0, path_arrow_ctor, "PathArrow_ctor"),
     (
@@ -759,31 +758,6 @@ pub(crate) mod callee {
     pub const HUD_DRAW_SPRITE: u32 = 0x001f_1190;
 
     pub const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
-
-    pub const SPATIAL_KEY_FROM_AABB: Callee = Callee {
-        addr: 0x0032_8f28,
-        f: ee::s10::SpatialKey_FromAABB,
-    };
-
-    pub const SPATIAL_HASH_REMOVE: Callee = Callee {
-        addr: 0x0032_84b8,
-        f: ee::s10::SpatialHash_Remove,
-    };
-
-    pub const SPATIAL_HASH_INSERT: Callee = Callee {
-        addr: 0x0032_8c20,
-        f: ee::s10::SpatialHash_Insert,
-    };
-
-    pub const SPATIAL_HASH_MOVE: Callee = Callee {
-        addr: 0x0032_8808,
-        f: ee::s10::SpatialHash_Move,
-    };
-
-    pub const DELETE: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::__builtin_delete,
-    };
 
     pub const SPOT_LIGHT_VECTOR: Callee = Callee {
         addr: 0x0038_a530,
@@ -6750,69 +6724,6 @@ pub fn ps2_graphics_man_emit_model_lighting(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Line strips.
-
-/// `void* RailTube_ctor(RailTube* self, void* owner)` (0x372520): set the
-/// vtable and owner; the first time, fill the 262-entry rail-vertex ring
-/// with the default rail colours.
-pub fn rail_tube_ctor(c: &mut Cpu) {
-    c.cycles += 7;
-    c.g[V0][0] = 0x0049_0000;
-    c.g[V1][0] = c.lw(gp(c, 0x113c));
-    c.g[V0][0] = sx(p(r32(c, V0), 0x3068));
-    c.sw(at(c, A0, 4), c.g[A1][0]);
-    c.sw(r32(c, A0), c.g[V0][0]);
-    let ready = c.g[V1][0] != 0;
-    c.sw(at(c, A0, 8), 0);
-    if !ready {
-        c.cycles += 9;
-        c.g[V0][0] = 0x0050_0000;
-        c.g[T0][0] = c.lw(gp(c, 0x10f0));
-        c.g[A3][0] = c.lw(gp(c, 0x10f4));
-        c.g[V1][0] = sx(p(r32(c, V0), 0x1440));
-        c.g[A2][0] = c.lw(gp(c, 0x10f8));
-        c.g[A1][0] = 0;
-        c.g[AT][0] = 0x3f80_0000;
-        c.mtc1(AT, 0);
-        c.g[T1][0] = 0xff;
-        loop {
-            c.cycles += 9;
-            c.sw(at(c, V1, 0x1c), c.g[T1][0]);
-            c.g[V0][0] = c.g[A1][0] & 1;
-            c.sw(at(c, V1, 0x10), c.g[T0][0]);
-            c.sw(at(c, V1, 0x14), c.g[A3][0]);
-            c.sw(at(c, V1, 0x18), c.g[A2][0]);
-            c.swc1(0, at(c, V1, 8));
-            c.sw(at(c, V1, 0xc), 0);
-            let even = c.g[V0][0] == 0;
-            c.sw(r32(c, V1), 0);
-            if even {
-                c.cycles += 1;
-                c.sw(at(c, V1, 4), 0);
-            } else {
-                c.cycles += 2;
-                c.swc1(0, at(c, V1, 4));
-            }
-            c.cycles += 4;
-            c.g[A1][0] = sx(r32(c, A1).wrapping_add(1));
-            c.g[V0][0] = ((c.g[A1][0] as i64) < 262) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[V1][0] = sx(at(c, V1, 0x30));
-            if !more {
-                c.cycles += 2;
-                c.g[V0][0] = 1;
-                c.sw(gp(c, 0x113c), c.g[V0][0]);
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0037_2560);
-            }
-        }
-    }
-    c.cycles += 2;
-    let ra = r32(c, RA);
-    c.g[V0][0] = c.g[A0][0];
-    c.pc = ra;
-}
 
 /// `void Irradiance_AddScaled(Vec4* a, const Vec4* b, const Vec4* c, float s)`
 /// (0x389590): `a[i] += b[i] * (s * c)` with the components rotated
@@ -38775,7 +38686,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::globals_4 as globals;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::gpat;
     pub(crate) use crate::game::fe::feasyncfile::tests::pool;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::slot_2;
@@ -40815,25 +40725,6 @@ pub(crate) mod tests {
                 c.g[A2][0] = sx(DATA + 0x2000);
                 c.g[A3][0] = sx(DATA + 0x3000);
                 c.bus.write32(DATA + 0x3000, DATA + 0x4000);
-            },
-        );
-    }
-
-    #[test]
-    fn rail_tube_ctor_matches() {
-        check(
-            ee::s12::f_00372520__generated,
-            rail_tube_ctor,
-            SEEDS_10,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3725, 0);
-                env(c);
-                w32(c, gpat(0x113c), (seed % 3 == 0) as u32);
-                w32(c, gpat(0x10f0), r.next_u32());
-                w32(c, gpat(0x10f4), r.next_u32());
-                w32(c, gpat(0x10f8), r.next_u32());
-                c.g[A0][0] = sx(DATA + 0x400);
-                c.g[A1][0] = sx(DATA + 0x800);
             },
         );
     }

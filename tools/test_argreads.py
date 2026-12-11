@@ -71,6 +71,14 @@ class ArgReadsTests(unittest.TestCase):
                     (register << 21) | (2 << 11) | 0x21, 0x03E00008, 0,
                 ], name), "READ")
 
+    def test_dropped_first_argument_is_scanned(self):
+        self.assertEqual(self.scan([
+            0x00801021, 0x03E00008, 0,
+        ], "a0"), "READ")
+        self.assertEqual(self.scan([
+            0x24040000, 0x00801021, 0x03E00008, 0,
+        ], "a0"), "no")
+
 
 if __name__ == "__main__":
     unittest.main()

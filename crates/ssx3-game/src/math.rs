@@ -18,12 +18,10 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_util::math_sincos::HALF_PI;
 
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0031_be50, sin_cos, "Math_SinCos"),
-    (0x0031_bf60, sin, "Math_Sin"),
-    (0x0031_c040, cos, "Math_Cos"),
     (0x0031_c128, asin, "Math_Asin"),
     (0x0031_c228, atan, "Math_Atan"),
     (0x0016_bce0, wrap_angle_pi, "Math_WrapAnglePi"),
@@ -54,26 +52,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // written) is hard-coded; values were read from the ELF.
 
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
-const NEG_HALF: FpuF32 = FpuF32(0xbf00_0000);
 const ONE: FpuF32 = FpuF32::ONE;
-/// 2/pi (`.lit4` 0x4a0230 and copies).
-const TWO_OVER_PI: FpuF32 = FpuF32(0x3f22_f983);
-/// pi/2 (`.lit4` 0x4a0234 and copies).
-const HALF_PI: FpuF32 = FpuF32(0x3fc9_0fdb);
-/// sin(p) ~ p + p*s*(S3 + s*(S2 + s*(S1 + s*S0))), s = p^2: the Taylor-like
-/// coefficients -1/6, 1/120, ... from highest to lowest power.
-const SIN_POLY: [FpuF32; 4] = [
-    FpuF32(0x3638_ef1f),
-    FpuF32(0xb950_0d03),
-    FpuF32(0x3c08_8889),
-    FpuF32(0xbe2a_aaab),
-];
-/// cos(p) ~ 1 - s/2 + s^2*(C2 + s*(C1 + s*C0)), s = p^2.
-const COS_POLY: [FpuF32; 3] = [
-    FpuF32(0x37d0_0d03),
-    FpuF32(0xbab6_0b62),
-    FpuF32(0x3d2a_aaab),
-];
 /// -sqrt(1/2) / +sqrt(1/2): the switch points between the direct arcsine
 /// series and the `pi/2 - asin(sqrt(1-x^2))` identity (0x4a0290 / 0x4a0298).
 const NEG_SQRT_HALF: FpuF32 = FpuF32(0xbf35_04f3);
@@ -97,148 +76,6 @@ const HUGE: FpuF32 = FpuF32(0x7149_f2ca);
 
 // ---------------------------------------------------------------------------
 // Trigonometry.
-
-/// Quarter-turn range reduction shared by `Math_Sin`, `Math_Cos` and
-/// `Math_SinCos`: `n = round(x * 2/pi)` (ties away from zero, via truncation
-/// of `x*2/pi +- 0.5`) and `p = x - n*pi/2`, so x = n quarter turns + p with
-/// |p| <= pi/4. Charges the first two blocks (6, then 4 for x < 0 or 3).
-fn reduce_quarter_turns(c: &mut Cpu, x: FpuF32) -> (i32, FpuF32) {
-    c.cycles += 6;
-    let scaled = x * TWO_OVER_PI;
-    let biased = if abi::c_lt_s(c, x, FpuF32::ZERO) {
-        c.cycles += 4;
-        scaled - HALF
-    } else {
-        c.cycles += 3;
-        scaled + HALF
-    };
-    let n = biased.to_i32();
-    let p = x - FpuF32::from_i32(n) * HALF_PI;
-    (n, p)
-}
-
-/// The first three Horner steps `(s*k0 + k1)*s + k2`, which both series
-/// share in shape (the original leaves this partial sum in f1).
-fn horner3(s: FpuF32, k: &[FpuF32]) -> FpuF32 {
-    (s * k[0] + k[1]) * s + k[2]
-}
-
-/// `sin(p)` for |p| <= pi/4 as `Math_Sin`/`Math_Cos` evaluate it:
-/// `((((s*S0 + S1)*s + S2)*s + S3)*s)*p + p`. Returns (value, f1 partial).
-fn sin_series(p: FpuF32, s: FpuF32) -> (FpuF32, FpuF32) {
-    let partial = horner3(s, &SIN_POLY);
-    let v = (partial * s + SIN_POLY[3]) * s * p + p;
-    (v, partial)
-}
-
-/// `cos(p)` for |p| <= pi/4: `(((s*C0 + C1)*s + C2)*s - 0.5)*s + 1`.
-/// Returns (value, f1 partial).
-fn cos_series(s: FpuF32) -> (FpuF32, FpuF32) {
-    let partial = horner3(s, &COS_POLY);
-    let v = (partial * s + NEG_HALF) * s + ONE;
-    (v, partial)
-}
-
-/// `float Math_Sin(float rad)` (0x31bf60): sine by quarter-turn reduction
-/// and a degree-9 odd / degree-8 even polynomial.
-pub fn sin(c: &mut Cpu) {
-    let x = abi::farg(c, 0);
-    let (n, p) = reduce_quarter_turns(c, x);
-    let s = p * p;
-    c.cycles += 9;
-    // Odd quadrants are the cosine of the remainder.
-    let (v, partial) = if n & 1 != 0 {
-        c.cycles += 16;
-        cos_series(s)
-    } else {
-        c.cycles += 13;
-        sin_series(p, s)
-    };
-    // Quadrants 2 and 3 are negated (sign flip, so +0 becomes -0).
-    c.cycles += 3;
-    let v = if n & 2 != 0 { -v } else { v };
-    c.cycles += 2;
-    abi::set_fret(c, v);
-    abi::set_fpr(c, 1, partial);
-    abi::set_reg(c, V1, sx(n as u32));
-    abi::set_reg(c, V0, sx(n as u32) & 2);
-    abi::ret(c);
-}
-
-/// `float Math_Cos(float rad)` (0x31c040): cosine, the same reduction as
-/// [`sin`] shifted by a quarter turn.
-pub fn cos(c: &mut Cpu) {
-    let x = abi::farg(c, 0);
-    let (n, p) = reduce_quarter_turns(c, x);
-    let s = p * p;
-    c.cycles += 9;
-    // Odd quadrants are the sine of the remainder.
-    let (v, partial) = if n & 1 != 0 {
-        c.cycles += 14;
-        sin_series(p, s)
-    } else {
-        c.cycles += 15;
-        cos_series(s)
-    };
-    // Quadrants 1 and 2 are negated.
-    c.cycles += 4;
-    let sign = sx(n.wrapping_add(1) as u32) & 2;
-    let v = if sign != 0 { -v } else { v };
-    c.cycles += 2;
-    abi::set_fret(c, v);
-    abi::set_fpr(c, 1, partial);
-    abi::set_reg(c, V1, sx(n as u32));
-    abi::set_reg(c, V0, sign);
-    abi::ret(c);
-}
-
-/// `void Math_SinCos(float rad, float *out_sin, float *out_cos)` (0x31be50):
-/// sine and cosine together. The sine of the remainder uses its own
-/// polynomial form `(((s*S0 + S1)*s + S2)*s + S3)*s + 1) * p` (not the one
-/// of [`sin`]; they differ in the last bit), the cosine is
-/// `sqrt(1 - sin^2)` (always >= +0), and the quadrant permutes and negates
-/// the pair.
-pub fn sin_cos(c: &mut Cpu) {
-    let x = abi::farg(c, 0);
-    let out_sin = Addr(abi::arg(c, 0));
-    let out_cos = Addr(abi::arg(c, 1));
-    let (n, p) = reduce_quarter_turns(c, x);
-    c.cycles += 29;
-    let s = p * p;
-    let factor = ((horner3(s, &SIN_POLY) * s + SIN_POLY[3]) * s) + ONE;
-    let sin_p = factor * p;
-    let cos_p = (ONE - sin_p * sin_p).sqrt();
-
-    // Stores in the original order: sine slot first.
-    let quadrant = n & 3;
-    let (sin_x, cos_x, f0) = match quadrant {
-        0 => {
-            c.cycles += 2 + 2 + 2;
-            (sin_p, cos_p, factor)
-        }
-        1 => {
-            c.cycles += 4;
-            (cos_p, -sin_p, -sin_p)
-        }
-        2 => {
-            c.cycles += 2 + 2 + 5;
-            (-sin_p, -cos_p, -sin_p)
-        }
-        _ => {
-            c.cycles += 2 + 2 + 2 + 3;
-            (-cos_p, sin_p, -cos_p)
-        }
-    };
-    out_sin.write_fpu(c, sin_x);
-    out_cos.write_fpu(c, cos_x);
-    // Incidental registers: f0/f1 hold the last values computed per branch,
-    // v1 the quadrant, v0 the last immediate of the quadrant dispatch.
-    abi::set_fpr(c, 0, f0);
-    abi::set_fpr(c, 1, if quadrant == 2 { -cos_p } else { cos_p });
-    abi::set_reg(c, V1, quadrant as u64);
-    abi::set_reg(c, V0, if quadrant < 2 { 1 } else { 3 });
-    abi::ret(c);
-}
 
 /// The arcsine/arctangent series tail `t*(K0 + t*(K1 + t*(K2 + t*K3)))` over
 /// the `.sdata` coefficients, in the original order. Returns (value, the
@@ -815,38 +652,12 @@ mod tests {
     }
 
     #[test]
-    fn math_sin() {
-        check_float1(ssx3_ee::s10::f_0031bf60__generated, sin);
-    }
-    #[test]
-    fn math_cos() {
-        check_float1(ssx3_ee::s10::f_0031c040__generated, cos);
-    }
-    #[test]
     fn math_asin() {
         check_float1(ssx3_ee::s10::f_0031c128__generated, asin);
     }
     #[test]
     fn math_atan() {
         check_float1(ssx3_ee::s10::f_0031c228__generated, atan);
-    }
-    #[test]
-    fn math_sin_cos() {
-        check(
-            ssx3_ee::s10::f_0031be50__generated,
-            sin_cos,
-            SEEDS,
-            &|c, seed| {
-                let mut r = float_setup(c, seed);
-                c.g[4][0] = DATA as u64;
-                // Aliased outputs on some seeds (the store order then matters).
-                c.g[5][0] = if r.next_u32() % 8 == 0 {
-                    DATA as u64
-                } else {
-                    DATA as u64 + 0x40
-                };
-            },
-        );
     }
     #[test]
     fn math_fabsf() {
