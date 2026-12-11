@@ -13,7 +13,6 @@ use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::ai::computer::lh_2 as lh;
-pub(crate) use crate::game::dirtysock::tagsunk::arg;
 pub(crate) use crate::game::fe::debugfe::menu_sx_add;
 pub(crate) use crate::game::fe::feasyncfile::at_2;
 pub(crate) use crate::game::fe::feasyncfile::gpr;
@@ -36,8 +35,6 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::call_indirect;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::Src;
-use ssx3_ee_rt::vu0::W;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -53,16 +50,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "FEModule_RiderPreviewUnload",
     ),
     (
-        0x0019_f3e8,
-        femodule_rider_preview_set_transform,
-        "FEModule_RiderPreviewSetTransform",
-    ),
-    (
-        0x0019_f548,
-        femodule_rider_preview_set_transform2,
-        "FEModule_RiderPreviewSetTransform2",
-    ),
-    (
         0x0019_f908,
         fe_module_rider_preview_load_shape_textures,
         "FEModule_RiderPreviewLoadShapeTextures",
@@ -76,26 +63,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x001a_04c8,
         fe_module_unload_rider_previews,
         "FEModule_UnloadRiderPreviews",
-    ),
-    (
-        0x001a_0508,
-        fe_module_request_preview_char,
-        "FEModule_RequestPreviewChar",
-    ),
-    (
-        0x001a_0538,
-        femodule_get_rider_preview_2,
-        "FEModule_GetRiderPreview_2",
-    ),
-    (
-        0x001a_0548,
-        femodule_get_rider_preview,
-        "FEModule_GetRiderPreview",
-    ),
-    (
-        0x001a_0570,
-        fe_module_set_preview_visible,
-        "FEModule_SetPreviewVisible",
     ),
     (
         0x001a_0598,
@@ -188,16 +155,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "FEModule_RiderPreviewRequestExtraTextures",
     ),
     (
-        0x0019_f418,
-        femodule_rider_preview_move_local,
-        "FEModule_RiderPreviewMoveLocal",
-    ),
-    (
-        0x0019_f578,
-        femodule_rider_preview_move_local2,
-        "FEModule_RiderPreviewMoveLocal2",
-    ),
-    (
         0x0019_f740,
         femodule_rider_preview_get_anim_id,
         "FEModule_RiderPreviewGetAnimId",
@@ -219,17 +176,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::bx::bxstringctor::callee::FE_MODULE_RIDER_PREVIEW_REQUEST_CHAR;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::FE_MODULE_RIDER_PREVIEW_SET_VISIBLE;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::FE_MODULE_RIDER_PREVIEW_RELEASE_BOLT_FILES;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::FE_MODULE_RIDER_PREVIEW_UNLOAD_DTOR;
 
     pub(crate) use crate::game::fe::fepopup::callee::C0019F878;
-
-    pub(crate) use crate::game::fe::festateload::callee::RIDER_PREVIEW_APPLY_TRANSFORM;
 
     pub(crate) use crate::game::fe::ovstatepause::callee::FE_MODULE_RIDER_PREVIEW_UNLOAD;
     pub(crate) use crate::game::fe::ovstatepause::callee::FE_MODULE_RIDER_PREVIEW_UPDATE;
@@ -242,86 +193,8 @@ pub(crate) mod g {}
 /// own direct-call set, so no readable alias is needed here).
 pub(crate) mod addr {}
 
-/// `RiderPreview* FEModule_GetRiderPreview_2(FEModule *self, int index)`
-/// (0x1a0538): `self + index*0xce0`, the preview record array.
-pub fn femodule_get_rider_preview_2(c: &mut Cpu) {
-    c.cycles += 4;
-    c.g[V1][0] = 0xce0;
-    c.mult(0, A2, A1, V1);
-    c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    abi::ret(c);
-}
-
-/// `RiderPreview* FEModule_GetRiderPreview(FEModule *self, int index)`
-/// (0x1a0548): identical to [`femodule_get_rider_preview_2`].
-pub fn femodule_get_rider_preview(c: &mut Cpu) {
-    c.cycles += 4;
-    c.g[V1][0] = 0xce0;
-    c.mult(0, A2, A1, V1);
-    c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    abi::ret(c);
-}
-
 // ---------------------------------------------------------------------------
 // Front-end module: preview visibility.
-
-/// `void FEModule_SetPreviewVisible(self, int rider, int visible)`
-/// (0x1a0570): forward to the rider preview object at `self + rider*0xce0`.
-pub fn fe_module_set_preview_visible(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        c.g[V0][0] = 0xce0;
-        let frame = Frame::open(c, 0x10);
-        c.mult(0, V1, A1, V0);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = c.g[A2][0];
-        c.g[A0][0] = sx(arg(c, 0).wrapping_add(c.g[V1][0] as u32));
-        callee::FE_MODULE_RIDER_PREVIEW_SET_VISIBLE.call(c, 0x001a_058c)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void FEModule_RiderPreviewSetTransform(FEModule* self, sQuadRM* src)`
-/// (0x19f3e8): copy the two quads into `+0xc30`/`+0xc40` and apply them.
-pub fn femodule_rider_preview_set_transform(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x10);
-        c.lq(3, abi::arg(c, 1));
-        frame.save_ra(c, 0);
-        c.g[A2][0] = c.g[A0][0];
-        let dst = c.g[A2][0] as u32;
-        c.sq(3, at(dst, 0xc30));
-        c.lq(2, at(abi::arg(c, 1), 0x10));
-        c.sq(2, at(dst, 0xc40));
-        callee::RIDER_PREVIEW_APPLY_TRANSFORM.call(c, 0x0019_f408)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void FEModule_RiderPreviewSetTransform2(FEModule* self, sQuadRM* src)`
-/// (0x19f548): the second pair of quads (`+0xc50`/`+0xc60`).
-pub fn femodule_rider_preview_set_transform2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x10);
-        c.lq(3, abi::arg(c, 1));
-        frame.save_ra(c, 0);
-        c.g[A2][0] = c.g[A0][0];
-        let dst = c.g[A2][0] as u32;
-        c.sq(3, at(dst, 0xc50));
-        c.lq(2, at(abi::arg(c, 1), 0x10));
-        c.sq(2, at(dst, 0xc60));
-        callee::RIDER_PREVIEW_APPLY_TRANSFORM.call(c, 0x0019_f568)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
 /// `void FEModule_SetRiderPreviewIndices(FEModule* self)` (0x1a0498): number
 /// the two rider preview slots (`FEModule` stride 0xce0, index at `+0x4`).
@@ -350,33 +223,6 @@ pub fn femodule_set_rider_preview_indices(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Front end: preview characters.
-
-/// `FEModule_RequestPreviewChar(module, rider, a2, a3)` 0x1a0508: forward to
-/// rider `idx`'s preview object (`module + idx * 0xce0`), passing `a2`/`a3` as
-/// the request's character and flag.
-pub fn fe_module_request_preview_char(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let module = abi::arg(c, 0);
-        let idx = abi::arg(c, 1);
-        // The arguments are moved, not truncated: `a1 = a2; a2 = a3`.
-        let a2 = abi::arg64(c, 2);
-        let a3 = abi::arg64(c, 3);
-        c.g[V0][0] = 0xce0;
-        let frame = Frame::open(c, 0x10);
-        // `mult v1, a1, v0`: the byte stride to the rider's preview object.
-        let stride = abi::mult(c, idx, 0xce0);
-        c.g[V1][0] = sx(stride);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = a2;
-        c.g[A2][0] = a3;
-        c.g[A0][0] = sx(module.wrapping_add(stride));
-        callee::FE_MODULE_RIDER_PREVIEW_REQUEST_CHAR.call(c, 0x001a_0528)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Rider previews: two slots 0xce0 bytes apart.
@@ -3706,65 +3552,6 @@ pub fn femodule_rider_preview_request_extra_textures(c: &mut Cpu) {
     });
 }
 
-/// The shared body of the two `MoveLocal` functions: rotate the offset
-/// quad `vf5` by the quad at `rot` (a cross-product pair, `w` lanes from the
-/// scalar parts), add it to the position quad at `pos` and re-apply the
-/// transform. `ra` is the return address of the `ApplyTransform` call.
-#[inline(always)]
-pub(crate) fn rider_preview_move_local_body(
-    c: &mut Cpu,
-    rot: u32,
-    pos: u32,
-    ret: u32,
-) -> crate::call::Flow {
-    c.cycles += 27;
-    let frame = Frame::open(c, 0x30);
-    c.g[V1][0] = c.g[A0][0];
-    frame.save_ra(c, 0x20);
-    c.lqc2(4, r32(c, V1).wrapping_add(rot));
-    c.lqc2(5, r32(c, A1));
-    c.vu0().sub(0b0001, 8, 8, Src::Vec(8));
-    c.vu0().opmula(4, 5);
-    c.vu0().opmsub(6, 5, 4);
-    c.vu0().opmula(4, 6);
-    c.vu0().opmsub(7, 6, 4);
-    c.vu0().mula(0b1110, 5, Src::Bc(0, W));
-    c.vu0().madda(0b1110, 6, Src::Bc(4, W));
-    c.vu0().madda(0b1110, 6, Src::Bc(4, W));
-    c.vu0().madda(0b1110, 7, Src::Bc(0, W));
-    c.vu0().madd(0b1110, 8, 7, Src::Bc(0, W));
-    let a = frame.at(c, 0x10);
-    c.sqc2(8, a);
-    c.lq(2, a);
-    let a0 = frame.at(c, 0);
-    c.sq(2, a0);
-    c.lqc2(3, r32(c, V1).wrapping_add(pos));
-    c.lqc2(4, a0);
-    c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-    c.sqc2(5, r32(c, V1).wrapping_add(pos));
-    call_ptr(c, 0x0019_f2d0, ret)?; // FEModule_RiderPreviewApplyTransform
-    frame.restore_ra(c, 0x20);
-    frame.close(c);
-    Ok(())
-}
-
-/// `void FEModule_RiderPreviewMoveLocal(FEModule* self, sQuad* delta)`
-/// (0x19f418): move the first preview transform (+0xc30) by `delta` rotated
-/// by the rotation quad at +0xc40.
-pub fn femodule_rider_preview_move_local(c: &mut Cpu) {
-    guest(c, |c| {
-        rider_preview_move_local_body(c, 0xc40, 0xc30, 0x0019_f478)
-    });
-}
-
-/// `void FEModule_RiderPreviewMoveLocal2(FEModule* self, sQuad* delta)`
-/// (0x19f578): the same for the second transform (+0xc50, rotation +0xc60).
-pub fn femodule_rider_preview_move_local2(c: &mut Cpu) {
-    guest(c, |c| {
-        rider_preview_move_local_body(c, 0xc60, 0xc50, 0x0019_f5d8)
-    });
-}
-
 /// `int FEModule_RiderPreviewGetAnimId(FEModule* self)` (0x19f740): layer 2
 /// of the rider animation controller (`self+0xc`).
 pub fn femodule_rider_preview_get_anim_id(c: &mut Cpu) {
@@ -4115,9 +3902,6 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-
-    pub(crate) use crate::game::ai::ai::tests::CHILD;
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::rng_2 as rng;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_4 as base;
     pub(crate) use crate::game::fe::feasyncfile::tests::fake_small;
     pub(crate) use crate::game::fe::feasyncfile::tests::game_globals;
@@ -4132,111 +3916,10 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::ovstatepause::tests::globals_2;
 
     pub(crate) use crate::game::main::debugmenu::tests::w;
-    pub(crate) use crate::game::movie::movieplayer::tests::globals;
 
     use ssx3_ee as ee;
 
     use ssx3_ee::s03;
-
-    #[test]
-    fn femodule_get_rider_preview_2_matches() {
-        check_lohi(
-            ssx3_ee::s03::f_001a0538,
-            femodule_get_rider_preview_2,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x1111_0005 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (seed % 8) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn femodule_get_rider_preview_matches() {
-        check_lohi(
-            ssx3_ee::s03::f_001a0548,
-            femodule_get_rider_preview,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x1111_0006 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (seed % 8) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn fe_module_set_preview_visible_matches() {
-        check_lohi(
-            ssx3_ee::s03::f_001a0570__generated,
-            fe_module_set_preview_visible,
-            200,
-            &|c, seed| {
-                let mut r = rng(seed, 0x1a);
-                scramble(c, &mut r);
-                let index = seed % 4;
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = index as u64;
-                c.g[A2][0] = (seed % 3 != 0) as u64;
-                let base = DATA + index * 0xce0;
-                // Cover the early-out branches of the preview update.
-                for off in [0xcb4u32, 0xcb8, 0xcc0, 0xcc4, 0xcc8] {
-                    c.bus.write32(
-                        base + off,
-                        if r.next_u32() % 2 == 0 {
-                            0
-                        } else {
-                            r.next_u32()
-                        },
-                    );
-                }
-                c.bus.write32(base + 0xcd4, r.next_u32() | 0x8000_0000);
-            },
-        );
-    }
-
-    #[test]
-    fn femodule_rider_preview_set_transform_matches() {
-        check(
-            s03::f_0019f3e8__generated,
-            femodule_rider_preview_set_transform,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x19f3e8, 1);
-                clear(c, OBJ, 0x100);
-                clear(c, CHILD, 0x40);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(CHILD);
-                for i in 0..16u32 {
-                    c.bus
-                        .write32(CHILD + 4 * i, seed.wrapping_mul(0x0101_0101) ^ i);
-                }
-            },
-        );
-    }
-
-    #[test]
-    fn femodule_rider_preview_set_transform2_matches() {
-        check(
-            s03::f_0019f548__generated,
-            femodule_rider_preview_set_transform2,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x19f548, 1);
-                clear(c, OBJ, 0x100);
-                clear(c, CHILD, 0x40);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(CHILD);
-                for i in 0..16u32 {
-                    c.bus
-                        .write32(CHILD + 4 * i, seed.wrapping_mul(0x0101_0101) ^ i);
-                }
-            },
-        );
-    }
 
     #[test]
     fn femodule_set_rider_preview_indices_matches() {
@@ -4251,30 +3934,6 @@ pub(crate) mod tests {
                 clear(c, OBJ, 0x1c00);
                 c.bus.write32(OBJ + 4, r.next_u32());
                 c.bus.write32(OBJ + 0xce4, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn fe_module_request_preview_char_matches() {
-        check(
-            ssx3_ee::s03::f_001a0508__generated,
-            fe_module_request_preview_char,
-            60,
-            &|c, seed| {
-                let _r = machine(c, seed, 0xa1, 1);
-                globals(c);
-                let idx = (seed % 3) as u32;
-                // The callee compares the character it is asked for with
-                // `*(preview)`; `*(preview + 0x10)` and `*(+0xcd4)` stay zero, so
-                // both variants take one of the two call-free paths.
-                let want = (seed % 2) as u32;
-                let stored = if seed % 4 < 2 { want } else { want ^ 1 };
-                c.bus.write32(DATA + idx * 0xce0, stored);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = idx as u64;
-                c.g[A2][0] = want as u64;
-                c.g[A3][0] = 0;
             },
         );
     }
@@ -5803,46 +5462,6 @@ pub(crate) mod tests {
                 fill(c, &mut rr, crate::difftest::SP - 0x1c0, 0x40);
                 c.g[A0][0] = sx(this);
             },
-        );
-    }
-
-    /// `MoveLocal`/`MoveLocal2`: random preview quads and delta; the real
-    /// `ApplyTransform` runs on a cleared model pointer.
-    pub(crate) fn oc859_move_local_fixture(c: &mut Cpu, seed: u32, addr: u32) {
-        let mut r = machine(c, seed, addr as u64, 1);
-        c.pc = addr;
-        let this = DATA + 0x100;
-        oc859_clear(c, this, 0x400);
-        oc859_clear(c, DATA + 0x2000, 0x10);
-        for off in [0xc30u32, 0xc40, 0xc50, 0xc60] {
-            for i in 0..4 {
-                c.bus.write32(this + off + 4 * i, r.f32(100.0));
-            }
-        }
-        for i in 0..4 {
-            c.bus.write32(DATA + 0x2000 + 4 * i, r.f32(100.0));
-        }
-        c.g[A0][0] = sx(this);
-        c.g[A1][0] = sx(DATA + 0x2000);
-    }
-
-    #[test]
-    fn femodule_rider_preview_move_local_matches() {
-        check(
-            ee::s03::f_0019f418__generated,
-            femodule_rider_preview_move_local,
-            120,
-            &|c, seed| oc859_move_local_fixture(c, seed, 0x0019_f418),
-        );
-    }
-
-    #[test]
-    fn femodule_rider_preview_move_local2_matches() {
-        check(
-            ee::s03::f_0019f578__generated,
-            femodule_rider_preview_move_local2,
-            120,
-            &|c, seed| oc859_move_local_fixture(c, seed, 0x0019_f578),
         );
     }
 

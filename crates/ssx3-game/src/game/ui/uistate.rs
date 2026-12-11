@@ -1,7 +1,5 @@
 //! `src/ui/uistate.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
-
-use crate::abi;
 use crate::abi::r32;
 use crate::abi::ret;
 use crate::call::call_ptr;
@@ -10,7 +8,6 @@ use crate::call::Callee;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::feasyncfile::at as at_2;
 pub(crate) use crate::game::fe::feasyncfile::at_2 as at;
 pub(crate) use crate::game::fe::ovstates::at as at_3;
 pub(crate) use crate::game::fe::ovstates::close;
@@ -24,8 +21,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0039_e8b8, ui_state_hide_object, "UIState_HideObject"),
-    (0x0039_e948, ui_state_show_object, "UIState_ShowObject"),
     (0x0039_e9d8, ui_state_mgr_dtor, "UIStateMgr_dtor"),
     (
         0x0039_f190,
@@ -44,14 +39,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // Callees (addresses the generated body reaches through the function table).
 
 pub(crate) mod callee {
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::GET_HASH_VALUE32;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_LIST_FIRST as UI_LIST_FIRST_2;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_LIST_NODE_IS_SENTINEL_2;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_FIND_OBJECT_4 as UI_SCREEN_FIND_OBJECT_2;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::UI_LIST_FIRST_5 as UI_LIST_FIRST;
 
@@ -180,68 +167,6 @@ pub fn ui_state_hide_object(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // FE state transition and messenger.
-
-/// `void cUIState_showObjSafe(cUIState* self, char* name)` (0x39e948): walk the
-/// object list at_2 `self + 0x24`, and for the first node whose object hash
-/// name matches, call its virtual `show(1)` (slot 0x4c of the vtable at_2
-/// `object + 8`).
-pub fn ui_state_show_object(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x30);
-        let name = abi::arg(c, 1);
-        c.g[A0][0] = sx(p(abi::arg(c, 0), 0x24));
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0);
-        c.g[S1][0] = sx(name);
-        call_ptr(c, callee::UI_LIST_FIRST_2, 0x0039_e964)?;
-        c.g[S0][0] = c.g[V0][0];
-        if c.g[S0][0] == 0 {
-            frame.restore(c, S0, 0x20);
-        } else {
-            loop {
-                c.cycles += 8;
-                c.g[A0][0] = c.g[S1][0];
-                call_ptr(c, callee::GET_HASH_VALUE32, 0x0039_e978)?;
-                c.g[A1][0] = c.g[V0][0];
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, callee::UI_SCREEN_FIND_OBJECT_2, 0x0039_e984)?;
-                c.g[A2][0] = c.g[V0][0];
-                let found = c.g[A2][0] != 0;
-                c.g[A1][0] = 1;
-                if found {
-                    c.cycles += 7;
-                    c.g[V0][0] = c.lw(at_2(c, A2, 8));
-                    c.g[A0][0] = c.lh(at_2(c, V0, 0x48));
-                    c.g[V1][0] = c.lw(at_2(c, V0, 0x4c));
-                    c.g[A0][0] = sx(r32(c, A2).wrapping_add(r32(c, A0)));
-                    let target = r32(c, V1);
-                    call_ptr(c, target, 0x0039_e9a4)?;
-                    frame.restore(c, S0, 0x20);
-                    break;
-                }
-                c.cycles += 5;
-                c.g[S0][0] = c.lw(at_2(c, S0, 4));
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, callee::UI_LIST_NODE_IS_SENTINEL_2, 0x0039_e9b8)?;
-                if c.g[V0][0] != 0 {
-                    c.cycles += 1;
-                    frame.restore(c, S0, 0x20);
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0039_e970);
-                }
-            }
-        }
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // UI state destructor.
@@ -911,53 +836,6 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------- FE/UI
-
-    #[test]
-    fn ui_state_show_object_matches() {
-        check(
-            ee::s13::f_0039e948__generated,
-            ui_state_show_object,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 0x39e9, 0);
-                env(c);
-                let this = DATA + 0x400;
-                let name = DATA + 0x800;
-                cstr(c, name, "OBJ_HELLO");
-                let list = this + 0x24;
-                let sentinel = DATA + 0x1000;
-                let node = DATA + 0x1100;
-                w32(c, sentinel + 4, sentinel);
-                match seed % 3 {
-                    0 => {
-                        w32(c, list + 4, sentinel);
-                    }
-                    1 => {
-                        let obj = DATA + 0x1200;
-                        let vt = DATA + 0x1300;
-                        w32(c, node, sentinel);
-                        w32(c, node + 4, sentinel);
-                        w32(c, list + 4, node);
-                        w32(c, node + 0x38, DATA + 0x1400);
-                        w32(c, node + 0x3c, 1);
-                        w32(c, DATA + 0x1400, obj);
-                        let hv = hash(c, name);
-                        w32(c, obj + 0x38, hv);
-                        w32(c, obj + 8, vt);
-                        slot(c, vt, 0x48, EMPTY);
-                    }
-                    _ => {
-                        w32(c, node, sentinel);
-                        w32(c, node + 4, sentinel);
-                        w32(c, list + 4, node);
-                        w32(c, node + 0x3c, 0);
-                    }
-                }
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(name);
-            },
-        );
-    }
 
     // ------------------------------------------------------------- UI state.
 

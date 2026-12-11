@@ -28,11 +28,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         be_new_player_int_get_slot,
         "BENewPlayerInt_GetSlot",
     ),
-    (
-        0x0014_4bc0,
-        be_new_race_int_get_track_info,
-        "BENewRaceInt_GetTrackInfo",
-    ),
     (0x002d_1bd8, world_get_instance, "World_GetInstance"),
     (
         0x0023_1278,
@@ -67,7 +62,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         section_man_next_queued,
         "SectionMan_NextQueued",
     ),
-    (0x0039_7840, ui_list_first, "UIList_First"),
     (
         0x0039_7718,
         ui_list_node_is_sentinel,
@@ -156,18 +150,6 @@ pub fn be_get_rider_profile(c: &mut Cpu) {
 pub fn be_new_player_int_get_slot(c: &mut Cpu) {
     c.cycles += 6;
     c.g[V0][0] = race_setup::slot_entry(abi::arg(c, 0)).lw(c);
-    abi::ret(c);
-}
-
-/// `TrackInfo* BENewRaceInt_GetTrackInfo(void)` (0x144bc0): the info
-/// record of the current track. 8 cycles.
-pub fn be_new_race_int_get_track_info(c: &mut Cpu) {
-    use race_setup::*;
-    c.cycles += 8;
-    let index = TRACK_INDEX.lw(c) as u32;
-    let off = abi::mult(c, index, TRACK_INFO_SIZE);
-    c.g[V1][0] = sx(off);
-    abi::set_ret(c, off.wrapping_add(TRACK_INFOS.0));
     abi::ret(c);
 }
 
@@ -379,17 +361,6 @@ pub fn section_man_next_queued(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // UI intrusive lists: nodes are `{link0 +0, link1 +4}`; a node whose link
 // points at itself is a sentinel/unlinked node.
-
-/// `UINode* UIList_First(UIList* l)` (0x397840): the anchor node at +4, or
-/// null if its +4 link points back at itself (empty). 5 cycles.
-pub fn ui_list_first(c: &mut Cpu) {
-    c.cycles += 5;
-    let node = Addr(abi::arg(c, 0)).off(0x4).lw(c);
-    let diff = Addr(node as u32).off(0x4).lw(c) ^ node;
-    c.g[V1][0] = diff;
-    c.g[V0][0] = if diff == 0 { 0 } else { node };
-    abi::ret(c);
-}
 
 /// `bool UIListNode_IsSentinel(UINode* n)` (0x397718): whether either link
 /// (+4 first, then +0) points at the node itself. 3 + (1 | 3 | 3 + 1) + 2.
@@ -656,21 +627,6 @@ mod tests {
     }
 
     #[test]
-    fn be_new_race_int_get_track_info_matches() {
-        check_lohi(
-            ssx3_ee::s01::f_00144bc0__generated,
-            be_new_race_int_get_track_info,
-            SEEDS,
-            &|c, seed| {
-                race_setup(c, seed);
-                // Any index, including negative ones (32-bit multiply).
-                let mut r = rng(seed, 2);
-                c.bus.write32(0x0053_5c08, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
     fn world_get_instance_matches() {
         check(
             ssx3_ee::s09::f_002d1bd8__generated,
@@ -877,19 +833,6 @@ mod tests {
             c.bus.write32(DATA + 0x204, DATA + 0x200);
         }
         c.g[A0][0] = ptr(&mut r, n);
-    }
-
-    #[test]
-    fn ui_list_first_matches() {
-        check(
-            ssx3_ee::s13::f_00397840__generated,
-            ui_list_first,
-            SEEDS,
-            &|c, seed| {
-                ui_setup(c, seed);
-                c.g[A0][0] = sx(DATA);
-            },
-        );
     }
 
     #[test]

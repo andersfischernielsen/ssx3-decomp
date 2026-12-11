@@ -175,11 +175,6 @@ pub(crate) mod callee {
         f: ee::s02::DebugMenuModule_UpdateCursorTrail,
     };
 
-    pub const UI_OBJECT_SHOW_CLAMP_ALPHA_HALF: Callee = Callee {
-        addr: 0x0019_4498,
-        f: ee::s02::UIObject_ShowClampAlphaHalf,
-    };
-
     pub const C_SETUP_MAN_SEND_QUIT: Callee = Callee {
         addr: 0x0026_5768,
         f: ee::s07::cSetupMan_SendQuit,
@@ -240,8 +235,6 @@ pub(crate) mod table {
     pub const SERIALIZE_READ_U32_2: u32 = 0x002d_2558;
 
     pub const STREAM_FILE_DESTROY: u32 = 0x003e_0a28;
-
-    pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 }
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's

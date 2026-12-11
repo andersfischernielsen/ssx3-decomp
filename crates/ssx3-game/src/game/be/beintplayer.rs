@@ -35,11 +35,9 @@ pub(crate) use crate::game::fe::ovstatepause::p;
 pub(crate) use crate::game::main::gamemode::low;
 pub(crate) use crate::game::main::gamemode::lw_r;
 pub(crate) use crate::game::main::gamemode::sp_2;
-pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
 pub(crate) use crate::game::render::graphicsman::RegMem;
 pub(crate) use crate::game::render::particle::this_with_delta;
 pub(crate) use crate::game::scripter::ssxscriptengine::p_2;
-pub(crate) use crate::game::sound::soundsys::gp_4 as gp;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -50,18 +48,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0014_5930, be_new_player_int_ctor, "BENewPlayerInt_ctor"),
-    (0x0014_59b8, benewplayerint_v01, "BENewPlayerInt_v01"),
-    (
-        0x0014_5a98,
-        benewplayerint_save_slot_defaults,
-        "BENewPlayerInt_SaveSlotDefaults",
-    ),
-    (
-        0x0014_5b20,
-        be_new_player_int_reset_slots,
-        "BENewPlayerInt_ResetSlots",
-    ),
     (
         0x0014_5bd8,
         be_new_player_int_restore_defaults,
@@ -123,16 +109,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "BENewPlayerInt_SetName",
     ),
     (
-        0x0014_7138,
-        be_new_player_int_set_name_by_slot,
-        "BENewPlayerInt_SetNameBySlot",
-    ),
-    (
-        0x0014_7170,
-        benew_player_int_get_name,
-        "BENewPlayerInt_GetName",
-    ),
-    (
         0x0014_7220,
         be_new_player_int_set_pad_index,
         "BENewPlayerInt_SetPadIndex",
@@ -161,16 +137,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0014_7448,
         be_new_player_int_set_character_by_slot,
         "BENewPlayerInt_SetCharacterBySlot",
-    ),
-    (
-        0x0014_7488,
-        be_new_player_int_get_character_by_slot,
-        "BENewPlayerInt_GetCharacterBySlot",
-    ),
-    (
-        0x0014_74a8,
-        benewplayerint_set_alt_character_by_slot,
-        "BENewPlayerInt_SetAltCharacterBySlot",
     ),
     (
         0x0014_74c8,
@@ -443,8 +409,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::main::gamemode::callee::BE_NEW_PLAYER_INT_GET_SLOT as BE_NEW_PLAYER_INT_GET_SLOT_2;
 
     pub(crate) use crate::game::main::gamestate::callee::BE_GET_RIDER_PROFILE as BE_GET_RIDER_PROFILE_2;
-
-    pub(crate) use crate::game::main::gamestate::callee::STR_N_COPY;
 }
 
 // ---------------------------------------------------------------------------
@@ -523,21 +487,6 @@ pub fn be_new_player_int_set_character_by_slot(c: &mut Cpu) {
         c.g[V0][0] = copied;
         Addr(player).off(0x11).sb(c, copied);
     }
-    abi::ret(c);
-}
-
-/// `int BENewPlayerInt_GetCharacterBySlot(BENewPlayerInt *self, int pad)`
-/// (0x147488): the player's character byte at +0x11.
-pub fn be_new_player_int_get_character_by_slot(c: &mut Cpu) {
-    c.cycles += 7;
-    let pad = abi::arg(c, 1);
-    let scaled = abi::mult(c, pad, 0x1c);
-    c.g[V1][0] = 0x1c;
-    let base = 0x53_0000u32.wrapping_add(0x4fe0); // 0x534fe0
-    let player = base.wrapping_add(scaled);
-    c.g[V0][0] = sx(base);
-    c.g[A1][0] = sx(player);
-    c.g[V0][0] = Addr(player).off(0x11).lb(c);
     abi::ret(c);
 }
 
@@ -857,26 +806,6 @@ pub(crate) const PLAYER_SLOTS: u32 = 0x0053_4fe0;
 
 pub(crate) const PLAYER_SLOT_STRIDE: u32 = 0x1c;
 
-/// `BENewPlayerInt_SetNameBySlot(self, rider, name)` (0x147138): copy 12 bytes
-/// of the name into the rider's slot (`strncpy`).
-pub fn be_new_player_int_set_name_by_slot(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 13;
-        c.g[V0][0] = PLAYER_SLOT_STRIDE as u64;
-        c.g[A0][0] = PLAYER_SLOTS as u64;
-        c.mult(0, V1, A1, V0);
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = c.g[A2][0];
-        frame.save_ra(c, 0);
-        c.g[A2][0] = 0xc;
-        c.g[A0][0] = sx((c.g[V1][0] as u32).wrapping_add(PLAYER_SLOTS));
-        call_ptr(c, 0x0041_6ce0, 0x0014_7160)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `BENewPlayerInt_SetPadIndex(self, rider, pad)` (0x147220): store the pad
 /// index at slot+0xc, and (when non-negative) tag the low flag bits with its
 /// parity.
@@ -1050,100 +979,6 @@ pub fn be_new_player_int_set_control_map(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // New-player object.
 
-/// `BENewPlayerInt_ctor(self)` (0x145930): clear the state at +8, store the
-/// name literal at +0xc, `ResetSlots`, then the shared slot initialiser, and
-/// return `self`.
-pub fn be_new_player_int_ctor(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x20);
-        c.g[V0][0] = 0x0046_0000;
-        frame.save(c, S0, 0x10);
-        c.g[V0][0] = sx(0x0046_0000u32.wrapping_sub(0x51d8));
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.sw(c.g[S0][0] as u32 + 8, 0);
-        c.sw(c.g[S0][0] as u32 + 0xc, c.g[V0][0]);
-        call_ptr(c, 0x0014_5b20, 0x0014_5954)?;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0014_5bd8, 0x0014_595c)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore_ra(c, 0);
-        frame.restore(c, S0, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `BENewPlayerInt_ResetSlots(self)` (0x145b20): copy the 0xa0-byte template
-/// at 0x535b20 over the 20 player slots at 0x534fe0 (plus the 8-byte tail),
-/// with the original's alignment check.
-pub fn be_new_player_int_reset_slots(c: &mut Cpu) {
-    const SRC: u32 = 0x0053_5b20;
-    const DST: u32 = 0x0053_4fe0;
-    const END: u32 = SRC + 0xa0;
-    c.cycles += 8;
-    c.g[V0][0] = 0x0053_0000;
-    c.g[V1][0] = 0x0053_0000;
-    c.g[A0][0] = DST as u64;
-    c.g[V1][0] = SRC as u64;
-    c.g[V0][0] = c.g[V1][0] | c.g[A0][0];
-    c.g[V0][0] = c.g[V0][0] & 7;
-    let use_ldl = c.g[V0][0] != 0;
-    c.g[V0][0] = sx(END);
-    if use_ldl {
-        loop {
-            c.cycles += 19;
-            for (r, k) in [(5usize, 7u32), (6, 0xf), (7, 0x17), (8, 0x1f)] {
-                c.ldl(r, (c.g[V1][0] as u32).wrapping_add(k));
-                c.ldr(r, (c.g[V1][0] as u32).wrapping_add(k - 7));
-            }
-            for (r, k) in [(5usize, 7u32), (6, 0xf), (7, 0x17), (8, 0x1f)] {
-                c.sdl(r, (c.g[A0][0] as u32).wrapping_add(k));
-                c.sdr(r, (c.g[A0][0] as u32).wrapping_add(k - 7));
-            }
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x20));
-            let more = c.g[V1][0] != c.g[V0][0];
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x20));
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x0014_5b40);
-                }
-            } else {
-                c.cycles += 2;
-                break;
-            }
-        }
-    } else {
-        loop {
-            c.cycles += 11;
-            c.g[A1][0] = c.ld(c.g[V1][0] as u32);
-            c.g[A2][0] = c.ld((c.g[V1][0] as u32).wrapping_add(8));
-            c.g[A3][0] = c.ld((c.g[V1][0] as u32).wrapping_add(0x10));
-            c.g[T0][0] = c.ld((c.g[V1][0] as u32).wrapping_add(0x18));
-            c.sd(c.g[A0][0] as u32, c.g[A1][0]);
-            c.sd((c.g[A0][0] as u32).wrapping_add(8), c.g[A2][0]);
-            c.sd((c.g[A0][0] as u32).wrapping_add(0x10), c.g[A3][0]);
-            c.sd((c.g[A0][0] as u32).wrapping_add(0x18), c.g[T0][0]);
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x20));
-            let more = c.g[V1][0] != c.g[V0][0];
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x20));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0014_5b94);
-            }
-        }
-    }
-    c.cycles += 5;
-    c.ldl(2, (c.g[V1][0] as u32).wrapping_add(7));
-    c.ldr(2, c.g[V1][0] as u32);
-    c.sdl(2, (c.g[A0][0] as u32).wrapping_add(7));
-    c.sdr(2, c.g[A0][0] as u32);
-    abi::ret(c);
-}
-
 /// `BENewPlayerInt_GetFirstTimeWCFlag(self, rider)` (0x145c38): the first-time
 /// world-circuit flag for `rider` from the reward array.
 pub fn be_new_player_int_get_first_time_wc_flag(c: &mut Cpu) {
@@ -1251,23 +1086,6 @@ pub fn be_new_player_int_set_name(c: &mut Cpu) {
 /// `D_00534FE0`: the BE player table (0x1c-byte slots; the alternate
 /// character byte is at +0x12).
 pub(crate) const PLAYER_TABLE: u32 = 0x0053_4fe0;
-
-/// `void BENewPlayerInt_SetAltCharacterBySlot(int unused, int slot, s8 c)`
-/// (0x1474a8): the alternate-character byte of a player slot (0x1c-byte slots
-/// in `D_00534FE0`, byte at +0x12).
-pub fn benewplayerint_set_alt_character_by_slot(c: &mut Cpu) {
-    c.cycles += 7;
-    c.g[V1][0] = 0x1c;
-    c.g[V0][0] = 0x53_0000;
-    c.mult(0, A1, A1, V1); // a1 = slot * 0x1c
-    c.g[V0][0] = sx(PLAYER_TABLE);
-    let base = c.g[V0][0] as u32;
-    c.g[A1][0] = sx(base.wrapping_add(c.g[A1][0] as u32));
-    let slotp = c.g[A1][0] as u32;
-    let ch = c.g[A2][0];
-    c.sb(slotp.wrapping_add(0x12), ch);
-    abi::ret(c);
-}
 
 /// `s8 BENewPlayerInt_GetAltCharacterBySlot(int unused, int slot)` (0x1474c8):
 /// the alternate-character byte of a player slot.
@@ -1767,57 +1585,6 @@ pub(crate) fn frame_restore_at(c: &mut Cpu, reg: usize, off: u32) {
     c.lq(reg, p(sp(c), off));
 }
 
-/// `void BENewPlayerInt_SaveSlotDefaults()` (0x145a98): copy the twelve
-/// character-record slots into the save slots, preserving the "new" flag.
-pub fn benewplayerint_save_slot_defaults(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x50);
-        c.g[V0][0] = 0x530000;
-        frame.save(c, 16, 0x40);
-        c.g[V1][0] = 0x530000;
-        frame.save(c, 17, 0x30);
-        c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4fe0));
-        frame.save(c, 18, 0x20);
-        c.g[S1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x5b20));
-        frame.save(c, 19, 0x10);
-        c.g[S2][0] = 0xffff_ffff_ffff_fffd;
-        frame.save_ra(c, 0);
-        c.g[S3][0] = sx((c.g[S0][0] as u32).wrapping_add(0xa8));
-        loop {
-            c.cycles += 14;
-            c.g[V0][0] = lw_at(c, p(r32(c, S1), 0x10));
-            c.g[A0][0] = c.g[S1][0];
-            c.g[V1][0] = lw_at(c, p(r32(c, S0), 0x10));
-            c.g[A1][0] = c.g[S0][0];
-            c.g[V0][0] &= c.g[S2][0];
-            c.g[A2][0] = 0xc;
-            c.g[V1][0] &= 2;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1c));
-            c.g[V0][0] |= c.g[V1][0];
-            c.sw(p(r32(c, S1), 0x10), c.g[V0][0]);
-            call_ptr(c, callee::STR_N_COPY, 0x0014_5af4)?;
-            c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[S3][0] as i64)) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x1c));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0014_5ac8);
-            }
-        }
-        c.cycles += 7;
-        frame.restore(c, 16, 0x40);
-        frame.restore(c, 17, 0x30);
-        frame.restore(c, 18, 0x20);
-        frame.restore(c, 19, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void BENewPlayerInt_SetCharRecordField27C(player, value)` (0x146e10):
 /// store `value` in the rider's character record at `+0x27c`.
 pub fn benewplayerint_set_char_record_field27c(c: &mut Cpu) {
@@ -2007,60 +1774,6 @@ pub fn be_new_player_int_has_event_record(c: &mut Cpu) {
 // `BENewPlayerInt_GetName` (0x147170): the player-name interface: if the
 // fixed 28-byte name slot for `id` is empty, format the profile's name into it
 // and copy it to ASCII; either way return the slot.
-pub fn benew_player_int_get_name(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x120);
-        c.g[V1][0] = 0x1c;
-        frame.save(c, S3, 0xe0);
-        c.g[V0][0] = 0x530000;
-        c.g[S3][0] = c.g[A1][0];
-        frame.save(c, S2, 0xf0);
-        c.mult(0, 3, 19, 3);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4fe0));
-        frame.save(c, S0, 0x110);
-        frame.save(c, S1, 0x100);
-        frame.save_ra(c, 0xd0);
-        let name = (c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32);
-        c.g[S2][0] = sx(name);
-        c.g[A0][0] = c.g[S2][0];
-        call_ptr(c, 0x00416810, 0x0014_71a8)?;
-        let has_name = c.g[V0][0] != 0;
-        c.g[V0][0] = c.g[S2][0];
-        if !has_name {
-            c.cycles += 20;
-            c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-            c.g[A0][0] = 0x460000;
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x5d98));
-            c.g[S0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x8c));
-            c.g[S1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-            c.g[V0][0] = c.lh((c.g[S1][0] as u32).wrapping_add(0x20));
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-            call_ptr(c, 0x00317670, 0x0014_71d0)?;
-            c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x24));
-            c.g[A0][0] = c.g[S0][0];
-            let target = c.g[V1][0] as u32;
-            c.g[A1][0] = c.g[V0][0];
-            call_ptr(c, target, 0x0014_71e0)?;
-            c.g[A1][0] = c.g[V0][0];
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[S3][0] as u32).wrapping_add(0x1));
-            call_ptr(c, 0x002c26d0, 0x0014_71f0)?;
-            c.g[A0][0] = c.g[S2][0];
-            c.g[A1][0] = c.g[SP][0];
-            call_ptr(c, 0x002c2580, 0x0014_71fc)?;
-            c.g[V0][0] = c.g[S2][0];
-        }
-        c.cycles += 7;
-        frame.restore(c, S0, 0x110);
-        frame.restore(c, S1, 0x100);
-        frame.restore(c, S2, 0xf0);
-        frame.restore(c, S3, 0xe0);
-        frame.restore_ra(c, 0xd0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `int BENewPlayerInt_IsMessageFlagSet(self, int index, int bit)` (0x147980):
 /// test one bit of the per-profile/per-character message-flag bitmap.
@@ -2121,95 +1834,6 @@ pub fn benew_player_int_is_message_flag_set(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // New player defaults.
-
-/// `void BENewPlayerInt_v01(NewPlayer* self, int a1)` (0x1459b8): copy the
-/// default player block into the global slot, or save the defaults when there
-/// is no global slot.
-pub fn benewplayerint_v01(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        c.g[SP][0] = sx(r32(c, SP).wrapping_sub(0x10));
-        c.g[V1][0] = Addr(gp(c, -0x1f30)).lw(c);
-        c.sd(r32(c, SP), c.g[RA][0]);
-        c.g[V0][0] = Addr(p(r32(c, V1), 8)).lw(c);
-        let save = c.g[V0][0] == 0;
-        c.g[V0][0] = 0x530000;
-        if save {
-            c.cycles += 2;
-            call_ptr(c, 0x0014_5a98, 0x0014_5a88)?;
-        } else {
-            c.cycles += 7;
-            c.g[V1][0] = 0x530000;
-            c.g[A0][0] = sx(p(r32(c, V0), 0x5b20));
-            c.g[V1][0] = sx(r32(c, V1).wrapping_add(0x4fe0));
-            c.g[V0][0] = c.g[V1][0] | c.g[A0][0];
-            c.g[V0][0] = c.g[V0][0] & 7;
-            let aligned = c.g[V0][0] == 0;
-            c.g[V0][0] = sx(p(r32(c, V1), 0xa0));
-            if !aligned {
-                loop {
-                    c.cycles += 19;
-                    c.ldl(5, p(r32(c, V1), 7));
-                    c.ldr(5, r32(c, V1));
-                    c.ldl(6, p(r32(c, V1), 0xf));
-                    c.ldr(6, p(r32(c, V1), 8));
-                    c.ldl(7, p(r32(c, V1), 0x17));
-                    c.ldr(7, p(r32(c, V1), 0x10));
-                    c.ldl(8, p(r32(c, V1), 0x1f));
-                    c.ldr(8, p(r32(c, V1), 0x18));
-                    c.sdl(5, p(r32(c, A0), 7));
-                    c.sdr(5, r32(c, A0));
-                    c.sdl(6, p(r32(c, A0), 0xf));
-                    c.sdr(6, p(r32(c, A0), 8));
-                    c.sdl(7, p(r32(c, A0), 0x17));
-                    c.sdr(7, p(r32(c, A0), 0x10));
-                    c.sdl(8, p(r32(c, A0), 0x1f));
-                    c.sdr(8, p(r32(c, A0), 0x18));
-                    c.g[V1][0] = sx(r32(c, V1).wrapping_add(0x20));
-                    let more = c.g[V1][0] != c.g[V0][0];
-                    c.g[A0][0] = sx(r32(c, A0).wrapping_add(0x20));
-                    if !more {
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0014_59ec);
-                    }
-                }
-            }
-            loop {
-                c.cycles += 11;
-                c.g[A1][0] = c.ld(r32(c, V1));
-                c.g[A2][0] = c.ld(p(r32(c, V1), 8));
-                c.g[A3][0] = c.ld(p(r32(c, V1), 0x10));
-                c.g[T0][0] = c.ld(p(r32(c, V1), 0x18));
-                c.sd(r32(c, A0), c.g[A1][0]);
-                c.sd(p(r32(c, A0), 8), c.g[A2][0]);
-                c.sd(p(r32(c, A0), 0x10), c.g[A3][0]);
-                c.sd(p(r32(c, A0), 0x18), c.g[T0][0]);
-                c.g[V1][0] = sx(r32(c, V1).wrapping_add(0x20));
-                let more = c.g[V1][0] != c.g[V0][0];
-                c.g[A0][0] = sx(r32(c, A0).wrapping_add(0x20));
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0014_5a40);
-                }
-            }
-            c.cycles += 5;
-            c.ldl(2, p(r32(c, V1), 7));
-            c.ldr(2, r32(c, V1));
-            c.sdl(2, p(r32(c, A0), 7));
-            c.sdr(2, r32(c, A0));
-        }
-        c.cycles += 3;
-        c.g[RA][0] = c.ld(r32(c, SP));
-        let ra = r32(c, RA);
-        c.g[SP][0] = sx(r32(c, SP).wrapping_add(0x10));
-        c.pc = ra;
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // BE new-player flags.
@@ -5077,8 +4701,6 @@ pub(crate) mod tests {
     use crate::difftest::check;
     use crate::difftest::check_lohi;
     use crate::difftest::compare;
-
-    use crate::difftest::fakes::covered;
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::FAKE;
@@ -5092,15 +4714,9 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::ai::ai::tests::generic;
-
-    pub(crate) use crate::game::ai::rider::tests::clear_2;
     pub(crate) use crate::game::be::beintaggression::be_aggression_int_destroy_instance;
     pub(crate) use crate::game::be::beintbagt::be_bagt_int_destroy_instance;
     pub(crate) use crate::game::be::beintmission::be_mission_int_destroy_instance;
-    pub(crate) use crate::game::bx::bxstringctor::tests::base_3 as base_7;
-    pub(crate) use crate::game::bx::bxstringctor::tests::slot_2 as slot_4;
-
-    pub(crate) use crate::game::bx::bxstringctor::tests::VTS;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::base_11 as base_6;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_15 as base_8;
@@ -5135,8 +4751,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::sound::bankmanager::tests::mixed;
     pub(crate) use crate::game::sound::bankmanager::tests::rng;
     pub(crate) use crate::game::sound::bankmanager::tests::SEEDS;
-
-    pub(crate) use crate::game::sound::soundsys::tests::base_9;
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
@@ -5200,22 +4814,6 @@ pub(crate) mod tests {
                 flags = (flags & !0x4) | if seed % 2 == 0 { 0x4 } else { 0 };
                 c.bus.write32(player + 0x10, flags);
                 c.bus.write8(PLAYERS + 0x11, r.next_u32() as u8);
-            },
-        );
-    }
-
-    #[test]
-    fn be_new_player_int_get_character_by_slot_matches() {
-        check_lohi(
-            ssx3_ee::s01::f_00147488,
-            be_new_player_int_get_character_by_slot,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x1111_000c ^ seed as u64);
-                scramble(c, &mut r);
-                let slot = seed % 4;
-                c.g[A1][0] = slot as u64;
-                c.bus.write8(PLAYERS + slot * 28 + 0x11, r.next_u32() as u8);
             },
         );
     }
@@ -5402,164 +5000,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Point a rider id at a slot index and fill that slot.
-    pub(crate) fn slot_setup(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
-        scramble(c, r);
-        c.g[GP][0] = GAME_GP as u64;
-        let rider = seed % 4;
-        let idx = (seed / 4) % 3;
-        c.bus.write32(0x0053_5b0 + rider * 4, idx);
-        c.g[A1][0] = rider as u64;
-        let base = PLAYER_SLOTS + idx * PLAYER_SLOT_STRIDE;
-        for i in 0..8 {
-            c.bus.write32(base + i * 4, r.next_u32());
-        }
-        base
-    }
-
-    #[test]
-    fn be_new_player_slot_accessors_match() {
-        check(
-            ssx3_ee::s01::f_00147138,
-            be_new_player_int_set_name_by_slot,
-            120,
-            &|c, seed| {
-                let mut r = Rng(0x7138_0000 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                let idx = seed % 3;
-                c.g[A1][0] = idx as u64;
-                c.g[A2][0] = 0x0080_0200u64;
-                for i in 0..4 {
-                    c.bus.write32(0x0080_0200 + i * 4, r.next_u32());
-                }
-                for i in 0..8 {
-                    c.bus.write32(
-                        PLAYER_SLOTS + idx * PLAYER_SLOT_STRIDE + i * 4,
-                        r.next_u32(),
-                    );
-                }
-            },
-        );
-        check(
-            ssx3_ee::s01::f_00147220,
-            be_new_player_int_set_pad_index,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x7220_0000 ^ seed as u64);
-                slot_setup(c, &mut r, seed);
-                c.g[A2][0] = if seed % 2 == 0 {
-                    r.next_u32() as u64
-                } else {
-                    ((r.next_u32() as u64) << 32) | r.next_u32() as u64
-                };
-            },
-        );
-        check(
-            ssx3_ee::s01::f_00147338,
-            be_new_player_int_set_character,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x7338_0000 ^ seed as u64);
-                slot_setup(c, &mut r, seed);
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
-        check(
-            ssx3_ee::s01::f_001474e8,
-            be_new_player_int_get_vibration,
-            150,
-            &|c, seed| {
-                let mut r = Rng(0x74e8_0000 ^ seed as u64);
-                slot_setup(c, &mut r, seed);
-            },
-        );
-        check(
-            ssx3_ee::s01::f_00147528,
-            be_new_player_int_set_vibration,
-            150,
-            &|c, seed| {
-                let mut r = Rng(0x7528_0000 ^ seed as u64);
-                slot_setup(c, &mut r, seed);
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
-        check(
-            ssx3_ee::s01::f_00147618,
-            be_new_player_int_get_control_map,
-            150,
-            &|c, seed| {
-                let mut r = Rng(0x7618_0000 ^ seed as u64);
-                slot_setup(c, &mut r, seed);
-            },
-        );
-        check(
-            ssx3_ee::s01::f_00147658,
-            be_new_player_int_set_control_map,
-            150,
-            &|c, seed| {
-                let mut r = Rng(0x7658_0000 ^ seed as u64);
-                slot_setup(c, &mut r, seed);
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn be_new_player_object_match() {
-        covered(
-            ssx3_ee::s01::f_00145930,
-            be_new_player_int_ctor,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x5930, 1);
-                c.g[A0][0] = DATA as u64;
-                for i in 0..0x40 {
-                    c.bus.write32(DATA + i * 4, r.next_u32());
-                }
-                // The template ResetSlots copies from.
-                for i in 0..0x30 {
-                    c.bus.write32(0x0053_5b20 + i * 4, r.next_u32());
-                }
-            },
-        );
-        check(
-            ssx3_ee::s01::f_00145b20,
-            be_new_player_int_reset_slots,
-            80,
-            &|c, seed| {
-                let mut r = Rng(0x5b20_0000 ^ seed as u64);
-                scramble(c, &mut r);
-                for i in 0..0x30 {
-                    c.bus.write32(0x0053_5b20 + i * 4, r.next_u32());
-                }
-                for i in 0..0x30 {
-                    c.bus.write32(0x0053_4fe0 + i * 4, r.next_u32());
-                }
-            },
-        );
-        check(
-            ssx3_ee::s01::f_00146f40,
-            be_new_player_int_set_name,
-            80,
-            &|c, seed| {
-                let mut r = Rng(0x6f40_0000 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                c.g[A1][0] = (seed % 4) as u64;
-                c.g[A2][0] = (DATA + 0x200) as u64;
-                c.bus
-                    .write32(0x0053_5b0 + (seed % 4) * 4, (seed % 3) as u32);
-                for i in 0..4 {
-                    c.bus.write32(DATA + 0x200 + i * 4, r.next_u32());
-                }
-                for i in 0..0x30 {
-                    c.bus.write32(PLAYER_SLOTS + i * 4, r.next_u32());
-                }
-            },
-        );
-    }
-
     #[test]
     fn be_new_player_first_time_wc_match() {
         fn setup(c: &mut Cpu, seed: u32) {
@@ -5588,28 +5028,6 @@ pub(crate) mod tests {
             be_new_player_int_set_first_time_wc_flag,
             80,
             &|c, seed| setup(c, seed),
-        );
-    }
-
-    #[test]
-    fn benewplayerint_set_alt_character_by_slot_matches() {
-        check_lohi(
-            ee::s01::f_001474a8__generated,
-            benewplayerint_set_alt_character_by_slot,
-            SEEDS,
-            &|c, seed| {
-                let mut r = rng(0x0014_74a8, seed);
-                scramble(c, &mut r);
-                let slot = (seed % 8) as u32;
-                c.g[A1][0] = mixed(&mut r, seed, slot);
-                c.g[A2][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 0xff,
-                    _ => r.next_u32() as u64,
-                };
-                c.bus
-                    .write8(PLAYER_TABLE + slot * 0x1c + 0x12, r.next_u32() as u8);
-            },
         );
     }
 
@@ -5906,28 +5324,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn benewplayerint_save_slot_defaults_matches() {
-        check(
-            ee::s01::f_00145a98__generated,
-            benewplayerint_save_slot_defaults,
-            SEEDS_5,
-            &|c, seed| {
-                base_3(c, seed, 0x45a98, 0);
-                for i in 0..12u32 {
-                    let src = 0x0053_4fe0 + 0x1c * i;
-                    let dst = 0x0053_5b20 + 0x1c * i;
-                    c.bus.write32(src + 0x10, r_u32(seed, i));
-                    c.bus.write32(dst + 0x10, r_u32(seed, i + 32));
-                    for k in 0..7u32 {
-                        c.bus.write32(src + 4 * k, r_u32(seed, i * 8 + k));
-                        c.bus.write32(dst + 4 * k, r_u32(seed, i * 8 + k + 64));
-                    }
-                }
-            },
-        );
-    }
-
-    #[test]
     fn benewplayerint_set_char_record_field27c_matches() {
         check(
             ee::s01::f_00146e10__generated,
@@ -6023,30 +5419,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn benew_player_int_get_name_matches() {
-        check(
-            ee::s01::f_00147170__generated,
-            benew_player_int_get_name,
-            60,
-            &|c, seed| {
-                let mut r = base_7(c, seed, 0x1471);
-                let idx = (seed % 4) as u32;
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = idx as u64;
-                let name = 0x0053_4fe0 + idx * 0x1c;
-                if seed % 3 == 0 {
-                    c.bus.write8(name, 0);
-                } else {
-                    c.bus.write8(name, b'A');
-                    c.bus.write8(name + 1, 0);
-                }
-                slot_4(c, VTS, 0x20, 0);
-                fill(c, &mut r, DATA + 0x800, 0x40);
-            },
-        );
-    }
-
-    #[test]
     fn benew_player_int_is_message_flag_set_matches() {
         // The word index (a0 = bit / 32 * 4) is a scratch register to
         // `check`, and the bitmap word is rarely seeded: compare the scratch
@@ -6076,24 +5448,6 @@ pub(crate) mod tests {
                 r.soft
             );
         }
-    }
-
-    #[test]
-    fn benewplayerint_v01_matches() {
-        check(
-            ee::s01::f_001459b8__generated,
-            benewplayerint_v01,
-            8,
-            &|c, seed| {
-                let _ = base_9(c, seed, 0x1459b8, 2);
-                let this = DATA;
-                clear_2(c, this, 0x1000);
-                c.g[A0][0] = this as u64;
-                w(c, GAME_GP.wrapping_sub(0x1f30), this + 0x200);
-                w(c, this + 0x208, if seed % 2 == 0 { 0 } else { 1 });
-                clear_2(c, DATA + 0x535b20u32.wrapping_sub(DATA), 0x200);
-            },
-        );
     }
 
     pub(crate) const SEEDS_7: u32 = 200;

@@ -10,9 +10,7 @@ use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Unwound;
 use crate::events::event_due;
-pub(crate) use crate::game::camera::cameraalgorithms::lh;
 pub(crate) use crate::game::fe::feasyncfile::at_5 as at;
-pub(crate) use crate::game::fe::feasyncfile::lw_7 as lw;
 pub(crate) use crate::game::fe::feasyncfile::p;
 pub(crate) use crate::game::fe::fepopupmisc::gp_6 as gp;
 pub(crate) use crate::game::fe::ovstates::at as at_2;
@@ -41,7 +39,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003a_0348, ui_text_ctor, "UIText_ctor"),
     (0x003a_03f0, uitext_load, "UIText_Load"),
     (0x003a_04f0, uitext_get_font, "UIText_GetFont"),
-    (0x003a_0528, ui_text_refresh_text, "UIText_RefreshText"),
     (
         0x003a_0048,
         ui_object_set_anim_param,
@@ -306,80 +303,6 @@ pub fn ui_object_load(c: &mut Cpu) {
 //
 // `void UIText::RefreshText(UIText* self)`: resolve the current string and
 // either re-wrap it or pass it to the wide-string setter.
-
-pub fn ui_text_refresh_text(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        let this = c.g[A0][0] as u32;
-        c.g[S0][0] = sx(this);
-        c.g[A1][0] = lw(c, this, 0xb0);
-        let string = c.g[A1][0];
-        // The two branches that return early (no text or no owner) share this
-        // body; the rest of the function only runs for a live string.
-        if string != 0 {
-            c.cycles += 6;
-            c.g[V0][0] = lw(c, this, 0x5c);
-            c.g[V1][0] = lw(c, c.g[V0][0] as u32, 0xd0);
-            c.g[A0][0] = lw(c, c.g[V1][0] as u32, 0x10);
-            c.g[A2][0] = lw(c, c.g[A0][0] as u32, 0x10);
-            if c.g[A2][0] != 0 {
-                c.cycles += 8;
-                c.g[V1][0] = lw(c, c.g[A2][0] as u32, 4);
-                c.g[A0][0] = lh(c, c.g[V1][0] as u32, 0x20);
-                c.g[V0][0] = lw(c, c.g[V1][0] as u32, 0x24);
-                let target = c.g[V0][0] as u32;
-                c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, target, 0x003a_0570)?;
-                c.g[A1][0] = c.g[V0][0];
-                if c.g[A1][0] == 0 {
-                    c.cycles += 3;
-                    c.g[V0][0] = lw(c, this, 8);
-                } else {
-                    c.cycles += 5;
-                    c.g[V0][0] = lw(c, this, 0x14);
-                    c.g[V0][0] = sx((((c.g[V0][0] as u32) as i32) >> 7) as u32);
-                    c.g[V0][0] = c.g[V0][0] & 1;
-                    let wrapped = c.g[V0][0] != 0;
-                    let wide = if wrapped {
-                        true
-                    } else {
-                        c.cycles += 5;
-                        c.g[V0][0] = lw(c, this, 0x74);
-                        c.g[V0][0] = sx((((c.g[V0][0] as u32) as i32) >> 6) as u32);
-                        c.g[V0][0] = c.g[V0][0] & 1;
-                        c.g[V0][0] != 0
-                    };
-                    if wide {
-                        c.cycles += 4;
-                        c.g[A0][0] = c.g[S0][0];
-                        call_ptr(c, 0x003a_0d00, 0x003a_05ac)?;
-                    } else {
-                        c.cycles += 3;
-                        c.g[A0][0] = c.g[S0][0];
-                        call_ptr(c, 0x003a_0eb0, 0x003a_05bc)?;
-                    }
-                    c.g[V0][0] = lw(c, this, 8);
-                }
-                // Common tail: notify the owner through its virtual slot.
-                c.cycles += 6;
-                c.g[A1][0] = 0x1;
-                c.g[A0][0] = lh(c, c.g[V0][0] as u32, 0x28);
-                c.g[V1][0] = lw(c, c.g[V0][0] as u32, 0x2c);
-                let target = c.g[V1][0] as u32;
-                c.g[A0][0] = sx(this.wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, target, 0x003a_05d4)?;
-            }
-        }
-        frame.restore(c, 16, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void func_003A03F0(UIText* self, sUIData* data)` (0x3a03f0): the text
 /// element's load: the shared object load, alignment and visibility, the text
@@ -921,30 +844,6 @@ pub(crate) mod tests {
                 c.bus.write32(def + 4, r.next_u32());
                 c.bus.write32(def + 8, r.next_u32());
                 c.bus.write32(this + 0x14, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn ui_text_refresh_text_matches() {
-        check(
-            ee::s13::f_003a0528__generated,
-            ui_text_refresh_text,
-            100,
-            &|c, seed| {
-                let mut r = Rng(0x003a_0528 ^ (seed as u64) << 8);
-                scramble(c, &mut r);
-                let this = DATA;
-                c.bus
-                    .write32(this + 0xb0, if seed % 3 == 0 { 0 } else { 1 });
-                let a = DATA + 0x100;
-                let b = DATA + 0x200;
-                let d = DATA + 0x300;
-                c.bus.write32(this + 0x5c, a);
-                c.bus.write32(a + 0xd0, b);
-                c.bus.write32(b + 0x10, d);
-                c.bus.write32(d + 0x10, 0); // hit the "no owner" early return
-                c.g[A0][0] = sx(this);
             },
         );
     }

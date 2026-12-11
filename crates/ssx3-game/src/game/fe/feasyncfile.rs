@@ -2882,8 +2882,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::LOBBY_MAN_REQUEST_STATS_PAGE;
 
-    pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::UI_LIST_FIRST;
-
     pub(crate) use crate::game::wscript::wscriptman::callee::NET_FE_STATE_CTOR as NET_FE_STATE_CTOR_6;
 
     // Front-end state machine (shard 3).
@@ -2961,11 +2959,6 @@ pub(crate) mod callee {
     pub const NET_FE_STATE_CTOR_5: Callee = Callee {
         addr: 0x001a_8500,
         f: ee::s03::f_001a8500,
-    };
-
-    pub const UI_LIST_CTOR_2: Callee = Callee {
-        addr: 0x0039_77e8,
-        f: ee::s13::f_003977e8,
     };
 
     pub const OPERATOR_NEW_NAMED: Callee = Callee {
@@ -3257,8 +3250,6 @@ pub(crate) mod callee {
         addr: 0x002c_5278,
         f: ee::s08::f_002c5278,
     };
-
-    pub const UI_LIST_NODE_IS_SENTINEL_2: u32 = 0x0039_7718;
 
     pub const UI_SCREEN_FIND_OBJECT_4: u32 = 0x0039_d860;
 
@@ -16993,12 +16984,6 @@ pub fn net_fe_state_show_disconnected_popup(c: &mut Cpu) {
         c.pc = t;
         Ok(())
     });
-}
-
-/// `lh_2` (sign-extended).
-#[inline(always)]
-pub(crate) fn lh_2(c: &mut Cpu, a: u32) -> u64 {
-    c.lh(a)
 }
 
 /// `lbu` (zero-extended).

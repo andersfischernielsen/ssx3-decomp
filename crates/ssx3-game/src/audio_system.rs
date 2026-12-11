@@ -64,7 +64,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ssx_audio_calc_surface_loop_group0,
         "SSXAudioSystem_CalcSurfaceLoopGroup0",
     ),
-    (0x002b_21e0, song_instance_update, "SongInstance_Update"),
     (
         0x0028_9c98,
         ssx_audio_apply_mix_paint,
@@ -212,26 +211,7 @@ mod callee {
         addr: 0x002b_0290,
         f: ee::s08::f_002b0290,
     };
-    pub const MUSIC_IS_SONG_DATA_LOADED: Callee = Callee {
-        addr: 0x002b_4aa0,
-        f: ee::s08::MusicPlayer_IsSongDataLoaded,
-    };
-    pub const MUSIC_GET_SONG_DATA_BUFFER: Callee = Callee {
-        addr: 0x002b_4ae8,
-        f: ee::s08::MusicPlayer_GetSongDataBuffer,
-    };
-    pub const SONG_POST_EVENT: Callee = Callee {
-        addr: 0x002b_20c8,
-        f: ee::s08::SongInstance_PostEvent,
-    };
-    pub const SONG_SET_VOLUME: Callee = Callee {
-        addr: 0x002b_2160,
-        f: ee::s08::SongInstance_SetVolume,
-    };
-    pub const SONG_GET_STREAM_HANDLE: Callee = Callee {
-        addr: 0x002b_2488,
-        f: ee::s08::SongInstance_GetStreamHandle,
-    };
+
     pub const ADD_TIMER: Callee = Callee {
         addr: 0x002a_dca0,
         f: ee::s08::BankMonitor_AddTimer,
@@ -413,10 +393,7 @@ mod table {
     pub const SNDMIDI_SET_VOLUME: u32 = 0x003b_9e48;
     pub const SNDMIDI_STOP: u32 = 0x003b_9920;
     pub const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
-    pub const SNDSTRM_SET_VOLUME: u32 = 0x003b_7e70;
-    pub const PATH_ADD_MAP: u32 = 0x003d_2350;
-    pub const PATH_ADD_TRACK: u32 = 0x003d_25f0;
-    pub const SPRINTF: u32 = 0x0041_7828;
+
     pub const FIXUNSSFSI: u32 = 0x0041_39f8;
     pub const SPEECH_STREAM_DONE: u32 = 0x003d_7ec8;
     pub const SPEECH_STREAM_START: u32 = 0x003d_8040;
@@ -564,6 +541,7 @@ mod gp {
     /// The game object (`+0x84` the game module, `+0xc0` the countdown).
     pub const GAME: u32 = 0x848;
     /// The music player (`gp + 0x6fc`) and the speech listener (`gp + 0x6c4`).
+    #[cfg(test)]
     pub const MUSIC_PLAYER: u32 = 0x6fc;
     pub const SPEECH_LISTENER: u32 = 0x6c4;
 }
@@ -2908,196 +2886,6 @@ fn positional_volume(c: &mut Cpu, frame: Frame, inst: u64, bm: u64) -> Result<u6
 // ---------------------------------------------------------------------------
 // Music, speech, countdown.
 
-/// `SongInstance_Update(song)` 0x2b21e0: once the music player's song data
-/// is loaded, register the song's stream map and tracks (`PATH_AddMap`,
-/// `PATH_AddTrack` for the main track and, when the song has one, the
-/// second track; names built with `sprintf` in the frame) and post a
-/// pending event. Afterwards: the song's volume, and when playing and
-/// enabled, the stream volume `level * gain (* fade) * volume` clamped to
-/// 0..127 (`SNDSTRM_SetVolume`, under `SND_Lock`).
-pub fn song_instance_update(c: &mut Cpu) {
-    const SAVED: [(usize, u32); 4] = [(S0, 0x140), (S1, 0x130), (S2, 0x120), (S3, 0x110)];
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x160);
-        save_regs(c, frame, &SAVED);
-        frame.save_ra(c, 0x100);
-        frame.save_fpr(c, 20, 0x150);
-        let song = reg(c, A0);
-        set_reg(c, S0, song);
-        let registered = lw_at(c, song, 0x2c);
-        set_reg(c, V0, registered);
-        if registered == 0 {
-            c.cycles += 4;
-            let mp = gp_lw(c, gp::MUSIC_PLAYER as i32);
-            set_reg(c, A0, mp);
-            callee::MUSIC_IS_SONG_DATA_LOADED.call(c, 0x002b_2214)?;
-            let loaded = reg(c, V0) != 0;
-            let mp = gp_lw(c, gp::MUSIC_PLAYER as i32);
-            set_reg(c, A0, mp);
-            if loaded {
-                register_song(c, frame, song)?;
-            }
-            return Ok(song_exit(c, frame, true));
-        }
-        let data = lw_at(c, song, 0);
-        c.cycles += 6;
-        set_reg(c, A0, song);
-        let vol = lw_at(c, data, 0x9c);
-        set_reg(c, A1, vol);
-        callee::SONG_SET_VOLUME.call(c, 0x002b_2304)?;
-        let paused = lw_at(c, song, 0x48);
-        set_reg(c, V0, paused);
-        if paused != 0 {
-            frame.restore(c, S0, 0x140);
-            return Ok(song_exit(c, frame, false));
-        }
-        c.cycles += 3;
-        let enabled = lw_at(c, song, 0x54);
-        set_reg(c, V0, enabled);
-        if enabled == 0 {
-            frame.restore(c, S0, 0x140);
-            return Ok(song_exit(c, frame, false));
-        }
-        c.cycles += 3;
-        let fade = lw_at(c, song, 0x3c);
-        set_reg(c, A0, fade);
-        let level = if fade == 0 {
-            let level = Addr((song as u32).wrapping_add(0x40)).lb(c);
-            set_reg(c, V1, level);
-            c.cycles += 8;
-            let k = gp_float(c, -0x454c);
-            abi::set_fpr(c, 2, k);
-            let l = FpuF32::from_i32(level as i32);
-            let data = lw_at(c, song, 0);
-            set_reg(c, V0, data);
-            let v = FpuF32::from_i32(lwc1_at(c, data, 0x88).0 as i32);
-            abi::set_fpr(c, 1, v);
-            let x = l * k;
-            abi::set_fpr(c, 0, x);
-            x * v
-        } else {
-            c.cycles += 12;
-            let level = Addr((song as u32).wrapping_add(0x40)).lb(c);
-            set_reg(c, V0, level);
-            let k = gp_float(c, -0x4550);
-            abi::set_fpr(c, 3, k);
-            let l = FpuF32::from_i32(level as i32);
-            let data = lw_at(c, song, 0);
-            set_reg(c, V1, data);
-            let f = lwc1_at(c, fade, 0);
-            abi::set_fpr(c, 2, f);
-            let v = FpuF32::from_i32(lwc1_at(c, data, 0x88).0 as i32);
-            abi::set_fpr(c, 1, v);
-            let x = l * k * v;
-            abi::set_fpr(c, 0, x);
-            x * f
-        };
-        c.cycles += 7;
-        let master = gp_float(c, 0x418);
-        abi::set_fpr(c, 0, master);
-        let level = level * master;
-        abi::set_fpr(c, 20, level);
-        call_ptr(c, table::SND_LOCK, 0x002b_2384)?;
-        set_reg(c, A0, song);
-        callee::SONG_GET_STREAM_HANDLE.call(c, 0x002b_238c)?;
-        let handle = reg(c, V0);
-        set_reg(c, A0, handle);
-        if (handle as i64) >= 0 {
-            c.cycles += 10;
-            set_reg(c, AT, 0x42fe_0000);
-            c.f[1] = 0;
-            let v = fr(c, 20).min(FpuF32(0x42fe_0000)).max(FpuF32::ZERO);
-            abi::set_fpr(c, 0, v);
-            let v = to_int_via(c, 1, v);
-            set_reg(c, A1, sx((((v as u32) << 24) as i32 >> 24) as u32));
-            call_ptr(c, table::SNDSTRM_SET_VOLUME, 0x002b_23bc)?;
-        }
-        c.cycles += 2;
-        call_ptr(c, table::SND_UNLOCK, 0x002b_23c4)?;
-        Ok(song_exit(c, frame, true))
-    })
-}
-
-/// The registration step of [`song_instance_update`].
-fn register_song(c: &mut Cpu, frame: Frame, song: u64) -> Flow {
-    c.cycles += 31;
-    set_reg(c, V0, 1);
-    sw_at(c, song, 0x2c, 1);
-    let name = addiu(song, 0x60);
-    set_reg(c, S1, name);
-    callee::MUSIC_GET_SONG_DATA_BUFFER.call(c, 0x002b_222c)?;
-    let handle_out = addiu(song, 4);
-    set_reg(c, S2, handle_out);
-    set_reg(c, A0, reg(c, V0));
-    call_ptr(c, table::PATH_ADD_MAP, 0x002b_2238)?;
-    let data = lw_at(c, song, 0);
-    set_reg(c, V0, 0x004a_0000);
-    let fmt = 0x004a_36e0u64;
-    set_reg(c, S3, fmt);
-    set_reg(c, A0, reg(c, SP));
-    set_reg(c, A3, addiu(data, 0x20));
-    set_reg(c, A1, fmt);
-    set_reg(c, A2, name);
-    call_ptr(c, table::SPRINTF, 0x002b_2258)?;
-    add_track(c, song, 1, 0x24, [0x1f4, 2, 0x96, 0x37000], 0x002b_2284)?;
-    let data = lw_at(c, song, 0);
-    set_reg(c, A3, data);
-    sw_at(c, song, 0x1c, reg(c, V0));
-    let tracks = lw_at(c, data, 0x40);
-    set_reg(c, V0, tracks);
-    set_reg(c, A0, reg(c, SP));
-    if (tracks as i64) > 0 {
-        c.cycles += 16;
-        set_reg(c, A1, fmt);
-        set_reg(c, A2, name);
-        set_reg(c, A3, addiu(data, 0x44));
-        call_ptr(c, table::SPRINTF, 0x002b_22a8)?;
-        add_track(c, song, 2, 0x28, [0xa, 1, 0, 0x6a400], 0x002b_22d4)?;
-        sw_at(c, song, 0x20, reg(c, V0));
-    }
-    let _ = frame;
-    c.cycles += 4;
-    let event = lw_at(c, song, 0x30);
-    set_reg(c, A1, event);
-    set_reg(c, S1, u64::MAX);
-    set_reg(c, A0, song);
-    if event != u64::MAX {
-        c.cycles += 4;
-        set_reg(c, A2, 1);
-        callee::SONG_POST_EVENT.call(c, 0x002b_22f0)?;
-        sw_at(c, song, 0x30, u64::MAX);
-    }
-    Ok(())
-}
-
-/// `PATH_AddTrack(0x11000000 | n, name = sp, a2, &song->handle, t0, t1,
-/// song->field, t3)`.
-fn add_track(c: &mut Cpu, song: u64, n: u64, field: u32, args: [u64; 4], ret: u32) -> Flow {
-    let v = lw_at(c, song, field);
-    set_reg(c, T2, v);
-    set_reg(c, A3, reg(c, S2));
-    set_reg(c, A0, 0x1100_0000 | n);
-    set_reg(c, A1, reg(c, SP));
-    set_reg(c, A2, args[0]);
-    set_reg(c, T0, args[1]);
-    set_reg(c, T1, args[2]);
-    set_reg(c, T3, args[3]);
-    call_ptr(c, table::PATH_ADD_TRACK, ret)
-}
-
-fn song_exit(c: &mut Cpu, frame: Frame, restore_s0: bool) {
-    if restore_s0 {
-        c.cycles += 1;
-        frame.restore(c, S0, 0x140);
-    }
-    c.cycles += 7;
-    restore_regs(c, frame, &[(S1, 0x130), (S2, 0x120), (S3, 0x110)]);
-    frame.restore_ra(c, 0x100);
-    frame.restore_fpr(c, 20, 0x150);
-    frame.close(c);
-}
-
 /// `SSXAudioSystem_UpdateMusicFadeIn(sys)` 0x28f000: while the music player
 /// is in states 1..3 hold it at full volume; otherwise fade it in over
 /// 800 frames (1000 when the player's music state is 1, 1200 when 2),
@@ -3655,8 +3443,7 @@ mod tests {
     /// a world-paint layer and the race countdown.
     const MP: u32 = DATA + 0x2_4000;
     const SPK: u32 = DATA + 0x2_5000;
-    const SONG: u32 = DATA + 0x2_6000;
-    const SONG_DATA: u32 = DATA + 0x2_7000;
+
     const LAYER: u32 = DATA + 0x2_9000;
     const CD: u32 = DATA + 0x3_4000;
 
@@ -4050,51 +3837,6 @@ mod tests {
                 c.bus.write32(INST + 0x900, r.next_u32() % 3);
                 c.g[A0][0] = sx(INST);
                 c.g[A1][0] = sx(DATA + 0x5_0000);
-            },
-        );
-    }
-
-    #[test]
-    fn song_instance_update_matches() {
-        check(
-            ssx3_ee::s08::f_002b21e0,
-            song_instance_update,
-            150,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x31, 3);
-                audio_globals(c, &mut r);
-                c.bus.write32(SONG + 0x2c, r.next_u32() % 2);
-                c.bus.write32(SONG + 0, SONG_DATA);
-                c.bus.write32(SONG + 0x48, r.next_u32() % 2);
-                c.bus.write32(SONG + 0x54, r.next_u32() % 2);
-                c.bus.write32(
-                    SONG + 0x3c,
-                    if r.next_u32() % 3 == 0 {
-                        0
-                    } else {
-                        SONG_DATA + 0x100
-                    },
-                );
-                c.bus
-                    .write32(SONG + 0x40, pick(&mut r, &[0x40, 0x3f, 0x7f]));
-                c.bus
-                    .write32(SONG + 0x30, pick(&mut r, &[0xffff_ffff, 0, 3]));
-                c.bus.write32(SONG + 0x1c, r.next_u32());
-                c.bus.write32(SONG + 0x20, r.next_u32());
-                c.bus.write32(SONG_DATA + 0x9c, r.next_u32() % 128);
-                c.bus.write32(SONG_DATA + 0x88, float(&mut r, 1.0));
-                c.bus.write32(SONG_DATA + 0x40, r.next_u32() % 2);
-                fill(c, &mut r, SONG_DATA + 0x20, 0x10);
-                // Force the "song data loaded" answer (`MusicPlayer_IsSongDataLoaded`
-                // returns 1 when a1 is 0).
-                let arg = if seed % 2 == 0 {
-                    0
-                } else {
-                    let v = r.next_u32();
-                    r64(&mut r, v)
-                };
-                c.g[A1][0] = arg;
-                c.g[A0][0] = sx(SONG);
             },
         );
     }

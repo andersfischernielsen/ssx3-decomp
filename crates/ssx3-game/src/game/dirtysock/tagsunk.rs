@@ -1203,11 +1203,6 @@ pub(crate) mod callee {
         f: ee::s03::BoltFileIndexManager_Reset,
     };
 
-    pub const FE_MODULE_RIDER_PREVIEW_SET_VISIBLE: Callee = Callee {
-        addr: 0x0019_e538,
-        f: ee::s03::FEModule_RiderPreviewSetVisible,
-    };
-
     pub const EVENT_SELECT_ON_WIDGET_NOTIFY: Callee = Callee {
         addr: 0x0020_2738,
         f: ee::s05::EventSelect_OnWidgetNotify,
@@ -1609,8 +1604,6 @@ pub(crate) mod callee {
 
     pub const BE_MESSAGE_FLAG_SET: u32 = 0x0015_8e30;
 
-    pub const BE_GET_INTERFACE_RIDER: u32 = 0x0014_4bc0;
-
     pub const SCRIPT_MAN_LOAD: u32 = 0x0030_9030;
 
     pub const SCRIPT_MAN_UNLOAD: u32 = 0x0030_9f18;
@@ -1652,26 +1645,6 @@ pub(crate) mod callee {
     pub const RCMP_FRAME_NUMBER: Callee = Callee {
         addr: 0x003b_0580,
         f: ee::s13::f_003b0580,
-    };
-
-    pub const FE_STATE_ON_ACTIVATE_2: Callee = Callee {
-        addr: 0x0018_6518,
-        f: ee::s02::f_00186518,
-    };
-
-    pub const REQUEST_LINE_REFRESH_LIST: Callee = Callee {
-        addr: 0x0019_7b88,
-        f: ee::s02::f_00197b88,
-    };
-
-    pub const REQUEST_LINE_UPDATE_NOW_PLAYING: Callee = Callee {
-        addr: 0x0019_7e70,
-        f: ee::s02::f_00197e70,
-    };
-
-    pub const REQUEST_LINE_UPDATE_HELP_TEXT: Callee = Callee {
-        addr: 0x0019_81f8,
-        f: ee::s02::f_001981f8,
     };
 
     pub const FEMODULE_GET_RIDER_PREVIEW: Callee = Callee {
@@ -1771,8 +1744,6 @@ pub(crate) mod callee {
     pub const UI_WIDGET_SLOT_0: u32 = 0x0039_f840;
 
     pub const UI_WIDGET_SLOT_1: u32 = 0x0023_1320;
-
-    pub const FE_STATE_UPDATE_BUTTONS_TEXT: u32 = 0x0019_8340;
 
     pub const AUDIO_APPLY_OUTPUT_MODE: u32 = 0x002b_3a70;
 

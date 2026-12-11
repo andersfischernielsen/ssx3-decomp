@@ -515,26 +515,6 @@ pub(crate) mod callee {
         f: ee::s12::f_0038dc60,
     };
 
-    pub const UI_OBJECT_CTOR: Callee = Callee {
-        addr: 0x0039_fb30,
-        f: ee::s13::f_0039fb30,
-    };
-
-    pub const UI_LIST_CTOR: Callee = Callee {
-        addr: 0x0039_77e8,
-        f: ee::s13::f_003977e8,
-    };
-
-    pub const CUI_TEXT_SCROLL_SET_NAV_BUTTONS: Callee = Callee {
-        addr: 0x003a_1310,
-        f: ee::s13::f_003a1310,
-    };
-
-    pub const FE_STATE_CTOR: Callee = Callee {
-        addr: 0x0039_e2a0,
-        f: ee::s13::f_0039e2a0,
-    };
-
     pub const REWARD_GALLERY_CTOR: Callee = Callee {
         addr: 0x001c_eea0,
         f: ee::s04::f_001ceea0,

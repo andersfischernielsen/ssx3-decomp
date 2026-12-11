@@ -11,10 +11,8 @@ use crate::call::Flow;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::dirtysock::tagsunk::gp_3 as gp_2;
 pub(crate) use crate::game::fe::feasyncfile::gp as gp_3;
 pub(crate) use crate::game::fe::festatetrophyroom::r;
-pub(crate) use crate::game::fe::festatetrophyroom::Ops;
 pub(crate) use crate::game::fe::ovstates::at as at_2;
 pub(crate) use crate::game::fe::ovstates::close;
 pub(crate) use crate::game::fe::ovstates::open;
@@ -77,11 +75,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x002e_a780,
         c_cut_scene_transition_man_start_out,
         "cCutSceneTransitionMan_StartOut",
-    ),
-    (
-        0x002e_a820,
-        cut_scene_transition_man_force_off,
-        "cCutSceneTransitionMan_ForceOff",
     ),
     (
         0x002e_a860,
@@ -1375,36 +1368,6 @@ pub(crate) fn cbfx_exit(c: &mut Cpu, frame: Frame) {
 
 // ---------------------------------------------------------------------------
 // Visual effects, memory manager, input, animation, render.
-
-/// `void cCutSceneTransitionMan_ForceOff(cCutSceneTransitionMan* self)`
-/// (0x2EA820): end a running cut-scene transition at once (virtual call with
-/// this+0x20 as the argument) and clear the active flag.
-pub fn cut_scene_transition_man_force_off(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        let this = c.g[A0][0];
-        let fading = c.lw_r_2(V0, (this as u32).wrapping_add(0x10));
-        c.g[A1][0] = sx((this as u32).wrapping_add(0x20));
-        if fading != 0 {
-            c.cycles += 7;
-            Addr((this as u32).wrapping_add(0x10)).sw(c, 0);
-            let manager = c.lw_r_2(A2, gp_2(c, 0x2a90));
-            let vt = c.lw_r_2(V0, (manager as u32).wrapping_add(0x10d8));
-            let delta = c.lh_r(A0, (vt as u32).wrapping_add(0x148));
-            let target = c.lw_r_2(V1, (vt as u32).wrapping_add(0x14c));
-            let t = target as u32;
-            let a0 = sx((manager as u32).wrapping_add(delta as u32));
-            c.g[A0][0] = a0;
-            call_ptr(c, t, 0x002e_a850)?;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void* cCutSceneTransitionMan_ctor(cCutSceneTransitionMan* m)` (0x2ea670):
 /// the cut-scene transition manager: base process ctor, vtable 0x487f30,
@@ -5894,9 +5857,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_16 as SEEDS_7;
 
     pub(crate) use crate::game::fe::fepopup::tests::f_2;
-    pub(crate) use crate::game::fe::festatetrophyroom::tests::belib;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
-    pub(crate) use crate::game::fe::festatetrophyroom::tests::SEEDS as SEEDS_3;
     pub(crate) use crate::game::render::particle::tests::clear;
     pub(crate) use crate::game::render::particle::tests::common;
     pub(crate) use crate::game::render::particle::tests::vtable_2;
@@ -6198,24 +6159,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------- visual fx and memory
-
-    #[test]
-    fn cut_scene_transition_man_force_off_matches() {
-        check(
-            ssx3_ee::s09::f_002ea820__generated,
-            cut_scene_transition_man_force_off,
-            SEEDS_3,
-            &|c, seed| {
-                machine(c, seed, 0x2ea8_20, 1);
-                belib(c);
-                c.g[A0][0] = DATA as u64;
-                w(c, DATA + 0x10, if seed % 2 == 0 { 0 } else { 1 });
-                if seed % 4 == 3 {
-                    w(c, GAME_GP + 0x2a90, DATA + 0x200);
-                }
-            },
-        );
-    }
 
     #[test]
     fn c_cut_scene_transition_man_ctor_matches() {

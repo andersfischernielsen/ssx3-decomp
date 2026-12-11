@@ -32,7 +32,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0020_a380, cov_state_overlay_init, "cOVStateOverlay_Init"),
     (
         0x0020_a8b0,
         game_ui_get_results_screen_id,
@@ -584,81 +583,6 @@ pub fn game_ui_open_finish_screen(c: &mut Cpu) {
             }
         }
         c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void cOVStateOverlay_Init(self)` (0x20a380): initialise the online
-/// overlay state, asking the current race manager's overlay object (if any)
-/// to take effect.
-pub fn cov_state_overlay_init(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0);
-        let this = c.g[A0][0];
-        c.g[S1][0] = this;
-        c.g[V0][0] = Addr(p(r32(c, GP), 0xffff_f7b8)).lw(c);
-        c.sw(p(this as u32, 0x50), 0);
-        c.g[A0][0] = Addr(p(c.g[V0][0] as u32, 0x84)).lw(c);
-        if c.g[A0][0] == 0 {
-            c.g[S0][0] = Addr(p(this as u32, 0x10)).lw(c);
-        } else {
-            c.cycles += 4;
-            c.g[A0][0] = Addr(p(c.g[A0][0] as u32, 0x64)).lw(c);
-            c.g[S0][0] = Addr(p(c.g[A0][0] as u32, 0x10)).lw(c);
-            if c.g[S0][0] == 0 {
-                c.g[S0][0] = Addr(p(this as u32, 0x10)).lw(c);
-            } else {
-                c.cycles += 5;
-                call_ptr(c, 0x002e_a820, 0x0020_a3c0)?;
-                c.g[V1][0] = 0x1;
-                let one = c.g[S0][0] == c.g[V1][0];
-                c.g[V0][0] = 0x3;
-                let mut enable = one;
-                if !one {
-                    c.cycles += 2;
-                    if c.g[S0][0] == c.g[V0][0] {
-                        enable = true;
-                    } else {
-                        c.g[S0][0] = Addr(p(this as u32, 0x10)).lw(c);
-                    }
-                }
-                if enable {
-                    c.cycles += 2;
-                    c.sw(p(this as u32, 0x50), c.g[V1][0]);
-                    c.g[S0][0] = Addr(p(this as u32, 0x10)).lw(c);
-                }
-            }
-        }
-        c.cycles += 10;
-        c.g[A0][0] = 0x4a0000;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x20d0));
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x18));
-        call_ptr(c, 0x0031_7670, 0x0020_a3ec)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x0039_f9d8, 0x0020_a3f8)?;
-        c.g[A3][0] = c.g[V0][0];
-        let missing = c.g[A3][0] == 0;
-        c.g[A1][0] = 0x3;
-        if !missing {
-            c.cycles += 6;
-            c.g[V1][0] = Addr(p(c.g[A3][0] as u32, 8)).lw(c);
-            c.g[A2][0] = 0;
-            c.g[A0][0] = Addr(p(c.g[V1][0] as u32, 0xc0)).lh(c);
-            c.g[V0][0] = Addr(p(c.g[V1][0] as u32, 0xc4)).lw(c);
-            let target = c.g[V0][0] as u32;
-            c.g[A0][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x0020_a41c)?;
-        }
-        c.cycles += 5;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
     })
@@ -8868,8 +8792,6 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_15 as base_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_5 as be_library;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::globals_4 as globals;
@@ -8877,21 +8799,14 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::slot_2 as slot;
     pub(crate) use crate::game::fe::feasyncfile::tests::w as w_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w as w_5;
     pub(crate) use crate::game::fe::feasyncfile::tests::w_3 as w;
     pub(crate) use crate::game::fe::feasyncfile::tests::world_3 as world;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2_4 as OBJ2_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ3_2;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ4_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_4 as OBJ_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_8 as SEEDS_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::VT;
-    pub(crate) use crate::game::fe::feasyncfile::tests::WORLD_6 as WORLD;
     pub(crate) use crate::game::fe::festaterewards::tests::base_4 as base_2;
 
     pub(crate) use crate::game::fe::festaterewards::tests::w as w_4;
@@ -9087,33 +9002,6 @@ pub(crate) mod tests {
                 w_4(c, 0x0053_5bc8 + 0x48, (seed % 8) as u32);
                 w_4(c, 0x0053_5bc8 + 0x49, (seed / 8 % 4) as u32);
                 let _ = r.next_u32();
-            },
-        );
-    }
-
-    #[test]
-    fn cov_state_overlay_init_matches() {
-        check(
-            ee::s05::f_0020a380__generated,
-            cov_state_overlay_init,
-            6,
-            &|c, seed| {
-                let _ = base_3(c, seed, 0x0020_a380, 3);
-                c.g[A0][0] = OBJ_2 as u64;
-                w_5(c, OBJ_2 + 0x50, 0);
-                w_5(c, OBJ_2 + 0x10, OBJ2_2);
-                let game = WORLD + 0x1000;
-                w_5(c, game + 0x64, if seed % 3 == 0 { 0 } else { OBJ3_2 });
-                w_5(
-                    c,
-                    OBJ3_2 + 0x10,
-                    match seed % 4 {
-                        0 => 1,
-                        1 => 3,
-                        _ => OBJ4_2,
-                    },
-                );
-                w_5(c, OBJ2_2 + 0x18, 0);
             },
         );
     }
