@@ -79,6 +79,29 @@ class ArgReadsTests(unittest.TestCase):
             0x24040000, 0x00801021, 0x03E00008, 0,
         ], "a0"), "no")
 
+    def test_direct_call_continuation_keeps_a_preserved_argument_live(self):
+        self.assertEqual(self.scan([
+            0x0C000405, 0, 0x00A01021, 0x03E00008, 0,
+            0x03E00008, 0,
+        ]), "READ")
+
+    def test_callee_kill_is_proved_on_every_return_path(self):
+        self.assertEqual(self.scan([
+            0x0C000405, 0, 0x00A01021, 0x03E00008, 0,
+            0x24050000, 0x03E00008, 0,
+        ]), "no")
+        self.assertEqual(self.scan([
+            0x0C000405, 0, 0x00A01021, 0x03E00008, 0,
+            (4 << 26) | (4 << 21) | 3, 0,
+            0x24050000, 0x03E00008, 0, 0x03E00008, 0,
+        ]), "READ")
+
+    def test_unknown_callee_remains_unknown_after_a_caller_kill(self):
+        self.assertEqual(self.scan([
+            0x0C000405, 0, 0x24050000, 0x03E00008, 0,
+            0x0320F809, 0, 0x03E00008, 0,
+        ]), "?")
+
 
 if __name__ == "__main__":
     unittest.main()
