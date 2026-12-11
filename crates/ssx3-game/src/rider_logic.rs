@@ -37,11 +37,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         rider_metrix_is_hud_message_active,
         "RiderMetrix_IsHUDMessageActive",
     ),
-    (
-        0x0011_7838,
-        rider_metrix_reset_trick,
-        "RiderMetrix_ResetTrick",
-    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -92,11 +87,7 @@ mod base {
 
 /// `RiderMetrix` fields.
 mod metrix {
-    /// `+0x14 trickBoost`, `+0x18 multiplier`.
-    pub const TRICK_BOOST: u32 = 0x14;
-    pub const MULTIPLIER: u32 = 0x18;
-    /// `+0x60 trickIds[3]`.
-    pub const TRICK_IDS: u32 = 0x60;
+
     /// `+0x1b0` the active HUD messages (0x9c-byte records, first word =
     /// message id), `+0x1b4` their count, `+0x1b8` a bit set of the active
     /// ids (rebuilt when `+0x1c0` is set).
@@ -133,7 +124,7 @@ fn ptr_add(base: u64, off: u32) -> u64 {
 
 /// Cross-shard (or table) calls the generated code makes with `call_indirect`.
 mod table {
-    pub const EA_MEM_SET: u32 = 0x003e_6448;
+
     pub const STRCMP: u32 = 0x0041_65a8;
     pub const ANIM_SEQUENCE_SET_TRACK_TIME: u32 = 0x0031_3cf0;
     pub const ANIM_SEQUENCE_UPDATE_WEIGHT_FADE: u32 = 0x0031_3800;
@@ -500,56 +491,6 @@ pub fn rider_metrix_is_hud_message_active(c: &mut Cpu) {
     let v = Addr(word as u32).lw(c) & mask;
     c.g[V0][0] = (v != 0) as u64;
     crate::abi::ret(c);
-}
-
-/// `RiderMetrix_ResetTrick(metrix)` (0x117838): clear the trick in
-/// progress: counters and flags 0, `multiplier` 1.0, the timers that mean
-/// "unused" -1.0, and the three trick ids (`EA_MemSet`). 50 cycles.
-pub fn rider_metrix_reset_trick(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 50;
-        const MINUS_ONE: u32 = 0xbf80_0000;
-        const ONE: u32 = 0x3f80_0000;
-        c.f[0] = MINUS_ONE;
-        c.f[1] = ONE;
-        c.g[AT][0] = ONE as u64;
-        let frame = Frame::open(c, 0x10);
-        let m = c.g[A0][0];
-        c.g[V0][0] = m;
-        frame.save_ra(c, 0);
-        let f = |c: &mut Cpu, off: u32, v: u32| Addr((m as u32).wrapping_add(off)).write_u32(c, v);
-        f(c, 0x78, MINUS_ONE);
-        f(c, metrix::MULTIPLIER, ONE);
-        f(c, metrix::TRICK_BOOST, 0);
-        // 0x00..0x10: landing record; 0x1c..0x2c: rail style / press type
-        // and their timers; 0x30..0x40: air time, spin, flip, hold rate,
-        // grab time; 0x44..0x5c: grab sums and the class counters.
-        for off in [0x1c, 0x00, 0x04, 0x08, 0x0c, 0x10, 0x20] {
-            f(c, off, 0);
-        }
-        f(c, 0x24, MINUS_ONE);
-        f(c, 0x28, 0);
-        f(c, 0x2c, MINUS_ONE);
-        f(c, 0x30, MINUS_ONE);
-        for off in [0x34, 0x38, 0x3c] {
-            f(c, off, 0);
-        }
-        f(c, 0x40, MINUS_ONE);
-        for off in [0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x70] {
-            f(c, off, 0);
-        }
-        f(c, 0x6c, MINUS_ONE);
-        for off in [0x74, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90, 0x94, 0x98] {
-            f(c, off, 0);
-        }
-        c.g[A0][0] = ptr_add(m, metrix::TRICK_IDS);
-        c.g[A1][0] = 0;
-        c.g[A2][0] = 0xc;
-        call_ptr(c, table::EA_MEM_SET, 0x0011_78f4)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `RiderModel_FindBone(model, set, name)` (0x310c48): the index of the
@@ -1591,23 +1532,6 @@ mod tests {
                     c.bus.write32(list + 0x9c * i, id);
                 }
                 mode
-            },
-        );
-    }
-
-    #[test]
-    fn reset_trick() {
-        run(
-            "reset_trick",
-            ssx3_ee::s00::f_00117838,
-            super::rider_metrix_reset_trick,
-            SEEDS,
-            (0, 0),
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x15, 1);
-                let m = ptr(&mut r);
-                crate::difftest::fill(c, &mut r, m, 0x30);
-                c.g[A0][0] = m as u64;
             },
         );
     }

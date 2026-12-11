@@ -728,36 +728,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::KEYBOARD_POPUP_UPDATE_CURSOR_2;
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::KEYBOARD_POPUP_UPDATE_SCROLL_WINDOW;
 
-    pub const C00113F88: Callee = Callee {
-        addr: 0x00113f88,
-        f: ee::s00::Rider_SetSlew3And4Targets,
-    };
-
-    pub const C00115AB0: Callee = Callee {
-        addr: 0x00115ab0,
-        f: ee::s00::Rider_GetGateChargeAngle,
-    };
-
-    pub const C0011FE78: Callee = Callee {
-        addr: 0x0011fe78,
-        f: ee::s00::Rider_SetMainState,
-    };
-
-    pub const C0011FE98: Callee = Callee {
-        addr: 0x0011fe98,
-        f: ee::s00::Rider_GetMainState,
-    };
-
-    pub const C0011FEC8: Callee = Callee {
-        addr: 0x0011fec8,
-        f: ee::s00::Rider_SetSubState,
-    };
-
-    pub const C00125108: Callee = Callee {
-        addr: 0x00125108,
-        f: ee::s00::Rider_OnFinishRace,
-    };
-
     pub const C0014A080: Callee = Callee {
         addr: 0x0014a080,
         f: ee::s01::BE_GetRiderCharacter,

@@ -180,11 +180,6 @@ pub(crate) mod callee {
         f: ee::s01::BELibrary_GetSaveDataSize,
     };
 
-    pub const RIDER_METRIX_SET_SPIN_AMOUNT: Callee = Callee {
-        addr: 0x0011_9898,
-        f: ee::s00::RiderMetrix_SetSpinAmount,
-    };
-
     // Cross-shard calls the generator emitted as `call_indirect` (libc and
     // the frontend base states).
     pub const STRLEN_COPY: u32 = 0x0041_66f4;

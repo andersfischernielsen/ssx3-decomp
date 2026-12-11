@@ -48,24 +48,9 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cWorldCache_StreamerUpdateView",
     ),
     (
-        0x0031_1b20,
-        anim_controller_get_layer_sequence,
-        "AnimController_GetLayerSequence",
-    ),
-    (
         0x0031_1ae8,
         anim_controller_get_layer_anim_entry,
         "AnimController_GetLayerAnimEntry",
-    ),
-    (
-        0x0031_2ae8,
-        anim_controller_is_layer_anim_finished,
-        "AnimController_IsLayerAnimFinished",
-    ),
-    (
-        0x0031_1e88,
-        anim_controller_fade_out_layer,
-        "AnimController_FadeOutLayer",
     ),
     (
         0x0031_1b48,
@@ -134,14 +119,7 @@ mod callee {
         addr: 0x0031_15c8,
         f: ee::s10::AnimTable_GetEntry,
     };
-    pub const ANIM_SEQ_LIST_REMOVE_EVENT_TRIGGER: Callee = Callee {
-        addr: 0x0031_4718,
-        f: ee::s10::AnimSeqList_RemoveEventTrigger,
-    };
-    pub const ANIM_SEQ_LIST_FADE_OUT_ALL: Callee = Callee {
-        addr: 0x0031_46d0,
-        f: ee::s10::AnimSeqList_FadeOutAll,
-    };
+
     pub const MATH_SIN_COS: Callee = Callee {
         addr: 0x0031_be50,
         f: ee::s10::Math_SinCos,
@@ -402,48 +380,9 @@ mod anim_controller {
     pub const ANIM_ID: u32 = 0x00;
     /// `AnimSeqList* layers` (8 bytes per layer).
     pub const LAYERS: u32 = 0x50;
-    pub const LAYER_SIZE_SHIFT: u32 = 3;
+
     /// `animId` of an empty layer.
     pub const NO_ANIM: u64 = 0x1b6;
-    /// `AnimSequence+0xc0`: the sequence has finished.
-    pub const SEQ_FINISHED: u32 = 0xc0;
-}
-
-/// `AnimSequence* AnimController_GetLayerSequence(ctrl, layer)` (0x311b20):
-/// the first sequence of the layer's list.
-pub fn anim_controller_get_layer_sequence(c: &mut Cpu) {
-    guest(c, |c| {
-        layer_first_sequence(c, 10, 0x0031_1b3c)?;
-        Frame { size: 0x10 }.restore_ra(c, 0);
-        Frame { size: 0x10 }.close(c);
-        Ok(())
-    })
-}
-
-/// The shared prologue of the two layer queries: a 0x10 frame and
-/// `AnimSeqList_GetAt(&ctrl->layers[layer], 0)`.
-fn layer_first_sequence(c: &mut Cpu, cycles: u64, ret_addr: u32) -> Flow {
-    use anim_controller::*;
-    c.cycles += cycles;
-    let frame = Frame::open(c, 0x10);
-    c.g[V0][0] = sx(r32(c, A1) << LAYER_SIZE_SHIFT);
-    frame.save_ra(c, 0);
-    c.g[A1][0] = 0;
-    let layers = lw(c, at(c, A0, LAYERS));
-    c.g[A0][0] = addu(layers, c.g[V0][0]);
-    callee::ANIM_SEQ_LIST_GET_AT.call(c, ret_addr)
-}
-
-/// `bool AnimController_IsLayerAnimFinished(ctrl, layer)` (0x312ae8): the
-/// finished flag of the layer's first sequence.
-pub fn anim_controller_is_layer_anim_finished(c: &mut Cpu) {
-    guest(c, |c| {
-        layer_first_sequence(c, 11, 0x0031_2b04)?;
-        c.g[V0][0] = lw(c, at(c, V0, anim_controller::SEQ_FINISHED));
-        Frame { size: 0x10 }.restore_ra(c, 0);
-        Frame { size: 0x10 }.close(c);
-        Ok(())
-    })
 }
 
 /// `AnimTableEntry AnimController_GetLayerAnimEntry(ctrl, layer)`
@@ -469,46 +408,6 @@ pub fn anim_controller_get_layer_anim_entry(c: &mut Cpu) {
         }
         c.cycles += 3;
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void AnimController_FadeOutLayer(ctrl, layer, float time)` (0x311e88):
-/// removes the layer's end-event triggers (`AnimSeqList_RemoveEventTrigger(
-/// list, 0x3f)`), fades all its sequences out over `time` and marks the
-/// layer empty.
-pub fn anim_controller_fade_out_layer(c: &mut Cpu) {
-    use anim_controller::*;
-    guest(c, |c| {
-        c.cycles += 29;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x10);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[S2][0] = sx(r32(c, S1) << LAYER_SIZE_SHIFT);
-        frame.save_fpr(c, 20, 0x40);
-        c.g[A1][0] = 0x3f;
-        c.f[20] = c.f[12];
-        let layers = lw(c, at(c, S0, LAYERS));
-        c.g[A0][0] = addu(layers, c.g[S2][0]);
-        callee::ANIM_SEQ_LIST_REMOVE_EVENT_TRIGGER.call(c, 0x0031_1ec0)?;
-        let layers = lw(c, at(c, S0, LAYERS));
-        c.f[12] = c.f[20];
-        c.g[A0][0] = addu(layers, c.g[S2][0]);
-        callee::ANIM_SEQ_LIST_FADE_OUT_ALL.call(c, 0x0031_1ed0)?;
-        c.g[S1][0] = sx(r32(c, S1) << 2);
-        c.g[V0][0] = NO_ANIM;
-        c.g[S0][0] = addu(c.g[S0][0], c.g[S1][0]);
-        frame.restore(c, S2, 0x10);
-        Addr(r32(c, S0)).sw(c, NO_ANIM);
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore_ra(c, 0);
-        frame.restore_fpr(c, 20, 0x40);
         frame.close(c);
         Ok(())
     })
@@ -1666,43 +1565,6 @@ mod tests {
     }
 
     #[test]
-    fn anim_controller_get_layer_sequence() {
-        real_calls(
-            ssx3_ee::s10::f_00311b20,
-            super::anim_controller_get_layer_sequence,
-            0x4153,
-            &[],
-            &|c, r, _| {
-                anim_controller(c, r);
-                c.g[A0][0] = CTRL as u64;
-                c.g[A1][0] = (r.next_u32() % 6) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn anim_controller_is_layer_anim_finished() {
-        real_calls(
-            ssx3_ee::s10::f_00312ae8,
-            super::anim_controller_is_layer_anim_finished,
-            0x4146,
-            &[],
-            &|c, r, _| {
-                anim_controller(c, r);
-                // Every layer non-empty (the result is dereferenced).
-                for layer in 0..6 {
-                    if c.bus.read32(LISTS + 8 * layer + 4) == 0 {
-                        c.bus
-                            .write32(LISTS + 8 * layer + 4, SEQS + 0x100 * (24 + layer));
-                    }
-                }
-                c.g[A0][0] = CTRL as u64;
-                c.g[A1][0] = (r.next_u32() % 6) as u64;
-            },
-        );
-    }
-
-    #[test]
     fn anim_controller_get_layer_anim_entry() {
         real_calls(
             ssx3_ee::s10::f_00311ae8,
@@ -1712,24 +1574,6 @@ mod tests {
             &|c, r, _| {
                 anim_controller(c, r);
                 fill(c, r, 0x0044_6990, 0x300 * 7);
-                c.g[A0][0] = CTRL as u64;
-                c.g[A1][0] = (r.next_u32() % 6) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn anim_controller_fade_out_layer() {
-        // The real list walkers run (sequence fade-out / trigger removal on
-        // random sequences); empty and non-empty layers.
-        real_calls(
-            ssx3_ee::s10::f_00311e88,
-            super::anim_controller_fade_out_layer,
-            0x464f,
-            &[],
-            &|c, r, _| {
-                anim_controller(c, r);
-                c.f[12] = r.edge_f32();
                 c.g[A0][0] = CTRL as u64;
                 c.g[A1][0] = (r.next_u32() % 6) as u64;
             },

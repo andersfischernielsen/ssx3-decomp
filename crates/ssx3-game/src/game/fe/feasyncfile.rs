@@ -3817,26 +3817,6 @@ pub(crate) mod callee {
         f: ee::s01::f_00156950,
     };
 
-    pub const RIDER_METRIX_ON_RIDER_RESET: Callee = Callee {
-        addr: 0x0011_9368,
-        f: ee::s00::f_00119368,
-    };
-
-    pub const RIDER_ADD_WIPEOUT_RECOVERY_BOOST: Callee = Callee {
-        addr: 0x0010_f280,
-        f: ee::s00::f_0010f280,
-    };
-
-    pub const RIDER_CHECK_RESET_PATH: Callee = Callee {
-        addr: 0x0011_6120,
-        f: ee::s00::f_00116120,
-    };
-
-    pub const ANIM_CONTROLLER_IS_LAYER_ANIM_FINISHED: Callee = Callee {
-        addr: 0x0031_2ae8,
-        f: ee::s10::f_00312ae8,
-    };
-
     pub const UI_OBJECT_CTOR_3: Callee = Callee {
         addr: 0x0039_fb30,
         f: ee::s13::f_0039fb30,
@@ -4341,11 +4321,6 @@ pub(crate) mod callee {
     pub const FEMODULE_RIDER_PREVIEW_SET_VISIBLE: Callee = Callee {
         addr: 0x0019_e538,
         f: ee::s03::FEModule_RiderPreviewSetVisible,
-    };
-
-    pub const RIDER_BASE_RESET_FX: Callee = Callee {
-        addr: 0x0011_1890,
-        f: ee::s00::RiderBase_ResetFX,
     };
 
     pub const LOAD_INDICATOR_ADVANCE: Callee = Callee {

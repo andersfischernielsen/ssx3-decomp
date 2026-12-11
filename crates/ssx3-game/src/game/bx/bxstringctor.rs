@@ -329,7 +329,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "Path_GetPointAtDistance",
     ),
     (0x0026_ac88, path_has_event_in_range, "Path_HasEventInRange"),
-    (0x0026_ad70, path_data_set_buffer, "PathData_SetBuffer"),
     (0x0026_adf0, path_data_parse, "PathData_Parse"),
     (0x0026_af00, path_data_free, "PathData_Free"),
     (
@@ -349,11 +348,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "PathData_FindNearTrackPaths",
     ),
     (0x0026_a180, path_read, "Path_Read"),
-    (
-        0x0026_a138,
-        path_get_first_event_type1_start,
-        "Path_GetFirstEventType1Start",
-    ),
     (0x0026_ade8, path_data_get_field_4c, "PathData_GetField4C"),
     (0x0026_ada8, path_data_load_file_2, "PathData_LoadFile"),
     (
@@ -475,11 +469,6 @@ pub(crate) mod callee {
     pub const SCRIPT_LIST_PREPARE: Callee = Callee {
         addr: 0x0027_6270,
         f: ee::s07::ScriptList_Prepare,
-    };
-
-    pub const PATH_DATA_PARSE: Callee = Callee {
-        addr: 0x0026_adf0,
-        f: ee::s07::PathData_Parse,
     };
 
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
@@ -1621,28 +1610,6 @@ pub fn buddy_man_on_send_message_reply_thunk(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Path data, playback and the replay snapshot list.
-
-/// `PathData_SetBuffer(self, v)` 0x26ad70: remember the path blob and re-parse
-/// it; always reports success.
-pub fn path_data_set_buffer(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x10);
-        let this64 = abi::arg64(c, 0);
-        c.g[V0][0] = this64;
-        let this = this64 as u32;
-        frame.save_ra(c, 0);
-        c.g[V1][0] = 1;
-        let blob = c.g[A1][0];
-        c.sw(this.wrapping_add(0x48), blob);
-        c.sw(this.wrapping_add(0x4c), 1);
-        callee::PATH_DATA_PARSE.call(c, 0x0026_ad8c)?;
-        frame.restore_ra(c, 0);
-        c.g[V0][0] = 1;
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Path readers.
@@ -3665,52 +3632,6 @@ pub fn path_data_get_field_4c(c: &mut Cpu) {
     ret(c);
 }
 
-/// `float Path_GetFirstEventType1Start(tPathTable* t)` (0x26a138): the
-/// `ParamStart` of the first event whose type is 1, or -1.0f. The table is
-/// `{ int NumEvents; tPathEventNode* Events; }`, nodes 0x10 bytes apart with
-/// `Type` at +0 and `ParamStart` (float) at +8.
-pub fn path_get_first_event_type1_start(c: &mut Cpu) {
-    c.cycles += 3;
-    let table = c.g[A0][0] as u32;
-    c.g[A1][0] = Addr(table).lw(c);
-    c.g[V1][0] = 0;
-    if (c.g[A1][0] as i64) > 0 {
-        c.cycles += 3;
-        c.g[A0][0] = Addr(table).off(0x4).lw(c);
-        c.g[A2][0] = 1;
-        loop {
-            c.cycles += 3;
-            let entry = c.g[A0][0] as u32;
-            c.g[V0][0] = Addr(entry).lw(c);
-            let not_type1 = c.g[V0][0] != c.g[A2][0];
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(1));
-            if not_type1 {
-                c.cycles += 3;
-                c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[A1][0] as i64)) as u64;
-                let more = c.g[V0][0] != 0;
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x10));
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0026_a150);
-                    }
-                    continue;
-                }
-                break;
-            } else {
-                c.cycles += 2;
-                let v = Addr(entry.wrapping_add(0x8)).read_fpu(c);
-                crate::abi::set_fret(c, v);
-                ret(c);
-                return;
-            }
-        }
-    }
-    c.cycles += 4;
-    c.g[AT][0] = 0xffff_ffff_bf80_0000;
-    c.f[0] = 0xbf80_0000;
-    ret(c);
-}
-
 /// `PathData_LoadFile` (0x0026ada8): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
 /// Any other `pc` (a resume after an unwound callee or event) runs the
@@ -4297,7 +4218,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::festateoptions::tests::AUX;
     pub(crate) use crate::game::fe::ovtemplatepausemenu::tests::setup as setup_2;
     pub(crate) use crate::game::fe::ovtemplatepausemenu::tests::EMPTY;
-    pub(crate) use crate::game::movie::movieplayer::tests::globals;
+
     pub(crate) use crate::game::render::particle::tests::base;
     pub(crate) use crate::game::render::particle::tests::f;
     pub(crate) use crate::game::render::particle::tests::gp_at;
@@ -5163,25 +5084,6 @@ pub(crate) mod tests {
         c.bus.write32(MEM_MUTEX + 4, 0x42);
         c.bus.write32(LOG_RESULTS, 0x42);
         c.bus.write32(MEM_MUTEX + 8, r.next_u32() % 4);
-    }
-
-    #[test]
-    fn path_data_set_buffer_matches() {
-        check(
-            ssx3_ee::s07::f_0026ad70__generated,
-            path_data_set_buffer,
-            20,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0xc6, 6);
-                globals(c);
-                alloc_mutex(c, &mut r);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 0x4000);
-                // A zeroed blob parses as empty sections (no allocation loops).
-                c.bus.write32(DATA + 0x48, DATA + 0x4000);
-                c.bus.write32(DATA + 0x4000, 0);
-            },
-        );
     }
 
     // ------------------------------------------------------------------
@@ -6082,33 +5984,6 @@ pub(crate) mod tests {
                 let at = DATA + 0x4000 + (r.next_u32() & 0xf0);
                 c.g[A0][0] = sx(at);
                 c.bus.write32(at + 0x4c, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn path_get_first_event_type1_start_matches() {
-        check(
-            ee::s07::f_0026a138__generated,
-            path_get_first_event_type1_start,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x0026_a138 ^ seed as u64);
-                scramble(c, &mut r);
-                c.pc = 0x0026_a138;
-                let table = DATA + 0x5000;
-                let events = DATA + 0x5100;
-                // Zero events, or 1-6 events with types 0..2 (1 for some).
-                let n = seed % 7;
-                c.bus.write32(table, n);
-                c.bus.write32(table + 4, events);
-                for i in 0..n {
-                    let node = events + i * 0x10;
-                    let ty = if seed % 3 == 0 { 1 } else { r.next_u32() % 3 };
-                    c.bus.write32(node, ty);
-                    c.bus.write32(node + 8, r.edge_f32());
-                }
-                c.g[A0][0] = sx(table);
             },
         );
     }

@@ -30,7 +30,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "Replay_SeekToSnapshot",
     ),
     (0x0027_06f0, replay_finish, "Replay_Finish"),
-    (0x0027_0970, replay_on_rider_reset, "Replay_OnRiderReset"),
     (
         0x0030_a2e8,
         wscript_man_has_obj_script3,
@@ -82,18 +81,7 @@ mod callee {
         addr: 0x0026_f980,
         f: ssx3_ee::s07::f_0026f980,
     };
-    pub const REPLAY_FIND_RIDER_INDEX: Callee = Callee {
-        addr: 0x0027_0730,
-        f: ssx3_ee::s07::f_00270730,
-    };
-    pub const REPLAY_CANCEL_HIGHLIGHT: Callee = Callee {
-        addr: 0x0027_0de0,
-        f: ssx3_ee::s07::f_00270de0,
-    };
-    pub const REPLAY_CANCEL_INSTANT_REPLAY: Callee = Callee {
-        addr: 0x0027_0628,
-        f: ssx3_ee::s07::f_00270628,
-    };
+
     pub const F_0026D4D8: Callee = Callee {
         addr: 0x0026_d4d8,
         f: ssx3_ee::s07::f_0026d4d8,
@@ -136,18 +124,6 @@ pub fn game_module_get_transition_man(c: &mut Cpu) {
     let at = abi::arg(c, 0).wrapping_add(index);
     c.g[A0][0] = sx(at);
     c.g[V0][0] = Addr(at).off(0x5c).lw(c);
-    abi::ret(c);
-}
-
-/// `void* GameModule_GetSplashManager(GameModule *m, int index)` (0x2306a8):
-/// like [`game_module_get_transition_man`] but with the array at +0x68.
-pub fn game_module_get_splash_manager(c: &mut Cpu) {
-    c.cycles += 4;
-    let index = abi::arg(c, 1) << 2;
-    c.g[A1][0] = sx(index);
-    let at = abi::arg(c, 0).wrapping_add(index);
-    c.g[A0][0] = sx(at);
-    c.g[V0][0] = Addr(at).off(0x68).lw(c);
     abi::ret(c);
 }
 
@@ -370,59 +346,6 @@ pub fn replay_finish(c: &mut Cpu) {
         callee::REPLAY_SET_STATE.call(c, 0x0027_0720)?;
         frame.restore(c, S0, 0x10);
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void Replay_OnRiderReset(Replay *r, int rider)` (0x270970): if no instant
-/// replay is running, cancel any pending highlight/instant-replay for `rider`.
-pub fn replay_on_rider_reset(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let this = abi::arg64(c, 0);
-        c.g[S0][0] = this;
-        c.g[A0][0] = abi::arg64(c, 1);
-        c.g[V0][0] = Addr(this as u32).off(0x61c).lw(c);
-        // The original's `cycles += 1` before the epilogue runs only on the
-        // paths that fall out of the inner block (no pending replay, or a
-        // rider index was cancelled); the other paths `break` past it.
-        let mut fall_through = true;
-        if c.g[V0][0] == 0 {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(this as u32).off(0x620).lw(c);
-            if c.g[V0][0] != 0 {
-                fall_through = false;
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = Addr(this as u32).lw(c);
-                if c.g[V0][0] != 0 {
-                    fall_through = false;
-                } else {
-                    c.cycles += 4;
-                    callee::REPLAY_FIND_RIDER_INDEX.call(c, 0x0027_09ac)?;
-                    if (c.g[V0][0] as i64) < 0 {
-                        fall_through = false;
-                    } else {
-                        c.cycles += 5;
-                        c.g[A0][0] = c.g[S0][0];
-                        c.g[A1][0] = c.g[V0][0];
-                        callee::REPLAY_CANCEL_HIGHLIGHT.call(c, 0x0027_09c0)?;
-                        c.g[A0][0] = c.g[S0][0];
-                        callee::REPLAY_CANCEL_INSTANT_REPLAY.call(c, 0x0027_09c8)?;
-                    }
-                }
-            }
-        }
-        if fall_through {
-            c.cycles += 1;
-        }
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        c.cycles += 3;
         frame.close(c);
         Ok(())
     })
@@ -662,8 +585,8 @@ pub fn wscript_man_process_command(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{covered, machine, ptr, vtable};
-    use crate::difftest::{check, Rng, DATA, GAME_GP};
+    use crate::difftest::fakes::{covered, machine, vtable};
+    use crate::difftest::{check, Rng, DATA};
 
     const SEEDS: u32 = 300;
 
@@ -680,23 +603,6 @@ mod tests {
                 c.g[A0][0] = DATA as u64;
                 c.g[A1][0] = i as u64 | ((r.next_u32() as u64) << 32);
                 c.bus.write32(DATA + i * 4 + 0x5c, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn game_module_get_splash_manager_matches() {
-        check(
-            ssx3_ee::s06::f_002306a8,
-            game_module_get_splash_manager,
-            SEEDS,
-            &|c, seed| {
-                let mut r = Rng(0x1000_0002 ^ seed as u64);
-                machine(c, seed, 2, 0);
-                let i = (r.next_u32() % 8) as u32;
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = i as u64;
-                c.bus.write32(DATA + i * 4 + 0x68, r.next_u32());
             },
         );
     }
@@ -830,42 +736,6 @@ mod tests {
             replay_seek_to_snapshot,
             SEEDS,
             &setup,
-        );
-    }
-
-    #[test]
-    fn replay_on_rider_reset_matches() {
-        check(
-            ssx3_ee::s07::f_00270970,
-            replay_on_rider_reset,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 8, 0);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = ptr(&mut r) as u64;
-                c.bus.write32(
-                    DATA + 0x61c,
-                    if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                c.bus.write32(
-                    DATA + 0x620,
-                    if seed % 4 == 0 && seed % 3 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 1
-                    },
-                );
-                c.bus.write32(
-                    DATA,
-                    if seed % 4 == 0 && seed % 3 == 0 && seed % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 1
-                    },
-                );
-                // No world: Replay_FindRiderIndex returns -1 immediately.
-                c.bus.write32(GAME_GP - 0x848, 0);
-            },
         );
     }
 

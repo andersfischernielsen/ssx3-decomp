@@ -208,3 +208,36 @@ kernel services the function no longer uses, and anything uncertain.
 - **Skip ranges in `boundary_mapped` are excluded before the RAM diff is counted**
   (`difftest::ram_diff_skipping`): register spills deep in the stack by real callees can be
   skipped with a range below the compared window.
+- **Argument-audit output paths must be absolute.** Cargo runs each test binary from its crate
+  directory; `SSX3_DIFF_ARGS_AUDIT=target/gate/...` can silently write nothing. Give the absolute
+  path and confirm the audit file exists before running `tools/argreads.py`.
+- **State-entry dispatchers forward the previous state.** `RiderBase_EnterMainState` passes
+  `a1` through to the air and wipeout states. A fixture with `a1 = 0` hides its loss; exercise
+  zero, 5 and other previous states, and have those states' fakes record the argument.
+- **An animation getter's virtual query still takes the animation id.**
+  `AnimController_GetCurrentAnimLength` forwards `a1` to the slot-4 query. Make a fake query
+  record the id; a fixed answer alone hides its loss even when callers pass the id correctly.
+- **Guest calls can change the state you just read.** Keep guest pointer, stance, position
+  and axis reads at their original points across calls. `Rider_Place` has a boundary fixture
+  whose callees repoint the animation controller and change that state.
+- **A vtable chain has read ordering too.** The visibility box builder caches the table and
+  reads the test's `this` delta before the builder call, but reads its function pointer after
+  it. A fake that changes the delta, function and table catches unsafe hoisting or rereading.
+- **A scanner's unknown branch is not evidence of no argument.** `argreads.py` follows
+  COP1/COP2 branches, handles likely delay-slot kills and R5900's three-operand multiply,
+  and preserves an unknown taken path. Check the real virtual signature by hand.
+- **Keep fixture-only imports inside test modules.** A normal-library unused-import fix can
+  remove imports that shared legacy fixtures still need; repair test compilation before
+  applying compiler-guided fixture cleanup.
+- **Keep `#[cfg(test)]` separate from additional feature gates.** The production-code scanner
+  recognizes that exact attribute; use a second `#[cfg(feature = "ee-reference")]` on
+  boundary modules that need the generated oracle.
+- **Preserve observable 64-bit ABI values.** `GetHumanRider` tests the whole returned index
+  for its sign before using the low word as an offset; `AI_UpdateRivals` compares the whole
+  level with 4. Exercise noncanonical high words and record wide forwarded arguments in RAM.
+- **A full buffer can pass its end pointer to the next callee.** Pose evaluation's 64-track
+  buffer is `0x1400` bytes inside a `0x1470`-byte ABI frame; keep that layout in the adapter
+  so the full-buffer end pointer remains inside its scratch lifetime.
+- **Do not silently clamp a broken callee contract.** `ThinkPrewind` asks for 12 events:
+  negative or zero counts scan none, 1..12 scan exactly that many, and a larger count halts
+  with a message instead of reading beyond the buffer or dropping events.
