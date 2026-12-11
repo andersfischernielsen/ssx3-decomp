@@ -8,7 +8,7 @@
 use crate::abi::addu;
 use crate::call::{call_ptr, guest, tail_wrapper, Callee, Flow, Frame, Target, Unwound, VSlot};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4};
+use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -16,11 +16,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0014_dd58,
-        be_library_get_interface,
-        "BELibrary_GetInterface",
-    ),
     (0x003b_58a0, snd_lock, "SND_Lock"),
     (0x003b_58d8, snd_unlock, "SND_Unlock"),
     (
@@ -58,36 +53,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0016_8060, camera_base_update, "CameraBase_Update"),
     (0x0015_d780, camera_base_get_yaw, "CameraBase_GetYaw"),
     (
-        0x0012_16e0,
-        rider_update_main_state,
-        "Rider_UpdateMainState",
-    ),
-    (
-        0x0012_1750,
-        rider_post_update_main_state,
-        "Rider_PostUpdateMainState",
-    ),
-    (
-        0x0012_1068,
-        rider_process_control_input,
-        "Rider_ProcessControlInput",
-    ),
-    (0x0011_fe78, rider_set_main_state, "Rider_SetMainState"),
-    (0x0011_fec8, rider_set_sub_state, "Rider_SetSubState"),
-    (
         0x0013_6958,
         rider_static_state_update,
         "RiderStaticState_Update",
     ),
-    (0x0010_6538, rider_translate, "Rider_Translate"),
-    (
-        0x0031_28e8,
-        anim_controller_play_anim,
-        "AnimController_PlayAnim",
-    ),
-    (0x0031_7e30, operator_new_named, "operator_new_named"),
-    (0x0031_7d70, ea_mem_alloc_named, "EA_MemAllocNamed"),
-    (0x0031_7e50, builtin_delete, "__builtin_delete"),
     (
         0x0039_5370,
         ps2_graphics_man_set_viewport_rect,
@@ -112,26 +81,6 @@ fn lw(c: &mut Cpu, a: u32) -> u64 {
 mod callee {
     use super::{ee, Callee};
 
-    pub const RIDER_BASE_UPDATE_MAIN_STATE: Callee = Callee {
-        addr: 0x0011_1408,
-        f: ee::s00::RiderBase_UpdateMainState,
-    };
-    pub const RIDER_BASE_POST_UPDATE_MAIN_STATE: Callee = Callee {
-        addr: 0x0011_14a0,
-        f: ee::s00::RiderBase_PostUpdateMainState,
-    };
-    pub const RIDER_BASE_SET_MAIN_STATE: Callee = Callee {
-        addr: 0x0011_12b8,
-        f: ee::s00::RiderBase_SetMainState,
-    };
-    pub const RIDER_BASE_SET_SUB_STATE: Callee = Callee {
-        addr: 0x0011_1538,
-        f: ee::s00::RiderBase_SetSubState,
-    };
-    pub const RIDER_BASE_HANDLE_SUB_STATE_INPUT: Callee = Callee {
-        addr: 0x0011_1728,
-        f: ee::s00::RiderBase_HandleSubStateInput,
-    };
     pub const GAME_CAMERA_COMPUTE_VIEW: Callee = Callee {
         addr: 0x0015_e668,
         f: ee::s01::GameCamera_ComputeView,
@@ -139,22 +88,6 @@ mod callee {
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
         f: ee::s10::EA_MemAllocNamed,
-    };
-    pub const MEM_ALLOC_INTERNAL: Callee = Callee {
-        addr: 0x0031_9a90,
-        f: ee::s10::MEM_AllocInternal,
-    };
-    pub const MEM_FREE_INTERNAL: Callee = Callee {
-        addr: 0x0031_9b48,
-        f: ee::s10::MEM_FreeInternal,
-    };
-    pub const ANIM_TABLE_GET_ENTRY: Callee = Callee {
-        addr: 0x0031_15c8,
-        f: ee::s10::AnimTable_GetEntry,
-    };
-    pub const ANIM_CONTROLLER_PLAY_ANIM_IMPL: Callee = Callee {
-        addr: 0x0031_1f00,
-        f: ee::s10::AnimController_PlayAnimImpl,
     };
 }
 
@@ -164,20 +97,13 @@ mod table_callee {
     pub const RIDER_GET_HIPS_POSITION: u32 = 0x0011_ff48;
     pub const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
     pub const CAMERA_BASE_UPDATE_MATRICES: u32 = 0x0015_d928;
-    pub const RIDER_MODEL_SET_POSITION: u32 = 0x0031_0530;
+
     pub const MATH_ATAN: u32 = 0x0031_c228;
-    pub const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-    pub const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 }
 
 // ---------------------------------------------------------------------------
 // Globals.
 
-/// `g_beLibrary`: the back end's interface table, indexed by the current
-/// library number (`gp-0x1efc`).
-const BE_LIBRARY: u32 = 0x0053_08a8;
-/// gp offset of the current back-end library index.
-const BE_LIBRARY_INDEX_GP: u32 = 0x1efc;
 /// The sound lock / unlock hooks (`SND_DefaultLock` ...).
 const SND_LOCK_HOOK: u32 = 0x0044_c46c;
 const SND_UNLOCK_HOOK: u32 = 0x0044_c470;
@@ -186,46 +112,14 @@ const SND_GLOBALS: u32 = 0x0050_a8e8;
 const SND_LOCK_DEPTH: u32 = SND_GLOBALS + 0x176;
 /// `EAFile` request table pointer (0x30-byte records).
 const EAFILE_REQUESTS: u32 = 0x0051_9ad8;
-/// The vec4 a rider's model position is compared with (`Rider_PostUpdate`).
-const RIDER_MODEL_ORIGIN: u32 = 0x004f_f120;
-/// The allocator's mutex (`EAMutex`).
-const MEM_MUTEX: u32 = 0x0053_8b00;
+
 /// The game's `gp`-relative float constants used by `CameraBase_GetYaw`
 /// (gp-0x6cc0 .. gp-0x6cb4: the yaw for a zero/negative cos, and the
 /// quadrant corrections).
 const YAW_CONST_GP: [u32; 4] = [0x6cc0, 0x6cbc, 0x6cb8, 0x6cb4];
-/// gp offset of the animation tables pointer (`AnimController_PlayAnim`).
-const ANIM_TABLES_GP: u32 = 0xd8c;
-/// Per-anim-type blend parameter table (`AnimController_PlayAnim`).
-const ANIM_TYPE_PARAMS: u32 = 0x0048_d808;
 
 // ---------------------------------------------------------------------------
 // Back end, sound, files.
-
-/// `BELibrary_GetInterface()` (0x14dd58): the current back-end library's
-/// interface: `lib = g_beLibrary[index]; return lib->vt[1](lib)` (vtable
-/// slot at +8). The game's most-called function. 16 cycles.
-pub fn be_library_get_interface(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let index = lw(c, (c.g[GP][0] as u32).wrapping_sub(BE_LIBRARY_INDEX_GP));
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        let entry = ((index as u32) << 2).wrapping_add(BE_LIBRARY);
-        let lib = lw(c, entry);
-        let vt = lw(c, (lib as u32).wrapping_add(4));
-        let m = VSlot::read(c, vt, 8);
-        // Registers at the call.
-        c.g[V0][0] = m.func;
-        c.g[V1][0] = vt;
-        c.g[A2][0] = lib;
-        c.g[A0][0] = m.this(lib);
-        call_ptr(c, m.func as u32, 0x0014_dd8c)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `SND_Lock()` (0x3b58a0): call the lock hook, then increment the lock
 /// nesting byte. 14 cycles.
@@ -542,42 +436,6 @@ const fn table_target(addr: u32) -> Target {
     Target::Table(addr)
 }
 
-/// `Rider.owner`: the `RiderBase` state machine behind a rider.
-const RIDER_OWNER: u32 = 0x77c;
-
-/// `Rider_UpdateMainState(rider)` (0x1216e0):
-/// `RiderBase_UpdateMainState(rider->owner)`.
-pub fn rider_update_main_state(c: &mut Cpu) {
-    tail_wrapper(
-        c,
-        Some(RIDER_OWNER),
-        Target::Direct(callee::RIDER_BASE_UPDATE_MAIN_STATE),
-        0x0012_16f0,
-    )
-}
-
-/// `Rider_SetMainState(rider, s)` (0x11fe78):
-/// `RiderBase_SetMainState(rider->owner, s)`.
-pub fn rider_set_main_state(c: &mut Cpu) {
-    tail_wrapper(
-        c,
-        Some(RIDER_OWNER),
-        Target::Direct(callee::RIDER_BASE_SET_MAIN_STATE),
-        0x0011_fe88,
-    )
-}
-
-/// `Rider_SetSubState(rider, s)` (0x11fec8):
-/// `RiderBase_SetSubState(rider->owner, s)`.
-pub fn rider_set_sub_state(c: &mut Cpu) {
-    tail_wrapper(
-        c,
-        Some(RIDER_OWNER),
-        Target::Direct(callee::RIDER_BASE_SET_SUB_STATE),
-        0x0011_fed8,
-    )
-}
-
 /// `RiderStaticState_Update(state)` (0x136958):
 /// `Rider_BuildWorldMatrix(state->rider(+0))`.
 pub fn rider_static_state_update(c: &mut Cpu) {
@@ -587,157 +445,6 @@ pub fn rider_static_state_update(c: &mut Cpu) {
         table_target(table_callee::RIDER_BUILD_WORLD_MATRIX),
         0x0013_6968,
     )
-}
-
-/// `Rider_ProcessControlInput(rider)` (0x121068): fill a control record on
-/// the stack from the owner's controller (`owner+0xde8` sub-object, slot
-/// +8), then `RiderBase_HandleSubStateInput(owner, &record)`.
-pub fn rider_process_control_input(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 18;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        let record = c.g[SP][0];
-        c.g[A1][0] = record;
-        frame.save_ra(c, 0x10);
-        let rider = c.g[A0][0];
-        c.g[S0][0] = rider;
-        let owner = lw(c, (rider as u32).wrapping_add(RIDER_OWNER));
-        let vt = lw(c, (owner as u32).wrapping_add(0xde8));
-        let m = VSlot::read(c, vt, 8);
-        // Registers at the call.
-        c.g[A2][0] = owner;
-        c.g[V0][0] = vt;
-        c.g[V1][0] = m.func;
-        c.g[A0][0] = m.this(owner);
-        call_ptr(c, m.func as u32, 0x0012_1094)?;
-        c.g[A0][0] = lw(c, (rider as u32).wrapping_add(RIDER_OWNER));
-        c.g[A1][0] = record;
-        callee::RIDER_BASE_HANDLE_SUB_STATE_INPUT.call(c, 0x0012_10a0)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `Rider_PostUpdateMainState(rider)` (0x121750):
-/// `RiderBase_PostUpdateMainState(owner)`; then, if the rider's model
-/// position (`+0x9d0`) differs from the vec4 at 0x4ff120 (four `c.eq.s`),
-/// `RiderModel_SetPosition(rider->model(+0x780), &rider->model_pos)`.
-pub fn rider_post_update_main_state(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let rider = c.g[A0][0];
-        c.g[S0][0] = rider;
-        c.g[A0][0] = lw(c, (rider as u32).wrapping_add(RIDER_OWNER));
-        callee::RIDER_BASE_POST_UPDATE_MAIN_STATE.call(c, 0x0012_1768)?;
-
-        let r = rider as u32;
-        let pos = |i: u32| r.wrapping_add(0x9d0 + 4 * i);
-        let origin = |i: u32| RIDER_MODEL_ORIGIN + 4 * i;
-        c.g[V1][0] = RIDER_MODEL_ORIGIN as u64;
-        // Compare lane by lane, leaving f0/f1 and the FCC bit as the
-        // original does (the w lane loads its operands the other way round).
-        let lane = |c: &mut Cpu, f1: u32, f0: u32| -> bool {
-            c.f[1] = Addr(f1).read_u32(c);
-            c.f[0] = Addr(f0).read_u32(c);
-            let eq = FpuF32(c.f[1]).eq_s(FpuF32(c.f[0]));
-            crate::abi::set_fcc(c, eq);
-            eq
-        };
-        let changed = if !lane(c, pos(0), origin(0)) {
-            c.cycles += 1;
-            true
-        } else {
-            c.cycles += 6;
-            if !lane(c, pos(1), origin(1)) {
-                true
-            } else {
-                c.cycles += 6;
-                if !lane(c, pos(2), origin(2)) {
-                    true
-                } else {
-                    c.cycles += 5;
-                    let eq = lane(c, origin(3), pos(3));
-                    if !eq {
-                        c.cycles += 1;
-                    }
-                    !eq
-                }
-            }
-        };
-        c.g[V0][0] = changed as u64;
-
-        c.cycles += 2;
-        if changed {
-            c.cycles += 4;
-            c.g[A0][0] = lw(c, r.wrapping_add(0x780));
-            c.g[A1][0] = addu(rider, 0x9d0);
-            call_ptr(c, table_callee::RIDER_MODEL_SET_POSITION, 0x0012_17e4)?;
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `Rider_Translate(rider, delta)` (0x106538): add the vec4 `*delta` (VU0
-/// `vadd`) to the position (+0x110) and model position (+0x9d0), notify
-/// the collision object (`FUN_00329b40(rider+0xaa0 ptr)`), then to the
-/// bounds (+0x400, +0x410).
-pub fn rider_translate(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 29;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        let rider = c.g[A0][0];
-        c.g[S0][0] = rider;
-        frame.save_ra(c, 0);
-        let delta = c.g[A1][0];
-        c.g[S1][0] = delta;
-        let r = rider as u32;
-        let shift = |c: &mut Cpu, off: u32| {
-            let v = Addr(r.wrapping_add(off)).read_vec4(c);
-            let d = Addr(delta as u32).read_vec4(c);
-            let s = vadd(v, d);
-            Addr(r.wrapping_add(off)).write_vec4(c, s);
-            // VU0 scratch as the original leaves it.
-            vf_set(c, 3, v);
-            vf_set(c, 4, d);
-            vf_set(c, 5, s);
-        };
-        shift(c, 0x110);
-        shift(c, 0x9d0);
-        c.g[A0][0] = lw(c, r.wrapping_add(0xaa0));
-        call_ptr(c, 0x0032_9b40, 0x0010_6578)?;
-        shift(c, 0x400);
-        frame.restore_ra(c, 0);
-        shift(c, 0x410);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-fn vadd(a: Vec4, b: Vec4) -> Vec4 {
-    Vec4 {
-        x: a.x + b.x,
-        y: a.y + b.y,
-        z: a.z + b.z,
-        w: a.w + b.w,
-    }
-}
-
-fn vf_set(c: &mut Cpu, reg: usize, v: Vec4) {
-    crate::ps2f::vu0_scratch::set_vf(c, reg, 0b1111, v);
 }
 
 // ---------------------------------------------------------------------------
@@ -782,106 +489,6 @@ pub fn operator_new_named(c: &mut Cpu) {
         Target::Direct(callee::EA_MEM_ALLOC_NAMED),
         0x0031_7e40,
     )
-}
-
-/// The block alignment `EA_MemAllocNamed` derives from its flags: the
-/// explicit `4 << ((flags >> 24) & 0xf)` if that field is set, else 0x80
-/// for flag 0x400, else 16 (8 for blocks under 16 bytes). Computed with the
-/// original's branchless register sequence, whose leftovers (v0, v1, a0..a2)
-/// are visible to the mutex call.
-fn alloc_alignment(c: &mut Cpu, size: u64, flags: u64) -> u64 {
-    let big_align = sx(((flags & 0x400) as u32) << 21);
-    let big_mask = sx(((big_align as u32) as i32 >> 31) as u32); // -1 with 0x400
-    let small = sx(((size as u32).wrapping_sub(0x10) as i32 >> 31) as u32); // -1 below 16
-    let shift = sx((small as u32).wrapping_add(4)); // 3 or 4
-    let field = sx(flags as u32 >> 24) & 0xf;
-    let default = sx((big_mask as u32).wrapping_add(1) << (shift as u32 & 31)); // 0, 8 or 16
-    let explicit = sx(4u32 << (field as u32 & 31));
-    let no_field = sx(((field as u32).wrapping_sub(1) as i32 >> 31) as u32);
-    let mut align = (big_mask & 0x80) | default;
-    if no_field == 0 {
-        align = explicit;
-    }
-    // Registers as the sequence leaves them.
-    c.g[V0][0] = explicit;
-    c.g[V1][0] = shift;
-    c.g[A0][0] = field;
-    c.g[A1][0] = default;
-    c.g[A2][0] = no_field;
-    align
-}
-
-/// `EA_MemAllocNamed(size, name, flags, extra)` (0x317d70): under the
-/// allocator mutex, `MEM_AllocInternal(size, alignment(flags), flags,
-/// extra)`. Returns the block. 48 cycles plus the callees.
-pub fn ea_mem_alloc_named(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 48;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S3, 0x20);
-        let flags = c.g[A2][0];
-        c.g[S3][0] = flags;
-        frame.save(c, S4, 0x10);
-        let size = c.g[A0][0];
-        c.g[S4][0] = size;
-        frame.save(c, S0, 0x50);
-        frame.save(c, S1, 0x40);
-        frame.save(c, S2, 0x30);
-        let align = alloc_alignment(c, size, flags);
-        c.g[S0][0] = align;
-        c.g[S1][0] = MEM_MUTEX as u64;
-        frame.save_ra(c, 0);
-        let extra = c.g[A3][0];
-        c.g[S2][0] = extra;
-
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_LOCK, 0x0031_7dec)?;
-        c.g[A0][0] = size;
-        c.g[A1][0] = align;
-        c.g[A2][0] = flags;
-        c.g[A3][0] = extra;
-        callee::MEM_ALLOC_INTERNAL.call(c, 0x0031_7e00)?;
-        let block = c.g[V0][0];
-        c.g[S0][0] = block;
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_UNLOCK, 0x0031_7e0c)?;
-        c.g[V0][0] = block;
-
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore(c, S4, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `__builtin_delete(p)` (0x317e50): `MEM_FreeInternal(p)` under the
-/// allocator mutex. 18 cycles plus the callees.
-pub fn builtin_delete(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 18;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = MEM_MUTEX as u64;
-        let block = c.g[A0][0];
-        c.g[S1][0] = block;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_LOCK, 0x0031_7e74)?;
-        c.g[A0][0] = block;
-        callee::MEM_FREE_INTERNAL.call(c, 0x0031_7e7c)?;
-        c.g[A0][0] = MEM_MUTEX as u64;
-        call_ptr(c, table_callee::EA_MUTEX_UNLOCK, 0x0031_7e84)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `CameraBase_GetYaw(cam)` (0x15d780): the yaw of the camera quaternion
@@ -1006,101 +613,6 @@ pub fn camera_base_get_yaw(c: &mut Cpu) {
         let (a21, a20) = (frame.at(c, 0x28), frame.at(c, 0x20));
         c.f[21] = Addr(a21).read_u32(c);
         c.f[20] = Addr(a20).read_u32(c);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `AnimController_PlayAnim(ctrl, anim, flags, blend f12)` (0x3128e8): pick
-/// the layer for `anim` (vtable slot +0x20 of `ctrl+0x58`; 0x207 means
-/// none), take the blend time from the anim table entry when `blend < 0`,
-/// start it with `AnimController_PlayAnimImpl` and remember the result in
-/// the controller's per-type slot (`ctrl + 4*type`).
-pub fn anim_controller_play_anim(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 21;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x50);
-        frame.save(c, S2, 0x30);
-        frame.save(c, S3, 0x20);
-        let anim = c.g[A1][0];
-        c.g[S2][0] = anim;
-        frame.save(c, S4, 0x10);
-        let ctrl = c.g[A0][0];
-        c.g[S3][0] = ctrl;
-        let f20_slot = frame.at(c, 0x60);
-        Addr(f20_slot).write_u32(c, c.f[20]);
-        let flags = c.g[A2][0];
-        c.g[S4][0] = flags;
-        frame.save(c, S1, 0x40);
-        let mut blend = FpuF32(c.f[12]);
-        c.f[20] = blend.0;
-        frame.save_ra(c, 0);
-
-        let vt = lw(c, (ctrl as u32).wrapping_add(0x58));
-        let m = VSlot::read(c, vt, 0x20);
-        // Registers at the call.
-        c.g[V1][0] = vt;
-        c.g[V0][0] = m.func;
-        c.g[A0][0] = m.this(ctrl);
-        call_ptr(c, m.func as u32, 0x0031_292c)?;
-        let layer = c.g[V0][0];
-        c.g[S0][0] = layer;
-        c.g[V0][0] = 0x1b6;
-        if layer != 0x207 {
-            c.cycles += 5;
-            c.f[0] = 0;
-            let gp = c.g[GP][0] as u32;
-            let use_default = blend.lt(FpuF32::ZERO);
-            crate::abi::set_fcc(c, use_default);
-            let mut tables = lw(c, gp.wrapping_add(ANIM_TABLES_GP));
-            c.g[V1][0] = tables;
-            if use_default {
-                c.cycles += 4;
-                c.g[A0][0] = anim;
-                callee::ANIM_TABLE_GET_ENTRY.call(c, 0x0031_2958)?;
-                blend = Addr((c.g[V0][0] as u32).wrapping_add(0x10)).read_fpu(c);
-                c.f[20] = blend.0;
-                tables = lw(c, gp.wrapping_add(ANIM_TABLES_GP));
-                c.g[V1][0] = tables;
-            }
-            c.cycles += 22;
-            let layer_slot = addu(sx((layer as u32) << 2), tables);
-            c.g[V0][0] = layer_slot;
-            c.g[A0][0] = anim;
-            let layer_obj = lw(c, (layer_slot as u32).wrapping_add(0x1030));
-            c.g[S1][0] = layer_obj;
-            callee::ANIM_TABLE_GET_ENTRY.call(c, 0x0031_2974)?;
-            let ty = lw(c, (c.g[V0][0] as u32).wrapping_add(0xc));
-            let seqs = lw(c, (ctrl as u32).wrapping_add(0x50));
-            let type_off = sx((ty as u32) << 2);
-            let param_addr = addu(type_off, ANIM_TYPE_PARAMS as u64);
-            let param = lw(c, param_addr as u32);
-            // Registers at the call.
-            c.g[A2][0] = anim;
-            c.g[V1][0] = seqs;
-            c.g[S0][0] = type_off;
-            c.g[V0][0] = param_addr;
-            c.g[A1][0] = addu(seqs, sx((ty as u32) << 3));
-            c.g[T1][0] = param;
-            c.g[A3][0] = layer_obj;
-            c.g[T0][0] = flags;
-            c.f[12] = blend.0;
-            c.g[A0][0] = ctrl;
-            callee::ANIM_CONTROLLER_PLAY_ANIM_IMPL.call(c, 0x0031_29b0)?;
-            let slot = addu(ctrl, type_off);
-            c.g[S0][0] = slot;
-            c.sw(slot as u32, c.g[V0][0]);
-        }
-        c.cycles += 9;
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore(c, S4, 0x10);
-        frame.restore_ra(c, 0);
-        let a = frame.at(c, 0x60);
-        c.f[20] = Addr(a).read_u32(c);
         frame.close(c);
         Ok(())
     })
@@ -1250,29 +762,11 @@ pub fn ps2_graphics_man_set_scissor_clamped(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use crate::difftest::fakes::*;
-    use crate::difftest::{check, Rng, DATA, GAME_GP};
+    use crate::difftest::{check, DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::Cpu;
 
     const SEEDS: u32 = 300;
-
-    #[test]
-    fn be_library_get_interface() {
-        covered(
-            ssx3_ee::s01::f_0014dd58__generated,
-            super::be_library_get_interface,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 1, 1);
-                let index = r.next_u32() % 8;
-                c.bus.write32(GAME_GP - 0x1efc, index);
-                let lib = ptr(&mut r);
-                c.bus.write32(super::BE_LIBRARY + 4 * index, lib);
-                let vt = vtable(c, &mut r, &[8]);
-                c.bus.write32(lib + 4, vt);
-            },
-        );
-    }
 
     #[test]
     fn snd_lock_unlock() {
@@ -1494,57 +988,6 @@ mod tests {
         );
     }
 
-    /// The RiderBase state switches read their jump tables from empty RAM:
-    /// the 0 entry lands in `jump_out`, i.e. the fake (which may unwind).
-    fn rider_owner(c: &mut Cpu, r: &mut Rng) -> u32 {
-        let rider = ptr(r);
-        c.g[A0][0] = rider as u64;
-        let owner = ptr(r);
-        c.bus.write32(rider + super::RIDER_OWNER, owner);
-        for off in [0xde0, 0xde4] {
-            let s = if r.next_u32() % 4 == 0 {
-                r.next_u32()
-            } else {
-                r.next_u32() % 6
-            };
-            c.bus.write32(owner + off, s);
-        }
-        rider
-    }
-
-    #[test]
-    fn rider_update_main_state() {
-        covered(
-            ssx3_ee::s00::f_001216e0__generated,
-            super::rider_update_main_state,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 12, 1);
-                rider_owner(c, &mut r);
-            },
-        );
-    }
-
-    #[test]
-    fn rider_set_main_and_sub_state() {
-        for (gen, hand) in [
-            (
-                ssx3_ee::s00::f_0011fe78__generated as fn(&mut Cpu),
-                super::rider_set_main_state as fn(&mut Cpu),
-            ),
-            (
-                ssx3_ee::s00::f_0011fec8__generated,
-                super::rider_set_sub_state,
-            ),
-        ] {
-            covered(gen, hand, SEEDS, &|c, seed| {
-                let mut r = machine(c, seed, 13, 2);
-                rider_owner(c, &mut r);
-                c.g[A1][0] = (r.next_u32() % 7) as u64;
-            });
-        }
-    }
-
     #[test]
     fn rider_static_state_update() {
         check(
@@ -1566,93 +1009,6 @@ mod tests {
     }
 
     #[test]
-    fn rider_process_control_input() {
-        covered(
-            ssx3_ee::s00::f_00121068__generated,
-            super::rider_process_control_input,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 15, 2);
-                let rider = rider_owner(c, &mut r);
-                let owner = c.bus.read32(rider + super::RIDER_OWNER);
-                let vt = vtable(c, &mut r, &[8]);
-                c.bus.write32(owner + 0xde8, vt);
-            },
-        );
-    }
-
-    #[test]
-    fn rider_post_update_main_state() {
-        covered(
-            ssx3_ee::s00::f_00121750__generated,
-            super::rider_post_update_main_state,
-            600,
-            &|c, seed| {
-                let mut r = machine(c, seed, 16, 1);
-                let rider = rider_owner(c, &mut r);
-                // An empty model (no nodes to move).
-                let model = ptr(&mut r);
-                c.bus.write32(rider + 0x780, model);
-                c.bus.write32(model + 8, 0);
-                // Equal up to a random lane (sometimes all equal), with -0/+0 and
-                // denormal pairs that compare equal.
-                let diff_from = r.next_u32() % 5;
-                for i in 0..4 {
-                    let v = r.edge_f32();
-                    c.bus.write32(super::RIDER_MODEL_ORIGIN + 4 * i, v);
-                    let w = if i < diff_from {
-                        match r.next_u32() % 3 {
-                            0 if v & 0x7f80_0000 == 0 => r.next_u32() & 0x807f_ffff,
-                            _ => v,
-                        }
-                    } else {
-                        r.edge_f32()
-                    };
-                    c.bus.write32(rider + 0x9d0 + 4 * i, w);
-                }
-            },
-        );
-    }
-
-    #[test]
-    fn rider_translate() {
-        check(
-            ssx3_ee::s00::f_00106538__generated,
-            super::rider_translate,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 17, 1);
-                let rider = ptr(&mut r);
-                c.g[A0][0] = rider as u64;
-                let delta = if r.next_u32() % 8 == 0 {
-                    rider + 0x110
-                } else {
-                    ptr(&mut r)
-                };
-                c.g[A1][0] = delta as u64;
-                for off in [0x110, 0x9d0, 0x400, 0x410] {
-                    for i in 0..4 {
-                        c.bus.write32(rider + off + 4 * i, r.edge_f32());
-                    }
-                }
-                if delta != rider + 0x110 {
-                    for i in 0..4 {
-                        c.bus.write32(delta + 4 * i, r.edge_f32());
-                    }
-                }
-                // The collision tree: a root and up to three children.
-                // (Away from the rider so its stores can't change the count.)
-                let tree = 0x00a0_0000 + (r.next_u32() & 0xfff0);
-                c.bus.write32(rider + 0xaa0, tree);
-                for i in 0..32 {
-                    c.bus.write32(tree + 0x10 + 4 * i, r.edge_f32());
-                }
-                c.bus.write32(tree + 0x2c, r.next_u32() % 4);
-            },
-        );
-    }
-
-    #[test]
     fn ps2_graphics_man_set_viewport_rect() {
         covered(
             ssx3_ee::s13::f_00395370__generated,
@@ -1667,66 +1023,6 @@ mod tests {
                 crate::difftest::fill(c, &mut r, rect, 4);
                 let vt = vtable(c, &mut r, &[0xb8]);
                 c.bus.write32(gm + 0x10d8, vt);
-            },
-        );
-    }
-    fn alloc_setup(c: &mut Cpu, r: &mut Rng) {
-        c.g[A0][0] = match r.next_u32() % 4 {
-            0 => (r.next_u32() % 0x20) as u64,
-            1 => (r.next_u32() % 0x400) as u64,
-            2 => (r.next_u32() % 0x10_0000) as u64,
-            _ => r.next_u32() as u64 | (r.next_u32() as u64) << 32,
-        };
-        let mut flags = r.next_u32() as u64 | (r.next_u32() as u64) << 32;
-        if r.next_u32() % 2 == 0 {
-            flags &= !0x0f00_0000;
-        }
-        c.g[A2][0] = flags;
-        if r.next_u32() % 2 == 0 {
-            c.g[A3][0] = 0;
-        }
-        // Sometimes the mutex is already held by "this thread" (fake
-        // GetThreadId result 0x42 for the first syscall).
-        if r.next_u32() % 2 == 0 {
-            c.bus.write32(super::MEM_MUTEX + 4, 0x42);
-            c.bus.write32(LOG_RESULTS, 0x42);
-            c.bus.write32(super::MEM_MUTEX + 8, r.next_u32() % 4);
-        }
-    }
-
-    #[test]
-    fn ea_mem_alloc_named() {
-        for (gen, hand) in [
-            (
-                ssx3_ee::s10::f_00317d70__generated as fn(&mut Cpu),
-                super::ea_mem_alloc_named as fn(&mut Cpu),
-            ),
-            (
-                ssx3_ee::s10::f_00317e30__generated,
-                super::operator_new_named,
-            ),
-        ] {
-            covered(gen, hand, SEEDS, &|c, seed| {
-                let mut r = machine(c, seed, 19, 6);
-                alloc_setup(c, &mut r);
-            });
-        }
-    }
-
-    #[test]
-    fn builtin_delete() {
-        covered(
-            ssx3_ee::s10::f_00317e50__generated,
-            super::builtin_delete,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 20, 6);
-                alloc_setup(c, &mut r);
-                c.g[A0][0] = if r.next_u32() % 4 == 0 {
-                    0
-                } else {
-                    ptr(&mut r) as u64
-                };
             },
         );
     }
@@ -1761,50 +1057,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn anim_controller_play_anim() {
-        covered(
-            ssx3_ee::s10::f_003128e8__generated,
-            super::anim_controller_play_anim,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 22, 2);
-                let ctrl = ptr(&mut r);
-                c.g[A0][0] = ctrl as u64;
-                let anim = r.next_u32() % 64;
-                c.g[A1][0] = anim as u64;
-                c.f[12] = if r.next_u32() % 2 == 0 {
-                    r.edge_f32()
-                } else {
-                    r.f32(1.0)
-                };
-                let vt = vtable(c, &mut r, &[0x20]);
-                c.bus.write32(ctrl + 0x58, vt);
-                let layer = if r.next_u32() % 4 == 0 {
-                    0x207
-                } else {
-                    1 + r.next_u32() % 3
-                };
-                c.bus.write32(LOG_RESULTS, layer);
-                if layer != 0x207 {
-                    // PlayAnimImpl runs real code on this synthetic controller,
-                    // which would not terminate; the first fake it reaches (the
-                    // GetThreadId syscall of the allocator mutex, via
-                    // AnimSeqList_PushNew -> operator new) unwinds. Its register
-                    // dump and frame show the arguments PlayAnim passed.
-                    c.bus.write32(LOG_UNWIND_AT, 1);
-                }
-                let tables = ptr(&mut r);
-                c.bus.write32(GAME_GP + super::ANIM_TABLES_GP, tables);
-                c.bus.write32(tables + 4 * layer + 0x1030, ptr(&mut r));
-                // The anim table entry (0x1c bytes at 0x446990 + 0x1c*anim).
-                let entry = 0x0044_6990 + 0x1c * anim;
-                c.bus.write32(entry + 0xc, r.next_u32() % 4);
-                c.bus.write32(entry + 0x10, r.f32(2.0));
-                c.bus.write32(ctrl + 0x50, ptr(&mut r));
-            },
-        );
-    }
     #[test]
     fn ps2_graphics_man_set_scissor_clamped() {
         covered(

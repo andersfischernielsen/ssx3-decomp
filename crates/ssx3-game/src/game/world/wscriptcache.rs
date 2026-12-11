@@ -85,11 +85,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cPS2ChunkResolve_BaseDtor",
     ),
     (
-        0x003a_dc50,
-        t_wscript_cache_get_table_entry,
-        "tWScriptCache_GetTableEntry",
-    ),
-    (
         0x003a_dce0,
         t_wscript_cache_get_process_count,
         "tWScriptCache_GetProcessCount",
@@ -298,11 +293,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x003b_4448,
         shp_swizzle_addr_psmct32,
         "SHP_SwizzleAddrPSMCT32",
-    ),
-    (
-        0x003a_d120,
-        wscript_cache_get_object_slot,
-        "tWScriptCache_GetObjectSlot",
     ),
     (
         0x003a_ccd8,
@@ -639,16 +629,6 @@ pub(crate) mod callee {
     pub const MPEG2_FLUSH_BUFFER_3: Callee = Callee {
         addr: 0x003b_1290,
         f: ee::s13::f_003b1290,
-    };
-
-    pub const RIDER_SET_SUB_STATE: Callee = Callee {
-        addr: 0x0011_fec8,
-        f: ee::s00::f_0011fec8,
-    };
-
-    pub const RIDER_SET_MAIN_STATE: Callee = Callee {
-        addr: 0x0011_fe78,
-        f: ee::s00::f_0011fe78,
     };
 
     pub const BE_SCORE_INT_GET_HIGH_SCORE_TABLE: Callee = Callee {
@@ -1102,29 +1082,6 @@ pub fn game_module_get_occlusion_man(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // WScript cache accessors.
-
-/// `void* tWScriptCache_GetTableEntry(tWScriptCache* self, int index)`
-/// (0x3adc50): the table at self+8 (only when the cache type is 3), entry
-/// `index`, whose array hangs off +0x3c.
-pub fn t_wscript_cache_get_table_entry(c: &mut Cpu) {
-    c.cycles += 4;
-    let self_ = Addr(abi::arg(c, 0));
-    c.g[V1][0] = self_.lh(c);
-    c.g[V0][0] = 0x3;
-    if c.g[V1][0] == c.g[V0][0] {
-        c.g[V0][0] = self_.off(0x8).lw(c);
-        c.cycles += 5;
-        c.g[V1][0] = sx((c.g[A1][0] as u32) << 2);
-        c.g[A0][0] = Addr(c.g[V0][0] as u32).off(0x3c).lw(c);
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        c.g[V0][0] = Addr(c.g[V1][0] as u32).lw(c);
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 2;
-    c.g[V0][0] = 0;
-    abi::ret(c);
-}
 
 /// Shared body of the `tWScriptCache_Get*` accessors (0x3adce0..0x3add70):
 /// valid only when the cache type is 3 and it has a table; otherwise null.
@@ -8370,57 +8327,6 @@ pub fn mpeg2_sequence_extension(c: &mut Cpu) {
 }
 
 // ------------------------------------------------ tWScriptCache_GetObjectSlot
-
-/// `int tWScriptCache_GetObjectSlot(sEntry* entry, Object* obj, int i)`
-/// (0x3ad120): an object's cached script slot `i`. The object's script
-/// (`obj+0x88`) carries an id (`script+8`, -1 = none) whose upper bits
-/// (`id >> 8`) index the entry's slot table (`entry+8` -> table, rows of
-/// 0x18 bytes at `table+0x1c`). Returns -1 when the object has no script,
-/// the entry no table, or the script no id.
-pub fn wscript_cache_get_object_slot(c: &mut Cpu) {
-    const OBJ_SCRIPT: u32 = 0x88;
-    const ENTRY_TABLE: u32 = 0x8;
-    const SCRIPT_ID: u32 = 0x8;
-    const TABLE_ROWS: u32 = 0x1c;
-    const ROW_SIZE: u64 = 0x18;
-
-    c.cycles += 3;
-    let script = Addr(abi::arg(c, 1)).off(OBJ_SCRIPT).lw(c);
-    c.g[V1][0] = script;
-    if script != 0 {
-        c.cycles += 3;
-        let table = Addr(abi::arg(c, 0)).off(ENTRY_TABLE).lw(c);
-        c.g[V0][0] = table;
-        c.g[A0][0] = table;
-        if table != 0 {
-            c.cycles += 4;
-            let id = Addr(script as u32).off(SCRIPT_ID).lw(c);
-            c.g[V1][0] = id;
-            if id != u64::MAX {
-                c.cycles += 9;
-                c.g[V0][0] = sx((id as u32) >> 8);
-                let rows = Addr(table as u32).off(TABLE_ROWS).lw(c);
-                c.g[A0][0] = rows;
-                c.g[V1][0] = ROW_SIZE;
-                c.mult(0, V0, V0, V1); // row index * 0x18 (also LO/HI)
-                c.g[V1][0] = sx((c.g[A2][0] as u32) << 2);
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(rows as u32));
-                let slot = (c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32);
-                c.g[V1][0] = sx(slot);
-                c.g[V0][0] = Addr(slot).lw(c);
-                ret(c);
-                return;
-            }
-            c.cycles += 3;
-            c.g[V0][0] = u64::MAX;
-            ret(c);
-            return;
-        }
-    }
-    c.cycles += 3;
-    c.g[V0][0] = u64::MAX;
-    ret(c);
-}
 
 /// `void World_ChunkResolveHook(void)` (0x3ad230): forwards to
 /// `LensFX_GetFlareSizeForRes` (0x2e27e8) through the function table.
@@ -15729,32 +15635,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn t_wscript_cache_get_table_entry_matches() {
-        check(
-            ssx3_ee::s13::f_003adc50,
-            t_wscript_cache_get_table_entry,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0xe005 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A0][0] = DATA as u64;
-                let index = (r.next_u32() % 8) as u32;
-                c.g[A1][0] = index as u64;
-                let ty = if seed % 3 == 0 {
-                    3u16
-                } else {
-                    r.next_u32() as u16
-                };
-                c.bus.write16(DATA, ty);
-                let table = if seed % 4 == 0 { 0u32 } else { DATA + 0x100 };
-                c.bus.write32(DATA + 0x8, table);
-                c.bus.write32(table + 0x3c, DATA + 0x200);
-                c.bus.write32(DATA + 0x200 + index * 4, r.next_u32());
-            },
-        );
-    }
-
     /// Shared setup for the four `tWScriptCache_Get*` field accessors.
     pub(crate) fn wscript_field_setup(c: &mut Cpu, seed: u32) {
         let mut r = Rng(0xe006 ^ seed as u64);
@@ -17338,44 +17218,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------ tWScriptCache_GetObjectSlot
-
-    /// `tWScriptCache_GetObjectSlot`: no script, no table, id -1, and real
-    /// lookups of slot `i` in row `id >> 8`.
-    #[test]
-    fn wscript_cache_get_object_slot_matches() {
-        check(
-            ssx3_ee::s13::f_003ad120__generated,
-            wscript_cache_get_object_slot,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x3ad1_2000 ^ seed as u64);
-                scramble(c, &mut r);
-                c.pc = 0x003a_d120;
-                let obj = DATA;
-                let entry = DATA + 0x100;
-                let script = DATA + 0x200;
-                let table = DATA + 0x300;
-                let rows = DATA + 0x1000;
-                c.g[A0][0] = sx(entry);
-                c.g[A1][0] = sx(obj);
-                let i = r.next_u32() % 6;
-                c.g[A2][0] = (r.next_u32() as u64) << 32 | i as u64;
-                c.bus
-                    .write32(obj + 0x88, if seed % 5 == 0 { 0 } else { script });
-                c.bus
-                    .write32(entry + 0x8, if seed % 5 == 1 { 0 } else { table });
-                let row = r.next_u32() % 8;
-                let id = if seed % 5 == 2 {
-                    0xffff_ffff
-                } else {
-                    row << 8 | (r.next_u32() & 0xff)
-                };
-                c.bus.write32(script + 0x8, id);
-                c.bus.write32(table + 0x1c, rows);
-                c.bus.write32(rows + row * 0x18 + i * 4, r.next_u32());
-            },
-        );
-    }
 
     pub(crate) use crate::game::ai::ai::tests::OC420_CTRL;
     pub(crate) use crate::game::ai::ai::tests::OC420_MAGIC;

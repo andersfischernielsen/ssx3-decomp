@@ -177,31 +177,6 @@ pub(crate) mod callee {
         f: ee::s13::RCMP_DECODER_ReleaseCodec,
     };
 
-    pub const RIDER_METRIX_AWARD_BONUS_POINTS: Callee = Callee {
-        addr: 0x0011_9608,
-        f: ee::s00::RiderMetrix_AwardBonusPoints,
-    };
-
-    pub const RIDER_ADD_BOOST: Callee = Callee {
-        addr: 0x0010_e098,
-        f: ee::s00::Rider_AddBoost,
-    };
-
-    pub const RIDER_METRIX_SHOW_HUD_NUMBER_2: Callee = Callee {
-        addr: 0x0011_7b88,
-        f: ee::s00::RiderMetrix_ShowHUDNumber,
-    };
-
-    pub const RIDER_METRIX_AWARD_POINTS: Callee = Callee {
-        addr: 0x0011_9ef8,
-        f: ee::s00::RiderMetrix_AwardPoints,
-    };
-
-    pub const AI_CREATE_ACTOR_RIDERS: Callee = Callee {
-        addr: 0x0012_9ff8,
-        f: ee::s00::AI_CreateActorRiders,
-    };
-
     pub const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: Callee = Callee {
         addr: 0x0016_c628,
         f: ee::s02::ActiveCameraTriggerList_Clear,
@@ -387,11 +362,6 @@ pub(crate) mod callee {
         f: ee::s04::MemCardStateBase_OnChildEvent,
     };
 
-    pub const RIDER_HAS_RENDER_SLOT: Callee = Callee {
-        addr: 0x0011_c0e0,
-        f: ee::s00::Rider_HasRenderSlot,
-    };
-
     pub const SETUP_MAN_SET_LOCAL_CHARACTER: Callee = Callee {
         addr: 0x0026_4cf0,
         f: ee::s07::f_00264cf0,
@@ -425,11 +395,6 @@ pub(crate) mod callee {
     pub const BE_REWARD_INT_IS_PEAK_GOAL_COMPLETE: Callee = Callee {
         addr: 0x0015_7bf0,
         f: ee::s01::f_00157bf0,
-    };
-
-    pub const VEC3_NEG_DOT: Callee = Callee {
-        addr: 0x0033_00f8,
-        f: ee::s11::f_003300f8,
     };
 
     pub const CBX_STRING_CONCAT_COPY: Callee = Callee {
@@ -571,8 +536,6 @@ pub(crate) mod addr {
     pub const RIDER_PREVIEW_BOLTS: u32 = 0x0019_fbe0;
 
     pub const BE_GET_INTERFACE_9: u32 = 0x0014_ad28;
-
-    pub const HUD_SHOW_NUMBER_DELAYED: u32 = 0x0011_71a8;
 
     pub const SPATIAL_INSERT: u32 = 0x0032_91e0;
 

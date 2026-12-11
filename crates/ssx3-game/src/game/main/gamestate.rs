@@ -651,10 +651,6 @@ pub(crate) mod callee {
 
     pub const STR_N_COPY: u32 = 0x0041_6ce0;
 
-    pub const SPHERE_TREE_COLLIDE_SPHERE_TREE: u32 = 0x0032_cb58;
-
-    pub const SPHERE_TREE_COLLIDE_AABB: u32 = 0x0032_c928;
-
     pub const SPCH_SHUTDOWN: u32 = 0x003d_67f8;
 
     pub const SPCH_MAKE_ID: u32 = 0x003d_8008;

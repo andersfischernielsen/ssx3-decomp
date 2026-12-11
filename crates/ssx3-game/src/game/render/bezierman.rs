@@ -118,10 +118,6 @@ pub(crate) mod callee {
     // Cross-shard calls the generator emitted as `call_indirect`.
     pub const RIDER_GET_DIST_TO_FINISH: u32 = 0x0011_3128;
 
-    pub const RIDER_SPHERE_TREE_CTOR: u32 = 0x0032_9910;
-
-    pub const RIDER_SPHERE_TREE_GET_BOUNDS: u32 = 0x0032_9dc8;
-
     pub const SND_LOCK: u32 = 0x003b_58a0;
 
     pub const SND_UNLOCK: u32 = 0x003b_58d8;

@@ -140,11 +140,6 @@ pub(crate) mod callee {
         f: ee::s11::ModifierBlock_ForwardV42,
     };
 
-    pub const MODIFIER_BLOCK_HANDLE_EVENT: Callee = Callee {
-        addr: 0x0035_2f40,
-        f: ee::s11::ModifierBlock_HandleEvent,
-    };
-
     pub const WSCRIPT_CACHE_SET_DATA: Callee = Callee {
         addr: 0x003a_cc50,
         f: ee::s13::tWScriptCache_SetData,
@@ -178,11 +173,6 @@ pub(crate) mod callee {
     pub const BE_LIBRARY_GET_SAVE_DATA_SIZE: Callee = Callee {
         addr: 0x0014_e048,
         f: ee::s01::BELibrary_GetSaveDataSize,
-    };
-
-    pub const RIDER_METRIX_SET_SPIN_AMOUNT: Callee = Callee {
-        addr: 0x0011_9898,
-        f: ee::s00::RiderMetrix_SetSpinAmount,
     };
 
     // Cross-shard calls the generator emitted as `call_indirect` (libc and
