@@ -202,11 +202,6 @@ pub(crate) mod callee {
         f: ee::s02::cFEStateOptionsController_SetVibration,
     };
 
-    pub const FE_LOCALE_UNLOAD_ALL_TABLES: Callee = Callee {
-        addr: 0x0019_5948,
-        f: ee::s02::FELocale_UnloadAllTables,
-    };
-
     pub const CFE_STATE_NET_ACCOUNT_MEM_SET_STATE: Callee = Callee {
         addr: 0x001b_70d0,
         f: ee::s03::cFEStateNetAccountMem_SetState,
@@ -340,11 +335,6 @@ pub(crate) mod callee {
     pub const UI_STATE_CTOR_2_2: Callee = Callee {
         addr: 0x0039_e318,
         f: ee::s13::UIState_ctor_2,
-    };
-
-    pub const UI_LIST_CTOR_2: Callee = Callee {
-        addr: 0x0039_77e8,
-        f: ee::s13::UIList_ctor,
     };
 
     pub const UI_MENU_SET_SELECTION: Callee = Callee {

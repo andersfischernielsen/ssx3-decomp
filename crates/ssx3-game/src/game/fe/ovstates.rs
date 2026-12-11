@@ -2957,53 +2957,6 @@ pub(crate) mod tests {
         assert!(title_fades_after(240, 1200));
     }
 
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::oc437_covered;
-
-    pub(crate) use crate::game::fe::festatecharsetup::fe_state_char_setup_dtor;
-    pub(crate) use crate::game::fe::festateload::fe_state_event_select_dtor;
-    pub(crate) use crate::game::fe::festatetransition::fe_state_background_dtor;
-    pub(crate) use crate::game::fe::festatetransition::fe_state_transition_dtor;
-
-    /// The front-end state destructors differ in vtable constant and return address.
-    #[test]
-    fn fe_state_dtors_match() {
-        let all: [(fn(&mut Cpu), fn(&mut Cpu), u32); 6] = [
-            (
-                ee::s04::f_001de728__generated,
-                fe_state_main_menu_dtor,
-                0x001d_e728,
-            ),
-            (
-                ee::s04::f_001de6c8__generated,
-                fe_state_title_dtor,
-                0x001d_e6c8,
-            ),
-            (
-                ee::s04::f_001de668__generated,
-                fe_state_transition_dtor,
-                0x001d_e668,
-            ),
-            (
-                ee::s04::f_001de5c8__generated,
-                fe_state_background_dtor,
-                0x001d_e5c8,
-            ),
-            (
-                ee::s04::f_001de528__generated,
-                fe_state_event_select_dtor,
-                0x001d_e528,
-            ),
-            (
-                ee::s04::f_001dd8a0__generated,
-                fe_state_char_setup_dtor,
-                0x001d_d8a0,
-            ),
-        ];
-        for (generated, hand, entry) in all {
-            oc437_covered(generated, hand, entry, 1, &|_, _, _| {});
-        }
-    }
-
     pub(crate) use crate::game::fe::festatebonusmaterial::tests::ui_state_case;
 
     #[test]

@@ -721,12 +721,6 @@ pub(crate) mod callee {
         f: ee::s13::SHP_FindLongName,
     };
 
-    /// `char* SHPS_GetEntryName(SHPSheet*, int index, char* out)`.
-    pub const SHPS_GET_ENTRY_NAME: Callee = Callee {
-        addr: 0x003b_3d00,
-        f: ee::s13::SHPS_GetEntryName,
-    };
-
     /// `SHPHeader* SHPS_FindEntryByName(SHPSheet*, const char* name)`.
     pub const SHPS_FIND_ENTRY_BY_NAME: Callee = Callee {
         addr: 0x003b_3900,

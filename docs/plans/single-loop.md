@@ -75,6 +75,7 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 | Cleanup (n8, #190) | AI old-body cleanup and the expanded callee audit. All 133 original pairs and 168 newly exposed pairs are resolved by hand (301 unique pairs); the open-pairs file is deleted. Fixed previous-state forwarding in `RiderBase_EnterMainState` and animation-id forwarding in `AnimController_GetCurrentAnimLength`, each with a failing-before/passing-after fixture. Of 566 AI entries, deleted 557 old bodies; nine remain for direct callers. Added 71 typed audit callees and deleted 68 of their old bodies (three C-library bodies retain direct callers): 625 replaced bodies deleted in total, plus dead helpers and fixtures. Rider LOD, visibility, model rendering and placement use typed locals; visibility no longer invokes VU0. Three inspected functions remain open: `Rider_HandleImpact`, `cBoardSparkFX_ctor`, `CameraTriggerMan_UpdateForRider`. | ✅ 595 strict AI tests, 90 targeted boundary/coverage tests and 15 tool tests pass; native binaries and test compilation have no warnings. Nine events, eight scenarios and replay finish without a halt. Gate re-baselined (old copy `ds1-n8-before.bin`; 860,754 bytes differ). No kernel service is changed by this cleanup. |
 | Area lib (n9, #191) | Constant-aware inventory found 63 of 67 legacy entries already installed by `ssx3-game-sys`, including `_dtoa_r` and `_gcvt` (the old open list was stale). Two memory-card helpers and the inspected `memcpy`/`strlen` callees are now native in `ssx3-game-lib`. Deleted 56 replaced old bodies and their dead helpers/fixtures; eleven old library bodies remain conservatively rooted by cross-module or test references. The two EH fragments remain dedicated caller-chain work. `mkarea.py` now excludes installed native tables instead of scheduling duplicate rewrites. All three scanner-unknown argument pairs are resolved by hand as unused incoming registers. | ✅ 12 new strict boundaries, 40 retained library/coverage tests, 228 system-library boundaries and 14 tool tests pass; production and test compilation have no warnings. Nine events, eight scenarios and replay finish without a halt. Gate re-baselined (old copy `ds1-n9-before.bin`; 94,244 bytes differ). No kernel service changed; no syscall-count reduction planned. |
 | Area intersect (n10, #193) | All 174 original entries and 108 inspected callees are native in `ssx3-game-intersect`. Another 26 inspected callees are in mem (13), wscript (5), util (6), replay (1) and animation (1). Eight app/input/focus entries bring the total to 316 new installed entries; the existing AI focus traversal is also native. Typed bicubic grid math replaces VU0 execution, retaining compatibility outputs for legacy readers. The app frame handshake and both focus walks/full update use typed state and Rust-owned scratch collections. Deleted 315 replaced registered bodies, the PS2-shaped AI traversal and dead helpers/fixtures. Only `operator_new_named` retains an old body among the original 308 entries for direct Rust callers. | ✅ All 473 scoped intersection argument pairs are closed (431 conservative scanner `no`, 42 manual proofs), plus four focus notification pairs. Final strict native/PS2 runs: 4296 passed, one pre-existing ignore; focused strict root checks: nine passed after the full root run's sole inventory failure was fixed. Production and default test compilation have no warnings. Nine events, eight scenarios and the 6000-frame replay pass with advancing game updates. The saved-profile 120 Hz menu replay completes 17,900 frames, over 9000 in Snow Jam, without a stall or crash. Gate re-baselined: 69,054 bytes differ from `ds1-n10-before.bin`; the invalid no-halt-only baseline is separately retained as `ds1-n10-stalled.bin`. No kernel service removal or syscall-count reduction is claimed. |
+| FE foundations (n11) | First front-end chunk in `ssx3-game-fe`: 104 new entries (92 FE, 12 inspected UI/render/FX/hash helpers), covering screen and state lifecycle, event and multiplayer selection, circuits, transitions, bonus material, the custom-state factory/dispatcher and rider previews. Deleted all 104 replaced old bodies and 18 dead production helpers. Four existing EA-file query wrappers now consume Rust-owned optional results, preserving alias-sensitive compatibility stores; the producer/platform ABI buffers remain follow-up work. Pruning now recognizes production bodies and callbacks after inline test modules. | ✅ 104 strict FE boundaries, 120 strict EA-file boundaries, 1984 retained root/coverage tests and 17 pruning-tool tests pass. All 258 omitted-register pairs are closed (224 scanner `no`, 34 manual proofs). Production binaries and default test compilation are warning-free; formatting and the production generated-code check pass. Nine events, eight scenarios, the 6000-frame replay and the saved-profile 120 Hz menu replay (17,900 frames, over 9000 in Snow Jam) pass with advancing updates and no stall/crash. All cards are copies. Gate re-baselined: 239 bytes differ from `ds1-n11-before.bin`. No kernel service changed; no syscall-count reduction is claimed. |
 
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
@@ -105,14 +106,25 @@ with the register-level step.
 Final checks also pass: warning-free `cargo test --profile game -p ssx3-game --lib
 --no-run`, `cargo fmt --all --check`, and `tools/prod_generated.py --check`.
 
+The n11 baseline keeps that passing n10 dump as `ds1-n11-before.bin`.
+Its 32 MiB successor is
+`62c34bd5b0c8bf43455830b510af4afb44e362c10815a16ed6ce7f70b8adfa75`;
+239 bytes differ intentionally. The final 120 Hz saved-menu screenshots show the
+Snow Jam event card at frame 7000, then the race clock advancing from 00:04 to
+01:19 and course progress from 2% through 14% to 28% at frames 8000/12000/17000.
+The original saved profile remains unchanged.
+
 ## Areas left
 
-By area, largest-first starting with fe after the current stack lands, one area
-finished before the next, one crate (`ssx3-game-<area>`) per stacked PR;
+By area, largest-first starting with fe, one area finished before the next.
+Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stacked PRs.
+The previous AI/library/intersection stack (#190, #191, #193) is merged;
+the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n10): fe 2513, sound
-882, dirtysock 791, object 669, be 544, main 510, render 477, worldpainter 418, visualfx 356, ui
-340, bx 326, world 290, seg 262, intersect 0. The two library EH fragments remain open above.
+Remaining counts for the requested areas (installed-table inventory after the n11 foundations):
+fe 2421, sound 882, dirtysock 791, object 669, be 544, main 510, render 474, worldpainter 418,
+visualfx 356, ui 334, bx 326, world 290, seg 260, intersect 0.
+The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,
 `native-rendering.md` N6) comes last. Lists are cut by MIPS byte budget (about 3000 bytes per
 list); list `k >= 2` of a unit goes in the module `<unit>_<k>.rs`, and each module has its own
