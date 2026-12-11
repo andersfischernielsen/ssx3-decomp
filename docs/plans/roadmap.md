@@ -191,8 +191,10 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    rewrites the remaining recursive AI focus collector. Focus boxes, keys and temporary
    collections are Rust values; live manager fields keep their layout. Registered IRQs retain
    their registering global base, and the shared call bridge forwards all eight arguments.
-   A saved-profile 120 Hz Snow Jam menu replay passes over 9000 event frames; final gates are
-   pending. After this stack lands, the remaining areas proceed largest-first, starting with fe.
+   The final saved-profile 120 Hz Snow Jam menu replay completes 17,900 frames, over 9000
+   in the event, without a stall or crash. All nine events, eight scenarios and the replay gate
+   pass with advancing updates; the gate is re-baselined. After this stack lands, the remaining
+   areas proceed largest-first, starting with fe.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game
