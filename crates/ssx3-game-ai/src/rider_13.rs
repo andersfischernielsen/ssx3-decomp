@@ -814,12 +814,26 @@ mod tests {
         c.bus.read32(base + 4 * n.min(0x2f))
     }
 
+    /// Counts a machine's fake calls; the one numbered `fakes::LOG_UNWIND_AT` unwinds.
+    fn unwinds(c: &mut Cpu) -> bool {
+        let n = c.bus.read32(fakes::LOG_COUNT);
+        c.bus.write32(fakes::LOG_COUNT, n + 1);
+        if n == c.bus.read32(fakes::LOG_UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+            return true;
+        }
+        false
+    }
+
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block)*) => {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
                         return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    if unwinds($c) {
+                        return;
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -1115,7 +1129,7 @@ mod tests {
         fakes::boundary_mapped(
             old_begin,
             new_begin,
-            1600,
+            1600 + 300,
             &|c, seed| {
                 let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x120f20);
                 let gp = c.g[GP][0] as u32;
@@ -1150,6 +1164,12 @@ mod tests {
                 let ft = [0u32, 0x8000_0000, 0x3f80_0000, 0xbf80_0000, r.f32(10.0)]
                     [(r.next_u32() % 5) as usize];
                 c.bus.write32(RIDER + FINISH_TIME, ft);
+                let at_bone = r.next_u32() % 2;
+                c.bus.write32(RIDER + PROBE_AT_BONE, at_bone);
+                // The seeds past 1600 unwind at one of the six calls.
+                if seed >= 1600 {
+                    c.bus.write32(fakes::LOG_UNWIND_AT, seed % 6);
+                }
             },
             fakes::kernel_map,
             &[],

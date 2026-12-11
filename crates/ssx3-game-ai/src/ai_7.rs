@@ -750,6 +750,9 @@ mod tests {
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
 
     const SEEDS: u32 = 400;
+    /// More `RiderPrewindSub_HandleInput` seeds, each unwinding at one of its calls (at most 12
+    /// on a path).
+    const SEEDS_PREWIND_UNWIND: u32 = 2400;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x6210;
     const MAGIC: u32 = 0x5e07_0021;
@@ -809,6 +812,17 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    /// Counts a machine's fake calls; the one numbered `fakes::LOG_UNWIND_AT` unwinds.
+    fn unwinds(c: &mut Cpu) -> bool {
+        let n = c.bus.read32(fakes::LOG_COUNT);
+        c.bus.write32(fakes::LOG_COUNT, n + 1);
+        if n == c.bus.read32(fakes::LOG_UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+            return true;
+        }
+        false
+    }
+
     /// The next word of the script.
     fn scripted(c: &mut Cpu) -> u32 {
         let n = c.bus.read32(COUNTER);
@@ -832,6 +846,9 @@ mod tests {
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    if unwinds(c) {
+                        return;
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -1005,8 +1022,14 @@ mod tests {
             ssx3_ee::s00::f_0012e9b8__generated,
             a_rider_prewind_sub_handle_input,
             0x0012_e9b8,
-            SEEDS,
-            &|c, r, _| prewind_fixture(c, r),
+            SEEDS + SEEDS_PREWIND_UNWIND,
+            &|c, r, seed| {
+                prewind_fixture(c, r);
+                // The later seeds unwind at a call.
+                if seed >= SEEDS {
+                    put32(c, fakes::LOG_UNWIND_AT, seed % 12);
+                }
+            },
         );
     }
 
