@@ -77,17 +77,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         bank_monitor_snd_tick_callback,
         "BankMonitor_SndTickCallback",
     ),
-    (0x002b_4388, music_player_update, "MusicPlayer_Update"),
-    (
-        0x002b_2488,
-        song_instance_get_stream_handle,
-        "SongInstance_GetStreamHandle",
-    ),
-    (
-        0x002a_b958,
-        ssx_audio_update_banks_and_streams,
-        "SSXAudioSystem_UpdateBanksAndStreams",
-    ),
     (
         0x002a_b7a0,
         ssx_audio_update_bank_monitor,
@@ -173,22 +162,7 @@ mod callee {
         addr: 0x002a_bc18,
         f: ee::s08::BankMonitor_CalcFalloffVolume,
     };
-    pub const CROWD_AUDIO_UPDATE: Callee = Callee {
-        addr: 0x002a_6d18,
-        f: ee::s08::CrowdAudio_Update,
-    };
-    pub const MUSIC_PLAYER_UPDATE: Callee = Callee {
-        addr: 0x002b_4388,
-        f: ee::s08::MusicPlayer_Update,
-    };
-    pub const SPEECH_SYSTEM_UPDATE: Callee = Callee {
-        addr: 0x002b_0c78,
-        f: ee::s08::SpeechSystem_Update,
-    };
-    pub const STREAM_ARRAY_UPDATE_ALL: Callee = Callee {
-        addr: 0x002a_ac28,
-        f: ee::s08::StreamArray_UpdateAll,
-    };
+
     pub const UPDATE_BANK_MONITOR_INSTANCE: Callee = Callee {
         addr: 0x002a_b6b0,
         f: ee::s08::SSXAudioSystem_UpdateBankMonitorInstance,
@@ -221,18 +195,6 @@ mod callee {
         addr: 0x002a_9f38,
         f: ee::s08::StreamBuffer_SetPitch,
     };
-    pub const SONG_INSTANCE_UPDATE: Callee = Callee {
-        addr: 0x002b_21e0,
-        f: ee::s08::SongInstance_Update,
-    };
-    pub const MUSIC_PLAYER_ATTACH_LOOP_BANK: Callee = Callee {
-        addr: 0x002b_4620,
-        f: ee::s08::MusicPlayer_AttachLoopBank,
-    };
-    pub const PATH_GET_TRACK_DATA: Callee = Callee {
-        addr: 0x002a_dfb0,
-        f: ee::s08::PATH_GetTrackData,
-    };
 
     pub const IS_IN_GAME: Callee = Callee {
         addr: 0x0028_b1b0,
@@ -250,8 +212,6 @@ mod table_callee {
     pub const SND_UNLOCK: u32 = 0x003b_58d8;
     pub const SND_SET_PITCH: u32 = 0x003b_8790;
     pub const SNDMIDI_SET_PITCH: u32 = 0x003b_9b68;
-    pub const SND_LOAD_QUEUE_UPDATE: u32 = 0x0028_aaf8;
-    pub const PATH_GET_TRACK_STREAM: u32 = 0x003d_3030;
 }
 
 // ---------------------------------------------------------------------------
@@ -342,8 +302,7 @@ mod bank_monitor {}
 mod ssx_audio {
     /// `Snd**`: the sound root.
     pub const ROOT: u32 = 0x118;
-    /// The speech system.
-    pub const SPEECH: u32 = 0x5560;
+
     /// Channel gains: one vec4 per kind, and ten per-index gains for kind 4.
     pub const GAINS: u32 = 0x62c8;
     pub const INDEXED_GAINS: u32 = 0x636c;
@@ -352,6 +311,7 @@ mod ssx_audio {
     pub const SND_TIMERS_DISABLED: u32 = 0x26c;
     pub const SND_TIMERS: u32 = 0x270;
     pub const TIMER_SIZE: u32 = 0x2c;
+    #[cfg(test)]
     pub const SND_MANAGER: u32 = 0xab0;
     pub const SND_PAUSED: u32 = 0xac0;
     pub const SND_INSTANCES: u32 = 0xac4;
@@ -716,120 +676,8 @@ pub fn bank_monitor_snd_tick_callback(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Music.
 
-/// `MusicPlayer_Update(mp)` 0x2b4388: update the current song (`dt` passes
-/// through in f12) and attach its loop bank once one is pending.
-pub fn music_player_update(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let mp = reg(c, A0);
-        set_reg(c, S0, mp);
-        let song = lw_at(c, mp, 0x408);
-        set_reg(c, A0, song);
-        if song != 0 {
-            c.cycles += 6;
-            set_reg(c, A1, 0);
-            callee::SONG_INSTANCE_UPDATE.call(c, 0x002b_43ac)?;
-            let song = lw_at(c, mp, 0x408);
-            set_reg(c, V0, song);
-            let pending = lw_at(c, song, 0x50);
-            set_reg(c, V1, pending);
-            if pending != 0 {
-                c.cycles += 3;
-                set_reg(c, A0, mp);
-                callee::MUSIC_PLAYER_ATTACH_LOOP_BANK.call(c, 0x002b_43c4)?;
-            }
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `SongInstance_GetStreamHandle()` 0x2b2488: the music track's stream
-/// handle (`*PATH_GetTrackData(PATH_GetTrackStream(0x11000001))`), or -1.
-pub fn song_instance_get_stream_handle(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        set_reg(c, A0, 0x1100_0001);
-        call_ptr(c, table_callee::PATH_GET_TRACK_STREAM, 0x002b_249c)?;
-        let stream = reg(c, V0);
-        if (stream as i64) < 0 {
-            set_reg(c, V0, u64::MAX);
-        } else {
-            c.cycles += 3;
-            set_reg(c, A0, stream);
-            callee::PATH_GET_TRACK_DATA.call(c, 0x002b_24ac)?;
-            let data = reg(c, V0);
-            let v = lw(c, data);
-            set_reg(c, V0, v);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // The SSXAudioSystem per-frame update.
-
-/// `SSXAudioSystem_UpdateBanksAndStreams(dt f12, sys)` 0x2ab958: the load
-/// queue, the crowd, the bank-monitor manager (a virtual call, slot +0x28,
-/// with `dt`), music, speech and the stream array, in that order. `dt` is
-/// kept in f20 for the virtual call. One block, 34 cycles up front.
-pub fn ssx_audio_update_banks_and_streams(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 34;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        let sys = reg(c, A0);
-        set_reg(c, S0, sys);
-        frame.save_ra(c, 0);
-        let root = addu(sys, ssx_audio::ROOT as u64);
-        set_reg(c, S1, root);
-        save_fpr(c, frame, 20, 0x30);
-        c.f[20] = c.f[12];
-        let r = lw_at(c, sys, ssx_audio::ROOT);
-        set_reg(c, V0, r);
-        let v = lw(c, r);
-        set_reg(c, A0, v);
-        call_ptr(c, table_callee::SND_LOAD_QUEUE_UPDATE, 0x002a_b984)?;
-        set_reg(c, A0, sys);
-        callee::CROWD_AUDIO_UPDATE.call(c, 0x002a_b98c)?;
-        let r = lw_at(c, sys, ssx_audio::ROOT);
-        set_reg(c, V0, r);
-        c.f[12] = c.f[20];
-        let snd = lw(c, r);
-        let vt = lw_at(c, snd, ssx_audio::SND_MANAGER);
-        set_reg(c, V1, vt);
-        let m = VSlot::read(c, vt, 0x28);
-        set_reg(c, V0, m.delta);
-        set_reg(c, A1, m.func);
-        set_reg(c, A0, m.this(addu(snd, ssx_audio::SND_BANK_MONITOR as u64)));
-        call_ptr(c, m.func as u32, 0x002a_b9b0)?;
-        set_reg(c, A0, root);
-        callee::MUSIC_PLAYER_UPDATE.call(c, 0x002a_b9b8)?;
-        set_reg(c, A0, addu(sys, ssx_audio::SPEECH as u64));
-        callee::SPEECH_SYSTEM_UPDATE.call(c, 0x002a_b9c0)?;
-        let v = lw_at(c, sys, ssx_audio::ROOT);
-        set_reg(c, A0, v);
-        callee::STREAM_ARRAY_UPDATE_ALL.call(c, 0x002a_b9c8)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        restore_fpr(c, frame, 20, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `SSXAudioSystem_UpdateBankMonitor(dt f12, sys)` 0x2ab7a0: update all 64
 /// bank-monitor instances, with `dt = 0` while the audio is paused.
@@ -1932,42 +1780,6 @@ mod tests {
 
     // --- music -----------------------------------------------------------
 
-    #[test]
-    fn music_player_update_matches() {
-        check(
-            s08::f_002b4388__generated,
-            music_player_update,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 11, 0);
-                let mp = ptr(&mut r);
-                let song = DATA + 0x30_0000;
-                c.bus
-                    .write32(mp + 0x408, if r.next_u32() % 3 == 0 { 0 } else { song });
-                c.bus.write32(song + 0x50, r.next_u32() % 2);
-                c.g[A0][0] = sx(mp);
-            },
-        );
-        require_paths(s08::f_002b4388__generated, SEEDS, &[10], &|c, seed| {
-            let mut r = machine(c, seed, 11, 0);
-            let mp = ptr(&mut r);
-            c.bus.write32(mp + 0x408, 0);
-            c.g[A0][0] = sx(mp);
-        });
-    }
-
-    #[test]
-    fn get_stream_handle() {
-        check(
-            s08::f_002b2488__generated,
-            song_instance_get_stream_handle,
-            SEEDS,
-            &|c, seed| {
-                let _ = machine(c, seed, 12, 0);
-            },
-        );
-    }
-
     // --- the per-frame update -------------------------------------------
 
     /// sys → root → snd, with the bank-monitor manager's vtable (slot 0x28 a
@@ -1998,20 +1810,6 @@ mod tests {
             r.f32(0.05)
         };
         sys
-    }
-
-    #[test]
-    fn update_banks_and_streams() {
-        covered(
-            s08::f_002ab958__generated,
-            ssx_audio_update_banks_and_streams,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 13, 2);
-                let sys = audio_system(c, &mut r, 1);
-                c.g[A0][0] = sx(sys);
-            },
-        );
     }
 
     driven!(gen_update_bank_monitor, s08::f_002ab7a0__generated);

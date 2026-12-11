@@ -1,19 +1,11 @@
 //! `src/camera/cameraalgorithms.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
-
-pub(crate) use crate::game::fe::feasyncfile::p;
-use crate::guest::Addr;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
-
-/// `lh` of `a + off`.
-#[inline(always)]
-pub(crate) fn lh(c: &mut Cpu, a: u32, off: u32) -> u64 {
-    Addr(p(a, off)).lh(c)
-}
 
 // ---------------------------------------------------------------------------
 // `GameCamera_ResetAll` (0x0015db58).

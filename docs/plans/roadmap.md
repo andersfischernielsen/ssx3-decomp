@@ -199,6 +199,12 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    `ssx3-game-fe`, deleting all 104 replaced old bodies and 18 dead production helpers.
    Four EA-file query wrappers now use Rust-owned optional results; genuine producer/platform
    ABI buffers remain explicit follow-up work. All 258 scoped omitted-register pairs are closed.
+   The next FE states chunk adds 178 entries (93 FE and 85 inspected helpers), including
+   Rust-owned names, text, vectors, preview values and iterative group input traversal.
+   It deletes 174 replaced old bodies and 39 dead production helpers; four bodies remain
+   conservatively rooted. All 523 scoped omitted-register pairs are closed. Credits
+   activation/render and UberTrick button-icon setup remain old until their private-vector
+   initialization can be established by bounded caller-chain fixtures.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game

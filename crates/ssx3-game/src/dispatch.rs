@@ -16,8 +16,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x003b_58a0, snd_lock, "SND_Lock"),
-    (0x003b_58d8, snd_unlock, "SND_Unlock"),
     (
         0x003d_cf70,
         eafile_set_request_callback,
@@ -104,12 +102,6 @@ mod table_callee {
 // ---------------------------------------------------------------------------
 // Globals.
 
-/// The sound lock / unlock hooks (`SND_DefaultLock` ...).
-const SND_LOCK_HOOK: u32 = 0x0044_c46c;
-const SND_UNLOCK_HOOK: u32 = 0x0044_c470;
-/// The sound globals block; the lock nesting byte is at +0x176.
-const SND_GLOBALS: u32 = 0x0050_a8e8;
-const SND_LOCK_DEPTH: u32 = SND_GLOBALS + 0x176;
 /// `EAFile` request table pointer (0x30-byte records).
 const EAFILE_REQUESTS: u32 = 0x0051_9ad8;
 
@@ -120,49 +112,6 @@ const YAW_CONST_GP: [u32; 4] = [0x6cc0, 0x6cbc, 0x6cb8, 0x6cb4];
 
 // ---------------------------------------------------------------------------
 // Back end, sound, files.
-
-/// `SND_Lock()` (0x3b58a0): call the lock hook, then increment the lock
-/// nesting byte. 14 cycles.
-pub fn snd_lock(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        c.g[V0][0] = 0x0045_0000;
-        let frame = Frame::open(c, 0x10);
-        let hook = lw(c, SND_LOCK_HOOK);
-        c.g[A0][0] = hook;
-        frame.save_ra(c, 0);
-        call_ptr(c, hook as u32, 0x003b_58b8)?;
-        c.g[V1][0] = SND_GLOBALS as u64;
-        frame.restore_ra(c, 0);
-        let depth = sx((c.lbu(SND_LOCK_DEPTH) as u32).wrapping_add(1));
-        c.g[V0][0] = depth;
-        c.sb(SND_LOCK_DEPTH, depth);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `SND_Unlock()` (0x3b58d8): decrement the lock nesting byte, then call
-/// the unlock hook. 14 cycles.
-pub fn snd_unlock(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        let depth = sx((c.lbu(SND_LOCK_DEPTH) as u32).wrapping_sub(1));
-        let hook = lw(c, SND_UNLOCK_HOOK);
-        c.sb(SND_LOCK_DEPTH, depth);
-        // Registers at the call.
-        c.g[V1][0] = SND_GLOBALS as u64;
-        c.g[A0][0] = 0x0045_0000;
-        c.g[V0][0] = depth;
-        c.g[A1][0] = hook;
-        call_ptr(c, hook as u32, 0x003b_5904)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `EAFile_SetRequestCallback(id, cb)` (0x3dcf70): store `cb` in request
 /// `id >> 24` (+0x28); if the request has already completed (+8 non-zero),
@@ -764,27 +713,8 @@ mod tests {
     use crate::difftest::fakes::*;
     use crate::difftest::{check, DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::*;
-    use ssx3_ee_rt::Cpu;
 
     const SEEDS: u32 = 300;
-
-    #[test]
-    fn snd_lock_unlock() {
-        for (gen, hand) in [
-            (
-                ssx3_ee::s13::f_003b58a0__generated as fn(&mut Cpu),
-                super::snd_lock as fn(&mut Cpu),
-            ),
-            (ssx3_ee::s13::f_003b58d8__generated, super::snd_unlock),
-        ] {
-            covered(gen, hand, SEEDS, &|c, seed| {
-                let mut r = machine(c, seed, 2, 1);
-                c.bus.write32(super::SND_LOCK_HOOK, FAKE);
-                c.bus.write32(super::SND_UNLOCK_HOOK, FAKE + 0x10);
-                c.bus.write8(super::SND_LOCK_DEPTH, r.next_u32() as u8);
-            });
-        }
-    }
 
     #[test]
     fn eafile_set_request_callback() {

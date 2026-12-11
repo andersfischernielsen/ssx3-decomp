@@ -61,19 +61,9 @@ pub(crate) mod callee {
         f: ee::s02::cFEStateCharSelect_UpdateRiderPreview,
     };
 
-    pub const CHAR_SETUP_UPDATE_RIDER_PREVIEW: Callee = Callee {
-        addr: 0x0018_2ec0,
-        f: ee::s02::cFEStateCharSetup_UpdateRiderPreview,
-    };
-
     pub const BOLT_FILE_CACHE_INIT: Callee = Callee {
         addr: 0x0019_ce68,
         f: ee::s03::BoltFile_CacheInit,
-    };
-
-    pub const RIDER_PREVIEW_APPLY_TRANSFORM: Callee = Callee {
-        addr: 0x0019_f2d0,
-        f: ee::s03::FEModule_RiderPreviewApplyTransform,
     };
 
     pub const BE_LIBRARY_GET_INSTANCE: Callee = Callee {

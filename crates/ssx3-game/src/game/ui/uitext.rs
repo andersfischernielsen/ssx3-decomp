@@ -13,24 +13,11 @@ use crate::call::Frame;
 use crate::call::VSlot;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::camera::script::scriptcontroller::vslot as vslot_2;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at as lw_at_2;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
-pub(crate) use crate::game::fe::feasyncfile::p as p_5;
 pub(crate) use crate::game::fe::feasyncfile::p as p_7;
-pub(crate) use crate::game::fe::feasyncfile::r;
-pub(crate) use crate::game::fe::feasyncfile::shl32;
-pub(crate) use crate::game::fe::festateloadhint::lqsp;
-pub(crate) use crate::game::fe::festateloadhint::p_3 as p_2;
-pub(crate) use crate::game::fe::festateloadhint::sqsp;
-pub(crate) use crate::game::main::gamemode::lh_r;
-pub(crate) use crate::game::main::gamemode::low;
-pub(crate) use crate::game::main::gamemode::lw_r;
-pub(crate) use crate::game::main::gamemode::sp_2;
-pub(crate) use crate::game::main::gamemode::sw_r;
-pub(crate) use crate::game::scripter::ssxscriptengine::p as p_4;
 pub(crate) use crate::game::scripter::ssxscriptengine::p_2 as p;
 pub(crate) use crate::game::util::menu::p as p_9;
 pub(crate) use crate::game::wscript::wscriptman::lw_4 as lw;
@@ -54,14 +41,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x003a_0c28, ui_text_get_id_string, "UIText_GetIdString"),
     (
-        0x003a_0c70,
-        ui_text_set_ascii_string,
-        "UIText_SetAsciiString",
-    ),
-    (0x003a_0e90, ui_text_set_wide_string, "UIText_SetWideString"),
-    (0x003a_1030, ui_text_get_text_size, "UIText_GetTextSize"),
-    (0x003a_1148, c_ui_text_scroll_ctor, "cUITextScroll_ctor"),
-    (
         0x003a_12d0,
         c_ui_text_scroll_get_font,
         "cUITextScroll_GetFont",
@@ -75,11 +54,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x003a_13e0,
         cuit_ext_scroll_handle_input,
         "cUITextScroll_HandleInput",
-    ),
-    (
-        0x003a_18c0,
-        ui_text_scroll_clear_lines,
-        "cUITextScroll_ClearLines",
     ),
     (
         0x003a_1958,
@@ -97,32 +71,13 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cUITextScroll_ReplaceWideString",
     ),
     (
-        0x003a_1f18,
-        cui_text_scroll_set_text_id,
-        "cUITextScroll_SetTextId",
-    ),
-    (
         0x003a_2068,
         c_ui_text_scroll_get_line,
         "cUITextScroll_GetLine",
     ),
-    (0x003a_3280, ui_vector_ctor, "UIVector_ctor"),
     (0x003a_32f0, ui_vector_dtor, "UIVector_dtor"),
-    (0x003a_3398, ui_vector_set_color, "UIVector_SetColor"),
     (0x003a_05e8, ui_text_render, "UIText_Render"),
-    (
-        0x003a_0eb0,
-        ui_text_set_wide_string_internal,
-        "UIText_SetWideStringInternal",
-    ),
-    (0x003a_1000, ui_text_set_text_id, "UIText_SetTextId"),
     (0x003a_0b90, ui_text_count_lines, "UIText_CountLines"),
-    (
-        0x003a_0d00,
-        cui_text_set_unicode_string_wrap,
-        "cUIText_setUnicodeStringWrap",
-    ),
-    (0x003a_0c50, ui_text_set_string, "UIText_SetString"),
     (0x003a_10f0, ui_text_get_cached_size, "UIText_GetCachedSize"),
     (0x003a_11b8, c_ui_text_scroll_load, "cUITextScroll_Load"),
     (
@@ -152,11 +107,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "Render2D_DrawTiledSpriteXform",
     ),
     (
-        0x003a_1d30,
-        oc1133_text_scroll_set_wide_string,
-        "cUITextScroll_SetWideString",
-    ),
-    (
         0x003a_2220,
         render2d_draw_wipe_quad,
         "Render2D_DrawWipeQuad",
@@ -178,8 +128,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::be::beintmission::callee::UITEXT_SET_WIDE_STRING_INTERNAL;
-
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::GROW_LINES;
 
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::OPERATOR_NEW_NAMED as OPERATOR_NEW_NAMED_2;
@@ -187,21 +135,8 @@ pub(crate) mod callee {
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::USTR_CPY;
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::USTR_LEN;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::EA_MEM_FREE_4 as EA_MEM_FREE_2;
-
-    pub(crate) use crate::game::fe::festaterewards::callee::CUI_TEXT_SCROLL_SET_NAV_BUTTONS;
-
-    pub(crate) use crate::game::fe::festaterewards::callee::UI_LIST_CTOR;
-    pub(crate) use crate::game::fe::festaterewards::callee::UI_OBJECT_CTOR;
-
     pub(crate) use crate::game::fe::festatetrophyroom::callee::UI_TEXT_SCROLL_CLEAR_LINES;
     pub(crate) use crate::game::fe::festatetrophyroom::callee::UI_TEXT_SCROLL_SET_WIDE_STRING;
-
-    pub(crate) use crate::game::main::gamemode::callee::CUI_TEXT_SCROLL_SET_WIDE_STRING;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::UI_ASCII_TO_WIDE;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::UI_TEXT_SET_WIDE_STRING_INTERNAL;
 }
 
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
@@ -299,22 +234,6 @@ pub fn c_ui_text_scroll_get_line(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // UIText_SetWideString / UIPairFlags_ctor / MPEG2_picture_temporal_scalable_extension.
-
-/// `void UIText_SetWideString(UIText* t, char* str)` (0x3a0e90): clear the
-/// cached byte length (`+0xb0`) and install a new wide string.
-pub fn ui_text_set_wide_string(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        Addr(r32(c, V0).wrapping_add(0xb0)).sw(c, 0);
-        callee::UITEXT_SET_WIDE_STRING_INTERNAL.call(c, 0x003a_0ea4)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // UI text.
@@ -417,231 +336,6 @@ pub fn ui_text_free_strings(c: &mut Cpu) {
     frame.close(c);
 }
 
-/// `void UIVector_SetColor(UIVector* v, const Color* c)` (0x003a3398):
-/// copy the colour to +0x1c and fill every quad of the array at +0x7c with
-/// it, scaled to bytes (count = `+0x74 >> 17`).
-pub fn ui_vector_set_color(c: &mut Cpu) {
-    c.cycles += 21;
-    let v = abi::arg(c, 0);
-    let col = abi::arg(c, 1);
-    c.g[T0][0] = sx(v);
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-    // *c -> stack, and *c -> v+0x1c
-    c.ldl(2, (col).wrapping_add(0x7));
-    c.ldr(2, col);
-    c.ldl(3, (col).wrapping_add(0xf));
-    c.ldr(3, (col).wrapping_add(0x8));
-    c.sdl(2, (c.g[SP][0] as u32).wrapping_add(0x7));
-    c.sdr(2, c.g[SP][0] as u32);
-    c.sdl(3, (c.g[SP][0] as u32).wrapping_add(0xf));
-    c.sdr(3, (c.g[SP][0] as u32).wrapping_add(0x8));
-    c.ldl(9, (col).wrapping_add(0x7));
-    c.ldr(9, col);
-    c.ldl(2, (col).wrapping_add(0xf));
-    c.ldr(2, (col).wrapping_add(0x8));
-    c.sdl(9, (c.g[T0][0] as u32).wrapping_add(0x23));
-    c.sdr(9, (c.g[T0][0] as u32).wrapping_add(0x1c));
-    c.sdl(2, (c.g[T0][0] as u32).wrapping_add(0x2b));
-    c.sdr(2, (c.g[T0][0] as u32).wrapping_add(0x24));
-    c.g[V0][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x7c));
-    if c.g[V0][0] == 0 {
-        c.cycles += 2;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 34;
-    c.g[AT][0] = 0x437f_0000; // 255.0f
-    c.mtc1(1, 0);
-    c.g[A3][0] = 0;
-    c.lwc1(3, (col).wrapping_add(0x4));
-    c.lwc1(1, col);
-    c.lwc1(2, (col).wrapping_add(0x8));
-    c.mul_s(3, 3, 0);
-    c.lwc1(4, (col).wrapping_add(0xc));
-    c.mul_s(1, 1, 0);
-    c.mul_s(2, 2, 0);
-    c.g[V0][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x74));
-    c.mul_s(4, 4, 0);
-    c.cvt_w_s(0, 3);
-    c.mfc1(3, 0);
-    c.g[V0][0] = sx((c.g[V0][0] as u32) >> 17);
-    c.cvt_w_s(0, 1);
-    c.mfc1(6, 0);
-    c.cvt_w_s(0, 2);
-    c.mfc1(4, 0);
-    c.cvt_w_s(0, 4);
-    c.mfc1(5, 0);
-    c.mtc1(6, 0);
-    c.cvt_s_w(0, 0);
-    c.mtc1(3, 1);
-    c.cvt_s_w(1, 1);
-    c.mtc1(4, 2);
-    c.cvt_s_w(2, 2);
-    c.mtc1(5, 3);
-    c.cvt_s_w(3, 3);
-    c.swc1(0, c.g[SP][0] as u32);
-    c.swc1(1, (c.g[SP][0] as u32).wrapping_add(0x4));
-    c.swc1(2, (c.g[SP][0] as u32).wrapping_add(0x8));
-    c.swc1(3, (c.g[SP][0] as u32).wrapping_add(0xc));
-    if c.g[V0][0] == 0 {
-        c.cycles += 2;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 1;
-    c.g[V0][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x7c));
-    loop {
-        c.cycles += 16;
-        c.g[V1][0] = sx((c.g[A3][0] as u32) << 4);
-        c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x1));
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.ldl(2, (c.g[SP][0] as u32).wrapping_add(0x7));
-        c.ldr(2, c.g[SP][0] as u32);
-        c.ldl(4, (c.g[SP][0] as u32).wrapping_add(0xf));
-        c.ldr(4, (c.g[SP][0] as u32).wrapping_add(0x8));
-        c.sdl(2, (c.g[V1][0] as u32).wrapping_add(0x7));
-        c.sdr(2, c.g[V1][0] as u32);
-        c.sdl(4, (c.g[V1][0] as u32).wrapping_add(0xf));
-        c.sdr(4, (c.g[V1][0] as u32).wrapping_add(0x8));
-        c.g[V0][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x74));
-        c.g[V0][0] = sx((c.g[V0][0] as u32) >> 17);
-        c.g[V0][0] = (c.g[A3][0] < c.g[V0][0]) as u64;
-        if c.g[V0][0] == 0 {
-            break;
-        }
-        c.g[V0][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x7c));
-        if event_due(c) {
-            deliver_event_here(c, 0x003a_3478);
-        }
-    }
-    c.cycles += 2;
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-    abi::ret(c);
-}
-
-/// `cUITextScroll* cUITextScroll_ctor(cUITextScroll* s, int a1, int a2)`
-/// (0x3a1148).
-pub fn c_ui_text_scroll_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 28;
-        let frame = Frame::open(c, 0x20);
-        sqsp(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        callee::UI_OBJECT_CTOR.call(c, 0x003a_115c)?;
-        c.g[V1][0] = Addr(p_2(r32(c, S0), 0x74)).lbu(c);
-        c.g[V0][0] = 0x0049_4278;
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x8c));
-        c.g[V1][0] = c.g[V1][0] & 0xc6;
-        Addr(p_2(r32(c, S0), 8)).sw(c, c.g[V0][0]);
-        Addr(p_2(r32(c, S0), 0x74)).sb(c, c.g[V1][0]);
-        callee::UI_LIST_CTOR.call(c, 0x003a_117c)?;
-        Addr(p_2(r32(c, S0), 0xb8)).sw(c, 0);
-        c.g[A0][0] = c.g[S0][0];
-        Addr(p_2(r32(c, S0), 0xbc)).sw(c, 0);
-        c.g[A1][0] = 0;
-        Addr(p_2(r32(c, S0), 0xc0)).sw(c, 0);
-        Addr(p_2(r32(c, S0), 0xc4)).sh(c, 0);
-        Addr(p_2(r32(c, S0), 0xc6)).sh(c, 0);
-        Addr(p_2(r32(c, S0), 0xc8)).sh(c, 0);
-        Addr(p_2(r32(c, S0), 0xcc)).sw(c, 0);
-        callee::CUI_TEXT_SCROLL_SET_NAV_BUTTONS.call(c, 0x003a_11a4)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore_ra(c, 0);
-        lqsp(c, 16, 0x10);
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.pc = ra;
-        Ok(())
-    });
-}
-
-/// `UIVector* UIVector_ctor(UIVector* v, int a1, int a2)` (0x3a3280).
-pub fn ui_vector_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 28;
-        let frame = Frame::open(c, 0x20);
-        sqsp(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        callee::UI_OBJECT_CTOR.call(c, 0x003a_3294)?;
-        c.g[V1][0] = Addr(p_2(r32(c, S0), 0x74)).lw(c);
-        c.g[A1][0] = 0xffff_ffff_ffff_fffe;
-        c.g[A2][0] = 0xffff_ffff_ffff_fffd;
-        c.g[V0][0] = 0x1_0000;
-        c.g[V1][0] = c.g[V1][0] & c.g[A1][0];
-        c.g[V0][0] = c.g[V0][0] | 0xffff;
-        c.g[V1][0] = c.g[V1][0] & c.g[A2][0];
-        c.g[A0][0] = 0x0049_41b8;
-        c.g[V1][0] = c.g[V1][0] & c.g[V0][0];
-        Addr(p_2(r32(c, S0), 8)).sw(c, c.g[A0][0]);
-        c.g[V0][0] = c.g[S0][0];
-        Addr(p_2(r32(c, S0), 0x74)).sw(c, c.g[V1][0]);
-        for off in [0x78u32, 0x7c, 0x80, 0x84, 0x88, 0x8c] {
-            Addr(p_2(r32(c, S0), off)).sw(c, 0);
-        }
-        frame.restore_ra(c, 0);
-        lqsp(c, 16, 0x10);
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.pc = ra;
-        Ok(())
-    });
-}
-
-/// `void cUITextScroll_SetTextId(self, id)` (0x3a1f18): store the text id, look
-/// the widget up through `+0x5c/+0xd0/+0x10` and, when present, ask it for its
-/// wide string and set it, then re-wrap.
-pub fn cui_text_scroll_set_text_id(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        c.g[SP][0] = sx(low(c, SP).wrapping_sub(0x20));
-        c.sq(16, sp_2(c).wrapping_add(0x10));
-        c.sd(sp_2(c), c.g[RA][0]);
-        c.g[S0][0] = c.g[A0][0];
-        sw_r(c, S0, 0xc0, c.g[A1][0]);
-        c.g[V0][0] = lw_r(c, S0, 0x5c);
-        c.g[V1][0] = lw_r(c, V0, 0xd0);
-        c.g[A0][0] = lw_r(c, V1, 0x10);
-        c.g[A2][0] = lw_r(c, A0, 0x10);
-        if c.g[A2][0] == 0 {
-            c.lq(16, sp_2(c).wrapping_add(0x10));
-        } else {
-            c.cycles += 7;
-            c.g[V1][0] = lw_r(c, A2, 0x4);
-            c.g[A0][0] = lh_r(c, V1, 0x20);
-            c.g[V0][0] = lw_r(c, V1, 0x24);
-            let target = low(c, V0);
-            c.g[A0][0] = sx(low(c, A2).wrapping_add(low(c, A0)));
-            call_ptr(c, target, 0x003a_1f58)?;
-            let empty = c.g[V0][0] == 0;
-            c.g[A1][0] = c.g[V0][0];
-            if !empty {
-                c.cycles += 2;
-                c.g[A0][0] = c.g[S0][0];
-                callee::CUI_TEXT_SCROLL_SET_WIDE_STRING.call(c, 0x003a_1f68)?;
-            }
-            c.cycles += 7;
-            c.g[V0][0] = lw_r(c, S0, 0x8);
-            c.g[A1][0] = 0x1;
-            c.g[A0][0] = lh_r(c, V0, 0x28);
-            c.g[V1][0] = lw_r(c, V0, 0x2c);
-            let target = low(c, V1);
-            c.g[A0][0] = sx(low(c, S0).wrapping_add(low(c, A0)));
-            call_ptr(c, target, 0x003a_1f80)?;
-            c.lq(16, sp_2(c).wrapping_add(0x10));
-        }
-        c.cycles += 3;
-        c.g[RA][0] = Addr(sp_2(c)).ld(c);
-        let t = low(c, RA);
-        c.g[SP][0] = sx(low(c, SP).wrapping_add(0x20));
-        c.pc = t;
-        Ok(())
-    })
-}
-
 /// `void cUITextScroll_AddLine(cUITextScroll* self, char16* line)`
 /// (0x3a1bf8): grow the line array, duplicate the string and append it.
 pub fn c_ui_text_scroll_add_line(c: &mut Cpu) {
@@ -690,123 +384,6 @@ pub fn c_ui_text_scroll_add_line(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // UI text.
-
-/// `void cUIText_setAsciiString(cUIText* self, const char* str)` (0x3a0c70):
-/// clear the text's animations, then convert up to 511 ASCII characters into
-/// the stack buffer and set them.
-pub fn ui_text_set_ascii_string(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x430);
-        frame.save(c, S0, 0x420);
-        frame.save(c, S1, 0x410);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0x400);
-        c.g[S1][0] = c.g[A1][0];
-        c.g[A1][0] = 1;
-        c.g[V0][0] = Addr(p_4(r32(c, S0), 8)).lw(c);
-        c.g[A0][0] = Addr(p_4(r32(c, V0), 0x28)).lh(c);
-        c.g[V1][0] = Addr(p_4(r32(c, V0), 0x2c)).lw(c);
-        let target = r32(c, V1);
-        c.g[A0][0] = sx(p_4(r32(c, S0), r32(c, A0)));
-        call_ptr(c, target, 0x003a_0ca0)?;
-        c.g[V0][0] = Addr(p_4(r32(c, S0), 8)).lw(c);
-        c.g[A1][0] = 0;
-        c.g[A0][0] = Addr(p_4(r32(c, V0), 0xc0)).lh(c);
-        c.g[V1][0] = Addr(p_4(r32(c, V0), 0xc4)).lw(c);
-        let target = r32(c, V1);
-        c.g[A0][0] = sx(p_4(r32(c, S0), r32(c, A0)));
-        call_ptr(c, target, 0x003a_0cb8)?;
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x0041_6810, 0x003a_0cc0)?;
-        c.g[V0][0] = sx(r32(c, V0).wrapping_add(1));
-        c.g[V0][0] = ((c.g[V0][0] as i64) < 512i64) as u64;
-        if c.g[V0][0] != 0 {
-            c.cycles += 7;
-            c.g[A1][0] = c.g[S1][0];
-            c.g[A0][0] = c.g[SP][0];
-            callee::UI_ASCII_TO_WIDE.call(c, 0x003a_0cdc)?;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = c.g[SP][0];
-            callee::UI_TEXT_SET_WIDE_STRING_INTERNAL.call(c, 0x003a_0ce8)?;
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x420);
-        frame.restore(c, S1, 0x410);
-        frame.restore_ra(c, 0x400);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `cUITextScroll_ClearLines` (0x3a18c0): free every stored line string,
-/// null the line array and reset the counters.
-pub fn ui_text_scroll_clear_lines(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        let this = r(c, A0);
-        c.g[S1][0] = sx(this);
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(p_5(this, 0xbc)).lw(c);
-        if c.g[V0][0] == 0 {
-            Addr(p_5(this, 0xc8)).sh(c, 0);
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(p_5(this, 0xc8)).lhu(c);
-            let none = c.g[V0][0] == 0;
-            c.g[S0][0] = 0;
-            if !none {
-                c.cycles += 1;
-                c.g[V1][0] = Addr(p_5(this, 0xbc)).lw(c);
-                loop {
-                    c.cycles += 5;
-                    c.g[V0][0] = shl32(c.g[S0][0], 2);
-                    c.g[V0][0] = sx(r(c, V0).wrapping_add(r(c, V1)));
-                    c.g[A0][0] = Addr(r(c, V0)).lw(c);
-                    let zero = c.g[A0][0] == 0;
-                    c.g[V1][0] = sx(r(c, S0).wrapping_add(1));
-                    if !zero {
-                        c.cycles += 3;
-                        c.g[RA][0] = sx(0x003a_190c);
-                        callee::EA_MEM_FREE_2.call(c, 0x003a_190c)?;
-                        c.g[V1][0] = sx(r(c, S0).wrapping_add(1));
-                    }
-                    c.cycles += 5;
-                    c.g[V0][0] = Addr(p_5(this, 0xc8)).lhu(c);
-                    c.g[S0][0] = c.g[V1][0] & 0xffff;
-                    c.g[V0][0] = (c.g[S0][0] < c.g[V0][0]) as u64;
-                    if c.g[V0][0] == 0 {
-                        break;
-                    }
-                    c.g[V1][0] = Addr(p_5(this, 0xbc)).lw(c);
-                    if event_due(c) {
-                        deliver_event_here(c, 0x003a_18f0);
-                    }
-                }
-            }
-            c.cycles += 3;
-            c.g[A0][0] = Addr(p_5(this, 0xbc)).lw(c);
-            if c.g[A0][0] != 0 {
-                c.cycles += 3;
-                c.g[RA][0] = sx(0x003a_1938);
-                callee::EA_MEM_FREE_2.call(c, 0x003a_1938)?;
-            }
-            Addr(p_5(this, 0xbc)).sw(c, 0);
-            c.cycles += 1;
-            Addr(p_5(this, 0xc8)).sh(c, 0);
-        }
-        c.cycles += 6;
-        Addr(p_5(this, 0xc6)).sh(c, 0);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Text scroll.
@@ -933,107 +510,6 @@ pub fn ui_vector_dtor(c: &mut Cpu) {
 //
 // `void UIText::GetTextSize(self, V2* out)`: return the measured text size,
 // from the layout object when it is available and from the font otherwise.
-
-pub fn ui_text_get_text_size(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_3a1078: {
-            'b_3a1064: {
-                c.cycles += 8;
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
-                c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-                c.g[S0][0] = c.g[A0][0];
-                c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
-                c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xb4));
-                let t = c.g[V0][0] == 0u64;
-                c.g[S1][0] = c.g[A1][0];
-                if t {
-                    break 'b_3a1064;
-                } else {
-                    c.cycles += 5;
-                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
-                    c.g[V0][0] = sx(((c.g[V0][0] as u32) as i32 >> 2) as u32);
-                    c.g[V0][0] = c.g[V0][0] & 0x1;
-                    let t = c.g[V0][0] != 0u64;
-
-                    if t {
-                        break 'b_3a1078;
-                    } else {
-                        break 'b_3a1064;
-                    }
-                }
-            }
-            c.cycles += 5;
-            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x8));
-            c.g[V1][0] = vslot_2(c, c.g[V0][0], 0x80, V1);
-            let t = c.g[V1][0] as u32;
-            c.g[RA][0] = sx(0x003a1078);
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, t, 0x003a1078)?;
-            break 'b_3a1078;
-        }
-        'b_3a10dc: {
-            'b_3a10c0: {
-                c.cycles += 5;
-                c.g[RA][0] = sx(0x003a1080);
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, 0x003a04f0, 0x003a1080)?;
-                c.g[A1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xb4));
-                if c.g[A1][0] == 0u64 {
-                    c.g[V0][0] = 0x500000;
-                    break 'b_3a10c0;
-                } else {
-                    'b_3a10bc: {
-                        c.cycles += 2;
-                        let t = c.g[V0][0] == 0u64;
-                        c.g[A0][0] = c.g[V0][0];
-                        if t {
-                            break 'b_3a10bc;
-                        } else {
-                            c.cycles += 10;
-                            c.lwc1(13, (c.g[S0][0] as u32).wrapping_add(0x54));
-                            c.lwc1(12, (c.g[S0][0] as u32).wrapping_add(0x50));
-                            c.g[A2][0] = c.g[SP][0];
-                            c.g[RA][0] = sx(0x003a10a8);
-                            c.g[A3][0] = 0u64;
-                            call_ptr(c, 0x003921f0, 0x003a10a8)?;
-                            c.lwc1(1, (c.g[SP][0] as u32).wrapping_add(0x8));
-                            c.lwc1(0, (c.g[SP][0] as u32).wrapping_add(0xc));
-                            c.swc1(1, c.g[S1][0] as u32);
-                            let t = true;
-                            c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x4));
-                            if t {
-                                break 'b_3a10dc;
-                            } else {
-                                break 'b_3a10bc;
-                            }
-                        }
-                    }
-                    c.cycles += 1;
-                    c.g[V0][0] = 0x500000;
-                    break 'b_3a10c0;
-                }
-            }
-            c.cycles += 7;
-            c.g[A2][0] = sx((c.g[V0][0] as u32).wrapping_sub(0xf28));
-            c.ldl(3, (c.g[A2][0] as u32).wrapping_add(0x7));
-            c.ldr(3, c.g[A2][0] as u32);
-            c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x8));
-            c.sdl(3, (c.g[S1][0] as u32).wrapping_add(0x7));
-            c.sdr(3, c.g[S1][0] as u32);
-            c.sw((c.g[S1][0] as u32).wrapping_add(0x8), c.g[A0][0]);
-            break 'b_3a10dc;
-        }
-        c.cycles += 5;
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-        c.pc = t;
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // 0x003a13e0 cUITextScroll_HandleInput
@@ -1779,18 +1255,6 @@ pub(crate) fn ui_text_render_print(c: &mut Cpu, p: u32, text: usize, ret: u32) -
 pub(crate) mod oc445_callee {
     use super::*;
 
-    /// `UIText_FreeStrings(UIText *)`.
-    pub(crate) const UI_TEXT_FREE_STRINGS: Callee = Callee {
-        addr: 0x003a_0b38,
-        f: ee::s13::f_003a0b38,
-    };
-
-    /// `UIText_CountLines(UIText *)`.
-    pub(crate) const UI_TEXT_COUNT_LINES: Callee = Callee {
-        addr: 0x003a_0b90,
-        f: ee::s13::f_003a0b90,
-    };
-
     /// `UIScreen_CreateObject(screen, rec)`.
     pub(crate) const UI_SCREEN_CREATE_OBJECT: Callee = Callee {
         addr: 0x0039_d078,
@@ -1876,368 +1340,9 @@ pub(crate) fn oc445_vcall(
 // ---------------------------------------------------------------------------
 // UIText_SetWideStringInternal / UIText_SetTextId.
 
-/// `void UIText_SetWideStringInternal(UIText *text, const u16 *str)`
-/// (0x3a0eb0): replace the text. Calls vtable slots 0x28 and 0xc0 with 1,
-/// frees the old strings, and when `str` has at most 800 units copies it
-/// into a new buffer (`+0xb4`, size in units at `+0xb8`). When it holds
-/// several lines (`+0xa8` count, from `UIText_CountLines`) a line-pointer
-/// array (`+0xac`, size `+0xba`) is built: a pair of backslashes or a CR
-/// ends a line with a zero unit and the next line starts after it.
-pub fn ui_text_set_wide_string_internal(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 26;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, 16, 0x20);
-        frame.save(c, 17, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A1][0];
-        c.g[A1][0] = 0x1;
-        c.g[V0][0] = oc445_lw(c, S0, 0x8);
-        oc445_vcall(c, V0, S0, 0x28, V1, 0x003a_0ee0)?;
-        c.g[V0][0] = oc445_lw(c, S0, 0x8);
-        c.g[A1][0] = 0x1;
-        oc445_vcall(c, V0, S0, 0xc0, V1, 0x003a_0ef8)?;
-        c.g[A0][0] = c.g[S0][0];
-        oc445_callee::UI_TEXT_FREE_STRINGS.call(c, 0x003a_0f00)?;
-        c.g[A0][0] = c.g[S1][0];
-        // USTR_length(str)
-        call_ptr(c, 0x003d_bca0, 0x003a_0f08)?;
-        c.g[V1][0] = c.g[V0][0];
-        c.g[V0][0] = ((c.g[V1][0] as i64) < 801) as u64;
-        let too_long = c.g[V0][0] == 0;
-        c.g[V0][0] = oc445_add(c, V1, 0x1);
-        'copy: {
-            if too_long {
-                break 'copy;
-            }
-            c.cycles += 17;
-            c.g[A1][0] = 0x490000;
-            c.g[A2][0] = 0x100;
-            c.g[A3][0] = 0;
-            c.g[A0][0] = sx((c.g[V0][0] as u32) << 1);
-            c.g[A1][0] = oc445_add(c, A1, 0x4088);
-            Addr(oc445_add(c, S0, 0xb8) as u32).sh(c, c.g[V0][0]);
-            // operator new((len + 1) * 2, "UITextUStr", 0x100, 0)
-            call_ptr(c, 0x0031_7e30, 0x003a_0f34)?;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = c.g[S1][0];
-            Addr(oc445_add(c, S0, 0xb4) as u32).sw(c, c.g[V0][0]);
-            // USTR_copy(dst, src)
-            call_ptr(c, 0x003d_be20, 0x003a_0f44)?;
-            c.g[A0][0] = c.g[S0][0];
-            oc445_callee::UI_TEXT_COUNT_LINES.call(c, 0x003a_0f4c)?;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[V0][0] = ((c.g[A0][0] as i64) < 2) as u64;
-            let single_line = c.g[V0][0] != 0;
-            Addr(oc445_add(c, S0, 0xa8) as u32).sw(c, c.g[A0][0]);
-            if single_line {
-                break 'copy;
-            }
-            c.cycles += 16;
-            c.g[A1][0] = 0x490000;
-            c.g[A0][0] = sx((c.g[A0][0] as u32) << 2);
-            c.g[A1][0] = oc445_add(c, A1, 0x4098);
-            c.g[A2][0] = 0x100;
-            c.g[A3][0] = 0;
-            // operator new(lines * 4, "UITextLine", 0x100, 0)
-            call_ptr(c, 0x0031_7e30, 0x003a_0f74)?;
-            c.g[A1][0] = c.g[V0][0];
-            c.g[V1][0] = oc445_lw(c, S0, 0xb4);
-            c.g[V0][0] = oc445_lhu(c, S0, 0xa8);
-            Addr(oc445_add(c, S0, 0xac) as u32).sw(c, c.g[A1][0]);
-            c.g[A0][0] = c.g[V1][0];
-            Addr(oc445_add(c, S0, 0xba) as u32).sh(c, c.g[V0][0]);
-            Addr(c.g[A1][0] as u32).sw(c, c.g[V1][0]);
-            c.g[V0][0] = Addr(c.g[A0][0] as u32).lhu(c);
-            let empty = c.g[V0][0] == 0;
-            frame.restore(c, 16, 0x20);
-            if empty {
-                // Straight to the epilogue: the `lq s0` was the delay slot,
-                // the "+1 cycle, lq s0" of the common exit is skipped.
-                c.cycles += 4;
-                frame.restore(c, 17, 0x10);
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-            c.cycles += 3;
-            c.g[A2][0] = oc445_add(c, A1, 0x4);
-            c.g[A3][0] = 0xd;
-            c.g[V1][0] = Addr(c.g[A0][0] as u32).lhu(c);
-            loop {
-                c.cycles += 3;
-                c.g[V0][0] = oc445_lhu(c, GP, 0x16b8);
-                let not_backslash = c.g[V1][0] != c.g[V0][0];
-                c.g[A1][0] = oc445_lhu(c, A0, 0x2);
-                // A line ends here and the next one is recorded (`record`),
-                // or the unit just advances (`skip`).
-                let mut record = false;
-                let mut skip = false;
-                if !not_backslash {
-                    c.cycles += 2;
-                    let lone = c.g[A1][0] != c.g[V1][0];
-                    if !lone {
-                        // Two backslashes: end the line, skip both.
-                        c.cycles += 3;
-                        Addr(c.g[A0][0] as u32).sh(c, 0);
-                        c.g[A0][0] = oc445_add(c, A0, 0x4);
-                        record = true;
-                    }
-                }
-                if !record {
-                    c.cycles += 2;
-                    if c.g[V1][0] != c.g[A3][0] {
-                        c.g[A0][0] = oc445_add(c, A0, 0x2);
-                        skip = true;
-                    } else {
-                        // CR: end the line.
-                        c.cycles += 2;
-                        Addr(c.g[A0][0] as u32).sh(c, 0);
-                        c.g[A0][0] = oc445_add(c, A0, 0x2);
-                    }
-                }
-                if !skip {
-                    c.cycles += 2;
-                    Addr(c.g[A2][0] as u32).sw(c, c.g[A0][0]);
-                    c.g[A2][0] = oc445_add(c, A2, 0x4);
-                }
-                c.cycles += 3;
-                c.g[V0][0] = Addr(c.g[A0][0] as u32).lhu(c);
-                if c.g[V0][0] != 0 {
-                    c.g[V1][0] = Addr(c.g[A0][0] as u32).lhu(c);
-                    if event_due(c) {
-                        deliver_event_here(c, 0x003a_0fa8);
-                    }
-                    continue;
-                }
-                break;
-            }
-        }
-        c.cycles += 1;
-        frame.restore(c, 16, 0x20);
-        c.cycles += 4;
-        frame.restore(c, 17, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void UIText_SetTextId(UIText *text, int id)` (0x3a1000): remember the
-/// text id (`+0xb0`) and call the text's vtable slot 0x28 with `a1 = 0`.
-pub fn ui_text_set_text_id(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        Addr(oc445_add(c, A0, 0xb0) as u32).sw(c, c.g[A1][0]);
-        c.g[V0][0] = oc445_lw(c, A0, 0x8);
-        c.g[A1][0] = 0;
-        c.g[V1][0] = oc445_lh(c, V0, 0x28);
-        c.g[A2][0] = oc445_lw(c, V0, 0x2c);
-        let target = c.g[A2][0] as u32;
-        c.g[A0][0] = oc445_addu(c, A0, V1);
-        call_ptr(c, target, 0x003a_1024)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// The address `gp + off` (a 32-bit guest pointer).
-pub(crate) fn spch_gp(c: &Cpu, off: u32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off)
-}
-
 /// The address `base + off`, for a register value `base`.
 pub(crate) fn spch_ea(base: u64, off: u32) -> u32 {
     (base as u32).wrapping_add(off)
-}
-
-/// `void cUIText_setUnicodeStringWrap(cUIText* self, const u16* str)`
-/// (0x3a0d00): sets the wide string and wraps it. It asks the text's font
-/// (`UIText_GetFont`, through the object's vtable slot +0x2c), and when there
-/// is one, copies `str` (`USTR_copy`) into a fresh buffer of `len + 1`
-/// halfwords (`operator_new_named`), breaking the copy into lines: each
-/// glyph's advance (`Font_GetCharWidthW`, scaled by the object's +0x50 and
-/// +0x60 floats) is summed, and a line break is taken at a space (0x20) or
-/// at the width limit. The lines are stored with `UIText_SetWideStringInternal`
-/// and the buffer is freed afterwards.
-pub fn cui_text_set_unicode_string_wrap(c: &mut Cpu) {
-    guest(c, cui_text_set_unicode_string_wrap_body);
-}
-
-pub(crate) fn cui_text_set_unicode_string_wrap_body(c: &mut Cpu) -> Flow {
-    c.cycles += 24;
-    let frame = Frame::open(c, 0xa0);
-    frame.save(c, S0, 0x80);
-    frame.save(c, S3, 0x50);
-    c.g[S0][0] = c.g[A1][0];
-    frame.save(c, S6, 0x20);
-    c.g[S3][0] = c.g[A0][0];
-    frame.save(c, S1, 0x70);
-    c.g[A1][0] = 1;
-    frame.save(c, S2, 0x60);
-    frame.save(c, S4, 0x40);
-    frame.save(c, S5, 0x30);
-    frame.save(c, S7, 0x10);
-    frame.save_ra(c, 0);
-    frame.save_fpr(c, 20, 0x90);
-    c.g[V0][0] = c.lw(spch_ea(c.g[S3][0], 0x8));
-    c.g[A0][0] = c.lh(spch_ea(c.g[V0][0], 0x28));
-    c.g[V1][0] = c.lw(spch_ea(c.g[V0][0], 0x2c));
-    let t = c.g[V1][0] as u32;
-    c.g[A0][0] = sx(spch_ea(c.g[S3][0], c.g[A0][0] as u32));
-    call_ptr(c, t, 0x003a_0d4c)?;
-    c.g[A0][0] = c.g[S3][0];
-    Callee {
-        addr: 0x003a_04f0,
-        f: ee::s13::f_003a04f0,
-    }
-    .call(c, 0x003a_0d54)?;
-    c.g[S6][0] = c.g[V0][0];
-    if c.g[S6][0] == 0 {
-        frame.restore(c, S0, 0x80);
-    } else {
-        'b_3a0e44: {
-            c.cycles += 19;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[S4][0] = u64::MAX;
-            call_ptr(c, 0x003d_bca0, 0x003a_0d6c)?;
-            c.mtc1(0, 20);
-            c.g[S5][0] = c.g[V0][0];
-            c.g[A1][0] = 0x49_0000;
-            c.g[A0][0] = sx((c.g[S5][0] as u32).wrapping_add(0x1));
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x4078));
-            c.g[A0][0] = sx((c.g[A0][0] as u32) << 1);
-            c.g[A2][0] = 0x100;
-            c.g[A3][0] = 0;
-            c.g[S1][0] = 0;
-            call_ptr(c, 0x0031_7e30, 0x003a_0d94)?;
-            c.g[S2][0] = c.g[V0][0];
-            c.g[A1][0] = c.g[S0][0];
-            c.g[A0][0] = c.g[S2][0];
-            call_ptr(c, 0x003d_be20, 0x003a_0da4)?;
-            let t = (c.g[S5][0] as i64) <= 0;
-            c.g[S7][0] = 0xd;
-            if t {
-                break 'b_3a0e44;
-            }
-            c.cycles += 1;
-            c.g[V0][0] = sx((c.g[S1][0] as u32) << 1);
-            loop {
-                'b_3a0e38: {
-                    'b_3a0de8: {
-                        'b_3a0de4: {
-                            c.cycles += 6;
-                            c.g[V1][0] = c.lhu(spch_gp(c, 0x16b8));
-                            c.g[S0][0] = c.g[V0][0];
-                            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                            c.g[A0][0] = c.lhu(c.g[V0][0] as u32);
-                            let t = c.g[A0][0] != c.g[V1][0];
-                            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                            if t {
-                                break 'b_3a0de4;
-                            }
-                            c.cycles += 3;
-                            c.g[V0][0] = c.lhu(spch_ea(c.g[V0][0], 0x2));
-                            let t = c.g[V0][0] != c.g[A0][0];
-                            c.g[A0][0] = c.g[S6][0];
-                            if t {
-                                break 'b_3a0de8;
-                            }
-                            c.cycles += 4;
-                            c.g[S4][0] = u64::MAX;
-                            c.mtc1(0, 20);
-                            c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x2));
-                            break 'b_3a0e38;
-                        }
-                        c.cycles += 1;
-                        c.g[A0][0] = c.g[S6][0];
-                    }
-                    'b_3a0e34: {
-                        c.cycles += 12;
-                        c.g[RA][0] = sx(0x003a_0df0);
-                        c.g[A1][0] = c.lhu(c.g[S0][0] as u32);
-                        Callee {
-                            addr: 0x0039_2c60,
-                            f: ee::s13::f_00392c60,
-                        }
-                        .call(c, 0x003a_0df0)?;
-                        c.lwc1(1, spch_ea(c.g[S3][0], 0x50));
-                        c.lwc1(2, spch_ea(c.g[S3][0], 0x60));
-                        c.mul_s(0, 0, 1);
-                        c.g[V0][0] = c.lhu(c.g[S0][0] as u32);
-                        c.g[V0][0] ^= 0x20;
-                        c.add_s(20, 20, 0);
-                        c.c_lt_s(2, 20);
-                        let t = !c.fcc();
-                        if c.g[V0][0] == 0 {
-                            c.g[S4][0] = c.g[S1][0];
-                        }
-                        if t {
-                            break 'b_3a0e34;
-                        }
-                        c.cycles += 2;
-                        let t = (c.g[S4][0] as i64) < 0;
-                        c.g[V0][0] = sx((c.g[S4][0] as u32) << 1);
-                        if t {
-                            break 'b_3a0e34;
-                        }
-                        c.cycles += 5;
-                        c.g[S1][0] = c.g[S4][0];
-                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                        c.mtc1(0, 20);
-                        c.sh(c.g[V0][0] as u32, c.g[S7][0]);
-                        c.g[S4][0] = u64::MAX;
-                    }
-                    c.cycles += 1;
-                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x1));
-                }
-                c.cycles += 3;
-                c.g[V0][0] = ((c.g[S1][0] as i64) < (c.g[S5][0] as i64)) as u64;
-                let t = c.g[V0][0] != 0;
-                c.g[V0][0] = sx((c.g[S1][0] as u32) << 1);
-                if t {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x003a_0db0);
-                    }
-                    continue;
-                }
-                break 'b_3a0e44;
-            }
-        }
-        c.cycles += 5;
-        c.g[A0][0] = c.g[S3][0];
-        c.g[A1][0] = c.g[S2][0];
-        Callee {
-            addr: 0x003a_0eb0,
-            f: ee::s13::f_003a0eb0,
-        }
-        .call(c, 0x003a_0e50)?;
-        let t = c.g[S2][0] == 0;
-        frame.restore(c, S0, 0x80);
-        if !t {
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x003a_0e60);
-            c.g[A0][0] = c.g[S2][0];
-            call_ptr(c, 0x0031_7e98, 0x003a_0e60)?;
-            frame.restore(c, S0, 0x80);
-        }
-    }
-    c.cycles += 11;
-    frame.restore(c, S1, 0x70);
-    frame.restore(c, S2, 0x60);
-    frame.restore(c, S3, 0x50);
-    frame.restore(c, S4, 0x40);
-    frame.restore(c, S5, 0x30);
-    frame.restore(c, S6, 0x20);
-    frame.restore(c, S7, 0x10);
-    frame.restore_ra(c, 0);
-    frame.restore_fpr(c, 20, 0x90);
-    frame.close(c);
-    Ok(())
 }
 
 /// `cUIText_getNumTextLines` (0x3a0b90): the number of lines in the text of a
@@ -2303,29 +1408,6 @@ pub fn ui_text_count_lines(c: &mut Cpu) {
     c.g[V0][0] = sx(((c.g[V0][0] as u32) as i32 >> 24) as u32);
     ret(c);
 }
-
-/// `void UIText_SetString(UIText* text, const char* s)` (0x3a0c50): clears the
-/// text's cached-string word at +0xb0, then `UIText_SetAsciiString(text, s)`.
-pub fn ui_text_set_string(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        Addr(r32(c, V0).wrapping_add(UI_TEXT_SET_STRING_CACHE)).sw(c, 0);
-        Callee {
-            addr: 0x003a_0c70,
-            f: ee::s13::f_003a0c70,
-        }
-        .call(c, 0x003a_0c64)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// The text's cached-string word cleared by `UIText_SetString`.
-pub(crate) const UI_TEXT_SET_STRING_CACHE: u32 = 0xb0;
 
 pub(crate) mod oc1077_callee {
     use super::ee;
@@ -5107,231 +4189,6 @@ pub fn ui_text_scroll_remove_line(c: &mut Cpu) {
     })
 }
 
-/// `void cUITextScroll_SetWideString(cUITextScroll* self, const u16* text)`
-/// (0x3a1d30): word-wraps a UCS-2 string into the scroll box. Calls the
-/// widget's virtual `+0x2c` method with `a1 = 1`, gets the font, copies the
-/// text into a fresh buffer and walks it: a doubled backslash ends a line,
-/// otherwise the char widths (`font width * self+0x50`) are summed and, once
-/// the sum passes `self+0x60`, the line is cut at the last space (or at the
-/// previous char) and added with `cUITextScroll_AddLine`; the rest is added
-/// at the end and the buffer freed.
-pub fn oc1133_text_scroll_set_wide_string(c: &mut Cpu) {
-    guest(c, |c| {
-        'epilogue: {
-            c.cycles += 25;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0xb0));
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x90));
-            c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x50));
-            c.g[S0][0] = c.g[A1][0];
-            c.sq(23, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.g[S4][0] = c.g[A0][0];
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x80));
-            c.g[A1][0] = 0x1;
-            c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x70));
-            c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x60));
-            c.sq(21, (c.g[SP][0] as u32).wrapping_add(0x40));
-            c.sq(22, (c.g[SP][0] as u32).wrapping_add(0x30));
-            c.sq(30, (c.g[SP][0] as u32).wrapping_add(0x10));
-            c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-            c.swc1(20, (c.g[SP][0] as u32).wrapping_add(0xa0));
-            c.g[V0][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0x8));
-            c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x28));
-            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x2c));
-            let target = c.g[V1][0] as u32;
-            c.g[A0][0] = sx((c.g[S4][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x003a_1d80)?;
-            c.g[A0][0] = c.g[S4][0];
-            Callee {
-                addr: 0x003a_12d0,
-                f: ee::s13::cUITextScroll_GetFont,
-            }
-            .call(c, 0x003a_1d88)?;
-            c.g[S7][0] = c.g[V0][0];
-            if c.g[S7][0] == 0 {
-                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x90));
-                break 'epilogue;
-            }
-            'text: {
-                c.cycles += 20;
-                c.g[A0][0] = c.g[S0][0];
-                c.g[S5][0] = 0xffff_ffff_ffff_ffff;
-                call_ptr(c, 0x003d_bca0, 0x003a_1da0)?;
-                c.g[S2][0] = 0;
-                c.g[S6][0] = c.g[V0][0];
-                c.g[A1][0] = 0x490000;
-                c.g[A0][0] = sx((c.g[S6][0] as u32).wrapping_add(0x1));
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x4078));
-                c.g[A0][0] = sx((c.g[A0][0] as u32) << 1);
-                c.g[A2][0] = 0x100;
-                c.mtc1(0, 20);
-                c.g[A3][0] = 0;
-                call_ptr(c, 0x0031_7e30, 0x003a_1dc8)?;
-                c.g[S1][0] = 0;
-                c.g[S3][0] = c.g[V0][0];
-                c.g[A1][0] = c.g[S0][0];
-                c.g[A0][0] = c.g[S3][0];
-                call_ptr(c, 0x003d_be20, 0x003a_1ddc)?;
-                if (c.g[S6][0] as i64) <= 0 {
-                    break 'text;
-                }
-                c.cycles += 3;
-                c.g[FP][0] = 0xffff_ffff_ffff_ffff;
-                c.g[V0][0] = sx((c.g[S2][0] as u32) << 1);
-                'scan: loop {
-                    'step: {
-                        {
-                            'plain: {
-                                'newline: {
-                                    c.cycles += 6;
-                                    c.g[V1][0] =
-                                        sx((c.g[V0][0] as u32).wrapping_add(c.g[S3][0] as u32));
-                                    c.g[S0][0] = c.g[V0][0];
-                                    c.g[A0][0] = c.lhu(c.g[V1][0] as u32);
-                                    c.g[V0][0] = 0x5c;
-                                    let not_slash = c.g[A0][0] != c.g[V0][0];
-                                    c.g[S0][0] =
-                                        sx((c.g[S0][0] as u32).wrapping_add(c.g[S3][0] as u32));
-                                    if not_slash {
-                                        break 'newline;
-                                    }
-                                    c.cycles += 3;
-                                    c.g[V0][0] = c.lhu((c.g[V1][0] as u32).wrapping_add(0x2));
-                                    let not_double = c.g[V0][0] != c.g[A0][0];
-                                    c.g[A0][0] = c.g[S7][0];
-                                    if not_double {
-                                        break 'plain;
-                                    }
-                                    // `\\`: cut the line here and add it.
-                                    c.cycles += 10;
-                                    c.g[A1][0] = sx((c.g[S1][0] as u32) << 1);
-                                    c.sh(c.g[V1][0] as u32, 0);
-                                    c.g[A1][0] =
-                                        sx((c.g[S3][0] as u32).wrapping_add(c.g[A1][0] as u32));
-                                    c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(0x2));
-                                    c.g[A0][0] = c.g[S4][0];
-                                    c.g[S5][0] = 0xffff_ffff_ffff_ffff;
-                                    Callee {
-                                        addr: 0x003a_1bf8,
-                                        f: ee::s13::cUITextScroll_AddLine,
-                                    }
-                                    .call(c, 0x003a_1e30)?;
-                                    c.mtc1(0, 20);
-                                    c.g[S1][0] = c.g[S2][0];
-                                    break 'step;
-                                }
-                                c.cycles += 1;
-                                c.g[A0][0] = c.g[S7][0];
-                            }
-                            'advance: {
-                                c.cycles += 12;
-                                c.g[A1][0] = c.lhu(c.g[S0][0] as u32);
-                                Callee {
-                                    addr: 0x0039_2c60,
-                                    f: ee::s13::Font_GetCharWidthW,
-                                }
-                                .call(c, 0x003a_1e48)?;
-                                c.lwc1(1, (c.g[S4][0] as u32).wrapping_add(0x50));
-                                c.lwc1(2, (c.g[S4][0] as u32).wrapping_add(0x60));
-                                c.mul_s(0, 0, 1);
-                                c.g[V0][0] = c.lhu(c.g[S0][0] as u32);
-                                c.g[V0][0] ^= 0x20;
-                                c.add_s(20, 20, 0);
-                                c.c_lt_s(2, 20);
-                                let within = !c.fcc();
-                                if c.g[V0][0] == 0 {
-                                    c.g[S5][0] = c.g[S2][0];
-                                }
-                                if within {
-                                    break 'advance;
-                                }
-                                c.cycles += 5;
-                                c.g[V1][0] = sx((c.g[S2][0] as u32).wrapping_sub(0x1));
-                                c.g[V0][0] = ((c.g[FP][0] as i64) < (c.g[S5][0] as i64)) as u64;
-                                if c.g[V0][0] == 0 {
-                                    c.g[S5][0] = c.g[V1][0];
-                                }
-                                let no_cut = (c.g[S5][0] as i64) <= 0;
-                                c.g[V0][0] = sx((c.g[S5][0] as u32) << 1);
-                                if no_cut {
-                                    break 'advance;
-                                }
-                                // Too wide: cut at the last space and add the line.
-                                c.cycles += 10;
-                                c.g[A1][0] = sx((c.g[S1][0] as u32) << 1);
-                                c.g[V0][0] =
-                                    sx((c.g[V0][0] as u32).wrapping_add(c.g[S3][0] as u32));
-                                c.g[S2][0] = c.g[S5][0];
-                                c.sh(c.g[V0][0] as u32, 0);
-                                c.g[A1][0] =
-                                    sx((c.g[S3][0] as u32).wrapping_add(c.g[A1][0] as u32));
-                                c.mtc1(0, 20);
-                                c.g[A0][0] = c.g[S4][0];
-                                Callee {
-                                    addr: 0x003a_1bf8,
-                                    f: ee::s13::cUITextScroll_AddLine,
-                                }
-                                .call(c, 0x003a_1ea4)?;
-                                c.g[S5][0] = 0xffff_ffff_ffff_ffff;
-                                c.g[S1][0] = sx((c.g[S2][0] as u32).wrapping_add(0x1));
-                            }
-                            c.cycles += 1;
-                            c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(0x1));
-                        }
-                    }
-                    c.cycles += 3;
-                    c.g[V0][0] = ((c.g[S2][0] as i64) < (c.g[S6][0] as i64)) as u64;
-                    let more = c.g[V0][0] != 0;
-                    c.g[V0][0] = sx((c.g[S2][0] as u32) << 1);
-                    if more {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x003a_1df0);
-                        }
-                        continue 'scan;
-                    }
-                    break 'text;
-                }
-            }
-            c.cycles += 2;
-            let rest_empty = c.g[S1][0] == c.g[S2][0];
-            c.g[A0][0] = c.g[S4][0];
-            if !rest_empty {
-                c.cycles += 3;
-                c.g[A1][0] = sx((c.g[S1][0] as u32) << 1);
-                c.g[A1][0] = sx((c.g[S3][0] as u32).wrapping_add(c.g[A1][0] as u32));
-                Callee {
-                    addr: 0x003a_1bf8,
-                    f: ee::s13::cUITextScroll_AddLine,
-                }
-                .call(c, 0x003a_1ed0)?;
-            }
-            c.cycles += 2;
-            let no_buffer = c.g[S3][0] == 0;
-            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x90));
-            if !no_buffer {
-                c.cycles += 3;
-                c.g[A0][0] = c.g[S3][0];
-                call_ptr(c, 0x0031_7e98, 0x003a_1ee0)?;
-                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x90));
-            }
-        }
-        c.cycles += 12;
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x80));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x70));
-        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x60));
-        c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x50));
-        c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x40));
-        c.lq(22, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(23, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(30, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        c.lwc1(20, (c.g[SP][0] as u32).wrapping_add(0xa0));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0xb0));
-        c.pc = t;
-        Ok(())
-    });
-}
-
 /// `void Render2D_DrawWipeQuad(Element* e, Rect* rect, Colour* col, int flags, float fill)`
 /// (0x3a2220, `cTextureElement::render2`): draws the bottom `fill` fraction of
 /// a texture element as one quad (rect.y/h and the v coordinate are cut by
@@ -5929,53 +4786,30 @@ pub(crate) mod tests {
     use crate::difftest::check;
     use crate::difftest::check_lohi;
     use crate::game::ealib::seg_2dcae8::tests::oc445_install_fakes;
-    pub(crate) use crate::game::sound::soundsys::tests::oc756_install_fakes;
 
     use crate::difftest::fakes;
 
     use crate::difftest::fakes::machine;
-
-    use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::LOG_RESULTS;
 
     use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-
-    pub(crate) use crate::game::be::beintplayer::tests::w8;
     pub(crate) use crate::game::bx::bxstring::tests::heap;
-    pub(crate) use crate::game::bx::bxstringctor::tests::be_library;
     pub(crate) use crate::game::bx::bxstringctor::tests::SCRATCH;
     pub(crate) use crate::game::dirtysock::tagsunk::tests::pool_7 as pool;
     pub(crate) use crate::game::dirtysock::tagsunk::tests::DST;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base_setup;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_12 as base_4;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::strict;
-    pub(crate) use crate::game::fe::feasyncfile::tests::wh;
-
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_3 as OBJ;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_13 as SEEDS_4;
-
-    pub(crate) use crate::game::fe::festateloadhint::tests::w32;
-    pub(crate) use crate::game::fe::festateloadhint::tests::SEEDS_2;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::belib;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
-    pub(crate) use crate::game::input::inputmap::tests::alloc as alloc_2;
-    pub(crate) use crate::game::main::gamemode::tests::be_library as be_library_2;
-    pub(crate) use crate::game::main::gamemode::tests::slot;
-    pub(crate) use crate::game::main::gamemode::tests::SEEDS_2 as SEEDS_3;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::alloc;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::base;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::globals_4 as globals;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::heap_init;
 
     pub(crate) use crate::game::ui::uianimation::tests::pool_allocator;
     pub(crate) use crate::game::util::menu::tests::wf_2 as wf;
-    pub(crate) use crate::game::world::worldview::tests::word;
-    pub(crate) use crate::game::world::worldview::tests::SEEDS_5 as SEEDS;
     pub(crate) use crate::game::wscript::wscriptman::tests::base_6 as base_3;
     pub(crate) use crate::game::wscript::wscriptman::tests::clear_5 as clear;
 
@@ -6072,28 +4906,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ui_text_set_wide_string_matches() {
-        crate::difftest::check(
-            ee::s13::f_003a0e90__generated,
-            ui_text_set_wide_string,
-            40,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3a0e_90, 2);
-                be_library(c);
-                c.g[A0][0] = sx(DATA);
-                // The wide string: a zeroed run so the length/copy loops stop at
-                // the first unit.
-                c.g[A1][0] = sx(DATA + 0x1000);
-                for k in 0..8u32 {
-                    c.bus.write32(DATA + 0x1000 + 4 * k, 0);
-                }
-                c.bus
-                    .write32(DATA + 8, if seed % 3 == 0 { 0 } else { DATA + 0x200 });
-            },
-        );
-    }
-
-    #[test]
     fn ui_text_get_owned_string_matches() {
         check(
             ee::s13::f_003a0c00__generated,
@@ -6180,119 +4992,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ui_vector_set_color_matches() {
-        check(
-            ssx3_ee::s13::f_003a3398__generated,
-            ui_vector_set_color,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a3398, 0);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 0x100);
-                for k in 0..4 {
-                    word(c, DATA + 0x100 + 4 * k, r.edge_f32());
-                }
-                let count = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    _ => 1 + (r.next_u32() % 4),
-                };
-                word(c, DATA + 0x74, count << 17);
-                word(c, DATA + 0x7c, if seed % 7 == 0 { 0 } else { DATA + 0x200 });
-                for k in 0..16 {
-                    word(c, DATA + 0x200 + 4 * k, r.next_u32());
-                }
-                word(c, DATA + 0x1c, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn ui_vector_set_color_delivers_events() {
-        use crate::difftest::events::schedule;
-        check(
-            ssx3_ee::s13::f_003a3398__generated,
-            ui_vector_set_color,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a3398, 0);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 0x100);
-                for k in 0..4 {
-                    word(c, DATA + 0x100 + 4 * k, r.edge_f32());
-                }
-                word(c, DATA + 0x74, 6 << 17);
-                word(c, DATA + 0x7c, DATA + 0x200);
-                schedule(c, &mut r, seed, 0x003a_3398);
-            },
-        );
-    }
-
-    #[test]
-    fn c_ui_text_scroll_ctor_matches() {
-        check(
-            ssx3_ee::s13::f_003a1148__generated,
-            c_ui_text_scroll_ctor,
-            SEEDS_2,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a1148, 0);
-                let s = DATA + 0x1000;
-                c.g[A0][0] = s as u64;
-                w32(c, s + 0x14, r.next_u32());
-                w8(c, s + 0x74, r.next_u32() as u8);
-            },
-        );
-    }
-
-    #[test]
-    fn ui_vector_ctor_matches() {
-        check(
-            ssx3_ee::s13::f_003a3280__generated,
-            ui_vector_ctor,
-            SEEDS_2,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a3280, 0);
-                let v = DATA + 0x1000;
-                c.g[A0][0] = v as u64;
-                w32(c, v + 0x14, r.next_u32());
-                w32(c, v + 0x74, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn cui_text_scroll_set_text_id_matches() {
-        check(
-            ee::s13::f_003a1f18__generated,
-            cui_text_scroll_set_text_id,
-            SEEDS_3,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a1f18, 3);
-                be_library_2(c);
-                let obj = DATA;
-                c.g[A0][0] = obj as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                w(c, obj + 0x5c, DATA + 0x1000);
-                w(c, DATA + 0x1000 + 0xd0, DATA + 0x1100);
-                w(c, DATA + 0x1100 + 0x10, DATA + 0x1200);
-                let present = seed % 2 == 0;
-                w(
-                    c,
-                    DATA + 0x1200 + 0x10,
-                    if present { DATA + 0x1300 } else { 0 },
-                );
-                let vt = DATA + 0x3000;
-                w(c, DATA + 0x1300 + 4, vt);
-                slot(c, vt, 0x20, 0x30, FAKE);
-                w(c, obj + 8, vt);
-                slot(c, vt, 0x28, 0x40, FAKE + 0x40);
-            },
-        );
-    }
-
-    #[test]
     fn c_ui_text_scroll_add_line_matches() {
         check(
             ee::s13::f_003a1bf8__generated,
@@ -6313,54 +5012,6 @@ pub(crate) mod tests {
                 c.bus.write32(DATA + 0xbc, 0);
                 c.bus.write16(DATA + 0xc8, 0);
             },
-        );
-    }
-
-    #[test]
-    fn ui_text_set_ascii_string_matches() {
-        check(
-            ee::s13::f_003a0c70__generated,
-            ui_text_set_ascii_string,
-            60,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x3a_0c70);
-                globals(c);
-                let vt = vtable(c, &mut r, &[0x28, 0xc0]);
-                w(c, DATA + 8, vt);
-                // A short ASCII string.
-                let n = (seed % 20) as u32;
-                for i in 0..n {
-                    c.bus.write8(DATA + 0x200 + i, b'a' + (i % 26) as u8);
-                }
-                c.bus.write8(DATA + 0x200 + n, 0);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 0x200);
-            },
-        );
-    }
-
-    #[test]
-    fn ui_text_scroll_clear_lines_matches() {
-        check(
-            ee::s13::f_003a18c0__generated,
-            ui_text_scroll_clear_lines,
-            SEEDS_4,
-            &alloc_base_setup(|c, seed, _r| {
-                let this = DATA;
-                let count = seed % 4;
-                if seed & 1 == 0 {
-                    w(c, this + 0xbc, 0);
-                } else {
-                    let array = alloc_2(c, 0x40);
-                    w(c, this + 0xbc, array);
-                    wh(c, this + 0xc8, count as u16);
-                    for i in 0..count {
-                        let entry = if seed & 2 == 0 { 0 } else { alloc_2(c, 0x40) };
-                        w(c, array + 4 * i, entry);
-                    }
-                }
-                c.g[A0][0] = this as u64;
-            }),
         );
     }
 
@@ -6401,31 +5052,6 @@ pub(crate) mod tests {
                 w(c, OBJ + 0x84, 0);
                 w(c, OBJ + 0x88, DST);
                 w(c, OBJ + 0x8c, 0);
-            },
-        );
-    }
-
-    #[test]
-    fn ui_text_get_text_size_matches() {
-        strict(
-            ee::s13::f_003a1030__generated,
-            ui_text_get_text_size,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a10, 6);
-                let this = DATA;
-                c.bus
-                    .write32(this + 0xb4, if seed % 3 == 0 { 0 } else { 1 });
-                c.bus.write32(this + 0x14, r.next_u32());
-                c.bus.write32(this + 8, DATA + 0x1000);
-                c.bus.write16(DATA + 0x1000 + 0x80, 0);
-                c.bus.write32(DATA + 0x1000 + 0x84, FAKE);
-                c.bus.write32(this + 0x50, r.edge_f32());
-                c.bus.write32(this + 0x54, r.edge_f32());
-                c.bus.write32(DATA + 0x2000 + 8, r.next_u32());
-                c.bus.write32(DATA + 0x2000, r.next_u32());
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(DATA + 0x200);
             },
         );
     }
@@ -6733,111 +5359,6 @@ pub(crate) mod tests {
 
     pub(crate) const OC445_VT: u32 = DATA + 0x4000;
 
-    pub(crate) const OC445_STR: u32 = DATA + 0x7000;
-
-    /// `UIText_SetTextId`: stores the id, calls vtable slot 0x28.
-    #[test]
-    fn ui_text_set_text_id_matches() {
-        fakes::covered(
-            ee::s13::f_003a1000__generated,
-            ui_text_set_text_id,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a1000, 1);
-                oc445_vtable(c, &mut r, OC445_VT, &[0x28]);
-                c.bus.write32(OC445_OBJ + 8, OC445_VT);
-                c.g[A0][0] = sx(OC445_OBJ);
-                c.pc = 0x003a_1000;
-            },
-        );
-    }
-
-    /// `UIText_SetWideStringInternal`: empty, single-line, multi-line
-    /// (double backslash and CR separators, lone backslashes), exactly 800
-    /// units and too long (801) strings.
-    #[test]
-    fn ui_text_set_wide_string_internal_matches() {
-        fakes::covered(
-            ee::s13::f_003a0eb0__generated,
-            ui_text_set_wide_string_internal,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a0eb0, 5);
-                oc445_gate(c);
-                oc445_vtable(c, &mut r, OC445_VT, &[0x28, 0xc0]);
-                c.bus.write32(OC445_OBJ + 8, OC445_VT);
-                c.bus.write32(OC445_OBJ + 0xb4, r.next_u32());
-                // The line separator the game keeps at gp+0x16b8.
-                c.bus.write16(GAME_GP + 0x16b8, 0x5c);
-                let alphabet: [u16; 5] = [0x61, 0x5c, 0x5c, 13, 0x62];
-                let units: Vec<u16> = match seed % 9 {
-                    0 => vec![],
-                    1 => vec![0x61, 0x62, 0x63],
-                    2 => vec![0x61, 0x5c, 0x5c, 0x62],
-                    3 => vec![0x61, 13, 0x62, 13, 13, 0x63],
-                    4 => vec![0x61, 0x5c, 0x78, 0x62],
-                    5 => vec![0x61; 801],
-                    6 => {
-                        let mut v = vec![0x61; 796];
-                        v.extend([0x5c, 0x5c, 0x62, 13]);
-                        v
-                    }
-                    _ => (0..1 + r.next_u32() % 30)
-                        .map(|_| alphabet[(r.next_u32() % 5) as usize])
-                        .collect(),
-                };
-                for (i, &u) in units.iter().enumerate() {
-                    c.bus.write16(OC445_STR + 2 * i as u32, u);
-                }
-                c.bus.write16(OC445_STR + 2 * units.len() as u32, 0);
-                c.g[A0][0] = sx(OC445_OBJ);
-                c.g[A1][0] = sx(OC445_STR);
-                c.pc = 0x003a_0eb0;
-            },
-        );
-    }
-
-    /// `cUIText_setUnicodeStringWrap`: a short wide string (possibly with
-    /// spaces) against a zeroed text object whose vtable's font method is a
-    /// fake. The font lookup (`UIText_GetFont`) and the glyph advance are the
-    /// real functions; the allocator is the test heap.
-    #[test]
-    fn cui_text_set_unicode_string_wrap_matches() {
-        use crate::difftest::fakes::{machine, FAKE};
-        const SELF: u32 = DATA + 0xa000;
-        const VT: u32 = DATA + 0xa200;
-        const STR: u32 = DATA + 0xa800;
-        check_lohi(
-            ee::s13::f_003a0d00__generated,
-            cui_text_set_unicode_string_wrap,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x003a_0d00, 0);
-                crate::game::ai::computer::tests::rbc_test_allocator(c);
-                c.g[RA][0] = 0x0012_3450;
-                c.pc = 0x003a_0d00;
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(STR);
-                c.bus.write32(SELF + 0x8, VT);
-                c.bus.write16(VT + 0x28, 0);
-                c.bus.write32(VT + 0x2c, FAKE);
-                c.bus.write32(SELF + 0x50, r.f32(2.0));
-                c.bus.write32(SELF + 0x60, r.f32(2.0));
-                c.bus.write16(GAME_GP + 0x16b8, 0x0a);
-                let len = r.next_u32() % 20;
-                for i in 0..len {
-                    let ch = if r.next_u32() % 4 == 0 {
-                        0x20
-                    } else {
-                        0x41 + (r.next_u32() % 26) as u16
-                    };
-                    c.bus.write16(STR + 2 * i, ch);
-                }
-                c.bus.write16(STR + 2 * len, 0);
-            },
-        );
-    }
-
     #[test]
     fn ui_text_count_lines_matches() {
         check(
@@ -6870,29 +5391,6 @@ pub(crate) mod tests {
     }
 
     use crate::difftest::fakes::covered;
-    pub(crate) use crate::game::sound::soundsys::tests::OC756_BASE;
-    pub(crate) use crate::game::sound::soundsys::tests::OC756_CTRL;
-    pub(crate) use crate::game::sound::soundsys::tests::OC756_MAGIC;
-
-    /// `UIText_SetString`: clears the +0xb0 word of the text and calls the
-    /// (faked, sometimes unwinding) `UIText_SetAsciiString`.
-    #[test]
-    fn ui_text_set_string_matches() {
-        oc756_install_fakes();
-        covered(
-            ee::s13::f_003a0c50__generated,
-            ui_text_set_string,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3a0c50, 1);
-                c.pc = 0x003a_0c50;
-                c.bus.write32(OC756_CTRL, OC756_MAGIC);
-                let text = OC756_BASE + 0x1000;
-                c.bus.write32(text + UI_TEXT_SET_STRING_CACHE, r.next_u32());
-                c.g[A0][0] = text as u64;
-            },
-        );
-    }
 
     use crate::difftest::events::check_events;
     use crate::difftest::events::driven;
@@ -7676,57 +6174,6 @@ pub(crate) mod tests {
             ui_text_scroll_remove_line,
             300,
             &remove_line_setup,
-        );
-    }
-
-    use crate::difftest::fakes::machine_rt;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::OC1133_CTRL;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OC1133_MAGIC;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::oc1133_install_fakes;
-
-    /// Word-wrapping a UCS-2 string into the scroll box: random strings of
-    /// letters, spaces and backslash pairs against several box widths, with
-    /// the font missing for some seeds and the empty string for others.
-    #[test]
-    fn oc1133_text_scroll_set_wide_string_matches() {
-        oc1133_install_fakes();
-        covered(
-            ee::s13::f_003a1d30__generated,
-            oc1133_text_scroll_set_wide_string,
-            300,
-            &|c, seed| {
-                let mut r = machine_rt(c, seed, 0x3a1d30, 8);
-                c.bus.write32(OC1133_CTRL, OC1133_MAGIC);
-                c.bus.write32(
-                    OC1133_CTRL + 4,
-                    if seed % 6 == 0 { 0 } else { DATA + 0x300 },
-                );
-                let this = DATA + 0x100;
-                let widget = DATA + 0x200;
-                c.bus.write32(this + 8, widget);
-                c.bus.write16(widget + 0x28, 0);
-                c.bus.write32(widget + 0x2c, 0x0014_06c0);
-                let scale = [1.0f32, 0.5][(seed as usize / 3) % 2];
-                let width = [6.0f32, 20.0, 30.0, 1000.0][(seed as usize / 2) % 4];
-                c.bus.write32(this + 0x50, scale.to_bits());
-                c.bus.write32(this + 0x60, width.to_bits());
-                let text = DATA + 0x400;
-                let len = if seed % 7 == 0 {
-                    0
-                } else {
-                    1 + r.next_u32() % 26
-                };
-                let alphabet = [0x61u32, 0x62, 0x20, 0x5c, 0x5c, 0x41];
-                for i in 0..len {
-                    let ch = alphabet[(r.next_u32() % 6) as usize];
-                    c.bus.write16(text + 2 * i, ch as u16);
-                }
-                c.bus.write16(text + 2 * len, 0);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(text);
-            },
         );
     }
 

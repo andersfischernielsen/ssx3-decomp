@@ -236,26 +236,6 @@ pub(crate) mod callee {
         f: ee::s02::cFEState_OnActivate,
     };
 
-    pub const REQUEST_LINE_UPDATE_SONG_NAMES: Callee = Callee {
-        addr: 0x0019_7bc8,
-        f: ee::s02::cFEStateRequestLine_UpdateSongNames,
-    };
-
-    pub const REQUEST_LINE_UPDATE_SONG_ICONS: Callee = Callee {
-        addr: 0x0019_7ca0,
-        f: ee::s02::cFEStateRequestLine_UpdateSongIcons,
-    };
-
-    pub const REQUEST_LINE_UPDATE_SCROLL_ARROWS: Callee = Callee {
-        addr: 0x0019_7db8,
-        f: ee::s02::cFEStateRequestLine_UpdateScrollArrows,
-    };
-
-    pub const REQUEST_LINE_UPDATE_SONG_COUNT: Callee = Callee {
-        addr: 0x0019_8118,
-        f: ee::s02::cFEStateRequestLine_UpdateSongCount,
-    };
-
     pub const NET_FE_STATE_ON_DISCONNECTED_POPUP_EVENT: Callee = Callee {
         addr: 0x001a_9668,
         f: ee::s03::NetFEState_OnDisconnectedPopupEvent,

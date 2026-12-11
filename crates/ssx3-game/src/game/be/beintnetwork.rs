@@ -94,11 +94,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "BE_GetRiderDisplayName",
     ),
     (
-        0x0014_eec8,
-        be_get_char_display_name,
-        "BE_GetCharDisplayName",
-    ),
-    (
         0x0014_ef70,
         be_get_rider_char_db_flag14,
         "BE_GetRiderCharDBFlag14",
@@ -209,32 +204,6 @@ pub(crate) mod network_interface {
 
 // ---------------------------------------------------------------------------
 // Front-end character/economy helpers.
-
-/// `const char *BE_GetCharDisplayName(uint char, uint index)` (0x14eec8): for
-/// character ids 0xa..0x1d uses the 8-byte name table based at 0x43fa38, else
-/// the entry at `index*0x88 + 0x530990`.
-pub fn be_get_char_display_name(c: &mut Cpu) {
-    c.cycles += 4;
-    let ch = abi::arg(c, 2);
-    let in_name_table = sx(ch.wrapping_sub(0xa)) < 0x14;
-    c.g[V0][0] = in_name_table as u64;
-    if in_name_table {
-        c.cycles += 4;
-        c.g[V1][0] = sx(ch << 3);
-        c.g[V0][0] = sx(0x44_0000u32.wrapping_sub(0x5c8));
-        c.g[V0][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 6;
-    c.g[V1][0] = 0x88;
-    c.g[V0][0] = 0x53_0000;
-    let entry = abi::mult(c, abi::arg(c, 1), 0x88);
-    c.g[V1][0] = sx(entry);
-    c.g[V0][0] = sx(0x53_0000u32.wrapping_add(0x990));
-    c.g[V0][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-    abi::ret(c);
-}
 
 /// `BENetworkInt *BENetworkInt_GetInstance(void)` (0x14e0e0).
 pub fn be_network_int_get_instance(c: &mut Cpu) {
@@ -1639,7 +1608,6 @@ pub fn be_network_int_unpack_player_data(c: &mut Cpu) {
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-    use crate::difftest::check_lohi;
 
     use crate::difftest::fakes::machine;
 
@@ -1680,26 +1648,6 @@ pub(crate) mod tests {
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
-
-    #[test]
-    fn be_get_char_display_name_matches() {
-        check_lohi(
-            ssx3_ee::s01::f_0014eec8,
-            be_get_char_display_name,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x4000_0005 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                let ch = match seed % 3 {
-                    0 => 0xa + (seed % 0x14),
-                    1 => seed % 0xa,
-                    _ => r.next_u32(),
-                };
-                c.g[A2][0] = ch as u64;
-            },
-        );
-    }
 
     #[test]
     fn be_network_int_get_instance_matches() {

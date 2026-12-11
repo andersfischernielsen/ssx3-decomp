@@ -416,11 +416,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::EA_MEM_COPY;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::PATH_DATA_READ_FLOAT;
 
-    pub const FE_MODULE_RIDER_PREVIEW_REQUEST_CHAR: Callee = Callee {
-        addr: 0x0019_e588,
-        f: ee::s03::FEModule_RiderPreviewRequestChar,
-    };
-
     pub const C_FE_STATE_LOBBY_MENU_FILL_PLAYER_LIST: Callee = Callee {
         addr: 0x001b_e540,
         f: ee::s03::cFEStateLobbyMenu_FillPlayerList,

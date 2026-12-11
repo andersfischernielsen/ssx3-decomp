@@ -989,8 +989,6 @@ pub(crate) mod callee {
 
     pub const PATH_SET_PAUSED: u32 = 0x003d_1038;
 
-    pub const PATH_POST_EVENT: u32 = 0x003d_16f0;
-
     pub const SCE_MC_SEEK: u32 = 0x0040_9f28;
 
     pub const SCE_MC_READ: u32 = 0x0040_a090;

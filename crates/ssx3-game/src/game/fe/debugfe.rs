@@ -156,16 +156,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0018_0478, feui_input_set_port, "FEUIInput_SetPort"),
     (0x0018_0498, feui_input_has_binding, "FEUIInput_HasBinding"),
     (
-        0x0018_05d8,
-        keyboard_screen_set_text,
-        "KeyboardScreen_SetText",
-    ),
-    (
-        0x0018_0618,
-        keyboard_screen_cursor_left,
-        "KeyboardScreen_CursorLeft",
-    ),
-    (
         0x0018_0678,
         keyboard_screen_cursor_right,
         "KeyboardScreen_CursorRight",
@@ -184,16 +174,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0018_07c8,
         keyboard_screen_toggle_caps,
         "KeyboardScreen_ToggleCaps",
-    ),
-    (
-        0x0018_09b0,
-        keyboardscreen_get_key_object_name,
-        "KeyboardScreen_GetKeyObjectName",
-    ),
-    (
-        0x0018_0a90,
-        keyboard_screen_get_cursor_object_name,
-        "KeyboardScreen_GetCursorObjectName",
     ),
     (
         0x0018_04b8,
@@ -337,8 +317,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "LobbyMenu_DestroyAbortPage",
     ),
     (0x0017_fec0, feui_input_is_next, "FEUIInput_IsNext"),
-    (0x0018_0040, feui_input_is_up, "FEUIInput_IsUp"),
-    (0x0018_0060, feui_input_is_down, "FEUIInput_IsDown"),
     (0x0018_0240, feui_input_is_cam_zoom, "FEUIInput_IsCamZoom"),
     (0x0018_0260, feui_input_is_cam_pan, "FEUIInput_IsCamPan"),
     (
@@ -415,8 +393,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         feui_input_is_misc_released,
         "FEUIInput_IsMiscReleased",
     ),
-    (0x0018_0080, oc823_feui_is_left, "FEUIInput_IsLeft"),
-    (0x0018_00a0, oc823_feui_is_right, "FEUIInput_IsRight"),
     (0x0018_00c0, oc823_feui_is_up_held, "FEUIInput_IsUpHeld"),
     (0x0018_00e0, oc823_feui_is_down_held, "FEUIInput_IsDownHeld"),
     (0x0018_0100, oc823_feui_is_left_held, "FEUIInput_IsLeftHeld"),
@@ -426,7 +402,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "FEUIInput_IsRightHeld",
     ),
     (0x0018_0140, feui_input_is_r_shift1, "FEUIInput_IsRShift1"),
-    (0x0018_0160, feui_input_is_r_shift2, "FEUIInput_IsRShift2"),
     (0x0018_0180, feui_input_is_l_shift1, "FEUIInput_IsLShift1"),
     (0x0018_01a0, feui_input_is_l_shift2, "FEUIInput_IsLShift2"),
     (
@@ -462,11 +437,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "KeyboardScreen_BuildMaskedText",
     ),
     (
-        0x0018_0840,
-        keyboard_screen_type_key,
-        "KeyboardScreen_TypeKey",
-    ),
-    (
         0x0017_d6f0,
         lobby_menu_on_lobby_event,
         "LobbyMenu_OnLobbyEvent",
@@ -476,7 +446,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         lobby_menu_debug_printf_stub,
         "LobbyMenu_DebugPrintfStub",
     ),
-    (0x0017_fdf0, cfe_input_get_state, "cFEInput_getState"),
     (
         0x0017_fe34,
         feui_input_direction_tail_73,
@@ -507,9 +476,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::dirtysock::tagsunk::callee::LOBBY_MENU_ON_LOBBY_EVENT;
 
     pub(crate) use crate::game::fe::fepopup::callee::C0017F500;
-
-    pub(crate) use crate::game::fe::ovstatepause::callee::STRCPY;
-    pub(crate) use crate::game::fe::ovstatepause::callee::STRLEN;
 
     pub(crate) use crate::game::render::particle::callee::LOBBY_OCCUPANT_POP;
     pub(crate) use crate::game::render::particle::callee::LOBBY_OCCUPANT_SELECT;
@@ -582,31 +548,6 @@ pub fn lobby_menu_lobby_event_hook(c: &mut Cpu) {
         c.g[A0][0] = c.g[S0][0];
         callee::LOBBY_MAN_FORWARD_EVENT_TO_UI.call(c, 0x0017_d288)?;
         frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void KeyboardScreen_SetText(Screen* s, const char* text)` (0x1805d8):
-/// copy `text` into the 0x80-byte buffer at `+0xec` and cache its length at
-/// `+0x16c`.
-pub fn keyboard_screen_set_text(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        c.g[S1][0] = c.g[A0][0];
-        c.g[S0][0] = sx(p(crate::abi::r32(c, S1), 0xec));
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.g[S0][0];
-        callee::STRCPY.call(c, 0x0018_05f8)?;
-        c.g[A0][0] = c.g[S0][0];
-        callee::STRLEN.call(c, 0x0018_0600)?;
-        Addr(p(crate::abi::r32(c, S1), 0x16c)).sw(c, c.g[V0][0]);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -941,66 +882,6 @@ pub fn lobby_menu_accept_challenge(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `void KeyboardScreen_CursorLeft(KeyboardScreen* s)` (0x180618): move the
-/// keyboard cursor one key to the left (cursor ids 0,10,20,30,39..).
-pub fn keyboard_screen_cursor_left(c: &mut Cpu) {
-    let obj = abi::arg(c, 0);
-    'end: {
-        c.cycles += 3;
-        c.g[V1][0] = Addr(obj.wrapping_add(0x170)).lw(c);
-        let at_zero = c.g[V1][0] == 0;
-        c.g[V0][0] = 0xa;
-        if at_zero {
-            break 'end;
-        }
-        c.cycles += 2;
-        let equal = c.g[V1][0] == c.g[V0][0];
-        c.g[V0][0] = 0x14;
-        if equal {
-            break 'end;
-        }
-        c.cycles += 2;
-        let equal = c.g[V1][0] == c.g[V0][0];
-        c.g[V0][0] = 0x1e;
-        if equal {
-            break 'end;
-        }
-        c.cycles += 2;
-        let different = c.g[V1][0] != c.g[V0][0];
-        c.g[V0][0] = 0x27;
-        if different {
-            'step: {
-                c.cycles += 2;
-                if c.g[V1][0] != c.g[V0][0] {
-                    c.g[V0][0] = Addr(obj.wrapping_add(0x170)).lw(c);
-                    break 'step;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = Addr(obj.wrapping_add(0xe0)).lw(c);
-                if c.g[V0][0] != 0 {
-                    c.g[V0][0] = Addr(obj.wrapping_add(0x170)).lw(c);
-                    break 'step;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = 0x25;
-                Addr(obj.wrapping_add(0x170)).sw(c, c.g[V0][0]);
-                abi::ret(c);
-                return;
-            }
-            c.cycles += 3;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(1));
-            Addr(obj.wrapping_add(0x170)).sw(c, c.g[V0][0]);
-            abi::ret(c);
-            return;
-        }
-    }
-    c.cycles += 4;
-    c.g[V0][0] = Addr(obj.wrapping_add(0x170)).lw(c);
-    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(9));
-    Addr(obj.wrapping_add(0x170)).sw(c, c.g[V0][0]);
-    abi::ret(c);
 }
 
 /// `void KeyboardScreen_CursorRight(KeyboardScreen* s)` (0x180678): move the
@@ -1658,250 +1539,6 @@ pub fn debug_menu_module_shutdown(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Front-end screens.
-
-/// `void KeyboardScreen_GetCursorObjectName(int key, char *out, char *dst)`
-/// (0x180a90): copy an eight-byte prefix and append the character (or the
-/// named function key) for `key` into `out`.
-pub fn keyboard_screen_get_cursor_object_name(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_180b54: {
-            'b_180ae4: {
-                'b_180acc: {
-                    c.cycles += 12;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x20));
-                    c.g[A0][0] = c.g[A2][0];
-                    c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
-                    c.g[V0][0] = 0x4a0000;
-                    c.g[V1][0] = ((c.g[A1][0] as i64) < 10i64) as u64;
-                    c.g[T1][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1368));
-                    c.ldl(6, (c.g[T1][0] as u32).wrapping_add(0x7));
-                    c.ldr(6, c.g[T1][0] as u32);
-                    c.sdl(6, (c.g[A0][0] as u32).wrapping_add(0x7));
-                    c.sdr(6, c.g[A0][0] as u32);
-                    let t = c.g[V1][0] != 0u64;
-                    c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_add(0x30));
-                    if t {
-                        break 'b_180acc;
-                    } else {
-                        c.cycles += 3;
-                        c.g[V0][0] = ((c.g[A1][0] as i64) < 36i64) as u64;
-                        let t = c.g[V0][0] == 0u64;
-                        c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_add(0x37));
-                        if t {
-                            break 'b_180ae4;
-                        } else {
-                            break 'b_180acc;
-                        }
-                    }
-                }
-                c.cycles += 6;
-                c.sb((c.g[SP][0] as u32).wrapping_add(0x1), 0u64);
-                c.sb(c.g[SP][0] as u32, c.g[V0][0]);
-                c.g[RA][0] = sx(0x00180adc);
-                c.g[A1][0] = c.g[SP][0];
-                call_ptr(c, 0x004162d0, 0x00180adc)?;
-                let t = true;
-                c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-                if t {
-                    break 'b_180b54;
-                } else {
-                    break 'b_180ae4;
-                }
-            }
-            'b_180b04: {
-                c.cycles += 3;
-                c.g[V0][0] = 0x24;
-                let t = c.g[A1][0] != c.g[V0][0];
-                c.g[V0][0] = 0x25;
-                if t {
-                    break 'b_180b04;
-                } else {
-                    c.cycles += 5;
-                    c.g[A1][0] = 0x4a0000;
-                    c.g[RA][0] = sx(0x00180afc);
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1350));
-                    call_ptr(c, 0x004162d0, 0x00180afc)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-                    if t {
-                        break 'b_180b54;
-                    } else {
-                        break 'b_180b04;
-                    }
-                }
-            }
-            'b_180b20: {
-                c.cycles += 2;
-                let t = c.g[A1][0] != c.g[V0][0];
-                c.g[V0][0] = 0x26;
-                if t {
-                    break 'b_180b20;
-                } else {
-                    c.cycles += 5;
-                    c.g[A1][0] = 0x460000;
-                    c.g[RA][0] = sx(0x00180b18);
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x2aa0));
-                    call_ptr(c, 0x004162d0, 0x00180b18)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-                    if t {
-                        break 'b_180b54;
-                    } else {
-                        break 'b_180b20;
-                    }
-                }
-            }
-            'b_180b3c: {
-                c.cycles += 2;
-                let t = c.g[A1][0] != c.g[V0][0];
-                c.g[V0][0] = 0x27;
-                if t {
-                    break 'b_180b3c;
-                } else {
-                    c.cycles += 5;
-                    c.g[A1][0] = 0x4a0000;
-                    c.g[RA][0] = sx(0x00180b34);
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1358));
-                    call_ptr(c, 0x004162d0, 0x00180b34)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-                    if t {
-                        break 'b_180b54;
-                    } else {
-                        break 'b_180b3c;
-                    }
-                }
-            }
-            c.cycles += 2;
-            let t = c.g[A1][0] != c.g[V0][0];
-            c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-            if t {
-                break 'b_180b54;
-            } else {
-                c.cycles += 4;
-                c.g[A1][0] = 0x4a0000;
-                c.g[RA][0] = sx(0x00180b50);
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1360));
-                call_ptr(c, 0x004162d0, 0x00180b50)?;
-                c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-                break 'b_180b54;
-            }
-        }
-        c.cycles += 2;
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-        c.pc = t;
-        Ok(())
-    })
-}
-
-/// `void KeyboardScreen_GetKeyObjectName(char* dst, int key, char* out)`
-/// (0x1809b0): copy the key's object name (or its printable character) into
-/// `out`.
-pub fn keyboardscreen_get_key_object_name(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        c.g[SP][0] = sx(r32(c, SP).wrapping_sub(0x20));
-        c.g[A0][0] = c.g[A2][0];
-        c.sd(p(r32(c, SP), 0x10), c.g[RA][0]);
-        c.g[V0][0] = 0x460000;
-        c.g[V1][0] = ((c.g[A1][0] as i64) < 10i64) as u64;
-        c.g[T1][0] = sx(r32(c, V0).wrapping_sub(0x2ab0));
-        c.ldl(6, p(r32(c, T1), 7));
-        c.ldr(6, r32(c, T1));
-        c.g[A3][0] = Addr(p(r32(c, T1), 8)).lb(c);
-        c.g[T0][0] = Addr(p(r32(c, T1), 9)).lb(c);
-        c.sdl(6, p(r32(c, A0), 7));
-        c.sdr(6, r32(c, A0));
-        Addr(p(r32(c, A0), 8)).sb(c, c.g[A3][0]);
-        Addr(p(r32(c, A0), 9)).sb(c, c.g[T0][0]);
-        let digit = c.g[V1][0] != 0;
-        c.g[V0][0] = sx(r32(c, A1).wrapping_add(0x30));
-        if !digit {
-            c.cycles += 3;
-            c.g[V0][0] = ((c.g[A1][0] as i64) < 36i64) as u64;
-            let alphabet = c.g[V0][0] != 0;
-            c.g[V0][0] = sx(r32(c, A1).wrapping_add(0x37));
-            if !alphabet {
-                self::ks_special_chain(c)?;
-                return Ok(());
-            }
-        }
-        c.cycles += 6;
-        Addr(p(r32(c, SP), 1)).sb(c, 0);
-        Addr(r32(c, SP)).sb(c, c.g[V0][0]);
-        c.g[A1][0] = c.g[SP][0];
-        call_ptr(c, 0x0041_62d0, 0x0018_0a0c)?;
-        ks_finish(c);
-        Ok(())
-    })
-}
-
-/// The `@ : * #` branch of [`keyboardscreen_get_key_object_name`].
-pub(crate) fn ks_special_chain(c: &mut Cpu) -> Flow {
-    c.cycles += 3;
-    c.g[V0][0] = 0x24;
-    let not_at = c.g[A1][0] != c.g[V0][0];
-    c.g[V0][0] = 0x25;
-    if !not_at {
-        c.cycles += 5;
-        c.g[A1][0] = 0x4a0000;
-        c.g[A1][0] = sx(r32(c, A1).wrapping_add(0x1350));
-        call_ptr(c, 0x0041_62d0, 0x0018_0a2c)?;
-        ks_finish(c);
-        return Ok(());
-    }
-    c.cycles += 2;
-    let not_colon = c.g[A1][0] != c.g[V0][0];
-    c.g[V0][0] = 0x26;
-    if !not_colon {
-        c.cycles += 5;
-        c.g[A1][0] = 0x460000;
-        c.g[A1][0] = sx(r32(c, A1).wrapping_sub(0x2aa0));
-        call_ptr(c, 0x0041_62d0, 0x0018_0a48)?;
-        ks_finish(c);
-        return Ok(());
-    }
-    c.cycles += 2;
-    let not_star = c.g[A1][0] != c.g[V0][0];
-    c.g[V0][0] = 0x27;
-    if !not_star {
-        c.cycles += 5;
-        c.g[A1][0] = 0x4a0000;
-        c.g[A1][0] = sx(r32(c, A1).wrapping_add(0x1358));
-        call_ptr(c, 0x0041_62d0, 0x0018_0a64)?;
-        ks_finish(c);
-        return Ok(());
-    }
-    c.cycles += 2;
-    let not_hash = c.g[A1][0] != c.g[V0][0];
-    c.g[RA][0] = c.ld(p(r32(c, SP), 0x10));
-    if not_hash {
-        ks_close(c);
-        return Ok(());
-    }
-    c.cycles += 4;
-    c.g[A1][0] = 0x4a0000;
-    c.g[A1][0] = sx(r32(c, A1).wrapping_add(0x1360));
-    call_ptr(c, 0x0041_62d0, 0x0018_0a80)?;
-    ks_finish(c);
-    Ok(())
-}
-
-/// The shared return of [`keyboardscreen_get_key_object_name`]: `ra` is
-/// already restored, add the trailing cycles and leave.
-pub(crate) fn ks_close(c: &mut Cpu) {
-    let ra = r32(c, RA);
-    c.g[SP][0] = sx(r32(c, SP).wrapping_add(0x20));
-    c.pc = ra;
-}
-
-/// `ra = ld(sp+0x10); cycles += 2; sp += 0x20; return`.
-pub(crate) fn ks_finish(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[RA][0] = c.ld(p(r32(c, SP), 0x10));
-    ks_close(c);
-}
 
 // ---------------------------------------------------------------------------
 // Lobby.
@@ -3897,89 +3534,6 @@ pub fn feui_input_is_next(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     });
-}
-
-/// Offset of the input binding in a `FEUIInput` (`+0x18`).
-pub(crate) const FEUI_INPUT_BINDING: u32 = 0x18;
-
-/// `bool FEUIInput_IsDown(FEUIInput* this)` (0x180060): evaluates the
-/// binding's input 0x73 (`InputBinding_EvalBool`, 0x320c48).
-///
-/// The generated body also has a resume entry at 0x180070 (after the call's
-/// delay slot); resumes go to the generated `__entries` twin.
-pub fn feui_input_is_down(c: &mut Cpu) {
-    if c.pc != 0x0018_0060 {
-        return feui_input_is_down_resume(c);
-    }
-    feui_input_eval(c, 0x73, 0x0018_0074);
-}
-
-/// Native resume of `feui_input_is_down` (converted from the `entries` body): any entry
-/// other than 0x00180060, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
-fn feui_input_is_down_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x00180060 => {
-                    c.cycles += 8;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-                    c.g[A1][0] = 0x73;
-                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                    c.g[RA][0] = sx(0x00180074);
-                    c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
-                    call_ptr(c, 0x00320c48, 0x00180074)?;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    let t = c.g[RA][0] as u32;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-                    c.pc = t;
-                    return Ok(());
-                }
-                0x00180070 => {
-                    c.cycles += 4;
-                    c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    let t = c.g[RA][0] as u32;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-                    c.pc = t;
-                    return Ok(());
-                }
-                _ => {
-                    c.jump_out(pc, 0x00180060, 0x00180080);
-                    return Ok(());
-                }
-            }
-        }
-    });
-}
-
-/// `bool FEUIInput_IsUp(FEUIInput* this)` (0x180040): evaluates the
-/// binding's input 0x72 (`InputBinding_EvalBool`, 0x320c48).
-pub fn feui_input_is_up(c: &mut Cpu) {
-    feui_input_eval(c, 0x72, 0x0018_0054);
-}
-
-/// The shared body of `FEUIInput_IsUp/IsDown`: `InputBinding_EvalBool(
-/// this->binding, input)`; `ret` is the call's return address.
-pub(crate) fn feui_input_eval(c: &mut Cpu, input: u32, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = input as u64;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(FEUI_INPUT_BINDING));
-        call_ptr(c, 0x0032_0c48, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// Shared body of the `FEUIInput_IsCam*` wrappers:
@@ -10673,18 +10227,6 @@ pub fn feui_input_is_misc_released(c: &mut Cpu) {
     oc822_feui_eval(c, 0x9e, 0x00180034);
 }
 
-/// `FEUIInput_IsLeft(input)` (0x0180080): asks the pad object at `*(input + 0x18)` whether
-/// button 0x74 (left) is pressed and returns its answer.
-pub fn oc823_feui_is_left(c: &mut Cpu) {
-    oc823_feui_eval(c, 0x74, 0x00180094);
-}
-
-/// `FEUIInput_IsRight(input)` (0x01800a0): asks the pad object at `*(input + 0x18)` whether
-/// button 0x75 (right) is pressed and returns its answer.
-pub fn oc823_feui_is_right(c: &mut Cpu) {
-    oc823_feui_eval(c, 0x75, 0x001800b4);
-}
-
 /// `FEUIInput_IsUpHeld(input)` (0x01800c0): asks the pad object at `*(input + 0x18)` whether
 /// button 0x93 (up (held)) is pressed and returns its answer.
 pub fn oc823_feui_is_up_held(c: &mut Cpu) {
@@ -10713,12 +10255,6 @@ pub fn oc823_feui_is_right_held(c: &mut Cpu) {
 /// button 0x7e (RShift1) is pressed and returns its answer.
 pub fn feui_input_is_r_shift1(c: &mut Cpu) {
     oc824_feui_eval(c, 0x7e, 0x00180154);
-}
-
-/// `FEUIInput_IsRShift2(input)` (0x0180160): asks the pad object at `*(input + 0x18)` whether
-/// button 0x7f (RShift2) is pressed and returns its answer.
-pub fn feui_input_is_r_shift2(c: &mut Cpu) {
-    oc824_feui_eval(c, 0x7f, 0x00180174);
 }
 
 /// `FEUIInput_IsLShift1(input)` (0x0180180): asks the pad object at `*(input + 0x18)` whether
@@ -10830,225 +10366,6 @@ pub fn keyboard_screen_build_masked_text(c: &mut Cpu) {
     });
 }
 
-/// `void KeyboardScreen_TypeKey(KeyboardScreen* self)` (0x180840): type the
-/// highlighted key (`self+0x170`) into the text buffer (`self+0xec`) at the
-/// cursor (`self+0x16c`, limit `self+0xd4`): digits, letters (upper case by
-/// the caps flag `self+0xe4`), backspace (36), delete (37) and space (38).
-/// Then tell the owner (`self+0xd0`) through its vtable: `(0, 13)` for key 39
-/// (done), else `(0, 12)`.
-pub fn keyboard_screen_type_key(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_180954: {
-            'b_180950: {
-                'b_180938: {
-                    'b_180874: {
-                        c.cycles += 7;
-                        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-                        c.g[A3][0] = c.g[A0][0];
-                        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                        c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x170));
-                        c.g[V0][0] = (c.g[V1][0] < 0xau64) as u64;
-                        let t = c.g[V0][0] == 0u64;
-                        c.g[V0][0] = sx((c.g[V1][0] as u32).wrapping_sub(0xa));
-                        if t {
-                            break 'b_180874;
-                        } else {
-                            c.cycles += 6;
-                            c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x16c));
-                            c.g[V0][0] = c.lbu((c.g[A3][0] as u32).wrapping_add(0x170));
-                            c.g[V1][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x30));
-                            let t = true;
-                            c.sb((c.g[V1][0] as u32).wrapping_add(0xec), c.g[V0][0]);
-                            if t {
-                                break 'b_180938;
-                            } else {
-                                break 'b_180874;
-                            }
-                        }
-                    }
-                    'b_1808d0: {
-                        c.cycles += 3;
-                        c.g[V0][0] = (c.g[V0][0] < 0x1au64) as u64;
-                        let t = c.g[V0][0] == 0u64;
-                        c.g[A1][0] = 0x61;
-                        if t {
-                            break 'b_1808d0;
-                        } else {
-                            'b_1808c0: {
-                                c.cycles += 16;
-                                c.g[A2][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0xe4));
-                                c.g[V1][0] = c.lbu((c.g[A3][0] as u32).wrapping_add(0x170));
-                                c.g[V0][0] = 0x41;
-                                c.g[A0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x16c));
-                                if c.g[A2][0] == 0 {
-                                    c.g[V0][0] = c.g[A1][0];
-                                }
-                                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0xa));
-                                c.g[A1][0] = sx((c.g[A3][0] as u32).wrapping_add(0xec));
-                                c.g[V0][0] =
-                                    sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                                c.g[A0][0] =
-                                    sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                                c.sb(c.g[A0][0] as u32, c.g[V0][0]);
-                                c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x16c));
-                                c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0xd4));
-                                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                                c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                                if c.g[V0][0] != 0u64 {
-                                    c.sw((c.g[A3][0] as u32).wrapping_add(0x16c), c.g[V1][0]);
-                                    break 'b_1808c0;
-                                } else {
-                                    break 'b_1808c0;
-                                }
-                            }
-                            c.cycles += 4;
-                            c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x16c));
-                            c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                            let t = true;
-                            c.sb(c.g[V0][0] as u32, 0u64);
-                            if t {
-                                break 'b_180950;
-                            } else {
-                                break 'b_1808d0;
-                            }
-                        }
-                    }
-                    'b_180920: {
-                        'b_180910: {
-                            'b_1808f0: {
-                                c.cycles += 3;
-                                c.g[V0][0] = 0x24;
-                                let t = c.g[V1][0] != c.g[V0][0];
-                                c.g[V0][0] = 0x25;
-                                if t {
-                                    break 'b_1808f0;
-                                } else {
-                                    c.cycles += 3;
-                                    c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x16c));
-                                    let t = (c.g[V0][0] as i64) <= 0;
-                                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x1));
-                                    if t {
-                                        break 'b_180910;
-                                    } else {
-                                        c.cycles += 2;
-                                        let t = true;
-                                        c.sw((c.g[A3][0] as u32).wrapping_add(0x16c), c.g[V0][0]);
-                                        if t {
-                                            break 'b_180910;
-                                        } else {
-                                            break 'b_1808f0;
-                                        }
-                                    }
-                                }
-                            }
-                            c.cycles += 2;
-                            let t = c.g[V1][0] != c.g[V0][0];
-                            c.g[V0][0] = 0x26;
-                            if t {
-                                break 'b_180920;
-                            } else {
-                                c.cycles += 6;
-                                c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x16c));
-                                c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0xd4));
-                                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                                c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                                if c.g[V0][0] != 0u64 {
-                                    c.sw((c.g[A3][0] as u32).wrapping_add(0x16c), c.g[V1][0]);
-                                    break 'b_180910;
-                                } else {
-                                    break 'b_180910;
-                                }
-                            }
-                        }
-                        c.cycles += 4;
-                        c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x16c));
-                        c.g[V0][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                        let t = true;
-                        c.sb((c.g[V0][0] as u32).wrapping_add(0xec), 0u64);
-                        if t {
-                            break 'b_180950;
-                        } else {
-                            break 'b_180920;
-                        }
-                    }
-                    c.cycles += 2;
-                    if c.g[V1][0] != c.g[V0][0] {
-                        c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x170));
-                        break 'b_180954;
-                    } else {
-                        c.cycles += 4;
-                        c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x16c));
-                        c.g[V1][0] = 0x20;
-                        c.g[V0][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                        c.sb((c.g[V0][0] as u32).wrapping_add(0xec), c.g[V1][0]);
-                        break 'b_180938;
-                    }
-                }
-                c.cycles += 6;
-                c.g[A0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x16c));
-                c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0xd4));
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
-                c.g[V0][0] = ((c.g[A0][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                if c.g[V0][0] != 0u64 {
-                    c.sw((c.g[A3][0] as u32).wrapping_add(0x16c), c.g[A0][0]);
-                    break 'b_180950;
-                } else {
-                    break 'b_180950;
-                }
-            }
-            c.cycles += 1;
-            c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x170));
-            break 'b_180954;
-        }
-        'b_1809a4: {
-            'b_180984: {
-                c.cycles += 3;
-                c.g[V0][0] = 0x27;
-                let t = c.g[V1][0] != c.g[V0][0];
-                c.g[A3][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0xd0));
-                if t {
-                    break 'b_180984;
-                } else {
-                    c.cycles += 9;
-                    c.g[A1][0] = 0u64;
-                    c.g[A2][0] = 0xd;
-                    c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x8));
-                    c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x98));
-                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x9c));
-                    let t = c.g[V1][0] as u32;
-                    c.g[RA][0] = sx(0x0018097c);
-                    c.g[A0][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                    call_ptr(c, t, 0x0018097c)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        break 'b_1809a4;
-                    } else {
-                        break 'b_180984;
-                    }
-                }
-            }
-            c.cycles += 8;
-            c.g[A1][0] = 0u64;
-            c.g[A2][0] = 0xc;
-            c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x8));
-            c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x98));
-            c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x9c));
-            let t = c.g[V1][0] as u32;
-            c.g[RA][0] = sx(0x001809a0);
-            c.g[A0][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, t, 0x001809a0)?;
-            c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-            break 'b_1809a4;
-        }
-        c.cycles += 2;
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.pc = t;
-        return Ok(());
-    });
-}
 /// The `0x0017da10` exit shared by terminating `LobbyMenu_OnLobbyEvent`
 /// arms: restore the remaining callee-saved registers and return.
 /// (Dispatch table at `0x45d070`, verified against the ELF: 12 targets;
@@ -11518,58 +10835,6 @@ pub fn lobby_menu_debug_printf_stub(c: &mut Cpu) {
     })
 }
 
-/// `cFEInput_getState` (0x17fdf0; the reference's switch over the key): the
-/// signed low byte of `a1` selects an input id: keys 0..7 give 0x72..0x79 (the
-/// case labels 0x17fe2c..0x17fe64 of the game's jump table at 0x45d530), any
-/// other key gives 0. The id goes to the shared tail (0x17fe68), which calls
-/// `cInput_getState(this->mpInput, id)` at 0x320c48 with `this` from the entry
-/// a0 (kept in a2), then returns to the caller. Fully native: the case labels
-/// are the game's constants, so no table read is needed.
-pub fn cfe_input_get_state(c: &mut Cpu) {
-    const JUMP_TABLE: u32 = 0x0045_d530;
-    const CASE_LABELS: [u32; 8] = [
-        0x0017_fe2c,
-        0x0017_fe34,
-        0x0017_fe3c,
-        0x0017_fe44,
-        0x0017_fe4c,
-        0x0017_fe54,
-        0x0017_fe5c,
-        0x0017_fe64,
-    ];
-    const SHARED_TAIL_RET: u32 = 0x0017_fe70;
-
-    guest(c, |c| {
-        let key = ((c.g[A1][0] as u32) << 24) as i32 >> 24;
-        let case = usize::try_from(key).ok().filter(|&k| k < 8);
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A2][0] = c.g[A0][0];
-        c.g[V1][0] = sx(key as u32);
-        c.g[V0][0] = case.is_some() as u64;
-        c.g[A1][0] = 0;
-        if let Some(k) = case {
-            // The switch's dispatch block, then the case block (2 cycles; key 7's
-            // case is the 0x17fe64 block, one cycle less before the shared tail).
-            c.cycles += 7;
-            c.g[V0][0] = sx(JUMP_TABLE);
-            c.g[V1][0] = sx(((k as u32) << 2).wrapping_add(JUMP_TABLE));
-            c.g[A0][0] = sx(CASE_LABELS[k]);
-            c.cycles += if k == 7 { 1 } else { 2 };
-            c.g[A1][0] = 0x72 + k as u64;
-        }
-        // Shared tail at 0x17fe68.
-        c.cycles += 5;
-        c.g[RA][0] = sx(SHARED_TAIL_RET);
-        c.g[A0][0] = Addr((c.g[A2][0] as u32).wrapping_add(0x18)).lw(c);
-        call_ptr(c, 0x0032_0c48, SHARED_TAIL_RET)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// Shared tail of the three `FEUIInput_IsDirection` labels (0x17fe34,
 /// 0x17fe3c, 0x17fe44): each sets `a1` to its direction code and jumps to
 /// the common exit at 0x17fe68 (a tail call, so no return address is set).
@@ -11710,9 +10975,6 @@ pub(crate) mod tests {
     use crate::difftest::SP;
     pub(crate) use crate::game::ai::control::handplantcontrol::tests::put;
     pub(crate) use crate::game::ai::rider::tests::binding;
-    pub(crate) use crate::game::ai::rider::tests::clear_2;
-
-    pub(crate) use crate::game::be::bedbprofile::tests::strict;
     pub(crate) use crate::game::be::beintstat::tests::allocator;
 
     pub(crate) use crate::game::bx::bxstringctor::tests::W;
@@ -11725,7 +10987,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::dirtysock::tagsunk::tests::zero;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_11 as base_5;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_13 as base_6;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_7;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::check_all_2 as check_all;
     pub(crate) use crate::game::fe::feasyncfile::tests::game_globals;
@@ -11770,7 +11031,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::SEEDS_10 as SEEDS_3;
     pub(crate) use crate::game::sound::bankmanager::tests::rng;
     pub(crate) use crate::game::sound::bankmanager::tests::SEEDS;
-    pub(crate) use crate::game::sound::soundsys::tests::base_9 as base_8;
 
     pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
     pub(crate) use crate::game::wscript::wscriptman::tests::clear_3 as clear;
@@ -11825,25 +11085,6 @@ pub(crate) mod tests {
             c.bus.write8(addr + i as u32, b);
         }
         c.bus.write8(addr + s.len() as u32, 0);
-    }
-
-    #[test]
-    fn keyboard_screen_set_text_matches() {
-        check(
-            ssx3_ee::s02::f_001805d8__generated,
-            keyboard_screen_set_text,
-            40,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x10, 1);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 0x5000);
-                put_str(
-                    c,
-                    DATA + 0x5000,
-                    ["A", "hello", "a longer text value"][seed as usize % 3],
-                );
-            },
-        );
     }
 
     // -----------------------------------------------------------------------
@@ -12031,22 +11272,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------- keyboard
-
-    #[test]
-    fn keyboard_screen_cursor_left_matches() {
-        check(
-            ssx3_ee::s02::f_00180618__generated,
-            keyboard_screen_cursor_left,
-            120,
-            &|c, seed| {
-                fakes::machine(c, seed, 0x180618, 0);
-                let cursor = [0u32, 10, 20, 30, 39, 0x25, 0x27, 5][(seed % 8) as usize];
-                w(c, OBJ + 0x170, cursor);
-                w(c, OBJ + 0xe0, if seed % 3 == 0 { 0 } else { seed });
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
-    }
 
     #[test]
     fn keyboard_screen_cursor_right_matches() {
@@ -12394,50 +11619,6 @@ pub(crate) mod tests {
                 let vt = vtable(c, &mut r, &[0x190]);
                 let m = DATA + 0x16_0000;
                 c.bus.write32(m + 0x10d8, vt);
-            },
-        );
-    }
-
-    #[test]
-    fn keyboard_screen_get_cursor_object_name_matches() {
-        strict(
-            ee::s02::f_00180a90__generated,
-            keyboard_screen_get_cursor_object_name,
-            100,
-            &|c, seed| {
-                let _r = base_7(c, seed, 0x180a);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (seed % 0x50) as u64;
-                c.g[A2][0] = (DATA + 0x2000) as u64;
-                for i in 0..0x20 {
-                    c.bus.write8(DATA + 0x2000 + i, 0);
-                }
-            },
-        );
-    }
-
-    #[test]
-    fn keyboardscreen_get_key_object_name_matches() {
-        check(
-            ee::s02::f_001809b0__generated,
-            keyboardscreen_get_key_object_name,
-            16,
-            &|c, seed| {
-                let _ = base_8(c, seed, 0x1809b0, 2);
-                let dst = DATA;
-                let out = DATA + 0x100;
-                clear_2(c, dst, 0x100);
-                clear_2(c, out, 0x100);
-                c.g[A0][0] = dst as u64;
-                c.g[A1][0] = match seed % 6 {
-                    0 => 0,
-                    1 => 5,
-                    2 => 10,
-                    3 => 0x24,
-                    4 => 0x25,
-                    _ => (seed % 64) as u64,
-                };
-                c.g[A2][0] = out as u64;
             },
         );
     }
@@ -13708,38 +12889,6 @@ pub(crate) mod tests {
         r
     }
 
-    /// `FEUIInput_IsDown`: one forwarded call, answered or unwound.
-    #[test]
-    fn feui_input_is_down_matches() {
-        covered(
-            ee::s02::f_00180060__generated,
-            feui_input_is_down,
-            60,
-            &|c, seed| {
-                let mut r = oc793_machine(c, seed, 0x0018_0060, 1);
-                let this = DATA + 0x100;
-                c.g[A0][0] = sx(this);
-                c.bus.write32(this + FEUI_INPUT_BINDING, r.next_u32());
-            },
-        );
-    }
-
-    /// `FEUIInput_IsUp`: one forwarded call, answered or unwound.
-    #[test]
-    fn feui_input_is_up_matches() {
-        covered(
-            ee::s02::f_00180040__generated,
-            feui_input_is_up,
-            60,
-            &|c, seed| {
-                let mut r = oc793_machine(c, seed, 0x0018_0040, 1);
-                let this = DATA + 0x100;
-                c.g[A0][0] = sx(this);
-                c.bus.write32(this + FEUI_INPUT_BINDING, r.next_u32());
-            },
-        );
-    }
-
     pub(crate) const OC798_CTRL: u32 = DATA + 0x30_0000;
 
     pub(crate) const OC798_MAGIC: u32 = 0x0798_f4ce;
@@ -13841,15 +12990,6 @@ pub(crate) mod tests {
     use crate::difftest::elf_image;
     use crate::difftest::fakes::LOG_UNWIND_AT;
     use crate::game::camera::camera::tests::W_2;
-
-    pub(crate) use crate::game::fe::festatecharselect::tests::oc826_machine;
-
-    pub(crate) use crate::game::fe::festatecharselect::tests::oc826_strict;
-    pub(crate) use crate::game::fe::festatecharselect::tests::oc826_zero;
-
-    pub(crate) use crate::game::fe::festatecharselect::tests::OC826_OBJA;
-
-    pub(crate) use crate::game::fe::festatecharselect::tests::OC826_SELF;
 
     /// Fixture objects, in DATA+0x200000 and up (clear of the fake log at
     /// DATA+0x100000 and of the pointers the fakes return).
@@ -15326,38 +14466,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `FEUIInput_IsLeft`: the button query and its unwinds.
-    #[test]
-    fn oc823_feui_is_left_matches() {
-        fakes::covered(
-            ee::s02::f_00180080__generated,
-            oc823_feui_is_left,
-            60,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x180080, 1);
-                c.pc = 0x00180080;
-                c.g[A0][0] = sx(DATA + 0x1000);
-                c.bus.write32(DATA + 0x1000 + 0x18, DATA + 0x2000);
-            },
-        );
-    }
-
-    /// `FEUIInput_IsRight`: the button query and its unwinds.
-    #[test]
-    fn oc823_feui_is_right_matches() {
-        fakes::covered(
-            ee::s02::f_001800a0__generated,
-            oc823_feui_is_right,
-            60,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x1800a0, 1);
-                c.pc = 0x001800a0;
-                c.g[A0][0] = sx(DATA + 0x1000);
-                c.bus.write32(DATA + 0x1000 + 0x18, DATA + 0x2000);
-            },
-        );
-    }
-
     /// `FEUIInput_IsUpHeld`: the button query and its unwinds.
     #[test]
     fn oc823_feui_is_up_held_matches() {
@@ -15432,22 +14540,6 @@ pub(crate) mod tests {
             &|c, seed| {
                 let _r = machine(c, seed, 0x180140, 1);
                 c.pc = 0x00180140;
-                c.g[A0][0] = sx(DATA + 0x1000);
-                c.bus.write32(DATA + 0x1000 + 0x18, DATA + 0x2000);
-            },
-        );
-    }
-
-    /// `FEUIInput_IsRShift2`: the button query and its unwinds.
-    #[test]
-    fn feui_input_is_r_shift2_matches() {
-        fakes::covered(
-            ee::s02::f_00180160__generated,
-            feui_input_is_r_shift2,
-            60,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x180160, 1);
-                c.pc = 0x00180160;
                 c.g[A0][0] = sx(DATA + 0x1000);
                 c.bus.write32(DATA + 0x1000 + 0x18, DATA + 0x2000);
             },
@@ -15595,34 +14687,6 @@ pub(crate) mod tests {
                 c.bus.write32(DATA + 0x1000 + 0xf0, 0x006b_6a00);
                 // strlen is faked: force 1..=8 (the fake cannot return 0 or a sane random length).
                 c.bus.write32(fakes::LOG_RESULTS, 1 + seed % 8);
-            },
-        );
-    }
-
-    /// A keyboard screen `self` at [`OC826_SELF`] with its owner object
-    /// (`+0xd0`), text limit (`+0xd4`), cursor (`+0x16c`) and key (`+0x170`).
-    pub(crate) fn oc826_keyboard(c: &mut Cpu, r: &mut Rng, key: u32) {
-        oc826_zero(c, OC826_SELF, 0x200);
-        let max = 1 + r.next_u32() % 8;
-        c.bus.write32(OC826_SELF + 0xd0, OC826_OBJA);
-        c.bus.write32(OC826_SELF + 0xd4, max);
-        c.bus.write32(OC826_SELF + 0xe4, r.next_u32() % 2);
-        c.bus.write32(OC826_SELF + 0x16c, r.next_u32() % (max + 1));
-        c.bus.write32(OC826_SELF + 0x170, key);
-    }
-
-    /// `KeyboardScreen_TypeKey`: every key class (digit, letter, backspace,
-    /// delete, space, done, others), caps on and off, cursor at either end.
-    #[test]
-    fn keyboard_screen_type_key_matches() {
-        oc826_strict(
-            ee::s02::f_00180840__generated,
-            keyboard_screen_type_key,
-            270,
-            &|c, seed| {
-                let mut r = oc826_machine(c, seed, 0x18_0840, 2);
-                oc826_keyboard(c, &mut r, seed % 44);
-                c.g[A0][0] = sx(OC826_SELF);
             },
         );
     }
@@ -16597,77 +15661,7 @@ pub(crate) mod tests {
     }
 
     use crate::difftest::fakes::machine_rt;
-    pub(crate) use crate::game::camera::trigger::cameratriggerman::tests::OC1494_MAGIC;
     pub(crate) use crate::game::fe::fepopupmisc::tests::leaf_fill;
-
-    pub(crate) const OC1494_INPUT_GATE: u32 = DATA + 0x2020;
-
-    pub(crate) static OC1494_PREV_INPUT_MAP: AtomicUsize = AtomicUsize::new(0);
-
-    /// `InputMap_EvalBool`'s caller `0x320c48` (the tail of `cFEInput_getState`):
-    /// logged and returned to.
-    pub(crate) fn oc1494_fake_input_map(c: &mut Cpu) {
-        if c.bus.read32(OC1494_INPUT_GATE) != OC1494_MAGIC {
-            return fakes::fall_back(c, &OC1494_PREV_INPUT_MAP, ee::s10::f_00320c48__generated);
-        }
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, 0x0032_0c48, ra);
-    }
-
-    /// The `jump_out` hook for `cFEInput_getState`: the generated body leaves
-    /// through its switch (`jr` to a table label); run the label's real code
-    /// (the case blocks and the shared tail) instead of logging a fake call.
-    pub(crate) fn oc1494_jump_out(c: &mut Cpu, pc: u32, start: u32, end: u32) {
-        if (0x0017_fe2c..0x0017_fe68).contains(&pc) {
-            c.pc = pc;
-            call_indirect(c, pc);
-        } else {
-            fakes::fake_jump_out(c, pc, start, end);
-        }
-    }
-
-    #[test]
-    fn cfe_input_get_state_matches() {
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00320C48),
-            oc1494_fake_input_map,
-            &OC1494_PREV_INPUT_MAP,
-        );
-        check(
-            ee::s02::f_0017fdf0__generated,
-            cfe_input_get_state,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0017_fdf0, 1);
-                c.bus.write32(OC1494_INPUT_GATE, OC1494_MAGIC);
-                c.hooks.jump_out = oc1494_jump_out;
-                // The game's switch jump table (0x45d530) is data the generated body
-                // reads; the test RAM does not hold it, so install the real labels.
-                for (i, label) in [
-                    0x0017_fe2c_u32,
-                    0x0017_fe34,
-                    0x0017_fe3c,
-                    0x0017_fe44,
-                    0x0017_fe4c,
-                    0x0017_fe54,
-                    0x0017_fe5c,
-                    0x0017_fe64,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    c.bus.write32(0x0045_d530 + 4 * i as u32, label);
-                }
-                // Keys -2..=9: negative, the eight table cases, and the default.
-                let key = (seed % 12) as i32 - 2;
-                let a1 = (r.next_u32() & !0xff) | (key as u8 as u32);
-                c.g[A1][0] = sx(a1);
-                // `this` (a0); its mpInput pointer is read by the tail.
-                c.g[A0][0] = sx(DATA + 0x400);
-                c.bus.write32(DATA + 0x400 + 0x18, DATA + 0x800);
-            },
-        );
-    }
 
     #[test]
     fn feui_input_direction_tail_73_matches() {

@@ -29,7 +29,6 @@ use ssx3_ee_rt::Cpu;
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0041_6ce0, strncpy, "strncpy"),
-    (0x003d_bca0, ustr_len, "UStr_Len"),
     (0x002c_2508, ustr_copy, "UStr_Copy"),
     (0x0037_1d10, dma_to_scratchpad, "Dma_ToScratchpad"),
     (0x0037_1dd8, dma_from_scratchpad, "Dma_FromScratchpad"),
@@ -37,45 +36,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 // ---------------------------------------------------------------------------
 // UTF-16 strings.
-
-/// `UStr_Len(s)` (0x3dbca0): the number of UTF-16 units before the
-/// terminator.
-///
-/// Leaves a0 at the terminator and the length in v0 and v1.
-pub fn ustr_len(c: &mut Cpu) {
-    const HEAD: u32 = 0x003d_bcb0;
-    c.cycles += 3;
-    let mut ch = c.lhu(r32(c, A0));
-    c.g[V0][0] = ch;
-    c.g[V1][0] = 0;
-    if ch != 0 {
-        c.cycles += 1;
-        let mut p = r32(c, A0);
-        let mut len = 0u32;
-        loop {
-            c.cycles += 7;
-            p = p.wrapping_add(2);
-            ch = c.lhu(p);
-            len = len.wrapping_add(1);
-            if ch == 0 {
-                break;
-            }
-            if event_due(c) {
-                set_word(c, A0, p);
-                c.g[V0][0] = ch;
-                set_word(c, V1, len);
-                deliver_event_here(c, HEAD);
-                p = r32(c, A0);
-                len = r32(c, V1);
-            }
-        }
-        set_word(c, A0, p);
-        set_word(c, V1, len);
-    }
-    c.cycles += 2;
-    c.g[V0][0] = c.g[V1][0];
-    ret(c);
-}
 
 /// `UStr_Copy(dst, src)` (0x2c2508): copies the UTF-16 string at `src`,
 /// terminator included, and returns `dst`.
@@ -985,23 +945,9 @@ mod tests {
     }
 
     driven!(gen_ustr_len, ssx3_ee::s14::f_003dbca0__generated);
-    driven!(hand_ustr_len, ustr_len);
+
     driven!(gen_ustr_copy, ssx3_ee::s08::f_002c2508__generated);
     driven!(hand_ustr_copy, ustr_copy);
-
-    #[test]
-    fn ustr_len_matches() {
-        check_events(gen_ustr_len, hand_ustr_len, 300, &|c, seed| {
-            let mut r = Rng(0x7573_6c65_6e ^ (seed as u64) << 20);
-            scramble(c, &mut r);
-            fill(c, &mut r, DATA, 0x2000);
-            let at = DATA + 2 * (r.next_u32() % 64);
-            let len = pick_len(&mut r) % 3000;
-            put_ustr(c, &mut r, at, len);
-            c.g[A0][0] = sx(at);
-            schedule(c, &mut r, seed, 0x003d_bca0)
-        });
-    }
 
     #[test]
     fn ustr_copy_matches() {

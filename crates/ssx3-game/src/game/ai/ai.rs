@@ -6,9 +6,7 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
 use crate::call::Callee;
-use crate::call::Flow;
 use crate::call::Frame;
-use crate::call::VSlot;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
@@ -112,38 +110,6 @@ pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // The "tail-call virtual slot 2 of an interface object" shape.
-
-/// `vt = *(VTable**)obj; vt[2].fn((char*)obj + vt[2].delta, self, tag)` — the
-/// shared body of the twenty interface forwarders below. `obj` is the second
-/// argument (`a1`), which the compiler keeps in `a2` (or `a3` when it also has
-/// to materialize the extra constant argument in `a2`); `self` (the first
-/// argument) becomes the method's second argument.
-pub(crate) fn virtual_call_slot(c: &mut Cpu, ret: u32, tag: Option<u32>) -> Flow {
-    c.cycles += if tag.is_some() { 13 } else { 12 };
-    let frame = Frame::open(c, 0x10);
-    let obj;
-    if let Some(k) = tag {
-        c.g[A3][0] = c.g[A1][0];
-        obj = c.g[A3][0];
-        frame.save_ra(c, 0);
-        c.g[A1][0] = c.g[A0][0];
-        c.g[A2][0] = sx(k);
-    } else {
-        c.g[A2][0] = c.g[A1][0];
-        obj = c.g[A2][0];
-        frame.save_ra(c, 0);
-        c.g[A1][0] = c.g[A0][0];
-    }
-    c.g[V1][0] = Addr(obj as u32).lw(c);
-    let slot = VSlot::read(c, c.g[V1][0], 0x10);
-    c.g[A0][0] = slot.delta;
-    c.g[V0][0] = slot.func;
-    c.g[A0][0] = slot.this(obj);
-    call_ptr(c, slot.func as u32, ret)?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 /// Uber-grind phase, animation table and pose-slew fields.
 mod uber_input {}
@@ -5333,19 +5299,6 @@ pub(crate) mod tests {
     pub(crate) fn be_library(c: &mut Cpu) {
         c.bus
             .write32(GAME_GP.wrapping_sub(0x1f04), DATA + 0x30_0000);
-    }
-
-    /// The shared interface-forwarder fixture: `a1` is an object whose first
-    /// word is a vtable built by [`fakes::vtable`] (slot 0x10 -> a `call_ptr`
-    /// target in empty RAM, so it lands in the fake hook), `a0` the receiver.
-    pub(crate) fn virtual_setup(c: &mut Cpu, seed: u32, salt: u64, slot: u32) {
-        let mut r = machine(c, seed, salt, 2);
-        be_library(c);
-        let obj = DATA + 0x800;
-        c.g[A0][0] = sx(DATA + 0x400);
-        c.g[A1][0] = sx(obj);
-        let vt = fakes::vtable(c, &mut r, &[slot]);
-        c.bus.write32(obj, vt);
     }
 
     // -----------------------------------------------------------------------

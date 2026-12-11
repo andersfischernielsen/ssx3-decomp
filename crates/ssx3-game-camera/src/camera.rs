@@ -38,6 +38,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_base::tick;
 
+pub mod preview;
+
 type R<T> = Result<T, Unwound>;
 
 const NO_ARGS: [u32; 0] = [];
@@ -2967,33 +2969,15 @@ fn build_view_matrix(c: &mut Cpu, this: u32) {
 /// orientation (`GetView`) as the camera's (`+0x20`, `+0x30`); then the camera's view matrix is
 /// built from them ([`build_view_matrix`]) and the algorithm destroyed (flag 2).
 ///
-/// The algorithm lives in a 0x450-byte frame at the old offset (at `+0x0`, `GetView`'s output
-/// at `+0x390`).
+/// The legacy algorithm/view ABI object is isolated in [`preview`]'s bridge; native
+/// callers pass the two input vectors as Rust values.
 pub fn game_camera_snap_to_default_chase_view(
     c: &mut Cpu,
     this: u32,
     position: u32,
     look: u32,
 ) -> R<()> {
-    framed(c, 0x450, |c, buf| {
-        gcall(c, DEFAULT3_CTOR, [buf])?;
-        let look_q = rdq(c, look);
-        let position_q = rdq(c, position);
-        wrq(c, buf + 0x20, look_q);
-        wrq(c, buf + 0x40, position_q);
-        wrf(c, buf + 0x4c, FpuF32::ONE);
-        wrf(c, buf + 0x2c, FpuF32::ONE);
-        gcall(c, COMPUTE_ANGLES, [buf, 1])?;
-        gcall(c, BUILD_OUTPUT_VIEW, [buf])?;
-        gcall(c, GET_VIEW, [buf + 0x390, buf])?;
-        let p = rdq(c, buf + 0x390);
-        let q = rdq(c, buf + 0x3a0);
-        wrq(c, this + 0x20, p);
-        wrq(c, this + 0x30, q);
-        build_view_matrix(c, this);
-        gcall(c, DEFAULT3_DTOR, [buf, 2])?;
-        Ok(())
-    })
+    preview::from_addresses(c, this, position, look)
 }
 
 // --- The heading filter, the shake and the rider reset. ----------------------------------------
@@ -5862,6 +5846,8 @@ mod tests {
     const K_ANS_FOUND: u32 = DATA + 0x7d80;
     const K_ANS_CLEAR: u32 = DATA + 0x7d84;
     const K_ANS_CAM: u32 = DATA + 0x7d88;
+    const SNAP_MUTATE_INPUTS: u32 = DATA + 0x3f06c;
+    const SNAP_MUTATION_MAGIC: u32 = 0x6e12_0010;
     const K_HOLDER: u32 = DATA + 0x7d90;
 
     /// The four lanes of the quad at `a` as FPU floats, and back.
@@ -5895,7 +5881,13 @@ mod tests {
             let a0 = c.g[A0][0] as u32;
             answer(c, a0)
         };
-        fake_d_default3_ctor s02 OVERRIDE_00176D68 f_00176d68__generated |c| answer(c, 0);
+        fake_d_default3_ctor s02 OVERRIDE_00176D68 f_00176d68__generated |c| {
+            if c.bus.read32(SNAP_MUTATE_INPUTS) == SNAP_MUTATION_MAGIC {
+                put_vec(c, K_POS, [10.0f32.to_bits(), (-5.0f32).to_bits(), 20.0f32.to_bits(), 0]);
+                put_vec(c, K_LOOK, [1.0f32.to_bits(), 4.0f32.to_bits(), (-3.0f32).to_bits(), 0]);
+            }
+            answer(c, 0)
+        };
         fake_d_alloc s10 OVERRIDE_00317D70 f_00317d70__generated |c| {
             let n = c.bus.read32(K_ALLOC_N);
             c.bus.write32(K_ALLOC_N, n + 1);
@@ -6336,24 +6328,51 @@ mod tests {
     }
 
     /// The throwaway algorithm gets the two quads (their w lanes forced to 1), the fake output
-    /// view comes back through `GetView`, and the matrix is built from it.
+    /// view depends on those quads, and the matrix is built from it. Pointer inputs remain
+    /// live across construction; value inputs require no guest vector buffer.
+    fn snap_values_a(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let camera = arg(c, 0);
+        let position = arg(c, 1);
+        let look = arg(c, 2);
+        let look = rdq(c, look);
+        let position = rdq(c, position);
+        let result = preview::snap_to_default_chase_view(c, camera, position, look);
+        done_void(c, ra, result);
+    }
+
     #[test]
     fn game_camera_snap_to_default_chase_view_boundary() {
-        run(
-            ssx3_ee::s01::f_0015e050__generated,
+        for (case, typed) in [
+            a_game_camera_snap_to_default_chase_view as GuestFn,
+            snap_values_a,
             a_game_camera_snap_to_default_chase_view,
-            0x0015_e050,
-            SEEDS,
-            &|c, r, _| {
-                arm4(c);
-                fill(c, r, K_THIS, 0x100 / 4);
-                k4_view_matrix_fixture(c, r);
-                k4_q(c, r, K_POS);
-                k4_q(c, r, K_LOOK);
-                c.f[13] = rf(r);
-                args(c, &[K_THIS, K_POS, K_LOOK]);
-            },
-        );
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            run(
+                ssx3_ee::s01::f_0015e050__generated,
+                typed,
+                0x0015_e050,
+                SEEDS,
+                &|c, r, seed| {
+                    arm4(c);
+                    fill(c, r, K_THIS, 0x100 / 4);
+                    k4_view_matrix_fixture(c, r);
+                    k4_q(c, r, K_POS);
+                    k4_q(c, r, K_LOOK);
+                    put32(
+                        c,
+                        SNAP_MUTATE_INPUTS,
+                        if case == 2 { SNAP_MUTATION_MAGIC } else { 0 },
+                    );
+                    c.f[13] = rf(r);
+                    let position = if seed % 3 == 0 { K_LOOK } else { K_POS };
+                    args(c, &[K_THIS, position, K_LOOK]);
+                },
+            );
+        }
     }
 
     // --- The heading filter. -------------------------------------------------------------------------
