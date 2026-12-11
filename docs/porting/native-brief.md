@@ -393,3 +393,23 @@ kernel services the function no longer uses, and anything uncertain.
   to individual boundary tests, keep unsupported entries uninstalled, and record
   their exact frontier. Passing faked boundaries or preserving a prefix does not
   prove that an upstream omitted lane is unused.
+- **Seed GP before populating GP-relative fixture caches.** A cache written with
+  `gp=0` can miss the real singleton slot and unexpectedly enter allocation/file
+  loading until a request pool is exhausted. Assert the intended cache address;
+  fix the fixture rather than weakening its execution budget or fake contracts.
+- **Project proved-ignored log fields, never repair the execution.** Keep each
+  side's own live returning registers, and journal genuine downstream consumers.
+  A scoped comparison projection cannot justify copying the oracle's registers,
+  restoring an incoming snapshot or normalizing an unknown virtual argument.
+- **Withdraw unbounded prototypes after the repair round.** Remove their exclusive
+  cores, adapters and failing tests, retain the installed old body and record the
+  exact mismatch/frontier. Preserve passing unrelated candidates. For a larger
+  batch, retain per-case logs and source/artifact provenance so corrections rerun
+  the affected units and dependents, not the entire already-passing suite.
+- **Qualify actual ABI changes, not merely unknown callees.** An unchanged legacy
+  address call that retains every original argument preparation and live return
+  value does not require the callee's separate owned-output replacement to be
+  installed. Conversely, removing an old argument-register temporary introduces
+  a real obligation even if the new bridge preserves a prefix; follow that
+  difference through the consumer and return continuation, without GPR mementos
+  or invented opaque inputs.

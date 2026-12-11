@@ -3151,11 +3151,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003a0000,
     };
 
-    pub const GAME_STATE_FINISH_CLEAR_FLAG40: Callee = Callee {
-        addr: 0x0024_4880,
-        f: ee::s06::f_00244880,
-    };
-
     pub const UI_OBJECT_DTOR: Callee = Callee {
         addr: 0x0039_fc48,
         f: ee::s13::f_0039fc48,

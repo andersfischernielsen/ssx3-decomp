@@ -50,11 +50,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cFEStateTrophyRoom_Init",
     ),
     (
-        0x001d_4660,
-        cfe_state_trophy_room_on_widget_notify,
-        "cFEStateTrophyRoom_OnWidgetNotify",
-    ),
-    (
         0x001d_4698,
         cfe_state_trophy_room_on_widget_action,
         "cFEStateTrophyRoom_OnWidgetAction",
@@ -90,11 +85,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cFEStateRewardsRoom_OnWidgetAction",
     ),
     (
-        0x001d_4f68,
-        cfe_state_rewards_room_on_widget_notify,
-        "cFEStateRewardsRoom_OnWidgetNotify",
-    ),
-    (
         0x001d_4f90,
         cfe_rewards_room_set_count_text,
         "cFEStateRewardsRoom_SetCountText",
@@ -126,11 +116,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x001d_5428,
         mem_card_state_base_dtor,
         "MemCardStateBase_dtor",
-    ),
-    (
-        0x001d_5460,
-        mem_card_state_base_on_widget_notify,
-        "MemCardStateBase_OnWidgetNotify",
     ),
     (
         0x001d_58b8,
@@ -700,12 +685,6 @@ pub(crate) fn handle_key_6_8_9(c: &mut Cpu) {
     c.cycles += 2;
     c.g[V0][0] = if accept { 0x100 } else { 0x101 };
     abi::ret(c);
-}
-
-/// `int cFEStateTrophyRoom_OnWidgetNotify(State*, void*, int key)`
-/// (0x001d4660).
-pub fn cfe_state_trophy_room_on_widget_notify(c: &mut Cpu) {
-    handle_key_6_8_9(c);
 }
 
 /// `cFEStateTrophyRoom_Init(cFEStateTrophyRoom* self)` (0x1d4368).
@@ -4534,7 +4513,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::run as run_2;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::tests::oc770_install_fakes;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::tests::oc784_install_fakes;
-    pub(crate) use crate::game::world::worldview::tests::SEEDS_5 as SEEDS_2;
+
     use ssx3_ee as ee;
 
     #[test]
@@ -4636,19 +4615,6 @@ pub(crate) mod tests {
                 c.bus.write32(widget + 8, vt);
                 c.g[A0][0] = this as u64;
                 c.g[A1][0] = widget as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn cfe_state_trophy_room_on_widget_notify_matches() {
-        check(
-            ssx3_ee::s04::f_001d4660__generated,
-            cfe_state_trophy_room_on_widget_notify,
-            SEEDS_2,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x1d4660, 0);
-                c.g[A2][0] = (seed % 13) as u64;
             },
         );
     }

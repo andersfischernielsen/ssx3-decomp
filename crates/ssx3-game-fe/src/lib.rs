@@ -17,11 +17,13 @@ use ssx3_ee_rt::funcs::GuestFn;
 pub mod all_in_one_fe;
 pub mod audio_lock_support;
 pub mod audio_update_support;
+pub mod backend_interface_support;
 pub mod feflowstate;
 pub mod fereal;
 pub mod fereal_custom;
 pub mod fereal_factory;
 pub mod festateaudiooptions;
+pub mod festatebigradio;
 pub mod festatebonusmaterial;
 pub mod festatecharequip;
 pub mod festatecharselect;
@@ -30,12 +32,17 @@ pub mod festatecredits;
 pub mod festatedebug;
 pub mod festatelegal;
 pub mod festateload;
+pub mod festateloadhint;
+pub mod festateloadscreen;
 pub mod festatelodge;
+pub mod festateprofile;
 pub mod festateriderbio;
 pub mod festateriderbiodetail;
+pub mod festateruleselect;
 pub mod festateselectmp;
 pub mod festatestore;
 pub mod festatetransition;
+pub mod festatetrophyroom;
 pub mod input_contract_support;
 pub mod input_tree_support;
 pub mod input_visitor_support;
@@ -58,6 +65,7 @@ pub mod messagecenter;
 pub mod module_boundaries;
 pub mod music_abi_closure;
 pub mod music_list_support;
+pub mod ovstateenterlodge;
 pub mod ovstatemission;
 pub mod ovstaterewardslist;
 pub mod ovstates;
@@ -82,11 +90,13 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         all_in_one_fe::TYPED,
         audio_lock_support::TYPED,
         audio_update_support::TYPED,
+        backend_interface_support::TYPED,
         feflowstate::TYPED,
         fereal::TYPED,
         fereal_custom::TYPED,
         fereal_factory::TYPED,
         festateaudiooptions::TYPED,
+        festatebigradio::TYPED,
         festatebonusmaterial::TYPED,
         festatecharequip::TYPED,
         festatecharselect::TYPED,
@@ -95,12 +105,17 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         festatedebug::TYPED,
         festatelegal::TYPED,
         festateload::TYPED,
+        festateloadhint::TYPED,
+        festateloadscreen::TYPED,
         festatelodge::TYPED,
+        festateprofile::TYPED,
         festateriderbio::TYPED,
         festateriderbiodetail::TYPED,
+        festateruleselect::TYPED,
         festateselectmp::TYPED,
         festatestore::TYPED,
         festatetransition::TYPED,
+        festatetrophyroom::TYPED,
         input_contract_support::TYPED,
         input_tree_support::TYPED,
         input_visitor_support::TYPED,
@@ -121,6 +136,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         module_boundaries::TYPED,
         music_abi_closure::TYPED,
         music_list_support::TYPED,
+        ovstateenterlodge::TYPED,
         ovstatemission::TYPED,
         ovstaterewardslist::TYPED,
         ovstates::TYPED,

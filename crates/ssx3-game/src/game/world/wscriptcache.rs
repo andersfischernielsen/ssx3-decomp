@@ -512,11 +512,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::wscript::wscriptman::callee::AV_PLAYER_INIT;
 
-    pub const BANK_MONITOR_DELETE_INSTANCE: Callee = Callee {
-        addr: 0x002a_d5f0,
-        f: ee::s08::f_002ad5f0,
-    };
-
     pub const BELIBRARY_GET_INSTANCE: Callee = Callee {
         addr: 0x0014_dc80,
         f: ee::s01::f_0014dc80,

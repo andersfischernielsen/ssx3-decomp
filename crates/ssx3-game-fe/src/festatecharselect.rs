@@ -904,12 +904,8 @@ void_adapter!(preview_a, update_rider_preview, [0]);
 #[cfg(feature = "ee-reference")]
 void_adapter!(activate_a, on_activate, [0, 1]);
 void_adapter!(cheat_created_a, cheat_on_widget_created, [0, 1]);
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 void_adapter!(cheat_action_a, cheat_on_widget_action, [0, 1, 2]);
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn widget_action_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
     let item = abi::arg64(c, 1);
@@ -933,8 +929,6 @@ fn cheat_notify_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn transition_in_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
     let active = abi::arg64(c, 1);
@@ -971,6 +965,21 @@ fn attributes_a(c: &mut Cpu) {
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0018_12a8,
+        transition_in_a,
+        "cFEStateCharSelect_TransitionIn",
+    ),
+    (
+        0x0018_17e8,
+        widget_action_a,
+        "cFEStateCharSelect_OnWidgetAction",
+    ),
+    (
+        0x0018_2690,
+        cheat_action_a,
+        "cFEStateCheatCharSelect_OnWidgetAction",
+    ),
     (
         0x0018_1450,
         handle_input_a,

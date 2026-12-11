@@ -99,18 +99,6 @@ pub(crate) mod callee {
         addr: 0x0014_f870,
         f: ee::s01::f_0014f870,
     };
-
-    /// `cFEStateProfileLoad_RefreshProfileList` (0x18f2b8).
-    pub const FE_REFRESH_PROFILE_LIST: Callee = Callee {
-        addr: 0x0018_f2b8,
-        f: ee::s02::f_0018f2b8,
-    };
-
-    /// `cFEStateProfileLoad_RefreshSlots` (0x18f9d8).
-    pub const FE_REFRESH_SLOTS: Callee = Callee {
-        addr: 0x0018_f9d8,
-        f: ee::s02::f_0018f9d8,
-    };
 }
 
 /// `gp`-relative globals used here.

@@ -5,9 +5,7 @@ use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
 use crate::festatecharsetup::Quaternion;
 use crate::preview_support::{self, PreviewTransform};
 use crate::ps2f::{FpuF32, VuF32};
-#[cfg(all(test, feature = "ee-reference"))]
-use ssx3_ee_rt::cpu::reg::GP;
-use ssx3_ee_rt::cpu::reg::{A0, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -761,7 +759,6 @@ adapter!(init_a, init, globals);
 adapter!(update_a, update, globals);
 adapter!(credits_dtor_a, credits_dtor, pair);
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn on_child_event_a(c: &mut Cpu) {
     let (this, child, message, ra) = (
         abi::arg64(c, 0),
@@ -777,7 +774,6 @@ fn on_child_event_a(c: &mut Cpu) {
 
 adapter!(on_widget_created_a, on_widget_created, pair);
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn on_widget_action_a(c: &mut Cpu) {
     let (this, widget, message, globals, ra) = (
         abi::arg64(c, 0),
@@ -823,6 +819,16 @@ fn credits_ctor_a(c: &mut Cpu) {
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0018_4f40,
+        on_child_event_a,
+        "cFEStateUberTrick_OnChildEvent",
+    ),
+    (
+        0x0018_5268,
+        on_widget_action_a,
+        "cFEStateUberTrick_OnWidgetAction",
+    ),
     (
         0x0018_4780,
         show_buy_buttons_a,

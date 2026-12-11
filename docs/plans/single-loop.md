@@ -78,6 +78,7 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 | FE foundations (n11) | First front-end chunk in `ssx3-game-fe`: 104 new entries (92 FE, 12 inspected UI/render/FX/hash helpers), covering screen and state lifecycle, event and multiplayer selection, circuits, transitions, bonus material, the custom-state factory/dispatcher and rider previews. Deleted all 104 replaced old bodies and 18 dead production helpers. Four existing EA-file query wrappers now consume Rust-owned optional results, preserving alias-sensitive compatibility stores; the producer/platform ABI buffers remain follow-up work. Pruning now recognizes production bodies and callbacks after inline test modules. | ✅ 104 strict FE boundaries, 120 strict EA-file boundaries, 1984 retained root/coverage tests and 17 pruning-tool tests pass. All 258 omitted-register pairs are closed (224 scanner `no`, 34 manual proofs). Production binaries and default test compilation are warning-free; formatting and the production generated-code check pass. Nine events, eight scenarios, the 6000-frame replay and the saved-profile 120 Hz menu replay (17,900 frames, over 9000 in Snow Jam) pass with advancing updates and no stall/crash. All cards are copies. Gate re-baselined: 239 bytes differ from `ds1-n11-before.bin`. No kernel service changed; no syscall-count reduction is claimed. |
 | FE states (n12) | 178 new entries (93 FE, 85 inspected helpers; 282 cumulative entries in `ssx3-game-fe`): audio options, character setup, debug keyboard, rider biography/detail, rewards and the bounded credits lifecycle; profile, preview, popup, music and UI/text caller chains. Names, UTF16 strings, vectors, preview values and layout rectangles are Rust values. Group input uses an iterative Rust cursor stack, with an on-demand pointer ABI bridge only for unknown extensions. Deleted 174 replaced old bodies and 39 dead production helpers; four bodies remain conservatively rooted. | ✅ 287 strict FE tests and 1855 retained-unit/coverage/layout tests pass. All 523 omitted-register pairs are closed (444 scanner `no`, 79 manual proofs). Final reference/default test compilation and production binaries are warning-free; formatting and the production generated-code check pass. Nine events, eight scenarios, the 6000-frame replay and the saved-profile 120 Hz menu replay (17,900 frames, over 9000 in Snow Jam) pass with advancing updates and no stall/crash. All cards are copies. Gate re-baselined: 3226 bytes differ from `ds1-n12-before.bin`. Three private-vector initialization paths remain old/open below. No kernel service changed; no syscall-count reduction is claimed. |
 | FE menus (n13) | 143 new entries (93 FE, 50 inspected helpers; 425 cumulative FE-crate entries): the bounded autosave-popup, menu/overlay/lodge/store/character-selection support and audio/input/asset chains. Movie options, archive-mount results and stream/request status have owned result APIs. All 143 replaced old bodies are deleted, with dead helpers, constants and fixtures. Unsupported caller/proof dependencies remain uninstalled, not normalized away. | ✅ 500 strict FE tests, 251 strict provider tests and 3541 retained-root/coverage/layout tests pass. All 168 installed-boundary argument pairs are qualified (131 scanner `no`, 37 manual proofs); broader inherited debt and 76 uninstalled assignments are recorded below. Final reference/default test compilation and production binaries are warning-free; formatting and the production generated-code check pass. Nine events, eight scenarios and the 6000-frame replay pass before pruning; the final rebuilt binary passes the 17,900-frame saved-profile 120 Hz menu replay, over 9000 frames in Snow Jam, without a stall/crash. All cards are copies. Gate re-baselined: 2598 bytes differ from `ds1-n13-before.bin`. No kernel service changed; no syscall-count reduction is claimed. |
+| FE backend/load states (n14) | A larger 198-assignment batch installs 132 entries (125 FE and seven backend query/getter entries; 557 cumulative FE-crate entries): concrete backend queries, bounded load/game/profile/rule/lodge states and 19 previously held menu callers. Clear-color input is a Rust value. Deleted 128 replaced old bodies, 23 dead production helpers and dead fixture/import chains; four bodies remain rooted by direct callers. | Complete: 676 strict FE boundaries and 1231 retained-root/cleanup tests pass; all 158 installed-boundary argument pairs are qualified (117 scanner `no`, 41 manual proofs). Final reference/default test compilation and production binaries are warning-free; formatting and the production generated-code check pass. Nine events, eight scenarios, the 6000-frame replay and the final 17,900-frame saved-profile 120 Hz menu replay pass after pruning, with advancing updates and no stall/crash. Gate re-baselined: 217 bytes differ from `ds1-n14-before.bin`. Six unsupported prototypes were withdrawn after one repair round; 85 assignments remain uninstalled and the cumulative held ledger has 141 unique entries. No kernel service changed; no syscall-count reduction is claimed. |
 
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
@@ -148,7 +149,8 @@ proofs and four `READ` manual proofs. The 37 manual decisions and their exact
 boundary contexts are preserved in `docs/porting/fe-menu-args.tsv`; this does not
 close every pair from the broader 500-test suite or its held prototypes.
 
-`docs/porting/fe-held.tsv` records all 76 assigned-but-uninstalled n13 addresses.
+The n13 batch left 76 assigned-but-uninstalled addresses; the current cumulative
+ledger is `docs/porting/fe-held.tsv`.
 The historical 198-entry candidate snapshot accounts for 55 of them; the rest
 include earlier holds, pending audits and unchanged old frontiers. Passing
 prototypes retain their tests, but exclusive adapters are reference-test-only.
@@ -170,6 +172,33 @@ exit 0, `halted: None`, with advancing updates and no stall. Screenshots at
 00:04/00:37/01:19 and course progress 2%/14%/28%. The source card remains at
 SHA-256 `3fe419535718291b26b3d1f8190abfa62e9f554ec936b2aaa75d7722df43217f`.
 
+The n14 argument audit is scoped to its 132 installed boundaries, not all 676
+passing FE tests: 158 unique pairs, including 37 scanner-unknown and four `READ`
+manual decisions in `docs/porting/fe-backend-args.tsv`. The concrete backend
+queries never consume incoming a2/a3, but cached/default returns may preserve
+them. Each promoted caller therefore has its own continuation proof; there is
+no blanket caller-saved kill or substituted-vtable certificate. The 26 inherited
+n12 pairs still require their remaining caller contexts to be requalified.
+
+Of the 198 new assignments, 113 qualify, 63 passing prototypes remain held and
+22 keep their original bodies without a replacement prototype. Separately, 19
+earlier held callers now qualify. The current held ledger has 141 unique
+addresses: 57 retained earlier holds plus 85 batch holds, with overlay shutdown
+appearing in both. The six withdrawn prototypes cover loadscreen load/unload,
+finish/prerace updates and two memory-card load handlers; their exact argument
+frontiers remain recorded rather than hidden by broader test normalization.
+
+The n14 replay baseline keeps the passing n13 dump as `ds1-n14-before.bin`.
+Its 32 MiB successor is
+`f7ad698110c944a19f3828268d30cbaf13ea06f06559623eab2fdf117f110fc6`;
+217 bytes differ intentionally. All runtime checks use the final pruned binary,
+SHA-256 `238cc0f65438fad95ec39281a3294810c4c49ea44d143882783ea870a8591e8e`.
+The 120 Hz saved-profile menu replay finishes 17,900 frames (last sample 17,880,
+17,775 updates), exit 0, `halted: None`, with no stall or crash. Screenshots at
+7000/8000/12000/17000 show the Snow Jam event card, then race clock
+00:04/00:37/01:19 and course progress 2%/14%/28%. All cards are copies; the
+original profile remains at its n13 SHA-256 above.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -177,8 +206,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after the n13 menus):
-fe 2235, sound 846, dirtysock 789, object 669, be 525, main 510, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n14):
+fe 2110, sound 846, dirtysock 789, object 669, be 519, main 510, render 468, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,

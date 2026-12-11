@@ -174,13 +174,16 @@ pub fn c_voip_man_destroy(c: &mut Cpu) -> Flow {
 }
 
 pub fn ps2_graphics_man_set_clear_color(c: &mut Cpu, graphics: u32, color: u32) {
-    let component = |c: &mut Cpu, offset| {
-        let value = FpuF32(c.lw(color.wrapping_add(offset)) as u32) * FpuF32(255.0f32.to_bits());
+    let color = [0, 4, 8].map(|offset| FpuF32(c.lw(color.wrapping_add(offset)) as u32));
+    ps2_graphics_man_set_clear_color_value(c, graphics, color);
+}
+
+pub fn ps2_graphics_man_set_clear_color_value(c: &mut Cpu, graphics: u32, color: [FpuF32; 3]) {
+    let component = |value: FpuF32| {
+        let value = value * FpuF32(255.0f32.to_bits());
         ssx3_game_sys::softfp::fixunssfsi(value.0)
     };
-    let red = component(c, 0);
-    let green = component(c, 4);
-    let blue = component(c, 8);
+    let [red, green, blue] = color.map(component);
     c.sw(
         graphics.wrapping_add(CLEAR_COLOR),
         u64::from(red | green.wrapping_shl(8) | blue.wrapping_shl(16)),
