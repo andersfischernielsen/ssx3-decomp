@@ -1784,11 +1784,6 @@ pub(crate) mod callee {
     // Same-shard direct calls (`jal`, emitted by the generator as the shard's
     // readable alias).
 
-    pub const FE_MODULE_RIDER_PREVIEW_CTOR: Callee = Callee {
-        addr: 0x0019_e3d0,
-        f: ee::s03::FEModule_RiderPreviewCtor,
-    };
-
     pub const FE_ASYNC_MANAGER_GET_STATE: Callee = Callee {
         addr: 0x001a_39c0,
         f: ee::s03::FEAsyncManager_GetState,

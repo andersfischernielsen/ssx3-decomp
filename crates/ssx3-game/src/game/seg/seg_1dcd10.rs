@@ -4,8 +4,6 @@
 use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Flow;
-use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 use crate::guest::Addr;
@@ -16,8 +14,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x002d_bd10, fx_loader_construct, "FXLoader_ctor"),
-    (0x002d_bee0, fx_loader_dtor, "cFXLoader__cFXLoader"),
     (
         0x002d_c168,
         desc_key4_sort_compare,
@@ -34,7 +30,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-    use crate::difftest::check_lohi;
+
     use crate::difftest::fakes;
     use crate::difftest::fakes::machine;
     use ssx3_ee as ee;
@@ -43,8 +39,7 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
     #[allow(unused_imports)]
     use crate::game::fe::ovstatereplay::tests::oc1499_install_fakes;
-    pub(crate) use crate::game::fe::ovstatereplay::tests::GATE_DELETE;
-    pub(crate) use crate::game::fe::ovstatereplay::tests::MAGIC;
+
     pub(crate) use crate::game::render::graphicsman::tests::oc1483_common;
     pub(crate) use crate::game::render::graphicsman::tests::oc1483_fog_setup;
     pub(crate) use crate::game::render::graphicsman::tests::oc1483_w;
@@ -59,7 +54,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::render::particle::tests::oc1483_v86_setup;
 
     use std::ptr::addr_of_mut;
-    use std::sync::atomic::AtomicUsize;
 
     pub(crate) const OC1483_THIS: u32 = DATA + 0x9_0000;
 
@@ -188,137 +182,8 @@ pub(crate) mod tests {
         assert!(totals.len() >= 6, "only {} distinct paths", totals.len());
     }
 
-    #[test]
-    fn fx_loader_dtor_matches() {
-        oc1499_install_fakes();
-        check(
-            ee::s09::f_002dbee0__generated,
-            fx_loader_dtor,
-            200,
-            &|c: &mut Cpu, seed: u32| {
-                let mut r = fakes::machine(c, seed, 0x2d_bee0, 0);
-                c.bus.write32(GATE_DELETE, MAGIC);
-                let grman = DATA + 0x3000;
-                c.bus.write32(GAME_GP.wrapping_add(0x2a90), grman);
-                // The texture manager at +0x10d8: this-delta at +0x190, method
-                // at +0x194 (a miss-hook fake at FAKE).
-                let texman = DATA + 0x4000;
-                c.bus.write16(texman + 0x190, r.next_u32() as u16);
-                c.bus.write32(texman + 0x194, fakes::FAKE);
-                c.bus.write32(grman + 0x10d8, texman);
-                // The 81 texture slots: about half empty (-1).
-                for i in 0..81u32 {
-                    let v = if r.next_u32() % 2 == 0 {
-                        u32::MAX
-                    } else {
-                        r.next_u32() % 1000
-                    };
-                    c.bus.write32(grman + 0xf50 + 4 * i, v);
-                }
-                c.g[A0][0] = (DATA + 0x6000) as u64;
-                // Bit 0 of flags: the object is deleted on half of the seeds.
-                c.g[A1][0] = (r.next_u32() as u64 & !1) | (seed % 2) as u64;
-            },
-        );
-    }
-
     /// Gate words and the magic that opens them (unique fixture addresses).
     pub(crate) const OC1574_MAGIC: u32 = 0x1574_0001;
-
-    pub(crate) const OC1574_FILE_CTRL: u32 = DATA + 0x20_1008;
-
-    pub(crate) const OC1574_SHAPE_CTRL: u32 = DATA + 0x20_100c;
-
-    pub(crate) const OC1574_FREE_CTRL: u32 = DATA + 0x20_1010;
-
-    pub(crate) const OC1574_SHAPE_SALT: u32 = DATA + 0x20_1014;
-
-    pub(crate) static OC1574_PREV_FILE: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1574_PREV_SHAPE: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1574_PREV_FREE: AtomicUsize = AtomicUsize::new(0);
-
-    /// `FILE_load`: a logged call returning a handle while its gate is on.
-    pub(crate) fn oc1574_fake_file(c: &mut Cpu) {
-        if c.bus.read32(OC1574_FILE_CTRL) != OC1574_MAGIC {
-            return fakes::fall_back(c, &OC1574_PREV_FILE, ee::s14::f_003e18c8__generated);
-        }
-        fakes::fake_call(c, FXLOADER_FILE_LOAD);
-    }
-
-    /// `SHAPE_locatez`: found or not found, by a hash of the entry and a salt
-    /// per seed, so both arms of the search run.
-    pub(crate) fn oc1574_fake_shape(c: &mut Cpu) {
-        if c.bus.read32(OC1574_SHAPE_CTRL) != OC1574_MAGIC {
-            return fakes::fall_back(c, &OC1574_PREV_SHAPE, ee::s13::f_003b3900__generated);
-        }
-        let entry = c.g[A1][0] as u32;
-        let salt = c.bus.read32(OC1574_SHAPE_SALT) as u64;
-        let found = fakes::mix(entry as u64 ^ salt) % 3 != 0;
-        fakes::fake_call(c, FXLOADER_SHAPE_LOCATEZ);
-        c.g[V0][0] = if found {
-            sx(DATA + 0x20_2000 + (entry & 0xfff))
-        } else {
-            0
-        };
-    }
-
-    /// `MEM_free`: a logged call while its gate is on.
-    pub(crate) fn oc1574_fake_free(c: &mut Cpu) {
-        if c.bus.read32(OC1574_FREE_CTRL) != OC1574_MAGIC {
-            return fakes::fall_back(c, &OC1574_PREV_FREE, ee::s06::f_002523a8__generated);
-        }
-        fakes::fake_call(c, FXLOADER_MEM_FREE);
-    }
-
-    pub(crate) fn oc1574_hook_fx() {
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E18C8),
-            oc1574_fake_file,
-            &OC1574_PREV_FILE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B3900),
-            oc1574_fake_shape,
-            &OC1574_PREV_SHAPE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s06::OVERRIDE_002523A8),
-            oc1574_fake_free,
-            &OC1574_PREV_FREE,
-        );
-    }
-
-    /// The constructor's fixture: the texture manager pointer sits at gp+0x2a90
-    /// (`D_BD10`), the manager holds the this-delta at +0x170 and the fake
-    /// `AddTexture` at +0x174. Every seed picks `particles_only` (`a1`) and its
-    /// own search outcomes.
-    #[test]
-    fn fx_loader_construct_matches() {
-        oc1574_hook_fx();
-        check_lohi(
-            ee::s09::f_002dbd10__generated,
-            fx_loader_construct,
-            200,
-            &|c, seed| {
-                machine(c, seed, 0x2dbd, 0);
-                c.bus.write32(OC1574_FILE_CTRL, OC1574_MAGIC);
-                c.bus.write32(OC1574_SHAPE_CTRL, OC1574_MAGIC);
-                c.bus.write32(OC1574_FREE_CTRL, OC1574_MAGIC);
-                c.bus
-                    .write32(OC1574_SHAPE_SALT, seed.wrapping_mul(0x9e37_79b9));
-                let (grman, mgr) = (DATA + 0x30_000, DATA + 0x32_000);
-                c.bus.write32(GAME_GP + 0x2a90, grman);
-                c.bus.write32(grman + 0x10d8, mgr);
-                c.bus.write16(mgr + 0x170, ((seed % 4) * 0x10) as u16);
-                c.bus.write32(mgr + 0x174, fakes::FAKE + 0x10);
-                c.g[A0][0] = (DATA + 0x30_800) as u64;
-                c.g[A1][0] = (seed % 2) as u64;
-                c.pc = 0x002d_bd10;
-            },
-        );
-    }
 
     #[test]
     fn desc_key4_sort_compare_matches() {
@@ -679,308 +544,6 @@ pub fn c_ps2_fog_particle_man_draw_particles(c: &mut Cpu) {
         c.pc = t;
         return Ok(());
     });
-}
-
-/// `FXLoader` destructor (0x002dbee0, `cFXLoader__cFXLoader`): releases the 81
-/// texture handles in the graphics manager's slot array (+0xf50, -1 = empty):
-/// each live handle is removed through the texture manager (the sub-object at
-/// +0x10d8: this-delta at +0x190, method at +0x194) and its slot reset to -1.
-/// With bit 0 of `flags` set it then frees the object (`operator delete`).
-pub fn fx_loader_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S1, 0x50);
-        c.g[S1][0] = Addr((c.g[GP][0] as u32).wrapping_add(0x2a90)).lw(c);
-        frame.save(c, S0, 0x60);
-        frame.save(c, S2, 0x40);
-        c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(0xf50));
-        frame.save(c, S3, 0x30);
-        c.g[S2][0] = 0x50;
-        frame.save(c, S4, 0x20);
-        c.g[S3][0] = u64::MAX;
-        frame.save(c, S5, 0x10);
-        c.g[S4][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[S5][0] = c.g[A0][0];
-        loop {
-            c.cycles += 3;
-            c.g[A1][0] = Addr(c.g[S0][0] as u32).lw(c);
-            if c.g[A1][0] == c.g[S3][0] {
-                c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_sub(1));
-            } else {
-                c.cycles += 7;
-                c.g[V0][0] = Addr((c.g[S1][0] as u32).wrapping_add(0x10d8)).lw(c);
-                c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x190)).lh(c);
-                c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x194)).lw(c);
-                let method = c.g[V1][0] as u32;
-                c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, method, 0x002d_bf38)?;
-                let empty = c.g[S3][0];
-                Addr(c.g[S0][0] as u32).sw(c, empty);
-                c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_sub(1));
-            }
-            c.cycles += 2;
-            let more = (c.g[S2][0] as i64) >= 0;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(4));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002d_bf18);
-            }
-        }
-        c.cycles += 3;
-        c.g[V0][0] = c.g[S4][0] & 1;
-        let keep = c.g[V0][0] == 0;
-        frame.restore(c, S0, 0x60);
-        if !keep {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[S5][0];
-            call_ptr(c, 0x0031_7e50, 0x002d_bf5c)?;
-            frame.restore(c, S0, 0x60);
-        }
-        c.cycles += 8;
-        frame.restore(c, S1, 0x50);
-        frame.restore(c, S2, 0x40);
-        frame.restore(c, S3, 0x30);
-        frame.restore(c, S4, 0x20);
-        frame.restore(c, S5, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// Texture files the constructor loads (`FILE_load(name, 0x100)`).
-pub(crate) const FXLOADER_FILE_LOAD: u32 = 0x003e_18c8;
-
-/// `SHAPE_locatez(file, entry)`: the effect shape of an entry in a file.
-pub(crate) const FXLOADER_SHAPE_LOCATEZ: u32 = 0x003b_3900;
-
-/// `MEM_free(file)`.
-pub(crate) const FXLOADER_MEM_FREE: u32 = 0x0025_23a8;
-
-/// `cFXLoader::cFXLoader(this, particles_only)` (0x2dbd10): loads the particle
-/// texture file (and the effects file unless `particles_only`), binds each of
-/// the 81 effect shapes to a texture id in the texture manager, frees the
-/// files and fills the ten effect texture slots. Returns `this`.
-pub fn fx_loader_construct(c: &mut Cpu) {
-    guest(c, fxloader_body);
-}
-
-pub(crate) fn fxloader_body(c: &mut Cpu) -> Flow {
-    c.cycles += 17;
-    let frame = Frame::open(c, 0xc0);
-    c.g[V0][0] = 0x1;
-    frame.save(c, S4, 0x70);
-    frame.save(c, S0, 0xb0);
-    c.g[S4][0] = 0x2;
-    frame.save(c, S1, 0xa0);
-    if c.g[A1][0] != 0 {
-        c.g[S4][0] = c.g[V0][0];
-    }
-    frame.save(c, S2, 0x90);
-    c.g[S0][0] = 0;
-    frame.save(c, S3, 0x80);
-    frame.save(c, S5, 0x60);
-    frame.save(c, S6, 0x50);
-    frame.save(c, S7, 0x40);
-    frame.save(c, FP, 0x30);
-    frame.save_ra(c, 0x20);
-    let this = c.g[A0][0];
-    Addr(frame.at(c, 0x10)).sw(c, this);
-
-    // Load the files: index 0 (particles) to sp+0, index 1 (effects) to sp+4.
-    if c.g[S4][0] != 0 {
-        c.cycles += 3;
-        c.g[S3][0] = 0x1;
-        c.g[S2][0] = 0x0048_0000;
-        c.g[S1][0] = 0x0048_0000;
-        loop {
-            c.cycles += 2;
-            // The arms share the `'b_2dbd94` tail (+1, next index) except the
-            // plain increment of the last arm, which skips it.
-            let mut shared_tail = true;
-            if c.g[S0][0] == 0 {
-                c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x7918));
-                c.cycles += 4;
-                c.g[A1][0] = 0x100;
-                call_ptr(c, FXLOADER_FILE_LOAD, 0x002d_bd80)?;
-                let handle = c.g[V0][0];
-                Addr(frame.at(c, 0)).sw(c, handle);
-            } else {
-                c.cycles += 2;
-                let second = c.g[S0][0] == c.g[S3][0];
-                c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x7938));
-                if second {
-                    c.cycles += 3;
-                    c.g[A1][0] = 0x100;
-                    call_ptr(c, FXLOADER_FILE_LOAD, 0x002d_bd90)?;
-                    let handle = c.g[V0][0];
-                    Addr(frame.at(c, 4)).sw(c, handle);
-                } else {
-                    c.cycles += 2;
-                    c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1));
-                    shared_tail = false;
-                }
-            }
-            if shared_tail {
-                c.cycles += 1;
-                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1));
-            }
-            c.cycles += 3;
-            c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[S4][0] as i64)) as u64;
-            if c.g[V0][0] == 0 {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002d_bd60);
-            }
-        }
-    }
-
-    // Bind the 81 effect shapes to texture ids in the texture manager.
-    c.cycles += 9;
-    c.g[V1][0] = Addr((c.g[GP][0] as u32).wrapping_add(0x2a90)).lw(c);
-    c.g[V0][0] = 0x0049_0000;
-    c.g[S5][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x6e50));
-    c.g[S1][0] = 0;
-    c.g[FP][0] = sx((c.g[V1][0] as u32).wrapping_add(0x10b0));
-    c.g[S6][0] = sx((c.g[V1][0] as u32).wrapping_add(0xf50));
-    c.g[S7][0] = 0xc;
-    c.g[A1][0] = 0;
-    loop {
-        c.cycles += 4;
-        c.g[S0][0] = 0;
-        c.g[S2][0] = sx((c.g[S1][0] as u32) << 2);
-        c.g[S3][0] = sx((c.g[S1][0] as u32).wrapping_add(0x1));
-        // Search the files for shape k (index i while i < n).
-        loop {
-            c.cycles += 3;
-            c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[S4][0] as i64)) as u64;
-            let none_left = c.g[V0][0] == 0;
-            c.mult(0, 2, 17, 23);
-            if none_left {
-                break;
-            }
-            c.cycles += 8;
-            c.g[V1][0] = sx((c.g[S0][0] as u32) << 2);
-            c.g[A1][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S5][0] as u32));
-            c.g[V0][0] = sx((c.g[SP][0] as u32).wrapping_add(c.g[V1][0] as u32));
-            c.g[A0][0] = Addr(c.g[V0][0] as u32).lw(c);
-            call_ptr(c, FXLOADER_SHAPE_LOCATEZ, 0x002d_bdf8)?;
-            c.g[A1][0] = c.g[V0][0];
-            if c.g[A1][0] == 0 {
-                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1));
-                if event_due(c) {
-                    deliver_event_here(c, 0x002d_bdd8);
-                }
-                continue;
-            }
-            break;
-        }
-        // The shape's texture id (-1 when it was not found).
-        c.cycles += 2;
-        let not_found = c.g[A1][0] == 0;
-        c.g[V0][0] = u64::MAX;
-        if !not_found {
-            c.cycles += 14;
-            c.mult(0, 6, 17, 23);
-            c.g[T3][0] = Addr((c.g[GP][0] as u32).wrapping_add(0x2a90)).lw(c);
-            c.g[V0][0] = 0x0049_0000;
-            c.g[T0][0] = 0x1;
-            c.g[V1][0] = Addr((c.g[T3][0] as u32).wrapping_add(0x10d8)).lw(c);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x6e48));
-            c.g[T1][0] = u64::MAX;
-            c.g[T2][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
-            c.g[A0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x170)).lh(c);
-            c.g[V0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x174)).lw(c);
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[S5][0] as u32));
-            c.g[A3][0] = Addr(c.g[T2][0] as u32).lw(c);
-            let target = c.g[V0][0] as u32;
-            c.g[A0][0] = sx((c.g[T3][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x002d_be44)?;
-        }
-        c.cycles += 6;
-        c.g[V1][0] = sx((c.g[S6][0] as u32).wrapping_add(c.g[S2][0] as u32));
-        c.g[S1][0] = c.g[S3][0];
-        let tex_id = c.g[V0][0];
-        Addr(c.g[V1][0] as u32).sw(c, tex_id);
-        c.g[V0][0] = ((c.g[S1][0] as i64) < 81) as u64;
-        let more = c.g[V0][0] != 0;
-        c.g[A1][0] = 0;
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x002d_bdc8);
-            }
-            continue;
-        }
-        break;
-    }
-
-    // Free the files.
-    c.cycles += 2;
-    let with_effects = c.g[S4][0] != 0;
-    c.g[A0][0] = c.g[FP][0];
-    if with_effects {
-        c.cycles += 3;
-        c.g[S1][0] = c.g[S4][0];
-        c.g[S0][0] = c.g[SP][0];
-        c.g[A0][0] = Addr(c.g[S0][0] as u32).lw(c);
-        loop {
-            c.cycles += 5;
-            c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_sub(0x1));
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4));
-            call_ptr(c, FXLOADER_MEM_FREE, 0x002d_be7c)?;
-            if c.g[S1][0] != 0 {
-                c.g[A0][0] = Addr(c.g[S0][0] as u32).lw(c);
-                if event_due(c) {
-                    deliver_event_here(c, 0x002d_be70);
-                }
-                continue;
-            }
-            c.cycles += 1;
-            c.g[A0][0] = c.g[FP][0];
-            break;
-        }
-    }
-
-    // Copy the ten effect texture slots (effect map 71..80) into dst[0..9].
-    c.cycles += 2;
-    c.g[V1][0] = sx((c.g[S6][0] as u32).wrapping_add(0x11c));
-    c.g[A1][0] = 0x9;
-    loop {
-        c.cycles += 7;
-        c.g[V0][0] = Addr(c.g[V1][0] as u32).lw(c);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x1));
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x4));
-        let slot = c.g[V0][0];
-        Addr(c.g[A0][0] as u32).sw(c, slot);
-        let more = (c.g[A1][0] as i64) >= 0;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x4));
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x002d_be90);
-            }
-            continue;
-        }
-        break;
-    }
-    c.cycles += 13;
-    c.g[V0][0] = Addr(frame.at(c, 0x10)).lw(c);
-    frame.restore(c, S0, 0xb0);
-    frame.restore(c, S1, 0xa0);
-    frame.restore(c, S2, 0x90);
-    frame.restore(c, S3, 0x80);
-    frame.restore(c, S4, 0x70);
-    frame.restore(c, S5, 0x60);
-    frame.restore(c, S6, 0x50);
-    frame.restore(c, S7, 0x40);
-    frame.restore(c, FP, 0x30);
-    frame.restore_ra(c, 0x20);
-    frame.close(c);
-    Ok(())
 }
 
 /// The comparator of the descending key sort (0x2dc168): compares the word at

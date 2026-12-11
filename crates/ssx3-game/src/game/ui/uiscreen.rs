@@ -22,7 +22,6 @@ pub(crate) use crate::game::camera::script::scriptcontroller::vslot as vslot_2;
 pub(crate) use crate::game::fe::debugfe::at;
 pub(crate) use crate::game::fe::debugfe::r32_2;
 pub(crate) use crate::game::fe::feasyncfile::at_2;
-pub(crate) use crate::game::fe::feasyncfile::at_5 as at_4;
 pub(crate) use crate::game::fe::feasyncfile::low_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_2;
@@ -34,9 +33,7 @@ pub(crate) use crate::game::fe::festatetrophyroom::sh_r;
 pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
 pub(crate) use crate::game::main::gamestate::vslot;
 pub(crate) use crate::game::object::instancenode::ui_vector_lw;
-pub(crate) use crate::game::scripter::ssxscriptengine::low;
 pub(crate) use crate::game::scripter::ssxscriptengine::p_2;
-pub(crate) use crate::game::scripter::ssxscriptengine::sw_at;
 pub(crate) use crate::game::sound::bankmonitor::p;
 pub(crate) use crate::game::sound::icepick::worldtriggermanager::forward;
 pub(crate) use crate::game::ui::uiengine::UI_LIST_FIRST;
@@ -120,9 +117,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cUIScroll_SetPartsVisible",
     ),
     (0x0039_dfb0, cui_slider_load, "cUISlider_Load"),
-    (0x0039_e2a0, ui_state_ctor, "UIState_ctor"),
     (0x0039_e318, ui_state_ctor_2, "UIState_ctor_2"),
-    (0x0039_e390, ui_state_dtor, "UIState_dtor"),
     (0x0039_e688, ui_state_v13, "UIState_v13"),
     (0x0039_e6b8, ui_state_render, "UIState_Render"),
     (0x0039_e758, ui_state_add_screen, "UIState_AddScreen"),
@@ -142,7 +137,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ui_screen_create_objects,
         "UIScreen_CreateObjects",
     ),
-    (0x0039_c870, ui_screen_start_thread, "UIScreen_StartThread"),
     (0x0039_c778, uiscreen_lookup_value, "UIScreen_LookupValue"),
     (0x0039_d758, ui_screen_handle_input, "UIScreen_HandleInput"),
     (0x0039_e288, ui_sound_base_ctor, "UISound_BaseCtor"),
@@ -206,7 +200,7 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_FIND_OBJECT_2 as UI_SCREEN_FIND_OBJECT;
 
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL as UI_LIST_NODE_IS_SENTINEL_2;
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::UI_LIST_CTOR_2 as UI_LIST_CTOR;
+
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::UI_LIST_DELETE_ALL;
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::UI_LIST_NODE_DTOR_BODY;
 
@@ -1565,43 +1559,6 @@ pub fn ui_object_set_anim(c: &mut Cpu) {
     })
 }
 
-/// `UIState_ctor` (0x39E2A0): the base constructor of every UI state object
-/// (list links, vtable, engine, id byte and the widget list at +0x24).
-pub fn ui_state_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 29;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 0x49_0000;
-        frame.save(c, S0, 0x20);
-        c.g[A2][0] = 0xf;
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = 0xffff_ffff_ffff_ffff;
-        c.sb(r32(c, S0).wrapping_add(0x14), c.g[S1][0]);
-        c.g[V1][0] = 0x218;
-        sw_at(c, S0, 0x4, c.g[S0][0]);
-        c.g[V0][0] = low(c, V0).wrapping_add(0x46c8);
-        sw_at(c, S0, 0, c.g[S0][0]);
-        c.g[A0][0] = low(c, S0).wrapping_add(0x24);
-        sw_at(c, S0, 0xc, 0);
-        sw_at(c, S0, 0x20, 0);
-        sw_at(c, S0, 0x10, c.g[A1][0]);
-        c.sb(r32(c, S0).wrapping_add(0x15), c.g[A2][0]);
-        c.sh(r32(c, S0).wrapping_add(0x1c), c.g[V1][0]);
-        sw_at(c, S0, 0x8, c.g[V0][0]);
-        callee::UI_LIST_CTOR.call(c, 0x0039_e2f4)?;
-        c.sb(r32(c, S0).wrapping_add(0x44), c.g[S1][0]);
-        c.g[V0][0] = c.g[S0][0];
-        sw_at(c, S0, 0x40, 0);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Constructors.
 
@@ -1921,70 +1878,6 @@ pub fn ui_state_render(c: &mut Cpu) {
         frame.restore_fpr(c, 20, 0x30);
         frame.close(c);
         layout.finished();
-        Ok(())
-    })
-}
-
-/// `void UIState_dtor(UIState* self, int flags)` (0x39e390): run the list and
-/// node destructors, then free the object when `flags & 1`.
-pub fn ui_state_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x50);
-        'end: {
-            c.cycles += 33;
-            c.g[V0][0] = sx(0x0049_0000);
-            frame.save(c, S3, 0x10);
-            c.g[V0][0] = sx(0x0049_46c8);
-            c.g[S3][0] = c.g[A0][0];
-            frame.save(c, S1, 0x30);
-            frame.save(c, S0, 0x40);
-            c.g[S1][0] = sx(at_4(c.g[S3][0], 0x24));
-            frame.save(c, S2, 0x20);
-            c.g[A0][0] = c.g[S1][0];
-            frame.save_ra(c, 0);
-            c.g[S2][0] = c.g[A1][0];
-            c.g[RA][0] = sx(0x0039_e3c8);
-            Addr(at_4(c.g[S3][0], 8)).sw(c, c.g[V0][0]);
-            call_ptr(c, 0x0039_7948, 0x0039_e3c8)?;
-            c.g[V0][0] = sx(0x0049_0000);
-            c.g[A0][0] = c.g[S1][0];
-            c.g[V0][0] = sx(0x0049_4c98);
-            c.g[RA][0] = sx(0x0039_e3dc);
-            Addr(at_4(c.g[S3][0], 0x3c)).sw(c, c.g[V0][0]);
-            call_ptr(c, 0x0039_7948, 0x0039_e3dc)?;
-            c.g[S0][0] = sx(0x0049_0000);
-            c.g[A0][0] = sx(at_4(c.g[S3][0], 0x30));
-            c.g[S0][0] = sx(0x0049_4cc0);
-            c.g[RA][0] = sx(0x0039_e3f0);
-            Addr(at_4(c.g[S3][0], 0x38)).sw(c, c.g[S0][0]);
-            call_ptr(c, 0x003a_4868, 0x0039_e3f0)?;
-            Addr(at_4(c.g[S3][0], 0x2c)).sw(c, c.g[S0][0]);
-            c.g[RA][0] = sx(0x0039_e3fc);
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, 0x003a_4868, 0x0039_e3fc)?;
-            Addr(at_4(c.g[S3][0], 8)).sw(c, c.g[S0][0]);
-            c.g[RA][0] = sx(0x0039_e408);
-            c.g[A0][0] = c.g[S3][0];
-            call_ptr(c, 0x003a_4868, 0x0039_e408)?;
-            c.g[S2][0] &= 1;
-            let t = c.g[S2][0] == 0;
-            frame.restore(c, S0, 0x40);
-            if t {
-                break 'end;
-            }
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x0039_e41c);
-            c.g[A0][0] = c.g[S3][0];
-            call_ptr(c, 0x0031_7e50, 0x0039_e41c)?;
-            frame.restore(c, S0, 0x40);
-            break 'end;
-        }
-        c.cycles += 6;
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
         Ok(())
     })
 }
@@ -3216,115 +3109,6 @@ pub fn ui_screen_create_objects(c: &mut Cpu) {
         frame.restore(c, 17, 0x30);
         frame.restore(c, 18, 0x20);
         frame.restore(c, 19, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `UIScreen::StartThread` (0x39c870): `(self a0, thread type a1 & 0xffff,
-/// a2)`. When `a2 == 0` the screen's primary thread (if any) is destroyed
-/// first. Allocates a 0x100-byte UI thread, initialises its fields, pushes
-/// it on the screen's thread list (`self + 0x18`) and returns it in v0.
-pub fn ui_screen_start_thread(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S1, 0x30);
-        frame.save(c, S2, 0x20);
-        c.g[S1][0] = c.g[A2][0];
-        frame.save(c, S3, 0x10);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save(c, S0, 0x40);
-        c.g[S3][0] = c.g[A1][0] & 0xffff;
-        frame.save_ra(c, 0);
-        if c.g[S1][0] == 0 {
-            c.cycles += 4;
-            Callee {
-                addr: 0x0039_c7c0,
-                f: ee::s13::f_0039c7c0,
-            }
-            .call(c, 0x0039_c8a0)?;
-            if c.g[V0][0] == 0 {
-                c.g[A1][0] = 0x490000;
-            } else {
-                c.cycles += 2;
-                c.g[A0][0] = c.g[V0][0];
-                Callee {
-                    addr: 0x0039_c518,
-                    f: ee::s13::f_0039c518,
-                }
-                .call(c, 0x0039_c8b0)?;
-                c.cycles += 1;
-                c.g[A1][0] = 0x490000;
-            }
-        } else {
-            c.cycles += 1;
-            c.g[A1][0] = 0x490000;
-        }
-        c.cycles += 49;
-        c.g[A0][0] = 0x14;
-        c.g[A2][0] = 0x100;
-        c.g[A3][0] = 0;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3e10));
-        call_ptr(c, 0x0031_7d70, 0x0039_c8c8)?;
-        c.g[S0][0] = c.g[V0][0];
-        let node = c.g[S0][0] as u32;
-        c.g[V1][0] = 1;
-        c.g[V0][0] = 0xffff;
-        let v = c.g[V1][0];
-        Addr(node.wrapping_add(0x12)).sb(c, v);
-        let v = c.g[V0][0];
-        Addr(node.wrapping_add(0x10)).sh(c, v);
-        c.g[A2][0] = 0xffff_ffff_feff_0000;
-        c.g[A2][0] |= 0xffff;
-        c.g[A3][0] = 0xffff_ffff_fdff_0000;
-        c.g[V0][0] = Addr(node.wrapping_add(0x10)).lw(c);
-        c.g[A3][0] |= 0xffff;
-        c.g[T0][0] = 0xffff;
-        c.g[A0][0] = 1;
-        c.g[V0][0] &= c.g[A2][0];
-        c.g[T1][0] = 0x0100_0000;
-        c.g[V0][0] &= c.g[A3][0];
-        c.g[V1][0] = (c.g[S1][0] < 0x1) as u64;
-        let v = c.g[V0][0];
-        Addr(node.wrapping_add(0x10)).sw(c, v);
-        c.g[V1][0] = sx((c.g[V1][0] as u32) << 25);
-        c.g[V0][0] = 0x490000;
-        let v = c.g[A0][0];
-        Addr(node.wrapping_add(0x12)).sb(c, v);
-        let v = c.g[T0][0];
-        Addr(node.wrapping_add(0x10)).sh(c, v);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x46a0));
-        let v = c.g[V0][0];
-        Addr(node.wrapping_add(0x8)).sw(c, v);
-        c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x18));
-        c.g[V0][0] = Addr(node.wrapping_add(0x10)).lw(c);
-        c.g[A1][0] = c.g[S0][0];
-        let v = c.g[S3][0];
-        Addr(node.wrapping_add(0xc)).sh(c, v);
-        c.g[V0][0] &= c.g[A2][0];
-        let v = c.g[T0][0];
-        Addr(node.wrapping_add(0xe)).sh(c, v);
-        c.g[V0][0] |= c.g[T1][0];
-        let v = c.g[S0][0];
-        Addr(node.wrapping_add(0x4)).sw(c, v);
-        c.g[V0][0] &= c.g[A3][0];
-        let v = c.g[S0][0];
-        Addr(node).sw(c, v);
-        c.g[V0][0] |= c.g[V1][0];
-        let v = c.g[V0][0];
-        Addr(node.wrapping_add(0x10)).sw(c, v);
-        Callee {
-            addr: 0x0039_7910,
-            f: ee::s13::f_00397910,
-        }
-        .call(c, 0x0039_c958)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -4703,7 +4487,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base;
     pub(crate) use crate::game::fe::feasyncfile::tests::b;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_11 as base_4;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_13 as base_5;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::base_15 as base_6;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as base;
 
@@ -4718,7 +4502,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::strict;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w as w_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w as w_4;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::w as w_5;
     pub(crate) use crate::game::fe::feasyncfile::tests::w_2 as w;
 
@@ -4729,7 +4513,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_4 as OBJ_2;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_11 as SEEDS_7;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_14 as SEEDS_8;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_8 as SEEDS_5;
 
     pub(crate) use crate::game::fe::fememcard::tests::put_slot;
@@ -4743,11 +4527,9 @@ pub(crate) mod tests {
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::base_14 as base_7;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::check3;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::SEEDS_10 as SEEDS_4;
-
     pub(crate) use crate::game::sound::bankmanager::tests::rng;
     pub(crate) use crate::game::sound::bankmanager::tests::SEEDS;
-    pub(crate) use crate::game::ui::uiengine::tests::alloc;
+
     use ssx3_ee as ee;
 
     #[test]
@@ -5900,21 +5682,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ui_state_ctor_matches() {
-        check(
-            ee::s13::f_0039e2a0__generated,
-            ui_state_ctor,
-            SEEDS_4,
-            &|c, seed| {
-                machine(c, seed, 0x39_e2a0, 2);
-                c.g[A0][0] = (DATA + 0x2000) as u64;
-                c.g[A1][0] = (DATA + 0x2200) as u64;
-                c.pc = 0x0039_e2a0;
-            },
-        );
-    }
-
-    #[test]
     fn ui_state_ctor_2_matches() {
         check(
             ee::s13::f_0039e318__generated,
@@ -6097,27 +5864,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------- UI dtor
-
-    #[test]
-    fn ui_state_dtor_matches() {
-        check(
-            ee::s13::f_0039e390__generated,
-            ui_state_dtor,
-            SEEDS_8,
-            &|c, seed| {
-                let _ = base_5(c, seed, 0x39e3_90, 4);
-                // A real heap object, so the `flags & 1` free is valid.
-                let obj = alloc(c, 0x60);
-                c.g[A0][0] = obj as u64;
-                c.g[A1][0] = (seed % 2) as u64;
-                // The two lists and the node destructor state.
-                w_4(c, obj + 0x24, 0);
-                w_4(c, obj + 0x28, 0);
-                w_4(c, obj + 0x30, 0);
-                w_4(c, obj + 0x34, 0);
-            },
-        );
-    }
 
     // ------------------------------------------------------------------- UI
 
@@ -6474,24 +6220,6 @@ pub(crate) mod tests {
                 }
                 c.g[A0][0] = sx(OC445_OBJ);
                 c.pc = 0x0039_ced0;
-            },
-        );
-    }
-
-    #[test]
-    fn ui_screen_start_thread_matches() {
-        check(
-            ee::s13::f_0039c870__generated,
-            ui_screen_start_thread,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x0039_c870 ^ seed as u64);
-                scramble(c, &mut r);
-                crate::game::ai::computer::tests::rbc_test_allocator(c);
-                let this = DATA + 0x6000;
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = if seed % 3 == 0 { 1 } else { 0 };
             },
         );
     }

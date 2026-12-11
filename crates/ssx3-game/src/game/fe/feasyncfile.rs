@@ -3270,8 +3270,6 @@ pub(crate) mod callee {
 
     pub const SSX_AUDIO_SYSTEM_GET_INSTANCE_3: u32 = 0x0028_b180;
 
-    pub const AUDIO_SET_TRIGGER: u32 = 0x0029_4f78;
-
     pub const NET_FE_STATE_ON_CHILD_EVENT_10: u32 = 0x001a_97b8;
 
     pub const NET_FE_STATE_GET_POPUP_2: u32 = 0x001a_9c50;
@@ -3343,8 +3341,6 @@ pub(crate) mod callee {
     pub const MEM_ALLOC: u32 = 0x0031_7d70;
 
     pub const UI_OBJECT_CTOR_2: u32 = 0x0039_e318;
-
-    pub const UI_STRING_CTOR: u32 = 0x0025_3390;
 
     pub const AUDIO_GET_MUSIC_TIER: u32 = 0x002b_49e0;
 
@@ -3832,11 +3828,6 @@ pub(crate) mod callee {
     pub const SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP: Callee = Callee {
         addr: 0x0028_fa98,
         f: ee::s07::f_0028fa98,
-    };
-
-    pub const C_FE_POPUP_CONFIRM_EMPTY_INIT_HOOK: Callee = Callee {
-        addr: 0x001a_34a0,
-        f: ee::s03::f_001a34a0,
     };
 
     pub const DEBUG_MENU_DISPATCH_ITEM_OP: Callee = Callee {
@@ -28151,81 +28142,6 @@ pub fn cfe_state_challenge_popup_update(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// The power-ups list box: entry from bit 8 of the first option word when
-/// `mpEventOptions[1]` is set, else entry 1.
-#[allow(dead_code)]
-pub(crate) fn set_power_ups_list(c: &mut Cpu) -> Flow {
-    c.cycles += 4;
-    c.g[V0][0] = Addr(r32(c, S1).wrapping_add(0x6d8)).lw(c);
-    c.g[V1][0] = Addr(r32(c, V0).wrapping_add(4)).lw(c);
-    let unset = c.g[V1][0] == 0;
-    c.g[V0][0] = 0x53_0000;
-    if unset {
-        c.cycles += 4;
-        c.g[A0][0] = Addr(r32(c, S1).wrapping_add(0x6e4)).lw(c);
-        c.g[A1][0] = 1;
-        call_ptr(c, 0x0039_a7a8, 0x001a_f130)?;
-    } else {
-        c.cycles += 7;
-        c.g[A0][0] = Addr(r32(c, S1).wrapping_add(0x6e4)).lw(c);
-        c.g[A1][0] = Addr(r32(c, V0).wrapping_add(0x8d0)).lw(c);
-        c.g[A1][0] = sx(((c.g[A1][0] as u32) as i32 >> 8) as u32);
-        c.g[A1][0] &= 1;
-        call_ptr(c, 0x0039_a7a8, 0x001a_f11c)?;
-    }
-    c.g[V0][0] = Addr(r32(c, S1).wrapping_add(0x6d8)).lw(c);
-    Ok(())
-}
-
-/// The multipliers list box: as [`set_power_ups_list`], bit 6 and option 3.
-#[allow(dead_code)]
-pub(crate) fn set_multipliers_list(c: &mut Cpu) -> Flow {
-    c.cycles += 3;
-    c.g[V1][0] = Addr(r32(c, V0).wrapping_add(0xc)).lw(c);
-    let unset = c.g[V1][0] == 0;
-    c.g[V0][0] = 0x53_0000;
-    if unset {
-        c.cycles += 4;
-        c.g[A0][0] = Addr(r32(c, S1).wrapping_add(0x6e8)).lw(c);
-        c.g[A1][0] = 1;
-        call_ptr(c, 0x0039_a7a8, 0x001a_f168)?;
-    } else {
-        c.cycles += 7;
-        c.g[A0][0] = Addr(r32(c, S1).wrapping_add(0x6e8)).lw(c);
-        c.g[A1][0] = Addr(r32(c, V0).wrapping_add(0x8d0)).lw(c);
-        c.g[A1][0] = sx(((c.g[A1][0] as u32) as i32 >> 6) as u32);
-        c.g[A1][0] &= 1;
-        call_ptr(c, 0x0039_a7a8, 0x001a_f154)?;
-    }
-    c.g[V0][0] = Addr(r32(c, S1).wrapping_add(0x6d8)).lw(c);
-    Ok(())
-}
-
-/// The point-icons list box: as [`set_power_ups_list`], bit 7 and option 2.
-#[allow(dead_code)]
-pub(crate) fn set_point_icons_list(c: &mut Cpu) -> Flow {
-    c.cycles += 3;
-    c.g[V1][0] = Addr(r32(c, V0).wrapping_add(8)).lw(c);
-    let unset = c.g[V1][0] == 0;
-    c.g[V0][0] = 0x53_0000;
-    if unset {
-        c.cycles += 4;
-        c.g[A0][0] = Addr(r32(c, S1).wrapping_add(0x6ec)).lw(c);
-        c.g[A1][0] = 1;
-        call_ptr(c, 0x0039_a7a8, 0x001a_f1a0)?;
-        c.g[V0][0] = 0x53_0000;
-    } else {
-        c.cycles += 7;
-        c.g[A0][0] = Addr(r32(c, S1).wrapping_add(0x6ec)).lw(c);
-        c.g[A1][0] = Addr(r32(c, V0).wrapping_add(0x8d0)).lw(c);
-        c.g[A1][0] = sx(((c.g[A1][0] as u32) as i32 >> 7) as u32);
-        c.g[A1][0] &= 1;
-        call_ptr(c, 0x0039_a7a8, 0x001a_f18c)?;
-        c.g[V0][0] = 0x53_0000;
-    }
-    Ok(())
 }
 
 /// The callee that hashes the name literal in a0 into v0 (0x317670).

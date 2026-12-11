@@ -720,6 +720,7 @@ pub(crate) const CHAR_SELECT_RENDER_RET: u32 = 0x0018_1410;
 
 /// `EventSelect_OnWidgetCreated(this + 0x48)`, the one call of
 /// `cFEStateEventSelect_OnWidgetCreated`.
+#[cfg(test)]
 pub(crate) const EVENT_SELECT_WIDGET_CREATED_CALLEE: u32 = 0x0020_09d0;
 
 /// `void cFEStateCharSelect_Render(void)` (0x181400): renders the UI state,

@@ -108,6 +108,10 @@ kernel services the function no longer uses, and anything uncertain.
 - **A function the old body calls through the call table stays a `gcall` by address** in the
   typed body (same-unit calls included) so the call logs match; direct Rust calls come after the
   old bodies are deleted.
+- **Rust-owned results still need compatibility writes at their original points.** A guest
+  output pointer can alias the input or state read by a later call; deferring its store until
+  return changes behavior. Compose the real old producer in wrapper boundaries and drop only
+  its now-internal call, keeping external argument journals and alias-mutation fixtures.
 - **Same unit, same state struct.** Typed state shared by a signaller and a waiter is one
   `#[derive(Default)]` struct reached with `c.state::<T>()`; the signaller calls `c.wake()`.
 
@@ -143,6 +147,8 @@ kernel services the function no longer uses, and anything uncertain.
   (`SNDSTRM_CalcMemSizeEx` passes the chunk count on to `SNDSTRM_CalcMemSize`). `gcall` zeroes
   what it is not given, and the oracle ignores trailing zero arguments, so a faked callee does
   not catch the loss: read the old body's call sites and pass every register it leaves set.
+  Ghidra can infer a unary forwarding wrapper even when it preserves `a1` deletion flags
+  for its destructor target (`0x001d5428`); follow the target's reads, not just the header.
 - **A wait on the machine advances to the next event, at most a scanline.** A fixed scanline
   per poll overshoots the old polling loop and shifts the game's timing (the gate drifts by
   megabytes); `step = (next_event - cycles).clamp(1, HSYNC_CYCLES)` keeps it close.

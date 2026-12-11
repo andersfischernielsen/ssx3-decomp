@@ -61,6 +61,69 @@ fn dead() {}
         self.assertEqual(removed, {("unit", "dead")})
         self.assertIn("fn callback", result["unit"])
 
+    def test_production_bodies_after_test_module_are_pruned(self):
+        source = """
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
+    (0x10, old, "Old"), (0x20, active, "Active"),
+];
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn old_boundary() { check(old); }
+    #[test]
+    fn active_boundary() { check(active); }
+}
+pub fn old() { helper(); }
+fn helper() {}
+pub fn active() {}
+"""
+        result, _, removed, _ = plan({0x10}, {"unit": source}, "")
+        self.assertEqual(removed, {("unit", "old"), ("unit", "helper")})
+        self.assertNotIn("fn old", result["unit"])
+        self.assertNotIn("fn helper", result["unit"])
+        self.assertIn("fn active()", result["unit"])
+        self.assertIn("fn active_boundary", result["unit"])
+
+    def test_callback_after_test_module_keeps_production_body(self):
+        source = """
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(0x10, old, "Old")];
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn old_boundary() { check(old); }
+}
+pub fn old() {}
+const CALLBACK: GuestFn = old;
+"""
+        result, _, removed, retained = plan({0x10}, {"unit": source}, "")
+        self.assertEqual(removed, set())
+        self.assertEqual(retained, {("unit", "old")})
+        self.assertIn("fn old()", result["unit"])
+        self.assertIn("fn old_boundary", result["unit"])
+
+    def test_reference_cleanup_stays_inside_test_modules(self):
+        source = """
+#[cfg(test)]
+mod tests {
+    use crate::old::deleted;
+    driven!(old_boundary, deleted);
+}
+use crate::other::deleted;
+register!(deleted);
+mod nested {
+    #[cfg(test)]
+    mod tests {
+        use crate::old::deleted;
+        driven!(nested_boundary, deleted);
+    }
+}
+"""
+        result = prune_test_references(source, {"deleted"})
+        self.assertNotIn("crate::old::deleted", result)
+        self.assertNotIn("driven!", result)
+        self.assertIn("use crate::other::deleted", result)
+        self.assertIn("register!(deleted)", result)
+
     def test_table_parser_does_not_include_fake_targets(self):
         source = """
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x10, native, "Native")];

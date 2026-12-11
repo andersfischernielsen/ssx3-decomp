@@ -48,7 +48,7 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
   - `native_runs.py OUTDIR [GATE_OUT]`: the nine events, the eight scenarios and the replay gate, one at a time, on copied memory cards. Requires game-update progress; 300 VSyncs without an update fail even with `halted: None`.
   - `bisect_typed.py CRATE [EVENT]`: which typed function of a crate makes a run halt (`SSX3_SKIP_TYPED` halving).
   - `argreads.py ELF AUDIT`: for the dropped-argument audit (`SSX3_DIFF_ARGS_AUDIT`), whether each callee really reads the register the typed side did not pass (`a0`..`a3`, `t0`..`t3`; `READ`, `no`, `?` = check by hand); follows coprocessor branches and keeps an unknown branch path unknown. Check every `READ` against the old body and Ghidra's parameter list.
-  - `prune_native.py CRATE AREA [--write]`: dry-run deletion of replaced old bodies, const helpers and macro-generated tests, keeping bodies reachable from remaining overrides or direct Rust callers; `--write` applies it. Remove dead constants/fakes afterward and verify both tests and the warning-free build.
+  - `prune_native.py CRATE AREA [--write]`: dry-run deletion of replaced old bodies, const helpers and macro-generated tests, keeping bodies reachable from remaining overrides or direct Rust callers; `--write` applies it. Production bodies/callbacks after inline test modules remain production, not fixtures. Remove dead constants/fakes afterward and verify both tests and the warning-free build.
 
 ### Orchestrator
 

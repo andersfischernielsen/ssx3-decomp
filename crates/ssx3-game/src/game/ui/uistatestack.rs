@@ -11,8 +11,6 @@ use crate::call::Frame;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::animation::rideranimbase::sw as sw_2;
-pub(crate) use crate::game::fe::feasyncfile::lw_7 as lw_2;
 pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::fe::feasyncfile::sra32;
 pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
@@ -40,11 +38,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0039_f320,
         uistatemgr_switch_state_immediate,
         "UIStateMgr_SwitchStateImmediate",
-    ),
-    (
-        0x0039_f400,
-        ui_state_mgr_switch_state,
-        "UIStateMgr_SwitchState",
     ),
     (
         0x0039_f4c0,
@@ -504,93 +497,6 @@ pub fn ui_state_mgr_close_top_state_and_popups(c: &mut Cpu) {
 //
 // `void UIStateMgr::SwitchState(UIStateMgr* m, UIListNode* n)`: push the new
 // state node in front of the current one and patch its visibility bits.
-
-pub fn ui_state_mgr_switch_state(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, 17, 0x20);
-        frame.save(c, 16, 0x30);
-        let mgr = c.g[A0][0];
-        frame.save(c, 18, 0x10);
-        frame.save_ra(c, 0);
-        let node = c.g[A1][0];
-        c.g[S1][0] = mgr;
-        c.g[S0][0] = node;
-        call_ptr(c, 0x0039_7840, 0x0039_f420)?;
-        c.g[A0][0] = c.g[V0][0];
-        let a0 = c.g[A0][0];
-        c.g[S2][0] = 0;
-        let v0;
-        if a0 == 0 {
-            v0 = c.g[V0][0];
-        } else {
-            c.cycles += 5;
-            let v1 = lw_2(c, a0 as u32, 0x1c);
-            c.g[V1][0] = v1;
-            c.g[V0][0] = sx((((v1 as u32) as i32) >> 5) as u32);
-            c.g[V0][0] = c.g[V0][0] & 1;
-            let clear5 = c.g[V0][0] == 0;
-            c.g[V0][0] = sx((((v1 as u32) as i32) >> 6) as u32);
-            if clear5 {
-                v0 = c.g[V0][0];
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = c.g[V0][0] & 1;
-                let set6 = c.g[V0][0] != 0;
-                c.g[V0][0] = sx((v1 as u32) >> 8);
-                if set6 {
-                    v0 = c.g[V0][0];
-                } else {
-                    c.cycles += 4;
-                    c.g[V0][0] = c.g[V0][0] & 0x3f;
-                    c.g[V0][0] = ((c.g[V0][0] as i64) < 6) as u64;
-                    let big = c.g[V0][0] == 0;
-                    c.g[V0][0] = 0xffff_ffff_ffff_c0ff;
-                    if big {
-                        v0 = c.g[V0][0];
-                    } else {
-                        c.cycles += 4;
-                        c.g[S2][0] = 1;
-                        c.g[V0][0] = v1 & c.g[V0][0];
-                        c.g[V0][0] = c.g[V0][0] | 0x680;
-                        sw_2(c, a0 as u32, 0x1c, c.g[V0][0]);
-                        v0 = c.g[V0][0];
-                    }
-                }
-            }
-        }
-        // b_39f48c / b_39f498.
-        c.cycles += 2;
-        let s2 = c.g[S2][0] == 0;
-        c.g[V1][0] = 0xffff_ffff_ffff_c0ff;
-        if s2 {
-            c.cycles += 3;
-            c.g[V0][0] = lw_2(c, node as u32, 0x1c);
-            c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-            c.g[V0][0] = c.g[V0][0] | 0x220;
-        } else {
-            c.cycles += 6;
-            c.g[V0][0] = lw_2(c, node as u32, 0x1c);
-            c.g[A0][0] = 0xffff_ffff_ffff_ffdf;
-            c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-            c.g[V0][0] = c.g[V0][0] | 0x100;
-            c.g[V0][0] = c.g[V0][0] & c.g[A0][0];
-        }
-        let _ = v0;
-        c.cycles += 10;
-        sw_2(c, node as u32, 0x1c, c.g[V0][0]);
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[S0][0];
-        call_ptr(c, 0x0039_78f0, 0x0039_f4a8)?;
-        frame.restore(c, 16, 0x30);
-        frame.restore(c, 17, 0x20);
-        frame.restore(c, 18, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // UI state stack.
@@ -1690,26 +1596,6 @@ pub(crate) mod tests {
                     w_2(c, n1 + 4, sentinel);
                     w_2(c, n1 + 0x1c, ((seed / 2) % 5) << 8);
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn ui_state_mgr_switch_state_matches() {
-        check(
-            ee::s13::f_0039f400__generated,
-            ui_state_mgr_switch_state,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x39f4, 4);
-                let mgr = DATA;
-                let node = DATA + 0x1000;
-                c.bus.write32(mgr, mgr);
-                c.bus.write32(mgr + 4, node);
-                c.bus.write32(node + 0x1c, r.next_u32());
-                c.bus.write32(node + 4, mgr);
-                c.g[A0][0] = sx(mgr);
-                c.g[A1][0] = sx(node);
             },
         );
     }
