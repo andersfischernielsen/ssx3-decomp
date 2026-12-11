@@ -56,12 +56,6 @@ pub(crate) mod callee {
         f: ee::s10::DLHeap_MoreCore,
     };
 
-    /// `VidEnginePlayer_StartPlayback` (`0x002536c8`).
-    pub(crate) const VIDENGINEPLAYER_START_PLAYBACK: Callee = Callee {
-        addr: 0x0025_36c8,
-        f: ee::s06::VidEnginePlayer_StartPlayback,
-    };
-
     /// `PS2_SONY_CODEC_INTERNAL_FreeFrame` (`0x003b08e0`).
     pub(crate) const SONY_CODEC_FREE_FRAME: Callee = Callee {
         addr: 0x003b_08e0,

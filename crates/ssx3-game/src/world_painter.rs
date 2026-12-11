@@ -24,7 +24,6 @@ use ssx3_ee_rt::Cpu;
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0038_abf8, irradiance_get_entry, "Irradiance_GetEntry"),
-    (0x0038_9260, irradiance_clear, "Irradiance_Clear"),
     (
         0x0038_9810,
         irradiance_scale_in_place,
@@ -63,11 +62,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x002e_e3b8,
         world_painter_get_camera08,
         "WorldPainter_GetCamera08",
-    ),
-    (
-        0x002e_e570,
-        world_painter_get_weather20,
-        "WorldPainter_GetWeather20",
     ),
     (
         0x002e_e7c8,
@@ -121,35 +115,6 @@ pub fn irradiance_get_entry(c: &mut Cpu) {
     c.mult(0, V1, V1, A3);
     c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
     abi::ret(c);
-}
-
-/// `void Irradiance_Clear(Irradiance *irr)` (0x389260): zero the ten records
-/// (0xa0 bytes) at `irr`, one quad per iteration, with an event check on the
-/// back edge.
-pub fn irradiance_clear(c: &mut Cpu) {
-    const HEAD: u32 = 0x0038_9268;
-    c.cycles += 2;
-    c.f[0] = 0; // mtc1 zero
-    c.g[V0][0] = 0x9;
-    loop {
-        c.cycles += 7;
-        Addr(r32(c, A0).wrapping_add(0xc)).write_fpu(c, FpuF32::ZERO);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(1));
-        Addr(r32(c, A0).wrapping_add(8)).write_fpu(c, FpuF32::ZERO);
-        Addr(r32(c, A0).wrapping_add(4)).write_fpu(c, FpuF32::ZERO);
-        Addr(r32(c, A0)).write_fpu(c, FpuF32::ZERO);
-        let more = (c.g[V0][0] as i64) >= 0;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x10));
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, HEAD);
-            }
-        } else {
-            c.cycles += 2;
-            abi::ret(c);
-            return;
-        }
-    }
 }
 
 /// `void Irradiance_ScaleInPlace(Irradiance *irr, float scale)` (0x389810):
@@ -672,11 +637,6 @@ pub fn world_painter_get_camera08(c: &mut Cpu) {
     world_painter_virtual_getter(c, 0x0, 0x30, 0x002e_e3f0, GetterResult::Float);
 }
 
-/// `float WorldPainter_GetWeather20(int index)` (0x2ee570).
-pub fn world_painter_get_weather20(c: &mut Cpu) {
-    world_painter_virtual_getter(c, 0x20, 0x170, 0x002e_e5a8, GetterResult::Float);
-}
-
 /// `float WorldPainter_GetWeather68(int index)` (0x2ee7c8).
 pub fn world_painter_get_weather68(c: &mut Cpu) {
     world_painter_virtual_getter(c, 0x20, 0x1b8, 0x002e_e800, GetterResult::Float);
@@ -735,18 +695,6 @@ mod tests {
                 c.bus.write32(DATA + 8, r.next_u32());
             },
         );
-    }
-
-    #[test]
-    fn irradiance_clear_matches() {
-        check(ee::s12::f_00389260, irradiance_clear, 100, &|c, seed| {
-            let mut r = Rng(0x0e37_0002 ^ seed as u64);
-            scramble(c, &mut r);
-            c.g[A0][0] = (DATA + 0x1000) as u64;
-            for i in 0..0x40 {
-                c.bus.write32(DATA + 0x1000 + i * 4, r.next_u32());
-            }
-        });
     }
 
     #[test]
@@ -967,18 +915,6 @@ mod tests {
             200,
             &|c, seed| {
                 getter_setup(c, seed, 0x0, 0x30);
-            },
-        );
-    }
-
-    #[test]
-    fn world_painter_get_weather20_matches() {
-        fakes::covered(
-            ee::s09::f_002ee570,
-            world_painter_get_weather20,
-            200,
-            &|c, seed| {
-                getter_setup(c, seed, 0x20, 0x170);
             },
         );
     }

@@ -2133,40 +2133,6 @@ pub(crate) mod callee {
     };
 
     // Rider reset transition effect.
-    pub const ANIM_GET_LAYER_SEQUENCE: Callee = Callee {
-        addr: 0x0031_1b20,
-        f: ee::s10::AnimController_GetLayerSequence,
-    };
-
-    pub const IS_LOCAL_PLAYER: Callee = Callee {
-        addr: 0x0012_f588,
-        f: ee::s00::RiderResetSub_IsLocalPlayer,
-    };
-
-    pub const GET_TRANSITION_MAN: Callee = Callee {
-        addr: 0x0023_0698,
-        f: ee::s06::GameModule_GetTransitionMan,
-    };
-
-    pub const TRANSITION_STOP: Callee = Callee {
-        addr: 0x002e_4578,
-        f: ee::s09::cTransitionMan_Stop,
-    };
-
-    pub const EFFECT_ALLOC: Callee = Callee {
-        addr: 0x002e_4ce8,
-        f: ee::s09::TransitionEffect_AllocData,
-    };
-
-    pub const EFFECT_CTOR: Callee = Callee {
-        addr: 0x002e_4d70,
-        f: ee::s09::TransitionEffect_ctor,
-    };
-
-    pub const TRANSITION_START: Callee = Callee {
-        addr: 0x002e_4370,
-        f: ee::s09::cTransitionMan_Start,
-    };
 
     pub const BE_NEW_RACE_INT_SET_NUM_HUMAN_PLAYERS: Callee = Callee {
         addr: 0x0014_4aa8,

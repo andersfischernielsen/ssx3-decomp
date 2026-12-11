@@ -735,26 +735,6 @@ pub(crate) mod callee {
         f: ee::s00::f_0011fe98,
     };
 
-    pub const RIDER_RECORD_BEST_JUMP: Callee = Callee {
-        addr: 0x0011_9448,
-        f: ee::s00::f_00119448,
-    };
-
-    pub const RIDER_ADD_BOOST_2: Callee = Callee {
-        addr: 0x0010_e098,
-        f: ee::s00::f_0010e098,
-    };
-
-    pub const RIDER_APPLY_SCRIPT_TRACK: Callee = Callee {
-        addr: 0x0012_4788,
-        f: ee::s00::f_00124788,
-    };
-
-    pub const RIDER_UPDATE_SCRIPT_SOUNDS: Callee = Callee {
-        addr: 0x0012_5448,
-        f: ee::s00::f_00125448,
-    };
-
     pub const SNOW_BOX_DTOR: Callee = Callee {
         addr: 0x002e_4f28,
         f: ee::s09::f_002e4f28,
@@ -925,8 +905,6 @@ pub(crate) mod callee {
     pub const SSX_AUDIO_RESUME_SFX: u32 = 0x0029_ce70;
 
     pub const SSX_AUDIO_IS_TRACK_GROUP5: u32 = 0x002a_3f90;
-
-    pub const RIDER_GATHER_CAM_STATE: u32 = 0x0027_c9b0;
 
     pub const MEM_REPORT_STATS_LOCKED: u32 = 0x0031_9cc8;
 

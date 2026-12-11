@@ -47,7 +47,8 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
   - `mkarea.py CLUSTER AREA "DESC" BUDGET`: a new area crate with placeholder modules, registered in the workspace and `ssx3-game`, and the writer lists cut by MIPS byte budget.
   - `native_runs.py OUTDIR [GATE_OUT]`: the nine events, the eight scenarios and the replay gate, one at a time.
   - `bisect_typed.py CRATE [EVENT]`: which typed function of a crate makes a run halt (`SSX3_SKIP_TYPED` halving).
-  - `argreads.py ELF AUDIT`: for the dropped-argument audit (`SSX3_DIFF_ARGS_AUDIT`), whether each callee really reads the register the typed side did not pass (`READ`, `no`, `?` = check by hand); check every `READ` against the old body and Ghidra's parameter list.
+  - `argreads.py ELF AUDIT`: for the dropped-argument audit (`SSX3_DIFF_ARGS_AUDIT`), whether each callee really reads the register the typed side did not pass (`READ`, `no`, `?` = check by hand); follows coprocessor branches and keeps an unknown branch path unknown. Check every `READ` against the old body and Ghidra's parameter list.
+  - `prune_native.py CRATE AREA [--write]`: dry-run deletion of replaced old bodies, const helpers and macro-generated tests, keeping bodies reachable from remaining overrides or direct Rust callers; `--write` applies it. Remove dead constants/fakes afterward and verify both tests and the warning-free build.
 
 ### Orchestrator
 
@@ -64,7 +65,7 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
    - build the tests (`cargo test --profile game -p ssx3-game --lib --no-run`, log to a file); fix mechanical compile errors yourself (u32/u64, double borrow, `?` outside a `Flow` function, a `&mut Cpu` kept across an `.await`);
    - run the new boundary tests and the strict tests of the touched units (`SSX3_DIFF_STRICT=args cargo test --profile game -p ssx3-game --features ssx3-game/ee-reference --lib <unit>::`); send semantic failures back to the same writer with the failing output (in `"x vs y"` lines x is the old body);
    - a writer that cannot find the cause after one round, or a fixture that cannot be bounded: keep the old body installed, say so, and list the function as open. Never leave an override pointing at a function without a passing test.
-   - the dropped-argument audit: run the crate's tests with `SSX3_DIFF_ARGS_AUDIT=<file>`, then `tools/argreads.py orig/SLUS_207.72 <file>`; fix every real `READ` (check it against the old body and Ghidra's parameter list) and write the pairs left to check by hand to `docs/porting/<area>-dropped-args.tsv` (callee, name, register, scanner verdict, status).
+   - the dropped-argument audit: run the crate's tests with `SSX3_DIFF_ARGS_AUDIT=<absolute-file-path>`, then `tools/argreads.py orig/SLUS_207.72 <file>`; test binaries run from their crate directory, so relative output paths can lose the audit. Check that the file was written. Fix every real `READ` (check it against the old body and Ghidra's parameter list) and write the pairs left to check by hand to `docs/porting/<area>-dropped-args.tsv` (callee, name, register, scanner verdict, status).
 7. **Install and gate.** Repoint the override table entry to the typed function, `cargo build --profile game -p ssx3 --bins` (no warnings; CI denies them), then:
    - the nine events (`SSX3_EVENT=ARA1 BRA2 CRA3 DRA4 ERA5 ASS1 ABA1 BHP1 ABC1:6`, `target/game/ssx3-headless 1600`): no panic;
    - the eight scenarios (`tools/scenarios.py`: a race, a freestyle, an event at each peak, Conquer The Mountain, lodge, fresh card, monkey): no halt;

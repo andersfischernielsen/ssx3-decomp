@@ -8082,7 +8082,6 @@ pub(crate) mod tests {
             }
         };
     }
-    pub(crate) use oc336_fake;
 
     /// Install gated fakes in the given override slots, once per test.
     macro_rules! oc336_install {
@@ -8100,7 +8099,6 @@ pub(crate) mod tests {
             });
         }};
     }
-    pub(crate) use oc336_install;
 
     /// `PositionModifier_ctor_2`: vtable, the matrix copy through VU0 and the
     /// flag at +0x44.

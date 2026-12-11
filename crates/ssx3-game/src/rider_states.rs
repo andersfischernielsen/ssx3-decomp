@@ -28,7 +28,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0011_eb60, rider_tick_animation, "Rider_TickAnimation"),
     (0x0012_1700, rider_update_animation, "Rider_UpdateAnimation"),
     (0x0012_1728, rider_update_pose, "Rider_UpdatePose"),
     (0x0012_17f8, rider_update_model, "Rider_UpdateModel"),
@@ -56,11 +55,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "RiderBase_SetMainState",
     ),
     (
-        0x0011_1538,
-        rider_base_set_sub_state,
-        "RiderBase_SetSubState",
-    ),
-    (
         0x0013_6e98,
         rider_wipeout_state_update,
         "RiderWipeoutState_Update",
@@ -81,12 +75,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "RiderCruiseSub_CheckAirborne",
     ),
     (0x0012_31a8, rider_is_on_ground, "Rider_IsOnGround"),
-    (
-        0x0011_6378,
-        rider_try_enter_finish_line,
-        "Rider_TryEnterFinishLine",
-    ),
-    (0x0011_6120, rider_check_reset_path, "Rider_CheckResetPath"),
     (
         0x0011_62c8,
         rider_try_enter_prewind,
@@ -145,9 +133,7 @@ pub mod sub_state {
 
 /// `Rider` field offsets.
 mod rider {
-    /// `+0x2e8 powerUpBoostTimer`, `+0x2ec powerUpTrickTimer` (seconds).
-    pub const POWER_UP_BOOST_TIMER: u32 = 0x2e8;
-    pub const POWER_UP_TRICK_TIMER: u32 = 0x2ec;
+
     /// `+0x300 timeScale`: rubber-band time scale, also the animation dt.
     pub const TIME_SCALE: u32 = 0x300;
     /// `+0x360 jumpRearm`: 1.0 while the jump button is up.
@@ -157,23 +143,21 @@ mod rider {
     pub const GROUND_MATERIAL: u32 = 0x434;
     /// `+0x460` ground contact point (x, y).
     pub const GROUND_CONTACT: u32 = 0x460;
-    /// `+0x470 finishTimer`: -1 while racing, >= 0 after the finish line.
-    pub const FINISH_TIMER: u32 = 0x470;
+
     /// `+0x6c0` the `Rider` vptr.
     pub const VPTR: u32 = 0x6c0;
     /// `+0x77c owner` (`RiderBase*`).
     pub const OWNER: u32 = 0x77c;
     /// `+0x780 model` (`RiderModel*`), `+0x784 anim` (`AnimController*`).
     pub const MODEL: u32 = 0x780;
-    pub const ANIM: u32 = 0x784;
+
     /// `+0x790 metrix` (`RiderMetrix*`).
     pub const METRIX: u32 = 0x790;
     /// `+0x794` the eight nearest light handles.
     pub const LIGHTS: u32 = 0x794;
     /// `+0x860` the overlap list the light search uses.
     pub const OVERLAP_LIST: u32 = 0x860;
-    /// `+0x86c index`: rider slot 0..5.
-    pub const INDEX: u32 = 0x86c;
+
     /// `+0x88c AttachedEmitterFX*`, `+0x890 cBoltOnFXInterface*`.
     pub const ATTACHED_FX: u32 = 0x88c;
     pub const BOLT_ON_FX: u32 = 0x890;
@@ -186,8 +170,6 @@ mod rider {
     pub const IS_PUPPET: u32 = 0xac4;
     /// `+0xb18` gates the shadow and lighting (unmapped; "visible/loaded").
     pub const SHADOW_FLAG: u32 = 0xb18;
-    /// `+0xb1c` the flag handed to the animation controller (unmapped).
-    pub const ANIM_FLAG: u32 = 0xb1c;
 }
 
 /// `RiderBase` field offsets.
@@ -196,14 +178,12 @@ mod base {
     pub const WIPEOUT_AIRBORNE: u32 = 0x30;
     /// The BoardPress sub state object.
     pub const BOARD_PRESS_SUB: u32 = 0x1d0;
-    /// The Reset sub state object's first word (`reason != 0`).
-    pub const RESET_SUB_FLAG: u32 = 0x350;
+
     /// `cCheatCodeDetector`.
     pub const CHEAT_DETECTOR: u32 = 0xd20;
     /// The emitter object of the trick power-up FX.
     pub const POWER_UP_EMITTER: u32 = 0xd30;
     pub const MAIN_STATE: u32 = 0xde0;
-    pub const SUB_STATE: u32 = 0xde4;
 }
 
 /// gp offsets.
@@ -223,7 +203,7 @@ mod gp {
 /// `GameModule` field offsets.
 mod game_module {
     pub const OF_APP: u32 = 0x84;
-    pub const REPLAY: u32 = 0x28;
+
     pub const SECTION_MAN: u32 = 0x78;
     pub const LIGHTS: u32 = 0x90;
 }
@@ -248,14 +228,6 @@ fn gp_minus(c: &Cpu, off: u32) -> u32 {
 #[inline(always)]
 fn gp_plus(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
-}
-
-/// `c.le.s a, b` with the FCC bit latched.
-#[inline(always)]
-fn c_le_s(c: &mut Cpu, a: FpuF32, b: FpuF32) -> bool {
-    let r = a.le(b);
-    crate::abi::set_fcc(c, r);
-    r
 }
 
 /// `c.eq.s a, b` with the FCC bit latched.
@@ -304,10 +276,7 @@ mod callee {
         addr: 0x0011_fee8,
         f: ee::s00::Rider_GetSubState,
     };
-    pub const RIDER_SET_MAIN_STATE: Callee = Callee {
-        addr: 0x0011_fe78,
-        f: ee::s00::Rider_SetMainState,
-    };
+
     pub const RIDER_SET_SUB_STATE: Callee = Callee {
         addr: 0x0011_fec8,
         f: ee::s00::Rider_SetSubState,
@@ -320,18 +289,7 @@ mod callee {
         addr: 0x0011_1380,
         f: ee::s00::RiderBase_EnterMainState,
     };
-    pub const RIDER_BASE_EXIT_SUB_STATE: Callee = Callee {
-        addr: 0x0011_1578,
-        f: ee::s00::RiderBase_ExitSubState,
-    };
-    pub const RIDER_BASE_ENTER_SUB_STATE: Callee = Callee {
-        addr: 0x0011_1630,
-        f: ee::s00::RiderBase_EnterSubState,
-    };
-    pub const RIDER_METRIX_SHOW_WRONG_WAY: Callee = Callee {
-        addr: 0x0011_a088,
-        f: ee::s00::RiderMetrix_ShowWrongWay,
-    };
+
     /// The BoardPress sub state's release (adds the press boost).
     pub const RIDER_BOARD_PRESS_SUB_RELEASE: Callee = Callee {
         addr: 0x0013_1348,
@@ -390,8 +348,7 @@ mod callee {
 
 /// Cross-shard direct calls the compiler emitted as `call_indirect`.
 mod table {
-    pub const ANIM_CONTROLLER_UPDATE: u32 = 0x0031_23c0;
-    pub const ANIM_CONTROLLER_DISPATCH_END_EVENTS: u32 = 0x0031_2490;
+
     pub const RIDER_MODEL_BUILD_BONE_MATRICES: u32 = 0x0031_03f0;
     pub const ATTACHED_EMITTER_FX_RENDER: u32 = 0x002f_2088;
     pub const ATTACHED_EMITTER_FX_UPDATE: u32 = 0x002f_1a08;
@@ -402,9 +359,7 @@ mod table {
     pub const EMITTER_RESET: u32 = 0x0039_2d18;
     pub const WSCRIPT_MAN_ON_OBJECT_TRIGGER: u32 = 0x0030_a060;
     pub const RIDER_UPDATE_BOUNDS: u32 = 0x0011_e150;
-    pub const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
-    pub const SSX_AUDIO_SYSTEM_ON_RIDER_RESET: u32 = 0x0029_a220;
-    pub const REPLAY_ON_RIDER_RESET: u32 = 0x0027_0970;
+
     pub const CHEAT_CODE_DETECTOR_POST_EVENT: u32 = 0x002f_6ac8;
     pub const WORLD_LIGHT_MAN_FIND_STRONGEST_LIGHTS: u32 = 0x002f_5b68;
     pub const EA_MEM_SET: u32 = 0x003e_6448;
@@ -527,23 +482,6 @@ fn close_s0_frame(c: &mut Cpu, frame: Frame) {
 
 // ---------------------------------------------------------------------------
 // Per-frame doors (AI_Update / AI_Render).
-
-/// `Rider_TickAnimation(rider, dt /*f12*/)` (0x11eb60): advance the
-/// animation controller by `dt` (`f12` passes through untouched) and
-/// dispatch its end-of-animation events. 13 cycles.
-pub fn rider_tick_animation(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let (frame, rider) = open_s0_frame(c);
-        c.g[A1][0] = lw(c, rider, rider::ANIM_FLAG);
-        c.g[A0][0] = lw(c, rider, rider::ANIM);
-        call_ptr(c, table::ANIM_CONTROLLER_UPDATE, 0x0011_eb7c)?;
-        c.g[A0][0] = lw(c, rider, rider::ANIM);
-        call_ptr(c, table::ANIM_CONTROLLER_DISPATCH_END_EVENTS, 0x0011_eb84)?;
-        close_s0_frame(c, frame);
-        Ok(())
-    })
-}
 
 /// `Rider_UpdateAnimation(rider)` (0x121700): unless the rider is a puppet,
 /// tick its animation by its time scale.
@@ -891,18 +829,6 @@ pub fn rider_base_set_main_state(c: &mut Cpu) {
     )
 }
 
-/// `RiderBase_SetSubState(base, state)` (0x111538): the same for the sub
-/// state.
-pub fn rider_base_set_sub_state(c: &mut Cpu) {
-    set_state(
-        c,
-        base::SUB_STATE,
-        callee::RIDER_BASE_EXIT_SUB_STATE,
-        callee::RIDER_BASE_ENTER_SUB_STATE,
-        [0x0011_1554, 0x0011_1564],
-    )
-}
-
 /// `RiderWipeoutState_Update(state)` (0x136e98): pose the root, then the
 /// ground or air part of the wipeout.
 pub fn rider_wipeout_state_update(c: &mut Cpu) {
@@ -1009,113 +935,6 @@ pub fn rider_is_on_ground(c: &mut Cpu) {
             c.cycles += 1;
             c.g[V0][0] = 1;
         }
-        c.cycles += 5;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `Rider_TryEnterFinishLine(rider)` (0x116378): once the finish timer has
-/// started (`0 <= finishTimer`), switch to the FinishLine sub state and
-/// return 1; else 0.
-pub fn rider_try_enter_finish_line(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.f[1] = 0;
-        frame.save_ra(c, 0);
-        let rider = c.g[A0][0];
-        let timer = Addr((rider as u32).wrapping_add(rider::FINISH_TIMER)).read_fpu(c);
-        c.f[0] = timer.0;
-        let finished = c_le_s(c, FpuF32::ZERO, timer);
-        c.g[V0][0] = 0;
-        if finished {
-            c.cycles += 3;
-            c.g[A1][0] = sub_state::FINISH_LINE;
-            callee::RIDER_SET_SUB_STATE.call(c, 0x0011_63a0)?;
-            c.g[V0][0] = 1;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `Rider_CheckResetPath(rider, force, reason)` (0x116120): put the rider
-/// back on the course. Nothing happens when both `force` and `reason` are
-/// 0. Otherwise clear the power-up timers, show "wrong way" for reasons 1
-/// and 4, flag the Reset sub state with `reason != 0`, switch to sub state
-/// Reset / main state Static, and tell the audio system and the replay.
-/// Returns 1 when reset.
-pub fn rider_check_reset_path(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        let rider = c.g[A0][0];
-        c.g[S0][0] = rider;
-        frame.save_ra(c, 0);
-        let force = c.g[A1][0] != 0;
-        let reason = c.g[A2][0];
-        c.g[S1][0] = reason;
-        if !force {
-            c.cycles += 2;
-            c.g[V0][0] = 0;
-            if reason == 0 {
-                c.cycles += 5;
-                frame.restore(c, S0, 0x20);
-                frame.restore(c, S1, 0x10);
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-        }
-        c.cycles += 4;
-        let at = |off| Addr((rider as u32).wrapping_add(off));
-        at(rider::POWER_UP_BOOST_TIMER).sw(c, 0);
-        c.g[V0][0] = 1;
-        at(rider::POWER_UP_TRICK_TIMER).sw(c, 0);
-        let wrong_way = if reason == 1 {
-            true
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = 4;
-            reason == 4
-        };
-        if wrong_way {
-            c.cycles += 3;
-            c.g[A0][0] = lw(c, rider, rider::METRIX);
-            callee::RIDER_METRIX_SHOW_WRONG_WAY.call(c, 0x0011_6168)?;
-        }
-        let owner = lw(c, rider, rider::OWNER);
-        c.g[V1][0] = owner;
-        c.cycles += 19;
-        let flag = (reason != 0) as u64;
-        c.g[V0][0] = flag;
-        c.g[A0][0] = rider;
-        c.g[A1][0] = sub_state::RESET;
-        Addr((owner as u32).wrapping_add(base::RESET_SUB_FLAG)).sw(c, flag);
-        callee::RIDER_SET_SUB_STATE.call(c, 0x0011_6180)?;
-        c.g[A0][0] = rider;
-        c.g[A1][0] = main_state::STATIC;
-        callee::RIDER_SET_MAIN_STATE.call(c, 0x0011_618c)?;
-        call_ptr(c, table::SSX_AUDIO_SYSTEM_GET_INSTANCE, 0x0011_6194)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = rider;
-        call_ptr(c, table::SSX_AUDIO_SYSTEM_ON_RIDER_RESET, 0x0011_61a0)?;
-        let app = Addr(gp_minus(c, gp::APP_NEG)).lw(c);
-        c.g[V1][0] = app;
-        c.g[A1][0] = lw(c, rider, rider::INDEX);
-        let module = lw(c, app, game_module::OF_APP);
-        c.g[V0][0] = module;
-        c.g[A0][0] = lw(c, module, game_module::REPLAY);
-        call_ptr(c, table::REPLAY_ON_RIDER_RESET, 0x0011_61b4)?;
-        c.g[V0][0] = 1;
         c.cycles += 5;
         frame.restore(c, S0, 0x20);
         frame.restore(c, S1, 0x10);
@@ -1374,25 +1193,6 @@ mod tests {
         } else {
             r.next_u32() | 0x8000_0000
         }
-    }
-
-    #[test]
-    fn tick_animation() {
-        run(
-            "tick_animation",
-            ssx3_ee::s00::f_0011eb60__generated,
-            super::rider_tick_animation,
-            SEEDS,
-            (SEEDS, 20),
-            &|c, seed| {
-                let mut r = machine(c, seed, 1, 2);
-                game_world(c, &mut r);
-                let p = rider(c, &mut r);
-                let a = anim_controller(c, &mut r);
-                c.bus.write32(p + 0x784, a);
-                c.bus.write32(p + 0xb1c, r.next_u32());
-            },
-        );
     }
 
     #[test]
@@ -1711,45 +1511,6 @@ mod tests {
     }
 
     #[test]
-    fn rider_base_set_states() {
-        for (name, gen, hand) in [
-            (
-                "set_main_state",
-                ssx3_ee::s00::f_001112b8__generated as fn(&mut Cpu),
-                super::rider_base_set_main_state as fn(&mut Cpu),
-            ),
-            (
-                "set_sub_state",
-                ssx3_ee::s00::f_00111538__generated,
-                super::rider_base_set_sub_state,
-            ),
-        ] {
-            run(name, gen, hand, SEEDS, (0, 0), &|c, seed| {
-                let mut r = machine(c, seed, 12, 2);
-                // Without the game image the state switches jump through empty
-                // tables into the fakes; with it they skip the out-of-range states.
-                if seed % 5 < 3 {
-                    game_world(c, &mut r);
-                }
-                let p = obj(&mut r);
-                // In-range states only without the image (their switches
-                // then jump into the fakes).
-                let pick = |r: &mut Rng| {
-                    if seed % 5 < 3 {
-                        state(r)
-                    } else {
-                        r.next_u32() % 6
-                    }
-                };
-                let (m_, s_) = (pick(&mut r), pick(&mut r));
-                let o = owner(c, &mut r, p, m_, s_);
-                c.g[A0][0] = o as u64;
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | pick(&mut r) as u64;
-            });
-        }
-    }
-
-    #[test]
     fn wipeout_update_and_post_update() {
         for (name, gen, hand) in [
             (
@@ -1846,74 +1607,6 @@ mod tests {
                 let o = owner(c, &mut r, p, m_, s_);
                 c.bus
                     .write32(o + 0x30, if seed % 4 == 1 { 0 } else { r.next_u32() });
-            },
-        );
-    }
-
-    #[test]
-    fn try_enter_finish_line() {
-        run(
-            "finish_line",
-            ssx3_ee::s00::f_00116378__generated,
-            super::rider_try_enter_finish_line,
-            600,
-            (60, 60),
-            &|c, seed| {
-                let mut r = machine(c, seed, 17, 2);
-                // Without the game image the state switches jump through empty
-                // tables into the fakes; with it they skip the out-of-range states.
-                if seed % 5 < 3 {
-                    game_world(c, &mut r);
-                }
-                let p = rider(c, &mut r);
-                let t = match seed % 4 {
-                    0 => 0xbf80_0000,
-                    1 => (seed & 8) << 28,
-                    _ => r.edge_f32(),
-                };
-                c.bus.write32(p + 0x470, t);
-                let (m_, s_) = (state(&mut r), state(&mut r));
-                owner(c, &mut r, p, m_, s_);
-            },
-        );
-    }
-
-    #[test]
-    fn check_reset_path() {
-        run(
-            "check_reset_path",
-            ssx3_ee::s00::f_00116120__generated,
-            super::rider_check_reset_path,
-            600,
-            (100, 100),
-            &|c, seed| {
-                let mut r = machine(c, seed, 18, 6);
-                // Without the game image the state switches jump through empty
-                // tables into the fakes; with it they skip the out-of-range states.
-                if seed % 5 < 3 {
-                    game_world(c, &mut r);
-                }
-                let p = rider(c, &mut r);
-                let force = if seed % 2 == 0 {
-                    0
-                } else {
-                    (r.next_u32() as u64) << 32 | 1
-                };
-                let reason: u64 = match seed / 2 % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 4,
-                    3 => (r.next_u32() as u64) << 32,
-                    _ => r.next_u32() as u64,
-                };
-                c.g[A1][0] = force;
-                c.g[A2][0] = reason;
-                let (m_, s_) = (state(&mut r), state(&mut r));
-                owner(c, &mut r, p, m_, s_);
-                let m = obj(&mut r);
-                c.bus.write32(p + 0x790, m);
-                game_module(c, &mut r, &[0x28]);
-                c.bus.write32(p + 0x86c, r.next_u32() % 6);
             },
         );
     }

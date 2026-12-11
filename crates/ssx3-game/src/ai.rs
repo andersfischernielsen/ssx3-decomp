@@ -163,8 +163,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "AI_AreAllRidersLoaded",
     ),
     (0x0012_98c8, ai_get_frame_counter, "AI_GetFrameCounter"),
-    (0x0011_3c20, ai_update_race_state, "AI_UpdateRaceState"),
-    (0x0010_f878, ai_update_rivals, "AI_UpdateRivals"),
     (
         0x0010_a960,
         computer_actor_rider_think_cruise,
@@ -179,11 +177,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0010_0610,
         computer_actor_rider_get_steer_target,
         "ComputerActorRider_GetSteerTarget",
-    ),
-    (
-        0x0010_deb0,
-        computer_actor_rider_get_human_rider,
-        "ComputerActorRider_GetHumanRider",
     ),
     (
         0x0011_3618,
@@ -271,10 +264,6 @@ mod callee {
     pub const SHOVE_BACK: Callee = Callee {
         addr: 0x0010_da10,
         f: ee::s00::f_0010da10,
-    };
-    pub const FIND_HUMAN_RIDER_INDEX: Callee = Callee {
-        addr: 0x0010_d8f8,
-        f: ee::s00::ComputerActorRider_FindHumanRiderIndex,
     };
 }
 
@@ -1094,180 +1083,6 @@ pub fn ai_get_frame_counter(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// A gcc 2.9x virtual call on `obj` (vtable at `obj+0`): reads slot `slot`
-/// (v0 = vtable, a0 = adjusted this, v1 = function) and calls it.
-fn state_call(c: &mut Cpu, obj_reg: usize, slot: u32, ret: u32) -> Flow {
-    let obj = c.g[obj_reg][0];
-    c.g[V0][0] = c.lw(obj as u32);
-    let m = VSlot::read(c, c.g[V0][0], slot);
-    c.g[V1][0] = m.func;
-    c.g[A0][0] = m.this(obj);
-    call_ptr(c, m.func as u32, ret)
-}
-
-/// `void AI_UpdateRaceState(RaceStateMachine *sm)` (0x113c20): on a state
-/// change (`+0` requested != `+4` current) exit the old state (`+0x9c`, if
-/// any), enter the new one (`+0x98`), clear the old pointer and adopt the
-/// id; then update the current state. Each state method gets `sm` in a1.
-pub fn ai_update_race_state(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V1][0] = c.lw(at(c, S0, 4));
-        c.g[V0][0] = c.lw(r32(c, S0));
-        if c.g[V1][0] == c.g[V0][0] {
-            c.g[A2][0] = c.lw(at(c, S0, 0x98));
-        } else {
-            c.cycles += 3;
-            c.g[A2][0] = c.lw(at(c, S0, 0x9c));
-            c.g[A1][0] = c.g[S0][0];
-            if c.g[A2][0] != 0 {
-                c.cycles += 5;
-                state_call(c, A2, 0x10, 0x0011_3c60)?; // old->Exit(sm)
-            }
-            c.cycles += 11;
-            c.g[A2][0] = c.lw(at(c, S0, 0x98));
-            c.g[A1][0] = c.g[S0][0];
-            state_call(c, A2, 0x8, 0x0011_3c7c)?; // new->Enter(sm)
-            c.g[V0][0] = c.lw(r32(c, S0));
-            c.sw(at(c, S0, 0x9c), 0);
-            c.sw(at(c, S0, 4), c.g[V0][0]);
-            c.g[A2][0] = c.lw(at(c, S0, 0x98));
-        }
-        c.cycles += 10;
-        c.g[A1][0] = c.g[S0][0];
-        state_call(c, A2, 0x18, 0x0011_3ca4)?; // current->Update(sm)
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void AI_UpdateRivals(AI *ai)` (0x10f878): when rivalries are on, give
-/// every rider its rival: the last other rider at level 4 (`FLAG`/`INDEX`),
-/// and the level towards the last rider compared (`LEVEL`).
-pub fn ai_update_rivals(c: &mut Cpu) {
-    const OUTER: u32 = 0x0010_f8d0;
-    const INNER: u32 = 0x0010_f900;
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0xa0);
-        frame.save(c, S3, 0x60);
-        frame.save(c, S0, 0x90);
-        frame.save(c, S1, 0x80);
-        frame.save(c, S2, 0x70);
-        frame.save(c, S4, 0x50);
-        frame.save(c, S5, 0x40);
-        frame.save(c, S6, 0x30);
-        frame.save(c, S7, 0x20);
-        frame.save(c, FP, 0x10);
-        frame.save_ra(c, 0);
-        // s3 = ai, s2 = rider i, s0 = rider j, s1 = &riders[i], s7 = riders,
-        // s4 = i + 1, s5 = 1, s6 = 4, fp = -1
-        c.g[S3][0] = c.g[A0][0];
-        c.g[V0][0] = c.lw(at(c, S3, ai_mgr::RIVALS_ENABLED));
-        frame.restore(c, S0, 0x90);
-        'out: {
-            if (c.g[V0][0] as i64) <= 0 {
-                break 'out;
-            }
-            c.cycles += 3;
-            c.g[V0][0] = c.lw(at(c, S3, ai_mgr::RIDER_COUNT));
-            c.g[S2][0] = 0;
-            if (c.g[V0][0] as i64) <= 0 {
-                break 'out;
-            }
-            c.cycles += 4;
-            c.g[S7][0] = sx(at(c, S3, ai_mgr::RIDERS));
-            c.g[FP][0] = u64::MAX;
-            c.g[V0][0] = sx(r32(c, S2) << 2);
-            loop {
-                c.cycles += 9;
-                c.g[S0][0] = 0;
-                add_regs(c, A0, S7, V0);
-                c.g[V0][0] = c.lw(r32(c, A0));
-                c.sw(at(c, V0, rider_rival::FLAG), 0);
-                c.g[V1][0] = c.lw(r32(c, A0));
-                c.sw(at(c, V1, rider_rival::INDEX), c.g[FP][0]);
-                c.g[V0][0] = c.lw(at(c, S3, ai_mgr::RIDER_COUNT));
-                c.g[S4][0] = sx(r32(c, S2).wrapping_add(1));
-                if (c.g[V0][0] as i64) > 0 {
-                    c.cycles += 3;
-                    c.g[S1][0] = c.g[A0][0];
-                    c.g[S6][0] = 4;
-                    c.g[S5][0] = 1;
-                    loop {
-                        c.cycles += 2;
-                        if c.g[S2][0] == c.g[S0][0] {
-                            c.g[V0][0] = c.lw(at(c, S3, ai_mgr::RIDER_COUNT));
-                        } else {
-                            c.cycles += 9;
-                            call_ptr(c, 0x0015_5a50, 0x0010_f910)?; // BEAggressionInt_GetInstance
-                            c.g[A0][0] = c.g[V0][0];
-                            c.g[A1][0] = c.g[S2][0];
-                            c.g[A2][0] = c.g[S0][0];
-                            call_ptr(c, 0x0015_5b50, 0x0010_f920)?; // GetRivalLevel(i, j)
-                            c.g[A0][0] = c.g[V0][0];
-                            let sworn = c.g[A0][0] == c.g[S6][0];
-                            c.g[V0][0] = c.lw(r32(c, S1));
-                            if sworn {
-                                c.cycles += 4;
-                                c.sw(at(c, V0, rider_rival::FLAG), c.g[S5][0]);
-                                c.g[V1][0] = c.lw(r32(c, S1));
-                                c.sw(at(c, V1, rider_rival::INDEX), c.g[S0][0]);
-                                c.g[V0][0] = c.lw(r32(c, S1));
-                            }
-                            c.cycles += 2;
-                            c.sw(at(c, V0, rider_rival::LEVEL), c.g[A0][0]);
-                            c.g[V0][0] = c.lw(at(c, S3, ai_mgr::RIDER_COUNT));
-                        }
-                        c.cycles += 4;
-                        c.g[S0][0] = sx(r32(c, S0).wrapping_add(1));
-                        let more = (c.g[S0][0] as i64) < (c.g[V0][0] as i64);
-                        c.g[V0][0] = more as u64;
-                        if !more {
-                            c.cycles += 1;
-                            c.g[V0][0] = c.lw(at(c, S3, ai_mgr::RIDER_COUNT));
-                            break;
-                        }
-                        if event_due(c) {
-                            deliver_event_here(c, INNER);
-                        }
-                    }
-                }
-                c.cycles += 4;
-                c.g[S2][0] = c.g[S4][0];
-                let more = (c.g[S2][0] as i64) < (c.g[V0][0] as i64);
-                c.g[V0][0] = sx(r32(c, S2) << 2);
-                if !more {
-                    c.cycles += 1;
-                    frame.restore(c, S0, 0x90);
-                    break 'out;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, OUTER);
-                }
-            }
-        }
-        c.cycles += 11;
-        frame.restore(c, S1, 0x80);
-        frame.restore(c, S2, 0x70);
-        frame.restore(c, S3, 0x60);
-        frame.restore(c, S4, 0x50);
-        frame.restore(c, S5, 0x40);
-        frame.restore(c, S6, 0x30);
-        frame.restore(c, S7, 0x20);
-        frame.restore(c, FP, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // ComputerActorRider (CPU riders).
 
@@ -1478,34 +1293,6 @@ pub fn computer_actor_rider_get_steer_target(c: &mut Cpu) {
     let ra = c.g[RA][0] as u32;
     c.g[SP][0] = sx(r32(c, SP).wrapping_add(0x30));
     c.pc = ra;
-}
-
-/// `Rider *ComputerActorRider_GetHumanRider(CAR *this)` (0x10deb0): the
-/// human rider this CPU measures itself against, or null.
-pub fn computer_actor_rider_get_human_rider(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        callee::FIND_HUMAN_RIDER_INDEX.call(c, 0x0010_dec0)?;
-        let none = (c.g[V0][0] as i64) < 0;
-        c.g[A0][0] = c.lw(gp_global(c, global::APP));
-        if none {
-            c.cycles += 1;
-            c.g[V0][0] = 0;
-        } else {
-            c.cycles += 6;
-            c.g[A1][0] = sx(r32(c, V0) << 2);
-            c.g[V0][0] = c.lw(at(c, A0, 0x84));
-            c.g[V1][0] = c.lw(at(c, V0, 0xc));
-            add_regs(c, V1, V1, A1);
-            c.g[V0][0] = c.lw(at(c, V1, ai_mgr::RIDERS));
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `void AirPredictor_SetLaunchState(AirPredictor *ap, Vec4 *pos, Vec4
@@ -2130,82 +1917,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ai_update_race_state_matches() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            let mut r = machine(c, seed, 90, 3);
-            let sm = DATA + 0x100;
-            let id = r.next_u32() % 4;
-            c.bus.write32(sm, id);
-            c.bus.write32(
-                sm + 4,
-                if r.next_u32() % 2 == 0 {
-                    id
-                } else {
-                    r.next_u32() % 4
-                },
-            );
-            for (off, obj) in [(0x98, DATA + 0x400), (0x9c, DATA + 0x500)] {
-                let vt = vtable(c, &mut r, &[0x8, 0x10, 0x18]);
-                c.bus.write32(obj, vt);
-                c.bus.write32(sm + off, obj);
-            }
-            if r.next_u32() % 3 == 0 {
-                c.bus.write32(sm + 0x9c, 0);
-            }
-            c.g[A0][0] = sm as u64;
-        };
-        covered(
-            ssx3_ee::s00::f_00113c20__generated,
-            super::ai_update_race_state,
-            SEEDS,
-            &setup,
-        );
-        // same state; change without / with an old state
-        let no_unwind = |c: &mut Cpu, seed: u32| {
-            setup(c, seed);
-            c.bus
-                .write32(crate::difftest::fakes::LOG_UNWIND_AT, u32::MAX);
-        };
-        // fake calls: update only; enter + update; exit + enter + update
-        require_cases(ssx3_ee::s00::f_00113c20__generated, 3, &no_unwind, &|c| {
-            c.bus
-                .read32(crate::difftest::fakes::LOG_COUNT)
-                .wrapping_sub(1)
-        });
-    }
-
-    #[test]
-    fn ai_update_rivals_matches() {
-        let setup = |c: &mut Cpu, seed: u32| -> Events {
-            let mut r = machine(c, seed, 100, 0);
-            be_tables(c, &mut r);
-            let ai = DATA + 0x100;
-            ai_riders(c, &mut r, ai);
-            c.bus.write32(
-                ai + ai_mgr::RIVALS_ENABLED,
-                if r.next_u32() % 6 == 0 { 0 } else { 1 },
-            );
-            c.g[A0][0] = ai as u64;
-            schedule(c, &mut r, seed, 0x0010_f878)
-        };
-        check_events(
-            ssx3_ee::s00::f_0010f878__generated,
-            super::ai_update_rivals,
-            SEEDS,
-            &setup,
-        );
-        // some rider got a sworn rival
-        require_cases(
-            ssx3_ee::s00::f_0010f878__generated,
-            2,
-            &|c, s| {
-                setup(c, s);
-            },
-            &|c| (0..6).any(|i| c.bus.read32(DATA + 0x2_0000 + 0x1000 * i + 0xf0) == 1) as u32,
-        );
-    }
-
     // ------------------------------------------------------------ CPU riders
 
     const THIS: u32 = DATA + 0x1_0000;
@@ -2351,48 +2062,6 @@ mod tests {
         require_cases(ssx3_ee::s00::f_0010b750__generated, 2, &setup, &|c| {
             (c.bus.read32(CTL) >> 12) & 1
         });
-    }
-
-    #[test]
-    fn computer_actor_rider_get_human_rider_matches() {
-        let setup = |c: &mut Cpu, seed: u32| -> Events {
-            let mut r = machine(c, seed, 130, 0);
-            let ai = app_chain(c, 0);
-            fill(c, &mut r, ai + ai_mgr::RIDERS, 6);
-            let rel = DATA + 0x3000;
-            c.bus.write32(THIS + 0x18, rel);
-            for i in 0..6 {
-                for w in 0..2 {
-                    c.bus.write32(
-                        rel + 0x24 * i + 4 * w,
-                        if r.next_u32() % 4 == 0 {
-                            0
-                        } else {
-                            r.next_u32()
-                        },
-                    );
-                }
-            }
-            c.g[A0][0] = THIS as u64;
-            schedule(c, &mut r, seed, 0x0010_deb0)
-        };
-        // No loop of its own (events reach the callee's loop only).
-        check_lohi(
-            ssx3_ee::s00::f_0010deb0__generated,
-            super::computer_actor_rider_get_human_rider,
-            SEEDS,
-            &|c, s| {
-                setup(c, s);
-            },
-        );
-        require_cases(
-            ssx3_ee::s00::f_0010deb0__generated,
-            2,
-            &|c, s| {
-                setup(c, s);
-            },
-            &|c| (c.g[V0][0] != 0) as u32,
-        );
     }
 
     #[test]

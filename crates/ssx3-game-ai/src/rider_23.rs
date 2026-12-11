@@ -2,21 +2,26 @@
 //! `Rider_Reset` (`cRider::initAlways`) and `Rider_Place` (`cRider::putAt`).
 //!
 //! The rider, its handler, metrix and animation controller stay in guest RAM at their layout,
-//! through the named offsets below. The temporaries of `Rider_Place` (the placed position, the
-//! ground normal, the rotation quaternions) are Rust values; the buffers the register-level
-//! callees fill (the world line, the hit record, the sin/cos pairs) live in a scratch frame of
-//! the old body's size below `sp`.
+//! through the named offsets below. `Rider_Place` is typed end to end: its temporaries (the
+//! placed position, the ground normal, the rotation quaternions, the angles) are Rust values and
+//! its constants are Rust constants. The only guest memory it lays out is what the register-level
+//! callees read and fill through pointers (the world line, the hit record, the segment's
+//! endpoints, the sine/cosine pair): a [`PlaceScratch`] the thin adapter ([`rider_place_framed`])
+//! puts below `sp` and hands to the body. State a callee may change (the controller, the stance,
+//! the position, the rotation, the up axis) is read from guest RAM where the old body read it,
+//! after the call, never held in a local across one; only the caller's `pos` and `dir` vectors
+//! are taken once, at entry.
 //!
 //! Floats: the FPU steps (the heading, the half angles, the sin and cos products) go through
 //! [`FpuF32`]; the VU0 macro code (vector adds and scales, the dot products, the cross products,
 //! the quaternion product, `sqrt`, `div`, `rsqrt` into Q) goes through [`VuF32`] in the old
-//! operation order. `f12` is set wherever the old body leaves a value in it, because the call
-//! oracle compares it at every call.
+//! operation order. The float argument register `f12` and the answer in `f0` of a register-level
+//! callee are touched in [`fcall`] and [`gcall_f0`] only.
 //!
 //! Not reproduced on purpose: cycle charges, the old frames (`s` register and `ra` saves),
-//! register leftovers (`v0`, `v1`, `a0`..`a3` the callees do not read, `at`, `f0`.., the FCC),
-//! the VU0 register leftovers and the stack temporaries the old body kept its values in. Kernel
-//! services: none.
+//! register leftovers (`v0`, `v1`, `a0`..`a3` the callees do not read, `at`, `f0`.., the FCC,
+//! the stale `f12` the old body left at callees that take no float), the VU0 register leftovers
+//! and the stack temporaries the old body kept its values in. Kernel services: none.
 
 use crate::abi::arg;
 use crate::call::{gcall, gvcall, Unwound};
@@ -123,6 +128,27 @@ const R_VIEW_INDEX: u32 = 0x870;
 const R_LOAD_STEP: u32 = 0x880;
 /// The rider's bounds, handed to the overlap list.
 const R_BOUNDS: u32 = 0x400;
+/// The state `Rider_Place` clears (`docs/investigation/structs/rider.md`): the trick rates, the
+/// boost strength, the time scale (1.0), the IK blend weights (the first 1.0), the rail style,
+/// the handplant phase, the press type, the attack blend, the HUD message (expiry -1 = none),
+/// the landing flag, the impact accumulators, the surface type and the ground contact distance.
+const R_SPIN_RATE: u32 = 0x2dc;
+const R_FLIP_RATE: u32 = 0x2e0;
+const R_BOOST_STRENGTH: u32 = 0x2fc;
+const R_TIME_SCALE: u32 = 0x300;
+const R_IK_BLEND_LEG: u32 = 0x318;
+const R_IK_BLEND_2: u32 = 0x31c;
+const R_RAIL_STYLE: u32 = 0x328;
+const R_HANDPLANT_PHASE: u32 = 0x32c;
+const R_PRESS_TYPE: u32 = 0x330;
+const R_ATTACK_BLEND: u32 = 0x350;
+const R_HUD_MSG_EXPIRE: u32 = 0x354;
+const R_HUD_MSG_ID: u32 = 0x358;
+const R_LANDING_FLAG: u32 = 0x35c;
+const R_IMPACT_ACCUM: u32 = 0x3f0;
+const R_IMPACT_ACCUM2: u32 = 0x3f4;
+const R_SURFACE_TYPE: u32 = 0x438;
+const R_CONTACT_DISTANCE: u32 = 0x454;
 
 /// `cRider::kLoadStepDone`.
 const LOAD_STEP_DONE: u32 = 7;
@@ -184,16 +210,18 @@ const AXIS: u32 = 0x004f_f160;
 const ORIGIN: u32 = 0x004f_f130;
 const ZERO: u32 = 0x004f_f120;
 
-/// `.lit4` constants (`gp - off`).
-const LIT_PI: u32 = 0x7990;
-const LIT_TILT_MIN: u32 = 0x7994;
-const LIT_YAW_OFFSET: u32 = 0x7998;
-const LIT_RAY_PRECISION: u32 = 0x799c;
-const LIT_RAY_BELOW: u32 = 0x79a0;
-const LIT_ADD_PI: u32 = 0x79a8;
-const LIT_SUB_PI: u32 = 0x79a4;
-const LIT_HALF_PI: u32 = 0x79ac;
-const LIT_MINUS_HALF_PI: u32 = 0x79b0;
+/// The `.lit4` constants `Rider_Place` loads (the read-only literal pool at `gp - 0x7990..0x79b0`),
+/// as values. The pool holds pi three times (the half turn added, subtracted and negated).
+const PI: FpuF32 = FpuF32(0x4049_0fdb);
+const HALF_PI: FpuF32 = FpuF32(0x3fc9_0fdb);
+/// A quarter turn, taken off the heading before the half angle of the rotation.
+const YAW_OFFSET: FpuF32 = FpuF32(0x3fc9_0fdb);
+/// The smallest tilt (the length of `up x normal`, about 0.001) that is taken.
+const TILT_MIN: FpuF32 = FpuF32(0x3a83_126f);
+/// The radius of the drop ray's capsule (47/48).
+const RAY_RADIUS: FpuF32 = FpuF32(0x3f7a_aaab);
+/// The drop ray starts this far below the position (`-7000.0`).
+const RAY_BELOW: VuF32 = VuF32(0xc5da_c000);
 
 /// The ray reaches this far above the position (`li at, 200.0`).
 const RAY_ABOVE: VuF32 = VuF32(0x4348_0000);
@@ -201,6 +229,7 @@ const RAY_ABOVE: VuF32 = VuF32(0x4348_0000);
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 /// `-1.0`: the default blend of `AnimController_PlayAnim`.
 const MINUS_ONE: u32 = 0xbf80_0000;
+const DEFAULT_BLEND: FpuF32 = FpuF32(MINUS_ONE);
 
 /// Four VU lanes (x, y, z, w), as stored in a quadword.
 type V4 = [VuF32; 4];
@@ -225,9 +254,16 @@ fn gp_word(c: &mut Cpu, off: u32) -> u32 {
     rd32(c, gp.wrapping_sub(off))
 }
 
-/// A `.lit4` constant at `gp - off`.
-fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
-    FpuF32(gp_word(c, off))
+/// Call a register-level callee that takes a float: `f12` is its argument, `f0` its answer.
+fn fcall(c: &mut Cpu, f: u32, f12: FpuF32, a: &[u32]) -> R<FpuF32> {
+    c.f[12] = f12.0;
+    gcall_f0(c, f, a)
+}
+
+/// Call a register-level callee that answers a float in `f0`.
+fn gcall_f0(c: &mut Cpu, f: u32, a: &[u32]) -> R<FpuF32> {
+    gcall(c, f, a)?;
+    Ok(FpuF32(c.f[0]))
 }
 
 /// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
@@ -304,33 +340,32 @@ fn quat_mul(a: V4, b: V4) -> V4 {
 
 /// The quaternion `{s * axis, c}` of a rotation about `axis` by the angle whose sine and cosine
 /// are `s` and `c` (the FPU products `sin * axis.k`).
-fn axis_quat(axis: V4, s: u32, cos: u32) -> V4 {
-    let s = FpuF32(s);
+fn axis_quat(axis: V4, s: FpuF32, cos: FpuF32) -> V4 {
     [
         VuF32((s * FpuF32(axis[0].0)).0),
         VuF32((s * FpuF32(axis[1].0)).0),
         VuF32((s * FpuF32(axis[2].0)).0),
-        VuF32(cos),
+        VuF32(cos.0),
     ]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); the callee's own frame lies below it and `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// `float Math_Atan(float)`.
+fn atan(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
+    fcall(c, MATH_ATAN, x, &[])
 }
 
-/// `Math_SinCos(&s, &c, angle)` through the pair of words at `at` (`f12` = the angle, set by the
-/// caller): `(sin, cos)` bits.
-fn sin_cos(c: &mut Cpu, at: u32) -> R<(u32, u32)> {
-    gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
-    let sin = rd32(c, at);
-    let cos = rd32(c, at.wrapping_add(4));
+/// `float Math_Asin(float)`.
+fn asin(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
+    fcall(c, MATH_ASIN, x, &[])
+}
+
+/// `Math_SinCos(&s, &c, angle)` through the register-level callee, which writes its answers to
+/// the pair of words in `scratch`: `(sin, cos)`.
+fn sin_cos(c: &mut Cpu, angle: FpuF32, scratch: PlaceScratch) -> R<(FpuF32, FpuF32)> {
+    let at = scratch.sin_cos();
+    fcall(c, MATH_SIN_COS, angle, &[at, at.wrapping_add(4)])?;
+    let sin = rdf(c, at);
+    let cos = rdf(c, at.wrapping_add(4));
     Ok((sin, cos))
 }
 
@@ -494,76 +529,135 @@ fn clear_hint(c: &mut Cpu, hint: u32) {
     wr32(c, hint.wrapping_add(HINT_FIRST_TRI), 0);
 }
 
+/// The guest memory the register-level callees of `Rider_Place` read and fill through pointers,
+/// laid out by the thin adapter ([`with_place_scratch`]) below `sp`, where the callees' own
+/// frames cannot reach it. The body keeps nothing of its own here: it writes the segment's
+/// endpoints for the world line, and reads back what the callees answer (the hit record and the
+/// sine and cosine). The sizes are those of the old frame: the hit record (`sWsRayHit`, 0x80
+/// bytes) and the world line (`cWorldLine`, 0xb0 bytes) are moved as quadwords.
+#[derive(Clone, Copy)]
+pub struct PlaceScratch(u32);
+
+impl PlaceScratch {
+    const SEGMENT_FROM: u32 = 0x00;
+    const SEGMENT_TO: u32 = 0x10;
+    const HIT: u32 = 0x20;
+    const HIT_SIZE: u32 = 0x80;
+    const LINE: u32 = 0xa0;
+    const LINE_SIZE: u32 = 0xb0;
+    const SIN_COS: u32 = 0x150;
+    const SIN_COS_SIZE: u32 = 0x10;
+    /// The bytes of guest stack the scratch takes (a multiple of 16).
+    pub const SIZE: u32 = 0x160;
+    /// The hit record's position and normal quadwords.
+    const HIT_POSITION: u32 = 0x00;
+    const HIT_NORMAL: u32 = 0x10;
+
+    /// The scratch at `base`, `SIZE` bytes of 16-byte aligned guest stack below the `sp` the
+    /// callees run with.
+    pub fn at(base: u32) -> PlaceScratch {
+        PlaceScratch(base)
+    }
+
+    fn segment_from(self) -> u32 {
+        self.0.wrapping_add(Self::SEGMENT_FROM)
+    }
+
+    fn segment_to(self) -> u32 {
+        self.0.wrapping_add(Self::SEGMENT_TO)
+    }
+
+    fn hit_position(self) -> u32 {
+        self.0.wrapping_add(Self::HIT + Self::HIT_POSITION)
+    }
+
+    fn hit_normal(self) -> u32 {
+        self.0.wrapping_add(Self::HIT + Self::HIT_NORMAL)
+    }
+
+    fn hit(self) -> u32 {
+        self.0.wrapping_add(Self::HIT)
+    }
+
+    fn line(self) -> u32 {
+        self.0.wrapping_add(Self::LINE)
+    }
+
+    fn sin_cos(self) -> u32 {
+        self.0.wrapping_add(Self::SIN_COS)
+    }
+}
+
+const _: () = {
+    assert!(PlaceScratch::SEGMENT_TO == PlaceScratch::SEGMENT_FROM + 0x10);
+    assert!(PlaceScratch::HIT == PlaceScratch::SEGMENT_TO + 0x10);
+    assert!(PlaceScratch::LINE == PlaceScratch::HIT + PlaceScratch::HIT_SIZE);
+    assert!(PlaceScratch::SIN_COS == PlaceScratch::LINE + PlaceScratch::LINE_SIZE);
+    assert!(PlaceScratch::SIZE == PlaceScratch::SIN_COS + PlaceScratch::SIN_COS_SIZE);
+    assert!(PlaceScratch::SIZE % 16 == 0);
+};
+
+/// Run `f` with a [`PlaceScratch`] laid out below `sp`; the callees' frames lie below it and
+/// `sp` is put back, also when a callee unwinds.
+pub fn with_place_scratch<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, PlaceScratch) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(PlaceScratch::SIZE);
+    c.g[SP][0] = sx(base);
+    let r = f(c, PlaceScratch::at(base));
+    c.g[SP][0] = old;
+    r
+}
+
 /// `atan2(y, x)` as the old body computes it: `atan(y / x)` turned by a half turn on the left
-/// half plane, and a quarter turn (or `y`) on the axis. `f12` is left as the old body leaves it
-/// (the last intermediate; untouched when `x` is zero).
+/// half plane, and a quarter turn (or `y`) on the axis.
 fn heading(c: &mut Cpu, x: FpuF32, y: FpuF32) -> R<FpuF32> {
     let zero = FpuF32::ZERO;
     if x.eq_s(zero) {
         if y.eq_s(zero) {
             return Ok(y);
         }
-        // `lwc1 f20, -0x79b0` sits in the delay slot of the compare: the negative quarter turn
-        // unless `0 <= y`.
-        return Ok(if zero.le(y) {
-            lit(c, LIT_HALF_PI)
-        } else {
-            lit(c, LIT_MINUS_HALF_PI)
-        });
+        // The negative quarter turn unless `0 <= y`.
+        return Ok(if zero.le(y) { HALF_PI } else { -HALF_PI });
     }
-    c.f[12] = y.div(x).0;
-    gcall(c, MATH_ATAN, [0u32; 0])?;
-    let mut angle = FpuF32(c.f[0]);
-    c.f[12] = angle.0;
+    let mut angle = atan(c, y.div(x))?;
     if x.lt(zero) {
-        angle = if zero.lt(y) {
-            angle + lit(c, LIT_ADD_PI)
-        } else {
-            angle - lit(c, LIT_SUB_PI)
-        };
-        c.f[12] = angle.0;
+        angle = if zero.lt(y) { angle + PI } else { angle - PI };
     }
     Ok(angle)
 }
 
-/// The ray the drop casts: the position moved along the up axis from far below to `RAY_ABOVE`;
-/// a hit at or beyond the surface replaces the position and the normal. Returns the (position,
-/// normal) pair and leaves `f12` as the old body does.
-fn drop_ray(c: &mut Cpu, buf: u32, pos_ptr: u32, p: V4, n: V4) -> R<(V4, V4)> {
+/// The ray the drop casts: the position `pos` moved along the up axis from far below to
+/// `RAY_ABOVE`; a hit at or beyond the surface gives its (position, normal).
+fn drop_ray(c: &mut Cpu, scratch: PlaceScratch, pos: V4) -> R<Option<(V4, V4)>> {
     let axis = rdq(c, AXIS);
-    let below = lit(c, LIT_RAY_BELOW);
-    let from = vadd(rdq(c, pos_ptr), vscale(axis, VuF32(below.0)));
-    let to = vadd(rdq(c, pos_ptr), vscale(axis, RAY_ABOVE));
-    wrq(c, buf.wrapping_add(0x20), from);
-    wrq(c, buf.wrapping_add(0x30), to);
-    c.f[12] = lit(c, LIT_RAY_PRECISION).0;
-    gcall(
+    wrq(
+        c,
+        scratch.segment_from(),
+        vadd(pos, vscale(axis, RAY_BELOW)),
+    );
+    wrq(c, scratch.segment_to(), vadd(pos, vscale(axis, RAY_ABOVE)));
+    fcall(
         c,
         SEGMENT_CTOR,
-        [
-            buf.wrapping_add(0xe0),
-            buf.wrapping_add(0x20),
-            buf.wrapping_add(0x30),
+        RAY_RADIUS,
+        &[
+            scratch.line(),
+            scratch.segment_from(),
+            scratch.segment_to(),
             2,
         ],
     )?;
     let world = gp_word(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let nash = rd32(c, game.wrapping_add(GAME_NASH));
-    gcall(
+    let distance = gcall_f0(
         c,
         TERRAIN_INTERSECT,
-        [nash, buf.wrapping_add(0xe0), buf.wrapping_add(0x60), 0],
+        &[nash, scratch.line(), scratch.hit(), 0],
     )?;
-    let distance = FpuF32(c.f[0]);
-    if FpuF32::ZERO.le(distance) {
-        Ok((
-            rdq(c, buf.wrapping_add(0x60)),
-            rdq(c, buf.wrapping_add(0x70)),
-        ))
-    } else {
-        Ok((p, n))
-    }
+    Ok(FpuF32::ZERO
+        .le(distance)
+        .then(|| (rdq(c, scratch.hit_position()), rdq(c, scratch.hit_normal()))))
 }
 
 /// `void Rider_Place(cRider* self, Vec* pos, Vec* dir, int anim, float drop)` (0x11d660,
@@ -578,188 +672,200 @@ fn drop_ray(c: &mut Cpu, buf: u32, pos_ptr: u32, p: V4, n: V4) -> R<(V4, V4)> {
 /// refreshed, the radar flag and the vibration are reset, and a rider with a view (`+0x870`
 /// below 2) resets its camera.
 ///
-/// `hold` is `f12` as it comes in.
+/// `pos` and `dir` are the vectors the guest pointers address (taken at entry), `dir` as its
+/// (x, y); `hold` is `f12` as it comes in. `scratch` is where the register-level callees read
+/// and fill what they take pointers to (see [`PlaceScratch`]).
+///
+/// Guest state a callee may change (the animation controller `+0x784`, the stance, the
+/// position, the rotation, the up axis) is never held across a call: it is read where the old
+/// body read it, after the call, and the writes a callee can observe keep their place before it.
 pub fn rider_place(
     c: &mut Cpu,
     rider: u32,
-    pos_ptr: u32,
-    dir: u32,
+    pos: V4,
+    dir: (FpuF32, FpuF32),
+    anim_id: u32,
+    hold: FpuF32,
+    scratch: PlaceScratch,
+) -> R<()> {
+    let zero = FpuF32::ZERO;
+    // The ground normal: the up axis as it is before the first callee, until the drop hits.
+    let mut n = rdq(c, AXIS);
+
+    // The hint caches.
+    let hint = rd32(c, rider.wrapping_add(R_LINE_HINT));
+    clear_hint(c, hint);
+    let hint = rd32(c, rider.wrapping_add(R_WALL_HINT));
+    clear_hint(c, hint);
+
+    let angle = heading(c, dir.0, dir.1)?;
+    wr32(c, rider.wrapping_add(R_VISITED_IDS), u32::MAX);
+
+    // The drop: ground position and normal, then `hold` above it.
+    let mut p = pos;
+    if zero.le(hold) {
+        if let Some((hit, normal)) = drop_ray(c, scratch, pos)? {
+            p = hit;
+            n = normal;
+        }
+        p = vadd(p, vscale(rdq(c, AXIS), VuF32(hold.0)));
+    }
+
+    // The position and the rotation: the heading about the up axis, then the tilt.
+    let half = (angle - YAW_OFFSET) * HALF;
+    wrq(c, rider.wrapping_add(R_POS), p);
+    let (sin, cos) = sin_cos(c, half, scratch)?;
+    wr32(c, rider.wrapping_add(R_ROT_OVERRIDE), 0);
+    let axis = rdq(c, AXIS);
+    wrq(c, rider.wrapping_add(R_ROT), axis_quat(axis, sin, cos));
+    let tilt = vcross(axis, n);
+    let length = VuF32::sqrt(vdot(tilt, tilt));
+    if TILT_MIN.lt(FpuF32(length.0)) {
+        let unit = vscale(tilt, VuF32::div(VuF32::ONE, length));
+        let tilt_half = asin(c, FpuF32(length.0).min(FpuF32::ONE))? * HALF;
+        let (sin, cos) = sin_cos(c, tilt_half, scratch)?;
+        let heading_rot = rdq(c, rider.wrapping_add(R_ROT));
+        wrq(
+            c,
+            rider.wrapping_add(R_ROT),
+            quat_mul(axis_quat(unit, sin, cos), heading_rot),
+        );
+    }
+    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+
+    // The ground frame: the normal, the forward row flattened against it and normalised,
+    // and the side.
+    let forward = rdq(c, rider.wrapping_add(R_FORWARD));
+    wrq(c, rider.wrapping_add(R_GROUND_NORMAL), n);
+    let zero_vec = rdq(c, ZERO);
+    wrq(c, rider.wrapping_add(R_GROUND_VELOCITY), zero_vec);
+    let along = vdot(forward, n);
+    let flat = vsub(forward, vscale(n, along));
+    let ground_forward = vscale(flat, VuF32::rsqrt(VuF32::ONE, vdot(flat, flat)));
+    wrq(c, rider.wrapping_add(R_GROUND_FORWARD), ground_forward);
+    wrq(
+        c,
+        rider.wrapping_add(R_GROUND_SIDE),
+        vcross(n, ground_forward),
+    );
+
+    // The reset state: contact point, velocity, impulse, the smoothed channels (channel 9
+    // starts at 1.0), spin, flip, boost, rail, press and the reaction event.
+    let contact = rdq(c, rider.wrapping_add(R_POS));
+    wrq(c, rider.wrapping_add(R_GROUND_CONTACT), contact);
+    wrq(c, rider.wrapping_add(R_VELOCITY), zero_vec);
+    wr32(c, rider.wrapping_add(R_SURFACE_TYPE), 0);
+    wr32(c, rider.wrapping_add(R_CONTACT_DISTANCE), 0);
+    wrq(c, rider.wrapping_add(R_IMPULSE), zero_vec);
+    wr32(c, rider.wrapping_add(R_IMPACT_ACCUM), 0);
+    wr32(c, rider.wrapping_add(R_IMPACT_ACCUM2), 0);
+    // Channels 0..=8, then channel 9 (`target` and `cur` 1.0, `rate` 0), then 10..=18.
+    for off in (0..9 * 12).step_by(4) {
+        wr32(c, rider.wrapping_add(R_CHANNELS + off), 0);
+    }
+    wr32(c, rider.wrapping_add(R_CHANNEL_ONE + 8), FpuF32::ONE.0);
+    wr32(c, rider.wrapping_add(R_CHANNEL_ONE), FpuF32::ONE.0);
+    wr32(c, rider.wrapping_add(R_CHANNEL_ONE + 4), 0);
+    for off in (0..9 * 12).step_by(4) {
+        wr32(c, rider.wrapping_add(R_CHANNEL_ONE + 12 + off), 0);
+    }
+    for off in [R_SPIN_RATE, R_FLIP_RATE, R_BOOST_STRENGTH] {
+        wr32(c, rider.wrapping_add(off), 0);
+    }
+    wr32(c, rider.wrapping_add(R_TIME_SCALE), FpuF32::ONE.0);
+    wr32(c, rider.wrapping_add(R_IK_BLEND_LEG), FpuF32::ONE.0);
+    for off in [R_IK_BLEND_2, R_RAIL_STYLE, R_HANDPLANT_PHASE, R_PRESS_TYPE] {
+        wr32(c, rider.wrapping_add(off), 0);
+    }
+    let goofy = rd32(c, rider.wrapping_add(R_GOOFY));
+    for off in [R_ATTACK_BLEND, R_HUD_MSG_ID, R_LANDING_FLAG] {
+        wr32(c, rider.wrapping_add(off), 0);
+    }
+    wrq(c, rider.wrapping_add(R_PUNCH), zero_vec);
+    wr32(c, rider.wrapping_add(R_STANCE_FLAG), goofy);
+    wr32(c, rider.wrapping_add(R_HUD_MSG_EXPIRE), u32::MAX);
+
+    // The anim controller: reset, then the flipped stance and the root orientation offset
+    // (the yaw of the flipped stance is minus zero or minus pi). The reset may repoint the
+    // controller or change the stance: both are read back after it.
+    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    gcall(c, ANIM_RESET, [anim])?;
+    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    let stance = rd32(c, rider.wrapping_add(R_STANCE_FLAG));
+    wr32(c, anim.wrapping_add(ANIM_FLIPPED), stance);
+    let yaw = if stance == 0 { -zero } else { -PI };
+    let origin = rdq(c, ORIGIN);
+    wrq(c, anim.wrapping_add(ANIM_ORIGIN), origin);
+    let (sin, cos) = sin_cos(c, yaw * HALF, scratch)?;
+    let axis = rdq(c, AXIS);
+    wrq(
+        c,
+        anim.wrapping_add(ANIM_ORIENTATION),
+        axis_quat(axis, sin, cos),
+    );
+
+    // Play the animation and set it up: the controller is read again before each call, the
+    // one before may have repointed it (the orientation above went to the one the reset left).
+    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    fcall(c, ANIM_PLAY, DEFAULT_BLEND, &[anim, anim_id, 0])?;
+    let anim = rd32(c, rider.wrapping_add(R_ANIM));
+    gcall(c, ANIM_SETUP, [anim, 0])?;
+    // Refresh everything that follows from the pose.
+    fcall(c, TICK_ANIMATION, FpuF32::ONE, &[rider])?;
+    gcall(c, UPDATE_SKELETON, [rider])?;
+    let model = rd32(c, rider.wrapping_add(R_MODEL));
+    gcall(c, BUILD_BONE_MATRICES, [model])?;
+    gcall(c, UPDATE_BOUNDS, [rider, 0])?;
+    let overlap = rd32(c, rider.wrapping_add(R_OVERLAP));
+    gcall(
+        c,
+        OVERLAP_GATHER_ALL,
+        [overlap, rider.wrapping_add(R_BOUNDS)],
+    )?;
+    gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
+    let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
+    gcall(c, RESET_RADAR_RIDER, [ai])?;
+    gvcall(c, rider, R_VTABLE, VT_VIBRATION_RESET, &[])?;
+
+    // A rider with a view resets its camera.
+    let view = rd32(c, rider.wrapping_add(R_VIEW_INDEX));
+    if view < 2 {
+        let world = gp_word(c, GP_WORLD);
+        let game = rd32(c, world.wrapping_add(WORLD_GAME));
+        let views = rd32(c, game.wrapping_add(GAME_VIEWS));
+        if views != 0 {
+            let slot = rd32(c, views.wrapping_add(view * 4).wrapping_add(4));
+            let object = rd32(c, slot.wrapping_add(VIEW_OBJECT));
+            gvcall(c, object, VIEW_VTABLE, VT_CAMERA_RESET, &[])?;
+        }
+    }
+    Ok(())
+}
+
+/// [`rider_place`] with its [`PlaceScratch`] laid out on the guest stack, for callers that hold
+/// the vectors as values.
+pub fn rider_place_framed(
+    c: &mut Cpu,
+    rider: u32,
+    pos: V4,
+    dir: (FpuF32, FpuF32),
     anim_id: u32,
     hold: FpuF32,
 ) -> R<()> {
-    // The old frame: the hit record at `+0x60`, the world line at `+0xe0` (up to the saved `ra`
-    // at `+0x1b0`), the sin/cos pairs at `+0x190..+0x1a8`.
-    framed(c, 0x230, |c, buf| {
-        let zero = FpuF32::ZERO;
-        let axis = rdq(c, AXIS);
-
-        // The hint caches.
-        let hint = rd32(c, rider.wrapping_add(R_LINE_HINT));
-        clear_hint(c, hint);
-        let hint = rd32(c, rider.wrapping_add(R_WALL_HINT));
-        clear_hint(c, hint);
-
-        let mut p = rdq(c, pos_ptr);
-        let mut n = axis;
-        let x = rdf(c, dir);
-        let y = rdf(c, dir.wrapping_add(4));
-        let angle = heading(c, x, y)?;
-        wr32(c, rider.wrapping_add(R_VISITED_IDS), u32::MAX);
-
-        // The drop: ground position and normal, then `drop` above it.
-        if zero.le(hold) {
-            let (hit, normal) = drop_ray(c, buf, pos_ptr, p, n)?;
-            p = hit;
-            n = normal;
-            let axis = rdq(c, AXIS);
-            p = vadd(p, vscale(axis, VuF32(hold.0)));
-        }
-
-        // The position and the rotation: the heading about the up axis, then the tilt.
-        let half = (angle - lit(c, LIT_YAW_OFFSET)) * HALF;
-        wrq(c, rider.wrapping_add(R_POS), p);
-        c.f[12] = half.0;
-        let (sin, cos) = sin_cos(c, buf.wrapping_add(0x190))?;
-        wr32(c, rider.wrapping_add(R_ROT_OVERRIDE), 0);
-        let axis = rdq(c, AXIS);
-        wrq(c, rider.wrapping_add(R_ROT), axis_quat(axis, sin, cos));
-        let tilt = vcross(axis, n);
-        let length = VuF32::sqrt(vdot(tilt, tilt));
-        if lit(c, LIT_TILT_MIN).lt(FpuF32(length.0)) {
-            let unit = vscale(tilt, VuF32::div(VuF32::ONE, length));
-            c.f[12] = FpuF32(length.0).min(FpuF32::ONE).0;
-            gcall(c, MATH_ASIN, [0u32; 0])?;
-            let tilt_half = FpuF32(c.f[0]) * HALF;
-            c.f[12] = tilt_half.0;
-            let (sin, cos) = sin_cos(c, buf.wrapping_add(0x198))?;
-            let q = axis_quat(unit, sin, cos);
-            let heading_rot = rdq(c, rider.wrapping_add(R_ROT));
-            wrq(c, rider.wrapping_add(R_ROT), quat_mul(q, heading_rot));
-        }
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
-
-        // The ground frame: the normal, the forward row flattened against it and normalised,
-        // and the side.
-        let forward = rdq(c, rider.wrapping_add(R_FORWARD));
-        wrq(c, rider.wrapping_add(R_GROUND_NORMAL), n);
-        let zero_vec = rdq(c, ZERO);
-        wrq(c, rider.wrapping_add(R_GROUND_VELOCITY), zero_vec);
-        let along = vdot(forward, n);
-        let flat = vsub(forward, vscale(n, along));
-        let ground_forward = vscale(flat, VuF32::rsqrt(VuF32::ONE, vdot(flat, flat)));
-        wrq(c, rider.wrapping_add(R_GROUND_FORWARD), ground_forward);
-        wrq(
-            c,
-            rider.wrapping_add(R_GROUND_SIDE),
-            vcross(n, ground_forward),
-        );
-
-        // The reset state: contact point, velocity, impulse, the smoothed channels (channel 9
-        // starts at 1.0), spin, flip, boost, rail, press and the reaction event.
-        let pos = rdq(c, rider.wrapping_add(R_POS));
-        wrq(c, rider.wrapping_add(R_GROUND_CONTACT), pos);
-        wrq(c, rider.wrapping_add(R_VELOCITY), zero_vec);
-        wr32(c, rider.wrapping_add(0x438), 0);
-        wr32(c, rider.wrapping_add(0x454), 0);
-        wrq(c, rider.wrapping_add(R_IMPULSE), zero_vec);
-        wr32(c, rider.wrapping_add(0x3f0), 0);
-        wr32(c, rider.wrapping_add(0x3f4), 0);
-        // Channels 0..=8, then channel 9 (`target` and `cur` 1.0, `rate` 0), then 10..=18.
-        for off in (0..9 * 12).step_by(4) {
-            wr32(c, rider.wrapping_add(R_CHANNELS + off), 0);
-        }
-        wr32(c, rider.wrapping_add(R_CHANNEL_ONE + 8), FpuF32::ONE.0);
-        wr32(c, rider.wrapping_add(R_CHANNEL_ONE), FpuF32::ONE.0);
-        wr32(c, rider.wrapping_add(R_CHANNEL_ONE + 4), 0);
-        for off in (0..9 * 12).step_by(4) {
-            wr32(c, rider.wrapping_add(R_CHANNEL_ONE + 12 + off), 0);
-        }
-        for off in [0x2dc, 0x2e0, 0x2fc] {
-            wr32(c, rider.wrapping_add(off), 0);
-        }
-        wr32(c, rider.wrapping_add(0x300), FpuF32::ONE.0);
-        wr32(c, rider.wrapping_add(0x318), FpuF32::ONE.0);
-        for off in [0x31c, 0x328, 0x32c, 0x330] {
-            wr32(c, rider.wrapping_add(off), 0);
-        }
-        let goofy = rd32(c, rider.wrapping_add(R_GOOFY));
-        for off in [0x350, 0x358, 0x35c] {
-            wr32(c, rider.wrapping_add(off), 0);
-        }
-        wrq(c, rider.wrapping_add(R_PUNCH), zero_vec);
-        wr32(c, rider.wrapping_add(R_STANCE_FLAG), goofy);
-        wr32(c, rider.wrapping_add(0x354), u32::MAX);
-
-        // The anim controller: reset, the flipped stance and the root orientation offset.
-        let anim = rd32(c, rider.wrapping_add(R_ANIM));
-        gcall(c, ANIM_RESET, [anim])?;
-        let anim = rd32(c, rider.wrapping_add(R_ANIM));
-        let stance = rd32(c, rider.wrapping_add(R_STANCE_FLAG));
-        wr32(c, anim.wrapping_add(ANIM_FLIPPED), stance);
-        let stance = rd32(c, rider.wrapping_add(R_STANCE_FLAG));
-        // `clear f12; neg.s f12` (minus zero) or minus pi: the yaw of the flipped stance.
-        let yaw = if stance == 0 {
-            -FpuF32::ZERO
-        } else {
-            -lit(c, LIT_PI)
-        };
-        c.f[12] = yaw.0;
-        let anim = rd32(c, rider.wrapping_add(R_ANIM));
-        let origin = rdq(c, ORIGIN);
-        c.f[12] = (FpuF32(c.f[12]) * HALF).0;
-        wrq(c, anim.wrapping_add(ANIM_ORIGIN), origin);
-        let (sin, cos) = sin_cos(c, buf.wrapping_add(0x1a0))?;
-        let axis = rdq(c, AXIS);
-        wrq(
-            c,
-            anim.wrapping_add(ANIM_ORIENTATION),
-            axis_quat(axis, sin, cos),
-        );
-
-        // Play the animation, set it up and refresh everything that follows from the pose.
-        c.f[12] = MINUS_ONE;
-        let anim = rd32(c, rider.wrapping_add(R_ANIM));
-        gcall(c, ANIM_PLAY, [anim, anim_id, 0])?;
-        let anim = rd32(c, rider.wrapping_add(R_ANIM));
-        gcall(c, ANIM_SETUP, [anim, 0])?;
-        c.f[12] = FpuF32::ONE.0;
-        gcall(c, TICK_ANIMATION, [rider])?;
-        gcall(c, UPDATE_SKELETON, [rider])?;
-        let model = rd32(c, rider.wrapping_add(R_MODEL));
-        gcall(c, BUILD_BONE_MATRICES, [model])?;
-        gcall(c, UPDATE_BOUNDS, [rider, 0])?;
-        let overlap = rd32(c, rider.wrapping_add(R_OVERLAP));
-        gcall(
-            c,
-            OVERLAP_GATHER_ALL,
-            [overlap, rider.wrapping_add(R_BOUNDS)],
-        )?;
-        gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
-        let ai = rd32(c, rider.wrapping_add(R_AI_INDEX));
-        gcall(c, RESET_RADAR_RIDER, [ai])?;
-        gvcall(c, rider, R_VTABLE, VT_VIBRATION_RESET, &[])?;
-
-        // A rider with a view resets its camera.
-        let view = rd32(c, rider.wrapping_add(R_VIEW_INDEX));
-        let world = gp_word(c, GP_WORLD);
-        if view < 2 {
-            let game = rd32(c, world.wrapping_add(WORLD_GAME));
-            let views = rd32(c, game.wrapping_add(GAME_VIEWS));
-            if views != 0 {
-                let slot = rd32(c, views.wrapping_add(view * 4).wrapping_add(4));
-                let object = rd32(c, slot.wrapping_add(VIEW_OBJECT));
-                gvcall(c, object, VIEW_VTABLE, VT_CAMERA_RESET, &[])?;
-            }
-        }
-        Ok(())
+    with_place_scratch(c, |c, scratch| {
+        rider_place(c, rider, pos, dir, anim_id, hold, scratch)
     })
 }
 
+/// The adapter for the register-level callers: the vectors are read through the pointers in
+/// `a1` and `a2` and the drop height is `f12`.
 fn a_rider_place(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let hold = FpuF32(c.f[12]);
-    let (rider, pos, dir, anim) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    if rider_place(c, rider, pos, dir, anim, hold).is_ok() {
+    let (rider, pos_ptr, dir_ptr, anim) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let pos = rdq(c, pos_ptr);
+    let dir = (rdf(c, dir_ptr), rdf(c, dir_ptr.wrapping_add(4)));
+    if rider_place_framed(c, rider, pos, dir, anim, hold).is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -776,6 +882,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{elf_image, Rng, DATA, GAME_GP, SP};
+    use std::cell::Cell;
+    use std::thread::LocalKey;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x64d0;
@@ -814,12 +922,61 @@ mod tests {
     const FN_VIBRATION: u32 = 0x0011_1860;
     const FN_CAMERA: u32 = 0x0012_2048;
 
+    /// The Place mutation case: while the word at `MUTATE` is not zero, every fake, once it has
+    /// answered, changes the guest state `Rider_Place` reads back after its calls ([`disturb`]).
+    /// The next words count the fake calls of the run and keep the controller the reset was
+    /// called with.
+    const MUTATE: u32 = DATA + 0x10f20;
+    const MUTATE_CALLS: u32 = DATA + 0x10f24;
+    const MUTATE_RESET_ANIM: u32 = DATA + 0x10f28;
+    /// The animation objects the rider's controller cycles through, the fixture's `ANIM` first.
+    const ANIM_CYCLE: [u32; 4] = [ANIM, DATA + 0x17000, DATA + 0x17100, DATA + 0x17200];
+
+    thread_local! {
+        // The call counts of the fakes the Place tests check reachability with (per test
+        // thread): the sine/cosine calls, the arcsine calls (the tilt taken), the terrain
+        // probes by the sign of their answer, and the animation setups that got another
+        // controller than the reset (mutation case).
+        static SIN_COS_CALLS: Cell<u32> = const { Cell::new(0) };
+        static ASIN_CALLS: Cell<u32> = const { Cell::new(0) };
+        static NASH_HITS: Cell<u32> = const { Cell::new(0) };
+        static NASH_MISSES: Cell<u32> = const { Cell::new(0) };
+        static REPOINTED: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn count(counter: &'static LocalKey<Cell<u32>>) {
+        counter.with(|n| n.set(n.get() + 1));
+    }
+
+    fn counted(counter: &'static LocalKey<Cell<u32>>) -> u32 {
+        counter.with(Cell::get)
+    }
+
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
     }
 
     fn reg32(c: &Cpu, r: usize) -> u32 {
         c.g[r][0] as u32
+    }
+
+    /// The buffers a register-level callee is handed lie in the caller's frame, at or above the
+    /// `sp` the callee runs with (its own frame lies below and cannot reach them), and do not
+    /// overlap each other: the old body's frame (0x230 bytes) and the native scratch both pass.
+    fn assert_caller_buffers(c: &Cpu, buffers: &[(u32, u32)]) {
+        let sp = reg32(c, ssx3_ee_rt::cpu::reg::SP);
+        for (i, &(p, len)) in buffers.iter().enumerate() {
+            assert!(
+                p >= sp && p + len <= sp + 0x230,
+                "buffer {p:#x}+{len:#x} outside the caller's frame at sp {sp:#x}"
+            );
+            for &(q, other) in &buffers[i + 1..] {
+                assert!(
+                    p + len <= q || q + other <= p,
+                    "buffers {p:#x}+{len:#x} and {q:#x}+{other:#x} overlap"
+                );
+            }
+        }
     }
 
     fn rec_words(c: &mut Cpu, words: &[u32]) {
@@ -847,6 +1004,39 @@ mod tests {
         ((u * 2.0 - 1.0) * range).to_bits()
     }
 
+    /// The mutation case's change of guest state, made after the answer of every fake call: the
+    /// rider's controller (`+0x784`) becomes the next of [`ANIM_CYCLE`], so every call leaves
+    /// another one; the stance flag turns from zero to not zero or back; the position, the
+    /// rotation and the vector constants (up axis, origin, zero vector) get new values. A body
+    /// that holds such state across a call uses the old value where the old one reads it back.
+    fn disturb(c: &mut Cpu) {
+        if c.bus.read32(MUTATE) == 0 {
+            return;
+        }
+        let k = c.bus.read32(MUTATE_CALLS);
+        put32(c, MUTATE_CALLS, k + 1);
+        put32(c, RIDER + R_ANIM, ANIM_CYCLE[(k as usize + 1) % 4]);
+        let stance = c.bus.read32(RIDER + R_STANCE_FLAG);
+        let w = scripted(c);
+        put32(
+            c,
+            RIDER + R_STANCE_FLAG,
+            if stance == 0 { w | 1 } else { 0 },
+        );
+        for (a, words, range) in [
+            (RIDER + R_POS, 4, 100.0),
+            (RIDER + R_ROT, 4, 1.0),
+            (AXIS, 3, 2.0),
+            (ORIGIN, 3, 2.0),
+            (ZERO, 3, 2.0),
+        ] {
+            for i in 0..words {
+                let w = scripted(c);
+                put32(c, a + 4 * i, spread(w, range));
+            }
+        }
+    }
+
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block)*) => {
             $(
@@ -855,6 +1045,7 @@ mod tests {
                         return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
                     }
                     let v: u32 = $body;
+                    disturb($c);
                     $c.g[V0][0] = sx(v);
                     $c.pc = $c.g[RA][0] as u32;
                 }
@@ -879,6 +1070,10 @@ mod tests {
         }
         fake_anim_reset s10 OVERRIDE_00311A50 f_00311a50__generated |c| {
             let _ = scripted(c);
+            if c.bus.read32(MUTATE) != 0 {
+                let anim = reg32(c, A0);
+                put32(c, MUTATE_RESET_ANIM, anim);
+            }
             0
         }
         fake_be_instance s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| {
@@ -953,13 +1148,16 @@ mod tests {
             0
         }
         fake_asin s10 OVERRIDE_0031C128 f_0031c128__generated |c| {
+            count(&ASIN_CALLS);
             let w = c.f[12].wrapping_mul(0x85eb_ca6b) ^ scripted(c);
             c.f[0] = spread(w, 1.6);
             0
         }
         // The sine and cosine of the angle, written through the pointers like the real one.
         fake_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
+            count(&SIN_COS_CALLS);
             let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
+            assert_caller_buffers(c, &[(a0, 4), (a1, 4)]);
             let x = f32::from_bits(f12);
             let (s, co) = if x.is_finite() { (x.sin(), x.cos()) } else { (0.0, 1.0) };
             c.bus.write32(a0, s.to_bits());
@@ -968,7 +1166,8 @@ mod tests {
         }
         // The world line: records the endpoints it is handed.
         fake_segment s11 OVERRIDE_0032E100 f_0032e100__generated |c| {
-            let (a1, a2) = (reg32(c, A1), reg32(c, A2));
+            let (a0, a1, a2) = (reg32(c, A0), reg32(c, A1), reg32(c, A2));
+            assert_caller_buffers(c, &[(a0, 0xb0), (a1, 0x10), (a2, 0x10)]);
             let q: Vec<u32> = [a1, a2]
                 .into_iter()
                 .flat_map(|p| (0..4).map(move |k| p + 4 * k))
@@ -981,7 +1180,8 @@ mod tests {
         // answers a distance of either sign. The normal is random, nearly the up axis (around
         // the tilt threshold) or exactly the up axis.
         fake_nash s11 OVERRIDE_00336850 f_00336850__generated |c| {
-            let a2 = reg32(c, A2);
+            let (a1, a2) = (reg32(c, A1), reg32(c, A2));
+            assert_caller_buffers(c, &[(a1, 0xb0), (a2, 0x80)]);
             for k in 0..4 {
                 let w = scripted(c);
                 c.bus.write32(a2 + 4 * k, spread(w, 1000.0));
@@ -1004,6 +1204,11 @@ mod tests {
             let d = scripted(c);
             let mag = spread(scripted(c), 500.0) & 0x7fff_ffff;
             c.f[0] = if d & 1 == 0 { mag } else { mag | 0x8000_0000 };
+            if FpuF32::ZERO.le(FpuF32(c.f[0])) {
+                count(&NASH_HITS);
+            } else {
+                count(&NASH_MISSES);
+            }
             0
         }
         fake_build_matrix s00 OVERRIDE_0011E098 f_0011e098__generated |c| {
@@ -1016,6 +1221,9 @@ mod tests {
         }
         fake_anim_setup s10 OVERRIDE_00312598 f_00312598__generated |c| {
             let _ = scripted(c);
+            if c.bus.read32(MUTATE) != 0 && reg32(c, A0) != c.bus.read32(MUTATE_RESET_ANIM) {
+                count(&REPOINTED);
+            }
             0
         }
         fake_tick_animation s00 OVERRIDE_0011EB60 f_0011eb60__generated |c| {
@@ -1058,6 +1266,18 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_mapped(old, typed, entry, seeds, fakes::kernel_map, fix);
+    }
+
+    /// [`run`], the calls of the old body and of the typed one going through `map`.
+    fn run_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        map: fakes::MapFn,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -1072,6 +1292,8 @@ mod tests {
                 }
                 put32(c, COUNTER, 0);
                 put32(c, REC_NEXT, 0);
+                put32(c, MUTATE, 0);
+                put32(c, MUTATE_CALLS, 0);
                 for i in 0..16 {
                     let w = r.next_u32();
                     put32(c, SCRIPT + 4 * i, w);
@@ -1079,7 +1301,7 @@ mod tests {
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -1197,7 +1419,36 @@ mod tests {
     }
 
     fn new_place(c: &mut Cpu) {
+        let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0];
         a_rider_place(c);
+        assert_eq!(c.g[ssx3_ee_rt::cpu::reg::SP][0], sp, "sp not restored");
+    }
+
+    /// The callees of `Rider_Place` that take a float, the only ones whose `f12` is an argument
+    /// (the C++ signatures: `atan`, `asin`, `sincos`, the segment's radius, the blend of
+    /// `play`, the step of `updateAnimation`).
+    const FLOAT_CALLEES: [u32; 6] = [
+        MATH_ATAN,
+        MATH_ASIN,
+        MATH_SIN_COS,
+        SEGMENT_CTOR,
+        ANIM_PLAY,
+        TICK_ANIMATION,
+    ];
+
+    /// The default map, with `f12` of the calls that take no float set to zero on both sides:
+    /// the register-level body leaves its last float intermediate there, which those callees
+    /// do not read and the native body does not reproduce. The float callees keep `f12`
+    /// compared exactly.
+    fn place_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match fakes::kernel_map(c, r) {
+            fakes::Map::Keep if !FLOAT_CALLEES.contains(&(r[0] as u32)) => {
+                let mut call = *r;
+                call[5] = 0;
+                fakes::Map::As(call)
+            }
+            map => map,
+        }
     }
 
     /// A float with the given sign and a random magnitude below `range` (or an edge value).
@@ -1222,6 +1473,81 @@ mod tests {
         }
     }
 
+    /// The `Rider_Place` fixture of a seed (see [`rider_place_boundary`]).
+    fn place_setup(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        fill_rider(c, r);
+        set_world(c);
+        set_rider_vtable(c, r);
+        if r.next_u32() % 2 == 0 {
+            for a in [AXIS, ORIGIN, ZERO] {
+                let q = vec4(r, 2.0, false);
+                put_quad(c, a, q);
+            }
+        }
+        put32(c, GAME + GAME_NASH, 0x0090_0000 | (r.next_u32() & 0xfff0));
+        put32(
+            c,
+            GAME + GAME_VIEWS,
+            if seed % 5 == 4 { 0 } else { VIEW_TABLE },
+        );
+        for i in 0..2usize {
+            put32(c, VIEW_TABLE + 4 + 4 * i as u32, VIEW_OBJ[i]);
+            put32(c, VIEW_OBJ[i] + VIEW_OBJECT, VIEW_SUB[i]);
+            put32(c, VIEW_SUB[i] + VIEW_VTABLE, VIEW_VT[i]);
+            let delta = (r.next_u32() % 0x200) as i16 - 0x100;
+            put32(
+                c,
+                VIEW_VT[i] + 0x20,
+                delta as u16 as u32 | (r.next_u32() & 0xffff_0000),
+            );
+            put32(c, VIEW_VT[i] + 0x24, FN_CAMERA);
+        }
+        let view = [0u32, 1, 2, 3, u32::MAX, 0x8000_0000][r.next_u32() as usize % 6];
+        put32(c, RIDER + R_VIEW_INDEX, view);
+        put32(c, RIDER + R_LINE_HINT, HINT_A);
+        put32(c, RIDER + R_WALL_HINT, HINT_B);
+        put32(c, RIDER + R_ANIM, ANIM);
+        put32(c, RIDER + R_MODEL, 0x0091_0000 | (r.next_u32() & 0xfff0));
+        put32(c, RIDER + R_OVERLAP, 0x0092_0000 | (r.next_u32() & 0xfff0));
+        let ai = r.next_u32() % 8;
+        put32(c, RIDER + R_AI_INDEX, ai);
+        let goofy = if r.next_u32() % 2 == 0 {
+            0
+        } else {
+            r.next_u32() | 1
+        };
+        put32(c, RIDER + R_GOOFY, goofy);
+        let forward = vec4(r, 5.0, false);
+        put_quad(c, RIDER + R_FORWARD, forward);
+        let pos = vec4(r, 100.0, false);
+        put_quad(c, POS, pos);
+        // The direction: x and y by class.
+        let (x, y) = (component(r), component(r));
+        let z = rf(r, 3.0);
+        put_quad(c, DIR, [x, y, z, 0]);
+        let hold = match r.next_u32() % 9 {
+            0 => 0,
+            1 => 0x8000_0000,
+            2 => 0x0000_4321,
+            3 => signed(r, false, 5.0),
+            4 => signed(r, false, 500.0),
+            5 => signed(r, true, 5.0),
+            6 => r.edge_f32(),
+            7 => 0x3f80_0000,
+            _ => 0xbf80_0000,
+        };
+        c.f[12] = hold;
+        let anim_id = if r.next_u32() % 4 == 0 {
+            0
+        } else {
+            r.next_u32()
+        };
+        c.g[A0][0] = sx(RIDER);
+        c.g[A1][0] = sx(POS);
+        c.g[A2][0] = sx(DIR);
+        c.g[A3][0] = sx(anim_id);
+    }
+
     /// `Rider_Place`. By seed: the heading with `x` zero (both signs, a denormal) and `y` zero,
     /// positive or negative (the quarter turns and `y`), and with `x` positive or negative
     /// against `y` of either sign (the half turn added or subtracted); `hold` below zero (no
@@ -1230,81 +1556,65 @@ mod tests {
     /// threshold) or the exact up normal, so the tilt is taken and skipped, its angle both
     /// below and above 1); the vector constants (up axis, origin, zero vector) the image's or
     /// random; the goofy flag zero or not (the two yaws); the view index 0, 1, 2, 3 and
-    /// negative, with the view table present or absent. Not reachable: none.
+    /// negative, with the view table present or absent. The calls of both sides are compared
+    /// exactly (target, `a0`..`a3`, `f13`, and `f12` for the callees that take a float:
+    /// [`place_map`]), the hit, miss, tilt and no-drop paths are checked to have been reached
+    /// (on a full run), and the callees' buffers lie in the caller's frame and apart
+    /// ([`assert_caller_buffers`]). Not reachable: none.
     #[test]
     fn rider_place_boundary() {
-        run(old_place, new_place, 0x0011_d660, 4000, &|c, r, seed| {
-            fill_rider(c, r);
-            set_world(c);
-            set_rider_vtable(c, r);
-            if r.next_u32() % 2 == 0 {
-                for a in [AXIS, ORIGIN, ZERO] {
-                    let q = vec4(r, 2.0, false);
-                    put_quad(c, a, q);
-                }
-            }
-            put32(c, GAME + GAME_NASH, 0x0090_0000 | (r.next_u32() & 0xfff0));
-            put32(
-                c,
-                GAME + GAME_VIEWS,
-                if seed % 5 == 4 { 0 } else { VIEW_TABLE },
-            );
-            for i in 0..2usize {
-                put32(c, VIEW_TABLE + 4 + 4 * i as u32, VIEW_OBJ[i]);
-                put32(c, VIEW_OBJ[i] + VIEW_OBJECT, VIEW_SUB[i]);
-                put32(c, VIEW_SUB[i] + VIEW_VTABLE, VIEW_VT[i]);
-                let delta = (r.next_u32() % 0x200) as i16 - 0x100;
-                put32(
-                    c,
-                    VIEW_VT[i] + 0x20,
-                    delta as u16 as u32 | (r.next_u32() & 0xffff_0000),
-                );
-                put32(c, VIEW_VT[i] + 0x24, FN_CAMERA);
-            }
-            let view = [0u32, 1, 2, 3, u32::MAX, 0x8000_0000][r.next_u32() as usize % 6];
-            put32(c, RIDER + R_VIEW_INDEX, view);
-            put32(c, RIDER + R_LINE_HINT, HINT_A);
-            put32(c, RIDER + R_WALL_HINT, HINT_B);
-            put32(c, RIDER + R_ANIM, ANIM);
-            put32(c, RIDER + R_MODEL, 0x0091_0000 | (r.next_u32() & 0xfff0));
-            put32(c, RIDER + R_OVERLAP, 0x0092_0000 | (r.next_u32() & 0xfff0));
-            let ai = r.next_u32() % 8;
-            put32(c, RIDER + R_AI_INDEX, ai);
-            let goofy = if r.next_u32() % 2 == 0 {
-                0
-            } else {
-                r.next_u32() | 1
-            };
-            put32(c, RIDER + R_GOOFY, goofy);
-            let forward = vec4(r, 5.0, false);
-            put_quad(c, RIDER + R_FORWARD, forward);
-            let pos = vec4(r, 100.0, false);
-            put_quad(c, POS, pos);
-            // The direction: x and y by class.
-            let (x, y) = (component(r), component(r));
-            let z = rf(r, 3.0);
-            put_quad(c, DIR, [x, y, z, 0]);
-            let hold = match r.next_u32() % 9 {
-                0 => 0,
-                1 => 0x8000_0000,
-                2 => 0x0000_4321,
-                3 => signed(r, false, 5.0),
-                4 => signed(r, false, 500.0),
-                5 => signed(r, true, 5.0),
-                6 => r.edge_f32(),
-                7 => 0x3f80_0000,
-                _ => 0xbf80_0000,
-            };
-            c.f[12] = hold;
-            let anim_id = if r.next_u32() % 4 == 0 {
-                0
-            } else {
-                r.next_u32()
-            };
-            c.g[A0][0] = sx(RIDER);
-            c.g[A1][0] = sx(POS);
-            c.g[A2][0] = sx(DIR);
-            c.g[A3][0] = sx(anim_id);
-        });
+        run_mapped(
+            old_place,
+            new_place,
+            0x0011_d660,
+            4000,
+            place_map,
+            &place_setup,
+        );
+        // The reachability of the branches, when every seed ran. Every run makes two sine and
+        // cosine calls and one more when the tilt is taken (an arcsine call), so the runs are
+        // `(sin_cos - asin) / 2` and the probes of the drop are fewer than them when some
+        // runs do not drop.
+        if crate::difftest::seed_count(4000) == 4000 {
+            let (sin_cos, asin) = (counted(&SIN_COS_CALLS), counted(&ASIN_CALLS));
+            let (hits, misses) = (counted(&NASH_HITS), counted(&NASH_MISSES));
+            let runs = (sin_cos - asin) / 2;
+            assert!(hits > 0 && misses > 0, "probe hits {hits}, misses {misses}");
+            assert!(asin > 0 && asin < runs, "tilt taken {asin} of {runs} runs");
+            assert!(hits + misses < runs, "drop in every run ({runs} runs)");
+        }
+    }
+
+    /// `Rider_Place` while its callees change the state it reads back ([`disturb`]): the
+    /// reset, the sine and cosine, the play and every other call leave the rider's controller
+    /// `+0x784` at another animation object and turn the stance flag, the callees before the
+    /// matrix change the position, the rotation and the up axis. The flipped stance, the
+    /// orientation offset, the play and the setup must each get the object and the stance the
+    /// old body read back at that point, the tilt the rotation, the ground contact the
+    /// position. Same fixture as [`rider_place_boundary`] with fewer seeds; the setups that
+    /// got another controller than the reset, and the tilt, are checked to have been reached.
+    #[test]
+    fn rider_place_repoint_boundary() {
+        run_mapped(
+            old_place,
+            new_place,
+            0x0011_d660,
+            300,
+            place_map,
+            &|c, r, seed| {
+                place_setup(c, r, seed);
+                put32(c, MUTATE, 1);
+            },
+        );
+        let seeds = crate::difftest::seed_count(300);
+        // Both sides run every seed, and each run ends in the animation setup.
+        assert_eq!(
+            counted(&REPOINTED),
+            2 * seeds,
+            "setups with another controller"
+        );
+        if seeds == 300 {
+            assert!(counted(&ASIN_CALLS) > 0, "the tilt was never taken");
+        }
     }
 }

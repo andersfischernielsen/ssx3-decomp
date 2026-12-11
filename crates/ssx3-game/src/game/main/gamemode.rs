@@ -217,35 +217,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::fepopup::callee::C00238BF8;
 
     // s00
-    pub const RIDER_METRIX_RESET_STATS: Callee = Callee {
-        addr: 0x0011_75b8,
-        f: ee::s00::f_001175b8,
-    };
-
-    pub const RIDER_METRIX_CLEAR_HUD_MESSAGES: Callee = Callee {
-        addr: 0x0011_73b8,
-        f: ee::s00::f_001173b8,
-    };
-
-    pub const RIDER_METRIX_RESET_TRICK: Callee = Callee {
-        addr: 0x0011_7838,
-        f: ee::s00::f_00117838,
-    };
-
-    pub const RIDER_METRIX_RESET_COMBO: Callee = Callee {
-        addr: 0x0011_75f8,
-        f: ee::s00::f_001175f8,
-    };
-
-    pub const RIDER_METRIX_BANK_PENDING_SCORE: Callee = Callee {
-        addr: 0x0011_a7a8,
-        f: ee::s00::f_0011a7a8,
-    };
-
-    pub const RIDER_GET_SYNC_CHECKSUM: Callee = Callee {
-        addr: 0x0012_5ad8,
-        f: ee::s00::f_00125ad8,
-    };
 
     // s01
     pub const CBE_GET_BE: Callee = Callee {
@@ -391,9 +362,6 @@ pub(crate) mod callee {
 
     pub const MEMSET: u32 = 0x0041_6210;
 
-    /// The libc `memset` copy in the world/serialisation shard.
-    pub const MEMSET_3E6448: u32 = 0x003e_6448;
-
     pub const MEMCPY: u32 = 0x0041_605c;
 
     pub const STRCPY: u32 = 0x0041_66f4;
@@ -407,8 +375,6 @@ pub(crate) mod callee {
     pub const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
 
     pub const FUNC_0028F140: u32 = 0x0028_f140;
-
-    pub const AI_RAND: u32 = 0x0031_7810;
 }
 
 // ---------------------------------------------------------------------------

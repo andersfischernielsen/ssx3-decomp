@@ -6,17 +6,12 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
 use crate::call::Frame;
-use crate::events::deliver_event_here;
-use crate::events::event_due;
 pub(crate) use crate::game::fe::feasyncfile::at_2 as at;
 pub(crate) use crate::game::fe::fereal::close;
 pub(crate) use crate::game::fe::fereal::gp;
 pub(crate) use crate::game::fe::fereal::open;
 pub(crate) use crate::game::fe::festatebonusmaterial::WIDGET_ACTIVATED;
 pub(crate) use crate::game::fe::festatebonusmaterial::WIDGET_IGNORED;
-pub(crate) use crate::game::wscript::wscriptman::lw_4 as lw;
-pub(crate) use crate::game::wscript::wscriptman::p;
-pub(crate) use crate::game::wscript::wscriptman::sw;
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -51,7 +46,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_state_rider_detail_ctor,
         "cFEStateRiderDetail_ctor",
     ),
-    (0x0031_1a50, anim_controller_reset, "AnimController_Reset"),
     (
         0x001d_d8a0,
         fe_state_char_setup_dtor,
@@ -213,66 +207,6 @@ pub fn c_fe_state_rider_detail_ctor(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Animation controller.
-
-/// `void AnimController_Reset(AnimController* self)` (0x311a50): clear the six
-/// animation sequence lists at `+0x50` (8 bytes each), set each current
-/// animation id (`+0..+0x14`) to 0x1b6, and restore the defaults: `+0x18` = 0,
-/// `+0x1c` = 1.0, `+0x20` = -1 and the two 16-byte constants at `0x4ff230`
-/// copied to `+0x30`/`+0x40`.
-pub fn anim_controller_reset(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S1, 0x30);
-        frame.save(c, S0, 0x40);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, S2, 0x20);
-        c.g[S0][0] = c.g[S1][0];
-        frame.save(c, S3, 0x10);
-        c.g[S2][0] = 0;
-        frame.save_ra(c, 0);
-        c.g[S3][0] = 0x1b6;
-        loop {
-            c.cycles += 9;
-            c.g[V0][0] = lw(c, p(c.g[S1][0] as u32, 0x50));
-            c.g[A0][0] = sx((c.g[S2][0] as u32) << 3);
-            c.g[S2][0] = sx((c.g[S2][0] as u32).wrapping_add(1));
-            c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, 0x0031_4668, 0x0031_1a8c)?; // AnimSeqList_Clear
-            sw(c, c.g[S0][0] as u32, c.g[S3][0]);
-            c.g[V0][0] = ((c.g[S2][0] as i64) < 6) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(4));
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x0031_1a78);
-                }
-                continue;
-            }
-            break;
-        }
-        c.cycles += 19;
-        c.g[AT][0] = 0x3f80_0000;
-        c.mtc1(1, 0);
-        c.g[A0][0] = 0x0050_0000;
-        sw(c, p(c.g[S1][0] as u32, 0x18), 0);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0xdd0));
-        c.swc1(0, p(c.g[S1][0] as u32, 0x1c));
-        c.g[A1][0] = 0xffff_ffff_ffff_ffff;
-        frame.restore(c, S0, 0x40);
-        c.lq(2, c.g[A0][0] as u32);
-        frame.restore(c, S2, 0x20);
-        c.sq(2, p(c.g[S1][0] as u32, 0x30));
-        frame.restore(c, S3, 0x10);
-        c.lq(3, p(c.g[A0][0] as u32, 0x10));
-        Addr(p(c.g[S1][0] as u32, 0x20)).sd(c, c.g[A1][0]);
-        c.sq(3, p(c.g[S1][0] as u32, 0x40));
-        frame.restore(c, S1, 0x30);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
 /// The destructor-chain helper the front-end state dtors call (0x39e390).
 pub(crate) const OC437_BASE_DTOR: u32 = 0x0039_e390;
@@ -1146,7 +1080,7 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::be::beprepoststate::tests::belib;
-    pub(crate) use crate::game::be::beprepoststate::tests::w;
+
     pub(crate) use crate::game::be::beprepoststate::tests::SEEDS;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_4 as base_2;
 
@@ -1154,8 +1088,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::festateload::tests::clear;
     pub(crate) use crate::game::fe::festateload::tests::globals;
     pub(crate) use crate::game::fe::festateload::tests::OBJ;
-    pub(crate) use crate::game::wscript::wscriptman::tests::base_6 as base_3;
-    pub(crate) use crate::game::wscript::wscriptman::tests::clear_5 as clear_2;
 
     use ssx3_ee as ee;
 
@@ -1238,31 +1170,6 @@ pub(crate) mod tests {
     }
 
     // --------------------------------------------------- animation controller
-
-    #[test]
-    fn anim_controller_reset_matches() {
-        check(
-            ssx3_ee::s10::f_00311a50__generated,
-            anim_controller_reset,
-            12,
-            &|c, seed| {
-                let mut r = base_3(c, seed, 0x0031_1a50);
-                let anim = DATA + 0x100;
-                let lists = if seed % 7 == 0 {
-                    DATA + 0x2000
-                } else {
-                    DATA + 0x2000
-                };
-                clear_2(c, anim, 0x60);
-                clear_2(c, lists, 0x30);
-                w(c, anim + 0x50, lists);
-                c.g[A0][0] = sx(anim);
-                for off in [0u32, 0x18, 0x1c, 0x20, 0x30, 0x40] {
-                    w(c, anim + off, r.next_u32());
-                }
-            },
-        );
-    }
 
     use crate::difftest::fakes;
 

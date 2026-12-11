@@ -68,11 +68,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "BankMonitorInstance_PollFree",
     ),
     (
-        0x002a_d550,
-        bank_monitor_find_instance,
-        "BankMonitor_FindInstance",
-    ),
-    (
         0x002a_be78,
         bank_monitor_instance_set_pitch,
         "BankMonitorInstance_SetPitch",
@@ -340,11 +335,7 @@ mod bmi {
 }
 
 /// `BankMonitor` (the manager of the instances).
-mod bank_monitor {
-    /// `BankMonitorInstance*`: the 64 instances.
-    pub const INSTANCES: u32 = 0x8ec;
-    pub const INSTANCE_COUNT: i64 = 64;
-}
+mod bank_monitor {}
 
 /// `SSXAudioSystem` and its sound root (`*(sys + ROOT)`, itself a pointer to
 /// the bank / stream object `snd`).
@@ -604,85 +595,6 @@ pub fn bank_monitor_instance_poll_free(c: &mut Cpu) {
         }
         c.cycles += 4;
         frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `BankMonitor_FindInstance(bm, id, kind)` 0x2ad550: the first busy
-/// instance playing `kind`/`id`, or null. Every instance up to the match is
-/// polled first ([`bank_monitor_instance_poll_free`]), which resets
-/// finished ones on the way.
-pub fn bank_monitor_find_instance(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S0, 0x50);
-        frame.save(c, S1, 0x40);
-        frame.save(c, S2, 0x30);
-        frame.save(c, S3, 0x20);
-        frame.save(c, S4, 0x10);
-        frame.save_ra(c, 0);
-        let (bm, id, kind) = (reg(c, A0), reg(c, A1), reg(c, A2));
-        set_reg(c, S1, bm);
-        set_reg(c, S3, kind);
-        set_reg(c, S4, id);
-        let mut offset = 0u64; // s0
-        let mut polled = 0u64; // s2
-        set_reg(c, S0, offset);
-        set_reg(c, S2, polled);
-        let found = loop {
-            c.cycles += 5;
-            let inst = addu(lw_at(c, bm, bank_monitor::INSTANCES), offset);
-            set_reg(c, A0, inst);
-            callee::BMI_POLL_FREE.call(c, 0x002a_d58c)?;
-            let free = reg(c, V0) != 0;
-            polled = sx((polled as u32).wrapping_add(1));
-            set_reg(c, S2, polled);
-            let mut checked_id = false;
-            if !free {
-                c.cycles += 5;
-                let base = lw_at(c, bm, bank_monitor::INSTANCES);
-                set_reg(c, V0, base);
-                let inst = addu(offset, base);
-                set_reg(c, A0, inst);
-                let k = lw_at(c, inst, bmi::STATE);
-                set_reg(c, V1, k);
-                if k == kind {
-                    c.cycles += 3;
-                    let i = lw_at(c, inst, bmi::ID);
-                    set_reg(c, V0, slt(polled, bank_monitor::INSTANCE_COUNT as u64));
-                    if i == id {
-                        c.cycles += 2;
-                        break inst;
-                    }
-                    checked_id = true;
-                }
-            }
-            if !checked_id {
-                c.cycles += 1;
-                set_reg(c, V0, slt(polled, bank_monitor::INSTANCE_COUNT as u64));
-            }
-            c.cycles += 2;
-            let more = reg(c, V0) != 0;
-            offset = sx((offset as u32).wrapping_add(bmi::SIZE));
-            set_reg(c, S0, offset);
-            if !more {
-                c.cycles += 1;
-                break 0;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_d580);
-            }
-        };
-        set_reg(c, V0, found);
-        c.cycles += 8;
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore(c, S4, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -1977,42 +1889,6 @@ mod tests {
     }
 
     driven!(gen_find_instance, s08::f_002ad550__generated);
-    driven!(hand_find_instance, bank_monitor_find_instance);
-
-    fn find_instance_setup(c: &mut Cpu, seed: u32, r: &mut Rng) {
-        lock_hooks(c);
-        let bm = ptr(r);
-        let insts = DATA + 0x20_0000;
-        c.bus.write32(bm + bank_monitor::INSTANCES, insts);
-        for i in 0..64 {
-            instance(c, r, insts + i * bmi::SIZE, 3);
-            if r.next_u32() % 4 != 0 {
-                c.bus.write32(insts + i * bmi::SIZE + bmi::STOPPING, 0);
-            }
-        }
-        c.g[A0][0] = sx(bm);
-        c.g[A1][0] = r64!(r, r.next_u32() % 4);
-        c.g[A2][0] = r64!(r, 1 + r.next_u32() % 3);
-        let _ = seed;
-    }
-
-    #[test]
-    fn find_instance() {
-        check(
-            s08::f_002ad550__generated,
-            bank_monitor_find_instance,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 7, 0);
-                find_instance_setup(c, seed, &mut r);
-            },
-        );
-        check_events(gen_find_instance, hand_find_instance, SEEDS, &|c, seed| {
-            let mut r = machine(c, seed, 8, 0);
-            find_instance_setup(c, seed, &mut r);
-            schedule(c, &mut r, seed, 0x002a_d550)
-        });
-    }
 
     #[test]
     fn bmi_set_pitch() {

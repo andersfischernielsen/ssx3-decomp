@@ -4631,7 +4631,7 @@ pub fn rider_sphere_tree_collide_triangle2(c: &mut Cpu) {
 pub(crate) mod vu {
     use ssx3_ee_rt::vu0::Src;
     use ssx3_ee_rt::vu0::W;
-    use ssx3_ee_rt::vu0::X;
+
     use ssx3_ee_rt::vu0::Y;
     use ssx3_ee_rt::vu0::Z;
     use ssx3_ee_rt::Cpu;
@@ -4652,51 +4652,6 @@ pub(crate) mod vu {
         c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
         c.qmfc2(g, 4);
         c.mtc1(g, f);
-    }
-
-    /// `dst = src / |src|` (vf3 = src, Q = rsqrt).
-    pub fn normalize(c: &mut Cpu, src: u32, dst: u32) {
-        c.lqc2(3, src);
-        c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-        c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
-        c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-        c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-        c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-        c.vu0().rsqrt(0, 3, 4, 0);
-        c.vu0().waitq();
-        c.vu0().mul(0b1111, 5, 3, Src::Q);
-        c.sqc2(5, dst);
-    }
-
-    /// `dst = src * f` (through GPR `g`: mfc1, qmtc2 into vf3).
-    pub fn scale(c: &mut Cpu, f: usize, src: u32, dst: u32, g: usize) {
-        c.mfc1(g, f);
-        c.lqc2(4, src);
-        c.qmtc2(g, 3);
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        c.sqc2(5, dst);
-    }
-
-    /// `dst = a - b` (vf3 = a, vf4 = b).
-    pub fn sub(c: &mut Cpu, a: u32, b: u32, dst: u32) {
-        c.lqc2(3, a);
-        c.lqc2(4, b);
-        c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, dst);
-    }
-
-    /// `dst = a + b` (vf3 = a, vf4 = b).
-    pub fn add(c: &mut Cpu, a: u32, b: u32, dst: u32) {
-        c.lqc2(3, a);
-        c.lqc2(4, b);
-        c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, dst);
-    }
-
-    /// A 128-bit copy through GPR `g` (`lq`, `sq`).
-    pub fn copy(c: &mut Cpu, src: u32, dst: u32, g: usize) {
-        c.lq(g, src);
-        c.sq(g, dst);
     }
 }
 

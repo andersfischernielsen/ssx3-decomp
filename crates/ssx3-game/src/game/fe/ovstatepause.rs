@@ -480,21 +480,6 @@ pub(crate) mod callee {
         f: ee::s13::MPEG2_Flush_Buffer,
     };
 
-    pub const AI_DESTROY_MISSION_RIDERS: Callee = Callee {
-        addr: 0x0012_af68,
-        f: ee::s00::AI_DestroyMissionRiders,
-    };
-
-    pub const AI_CREATE_COMPUTER_RIDERS: Callee = Callee {
-        addr: 0x0012_9e20,
-        f: ee::s00::AI_CreateComputerRiders,
-    };
-
-    pub const ANIM_CONTROLLER_GET_LAYER_ANIM_ENTRY: Callee = Callee {
-        addr: 0x0031_1ae8,
-        f: ee::s10::AnimController_GetLayerAnimEntry,
-    };
-
     pub const BE_NEW_PLAYER_INT_GET_SLOT: Callee = Callee {
         addr: 0x0014_7798,
         f: ee::s01::BENewPlayerInt_GetSlot,
@@ -503,11 +488,6 @@ pub(crate) mod callee {
     pub const BE_REWARD_INT_COUNT_SET_BITS: Callee = Callee {
         addr: 0x0015_7390,
         f: ee::s01::BERewardInt_CountSetBits,
-    };
-
-    pub const RIDER_METRIX_CLEAR_PEAK_A4: Callee = Callee {
-        addr: 0x0011_76f8,
-        f: ee::s00::RiderMetrix_ClearPeakA4,
     };
 
     pub const EA_MEM_SET: Callee = Callee {

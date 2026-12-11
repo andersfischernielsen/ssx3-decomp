@@ -51,11 +51,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0031_15c8, anim_table_get_entry, "AnimTable_GetEntry"),
     (
-        0x0031_3cf0,
-        anim_sequence_set_track_time,
-        "AnimSequence_SetTrackTime",
-    ),
-    (
         0x0031_3a10,
         anim_sequence_set_weight_fade,
         "AnimSequence_SetWeightFade",
@@ -472,19 +467,6 @@ pub fn anim_table_get_entry(c: &mut Cpu) {
 fn track(c: &mut Cpu, seq: AnimSequence, i: u32) -> AnimTrack {
     let offset = abi::mult(c, i as u32, AnimSequence::TRACK_SIZE as u32);
     AnimTrack(seq.0.off(offset))
-}
-
-/// `void AnimSequence_SetTrackTime(float t, AnimSequence*, int track)`
-/// (0x313cf0): set a track's playback time and mark the sequence dirty.
-pub fn anim_sequence_set_track_time(c: &mut Cpu) {
-    c.cycles += 7;
-    let seq = AnimSequence(Addr(abi::arg(c, 0)));
-    c.g[V0][0] = AnimSequence::TRACK_SIZE as u64;
-    c.g[V1][0] = 1;
-    let t = track(c, seq, abi::arg(c, 1));
-    t.time().write_fpu(c, abi::farg(c, 0));
-    seq.dirty().write_u32(c, 1);
-    abi::ret(c);
 }
 
 /// `void AnimSequence_SetWeightFade(float target, float duration,
@@ -1067,23 +1049,6 @@ mod tests {
         for off in (0..0xd0).step_by(4) {
             c.bus.write32(seq + off, float(r));
         }
-    }
-
-    #[test]
-    fn anim_sequence_set_track_time_matches() {
-        check(
-            s10::f_00313cf0__generated,
-            anim_sequence_set_track_time,
-            SEEDS,
-            &|c, seed| {
-                let mut r = rng(seed, 10);
-                scramble(c, &mut r);
-                let seq = ptr(&mut r, 0);
-                put_sequence(c, &mut r, seq);
-                c.g[A0][0] = sx(seq);
-                c.g[A1][0] = (r.next_u32() % 5) as u64;
-            },
-        );
     }
 
     #[test]

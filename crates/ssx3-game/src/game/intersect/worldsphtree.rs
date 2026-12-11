@@ -374,11 +374,6 @@ pub(crate) mod callee {
         f: ee::s08::WPData_FindCellIndex,
     };
 
-    pub const FOCUS_MAN_COLLECT_OCTREE_NODE: Callee = Callee {
-        addr: 0x0014_4368,
-        f: ee::s01::FocusMan_CollectOctreeNode,
-    };
-
     pub const ANIM_OBJECT_GET_NODE_INTERSECT_MATRIX: Callee = Callee {
         addr: 0x0034_e320,
         f: ee::s11::AnimObject_GetNodeIntersectMatrix,

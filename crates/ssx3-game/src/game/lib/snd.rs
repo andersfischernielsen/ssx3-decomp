@@ -102,26 +102,6 @@ pub(crate) mod callee {
     use super::Callee;
     use ssx3_ee as ee;
 
-    pub const RIDER_METRIX_ROUNDED_TRICK_POINTS: Callee = Callee {
-        addr: 0x0011_7948,
-        f: ee::s00::RiderMetrix_GetRoundedTrickPoints,
-    };
-
-    pub const RIDER_METRIX_REMOVE_HUD_MESSAGE: Callee = Callee {
-        addr: 0x0011_79e0,
-        f: ee::s00::RiderMetrix_RemoveHUDMessage,
-    };
-
-    pub const RIDER_METRIX_SHOW_HUD_NUMBER: Callee = Callee {
-        addr: 0x0011_7b88,
-        f: ee::s00::RiderMetrix_ShowHUDNumber,
-    };
-
-    pub const RIDER_METRIX_TRICK_BONUS: Callee = Callee {
-        addr: 0x0011_7908,
-        f: ee::s00::RiderMetrix_GetTrickBonus,
-    };
-
     pub const BANK_MONITOR_TIMER_KILL: Callee = Callee {
         addr: 0x002a_d940,
         f: ee::s08::BankMonitor_TimerKill,

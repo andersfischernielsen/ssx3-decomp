@@ -79,11 +79,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         game_module_get_transition_man,
         "GameModule_GetTransitionMan",
     ),
-    (
-        0x0023_06a8,
-        game_module_get_splash_manager,
-        "GameModule_GetSplashManager",
-    ),
     (0x0023_0e98, game_module_try_exit, "GameModule_TryExit"),
     (
         0x0023_1320,
@@ -211,18 +206,6 @@ pub fn game_module_get_transition_man(c: &mut Cpu) {
     let slot = (c.g[A0][0] as u32).wrapping_add(c.g[A1][0] as u32);
     c.g[A0][0] = sx(slot);
     c.g[V0][0] = Addr(slot).off(TRANSITIONS).lw(c);
-    abi::ret(c);
-}
-
-/// `void *GameModule_GetSplashManager(GameModule *self, int index)` (0x2306a8):
-/// `self->splash[index]` (word at `self + index*4 + 0x68`).
-pub fn game_module_get_splash_manager(c: &mut Cpu) {
-    const SPLASH: u32 = 0x68;
-    c.cycles += 4;
-    c.g[A1][0] = sx((c.g[A1][0] as u32) << 2);
-    let slot = (c.g[A0][0] as u32).wrapping_add(c.g[A1][0] as u32);
-    c.g[A0][0] = sx(slot);
-    c.g[V0][0] = Addr(slot).off(SPLASH).lw(c);
     abi::ret(c);
 }
 
@@ -8589,23 +8572,6 @@ pub(crate) mod tests {
                 c.g[A0][0] = DATA as u64;
                 c.g[A1][0] = idx as u64;
                 c.bus.write32(DATA + idx * 4 + 0x5c, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn game_module_get_splash_manager_matches() {
-        check(
-            ssx3_ee::s06::f_002306a8,
-            game_module_get_splash_manager,
-            100,
-            &|c, seed| {
-                let mut r = Rng(0x0c11_0007 ^ seed as u64);
-                scramble(c, &mut r);
-                let idx = (seed % 16) as u32;
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = idx as u64;
-                c.bus.write32(DATA + idx * 4 + 0x68, r.next_u32());
             },
         );
     }

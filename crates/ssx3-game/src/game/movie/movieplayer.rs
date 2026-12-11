@@ -97,11 +97,6 @@ pub(crate) mod callee {
         f: ee::s10::MEM_Pool512Free,
     };
 
-    pub const REMOVE_HUD_MESSAGE: Callee = Callee {
-        addr: 0x0011_79e0,
-        f: ee::s00::RiderMetrix_RemoveHUDMessage,
-    };
-
     pub const SET_TIMED_EVENT: Callee = Callee {
         addr: 0x0010_e028,
         f: ee::s00::Rider_SetTimedEvent,
@@ -117,9 +112,6 @@ pub(crate) mod callee {
         f: ee::s10::Math_Det3x3,
     };
 
-    /// Cross-shard calls the generator emitted through the function table.
-    pub const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
-
     pub const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 
     pub const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -129,18 +121,6 @@ pub(crate) mod callee {
     pub const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 
     pub const AUDIO_RESET_BOOST_PITCH: u32 = 0x0029_ab08;
-
-    pub const AIR_APPLY_WIND: u32 = 0x0012_5970;
-
-    pub const AIR_PREDICTOR_UPDATE: u32 = 0x0011_3648;
-
-    pub const RIDER_GET_SUBSTATE: u32 = 0x0011_fee8;
-
-    pub const RIDER_UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
-
-    pub const RIDER_ORIENTATION_IMPLICIT: u32 = 0x0011_e098;
-
-    pub const OVERLAP_LIST_FIND_CLOSEST: u32 = 0x0033_42d0;
 
     pub const BUDDY_MAN_IS_CONNECTED: Callee = Callee {
         addr: 0x0026_1460,
@@ -237,16 +217,6 @@ pub(crate) mod callee {
         f: ee::s06::f_002523a8,
     };
 
-    pub const BE_SCORE_INT_UPDATE_BEST_STATS: Callee = Callee {
-        addr: 0x0015_4a58,
-        f: ee::s01::f_00154a58,
-    };
-
-    pub const RIDER_METRIX_RESET_STATS: Callee = Callee {
-        addr: 0x0011_75b8,
-        f: ee::s00::f_001175b8,
-    };
-
     pub const MC_MANAGER_GET_PRODUCT_CODE: Callee = Callee {
         addr: 0x0024_1aa0,
         f: ee::s06::MCManager_GetProductCode,
@@ -330,11 +300,6 @@ pub(crate) mod callee {
     pub const STREAM_BUFFER_CTOR: Callee = Callee {
         addr: 0x002a_99d8,
         f: ee::s08::f_002a99d8,
-    };
-
-    pub const RIDER_METRIX_ON_SPLIT_MARKER: Callee = Callee {
-        addr: 0x0011_94c0,
-        f: ee::s00::f_001194c0,
     };
 
     pub const BX_STRING_ALLOC_COPY: Callee = Callee {

@@ -39,8 +39,6 @@ use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
-const NO_ARGS: [u32; 0] = [];
-
 // --- Guest functions still called by address. ------------------------------------------------
 
 /// `operator new(size, tag, 0, 0)`.
@@ -356,11 +354,11 @@ pub fn anim_controller_clear_layer(c: &mut Cpu, this: u32, layer: u32) -> R<()> 
     Ok(())
 }
 
-/// `float AnimController_GetCurrentAnimLength(AnimController* this)` (0x312790): the current
-/// anim's length in seconds, `(frames - 1)` times the scale at `gp - 0x3230`; 0 when the layer
-/// plays nothing.
-pub fn anim_controller_get_current_anim_length(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    let anim = gvcall(c, this, AC_VTABLE, AC_SLOT_CURRENT_ANIM, &NO_ARGS)?;
+/// `float AnimController_GetCurrentAnimLength(AnimController* this, unsigned id)` (0x312790):
+/// the current anim's length in seconds, `(frames - 1)` times the scale at `gp - 0x3230`;
+/// 0 when the layer plays nothing.
+pub fn anim_controller_get_current_anim_length(c: &mut Cpu, this: u32, id: u32) -> R<FpuF32> {
+    let anim = gvcall(c, this, AC_VTABLE, AC_SLOT_CURRENT_ANIM, &[id])?;
     if anim == NO_ANIM {
         return Ok(FpuF32::ZERO);
     }
@@ -1390,7 +1388,7 @@ fn a_anim_controller_dispatch_end_events(c: &mut Cpu) {
 
 fn a_anim_controller_get_current_anim_length(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = anim_controller_get_current_anim_length(c, arg(c, 0));
+    let r = anim_controller_get_current_anim_length(c, arg(c, 0), arg(c, 1));
     done_f(c, ra, r);
 }
 
@@ -1718,6 +1716,7 @@ mod tests {
     const RES: u32 = DATA + 0x5100;
     /// What the controller's method-table calls answer (`v0`), by [`vmap`].
     const VANS: u32 = DATA + 0x5104;
+    const QUERY_ID: u32 = DATA + 0x5108;
     /// The table `AnimSeqList_GetAt` answers from (by `a1 & 7`), and the words the faked
     /// `AnimController_PlayAnim` and `_PlayAnimImpl` answer.
     const GETAT: u32 = DATA + 0x5200;
@@ -1974,13 +1973,29 @@ mod tests {
     fn anim_controller_get_current_anim_length_boundary() {
         store_f0!(o, ssx3_ee::s10::f_00312790__generated);
         store_f0!(t, a_anim_controller_get_current_anim_length);
-        run(o, t, 0x0031_2790, SEEDS, &|c, r, seed| {
-            method_table(c, r);
-            let idx = if seed % 4 == 0 { NO_ANIM } else { 1 + seed % 5 };
-            put32(c, VANS, idx);
-            anim_tables(c, r, idx);
-            args(c, &[SELF]);
-        });
+        fakes::boundary_mapped(
+            o,
+            t,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x3118_0000 ^ 0x0031_2790, 0);
+                c.pc = 0x0031_2790;
+                method_table(c, &mut r);
+                let idx = if seed % 4 == 0 { NO_ANIM } else { 1 + seed % 5 };
+                put32(c, VANS, idx);
+                put32(c, QUERY_ID, 0);
+                anim_tables(c, &mut r, idx);
+                let id = [0, 1, 0x131, r.next_u32()][(seed % 4) as usize];
+                args(c, &[SELF, id]);
+            },
+            |c, call| {
+                if call[0] == fakes::FAKE as u64 {
+                    put32(c, QUERY_ID, call[2] as u32);
+                }
+                vmap(c, call)
+            },
+            &[],
+        );
     }
 
     /// No anim, a trigger in range, out of range (also negative).

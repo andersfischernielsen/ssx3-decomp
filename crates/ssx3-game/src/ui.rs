@@ -35,11 +35,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x001e_9220, hud_get_elem_size, "HUD_GetElemSize"),
     (0x0011_7008, c_hudfx_set_text, "cHUDFX_SetText"),
     (
-        0x0011_79e0,
-        rider_metrix_remove_hud_message,
-        "RiderMetrix_RemoveHUDMessage",
-    ),
-    (
         0x0039_f7b8,
         ui_state_mgr_set_parent_chain_visible,
         "UIStateMgr_SetParentChainVisible",
@@ -370,65 +365,6 @@ pub mod hud_messages {
     pub const FIRST_FREE: u32 = 35;
     /// The id that marks a slot as removed.
     pub const REMOVED: u64 = 0x34;
-}
-
-/// `RiderMetrix_RemoveHUDMessage(metrix, int id)` (0x1179e0): marks the
-/// message slot holding `id` as removed: the fixed slot for ids below 34,
-/// else every searched slot (35..count) whose id matches. Nothing happens
-/// without a table. Structured loop at 0x117a28; the fixed case uses
-/// `mult` (LO/HI change).
-pub fn rider_metrix_remove_hud_message(c: &mut Cpu) {
-    use hud_messages::*;
-    const HEAD: u32 = 0x0011_7a28;
-    c.cycles += 4;
-    c.g[T0][0] = c.g[A1][0];
-    c.g[A1][0] = lw(c, at(c, A0, TABLE));
-    c.g[V0][0] = ((c.g[T0][0] as i64) < FIXED_IDS) as u64;
-    if c.g[A1][0] != 0 {
-        c.cycles += 2;
-        if c.g[V0][0] != 0 {
-            // A fixed slot.
-            c.cycles += 6;
-            c.g[V0][0] = SLOT_SIZE as u64;
-            c.g[V1][0] = REMOVED;
-            c.mult(0, A0, T0, V0);
-            set_word(c, V0, r32(c, A0).wrapping_add(r32(c, A1)));
-            Addr(r32(c, V0)).sw(c, REMOVED);
-            ret(c);
-            return;
-        }
-        c.g[V0][0] = lw(c, at(c, A0, COUNT));
-        c.cycles += 4;
-        c.g[A2][0] = FIRST_FREE as u64;
-        c.g[V0][0] = ((c.g[A2][0] as i64) < (c.g[V0][0] as i64)) as u64;
-        c.g[A1][0] = REMOVED;
-        if c.g[V0][0] != 0 {
-            c.cycles += 2;
-            c.g[A3][0] = (FIRST_FREE * SLOT_SIZE) as u64;
-            loop {
-                c.cycles += 5;
-                let table = lw(c, at(c, A0, TABLE));
-                set_word(c, V0, r32(c, A3).wrapping_add(table as u32));
-                c.g[V1][0] = lw(c, r32(c, V0));
-                if c.g[V1][0] == c.g[T0][0] {
-                    Addr(r32(c, V0)).sw(c, c.g[A1][0]);
-                }
-                c.cycles += 5;
-                c.g[V0][0] = lw(c, at(c, A0, COUNT));
-                set_word(c, A2, at(c, A2, 1));
-                c.g[V0][0] = ((c.g[A2][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                set_word(c, A3, at(c, A3, SLOT_SIZE));
-                if c.g[V0][0] == 0 {
-                    break;
-                }
-                if crate::events::event_due(c) {
-                    crate::events::deliver_event_here(c, HEAD);
-                }
-            }
-        }
-    }
-    c.cycles += 2;
-    ret(c);
 }
 
 // ---------------------------------------------------------------------------
@@ -2355,7 +2291,7 @@ mod tests {
     }
 
     use crate::difftest::events::{check_events, schedule};
-    use crate::difftest::{check_paths, check_paths_lohi, fill, scramble, Rng, DATA};
+    use crate::difftest::{check_paths, fill, scramble, Rng, DATA};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::Cpu;
 
@@ -2484,27 +2420,6 @@ mod tests {
             _ => r.next_u32() as i32 as i64 as u64,
         };
         r
-    }
-
-    #[test]
-    fn rider_metrix_remove_hud_message() {
-        let (generated, hand) = (
-            ssx3_ee::s00::f_001179e0__generated,
-            super::rider_metrix_remove_hud_message,
-        );
-        check_paths_lohi(generated, hand, SEEDS, &[6, 12, 24], &|c, s| {
-            remove_hud_message_setup(c, s);
-        });
-        check_events(generated, hand, SEEDS, &|c, seed| {
-            let mut r = remove_hud_message_setup(c, seed);
-            // Mostly the searched path, which has the loop.
-            if seed % 4 != 0 {
-                c.g[A1][0] = 34 + (r.next_u32() % 6) as u64;
-                c.bus.write32(DATA + 0x1b0, DATA + 0x1000);
-                c.bus.write32(DATA + 0x1b4, 40 + r.next_u32() % 30);
-            }
-            schedule(c, &mut r, seed, 0x0011_79e0)
-        });
     }
 
     /// A chain of states at DATA + 0x40*i: state i's "next" link (+4) is

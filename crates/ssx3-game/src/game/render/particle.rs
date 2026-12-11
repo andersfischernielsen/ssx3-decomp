@@ -29,7 +29,6 @@ pub(crate) use crate::game::camera::trigger::cameratriggerfactory::gpa as gpa_2;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at as lw_at_2;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
-pub(crate) use crate::game::fe::feasyncfile::gpa;
 pub(crate) use crate::game::fe::feasyncfile::lw_at_2 as lw_at;
 pub(crate) use crate::game::fe::feasyncfile::p_6 as p_5;
 pub(crate) use crate::game::fe::festateloadhint::lqsp;
@@ -317,7 +316,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "Irradiance_AddScaledW",
     ),
     (0x0038_97a0, irradiance_scale, "Irradiance_Scale"),
-    (0x0038_9c38, irradiance_build_sh, "Irradiance_BuildSH"),
     (
         0x0038_a530,
         irradiance_spot_light_vector,
@@ -958,36 +956,6 @@ pub(crate) mod callee {
         f: ee::s13::cPS2ChunkResolve_DtorStub,
     };
 
-    pub const RIDER_METRIX_ON_MISSION_COMPLETED: Callee = Callee {
-        addr: 0x0011_a110,
-        f: ee::s00::RiderMetrix_OnMissionCompleted,
-    };
-
-    pub const RIDER_METRIX_AWARD_POINTS: Callee = Callee {
-        addr: 0x0011_9ef8,
-        f: ee::s00::RiderMetrix_AwardPoints,
-    };
-
-    pub const RIDER_BOARD_PRESS_SUB_SETTLE_SLEW: Callee = Callee {
-        addr: 0x0013_13a8,
-        f: ee::s00::RiderBoardPressSub_SettleSlew,
-    };
-
-    pub const RIDER_BOARD_PRESS_SUB_FINISH_PRESS: Callee = Callee {
-        addr: 0x0013_1428,
-        f: ee::s00::RiderBoardPressSub_FinishPress,
-    };
-
-    pub const RIDER_ADD_BOOST: Callee = Callee {
-        addr: 0x0010_e098,
-        f: ee::s00::Rider_AddBoost,
-    };
-
-    pub const RIDER_METRIX_FINISH_BOARD_PRESS: Callee = Callee {
-        addr: 0x0011_9a38,
-        f: ee::s00::RiderMetrix_FinishBoardPress,
-    };
-
     pub const CHASE_CAMERA_ALGORITHM_CTOR: Callee = Callee {
         addr: 0x0016_2318,
         f: ee::s01::ChaseCameraAlgorithm_ctor,
@@ -1032,10 +1000,6 @@ pub(crate) mod callee {
     pub const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 
     pub const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-
-    pub const BEREWARD_ON_MISSION_COMPLETED: u32 = 0x0015_9b08;
-
-    pub const BEREWARD_ON_COLLECTIBLE_COLLECTED: u32 = 0x0015_99a0;
 
     pub const BENEW_PLAYER_INT_GET_CHARACTER_BY_SLOT: u32 = 0x0014_7488;
 
@@ -6651,53 +6615,6 @@ pub fn ps2_graphics_man_set_clear_color(c: &mut Cpu) {
         c.lq(S2, sp(c).wrapping_add(0x10));
         c.lwc1(20, sp(c).wrapping_add(0x40));
         c.g[SP][0] = sx(sp(c).wrapping_add(0x50));
-        abi::ret(c);
-        Ok(())
-    })
-}
-
-/// `void Irradiance_BuildSH(Irradiance* irr, Light* sun)` (0x00389c38): clear
-/// the coefficients, add the sky's ambient entry scaled by 1.0, then add the
-/// sun's camera-relative light when there is one.
-pub fn irradiance_build_sh(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        c.g[SP][0] = sx(sp(c).wrapping_sub(0x30));
-        c.sq(S0, sp(c).wrapping_add(0x20));
-        c.sq(S1, sp(c).wrapping_add(0x10));
-        c.g[S0][0] = c.g[A0][0];
-        c.sd(sp(c), c.g[RA][0]);
-        c.g[S1][0] = c.g[A1][0];
-        call_ptr(c, 0x0038_9260, 0x0038_9c54)?; // Irradiance_Clear
-        c.g[V0][0] = sx(0x0050_0000);
-        c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x47f8));
-        c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(4));
-        if (c.g[V1][0] as i64) > 0 {
-            c.cycles += 9;
-            c.g[A1][0] = c.lw(gpa(c, 0x12d4));
-            call_ptr(c, 0x0038_abf8, 0x0038_9c70)?; // Irradiance_GetEntry
-            c.g[A2][0] = sx(0x0050_4810);
-            c.g[AT][0] = 0x3f80_0000;
-            c.mtc1(1, 12);
-            c.g[A1][0] = c.g[V0][0];
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, 0x0038_9590, 0x0038_9c8c)?; // Irradiance_AddScaled
-        }
-        c.cycles += 2;
-        let no_sun = c.g[S1][0] == 0;
-        c.g[A0][0] = c.g[S0][0];
-        if !no_sun {
-            c.cycles += 4;
-            c.g[AT][0] = 0x3f80_0000;
-            c.mtc1(1, 12);
-            c.g[A1][0] = c.g[S1][0];
-            call_ptr(c, 0x0038_9cb8, 0x0038_9ca4)?; // Irradiance_AddCameraRelativeLight
-        }
-        c.cycles += 5;
-        c.lq(S0, sp(c).wrapping_add(0x20));
-        c.lq(S1, sp(c).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(sp(c));
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x30));
         abi::ret(c);
         Ok(())
     })
@@ -40865,24 +40782,6 @@ pub(crate) mod tests {
                 }
                 c.g[A0][0] = sx(DATA);
                 c.g[A1][0] = sx(DATA + 0x200);
-            },
-        );
-    }
-
-    #[test]
-    fn irradiance_build_sh_matches() {
-        check(
-            ee::s12::f_00389c38__generated,
-            irradiance_build_sh,
-            50,
-            &|c, seed| {
-                let mut r = base_5(c, seed, 0x389c, 3);
-                fill(c, &mut r, DATA, 0x400);
-                // The sky's ambient entry (a fixed global) exists for some seeds.
-                w(c, 0x0050_47fc, if seed % 3 == 0 { 0 } else { 1 });
-                w(c, GAME_GP.wrapping_add(0x12d4), DATA + 0x200);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = if seed % 2 == 0 { 0 } else { sx(DATA + 0x300) };
             },
         );
     }

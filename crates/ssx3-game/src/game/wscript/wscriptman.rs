@@ -165,11 +165,6 @@ pub(crate) mod callee {
         f: ee::s13::AV_Player_Init,
     };
 
-    pub const FOCUS_MAN_ADD_FOCUS_BOX: Callee = Callee {
-        addr: 0x0010_33b0,
-        f: ee::s00::FocusMan_AddFocusBox,
-    };
-
     pub const APP_MODULE_UPDATE_FADE: Callee = Callee {
         addr: 0x0023_1d18,
         f: ee::s06::AppModule_UpdateFade,

@@ -13,7 +13,6 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::dirtysock::tagsunk::gp_3 as gp_2;
 pub(crate) use crate::game::fe::feasyncfile::gp as gp_3;
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_4;
 pub(crate) use crate::game::fe::festatetrophyroom::r;
 pub(crate) use crate::game::fe::festatetrophyroom::Ops;
 pub(crate) use crate::game::fe::ovstates::at as at_2;
@@ -64,7 +63,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cBoardTrailFX_IsActive",
     ),
     (0x002e_8938, c_board_trail_fx_update, "cBoardTrailFX_Update"),
-    (0x002e_a480, c_board_trail_fx_render, "cBoardTrailFX_Render"),
     (
         0x002e_a670,
         c_cut_scene_transition_man_ctor,
@@ -1572,90 +1570,6 @@ pub fn transition_effect_draw_fade(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Board trail FX.
-
-/// `void cBoardTrailFX_Render(cBoardTrailFX* fx)` (0x2ea480): flush the trail's
-/// queued nodes when the effect is enabled and the current render pass owns
-/// it, otherwise drop the oldest entry when the queue is at least two deep.
-pub fn c_board_trail_fx_render(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x20);
-        'outer: {
-            'mid: {
-                frame.save(c, S0, 0x10);
-                c.g[V0][0] = Addr(gp_4(c, 0x1428)).lw(c);
-                let this = r(c, A0);
-                frame.save_ra(c, 0);
-                let enabled = c.g[V0][0] != 0;
-                c.g[S0][0] = sx(this);
-                if enabled {
-                    break 'mid;
-                }
-                'inner: {
-                    c.cycles += 3;
-                    c.g[V0][0] = Addr(gp_4(c, 0x142c)).lw(c);
-                    if c.g[V0][0] == 0 {
-                        c.g[V0][0] = Addr(p(r(c, S0), 0x90)).lw(c);
-                        break 'inner;
-                    }
-                    c.cycles += 9;
-                    c.g[A0][0] = Addr(r(c, S0)).lw(c);
-                    c.g[V1][0] = Addr(p(r(c, A0), 0x6c0)).lw(c);
-                    c.g[A0][0] = sx(p(r(c, A0), 0x6c0));
-                    c.g[A1][0] = Addr(p(r(c, V1), 0x48)).lh(c);
-                    c.g[V0][0] = Addr(p(r(c, V1), 0x4c)).lw(c);
-                    let target = r(c, V0);
-                    c.g[RA][0] = sx(0x002e_a4c0);
-                    c.g[A0][0] = sx(p(r(c, A0), r(c, A1)));
-                    call_ptr(c, target, 0x002e_a4c0)?;
-                    if c.g[V0][0] != 0 {
-                        frame.restore(c, 16, 0x10);
-                        break 'outer;
-                    }
-                    c.cycles += 1;
-                    c.g[V0][0] = Addr(p(r(c, S0), 0x90)).lw(c);
-                    break 'inner;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = ((c.g[V0][0] as i64) < 2) as u64;
-                let few = c.g[V0][0] != 0;
-                frame.restore(c, 16, 0x10);
-                if few {
-                    break 'outer;
-                }
-                // Push the oldest node: shift 0x14 bytes of the node up by
-                // 0x14 and drop its last word into the new slot.
-                c.cycles += 19;
-                c.g[A0][0] = Addr(gp_4(c, -0x854)).lw(c);
-                c.g[V0][0] = Addr(p(r(c, A0), 0xe84)).lw(c);
-                c.ldl(3, p(r(c, V0), 7));
-                c.ldr(3, r(c, V0));
-                c.ldl(5, p(r(c, V0), 0xf));
-                c.ldr(5, p(r(c, V0), 8));
-                c.g[A2][0] = Addr(p(r(c, V0), 0x10)).lw(c);
-                c.sdl(3, p(r(c, V0), 0x1b));
-                c.sdr(3, p(r(c, V0), 0x14));
-                c.sdl(5, p(r(c, V0), 0x23));
-                c.sdr(5, p(r(c, V0), 0x1c));
-                c.sw(p(r(c, V0), 0x24), c.g[A2][0]);
-                c.g[V1][0] = Addr(p(r(c, A0), 0xe84)).lw(c);
-                c.g[A1][0] = Addr(gp_4(c, -0x854)).lw(c);
-                c.g[V1][0] = sx(r(c, V1).wrapping_add(0x14));
-                c.sw(p(r(c, A0), 0xe84), c.g[V1][0]);
-                c.g[V0][0] = Addr(p(r(c, A1), 0xe84)).lw(c);
-                c.g[V0][0] = sx(r(c, V0).wrapping_sub(0x14));
-                c.sw(p(r(c, A1), 0xe84), c.g[V0][0]);
-                break 'mid;
-            }
-            c.cycles += 1;
-            frame.restore(c, 16, 0x10);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void cCutSceneTransitionMan_SaveViewport(cCutSceneTransitionMan* self)`
 /// (0x2eaa28): snapshot the current viewport (16-byte quad + word at_2 +0x10)
@@ -5976,7 +5890,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::game_globals;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_13 as SEEDS_5;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_15 as SEEDS_6;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_16 as SEEDS_7;
 
     pub(crate) use crate::game::fe::fepopup::tests::f_2;
@@ -6382,28 +6296,6 @@ pub(crate) mod tests {
                 }
                 c.g[A0][0] = this as u64;
                 c.f[12] = r.edge_f32();
-            },
-        );
-    }
-
-    #[test]
-    fn c_board_trail_fx_render_matches() {
-        check(
-            ee::s09::f_002ea480__generated,
-            c_board_trail_fx_render,
-            SEEDS_6,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x2ea4, 0);
-                w(c, GAME_GP + 0x1428, 0);
-                w(c, GAME_GP + 0x142c, 0);
-                let holder = DATA + 0x2_000;
-                w(c, GAME_GP.wrapping_sub(0x854), holder);
-                w(c, holder + 0xe84, DATA + 0x900);
-                for i in 0..0x30u32 {
-                    w(c, DATA + 0x900 + 4 * i, r.next_u32());
-                }
-                w(c, DATA + 0x90, seed % 4);
-                c.g[A0][0] = DATA as u64;
             },
         );
     }
