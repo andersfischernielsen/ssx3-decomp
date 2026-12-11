@@ -81,7 +81,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         load_indicator_clear_busy,
         "LoadIndicator_ClearBusy",
     ),
-    (0x001f_3700, c_fe_state_lodge_ctor, "cFEStateLodge_ctor"),
     (
         0x0021_ed48,
         hud_draw_position_panel,
@@ -168,15 +167,7 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::BE_GET_APP;
-    pub(crate) use crate::game::fe::feasyncfile::callee::BE_GET_BE_2 as BE_GET_BE;
-    pub(crate) use crate::game::fe::feasyncfile::callee::BE_GET_INTERFACE;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::BE_INTERFACE_GET_INDEX;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::FE_STRING_HASH;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_OBJECT_CTOR;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_SET_OBJECT_VALUE;
 
@@ -1145,59 +1136,6 @@ pub fn ov_screen_hiscore_list_on_widget_action(c: &mut Cpu) {
         }
         frame.restore(c, S0, 0x10);
         c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void* cFEStateLodge_ctor(self, owner)` (0x1f3700): build the lodge
-/// screen's UI object, pick the BE interface index and enable the lodge's
-/// message bit.
-pub fn c_fe_state_lodge_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x30);
-        let self_ = abi::arg(c, 0);
-        let owner = abi::arg64(c, 1);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0);
-        c.g[S1][0] = sx(self_);
-        c.g[A1][0] = owner;
-        call_ptr(c, callee::UI_OBJECT_CTOR, 0x001f_3718)?;
-        c.g[V1][0] = 0x0047_0000;
-        c.g[V0][0] = 0x27;
-        c.g[V1][0] = sx(p(r32(c, V1), 0x3aa8));
-        c.sw(at(c, S1, 0xc), c.g[V0][0]);
-        c.sw(at(c, S1, 8), c.g[V1][0]);
-        call_ptr(c, callee::BE_GET_APP, 0x001f_3730)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = 1;
-        call_ptr(c, callee::BE_GET_INTERFACE, 0x001f_373c)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = 0;
-        call_ptr(c, callee::BE_INTERFACE_GET_INDEX, 0x001f_3748)?;
-        c.g[V1][0] = c.g[V0][0];
-        c.sb(at(c, S1, 0x44), 0);
-        c.g[V0][0] = c.lw(at(c, S1, 0x10));
-        c.g[A0][0] = c.lw(r32(c, V0));
-        let no_be = c.g[A0][0] == 0;
-        c.g[S0][0] = 1;
-        if !no_be {
-            c.cycles += 6;
-            c.g[A1][0] = 0;
-            let shift = r32(c, V1) & 31;
-            c.g[S0][0] = sx(r32(c, S0) << shift);
-            c.g[S0][0] = c.g[S0][0] & 0xff;
-            c.g[A2][0] = c.g[S0][0];
-            call_ptr(c, callee::BE_GET_BE, 0x001f_3774)?;
-            c.sb(at(c, S1, 0x15), c.g[S0][0]);
-        }
-        c.cycles += 6;
-        c.g[V0][0] = c.g[S1][0];
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -24444,8 +24382,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_5 as be_library;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::env;
-
     pub(crate) use crate::game::fe::feasyncfile::tests::heap_init_5 as heap_init;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::put_str_2 as put_str;
@@ -24453,11 +24389,10 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::slot_3 as slot;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w32;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::wh;
     pub(crate) use crate::game::fe::feasyncfile::tests::world_3 as world;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_12 as SEEDS_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_13 as SEEDS_4;
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_8 as SEEDS_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::W_3 as W;
@@ -24694,32 +24629,6 @@ pub(crate) mod tests {
                 let vt = DATA + 0x2000;
                 w(c, owner + 4, vt);
                 slot(c, vt, 0x20, 0, FAKE);
-            },
-        );
-    }
-
-    #[test]
-    fn c_fe_state_lodge_ctor_matches() {
-        check(
-            ee::s04::f_001f3700__generated,
-            c_fe_state_lodge_ctor,
-            SEEDS_3,
-            &|c, seed| {
-                machine(c, seed, 0x1f37, 0);
-                env(c);
-                let this = DATA + 0x400;
-                w32(
-                    c,
-                    this + 0x10,
-                    if seed % 2 == 0 { 0 } else { DATA + 0x1000 },
-                );
-                w32(
-                    c,
-                    DATA + 0x1000,
-                    if seed % 3 == 0 { 0 } else { DATA + 0x1100 },
-                );
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(DATA + 0x800);
             },
         );
     }

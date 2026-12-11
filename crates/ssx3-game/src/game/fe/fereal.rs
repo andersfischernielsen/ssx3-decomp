@@ -3,7 +3,7 @@
 
 use crate::abi;
 use crate::abi::r32;
-use crate::abi::ret;
+
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
@@ -12,7 +12,7 @@ use crate::call::Flow;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::oc437_dtor_flag_delete;
+
 pub(crate) use crate::game::fe::feasyncfile::at_2 as at;
 pub(crate) use crate::game::fe::feasyncfile::lh_r;
 pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
@@ -30,12 +30,6 @@ use ssx3_ee_rt::Cpu;
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x001a_27a0, boot_movies_update, "ssx_BootMoviesUpdate"),
-    (0x001a_07c8, feuicustom_v03, "FEUICustom_v03"),
-    (
-        0x001a_1cb8,
-        fe_module_set_player_pad_mask,
-        "FEModule_SetPlayerPadMask",
-    ),
     (0x001a_1d50, fe_module_dtor, "FEModule_dtor"),
     (0x001a_2128, femodule_try_exit, "FEModule_TryExit"),
     (0x001a_2190, fe_module_unload, "FEModule_Unload"),
@@ -44,34 +38,15 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         femodule_unload_anim_data,
         "FEModule_UnloadAnimData",
     ),
-    (0x001a_2e20, feui_sound_ctor, "FEUISound_ctor"),
-    (0x001a_2f38, ovui_sound_ctor, "OVUISound_ctor"),
     (0x001a_2208, fe_module_render, "FEModule_Render"),
-    (0x001d_cc78, feui_custom_dtor, "FEUICustom_dtor"),
-    (0x001a_1ce8, fe_module_ctor, "FEModule_ctor"),
     (0x001a_1dc0, fe_module_enter, "FEModule_Enter"),
     (0x001a_2c40, cfe_real_fe_load_start_state, "FEModule_v08"),
-    (0x001a_2f70, ovui_sound_v02, "OVUISound_v02"),
-    (0x001a_2e58, fe_ui_sound_v02, "FEUISound_v02"),
-    (
-        0x001a_3050,
-        fe_screen_sel_multi_ctor,
-        "FEScreenSelMulti_ctor",
-    ),
-    (
-        0x001a_2b00,
-        fe_module_load_anim_data_2,
-        "FEModule_LoadAnimData",
-    ),
-    (0x001d_cca8, feui_custom_v02_001dcca8, "FEUICustom_v02"),
 ];
 
 // ---------------------------------------------------------------------------
 // Callees.
 
 pub(crate) mod callee {
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_SOUND_BASE_CTOR;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::BOLT_FILE_CACHE_SHUTDOWN;
 
@@ -82,67 +57,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::main::gamestate::callee::ANIM_DATA_BASE_FREE_CHAN_CACHES;
 
     pub(crate) use crate::game::main::gamestate::callee::GAME_ANIM_MAP_UNREGISTER_BANK;
-}
-
-/// `void FEModule_SetPlayerPadMask(FEModule* m, int slot, u8 mask)` (0x1a1cb8):
-/// the per-player pad mask bytes at +8, indexed by the sign-extended `slot`.
-pub fn fe_module_set_player_pad_mask(c: &mut Cpu) {
-    c.cycles += 5;
-    let selfp = abi::arg(c, 0);
-    let slot = abi::arg(c, 1) as u8 as i8 as i32;
-    c.g[A1][0] = sx(slot as u32);
-    c.g[A0][0] = sx(selfp.wrapping_add(slot as u32));
-    let mask = c.g[A2][0];
-    Addr(c.g[A0][0] as u32).off(8).sb(c, mask);
-    abi::ret(c);
-}
-
-/// `void* FEUISound_ctor(FEUISound* self)` (0x1a2e20): base UI-sound
-/// constructor plus the derived vtable.
-pub fn feui_sound_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        callee::UI_SOUND_BASE_CTOR.call(c, 0x001a_2e34)?;
-        c.g[V1][0] = 0x0047_0000;
-        c.g[V0][0] = c.g[S0][0];
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x6cb8));
-        let v1 = c.g[V1][0];
-        let s0 = c.g[S0][0];
-        Addr(s0 as u32).off(4).sw(c, 0);
-        Addr(s0 as u32).sw(c, v1);
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void* OVUISound_ctor(OVUISound* self)` (0x1a2f38): the overlay variant of
-/// the UI-sound constructor.
-pub fn ovui_sound_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        callee::UI_SOUND_BASE_CTOR.call(c, 0x001a_2f4c)?;
-        c.g[V1][0] = 0x0047_0000;
-        c.g[V0][0] = c.g[S0][0];
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x6ce8));
-        let v1 = c.g[V1][0];
-        let s0 = c.g[S0][0];
-        Addr(s0 as u32).off(4).sw(c, 0);
-        Addr(s0 as u32).sw(c, v1);
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// A `gp`-relative global address.
@@ -162,52 +76,6 @@ pub(crate) fn open(c: &mut Cpu, n: u32) {
 pub(crate) fn close(c: &mut Cpu, n: u32) {
     c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(n));
     abi::ret(c);
-}
-
-/// `int FEUICustom_v03(FEUIObject* self, int unused, int hash)` (0x1a07c8):
-/// true (and the screen object's slot 24 invoked with `(1, 0)`) when `hash`
-/// is the hash of the credits object name `D_0045FFF8`.
-pub fn feuicustom_v03(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        open(c, 0x30);
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[S1][0] = c.g[A0][0];
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[A0][0] = 0x460000;
-        c.g[S0][0] = c.g[A2][0];
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        c.g[RA][0] = sx(0x001a_07ec);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x8));
-        call_ptr(c, 0x0031_7670, 0x001a_07ec)?;
-        if c.g[S0][0] == c.g[V0][0] {
-            c.cycles += 3;
-            c.g[A3][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x10));
-            let no_obj = c.g[A3][0] == 0;
-            c.g[A1][0] = 0x1;
-            if !no_obj {
-                c.cycles += 6;
-                c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x8));
-                c.g[A2][0] = 0u64;
-                c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0xc0));
-                c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc4));
-                let target = c.g[V0][0] as u32;
-                c.g[RA][0] = sx(0x001a_0818);
-                c.g[A0][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, target, 0x001a_0818)?;
-            }
-            c.cycles += 1;
-            c.g[V0][0] = 0x1;
-        } else {
-            c.g[V0][0] = 0u64;
-        }
-        c.cycles += 5;
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        close(c, 0x30);
-        Ok(())
-    })
 }
 
 /// `bool FEModule_TryExit(FEModule* self)` (0x1a2128): exit the current flow
@@ -1420,11 +1288,6 @@ pub(crate) fn fe_render_epilogue(c: &mut Cpu, frame: Frame) -> Flow {
     Ok(())
 }
 
-/// `FEUICustom_dtor(this, flags)` (0x1dcc78): vtable at +4, delete if `flags & 1`.
-pub fn feui_custom_dtor(c: &mut Cpu) {
-    oc437_dtor_flag_delete(c, 0x47_0000, 0x22d8, 0x4, 0x001d_cc9c)
-}
-
 /// `void cRealFE::loadStartState(cRealFE* self)` (0x1a2c40, `FEModule_v08`).
 ///
 /// Pushes the background front-end state, then, by `cRealFE_mStartState`
@@ -1713,691 +1576,13 @@ pub fn fe_module_enter(c: &mut Cpu) {
     });
 }
 
-/// `void cOVSound::playSound(cOVSound* self, int sel)` (0x1a2f70, `OVUISound_v02`).
-///
-/// Plays a front-end menu sound for `sel` 1..=6: a jump table (0x4613a0) picks
-/// the case, which calls `SSXAudioSystem_GetInstance()` and then
-/// `SSXAudioSystem_PlayFESound(audio, id)` with id 0xb, 0xc, 0xa, 0xd, 9, 9.
-/// Any other `sel` does nothing. The resume entries (`pc != entry`) stay with
-/// the generated `__entries`. A table entry equal to the function's own entry
-/// (a restart) cannot occur in the game's constant table and is not handled.
-pub fn ovui_sound_v02(c: &mut Cpu) {
-    if c.pc != 0x001a_2f70 {
-        return ovui_sound_v02_resume(c);
-    }
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        c.g[V1][0] = sx((c.g[A1][0] as u32).wrapping_sub(1));
-        c.g[V0][0] = (c.g[V1][0] < 6) as u64;
-        let out_of_range = c.g[V0][0] == 0;
-        frame.save_ra(c, 0);
-        if !out_of_range {
-            c.cycles += 7;
-            c.g[V0][0] = 0x46_0000;
-            c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x13a0));
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-            c.g[A0][0] = c.lw(c.g[V1][0] as u32);
-            let target = c.g[A0][0] as u32;
-            // (cycles of the case head, returns of its two calls, sound id,
-            // falls into the common tail that charges one more cycle).
-            let (cycles, ret_get, ret_play, id, via_tail) = match target {
-                0x001a_2fa0 => (7, 0x001a_2fa8, 0x001a_2fb4, 0xb, false),
-                0x001a_2fbc => (7, 0x001a_2fc4, 0x001a_2fd0, 0xc, false),
-                0x001a_2fd8 => (7, 0x001a_2fe0, 0x001a_2fec, 0xa, false),
-                0x001a_2ff4 => (7, 0x001a_2ffc, 0x001a_3008, 0xd, false),
-                0x001a_3010 => (7, 0x001a_3018, 0x001a_3024, 0x9, false),
-                0x001a_302c => (5, 0x001a_3034, 0x001a_3040, 0x9, true),
-                _ => {
-                    c.jump_out(target, 0x001a_2f70, 0x001a_304c);
-                    return Ok(());
-                }
-            };
-            c.cycles += cycles;
-            call_ptr(c, 0x0028_b180, ret_get)?;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = id;
-            call_ptr(c, 0x0029_4f78, ret_play)?;
-            if via_tail {
-                c.cycles += 1;
-            }
-            c.g[RA][0] = c.ld(sp(c));
-        } else {
-            c.cycles += 1;
-            c.g[RA][0] = c.ld(sp(c));
-        }
-        c.cycles += 2;
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x10));
-        c.pc = ra;
-        Ok(())
-    })
-}
-
-/// Native resume of `ovui_sound_v02` (converted from the `entries` body): any entry
-/// other than 0x001a2f70, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
-fn ovui_sound_v02_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x001a2f70 => {
-                    c.cycles += 5;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-                    c.g[V1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x1));
-                    c.g[V0][0] = (c.g[V1][0] < 0x6u64) as u64;
-                    let t = c.g[V0][0] == 0u64;
-                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                    if t {
-                        pc = 0x001a3040;
-                        continue;
-                    }
-                    pc = 0x001a2f84;
-                    continue;
-                }
-                0x001a2f84 => {
-                    c.cycles += 7;
-                    c.g[V0][0] = 0x460000;
-                    c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x13a0));
-                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                    c.g[A0][0] = c.lw(c.g[V1][0] as u32);
-                    let t = c.g[A0][0] as u32;
-
-                    pc = t;
-                    continue;
-                }
-                0x001a2fa0 => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a2fa8);
-                    call_ptr(c, 0x0028b180, 0x001a2fa8)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2fb4);
-                    c.g[A1][0] = 0xb;
-                    call_ptr(c, 0x00294f78, 0x001a2fb4)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a3044;
-                        continue;
-                    }
-                    pc = 0x001a2fbc;
-                    continue;
-                }
-                0x001a2fbc => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a2fc4);
-                    call_ptr(c, 0x0028b180, 0x001a2fc4)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2fd0);
-                    c.g[A1][0] = 0xc;
-                    call_ptr(c, 0x00294f78, 0x001a2fd0)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a3044;
-                        continue;
-                    }
-                    pc = 0x001a2fd8;
-                    continue;
-                }
-                0x001a2fd8 => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a2fe0);
-                    call_ptr(c, 0x0028b180, 0x001a2fe0)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2fec);
-                    c.g[A1][0] = 0xa;
-                    call_ptr(c, 0x00294f78, 0x001a2fec)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a3044;
-                        continue;
-                    }
-                    pc = 0x001a2ff4;
-                    continue;
-                }
-                0x001a2ff4 => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a2ffc);
-                    call_ptr(c, 0x0028b180, 0x001a2ffc)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a3008);
-                    c.g[A1][0] = 0xd;
-                    call_ptr(c, 0x00294f78, 0x001a3008)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a3044;
-                        continue;
-                    }
-                    pc = 0x001a3010;
-                    continue;
-                }
-                0x001a3010 => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a3018);
-                    call_ptr(c, 0x0028b180, 0x001a3018)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a3024);
-                    c.g[A1][0] = 0x9;
-                    call_ptr(c, 0x00294f78, 0x001a3024)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a3044;
-                        continue;
-                    }
-                    pc = 0x001a302c;
-                    continue;
-                }
-                0x001a302c => {
-                    c.cycles += 5;
-                    c.g[RA][0] = sx(0x001a3034);
-                    call_ptr(c, 0x0028b180, 0x001a3034)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a3040);
-                    c.g[A1][0] = 0x9;
-                    call_ptr(c, 0x00294f78, 0x001a3040)?;
-                    pc = 0x001a3040;
-                    continue;
-                }
-                0x001a3040 => {
-                    c.cycles += 1;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    pc = 0x001a3044;
-                    continue;
-                }
-                0x001a3044 => {
-                    c.cycles += 2;
-                    let t = c.g[RA][0] as u32;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-                    c.pc = t;
-                    return Ok(());
-                }
-                _ => {
-                    c.jump_out(pc, 0x001a2f70, 0x001a304c);
-                    return Ok(());
-                }
-            }
-        }
-    });
-}
-
-/// Offset of the first `FEModule` member constructed after the `cFE` base
-/// (0xb5ab0), the sub-object at 0xb5abc, and the three words cleared last.
-pub(crate) const FE_MODULE_CLEAR_BASE: u32 = 0xb_0000;
-
-/// `FEModule* FEModule_ctor(FEModule* this)` (0x1a1ce8).
-///
-/// Runs the `cFE` base constructor, installs the vtable (0x46d7c0) at
-/// `this`, constructs the sub-objects at `this+0xb5ab0` (0x263660) and
-/// `this+0xb5abc` (0x263998), clears the words at `this+0xb5ad4/d8/dc` and
-/// returns `this`.
-pub fn fe_module_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 26;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, 0x001956f8, 0x001a_1cfc)?;
-        c.g[V1][0] = 0x47_0000;
-        c.g[A0][0] = FE_MODULE_CLEAR_BASE as u64;
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x2840));
-        c.g[A0][0] |= 0x5ab0;
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        c.sw(c.g[S0][0] as u32, c.g[V1][0]);
-        call_ptr(c, 0x0026_3660, 0x001a_1d18)?;
-        c.g[A0][0] = FE_MODULE_CLEAR_BASE as u64;
-        c.g[A0][0] |= 0x5abc;
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, 0x0026_3998, 0x001a_1d28)?;
-        c.g[V1][0] = FE_MODULE_CLEAR_BASE as u64;
-        c.g[V0][0] = c.g[S0][0];
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        frame.restore_ra(c, 0);
-        let this_end = c.g[S0][0] as u32;
-        c.sw(this_end.wrapping_add(0x5adc), 0);
-        c.sw(this_end.wrapping_add(0x5ad4), 0);
-        c.sw(this_end.wrapping_add(0x5ad8), 0);
-        frame.restore(c, S0, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // `FEModule_Load` (0x001a1ec0) is ported and installed from game/sound/streamsys.rs.
-
-/// `FEUISound_v02` (0x001a2e58), `cFESound_playSound(self, sel)`: plays the front-end menu
-/// sound `sel` (1..=6, a jump table) through the audio system. The normal entry, converted from the generated body
-/// (a `match pc` / labelled-block body: every register, cycle and call kept).
-/// Any other `pc` (a resume after an unwound callee or event) runs the
-/// generated body (at install: its `__generated` alias).
-pub fn fe_ui_sound_v02(c: &mut Cpu) {
-    if c.pc != 0x001a2e58 {
-        return fe_ui_sound_v02_resume(c);
-    }
-    guest(c, |c| 'l_1a2e58: loop {
-        'b_1a2f2c: {
-            'b_1a2f28: {
-                c.cycles += 5;
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-                c.g[V1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x1));
-                c.g[V0][0] = (c.g[V1][0] < 0x6u64) as u64;
-                let t = c.g[V0][0] == 0u64;
-                c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                if t {
-                    break 'b_1a2f28;
-                } else {
-                    'b_1a2f14: {
-                        'b_1a2ef8: {
-                            'b_1a2edc: {
-                                'b_1a2ec0: {
-                                    'b_1a2ea4: {
-                                        c.cycles += 7;
-                                        c.g[V0][0] = 0x460000;
-                                        c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-                                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1380));
-                                        c.g[V1][0] =
-                                            sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                                        c.g[A0][0] = c.lw(c.g[V1][0] as u32);
-                                        let t = c.g[A0][0] as u32;
-                                        match t {
-                                            0x001a2e58 => {
-                                                if event_due(c) {
-                                                    deliver_event_here(c, 0x001a2e58);
-                                                }
-                                                continue 'l_1a2e58;
-                                            }
-                                            0x001a2e88 => {
-                                                c.cycles += 7;
-                                                c.g[RA][0] = sx(0x001a2e90);
-                                                call_ptr(c, 0x0028b180, 0x001a2e90)?;
-                                                c.g[A0][0] = c.g[V0][0];
-                                                c.g[RA][0] = sx(0x001a2e9c);
-                                                c.g[A1][0] = 0x2;
-                                                call_ptr(c, 0x00294f78, 0x001a2e9c)?;
-                                                let t = true;
-                                                c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                                                if t {
-                                                    break 'b_1a2f2c;
-                                                } else {
-                                                    break 'b_1a2ea4;
-                                                }
-                                            }
-                                            0x001a2ea4 => {
-                                                break 'b_1a2ea4;
-                                            }
-                                            0x001a2ec0 => {
-                                                break 'b_1a2ec0;
-                                            }
-                                            0x001a2edc => {
-                                                break 'b_1a2edc;
-                                            }
-                                            0x001a2ef8 => {
-                                                break 'b_1a2ef8;
-                                            }
-                                            0x001a2f14 => {
-                                                break 'b_1a2f14;
-                                            }
-                                            _ => {
-                                                c.jump_out(t, 0x001a2e58, 0x001a2f34);
-                                                return Ok(());
-                                            }
-                                        }
-                                    }
-                                    c.cycles += 7;
-                                    c.g[RA][0] = sx(0x001a2eac);
-                                    call_ptr(c, 0x0028b180, 0x001a2eac)?;
-                                    c.g[A0][0] = c.g[V0][0];
-                                    c.g[RA][0] = sx(0x001a2eb8);
-                                    c.g[A1][0] = 0x3;
-                                    call_ptr(c, 0x00294f78, 0x001a2eb8)?;
-                                    let t = true;
-                                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                                    if t {
-                                        break 'b_1a2f2c;
-                                    } else {
-                                        break 'b_1a2ec0;
-                                    }
-                                }
-                                c.cycles += 7;
-                                c.g[RA][0] = sx(0x001a2ec8);
-                                call_ptr(c, 0x0028b180, 0x001a2ec8)?;
-                                c.g[A0][0] = c.g[V0][0];
-                                c.g[RA][0] = sx(0x001a2ed4);
-                                c.g[A1][0] = 0x1;
-                                call_ptr(c, 0x00294f78, 0x001a2ed4)?;
-                                let t = true;
-                                c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                                if t {
-                                    break 'b_1a2f2c;
-                                } else {
-                                    break 'b_1a2edc;
-                                }
-                            }
-                            c.cycles += 7;
-                            c.g[RA][0] = sx(0x001a2ee4);
-                            call_ptr(c, 0x0028b180, 0x001a2ee4)?;
-                            c.g[A0][0] = c.g[V0][0];
-                            c.g[RA][0] = sx(0x001a2ef0);
-                            c.g[A1][0] = 0x4;
-                            call_ptr(c, 0x00294f78, 0x001a2ef0)?;
-                            let t = true;
-                            c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                            if t {
-                                break 'b_1a2f2c;
-                            } else {
-                                break 'b_1a2ef8;
-                            }
-                        }
-                        c.cycles += 7;
-                        c.g[RA][0] = sx(0x001a2f00);
-                        call_ptr(c, 0x0028b180, 0x001a2f00)?;
-                        c.g[A0][0] = c.g[V0][0];
-                        c.g[RA][0] = sx(0x001a2f0c);
-                        c.g[A1][0] = 0u64;
-                        call_ptr(c, 0x00294f78, 0x001a2f0c)?;
-                        let t = true;
-                        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                        if t {
-                            break 'b_1a2f2c;
-                        } else {
-                            break 'b_1a2f14;
-                        }
-                    }
-                    c.cycles += 5;
-                    c.g[RA][0] = sx(0x001a2f1c);
-                    call_ptr(c, 0x0028b180, 0x001a2f1c)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2f28);
-                    c.g[A1][0] = 0u64;
-                    call_ptr(c, 0x00294f78, 0x001a2f28)?;
-                    break 'b_1a2f28;
-                }
-            }
-            c.cycles += 1;
-            c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-            break 'b_1a2f2c;
-        }
-        c.cycles += 2;
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.pc = t;
-        return Ok(());
-    });
-}
-
-/// Native resume of `fe_ui_sound_v02` (converted from the `entries` body): any entry
-/// other than 0x001a2e58, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
-fn fe_ui_sound_v02_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x001a2e58 => {
-                    c.cycles += 5;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-                    c.g[V1][0] = sx((c.g[A1][0] as u32).wrapping_sub(0x1));
-                    c.g[V0][0] = (c.g[V1][0] < 0x6u64) as u64;
-                    let t = c.g[V0][0] == 0u64;
-                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                    if t {
-                        pc = 0x001a2f28;
-                        continue;
-                    }
-                    pc = 0x001a2e6c;
-                    continue;
-                }
-                0x001a2e6c => {
-                    c.cycles += 7;
-                    c.g[V0][0] = 0x460000;
-                    c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1380));
-                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                    c.g[A0][0] = c.lw(c.g[V1][0] as u32);
-                    let t = c.g[A0][0] as u32;
-
-                    pc = t;
-                    continue;
-                }
-                0x001a2e88 => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a2e90);
-                    call_ptr(c, 0x0028b180, 0x001a2e90)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2e9c);
-                    c.g[A1][0] = 0x2;
-                    call_ptr(c, 0x00294f78, 0x001a2e9c)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a2f2c;
-                        continue;
-                    }
-                    pc = 0x001a2ea4;
-                    continue;
-                }
-                0x001a2ea4 => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a2eac);
-                    call_ptr(c, 0x0028b180, 0x001a2eac)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2eb8);
-                    c.g[A1][0] = 0x3;
-                    call_ptr(c, 0x00294f78, 0x001a2eb8)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a2f2c;
-                        continue;
-                    }
-                    pc = 0x001a2ec0;
-                    continue;
-                }
-                0x001a2ec0 => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a2ec8);
-                    call_ptr(c, 0x0028b180, 0x001a2ec8)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2ed4);
-                    c.g[A1][0] = 0x1;
-                    call_ptr(c, 0x00294f78, 0x001a2ed4)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a2f2c;
-                        continue;
-                    }
-                    pc = 0x001a2edc;
-                    continue;
-                }
-                0x001a2edc => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a2ee4);
-                    call_ptr(c, 0x0028b180, 0x001a2ee4)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2ef0);
-                    c.g[A1][0] = 0x4;
-                    call_ptr(c, 0x00294f78, 0x001a2ef0)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a2f2c;
-                        continue;
-                    }
-                    pc = 0x001a2ef8;
-                    continue;
-                }
-                0x001a2ef8 => {
-                    c.cycles += 7;
-                    c.g[RA][0] = sx(0x001a2f00);
-                    call_ptr(c, 0x0028b180, 0x001a2f00)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2f0c);
-                    c.g[A1][0] = 0u64;
-                    call_ptr(c, 0x00294f78, 0x001a2f0c)?;
-                    let t = true;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    if t {
-                        pc = 0x001a2f2c;
-                        continue;
-                    }
-                    pc = 0x001a2f14;
-                    continue;
-                }
-                0x001a2f14 => {
-                    c.cycles += 5;
-                    c.g[RA][0] = sx(0x001a2f1c);
-                    call_ptr(c, 0x0028b180, 0x001a2f1c)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[RA][0] = sx(0x001a2f28);
-                    c.g[A1][0] = 0u64;
-                    call_ptr(c, 0x00294f78, 0x001a2f28)?;
-                    pc = 0x001a2f28;
-                    continue;
-                }
-                0x001a2f28 => {
-                    c.cycles += 1;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    pc = 0x001a2f2c;
-                    continue;
-                }
-                0x001a2f2c => {
-                    c.cycles += 2;
-                    let t = c.g[RA][0] as u32;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-                    c.pc = t;
-                    return Ok(());
-                }
-                _ => {
-                    c.jump_out(pc, 0x001a2e58, 0x001a2f34);
-                    return Ok(());
-                }
-            }
-        }
-    });
-}
-
-/// `FEScreenSelMulti_ctor` (0x1a3050): construct the UI state base, then set
-/// its state kind (`+0xc` = 0x16) and vtable (`+0x8` = 0x469248); returns `this`.
-pub fn fe_screen_sel_multi_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, 0x0039_e2a0, 0x001a_3064)?; // cUIState_cUIState
-        c.g[V0][0] = 0x16;
-        c.g[V1][0] = 0x0047_0000;
-        c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V0][0]);
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x6db8));
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x8), c.g[V1][0]);
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `FEModule_LoadAnimData` (0x1a2b00), `cRealFE_loadCharAnimations`: opens the
-/// big FE animation file set, creates one `AdfDataSource` (0x18-byte block) per
-/// entry of the anim table, stores it in the animation database and adds it to
-/// the game anim map, resolves the map and closes the file set.
-pub fn fe_module_load_anim_data_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x50);
-        c.g[A0][0] = 0x460000;
-        frame.save(c, S0, 0x40);
-        c.g[A1][0] = 0u64;
-        frame.save(c, S1, 0x30);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1330));
-        frame.save(c, S2, 0x20);
-        c.g[A2][0] = 0x64;
-        frame.save_ra(c, 0x10);
-        c.g[A3][0] = c.g[SP][0];
-        c.g[S0][0] = 0u64;
-        call_ptr(c, 0x003d_ed50, 0x001a_2b30)?;
-        c.g[S2][0] = 0x460000;
-        c.g[S1][0] = sx((c.g[GP][0] as u32).wrapping_sub(0x1730));
-        c.g[A2][0] = 0u64;
-        loop {
-            c.cycles += 20;
-            c.g[A3][0] = 0u64;
-            c.g[A0][0] = 0x18;
-            c.g[A1][0] = sx((c.g[S2][0] as u32).wrapping_add(0x1348));
-            call_ptr(c, 0x0031_7d70, 0x001a_2b50)?;
-            c.g[A1][0] = c.lw(c.g[S1][0] as u32);
-            c.g[A0][0] = c.g[V0][0];
-            c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x4));
-            call_ptr(c, 0x0031_1250, 0x001a_2b60)?;
-            c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0xd08));
-            c.g[A0][0] = c.g[S0][0] & 0xff;
-            c.g[A0][0] = sx((c.g[A0][0] as u32) << 2);
-            c.g[A1][0] = c.g[S0][0];
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            c.g[A2][0] = c.g[V0][0];
-            c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0xd8c));
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1));
-            c.sw(c.g[V1][0] as u32, c.g[V0][0]);
-            call_ptr(c, 0x0031_4f30, 0x001a_2b88)?;
-            let more = (c.g[S0][0] as i64) <= 0;
-            c.g[A2][0] = 0u64;
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x001a_2b40);
-                }
-                continue;
-            }
-            break;
-        }
-        c.cycles += 11;
-        c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0xd8c));
-        call_ptr(c, 0x0031_50b0, 0x001a_2b98)?;
-        c.g[A0][0] = c.lw(c.g[SP][0] as u32);
-        c.g[A1][0] = 0x64;
-        call_ptr(c, 0x003d_edc0, 0x001a_2ba4)?;
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `FEUICustom_v02` (0x001d_cca8): straight-line leaf. Mechanical port of the generated body.
-pub fn feui_custom_v02_001dcca8(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
     pub(crate) use crate::game::fe::ovstatepause::tests::oc778_install_fakes;
-    pub(crate) use crate::game::sound::bankmonitor::tests::oc789_install_fakes;
 
     use crate::difftest::fakes::machine;
     use crate::difftest::fakes::vtable;
@@ -2409,8 +1594,6 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-
-    use crate::difftest::RA as RET;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base;
 
@@ -2424,63 +1607,9 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::main::gamestate::tests::base_3;
     pub(crate) use crate::game::main::gamestate::tests::SEEDS_5 as SEEDS_2;
-    pub(crate) use crate::game::sound::bankmanager::tests::rng;
-    pub(crate) use crate::game::sound::bankmanager::tests::SEEDS;
+
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
-
-    #[test]
-    fn fe_module_set_player_pad_mask_matches() {
-        check(
-            ee::s03::f_001a1cb8__generated,
-            fe_module_set_player_pad_mask,
-            SEEDS,
-            &|c, seed| {
-                let mut r = rng(0x001a_1cb8, seed);
-                scramble(c, &mut r);
-                c.g[A0][0] = sx(DATA + 0x100);
-                let slot = (seed % 9) as i32 - 4;
-                // Odd seeds pass a slot with the sign extension hidden in a wider
-                // value, which the original re-sign-extends from the low byte.
-                let raw = if seed % 2 == 0 { slot } else { 0x100 + slot };
-                c.g[A1][0] = sx(raw as u32);
-                c.g[A2][0] = match seed % 4 {
-                    0 => 0,
-                    _ => r.next_u32() as u64,
-                };
-            },
-        );
-    }
-
-    #[test]
-    fn feui_sound_ctor_matches() {
-        check(
-            ee::s03::f_001a2e20__generated,
-            feui_sound_ctor,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x1a2e_20, 0);
-                let obj = DATA + 0x400;
-                fill(c, &mut r, obj, 0x10);
-                c.g[A0][0] = sx(obj);
-            },
-        );
-    }
-
-    #[test]
-    fn ovui_sound_ctor_matches() {
-        check(
-            ee::s03::f_001a2f38__generated,
-            ovui_sound_ctor,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x1a2f_38, 0);
-                let obj = DATA + 0x400;
-                fill(c, &mut r, obj, 0x10);
-                c.g[A0][0] = sx(obj);
-            },
-        );
-    }
 
     /// Scrambled registers with a game-like `gp` (no fake call hooks: these
     /// tests only use callees that are already ported or reach no unknown
@@ -2492,39 +1621,10 @@ pub(crate) mod tests {
         r
     }
 
-    /// `str_hash(s)`: the ELF string hash, used to build the hash-keyed tests.
-    pub(crate) fn str_hash(c: &mut Cpu, s: u32) -> u64 {
-        c.g[A0][0] = sx(s);
-        c.g[RA][0] = RET as u64;
-        c.pc = 0x0031_7670;
-        ee::s10::f_00317670(c);
-        assert_eq!(c.pc, RET, "StrHash did not return");
-        c.g[V0][0]
-    }
-
     /// A two-word object at `obj` whose `+off` vtable slot calls the fake.
     pub(crate) fn fake_slot(c: &mut Cpu, r: &mut Rng, obj: u32, off: u32, slot: u32) {
         let vt = vtable(c, r, &[slot]);
         c.bus.write32(obj + off, vt);
-    }
-
-    #[test]
-    fn feuicustom_v03_matches() {
-        check(
-            ee::s03::f_001a07c8__generated,
-            feuicustom_v03,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x1a_07c8, 1);
-                let hash = str_hash(c, 0x0045_fff8);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = if seed % 2 == 0 { hash } else { hash ^ 1 };
-                let obj = DATA + 0x200;
-                fake_slot(c, &mut r, obj, 0x8, 0xc0);
-                c.bus.write32(DATA + 0x10, obj);
-            },
-        );
     }
 
     #[test]
@@ -2836,31 +1936,12 @@ pub(crate) mod tests {
         );
     }
 
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::oc437_covered;
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::oc437_dtor_flags;
-
-    #[test]
-    fn feui_custom_dtor_matches() {
-        oc437_covered(
-            ee::s04::f_001dcc78__generated,
-            feui_custom_dtor,
-            0x001d_cc78,
-            1,
-            &oc437_dtor_flags,
-        );
-    }
-
-    use crate::difftest::put_words;
-    pub(crate) use crate::game::fe::debugfe::tests::oc793_machine;
-
     pub(crate) use crate::game::fe::festatecharsetup::tests::oc787_arm;
     pub(crate) use crate::game::fe::festatecharsetup::tests::OC787_AUX;
     pub(crate) use crate::game::fe::festatecharsetup::tests::OC787_CTRL;
     pub(crate) use crate::game::fe::festatecharsetup::tests::OC787_MAGIC;
     pub(crate) use crate::game::fe::festatecharsetup::tests::OC787_OBJ;
     pub(crate) use crate::game::fe::ovstatepause::tests::oc778_arm;
-
-    pub(crate) use crate::game::sound::bankmonitor::tests::oc789_arm;
 
     /// `FEModule_v08` (`cRealFE::loadStartState`): the start state 0, 0x27,
     /// 0x34 (with the real `0x255cc8` reaching its vtable call or not), below
@@ -3168,59 +2249,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `OVUISound_v02`: sel 0..=8 (out of range, the six cases), the jump
-    /// table's targets, an unknown target (jump out), and unwinds of the
-    /// `GetInstance` / `PlayFESound` calls. `PlayFESound` itself runs for real
-    /// (its jump table is empty in the test RAM, so it jumps out to a fake).
-    #[test]
-    fn ovui_sound_v02_matches() {
-        oc789_install_fakes();
-        let table: [u32; 6] = [
-            0x001a_2fa0,
-            0x001a_2fbc,
-            0x001a_2fd8,
-            0x001a_2ff4,
-            0x001a_3010,
-            0x001a_302c,
-        ];
-        fakes::covered(
-            ee::s03::f_001a2f70__generated,
-            ovui_sound_v02,
-            240,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x789a, 3);
-                c.pc = 0x001a_2f70;
-                oc789_arm(c);
-                put_words(c, 0x0046_13a0, &table);
-                let sel = seed % 9;
-                c.g[A1][0] = if seed % 13 == 12 {
-                    r.next_u32() as u64
-                } else {
-                    sx(sel)
-                };
-                if seed % 29 == 7 && (1..=6).contains(&sel) {
-                    c.bus.write32(0x0046_13a0 + 4 * (sel - 1), 0x001a_2f90);
-                }
-            },
-        );
-    }
-
-    /// `FEModule_ctor`: the real `cFE_cFE` and its helper run with logging
-    /// fakes as callees; the two sub-object constructors are fakes; unwinds
-    /// at random calls.
-    #[test]
-    fn fe_module_ctor_matches() {
-        covered(
-            ee::s03::f_001a1ce8__generated,
-            fe_module_ctor,
-            120,
-            &|c, seed| {
-                let _ = oc793_machine(c, seed, 0x001a_1ce8, 14);
-                c.g[A0][0] = sx(DATA + 0x4_0000);
-            },
-        );
-    }
-
     /// Gate word of the fixtures (a fake runs only while it holds `OC802_MAGIC`).
     pub(crate) const OC802_CTRL: u32 = DATA + 0x20_0000;
 
@@ -3291,56 +2319,6 @@ pub(crate) mod tests {
             addr_of_mut!(ee::s12::OVERRIDE_003921F0),
             oc802_fake_3921f0,
             &OC802_PREV_3921F0,
-        );
-    }
-
-    /// `FEUISound_v02`: `sel` 0..=8 (0 and 7, 8 skip the table), a table entry
-    /// that is off the function every 9th seed (the `jump_out` arm).
-    #[test]
-    fn fe_ui_sound_v02_matches() {
-        oc802_install_fakes();
-        fakes::covered(
-            ee::s03::f_001a2e58__generated,
-            fe_ui_sound_v02,
-            90,
-            &|c, seed| {
-                let _ = fakes::machine(c, seed, 0x802a, 3);
-                c.bus.write32(OC802_CTRL, OC802_MAGIC);
-                let table = [
-                    0x001a_2e88u32,
-                    0x001a_2ea4,
-                    0x001a_2ec0,
-                    0x001a_2edc,
-                    0x001a_2ef8,
-                    0x001a_2f14,
-                ];
-                for (i, t) in table.into_iter().enumerate() {
-                    c.bus.write32(0x0046_1380 + 4 * i as u32, t);
-                }
-                if seed % 9 == 8 {
-                    c.bus.write32(0x0046_1380 + 4 * (seed / 9 % 6), 0x0012_3450);
-                }
-                c.g[A0][0] = sx(DATA + 0x21_0000);
-                c.g[A1][0] = (seed % 9) as u64;
-                c.pc = 0x001a_2e58;
-            },
-        );
-    }
-
-    pub(crate) use crate::game::fe::ovstatemission::tests::oc861_base;
-
-    pub(crate) use crate::game::fe::ovstatemission::tests::OC861_STATE;
-
-    #[test]
-    fn fe_screen_sel_multi_ctor_matches() {
-        check(
-            ee::s03::f_001a3050__generated,
-            fe_screen_sel_multi_ctor,
-            12,
-            &|c, seed| {
-                let _ = oc861_base(c, seed, 0x1a_3050, 1);
-                c.g[A0][0] = sx(OC861_STATE);
-            },
         );
     }
 
@@ -3823,131 +2801,5 @@ pub(crate) mod tests {
         assert!(seen.len() >= 12, "only {} paths: {seen:?}", seen.len());
     }
 
-    pub(crate) use crate::game::util::locale::tests::oc1498_gated_fake;
-    pub(crate) use crate::game::util::locale::tests::OC1498_MAGIC;
-
-    pub(crate) const OC1498_ANM_GATE: u32 = DATA + 0x20_0600;
-
     // FEModule_LoadAnimData: the file set, allocator, data source, anim map callees.
-    oc1498_gated_fake!(
-        oc1498_anm_addbig,
-        OC1498_ANM_PREV_ADDBIG,
-        OC1498_ANM_GATE,
-        4,
-        ee::s14::f_003ded50__generated,
-        0x003d_ed50
-    );
-
-    oc1498_gated_fake!(
-        oc1498_anm_alloc,
-        OC1498_ANM_PREV_ALLOC,
-        OC1498_ANM_GATE,
-        4,
-        ee::s10::f_00317d70__generated,
-        0x0031_7d70
-    );
-
-    oc1498_gated_fake!(
-        oc1498_anm_source,
-        OC1498_ANM_PREV_SOURCE,
-        OC1498_ANM_GATE,
-        4,
-        ee::s10::f_00311250__generated,
-        0x0031_1250
-    );
-
-    oc1498_gated_fake!(
-        oc1498_anm_add,
-        OC1498_ANM_PREV_ADD,
-        OC1498_ANM_GATE,
-        4,
-        ee::s10::f_00314f30__generated,
-        0x0031_4f30
-    );
-
-    oc1498_gated_fake!(
-        oc1498_anm_resolve,
-        OC1498_ANM_PREV_RESOLVE,
-        OC1498_ANM_GATE,
-        4,
-        ee::s10::f_003150b0__generated,
-        0x0031_50b0
-    );
-
-    oc1498_gated_fake!(
-        oc1498_anm_delbig,
-        OC1498_ANM_PREV_DELBIG,
-        OC1498_ANM_GATE,
-        4,
-        ee::s14::f_003dedc0__generated,
-        0x003d_edc0
-    );
-
-    pub(crate) fn oc1498_anm_hook() {
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003DED50),
-            oc1498_anm_addbig,
-            &OC1498_ANM_PREV_ADDBIG,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317D70),
-            oc1498_anm_alloc,
-            &OC1498_ANM_PREV_ALLOC,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00311250),
-            oc1498_anm_source,
-            &OC1498_ANM_PREV_SOURCE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00314F30),
-            oc1498_anm_add,
-            &OC1498_ANM_PREV_ADD,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_003150B0),
-            oc1498_anm_resolve,
-            &OC1498_ANM_PREV_RESOLVE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003DEDC0),
-            oc1498_anm_delbig,
-            &OC1498_ANM_PREV_DELBIG,
-        );
-    }
-
-    /// `FEModule_LoadAnimData` with the database and anim map pointers in RAM
-    /// and unwinds from the fakes.
-    #[test]
-    fn fe_module_load_anim_data_matches() {
-        check(
-            ee::s03::f_001a2b00__generated,
-            fe_module_load_anim_data_2,
-            300,
-            &|c, seed| {
-                oc1498_anm_hook();
-                machine(c, seed, 0x1a_2b00, 3);
-                c.pc = 0x001a_2b00;
-                c.bus.write32(OC1498_ANM_GATE, OC1498_MAGIC);
-                c.bus.write32(OC1498_ANM_GATE + 4, DATA + 0x6000);
-                c.bus.write32(GAME_GP + 0xd08, DATA + 0x6800);
-                c.bus.write32(GAME_GP + 0xd8c, DATA + 0x6900);
-                c.bus.write32(GAME_GP - 0x1730, DATA + 0x6a00);
-            },
-        );
-    }
-
-    /// `FEUICustom_v02` (0x001d_cca8) against the generated body.
-    #[test]
-    fn feui_custom_v02_001dcca8_matches() {
-        check(
-            ee::s04::f_001dcca8__generated,
-            feui_custom_v02_001dcca8,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x1dcca8, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
 }

@@ -202,9 +202,17 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    The next FE states chunk adds 178 entries (93 FE and 85 inspected helpers), including
    Rust-owned names, text, vectors, preview values and iterative group input traversal.
    It deletes 174 replaced old bodies and 39 dead production helpers; four bodies remain
-   conservatively rooted. All 523 scoped omitted-register pairs are closed. Credits
-   activation/render and UberTrick button-icon setup remain old until their private-vector
-   initialization can be established by bounded caller-chain fixtures.
+   conservatively rooted. Its historical 523-pair audit predates the call-continuation
+   scanner correction (#201): 26 of its 79 manual certificates remain unrequalified,
+   recorded in `docs/porting/fe-dropped-args.tsv` (incomplete proofs, not demonstrated bugs).
+   The bounded menu chunk adds 143 entries (93 FE and 50 inspected helpers; 425 cumulative
+   FE-crate entries), removing all 143 replaced old bodies and their dead helpers/fixtures.
+   Movie options, archive-mount results and stream/request status now have owned result APIs.
+   All 168 pairs attributed to its 143 installed boundaries are qualified; this is not a
+   closure claim for the broader 500-test suite. Its 76 assigned-but-uninstalled addresses
+   remain explicit in `docs/porting/fe-held.tsv`, including proof-dependent callers.
+   Credits activation/render, UberTrick button-icon setup and FE module rendering remain
+   old until their private vector/vertex initialization is established by bounded fixtures.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game

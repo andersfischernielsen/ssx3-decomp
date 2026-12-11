@@ -111,14 +111,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         av_player_get_current_subtitle,
         "AV_Player_GetCurrentSubtitle",
     ),
-    (
-        0x003a_e860,
-        av_player_is_audio_done,
-        "AV_Player_IsAudioDone",
-    ),
-    (0x003a_e888, av_player_set_rate, "AV_Player_SetRate"),
-    (0x003a_e938, av_player_pause, "AV_Player_Pause"),
-    (0x003a_e958, av_player_resume, "AV_Player_Resume"),
     (0x003a_e978, av_player_set_volume, "AV_Player_SetVolume"),
     (
         0x003a_ece0,
@@ -132,10 +124,8 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x003a_ed40, av_audio_init, "AV_Audio_Init"),
     (0x003a_ee30, av_audio_dtor, "AV_Audio_dtor"),
-    (0x003a_ee98, av_audio_set_pitch, "AV_Audio_SetPitch"),
     (0x003a_eef8, av_audio_start, "AV_Audio_Start"),
     (0x003a_ef48, av_audio_set_volume, "AV_Audio_SetVolume"),
-    (0x003a_efa8, av_audio_is_done, "AV_Audio_IsDone"),
     (0x003a_f020, av_free_subtitles, "AV_FreeSubtitles"),
     (
         0x003a_f258,
@@ -216,11 +206,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x003b_10d0,
         ps2_sony_codec_internal_pop_free_frame,
         "PS2_SONY_CODEC_INTERNAL_PopFreeFrame",
-    ),
-    (
-        0x003b_1140,
-        ps2_sony_codec_internal_release_frame,
-        "PS2_SONY_CODEC_INTERNAL_ReleaseFrame",
     ),
     (
         0x003b_11a0,
@@ -376,7 +361,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003a_de58, av_player_ctor_3, "AV_Player_ctor_3"),
     (0x003a_de90, av_player_ctor_4, "AV_Player_ctor_4"),
     (0x003a_dec8, av_player_init, "AV_Player_Init"),
-    (0x003a_e300, av_player_shutdown, "AV_Player_Shutdown"),
     (0x003a_e450, av_player_start, "AV_Player_Start"),
     (0x003a_e780, av_player_is_frame_due, "AV_Player_IsFrameDue"),
     (0x003a_e9a0, av_player_get_time_ms, "AV_Player_GetTimeMs"),
@@ -460,7 +444,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_ps2_chunk_resolve_v08_003adc48,
         "cPS2ChunkResolve_v08",
     ),
-    (0x003b_0680, rcmp_decoder_reset, "RCMP_DECODER_Reset"),
     (
         0x003b_06f8,
         rcmp_decoder_release_chunk,
@@ -528,11 +511,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::bankmonitor::callee::STREAM_FILE_RELEASE_CHUNK;
 
     pub(crate) use crate::game::wscript::wscriptman::callee::AV_PLAYER_INIT;
-
-    pub const SSX_AUDIO_SYSTEM_PAUSE: Callee = Callee {
-        addr: 0x0029_ce28,
-        f: ee::s08::f_0029ce28,
-    };
 
     pub const BANK_MONITOR_DELETE_INSTANCE: Callee = Callee {
         addr: 0x002a_d5f0,
@@ -1737,19 +1715,9 @@ pub(crate) const AV_PLAYER_SET_RATE: Callee = Callee {
     f: ee::s13::f_003ae888,
 };
 
-pub(crate) const AV_AUDIO_IS_DONE: Callee = Callee {
-    addr: 0x003a_efa8,
-    f: ee::s13::f_003aefa8,
-};
-
 pub(crate) const AV_AUDIO_SET_VOLUME: Callee = Callee {
     addr: 0x003a_ef48,
     f: ee::s13::f_003aef48,
-};
-
-pub(crate) const AV_AUDIO_SET_PITCH: Callee = Callee {
-    addr: 0x003a_ee98,
-    f: ee::s13::f_003aee98,
 };
 
 pub(crate) const AV_PLAYER_ON_CHUNK: Callee = Callee {
@@ -1762,8 +1730,6 @@ pub(crate) const AV_PLAYER_RELEASE_CHUNK: Callee = Callee {
     f: ee::s13::f_003aece0,
 };
 
-pub(crate) const EATIMER_GET_TICKS: u32 = 0x003e_4e98;
-
 pub(crate) const SND_LOCK: Callee = Callee {
     addr: 0x003b_58a0,
     f: ee::s13::f_003b58a0,
@@ -1772,11 +1738,6 @@ pub(crate) const SND_LOCK: Callee = Callee {
 pub(crate) const SND_UNLOCK: Callee = Callee {
     addr: 0x003b_58d8,
     f: ee::s13::f_003b58d8,
-};
-
-pub(crate) const SNDSTRM_SET_PITCH: Callee = Callee {
-    addr: 0x003b_7fb8,
-    f: ee::s13::f_003b7fb8,
 };
 
 pub(crate) const SNDSTRM_SET_PREBUFFER: Callee = Callee {
@@ -1974,118 +1935,6 @@ pub(crate) fn av_str_icmp_tail(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // AV player / audio wrappers.
-
-/// `bool AV_Player_IsAudioDone(AV_Player *this)` (0x3ae860): true when there
-/// is no audio object, else `AV_Audio_IsDone(this->audio(+0))`.
-pub fn av_player_is_audio_done(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = Addr(c.g[A0][0] as u32).lw(c);
-        let none = c.g[A0][0] == 0;
-        c.g[V0][0] = 1;
-        if !none {
-            c.cycles += 2;
-            AV_AUDIO_IS_DONE.call(c, 0x003a_e87c)?;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void AV_Player_SetRate(AV_Player *this, uint rate)` (0x3ae888): clamp the
-/// rate to 0x4000, apply it to the audio object's pitch, and update the
-/// stream's tick bookkeeping.
-pub fn av_player_set_rate(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = (c.g[A1][0] < 0x4001) as u64;
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = 0x4000;
-        c.g[A0][0] = Addr(c.g[S0][0] as u32).lw(c);
-        let no_audio = c.g[A0][0] == 0;
-        if c.g[V0][0] != 0 {
-            c.g[S1][0] = c.g[A1][0];
-        }
-        if !no_audio {
-            c.cycles += 2;
-            c.g[A1][0] = c.g[S1][0];
-            AV_AUDIO_SET_PITCH.call(c, 0x003a_e8b8)?;
-        }
-        c.cycles += 7;
-        let stream = Addr(c.g[S0][0] as u32).off(0x5c).lw(c);
-        c.g[S0][0] = stream;
-        call_ptr(c, EATIMER_GET_TICKS, 0x003a_e8c0)?;
-        c.g[A1][0] = c.g[V0][0];
-        c.g[A0][0] = Addr(stream as u32).off(0x10).lw(c);
-        c.g[V0][0] = 0x1000;
-        let not_default = c.g[A0][0] != c.g[V0][0];
-        c.g[V0][0] = Addr(stream as u32).lw(c);
-        if not_default {
-            c.cycles += 10;
-            c.g[V1][0] = Addr((stream as u32).wrapping_add(8)).ld(c);
-            c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_sub(c.g[V0][0] as u32));
-            let prod = abi::multu(c, c.g[A0][0] as u32, c.g[V0][0] as u32);
-            c.g[A2][0] = prod as u64;
-            c.g[V0][0] = c.hi[0];
-            c.g[A2][0] = (c.g[A2][0] << 32) >> 32;
-            c.g[V0][0] = c.g[V0][0] << 32;
-            c.g[V0][0] |= c.g[A2][0];
-            c.g[V0][0] >>= 12;
-        } else {
-            c.cycles += 5;
-            c.g[V1][0] = Addr((stream as u32).wrapping_add(8)).ld(c);
-            c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_sub(c.g[V0][0] as u32));
-            c.g[V0][0] = (c.g[V0][0] << 32) >> 32;
-        }
-        c.cycles += 10;
-        c.g[V1][0] = c.g[V1][0].wrapping_add(c.g[V0][0]);
-        Addr((c.g[S0][0] as u32).wrapping_add(8)).sd(c, c.g[V1][0]);
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x10), c.g[S1][0]);
-        c.g[V0][0] = 0;
-        c.sw(c.g[S0][0] as u32, c.g[A1][0]);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void AV_Player_Pause(AV_Player *this)` (0x3ae938): `AV_Player_SetRate(this, 0)`.
-pub fn av_player_pause(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = 0;
-        AV_PLAYER_SET_RATE.call(c, 0x003a_e948)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void AV_Player_Resume(AV_Player *this)` (0x3ae958): `AV_Player_SetRate(this, 0x1000)`.
-pub fn av_player_resume(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = 0x1000;
-        AV_PLAYER_SET_RATE.call(c, 0x003a_e968)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `int AV_Player_SetVolume(AV_Player *this, int volume)` (0x3ae978): 0 when
 /// there is no audio object, else `AV_Audio_SetVolume(this->audio(+0), volume)`.
@@ -2935,12 +2784,6 @@ pub(crate) const AV_SUBTITLE_SET_FRAME: Callee = Callee {
     f: ee::s13::f_003b03d0,
 };
 
-/// `void AV_Audio_dtor(AV_Audio *self, int flags)` (0x3aee30).
-pub(crate) const AV_AUDIO_DTOR: Callee = Callee {
-    addr: 0x003a_ee30,
-    f: ee::s13::f_003aee30,
-};
-
 /// `void *AV_Audio_Init(AV_Audio *self, int a1, int a2)` (0x3aed40).
 pub(crate) const AV_AUDIO_INIT: Callee = Callee {
     addr: 0x003a_ed40,
@@ -3031,18 +2874,6 @@ pub(crate) const RCMP_AV_MS_TIMER_UPDATE: Callee = Callee {
 pub(crate) const EA_TIMER_GET_TICK_RATE: Callee = Callee {
     addr: 0x003e_5008,
     f: ee::s14::f_003e5008,
-};
-
-/// `void StreamFile_Destroy(int handle)` (0x3e0a28).
-pub(crate) const STREAM_FILE_DESTROY: Callee = Callee {
-    addr: 0x003e_0a28,
-    f: ee::s14::f_003e0a28,
-};
-
-/// `int EAFile_GetSettings(void *stream)` (0x3de928).
-pub(crate) const EA_FILE_GET_SETTINGS: Callee = Callee {
-    addr: 0x003d_e928,
-    f: ee::s14::f_003de928,
 };
 
 /// `void *StreamFile_GetChunk(int stream)` (0x3e12e0).
@@ -3199,152 +3030,6 @@ pub fn av_create_subtitles(c: &mut Cpu) {
         frame.restore(c, 23, 0x30);
         frame.restore(c, 30, 0x20);
         frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void AV_Player_Shutdown(AV_Player *this, int flags)` (0x3ae300): tear
-/// down a player: release the decoder through its vtable, destroy the audio
-/// object, free the timer, destroy both stream handles, apply the pending
-/// chunk callbacks, and free the stream/timer slots. `flags & 1` frees the
-/// player itself through the heap free slot.
-pub fn av_player_shutdown(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S0, 0x50);
-        frame.save(c, S2, 0x30);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S1, 0x40);
-        frame.save_ra(c, 0x20);
-        c.g[A2][0] = Addr(r32(c, S0).wrapping_add(0x64)).lw(c);
-        let no_decoder = c.g[A2][0] == 0;
-        c.g[S2][0] = c.g[A1][0];
-        if !no_decoder {
-            c.cycles += 7;
-            c.g[V0][0] = Addr(r32(c, A2).wrapping_add(0x18)).lw(c);
-            c.g[A1][0] = 3;
-            c.g[A0][0] = Addr(r32(c, V0).wrapping_add(8)).lh(c);
-            c.g[V1][0] = Addr(r32(c, V0).wrapping_add(0xc)).lw(c);
-            let release = r32(c, V1);
-            c.g[RA][0] = sx(0x003a_e33c);
-            c.g[A0][0] = sx(r32(c, A2).wrapping_add(r32(c, A0)));
-            call_ptr(c, release, 0x003a_e33c)?;
-            c.sw(r32(c, S0).wrapping_add(0x64), 0);
-        }
-        c.cycles += 3;
-        c.g[A0][0] = Addr(r32(c, S0)).lw(c);
-        if c.g[A0][0] == 0 {
-            c.g[A0][0] = Addr(r32(c, S0).wrapping_add(0x5c)).lw(c);
-        } else {
-            c.cycles += 4;
-            c.g[RA][0] = sx(0x003a_e354);
-            c.g[A1][0] = 3;
-            AV_AUDIO_DTOR.call(c, 0x003a_e354)?;
-            c.sw(r32(c, S0), 0);
-            c.g[A0][0] = Addr(r32(c, S0).wrapping_add(0x5c)).lw(c);
-        }
-        c.cycles += 2;
-        let no_timer = c.g[A0][0] == 0;
-        c.g[V1][0] = 0x51_0000;
-        if !no_timer {
-            c.cycles += 4;
-            c.g[V0][0] = Addr(r32(c, V1).wrapping_sub(0x6bcc)).lw(c);
-            let free = r32(c, V0);
-            c.g[RA][0] = sx(0x003a_e370);
-            call_ptr(c, free, 0x003a_e370)?;
-            c.sw(r32(c, S0).wrapping_add(0x5c), 0);
-        }
-        c.cycles += 5;
-        c.g[RA][0] = sx(0x003a_e37c);
-        c.g[A0][0] = Addr(r32(c, S0).wrapping_add(0x30)).lw(c);
-        STREAM_FILE_DESTROY.call(c, 0x003a_e37c)?;
-        c.g[V0][0] = Addr(r32(c, S0).wrapping_add(0x14)).lw(c);
-        let one_handle = c.g[V0][0] == 0;
-        c.sw(r32(c, S0).wrapping_add(0x30), 0);
-        if !one_handle {
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x003a_e390);
-            c.g[A0][0] = Addr(r32(c, S0).wrapping_add(0x34)).lw(c);
-            STREAM_FILE_DESTROY.call(c, 0x003a_e390)?;
-            c.sw(r32(c, S0).wrapping_add(0x34), 0);
-        }
-        c.cycles += 3;
-        c.g[S1][0] = Addr(r32(c, S0).wrapping_add(0x20)).lw(c);
-        let no_extra = c.g[S1][0] == 0;
-        c.g[V0][0] = 0x20;
-        if !no_extra {
-            c.cycles += 7;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[RA][0] = sx(0x003a_e3ac);
-            c.sw(sp(c), c.g[V0][0]);
-            EA_FILE_GET_SETTINGS.call(c, 0x003a_e3ac)?;
-            c.g[V0][0] = Addr(sp(c).wrapping_add(8)).lw(c);
-            let apply = r32(c, V0);
-            c.g[RA][0] = sx(0x003a_e3b8);
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, apply, 0x003a_e3b8)?;
-            c.sw(r32(c, S0).wrapping_add(0x20), 0);
-        }
-        c.cycles += 3;
-        c.g[S1][0] = Addr(r32(c, S0).wrapping_add(0x28)).lw(c);
-        let no_extra2 = c.g[S1][0] == 0;
-        c.g[V0][0] = 0x20;
-        if !no_extra2 {
-            c.cycles += 7;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[RA][0] = sx(0x003a_e3d4);
-            c.sw(sp(c), c.g[V0][0]);
-            EA_FILE_GET_SETTINGS.call(c, 0x003a_e3d4)?;
-            c.g[V0][0] = Addr(sp(c).wrapping_add(8)).lw(c);
-            let apply = r32(c, V0);
-            c.g[RA][0] = sx(0x003a_e3e0);
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, apply, 0x003a_e3e0)?;
-            c.sw(r32(c, S0).wrapping_add(0x28), 0);
-        }
-        c.cycles += 3;
-        c.g[A0][0] = Addr(r32(c, S0).wrapping_add(4)).lw(c);
-        let no_free = c.g[A0][0] == 0;
-        c.g[V1][0] = 0x51_0000;
-        if !no_free {
-            c.cycles += 4;
-            c.g[V0][0] = Addr(r32(c, V1).wrapping_sub(0x6bcc)).lw(c);
-            let free = r32(c, V0);
-            c.g[RA][0] = sx(0x003a_e3fc);
-            call_ptr(c, free, 0x003a_e3fc)?;
-            c.sw(r32(c, S0).wrapping_add(4), 0);
-        }
-        c.cycles += 3;
-        c.g[A0][0] = Addr(r32(c, S0).wrapping_add(8)).lw(c);
-        let no_free2 = c.g[A0][0] == 0;
-        c.g[V1][0] = 0x51_0000;
-        if !no_free2 {
-            c.cycles += 4;
-            c.g[V0][0] = Addr(r32(c, V1).wrapping_sub(0x6bcc)).lw(c);
-            let free = r32(c, V0);
-            c.g[RA][0] = sx(0x003a_e418);
-            call_ptr(c, free, 0x003a_e418)?;
-            c.sw(r32(c, S0).wrapping_add(8), 0);
-        }
-        c.cycles += 3;
-        c.g[V0][0] = c.g[S2][0] & 1;
-        let keep = c.g[V0][0] == 0;
-        c.g[V1][0] = 0x51_0000;
-        if !keep {
-            c.cycles += 3;
-            c.g[V0][0] = Addr(r32(c, V1).wrapping_sub(0x6bcc)).lw(c);
-            let free = r32(c, V0);
-            c.g[RA][0] = sx(0x003a_e434);
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, free, 0x003a_e434)?;
-        }
-        c.cycles += 6;
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore_ra(c, 0x20);
         frame.close(c);
         Ok(())
     })
@@ -5774,42 +5459,6 @@ pub fn av_player_release_chunk_callback(c: &mut Cpu) {
     })
 }
 
-/// `int AV_Audio_SetPitch(AV_Audio *this, int pitch)` (0x3aee98): 0 when the
-/// stream id at +0xc is -1, else `SNDSTRM_SetPitch` under the sound lock.
-pub fn av_audio_set_pitch(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = u64::MAX;
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V1][0] = Addr(c.g[S0][0] as u32).off(0xc).lw(c);
-        let has_stream = c.g[V1][0] != c.g[V0][0];
-        c.g[S1][0] = c.g[A1][0];
-        if !has_stream {
-            c.cycles += 2;
-            c.g[V0][0] = 0;
-        } else {
-            c.cycles += 8;
-            SND_LOCK.call(c, 0x003a_eecc)?;
-            c.g[A0][0] = Addr(c.g[S0][0] as u32).off(0xc).lw(c);
-            c.g[A1][0] = c.g[S1][0];
-            SNDSTRM_SET_PITCH.call(c, 0x003a_eed8)?;
-            c.g[S0][0] = c.g[V0][0];
-            SND_UNLOCK.call(c, 0x003a_eee0)?;
-            c.g[V0][0] = c.g[S0][0];
-        }
-        c.cycles += 5;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `int AV_Audio_Start(AV_Audio *this)` (0x3aeef8): 0 when the prebuffer id
 /// at +0x10 is -1, else `SNDSTRM_SetPrebuffer(stream, 0)` under the lock.
 pub fn av_audio_start(c: &mut Cpu) {
@@ -6055,46 +5704,6 @@ pub fn av_player_get_current_subtitle(c: &mut Cpu) {
         frame.restore(c, S0, 0x10);
         c.cycles += 3;
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `int AV_Audio_IsDone(AV_Audio *this)` (0x3aefa8): under the sound lock, ask
-/// the stream for its status and current request; 0 while either is pending,
-/// else true when the finished count at `sp+8` is below 1.
-pub fn av_audio_is_done(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save_ra(c, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        SND_LOCK.call(c, 0x003a_efbc)?;
-        c.g[A0][0] = Addr(c.g[S0][0] as u32).off(0xc).lw(c);
-        c.g[A1][0] = sx(frame.at(c, 0x10));
-        SNDSTRM_GET_STATUS.call(c, 0x003a_efc8)?;
-        let mut early = (c.g[V0][0] as i64) < 0;
-        c.g[A0][0] = Addr(frame.at(c, 0x14)).lw(c);
-        if !early {
-            c.cycles += 4;
-            c.g[A1][0] = c.g[SP][0];
-            SNDSTRM_GET_REQUEST_STATUS.call(c, 0x003a_efd8)?;
-            early = (c.g[V0][0] as i64) < 0;
-        }
-        if early {
-            c.cycles += 3;
-            SND_UNLOCK.call(c, 0x003a_effc)?;
-            c.g[V0][0] = 0;
-        } else {
-            c.cycles += 5;
-            SND_UNLOCK.call(c, 0x003a_efe8)?;
-            c.g[V0][0] = Addr(frame.at(c, 8)).lw(c);
-            c.g[V0][0] = (c.g[V0][0] < 1) as u64;
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x30);
-        frame.restore_ra(c, 0x20);
         frame.close(c);
         Ok(())
     })
@@ -6900,43 +6509,6 @@ pub fn ps2_sony_codec_internal_v06(c: &mut Cpu) {
     c.cycles += 3;
     c.g[V0][0] = 0x0051_0000;
     c.lwc1(0, (c.g[V0][0] as u32).wrapping_sub(0x6af8));
-    abi::ret(c);
-}
-
-/// `PS2_SONY_CODEC_INTERNAL_ReleaseFrame` (0x003b1140): drop a reference to a
-/// frame; the last reference unlinks it from the frame ring and appends it
-/// to the codec's free list.
-pub fn ps2_sony_codec_internal_release_frame(c: &mut Cpu) {
-    c.cycles += 5;
-    let codec = abi::arg(c, 0);
-    let item = abi::arg(c, 1);
-    c.g[T0][0] = c.g[A1][0];
-    c.g[V0][0] = c.lw(p(item, 0x10));
-    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(1));
-    let still_used = (c.g[V0][0] as i64) > 0;
-    c.sw(p(item, 0x10), c.g[V0][0]);
-    if !still_used {
-        c.cycles += 16;
-        c.g[V1][0] = sx(item.wrapping_add(8));
-        c.g[A2][0] = c.lw(p(item, 8));
-        c.g[A1][0] = c.lw(p(r(c, V1), 4));
-        c.g[A3][0] = 0xb;
-        c.g[A0][0] = sx(codec.wrapping_add(0x20));
-        c.g[V0][0] = 0;
-        c.sw(r(c, A1), c.g[A2][0]);
-        if c.g[T0][0] != 0 {
-            c.g[V0][0] = c.g[V1][0];
-        }
-        c.sw(p(r(c, A2), 4), c.g[A1][0]);
-        c.sw(p(r(c, T0), 8), c.g[A3][0]);
-        c.sw(p(r(c, V1), 4), c.g[A3][0]);
-        c.g[A1][0] = c.lw(p(r(c, A0), 4));
-        c.sw(r(c, A1), c.g[V0][0]);
-        c.sw(p(r(c, A0), 4), c.g[V0][0]);
-        c.sw(r(c, V0), c.g[A0][0]);
-        c.sw(p(r(c, V0), 4), c.g[A1][0]);
-    }
-    c.cycles += 2;
     abi::ret(c);
 }
 
@@ -15281,27 +14853,6 @@ pub(crate) const RCMP_STATIC_INIT_DESTROY: Callee = Callee {
     f: ee::s13::f_003b0770,
 };
 
-/// `RCMP_DECODER_Reset` (0x3b0680): calls the method in slot `+0x34` of the
-/// object at `self + 0x14` (its `this` is `obj + vt[+0x30]`, a 16-bit
-/// offset), passing `a1` through.
-pub fn rcmp_decoder_reset(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A2][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x14));
-        c.g[V0][0] = c.lw(c.g[A2][0] as u32);
-        c.g[A0][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x30));
-        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x34));
-        let t = c.g[V1][0] as u32;
-        c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, t, 0x003b_06a0)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// `RCMP_DECODER_ReleaseChunk(self, blk)` (0x3b06f8): calls the function at
 /// `self + 0xc` with `a0 = self`, `a1 = *(self + 4)`, `a2 = blk`.
 pub fn rcmp_decoder_release_chunk(c: &mut Cpu) {
@@ -16019,54 +15570,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn av_player_rate_wrappers_match() {
-        for (gen, hand, salt) in [
-            (
-                ee::s13::f_003ae938 as fn(&mut Cpu),
-                av_player_pause as fn(&mut Cpu),
-                0xe938u64,
-            ),
-            (ee::s13::f_003ae958, av_player_resume, 0xe958),
-        ] {
-            check(gen, hand, SEEDS, &|c, seed| {
-                let mut r = machine(c, seed, salt, 0);
-                av_player(c, &mut r, seed % 2 == 0);
-            });
-        }
-    }
-
-    #[test]
-    fn av_player_set_rate_matches() {
-        check(
-            ee::s13::f_003ae888,
-            av_player_set_rate,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0xe888, 0);
-                av_player(c, &mut r, seed % 2 == 0);
-                c.g[A1][0] = if seed % 3 == 0 {
-                    0x4000
-                } else {
-                    r.next_u32() as u64
-                };
-            },
-        );
-    }
-
-    #[test]
-    fn av_player_is_audio_done_matches() {
-        check(
-            ee::s13::f_003ae860,
-            av_player_is_audio_done,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0xe860, 0);
-                av_player(c, &mut r, seed % 3 != 0);
-            },
-        );
-    }
-
-    #[test]
     fn av_player_set_volume_matches() {
         check(
             ee::s13::f_003ae978,
@@ -16090,37 +15593,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn av_audio_pitch_volume_match() {
-        for (gen, hand, field, salt) in [
-            (
-                ee::s13::f_003aee98 as fn(&mut Cpu),
-                av_audio_set_pitch as fn(&mut Cpu),
-                0xcu32,
-                0xee98u64,
-            ),
-            (ee::s13::f_003aef48, av_audio_set_volume, 0xc, 0xef48),
-        ] {
-            check(gen, hand, SEEDS, &|c, seed| {
-                let mut r = machine(c, seed, salt, 0);
-                av_audio(c, &mut r, field, seed % 3 == 0);
-                c.g[A1][0] = sx(r.next_u32());
-            });
-        }
-    }
-
-    #[test]
     fn av_audio_start_matches() {
         check(ee::s13::f_003aeef8, av_audio_start, SEEDS, &|c, seed| {
             let mut r = machine(c, seed, 0xeef8, 0);
             av_audio(c, &mut r, 0x10, seed % 3 == 0);
-        });
-    }
-
-    #[test]
-    fn av_audio_is_done_matches() {
-        check(ee::s13::f_003aefa8, av_audio_is_done, SEEDS, &|c, seed| {
-            let mut r = machine(c, seed, 0xefa8, 0);
-            av_audio(c, &mut r, 0xc, false);
         });
     }
 
@@ -16774,34 +16250,6 @@ pub(crate) mod tests {
             &|c, seed| {
                 let mut r = start(c, seed, 0xb0fa8);
                 c.bus.write32(0x0050_9508, r.edge_f32());
-            },
-        );
-    }
-
-    #[test]
-    fn ps2_sony_codec_internal_release_frame_matches() {
-        check(
-            ssx3_ee::s13::f_003b1140__generated,
-            ps2_sony_codec_internal_release_frame,
-            200,
-            &|c, seed| {
-                let mut r = start(c, seed, 0xb1140);
-                let codec = DATA + 0x400;
-                let item = DATA + 0x500;
-                c.g[A0][0] = codec as u64;
-                c.g[A1][0] = item as u64;
-                c.bus
-                    .write32(item + 0x10, if seed % 2 == 0 { 2 } else { 1 });
-                c.bus.write32(item + 8, DATA + 0x600);
-                c.bus.write32(item + 0xc, DATA + 0x640);
-                c.bus.write32(codec + 0x20, DATA + 0x680);
-                c.bus.write32(codec + 0x24, DATA + 0x700);
-                for i in 0..4 {
-                    c.bus.write32(DATA + 0x600 + 4 * i, r.next_u32());
-                    c.bus.write32(DATA + 0x640 + 4 * i, r.next_u32());
-                    c.bus.write32(DATA + 0x680 + 4 * i, r.next_u32());
-                    c.bus.write32(DATA + 0x700 + 4 * i, r.next_u32());
-                }
             },
         );
     }
@@ -20962,52 +20410,6 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn av_shutdown_setup(c: &mut Cpu, seed: u32) {
-        let mut r = av_test_base(c, seed, 0xae300);
-        let this = DATA + 0x1410;
-        let arm = seed % 4;
-        av_fill_words(c, &mut r, this, 0x1e);
-        let decoder = DATA + 0x1510;
-        let vtab = DATA + 0x1600;
-        av_fill_words(c, &mut r, decoder, 8);
-        av_fill_words(c, &mut r, vtab, 4);
-        c.bus.write32(vtab + 8, 0);
-        c.bus.write32(vtab + 0xc, FAKE);
-        c.bus.write32(decoder + 0x18, vtab);
-        let audio = DATA + 0x1700;
-        av_fill_words(c, &mut r, audio, 4);
-        c.bus.write32(audio + 4, 0);
-        c.pc = 0x003a_e300;
-        c.g[A0][0] = this as u64;
-        c.g[A1][0] = (arm >= 2) as u64;
-        c.bus
-            .write32(this + 0x64, if arm >= 2 { decoder } else { 0 });
-        c.bus.write32(this, if arm >= 2 { audio } else { 0 });
-        c.bus.write32(this + 0x5c, if arm >= 2 { 0x77 } else { 0 });
-        c.bus.write32(this + 0x30, 0);
-        c.bus.write32(this + 0x34, 0);
-        c.bus.write32(this + 0x14, if arm >= 1 { 0x99 } else { 0 });
-        c.bus.write32(this + 0x20, if arm >= 2 { FAKE } else { 0 });
-        c.bus.write32(this + 0x28, if arm >= 3 { FAKE } else { 0 });
-        c.bus.write32(this + 0x4, if arm >= 2 { 0x55 } else { 0 });
-        c.bus.write32(this + 0x8, if arm >= 3 { 0x66 } else { 0 });
-        // No stack setup needed: each GetSettings block stores 0x20 at
-        // sp first (so the length is always 32), and the settings copy
-        // zeroes sp+8, so the chunk callback always goes through the
-        // miss-hook fake at target 0.
-    }
-
-    #[test]
-    fn av_player_shutdown_matches() {
-        check_paths(
-            ee::s13::f_003ae300__generated,
-            av_player_shutdown,
-            32,
-            &[56, 75, 241, 345],
-            &av_shutdown_setup,
-        );
-    }
-
     pub(crate) fn av_start_setup(c: &mut Cpu, seed: u32) {
         let mut r = av_test_base(c, seed, 0xae450);
         avstream_install_isidle_fake();
@@ -23722,27 +23124,6 @@ pub(crate) mod tests {
             addr_of_mut!(ee::s13::OVERRIDE_003B58D8),
             oc1583_fake_unlock,
             &OC1583_PREV_UNLOCK,
-        );
-    }
-
-    /// `RCMP_DECODER_Reset`: the object's method (slot +0x34, `this` offset
-    /// from +0x30) is a logged fake; the unwind index covers the return path.
-    #[test]
-    fn rcmp_decoder_reset_matches() {
-        check(
-            ee::s13::f_003b0680__generated,
-            rcmp_decoder_reset,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x003b_0680, 1);
-                let this = fakes::ptr(&mut r);
-                let obj = fakes::ptr(&mut r);
-                let vt = fakes::vtable(c, &mut r, &[0x30]);
-                c.bus.write32(obj, vt);
-                c.bus.write32(this + 0x14, obj);
-                c.g[A0][0] = this as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-            },
         );
     }
 

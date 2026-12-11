@@ -302,11 +302,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "PS2GraphicsMan_DrawShadowEdgePass",
     ),
     (0x0038_89f0, ps2_graphics_man_v58, "PS2GraphicsMan_v58"),
-    (
-        0x0038_9098,
-        ps2_graphics_man_set_clear_color,
-        "PS2GraphicsMan_SetClearColor",
-    ),
     (0x0038_9558, vec3_add_to, "Vec3_AddTo"),
     (0x0038_9590, irradiance_add_scaled, "Irradiance_AddScaled"),
     (
@@ -590,11 +585,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0037_81a0, ps2_graphics_man_v79, "PS2GraphicsMan_v79"),
     (0x0037_8808, draw_glyphs, "DrawGlyphs"),
     (0x0037_9028, ps2_graphics_man_v81, "DrawGlyphsW"),
-    (
-        0x0037_9860,
-        ps2_graphics_man_draw_tri_strip,
-        "PS2GraphicsMan_DrawTriStrip",
-    ),
     (0x0037_9bd0, ps2_graphics_man_v72, "PS2GraphicsMan_v72"),
     (
         0x0037_a260,
@@ -860,16 +850,6 @@ pub(crate) mod callee {
         f: ee::s08::IniParser_SkipToEol,
     };
 
-    pub const BANK_MONITOR_INSTANCE_PAUSE: Callee = Callee {
-        addr: 0x002a_cac8,
-        f: ee::s08::BankMonitorInstance_Pause,
-    };
-
-    pub const SONG_INSTANCE_GET_STREAM_HANDLE: Callee = Callee {
-        addr: 0x002b_2488,
-        f: ee::s08::SongInstance_GetStreamHandle,
-    };
-
     pub const SONG_INSTANCE_GET_MS_TO_NEXT_BEAT: Callee = Callee {
         addr: 0x002b_2718,
         f: ee::s08::SongInstance_GetMsToNextBeat,
@@ -918,11 +898,6 @@ pub(crate) mod callee {
     pub const TEX_MAN_LOAD_TEXTURE: Callee = Callee {
         addr: 0x0036_7440,
         f: ee::s12::TexMan_LoadTexture,
-    };
-
-    pub const UI_LIST_PUSH_BACK_2: Callee = Callee {
-        addr: 0x0039_7910,
-        f: ee::s13::UIList_PushBack,
     };
 
     pub const CPS2_CHUNK_RESOLVE_DTOR_STUB: Callee = Callee {
@@ -984,10 +959,6 @@ pub(crate) mod callee {
     pub const LOBBY_OCCUPANT_POP: u32 = 0x002c_c460;
 
     pub const LOBBY_OCCUPANT_SELECT: u32 = 0x002c_c3b8;
-
-    pub const SNDSTRM_SET_PITCH: u32 = 0x003b_7fb8;
-
-    pub const PATH_SET_PAUSED: u32 = 0x003d_1038;
 
     pub const SCE_MC_SEEK: u32 = 0x0040_9f28;
 
@@ -6548,48 +6519,6 @@ pub fn path_arrow_ctor(c: &mut Cpu) {
     let ra = word(c, RA);
     c.g[V0][0] = c.g[A0][0];
     c.pc = ra;
-}
-
-/// `void PS2GraphicsMan_SetClearColor(PS2GraphicsMan* g, float* rgb)`
-/// (0x00389098): scale each channel by 255, truncate to an integer and pack
-/// them into the clear colour word (`+0x6ae0`).
-pub fn ps2_graphics_man_set_clear_color(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 32;
-        c.g[SP][0] = sx(sp(c).wrapping_sub(0x50));
-        c.sq(S0, sp(c).wrapping_add(0x30));
-        c.sq(S1, sp(c).wrapping_add(0x20));
-        c.sq(S2, sp(c).wrapping_add(0x10));
-        c.g[S1][0] = c.g[A1][0];
-        c.sd(sp(c), c.g[RA][0]);
-        c.g[S2][0] = c.g[A0][0];
-        c.swc1(20, sp(c).wrapping_add(0x40));
-        c.g[AT][0] = 0x437f_0000;
-        c.mtc1(1, 20);
-        c.lwc1(12, c.g[S1][0] as u32);
-        c.mul_s(12, 12, 20);
-        call_ptr(c, 0x0041_39f8, 0x0038_90cc)?; // __fixunssfsi
-        c.lwc1(12, (c.g[S1][0] as u32).wrapping_add(4));
-        c.g[S0][0] = c.g[V0][0];
-        c.mul_s(12, 12, 20);
-        call_ptr(c, 0x0041_39f8, 0x0038_90dc)?; // __fixunssfsi
-        c.lwc1(12, (c.g[S1][0] as u32).wrapping_add(8));
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 8);
-        c.g[S0][0] = c.g[S0][0] | c.g[V0][0];
-        c.mul_s(12, 12, 20);
-        call_ptr(c, 0x0041_39f8, 0x0038_90f0)?; // __fixunssfsi
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 16);
-        c.lq(S1, sp(c).wrapping_add(0x20));
-        c.g[S0][0] = c.g[S0][0] | c.g[V0][0];
-        c.g[RA][0] = c.ld(sp(c));
-        c.sw((c.g[S2][0] as u32).wrapping_add(0x6ae0), c.g[S0][0]);
-        c.lq(S0, sp(c).wrapping_add(0x30));
-        c.lq(S2, sp(c).wrapping_add(0x10));
-        c.lwc1(20, sp(c).wrapping_add(0x40));
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x50));
-        abi::ret(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -33038,363 +32967,6 @@ pub fn ps2_graphics_man_v95(c: &mut Cpu) {
     });
 }
 
-/// `void PS2GraphicsMan_DrawTriStrip(PS2GraphicsMan* self, int count, Vertex* verts)`
-/// (0x00379860, `PS2GraphicsMan_v71`): packs a triangle strip of `count`
-/// vertices into `SprStream` blocks of up to 72 vertices (renewing the block
-/// when it is full), closes the dma chain, and records the draw in the deferred
-/// draw ring. Ported from the generated body (labelled blocks kept).
-pub fn ps2_graphics_man_draw_tri_strip(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_3798b4: {
-            'b_3798ac: {
-                c.cycles += 16;
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0xb0));
-                c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x1290));
-                c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x90));
-                c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x70));
-                c.g[S1][0] = c.g[A2][0];
-                c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x60));
-                c.g[S3][0] = c.g[A1][0];
-                c.sq(16, (c.g[SP][0] as u32).wrapping_add(0xa0));
-                c.g[S4][0] = c.g[A0][0];
-                c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x80));
-                c.sq(21, (c.g[SP][0] as u32).wrapping_add(0x50));
-                c.sq(22, (c.g[SP][0] as u32).wrapping_add(0x40));
-                c.sq(23, (c.g[SP][0] as u32).wrapping_add(0x30));
-                c.sq(30, (c.g[SP][0] as u32).wrapping_add(0x20));
-                let t = c.g[V0][0] == 0u64;
-                c.sd((c.g[SP][0] as u32).wrapping_add(0x10), c.g[RA][0]);
-                if t {
-                    break 'b_3798ac;
-                } else {
-                    c.cycles += 3;
-                    c.g[V0][0] = 0x0;
-                    let t = true;
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x12b0));
-                    if t {
-                        break 'b_3798b4;
-                    } else {
-                        break 'b_3798ac;
-                    }
-                }
-            }
-            c.cycles += 2;
-            c.g[V0][0] = 0x0;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x12b8));
-            break 'b_3798b4;
-        }
-        'b_379900: {
-            c.cycles += 16;
-            c.g[S2][0] = sx((c.g[V0][0] as u32) >> 3);
-            c.g[A1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xe84));
-            c.g[V1][0] = 0xfffffffffffffc3f;
-            c.sw((c.g[GP][0] as u32).wrapping_add(0x1290), 0u64);
-            c.g[A2][0] = 0xffffffffc0000000;
-            c.g[V0][0] = c.lw(c.g[A1][0] as u32);
-            c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-            c.g[V0][0] = c.g[V0][0] | 0xc0;
-            c.sw(c.g[A1][0] as u32, c.g[V0][0]);
-            c.g[A0][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xe84));
-            c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0xc));
-            c.g[V0][0] = c.g[V0][0] & c.g[A2][0];
-            c.sw((c.g[A0][0] as u32).wrapping_add(0xc), c.g[V0][0]);
-            c.g[V1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0x6b90));
-            if c.g[V1][0] != 0u64 {
-                c.g[V0][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xe84));
-                break 'b_379900;
-            } else {
-                c.cycles += 3;
-                c.g[RA][0] = sx(0x003798fc);
-                c.g[A0][0] = c.g[S4][0];
-                Callee {
-                    addr: 0x0037d968,
-                    f: ee::s12::PS2GraphicsMan_UpdateViewMatrices,
-                }
-                .call(c, 0x003798fc)?;
-                c.g[V0][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xe84));
-                break 'b_379900;
-            }
-        }
-        'b_37991c: {
-            'b_379914: {
-                c.cycles += 3;
-                c.g[V1][0] = c.lh((c.g[V0][0] as u32).wrapping_add(0x10));
-                let t = (c.g[V1][0] as i64) < 0;
-                c.g[S0][0] = 0x5c;
-                if t {
-                    break 'b_379914;
-                } else {
-                    c.cycles += 2;
-                    let t = true;
-                    c.g[S6][0] = 0x412;
-                    if t {
-                        break 'b_37991c;
-                    } else {
-                        break 'b_379914;
-                    }
-                }
-            }
-            c.cycles += 2;
-            c.g[S0][0] = 0x4c;
-            c.g[S6][0] = 0x41f;
-            break 'b_37991c;
-        }
-        'b_379ab8: {
-            c.cycles += 14;
-            c.g[S5][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x1384));
-            c.g[A2][0] = 0xffffffffffffffff;
-            c.g[V0][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0x5a00));
-            c.g[A3][0] = 0u64;
-            c.g[A0][0] = c.g[S5][0];
-            c.g[A1][0] = c.g[V0][0];
-            c.g[RA][0] = sx(0x0037993c);
-            c.sw(c.g[SP][0] as u32, c.g[V0][0]);
-            Callee {
-                addr: 0x0038f460,
-                f: ee::s12::SprStream_BeginBlock,
-            }
-            .call(c, 0x0037993c)?;
-            c.g[V1][0] = c.lw((c.g[S5][0] as u32).wrapping_add(0x10));
-            c.g[T0][0] = c.g[V0][0];
-            c.g[V0][0] = ((c.g[S3][0] as i64) < 3i64) as u64;
-            c.g[A1][0] = sx((c.g[V1][0] as u32) << 4);
-            let t = c.g[V0][0] != 0u64;
-            c.g[T1][0] = sx((c.g[T0][0] as u32).wrapping_add(c.g[A1][0] as u32));
-            if t {
-                break 'b_379ab8;
-            } else {
-                c.cycles += 9;
-                c.g[A0][0] = c.g[S0][0] << 47;
-                c.g[V1][0] = 0x8000;
-                c.g[V1][0] = c.g[V1][0] << 31;
-                c.g[V0][0] = 0x14000000;
-                c.g[A0][0] = c.g[A0][0] | c.g[V1][0];
-                c.g[V0][0] = c.g[S2][0] | c.g[V0][0];
-                c.sd((c.g[SP][0] as u32).wrapping_add(0x8), c.g[A0][0]);
-                c.g[FP][0] = c.g[V0][0] << 32;
-                c.g[S7][0] = c.g[A1][0];
-                'l_379978: loop {
-                    'b_3799d4: {
-                        c.cycles += 11;
-                        c.g[V0][0] = ((c.g[S3][0] as i64) < 73i64) as u64;
-                        c.g[S2][0] = 0x48;
-                        if c.g[V0][0] != 0 {
-                            c.g[S2][0] = c.g[S3][0];
-                        }
-                        c.g[V1][0] = sx((c.g[S2][0] as u32) << 1);
-                        c.g[S0][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x5));
-                        c.g[V0][0] = sx((c.g[V0][0] as u32) << 4);
-                        c.g[V0][0] = sx((c.g[T0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                        c.g[V0][0] = (c.g[V0][0] < c.g[T1][0]) as u64;
-                        let t = c.g[V0][0] != 0u64;
-                        c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_sub(c.g[S2][0] as u32));
-                        if t {
-                            break 'b_3799d4;
-                        } else {
-                            c.cycles += 12;
-                            c.g[A1][0] = c.g[T0][0];
-                            c.g[A0][0] = c.g[S5][0];
-                            c.g[RA][0] = sx(0x003799b4);
-                            c.g[A2][0] = 0x4;
-                            Callee {
-                                addr: 0x0038f668,
-                                f: ee::s12::SprStream_EndBlockAligned,
-                            }
-                            .call(c, 0x003799b4)?;
-                            c.g[A0][0] = c.g[S5][0];
-                            c.g[A1][0] = c.g[V0][0];
-                            c.sw((c.g[S4][0] as u32).wrapping_add(0x5a00), c.g[V0][0]);
-                            c.g[A2][0] = 0xffffffffffffffff;
-                            c.g[RA][0] = sx(0x003799cc);
-                            c.g[A3][0] = 0u64;
-                            Callee {
-                                addr: 0x0038f460,
-                                f: ee::s12::SprStream_BeginBlock,
-                            }
-                            .call(c, 0x003799cc)?;
-                            c.g[T0][0] = c.g[V0][0];
-                            c.g[T1][0] = sx((c.g[T0][0] as u32).wrapping_add(c.g[S7][0] as u32));
-                            break 'b_3799d4;
-                        }
-                    }
-                    'b_379a90: {
-                        c.cycles += 37;
-                        c.g[A3][0] = 0x3;
-                        c.g[A1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x8));
-                        c.mult(0, 0, 18, 7);
-                        c.g[V1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x2));
-                        c.g[A0][0] = c.g[S2][0] | 0x8000;
-                        c.g[V1][0] = sx((c.g[V1][0] as u32) << 16);
-                        c.g[A2][0] = c.g[A0][0] | c.g[A1][0];
-                        c.sd((c.g[T0][0] as u32).wrapping_add(0x8), 0u64);
-                        c.g[A0][0] = 0x10000000;
-                        c.g[A1][0] = 0xc000;
-                        c.g[A1][0] = c.g[A1][0] << 46;
-                        c.g[V0][0] = c.lo[0];
-                        c.g[A3][0] = c.hi[0];
-                        c.g[V0][0] = c.g[V0][0] << 32;
-                        c.g[A3][0] = c.g[A3][0] << 32;
-                        c.g[V0][0] = c.g[V0][0] >> 32;
-                        c.g[A2][0] = c.g[A2][0] | c.g[A1][0];
-                        c.g[A3][0] = c.g[A3][0] | c.g[V0][0];
-                        c.sd((c.g[T0][0] as u32).wrapping_add(0x20), c.g[A2][0]);
-                        c.g[V0][0] = 0x6c000000;
-                        c.sd((c.g[T0][0] as u32).wrapping_add(0x30), c.g[A3][0]);
-                        c.g[V0][0] = c.g[V0][0] | 0x8000;
-                        c.sd((c.g[T0][0] as u32).wrapping_add(0x10), 0u64);
-                        c.g[V1][0] = c.g[V1][0] | c.g[V0][0];
-                        c.sd((c.g[T0][0] as u32).wrapping_add(0x28), c.g[S6][0]);
-                        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4));
-                        c.g[V1][0] = c.g[V1][0] << 32;
-                        c.g[V0][0] = c.g[V0][0] | c.g[A0][0];
-                        c.sd((c.g[T0][0] as u32).wrapping_add(0x18), c.g[V1][0]);
-                        c.sd(c.g[T0][0] as u32, c.g[V0][0]);
-                        c.sd((c.g[T0][0] as u32).wrapping_add(0x38), 0u64);
-                        c.g[A1][0] = sx((c.g[S3][0] as u32).wrapping_add(0x2));
-                        c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_add(0x40));
-                        c.g[A2][0] = sx((c.g[S2][0] as u32).wrapping_sub(0x1));
-                        c.g[A3][0] = 0xffffffffffffffff;
-                        let t = c.g[A2][0] == c.g[A3][0];
-                        c.g[A0][0] = c.g[T0][0];
-                        if t {
-                            break 'b_379a90;
-                        } else {
-                            'l_379a68: loop {
-                                c.cycles += 10;
-                                c.lq(2, c.g[S1][0] as u32);
-                                c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(0x1));
-                                c.sq(2, c.g[A0][0] as u32);
-                                c.lq(3, (c.g[S1][0] as u32).wrapping_add(0x10));
-                                c.sq(3, (c.g[A0][0] as u32).wrapping_add(0x10));
-                                c.lq(2, (c.g[S1][0] as u32).wrapping_add(0x20));
-                                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x30));
-                                c.sq(2, (c.g[A0][0] as u32).wrapping_add(0x20));
-                                let t = c.g[A2][0] != c.g[A3][0];
-                                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x30));
-                                if t {
-                                    if event_due(c) {
-                                        deliver_event_here(c, 0x00379a68);
-                                    }
-                                    continue 'l_379a68;
-                                } else {
-                                    break 'b_379a90;
-                                }
-                            }
-                        }
-                    }
-                    c.cycles += 10;
-                    c.g[V0][0] = 0x30;
-                    c.g[S3][0] = c.g[A1][0];
-                    c.mult(0, 3, 18, 2);
-                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_sub(0x60));
-                    c.g[V0][0] = ((c.g[S3][0] as i64) < 3i64) as u64;
-                    c.g[T0][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[T0][0] as u32));
-                    c.sd(c.g[T0][0] as u32, 0u64);
-                    c.sd((c.g[T0][0] as u32).wrapping_add(0x8), c.g[FP][0]);
-                    let t = c.g[V0][0] == 0u64;
-                    c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_add(0x10));
-                    if t {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x00379978);
-                        }
-                        continue 'l_379978;
-                    } else {
-                        break 'b_379ab8;
-                    }
-                }
-            }
-        }
-        'b_379b6c: {
-            c.cycles += 11;
-            c.g[A1][0] = c.g[T0][0];
-            c.g[A0][0] = c.g[S5][0];
-            c.g[RA][0] = sx(0x00379ac8);
-            c.g[A2][0] = 0x4;
-            Callee {
-                addr: 0x0038f668,
-                f: ee::s12::SprStream_EndBlockAligned,
-            }
-            .call(c, 0x00379ac8)?;
-            c.g[T1][0] = c.g[V0][0];
-            c.g[A3][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0x18f0));
-            c.sw((c.g[S4][0] as u32).wrapping_add(0x5a00), c.g[T1][0]);
-            c.g[V0][0] = c.lw(c.g[A3][0] as u32);
-            c.g[V0][0] = ((c.g[V0][0] as i64) < 2600i64) as u64;
-            let t = c.g[V0][0] == 0u64;
-            c.g[T0][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xe84));
-            if t {
-                break 'b_379b6c;
-            } else {
-                c.cycles += 34;
-                c.g[A1][0] = 0x60000;
-                c.g[A0][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x8));
-                c.g[A1][0] = c.g[A1][0] | 0x8000;
-                c.g[V1][0] = 0xffffffffffffffe0;
-                c.g[A1][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[A1][0] as u32));
-                c.g[A0][0] = c.g[A0][0] & c.g[V1][0];
-                c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x1cc4));
-                c.g[A2][0] = sx((c.g[A3][0] as u32).wrapping_add(0x80));
-                c.g[V1][0] = 0x30000000;
-                c.g[V0][0] = c.g[V0][0] & 0x1f;
-                c.g[A2][0] = c.g[A2][0] | c.g[V1][0];
-                c.g[A0][0] = c.g[A0][0] | c.g[V0][0];
-                c.sw((c.g[T0][0] as u32).wrapping_add(0x8), c.g[A0][0]);
-                c.g[V1][0] = c.lw(c.g[A3][0] as u32);
-                c.g[A0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x1cc0));
-                c.g[V0][0] = sx((c.g[V1][0] as u32) << 7);
-                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
-                c.sw(c.g[A3][0] as u32, c.g[V1][0]);
-                c.ldl(5, (c.g[T0][0] as u32).wrapping_add(0x7));
-                c.ldr(5, c.g[T0][0] as u32);
-                c.ldl(6, (c.g[T0][0] as u32).wrapping_add(0xf));
-                c.ldr(6, (c.g[T0][0] as u32).wrapping_add(0x8));
-                c.g[A3][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0x10));
-                c.sdl(5, (c.g[V0][0] as u32).wrapping_add(0x7));
-                c.sdr(5, c.g[V0][0] as u32);
-                c.sdl(6, (c.g[V0][0] as u32).wrapping_add(0xf));
-                c.sdr(6, (c.g[V0][0] as u32).wrapping_add(0x8));
-                c.sw((c.g[V0][0] as u32).wrapping_add(0x10), c.g[A3][0]);
-                c.g[A1][0] = c.lw(c.g[SP][0] as u32);
-                c.sw((c.g[V0][0] as u32).wrapping_add(0x18), c.g[T1][0]);
-                c.sw((c.g[V0][0] as u32).wrapping_add(0x14), c.g[A1][0]);
-                c.sh((c.g[V0][0] as u32).wrapping_add(0x1c), c.g[A0][0]);
-                c.sh((c.g[V0][0] as u32).wrapping_add(0x1e), 0u64);
-                break 'b_379b6c;
-            }
-        }
-        c.cycles += 25;
-        c.g[V1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0x5a00));
-        c.g[A1][0] = 0xfffffffffffffc3f;
-        c.g[A0][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xe84));
-        c.g[A2][0] = 0xffffffffc0000000;
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x10));
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0xa0));
-        c.sw((c.g[S4][0] as u32).wrapping_add(0x5a00), c.g[V1][0]);
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x90));
-        c.g[V0][0] = c.lw(c.g[A0][0] as u32);
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x80));
-        c.g[V0][0] = c.g[V0][0] & c.g[A1][0];
-        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x70));
-        c.sw(c.g[A0][0] as u32, c.g[V0][0]);
-        c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x50));
-        c.g[V1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(0xe84));
-        c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x60));
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc));
-        c.lq(22, (c.g[SP][0] as u32).wrapping_add(0x40));
-        c.g[V0][0] = c.g[V0][0] & c.g[A2][0];
-        c.lq(23, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(30, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.sw((c.g[V1][0] as u32).wrapping_add(0xc), c.g[V0][0]);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0xb0));
-        c.pc = t;
-        return Ok(());
-    });
-}
-
 /// `void PS2GraphicsMan_DrawSkinnedModelShadow(self, Model* model, base, float* colour)`
 /// (0x0037b548, `PS2GraphicsMan_v100`): sets the shadow draw state, then for
 /// every flagged bone writes a dma packet per track (header with the colour,
@@ -38676,7 +38248,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::dirtysock::tagsunk::tests::base_8 as base_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_12 as base_6;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base_5;
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_4 as be_library_2;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::env;
@@ -40668,28 +40239,6 @@ pub(crate) mod tests {
                     w(c, GAME_GP.wrapping_add(off), 0x11_0000 + i as u32);
                 }
                 c.g[A0][0] = (DATA + 0x1000) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn ps2_graphics_man_set_clear_color_matches() {
-        check(
-            ee::s12::f_00389098__generated,
-            ps2_graphics_man_set_clear_color,
-            80,
-            &|c, seed| {
-                let mut r = base_5(c, seed, 0x3890, 2);
-                for k in 0..3 {
-                    let v = match seed % 4 {
-                        0 => r.edge_f32(),
-                        1 => ((seed % 2) as f32).to_bits(),
-                        _ => r.f32(1.5),
-                    };
-                    w(c, DATA + 0x200 + 4 * k, v);
-                }
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 0x200);
             },
         );
     }
@@ -48417,9 +47966,6 @@ pub(crate) mod tests {
     /// Scratchpad bone matrices (64 bytes each).
     pub(crate) const OC1480_SCR: u32 = DATA + 0x3_0000;
 
-    /// Vertex data of the tri strip.
-    pub(crate) const OC1480_VERTS: u32 = DATA + 0x6_0000;
-
     /// The deferred draw ring (`ring + 0x69cc0` holds the key words).
     pub(crate) const OC1480_RING: u32 = DATA + 0x8_0000;
 
@@ -48498,60 +48044,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------ tri strip
-
-    /// A strip of 0..=200 vertices into blocks of several capacities (so the
-    /// block is renewed in the loop), with the view matrices stale or not, the
-    /// flag that picks the dma size, either render-state mode, a full ring and
-    /// unwinding callees.
-    pub(crate) fn oc1480_tri_strip_setup(c: &mut Cpu, seed: u32) {
-        let mut r = oc1480_env(c, seed, 0x0037_9860, 12);
-        let gp = GAME_GP;
-        c.bus.write32(gp + 0x1290, r.next_u32() % 2);
-        c.bus.write32(gp + 0x1384, OC1480_STREAM);
-        let caps = [0x10u32, 0x40, 0xe0, 0x1000];
-        c.bus
-            .write32(OC1480_STREAM + 0x10, caps[((seed / 12) % 4) as usize]);
-        c.bus.write32(OC1480_SELF + 0xe84, OC1480_RS);
-        c.bus.write32(OC1480_SELF + 0x6b90, r.next_u32() % 2);
-        c.bus
-            .write32(OC1480_SELF + 0x5a00, OC1480_PKT + (r.next_u32() & 0xff0));
-        c.bus.write32(OC1480_SELF + 0x18f0, OC1480_RING);
-        for i in 0..8 {
-            c.bus.write32(OC1480_RS + 4 * i, r.next_u32());
-        }
-        let low = if r.next_u32() % 2 == 0 {
-            0x8000
-        } else {
-            0x1234
-        };
-        c.bus
-            .write32(OC1480_RS + 0x10, (r.next_u32() & 0xffff_0000) | low);
-        fill(c, &mut r, OC1480_VERTS, 0x1000);
-        oc1480_ring(c, &mut r, seed);
-        let counts = [0u32, 1, 2, 3, 4, 10, 72, 73, 100, 145, 150, 200];
-        c.g[A0][0] = OC1480_SELF as u64;
-        c.g[A1][0] = counts[(seed % 12) as usize] as u64;
-        c.g[A2][0] = OC1480_VERTS as u64;
-    }
-
-    /// `PS2GraphicsMan_DrawTriStrip` matches the generated body.
-    #[test]
-    fn ps2_graphics_man_draw_tri_strip_matches() {
-        oc1480_install();
-        check_reaching(
-            ee::s12::f_00379860__generated,
-            ps2_graphics_man_draw_tri_strip,
-            400,
-            &[
-                0x0037_98fc,
-                0x0037_993c,
-                0x0037_99b4,
-                0x0037_99cc,
-                0x0037_9ac8,
-            ],
-            &oc1480_tri_strip_setup,
-        );
-    }
 
     // ------------------------------------------------------- skinned shadow
 

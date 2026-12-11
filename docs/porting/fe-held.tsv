@@ -1,0 +1,77 @@
+entry	name	unit	blocker
+0014de28	BE_ResetPlayerProfile	menu_network_support	00149a88.a3
+00181148	cFEStateCharSelect_Init	festatecharselect	00176da8.a2/a3
+00181238	cFEStateCharSelect_Shutdown	festatecharselect	0014dd58.a3;0039e4a0.a1/a3
+001812a8	cFEStateCharSelect_TransitionIn	festatecharselect	0014dd58.a3
+00181308	cFEStateCharSelect_OnActivate	festatecharselect	0039e4c0.a2/a3
+00181420	cFEStateCharSelect_Update	festatecharselect	Native-only 00181ef0.a3 proof invalidated by holding its owner
+00181620	cFEStateCharSelect_OnWidgetCreated	festatecharselect	0014dd58.a3
+001817e8	cFEStateCharSelect_OnWidgetAction	festatecharselect	0014dd58.a3
+00181bd0	cFEStateCharSelect_UpdateAttributeBars	festatecharselect	003a0b38.a2/a3
+00181ef0	cFEStateCharSelect_UpdateRiderPreview	festatecharselect	0019f2d0.a3 through both transform wrappers
+00182690	cFEStateCheatCharSelect_OnWidgetAction	festatecharselect	0014dd58.a3
+001849b0	cFEStateUberTrick_Init	festatestore	00176da8.a2/a3
+00184b70	cFEStateUberTrick_Shutdown	festatestore	0039e4a0.a1/a3
+00184be0	cFEStateUberTrick_OnActivate	festatestore	0039e4c0.a2/a3
+00184c60	cFEStateUberTrick_Update	festatestore	0019f2d0.a3
+00184f40	cFEStateUberTrick_OnChildEvent	festatestore	0014dd58.a3
+00185268	cFEStateUberTrick_OnWidgetAction	festatestore	0014dd58.a3
+00187d38	cFEStateOptions_ApplyCheatCode	festatelegal	0014d908.a3 remains unresolved; unsupported implementation and normalization removed
+00194778	cFEStateTitle_Init	ovstates	0028f140.a3
+00194aa8	cFEStateMainMenu_Init	ovstates	Destroy continuations 00255898.a2/a3;00256c50.a2/a3;0025b688.a1/a2/a3;00261008.a1/a2/a3;00266cd8.a2/a3
+00194ea8	cFEStateMainMenu_OnWidgetAction	ovstates	001a86e8.a1/a3
+00195328	cFEStateMainMenu_OnChildEvent	ovstates	Native-only 00194ea8.a3 proof invalidated by holding its owner
+00196f98	cFEStateRequestLine_OnWidgetCreated	messagecenter	00198af0.a3
+00197500	cFEStateRequestLine_OnWidgetAction	messagecenter	0014dd58.a3
+001979d8	cFEStateRequestLine_OnChildEvent	messagecenter	Native-only 001981f8.a3/001988d8.a2 proofs invalidated by holding their owners
+001981f8	cFEStateRequestLine_UpdateHelpText	messagecenter	0014dd58.a3
+001986d0	cFEStateRequestLine_ShowSongInfo	messagecenter	00198af0.a3
+001988d8	cFEStateRequestLine_BuySong	messagecenter	0014dd58.a3
+00198af0	FE_FormatMoney	messagecenter	0014dd58.a3
+0019cf40	BoltFile_CacheShutdown	menu_input_async_support	Pending outgoing-lane audit; no production registration
+0019eba0	FEModule_RiderPreviewUnload	menu_preview_support	Incoming a2/a3 contract unresolved; old implementation retained
+0019f138	FEModule_RiderPreviewUpdate	menu_preview_support	Incoming a2/a3 contract unresolved; old implementation retained
+001a1d50	FEModule_dtor	fereal	001957d0.a2/a3
+001a1dc0	FEModule_Enter	fereal	0014de28.a3;0014de68.a3;held LoadStartState
+001a2128	FEModule_TryExit	fereal	00253418.a2/a3
+001a2190	FEModule_Unload	fereal	001a04c8.a3 -> 0019eba0;0019cf40.a3;held UnloadAnimData
+001a2208	FEModule_Render	fereal	Private vertices have uninitialized STQ.x/y/w observed by draw/capture/VU consumers; no invented defaults
+001a27a0	ssx_BootMoviesUpdate	fereal	UI/preview/async/network/lobby update continuation arguments remain unresolved
+001a2bc0	FEModule_UnloadAnimData	fereal	00311110.a1
+001a2c40	FEModule_v08	fereal	00255cc8.a2/a3;0014de28.a3
+001a39f0	FEAsyncManager_Update	menu_input_async_support	Pending outgoing-lane audit; no production registration
+001e3408	MessageCenter_GetUnreadCount	menu_input_async_support	Pending outgoing-lane audit; no production registration
+001f3790	cFEStateLodge_Init	festatelodge	0014dd58.a3;0028f140.a3
+001f3840	cFEStateLodge_OnWidgetCreated	festatelodge	0014dd58.a3
+001f3a38	cFEStateLodge_OnWidgetAction	festatelodge	0014dd58.a3
+001f3cf0	cFEStateLodge_OnChildEvent	festatelodge	Native-only 001f3a38.a3 proof invalidated by holding its owner
+001f4050	cFEStateLodgeRiderDetail_Init	festatelodge	0014dd58.a3
+001f4108	cFEStateLodgeRiderDetail_OnChildEvent	festatelodge	0014dd58.a3
+001f4218	cFEStateLodgeRiderDetail_OnWidgetCreated	festatelodge	00146e98.a2/a3
+001f4400	cFEStateLodgeRiderDetail_OnWidgetAction	festatelodge	0014dd58.a3
+001f4728	cFEStateBuyAttrib_ctor	festatelodge	0014dd58.a3
+001f8168	OVScreenPauseFreeride_Init	ovtemplatepausemenu	00289b70.a2/a3
+001f85c0	OVScreenPauseFreeride_OnActivate	ovtemplatepausemenu	0039e4c0.a2/a3
+001f8728	OVScreenPauseFreeride_Update	ovtemplatepausemenu	001e3408.a3;0020d190.a3;0020e900.a3
+001f88e8	OVScreenPauseFreeride_Shutdown	ovtemplatepausemenu	0020a430.a3
+001f8948	OVScreenPauseFreeride_OnWidgetAction	ovtemplatepausemenu	0020d190.a3
+0020a430	cOVStateOverlay_Shutdown	menu_ui_support	ForceOn/ClosePDA continuation remains unresolved
+0020d190	OVScreenPDATemplate_Close	menu_lifetime_control_support	Pending outgoing-lane audit; no production registration
+0020e900	cOVStateOverlay_Update	menu_lifetime_control_support	Pending outgoing-lane audit; no production registration
+00255898	cCommSystem_Destroy	menu_lifetime_control_support	Pending descendant 002559b0 consumption/kill proof
+00255cc8	cCommSystem_CloseChannel	menu_network_support	002566e8.a2/a3
+00256c50	cGameComm_Destroy	menu_network_support	00256ee0.a2/a3
+0025ac50	LobbyMan_Update	menu_network_support	Multiple unresolved disconnect/destructor/network/string continuation arguments; retained as one bounded held caller
+0025b688	LobbyMan_Destroy	menu_network_support	00256c50.a2/a3;00259628.a2/a3;0025b800.a3
+00261008	BuddyMan_Destroy	menu_lifetime_control_support	Pending 00261058/00261070/00261408/002689b8 descendant proof
+00263828	Net_UpdateConnect	menu_network_support	002636f0.a3
+00263cf0	Net_UpdateGameSetup	menu_network_support	0014ebf8.a3;00255d50.a2/a3;00256c50.a2/a3;0025b800.a3;00263ba8.a2/a3;00264098.a2/a3;002642b8.a1/a2/a3
+00266cd8	cVoipMan_Destroy	menu_lifetime_control_support	Pending descendant 00266d10 consumption/kill proof
+00289bb8	SSXAudioSystem_ResumeGameAudio	ovtemplatepausemenu	0029ce70.a1/a2/a3;002b11b0.a2/a3
+0028a728	SndLoadQueue_CancelBank	menu_audio_lifetime_support	Unchanged old/open frontier; no native implementation installed
+002b2418	SongInstance_FadeOut	menu_audio_lifetime_support	003b58a0.a1/a2/a3;003b58d8.a2/a3
+002f1a08	AttachedEmitterFX_Update	menu_preview_fx_support	Old/open frontier; caller's real third argument must remain forwarded
+0037c808	PS2GraphicsMan_SnapshotTextureTable	menu_preview_support	003e6574.a3
+0039b960	UIMenu_SetSelection	menu_ui_support	Outgoing 00397870.a2/a3 and 0039ad38.a3 unresolved; incoming a3 independently proved unused in old and native bodies
+0039ecb0	UIStateStack_UpdateLoop	menu_ui_dispatch_support	Unresolved state-manager callback continuations
+003a4888	UIList_dtor	menu_ui_support	00397948.a1/a3

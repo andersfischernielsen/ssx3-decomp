@@ -63,7 +63,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ui_state_mgr_get_active_state,
         "UIStateMgr_GetActiveState",
     ),
-    (0x0039_8038, ui_engine_update, "UIEngine_Update"),
     (0x0039_7df8, ui_engine_render, "UIEngine_Render"),
     (0x0011_7048, c_hudfx_show, "cHUDFX_Show"),
     (
@@ -476,10 +475,7 @@ mod callee {
         addr: 0x0039_ecb0,
         f: ee::s13::UIStateMgr_ProcessStates,
     };
-    pub const UI_STATE_MGR_UPDATE: Callee = Callee {
-        addr: 0x0039_f100,
-        f: ee::s13::UIStateMgr_Update,
-    };
+
     pub const UI_STATE_MGR_RENDER: Callee = Callee {
         addr: 0x0039_ebe0,
         f: ee::s13::UIStateMgr_Render,
@@ -1166,32 +1162,6 @@ pub mod ui_renderer {
     pub const SET_VIEW: u32 = 0x110;
     pub const END_2D: u32 = 0xb0;
     pub const FLUSH_UI: u32 = 0x100;
-}
-
-/// `UIEngine_Update(engine)` (0x398038): polls the UI input (input object
-/// slot 46), then runs the state manager. 16 cycles plus the callees.
-pub fn ui_engine_update(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let input = lw(c, at(c, S0, ui_engine::INPUT));
-        c.g[A1][0] = input;
-        let vt = lw(c, (input as u32).wrapping_add(8));
-        c.g[V0][0] = vt;
-        let m = VSlot::read(c, vt, ui_engine::INPUT_POLL);
-        c.g[V1][0] = m.func;
-        c.g[A0][0] = m.this(input);
-        call_ptr(c, m.func as u32, 0x0039_8060)?;
-        set_word(c, A0, at(c, S0, ui_engine::STATE_MGR));
-        UI_STATE_MGR_UPDATE.call(c, 0x0039_8068)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// The renderer `gp-0x854` (`lw`).
@@ -2769,20 +2739,6 @@ mod tests {
             outcomes[0] > 0 && outcomes[1] > 0,
             "ProcessStates results {outcomes:?}"
         );
-    }
-
-    #[test]
-    fn ui_engine_update() {
-        let (generated, hand) = (ssx3_ee::s13::f_00398038__generated, super::ui_engine_update);
-        covered(generated, hand, SEEDS, &|c, seed| {
-            let mut r = update_setup(c, seed, 0x90, 6);
-            // engine + 0x18 is the manager; the input object uses VT too.
-            let engine = MGR - 0x18;
-            c.bus.write32(engine + 0xc, DATA + 0x1_0000);
-            c.bus
-                .write32(DATA + 0x1_0008, VT + (r.next_u32() % 4) * 8 - 0x170 + 0x80);
-            c.g[A0][0] = engine as u64;
-        });
     }
 
     /// The renderer at DATA+0x1_8000 (vptr VT-relative), its render-state

@@ -13,9 +13,7 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::fe::feasyncfile::gp as gp_3;
 pub(crate) use crate::game::fe::festatetrophyroom::r;
-pub(crate) use crate::game::fe::ovstates::at as at_2;
-pub(crate) use crate::game::fe::ovstates::close;
-pub(crate) use crate::game::fe::ovstates::open;
+
 pub(crate) use crate::game::render::particle::this_with_delta;
 pub(crate) use crate::game::render::particle::PT_CTX;
 pub(crate) use crate::game::render::particle::PT_RS_TOP;
@@ -85,11 +83,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x002e_a8b8,
         c_cut_scene_transition_man_set_paused,
         "cCutSceneTransitionMan_SetPaused",
-    ),
-    (
-        0x002e_aa28,
-        ccutscene_transition_man_save_viewport,
-        "cCutSceneTransitionMan_SaveViewport",
     ),
     (
         0x002e_adc0,
@@ -1533,68 +1526,6 @@ pub fn transition_effect_draw_fade(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Board trail FX.
-
-/// `void cCutSceneTransitionMan_SaveViewport(cCutSceneTransitionMan* self)`
-/// (0x2eaa28): snapshot the current viewport (16-byte quad + word at_2 +0x10)
-/// and the fade constants into +0x20.., choosing the "snap" variant when the
-/// saved mode is 2.
-pub fn ccutscene_transition_man_save_viewport(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 27;
-        open(c, 0x20);
-        c.g[A1][0] = Addr(c.g[GP][0] as u32).off(0x2a90).lw(c);
-        c.sq(16, at_2(c.g[SP][0] as u32, 0x10));
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        let this = c.g[A0][0];
-        c.g[S0][0] = this;
-        c.g[V1][0] = Addr(c.g[A1][0] as u32).off(0x10d8).lw(c);
-        c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0x150).lh(c);
-        c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x154).lw(c);
-        let target = c.g[V0][0] as u32;
-        c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, target, 0x002e_aa50)?;
-        c.ldl(4, at_2(c.g[V0][0] as u32, 7));
-        c.ldr(4, c.g[V0][0] as u32);
-        c.ldl(5, at_2(c.g[V0][0] as u32, 0xf));
-        c.ldr(5, at_2(c.g[V0][0] as u32, 8));
-        c.g[A2][0] = Addr(c.g[V0][0] as u32).off(0x10).lw(c);
-        c.sdl(4, at_2(c.g[S0][0] as u32, 0x27));
-        c.sdr(4, at_2(c.g[S0][0] as u32, 0x20));
-        c.sdl(5, at_2(c.g[S0][0] as u32, 0x2f));
-        c.sdr(5, at_2(c.g[S0][0] as u32, 0x28));
-        Addr(c.g[S0][0] as u32).off(0x30).sw(c, c.g[A2][0]);
-        c.g[V1][0] = 2;
-        c.g[AT][0] = 0x3f40_0000;
-        c.mtc1(1, 1);
-        c.g[V0][0] = Addr(c.g[S0][0] as u32).off(0x20).lw(c);
-        c.lwc1(2, (c.g[GP][0] as u32).wrapping_sub(0x39a8));
-        if c.g[V0][0] != c.g[V1][0] {
-            c.g[V0][0] = 1;
-            c.cycles += 7;
-            c.g[AT][0] = 0x3e00_0000;
-            c.mtc1(1, 0);
-            c.swc1(2, at_2(c.g[S0][0] as u32, 0x44));
-            Addr(c.g[S0][0] as u32).off(0x34).sw(c, c.g[V0][0]);
-            c.swc1(0, at_2(c.g[S0][0] as u32, 0x38));
-            c.swc1(1, at_2(c.g[S0][0] as u32, 0x40));
-            c.swc1(1, at_2(c.g[S0][0] as u32, 0x3c));
-        } else {
-            c.cycles += 8;
-            c.g[AT][0] = 0x3f80_0000;
-            c.mtc1(1, 0);
-            c.swc1(2, at_2(c.g[S0][0] as u32, 0x44));
-            Addr(c.g[S0][0] as u32).off(0x34).sw(c, c.g[V0][0]);
-            c.swc1(0, at_2(c.g[S0][0] as u32, 0x3c));
-            c.swc1(1, at_2(c.g[S0][0] as u32, 0x40));
-            Addr(c.g[S0][0] as u32).off(0x38).sw(c, 0);
-        }
-        c.cycles += 4;
-        c.lq(16, at_2(c.g[SP][0] as u32, 0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        close(c, 0x20);
-        Ok(())
-    })
-}
 
 /// `cCutSceneTransitionMan_StartIn(this, dur)` (0x2ea6b8): fade a cut-scene
 /// transition in — save the viewport for the first stage and rescale the
@@ -6239,34 +6170,6 @@ pub(crate) mod tests {
                 }
                 c.g[A0][0] = this as u64;
                 c.f[12] = r.edge_f32();
-            },
-        );
-    }
-
-    #[test]
-    fn ccutscene_transition_man_save_viewport_matches() {
-        check(
-            ee::s09::f_002eaa28__generated,
-            ccutscene_transition_man_save_viewport,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2e_aa28, 1);
-                let this = DATA;
-                c.g[A0][0] = sx(this);
-                let world = DATA + 0x3000;
-                let vt = DATA + 0x3400;
-                c.bus.write32(GAME_GP + 0x2a90, world);
-                c.bus.write32(world + 0x10d8, vt);
-                c.bus.write16(vt + 0x150, 0);
-                c.bus.write32(vt + 0x154, FAKE);
-                for i in 0..8u32 {
-                    c.bus.write32(this + 0x20 + i * 4, r.next_u32());
-                }
-                c.bus.write32(
-                    this + 0x20,
-                    if seed % 3 == 0 { 2 } else { r.next_u32() % 3 },
-                );
-                c.bus.write32(GAME_GP.wrapping_sub(0x39a8), r.edge_f32());
             },
         );
     }

@@ -609,24 +609,9 @@ pub(crate) mod callee {
         f: ee::s08::StreamBuffer_SetFile,
     };
 
-    pub const STREAM_BUFFER_STOP: Callee = Callee {
-        addr: 0x002a_a408,
-        f: ee::s08::StreamBuffer_Stop,
-    };
-
-    pub const SPEECH_INSTANCE_STOP_STREAM: Callee = Callee {
-        addr: 0x002b_0320,
-        f: ee::s08::SpeechInstance_StopStream,
-    };
-
     pub const SONG_GET_STREAM_STATUS: Callee = Callee {
         addr: 0x002b_2578,
         f: ee::s08::SongInstance_GetStreamStatus,
-    };
-
-    pub const SONG_FADE_OUT: Callee = Callee {
-        addr: 0x002b_2418,
-        f: ee::s08::SongInstance_FadeOut,
     };
 
     /// `SNDSTRM_GetRequestStatus` (0x3b7c40, another shard).

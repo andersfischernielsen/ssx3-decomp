@@ -264,7 +264,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         bolt_file_index_manager_find_node,
         "BoltFileIndexManager_FindNode",
     ),
-    (0x0019_d250, bolt_file_cache_update, "BoltFile_CacheUpdate"),
     (0x0019_d4b8, bolt_file_free_slot, "BoltFile_FreeSlot"),
     (0x0019_d000, bolt_file_unpack_slot, "BoltFile_UnpackSlot"),
     (
@@ -277,7 +276,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         bolt_file_ensure_budget,
         "BoltFile_EnsureBudget",
     ),
-    (0x0019_d8b8, bolt_file_load_slot, "BoltFile_LoadSlot"),
     (0x0019_da10, bolt_file_acquire, "BoltFile_Acquire"),
     (0x0019_dc20, bolt_file_release, "BoltFile_Release"),
     (
@@ -4049,15 +4047,13 @@ pub(crate) fn bolt_index_append_node(c: &mut Cpu) -> crate::call::Flow {
 
 /// The bolt file cache: 10 tables of 256 slots (0x120 bytes each, a table
 /// every 0x12000 bytes); `+0xb4004` the number of pending loads.
+#[cfg(test)]
 pub(crate) const BOLT_CACHE_TABLES: u32 = 10;
 
 #[cfg(test)]
 pub(crate) const BOLT_CACHE_TABLE_SIZE: u32 = 0x12000;
 
 pub(crate) const BOLT_CACHE_SLOT_SIZE: u32 = 0x120;
-
-#[cfg(test)]
-pub(crate) const BOLT_CACHE_PENDING: u32 = 0xb_4004;
 
 /// Slot fields: state (2 = loading, 3 = queued), the async file handle,
 /// the pending flag and the keep timer.
@@ -4068,171 +4064,6 @@ pub(crate) const BOLT_SLOT_HANDLE: u32 = 0x108;
 pub(crate) const BOLT_SLOT_PENDING: u32 = 0x10c;
 
 pub(crate) const BOLT_SLOT_TIMER: u32 = 0x114;
-
-pub(crate) const BOLT_UNPACK_SLOT: Callee = Callee {
-    addr: 0x0019_d000,
-    f: ee::s03::BoltFile_UnpackSlot,
-};
-
-pub(crate) const BOLT_START_NEXT_QUEUED: Callee = Callee {
-    addr: 0x0019_d140,
-    f: ee::s03::BoltFile_StartNextQueued,
-};
-
-pub(crate) const BOLT_LOAD_SLOT: Callee = Callee {
-    addr: 0x0019_d8b8,
-    f: ee::s03::BoltFile_LoadSlot,
-};
-
-/// `void BoltFile_CacheUpdate(BoltFileCache* self)` (0x19d250): poll every
-/// slot of every table: a pending load whose async read finished
-/// (`AsyncFile_IsDone == 1`) is released and unpacked, its state becomes 1
-/// (or 0 without a keep timer) and, when it was the last pending load, the
-/// next queued one starts; with no load pending, a queued slot (state 3)
-/// starts loading.
-pub fn bolt_file_cache_update(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 20;
-        let frame = Frame::open(c, 0xb0);
-        c.g[V0][0] = 0xb_0000;
-        frame.save(c, S2, 0x80);
-        frame.save(c, S7, 0x30);
-        c.g[S2][0] = c.g[A0][0]; // self
-        frame.save(c, S3, 0x70);
-        c.g[S7][0] = 0x1_0000;
-        frame.save(c, S4, 0x60);
-        c.g[S3][0] = 0; // table
-        frame.save(c, FP, 0x20);
-        c.g[S4][0] = sx(r32(c, S2).wrapping_add(r32(c, V0)));
-        frame.save(c, S0, 0xa0);
-        c.g[S7][0] |= 0x2000; // BOLT_CACHE_TABLE_SIZE
-        frame.save(c, S1, 0x90);
-        c.g[FP][0] = 3; // queued
-        frame.save(c, S5, 0x50);
-        frame.save(c, S6, 0x40);
-        frame.save_ra(c, 0x10);
-        c.mult(0, V0, S3, S7);
-        loop {
-            c.cycles += 4;
-            c.g[S5][0] = 0; // slot
-            c.g[S6][0] = sx(r32(c, S3).wrapping_add(1));
-            c.g[S0][0] = sx(r32(c, V0).wrapping_add(r32(c, S2)));
-            loop {
-                bolt_file_cache_update_slot(c)?;
-                // Next slot.
-                c.cycles += 3;
-                c.g[V0][0] = ((c.g[S5][0] as i64) < 256) as u64;
-                c.g[S0][0] = sx(r32(c, S0).wrapping_add(BOLT_CACHE_SLOT_SIZE));
-                if c.g[V0][0] == 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0019_d2b0);
-                }
-            }
-            // Next table.
-            c.cycles += 4;
-            c.g[S3][0] = c.g[S6][0];
-            c.g[V0][0] = ((c.g[S3][0] as i64) < BOLT_CACHE_TABLES as i64) as u64;
-            if c.g[V0][0] == 0 {
-                break;
-            }
-            c.mult(0, V0, S3, S7);
-            if event_due(c) {
-                deliver_event_here(c, 0x0019_d2a0);
-            }
-        }
-        c.cycles += 12;
-        frame.restore(c, S0, 0xa0);
-        frame.restore(c, S1, 0x90);
-        frame.restore(c, S2, 0x80);
-        frame.restore(c, S3, 0x70);
-        frame.restore(c, S4, 0x60);
-        frame.restore(c, S5, 0x50);
-        frame.restore(c, S6, 0x40);
-        frame.restore(c, S7, 0x30);
-        frame.restore(c, FP, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// One slot of [`bolt_file_cache_update`] (s0 = the slot, s5 = its index,
-/// incremented here).
-pub(crate) fn bolt_file_cache_update_slot(c: &mut Cpu) -> crate::call::Flow {
-    c.cycles += 3;
-    c.g[V0][0] = Addr(oc391_at(c, S0, BOLT_SLOT_PENDING)).lw(c);
-    c.g[V1][0] = 2;
-    if c.g[V0][0] != 0 {
-        c.cycles += 3;
-        c.g[V0][0] = Addr(oc391_at(c, S0, BOLT_SLOT_STATE)).lw(c);
-        if c.g[V0][0] == c.g[V1][0] {
-            // Loading: has the read finished?
-            c.cycles += 6;
-            c.g[A0][0] = Addr(oc391_at(c, S0, BOLT_SLOT_HANDLE)).lw(c);
-            call_ptr(c, 0x003d_f980, 0x0019_d2d0)?; // AsyncFile_IsDone
-            c.g[S1][0] = c.g[V0][0];
-            c.g[V0][0] = 1;
-            if c.g[S1][0] != c.g[V0][0] {
-                c.g[S5][0] = sx(r32(c, S5).wrapping_add(1));
-                return Ok(());
-            }
-            c.cycles += 11;
-            c.g[A0][0] = Addr(oc391_at(c, S0, BOLT_SLOT_HANDLE)).lw(c);
-            c.g[A2][0] = c.g[SP][0];
-            c.g[A1][0] = 0;
-            call_ptr(c, 0x003d_f9d8, 0x0019_d2f0)?; // AsyncFile release
-            c.g[A0][0] = c.g[S2][0];
-            c.g[A1][0] = c.g[S3][0];
-            c.g[A2][0] = c.g[S0][0];
-            BOLT_UNPACK_SLOT.call(c, 0x0019_d300)?;
-            c.g[V0][0] = Addr(oc391_at(c, S0, BOLT_SLOT_TIMER)).lw(c);
-            if c.g[V0][0] != 0 {
-                Addr(r32(c, S0)).sw(c, c.g[S1][0]);
-            } else {
-                c.cycles += 1;
-                Addr(r32(c, S0)).sw(c, 0);
-            }
-            c.cycles += 5;
-            Addr(oc391_at(c, S0, BOLT_SLOT_PENDING)).sw(c, 0);
-            c.g[V0][0] = Addr(oc391_at(c, S4, 0x4004)).lw(c);
-            c.g[V0][0] = sx(r32(c, V0).wrapping_sub(1));
-            let more = (c.g[V0][0] as i64) > 0;
-            Addr(oc391_at(c, S4, 0x4004)).sw(c, c.g[V0][0]);
-            if more {
-                c.cycles += 1;
-            } else {
-                c.cycles += 5;
-                c.g[A0][0] = c.g[S2][0];
-                c.g[A1][0] = c.g[S3][0];
-                BOLT_START_NEXT_QUEUED.call(c, 0x0019_d330)?;
-            }
-            c.g[S5][0] = sx(r32(c, S5).wrapping_add(1));
-            return Ok(());
-        }
-        c.g[V0][0] = Addr(oc391_at(c, S4, 0x4004)).lw(c);
-    } else {
-        c.cycles += 1;
-        c.g[V0][0] = Addr(oc391_at(c, S4, 0x4004)).lw(c);
-    }
-    // Nothing pending anywhere: start a queued slot.
-    c.cycles += 2;
-    if (c.g[V0][0] as i64) <= 0 {
-        c.cycles += 3;
-        c.g[V0][0] = Addr(oc391_at(c, S0, BOLT_SLOT_STATE)).lw(c);
-        if c.g[V0][0] == c.g[FP][0] {
-            c.cycles += 4;
-            c.g[A0][0] = c.g[S2][0];
-            c.g[A1][0] = c.g[S3][0];
-            c.g[A2][0] = c.g[S5][0];
-            BOLT_LOAD_SLOT.call(c, 0x0019_d360)?;
-            c.cycles += 1;
-        }
-    }
-    c.g[S5][0] = sx(r32(c, S5).wrapping_add(1));
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // BoltFile_FreeSlot (0x19d4b8)
@@ -5482,157 +5313,6 @@ pub fn bolt_file_start_next_queued(c: &mut Cpu) {
                 return Ok(());
             }
         }
-    });
-}
-
-/// `void BoltFile_LoadSlot(BoltTable* self, int bank, int idx)` (0x19d8b8):
-/// asks the file's size, makes room, allocates the data buffer (evicting and
-/// retrying while the allocator fails), books the size, and loads the file:
-/// synchronously (flags 1) or as an asynchronous read (flags 2, counted in
-/// `+0xb4004`).
-pub fn bolt_file_load_slot(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_19d984: {
-            c.cycles += 33;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x70));
-            c.g[V0][0] = 0x10000;
-            c.sq(19, (c.g[SP][0] as u32).wrapping_add(0x30));
-            c.g[V0][0] = c.g[V0][0] | 0x2000;
-            c.sq(20, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.g[S3][0] = c.g[A0][0];
-            c.g[S4][0] = c.g[A1][0];
-            c.g[V1][0] = 0x120;
-            c.mult(0, 4, 20, 2);
-            c.mult(0, 6, 6, 3);
-            c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x40));
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x60));
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x50));
-            c.g[S0][0] = 0x460000;
-            c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[S3][0] as u32));
-            c.sq(21, (c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[S2][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
-            c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-            c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x4));
-            c.g[RA][0] = sx(0x0019d90c);
-            c.g[S5][0] = c.g[S0][0];
-            call_ptr(c, 0x00317f60, 0x0019d90c)?;
-            c.g[S1][0] = c.g[V0][0];
-            c.g[A0][0] = c.g[S3][0];
-            c.g[A1][0] = c.g[S4][0];
-            c.g[RA][0] = sx(0x0019d920);
-            c.g[A2][0] = c.g[S1][0];
-            Callee {
-                addr: 0x0019d578,
-                f: ee::s03::BoltFile_EnsureBudget,
-            }
-            .call(c, 0x0019d920)?;
-            c.g[A0][0] = c.g[S1][0];
-            c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x9f0));
-            c.g[A2][0] = 0x60000000;
-            c.g[RA][0] = sx(0x0019d934);
-            c.g[A3][0] = 0u64;
-            call_ptr(c, 0x00317e30, 0x0019d934)?;
-            let t = c.g[V0][0] != 0u64;
-            c.sw((c.g[S2][0] as u32).wrapping_add(0x104), c.g[V0][0]);
-            if t {
-                break 'b_19d984;
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = 0x540000;
-                c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x7500));
-                'l_19d948: loop {
-                    c.cycles += 15;
-                    c.g[RA][0] = sx(0x0019d950);
-                    c.g[A0][0] = c.g[S0][0];
-                    call_ptr(c, 0x003e5700, 0x0019d950)?;
-                    c.g[RA][0] = sx(0x0019d958);
-                    c.g[A0][0] = c.g[S0][0];
-                    call_ptr(c, 0x003e5760, 0x0019d958)?;
-                    c.g[A0][0] = c.g[S3][0];
-                    c.g[A1][0] = c.g[S4][0];
-                    c.g[RA][0] = sx(0x0019d968);
-                    c.g[A2][0] = c.g[S1][0];
-                    Callee {
-                        addr: 0x0019d738,
-                        f: ee::s03::BoltFile_EvictBytes,
-                    }
-                    .call(c, 0x0019d968)?;
-                    c.g[A0][0] = c.g[S1][0];
-                    c.g[A1][0] = sx((c.g[S5][0] as u32).wrapping_add(0x9f0));
-                    c.g[A2][0] = 0x60000000;
-                    c.g[RA][0] = sx(0x0019d97c);
-                    c.g[A3][0] = 0u64;
-                    call_ptr(c, 0x00317e30, 0x0019d97c)?;
-                    let t = c.g[V0][0] == 0u64;
-                    c.sw((c.g[S2][0] as u32).wrapping_add(0x104), c.g[V0][0]);
-                    if t {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x0019d948);
-                        }
-                        continue 'l_19d948;
-                    } else {
-                        break 'b_19d984;
-                    }
-                }
-            }
-        }
-        'b_19d9ec: {
-            'b_19d9d0: {
-                c.cycles += 8;
-                c.g[V0][0] = 0xb0000;
-                c.g[S0][0] = sx((c.g[S3][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4000));
-                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[S1][0] as u32));
-                c.sw((c.g[S0][0] as u32).wrapping_add(0x4000), c.g[V1][0]);
-                c.g[V0][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x10c));
-                let t = c.g[V0][0] == 0u64;
-                c.g[V0][0] = 0x2;
-                if t {
-                    break 'b_19d9d0;
-                } else {
-                    c.cycles += 11;
-                    c.sw((c.g[S2][0] as u32).wrapping_add(0x118), c.g[S1][0]);
-                    c.g[A1][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x104));
-                    c.g[A2][0] = c.g[S1][0];
-                    c.sw(c.g[S2][0] as u32, c.g[V0][0]);
-                    c.g[RA][0] = sx(0x0019d9bc);
-                    c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x4));
-                    call_ptr(c, 0x003df748, 0x0019d9bc)?;
-                    c.sw((c.g[S2][0] as u32).wrapping_add(0x108), c.g[V0][0]);
-                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4004));
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
-                    let t = true;
-                    c.sw((c.g[S0][0] as u32).wrapping_add(0x4004), c.g[V0][0]);
-                    if t {
-                        break 'b_19d9ec;
-                    } else {
-                        break 'b_19d9d0;
-                    }
-                }
-            }
-            c.cycles += 7;
-            c.sw((c.g[S2][0] as u32).wrapping_add(0x118), c.g[S1][0]);
-            c.g[A2][0] = c.g[S1][0];
-            c.g[A1][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x104));
-            c.g[RA][0] = sx(0x0019d9e4);
-            c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x4));
-            call_ptr(c, 0x003e1bb8, 0x0019d9e4)?;
-            c.g[V1][0] = 0x1;
-            c.sw(c.g[S2][0] as u32, c.g[V1][0]);
-            break 'b_19d9ec;
-        }
-        c.cycles += 9;
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x60));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x50));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x40));
-        c.lq(19, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(20, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(21, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x70));
-        c.pc = t;
-        return Ok(());
     });
 }
 
@@ -14680,78 +14360,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Gate of [`bolt_cu_fake_is_done`] and its answer/log area.
-    pub(crate) const BOLT_CU_CTRL: u32 = DATA + 0xc_0000;
-
-    pub(crate) const BOLT_CU_MAGIC: u32 = 0xb017_d250;
-
-    /// `AsyncFile_IsDone` (0x3df980) for the cache update test: logs the
-    /// handle and `ra`, answers 0 or 2 from the handle's low bit (never 1:
-    /// the finished-read path runs the real release and unpack chain).
-    pub(crate) fn bolt_cu_fake_is_done(c: &mut Cpu) {
-        use crate::difftest::fakes::{fall_back, prev_cell};
-        if c.bus.read32(BOLT_CU_CTRL) != BOLT_CU_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(bolt_cu_fake_is_done),
-                ee::s14::f_003df980__generated,
-            );
-        }
-        let n = c.bus.read32(BOLT_CU_CTRL + 4);
-        c.bus.write32(BOLT_CU_CTRL + 4, n + 1);
-        let at = BOLT_CU_CTRL + 0x10 + 8 * (n & 0x3ff);
-        c.bus.write32(at, c.g[A0][0] as u32);
-        c.bus.write32(at + 4, c.g[RA][0] as u32);
-        c.g[V0][0] = (c.g[A0][0] & 1) * 2;
-        c.cycles += 9;
-        ret(c);
-    }
-
-    /// BoltFile_CacheUpdate: all 10 tables; pending slots (loading or not)
-    /// whose read is not done (a fake IsDone), loads pending or not, and
-    /// queued slots only while loads are pending. Not reached: a finished
-    /// read (the real release/unpack chain) and starting a queued slot (the
-    /// real BoltFile_LoadSlot): both need the whole streaming setup.
-    #[test]
-    fn bolt_file_cache_update_matches() {
-        use crate::difftest::fakes::{hook, prev_cell};
-        hook(
-            std::ptr::addr_of_mut!(ee::s14::OVERRIDE_003DF980),
-            bolt_cu_fake_is_done,
-            prev_cell(bolt_cu_fake_is_done),
-        );
-        check(
-            ee::s03::f_0019d250__generated,
-            bolt_file_cache_update,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x19d250, 0);
-                c.pc = 0x0019_d250;
-                let this = DATA;
-                c.g[A0][0] = sx(this);
-                c.bus.write32(BOLT_CU_CTRL, BOLT_CU_MAGIC);
-                let loads = if seed % 2 == 0 {
-                    1 + r.next_u32() % 3
-                } else {
-                    0
-                };
-                c.bus.write32(this + BOLT_CACHE_PENDING, loads);
-                for k in 0..64 {
-                    let i = r.next_u32() % BOLT_CACHE_TABLES;
-                    let j = r.next_u32() % 256;
-                    let slot = this + i * BOLT_CACHE_TABLE_SIZE + j * BOLT_CACHE_SLOT_SIZE;
-                    let mut state = r.next_u32() % 5;
-                    if state == 3 && loads == 0 {
-                        state = 4;
-                    }
-                    c.bus.write32(slot + BOLT_SLOT_STATE, state);
-                    c.bus.write32(slot + BOLT_SLOT_PENDING, (k % 3 != 0) as u32);
-                    c.bus.write32(slot + BOLT_SLOT_HANDLE, r.next_u32());
-                }
-            },
-        );
-    }
-
     /// Gate of [`bolt_fs_fake_mem_free`] and its log.
     pub(crate) const BOLT_FS_CTRL: u32 = DATA + 0xc_8000;
 
@@ -15669,33 +15277,6 @@ pub(crate) mod tests {
                 c.g[A0][0] = sx(FX_TABLE);
                 c.g[A1][0] = bank as u64;
                 c.pc = 0x0019_d140;
-            },
-        );
-    }
-
-    /// `BoltFile_LoadSlot`: synchronous and asynchronous slots, the allocator
-    /// failing 0 to 2 times first (the real `EvictBytes` finds nothing to
-    /// free).
-    #[test]
-    fn bolt_file_load_slot_matches() {
-        oc748_install_fakes();
-        fakes::covered(
-            ee::s03::f_0019d8b8__generated,
-            bolt_file_load_slot,
-            300,
-            &|c, seed| {
-                let mut r = oc748_fixture(c, seed, 0x0019_d8b8, 8);
-                let bank = seed % 10;
-                let idx = r.next_u32() % 256;
-                let slot = oc748_slot(bank, idx);
-                c.bus.write32(slot + 0x10c, (seed / 10) % 2);
-                c.bus.write32(slot + 4, r.next_u32());
-                c.bus.write32(FX_TABLE + 0xb4000, r.next_u32() & 0xffff);
-                c.bus.write32(FX_TABLE + 0xb4004, r.next_u32() & 0xff);
-                c.g[A0][0] = sx(FX_TABLE);
-                c.g[A1][0] = bank as u64;
-                c.g[A2][0] = idx as u64;
-                c.pc = 0x0019_d8b8;
             },
         );
     }

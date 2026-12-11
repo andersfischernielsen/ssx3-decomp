@@ -894,10 +894,6 @@ pub(crate) mod callee {
 
     pub const QSORT: u32 = 0x0041_8ef8;
 
-    pub const EA_TIMER_SERVICE: u32 = 0x003e_5928;
-
-    pub const EA_THREAD_YIELD: u32 = 0x003e_5398;
-
     pub const GAME_MODULE_REQUEST_STATE_2: u32 = 0x0023_1250;
 
     pub const LOBBY_API_SEND: u32 = 0x003e_8b10;

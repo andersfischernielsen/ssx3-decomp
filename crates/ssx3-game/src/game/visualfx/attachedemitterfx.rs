@@ -54,11 +54,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "AttachedEmitterFX_Init",
     ),
     (
-        0x002f_1940,
-        attached_emitter_fx_dtor,
-        "AttachedEmitterFX_dtor",
-    ),
-    (
         0x002f_19f0,
         attached_emitter_fx_set_model,
         "AttachedEmitterFX_SetModel",
@@ -159,11 +154,6 @@ pub fn attached_emitter_fx_set_model(c: &mut Cpu) {
     Addr(this).sw(c, 0);
     abi::ret(c);
 }
-
-pub(crate) const ATTACHED_EMITTER_FX_FREE_TYPE_DATA: Callee = Callee {
-    addr: 0x002f_1810,
-    f: ssx3_ee::s09::f_002f1810,
-};
 
 pub(crate) const ATTACHED_EMITTER_FX_LOAD_TYPE_DATA: Callee = Callee {
     addr: 0x002f_17d0,
@@ -372,94 +362,6 @@ pub fn attached_emitter_fx_init(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // AttachedEmitterFX destructor.
-
-/// `void AttachedEmitterFX_dtor(AttachedEmitterFX *this, int flags)`
-/// (0x2f1940): drop the type data reference (freeing it at 0), release and
-/// clear the ten emitter slots at +0x6c, then free `this` when `flags & 1`.
-/// Back-edge event check at 0x2f1990.
-pub fn attached_emitter_fx_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        const HEAD: u32 = 0x002f_1990;
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x50);
-        let gp = c.g[GP][0] as u32;
-        let refcount = Addr(gp.wrapping_add(0xac4)).lw(c);
-        c.g[V1][0] = refcount;
-        frame.save(c, S2, 0x20);
-        c.g[V0][0] = 0x0049_0000;
-        frame.save(c, S0, 0x40);
-        let this = abi::arg(c, 0);
-        c.g[S2][0] = this as u64;
-        frame.save(c, S1, 0x30);
-        let vtable = 0x0049_0000u32.wrapping_sub(0x7e30);
-        c.g[V0][0] = sx(vtable);
-        frame.save(c, S3, 0x10);
-        let count = (refcount as u32).wrapping_sub(1);
-        c.g[V1][0] = sx(count);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = abi::arg64(c, 1);
-        Addr(this).off(0xa4).sw(c, vtable as u64);
-        let still_used = count != 0;
-        Addr(gp.wrapping_add(0xac4)).sw(c, c.g[V1][0]);
-        if !still_used {
-            c.cycles += 2;
-            c.g[RA][0] = sx(0x002f_1984);
-            ATTACHED_EMITTER_FX_FREE_TYPE_DATA.call(c, 0x002f_1984)?;
-        }
-        c.cycles += 3;
-        c.g[S3][0] = c.g[S0][0] & 1;
-        c.g[S1][0] = 9;
-        let mut p = this.wrapping_add(0x6c);
-        c.g[S0][0] = sx(p);
-        let mut k = 9i64;
-        loop {
-            c.cycles += 3;
-            let obj = Addr(p).lw(c);
-            c.g[A2][0] = obj;
-            c.g[A1][0] = 3;
-            if obj != 0 {
-                c.cycles += 5;
-                let vt = Addr(obj as u32).off(0x1f8).lw(c);
-                c.g[V0][0] = vt;
-                let m = VSlot::read(c, vt, 0x20);
-                c.g[A0][0] = m.this(obj);
-                c.g[V1][0] = m.func;
-                call_ptr(c, m.func as u32, 0x002f_19b0)?;
-            }
-            c.cycles += 4;
-            Addr(p).sw(c, 0);
-            k -= 1;
-            c.g[S1][0] = sx(k as u32);
-            let more = k >= 0;
-            p = p.wrapping_add(4);
-            c.g[S0][0] = sx(p);
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, HEAD);
-                }
-                continue;
-            }
-            break;
-        }
-        c.cycles += 2;
-        let free = c.g[S3][0] == 0;
-        frame.restore(c, S0, 0x40);
-        if !free {
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x002f_19d0);
-            c.g[A0][0] = c.g[S2][0];
-            call_ptr(c, 0x0031_7e50, 0x002f_19d0)?;
-            frame.restore(c, S0, 0x40);
-        }
-        c.cycles += 6;
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// The global random seed (`seed = (seed * 0x18fcd + 0xe9507c)`, the float
 /// `1.0 | seed & 0x7fffff` in [1, 2)).
@@ -1402,34 +1304,6 @@ pub(crate) mod tests {
                     c.next_event = c.cycles;
                 }
                 mode
-            },
-        );
-    }
-
-    #[test]
-    fn attached_emitter_fx_dtor_matches() {
-        covered(
-            ssx3_ee::s09::f_002f1940,
-            attached_emitter_fx_dtor,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 23, 10);
-                let this = ptr(&mut r);
-                c.g[A0][0] = this as u64;
-                c.g[A1][0] = (r.next_u32() & !1) as u64; // do not free
-                c.bus.write32(crate::difftest::GAME_GP + 0xac4, 2); // keep type data
-                for i in 0..10 {
-                    let obj = if r.next_u32() % 4 == 0 {
-                        0
-                    } else {
-                        ptr(&mut r)
-                    };
-                    c.bus.write32(this + 0x6c + 4 * i, obj);
-                    if obj != 0 {
-                        let vt = vtable(c, &mut r, &[0x20]);
-                        c.bus.write32(obj + 0x1f8, vt);
-                    }
-                }
             },
         );
     }
