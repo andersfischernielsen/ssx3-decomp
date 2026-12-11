@@ -2,7 +2,7 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi;
-use crate::abi::r32;
+
 use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
@@ -20,11 +20,6 @@ use ssx3_ee_rt::Cpu;
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0032_0ad8, ps2_exec_man_v01, "PS2ExecMan_v01"),
     (0x0032_0b68, math_ceil_log2, "Math_CeilLog2"),
-    (
-        0x0032_0c48,
-        input_binding_eval_bool,
-        "InputBinding_EvalBool",
-    ),
     (0x0032_0920, exec_man_base_dtor, "ExecManBase_dtor"),
     (0x0032_0950, exec_man_base_v11_00320950, "ExecManBase_v11"),
     (0x0032_0958, exec_man_base_v12_00320958, "ExecManBase_v12"),
@@ -90,31 +85,6 @@ pub fn ps2_exec_man_v01(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // InputBinding_EvalBool (0x320c48)
-
-/// `InputMap_EvalBool` (0x321108).
-pub(crate) const INPUT_MAP_EVAL_BOOL: Callee = Callee {
-    addr: 0x0032_1108,
-    f: ee::s10::InputMap_EvalBool,
-};
-
-/// `bool InputBinding_EvalBool(InputBinding *binding, int index)`
-/// (0x320c48): evaluates the binding's input map (+4) as a bool, with the
-/// binding's first word and `index` as the map's arguments.
-pub fn input_binding_eval_bool(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x10);
-        c.g[A2][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        let binding = Addr(r32(c, A0));
-        c.g[A1][0] = binding.lw(c);
-        c.g[A0][0] = binding.off(0x4).lw(c);
-        INPUT_MAP_EVAL_BOOL.call(c, 0x0032_0c60)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// Shared body of the `FEUIInput_Is*` button queries: `InputBinding_EvalBool(
 /// *(input + 0x18), button)` (0x320c48); `ret` is the call's return address.
@@ -277,7 +247,6 @@ pub(crate) mod tests {
     use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::visualfx::worldlightman::tests::dtor_case;
 
@@ -302,36 +271,6 @@ pub(crate) mod tests {
     #[test]
     fn ps2_exec_man_v01_matches() {
         dtor_case(ee::s10::f_00320ad8__generated, ps2_exec_man_v01, 0x320ad8);
-    }
-
-    /// InputBinding_EvalBool through the real InputMap_EvalBool and a VM
-    /// program that stops at once (the camera tests' input map), with the
-    /// stopped VM's value 0 or 1.
-    #[test]
-    fn input_binding_eval_bool_matches() {
-        check(
-            ee::s10::f_00320c48__generated,
-            input_binding_eval_bool,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x0032_0c48 ^ (seed as u64) << 8);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                c.pc = 0x0032_0c48;
-                let binding = DATA + 0x1000;
-                let map = DATA + 0x2000;
-                c.g[A0][0] = binding as u64;
-                c.g[A1][0] = (seed % 4) as u64; // the map's binding index
-                c.bus.write32(binding, r.next_u32());
-                c.bus.write32(binding + 4, map);
-                crate::game::camera::camera::tests::input_map(c, map);
-                // The stopped VM leaves `*(parser + 8)` in f0 (parser = the
-                // map's frame below this function's 0x10 frame).
-                let value = if seed % 2 == 0 { 0.0f32 } else { 1.0f32 };
-                c.bus
-                    .write32(crate::difftest::SP - 0x10 - 0x1d0 + 8, value.to_bits());
-            },
-        );
     }
 
     use crate::difftest::fakes;

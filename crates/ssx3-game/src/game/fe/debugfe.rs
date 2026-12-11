@@ -317,13 +317,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "LobbyMenu_DestroyAbortPage",
     ),
     (0x0017_fec0, feui_input_is_next, "FEUIInput_IsNext"),
-    (0x0018_0240, feui_input_is_cam_zoom, "FEUIInput_IsCamZoom"),
-    (0x0018_0260, feui_input_is_cam_pan, "FEUIInput_IsCamPan"),
-    (
-        0x0018_0280,
-        feui_input_is_cam_rotate,
-        "FEUIInput_IsCamRotate",
-    ),
     (0x0017_c5f8, debug_menu_render, "DebugMenu_Render"),
     (
         0x0017_d1b8,
@@ -423,13 +416,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0018_0220,
         feui_input_is_l_shift2_held,
         "FEUIInput_IsLShift2Held",
-    ),
-    (0x0018_02a0, feui_input_get_cam_zoom, "FEUIInput_GetCamZoom"),
-    (0x0018_02c0, feui_input_get_cam_pan, "FEUIInput_GetCamPan"),
-    (
-        0x0018_02e0,
-        feui_input_get_cam_rotate,
-        "FEUIInput_GetCamRotate",
     ),
     (
         0x0018_07d8,
@@ -3534,37 +3520,6 @@ pub fn feui_input_is_next(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     });
-}
-
-/// Shared body of the `FEUIInput_IsCam*` wrappers:
-/// `InputBinding_EvalBool(this->binding (+0x18), action)`.
-pub(crate) fn feui_input_eval_action(c: &mut Cpu, action: u64, ret_addr: u32) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = action;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = Addr((c.g[A0][0] as u32).wrapping_add(0x18)).lw(c);
-        call_ptr(c, 0x0032_0c48, ret_addr)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `bool FEUIInput::IsCamRotate(FEUIInput* this)` (0x180280): action 0x91.
-pub fn feui_input_is_cam_rotate(c: &mut Cpu) {
-    feui_input_eval_action(c, 0x91, 0x0018_0294);
-}
-
-/// `bool FEUIInput::IsCamPan(FEUIInput* this)` (0x180260): action 0x92.
-pub fn feui_input_is_cam_pan(c: &mut Cpu) {
-    feui_input_eval_action(c, 0x92, 0x0018_0274);
-}
-
-/// `bool FEUIInput::IsCamZoom(FEUIInput* this)` (0x180240): action 0x90.
-pub fn feui_input_is_cam_zoom(c: &mut Cpu) {
-    feui_input_eval_action(c, 0x90, 0x0018_0254);
 }
 
 /// `void DebugMenu_Render(cDebugMenuScreen *self)` (0x17c5f8): draws the debug
@@ -10307,21 +10262,6 @@ pub fn feui_input_is_l_shift2_held(c: &mut Cpu) {
     oc825_feui_query(c, 0x0032_0c48, 0x85, 0x0018_0234);
 }
 
-/// `FEUIInput_GetCamZoom(input)`: analog value of button 0x90 (camera zoom).
-pub fn feui_input_get_cam_zoom(c: &mut Cpu) {
-    oc825_feui_query(c, 0x0032_0bf0, 0x90, 0x0018_02b4);
-}
-
-/// `FEUIInput_GetCamPan(input)`: analog value of button 0x92 (camera pan).
-pub fn feui_input_get_cam_pan(c: &mut Cpu) {
-    oc825_feui_query(c, 0x0032_0bf0, 0x92, 0x0018_02d4);
-}
-
-/// `FEUIInput_GetCamRotate(input)`: analog value of button 0x91 (camera rotate).
-pub fn feui_input_get_cam_rotate(c: &mut Cpu) {
-    oc825_feui_query(c, 0x0032_0bf0, 0x91, 0x0018_02f4);
-}
-
 /// `KeyboardScreen_BuildMaskedText(screen)`: fills `screen + 0x12c` with one `*` per
 /// character of the high-score name at `screen + 0xec`, terminates it, returns the buffer end.
 pub fn keyboard_screen_build_masked_text(c: &mut Cpu) {
@@ -12941,52 +12881,6 @@ pub(crate) mod tests {
         ),
     );
 
-    pub(crate) fn oc798_feui_setup(c: &mut Cpu, seed: u32, salt: u64, entry: u32) {
-        machine(c, seed, salt, 1);
-        oc798_arm(c);
-        c.pc = entry;
-        c.g[RA][0] = sx(crate::difftest::RA);
-        c.g[A0][0] = sx(OC798_OBJ);
-        c.bus
-            .write32(OC798_OBJ + 0x18, DATA + 0x2000 + 0x10 * (seed & 7));
-    }
-
-    /// `FEUIInput_IsCamRotate`.
-    #[test]
-    fn feui_input_is_cam_rotate_matches() {
-        oc798_install_fakes();
-        fakes::covered(
-            ee::s02::f_00180280__generated,
-            feui_input_is_cam_rotate,
-            60,
-            &|c, seed| oc798_feui_setup(c, seed, 0x798d, 0x0018_0280),
-        );
-    }
-
-    /// `FEUIInput_IsCamPan`.
-    #[test]
-    fn feui_input_is_cam_pan_matches() {
-        oc798_install_fakes();
-        fakes::covered(
-            ee::s02::f_00180260__generated,
-            feui_input_is_cam_pan,
-            60,
-            &|c, seed| oc798_feui_setup(c, seed, 0x798e, 0x0018_0260),
-        );
-    }
-
-    /// `FEUIInput_IsCamZoom`.
-    #[test]
-    fn feui_input_is_cam_zoom_matches() {
-        oc798_install_fakes();
-        fakes::covered(
-            ee::s02::f_00180240__generated,
-            feui_input_is_cam_zoom,
-            60,
-            &|c, seed| oc798_feui_setup(c, seed, 0x798f, 0x0018_0240),
-        );
-    }
-
     use crate::difftest::elf_image;
     use crate::difftest::fakes::LOG_UNWIND_AT;
     use crate::game::camera::camera::tests::W_2;
@@ -14636,39 +14530,6 @@ pub(crate) mod tests {
             feui_input_is_l_shift2_held,
             60,
             &|c, seed| oc825_query_fixture(c, seed, 0x0018_0220),
-        );
-    }
-
-    /// `FEUIInput_GetCamZoom`: the analog query and its unwinds.
-    #[test]
-    fn feui_input_get_cam_zoom_matches() {
-        fakes::covered(
-            ee::s02::f_001802a0__generated,
-            feui_input_get_cam_zoom,
-            60,
-            &|c, seed| oc825_query_fixture(c, seed, 0x0018_02a0),
-        );
-    }
-
-    /// `FEUIInput_GetCamPan`: the analog query and its unwinds.
-    #[test]
-    fn feui_input_get_cam_pan_matches() {
-        fakes::covered(
-            ee::s02::f_001802c0__generated,
-            feui_input_get_cam_pan,
-            60,
-            &|c, seed| oc825_query_fixture(c, seed, 0x0018_02c0),
-        );
-    }
-
-    /// `FEUIInput_GetCamRotate`: the analog query and its unwinds.
-    #[test]
-    fn feui_input_get_cam_rotate_matches() {
-        fakes::covered(
-            ee::s02::f_001802e0__generated,
-            feui_input_get_cam_rotate,
-            60,
-            &|c, seed| oc825_query_fixture(c, seed, 0x0018_02e0),
         );
     }
 

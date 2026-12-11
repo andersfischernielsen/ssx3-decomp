@@ -18,32 +18,55 @@ pub mod all_in_one_fe;
 pub mod audio_lock_support;
 pub mod audio_update_support;
 pub mod feflowstate;
+pub mod fereal;
 pub mod fereal_custom;
 pub mod fereal_factory;
 pub mod festateaudiooptions;
 pub mod festatebonusmaterial;
 pub mod festatecharequip;
+pub mod festatecharselect;
 pub mod festatecharsetup;
 pub mod festatecredits;
 pub mod festatedebug;
+pub mod festatelegal;
 pub mod festateload;
+pub mod festatelodge;
 pub mod festateriderbio;
 pub mod festateriderbiodetail;
 pub mod festateselectmp;
+pub mod festatestore;
 pub mod festatetransition;
 pub mod input_contract_support;
 pub mod input_tree_support;
 pub mod input_visitor_support;
 pub mod keyboard_support;
+pub mod menu_asset_support;
+pub mod menu_audio_control_support;
+pub mod menu_audio_lifetime_support;
+pub mod menu_audio_support;
+pub mod menu_input_async_support;
+pub mod menu_io_control_support;
+pub mod menu_lifetime_control_support;
+pub mod menu_movie_support;
+pub mod menu_network_support;
+pub mod menu_preview_fx_support;
+#[cfg(test)]
+pub mod menu_preview_support;
+pub mod menu_ui_dispatch_support;
+pub mod menu_ui_support;
+pub mod messagecenter;
 pub mod module_boundaries;
 pub mod music_abi_closure;
 pub mod music_list_support;
 pub mod ovstatemission;
 pub mod ovstaterewardslist;
+pub mod ovstates;
+pub mod ovtemplatepausemenu;
 pub mod popup_support;
 pub mod preview_support;
 pub mod profile_support;
 pub mod request_line;
+pub mod solid_quad_support;
 pub mod song_contract_support;
 pub mod song_instance_support;
 pub mod text_layout;
@@ -60,34 +83,55 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         audio_lock_support::TYPED,
         audio_update_support::TYPED,
         feflowstate::TYPED,
+        fereal::TYPED,
         fereal_custom::TYPED,
         fereal_factory::TYPED,
         festateaudiooptions::TYPED,
         festatebonusmaterial::TYPED,
         festatecharequip::TYPED,
+        festatecharselect::TYPED,
         festatecharsetup::TYPED,
         festatecredits::TYPED,
         festatedebug::TYPED,
+        festatelegal::TYPED,
         festateload::TYPED,
+        festatelodge::TYPED,
         festateriderbio::TYPED,
         festateriderbiodetail::TYPED,
         festateselectmp::TYPED,
+        festatestore::TYPED,
         festatetransition::TYPED,
         input_contract_support::TYPED,
         input_tree_support::TYPED,
         input_visitor_support::TYPED,
         keyboard_support::TYPED,
+        menu_asset_support::TYPED,
+        menu_audio_control_support::TYPED,
+        menu_audio_lifetime_support::TYPED,
+        menu_audio_support::TYPED,
+        menu_input_async_support::TYPED,
+        menu_io_control_support::TYPED,
+        menu_lifetime_control_support::TYPED,
+        menu_movie_support::TYPED,
+        menu_network_support::TYPED,
+        menu_preview_fx_support::TYPED,
+        menu_ui_dispatch_support::TYPED,
+        menu_ui_support::TYPED,
+        messagecenter::TYPED,
         module_boundaries::TYPED,
         music_abi_closure::TYPED,
         music_list_support::TYPED,
         ovstatemission::TYPED,
         ovstaterewardslist::TYPED,
+        ovstates::TYPED,
+        ovtemplatepausemenu::TYPED,
         popup_support::TYPED,
         preview_support::TYPED,
         profile_support::TYPED,
         request_line::TYPED,
         song_contract_support::TYPED,
         song_instance_support::TYPED,
+        solid_quad_support::TYPED,
         text_layout::TYPED,
         text_support::TYPED,
         ui_abi_closure::TYPED,

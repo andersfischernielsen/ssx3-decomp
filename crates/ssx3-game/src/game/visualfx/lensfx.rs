@@ -19,7 +19,7 @@ pub(crate) use crate::game::be::belibrary::BOLT_RECORDS_OFF;
 pub(crate) use crate::game::fe::feasyncfile::at_5 as at_2;
 pub(crate) use crate::game::fe::feasyncfile::gp_16 as gp_3;
 pub(crate) use crate::game::fe::feasyncfile::lh;
-pub(crate) use crate::game::fe::feasyncfile::r;
+
 pub(crate) use crate::game::fe::ovstatehud::ld_d;
 pub(crate) use crate::game::fe::ovstatehud::sd_d;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::lw;
@@ -74,11 +74,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cBoltOnFXInterface_ClearEmitters",
     ),
     (
-        0x002e_cb28,
-        bolt_on_fx_interface_dtor,
-        "cBoltOnFXInterface_dtor",
-    ),
-    (
         0x002e_cbc0,
         c_bolt_on_fx_interface_find_or_create_emitter,
         "cBoltOnFXInterface_FindOrCreateEmitter",
@@ -87,11 +82,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x002e_cc28,
         c_bolt_on_fx_interface_create_emitter,
         "cBoltOnFXInterface_CreateEmitter",
-    ),
-    (
-        0x002e_cf78,
-        c_bolton_fx_interface_update,
-        "cBoltOnFXInterface_Update",
     ),
     (
         0x002e_cfa0,
@@ -270,8 +260,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::be::beintnetwork::callee::C_BOLTON_FX_REFRESH_EMITTERS;
-
     pub(crate) use crate::game::be::beintnetwork::callee::IRRADIANCE_REF_GET_ENTRY;
 
     pub(crate) use crate::game::be::beintnetwork::callee::WORLD_PAINTER_GET_IRRADIANCE_NAME0;
@@ -279,12 +267,8 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::be::beintoption::callee::WORLD_PAINTER_GET_IRRADIANCE_NAME2;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::ATTACHED_EMITTER_FX_DESTROY_EMITTER;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::BOLT_ON_FX_CLEAR_EMITTERS;
     pub(crate) use crate::game::fe::feasyncfile::callee::BOLT_ON_FX_INIT_HANDLE;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::BUILTIN_DELETE_6 as BUILTIN_DELETE_2;
 
     pub(crate) use crate::game::render::particle::callee::BLEND_VIEW_COLOURS;
     pub(crate) use crate::game::render::particle::callee::COMPUTE_COLOUR_FACTOR;
@@ -1064,27 +1048,6 @@ pub fn world_painter_get_irradiance1(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Bolt-on FX.
 
-/// `void cBoltOnFXInterface_Update(cBoltOnFXInterface *self)` (0x2ecf78):
-/// refresh the emitters when the interface is attached to a world.
-pub fn c_bolton_fx_interface_update(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 4;
-        let frame = Frame::open(c, 0x10);
-        let selfp = Addr(abi::arg(c, 0));
-        let attached = selfp.lw(c);
-        c.g[V0][0] = attached;
-        frame.save_ra(c, 0);
-        if attached != 0 {
-            c.cycles += 2;
-            callee::C_BOLTON_FX_REFRESH_EMITTERS.call(c, 0x002e_cf90)?;
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // World painter getters.
 
@@ -1514,70 +1477,6 @@ pub fn c_bolt_on_fx_interface_create_emitter(c: &mut Cpu) {
         frame.restore(c, S1, 0x30);
         frame.restore(c, S2, 0x20);
         frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `cBoltOnFXInterface_dtor` (0x2ecb28): destroy the interface's fifteen
-/// attached emitter slots and optionally free the object.
-pub fn bolt_on_fx_interface_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x60);
-        c.g[V0][0] = 0x0048_0000;
-        frame.save(c, S2, 0x30);
-        c.g[V0][0] = sx(0x0048_0000u32.wrapping_add(0x7ee8));
-        frame.save(c, S0, 0x50);
-        let this = r(c, A0);
-        c.g[S2][0] = sx(this);
-        frame.save(c, S1, 0x40);
-        c.g[S0][0] = sx(this.wrapping_add(0x10));
-        frame.save(c, S3, 0x20);
-        c.g[S1][0] = 0xe;
-        frame.save(c, S4, 0x10);
-        c.g[S3][0] = 0xffff_ffff_ffff_ffff;
-        frame.save_ra(c, 0);
-        c.g[S4][0] = c.g[A1][0];
-        Addr(p(this, 0xc4)).sw(c, c.g[V0][0]);
-        loop {
-            c.cycles += 3;
-            c.g[A1][0] = Addr(r(c, S0)).lw(c);
-            if c.g[A1][0] != c.g[S3][0] {
-                c.cycles += 4;
-                c.g[RA][0] = sx(0x002e_cb7c);
-                c.g[A0][0] = Addr(p(r(c, S2), 0xc)).lw(c);
-                call_ptr(c, callee::ATTACHED_EMITTER_FX_DESTROY_EMITTER, 0x002e_cb7c)?;
-                Addr(r(c, S0)).sw(c, c.g[S3][0]);
-            }
-            c.cycles += 2;
-            c.g[S1][0] = sx(r(c, S1).wrapping_sub(1));
-            let more = (c.g[S1][0] as i64) >= 0;
-            c.g[S0][0] = sx(r(c, S0).wrapping_add(0xc));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002e_cb68);
-            }
-        }
-        c.cycles += 3;
-        c.g[V0][0] = c.g[S4][0] & 1;
-        let free_self = c.g[V0][0] != 0;
-        frame.restore(c, S0, 0x50);
-        if free_self {
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x002e_cba0);
-            c.g[A0][0] = c.g[S2][0];
-            callee::BUILTIN_DELETE_2.call(c, 0x002e_cba0)?;
-            frame.restore(c, S0, 0x50);
-        }
-        c.cycles += 7;
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore(c, S4, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -3982,7 +3881,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::bx::bxstringctor::tests::SCRATCH;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base_setup;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_13 as base_3;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_7 as be_library;
@@ -3994,12 +3892,11 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::SCRATCH as SCRATCH_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_11 as SEEDS_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_13 as SEEDS_4;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_14 as SEEDS_5;
 
     pub(crate) use crate::game::fe::ovtemplatepausemenu::tests::setup;
 
-    pub(crate) use crate::game::input::inputmap::tests::alloc;
     pub(crate) use crate::game::render::particle::tests::f;
     pub(crate) use crate::game::render::particle::tests::gp_at;
     pub(crate) use crate::game::render::particle::tests::put_vec3;
@@ -4270,30 +4167,6 @@ pub(crate) mod tests {
     // --------------------------------------------------------------- bolt-on FX
 
     #[test]
-    fn c_bolton_fx_interface_update_matches() {
-        check(
-            ee::s09::f_002ecf78__generated,
-            c_bolton_fx_interface_update,
-            SEEDS_2,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0xcf78, 0);
-                let selfp = DATA + 0x1000;
-                c.g[A0][0] = selfp as u64;
-                // The refresh walks the interface fields; a detached interface
-                // (all zero past `+0`) keeps it on its short path.
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                // `BEBoltInt_GetInstance` returns this cached object, so the
-                // refresh does not allocate.
-                c.bus.write32(GAME_GP.wrapping_sub(0x1f28), DATA + 0x200);
-                c.bus.write32(selfp, if seed % 3 == 0 { 0 } else { 1 });
-                let _ = r.next_u32();
-            },
-        );
-    }
-
-    #[test]
     fn world_painter_sun_flare_intensity_matches() {
         covered(
             ssx3_ee::s09::f_002ee268__generated,
@@ -4505,37 +4378,6 @@ pub(crate) mod tests {
                 c.g[A1][0] = sx(DATA + 0x2000);
                 c.g[A2][0] = sx(DATA + 0x3000);
             },
-        );
-    }
-
-    #[test]
-    fn bolt_on_fx_interface_dtor_matches() {
-        check(
-            ee::s09::f_002ecb28__generated,
-            bolt_on_fx_interface_dtor,
-            SEEDS_4,
-            &alloc_base_setup(|c, seed, _r| {
-                let free_self = seed & 1;
-                let this = if free_self != 0 {
-                    alloc(c, 0x200)
-                } else {
-                    DATA
-                };
-                w(c, this + 0xc, DATA + 0x800);
-                for i in 0..15u32 {
-                    w(
-                        c,
-                        this + 0x10 + 0xc * i,
-                        if (seed >> (i % 8)) & 1 == 0 {
-                            0xffff_ffff
-                        } else {
-                            0x1
-                        },
-                    );
-                }
-                c.g[A0][0] = this as u64;
-                c.g[A1][0] = free_self as u64;
-            }),
         );
     }
 

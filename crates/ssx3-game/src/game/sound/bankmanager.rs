@@ -77,11 +77,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "SndBankMan_InitLoadRequest",
     ),
     (
-        0x0028_bce8,
-        snd_bank_man_unload_bank,
-        "SndBankMan_UnloadBank",
-    ),
-    (
         0x0028_bd10,
         snd_bank_man_load_bank_async,
         "SndBankMan_LoadBankAsync",
@@ -661,13 +656,6 @@ pub(crate) fn snd_bank_call(c: &mut Cpu, target: Callee, ret: u32) -> Flow {
     frame.restore_ra(c, 0);
     frame.close(c);
     Ok(())
-}
-
-/// `void SndBankMan_UnloadBank(self, int bank)` (0x28bce8).
-pub fn snd_bank_man_unload_bank(c: &mut Cpu) {
-    guest(c, |c| {
-        snd_bank_call(c, callee::SND_BANK_UNLOAD, 0x0028_bd04)
-    })
 }
 
 /// `void SndBankMan_FreeBankMemory(self, int bank)` (0x28bde0).
@@ -9501,16 +9489,6 @@ pub(crate) mod tests {
         }
         c.g[A0][0] = sx(manager);
         c.g[A1][0] = (seed % 4) as u64;
-    }
-
-    #[test]
-    fn snd_bank_man_unload_bank_matches() {
-        check_lohi(
-            ssx3_ee::s07::f_0028bce8__generated,
-            snd_bank_man_unload_bank,
-            100,
-            &|c, seed| snd_bank_man_setup(c, seed, 0x3b),
-        );
     }
 
     #[test]

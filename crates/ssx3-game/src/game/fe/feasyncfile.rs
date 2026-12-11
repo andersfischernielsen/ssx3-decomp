@@ -2806,7 +2806,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::ovstatepause::callee::EA_MEM_SET;
 
-    pub(crate) use crate::game::fe::ovstatepause::callee::MUSIC_PLAYER_RESUME;
     pub(crate) use crate::game::fe::ovstatepause::callee::NET_FE_STATE_CTOR_2;
     pub(crate) use crate::game::fe::ovstatepause::callee::NET_FE_STATE_ON_CHILD_EVENT as NET_FE_STATE_ON_CHILD_EVENT_2;
 
@@ -2934,10 +2933,6 @@ pub(crate) mod callee {
     // Replay / script engine (shard 7).
 
     // Audio (shard 8).
-    pub const BANK_MONITOR_PAUSE_ALL: Callee = Callee {
-        addr: 0x002a_d2a8,
-        f: ee::s08::f_002ad2a8,
-    };
 
     pub const RIDER_SAY_20D3: Callee = Callee {
         addr: 0x002a_1138,
@@ -3319,14 +3314,6 @@ pub(crate) mod callee {
 
     pub const GAME_MODULE_START_NEXT_MODE: u32 = 0x0028_70a0;
 
-    pub const UI_OBJECT_CTOR: u32 = 0x0039_e2a0;
-
-    pub const BE_GET_APP: u32 = 0x0014_dc80;
-
-    pub const BE_INTERFACE_GET_INDEX: u32 = 0x0014_7318;
-
-    pub const BE_GET_BE_2: u32 = 0x001a_1cb8;
-
     pub const VSPRINTF: u32 = 0x0041_86c8;
 
     pub const MEM_ALLOC: u32 = 0x0031_7d70;
@@ -3470,8 +3457,6 @@ pub(crate) mod callee {
         addr: 0x002d_9b40,
         f: ee::s09::f_002d9b40,
     };
-
-    pub const ATTACHED_EMITTER_FX_DESTROY_EMITTER: u32 = 0x002f_2218;
 
     pub const WORLD_CACHE_IS_HULL_FREE: Callee = Callee {
         addr: 0x003a_8638,
@@ -3786,16 +3771,6 @@ pub(crate) mod callee {
         f: ee::s13::f_0039fb30,
     };
 
-    pub const SSX_AUDIO_SYSTEM_SET_MODE: Callee = Callee {
-        addr: 0x0028_5be0,
-        f: ee::s07::f_00285be0,
-    };
-
-    pub const SND_BANK_MAN_UNLOAD_BANK: Callee = Callee {
-        addr: 0x0028_bce8,
-        f: ee::s07::f_0028bce8,
-    };
-
     pub const SPEECH_INSTANCE_CTOR: Callee = Callee {
         addr: 0x002a_fa68,
         f: ee::s08::f_002afa68,
@@ -4040,26 +4015,6 @@ pub(crate) mod callee {
     pub const BE_LIBRARY_GET_INTERFACE_4: Callee = Callee {
         addr: 0x0014_dd58,
         f: ee::s01::BELibrary_GetInterface,
-    };
-
-    pub const BANK_MONITOR_KILL_TIMERS_BY_CALLBACK: Callee = Callee {
-        addr: 0x002a_dde0,
-        f: ee::s08::BankMonitor_KillTimersByCallback,
-    };
-
-    pub const SND_LOAD_QUEUE_CANCEL_BANK_2: Callee = Callee {
-        addr: 0x0028_a728,
-        f: ee::s07::SndLoadQueue_CancelBank,
-    };
-
-    pub const SND_BANK_MAN_UNLOAD_BANK_2: Callee = Callee {
-        addr: 0x0028_bce8,
-        f: ee::s07::SndBankMan_UnloadBank,
-    };
-
-    pub const SONG_INSTANCE_DTOR: Callee = Callee {
-        addr: 0x002b_1f78,
-        f: ee::s08::SongInstance_dtor,
     };
 
     pub const KEYBOARD_POPUP_FIND_ENABLED_IN_COLUMN_FROM_TOP: Callee = Callee {
@@ -4423,8 +4378,6 @@ pub(crate) mod table {
     pub const BXSTRING_RELEASE: u32 = 0x0031_80b8;
 
     pub const PS2_MEM_CARD_CREATE: u32 = 0x002c_22c8;
-
-    pub const PATH_STOP_TRACKS: u32 = 0x003d_2a68;
 
     pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
 

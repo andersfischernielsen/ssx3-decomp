@@ -286,6 +286,8 @@ kernel services the function no longer uses, and anything uncertain.
   also check the caller's continuation when the incoming value can survive the call.
   Resolve indirect sites to concrete class families, not just inferred prototype arity;
   include continuation-only destructor sites and only valid tables for that method.
+  `argreads.py` follows those continuations using actual callee kill summaries;
+  the caller-saved convention alone never closes a dropped-input pair.
 - **Check the actual vtable base.** `WorldStateStream` is `0x481850`, not its first
   method at `0x481858`; both it and `ReplayStream` (`0x481898`) use slot 2 for `Read`
   and slot 3 for `ReadObjectRef`. Assert actual table words in interface fixtures.
@@ -356,3 +358,38 @@ kernel services the function no longer uses, and anything uncertain.
   those imports. Imports in a fully converted unit may now serve only its remaining
   shared test fixtures. Production-mode `cargo fix` can remove them incorrectly:
   preserve their test scope and check both reference-test and default configurations.
+  Dead fake diagnostics can point into macro arguments; remove a whole invocation
+  only when every generated fake, saved slot and installer in that group is unused.
+- **Look up an output's installed native owner before leaving its caller open.**
+  A pointer-only interface can hide an already-proved complete result. Share an
+  owned options/result API with that implementation, keeping legacy close/read/
+  copy/store ordering for aliases, instead of duplicating it or manufacturing a
+  guest frame. Share existing native math types rather than copying their formulas.
+- **Fixture ranges restrict private test data, not real live state.** Seed the
+  actual globals and tables an assigned function reads, including online/bypass
+  branches; keep fake-owned controls, objects and journals in the assigned range.
+- **An old stack buffer is not an input-length contract.** An unbounded copy into
+  a fixed frame does not justify a new native length limit. Use a growing owned
+  value; halt on an oversized result only when the real callee contract proves
+  that bound, not because a chosen compatibility buffer is too small.
+- **Pin artifact runners to their owning worktree.** `target/` can be a shared
+  symlink. Resolving a script beneath it can select another checkout's tools;
+  obtain and validate the Git root from the intended working directory before
+  importing tools or running commands.
+- **Prove the object's class, not just a plausible slot offset.** A slot beyond
+  UIObject's actual table reached UIList's destructor, inventing an a3 contract.
+  Use the production resource's class and its exact table, and assert the slot:
+  the main menu's UIText method takes `(self, enable)`, not destructor context.
+- **Caller-saved does not mean overwritten.** Follow a no-read callee's return
+  into the caller's continuation until an actual register write. A kill must hold
+  on every returning path; an unknown indirect edge stays unknown even if the
+  caller overwrites the lane afterward.
+- **Argument proofs belong to the installed owner and their stated context.**
+  Holding a native entry invalidates proofs that relied on its first overwrite;
+  its old fallback needs separate evidence. Propagate holds through both direct
+  Rust calls and argument-proof dependencies. No-input is not an all-return kill,
+  and a callsite-specific proof is not a global callee certificate.
+- **Bound an unresolved caller chain rather than guessing.** Attribute audit pairs
+  to individual boundary tests, keep unsupported entries uninstalled, and record
+  their exact frontier. Passing faked boundaries or preserving a prefix does not
+  prove that an upstream omitted lane is unused.

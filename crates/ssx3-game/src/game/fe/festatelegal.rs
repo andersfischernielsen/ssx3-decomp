@@ -1,146 +1,29 @@
 //! `src/fe/festatelegal.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
 use crate::call::Flow;
 use crate::call::Frame;
-use crate::call::Target;
+
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::feasyncfile::fe_ctor_with_vtable;
-pub(crate) use crate::game::fe::feasyncfile::fe_dtor_with_vtable;
-pub(crate) use crate::game::fe::festatebonusmaterial::FE_UI_STATE_CTOR;
-pub(crate) use crate::game::fe::festatebonusmaterial::FE_UI_STATE_DTOR;
-pub(crate) use crate::game::fe::festateoptions::oc832_lw;
-pub(crate) use crate::game::fe::festateoptions::oc832_sw;
-use crate::tick;
+
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0018_7cb8,
-        fe_screen_autosave_popup_update,
-        "FEScreenAutosavePopup_Update",
-    ),
-    (
-        0x001d_e990,
-        fe_screen_autosave_popup_ctor_2,
-        "FEScreenAutosavePopup_ctor_2",
-    ),
-    (
-        0x001d_e9c8,
-        fe_screen_autosave_popup_dtor,
-        "FEScreenAutosavePopup_dtor",
-    ),
-    (
-        0x0018_7c50,
-        fe_screen_autosave_popup_init,
-        "FEScreenAutosavePopup_Init",
-    ),
-    (
-        0x0018_7d38,
-        cfe_state_options_apply_cheat_code,
-        "cFEStateOptions_ApplyCheatCode",
-    ),
-    (
-        0x001d_e9f0,
-        fe_screen_autosave_popup_transition_in_001de9f0,
-        "FEScreenAutosavePopup_TransitionIn",
-    ),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
+    0x0018_7d38,
+    cfe_state_options_apply_cheat_code,
+    "cFEStateOptions_ApplyCheatCode",
+)];
 
 // ---------------------------------------------------------------------------
 // FE state construction / locale tables.
-
-/// The autosave popup's delay before it looks up the autosave screen: 4 s at
-/// 60 Hz (the original's `self+0x48 == 0xf0`, 240 frames).
-const AUTOSAVE_POPUP_FRAMES: u32 = 240;
-
-/// `void FEScreenAutosavePopup_Update(FEScreenAutosavePopup* p)` (0x00187cb8):
-/// tick the base state; 4 s after the popup was created look up the autosave
-/// screen, start its thread (or report failure) and close the top states.
-///
-/// The delay is a wall clock duration, so the count it waits for is
-/// `ticks_from_frames60(240)` (240 at 60 Hz, 480 at 120, 960 at 240). The
-/// comparison stays an equality test: the original fires once, on the update
-/// whose counter reaches the limit, and never again.
-pub fn fe_screen_autosave_popup_update(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        c.g[SP][0] = sx(sp(c).wrapping_sub(0x20));
-        c.sq(S0, sp(c).wrapping_add(0x10));
-        c.sd(sp(c), c.g[RA][0]);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, 0x0039_e510, 0x0018_7ccc)?; // UIState_Update
-        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x48));
-        c.g[V1][0] = tick::ticks_from_frames60(c, AUTOSAVE_POPUP_FRAMES) as u64;
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(1));
-        let waiting = c.g[V0][0] != c.g[V1][0];
-        c.sw((c.g[S0][0] as u32).wrapping_add(0x48), c.g[V0][0]);
-        if !waiting {
-            c.cycles += 10;
-            c.g[A0][0] = sx(0x0045_dc60);
-            c.g[RA][0] = sx(0x0018_7cec);
-            call_ptr(c, 0x0031_7670, 0x0018_7cec)?; // StrHash
-            c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x40));
-            c.g[A1][0] = c.g[V0][0];
-            call_ptr(c, 0x0039_c778, 0x0018_7cf8)?; // UIScreen_LookupValue
-            c.g[A1][0] = c.g[V0][0];
-            c.g[V0][0] = 0xffff;
-            let missing = c.g[A1][0] == c.g[V0][0];
-            c.g[A1][0] = c.g[A1][0] & 0xffff;
-            if !missing {
-                c.cycles += 3;
-                c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x40));
-                c.g[A2][0] = 1;
-                call_ptr(c, 0x0039_c870, 0x0018_7d14)?; // UIScreen_StartThread
-            }
-            c.cycles += 4;
-            c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
-            c.g[A1][0] = 1;
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
-            call_ptr(c, 0x0039_f190, 0x0018_7d24)?; // UIStateMgr_CloseTopStates
-        }
-        c.cycles += 4;
-        c.lq(S0, sp(c).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(sp(c));
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x20));
-        abi::ret(c);
-        Ok(())
-    })
-}
-
-/// `FEScreenAutosavePopup` constructor (0x1de990): `UIState_ctor(this, 0)`,
-/// vtable at `+8`.
-pub fn fe_screen_autosave_popup_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        fe_ctor_with_vtable(
-            c,
-            14,
-            true,
-            false,
-            Target::Table(FE_UI_STATE_CTOR),
-            0x001d_e9a8,
-            0x4b60,
-        )
-    });
-}
-
-/// `FEScreenAutosavePopup` destructor (0x1de9c8): vtable at `+8`, then
-/// `UIState_dtor(this)`.
-pub fn fe_screen_autosave_popup_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        fe_dtor_with_vtable(c, 10, Target::Table(FE_UI_STATE_DTOR), 0x4b60, 0x001d_e9e4)
-    });
-}
 
 /// Cheat-character codes: (return address of the hash call, hash, character
 /// type in `a3`, loop head). Each grants the character in ten slots.
@@ -707,168 +590,21 @@ pub(crate) fn oc831_scan(c: &mut Cpu) -> Flow {
     }
 }
 
-/// `void FEScreenAutosavePopup_Init(this)` (0x187c50): add the autosave screen
-/// to the engine (`this+0x10`) by hash name; keep it at `+0x40` and play its
-/// frame 0; clear the frame counter (`+0x48`).
-pub fn fe_screen_autosave_popup_init(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        frame.save(c, S0, 0x20);
-        c.g[A0][0] = 0x0046_0000;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x22f0));
-        c.g[S0][0] = oc832_lw(c, S1, 0x10);
-        call_ptr(c, 0x0031_7670, 0x0018_7c74)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[V0][0];
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0039_7cc0, 0x0018_7c88)?;
-        let no_screen = c.g[V0][0] == 0;
-        oc832_sw(c, S1, 0x40, c.g[V0][0]);
-        if !no_screen {
-            c.cycles += 4;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = 0;
-            c.g[A2][0] = 0;
-            call_ptr(c, 0x0039_c870, 0x0018_7ca0)?;
-        }
-        c.cycles += 6;
-        oc832_sw(c, S1, 0x48, 0);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `FEScreenAutosavePopup_TransitionIn` (0x001d_e9f0): straight-line leaf. Mechanical port of the generated body.
-pub fn fe_screen_autosave_popup_transition_in_001de9f0(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0x1;
-    ret(c);
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-    use crate::difftest::fill;
-
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::w;
     use ssx3_ee as ee;
 
     // ---------------------------------------------------------------- FE core
 
-    #[test]
-    fn fe_screen_autosave_popup_update_matches() {
-        check(
-            ee::s02::f_00187cb8__generated,
-            fe_screen_autosave_popup_update,
-            60,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x187c, 3);
-                let p = DATA;
-                w(c, p + 0x48, if seed % 4 == 0 { 0xef } else { r.next_u32() });
-                w(c, p + 0x40, if seed % 3 == 0 { 0 } else { DATA + 0x600 });
-                w(c, p + 0x10, DATA + 0x700);
-                fill(c, &mut r, p + 0x20, 8);
-                c.g[A0][0] = sx(p);
-            },
-        );
-    }
-
     // --------------------------------------------------- autosave popup timer
-
-    /// A callee outside the translated code: answer null and return at once.
-    /// The popup's state manager and screen pointers are zero, so the only
-    /// work of the update is the base state, which lands in the `miss` hook.
-    fn no_callee(c: &mut Cpu, _target: u32) {
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    /// `FEScreenAutosavePopup_Update` at rate `hz`, `n` times from a zero
-    /// counter; the `v0` the last update left. While it is waiting that is the
-    /// counter (n); on the update that fires it is the zero the closing
-    /// `UIStateMgr_CloseTopStates` call leaves behind.
-    fn autosave_after(hz: u32, n: u32) -> u64 {
-        let mut c = crate::difftest::fresh();
-        c.hooks.miss = no_callee;
-        crate::tick::set_for_test(&mut c, hz);
-        c.g[GP][0] = GAME_GP as u64;
-        let this = DATA;
-        // no state manager (+0x10), no screen (+0x40), counter 0
-        for off in [0x10u32, 0x20, 0x40, 0x48] {
-            c.bus.write32(this + off, 0);
-        }
-        for _ in 0..n {
-            c.g[A0][0] = this as u64;
-            fe_screen_autosave_popup_update(&mut c);
-            assert_eq!(c.pc, crate::difftest::RA, "update did not return");
-        }
-        c.g[V0][0]
-    }
-
-    /// The autosave popup waits 4 s (240 frames) at every rate: it fires on the
-    /// 240th/480th/960th update, and exactly once (the comparison is an
-    /// equality test).
-    #[test]
-    fn fe_screen_autosave_popup_delay_follows_the_rate() {
-        for (hz, n) in [(60u32, 240u32), (120, 480), (240, 960)] {
-            assert_eq!(
-                autosave_after(hz, n - 1),
-                (n - 1) as u64,
-                "{hz} Hz: still waiting"
-            );
-            assert_eq!(autosave_after(hz, n), 0, "{hz} Hz: fires on update {n}");
-            assert_eq!(
-                autosave_after(hz, n + 1),
-                (n + 1) as u64,
-                "{hz} Hz: fires only once"
-            );
-        }
-    }
-
-    pub(crate) use crate::game::fe::festatebonusmaterial::tests::ui_state_case;
-
-    #[test]
-    fn fe_screen_autosave_popup_ctor_2_matches() {
-        ui_state_case(
-            ee::s04::f_001de990__generated,
-            fe_screen_autosave_popup_ctor_2,
-            0x001d_e990,
-        );
-    }
-
-    #[test]
-    fn fe_screen_autosave_popup_dtor_matches() {
-        ui_state_case(
-            ee::s04::f_001de9c8__generated,
-            fe_screen_autosave_popup_dtor,
-            0x001d_e9c8,
-        );
-    }
 
     use crate::difftest::fakes;
     use crate::difftest::fakes::machine;
-
-    pub(crate) use crate::game::fe::fememcard::tests::oc832_force_zero;
-    pub(crate) use crate::game::fe::festateoptions::tests::oc832_machine;
-    pub(crate) use crate::game::fe::festateoptions::tests::oc832_w;
-
-    pub(crate) use crate::game::fe::festateoptions::tests::OC832_ENGINE;
-
-    pub(crate) use crate::game::fe::festateoptions::tests::OC832_OBJ;
 
     use std::sync::atomic::AtomicUsize;
 
@@ -1165,40 +901,6 @@ pub(crate) mod tests {
                 }
                 c.g[A0][0] = (DATA + 0x1000) as u64;
                 c.pc = 0x0018_7d38;
-            },
-        );
-    }
-
-    /// `FEScreenAutosavePopup_Init`: with and without the screen.
-    #[test]
-    fn fe_screen_autosave_popup_init_matches() {
-        check(
-            ee::s02::f_00187c50__generated,
-            fe_screen_autosave_popup_init,
-            8,
-            &|c, seed| {
-                oc832_machine(c, seed, 0x187c50, 3);
-                c.pc = 0x0018_7c50;
-                c.g[A0][0] = sx(OC832_OBJ);
-                oc832_w(c, OC832_OBJ + 0x10, OC832_ENGINE);
-                oc832_w(c, OC832_OBJ + 0x48, 77);
-                if seed % 2 == 1 {
-                    oc832_force_zero(c, 0x0039_7cc0);
-                }
-            },
-        );
-    }
-
-    /// `FEScreenAutosavePopup_TransitionIn` (0x001d_e9f0) against the generated body.
-    #[test]
-    fn fe_screen_autosave_popup_transition_in_001de9f0_matches() {
-        check(
-            ee::s04::f_001de9f0__generated,
-            fe_screen_autosave_popup_transition_in_001de9f0,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x1de9f0, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
     }

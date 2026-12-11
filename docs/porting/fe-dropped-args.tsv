@@ -1,0 +1,27 @@
+callee	name	register	scanner	status	frontier
+0014dd58	BELibrary_GetInterface	a3	?	OPEN-INHERITED-REQUALIFICATION	Live BELibrary slot+8: 001565c8/001530e0/00156390; id-zero getter 001448d8
+001a03c0	FEModule_InitRiderPreviews	a1	?	OPEN-INHERITED-REQUALIFICATION	Unowned preview constructor 0019e3d0
+001a03c0	FEModule_InitRiderPreviews	a2	?	OPEN-INHERITED-REQUALIFICATION	Unowned preview constructor 0019e3d0
+001a0420	FEModule_DestroyRiderPreviews	a2	?	OPEN-INHERITED-REQUALIFICATION	Installed 001a04c8 preserves the lane into unowned preview unload 0019eba0
+001a0420	FEModule_DestroyRiderPreviews	a3	?	OPEN-INHERITED-REQUALIFICATION	Installed 001a04c8 preserves the lane into unowned preview unload 0019eba0
+001a16c0	FEUICustom_v05	a3	?	OPEN-INHERITED-REQUALIFICATION	Cached GetInstance can preserve the lane into BELibrary_GetInterface's unresolved live method
+001d5428	MemCardStateBase_dtor	a3	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; a downstream UIState_dtor proof does not establish this wrapper's continuation
+00202770	EventSelect_PostInput	a2	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; keyboard direction signatures do not establish its complete continuation
+00202770	EventSelect_PostInput	a3	READ	OPEN-INHERITED-REQUALIFICATION	Unowned entry; inspect actual consumption rather than inferring a kill from keyboard call arity
+0028bf78	SSXAudioSystem_SetMusicMode	a2	?	OPEN-INHERITED-REQUALIFICATION	Playlist paths 002b3fe8/002b4060; mode-2 continuation 0028b1b0
+0028bf78	SSXAudioSystem_SetMusicMode	a3	?	OPEN-INHERITED-REQUALIFICATION	Playlist paths 002b3fe8/002b4060; mode-2 continuation 0028b1b0
+0028f140	SSXAudioSystem_SetFEMusicScreen	a3	?	OPEN-INHERITED-REQUALIFICATION	PostEvent chain 002b3bc0 -> 002b3b88 -> 002b20c8 -> 003d16f0 reaches unowned 003d5450
+002dbee0	cFXLoader_dtor	a2	?	OPEN-INHERITED-REQUALIFICATION	Unowned 0037cb50 before optional final delete
+002dbee0	cFXLoader_dtor	a3	?	OPEN-INHERITED-REQUALIFICATION	Unowned 0037cb50 before optional final delete
+0036a020	GraphicsMan_FreeAllTextures	a2	?	OPEN-INHERITED-REQUALIFICATION	Unowned 0037c830
+0036a020	GraphicsMan_FreeAllTextures	a3	?	OPEN-INHERITED-REQUALIFICATION	Unowned 0037c830
+00397b70	UIEngine_dtor	a3	?	OPEN-INHERITED-REQUALIFICATION	Resource/bank deletes are qualified; 001dd530/001e0740/00398078 remain unresolved
+00398798	cUIGroup_HandleInput	a3	?	OPEN-INHERITED-REQUALIFICATION	Live onInput methods 003a4bd8/003a13e0/0039dfe8/00399970/0039bed8 and traversal/operator/input extensions
+0039ced0	UIScreen_CreateObjects	a2	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; prototype alone does not establish its complete continuation
+0039ced0	UIScreen_CreateObjects	a3	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; prototype alone does not establish its complete continuation
+0039e4a0	UIState_Shutdown	a1	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; unary/panel assertions are not a complete current-owner proof
+0039e4a0	UIState_Shutdown	a3	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; unary/panel assertions are not a complete current-owner proof
+003a0d00	cUIText_setUnicodeStringWrap	a2	?	OPEN-INHERITED-REQUALIFICATION	Unowned first dirty callback 003a4a08, then 003a04f0
+003a0d00	cUIText_setUnicodeStringWrap	a3	?	OPEN-INHERITED-REQUALIFICATION	Unowned first dirty callback 003a4a08, then 003a04f0
+003b3a10	SHP_FindLongName	a2	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; signature/epilogue assertions do not prove all descendant continuations
+003b3a10	SHP_FindLongName	a3	?	OPEN-INHERITED-REQUALIFICATION	Unowned entry; signature/epilogue assertions do not prove all descendant continuations

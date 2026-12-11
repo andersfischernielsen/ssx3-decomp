@@ -1,9 +1,10 @@
 //! `src/fe/festatebonusmaterial.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -16,32 +17,6 @@ pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // Video player.
-
-/// The front-end widget-notify results.
-pub(crate) const WIDGET_IGNORED: u64 = 0x101;
-
-pub(crate) const WIDGET_ACTIVATED: u64 = 0x100;
-
-/// The two-key widget predicates (0x1F3CC8, 0x1F43D8, 0x1955B8): ids at or
-/// above the second threshold are ignored (0x101); below the first threshold
-/// also 0x101; in between answers 0x100.
-pub(crate) fn widget_range_notify(c: &mut Cpu, low: u64) {
-    c.cycles += 3;
-    c.g[V1][0] = (c.g[A2][0] < 0xa) as u64;
-    let above = c.g[V1][0] == 0;
-    c.g[V0][0] = WIDGET_IGNORED;
-    if !above {
-        c.cycles += 4;
-        c.g[A0][0] = (c.g[A2][0] < low) as u64;
-        c.g[V1][0] = WIDGET_IGNORED;
-        c.g[V0][0] = WIDGET_ACTIVATED;
-        if c.g[A0][0] != 0 {
-            c.g[V0][0] = c.g[V1][0];
-        }
-    }
-    c.cycles += 2;
-    abi::ret(c);
-}
 
 /// `UIState_ctor` (0x39e2a0), reached through the function table.
 pub(crate) const FE_UI_STATE_CTOR: u32 = 0x0039_e2a0;

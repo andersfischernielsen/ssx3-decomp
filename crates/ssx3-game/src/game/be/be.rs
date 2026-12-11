@@ -6,7 +6,7 @@ use crate::abi::reg;
 use crate::abi::set_reg;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::sp;
+
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
@@ -14,7 +14,7 @@ use crate::call::VSlot;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::camera::camera::gp;
-pub(crate) use crate::game::fe::feasyncfile::gpn;
+
 pub(crate) use crate::game::fe::feasyncfile::lw;
 pub(crate) use crate::game::scripter::ssxscriptengine::p;
 pub(crate) use crate::game::wscript::wscriptman::gp as gp_2;
@@ -32,7 +32,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         be_reset_player_profile,
         "BE_ResetPlayerProfile",
     ),
-    (0x0014_de68, be_library_set_phase, "BELibrary_SetPhase"),
     (0x0014_dfa8, be_library_load_state, "BELibrary_LoadState"),
     (
         0x0014_e048,
@@ -192,48 +191,6 @@ pub(crate) fn vt_call(
     c.g[func_reg][0] = func;
     c.g[A0][0] = sx((obj as u32).wrapping_add(delta as u32));
     call_ptr(c, func as u32, ret)
-}
-
-/// `void BELibrary_SetPhase(int phase)` (0x0014de68): leave the previous
-/// phase's library (vtable `+0x18`/`+0x1c`) and enter the new one (vtable
-/// `+0x20`/`+0x24`), recording the phase in `gp-0x1efc`.
-pub fn be_library_set_phase(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        c.g[SP][0] = sx(sp(c).wrapping_sub(0x30));
-        c.g[V0][0] = c.lw(gpn(c, 0x1efc));
-        c.sq(S1, sp(c).wrapping_add(0x10));
-        c.sq(S0, sp(c).wrapping_add(0x20));
-        c.g[S1][0] = c.g[A0][0];
-        let same = c.g[V0][0] == c.g[S1][0];
-        c.sd(sp(c), c.g[RA][0]);
-        if !same {
-            c.cycles += 19;
-            c.g[S0][0] = sx(0x0053_08a8);
-            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S0][0] as u32));
-            c.g[A2][0] = c.lw(c.g[V0][0] as u32);
-            c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(4));
-            let vt = c.g[V1][0];
-            let obj = c.g[A2][0];
-            vt_call(c, vt, 0x18, obj, A1, 0x0014_deac)?;
-            c.g[V0][0] = sx((c.g[S1][0] as u32) << 2);
-            c.sw(gpn(c, 0x1efc), c.g[S1][0]);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S0][0] as u32));
-            c.g[A1][0] = c.lw(c.g[V0][0] as u32);
-            c.g[V1][0] = c.lw((c.g[A1][0] as u32).wrapping_add(4));
-            let vt = c.g[V1][0];
-            let obj = c.g[A1][0];
-            vt_call(c, vt, 0x20, obj, V0, 0x0014_ded0)?;
-        }
-        c.cycles += 5;
-        c.lq(S0, sp(c).wrapping_add(0x20));
-        c.lq(S1, sp(c).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(sp(c));
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x30));
-        abi::ret(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -438,7 +395,6 @@ pub(crate) mod tests {
 
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w;
     pub(crate) use crate::game::sound::bankmanager::tests::rng;
@@ -503,22 +459,6 @@ pub(crate) mod tests {
                 // No BE library: the first call is skipped for every second seed.
                 let library = if seed % 2 == 0 { 0 } else { DATA + 0x6000 };
                 c.bus.write32(GAME_GP.wrapping_sub(0x1ef8), library);
-            },
-        );
-    }
-
-    #[test]
-    fn be_library_set_phase_matches() {
-        check(
-            ee::s01::f_0014de68__generated,
-            be_library_set_phase,
-            80,
-            &|c, seed| {
-                let _ = base(c, seed, 0x14de, 2);
-                let old = (seed % 4) as u32;
-                let new = if seed % 2 == 0 { old } else { (seed / 4) % 4 };
-                w(c, GAME_GP.wrapping_sub(0x1efc), old);
-                c.g[A0][0] = new as u64;
             },
         );
     }

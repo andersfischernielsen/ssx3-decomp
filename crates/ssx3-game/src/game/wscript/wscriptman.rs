@@ -65,16 +65,6 @@ pub(crate) mod callee {
         f: ee::s08::CrowdAudio_InstanceRemoveAllSources,
     };
 
-    pub const BANK_MONITOR_INSTANCE_POLL_FREE: Callee = Callee {
-        addr: 0x002a_bb80,
-        f: ee::s08::BankMonitorInstance_PollFree,
-    };
-
-    pub const BANK_MONITOR_INSTANCE_SET_PITCH: Callee = Callee {
-        addr: 0x002a_be78,
-        f: ee::s08::BankMonitorInstance_SetPitch,
-    };
-
     pub const CPS2_MEMCARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
         f: ee::s08::cPS2MemCard_SetState,
@@ -190,11 +180,6 @@ pub(crate) mod callee {
         f: ee::s03::NetFEState_OnChildEvent,
     };
 
-    pub const UI_OBJECT_SET_USER_DATA: Callee = Callee {
-        addr: 0x003a_0330,
-        f: ee::s13::UIObject_SetUserData,
-    };
-
     pub const NET_FE_STATE_CTOR: Callee = Callee {
         addr: 0x001a_8500,
         f: ee::s03::NetFEState_ctor,
@@ -218,8 +203,6 @@ pub(crate) mod table {
 
     pub const SND_BANK_REMOVE: u32 = 0x003b_6300;
 
-    pub const SND_MIDI_RESUME: u32 = 0x003b_9dc8;
-
     pub const SCE_MC_FLUSH: u32 = 0x0040_ab80;
 
     pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
@@ -227,8 +210,6 @@ pub(crate) mod table {
     pub const BUILTIN_VEC_DELETE: u32 = 0x0031_7e98;
 
     pub const MEM_FREE: u32 = 0x0025_23a8;
-
-    pub const STR_HASH: u32 = 0x0031_7670;
 
     pub const SERIALIZE_READ_U32: u32 = 0x002d_2510;
 

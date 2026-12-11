@@ -188,12 +188,12 @@ pub fn dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
 }
 
 #[derive(Clone, Copy)]
-struct Quaternion([VuF32; 4]);
+pub(crate) struct Quaternion(pub(crate) [VuF32; 4]);
 
 impl Quaternion {
-    const IDENTITY: Self = Self([VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE]);
+    pub(crate) const IDENTITY: Self = Self([VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE]);
 
-    fn axis_angle(c: &mut Cpu, axis: u32, sin: FpuF32, cos: FpuF32) -> Self {
+    pub(crate) fn axis_angle(c: &mut Cpu, axis: u32, sin: FpuF32, cos: FpuF32) -> Self {
         Self([
             VuF32((sin * FpuF32(c.lwu(axis) as u32)).0),
             VuF32((sin * FpuF32(c.lwu(axis + 4) as u32)).0),
@@ -202,7 +202,7 @@ impl Quaternion {
         ])
     }
 
-    fn multiply(self, rhs: Self) -> Self {
+    pub(crate) fn multiply(self, rhs: Self) -> Self {
         let [ax, ay, az, aw] = self.0;
         let [bx, by, bz, bw] = rhs.0;
         let cross = [

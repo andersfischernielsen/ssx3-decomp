@@ -77,6 +77,7 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 | Area intersect (n10, #193) | All 174 original entries and 108 inspected callees are native in `ssx3-game-intersect`. Another 26 inspected callees are in mem (13), wscript (5), util (6), replay (1) and animation (1). Eight app/input/focus entries bring the total to 316 new installed entries; the existing AI focus traversal is also native. Typed bicubic grid math replaces VU0 execution, retaining compatibility outputs for legacy readers. The app frame handshake and both focus walks/full update use typed state and Rust-owned scratch collections. Deleted 315 replaced registered bodies, the PS2-shaped AI traversal and dead helpers/fixtures. Only `operator_new_named` retains an old body among the original 308 entries for direct Rust callers. | ✅ All 473 scoped intersection argument pairs are closed (431 conservative scanner `no`, 42 manual proofs), plus four focus notification pairs. Final strict native/PS2 runs: 4296 passed, one pre-existing ignore; focused strict root checks: nine passed after the full root run's sole inventory failure was fixed. Production and default test compilation have no warnings. Nine events, eight scenarios and the 6000-frame replay pass with advancing game updates. The saved-profile 120 Hz menu replay completes 17,900 frames, over 9000 in Snow Jam, without a stall or crash. Gate re-baselined: 69,054 bytes differ from `ds1-n10-before.bin`; the invalid no-halt-only baseline is separately retained as `ds1-n10-stalled.bin`. No kernel service removal or syscall-count reduction is claimed. |
 | FE foundations (n11) | First front-end chunk in `ssx3-game-fe`: 104 new entries (92 FE, 12 inspected UI/render/FX/hash helpers), covering screen and state lifecycle, event and multiplayer selection, circuits, transitions, bonus material, the custom-state factory/dispatcher and rider previews. Deleted all 104 replaced old bodies and 18 dead production helpers. Four existing EA-file query wrappers now consume Rust-owned optional results, preserving alias-sensitive compatibility stores; the producer/platform ABI buffers remain follow-up work. Pruning now recognizes production bodies and callbacks after inline test modules. | ✅ 104 strict FE boundaries, 120 strict EA-file boundaries, 1984 retained root/coverage tests and 17 pruning-tool tests pass. All 258 omitted-register pairs are closed (224 scanner `no`, 34 manual proofs). Production binaries and default test compilation are warning-free; formatting and the production generated-code check pass. Nine events, eight scenarios, the 6000-frame replay and the saved-profile 120 Hz menu replay (17,900 frames, over 9000 in Snow Jam) pass with advancing updates and no stall/crash. All cards are copies. Gate re-baselined: 239 bytes differ from `ds1-n11-before.bin`. No kernel service changed; no syscall-count reduction is claimed. |
 | FE states (n12) | 178 new entries (93 FE, 85 inspected helpers; 282 cumulative entries in `ssx3-game-fe`): audio options, character setup, debug keyboard, rider biography/detail, rewards and the bounded credits lifecycle; profile, preview, popup, music and UI/text caller chains. Names, UTF16 strings, vectors, preview values and layout rectangles are Rust values. Group input uses an iterative Rust cursor stack, with an on-demand pointer ABI bridge only for unknown extensions. Deleted 174 replaced old bodies and 39 dead production helpers; four bodies remain conservatively rooted. | ✅ 287 strict FE tests and 1855 retained-unit/coverage/layout tests pass. All 523 omitted-register pairs are closed (444 scanner `no`, 79 manual proofs). Final reference/default test compilation and production binaries are warning-free; formatting and the production generated-code check pass. Nine events, eight scenarios, the 6000-frame replay and the saved-profile 120 Hz menu replay (17,900 frames, over 9000 in Snow Jam) pass with advancing updates and no stall/crash. All cards are copies. Gate re-baselined: 3226 bytes differ from `ds1-n12-before.bin`. Three private-vector initialization paths remain old/open below. No kernel service changed; no syscall-count reduction is claimed. |
+| FE menus (n13) | 143 new entries (93 FE, 50 inspected helpers; 425 cumulative FE-crate entries): the bounded autosave-popup, menu/overlay/lodge/store/character-selection support and audio/input/asset chains. Movie options, archive-mount results and stream/request status have owned result APIs. All 143 replaced old bodies are deleted, with dead helpers, constants and fixtures. Unsupported caller/proof dependencies remain uninstalled, not normalized away. | ✅ 500 strict FE tests, 251 strict provider tests and 3541 retained-root/coverage/layout tests pass. All 168 installed-boundary argument pairs are qualified (131 scanner `no`, 37 manual proofs); broader inherited debt and 76 uninstalled assignments are recorded below. Final reference/default test compilation and production binaries are warning-free; formatting and the production generated-code check pass. Nine events, eight scenarios and the 6000-frame replay pass before pruning; the final rebuilt binary passes the 17,900-frame saved-profile 120 Hz menu replay, over 9000 frames in Snow Jam, without a stall/crash. All cards are copies. Gate re-baselined: 2598 bytes differ from `ds1-n13-before.bin`. No kernel service changed; no syscall-count reduction is claimed. |
 
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
@@ -131,6 +132,44 @@ need a bounded caller-chain fixture that establishes every initial component.
 The installed vector API takes an explicit initial value and preserves null or
 partial-write results; it does not invent a zero vector for these old locals.
 
+The continuation-aware scanner correction (#201) supersedes the earlier blanket
+argument-closure claims. A callee that ignores an incoming register can return it
+unchanged to a later consumer; caller-saved is not evidence of an overwrite.
+Rechecking the 79 inherited n12 manual certificates against their current native
+owners qualifies 53 and leaves 26 unrequalified pairs in
+`docs/porting/fe-dropped-args.tsv`. These are incomplete proofs, not 26 demonstrated
+gameplay bugs. Earlier scanner counts remain historical, not current certificates.
+
+The n13 menu installation is deliberately narrower than its passing test suite:
+143 new entries, 20,040 MIPS bytes, 425 cumulative FE-crate entries and 4494
+cumulative native addresses. Its 143 installed boundaries expose 168 unique
+omitted-register pairs: 131 conservative scanner `no`, 33 scanner-unknown manual
+proofs and four `READ` manual proofs. The 37 manual decisions and their exact
+boundary contexts are preserved in `docs/porting/fe-menu-args.tsv`; this does not
+close every pair from the broader 500-test suite or its held prototypes.
+
+`docs/porting/fe-held.tsv` records all 76 assigned-but-uninstalled n13 addresses.
+The historical 198-entry candidate snapshot accounts for 55 of them; the rest
+include earlier holds, pending audits and unchanged old frontiers. Passing
+prototypes retain their tests, but exclusive adapters are reference-test-only.
+Holds propagate through direct Rust calls and native-owner proof dependencies.
+In particular, an incoming-lane no-read proof for old `UIMenu_SetSelection` is
+valid independently of its held native owner, but is not an all-return kill or
+proof of that prototype's outgoing arguments. The five keyboard direction
+certificates conditional on `InputBinding_EvalBool` now have their required
+native owner installed.
+
+The n13 baseline keeps the passing n12 dump as `ds1-n13-before.bin`.
+Its 32 MiB successor is
+`804e50a0884aaae84740b4e4ee0f3ae657f7bb6e5036cbaa888d528cb0493258`;
+2598 bytes differ intentionally. The final pruned binary has SHA-256
+`3f9f22b4b42b92fc14856ec26c3ffae7a9e51f07dfc427a4c3bdb6ab99909f05`.
+Its saved-profile menu replay finishes 17,900 frames (last sample 17,880),
+exit 0, `halted: None`, with advancing updates and no stall. Screenshots at
+7000/8000/12000/17000 show the Snow Jam event card, then race clock
+00:04/00:37/01:19 and course progress 2%/14%/28%. The source card remains at
+SHA-256 `3fe419535718291b26b3d1f8190abfa62e9f554ec936b2aaa75d7722df43217f`.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -138,9 +177,9 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after the n12 states):
-fe 2328, sound 870, dirtysock 791, object 669, be 526, main 510, render 473, worldpainter 418,
-visualfx 355, ui 291, bx 326, world 290, seg 259, intersect 0.
+Remaining counts for the requested areas (installed-table inventory after the n13 menus):
+fe 2235, sound 846, dirtysock 789, object 669, be 525, main 510, render 468, worldpainter 418,
+visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,
 `native-rendering.md` N6) comes last. Lists are cut by MIPS byte budget (about 3000 bytes per

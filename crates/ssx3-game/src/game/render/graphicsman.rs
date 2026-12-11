@@ -12,17 +12,11 @@ use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
-use crate::events::deliver_event;
+
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::be::beintplayer::lh as lh_2;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_3;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::gpa;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lh_at;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
-pub(crate) use crate::game::fe::festateload::at as at_2;
+
 pub(crate) use crate::game::fe::festaterewards::r;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::lw as lw_2;
 pub(crate) use crate::game::fe::ovtemplatepausemenu::sw;
@@ -55,16 +49,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0036_9a78,
         ps2_graphics_man_match_blended_matrix,
         "PS2GraphicsMan_MatchBlendedMatrix",
-    ),
-    (
-        0x0036_9c28,
-        ps2_graphics_man_wait_for_render_idle,
-        "PS2GraphicsMan_WaitForRenderIdle",
-    ),
-    (
-        0x0036_9ff8,
-        graphics_man_snapshot_texture_table,
-        "GraphicsMan_SnapshotTextureTable",
     ),
     (0x0036_a2c0, ps2_graphics_man_v94, "PS2GraphicsMan_v94"),
     (
@@ -273,9 +257,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::ai::rider::callee::EMITTER_ADVANCE_DESC_TIME;
 
     pub(crate) use crate::game::ai::rider::callee::EMITTER_UPDATE_DESCRIPTOR;
-
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::EA_THREAD_YIELD;
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::EA_TIMER_SERVICE;
 
     pub(crate) use crate::game::fe::festaterewards::callee::VFX_PLANTS_GET_SWAY_MATRIX;
 
@@ -717,26 +698,6 @@ pub fn emitter_set_desc_curve_a(c: &mut Cpu) {
     c.f[12] = (a - FpuF32(c.f[0])).0; // a - 1.5 * c
     Addr(base.wrapping_add(0x18)).write_fpu(c, FpuF32(c.f[12]));
     abi::ret(c);
-}
-
-/// `void GraphicsMan_SnapshotTextureTable(GraphicsMan* self)` (0x369ff8):
-/// call slot 0xf2 of the current texture table (`+0x10d8`).
-pub fn graphics_man_snapshot_texture_table(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(at_2(abi::arg(c, 0), 0x10d8)).lw(c);
-        let table = c.g[V0][0] as u32;
-        c.g[V1][0] = Addr(at_2(table, 0x3c8)).lh(c);
-        c.g[A1][0] = Addr(at_2(table, 0x3cc)).lw(c);
-        let target = c.g[A1][0] as u32;
-        c.g[A0][0] = sx(abi::arg(c, 0).wrapping_add(c.g[V1][0] as u32));
-        call_ptr(c, target, 0x0036_a014)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
 }
 
 /// `Emitter` destroying destructor (0x370758): the particle emitter's base
@@ -5137,84 +5098,6 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu) {
     c.g[SP][0] = sx(at(c, SP, 0xb0));
     c.pc = t;
     return;
-}
-
-/// `int PS2GraphicsMan_WaitForRenderIdle(PS2GraphicsMan* self)` (0x369c28):
-/// wait until the renderer reports idle, servicing timers and yielding the
-/// EE thread between polls. Dispatcher-shaped: an event unwind leaves `pc`
-/// at_3 the poll loop head and the trampoline re-enters there.
-pub fn ps2_graphics_man_wait_for_render_idle(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc = c.pc;
-        if pc == 0x0036_9c28 {
-            c.cycles += 5;
-            open(c, 0x20);
-            let sp0 = spv(c);
-            c.sq(16, at_3(sp0, 0x10));
-            c.sd(sp0, c.g[RA][0]);
-            c.g[S0][0] = c.g[A0][0];
-            pc = 0x0036_9c88;
-        }
-        loop {
-            if pc == 0x0036_9c88 {
-                c.cycles += 7;
-                let this = c.g[S0][0];
-                c.g[V1][0] = lw_at(c, this, 0x10d8);
-                c.g[A0][0] = lh_at(c, c.g[V1][0], 0x90);
-                c.g[V0][0] = lw_at(c, c.g[V1][0], 0x94);
-                let func = c.g[V0][0] as u32;
-                c.g[A0][0] = sx(at_3(this as u32, c.g[A0][0] as u32));
-                call_ptr(c, func, 0x0036_9c9c)?;
-                let idle = c.g[V0][0] == 0;
-                let sp0 = spv(c);
-                c.g[RA][0] = c.ld(sp0);
-                if idle {
-                    if event_due(c) && deliver_event(c, 0x0036_9c40) {
-                        return Err(crate::call::Unwound);
-                    }
-                    pc = 0x0036_9c40;
-                } else {
-                    c.cycles += 3;
-                    c.lq(16, at_3(sp0, 0x10));
-                    let ra = c.g[RA][0] as u32;
-                    c.g[SP][0] = sx(at_3(sp0, 0x20));
-                    c.pc = ra;
-                    return Ok(());
-                }
-            } else if pc == 0x0036_9c40 {
-                c.cycles += 18;
-                let g = gpa(c, 0x2a74);
-                c.g[V0][0] = lw_at(c, g as u64, 0);
-                c.g[A1][0] = lw_at(c, c.g[V0][0], 8);
-                c.g[V1][0] = lw_at(c, c.g[A1][0], 8);
-                c.g[A0][0] = lh_at(c, c.g[V1][0], 0x58);
-                c.g[V0][0] = lw_at(c, c.g[V1][0], 0x5c);
-                let func = c.g[V0][0] as u32;
-                c.g[A0][0] = sx(at_3(c.g[A1][0] as u32, c.g[A0][0] as u32));
-                call_ptr(c, func, 0x0036_9c5c)?;
-                c.g[A0][0] = 0;
-                call_ptr(c, callee::EA_TIMER_SERVICE, 0x0036_9c64)?;
-                c.g[A0][0] = 0;
-                call_ptr(c, callee::EA_THREAD_YIELD, 0x0036_9c6c)?;
-                let g = gpa(c, 0x2a74);
-                c.g[V0][0] = lw_at(c, g as u64, 0);
-                c.g[A1][0] = lw_at(c, c.g[V0][0], 8);
-                c.g[V1][0] = lw_at(c, c.g[A1][0], 8);
-                c.g[A0][0] = lh_at(c, c.g[V1][0], 0x60);
-                c.g[V0][0] = lw_at(c, c.g[V1][0], 0x64);
-                let func = c.g[V0][0] as u32;
-                c.g[A0][0] = sx(at_3(c.g[A1][0] as u32, c.g[A0][0] as u32));
-                call_ptr(c, func, 0x0036_9c88)?;
-                pc = 0x0036_9c88;
-            } else if pc == 0x0036_9c3c {
-                c.cycles += 1;
-                pc = 0x0036_9c40;
-            } else {
-                c.jump_out(pc, 0x0036_9c28, 0x0036_9cb0);
-                return Ok(());
-            }
-        }
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -10897,16 +10780,11 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::ai::ai::tests::SEEDS_2 as SEEDS_3;
-    pub(crate) use crate::game::be::beintoption::tests::slot;
-    pub(crate) use crate::game::be::beintoption::tests::VT;
+
     pub(crate) use crate::game::bx::bxstringctor::tests::base_3 as base;
 
     pub(crate) use crate::game::bx::bxstringctor::tests::SCRATCH;
 
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::fe_render_fixture;
-
-    pub(crate) use crate::game::fe::festateload::tests::clear;
-    pub(crate) use crate::game::fe::festateload::tests::OBJ;
     pub(crate) use crate::game::fe::festaterewards::tests::base_9 as base_2;
 
     pub(crate) use crate::game::fe::festaterewards::tests::strict;
@@ -10929,8 +10807,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::visualfx::boardwakefx::tests::TEX;
 
     use ssx3_ee as ee;
-
-    use ssx3_ee::s12;
 
     use ssx3_ee_rt::cpu::sx;
 
@@ -11130,24 +11006,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn graphics_man_snapshot_texture_table_matches() {
-        covered(
-            s12::f_00369ff8__generated,
-            graphics_man_snapshot_texture_table,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x369ff8, 1);
-                clear(c, OBJ, 0x40);
-                clear(c, VT, 0x40);
-                slot(c, VT, 0x3c8);
-                c.bus.write32(OBJ + 0x10d8, VT);
-                c.g[A0][0] = sx(OBJ);
-                let _ = seed;
-            },
-        );
-    }
-
-    #[test]
     fn emitter_dtor_matches() {
         check(
             ee::s12::f_00370758__generated,
@@ -11261,34 +11119,6 @@ pub(crate) mod tests {
                 for i in 0..24u32 {
                     c.bus.write32(base + 4 * i, r.edge_f32());
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn ps2_graphics_man_wait_for_render_idle_matches() {
-        check(
-            ee::s12::f_00369c28__generated,
-            ps2_graphics_man_wait_for_render_idle,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x369c28, 4);
-                c.pc = 0x0036_9c28;
-                let o = fe_render_fixture(c, &mut r);
-                c.g[A0][0] = sx(DATA);
-                // Busy: the fake answers nonzero and the poll returns at_3 once.
-                // Idle: a real zero returner sends the body through the flush
-                // block, whose first virtual call unwinds the thread so the
-                // poll loop stops after one iteration.
-                if seed % 2 == 0 {
-                    c.bus.write32(o + 0x94, 0x002d_1bd8);
-                    c.bus.write32(GAME_GP + 0x16c8, 0);
-                    c.bus.write32(crate::difftest::fakes::LOG_UNWIND_AT, 0);
-                } else {
-                    c.bus.write32(o + 0x94, FAKE);
-                    c.bus.write32(LOG_RESULTS, 0x11);
-                }
-                c.bus.write32(GAME_GP + 0x2a74, 0);
             },
         );
     }

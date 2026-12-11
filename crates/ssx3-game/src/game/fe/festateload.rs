@@ -26,16 +26,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::EVENT_SELECT_ON_WIDGET_NOTIFY;
 
-    pub const SONG_INSTANCE_PAUSE: Callee = Callee {
-        addr: 0x002b_2018,
-        f: ee::s08::SongInstance_Pause,
-    };
-
-    pub const SONG_INSTANCE_RESUME: Callee = Callee {
-        addr: 0x002b_2070,
-        f: ee::s08::SongInstance_Resume,
-    };
-
     pub const WORLD_TRIGGER_MANAGER_DTOR: Callee = Callee {
         addr: 0x002b_5988,
         f: ee::s08::WorldTriggerManager_dtor,

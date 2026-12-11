@@ -1,9 +1,8 @@
 //! `src/fe/ovtemplatepausemenu.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
 use crate::abi::r32;
-use crate::abi::ret;
+
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
@@ -20,14 +19,9 @@ pub(crate) use crate::game::fe::fepopup::ld;
 pub(crate) use crate::game::fe::fepopup::lq;
 pub(crate) use crate::game::fe::fepopup::lw_9 as lw_3;
 pub(crate) use crate::game::fe::fepopup::sq;
-pub(crate) use crate::game::fe::festatebonusmaterial::WIDGET_ACTIVATED;
-pub(crate) use crate::game::fe::festatebonusmaterial::WIDGET_IGNORED;
-pub(crate) use crate::game::fe::festaterewards::p as p_m2;
-pub(crate) use crate::game::fe::festaterewards::r;
+
 pub(crate) use crate::game::fe::ovstatepause::oc1023_at;
-pub(crate) use crate::game::wscript::wscriptman::gp;
-pub(crate) use crate::game::wscript::wscriptman::lw_4 as lw_2;
-pub(crate) use crate::game::wscript::wscriptman::sw as sw_2;
+
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -43,49 +37,9 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "OVScreenPauseFreeride_OnActivate",
     ),
     (
-        0x001f_8908,
-        ov_screen_pause_freeride_on_widget_notify,
-        "OVScreenPauseFreeride_OnWidgetNotify",
-    ),
-    (
-        0x001f_8ee0,
-        ov_screen_pause_freeride_init_mode1,
-        "OVScreenPauseFreeride_InitMode1",
-    ),
-    (
-        0x001f_8f48,
-        ov_screen_pause_freeride_init_mode2,
-        "OVScreenPauseFreeride_InitMode2",
-    ),
-    (
-        0x001f_8fb0,
-        ov_screen_pause_freeride_init_mode3,
-        "OVScreenPauseFreeride_InitMode3",
-    ),
-    (
-        0x001f_9018,
-        ov_screen_pause_freeride_init_mode4,
-        "OVScreenPauseFreeride_InitMode4",
-    ),
-    (
-        0x001f_9080,
-        ov_screen_pause_freeride_init_mode5,
-        "OVScreenPauseFreeride_InitMode5",
-    ),
-    (
-        0x001f_90e8,
-        ov_screen_pause_freeride_init_mode_6,
-        "OVScreenPauseFreeride_InitMode6",
-    ),
-    (
         0x0028_9bb8,
         ssx_audio_system_resume_game_audio,
         "SSXAudioSystem_ResumeGameAudio",
-    ),
-    (
-        0x001f_8df8,
-        ovscreen_pause_freeride_play_icon_anim,
-        "OVScreenPauseFreeride_PlayIconAnim",
     ),
     (
         0x001f_8168,
@@ -103,86 +57,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "OVScreenPauseFreeride_OnWidgetAction",
     ),
     (
-        0x0022_14f8,
-        ov_screen_pause_freeride_ctor,
-        "OVScreenPauseFreeride_ctor",
-    ),
-    (
-        0x0022_1558,
-        ov_screen_pause_freeride_ctor_2,
-        "OVScreenPauseFreeride_ctor_2",
-    ),
-    (
-        0x0022_15c8,
-        ov_screen_pause_freeride_dtor,
-        "OVScreenPauseFreeride_dtor",
-    ),
-    (
-        0x001f_8448,
-        oc1023_pause_freeride_transition_in,
-        "OVScreenPauseFreeride_TransitionIn",
-    ),
-    (
         0x001f_8728,
         oc1023_pause_freeride_update,
         "OVScreenPauseFreeride_Update",
     ),
-    (
-        0x001f_8720,
-        ov_screen_pause_freeride_on_deactivate_001f8720,
-        "OVScreenPauseFreeride_OnDeactivate",
-    ),
-    (
-        0x001f_8df0,
-        ov_screen_pause_freeride_handle_input_001f8df0,
-        "OVScreenPauseFreeride_HandleInput",
-    ),
 ];
-
-/// `int OVScreenPauseFreeride_OnWidgetNotify(...)` (0x1F8908): `Resume`
-/// (6) answers 0, `Restart`/`Quit` (8, 9) answer 0x100, anything else
-/// 0x101.
-pub fn ov_screen_pause_freeride_on_widget_notify(c: &mut Cpu) {
-    c.cycles += 3;
-    c.g[V0][0] = 6;
-    let is_six = c.g[A2][0] == c.g[V0][0];
-    c.g[V0][0] = (c.g[A2][0] < 6) as u64;
-    if is_six {
-        c.cycles += 2;
-        c.g[V0][0] = 0;
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 2;
-    let below_six = c.g[V0][0] != 0;
-    c.g[V0][0] = (c.g[A2][0] < 0xa) as u64;
-    if !below_six {
-        c.cycles += 2;
-        let at_least_ten = c.g[V0][0] == 0;
-        c.g[V0][0] = (c.g[A2][0] < 8) as u64;
-        if at_least_ten {
-            c.cycles += 2;
-            c.g[V0][0] = WIDGET_IGNORED;
-            abi::ret(c);
-            return;
-        }
-        c.cycles += 2;
-        let below_eight = c.g[V0][0] != 0;
-        c.g[V0][0] = WIDGET_ACTIVATED;
-        if below_eight {
-            c.cycles += 2;
-            c.g[V0][0] = WIDGET_IGNORED;
-            abi::ret(c);
-            return;
-        }
-        c.cycles += 2;
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 2;
-    c.g[V0][0] = WIDGET_IGNORED;
-    abi::ret(c);
-}
 
 /// `void SSXAudioSystem_ResumeGameAudio(SSXAudioSystem* audio)` (0x289bb8):
 /// resume the paused game-audio streams and clear their pause flags.
@@ -246,152 +125,6 @@ pub(crate) fn sw(c: &mut Cpu, a: u32, v: u64) {
 
 // ---------------------------------------------------------------------------
 // Pause-menu template initialisers (five modes, same shape).
-
-pub(crate) fn pause_freeride_init(
-    c: &mut Cpu,
-    slots: u64,
-    table: u32,
-    mode: u64,
-    head: u32,
-    ret: u32,
-) -> Flow {
-    c.cycles += 10;
-    let frame = Frame::open(c, 0x10);
-    let this = c.g[A0][0];
-    c.g[A1][0] = this;
-    frame.save_ra(c, 0);
-    c.g[V0][0] = slots;
-    c.g[V1][0] = 0x0048_0000;
-    sw(c, p(this as u32, 0xbc), c.g[V0][0]);
-    c.g[V1][0] = sx(table);
-    c.g[A2][0] = 0;
-    c.g[A0][0] = sx((this as u32).wrapping_add(0x9c));
-    loop {
-        c.cycles += 8;
-        c.g[V0][0] = lw(c, c.g[V1][0] as u32);
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(1));
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(4));
-        sw(c, c.g[A0][0] as u32, c.g[V0][0]);
-        c.g[V0][0] = lw(c, p(this as u32, 0xbc));
-        c.g[V0][0] = ((c.g[A2][0] as i64) < (c.g[V0][0] as i64)) as u64;
-        let more = c.g[V0][0] != 0;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(4));
-        if !more {
-            c.cycles += 7;
-            c.g[V0][0] = mode;
-            c.g[A0][0] = this;
-            sw(c, p(this as u32, 0x110), c.g[V0][0]);
-            call_ptr(c, 0x001f_8168, ret)?;
-            frame.restore_ra(c, 0);
-            frame.close(c);
-            return Ok(());
-        }
-        if event_due(c) {
-            deliver_event_here(c, head);
-        }
-    }
-}
-
-/// `OVScreenPauseFreeride_InitMode1(OVScreenPauseFreeride* self)` (0x1f8ee0).
-pub fn ov_screen_pause_freeride_init_mode1(c: &mut Cpu) {
-    guest(c, |c| {
-        pause_freeride_init(c, 6, 0x0047_8160, 1, 0x001f_8f08, 0x001f_8f38)
-    })
-}
-
-/// `OVScreenPauseFreeride_InitMode2(OVScreenPauseFreeride* self)` (0x1f8f48).
-pub fn ov_screen_pause_freeride_init_mode2(c: &mut Cpu) {
-    guest(c, |c| {
-        pause_freeride_init(c, 6, 0x0047_8178, 2, 0x001f_8f70, 0x001f_8fa0)
-    })
-}
-
-/// `OVScreenPauseFreeride_InitMode3(OVScreenPauseFreeride* self)` (0x1f8fb0).
-pub fn ov_screen_pause_freeride_init_mode3(c: &mut Cpu) {
-    guest(c, |c| {
-        pause_freeride_init(c, 7, 0x0047_8140, 3, 0x001f_8fd8, 0x001f_9008)
-    })
-}
-
-/// `OVScreenPauseFreeride_InitMode4(OVScreenPauseFreeride* self)` (0x1f9018).
-pub fn ov_screen_pause_freeride_init_mode4(c: &mut Cpu) {
-    guest(c, |c| {
-        pause_freeride_init(c, 5, 0x0047_8190, 4, 0x001f_9040, 0x001f_9070)
-    })
-}
-
-/// `OVScreenPauseFreeride_InitMode5(OVScreenPauseFreeride* self)` (0x1f9080).
-pub fn ov_screen_pause_freeride_init_mode5(c: &mut Cpu) {
-    guest(c, |c| {
-        pause_freeride_init(c, 5, 0x0047_81a8, 5, 0x001f_90a8, 0x001f_90d8)
-    })
-}
-
-/// `void OVScreenPauseFreeride_InitMode6(OVScreenPauseFreeride* self)`
-/// (0x1f90e8): pick the item table (two when a restart is possible), copy it
-/// into `+0x9c`, set the page to 6 and run the screen init.
-pub fn ov_screen_pause_freeride_init_mode_6(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 3;
-        frame.save(c, S0, 0x20);
-        c.g[V1][0] = 0x0048_0000;
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x7e40));
-        sw_2(c, p(c.g[S0][0] as u32, 0xbc), c.g[V0][0]);
-        c.g[V0][0] = lw_2(c, gp(c, -0x848));
-        c.g[A0][0] = lw_2(c, p(c.g[V0][0] as u32, 0x84));
-        call_ptr(c, 0x0023_1ab8, 0x001f_9118)?; // GameModule_CanRestartFromPause
-        if c.g[V0][0] != 0 {
-            c.g[V0][0] = lw_2(c, p(c.g[S0][0] as u32, 0xbc));
-        } else {
-            c.cycles += 4;
-            c.g[V0][0] = 2;
-            c.g[S1][0] = sx(gp(c, -0x888));
-            sw_2(c, p(c.g[S0][0] as u32, 0xbc), c.g[V0][0]);
-            c.g[V0][0] = lw_2(c, p(c.g[S0][0] as u32, 0xbc));
-        }
-        c.cycles += 2;
-        let none = (c.g[V0][0] as i64) <= 0;
-        c.g[A1][0] = 0;
-        if !none {
-            c.cycles += 2;
-            c.g[V1][0] = c.g[S1][0];
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x9c));
-            loop {
-                c.cycles += 8;
-                c.g[V0][0] = lw_2(c, c.g[V1][0] as u32);
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(1));
-                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(4));
-                sw_2(c, c.g[A0][0] as u32, c.g[V0][0]);
-                c.g[V0][0] = lw_2(c, p(c.g[S0][0] as u32, 0xbc));
-                c.g[V0][0] = ((c.g[A1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                let more = c.g[V0][0] != 0;
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(4));
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x001f_9140);
-                    }
-                    continue;
-                }
-                break;
-            }
-        }
-        c.cycles += 9;
-        c.g[V0][0] = 6;
-        c.g[A0][0] = c.g[S0][0];
-        sw_2(c, p(c.g[S0][0] as u32, 0x110), c.g[V0][0]);
-        call_ptr(c, 0x001f_8168, 0x001f_9170)?; // OVScreenPauseFreeride_Init
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
 /// `void func_001F85C0(void* self, void* a1)` (0x1f85c0): activate the pause
 /// menu's freeride variant: for each of the eight entries at_2 `+0xd8`, pick the
@@ -642,96 +375,6 @@ pub fn ov_screen_pause_freeride_on_activate(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Pause menu.
-
-/// `void OVScreenPauseFreeride_PlayIconAnim(self, idx, on)` (0x1f8df8): format
-/// the icon animation's label, look its frame up on the screen and either
-/// start it (remembering the playing frame) or retarget the running
-/// animation.
-pub fn ovscreen_pause_freeride_play_icon_anim(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S0, 0x50);
-        frame.save_ra(c, 0x40);
-        let on = c.g[A2][0] != 0;
-        c.g[S0][0] = c.g[A0][0];
-
-        'outer: {
-            if !on {
-                c.cycles += 18;
-                c.g[V0][0] = 0x440000;
-                c.g[V1][0] = sx(r(c, A1) << 2);
-                c.g[V0][0] = sx(r(c, V0).wrapping_add(0x1c30));
-                c.g[A1][0] = 0x4a0000;
-                c.g[V1][0] = sx(p_m2(r(c, V1), r(c, V0)));
-                c.g[A0][0] = c.g[SP][0];
-                c.g[A2][0] = Addr(r(c, V1)).lw(c);
-                c.g[A1][0] = sx(r(c, A1).wrapping_add(0x2490));
-                call_ptr(c, 0x0041_7828, 0x001f_8e98)?;
-                c.g[A0][0] = c.g[SP][0];
-                call_ptr(c, 0x0031_7670, 0x001f_8ea0)?;
-                c.g[A0][0] = Addr(r(c, S0)).off(0xc0).lw(c);
-                c.g[A1][0] = c.g[V0][0];
-                call_ptr(c, 0x0039_c778, 0x001f_8eac)?;
-                c.g[V1][0] = c.g[V0][0];
-                c.g[A0][0] = 0xffff;
-                if c.g[V1][0] == c.g[A0][0] {
-                    frame.restore(c, 16, 0x50);
-                    break 'outer;
-                }
-                c.cycles += 5;
-                c.g[V0][0] = Addr(r(c, S0)).off(0xc4).lw(c);
-                c.sh(Addr(r(c, V0)).off(0xc).0, c.g[V1][0]);
-                c.g[V1][0] = Addr(r(c, S0)).off(0xc4).lw(c);
-                c.sh(Addr(r(c, V1)).off(0xe).0, c.g[A0][0]);
-                c.sw(Addr(r(c, S0)).off(0xc4).0, 0);
-                c.cycles += 1;
-                frame.restore(c, 16, 0x50);
-                break 'outer;
-            }
-
-            c.cycles += 18;
-            c.g[V0][0] = 0x440000;
-            c.g[V1][0] = sx(r(c, A1) << 2);
-            c.g[V0][0] = sx(r(c, V0).wrapping_add(0x1c30));
-            c.g[A1][0] = 0x4a0000;
-            c.g[V1][0] = sx(p_m2(r(c, V1), r(c, V0)));
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = Addr(r(c, V1)).lw(c);
-            c.g[A1][0] = sx(r(c, A1).wrapping_add(0x2488));
-            call_ptr(c, 0x0041_7828, 0x001f_8e30)?;
-            c.g[A0][0] = c.g[SP][0];
-            call_ptr(c, 0x0031_7670, 0x001f_8e38)?;
-            c.g[A0][0] = Addr(r(c, S0)).off(0xc0).lw(c);
-            c.g[A1][0] = c.g[V0][0];
-            call_ptr(c, 0x0039_c778, 0x001f_8e44)?;
-            c.g[A1][0] = c.g[V0][0];
-            c.g[V0][0] = 0xffff;
-            if c.g[A1][0] == c.g[V0][0] {
-                frame.restore(c, 16, 0x50);
-                break 'outer;
-            }
-            c.cycles += 3;
-            c.g[V0][0] = Addr(r(c, S0)).off(0xc4).lw(c);
-            if c.g[V0][0] != 0 {
-                frame.restore(c, 16, 0x50);
-                break 'outer;
-            }
-            c.cycles += 5;
-            c.g[A0][0] = Addr(r(c, S0)).off(0xc0).lw(c);
-            c.g[A2][0] = 1;
-            call_ptr(c, 0x0039_c870, 0x001f_8e6c)?;
-            c.sw(Addr(r(c, S0)).off(0xc4).0, c.g[V0][0]);
-            c.cycles += 1;
-            frame.restore(c, 16, 0x50);
-        }
-
-        c.cycles += 3;
-        frame.restore_ra(c, 0x40);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void OVScreenPauseFreeride_Init(cOVScreenPauseFreeride* self)` (0x001f8168):
 /// builds the freeride pause menu. Creates the screen from its hash name (and
@@ -3157,212 +2800,6 @@ pub(crate) fn ov_state_dtor_body(c: &mut Cpu, ret: u32) -> Flow {
     Ok(())
 }
 
-/// `OVScreenPauseFreeride_ctor` (0x2214f8): the free-ride pause overlay state,
-/// overlay id 0, pause-menu template vtable.
-pub fn ov_screen_pause_freeride_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 24;
-        let f = Frame::open(c, 0x20);
-        c.g[A1][0] = 0;
-        f.save(c, 16, 0x10);
-        f.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, OV_STATE_UI_CTOR, 0x0022_1510)?;
-        ov_state_fill_fields(c, 0, 0x0047_3170, false);
-        f.restore(c, 16, 0x10);
-        f.restore_ra(c, 0);
-        f.close(c);
-        Ok(())
-    })
-}
-
-/// `OVScreenPauseFreeride_ctor_2` (0x221558): as the constructor above, with
-/// the overlay id from `a2` and the pause thread cleared.
-pub fn ov_screen_pause_freeride_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 27;
-        let f = Frame::open(c, 0x30);
-        f.save(c, 16, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        f.save(c, 17, 0x10);
-        f.save_ra(c, 0);
-        c.g[S1][0] = c.g[A2][0];
-        call_ptr(c, OV_STATE_UI_CTOR, 0x0022_1574)?;
-        let ov_id = c.g[S1][0];
-        ov_state_fill_fields(c, ov_id, 0x0047_3170, true);
-        f.restore(c, 17, 0x10);
-        f.restore(c, 16, 0x20);
-        f.restore_ra(c, 0);
-        f.close(c);
-        Ok(())
-    })
-}
-
-/// `OVScreenPauseFreeride_dtor` (0x2215c8): the free-ride pause overlay's
-/// destructor (base vtable, then `UIState_dtor`).
-pub fn ov_screen_pause_freeride_dtor(c: &mut Cpu) {
-    guest(c, |c| ov_state_dtor_body(c, 0x0022_15e4));
-}
-
-/// `bool OVScreenPauseFreeride_TransitionIn(self)` (0x1f8448): on the first
-/// transition in (`self+0xd4` set, then cleared) shows thirteen-plus-one
-/// objects named by `sprintf` of table strings (`0x441c30`), each through a
-/// vtable call with 0, then the first eight entries of the index list
-/// (`self+0x9c`, `self+0xbc` of them) through the table: each found object
-/// gets a vtable call with 1 and its position set to `index * 40.0`.
-/// Returns 0.
-pub fn oc1023_pause_freeride_transition_in(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0xd0);
-        frame.save(c, S2, 0x90);
-        frame.save(c, S0, 0xb0);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save(c, S1, 0xa0);
-        frame.save(c, S3, 0x80);
-        frame.save(c, S4, 0x70);
-        frame.save(c, S5, 0x60);
-        frame.save_ra(c, 0x50);
-        frame.save_fpr(c, 20, 0xc0);
-        c.g[V0][0] = Addr(oc1023_at(c, S2, 0xd4)).lw(c);
-        let skip = c.g[V0][0] == 0;
-        c.g[V0][0] = 0x440000;
-        if !skip {
-            c.cycles += 5;
-            Addr(oc1023_at(c, S2, 0xd4)).sw(c, 0);
-            c.g[S1][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1c30));
-            c.g[S4][0] = 0x470000;
-            c.g[S0][0] = 0xd;
-            'l_1f8490: loop {
-                'b_1f84d4: {
-                    c.cycles += 12;
-                    c.g[A2][0] = Addr(oc1023_at(c, S1, 0)).lw(c);
-                    c.g[A0][0] = c.g[SP][0];
-                    c.g[A1][0] = sx((c.g[S4][0] as u32).wrapping_sub(0x7c0));
-                    call_ptr(c, 0x0041_7828, 0x001f_84a0)?;
-                    c.g[A0][0] = c.g[SP][0];
-                    call_ptr(c, 0x0031_7670, 0x001f_84a8)?;
-                    c.g[A0][0] = Addr(oc1023_at(c, S2, 0xc0)).lw(c);
-                    c.g[A1][0] = c.g[V0][0];
-                    call_ptr(c, 0x0039_d860, 0x001f_84b4)?;
-                    c.g[A2][0] = c.g[V0][0];
-                    let none = c.g[A2][0] == 0;
-                    c.g[A1][0] = 0;
-                    if none {
-                        break 'b_1f84d4;
-                    }
-                    c.cycles += 5;
-                    c.g[V0][0] = Addr(oc1023_at(c, A2, 0x8)).lw(c);
-                    c.g[A0][0] = Addr(oc1023_at(c, V0, 0x48)).lh(c);
-                    c.g[V1][0] = Addr(oc1023_at(c, V0, 0x4c)).lw(c);
-                    let target = c.g[V1][0] as u32;
-                    c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                    call_ptr(c, target, 0x001f_84d4)?;
-                }
-                c.cycles += 3;
-                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(1));
-                let more = (c.g[S0][0] as i64) >= 0;
-                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(4));
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x001f_8490);
-                    }
-                    continue 'l_1f8490;
-                }
-                break;
-            }
-            c.cycles += 6;
-            c.g[V0][0] = 0x440000;
-            c.g[AT][0] = 0x4220_0000;
-            c.mtc1(1, 20);
-            c.g[S5][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1c30));
-            c.g[S1][0] = 0;
-            c.g[S3][0] = sx((c.g[S2][0] as u32).wrapping_add(0x9c));
-            'l_1f84f8: loop {
-                'b_1f8584: {
-                    c.cycles += 4;
-                    c.g[V0][0] = Addr(oc1023_at(c, S2, 0xbc)).lw(c);
-                    c.g[V0][0] = ((c.g[S1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                    let done = c.g[V0][0] == 0;
-                    c.g[A0][0] = c.g[SP][0];
-                    if done {
-                        break 'b_1f8584;
-                    }
-                    c.cycles += 14;
-                    c.g[V0][0] = Addr(oc1023_at(c, S3, 0)).lw(c);
-                    c.g[A1][0] = sx((c.g[S4][0] as u32).wrapping_sub(0x7c0));
-                    c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S5][0] as u32));
-                    c.g[A2][0] = Addr(c.g[V0][0] as u32).lw(c);
-                    call_ptr(c, 0x0041_7828, 0x001f_8520)?;
-                    c.g[A0][0] = c.g[SP][0];
-                    call_ptr(c, 0x0031_7670, 0x001f_8528)?;
-                    c.g[A0][0] = Addr(oc1023_at(c, S2, 0xc0)).lw(c);
-                    c.g[A1][0] = c.g[V0][0];
-                    call_ptr(c, 0x0039_d860, 0x001f_8534)?;
-                    c.g[S0][0] = c.g[V0][0];
-                    let none = c.g[S0][0] == 0;
-                    c.g[A1][0] = 1;
-                    if none {
-                        break 'b_1f8584;
-                    }
-                    c.cycles += 17;
-                    c.g[V0][0] = Addr(oc1023_at(c, S0, 0x8)).lw(c);
-                    c.g[A0][0] = Addr(oc1023_at(c, V0, 0x48)).lh(c);
-                    c.g[V1][0] = Addr(oc1023_at(c, V0, 0x4c)).lw(c);
-                    let target = c.g[V1][0] as u32;
-                    c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                    call_ptr(c, target, 0x001f_8554)?;
-                    c.mtc1(17, 0);
-                    c.cvt_s_w(0, 0);
-                    let at = frame.at(c, 0x40);
-                    c.sw(at, 0);
-                    let at = frame.at(c, 0x48);
-                    c.sw(at, 0);
-                    c.mul_s(0, 0, 20);
-                    let at = frame.at(c, 0x44);
-                    c.swc1(0, at);
-                    let at = frame.at(c, 0x47);
-                    c.ldl(2, at);
-                    let at = frame.at(c, 0x40);
-                    c.ldr(2, at);
-                    c.g[V1][0] = Addr(frame.at(c, 0x48)).lw(c);
-                    let at = oc1023_at(c, S0, 0x4b);
-                    c.sdl(2, at);
-                    let at = oc1023_at(c, S0, 0x44);
-                    c.sdr(2, at);
-                    let word = c.g[V1][0];
-                    Addr(oc1023_at(c, S0, 0x4c)).sw(c, word);
-                }
-                c.cycles += 4;
-                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(1));
-                c.g[V0][0] = ((c.g[S1][0] as i64) < 8) as u64;
-                let more = c.g[V0][0] != 0;
-                c.g[S3][0] = sx((c.g[S3][0] as u32).wrapping_add(4));
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x001f_84f8);
-                    }
-                    continue 'l_1f84f8;
-                }
-                break;
-            }
-        }
-        c.cycles += 11;
-        frame.restore(c, S0, 0xb0);
-        c.g[V0][0] = 0;
-        frame.restore(c, S1, 0xa0);
-        frame.restore(c, S2, 0x90);
-        frame.restore(c, S3, 0x80);
-        frame.restore(c, S4, 0x70);
-        frame.restore(c, S5, 0x60);
-        frame.restore_ra(c, 0x50);
-        frame.restore_fpr(c, 20, 0xc0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void OVScreenPauseFreeride_Update(self)` (0x1f8728): while the state
 /// (`self+0x110`) is 1, 2 or 4 and the message center has unread messages,
 /// pulses the blink phase (`self+0xc8` += `self+0xcc`, bouncing the step at
@@ -3544,19 +2981,6 @@ pub fn oc1023_pause_freeride_update(c: &mut Cpu) {
     })
 }
 
-/// `OVScreenPauseFreeride_OnDeactivate` (0x001f_8720): straight-line leaf. Mechanical port of the generated body.
-pub fn ov_screen_pause_freeride_on_deactivate_001f8720(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
-
-/// `OVScreenPauseFreeride_HandleInput` (0x001f_8df0): straight-line leaf. Mechanical port of the generated body.
-pub fn ov_screen_pause_freeride_handle_input_001f8df0(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0u64;
-    ret(c);
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -3569,33 +2993,11 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-    pub(crate) use crate::game::be::beprepoststate::tests::belib;
-    pub(crate) use crate::game::be::beprepoststate::tests::w;
-    pub(crate) use crate::game::be::beprepoststate::tests::SEEDS;
-    pub(crate) use crate::game::bx::bxstring::tests::heap;
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::pool_7 as pool;
+
     pub(crate) use crate::game::fe::debugfe::tests::w as w_2;
     pub(crate) use crate::game::fe::debugfe::tests::OBJ;
     pub(crate) use crate::game::fe::fepopup::tests::base_14 as base_2;
     pub(crate) use crate::game::fe::fepopup::tests::check_all_3 as check_all;
-
-    pub(crate) use crate::game::wscript::wscriptman::tests::base_6 as base;
-    pub(crate) use crate::game::wscript::wscriptman::tests::clear_5 as clear;
-
-    #[test]
-    fn ov_screen_pause_freeride_on_widget_notify_matches() {
-        check(
-            ee::s04::f_001f8908__generated,
-            ov_screen_pause_freeride_on_widget_notify,
-            SEEDS,
-            &|c, seed| {
-                machine(c, seed, 0x001f_8908, 0);
-                belib(c);
-                c.g[A0][0] = DATA as u64;
-                c.g[A2][0] = (seed % 13) as u64;
-            },
-        );
-    }
 
     #[test]
     fn ssx_audio_system_resume_game_audio_matches() {
@@ -3633,114 +3035,6 @@ pub(crate) mod tests {
 
     // -------------------------------------------------------- pause-menu modes
 
-    /// The pause screen at `DATA` with a dummy UI engine and a null race
-    /// manager. `cOVStateOverlay_Init` looks the engine up at `self+0x10` and
-    /// hands `UIStateMgr_FindState(engine+0x18)` a *properly empty* `UIList`
-    /// (sentinel at `+4`, `+8`), so the state walk returns at once instead of
-    /// chasing the screen objects the null engine builds at address 0.
-    pub(crate) fn pause_screen(c: &mut Cpu, seed: u32) {
-        let engine = DATA + 0x8000;
-        let world = DATA + 0x9000;
-        c.g[A0][0] = DATA as u64;
-        c.bus.write32(DATA + 0x10, engine);
-        c.bus.write32(GAME_GP.wrapping_sub(0x848), world);
-        c.bus.write32(world + 0x84, 0);
-        for off in [0x18u32, 0x34] {
-            let list = engine + off;
-            c.bus.write32(list + 4, list);
-            c.bus.write32(list + 8, list);
-        }
-        c.bus.write32(engine + 0x10, 0);
-        c.bus.write32(DATA + 0xbc, seed % 3);
-    }
-
-    #[test]
-    fn ov_screen_pause_freeride_init_mode1_matches() {
-        check(
-            ssx3_ee::s04::f_001f8ee0__generated,
-            ov_screen_pause_freeride_init_mode1,
-            8,
-            &|c, seed| {
-                let _r = setup(c, seed, 0x1f8ee0);
-                pause_screen(c, seed);
-            },
-        );
-    }
-
-    #[test]
-    fn ov_screen_pause_freeride_init_mode2_matches() {
-        check(
-            ssx3_ee::s04::f_001f8f48__generated,
-            ov_screen_pause_freeride_init_mode2,
-            8,
-            &|c, seed| {
-                let _r = setup(c, seed, 0x1f8f48);
-                pause_screen(c, seed);
-            },
-        );
-    }
-
-    #[test]
-    fn ov_screen_pause_freeride_init_mode3_matches() {
-        check(
-            ssx3_ee::s04::f_001f8fb0__generated,
-            ov_screen_pause_freeride_init_mode3,
-            8,
-            &|c, seed| {
-                let _r = setup(c, seed, 0x1f8fb0);
-                pause_screen(c, seed);
-            },
-        );
-    }
-
-    #[test]
-    fn ov_screen_pause_freeride_init_mode4_matches() {
-        check(
-            ssx3_ee::s04::f_001f9018__generated,
-            ov_screen_pause_freeride_init_mode4,
-            8,
-            &|c, seed| {
-                let _r = setup(c, seed, 0x1f9018);
-                pause_screen(c, seed);
-            },
-        );
-    }
-
-    #[test]
-    fn ov_screen_pause_freeride_init_mode5_matches() {
-        check(
-            ssx3_ee::s04::f_001f9080__generated,
-            ov_screen_pause_freeride_init_mode5,
-            8,
-            &|c, seed| {
-                let _r = setup(c, seed, 0x1f9080);
-                pause_screen(c, seed);
-            },
-        );
-    }
-
-    #[test]
-    fn ov_screen_pause_freeride_init_mode_6_matches() {
-        check(
-            ssx3_ee::s04::f_001f90e8__generated,
-            ov_screen_pause_freeride_init_mode_6,
-            6,
-            &|c, seed| {
-                let _ = base(c, seed, 0x001f_90e8);
-                elf_image(c);
-                heap(c);
-                pool(c);
-                let screen = DATA + 0x100;
-                let engine = DATA + 0x2000;
-                clear(c, screen, 0x300);
-                clear(c, engine, 0x400);
-                w(c, screen + 0x10, engine);
-                w(c, screen + 0xbc, (seed % 4) as u32);
-                c.g[A0][0] = sx(screen);
-            },
-        );
-    }
-
     pub(crate) const PAUSE_MENU: u32 = DATA + 0x1_0000;
 
     pub(crate) const PAUSE_ENTRY: u32 = DATA + 0x1_1000;
@@ -3777,31 +3071,7 @@ pub(crate) mod tests {
         );
     }
 
-    pub(crate) use crate::game::fe::festaterewards::tests::base_9 as base_m2;
-    pub(crate) use crate::game::fe::festaterewards::tests::strict;
-    pub(crate) use crate::game::fe::festaterewards::tests::w as w_m2;
-
     // ----------------------------------------------------------- pause menu
-
-    #[test]
-    fn ovscreen_pause_freeride_play_icon_anim_matches() {
-        strict(
-            ee::s04::f_001f8df8__generated,
-            ovscreen_pause_freeride_play_icon_anim,
-            90,
-            &|c, seed| {
-                let _ = base_m2(c, seed, 0x1f8d, 6);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (seed % 4) as u64;
-                c.g[A2][0] = ((seed / 4) % 2) as u64;
-                w_m2(c, DATA + 0xc0, DATA + 0x800);
-                w_m2(c, DATA + 0xc4, if seed % 3 == 0 { 0 } else { DATA + 0x900 });
-                w_m2(c, DATA + 0x800 + 0x38, DATA + 0xa00);
-                w_m2(c, DATA + 0xa00, 3);
-                w_m2(c, DATA + 0x900 + 0x8, 0);
-            },
-        );
-    }
 
     use crate::difftest::fill;
     use crate::difftest::scramble;
@@ -4408,36 +3678,6 @@ pub(crate) mod tests {
         c.g[A0][0] = sx(obj);
     }
 
-    #[test]
-    fn ov_screen_pause_freeride_ctor_matches() {
-        check(
-            ee::s05::f_002214f8__generated,
-            ov_screen_pause_freeride_ctor,
-            200,
-            &|c, seed| ov_object_setup(c, seed),
-        );
-    }
-
-    #[test]
-    fn ov_screen_pause_freeride_ctor_2_matches() {
-        check(
-            ee::s05::f_00221558__generated,
-            ov_screen_pause_freeride_ctor_2,
-            200,
-            &|c, seed| ov_object_setup(c, seed),
-        );
-    }
-
-    #[test]
-    fn ov_screen_pause_freeride_dtor_matches() {
-        check(
-            ee::s05::f_002215c8__generated,
-            ov_screen_pause_freeride_dtor,
-            200,
-            &|c, seed| ov_object_setup(c, seed),
-        );
-    }
-
     pub(crate) use crate::game::fe::ovstatepause::tests::oc1023_force;
     pub(crate) use crate::game::fe::ovstatepause::tests::oc1023_force_all;
 
@@ -4447,32 +3687,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::ovstatepause::tests::oc1023_screen_tables;
 
     pub(crate) use crate::game::fe::ovstatepause::tests::OC1023_OBJ;
-
-    #[test]
-    fn oc1023_pause_freeride_transition_in_matches() {
-        fakes::covered(
-            ee::s04::f_001f8448__generated,
-            oc1023_pause_freeride_transition_in,
-            48,
-            &|c, seed| {
-                let mut r = oc1023_machine(c, seed, 0x001f_8448, 40);
-                let this = DATA + 0x100;
-                // First transition (flag set) or a later one.
-                c.bus.write32(this + 0xd4, (seed % 4 != 0) as u32);
-                c.bus.write32(this + 0xc0, DATA + 0x300);
-                c.bus.write32(this + 0xbc, seed % 10);
-                for i in 0..8u32 {
-                    c.bus.write32(this + 0x9c + 4 * i, (seed + 3 * i) % 14);
-                }
-                for j in 0..16u32 {
-                    c.bus.write32(0x0044_1c30 + 4 * j, 0x004a_0000 + 0x10 * j);
-                }
-                oc1023_object(c, OC1023_OBJ);
-                oc1023_force_all(c, &mut r, OC1023_OBJ);
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
 
     #[test]
     fn oc1023_pause_freeride_update_matches() {
@@ -4509,34 +3723,6 @@ pub(crate) mod tests {
                     .write32(hud + 0x64, [0, 7, 0, 7][(seed / 2) as usize % 4]);
                 oc1023_screen_tables(c, 1 + seed % 3);
                 c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
-    /// `OVScreenPauseFreeride_OnDeactivate` (0x001f_8720) against the generated body.
-    #[test]
-    fn ov_screen_pause_freeride_on_deactivate_001f8720_matches() {
-        check(
-            ee::s04::f_001f8720__generated,
-            ov_screen_pause_freeride_on_deactivate_001f8720,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x1f8720, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `OVScreenPauseFreeride_HandleInput` (0x001f_8df0) against the generated body.
-    #[test]
-    fn ov_screen_pause_freeride_handle_input_001f8df0_matches() {
-        check(
-            ee::s04::f_001f8df0__generated,
-            ov_screen_pause_freeride_handle_input_001f8df0,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x1f8df0, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );
     }

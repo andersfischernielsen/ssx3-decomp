@@ -11,8 +11,7 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::fe::fepopupmisc::oc969_sw_reg;
-pub(crate) use crate::game::fe::festatebonusmaterial::widget_range_notify;
-pub(crate) use crate::game::fe::ovstatehud::oc1002_vtable_dtor;
+
 pub(crate) use crate::game::sound::bankmonitor::p;
 use crate::guest::Addr;
 use ssx3_ee as ee;
@@ -25,29 +24,9 @@ use ssx3_ee_rt::Cpu;
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x001f_3790, cfe_state_lodge_init, "cFEStateLodge_Init"),
     (
-        0x001f_3cc8,
-        fe_state_lodge_on_widget_notify,
-        "cFEStateLodge_OnWidgetNotify",
-    ),
-    (
-        0x001f_3ff8,
-        c_fe_state_lodge_rider_detail_ctor,
-        "cFEStateLodgeRiderDetail_ctor",
-    ),
-    (
         0x001f_4050,
         fe_state_lodge_rider_detail_init,
         "cFEStateLodgeRiderDetail_Init",
-    ),
-    (
-        0x001f_4380,
-        c_fe_state_lodge_rider_detail_on_render,
-        "cFEStateLodgeRiderDetail_OnRender",
-    ),
-    (
-        0x001f_43d8,
-        fe_state_lodge_rider_detail_on_widget_notify,
-        "cFEStateLodgeRiderDetail_OnWidgetNotify",
     ),
     (
         0x001f_3840,
@@ -84,106 +63,15 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         cfe_state_buy_attrib_ctor,
         "cFEStateBuyAttrib_ctor",
     ),
-    (0x0022_0d70, fe_state_lodge_dtor, "cFEStateLodge_dtor"),
-    (
-        0x0022_0dd0,
-        fe_state_lodge_rider_detail_dtor,
-        "cFEStateLodgeRiderDetail_dtor",
-    ),
-    (0x0022_0d38, cfe_state_lodge_ctor_2, "cFEStateLodge_ctor_2"),
-    (
-        0x0022_0d98,
-        cfe_state_lodge_rider_detail_ctor_2,
-        "cFEStateLodgeRiderDetail_ctor_2",
-    ),
 ];
 
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
 
 pub(crate) mod callee {
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::FE_MODULE_GET_PLAYER_PAD_MASK;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_OBJECT_SHOW_CLAMP_ALPHA_HALF;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_STATE_CTOR_3 as UI_STATE_CTOR;
+
     pub(crate) use crate::game::fe::feasyncfile::callee::BE_GET_INTERFACE;
     pub(crate) use crate::game::fe::feasyncfile::callee::FE_STRING_HASH;
-}
-
-/// `void* cFEStateLodgeRiderDetail_ctor(self)` (0x1f3ff8): run the UI state
-/// ctor, install the class and copy the pad mask byte.
-pub fn c_fe_state_lodge_rider_detail_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 21;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[RA][0] = sx(0x001f_400c);
-        call_ptr(c, callee::UI_STATE_CTOR, 0x001f_400c)?;
-        c.g[V0][0] = 0x28;
-        c.g[V1][0] = 0x47_0000;
-        Addr(p(r32(c, S0), 0xc)).sw(c, c.g[V0][0]);
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x39d8));
-        Addr(p(r32(c, S0), 8)).sw(c, c.g[V1][0]);
-        c.g[A1][0] = 0;
-        Addr(p(r32(c, S0), 0x44)).sb(c, 0);
-        c.g[V0][0] = Addr(r32(c, S0)).off(0x10).lw(c);
-        c.g[RA][0] = sx(0x001f_4034);
-        c.g[A0][0] = Addr(r32(c, V0)).lw(c);
-        call_ptr(c, callee::FE_MODULE_GET_PLAYER_PAD_MASK, 0x001f_4034)?;
-        Addr(p(r32(c, S0), 0x15)).sb(c, c.g[V0][0]);
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void cFEStateLodgeRiderDetail_OnRender(self)` (0x1f4380): when the detail
-/// screen is not open, find its widget by name and reveal it.
-pub fn c_fe_state_lodge_rider_detail_on_render(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = Addr(r32(c, S0)).off(0x48).lw(c);
-        if c.g[V0][0] == 0 {
-            c.cycles += 8;
-            c.g[A0][0] = 0x47_0000;
-            c.g[RA][0] = sx(0x001f_43a8);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x1090));
-            call_ptr(c, 0x0031_7670, 0x001f_43a8)?;
-            c.g[A0][0] = Addr(r32(c, S0)).off(0x40).lw(c);
-            c.g[RA][0] = sx(0x001f_43b4);
-            c.g[A1][0] = c.g[V0][0];
-            call_ptr(c, 0x0039_d860, 0x001f_43b4)?;
-            if c.g[V0][0] != 0 {
-                c.cycles += 3;
-                c.g[RA][0] = sx(0x001f_43c4);
-                c.g[A0][0] = c.g[V0][0];
-                call_ptr(c, callee::UI_OBJECT_SHOW_CLAMP_ALPHA_HALF, 0x001f_43c4)?;
-            }
-        }
-        c.cycles += 3;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `int cFEStateLodge_OnWidgetNotify(...)` (0x1F3CC8): ids 7..9 answer 0x100.
-pub fn fe_state_lodge_on_widget_notify(c: &mut Cpu) {
-    widget_range_notify(c, 7);
-}
-
-/// `int cFEStateLodgeRiderDetail_OnWidgetNotify(...)` (0x1F43D8): ids 8..9
-/// answer 0x100.
-pub fn fe_state_lodge_rider_detail_on_widget_notify(c: &mut Cpu) {
-    widget_range_notify(c, 8);
 }
 
 /// `void cFEStateLodge_Init(self)` (0x1f3790): create the lodge screen, play
@@ -2105,18 +1993,6 @@ pub fn cfe_state_buy_attrib_ctor(c: &mut Cpu) {
     })
 }
 
-/// `cFEStateLodge::~cFEStateLodge(this)` (0x220d70): installs the front-end
-/// state vtable (0x46d0d0) and runs the `UIState` destructor.
-pub fn fe_state_lodge_dtor(c: &mut Cpu) {
-    guest(c, |c| oc1002_vtable_dtor(c, 0x0046_d0d0, 0x0022_0d8c))
-}
-
-/// `cFEStateLodgeRiderDetail::~cFEStateLodgeRiderDetail(this)` (0x220dd0): the
-/// same shape as [`fe_state_lodge_dtor`] (vtable 0x46d0d0, return 0x220dec).
-pub fn fe_state_lodge_rider_detail_dtor(c: &mut Cpu) {
-    guest(c, |c| oc1002_vtable_dtor(c, 0x0046_d0d0, 0x0022_0dec))
-}
-
 /// `UIState_ctor` (0x39e2a0), called through the function table.
 pub(crate) const UISTATE_CTOR_ADDR: u32 = 0x0039_e2a0;
 
@@ -2143,107 +2019,24 @@ pub(crate) fn fe_state_ctor_2_body(c: &mut Cpu, ret: u32, vtable: u32) -> Flow {
     Ok(())
 }
 
-/// `cFEStateLodge_ctor_2(self)` (0x220d38): `UIState_ctor(self, 0)`, then the
-/// vtable `0x473aa8` at `+8`.
-pub fn cfe_state_lodge_ctor_2(c: &mut Cpu) {
-    guest(c, |c| fe_state_ctor_2_body(c, 0x0022_0d50, 0x0047_3aa8));
-}
-
-/// `cFEStateLodgeRiderDetail_ctor_2(self)` (0x220d98): `UIState_ctor(self, 0)`,
-/// then the vtable `0x4739d8` at `+8`.
-pub fn cfe_state_lodge_rider_detail_ctor_2(c: &mut Cpu) {
-    guest(c, |c| fe_state_ctor_2_body(c, 0x0022_0db0, 0x0047_39d8));
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
     use crate::difftest::fakes::machine;
     use crate::difftest::DATA;
-    pub(crate) use crate::game::be::beprepoststate::tests::belib;
+
     pub(crate) use crate::game::be::beprepoststate::tests::w;
-    pub(crate) use crate::game::be::beprepoststate::tests::SEEDS as SEEDS_2;
+
     pub(crate) use crate::game::camera::trigger::cameratriggerlist::tests::wb;
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::alloc_ready;
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::common;
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::SEEDS_7 as SEEDS;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base_4 as alloc_base;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_15 as base;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2_4 as OBJ2;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ3_2 as OBJ3;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_4 as OBJ;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::clear;
+
     use ssx3_ee as ee;
-
-    #[test]
-    fn c_fe_state_lodge_rider_detail_ctor_matches() {
-        check(
-            ee::s04::f_001f3ff8__generated,
-            c_fe_state_lodge_rider_detail_ctor,
-            SEEDS,
-            &|c, seed| {
-                let _ = common(c, seed, 0x1f3ff8, 1);
-                alloc_ready(c);
-                let this = DATA + 0x100;
-                clear(c, this, 0x400);
-                let module = DATA + 0x2000;
-                clear(c, module, 0x40);
-                c.bus.write32(this + 0x10, module);
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
-    #[test]
-    fn c_fe_state_lodge_rider_detail_on_render_matches() {
-        check(
-            ee::s04::f_001f4380__generated,
-            c_fe_state_lodge_rider_detail_on_render,
-            SEEDS,
-            &|c, seed| {
-                let _ = common(c, seed, 0x1f4380, 2);
-                let this = DATA + 0x100;
-                clear(c, this, 0x200);
-                let screen = DATA + 0x2000;
-                clear(c, screen, 0x200);
-                c.bus
-                    .write32(this + 0x48, if seed % 3 == 0 { 1 } else { 0 });
-                c.bus.write32(this + 0x40, screen);
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
-    #[test]
-    fn fe_state_lodge_on_widget_notify_matches() {
-        check(
-            ssx3_ee::s04::f_001f3cc8__generated,
-            fe_state_lodge_on_widget_notify,
-            SEEDS_2,
-            &|c, seed| {
-                machine(c, seed, 0x001f_3cc8, 0);
-                belib(c);
-                c.g[A0][0] = DATA as u64;
-                c.g[A2][0] = (seed % 12) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn fe_state_lodge_rider_detail_on_widget_notify_matches() {
-        check(
-            ssx3_ee::s04::f_001f43d8__generated,
-            fe_state_lodge_rider_detail_on_widget_notify,
-            SEEDS_2,
-            &|c, seed| {
-                machine(c, seed, 0x001f_43d8, 0);
-                belib(c);
-                c.g[A0][0] = DATA as u64;
-                c.g[A2][0] = (seed % 12) as u64;
-            },
-        );
-    }
 
     /// A screen-owning state: engine at +0x10, a screen created or not.
     pub(crate) fn screen_init(c: &mut Cpu, seed: u32, salt: u64) {
@@ -2793,47 +2586,6 @@ pub(crate) mod tests {
         );
     }
 
-    use crate::difftest::RA as DT_RA;
-    pub(crate) use crate::game::fe::ovstatehud::tests::oc1002_arm;
-
-    pub(crate) use crate::game::fe::ovstatehud::tests::oc1002_install_fakes;
-
-    pub(crate) use crate::game::fe::ovstatehud::tests::OC1002_OBJ;
-
-    /// `cFEStateLodge_dtor` (0x220d70): vtable store, `UIState_dtor` call.
-    #[test]
-    fn fe_state_lodge_dtor_matches() {
-        oc1002_install_fakes();
-        fakes::covered(
-            ee::s05::f_00220d70__generated,
-            fe_state_lodge_dtor,
-            80,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x1002_0d70, 1);
-                oc1002_arm(c);
-                c.g[A0][0] = sx(OC1002_OBJ);
-                c.g[RA][0] = DT_RA as u64;
-            },
-        );
-    }
-
-    /// `cFEStateLodgeRiderDetail_dtor` (0x220dd0): vtable store, `UIState_dtor` call.
-    #[test]
-    fn fe_state_lodge_rider_detail_dtor_matches() {
-        oc1002_install_fakes();
-        fakes::covered(
-            ee::s05::f_00220dd0__generated,
-            fe_state_lodge_rider_detail_dtor,
-            80,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x1002_0dd0, 1);
-                oc1002_arm(c);
-                c.g[A0][0] = sx(OC1002_OBJ);
-                c.g[RA][0] = DT_RA as u64;
-            },
-        );
-    }
-
     /// A UI-state constructor: the base `UIState_ctor` is a real port, so the
     /// plain machine is enough. `self` lives at `DATA + 0x2000`.
     pub(crate) fn ui_state_ctor_2_case(generated: GuestFn, hand: GuestFn, entry: u32) {
@@ -2842,23 +2594,5 @@ pub(crate) mod tests {
             c.g[A0][0] = (DATA + 0x2000) as u64;
             c.pc = entry;
         });
-    }
-
-    #[test]
-    fn cfe_state_lodge_ctor_2_matches() {
-        ui_state_ctor_2_case(
-            ee::s05::f_00220d38__generated,
-            cfe_state_lodge_ctor_2,
-            0x0022_0d38,
-        );
-    }
-
-    #[test]
-    fn cfe_state_lodge_rider_detail_ctor_2_matches() {
-        ui_state_ctor_2_case(
-            ee::s05::f_00220d98__generated,
-            cfe_state_lodge_rider_detail_ctor_2,
-            0x0022_0d98,
-        );
     }
 }

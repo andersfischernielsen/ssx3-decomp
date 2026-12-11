@@ -25,7 +25,7 @@ pub(crate) use crate::game::fe::fepopup::sb;
 pub(crate) use crate::game::fe::fepopup::sq;
 pub(crate) use crate::game::fe::fepopup::sw_4 as sw;
 pub(crate) use crate::game::fe::festateload::at;
-pub(crate) use crate::game::fe::ovstatepause::p;
+
 pub(crate) use crate::game::sound::bankmonitor::o760_addi;
 pub(crate) use crate::game::sound::bankmonitor::o760_ea;
 pub(crate) use crate::game::sound::bankmonitor::o760_lw;
@@ -60,19 +60,9 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "FEModule_SetRiderPreviewIndices",
     ),
     (
-        0x001a_04c8,
-        fe_module_unload_rider_previews,
-        "FEModule_UnloadRiderPreviews",
-    ),
-    (
         0x001a_0598,
         fe_module_render_rider_previews,
         "FEModule_RenderRiderPreviews",
-    ),
-    (
-        0x001a_0608,
-        fe_module_update_rider_previews,
-        "FEModule_UpdateRiderPreviews",
     ),
     (
         0x0019_ee88,
@@ -181,9 +171,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::FE_MODULE_RIDER_PREVIEW_UNLOAD_DTOR;
 
     pub(crate) use crate::game::fe::fepopup::callee::C0019F878;
-
-    pub(crate) use crate::game::fe::ovstatepause::callee::FE_MODULE_RIDER_PREVIEW_UNLOAD;
-    pub(crate) use crate::game::fe::ovstatepause::callee::FE_MODULE_RIDER_PREVIEW_UPDATE;
 }
 
 /// `gp`-relative globals used here.
@@ -226,75 +213,6 @@ pub fn femodule_set_rider_preview_indices(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Rider previews: two slots 0xce0 bytes apart.
-
-/// `void FEModule_UnloadRiderPreviews(FEModule* m)` (0x1a04c8): unload the
-/// two rider preview slots at `+0x19c0` and `+0x26a0` (the loop the compiler
-/// left, with an event check at the back edge).
-pub fn fe_module_unload_rider_previews(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = sx(p(crate::abi::r32(c, S0), 0x19c0));
-        loop {
-            c.cycles += 6;
-            c.g[A0][0] = c.g[S0][0];
-            callee::FE_MODULE_RIDER_PREVIEW_UNLOAD.call(c, 0x001a_04e8)?;
-            c.g[S0][0] = sx(p(crate::abi::r32(c, S0), 0xce0));
-            c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[S1][0] as i64)) as u64;
-            let more = c.g[V0][0] != 0;
-            frame.restore_ra(c, 0);
-            if !more {
-                c.cycles += 4;
-                frame.restore(c, S0, 0x20);
-                frame.restore(c, S1, 0x10);
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x001a_04e0);
-            }
-        }
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void FEModule_UpdateRiderPreviews(FEModule* m)` (0x1a0608): the same
-/// walk with `FEModule_RiderPreviewUpdate`.
-pub fn fe_module_update_rider_previews(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = sx(p(crate::abi::r32(c, S0), 0x19c0));
-        loop {
-            c.cycles += 6;
-            c.g[A0][0] = c.g[S0][0];
-            callee::FE_MODULE_RIDER_PREVIEW_UPDATE.call(c, 0x001a_0628)?;
-            c.g[S0][0] = sx(p(crate::abi::r32(c, S0), 0xce0));
-            c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[S1][0] as i64)) as u64;
-            let more = c.g[V0][0] != 0;
-            frame.restore_ra(c, 0);
-            if !more {
-                c.cycles += 4;
-                frame.restore(c, S0, 0x20);
-                frame.restore(c, S1, 0x10);
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x001a_0620);
-            }
-        }
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void FEModule_RenderRiderPreviews(FEModule* self)` (0x1a0598): point the
 /// render targets at_2 the FE canvas and render both rider previews.
@@ -3913,7 +3831,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::festateload::tests::clear;
     pub(crate) use crate::game::fe::festateload::tests::OBJ;
-    pub(crate) use crate::game::fe::ovstatepause::tests::globals_2;
 
     pub(crate) use crate::game::main::debugmenu::tests::w;
 
@@ -3934,34 +3851,6 @@ pub(crate) mod tests {
                 clear(c, OBJ, 0x1c00);
                 c.bus.write32(OBJ + 4, r.next_u32());
                 c.bus.write32(OBJ + 0xce4, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn fe_module_unload_rider_previews_matches() {
-        check(
-            ssx3_ee::s03::f_001a04c8__generated,
-            fe_module_unload_rider_previews,
-            30,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x1d, 1);
-                globals_2(c);
-                c.g[A0][0] = sx(DATA);
-            },
-        );
-    }
-
-    #[test]
-    fn fe_module_update_rider_previews_matches() {
-        check(
-            ssx3_ee::s03::f_001a0608__generated,
-            fe_module_update_rider_previews,
-            30,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x1e, 1);
-                globals_2(c);
-                c.g[A0][0] = sx(DATA);
             },
         );
     }

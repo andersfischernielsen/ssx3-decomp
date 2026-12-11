@@ -515,16 +515,6 @@ pub(crate) mod callee {
         f: ee::s13::UIText_SetString,
     };
 
-    pub const FE_MODULE_RIDER_PREVIEW_UNLOAD: Callee = Callee {
-        addr: 0x0019_eba0,
-        f: ee::s03::FEModule_RiderPreviewUnload,
-    };
-
-    pub const FE_MODULE_RIDER_PREVIEW_UPDATE: Callee = Callee {
-        addr: 0x0019_f138,
-        f: ee::s03::FEModule_RiderPreviewUpdate,
-    };
-
     pub const CHECK_ACCOUNT_NAME: Callee = Callee {
         addr: 0x001a_c360,
         f: ee::s03::cFEUseExistingAccount_CheckAccountName,

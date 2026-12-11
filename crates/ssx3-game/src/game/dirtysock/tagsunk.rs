@@ -350,9 +350,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "BuddyMan_DeleteMessageAt",
     ),
     (0x0026_3630, buddy_man_get_message, "BuddyMan_GetMessage"),
-    (0x0026_3678, fe_net_hook_dtor, "FENetHook_dtor"),
     (0x0026_36a8, net_start_connect, "Net_StartConnect"),
-    (0x0026_39b0, fe_net_hook2_dtor, "FENetHook2_dtor"),
     (0x0026_4030, c_setup_man_create, "cSetupMan_Create"),
     (0x0026_4098, c_setup_man_destroy, "cSetupMan_Destroy"),
     (0x0026_40c0, c_setup_man_ctor, "cSetupMan_ctor"),
@@ -1404,11 +1402,6 @@ pub(crate) mod callee {
         f: ee::s13::f_0039fe00,
     };
 
-    pub const UI_SOUND_BASE_CTOR: Callee = Callee {
-        addr: 0x0039_e288,
-        f: ee::s13::f_0039e288,
-    };
-
     pub const UI_STATE_MGR_CLOSE_TOP_STATES: Callee = Callee {
         addr: 0x0039_f190,
         f: ee::s13::f_0039f190,
@@ -1874,11 +1867,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002a9df0,
     };
 
-    pub const BANK_MONITOR_INSTANCE_RESUME: Callee = Callee {
-        addr: 0x002a_cb30,
-        f: ee::s08::f_002acb30,
-    };
-
     pub const PATH_PLAT_REFRESH_STATUS: Callee = Callee {
         addr: 0x002a_efa8,
         f: ee::s08::f_002aefa8,
@@ -1971,8 +1959,6 @@ pub(crate) mod callee {
     pub const SCE_MC_FORMAT: u32 = 0x0040_a998;
 
     pub const SPRINTF_2: u32 = 0x0041_7828;
-
-    pub const UI_OBJECT_SHOW_CLAMP_ALPHA_HALF: u32 = 0x0019_4498;
 
     pub const STR_HASH_4: Callee = Callee {
         addr: 0x0031_7670,
@@ -3772,18 +3758,6 @@ pub(crate) fn deleting_dtor(c: &mut Cpu, vtable: u32, offset: u32, ret: u32) -> 
     frame.restore_ra(c, 0);
     frame.close(c);
     Ok(())
-}
-
-/// `void FENetHook_dtor(FENetHook *self, int flags)` (0x263678): republishes
-/// `D_004810C8` at_3 `self+8`, deletes on bit 0.
-pub fn fe_net_hook_dtor(c: &mut Cpu) {
-    guest(c, |c| deleting_dtor(c, 0x0048_10c8, 8, 0x0026_369c))
-}
-
-/// `void FENetHook2_dtor(FENetHook2 *self, int flags)` (0x2639b0):
-/// republishes `D_004810B0` at_3 `self+0x14`, deletes on bit 0.
-pub fn fe_net_hook2_dtor(c: &mut Cpu) {
-    guest(c, |c| deleting_dtor(c, 0x0048_10b0, 0x14, 0x0026_39d4))
 }
 
 /// `void NetEvent_dtor(NetEvent *self, int flags)` (0x267e18): republishes
@@ -27226,26 +27200,6 @@ pub(crate) mod tests {
             (DATA + 0x1000 + (r.next_u32() & 0x7_fff0)) as u64
         };
         c.g[A1][0] = (seed % 3) as u64;
-    }
-
-    #[test]
-    fn fe_net_hook_dtor_matches() {
-        check(
-            ee::s07::f_00263678__generated,
-            fe_net_hook_dtor,
-            60,
-            &|c, seed| dtor_setup(c, seed, 0x263678),
-        );
-    }
-
-    #[test]
-    fn fe_net_hook2_dtor_matches() {
-        check(
-            ee::s07::f_002639b0__generated,
-            fe_net_hook2_dtor,
-            60,
-            &|c, seed| dtor_setup(c, seed, 0x2639b0),
-        );
     }
 
     #[test]

@@ -366,11 +366,6 @@ pub(crate) mod callee {
         f: ee::s12::DynamicEmitter_ctor,
     };
 
-    pub const UI_STATE_CTOR: Callee = Callee {
-        addr: 0x0039_e2a0,
-        f: ee::s13::UIState_ctor,
-    };
-
     pub const UI_STATE_UPDATE: Callee = Callee {
         addr: 0x0039_e510,
         f: ee::s13::UIState_Update,

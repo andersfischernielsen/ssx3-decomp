@@ -3,7 +3,7 @@
 
 use crate::abi;
 use crate::abi::r32;
-use crate::abi::ret;
+
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
@@ -14,8 +14,7 @@ use crate::events::event_due;
 pub(crate) use crate::game::fe::feasyncfile::lw as lw_2;
 pub(crate) use crate::game::fe::feasyncfile::p;
 pub(crate) use crate::game::fe::feasyncfile::sw_6 as sw;
-pub(crate) use crate::game::fe::ovstatepause::lw;
-pub(crate) use crate::game::sound::soundsys::gp_4 as gp;
+
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -31,44 +30,14 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cFEStateRequestLine_OnChildEvent",
     ),
     (
-        0x0019_8118,
-        cfestaterequestline_update_song_count,
-        "cFEStateRequestLine_UpdateSongCount",
-    ),
-    (
-        0x0019_85b0,
-        c_fe_state_request_line_update_money,
-        "cFEStateRequestLine_UpdateMoney",
-    ),
-    (
-        0x0019_85f0,
-        cfestaterequestline_update_slot_icons,
-        "cFEStateRequestLine_UpdateSlotIcons",
-    ),
-    (
         0x0019_88d8,
         cfe_request_line_buy_song,
         "cFEStateRequestLine_BuySong",
     ),
     (
-        0x0019_8988,
-        cfestate_request_line_open_buy_popup,
-        "cFEStateRequestLine_OpenBuyPopup",
-    ),
-    (
-        0x0019_8da0,
-        cfe_state_char_equip_compare_items,
-        "cFEStateCharEquip_CompareItems",
-    ),
-    (
         0x0019_7500,
         cfe_state_request_line_on_widget_action,
         "cFEStateRequestLine_OnWidgetAction",
-    ),
-    (
-        0x0019_77d0,
-        cfe_state_request_line_on_widget_notify,
-        "cFEStateRequestLine_OnWidgetNotify",
     ),
     (
         0x0019_81f8,
@@ -79,21 +48,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0019_86d0,
         cfestate_request_line_show_song_info,
         "cFEStateRequestLine_ShowSongInfo",
-    ),
-    (
-        0x0019_8a88,
-        cfestate_request_line_get_song_title,
-        "cFEStateRequestLine_GetSongTitle",
-    ),
-    (
-        0x0019_8ab8,
-        cfestate_request_line_get_song_artist,
-        "cFEStateRequestLine_GetSongArtist",
-    ),
-    (
-        0x0019_8ae8,
-        cfestate_request_line_get_song_price,
-        "cFEStateRequestLine_GetSongPrice",
     ),
     (0x0019_8af0, oc855_fe_format_money, "FE_FormatMoney"),
     (
@@ -107,57 +61,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // Callees (the generated crate's readable aliases, which dispatch through
 // their override slot exactly as the generated `jal`/`call_indirect` does).
 
-pub(crate) mod callee {
-
-    pub(crate) use crate::game::fe::ovstatepause::callee::FE_FORMAT_MONEY;
-
-    pub(crate) use crate::game::fe::ovstatepause::callee::UI_TEXT_SET_STRING;
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // Money / cash text hooks: format the value and hand the string to a text.
-
-/// `void cFEStateRequestLine_UpdateMoney(State* s)` (0x1985b0): set the
-/// money text (`+0x1e0`) to the formatted value at `+0x168`.
-pub fn c_fe_state_request_line_update_money(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let this = crate::abi::r32(c, S0);
-        c.g[V0][0] = lw(c, this, 0x1e0);
-        if c.g[V0][0] == 0 {
-            frame.restore(c, S0, 0x10);
-        } else {
-            c.cycles += 6;
-            c.g[A0][0] = lw(c, this, 0x168);
-            callee::FE_FORMAT_MONEY.call(c, 0x0019_85d4)?;
-            let this = crate::abi::r32(c, S0);
-            c.g[A0][0] = lw(c, this, 0x1e0);
-            c.g[A1][0] = c.g[V0][0];
-            callee::UI_TEXT_SET_STRING.call(c, 0x0019_85e0)?;
-            frame.restore(c, S0, 0x10);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `int cFEStateCharEquip_CompareItems(Item** a, Item** b)` (0x00198da0):
-/// the list order is the signed short sort key at +0xa of each item.
-pub fn cfe_state_char_equip_compare_items(c: &mut Cpu) {
-    c.cycles += 6;
-    c.g[V0][0] = Addr(abi::arg(c, 0)).lw(c);
-    c.g[V1][0] = Addr(abi::arg(c, 1)).lw(c);
-    c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0xa)).lh(c);
-    c.g[V0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0xa)).lh(c);
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_sub(c.g[V0][0] as u32));
-    abi::ret(c);
-}
 
 // ---------------------------------------------------------------------------
 // `cFEStateRequestLine_SortSongList` (0x197ad8): stable-partition the song
@@ -232,191 +139,6 @@ pub fn cfe_request_line_buy_song(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Request line: song count / slot icons.
-
-/// `void cFEStateRequestLine_UpdateSongCount(self)` (0x198118): format the
-/// number of set mask bits into the song-count label.
-pub fn cfestaterequestline_update_song_count(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 32;
-        let frame = Frame::open(c, 0x40);
-        c.g[V0][0] = Addr(gp(c, -0x848)).lw(c);
-        frame.save(c, S2, 0x10);
-        frame.save(c, S1, 0x20);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = 0x460000;
-        frame.save(c, S0, 0x30);
-        c.g[A0][0] = sx(r32(c, A0).wrapping_add(0x5d8));
-        c.g[S0][0] = Addr(p(r32(c, V0), 0x8c)).lw(c);
-        c.g[S1][0] = Addr(p(r32(c, S0), 4)).lw(c);
-        c.g[V0][0] = Addr(p(r32(c, S1), 0x20)).lh(c);
-        c.g[S0][0] = sx(p(r32(c, S0), r32(c, V0)));
-        call_ptr(c, 0x0031_7670, 0x0019_8150)?;
-        c.g[V1][0] = Addr(p(r32(c, S1), 0x24)).lw(c);
-        c.g[A1][0] = c.g[V0][0];
-        let f = r32(c, V1);
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, f, 0x0019_8160)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x003d_bca0, 0x0019_816c)?;
-        c.g[V0][0] = sx(r32(c, V0).wrapping_add(5));
-        c.g[A1][0] = 0x460000;
-        c.g[A0][0] = sx(r32(c, V0) << 1);
-        c.g[A1][0] = sx(r32(c, A1).wrapping_add(0x688));
-        c.g[A2][0] = 0x100;
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0031_7e30, 0x0019_8188)?;
-        c.g[A1][0] = c.ld(p(r32(c, S2), 0x158));
-        c.g[S0][0] = c.g[V0][0];
-        c.g[A2][0] = 0;
-        c.g[A0][0] = 0;
-        loop {
-            c.cycles += 7;
-            c.g[V0][0] = c.g[A1][0] >> (r32(c, A0) & 63);
-            c.g[V0][0] = c.g[V0][0] & 1;
-            c.g[A0][0] = sx(r32(c, A0).wrapping_add(1));
-            c.g[V1][0] = ((c.g[A0][0] as i64) < 64i64) as u64;
-            let more = c.g[V1][0] != 0;
-            c.g[A2][0] = sx(p(r32(c, V0), r32(c, A2)));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0019_8198);
-            }
-        }
-        c.cycles += 8;
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x002c_26d0, 0x0019_81c0)?;
-        c.g[A0][0] = Addr(p(r32(c, S2), 0x1e4)).lw(c);
-        c.g[A1][0] = c.g[S0][0];
-        call_ptr(c, 0x003a_0e90, 0x0019_81cc)?;
-        if c.g[S0][0] == 0 {
-            c.lq(S0, frame.at(c, 0x30));
-        } else {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, 0x0031_7e98, 0x0019_81dc)?;
-            c.lq(S0, frame.at(c, 0x30));
-        }
-        c.cycles += 5;
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void cFEStateRequestLine_UpdateSlotIcons(self)` (0x1985f0): show the
-/// icons for the slots the bit mask selects, hide the rest.
-pub fn cfestaterequestline_update_slot_icons(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S2, 0x30);
-        frame.save(c, S3, 0x20);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save(c, S0, 0x50);
-        c.g[S3][0] = 0;
-        frame.save(c, S1, 0x40);
-        c.g[A0][0] = 0;
-        frame.save(c, S4, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = c.ld(p(r32(c, S2), 0x160));
-        loop {
-            c.cycles += 7;
-            c.g[V0][0] = c.g[A1][0] >> (r32(c, A0) & 63);
-            c.g[V0][0] = c.g[V0][0] & 1;
-            c.g[A0][0] = sx(r32(c, A0).wrapping_add(1));
-            c.g[V1][0] = ((c.g[A0][0] as i64) < 64i64) as u64;
-            let more = c.g[V1][0] != 0;
-            c.g[S3][0] = sx(p(r32(c, V0), r32(c, S3)));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0019_8620);
-            }
-        }
-        c.cycles += 3;
-        c.g[S1][0] = 0;
-        c.g[S4][0] = 6;
-        c.g[S0][0] = sx(p(r32(c, S2), 0x1bc));
-        loop {
-            c.cycles += 3;
-            c.g[A2][0] = Addr(r32(c, S0)).lw(c);
-            let no_icon = c.g[A2][0] == 0;
-            c.g[V0][0] = sx(r32(c, S4).wrapping_sub(r32(c, S1)));
-            if no_icon {
-                c.cycles += 1;
-                c.g[S1][0] = sx(r32(c, S1).wrapping_add(1));
-            } else {
-                c.cycles += 4;
-                c.g[V1][0] = Addr(p(r32(c, S2), 0x16c)).lw(c);
-                c.g[A1][0] = 0;
-                let disabled = c.g[V1][0] == 0;
-                c.g[V0][0] = ((c.g[S3][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                if disabled {
-                    c.cycles += 1;
-                    c.g[V0][0] = Addr(p(r32(c, A2), 8)).lw(c);
-                    c.cycles += 4;
-                    c.g[A0][0] = Addr(p(r32(c, V0), 0x48)).lh(c);
-                    c.g[V1][0] = Addr(p(r32(c, V0), 0x4c)).lw(c);
-                    let f = r32(c, V1);
-                    c.g[A0][0] = sx(p(r32(c, A2), r32(c, A0)));
-                    call_ptr(c, f, 0x0019_869c)?;
-                    c.cycles += 1;
-                    c.g[S1][0] = sx(r32(c, S1).wrapping_add(1));
-                } else {
-                    c.cycles += 2;
-                    let few = c.g[V0][0] == 0;
-                    c.g[V0][0] = Addr(p(r32(c, A2), 8)).lw(c);
-                    if few {
-                        c.cycles += 4;
-                        c.g[A0][0] = Addr(p(r32(c, V0), 0x48)).lh(c);
-                        c.g[V1][0] = Addr(p(r32(c, V0), 0x4c)).lw(c);
-                        let f = r32(c, V1);
-                        c.g[A0][0] = sx(p(r32(c, A2), r32(c, A0)));
-                        call_ptr(c, f, 0x0019_869c)?;
-                        c.cycles += 1;
-                        c.g[S1][0] = sx(r32(c, S1).wrapping_add(1));
-                    } else {
-                        c.cycles += 7;
-                        c.g[A1][0] = 1;
-                        c.g[A0][0] = Addr(p(r32(c, V0), 0x48)).lh(c);
-                        c.g[V1][0] = Addr(p(r32(c, V0), 0x4c)).lw(c);
-                        let f = r32(c, V1);
-                        c.g[A0][0] = sx(p(r32(c, A2), r32(c, A0)));
-                        call_ptr(c, f, 0x0019_8680)?;
-                        c.g[S1][0] = sx(r32(c, S1).wrapping_add(1));
-                    }
-                }
-            }
-            c.cycles += 3;
-            c.g[V0][0] = ((c.g[S1][0] as i64) < 6i64) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[S0][0] = sx(p(r32(c, S0), 4));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0019_8648);
-            }
-        }
-        c.cycles += 8;
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore(c, S4, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `cFEStateRequestLine_OnChildEvent(self, arg, event)` (0x1979d8): the
 /// request-line screen's child events: event 0x15 clears the "selected"
@@ -548,109 +270,6 @@ pub fn cfestate_request_line_on_child_event(c: &mut Cpu) {
         c.cycles += 1;
         c.lq(17, frame.at(c, 0x10));
         c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `cFEStateRequestLine_OpenBuyPopup(self, song)` (0x198988): allocate and
-/// construct the buy popup for `song`, count the song's credits, fill the
-/// title/price line, and push the popup on the UI state stack.
-pub fn cfestate_request_line_open_buy_popup(c: &mut Cpu) {
-    const MEM_ALLOC: u32 = 0x0031_7d70;
-    const POPUP_CTOR: u32 = 0x001c_aba8;
-    const GET_SONG_TITLE: Callee = Callee {
-        addr: 0x0019_8a88,
-        f: ee::s03::cFEStateRequestLine_GetSongTitle,
-    };
-    const GET_SONG_PRICE: Callee = Callee {
-        addr: 0x0019_8ae8,
-        f: ee::s03::cFEStateRequestLine_GetSongPrice,
-    };
-    const SET_TRACK: u32 = 0x001c_a980;
-    const SET_CREDIT: u32 = 0x001c_a900;
-    const PUSH_POPUP: u32 = 0x0039_f290;
-
-    guest(c, |c| {
-        c.cycles += 24;
-        let frame = Frame::open(c, 0x60);
-        let this = abi::arg(c, 0);
-        let _song = abi::arg(c, 1);
-        c.g[A2][0] = 0;
-        frame.save(c, 20, 0x10);
-        c.g[A3][0] = 0;
-        frame.save(c, 16, 0x50);
-        c.g[S4][0] = c.g[A1][0];
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A1][0] = 0x0046_0000;
-        frame.save(c, 18, 0x30);
-        c.g[A0][0] = 0x70;
-        frame.save(c, 19, 0x20);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x790));
-        frame.save(c, 17, 0x40);
-        frame.save_ra(c, 0);
-        c.g[S2][0] = 0;
-        call_ptr(c, MEM_ALLOC, 0x0019_89c8)?;
-        c.g[A1][0] = lw_2(c, p(this, 0x10));
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A3][0] = c.lb(p(this, 0x44));
-        c.g[A2][0] = c.g[S0][0];
-        call_ptr(c, POPUP_CTOR, 0x0019_89dc)?;
-        c.g[A1][0] = c.ld(p(this, 0x160));
-        c.g[S3][0] = c.g[V0][0];
-        c.g[A0][0] = 0;
-        loop {
-            c.cycles += 7;
-            c.g[V0][0] = c.g[A1][0] >> (c.g[A0][0] & 63);
-            c.g[V0][0] &= 1;
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(1));
-            c.g[V1][0] = ((c.g[A0][0] as i64) < 64) as u64;
-            let more = c.g[V1][0] != 0;
-            c.g[S2][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S2][0] as u32));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0019_89e8);
-            }
-        }
-        c.cycles += 7;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[S4][0];
-        GET_SONG_TITLE.call(c, 0x0019_8a10)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[V0][0] = ((c.g[S2][0] as i64) < 6) as u64;
-        let few = c.g[V0][0] != 0;
-        c.g[A2][0] = 6;
-        if few {
-            c.cycles += 5;
-            c.g[A1][0] = c.g[S1][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(c.g[S2][0] as u32));
-            c.g[A0][0] = sx((c.g[S3][0] as u32).wrapping_add(0x48));
-            call_ptr(c, SET_CREDIT, 0x0019_8a58)?;
-            c.g[A0][0] = lw_2(c, p(this, 0x10));
-        } else {
-            c.cycles += 10;
-            c.g[A1][0] = c.g[S4][0];
-            c.g[A0][0] = c.g[S0][0];
-            GET_SONG_PRICE.call(c, 0x0019_8a2c)?;
-            c.g[A3][0] = lw_2(c, p(this, 0x168));
-            c.g[A1][0] = c.g[S1][0];
-            c.g[A2][0] = c.g[V0][0];
-            c.g[A0][0] = sx((c.g[S3][0] as u32).wrapping_add(0x48));
-            call_ptr(c, SET_TRACK, 0x0019_8a40)?;
-            c.g[A0][0] = lw_2(c, p(this, 0x10));
-        }
-        c.cycles += 11;
-        c.g[A1][0] = c.g[S3][0];
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
-        call_ptr(c, PUSH_POPUP, 0x0019_8a68)?;
-        frame.restore(c, 16, 0x50);
-        frame.restore(c, 17, 0x40);
-        frame.restore(c, 18, 0x30);
-        frame.restore(c, 19, 0x20);
-        frame.restore(c, 20, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -1085,378 +704,6 @@ pub fn cfe_state_request_line_on_widget_action(c: &mut Cpu) {
     })
 }
 
-/// `int cFEStateRequestLine_OnWidgetNotify(self, void*, int msg, int k)` (0x1977d0): the jukebox request list widget messages: 6 asks whether row `k` may be toggled (0x10 refuse, 0x101 ok), 8 plays/queues the song, 4 scrolls the list and refreshes it, 9 returns 0.
-#[allow(
-    unused_labels,
-    unused_assignments,
-    unreachable_code,
-    unused_parens,
-    unused_mut
-)]
-pub fn cfe_state_request_line_on_widget_notify(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_1979c8: {
-            'b_1979c4: {
-                'b_1979c0: {
-                    'b_1979b4: {
-                        'b_197998: {
-                            'b_197960: {
-                                'b_197958: {
-                                    'b_197910: {
-                                        'b_197908: {
-                                            'b_197824: {
-                                                c.cycles += 7;
-                                                c.g[SP][0] =
-                                                    sx((c.g[SP][0] as u32).wrapping_sub(0x30));
-                                                c.g[V0][0] = 0x6;
-                                                c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                                                c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-                                                c.g[S0][0] = c.g[A0][0];
-                                                let t = c.g[A2][0] == c.g[V0][0];
-                                                c.sd((c.g[SP][0] as u32), c.g[RA][0]);
-                                                if t {
-                                                    break 'b_197824;
-                                                } else {
-                                                    'b_197808: {
-                                                        c.cycles += 3;
-                                                        c.g[V0][0] = (c.g[A2][0] < 0x7u64) as u64;
-                                                        let t = c.g[V0][0] == 0u64;
-                                                        c.g[V0][0] = 0x4;
-                                                        if t {
-                                                            break 'b_197808;
-                                                        } else {
-                                                            c.cycles += 2;
-                                                            let t = c.g[A2][0] == c.g[V0][0];
-                                                            c.g[V0][0] = 0x101;
-                                                            if t {
-                                                                break 'b_1979b4;
-                                                            } else {
-                                                                c.cycles += 2;
-                                                                let t = true;
-                                                                c.lq(
-                                                                    16,
-                                                                    (c.g[SP][0] as u32)
-                                                                        .wrapping_add(0x20),
-                                                                );
-                                                                if t {
-                                                                    break 'b_1979c8;
-                                                                } else {
-                                                                    break 'b_197808;
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    c.cycles += 3;
-                                                    c.g[V0][0] = 0x8;
-                                                    let t = c.g[A2][0] == c.g[V0][0];
-                                                    c.g[V0][0] = 0x9;
-                                                    if t {
-                                                        break 'b_197910;
-                                                    } else {
-                                                        c.cycles += 2;
-                                                        let t = c.g[A2][0] == c.g[V0][0];
-                                                        c.g[V0][0] = 0x101;
-                                                        if t {
-                                                            break 'b_197908;
-                                                        } else {
-                                                            c.cycles += 2;
-                                                            let t = true;
-                                                            c.lq(
-                                                                16,
-                                                                (c.g[SP][0] as u32)
-                                                                    .wrapping_add(0x20),
-                                                            );
-                                                            if t {
-                                                                break 'b_1979c8;
-                                                            } else {
-                                                                break 'b_197824;
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            'b_19788c: {
-                                                c.cycles += 15;
-                                                c.g[V0][0] =
-                                                    c.lw((c.g[S0][0] as u32).wrapping_add(0x150));
-                                                c.g[A0][0] = 0x1;
-                                                c.g[V1][0] =
-                                                    c.ld((c.g[S0][0] as u32).wrapping_add(0x158));
-                                                c.g[V0][0] = sx((c.g[V0][0] as u32)
-                                                    .wrapping_add((c.g[A3][0] as u32)));
-                                                c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                                                c.g[V0][0] = sx((c.g[S0][0] as u32)
-                                                    .wrapping_add((c.g[V0][0] as u32)));
-                                                c.g[A1][0] =
-                                                    c.lw((c.g[V0][0] as u32).wrapping_add(0x4c));
-                                                c.g[A0][0] = c.g[A0][0] << (c.g[A1][0] & 63);
-                                                c.g[A0][0] = !(0u64 | c.g[A0][0]);
-                                                c.g[V1][0] = c.g[V1][0] & c.g[A0][0];
-                                                c.g[V1][0] = (c.g[V1][0] < 0x1u64) as u64;
-                                                c.g[V1][0] = c.g[V1][0] << 32;
-                                                c.g[V1][0] = ((c.g[V1][0] as i64) >> 32) as u64;
-                                                let t = c.g[V1][0] == 0u64;
-                                                c.g[V0][0] =
-                                                    c.lw((c.g[S0][0] as u32).wrapping_add(0x16c));
-                                                if t {
-                                                    break 'b_19788c;
-                                                } else {
-                                                    c.cycles += 2;
-                                                    let t = c.g[V0][0] == 0u64;
-                                                    c.g[V0][0] = 0x10;
-                                                    if t {
-                                                        break 'b_1979c4;
-                                                    } else {
-                                                        c.cycles += 7;
-                                                        c.g[V1][0] = c
-                                                            .ld((c.g[S0][0] as u32)
-                                                                .wrapping_add(0x160));
-                                                        c.g[V1][0] =
-                                                            c.g[V1][0] >> (c.g[A1][0] & 63);
-                                                        c.g[V1][0] = c.g[V1][0] & 0x1;
-                                                        c.g[V1][0] = c.g[V1][0] << 32;
-                                                        c.g[V1][0] =
-                                                            ((c.g[V1][0] as i64) >> 32) as u64;
-                                                        let t = c.g[V1][0] == 0u64;
-                                                        c.g[V0][0] = 0x101;
-                                                        if t {
-                                                            break 'b_1979c4;
-                                                        } else {
-                                                            c.cycles += 2;
-                                                            let t = true;
-                                                            c.g[V0][0] = 0x10;
-                                                            if t {
-                                                                break 'b_1979c4;
-                                                            } else {
-                                                                break 'b_19788c;
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            'b_1978b8: {
-                                                c.cycles += 2;
-                                                let t = c.g[V0][0] != 0u64;
-
-                                                if t {
-                                                    break 'b_1978b8;
-                                                } else {
-                                                    c.cycles += 7;
-                                                    c.g[V0][0] =
-                                                        c.ld(
-                                                            (c.g[S0][0] as u32).wrapping_add(0x160)
-                                                        );
-                                                    c.g[V0][0] = c.g[V0][0] >> (c.g[A1][0] & 63);
-                                                    c.g[V0][0] = c.g[V0][0] & 0x1;
-                                                    c.g[V0][0] = c.g[V0][0] << 32;
-                                                    c.g[V0][0] = ((c.g[V0][0] as i64) >> 32) as u64;
-                                                    let t = c.g[V0][0] == 0u64;
-                                                    c.g[V0][0] = 0x101;
-                                                    if t {
-                                                        break 'b_197958;
-                                                    } else {
-                                                        c.cycles += 2;
-                                                        let t = true;
-                                                        c.lq(
-                                                            16,
-                                                            (c.g[SP][0] as u32).wrapping_add(0x20),
-                                                        );
-                                                        if t {
-                                                            break 'b_1979c8;
-                                                        } else {
-                                                            break 'b_1978b8;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            c.cycles += 6;
-                                            c.g[RA][0] = sx(0x001978c0);
-                                            c.g[A0][0] = c.g[S0][0];
-                                            call_ptr(c, 0x00198ae8, 0x001978c0)?;
-                                            c.g[V1][0] =
-                                                c.lw((c.g[S0][0] as u32).wrapping_add(0x168));
-                                            c.g[V1][0] =
-                                                ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                                            let t = c.g[V1][0] == 0u64;
-                                            c.g[A2][0] = 0u64;
-                                            if t {
-                                                break 'b_1979c0;
-                                            } else {
-                                                c.cycles += 2;
-                                                c.g[A0][0] =
-                                                    c.ld((c.g[S0][0] as u32).wrapping_add(0x160));
-                                                c.g[A1][0] = 0u64;
-                                                'l_1978d8: loop {
-                                                    c.cycles += 7;
-                                                    c.g[V0][0] = c.g[A0][0] >> (c.g[A1][0] & 63);
-                                                    c.g[V0][0] = c.g[V0][0] & 0x1;
-                                                    c.g[A1][0] =
-                                                        sx((c.g[A1][0] as u32).wrapping_add(0x1));
-                                                    c.g[V1][0] =
-                                                        ((c.g[A1][0] as i64) < 64i64) as u64;
-                                                    let t = c.g[V1][0] != 0u64;
-                                                    c.g[A2][0] = sx((c.g[V0][0] as u32)
-                                                        .wrapping_add((c.g[A2][0] as u32)));
-                                                    if t {
-                                                        if event_due(c) {
-                                                            deliver_event_here(c, 0x001978d8);
-                                                        }
-                                                        continue 'l_1978d8;
-                                                    } else {
-                                                        c.cycles += 3;
-                                                        c.g[V0][0] =
-                                                            ((c.g[A2][0] as i64) < 6i64) as u64;
-                                                        let t = c.g[V0][0] == 0u64;
-                                                        c.g[V0][0] = 0x101;
-                                                        if t {
-                                                            break 'b_197958;
-                                                        } else {
-                                                            c.cycles += 2;
-                                                            let t = true;
-                                                            c.lq(
-                                                                16,
-                                                                (c.g[SP][0] as u32)
-                                                                    .wrapping_add(0x20),
-                                                            );
-                                                            if t {
-                                                                break 'b_1979c8;
-                                                            } else {
-                                                                break 'b_197908;
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        c.cycles += 2;
-                                        let t = true;
-                                        c.g[V0][0] = 0u64;
-                                        if t {
-                                            break 'b_1979c4;
-                                        } else {
-                                            break 'b_197910;
-                                        }
-                                    }
-                                    c.cycles += 6;
-                                    c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x150));
-                                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14c));
-                                    c.g[V1][0] =
-                                        sx((c.g[V1][0] as u32).wrapping_add((c.g[A3][0] as u32)));
-                                    c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                                    let t = c.g[V0][0] == 0u64;
-                                    c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                                    if t {
-                                        break 'b_1979c0;
-                                    } else {
-                                        c.cycles += 5;
-                                        c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-                                        c.g[V1][0] =
-                                            sx((c.g[S0][0] as u32)
-                                                .wrapping_add((c.g[V1][0] as u32)));
-                                        c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
-                                        let t = c.g[A0][0] == 0u64;
-                                        c.g[S1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x4c));
-                                        if t {
-                                            break 'b_197998;
-                                        } else {
-                                            c.cycles += 7;
-                                            c.g[V0][0] =
-                                                c.ld((c.g[S0][0] as u32).wrapping_add(0x160));
-                                            c.g[V0][0] = c.g[V0][0] >> (c.g[S1][0] & 63);
-                                            c.g[V0][0] = c.g[V0][0] & 0x1;
-                                            c.g[V0][0] = c.g[V0][0] << 32;
-                                            c.g[V0][0] = ((c.g[V0][0] as i64) >> 32) as u64;
-                                            let t = c.g[V0][0] != 0u64;
-
-                                            if t {
-                                                break 'b_197960;
-                                            } else {
-                                                break 'b_197958;
-                                            }
-                                        }
-                                    }
-                                }
-                                c.cycles += 2;
-                                let t = true;
-                                c.g[V0][0] = 0x10;
-                                if t {
-                                    break 'b_1979c4;
-                                } else {
-                                    break 'b_197960;
-                                }
-                            }
-                            c.cycles += 14;
-                            c.g[RA][0] = sx(0x00197968);
-                            call_ptr(c, 0x0028b180, 0x00197968)?;
-                            c.g[RA][0] = sx(0x00197970);
-                            c.sw((c.g[V0][0] as u32).wrapping_add(0x508), c.g[S1][0]);
-                            call_ptr(c, 0x0028b180, 0x00197970)?;
-                            c.g[A0][0] = c.g[V0][0];
-                            c.g[A2][0] = 0u64;
-                            c.g[A3][0] = 0xffffffffffffffff;
-                            c.g[T0][0] = 0x1;
-                            c.g[RA][0] = sx(0x00197988);
-                            c.g[A1][0] = 0u64;
-                            call_ptr(c, 0x0028cf98, 0x00197988)?;
-                            c.g[RA][0] = sx(0x00197990);
-                            c.g[A0][0] = c.g[S0][0];
-                            Callee {
-                                addr: 0x00197e70,
-                                f: ee::s02::cFEStateRequestLine_UpdateNowPlaying,
-                            }
-                            .call(c, 0x00197990)?;
-                            let t = true;
-                            c.g[V0][0] = 0x101;
-                            if t {
-                                break 'b_1979c4;
-                            } else {
-                                break 'b_197998;
-                            }
-                        }
-                        c.cycles += 7;
-                        c.g[RA][0] = sx(0x001979a0);
-                        call_ptr(c, 0x0028b180, 0x001979a0)?;
-                        c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x118));
-                        c.g[RA][0] = sx(0x001979ac);
-                        c.g[A1][0] = c.g[S1][0];
-                        call_ptr(c, 0x002b4978, 0x001979ac)?;
-                        let t = true;
-                        c.g[V0][0] = 0x101;
-                        if t {
-                            break 'b_1979c4;
-                        } else {
-                            break 'b_1979b4;
-                        }
-                    }
-                    c.cycles += 3;
-                    c.sw((c.g[S0][0] as u32).wrapping_add(0x150), c.g[A3][0]);
-                    c.g[RA][0] = sx(0x001979c0);
-                    c.g[A0][0] = c.g[S0][0];
-                    Callee {
-                        addr: 0x00197b88,
-                        f: ee::s02::cFEStateRequestLine_RefreshList,
-                    }
-                    .call(c, 0x001979c0)?;
-                    break 'b_1979c0;
-                }
-                c.cycles += 1;
-                c.g[V0][0] = 0x101;
-                break 'b_1979c4;
-            }
-            c.cycles += 1;
-            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-            break 'b_1979c8;
-        }
-        c.cycles += 4;
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.pc = t;
-        return Ok(());
-    });
-}
-
 /// `void cFEStateRequestLine_UpdateHelpText(self, int idx)` (0x1981f8): choose the help string for song `idx` (owned or not, in the store or not).
 #[allow(
     unused_labels,
@@ -1877,47 +1124,6 @@ pub fn cfestate_request_line_show_song_info(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// Shared body of `GetSongTitle`/`GetSongArtist`: `MusicPlayer_GetInstance`
-/// (0x28b180) and then the music player's text getter `getter` on
-/// `player + 0x118` with the song index.
-pub(crate) fn oc855_song_text(c: &mut Cpu, getter: u32, ret_player: u32, ret_getter: u32) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A1][0];
-        call_ptr(c, 0x0028_b180, ret_player)?;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x118));
-        call_ptr(c, getter, ret_getter)?;
-        frame.restore(c, 16, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `const char* cFEStateRequestLine::GetSongTitle(this, song)` (0x198a88):
-/// the music player's title of song `song`.
-pub fn cfestate_request_line_get_song_title(c: &mut Cpu) {
-    oc855_song_text(c, 0x002b_40f0, 0x0019_8a9c, 0x0019_8aa8);
-}
-
-/// `const char* cFEStateRequestLine::GetSongArtist(this, song)` (0x198ab8):
-/// the music player's artist of song `song`.
-pub fn cfestate_request_line_get_song_artist(c: &mut Cpu) {
-    oc855_song_text(c, 0x002b_4120, 0x0019_8acc, 0x0019_8ad8);
-}
-
-/// `int cFEStateRequestLine::GetSongPrice(this, song)` (0x198ae8): every
-/// song costs 5000.
-pub fn cfestate_request_line_get_song_price(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 5000;
-    ret(c);
 }
 
 /// `char* FE_FormatMoney(int amount)` (0x198af0): format `amount` with the
@@ -4247,12 +3453,9 @@ pub(crate) mod tests {
     use crate::difftest::check;
 
     use crate::difftest::fakes::machine;
-    use crate::difftest::fakes::vtable;
 
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-
-    pub(crate) use crate::game::ai::rider::tests::clear_2 as clear;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::base_15 as base_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_18 as base_4;
@@ -4262,43 +3465,8 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_4 as OBJ;
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_17 as SEEDS_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::WORLD_6 as WORLD;
-    pub(crate) use crate::game::fe::festatecharequipdetail::tests::money_text_test;
 
-    pub(crate) use crate::game::sound::soundsys::tests::base_9 as base_3;
-
-    pub(crate) use crate::game::world::worldview::tests::word;
-    pub(crate) use crate::game::world::worldview::tests::SEEDS_5 as SEEDS;
     use ssx3_ee as ee;
-
-    #[test]
-    fn c_fe_state_request_line_update_money_matches() {
-        money_text_test(
-            ssx3_ee::s03::f_001985b0__generated,
-            c_fe_state_request_line_update_money,
-            0x1e0,
-            0x168,
-            0x1a,
-        );
-    }
-
-    #[test]
-    fn cfe_state_char_equip_compare_items_matches() {
-        check(
-            ssx3_ee::s03::f_00198da0__generated,
-            cfe_state_char_equip_compare_items,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x198da0, 0);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 4);
-                word(c, DATA, DATA + 0x100);
-                word(c, DATA + 4, DATA + 0x200);
-                c.bus.write16(DATA + 0x10a, (r.next_u32() & 0xffff) as u16);
-                c.bus.write16(DATA + 0x20a, (r.next_u32() & 0xffff) as u16);
-            },
-        );
-    }
 
     #[test]
     fn cfe_request_line_buy_song_matches() {
@@ -4319,57 +3487,6 @@ pub(crate) mod tests {
                 c.bus.write64(OBJ + 0x158, seed as u64);
                 c.bus.write8(OBJ + 0x44, (seed % 4) as u8);
                 w(c, OBJ + 0x48, (seed % 9) as u32);
-            },
-        );
-    }
-
-    #[test]
-    fn cfestaterequestline_update_song_count_matches() {
-        check(
-            ee::s02::f_00198118__generated,
-            cfestaterequestline_update_song_count,
-            8,
-            &|c, seed| {
-                let mut r = base_3(c, seed, 0x198118, 3);
-                let this = DATA;
-                clear(c, this, 0x800);
-                c.g[A0][0] = this as u64;
-                let db = DATA + 0x400;
-                clear(c, db, 0x100);
-                w(c, WORLD + 0x8c, db);
-                w(c, db + 4, DATA + 0x500);
-                w(c, DATA + 0x500 + 0x20, 0);
-                let vt = vtable(c, &mut r, &[0x20]);
-                w(c, DATA + 0x500 + 8, vt);
-                let _ = vt;
-                w(c, this + 0x158, (seed % 4) as u32);
-                w(c, this + 0x1e4, 0);
-            },
-        );
-    }
-
-    #[test]
-    fn cfestaterequestline_update_slot_icons_matches() {
-        check(
-            ee::s03::f_001985f0__generated,
-            cfestaterequestline_update_slot_icons,
-            8,
-            &|c, seed| {
-                let mut r = base_3(c, seed, 0x1985f0, 3);
-                let this = DATA;
-                clear(c, this, 0x800);
-                c.g[A0][0] = this as u64;
-                w(c, this + 0x160, (seed % 8) as u32);
-                w(c, this + 0x16c, (seed % 2) as u32);
-                let vt = vtable(c, &mut r, &[0x48]);
-                for i in 0..6u32 {
-                    let icon = DATA + 0x200 + 0x80 * i;
-                    clear(c, icon, 0x40);
-                    if (seed as u32 + i) % 3 != 0 {
-                        w(c, this + 0x1bc + 4 * i, icon);
-                        w(c, icon + 8, vt);
-                    }
-                }
             },
         );
     }
@@ -4400,30 +3517,6 @@ pub(crate) mod tests {
                     1 => 0x16,
                     _ => r.next_u32() % 32,
                 });
-            },
-        );
-    }
-
-    #[test]
-    fn cfestate_request_line_open_buy_popup_matches() {
-        strict(
-            ssx3_ee::s03::f_00198988__generated,
-            cfestate_request_line_open_buy_popup,
-            SEEDS_2,
-            &|c, seed| {
-                let mut r = base_4(c, seed, 0x8988);
-                let this = DATA + 0x1000;
-                let song = DATA + 0x2000;
-                let state = DATA + 0x5000;
-                w(c, this + 0x10, state);
-                w(c, this + 0x44, r.next_u32() & 0x7f);
-                w(c, this + 0x160, r.next_u32());
-                w(c, this + 0x164, r.next_u32());
-                w(c, this + 0x168, r.next_u32() % 5000);
-                w(c, song, r.next_u32());
-                w(c, GAME_GP.wrapping_sub(0xc8), DATA + 0x6000);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(song);
             },
         );
     }
@@ -4813,12 +3906,6 @@ pub(crate) mod tests {
         idx
     }
 
-    /// The song of row `k` of the visible list (`mSongOrder[first + k]`).
-    pub(crate) fn oc854_row_song(c: &mut Cpu, first: u32, k: u32) -> u32 {
-        let a = OC854_SELF + SONG_ORDER + 4 * (first + k);
-        c.bus.read32(a)
-    }
-
     #[test]
     fn cfe_state_request_line_update_help_text_matches() {
         check(
@@ -4837,33 +3924,6 @@ pub(crate) mod tests {
                 c.g[A0][0] = OC854_SELF as u64;
                 c.g[A1][0] = idx as u64;
                 c.pc = 0x0019_81f8;
-            },
-        );
-    }
-
-    #[test]
-    fn cfe_state_request_line_on_widget_notify_matches() {
-        check(
-            ee::s02::f_001977d0__generated,
-            cfe_state_request_line_on_widget_notify,
-            400,
-            &|c, seed| {
-                let mut r = oc854_setup(c, seed, 0x1977d0, 10);
-                let k = r.next_u32() % 8;
-                let idx = oc854_self(c, &mut r, &oc854_row_song, false);
-                // `idx_of` above used a random row; rebuild masks for the row `k`
-                let first = c.bus.read32(OC854_SELF + FIRST_VISIBLE);
-                let song = oc854_row_song(c, first, k);
-                let _ = idx;
-                let owned = oc854_mask(&mut r, seed, song);
-                let playlist = oc854_mask(&mut r, seed / 7, song);
-                c.bus.write64(OC854_SELF + OWNED_OR_SEL, owned);
-                c.bus.write64(OC854_SELF + PLAYLIST, playlist);
-                let msg = [6u64, 8, 9, 4, 5, 7, 6, 8][(r.next_u32() % 8) as usize];
-                c.g[A0][0] = OC854_SELF as u64;
-                c.g[A2][0] = msg;
-                c.g[A3][0] = k as u64;
-                c.pc = 0x0019_77d0;
             },
         );
     }
@@ -5159,51 +4219,6 @@ pub(crate) mod tests {
 
     pub(crate) fn oc855_w(c: &mut Cpu, addr: u32, v: u32) {
         c.bus.write32(addr, v);
-    }
-
-    #[test]
-    fn cfestate_request_line_get_song_title_matches() {
-        check(
-            ssx3_ee::s03::f_00198a88__generated,
-            cfestate_request_line_get_song_title,
-            24,
-            &|c, seed| {
-                let mut r = oc855_base(c, seed, 0x198a88, 2);
-                c.pc = 0x0019_8a88;
-                c.g[A0][0] = sx(DATA + 0x1000);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn cfestate_request_line_get_song_artist_matches() {
-        check(
-            ssx3_ee::s03::f_00198ab8__generated,
-            cfestate_request_line_get_song_artist,
-            24,
-            &|c, seed| {
-                let mut r = oc855_base(c, seed, 0x198ab8, 2);
-                c.pc = 0x0019_8ab8;
-                c.g[A0][0] = sx(DATA + 0x1000);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn cfestate_request_line_get_song_price_matches() {
-        check(
-            ssx3_ee::s03::f_00198ae8__generated,
-            cfestate_request_line_get_song_price,
-            8,
-            &|c, seed| {
-                let mut r = oc855_base(c, seed, 0x198ae8, 0);
-                c.pc = 0x0019_8ae8;
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
     }
 
     #[test]
