@@ -20,7 +20,7 @@
   <rect x="160" y="27" width="490" height="14" rx="2" class="track"/>
   <rect x="160" y="27" width="490" height="14" rx="2" class="fill"/>
   <text x="658" y="38" class="pct">100%</text>
-  <text x="800" y="34" text-anchor="end" class="sub">4,436 / 4,436 functions</text>
+  <text x="800" y="34" text-anchor="end" class="sub">4,435 / 4,435 functions</text>
   <text x="800" y="43" text-anchor="end" class="mb">1.08 / 1.08 MB</text>
   <text x="0" y="62" class="label">Front end, graphics, sound</text>
   <rect x="160" y="51" width="490" height="14" rx="2" class="track"/>
@@ -32,6 +32,6 @@
   <rect x="160" y="75" width="490" height="14" rx="2" class="track"/>
   <rect x="160" y="75" width="489" height="14" rx="2" class="fill"/>
   <text x="658" y="86" class="pct">100%</text>
-  <text x="800" y="82" text-anchor="end" class="sub">3,528 / 3,534 functions</text>
+  <text x="800" y="82" text-anchor="end" class="sub">3,529 / 3,535 functions</text>
   <text x="800" y="91" text-anchor="end" class="mb">0.74 / 0.74 MB</text>
 </svg>
