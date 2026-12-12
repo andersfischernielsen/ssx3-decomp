@@ -39,7 +39,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub(crate) use crate::game::wscript::wscriptman::callee::NET_FE_STATE_ON_CHILD_EVENT;
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
     #[cfg(test)]
@@ -115,65 +114,21 @@ pub(crate) mod callee {
         f: ee::s07::cUsbKeyboard_Update,
     };
 
-    pub const NET_ACCOUNT_MEM_CTOR: Callee = Callee {
-        addr: 0x001b_6ed0,
-        f: ee::s03::cFEStateNetAccountMem_ctor,
-    };
 
-    pub const SHOW_CHAR_STATS: Callee = Callee {
-        addr: 0x001b_1b98,
-        f: ee::s03::cFEStateOnlineCharacterSelect_ShowCharStats,
-    };
 
     pub const START_CARD_SCAN: Callee = Callee {
         addr: 0x001b_5268,
         f: ee::s03::cFEStateNetConfig_StartCardScan,
     };
 
-    pub const SHOW_CHECKING_CARD_POPUP: Callee = Callee {
-        addr: 0x001b_47c0,
-        f: ee::s03::cFEStateNetConfig_ShowCheckingCardPopup,
-    };
 
-    pub const CREATE_STEP1_SET_ACCOUNT_NAME: Callee = Callee {
-        addr: 0x001b_95c0,
-        f: ee::s03::cFEStateCreateStep1_SetAccountNameText,
-    };
 
-    pub const CREATE_STEP1_SET_PASSWORD: Callee = Callee {
-        addr: 0x001b_9610,
-        f: ee::s03::cFEStateCreateStep1_SetPasswordText,
-    };
 
-    pub const CREATE_STEP1_SET_CONFIRM_PASSWORD: Callee = Callee {
-        addr: 0x001b_9678,
-        f: ee::s03::cFEStateCreateStep1_SetConfirmPasswordText,
-    };
 
-    pub const CREATE_STEP1_SET_EMAIL: Callee = Callee {
-        addr: 0x001b_96e0,
-        f: ee::s03::cFEStateCreateStep1_SetEmailText,
-    };
 
-    pub const CREATE_STEP1_SET_SHARE_INFO: Callee = Callee {
-        addr: 0x001b_97b0,
-        f: ee::s03::cFEStateCreateStep1_SetShareInfoSelection,
-    };
 
-    pub const CREATE_STEP1_SET_INFORM: Callee = Callee {
-        addr: 0x001b_9740,
-        f: ee::s03::cFEStateCreateStep1_SetInformSelection,
-    };
 
-    pub const CREATE_STEP1_BACKUP_ACCOUNT: Callee = Callee {
-        addr: 0x001b_a178,
-        f: ee::s03::cFEStateCreateStep1_BackupAccountInfo,
-    };
 
-    pub const CREATE_STEP1_ALL_FIELDS_FILLED: Callee = Callee {
-        addr: 0x001b_9558,
-        f: ee::s03::cFEStateCreateStep1_AllFieldsFilled,
-    };
 
     pub const MESSAGE_CENTER_GET_LIST_INDEX: Callee = Callee {
         addr: 0x001e_3680,

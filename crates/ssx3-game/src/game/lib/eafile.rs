@@ -21,8 +21,6 @@ pub(crate) mod callee {
 
     // `EAMutex_Lock`/`Unlock` (0x3e5700/0x3e5760), under the names the
     // other EA units import from here.
-    pub(crate) use crate::game::ealib::seg_2dcae8::EAFS_MUTEX_LOCK as EA_MUTEX_LOCK;
-    pub(crate) use crate::game::ealib::seg_2dcae8::EAFS_MUTEX_UNLOCK as EA_MUTEX_UNLOCK;
 
     pub(crate) const EA_THREAD_IS_CURRENT: Callee = Callee {
         addr: 0x003e_5440,
@@ -39,30 +37,10 @@ pub(crate) mod callee {
         f: ee::s14::EATimer_ServiceCallbacks,
     };
 
-    pub(crate) const EA_FILE_RELEASE_REQUEST: Callee = Callee {
-        addr: 0x003d_d310,
-        f: ee::s14::EAFile_ReleaseRequest,
-    };
 
-    pub(crate) const EA_FILE_QUEUE_CLOSE: Callee = Callee {
-        addr: 0x003d_d5a0,
-        f: ee::s14::EAFile_QueueClose,
-    };
 
-    pub(crate) const EA_FILE_QUEUE_READ: Callee = Callee {
-        addr: 0x003d_d648,
-        f: ee::s14::EAFile_QueueRead,
-    };
 
-    pub(crate) const EA_FILE_QUEUE_OPEN: Callee = Callee {
-        addr: 0x003d_d4e8,
-        f: ee::s14::EAFile_QueueOpen,
-    };
 
-    pub(crate) const EA_FILE_SET_REQUEST_CALLBACK: Callee = Callee {
-        addr: 0x003d_cf70,
-        f: ee::s14::EAFile_SetRequestCallback,
-    };
 
     pub(crate) const BIG_FILE_GET_TYPE: Callee = Callee {
         addr: 0x003e_2500,
@@ -85,30 +63,10 @@ pub(crate) mod callee {
         f: ee::s14::EA_MemCopy,
     };
 
-    pub(crate) const EA_FILE_WAIT_REQUEST: Callee = Callee {
-        addr: 0x003d_d1d8,
-        f: ee::s14::EAFile_WaitRequest,
-    };
 
-    pub(crate) const EA_FILE_QUEUE_GET_SIZE: Callee = Callee {
-        addr: 0x003d_d7e0,
-        f: ee::s14::EAFile_QueueGetSize,
-    };
 
-    pub(crate) const ASYNC_FILE_POOL_PUSH: Callee = Callee {
-        addr: 0x003d_ee70,
-        f: ee::s14::AsyncFile_PoolPush,
-    };
 
-    pub(crate) const ASYNC_FILE_FREE: Callee = Callee {
-        addr: 0x003d_efc0,
-        f: ee::s14::AsyncFile_Free,
-    };
 
-    pub(crate) const ASYNC_FILE_FINISH: Callee = Callee {
-        addr: 0x003d_f028,
-        f: ee::s14::AsyncFile_Finish,
-    };
 
     pub(crate) const BIG_FILE_GET_FOOTER: Callee = Callee {
         addr: 0x003e_2610,
@@ -135,10 +93,6 @@ pub(crate) mod callee {
         f: ee::s14::BigFile_GetEntryData,
     };
 
-    pub(crate) const EA_FILE_CANCEL_REQUEST: Callee = Callee {
-        addr: 0x003d_d148,
-        f: ee::s14::EAFile_CancelRequest,
-    };
 }
 
 // ---------------------------------------------------------------------------
@@ -321,20 +275,6 @@ pub(crate) mod tests {
     /// `EAF_RET_SVCQ`.
     pub(crate) const EAF_SVCQ_ECHO: u32 = DATA + 0x2_005c;
 
-    /// The cells of the queue/close/read/type callees (they shared one cell
-    /// before; most fixtures still steer them together).
-    pub(crate) fn ea_set_type_rets(c: &mut Cpu, v: u32) {
-        for cell in [
-            EAF_RET_RELEASE,
-            EAF_RET_QOPEN,
-            EAF_RET_QCLOSE,
-            EAF_RET_QREAD,
-            EAF_RET_BIGTYPE,
-            EAF_RET_PCLOSE,
-        ] {
-            c.bus.write32(cell, v);
-        }
-    }
 
     /// The cells of the three allocators (request, file handle, stream
     /// request).

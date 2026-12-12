@@ -1229,9 +1229,11 @@ pub fn net_config_init(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-/// `cFEStateNetConfig_Shutdown(this)`.
-pub fn net_config_shutdown(c: &mut Cpu, this: u64) -> Flow {
-    call(c, UI_STATE_SHUTDOWN, &[this])?;
+/// `cFEStateNetConfig_Shutdown(this)`. The old body calls the base shutdown first, so the
+/// incoming `a1..a3` reach it unchanged; they are forwarded whole (the base shutdown reaches
+/// virtual deletes of list nodes, which the argument audit cannot bound).
+pub fn net_config_shutdown(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> Flow {
+    call(c, UI_STATE_SHUTDOWN, &[this, a1, a2, a3])?;
     let current = call(c, CURRENT_ENGINE, &[])?;
     call(c, ENGINE_LEAVE, &[current])?;
     Ok(())
@@ -1446,7 +1448,14 @@ pub fn net_config_start_connect(c: &mut Cpu, this: u64) -> Flow {
 value_adapter!(net_config_ctor_a, net_config_ctor, this = 0, ui = 1);
 flow_adapter!(net_config_dtor_a, net_config_dtor, this = 0, flags = 1);
 flow_adapter!(net_config_init_a, net_config_init, this = 0);
-flow_adapter!(net_config_shutdown_a, net_config_shutdown, this = 0);
+flow_adapter!(
+    net_config_shutdown_a,
+    net_config_shutdown,
+    this = 0,
+    a1 = 1,
+    a2 = 2,
+    a3 = 3
+);
 pub fn net_config_set_state6_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
     net_config_set_state6(c, this);
@@ -1505,18 +1514,21 @@ pub fn net_config_on_popup_event_passthrough(
 }
 
 /// `cFEStateNetConfig_OnRetryPopupEvent(this, popup, kind)`: the retry choice restarts the scan.
+/// The incoming `a3` (the old body never touches it) reaches the checking-popup builder, whose
+/// message formatting the argument audit cannot bound, so it is forwarded whole.
 pub fn net_config_on_retry_popup_event(
     c: &mut Cpu,
     this: u64,
     popup: u64,
     kind: u64,
+    a3: u64,
 ) -> Result<u64, Unwound> {
     if kind != 0xf {
         return call(c, BASE_POPUP_EVENT, &[this, popup, kind]);
     }
     c.sw(global(c, NET_TOGGLE_GP), 0);
     wr(c, this, net::ERROR, 1);
-    let result = call(c, NET_CHECKING_POPUP, &[this, 1])?;
+    let result = call(c, NET_CHECKING_POPUP, &[this, 1, kind, a3])?;
     wr(c, this, net::STATE, 1);
     Ok(result)
 }
@@ -1770,7 +1782,8 @@ value_adapter!(
     net_config_on_retry_popup_event,
     this = 0,
     popup = 1,
-    kind = 2
+    kind = 2,
+    a3 = 3
 );
 flow_adapter!(
     net_config_handle_load_error_a,
@@ -1995,7 +2008,9 @@ pub fn net_config_on_child_event(
     } else {
         BASE_POPUP_EVENT
     };
-    call(c, target, &[this, popup, kind])
+    // The old body parks `this` in a3 (`daddu a3,a0,zero`, in the delay slot of the range check)
+    // before every handler call, so every handler sees a3 = this.
+    call(c, target, &[this, popup, kind, this])
 }
 
 /// `cFEStateNetConfig_v21`.
@@ -2288,9 +2303,10 @@ pub fn dup_init(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-/// `cFEStateCreateDuplicate_Update(this)`.
-pub fn dup_update(c: &mut Cpu, this: u64) -> Flow {
-    call(c, UI_STATE_UPDATE, &[this])?;
+/// `cFEStateCreateDuplicate_Update(this)`: a plain tail call of the base update, so the incoming
+/// `a1..a3` reach it unchanged and are forwarded whole.
+pub fn dup_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> Flow {
+    call(c, UI_STATE_UPDATE, &[this, a1, a2, a3])?;
     Ok(())
 }
 
@@ -2640,7 +2656,7 @@ pub fn dup_on_created_popup_event(
 
 value_adapter!(dup_ctor_a, dup_ctor, this = 0, ui = 1, existing = 2);
 flow_adapter!(dup_init_a, dup_init, this = 0);
-flow_adapter!(dup_update_a, dup_update, this = 0);
+flow_adapter!(dup_update_a, dup_update, this = 0, a1 = 1, a2 = 2, a3 = 3);
 flow_adapter!(dup_menu_setup_a, dup_menu_setup, this = 0, menu = 1);
 flow_adapter!(dup_submit_account_a, dup_submit_account, this = 0);
 flow_adapter!(
@@ -2694,7 +2710,65 @@ value_adapter!(
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x001a_36e8, fe_async_manager_request_texture_a, "FEAsyncManager_RequestTexture"),
+    (0x001a_3768, fe_async_manager_request_peak_map_a, "FEAsyncManager_RequestPeakMap"),
+    (0x001a_37f8, fe_async_manager_request_session_texture_a, "FEAsyncManager_RequestSessionTexture"),
+    (0x001a_38c0, fe_async_manager_cancel_a, "FEAsyncManager_Cancel"),
+    (0x001a_39c0, fe_async_manager_get_state_a, "FEAsyncManager_GetState"),
+    (0x001a_39d8, fe_async_manager_set_state_a, "FEAsyncManager_SetState"),
+    (0x001a_39f0, fe_async_manager_update_a, "FEAsyncManager_Update"),
+    (0x001a_3bf0, fe_async_manager_find_free_slot_a, "FEAsyncManager_FindFreeSlot"),
+    (0x001a_3c50, fe_async_manager_free_all_a, "FEAsyncManager_FreeAll"),
+    (0x001a_3cd8, fe_async_manager_load_slot_a, "FEAsyncManager_LoadSlot"),
+    (0x001a_af90, net_config_get_error_text_a, "cFEStateNetConfig_GetErrorText"),
+    (0x001b_3f78, net_config_ctor_a, "cFEStateNetConfig_ctor"),
+    (0x001b_4168, net_config_shutdown_a, "cFEStateNetConfig_Shutdown"),
+    (0x001b_4198, net_config_set_state6_a, "cFEStateNetConfig_SetState6"),
+    (0x001b_43a8, net_config_check_card_a, "cFEStateNetConfig_CheckCard"),
+    (0x001b_45e8, net_config_start_connect_a, "cFEStateNetConfig_StartConnect"),
+    (0x001b_4c00, net_config_on_popup_event_passthrough_a, "cFEStateNetConfig_OnPopupEventPassthrough"),
+    (0x001b_4c40, net_config_on_retry_popup_event_a, "cFEStateNetConfig_OnRetryPopupEvent"),
+    (0x001b_4fa0, net_config_handle_load_error_a, "cFEStateNetConfig_HandleLoadError"),
+    (0x001b_5068, net_config_set_list_visible_a, "cFEStateNetConfig_SetListVisible"),
+    (0x001b_52c8, net_config_on_widget_created_a, "cFEStateNetConfig_OnWidgetCreated"),
+    (0x001b_54b8, net_config_menu_setup_a, "cFEStateNetConfig_v25"),
+    (0x001b_55b0, net_config_on_connecting_popup_event_a, "cFEStateNetConfig_OnConnectingPopupEvent"),
+    (0x001b_5740, net_config_on_disconnect_popup_event_a, "cFEStateNetConfig_OnDisconnectPopupEvent"),
+    (0x001b_5830, net_config_on_auth_popup_event_a, "cFEStateNetConfig_OnAuthPopupEvent"),
+    (0x001b_5cf8, net_config_on_info_popup_closed_a, "cFEStateNetConfig_OnInfoPopupClosed"),
+    (0x001b_5d58, net_config_on_child_event_a, "cFEStateNetConfig_OnChildEvent"),
+    (0x001b_5e28, net_config_widget_command_a, "cFEStateNetConfig_v31"),
+    (0x001b_6078, net_config_v21_a, "cFEStateNetConfig_v21"),
+    (0x001b_6080, net_config_on_widget_list_box_a, "cFEStateNetConfig_onWidgetListBox"),
+    (0x001b_bd08, dup_ctor_a, "cFEStateCreateDuplicate_ctor"),
+    (0x001b_bd60, dup_init_a, "cFEStateCreateDuplicate_Init"),
+    (0x001b_bde0, dup_update_a, "cFEStateCreateDuplicate_Update"),
+    (0x001b_c190, dup_menu_setup_a, "cFEStateCreateDuplicate_v25"),
+    (0x001b_c290, dup_submit_account_a, "cFEStateCreateDuplicate_SubmitAccount"),
+    (0x001b_c300, dup_submit_persona_name_a, "cFEStateCreateDuplicate_SubmitPersonaName"),
+    (0x001b_c6a0, dup_on_child_event_a, "cFEStateCreateDuplicate_OnChildEvent"),
+    (0x001b_c728, dup_on_error_popup_event_a, "cFEStateCreateDuplicate_OnErrorPopupEvent"),
+    (0x001b_c818, dup_on_save_account_answer_a, "cFEStateCreateDuplicate_OnSaveAccountAnswer"),
+    (0x001b_c990, dup_on_created_popup_event_a, "cFEStateCreateDuplicate_OnCreatedPopupEvent"),
+    (0x003d_ee70, async_file_pool_push_a, "AsyncFile_PoolPush"),
+    (0x003d_eed8, async_file_pool_pop_a, "AsyncFile_PoolPop"),
+    (0x003d_ef40, async_file_assign_serial_a, "AsyncFile_AssignSerial"),
+    (0x003d_efc0, async_file_free_a, "AsyncFile_Free"),
+    (0x003d_f028, async_file_finish_a, "AsyncFile_Finish"),
+    (0x003d_f0b8, async_file_on_close_a, "AsyncFile_OnClose"),
+    (0x003d_f0f0, async_file_on_read_chunk_a, "AsyncFile_OnReadChunk"),
+    (0x003d_f1e0, async_file_on_size_a, "AsyncFile_OnSize"),
+    (0x003d_f2c0, async_file_on_open_a, "AsyncFile_OnOpen"),
+    (0x003d_f3c0, async_file_on_read_range_chunk_a, "AsyncFile_OnReadRangeChunk"),
+    (0x003d_f488, async_file_init_a, "AsyncFile_Init"),
+    (0x003d_f690, async_file_load_a, "AsyncFile_Load"),
+    (0x003d_f748, async_file_load_into_a, "AsyncFile_LoadInto"),
+    (0x003d_f808, async_file_read_range_a, "AsyncFile_ReadRange"),
+    (0x003d_f8e8, async_file_set_callback_a, "AsyncFile_SetCallback"),
+    (0x003d_f9d8, async_file_get_result_a, "AsyncFile_GetResult"),
+    (0x003d_faf0, async_file_cancel_a, "AsyncFile_Cancel"),
+];
 
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[

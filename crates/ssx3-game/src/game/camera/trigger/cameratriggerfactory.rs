@@ -691,7 +691,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::render::particle::callee::CHASE_CAMERA_ALGORITHM_CTOR as CHASE_CAMERA_ALGORITHM_CTOR_2;
 
-    pub(crate) use crate::game::render::particle::callee::STRLEN;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::RIDER_CAMERA_ALGORITHM_CTOR as RIDER_CAMERA_ALGORITHM_CTOR_2;
 
@@ -845,10 +844,6 @@ pub(crate) mod callee {
         f: ee::s07::f_002625c8,
     };
 
-    pub const FE_ASYNC_SET_STATE: Callee = Callee {
-        addr: 0x001a_39d8,
-        f: ee::s03::f_001a39d8,
-    };
 
     pub const POPUP_CONFIRM_REBUILD: Callee = Callee {
         addr: 0x001c_5dd8,
@@ -876,7 +871,6 @@ pub(crate) mod callee {
 
     pub const UI_TEXT_SET_TEXT_ID: u32 = 0x003a_1000;
 
-    pub const UI_TEXT_SET_STRING: u32 = 0x003a_0c50;
 
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 
@@ -886,11 +880,8 @@ pub(crate) mod callee {
 
     pub const UI_STATE_MGR_PUSH_POPUP: u32 = 0x0039_f290;
 
-    pub const UI_LISTBOX_SET_ITEM_TEXT: u32 = 0x0039_a7f0;
 
-    pub const SET_ITEM_YEAR: u32 = 0x0039_a7a8;
 
-    pub const MSG_PRINTF: u32 = 0x0041_7828;
 
     pub const QSORT: u32 = 0x0041_8ef8;
 

@@ -36,15 +36,7 @@ pub(crate) mod big_find_entry_callee {}
 // ---------------------------------------------------------------------------
 // StreamFile_OnClose (0x3e0118)
 
-pub(crate) const EAFS_MUTEX_LOCK: Callee = Callee {
-    addr: 0x003e_5700,
-    f: ee::s14::f_003e5700,
-};
 
-pub(crate) const EAFS_MUTEX_UNLOCK: Callee = Callee {
-    addr: 0x003e_5760,
-    f: ee::s14::f_003e5760,
-};
 
 // ---------------------------------------------------------------------------
 // StreamFile_IssueRead

@@ -1658,14 +1658,15 @@ pub fn lobby_menu_create_room(c: &mut Cpu, this: u64, name: u64, a2: u64, extra:
     Ok(())
 }
 
-/// `cFEStateLobbyMenu_v31(this, id, a2)` (0x1bd738): net events by the low word of `id`: 0xe0
+/// `cFEStateLobbyMenu_v31(this, id, a2, a3)` (0x1bd738): net events by the low word of `id`: 0xe0
 /// refreshes the player list, 0xdf follows the tab selection, 0xdc/0xe4 open the chat room,
 /// 0x102 is a room result; the rest is the base handler's (its `v0` is returned).
-pub fn lobby_menu_v31(c: &mut Cpu, this: u64, id: u64, a2: u64) -> Call<u64> {
+pub fn lobby_menu_v31(c: &mut Cpu, this: u64, id: u64, a2: u64, a3: u64) -> Call<u64> {
     match id as u32 {
         0xe0 => {
             let room = rd(c, this, lobby::ROOM_ID);
-            call(c, LOBBY_REFRESH_PLAYERS, &[this, room])?;
+            // The dispatch only computes `id - 0xdc`: `a2`/`a3` reach the refresh untouched.
+            call(c, LOBBY_REFRESH_PLAYERS, &[this, room, a2, a3])?;
         }
         0xdf => {
             let tabs = rd(c, this, lobby::TABS);
@@ -1702,7 +1703,9 @@ pub fn lobby_menu_on_net_result(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> Cal
         let popup = rd(c, this, state::POPUP);
         match rd(c, popup, WIDGET_ID) {
             0x828 => return call(c, LOBBY_ON_CREATE_RESULT, &[this, a2]),
-            0x829 => return call(c, LOBBY_ON_JOIN_RESULT, &[this, a2]),
+            // `a3 = lw 0x18(popup)` (the kind) is set before the branch and `a2` is untouched,
+            // so both lanes reach the result handler (which hands `a3` on to its `UStr_Sprintf`).
+            0x829 => return call(c, LOBBY_ON_JOIN_RESULT, &[this, a2, a2, 0x829]),
             _ => {}
         }
     }
@@ -1907,9 +1910,18 @@ pub fn lobby_menu_clamp_room_selections(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-/// `cFEStateLobbyMenu_RefreshPlayerList(this, room)` (0x1be510).
-pub fn lobby_menu_refresh_player_list(c: &mut Cpu, this: u64, room: u64) -> Flow {
-    call(c, LOBBY_FILL_PLAYERS, &[this, room])?;
+/// `cFEStateLobbyMenu_RefreshPlayerList(this, room)` (0x1be510); `a2`/`a3` are the caller's
+/// untouched lanes that the old body hands on to `FillPlayerList`.
+pub fn lobby_menu_refresh_player_list(
+    c: &mut Cpu,
+    this: u64,
+    room: u64,
+    a2: u64,
+    a3: u64,
+) -> Flow {
+    // Nothing touches `a2`/`a3` before the call: the caller's lanes reach `FillPlayerList`
+    // (which hands `a3` on to its variadic `UStr_Sprintf`).
+    call(c, LOBBY_FILL_PLAYERS, &[this, room, a2, a3])?;
     call(c, LOBBY_UPDATE_ARROWS, &[this])?;
     Ok(())
 }
@@ -2285,14 +2297,16 @@ fn post_setup_message(c: &mut Cpu, message: u64) -> Flow {
 /// `cSetupMan_ClientRecvMsg0(this, a1, a2, a3)` (0x269240).
 pub fn setup_man_client_recv_msg0(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> Flow {
     wr(c, this, 0, a2);
-    call(c, SET_REMOTE_CHARACTER, &[this, a1, a3])?;
+    // `a2 = a3` sits in the call's delay slot; `a3` itself is still the caller's lane.
+    call(c, SET_REMOTE_CHARACTER, &[this, a1, a3, a3])?;
     post_setup_message(c, 0xf3)
 }
 
 /// `cSetupMan_ClientRecvMsg2(this, a1, a2)` (0x269300).
-pub fn setup_man_client_recv_msg2(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> Flow {
+pub fn setup_man_client_recv_msg2(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> Flow {
     wr(c, this, 0, a2);
-    call(c, SET_REMOTE_CHARACTER, &[this, a1, 0])?;
+    // `a2 = 0` is the delay slot; the caller's `a3` lane reaches the callee untouched.
+    call(c, SET_REMOTE_CHARACTER, &[this, a1, 0, a3])?;
     post_setup_message(c, 0xf5)
 }
 
@@ -2596,7 +2610,14 @@ flow_adapter!(
     a2 = 2,
     a3 = 3
 );
-lane_adapter!(lobby_menu_v31_a, lobby_menu_v31, a0 = 0, a1 = 1, a2 = 2);
+lane_adapter!(
+    lobby_menu_v31_a,
+    lobby_menu_v31,
+    a0 = 0,
+    a1 = 1,
+    a2 = 2,
+    a3 = 3
+);
 lane_adapter!(
     lobby_menu_on_net_result_a,
     lobby_menu_on_net_result,
@@ -2667,7 +2688,9 @@ flow_adapter!(
     lobby_menu_refresh_player_list_a,
     lobby_menu_refresh_player_list,
     a0 = 0,
-    a1 = 1
+    a1 = 1,
+    a2 = 2,
+    a3 = 3
 );
 flow_adapter!(
     lobby_menu_update_player_scroll_arrows_a,
@@ -2731,7 +2754,8 @@ flow_adapter!(
     setup_man_client_recv_msg2,
     a0 = 0,
     a1 = 1,
-    a2 = 2
+    a2 = 2,
+    a3 = 3
 );
 
 /// The authored adapters (address, adapter, name). Registration waits for the n15 qualification.
@@ -3050,7 +3074,76 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 
 /// The replacements of this unit: (address, adapter, name). Empty until the combined n15
 /// boundary and argument audit qualifies the candidates.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x001a_83d8, text_scroll_trim_and_scroll_a, "cUITextScroll_TrimAndScroll"),
+    (0x001a_86e8, fe_set_online_mode_a, "FE_SetOnlineMode"),
+    (0x001a_c010, use_existing_account_ctor_a, "cFEUseExistingAccount_ctor"),
+    (0x001a_c068, use_existing_account_dtor_a, "cFEUseExistingAccount_dtor"),
+    (0x001a_c0b8, use_existing_account_init_a, "cFEUseExistingAccount_Init"),
+    (0x001a_c150, use_existing_account_update_a, "cFEUseExistingAccount_Update"),
+    (0x001a_c170, use_existing_account_on_widget_created_a, "cFEUseExistingAccount_OnWidgetCreated"),
+    (0x001a_c2b8, use_existing_account_check_password_a, "cFEUseExistingAccount_CheckPassword"),
+    (0x001a_c360, use_existing_account_check_account_name_a, "cFEUseExistingAccount_CheckAccountName"),
+    (0x001a_c408, use_existing_account_validate_fields_a, "cFEUseExistingAccount_ValidateFields"),
+    (0x001a_c448, use_existing_account_check_email_a, "cFEUseExistingAccount_CheckEmail"),
+    (0x001a_c4f0, use_existing_account_v25_a, "cFEUseExistingAccount_v25"),
+    (0x001a_c5a8, use_existing_account_on_widget_notify_a, "cFEUseExistingAccount_OnWidgetNotify"),
+    (0x001a_c5c0, use_existing_account_on_widget_action_a, "cFEUseExistingAccount_OnWidgetAction"),
+    (0x001a_c920, use_existing_account_on_child_event_a, "cFEUseExistingAccount_OnPopupEvent"),
+    (0x001a_c9c0, use_existing_account_on_email_popup_event_a, "cFEUseExistingAccount_OnEmailPopupEvent"),
+    (0x001a_ca88, use_existing_account_on_abort_popup_event_a, "cFEUseExistingAccount_OnAbortPopupEvent"),
+    (0x001a_cb48, use_existing_account_on_login_popup_event_a, "cFEUseExistingAccount_OnLoginPopupEvent"),
+    (0x001a_ccd0, use_existing_account_on_save_account_answer_a, "cFEUseExistingAccount_OnSaveAccountAnswer"),
+    (0x001a_cdd0, use_existing_account_on_keyboard_done_a, "cFEUseExistingAccount_OnKeyboardDone"),
+    (0x001a_cef8, use_existing_account_v31_a, "cFEUseExistingAccount_v31"),
+    (0x001b_6288, net_config_auth_popup_ctor_a, "NetConfigAuthPopup_ctor"),
+    (0x001b_6368, net_config_auth_popup_dtor_a, "NetConfigAuthPopup_dtor"),
+    (0x001b_63e8, net_config_auth_popup_init_a, "NetConfigAuthPopup_Init"),
+    (0x001b_65c0, net_config_auth_popup_on_widget_created_a, "NetConfigAuthPopup_OnWidgetCreated"),
+    (0x001b_66b8, net_config_auth_popup_handle_input_a, "NetConfigAuthPopup_HandleInput"),
+    (0x001b_6740, net_config_auth_popup_v24_a, "NetConfigAuthPopup_v24"),
+    (0x001b_6770, net_config_auth_popup_on_widget_action_a, "NetConfigAuthPopup_OnWidgetAction"),
+    (0x001b_6a90, net_config_auth_popup_on_widget_notify_a, "NetConfigAuthPopup_OnWidgetNotify"),
+    (0x001b_cb58, lobby_menu_ctor_a, "cFEStateLobbyMenu_ctor"),
+    (0x001b_cc30, lobby_menu_init_a, "cFEStateLobbyMenu_Init"),
+    (0x001b_cca8, lobby_menu_v32_a, "cFEStateLobbyMenu_v32"),
+    (0x001b_ce18, lobby_menu_update_a, "cFEStateLobbyMenu_Update"),
+    (0x001b_d1b8, lobby_menu_on_widget_action_a, "cFEStateLobbyMenu_OnWidgetAction"),
+    (0x001b_d428, lobby_menu_on_keyboard_done_a, "cFEStateLobbyMenu_OnKeyboardDone"),
+    (0x001b_d460, lobby_menu_enter_room_a, "cFEStateLobbyMenu_EnterRoom"),
+    (0x001b_d540, lobby_menu_request_join_room_a, "cFEStateLobbyMenu_RequestJoinRoom"),
+    (0x001b_d610, lobby_menu_create_room_a, "cFEStateLobbyMenu_CreateRoom"),
+    (0x001b_d738, lobby_menu_v31_a, "cFEStateLobbyMenu_v31"),
+    (0x001b_d848, lobby_menu_on_net_result_a, "cFEStateLobbyMenu_OnNetResult"),
+    (0x001b_da88, lobby_menu_on_create_room_result_a, "cFEStateLobbyMenu_OnCreateRoomResult"),
+    (0x001b_dca0, lobby_menu_on_widget_pair_a, "cFEStateLobbyMenu_onWidgetPair"),
+    (0x001b_dcf8, lobby_menu_on_create_room_popup_event_a, "cFEStateLobbyMenu_OnCreateRoomPopupEvent"),
+    (0x001b_dd60, lobby_menu_prompt_room_password_a, "cFEStateLobbyMenu_PromptRoomPassword"),
+    (0x001b_dde8, lobby_menu_on_child_event_a, "cFEStateLobbyMenu_OnChildEvent"),
+    (0x001b_de48, lobby_menu_v25_a, "cFEStateLobbyMenu_v25"),
+    (0x001b_df60, lobby_menu_show_room_tab_a, "cFEStateLobbyMenu_ShowRoomTab"),
+    (0x001b_dfd8, lobby_menu_hide_room_tabs_a, "cFEStateLobbyMenu_HideRoomTabs"),
+    (0x001b_e038, lobby_menu_clamp_room_selections_a, "cFEStateLobbyMenu_ClampRoomSelections"),
+    (0x001b_e510, lobby_menu_refresh_player_list_a, "cFEStateLobbyMenu_RefreshPlayerList"),
+    (0x001b_e720, lobby_menu_update_player_scroll_arrows_a, "cFEStateLobbyMenu_UpdatePlayerScrollArrows"),
+    (0x001b_ee30, login_ctor_a, "cFEStateLogin_ctor"),
+    (0x001b_ee78, login_dtor_a, "cFEStateLogin_dtor"),
+    (0x001b_eed0, login_init_a, "cFEStateLogin_Init"),
+    (0x001b_ef40, login_update_a, "cFEStateLogin_Update"),
+    (0x001b_f228, login_v31_a, "cFEStateLogin_v31"),
+    (0x001b_f378, login_v33_a, "cFEStateLogin_v33"),
+    (0x001b_f438, login_on_account_mem_popup_event_a, "cFEStateLogin_OnAccountMemPopupEvent"),
+    (0x001b_f5a8, login_on_disconnect_popup_event_a, "cFEStateLogin_OnDisconnectPopupEvent"),
+    (0x001b_f6c0, login_on_child_event_a, "cFEStateLogin_OnChildEvent"),
+    (0x001b_f758, login_on_widget_action_a, "cFEStateLogin_OnWidgetAction"),
+    (0x001b_fae0, login_v25_a, "cFEStateLogin_v25"),
+    (0x001e_0c10, net_config_auth_popup_transition_a, "NetConfigAuthPopup_TransitionIn"),
+    (0x001e_0c18, net_config_auth_popup_transition_a, "NetConfigAuthPopup_TransitionOut"),
+    (0x001e_0c20, net_config_auth_popup_v32_a, "NetConfigAuthPopup_v32"),
+    (0x001e_0c28, net_config_auth_popup_v29_a, "NetConfigAuthPopup_v29"),
+    (0x0026_9240, setup_man_client_recv_msg0_a, "cSetupMan_ClientRecvMsg0"),
+    (0x0026_9300, setup_man_client_recv_msg2_a, "cSetupMan_ClientRecvMsg2"),
+];
 
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]

@@ -875,10 +875,6 @@ pub(crate) mod callee {
         f: ee::s03::FEModule_RiderPreviewFindTexture,
     };
 
-    pub const C001BB9B0: Callee = Callee {
-        addr: 0x001bb9b0,
-        f: ee::s03::cFEStateCreateStep2_GetDaysInMonth,
-    };
 
     pub const C001C84A8: Callee = Callee {
         addr: 0x001c84a8,

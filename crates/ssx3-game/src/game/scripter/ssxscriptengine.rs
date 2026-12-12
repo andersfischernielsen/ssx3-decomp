@@ -202,10 +202,6 @@ pub(crate) mod callee {
         f: ee::s02::cFEStateOptionsController_SetVibration,
     };
 
-    pub const CFE_STATE_NET_ACCOUNT_MEM_SET_STATE: Callee = Callee {
-        addr: 0x001b_70d0,
-        f: ee::s03::cFEStateNetAccountMem_SetState,
-    };
 
     pub const NET_FE_STATE_DTOR_3: Callee = Callee {
         addr: 0x001a_85d0,
@@ -222,50 +218,14 @@ pub(crate) mod callee {
         f: ee::s07::SndBank_UnloadMemory,
     };
 
-    pub const BUILD_BUDDY_LIST: Callee = Callee {
-        addr: 0x001a_5898,
-        f: ee::s03::cFEStateNetMessenger_BuildBuddyList,
-    };
 
-    pub const REFRESH_PLAYER_LIST: Callee = Callee {
-        addr: 0x001a_6978,
-        f: ee::s03::cFEStateNetMessenger_RefreshPlayerList,
-    };
 
-    pub const SET_SELECTED_USER: Callee = Callee {
-        addr: 0x001a_9890,
-        f: ee::s03::NetFEState_SetSelectedUser,
-    };
 
-    pub const GET_SELECTED_USER: Callee = Callee {
-        addr: 0x001a_98b0,
-        f: ee::s03::NetFEState_GetSelectedUser,
-    };
 
-    pub const SHOW_BUDDY_ACTION_POPUP: Callee = Callee {
-        addr: 0x001a_b370,
-        f: ee::s03::NetFEState_ShowBuddyActionPopup,
-    };
 
-    pub const ON_CHILD_EVENT: Callee = Callee {
-        addr: 0x001a_97b8,
-        f: ee::s03::NetFEState_OnChildEvent,
-    };
 
-    pub const GOTO_NEXT_STATE: Callee = Callee {
-        addr: 0x001a_8a40,
-        f: ee::s03::NetFEState_GotoNextState,
-    };
 
-    pub const HANDLE_NET_EVENT: Callee = Callee {
-        addr: 0x001a_8e40,
-        f: ee::s03::NetFEState_HandleNetEvent,
-    };
 
-    pub const ONLINE_CHARACTER_SELECT_CTOR: Callee = Callee {
-        addr: 0x001b_0f60,
-        f: ee::s03::cFEStateOnlineCharacterSelect_ctor,
-    };
 
     pub const REQUEST_IMAGE: Callee = Callee {
         addr: 0x001d_2150,
@@ -468,13 +428,9 @@ pub(crate) mod addr {
 
     pub const STR_HASH: u32 = 0x0031_7670;
 
-    pub const UI_ENGINE_CREATE_SCREEN: u32 = 0x0039_7cc0;
 
-    pub const UI_SCREEN_START_THREAD: u32 = 0x0039_c870;
 
-    pub const CLOSE_UNPINNED_POPUPS: u32 = 0x0039_f600;
 
-    pub const STRCASECMP: u32 = 0x0041_aa88;
 
     /// `strcmp`.
     pub const STRCMP: u32 = 0x0041_65a8;

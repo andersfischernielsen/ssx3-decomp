@@ -1306,7 +1306,6 @@ pub(crate) mod tests {
 
     pub(crate) const OC794_THIS: u32 = DATA_m6 + 0x1_0000;
 
-    use crate::difftest::DATA as DATA_m3;
 
     pub(crate) use crate::game::ui::uivector::tests::SEEDS_7 as SEEDS;
 
@@ -1459,157 +1458,16 @@ pub(crate) mod tests {
         ),
     );
 
-    /// Gate of this module's callee fakes: they answer only while this word
-    /// holds `OC1131_MAGIC` (otherwise the bodies they replaced run).
-    pub(crate) const OC1131_CTRL: u32 = DATA_m3 + 0x0079_0000;
 
-    pub(crate) const OC1131_MAGIC: u32 = 0x1131_c0de;
 
-    /// The entry count `SND_ReadBigEndian`'s fake returns.
-    pub(crate) const OC1131_COUNT: u32 = OC1131_CTRL + 8;
 
-    pub(crate) fn oc1131_gated(c: &mut Cpu) -> bool {
-        c.bus.read32(OC1131_CTRL) == OC1131_MAGIC
-    }
 
-    /// A callee fake that logs the call and returns (gate on), or runs the
-    /// body it replaced (gate off).
-    macro_rules! oc1131_fake {
-        ($name:ident, $target:expr, $generated:path) => {
-            fn $name(c: &mut Cpu) {
-                if !oc1131_gated(c) {
-                    return fakes::fall_back(c, fakes::prev_cell($name), $generated);
-                }
-                fakes::fake_call(c, $target);
-            }
-        };
-    }
-    #[allow(unused_imports)]
-    pub(crate) use oc1131_fake;
 
-    oc1131_fake!(oc1131_fake_new, 0x0031_7e30, ee::s10::f_00317e30__generated);
 
-    oc1131_fake!(
-        oc1131_fake_set_state,
-        0x001a_39d8,
-        ee::s03::f_001a39d8__generated
-    );
 
-    oc1131_fake!(
-        oc1131_fake_async_load,
-        0x003d_f748,
-        ee::s14::f_003df748__generated
-    );
 
-    oc1131_fake!(
-        oc1131_fake_file_load,
-        0x003e_1bb8,
-        ee::s14::f_003e1bb8__generated
-    );
 
-    oc1131_fake!(
-        oc1131_fake_mem_free,
-        0x003b_5e98,
-        ee::s13::f_003b5e98__generated
-    );
 
-    oc1131_fake!(
-        oc1131_fake_memset,
-        0x0041_6210,
-        ee::s15::f_00416210__generated
-    );
-
-    /// SND_SifDmaKick: a transfer leaves the queue (count -= 2).
-    pub(crate) fn oc1131_fake_kick(c: &mut Cpu) {
-        if !oc1131_gated(c) {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(oc1131_fake_kick),
-                ee::s13::f_003c45e8__generated,
-            );
-        }
-        fakes::fake_call(c, 0x003c_45e8);
-        let n = c.bus.read8(SND_DMA_STATE + SND_DMA_QUEUED);
-        c.bus
-            .write8(SND_DMA_STATE + SND_DMA_QUEUED, n.wrapping_sub(2));
-    }
-
-    /// SND_SifDmaQueue: the chunk joins the queue (count += 1).
-    pub(crate) fn oc1131_fake_queue(c: &mut Cpu) {
-        if !oc1131_gated(c) {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(oc1131_fake_queue),
-                ee::s13::f_003c4668__generated,
-            );
-        }
-        fakes::fake_call(c, 0x003c_4668);
-        let n = c.bus.read8(SND_DMA_STATE + SND_DMA_QUEUED);
-        c.bus
-            .write8(SND_DMA_STATE + SND_DMA_QUEUED, n.wrapping_add(1));
-    }
-
-    /// SND_ReadBigEndian: returns the count the test put in `OC1131_COUNT`.
-    pub(crate) fn oc1131_fake_read_be(c: &mut Cpu) {
-        if !oc1131_gated(c) {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(oc1131_fake_read_be),
-                ee::s13::f_003c72f8__generated,
-            );
-        }
-        let count = c.bus.read32(OC1131_COUNT);
-        fakes::fake_call(c, 0x003c_72f8);
-        c.g[V0][0] = sx(count);
-    }
-
-    pub(crate) fn oc1131_install_fakes() {
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
-            oc1131_fake_new,
-            fakes::prev_cell(oc1131_fake_new),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s03::OVERRIDE_001A39D8),
-            oc1131_fake_set_state,
-            fakes::prev_cell(oc1131_fake_set_state),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003DF748),
-            oc1131_fake_async_load,
-            fakes::prev_cell(oc1131_fake_async_load),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E1BB8),
-            oc1131_fake_file_load,
-            fakes::prev_cell(oc1131_fake_file_load),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B5E98),
-            oc1131_fake_mem_free,
-            fakes::prev_cell(oc1131_fake_mem_free),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00416210),
-            oc1131_fake_memset,
-            fakes::prev_cell(oc1131_fake_memset),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003C45E8),
-            oc1131_fake_kick,
-            fakes::prev_cell(oc1131_fake_kick),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003C4668),
-            oc1131_fake_queue,
-            fakes::prev_cell(oc1131_fake_queue),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003C72F8),
-            oc1131_fake_read_be,
-            fakes::prev_cell(oc1131_fake_read_be),
-        );
-    }
 
     crate::difftest::events::driven!(oc1132_gen_set_lowpass, ee::s13::f_003b8978__generated);
 

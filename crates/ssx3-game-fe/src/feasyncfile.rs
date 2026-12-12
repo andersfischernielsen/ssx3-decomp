@@ -466,7 +466,9 @@ pub fn net_messenger_on_widget_action(c: &mut Cpu, this: u64, widget: u64, messa
     match message_kind {
         6 => {
             let child = rd(c, this, M_CHILD);
-            vcall(c, child, 0x88, &[this, 0x14])?;
+            // The old body loads the receiver into `a3` (`lw a3, 0x20(s1)`) and leaves it there
+            // for the call: `a1 = this`, `a2 = 0x14`, `a3 = child`.
+            vcall(c, child, 0x88, &[this, 0x14, child])?;
             Ok(())
         }
         8 => {
@@ -2103,7 +2105,60 @@ pub fn popup_cfg_get_option_confirm_a(c: &mut Cpu) {
 }
 
 /// Nothing is installed from this unit yet: the n15 batch qualifies every candidate first.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x001a_3dc8, net_messenger_ctor_a, "cFEStateNetMessenger_ctor"),
+    (0x001a_3e30, net_messenger_v32_a, "cFEStateNetMessenger_v32"),
+    (0x001a_3f68, net_messenger_init_a, "cFEStateNetMessenger_Init"),
+    (0x001a_3fe0, net_messenger_update_a, "cFEStateNetMessenger_Update"),
+    (0x001a_4040, net_messenger_v25_a, "cFEStateNetMessenger_v25"),
+    (0x001a_4170, net_messenger_handle_input_a, "cFEStateNetMessenger_HandleInput"),
+    (0x001a_41c0, net_messenger_on_widget_created_a, "cFEStateNetMessenger_OnWidgetCreated"),
+    (0x001a_4300, net_messenger_on_widget_notify_a, "cFEStateNetMessenger_OnWidgetNotify"),
+    (0x001a_4330, net_messenger_on_widget_action_a, "cFEStateNetMessenger_OnWidgetAction"),
+    (0x001a_4670, net_messenger_get_buddy_status_a, "cFEStateNetMessenger_GetBuddyStatus"),
+    (0x001a_4740, net_messenger_get_list_index_a, "cFEStateNetMessenger_GetListIndex"),
+    (0x001a_4750, net_messenger_submit_keyboard_input_a, "cFEStateNetMessenger_SubmitKeyboardInput"),
+    (0x001a_4810, net_messenger_find_user_a, "cFEStateNetMessenger_FindUser"),
+    (0x001a_4928, net_messenger_v33_a, "cFEStateNetMessenger_v33"),
+    (0x001a_4c58, net_messenger_on_child_event_a, "cFEStateNetMessenger_OnChildEvent"),
+    (0x001a_4ce8, net_messenger_show_user_found_a, "cFEStateNetMessenger_ShowUserFound"),
+    (0x001a_4d90, net_messenger_show_looking_for_self_a, "cFEStateNetMessenger_ShowLookingForSelf"),
+    (0x001a_5010, net_messenger_v31_a, "cFEStateNetMessenger_v31"),
+    (0x001a_5450, net_messenger_clear_name_list_a, "cFEStateNetMessenger_ClearNameList"),
+    (0x001a_54d8, net_messenger_add_new_buddies_a, "cFEStateNetMessenger_AddNewBuddies"),
+    (0x001a_56d0, net_messenger_has_name_a, "cFEStateNetMessenger_HasName"),
+    (0x001a_5768, net_messenger_find_name_a, "cFEStateNetMessenger_FindName"),
+    (0x001a_5800, net_messenger_find_name_str_a, "cFEStateNetMessenger_FindNameStr"),
+    (0x001a_5898, net_messenger_build_buddy_list_a, "cFEStateNetMessenger_BuildBuddyList"),
+    (0x001a_5fb8, net_messenger_highlight_row_a, "cFEStateNetMessenger_HighlightRow"),
+    (0x001a_6070, net_messenger_show_buddy_info_a, "cFEStateNetMessenger_ShowBuddyInfo"),
+    (0x001a_63c8, net_messenger_set_row_icon_a, "cFEStateNetMessenger_SetRowIcon"),
+    (0x001a_6618, net_messenger_set_row_name_a, "cFEStateNetMessenger_SetRowName"),
+    (0x001a_66a8, net_messenger_set_row_colour_a, "cFEStateNetMessenger_SetRowColour"),
+    (0x001a_6978, net_messenger_refresh_player_list_a, "cFEStateNetMessenger_RefreshPlayerList"),
+    (0x001a_6c40, net_messenger_set_player_menu_selection_a, "cFEStateNetMessenger_SetPlayerMenuSelection"),
+    (0x001a_6ca0, net_messenger_update_next_icons_a, "cFEStateNetMessenger_UpdateNextIcons"),
+    (0x001a_6e70, net_messenger_remove_stale_names_a, "cFEStateNetMessenger_RemoveStaleNames"),
+    (0x001a_71b0, net_messenger_set_row_a, "cFEStateNetMessenger_SetRow"),
+    (0x001a_ad50, net_fe_set_quality_icons_a, "NetFE_SetQualityIcons"),
+    (0x001a_bf70, fe_screen_blank_ctor_a, "FEScreenBlank_ctor"),
+    (0x001a_bfa8, fe_screen_blank_init_a, "FEScreenBlank_Init"),
+    (0x001a_f930, net_fe_clear_player_stats_a, "NetFE_ClearPlayerStats"),
+    (0x001a_fd88, net_fe_show_player_conn_quality_a, "NetFE_ShowPlayerConnQuality"),
+    (0x001c_55f8, popup_cfg_ctor_a, "cFEPopupConfirm_CfgCtor"),
+    (0x001c_5630, popup_cfg_reset_a, "cFEPopupConfirm_CfgReset"),
+    (0x001c_5750, popup_cfg_dtor_a, "cFEPopupConfirm_CfgDtor"),
+    (0x001c_5780, popup_cfg_set_option_string_a, "cFEPopupConfirm_CfgSetOptionString"),
+    (0x001c_57a0, popup_cfg_set_option_wide_string_a, "cFEPopupConfirm_CfgSetOptionWideString"),
+    (0x001c_57c0, popup_cfg_set_option_text_id_a, "cFEPopupConfirm_CfgSetOptionTextId"),
+    (0x001c_5800, popup_cfg_get_option_a, "cFEPopupConfirm_CfgGetOption"),
+    (0x001c_5838, popup_cfg_set_option_confirm_wide_a, "cFEPopupConfirm_CfgSetOptionConfirmWide"),
+    (0x001c_5860, popup_cfg_clear_option_confirm_a, "cFEPopupConfirm_CfgClearOptionConfirm"),
+    (0x001c_5878, popup_cfg_set_option_confirm_text_id_a, "cFEPopupConfirm_CfgSetOptionConfirmTextId"),
+    (0x001c_58d0, popup_cfg_get_option_confirm_a, "cFEPopupConfirm_CfgGetOptionConfirm"),
+    (0x001d_e8c8, fe_screen_blank_ctor_2_a, "FEScreenBlank_ctor_2"),
+    (0x001d_e918, fe_screen_blank_dtor_a, "FEScreenBlank_dtor"),
+];
 
 /// The authored replacements the boundary tests cover. Entries not listed here are left on the
 /// legacy bodies (see the n15 report for their frontiers).

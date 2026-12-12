@@ -63,8 +63,6 @@ fn hash(c: &mut Cpu, string: u32) -> Res<u64> {
 /// Test-only register adapters: `a0..a3`, `t0..t3` become `a[0]..a[7]` (whole registers); a
 /// result is written to `v0` only by `adapter_ret!`. `ra` is restored after the body (typed
 /// calls return to `JOB_RA`) and the adapter returns through it, unless a callee unwound.
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 macro_rules! adapter_void {
     ($name:ident |$c:ident, $a:ident| $body:expr) => {
         fn $name($c: &mut Cpu) {
@@ -88,8 +86,6 @@ macro_rules! adapter_void {
     };
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 macro_rules! adapter_ret {
     ($name:ident |$c:ident, $a:ident| $body:expr) => {
         fn $name($c: &mut Cpu) {
@@ -115,8 +111,6 @@ macro_rules! adapter_ret {
 }
 
 /// Adapters for leaf bodies that make no calls (they cannot unwind and never touch `ra`).
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 macro_rules! adapter_leaf_void {
     ($name:ident |$c:ident, $a:ident| $body:expr) => {
         fn $name($c: &mut Cpu) {
@@ -137,8 +131,6 @@ macro_rules! adapter_leaf_void {
     };
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 macro_rules! adapter_leaf_ret {
     ($name:ident |$c:ident, $a:ident| $body:expr) => {
         fn $name($c: &mut Cpu) {
@@ -383,55 +375,37 @@ pub fn net_fe_state_set_selected_user(c: &mut Cpu, this: u64, name: u64) -> Res<
 }
 
 // CANDIDATE 0x001a8500 net_fe_state_base_ctor_a NetFEState_ctor
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     net_fe_state_base_ctor_a | c,
     a | net_fe_state_base_ctor(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a8768 net_fe_state_init_a NetFEState_Init
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_leaf_void!(net_fe_state_init_a | _c, a | net_fe_state_init(a[0]));
 // CANDIDATE 0x001a8828 net_fe_state_transition_in_a NetFEState_TransitionIn
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_leaf_ret!(
     net_fe_state_transition_in_a | _c,
     _a | u64::from(net_fe_state_transition_in())
 );
 // CANDIDATE 0x001de860 net_fe_state_handle_input_a NetFEState_HandleInput
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_leaf_ret!(
     net_fe_state_handle_input_a | c,
     a | net_fe_state_handle_input(c, a[0])
 );
 // CANDIDATE 0x001de868 net_fe_state_v25_a NetFEState_v25
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_leaf_void!(net_fe_state_v25_a | _c, _a | net_fe_state_v25());
 // CANDIDATE 0x001de870 net_fe_state_v29_a NetFEState_v29
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_leaf_ret!(net_fe_state_v29_a | _c, _a | u64::from(net_fe_state_v29()));
 // CANDIDATE 0x001de8a8 net_fe_state_v30_a NetFEState_v30
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_leaf_ret!(
     net_fe_state_v30_a | c,
     a | u64::from(net_fe_state_v30(c, a[0]))
 );
 // CANDIDATE 0x001a98b0 net_fe_state_get_selected_user_a NetFEState_GetSelectedUser
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_leaf_ret!(
     net_fe_state_get_selected_user_a | c,
     a | net_fe_state_get_selected_user(c, a[0])
 );
 // CANDIDATE 0x001a9890 net_fe_state_set_selected_user_a NetFEState_SetSelectedUser
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     net_fe_state_set_selected_user_a | c,
     a | net_fe_state_set_selected_user(c, a[0], a[1])
@@ -1144,8 +1118,6 @@ pub fn fe_state_auth_dnas_error_on_widget_notify(key: u64) -> u64 {
 
 /// The keyboard request of a register-level `OpenKeyboard*` call: `a1` kind, `a2` static text,
 /// `a3` initial text, then the owner, IME flags and maximum length in `t0`..`t2`.
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn p1_keyboard_request(a: [u64; 8]) -> KeyboardRequest {
     KeyboardRequest {
         kind: a[1],
@@ -1159,145 +1131,105 @@ fn p1_keyboard_request(a: [u64; 8]) -> KeyboardRequest {
 
 // CANDIDATE 0x001a85d0 net_fe_state_base_dtor_a NetFEState_dtor
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_base_dtor_a | c,
     a | net_fe_state_base_dtor(c, a[0], a[1])
 );
 // CANDIDATE 0x001a8770 net_fe_state_update_a NetFEState_Update
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(net_fe_state_update_a | c, a | net_fe_state_update(c, a[0]));
 // CANDIDATE 0x001a87d0 net_fe_state_on_activate_a NetFEState_OnActivate
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_activate_a | c,
     a | net_fe_state_on_activate(c, a[0], a[1])
 );
 // CANDIDATE 0x001a8830 net_fe_state_v32_a NetFEState_v32
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(net_fe_state_v32_a | c, a | net_fe_state_v32(c, a[0]));
 // CANDIDATE 0x001a89b0 net_fe_state_v26_a NetFEState_v26
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(net_fe_state_v26_a | c, a | net_fe_state_v26(c, a[0], a[1]));
 // CANDIDATE 0x001a8a40 net_fe_state_goto_next_state_a NetFEState_GotoNextState
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     net_fe_state_goto_next_state_a | c,
     a | net_fe_state_goto_next_state(c, a[0], a[1])
 );
 // CANDIDATE 0x001a8ae8 net_fe_state_queue_net_event_a NetFEState_QueueNetEvent
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_queue_net_event_a | c,
     a | net_fe_state_queue_net_event(c, a[0], a[1])
 );
 // CANDIDATE 0x001a8b88 net_fe_state_on_net_event_a NetFEState_OnNetEvent
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     net_fe_state_on_net_event_a | c,
     a | net_fe_state_on_net_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a8e40 net_fe_state_handle_net_event_a NetFEState_HandleNetEvent
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     net_fe_state_handle_net_event_a | c,
     a | net_fe_state_handle_net_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a8f98 net_fe_state_on_net_timeout_a NetFEState_OnNetTimeout
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_net_timeout_a | c,
     a | net_fe_state_on_net_timeout(c, a[0])
 );
 // CANDIDATE 0x001a9090 net_fe_state_open_keyboard_str_a NetFEState_OpenKeyboardStr
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_open_keyboard_str_a | c,
     a | net_fe_state_open_keyboard_str(c, a[0], &p1_keyboard_request(a))
 );
 // CANDIDATE 0x001a90f0 net_fe_state_open_keyboard_wstr_a NetFEState_OpenKeyboardWStr
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_open_keyboard_wstr_a | c,
     a | net_fe_state_open_keyboard_wstr(c, a[0], &p1_keyboard_request(a))
 );
 // CANDIDATE 0x001a9150 net_fe_state_open_keyboard_text_id_a NetFEState_OpenKeyboardTextId
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_open_keyboard_text_id_a | c,
     a | net_fe_state_open_keyboard_text_id(c, a[0], &p1_keyboard_request(a))
 );
 // CANDIDATE 0x001a91b0 net_fe_state_create_keyboard_popup_a NetFEState_CreateKeyboardPopup
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_create_keyboard_popup_a | c,
     a | net_fe_state_create_keyboard_popup(c, a[0], a[1], a[2], a[3], a[4])
 );
 // CANDIDATE 0x001b6ab8 c_fe_state_auth_dnas_error_ctor_a cFEStateAuthDNASError_ctor
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     c_fe_state_auth_dnas_error_ctor_a | c,
     a | c_fe_state_auth_dnas_error_ctor(c, a[0], a[1], a[2], a[3], a[4], a[5])
 );
 // CANDIDATE 0x001b6b28 cfe_state_auth_dnas_error_dtor_a cFEStateAuthDNASError_dtor
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     cfe_state_auth_dnas_error_dtor_a | c,
     a | cfe_state_auth_dnas_error_dtor(c, a[0], a[1])
 );
 // CANDIDATE 0x001b6b50 cfe_state_auth_dnas_error_init_a cFEStateAuthDNASError_Init
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     cfe_state_auth_dnas_error_init_a | c,
     a | cfe_state_auth_dnas_error_init(c, a[0])
 );
 // CANDIDATE 0x001b6bb8 c_fe_state_auth_dnas_error_on_widget_created_a cFEStateAuthDNASError_OnWidgetCreated
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     c_fe_state_auth_dnas_error_on_widget_created_a | c,
     a | c_fe_state_auth_dnas_error_on_widget_created(c, a[0], a[1])
 );
 // CANDIDATE 0x001b6c98 cfe_state_auth_dnas_error_transition_in_a cFEStateAuthDNASError_TransitionIn
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     cfe_state_auth_dnas_error_transition_in_a | c,
     a | cfe_state_auth_dnas_error_transition_in(c, a[0], a[1])
 );
 // CANDIDATE 0x001b6e10 c_fe_state_auth_dnas_error_v24_a cFEStateAuthDNASError_v24
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     c_fe_state_auth_dnas_error_v24_a | c,
     a | c_fe_state_auth_dnas_error_v24(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001b6e40 c_fe_state_auth_dnas_error_on_widget_action_a cFEStateAuthDNASError_OnWidgetAction
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     c_fe_state_auth_dnas_error_on_widget_action_a | c,
     a | c_fe_state_auth_dnas_error_on_widget_action(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001b6ea8 fe_state_auth_dnas_error_on_widget_notify_a cFEStateAuthDNASError_OnWidgetNotify
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_leaf_ret!(
     fe_state_auth_dnas_error_on_widget_notify_a | _c,
     a | fe_state_auth_dnas_error_on_widget_notify(a[2])
@@ -1817,134 +1749,96 @@ pub fn net_fe_state_ctor_2(c: &mut Cpu, this: u64) -> Res<u64> {
 }
 
 // CANDIDATE 0x001a9268 net_fe_state_on_messenger_popup_event_a NetFEState_OnMessengerPopupEvent
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_messenger_popup_event_a | c,
     a | net_fe_state_on_messenger_popup_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a92d8 net_fe_state_on_challenge_popup_event_a NetFEState_OnChallengePopupEvent
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_challenge_popup_event_a | c,
     a | net_fe_state_on_challenge_popup_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a93d0 net_fe_state_on_child_event_default_a NetFEState_OnChildEventDefault
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_child_event_default_a | c,
     a | net_fe_state_on_child_event_default(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a9438 net_fe_state_on_mem_card_login_popup_event_a NetFEState_OnMemCardLoginPopupEvent
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_mem_card_login_popup_event_a | c,
     a | net_fe_state_on_mem_card_login_popup_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a94e0 net_fe_state_on_keyboard_popup_event_a NetFEState_OnKeyboardPopupEvent
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_keyboard_popup_event_a | c,
     a | net_fe_state_on_keyboard_popup_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a9578 net_fe_state_on_session_lost_popup_event_a NetFEState_OnSessionLostPopupEvent
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_session_lost_popup_event_a | c,
     a | net_fe_state_on_session_lost_popup_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a9638 net_fe_state_on_child_event_ignore_close_a NetFEState_OnChildEventIgnoreClose
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_child_event_ignore_close_a | c,
     a | net_fe_state_on_child_event_ignore_close(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a9668 net_fe_state_on_disconnected_popup_event_a NetFEState_OnDisconnectedPopupEvent
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_disconnected_popup_event_a | c,
     a | net_fe_state_on_disconnected_popup_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a9710 net_fe_state_on_net_interrupted_popup_event_a NetFEState_OnNetInterruptedPopupEvent
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_net_interrupted_popup_event_a | c,
     a | net_fe_state_on_net_interrupted_popup_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a97b8 net_fe_state_on_child_event_a NetFEState_OnChildEvent
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_on_child_event_a | c,
     a | net_fe_state_on_child_event(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001a98b8 net_fe_state_make_password_mask_a NetFEState_MakePasswordMask
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_make_password_mask_a | c,
     a | net_fe_state_make_password_mask(c, a[0], a[1])
 );
 // CANDIDATE 0x001a9930 net_fe_state_show_disconnected_popup_a NetFEState_ShowDisconnectedPopup
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_show_disconnected_popup_a | c,
     a | net_fe_state_show_disconnected_popup(c, a[0])
 );
 // CANDIDATE 0x001a9a18 net_fe_state_fill_yes_no_list_a NetFEState_FillYesNoList
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_fill_yes_no_list_a | c,
     a | net_fe_state_fill_yes_no_list(c, a[1], a[2])
 );
 // CANDIDATE 0x001a9ab8 net_fe_state_fill_on_off_list_a NetFEState_FillOnOffList
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_fill_on_off_list_a | c,
     a | net_fe_state_fill_on_off_list(c, a[1], a[2])
 );
 // CANDIDATE 0x001a9b58 net_fe_state_open_messenger_a NetFEState_OpenMessenger
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_open_messenger_a | c,
     a | net_fe_state_open_messenger(c, a[0])
 );
 // CANDIDATE 0x001a9c50 net_fe_state_get_popup_a NetFEState_GetPopup
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     net_fe_state_get_popup_a | c,
     a | net_fe_state_get_popup(c, a[0])
 );
 // CANDIDATE 0x001aa9b0 net_fe_state_update_message_hints_a NetFEState_UpdateMessageHints
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_update_message_hints_a | c,
     a | net_fe_state_update_message_hints(c, a[0])
 );
 // CANDIDATE 0x001ab108 net_fe_state_show_wait_player_popup_a NetFEState_ShowWaitPlayerPopup
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_show_wait_player_popup_a | c,
     a | net_fe_state_show_wait_player_popup(c, a[0])
 );
 // CANDIDATE 0x001de7b0 net_fe_state_ctor_2_a NetFEState_ctor_2
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(net_fe_state_ctor_2_a | c, a | net_fe_state_ctor_2(c, a[0]));
 
 // ---- NetFEState_ShowNetErrorPopup: the popup text and result for a net error code ----
@@ -2295,7 +2189,6 @@ pub fn net_fe_state_show_net_error_popup(
 
 // CANDIDATE 0x001a9cc0 net_fe_state_show_net_error_popup_a NetFEState_ShowNetErrorPopup
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_show_net_error_popup_a | c,
     a | net_fe_state_show_net_error_popup(c, a[0], a[1], a[2], a[3])
@@ -2840,71 +2733,53 @@ pub fn net_fe_state_show_max_buddies_popup(c: &mut Cpu, this: u64) -> Flow {
 }
 
 // CANDIDATE 0x001ab178 net_fe_state_show_challenge_error_popup_a NetFEState_ShowChallengeErrorPopup
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_show_challenge_error_popup_a | c,
     a | net_fe_state_show_challenge_error_popup(c, a[0], a[1])
 );
 // CANDIDATE 0x001ab288 net_fe_state_show_session_lost_popup_a NetFEState_ShowSessionLostPopup
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_show_session_lost_popup_a | c,
     a | net_fe_state_show_session_lost_popup(c, a[0], a[1])
 );
 // CANDIDATE 0x001ab370 net_fe_state_show_buddy_action_popup_a NetFEState_ShowBuddyActionPopup
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_show_buddy_action_popup_a | c,
     a | net_fe_state_show_buddy_action_popup(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001ab3d0 net_fe_state_refresh_buddy_action_popup_a NetFEState_RefreshBuddyActionPopup
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_refresh_buddy_action_popup_a | c,
     a | net_fe_state_refresh_buddy_action_popup(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001ab478 net_fe_state_setup_buddy_action_popup_a NetFEState_SetupBuddyActionPopup
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_setup_buddy_action_popup_a | c,
     a | net_fe_state_setup_buddy_action_popup(c, a[0], a[1], a[2], a[3], a[4])
 );
 // CANDIDATE 0x001abb30 net_fe_state_read_or_send_message_a NetFEState_ReadOrSendMessage
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_read_or_send_message_a | c,
     a | net_fe_state_read_or_send_message(c, a[0], a[1])
 );
 // CANDIDATE 0x001abc50 net_fe_state_toggle_block_user_a NetFEState_ToggleBlockUser
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_toggle_block_user_a | c,
     a | net_fe_state_toggle_block_user(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001abcd0 net_fe_state_open_challenge_popup_a NetFEState_OpenChallengePopup
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_open_challenge_popup_a | c,
     a | net_fe_state_open_challenge_popup(c, a[0], a[1], a[2], a[3], a[4])
 );
 // CANDIDATE 0x001abe58 net_fe_state_toggle_messenger_buddy_a NetFEState_ToggleMessengerBuddy
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_toggle_messenger_buddy_a | c,
     a | net_fe_state_toggle_messenger_buddy(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001abed8 net_fe_state_show_max_buddies_popup_a NetFEState_ShowMaxBuddiesPopup
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     net_fe_state_show_max_buddies_popup_a | c,
     a | net_fe_state_show_max_buddies_popup(c, a[0])
@@ -3394,98 +3269,140 @@ pub fn fe_state_online_agreement_v25(c: &mut Cpu, _this: u64, popup: u64) -> Flo
 }
 
 // CANDIDATE 0x001c03d0 cfe_state_online_agreement_ctor_2_a cFEStateOnlineAgreement_ctor_2
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     cfe_state_online_agreement_ctor_2_a | c,
     a | cfe_state_online_agreement_ctor_2(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001c0418 c_fe_state_online_agreement_ctor_a cFEStateOnlineAgreement_ctor
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     c_fe_state_online_agreement_ctor_a | c,
     a | c_fe_state_online_agreement_ctor(c, a[0], a[1])
 );
 // CANDIDATE 0x001c0460 cfe_online_agreement_ctor_3_a cFEStateOnlineAgreement_ctor_3
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     cfe_online_agreement_ctor_3_a | c,
     a | cfe_online_agreement_ctor_3(c, a[0])
 );
 // CANDIDATE 0x001c04a8 fe_state_online_agreement_init_a cFEStateOnlineAgreement_Init
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     fe_state_online_agreement_init_a | c,
     a | fe_state_online_agreement_init(c, a[0])
 );
 // CANDIDATE 0x001c0540 c_fe_state_online_agreement_load_terms_text_a cFEStateOnlineAgreement_LoadTermsText
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     c_fe_state_online_agreement_load_terms_text_a | c,
     a | c_fe_state_online_agreement_load_terms_text(c, a[0])
 );
 // CANDIDATE 0x001c0a28 cfe_state_online_agreement_dtor_a cFEStateOnlineAgreement_dtor
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     cfe_state_online_agreement_dtor_a | c,
     a | cfe_state_online_agreement_dtor(c, a[0], a[1])
 );
 // CANDIDATE 0x001c0a80 c_fe_state_online_agreement_update_a cFEStateOnlineAgreement_Update
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     c_fe_state_online_agreement_update_a | c,
     a | c_fe_state_online_agreement_update(c, a[0])
 );
 // CANDIDATE 0x001c0b08 fe_state_online_agreement_on_widget_notify_a cFEStateOnlineAgreement_OnWidgetNotify
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_leaf_ret!(
     fe_state_online_agreement_on_widget_notify_a | _c,
     a | fe_state_online_agreement_on_widget_notify(a[2])
 );
 // CANDIDATE 0x001c0b20 cfe_online_agreement_transition_in_a cFEStateOnlineAgreement_TransitionIn
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     cfe_online_agreement_transition_in_a | c,
     a | cfe_online_agreement_transition_in(c, a[0])
 );
 // CANDIDATE 0x001c0ce0 c_fe_state_online_agreement_on_widget_created_a cFEStateOnlineAgreement_OnWidgetCreated
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     c_fe_state_online_agreement_on_widget_created_a | c,
     a | c_fe_state_online_agreement_on_widget_created(c, a[0], a[1])
 );
 // CANDIDATE 0x001c0d28 c_fe_state_online_agreement_on_widget_action_a cFEStateOnlineAgreement_OnWidgetAction
 #[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     c_fe_state_online_agreement_on_widget_action_a | c,
     a | c_fe_state_online_agreement_on_widget_action(c, a[0], a[1], a[2])
 );
 // CANDIDATE 0x001c0e88 cfe_online_agreement_v31_a cFEStateOnlineAgreement_v31
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_ret!(
     cfe_online_agreement_v31_a | c,
     a | cfe_online_agreement_v31(c, a[0], a[1], a[2], a[3])
 );
 // CANDIDATE 0x001c0ea8 fe_state_online_agreement_v25_a cFEStateOnlineAgreement_v25
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 adapter_void!(
     fe_state_online_agreement_v25_a | c,
     a | fe_state_online_agreement_v25(c, a[0], a[1])
 );
 
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x001a_8500, net_fe_state_base_ctor_a, "NetFEState_ctor"),
+    (0x001a_8768, net_fe_state_init_a, "NetFEState_Init"),
+    (0x001a_8770, net_fe_state_update_a, "NetFEState_Update"),
+    (0x001a_87d0, net_fe_state_on_activate_a, "NetFEState_OnActivate"),
+    (0x001a_8828, net_fe_state_transition_in_a, "NetFEState_TransitionIn"),
+    (0x001a_8830, net_fe_state_v32_a, "NetFEState_v32"),
+    (0x001a_89b0, net_fe_state_v26_a, "NetFEState_v26"),
+    (0x001a_8a40, net_fe_state_goto_next_state_a, "NetFEState_GotoNextState"),
+    (0x001a_8ae8, net_fe_state_queue_net_event_a, "NetFEState_QueueNetEvent"),
+    (0x001a_8f98, net_fe_state_on_net_timeout_a, "NetFEState_OnNetTimeout"),
+    (0x001a_9090, net_fe_state_open_keyboard_str_a, "NetFEState_OpenKeyboardStr"),
+    (0x001a_90f0, net_fe_state_open_keyboard_wstr_a, "NetFEState_OpenKeyboardWStr"),
+    (0x001a_9150, net_fe_state_open_keyboard_text_id_a, "NetFEState_OpenKeyboardTextId"),
+    (0x001a_91b0, net_fe_state_create_keyboard_popup_a, "NetFEState_CreateKeyboardPopup"),
+    (0x001a_9268, net_fe_state_on_messenger_popup_event_a, "NetFEState_OnMessengerPopupEvent"),
+    (0x001a_92d8, net_fe_state_on_challenge_popup_event_a, "NetFEState_OnChallengePopupEvent"),
+    (0x001a_93d0, net_fe_state_on_child_event_default_a, "NetFEState_OnChildEventDefault"),
+    (0x001a_9438, net_fe_state_on_mem_card_login_popup_event_a, "NetFEState_OnMemCardLoginPopupEvent"),
+    (0x001a_94e0, net_fe_state_on_keyboard_popup_event_a, "NetFEState_OnKeyboardPopupEvent"),
+    (0x001a_9578, net_fe_state_on_session_lost_popup_event_a, "NetFEState_OnSessionLostPopupEvent"),
+    (0x001a_9638, net_fe_state_on_child_event_ignore_close_a, "NetFEState_OnChildEventIgnoreClose"),
+    (0x001a_9668, net_fe_state_on_disconnected_popup_event_a, "NetFEState_OnDisconnectedPopupEvent"),
+    (0x001a_9710, net_fe_state_on_net_interrupted_popup_event_a, "NetFEState_OnNetInterruptedPopupEvent"),
+    (0x001a_97b8, net_fe_state_on_child_event_a, "NetFEState_OnChildEvent"),
+    (0x001a_9890, net_fe_state_set_selected_user_a, "NetFEState_SetSelectedUser"),
+    (0x001a_98b0, net_fe_state_get_selected_user_a, "NetFEState_GetSelectedUser"),
+    (0x001a_98b8, net_fe_state_make_password_mask_a, "NetFEState_MakePasswordMask"),
+    (0x001a_9930, net_fe_state_show_disconnected_popup_a, "NetFEState_ShowDisconnectedPopup"),
+    (0x001a_9a18, net_fe_state_fill_yes_no_list_a, "NetFEState_FillYesNoList"),
+    (0x001a_9ab8, net_fe_state_fill_on_off_list_a, "NetFEState_FillOnOffList"),
+    (0x001a_9b58, net_fe_state_open_messenger_a, "NetFEState_OpenMessenger"),
+    (0x001a_9c50, net_fe_state_get_popup_a, "NetFEState_GetPopup"),
+    (0x001a_a9b0, net_fe_state_update_message_hints_a, "NetFEState_UpdateMessageHints"),
+    (0x001a_b108, net_fe_state_show_wait_player_popup_a, "NetFEState_ShowWaitPlayerPopup"),
+    (0x001a_b178, net_fe_state_show_challenge_error_popup_a, "NetFEState_ShowChallengeErrorPopup"),
+    (0x001a_b288, net_fe_state_show_session_lost_popup_a, "NetFEState_ShowSessionLostPopup"),
+    (0x001a_b370, net_fe_state_show_buddy_action_popup_a, "NetFEState_ShowBuddyActionPopup"),
+    (0x001a_b3d0, net_fe_state_refresh_buddy_action_popup_a, "NetFEState_RefreshBuddyActionPopup"),
+    (0x001a_bb30, net_fe_state_read_or_send_message_a, "NetFEState_ReadOrSendMessage"),
+    (0x001a_bc50, net_fe_state_toggle_block_user_a, "NetFEState_ToggleBlockUser"),
+    (0x001a_be58, net_fe_state_toggle_messenger_buddy_a, "NetFEState_ToggleMessengerBuddy"),
+    (0x001a_bed8, net_fe_state_show_max_buddies_popup_a, "NetFEState_ShowMaxBuddiesPopup"),
+    (0x001b_6ab8, c_fe_state_auth_dnas_error_ctor_a, "cFEStateAuthDNASError_ctor"),
+    (0x001b_6b50, cfe_state_auth_dnas_error_init_a, "cFEStateAuthDNASError_Init"),
+    (0x001b_6bb8, c_fe_state_auth_dnas_error_on_widget_created_a, "cFEStateAuthDNASError_OnWidgetCreated"),
+    (0x001b_6c98, cfe_state_auth_dnas_error_transition_in_a, "cFEStateAuthDNASError_TransitionIn"),
+    (0x001b_6e10, c_fe_state_auth_dnas_error_v24_a, "cFEStateAuthDNASError_v24"),
+    (0x001b_6e40, c_fe_state_auth_dnas_error_on_widget_action_a, "cFEStateAuthDNASError_OnWidgetAction"),
+    (0x001b_6ea8, fe_state_auth_dnas_error_on_widget_notify_a, "cFEStateAuthDNASError_OnWidgetNotify"),
+    (0x001c_03d0, cfe_state_online_agreement_ctor_2_a, "cFEStateOnlineAgreement_ctor_2"),
+    (0x001c_0418, c_fe_state_online_agreement_ctor_a, "cFEStateOnlineAgreement_ctor"),
+    (0x001c_0460, cfe_online_agreement_ctor_3_a, "cFEStateOnlineAgreement_ctor_3"),
+    (0x001c_04a8, fe_state_online_agreement_init_a, "cFEStateOnlineAgreement_Init"),
+    (0x001c_0a80, c_fe_state_online_agreement_update_a, "cFEStateOnlineAgreement_Update"),
+    (0x001c_0b08, fe_state_online_agreement_on_widget_notify_a, "cFEStateOnlineAgreement_OnWidgetNotify"),
+    (0x001c_0ce0, c_fe_state_online_agreement_on_widget_created_a, "cFEStateOnlineAgreement_OnWidgetCreated"),
+    (0x001c_0e88, cfe_online_agreement_v31_a, "cFEStateOnlineAgreement_v31"),
+    (0x001c_0ea8, fe_state_online_agreement_v25_a, "cFEStateOnlineAgreement_v25"),
+    (0x001d_e7b0, net_fe_state_ctor_2_a, "NetFEState_ctor_2"),
+    (0x001d_e860, net_fe_state_handle_input_a, "NetFEState_HandleInput"),
+    (0x001d_e868, net_fe_state_v25_a, "NetFEState_v25"),
+    (0x001d_e870, net_fe_state_v29_a, "NetFEState_v29"),
+    (0x001d_e8a8, net_fe_state_v30_a, "NetFEState_v30"),
+];
 
 /// Authored adapters under test (not installed).
 #[cfg(test)]
