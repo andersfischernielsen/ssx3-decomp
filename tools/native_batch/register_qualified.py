@@ -26,7 +26,12 @@ out = root / "target/gate/native" / cluster
 entries = json.loads((out / "candidate-index.json").read_text())
 results = json.loads((out / "effective-results.json").read_text())
 passing = {row["name"] for row in results if row["exit"] == 0}
-before = set(json.loads((out / "installed-before.json").read_text()))
+# the installed set is read from the live TYPED tables when the tool runs (a stacked series installs batch after batch,
+# so the cluster file written at preparation time goes stale); the first dry run records it for the later --write.
+before = prune_native.installed_typed_addresses(root) if not write else \
+    set(json.loads((out / "installed-before.json").read_text()))
+if not write:
+    (out / "installed-before.json").write_text(json.dumps(sorted(before)) + "\n")
 by_address = {row["address"]: row for row in entries}
 assert len(by_address) == len(entries)
 qualified = {}
