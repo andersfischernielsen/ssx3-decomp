@@ -26,6 +26,14 @@ pub mod feasyncfile_5;
 pub mod feasyncfile_6;
 pub mod feasyncfile_7;
 pub mod feasyncfile_8;
+pub mod fepopups;
+pub mod fepopups_2;
+pub mod fepopups_3;
+pub mod fepopups_4;
+pub mod fepopups_5;
+pub mod fepopups_6;
+pub mod fepopups_7;
+pub mod fepopups_8;
 pub mod feflowstate;
 pub mod fereal;
 pub mod fereal_custom;
@@ -107,6 +115,14 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         feasyncfile_6::TYPED,
         feasyncfile_7::TYPED,
         feasyncfile_8::TYPED,
+        fepopups::TYPED,
+        fepopups_2::TYPED,
+        fepopups_3::TYPED,
+        fepopups_4::TYPED,
+        fepopups_5::TYPED,
+        fepopups_6::TYPED,
+        fepopups_7::TYPED,
+        fepopups_8::TYPED,
         feflowstate::TYPED,
         fereal::TYPED,
         fereal_custom::TYPED,
