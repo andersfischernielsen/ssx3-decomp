@@ -300,14 +300,15 @@ fn shift(c: &mut Cpu, at: u32, delta: u32) {
 }
 
 /// `void Rider_Translate(Rider* rider, Vec4* delta)` (0x106538): add `*delta` to the position
-/// (`+0x110`) and the model position (`+0x9d0`), notify the collision object, then add it to the
-/// bounds (`+0x400`, `+0x410`).
+/// (`+0x110`) and the model position (`+0x9d0`), move the collision sphere tree by it, then add
+/// it to the bounds (`+0x400`, `+0x410`).
 pub fn rider_translate(c: &mut Cpu, rider: u32, delta: u32) -> R<()> {
     let [position, model, ..] = RIDER_TRANSLATED;
     shift(c, rider.wrapping_add(position), delta);
     shift(c, rider.wrapping_add(model), delta);
     let collision = rd32(c, rider.wrapping_add(RIDER_COLLISION));
-    gcall(c, COLLISION_MOVED, [collision])?;
+    // The old body leaves the delta in `a1` (the `jal` at 0x106570).
+    gcall(c, COLLISION_MOVED, [collision, delta])?;
     for bound in &RIDER_TRANSLATED[2..] {
         shift(c, rider.wrapping_add(*bound), delta);
     }
@@ -620,6 +621,8 @@ mod tests {
     const A_ANIM: u32 = 6;
     /// The fold (two words) of the whole argument registers the rival query was called with.
     const A_SEEN: u32 = 12;
+    /// The delta pointer the collision object was moved by.
+    const A_MOVED: u32 = 14;
 
     /// Fixture areas (all within `DATA + 0x5_0000..0x6_0000`).
     const RIDER: u32 = DATA + 0x5_1000;
@@ -745,7 +748,11 @@ mod tests {
         fake_rival_level s01 OVERRIDE_00155B50 f_00155b50__generated |c| rival_level(c);
         fake_anim_update s10 OVERRIDE_003123C0 f_003123c0__generated |c| sx(anim_update(c));
         fake_anim_events s10 OVERRIDE_00312490 f_00312490__generated |_| 0;
-        fake_collision s10 OVERRIDE_00329B40 f_00329b40__generated |_| 0;
+        fake_collision s10 OVERRIDE_00329B40 f_00329b40__generated |c| {
+            let delta = c.g[A1][0] as u32;
+            put32(c, ANS + 4 * A_MOVED, delta);
+            0
+        };
         fake_mem_set s14 OVERRIDE_003E6448 f_003e6448__generated |c| sx(mem_set(c));
     }
 
