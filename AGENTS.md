@@ -51,6 +51,11 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
   - `bisect_typed.py CRATE [EVENT]`: which typed function of a crate makes a run halt (`SSX3_SKIP_TYPED` halving).
   - `argreads.py ELF AUDIT`: for the dropped-argument audit (`SSX3_DIFF_ARGS_AUDIT`), whether each callee really reads the register the typed side did not pass (`a0`..`a3`, `t0`..`t3`; `READ`, `no`, `?` = check by hand); follows coprocessor branches and call continuations until an actual register kill, keeping unknown paths unknown. Caller-saved does not mean overwritten. Check every `READ` against the old body and Ghidra's parameter list.
   - `prune_native.py CRATE AREA [--write]`: dry-run deletion of replaced old bodies, const helpers and macro-generated tests, keeping bodies reachable from remaining overrides or direct Rust callers; `--write` applies it. Production bodies/callbacks after inline test modules remain production, not fixtures. Remove dead constants/fakes afterward and verify both tests and the warning-free build.
+  - `native_batch/` (README there): the batch helpers for large FE-style batches: cut lists (`prepare_fe.py`), normalize
+    and close writer candidates (`normalize_candidates.py`, `close_clean.py`), reconcile reviewer decisions with the audit
+    (`verify_decisions.py`, `promote_open.py`; accepted assumptions live in `docs/porting/native-accepted-decisions.tsv`),
+    fill `TYPED` (`register_qualified.py`), delete dead test-macro rows (`delete_manual_macros.py`) and write the ledgers
+    (`make_ledgers.py`). Pairs on a fixture's stand-in virtual target need a real-receiver decision whatever `argreads.py` says.
 
 ### Orchestrator
 
