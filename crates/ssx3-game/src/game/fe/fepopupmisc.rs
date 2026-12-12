@@ -1784,20 +1784,12 @@ pub(crate) mod callee {
     // Same-shard direct calls (`jal`, emitted by the generator as the shard's
     // readable alias).
 
-    pub const FE_ASYNC_MANAGER_GET_STATE: Callee = Callee {
-        addr: 0x001a_39c0,
-        f: ee::s03::FEAsyncManager_GetState,
-    };
 
     pub const NET_FE_STATE_GET_POPUP: Callee = Callee {
         addr: 0x001a_9c50,
         f: ee::s03::NetFEState_GetPopup,
     };
 
-    pub const NET_FE_STATE_SETUP_BUDDY_ACTION_POPUP: Callee = Callee {
-        addr: 0x001a_b478,
-        f: ee::s03::NetFEState_SetupBuddyActionPopup,
-    };
 
     pub const CFE_STATE_CREATE_STEP1_ON_SAVE_ACCOUNT_ANSWER: Callee = Callee {
         addr: 0x001b_91c8,

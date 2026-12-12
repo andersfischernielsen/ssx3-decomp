@@ -1,0 +1,5287 @@
+//! n15 writer 3: the EA `AsyncFile` request pool, `cFEAsyncManager` and the `cFEStateNetConfig` /
+//! `cFEStateCreateDuplicate` front-end states.
+//!
+//! Persistent guest layouts (request records, the five 0x11c-byte manager entries, the state
+//! objects) keep their addresses and field offsets; every temporary is a Rust local. Calls into
+//! code that is not typed here stay address bridges that prepare exactly the registers the old
+//! body prepared (whole 64-bit values where the old body forwarded a register unchanged).
+//! Nothing here charges cycles, opens guest stack frames or services kernel objects: the file
+//! mutex words stay in guest RAM and are still taken and released through the legacy
+//! `MUTEX_lock`/`MUTEX_unlock` bridges.
+//!
+//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
+//! are listed in the test-only `CANDIDATES`.
+
+use crate::abi;
+use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+// ---------------------------------------------------------------------------------------------
+// Shared helpers.
+
+fn at(base: u64, field: u32) -> u32 {
+    (base as u32).wrapping_add(field)
+}
+
+/// `lw`: the sign-extended word at `base + field`.
+fn rd(c: &mut Cpu, base: u64, field: u32) -> u64 {
+    c.lw(at(base, field))
+}
+
+fn wr(c: &mut Cpu, base: u64, field: u32, value: u64) {
+    c.sw(at(base, field), value);
+}
+
+/// The address `gp + offset` (the game's global base is only read, never kept).
+fn global(c: &Cpu, offset: i32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(offset as u32)
+}
+
+/// Call guest code at `target`: a0..a3 are set from `args` (unlisted ones zero), arguments five
+/// to eight go to t0..t3. Whole 64-bit register values are passed on unchanged.
+fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
+    assert!(args.len() <= 8);
+    for i in 0..4 {
+        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
+    }
+    for (i, value) in args.iter().copied().enumerate().skip(4) {
+        c.g[T0 + i - 4][0] = value;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// The `{ i16 delta; i16; u32 fn }` slot `slot` of the table at `object + vtable_field`:
+/// the adjusted `this` and the target.
+fn vslot(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32) -> (u64, u32) {
+    let table = rd(c, object, vtable_field) as u32;
+    let delta = c.lh(table.wrapping_add(slot));
+    let target = c.lw(table.wrapping_add(slot + 4)) as u32;
+    (sx((object as u32).wrapping_add(delta as u32)), target)
+}
+
+/// Call the virtual method in slot `slot` of `object`'s table (`this = object + delta`).
+fn vcall(
+    c: &mut Cpu,
+    object: u64,
+    vtable_field: u32,
+    slot: u32,
+    args: &[u64],
+) -> Result<u64, Unwound> {
+    let (receiver, target) = vslot(c, object, vtable_field, slot);
+    let mut full = [0u64; 8];
+    full[0] = receiver;
+    full[1..=args.len()].copy_from_slice(args);
+    call(c, target, &full[..=args.len()])
+}
+
+// Adapters: read the registers, run the typed function, write `v0` and return.
+macro_rules! flow_adapter {
+    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            $(let $arg = abi::arg64(c, $index);)*
+            if $native(c $(, $arg)*).is_ok() {
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+macro_rules! value_adapter {
+    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            $(let $arg = abi::arg64(c, $index);)*
+            if let Ok(value) = $native(c $(, $arg)*) {
+                c.g[V0][0] = value;
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+/// Like `value_adapter!`, for functions that may return without writing `v0` at all.
+macro_rules! option_adapter {
+    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            $(let $arg = abi::arg64(c, $index);)*
+            if let Ok(value) = $native(c $(, $arg)*) {
+                if let Some(value) = value {
+                    c.g[V0][0] = value;
+                }
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------------------------
+// AsyncFile: the 0x30-byte request records, their free list and the file mutex.
+
+/// Request record fields (`0x30` bytes each, `AsyncFile_Init` links the pool).
+mod req {
+    pub const ID: u32 = 0x00;
+    pub const NEXT: u32 = 0x04;
+    pub const DONE: u32 = 0x08;
+    pub const WAITED: u32 = 0x0c;
+    pub const CANCELLED: u32 = 0x10;
+    /// The buffer the request owns (`>= 2`), or 1/0 for a caller-owned one.
+    pub const BUFFER: u32 = 0x14;
+    pub const CALLBACK: u32 = 0x18;
+    pub const OP: u32 = 0x1c;
+    pub const FILE: u32 = 0x20;
+    pub const OFFSET: u32 = 0x24;
+    pub const LENGTH: u32 = 0x28;
+    pub const CURSOR: u32 = 0x2c;
+    pub const SIZE: u32 = 0x30;
+}
+
+const FILE_MUTEX: u32 = 0x0051_9c08;
+const FREE_LIST: u32 = 0x0051_9bf8;
+const SERIAL: u32 = 0x0051_9c00;
+const POOL_COUNT: u32 = 0x0051_9bf0;
+const POOL_BASE: u32 = 0x0045_0c34;
+const MEM_ALLOC: u32 = 0x0045_0c14;
+const MEM_FREE: u32 = 0x0045_0c18;
+const POOL_NAME: u32 = 0x0049_5db8;
+const BUFFER_NAME: u32 = 0x0049_5da8;
+const CHUNK: u64 = 0x8000;
+const FILE_PRIORITY: u64 = 0x63;
+const REQUEST_PRIORITY: u64 = 0x64;
+
+const MUTEX_LOCK: u32 = 0x003e_5700;
+const MUTEX_UNLOCK: u32 = 0x003e_5760;
+const MUTEX_CREATE: u32 = 0x003e_5698;
+const FILESYS_RESULT: u32 = 0x003d_d310;
+const FILESYS_OPEN: u32 = 0x003d_d4e8;
+const FILESYS_CLOSE: u32 = 0x003d_d5a0;
+const FILESYS_READ: u32 = 0x003d_d648;
+const FILESYS_SIZE: u32 = 0x003d_d7e0;
+const FILESYS_CANCEL: u32 = 0x003d_d148;
+const FILESYS_WAIT: u32 = 0x003d_d1d8;
+const FILESYS_CALLBACK: u32 = 0x003d_cf70;
+const ASYNC_POOL_PUSH: u32 = 0x003d_ee70;
+const ASYNC_POOL_POP: u32 = 0x003d_eed8;
+const ASYNC_ASSIGN_SERIAL: u32 = 0x003d_ef40;
+const ASYNC_LOCATE: u32 = 0x003d_ef70;
+const ASYNC_FREE: u32 = 0x003d_efc0;
+const ASYNC_FINISH: u32 = 0x003d_f028;
+const ASYNC_ON_CLOSE: u32 = 0x003d_f0b8;
+const ASYNC_ON_READ_CHUNK: u32 = 0x003d_f0f0;
+const ASYNC_ON_SIZE: u32 = 0x003d_f1e0;
+const ASYNC_ON_OPEN: u32 = 0x003d_f2c0;
+const ASYNC_ON_READ_RANGE_CHUNK: u32 = 0x003d_f3c0;
+const ASYNC_RELEASE: u32 = 0x003d_f9d8;
+const ASYNC_IS_DONE: u32 = 0x003d_f980;
+const ASYNC_LOAD_INTO: u32 = 0x003d_f748;
+const ASYNC_LOAD_SYNC: u32 = 0x003e_1bb8;
+
+/// `AsyncFile_PoolPush(list, item)`: append `item` to the FIFO under the file mutex.
+pub fn async_file_pool_push(c: &mut Cpu, list: u64, item: u64) -> Flow {
+    call(c, MUTEX_LOCK, &[sx(FILE_MUTEX)])?;
+    let head = rd(c, list, 0);
+    if head != 0 {
+        let tail = rd(c, list, 4);
+        wr(c, tail, 4, item);
+    } else {
+        wr(c, list, 0, item);
+    }
+    wr(c, list, 4, item);
+    wr(c, item, 4, 0);
+    call(c, MUTEX_UNLOCK, &[sx(FILE_MUTEX)])?;
+    Ok(())
+}
+
+/// `AsyncFile_PoolPop(list)`: the oldest item (unlinked), or 0.
+pub fn async_file_pool_pop(c: &mut Cpu, list: u64) -> Result<u64, Unwound> {
+    call(c, MUTEX_LOCK, &[sx(FILE_MUTEX)])?;
+    let mut item = 0;
+    let head = rd(c, list, 0);
+    if head != 0 {
+        item = head;
+        let next = rd(c, item, 4);
+        wr(c, list, 0, next);
+    }
+    call(c, MUTEX_UNLOCK, &[sx(FILE_MUTEX)])?;
+    Ok(item)
+}
+
+/// `AsyncFile_AssignSerial(request)`: stamp the next serial (never 0) above the slot byte.
+pub fn async_file_assign_serial(c: &mut Cpu, request: u64) {
+    let mut serial = (c.lw(SERIAL) as u32).wrapping_add(0x100);
+    c.sw(SERIAL, serial as u64);
+    if serial == 0 {
+        serial = 0x100;
+        c.sw(SERIAL, serial as u64);
+    }
+    let serial = c.lw(SERIAL);
+    let slot = c.lbu(at(request, 0));
+    wr(c, request, 0, slot | serial);
+}
+
+/// `AsyncFile_Free(request)`: release a request's own buffer and return it to the pool.
+pub fn async_file_free(c: &mut Cpu, request: u64) -> Flow {
+    if rd(c, request, req::CANCELLED) != 0 {
+        let buffer = rd(c, request, req::BUFFER);
+        if buffer >= 2 {
+            let free = c.lw(MEM_FREE) as u32;
+            call(c, free, &[buffer])?;
+        }
+    }
+    let slot = c.lbu(at(request, 0));
+    wr(c, request, req::OP, 0);
+    wr(c, request, req::ID, slot);
+    call(c, ASYNC_POOL_PUSH, &[sx(FREE_LIST), request])?;
+    Ok(())
+}
+
+/// `AsyncFile_Finish(request)`: clear the pending operation, then run the callback or free.
+pub fn async_file_finish(c: &mut Cpu, request: u64) -> Flow {
+    call(c, MUTEX_LOCK, &[sx(FILE_MUTEX)])?;
+    wr(c, request, req::OP, 0);
+    let cancelled = rd(c, request, req::CANCELLED);
+    let callback = rd(c, request, req::CALLBACK);
+    let waited = rd(c, request, req::WAITED);
+    call(c, MUTEX_UNLOCK, &[sx(FILE_MUTEX)])?;
+    if cancelled == 0 {
+        if callback != 0 {
+            let id = rd(c, request, req::ID);
+            call(c, callback as u32, &[id])?;
+        }
+    } else if waited == 0 {
+        call(c, ASYNC_FREE, &[request])?;
+    }
+    Ok(())
+}
+
+/// `AsyncFile_OnClose(_, _, request)`.
+pub fn async_file_on_close(c: &mut Cpu, request: u64) -> Flow {
+    let op = rd(c, request, req::OP);
+    call(c, FILESYS_RESULT, &[op])?;
+    call(c, ASYNC_FINISH, &[request])?;
+    Ok(())
+}
+
+/// Store the operation a `FILESYS_*` call returned and, when there is one, hand it its callback.
+fn start_operation(c: &mut Cpu, request: u64, op: u64, callback: u32) -> Flow {
+    wr(c, request, req::OP, op);
+    if rd(c, request, req::OP) != 0 {
+        let op = rd(c, request, req::OP);
+        call(c, FILESYS_CALLBACK, &[op, callback as u64])?;
+    }
+    Ok(())
+}
+
+/// Close the open file, then continue in `OnClose` (the request is done reading).
+fn close_file(c: &mut Cpu, request: u64, file: u64) -> Flow {
+    let op = call(c, FILESYS_CLOSE, &[file, FILE_PRIORITY, request])?;
+    start_operation(c, request, op, ASYNC_ON_CLOSE)
+}
+
+/// The next read of at most 0x8000 bytes at `offset` into `buffer`, finishing in `callback`.
+fn read_more(
+    c: &mut Cpu,
+    request: u64,
+    file: u64,
+    offset: u64,
+    buffer: u64,
+    length: u64,
+    priority: u64,
+    callback: u32,
+) -> Flow {
+    let size = if (CHUNK as i64) < (length as i64) {
+        CHUNK
+    } else {
+        length
+    };
+    let op = call(
+        c,
+        FILESYS_READ,
+        &[file, offset, buffer, size, priority, request],
+    )?;
+    start_operation(c, request, op, callback)
+}
+
+/// The shared tail of a read callback: account for the chunk, then read on or finish.
+fn on_chunk(c: &mut Cpu, request: u64, finish_with_close: bool, callback: u32) -> Flow {
+    let op = rd(c, request, req::OP);
+    let chunk = call(c, FILESYS_RESULT, &[op])?;
+    let cursor = rd(c, request, req::CURSOR);
+    let done = rd(c, request, req::DONE);
+    let next_cursor = sx((cursor as u32).wrapping_add(chunk as u32));
+    wr(c, request, req::CURSOR, next_cursor);
+    wr(
+        c,
+        request,
+        req::DONE,
+        sx((done as u32).wrapping_add(chunk as u32)),
+    );
+    if (0x7fff_i64) < (chunk as i64) && rd(c, request, req::CANCELLED) == 0 {
+        let length = rd(c, request, req::LENGTH);
+        let remaining = sx((length as u32).wrapping_sub(chunk as u32));
+        let offset = rd(c, request, req::OFFSET);
+        let file = rd(c, request, req::FILE);
+        let next_offset = sx((offset as u32).wrapping_add(chunk as u32));
+        wr(c, request, req::LENGTH, remaining);
+        wr(c, request, req::OFFSET, next_offset);
+        // `file` was loaded before the stores in the old body: the stores cannot alias it.
+        read_more(
+            c,
+            request,
+            file,
+            next_offset,
+            next_cursor,
+            remaining,
+            FILE_PRIORITY,
+            callback,
+        )
+    } else if finish_with_close {
+        let file = rd(c, request, req::FILE);
+        close_file(c, request, file)
+    } else {
+        call(c, ASYNC_FINISH, &[request])?;
+        Ok(())
+    }
+}
+
+/// `AsyncFile_OnReadChunk(_, _, request)`.
+pub fn async_file_on_read_chunk(c: &mut Cpu, request: u64) -> Flow {
+    on_chunk(c, request, true, ASYNC_ON_READ_CHUNK)
+}
+
+/// `AsyncFile_OnReadRangeChunk(_, _, request)`.
+pub fn async_file_on_read_range_chunk(c: &mut Cpu, request: u64) -> Flow {
+    on_chunk(c, request, false, ASYNC_ON_READ_RANGE_CHUNK)
+}
+
+/// `AsyncFile_OnSize(_, _, request)`: the file size is known; close, or allocate and read it.
+pub fn async_file_on_size(c: &mut Cpu, request: u64) -> Flow {
+    let op = rd(c, request, req::OP);
+    let size = call(c, FILESYS_RESULT, &[op])?;
+    if rd(c, request, req::CANCELLED) != 0 {
+        let file = rd(c, request, req::FILE);
+        return close_file(c, request, file);
+    }
+    // The allocator's third argument is the length word the old body loaded before the store
+    // (the memory type `AsyncFile_Load` kept there).
+    let memtype = rd(c, request, req::LENGTH);
+    wr(c, request, req::LENGTH, size);
+    let alloc = c.lw(MEM_ALLOC) as u32;
+    let buffer = call(c, alloc, &[BUFFER_NAME as u64, size, memtype])?;
+    let length = rd(c, request, req::LENGTH);
+    let file = rd(c, request, req::FILE);
+    let offset = rd(c, request, req::OFFSET);
+    wr(c, request, req::BUFFER, buffer);
+    wr(c, request, req::CURSOR, buffer);
+    read_more(
+        c,
+        request,
+        file,
+        offset,
+        buffer,
+        length,
+        FILE_PRIORITY,
+        ASYNC_ON_READ_CHUNK,
+    )
+}
+
+/// `AsyncFile_OnOpen(_, _, request)`: the file is open; close it, size it or start reading.
+pub fn async_file_on_open(c: &mut Cpu, request: u64) -> Flow {
+    let op = rd(c, request, req::OP);
+    let file = call(c, FILESYS_RESULT, &[op])?;
+    wr(c, request, req::FILE, file);
+    if file == 0 {
+        call(c, ASYNC_FINISH, &[request])?;
+        return Ok(());
+    }
+    if rd(c, request, req::CANCELLED) != 0 {
+        return close_file(c, request, file);
+    }
+    if rd(c, request, req::BUFFER) != 0 {
+        let op = call(c, FILESYS_SIZE, &[file, FILE_PRIORITY, request])?;
+        return start_operation(c, request, op, ASYNC_ON_SIZE);
+    }
+    let length = rd(c, request, req::LENGTH);
+    let offset = rd(c, request, req::OFFSET);
+    let cursor = rd(c, request, req::CURSOR);
+    read_more(
+        c,
+        request,
+        file,
+        offset,
+        cursor,
+        length,
+        FILE_PRIORITY,
+        ASYNC_ON_READ_CHUNK,
+    )
+}
+
+/// `AsyncFile_Init(count, memtype)`: allocate and link the request pool (not when it already
+/// exists, or for more than 256 requests); `memtype` is the allocator's third argument.
+pub fn async_file_init(c: &mut Cpu, count: u64, memtype: u64) -> Flow {
+    if c.lw(POOL_BASE) != 0 || !((count as i64) < 257) {
+        return Ok(());
+    }
+    let bytes = sx((count as u32).wrapping_mul(req::SIZE));
+    c.sw(POOL_COUNT, count);
+    let alloc = c.lw(MEM_ALLOC) as u32;
+    let pool = call(c, alloc, &[POOL_NAME as u64, bytes, memtype])?;
+    let last = sx((pool as u32).wrapping_add((bytes as u32).wrapping_sub(req::SIZE)));
+    c.sw(FREE_LIST + 4, last);
+    c.sw(FREE_LIST, pool);
+    c.sw(POOL_BASE, pool);
+    call(c, MUTEX_CREATE, &[sx(FILE_MUTEX)])?;
+    if (count as i64) > 0 {
+        let base = c.lw(POOL_BASE) as u32;
+        let mut record = base;
+        let mut next = sx(base.wrapping_add(req::SIZE));
+        let mut index = 0u64;
+        loop {
+            c.sw(record, index);
+            c.sw(record.wrapping_add(req::NEXT), next);
+            index += 1;
+            c.sw(record.wrapping_add(req::OP), 0);
+            next = sx((next as u32).wrapping_add(req::SIZE));
+            record = record.wrapping_add(req::SIZE);
+            if !((index as i64) < (count as i64)) {
+                break;
+            }
+        }
+    }
+    let base = c.lw(POOL_BASE) as u32;
+    let end = (count as u32).wrapping_mul(req::SIZE).wrapping_add(base);
+    c.sw(end.wrapping_sub(0x2c), 0);
+    Ok(())
+}
+
+/// Take a request from the pool and reset the fields every request type clears.
+fn begin_request(c: &mut Cpu) -> Result<u64, Unwound> {
+    let request = call(c, ASYNC_POOL_POP, &[sx(FREE_LIST)])?;
+    if request != 0 {
+        call(c, ASYNC_ASSIGN_SERIAL, &[request])?;
+    }
+    Ok(request)
+}
+
+/// After the `FILESYS_OPEN`/`FILESYS_READ`: the request id, or 0 when no operation started.
+fn started(c: &mut Cpu, request: u64, op: u64, callback: u32) -> Result<u64, Unwound> {
+    wr(c, request, req::OP, op);
+    if rd(c, request, req::OP) == 0 {
+        return Ok(0);
+    }
+    let op = rd(c, request, req::OP);
+    call(c, FILESYS_CALLBACK, &[op, callback as u64])?;
+    Ok(rd(c, request, req::ID))
+}
+
+/// `AsyncFile_Load(name, size_hint)`: read the whole file into a buffer of its own.
+pub fn async_file_load(c: &mut Cpu, name: u64, hint: u64) -> Result<u64, Unwound> {
+    let request = begin_request(c)?;
+    if request == 0 {
+        return Ok(0);
+    }
+    wr(c, request, req::LENGTH, hint);
+    for field in [
+        req::DONE,
+        req::WAITED,
+        req::CANCELLED,
+        req::CALLBACK,
+        req::OFFSET,
+        req::CURSOR,
+    ] {
+        wr(c, request, field, 0);
+    }
+    wr(c, request, req::BUFFER, 1);
+    let op = call(c, FILESYS_OPEN, &[name, 1, REQUEST_PRIORITY, request])?;
+    started(c, request, op, ASYNC_ON_OPEN)
+}
+
+/// `AsyncFile_LoadInto(name, buffer, size)`: read a file into a caller-owned buffer.
+pub fn async_file_load_into(
+    c: &mut Cpu,
+    name: u64,
+    buffer: u64,
+    size: u64,
+) -> Result<u64, Unwound> {
+    let request = begin_request(c)?;
+    if request == 0 {
+        return Ok(0);
+    }
+    wr(c, request, req::LENGTH, size);
+    wr(c, request, req::CURSOR, buffer);
+    for field in [
+        req::DONE,
+        req::WAITED,
+        req::CANCELLED,
+        req::BUFFER,
+        req::CALLBACK,
+        req::OFFSET,
+    ] {
+        wr(c, request, field, 0);
+    }
+    let op = call(c, FILESYS_OPEN, &[name, 1, REQUEST_PRIORITY, request])?;
+    started(c, request, op, ASYNC_ON_OPEN)
+}
+
+/// `AsyncFile_ReadRange(file, offset, buffer, length)`.
+pub fn async_file_read_range(
+    c: &mut Cpu,
+    file: u64,
+    offset: u64,
+    buffer: u64,
+    length: u64,
+) -> Result<u64, Unwound> {
+    let request = begin_request(c)?;
+    if request == 0 {
+        return Ok(0);
+    }
+    let size = if (CHUNK as i64) < (length as i64) {
+        CHUNK
+    } else {
+        length
+    };
+    for field in [
+        req::DONE,
+        req::WAITED,
+        req::CANCELLED,
+        req::BUFFER,
+        req::CALLBACK,
+    ] {
+        wr(c, request, field, 0);
+    }
+    wr(c, request, req::FILE, file);
+    wr(c, request, req::OFFSET, offset);
+    wr(c, request, req::LENGTH, length);
+    wr(c, request, req::CURSOR, buffer);
+    let op = call(
+        c,
+        FILESYS_READ,
+        &[file, offset, buffer, size, REQUEST_PRIORITY, request],
+    )?;
+    started(c, request, op, ASYNC_ON_READ_RANGE_CHUNK)
+}
+
+/// `AsyncFile_SetCallback(id, callback)`: set the completion callback of a live request; when the
+/// operation already finished, call it at once.
+pub fn async_file_set_callback(c: &mut Cpu, id: u64, callback: u64) -> Flow {
+    let request = call(c, ASYNC_LOCATE, &[id])?;
+    if request == 0 || rd(c, request, req::CALLBACK) != 0 {
+        return Ok(());
+    }
+    call(c, MUTEX_LOCK, &[sx(FILE_MUTEX)])?;
+    let op = rd(c, request, req::OP);
+    wr(c, request, req::CALLBACK, callback);
+    call(c, MUTEX_UNLOCK, &[sx(FILE_MUTEX)])?;
+    if op < 1 {
+        call(c, callback as u32, &[id])?;
+    }
+    Ok(())
+}
+
+/// `AsyncFile_GetResult(id, size_out, done_out)`: wait for the request, report and free it.
+/// 1 on success; -1 when it is unknown, cancelled or failed.
+pub fn async_file_get_result(
+    c: &mut Cpu,
+    id: u64,
+    size_out: u64,
+    done_out: u64,
+) -> Result<u64, Unwound> {
+    call(c, MUTEX_LOCK, &[sx(FILE_MUTEX)])?;
+    let mut cancelled = 0;
+    let request = call(c, ASYNC_LOCATE, &[id])?;
+    if request != 0 {
+        cancelled = rd(c, request, req::CANCELLED);
+        if cancelled == 0 {
+            wr(c, request, req::WAITED, 1);
+        }
+    }
+    call(c, MUTEX_UNLOCK, &[sx(FILE_MUTEX)])?;
+    if request == 0 || cancelled != 0 {
+        return Ok(u64::MAX);
+    }
+    while rd(c, request, req::OP) != 0 {
+        let op = rd(c, request, req::OP);
+        call(c, FILESYS_WAIT, &[op])?;
+    }
+    if rd(c, request, req::CANCELLED) != 0 {
+        if size_out != 0 {
+            c.sw(size_out as u32, 0);
+        }
+        if done_out != 0 {
+            c.sw(done_out as u32, 0);
+        }
+        call(c, ASYNC_FREE, &[request])?;
+        return Ok(u64::MAX);
+    }
+    if size_out != 0 {
+        let cursor = rd(c, request, req::CURSOR);
+        let done = rd(c, request, req::DONE);
+        c.sw(
+            size_out as u32,
+            sx((cursor as u32).wrapping_sub(done as u32)),
+        );
+    }
+    if done_out != 0 {
+        let done = rd(c, request, req::DONE);
+        c.sw(done_out as u32, done);
+    }
+    call(c, ASYNC_FREE, &[request])?;
+    Ok(1)
+}
+
+/// `AsyncFile_Cancel(id)`: mark the request cancelled; 1 when it was (or will be) released,
+/// -1 when it is unknown or already cancelled.
+pub fn async_file_cancel(c: &mut Cpu, id: u64) -> Result<u64, Unwound> {
+    call(c, MUTEX_LOCK, &[sx(FILE_MUTEX)])?;
+    let mut op = 0;
+    let mut cancelled = 0;
+    let mut waited = 0;
+    let request = call(c, ASYNC_LOCATE, &[id])?;
+    if request != 0 {
+        op = rd(c, request, req::OP);
+        cancelled = rd(c, request, req::CANCELLED);
+        waited = rd(c, request, req::WAITED);
+        if op != 0 || waited == 0 {
+            wr(c, request, req::CANCELLED, 1);
+        }
+    }
+    call(c, MUTEX_UNLOCK, &[sx(FILE_MUTEX)])?;
+    if request == 0 || cancelled != 0 {
+        return Ok(u64::MAX);
+    }
+    if rd(c, request, req::CANCELLED) == 0 {
+        return Ok(u64::MAX);
+    }
+    if op != 0 {
+        call(c, FILESYS_CANCEL, &[op])?;
+        return Ok(1);
+    }
+    if waited == 0 {
+        call(c, ASYNC_FREE, &[request])?;
+    }
+    Ok(1)
+}
+
+flow_adapter!(
+    async_file_pool_push_a,
+    async_file_pool_push,
+    list = 0,
+    item = 1
+);
+value_adapter!(async_file_pool_pop_a, async_file_pool_pop, list = 0);
+pub fn async_file_assign_serial_a(c: &mut Cpu) {
+    let request = abi::arg64(c, 0);
+    async_file_assign_serial(c, request);
+    abi::ret(c);
+}
+flow_adapter!(async_file_free_a, async_file_free, request = 0);
+flow_adapter!(async_file_finish_a, async_file_finish, request = 0);
+flow_adapter!(async_file_on_close_a, async_file_on_close, request = 2);
+flow_adapter!(
+    async_file_on_read_chunk_a,
+    async_file_on_read_chunk,
+    request = 2
+);
+flow_adapter!(async_file_on_size_a, async_file_on_size, request = 2);
+flow_adapter!(async_file_on_open_a, async_file_on_open, request = 2);
+flow_adapter!(
+    async_file_on_read_range_chunk_a,
+    async_file_on_read_range_chunk,
+    request = 2
+);
+flow_adapter!(async_file_init_a, async_file_init, count = 0, memtype = 1);
+value_adapter!(async_file_load_a, async_file_load, name = 0, hint = 1);
+value_adapter!(
+    async_file_load_into_a,
+    async_file_load_into,
+    name = 0,
+    buffer = 1,
+    size = 2
+);
+value_adapter!(
+    async_file_read_range_a,
+    async_file_read_range,
+    file = 0,
+    offset = 1,
+    buffer = 2,
+    length = 3
+);
+flow_adapter!(
+    async_file_set_callback_a,
+    async_file_set_callback,
+    id = 0,
+    callback = 1
+);
+value_adapter!(
+    async_file_get_result_a,
+    async_file_get_result,
+    id = 0,
+    size_out = 1,
+    done_out = 2
+);
+value_adapter!(async_file_cancel_a, async_file_cancel, id = 0);
+
+// ---------------------------------------------------------------------------------------------
+// cFEAsyncManager: five 0x11c-byte file entries, `this` is the first one.
+
+mod entry {
+    pub const DATA: u32 = 0x100;
+    pub const HANDLE: u32 = 0x104;
+    pub const PARAM: u32 = 0x108;
+    pub const SIZE: u32 = 0x10c;
+    pub const ID: u32 = 0x110;
+    pub const STATE: u32 = 0x114;
+    pub const EXPIRY: u32 = 0x118;
+    pub const STRIDE: u32 = 0x11c;
+    pub const COUNT: u32 = 5;
+}
+
+/// `this + slot * 0x11c` (32-bit arithmetic of the old `mult`/`addu`).
+fn entry_at(this: u64, slot: u64) -> u32 {
+    at(this, (slot as u32).wrapping_mul(entry::STRIDE))
+}
+
+/// The engine object at `gp - 0x854` (its table at +0x10d8 has the clock and the sound slots).
+const ENGINE_GP: i32 = -0x854;
+const ENGINE_TABLE: u32 = 0x10d8;
+const ENGINE_NOW: u32 = 0x390;
+const ENGINE_RELEASE: u32 = 0x190;
+const ENGINE_LOAD: u32 = 0x170;
+const PEAK_TABLE: u32 = 0x0044_1258;
+const NAME_FORMAT: u32 = 0x004a_19f8;
+const NAME_SUFFIX: u32 = 0x004a_1a00;
+const SESSION_FORMAT: u32 = 0x004a_1a08;
+const SESSION_PREFIX: u32 = 0x004a_1a10;
+const LOAD_TAG: u32 = 0x004a_1a18;
+const LOAD_BUFFER_NAME: u32 = 0x0046_1430;
+const LOAD_BUFFER_SIZE: u32 = 0x109a0;
+
+const SPRINTF: u32 = 0x0041_7828;
+const FREE: u32 = 0x0031_7e98;
+const NEW_BUFFER: u32 = 0x0031_7e30;
+const GET_BE: u32 = 0x0014_dc80;
+const BE_INTERFACE: u32 = 0x0014_dd58;
+const SESSION_NAME: u32 = 0x0015_4760;
+const GET_STATE: u32 = 0x001a_39c0;
+const SET_STATE: u32 = 0x001a_39d8;
+const LOAD_SLOT: u32 = 0x001a_3cd8;
+
+/// `cFEAsyncManager_RequestTexture(this, slot, param)`: name the entry, store the parameter and
+/// mark it requested.
+pub fn fe_async_manager_request_texture(c: &mut Cpu, this: u64, slot: u64, param: u64) -> Flow {
+    let entry = entry_at(this, slot);
+    let value = c.lw(global(c, -0x1700));
+    call(
+        c,
+        SPRINTF,
+        &[sx(entry), NAME_FORMAT as u64, value, NAME_SUFFIX as u64],
+    )?;
+    wr(c, sx(entry), entry::PARAM, param);
+    call(c, SET_STATE, &[this, slot, 1])?;
+    Ok(())
+}
+
+/// `cFEAsyncManager_RequestPeakMap(this, peak, slot, param)`.
+pub fn fe_async_manager_request_peak_map(
+    c: &mut Cpu,
+    this: u64,
+    peak: u64,
+    slot: u64,
+    param: u64,
+) -> Flow {
+    let entry = entry_at(this, slot);
+    let table = sx(((peak as u32) << 2).wrapping_add(PEAK_TABLE));
+    let name = c.lw(table as u32);
+    call(
+        c,
+        SPRINTF,
+        &[sx(entry), NAME_FORMAT as u64, name, NAME_SUFFIX as u64],
+    )?;
+    wr(c, sx(entry), entry::PARAM, param);
+    call(c, SET_STATE, &[this, slot, 1])?;
+    Ok(())
+}
+
+/// `cFEAsyncManager_RequestSessionTexture(this, session, slot, param)`: nothing for a negative
+/// session index.
+pub fn fe_async_manager_request_session_texture(
+    c: &mut Cpu,
+    this: u64,
+    session: u64,
+    slot: u64,
+    param: u64,
+) -> Flow {
+    if (session as i64) < 0 {
+        return Ok(());
+    }
+    // The first call still carries the incoming registers.
+    let be = call(c, GET_BE, &[this, session, slot, param])?;
+    let interface = call(c, BE_INTERFACE, &[be, 0xa])?;
+    let name = call(c, SESSION_NAME, &[interface, session])?;
+    let entry = entry_at(this, slot);
+    call(
+        c,
+        SPRINTF,
+        &[
+            sx(entry),
+            SESSION_FORMAT as u64,
+            SESSION_PREFIX as u64,
+            name,
+            NAME_SUFFIX as u64,
+        ],
+    )?;
+    wr(c, sx(entry), entry::PARAM, param);
+    call(c, SET_STATE, &[this, slot, 1])?;
+    Ok(())
+}
+
+/// `cFEAsyncManager_Cancel(this, slot)`: drop a queued or running request, or schedule the
+/// expiry of a finished one.
+pub fn fe_async_manager_cancel(c: &mut Cpu, this: u64, slot: u64) -> Flow {
+    if call(c, GET_STATE, &[this, slot])? == 1 {
+        call(c, SET_STATE, &[this, slot, 0])?;
+        return Ok(());
+    }
+    if call(c, GET_STATE, &[this, slot])? == 2 {
+        let entry = entry_at(this, slot);
+        let handle = c.lw(entry.wrapping_add(entry::HANDLE));
+        call(c, ASYNC_RELEASE, &[handle, 0, 0])?;
+        let data = rd(c, sx(entry), entry::DATA);
+        if data != 0 {
+            call(c, FREE, &[data])?;
+        }
+        wr(c, sx(entry), entry::DATA, 0);
+        call(c, SET_STATE, &[this, slot, 0])?;
+        return Ok(());
+    }
+    if call(c, GET_STATE, &[this, slot])? == 3 {
+        let engine = c.lw(global(c, ENGINE_GP));
+        let now = vcall(c, engine, ENGINE_TABLE, ENGINE_NOW, &[])?;
+        let entry = entry_at(this, slot);
+        wr(
+            c,
+            sx(entry),
+            entry::EXPIRY,
+            sx((now as u32).wrapping_add(0xe)),
+        );
+        call(c, SET_STATE, &[this, slot, 0])?;
+    }
+    Ok(())
+}
+
+/// `cFEAsyncManager_GetState(this, slot)`.
+pub fn fe_async_manager_get_state(c: &mut Cpu, this: u64, slot: u64) -> u64 {
+    c.lw(entry_at(this, slot).wrapping_add(entry::STATE))
+}
+
+/// `cFEAsyncManager_SetState(this, slot, state)`.
+pub fn fe_async_manager_set_state(c: &mut Cpu, this: u64, slot: u64, state: u64) {
+    c.sw(entry_at(this, slot).wrapping_add(entry::STATE), state);
+}
+
+/// The entry is past its expiry time: with the engine's clock at `gp - 0x854`.
+fn expired(c: &mut Cpu, entry: u32) -> Result<bool, Unwound> {
+    let engine = c.lw(global(c, ENGINE_GP));
+    let now = vcall(c, engine, ENGINE_TABLE, ENGINE_NOW, &[])?;
+    let expiry = c.lw(entry.wrapping_add(entry::EXPIRY));
+    Ok((expiry as i64) < (now as i64))
+}
+
+/// `cFEAsyncManager_Update(this)`: per entry, expire idle data, start due loads and collect
+/// finished ones.
+pub fn fe_async_manager_update(c: &mut Cpu, this: u64) -> Flow {
+    for index in 0..entry::COUNT {
+        let slot = index as u64;
+        let entry = at(this, index * entry::STRIDE);
+        let idle =
+            call(c, GET_STATE, &[this, slot])? == 0 || call(c, GET_STATE, &[this, slot])? == 1;
+        if idle && expired(c, entry)? && c.lw(entry.wrapping_add(entry::DATA)) != 0 {
+            let engine = c.lw(global(c, ENGINE_GP));
+            let id = c.lw(entry.wrapping_add(entry::ID));
+            vcall(c, engine, ENGINE_TABLE, ENGINE_RELEASE, &[id])?;
+            let data = c.lw(entry.wrapping_add(entry::DATA));
+            if data != 0 {
+                call(c, FREE, &[data])?;
+            }
+            c.sw(entry.wrapping_add(entry::DATA), 0);
+            c.sw(entry.wrapping_add(entry::EXPIRY), 0);
+            c.sw(entry.wrapping_add(entry::ID), u64::MAX);
+        }
+        if call(c, GET_STATE, &[this, slot])? == 1 && expired(c, entry)? {
+            call(c, LOAD_SLOT, &[this, slot])?;
+        }
+        if call(c, GET_STATE, &[this, slot])? == 2 {
+            let handle = c.lw(entry.wrapping_add(entry::HANDLE));
+            if call(c, ASYNC_IS_DONE, &[handle])? == 1 {
+                call(c, SET_STATE, &[this, slot, 3])?;
+                let handle = c.lw(entry.wrapping_add(entry::HANDLE));
+                call(c, ASYNC_RELEASE, &[handle, 0, 0])?;
+                let engine = c.lw(global(c, ENGINE_GP));
+                let data = c.lw(entry.wrapping_add(entry::DATA));
+                let (receiver, target) = vslot(c, engine, ENGINE_TABLE, ENGINE_LOAD);
+                let name = c.lw(at(data, 0x14));
+                let id = call(
+                    c,
+                    target,
+                    &[
+                        receiver,
+                        sx(at(data, 0).wrapping_add(name as u32)),
+                        LOAD_TAG as u64,
+                        0,
+                        0,
+                        u64::MAX,
+                    ],
+                )?;
+                c.sw(entry.wrapping_add(entry::ID), id);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `cFEAsyncManager_FindFreeSlot(this)`: the first idle entry, or -1.
+pub fn fe_async_manager_find_free_slot(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
+    for slot in 0..entry::COUNT as u64 {
+        if call(c, GET_STATE, &[this, slot])? == 0 {
+            return Ok(slot);
+        }
+    }
+    Ok(u64::MAX)
+}
+
+/// `cFEAsyncManager_FreeAll(this)`: release every entry's data and reset its id and expiry.
+pub fn fe_async_manager_free_all(c: &mut Cpu, this: u64) -> Flow {
+    for index in 0..entry::COUNT {
+        let entry = at(this, index * entry::STRIDE);
+        if c.lw(entry.wrapping_add(entry::DATA)) == 0 {
+            continue;
+        }
+        let engine = c.lw(global(c, ENGINE_GP));
+        let id = c.lw(entry.wrapping_add(entry::ID));
+        vcall(c, engine, ENGINE_TABLE, ENGINE_RELEASE, &[id])?;
+        let data = c.lw(entry.wrapping_add(entry::DATA));
+        if data != 0 {
+            call(c, FREE, &[data])?;
+        }
+        c.sw(entry.wrapping_add(entry::DATA), 0);
+        c.sw(entry.wrapping_add(entry::EXPIRY), 0);
+        c.sw(entry.wrapping_add(entry::ID), u64::MAX);
+    }
+    Ok(())
+}
+
+/// `cFEAsyncManager_LoadSlot(this, slot)` (`LoadDataFile`): allocate the 0x109a0-byte buffer and
+/// start the (asynchronous or immediate) read.
+pub fn fe_async_manager_load_slot(c: &mut Cpu, this: u64, slot: u64) -> Flow {
+    let entry = entry_at(this, slot);
+    c.sw(entry.wrapping_add(entry::SIZE), LOAD_BUFFER_SIZE as u64);
+    let buffer = call(
+        c,
+        NEW_BUFFER,
+        &[
+            LOAD_BUFFER_SIZE as u64,
+            LOAD_BUFFER_NAME as u64,
+            0x2500_0000,
+            0,
+        ],
+    )?;
+    c.sw(entry.wrapping_add(entry::DATA), buffer);
+    call(c, SET_STATE, &[this, slot, 2])?;
+    if c.lw(entry.wrapping_add(entry::PARAM)) != 0 {
+        call(c, SET_STATE, &[this, slot, 2])?;
+        let data = c.lw(entry.wrapping_add(entry::DATA));
+        let size = c.lw(entry.wrapping_add(entry::SIZE));
+        let handle = call(c, ASYNC_LOAD_INTO, &[sx(entry), data, size])?;
+        c.sw(entry.wrapping_add(entry::HANDLE), handle);
+    } else {
+        let data = c.lw(entry.wrapping_add(entry::DATA));
+        let size = c.lw(entry.wrapping_add(entry::SIZE));
+        call(c, ASYNC_LOAD_SYNC, &[sx(entry), data, size])?;
+        call(c, SET_STATE, &[this, slot, 3])?;
+    }
+    Ok(())
+}
+
+flow_adapter!(
+    fe_async_manager_request_texture_a,
+    fe_async_manager_request_texture,
+    this = 0,
+    slot = 1,
+    param = 2
+);
+flow_adapter!(
+    fe_async_manager_request_peak_map_a,
+    fe_async_manager_request_peak_map,
+    this = 0,
+    peak = 1,
+    slot = 2,
+    param = 3
+);
+flow_adapter!(
+    fe_async_manager_request_session_texture_a,
+    fe_async_manager_request_session_texture,
+    this = 0,
+    session = 1,
+    slot = 2,
+    param = 3
+);
+flow_adapter!(
+    fe_async_manager_cancel_a,
+    fe_async_manager_cancel,
+    this = 0,
+    slot = 1
+);
+pub fn fe_async_manager_get_state_a(c: &mut Cpu) {
+    let (this, slot) = (abi::arg64(c, 0), abi::arg64(c, 1));
+    c.g[V0][0] = fe_async_manager_get_state(c, this, slot);
+    abi::ret(c);
+}
+pub fn fe_async_manager_set_state_a(c: &mut Cpu) {
+    let (this, slot, state) = (abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2));
+    fe_async_manager_set_state(c, this, slot, state);
+    abi::ret(c);
+}
+flow_adapter!(fe_async_manager_update_a, fe_async_manager_update, this = 0);
+value_adapter!(
+    fe_async_manager_find_free_slot_a,
+    fe_async_manager_find_free_slot,
+    this = 0
+);
+flow_adapter!(
+    fe_async_manager_free_all_a,
+    fe_async_manager_free_all,
+    this = 0
+);
+flow_adapter!(
+    fe_async_manager_load_slot_a,
+    fe_async_manager_load_slot,
+    this = 0,
+    slot = 1
+);
+
+// ---------------------------------------------------------------------------------------------
+// cFEStateNetConfig.
+
+/// Fields of the state object (`this`).
+mod net {
+    pub const VTABLE: u32 = 0x08;
+    pub const KIND: u32 = 0x0c;
+    pub const ENGINE: u32 = 0x10;
+    pub const SCREEN: u32 = 0x40;
+    pub const F6A8: u32 = 0x6a8;
+    pub const LIST: u32 = 0x6d0;
+    pub const F6D4: u32 = 0x6d4;
+    pub const F6D8: u32 = 0x6d8;
+    pub const F6DC: u32 = 0x6dc;
+    pub const RETRIES: u32 = 0x6e0;
+    pub const F6E4: u32 = 0x6e4;
+    pub const F6E8: u32 = 0x6e8;
+    pub const F6EC: u32 = 0x6ec;
+    pub const F6F4: u32 = 0x6f4;
+    pub const F6F8: u32 = 0x6f8;
+    pub const F6FC: u32 = 0x6fc;
+    pub const F700: u32 = 0x700;
+    pub const BUFFER_704: u32 = 0x704;
+    pub const STATE: u32 = 0x708;
+    pub const ERROR: u32 = 0x70c;
+    pub const BUFFER_710: u32 = 0x710;
+    pub const BUFFER_714: u32 = 0x714;
+    pub const BUFFER_718: u32 = 0x718;
+    pub const TEXT: u32 = 0x71c;
+}
+
+/// The network connection object (`D_004A1B78`) and the card-scan toggle (`D_004A1B80`).
+const NET_CONN_GP: i32 = -0x1578;
+const NET_TOGGLE_GP: i32 = -0x1570;
+/// The string table owner (`D_004A28A8`) with the localisation object at +0x8c.
+const STRINGS_GP: i32 = -0x848;
+const POPUP_OWNER_GP: i32 = -0x204;
+const NET_SLOT_UPDATE: u32 = 0x18;
+const NET_SLOT_IDLE_QUERY: u32 = 0x58;
+const NET_SLOT_ACTION: u32 = 0x28;
+const NET_SLOT_V53: u32 = 0x1a8;
+const NET_SLOT_V55: u32 = 0x1b8;
+const NET_VTABLE: u32 = 0x0046_8b00;
+const NET_KIND: u32 = 0x31;
+
+const UI_STATE_CTOR: u32 = 0x001a_8500;
+const UI_STATE_DTOR: u32 = 0x001a_85d0;
+const UI_STATE_UPDATE: u32 = 0x001a_8770;
+const NET_INSTANCE: u32 = 0x002c_22c8;
+const NET_RELEASE: u32 = 0x002c_2300;
+const NET_START: u32 = 0x002c_67e8;
+const HASH: u32 = 0x0031_7670;
+const ADD_SCREEN: u32 = 0x0039_7cc0;
+const PLAY_FRAME: u32 = 0x0039_c870;
+const POPUP_BUILD: u32 = 0x001a_9c50;
+const POPUP_SHOW: u32 = 0x001a_9bc0;
+const POPUP_SET_HASH: u32 = 0x001c_57c0;
+const STRING_FORMAT: u32 = 0x002c_26d0;
+const NET_LIST_VISIBLE: u32 = 0x001b_5068;
+const NET_ERROR_POPUP: u32 = 0x001b_4888;
+const NET_LOAD_ERROR: u32 = 0x001b_4fa0;
+const NET_LOAD_LIST: u32 = 0x001b_4cd8;
+const NET_START_CARD_SCAN: u32 = 0x001b_5268;
+const NET_SCAN_NEXT_CARD: u32 = 0x001b_4470;
+const NET_CHECK_CARD: u32 = 0x001b_43a8;
+const NET_START_CONNECT: u32 = 0x001b_45e8;
+const NET_CHECKING_POPUP: u32 = 0x001b_47c0;
+const UI_STATE_SHUTDOWN: u32 = 0x0039_e4a0;
+const UI_STACK_POP: u32 = 0x0039_f698;
+const SCREEN_INIT_A: u32 = 0x0025_6c50;
+const CURRENT_ENGINE: u32 = 0x0028_b180;
+const ENGINE_ENTER: u32 = 0x0028_fc38;
+const ENGINE_LEAVE: u32 = 0x0028_fc58;
+const POPUP_MANAGER: u32 = 0x0025_91b8;
+const POPUP_MANAGER_SET: u32 = 0x0026_36a8;
+
+fn net_conn(c: &mut Cpu) -> u64 {
+    c.lw(global(c, NET_CONN_GP))
+}
+
+/// A parameterless virtual query of the network connection object.
+fn net_query(c: &mut Cpu, slot: u32) -> Result<u64, Unwound> {
+    let conn = net_conn(c);
+    vcall(c, conn, 0, slot, &[])
+}
+
+/// `cFEStateNetConfig_ctor(this, ui)`.
+pub fn net_config_ctor(c: &mut Cpu, this: u64, ui: u64) -> Result<u64, Unwound> {
+    call(c, UI_STATE_CTOR, &[this, ui, 0])?;
+    for field in [
+        net::LIST,
+        net::F6D4,
+        net::F6D8,
+        net::F6E4,
+        net::F6E8,
+        net::F6F4,
+        net::F6F8,
+        net::F6FC,
+        net::F700,
+        net::BUFFER_704,
+        net::STATE,
+        net::BUFFER_710,
+        net::BUFFER_714,
+        net::BUFFER_718,
+        net::F6A8,
+    ] {
+        wr(c, this, field, 0);
+    }
+    wr(c, this, net::VTABLE, sx(NET_VTABLE));
+    wr(c, this, net::KIND, NET_KIND as u64);
+    let conn = call(c, NET_INSTANCE, &[])?;
+    let table = rd(c, conn, 0);
+    c.sw(global(c, NET_CONN_GP), conn);
+    let delta = c.lh(at(table, 0x10));
+    let target = c.lw(at(table, 0x14)) as u32;
+    call(c, target, &[sx((conn as u32).wrapping_add(delta as u32))])?;
+    wr(c, this, net::RETRIES, u64::MAX);
+    Ok(this)
+}
+
+/// `cFEStateNetConfig_dtor(this, flags)`: free the buffers and the connection, run the base.
+pub fn net_config_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
+    wr(c, this, net::VTABLE, sx(NET_VTABLE));
+    for field in [
+        net::BUFFER_710,
+        net::BUFFER_714,
+        net::BUFFER_718,
+        net::BUFFER_704,
+    ] {
+        let buffer = rd(c, this, field);
+        if buffer != 0 {
+            call(c, FREE, &[buffer])?;
+            wr(c, this, field, 0);
+        }
+    }
+    let conn = net_conn(c);
+    if conn != 0 {
+        call(c, NET_RELEASE, &[conn])?;
+        c.sw(global(c, NET_CONN_GP), 0);
+    }
+    call(c, UI_STATE_DTOR, &[this, flags])?;
+    Ok(())
+}
+
+/// `cFEStateNetConfig_Init(this)`: add the screen and start the card scan.
+pub fn net_config_init(c: &mut Cpu, this: u64) -> Flow {
+    let engine = rd(c, this, net::ENGINE);
+    let hash = call(c, HASH, &[0x0046_3ed0])?;
+    let screen = call(c, ADD_SCREEN, &[engine, this, hash, 0])?;
+    wr(c, this, net::SCREEN, screen);
+    if screen != 0 {
+        call(c, PLAY_FRAME, &[screen, 0, 0])?;
+    }
+    if c.lw(global(c, POPUP_OWNER_GP)) != 0 {
+        call(c, SCREEN_INIT_A, &[])?;
+    }
+    call(c, NET_START_CARD_SCAN, &[this, 0])?;
+    let current = call(c, CURRENT_ENGINE, &[])?;
+    call(c, ENGINE_ENTER, &[current])?;
+    Ok(())
+}
+
+/// `cFEStateNetConfig_Shutdown(this)`. The old body calls the base shutdown first, so the
+/// incoming `a1..a3` reach it unchanged; they are forwarded whole (the base shutdown reaches
+/// virtual deletes of list nodes, which the argument audit cannot bound).
+pub fn net_config_shutdown(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> Flow {
+    call(c, UI_STATE_SHUTDOWN, &[this, a1, a2, a3])?;
+    let current = call(c, CURRENT_ENGINE, &[])?;
+    call(c, ENGINE_LEAVE, &[current])?;
+    Ok(())
+}
+
+/// `cFEStateNetConfig_SetState6(this)`.
+pub fn net_config_set_state6(c: &mut Cpu, this: u64) {
+    wr(c, this, net::STATE, 6);
+}
+
+/// The idle step of the connection state machine (state 0, also the tail of state 5): while the
+/// connection is quiet, run its action slot with the toggle.
+fn net_idle_step(c: &mut Cpu) -> Flow {
+    if net_query(c, NET_SLOT_IDLE_QUERY)? == 0 {
+        let conn = net_conn(c);
+        let toggle = c.lw(global(c, NET_TOGGLE_GP));
+        vcall(c, conn, 0, NET_SLOT_ACTION, &[toggle])?;
+    }
+    Ok(())
+}
+
+/// State 2 and 7: start the connection once it is quiet, then advance to `next`.
+fn net_start_step(c: &mut Cpu, this: u64, next: u64) -> Flow {
+    if net_query(c, NET_SLOT_IDLE_QUERY)? == 0 {
+        let conn = net_conn(c);
+        let toggle = c.lw(global(c, NET_TOGGLE_GP));
+        call(c, NET_START, &[conn, toggle])?;
+        wr(c, this, net::STATE, next);
+    }
+    Ok(())
+}
+
+/// `cFEStateNetConfig_Update(this)`: the connection state machine.
+pub fn net_config_update(c: &mut Cpu, this: u64) -> Flow {
+    let conn = net_conn(c);
+    if conn != 0 {
+        vcall(c, conn, 0, NET_SLOT_UPDATE, &[])?;
+    }
+    let state = rd(c, this, net::STATE);
+    if state < 9 {
+        match state {
+            0 => net_idle_step(c)?,
+            1 => wr(c, this, net::STATE, 2),
+            2 => net_start_step(c, this, 3)?,
+            3 => {
+                if net_query(c, NET_SLOT_IDLE_QUERY)? == 0 {
+                    call(c, NET_SCAN_NEXT_CARD, &[this])?;
+                }
+            }
+            4 => {
+                call(c, NET_CHECK_CARD, &[this])?;
+            }
+            5 => {
+                let retries = rd(c, this, net::RETRIES);
+                wr(c, this, net::RETRIES, sx((retries as u32).wrapping_sub(1)));
+                if (retries as i64) >= 0 {
+                    net_idle_step(c)?;
+                } else {
+                    if net_query(c, NET_SLOT_V53)? == 0 {
+                        call(c, NET_LIST_VISIBLE, &[this, u64::MAX])?;
+                        let toggle = c.lw(global(c, NET_TOGGLE_GP));
+                        call(c, NET_ERROR_POPUP, &[this, 0x842, 0x18, toggle])?;
+                    } else {
+                        let engine = rd(c, this, net::ENGINE);
+                        call(c, UI_STACK_POP, &[sx((engine as u32).wrapping_add(0x18))])?;
+                    }
+                    wr(c, this, net::STATE, 0);
+                }
+            }
+            6 => wr(c, this, net::STATE, 7),
+            7 => net_start_step(c, this, 8)?,
+            _ => {
+                if net_query(c, NET_SLOT_IDLE_QUERY)? == 0 {
+                    call(c, NET_START_CONNECT, &[this])?;
+                }
+            }
+        }
+    }
+    call(c, UI_STATE_UPDATE, &[this])?;
+    Ok(())
+}
+
+/// The error popup the scan states show: reset the state, hide the list, show `(code, kind)`.
+fn net_scan_error(c: &mut Cpu, this: u64, code: u64, kind: u64, arg: u64) -> Flow {
+    call(c, NET_LIST_VISIBLE, &[this, u64::MAX])?;
+    call(c, NET_ERROR_POPUP, &[this, code, kind, arg])?;
+    Ok(())
+}
+
+/// `cFEStateNetConfig_CheckCard(this)`.
+pub fn net_config_check_card(c: &mut Cpu, this: u64) -> Flow {
+    let present = net_query(c, NET_SLOT_V53)?;
+    let ready = net_query(c, NET_SLOT_V55)?;
+    if ready == 0 {
+        wr(c, this, net::STATE, 0);
+        return net_scan_error(c, this, 0x840, 0x14, u64::MAX);
+    }
+    if present != 0 {
+        call(c, NET_LOAD_LIST, &[this])?;
+        return Ok(());
+    }
+    wr(c, this, net::STATE, 0);
+    net_scan_error(c, this, 0x840, 2, u64::MAX)
+}
+
+/// The scan toggle's next value: `(k + 1) % 2` with C remainder semantics.
+fn next_toggle(toggle: u64) -> u64 {
+    sx(((toggle as i32).wrapping_add(1) % 2) as u32)
+}
+
+/// `cFEStateNetConfig_ScanNextCard(this)`.
+pub fn net_config_scan_next_card(c: &mut Cpu, this: u64) -> Flow {
+    if net_query(c, NET_SLOT_V53)? == 0 {
+        let toggle = c.lw(global(c, NET_TOGGLE_GP));
+        if toggle == 0 {
+            c.sw(global(c, NET_TOGGLE_GP), 1);
+            call(c, NET_CHECKING_POPUP, &[this, 2])?;
+            wr(c, this, net::STATE, 2);
+            return Ok(());
+        }
+        let error = rd(c, this, net::ERROR);
+        wr(c, this, net::STATE, 0);
+        if error != 1 {
+            c.sw(global(c, NET_TOGGLE_GP), next_toggle(toggle));
+            call(c, NET_LOAD_ERROR, &[this, error])?;
+            return Ok(());
+        }
+        return net_scan_error(c, this, 0x840, 2, u64::MAX);
+    }
+    if net_query(c, NET_SLOT_V55)? != 0 {
+        wr(c, this, net::STATE, 4);
+        return Ok(());
+    }
+    let toggle = c.lw(global(c, NET_TOGGLE_GP));
+    if toggle == 0 {
+        wr(c, this, net::ERROR, (-200i64) as u64);
+        c.sw(global(c, NET_TOGGLE_GP), 1);
+        call(c, NET_CHECKING_POPUP, &[this, 2])?;
+        wr(c, this, net::STATE, 2);
+        return Ok(());
+    }
+    let error = rd(c, this, net::ERROR);
+    wr(c, this, net::STATE, 0);
+    if error != 1 {
+        c.sw(global(c, NET_TOGGLE_GP), next_toggle(toggle));
+        call(c, NET_LOAD_ERROR, &[this, error])?;
+    } else {
+        call(c, NET_ERROR_POPUP, &[this, 0x841, 0x14, 1])?;
+    }
+    call(c, NET_LIST_VISIBLE, &[this, u64::MAX])?;
+    Ok(())
+}
+
+/// The localised string `name` of the string owner at `gp - 0x848` (`owner[0x8c]`, slot 4 of
+/// its table at +4). The table and the adjustment are read before the hash call, the target
+/// after it, as in the old body.
+fn localised(c: &mut Cpu, name: u32) -> Result<u64, Unwound> {
+    let owner = c.lw(global(c, STRINGS_GP));
+    let strings = rd(c, owner, 0x8c);
+    let table = rd(c, strings, 4) as u32;
+    let delta = c.lh(table.wrapping_add(0x20));
+    let receiver = sx((strings as u32).wrapping_add(delta as u32));
+    let hash = call(c, HASH, &[name as u64])?;
+    let target = c.lw(table.wrapping_add(0x24)) as u32;
+    call(c, target, &[receiver, hash])
+}
+
+/// `cFEStateNetConfig_StartConnect(this)`: confirm popup, or the failure popup when the
+/// connection is not quiet.
+pub fn net_config_start_connect(c: &mut Cpu, this: u64) -> Flow {
+    if net_query(c, NET_SLOT_V53)? == 0 {
+        wr(c, this, net::STATE, 0);
+        call(c, NET_LIST_VISIBLE, &[this, u64::MAX])?;
+        let text = sx(at(this, net::TEXT));
+        let popup = call(c, POPUP_BUILD, &[this])?;
+        // The owner and its string slot are read again for the second string, as the old body
+        // did, after the first one's hash and lookup calls.
+        let first = localised(c, 0x0046_3f08)?;
+        let second = localised(c, 0x0046_3f20)?;
+        let toggle = c.lw(global(c, NET_TOGGLE_GP));
+        call(
+            c,
+            STRING_FORMAT,
+            &[text, second, sx((toggle as u32).wrapping_add(1)), first],
+        )?;
+        wr(c, popup, 0xc4, text);
+        wr(c, popup, 0xbc, 1);
+        wr(c, popup, 0xc0, 1);
+        let hash = call(c, HASH, &[0x0045_f7e0])?;
+        call(c, POPUP_SET_HASH, &[sx(at(popup, 0xbc)), 0, hash])?;
+        wr(c, popup, 0x164, 0);
+        wr(c, popup, 0x150, 0x843);
+        call(c, POPUP_SHOW, &[this, popup])?;
+    } else {
+        let popup = call(c, POPUP_BUILD, &[this])?;
+        wr(c, popup, 0xbc, 1);
+        let hash = call(c, HASH, &[0x0046_3f38])?;
+        wr(c, popup, 0xc0, 3);
+        wr(c, popup, 0x150, 0x80e);
+        wr(c, popup, 0xc4, hash);
+        let hash = call(c, HASH, &[0x0046_2c88])?;
+        call(c, POPUP_SET_HASH, &[sx(at(popup, 0xbc)), 0, hash])?;
+        call(c, POPUP_SHOW, &[this, popup])?;
+        let manager = call(c, POPUP_MANAGER, &[])?;
+        let list = rd(c, this, net::LIST);
+        call(c, POPUP_MANAGER_SET, &[manager, list])?;
+        wr(c, this, net::STATE, 0);
+    }
+    Ok(())
+}
+
+value_adapter!(net_config_ctor_a, net_config_ctor, this = 0, ui = 1);
+flow_adapter!(net_config_dtor_a, net_config_dtor, this = 0, flags = 1);
+flow_adapter!(net_config_init_a, net_config_init, this = 0);
+flow_adapter!(
+    net_config_shutdown_a,
+    net_config_shutdown,
+    this = 0,
+    a1 = 1,
+    a2 = 2,
+    a3 = 3
+);
+pub fn net_config_set_state6_a(c: &mut Cpu) {
+    let this = abi::arg64(c, 0);
+    net_config_set_state6(c, this);
+    abi::ret(c);
+}
+flow_adapter!(net_config_update_a, net_config_update, this = 0);
+flow_adapter!(net_config_check_card_a, net_config_check_card, this = 0);
+flow_adapter!(
+    net_config_scan_next_card_a,
+    net_config_scan_next_card,
+    this = 0
+);
+flow_adapter!(
+    net_config_start_connect_a,
+    net_config_start_connect,
+    this = 0
+);
+
+const BASE_POPUP_EVENT: u32 = 0x001a_97b8;
+const MENU_SET_SELECTED: u32 = 0x0039_b960;
+const WIDGET_RESET: u32 = 0x0039_a670;
+const MENU_SET_COUNT: u32 = 0x001d_a528;
+const MENU_SET_TITLE: u32 = 0x001d_a530;
+const MENU_SET_ITEM: u32 = 0x001d_a510;
+const ALLOC: u32 = 0x0031_7d70;
+const POPUP_SESSION: u32 = 0x001b_6288;
+const POPUP_PUSH: u32 = 0x0039_f290;
+const SESSION_GP: i32 = 0x238;
+const SESSION_OWNER_GP: i32 = -0xc8;
+const SESSION_CREATE: u32 = 0x0026_0f80;
+const SESSION_BUSY: u32 = 0x0026_1460;
+const SESSION_CLOSE: u32 = 0x0026_13c8;
+const SESSION_RELEASE: u32 = 0x0026_1408;
+const OWNER_RESET: u32 = 0x0025_b800;
+const POPUP_LOCK: u32 = 0x0026_36f0;
+const WIDGET_SET_STATIC: u32 = 0x40;
+const WIDGET_SET_VISIBLE: u32 = 0x48;
+const WIDGET_SET_ENABLED: u32 = 0x30;
+const WIDGET_SET_COLOUR: u32 = 0x58;
+const WIDGET_ACTIVATE: u32 = 0xc0;
+const COLOUR_ERROR: u64 = 0x004c_66c8;
+
+/// A virtual call on a widget (its table pointer is at +8).
+fn widget_call(c: &mut Cpu, widget: u64, slot: u32, argument: u64) -> Result<u64, Unwound> {
+    vcall(c, widget, 8, slot, &[argument])
+}
+
+/// `cFEStateNetConfig_OnPopupEventPassthrough(this, popup, kind)`: every kind goes to the base.
+pub fn net_config_on_popup_event_passthrough(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    call(c, BASE_POPUP_EVENT, &[this, popup, kind])
+}
+
+/// `cFEStateNetConfig_OnRetryPopupEvent(this, popup, kind)`: the retry choice restarts the scan.
+/// The incoming `a3` (the old body never touches it) reaches the checking-popup builder, whose
+/// message formatting the argument audit cannot bound, so it is forwarded whole.
+pub fn net_config_on_retry_popup_event(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+    a3: u64,
+) -> Result<u64, Unwound> {
+    if kind != 0xf {
+        return call(c, BASE_POPUP_EVENT, &[this, popup, kind]);
+    }
+    c.sw(global(c, NET_TOGGLE_GP), 0);
+    wr(c, this, net::ERROR, 1);
+    let result = call(c, NET_CHECKING_POPUP, &[this, 1, kind, a3])?;
+    wr(c, this, net::STATE, 1);
+    Ok(result)
+}
+
+/// `cFEStateNetConfig_HandleLoadError(this, error)`: the popup for a card/config load error,
+/// then back to the list.
+pub fn net_config_handle_load_error(c: &mut Cpu, this: u64, error: u64) -> Flow {
+    let code = error as i64;
+    if code == -15 {
+        call(c, NET_ERROR_POPUP, &[this, 0x841, 6, u64::MAX])?;
+    } else if code < -14 {
+        if code == -200 {
+            call(c, NET_ERROR_POPUP, &[this, 0x841, 0x14, 0])?;
+        } else if code >= -21 {
+            let toggle = c.lw(global(c, NET_TOGGLE_GP));
+            call(c, NET_ERROR_POPUP, &[this, 0x842, 0x18, toggle])?;
+        }
+    } else if code < 0 {
+        let toggle = c.lw(global(c, NET_TOGGLE_GP));
+        call(c, NET_ERROR_POPUP, &[this, 0x842, 0x18, toggle])?;
+    } else if code == 0 {
+        let engine = rd(c, this, net::ENGINE);
+        call(c, UI_STACK_POP, &[sx((engine as u32).wrapping_add(0x18))])?;
+    }
+    call(c, NET_LIST_VISIBLE, &[this, u64::MAX])?;
+    Ok(())
+}
+
+/// `cFEStateNetConfig_SetListVisible(this, mode)`: `mode <= 0` hides the list and shows the
+/// message line, anything else the opposite.
+pub fn net_config_set_list_visible(c: &mut Cpu, this: u64, mode: u64) -> Flow {
+    if (mode as i64) > 0 {
+        for (field, slot, argument) in [
+            (net::F6EC, WIDGET_SET_STATIC, 0),
+            (net::F6E8, WIDGET_SET_STATIC, 0),
+            (net::F6E4, WIDGET_SET_STATIC, 0),
+            (net::F6E8, WIDGET_SET_VISIBLE, 1),
+            (net::F6E4, WIDGET_SET_VISIBLE, 1),
+            (net::F6F8, WIDGET_SET_VISIBLE, 1),
+            (net::F6FC, WIDGET_SET_VISIBLE, 0),
+        ] {
+            let widget = rd(c, this, field);
+            widget_call(c, widget, slot, argument)?;
+        }
+        let menu = rd(c, this, net::F6F4);
+        call(c, MENU_SET_SELECTED, &[menu, 1])?;
+        return Ok(());
+    }
+    for field in [net::F6E4, net::F6E8] {
+        let widget = rd(c, this, field);
+        call(c, WIDGET_RESET, &[widget])?;
+    }
+    for (field, slot, argument) in [
+        (net::F6E8, WIDGET_SET_STATIC, 1),
+        (net::F6E4, WIDGET_SET_STATIC, 1),
+        (net::F6EC, WIDGET_SET_STATIC, 1),
+        (net::F6E8, WIDGET_SET_VISIBLE, 0),
+        (net::F6E4, WIDGET_SET_VISIBLE, 0),
+        (net::F6F8, WIDGET_SET_VISIBLE, 0),
+        (net::F6FC, WIDGET_SET_VISIBLE, 1),
+        (net::F6FC, WIDGET_SET_COLOUR, COLOUR_ERROR),
+    ] {
+        let widget = rd(c, this, field);
+        widget_call(c, widget, slot, argument)?;
+    }
+    let menu = rd(c, this, net::F6F4);
+    call(c, MENU_SET_SELECTED, &[menu, 0])?;
+    Ok(())
+}
+
+/// `cFEStateNetConfig_StartCardScan(this)`.
+pub fn net_config_start_card_scan(c: &mut Cpu, this: u64) -> Flow {
+    let menu = rd(c, this, net::F6F4);
+    call(c, MENU_SET_SELECTED, &[menu, 0])?;
+    c.sw(global(c, NET_TOGGLE_GP), 0);
+    let widget = rd(c, this, net::F6E4);
+    wr(c, this, net::ERROR, 1);
+    call(c, WIDGET_RESET, &[widget])?;
+    let widget = rd(c, this, net::F6E8);
+    call(c, WIDGET_RESET, &[widget])?;
+    call(c, NET_CHECKING_POPUP, &[this, 1])?;
+    wr(c, this, net::STATE, 1);
+    Ok(())
+}
+
+/// `cFEStateNetConfig_OnWidgetCreated(this, item)`: bind the screen's widgets by name hash.
+pub fn net_config_on_widget_created(c: &mut Cpu, this: u64, item: u64) -> Flow {
+    const NAMES: [u32; 10] = [
+        0x0046_3f98,
+        0x0046_1520,
+        0x0046_3fb0,
+        0x0046_3fc0,
+        0x0046_3f88,
+        0x0046_3fd8,
+        0x0046_3ff0,
+        0x0046_4000,
+        0x0046_4010,
+        0x0046_4020,
+    ];
+    for (index, name) in NAMES.into_iter().enumerate() {
+        let id = rd(c, item, 0x38);
+        let hash = call(c, HASH, &[name as u64])?;
+        if id != hash {
+            continue;
+        }
+        match index {
+            0 => {
+                wr(c, item, 0x18, 1);
+                widget_call(c, item, WIDGET_SET_VISIBLE, 1)?;
+                widget_call(c, item, WIDGET_SET_ENABLED, 1)?;
+            }
+            1 | 3 => {
+                wr(c, item, 0x18, u64::MAX);
+                widget_call(c, item, WIDGET_SET_VISIBLE, 1)?;
+                widget_call(c, item, WIDGET_SET_ENABLED, 0)?;
+            }
+            2 => {
+                wr(c, item, 0x18, u64::MAX);
+                widget_call(c, item, WIDGET_SET_VISIBLE, 0)?;
+                widget_call(c, item, WIDGET_SET_ENABLED, 0)?;
+            }
+            4 => {
+                wr(c, item, 0x18, 0x64);
+                wr(c, this, net::F6E8, item);
+                widget_call(c, item, WIDGET_ACTIVATE, 1)?;
+            }
+            5 => wr(c, this, net::F6F8, item),
+            6 => wr(c, this, net::F6FC, item),
+            7 => {
+                wr(c, item, 0x18, 0x65);
+                wr(c, this, net::F6E4, item);
+                widget_call(c, item, WIDGET_ACTIVATE, 1)?;
+            }
+            8 => {
+                wr(c, this, net::F6F4, item);
+                wr(c, item, 0x18, u64::MAX);
+                let flags = rd(c, item, 0x14);
+                wr(c, item, 0x14, flags | 0x80);
+            }
+            _ => wr(c, this, net::F6EC, item),
+        }
+        return Ok(());
+    }
+    Ok(())
+}
+
+/// `cFEStateNetConfig_v25(this, menu)`: the menu's five entries.
+pub fn net_config_menu_setup(c: &mut Cpu, menu: u64) -> Flow {
+    call(c, MENU_SET_COUNT, &[menu, 5])?;
+    let hash = call(c, HASH, &[0x0046_4030])?;
+    wr(c, menu, 0x54, hash);
+    let hash = call(c, HASH, &[0x0046_4048])?;
+    call(c, MENU_SET_TITLE, &[menu, 0, hash])?;
+    for (index, (name, value)) in [
+        (0x0045_fe60_u32, 3),
+        (0x0045_fe40, 4),
+        (0x0046_2c50, 0),
+        (0x0046_4068, 2),
+        (0x0046_14e8, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hash = call(c, HASH, &[name as u64])?;
+        call(c, MENU_SET_ITEM, &[menu, index as u64, hash, value])?;
+    }
+    Ok(())
+}
+
+/// Release the pending network session: create it when missing, close it when idle and reset
+/// the popup owner around it.
+fn session_cycle(c: &mut Cpu) -> Flow {
+    if c.lw(global(c, SESSION_GP)) == 0 {
+        call(c, SESSION_CREATE, &[])?;
+    }
+    let session = c.lw(global(c, SESSION_GP));
+    let busy = call(c, SESSION_BUSY, &[session])?;
+    let mut session = c.lw(global(c, SESSION_GP));
+    if busy == 0 {
+        let current = c.lw(global(c, SESSION_GP));
+        call(c, SESSION_CLOSE, &[current])?;
+        session = c.lw(global(c, SESSION_GP));
+    }
+    if session == 0 {
+        let owner = c.lw(global(c, SESSION_OWNER_GP));
+        call(c, OWNER_RESET, &[owner])?;
+    }
+    let session = c.lw(global(c, SESSION_GP));
+    call(c, SESSION_RELEASE, &[session])?;
+    let owner = c.lw(global(c, SESSION_OWNER_GP));
+    call(c, OWNER_RESET, &[owner])?;
+    Ok(())
+}
+
+/// `session_cycle`, then unlock the popup layer (the sequence shared by the popup-event handlers
+/// that end a connection attempt).
+fn net_close_session(c: &mut Cpu) -> Flow {
+    session_cycle(c)?;
+    let manager = call(c, POPUP_MANAGER, &[])?;
+    call(c, POPUP_LOCK, &[manager, 0])?;
+    Ok(())
+}
+
+/// `cFEStateNetConfig_OnConnectingPopupEvent(this, popup, kind)`: 15/20 end the connecting
+/// popup, 22 builds the failure popup.
+pub fn net_config_on_connecting_popup_event(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    if kind == 0xf || kind == 0x14 {
+        let widget = rd(c, this, net::F6EC);
+        wr(c, this, net::F6D8, 1);
+        widget_call(c, widget, WIDGET_SET_STATIC, 0)?;
+        net_close_session(c)?;
+        return call(c, BASE_POPUP_EVENT, &[this, popup, kind]);
+    }
+    if kind == 0x16 {
+        if rd(c, this, net::F6D8) != 0 {
+            wr(c, this, net::F6D8, 0);
+        } else {
+            let object = call(c, ALLOC, &[0x700, 0x0046_4080, 0, 0])?;
+            let engine = rd(c, this, net::ENGINE);
+            let view = call(c, POPUP_SESSION, &[object, engine, this])?;
+            wr(c, view, 0x18, 0x81a);
+            let screen = rd(c, this, net::SCREEN);
+            let list = rd(c, screen, 0xd0);
+            let stack = rd(c, list, 0x10);
+            call(
+                c,
+                POPUP_PUSH,
+                &[sx((stack as u32).wrapping_add(0x18)), view],
+            )?;
+            wr(c, this, net::F6D8, 0);
+        }
+        return call(c, BASE_POPUP_EVENT, &[this, popup, 0x16]);
+    }
+    call(c, BASE_POPUP_EVENT, &[this, popup, kind])
+}
+
+value_adapter!(
+    net_config_on_popup_event_passthrough_a,
+    net_config_on_popup_event_passthrough,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+value_adapter!(
+    net_config_on_retry_popup_event_a,
+    net_config_on_retry_popup_event,
+    this = 0,
+    popup = 1,
+    kind = 2,
+    a3 = 3
+);
+flow_adapter!(
+    net_config_handle_load_error_a,
+    net_config_handle_load_error,
+    this = 0,
+    error = 1
+);
+flow_adapter!(
+    net_config_set_list_visible_a,
+    net_config_set_list_visible,
+    this = 0,
+    mode = 1
+);
+flow_adapter!(
+    net_config_start_card_scan_a,
+    net_config_start_card_scan,
+    this = 0
+);
+flow_adapter!(
+    net_config_on_widget_created_a,
+    net_config_on_widget_created,
+    this = 0,
+    item = 1
+);
+flow_adapter!(net_config_menu_setup_a, net_config_menu_setup, menu = 1);
+value_adapter!(
+    net_config_on_connecting_popup_event_a,
+    net_config_on_connecting_popup_event,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+
+const SET_HASH_LIST: u32 = 0x001a_8a40;
+const STATE_STACK_CLEAR: u32 = 0x0039_f190;
+const POPUP_VIEW_AUTH: u32 = 0x001b_6ab8;
+const POPUP_VIEW_LOGIN: u32 = 0x001b_6ed0;
+const POPUP_VIEW_CREATE: u32 = 0x001b_ee30;
+const NEW_OBJECT: u32 = 0x0031_7e30;
+const USTR_LENGTH: u32 = 0x003d_bca0;
+const USTR_COPY: u32 = 0x003d_be20;
+const STRING_COPY: u32 = 0x002c_2508;
+const NET_ERROR_TEXT: u32 = 0x001a_af90;
+const BASE_WIDGET_COMMAND: u32 = 0x001a_8e40;
+const BASE_WIDGET_ACTION: u32 = 0x001a_8918;
+const SET_ONLINE_MODE: u32 = 0x001a_86e8;
+const MENU_SET_INDEX: u32 = 0x0039_a7a8;
+const PEAK_SCREEN: u32 = 0x0019_4a60;
+const NET_SET_STATE6: u32 = 0x001b_4198;
+const NET_CHILD_CLOSED: u32 = 0x001b_5cf8;
+const NET_CONNECTING: u32 = 0x001b_55b0;
+const NET_DISCONNECT: u32 = 0x001b_5740;
+const NET_AUTH: u32 = 0x001b_5830;
+const NET_LOGIN: u32 = 0x001b_5a58;
+const NET_RETRY: u32 = 0x001b_4c40;
+const NET_PASSTHROUGH: u32 = 0x001b_4c00;
+const NET_CREATE_CONFIG: u32 = 0x001b_5bd8;
+
+/// `cFEStateNetConfig_OnDisconnectPopupEvent(this, popup, kind)`.
+pub fn net_config_on_disconnect_popup_event(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    if kind == 0xf || kind == 0x14 {
+        net_close_session(c)?;
+        let widget = rd(c, this, net::F6EC);
+        widget_call(c, widget, WIDGET_SET_STATIC, 0)?;
+    }
+    call(c, BASE_POPUP_EVENT, &[this, popup, kind])
+}
+
+/// Show a created popup view: push it onto the engine's popup stack (`engine + 0x18`).
+fn push_popup_view(c: &mut Cpu, this: u64, view: u64, id: u64) -> Result<u64, Unwound> {
+    wr(c, view, 0x18, id);
+    let screen = rd(c, this, net::SCREEN);
+    let list = rd(c, screen, 0xd0);
+    let stack = rd(c, list, 0x10);
+    call(
+        c,
+        POPUP_PUSH,
+        &[sx((stack as u32).wrapping_add(0x18)), view],
+    )
+}
+
+/// `cFEStateNetConfig_OnAuthPopupEvent(this, popup, kind)`.
+pub fn net_config_on_auth_popup_event(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    match kind {
+        0xf => {
+            let result = call(c, BASE_POPUP_EVENT, &[this, popup, 0xf])?;
+            wr(c, this, net::F700, 0);
+            Ok(result)
+        }
+        0x10 => {
+            wr(c, this, net::F700, 1);
+            call(c, BASE_POPUP_EVENT, &[this, popup, 0x10])
+        }
+        0x14 => {
+            net_close_session(c)?;
+            let widget = rd(c, this, net::F6EC);
+            wr(c, this, net::F6D8, 1);
+            widget_call(c, widget, WIDGET_SET_STATIC, 0)?;
+            call(c, BASE_POPUP_EVENT, &[this, popup, 0x14])
+        }
+        0x16 => {
+            call(c, BASE_POPUP_EVENT, &[this, popup, 0x16])?;
+            let result;
+            if rd(c, this, net::F700) != 0 {
+                let object = call(c, ALLOC, &[0x6e8, 0x0046_4098, 0, 0])?;
+                let engine = rd(c, this, net::ENGINE);
+                let third = rd(c, this, net::BUFFER_714);
+                let fifth = rd(c, this, net::BUFFER_718);
+                let sixth = rd(c, this, net::BUFFER_710);
+                let view = call(
+                    c,
+                    POPUP_VIEW_AUTH,
+                    &[object, engine, this, third, fifth, sixth],
+                )?;
+                result = push_popup_view(c, this, view, 0x81b)?;
+                wr(c, this, net::F6D8, 0);
+            } else if rd(c, this, net::F6D8) != 0 {
+                // No call follows: the old body's v0 is the word it just loaded.
+                result = rd(c, this, net::F6D8);
+                wr(c, this, net::F6D8, 0);
+            } else {
+                let object = call(c, ALLOC, &[0xb10, 0x0046_2d10, 0, 0])?;
+                let engine = rd(c, this, net::ENGINE);
+                let view = call(c, POPUP_VIEW_LOGIN, &[object, engine, this, 0, 0, 0])?;
+                result = push_popup_view(c, this, view, 0x82c)?;
+                wr(c, this, net::F6D8, 0);
+            }
+            wr(c, this, net::F700, 0);
+            Ok(result)
+        }
+        _ => call(c, BASE_POPUP_EVENT, &[this, popup, kind]),
+    }
+}
+
+/// `cFEStateNetConfig_OnLoginPopupEvent(this, popup, kind)`.
+pub fn net_config_on_login_popup_event(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    let index = sx((kind as u32).wrapping_sub(0xf));
+    if index >= 8 {
+        return call(c, BASE_POPUP_EVENT, &[this, popup, kind]);
+    }
+    match index {
+        0 => {
+            call(c, BASE_POPUP_EVENT, &[this, popup, kind])?;
+            wr(c, this, net::F6DC, 1);
+            // The old body leaves the stored constant in v0, not the call's result.
+            Ok(1)
+        }
+        1 | 5 => {
+            call(c, BASE_POPUP_EVENT, &[this, popup, kind])?;
+            net_close_session(c)?;
+            let widget = rd(c, this, net::F6EC);
+            widget_call(c, widget, WIDGET_SET_STATIC, 0)
+        }
+        6 => {
+            wr(c, this, net::F6DC, 0);
+            call(c, BASE_POPUP_EVENT, &[this, popup, kind])
+        }
+        7 => {
+            if rd(c, this, net::F6DC) != 0 {
+                let object = call(c, ALLOC, &[0x6d4, 0x0046_1cd8, 0, 0])?;
+                let engine = rd(c, this, net::ENGINE);
+                let view = call(c, POPUP_VIEW_CREATE, &[object, engine])?;
+                call(c, SET_HASH_LIST, &[this, view])?;
+            }
+            call(c, BASE_POPUP_EVENT, &[this, popup, kind])
+        }
+        _ => call(c, BASE_POPUP_EVENT, &[this, popup, kind]),
+    }
+}
+
+/// `cFEStateNetConfig_OnInfoPopupClosed(this, popup, kind)`.
+pub fn net_config_on_info_popup_closed(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    if kind != 0x16 {
+        return call(c, BASE_POPUP_EVENT, &[this, popup, kind]);
+    }
+    call(c, BASE_POPUP_EVENT, &[this, popup, 0x16])?;
+    let widget = rd(c, this, net::F6EC);
+    widget_call(c, widget, WIDGET_SET_STATIC, 0)
+}
+
+/// `cFEStateNetConfig_OnChildEvent(this, popup, kind)`: route a popup's event by its id.
+pub fn net_config_on_child_event(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    let id = rd(c, popup, 0x18);
+    let index = sx((id as u32).wrapping_sub(0x80e));
+    let target = if index < 0x37 {
+        match 0x80e + index {
+            0x80e => NET_CONNECTING,
+            0x81a => NET_AUTH,
+            0x81b => NET_DISCONNECT,
+            0x81c => NET_CHILD_CLOSED,
+            0x82c => NET_LOGIN,
+            0x840..=0x842 => NET_RETRY,
+            0x843 => NET_PASSTHROUGH,
+            0x844 => NET_CREATE_CONFIG,
+            _ => BASE_POPUP_EVENT,
+        }
+    } else {
+        BASE_POPUP_EVENT
+    };
+    // The old body parks `this` in a3 (`daddu a3,a0,zero`, in the delay slot of the range check)
+    // before every handler call, so every handler sees a3 = this.
+    call(c, target, &[this, popup, kind, this])
+}
+
+/// `cFEStateNetConfig_v21`.
+pub fn net_config_v21() -> u64 {
+    0x101
+}
+
+/// `cFEStateNetConfig_onWidgetListBox(this, _, key)`: 0x101, or 0 for a navigation key when the
+/// list has at most one entry.
+pub fn net_config_on_widget_list_box(c: &mut Cpu, this: u64, key: u64) -> u64 {
+    if key < 2 {
+        let count = rd(c, this, net::F6D4);
+        if !(1 < count as i64) {
+            return 0;
+        }
+    }
+    0x101
+}
+
+/// `cFEStateNetConfig_GetErrorText(this, message)`: the localised text of a message's tag, or 0.
+pub fn net_config_get_error_text(c: &mut Cpu, message: u64) -> Result<u64, Unwound> {
+    let tag = rd(c, message, 8) as u32;
+    let name = match tag {
+        0x2d64_6966 => 0x0046_2688,
+        0x2d64_6576 => 0x0046_26a0,
+        0x2d63_6667 => 0x0046_26b8,
+        0x2d69_6e69 => 0x0046_26d0,
+        0x2d74_6f6e => 0x0046_26e8,
+        0x2d62_7379 => 0x0046_2700,
+        0x2d63_6f6e => 0x0046_2710,
+        0x2d3f_3f3f | 0x2d64_6e73 | 0x7469_6d65 => 0x0046_2728,
+        0x2d61_7468 => 0x0046_2740,
+        _ => return Ok(0),
+    };
+    let hash = call(c, HASH, &[name])?;
+    let owner = c.lw(global(c, STRINGS_GP));
+    let strings = rd(c, owner, 0x8c);
+    vcall(c, strings, 4, 0x20, &[hash])
+}
+
+/// `cFEStateNetConfig_v31(this, id, message)`: the widget-command handler; the 0x115/0x116
+/// commands show the info popup with the message's text.
+pub fn net_config_widget_command(
+    c: &mut Cpu,
+    this: u64,
+    id: u64,
+    message: u64,
+) -> Result<u64, Unwound> {
+    if id == 0x105 {
+        if rd(c, this, 0x1c) & 6 != 0 {
+            let engine = rd(c, this, net::ENGINE);
+            call(
+                c,
+                STATE_STACK_CLEAR,
+                &[sx((engine as u32).wrapping_add(0x18)), 1],
+            )?;
+        }
+        return Ok(0);
+    }
+    if (id as i64) < 261 || !((id as i64) < 279) || (id as i64) < 277 {
+        return call(c, BASE_WIDGET_COMMAND, &[this, id, message]);
+    }
+    let tag = rd(c, message, 8);
+    if tag == 0 {
+        return Ok(0);
+    }
+    let known = matches!(
+        tag as u32,
+        0x2d64_6576 | 0x2d61_7468 | 0x2d63_6667 | 0x2d69_6e69 | 0x2d64_6966 | 0x2d74_6f6e
+    );
+    let name = if known { 0x0046_41b0 } else { 0x0046_41d0 };
+    let fallback = localised(c, name)?;
+    let old = rd(c, this, net::BUFFER_704);
+    if old != 0 {
+        call(c, FREE, &[old])?;
+        wr(c, this, net::BUFFER_704, 0);
+    }
+    let text = call(c, NET_ERROR_TEXT, &[this, message])?;
+    if text != 0 {
+        let length = call(c, USTR_LENGTH, &[text])?;
+        let bytes = sx((length as u32).wrapping_add(1) << 1);
+        let buffer = call(c, NEW_OBJECT, &[bytes, 0x0046_0688, 0x100, 0])?;
+        wr(c, this, net::BUFFER_704, buffer);
+        call(c, USTR_COPY, &[buffer, text])?;
+    } else {
+        let length = call(c, USTR_LENGTH, &[fallback])?;
+        let bytes = sx((length as u32).wrapping_add(1) << 1);
+        let buffer = call(c, NEW_OBJECT, &[bytes, 0x0046_0688, 0x100, 0])?;
+        wr(c, this, net::BUFFER_704, buffer);
+        call(c, STRING_COPY, &[buffer, fallback])?;
+    }
+    let popup = call(c, POPUP_BUILD, &[this])?;
+    wr(c, popup, 0xbc, 1);
+    let hash = call(c, HASH, &[0x0046_1618])?;
+    call(c, POPUP_SET_HASH, &[sx(at(popup, 0xbc)), 0, hash])?;
+    let text = rd(c, this, net::BUFFER_704);
+    wr(c, popup, 0xc0, 1);
+    wr(c, popup, 0xc4, text);
+    wr(c, popup, 0x150, 0x81c);
+    call(c, POPUP_SHOW, &[this, popup])?;
+    Ok(0)
+}
+
+/// `cFEStateNetConfig_OnWidgetAction(this, widget, message)`.
+pub fn net_config_on_widget_action(
+    c: &mut Cpu,
+    this: u64,
+    widget: u64,
+    message: u64,
+) -> Result<Option<u64>, Unwound> {
+    if widget == 0 {
+        return Ok(None);
+    }
+    match message {
+        5 => {
+            let kind = rd(c, widget, 0x18);
+            if kind == 0 {
+                let target = rd(c, this, net::F6EC);
+                widget_call(c, target, WIDGET_SET_STATIC, 1)?;
+                return call(c, NET_SET_STATE6, &[this]).map(Some);
+            }
+            if kind == 1 {
+                let popup = call(c, POPUP_BUILD, &[this])?;
+                wr(c, popup, 0xbc, 2);
+                let list = sx(at(popup, 0xbc));
+                let hash = call(c, HASH, &[0x0045_dcc8])?;
+                call(c, POPUP_SET_HASH, &[list, 0, hash])?;
+                let hash = call(c, HASH, &[0x0045_fcd8])?;
+                call(c, POPUP_SET_HASH, &[list, 1, hash])?;
+                let hash = call(c, HASH, &[0x0046_41f0])?;
+                wr(c, popup, 0x150, 0x844);
+                wr(c, popup, 0x168, kind);
+                wr(c, popup, 0xc4, hash);
+                wr(c, popup, 0xc0, 3);
+                return call(c, POPUP_SHOW, &[this, popup]).map(Some);
+            }
+            // `li v0, 1` for the `kind == 1` compare is still in v0 when no case matches.
+            Ok(Some(1))
+        }
+        6 => {
+            call(c, SET_ONLINE_MODE, &[0])?;
+            let object = call(c, ALLOC, &[0x58, 0x0046_0ba8, 0, 0])?;
+            let engine = rd(c, this, net::ENGINE);
+            let view = call(c, PEAK_SCREEN, &[object, engine])?;
+            call(c, SET_HASH_LIST, &[this, view]).map(Some)
+        }
+        8 => call(c, NET_START_CARD_SCAN, &[this, 0]).map(Some),
+        9 => {
+            let id = rd(c, widget, 0x38);
+            let hash = call(c, HASH, &[0x0046_3f88])?;
+            if id != hash {
+                return Ok(Some(hash));
+            }
+            let value = c.lbu(at(widget, 0x319));
+            let list = rd(c, this, net::F6E4);
+            wr(c, this, net::LIST, value);
+            let index = c.lbu(at(this, net::LIST));
+            call(c, MENU_SET_INDEX, &[list, index]).map(Some)
+        }
+        _ => call(c, BASE_WIDGET_ACTION, &[this, widget, message]).map(Some),
+    }
+}
+
+value_adapter!(
+    net_config_on_disconnect_popup_event_a,
+    net_config_on_disconnect_popup_event,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+value_adapter!(
+    net_config_on_auth_popup_event_a,
+    net_config_on_auth_popup_event,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+value_adapter!(
+    net_config_on_login_popup_event_a,
+    net_config_on_login_popup_event,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+value_adapter!(
+    net_config_on_info_popup_closed_a,
+    net_config_on_info_popup_closed,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+value_adapter!(
+    net_config_on_child_event_a,
+    net_config_on_child_event,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+pub fn net_config_v21_a(c: &mut Cpu) {
+    c.g[V0][0] = net_config_v21();
+    abi::ret(c);
+}
+pub fn net_config_on_widget_list_box_a(c: &mut Cpu) {
+    let (this, key) = (abi::arg64(c, 0), abi::arg64(c, 2));
+    c.g[V0][0] = net_config_on_widget_list_box(c, this, key);
+    abi::ret(c);
+}
+value_adapter!(
+    net_config_get_error_text_a,
+    net_config_get_error_text,
+    message = 1
+);
+value_adapter!(
+    net_config_widget_command_a,
+    net_config_widget_command,
+    this = 0,
+    id = 1,
+    message = 2
+);
+option_adapter!(
+    net_config_on_widget_action_a,
+    net_config_on_widget_action,
+    this = 0,
+    widget = 1,
+    message = 2
+);
+
+// ---------------------------------------------------------------------------------------------
+// cFEStateCreateDuplicate.
+
+mod dup {
+    pub const VTABLE: u32 = 0x08;
+    pub const KIND: u32 = 0x0c;
+    pub const ENGINE: u32 = 0x10;
+    pub const SCREEN: u32 = 0x40;
+    pub const F69C: u32 = 0x69c;
+    pub const F6A0: u32 = 0x6a0;
+    pub const F6A8: u32 = 0x6a8;
+    pub const EXISTING: u32 = 0x6d0;
+    pub const F6D4: u32 = 0x6d4;
+    pub const STRINGS: u32 = 0x6d8;
+}
+
+const DUP_VTABLE: u32 = 0x0046_84a0;
+const DUP_KIND: u32 = 0x4f;
+const DUP_FILL_NAMES: u32 = 0x001b_c400;
+const DUP_SUBMIT_ACCOUNT: u32 = 0x001b_c290;
+const DUP_SUBMIT_NAME: u32 = 0x001b_c300;
+const DUP_ON_SAVE_ANSWER: u32 = 0x001b_c818;
+const DUP_ON_ERROR_POPUP: u32 = 0x001b_c728;
+const DUP_ON_CREATED_POPUP: u32 = 0x001b_c990;
+const UI_STATE_INIT: u32 = 0x001a_8768;
+const STRING_ASSIGN: u32 = 0x0031_8448;
+const STRING_SET: u32 = 0x0031_84e8;
+const STRLEN: u32 = 0x0041_6810;
+const ACCOUNT_OWNER_GP: i32 = -0xc8;
+const ACCOUNT_SUBMIT: u32 = 0x0025_d1b8;
+const ACCOUNT_SET: u32 = 0x0025_b9c8;
+const ACCOUNT_SHOW_NAMES: u32 = 0x0025_c610;
+const ACCOUNT_CLEAR: u32 = 0x0026_0f10;
+const DUP_MENU_LIST: u32 = 0x001a_d130;
+const POPUP_MESSAGE: u32 = 0x001a_9150;
+const POPUP_BUTTON: u32 = 0x001c_e3c8;
+const POPUP_TEXT_PTR: u32 = 0x004a_1408;
+
+/// `cFEStateCreateDuplicate_ctor(this, ui, existing)`.
+pub fn dup_ctor(c: &mut Cpu, this: u64, ui: u64, existing: u64) -> Result<u64, Unwound> {
+    call(c, UI_STATE_CTOR, &[this, ui, 0])?;
+    wr(c, this, dup::EXISTING, existing);
+    wr(c, this, dup::VTABLE, sx(DUP_VTABLE));
+    wr(c, this, dup::KIND, DUP_KIND as u64);
+    wr(c, this, dup::F6A8, 0);
+    Ok(this)
+}
+
+/// `cFEStateCreateDuplicate_Init(this)`.
+pub fn dup_init(c: &mut Cpu, this: u64) -> Flow {
+    let owner = c.lw(global(c, ACCOUNT_OWNER_GP));
+    let strings = sx((owner as u32).wrapping_add(0x260));
+    let engine = rd(c, this, dup::ENGINE);
+    wr(c, this, dup::STRINGS, strings);
+    let hash = call(c, HASH, &[0x0046_4c50])?;
+    let screen = call(c, ADD_SCREEN, &[engine, this, hash, 0])?;
+    wr(c, this, dup::SCREEN, screen);
+    if screen != 0 {
+        call(c, PLAY_FRAME, &[screen, 0, 0])?;
+    }
+    call(c, DUP_FILL_NAMES, &[this])?;
+    call(c, UI_STATE_INIT, &[this])?;
+    Ok(())
+}
+
+/// `cFEStateCreateDuplicate_Update(this)`: a plain tail call of the base update, so the incoming
+/// `a1..a3` reach it unchanged and are forwarded whole.
+pub fn dup_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> Flow {
+    call(c, UI_STATE_UPDATE, &[this, a1, a2, a3])?;
+    Ok(())
+}
+
+/// One menu entry: `hash(name)` as the title of entry `index` with `value`.
+fn menu_item(c: &mut Cpu, menu: u64, index: u64, name: u32, value: u64) -> Flow {
+    let hash = call(c, HASH, &[name as u64])?;
+    call(c, MENU_SET_ITEM, &[menu, index, hash, value])?;
+    Ok(())
+}
+
+/// `cFEStateCreateDuplicate_v25(this, menu)`.
+pub fn dup_menu_setup(c: &mut Cpu, this: u64, menu: u64) -> Flow {
+    call(c, MENU_SET_COUNT, &[menu, 3])?;
+    let (title, heading) = if rd(c, this, dup::EXISTING) == 0 {
+        (0x0046_4d30, 0x0046_4d50)
+    } else {
+        (0x0046_4ce8, 0x0046_4d08)
+    };
+    let hash = call(c, HASH, &[title])?;
+    wr(c, menu, 0x54, hash);
+    let hash = call(c, HASH, &[heading])?;
+    call(c, MENU_SET_TITLE, &[menu, 0, hash])?;
+    menu_item(c, menu, 0, 0x0045_fe60, 3)?;
+    menu_item(c, menu, 1, 0x0046_2c50, 0)?;
+    menu_item(c, menu, 2, 0x0046_14e8, 1)?;
+    Ok(())
+}
+
+/// `cFEStateCreateDuplicate_SubmitAccount(this)`.
+pub fn dup_submit_account(c: &mut Cpu, this: u64) -> Flow {
+    let popup = call(c, POPUP_BUILD, &[this])?;
+    wr(c, popup, 0xbc, 0);
+    let hash = call(c, HASH, &[0x0046_4a38])?;
+    wr(c, popup, 0x164, 0);
+    wr(c, popup, 0xc4, hash);
+    wr(c, popup, 0xc0, 3);
+    wr(c, popup, 0x150, 0x820);
+    call(c, POPUP_SHOW, &[this, popup])?;
+    let owner = c.lw(global(c, ACCOUNT_OWNER_GP));
+    call(
+        c,
+        ACCOUNT_SET,
+        &[owner, sx((owner as u32).wrapping_add(0x260))],
+    )?;
+    Ok(())
+}
+
+/// `cFEStateCreateDuplicate_SubmitPersonaName(this, name)`: a name shorter than three characters
+/// is refused with a popup.
+pub fn dup_submit_persona_name(c: &mut Cpu, this: u64, name: u64) -> Flow {
+    let length = call(c, STRLEN, &[name])?;
+    if (length as i64) < 3 {
+        let popup = call(c, POPUP_BUILD, &[this])?;
+        wr(c, popup, 0xbc, 1);
+        let hash = call(c, HASH, &[0x0046_15f8])?;
+        wr(c, popup, 0xc0, 3);
+        wr(c, popup, 0xc4, hash);
+        let hash = call(c, HASH, &[0x0046_1618])?;
+        call(c, POPUP_SET_HASH, &[sx(at(popup, 0xbc)), 0, hash])?;
+        wr(c, popup, 0x150, 0x814);
+        call(c, POPUP_SHOW, &[this, popup])?;
+    } else {
+        let popup = call(c, POPUP_BUILD, &[this])?;
+        wr(c, popup, 0xbc, 0);
+        let hash = call(c, HASH, &[0x0046_2de0])?;
+        wr(c, popup, 0x164, 0);
+        wr(c, popup, 0xc4, hash);
+        wr(c, popup, 0xc0, 3);
+        wr(c, popup, 0x150, 0x815);
+        call(c, POPUP_SHOW, &[this, popup])?;
+        let owner = c.lw(global(c, ACCOUNT_OWNER_GP));
+        call(c, ACCOUNT_SUBMIT, &[owner, name])?;
+    }
+    Ok(())
+}
+
+/// A message popup: `(this, 0, hash(name), text, 0, -1, width)`, then two buttons of the dialog
+/// object it created at `+0x69c`.
+fn dup_message(c: &mut Cpu, this: u64, name: u32, width: u64) -> Flow {
+    let hash = call(c, HASH, &[name as u64])?;
+    call(
+        c,
+        POPUP_MESSAGE,
+        &[this, 0, hash, POPUP_TEXT_PTR as u64, 0, u64::MAX, width],
+    )?;
+    let dialog = rd(c, this, dup::F69C);
+    wr(c, dialog, 0x58, 1);
+    let dialog = rd(c, this, dup::F69C);
+    call(c, POPUP_BUTTON, &[dialog, 0x4b, 1, 2])?;
+    let dialog = rd(c, this, dup::F69C);
+    call(c, POPUP_BUTTON, &[dialog, 0x35, 0, 2])?;
+    Ok(())
+}
+
+/// Build and push the `0xb10`-byte login-style popup view (no extra arguments) with `id`.
+fn push_login_view(c: &mut Cpu, this: u64, id: u64) -> Result<u64, Unwound> {
+    let object = call(c, ALLOC, &[0xb10, 0x0046_2d10, 0, 0])?;
+    let engine = rd(c, this, dup::ENGINE);
+    let view = call(c, POPUP_VIEW_LOGIN, &[object, engine, this, 0, 0, 0])?;
+    push_popup_view(c, this, view, id)
+}
+
+/// `cFEStateCreateDuplicate_OnWidgetAction(this, widget, message)`.
+pub fn dup_on_widget_action(c: &mut Cpu, this: u64, widget: u64, message: u64) -> Flow {
+    match message {
+        5 => {
+            let id = rd(c, widget, 0x18);
+            if id == 4 {
+                if rd(c, this, dup::EXISTING) != 0 {
+                    dup_message(c, this, 0x0046_4cc8, 0x10)?;
+                } else {
+                    dup_message(c, this, 0x0046_4c78, 0xc)?;
+                }
+            } else if rd(c, this, dup::EXISTING) != 0 {
+                let strings = rd(c, this, dup::STRINGS);
+                let entry =
+                    sx((strings as u32).wrapping_add(((id as u32) << 2).wrapping_add(0x14)));
+                call(c, STRING_ASSIGN, &[strings, entry])?;
+                call(c, DUP_SUBMIT_ACCOUNT, &[this])?;
+            } else {
+                let strings = rd(c, this, dup::STRINGS);
+                let name = c.lw(((id as u32) << 2)
+                    .wrapping_add(strings as u32)
+                    .wrapping_add(0x14));
+                call(c, DUP_SUBMIT_NAME, &[this, name])?;
+            }
+        }
+        6 => {
+            if rd(c, this, dup::EXISTING) == 0 {
+                let object = call(c, ALLOC, &[0x6d8, 0x0046_2d68, 0, 0])?;
+                let engine = rd(c, this, dup::ENGINE);
+                let view = call(c, DUP_MENU_LIST, &[object, engine])?;
+                call(c, SET_HASH_LIST, &[this, view])?;
+            } else {
+                session_cycle(c)?;
+                push_login_view(c, this, 0x832)?;
+            }
+        }
+        0xd => {
+            if rd(c, this, dup::EXISTING) == 0 {
+                let dialog = rd(c, this, dup::F69C);
+                call(
+                    c,
+                    DUP_SUBMIT_NAME,
+                    &[this, sx((dialog as u32).wrapping_add(0x74))],
+                )?;
+            } else {
+                let dialog = rd(c, this, dup::F69C);
+                let strings = rd(c, this, dup::STRINGS);
+                call(
+                    c,
+                    STRING_SET,
+                    &[strings, sx((dialog as u32).wrapping_add(0x74))],
+                )?;
+                call(c, DUP_SUBMIT_ACCOUNT, &[this])?;
+            }
+        }
+        _ => {
+            call(c, BASE_WIDGET_ACTION, &[this, widget, message])?;
+        }
+    }
+    Ok(())
+}
+
+/// `cFEStateCreateDuplicate_v31(this, id, message)`: widget commands.
+pub fn dup_widget_command(c: &mut Cpu, this: u64, id: u64, message: u64) -> Result<u64, Unwound> {
+    match id {
+        0xcb => {
+            let popup = call(c, POPUP_BUILD, &[this])?;
+            wr(c, popup, 0xbc, 2);
+            let list = sx(at(popup, 0xbc));
+            let hash = call(c, HASH, &[0x0046_4ad0])?;
+            wr(c, popup, 0xc0, 3);
+            wr(c, popup, 0xc4, hash);
+            let hash = call(c, HASH, &[0x0045_dcc8])?;
+            call(c, POPUP_SET_HASH, &[list, 0, hash])?;
+            let hash = call(c, HASH, &[0x0045_fcd8])?;
+            call(c, POPUP_SET_HASH, &[list, 1, hash])?;
+            wr(c, popup, 0x164, 0);
+            wr(c, popup, 0x150, 0x81f);
+            call(c, POPUP_SHOW, &[this, popup])?;
+            Ok(u64::MAX)
+        }
+        0xd4 | 0xd6 => {
+            if id == 0xd4 {
+                let owner = c.lw(global(c, ACCOUNT_OWNER_GP));
+                call(c, ACCOUNT_CLEAR, &[owner])?;
+            }
+            let object = call(c, ALLOC, &[0x6d8, 0x0046_2d68, 0, 0])?;
+            let engine = rd(c, this, dup::ENGINE);
+            let view = call(c, DUP_MENU_LIST, &[object, engine])?;
+            call(c, SET_HASH_LIST, &[this, view])?;
+            Ok(u64::MAX)
+        }
+        0x102 => {
+            if rd(c, message, 8) == 0x6475_706c {
+                let current = rd(c, this, dup::F6A0);
+                if current != 0 {
+                    let kind = rd(c, current, 0x18);
+                    if kind == 0x820 || kind == 0x815 {
+                        let engine = rd(c, this, dup::ENGINE);
+                        call(
+                            c,
+                            STATE_STACK_CLEAR,
+                            &[sx((engine as u32).wrapping_add(0x18)), 1],
+                        )?;
+                    }
+                }
+                call(c, DUP_FILL_NAMES, &[this])?;
+            } else {
+                call(c, BASE_WIDGET_COMMAND, &[this, 0x102, message])?;
+            }
+            Ok(u64::MAX)
+        }
+        _ => call(c, BASE_WIDGET_COMMAND, &[this, id, message]),
+    }
+}
+
+/// `cFEStateCreateDuplicate_OnChildEvent(this, popup, kind)`.
+pub fn dup_on_child_event(c: &mut Cpu, this: u64, popup: u64, kind: u64) -> Result<u64, Unwound> {
+    let target = match rd(c, popup, 0x18) {
+        0x81f => DUP_ON_SAVE_ANSWER,
+        0x80e => DUP_ON_ERROR_POPUP,
+        0x82c => DUP_ON_CREATED_POPUP,
+        _ => BASE_POPUP_EVENT,
+    };
+    call(c, target, &[this, popup, kind])
+}
+
+/// `cFEStateCreateDuplicate_OnErrorPopupEvent(this, popup, kind)`.
+pub fn dup_on_error_popup_event(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    if kind == 0xf || kind == 0x14 {
+        call(c, BASE_POPUP_EVENT, &[this, popup, kind])?;
+        session_cycle(c)?;
+        return push_login_view(c, this, 0x832);
+    }
+    call(c, BASE_POPUP_EVENT, &[this, popup, kind])
+}
+
+/// The popup that reports the names the save answer carries (`owner + 0x48/0x4c`).
+fn show_saved_names(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
+    let popup = call(c, POPUP_BUILD, &[this])?;
+    wr(c, popup, 0xbc, 1);
+    let hash = call(c, HASH, &[0x0046_2c70])?;
+    wr(c, popup, 0xc0, 3);
+    wr(c, popup, 0xc4, hash);
+    let hash = call(c, HASH, &[0x0046_2c88])?;
+    call(c, POPUP_SET_HASH, &[sx(at(popup, 0xbc)), 0, hash])?;
+    wr(c, popup, 0x150, 0x80e);
+    call(c, POPUP_SHOW, &[this, popup])?;
+    for (offset, field) in [(0x48u32, 0u32), (0x4c, 4)] {
+        let strings = rd(c, this, dup::STRINGS);
+        let owner = c.lw(global(c, ACCOUNT_OWNER_GP));
+        let text = rd(c, strings, field);
+        call(
+            c,
+            STRING_SET,
+            &[sx((owner as u32).wrapping_add(offset)), text],
+        )?;
+    }
+    let owner = c.lw(global(c, ACCOUNT_OWNER_GP));
+    call(c, ACCOUNT_SHOW_NAMES, &[owner])
+}
+
+/// `cFEStateCreateDuplicate_OnSaveAccountAnswer(this, popup, kind)`.
+pub fn dup_on_save_account_answer(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    match kind {
+        0xf => {
+            call(c, BASE_POPUP_EVENT, &[this, popup, 0xf])?;
+            let object = call(c, ALLOC, &[0xb10, 0x0046_2d10, 0, 0])?;
+            let strings = rd(c, this, dup::STRINGS);
+            let engine = rd(c, this, dup::ENGINE);
+            let sixth = rd(c, strings, 4);
+            let fifth = rd(c, strings, 0);
+            let view = call(
+                c,
+                POPUP_VIEW_LOGIN,
+                &[object, engine, this, 1, fifth, sixth],
+            )?;
+            push_popup_view(c, this, view, 0x82c)
+        }
+        0x10 | 0x14 => {
+            call(c, BASE_POPUP_EVENT, &[this, popup, kind])?;
+            show_saved_names(c, this)
+        }
+        _ => call(c, BASE_POPUP_EVENT, &[this, popup, kind]),
+    }
+}
+
+/// `cFEStateCreateDuplicate_OnCreatedPopupEvent(this, popup, kind)`.
+pub fn dup_on_created_popup_event(
+    c: &mut Cpu,
+    this: u64,
+    popup: u64,
+    kind: u64,
+) -> Result<u64, Unwound> {
+    let index = sx((kind as u32).wrapping_sub(0xf));
+    if index < 8 {
+        match index {
+            0 | 1 | 5 => {
+                wr(c, this, dup::F6D4, 0);
+                return call(c, BASE_POPUP_EVENT, &[this, popup, kind]);
+            }
+            2 => {
+                wr(c, this, dup::F6D4, 1);
+                return call(c, BASE_POPUP_EVENT, &[this, popup, kind]);
+            }
+            7 => {
+                call(c, BASE_POPUP_EVENT, &[this, popup, kind])?;
+                let last;
+                if rd(c, this, dup::F6D4) != 0 {
+                    let built = call(c, POPUP_BUILD, &[this])?;
+                    wr(c, built, 0xbc, 2);
+                    let list = sx(at(built, 0xbc));
+                    let hash = call(c, HASH, &[0x0046_2d80])?;
+                    wr(c, built, 0xc0, 3);
+                    wr(c, built, 0xc4, hash);
+                    let hash = call(c, HASH, &[0x0045_dcc8])?;
+                    call(c, POPUP_SET_HASH, &[list, 0, hash])?;
+                    let hash = call(c, HASH, &[0x0045_fcd8])?;
+                    call(c, POPUP_SET_HASH, &[list, 1, hash])?;
+                    wr(c, built, 0x168, 0);
+                    wr(c, built, 0x164, 0);
+                    wr(c, built, 0x150, 0x81f);
+                    last = call(c, POPUP_SHOW, &[this, built])?;
+                } else {
+                    last = show_saved_names(c, this)?;
+                }
+                wr(c, this, dup::F6D4, 0);
+                return Ok(last);
+            }
+            _ => {}
+        }
+    }
+    call(c, BASE_POPUP_EVENT, &[this, popup, kind])
+}
+
+value_adapter!(dup_ctor_a, dup_ctor, this = 0, ui = 1, existing = 2);
+flow_adapter!(dup_init_a, dup_init, this = 0);
+flow_adapter!(dup_update_a, dup_update, this = 0, a1 = 1, a2 = 2, a3 = 3);
+flow_adapter!(dup_menu_setup_a, dup_menu_setup, this = 0, menu = 1);
+flow_adapter!(dup_submit_account_a, dup_submit_account, this = 0);
+flow_adapter!(
+    dup_submit_persona_name_a,
+    dup_submit_persona_name,
+    this = 0,
+    name = 1
+);
+flow_adapter!(
+    dup_on_widget_action_a,
+    dup_on_widget_action,
+    this = 0,
+    widget = 1,
+    message = 2
+);
+value_adapter!(
+    dup_widget_command_a,
+    dup_widget_command,
+    this = 0,
+    id = 1,
+    message = 2
+);
+value_adapter!(
+    dup_on_child_event_a,
+    dup_on_child_event,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+value_adapter!(
+    dup_on_error_popup_event_a,
+    dup_on_error_popup_event,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+value_adapter!(
+    dup_on_save_account_answer_a,
+    dup_on_save_account_answer,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+value_adapter!(
+    dup_on_created_popup_event_a,
+    dup_on_created_popup_event,
+    this = 0,
+    popup = 1,
+    kind = 2
+);
+
+/// The replacements of this unit are not installed yet: the orchestrator installs after the
+/// combined qualification (`CANDIDATES`).
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x001a_36e8, fe_async_manager_request_texture_a, "FEAsyncManager_RequestTexture"),
+    (0x001a_3768, fe_async_manager_request_peak_map_a, "FEAsyncManager_RequestPeakMap"),
+    (0x001a_37f8, fe_async_manager_request_session_texture_a, "FEAsyncManager_RequestSessionTexture"),
+    (0x001a_38c0, fe_async_manager_cancel_a, "FEAsyncManager_Cancel"),
+    (0x001a_39c0, fe_async_manager_get_state_a, "FEAsyncManager_GetState"),
+    (0x001a_39d8, fe_async_manager_set_state_a, "FEAsyncManager_SetState"),
+    (0x001a_39f0, fe_async_manager_update_a, "FEAsyncManager_Update"),
+    (0x001a_3bf0, fe_async_manager_find_free_slot_a, "FEAsyncManager_FindFreeSlot"),
+    (0x001a_3c50, fe_async_manager_free_all_a, "FEAsyncManager_FreeAll"),
+    (0x001a_3cd8, fe_async_manager_load_slot_a, "FEAsyncManager_LoadSlot"),
+    (0x001a_af90, net_config_get_error_text_a, "cFEStateNetConfig_GetErrorText"),
+    (0x001b_3f78, net_config_ctor_a, "cFEStateNetConfig_ctor"),
+    (0x001b_4018, net_config_dtor_a, "cFEStateNetConfig_dtor"),
+    (0x001b_4168, net_config_shutdown_a, "cFEStateNetConfig_Shutdown"),
+    (0x001b_4198, net_config_set_state6_a, "cFEStateNetConfig_SetState6"),
+    (0x001b_43a8, net_config_check_card_a, "cFEStateNetConfig_CheckCard"),
+    (0x001b_4470, net_config_scan_next_card_a, "cFEStateNetConfig_ScanNextCard"),
+    (0x001b_45e8, net_config_start_connect_a, "cFEStateNetConfig_StartConnect"),
+    (0x001b_4c00, net_config_on_popup_event_passthrough_a, "cFEStateNetConfig_OnPopupEventPassthrough"),
+    (0x001b_4c40, net_config_on_retry_popup_event_a, "cFEStateNetConfig_OnRetryPopupEvent"),
+    (0x001b_4fa0, net_config_handle_load_error_a, "cFEStateNetConfig_HandleLoadError"),
+    (0x001b_5068, net_config_set_list_visible_a, "cFEStateNetConfig_SetListVisible"),
+    (0x001b_5268, net_config_start_card_scan_a, "cFEStateNetConfig_StartCardScan"),
+    (0x001b_52c8, net_config_on_widget_created_a, "cFEStateNetConfig_OnWidgetCreated"),
+    (0x001b_54b8, net_config_menu_setup_a, "cFEStateNetConfig_v25"),
+    (0x001b_55b0, net_config_on_connecting_popup_event_a, "cFEStateNetConfig_OnConnectingPopupEvent"),
+    (0x001b_5740, net_config_on_disconnect_popup_event_a, "cFEStateNetConfig_OnDisconnectPopupEvent"),
+    (0x001b_5830, net_config_on_auth_popup_event_a, "cFEStateNetConfig_OnAuthPopupEvent"),
+    (0x001b_5cf8, net_config_on_info_popup_closed_a, "cFEStateNetConfig_OnInfoPopupClosed"),
+    (0x001b_5d58, net_config_on_child_event_a, "cFEStateNetConfig_OnChildEvent"),
+    (0x001b_5e28, net_config_widget_command_a, "cFEStateNetConfig_v31"),
+    (0x001b_6078, net_config_v21_a, "cFEStateNetConfig_v21"),
+    (0x001b_6080, net_config_on_widget_list_box_a, "cFEStateNetConfig_onWidgetListBox"),
+    (0x001b_bd08, dup_ctor_a, "cFEStateCreateDuplicate_ctor"),
+    (0x001b_bd60, dup_init_a, "cFEStateCreateDuplicate_Init"),
+    (0x001b_bde0, dup_update_a, "cFEStateCreateDuplicate_Update"),
+    (0x001b_c190, dup_menu_setup_a, "cFEStateCreateDuplicate_v25"),
+    (0x001b_c290, dup_submit_account_a, "cFEStateCreateDuplicate_SubmitAccount"),
+    (0x001b_c300, dup_submit_persona_name_a, "cFEStateCreateDuplicate_SubmitPersonaName"),
+    (0x001b_c6a0, dup_on_child_event_a, "cFEStateCreateDuplicate_OnChildEvent"),
+    (0x001b_c728, dup_on_error_popup_event_a, "cFEStateCreateDuplicate_OnErrorPopupEvent"),
+    (0x001b_c818, dup_on_save_account_answer_a, "cFEStateCreateDuplicate_OnSaveAccountAnswer"),
+    (0x001b_c990, dup_on_created_popup_event_a, "cFEStateCreateDuplicate_OnCreatedPopupEvent"),
+    (0x003d_ee70, async_file_pool_push_a, "AsyncFile_PoolPush"),
+    (0x003d_eed8, async_file_pool_pop_a, "AsyncFile_PoolPop"),
+    (0x003d_ef40, async_file_assign_serial_a, "AsyncFile_AssignSerial"),
+    (0x003d_efc0, async_file_free_a, "AsyncFile_Free"),
+    (0x003d_f028, async_file_finish_a, "AsyncFile_Finish"),
+    (0x003d_f0b8, async_file_on_close_a, "AsyncFile_OnClose"),
+    (0x003d_f0f0, async_file_on_read_chunk_a, "AsyncFile_OnReadChunk"),
+    (0x003d_f1e0, async_file_on_size_a, "AsyncFile_OnSize"),
+    (0x003d_f2c0, async_file_on_open_a, "AsyncFile_OnOpen"),
+    (0x003d_f3c0, async_file_on_read_range_chunk_a, "AsyncFile_OnReadRangeChunk"),
+    (0x003d_f488, async_file_init_a, "AsyncFile_Init"),
+    (0x003d_f690, async_file_load_a, "AsyncFile_Load"),
+    (0x003d_f748, async_file_load_into_a, "AsyncFile_LoadInto"),
+    (0x003d_f808, async_file_read_range_a, "AsyncFile_ReadRange"),
+    (0x003d_f8e8, async_file_set_callback_a, "AsyncFile_SetCallback"),
+    (0x003d_f9d8, async_file_get_result_a, "AsyncFile_GetResult"),
+    (0x003d_faf0, async_file_cancel_a, "AsyncFile_Cancel"),
+];
+
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
+    (
+        0x001a_36e8,
+        fe_async_manager_request_texture_a,
+        "FEAsyncManager_RequestTexture",
+    ),
+    (
+        0x001a_3768,
+        fe_async_manager_request_peak_map_a,
+        "FEAsyncManager_RequestPeakMap",
+    ),
+    (
+        0x001a_37f8,
+        fe_async_manager_request_session_texture_a,
+        "FEAsyncManager_RequestSessionTexture",
+    ),
+    (
+        0x001a_38c0,
+        fe_async_manager_cancel_a,
+        "FEAsyncManager_Cancel",
+    ),
+    (
+        0x001a_39c0,
+        fe_async_manager_get_state_a,
+        "FEAsyncManager_GetState",
+    ),
+    (
+        0x001a_39d8,
+        fe_async_manager_set_state_a,
+        "FEAsyncManager_SetState",
+    ),
+    (
+        0x001a_39f0,
+        fe_async_manager_update_a,
+        "FEAsyncManager_Update",
+    ),
+    (
+        0x001a_3bf0,
+        fe_async_manager_find_free_slot_a,
+        "FEAsyncManager_FindFreeSlot",
+    ),
+    (
+        0x001a_3c50,
+        fe_async_manager_free_all_a,
+        "FEAsyncManager_FreeAll",
+    ),
+    (
+        0x001a_3cd8,
+        fe_async_manager_load_slot_a,
+        "FEAsyncManager_LoadSlot",
+    ),
+    (
+        0x001a_af90,
+        net_config_get_error_text_a,
+        "cFEStateNetConfig_GetErrorText",
+    ),
+    (0x001b_3f78, net_config_ctor_a, "cFEStateNetConfig_ctor"),
+    (0x001b_4018, net_config_dtor_a, "cFEStateNetConfig_dtor"),
+    (0x001b_40d0, net_config_init_a, "cFEStateNetConfig_Init"),
+    (
+        0x001b_4168,
+        net_config_shutdown_a,
+        "cFEStateNetConfig_Shutdown",
+    ),
+    (
+        0x001b_4198,
+        net_config_set_state6_a,
+        "cFEStateNetConfig_SetState6",
+    ),
+    (0x001b_41a8, net_config_update_a, "cFEStateNetConfig_Update"),
+    (
+        0x001b_43a8,
+        net_config_check_card_a,
+        "cFEStateNetConfig_CheckCard",
+    ),
+    (
+        0x001b_4470,
+        net_config_scan_next_card_a,
+        "cFEStateNetConfig_ScanNextCard",
+    ),
+    (
+        0x001b_45e8,
+        net_config_start_connect_a,
+        "cFEStateNetConfig_StartConnect",
+    ),
+    (
+        0x001b_4c00,
+        net_config_on_popup_event_passthrough_a,
+        "cFEStateNetConfig_OnPopupEventPassthrough",
+    ),
+    (
+        0x001b_4c40,
+        net_config_on_retry_popup_event_a,
+        "cFEStateNetConfig_OnRetryPopupEvent",
+    ),
+    (
+        0x001b_4fa0,
+        net_config_handle_load_error_a,
+        "cFEStateNetConfig_HandleLoadError",
+    ),
+    (
+        0x001b_5068,
+        net_config_set_list_visible_a,
+        "cFEStateNetConfig_SetListVisible",
+    ),
+    (
+        0x001b_5268,
+        net_config_start_card_scan_a,
+        "cFEStateNetConfig_StartCardScan",
+    ),
+    (
+        0x001b_52c8,
+        net_config_on_widget_created_a,
+        "cFEStateNetConfig_OnWidgetCreated",
+    ),
+    (
+        0x001b_54b8,
+        net_config_menu_setup_a,
+        "cFEStateNetConfig_v25",
+    ),
+    (
+        0x001b_55b0,
+        net_config_on_connecting_popup_event_a,
+        "cFEStateNetConfig_OnConnectingPopupEvent",
+    ),
+    (
+        0x001b_5740,
+        net_config_on_disconnect_popup_event_a,
+        "cFEStateNetConfig_OnDisconnectPopupEvent",
+    ),
+    (
+        0x001b_5830,
+        net_config_on_auth_popup_event_a,
+        "cFEStateNetConfig_OnAuthPopupEvent",
+    ),
+    (
+        0x001b_5a58,
+        net_config_on_login_popup_event_a,
+        "cFEStateNetConfig_OnLoginPopupEvent",
+    ),
+    (
+        0x001b_5cf8,
+        net_config_on_info_popup_closed_a,
+        "cFEStateNetConfig_OnInfoPopupClosed",
+    ),
+    (
+        0x001b_5d58,
+        net_config_on_child_event_a,
+        "cFEStateNetConfig_OnChildEvent",
+    ),
+    (
+        0x001b_5e28,
+        net_config_widget_command_a,
+        "cFEStateNetConfig_v31",
+    ),
+    (0x001b_6078, net_config_v21_a, "cFEStateNetConfig_v21"),
+    (
+        0x001b_6080,
+        net_config_on_widget_list_box_a,
+        "cFEStateNetConfig_onWidgetListBox",
+    ),
+    (
+        0x001b_60a8,
+        net_config_on_widget_action_a,
+        "cFEStateNetConfig_OnWidgetAction",
+    ),
+    (0x001b_bd08, dup_ctor_a, "cFEStateCreateDuplicate_ctor"),
+    (0x001b_bd60, dup_init_a, "cFEStateCreateDuplicate_Init"),
+    (0x001b_bde0, dup_update_a, "cFEStateCreateDuplicate_Update"),
+    (
+        0x001b_bf18,
+        dup_on_widget_action_a,
+        "cFEStateCreateDuplicate_OnWidgetAction",
+    ),
+    (0x001b_c190, dup_menu_setup_a, "cFEStateCreateDuplicate_v25"),
+    (
+        0x001b_c290,
+        dup_submit_account_a,
+        "cFEStateCreateDuplicate_SubmitAccount",
+    ),
+    (
+        0x001b_c300,
+        dup_submit_persona_name_a,
+        "cFEStateCreateDuplicate_SubmitPersonaName",
+    ),
+    (
+        0x001b_c4f0,
+        dup_widget_command_a,
+        "cFEStateCreateDuplicate_v31",
+    ),
+    (
+        0x001b_c6a0,
+        dup_on_child_event_a,
+        "cFEStateCreateDuplicate_OnChildEvent",
+    ),
+    (
+        0x001b_c728,
+        dup_on_error_popup_event_a,
+        "cFEStateCreateDuplicate_OnErrorPopupEvent",
+    ),
+    (
+        0x001b_c818,
+        dup_on_save_account_answer_a,
+        "cFEStateCreateDuplicate_OnSaveAccountAnswer",
+    ),
+    (
+        0x001b_c990,
+        dup_on_created_popup_event_a,
+        "cFEStateCreateDuplicate_OnCreatedPopupEvent",
+    ),
+    (0x003d_ee70, async_file_pool_push_a, "AsyncFile_PoolPush"),
+    (0x003d_eed8, async_file_pool_pop_a, "AsyncFile_PoolPop"),
+    (
+        0x003d_ef40,
+        async_file_assign_serial_a,
+        "AsyncFile_AssignSerial",
+    ),
+    (0x003d_efc0, async_file_free_a, "AsyncFile_Free"),
+    (0x003d_f028, async_file_finish_a, "AsyncFile_Finish"),
+    (0x003d_f0b8, async_file_on_close_a, "AsyncFile_OnClose"),
+    (
+        0x003d_f0f0,
+        async_file_on_read_chunk_a,
+        "AsyncFile_OnReadChunk",
+    ),
+    (0x003d_f1e0, async_file_on_size_a, "AsyncFile_OnSize"),
+    (0x003d_f2c0, async_file_on_open_a, "AsyncFile_OnOpen"),
+    (
+        0x003d_f3c0,
+        async_file_on_read_range_chunk_a,
+        "AsyncFile_OnReadRangeChunk",
+    ),
+    (0x003d_f488, async_file_init_a, "AsyncFile_Init"),
+    (0x003d_f690, async_file_load_a, "AsyncFile_Load"),
+    (0x003d_f748, async_file_load_into_a, "AsyncFile_LoadInto"),
+    (0x003d_f808, async_file_read_range_a, "AsyncFile_ReadRange"),
+    (
+        0x003d_f8e8,
+        async_file_set_callback_a,
+        "AsyncFile_SetCallback",
+    ),
+    (0x003d_f9d8, async_file_get_result_a, "AsyncFile_GetResult"),
+    (0x003d_faf0, async_file_cancel_a, "AsyncFile_Cancel"),
+];
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod tests {
+    use super::*;
+    use crate::difftest::{self, fakes};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use std::ptr::addr_of_mut;
+
+    // Fixture map (this unit's assigned range 0x0108_0000..0x010c_0000, gate 0x0108_f000).
+    const BASE: u32 = 0x0108_0000;
+    const GATE: u32 = 0x0108_f000;
+    const MAGIC: u32 = 0x4e31_3503;
+    const CTRL: u32 = BASE + 0x1_0000;
+    const CALL_COUNT: u32 = CTRL;
+    const ENTRY_WORD: u32 = CTRL + 4;
+    const UNWIND_AT: u32 = CTRL + 8;
+    const RESULT: u32 = CTRL + 0x10;
+    const ANSWERS: u32 = CTRL + 0x100;
+    const JOURNAL: u32 = CTRL + 0x1000;
+    const LIST: u32 = BASE + 0x1_8000;
+    const NODE: u32 = BASE + 0x1_8100;
+    const NODE2: u32 = BASE + 0x1_8200;
+    const THIS: u32 = BASE + 0x2_0000;
+    const ITEM: u32 = BASE + 0x2_2000;
+    const MSG: u32 = BASE + 0x2_3000;
+    const SCRATCH: u32 = BASE + 0x2_4000;
+    const ENGINE: u32 = BASE + 0x2_8000;
+    const ENGINE_TABLE: u32 = BASE + 0x2_8400;
+    const CONN: u32 = BASE + 0x2_8800;
+    const CONN_TABLE: u32 = BASE + 0x2_8c00;
+    const STRINGS_OWNER: u32 = BASE + 0x2_9000;
+    const STRINGS_MANAGER: u32 = BASE + 0x2_9400;
+    const STRINGS_TABLE: u32 = BASE + 0x2_9800;
+    const WIDGETS: u32 = BASE + 0x2_a000;
+    const WIDGET_TABLE: u32 = BASE + 0x2_9c00;
+    const ACCOUNT: u32 = BASE + 0x2_b000;
+    const SESSION: u32 = BASE + 0x2_b400;
+    const POOL: u32 = BASE + 0x3_0000;
+    const MAX_CALLS: u32 = 240;
+
+    const KINDS: [u64; 14] = [
+        0xf,
+        0x10,
+        0x11,
+        0x14,
+        0x15,
+        0x16,
+        0x17,
+        0xe,
+        5,
+        6,
+        0x1_0000_0016,
+        0xffff_ffff_ffff_fff1,
+        0x13,
+        0x12,
+    ];
+    const IDS: [u64; 14] = [
+        0x80e,
+        0x81a,
+        0x81b,
+        0x81c,
+        0x82c,
+        0x840,
+        0x841,
+        0x842,
+        0x843,
+        0x844,
+        0x81f,
+        0x820,
+        0x7ff,
+        0xffff_ffff,
+    ];
+    const ERRORS: [u64; 16] = [
+        0,
+        1,
+        u64::MAX,
+        (-14i64) as u64,
+        (-15i64) as u64,
+        (-16i64) as u64,
+        (-21i64) as u64,
+        (-22i64) as u64,
+        (-199i64) as u64,
+        (-200i64) as u64,
+        (-201i64) as u64,
+        5,
+        0x1_0000_0000,
+        (-13i64) as u64,
+        (-2i64) as u64,
+        0xffff_ffff,
+    ];
+    const COMMANDS: [u64; 9] = [
+        0x105,
+        0x115,
+        0x116,
+        0x114,
+        0x117,
+        0x200,
+        u64::MAX,
+        0x105,
+        0x1_0000_0115,
+    ];
+    const TAGS: [u32; 14] = [
+        0,
+        0x2d64_6576,
+        0x2d61_7468,
+        0x2d63_6667,
+        0x2d69_6e69,
+        0x2d64_6966,
+        0x2d74_6f6e,
+        0x2d62_7379,
+        0x2d63_6f6e,
+        0x2d3f_3f3f,
+        0x2d64_6e73,
+        0x7469_6d65,
+        0x1234,
+        0x8000_0000,
+    ];
+    const WIDGET_NAMES: [u32; 12] = [
+        0x0046_3f98,
+        0x0046_1520,
+        0x0046_3fb0,
+        0x0046_3fc0,
+        0x0046_3f88,
+        0x0046_3fd8,
+        0x0046_3ff0,
+        0x0046_4000,
+        0x0046_4010,
+        0x0046_4020,
+        0,
+        0,
+    ];
+
+    macro_rules! gated_fakes {
+        ($(($fake:ident, $slot:path, $old:path, $address:expr)),* $(,)?) => {
+            $(
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                    }
+                    fake(c, $address);
+                }
+            )*
+
+            fn install_fakes() {
+                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+            }
+        };
+    }
+
+    gated_fakes!(
+        (
+            fake_0014dc80,
+            ssx3_ee::s01::OVERRIDE_0014DC80,
+            ssx3_ee::s01::f_0014dc80__generated,
+            0x0014_dc80
+        ),
+        (
+            fake_0014dd58,
+            ssx3_ee::s01::OVERRIDE_0014DD58,
+            ssx3_ee::s01::f_0014dd58__generated,
+            0x0014_dd58
+        ),
+        (
+            fake_00154760,
+            ssx3_ee::s01::OVERRIDE_00154760,
+            ssx3_ee::s01::f_00154760__generated,
+            0x0015_4760
+        ),
+        (
+            fake_00194a60,
+            ssx3_ee::s02::OVERRIDE_00194A60,
+            ssx3_ee::s02::f_00194a60__generated,
+            0x0019_4a60
+        ),
+        (
+            fake_001a39c0,
+            ssx3_ee::s03::OVERRIDE_001A39C0,
+            ssx3_ee::s03::f_001a39c0__generated,
+            0x001a_39c0
+        ),
+        (
+            fake_001a39d8,
+            ssx3_ee::s03::OVERRIDE_001A39D8,
+            ssx3_ee::s03::f_001a39d8__generated,
+            0x001a_39d8
+        ),
+        (
+            fake_001a3cd8,
+            ssx3_ee::s03::OVERRIDE_001A3CD8,
+            ssx3_ee::s03::f_001a3cd8__generated,
+            0x001a_3cd8
+        ),
+        (
+            fake_001a8500,
+            ssx3_ee::s03::OVERRIDE_001A8500,
+            ssx3_ee::s03::f_001a8500__generated,
+            0x001a_8500
+        ),
+        (
+            fake_001a85d0,
+            ssx3_ee::s03::OVERRIDE_001A85D0,
+            ssx3_ee::s03::f_001a85d0__generated,
+            0x001a_85d0
+        ),
+        (
+            fake_001a86e8,
+            ssx3_ee::s03::OVERRIDE_001A86E8,
+            ssx3_ee::s03::f_001a86e8__generated,
+            0x001a_86e8
+        ),
+        (
+            fake_001a8768,
+            ssx3_ee::s03::OVERRIDE_001A8768,
+            ssx3_ee::s03::f_001a8768__generated,
+            0x001a_8768
+        ),
+        (
+            fake_001a8770,
+            ssx3_ee::s03::OVERRIDE_001A8770,
+            ssx3_ee::s03::f_001a8770__generated,
+            0x001a_8770
+        ),
+        (
+            fake_001a8918,
+            ssx3_ee::s03::OVERRIDE_001A8918,
+            ssx3_ee::s03::f_001a8918__generated,
+            0x001a_8918
+        ),
+        (
+            fake_001a8a40,
+            ssx3_ee::s03::OVERRIDE_001A8A40,
+            ssx3_ee::s03::f_001a8a40__generated,
+            0x001a_8a40
+        ),
+        (
+            fake_001a8e40,
+            ssx3_ee::s03::OVERRIDE_001A8E40,
+            ssx3_ee::s03::f_001a8e40__generated,
+            0x001a_8e40
+        ),
+        (
+            fake_001a9150,
+            ssx3_ee::s03::OVERRIDE_001A9150,
+            ssx3_ee::s03::f_001a9150__generated,
+            0x001a_9150
+        ),
+        (
+            fake_001a97b8,
+            ssx3_ee::s03::OVERRIDE_001A97B8,
+            ssx3_ee::s03::f_001a97b8__generated,
+            0x001a_97b8
+        ),
+        (
+            fake_001a9bc0,
+            ssx3_ee::s03::OVERRIDE_001A9BC0,
+            ssx3_ee::s03::f_001a9bc0__generated,
+            0x001a_9bc0
+        ),
+        (
+            fake_001a9c50,
+            ssx3_ee::s03::OVERRIDE_001A9C50,
+            ssx3_ee::s03::f_001a9c50__generated,
+            0x001a_9c50
+        ),
+        (
+            fake_001aaf90,
+            ssx3_ee::s03::OVERRIDE_001AAF90,
+            ssx3_ee::s03::f_001aaf90__generated,
+            0x001a_af90
+        ),
+        (
+            fake_001ad130,
+            ssx3_ee::s03::OVERRIDE_001AD130,
+            ssx3_ee::s03::f_001ad130__generated,
+            0x001a_d130
+        ),
+        (
+            fake_001b4198,
+            ssx3_ee::s03::OVERRIDE_001B4198,
+            ssx3_ee::s03::f_001b4198__generated,
+            0x001b_4198
+        ),
+        (
+            fake_001b43a8,
+            ssx3_ee::s03::OVERRIDE_001B43A8,
+            ssx3_ee::s03::f_001b43a8__generated,
+            0x001b_43a8
+        ),
+        (
+            fake_001b4470,
+            ssx3_ee::s03::OVERRIDE_001B4470,
+            ssx3_ee::s03::f_001b4470__generated,
+            0x001b_4470
+        ),
+        (
+            fake_001b45e8,
+            ssx3_ee::s03::OVERRIDE_001B45E8,
+            ssx3_ee::s03::f_001b45e8__generated,
+            0x001b_45e8
+        ),
+        (
+            fake_001b47c0,
+            ssx3_ee::s03::OVERRIDE_001B47C0,
+            ssx3_ee::s03::f_001b47c0__generated,
+            0x001b_47c0
+        ),
+        (
+            fake_001b4888,
+            ssx3_ee::s03::OVERRIDE_001B4888,
+            ssx3_ee::s03::f_001b4888__generated,
+            0x001b_4888
+        ),
+        (
+            fake_001b4c00,
+            ssx3_ee::s03::OVERRIDE_001B4C00,
+            ssx3_ee::s03::f_001b4c00__generated,
+            0x001b_4c00
+        ),
+        (
+            fake_001b4c40,
+            ssx3_ee::s03::OVERRIDE_001B4C40,
+            ssx3_ee::s03::f_001b4c40__generated,
+            0x001b_4c40
+        ),
+        (
+            fake_001b4cd8,
+            ssx3_ee::s03::OVERRIDE_001B4CD8,
+            ssx3_ee::s03::f_001b4cd8__generated,
+            0x001b_4cd8
+        ),
+        (
+            fake_001b4fa0,
+            ssx3_ee::s03::OVERRIDE_001B4FA0,
+            ssx3_ee::s03::f_001b4fa0__generated,
+            0x001b_4fa0
+        ),
+        (
+            fake_001b5068,
+            ssx3_ee::s03::OVERRIDE_001B5068,
+            ssx3_ee::s03::f_001b5068__generated,
+            0x001b_5068
+        ),
+        (
+            fake_001b5268,
+            ssx3_ee::s03::OVERRIDE_001B5268,
+            ssx3_ee::s03::f_001b5268__generated,
+            0x001b_5268
+        ),
+        (
+            fake_001b55b0,
+            ssx3_ee::s03::OVERRIDE_001B55B0,
+            ssx3_ee::s03::f_001b55b0__generated,
+            0x001b_55b0
+        ),
+        (
+            fake_001b5740,
+            ssx3_ee::s03::OVERRIDE_001B5740,
+            ssx3_ee::s03::f_001b5740__generated,
+            0x001b_5740
+        ),
+        (
+            fake_001b5830,
+            ssx3_ee::s03::OVERRIDE_001B5830,
+            ssx3_ee::s03::f_001b5830__generated,
+            0x001b_5830
+        ),
+        (
+            fake_001b5a58,
+            ssx3_ee::s03::OVERRIDE_001B5A58,
+            ssx3_ee::s03::f_001b5a58__generated,
+            0x001b_5a58
+        ),
+        (
+            fake_001b5bd8,
+            ssx3_ee::s03::OVERRIDE_001B5BD8,
+            ssx3_ee::s03::f_001b5bd8__generated,
+            0x001b_5bd8
+        ),
+        (
+            fake_001b5cf8,
+            ssx3_ee::s03::OVERRIDE_001B5CF8,
+            ssx3_ee::s03::f_001b5cf8__generated,
+            0x001b_5cf8
+        ),
+        (
+            fake_001b6288,
+            ssx3_ee::s03::OVERRIDE_001B6288,
+            ssx3_ee::s03::f_001b6288__generated,
+            0x001b_6288
+        ),
+        (
+            fake_001b6ab8,
+            ssx3_ee::s03::OVERRIDE_001B6AB8,
+            ssx3_ee::s03::f_001b6ab8__generated,
+            0x001b_6ab8
+        ),
+        (
+            fake_001b6ed0,
+            ssx3_ee::s03::OVERRIDE_001B6ED0,
+            ssx3_ee::s03::f_001b6ed0__generated,
+            0x001b_6ed0
+        ),
+        (
+            fake_001bc290,
+            ssx3_ee::s03::OVERRIDE_001BC290,
+            ssx3_ee::s03::f_001bc290__generated,
+            0x001b_c290
+        ),
+        (
+            fake_001bc300,
+            ssx3_ee::s03::OVERRIDE_001BC300,
+            ssx3_ee::s03::f_001bc300__generated,
+            0x001b_c300
+        ),
+        (
+            fake_001bc400,
+            ssx3_ee::s03::OVERRIDE_001BC400,
+            ssx3_ee::s03::f_001bc400__generated,
+            0x001b_c400
+        ),
+        (
+            fake_001bc728,
+            ssx3_ee::s03::OVERRIDE_001BC728,
+            ssx3_ee::s03::f_001bc728__generated,
+            0x001b_c728
+        ),
+        (
+            fake_001bc818,
+            ssx3_ee::s03::OVERRIDE_001BC818,
+            ssx3_ee::s03::f_001bc818__generated,
+            0x001b_c818
+        ),
+        (
+            fake_001bc990,
+            ssx3_ee::s03::OVERRIDE_001BC990,
+            ssx3_ee::s03::f_001bc990__generated,
+            0x001b_c990
+        ),
+        (
+            fake_001bee30,
+            ssx3_ee::s03::OVERRIDE_001BEE30,
+            ssx3_ee::s03::f_001bee30__generated,
+            0x001b_ee30
+        ),
+        (
+            fake_001c57c0,
+            ssx3_ee::s03::OVERRIDE_001C57C0,
+            ssx3_ee::s03::f_001c57c0__generated,
+            0x001c_57c0
+        ),
+        (
+            fake_001ce3c8,
+            ssx3_ee::s04::OVERRIDE_001CE3C8,
+            ssx3_ee::s04::f_001ce3c8__generated,
+            0x001c_e3c8
+        ),
+        (
+            fake_001da510,
+            ssx3_ee::s04::OVERRIDE_001DA510,
+            ssx3_ee::s04::f_001da510__generated,
+            0x001d_a510
+        ),
+        (
+            fake_001da528,
+            ssx3_ee::s04::OVERRIDE_001DA528,
+            ssx3_ee::s04::f_001da528__generated,
+            0x001d_a528
+        ),
+        (
+            fake_001da530,
+            ssx3_ee::s04::OVERRIDE_001DA530,
+            ssx3_ee::s04::f_001da530__generated,
+            0x001d_a530
+        ),
+        (
+            fake_00255f20,
+            ssx3_ee::s06::OVERRIDE_00255F20,
+            ssx3_ee::s06::f_00255f20__generated,
+            0x0025_5f20
+        ),
+        (
+            fake_00256088,
+            ssx3_ee::s06::OVERRIDE_00256088,
+            ssx3_ee::s06::f_00256088__generated,
+            0x0025_6088
+        ),
+        (
+            fake_00256c50,
+            ssx3_ee::s06::OVERRIDE_00256C50,
+            ssx3_ee::s06::f_00256c50__generated,
+            0x0025_6c50
+        ),
+        (
+            fake_002591b8,
+            ssx3_ee::s06::OVERRIDE_002591B8,
+            ssx3_ee::s06::f_002591b8__generated,
+            0x0025_91b8
+        ),
+        (
+            fake_0025b800,
+            ssx3_ee::s06::OVERRIDE_0025B800,
+            ssx3_ee::s06::f_0025b800__generated,
+            0x0025_b800
+        ),
+        (
+            fake_0025b9c8,
+            ssx3_ee::s06::OVERRIDE_0025B9C8,
+            ssx3_ee::s06::f_0025b9c8__generated,
+            0x0025_b9c8
+        ),
+        (
+            fake_0025c610,
+            ssx3_ee::s06::OVERRIDE_0025C610,
+            ssx3_ee::s06::f_0025c610__generated,
+            0x0025_c610
+        ),
+        (
+            fake_0025d1b8,
+            ssx3_ee::s06::OVERRIDE_0025D1B8,
+            ssx3_ee::s06::f_0025d1b8__generated,
+            0x0025_d1b8
+        ),
+        (
+            fake_00260f10,
+            ssx3_ee::s06::OVERRIDE_00260F10,
+            ssx3_ee::s06::f_00260f10__generated,
+            0x0026_0f10
+        ),
+        (
+            fake_00260f80,
+            ssx3_ee::s06::OVERRIDE_00260F80,
+            ssx3_ee::s06::f_00260f80__generated,
+            0x0026_0f80
+        ),
+        (
+            fake_002613c8,
+            ssx3_ee::s06::OVERRIDE_002613C8,
+            ssx3_ee::s06::f_002613c8__generated,
+            0x0026_13c8
+        ),
+        (
+            fake_00261408,
+            ssx3_ee::s06::OVERRIDE_00261408,
+            ssx3_ee::s06::f_00261408__generated,
+            0x0026_1408
+        ),
+        (
+            fake_00261460,
+            ssx3_ee::s06::OVERRIDE_00261460,
+            ssx3_ee::s06::f_00261460__generated,
+            0x0026_1460
+        ),
+        (
+            fake_002636a8,
+            ssx3_ee::s07::OVERRIDE_002636A8,
+            ssx3_ee::s07::f_002636a8__generated,
+            0x0026_36a8
+        ),
+        (
+            fake_002636f0,
+            ssx3_ee::s07::OVERRIDE_002636F0,
+            ssx3_ee::s07::f_002636f0__generated,
+            0x0026_36f0
+        ),
+        (
+            fake_00286200,
+            ssx3_ee::s07::OVERRIDE_00286200,
+            ssx3_ee::s07::f_00286200__generated,
+            0x0028_6200
+        ),
+        (
+            fake_0028b180,
+            ssx3_ee::s07::OVERRIDE_0028B180,
+            ssx3_ee::s07::f_0028b180__generated,
+            0x0028_b180
+        ),
+        (
+            fake_0028fc38,
+            ssx3_ee::s07::OVERRIDE_0028FC38,
+            ssx3_ee::s07::f_0028fc38__generated,
+            0x0028_fc38
+        ),
+        (
+            fake_0028fc58,
+            ssx3_ee::s07::OVERRIDE_0028FC58,
+            ssx3_ee::s07::f_0028fc58__generated,
+            0x0028_fc58
+        ),
+        (
+            fake_002c22c8,
+            ssx3_ee::s08::OVERRIDE_002C22C8,
+            ssx3_ee::s08::f_002c22c8__generated,
+            0x002c_22c8
+        ),
+        (
+            fake_002c2300,
+            ssx3_ee::s08::OVERRIDE_002C2300,
+            ssx3_ee::s08::f_002c2300__generated,
+            0x002c_2300
+        ),
+        (
+            fake_002c2508,
+            ssx3_ee::s08::OVERRIDE_002C2508,
+            ssx3_ee::s08::f_002c2508__generated,
+            0x002c_2508
+        ),
+        (
+            fake_002c26d0,
+            ssx3_ee::s08::OVERRIDE_002C26D0,
+            ssx3_ee::s08::f_002c26d0__generated,
+            0x002c_26d0
+        ),
+        (
+            fake_002c2718,
+            ssx3_ee::s08::OVERRIDE_002C2718,
+            ssx3_ee::s08::f_002c2718__generated,
+            0x002c_2718
+        ),
+        (
+            fake_002c67e8,
+            ssx3_ee::s08::OVERRIDE_002C67E8,
+            ssx3_ee::s08::f_002c67e8__generated,
+            0x002c_67e8
+        ),
+        (
+            fake_00317670,
+            ssx3_ee::s10::OVERRIDE_00317670,
+            ssx3_ee::s10::f_00317670__generated,
+            0x0031_7670
+        ),
+        (
+            fake_00317d70,
+            ssx3_ee::s10::OVERRIDE_00317D70,
+            ssx3_ee::s10::f_00317d70__generated,
+            0x0031_7d70
+        ),
+        (
+            fake_00317e30,
+            ssx3_ee::s10::OVERRIDE_00317E30,
+            ssx3_ee::s10::f_00317e30__generated,
+            0x0031_7e30
+        ),
+        (
+            fake_00317e98,
+            ssx3_ee::s10::OVERRIDE_00317E98,
+            ssx3_ee::s10::f_00317e98__generated,
+            0x0031_7e98
+        ),
+        (
+            fake_00318448,
+            ssx3_ee::s10::OVERRIDE_00318448,
+            ssx3_ee::s10::f_00318448__generated,
+            0x0031_8448
+        ),
+        (
+            fake_003184e8,
+            ssx3_ee::s10::OVERRIDE_003184E8,
+            ssx3_ee::s10::f_003184e8__generated,
+            0x0031_84e8
+        ),
+        (
+            fake_00391fb0,
+            ssx3_ee::s12::OVERRIDE_00391FB0,
+            ssx3_ee::s12::f_00391fb0__generated,
+            0x0039_1fb0
+        ),
+        (
+            fake_00392680,
+            ssx3_ee::s12::OVERRIDE_00392680,
+            ssx3_ee::s12::f_00392680__generated,
+            0x0039_2680
+        ),
+        (
+            fake_00397ad8,
+            ssx3_ee::s13::OVERRIDE_00397AD8,
+            ssx3_ee::s13::f_00397ad8__generated,
+            0x0039_7ad8
+        ),
+        (
+            fake_00397cc0,
+            ssx3_ee::s13::OVERRIDE_00397CC0,
+            ssx3_ee::s13::f_00397cc0__generated,
+            0x0039_7cc0
+        ),
+        (
+            fake_00399920,
+            ssx3_ee::s13::OVERRIDE_00399920,
+            ssx3_ee::s13::f_00399920__generated,
+            0x0039_9920
+        ),
+        (
+            fake_0039a3f8,
+            ssx3_ee::s13::OVERRIDE_0039A3F8,
+            ssx3_ee::s13::f_0039a3f8__generated,
+            0x0039_a3f8
+        ),
+        (
+            fake_0039a4b0,
+            ssx3_ee::s13::OVERRIDE_0039A4B0,
+            ssx3_ee::s13::f_0039a4b0__generated,
+            0x0039_a4b0
+        ),
+        (
+            fake_0039a670,
+            ssx3_ee::s13::OVERRIDE_0039A670,
+            ssx3_ee::s13::f_0039a670__generated,
+            0x0039_a670
+        ),
+        (
+            fake_0039a7a8,
+            ssx3_ee::s13::OVERRIDE_0039A7A8,
+            ssx3_ee::s13::f_0039a7a8__generated,
+            0x0039_a7a8
+        ),
+        (
+            fake_0039b960,
+            ssx3_ee::s13::OVERRIDE_0039B960,
+            ssx3_ee::s13::f_0039b960__generated,
+            0x0039_b960
+        ),
+        (
+            fake_0039c870,
+            ssx3_ee::s13::OVERRIDE_0039C870,
+            ssx3_ee::s13::f_0039c870__generated,
+            0x0039_c870
+        ),
+        (
+            fake_0039d860,
+            ssx3_ee::s13::OVERRIDE_0039D860,
+            ssx3_ee::s13::f_0039d860__generated,
+            0x0039_d860
+        ),
+        (
+            fake_0039e4a0,
+            ssx3_ee::s13::OVERRIDE_0039E4A0,
+            ssx3_ee::s13::f_0039e4a0__generated,
+            0x0039_e4a0
+        ),
+        (
+            fake_0039f190,
+            ssx3_ee::s13::OVERRIDE_0039F190,
+            ssx3_ee::s13::f_0039f190__generated,
+            0x0039_f190
+        ),
+        (
+            fake_0039f290,
+            ssx3_ee::s13::OVERRIDE_0039F290,
+            ssx3_ee::s13::f_0039f290__generated,
+            0x0039_f290
+        ),
+        (
+            fake_0039f698,
+            ssx3_ee::s13::OVERRIDE_0039F698,
+            ssx3_ee::s13::f_0039f698__generated,
+            0x0039_f698
+        ),
+        (
+            fake_003a0c50,
+            ssx3_ee::s13::OVERRIDE_003A0C50,
+            ssx3_ee::s13::f_003a0c50__generated,
+            0x003a_0c50
+        ),
+        (
+            fake_003a1000,
+            ssx3_ee::s13::OVERRIDE_003A1000,
+            ssx3_ee::s13::f_003a1000__generated,
+            0x003a_1000
+        ),
+        (
+            fake_003dbca0,
+            ssx3_ee::s14::OVERRIDE_003DBCA0,
+            ssx3_ee::s14::f_003dbca0__generated,
+            0x003d_bca0
+        ),
+        (
+            fake_003dbe20,
+            ssx3_ee::s14::OVERRIDE_003DBE20,
+            ssx3_ee::s14::f_003dbe20__generated,
+            0x003d_be20
+        ),
+        (
+            fake_003dcf70,
+            ssx3_ee::s14::OVERRIDE_003DCF70,
+            ssx3_ee::s14::f_003dcf70__generated,
+            0x003d_cf70
+        ),
+        (
+            fake_003dd148,
+            ssx3_ee::s14::OVERRIDE_003DD148,
+            ssx3_ee::s14::f_003dd148__generated,
+            0x003d_d148
+        ),
+        (
+            fake_003dd1d8,
+            ssx3_ee::s14::OVERRIDE_003DD1D8,
+            ssx3_ee::s14::f_003dd1d8__generated,
+            0x003d_d1d8
+        ),
+        (
+            fake_003dd310,
+            ssx3_ee::s14::OVERRIDE_003DD310,
+            ssx3_ee::s14::f_003dd310__generated,
+            0x003d_d310
+        ),
+        (
+            fake_003dd4e8,
+            ssx3_ee::s14::OVERRIDE_003DD4E8,
+            ssx3_ee::s14::f_003dd4e8__generated,
+            0x003d_d4e8
+        ),
+        (
+            fake_003dd5a0,
+            ssx3_ee::s14::OVERRIDE_003DD5A0,
+            ssx3_ee::s14::f_003dd5a0__generated,
+            0x003d_d5a0
+        ),
+        (
+            fake_003dd648,
+            ssx3_ee::s14::OVERRIDE_003DD648,
+            ssx3_ee::s14::f_003dd648__generated,
+            0x003d_d648
+        ),
+        (
+            fake_003dd7e0,
+            ssx3_ee::s14::OVERRIDE_003DD7E0,
+            ssx3_ee::s14::f_003dd7e0__generated,
+            0x003d_d7e0
+        ),
+        (
+            fake_003dee70,
+            ssx3_ee::s14::OVERRIDE_003DEE70,
+            ssx3_ee::s14::f_003dee70__generated,
+            0x003d_ee70
+        ),
+        (
+            fake_003deed8,
+            ssx3_ee::s14::OVERRIDE_003DEED8,
+            ssx3_ee::s14::f_003deed8__generated,
+            0x003d_eed8
+        ),
+        (
+            fake_003def40,
+            ssx3_ee::s14::OVERRIDE_003DEF40,
+            ssx3_ee::s14::f_003def40__generated,
+            0x003d_ef40
+        ),
+        (
+            fake_003def70,
+            ssx3_ee::s14::OVERRIDE_003DEF70,
+            ssx3_ee::s14::f_003def70__generated,
+            0x003d_ef70
+        ),
+        (
+            fake_003defc0,
+            ssx3_ee::s14::OVERRIDE_003DEFC0,
+            ssx3_ee::s14::f_003defc0__generated,
+            0x003d_efc0
+        ),
+        (
+            fake_003df028,
+            ssx3_ee::s14::OVERRIDE_003DF028,
+            ssx3_ee::s14::f_003df028__generated,
+            0x003d_f028
+        ),
+        (
+            fake_003df748,
+            ssx3_ee::s14::OVERRIDE_003DF748,
+            ssx3_ee::s14::f_003df748__generated,
+            0x003d_f748
+        ),
+        (
+            fake_003df980,
+            ssx3_ee::s14::OVERRIDE_003DF980,
+            ssx3_ee::s14::f_003df980__generated,
+            0x003d_f980
+        ),
+        (
+            fake_003df9d8,
+            ssx3_ee::s14::OVERRIDE_003DF9D8,
+            ssx3_ee::s14::f_003df9d8__generated,
+            0x003d_f9d8
+        ),
+        (
+            fake_003dfaf0,
+            ssx3_ee::s14::OVERRIDE_003DFAF0,
+            ssx3_ee::s14::f_003dfaf0__generated,
+            0x003d_faf0
+        ),
+        (
+            fake_003e1bb8,
+            ssx3_ee::s14::OVERRIDE_003E1BB8,
+            ssx3_ee::s14::f_003e1bb8__generated,
+            0x003e_1bb8
+        ),
+        (
+            fake_003e5398,
+            ssx3_ee::s14::OVERRIDE_003E5398,
+            ssx3_ee::s14::f_003e5398__generated,
+            0x003e_5398
+        ),
+        (
+            fake_003e5440,
+            ssx3_ee::s14::OVERRIDE_003E5440,
+            ssx3_ee::s14::f_003e5440__generated,
+            0x003e_5440
+        ),
+        (
+            fake_003e5698,
+            ssx3_ee::s14::OVERRIDE_003E5698,
+            ssx3_ee::s14::f_003e5698__generated,
+            0x003e_5698
+        ),
+        (
+            fake_003e56e0,
+            ssx3_ee::s14::OVERRIDE_003E56E0,
+            ssx3_ee::s14::f_003e56e0__generated,
+            0x003e_56e0
+        ),
+        (
+            fake_003e5700,
+            ssx3_ee::s14::OVERRIDE_003E5700,
+            ssx3_ee::s14::f_003e5700__generated,
+            0x003e_5700
+        ),
+        (
+            fake_003e5760,
+            ssx3_ee::s14::OVERRIDE_003E5760,
+            ssx3_ee::s14::f_003e5760__generated,
+            0x003e_5760
+        ),
+        (
+            fake_003e5928,
+            ssx3_ee::s14::OVERRIDE_003E5928,
+            ssx3_ee::s14::f_003e5928__generated,
+            0x003e_5928
+        ),
+        (
+            fake_003efa48,
+            ssx3_ee::s14::OVERRIDE_003EFA48,
+            ssx3_ee::s14::f_003efa48__generated,
+            0x003e_fa48
+        ),
+        (
+            fake_004165a8,
+            ssx3_ee::s15::OVERRIDE_004165A8,
+            ssx3_ee::s15::f_004165a8__generated,
+            0x0041_65a8
+        ),
+        (
+            fake_00416810,
+            ssx3_ee::s15::OVERRIDE_00416810,
+            ssx3_ee::s15::f_00416810__generated,
+            0x0041_6810
+        ),
+        (
+            fake_00417828,
+            ssx3_ee::s15::OVERRIDE_00417828,
+            ssx3_ee::s15::f_00417828__generated,
+            0x0041_7828
+        ),
+    );
+
+    fn hash_of(name: u32) -> u64 {
+        sx((fakes::mix(name as u64 ^ 0x5a5a) as u32 & 0x7fff_ffff) | 1)
+    }
+
+    fn wide(address: u32, seed: u32) -> u64 {
+        match seed % 3 {
+            0 => address as u64,
+            1 => 0x1234_5678_0000_0000 | address as u64,
+            _ => 0xffff_ffff_0000_0000 | address as u64,
+        }
+    }
+
+    fn word(r: &mut difftest::Rng) -> u32 {
+        match r.next_u32() % 8 {
+            0 | 1 => 0,
+            2 => 1,
+            3 => 2,
+            4 => 3,
+            5 | 6 => SCRATCH + (r.next_u32() & 0x3ff0),
+            _ => r.next_u32() & 0xff,
+        }
+    }
+
+    fn miss(c: &mut Cpu, target: u32) {
+        fake(c, target);
+    }
+
+    fn miss_jump(c: &mut Cpu, pc: u32, _start: u32, _end: u32) {
+        fake(c, pc);
+    }
+
+    // A callee: record it (whole supplied ABI values, plus the extended arguments of the few
+    // callees the typed side prepares them for), answer from the scripted table, clobber the
+    // caller-saved registers, and optionally unwind.
+    fn fake(c: &mut Cpu, target: u32) {
+        let n = c.bus.read32(CALL_COUNT);
+        assert!(n < MAX_CALLS, "unbounded front-end fixture");
+        c.bus.write32(CALL_COUNT, n + 1);
+        let entry = c.bus.read32(ENTRY_WORD);
+        let a0 = c.g[A0][0];
+        let a2 = c.g[A2][0];
+        let record = JOURNAL + n * 0x20;
+        c.bus.write32(record, target);
+        let t_count = match target {
+            0x003d_d648 | 0x001b_6ab8 | 0x001b_6ed0 => 2,
+            0x001a_9150 => 3,
+            0x0041_7828 if entry == 0x001a_37f8 => 1,
+            _ if entry == 0x001a_39f0 && a2 as u32 == 0x004a_1a18 => 2,
+            _ => 0,
+        };
+        for (i, reg) in [T0, T1, T2].into_iter().take(t_count).enumerate() {
+            c.bus.write64(record + 8 + 8 * i as u32, c.g[reg][0]);
+        }
+        fakes::fake_call(c, target);
+        let mut answer = c.bus.read64(ANSWERS + 8 * n);
+        match target {
+            0x0031_7670 => answer = hash_of(a0 as u32),
+            0x003d_d1d8 => c.bus.write32(ITEM + 0x1c, 0),
+            t if t == fakes::FAKE + 0x30 => answer = POOL as u64,
+            _ => {}
+        }
+        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            c.g[reg][0] = fakes::mix((target as u64) << 32 ^ (n as u64) << 8 ^ i as u64);
+        }
+        c.f[12] = fakes::mix(target as u64 ^ n as u64) as u32;
+        c.f[13] = fakes::mix(target as u64 ^ n as u64 ^ 0x1234) as u32;
+        c.g[V0][0] = answer;
+        if n == c.bus.read32(UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+        }
+    }
+
+    // Shared guest objects: the engine clock/sound table, the connection object, the string
+    // owner, the account owner, the session and the widgets of the state object.
+    fn common(c: &mut Cpu, r: &mut difftest::Rng, seed: u32) {
+        let gp = c.g[GP][0] as u32;
+        let slots = |c: &mut Cpu, table: u32, offsets: &[u32], base: u32| {
+            for (i, &slot) in offsets.iter().enumerate() {
+                c.bus.write16(table + slot, ((i as i16 % 3 - 1) * 4) as u16);
+                c.bus.write32(
+                    table + slot + 4,
+                    fakes::FAKE + 0x100 + base + 0x10 * i as u32,
+                );
+            }
+        };
+        c.bus.write32(gp - 0x854, ENGINE);
+        c.bus.write32(ENGINE + 0x10d8, ENGINE_TABLE);
+        slots(c, ENGINE_TABLE, &[0x390, 0x190, 0x170], 0);
+        c.bus.write32(gp - 0x1578, CONN);
+        c.bus.write32(CONN, CONN_TABLE);
+        slots(
+            c,
+            CONN_TABLE,
+            &[0x10, 0x18, 0x28, 0x58, 0x1a8, 0x1b8],
+            0x100,
+        );
+        c.bus.write32(gp - 0x1570, seed % 3);
+        c.bus.write32(gp - 0x1700, word(r));
+        c.bus.write32(gp - 0x848, STRINGS_OWNER);
+        c.bus.write32(STRINGS_OWNER + 0x8c, STRINGS_MANAGER);
+        c.bus.write32(STRINGS_MANAGER + 4, STRINGS_TABLE);
+        slots(c, STRINGS_TABLE, &[0x20], 0x200);
+        c.bus.write32(gp - 0xc8, ACCOUNT);
+        c.bus
+            .write32(gp + 0x238, if seed % 4 == 3 { 0 } else { SESSION });
+        for (i, field) in [0x6e4u32, 0x6e8, 0x6ec, 0x6f4, 0x6f8, 0x6fc]
+            .into_iter()
+            .enumerate()
+        {
+            let widget = WIDGETS + 0x100 * i as u32;
+            c.bus.write32(THIS + field, widget);
+            c.bus.write32(widget + 8, WIDGET_TABLE);
+        }
+        c.bus.write32(ITEM + 8, WIDGET_TABLE);
+        slots(c, WIDGET_TABLE, &[0x30, 0x40, 0x48, 0x58, 0xc0], 0x300);
+        c.bus.write32(THIS + 0x10, SCRATCH + 0x200);
+        c.bus.write32(THIS + 0x40, SCRATCH + 0x300);
+        c.bus.write32(SCRATCH + 0x300 + 0xd0, SCRATCH + 0x400);
+        c.bus.write32(SCRATCH + 0x400 + 0x10, SCRATCH + 0x500);
+    }
+
+    fn setup(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = fakes::machine(c, seed, 0x4e31_3503_0000_0000 ^ entry as u64, 0);
+        difftest::elf_image(c);
+        install_fakes();
+        c.hooks.miss = miss;
+        c.hooks.jump_out = miss_jump;
+        c.bus.write32(GATE, MAGIC);
+        c.pc = entry;
+        for offset in (0..0x100).step_by(4) {
+            c.bus.write32(CTRL + offset, 0);
+        }
+        c.bus.write32(ENTRY_WORD, entry);
+        c.bus.write32(
+            UNWIND_AT,
+            if seed % 5 == 4 {
+                (seed / 5) % 12
+            } else {
+                u32::MAX
+            },
+        );
+        for (base, size) in [
+            (THIS, 0x2000u32),
+            (ITEM, 0x1000),
+            (MSG, 0x100),
+            (SCRATCH, 0x4000),
+            (LIST, 0x300),
+        ] {
+            for offset in (0..size).step_by(4) {
+                c.bus.write32(base + offset, word(&mut r));
+            }
+        }
+        common(c, &mut r, seed);
+        let list = answers(entry);
+        for n in 0..MAX_CALLS {
+            let answer = if list.is_empty() {
+                let generic = [
+                    0u64,
+                    1,
+                    2,
+                    3,
+                    u64::MAX,
+                    0x14,
+                    CONN as u64,
+                    SCRATCH as u64 + 0x40,
+                    SCRATCH as u64 + 0x40,
+                    0x1_0000_0001,
+                    0x100,
+                    5,
+                ];
+                generic[(r.next_u32() as usize) % generic.len()]
+            } else {
+                list[(r.next_u32() as usize) % list.len()]
+            };
+            c.bus.write64(ANSWERS + 8 * n, answer);
+        }
+        c.g[A0][0] = wide(THIS, seed);
+        c.g[A1][0] = wide(ITEM, seed + 1);
+        c.g[A2][0] = wide(MSG, seed + 2);
+        c.g[A3][0] = r.next_u32() as u64;
+        fixture(c, seed, entry);
+    }
+
+    fn answers(entry: u32) -> Vec<u64> {
+        match entry {
+            0x001a_38c0 => [0, 1, 2, 3, 3, 1, 0x1_0000_0001, 5].to_vec(),
+            0x001a_39f0 => [0, 1, 2, 3, 1, 2, 0, 1, 3].to_vec(),
+            0x001a_3bf0 => [1, 2, 3, 0, 1, 0x1_0000_0000, 5].to_vec(),
+            0x001a_3cd8 => [ITEM as u64, 0, 1, 2, 3].to_vec(),
+            0x001b_3f78 => [CONN as u64, 0, 1, SCRATCH as u64].to_vec(),
+            0x001b_40d0 => [0, SCRATCH as u64, 1, 0x1_0000_0000].to_vec(),
+            0x001b_41a8 => [0, 1, 0, 2, 1, 0, 3].to_vec(),
+            0x001b_43a8 => [0, 1, 0, 2, 0, 1].to_vec(),
+            0x001b_4470 => [0, 1, 0, 2, 1, 0, 0, 1].to_vec(),
+            0x001b_45e8 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
+            0x001b_55b0 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
+            0x001b_5740 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
+            0x001b_5830 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
+            0x001b_5a58 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
+            0x001b_5cf8 => [0, 1, 0, 2, SCRATCH as u64, 1].to_vec(),
+            0x001b_5e28 => [0, SCRATCH as u64, 0, 1, 7, 0x1_0000_0000].to_vec(),
+            0x001b_60a8 => [0, 1, 0, SCRATCH as u64, 2].to_vec(),
+            0x001b_bd60 => [0, SCRATCH as u64, 1, 0x1_0000_0000].to_vec(),
+            0x001b_bf18 => [0, 1, 0, 2, SCRATCH as u64].to_vec(),
+            0x001b_c300 => [0, 1, 2, 3, 5, 0x1_0000_0003, u64::MAX].to_vec(),
+            0x001b_c4f0 => [0, 1, 0, 2, SCRATCH as u64].to_vec(),
+            0x001b_c728 => [0, 1, 0, 2, SCRATCH as u64].to_vec(),
+            0x001b_c818 => [0, 1, 0, 2, SCRATCH as u64].to_vec(),
+            0x001b_c990 => [0, 1, 0, 2, SCRATCH as u64].to_vec(),
+            0x003d_f0f0 => [0x100, 0x8000, 0x7fff, 0x1_0000, 0, 0x1_0000_8000, 0x40].to_vec(),
+            0x003d_f1e0 => [0x100, 0x8000, 0x7fff, 0x1_0000, 0, 0x1_0000_8000, 0x40].to_vec(),
+            0x003d_f2c0 => [0, 0x1234, 0x40, 0, 1, 0x1_0000_0000, 0x7000].to_vec(),
+            0x003d_f3c0 => [0x100, 0x8000, 0x7fff, 0x1_0000, 0, 0x1_0000_8000, 0x40].to_vec(),
+            0x003d_f690 => [0, ITEM as u64, ITEM as u64, 7, 0x1_0000_0000, 1].to_vec(),
+            0x003d_f748 => [0, ITEM as u64, ITEM as u64, 7, 0x1_0000_0000, 1].to_vec(),
+            0x003d_f808 => [0, ITEM as u64, ITEM as u64, 7, 0x1_0000_0000, 1].to_vec(),
+            0x003d_f8e8 => [ITEM as u64, 0, ITEM as u64, ITEM as u64].to_vec(),
+            0x003d_f9d8 => [ITEM as u64, ITEM as u64, 0, ITEM as u64, ITEM as u64, 1].to_vec(),
+            0x003d_faf0 => [ITEM as u64, ITEM as u64, 0, 1, 5].to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn fixture(c: &mut Cpu, seed: u32, entry: u32) {
+        match entry {
+            0x001a_36e8 => {
+                c.g[A1][0] = seed as u64 % 6;
+                c.g[A2][0] = wide(7, seed);
+            }
+            0x001a_3768 => {
+                c.g[A1][0] = seed as u64 % 4;
+                c.g[A2][0] = seed as u64 % 6;
+                c.g[A3][0] = wide(7, seed);
+            }
+            0x001a_37f8 => {
+                c.g[A1][0] = [u64::MAX, 0, 3, 0x1_0000_0000, 0xffff_ffff][seed as usize % 5];
+                c.g[A2][0] = seed as u64 % 6;
+                c.g[A3][0] = wide(7, seed);
+            }
+            0x001a_38c0 => {
+                c.g[A1][0] = seed as u64 % 5;
+            }
+            0x001a_39c0 => {
+                c.g[A1][0] = seed as u64 % 6;
+            }
+            0x001a_39d8 => {
+                c.g[A1][0] = seed as u64 % 6;
+                c.g[A2][0] = wide(3, seed);
+            }
+            0x001a_39f0 => {}
+            0x001a_3bf0 => {}
+            0x001a_3c50 => {}
+            0x001a_3cd8 => {
+                c.g[A1][0] = seed as u64 % 5;
+                c.bus
+                    .write32(THIS + 0x108 + 0x11c * (seed % 5), seed / 5 % 2);
+            }
+            0x001a_af90 => {
+                c.g[A1][0] = wide(MSG, seed);
+                c.bus.write32(MSG + 8, TAGS[seed as usize % TAGS.len()]);
+            }
+            0x001b_3f78 => {
+                c.g[A1][0] = wide(SCRATCH, seed);
+            }
+            0x001b_4018 => {
+                c.g[A1][0] = seed as u64 % 4;
+                c.bus.write32(
+                    c.g[GP][0] as u32 - 0x1578,
+                    if seed % 4 < 2 { 0 } else { CONN },
+                );
+            }
+            0x001b_40d0 => {
+                c.bus.write32(c.g[GP][0] as u32 - 0x204, seed % 2);
+            }
+            0x001b_4168 => {}
+            0x001b_4198 => {}
+            0x001b_41a8 => {
+                c.bus.write32(THIS + 0x708, seed % 11);
+                c.bus.write32(
+                    THIS + 0x6e0,
+                    [0xffff_ffff, 0, 1, 0xffff_fffe][seed as usize / 11 % 4],
+                );
+                c.bus.write32(
+                    c.g[GP][0] as u32 - 0x1578,
+                    if seed % 13 == 12 { 0 } else { CONN },
+                );
+            }
+            0x001b_43a8 => {}
+            0x001b_4470 => {
+                c.bus.write32(
+                    c.g[GP][0] as u32 - 0x1570,
+                    [0, 1, 2, 0xffff_ffff, 0x7fff_ffff][seed as usize % 5],
+                );
+                c.bus
+                    .write32(THIS + 0x70c, [1, 0, 0xffff_ff38, 5][seed as usize / 5 % 4]);
+            }
+            0x001b_45e8 => {}
+            0x001b_4c00 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+            }
+            0x001b_4c40 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+            }
+            0x001b_4fa0 => {
+                c.g[A1][0] = ERRORS[seed as usize % ERRORS.len()];
+            }
+            0x001b_5068 => {
+                c.g[A1][0] =
+                    [u64::MAX, 0, 1, 5, 0x1_0000_0000, 0xffff_ffff_0000_0001][seed as usize % 6];
+            }
+            0x001b_5268 => {
+                c.g[A1][0] = 0;
+            }
+            0x001b_52c8 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                if seed % 12 < 10 {
+                    c.bus.write32(
+                        ITEM + 0x38,
+                        hash_of(WIDGET_NAMES[seed as usize % 12]) as u32,
+                    );
+                }
+            }
+            0x001b_54b8 => {
+                c.g[A1][0] = wide(ITEM, seed);
+            }
+            0x001b_55b0 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus.write32(THIS + 0x700, seed / 8 % 2);
+                c.bus.write32(THIS + 0x6dc, seed / 4 % 2);
+                c.bus.write32(THIS + 0x6d8, seed / 16 % 2);
+            }
+            0x001b_5740 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus.write32(THIS + 0x700, seed / 8 % 2);
+                c.bus.write32(THIS + 0x6dc, seed / 4 % 2);
+                c.bus.write32(THIS + 0x6d8, seed / 16 % 2);
+            }
+            0x001b_5830 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus.write32(THIS + 0x700, seed / 8 % 2);
+                c.bus.write32(THIS + 0x6dc, seed / 4 % 2);
+                c.bus.write32(THIS + 0x6d8, seed / 16 % 2);
+            }
+            0x001b_5a58 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus.write32(THIS + 0x700, seed / 8 % 2);
+                c.bus.write32(THIS + 0x6dc, seed / 4 % 2);
+                c.bus.write32(THIS + 0x6d8, seed / 16 % 2);
+            }
+            0x001b_5cf8 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus.write32(THIS + 0x700, seed / 8 % 2);
+                c.bus.write32(THIS + 0x6dc, seed / 4 % 2);
+                c.bus.write32(THIS + 0x6d8, seed / 16 % 2);
+            }
+            0x001b_5d58 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus
+                    .write32(ITEM + 0x18, IDS[seed as usize % IDS.len()] as u32);
+            }
+            0x001b_5e28 => {
+                c.g[A1][0] = COMMANDS[seed as usize % COMMANDS.len()];
+                c.g[A2][0] = wide(MSG, seed);
+                c.bus
+                    .write32(THIS + 0x1c, [0, 2, 4, 8][seed as usize / 8 % 4]);
+                c.bus.write32(MSG + 8, TAGS[seed as usize / 3 % TAGS.len()]);
+            }
+            0x001b_6078 => {}
+            0x001b_6080 => {
+                c.g[A2][0] = [0, 1, 2, 5, u64::MAX, 0x1_0000_0000][seed as usize % 6];
+                c.bus.write32(
+                    THIS + 0x6d4,
+                    [0, 1, 2, 5, 0xffff_ffff, 0x8000_0000][seed as usize / 6 % 6],
+                );
+            }
+            0x001b_60a8 => {
+                c.g[A1][0] = [0, ITEM as u64, ITEM as u64, ITEM as u64][seed as usize % 4];
+                c.g[A2][0] = [5, 6, 8, 9, 7, 0x1_0000_0005][seed as usize / 4 % 6];
+                c.bus.write32(ITEM + 0x18, seed / 24 % 3);
+                if seed % 5 < 3 {
+                    c.bus.write32(ITEM + 0x38, hash_of(0x0046_3f88) as u32);
+                }
+                c.bus.write32(ITEM + 0x319, seed);
+            }
+            0x001b_bd08 => {
+                c.g[A1][0] = wide(SCRATCH, seed);
+                c.g[A2][0] = wide(seed as u32 & 1, seed);
+            }
+            0x001b_bd60 => {}
+            0x001b_bde0 => {}
+            0x001b_bf18 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = [5, 6, 0xd, 7, 5, 0x1_0000_0005][seed as usize % 6];
+                c.bus
+                    .write32(ITEM + 0x18, [4, 0, 1, 2][seed as usize / 6 % 4]);
+                c.bus.write32(THIS + 0x6d0, seed / 24 % 2);
+                c.bus.write32(THIS + 0x6d8, SCRATCH + 0x100);
+            }
+            0x001b_c190 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.bus.write32(THIS + 0x6d0, seed % 2);
+            }
+            0x001b_c290 => {}
+            0x001b_c300 => {
+                c.g[A1][0] = wide(SCRATCH, seed);
+            }
+            0x001b_c4f0 => {
+                c.g[A1][0] = [0xcb, 0xd4, 0xd6, 0x102, 5, 0x1_0000_00cb, 0x102][seed as usize % 7];
+                c.g[A2][0] = wide(MSG, seed);
+                c.bus.write32(
+                    MSG + 8,
+                    [0x6475_706c, 0x1234, 0x6475_706c, 0][seed as usize / 7 % 4],
+                );
+                c.bus
+                    .write32(THIS + 0x6a0, if seed % 3 == 2 { 0 } else { ITEM });
+                c.bus
+                    .write32(ITEM + 0x18, [0x820, 0x815, 7][seed as usize / 4 % 3]);
+            }
+            0x001b_c6a0 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus
+                    .write32(ITEM + 0x18, [0x81f, 0x80e, 0x82c, 0x800][seed as usize % 4]);
+            }
+            0x001b_c728 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus.write32(THIS + 0x6d4, seed / 8 % 2);
+                c.bus.write32(THIS + 0x6d8, SCRATCH + 0x100);
+            }
+            0x001b_c818 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus.write32(THIS + 0x6d4, seed / 8 % 2);
+                c.bus.write32(THIS + 0x6d8, SCRATCH + 0x100);
+            }
+            0x001b_c990 => {
+                c.g[A1][0] = wide(ITEM, seed);
+                c.g[A2][0] = KINDS[seed as usize % KINDS.len()];
+                c.bus.write32(THIS + 0x6d4, seed / 8 % 2);
+                c.bus.write32(THIS + 0x6d8, SCRATCH + 0x100);
+            }
+            0x003d_ee70 => {
+                c.g[A0][0] = wide(LIST, seed);
+                c.g[A1][0] = wide(ITEM, seed + 1);
+                c.bus.write32(LIST, if seed % 2 == 0 { 0 } else { NODE });
+                c.bus.write32(LIST + 4, NODE);
+            }
+            0x003d_eed8 => {
+                c.g[A0][0] = wide(LIST, seed);
+                c.bus.write32(LIST, if seed % 3 == 0 { 0 } else { NODE });
+                c.bus.write32(NODE + 4, NODE2);
+            }
+            0x003d_ef40 => {
+                c.g[A0][0] = wide(ITEM, seed);
+                c.bus.write32(
+                    0x0051_9c00,
+                    [0, 0xffff_ff00, 0x1234_5600, 0x100, 0xffff_ffff][seed as usize % 5],
+                );
+            }
+            0x003d_efc0 => {
+                c.g[A0][0] = wide(ITEM, seed);
+                c.bus.write32(ITEM + 0x10, seed % 2);
+                c.bus.write32(
+                    ITEM + 0x14,
+                    [0, 1, 2, 0x1234, 0xffff_ff00][seed as usize / 2 % 5],
+                );
+                c.bus.write32(0x0045_0c18, fakes::FAKE + 0x10);
+            }
+            0x003d_f028 => {
+                c.g[A0][0] = wide(ITEM, seed);
+                c.bus.write32(ITEM + 0x10, seed % 2);
+                c.bus.write32(ITEM + 0xc, seed / 2 % 2);
+                c.bus.write32(
+                    ITEM + 0x18,
+                    if seed / 4 % 2 == 0 {
+                        0
+                    } else {
+                        fakes::FAKE + 0x20
+                    },
+                );
+            }
+            0x003d_f0b8 => {
+                c.g[A2][0] = wide(ITEM, seed);
+            }
+            0x003d_f0f0 => {
+                c.g[A2][0] = wide(ITEM, seed);
+                c.bus.write32(ITEM + 0x10, seed % 2);
+                c.bus.write32(
+                    ITEM + 0x28,
+                    [0x100, 0x8000, 0x20000, 0x7000][seed as usize / 2 % 4],
+                );
+                c.bus.write32(ITEM + 0x1c, 5);
+            }
+            0x003d_f1e0 => {
+                c.g[A2][0] = wide(ITEM, seed);
+                c.bus.write32(ITEM + 0x10, seed % 2);
+                c.bus.write32(
+                    ITEM + 0x28,
+                    [0x100, 0x8000, 0x20000, 0x7000][seed as usize / 2 % 4],
+                );
+                c.bus.write32(ITEM + 0x1c, 5);
+                c.bus.write32(0x0045_0c14, fakes::FAKE + 0x30);
+            }
+            0x003d_f2c0 => {
+                c.g[A2][0] = wide(ITEM, seed);
+                c.bus.write32(ITEM + 0x10, seed % 2);
+                c.bus.write32(ITEM + 0x14, seed / 2 % 2 * 5);
+                c.bus.write32(ITEM + 0x1c, 5);
+            }
+            0x003d_f3c0 => {
+                c.g[A2][0] = wide(ITEM, seed);
+                c.bus.write32(ITEM + 0x10, seed % 2);
+                c.bus.write32(
+                    ITEM + 0x28,
+                    [0x100, 0x8000, 0x20000, 0x7000][seed as usize / 2 % 4],
+                );
+                c.bus.write32(ITEM + 0x1c, 5);
+            }
+            0x003d_f488 => {
+                c.g[A0][0] =
+                    [0, 1, 3, 16, 256, 257, u64::MAX, 0x1_0000_0003, 2, 5][seed as usize % 10];
+                c.g[A1][0] = wide(0x1234, seed);
+                c.bus
+                    .write32(0x0045_0c34, if seed % 7 == 6 { 0x1234 } else { 0 });
+                c.bus.write32(0x0045_0c14, fakes::FAKE + 0x30);
+            }
+            0x003d_f690 => {
+                c.g[A0][0] = wide(SCRATCH, seed);
+                c.g[A1][0] = [0, 0x100, 0x2500_0000, 7][seed as usize % 4];
+            }
+            0x003d_f748 => {
+                c.g[A0][0] = wide(SCRATCH, seed);
+                c.g[A1][0] = wide(SCRATCH + 0x100, seed);
+                c.g[A2][0] = [0, 0x100, 0x8000, 0x20000][seed as usize % 4];
+            }
+            0x003d_f808 => {
+                c.g[A0][0] = wide(0x1234, seed);
+                c.g[A1][0] = 0x40 + seed as u64;
+                c.g[A2][0] = wide(SCRATCH, seed);
+                c.g[A3][0] = [0, 0x7fff, 0x8000, 0x8001, 0x20000, u64::MAX, 0x1_0000_0000]
+                    [seed as usize % 7];
+            }
+            0x003d_f8e8 => {
+                c.g[A0][0] = wide(0x77, seed);
+                c.g[A1][0] = [
+                    0,
+                    fakes::FAKE as u64 + 0x40,
+                    0x1_0000_0000,
+                    fakes::FAKE as u64 + 0x50,
+                ][seed as usize % 4];
+                c.bus
+                    .write32(ITEM + 0x18, [0, 0, 5, 0][seed as usize / 2 % 4]);
+                c.bus.write32(ITEM + 0x1c, seed / 4 % 2 * 3);
+            }
+            0x003d_f9d8 => {
+                c.g[A0][0] = wide(0x77, seed);
+                c.g[A1][0] = [
+                    0,
+                    SCRATCH as u64 + 0x40,
+                    0,
+                    0x1_0000_0000 | SCRATCH as u64 + 0x80,
+                ][seed as usize % 4];
+                c.g[A2][0] =
+                    [0, 0, SCRATCH as u64 + 0xc0, SCRATCH as u64 + 0xe0][seed as usize / 2 % 4];
+                c.bus.write32(ITEM + 0x10, seed / 8 % 2);
+                c.bus.write32(ITEM + 0x1c, seed / 16 % 2 * 3);
+            }
+            0x003d_faf0 => {
+                c.g[A0][0] = wide(0x77, seed);
+                c.bus.write32(ITEM + 0x10, seed / 8 % 2);
+                c.bus.write32(ITEM + 0x1c, seed / 2 % 2 * 3);
+                c.bus.write32(ITEM + 0xc, seed / 4 % 2);
+            }
+            _ => {}
+        }
+    }
+
+    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    }
+
+    fn boundary_leaf(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary_mapped(
+            old,
+            new,
+            seeds,
+            &|c, seed| setup(c, seed, entry),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    macro_rules! return_pair {
+        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
+            fn $old(c: &mut Cpu) {
+                $generated(c);
+                c.bus.write64(RESULT, c.g[V0][0]);
+            }
+            fn $new(c: &mut Cpu) {
+                $adapter(c);
+                c.bus.write64(RESULT, c.g[V0][0]);
+            }
+        };
+    }
+
+    return_pair!(
+        old_001a39c0,
+        new_001a39c0,
+        ssx3_ee::s03::f_001a39c0__generated,
+        fe_async_manager_get_state_a
+    );
+    return_pair!(
+        old_001a3bf0,
+        new_001a3bf0,
+        ssx3_ee::s03::f_001a3bf0__generated,
+        fe_async_manager_find_free_slot_a
+    );
+    return_pair!(
+        old_001aaf90,
+        new_001aaf90,
+        ssx3_ee::s03::f_001aaf90__generated,
+        net_config_get_error_text_a
+    );
+    return_pair!(
+        old_001b3f78,
+        new_001b3f78,
+        ssx3_ee::s03::f_001b3f78__generated,
+        net_config_ctor_a
+    );
+    return_pair!(
+        old_001b4c00,
+        new_001b4c00,
+        ssx3_ee::s03::f_001b4c00__generated,
+        net_config_on_popup_event_passthrough_a
+    );
+    return_pair!(
+        old_001b4c40,
+        new_001b4c40,
+        ssx3_ee::s03::f_001b4c40__generated,
+        net_config_on_retry_popup_event_a
+    );
+    return_pair!(
+        old_001b55b0,
+        new_001b55b0,
+        ssx3_ee::s03::f_001b55b0__generated,
+        net_config_on_connecting_popup_event_a
+    );
+    return_pair!(
+        old_001b5740,
+        new_001b5740,
+        ssx3_ee::s03::f_001b5740__generated,
+        net_config_on_disconnect_popup_event_a
+    );
+    return_pair!(
+        old_001b5830,
+        new_001b5830,
+        ssx3_ee::s03::f_001b5830__generated,
+        net_config_on_auth_popup_event_a
+    );
+    return_pair!(
+        old_001b5a58,
+        new_001b5a58,
+        ssx3_ee::s03::f_001b5a58__generated,
+        net_config_on_login_popup_event_a
+    );
+    return_pair!(
+        old_001b5cf8,
+        new_001b5cf8,
+        ssx3_ee::s03::f_001b5cf8__generated,
+        net_config_on_info_popup_closed_a
+    );
+    return_pair!(
+        old_001b5d58,
+        new_001b5d58,
+        ssx3_ee::s03::f_001b5d58__generated,
+        net_config_on_child_event_a
+    );
+    return_pair!(
+        old_001b5e28,
+        new_001b5e28,
+        ssx3_ee::s03::f_001b5e28__generated,
+        net_config_widget_command_a
+    );
+    return_pair!(
+        old_001b6080,
+        new_001b6080,
+        ssx3_ee::s03::f_001b6080__generated,
+        net_config_on_widget_list_box_a
+    );
+    return_pair!(
+        old_001b60a8,
+        new_001b60a8,
+        ssx3_ee::s03::f_001b60a8__generated,
+        net_config_on_widget_action_a
+    );
+    return_pair!(
+        old_001bbd08,
+        new_001bbd08,
+        ssx3_ee::s03::f_001bbd08__generated,
+        dup_ctor_a
+    );
+    return_pair!(
+        old_001bc4f0,
+        new_001bc4f0,
+        ssx3_ee::s03::f_001bc4f0__generated,
+        dup_widget_command_a
+    );
+    return_pair!(
+        old_001bc6a0,
+        new_001bc6a0,
+        ssx3_ee::s03::f_001bc6a0__generated,
+        dup_on_child_event_a
+    );
+    return_pair!(
+        old_001bc728,
+        new_001bc728,
+        ssx3_ee::s03::f_001bc728__generated,
+        dup_on_error_popup_event_a
+    );
+    return_pair!(
+        old_001bc818,
+        new_001bc818,
+        ssx3_ee::s03::f_001bc818__generated,
+        dup_on_save_account_answer_a
+    );
+    return_pair!(
+        old_001bc990,
+        new_001bc990,
+        ssx3_ee::s03::f_001bc990__generated,
+        dup_on_created_popup_event_a
+    );
+    return_pair!(
+        old_003deed8,
+        new_003deed8,
+        ssx3_ee::s14::f_003deed8__generated,
+        async_file_pool_pop_a
+    );
+    return_pair!(
+        old_003df690,
+        new_003df690,
+        ssx3_ee::s14::f_003df690__generated,
+        async_file_load_a
+    );
+    return_pair!(
+        old_003df748,
+        new_003df748,
+        ssx3_ee::s14::f_003df748__generated,
+        async_file_load_into_a
+    );
+    return_pair!(
+        old_003df808,
+        new_003df808,
+        ssx3_ee::s14::f_003df808__generated,
+        async_file_read_range_a
+    );
+    return_pair!(
+        old_003df9d8,
+        new_003df9d8,
+        ssx3_ee::s14::f_003df9d8__generated,
+        async_file_get_result_a
+    );
+    return_pair!(
+        old_003dfaf0,
+        new_003dfaf0,
+        ssx3_ee::s14::f_003dfaf0__generated,
+        async_file_cancel_a
+    );
+
+    return_pair!(
+        old_001b6078,
+        new_001b6078,
+        ssx3_ee::s03::f_001b6078__generated,
+        net_config_v21_a
+    );
+
+    #[test]
+    fn t_001a36e8_feasyncmanagerrequesttexture() {
+        boundary(
+            ssx3_ee::s03::f_001a36e8__generated,
+            fe_async_manager_request_texture_a,
+            0x001a_36e8,
+            24,
+        );
+    }
+
+    #[test]
+    fn t_001a3768_feasyncmanagerrequestpeakmap() {
+        boundary(
+            ssx3_ee::s03::f_001a3768__generated,
+            fe_async_manager_request_peak_map_a,
+            0x001a_3768,
+            24,
+        );
+    }
+
+    #[test]
+    fn t_001a37f8_feasyncmanagerrequestsessiontexture() {
+        boundary(
+            ssx3_ee::s03::f_001a37f8__generated,
+            fe_async_manager_request_session_texture_a,
+            0x001a_37f8,
+            32,
+        );
+    }
+
+    #[test]
+    fn t_001a38c0_feasyncmanagercancel() {
+        boundary(
+            ssx3_ee::s03::f_001a38c0__generated,
+            fe_async_manager_cancel_a,
+            0x001a_38c0,
+            64,
+        );
+    }
+
+    #[test]
+    fn t_001a39c0_feasyncmanagergetstate() {
+        boundary_leaf(old_001a39c0, new_001a39c0, 0x001a_39c0, 16);
+    }
+
+    #[test]
+    fn t_001a39d8_feasyncmanagersetstate() {
+        boundary_leaf(
+            ssx3_ee::s03::f_001a39d8__generated,
+            fe_async_manager_set_state_a,
+            0x001a_39d8,
+            16,
+        );
+    }
+
+    #[test]
+    fn t_001a39f0_feasyncmanagerupdate() {
+        boundary(
+            ssx3_ee::s03::f_001a39f0__generated,
+            fe_async_manager_update_a,
+            0x001a_39f0,
+            96,
+        );
+    }
+
+    #[test]
+    fn t_001a3bf0_feasyncmanagerfindfreeslot() {
+        boundary(old_001a3bf0, new_001a3bf0, 0x001a_3bf0, 32);
+    }
+
+    #[test]
+    fn t_001a3c50_feasyncmanagerfreeall() {
+        boundary(
+            ssx3_ee::s03::f_001a3c50__generated,
+            fe_async_manager_free_all_a,
+            0x001a_3c50,
+            48,
+        );
+    }
+
+    #[test]
+    fn t_001a3cd8_feasyncmanagerloadslot() {
+        boundary(
+            ssx3_ee::s03::f_001a3cd8__generated,
+            fe_async_manager_load_slot_a,
+            0x001a_3cd8,
+            48,
+        );
+    }
+
+    #[test]
+    fn t_001aaf90_cfestatenetconfiggeterrortext() {
+        boundary(old_001aaf90, new_001aaf90, 0x001a_af90, 64);
+    }
+
+    #[test]
+    fn t_001b3f78_cfestatenetconfigctor() {
+        boundary(old_001b3f78, new_001b3f78, 0x001b_3f78, 24);
+    }
+
+    #[test]
+    fn t_001b4018_cfestatenetconfigdtor() {
+        boundary(
+            ssx3_ee::s03::f_001b4018__generated,
+            net_config_dtor_a,
+            0x001b_4018,
+            32,
+        );
+    }
+
+    #[test]
+    fn t_001b40d0_cfestatenetconfiginit() {
+        boundary(
+            ssx3_ee::s03::f_001b40d0__generated,
+            net_config_init_a,
+            0x001b_40d0,
+            32,
+        );
+    }
+
+    #[test]
+    fn t_001b4168_cfestatenetconfigshutdown() {
+        boundary(
+            ssx3_ee::s03::f_001b4168__generated,
+            net_config_shutdown_a,
+            0x001b_4168,
+            16,
+        );
+    }
+
+    #[test]
+    fn t_001b4198_cfestatenetconfigsetstate6() {
+        boundary_leaf(
+            ssx3_ee::s03::f_001b4198__generated,
+            net_config_set_state6_a,
+            0x001b_4198,
+            8,
+        );
+    }
+
+    #[test]
+    fn t_001b41a8_cfestatenetconfigupdate() {
+        boundary(
+            ssx3_ee::s03::f_001b41a8__generated,
+            net_config_update_a,
+            0x001b_41a8,
+            120,
+        );
+    }
+
+    #[test]
+    fn t_001b43a8_cfestatenetconfigcheckcard() {
+        boundary(
+            ssx3_ee::s03::f_001b43a8__generated,
+            net_config_check_card_a,
+            0x001b_43a8,
+            48,
+        );
+    }
+
+    #[test]
+    fn t_001b4470_cfestatenetconfigscannextcard() {
+        boundary(
+            ssx3_ee::s03::f_001b4470__generated,
+            net_config_scan_next_card_a,
+            0x001b_4470,
+            96,
+        );
+    }
+
+    #[test]
+    fn t_001b45e8_cfestatenetconfigstartconnect() {
+        boundary(
+            ssx3_ee::s03::f_001b45e8__generated,
+            net_config_start_connect_a,
+            0x001b_45e8,
+            48,
+        );
+    }
+
+    #[test]
+    fn t_001b4c00_cfestatenetconfigonpopupeventpassthrough() {
+        boundary(old_001b4c00, new_001b4c00, 0x001b_4c00, 16);
+    }
+
+    #[test]
+    fn t_001b4c40_cfestatenetconfigonretrypopupevent() {
+        boundary(old_001b4c40, new_001b4c40, 0x001b_4c40, 32);
+    }
+
+    #[test]
+    fn t_001b4fa0_cfestatenetconfighandleloaderror() {
+        boundary(
+            ssx3_ee::s03::f_001b4fa0__generated,
+            net_config_handle_load_error_a,
+            0x001b_4fa0,
+            48,
+        );
+    }
+
+    #[test]
+    fn t_001b5068_cfestatenetconfigsetlistvisible() {
+        boundary(
+            ssx3_ee::s03::f_001b5068__generated,
+            net_config_set_list_visible_a,
+            0x001b_5068,
+            24,
+        );
+    }
+
+    #[test]
+    fn t_001b5268_cfestatenetconfigstartcardscan() {
+        boundary(
+            ssx3_ee::s03::f_001b5268__generated,
+            net_config_start_card_scan_a,
+            0x001b_5268,
+            16,
+        );
+    }
+
+    #[test]
+    fn t_001b52c8_cfestatenetconfigonwidgetcreated() {
+        boundary(
+            ssx3_ee::s03::f_001b52c8__generated,
+            net_config_on_widget_created_a,
+            0x001b_52c8,
+            72,
+        );
+    }
+
+    #[test]
+    fn t_001b54b8_cfestatenetconfigv25() {
+        boundary(
+            ssx3_ee::s03::f_001b54b8__generated,
+            net_config_menu_setup_a,
+            0x001b_54b8,
+            16,
+        );
+    }
+
+    #[test]
+    fn t_001b55b0_cfestatenetconfigonconnectingpopupevent() {
+        boundary(old_001b55b0, new_001b55b0, 0x001b_55b0, 64);
+    }
+
+    #[test]
+    fn t_001b5740_cfestatenetconfigondisconnectpopupevent() {
+        boundary(old_001b5740, new_001b5740, 0x001b_5740, 64);
+    }
+
+    #[test]
+    fn t_001b5830_cfestatenetconfigonauthpopupevent() {
+        boundary(old_001b5830, new_001b5830, 0x001b_5830, 96);
+    }
+
+    #[test]
+    fn t_001b5a58_cfestatenetconfigonloginpopupevent() {
+        boundary(old_001b5a58, new_001b5a58, 0x001b_5a58, 96);
+    }
+
+    #[test]
+    fn t_001b5cf8_cfestatenetconfigoninfopopupclosed() {
+        boundary(old_001b5cf8, new_001b5cf8, 0x001b_5cf8, 32);
+    }
+
+    #[test]
+    fn t_001b5d58_cfestatenetconfigonchildevent() {
+        boundary(old_001b5d58, new_001b5d58, 0x001b_5d58, 96);
+    }
+
+    #[test]
+    fn t_001b5e28_cfestatenetconfigv31() {
+        boundary(old_001b5e28, new_001b5e28, 0x001b_5e28, 96);
+    }
+
+    #[test]
+    fn t_001b6078_cfestatenetconfigv21() {
+        boundary_leaf(old_001b6078, new_001b6078, 0x001b_6078, 4);
+    }
+
+    #[test]
+    fn t_001b6080_cfestatenetconfigonwidgetlistbox() {
+        boundary_leaf(old_001b6080, new_001b6080, 0x001b_6080, 32);
+    }
+
+    #[test]
+    fn t_001b60a8_cfestatenetconfigonwidgetaction() {
+        boundary(old_001b60a8, new_001b60a8, 0x001b_60a8, 96);
+    }
+
+    #[test]
+    fn t_001bbd08_cfestatecreateduplicatector() {
+        boundary(old_001bbd08, new_001bbd08, 0x001b_bd08, 16);
+    }
+
+    #[test]
+    fn t_001bbd60_cfestatecreateduplicateinit() {
+        boundary(
+            ssx3_ee::s03::f_001bbd60__generated,
+            dup_init_a,
+            0x001b_bd60,
+            24,
+        );
+    }
+
+    #[test]
+    fn t_001bbde0_cfestatecreateduplicateupdate() {
+        boundary(
+            ssx3_ee::s03::f_001bbde0__generated,
+            dup_update_a,
+            0x001b_bde0,
+            8,
+        );
+    }
+
+    #[test]
+    fn t_001bbf18_cfestatecreateduplicateonwidgetaction() {
+        boundary(
+            ssx3_ee::s03::f_001bbf18__generated,
+            dup_on_widget_action_a,
+            0x001b_bf18,
+            96,
+        );
+    }
+
+    #[test]
+    fn t_001bc190_cfestatecreateduplicatev25() {
+        boundary(
+            ssx3_ee::s03::f_001bc190__generated,
+            dup_menu_setup_a,
+            0x001b_c190,
+            24,
+        );
+    }
+
+    #[test]
+    fn t_001bc290_cfestatecreateduplicatesubmitaccount() {
+        boundary(
+            ssx3_ee::s03::f_001bc290__generated,
+            dup_submit_account_a,
+            0x001b_c290,
+            16,
+        );
+    }
+
+    #[test]
+    fn t_001bc300_cfestatecreateduplicatesubmitpersonaname() {
+        boundary(
+            ssx3_ee::s03::f_001bc300__generated,
+            dup_submit_persona_name_a,
+            0x001b_c300,
+            32,
+        );
+    }
+
+    #[test]
+    fn t_001bc4f0_cfestatecreateduplicatev31() {
+        boundary(old_001bc4f0, new_001bc4f0, 0x001b_c4f0, 64);
+    }
+
+    #[test]
+    fn t_001bc6a0_cfestatecreateduplicateonchildevent() {
+        boundary(old_001bc6a0, new_001bc6a0, 0x001b_c6a0, 48);
+    }
+
+    #[test]
+    fn t_001bc728_cfestatecreateduplicateonerrorpopupevent() {
+        boundary(old_001bc728, new_001bc728, 0x001b_c728, 64);
+    }
+
+    #[test]
+    fn t_001bc818_cfestatecreateduplicateonsaveaccountanswer() {
+        boundary(old_001bc818, new_001bc818, 0x001b_c818, 64);
+    }
+
+    #[test]
+    fn t_001bc990_cfestatecreateduplicateoncreatedpopupevent() {
+        boundary(old_001bc990, new_001bc990, 0x001b_c990, 64);
+    }
+
+    #[test]
+    fn t_003dee70_asyncfilepoolpush() {
+        boundary(
+            ssx3_ee::s14::f_003dee70__generated,
+            async_file_pool_push_a,
+            0x003d_ee70,
+            32,
+        );
+    }
+
+    #[test]
+    fn t_003deed8_asyncfilepoolpop() {
+        boundary(old_003deed8, new_003deed8, 0x003d_eed8, 32);
+    }
+
+    #[test]
+    fn t_003def40_asyncfileassignserial() {
+        boundary_leaf(
+            ssx3_ee::s14::f_003def40__generated,
+            async_file_assign_serial_a,
+            0x003d_ef40,
+            32,
+        );
+    }
+
+    #[test]
+    fn t_003defc0_asyncfilefree() {
+        boundary(
+            ssx3_ee::s14::f_003defc0__generated,
+            async_file_free_a,
+            0x003d_efc0,
+            48,
+        );
+    }
+
+    #[test]
+    fn t_003df028_asyncfilefinish() {
+        boundary(
+            ssx3_ee::s14::f_003df028__generated,
+            async_file_finish_a,
+            0x003d_f028,
+            48,
+        );
+    }
+
+    #[test]
+    fn t_003df0b8_asyncfileonclose() {
+        boundary(
+            ssx3_ee::s14::f_003df0b8__generated,
+            async_file_on_close_a,
+            0x003d_f0b8,
+            24,
+        );
+    }
+
+    #[test]
+    fn t_003df0f0_asyncfileonreadchunk() {
+        boundary(
+            ssx3_ee::s14::f_003df0f0__generated,
+            async_file_on_read_chunk_a,
+            0x003d_f0f0,
+            64,
+        );
+    }
+
+    #[test]
+    fn t_003df1e0_asyncfileonsize() {
+        boundary(
+            ssx3_ee::s14::f_003df1e0__generated,
+            async_file_on_size_a,
+            0x003d_f1e0,
+            64,
+        );
+    }
+
+    #[test]
+    fn t_003df2c0_asyncfileonopen() {
+        boundary(
+            ssx3_ee::s14::f_003df2c0__generated,
+            async_file_on_open_a,
+            0x003d_f2c0,
+            64,
+        );
+    }
+
+    #[test]
+    fn t_003df3c0_asyncfileonreadrangechunk() {
+        boundary(
+            ssx3_ee::s14::f_003df3c0__generated,
+            async_file_on_read_range_chunk_a,
+            0x003d_f3c0,
+            64,
+        );
+    }
+
+    #[test]
+    fn t_003df488_asyncfileinit() {
+        boundary(
+            ssx3_ee::s14::f_003df488__generated,
+            async_file_init_a,
+            0x003d_f488,
+            48,
+        );
+    }
+
+    #[test]
+    fn t_003df690_asyncfileload() {
+        boundary(old_003df690, new_003df690, 0x003d_f690, 48);
+    }
+
+    #[test]
+    fn t_003df748_asyncfileloadinto() {
+        boundary(old_003df748, new_003df748, 0x003d_f748, 48);
+    }
+
+    #[test]
+    fn t_003df808_asyncfilereadrange() {
+        boundary(old_003df808, new_003df808, 0x003d_f808, 64);
+    }
+
+    #[test]
+    fn t_003df8e8_asyncfilesetcallback() {
+        boundary(
+            ssx3_ee::s14::f_003df8e8__generated,
+            async_file_set_callback_a,
+            0x003d_f8e8,
+            48,
+        );
+    }
+
+    #[test]
+    fn t_003df9d8_asyncfilegetresult() {
+        boundary(old_003df9d8, new_003df9d8, 0x003d_f9d8, 64);
+    }
+
+    #[test]
+    fn t_003dfaf0_asyncfilecancel() {
+        boundary(old_003dfaf0, new_003dfaf0, 0x003d_faf0, 64);
+    }
+}

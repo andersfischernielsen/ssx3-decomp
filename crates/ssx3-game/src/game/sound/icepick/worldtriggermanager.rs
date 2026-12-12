@@ -403,11 +403,7 @@ pub(crate) mod callee {
     /// `strcpy`.
     pub const STRLEN_AND_STRCPY: u32 = 0x0041_66f4;
 
-    /// `cBXString_assign_cstr`.
-    pub const CBXSTRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
 
-    /// `LobbyMan_RequestStatsPage`.
-    pub const LOBBY_MAN_REQUEST_STATS_PAGE: u32 = 0x0025_e348;
 
     /// `PATH_SetTrackControlValue`.
     pub const PATH_SET_TRACK_CONTROL_VALUE: u32 = 0x003d_0d70;

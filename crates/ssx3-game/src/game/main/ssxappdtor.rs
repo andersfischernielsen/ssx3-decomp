@@ -333,13 +333,8 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STATS_PROCESS_RENDER_STUB;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STATS_PROCESS_UPDATE_STUB;
 
-    /// `NetFEState_OnChildEventDefault` (same shard as its caller).
-    pub const NET_FE_ON_CHILD_EVENT_DEFAULT: u32 = 0x001a_93d0;
 
-    /// `cSharedLoginMan_SetAccountName` / `..._Password`.
-    pub const SHARED_LOGIN_SET_ACCOUNT_NAME: u32 = 0x0026_5f18;
 
-    pub const SHARED_LOGIN_SET_ACCOUNT_PASSWORD: u32 = 0x0026_5f68;
 
     /// `MessageCenter_GetInbox`.
     pub const MESSAGE_CENTER_GET_INBOX: u32 = 0x001e_39f8;

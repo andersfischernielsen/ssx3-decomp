@@ -413,3 +413,31 @@ kernel services the function no longer uses, and anything uncertain.
   a real obligation even if the new bridge preserves a prefix; follow that
   difference through the consumer and return continuation, without GPR mementos
   or invented opaque inputs.
+
+- **The fixture's miss hook is not a callee.** A boundary fixture that answers virtual slots with one
+  stand-in target sits on the address of a real function (`0x200ac0`, `EventSelect_OnActivate`); the audit
+  records pairs against that address, and `argreads.py` scans the wrong code (`no` for a1/a2). Decide such
+  pairs at the typed body's real virtual call sites (receiver class family, real slot targets), whatever the
+  scanner says; a dtor-style slot reads its delete flag in a1.
+- **Installed adapters are production code.** `CANDIDATES` may be test-only, but an entry's adapter must exist
+  in production once it is in `TYPED` (macros, helpers and all). Adapters of held entries are `#[cfg(test)]`
+  (the production build is dead-code clean); an item the remaining test fixtures use is `#[cfg(test)]` too,
+  not deleted (cleanup tools read the lib-only warnings separately from the lib-test ones).
+- **Return values and widths.** A void-looking function leaves a loaded word, the constant of a `li v0, N` or a
+  compare result in `v0`; `(0u64 < reg)` is `sltu zero, reg` (unsigned, "not zero"). An argument that the old
+  body spilled with `sw` and reloaded with `lw` is the sign-extended low word, not the whole register.
+- **Read the complete twin.** A truncated dump of the generated twin produced a function that did only its
+  first block; check every early exit (a conditional next to a `c.lq`) and recompute every `base +/- offset`
+  constant against the twin.
+- **Fixture hygiene.** The fake must not count, journal or unwind on calls the typed side folds away (private
+  `sprintf`/`StrHash` on a stack buffer); journal stack-window pointers as a marker, not the raw address; zero
+  stack words the old body never writes; NUL-terminate strings the real libc callees walk and never hand
+  `strncpy` a negative count; keep every loop bounded; a fake's keyed answers hash only the registers the
+  callee takes.
+- **`argreads.py` false positives** (path-complete scanners were written for n15): `beq zero,zero` is an
+  unconditional branch; a branch-likely delay slot executes only when taken; `ldl`/`ldr` and `lwl`/`lwr` pairs
+  kill their register together; a sprintf-family a3/t-lane "read" is the va-save-area spill, consumed only by
+  a further conversion (read the key's English text from the AMER `.LOC` files on the ISO).
+- **Accepted assumptions are recorded.** A pair that no scan can close but every enumerated receiver family
+  (and the ABI: a `(this, flags)` destructor reads no a3) agrees on is accepted once, with its proof and
+  assumption, in `docs/porting/native-accepted-decisions.tsv`; it is not re-decided per unit.

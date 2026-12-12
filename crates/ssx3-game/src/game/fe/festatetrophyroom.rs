@@ -226,20 +226,8 @@ pub(crate) mod callee {
         f: ee::s03::NetFEState_OnDisconnectedPopupEvent,
     };
 
-    pub const NET_FE_STATE_ON_CHILD_EVENT: Callee = Callee {
-        addr: 0x001a_97b8,
-        f: ee::s03::NetFEState_OnChildEvent,
-    };
 
-    pub const NET_FE_STATE_ON_ACTIVATE: Callee = Callee {
-        addr: 0x001a_87d0,
-        f: ee::s03::NetFEState_OnActivate,
-    };
 
-    pub const CHAT_ROOM_UPDATE_PLAYER_QUALITY: Callee = Callee {
-        addr: 0x001b_3bf0,
-        f: ee::s03::cFEStateChatRoom_UpdatePlayerQuality,
-    };
 
     pub const FE_STATE_LOGIN_CTOR: Callee = Callee {
         addr: 0x001b_ee30,
@@ -251,15 +239,7 @@ pub(crate) mod callee {
         f: ee::s03::cFEStateLogin_OnChildEvent,
     };
 
-    pub const NET_QUICK_PLAY_POPUP_ON_OPTIONS_EVENT: Callee = Callee {
-        addr: 0x001c_1b88,
-        f: ee::s03::cFEStateNetQuickPlayPopup_OnOptionsPopupEvent,
-    };
 
-    pub const FE_STATE_STATS_REFRESH_RESULTS: Callee = Callee {
-        addr: 0x001c_3310,
-        f: ee::s03::cFEStateStats_RefreshResults,
-    };
 
     pub const POPUP_CONFIRM_GET_TEXT_BOX_SIZE: Callee = Callee {
         addr: 0x001c_9210,

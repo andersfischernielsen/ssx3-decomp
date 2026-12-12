@@ -18,6 +18,14 @@ pub mod all_in_one_fe;
 pub mod audio_lock_support;
 pub mod audio_update_support;
 pub mod backend_interface_support;
+pub mod feasyncfile;
+pub mod feasyncfile_2;
+pub mod feasyncfile_3;
+pub mod feasyncfile_4;
+pub mod feasyncfile_5;
+pub mod feasyncfile_6;
+pub mod feasyncfile_7;
+pub mod feasyncfile_8;
 pub mod feflowstate;
 pub mod fereal;
 pub mod fereal_custom;
@@ -91,6 +99,14 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         audio_lock_support::TYPED,
         audio_update_support::TYPED,
         backend_interface_support::TYPED,
+        feasyncfile::TYPED,
+        feasyncfile_2::TYPED,
+        feasyncfile_3::TYPED,
+        feasyncfile_4::TYPED,
+        feasyncfile_5::TYPED,
+        feasyncfile_6::TYPED,
+        feasyncfile_7::TYPED,
+        feasyncfile_8::TYPED,
         feflowstate::TYPED,
         fereal::TYPED,
         fereal_custom::TYPED,

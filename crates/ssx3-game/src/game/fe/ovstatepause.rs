@@ -515,15 +515,7 @@ pub(crate) mod callee {
         f: ee::s13::UIText_SetString,
     };
 
-    pub const CHECK_ACCOUNT_NAME: Callee = Callee {
-        addr: 0x001a_c360,
-        f: ee::s03::cFEUseExistingAccount_CheckAccountName,
-    };
 
-    pub const CHECK_PASSWORD: Callee = Callee {
-        addr: 0x001a_c2b8,
-        f: ee::s03::cFEUseExistingAccount_CheckPassword,
-    };
 
     pub const NET_FE_STATE_ON_CHILD_EVENT: Callee = Callee {
         addr: 0x001a_97b8,

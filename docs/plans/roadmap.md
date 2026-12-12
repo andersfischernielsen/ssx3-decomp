@@ -223,6 +223,12 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    bodies for direct callers. The final pruned binary passes nine events, eight
    scenarios, the 6000-frame replay and 17,900 saved-profile menu frames at 120 Hz,
    with advancing race clock/course and no stall/crash; the gate is re-baselined.
+   The online/async batch installs 496 of the 568 `feasyncfile` entries (eight new modules; 1,053 cumulative
+   FE-crate entries; 1,614 FE entries remain), deleting the 496 replaced bodies and 739 dead helpers. Its 545 strict
+   tests, nine events, eight scenarios, the 6000-frame replay and the 17,900-frame menu replay pass, and the replay
+   RAM is identical to the previous baseline (these online states are not reached offline). Its 373 decided
+   dropped-argument pairs are in `docs/porting/fe-async-args.tsv`; five global receiver-class assumptions are in
+   `docs/porting/native-accepted-decisions.tsv`; 72 held entries are in `docs/porting/fe-held.tsv`.
    Credits activation/render, UberTrick button-icon setup and FE module rendering remain
    old until their private vector/vertex initialization is established by bounded fixtures.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances

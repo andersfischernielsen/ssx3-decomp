@@ -256,10 +256,6 @@ pub(crate) mod callee {
 
     // s03
 
-    pub const FE_ASYNC_MANAGER_SET_FILE_STATUS: Callee = Callee {
-        addr: 0x001a_39d8,
-        f: ee::s03::f_001a39d8,
-    };
 
     // s07
 

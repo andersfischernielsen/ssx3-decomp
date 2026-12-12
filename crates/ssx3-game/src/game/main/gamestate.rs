@@ -419,15 +419,7 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::RAND_NEXT;
 
-    pub const C_FE_STATE_ONLINE_CHARACTER_SELECT_SHOW_OPPONENT_CHAR: Callee = Callee {
-        addr: 0x001b_1760,
-        f: ee::s03::cFEStateOnlineCharacterSelect_ShowOpponentChar,
-    };
 
-    pub const C_FE_STATE_ONLINE_CHARACTER_SELECT_SHOW_CHAR_STATS: Callee = Callee {
-        addr: 0x001b_1b98,
-        f: ee::s03::cFEStateOnlineCharacterSelect_ShowCharStats,
-    };
 
     pub const MESSAGE_CENTER_REMOVE_MESSAGE: Callee = Callee {
         addr: 0x001e_31b8,
@@ -564,10 +556,6 @@ pub(crate) mod callee {
         f: ee::s10::AdfDataSource_dtor,
     };
 
-    pub const C_KEYBOARD_POPUP_SET_KEY_ENABLED: Callee = Callee {
-        addr: 0x001c_e3c8,
-        f: ee::s04::cKeyboardPopup_SetKeyEnabled,
-    };
 
     pub const RIDER_CLEAR_NEARBY_LIGHTS: Callee = Callee {
         addr: 0x0012_2658,
@@ -589,15 +577,7 @@ pub(crate) mod callee {
         f: ee::s10::__builtin_delete,
     };
 
-    pub const NET_FE_STATE_OPEN_KEYBOARD_TEXT_ID: Callee = Callee {
-        addr: 0x001a_9150,
-        f: ee::s03::NetFEState_OpenKeyboardTextId,
-    };
 
-    pub const NET_FE_STATE_ON_CHILD_EVENT_3: Callee = Callee {
-        addr: 0x001a_97b8,
-        f: ee::s03::NetFEState_OnChildEvent,
-    };
 
     pub const SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: Callee = Callee {
         addr: 0x0028_7968,
@@ -623,7 +603,6 @@ pub(crate) mod callee {
     // `jal`s whose target lives in another shard).
     pub const EA_MEM_ALLOC_NAMED_3: u32 = 0x0031_7d70;
 
-    pub const MEM_MOVE: u32 = 0x0041_610c;
 
     pub const STR_COPY: u32 = 0x0041_66f4;
 

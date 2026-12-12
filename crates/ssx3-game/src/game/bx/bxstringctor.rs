@@ -416,15 +416,7 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::EA_MEM_COPY;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::PATH_DATA_READ_FLOAT;
 
-    pub const C_FE_STATE_LOBBY_MENU_FILL_PLAYER_LIST: Callee = Callee {
-        addr: 0x001b_e540,
-        f: ee::s03::cFEStateLobbyMenu_FillPlayerList,
-    };
 
-    pub const C_FE_STATE_LOBBY_MENU_UPDATE_PLAYER_SCROLL_ARROWS: Callee = Callee {
-        addr: 0x001b_e720,
-        f: ee::s03::cFEStateLobbyMenu_UpdatePlayerScrollArrows,
-    };
 
     pub const EVENT_SELECT_ON_ACTIVATE: Callee = Callee {
         addr: 0x0020_0ac0,
@@ -521,15 +513,7 @@ pub(crate) mod callee {
         f: ee::s05::f_0022e278,
     };
 
-    pub const NET_FE_STATE_GET_POPUP: Callee = Callee {
-        addr: 0x001a_9c50,
-        f: ee::s03::f_001a9c50,
-    };
 
-    pub const NET_FE_STATE_SHOW_POPUP: Callee = Callee {
-        addr: 0x001a_9bc0,
-        f: ee::s03::f_001a9bc0,
-    };
 
     pub const MESSAGE_CENTER_GET_INBOX: Callee = Callee {
         addr: 0x001e_39f8,

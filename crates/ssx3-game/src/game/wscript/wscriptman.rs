@@ -175,15 +175,7 @@ pub(crate) mod callee {
         f: ee::s03::cFEStateOnlineCharacterSelect_EmptyChildHandler,
     };
 
-    pub const NET_FE_STATE_ON_CHILD_EVENT: Callee = Callee {
-        addr: 0x001a_97b8,
-        f: ee::s03::NetFEState_OnChildEvent,
-    };
 
-    pub const NET_FE_STATE_CTOR: Callee = Callee {
-        addr: 0x001a_8500,
-        f: ee::s03::NetFEState_ctor,
-    };
 
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
