@@ -949,9 +949,7 @@ pub(crate) mod callee {
 
     pub const SND_SPU_MEM_SET_BASE: u32 = 0x003b_5b20;
 
-    pub const LOBBY_OCCUPANT_POP: u32 = 0x002c_c460;
 
-    pub const LOBBY_OCCUPANT_SELECT: u32 = 0x002c_c3b8;
 
     pub const SCE_MC_SEEK: u32 = 0x0040_9f28;
 

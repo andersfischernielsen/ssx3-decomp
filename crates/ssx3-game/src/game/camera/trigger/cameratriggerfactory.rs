@@ -714,10 +714,6 @@ pub(crate) mod callee {
         f: ee::s12::f_00370d60,
     };
 
-    pub const BUY_POPUP_RESET: Callee = Callee {
-        addr: 0x001c_a8a0,
-        f: ee::s04::f_001ca8a0,
-    };
 
     pub const STOP_LOADING_SCREEN_LOOP: Callee = Callee {
         addr: 0x0028_fa98,
@@ -774,10 +770,6 @@ pub(crate) mod callee {
         f: ee::s04::f_001ce9e0,
     };
 
-    pub const UI_STATE_CTOR_2_2: Callee = Callee {
-        addr: 0x0039_e318,
-        f: ee::s13::f_0039e318,
-    };
 
     pub const LOAD_INDICATOR_RENDER: Callee = Callee {
         addr: 0x0023_1fc0,

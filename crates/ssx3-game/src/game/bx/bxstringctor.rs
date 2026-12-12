@@ -478,15 +478,7 @@ pub(crate) mod callee {
         f: ee::s07::SndBankMan_InitLoadRequest,
     };
 
-    pub const POPUP_SET_WIDGET_ALIGN: Callee = Callee {
-        addr: 0x001c_8930,
-        f: ee::s03::f_001c8930,
-    };
 
-    pub const POPUP_SET_WRAPPED_TEXT: Callee = Callee {
-        addr: 0x001c_97e0,
-        f: ee::s03::f_001c97e0,
-    };
 
     pub const MULTIPARTICLE_MAN_CLEAR: Callee = Callee {
         addr: 0x0035_7b38,
@@ -513,12 +505,6 @@ pub(crate) mod callee {
         f: ee::s05::f_0022e278,
     };
 
-
-
-    pub const MESSAGE_CENTER_GET_INBOX: Callee = Callee {
-        addr: 0x001e_39f8,
-        f: ee::s04::f_001e39f8,
-    };
 
     pub const SSX_AUDIO_IS_DJ_SPEECH_ON: Callee = Callee {
         addr: 0x0029_f0d8,

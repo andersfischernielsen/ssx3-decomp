@@ -3133,7 +3133,50 @@ const DESC_TO_STRING: u32 = 0x001c_80e8;
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x001c_58e8, popup_confirm_base_ctor_a, "cFEPopupConfirm_BaseCtor"),
+    (0x001c_5a90, popup_confirm_base_dtor_a, "cFEPopupConfirm_BaseDtor"),
+    (0x001c_5af8, popup_confirm_v04_a, "cFEPopupConfirm_v04"),
+    (0x001c_5b68, popup_confirm_v05_a, "cFEPopupConfirm_v05"),
+    (0x001c_5b88, popup_confirm_v06_a, "cFEPopupConfirm_v06"),
+    (0x001c_5dd0, popup_confirm_transition_out_a, "cFEPopupConfirm_TransitionOut"),
+    (0x001c_5e58, popup_confirm_set_content_visible_a, "cFEPopupConfirm_SetContentVisible"),
+    (0x001c_5f20, popup_confirm_set_fade_a, "cFEPopupConfirm_SetFade"),
+    (0x001c_6230, popup_confirm_find_widgets_a, "cFEPopupConfirm_FindWidgets"),
+    (0x001c_66e8, popup_confirm_apply_background_style_a, "cFEPopupConfirm_ApplyBackgroundStyle"),
+    (0x001c_6b08, popup_confirm_apply_config_a, "cFEPopupConfirm_ApplyConfig"),
+    (0x001c_7040, popup_confirm_layout_post_text_a, "cFEPopupConfirm_LayoutPostText"),
+    (0x001c_75c8, popup_confirm_select_option_a, "cFEPopupConfirm_SelectOption"),
+    (0x001c_7620, popup_confirm_compute_background_scale_a, "cFEPopupConfirm_ComputeBackgroundScale"),
+    (0x001c_7738, popup_confirm_apply_background_scale_a, "cFEPopupConfirm_ApplyBackgroundScale"),
+    (0x001c_78c0, popup_confirm_position_background_a, "cFEPopupConfirm_PositionBackground"),
+    (0x001c_7be0, popup_confirm_get_centered_x_a, "cFEPopupConfirm_GetCenteredX"),
+    (0x001c_7c20, popup_confirm_layout_frame_a, "cFEPopupConfirm_LayoutFrame"),
+    (0x001c_8050, popup_confirm_set_text_from_desc_a, "cFEPopupConfirm_SetTextFromDesc"),
+    (0x001c_8258, popup_confirm_get_widget_text_a, "cFEPopupConfirm_GetWidgetText"),
+    (0x001c_84a8, popup_confirm_measure_line_a, "cFEPopupConfirm_MeasureLine"),
+    (0x001c_8568, popup_confirm_measure_line_w_a, "cFEPopupConfirm_MeasureLineW"),
+    (0x001c_8758, popup_confirm_layout_menu_a, "cFEPopupConfirm_LayoutMenu"),
+    (0x001c_88c8, popup_confirm_position_buttons_a, "cFEPopupConfirm_PositionButtons"),
+    (0x001c_8a38, popup_confirm_reset_layout_a, "cFEPopupConfirm_ResetLayout"),
+    (0x001c_9b28, popup_confirm_set_text_measured_a, "cFEPopupConfirm_SetTextMeasured"),
+    (0x001c_9b68, popup_confirm_accumulate_size_a, "cFEPopupConfirm_AccumulateSize"),
+    (0x001c_9b98, popup_confirm_open_confirm_popup_a, "cFEPopupConfirm_OpenConfirmPopup"),
+    (0x001c_9cd0, popup_confirm_adjust_draw_layer_a, "cFEPopupConfirm_AdjustDrawLayer"),
+    (0x001c_a0f0, popup_confirm_set_option_enabled_a, "cFEPopupConfirm_SetOptionEnabled"),
+    (0x001c_a150, popup_confirm_get_selection_a, "cFEPopupConfirm_GetSelection"),
+    (0x001c_a180, popup_confirm_on_widget_notify_a, "cFEPopupConfirm_OnWidgetNotify"),
+    (0x001c_a298, popup_confirm_on_widget_action_a, "cFEPopupConfirm_OnWidgetAction"),
+    (0x001c_a488, popup_confirm_hide_widget_a, "cFEPopupConfirm_HideWidget"),
+    (0x001c_a4c0, popup_confirm_show_widget_a, "cFEPopupConfirm_ShowWidget"),
+    (0x001c_a4f8, popup_confirm_v24_a, "cFEPopupConfirm_v24"),
+    (0x001c_a528, popup_confirm_update_a, "cFEPopupConfirm_Update"),
+    (0x001c_a578, popup_confirm_render_a, "cFEPopupConfirm_Render"),
+    (0x001c_a598, popup_confirm_on_child_event_a, "cFEPopupConfirm_OnChildEvent"),
+    (0x001d_dbd0, popup_confirm_base_ctor_2_a, "cFEPopupConfirm_BaseCtor_2"),
+    (0x001d_de78, popup_confirm_ctor_2_a, "cFEPopupConfirm_ctor_2"),
+    (0x001d_deb8, popup_confirm_dtor_a, "cFEPopupConfirm_dtor"),
+];
 
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[

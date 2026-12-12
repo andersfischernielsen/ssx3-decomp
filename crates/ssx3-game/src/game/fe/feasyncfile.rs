@@ -9,7 +9,7 @@ use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
-use crate::call::VSlot;
+
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
@@ -44,8 +44,6 @@ use crate::game::lib::eafile::EA_DATA_HI;
 
 pub(crate) use crate::game::main::ssxappdtor::p;
 
-
-pub(crate) use crate::game::movie::movieplayer::lw_at;
 
 
 
@@ -1053,18 +1051,6 @@ pub(crate) mod callee {
 
 
 
-
-
-    pub const OV_MESSAGE_CENTER_REFRESH_LIST: Callee = Callee {
-        addr: 0x001e_48b0,
-        f: ee::s04::f_001e48b0,
-    };
-
-    pub const OV_MESSAGE_CENTER_UPDATE_COUNT_TEXT: Callee = Callee {
-        addr: 0x001e_4758,
-        f: ee::s04::f_001e4758,
-    };
-
     // Memory card / app modules (shard 6).
     pub const APP_MODULE_CTOR: Callee = Callee {
         addr: 0x0023_1cd0,
@@ -1312,18 +1298,6 @@ pub(crate) mod callee {
 
 
 
-
-
-    pub const MESSAGE_CENTER_IS_FLAG_SET: Callee = Callee {
-        addr: 0x001e_3a30,
-        f: ee::s04::f_001e3a30,
-    };
-
-    pub const MESSAGE_CENTER_EMPTY_TRIGGER: Callee = Callee {
-        addr: 0x001e_1548,
-        f: ee::s04::f_001e1548,
-    };
-
     pub const LOBBY_MAN_SEND_REQUEST: Callee = Callee {
         addr: 0x0025_b608,
         f: ee::s06::f_0025b608,
@@ -1377,7 +1351,6 @@ pub(crate) mod callee {
 
     pub const WORLD_CACHE_STREAMER_UPDATE_VIEW: u32 = 0x003a_9d60;
 
-    pub const GAME_MODULE_DTOR: u32 = 0x001a_85d0;
 
     pub const WORLD_OBJ_CTOR_3: u32 = 0x0034_fb00;
 
@@ -1866,10 +1839,6 @@ pub(crate) mod callee {
         f: ee::s02::cFEStateOptionsHUD_RefreshSelection,
     };
 
-    pub const MESSAGE_CENTER_SET_FLAG_2: Callee = Callee {
-        addr: 0x001e_3a78,
-        f: ee::s04::MessageCenter_SetFlag,
-    };
 
     pub const BXSTRING_CTOR_COPY: Callee = Callee {
         addr: 0x0031_7fe8,
@@ -1927,20 +1896,6 @@ pub(crate) mod callee {
 
 
 
-    pub const C_BX_STRING_ASSIGN_CSTR: Callee = Callee {
-        addr: 0x0031_84e8,
-        f: ee::s10::cBXString_assign_cstr,
-    };
-
-    pub const UI_TEXT_GET_OWNED_STRING: Callee = Callee {
-        addr: 0x003a_0c00,
-        f: ee::s13::UIText_GetOwnedString,
-    };
-
-    pub const UI_TEXT_GET_ID_STRING: Callee = Callee {
-        addr: 0x003a_0c28,
-        f: ee::s13::UIText_GetIdString,
-    };
 
     pub const UI_TEXT_SET_TEXT_ID_2: Callee = Callee {
         addr: 0x003a_1000,
@@ -1957,10 +1912,6 @@ pub(crate) mod callee {
         f: ee::s01::BELibrary_GetInterface,
     };
 
-    pub const KEYBOARD_POPUP_FIND_ENABLED_IN_COLUMN_FROM_TOP: Callee = Callee {
-        addr: 0x001c_c090,
-        f: ee::s04::cKeyboardPopup_FindEnabledInColumnFromTop,
-    };
 
     pub const UI_STATE_CTOR_2_4: Callee = Callee {
         addr: 0x0039_e318,
@@ -2052,15 +2003,7 @@ pub(crate) mod callee {
         f: ee::s08::UStr_SprintfAsciiFmt,
     };
 
-    pub const U_STR_TO_ASCII: Callee = Callee {
-        addr: 0x002c_2580,
-        f: ee::s08::UStr_ToAscii,
-    };
 
-    pub const U_STR_LEN: Callee = Callee {
-        addr: 0x003d_bca0,
-        f: ee::s14::UStr_Len,
-    };
 
 
 
@@ -2074,10 +2017,6 @@ pub(crate) mod callee {
         f: ee::s06::cCommSystem_ChannelSend,
     };
 
-    pub const OPERATOR_NEW_NAMED_4: Callee = Callee {
-        addr: 0x0031_7e30,
-        f: ee::s10::operator_new_named,
-    };
 
 
 
@@ -2133,15 +2072,7 @@ pub(crate) mod callee {
         f: ee::s12::cPS2GridMesh_ctor,
     };
 
-    pub const KEYBOARD_IS_KEY_ENABLED: Callee = Callee {
-        addr: 0x001c_e560,
-        f: ee::s04::cKeyboardPopup_IsKeyEnabled,
-    };
 
-    pub const KEYBOARD_FIND_ENABLED_FROM_TOP: Callee = Callee {
-        addr: 0x001c_c090,
-        f: ee::s04::cKeyboardPopup_FindEnabledInColumnFromTop,
-    };
 
     pub const FEMODULE_GET_RIDER_PREVIEW_2: Callee = Callee {
         addr: 0x001a_0548,
@@ -2189,55 +2120,15 @@ pub(crate) mod callee {
         f: ee::s14::AsyncFile_Cancel,
     };
 
-    pub const MENU_SYS_POP_PAGE: Callee = Callee {
-        addr: 0x002c_c460,
-        f: ee::s09::f_002cc460,
-    };
 
-    pub const MENU_SYS_PUSH_PAGE: Callee = Callee {
-        addr: 0x002c_c3b8,
-        f: ee::s09::f_002cc3b8,
-    };
 
-    pub const LOBBY_MAN_LOGIN: Callee = Callee {
-        addr: 0x0025_c610,
-        f: ee::s06::f_0025c610,
-    };
 
-    pub const LOBBY_MAN_SELECT_PERSONA_INDEX: Callee = Callee {
-        addr: 0x0025_cd28,
-        f: ee::s06::f_0025cd28,
-    };
 
-    pub const LOBBY_MAN_GET_ROOM_NAME: Callee = Callee {
-        addr: 0x0025_f150,
-        f: ee::s06::f_0025f150,
-    };
 
-    pub const LOBBY_MAN_MOVE_TO_ROOM_INDEX: Callee = Callee {
-        addr: 0x0025_d800,
-        f: ee::s06::f_0025d800,
-    };
 
-    pub const LOBBY_MAN_GET_ROOM_COUNT: Callee = Callee {
-        addr: 0x0025_f120,
-        f: ee::s06::f_0025f120,
-    };
 
-    pub const LOBBY_MAN_IS_IN_ROOM: Callee = Callee {
-        addr: 0x0025_f430,
-        f: ee::s06::f_0025f430,
-    };
 
-    pub const LOBBY_MENU_SHOW_ERROR: Callee = Callee {
-        addr: 0x0017_da30,
-        f: ee::s02::f_0017da30,
-    };
 
-    pub const LOBBY_MENU_START_NET_RACE: Callee = Callee {
-        addr: 0x0017_de70,
-        f: ee::s02::f_0017de70,
-    };
 
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
@@ -2278,9 +2169,7 @@ pub(crate) mod table {
 
     pub const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
-    pub const BE_NEW_RACE_SET_GAME_MODE: u32 = 0x0014_5108;
 
-    pub const BE_NEW_RACE_SET_EVENT_TYPE: u32 = 0x0014_4df0;
 
     pub const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 
@@ -2310,7 +2199,6 @@ pub(crate) mod addr {
 
     pub const __BUILTIN_DELETE: u32 = 0x0031_7e50;
 
-    pub const EA_MEM_FREE: u32 = 0x0031_7e98;
 
     pub const __FIXUNSSFSI: u32 = 0x0041_39f8;
 
@@ -2412,30 +2300,6 @@ pub(crate) mod dnas_error {
 // ---------------------------------------------------------------------------
 // Front-end state hooks: virtual methods on a member object.
 
-
-
-/// The `OnWidgetAction` hooks: `A1` is forwarded from the caller, the method
-/// is slot +0xc0 of the vtable at `*(*(this + 0x20) + 8)`.
-pub(crate) fn widget_action_v24(c: &mut Cpu, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        let this = abi::arg(c, 0);
-        let obj = lw_at(c, this as u64, 0x20);
-        c.g[A3][0] = obj;
-        let vt = lw_at(c, obj, 8);
-        c.g[V1][0] = vt;
-        let m = VSlot::read(c, vt, 0xc0);
-        c.g[A0][0] = m.delta;
-        c.g[V0][0] = m.func;
-        c.g[A0][0] = sx((obj as u32).wrapping_add(m.delta as u32));
-        call_ptr(c, m.func as u32, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 
 
@@ -2808,11 +2672,6 @@ pub(crate) fn lw_at_2(c: &mut Cpu, base: u32, off: u32) -> u64 {
     Addr(p(base, off)).lw(c)
 }
 
-/// `lw` at `base + off` as a 32-bit value.
-#[inline(always)]
-pub(crate) fn u32_at(c: &mut Cpu, base: u32, off: u32) -> u32 {
-    lw_at_2(c, base, off) as u32
-}
 
 // ---------------------------------------------------------------------------
 // Front end: net messenger creation and screen initialisation.
@@ -38476,14 +38335,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::ovstatepause::tests::globals_2 as globals_3;
 
 
-
-
-
-
-
-
-    pub(crate) use crate::game::movie::movieplayer::tests::globals;
-
     pub(crate) use crate::game::movie::movieplayer::tests::BE_LIBRARY;
 
 
@@ -38546,23 +38397,6 @@ pub(crate) mod tests {
         c.bus.write32(crate::difftest::fakes::LOG_RESULTS, 0x42);
     }
 
-
-
-
-    /// The five `OnWidgetAction`/`v24` wrappers share one shape.
-    pub(crate) fn widget_action_test(generated: GuestFn, hand: GuestFn, salt: u64, obj_off: u32) {
-        check(generated, hand, 40, &|c, seed| {
-            let _r = machine(c, seed, salt, 1);
-            globals(c);
-            c.g[A0][0] = sx(DATA);
-            // `*(this + obj_off)` is the widget object; its vtable (at +8) is
-            // zero for odd seeds and a fake vtable for even ones.
-            c.bus.write32(
-                DATA + obj_off,
-                if seed % 2 == 0 { DATA + 0x3000 } else { 0 },
-            );
-        });
-    }
 
 
 
@@ -39005,15 +38839,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// A screen-shaped object whose hash list contains one entry with hash 0
-    /// (the test machine's string globals are zero, so `StrHashElf` returns 0).
-    pub(crate) fn hash_screen(c: &mut Cpu, screen: u32, node: u32) {
-        c.bus.write32(screen + 0x38, DATA + 0x40_10);
-        c.bus.write32(DATA + 0x40_10, 1);
-        c.bus.write32(screen + 0x3c, DATA + 0x40_00);
-        c.bus.write32(DATA + 0x40_00, node);
-        c.bus.write32(node + 0x38, 0);
-    }
 
     pub(crate) fn init_setup(c: &mut Cpu, seed: u32, salt: u64) {
         machine(c, seed, salt, 3);
@@ -50068,8 +49893,6 @@ pub(crate) mod tests {
     /// C strings and message ids.
     pub(crate) const STR: u32 = FIX + 0x1000;
 
-    /// Fixture vtables.
-    pub(crate) const VT_3: u32 = FIX + 0x1400;
 
     pub(crate) static PREV_IS_IN_ROOM: AtomicUsize = AtomicUsize::new(0);
 

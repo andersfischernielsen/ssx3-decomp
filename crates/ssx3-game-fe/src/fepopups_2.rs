@@ -2487,7 +2487,47 @@ pure_unit_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x001c_b138, keyboard_popup_dtor_a, "cKeyboardPopup_dtor"),
+    (0x001c_b1a0, keyboard_popup_init_a, "cKeyboardPopup_Init"),
+    (0x001c_b208, keyboard_popup_update_a, "cKeyboardPopup_Update"),
+    (0x001c_b290, keyboard_popup_on_widget_action_a, "cKeyboardPopup_OnWidgetAction"),
+    (0x001c_b2c8, keyboard_popup_on_widget_created_a, "cKeyboardPopup_OnWidgetCreated"),
+    (0x001c_b3d0, keyboard_popup_v24_a, "cKeyboardPopup_v24"),
+    (0x001c_b500, keyboard_move_left_a, "cKeyboardPopup_MoveLeft"),
+    (0x001c_b650, keyboard_move_right_a, "cKeyboardPopup_MoveRight"),
+    (0x001c_b7f0, keyboard_popup_move_up_a, "cKeyboardPopup_MoveUp"),
+    (0x001c_b9b0, keyboard_popup_move_down_a, "cKeyboardPopup_MoveDown"),
+    (0x001c_bb70, keyboard_popup_move_up_from_top_row_a, "cKeyboardPopup_MoveUpFromTopRow"),
+    (0x001c_bc48, keyboard_popup_move_down_from_top_row_a, "cKeyboardPopup_MoveDownFromTopRow"),
+    (0x001c_bce8, keyboard_popup_move_down_from_bottom_row_a, "cKeyboardPopup_MoveDownFromBottomRow"),
+    (0x001c_bdb0, keyboard_popup_move_up_from_digit_row_a, "cKeyboardPopup_MoveUpFromDigitRow"),
+    (0x001c_bf20, keyboard_popup_move_up_from_bottom_row_a, "cKeyboardPopup_MoveUpFromBottomRow"),
+    (0x001c_bfc0, keyboard_popup_move_down_from_row4_a, "cKeyboardPopup_MoveDownFromRow4"),
+    (0x001c_c090, keyboard_popup_find_enabled_in_column_from_top_a, "cKeyboardPopup_FindEnabledInColumnFromTop"),
+    (0x001c_c0e0, keyboard_popup_find_enabled_in_column_from_bottom_a, "cKeyboardPopup_FindEnabledInColumnFromBottom"),
+    (0x001c_c140, keyboard_popup_step_up_to_enabled_key_a, "cKeyboardPopup_StepUpToEnabledKey"),
+    (0x001c_c190, keyboard_popup_step_down_to_enabled_key_a, "cKeyboardPopup_StepDownToEnabledKey"),
+    (0x001c_c620, keyboard_popup_insert_char_a, "cKeyboardPopup_InsertChar"),
+    (0x001c_c6e8, keyboard_popup_handle_key_char_a, "cKeyboardPopup_HandleKeyChar"),
+    (0x001c_ce98, keyboard_popup_mask_text_a, "cKeyboardPopup_MaskText"),
+    (0x001c_cf70, keyboard_popup_set_static_wide_text_a, "cKeyboardPopup_SetStaticWideText"),
+    (0x001c_d020, keyboard_popup_set_static_text_id_a, "cKeyboardPopup_SetStaticTextId"),
+    (0x001c_d0b0, keyboard_popup_set_min_length_a, "cKeyboardPopup_SetMinLength"),
+    (0x001c_e2a8, keyboard_popup_build_keys_a, "cKeyboardPopup_BuildKeys"),
+    (0x001c_e4c8, keyboard_popup_apply_font_scale_a, "cKeyboardPopup_ApplyFontScale"),
+    (0x001c_e520, keyboard_popup_ensure_cursor_on_enabled_key_a, "cKeyboardPopup_EnsureCursorOnEnabledKey"),
+    (0x001c_e560, keyboard_popup_is_key_enabled_a, "cKeyboardPopup_IsKeyEnabled"),
+    (0x001d_e288, keyboard_popup_ctor_2_a, "cKeyboardPopup_ctor_2"),
+    (0x001d_e2d8, keyboard_popup_transition_out_a, "cKeyboardPopup_TransitionOut"),
+    (0x001d_e2e8, keyboard_popup_get_text_length_a, "cKeyboardPopup_GetTextLength"),
+    (0x001d_e350, keyboard_popup_set_key_4b_enabled_a, "cKeyboardPopup_SetKey4BEnabled"),
+    (0x001d_e378, keyboard_popup_set_key_1c_enabled_a, "cKeyboardPopup_SetKey1CEnabled"),
+    (0x001d_e3a0, keyboard_popup_set_key_45_enabled_a, "cKeyboardPopup_SetKey45Enabled"),
+    (0x001d_e3c8, keyboard_popup_set_key_4f_enabled_a, "cKeyboardPopup_SetKey4FEnabled"),
+    (0x001d_e3f0, keyboard_popup_set_key_29_enabled_a, "cKeyboardPopup_SetKey29Enabled"),
+    (0x001d_e418, keyboard_popup_set_key_42_enabled_a, "cKeyboardPopup_SetKey42Enabled"),
+];
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[

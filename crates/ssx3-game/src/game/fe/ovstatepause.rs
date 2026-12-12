@@ -527,15 +527,7 @@ pub(crate) mod callee {
         f: ee::s03::NetFEState_ctor,
     };
 
-    pub const KEYBOARD_POPUP_IS_KEY_ENABLED: Callee = Callee {
-        addr: 0x001c_e560,
-        f: ee::s04::cKeyboardPopup_IsKeyEnabled,
-    };
 
-    pub const KEYBOARD_POPUP_MOVE_DOWN: Callee = Callee {
-        addr: 0x001c_b9b0,
-        f: ee::s04::cKeyboardPopup_MoveDown,
-    };
 
     pub const STR_HASH: Callee = Callee {
         addr: 0x0031_7670,
