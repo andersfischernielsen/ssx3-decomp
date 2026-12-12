@@ -808,8 +808,9 @@ pub fn script_engine_get_transition_target(
     })
 }
 
-/// `Script* ScriptEngine_ChooseScript(ScriptEngine* self, int category)` (0x27b0c0): pick a
-/// script of a category for the current game state. With a filter header (`+0x53c`) and a
+/// `Script* ScriptEngine_ChooseScript(ScriptEngine* self, int category, int main, int support0,
+/// int support1)` (0x27b0c0): pick a script of a category for the current game state and the
+/// riders at the given AI indices (none when negative). With a filter header (`+0x53c`) and a
 /// non-empty entry for the category in the filter table (`+0x540`, 8 bytes per category: the
 /// script count and the scripts), evaluate the 21 choice flags (`ScriptEngine_EvalChoiceParams`)
 /// and scan the scripts (0x30 bytes: id, then 21 halfword masks at `+0x4`): a script qualifies
@@ -817,7 +818,14 @@ pub fn script_engine_get_transition_target(
 /// priority of the master table (`+0x530`, 12 bytes per id) is kept (a new best empties the
 /// candidate list, a tie appends). The winner is one of the candidates, `Rand_NextMain() % n`
 /// (0 with none). The candidate list (100 pointers) is a temporary named allocation.
-pub fn script_engine_choose_script(c: &mut Cpu, this: u32, category: u32) -> R<u32> {
+pub fn script_engine_choose_script(
+    c: &mut Cpu,
+    this: u32,
+    category: u32,
+    main: u32,
+    support0: u32,
+    support1: u32,
+) -> R<u32> {
     if rd32(c, this.wrapping_add(E_FILTER_HEADER)) == 0 {
         return Ok(0);
     }
@@ -827,7 +835,13 @@ pub fn script_engine_choose_script(c: &mut Cpu, this: u32, category: u32) -> R<u
         return Ok(0);
     }
     scratch(c, CHOICE_FRAME, |c, flags| {
-        gcall(c, EVAL_CHOICE_PARAMS, [this, flags])?;
+        // The old body leaves the three indices in `a2`, `a3` and `t0` (the `jal` at 0x27b108).
+        // `gcall` would keep the caller's `t0` if the last one were left out, so name all five.
+        gcall(
+            c,
+            EVAL_CHOICE_PARAMS,
+            [this, flags, main, support0, support1],
+        )?;
         let mut best = BEST_NONE;
         let mut candidates = 0u32;
         let list = gcall(
@@ -1153,7 +1167,7 @@ fn a_get_transition_target(c: &mut Cpu) {
 
 fn a_choose_script(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_engine_choose_script(c, arg(c, 0), arg(c, 1));
+    let r = script_engine_choose_script(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
     done(c, ra, r);
 }
 
@@ -1425,6 +1439,10 @@ mod tests {
                 for i in 0..CHOICE_FLAGS {
                     let w = c.bus.read32(FLAG_SRC + 4 * i);
                     c.bus.write32(a1 + 4 * i, w);
+                }
+                for (i, reg) in [A2, A3, T0].into_iter().enumerate() {
+                    let index = c.g[reg][0] as u32;
+                    c.bus.write32(T_LOG + 4 * i as u32, index);
                 }
             }
             STR_CTOR | STR_PREFIX | STR_CAT | STR_ASSIGN => {
@@ -1990,7 +2008,9 @@ mod tests {
             let rand = pick(r, &[HASHV, 0, 5]);
             ans(c, RAND_NEXT, rand);
             let category = pick(r, &[0, 1, 2, 3]);
-            args(c, &[ENGINE, category]);
+            let [main, support0, support1] =
+                std::array::from_fn(|_| pick(r, &[0, 1, 5, 0xffff_ffff]));
+            args(c, &[ENGINE, category, main, support0, support1]);
         });
     }
 
