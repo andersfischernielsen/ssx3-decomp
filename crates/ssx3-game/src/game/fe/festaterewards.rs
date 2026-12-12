@@ -600,20 +600,8 @@ pub(crate) mod callee {
         f: ee::s01::BECharInt_GetOverallRating,
     };
 
-    pub const MESSAGE_IS_FLAG_SET: Callee = Callee {
-        addr: 0x001e_3a30,
-        f: ee::s04::MessageCenter_IsFlagSet,
-    };
 
-    pub const MESSAGE_SET_FLAG: Callee = Callee {
-        addr: 0x001e_3a78,
-        f: ee::s04::MessageCenter_SetFlag,
-    };
 
-    pub const MESSAGE_POST: Callee = Callee {
-        addr: 0x001e_2fe0,
-        f: ee::s04::MessageCenter_PostMessage,
-    };
 
     pub const VFX_PLANTS_GET_SWAY_MATRIX: Callee = Callee {
         addr: 0x0038_f2a8,
@@ -647,7 +635,6 @@ pub(crate) mod table_callee {
 
     pub const UI_ENGINE_GET_INTERFACE: u32 = 0x0025_6c50;
 
-    pub const UI_MENU_SET_SELECTED_BY_INDEX: u32 = 0x0039_b960;
 
     pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
 
@@ -661,9 +648,7 @@ pub(crate) mod table_callee {
 
     pub const SSX_AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
 
-    pub const UI_TEXT_SET_RICH_STRING: u32 = 0x003a_0e90;
 
-    pub const UI_TEXT_SET_ASCII_STRING: u32 = 0x003a_0c50;
 
     pub const UI_TEXT_SET_UNICODE_STRING_BY_ID: u32 = 0x003a_1000;
 

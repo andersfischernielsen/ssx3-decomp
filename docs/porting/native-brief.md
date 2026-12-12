@@ -441,3 +441,11 @@ kernel services the function no longer uses, and anything uncertain.
 - **Accepted assumptions are recorded.** A pair that no scan can close but every enumerated receiver family
   (and the ABI: a `(this, flags)` destructor reads no a3) agrees on is accepted once, with its proof and
   assumption, in `docs/porting/native-accepted-decisions.tsv`; it is not re-decided per unit.
+- **`same_call` compares every lane up to the last nonzero lane the typed side passes.** Passing an incoming a3
+  makes a1 and a2 part of the comparison too: forward every defined lane of the call, not one. (Log columns are
+  `[target, a0, a1, a2, a3, f12, f13]`: read them in that order.)
+- **A stacked series refreshes its baseline.** The installed set a batch compares against is the live `TYPED`
+  tables at that moment (`register_qualified.py` reads them), not the file written when the batch was prepared.
+- **Dead-code cleanup is per build target.** After a prune: `cargo check --tests` and delete what it flags (repeat),
+  then `cargo check --lib` and give what it still flags `#[cfg(test)]`. A single combined log cannot tell the two
+  apart (cargo prints a warning shared by both targets once).

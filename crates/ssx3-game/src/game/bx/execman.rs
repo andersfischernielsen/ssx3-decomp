@@ -4,7 +4,7 @@
 use crate::abi;
 
 use crate::abi::ret;
-use crate::call::call_ptr;
+
 use crate::call::guest;
 use crate::call::Callee;
 use crate::call::Frame;
@@ -86,69 +86,9 @@ pub fn ps2_exec_man_v01(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // InputBinding_EvalBool (0x320c48)
 
-/// Shared body of the `FEUIInput_Is*` button queries: `InputBinding_EvalBool(
-/// *(input + 0x18), button)` (0x320c48); `ret` is the call's return address.
-pub(crate) fn oc821_feui_eval(c: &mut Cpu, button: u64, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = button;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
-        call_ptr(c, 0x0032_0c48, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
-/// Shared body of the `FEUIInput_Is*` button queries: `InputBinding_EvalBool(
-/// *(input + 0x18), button)` (0x320c48); `ret` is the call's return address.
-pub(crate) fn oc822_feui_eval(c: &mut Cpu, button: u64, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = button;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
-        call_ptr(c, 0x0032_0c48, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
-/// Shared body of the `FEUIInput_Is*` d-pad queries: `InputBinding_EvalBool(
-/// *(input + 0x18), button)` (0x320c48); `ret` is the call's return address.
-pub(crate) fn oc823_feui_eval(c: &mut Cpu, button: u64, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = button;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
-        call_ptr(c, 0x0032_0c48, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
-/// Shared body of the `FEUIInput_Is*` shoulder queries: `InputBinding_EvalBool(
-/// *(input + 0x18), button)` (0x320c48); `ret` is the call's return address.
-pub(crate) fn oc824_feui_eval(c: &mut Cpu, button: u64, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = button;
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x18));
-        call_ptr(c, 0x0032_0c48, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
 /// `ExecManBase_v11` (0x0032_0950): straight-line leaf. Mechanical port of the generated body.
 pub fn exec_man_base_v11_00320950(c: &mut Cpu) {

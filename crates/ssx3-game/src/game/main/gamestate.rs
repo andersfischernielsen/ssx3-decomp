@@ -421,35 +421,9 @@ pub(crate) mod callee {
 
 
 
-    pub const MESSAGE_CENTER_REMOVE_MESSAGE: Callee = Callee {
-        addr: 0x001e_31b8,
-        f: ee::s04::MessageCenter_RemoveMessage,
-    };
 
-    pub const MESSAGE_CENTER_COUNT_GROUP_MESSAGES: Callee = Callee {
-        addr: 0x001e_2bb8,
-        f: ee::s04::MessageCenter_CountGroupMessages,
-    };
 
-    pub const MESSAGE_CENTER_GET_MESSAGE_COUNT: Callee = Callee {
-        addr: 0x001e_33e8,
-        f: ee::s04::MessageCenter_GetMessageCount,
-    };
 
-    pub const OV_SCREEN_MESSAGE_CENTER_REFRESH_LIST: Callee = Callee {
-        addr: 0x001e_48b0,
-        f: ee::s04::OVScreenMessageCenter_RefreshList,
-    };
-
-    pub const OV_SCREEN_MESSAGE_CENTER_UPDATE_COUNT_TEXT: Callee = Callee {
-        addr: 0x001e_4758,
-        f: ee::s04::OVScreenMessageCenter_UpdateCountText,
-    };
-
-    pub const OV_SCREEN_MESSAGE_CENTER_UPDATE_SCROLL_ARROWS: Callee = Callee {
-        addr: 0x001e_4658,
-        f: ee::s04::OVScreenMessageCenter_UpdateScrollArrows,
-    };
 
     pub const INTC_TABLE_CLEAR_SLOTS: Callee = Callee {
         addr: 0x0036_1f60,

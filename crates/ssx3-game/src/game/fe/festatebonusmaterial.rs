@@ -18,8 +18,6 @@ pub(crate) mod callee {}
 // ---------------------------------------------------------------------------
 // Video player.
 
-/// `UIState_ctor` (0x39e2a0), reached through the function table.
-pub(crate) const FE_UI_STATE_CTOR: u32 = 0x0039_e2a0;
 
 /// `UIState_dtor` (0x39e390), reached through the function table.
 pub(crate) const FE_UI_STATE_DTOR: u32 = 0x0039_e390;

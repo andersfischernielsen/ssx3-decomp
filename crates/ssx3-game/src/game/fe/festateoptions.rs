@@ -1927,6 +1927,7 @@ pub fn fe_options_controller_on_widget_action(c: &mut Cpu) {
 pub(crate) const FE_UI_STATE_CTOR: u32 = 0x0039_e2a0;
 
 /// `UIState_ctor_2` (0x39e318), the constructor with a2 as an argument.
+#[cfg(test)]
 pub(crate) const FE_UI_STATE_CTOR_2: u32 = 0x0039_e318;
 
 /// `UIState` destructor (0x39e390).
@@ -1939,9 +1940,11 @@ pub(crate) const FE_MEMCARD_STATE_CTOR: u32 = 0x001d_53b0;
 pub(crate) const FE_MEMCARD_STATE_DTOR: u32 = 0x001d_5428;
 
 /// `cKeyboardPopup_SetKeyEnabled` (0x1ce3c8).
+#[cfg(test)]
 pub(crate) const FE_KEYBOARD_SET_KEY_ENABLED: u32 = 0x001c_e3c8;
 
 /// `strlen` (0x416810).
+#[cfg(test)]
 pub(crate) const FE_STRLEN: u32 = 0x0041_6810;
 
 /// The vtable pointer a constructor stores: `0x470000 - sub`, sign-extended

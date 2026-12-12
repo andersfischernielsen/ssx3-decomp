@@ -282,20 +282,8 @@ pub(crate) mod callee {
         f: ee::s07::Replay_EndSave,
     };
 
-    pub const REPLAY_SET_CONTROLLER_INDEX: Callee = Callee {
-        addr: 0x0026_f898,
-        f: ee::s07::Replay_SetControllerIndex,
-    };
 
-    pub const UI_STATE_CTOR_2_2: Callee = Callee {
-        addr: 0x0039_e318,
-        f: ee::s13::UIState_ctor_2,
-    };
 
-    pub const UI_MENU_SET_SELECTION: Callee = Callee {
-        addr: 0x0039_b960,
-        f: ee::s13::UIMenu_SetSelection,
-    };
 
     pub const MEM_CARD_BASE_CTOR: Callee = Callee {
         addr: 0x001d_53b0,
@@ -426,7 +414,6 @@ pub(crate) mod addr {
 
     pub(crate) use crate::game::bx::bxstringctor::addr::MEM_MAN_ALLOC;
 
-    pub const STR_HASH: u32 = 0x0031_7670;
 
 
 
@@ -443,11 +430,8 @@ pub(crate) mod addr {
 
     pub const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
-    pub const MENU_POP_PAGE: u32 = 0x002c_c460;
 
-    pub const MENU_PUSH_PAGE: u32 = 0x002c_c3b8;
 
-    pub const FE_NET_SEND: u32 = 0x0025_aae0;
 
     pub const MENU_DTOR_2: u32 = 0x002c_a280;
 
@@ -469,7 +453,6 @@ pub(crate) mod addr {
 
     pub const WORLD_PAINTER_2D: u32 = 0x002d_1be0;
 
-    pub const UI_OBJECT_BY_HASH: u32 = 0x0039_d860;
 
     pub const BANK_MONITOR_ADD: u32 = 0x002a_dbf0;
 }

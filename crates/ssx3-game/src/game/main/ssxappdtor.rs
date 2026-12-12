@@ -334,18 +334,12 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STATS_PROCESS_UPDATE_STUB;
 
 
-
-
-    /// `MessageCenter_GetInbox`.
-    pub const MESSAGE_CENTER_GET_INBOX: u32 = 0x001e_39f8;
-
     /// `UIState_OnActivate`.
     pub const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
 
     /// `SSXAudioSystem_GetInstance` / `_PlayFESound` / `_OnEventSelectEnter`.
     pub const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 
-    pub const AUDIO_PLAY_FE_SOUND: u32 = 0x0029_4f78;
 
     pub const AUDIO_ON_EVENT_SELECT_ENTER: u32 = 0x0028_f5b8;
 

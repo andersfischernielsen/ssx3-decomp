@@ -240,12 +240,6 @@ pub(crate) mod callee {
     };
 
 
-
-    pub const POPUP_CONFIRM_GET_TEXT_BOX_SIZE: Callee = Callee {
-        addr: 0x001c_9210,
-        f: ee::s03::cFEPopupConfirm_GetTextBoxSize,
-    };
-
     pub const PREVIEW_REWARD_POLL_IMAGE_LOAD: Callee = Callee {
         addr: 0x001d_2198,
         f: ee::s04::cFEStatePreviewReward_PollImageLoad,
@@ -336,10 +330,6 @@ pub(crate) mod callee {
         f: ee::s13::UIState_Update,
     };
 
-    pub const UI_TEXT_SET_STRING: Callee = Callee {
-        addr: 0x003a_0c50,
-        f: ee::s13::UIText_SetString,
-    };
 
     pub const UI_TEXT_SCROLL_CLEAR_LINES: Callee = Callee {
         addr: 0x003a_18c0,

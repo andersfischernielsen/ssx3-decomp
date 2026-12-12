@@ -123,23 +123,6 @@ pub(crate) mod callee {
 
 
 
-
-
-
-
-
-
-
-    pub const MESSAGE_CENTER_GET_LIST_INDEX: Callee = Callee {
-        addr: 0x001e_3680,
-        f: ee::s04::MessageCenter_GetListIndex,
-    };
-
-    pub const MESSAGE_CENTER_OPEN_VIEW_POPUP: Callee = Callee {
-        addr: 0x001e_50c8,
-        f: ee::s04::OVScreenMessageCenter_OpenViewPopup,
-    };
-
     pub const LOBBY_MAN_SEND_REQUEST: Callee = Callee {
         addr: 0x0025_b608,
         f: ee::s06::LobbyMan_SendRequest,
@@ -945,9 +928,6 @@ pub(crate) fn smoothing_60(c: &mut Cpu, a: FpuF32) -> FpuF32 {
 // ---------------------------------------------------------------------------
 // Addresses.
 
-/// `int InputBinding_EvalBool(InputBinding*, int value)` — evaluates the input
-/// map bound to a button, non-zero when the button is held.
-pub(crate) const INPUT_BINDING_EVAL_BOOL: u32 = 0x0032_0c48;
 
 // ---------------------------------------------------------------------------
 // Player / FE input queries.
@@ -1331,7 +1311,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::main::debugmenu::tests::w as w_9;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::w as w_2;
 
     use ssx3_ee as ee;
@@ -1728,26 +1707,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A valid, empty input map at `map` (`InputVM` stops on its first op).
-    pub(crate) fn input_map(c: &mut Cpu, map: u32) {
-        const INPUT_VM_TABLE: u32 = 0x0048_e330;
-        const INPUT_VM_STOP: u32 = 0x0032_5ef8;
-        const STOP_OPCODE: u32 = 0x20;
-        w_9(c, map + 0x4, map + 0x80);
-        w_9(c, map + 0x14, map + 0x100);
-        for i in 0..4u32 {
-            w_9(c, map + 0x80 + 4 * i, i);
-            w_9(c, map + 0x100 + 4 * i, STOP_OPCODE);
-        }
-        w_9(c, INPUT_VM_TABLE + 4 * STOP_OPCODE, INPUT_VM_STOP);
-    }
 
-    /// An `InputBinding` at `binding` whose map is `map`.
-    pub(crate) fn binding(c: &mut Cpu, binding: u32, map: u32, value: u32) {
-        w_9(c, binding, value);
-        w_9(c, binding + 4, map);
-        input_map(c, map);
-    }
 
     // ------------------------------------------------ Player_GetControlInput
 

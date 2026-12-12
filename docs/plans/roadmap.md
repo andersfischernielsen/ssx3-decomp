@@ -229,6 +229,10 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    RAM is identical to the previous baseline (these online states are not reached offline). Its 373 decided
    dropped-argument pairs are in `docs/porting/fe-async-args.tsv`; five global receiver-class assumptions are in
    `docs/porting/native-accepted-decisions.tsv`; 72 held entries are in `docs/porting/fe-held.tsv`.
+   The popup/keyboard/message-center batch installs 538 of the 590 `fepopupmisc`, `fepopup` and `debugfe` entries (eight
+   new modules; 1,591 cumulative FE-crate entries; 1,076 FE entries remain), deleting the 538 replaced bodies and 618
+   dead helpers. Its 581 strict tests and the same runtime gates pass with the replay RAM again identical to the baseline;
+   its 230 decided pairs are in `docs/porting/fe-popups-args.tsv` and 52 held entries are in `docs/porting/fe-held.tsv`.
    Credits activation/render, UberTrick button-icon setup and FE module rendering remain
    old until their private vector/vertex initialization is established by bounded fixtures.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances

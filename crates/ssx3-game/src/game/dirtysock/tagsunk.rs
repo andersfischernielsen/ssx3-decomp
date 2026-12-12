@@ -1402,10 +1402,6 @@ pub(crate) mod callee {
         f: ee::s13::f_0039fe00,
     };
 
-    pub const UI_STATE_MGR_CLOSE_TOP_STATES: Callee = Callee {
-        addr: 0x0039_f190,
-        f: ee::s13::f_0039f190,
-    };
 
     pub const UI_STATE_DTOR_2: Callee = Callee {
         addr: 0x0039_e390,
@@ -1437,15 +1433,7 @@ pub(crate) mod callee {
         f: ee::s01::f_0014dd58,
     };
 
-    pub const LOBBY_MENU_ON_LOBBY_EVENT: Callee = Callee {
-        addr: 0x0017_d6f0,
-        f: ee::s02::f_0017d6f0,
-    };
 
-    pub const LOBBY_MAN_FORWARD_EVENT_TO_UI: Callee = Callee {
-        addr: 0x0025_9230,
-        f: ee::s06::f_00259230,
-    };
 
     pub const VID_ENGINE_PLAYER_DTOR: Callee = Callee {
         addr: 0x0025_3418,
@@ -1584,7 +1572,6 @@ pub(crate) mod callee {
 
     pub const SSX_APP_START_FE_MODULE: u32 = 0x0022_8238;
 
-    pub const BENEW_PLAYER_INT_IS_MESSAGE_FLAG_SET: u32 = 0x0014_7980;
 
     pub const BE_MESSAGE_FLAG_SET: u32 = 0x0015_8e30;
 
@@ -1657,14 +1644,6 @@ pub(crate) mod callee {
     };
 
 
-
-
-
-    pub const KEYBOARD_POPUP_IS_KEY_ENABLED: Callee = Callee {
-        addr: 0x001c_e560,
-        f: ee::s04::f_001ce560,
-    };
-
     pub const CROWD_MAN2D_INIT_SLOT: Callee = Callee {
         addr: 0x0022_9910,
         f: ee::s05::f_00229910,
@@ -1708,9 +1687,7 @@ pub(crate) mod callee {
 
     pub const UI_OBJECT_SET_VISIBLE: u32 = 0x0039_e4a0;
 
-    pub const UI_WIDGET_SLOT_0: u32 = 0x0039_f840;
 
-    pub const UI_WIDGET_SLOT_1: u32 = 0x0023_1320;
 
     pub const AUDIO_APPLY_OUTPUT_MODE: u32 = 0x002b_3a70;
 
@@ -1722,7 +1699,6 @@ pub(crate) mod callee {
 
     pub const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
-    pub const BE_INTERFACE_CALL: u32 = 0x0014_7a30;
 
 
     pub const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
@@ -1745,15 +1721,7 @@ pub(crate) mod callee {
         f: ee::s04::f_001d9308,
     };
 
-    pub const TROPHY_ROOM_RELEASE_IMAGES: Callee = Callee {
-        addr: 0x001d_4b20,
-        f: ee::s04::f_001d4b20,
-    };
 
-    pub const MESSAGE_CENTER_GET_INBOX: Callee = Callee {
-        addr: 0x001e_39f8,
-        f: ee::s04::f_001e39f8,
-    };
 
     // s05
     pub const SECTION_MAN_PUSH_FREE_NODE: Callee = Callee {
@@ -1873,11 +1841,9 @@ pub(crate) mod callee {
     // Fixed cross-shard `call_indirect` targets.
     pub const FE_MODULE_GET_PLAYER_PAD_MASK: u32 = 0x001a_1cd0;
 
-    pub const UIMENU_SET_SELECTION: u32 = 0x0039_b960;
 
     pub const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
 
-    pub const UI_TEXT_GET_FONT: u32 = 0x003a_04f0;
 
     pub const BE_REWARD_INT_IS_UNLOCKED: u32 = 0x0015_7468;
 
@@ -1895,10 +1861,6 @@ pub(crate) mod callee {
 
     pub const SPRINTF_2: u32 = 0x0041_7828;
 
-    pub const STR_HASH_4: Callee = Callee {
-        addr: 0x0031_7670,
-        f: ee::s10::f_00317670,
-    };
 
     pub const SPRINTF_6: Callee = Callee {
         addr: 0x0041_7828,
@@ -1924,25 +1886,9 @@ pub(crate) mod callee {
 
     // The GM handler.
 
-    pub const MESSAGE_CENTER_IS_FLAG_SET_2: Callee = Callee {
-        addr: 0x001e_3a30,
-        f: ee::s04::MessageCenter_IsFlagSet,
-    };
 
-    pub const MESSAGE_CENTER_SET_FLAG_2: Callee = Callee {
-        addr: 0x001e_3a78,
-        f: ee::s04::MessageCenter_SetFlag,
-    };
 
-    pub const STR_INTERN: Callee = Callee {
-        addr: 0x0039_8380,
-        f: ee::s13::f_00398380,
-    };
 
-    pub const F_0039E2A0: Callee = Callee {
-        addr: 0x0039_e2a0,
-        f: ee::s13::f_0039e2a0,
-    };
 
     // Lobby messages and the network manager.
     pub const LOBBYMAN_SEND_REQUEST: Callee = Callee {
