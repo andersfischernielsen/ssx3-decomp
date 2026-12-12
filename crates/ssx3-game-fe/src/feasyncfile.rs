@@ -2108,6 +2108,7 @@ pub fn popup_cfg_get_option_confirm_a(c: &mut Cpu) {
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001a_3dc8, net_messenger_ctor_a, "cFEStateNetMessenger_ctor"),
     (0x001a_3e30, net_messenger_v32_a, "cFEStateNetMessenger_v32"),
+    (0x001a_3ea0, net_messenger_dtor_a, "cFEStateNetMessenger_dtor"),
     (0x001a_3f68, net_messenger_init_a, "cFEStateNetMessenger_Init"),
     (0x001a_3fe0, net_messenger_update_a, "cFEStateNetMessenger_Update"),
     (0x001a_4040, net_messenger_v25_a, "cFEStateNetMessenger_v25"),
@@ -2123,6 +2124,8 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001a_4c58, net_messenger_on_child_event_a, "cFEStateNetMessenger_OnChildEvent"),
     (0x001a_4ce8, net_messenger_show_user_found_a, "cFEStateNetMessenger_ShowUserFound"),
     (0x001a_4d90, net_messenger_show_looking_for_self_a, "cFEStateNetMessenger_ShowLookingForSelf"),
+    (0x001a_4e28, net_messenger_show_find_user_error_a, "cFEStateNetMessenger_ShowFindUserError"),
+    (0x001a_4fb0, net_messenger_on_find_user_result_a, "cFEStateNetMessenger_OnFindUserResult"),
     (0x001a_5010, net_messenger_v31_a, "cFEStateNetMessenger_v31"),
     (0x001a_5450, net_messenger_clear_name_list_a, "cFEStateNetMessenger_ClearNameList"),
     (0x001a_54d8, net_messenger_add_new_buddies_a, "cFEStateNetMessenger_AddNewBuddies"),

@@ -1130,7 +1130,6 @@ fn p1_keyboard_request(a: [u64; 8]) -> KeyboardRequest {
 }
 
 // CANDIDATE 0x001a85d0 net_fe_state_base_dtor_a NetFEState_dtor
-#[cfg(test)]
 adapter_void!(
     net_fe_state_base_dtor_a | c,
     a | net_fe_state_base_dtor(c, a[0], a[1])
@@ -1199,7 +1198,6 @@ adapter_ret!(
     a | c_fe_state_auth_dnas_error_ctor(c, a[0], a[1], a[2], a[3], a[4], a[5])
 );
 // CANDIDATE 0x001b6b28 cfe_state_auth_dnas_error_dtor_a cFEStateAuthDNASError_dtor
-#[cfg(test)]
 adapter_void!(
     cfe_state_auth_dnas_error_dtor_a | c,
     a | cfe_state_auth_dnas_error_dtor(c, a[0], a[1])
@@ -3340,6 +3338,7 @@ adapter_void!(
 
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001a_8500, net_fe_state_base_ctor_a, "NetFEState_ctor"),
+    (0x001a_85d0, net_fe_state_base_dtor_a, "NetFEState_dtor"),
     (0x001a_8768, net_fe_state_init_a, "NetFEState_Init"),
     (0x001a_8770, net_fe_state_update_a, "NetFEState_Update"),
     (0x001a_87d0, net_fe_state_on_activate_a, "NetFEState_OnActivate"),
@@ -3382,6 +3381,7 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001a_be58, net_fe_state_toggle_messenger_buddy_a, "NetFEState_ToggleMessengerBuddy"),
     (0x001a_bed8, net_fe_state_show_max_buddies_popup_a, "NetFEState_ShowMaxBuddiesPopup"),
     (0x001b_6ab8, c_fe_state_auth_dnas_error_ctor_a, "cFEStateAuthDNASError_ctor"),
+    (0x001b_6b28, cfe_state_auth_dnas_error_dtor_a, "cFEStateAuthDNASError_dtor"),
     (0x001b_6b50, cfe_state_auth_dnas_error_init_a, "cFEStateAuthDNASError_Init"),
     (0x001b_6bb8, c_fe_state_auth_dnas_error_on_widget_created_a, "cFEStateAuthDNASError_OnWidgetCreated"),
     (0x001b_6c98, cfe_state_auth_dnas_error_transition_in_a, "cFEStateAuthDNASError_TransitionIn"),

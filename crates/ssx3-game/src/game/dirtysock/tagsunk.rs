@@ -1734,15 +1734,6 @@ pub(crate) mod callee {
 
 
 
-
-
-    pub const NET_FE_STATE_DTOR_2: Callee = Callee {
-        addr: 0x001a_85d0,
-        f: ee::s03::f_001a85d0,
-    };
-
-
-
     // s04
     pub const KEYBOARD_POPUP_UPDATE_CURSOR: Callee = Callee {
         addr: 0x001c_cc30,

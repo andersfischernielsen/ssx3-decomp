@@ -2392,6 +2392,7 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001b_fca0, online_main_menu_update_a, "cFEStateOnlineMainMenu_Update"),
     (0x001b_fcc0, online_main_menu_on_widget_created_a, "cFEStateOnlineMainMenu_OnWidgetCreated"),
     (0x001b_fd98, online_main_menu_v25_a, "cFEStateOnlineMainMenu_v25"),
+    (0x001b_fe70, online_main_menu_on_widget_action_a, "cFEStateOnlineMainMenu_OnWidgetAction"),
     (0x001c_0138, online_main_menu_on_leave_popup_event_a, "cFEStateOnlineMainMenu_OnLeavePopupEvent"),
     (0x001c_0218, online_main_menu_on_child_event_ignore_confirm_a, "cFEStateOnlineMainMenu_OnChildEventIgnoreConfirm"),
     (0x001c_0240, online_main_menu_on_disconnect_popup_event_a, "cFEStateOnlineMainMenu_OnDisconnectPopupEvent"),
