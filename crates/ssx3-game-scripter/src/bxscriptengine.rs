@@ -1291,11 +1291,12 @@ pub fn script_engine_get_seq_process_script(c: &mut Cpu, seq: u32) -> u32 {
     rd32(c, owner.wrapping_add(OWNER_SCRIPT))
 }
 
-/// `void* ScriptEngine_GetSeqInstance(ScriptEngine* engine)` (0x282c18): `InSeq_GetInstance`
-/// of the engine's sequence player (its other arguments are the caller's: zero here).
-pub fn script_engine_get_seq_instance(c: &mut Cpu, engine: u32) -> R<u32> {
+/// `void* ScriptEngine_GetSeqInstance(ScriptEngine* engine, int index)` (0x282c18):
+/// `InSeq_GetInstance` of the engine's sequence player and the same index (the old body leaves
+/// it in `a1` at the `jal` at 0x282c20).
+pub fn script_engine_get_seq_instance(c: &mut Cpu, engine: u32, index: u32) -> R<u32> {
     let player = rd32(c, engine.wrapping_add(SEQ_PLAYER));
-    gcall(c, IN_SEQ_GET_INSTANCE, [player])
+    gcall(c, IN_SEQ_GET_INSTANCE, [player, index])
 }
 
 /// `int ScriptEngine_KillProcess(ScriptEngine* engine, int id)` (0x282540): tear process `id`
@@ -1614,7 +1615,7 @@ fn a_get_seq_process_script(c: &mut Cpu) {
 
 fn a_get_seq_instance(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_engine_get_seq_instance(c, arg(c, 0));
+    let r = script_engine_get_seq_instance(c, arg(c, 0), arg(c, 1));
     done(c, ra, r);
 }
 
@@ -2058,6 +2059,8 @@ mod tests {
     const ANS_ALLOC: u32 = GATE + 0xc;
     const ANS_VCALL: u32 = GATE + 0x10;
     const ANS_STATE: u32 = GATE + 0x14;
+    /// The index `InSeq_GetInstance` was asked for.
+    const LOG_INDEX: u32 = GATE + 0x50;
     const MAGIC: u32 = 0x5d00_00b6;
     /// The engine, the listener's vtable, the registration table, the sequence instances (0x80
     /// apart), the callbacks' messages and records (0x40 apart), the channel and its table.
@@ -2140,11 +2143,15 @@ mod tests {
 
     /// What a fake callee answers: `GetProcess` and `AllocProcess` what the fixture scripted,
     /// `LaunchPendingProcess` leaves the scripted state in its slot (`a1`), everything else a
-    /// hash of the call index and the target.
+    /// hash of the call index and the target (`InSeq_GetInstance` also logs its index).
     fn fake_answer(c: &mut Cpu, addr: u32) {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
         let h = fakes::mix(((n as u64) << 32) ^ addr as u64);
+        if addr == IN_SEQ_GET_INSTANCE {
+            let index = c.g[A1][0] as u32;
+            c.bus.write32(LOG_INDEX, index);
+        }
         let v0 = match addr {
             GET_PROCESS => c.bus.read32(ANS_PROC),
             ALLOC_PROCESS => c.bus.read32(ANS_ALLOC),
@@ -3326,7 +3333,7 @@ mod tests {
         });
     }
 
-    /// A random engine (the sequence player word random).
+    /// A random engine (the sequence player word random) and instance index.
     #[test]
     fn get_seq_instance_boundary() {
         store_v0!(o, ssx3_ee::s07::f_00282c18__generated);
@@ -3334,7 +3341,8 @@ mod tests {
         run(o, t, 0x0028_2c18, SEEDS, &|c, r, _| {
             engine(c, r);
             arm_3(c);
-            args(c, &[ENGINE]);
+            let index = r.next_u32();
+            args(c, &[ENGINE, index]);
         });
     }
 
