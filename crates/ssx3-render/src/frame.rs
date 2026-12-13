@@ -1190,12 +1190,28 @@ struct Region {
 /// it starts from, with a hash of its tags and data to see it unchanged. A
 /// hit replays the effects instead of decoding (`SSX3_CHAIN_CACHE=0`:
 /// always decode; `SSX3_CHAIN_CACHE_CHECK=1`: decode too and compare).
-#[derive(Default)]
 pub struct ChainCache {
-    map: HashMap<(u32, VifRegs), CachedChain>,
+    /// Current generation: every insert lands here.
+    live: HashMap<ChainKey, CachedChain>,
+    /// Previous generation, draining: old hits promote back to live.
+    old: HashMap<ChainKey, CachedChain>,
     /// (Hits, misses) so far.
     pub stats: (u64, u64),
     next_id: u64,
+    /// The snapshot `old` was last drained in (one batch per snapshot).
+    drain_snap: u64,
+}
+
+impl Default for ChainCache {
+    fn default() -> Self {
+        Self {
+            live: reserved_gen(),
+            old: HashMap::default(),
+            stats: (0, 0),
+            next_id: 0,
+            drain_snap: 0,
+        }
+    }
 }
 
 struct CachedChain {
@@ -1263,6 +1279,75 @@ fn chain_cache_mode() -> (bool, bool) {
 
 static KEEP_PAYLOADS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Entries per generation: live and old together stay within the old 8192
+/// bound. A full old generation drains in 16 snapshots; in races live takes
+/// thousands of steps to refill.
+const CHAIN_CACHE_GEN: usize = 4096;
+/// Old entries freed per snapshot, at most.
+const CHAIN_CACHE_DRAIN: usize = 256;
+
+type ChainKey = (u32, VifRegs);
+
+/// A generation map with room for [`CHAIN_CACHE_GEN`] entries up front, so it
+/// never rehashes while it fills.
+fn reserved_gen() -> HashMap<ChainKey, CachedChain> {
+    let mut m = HashMap::default();
+    m.reserve(CHAIN_CACHE_GEN);
+    m
+}
+
+/// Old recordings are evicted a batch at a time rather than all at once:
+/// freeing thousands in one step stalls it in the allocator. Every insert goes to
+/// live; when live is full and old is empty, live becomes old. An old hit
+/// moves back to live while live has room. A key can be in both maps for a
+/// while (old's copy failed its check and was re-recorded); live's wins.
+impl ChainCache {
+    fn get(&self, key: &ChainKey) -> Option<&CachedChain> {
+        self.live.get(key).or_else(|| self.old.get(key))
+    }
+
+    fn get_mut(&mut self, key: &ChainKey) -> Option<&mut CachedChain> {
+        self.live.get_mut(key).or_else(|| self.old.get_mut(key))
+    }
+
+    /// Move an old hit into live, if live has room and no copy of its own.
+    fn promote(&mut self, key: &ChainKey) {
+        if self.old.is_empty() || self.live.len() >= CHAIN_CACHE_GEN || self.live.contains_key(key)
+        {
+            return;
+        }
+        if let Some(e) = self.old.remove(key) {
+            self.live.insert(*key, e);
+        }
+    }
+
+    /// Free one batch of old entries per new snapshot (one a step).
+    fn maybe_drain(&mut self, snap: u64) {
+        if snap == self.drain_snap || self.old.is_empty() {
+            return;
+        }
+        self.old
+            .extract_if(|_, _| true)
+            .take(CHAIN_CACHE_DRAIN)
+            .for_each(drop);
+        self.drain_snap = snap;
+    }
+
+    /// Keep a freshly decoded chain. While live is full and old still has
+    /// entries, keys already in live are updated but new keys are skipped
+    /// (they decode again next time), so only the per-snapshot batch evicts
+    /// old entries.
+    fn insert_capped(&mut self, key: ChainKey, entry: CachedChain) {
+        if self.live.len() >= CHAIN_CACHE_GEN && !self.live.contains_key(&key) {
+            if !self.old.is_empty() {
+                return;
+            }
+            self.old = std::mem::replace(&mut self.live, reserved_gen());
+        }
+        self.live.insert(key, entry);
+    }
+}
+
 /// Fill [`Draw::payload`] / [`Draw::prelude`] and the passes' event lists
 /// (copies of [`Built::events`]; off by default, for checks and tools).
 pub fn keep_payloads(on: bool) {
@@ -1275,8 +1360,9 @@ pub fn keep_payloads(on: bool) {
 fn play_chain(m: &dyn Mem, vif: &mut Vif1, cache: &mut ChainCache, a: u32) {
     let key = (a, vif.regs);
     let snap = m.snapshot();
+    cache.maybe_drain(snap);
     let unchanged = snap != 0
-        && cache.map.get(&key).is_some_and(|e| {
+        && cache.get(&key).is_some_and(|e| {
             e.seen != 0 && e.ranges.iter().all(|&(s, t)| m.unchanged(s, t, e.seen))
         });
     let hashed = if unchanged {
@@ -1284,7 +1370,7 @@ fn play_chain(m: &dyn Mem, vif: &mut Vif1, cache: &mut ChainCache, a: u32) {
     } else {
         sub_chain_hash(m, a)
     };
-    let hit = match (&hashed, cache.map.get_mut(&key)) {
+    let hit = match (&hashed, cache.get_mut(&key)) {
         (None, Some(_)) => unchanged,
         (Some((h, ranges)), Some(e)) if e.hash == *h => {
             e.ranges = ranges.clone();
@@ -1295,7 +1381,8 @@ fn play_chain(m: &dyn Mem, vif: &mut Vif1, cache: &mut ChainCache, a: u32) {
     };
     if hit {
         cache.stats.0 += 1;
-        let rec = &cache.map[&key].rec;
+        cache.promote(&key);
+        let rec = &cache.get(&key).expect("chain-cache hit vanished").rec;
         vif.replay(rec);
         return;
     }
@@ -1303,15 +1390,12 @@ fn play_chain(m: &dyn Mem, vif: &mut Vif1, cache: &mut ChainCache, a: u32) {
     match hashed {
         Some((hash, ranges)) if chain_cache_mode().0 && vif.idle() => {
             cache.stats.1 += 1;
-            if cache.map.len() > 8192 {
-                cache.map.clear();
-            }
             vif.record();
             crate::chain::walk(m, a, false, false, 0, &mut asr, &mut |d| vif.write(d));
             if let Some(mut rec) = vif.recorded() {
                 cache.next_id += 1;
                 rec.id = cache.next_id;
-                cache.map.insert(
+                cache.insert_capped(
                     key,
                     CachedChain {
                         hash,
@@ -1545,7 +1629,7 @@ pub fn build_cached(
         let mut ended = false;
         // A sub-chain being recorded: its key, hash, memory ranges, the
         // snapshot and the CALL depth it returns to.
-        let mut recording: Option<((u32, VifRegs), u64, Vec<(u32, u32)>, u64, u32)> = None;
+        let mut recording: Option<(ChainKey, u64, Vec<(u32, u32)>, u64, u32)> = None;
         // (Each transfer's data, read into one buffer.)
         let mut qbuf: Vec<u128> = Vec::new();
         for _ in 0..1_000_000 {
@@ -1679,9 +1763,10 @@ pub fn build_cached(
             {
                 let key = (a, w.vif.regs);
                 let snap = w.m.snapshot();
+                cache.maybe_drain(snap);
                 // Unchanged since it was last seen: no hash needed.
                 let unchanged = snap != 0
-                    && cache.map.get(&key).is_some_and(|e| {
+                    && cache.get(&key).is_some_and(|e| {
                         e.seen != 0 && e.ranges.iter().all(|&(s, t)| w.m.unchanged(s, t, e.seen))
                     });
                 let looked = if unchanged {
@@ -1690,7 +1775,7 @@ pub fn build_cached(
                     sub_chain_hash(w.m, a).map(Some)
                 };
                 if let Some(hashed) = looked {
-                    let hit = match (&hashed, cache.map.get_mut(&key)) {
+                    let hit = match (&hashed, cache.get_mut(&key)) {
                         (None, Some(_)) => true,
                         (Some((h, ranges)), Some(e)) if e.hash == *h => {
                             e.ranges = ranges.clone();
@@ -1699,9 +1784,11 @@ pub fn build_cached(
                         }
                         _ => false,
                     };
-                    match cache.map.get(&key).filter(|_| hit).map(|e| &e.rec) {
+                    if hit {
+                        cache.promote(&key);
+                    }
+                    match cache.get(&key).filter(|_| hit).map(|e| &e.rec) {
                         Some(rec) => {
-                            cache.stats.0 += 1;
                             if check {
                                 let mut v = w.vif.clone_state();
                                 let mut asr2 = [0u32; 2];
@@ -1721,13 +1808,11 @@ pub fn build_cached(
                             w.take_events();
                             // Back after the CALL, as its RET would.
                             tadr = tadr + 16 + qwc * 16;
+                            cache.stats.0 += 1;
                             continue;
                         }
                         None => {
                             cache.stats.1 += 1;
-                            if cache.map.len() > 8192 {
-                                cache.map.clear();
-                            }
                             w.vif.record();
                             let (h, ranges) = hashed.expect("hashed on a miss");
                             recording = Some((key, h, ranges, snap, asp));
@@ -1749,7 +1834,7 @@ pub fn build_cached(
                     if let Some(mut rec) = w.vif.recorded() {
                         cache.next_id += 1;
                         rec.id = cache.next_id;
-                        cache.map.insert(
+                        cache.insert_capped(
                             key,
                             CachedChain {
                                 hash,
@@ -2062,6 +2147,75 @@ pub fn build_native(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn chain(id: u64) -> CachedChain {
+        let rec = crate::vif::Recording {
+            id,
+            calls: Vec::new(),
+            tail: Vec::new(),
+            regs: VifRegs::default(),
+        };
+        CachedChain {
+            hash: 0,
+            rec,
+            ranges: Vec::new(),
+            seen: 0,
+        }
+    }
+
+    fn key(a: u32) -> ChainKey {
+        (a, VifRegs::default())
+    }
+
+    fn id(c: &ChainCache, a: u32) -> Option<u64> {
+        c.get(&key(a)).map(|e| e.rec.id)
+    }
+
+    #[test]
+    fn chain_cache_frees_a_batch_per_snapshot() {
+        let gen = CHAIN_CACHE_GEN as u32;
+        let mut c = ChainCache::default();
+        for a in 0..gen {
+            c.insert_capped(key(a), chain(1));
+        }
+        // Live full, old empty: live becomes old.
+        c.insert_capped(key(gen), chain(2));
+        assert_eq!((c.live.len(), c.old.len()), (1, CHAIN_CACHE_GEN));
+        // One batch per new snapshot, none for a repeated one.
+        c.maybe_drain(1);
+        c.maybe_drain(1);
+        assert_eq!(c.old.len(), CHAIN_CACHE_GEN - CHAIN_CACHE_DRAIN);
+        c.maybe_drain(2);
+        assert_eq!(c.old.len(), CHAIN_CACHE_GEN - 2 * CHAIN_CACHE_DRAIN);
+        // Live full again while old drains: a new chain isn't kept.
+        for a in gen + 1..2 * gen + 1 {
+            c.insert_capped(key(a), chain(1));
+        }
+        assert_eq!(c.live.len(), CHAIN_CACHE_GEN);
+        let old = c.old.len();
+        c.insert_capped(key(3 * gen), chain(3));
+        assert_eq!((id(&c, 3 * gen), c.old.len()), (None, old));
+        assert!(c.live.len() + c.old.len() <= 2 * CHAIN_CACHE_GEN);
+    }
+
+    #[test]
+    fn chain_cache_prefers_live_and_promotes_old_hits() {
+        let gen = CHAIN_CACHE_GEN as u32;
+        let mut c = ChainCache::default();
+        for a in 0..=gen {
+            c.insert_capped(key(a), chain(1));
+        }
+        // Keys 0..gen are old now; re-record key 5 into live.
+        c.insert_capped(key(5), chain(2));
+        c.promote(&key(5));
+        assert_eq!(id(&c, 5), Some(2));
+        c.get_mut(&key(5)).unwrap().rec.id = 4;
+        assert_eq!(id(&c, 5), Some(4));
+        // An old-only hit moves to live.
+        c.promote(&key(7));
+        assert!(c.live.contains_key(&key(7)) && !c.old.contains_key(&key(7)));
+        assert_eq!(id(&c, 7), Some(1));
+    }
 
     #[test]
     fn default_state_decodes() {

@@ -189,7 +189,7 @@ recording id is a counter (`ChainCache::next_id`, `ssx3-render/src/frame.rs`
 chain address is the group chain `chainBase + chainOffset` above — the same
 address the recipe computes, but **per instance** (chainBase = `inst+0x98`), so
 two instances of one model get different `src`/`mesh_key`s; ids change when
-the cache is cleared (> 8192 entries). For a shadow pass, key the GPU
+a chain is recorded again (after it changes or ages out of the cache). For a shadow pass, key the GPU
 geometry by the **first REF address of the batch** (the shared model data)
 or by `(desc, group, batch)`: positions/UVs are shared across instances, and
 only the colours (not needed for shadows) are per instance.
