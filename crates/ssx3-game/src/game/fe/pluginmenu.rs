@@ -447,10 +447,38 @@ fn front_end(c: &mut Cpu, this: u32) -> bool {
     c.bus.read32(this + THIS_CONFIRM) == 0
 }
 
-/// Flows 3 and 4: the overlay hands the chosen event to a game module that is
-/// already running; the front end's start tail does not apply.
+/// Flow 2 and up: the screen is the career's (Transport in the pause menu).
+/// The game shows its Mountain row there and hands the chosen event to a game
+/// module that is already running. Plugin peaks are not part of the career:
+/// their rows are taken off the list (`hide_peak_rows`).
 fn in_game(c: &mut Cpu) -> bool {
     c.bus.read32(gp(c, GP_FLOW)) >= 2
+}
+
+/// Take the plugin peak rows off the peak list, the way the game takes its
+/// Mountain row off in the front end: static (the menu steps over it) and
+/// invisible.
+fn hide_peak_rows(c: &mut Cpu, this: u32, back: u32) -> Flow {
+    for p in &plan().peaks {
+        let obj = find_object(c, this, &names::peak(p.index), back)?;
+        if obj == 0 {
+            continue;
+        }
+        vcall(c, obj, 0x40, 1, back)?;
+        vcall(c, obj, 0x48, 0, back)?;
+    }
+    Ok(())
+}
+
+/// Call a UI object's virtual method with one argument.
+fn vcall(c: &mut Cpu, obj: u32, slot: u32, arg: u64, back: u32) -> Flow {
+    let table = c.bus.read32(obj + 8);
+    let delta = c.bus.read16(table + slot) as i16 as i32;
+    let target = c.bus.read32(table + slot + 4);
+    c.g[A0][0] = sx(obj.wrapping_add(delta as u32));
+    c.g[A1][0] = arg;
+    call_ptr(c, target, back)?;
+    Ok(())
 }
 
 fn widget_id(w: Widget) -> u32 {
@@ -489,12 +517,7 @@ fn set_visible(c: &mut Cpu, obj: u32, visible: bool, back: u32) -> Flow {
     }
     let slots = if visible { [0x48, 0x38] } else { [0x38, 0x48] };
     for slot in slots {
-        let table = c.bus.read32(obj + 8);
-        let delta = c.bus.read16(table + slot) as i16 as i32;
-        let target = c.bus.read32(table + slot + 4);
-        c.g[A0][0] = sx(obj.wrapping_add(delta as u32));
-        c.g[A1][0] = visible as u64;
-        call_ptr(c, target, back)?;
+        vcall(c, obj, slot, visible as u64, back)?;
     }
     Ok(())
 }
@@ -584,6 +607,12 @@ fn set_mode(c: &mut Cpu) {
 fn sync_panels(c: &mut Cpu, this: u32, mode: u32, back: u32) -> Flow {
     if !front_end(c, this) {
         return Ok(());
+    }
+    if in_game(c) {
+        if mode == 0 {
+            eprintln!("[plugin-menu] career screen: plugin peaks are off the list");
+        }
+        return hide_peak_rows(c, this, back);
     }
     let plan = plan();
     // Texts: set again at every mode change (the screen rebuilds its rows).
@@ -681,7 +710,7 @@ const INFO_PANELS: [&str; 7] = [
 ];
 
 fn context(c: &mut Cpu, this: u32, back: u32) -> Flow {
-    if !front_end(c, this) {
+    if !front_end(c, this) || in_game(c) {
         return Ok(());
     }
     let mode = c.bus.read32(gp(c, GP_MODE));
@@ -858,16 +887,11 @@ fn on_widget_action(c: &mut Cpu) {
     if !matches!(action, 1 | 2 | 5) || !front_end(c, this) {
         return ACTION.call(c);
     }
-    if action == 5 && in_game(c) {
-        // Flows 3 and 4 (the overlay's own event hand-over) cannot start a
-        // plugin event: the row is shown, the accept is refused.
-        let (g, f) = (c.g, c.f);
-        if sound(c, this, 4, back).is_ok() {
-            c.g = g;
-            c.f = f;
-            c.g[V0][0] = 0;
-            c.pc = back;
-        }
+    if in_game(c) {
+        // The career's screen has no plugin rows (`hide_peak_rows`); should
+        // an action reach one all the same, it does nothing.
+        c.g[V0][0] = 0;
+        c.pc = back;
         return;
     }
     let (g, f) = (c.g, c.f);
@@ -1274,6 +1298,22 @@ mod tests {
                 "{name} action {action} flow {flow} popup {popup}"
             );
         }
+        // A plugin row on the career's screen (flow 2 and up) is off the
+        // list; an action on it does nothing and is not the game's either.
+        for (action, flow) in [(1, 2), (2, 3), (5, 3), (5, 4)] {
+            let w = widget_with(&mut c, 0x0100_0000, &names::peak(0));
+            c.bus.write32(gp - GP_FLOW, flow);
+            c.bus.write32(this + THIS_CONFIRM, 0);
+            c.g[A0][0] = this as u64;
+            c.g[A1][0] = w as u64;
+            c.g[A2][0] = action;
+            c.g[RA][0] = 0x0010_0000;
+            c.g[V0][0] = 0x55;
+            on_widget_action(&mut c);
+            assert_eq!(c.g[V0][0], 0, "action {action} flow {flow}");
+            assert_eq!(c.pc, 0x0010_0000, "action {action} flow {flow}");
+        }
+        c.bus.write32(gp - GP_FLOW, 0);
         // No widget at all.
         c.bus.write32(this + THIS_CONFIRM, 0);
         c.g[A1][0] = 0;

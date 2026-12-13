@@ -13,7 +13,12 @@ your disc into the cache folder, and drives the menus with scripted pad input
 (`SSX3_INPUT`, libpad bits). Each scenario checks the log and the file reads;
 the screenshots stay in the scratch folder for a look.
 
-The career scenarios (`career_*`) check that a plugin event leaves the
+`career_transport` opens the career's own Select Peak screen (Transport in
+the pause menu), where the game shows its Mountain row and plugin peaks are
+not listed; it needs a card with a career under way, and its presses are
+timed for one (it says so when it does not reach the screen).
+
+The other career scenarios (`career_*`) check that a plugin event leaves the
 player's save alone (docs/plugins.md, "Career and saves"): they run on a copy of
 `saves/ssx3-mc0.ps2` (the tree's card is never written) and compare the RAM
 the game's save blocks are built from (`SAVE_REGIONS`) before and after a race.
@@ -101,6 +106,21 @@ def style_only():
     return ",".join(ev), 3600
 
 
+def career_transport():
+    """Conquer the Mountain, pause, Transport: the career's Select Peak screen
+    (flow 2 and up), then Down from Peak 1 to the Mountain row."""
+    ev = []
+    press(ev, 1600, START)
+    press(ev, 2000, DOWN, 6)
+    press(ev, 2100, X)
+    press(ev, 2400, X)
+    press(ev, 2550, START)
+    press(ev, 2700, DOWN, 6)
+    press(ev, 2800, X)
+    press(ev, 3150, DOWN, 6)
+    return ",".join(ev), 3300
+
+
 def next_event(plugin):
     """Run the first event to the end (about frame 19500), results: Up to
     "Next event", X: the in-game Select Peak (OV.LUI). With `plugin`: Down to
@@ -180,6 +200,7 @@ def halted(run):
 def main():
     names = sys.argv[1:]
     all_scenarios = ["career_plugin", "career_optout", "career_retail", "career_next_event",
+                     "career_transport",
                      "plugin_event", "retail_with_plugin", "no_plugin", "back_and_forth",
                      "limits", "style_only", "event_boot_frames", "next_event_plugin", "next_event_retail",
                      "next_event_no_plugin"]
@@ -203,6 +224,7 @@ def main():
     print(f"scratch folder: {work}")
 
     career_names = [n for n in names if n.startswith("career_")]
+    transport = "career_transport" in career_names
     if career_names:
         real = os.path.join(ROOT, "saves/ssx3-mc0.ps2")
         if not os.path.exists(real):
@@ -278,6 +300,21 @@ def main():
                 check(len(kept) == 1, "the plugin race's placement was kept out")
                 check(len(recorded) == 1, "the game's own race after it was recorded")
                 check("data/worlds/BAM.big" in r.files, "the second race loaded the game's own world")
+            if transport:
+                print("career_transport: Conquer the Mountain, Transport: the Mountain row, no plugin peaks")
+                i, n = career_transport()
+                r = Run(work, "career_transport", cenv, i, n, 3000)
+                check(not halted(r), "the game does not halt")
+                check("DATA/UI/OV.LUI generated" in r.out, "OV.LUI is generated in memory")
+                check("[plugin-menu] start" not in r.out, "nothing starts")
+                if "[plugin-menu] career screen: plugin peaks are off the list" in r.out:
+                    print("  ok   the plugin peaks are taken off the career's peak list")
+                    # The screen animates (snow), so frames are not compared: have a look.
+                    print(f"  look (four rows, the Mountain row highlighted, its totals shown): {r.shot(3300)}")
+                else:
+                    # How long the career takes to load depends on the card; the
+                    # presses fit one that starts above the lodge of Peak 1.
+                    print(f"  not reached: the presses did not open Transport with this card, see {r.shot(3300)}")
             check(md5(real) == real_md5, "saves/ssx3-mc0.ps2 in the tree is unchanged")
             print(f"  card copy: {card}")
 
