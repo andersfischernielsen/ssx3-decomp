@@ -65,6 +65,14 @@ pub mod festates_7;
 pub mod festates_8;
 pub mod festateselectmp;
 pub mod festatestore;
+pub mod festatesmisc;
+pub mod festatesmisc_2;
+pub mod festatesmisc_3;
+pub mod festatesmisc_4;
+pub mod festatesmisc_5;
+pub mod festatesmisc_6;
+pub mod festatesmisc_7;
+pub mod festatesmisc_8;
 pub mod festatetransition;
 pub mod festatetrophyroom;
 pub mod input_contract_support;
@@ -162,6 +170,14 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         festates_6::TYPED,
         festates_7::TYPED,
         festates_8::TYPED,
+        festatesmisc::TYPED,
+        festatesmisc_2::TYPED,
+        festatesmisc_3::TYPED,
+        festatesmisc_4::TYPED,
+        festatesmisc_5::TYPED,
+        festatesmisc_6::TYPED,
+        festatesmisc_7::TYPED,
+        festatesmisc_8::TYPED,
         festatetransition::TYPED,
         festatetrophyroom::TYPED,
         input_contract_support::TYPED,
