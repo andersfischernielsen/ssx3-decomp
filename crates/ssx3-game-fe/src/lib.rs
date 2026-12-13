@@ -62,6 +62,7 @@ pub mod festates_2;
 pub mod festates_3;
 pub mod festates_4;
 pub mod festates_5;
+pub mod festates_6;
 pub mod festates_7;
 pub mod festates_8;
 pub mod festatetransition;
@@ -158,6 +159,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         festates_3::TYPED,
         festates_4::TYPED,
         festates_5::TYPED,
+        festates_6::TYPED,
         festates_7::TYPED,
         festates_8::TYPED,
         festatetransition::TYPED,
