@@ -79,6 +79,34 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
+/// [`call`] that sets only the argument registers it is given and leaves a1..a3 (and t0..t3) it is
+/// not given as the machine has them: the lanes the old body leaves untouched, either the caller's
+/// own or whatever the previous callee left in them (audit decisions FIXED). Used for a call whose
+/// callee may read such a lane and for the calls before it in the same function, so the leftover
+/// chain stays the old one; an argument the old body sets explicitly (also to zero) is listed.
+fn call_keep(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
+    assert!(args.len() <= 8);
+    for (i, &value) in args.iter().enumerate() {
+        if i < 4 {
+            c.g[A0 + i][0] = value;
+        } else {
+            c.g[T0 + i - 4][0] = value;
+        }
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// [`vcall`] on top of [`call_keep`]: `this` and `rest` are set, the other lanes stay.
+fn vcall_keep(c: &mut Cpu, obj: u64, vtable_field: u32, slot: u32, rest: &[u64]) -> R<u64> {
+    let table = rd(c, obj, vtable_field);
+    let delta = c.lh(at(table, slot));
+    let target = c.lw(at(table, slot + 4)) as u32;
+    let mut args = vec![addu(obj, delta)];
+    args.extend_from_slice(rest);
+    call_keep(c, target, &args)
+}
+
 /// A gcc 2.9x virtual call: `obj`'s vtable pointer is at `obj + vtable_field`; the slot
 /// `{ i16 delta; i16; u32 fn }` at byte offset `slot` of the table gives `this = obj + delta` (a0)
 /// and the function; `rest` are a1.. (a1..a3, then t0..t3). The table, delta and function are
@@ -1059,7 +1087,9 @@ pub fn be_options_on_render(c: &mut Cpu, this: u64) -> R<u64> {
 /// the looked-up value and the engine's top states closed. The result register holds the last
 /// call's answer or the last flag read.
 pub fn be_options_update(c: &mut Cpu, this: u64) -> R<u64> {
-    let mut result = call(c, OVERLAY_UPDATE, &[this])?;
+    // The old body is `jal 0x20e900` with nothing set: a1..a3 and t0..t3 are the caller's whole
+    // (audit decision 0020e900 `a3`, FIXED).
+    let mut result = call_keep(c, OVERLAY_UPDATE, &[this])?;
     let menu = gp_word(c, GP_PAUSE_MENU);
     if menu == 0 {
         return Ok(result);
@@ -1268,7 +1298,9 @@ pub fn in_game_error_init(c: &mut Cpu, this: u64) -> R<u64> {
 /// disconnected text, otherwise the info text is hidden; then the cancel button is shown and the
 /// check state cleared. A finished check with an open reason leaves the screen alone.
 pub fn in_game_error_update(c: &mut Cpu, this: u64) -> R<u64> {
-    let result = call(c, OVERLAY_UPDATE, &[this])?;
+    // The old body is `jal 0x20e900` with nothing set: a1..a3 and t0..t3 are the caller's whole
+    // (audit decision 0020e900 `a3`, FIXED).
+    let result = call_keep(c, OVERLAY_UPDATE, &[this])?;
     let description = gp_word(c, GP_PAUSE_MENU);
     if description == 0 {
         return Ok(result);
@@ -1418,7 +1450,9 @@ pub fn in_game_error_highlight_cancel(c: &mut Cpu, this: u64, highlighted: u64) 
 /// mode is popped off the mode stack), any other value quits to the load screen.
 pub fn in_game_error_handle_select(c: &mut Cpu, this: u64, selected: u64) -> R<u64> {
     let engine = rd(c, this, STATE_ENGINE);
-    call(c, UI_CLOSE_TOP_STATES, &[addi(engine, 0x18), 1])?;
+    // The old body hands its own a2/a3 on to the close call and the lanes that call leaves to the
+    // rider call (a1..a3 of `AI_ForceFinishRiders`, audit decision FIXED).
+    call_keep(c, UI_CLOSE_TOP_STATES, &[addi(engine, 0x18), 1])?;
     let flags = rd(c, this, igerr::FLAGS);
     wr(
         c,
@@ -1431,7 +1465,7 @@ pub fn in_game_error_handle_select(c: &mut Cpu, this: u64, selected: u64) -> R<u
     if value == 4 {
         let game = rd(c, app, 0x84);
         let riders = rd(c, game, 0xc);
-        call(c, AI_FORCE_FINISH_RIDERS, &[riders])?;
+        call_keep(c, AI_FORCE_FINISH_RIDERS, &[riders])?;
         let depth_address = gp_addr(c, -0x69c);
         let depth = sx((c.lw(depth_address) as u32).wrapping_sub(1));
         c.sw(depth_address, depth);
@@ -1468,7 +1502,12 @@ pub fn in_game_error_on_widget_action(
         if event != 5 {
             return Ok(Some(5));
         }
-        return Ok(Some(call(c, IGERR_HANDLE_SELECT, &[this, selected, 5])?));
+        // a3 is the caller's own (old `a3 = in_a3`; audit decision `HandleSelect` a3, FIXED).
+        return Ok(Some(call_keep(
+            c,
+            IGERR_HANDLE_SELECT,
+            &[this, selected, 5],
+        )?));
     }
     let tag = rd(c, selected, 0x38);
     let hash = call(c, STR_HASH, &[sx(IGERR_CANCEL_GAME)])?;
@@ -1545,8 +1584,11 @@ pub fn rival_pre_on_widget_action(
     let game = rd(c, app, 0x84);
     let object = rd(c, game, 0x200);
     wr(c, object, 8, 1);
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    call(c, AUDIO_START_PRE_RACE_MUSIC, &[audio])?;
+    // The old body sets `a0 = 1`, `a1 = app` before the instance call and leaves a2/a3 as its
+    // caller's; the music call gets whatever lanes that call leaves (`a3` of
+    // `SSXAudioSystem_StartPreRaceMusic`, audit decision FIXED).
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[1, app])?;
+    call_keep(c, AUDIO_START_PRE_RACE_MUSIC, &[audio])?;
     let engine = rd(c, this, STATE_ENGINE);
     let result = call(c, UI_CLOSE_TOP_STATES, &[addi(engine, 0x18), 1])?;
     Ok(Some(result))
@@ -1679,11 +1721,15 @@ pub fn save_replay_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
         let app = gp_word(c, GP_APP);
         let game = rd(c, app, 0x84);
         let replay = rd(c, game, 0x28);
-        call(c, REPLAY_END_SAVE, &[replay, depth])?;
+        // a2/a3 are the caller's own (old `a2 = in_a2`, `a3 = in_a3`), and the shutdown call
+        // below gets the lanes this one leaves (`a3` of `MemCardStateBase_Shutdown`, audit
+        // decision FIXED).
+        call_keep(c, REPLAY_END_SAVE, &[replay, depth])?;
         wr(c, this, save_replay::SAVING, 0);
     }
     pop_game_mode(c);
-    call(c, MEM_CARD_STATE_SHUTDOWN, &[this])?;
+    let depth = gp_word(c, -0x69c);
+    call_keep(c, MEM_CARD_STATE_SHUTDOWN, &[this, depth, sx(MODE_TABLE)])?;
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, 0x84);
     let replay = rd(c, game, 0x28);
@@ -1750,10 +1796,12 @@ pub fn save_replay_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u64
         let app = gp_word(c, GP_APP);
         let game = rd(c, app, 0x84);
         let replay = rd(c, game, 0x28);
-        call(c, REPLAY_END_SAVE, &[replay])?;
+        // a1..a3 are the caller's own (old `a1 = in_a1`, ...), and the base call below gets the
+        // lanes this one leaves (`a3` of `MemCardStateBase_OnChildEvent`, audit decision FIXED).
+        call_keep(c, REPLAY_END_SAVE, &[replay])?;
         wr(c, this, save_replay::SAVING, 0);
     }
-    call(c, MEM_CARD_STATE_ON_CHILD_EVENT, &[this, child, event])
+    call_keep(c, MEM_CARD_STATE_ON_CHILD_EVENT, &[this, child, event])
 }
 
 /// `OVScreenSaveReplay_OnWidgetAction(this, widget, event)`: the three save buttons (events 5, 6
@@ -1768,6 +1816,9 @@ pub fn save_replay_on_widget_action(
     if selected == 0 {
         return Ok(None);
     }
+    // The manager lookup sets only `a0` (a1..a3 are the caller's own) and each virtual call of the
+    // manager and its card object only `this` and the arguments listed; a2/a3 of the later calls
+    // are what the calls before them leave (the virtual calls' a2/a3, audit decisions FIXED).
     let busy = rd(c, this, save_replay::BUSY);
     if busy != 0 {
         return Ok(Some(busy));
@@ -1775,7 +1826,7 @@ pub fn save_replay_on_widget_action(
     match event {
         6 => {
             let app = gp_word(c, GP_APP);
-            let manager = call(c, MC_MANAGER_GET, &[app])?;
+            let manager = call_keep(c, MC_MANAGER_GET, &[app])?;
             let busy = rd(c, this, save_replay::BUSY);
             if busy == 1 {
                 return Ok(Some(busy));
@@ -1786,7 +1837,7 @@ pub fn save_replay_on_widget_action(
             }
             wr(c, this, save_replay::F1E4, 1);
             if mode == 0 || mode == 1 || mode == 2 {
-                vcall(c, manager, mc_manager::VTABLE, 8, &[0, manager])?;
+                vcall_keep(c, manager, mc_manager::VTABLE, 8, &[0, manager])?;
             }
             wr(c, this, save_replay::MODE, 6);
             Ok(Some(6))
@@ -1797,7 +1848,7 @@ pub fn save_replay_on_widget_action(
                 return Ok(Some(mode));
             }
             let app = gp_word(c, GP_APP);
-            let manager = call(c, MC_MANAGER_GET, &[app])?;
+            let manager = call_keep(c, MC_MANAGER_GET, &[app])?;
             let state = rd(c, this, save_replay::MC_STATE);
             if state != 3 {
                 return Ok(Some(3));
@@ -1810,10 +1861,10 @@ pub fn save_replay_on_widget_action(
                 let app = gp_word(c, GP_APP);
                 let game = rd(c, app, 0x84);
                 let replay = rd(c, game, 0x28);
-                call(c, REPLAY_END_SAVE, &[replay])?;
+                call_keep(c, REPLAY_END_SAVE, &[replay])?;
                 wr(c, this, save_replay::SAVING, 0);
             }
-            let result = call(c, MC_BEGIN_SAVE, &[manager, 0, u64::MAX])?;
+            let result = call_keep(c, MC_BEGIN_SAVE, &[manager, 0, u64::MAX])?;
             wr(c, this, save_replay::MODE, state);
             wr(c, this, save_replay::BUSY, 1);
             wr(c, this, save_replay::F1DC, 1);
@@ -1825,10 +1876,10 @@ pub fn save_replay_on_widget_action(
                 return Ok(Some(mode));
             }
             let app = gp_word(c, GP_APP);
-            let manager = call(c, MC_MANAGER_GET, &[app])?;
+            let manager = call_keep(c, MC_MANAGER_GET, &[app])?;
             let slot = rd(c, manager, mc_manager::SLOT);
             let card = rd(c, manager, mc_manager::CARD);
-            let accepted = vcall(c, slot, 0, 0x1b0, &[card, slot])?;
+            let accepted = vcall_keep(c, slot, 0, 0x1b0, &[card, slot])?;
             if accepted == 0 {
                 return Ok(Some(0));
             }
@@ -1841,14 +1892,14 @@ pub fn save_replay_on_widget_action(
             }
             let slot = rd(c, manager, mc_manager::SLOT);
             let chosen = rd(c, this, save_replay::VALUE);
-            let confirmed = vcall(c, slot, 0, 0x218, &[chosen, slot])?;
+            let confirmed = vcall_keep(c, slot, 0, 0x218, &[chosen, slot])?;
             if confirmed == 0 {
                 return Ok(Some(4));
             }
             wr(c, this, save_replay::BUSY, mode);
             wr(c, this, save_replay::MODE, 4);
-            call(c, MC_SET_MODE, &[manager, 0])?;
-            let result = vcall(c, manager, mc_manager::VTABLE, 8, &[0x18])?;
+            call_keep(c, MC_SET_MODE, &[manager, 0])?;
+            let result = vcall_keep(c, manager, mc_manager::VTABLE, 8, &[0x18])?;
             Ok(Some(result))
         }
         _ if event < 7 => Ok(Some(5)),
@@ -1887,10 +1938,14 @@ pub fn replay_end_playback(c: &mut Cpu, this: u64) -> R<u64> {
     if state < 2 {
         return Ok(0);
     }
-    call(c, REPLAY_CANCEL_INSTANT_REPLAY, &[this])?;
+    // Every call below sets only `a0` (and the state call `a1`): a1..a3 are the caller's own for
+    // the first call and whatever the previous callee leaves for the rest (audit decisions
+    // `Replay_RestoreGameCameras`, `Replay_RestoreResumeSnapshot`, `SSXAudioSystem_OnReplayEnd`
+    // `a3`, FIXED).
+    call_keep(c, REPLAY_CANCEL_INSTANT_REPLAY, &[this])?;
     if rd(c, this, replay::INSTANT_REPLAY) == 0 && rd(c, this, replay::INSTANT_REPLAY_B) == 0 {
-        let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-        call(c, AUDIO_ON_REPLAY_END, &[audio])?;
+        let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+        call_keep(c, AUDIO_ON_REPLAY_END, &[audio])?;
     }
     let pending = rd(c, this, replay::RESTORE_STATE);
     wr(c, this, replay::INSTANT_REPLAY, 0);
@@ -1899,11 +1954,11 @@ pub fn replay_end_playback(c: &mut Cpu, this: u64) -> R<u64> {
     if pending != 0 {
         return Ok(pending);
     }
-    call(c, REPLAY_RESTORE_RESUME_SNAPSHOT, &[this])?;
+    call_keep(c, REPLAY_RESTORE_RESUME_SNAPSHOT, &[this])?;
     if rd(c, this, replay::INSTANT_REPLAY_B) == 0 {
-        call(c, REPLAY_RESTORE_GAME_CAMERAS, &[this])?;
+        call_keep(c, REPLAY_RESTORE_GAME_CAMERAS, &[this])?;
     } else {
-        call(c, REPLAY_RESTORE_INSTANT_REPLAY_CAMERAS, &[this])?;
+        call_keep(c, REPLAY_RESTORE_INSTANT_REPLAY_CAMERAS, &[this])?;
     }
     if rd(c, this, replay::FLAG_60C) == 0 {
         call(c, REPLAY_SET_STATE, &[this, 0])
@@ -2037,6 +2092,10 @@ pub fn options_sound_init(c: &mut Cpu, this: u64) -> R<u64> {
 /// mode, the volumes and the channel settings restored, the front end audio loaded again and the
 /// output device told the saved flag. Leaves the last call's answer in the result register.
 pub fn options_sound_set_speaker_mode(c: &mut Cpu, mode: u64) -> R<u64> {
+    // Every call sets only the lanes listed: the first call nothing (a0..a3 are the caller's own),
+    // the others what the old body sets and nothing of a1..a3 else, so the lanes the callees
+    // leave reach the next call as before (audit decisions `SSXAudioSystem_UnloadFrontEndAudio`
+    // a3 and the two virtual calls' a3, FIXED).
     let device_mode: u64 = match mode {
         1 => 2,
         0 => 1,
@@ -2044,63 +2103,63 @@ pub fn options_sound_set_speaker_mode(c: &mut Cpu, mode: u64) -> R<u64> {
         3 => 3,
         _ => 1,
     };
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
     let state = rd(c, audio, 0x118);
     let device = rd(c, state, 0);
     let output = rd(c, device, 0x1d8);
-    let accepted = vcall(c, output, 4, 0x10, &[device_mode, output])?;
+    let accepted = vcall_keep(c, output, 4, 0x10, &[device_mode, output])?;
     if accepted != 1 {
         return Ok(accepted);
     }
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    let music = call(c, AUDIO_GET_MUSIC_VOLUME_LEVEL, &[audio])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    let music = call_keep(c, AUDIO_GET_MUSIC_VOLUME_LEVEL, &[audio])?;
     let music = FpuF32::from_i32(music as i32);
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    let sfx = call(c, AUDIO_GET_SFX_VOLUME_LEVEL, &[audio])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    let sfx = call_keep(c, AUDIO_GET_SFX_VOLUME_LEVEL, &[audio])?;
     let sfx = FpuF32::from_i32(sfx as i32);
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    let speech = call(c, AUDIO_GET_SPEECH_VOLUME_LEVEL, &[audio])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    let speech = call_keep(c, AUDIO_GET_SPEECH_VOLUME_LEVEL, &[audio])?;
     let speech = FpuF32::from_i32(speech as i32);
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
     let music_channel = rd(c, audio, 0x62b8);
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
     let sub_channels = rd(c, audio, 0x62b4);
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
     let flag = rd(c, audio, 0x534);
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    call(c, AUDIO_UNLOAD_FRONT_END, &[audio])?;
-    call(c, AUDIO_DESTROY, &[])?;
-    call(c, AUDIO_CREATE, &[device_mode])?;
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    call(
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    call_keep(c, AUDIO_UNLOAD_FRONT_END, &[audio])?;
+    call_keep(c, AUDIO_DESTROY, &[])?;
+    call_keep(c, AUDIO_CREATE, &[device_mode])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    call_keep(
         c,
         AUDIO_SET_MUSIC_VOLUME,
         &[audio, sx(music.to_i32() as u32)],
     )?;
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    call(c, AUDIO_SET_SFX_VOLUME, &[audio, sx(sfx.to_i32() as u32)])?;
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    call(
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    call_keep(c, AUDIO_SET_SFX_VOLUME, &[audio, sx(sfx.to_i32() as u32)])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    call_keep(
         c,
         AUDIO_SET_SPEECH_VOLUME,
         &[audio, sx(speech.to_i32() as u32)],
     )?;
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    call(c, AUDIO_SET_MUSIC_CHANNEL_ENABLED, &[audio, music_channel])?;
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    call(
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    call_keep(c, AUDIO_SET_MUSIC_CHANNEL_ENABLED, &[audio, music_channel])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    call_keep(
         c,
         AUDIO_SET_SFX_SUB_CHANNELS_ENABLED,
         &[audio, sub_channels],
     )?;
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
-    call(c, AUDIO_LOAD_FRONT_END, &[audio])?;
-    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
+    call_keep(c, AUDIO_LOAD_FRONT_END, &[audio])?;
+    let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
     let table = rd(c, audio, 0x5558);
     let receiver = addi(audio, 0x118);
     let delta = c.lh(at(table, 0x20));
     let target = c.lw(at(table, 0x24)) as u32;
-    call(c, target, &[addu(receiver, delta), flag, sx(target)])
+    call_keep(c, target, &[addu(receiver, delta), flag, sx(target)])
 }
 
 /// `cFEStateOptionsSound_OnChildEvent(this, child, event)`: events other than 0x16 answer 0x16; event
@@ -2108,22 +2167,25 @@ pub fn options_sound_set_speaker_mode(c: &mut Cpu, mode: u64) -> R<u64> {
 /// answer slot (`+0xb8`) accepts: the sound options go back to their defaults, the speaker mode
 /// and all five audio settings are re-applied, the controls refreshed. Flags the page changed.
 pub fn options_sound_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u64) -> R<u64> {
-    let library = call(c, BE_GET, &[])?;
-    let interface = call(c, BE_INTERFACE, &[library, 4])?;
+    // The calls up to the speaker-mode call set only the lanes listed (the first one nothing:
+    // a0..a3 are the caller's own); a2/a3 of the speaker-mode call are what the calls before it
+    // leave (audit decision `cFEStateOptionsSound_SetSpeakerMode` a3, FIXED).
+    let library = call_keep(c, BE_GET, &[])?;
+    let interface = call_keep(c, BE_INTERFACE, &[library, 4])?;
     // Event 0x15 (and any event but 0x16) answers 0x16 without touching the changed flag.
     if event != 0x16 {
         return Ok(0x16);
     }
     let tag = rd(c, child, 0xc);
-    let hash = call(c, STR_HASH, &[sx(OPTIONS_SOUND_RESET_TAG)])?;
+    let hash = call_keep(c, STR_HASH, &[sx(OPTIONS_SOUND_RESET_TAG)])?;
     if tag != hash {
         return Ok(hash);
     }
-    let accepted = vcall(c, child, 8, 0xb8, &[2])?;
+    let accepted = vcall_keep(c, child, 8, 0xb8, &[2])?;
     if accepted != 0 {
-        call(c, BE_OPTION_SET_SOUND_DEFAULTS, &[interface])?;
+        call_keep(c, BE_OPTION_SET_SOUND_DEFAULTS, &[interface])?;
         let word = c.lw(OPTIONS_WORD_0) as u32;
-        call(
+        call_keep(
             c,
             OPTIONS_SOUND_SET_SPEAKER_MODE,
             &[this, u64::from((word >> 12) & 3)],
@@ -2158,8 +2220,11 @@ pub fn options_sound_on_widget_action(
     if selected == 0 {
         return Ok(None);
     }
-    let library = call(c, BE_GET, &[])?;
-    let interface = call(c, BE_INTERFACE, &[library, 4])?;
+    // The first call sets nothing (a0..a3 are the caller's own); the lanes the calls before the
+    // speaker-mode call leave are the old ones (audit decision
+    // `cFEStateOptionsSound_SetSpeakerMode` a3, FIXED; see `options_sound_control_changed`).
+    let library = call_keep(c, BE_GET, &[])?;
+    let interface = call_keep(c, BE_INTERFACE, &[library, 4])?;
     match event {
         6 => {
             vcall(c, interface, 0xc, 8, &[interface])?;
@@ -2195,7 +2260,7 @@ pub fn options_sound_on_widget_action(
             Ok(Some(result))
         }
         9 => {
-            options_sound_control_changed(c, this, selected)?;
+            options_sound_control_changed(c, this, selected, interface)?;
             Ok(Some(1))
         }
         _ if event < 7 => Ok(Some(1)),
@@ -2205,14 +2270,21 @@ pub fn options_sound_on_widget_action(
 
 /// The event-9 body of `OnWidgetAction`: the control's tag picks which part of the options word it
 /// owns.
-fn options_sound_control_changed(c: &mut Cpu, this: u64, selected: u64) -> R<()> {
+fn options_sound_control_changed(c: &mut Cpu, this: u64, selected: u64, interface: u64) -> R<()> {
     let tag = rd(c, selected, WIDGET_TAG);
-    let hash = call(c, STR_HASH, &[sx(TAG_SPEAKER)])?;
+    // The old body keeps the interface in a1 here and the options mask and the options word's
+    // high half in a1/a2 for the second list query; the speaker-mode call gets the lanes the
+    // calls before it leave (a3 of `cFEStateOptionsSound_SetSpeakerMode`, audit decision FIXED).
+    let hash = call_keep(c, STR_HASH, &[sx(TAG_SPEAKER), interface])?;
     if tag == hash {
-        let value = call(c, UI_LISTBOX_GET_SELECTED_VALUE, &[selected])?;
+        let value = call_keep(c, UI_LISTBOX_GET_SELECTED_VALUE, &[selected])?;
         options_word_set(c, 0xffff_ffff_ffff_cfff, sx(((value as u32) & 3) << 12));
-        let mode = call(c, UI_LISTBOX_GET_SELECTED_VALUE, &[selected])?;
-        call(c, OPTIONS_SOUND_SET_SPEAKER_MODE, &[this, mode])?;
+        let mode = call_keep(
+            c,
+            UI_LISTBOX_GET_SELECTED_VALUE,
+            &[selected, 0xffff_ffff_ffff_cfff, 0x0053_0000],
+        )?;
+        call_keep(c, OPTIONS_SOUND_SET_SPEAKER_MODE, &[this, mode])?;
     } else {
         let sliders = [
             (
@@ -2603,7 +2675,284 @@ value_adapter!(
 );
 
 /// This unit installs nothing until the orchestrator qualifies it.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x0018_a258,
+        options_sound_ctor_a,
+        "cFEStateOptionsSound_ctor",
+    ),
+    (
+        0x0018_a298,
+        options_sound_init_a,
+        "cFEStateOptionsSound_Init",
+    ),
+    (
+        0x0018_a3d8,
+        options_sound_on_child_event_a,
+        "cFEStateOptionsSound_OnChildEvent",
+    ),
+    (
+        0x0018_a870,
+        options_sound_on_activate_a,
+        "cFEStateOptionsSound_OnActivate",
+    ),
+    (
+        0x0018_a890,
+        options_sound_on_widget_notify_a,
+        "cFEStateOptionsSound_OnWidgetNotify",
+    ),
+    (0x0018_a8c0, options_sound_v21_a, "cFEStateOptionsSound_v21"),
+    (
+        0x0018_a8d0,
+        options_sound_on_widget_action_a,
+        "cFEStateOptionsSound_OnWidgetAction",
+    ),
+    (
+        0x0018_bef8,
+        options_sound_set_speaker_mode_a,
+        "cFEStateOptionsSound_SetSpeakerMode",
+    ),
+    (
+        0x0019_c880,
+        bolt_alloc_node_a,
+        "BoltFileIndexManager_AllocNode",
+    ),
+    (
+        0x0019_c8d0,
+        bolt_get_prev_node_a,
+        "BoltFileIndexManager_GetPrevNode",
+    ),
+    (
+        0x0019_c8f8,
+        bolt_get_next_node_a,
+        "BoltFileIndexManager_GetNextNode",
+    ),
+    (
+        0x0019_c920,
+        bolt_node_index_a,
+        "BoltFileIndexManager_NodeIndex",
+    ),
+    (
+        0x0019_c938,
+        bolt_find_node_a,
+        "BoltFileIndexManager_FindNode",
+    ),
+    (
+        0x0019_ca70,
+        bolt_free_node_a,
+        "BoltFileIndexManager_FreeNode",
+    ),
+    (0x0019_cb38, bolt_ctor_a, "BoltFileIndexManager_ctor"),
+    (0x0019_cb60, bolt_reset_a, "BoltFileIndexManager_Reset"),
+    (
+        0x0019_cbe0,
+        bolt_get_model_slot_a,
+        "BoltFileIndexManager_GetModelSlot",
+    ),
+    (
+        0x0019_cc30,
+        bolt_set_model_slot_a,
+        "BoltFileIndexManager_SetModelSlot",
+    ),
+    (
+        0x0019_cce8,
+        bolt_get_texture_slot_a,
+        "BoltFileIndexManager_GetTextureSlot",
+    ),
+    (
+        0x0019_cd38,
+        bolt_set_texture_slot_a,
+        "BoltFileIndexManager_SetTextureSlot",
+    ),
+    (0x001d_1790, toys_ctor_a, "cFEStateRewardGalleryToys_ctor"),
+    (
+        0x001d_17f8,
+        toys_get_icon_path_a,
+        "cFEStateRewardGalleryToys_GetIconPath",
+    ),
+    (
+        0x001d_1808,
+        toys_get_icon_id_a,
+        "cFEStateRewardGalleryToys_v26",
+    ),
+    (
+        0x001d_1858,
+        toys_init_buttons_a,
+        "cFEStateRewardGalleryToys_InitButtons",
+    ),
+    (
+        0x001d_18f0,
+        toys_clear_item_flags_a,
+        "cFEStateRewardGalleryToys_ClearItemFlags",
+    ),
+    (
+        0x001d_dfb0,
+        options_sound_ctor_2_a,
+        "cFEStateOptionsSound_ctor_2",
+    ),
+    (
+        0x001d_dfe8,
+        options_sound_dtor_a,
+        "cFEStateOptionsSound_dtor",
+    ),
+    (
+        0x001d_e010,
+        options_sound_on_deactivate_a,
+        "cFEStateOptionsSound_OnDeactivate",
+    ),
+    (0x001e_8ff0, hiscore_init_a, "OVScreenHiscoreList_Init"),
+    (
+        0x001e_9130,
+        hiscore_on_widget_action_a,
+        "OVScreenHiscoreList_OnWidgetAction",
+    ),
+    (
+        0x001f_a100,
+        be_options_on_render_a,
+        "OVScreenBEOptions_OnRender",
+    ),
+    (0x001f_a9e0, be_options_update_a, "OVScreenBEOptions_Update"),
+    (
+        0x001f_aa78,
+        be_options_on_widget_notify_a,
+        "OVScreenBEOptions_OnWidgetNotify",
+    ),
+    (0x001f_aaf0, be_options_v22_a, "OVScreenBEOptions_v22"),
+    (0x001f_ab08, be_options_v21_a, "OVScreenBEOptions_v21"),
+    (
+        0x001f_ab18,
+        in_game_error_init_a,
+        "OVScreenInGameError_Init",
+    ),
+    (
+        0x001f_af08,
+        in_game_error_transition_in_a,
+        "OVScreenInGameError_TransitionIn",
+    ),
+    (
+        0x001f_af10,
+        in_game_error_update_a,
+        "OVScreenInGameError_Update",
+    ),
+    (
+        0x001f_aff8,
+        in_game_error_show_cancel_game_a,
+        "OVScreenInGameError_ShowCancelGame",
+    ),
+    (
+        0x001f_b0c0,
+        in_game_error_on_widget_action_a,
+        "OVScreenInGameError_OnWidgetAction",
+    ),
+    (
+        0x001f_b180,
+        in_game_error_update_server_timeout_text_a,
+        "OVScreenInGameError_UpdateServerTimeoutText",
+    ),
+    (
+        0x001f_b218,
+        in_game_error_update_opponent_disconnected_text_a,
+        "OVScreenInGameError_UpdateOpponentDisconnectedText",
+    ),
+    (
+        0x001f_b2b8,
+        in_game_error_handle_select_a,
+        "OVScreenInGameError_HandleSelect",
+    ),
+    (
+        0x001f_b378,
+        in_game_error_show_continue_button_a,
+        "OVScreenInGameError_ShowContinueButton",
+    ),
+    (
+        0x001f_b458,
+        in_game_error_highlight_continue_a,
+        "OVScreenInGameError_HighlightContinue",
+    ),
+    (
+        0x001f_b588,
+        in_game_error_highlight_cancel_a,
+        "OVScreenInGameError_HighlightCancel",
+    ),
+    (0x001f_d268, rival_pre_init_a, "OVScreenRivalPre_Init"),
+    (
+        0x001f_db78,
+        rival_pre_on_widget_notify_a,
+        "OVScreenRivalPre_OnWidgetNotify",
+    ),
+    (
+        0x001f_db88,
+        rival_pre_on_widget_action_a,
+        "OVScreenRivalPre_OnWidgetAction",
+    ),
+    (0x001f_dbf0, save_replay_ctor_a, "OVScreenSaveReplay_ctor"),
+    (0x001f_dc30, save_replay_init_a, "OVScreenSaveReplay_Init"),
+    (
+        0x001f_de60,
+        save_replay_shutdown_a,
+        "OVScreenSaveReplay_Shutdown",
+    ),
+    (
+        0x001f_df00,
+        save_replay_update_done_a,
+        "OVScreenSaveReplay_v33",
+    ),
+    (
+        0x001f_e4a8,
+        save_replay_hide_action_buttons_a,
+        "OVScreenSaveReplay_v37",
+    ),
+    (
+        0x001f_e5b0,
+        save_replay_hide_delete_button_a,
+        "OVScreenSaveReplay_v38",
+    ),
+    (
+        0x001f_e648,
+        save_replay_hide_main_button_a,
+        "OVScreenSaveReplay_v39",
+    ),
+    (
+        0x001f_e6e8,
+        save_replay_on_widget_action_a,
+        "OVScreenSaveReplay_OnWidgetAction",
+    ),
+    (
+        0x001f_e8f0,
+        save_replay_on_child_event_a,
+        "OVScreenSaveReplay_OnChildEvent",
+    ),
+    (0x0021_d070, hiscore_ctor_a, "OVScreenHiscoreList_ctor"),
+    (0x0021_d0d0, hiscore_ctor_2_a, "OVScreenHiscoreList_ctor_2"),
+    (0x0021_d138, hiscore_dtor_a, "OVScreenHiscoreList_dtor"),
+    (0x0022_1bf0, be_options_dtor_a, "OVScreenBEOptions_dtor"),
+    (0x0022_1c18, be_options_ctor_a, "OVScreenBEOptions_ctor"),
+    (
+        0x0022_1c80,
+        in_game_error_ctor_a,
+        "OVScreenInGameError_ctor",
+    ),
+    (
+        0x0022_1ce0,
+        in_game_error_ctor_2_a,
+        "OVScreenInGameError_ctor_2",
+    ),
+    (
+        0x0022_1d58,
+        in_game_error_dtor_a,
+        "OVScreenInGameError_dtor",
+    ),
+    (0x0022_1d80, in_game_error_v13_a, "OVScreenInGameError_v13"),
+    (0x0022_1fa0, rival_pre_dtor_a, "OVScreenRivalPre_dtor"),
+    (0x0022_1fc8, rival_pre_ctor_a, "OVScreenRivalPre_ctor"),
+    (0x0022_2030, save_replay_dtor_a, "OVScreenSaveReplay_dtor"),
+    (
+        0x0022_2058,
+        save_replay_ctor_2_a,
+        "OVScreenSaveReplay_ctor_2",
+    ),
+    (0x0026_f980, replay_end_playback_a, "Replay_EndPlayback"),
+];
 
 /// Authored adapters, installed by tests only (address, adapter, name).
 #[cfg(test)]

@@ -11,7 +11,6 @@ use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-pub(crate) use crate::game::camera::camera::gp;
 pub(crate) use crate::game::fe::splashmanager::gpo;
 pub(crate) use crate::game::movie::movieplayer::at;
 use crate::guest::Addr;
@@ -120,8 +119,6 @@ mod uber_input {}
 // ---------------------------------------------------------------------------
 // Rider metrics and AI setup.
 
-/// The game-module global (`D_004A28A8`, the world/app pointer).
-pub(crate) const GAME_MODULE_GP: i32 = -0x848;
 
 // ---------------------------------------------------------------------------
 // Rider gate timing.

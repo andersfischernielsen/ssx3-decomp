@@ -355,8 +355,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::intersect::worldsphtree::callee::WORLD_SOUND_QUERY_TREE_NODE;
 
-    /// `EventSelect_HandleInput` — stub, returns 0.
-    pub const EVENT_SELECT_HANDLE_INPUT: u32 = 0x0020_2768;
 
     /// `MCManager_GetInstance`.
     pub const MC_MANAGER_GET_INSTANCE: u32 = 0x0023_c808;

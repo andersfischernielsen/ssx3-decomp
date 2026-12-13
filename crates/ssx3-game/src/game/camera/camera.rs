@@ -70,11 +70,6 @@ pub(crate) mod callee {
         f: ee::s13::f_00398380,
     };
 
-    /// `UIState_ctor` (0x39e2a0).
-    pub const UI_STATE_CTOR: Callee = Callee {
-        addr: 0x0039_e2a0,
-        f: ee::s13::f_0039e2a0,
-    };
 
     /// `BENewPlayerInt_GetSlot` (0x147798; dispatches through its override slot).
     pub const BENEWPLAYER_GET_SLOT: Callee = Callee {

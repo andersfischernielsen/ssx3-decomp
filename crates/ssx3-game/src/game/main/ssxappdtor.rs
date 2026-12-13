@@ -334,14 +334,7 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STATS_PROCESS_UPDATE_STUB;
 
 
-    /// `UIState_OnActivate`.
-    pub const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
 
-    /// `SSXAudioSystem_GetInstance` / `_PlayFESound` / `_OnEventSelectEnter`.
-    pub const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
-
-
-    pub const AUDIO_ON_EVENT_SELECT_ENTER: u32 = 0x0028_f5b8;
 
     /// `cFEStateBuyAttrib_CommitPurchase`.
     pub const BUY_ATTRIB_COMMIT_PURCHASE: u32 = 0x001f_5300;
@@ -351,16 +344,9 @@ pub(crate) mod callee {
 
     pub const CAREER_STATS_SELECT_PAGE: u32 = 0x001f_5ba8;
 
-    /// `OVScreenRewardList_ShowPage`.
-    pub const REWARD_LIST_SHOW_PAGE: u32 = 0x001f_fd08;
 
-    /// `EventSelect_SetMode` / `EventSelect_Shutdown`.
-    pub const EVENT_SELECT_SET_MODE: u32 = 0x0020_30a0;
 
-    pub const EVENT_SELECT_SHUTDOWN: u32 = 0x0020_0af0;
 
-    /// `cOVStateOverlay_Shutdown`.
-    pub const OV_STATE_OVERLAY_SHUTDOWN: u32 = 0x0020_a430;
 
     /// `UIEngine_Update` / `AppModule_Update`.
     pub const UI_ENGINE_UPDATE: u32 = 0x0039_8038;

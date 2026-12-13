@@ -1378,7 +1378,6 @@ pub(crate) mod callee {
 
     pub const MEM_ALLOC: u32 = 0x0031_7d70;
 
-    pub const UI_OBJECT_CTOR_2: u32 = 0x0039_e318;
 
     pub const AUDIO_GET_MUSIC_TIER: u32 = 0x002b_49e0;
 
@@ -1546,7 +1545,6 @@ pub(crate) mod callee {
 
     pub const SPRINTF_6: u32 = 0x0041_7828;
 
-    pub const FE_STRING_HASH: u32 = 0x0031_7670;
 
 
 
@@ -1594,7 +1592,6 @@ pub(crate) mod callee {
 
     pub const PATH_PLAT_STOP: u32 = 0x003b_8790;
 
-    pub const UI_SCREEN_SET_OBJECT_VALUE: u32 = 0x0039_83f0;
 
 
 
@@ -1658,10 +1655,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00344ff8,
     };
 
-    pub const FEMODULE_RIDER_PREVIEW_UNLOAD: Callee = Callee {
-        addr: 0x0019_eba0,
-        f: ee::s03::f_0019eba0,
-    };
 
     pub const GAME_STATE_LOAD_STATE_2: Callee = Callee {
         addr: 0x0023_3b28,
@@ -1819,27 +1812,6 @@ pub(crate) mod callee {
 
 
 
-    pub const REWARD_GALLERY_INIT_PAGES: Callee = Callee {
-        addr: 0x001d_0180,
-        f: ee::s04::cFEStateRewardGallery_InitPages,
-    };
-
-    pub const REWARD_GALLERY_REQUEST_SHAPE: Callee = Callee {
-        addr: 0x001c_fe60,
-        f: ee::s04::cFEStateRewardGallery_RequestShapeLoad,
-    };
-
-    pub const OV_STATE_OVERLAY_INIT: Callee = Callee {
-        addr: 0x0020_a380,
-        f: ee::s05::cOVStateOverlay_Init,
-    };
-
-    pub const OPTIONS_HUD_REFRESH_SELECTION: Callee = Callee {
-        addr: 0x0018_c478,
-        f: ee::s02::cFEStateOptionsHUD_RefreshSelection,
-    };
-
-
     pub const BXSTRING_CTOR_COPY: Callee = Callee {
         addr: 0x0031_7fe8,
         f: ee::s10::cBXString_ctor_copy,
@@ -1897,36 +1869,8 @@ pub(crate) mod callee {
 
 
 
-    pub const UI_TEXT_SET_TEXT_ID_2: Callee = Callee {
-        addr: 0x003a_1000,
-        f: ee::s13::UIText_SetTextId,
-    };
-
-    pub const BE_LIBRARY_GET_INSTANCE_4: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::BELibrary_GetInstance,
-    };
-
-    pub const BE_LIBRARY_GET_INTERFACE_4: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::BELibrary_GetInterface,
-    };
 
 
-    pub const UI_STATE_CTOR_2_4: Callee = Callee {
-        addr: 0x0039_e318,
-        f: ee::s13::UIState_ctor_2,
-    };
-
-    pub const FE_MODULE_GET_PLAYER_PAD_MASK_2: Callee = Callee {
-        addr: 0x001a_1cd0,
-        f: ee::s03::FEModule_GetPlayerPadMask,
-    };
-
-    pub const BE_NEW_PLAYER_INT_GET_CHARACTER_BY_SLOT: Callee = Callee {
-        addr: 0x0014_7488,
-        f: ee::s01::BENewPlayerInt_GetCharacterBySlot,
-    };
 
     pub const MEM_ALLOC_NAMED_128: Callee = Callee {
         addr: 0x0025_2fa0,
@@ -1938,15 +1882,7 @@ pub(crate) mod callee {
         f: ee::s13::UIStateMgr_SwitchState,
     };
 
-    pub const UI_SCREEN_FIND_OBJECT_5: Callee = Callee {
-        addr: 0x0039_d860,
-        f: ee::s13::UIScreen_FindObject,
-    };
 
-    pub const UI_MENU_SET_SELECTION_3: Callee = Callee {
-        addr: 0x0039_b960,
-        f: ee::s13::UIMenu_SetSelection,
-    };
 
     pub const SCRIPT_ENGINE_GET_TRANSITION_TARGET: Callee = Callee {
         addr: 0x0027_a4a0,
@@ -1958,15 +1894,7 @@ pub(crate) mod callee {
         f: ee::s09::cTransitionMan_StartCaptured,
     };
 
-    pub const FE_MODULE_RIDER_PREVIEW_SET_VISIBLE: Callee = Callee {
-        addr: 0x0019_e538,
-        f: ee::s03::FEModule_RiderPreviewSetVisible,
-    };
 
-    pub const FE_MODULE_GET_RIDER_PREVIEW: Callee = Callee {
-        addr: 0x001a_0548,
-        f: ee::s03::FEModule_GetRiderPreview,
-    };
 
     pub const FE_MODULE_RIDER_PREVIEW_RELEASE_BOLT_FILES: Callee = Callee {
         addr: 0x0019_ec68,
@@ -2021,26 +1949,6 @@ pub(crate) mod callee {
 
 
 
-    pub const C_FE_STATE_CHAR_EQUIP_BUY_SELECTED_ITEM: Callee = Callee {
-        addr: 0x0019_be80,
-        f: ee::s03::cFEStateCharEquip_BuySelectedItem,
-    };
-
-    pub const C_FE_STATE_CHAR_EQUIP_UPDATE_MONEY_TEXT: Callee = Callee {
-        addr: 0x0019_bba0,
-        f: ee::s03::cFEStateCharEquip_UpdateMoneyText,
-    };
-
-    pub const C_FE_STATE_CHAR_EQUIP_REMOVE_LIST_ITEM: Callee = Callee {
-        addr: 0x0019_b458,
-        f: ee::s03::cFEStateCharEquip_RemoveListItem,
-    };
-
-    pub const C_FE_STATE_CHAR_EQUIP_REFRESH_ITEM_LIST: Callee = Callee {
-        addr: 0x0019_b618,
-        f: ee::s03::cFEStateCharEquip_RefreshItemList,
-    };
-
     pub const C_FE_STATE_TROPHY_ROOM_SHOW_TROPHY_IMAGE: Callee = Callee {
         addr: 0x001d_47a0,
         f: ee::s04::cFEStateTrophyRoom_ShowTrophyImage,
@@ -2073,16 +1981,6 @@ pub(crate) mod callee {
     };
 
 
-
-    pub const FEMODULE_GET_RIDER_PREVIEW_2: Callee = Callee {
-        addr: 0x001a_0548,
-        f: ee::s03::FEModule_GetRiderPreview,
-    };
-
-    pub const FEMODULE_RIDER_PREVIEW_SET_VISIBLE: Callee = Callee {
-        addr: 0x0019_e538,
-        f: ee::s03::FEModule_RiderPreviewSetVisible,
-    };
 
     pub const LOAD_INDICATOR_ADVANCE: Callee = Callee {
         addr: 0x0023_1f80,
@@ -3896,9 +3794,6 @@ pub(crate) fn sw_6(c: &mut Cpu, a: u32, v: u64) {
 // ---------------------------------------------------------------------------
 // Addresses and helpers.
 
-/// `StrHash(c)` (0x00317670): hashes the C string at `c` in place and returns
-/// the hash.
-pub(crate) const STR_HASH: u32 = 0x0031_7670;
 
 /// `a + off`.
 #[inline(always)]
@@ -3912,11 +3807,6 @@ pub(crate) fn lw_9(c: &mut Cpu, base: u64, off: u32) -> u64 {
     Addr(p_7(base, off)).lw(c)
 }
 
-/// `self->field` for a signed halfword field.
-#[inline(always)]
-pub(crate) fn lh_3(c: &mut Cpu, base: u64, off: u32) -> u64 {
-    Addr(p_7(base, off)).lh(c)
-}
 
 /// `self->field = v` for a word field.
 #[inline(always)]
@@ -38995,15 +38885,6 @@ pub(crate) mod tests {
         w(c, node + 0x38, 0);
     }
 
-    /// The UI `*_Init` pattern: a state with a dummy engine, the pool_2 and the
-    /// globals_5.
-    pub(crate) fn ui_init_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        machine(c, seed, salt, 3);
-        globals_5(c);
-        pool_2(c);
-        c.g[A0][0] = OBJ_2 as u64;
-        w(c, OBJ_2 + 0x10, DATA + 0x1000);
-    }
 
     // ---------------------------------------------------------------- front end
 
@@ -40261,17 +40142,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// `StrHash(s)` (0x317670) on the string at `a`, to build name-hash
-    /// fixtures.
-    pub(crate) fn str_hash_2(c: &mut Cpu, a: u32) -> u32 {
-        const RET: u32 = 0xdead_0200;
-        c.g[A0][0] = sx(a);
-        c.g[RA][0] = RET as u64;
-        c.pc = 0x0031_7670;
-        ee::s10::StrHash(c);
-        assert_eq!(c.pc, RET, "StrUHash did not return");
-        c.g[V0][0] as u32
-    }
 
     /// Assert no differences at all (hard, caller-saved and LO/HI).
     pub(crate) fn diff(gen: GuestFn, hand: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {

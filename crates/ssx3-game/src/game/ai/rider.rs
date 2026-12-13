@@ -198,10 +198,6 @@ pub(crate) mod callee {
         f: ee::s13::MPEG2_marker_bit,
     };
 
-    pub const BUY_POPUP_INIT_BUY_BOLT: Callee = Callee {
-        addr: 0x001c_ab10,
-        f: ee::s04::cUIStateBuyPopup_SetItemParams,
-    };
 
     pub const BE_GET_RIDER_PROFILE_2: Callee = Callee {
         addr: 0x0014_a0e0,

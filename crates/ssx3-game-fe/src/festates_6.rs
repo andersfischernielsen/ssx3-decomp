@@ -5146,7 +5146,311 @@ flow_adapter!(fs_pre_init_a, fs_pre_init, this = 0);
 // Installation.
 
 /// Installed replacements: empty until the orchestrator qualifies the batch.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0018_8ee8, opt_game_ctor_a, "cFEStateOptionsGame_ctor"),
+    (
+        0x0018_95f0,
+        opt_game_on_activate_a,
+        "cFEStateOptionsGame_OnActivate",
+    ),
+    (
+        0x0018_9610,
+        opt_game_on_child_event_a,
+        "cFEStateOptionsGame_OnChildEvent",
+    ),
+    (
+        0x0018_9958,
+        opt_game_on_widget_notify_a,
+        "cFEStateOptionsGame_OnWidgetNotify",
+    ),
+    (0x0018_9970, opt_game_v21_a, "cFEStateOptionsGame_v21"),
+    (
+        0x0018_9980,
+        opt_game_on_widget_action_a,
+        "cFEStateOptionsGame_OnWidgetAction",
+    ),
+    (
+        0x0018_9d60,
+        opt_game_refresh_list_boxes_a,
+        "cFEStateOptionsGame_RefreshListBoxes",
+    ),
+    (0x0018_d240, opt_save_ctor_a, "cFEStateOptionsSaveLoad_ctor"),
+    (0x0018_d280, opt_save_init_a, "cFEStateOptionsSaveLoad_Init"),
+    (
+        0x0018_d2e8,
+        opt_save_on_widget_created_a,
+        "cFEStateOptionsSaveLoad_OnWidgetCreated",
+    ),
+    (
+        0x0018_d3c0,
+        opt_save_on_render_a,
+        "cFEStateOptionsSaveLoad_OnRender",
+    ),
+    (
+        0x0018_d438,
+        opt_save_on_widget_notify_a,
+        "cFEStateOptionsSaveLoad_OnWidgetNotify",
+    ),
+    (
+        0x0018_d460,
+        opt_save_on_child_event_a,
+        "cFEStateOptionsSaveLoad_OnChildEvent",
+    ),
+    (
+        0x0018_d648,
+        opt_save_on_widget_action_a,
+        "cFEStateOptionsSaveLoad_OnWidgetAction",
+    ),
+    (0x0019_cdf0, bolt_cache_ctor_a, "BoltFile_CacheCtor"),
+    (0x0019_ce20, bolt_cache_dtor_a, "BoltFile_CacheDtor"),
+    (0x0019_ce68, bolt_cache_init_a, "BoltFile_CacheInit"),
+    (0x0019_cf40, bolt_cache_shutdown_a, "BoltFile_CacheShutdown"),
+    (0x0019_d000, bolt_unpack_slot_a, "BoltFile_UnpackSlot"),
+    (
+        0x0019_d140,
+        bolt_start_next_queued_a,
+        "BoltFile_StartNextQueued",
+    ),
+    (0x0019_d3b0, bolt_find_free_slot_a, "BoltFile_FindFreeSlot"),
+    (
+        0x0019_d428,
+        bolt_find_slot_by_name_a,
+        "BoltFile_FindSlotByName",
+    ),
+    (0x0019_d4b8, bolt_free_slot_a, "BoltFile_FreeSlot"),
+    (0x0019_d578, bolt_ensure_budget_a, "BoltFile_EnsureBudget"),
+    (0x0019_d738, bolt_evict_bytes_a, "BoltFile_EvictBytes"),
+    (0x0019_da10, bolt_acquire_a, "BoltFile_Acquire"),
+    (0x0019_dc20, bolt_release_a, "BoltFile_Release"),
+    (
+        0x0019_dd10,
+        bolt_compare_model_slots_a,
+        "BoltFile_CompareModelSlots",
+    ),
+    (
+        0x0019_de18,
+        bolt_compare_texture_slots_a,
+        "BoltFile_CompareTextureSlots",
+    ),
+    (0x0019_e238, bolt_is_loaded_a, "BoltFile_IsLoaded"),
+    (0x0019_e2b0, bolt_get_data_a, "BoltFile_GetData"),
+    (0x0019_e330, bolt_detach_data_a, "BoltFile_DetachData"),
+    (0x001c_eea0, gal_ctor_a, "cFEStateRewardGallery_ctor"),
+    (0x001c_f0b0, gal_init_a, "cFEStateRewardGallery_Init"),
+    (0x001c_f238, gal_update_a, "cFEStateRewardGallery_Update"),
+    (
+        0x001c_f270,
+        gal_handle_input_a,
+        "cFEStateRewardGallery_HandleInput",
+    ),
+    (
+        0x001c_f820,
+        gal_on_widget_created_a,
+        "cFEStateRewardGallery_OnWidgetCreated",
+    ),
+    (
+        0x001c_fd18,
+        gal_on_child_event_a,
+        "cFEStateRewardGallery_OnChildEvent",
+    ),
+    (
+        0x001c_fdd0,
+        gal_find_texture_a,
+        "cFEStateRewardGallery_FindTextureByName",
+    ),
+    (
+        0x001c_fe60,
+        gal_request_shape_a,
+        "cFEStateRewardGallery_RequestShapeLoad",
+    ),
+    (
+        0x001c_ff10,
+        gal_poll_shape_a,
+        "cFEStateRewardGallery_PollShapeLoad",
+    ),
+    (
+        0x001c_fff8,
+        gal_register_textures_a,
+        "cFEStateRewardGallery_RegisterTextures",
+    ),
+    (
+        0x001d_00c0,
+        gal_release_textures_a,
+        "cFEStateRewardGallery_ReleaseTextures",
+    ),
+    (
+        0x001d_0180,
+        gal_init_pages_a,
+        "cFEStateRewardGallery_InitPages",
+    ),
+    (
+        0x001d_0238,
+        galb_check_rewards_ready_a,
+        "cFEStateRewardGallery_CheckRewardsReady",
+    ),
+    (
+        0x001d_0320,
+        galb_purchase_item_a,
+        "cFEStateRewardGallery_PurchaseItem",
+    ),
+    (
+        0x001d_03f8,
+        galb_view_item_a,
+        "cFEStateRewardGallery_ViewItem",
+    ),
+    (
+        0x001d_0510,
+        galb_open_buy_popup_a,
+        "cFEStateRewardGallery_OpenBuyPopup",
+    ),
+    (
+        0x001d_05f0,
+        galb_is_item_owned_a,
+        "cFEStateRewardGallery_IsItemOwned",
+    ),
+    (
+        0x001d_0648,
+        galb_update_help_text_a,
+        "cFEStateRewardGallery_UpdateHelpText",
+    ),
+    (
+        0x001d_0890,
+        galb_refresh_row_icons_a,
+        "cFEStateRewardGallery_RefreshRowIcons",
+    ),
+    (
+        0x001d_0b00,
+        galb_refresh_page_a,
+        "cFEStateRewardGallery_RefreshPage",
+    ),
+    (
+        0x001d_0bc8,
+        galb_update_page_text_a,
+        "cFEStateRewardGallery_UpdatePageText",
+    ),
+    (
+        0x001d_0d30,
+        galb_update_item_info_a,
+        "cFEStateRewardGallery_UpdateItemInfo",
+    ),
+    (
+        0x001d_0e78,
+        galb_update_cash_text_a,
+        "cFEStateRewardGallery_UpdateCashText",
+    ),
+    (
+        0x001d_0eb8,
+        galb_update_count_text_a,
+        "cFEStateRewardGallery_UpdateCountText",
+    ),
+    (
+        0x001d_10a8,
+        galb_update_scroll_arrows_a,
+        "cFEStateRewardGallery_UpdateScrollArrows",
+    ),
+    (
+        0x001d_1460,
+        galb_ca_ctor_a,
+        "cFEStateRewardGalleryConceptArts_ctor",
+    ),
+    (
+        0x001d_14c8,
+        galb_icon_path_a,
+        "cFEStateRewardGalleryConceptArts_GetIconPath",
+    ),
+    (
+        0x001d_1528,
+        galb_ca_init_buttons_a,
+        "cFEStateRewardGalleryConceptArts_InitButtons",
+    ),
+    (
+        0x001d_15c0,
+        galb_ca_clear_item_flags_a,
+        "cFEStateRewardGalleryConceptArts_ClearItemFlags",
+    ),
+    (0x001d_1aa0, prev_ctor_a, "cFEStatePreviewReward_ctor"),
+    (0x001d_1b68, prev_dtor_a, "cFEStatePreviewReward_dtor"),
+    (0x001d_1c08, prev_init_a, "cFEStatePreviewReward_Init"),
+    (
+        0x001d_1c98,
+        prev_on_widget_created_a,
+        "cFEStatePreviewReward_OnWidgetCreated",
+    ),
+    (
+        0x001d_1f78,
+        prev_on_widget_notify_a,
+        "cFEStatePreviewReward_OnWidgetNotify",
+    ),
+    (0x001d_1fb0, prev_update_a, "cFEStatePreviewReward_Update"),
+    (
+        0x001d_1ff0,
+        prev_handle_input_a,
+        "cFEStatePreviewReward_HandleInput",
+    ),
+    (
+        0x001d_20d8,
+        prev_set_item_a,
+        "cFEStatePreviewReward_SetItem",
+    ),
+    (
+        0x001d_2150,
+        prev_request_image_a,
+        "cFEStatePreviewReward_RequestImage",
+    ),
+    (0x001d_df48, opt_game_ctor_2_a, "cFEStateOptionsGame_ctor_2"),
+    (0x001d_df80, opt_game_dtor_a, "cFEStateOptionsGame_dtor"),
+    (
+        0x001d_dfa8,
+        opt_game_on_deactivate_a,
+        "cFEStateOptionsGame_OnDeactivate",
+    ),
+    (
+        0x001d_e0f0,
+        opt_save_ctor_2_a,
+        "cFEStateOptionsSaveLoad_ctor_2",
+    ),
+    (0x001d_e128, opt_save_dtor_a, "cFEStateOptionsSaveLoad_dtor"),
+    (0x001f_bd20, fs_pre_init_a, "OVScreenFreestylePre_Init"),
+    (
+        0x001f_c768,
+        fs_pre_on_activate_a,
+        "OVScreenFreestylePre_OnActivate",
+    ),
+    (0x001f_d190, fs_event_name_text_a, "FE_GetEventNameText"),
+    (
+        0x001f_f748,
+        fs_rewards_on_widget_menu_a,
+        "cOVState_REWARDS_onWidgetMenu",
+    ),
+    (0x0020_8498, map_init_a, "OVScreenMap_Init"),
+    (
+        0x0020_8518,
+        map_on_widget_created_a,
+        "OVScreenMap_OnWidgetCreated",
+    ),
+    (0x0020_8538, map_transition_in_a, "OVScreenMap_TransitionIn"),
+    (0x0020_8558, map_on_activate_a, "OVScreenMap_OnActivate"),
+    (0x0020_8588, map_shutdown_a, "OVScreenMap_Shutdown"),
+    (
+        0x0020_85b8,
+        map_on_widget_action_a,
+        "OVScreenMap_OnWidgetAction",
+    ),
+    (
+        0x0020_8610,
+        map_on_widget_notify_a,
+        "OVScreenMap_OnWidgetNotify",
+    ),
+    (0x0020_8638, map_handle_input_a, "OVScreenMap_HandleInput"),
+    (0x0020_8658, map_post_input_a, "OVScreenMap_PostInput"),
+    (0x0020_8678, map_update_a, "OVScreenMap_Update"),
+    (0x0022_11c8, map_ctor_a, "OVScreenMap_ctor"),
+    (0x0022_1228, map_ctor_2_a, "OVScreenMap_ctor_2"),
+    (0x0022_1298, map_dtor_a, "OVScreenMap_dtor"),
+    (0x0022_12c0, map_v13_a, "OVScreenMap_v13"),
+    (0x0022_1e80, fs_pre_dtor_a, "OVScreenFreestylePre_dtor"),
+    (0x0022_1ea8, fs_pre_ctor_a, "OVScreenFreestylePre_ctor"),
+];
 
 /// Authored adapters, installed by tests only (address, adapter, name).
 #[cfg(test)]

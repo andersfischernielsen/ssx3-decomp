@@ -578,11 +578,6 @@ pub(crate) mod callee {
     };
 
 
-    pub const HUD_LAYOUT_ICON_TEXT: Callee = Callee {
-        addr: 0x001e_92a8,
-        f: ee::s04::HUD_LayoutIconText,
-    };
-
     pub const GAME_MODULE_CTOR: Callee = Callee {
         addr: 0x0022_e968,
         f: ee::s05::GameModule_ctor,

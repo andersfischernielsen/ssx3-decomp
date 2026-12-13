@@ -1196,15 +1196,7 @@ pub(crate) mod callee {
         f: ee::s02::CameraTriggerStack_Clear,
     };
 
-    pub const BOLT_FILE_INDEX_MANAGER_RESET: Callee = Callee {
-        addr: 0x0019_cb60,
-        f: ee::s03::BoltFileIndexManager_Reset,
-    };
 
-    pub const EVENT_SELECT_ON_WIDGET_NOTIFY: Callee = Callee {
-        addr: 0x0020_2738,
-        f: ee::s05::EventSelect_OnWidgetNotify,
-    };
 
     pub const GAME_STATE_GOTO_NEXT: Callee = Callee {
         addr: 0x0023_3aa0,
@@ -1434,12 +1426,6 @@ pub(crate) mod callee {
     };
 
 
-
-    pub const VID_ENGINE_PLAYER_DTOR: Callee = Callee {
-        addr: 0x0025_3418,
-        f: ee::s06::f_00253418,
-    };
-
     pub const SSX_AUDIO_GET_INSTANCE: Callee = Callee {
         addr: 0x0028_b180,
         f: ee::s07::f_0028b180,
@@ -1563,7 +1549,7 @@ pub(crate) mod callee {
     };
 
     // Called through the function table (`call_indirect` in the original).
-    pub const UI_STATE_CTOR_2: u32 = 0x0039_e2a0;
+
 
     pub const UI_STATE_SHUTDOWN: u32 = 0x0039_e4a0;
 
@@ -1572,8 +1558,6 @@ pub(crate) mod callee {
 
     pub const SSX_APP_START_FE_MODULE: u32 = 0x0022_8238;
 
-
-    pub const BE_MESSAGE_FLAG_SET: u32 = 0x0015_8e30;
 
     pub const SCRIPT_MAN_LOAD: u32 = 0x0030_9030;
 
@@ -1618,30 +1602,10 @@ pub(crate) mod callee {
         f: ee::s13::f_003b0580,
     };
 
-    pub const FEMODULE_GET_RIDER_PREVIEW: Callee = Callee {
-        addr: 0x001a_0548,
-        f: ee::s03::f_001a0548,
-    };
 
-    pub const CHAR_EQUIP_REFRESH_BUY_INFO: Callee = Callee {
-        addr: 0x0019_ab78,
-        f: ee::s03::f_0019ab78,
-    };
 
-    pub const CHAR_EQUIP_REFRESH_EQUIP_INFO: Callee = Callee {
-        addr: 0x0019_aa08,
-        f: ee::s03::f_0019aa08,
-    };
 
-    pub const CHAR_EQUIP_UPDATE_HELP_TEXT: Callee = Callee {
-        addr: 0x0019_a798,
-        f: ee::s03::f_0019a798,
-    };
 
-    pub const BOLT_FILE_INDEX_GET_NEXT_NODE: Callee = Callee {
-        addr: 0x0019_c8f8,
-        f: ee::s03::f_0019c8f8,
-    };
 
 
     pub const CROWD_MAN2D_INIT_SLOT: Callee = Callee {
@@ -1685,15 +1649,8 @@ pub(crate) mod callee {
     pub const UI_TEXT_SET_ASCII_STRING: u32 = 0x003a_0c50;
 
 
-    pub const UI_OBJECT_SET_VISIBLE: u32 = 0x0039_e4a0;
 
 
-
-    pub const AUDIO_APPLY_OUTPUT_MODE: u32 = 0x002b_3a70;
-
-    pub const SOUND_PLAYER_SET_BY_INDEX: u32 = 0x0025_34a8;
-
-    pub const SOUND_PLAYER_START: u32 = 0x0025_3860;
 
     pub const BE_GET_BE: u32 = 0x0014_dc80;
 
@@ -1716,10 +1673,6 @@ pub(crate) mod callee {
         f: ee::s04::f_001ccc30,
     };
 
-    pub const MEM_CARD_SET_USE_SAVE_TITLE: Callee = Callee {
-        addr: 0x001d_9308,
-        f: ee::s04::f_001d9308,
-    };
 
 
 
@@ -1844,8 +1797,6 @@ pub(crate) mod callee {
 
     pub const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
 
-
-    pub const BE_REWARD_INT_IS_UNLOCKED: u32 = 0x0015_7468;
 
     pub const UI_STATE_CTOR_3: u32 = 0x0039_e2a0;
 

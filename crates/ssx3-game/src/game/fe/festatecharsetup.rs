@@ -46,7 +46,6 @@ pub(crate) mod tests {
         c.bus.write32(oc774_mail(addr), 1);
     }
 
-    pub(crate) const OC774_OBJ: u32 = DATA + 0x1_0000;
 
     pub(crate) const OC774_WORLD: u32 = DATA + 0x2_0000;
 

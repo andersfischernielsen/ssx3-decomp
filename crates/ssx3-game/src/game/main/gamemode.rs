@@ -249,10 +249,6 @@ pub(crate) mod callee {
         f: ee::s01::f_00159cd0,
     };
 
-    pub const UI_OBJECT_SHOW_CLAMP_ALPHA_HALF: Callee = Callee {
-        addr: 0x0019_4498,
-        f: ee::s02::f_00194498,
-    };
 
     // s03
 
@@ -349,7 +345,6 @@ pub(crate) mod callee {
     // Cross-shard calls the generator wrote as `call_indirect`.
     pub const STR_HASH: u32 = 0x0031_7670;
 
-    pub const SPRINTF: u32 = 0x0041_7828;
 
     pub const MEMSET: u32 = 0x0041_6210;
 
@@ -357,7 +352,6 @@ pub(crate) mod callee {
 
     pub const STRCPY: u32 = 0x0041_66f4;
 
-    pub const C_UI_SCREEN_GET_OBJECT_BY_HASH_NAME: u32 = 0x0039_d860;
 
     pub const C_UI_ENGINE_ADD_SCREEN_BY_HASH_NAME: u32 = 0x0039_7cc0;
 

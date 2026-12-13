@@ -4821,8 +4821,9 @@ value_adapter!(
 /// it as its y, "ReplayMenuPopup" follows the menu and the replay's camera select runs while the
 /// menu is closed; then the camera text and the progress bar update. Returns the progress bar's
 /// result.
-pub fn replay_menu_update(c: &mut Cpu, this: u64) -> R<u64> {
-    call(c, pd::OVERLAY_UPDATE, &[this])?;
+pub fn replay_menu_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
+    // The old body's first call leaves the caller's `a1`..`a3` untouched in the overlay update.
+    call(c, pd::OVERLAY_UPDATE, &[this, a1, a2, a3])?;
     let y = rd(c, this, pd::rm::BOTTOM_Y);
     let dy = rd(c, this, pd::rm::BOTTOM_DY);
     let min = rd(c, this, pd::rm::MIN_Y);
@@ -4873,7 +4874,14 @@ pub fn replay_menu_update(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, pd::UPDATE_CAMERA_TEXT, &[this])?;
     call(c, pd::UPDATE_PROGRESS_BAR, &[this])
 }
-value_adapter!(replay_menu_update_a, replay_menu_update, this = 0);
+value_adapter!(
+    replay_menu_update_a,
+    replay_menu_update,
+    this = 0,
+    a1 = 1,
+    a2 = 2,
+    a3 = 3
+);
 
 /// `OVScreenReplayMenu_UpdateCameraText(this)` (0x20e6b0): puts the replay camera's name into the
 /// "camera" text ("-  Web-cam", "-  Manual-cam", "-  Near-cam", "-  Mid-cam", "-  Far-cam", then
@@ -4995,7 +5003,467 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0015_0ea8, attribute_raise_level_bdf_a, "lbl_00150EA8"),
+    (0x0015_0ed0, attribute_raise_level_be0_a, "lbl_00150ED0"),
+    (0x0015_0ef8, attribute_raise_level_be1_a, "lbl_00150EF8"),
+    (0x0015_0f20, attribute_raise_level_be2_a, "lbl_00150F20"),
+    (0x0015_0f48, attribute_raise_level_be3_a, "lbl_00150F48"),
+    (0x0015_0f70, attribute_raise_level_be4_a, "lbl_00150F70"),
+    (0x0015_0f98, attribute_raise_level_be5_a, "lbl_00150F98"),
+    (0x0015_1220, attribute_cost_word_bdf_a, "lbl_00151220"),
+    (0x0015_1248, attribute_cost_word_be0_a, "lbl_00151248"),
+    (0x0015_1270, attribute_cost_word_be1_a, "lbl_00151270"),
+    (0x0015_1298, attribute_cost_word_be2_a, "lbl_00151298"),
+    (0x0015_12c0, attribute_cost_word_be3_a, "lbl_001512C0"),
+    (0x0015_12e8, attribute_cost_word_be4_a, "lbl_001512E8"),
+    (0x0015_1310, attribute_cost_word_be5_a, "lbl_00151310"),
+    (
+        0x0018_d7f0,
+        device_select_ctor_a,
+        "cFEStateOptionsDeviceSelect_ctor",
+    ),
+    (
+        0x0018_d868,
+        device_select_init_a,
+        "cFEStateOptionsDeviceSelect_Init",
+    ),
+    (
+        0x0018_ddd0,
+        device_select_on_widget_notify_a,
+        "cFEStateOptionsDeviceSelect_OnWidgetNotify",
+    ),
+    (
+        0x0018_dea0,
+        device_select_on_widget_action_a,
+        "cFEStateOptionsDeviceSelect_OnWidgetAction",
+    ),
+    (
+        0x0018_e178,
+        device_select_v37_a,
+        "cFEStateOptionsDeviceSelect_v37",
+    ),
+    (
+        0x0018_e2c0,
+        device_select_v38_a,
+        "cFEStateOptionsDeviceSelect_v38",
+    ),
+    (
+        0x0018_e368,
+        device_select_v39_a,
+        "cFEStateOptionsDeviceSelect_v39",
+    ),
+    (
+        0x0018_e478,
+        device_select_v33_a,
+        "cFEStateOptionsDeviceSelect_v33",
+    ),
+    (
+        0x0018_ea98,
+        select_profile_ctor_a,
+        "FEScreenSelectProfile_ctor",
+    ),
+    (
+        0x001c_5dd8,
+        popup_confirm_rebuild_a,
+        "cFEPopupConfirm_Rebuild",
+    ),
+    (
+        0x001d_15f8,
+        videos_ctor_a,
+        "cFEStateRewardGalleryVideos_ctor",
+    ),
+    (
+        0x001d_1660,
+        videos_get_icon_path_a,
+        "cFEStateRewardGalleryVideos_GetIconPath",
+    ),
+    (0x001d_1670, videos_v26_a, "cFEStateRewardGalleryVideos_v26"),
+    (
+        0x001d_16c0,
+        videos_init_buttons_a,
+        "cFEStateRewardGalleryVideos_InitButtons",
+    ),
+    (
+        0x001d_1758,
+        videos_clear_item_flags_a,
+        "cFEStateRewardGalleryVideos_ClearItemFlags",
+    ),
+    (
+        0x001d_5f38,
+        mem_card_ui_on_save_start_a,
+        "MemCardUI_OnSaveStart",
+    ),
+    (
+        0x001d_66b0,
+        mem_card_ui_on_save_done_a,
+        "MemCardUI_OnSaveDone",
+    ),
+    (
+        0x001d_67c8,
+        mem_card_ui_on_load_done_a,
+        "MemCardUI_OnLoadDone",
+    ),
+    (
+        0x001d_68e8,
+        mem_card_ui_confirm_overwrite_a,
+        "MemCardUI_ConfirmOverwrite",
+    ),
+    (
+        0x001d_69e0,
+        mem_card_state_base_show_create_edit_msg_a,
+        "MemCardStateBase_ShowCreateEditMsg",
+    ),
+    (
+        0x001d_6ad0,
+        mem_card_ui_on_load_failed_a,
+        "MemCardUI_OnLoadFailed",
+    ),
+    (
+        0x001d_6c28,
+        mem_card_ui_on_save_failed_a,
+        "MemCardUI_OnSaveFailed",
+    ),
+    (
+        0x001d_6d88,
+        mem_card_ui_on_card_not_detected_a,
+        "MemCardUI_OnCardNotDetected",
+    ),
+    (
+        0x001d_7010,
+        mem_card_ui_on_save_corrupt_a,
+        "MemCardUI_OnSaveCorrupt",
+    ),
+    (
+        0x001d_7190,
+        mem_card_ui_show_corrupt_save_a,
+        "MemCardUI_ShowCorruptSave",
+    ),
+    (
+        0x001d_72a8,
+        mem_card_ui_on_load_aborted_a,
+        "MemCardUI_OnLoadAborted",
+    ),
+    (
+        0x001d_7318,
+        mem_card_ui_confirm_format_a,
+        "MemCardUI_ConfirmFormat",
+    ),
+    (
+        0x001d_7420,
+        mem_card_ui_on_format_done_a,
+        "MemCardUI_OnFormatDone",
+    ),
+    (
+        0x001d_7548,
+        mem_card_ui_on_format_failed_a,
+        "MemCardUI_OnFormatFailed",
+    ),
+    (
+        0x001d_7688,
+        mem_card_ui_confirm_delete_a,
+        "MemCardUI_ConfirmDelete",
+    ),
+    (
+        0x001d_77e8,
+        mem_card_ui_on_card_not_detected2_a,
+        "MemCardUI_OnCardNotDetected2",
+    ),
+    (
+        0x001d_7998,
+        mem_card_ui_on_not_enough_space_a,
+        "MemCardUI_OnNotEnoughSpace",
+    ),
+    (
+        0x001d_7b18,
+        mem_card_ui_on_not_enough_space2_a,
+        "MemCardUI_OnNotEnoughSpace2",
+    ),
+    (
+        0x001d_7c68,
+        mem_card_ui_on_name_exists_a,
+        "MemCardUI_OnNameExists",
+    ),
+    (
+        0x001d_7d70,
+        mem_card_ui_on_different_card_a,
+        "MemCardUI_OnDifferentCard",
+    ),
+    (
+        0x001d_7ed0,
+        mem_card_ui_on_delete_done_a,
+        "MemCardUI_OnDeleteDone",
+    ),
+    (
+        0x001d_8020,
+        mem_card_ui_on_delete_failed_a,
+        "MemCardUI_OnDeleteFailed",
+    ),
+    (
+        0x001d_8160,
+        mem_card_ui_try_next_slot_a,
+        "MemCardUI_TryNextSlot",
+    ),
+    (
+        0x001d_8240,
+        mem_card_ui_on_no_cards_a,
+        "MemCardUI_OnNoCards",
+    ),
+    (
+        0x001d_8358,
+        mem_card_ui_show_file_display_a,
+        "MemCardUI_ShowFileDisplay",
+    ),
+    (
+        0x001d_83a8,
+        mem_card_ui_check_cards_present_a,
+        "MemCardUI_CheckCardsPresent",
+    ),
+    (
+        0x001d_8530,
+        mem_card_state_show_message_a,
+        "MemCardStateBase_ShowMessage",
+    ),
+    (0x001d_8670, mem_card_state_v46_a, "MemCardStateBase_v46"),
+    (
+        0x001d_86a0,
+        mem_card_state_finish_a,
+        "MemCardStateBase_Finish",
+    ),
+    (0x001d_86b0, mem_card_state_v45_a, "MemCardStateBase_v45"),
+    (
+        0x001d_8700,
+        mem_card_state_on_child_event_a,
+        "MemCardStateBase_OnChildEvent",
+    ),
+    (
+        0x001d_8be0,
+        mem_card_state_reset_state_a,
+        "MemCardStateBase_ResetState",
+    ),
+    (
+        0x001d_8c38,
+        mem_card_state_reset_after_save_a,
+        "MemCardStateBase_ResetAfterSave",
+    ),
+    (
+        0x001d_8c50,
+        mem_card_state_handle_input_a,
+        "MemCardStateBase_HandleInput",
+    ),
+    (
+        0x001d_8d68,
+        mem_card_state_show_status_a,
+        "MemCardStateBase_ShowStatus",
+    ),
+    (
+        0x001d_8de0,
+        mem_card_state_update_a,
+        "MemCardStateBase_Update",
+    ),
+    (
+        0x001d_9258,
+        mem_card_state_sync_menu_selection_a,
+        "MemCardStateBase_SyncMenuSelection",
+    ),
+    (
+        0x001d_9308,
+        mem_card_state_set_use_save_title_a,
+        "MemCardStateBase_SetUseSaveTitle",
+    ),
+    (
+        0x001d_9368,
+        mem_card_state_set_mode_menu_a,
+        "MemCardStateBase_SetModeMenu",
+    ),
+    (0x001d_93a8, mem_card_state_v27_a, "MemCardStateBase_v27"),
+    (
+        0x001d_93b0,
+        mem_card_state_restart_a,
+        "MemCardStateBase_Restart",
+    ),
+    (0x001d_93c0, mem_card_state_v28_a, "MemCardStateBase_v28"),
+    (0x001d_93c8, mem_card_state_v30_a, "MemCardStateBase_v30"),
+    (0x001d_93d0, mem_card_state_v29_a, "MemCardStateBase_v29"),
+    (
+        0x001d_93d8,
+        mem_card_state_transition_out_a,
+        "MemCardStateBase_TransitionOut",
+    ),
+    (
+        0x001d_93e8,
+        mem_card_state_play_widget_anim_a,
+        "MemCardStateBase_PlayWidgetAnim",
+    ),
+    (
+        0x001d_9470,
+        mem_card_state_set_mode_a,
+        "MemCardStateBase_SetMode",
+    ),
+    (
+        0x001d_97e0,
+        mem_card_state_step_slot_dir_a,
+        "MemCardStateBase_StepSlotDir",
+    ),
+    (
+        0x001d_9818,
+        mem_card_state_on_activate_a,
+        "MemCardStateBase_OnActivate",
+    ),
+    (
+        0x001d_9878,
+        mem_card_state_on_deactivate_a,
+        "MemCardStateBase_OnDeactivate",
+    ),
+    (
+        0x001d_9880,
+        mem_card_state_is_card_ready_a,
+        "MemCardStateBase_IsCardReady",
+    ),
+    (
+        0x001d_9948,
+        mem_card_state_alloc_read_buffer_a,
+        "MemCardStateBase_AllocReadBuffer",
+    ),
+    (0x001d_99c8, popup_confirm_ctor_a, "cFEPopupConfirm_ctor"),
+    (
+        0x001d_9a80,
+        popup_confirm_init_buttons_a,
+        "cFEPopupConfirm_InitButtons",
+    ),
+    (0x001d_9bd0, popup_confirm_v26_a, "cFEPopupConfirm_v26"),
+    (0x001d_9ca8, popup_confirm_v27_a, "cFEPopupConfirm_v27"),
+    (0x001d_9d18, popup_confirm_v25_a, "cFEPopupConfirm_v25"),
+    (
+        0x001d_dd28,
+        mem_card_ui_get_field_1dc_a,
+        "MemCardUI_GetField1dc",
+    ),
+    (
+        0x001d_dd38,
+        mem_card_ui_get_field_1f4_a,
+        "MemCardUI_GetField1f4",
+    ),
+    (
+        0x001d_dd48,
+        mem_card_ui_get_field_1e0_a,
+        "MemCardUI_GetField1e0",
+    ),
+    (
+        0x001d_dd58,
+        mem_card_ui_take_flag_1e4_a,
+        "MemCardUI_TakeFlag1e4",
+    ),
+    (
+        0x001d_dd68,
+        mem_card_ui_get_field_1f0_a,
+        "MemCardUI_GetField1f0",
+    ),
+    (
+        0x001d_dd78,
+        mem_card_ui_get_field_1a8_a,
+        "MemCardUI_GetField1a8",
+    ),
+    (
+        0x001d_dd88,
+        mem_card_ui_take_flag_1f8_a,
+        "MemCardUI_TakeFlag1f8",
+    ),
+    (
+        0x001d_dd98,
+        mem_card_ui_take_flag_1fc_a,
+        "MemCardUI_TakeFlag1fc",
+    ),
+    (
+        0x001d_dda8,
+        mem_card_ui_get_field_1e8_a,
+        "MemCardUI_GetField1e8",
+    ),
+    (
+        0x001d_ddb8,
+        mem_card_ui_take_flag_1ec_a,
+        "MemCardUI_TakeFlag1ec",
+    ),
+    (0x001d_ddd8, mem_card_state_init_a, "MemCardStateBase_Init"),
+    (0x001d_dde0, mem_card_state_v13_a, "MemCardStateBase_v13"),
+    (
+        0x001d_dde8,
+        mem_card_state_on_widget_action_a,
+        "MemCardStateBase_OnWidgetAction",
+    ),
+    (0x001d_ddf0, mem_card_state_v26_a, "MemCardStateBase_v26"),
+    (0x001d_ddf8, mem_card_state_v33_a, "MemCardStateBase_v33"),
+    (0x001d_de00, mem_card_state_v37_a, "MemCardStateBase_v37"),
+    (0x001d_de08, mem_card_state_v38_a, "MemCardStateBase_v38"),
+    (0x001d_de10, mem_card_state_v39_a, "MemCardStateBase_v39"),
+    (
+        0x001d_de18,
+        mem_card_state_ctor_3_a,
+        "MemCardStateBase_ctor_3",
+    ),
+    (
+        0x001d_e150,
+        device_select_dtor_a,
+        "cFEStateOptionsDeviceSelect_dtor",
+    ),
+    (
+        0x001d_e178,
+        device_select_ctor_2_a,
+        "cFEStateOptionsDeviceSelect_ctor_2",
+    ),
+    (0x001f_30c0, load_indicator_ctor_a, "LoadIndicator_ctor"),
+    (0x001f_30d8, load_indicator_init_a, "LoadIndicator_Init"),
+    (0x001f_3170, load_indicator_clear_a, "LoadIndicator_Clear"),
+    (0x001f_3188, load_indicator_update_a, "LoadIndicator_Update"),
+    (0x001f_31e0, load_indicator_draw_a, "LoadIndicator_Draw"),
+    (
+        0x001f_36c0,
+        load_indicator_set_busy_a,
+        "LoadIndicator_SetBusy",
+    ),
+    (
+        0x001f_36d8,
+        load_indicator_clear_busy_a,
+        "LoadIndicator_ClearBusy",
+    ),
+    (
+        0x0020_de30,
+        replay_menu_on_widget_created_a,
+        "OVScreenReplayMenu_OnWidgetCreated",
+    ),
+    (0x0020_df10, replay_count_check_a, "lbl_0020DF10"),
+    (
+        0x0020_df38,
+        replay_menu_handle_input_a,
+        "OVScreenReplayMenu_HandleInput",
+    ),
+    (
+        0x0020_e6b0,
+        replay_menu_update_camera_text_a,
+        "OVScreenReplayMenu_UpdateCameraText",
+    ),
+    (
+        0x0020_e818,
+        replay_menu_update_progress_bar_a,
+        "OVScreenReplayMenu_UpdateProgressBar",
+    ),
+    (0x0021_c870, replay_menu_dtor_a, "OVScreenReplayMenu_dtor"),
+    (0x0021_c898, replay_menu_ctor_a, "OVScreenReplayMenu_ctor"),
+    (0x0023_d570, mc_manager_set_mode_a, "MCManager_SetMode"),
+    (0x0039_2edc, record_update_div12_a, "lbl_00392EDC"),
+    (0x0039_2ee4, record_update_div6_a, "lbl_00392EE4"),
+    (0x0039_2eec, record_update_div3_a, "lbl_00392EEC"),
+    (0x0039_2f08, record_update_div16_a, "lbl_00392F08"),
+    (0x0039_2f20, record_update_div8_a, "lbl_00392F20"),
+    (0x0039_2f38, record_update_div4_a, "lbl_00392F38"),
+    (0x0039_2f50, record_update_div2_a, "lbl_00392F50"),
+    (0x0039_2f5c, record_update_a, "lbl_00392F5C"),
+    (0x003c_555c, set_callback_slot_4958c8_a, "lbl_003C555C"),
+    (0x003c_556c, set_callback_slot_4958d0_a, "lbl_003C556C"),
+    (0x003c_557c, set_callback_slot_4958d8_a, "lbl_003C557C"),
+    (0x003c_558c, set_callback_slot_4958e0_a, "lbl_003C558C"),
+    (0x003c_55dc, set_callback_slot_495920_a, "lbl_003C55DC"),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]

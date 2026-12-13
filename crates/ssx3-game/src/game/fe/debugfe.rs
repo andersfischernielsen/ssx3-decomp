@@ -5860,16 +5860,6 @@ pub(crate) mod tests {
     use ssx3_ee as ee;
 
 
-
-
-    /// A NUL-terminated ASCII string at `addr`.
-    pub(crate) fn put_str(c: &mut Cpu, addr: u32, s: &str) {
-        for (i, b) in s.bytes().enumerate() {
-            c.bus.write8(addr + i as u32, b);
-        }
-        c.bus.write8(addr + s.len() as u32, 0);
-    }
-
     // -----------------------------------------------------------------------
     // 0x17fa60 DebugMenuModule_Enter.
 

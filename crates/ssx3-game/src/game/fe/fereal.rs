@@ -2249,78 +2249,17 @@ pub(crate) mod tests {
         );
     }
 
-    /// Gate word of the fixtures (a fake runs only while it holds `OC802_MAGIC`).
-    pub(crate) const OC802_CTRL: u32 = DATA + 0x20_0000;
 
-    pub(crate) const OC802_MAGIC: u32 = 0x4f43_3830;
 
-    /// Forced `StrHash` result (0 = the fake's pointer).
-    pub(crate) const OC802_HASH: u32 = OC802_CTRL + 4;
 
-    pub(crate) static OC802_PREV_28B180: AtomicUsize = AtomicUsize::new(0);
 
-    pub(crate) static OC802_PREV_294F78: AtomicUsize = AtomicUsize::new(0);
 
-    pub(crate) static OC802_PREV_317670: AtomicUsize = AtomicUsize::new(0);
 
-    pub(crate) static OC802_PREV_3921F0: AtomicUsize = AtomicUsize::new(0);
 
-    pub(crate) fn oc802_fake_28b180(c: &mut Cpu) {
-        if c.bus.read32(OC802_CTRL) != OC802_MAGIC {
-            return fakes::fall_back(c, &OC802_PREV_28B180, ee::s07::f_0028b180__generated);
-        }
-        fakes::fake_call(c, 0x0028_b180);
-    }
 
-    pub(crate) fn oc802_fake_294f78(c: &mut Cpu) {
-        if c.bus.read32(OC802_CTRL) != OC802_MAGIC {
-            return fakes::fall_back(c, &OC802_PREV_294F78, ee::s08::f_00294f78__generated);
-        }
-        fakes::fake_call(c, 0x0029_4f78);
-    }
 
-    pub(crate) fn oc802_fake_317670(c: &mut Cpu) {
-        if c.bus.read32(OC802_CTRL) != OC802_MAGIC {
-            return fakes::fall_back(c, &OC802_PREV_317670, ee::s10::f_00317670__generated);
-        }
-        let ra = c.g[RA][0] as u32;
-        fakes::fake_call(c, 0x0031_7670);
-        let h = c.bus.read32(OC802_HASH);
-        if c.pc == ra && h != 0 {
-            c.g[V0][0] = h as u64;
-        }
-    }
 
-    pub(crate) fn oc802_fake_3921f0(c: &mut Cpu) {
-        if c.bus.read32(OC802_CTRL) != OC802_MAGIC {
-            return fakes::fall_back(c, &OC802_PREV_3921F0, ee::s12::f_003921f0__generated);
-        }
-        fakes::fake_call(c, 0x0039_21f0);
-    }
 
-    pub(crate) fn oc802_install_fakes() {
-        use std::ptr::addr_of_mut;
-        fakes::hook(
-            addr_of_mut!(ee::s07::OVERRIDE_0028B180),
-            oc802_fake_28b180,
-            &OC802_PREV_28B180,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_00294F78),
-            oc802_fake_294f78,
-            &OC802_PREV_294F78,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317670),
-            oc802_fake_317670,
-            &OC802_PREV_317670,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s12::OVERRIDE_003921F0),
-            oc802_fake_3921f0,
-            &OC802_PREV_3921F0,
-        );
-    }
 
     /// Gate word of this test's callee fakes (in the machine's own RAM).
     const CS_CTRL: u32 = DATA + 0x38_0000;

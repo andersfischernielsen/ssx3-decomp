@@ -197,10 +197,6 @@ pub(crate) mod callee {
         f: ee::s02::CameraTriggerMan_ClearData,
     };
 
-    pub const CFE_STATE_OPTIONS_CONTROLLER_SET_VIBRATION: Callee = Callee {
-        addr: 0x0018_d108,
-        f: ee::s02::cFEStateOptionsController_SetVibration,
-    };
 
 
     pub const NET_FE_STATE_DTOR_3: Callee = Callee {
@@ -218,19 +214,6 @@ pub(crate) mod callee {
         f: ee::s07::SndBank_UnloadMemory,
     };
 
-
-
-
-
-
-
-
-
-
-    pub const REQUEST_IMAGE: Callee = Callee {
-        addr: 0x001d_2150,
-        f: ee::s04::cFEStatePreviewReward_RequestImage,
-    };
 
     pub const SEND_PACKET: Callee = Callee {
         addr: 0x0026_4be8,
@@ -277,23 +260,8 @@ pub(crate) mod callee {
         f: ee::s07::SSXAudioSystem_ctor,
     };
 
-    pub const REPLAY_END_SAVE: Callee = Callee {
-        addr: 0x0027_0ed8,
-        f: ee::s07::Replay_EndSave,
-    };
 
 
-
-
-    pub const MEM_CARD_BASE_CTOR: Callee = Callee {
-        addr: 0x001d_53b0,
-        f: ee::s04::MemCardStateBase_ctor,
-    };
-
-    pub const MEM_CARD_ON_CHILD_EVENT: Callee = Callee {
-        addr: 0x001d_8700,
-        f: ee::s04::MemCardStateBase_OnChildEvent,
-    };
 
     pub const SETUP_MAN_SET_LOCAL_CHARACTER: Callee = Callee {
         addr: 0x0026_4cf0,
@@ -426,9 +394,7 @@ pub(crate) mod addr {
 
     pub const MEMSET: u32 = 0x003e_6448;
 
-    pub const BE_GET_BE: u32 = 0x0014_dc80;
 
-    pub const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
 
 
@@ -437,15 +403,10 @@ pub(crate) mod addr {
 
     pub const MENU_DTOR: u32 = 0x002c_aa80;
 
-    pub const WORLD_GET: u32 = 0x0022_7f80;
 
-    pub const MC_STATUS_TEXT: u32 = 0x0024_1e18;
 
-    pub const RIDER_PREVIEW: u32 = 0x001a_0548;
 
-    pub const RIDER_PREVIEW_BOLTS: u32 = 0x0019_fbe0;
 
-    pub const BE_GET_INTERFACE_9: u32 = 0x0014_ad28;
 
     pub const SPATIAL_INSERT: u32 = 0x0032_91e0;
 

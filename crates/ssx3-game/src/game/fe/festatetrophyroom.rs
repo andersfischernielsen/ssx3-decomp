@@ -240,11 +240,6 @@ pub(crate) mod callee {
     };
 
 
-    pub const PREVIEW_REWARD_POLL_IMAGE_LOAD: Callee = Callee {
-        addr: 0x001d_2198,
-        f: ee::s04::cFEStatePreviewReward_PollImageLoad,
-    };
-
     pub const MOUNTAIN_ROOM_UPDATE_EVENT_ICONS: Callee = Callee {
         addr: 0x001d_3340,
         f: ee::s04::cFEStateMountainRoom_UpdateEventIcons,

@@ -622,15 +622,7 @@ pub(crate) mod callee {
         f: ee::s01::f_0015dc18,
     };
 
-    pub const BOLT_FILE_CACHE_SHUTDOWN: Callee = Callee {
-        addr: 0x0019_cf40,
-        f: ee::s03::f_0019cf40,
-    };
 
-    pub const DELETE: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::f_00317e50,
-    };
 
     /// `call_indirect` targets the generator left as table calls.
     pub const SND_BANK_MONITOR_MEM_SIZE: u32 = 0x003b_7b00;

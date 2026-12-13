@@ -48,7 +48,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::MC_MANAGER_REQUEST_CARD_INFO;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_NEW_NAMED;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::MC_MANAGER_ON_CARD_SCANNED;
     pub(crate) use crate::game::fe::feasyncfile::callee::MC_MANAGER_UPDATE_MODE1;
@@ -148,20 +147,8 @@ pub(crate) mod callee {
         f: ee::s06::MCManager_RefreshSlot,
     };
 
-    pub const FE_POPUP_CONFIRM_RESET_LAYOUT: Callee = Callee {
-        addr: 0x001c_8a38,
-        f: ee::s03::f_001c8a38,
-    };
 
-    pub const FE_POPUP_CONFIRM_APPLY_CONFIG: Callee = Callee {
-        addr: 0x001c_6b08,
-        f: ee::s03::f_001c6b08,
-    };
 
-    pub const FE_POPUP_CONFIRM_APPLY_BACKGROUND_SCALE: Callee = Callee {
-        addr: 0x001c_7738,
-        f: ee::s03::f_001c7738,
-    };
 
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
@@ -198,15 +185,7 @@ pub(crate) mod callee {
         f: ee::s10::f_00317e98,
     };
 
-    pub const C_FE_STATE_CHAR_EQUIP_SET_EQUIP_ROW: Callee = Callee {
-        addr: 0x0019_b7e0,
-        f: ee::s03::f_0019b7e0,
-    };
 
-    pub const C_FE_STATE_CHAR_EQUIP_SET_BUY_ROW: Callee = Callee {
-        addr: 0x0019_ba60,
-        f: ee::s03::f_0019ba60,
-    };
 
     pub const STREAM_BUFFER_CTOR: Callee = Callee {
         addr: 0x002a_99d8,
@@ -273,10 +252,6 @@ pub(crate) mod callee {
         f: ee::s05::f_0020a380,
     };
 
-    pub const EVENT_SELECT_INIT: Callee = Callee {
-        addr: 0x0020_0700,
-        f: ee::s05::f_00200700,
-    };
 
     pub const C_FLAG_MANAGER_GROUP_INIT_KEY: Callee = Callee {
         addr: 0x0034_af20,
@@ -378,7 +353,6 @@ pub(crate) mod view {}
 /// Cross-shard calls the generator emitted as `call_indirect` (no alias).
 pub(crate) mod table {
 
-    pub const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
 
 
     pub const UI_LIST_SET_FIRST_FLAGS: u32 = 0x0039_f190;

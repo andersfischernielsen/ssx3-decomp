@@ -834,7 +834,36 @@ static TEXTURES: [Texture; 11] = [
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x0020_e8e0,
+        ov_state_overlay_render_a,
+        "cOVStateOverlay_Render",
+    ),
+    (
+        0x0020_e900,
+        ov_state_overlay_update_a,
+        "cOVStateOverlay_Update",
+    ),
+    (
+        0x0021_27e8,
+        static_init_destroy_a,
+        "cOVStateOverlay_StaticInitDestroy",
+    ),
+    (0x0021_c640, ov_state_overlay_ctor_a, "cOVStateOverlay_ctor"),
+    (
+        0x0021_c678,
+        ov_state_overlay_ctor_2_a,
+        "cOVStateOverlay_ctor_2",
+    ),
+    (0x0021_c6d8, ov_state_overlay_dtor_a, "cOVStateOverlay_dtor"),
+    (0x0021_c700, ov_state_overlay_v25_a, "cOVStateOverlay_v25"),
+    (
+        0x0022_2428,
+        ov_state_overlay_global_ctors_a,
+        "cOVStateOverlay_GlobalCtors",
+    ),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]

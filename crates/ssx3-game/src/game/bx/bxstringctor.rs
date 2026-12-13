@@ -418,20 +418,6 @@ pub(crate) mod callee {
 
 
 
-    pub const EVENT_SELECT_ON_ACTIVATE: Callee = Callee {
-        addr: 0x0020_0ac0,
-        f: ee::s05::EventSelect_OnActivate,
-    };
-
-    pub const EVENT_SELECT_UPDATE: Callee = Callee {
-        addr: 0x0020_2828,
-        f: ee::s05::EventSelect_Update,
-    };
-
-    pub const C_OV_STATE_OVERLAY_UPDATE: Callee = Callee {
-        addr: 0x0020_e900,
-        f: ee::s05::cOVStateOverlay_Update,
-    };
 
     pub const CROWD_MAN2D_REMOVE_ALL: Callee = Callee {
         addr: 0x0022_9398,
@@ -490,10 +476,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00357e80,
     };
 
-    pub const OPTIONS_SET_VIBRATION: Callee = Callee {
-        addr: 0x0018_d108,
-        f: ee::s02::f_0018d108,
-    };
 
     pub const SECTION_MAN_DEQUEUE_SECTION: Callee = Callee {
         addr: 0x0022_e360,

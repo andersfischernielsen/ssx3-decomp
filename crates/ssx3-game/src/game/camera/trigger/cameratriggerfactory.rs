@@ -861,7 +861,6 @@ pub(crate) mod callee {
 
     pub const USTR_CPY: u32 = 0x003d_be20;
 
-    pub const UI_TEXT_SET_TEXT_ID: u32 = 0x003a_1000;
 
 
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;

@@ -51,8 +51,6 @@ pub(crate) mod callee {}
 // ---------------------------------------------------------------------------
 // Widget actions.
 
-/// `cUITemplate_MAP` fields of `event_select_update_confirm_popup`.
-pub(crate) const POPUP_ACTIVE: u32 = 0x2cc;
 
 /// `void cFEStateRuleSelect_FillRuleList(self, signed char first)`
 /// (0x001913b8): fills the ten rule rows (listbox `0..9` and label `0t..9t`,
@@ -1670,79 +1668,16 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes;
 
-    pub(crate) use crate::game::ui::uimenu::tests::OC776_CTRL;
-    pub(crate) use crate::game::ui::uimenu::tests::OC776_MAGIC;
+
     use std::sync::atomic::AtomicUsize;
 
-    pub(crate) const OC776_THIS: u32 = DATA + 0x1_0000;
 
-    pub(crate) const OC776_ROWS: u32 = DATA + 0x2_0000;
 
-    pub(crate) const OC776_VT: u32 = DATA + 0x4_0000;
 
-    pub(crate) static OC776_PREV_HASH: AtomicUsize = AtomicUsize::new(0);
 
-    pub(crate) static OC776_PREV_FIND: AtomicUsize = AtomicUsize::new(0);
 
-    /// Gated fake of `StrHash` (0x317670): the hash is the first two
-    /// characters of the name (logged like any fake call).
-    pub(crate) fn oc776_fake_hash(c: &mut Cpu) {
-        if c.bus.read32(OC776_CTRL) != OC776_MAGIC {
-            return fakes::fall_back(c, &OC776_PREV_HASH, ee::s10::f_00317670__generated);
-        }
-        let ra = c.g[RA][0] as u32;
-        let name = c.g[A0][0] as u32;
-        let hash = c.bus.read8(name) as u32 | (c.bus.read8(name + 1) as u32) << 8;
-        fakes::fake_call(c, 0x0031_7670);
-        if c.pc == ra {
-            c.g[V0][0] = hash as u64;
-        }
-    }
 
-    /// Gated fake of `UIScreen_FindObject` (0x39d860): the object of a row
-    /// name hash ("0b".."9b", "ab", "bb" and the "t" twins), or null when the
-    /// fixture's absence mask (`CTRL + 4`) has its bit.
-    pub(crate) fn oc776_fake_find(c: &mut Cpu) {
-        if c.bus.read32(OC776_CTRL) != OC776_MAGIC {
-            return fakes::fall_back(c, &OC776_PREV_FIND, ee::s13::f_0039d860__generated);
-        }
-        let ra = c.g[RA][0] as u32;
-        let hash = c.g[A1][0] as u32;
-        let mask = c.bus.read32(OC776_CTRL + 4);
-        let closes_popup = c.bus.read32(OC776_CTRL + 8) != 0 && hash & 0xff == b'1' as u32;
-        fakes::fake_call(c, 0x0039_d860);
-        if c.pc == ra {
-            if closes_popup {
-                c.bus.write32(OC776_THIS + POPUP_ACTIVE, 0);
-            }
-            let (c0, c1) = (hash & 0xff, (hash >> 8) & 0xff);
-            let row = if c0 < 0x40 {
-                c0.wrapping_sub(0x30)
-            } else {
-                c0.wrapping_sub(0x61) + 9
-            };
-            let n = row.wrapping_mul(2).wrapping_add((c1 == b't' as u32) as u32);
-            c.g[V0][0] = if n >= 32 || mask >> n & 1 != 0 {
-                0
-            } else {
-                (OC776_ROWS + n * 0x200) as u64
-            };
-        }
-    }
 
-    pub(crate) fn oc776_install_fakes() {
-        use std::ptr::addr_of_mut;
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317670),
-            oc776_fake_hash,
-            &OC776_PREV_HASH,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039D860),
-            oc776_fake_find,
-            &OC776_PREV_FIND,
-        );
-    }
 
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::oc800_machine;
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::oc800_mask;

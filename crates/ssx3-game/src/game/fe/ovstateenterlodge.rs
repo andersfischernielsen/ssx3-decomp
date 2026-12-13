@@ -1980,9 +1980,11 @@ pub fn oc989_bc_fail_on_widget_action(c: &mut Cpu) {
 pub(crate) const OV_STATE_BASE_CTOR: u32 = 0x0039_e2a0;
 
 /// `cUIState__cUIState` (0x39e390): the base destructor the overlay destructors run.
+#[cfg(test)]
 pub(crate) const OV_STATE_BASE_DTOR: u32 = 0x0039_e390;
 
 /// `EventSelect_ctor` (0x2006b8): the event-select object the map overlay builds.
+#[cfg(test)]
 pub(crate) const OV_EVENT_SELECT_CTOR: u32 = 0x0020_06b8;
 
 /// The address `lui 0x470000; addiu off` forms: a vtable or static in the
@@ -1992,22 +1994,6 @@ pub(crate) fn ov_image_sym(off: u32) -> u64 {
     sx(base.wrapping_add(off))
 }
 
-/// Shared body of the overlay state destructors (0x221110, 0x221138, 0x221298):
-/// store the overlay vtable at `this+8` (`this` = `a0`), then run the base
-/// destructor with the same `a0`. `ret` is the return address of that call.
-pub(crate) fn ov_state_dtor_body(c: &mut Cpu, ret: u32) -> Flow {
-    c.cycles += 10;
-    let frame = Frame::open(c, 0x10);
-    frame.save_ra(c, 0);
-    c.g[V1][0] = c.g[A0][0];
-    c.g[V0][0] = ov_image_sym(0x4e08);
-    let vtable = c.g[V0][0];
-    Addr((c.g[V1][0] as u32).wrapping_add(0x8)).sw(c, vtable);
-    call_ptr(c, OV_STATE_BASE_DTOR, ret)?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 #[cfg(test)]
 pub(crate) mod tests {

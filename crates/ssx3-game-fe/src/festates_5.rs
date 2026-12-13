@@ -343,7 +343,10 @@ pub fn options_hud_on_widget_action(
     let library = call(c, BE_GET_INSTANCE, &[])?;
     let interface = call(c, BE_GET_INTERFACE, &[library, 4])?;
     if action == 2 {
-        for (i, string) in [STR_BUTTON_1, STR_BUTTON_2, STR_BUTTON_3].into_iter().enumerate() {
+        for (i, string) in [STR_BUTTON_1, STR_BUTTON_2, STR_BUTTON_3]
+            .into_iter()
+            .enumerate()
+        {
             let name = rd(c, widget, WIDGET_NAME_HASH);
             let hash = hash_of(c, string)?;
             if name == hash {
@@ -374,7 +377,8 @@ pub fn options_hud_on_widget_action(
             let engine = rd(c, this, ENGINE);
             let id = rd(c, widget, WIDGET_INDEX);
             let factory = rd(c, engine, 0);
-            let state = vcall(c, factory, 0x04, 0x28, &[this, id])?;
+            // `a3` is the factory itself (`lw a3, 0(engine)` at 0x18c388).
+            let state = vcall(c, factory, 0x04, 0x28, &[this, id, factory])?;
             if state == 0 {
                 return Ok(Some(0));
             }
@@ -691,7 +695,12 @@ pub fn char_equip_ctor(
     call(
         c,
         REQUEST_PREVIEW_CHAR,
-        &[addi(real_fe, RIDER_MANAGER_FROM_REAL_FE as i32), user_num, char_id, 1],
+        &[
+            addi(real_fe, RIDER_MANAGER_FROM_REAL_FE as i32),
+            user_num,
+            char_id,
+            1,
+        ],
     )?;
     let economy = be_interface(c, 0xb)?;
     let char_id = rd(c, this, ce::CHAR_ID);
@@ -833,7 +842,12 @@ pub fn char_equip_on_activate(c: &mut Cpu, this: u64, a1: u64) -> R<u64> {
     call(c, CE_REFRESH_ITEM_LIST, &[this, 1, 1])?;
     call(c, UI_DISPATCH_EVENT, &[this, a1])
 }
-value_adapter!(char_equip_on_activate_a, char_equip_on_activate, this = 0, a1 = 1);
+value_adapter!(
+    char_equip_on_activate_a,
+    char_equip_on_activate,
+    this = 0,
+    a1 = 1
+);
 
 /// `cFEStateCharEquip_OnDeactivate` (0x199420): hides the user's rider preview. Returns the
 /// callee's `v0`.
@@ -841,7 +855,11 @@ pub fn char_equip_on_deactivate(c: &mut Cpu, this: u64) -> R<u64> {
     let preview = rider_preview(c, this)?;
     call(c, RIDER_PREVIEW_SET_VISIBLE, &[preview, 0])
 }
-value_adapter!(char_equip_on_deactivate_a, char_equip_on_deactivate, this = 0);
+value_adapter!(
+    char_equip_on_deactivate_a,
+    char_equip_on_deactivate,
+    this = 0
+);
 
 /// `cFEStateCharEquip_OnChildEvent` (0x199870): event 0x15 clears the "pressed" flag (8) unless
 /// the widget is kind 7; event 0x16 sets it, and a kind-7 widget with an item (`+0x6c`) buys
@@ -998,7 +1016,12 @@ pub fn char_equip_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     c.sw(at(this, ce::CAMERA_PITCH), value.0 as u64);
     Ok(1)
 }
-value_adapter!(char_equip_handle_input_a, char_equip_handle_input, this = 0, input = 1);
+value_adapter!(
+    char_equip_handle_input_a,
+    char_equip_handle_input,
+    this = 0,
+    input = 1
+);
 
 // More `cFEStateCharEquip` fields: the item list.
 mod ci {
@@ -1118,7 +1141,8 @@ fn char_equip_row_chosen(c: &mut Cpu, this: u64, widget: u64) -> R<u64> {
         if (money as i64) < (cost as i64) {
             return Ok(1);
         }
-        return call(c, CE_OPEN_BUY_POPUP, &[this]);
+        // The popup's `a1` is the chosen item (`lw a1, ITEMS(this + index * 4)` at 0x199cb0).
+        return call(c, CE_OPEN_BUY_POPUP, &[this, item]);
     }
     let rows = add32(this, ce::ROW_POINTS);
     let library = call(c, BE_GET_INSTANCE, &[])?;
@@ -1155,7 +1179,8 @@ fn char_equip_go_back(c: &mut Cpu, this: u64) -> R<u64> {
         wr(c, preview, 0xc1c, 1);
         let engine = rd(c, this, ENGINE);
         let factory = rd(c, engine, 0);
-        let state = vcall(c, factory, 0x04, 0x28, &[this, 0])?;
+        // `a3` is the factory itself (`lw a3, 0(engine)` at 0x199eb4).
+        let state = vcall(c, factory, 0x04, 0x28, &[this, 0, factory])?;
         if state == 0 {
             return Ok(0);
         }
@@ -1511,7 +1536,14 @@ pub fn char_equip_update_preview(c: &mut Cpu, this: u64) -> R<u64> {
         let file = call(
             c,
             BOLT_FILE_ACQUIRE,
-            &[addi(real_fe, FILE_CACHE_FROM_REAL_FE as i32), char_id, name, 9, 1, 0],
+            &[
+                addi(real_fe, FILE_CACHE_FROM_REAL_FE as i32),
+                char_id,
+                name,
+                9,
+                1,
+                0,
+            ],
         )?;
         wr(c, this, ce::PREVIEW_TEXTURE_FILE, file);
         wr(c, this, 0x95c, u64::MAX);
@@ -1607,7 +1639,11 @@ pub fn char_equip_refresh_rider_bolts(c: &mut Cpu, this: u64) -> R<u64> {
     let char_id = rd(c, this, ce::CHAR_ID);
     let user = c.lb(at(this, ce::USER_NUM));
     let bolts = call(c, GET_BOLT_TEXTURES, &[shop, user, char_id])?;
-    call(c, RIDER_PREVIEW_REQUEST_BOLT_TEXTURES, &[preview, bolts, 0, 1])
+    call(
+        c,
+        RIDER_PREVIEW_REQUEST_BOLT_TEXTURES,
+        &[preview, bolts, 0, 1],
+    )
 }
 value_adapter!(
     char_equip_refresh_rider_bolts_a,
@@ -1895,7 +1931,11 @@ pub fn char_equip_update_stat_preview_bar(c: &mut Cpu, this: u64, delta: u64) ->
     }
     let over = (budget as i64) < (total_points as i64);
     let bar = rd(c, this, 0x74);
-    let color = if over { COLOR_OVER_BUDGET } else { COLOR_WITHIN_BUDGET };
+    let color = if over {
+        COLOR_OVER_BUDGET
+    } else {
+        COLOR_WITHIN_BUDGET
+    };
     wcall(c, bar, 0x58, &[color as u64])?;
     let bar = rd(c, this, 0x74);
     wcall(c, bar, 0x48, &[1])?;
@@ -1920,7 +1960,11 @@ value_adapter!(
 /// Returns the old body's `v0` (the last call's, `-1` after the icon store).
 pub fn char_equip_set_buy_row(c: &mut Cpu, this: u64, row: u64) -> R<u64> {
     let menu = rd(c, this, ci::SELECTION);
-    let top = if menu == 0 { 0 } else { c.lbu(at(menu, ci::SEL_TOP)) };
+    let top = if menu == 0 {
+        0
+    } else {
+        c.lbu(at(menu, ci::SEL_TOP))
+    };
     let slot = add32(this, (row as u32) << 2);
     let item_slot = word_slot(this, add32(top, row as u32));
     let check = rd(c, slot, ce::BOLT_CHECK_WIDGETS);
@@ -2253,10 +2297,7 @@ value_adapter!(
 pub fn trading_cards_get_icon_path(_c: &mut Cpu) -> u64 {
     la(0x0046_0000, 0x7098) as u64
 }
-leaf_adapter!(
-    trading_cards_get_icon_path_a,
-    trading_cards_get_icon_path
-);
+leaf_adapter!(trading_cards_get_icon_path_a, trading_cards_get_icon_path);
 
 /// `cFEStateRewardGalleryTradingCards_InitButtons` (0x1d1390): the card list from the `BELibrary`
 /// interface 13: the count, the first record, and a slot per card (`first + 16 * i`). Returns
@@ -2372,11 +2413,7 @@ pub fn video_player_shutdown(c: &mut Cpu, this: u64) -> R<Option<u64>> {
     wr(c, this, vp::STREAM, 0);
     Ok(result)
 }
-option_adapter!(
-    video_player_shutdown_a,
-    video_player_shutdown,
-    this = 0
-);
+option_adapter!(video_player_shutdown_a, video_player_shutdown, this = 0);
 
 /// `cFEStateVideoPlayer_Render` (0x1d2468): draws the stream (marking it drawn) when present,
 /// then `cUIState::render`. Returns that call's `v0`.
@@ -2439,7 +2476,11 @@ pub fn video_player_start_playback(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, SOUND_MUTE, &[addi(camera, 0x118)])?;
     let stream = rd(c, this, vp::STREAM);
     wr(c, this, vp::ACTIVE, 1);
-    call(c, VIDEO_STREAM_SET_SURFACE, &[stream, addi(this, vp::SURFACE as i32)])?;
+    call(
+        c,
+        VIDEO_STREAM_SET_SURFACE,
+        &[stream, addi(this, vp::SURFACE as i32)],
+    )?;
     let stream = rd(c, this, vp::STREAM);
     let result = call(c, VIDEO_STREAM_START, &[stream])?;
     wr(c, this, vp::UPDATING, 0);
@@ -2550,16 +2591,24 @@ value_adapter!(
 );
 
 /// `OVScreenMultiFreestylePre_OnDeactivate` (0x1fd118): clears the pending pause screen's timer
-/// (`-1`) and stops the sound. Returns the stop's `v0`.
-pub fn mf_pre_on_deactivate(c: &mut Cpu) -> R<u64> {
+/// (`-1`) and stops the sound with the caller's `a1`..`a3` (the getter 0x28b180 is a leaf that
+/// only loads `v0`, so the old body handed them to 0x2872a8 as they came in). Returns the stop's
+/// `v0`.
+pub fn mf_pre_on_deactivate(c: &mut Cpu, a1: u64, a2: u64, a3: u64) -> R<u64> {
     let pending = gpw(c, GP_PAUSE_SCREEN);
     if pending != 0 {
         wr(c, pending, ovs::PAUSE_TIMER, u64::MAX);
     }
     let manager = call(c, CAMERA_MANAGER, &[])?;
-    call(c, SOUND_STOP, &[manager])
+    call(c, SOUND_STOP, &[manager, a1, a2, a3])
 }
-value_adapter!(mf_pre_on_deactivate_a, mf_pre_on_deactivate);
+value_adapter!(
+    mf_pre_on_deactivate_a,
+    mf_pre_on_deactivate,
+    a1 = 1,
+    a2 = 2,
+    a3 = 3
+);
 
 /// `OVScreenMultiFreestylePre_Update` (0x1fd150): the overlay update with the caller's lanes, then
 /// with a pending pause screen whose timer is clear: timer `-1` and the rewards-seen word set.
@@ -2704,11 +2753,7 @@ value_adapter!(
 /// `OVScreenRewardList_OnWidgetAction` (0x1ff700): `(this, widget, action)`. `None` leaves `v0`
 /// without a widget; any action but 5 leaves 5; action 5 marks the rewards seen and notifies
 /// the `BELibrary` interface 13. Returns that call's `v0`.
-pub fn reward_list_on_widget_action(
-    c: &mut Cpu,
-    widget: u64,
-    action: u64,
-) -> R<Option<u64>> {
+pub fn reward_list_on_widget_action(c: &mut Cpu, widget: u64, action: u64) -> R<Option<u64>> {
     if widget == 0 {
         return Ok(None);
     }
@@ -2854,8 +2899,16 @@ pub fn reward_list_init(c: &mut Cpu, this: u64) -> R<u64> {
             wr(c, list, 0x90, flags);
         }
     }
-    call(c, OV_SET_SCREEN_TEXT, &[this, la(0x004a_0000, 0x2570) as u64])?;
-    call(c, OV_SET_SCREEN_TEXT, &[this, la(0x004a_0000, 0x2578) as u64])
+    call(
+        c,
+        OV_SET_SCREEN_TEXT,
+        &[this, la(0x004a_0000, 0x2570) as u64],
+    )?;
+    call(
+        c,
+        OV_SET_SCREEN_TEXT,
+        &[this, la(0x004a_0000, 0x2578) as u64],
+    )
 }
 value_adapter!(reward_list_init_a, reward_list_init, this = 0);
 
@@ -2864,87 +2917,612 @@ value_adapter!(reward_list_init_a, reward_list_init, this = 0);
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0018_c0e8, options_hud_ctor_a, "cFEStateOptionsHUD_ctor"),
+    (0x0018_c128, options_hud_init_a, "cFEStateOptionsHUD_Init"),
+    (
+        0x0018_c198,
+        options_hud_on_activate_a,
+        "cFEStateOptionsHUD_OnActivate",
+    ),
+    (
+        0x0018_c1b8,
+        options_hud_on_child_event_a,
+        "cFEStateOptionsHUD_OnChildEvent",
+    ),
+    (
+        0x0018_c270,
+        options_hud_on_widget_notify_a,
+        "cFEStateOptionsHUD_OnWidgetNotify",
+    ),
+    (
+        0x0018_c2a0,
+        options_hud_on_widget_action_a,
+        "cFEStateOptionsHUD_OnWidgetAction",
+    ),
+    (
+        0x0018_c478,
+        options_hud_refresh_selection_a,
+        "cFEStateOptionsHUD_RefreshSelection",
+    ),
+    (0x0019_8db8, char_equip_ctor_a, "cFEStateCharEquip_ctor"),
+    (0x0019_9148, char_equip_dtor_a, "cFEStateCharEquip_dtor"),
+    (0x0019_9240, char_equip_init_a, "cFEStateCharEquip_Init"),
+    (
+        0x0019_9350,
+        char_equip_shutdown_a,
+        "cFEStateCharEquip_Shutdown",
+    ),
+    (
+        0x0019_93a0,
+        char_equip_on_activate_a,
+        "cFEStateCharEquip_OnActivate",
+    ),
+    (
+        0x0019_9420,
+        char_equip_on_deactivate_a,
+        "cFEStateCharEquip_OnDeactivate",
+    ),
+    (
+        0x0019_9870,
+        char_equip_on_child_event_a,
+        "cFEStateCharEquip_OnChildEvent",
+    ),
+    (0x0019_9938, char_equip_update_a, "cFEStateCharEquip_Update"),
+    (
+        0x0019_9a38,
+        char_equip_handle_input_a,
+        "cFEStateCharEquip_HandleInput",
+    ),
+    (
+        0x0019_9c28,
+        char_equip_on_widget_action_a,
+        "cFEStateCharEquip_OnWidgetAction",
+    ),
+    (
+        0x0019_9f20,
+        char_equip_on_widget_notify_a,
+        "cFEStateCharEquip_OnWidgetNotify",
+    ),
+    (
+        0x0019_a1e0,
+        char_equip_poll_preview_loaded_a,
+        "cFEStateCharEquip_PollPreviewLoaded",
+    ),
+    (
+        0x0019_a238,
+        char_equip_show_equip_mode_a,
+        "cFEStateCharEquip_ShowEquipMode",
+    ),
+    (
+        0x0019_a308,
+        char_equip_show_buy_mode_a,
+        "cFEStateCharEquip_ShowBuyMode",
+    ),
+    (
+        0x0019_a3d0,
+        char_equip_toggle_buy_equip_a,
+        "cFEStateCharEquip_ToggleBuyEquip",
+    ),
+    (
+        0x0019_a498,
+        char_equip_release_preview_a,
+        "cFEStateCharEquip_ReleasePreview",
+    ),
+    (
+        0x0019_a4e8,
+        char_equip_request_preview_a,
+        "cFEStateCharEquip_RequestPreview",
+    ),
+    (
+        0x0019_a638,
+        char_equip_update_preview_a,
+        "cFEStateCharEquip_UpdatePreview",
+    ),
+    (
+        0x0019_a758,
+        char_equip_release_preview_bolt_textures_a,
+        "cFEStateCharEquip_ReleasePreviewBoltTextures",
+    ),
+    (
+        0x0019_a9b8,
+        char_equip_refresh_item_info_a,
+        "cFEStateCharEquip_RefreshItemInfo",
+    ),
+    (
+        0x0019_aa08,
+        char_equip_refresh_equip_info_a,
+        "cFEStateCharEquip_RefreshEquipInfo",
+    ),
+    (
+        0x0019_ab78,
+        char_equip_refresh_buy_info_a,
+        "cFEStateCharEquip_RefreshBuyInfo",
+    ),
+    (
+        0x0019_aca0,
+        char_equip_refresh_rider_bolts_a,
+        "cFEStateCharEquip_RefreshRiderBolts",
+    ),
+    (
+        0x0019_b458,
+        char_equip_remove_list_item_a,
+        "cFEStateCharEquip_RemoveListItem",
+    ),
+    (
+        0x0019_b518,
+        char_equip_fill_equip_rows_a,
+        "cFEStateCharEquip_FillEquipRows",
+    ),
+    (
+        0x0019_b598,
+        char_equip_fill_buy_rows_a,
+        "cFEStateCharEquip_FillBuyRows",
+    ),
+    (
+        0x0019_b618,
+        char_equip_refresh_item_list_a,
+        "cFEStateCharEquip_RefreshItemList",
+    ),
+    (
+        0x0019_ba60,
+        char_equip_set_buy_row_a,
+        "cFEStateCharEquip_SetBuyRow",
+    ),
+    (
+        0x0019_bba0,
+        char_equip_update_money_text_a,
+        "cFEStateCharEquip_UpdateMoneyText",
+    ),
+    (
+        0x0019_bbe0,
+        char_equip_set_category_title_a,
+        "cFEStateCharEquip_SetCategoryTitle",
+    ),
+    (
+        0x0019_bc90,
+        char_equip_update_stat_bar_a,
+        "cFEStateCharEquip_UpdateStatBar",
+    ),
+    (
+        0x0019_bd48,
+        char_equip_update_stat_preview_bar_a,
+        "cFEStateCharEquip_UpdateStatPreviewBar",
+    ),
+    (
+        0x0019_be80,
+        char_equip_buy_selected_item_a,
+        "cFEStateCharEquip_BuySelectedItem",
+    ),
+    (
+        0x0019_bee8,
+        char_equip_equip_selected_item_a,
+        "cFEStateCharEquip_EquipSelectedItem",
+    ),
+    (
+        0x0019_c7e8,
+        char_equip_open_buy_popup_a,
+        "cFEStateCharEquip_OpenBuyPopup",
+    ),
+    (
+        0x001d_12c8,
+        trading_cards_ctor_a,
+        "cFEStateRewardGalleryTradingCards_ctor",
+    ),
+    (
+        0x001d_1330,
+        trading_cards_get_icon_path_a,
+        "cFEStateRewardGalleryTradingCards_GetIconPath",
+    ),
+    (
+        0x001d_1390,
+        trading_cards_init_buttons_a,
+        "cFEStateRewardGalleryTradingCards_InitButtons",
+    ),
+    (
+        0x001d_1428,
+        trading_cards_clear_item_flags_a,
+        "cFEStateRewardGalleryTradingCards_ClearItemFlags",
+    ),
+    (0x001d_2380, video_player_dtor_a, "cFEStateVideoPlayer_dtor"),
+    (0x001d_23e0, video_player_init_a, "cFEStateVideoPlayer_Init"),
+    (
+        0x001d_2430,
+        video_player_shutdown_a,
+        "cFEStateVideoPlayer_Shutdown",
+    ),
+    (
+        0x001d_2468,
+        video_player_render_a,
+        "cFEStateVideoPlayer_Render",
+    ),
+    (
+        0x001d_24a8,
+        video_player_update_a,
+        "cFEStateVideoPlayer_Update",
+    ),
+    (
+        0x001d_2518,
+        video_player_handle_input_a,
+        "cFEStateVideoPlayer_HandleInput",
+    ),
+    (
+        0x001d_25e8,
+        video_player_start_playback_a,
+        "cFEStateVideoPlayer_StartPlayback",
+    ),
+    (
+        0x001d_2638,
+        video_player_finish_a,
+        "cFEStateVideoPlayer_Finish",
+    ),
+    (
+        0x001d_9d48,
+        net_help_popup_ctor_a,
+        "cFEStateNetHelpPopup_ctor",
+    ),
+    (
+        0x001d_e018,
+        options_hud_ctor_2_a,
+        "cFEStateOptionsHUD_ctor_2",
+    ),
+    (0x001d_e050, options_hud_dtor_a, "cFEStateOptionsHUD_dtor"),
+    (
+        0x001d_e078,
+        options_hud_on_deactivate_a,
+        "cFEStateOptionsHUD_OnDeactivate",
+    ),
+    (
+        0x001f_d0d8,
+        mf_pre_on_activate_a,
+        "OVScreenMultiFreestylePre_OnActivate",
+    ),
+    (
+        0x001f_d118,
+        mf_pre_on_deactivate_a,
+        "OVScreenMultiFreestylePre_OnDeactivate",
+    ),
+    (
+        0x001f_d150,
+        mf_pre_update_a,
+        "OVScreenMultiFreestylePre_Update",
+    ),
+    (0x001f_e968, save_records_ctor_a, "OVScreenSaveRecords_ctor"),
+    (
+        0x001f_ec40,
+        save_records_shutdown_a,
+        "OVScreenSaveRecords_Shutdown",
+    ),
+    (0x001f_ec60, save_records_v33_a, "OVScreenSaveRecords_v33"),
+    (0x001f_f170, save_records_v37_a, "OVScreenSaveRecords_v37"),
+    (0x001f_f278, save_records_v38_a, "OVScreenSaveRecords_v38"),
+    (0x001f_f310, save_records_v39_a, "OVScreenSaveRecords_v39"),
+    (0x001f_f590, reward_list_init_a, "OVScreenRewardList_Init"),
+    (
+        0x001f_f6d0,
+        reward_list_on_activate_a,
+        "OVScreenRewardList_OnActivate",
+    ),
+    (
+        0x001f_f700,
+        reward_list_on_widget_action_a,
+        "OVScreenRewardList_OnWidgetAction",
+    ),
+    (0x0022_1f10, mf_pre_dtor_a, "OVScreenMultiFreestylePre_dtor"),
+    (0x0022_1f38, mf_pre_ctor_a, "OVScreenMultiFreestylePre_ctor"),
+    (0x0022_2098, save_records_dtor_a, "OVScreenSaveRecords_dtor"),
+    (
+        0x0022_20c0,
+        save_records_ctor_2_a,
+        "OVScreenSaveRecords_ctor_2",
+    ),
+    (0x0022_21f0, reward_list_dtor_a, "OVScreenRewardList_dtor"),
+    (0x0022_2218, reward_list_ctor_a, "OVScreenRewardList_ctor"),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     (0x0018_c0e8, options_hud_ctor_a, "cFEStateOptionsHUD_ctor"),
     (0x0018_c128, options_hud_init_a, "cFEStateOptionsHUD_Init"),
-    (0x0018_c198, options_hud_on_activate_a, "cFEStateOptionsHUD_OnActivate"),
-    (0x0018_c1b8, options_hud_on_child_event_a, "cFEStateOptionsHUD_OnChildEvent"),
-    (0x0018_c270, options_hud_on_widget_notify_a, "cFEStateOptionsHUD_OnWidgetNotify"),
-    (0x0018_c2a0, options_hud_on_widget_action_a, "cFEStateOptionsHUD_OnWidgetAction"),
-    (0x0018_c478, options_hud_refresh_selection_a, "cFEStateOptionsHUD_RefreshSelection"),
-    (0x001d_e018, options_hud_ctor_2_a, "cFEStateOptionsHUD_ctor_2"),
+    (
+        0x0018_c198,
+        options_hud_on_activate_a,
+        "cFEStateOptionsHUD_OnActivate",
+    ),
+    (
+        0x0018_c1b8,
+        options_hud_on_child_event_a,
+        "cFEStateOptionsHUD_OnChildEvent",
+    ),
+    (
+        0x0018_c270,
+        options_hud_on_widget_notify_a,
+        "cFEStateOptionsHUD_OnWidgetNotify",
+    ),
+    (
+        0x0018_c2a0,
+        options_hud_on_widget_action_a,
+        "cFEStateOptionsHUD_OnWidgetAction",
+    ),
+    (
+        0x0018_c478,
+        options_hud_refresh_selection_a,
+        "cFEStateOptionsHUD_RefreshSelection",
+    ),
+    (
+        0x001d_e018,
+        options_hud_ctor_2_a,
+        "cFEStateOptionsHUD_ctor_2",
+    ),
     (0x001d_e050, options_hud_dtor_a, "cFEStateOptionsHUD_dtor"),
-    (0x001d_e078, options_hud_on_deactivate_a, "cFEStateOptionsHUD_OnDeactivate"),
+    (
+        0x001d_e078,
+        options_hud_on_deactivate_a,
+        "cFEStateOptionsHUD_OnDeactivate",
+    ),
     (0x0019_8db8, char_equip_ctor_a, "cFEStateCharEquip_ctor"),
     (0x0019_9148, char_equip_dtor_a, "cFEStateCharEquip_dtor"),
     (0x0019_9240, char_equip_init_a, "cFEStateCharEquip_Init"),
-    (0x0019_9350, char_equip_shutdown_a, "cFEStateCharEquip_Shutdown"),
-    (0x0019_93a0, char_equip_on_activate_a, "cFEStateCharEquip_OnActivate"),
-    (0x0019_9420, char_equip_on_deactivate_a, "cFEStateCharEquip_OnDeactivate"),
-    (0x0019_9870, char_equip_on_child_event_a, "cFEStateCharEquip_OnChildEvent"),
+    (
+        0x0019_9350,
+        char_equip_shutdown_a,
+        "cFEStateCharEquip_Shutdown",
+    ),
+    (
+        0x0019_93a0,
+        char_equip_on_activate_a,
+        "cFEStateCharEquip_OnActivate",
+    ),
+    (
+        0x0019_9420,
+        char_equip_on_deactivate_a,
+        "cFEStateCharEquip_OnDeactivate",
+    ),
+    (
+        0x0019_9870,
+        char_equip_on_child_event_a,
+        "cFEStateCharEquip_OnChildEvent",
+    ),
     (0x0019_9938, char_equip_update_a, "cFEStateCharEquip_Update"),
-    (0x0019_9a38, char_equip_handle_input_a, "cFEStateCharEquip_HandleInput"),
-    (0x0019_9c28, char_equip_on_widget_action_a, "cFEStateCharEquip_OnWidgetAction"),
-    (0x0019_9f20, char_equip_on_widget_notify_a, "cFEStateCharEquip_OnWidgetNotify"),
-    (0x0019_a1e0, char_equip_poll_preview_loaded_a, "cFEStateCharEquip_PollPreviewLoaded"),
-    (0x0019_a238, char_equip_show_equip_mode_a, "cFEStateCharEquip_ShowEquipMode"),
-    (0x0019_a308, char_equip_show_buy_mode_a, "cFEStateCharEquip_ShowBuyMode"),
-    (0x0019_a3d0, char_equip_toggle_buy_equip_a, "cFEStateCharEquip_ToggleBuyEquip"),
-    (0x0019_a498, char_equip_release_preview_a, "cFEStateCharEquip_ReleasePreview"),
-    (0x0019_a4e8, char_equip_request_preview_a, "cFEStateCharEquip_RequestPreview"),
-    (0x0019_a638, char_equip_update_preview_a, "cFEStateCharEquip_UpdatePreview"),
-    (0x0019_a758, char_equip_release_preview_bolt_textures_a, "cFEStateCharEquip_ReleasePreviewBoltTextures"),
-    (0x0019_a9b8, char_equip_refresh_item_info_a, "cFEStateCharEquip_RefreshItemInfo"),
-    (0x0019_aca0, char_equip_refresh_rider_bolts_a, "cFEStateCharEquip_RefreshRiderBolts"),
-    (0x0019_bba0, char_equip_update_money_text_a, "cFEStateCharEquip_UpdateMoneyText"),
-    (0x0019_bbe0, char_equip_set_category_title_a, "cFEStateCharEquip_SetCategoryTitle"),
-    (0x0019_bc90, char_equip_update_stat_bar_a, "cFEStateCharEquip_UpdateStatBar"),
-    (0x0019_be80, char_equip_buy_selected_item_a, "cFEStateCharEquip_BuySelectedItem"),
-    (0x0019_c7e8, char_equip_open_buy_popup_a, "cFEStateCharEquip_OpenBuyPopup"),
-    (0x0019_b518, char_equip_fill_equip_rows_a, "cFEStateCharEquip_FillEquipRows"),
-    (0x0019_b598, char_equip_fill_buy_rows_a, "cFEStateCharEquip_FillBuyRows"),
-    (0x0019_b458, char_equip_remove_list_item_a, "cFEStateCharEquip_RemoveListItem"),
-    (0x0019_bd48, char_equip_update_stat_preview_bar_a, "cFEStateCharEquip_UpdateStatPreviewBar"),
-    (0x001d_12c8, trading_cards_ctor_a, "cFEStateRewardGalleryTradingCards_ctor"),
-    (0x001d_1330, trading_cards_get_icon_path_a, "cFEStateRewardGalleryTradingCards_GetIconPath"),
-    (0x001d_1390, trading_cards_init_buttons_a, "cFEStateRewardGalleryTradingCards_InitButtons"),
-    (0x001d_1428, trading_cards_clear_item_flags_a, "cFEStateRewardGalleryTradingCards_ClearItemFlags"),
+    (
+        0x0019_9a38,
+        char_equip_handle_input_a,
+        "cFEStateCharEquip_HandleInput",
+    ),
+    (
+        0x0019_9c28,
+        char_equip_on_widget_action_a,
+        "cFEStateCharEquip_OnWidgetAction",
+    ),
+    (
+        0x0019_9f20,
+        char_equip_on_widget_notify_a,
+        "cFEStateCharEquip_OnWidgetNotify",
+    ),
+    (
+        0x0019_a1e0,
+        char_equip_poll_preview_loaded_a,
+        "cFEStateCharEquip_PollPreviewLoaded",
+    ),
+    (
+        0x0019_a238,
+        char_equip_show_equip_mode_a,
+        "cFEStateCharEquip_ShowEquipMode",
+    ),
+    (
+        0x0019_a308,
+        char_equip_show_buy_mode_a,
+        "cFEStateCharEquip_ShowBuyMode",
+    ),
+    (
+        0x0019_a3d0,
+        char_equip_toggle_buy_equip_a,
+        "cFEStateCharEquip_ToggleBuyEquip",
+    ),
+    (
+        0x0019_a498,
+        char_equip_release_preview_a,
+        "cFEStateCharEquip_ReleasePreview",
+    ),
+    (
+        0x0019_a4e8,
+        char_equip_request_preview_a,
+        "cFEStateCharEquip_RequestPreview",
+    ),
+    (
+        0x0019_a638,
+        char_equip_update_preview_a,
+        "cFEStateCharEquip_UpdatePreview",
+    ),
+    (
+        0x0019_a758,
+        char_equip_release_preview_bolt_textures_a,
+        "cFEStateCharEquip_ReleasePreviewBoltTextures",
+    ),
+    (
+        0x0019_a9b8,
+        char_equip_refresh_item_info_a,
+        "cFEStateCharEquip_RefreshItemInfo",
+    ),
+    (
+        0x0019_aca0,
+        char_equip_refresh_rider_bolts_a,
+        "cFEStateCharEquip_RefreshRiderBolts",
+    ),
+    (
+        0x0019_bba0,
+        char_equip_update_money_text_a,
+        "cFEStateCharEquip_UpdateMoneyText",
+    ),
+    (
+        0x0019_bbe0,
+        char_equip_set_category_title_a,
+        "cFEStateCharEquip_SetCategoryTitle",
+    ),
+    (
+        0x0019_bc90,
+        char_equip_update_stat_bar_a,
+        "cFEStateCharEquip_UpdateStatBar",
+    ),
+    (
+        0x0019_be80,
+        char_equip_buy_selected_item_a,
+        "cFEStateCharEquip_BuySelectedItem",
+    ),
+    (
+        0x0019_c7e8,
+        char_equip_open_buy_popup_a,
+        "cFEStateCharEquip_OpenBuyPopup",
+    ),
+    (
+        0x0019_b518,
+        char_equip_fill_equip_rows_a,
+        "cFEStateCharEquip_FillEquipRows",
+    ),
+    (
+        0x0019_b598,
+        char_equip_fill_buy_rows_a,
+        "cFEStateCharEquip_FillBuyRows",
+    ),
+    (
+        0x0019_b458,
+        char_equip_remove_list_item_a,
+        "cFEStateCharEquip_RemoveListItem",
+    ),
+    (
+        0x0019_bd48,
+        char_equip_update_stat_preview_bar_a,
+        "cFEStateCharEquip_UpdateStatPreviewBar",
+    ),
+    (
+        0x001d_12c8,
+        trading_cards_ctor_a,
+        "cFEStateRewardGalleryTradingCards_ctor",
+    ),
+    (
+        0x001d_1330,
+        trading_cards_get_icon_path_a,
+        "cFEStateRewardGalleryTradingCards_GetIconPath",
+    ),
+    (
+        0x001d_1390,
+        trading_cards_init_buttons_a,
+        "cFEStateRewardGalleryTradingCards_InitButtons",
+    ),
+    (
+        0x001d_1428,
+        trading_cards_clear_item_flags_a,
+        "cFEStateRewardGalleryTradingCards_ClearItemFlags",
+    ),
     (0x001d_2380, video_player_dtor_a, "cFEStateVideoPlayer_dtor"),
     (0x001d_23e0, video_player_init_a, "cFEStateVideoPlayer_Init"),
-    (0x001d_2430, video_player_shutdown_a, "cFEStateVideoPlayer_Shutdown"),
-    (0x001d_2468, video_player_render_a, "cFEStateVideoPlayer_Render"),
-    (0x001d_24a8, video_player_update_a, "cFEStateVideoPlayer_Update"),
-    (0x001d_2518, video_player_handle_input_a, "cFEStateVideoPlayer_HandleInput"),
-    (0x001d_25e8, video_player_start_playback_a, "cFEStateVideoPlayer_StartPlayback"),
-    (0x001d_2638, video_player_finish_a, "cFEStateVideoPlayer_Finish"),
-    (0x001d_9d48, net_help_popup_ctor_a, "cFEStateNetHelpPopup_ctor"),
-    (0x001f_d0d8, mf_pre_on_activate_a, "OVScreenMultiFreestylePre_OnActivate"),
-    (0x001f_d118, mf_pre_on_deactivate_a, "OVScreenMultiFreestylePre_OnDeactivate"),
-    (0x001f_d150, mf_pre_update_a, "OVScreenMultiFreestylePre_Update"),
+    (
+        0x001d_2430,
+        video_player_shutdown_a,
+        "cFEStateVideoPlayer_Shutdown",
+    ),
+    (
+        0x001d_2468,
+        video_player_render_a,
+        "cFEStateVideoPlayer_Render",
+    ),
+    (
+        0x001d_24a8,
+        video_player_update_a,
+        "cFEStateVideoPlayer_Update",
+    ),
+    (
+        0x001d_2518,
+        video_player_handle_input_a,
+        "cFEStateVideoPlayer_HandleInput",
+    ),
+    (
+        0x001d_25e8,
+        video_player_start_playback_a,
+        "cFEStateVideoPlayer_StartPlayback",
+    ),
+    (
+        0x001d_2638,
+        video_player_finish_a,
+        "cFEStateVideoPlayer_Finish",
+    ),
+    (
+        0x001d_9d48,
+        net_help_popup_ctor_a,
+        "cFEStateNetHelpPopup_ctor",
+    ),
+    (
+        0x001f_d0d8,
+        mf_pre_on_activate_a,
+        "OVScreenMultiFreestylePre_OnActivate",
+    ),
+    (
+        0x001f_d118,
+        mf_pre_on_deactivate_a,
+        "OVScreenMultiFreestylePre_OnDeactivate",
+    ),
+    (
+        0x001f_d150,
+        mf_pre_update_a,
+        "OVScreenMultiFreestylePre_Update",
+    ),
     (0x001f_e968, save_records_ctor_a, "OVScreenSaveRecords_ctor"),
-    (0x001f_ec40, save_records_shutdown_a, "OVScreenSaveRecords_Shutdown"),
+    (
+        0x001f_ec40,
+        save_records_shutdown_a,
+        "OVScreenSaveRecords_Shutdown",
+    ),
     (0x001f_ec60, save_records_v33_a, "OVScreenSaveRecords_v33"),
     (0x001f_f278, save_records_v38_a, "OVScreenSaveRecords_v38"),
     (0x001f_f310, save_records_v39_a, "OVScreenSaveRecords_v39"),
     (0x001f_f170, save_records_v37_a, "OVScreenSaveRecords_v37"),
-    (0x001f_f6d0, reward_list_on_activate_a, "OVScreenRewardList_OnActivate"),
-    (0x001f_f700, reward_list_on_widget_action_a, "OVScreenRewardList_OnWidgetAction"),
+    (
+        0x001f_f6d0,
+        reward_list_on_activate_a,
+        "OVScreenRewardList_OnActivate",
+    ),
+    (
+        0x001f_f700,
+        reward_list_on_widget_action_a,
+        "OVScreenRewardList_OnWidgetAction",
+    ),
     (0x0022_1f10, mf_pre_dtor_a, "OVScreenMultiFreestylePre_dtor"),
     (0x0022_1f38, mf_pre_ctor_a, "OVScreenMultiFreestylePre_ctor"),
     (0x0022_2098, save_records_dtor_a, "OVScreenSaveRecords_dtor"),
-    (0x0022_20c0, save_records_ctor_2_a, "OVScreenSaveRecords_ctor_2"),
+    (
+        0x0022_20c0,
+        save_records_ctor_2_a,
+        "OVScreenSaveRecords_ctor_2",
+    ),
     (0x0022_21f0, reward_list_dtor_a, "OVScreenRewardList_dtor"),
     (0x0022_2218, reward_list_ctor_a, "OVScreenRewardList_ctor"),
-    (0x0019_bee8, char_equip_equip_selected_item_a, "cFEStateCharEquip_EquipSelectedItem"),
-    (0x0019_b618, char_equip_refresh_item_list_a, "cFEStateCharEquip_RefreshItemList"),
-    (0x0019_aa08, char_equip_refresh_equip_info_a, "cFEStateCharEquip_RefreshEquipInfo"),
-    (0x0019_ab78, char_equip_refresh_buy_info_a, "cFEStateCharEquip_RefreshBuyInfo"),
+    (
+        0x0019_bee8,
+        char_equip_equip_selected_item_a,
+        "cFEStateCharEquip_EquipSelectedItem",
+    ),
+    (
+        0x0019_b618,
+        char_equip_refresh_item_list_a,
+        "cFEStateCharEquip_RefreshItemList",
+    ),
+    (
+        0x0019_aa08,
+        char_equip_refresh_equip_info_a,
+        "cFEStateCharEquip_RefreshEquipInfo",
+    ),
+    (
+        0x0019_ab78,
+        char_equip_refresh_buy_info_a,
+        "cFEStateCharEquip_RefreshBuyInfo",
+    ),
     (0x001f_f590, reward_list_init_a, "OVScreenRewardList_Init"),
-    (0x0019_ba60, char_equip_set_buy_row_a, "cFEStateCharEquip_SetBuyRow"),
+    (
+        0x0019_ba60,
+        char_equip_set_buy_row_a,
+        "cFEStateCharEquip_SetBuyRow",
+    ),
 ];
 
 #[cfg(test)]
@@ -3068,163 +3646,1105 @@ mod tests {
 
     // Every guest callee of the candidates: the callees answer from a per-seed table.
     fake_slots!(
-        (fake_00144bf0, s01, OVERRIDE_00144BF0, f_00144bf0__generated, 0x0014_4bf0),
-        (fake_00146d98, s01, OVERRIDE_00146D98, f_00146d98__generated, 0x0014_6d98),
-        (fake_00146e98, s01, OVERRIDE_00146E98, f_00146e98__generated, 0x0014_6e98),
-        (fake_00146f88, s01, OVERRIDE_00146F88, f_00146f88__generated, 0x0014_6f88),
-        (fake_00147488, s01, OVERRIDE_00147488, f_00147488__generated, 0x0014_7488),
-        (fake_0014a080, s01, OVERRIDE_0014A080, f_0014a080__generated, 0x0014_a080),
-        (fake_0014a130, s01, OVERRIDE_0014A130, f_0014a130__generated, 0x0014_a130),
-        (fake_0014acb0, s01, OVERRIDE_0014ACB0, f_0014acb0__generated, 0x0014_acb0),
-        (fake_0014ad28, s01, OVERRIDE_0014AD28, f_0014ad28__generated, 0x0014_ad28),
-        (fake_0014aea8, s01, OVERRIDE_0014AEA8, f_0014aea8__generated, 0x0014_aea8),
-        (fake_0014afb0, s01, OVERRIDE_0014AFB0, f_0014afb0__generated, 0x0014_afb0),
-        (fake_0014b478, s01, OVERRIDE_0014B478, f_0014b478__generated, 0x0014_b478),
-        (fake_0014b560, s01, OVERRIDE_0014B560, f_0014b560__generated, 0x0014_b560),
-        (fake_0014b700, s01, OVERRIDE_0014B700, f_0014b700__generated, 0x0014_b700),
-        (fake_0014bdb8, s01, OVERRIDE_0014BDB8, f_0014bdb8__generated, 0x0014_bdb8),
-        (fake_0014d448, s01, OVERRIDE_0014D448, f_0014d448__generated, 0x0014_d448),
-        (fake_0014d7e8, s01, OVERRIDE_0014D7E8, f_0014d7e8__generated, 0x0014_d7e8),
-        (fake_0014dc80, s01, OVERRIDE_0014DC80, f_0014dc80__generated, 0x0014_dc80),
-        (fake_0014dd58, s01, OVERRIDE_0014DD58, f_0014dd58__generated, 0x0014_dd58),
-        (fake_0014ee58, s01, OVERRIDE_0014EE58, f_0014ee58__generated, 0x0014_ee58),
-        (fake_0014f600, s01, OVERRIDE_0014F600, f_0014f600__generated, 0x0014_f600),
-        (fake_00150928, s01, OVERRIDE_00150928, f_00150928__generated, 0x0015_0928),
-        (fake_00155130, s01, OVERRIDE_00155130, f_00155130__generated, 0x0015_5130),
-        (fake_001572d0, s01, OVERRIDE_001572D0, f_001572d0__generated, 0x0015_72d0),
-        (fake_00158e30, s01, OVERRIDE_00158E30, f_00158e30__generated, 0x0015_8e30),
-        (fake_00158f20, s01, OVERRIDE_00158F20, f_00158f20__generated, 0x0015_8f20),
-        (fake_0015a478, s01, OVERRIDE_0015A478, f_0015a478__generated, 0x0015_a478),
-        (fake_0015a5f0, s01, OVERRIDE_0015A5F0, f_0015a5f0__generated, 0x0015_a5f0),
-        (fake_0015a6f0, s01, OVERRIDE_0015A6F0, f_0015a6f0__generated, 0x0015_a6f0),
-        (fake_0015a750, s01, OVERRIDE_0015A750, f_0015a750__generated, 0x0015_a750),
-        (fake_0015a768, s01, OVERRIDE_0015A768, f_0015a768__generated, 0x0015_a768),
-        (fake_0015af40, s01, OVERRIDE_0015AF40, f_0015af40__generated, 0x0015_af40),
-        (fake_0015e050, s01, OVERRIDE_0015E050, f_0015e050__generated, 0x0015_e050),
-        (fake_00186518, s02, OVERRIDE_00186518, f_00186518__generated, 0x0018_6518),
-        (fake_0018c478, s02, OVERRIDE_0018C478, f_0018c478__generated, 0x0018_c478),
-        (fake_00198af0, s03, OVERRIDE_00198AF0, f_00198af0__generated, 0x0019_8af0),
-        (fake_0019a098, s03, OVERRIDE_0019A098, f_0019a098__generated, 0x0019_a098),
-        (fake_0019a238, s03, OVERRIDE_0019A238, f_0019a238__generated, 0x0019_a238),
-        (fake_0019a308, s03, OVERRIDE_0019A308, f_0019a308__generated, 0x0019_a308),
-        (fake_0019a3d0, s03, OVERRIDE_0019A3D0, f_0019a3d0__generated, 0x0019_a3d0),
-        (fake_0019a498, s03, OVERRIDE_0019A498, f_0019a498__generated, 0x0019_a498),
-        (fake_0019a4e8, s03, OVERRIDE_0019A4E8, f_0019a4e8__generated, 0x0019_a4e8),
-        (fake_0019a638, s03, OVERRIDE_0019A638, f_0019a638__generated, 0x0019_a638),
-        (fake_0019a798, s03, OVERRIDE_0019A798, f_0019a798__generated, 0x0019_a798),
-        (fake_0019a9b8, s03, OVERRIDE_0019A9B8, f_0019a9b8__generated, 0x0019_a9b8),
-        (fake_0019aa08, s03, OVERRIDE_0019AA08, f_0019aa08__generated, 0x0019_aa08),
-        (fake_0019ab78, s03, OVERRIDE_0019AB78, f_0019ab78__generated, 0x0019_ab78),
-        (fake_0019aca0, s03, OVERRIDE_0019ACA0, f_0019aca0__generated, 0x0019_aca0),
-        (fake_0019afd0, s03, OVERRIDE_0019AFD0, f_0019afd0__generated, 0x0019_afd0),
-        (fake_0019b098, s03, OVERRIDE_0019B098, f_0019b098__generated, 0x0019_b098),
-        (fake_0019b180, s03, OVERRIDE_0019B180, f_0019b180__generated, 0x0019_b180),
-        (fake_0019b458, s03, OVERRIDE_0019B458, f_0019b458__generated, 0x0019_b458),
-        (fake_0019b518, s03, OVERRIDE_0019B518, f_0019b518__generated, 0x0019_b518),
-        (fake_0019b598, s03, OVERRIDE_0019B598, f_0019b598__generated, 0x0019_b598),
-        (fake_0019b618, s03, OVERRIDE_0019B618, f_0019b618__generated, 0x0019_b618),
-        (fake_0019b7e0, s03, OVERRIDE_0019B7E0, f_0019b7e0__generated, 0x0019_b7e0),
-        (fake_0019ba60, s03, OVERRIDE_0019BA60, f_0019ba60__generated, 0x0019_ba60),
-        (fake_0019bba0, s03, OVERRIDE_0019BBA0, f_0019bba0__generated, 0x0019_bba0),
-        (fake_0019bbe0, s03, OVERRIDE_0019BBE0, f_0019bbe0__generated, 0x0019_bbe0),
-        (fake_0019bc90, s03, OVERRIDE_0019BC90, f_0019bc90__generated, 0x0019_bc90),
-        (fake_0019bd48, s03, OVERRIDE_0019BD48, f_0019bd48__generated, 0x0019_bd48),
-        (fake_0019be80, s03, OVERRIDE_0019BE80, f_0019be80__generated, 0x0019_be80),
-        (fake_0019bee8, s03, OVERRIDE_0019BEE8, f_0019bee8__generated, 0x0019_bee8),
-        (fake_0019bfe8, s03, OVERRIDE_0019BFE8, f_0019bfe8__generated, 0x0019_bfe8),
-        (fake_0019c7e8, s03, OVERRIDE_0019C7E8, f_0019c7e8__generated, 0x0019_c7e8),
-        (fake_0019da10, s03, OVERRIDE_0019DA10, f_0019da10__generated, 0x0019_da10),
-        (fake_0019dc20, s03, OVERRIDE_0019DC20, f_0019dc20__generated, 0x0019_dc20),
-        (fake_0019e238, s03, OVERRIDE_0019E238, f_0019e238__generated, 0x0019_e238),
-        (fake_0019e2b0, s03, OVERRIDE_0019E2B0, f_0019e2b0__generated, 0x0019_e2b0),
-        (fake_0019e538, s03, OVERRIDE_0019E538, f_0019e538__generated, 0x0019_e538),
-        (fake_0019f3e8, s03, OVERRIDE_0019F3E8, f_0019f3e8__generated, 0x0019_f3e8),
-        (fake_0019f548, s03, OVERRIDE_0019F548, f_0019f548__generated, 0x0019_f548),
-        (fake_0019fa78, s03, OVERRIDE_0019FA78, f_0019fa78__generated, 0x0019_fa78),
-        (fake_0019fbe0, s03, OVERRIDE_0019FBE0, f_0019fbe0__generated, 0x0019_fbe0),
-        (fake_001a0508, s03, OVERRIDE_001A0508, f_001a0508__generated, 0x001a_0508),
-        (fake_001a0548, s03, OVERRIDE_001A0548, f_001a0548__generated, 0x001a_0548),
-        (fake_001a1cd0, s03, OVERRIDE_001A1CD0, f_001a1cd0__generated, 0x001a_1cd0),
-        (fake_001cab10, s04, OVERRIDE_001CAB10, f_001cab10__generated, 0x001c_ab10),
-        (fake_001caba8, s04, OVERRIDE_001CABA8, f_001caba8__generated, 0x001c_aba8),
-        (fake_001ceea0, s04, OVERRIDE_001CEEA0, f_001ceea0__generated, 0x001c_eea0),
-        (fake_001cfdd0, s04, OVERRIDE_001CFDD0, f_001cfdd0__generated, 0x001c_fdd0),
-        (fake_001d25e8, s04, OVERRIDE_001D25E8, f_001d25e8__generated, 0x001d_25e8),
-        (fake_001d2638, s04, OVERRIDE_001D2638, f_001d2638__generated, 0x001d_2638),
-        (fake_001d5330, s04, OVERRIDE_001D5330, f_001d5330__generated, 0x001d_5330),
-        (fake_001d53b0, s04, OVERRIDE_001D53B0, f_001d53b0__generated, 0x001d_53b0),
-        (fake_001d5428, s04, OVERRIDE_001D5428, f_001d5428__generated, 0x001d_5428),
-        (fake_001d58b8, s04, OVERRIDE_001D58B8, f_001d58b8__generated, 0x001d_58b8),
-        (fake_001d8240, s04, OVERRIDE_001D8240, f_001d8240__generated, 0x001d_8240),
-        (fake_001d97e0, s04, OVERRIDE_001D97E0, f_001d97e0__generated, 0x001d_97e0),
-        (fake_001da4a8, s04, OVERRIDE_001DA4A8, f_001da4a8__generated, 0x001d_a4a8),
-        (fake_001fd190, s04, OVERRIDE_001FD190, f_001fd190__generated, 0x001f_d190),
-        (fake_001ff7b8, s05, OVERRIDE_001FF7B8, f_001ff7b8__generated, 0x001f_f7b8),
-        (fake_001ffd08, s05, OVERRIDE_001FFD08, f_001ffd08__generated, 0x001f_fd08),
-        (fake_0020a1a8, s05, OVERRIDE_0020A1A8, f_0020a1a8__generated, 0x0020_a1a8),
-        (fake_0020a380, s05, OVERRIDE_0020A380, f_0020a380__generated, 0x0020_a380),
-        (fake_0020e900, s05, OVERRIDE_0020E900, f_0020e900__generated, 0x0020_e900),
-        (fake_00227f80, s05, OVERRIDE_00227F80, f_00227f80__generated, 0x0022_7f80),
-        (fake_0023cae8, s06, OVERRIDE_0023CAE8, f_0023cae8__generated, 0x0023_cae8),
-        (fake_0023d570, s06, OVERRIDE_0023D570, f_0023d570__generated, 0x0023_d570),
-        (fake_00241710, s06, OVERRIDE_00241710, f_00241710__generated, 0x0024_1710),
-        (fake_002533c8, s06, OVERRIDE_002533C8, f_002533c8__generated, 0x0025_33c8),
-        (fake_00253418, s06, OVERRIDE_00253418, f_00253418__generated, 0x0025_3418),
-        (fake_002534a8, s06, OVERRIDE_002534A8, f_002534a8__generated, 0x0025_34a8),
-        (fake_00253860, s06, OVERRIDE_00253860, f_00253860__generated, 0x0025_3860),
-        (fake_00253890, s06, OVERRIDE_00253890, f_00253890__generated, 0x0025_3890),
-        (fake_00253938, s06, OVERRIDE_00253938, f_00253938__generated, 0x0025_3938),
-        (fake_002872a8, s07, OVERRIDE_002872A8, f_002872a8__generated, 0x0028_72a8),
-        (fake_0028b180, s07, OVERRIDE_0028B180, f_0028b180__generated, 0x0028_b180),
-        (fake_0028f140, s07, OVERRIDE_0028F140, f_0028f140__generated, 0x0028_f140),
-        (fake_00294f78, s08, OVERRIDE_00294F78, f_00294f78__generated, 0x0029_4f78),
-        (fake_002b3a70, s08, OVERRIDE_002B3A70, f_002b3a70__generated, 0x002b_3a70),
-        (fake_002b3a98, s08, OVERRIDE_002B3A98, f_002b3a98__generated, 0x002b_3a98),
-        (fake_002c2508, s08, OVERRIDE_002C2508, f_002c2508__generated, 0x002c_2508),
-        (fake_002c2540, s08, OVERRIDE_002C2540, f_002c2540__generated, 0x002c_2540),
-        (fake_002c26d0, s08, OVERRIDE_002C26D0, f_002c26d0__generated, 0x002c_26d0),
-        (fake_002c2718, s08, OVERRIDE_002C2718, f_002c2718__generated, 0x002c_2718),
-        (fake_002c27c0, s08, OVERRIDE_002C27C0, f_002c27c0__generated, 0x002c_27c0),
-        (fake_00311a50, s10, OVERRIDE_00311A50, f_00311a50__generated, 0x0031_1a50),
-        (fake_003128e8, s10, OVERRIDE_003128E8, f_003128e8__generated, 0x0031_28e8),
-        (fake_00317670, s10, OVERRIDE_00317670, f_00317670__generated, 0x0031_7670),
-        (fake_00317d70, s10, OVERRIDE_00317D70, f_00317d70__generated, 0x0031_7d70),
-        (fake_0031be50, s10, OVERRIDE_0031BE50, f_0031be50__generated, 0x0031_be50),
-        (fake_00397840, s13, OVERRIDE_00397840, f_00397840__generated, 0x0039_7840),
-        (fake_00397cc0, s13, OVERRIDE_00397CC0, f_00397cc0__generated, 0x0039_7cc0),
-        (fake_00398380, s13, OVERRIDE_00398380, f_00398380__generated, 0x0039_8380),
-        (fake_0039b760, s13, OVERRIDE_0039B760, f_0039b760__generated, 0x0039_b760),
-        (fake_0039b960, s13, OVERRIDE_0039B960, f_0039b960__generated, 0x0039_b960),
-        (fake_0039c870, s13, OVERRIDE_0039C870, f_0039c870__generated, 0x0039_c870),
-        (fake_0039d860, s13, OVERRIDE_0039D860, f_0039d860__generated, 0x0039_d860),
-        (fake_0039e2a0, s13, OVERRIDE_0039E2A0, f_0039e2a0__generated, 0x0039_e2a0),
-        (fake_0039e318, s13, OVERRIDE_0039E318, f_0039e318__generated, 0x0039_e318),
-        (fake_0039e390, s13, OVERRIDE_0039E390, f_0039e390__generated, 0x0039_e390),
-        (fake_0039e4a0, s13, OVERRIDE_0039E4A0, f_0039e4a0__generated, 0x0039_e4a0),
-        (fake_0039e4c0, s13, OVERRIDE_0039E4C0, f_0039e4c0__generated, 0x0039_e4c0),
-        (fake_0039e510, s13, OVERRIDE_0039E510, f_0039e510__generated, 0x0039_e510),
-        (fake_0039e6b8, s13, OVERRIDE_0039E6B8, f_0039e6b8__generated, 0x0039_e6b8),
-        (fake_0039e8b8, s13, OVERRIDE_0039E8B8, f_0039e8b8__generated, 0x0039_e8b8),
-        (fake_0039e948, s13, OVERRIDE_0039E948, f_0039e948__generated, 0x0039_e948),
-        (fake_0039f190, s13, OVERRIDE_0039F190, f_0039f190__generated, 0x0039_f190),
-        (fake_0039f290, s13, OVERRIDE_0039F290, f_0039f290__generated, 0x0039_f290),
-        (fake_0039f400, s13, OVERRIDE_0039F400, f_0039f400__generated, 0x0039_f400),
-        (fake_0039f718, s13, OVERRIDE_0039F718, f_0039f718__generated, 0x0039_f718),
-        (fake_003a0c28, s13, OVERRIDE_003A0C28, f_003a0c28__generated, 0x003a_0c28),
-        (fake_003a0c50, s13, OVERRIDE_003A0C50, f_003a0c50__generated, 0x003a_0c50),
-        (fake_003a0d00, s13, OVERRIDE_003A0D00, f_003a0d00__generated, 0x003a_0d00),
-        (fake_003a0e90, s13, OVERRIDE_003A0E90, f_003a0e90__generated, 0x003a_0e90),
-        (fake_003a1000, s13, OVERRIDE_003A1000, f_003a1000__generated, 0x003a_1000),
-        (fake_003b3d00, s13, OVERRIDE_003B3D00, f_003b3d00__generated, 0x003b_3d00),
-        (fake_003e6448, s14, OVERRIDE_003E6448, f_003e6448__generated, 0x003e_6448),
-        (fake_003e6574, s14, OVERRIDE_003E6574, f_003e6574__generated, 0x003e_6574),
-        (fake_00416210, s15, OVERRIDE_00416210, f_00416210__generated, 0x0041_6210),
-        (fake_004165a8, s15, OVERRIDE_004165A8, f_004165a8__generated, 0x0041_65a8),
-        (fake_004166f4, s15, OVERRIDE_004166F4, f_004166f4__generated, 0x0041_66f4),
-        (fake_00416ce0, s15, OVERRIDE_00416CE0, f_00416ce0__generated, 0x0041_6ce0),
-        (fake_00417828, s15, OVERRIDE_00417828, f_00417828__generated, 0x0041_7828),
-        (fake_00418ef8, s15, OVERRIDE_00418EF8, f_00418ef8__generated, 0x0041_8ef8),
-        (fake_0041acc0, s15, OVERRIDE_0041ACC0, f_0041acc0__generated, 0x0041_acc0),
+        (
+            fake_00144bf0,
+            s01,
+            OVERRIDE_00144BF0,
+            f_00144bf0__generated,
+            0x0014_4bf0
+        ),
+        (
+            fake_00146d98,
+            s01,
+            OVERRIDE_00146D98,
+            f_00146d98__generated,
+            0x0014_6d98
+        ),
+        (
+            fake_00146e98,
+            s01,
+            OVERRIDE_00146E98,
+            f_00146e98__generated,
+            0x0014_6e98
+        ),
+        (
+            fake_00146f88,
+            s01,
+            OVERRIDE_00146F88,
+            f_00146f88__generated,
+            0x0014_6f88
+        ),
+        (
+            fake_00147488,
+            s01,
+            OVERRIDE_00147488,
+            f_00147488__generated,
+            0x0014_7488
+        ),
+        (
+            fake_0014a080,
+            s01,
+            OVERRIDE_0014A080,
+            f_0014a080__generated,
+            0x0014_a080
+        ),
+        (
+            fake_0014a130,
+            s01,
+            OVERRIDE_0014A130,
+            f_0014a130__generated,
+            0x0014_a130
+        ),
+        (
+            fake_0014acb0,
+            s01,
+            OVERRIDE_0014ACB0,
+            f_0014acb0__generated,
+            0x0014_acb0
+        ),
+        (
+            fake_0014ad28,
+            s01,
+            OVERRIDE_0014AD28,
+            f_0014ad28__generated,
+            0x0014_ad28
+        ),
+        (
+            fake_0014aea8,
+            s01,
+            OVERRIDE_0014AEA8,
+            f_0014aea8__generated,
+            0x0014_aea8
+        ),
+        (
+            fake_0014afb0,
+            s01,
+            OVERRIDE_0014AFB0,
+            f_0014afb0__generated,
+            0x0014_afb0
+        ),
+        (
+            fake_0014b478,
+            s01,
+            OVERRIDE_0014B478,
+            f_0014b478__generated,
+            0x0014_b478
+        ),
+        (
+            fake_0014b560,
+            s01,
+            OVERRIDE_0014B560,
+            f_0014b560__generated,
+            0x0014_b560
+        ),
+        (
+            fake_0014b700,
+            s01,
+            OVERRIDE_0014B700,
+            f_0014b700__generated,
+            0x0014_b700
+        ),
+        (
+            fake_0014bdb8,
+            s01,
+            OVERRIDE_0014BDB8,
+            f_0014bdb8__generated,
+            0x0014_bdb8
+        ),
+        (
+            fake_0014d448,
+            s01,
+            OVERRIDE_0014D448,
+            f_0014d448__generated,
+            0x0014_d448
+        ),
+        (
+            fake_0014d7e8,
+            s01,
+            OVERRIDE_0014D7E8,
+            f_0014d7e8__generated,
+            0x0014_d7e8
+        ),
+        (
+            fake_0014dc80,
+            s01,
+            OVERRIDE_0014DC80,
+            f_0014dc80__generated,
+            0x0014_dc80
+        ),
+        (
+            fake_0014dd58,
+            s01,
+            OVERRIDE_0014DD58,
+            f_0014dd58__generated,
+            0x0014_dd58
+        ),
+        (
+            fake_0014ee58,
+            s01,
+            OVERRIDE_0014EE58,
+            f_0014ee58__generated,
+            0x0014_ee58
+        ),
+        (
+            fake_0014f600,
+            s01,
+            OVERRIDE_0014F600,
+            f_0014f600__generated,
+            0x0014_f600
+        ),
+        (
+            fake_00150928,
+            s01,
+            OVERRIDE_00150928,
+            f_00150928__generated,
+            0x0015_0928
+        ),
+        (
+            fake_00155130,
+            s01,
+            OVERRIDE_00155130,
+            f_00155130__generated,
+            0x0015_5130
+        ),
+        (
+            fake_001572d0,
+            s01,
+            OVERRIDE_001572D0,
+            f_001572d0__generated,
+            0x0015_72d0
+        ),
+        (
+            fake_00158e30,
+            s01,
+            OVERRIDE_00158E30,
+            f_00158e30__generated,
+            0x0015_8e30
+        ),
+        (
+            fake_00158f20,
+            s01,
+            OVERRIDE_00158F20,
+            f_00158f20__generated,
+            0x0015_8f20
+        ),
+        (
+            fake_0015a478,
+            s01,
+            OVERRIDE_0015A478,
+            f_0015a478__generated,
+            0x0015_a478
+        ),
+        (
+            fake_0015a5f0,
+            s01,
+            OVERRIDE_0015A5F0,
+            f_0015a5f0__generated,
+            0x0015_a5f0
+        ),
+        (
+            fake_0015a6f0,
+            s01,
+            OVERRIDE_0015A6F0,
+            f_0015a6f0__generated,
+            0x0015_a6f0
+        ),
+        (
+            fake_0015a750,
+            s01,
+            OVERRIDE_0015A750,
+            f_0015a750__generated,
+            0x0015_a750
+        ),
+        (
+            fake_0015a768,
+            s01,
+            OVERRIDE_0015A768,
+            f_0015a768__generated,
+            0x0015_a768
+        ),
+        (
+            fake_0015af40,
+            s01,
+            OVERRIDE_0015AF40,
+            f_0015af40__generated,
+            0x0015_af40
+        ),
+        (
+            fake_0015e050,
+            s01,
+            OVERRIDE_0015E050,
+            f_0015e050__generated,
+            0x0015_e050
+        ),
+        (
+            fake_00186518,
+            s02,
+            OVERRIDE_00186518,
+            f_00186518__generated,
+            0x0018_6518
+        ),
+        (
+            fake_0018c478,
+            s02,
+            OVERRIDE_0018C478,
+            f_0018c478__generated,
+            0x0018_c478
+        ),
+        (
+            fake_00198af0,
+            s03,
+            OVERRIDE_00198AF0,
+            f_00198af0__generated,
+            0x0019_8af0
+        ),
+        (
+            fake_0019a098,
+            s03,
+            OVERRIDE_0019A098,
+            f_0019a098__generated,
+            0x0019_a098
+        ),
+        (
+            fake_0019a238,
+            s03,
+            OVERRIDE_0019A238,
+            f_0019a238__generated,
+            0x0019_a238
+        ),
+        (
+            fake_0019a308,
+            s03,
+            OVERRIDE_0019A308,
+            f_0019a308__generated,
+            0x0019_a308
+        ),
+        (
+            fake_0019a3d0,
+            s03,
+            OVERRIDE_0019A3D0,
+            f_0019a3d0__generated,
+            0x0019_a3d0
+        ),
+        (
+            fake_0019a498,
+            s03,
+            OVERRIDE_0019A498,
+            f_0019a498__generated,
+            0x0019_a498
+        ),
+        (
+            fake_0019a4e8,
+            s03,
+            OVERRIDE_0019A4E8,
+            f_0019a4e8__generated,
+            0x0019_a4e8
+        ),
+        (
+            fake_0019a638,
+            s03,
+            OVERRIDE_0019A638,
+            f_0019a638__generated,
+            0x0019_a638
+        ),
+        (
+            fake_0019a798,
+            s03,
+            OVERRIDE_0019A798,
+            f_0019a798__generated,
+            0x0019_a798
+        ),
+        (
+            fake_0019a9b8,
+            s03,
+            OVERRIDE_0019A9B8,
+            f_0019a9b8__generated,
+            0x0019_a9b8
+        ),
+        (
+            fake_0019aa08,
+            s03,
+            OVERRIDE_0019AA08,
+            f_0019aa08__generated,
+            0x0019_aa08
+        ),
+        (
+            fake_0019ab78,
+            s03,
+            OVERRIDE_0019AB78,
+            f_0019ab78__generated,
+            0x0019_ab78
+        ),
+        (
+            fake_0019aca0,
+            s03,
+            OVERRIDE_0019ACA0,
+            f_0019aca0__generated,
+            0x0019_aca0
+        ),
+        (
+            fake_0019afd0,
+            s03,
+            OVERRIDE_0019AFD0,
+            f_0019afd0__generated,
+            0x0019_afd0
+        ),
+        (
+            fake_0019b098,
+            s03,
+            OVERRIDE_0019B098,
+            f_0019b098__generated,
+            0x0019_b098
+        ),
+        (
+            fake_0019b180,
+            s03,
+            OVERRIDE_0019B180,
+            f_0019b180__generated,
+            0x0019_b180
+        ),
+        (
+            fake_0019b458,
+            s03,
+            OVERRIDE_0019B458,
+            f_0019b458__generated,
+            0x0019_b458
+        ),
+        (
+            fake_0019b518,
+            s03,
+            OVERRIDE_0019B518,
+            f_0019b518__generated,
+            0x0019_b518
+        ),
+        (
+            fake_0019b598,
+            s03,
+            OVERRIDE_0019B598,
+            f_0019b598__generated,
+            0x0019_b598
+        ),
+        (
+            fake_0019b618,
+            s03,
+            OVERRIDE_0019B618,
+            f_0019b618__generated,
+            0x0019_b618
+        ),
+        (
+            fake_0019b7e0,
+            s03,
+            OVERRIDE_0019B7E0,
+            f_0019b7e0__generated,
+            0x0019_b7e0
+        ),
+        (
+            fake_0019ba60,
+            s03,
+            OVERRIDE_0019BA60,
+            f_0019ba60__generated,
+            0x0019_ba60
+        ),
+        (
+            fake_0019bba0,
+            s03,
+            OVERRIDE_0019BBA0,
+            f_0019bba0__generated,
+            0x0019_bba0
+        ),
+        (
+            fake_0019bbe0,
+            s03,
+            OVERRIDE_0019BBE0,
+            f_0019bbe0__generated,
+            0x0019_bbe0
+        ),
+        (
+            fake_0019bc90,
+            s03,
+            OVERRIDE_0019BC90,
+            f_0019bc90__generated,
+            0x0019_bc90
+        ),
+        (
+            fake_0019bd48,
+            s03,
+            OVERRIDE_0019BD48,
+            f_0019bd48__generated,
+            0x0019_bd48
+        ),
+        (
+            fake_0019be80,
+            s03,
+            OVERRIDE_0019BE80,
+            f_0019be80__generated,
+            0x0019_be80
+        ),
+        (
+            fake_0019bee8,
+            s03,
+            OVERRIDE_0019BEE8,
+            f_0019bee8__generated,
+            0x0019_bee8
+        ),
+        (
+            fake_0019bfe8,
+            s03,
+            OVERRIDE_0019BFE8,
+            f_0019bfe8__generated,
+            0x0019_bfe8
+        ),
+        (
+            fake_0019c7e8,
+            s03,
+            OVERRIDE_0019C7E8,
+            f_0019c7e8__generated,
+            0x0019_c7e8
+        ),
+        (
+            fake_0019da10,
+            s03,
+            OVERRIDE_0019DA10,
+            f_0019da10__generated,
+            0x0019_da10
+        ),
+        (
+            fake_0019dc20,
+            s03,
+            OVERRIDE_0019DC20,
+            f_0019dc20__generated,
+            0x0019_dc20
+        ),
+        (
+            fake_0019e238,
+            s03,
+            OVERRIDE_0019E238,
+            f_0019e238__generated,
+            0x0019_e238
+        ),
+        (
+            fake_0019e2b0,
+            s03,
+            OVERRIDE_0019E2B0,
+            f_0019e2b0__generated,
+            0x0019_e2b0
+        ),
+        (
+            fake_0019e538,
+            s03,
+            OVERRIDE_0019E538,
+            f_0019e538__generated,
+            0x0019_e538
+        ),
+        (
+            fake_0019f3e8,
+            s03,
+            OVERRIDE_0019F3E8,
+            f_0019f3e8__generated,
+            0x0019_f3e8
+        ),
+        (
+            fake_0019f548,
+            s03,
+            OVERRIDE_0019F548,
+            f_0019f548__generated,
+            0x0019_f548
+        ),
+        (
+            fake_0019fa78,
+            s03,
+            OVERRIDE_0019FA78,
+            f_0019fa78__generated,
+            0x0019_fa78
+        ),
+        (
+            fake_0019fbe0,
+            s03,
+            OVERRIDE_0019FBE0,
+            f_0019fbe0__generated,
+            0x0019_fbe0
+        ),
+        (
+            fake_001a0508,
+            s03,
+            OVERRIDE_001A0508,
+            f_001a0508__generated,
+            0x001a_0508
+        ),
+        (
+            fake_001a0548,
+            s03,
+            OVERRIDE_001A0548,
+            f_001a0548__generated,
+            0x001a_0548
+        ),
+        (
+            fake_001a1cd0,
+            s03,
+            OVERRIDE_001A1CD0,
+            f_001a1cd0__generated,
+            0x001a_1cd0
+        ),
+        (
+            fake_001cab10,
+            s04,
+            OVERRIDE_001CAB10,
+            f_001cab10__generated,
+            0x001c_ab10
+        ),
+        (
+            fake_001caba8,
+            s04,
+            OVERRIDE_001CABA8,
+            f_001caba8__generated,
+            0x001c_aba8
+        ),
+        (
+            fake_001ceea0,
+            s04,
+            OVERRIDE_001CEEA0,
+            f_001ceea0__generated,
+            0x001c_eea0
+        ),
+        (
+            fake_001cfdd0,
+            s04,
+            OVERRIDE_001CFDD0,
+            f_001cfdd0__generated,
+            0x001c_fdd0
+        ),
+        (
+            fake_001d25e8,
+            s04,
+            OVERRIDE_001D25E8,
+            f_001d25e8__generated,
+            0x001d_25e8
+        ),
+        (
+            fake_001d2638,
+            s04,
+            OVERRIDE_001D2638,
+            f_001d2638__generated,
+            0x001d_2638
+        ),
+        (
+            fake_001d5330,
+            s04,
+            OVERRIDE_001D5330,
+            f_001d5330__generated,
+            0x001d_5330
+        ),
+        (
+            fake_001d53b0,
+            s04,
+            OVERRIDE_001D53B0,
+            f_001d53b0__generated,
+            0x001d_53b0
+        ),
+        (
+            fake_001d5428,
+            s04,
+            OVERRIDE_001D5428,
+            f_001d5428__generated,
+            0x001d_5428
+        ),
+        (
+            fake_001d58b8,
+            s04,
+            OVERRIDE_001D58B8,
+            f_001d58b8__generated,
+            0x001d_58b8
+        ),
+        (
+            fake_001d8240,
+            s04,
+            OVERRIDE_001D8240,
+            f_001d8240__generated,
+            0x001d_8240
+        ),
+        (
+            fake_001d97e0,
+            s04,
+            OVERRIDE_001D97E0,
+            f_001d97e0__generated,
+            0x001d_97e0
+        ),
+        (
+            fake_001da4a8,
+            s04,
+            OVERRIDE_001DA4A8,
+            f_001da4a8__generated,
+            0x001d_a4a8
+        ),
+        (
+            fake_001fd190,
+            s04,
+            OVERRIDE_001FD190,
+            f_001fd190__generated,
+            0x001f_d190
+        ),
+        (
+            fake_001ff7b8,
+            s05,
+            OVERRIDE_001FF7B8,
+            f_001ff7b8__generated,
+            0x001f_f7b8
+        ),
+        (
+            fake_001ffd08,
+            s05,
+            OVERRIDE_001FFD08,
+            f_001ffd08__generated,
+            0x001f_fd08
+        ),
+        (
+            fake_0020a1a8,
+            s05,
+            OVERRIDE_0020A1A8,
+            f_0020a1a8__generated,
+            0x0020_a1a8
+        ),
+        (
+            fake_0020a380,
+            s05,
+            OVERRIDE_0020A380,
+            f_0020a380__generated,
+            0x0020_a380
+        ),
+        (
+            fake_0020e900,
+            s05,
+            OVERRIDE_0020E900,
+            f_0020e900__generated,
+            0x0020_e900
+        ),
+        (
+            fake_00227f80,
+            s05,
+            OVERRIDE_00227F80,
+            f_00227f80__generated,
+            0x0022_7f80
+        ),
+        (
+            fake_0023cae8,
+            s06,
+            OVERRIDE_0023CAE8,
+            f_0023cae8__generated,
+            0x0023_cae8
+        ),
+        (
+            fake_0023d570,
+            s06,
+            OVERRIDE_0023D570,
+            f_0023d570__generated,
+            0x0023_d570
+        ),
+        (
+            fake_00241710,
+            s06,
+            OVERRIDE_00241710,
+            f_00241710__generated,
+            0x0024_1710
+        ),
+        (
+            fake_002533c8,
+            s06,
+            OVERRIDE_002533C8,
+            f_002533c8__generated,
+            0x0025_33c8
+        ),
+        (
+            fake_00253418,
+            s06,
+            OVERRIDE_00253418,
+            f_00253418__generated,
+            0x0025_3418
+        ),
+        (
+            fake_002534a8,
+            s06,
+            OVERRIDE_002534A8,
+            f_002534a8__generated,
+            0x0025_34a8
+        ),
+        (
+            fake_00253860,
+            s06,
+            OVERRIDE_00253860,
+            f_00253860__generated,
+            0x0025_3860
+        ),
+        (
+            fake_00253890,
+            s06,
+            OVERRIDE_00253890,
+            f_00253890__generated,
+            0x0025_3890
+        ),
+        (
+            fake_00253938,
+            s06,
+            OVERRIDE_00253938,
+            f_00253938__generated,
+            0x0025_3938
+        ),
+        (
+            fake_002872a8,
+            s07,
+            OVERRIDE_002872A8,
+            f_002872a8__generated,
+            0x0028_72a8
+        ),
+        (
+            fake_0028b180,
+            s07,
+            OVERRIDE_0028B180,
+            f_0028b180__generated,
+            0x0028_b180
+        ),
+        (
+            fake_0028f140,
+            s07,
+            OVERRIDE_0028F140,
+            f_0028f140__generated,
+            0x0028_f140
+        ),
+        (
+            fake_00294f78,
+            s08,
+            OVERRIDE_00294F78,
+            f_00294f78__generated,
+            0x0029_4f78
+        ),
+        (
+            fake_002b3a70,
+            s08,
+            OVERRIDE_002B3A70,
+            f_002b3a70__generated,
+            0x002b_3a70
+        ),
+        (
+            fake_002b3a98,
+            s08,
+            OVERRIDE_002B3A98,
+            f_002b3a98__generated,
+            0x002b_3a98
+        ),
+        (
+            fake_002c2508,
+            s08,
+            OVERRIDE_002C2508,
+            f_002c2508__generated,
+            0x002c_2508
+        ),
+        (
+            fake_002c2540,
+            s08,
+            OVERRIDE_002C2540,
+            f_002c2540__generated,
+            0x002c_2540
+        ),
+        (
+            fake_002c26d0,
+            s08,
+            OVERRIDE_002C26D0,
+            f_002c26d0__generated,
+            0x002c_26d0
+        ),
+        (
+            fake_002c2718,
+            s08,
+            OVERRIDE_002C2718,
+            f_002c2718__generated,
+            0x002c_2718
+        ),
+        (
+            fake_002c27c0,
+            s08,
+            OVERRIDE_002C27C0,
+            f_002c27c0__generated,
+            0x002c_27c0
+        ),
+        (
+            fake_00311a50,
+            s10,
+            OVERRIDE_00311A50,
+            f_00311a50__generated,
+            0x0031_1a50
+        ),
+        (
+            fake_003128e8,
+            s10,
+            OVERRIDE_003128E8,
+            f_003128e8__generated,
+            0x0031_28e8
+        ),
+        (
+            fake_00317670,
+            s10,
+            OVERRIDE_00317670,
+            f_00317670__generated,
+            0x0031_7670
+        ),
+        (
+            fake_00317d70,
+            s10,
+            OVERRIDE_00317D70,
+            f_00317d70__generated,
+            0x0031_7d70
+        ),
+        (
+            fake_0031be50,
+            s10,
+            OVERRIDE_0031BE50,
+            f_0031be50__generated,
+            0x0031_be50
+        ),
+        (
+            fake_00397840,
+            s13,
+            OVERRIDE_00397840,
+            f_00397840__generated,
+            0x0039_7840
+        ),
+        (
+            fake_00397cc0,
+            s13,
+            OVERRIDE_00397CC0,
+            f_00397cc0__generated,
+            0x0039_7cc0
+        ),
+        (
+            fake_00398380,
+            s13,
+            OVERRIDE_00398380,
+            f_00398380__generated,
+            0x0039_8380
+        ),
+        (
+            fake_0039b760,
+            s13,
+            OVERRIDE_0039B760,
+            f_0039b760__generated,
+            0x0039_b760
+        ),
+        (
+            fake_0039b960,
+            s13,
+            OVERRIDE_0039B960,
+            f_0039b960__generated,
+            0x0039_b960
+        ),
+        (
+            fake_0039c870,
+            s13,
+            OVERRIDE_0039C870,
+            f_0039c870__generated,
+            0x0039_c870
+        ),
+        (
+            fake_0039d860,
+            s13,
+            OVERRIDE_0039D860,
+            f_0039d860__generated,
+            0x0039_d860
+        ),
+        (
+            fake_0039e2a0,
+            s13,
+            OVERRIDE_0039E2A0,
+            f_0039e2a0__generated,
+            0x0039_e2a0
+        ),
+        (
+            fake_0039e318,
+            s13,
+            OVERRIDE_0039E318,
+            f_0039e318__generated,
+            0x0039_e318
+        ),
+        (
+            fake_0039e390,
+            s13,
+            OVERRIDE_0039E390,
+            f_0039e390__generated,
+            0x0039_e390
+        ),
+        (
+            fake_0039e4a0,
+            s13,
+            OVERRIDE_0039E4A0,
+            f_0039e4a0__generated,
+            0x0039_e4a0
+        ),
+        (
+            fake_0039e4c0,
+            s13,
+            OVERRIDE_0039E4C0,
+            f_0039e4c0__generated,
+            0x0039_e4c0
+        ),
+        (
+            fake_0039e510,
+            s13,
+            OVERRIDE_0039E510,
+            f_0039e510__generated,
+            0x0039_e510
+        ),
+        (
+            fake_0039e6b8,
+            s13,
+            OVERRIDE_0039E6B8,
+            f_0039e6b8__generated,
+            0x0039_e6b8
+        ),
+        (
+            fake_0039e8b8,
+            s13,
+            OVERRIDE_0039E8B8,
+            f_0039e8b8__generated,
+            0x0039_e8b8
+        ),
+        (
+            fake_0039e948,
+            s13,
+            OVERRIDE_0039E948,
+            f_0039e948__generated,
+            0x0039_e948
+        ),
+        (
+            fake_0039f190,
+            s13,
+            OVERRIDE_0039F190,
+            f_0039f190__generated,
+            0x0039_f190
+        ),
+        (
+            fake_0039f290,
+            s13,
+            OVERRIDE_0039F290,
+            f_0039f290__generated,
+            0x0039_f290
+        ),
+        (
+            fake_0039f400,
+            s13,
+            OVERRIDE_0039F400,
+            f_0039f400__generated,
+            0x0039_f400
+        ),
+        (
+            fake_0039f718,
+            s13,
+            OVERRIDE_0039F718,
+            f_0039f718__generated,
+            0x0039_f718
+        ),
+        (
+            fake_003a0c28,
+            s13,
+            OVERRIDE_003A0C28,
+            f_003a0c28__generated,
+            0x003a_0c28
+        ),
+        (
+            fake_003a0c50,
+            s13,
+            OVERRIDE_003A0C50,
+            f_003a0c50__generated,
+            0x003a_0c50
+        ),
+        (
+            fake_003a0d00,
+            s13,
+            OVERRIDE_003A0D00,
+            f_003a0d00__generated,
+            0x003a_0d00
+        ),
+        (
+            fake_003a0e90,
+            s13,
+            OVERRIDE_003A0E90,
+            f_003a0e90__generated,
+            0x003a_0e90
+        ),
+        (
+            fake_003a1000,
+            s13,
+            OVERRIDE_003A1000,
+            f_003a1000__generated,
+            0x003a_1000
+        ),
+        (
+            fake_003b3d00,
+            s13,
+            OVERRIDE_003B3D00,
+            f_003b3d00__generated,
+            0x003b_3d00
+        ),
+        (
+            fake_003e6448,
+            s14,
+            OVERRIDE_003E6448,
+            f_003e6448__generated,
+            0x003e_6448
+        ),
+        (
+            fake_003e6574,
+            s14,
+            OVERRIDE_003E6574,
+            f_003e6574__generated,
+            0x003e_6574
+        ),
+        (
+            fake_00416210,
+            s15,
+            OVERRIDE_00416210,
+            f_00416210__generated,
+            0x0041_6210
+        ),
+        (
+            fake_004165a8,
+            s15,
+            OVERRIDE_004165A8,
+            f_004165a8__generated,
+            0x0041_65a8
+        ),
+        (
+            fake_004166f4,
+            s15,
+            OVERRIDE_004166F4,
+            f_004166f4__generated,
+            0x0041_66f4
+        ),
+        (
+            fake_00416ce0,
+            s15,
+            OVERRIDE_00416CE0,
+            f_00416ce0__generated,
+            0x0041_6ce0
+        ),
+        (
+            fake_00417828,
+            s15,
+            OVERRIDE_00417828,
+            f_00417828__generated,
+            0x0041_7828
+        ),
+        (
+            fake_00418ef8,
+            s15,
+            OVERRIDE_00418EF8,
+            f_00418ef8__generated,
+            0x0041_8ef8
+        ),
+        (
+            fake_0041acc0,
+            s15,
+            OVERRIDE_0041ACC0,
+            f_0041acc0__generated,
+            0x0041_acc0
+        ),
     );
 
     /// The floats the fake float getters answer with (PS2-valid: no NaN or infinity).
@@ -3273,7 +4793,13 @@ mod tests {
                     widget(answer as u32) as u64
                 }
             }
-            CREATE_SCREEN => answer = if (seed + n) % 5 == 0 { 0 } else { SCREEN_OBJ as u64 },
+            CREATE_SCREEN => {
+                answer = if (seed + n) % 5 == 0 {
+                    0
+                } else {
+                    SCREEN_OBJ as u64
+                }
+            }
             0x001a_0548 => answer = PREVIEW_OBJ as u64,
             0x0039_7840 => answer = SCREEN_OBJ as u64,
             // The card count bounds the InitButtons loop: negative, zero and small counts.
@@ -3341,7 +4867,10 @@ mod tests {
         c.bus.write32(GAME_GP.wrapping_sub(0x848), APP_OBJ);
         c.bus.write32(GAME_GP.wrapping_sub(0x854), OWNER_OBJ);
         c.bus.write32(OWNER_OBJ + 0x10d8, GVT);
-        c.bus.write32(APP_OBJ + 0x7c, [REAL_FE, REAL_FE, 0, REAL_FE][seed as usize % 4]);
+        c.bus.write32(
+            APP_OBJ + 0x7c,
+            [REAL_FE, REAL_FE, 0, REAL_FE][seed as usize % 4],
+        );
         c.bus.write32(ENGINE_OBJ, CUSTOM_OBJ);
         c.bus.write32(CUSTOM_OBJ + 4, GVT);
         c.bus.write32(THIS + VTABLE, GVT);
@@ -3461,7 +4990,8 @@ mod tests {
         options_hud_on_child_event_a,
         120,
         |c, seed, rng| {
-            c.g[A2][0] = [0x15, 0x16, 0x16, 0x16, 0x17, 0, 0x1_0000_0016, u64::MAX][seed as usize % 8];
+            c.g[A2][0] =
+                [0x15, 0x16, 0x16, 0x16, 0x17, 0, 0x1_0000_0016, u64::MAX][seed as usize % 8];
             let child = widget(seed / 3);
             c.g[A1][0] = wide(child, seed);
             let id = if seed % 3 != 0 {
@@ -3479,7 +5009,8 @@ mod tests {
         options_hud_on_widget_notify_a,
         24,
         |c, seed, _rng| {
-            c.g[A2][0] = [6, 9, 7, 0x1_0000_0006, 0x1_0000_0009, 0x100, u64::MAX, 0][seed as usize % 8];
+            c.g[A2][0] =
+                [6, 9, 7, 0x1_0000_0006, 0x1_0000_0009, 0x100, u64::MAX, 0][seed as usize % 8];
         }
     );
     boundary_test!(
@@ -3509,8 +5040,10 @@ mod tests {
         options_hud_refresh_selection_a,
         160,
         |c, seed, rng| {
-            c.bus
-                .write32(OPTIONS_WORD, (seed % 4) << 30 | rng.next_u32() & 0x3fff_ffff);
+            c.bus.write32(
+                OPTIONS_WORD,
+                (seed % 4) << 30 | rng.next_u32() & 0x3fff_ffff,
+            );
         }
     );
     boundary_test!(
@@ -3567,11 +5100,17 @@ mod tests {
         char_equip_dtor_a,
         160,
         |c, seed, _rng| {
-            for (n, field) in [ce::BOLT_FILE, ce::ICON_TEXTURE, ce::PREVIEW_TEXTURE, ce::OLD_PREVIEW_TEXTURE]
-                .into_iter()
-                .enumerate()
+            for (n, field) in [
+                ce::BOLT_FILE,
+                ce::ICON_TEXTURE,
+                ce::PREVIEW_TEXTURE,
+                ce::OLD_PREVIEW_TEXTURE,
+            ]
+            .into_iter()
+            .enumerate()
             {
-                c.bus.write32(THIS + field, signed_pick(seed / (1 + n as u32) + n as u32));
+                c.bus
+                    .write32(THIS + field, signed_pick(seed / (1 + n as u32) + n as u32));
             }
         }
     );
@@ -3582,10 +5121,16 @@ mod tests {
         char_equip_init_a,
         200,
         |c, seed, rng| {
-            c.bus.write32(PREVIEW_OBJ, [0, 5, 9, 10, u32::MAX, 3][seed as usize % 6]);
-            c.bus.write32(PREVIEW_OBJ + 0xcb8, [1, 1, 0, 9][(seed / 6) as usize % 4]);
-            c.bus.write32(PREVIEW_OBJ + 0xcb4, [1, 0, 3, 1][(seed / 24) as usize % 4]);
-            c.bus.write32(PREVIEW_OBJ + 0x0c, [widget(seed), 0][(seed / 7) as usize % 2]);
+            c.bus
+                .write32(PREVIEW_OBJ, [0, 5, 9, 10, u32::MAX, 3][seed as usize % 6]);
+            c.bus
+                .write32(PREVIEW_OBJ + 0xcb8, [1, 1, 0, 9][(seed / 6) as usize % 4]);
+            c.bus
+                .write32(PREVIEW_OBJ + 0xcb4, [1, 0, 3, 1][(seed / 24) as usize % 4]);
+            c.bus.write32(
+                PREVIEW_OBJ + 0x0c,
+                [widget(seed), 0][(seed / 7) as usize % 2],
+            );
             c.bus.write32(THIS + ce::USER_NUM, rng.next_u32());
         }
     );
@@ -3603,7 +5148,10 @@ mod tests {
         char_equip_on_activate_a,
         64,
         |c, seed, _rng| {
-            c.bus.write32(THIS + ce::EQUIP_MODE, [0, 1, 2, u32::MAX][seed as usize % 4]);
+            c.bus.write32(
+                THIS + ce::EQUIP_MODE,
+                [0, 1, 2, u32::MAX][seed as usize % 4],
+            );
         }
     );
     boundary_test!(
@@ -3623,8 +5171,10 @@ mod tests {
             c.g[A2][0] = [0x15, 0x16, 0x16, 0x16, 0x17, 0x1_0000_0015, 0, 0x16][seed as usize % 8];
             let child = widget(seed / 3);
             c.g[A1][0] = wide(child, seed);
-            c.bus.write32(child + 0x0c, [7, 7, 7, 2, 0][(seed / 8) as usize % 5]);
-            c.bus.write32(child + 0x6c, [0, 1, 0x1234][(seed / 40) as usize % 3]);
+            c.bus
+                .write32(child + 0x0c, [7, 7, 7, 2, 0][(seed / 8) as usize % 5]);
+            c.bus
+                .write32(child + 0x6c, [0, 1, 0x1234][(seed / 40) as usize % 3]);
             c.bus.write32(THIS + ce::FLAGS, rng.next_u32());
             c.bus.write32(THIS + 0x5c, widget(seed / 11));
         }
@@ -3636,11 +5186,18 @@ mod tests {
         char_equip_update_a,
         240,
         |c, seed, _rng| {
-            c.bus.write32(THIS + ce::BOLT_FILE_LOADED, [0, 0, 1][seed as usize % 3]);
-            c.bus.write32(THIS + ce::EQUIP_MODE, [1, 0, 2][(seed / 3) as usize % 3]);
-            c.bus.write32(THIS + ce::PREVIEW_TEXTURE_FILE, [u32::MAX, 0, 5][(seed / 9) as usize % 3]);
-            c.bus.write32(THIS + 0x95c, [u32::MAX, 0, 3][(seed / 27) as usize % 3]);
-            c.bus.write32(PREVIEW_OBJ + 0xcc8, [0, 1, 6][(seed / 81) as usize % 3]);
+            c.bus
+                .write32(THIS + ce::BOLT_FILE_LOADED, [0, 0, 1][seed as usize % 3]);
+            c.bus
+                .write32(THIS + ce::EQUIP_MODE, [1, 0, 2][(seed / 3) as usize % 3]);
+            c.bus.write32(
+                THIS + ce::PREVIEW_TEXTURE_FILE,
+                [u32::MAX, 0, 5][(seed / 9) as usize % 3],
+            );
+            c.bus
+                .write32(THIS + 0x95c, [u32::MAX, 0, 3][(seed / 27) as usize % 3]);
+            c.bus
+                .write32(PREVIEW_OBJ + 0xcc8, [0, 1, 6][(seed / 81) as usize % 3]);
         }
     );
     boundary_test!(
@@ -3651,12 +5208,28 @@ mod tests {
         320,
         |c, seed, _rng| {
             c.g[A1][0] = wide(INPUT_OBJ, seed);
-            c.bus.write32(THIS + ce::EQUIP_MODE, [0, 2, 0, 3][seed as usize % 4]);
-            c.bus.write32(THIS + ce::CAMERA_STATE, [1, 4, 1, 2, 0, 4][(seed / 4) as usize % 6]);
-            let floats = [0x43b3_0000u32, 0xc2c8_0000, 0x3f00_0000, 0x0000_0000, 0x43b4_0000, 0x3f80_0000, 0xbf80_0000, 0x4120_0000];
-            c.bus.write32(THIS + ce::CAMERA_YAW, floats[(seed / 24) as usize % 8]);
-            c.bus.write32(THIS + ce::BOARD_ROTATION, floats[(seed / 3) as usize % 8]);
-            c.bus.write32(THIS + ce::CAMERA_PITCH, floats[(seed / 5) as usize % 8]);
+            c.bus
+                .write32(THIS + ce::EQUIP_MODE, [0, 2, 0, 3][seed as usize % 4]);
+            c.bus.write32(
+                THIS + ce::CAMERA_STATE,
+                [1, 4, 1, 2, 0, 4][(seed / 4) as usize % 6],
+            );
+            let floats = [
+                0x43b3_0000u32,
+                0xc2c8_0000,
+                0x3f00_0000,
+                0x0000_0000,
+                0x43b4_0000,
+                0x3f80_0000,
+                0xbf80_0000,
+                0x4120_0000,
+            ];
+            c.bus
+                .write32(THIS + ce::CAMERA_YAW, floats[(seed / 24) as usize % 8]);
+            c.bus
+                .write32(THIS + ce::BOARD_ROTATION, floats[(seed / 3) as usize % 8]);
+            c.bus
+                .write32(THIS + ce::CAMERA_PITCH, floats[(seed / 5) as usize % 8]);
         }
     );
 
@@ -3665,27 +5238,71 @@ mod tests {
     // and top, the item flags (0x20, 4, none), the costs and the budget are drawn from small
     // ranges so each comparison goes both ways.
     fn list_fixture(c: &mut Cpu, seed: u32, rng: &mut difftest::Rng) {
-        c.bus.write32(THIS + ci::SELECTION, [widget(seed), widget(seed / 3), 0, widget(seed)][seed as usize % 4]);
+        c.bus.write32(
+            THIS + ci::SELECTION,
+            [widget(seed), widget(seed / 3), 0, widget(seed)][seed as usize % 4],
+        );
         let selection = c.bus.read32(THIS + ci::SELECTION);
-        c.bus.write8(selection + ci::SEL_ROW, [0u8, 1, 2, 5, 200, 0xff][(seed / 4) as usize % 6]);
-        c.bus.write32(selection + ci::SEL_TOP, [0, 1, 0, 2][(seed / 5) as usize % 4]);
-        c.bus.write32(THIS + ci::COUNT, [0, 1, 3, 6, 0x10, 0xff][(seed / 7) as usize % 6]);
-        c.bus.write32(THIS + ci::DEPTH, [0, 1, 2, u32::MAX, 3][(seed / 11) as usize % 5]);
-        c.bus.write32(THIS + ce::EQUIP_MODE, [1, 0, 2][(seed / 13) as usize % 3]);
-        c.bus.write32(THIS + ce::MONEY, [0, 5, 100, 100000, u32::MAX][(seed / 17) as usize % 5]);
-        c.bus.write32(THIS + ce::POINTS, [0, 1, 50, 3000][(seed / 19) as usize % 4]);
-        c.bus.write32(THIS + ce::CAN_SWITCH_MODE, [0, 1][(seed / 23) as usize % 2]);
+        c.bus.write8(
+            selection + ci::SEL_ROW,
+            [0u8, 1, 2, 5, 200, 0xff][(seed / 4) as usize % 6],
+        );
+        c.bus.write32(
+            selection + ci::SEL_TOP,
+            [0, 1, 0, 2][(seed / 5) as usize % 4],
+        );
+        c.bus.write32(
+            THIS + ci::COUNT,
+            [0, 1, 3, 6, 0x10, 0xff][(seed / 7) as usize % 6],
+        );
+        c.bus.write32(
+            THIS + ci::DEPTH,
+            [0, 1, 2, u32::MAX, 3][(seed / 11) as usize % 5],
+        );
+        c.bus
+            .write32(THIS + ce::EQUIP_MODE, [1, 0, 2][(seed / 13) as usize % 3]);
+        c.bus.write32(
+            THIS + ce::MONEY,
+            [0, 5, 100, 100000, u32::MAX][(seed / 17) as usize % 5],
+        );
+        c.bus.write32(
+            THIS + ce::POINTS,
+            [0, 1, 50, 3000][(seed / 19) as usize % 4],
+        );
+        c.bus
+            .write32(THIS + ce::CAN_SWITCH_MODE, [0, 1][(seed / 23) as usize % 2]);
         for slot in 0..8u32 {
             let item = widget(slot + seed / 29);
             c.bus.write32(THIS + ci::ITEMS + 4 * slot, item);
-            c.bus.write32(item + ci::ITEM_FLAGS, [0x20, 4, 0, 0x24, 5][((seed + slot) as usize) % 5]);
-            c.bus.write16(item + ci::ITEM_ID, [3, 0x11, 0xffff, 0][((seed + slot) / 5) as usize % 4]);
-            c.bus.write16(item + ci::ITEM_COST, [0, 1, 7, 0xffff, 5000][((seed + slot) / 3) as usize % 5]);
-            c.bus.write32(THIS + ce::ROW_POINTS + 4 * slot, [0, 10, 3000, u32::MAX][((seed + slot) / 2) as usize % 4]);
-            c.bus.write32(THIS + ce::CATEGORY_STACK + 4 * slot, [3, 4, 0x11, 0][((seed + slot) / 7) as usize % 4]);
+            c.bus.write32(
+                item + ci::ITEM_FLAGS,
+                [0x20, 4, 0, 0x24, 5][((seed + slot) as usize) % 5],
+            );
+            c.bus.write16(
+                item + ci::ITEM_ID,
+                [3, 0x11, 0xffff, 0][((seed + slot) / 5) as usize % 4],
+            );
+            c.bus.write16(
+                item + ci::ITEM_COST,
+                [0, 1, 7, 0xffff, 5000][((seed + slot) / 3) as usize % 5],
+            );
+            c.bus.write32(
+                THIS + ce::ROW_POINTS + 4 * slot,
+                [0, 10, 3000, u32::MAX][((seed + slot) / 2) as usize % 4],
+            );
+            c.bus.write32(
+                THIS + ce::CATEGORY_STACK + 4 * slot,
+                [3, 4, 0x11, 0][((seed + slot) / 7) as usize % 4],
+            );
         }
-        c.bus.write32(GAME_GP.wrapping_sub(0x1f10), [3, 4, 0x11][(seed / 31) as usize % 3]);
-        c.bus.write32(GAME_GP.wrapping_sub(0x1818), [0x100, 0xd40, 4000][(seed / 37) as usize % 3]);
+        c.bus.write32(
+            GAME_GP.wrapping_sub(0x1f10),
+            [3, 4, 0x11][(seed / 31) as usize % 3],
+        );
+        c.bus.write32(
+            GAME_GP.wrapping_sub(0x1818),
+            [0x100, 0xd40, 4000][(seed / 37) as usize % 3],
+        );
         let _ = rng;
     }
 
@@ -3696,10 +5313,29 @@ mod tests {
         char_equip_on_widget_action_a,
         480,
         |c, seed, rng| {
-            c.g[A2][0] = [5, 5, 5, 5, 6, 6, 1, 1, 0, 2, 7, 0x1_0000_0005, 0x1_0000_0006][seed as usize % 13];
-            c.g[A1][0] = if seed % 17 == 0 { 0 } else { wide(widget(seed / 2), seed) };
+            c.g[A2][0] = [
+                5,
+                5,
+                5,
+                5,
+                6,
+                6,
+                1,
+                1,
+                0,
+                2,
+                7,
+                0x1_0000_0005,
+                0x1_0000_0006,
+            ][seed as usize % 13];
+            c.g[A1][0] = if seed % 17 == 0 {
+                0
+            } else {
+                wide(widget(seed / 2), seed)
+            };
             let target = c.g[A1][0] as u32;
-            c.bus.write32(target + 0x18, [0, 1, 2, 5, 0xff][(seed / 3) as usize % 5]);
+            c.bus
+                .write32(target + 0x18, [0, 1, 2, 5, 0xff][(seed / 3) as usize % 5]);
             list_fixture(c, seed, rng);
         }
     );
@@ -3710,8 +5346,25 @@ mod tests {
         char_equip_on_widget_notify_a,
         480,
         |c, seed, rng| {
-            c.g[A2][0] = [0, 1, 2, 3, 4, 5, 6, 6, 6, 7, 8, 9, 10, 0x1_0000_0001, u64::MAX][seed as usize % 15];
-            c.g[A3][0] = [0, 1, 2, 5, 0x1_0000_0000, u64::MAX, 7, 0x10, 0xffff_ffff][(seed / 15) as usize % 9];
+            c.g[A2][0] = [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                6,
+                6,
+                7,
+                8,
+                9,
+                10,
+                0x1_0000_0001,
+                u64::MAX,
+            ][seed as usize % 15];
+            c.g[A3][0] = [0, 1, 2, 5, 0x1_0000_0000, u64::MAX, 7, 0x10, 0xffff_ffff]
+                [(seed / 15) as usize % 9];
             list_fixture(c, seed, rng);
         }
     );
@@ -3720,12 +5373,23 @@ mod tests {
     // 0x80, 0x88) are set or null by seed, the equip mode takes 0/1/2, the load flag and the
     // answers decide the poll paths.
     fn widgets_fixture(c: &mut Cpu, seed: u32) {
-        for (n, field) in [0x48u32, 0x50, 0x60, 0x6c, 0x80, 0x88].into_iter().enumerate() {
-            let value = if (seed >> n) % 4 == 0 { 0 } else { widget(seed + n as u32) };
+        for (n, field) in [0x48u32, 0x50, 0x60, 0x6c, 0x80, 0x88]
+            .into_iter()
+            .enumerate()
+        {
+            let value = if (seed >> n) % 4 == 0 {
+                0
+            } else {
+                widget(seed + n as u32)
+            };
             c.bus.write32(THIS + field, value);
         }
-        c.bus.write32(THIS + ce::EQUIP_MODE, [1, 0, 2][(seed / 3) as usize % 3]);
-        c.bus.write32(THIS + ce::BOLT_FILE_LOADED, [0, 0, 1][(seed / 5) as usize % 3]);
+        c.bus
+            .write32(THIS + ce::EQUIP_MODE, [1, 0, 2][(seed / 3) as usize % 3]);
+        c.bus.write32(
+            THIS + ce::BOLT_FILE_LOADED,
+            [0, 0, 1][(seed / 5) as usize % 3],
+        );
     }
 
     boundary_test!(
@@ -3768,11 +5432,24 @@ mod tests {
     // from the table.
     fn preview_fixture(c: &mut Cpu, seed: u32, rng: &mut difftest::Rng) {
         list_fixture(c, seed, rng);
-        c.bus.write32(THIS + ce::PREVIEW_TEXTURE_FILE, [u32::MAX, 0, 7, 0][seed as usize % 4]);
-        c.bus.write32(THIS + 0x95c, [u32::MAX, 0, 1, 2, 5][(seed / 4) as usize % 5]);
-        c.bus.write32(THIS + ce::BOLT_FILE_LOADED, [0, 1][(seed / 3) as usize % 2]);
-        c.bus.write32(THIS + ce::PREVIEW_TEXTURE, [u32::MAX, 3, 0][(seed / 7) as usize % 3]);
-        c.bus.write32(THIS + ce::OLD_PREVIEW_TEXTURE, [u32::MAX, 4][(seed / 9) as usize % 2]);
+        c.bus.write32(
+            THIS + ce::PREVIEW_TEXTURE_FILE,
+            [u32::MAX, 0, 7, 0][seed as usize % 4],
+        );
+        c.bus.write32(
+            THIS + 0x95c,
+            [u32::MAX, 0, 1, 2, 5][(seed / 4) as usize % 5],
+        );
+        c.bus
+            .write32(THIS + ce::BOLT_FILE_LOADED, [0, 1][(seed / 3) as usize % 2]);
+        c.bus.write32(
+            THIS + ce::PREVIEW_TEXTURE,
+            [u32::MAX, 3, 0][(seed / 7) as usize % 3],
+        );
+        c.bus.write32(
+            THIS + ce::OLD_PREVIEW_TEXTURE,
+            [u32::MAX, 4][(seed / 9) as usize % 2],
+        );
         let names: [&[u8]; 4] = [b"abc12.x\0", b"nodigits\0", b"\0", b"7\0"];
         for slot in 0..8u32 {
             let item = widget(slot + seed / 29);
@@ -3780,8 +5457,10 @@ mod tests {
             for (i, byte) in names[((seed + slot) % 4) as usize].iter().enumerate() {
                 c.bus.write8(name + i as u32, *byte);
             }
-            c.bus
-                .write32(item + 0x30, [name, 0, name, name][((seed + slot) / 4) as usize % 4]);
+            c.bus.write32(
+                item + 0x30,
+                [name, 0, name, name][((seed + slot) / 4) as usize % 4],
+            );
         }
         let package = widget(seed / 5);
         c.bus.write32(package + 0x14, 0x20);
@@ -3828,7 +5507,8 @@ mod tests {
         char_equip_refresh_item_info_a,
         64,
         |c, seed, _rng| {
-            c.bus.write32(THIS + ce::EQUIP_MODE, [1, 0, 2][seed as usize % 3]);
+            c.bus
+                .write32(THIS + ce::EQUIP_MODE, [1, 0, 2][seed as usize % 3]);
         }
     );
     boundary_test!(
@@ -3845,11 +5525,21 @@ mod tests {
     fn bars_fixture(c: &mut Cpu, seed: u32, rng: &mut difftest::Rng) {
         list_fixture(c, seed, rng);
         for (n, field) in [0x58u32, 0x64, 0x70, 0x74].into_iter().enumerate() {
-            let value = if (seed >> n) % 5 == 0 { 0 } else { widget(seed + n as u32) };
+            let value = if (seed >> n) % 5 == 0 {
+                0
+            } else {
+                widget(seed + n as u32)
+            };
             c.bus.write32(THIS + field, value);
         }
-        c.bus.write32(THIS + ce::POINTS, [0x5dc, 0, 0x800, 0xd40, 0x2000, u32::MAX][(seed / 3) as usize % 6]);
-        c.bus.write32(GAME_GP.wrapping_sub(0x1818), [0xd40, 0x5dc, 0x600, 0, u32::MAX][(seed / 5) as usize % 5]);
+        c.bus.write32(
+            THIS + ce::POINTS,
+            [0x5dc, 0, 0x800, 0xd40, 0x2000, u32::MAX][(seed / 3) as usize % 6],
+        );
+        c.bus.write32(
+            GAME_GP.wrapping_sub(0x1818),
+            [0xd40, 0x5dc, 0x600, 0, u32::MAX][(seed / 5) as usize % 5],
+        );
     }
 
     boundary_test!(
@@ -3952,12 +5642,16 @@ mod tests {
         240,
         |c, seed, rng| {
             list_fixture(c, seed, rng);
-            c.bus.write32(THIS + ci::COUNT, [0, 3, 6, u32::MAX][seed as usize % 4]);
+            c.bus
+                .write32(THIS + ci::COUNT, [0, 3, 6, u32::MAX][seed as usize % 4]);
             // The profile list the shop returns is a fake answer: a word pointer into the arena
             // with an index table of halfwords.
             c.bus.write32(ARENA + 0x288, ARENA + 0x400);
             for i in 0..16u32 {
-                c.bus.write16(ARENA + 0x400 + 2 * i, [0xffffu16, 0, 3, 1][(seed + i) as usize % 4]);
+                c.bus.write16(
+                    ARENA + 0x400 + 2 * i,
+                    [0xffffu16, 0, 3, 1][(seed + i) as usize % 4],
+                );
             }
         }
     );
@@ -3971,7 +5665,9 @@ mod tests {
             list_fixture(c, seed, rng);
             c.g[A1][0] = [0, 1, 0x1_0000_0000, 5, 0][seed as usize % 5];
             c.g[A2][0] = [0, 1, 1, 0x1_0000_0000][(seed / 5) as usize % 4];
-            for field in [0x8cu32, 0xa4, 0xa8, 0xac, 0x90, 0x94, 0x98, 0xb0, 0xb4, 0x9c, 0xa0, 0xb8] {
+            for field in [
+                0x8cu32, 0xa4, 0xa8, 0xac, 0x90, 0x94, 0x98, 0xb0, 0xb4, 0x9c, 0xa0, 0xb8,
+            ] {
                 c.bus.write32(THIS + field, widget(seed + field));
             }
         }
@@ -3985,13 +5681,21 @@ mod tests {
         |c, seed, rng| {
             list_fixture(c, seed, rng);
             for (n, field) in [0x6cu32, 0x84, 0x7c].into_iter().enumerate() {
-                let value = if (seed >> n) % 4 == 0 { 0 } else { widget(seed + 3 * n as u32) };
+                let value = if (seed >> n) % 4 == 0 {
+                    0
+                } else {
+                    widget(seed + 3 * n as u32)
+                };
                 c.bus.write32(THIS + field, value);
             }
-            c.bus.write32(THIS + ce::BOLT_FILE_LOADED, [0, 1][(seed / 3) as usize % 2]);
+            c.bus
+                .write32(THIS + ce::BOLT_FILE_LOADED, [0, 1][(seed / 3) as usize % 2]);
             for slot in 0..8u32 {
                 let item = widget(slot + seed / 29);
-                c.bus.write32(item + 0x30, [ARENA + 0x800, 0][((seed + slot) / 2) as usize % 2]);
+                c.bus.write32(
+                    item + 0x30,
+                    [ARENA + 0x800, 0][((seed + slot) / 2) as usize % 2],
+                );
             }
         }
     );
@@ -4025,11 +5729,19 @@ mod tests {
         |c, seed, rng| {
             list_fixture(c, seed, rng);
             for (n, field) in [0x88u32, 0x68].into_iter().enumerate() {
-                let value = if (seed >> n) % 4 == 0 { 0 } else { widget(seed + 3 * n as u32) };
+                let value = if (seed >> n) % 4 == 0 {
+                    0
+                } else {
+                    widget(seed + 3 * n as u32)
+                };
                 c.bus.write32(THIS + field, value);
             }
-            c.bus.write32(THIS + ce::PREVIEW_TEXTURE, [u32::MAX, 0, 9, 0x1000][(seed / 3) as usize % 4]);
-            c.bus.write32(THIS + ci::COUNT, [0, 3, 6, 9][(seed / 4) as usize % 4]);
+            c.bus.write32(
+                THIS + ce::PREVIEW_TEXTURE,
+                [u32::MAX, 0, 9, 0x1000][(seed / 3) as usize % 4],
+            );
+            c.bus
+                .write32(THIS + ci::COUNT, [0, 3, 6, 9][(seed / 4) as usize % 4]);
         }
     );
     boundary_test!(
@@ -4041,15 +5753,28 @@ mod tests {
         |c, seed, rng| {
             list_fixture(c, seed, rng);
             c.g[A1][0] = [0, 1, 2, 5, 0x1_0000_0003][seed as usize % 5];
-            c.bus.write32(THIS + ci::SELECTION, [widget(seed), 0, widget(seed + 1)][(seed / 5) as usize % 3]);
+            c.bus.write32(
+                THIS + ci::SELECTION,
+                [widget(seed), 0, widget(seed + 1)][(seed / 5) as usize % 3],
+            );
             for row in 0..6u32 {
-                for (n, base) in [ce::BOLT_NAME_WIDGETS, ce::BOLT_CHECK_WIDGETS].into_iter().enumerate() {
-                    let value = if (seed >> (n as u32 + row)) % 4 == 0 { 0 } else { widget(seed + row + 5 * n as u32) };
+                for (n, base) in [ce::BOLT_NAME_WIDGETS, ce::BOLT_CHECK_WIDGETS]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let value = if (seed >> (n as u32 + row)) % 4 == 0 {
+                        0
+                    } else {
+                        widget(seed + row + 5 * n as u32)
+                    };
                     c.bus.write32(THIS + base + 4 * row, value);
                 }
             }
             for field in [0xa90u32, 0xa94, 0xaa0] {
-                c.bus.write32(THIS + field, [0, 5, u32::MAX][((seed + field) / 3) as usize % 3]);
+                c.bus.write32(
+                    THIS + field,
+                    [0, 5, u32::MAX][((seed + field) / 3) as usize % 3],
+                );
             }
         }
     );
@@ -4060,12 +5785,19 @@ mod tests {
     // (negative, zero, small), the input slots answering zero or not, and unwinds at every call
     // from seed 12.
     fn video_fixture(c: &mut Cpu, seed: u32) {
-        c.bus.write32(THIS + vp::STREAM, [widget(seed), 0, widget(seed + 1)][seed as usize % 3]);
-        c.bus.write32(THIS + vp::INPUT_ENABLED, [1, 0, 7][(seed / 3) as usize % 3]);
-        c.bus.write32(THIS + vp::DRAWN, [0, 1][(seed / 9) as usize % 2]);
-        c.bus.write32(THIS + vp::SKIP, [0, 1, 0][(seed / 18) as usize % 3]);
+        c.bus.write32(
+            THIS + vp::STREAM,
+            [widget(seed), 0, widget(seed + 1)][seed as usize % 3],
+        );
+        c.bus
+            .write32(THIS + vp::INPUT_ENABLED, [1, 0, 7][(seed / 3) as usize % 3]);
+        c.bus
+            .write32(THIS + vp::DRAWN, [0, 1][(seed / 9) as usize % 2]);
+        c.bus
+            .write32(THIS + vp::SKIP, [0, 1, 0][(seed / 18) as usize % 3]);
         c.bus.write32(widget(seed), [0, 5][(seed / 5) as usize % 2]);
-        c.bus.write32(widget(seed + 1), [3, 0][(seed / 7) as usize % 2]);
+        c.bus
+            .write32(widget(seed + 1), [3, 0][(seed / 7) as usize % 2]);
     }
 
     boundary_test!(
@@ -4092,7 +5824,8 @@ mod tests {
         trading_cards_init_buttons_a,
         96,
         |c, seed, _rng| {
-            c.bus.write32(THIS + tc::COUNT, [0, 3, 200][seed as usize % 3]);
+            c.bus
+                .write32(THIS + tc::COUNT, [0, 3, 200][seed as usize % 3]);
         }
     );
     boundary_test!(
@@ -4182,10 +5915,16 @@ mod tests {
     fn pause_fixture(c: &mut Cpu, seed: u32) {
         let pending = [widget(seed), 0, widget(seed + 1)][seed as usize % 3];
         c.bus.write32(GAME_GP.wrapping_sub(0x204), pending);
-        c.bus.write32(pending + ovs::PAUSE_TIMER, [0, 5, u32::MAX][(seed / 3) as usize % 3]);
-        c.bus.write32(THIS + ovs::RECORDS_OPENED, [0, 1][(seed / 9) as usize % 2]);
-        c.bus.write32(THIS + ovs::RECORDS_PAGE, [0, 1, 2][(seed / 5) as usize % 3]);
-        c.bus.write32(THIS + SCREEN, [SCREEN_OBJ, 0][(seed / 11) as usize % 2]);
+        c.bus.write32(
+            pending + ovs::PAUSE_TIMER,
+            [0, 5, u32::MAX][(seed / 3) as usize % 3],
+        );
+        c.bus
+            .write32(THIS + ovs::RECORDS_OPENED, [0, 1][(seed / 9) as usize % 2]);
+        c.bus
+            .write32(THIS + ovs::RECORDS_PAGE, [0, 1, 2][(seed / 5) as usize % 3]);
+        c.bus
+            .write32(THIS + SCREEN, [SCREEN_OBJ, 0][(seed / 11) as usize % 2]);
     }
 
     boundary_test!(
@@ -4196,7 +5935,6 @@ mod tests {
         48,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4207,7 +5945,6 @@ mod tests {
         48,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4218,7 +5955,6 @@ mod tests {
         96,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4229,7 +5965,6 @@ mod tests {
         32,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4240,7 +5975,6 @@ mod tests {
         24,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4251,7 +5985,6 @@ mod tests {
         48,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4295,7 +6028,6 @@ mod tests {
         48,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4318,7 +6050,6 @@ mod tests {
         24,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4329,7 +6060,6 @@ mod tests {
         48,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4340,7 +6070,6 @@ mod tests {
         24,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4351,7 +6080,6 @@ mod tests {
         32,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4362,7 +6090,6 @@ mod tests {
         24,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4373,7 +6100,6 @@ mod tests {
         48,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            
         }
     );
     boundary_test!(
@@ -4384,7 +6110,8 @@ mod tests {
         200,
         |c, seed, _rng| {
             pause_fixture(c, seed);
-            c.bus.write32(THIS + 0x9c, [0, 3, u32::MAX][(seed / 3) as usize % 3]);
+            c.bus
+                .write32(THIS + 0x9c, [0, 3, u32::MAX][(seed / 3) as usize % 3]);
             // The list widget the fake FindObject returns is a fixture widget: its row byte
             // and flags come from the biased contents.
         }

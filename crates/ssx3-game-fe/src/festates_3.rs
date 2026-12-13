@@ -5189,7 +5189,88 @@ pub use widgetaction::widget_action_a;
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0020_0700, init_a, "EventSelect_Init"),
+    (
+        0x0020_09d0,
+        on_widget_created_a,
+        "EventSelect_OnWidgetCreated",
+    ),
+    (0x0020_0a70, transition_in_a, "EventSelect_TransitionIn"),
+    (0x0020_0ac0, on_activate_a, "EventSelect_OnActivate"),
+    (0x0020_0af0, shutdown_a, "EventSelect_Shutdown"),
+    (
+        0x0020_0b50,
+        is_event_completed_a,
+        "EventSelect_IsEventCompleted",
+    ),
+    (
+        0x0020_0d00,
+        is_event_unlocked_a,
+        "EventSelect_IsEventUnlocked",
+    ),
+    (
+        0x0020_0de8,
+        setup_peak_texts_a,
+        "EventSelect_SetupPeakTexts",
+    ),
+    (0x0020_1720, reset_flags_a, "EventSelect_ResetFlags"),
+    (0x0020_1750, init_peak_locks_a, "EventSelect_InitPeakLocks"),
+    (0x0020_1868, hide_map_pic_a, "EventSelect_HideMapPic"),
+    (0x0020_18a8, widget_action_a, "EventSelect_OnWidgetAction"),
+    (
+        0x0020_2738,
+        on_widget_notify_a,
+        "EventSelect_OnWidgetNotify",
+    ),
+    (0x0020_2768, handle_input_a, "EventSelect_HandleInput"),
+    (0x0020_2770, post_input_a, "EventSelect_PostInput"),
+    (0x0020_2828, update_a, "EventSelect_Update"),
+    (
+        0x0020_2ad8,
+        update_mode_panels_a,
+        "EventSelect_UpdateModePanels",
+    ),
+    (0x0020_30a0, set_mode_a, "EventSelect_SetMode"),
+    (0x0020_3990, load_map_image_a, "EventSelect_LoadMapImage"),
+    (
+        0x0020_3a58,
+        update_confirm_popup_a,
+        "EventSelect_UpdateConfirmPopup",
+    ),
+    (0x0020_3cb8, set_map_tab_mode_a, "EventSelect_SetMapTabMode"),
+    (
+        0x0020_3d40,
+        refresh_peak_list_a,
+        "EventSelect_RefreshPeakList",
+    ),
+    (0x0020_4ff0, get_medal_text_a, "EventSelect_GetMedalText"),
+    (
+        0x0020_5098,
+        refresh_peak_goals_a,
+        "EventSelect_RefreshPeakGoals",
+    ),
+    (
+        0x0020_6690,
+        show_event_paths_a,
+        "EventSelect_ShowEventPaths",
+    ),
+    (
+        0x0020_7430,
+        refresh_event_list_a,
+        "EventSelect_RefreshEventList",
+    ),
+    (
+        0x0020_83d8,
+        set_highlight_color_a,
+        "EventSelect_SetHighlightColor",
+    ),
+    (
+        0x0020_8438,
+        set_unlocked_color_a,
+        "EventSelect_SetUnlockedColor",
+    ),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]
