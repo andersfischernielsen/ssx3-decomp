@@ -39,7 +39,7 @@ for unit in sorted({e["unit"] for e in entries}):
                 generic[key].add(row["decision"])
 # The fixture's miss hook sits on a REAL function (EventSelect_OnActivate), so a scanner verdict on its code
 # proves nothing about the real virtual targets: pairs on these targets always need a reviewer decision.
-FIXTURE_TARGETS = {"00200ac0"}
+FIXTURE_TARGETS = {"00200ac0", "0020a4e0"}
 accepted = {}
 acc_path = root / "docs/porting/native-accepted-decisions.tsv"
 if acc_path.exists():
@@ -65,7 +65,7 @@ for pair, cases in pair_cases.items():
         if not e:
             continue
         decision = decisions.get((callee, reg), {}).get(e["address"])
-        if decision not in ("NO-READ", "FIXED") and (callee, reg) in accepted and callee != "00200ac0" \
+        if decision not in ("NO-READ", "FIXED") and (callee, reg) in accepted and callee not in FIXTURE_TARGETS \
                 and int(callee, 16) >= 0x100000:
             decision = accepted[(callee, reg)]   # a global decision on a real callee
         if decision is None:

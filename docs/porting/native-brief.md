@@ -449,3 +449,27 @@ kernel services the function no longer uses, and anything uncertain.
 - **Dead-code cleanup is per build target.** After a prune: `cargo check --tests` and delete what it flags (repeat),
   then `cargo check --lib` and give what it still flags `#[cfg(test)]`. A single combined log cannot tell the two
   apart (cargo prints a warning shared by both targets once).
+- **A `macro_rules!` over tuples must accept rustfmt's trailing comma** inside each multi-line tuple: end the tuple
+  pattern with `$address:expr $(,)?`.
+- **Find a generated twin's module with grep, never from a neighbour's address**
+  (`grep -l "pub fn f_<addr>__generated" generated/ee/*/src/lib.rs`): twins and their `OVERRIDE_<ADDR>` statics are
+  spread over `ee::s01` ... `ee::s10`. Define every address constant once and check each `call(c, NAME, ...)` site.
+- **The fixture's `RESULT` word is the `v0` of old vs typed.** A function that leaves a stack pointer in `v0` compares
+  a marker (frame depth differs); fakes that answer a lent scratch pointer answer a marked value, never the raw
+  address. The first instructions of the old twin decide `v0` on early exits (`lw v0, N(s0)` before a null check).
+- **Folding StrHash natively means dropping both records**: `StrHash` 0x317670 and its inner `StrHashElf` 0x317618.
+  A callee the typed side folds into a shared core is dropped from the old call list with `boundary_mapped`, while its
+  RAM effect stays in the whole-RAM diff.
+- **Bound the loop counts a fixture feeds** (a generic fake answer can be huge; old loops compare signed 64-bit
+  counts and run past the 50,000,000-cycle budget).
+- **The `0x200ac0` stand-in is not the only one**: a fixture's virtual target can be any real function (`0x20a4e0`
+  in `festates_3`); `FIXTURE_TARGETS` in the batch tools lists them, and every pair on one needs a decision at the real
+  call site. The scanner verdict `no` on a stand-in says nothing.
+- **The cleanup tool asserts on warning kinds it cannot parse** (unused macro definition, unused type alias): delete
+  those by hand and rerun the `cargo check`. `cleanup_warnings.py --write` needs its own dry run first, and a deleted
+  constant can leave a dead `pub(crate) use` re-export or an emptied test macro behind: remove the macro and its call.
+- **Never run `cargo fmt --all` across an old stacked series**: it reformats dozens of files from earlier commits.
+  Format only the files of the current batch (or `git restore` the rest).
+- **Watch the disk**: the `ssx3-game` test build needs about 6 GB of codegen temporaries at its peak; at under 10 GB
+  free it fails with "No space left on device" (not a code error). Reclaim regenerable build outputs (stale test
+  executables, old hash directories), never gate data.

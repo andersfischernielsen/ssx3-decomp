@@ -22,7 +22,7 @@ entries = json.loads((out / "candidate-index.json").read_text())
 pair_cases = json.loads((out / "effective-pair-cases.json").read_text())
 scanned = {" ".join(l.split()[:2]): l.split()[2]
            for l in (out / "argreads.tsv").read_text().splitlines() if len(l.split()) == 3}
-FIXTURE_TARGETS = {"00200ac0"}   # the miss hook's stand-in target: a scanner `no` on its code is meaningless
+FIXTURE_TARGETS = {"00200ac0", "0020a4e0"}   # the miss hook's stand-in target: a scanner `no` on its code is meaningless
 bad_tests = {c for p, cs in pair_cases.items() if scanned[p] != "no" or p.split()[0] in FIXTURE_TARGETS for c in cs}
 forced = set(json.loads((out / "forced-holds.json").read_text())) if (out / "forced-holds.json").exists() else set()
 SCRATCH = re.compile(r"callee.written|private guest.stack|guest.stack scratch|out.word|with_buffer|with_stack", re.I)

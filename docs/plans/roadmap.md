@@ -233,6 +233,10 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    new modules; 1,591 cumulative FE-crate entries; 1,076 FE entries remain), deleting the 538 replaced bodies and 618
    dead helpers. Its 581 strict tests and the same runtime gates pass with the replay RAM again identical to the baseline;
    its 230 decided pairs are in `docs/porting/fe-popups-args.tsv` and 52 held entries are in `docs/porting/fe-held.tsv`.
+   The overlay/HUD/memory-card/event-select batch installs 463 of the 568 entries of eight old units (eight new modules; 613 FE
+   entries remain), deleting the 463 replaced bodies and 684 dead helpers. Its 476 strict tests and the same runtime gates pass;
+   the replay RAM was re-baselined (20 bytes: stack residue and cycle-derived timing values); its 286 decided pairs are in
+   `docs/porting/fe-states-args.tsv` and 105 held entries are in `docs/porting/fe-held.tsv`.
    Credits activation/render, UberTrick button-icon setup and FE module rendering remain
    old until their private vector/vertex initialization is established by bounded fixtures.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances

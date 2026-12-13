@@ -41,7 +41,7 @@ for r in csv.DictReader(ap.open(), delimiter="\t"):
     acc[(r["callee"].lower().zfill(8), r["register"].lower())] = r["proof"]
 for pair, cases in sorted(pair_cases.items()):
     callee, reg = pair.split()
-    if scanned[pair] == "no" and callee != "00200ac0":
+    if scanned[pair] == "no" and callee not in ("00200ac0", "0020a4e0"):
         continue
     for case in cases:
         e = by_test.get(case)
