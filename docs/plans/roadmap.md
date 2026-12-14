@@ -241,6 +241,11 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    FE-crate entries; 295 FE entries remain), deleting the 318 replaced bodies and 408 dead helpers. Its 322 strict tests and
    the same runtime gates pass; the replay RAM was re-baselined (259 bytes of guest-stack residue); its 355 decided pair rows
    are in `docs/porting/fe-misc-args.tsv` and 66 held entries are in `docs/porting/fe-held.tsv`.
+   The final FE wave installs 17 of the 53 remaining giant FE entries (22,408 of 90,964 MIPS bytes; nine new
+   modules; 2,389 cumulative FE-crate entries; 278 FE entries remain), holding 36 entries (18 left legacy, 18 passing
+   candidates on rule-4 stack-scratch or receiver/locale provenance), deleting 17 replaced bodies and 42 dead helpers.
+   Its 35 strict tests and the same runtime gates pass; the replay RAM was re-baselined (45 bytes of guest-stack
+   residue); its 94 decided pair rows are in `docs/porting/fe-final-args.tsv`.
    Credits activation/render, UberTrick button-icon setup and FE module rendering remain
    old until their private vector/vertex initialization is established by bounded fixtures.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances

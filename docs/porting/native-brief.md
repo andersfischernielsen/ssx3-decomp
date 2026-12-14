@@ -484,3 +484,16 @@ kernel services the function no longer uses, and anything uncertain.
 - **Check `provenance-before.json` against the live baseline.** A cluster's provenance file can carry the baseline hash
   from when it was prepared, before the previous stacked step re-baselined; compare it with `target/gate/base/ds1.bin`
   and the previous `baseline-installed.json` before running `install_baseline.py`.
+- **Rule 4 is about who owns the scratch, not who reads it.** A `with_stack` buffer the typed code fills and lends to
+  one call (vertices, a colour vec, a one-character string) is an accepted bridge. Scratch that a legacy callee writes
+  and that is later read back by typed code or passed on to another callee across calls (HUD getter out-vectors,
+  sprintf/StrFromAscii wide buffers consumed by setters) is held legacy with the exact frontier, even if the typed body
+  only passes the pointer on. `close_clean.py` now flags any `scratch`/`out.vector` frontier; never let a generic close
+  pass silently close such an OPEN prototype.
+- **Rerunning test phases needs clean artifact folders.** `fe-repair-tests` numbers its per-case audit files from
+  `0000` in its own folder, and keeps previous rows for unaffected tests by path; if you move or reuse that folder, an
+  old row can point at another test's audit and invent audit pairs. Move `effective-results.json`,
+  `effective-pair-cases.json`, `effective-args.tsv`, `tested-source-hashes.json` and the phase `*-cases` folder aside
+  together, then run a fresh `fe-tests` on the final installed/pruned state before the fresh repair round.
+- **Grouped imports are a manual cleanup case.** `cleanup_warnings.py` handles singular `unused import:` lines; a
+  grouped `unused imports: \`A\`, \`B\`, and \`C\`` warning needs the line deleted by hand before a dry run can plan.
