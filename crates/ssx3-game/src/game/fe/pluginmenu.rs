@@ -457,15 +457,19 @@ fn in_game(c: &mut Cpu) -> bool {
 
 /// Take the plugin peak rows off the peak list, the way the game takes its
 /// Mountain row off in the front end: static (the menu steps over it) and
-/// invisible.
+/// invisible. Their goal and event panels stay hidden in every mode: the
+/// screen's data shows them otherwise, over the game's own rows.
 fn hide_peak_rows(c: &mut Cpu, this: u32, back: u32) -> Flow {
     for p in &plan().peaks {
         let obj = find_object(c, this, &names::peak(p.index), back)?;
-        if obj == 0 {
-            continue;
+        if obj != 0 {
+            vcall(c, obj, 0x40, 1, back)?;
+            vcall(c, obj, 0x48, 0, back)?;
         }
-        vcall(c, obj, 0x40, 1, back)?;
-        vcall(c, obj, 0x48, 0, back)?;
+        set_named_visible(c, this, &names::goals(p.index), false, back)?;
+        for t in p.tabs() {
+            set_named_visible(c, this, &names::locs(p.index, t), false, back)?;
+        }
     }
     Ok(())
 }
