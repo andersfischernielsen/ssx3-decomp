@@ -237,6 +237,10 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    entries remain), deleting the 463 replaced bodies and 684 dead helpers. Its 476 strict tests and the same runtime gates pass;
    the replay RAM was re-baselined (20 bytes: stack residue and cycle-derived timing values); its 286 decided pairs are in
    `docs/porting/fe-states-args.tsv` and 105 held entries are in `docs/porting/fe-held.tsv`.
+   The remaining-small-states batch installs 318 of the 384 entries of 26 old FE units (eight new modules; 2,372 cumulative
+   FE-crate entries; 295 FE entries remain), deleting the 318 replaced bodies and 408 dead helpers. Its 322 strict tests and
+   the same runtime gates pass; the replay RAM was re-baselined (259 bytes of guest-stack residue); its 355 decided pair rows
+   are in `docs/porting/fe-misc-args.tsv` and 66 held entries are in `docs/porting/fe-held.tsv`.
    Credits activation/render, UberTrick button-icon setup and FE module rendering remain
    old until their private vector/vertex initialization is established by bounded fixtures.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances

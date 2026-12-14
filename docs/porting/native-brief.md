@@ -473,3 +473,14 @@ kernel services the function no longer uses, and anything uncertain.
 - **Watch the disk**: the `ssx3-game` test build needs about 6 GB of codegen temporaries at its peak; at under 10 GB
   free it fails with "No space left on device" (not a code error). Reclaim regenerable build outputs (stale test
   executables, old hash directories), never gate data.
+- **Dead-code cleanup has second-order casualties.** Removing a dead function can leave the top-level `use` that only
+  it used, or a `pub(crate) use` re-export in another test module; after the first `cleanup_warnings.py --write` the
+  `cargo check --tests` may fail with unresolved imports — delete those stale imports and rerun. When consecutive
+  imports sit under one `#[cfg(test)]`, removing the first can leave the attribute over the next live import; delete
+  the stray attribute before the `--lib` check.
+- **An installed typed owner is a named assumption.** A stale-lane proof that depends on a callee being the installed
+  native owner (instead of its old body) is valid only while that owner stays installed; record it with that condition
+  in `docs/porting/native-accepted-decisions.tsv`, as with the SND callback registry and WScriptMan owners in n18.
+- **Check `provenance-before.json` against the live baseline.** A cluster's provenance file can carry the baseline hash
+  from when it was prepared, before the previous stacked step re-baselined; compare it with `target/gate/base/ds1.bin`
+  and the previous `baseline-installed.json` before running `install_baseline.py`.
