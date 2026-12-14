@@ -649,6 +649,15 @@ pub mod gpu {
     }
 
     impl Strips {
+        /// Empty, with room for `packets` packets of `strips` strips and
+        /// `verts` vertices in all.
+        pub fn with_capacity(packets: usize, strips: usize, verts: usize) -> Self {
+            Self {
+                verts: Vec::with_capacity(verts),
+                packets: Vec::with_capacity(packets),
+                lens: Vec::with_capacity(strips),
+            }
+        }
         pub fn packet(&mut self, slot: u16) {
             let n = self.lens.len();
             self.packets.push((slot, n, n));
@@ -656,6 +665,13 @@ pub mod gpu {
         pub fn strip(&mut self, s: &[Vertex]) {
             self.verts.extend_from_slice(s);
             self.lens.push(s.len() as u32);
+            self.packets.last_mut().expect("packet first").2 += 1;
+        }
+        /// [`Self::strip`] of the vertices `s` gives.
+        pub fn strip_from(&mut self, s: impl Iterator<Item = Vertex>) {
+            let first = self.verts.len();
+            self.verts.extend(s);
+            self.lens.push((self.verts.len() - first) as u32);
             self.packets.last_mut().expect("packet first").2 += 1;
         }
         /// The strips (first vertex, length) of packets `ps`.
@@ -675,26 +691,43 @@ pub mod gpu {
             self.strips(ps)
                 .flat_map(|(s, len)| (2..len).map(move |k| s + k))
         }
-        /// Runs of packets with the same tag (one call each).
-        fn runs(&self, m: &Mem) -> Vec<(V, std::ops::Range<usize>)> {
-            let mut out: Vec<(V, std::ops::Range<usize>)> = Vec::new();
-            for (p, &(slot, ..)) in self.packets.iter().enumerate() {
+        /// Runs of packets with the same tag (one call each): the run's
+        /// first tag and its packets.
+        fn runs<'a>(
+            &'a self,
+            m: &'a Mem,
+        ) -> impl Iterator<Item = (V, std::ops::Range<usize>)> + 'a {
+            let mut p = 0;
+            std::iter::from_fn(move || {
+                let &(slot, ..) = self.packets.get(p)?;
                 let t = m.ld(slot);
-                match out.last_mut() {
-                    Some((lt, r)) if lt[1..] == t[1..] => r.end = p + 1,
-                    _ => out.push((t, p..p + 1)),
+                let first = p;
+                p += 1;
+                while let Some(&(slot, ..)) = self.packets.get(p) {
+                    if m.ld(slot)[1..] != t[1..] {
+                        break;
+                    }
+                    p += 1;
                 }
-            }
-            out
+                Some((t, first..p))
+            })
+        }
+        /// The triangle list of the strips of packets `ps`
+        /// ([`Self::triangles`], sized first).
+        fn strip_indices(&self, ps: std::ops::Range<usize>) -> (Vec<u32>, u32) {
+            let n = self
+                .strips(ps.clone())
+                .map(|(_, len)| (len as usize).saturating_sub(2))
+                .sum();
+            let mut tris = Vec::with_capacity(n);
+            tris.extend(self.triangles(ps));
+            (tris, crate::gpu::tri_mode(3, 2))
         }
     }
 
-    /// Triangle lists: index `i << 2 | corner` per strip triangle,
-    /// `i << 5 | k` (k < 3 · FAN_TRIS) per fan of a clipped one.
-    fn strip_indices(tris: impl Iterator<Item = u32>) -> (Vec<u32>, u32) {
-        (tris.collect(), crate::gpu::tri_mode(3, 2))
-    }
-
+    /// Triangle lists: index `i << 2 | corner` per strip triangle
+    /// ([`Strips::strip_indices`]), `i << 5 | k` (k < 3 · FAN_TRIS) per fan
+    /// of a clipped one.
     fn fan_indices(tris: impl Iterator<Item = u32>) -> (Vec<u32>, u32) {
         (tris.collect(), crate::gpu::tri_mode(3 * FAN_TRIS, 5))
     }
@@ -964,7 +997,7 @@ pub mod gpu {
                     call(FANS, fan, fan_indices(crossing.into_iter()), out);
                 }
             }
-            call(STRIPS, t, strip_indices(s.triangles(ps)), out);
+            call(STRIPS, t, s.strip_indices(ps), out);
         }
         m.st(PACKET_A + 1, [MARK, mark_nv, n as u32, program]);
         m.st(PACKET_A + 2, colour);
@@ -1419,15 +1452,23 @@ pub mod gpu {
         let r = Raster::load(m);
         let (_, _, _, colour) = mark(m).expect("rewrite after a GPU draw");
         let nv = s.verts.len() as u32;
-        for (t, ps) in s.runs(m) {
-            // (Each call carries the UV2s; positions are the source's.)
-            let (indices, index_mode) = strip_indices(s.triangles(ps));
+        let mut data = Some(data);
+        let mut runs = s.runs(m).peekable();
+        while let Some((t, ps)) = runs.next() {
+            // (Each call carries the UV2s; positions are the source's. The
+            // last run takes the list itself.)
+            let data = match runs.peek() {
+                Some(_) => data.clone(),
+                None => data.take(),
+            }
+            .expect("taken by the last run");
+            let (indices, index_mode) = s.strip_indices(ps);
             out.push(GpuCall {
                 program: Program::Bezier,
                 pre: Vec::new(),
                 tag: tag(t),
                 uniforms: uniforms(&r, colour, [STRIPS, 1, nv, 1]),
-                data: data.clone(),
+                data,
                 indices,
                 index_mode,
                 alpha_max: 0.0,

@@ -726,7 +726,7 @@ fn a_player_pulse_rumble(c: &mut Cpu) {
 /// replay playing: set the event context of line 0x20a8 and, if it took, say it through the
 /// speech hook.
 pub fn ssx_audio_system_arcade_say20a8(c: &mut Cpu, this: u32, obj: u32, arg: u32) -> R<()> {
-    gcall(c, IS_ARCADE_SPEECH_ON, [])?;
+    gcall(c, IS_ARCADE_SPEECH_ON, [this])?;
     if c.g[V0][0] == 0 || obj == 0 {
         return Ok(());
     }
@@ -1025,7 +1025,8 @@ mod tests {
             (mask >> n.min(31)) & 1
         }
         fake_speech_on s08 OVERRIDE_0029F160 f_0029f160__generated |c| {
-            rec_words(c, &[16]);
+            let a0 = reg32(c, A0);
+            rec_words(c, &[16, a0]);
             ans(c, SL_SPEECH)
         }
         fake_find s07 OVERRIDE_00285D98 f_00285d98__generated |c| {

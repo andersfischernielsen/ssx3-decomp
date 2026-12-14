@@ -53,11 +53,10 @@ fn ad_block(writes: &[(u8, Option<u64>)]) -> Option<Event> {
     }))
 }
 
-/// `{0, 0, 0, UNPACK V4-32 n at addr}` (absolute) and its data.
-fn unpack(addr: u32, data: &[u128]) -> Vec<u128> {
-    let mut v = vec![((0x6c00_0000 | (data.len() as u32 & 0xff) << 16 | addr) as u128) << 96];
-    v.extend_from_slice(data);
-    v
+/// The qword `{0, 0, 0, UNPACK V4-32 n at addr}` (absolute) before `n`
+/// qwords of data.
+fn unpack_code(addr: u32, n: usize) -> u128 {
+    ((0x6c00_0000 | (n as u32 & 0xff) << 16 | addr) as u128) << 96
 }
 
 fn qw(m: &dyn Mem, a: u32) -> u128 {
@@ -92,6 +91,8 @@ struct Native<'a> {
     bound: [i32; 2],
     clut: i32,
     issues: Vec<String>,
+    /// [`Native::unpack`]'s list, kept between calls.
+    unpack: Vec<u128>,
 }
 
 impl Native<'_> {
@@ -104,6 +105,16 @@ impl Native<'_> {
     fn push(&mut self, owner: Owner, e: Event) {
         self.flush(owner);
         self.events.push((owner, e));
+    }
+
+    /// Feed the VIF an UNPACK of `data` at `addr` ([`unpack_code`]).
+    fn unpack(&mut self, addr: u32, data: &[u128]) {
+        let mut q = std::mem::take(&mut self.unpack);
+        q.clear();
+        q.push(unpack_code(addr, data.len()));
+        q.extend_from_slice(data);
+        self.vif.write(&q);
+        self.unpack = q;
     }
 
     /// The matrix record `i`'s qword at `off`.
@@ -146,12 +157,8 @@ impl Native<'_> {
             return;
         };
         let mi = d.matrix as i32;
-        let set_a = |n: &Self| -> Vec<u128> {
-            [0x80, 0x90, 0xa0, 0xb0, 0xc0, 0xd0]
-                .iter()
-                .map(|&o| n.rec(mi, o))
-                .collect()
-        };
+        let set_a =
+            |n: &Self| -> [u128; 6] { [0x80, 0x90, 0xa0, 0xb0, 0xc0, 0xd0].map(|o| n.rec(mi, o)) };
         if mode == 0 {
             // The program chain: STCYCL 4,4; STMASK 0; STMOD 0; BASE;
             // OFFSET; MPG (not modelled).
@@ -166,29 +173,31 @@ impl Native<'_> {
             r.tops = b;
             match ty {
                 4 => {
-                    self.vif.write(&unpack(0x13b, &[SPRITE]));
-                    self.vif.write(&unpack(0x29a, &[SPRITE]));
+                    self.unpack(0x13b, &[SPRITE]);
+                    self.unpack(0x29a, &[SPRITE]);
                 }
                 5 => {
-                    self.vif.write(&unpack(0x19, &[SPRITE]));
-                    self.vif.write(&unpack(0x209, &[SPRITE]));
+                    self.unpack(0x19, &[SPRITE]);
+                    self.unpack(0x209, &[SPRITE]);
                 }
                 _ => {}
             }
         }
         match (ty, mode) {
             (1, 0) => {
-                let q: Vec<u128> = (0..12).map(|i| qw(self.m, 0x0044_b080 + 16 * i)).collect();
+                let q: [u128; 12] =
+                    std::array::from_fn(|i| qw(self.m, 0x0044_b080 + 16 * i as u32));
                 self.vif.write(&q);
                 let a = set_a(self);
-                self.vif.write(&unpack(0, &a));
+                self.unpack(0, &a);
             }
             (1 | 2, 1) => {
                 let a = set_a(self);
-                self.vif.write(&unpack(0, &a));
+                self.unpack(0, &a);
             }
             (2, 0) => {
-                let mut d11 = set_a(self);
+                let mut d11 = Vec::with_capacity(11);
+                d11.extend(set_a(self));
                 d11.push(0x80 | 0x80 << 32 | 0x80 << 64 | 0x80 << 96);
                 d11.extend([
                     0x302e_4000_0000_8000 | 0x412 << 64,
@@ -196,9 +205,9 @@ impl Native<'_> {
                     0x302e_c000_0000_8000 | 0x412 << 64,
                     0x312e_c000_0000_8000 | 0x412 << 64,
                 ]);
-                self.vif.write(&unpack(0, &d11));
+                self.unpack(0, &d11);
                 let x = word(self.m, 0x004a_30f0 + 0x1158);
-                let mut blk: Vec<u128> = Vec::new();
+                let mut blk: Vec<u128> = Vec::with_capacity(2 * 0x12 + 6);
                 for p in [word(self.m, x + 0x1a0), word(self.m, x + 0x320)] {
                     blk.extend((0..0x12).map(|i| qw(self.m, p + 16 * i)));
                 }
@@ -215,40 +224,36 @@ impl Native<'_> {
                     k(0x20a, 0x21c),
                     r7 | r7 << 32 | r7 << 64 | r7 << 96,
                 ]);
-                self.vif.write(&unpack(0x200, &blk));
+                self.unpack(0x200, &blk);
             }
             (3, 0) => {
-                let mut a = set_a(self);
-                a.push(0x10c | 0x2c2 << 32);
-                self.vif.write(&unpack(0, &a));
-                let q: Vec<u128> = (0..7).map(|i| qw(self.m, 0x0044_b140 + 16 * i)).collect();
+                let a = set_a(self);
+                let a = [a[0], a[1], a[2], a[3], a[4], a[5], 0x10c | 0x2c2 << 32];
+                self.unpack(0, &a);
+                let q: [u128; 7] = std::array::from_fn(|i| qw(self.m, 0x0044_b140 + 16 * i as u32));
                 self.vif.write(&q);
             }
             (3, 1) => {
                 let a = set_a(self);
-                self.vif.write(&unpack(0, &a));
+                self.unpack(0, &a);
             }
             (4, 0) => {
-                let mut a: Vec<u128> = [0x80, 0x90, 0xa0, 0xb0]
-                    .iter()
-                    .map(|&o| self.rec(mi, o))
-                    .collect();
+                let mut a: Vec<u128> = Vec::with_capacity(7);
+                a.extend([0x80, 0x90, 0xa0, 0xb0].map(|o| self.rec(mi, o)));
                 a.push(z16(self.rec(mi, 0xc0)));
                 a.push(z16(self.rec(mi, 0xd0)));
                 let (x, y) = (self.rec(mi, 0x40) as u32, (self.rec(mi, 0x50) >> 32) as u32);
                 a.push(x as u128 | (y as u128) << 32);
-                self.vif.write(&unpack(0, &a));
+                self.unpack(0, &a);
             }
             (4, 1) => {
-                let mut a: Vec<u128> = [0x120, 0x130, 0x140, 0x150]
-                    .iter()
-                    .map(|&o| self.rec(mi, o))
-                    .collect();
+                let mut a: Vec<u128> = Vec::with_capacity(7);
+                a.extend([0x120, 0x130, 0x140, 0x150].map(|o| self.rec(mi, o)));
                 a.push(z16(self.rec(mi, 0x160)));
                 a.push(z16(self.rec(mi, 0x170)));
                 let (x, y) = (self.rec(mi, 0xe0) as u32, (self.rec(mi, 0xf0) >> 32) as u32);
                 a.push(x as u128 | (y as u128) << 32);
-                self.vif.write(&unpack(0, &a));
+                self.unpack(0, &a);
             }
             (5, 0 | 1) => {
                 let (x, y) = (self.rec(mi, 0xe0) as u32, (self.rec(mi, 0xf0) >> 32) as u32);
@@ -257,11 +262,11 @@ impl Native<'_> {
                     z16(self.rec(mi, 0x170)),
                     x as u128 | (y as u128) << 32,
                 ];
-                self.vif.write(&unpack(0, &a));
+                self.unpack(0, &a);
             }
             (6, 0 | 1) => {
                 let a = set_a(self);
-                self.vif.write(&unpack(0, &a));
+                self.unpack(0, &a);
                 // Env rows: C (0x4ffb80) times the world matrix rows.
                 let c: [crate::mat4::V; 4] =
                     std::array::from_fn(|i| v4(qw(self.m, 0x004f_fb80 + 16 * i as u32)));
@@ -274,7 +279,7 @@ impl Native<'_> {
                     let e = crate::mat4::madd(acc, c[3], [w[3]; 4]);
                     rows.push(q4(e));
                 }
-                self.vif.write(&unpack(0x392, &rows));
+                self.unpack(0x392, &rows);
                 if w3 != 0 {
                     self.call_w3(w3, cache);
                 }
@@ -319,7 +324,13 @@ impl Native<'_> {
                 _ => (id << 1 | 1) & 0x3fff,
             };
             let mips = word(self.m, info + 0x24) as i32;
-            let mut w: Vec<(u8, Option<u64>)> = Vec::new();
+            // (At most MIPTBP1, MIPTBP2, TEX1, TEX0.)
+            let mut w = [(0u8, None::<u64>); 4];
+            let mut writes = 0;
+            let mut push = |x: (u8, Option<u64>)| {
+                w[writes] = x;
+                writes += 1;
+            };
             if mips > 0 {
                 let t0 = tex0(self);
                 let bpp = word(self.m, info + 0x18) as i32;
@@ -341,7 +352,7 @@ impl Native<'_> {
                 let t3 = t2 + page(tw >> 2, th >> 2);
                 let mip1 =
                     word(self.m, info + 0x48) as u64 | (word(self.m, info + 0x4c) as u64) << 32;
-                w.push((
+                push((
                     0x34 + ctx as u8,
                     Some(
                         mip1 | t1 as i64 as u64
@@ -355,7 +366,7 @@ impl Native<'_> {
                     let t6 = t5 + page(tw >> 5, th >> 5);
                     let mip2 =
                         word(self.m, info + 0x50) as u64 | (word(self.m, info + 0x54) as u64) << 32;
-                    w.push((
+                    push((
                         0x36 + ctx as u8,
                         Some(
                             mip2 | t4 as i64 as u64
@@ -366,14 +377,14 @@ impl Native<'_> {
                 }
             }
             let tex1 = word(self.m, info + 0x40) as u64 | (word(self.m, info + 0x44) as u64) << 32;
-            w.push((0x14 + ctx as u8, Some(tex1)));
+            push((0x14 + ctx as u8, Some(tex1)));
             let mut c = 0u64;
             if cbp >= 0 {
                 self.clut = id;
                 c = cbp as u64;
             }
-            w.push((6 + ctx as u8, Some(tex0(self) | tbp as u64 | c << 37)));
-            if let Some(e) = ad_block(&w) {
+            push((6 + ctx as u8, Some(tex0(self) | tbp as u64 | c << 37)));
+            if let Some(e) = ad_block(&w[..writes]) {
                 self.push(owner, e);
             }
         }
@@ -552,7 +563,7 @@ pub(super) fn build(
     let num_views = word(m, g + gm::NUM_VIEWS).min(4);
     let vif_heads = [word(m, g + gm::QUEUED_VIF1), word(m, g + gm::QUEUED_VIF2)];
     let gif_heads = [word(m, g + gm::QUEUED_GIF1), word(m, g + gm::QUEUED_GIF2)];
-    let mut at = HashMap::default();
+    let mut at = HashMap::with_capacity_and_hasher(direct.len(), Default::default());
     let mut links = HashMap::default();
     let mut posts: [Vec<usize>; 3] = Default::default();
     for (k, r) in direct.iter().enumerate() {
@@ -583,6 +594,7 @@ pub(super) fn build(
         bound: [-1; 2],
         clut: -1,
         issues: Vec::new(),
+        unpack: Vec::new(),
     };
     let default = [0u32, 4, 8, 12, 16].map(|o| word(m, addr::DEFAULT_STATE + o));
     let mut e0 = Emitter {
@@ -614,7 +626,9 @@ pub(super) fn build(
         n.bound = [-1; 2];
         n.clut = -1;
     };
-    let draws = plan.draws;
+    // (The ranges are the draws in order, each once: taken, not copied.)
+    let n_draws = plan.draws.len();
+    let mut draws = plan.draws.into_iter().enumerate();
     if plan.num_sorted > 0 {
         default_block(&mut n, &mut passes, &mut cur);
         for k in 0..3 {
@@ -647,7 +661,8 @@ pub(super) fn build(
                 }
             }
             for i in plan.ranges[k].clone() {
-                let d = draws[i].clone();
+                let (at, d) = draws.next().expect("a draw per range entry");
+                assert_eq!(at, i, "the ranges follow one another");
                 if d.state_change {
                     n.material_setup(&d, cache);
                     n.flush(Owner::Prelude(i));
@@ -702,7 +717,6 @@ pub(super) fn build(
             screen: mat4(m, g + gm::VIEW_MATRICES + v * 0x40),
         })
         .collect();
-    let n_draws = draws.len();
     let path3 = std::mem::take(&mut n.path3);
     let path3_post = std::mem::take(&mut n.path3_post);
     Built {
