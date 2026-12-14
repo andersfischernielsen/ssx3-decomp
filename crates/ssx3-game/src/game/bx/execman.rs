@@ -86,10 +86,6 @@ pub fn ps2_exec_man_v01(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // InputBinding_EvalBool (0x320c48)
 
-
-
-
-
 /// `ExecManBase_v11` (0x0032_0950): straight-line leaf. Mechanical port of the generated body.
 pub fn exec_man_base_v11_00320950(c: &mut Cpu) {
     c.cycles += 2;

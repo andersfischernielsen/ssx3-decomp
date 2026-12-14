@@ -721,7 +721,6 @@ pub(crate) mod callee {
         f: ee::s14::UStr_vsprintf,
     };
 
-
     pub(crate) const EA_MUTEX_DESTROY: Callee = Callee {
         addr: 0x003e_56e0,
         f: ee::s14::EAMutex_Destroy,

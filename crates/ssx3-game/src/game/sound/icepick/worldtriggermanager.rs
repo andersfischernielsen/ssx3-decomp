@@ -355,7 +355,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::intersect::worldsphtree::callee::WORLD_SOUND_QUERY_TREE_NODE;
 
-
     /// `MCManager_GetInstance`.
     pub const MC_MANAGER_GET_INSTANCE: u32 = 0x0023_c808;
 
@@ -400,8 +399,6 @@ pub(crate) mod callee {
 
     /// `strcpy`.
     pub const STRLEN_AND_STRCPY: u32 = 0x0041_66f4;
-
-
 
     /// `PATH_SetTrackControlValue`.
     pub const PATH_SET_TRACK_CONTROL_VALUE: u32 = 0x003d_0d70;

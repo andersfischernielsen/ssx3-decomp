@@ -16,35 +16,13 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::ai::computer::lh_2 as lh;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 pub(crate) use crate::game::fe::fepopup::at as at_4;
 pub(crate) use crate::game::fe::fepopup::ld;
 pub(crate) use crate::game::fe::fepopup::lw_9 as lw_4;
 
 pub(crate) use crate::game::fe::fepopup::sw_4 as sw_3;
 
-
-
 pub(crate) use crate::game::fe::ovstatepause::p;
-
-
 
 pub(crate) use crate::game::wscript::wscriptman::gp;
 use crate::guest::Addr;
@@ -62,25 +40,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         oc817_debug_menu_start_multiplayer,
         "DebugMenu_StartMultiplayer",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x0017_fad0,
         debug_menu_module_shutdown,
@@ -92,47 +51,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         debug_menu_module_render,
         "DebugMenuModule_Render",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x0017_c5f8, debug_menu_render, "DebugMenu_Render"),
-    
-    
-    
     (
         0x0017_db18,
         lobby_menu_update_state,
@@ -144,38 +63,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "LobbyMenu_StartNetRace",
     ),
     (0x0017_e5c8, lobby_menu_render, "LobbyMenu_Render"),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x0017_fe34,
         feui_input_direction_tail_73,
@@ -191,10 +78,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         feui_input_direction_tail_75,
         "FEUIInput_IsDirection_tail75",
     ),
-    
-    
-    
-    
 ];
 
 // ---------------------------------------------------------------------------
@@ -202,52 +85,23 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-
-
     pub(crate) use crate::game::fe::fepopup::callee::C0017F500;
-
-
 
     pub(crate) use crate::game::wscript::wscriptman::callee::APP_MODULE_UPDATE_FADE;
 
     pub(crate) use crate::game::wscript::wscriptman::callee::DEBUG_MENU_MODULE_UPDATE_CURSOR_TRAIL;
 
-
     pub(crate) use crate::game::fe::feasyncfile::callee::EA_MEM_ALLOC_NAMED;
-
-
-
-
-
-
-
-
-
-
-
-
 }
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod addr {
-
-
-
-}
+pub(crate) mod addr {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod table {
-
-
-
-}
-
-
-
+pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Lobby menu.
-
 
 /// `void DebugMenuModule_v06(DebugMenuModule* self)` (0x17fb98): poll the
 /// debug menu's child module (when no world is up) and update the cursor
@@ -283,12 +137,8 @@ pub fn debug_menu_module_v06(c: &mut Cpu) {
     })
 }
 
-
-
 // ---------------------------------------------------------------------------
 // Front-end input (fe/feuiinput.cpp).
-
-
 
 // ---------------------------------------------------------------------------
 // Small helpers.
@@ -308,26 +158,11 @@ pub(crate) fn r32_2(c: &Cpu, r: usize) -> u32 {
 // ---------------------------------------------------------------------------
 // Menus.
 
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Lobby menu.
 
-
-
 // ---------------------------------------------------------------------------
 // Front-end menus and screens.
-
-
-
-
 
 /// `DebugMenuModule_Shutdown(this)` (0x17fad0): release the two debug
 /// objects, clear the world's two debug counters and the font handle, and
@@ -428,8 +263,6 @@ pub fn debug_menu_module_shutdown(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Lobby.
-
-
 
 /// `int func_0017FBF0(void* self)` (0x17fbf0): render one debug-menu frame.
 /// When the module render hook (render-settings slot 17) accepts, reset the
@@ -615,13 +448,7 @@ pub fn debug_menu_module_render(c: &mut Cpu) {
     return;
 }
 
-
 // --------------------------------------------------- FEUIInput_PollUsbKeyboard
-
-
-
-
-
 
 /// `void FEUIInput_dtor(FEUIInput *self, int flags)` (0x1dd530): resets the
 /// vtable (0x46dba8) at `+8`; with `flags & 1` deletes `self`
@@ -647,24 +474,6 @@ pub fn fe_ui_input_dtor(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// `sx((base as u32) + off)`: the 32-bit address arithmetic of the generated code.
 pub(crate) fn menu_sx_add(base: u64, off: u32) -> u64 {
     sx((base as u32).wrapping_add(off))
@@ -683,24 +492,6 @@ pub(crate) fn menu_page_dtor(c: &mut Cpu, a0: u64, a1: u64, ret: u32) -> Flow {
     c.g[A1][0] = a1;
     call_ptr(c, 0x002c_aa80, ret)
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `void DebugMenu_Render(cDebugMenuScreen *self)` (0x17c5f8): draws the debug
 /// front-end menu: the background image (unless the active image is negative),
@@ -1534,8 +1325,6 @@ pub fn debug_menu_render(c: &mut Cpu) {
     });
 }
 
-
-
 /// `DebugMenu_StartMultiplayer` (0x0017d0a8): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
 /// Any other `pc` (a resume after an unwound callee or event) runs the
@@ -1920,11 +1709,6 @@ fn oc817_debug_menu_start_multiplayer_resume(c: &mut Cpu) {
 pub(crate) fn oc818_lea(c: &mut Cpu, dst: usize, src: usize, off: u32) {
     c.g[dst][0] = sx(r32(c, src).wrapping_add(off));
 }
-
-
-
-
-
 
 /// Where `LobbyMenu_UpdateState` goes after a state's handler.
 #[derive(Clone, Copy)]
@@ -5736,42 +5520,6 @@ fn lobby_menu_render_resume(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// Shared tail of the three `FEUIInput_IsDirection` labels (0x17fe34,
 /// 0x17fe3c, 0x17fe44): each sets `a1` to its direction code and jumps to
 /// the common exit at 0x17fe68 (a tail call, so no return address is set).
@@ -5797,11 +5545,6 @@ pub fn feui_input_direction_tail_75(c: &mut Cpu) {
     feui_input_direction_tail(c, 0x75);
 }
 
-
-
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -5816,40 +5559,17 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
     pub(crate) use crate::game::fe::feasyncfile::tests::game_globals;
 
-
-
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_16 as SEEDS_4;
-
 
     pub(crate) use crate::game::fe::fepopup::tests::base_14 as base_10;
     pub(crate) use crate::game::fe::fepopup::tests::check_all_3 as check_all_2;
     pub(crate) use crate::game::fe::fepopup::tests::AUX as AUX_2;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::sound::bankmanager::tests::SEEDS;
 
@@ -5859,13 +5579,10 @@ pub(crate) mod tests {
 
     use ssx3_ee as ee;
 
-
     // -----------------------------------------------------------------------
     // 0x17fa60 DebugMenuModule_Enter.
 
-
     // ---------------------------------------------------------- lobby menu
-
 
     #[test]
     fn debug_menu_module_v06_matches() {
@@ -5895,12 +5612,8 @@ pub(crate) mod tests {
         );
     }
 
-
-
     // ------------------------------------------------------------------
     // Front-end input.
-
-
 
     /// The object most fixtures live at.
     pub(crate) const OBJ: u32 = DATA + 0x1000;
@@ -5943,20 +5656,11 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------- keyboard
 
-
     // ------------------------------------------------------- menus / audio
-
-
-
-
-
 
     // ------------------------------------------------------------ lobby menu
 
-
-
     // ---------------------------------------------------------- lobby login
-
 
     #[test]
     fn debug_menu_module_shutdown_matches() {
@@ -6001,9 +5705,6 @@ pub(crate) mod tests {
 
     // --------------------------------------------------------------- lobby
 
-
-
-
     pub(crate) const DBG: u32 = DATA + 0x1_0000;
 
     pub(crate) const DBG_MENU: u32 = DATA + 0x1_1000;
@@ -6031,7 +5732,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     use std::ptr::addr_of_mut;
 
@@ -6250,20 +5950,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     /// Gate: the fakes below only log when this word is set in the machine's RAM.
     pub(crate) const OC506_GATE: u32 = DATA + 0x0020_0000;
 
@@ -6385,17 +6071,6 @@ pub(crate) mod tests {
         c.bus.write32(OC506_VT + 0xc, FAKE);
         r
     }
-
-
-
-
-
-
-
-
-
-
-
 
     /// Control word of this module's gated fakes (they only act when the
     /// machine's RAM holds the magic here).
@@ -6607,8 +6282,6 @@ pub(crate) mod tests {
     );
 
     use crate::difftest::elf_image;
-
-
 
     /// Fixture objects, in DATA+0x200000 and up (clear of the fake log at
     /// DATA+0x100000 and of the pointers the fakes return).
@@ -6893,7 +6566,6 @@ pub(crate) mod tests {
         );
     }
 
-
     /// The lobby menu object (0x1c18 bytes).
     pub(crate) const OC818_OBJ: u32 = DATA + 0x40_0000;
 
@@ -6903,7 +6575,6 @@ pub(crate) mod tests {
     pub(crate) const OC818_WORLD: u32 = DATA + 0x42_0000;
 
     pub(crate) const OC818_LOBBY_MAN: u32 = DATA + 0x43_0000;
-
 
     pub(crate) const OC818_CHAN: u32 = DATA + 0x45_0000;
 
@@ -7195,9 +6866,6 @@ pub(crate) mod tests {
         }
     }
 
-
-
-
     pub(crate) const OC818_UPDATE_STATE_TABLE: [u32; 25] = [
         0x0017_db5c,
         0x0017_db84,
@@ -7456,12 +7124,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
     use crate::difftest::put_words;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::FAKE_ACTIVE;
@@ -7473,25 +7135,17 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::FAKE_MAGIC_U4;
 
-
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_19;
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_21;
 
-
     driven!(lobby_menu_dtor_generated, ee::s02::f_0017d3b0__generated);
-
-    
-
 
     driven!(
         lobby_menu_on_lobby_event_generated,
         ee::s02::f_0017d6f0__generated
     );
 
-
-
     // ---------------------------------------------------------- lobby login
-
 
     driven!(
         lobby_menu_update_state_generated,
@@ -7687,11 +7341,8 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::base_machine_ctrl;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_machine_unwind;
 
-
     pub(crate) use crate::game::fe::feasyncfile::tests::FAKE_CTRL;
     pub(crate) use crate::game::fe::feasyncfile::tests::FAKE_MAGIC3;
-
-
 
     pub(crate) const SEEDS_5: u32 = 200;
 
@@ -7794,8 +7445,6 @@ pub(crate) mod tests {
             &fixture,
         );
     }
-
-
 
     pub(crate) const SEEDS_8: u32 = 256;
 
@@ -8130,7 +7779,6 @@ pub(crate) mod tests {
 
     pub(crate) const FAKE_INBOX: u32 = FIX + 0x3400;
 
-
     pub(crate) fn base_machine_cleared(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
         let mut r = alloc_base_bx(c, seed, salt);
         be_library_bx(c);
@@ -8140,9 +7788,6 @@ pub(crate) mod tests {
         clear_words(c, FAKE_CTRL, 0x10);
         r
     }
-
-
-
 
     #[test]
     fn feui_input_direction_tail_73_matches() {
@@ -8179,8 +7824,4 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
 }

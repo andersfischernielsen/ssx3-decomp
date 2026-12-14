@@ -622,8 +622,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0015dc18,
     };
 
-
-
     /// `call_indirect` targets the generator left as table calls.
     pub const SND_BANK_MONITOR_MEM_SIZE: u32 = 0x003b_7b00;
 

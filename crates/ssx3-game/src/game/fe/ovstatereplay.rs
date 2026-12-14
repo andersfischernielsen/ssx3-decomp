@@ -1,7 +1,6 @@
 //! `src/fe/ovstatereplay.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-
 use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
@@ -10,15 +9,6 @@ use crate::call::sp;
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
-
-
-
-
-
-
-
-
-
 
 use crate::guest::Addr;
 use ssx3_ee as ee;
@@ -87,10 +77,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-
-
-}
+pub(crate) mod callee {}
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
 /// own direct-call set, so no readable alias is needed here).
@@ -101,7 +88,6 @@ pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Callees.
-
 
 // ---------------------------------------------------------------------------
 // cOVStateOverlay_Render
@@ -999,23 +985,9 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
-
-
-
-
     use ssx3_ee as ee;
 
     use crate::difftest::fakes;
-
-
-
 
     use crate::difftest::scramble;
     use crate::difftest::Rng;
@@ -1023,33 +995,16 @@ pub(crate) mod tests {
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
-
-
-
-
     /// Gate for the fakes below: they run only when the machine holds this
     /// word, so other tests reaching the same slots run the real bodies.
     pub(crate) const OC715_GATE: u32 = DATA + 0x200000;
 
     pub(crate) const OC715_MAGIC: u32 = 0x715c_0de5;
 
-
-
     use crate::difftest::elf_image;
     use crate::difftest::fakes::covered;
 
     use crate::difftest::fill;
-
-
-
-
-
-
-
-
-
-
-
 
     #[test]
     fn ov_screen_replay_menu_update_matches() {
@@ -1083,14 +1038,11 @@ pub(crate) mod tests {
 
     use crate::difftest::check_lohi;
 
-
     use crate::difftest::events::driven;
-
 
     use crate::difftest::RA as TEST_RA;
 
     use crate::game::be::belibrary::bolts_load_db;
-
 
     use crate::game::lib::libc::tests::dbl;
     use crate::game::lib::libc::tests::dbl_2;
@@ -1974,8 +1926,6 @@ pub(crate) mod tests {
 
     driven!(oc1526_ctor_gen_driven, ee::s04::f_001ceea0__generated);
 
-
-
     /// `0x001ff7a8`: from the start, from the return entry and from an
     /// address that is no entry (a jump out).
     #[test]
@@ -2176,7 +2126,6 @@ pub(crate) mod tests {
         }
     }
 
-
     #[test]
     fn bolts_load_db_matches() {
         oc1536_install();
@@ -2187,7 +2136,6 @@ pub(crate) mod tests {
             &|c, seed| oc1536_load_db_setup(c, seed),
         );
     }
-
 
     /// The gated fake of `InputBinding_EvalBool` (0x320c48): the resume arm of
     /// `0x17fe64` calls it, and the real one runs the bytecode VM. With the
@@ -2264,7 +2212,6 @@ pub(crate) mod tests {
 
     pub(crate) const GATE_SHOW: u32 = DATA + 0x20_1546;
 
-
     pub(crate) const GATE_MAGIC: u32 = 0x1542_c0de;
 
     /// `OVScreenRewardList_ShowPage` (0x1ffd08), gated.
@@ -2278,7 +2225,6 @@ pub(crate) mod tests {
         }
         fakes::fake_call(c, 0x001f_fd08);
     }
-
 
     #[test]
     fn lbl_001ff780_matches() {
@@ -2334,10 +2280,6 @@ pub(crate) mod tests {
 
     /// Gate words of the two gated fakes (unique fixture addresses).
     pub(crate) const OC1543_MAGIC: u32 = 0x1543_0001;
-
-
-
-
 
     /// The return address the fixtures put in `ra`.
     pub(crate) const RET: u32 = crate::difftest::RA;
@@ -2465,9 +2407,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
     /// The tail jump into the dispatcher at 0x3a38f8; A1 = 0 makes the callee
     /// (0x3a39e0) return at once, and the store lands inside DATA.
     #[test]
@@ -2562,7 +2501,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     /// `%g` tail: `_gcvt` writes the digits at `s0`, then the epilogue at
     /// 0x421f0c returns through the frame's saved `ra`.

@@ -70,7 +70,6 @@ pub(crate) mod callee {
         f: ee::s13::f_00398380,
     };
 
-
     /// `BENewPlayerInt_GetSlot` (0x147798; dispatches through its override slot).
     pub const BENEWPLAYER_GET_SLOT: Callee = Callee {
         addr: 0x0014_7798,

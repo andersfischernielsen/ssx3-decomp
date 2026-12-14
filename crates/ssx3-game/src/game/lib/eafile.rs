@@ -37,11 +37,6 @@ pub(crate) mod callee {
         f: ee::s14::EATimer_ServiceCallbacks,
     };
 
-
-
-
-
-
     pub(crate) const BIG_FILE_GET_TYPE: Callee = Callee {
         addr: 0x003e_2500,
         f: ee::s14::BigFile_GetType,
@@ -62,11 +57,6 @@ pub(crate) mod callee {
         addr: 0x003e_6574,
         f: ee::s14::EA_MemCopy,
     };
-
-
-
-
-
 
     pub(crate) const BIG_FILE_GET_FOOTER: Callee = Callee {
         addr: 0x003e_2610,
@@ -92,7 +82,6 @@ pub(crate) mod callee {
         addr: 0x003e_2df0,
         f: ee::s14::BigFile_GetEntryData,
     };
-
 }
 
 // ---------------------------------------------------------------------------
@@ -274,7 +263,6 @@ pub(crate) mod tests {
     /// Nonzero: the service-queue fake returns its argument instead of
     /// `EAF_RET_SVCQ`.
     pub(crate) const EAF_SVCQ_ECHO: u32 = DATA + 0x2_005c;
-
 
     /// The cells of the three allocators (request, file handle, stream
     /// request).

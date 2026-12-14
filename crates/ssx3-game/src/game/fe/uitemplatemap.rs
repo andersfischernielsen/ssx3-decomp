@@ -15,30 +15,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // ---------------------------------------------------------------------------
 // Callees (generated shard functions, reached through their override slots).
 
-pub(crate) mod callee {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
+pub(crate) mod callee {}
 
 /// Cross-shard calls the generator emitted as `call_indirect` (no alias).
-pub(crate) mod table {
-
-}
+pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Menus / race progress / crowd.
@@ -53,60 +33,10 @@ pub(crate) mod table {
 // EventSelect_OnWidgetAction (0x2018a8).
 
 /// Callees of `EventSelect_OnWidgetAction`.
-mod action {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
+mod action {}
 
 /// `gp`-relative globals of the event-select screen.
-mod es {
-
-
-
-
-
-
-
-
-
-
-}
-
-
-
-
-
-
+mod es {}
 
 // ----------------------------------------------------------- shared tails
 
@@ -118,74 +48,8 @@ mod es {
 
 // ---------------------------------------------------------- 7: map tab
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // EventSelect_RefreshPeakList (`cUITemplate_MAP_setupPeakInfo`).
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #[cfg(test)]
 pub(crate) const OC758_CTRL: u32 = crate::difftest::DATA + 0x20_0000;
@@ -193,20 +57,9 @@ pub(crate) const OC758_CTRL: u32 = crate::difftest::DATA + 0x20_0000;
 #[cfg(test)]
 pub(crate) const OC758_MAGIC: u32 = 0x0758_c0de;
 
-
-
-
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-
-
-
-
-
 
     use crate::difftest::fakes;
 
@@ -215,67 +68,17 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     use ssx3_ee as ee;
 
     // ---------------------------------------------------------------- overlay
 
-
-
-
-
-
-
     use crate::difftest::elf_image;
-
-
-
-
-
 
     // ----------------------------------------- FEAsyncManager_LoadSlot.
 
     // --------------------------------------- EventSelect (event map UI).
 
-
     use crate::difftest::fill;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     use std::sync::atomic::AtomicUsize;
 
@@ -298,7 +101,6 @@ pub(crate) mod tests {
     pub(crate) const OC777_CNT: u32 = DATA + 0x2c_2000;
 
     pub(crate) const OC777_OBJ: u32 = DATA + 0x30_0000;
-
 
     /// Gated fakes for the callees that have an override slot. A fake logs
     /// the call (every register) like `fakes::fake_call`, then the fixture can
@@ -685,10 +487,8 @@ pub(crate) mod tests {
         ),
     );
 
-
     // The file-load chain (EAFile_AllocRequest spins on test data): stop it
     // at the slotted entry points.
-
 
     /// Gate word of the peak-goal / event-list screen fakes (in the machine's
     /// own RAM).
@@ -1182,11 +982,4 @@ pub(crate) mod tests {
         }
         assert!(seen.len() >= min, "only {} paths: {seen:?}", seen.len());
     }
-
-
-
-
-
-
-
 }

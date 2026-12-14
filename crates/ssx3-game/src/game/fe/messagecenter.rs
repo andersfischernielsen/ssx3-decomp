@@ -1,9 +1,7 @@
 //! `src/fe/messagecenter.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-
 use ssx3_ee_rt::funcs::GuestFn;
-
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -31,19 +29,9 @@ pub(crate) mod callee {}
 #[cfg(test)]
 pub(crate) mod tests {
 
-
-
-
-
-
-
     // The request line object (`cFEStateRequestLine`) and what it points at.
 
     // Fakes are active only while this word of the machine's RAM holds the magic.
 
     // Offsets in the request line.
-
-
-
-
 }
