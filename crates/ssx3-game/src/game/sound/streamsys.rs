@@ -64,7 +64,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         stream_array_destroy_stream,
         "StreamArray_DestroyStream",
     ),
-    (0x002a_ae40, stream_array_stop, "StreamArray_Stop"),
     (
         0x002a_b0d0,
         stream_array_set_volume_scale_ptr,
@@ -99,11 +98,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x002a_bce8,
         sound_request_set_bank_sample,
         "SoundRequest_SetBankSample",
-    ),
-    (
-        0x002a_cb30,
-        bank_monitor_instance_resume,
-        "BankMonitorInstance_Resume",
     ),
     (0x002a_de88, sound_manager_ref_ctor, "SoundManagerRef_ctor"),
     (0x002a_dee8, sound_manager_ref_dtor, "SoundManagerRef_dtor"),
@@ -363,10 +357,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STREAM_BUFFER_GET_STATUS;
 
     pub(crate) use crate::game::worldpainter::quadtree::callee::STREAM_BUFFER_SET_FILE;
-    pub(crate) use crate::game::worldpainter::quadtree::callee::STREAM_BUFFER_STOP;
-
-    pub(crate) use crate::game::wscript::wscriptman::callee::BANK_MONITOR_INSTANCE_POLL_FREE;
-    pub(crate) use crate::game::wscript::wscriptman::callee::BANK_MONITOR_INSTANCE_SET_PITCH;
 
     pub(crate) use crate::game::lib::snd::callee::STRCPY;
     pub(crate) use crate::game::lib::snd::callee::STREAM_BUFFER_QUEUE;
@@ -377,10 +367,7 @@ pub(crate) mod callee {
 pub(crate) mod table_callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
-pub(crate) mod table {
-
-    pub(crate) use crate::game::wscript::wscriptman::table::SND_MIDI_RESUME;
-}
+pub(crate) mod table {}
 
 /// Offset of the stream-array element table pointer.
 pub(crate) const STREAM_ARRAY_TABLE: u32 = 0x8;
@@ -547,63 +534,6 @@ pub fn stream_array_set_stream_file(c: &mut Cpu) {
             frame.restore_ra(c, 0);
         }
         c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void StreamArray_Stop(StreamArray* a, int i)` (0x2aae40): stop stream slot
-/// `i` if it exists. Leaves the slot list base in `v0`.
-pub fn stream_array_stop(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        let i = r32(c, A1) << 2;
-        frame.save_ra(c, 0);
-        let base = Addr(abi::arg(c, 0)).off(8).lw(c);
-        c.g[V0][0] = base;
-        c.g[A1][0] = sx(i.wrapping_add(base as u32));
-        c.g[A0][0] = Addr(i.wrapping_add(base as u32)).lw(c);
-        let empty = c.g[A0][0] == 0;
-        frame.restore_ra(c, 0);
-        if !empty {
-            c.cycles += 3;
-            callee::STREAM_BUFFER_STOP.call(c, 0x002a_ae68)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void BankMonitorInstance_Resume(void* self)` (0x2acb30): resume a paused
-/// bank monitor instance and restart its MIDI slot.
-pub fn bank_monitor_instance_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let this = r32(c, A0);
-        c.g[S0][0] = c.g[A0][0];
-        callee::BANK_MONITOR_INSTANCE_POLL_FREE.call(c, 0x002a_cb44)?;
-        if c.g[V0][0] == 0 {
-            c.cycles += 7;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = 0x1000;
-            callee::BANK_MONITOR_INSTANCE_SET_PITCH.call(c, 0x002a_cb58)?;
-            c.g[V1][0] = Addr(this).lw(c);
-            c.g[V0][0] = 0x2;
-            if c.g[V1][0] == c.g[V0][0] {
-                c.cycles += 3;
-                c.g[A0][0] = Addr(this).off(4).lw(c);
-                call_ptr(c, table::SND_MIDI_RESUME, 0x002a_cb70)?;
-            }
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
     })
@@ -4802,7 +4732,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
     pub(crate) use crate::game::wscript::wscriptman::tests::clear_3 as clear;
 
-    pub(crate) use crate::game::wscript::wscriptman::tests::SEEDS_6 as SEEDS;
     use ssx3_ee as ee;
 
     #[test]
@@ -4972,52 +4901,6 @@ pub(crate) mod tests {
                 let entry = if seed % 3 == 0 { 0 } else { DATA + 0x320 };
                 c.bus.write32(slot, entry);
                 fill(c, &mut r, DATA + 0x300, 8);
-            },
-        );
-    }
-
-    #[test]
-    fn stream_array_stop_matches() {
-        check(
-            ee::s08::f_002aae40__generated,
-            stream_array_stop,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2aae_40, 0);
-                let arr = DATA + 0x100;
-                c.g[A0][0] = sx(arr);
-                c.g[A1][0] = sx(seed % 16);
-                c.bus.write32(arr + 8, DATA + 0x200);
-                let slot = DATA + 0x200 + 4 * (seed % 16);
-                let entry = if seed % 3 == 0 { 0 } else { DATA + 0x340 };
-                c.bus.write32(slot, entry);
-                fill(c, &mut r, DATA + 0x340, 8);
-            },
-        );
-    }
-
-    #[test]
-    fn bank_monitor_instance_resume_matches() {
-        check(
-            ee::s08::f_002acb30__generated,
-            bank_monitor_instance_resume,
-            SEEDS,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x2acb_30, 0);
-                alloc_ready(c);
-                let this = DATA + 0x100;
-                clear(c, this, 0x120);
-                c.g[A0][0] = sx(this);
-                // `*(self)` non-zero takes the "resume" path in PollFree.
-                c.bus.write32(this, (seed % 3) as u32);
-                c.bus.write32(this + 0x9c, 0);
-                c.bus.write32(
-                    this + 4,
-                    match seed % 4 {
-                        0 => u32::MAX,
-                        n => n,
-                    },
-                );
             },
         );
     }

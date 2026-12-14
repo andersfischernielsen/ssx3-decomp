@@ -154,11 +154,6 @@ pub(crate) mod callee {
     /// `cMemMan_alloc` (0x317d70, another shard: `call_indirect`).
     pub const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
 
-    pub const C_BOLTON_FX_REFRESH_EMITTERS: Callee = Callee {
-        addr: 0x002e_ccb8,
-        f: ee::s09::cBoltOnFXInterface_RefreshEmitters,
-    };
-
     pub const IRRADIANCE_REF_GET_ENTRY: Callee = Callee {
         addr: 0x002e_e010,
         f: ee::s09::IrradianceRef_GetEntry,

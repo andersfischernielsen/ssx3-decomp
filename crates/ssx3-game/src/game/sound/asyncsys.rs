@@ -12,8 +12,7 @@ use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::ai::control::handplantcontrol::gp_4 as gp_2;
-pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw_2;
-pub(crate) use crate::game::fe::feasyncfile::p_5 as p_2;
+
 pub(crate) use crate::game::sound::bankmonitor::oc767_addiu;
 pub(crate) use crate::game::sound::bankmonitor::oc767_addu;
 pub(crate) use crate::game::sound::bankmonitor::oc767_lw;
@@ -65,7 +64,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0028_b248, snd_bank_ctor, "SndBank_ctor"),
     (0x0028_b278, snd_bank_dtor, "SndBank_dtor"),
     (0x0028_b2d0, snd_bank_unload_linked, "SndBank_UnloadLinked"),
-    (0x0028_b528, snd_bank_unload, "SndBank_Unload"),
     (0x0028_aaf8, snd_load_queue_update, "SndLoadQueue_Update"),
     (
         0x0028_a298,
@@ -329,44 +327,6 @@ pub fn snd_bank_dtor(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Sound.
-
-/// `void SndBank_Unload(SndBank* self)` (0x28b528): unload a sound bank once.
-pub fn snd_bank_unload(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        c.g[V1][0] = 1;
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = lw_2(c, c.g[S0][0] as u32);
-        if c.g[V0][0] == c.g[V1][0] {
-            c.cycles += 7;
-            Addr(c.g[S0][0] as u32).sw(c, 0);
-            c.g[A0][0] = lw_2(c, p_2(c.g[S0][0], 4));
-            call_ptr(c, 0x003b_6300, 0x0028_b554)?;
-            c.g[V1][0] = 0xffff_ffff_ffff_ffff;
-            c.g[V0][0] = lw_2(c, p_2(c.g[S0][0], 8));
-            let has_owner = c.g[V0][0] != 0;
-            Addr(p_2(c.g[S0][0], 4)).sw(c, c.g[V1][0]);
-            if !has_owner {
-                c.cycles += 4;
-                c.g[A0][0] = lw_2(c, p_2(c.g[S0][0], 0x10));
-                call_ptr(c, 0x0025_23a8, 0x0028_b56c)?;
-                Addr(p_2(c.g[S0][0], 0x14)).sw(c, 0);
-                Addr(p_2(c.g[S0][0], 0x10)).sw(c, 0);
-            }
-            c.cycles += 1;
-            frame.restore(c, S0, 0x10);
-        } else {
-            frame.restore(c, S0, 0x10);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
 // ---------------------------------------------------------------------------
 // Leaves: constants and field setters.
@@ -3285,15 +3245,13 @@ pub(crate) mod tests {
     pub(crate) use crate::game::ai::ai::tests::leaf;
 
     pub(crate) use crate::game::ai::control::handplantcontrol::tests::SEEDS_2 as SEEDS;
-    pub(crate) use crate::game::animation::animmodel::tests::SEEDS_4;
+
     pub(crate) use crate::game::camera::cameraalgorithms::tests::world_chain;
     pub(crate) use crate::game::dirtysock::tagsunk::tests::common;
 
     pub(crate) use crate::game::dirtysock::tagsunk::tests::heap_block_2 as heap_block;
     pub(crate) use crate::game::dirtysock::tagsunk::tests::SEEDS_7 as SEEDS_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as base;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::w_2 as w;
     pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
     pub(crate) use crate::game::wscript::wscriptman::tests::clear_3 as clear;
 
@@ -3476,27 +3434,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------------
     // Sound.
-
-    #[test]
-    fn snd_bank_unload_matches() {
-        check(
-            ee::s07::f_0028b528__generated,
-            snd_bank_unload,
-            SEEDS_4,
-            &|c, seed| {
-                let _ = base(c, seed, 0x28b5_28);
-                let s = DATA + 0x100;
-                clear(c, s, 0x40);
-                w(c, s, if seed % 3 == 0 { 1 } else { 0 });
-                w(c, s + 4, if seed % 2 == 0 { 0 } else { DATA + 0x300 });
-                w(c, s + 8, if seed % 4 < 2 { 0 } else { 1 });
-                w(c, s + 0x10, DATA + 0x400);
-                clear(c, DATA + 0x300, 0x40);
-                clear(c, DATA + 0x400, 0x40);
-                c.g[A0][0] = sx(s);
-            },
-        );
-    }
 
     #[test]
     fn audio_get_frame_rate_matches() {

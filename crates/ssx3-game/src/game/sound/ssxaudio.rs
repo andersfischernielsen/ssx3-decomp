@@ -18,13 +18,13 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::r;
 pub(crate) use crate::game::dirtysock::tagsunk::gp_3 as gp_2;
-pub(crate) use crate::game::fe::feasyncfile::at_5 as at_4;
+
 pub(crate) use crate::game::fe::feasyncfile::gp_15 as gp_6;
 pub(crate) use crate::game::fe::feasyncfile::gpa;
-pub(crate) use crate::game::fe::feasyncfile::lh;
+
 pub(crate) use crate::game::fe::feasyncfile::low_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_3;
-pub(crate) use crate::game::fe::feasyncfile::lw_6 as lw_4;
+
 pub(crate) use crate::game::fe::feasyncfile::sw_4 as sw_2;
 pub(crate) use crate::game::fe::festateloadhint::oc1009_base_minus;
 pub(crate) use crate::game::fe::festateloadhint::oc1009_ea;
@@ -93,11 +93,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0028_5f48,
         audio_stop_all_sounds,
         "SSXAudioSystem_StopAllSounds",
-    ),
-    (
-        0x0028_6200,
-        ssx_audio_system_unload_front_end_audio,
-        "SSXAudioSystem_UnloadFrontEndAudio",
     ),
     (
         0x0028_6c00,
@@ -203,11 +198,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0028_9b18,
         ssx_audio_system_on_anim_sound_event,
         "SSXAudioSystem_OnAnimSoundEvent",
-    ),
-    (
-        0x0028_9b70,
-        ssx_audio_system_pause_game_audio,
-        "SSXAudioSystem_PauseGameAudio",
     ),
     (
         0x0028_9d08,
@@ -476,19 +466,13 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::INI_PARSER_READ_QUOTED_STRING;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::SND_BANK_MAN_UNLOAD_BANK;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::SND_LOAD_QUEUE_FLUSH;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::SSX_AUDIO_SYSTEM_SET_MODE;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::AUDIO_SYSTEM_CTOR;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::LEVEL_TO_VOLUME;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::SET_CHANNEL_VOLUME;
-
-    pub(crate) use crate::game::world::wscriptcache::callee::SSX_AUDIO_SYSTEM_PAUSE;
 
     pub(crate) use crate::game::wscript::wscriptman::callee::SET_FADE_GAIN;
 }
@@ -1123,33 +1107,6 @@ pub fn ssx_audio_system_destroy(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // SSX audio system: pause latches.
-
-/// `void SSXAudioSystem_PauseGameAudio(SSXAudioSystem* s)` (0x289b70): once
-/// per session (`s+0x5fb4`), pause the bank monitor and the music stream.
-pub fn ssx_audio_system_pause_game_audio(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = c.lw(r32(c, S0).wrapping_add(0x5fb4));
-        if c.g[V0][0] == 0 {
-            c.cycles += 7;
-            callee::SSX_AUDIO_SYSTEM_PAUSE.call(c, 0x0028_9b94)?;
-            let stream = r32(c, S0).wrapping_add(0x118);
-            c.g[A0][0] = sx(stream);
-            call_ptr(c, 0x002b_3a70, 0x0028_9b9c)?;
-            c.g[V0][0] = 1;
-            c.sw(r32(c, S0).wrapping_add(0x5fb4), c.g[V0][0]);
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `int SSXAudioSystem_SetOutputMode(SSXAudioSystem* sys, int mode)`
 /// (0x2854a8): apply `mode` through the audio object at `sys+0x118`'s slot
@@ -1951,79 +1908,6 @@ pub fn ssx_audio_system_on_reset_race(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Audio system: unload front-end audio / song changed.
-
-/// `void SSXAudioSystem_UnloadFrontEndAudio(self)` (0x286200): stop the
-/// front-end music (depending on the two song slots), kill bank timers and
-/// unload the front-end bank.
-pub fn ssx_audio_system_unload_front_end_audio(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x20);
-        'end: {
-            'second: {
-                'first: {
-                    c.cycles += 8;
-                    c.g[V1][0] = 2;
-                    frame.save(c, S0, 0x10);
-                    frame.save_ra(c, 0);
-                    c.g[S0][0] = c.g[A0][0];
-                    c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x608c));
-                    let t = c.g[V0][0] == c.g[V1][0];
-                    if t {
-                        break 'first;
-                    }
-                    c.cycles += 3;
-                    c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x6090));
-                    if c.g[V0][0] != c.g[V1][0] {
-                        break 'second;
-                    }
-                    break 'first;
-                }
-                c.cycles += 4;
-                c.g[RA][0] = sx(0x0028_6234);
-                c.g[A0][0] = sx(at_4(c.g[S0][0], 0x118));
-                call_ptr(c, 0x002b_3ac0, 0x0028_6234)?;
-                c.g[A1][0] = 0;
-                break 'end;
-            }
-            c.cycles += 5;
-            c.g[AT][0] = 0x3f80_0000;
-            c.mtc1(1, 12);
-            c.g[RA][0] = sx(0x0028_624c);
-            c.g[A0][0] = sx(at_4(c.g[S0][0], 0x118));
-            call_ptr(c, 0x002b_3d48, 0x0028_624c)?;
-            c.g[A1][0] = 0;
-            break 'end;
-        }
-        c.cycles += 22;
-        c.g[RA][0] = sx(0x0028_6258);
-        c.g[A0][0] = c.g[S0][0];
-        callee::SSX_AUDIO_SYSTEM_SET_MODE.call(c, 0x0028_6258)?;
-        c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x118));
-        c.g[A0][0] = lw_4(c, c.g[V0][0] as u32);
-        c.g[RA][0] = sx(0x0028_6268);
-        c.g[A0][0] = sx(at_4(c.g[A0][0], 0x1d8));
-        call_ptr(c, 0x002a_dda0, 0x0028_6268)?;
-        c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x118));
-        c.g[A0][0] = lw_4(c, c.g[V0][0] as u32);
-        c.g[V1][0] = lw_4(c, at_4(c.g[A0][0], 0xab0));
-        c.g[A0][0] = sx(at_4(c.g[A0][0], 0x1d8));
-        c.g[V0][0] = lh(c, at_4(c.g[V1][0], 0x10));
-        c.g[A1][0] = lw_4(c, at_4(c.g[V1][0], 0x14));
-        let target = c.g[A1][0] as u32;
-        c.g[RA][0] = sx(0x0028_6288);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        call_ptr(c, target, 0x0028_6288)?;
-        c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x118));
-        c.g[A1][0] = 0;
-        c.g[RA][0] = sx(0x0028_6298);
-        c.g[A0][0] = lw_4(c, c.g[V0][0] as u32);
-        callee::SND_BANK_MAN_UNLOAD_BANK.call(c, 0x0028_6298)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `SndLoadQueue_ctor(self)` (0x28a058): five 0x18-byte queue nodes with the
 /// same vtable, linked into a count-6 ring, then publish the queue in the
@@ -10984,7 +10868,7 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::base_11 as base_7;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_12 as base_8;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_13 as base_9;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::base_3 as base_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base_3;
 
@@ -10992,7 +10876,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::heap_init_5 as heap_init;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::slot_9 as slot_4;
     pub(crate) use crate::game::fe::feasyncfile::tests::string_2 as string;
     pub(crate) use crate::game::fe::feasyncfile::tests::w_4 as w_2;
 
@@ -11000,8 +10883,7 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2_3 as OBJ2;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_2 as OBJ;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SCRATCH as SCRATCH_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_14 as SEEDS_6;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_8 as SEEDS_5;
     pub(crate) use crate::game::fe::feasyncfile::tests::WORLD_2 as WORLD;
 
@@ -11379,24 +11261,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ssx_audio_system_pause_game_audio_matches() {
-        check(
-            ee::s07::f_00289b70__generated,
-            ssx_audio_system_pause_game_audio,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x28_9b70, 0);
-                let obj = DATA + 0x1000;
-                c.bus
-                    .write32(obj + 0x5fb4, if seed % 2 == 0 { 1 } else { 0 });
-                c.bus.write32(obj + 0x118, DATA + 0x2000);
-                c.g[A0][0] = sx(obj);
-                c.g[A1][0] = r.next_u32() as u64;
-            },
-        );
-    }
-
-    #[test]
     fn ssx_audio_system_set_output_mode_matches() {
         check(
             ee::s07::f_002854a8__generated,
@@ -11764,36 +11628,6 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------- audio
-
-    #[test]
-    fn ssx_audio_system_unload_front_end_audio_matches() {
-        check(
-            ee::s07::f_00286200__generated,
-            ssx_audio_system_unload_front_end_audio,
-            SEEDS_6,
-            &|c, seed| {
-                let _ = base_9(c, seed, 0x2862_00, 8);
-                let obj = SCRATCH_2;
-                c.g[A0][0] = obj as u64;
-                w(
-                    c,
-                    obj + 0x608c,
-                    match seed % 3 {
-                        0 => 2,
-                        1 => 1,
-                        _ => 0,
-                    },
-                );
-                w(c, obj + 0x6090, (seed % 2) as u32);
-                let player = obj + 0x2000;
-                w(c, obj + 0x118, player);
-                w(c, player, obj + 0x2100);
-                w(c, obj + 0x2100 + 0xab0, obj + 0x2200);
-                slot_4(c, obj + 0x2200, 0x10, 0);
-                slot_4(c, obj + 0x2200, 0x14, 1);
-            },
-        );
-    }
 
     #[test]
     fn sndloadqueue_ctor_matches() {

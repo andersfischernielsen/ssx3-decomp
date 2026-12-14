@@ -15,7 +15,7 @@ pub(crate) use crate::game::fe::feasyncfile::sra32;
 pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
 pub(crate) use crate::game::main::gamestate::p_2 as p;
 pub(crate) use crate::game::main::gamestate::vslot;
-pub(crate) use crate::game::render::particle::this_with_delta;
+
 pub(crate) use crate::game::sound::icepick::worldtriggermanager::forward;
 pub(crate) use crate::game::ui::uilistbox::oc711_lw;
 use crate::guest::Addr;
@@ -28,11 +28,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0039_f238,
-        ui_state_mgr_add_background_state,
-        "UIStateMgr_AddBackgroundState",
-    ),
     (
         0x0039_f320,
         uistatemgr_switch_state_immediate,
@@ -96,8 +91,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::main::gamestate::callee::UI_LIST_FIRST_2;
     pub(crate) use crate::game::main::gamestate::callee::UI_LIST_NODE_DTOR_BODY;
-
-    pub(crate) use crate::game::render::particle::callee::UI_LIST_PUSH_BACK_2;
 
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::UI_LIST_FIRST;
 }
@@ -193,40 +186,6 @@ pub fn uiobject_find_by_id(c: &mut Cpu) {
 /// node.
 pub fn ui_list_first_wrapper(c: &mut Cpu) {
     forward(c, 7, 0x10, |_| {}, callee::UI_LIST_FIRST, 0x0039_faf8)
-}
-
-/// `void UIStateMgr_AddBackgroundState(UIStateMgr* self, State* state)`
-/// (0x39f238): mark the state as a background state and append it to the
-/// background list.
-pub fn ui_state_mgr_add_background_state(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 22;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A0][0];
-        c.g[V0][0] = Addr(r32(c, S0)).off(0x1c).lw(c);
-        c.g[V1][0] = Addr(r32(c, S0)).off(0x8).lw(c);
-        c.g[V0][0] |= 0x60;
-        Addr(r32(c, S0)).off(0x1c).sw(c, c.g[V0][0]);
-        c.g[A0][0] = Addr(r32(c, V1)).off(0x20).lh(c);
-        c.g[V0][0] = Addr(r32(c, V1)).off(0x24).lw(c);
-        let target = r32(c, V0);
-        c.g[RA][0] = sx(0x0039_f270);
-        c.g[A0][0] = this_with_delta(c.g[S0][0], c.g[A0][0]);
-        call_ptr(c, target, 0x0039_f270)?;
-        c.g[A0][0] = sx(r32(c, S1).wrapping_add(0x1c));
-        c.g[RA][0] = sx(0x0039_f27c);
-        c.g[A1][0] = c.g[S0][0];
-        callee::UI_LIST_PUSH_BACK_2.call(c, 0x0039_f27c)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `void UIStateMgr_CloseAllPopups()` (0x39f698): walk the popup list and
@@ -1317,10 +1276,7 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::main::gamestate::tests::base_3 as base;
     pub(crate) use crate::game::main::gamestate::tests::slot_2 as slot;
-    pub(crate) use crate::game::render::particle::tests::clear;
-    pub(crate) use crate::game::render::particle::tests::common;
 
-    pub(crate) use crate::game::render::particle::tests::vtable_2;
     pub(crate) use crate::game::render::particle::tests::SEEDS_7 as SEEDS;
 
     pub(crate) use crate::game::sound::soundsys::tests::base_9 as base_4;
@@ -1393,28 +1349,6 @@ pub(crate) mod tests {
                         c.bus.write32(node + 4, last);
                     }
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn ui_state_mgr_add_background_state_matches() {
-        check(
-            ee::s13::f_0039f238__generated,
-            ui_state_mgr_add_background_state,
-            SEEDS,
-            &|c, seed| {
-                let _ = common(c, seed, 0x39f238, 2);
-                let this = DATA + 0x100;
-                let state = DATA + 0x200;
-                let vt = DATA + 0x300;
-                clear(c, this, 0x100);
-                clear(c, state, 0x100);
-                clear(c, vt, 0x200);
-                c.bus.write32(state + 8, vt);
-                vtable_2(c, vt, &[(0x20, 0, FAKE)]);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(state);
             },
         );
     }

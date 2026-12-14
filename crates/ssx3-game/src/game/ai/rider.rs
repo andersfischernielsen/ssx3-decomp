@@ -39,8 +39,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub(crate) use crate::game::wscript::wscriptman::callee::NET_FE_STATE_ON_CHILD_EVENT;
-
     // Cross-shard direct calls the generator emitted as `call_indirect`.
     #[cfg(test)]
 
@@ -115,74 +113,9 @@ pub(crate) mod callee {
         f: ee::s07::cUsbKeyboard_Update,
     };
 
-    pub const NET_ACCOUNT_MEM_CTOR: Callee = Callee {
-        addr: 0x001b_6ed0,
-        f: ee::s03::cFEStateNetAccountMem_ctor,
-    };
-
-    pub const SHOW_CHAR_STATS: Callee = Callee {
-        addr: 0x001b_1b98,
-        f: ee::s03::cFEStateOnlineCharacterSelect_ShowCharStats,
-    };
-
     pub const START_CARD_SCAN: Callee = Callee {
         addr: 0x001b_5268,
         f: ee::s03::cFEStateNetConfig_StartCardScan,
-    };
-
-    pub const SHOW_CHECKING_CARD_POPUP: Callee = Callee {
-        addr: 0x001b_47c0,
-        f: ee::s03::cFEStateNetConfig_ShowCheckingCardPopup,
-    };
-
-    pub const CREATE_STEP1_SET_ACCOUNT_NAME: Callee = Callee {
-        addr: 0x001b_95c0,
-        f: ee::s03::cFEStateCreateStep1_SetAccountNameText,
-    };
-
-    pub const CREATE_STEP1_SET_PASSWORD: Callee = Callee {
-        addr: 0x001b_9610,
-        f: ee::s03::cFEStateCreateStep1_SetPasswordText,
-    };
-
-    pub const CREATE_STEP1_SET_CONFIRM_PASSWORD: Callee = Callee {
-        addr: 0x001b_9678,
-        f: ee::s03::cFEStateCreateStep1_SetConfirmPasswordText,
-    };
-
-    pub const CREATE_STEP1_SET_EMAIL: Callee = Callee {
-        addr: 0x001b_96e0,
-        f: ee::s03::cFEStateCreateStep1_SetEmailText,
-    };
-
-    pub const CREATE_STEP1_SET_SHARE_INFO: Callee = Callee {
-        addr: 0x001b_97b0,
-        f: ee::s03::cFEStateCreateStep1_SetShareInfoSelection,
-    };
-
-    pub const CREATE_STEP1_SET_INFORM: Callee = Callee {
-        addr: 0x001b_9740,
-        f: ee::s03::cFEStateCreateStep1_SetInformSelection,
-    };
-
-    pub const CREATE_STEP1_BACKUP_ACCOUNT: Callee = Callee {
-        addr: 0x001b_a178,
-        f: ee::s03::cFEStateCreateStep1_BackupAccountInfo,
-    };
-
-    pub const CREATE_STEP1_ALL_FIELDS_FILLED: Callee = Callee {
-        addr: 0x001b_9558,
-        f: ee::s03::cFEStateCreateStep1_AllFieldsFilled,
-    };
-
-    pub const MESSAGE_CENTER_GET_LIST_INDEX: Callee = Callee {
-        addr: 0x001e_3680,
-        f: ee::s04::MessageCenter_GetListIndex,
-    };
-
-    pub const MESSAGE_CENTER_OPEN_VIEW_POPUP: Callee = Callee {
-        addr: 0x001e_50c8,
-        f: ee::s04::OVScreenMessageCenter_OpenViewPopup,
     };
 
     pub const LOBBY_MAN_SEND_REQUEST: Callee = Callee {
@@ -260,11 +193,6 @@ pub(crate) mod callee {
         f: ee::s13::MPEG2_marker_bit,
     };
 
-    pub const BUY_POPUP_INIT_BUY_BOLT: Callee = Callee {
-        addr: 0x001c_ab10,
-        f: ee::s04::cUIStateBuyPopup_SetItemParams,
-    };
-
     pub const BE_GET_RIDER_PROFILE_2: Callee = Callee {
         addr: 0x0014_a0e0,
         f: ee::s01::BE_GetRiderProfile,
@@ -288,11 +216,6 @@ pub(crate) mod callee {
     pub const SYNC_PROCESS_DTOR: Callee = Callee {
         addr: 0x0035_4920,
         f: ee::s11::SyncProcess_dtor,
-    };
-
-    pub const GAME_UI_OPEN_SCREEN: Callee = Callee {
-        addr: 0x0020_ab50,
-        f: ee::s05::GameUI_OpenScreen,
     };
 
     pub const WORLD_CACHE_RESET: Callee = Callee {
@@ -977,6 +900,7 @@ pub(crate) fn per_tick_60(c: &mut Cpu, r: usize) {
 /// for the game's rate: `1 - (1 - a)^(60/rate)`, so the filter keeps its time
 /// constant. At 60 it is unchanged.
 #[inline]
+#[cfg(test)]
 pub(crate) fn smoothing_60(c: &mut Cpu, a: FpuF32) -> FpuF32 {
     let hz = crate::tick::rate(c);
     if hz == 60 {
@@ -989,10 +913,6 @@ pub(crate) fn smoothing_60(c: &mut Cpu, a: FpuF32) -> FpuF32 {
 
 // ---------------------------------------------------------------------------
 // Addresses.
-
-/// `int InputBinding_EvalBool(InputBinding*, int value)` — evaluates the input
-/// map bound to a button, non-zero when the button is held.
-pub(crate) const INPUT_BINDING_EVAL_BOOL: u32 = 0x0032_0c48;
 
 // ---------------------------------------------------------------------------
 // Player / FE input queries.
@@ -1376,7 +1296,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::main::debugmenu::tests::w as w_9;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::w as w_2;
 
     use ssx3_ee as ee;
@@ -1771,27 +1690,6 @@ pub(crate) mod tests {
         for i in 0..n {
             c.bus.write32(a + 4 * i, 0);
         }
-    }
-
-    /// A valid, empty input map at `map` (`InputVM` stops on its first op).
-    pub(crate) fn input_map(c: &mut Cpu, map: u32) {
-        const INPUT_VM_TABLE: u32 = 0x0048_e330;
-        const INPUT_VM_STOP: u32 = 0x0032_5ef8;
-        const STOP_OPCODE: u32 = 0x20;
-        w_9(c, map + 0x4, map + 0x80);
-        w_9(c, map + 0x14, map + 0x100);
-        for i in 0..4u32 {
-            w_9(c, map + 0x80 + 4 * i, i);
-            w_9(c, map + 0x100 + 4 * i, STOP_OPCODE);
-        }
-        w_9(c, INPUT_VM_TABLE + 4 * STOP_OPCODE, INPUT_VM_STOP);
-    }
-
-    /// An `InputBinding` at `binding` whose map is `map`.
-    pub(crate) fn binding(c: &mut Cpu, binding: u32, map: u32, value: u32) {
-        w_9(c, binding, value);
-        w_9(c, binding + 4, map);
-        input_map(c, map);
     }
 
     // ------------------------------------------------ Player_GetControlInput

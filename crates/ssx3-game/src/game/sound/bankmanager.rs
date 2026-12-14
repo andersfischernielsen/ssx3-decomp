@@ -77,11 +77,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "SndBankMan_InitLoadRequest",
     ),
     (
-        0x0028_bce8,
-        snd_bank_man_unload_bank,
-        "SndBankMan_UnloadBank",
-    ),
-    (
         0x0028_bd10,
         snd_bank_man_load_bank_async,
         "SndBankMan_LoadBankAsync",
@@ -661,13 +656,6 @@ pub(crate) fn snd_bank_call(c: &mut Cpu, target: Callee, ret: u32) -> Flow {
     frame.restore_ra(c, 0);
     frame.close(c);
     Ok(())
-}
-
-/// `void SndBankMan_UnloadBank(self, int bank)` (0x28bce8).
-pub fn snd_bank_man_unload_bank(c: &mut Cpu) {
-    guest(c, |c| {
-        snd_bank_call(c, callee::SND_BANK_UNLOAD, 0x0028_bd04)
-    })
 }
 
 /// `void SndBankMan_FreeBankMemory(self, int bank)` (0x28bde0).
@@ -9504,16 +9492,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn snd_bank_man_unload_bank_matches() {
-        check_lohi(
-            ssx3_ee::s07::f_0028bce8__generated,
-            snd_bank_man_unload_bank,
-            100,
-            &|c, seed| snd_bank_man_setup(c, seed, 0x3b),
-        );
-    }
-
-    #[test]
     fn snd_bank_man_free_bank_memory_matches() {
         check_lohi(
             ssx3_ee::s07::f_0028bde0__generated,
@@ -11328,172 +11306,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-    /// Per-machine mask word: bit n set forces the n-th `0x145f90`/`0x146008`
-    /// call of `event_select_init_peak_locks` to return 0.
-    pub(crate) const OC786_ZERO_MASK: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC786_ZERO_COUNT: u32 = DATA + 0x20_0004;
-
-    /// The word that arms oc786's callee fakes in a machine's RAM.
-    pub(crate) const OC786_CTRL: u32 = DATA + 0x30_0000;
-
-    pub(crate) const OC786_MAGIC: u32 = 0x0786_f4ce;
-
-    /// Gated fake body: log like `fakes::fake_call`; the lock queries
-    /// (0x145f90, 0x146008) may then return 0 per the machine's mask.
-    pub(crate) fn oc786_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        fakes::fake_call(c, addr);
-        if c.pc == ra && (addr == 0x0014_5f90 || addr == 0x0014_6008) {
-            let k = c.bus.read32(OC786_ZERO_COUNT);
-            c.bus.write32(OC786_ZERO_COUNT, k + 1);
-            if (c.bus.read32(OC786_ZERO_MASK) >> (k & 31)) & 1 != 0 {
-                c.g[V0][0] = 0;
-            }
-        }
-    }
-
-    macro_rules! oc786_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: std::sync::atomic::AtomicUsize =
-                    std::sync::atomic::AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC786_CTRL) != OC786_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc786_fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc786_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc786_fakes!(
-        (
-            oc786_fk_14dc80,
-            OC786_PREV_14DC80,
-            ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
-            0x0014_dc80
-        ),
-        (
-            oc786_fk_14dd58,
-            OC786_PREV_14DD58,
-            ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
-            0x0014_dd58
-        ),
-        (
-            oc786_fk_147488,
-            OC786_PREV_147488,
-            ee::s01::OVERRIDE_00147488,
-            ee::s01::f_00147488__generated,
-            0x0014_7488
-        ),
-        (
-            oc786_fk_145f90,
-            OC786_PREV_145F90,
-            ee::s01::OVERRIDE_00145F90,
-            ee::s01::f_00145f90__generated,
-            0x0014_5f90
-        ),
-        (
-            oc786_fk_146008,
-            OC786_PREV_146008,
-            ee::s01::OVERRIDE_00146008,
-            ee::s01::f_00146008__generated,
-            0x0014_6008
-        ),
-        (
-            oc786_fk_1d53b0,
-            OC786_PREV_1D53B0,
-            ee::s04::OVERRIDE_001D53B0,
-            ee::s04::f_001d53b0__generated,
-            0x001d_53b0
-        ),
-        (
-            oc786_fk_227f80,
-            OC786_PREV_227F80,
-            ee::s05::OVERRIDE_00227F80,
-            ee::s05::f_00227f80__generated,
-            0x0022_7f80
-        ),
-        (
-            oc786_fk_369890,
-            OC786_PREV_369890,
-            ee::s12::OVERRIDE_00369890,
-            ee::s12::f_00369890__generated,
-            0x0036_9890
-        ),
-        (
-            oc786_fk_369690,
-            OC786_PREV_369690,
-            ee::s12::OVERRIDE_00369690,
-            ee::s12::f_00369690__generated,
-            0x0036_9690
-        ),
-        (
-            oc786_fk_30dbd0,
-            OC786_PREV_30DBD0,
-            ee::s10::OVERRIDE_0030DBD0,
-            ee::s10::f_0030dbd0__generated,
-            0x0030_dbd0
-        ),
-        (
-            oc786_fk_317d70,
-            OC786_PREV_317D70,
-            ee::s10::OVERRIDE_00317D70,
-            ee::s10::f_00317d70__generated,
-            0x0031_7d70
-        ),
-        (
-            oc786_fk_3118d0,
-            OC786_PREV_3118D0,
-            ee::s10::OVERRIDE_003118D0,
-            ee::s10::f_003118d0__generated,
-            0x0031_18d0
-        ),
-        (
-            oc786_fk_104d50,
-            OC786_PREV_104D50,
-            ee::s00::OVERRIDE_00104D50,
-            ee::s00::f_00104d50__generated,
-            0x0010_4d50
-        ),
-        (
-            oc786_fk_3128e8,
-            OC786_PREV_3128E8,
-            ee::s10::OVERRIDE_003128E8,
-            ee::s10::f_003128e8__generated,
-            0x0031_28e8
-        ),
-        (
-            oc786_fk_312598,
-            OC786_PREV_312598,
-            ee::s10::OVERRIDE_00312598,
-            ee::s10::f_00312598__generated,
-            0x0031_2598
-        ),
-        (
-            oc786_fk_310200,
-            OC786_PREV_310200,
-            ee::s10::OVERRIDE_00310200,
-            ee::s10::f_00310200__generated,
-            0x0031_0200
-        ),
-        (
-            oc786_fk_19e680,
-            OC786_PREV_19E680,
-            ee::s03::OVERRIDE_0019E680,
-            ee::s03::f_0019e680__generated,
-            0x0019_e680
-        ),
-    );
 
     /// The fake callee: logs the call like `fakes::fake_call`, then returns the
     /// forced result of its mailbox unless it unwound.

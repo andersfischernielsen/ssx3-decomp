@@ -112,11 +112,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::camera::camera::callee::BE_OPTION_GET_MAX_HANDICAP;
 
-    pub const STREAM_ARRAY_STOP: Callee = Callee {
-        addr: 0x002a_ae40,
-        f: ee::s08::StreamArray_Stop,
-    };
-
     pub const C_WORLD_SOUND_RELOCATE_EMITTERS: Callee = Callee {
         addr: 0x002b_6b50,
         f: ee::s08::cWorldSound_RelocateEmitters,

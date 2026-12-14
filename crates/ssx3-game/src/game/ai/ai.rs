@@ -11,7 +11,6 @@ use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-pub(crate) use crate::game::camera::camera::gp;
 pub(crate) use crate::game::fe::splashmanager::gpo;
 pub(crate) use crate::game::movie::movieplayer::at;
 use crate::guest::Addr;
@@ -119,9 +118,6 @@ mod uber_input {}
 
 // ---------------------------------------------------------------------------
 // Rider metrics and AI setup.
-
-/// The game-module global (`D_004A28A8`, the world/app pointer).
-pub(crate) const GAME_MODULE_GP: i32 = -0x848;
 
 // ---------------------------------------------------------------------------
 // Rider gate timing.
@@ -5266,7 +5262,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes;
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
 
     use crate::difftest::fill;
@@ -5307,16 +5302,6 @@ pub(crate) mod tests {
     // ------------------------------------------------- rider metrics and AI
 
     // ----------------------------------------------------------- rider gate
-
-    /// The BELibrary singleton (gp-0x1f04) already exists; its interface slot
-    /// 0 (`gp-0x1efc`) is an object whose vtable slot at `+8` is a fake.
-    pub(crate) fn belibrary(c: &mut Cpu, r: &mut Rng) {
-        c.bus.write32(GAME_GP - 0x1f04, DATA + 0x1000);
-        c.bus.write32(GAME_GP - 0x1efc, 0);
-        let vt = vtable(c, r, &[8]);
-        c.bus.write32(0x0053_08a8, DATA + 0x1100);
-        c.bus.write32(DATA + 0x1104, vt);
-    }
 
     pub(crate) fn rng(seed: u32, salt: u64) -> Rng {
         Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64) << 8) ^ salt)
