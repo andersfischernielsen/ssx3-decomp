@@ -109,14 +109,7 @@ pub(crate) mod callee {
         f: ee::s12::PS2GraphicsMan_CullAgainstLights,
     };
 
-    /// `float RaceProgress_ProjectRider(int i)`.
-    pub const PROJECT_RIDER: Callee = Callee {
-        addr: 0x0021_0820,
-        f: ee::s05::RaceProgress_ProjectRider,
-    };
-
     // Cross-shard calls the generator emitted as `call_indirect`.
-    pub const RIDER_GET_DIST_TO_FINISH: u32 = 0x0011_3128;
 
     pub const SND_LOCK: u32 = 0x003b_58a0;
 
@@ -145,13 +138,6 @@ pub(crate) mod g {}
 #[inline(always)]
 pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
     r32(c, GP).wrapping_add(off as u32)
-}
-
-/// A float's bit pattern (test fixtures).
-#[inline(always)]
-#[cfg(test)]
-pub(crate) fn f(x: f32) -> u32 {
-    x.to_bits()
 }
 
 // ---------------------------------------------------------------------------

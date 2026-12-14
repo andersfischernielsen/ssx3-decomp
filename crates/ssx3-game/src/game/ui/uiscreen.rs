@@ -22,21 +22,11 @@ pub(crate) use crate::game::camera::script::scriptcontroller::vslot as vslot_2;
 pub(crate) use crate::game::fe::debugfe::at;
 pub(crate) use crate::game::fe::debugfe::r32_2;
 pub(crate) use crate::game::fe::feasyncfile::at_2;
-pub(crate) use crate::game::fe::feasyncfile::at_5 as at_4;
-pub(crate) use crate::game::fe::feasyncfile::low_2;
-pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_2;
-pub(crate) use crate::game::fe::feasyncfile::p_5 as p_3;
-pub(crate) use crate::game::fe::feasyncfile::sb_r;
 pub(crate) use crate::game::fe::feasyncfile::sw_4 as sw;
-pub(crate) use crate::game::fe::feasyncfile::sw_r;
-pub(crate) use crate::game::fe::festatetrophyroom::sh_r;
 pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
 pub(crate) use crate::game::main::gamestate::vslot;
-pub(crate) use crate::game::object::instancenode::ui_vector_lw;
-pub(crate) use crate::game::scripter::ssxscriptengine::low;
 pub(crate) use crate::game::scripter::ssxscriptengine::p_2;
-pub(crate) use crate::game::scripter::ssxscriptengine::sw_at;
 pub(crate) use crate::game::sound::bankmonitor::p;
 pub(crate) use crate::game::sound::icepick::worldtriggermanager::forward;
 pub(crate) use crate::game::ui::uiengine::UI_LIST_FIRST;
@@ -111,7 +101,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "UIScreen_CmdEndTransitionOut",
     ),
     (0x0039_d778, ui_screen_update, "UIScreen_Update"),
-    (0x0039_d860, ui_screen_find_object, "UIScreen_FindObject"),
     (0x0039_d8c0, c_ui_scroll_dtor, "cUIScroll_dtor"),
     (0x0039_d968, cui_scroll_render, "cUIScroll_Render"),
     (
@@ -120,11 +109,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cUIScroll_SetPartsVisible",
     ),
     (0x0039_dfb0, cui_slider_load, "cUISlider_Load"),
-    (0x0039_e2a0, ui_state_ctor, "UIState_ctor"),
-    (0x0039_e318, ui_state_ctor_2, "UIState_ctor_2"),
-    (0x0039_e390, ui_state_dtor, "UIState_dtor"),
     (0x0039_e688, ui_state_v13, "UIState_v13"),
-    (0x0039_e6b8, ui_state_render, "UIState_Render"),
     (0x0039_e758, ui_state_add_screen, "UIState_AddScreen"),
     (0x0039_fcc8, ui_object_set_anim, "UIObject_SetAnim"),
     (0x0039_fd38, ui_object_clear_anim, "UIObject_ClearAnim"),
@@ -136,15 +121,12 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ui_screen_create_object,
         "UIScreen_CreateObject",
     ),
-    (0x0039_e510, ui_state_update, "UIState_Update"),
     (
         0x0039_ced0,
         ui_screen_create_objects,
         "UIScreen_CreateObjects",
     ),
-    (0x0039_c870, ui_screen_start_thread, "UIScreen_StartThread"),
     (0x0039_c778, uiscreen_lookup_value, "UIScreen_LookupValue"),
-    (0x0039_d758, ui_screen_handle_input, "UIScreen_HandleInput"),
     (0x0039_e288, ui_sound_base_ctor, "UISound_BaseCtor"),
     (0x0039_e4a0, ui_state_shutdown, "UIState_Shutdown"),
     (0x0039_e508, ui_state_post_input, "UIState_PostInput"),
@@ -197,7 +179,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_OBJECT_LOAD;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_ANIM_SET_CREATE_ANIM;
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_LIST_CTOR_2;
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_LIST_FIRST_4 as UI_LIST_FIRST_2;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_OBJECT_DTOR;
@@ -206,7 +187,7 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_SCREEN_FIND_OBJECT_2 as UI_SCREEN_FIND_OBJECT;
 
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL as UI_LIST_NODE_IS_SENTINEL_2;
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::UI_LIST_CTOR_2 as UI_LIST_CTOR;
+
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::UI_LIST_DELETE_ALL;
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::UI_LIST_NODE_DTOR_BODY;
 
@@ -1275,59 +1256,6 @@ pub fn ui_screen_cmd_goto_label(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // UI screens and groups.
 
-/// `void* UIScreen_FindObject(UIScreen* self, uint hash)` (0x39d860): walk the
-/// screen's object array and return the first live object whose hash matches.
-pub fn ui_screen_find_object(c: &mut Cpu) {
-    c.cycles += 3;
-    c.g[V1][0] = lw(c, p_3(c.g[A0][0], 0x3c));
-    if c.g[V1][0] != 0 {
-        c.cycles += 4;
-        c.g[V0][0] = lw(c, p_3(c.g[A0][0], 0x38));
-        c.g[V0][0] = lw(c, c.g[V0][0] as u32);
-        c.g[A3][0] = 0;
-        if c.g[V0][0] != 0 {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A2][0] = c.g[V1][0];
-            loop {
-                c.cycles += 3;
-                c.g[V1][0] = lw(c, c.g[A2][0] as u32);
-                c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(1));
-                let more;
-                if c.g[V1][0] == 0 {
-                    c.cycles += 1;
-                    c.g[V0][0] = (c.g[A3][0] < c.g[A0][0]) as u64;
-                    more = c.g[V0][0] != 0;
-                } else {
-                    c.cycles += 3;
-                    c.g[V0][0] = lw(c, p_3(c.g[V1][0], 0x38));
-                    if c.g[V0][0] != c.g[A1][0] {
-                        c.g[V0][0] = (c.g[A3][0] < c.g[A0][0]) as u64;
-                        more = c.g[V0][0] != 0;
-                    } else {
-                        c.cycles += 2;
-                        c.g[V0][0] = c.g[V1][0];
-                        abi::ret(c);
-                        return;
-                    }
-                }
-                c.cycles += 2;
-                c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(4));
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0039_d888);
-                    }
-                    continue;
-                }
-                break;
-            }
-        }
-    }
-    c.cycles += 2;
-    c.g[V0][0] = 0;
-    abi::ret(c);
-}
-
 // ---------------------------------------------------------------------------
 // UI screens.
 
@@ -1565,85 +1493,8 @@ pub fn ui_object_set_anim(c: &mut Cpu) {
     })
 }
 
-/// `UIState_ctor` (0x39E2A0): the base constructor of every UI state object
-/// (list links, vtable, engine, id byte and the widget list at +0x24).
-pub fn ui_state_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 29;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 0x49_0000;
-        frame.save(c, S0, 0x20);
-        c.g[A2][0] = 0xf;
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = 0xffff_ffff_ffff_ffff;
-        c.sb(r32(c, S0).wrapping_add(0x14), c.g[S1][0]);
-        c.g[V1][0] = 0x218;
-        sw_at(c, S0, 0x4, c.g[S0][0]);
-        c.g[V0][0] = low(c, V0).wrapping_add(0x46c8);
-        sw_at(c, S0, 0, c.g[S0][0]);
-        c.g[A0][0] = low(c, S0).wrapping_add(0x24);
-        sw_at(c, S0, 0xc, 0);
-        sw_at(c, S0, 0x20, 0);
-        sw_at(c, S0, 0x10, c.g[A1][0]);
-        c.sb(r32(c, S0).wrapping_add(0x15), c.g[A2][0]);
-        c.sh(r32(c, S0).wrapping_add(0x1c), c.g[V1][0]);
-        sw_at(c, S0, 0x8, c.g[V0][0]);
-        callee::UI_LIST_CTOR.call(c, 0x0039_e2f4)?;
-        c.sb(r32(c, S0).wrapping_add(0x44), c.g[S1][0]);
-        c.g[V0][0] = c.g[S0][0];
-        sw_at(c, S0, 0x40, 0);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Constructors.
-
-/// `func_0039E318` (0x39e318): the second half of a UI state's constructor.
-/// Installs vtable `0x4946c8` at `+8`, the id byte `0x0f` at `+0x15`, clears
-/// the flag words at `+0xc`/`+0x40` and constructs the widget list at `+0x24`
-/// (`UIList_ctor`). Signature: `void ctor(this, owner, engine)`.
-pub fn ui_state_ctor_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 29;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 0x49_0000;
-        frame.save(c, S0, 0x20);
-        c.g[A3][0] = 0xf;
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = u64::MAX;
-        sb_r(c, S0, 0x14, c.g[S1][0]);
-        c.g[V1][0] = 0x218;
-        sw_r(c, S0, 0x4, c.g[S0][0]);
-        c.g[V0][0] = sx(low_2(c, V0).wrapping_add(0x46c8));
-        sw_r(c, S0, 0x0, c.g[S0][0]);
-        c.g[A0][0] = sx(low_2(c, S0).wrapping_add(0x24));
-        sw_r(c, S0, 0xc, 0);
-        sw_r(c, S0, 0x10, c.g[A1][0]);
-        sb_r(c, S0, 0x15, c.g[A3][0]);
-        sh_r(c, S0, 0x1c, c.g[V1][0]);
-        sw_r(c, S0, 0x20, c.g[A2][0]);
-        c.g[RA][0] = sx(0x0039_e36c);
-        sw_r(c, S0, 0x8, c.g[V0][0]);
-        callee::UI_LIST_CTOR_2.call(c, 0x0039_e36c)?;
-        sb_r(c, S0, 0x44, c.g[S1][0]);
-        c.g[V0][0] = c.g[S0][0];
-        sw_r(c, S0, 0x40, 0);
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // UI screens.
@@ -1925,70 +1776,6 @@ pub fn ui_state_render(c: &mut Cpu) {
     })
 }
 
-/// `void UIState_dtor(UIState* self, int flags)` (0x39e390): run the list and
-/// node destructors, then free the object when `flags & 1`.
-pub fn ui_state_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x50);
-        'end: {
-            c.cycles += 33;
-            c.g[V0][0] = sx(0x0049_0000);
-            frame.save(c, S3, 0x10);
-            c.g[V0][0] = sx(0x0049_46c8);
-            c.g[S3][0] = c.g[A0][0];
-            frame.save(c, S1, 0x30);
-            frame.save(c, S0, 0x40);
-            c.g[S1][0] = sx(at_4(c.g[S3][0], 0x24));
-            frame.save(c, S2, 0x20);
-            c.g[A0][0] = c.g[S1][0];
-            frame.save_ra(c, 0);
-            c.g[S2][0] = c.g[A1][0];
-            c.g[RA][0] = sx(0x0039_e3c8);
-            Addr(at_4(c.g[S3][0], 8)).sw(c, c.g[V0][0]);
-            call_ptr(c, 0x0039_7948, 0x0039_e3c8)?;
-            c.g[V0][0] = sx(0x0049_0000);
-            c.g[A0][0] = c.g[S1][0];
-            c.g[V0][0] = sx(0x0049_4c98);
-            c.g[RA][0] = sx(0x0039_e3dc);
-            Addr(at_4(c.g[S3][0], 0x3c)).sw(c, c.g[V0][0]);
-            call_ptr(c, 0x0039_7948, 0x0039_e3dc)?;
-            c.g[S0][0] = sx(0x0049_0000);
-            c.g[A0][0] = sx(at_4(c.g[S3][0], 0x30));
-            c.g[S0][0] = sx(0x0049_4cc0);
-            c.g[RA][0] = sx(0x0039_e3f0);
-            Addr(at_4(c.g[S3][0], 0x38)).sw(c, c.g[S0][0]);
-            call_ptr(c, 0x003a_4868, 0x0039_e3f0)?;
-            Addr(at_4(c.g[S3][0], 0x2c)).sw(c, c.g[S0][0]);
-            c.g[RA][0] = sx(0x0039_e3fc);
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, 0x003a_4868, 0x0039_e3fc)?;
-            Addr(at_4(c.g[S3][0], 8)).sw(c, c.g[S0][0]);
-            c.g[RA][0] = sx(0x0039_e408);
-            c.g[A0][0] = c.g[S3][0];
-            call_ptr(c, 0x003a_4868, 0x0039_e408)?;
-            c.g[S2][0] &= 1;
-            let t = c.g[S2][0] == 0;
-            frame.restore(c, S0, 0x40);
-            if t {
-                break 'end;
-            }
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x0039_e41c);
-            c.g[A0][0] = c.g[S3][0];
-            call_ptr(c, 0x0031_7e50, 0x0039_e41c)?;
-            frame.restore(c, S0, 0x40);
-            break 'end;
-        }
-        c.cycles += 6;
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void cUIScroll_Render(self)` (0x39d968): render the scroll thumb's
 /// decoration (f12/f13 carry the caller's screen-space offsets).
 pub fn cui_scroll_render(c: &mut Cpu) {
@@ -2260,178 +2047,6 @@ pub fn ui_screen_dtor(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // UIState_Update (0x39e510)
-
-/// `UIState`: vtable (+8), owner (+0x10, its pad at +0xc), current pad
-/// index (+0x14, -1 when idle), pad mask (+0x15), screen list (+0x24).
-pub(crate) const UI_STATE_PAD_INDEX: u32 = 0x14;
-
-pub(crate) const UI_STATE_PAD_MASK: u32 = 0x15;
-
-pub(crate) const UI_STATE_SCREENS: u32 = 0x24;
-
-/// `obj->vt[slot](obj + delta)` with `vt = *(obj + 8)`; the vtable pointer
-/// goes to `vt_reg`, the function to `fn_reg` (as the original leaves them).
-pub(crate) fn ui_state_vcall(
-    c: &mut Cpu,
-    obj: u64,
-    slot: u32,
-    vt_reg: usize,
-    fn_reg: usize,
-    ret: u32,
-) -> crate::call::Flow {
-    let vt = ui_vector_lw(c, obj, 8);
-    c.g[vt_reg][0] = vt;
-    let delta = Addr((vt as u32).wrapping_add(slot)).lh(c);
-    let func = ui_vector_lw(c, vt, slot + 4);
-    c.g[fn_reg][0] = func;
-    c.g[A0][0] = sx((obj as u32).wrapping_add(delta as u32));
-    call_ptr(c, func as u32, ret)
-}
-
-/// `void UIState_Update(UIState* this)` (0x39e510): for pads 0 and 1 (the
-/// mask at +0x15 enabling the second test per pad): select the pad, and if
-/// it has input (pad vtable `+0x168`) and pressed "accept" (`+0x148`), or
-/// "alt" (`+0x140`) with the mask bit, offer the input to the state
-/// (vtable `+0x40`), else to each active screen (`+0x20`) until one takes
-/// it; then let the state react (`+0x48`) and stop. The pad index ends -1.
-pub fn ui_state_update(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S2, 0x10);
-        frame.save(c, S0, 0x30);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save(c, S1, 0x20);
-        frame.save_ra(c, 0);
-        let this = c.g[S2][0];
-        let owner = ui_vector_lw(c, this, 0x10);
-        c.g[V0][0] = owner;
-        c.g[S0][0] = Addr((this as u32).wrapping_add(UI_STATE_PAD_MASK)).lb(c);
-        c.g[S1][0] = ui_vector_lw(c, owner, 0xc);
-        Addr((this as u32).wrapping_add(UI_STATE_PAD_INDEX)).sb(c, 0);
-        loop {
-            c.cycles += 13;
-            let this = c.g[S2][0];
-            let pad = c.g[S1][0];
-            let vt = ui_vector_lw(c, pad, 8);
-            c.g[V0][0] = vt;
-            c.g[A1][0] = Addr((this as u32).wrapping_add(UI_STATE_PAD_INDEX)).lbu(c);
-            let delta = Addr((vt as u32).wrapping_add(0x160)).lh(c);
-            let func = ui_vector_lw(c, vt, 0x164);
-            c.g[A2][0] = func;
-            c.g[A0][0] = sx((pad as u32).wrapping_add(delta as u32));
-            call_ptr(c, func as u32, 0x0039_e550)?;
-            ui_state_vcall(c, c.g[S1][0], 0x168, V1, V0, 0x0039_e564)?;
-            let mut handle = false;
-            if c.g[V0][0] != 0 {
-                c.cycles += 7;
-                ui_state_vcall(c, c.g[S1][0], 0x148, V1, V0, 0x0039_e580)?;
-                if c.g[V0][0] != 0 {
-                    handle = true;
-                } else {
-                    c.cycles += 7;
-                    ui_state_vcall(c, c.g[S1][0], 0x140, V1, V0, 0x0039_e59c)?;
-                    let alt = c.g[V0][0] != 0;
-                    c.g[V0][0] = c.g[S0][0] & 1;
-                    if !alt {
-                        c.cycles += 1;
-                    } else {
-                        c.cycles += 2;
-                        if c.g[V0][0] != 0 {
-                            c.cycles += 1;
-                            handle = true;
-                        }
-                    }
-                }
-            }
-            if handle {
-                c.g[V1][0] = ui_vector_lw(c, c.g[S2][0], 8);
-                ui_state_handle_input(c)?;
-                c.cycles += 7;
-                c.g[A1][0] = c.g[S1][0];
-                ui_state_vcall(c, c.g[S2][0], 0x48, V0, V1, 0x0039_e63c)?;
-                break;
-            }
-            let this = c.g[S2][0] as u32;
-            c.g[V1][0] = Addr(this + UI_STATE_PAD_INDEX).lbu(c);
-            c.cycles += 7;
-            c.g[S0][0] = sx(((c.g[S0][0] as u32) as i32 >> 1) as u32);
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(1));
-            c.g[V0][0] = sx(((c.g[V1][0] as u32) << 24) as i32 as u32 >> 0);
-            c.g[V0][0] = sx((((c.g[V1][0] as u32) << 24) as i32 >> 24) as u32);
-            let more = (c.g[V0][0] as i64) < 2;
-            c.g[V0][0] = more as u64;
-            Addr(this + UI_STATE_PAD_INDEX).sb(c, c.g[V1][0]);
-            if !more {
-                c.cycles += 1;
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0039_e538);
-            }
-        }
-        c.g[V0][0] = u64::MAX;
-        c.cycles += 7;
-        frame.restore(c, S0, 0x30);
-        Addr((c.g[S2][0] as u32).wrapping_add(UI_STATE_PAD_INDEX)).sb(c, u64::MAX);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// Offer the pad (s1) to the state (vtable in v1, slot `+0x40`), then to
-/// the active screens until one takes it; leaves v0 = the state's vtable.
-pub(crate) fn ui_state_handle_input(c: &mut Cpu) -> crate::call::Flow {
-    c.cycles += 7;
-    c.g[A1][0] = c.g[S1][0];
-    let this = c.g[S2][0];
-    let vt = c.g[V1][0];
-    let delta = Addr((vt as u32).wrapping_add(0x40)).lh(c);
-    let func = ui_vector_lw(c, vt, 0x44);
-    c.g[V0][0] = func;
-    c.g[A0][0] = sx((this as u32).wrapping_add(delta as u32));
-    call_ptr(c, func as u32, 0x0039_e5c4)?;
-    if c.g[V0][0] == 0 {
-        c.cycles += 5;
-        c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(UI_STATE_SCREENS));
-        UI_LIST_FIRST.call(c, 0x0039_e5d4)?;
-        c.g[S0][0] = c.g[V0][0];
-        if c.g[S0][0] != 0 {
-            c.cycles += 2;
-            c.g[V0][0] = ui_vector_lw(c, c.g[S0][0], 0x14);
-            loop {
-                c.cycles += 3;
-                c.g[V0][0] &= 1;
-                c.g[A1][0] = c.g[S1][0];
-                if c.g[V0][0] != 0 {
-                    c.cycles += 7;
-                    ui_state_vcall(c, c.g[S0][0], 0x20, V1, V0, 0x0039_e608)?;
-                    if c.g[V0][0] != 0 {
-                        break;
-                    }
-                }
-                c.cycles += 5;
-                let node = c.g[S0][0];
-                c.g[S0][0] = ui_vector_lw(c, node, 4);
-                c.g[A0][0] = c.g[S0][0];
-                UI_LIST_NODE_IS_SENTINEL.call(c, 0x0039_e61c)?;
-                if c.g[V0][0] != 0 {
-                    c.cycles += 1;
-                    break;
-                }
-                c.g[V0][0] = ui_vector_lw(c, c.g[S0][0], 0x14);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0039_e5e8);
-                }
-            }
-        }
-    }
-    c.g[V0][0] = ui_vector_lw(c, c.g[S2][0], 8);
-    Ok(())
-}
 
 // ------------------------------------------------------------ UIScreen_CreateObject
 
@@ -3220,137 +2835,6 @@ pub fn ui_screen_create_objects(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `UIScreen::StartThread` (0x39c870): `(self a0, thread type a1 & 0xffff,
-/// a2)`. When `a2 == 0` the screen's primary thread (if any) is destroyed
-/// first. Allocates a 0x100-byte UI thread, initialises its fields, pushes
-/// it on the screen's thread list (`self + 0x18`) and returns it in v0.
-pub fn ui_screen_start_thread(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S1, 0x30);
-        frame.save(c, S2, 0x20);
-        c.g[S1][0] = c.g[A2][0];
-        frame.save(c, S3, 0x10);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save(c, S0, 0x40);
-        c.g[S3][0] = c.g[A1][0] & 0xffff;
-        frame.save_ra(c, 0);
-        if c.g[S1][0] == 0 {
-            c.cycles += 4;
-            Callee {
-                addr: 0x0039_c7c0,
-                f: ee::s13::f_0039c7c0,
-            }
-            .call(c, 0x0039_c8a0)?;
-            if c.g[V0][0] == 0 {
-                c.g[A1][0] = 0x490000;
-            } else {
-                c.cycles += 2;
-                c.g[A0][0] = c.g[V0][0];
-                Callee {
-                    addr: 0x0039_c518,
-                    f: ee::s13::f_0039c518,
-                }
-                .call(c, 0x0039_c8b0)?;
-                c.cycles += 1;
-                c.g[A1][0] = 0x490000;
-            }
-        } else {
-            c.cycles += 1;
-            c.g[A1][0] = 0x490000;
-        }
-        c.cycles += 49;
-        c.g[A0][0] = 0x14;
-        c.g[A2][0] = 0x100;
-        c.g[A3][0] = 0;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3e10));
-        call_ptr(c, 0x0031_7d70, 0x0039_c8c8)?;
-        c.g[S0][0] = c.g[V0][0];
-        let node = c.g[S0][0] as u32;
-        c.g[V1][0] = 1;
-        c.g[V0][0] = 0xffff;
-        let v = c.g[V1][0];
-        Addr(node.wrapping_add(0x12)).sb(c, v);
-        let v = c.g[V0][0];
-        Addr(node.wrapping_add(0x10)).sh(c, v);
-        c.g[A2][0] = 0xffff_ffff_feff_0000;
-        c.g[A2][0] |= 0xffff;
-        c.g[A3][0] = 0xffff_ffff_fdff_0000;
-        c.g[V0][0] = Addr(node.wrapping_add(0x10)).lw(c);
-        c.g[A3][0] |= 0xffff;
-        c.g[T0][0] = 0xffff;
-        c.g[A0][0] = 1;
-        c.g[V0][0] &= c.g[A2][0];
-        c.g[T1][0] = 0x0100_0000;
-        c.g[V0][0] &= c.g[A3][0];
-        c.g[V1][0] = (c.g[S1][0] < 0x1) as u64;
-        let v = c.g[V0][0];
-        Addr(node.wrapping_add(0x10)).sw(c, v);
-        c.g[V1][0] = sx((c.g[V1][0] as u32) << 25);
-        c.g[V0][0] = 0x490000;
-        let v = c.g[A0][0];
-        Addr(node.wrapping_add(0x12)).sb(c, v);
-        let v = c.g[T0][0];
-        Addr(node.wrapping_add(0x10)).sh(c, v);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x46a0));
-        let v = c.g[V0][0];
-        Addr(node.wrapping_add(0x8)).sw(c, v);
-        c.g[A0][0] = sx((c.g[S2][0] as u32).wrapping_add(0x18));
-        c.g[V0][0] = Addr(node.wrapping_add(0x10)).lw(c);
-        c.g[A1][0] = c.g[S0][0];
-        let v = c.g[S3][0];
-        Addr(node.wrapping_add(0xc)).sh(c, v);
-        c.g[V0][0] &= c.g[A2][0];
-        let v = c.g[T0][0];
-        Addr(node.wrapping_add(0xe)).sh(c, v);
-        c.g[V0][0] |= c.g[T1][0];
-        let v = c.g[S0][0];
-        Addr(node.wrapping_add(0x4)).sw(c, v);
-        c.g[V0][0] &= c.g[A3][0];
-        let v = c.g[S0][0];
-        Addr(node).sw(c, v);
-        c.g[V0][0] |= c.g[V1][0];
-        let v = c.g[V0][0];
-        Addr(node.wrapping_add(0x10)).sw(c, v);
-        Callee {
-            addr: 0x0039_7910,
-            f: ee::s13::f_00397910,
-        }
-        .call(c, 0x0039_c958)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `cUIGroup_HandleInput` (0x398798).
-pub(crate) const OC762_UIGROUP_HANDLE_INPUT: Callee = Callee {
-    addr: 0x0039_8798,
-    f: ee::s13::f_00398798,
-};
-
-/// `void UIScreen_HandleInput(UIScreen* self)` (0x39d758):
-/// `cUIGroup_HandleInput(&self->group)`, the group sitting at `self + 0x40`
-/// (7 cycles, 0x10 frame holding `ra`).
-pub fn ui_screen_handle_input(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x40));
-        OC762_UIGROUP_HANDLE_INPUT.call(c, 0x0039_d768)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
 }
 
 /// `u16 UIScreen_LookupValue(UIScreen* screen, u32 key)` (0x39c778): walks
@@ -4677,7 +4161,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
     pub(crate) use crate::game::fe::fereal::tests::oc787_install_fakes;
-    pub(crate) use crate::game::sound::bankmanager::tests::oc762_install_fakes;
 
     use crate::difftest::fakes;
     use crate::difftest::fakes::covered;
@@ -4694,7 +4177,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::ai::ai::tests::be_library;
     pub(crate) use crate::game::ai::ai::tests::SEEDS_2;
-    pub(crate) use crate::game::animation::animmodel::tests::SEEDS_4 as SEEDS_3;
     pub(crate) use crate::game::camera::cameracontroller::tests::fake_child;
     pub(crate) use crate::game::dirtysock::tagsunk::tests::slot_8 as slot_5;
     pub(crate) use crate::game::fe::debugfe::tests::OBJ;
@@ -4703,22 +4185,16 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base;
     pub(crate) use crate::game::fe::feasyncfile::tests::b;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_11 as base_4;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_13 as base_5;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_15 as base_6;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as base;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::be_library_5 as be_library_2;
+    pub(crate) use crate::game::fe::feasyncfile::tests::base_15 as base_6;
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_7 as be_library_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::clear_4 as clear;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::h;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::heap_init_5 as heap_init_2;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::strict;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w as w_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w as w_4;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::w as w_5;
     pub(crate) use crate::game::fe::feasyncfile::tests::w_2 as w;
 
@@ -4729,8 +4205,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_4 as OBJ_2;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_11 as SEEDS_7;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_14 as SEEDS_8;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_8 as SEEDS_5;
 
     pub(crate) use crate::game::fe::fememcard::tests::put_slot;
     pub(crate) use crate::game::fe::ovstatelodge::tests::slot;
@@ -4743,11 +4217,9 @@ pub(crate) mod tests {
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::base_14 as base_7;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::check3;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::SEEDS_10 as SEEDS_4;
-
     pub(crate) use crate::game::sound::bankmanager::tests::rng;
     pub(crate) use crate::game::sound::bankmanager::tests::SEEDS;
-    pub(crate) use crate::game::ui::uiengine::tests::alloc;
+
     use ssx3_ee as ee;
 
     #[test]
@@ -5737,51 +5209,6 @@ pub(crate) mod tests {
     // UI.
 
     #[test]
-    fn ui_screen_find_object_matches() {
-        check(
-            ee::s13::f_0039d860__generated,
-            ui_screen_find_object,
-            SEEDS_3,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x39d8_60);
-                let screen = DATA + 0x100;
-                clear(c, screen, 0x40);
-                let count = DATA + 0x200;
-                let objs = DATA + 0x300;
-                clear(c, count, 4);
-                clear(c, objs, 0x40);
-                let hash = r.next_u32();
-                if seed % 7 != 0 {
-                    let n = if seed % 5 == 0 { 0 } else { 1 + seed % 4 } as u32;
-                    w(c, count, n);
-                    w(c, screen + 0x38, count as u32);
-                    w(c, screen + 0x3c, objs as u32);
-                    for i in 0..n {
-                        let o = DATA + 0x400 + 0x40 * i;
-                        clear(c, o, 0x20);
-                        if (seed >> (i + 1)) & 1 == 0 {
-                            w(c, objs + 4 * i, o);
-                            w(
-                                c,
-                                o + 0x38,
-                                if i == n - 1 && seed % 3 == 0 {
-                                    hash
-                                } else {
-                                    r.next_u32()
-                                },
-                            );
-                        } else {
-                            w(c, objs + 4 * i, 0);
-                        }
-                    }
-                }
-                c.g[A0][0] = sx(screen);
-                c.g[A1][0] = hash as u64;
-            },
-        );
-    }
-
-    #[test]
     fn ui_screen_get_primary_thread_matches() {
         check(
             ssx3_ee::s13::f_0039c7c0__generated,
@@ -5895,39 +5322,6 @@ pub(crate) mod tests {
                     .write32(DATA + 0xc, if seed % 2 == 0 { old } else { anim });
                 c.bus.write32(anim, chain);
                 c.bus.write16(chain + 2, 5);
-            },
-        );
-    }
-
-    #[test]
-    fn ui_state_ctor_matches() {
-        check(
-            ee::s13::f_0039e2a0__generated,
-            ui_state_ctor,
-            SEEDS_4,
-            &|c, seed| {
-                machine(c, seed, 0x39_e2a0, 2);
-                c.g[A0][0] = (DATA + 0x2000) as u64;
-                c.g[A1][0] = (DATA + 0x2200) as u64;
-                c.pc = 0x0039_e2a0;
-            },
-        );
-    }
-
-    #[test]
-    fn ui_state_ctor_2_matches() {
-        check(
-            ee::s13::f_0039e318__generated,
-            ui_state_ctor_2,
-            SEEDS_5,
-            &|c, seed| {
-                machine(c, seed, 0x39e318, 2);
-                be_library_2(c);
-                world(c);
-                heap_init_2(c);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (DATA + 0x800) as u64;
-                c.g[A2][0] = (DATA + 0x900) as u64;
             },
         );
     }
@@ -6098,27 +5492,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------- UI dtor
 
-    #[test]
-    fn ui_state_dtor_matches() {
-        check(
-            ee::s13::f_0039e390__generated,
-            ui_state_dtor,
-            SEEDS_8,
-            &|c, seed| {
-                let _ = base_5(c, seed, 0x39e3_90, 4);
-                // A real heap object, so the `flags & 1` free is valid.
-                let obj = alloc(c, 0x60);
-                c.g[A0][0] = obj as u64;
-                c.g[A1][0] = (seed % 2) as u64;
-                // The two lists and the node destructor state.
-                w_4(c, obj + 0x24, 0);
-                w_4(c, obj + 0x28, 0);
-                w_4(c, obj + 0x30, 0);
-                w_4(c, obj + 0x34, 0);
-            },
-        );
-    }
-
     // ------------------------------------------------------------------- UI
 
     #[test]
@@ -6193,62 +5566,7 @@ pub(crate) mod tests {
             },
         );
     }
-
-    pub(crate) use crate::game::object::movenode::tests::oc383_vtable;
-    pub(crate) use crate::game::ui::uiengine::tests::oc383_ui_list;
     use std::sync::atomic::AtomicUsize;
-
-    /// Point vtable slot `off` at a real leaf returning 0 (fakes always
-    /// return non-zero).
-    pub(crate) fn oc383_slot_zero(c: &mut Cpu, vt: u32, off: u32) {
-        c.bus.write32(vt + off + 4, 0x0014_06c0);
-    }
-
-    #[test]
-    fn ui_state_update_matches() {
-        use crate::difftest::fakes::machine;
-        check(
-            ee::s13::f_0039e510__generated,
-            ui_state_update,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0xe510, 8);
-                c.pc = 0x0039_e510;
-                let this = DATA;
-                let (owner, pad) = (DATA + 0x100, DATA + 0x200);
-                let (state_vt, pad_vt, screen_vt) = (DATA + 0x800, DATA + 0x900, DATA + 0xa00);
-                fill(c, &mut r, this, 0x10);
-                c.bus.write32(this + 8, state_vt);
-                c.bus.write32(this + 0x10, owner);
-                c.bus.write32(owner + 0xc, pad);
-                c.bus.write32(pad + 8, pad_vt);
-                oc383_vtable(c, &mut r, state_vt, &[0x40, 0x48]);
-                oc383_vtable(c, &mut r, pad_vt, &[0x160, 0x168, 0x148, 0x140]);
-                oc383_vtable(c, &mut r, screen_vt, &[0x20]);
-                let bits = r.next_u32();
-                for (i, off) in [0x168u32, 0x148, 0x140].into_iter().enumerate() {
-                    if bits >> i & 1 == 0 {
-                        oc383_slot_zero(c, pad_vt, off);
-                    }
-                }
-                if bits & 8 == 0 {
-                    oc383_slot_zero(c, state_vt, 0x40);
-                }
-                if bits & 16 == 0 {
-                    oc383_slot_zero(c, screen_vt, 0x20);
-                }
-                // Screens: 0..3 nodes, some active (+0x14 bit 0).
-                let n = (seed % 4) as usize;
-                let nodes: Vec<u32> = (0..n as u32).map(|i| DATA + 0x1000 + 0x100 * i).collect();
-                for &node in &nodes {
-                    fill(c, &mut r, node, 8);
-                    c.bus.write32(node + 8, screen_vt);
-                }
-                oc383_ui_list(c, &mut r, this + UI_STATE_SCREENS, &nodes, DATA + 0x1800);
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
 
     /// Gate word for this test's fakes, and the find results they return.
     pub(crate) const UCS_CTRL: u32 = DATA + 0xf_0000;
@@ -6478,24 +5796,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn ui_screen_start_thread_matches() {
-        check(
-            ee::s13::f_0039c870__generated,
-            ui_screen_start_thread,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x0039_c870 ^ seed as u64);
-                scramble(c, &mut r);
-                crate::game::ai::computer::tests::rbc_test_allocator(c);
-                let this = DATA + 0x6000;
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = if seed % 3 == 0 { 1 } else { 0 };
-            },
-        );
-    }
-
     use crate::difftest::fakes::ptr;
 
     use crate::difftest::RA as DT_RA;
@@ -6503,21 +5803,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::festatecharsetup::tests::oc787_arm;
 
     pub(crate) use crate::game::fe::festatecharsetup::tests::OC787_OBJ;
-    pub(crate) use crate::game::worldpainter::worldpainterman::tests::oc762_machine;
-
-    /// `UIScreen_HandleInput`: forwards `self + 0x40` to `cUIGroup_HandleInput`.
-    #[test]
-    fn ui_screen_handle_input_matches() {
-        oc762_install_fakes();
-        covered(
-            ssx3_ee::s13::f_0039d758__generated,
-            ui_screen_handle_input,
-            100,
-            &|c, seed| {
-                oc762_machine(c, seed, 0x0039_d758, 1);
-            },
-        );
-    }
 
     /// `UIScreen_LookupValue`: a table of 0..5 entries `{key, stride, value}`
     /// with varying strides; the key is found at some entry or missing.

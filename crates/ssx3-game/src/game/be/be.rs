@@ -2,20 +2,19 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi;
-use crate::abi::r32;
 use crate::abi::reg;
 use crate::abi::set_reg;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::sp;
+
 use crate::call::Callee;
-use crate::call::Flow;
+
 use crate::call::Frame;
 use crate::call::VSlot;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::camera::camera::gp;
-pub(crate) use crate::game::fe::feasyncfile::gpn;
+
 pub(crate) use crate::game::fe::feasyncfile::lw;
 pub(crate) use crate::game::scripter::ssxscriptengine::p;
 pub(crate) use crate::game::wscript::wscriptman::gp as gp_2;
@@ -28,13 +27,11 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0014_dd98, be_library_shutdown, "BELibrary_Shutdown"),
     (
         0x0014_de28,
         be_reset_player_profile,
         "BE_ResetPlayerProfile",
     ),
-    (0x0014_de68, be_library_set_phase, "BELibrary_SetPhase"),
     (0x0014_dfa8, be_library_load_state, "BELibrary_LoadState"),
     (
         0x0014_e048,
@@ -65,8 +62,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::camera::camera::callee::BEBAGT_RESET_PROFILE;
 
     pub(crate) use crate::game::camera::camera::callee::BE_LIBRARY_RESET_PROFILE;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::BELIBRARY_DTOR;
 }
 
 // ---------------------------------------------------------------------------
@@ -180,118 +175,8 @@ pub fn be_reset_player_profile(c: &mut Cpu) {
     })
 }
 
-/// A vtable dispatch: `lh(vt + delta); lw(vt + delta + 4); a0 = obj + delta`.
-#[inline(always)]
-pub(crate) fn vt_call(
-    c: &mut Cpu,
-    vt: u64,
-    delta_off: u32,
-    obj: u64,
-    func_reg: usize,
-    ret: u32,
-) -> Flow {
-    let base = (vt as u32).wrapping_add(delta_off);
-    let delta = c.lh(base);
-    let func = c.lw(base.wrapping_add(4));
-    c.g[func_reg][0] = func;
-    c.g[A0][0] = sx((obj as u32).wrapping_add(delta as u32));
-    call_ptr(c, func as u32, ret)
-}
-
-/// `void BELibrary_SetPhase(int phase)` (0x0014de68): leave the previous
-/// phase's library (vtable `+0x18`/`+0x1c`) and enter the new one (vtable
-/// `+0x20`/`+0x24`), recording the phase in `gp-0x1efc`.
-pub fn be_library_set_phase(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        c.g[SP][0] = sx(sp(c).wrapping_sub(0x30));
-        c.g[V0][0] = c.lw(gpn(c, 0x1efc));
-        c.sq(S1, sp(c).wrapping_add(0x10));
-        c.sq(S0, sp(c).wrapping_add(0x20));
-        c.g[S1][0] = c.g[A0][0];
-        let same = c.g[V0][0] == c.g[S1][0];
-        c.sd(sp(c), c.g[RA][0]);
-        if !same {
-            c.cycles += 19;
-            c.g[S0][0] = sx(0x0053_08a8);
-            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S0][0] as u32));
-            c.g[A2][0] = c.lw(c.g[V0][0] as u32);
-            c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(4));
-            let vt = c.g[V1][0];
-            let obj = c.g[A2][0];
-            vt_call(c, vt, 0x18, obj, A1, 0x0014_deac)?;
-            c.g[V0][0] = sx((c.g[S1][0] as u32) << 2);
-            c.sw(gpn(c, 0x1efc), c.g[S1][0]);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S0][0] as u32));
-            c.g[A1][0] = c.lw(c.g[V0][0] as u32);
-            c.g[V1][0] = c.lw((c.g[A1][0] as u32).wrapping_add(4));
-            let vt = c.g[V1][0];
-            let obj = c.g[A1][0];
-            vt_call(c, vt, 0x20, obj, V0, 0x0014_ded0)?;
-        }
-        c.cycles += 5;
-        c.lq(S0, sp(c).wrapping_add(0x20));
-        c.lq(S1, sp(c).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(sp(c));
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x30));
-        abi::ret(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // BE library.
-
-/// `void BELibrary_Shutdown()` (0x14dd98): destroy the BE library, shut the
-/// three BE states down and free the singleton.
-pub fn be_library_shutdown(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x20);
-        c.g[A0][0] = Addr(gp(c, -0x1ef8)).lw(c);
-        frame.save(c, S0, 0x10);
-        let none = c.g[A0][0] == 0;
-        frame.save_ra(c, 0);
-        if !none {
-            c.cycles += 2;
-            c.g[A1][0] = 3;
-            callee::BELIBRARY_DTOR.call(c, 0x0014_ddb4)?;
-        }
-        c.cycles += 28;
-        c.g[S0][0] = 0x0053_0000;
-        c.g[A1][0] = Addr(p(r32(c, S0), 0x8a8)).lw(c);
-        c.g[S0][0] = sx(r32(c, S0).wrapping_add(0x8a8));
-        c.g[V0][0] = Addr(p(r32(c, A1), 4)).lw(c);
-        c.g[A0][0] = Addr(p(r32(c, V0), 0x10)).lh(c);
-        c.g[V1][0] = Addr(p(r32(c, V0), 0x14)).lw(c);
-        let target = r32(c, V1);
-        c.g[A0][0] = sx(p(r32(c, A1), r32(c, A0)));
-        call_ptr(c, target, 0x0014_ddd4)?;
-        c.g[A1][0] = Addr(p(r32(c, S0), 4)).lw(c);
-        c.g[V0][0] = Addr(p(r32(c, A1), 4)).lw(c);
-        c.g[A0][0] = Addr(p(r32(c, V0), 0x10)).lh(c);
-        c.g[V1][0] = Addr(p(r32(c, V0), 0x14)).lw(c);
-        let target = r32(c, V1);
-        c.g[A0][0] = sx(p(r32(c, A1), r32(c, A0)));
-        call_ptr(c, target, 0x0014_ddec)?;
-        c.g[A1][0] = Addr(p(r32(c, S0), 8)).lw(c);
-        c.g[V0][0] = Addr(p(r32(c, A1), 4)).lw(c);
-        c.g[A0][0] = Addr(p(r32(c, V0), 0x10)).lh(c);
-        c.g[V1][0] = Addr(p(r32(c, V0), 0x14)).lw(c);
-        let target = r32(c, V1);
-        c.g[A0][0] = sx(p(r32(c, A1), r32(c, A0)));
-        call_ptr(c, target, 0x0014_de04)?;
-        c.g[A0][0] = Addr(gp(c, -0x1f04)).lw(c);
-        call_ptr(c, 0x0031_7e50, 0x0014_de0c)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        Addr(gp(c, -0x1f04)).sw(c, 0);
-        Addr(gp(c, -0x1f00)).sw(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // BE library.
@@ -492,12 +377,8 @@ pub(crate) mod tests {
 
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base;
-    pub(crate) use crate::game::fe::feasyncfile::tests::globals_6 as globals;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::base as base_2;
     pub(crate) use crate::game::sound::bankmanager::tests::rng;
     pub(crate) use crate::game::sound::bankmanager::tests::SEEDS;
     pub(crate) use crate::game::wscript::wscriptman::tests::base_6 as base_3;
@@ -560,42 +441,6 @@ pub(crate) mod tests {
                 // No BE library: the first call is skipped for every second seed.
                 let library = if seed % 2 == 0 { 0 } else { DATA + 0x6000 };
                 c.bus.write32(GAME_GP.wrapping_sub(0x1ef8), library);
-            },
-        );
-    }
-
-    #[test]
-    fn be_library_set_phase_matches() {
-        check(
-            ee::s01::f_0014de68__generated,
-            be_library_set_phase,
-            80,
-            &|c, seed| {
-                let _ = base(c, seed, 0x14de, 2);
-                let old = (seed % 4) as u32;
-                let new = if seed % 2 == 0 { old } else { (seed / 4) % 4 };
-                w(c, GAME_GP.wrapping_sub(0x1efc), old);
-                c.g[A0][0] = new as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn be_library_shutdown_matches() {
-        check(
-            ee::s01::f_0014dd98__generated,
-            be_library_shutdown,
-            60,
-            &|c, seed| {
-                let _ = base_2(c, seed, 0x14_dd98);
-                globals(c);
-                // No BE library and no BE states: every call is a no-op or fake.
-                w(c, GAME_GP.wrapping_sub(0x1ef8), 0);
-                w(c, GAME_GP.wrapping_sub(0x1f04), 0);
-                w(c, GAME_GP.wrapping_sub(0x1f00), 0);
-                for i in 0..3u32 {
-                    w(c, 0x0053_08a8 + 4 * i, 0);
-                }
             },
         );
     }

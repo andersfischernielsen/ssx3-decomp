@@ -333,46 +333,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STATS_PROCESS_RENDER_STUB;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STATS_PROCESS_UPDATE_STUB;
 
-    /// `NetFEState_OnChildEventDefault` (same shard as its caller).
-    pub const NET_FE_ON_CHILD_EVENT_DEFAULT: u32 = 0x001a_93d0;
-
-    /// `cSharedLoginMan_SetAccountName` / `..._Password`.
-    pub const SHARED_LOGIN_SET_ACCOUNT_NAME: u32 = 0x0026_5f18;
-
-    pub const SHARED_LOGIN_SET_ACCOUNT_PASSWORD: u32 = 0x0026_5f68;
-
-    /// `MessageCenter_GetInbox`.
-    pub const MESSAGE_CENTER_GET_INBOX: u32 = 0x001e_39f8;
-
-    /// `UIState_OnActivate`.
-    pub const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
-
-    /// `SSXAudioSystem_GetInstance` / `_PlayFESound` / `_OnEventSelectEnter`.
-    pub const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
-
-    pub const AUDIO_PLAY_FE_SOUND: u32 = 0x0029_4f78;
-
-    pub const AUDIO_ON_EVENT_SELECT_ENTER: u32 = 0x0028_f5b8;
-
-    /// `cFEStateBuyAttrib_CommitPurchase`.
-    pub const BUY_ATTRIB_COMMIT_PURCHASE: u32 = 0x001f_5300;
-
-    /// `cFEState_OnActivate` / `cFEStateCareerStats_SelectPage`.
-    pub const FE_STATE_ON_ACTIVATE: u32 = 0x0018_6518;
-
-    pub const CAREER_STATS_SELECT_PAGE: u32 = 0x001f_5ba8;
-
-    /// `OVScreenRewardList_ShowPage`.
-    pub const REWARD_LIST_SHOW_PAGE: u32 = 0x001f_fd08;
-
-    /// `EventSelect_SetMode` / `EventSelect_Shutdown`.
-    pub const EVENT_SELECT_SET_MODE: u32 = 0x0020_30a0;
-
-    pub const EVENT_SELECT_SHUTDOWN: u32 = 0x0020_0af0;
-
-    /// `cOVStateOverlay_Shutdown`.
-    pub const OV_STATE_OVERLAY_SHUTDOWN: u32 = 0x0020_a430;
-
     /// `UIEngine_Update` / `AppModule_Update`.
     pub const UI_ENGINE_UPDATE: u32 = 0x0039_8038;
 

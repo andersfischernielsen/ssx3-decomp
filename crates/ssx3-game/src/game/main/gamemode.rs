@@ -219,10 +219,6 @@ pub(crate) mod callee {
     // s00
 
     // s01
-    pub const CBE_GET_BE: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::f_0014dc80,
-    };
 
     pub const BE_GET_RIDER_PROFILE: Callee = Callee {
         addr: 0x0014_a0e0,
@@ -249,17 +245,7 @@ pub(crate) mod callee {
         f: ee::s01::f_00159cd0,
     };
 
-    pub const UI_OBJECT_SHOW_CLAMP_ALPHA_HALF: Callee = Callee {
-        addr: 0x0019_4498,
-        f: ee::s02::f_00194498,
-    };
-
     // s03
-
-    pub const FE_ASYNC_MANAGER_SET_FILE_STATUS: Callee = Callee {
-        addr: 0x001a_39d8,
-        f: ee::s03::f_001a39d8,
-    };
 
     // s07
 
@@ -340,11 +326,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003a4868,
     };
 
-    pub const CUI_TEXT_SCROLL_SET_WIDE_STRING: Callee = Callee {
-        addr: 0x003a_1d30,
-        f: ee::s13::f_003a1d30,
-    };
-
     pub const CSTREAM_MAN_RESET: Callee = Callee {
         addr: 0x003a_6ed8,
         f: ee::s13::f_003a6ed8,
@@ -356,25 +337,12 @@ pub(crate) mod callee {
     };
 
     // Cross-shard calls the generator wrote as `call_indirect`.
-    pub const STR_HASH: u32 = 0x0031_7670;
-
-    pub const SPRINTF: u32 = 0x0041_7828;
 
     pub const MEMSET: u32 = 0x0041_6210;
 
     pub const MEMCPY: u32 = 0x0041_605c;
 
     pub const STRCPY: u32 = 0x0041_66f4;
-
-    pub const C_UI_SCREEN_GET_OBJECT_BY_HASH_NAME: u32 = 0x0039_d860;
-
-    pub const C_UI_ENGINE_ADD_SCREEN_BY_HASH_NAME: u32 = 0x0039_7cc0;
-
-    pub const C_UI_SCREEN_PLAY_FRAME: u32 = 0x0039_c870;
-
-    pub const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
-
-    pub const FUNC_0028F140: u32 = 0x0028_f140;
 }
 
 // ---------------------------------------------------------------------------

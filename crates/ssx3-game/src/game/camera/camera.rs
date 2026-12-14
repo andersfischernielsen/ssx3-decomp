@@ -70,12 +70,6 @@ pub(crate) mod callee {
         f: ee::s13::f_00398380,
     };
 
-    /// `UIState_ctor` (0x39e2a0).
-    pub const UI_STATE_CTOR: Callee = Callee {
-        addr: 0x0039_e2a0,
-        f: ee::s13::f_0039e2a0,
-    };
-
     /// `BENewPlayerInt_GetSlot` (0x147798; dispatches through its override slot).
     pub const BENEWPLAYER_GET_SLOT: Callee = Callee {
         addr: 0x0014_7798,
@@ -98,18 +92,6 @@ pub(crate) mod callee {
     pub const BE_OPTION_GET_MAX_HANDICAP: Callee = Callee {
         addr: 0x0014_f870,
         f: ee::s01::f_0014f870,
-    };
-
-    /// `cFEStateProfileLoad_RefreshProfileList` (0x18f2b8).
-    pub const FE_REFRESH_PROFILE_LIST: Callee = Callee {
-        addr: 0x0018_f2b8,
-        f: ee::s02::f_0018f2b8,
-    };
-
-    /// `cFEStateProfileLoad_RefreshSlots` (0x18f9d8).
-    pub const FE_REFRESH_SLOTS: Callee = Callee {
-        addr: 0x0018_f9d8,
-        f: ee::s02::f_0018f9d8,
     };
 }
 

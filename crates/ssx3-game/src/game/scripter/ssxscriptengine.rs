@@ -52,16 +52,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_DTOR_BODY;
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
 
-    pub const OV_SCREEN_PROFILE_SAVE_PDA_REFRESH_CARD_INFO: Callee = Callee {
-        addr: 0x0021_1380,
-        f: ee::s05::OVScreenProfileSavePDA_RefreshCardInfo,
-    };
-
-    pub const OV_SCREEN_PROFILE_SAVE_PDA_RESET_SLOT_LIST: Callee = Callee {
-        addr: 0x0021_1270,
-        f: ee::s05::OVScreenProfileSavePDA_ResetSlotList,
-    };
-
     pub const GAME_STATE_GOTO_NEXT_3: Callee = Callee {
         addr: 0x0023_3aa0,
         f: ee::s06::GameState_GotoNext,
@@ -197,84 +187,14 @@ pub(crate) mod callee {
         f: ee::s02::CameraTriggerMan_ClearData,
     };
 
-    pub const CFE_STATE_OPTIONS_CONTROLLER_SET_VIBRATION: Callee = Callee {
-        addr: 0x0018_d108,
-        f: ee::s02::cFEStateOptionsController_SetVibration,
-    };
-
-    pub const FE_LOCALE_UNLOAD_ALL_TABLES: Callee = Callee {
-        addr: 0x0019_5948,
-        f: ee::s02::FELocale_UnloadAllTables,
-    };
-
-    pub const CFE_STATE_NET_ACCOUNT_MEM_SET_STATE: Callee = Callee {
-        addr: 0x001b_70d0,
-        f: ee::s03::cFEStateNetAccountMem_SetState,
-    };
-
     pub const NET_FE_STATE_DTOR_3: Callee = Callee {
         addr: 0x001a_85d0,
         f: ee::s03::NetFEState_dtor,
     };
 
-    pub const CFE_LOAD_STATE_SETUP_RESULT_WIDGET: Callee = Callee {
-        addr: 0x0024_7ab0,
-        f: ee::s06::cFELoadState_SetupResultWidget,
-    };
-
     pub const SND_BANK_UNLOAD_MEMORY_2: Callee = Callee {
         addr: 0x0028_b7e0,
         f: ee::s07::SndBank_UnloadMemory,
-    };
-
-    pub const BUILD_BUDDY_LIST: Callee = Callee {
-        addr: 0x001a_5898,
-        f: ee::s03::cFEStateNetMessenger_BuildBuddyList,
-    };
-
-    pub const REFRESH_PLAYER_LIST: Callee = Callee {
-        addr: 0x001a_6978,
-        f: ee::s03::cFEStateNetMessenger_RefreshPlayerList,
-    };
-
-    pub const SET_SELECTED_USER: Callee = Callee {
-        addr: 0x001a_9890,
-        f: ee::s03::NetFEState_SetSelectedUser,
-    };
-
-    pub const GET_SELECTED_USER: Callee = Callee {
-        addr: 0x001a_98b0,
-        f: ee::s03::NetFEState_GetSelectedUser,
-    };
-
-    pub const SHOW_BUDDY_ACTION_POPUP: Callee = Callee {
-        addr: 0x001a_b370,
-        f: ee::s03::NetFEState_ShowBuddyActionPopup,
-    };
-
-    pub const ON_CHILD_EVENT: Callee = Callee {
-        addr: 0x001a_97b8,
-        f: ee::s03::NetFEState_OnChildEvent,
-    };
-
-    pub const GOTO_NEXT_STATE: Callee = Callee {
-        addr: 0x001a_8a40,
-        f: ee::s03::NetFEState_GotoNextState,
-    };
-
-    pub const HANDLE_NET_EVENT: Callee = Callee {
-        addr: 0x001a_8e40,
-        f: ee::s03::NetFEState_HandleNetEvent,
-    };
-
-    pub const ONLINE_CHARACTER_SELECT_CTOR: Callee = Callee {
-        addr: 0x001b_0f60,
-        f: ee::s03::cFEStateOnlineCharacterSelect_ctor,
-    };
-
-    pub const REQUEST_IMAGE: Callee = Callee {
-        addr: 0x001d_2150,
-        f: ee::s04::cFEStatePreviewReward_RequestImage,
     };
 
     pub const SEND_PACKET: Callee = Callee {
@@ -317,49 +237,9 @@ pub(crate) mod callee {
         f: ee::s07::SSXAudioSystem_SetChannelVolume,
     };
 
-    pub const GET_CHANNEL_VOLUME: Callee = Callee {
-        addr: 0x0028_7920,
-        f: ee::s07::SSXAudioSystem_GetChannelVolume,
-    };
-
     pub const AUDIO_SYSTEM_CTOR: Callee = Callee {
         addr: 0x0028_4c68,
         f: ee::s07::SSXAudioSystem_ctor,
-    };
-
-    pub const REPLAY_END_SAVE: Callee = Callee {
-        addr: 0x0027_0ed8,
-        f: ee::s07::Replay_EndSave,
-    };
-
-    pub const REPLAY_SET_CONTROLLER_INDEX: Callee = Callee {
-        addr: 0x0026_f898,
-        f: ee::s07::Replay_SetControllerIndex,
-    };
-
-    pub const UI_STATE_CTOR_2_2: Callee = Callee {
-        addr: 0x0039_e318,
-        f: ee::s13::UIState_ctor_2,
-    };
-
-    pub const UI_LIST_CTOR_2: Callee = Callee {
-        addr: 0x0039_77e8,
-        f: ee::s13::UIList_ctor,
-    };
-
-    pub const UI_MENU_SET_SELECTION: Callee = Callee {
-        addr: 0x0039_b960,
-        f: ee::s13::UIMenu_SetSelection,
-    };
-
-    pub const MEM_CARD_BASE_CTOR: Callee = Callee {
-        addr: 0x001d_53b0,
-        f: ee::s04::MemCardStateBase_ctor,
-    };
-
-    pub const MEM_CARD_ON_CHILD_EVENT: Callee = Callee {
-        addr: 0x001d_8700,
-        f: ee::s04::MemCardStateBase_OnChildEvent,
     };
 
     pub const SETUP_MAN_SET_LOCAL_CHARACTER: Callee = Callee {
@@ -447,29 +327,9 @@ pub(crate) mod callee {
         f: ee::s11::f_0034af38,
     };
 
-    pub const MC_MANAGER_GET: Callee = Callee {
-        addr: 0x0022_7f80,
-        f: ee::s05::f_00227f80,
-    };
-
     pub const UI_LIST_FIRST_5: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,
-    };
-
-    pub const UI_ASCII_TO_WIDE: Callee = Callee {
-        addr: 0x0039_7ad8,
-        f: ee::s13::f_00397ad8,
-    };
-
-    pub const UI_TEXT_SET_WIDE_STRING_INTERNAL: Callee = Callee {
-        addr: 0x003a_0eb0,
-        f: ee::s13::f_003a0eb0,
-    };
-
-    pub const BELIBRARY_DTOR: Callee = Callee {
-        addr: 0x0014_99a8,
-        f: ee::s01::f_001499a8,
     };
 
     pub const UI_SCREEN_FIND_OBJECT_3: Callee = Callee {
@@ -496,16 +356,6 @@ pub(crate) mod addr {
 
     pub(crate) use crate::game::bx::bxstringctor::addr::MEM_MAN_ALLOC;
 
-    pub const STR_HASH: u32 = 0x0031_7670;
-
-    pub const UI_ENGINE_CREATE_SCREEN: u32 = 0x0039_7cc0;
-
-    pub const UI_SCREEN_START_THREAD: u32 = 0x0039_c870;
-
-    pub const CLOSE_UNPINNED_POPUPS: u32 = 0x0039_f600;
-
-    pub const STRCASECMP: u32 = 0x0041_aa88;
-
     /// `strcmp`.
     pub const STRCMP: u32 = 0x0041_65a8;
 
@@ -513,37 +363,15 @@ pub(crate) mod addr {
 
     pub const MEMSET: u32 = 0x003e_6448;
 
-    pub const BE_GET_BE: u32 = 0x0014_dc80;
-
-    pub const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-
-    pub const MENU_POP_PAGE: u32 = 0x002c_c460;
-
-    pub const MENU_PUSH_PAGE: u32 = 0x002c_c3b8;
-
-    pub const FE_NET_SEND: u32 = 0x0025_aae0;
-
     pub const MENU_DTOR_2: u32 = 0x002c_a280;
 
     pub const MENU_DTOR: u32 = 0x002c_aa80;
-
-    pub const WORLD_GET: u32 = 0x0022_7f80;
-
-    pub const MC_STATUS_TEXT: u32 = 0x0024_1e18;
-
-    pub const RIDER_PREVIEW: u32 = 0x001a_0548;
-
-    pub const RIDER_PREVIEW_BOLTS: u32 = 0x0019_fbe0;
-
-    pub const BE_GET_INTERFACE_9: u32 = 0x0014_ad28;
 
     pub const SPATIAL_INSERT: u32 = 0x0032_91e0;
 
     pub const POSITION_MODIFIER_CTOR_3: u32 = 0x0035_6f68;
 
     pub const WORLD_PAINTER_2D: u32 = 0x002d_1be0;
-
-    pub const UI_OBJECT_BY_HASH: u32 = 0x0039_d860;
 
     pub const BANK_MONITOR_ADD: u32 = 0x002a_dbf0;
 }

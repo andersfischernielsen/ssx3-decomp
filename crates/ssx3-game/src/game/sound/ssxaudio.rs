@@ -18,13 +18,13 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::r;
 pub(crate) use crate::game::dirtysock::tagsunk::gp_3 as gp_2;
-pub(crate) use crate::game::fe::feasyncfile::at_5 as at_4;
+
 pub(crate) use crate::game::fe::feasyncfile::gp_15 as gp_6;
 pub(crate) use crate::game::fe::feasyncfile::gpa;
-pub(crate) use crate::game::fe::feasyncfile::lh;
+
 pub(crate) use crate::game::fe::feasyncfile::low_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_3;
-pub(crate) use crate::game::fe::feasyncfile::lw_6 as lw_4;
+
 pub(crate) use crate::game::fe::feasyncfile::sw_4 as sw_2;
 pub(crate) use crate::game::fe::festateloadhint::oc1009_base_minus;
 pub(crate) use crate::game::fe::festateloadhint::oc1009_ea;
@@ -95,11 +95,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "SSXAudioSystem_StopAllSounds",
     ),
     (
-        0x0028_6200,
-        ssx_audio_system_unload_front_end_audio,
-        "SSXAudioSystem_UnloadFrontEndAudio",
-    ),
-    (
         0x0028_6c00,
         ssx_audio_system_unload_world_banks,
         "SSXAudioSystem_UnloadWorldBanks",
@@ -138,11 +133,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0028_7520,
         audio_set_speech_volume,
         "SSXAudioSystem_SetSpeechVolume",
-    ),
-    (
-        0x0028_7558,
-        ssx_audio_system_set_music_channel_enabled,
-        "SSXAudioSystem_SetMusicChannelEnabled",
     ),
     (
         0x0028_75d0,
@@ -208,11 +198,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0028_9b18,
         ssx_audio_system_on_anim_sound_event,
         "SSXAudioSystem_OnAnimSoundEvent",
-    ),
-    (
-        0x0028_9b70,
-        ssx_audio_system_pause_game_audio,
-        "SSXAudioSystem_PauseGameAudio",
     ),
     (
         0x0028_9d08,
@@ -318,11 +303,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0028_62a8,
         ssx_audio_system_load_world_audio,
         "SSXAudioSystem_LoadWorldAudio",
-    ),
-    (
-        0x0028_7700,
-        ssx_audio_system_set_channel_volume,
-        "SSXAudioSystem_SetChannelVolume",
     ),
     (
         0x0028_7fc8,
@@ -486,21 +466,13 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::INI_PARSER_READ_QUOTED_STRING;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::SND_BANK_MAN_UNLOAD_BANK;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::SND_LOAD_QUEUE_FLUSH;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::SSX_AUDIO_SYSTEM_SET_MODE;
-
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::AUDIO_SYSTEM_CTOR;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::GET_CHANNEL_VOLUME;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::LEVEL_TO_VOLUME;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::SET_CHANNEL_VOLUME;
-
-    pub(crate) use crate::game::world::wscriptcache::callee::SSX_AUDIO_SYSTEM_PAUSE;
 
     pub(crate) use crate::game::wscript::wscriptman::callee::SET_FADE_GAIN;
 }
@@ -1136,33 +1108,6 @@ pub fn ssx_audio_system_destroy(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // SSX audio system: pause latches.
 
-/// `void SSXAudioSystem_PauseGameAudio(SSXAudioSystem* s)` (0x289b70): once
-/// per session (`s+0x5fb4`), pause the bank monitor and the music stream.
-pub fn ssx_audio_system_pause_game_audio(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = c.lw(r32(c, S0).wrapping_add(0x5fb4));
-        if c.g[V0][0] == 0 {
-            c.cycles += 7;
-            callee::SSX_AUDIO_SYSTEM_PAUSE.call(c, 0x0028_9b94)?;
-            let stream = r32(c, S0).wrapping_add(0x118);
-            c.g[A0][0] = sx(stream);
-            call_ptr(c, 0x002b_3a70, 0x0028_9b9c)?;
-            c.g[V0][0] = 1;
-            c.sw(r32(c, S0).wrapping_add(0x5fb4), c.g[V0][0]);
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `int SSXAudioSystem_SetOutputMode(SSXAudioSystem* sys, int mode)`
 /// (0x2854a8): apply `mode` through the audio object at `sys+0x118`'s slot
 /// 0x1d8 field, and when that reports 2 remember the mode at +0x62b0.
@@ -1510,56 +1455,6 @@ pub fn ssx_audio_system_set_music_volume(c: &mut Cpu) {
         frame.restore(c, S0, 0x10);
         frame.restore_ra(c, 0);
         frame.restore_fpr(c, 20, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `SSXAudioSystem_SetMusicChannelEnabled` (0x287558): turn the second music
-/// channel on (remembering the first channel's volume) or mute it.
-pub fn ssx_audio_system_set_music_channel_enabled(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let on = c.g[A1][0] != 0;
-        c.g[S0][0] = c.g[A0][0];
-        let mut enable_path = false;
-        if on {
-            c.cycles += 4;
-            c.g[V1][0] = lw_at(c, S0, 0x608c);
-            c.g[V0][0] = 2;
-            let is_alt = c.g[V1][0] == c.g[V0][0];
-            c.g[V0][0] = 3;
-            if !is_alt {
-                c.cycles += 2;
-                let is_alt2 = c.g[V1][0] == c.g[V0][0];
-                if !is_alt2 {
-                    c.cycles += 9;
-                    c.g[A1][0] = 1;
-                    callee::GET_CHANNEL_VOLUME.call(c, 0x0028_758c)?;
-                    c.mov_s(12, 0);
-                    c.g[A0][0] = c.g[S0][0];
-                    c.g[A1][0] = 2;
-                    callee::SET_CHANNEL_VOLUME.call(c, 0x0028_759c)?;
-                    c.g[V0][0] = 1;
-                    sw_at(c, S0, 0x62b8, c.g[V0][0]);
-                    enable_path = true;
-                }
-            }
-        }
-        if !enable_path {
-            c.cycles += 5;
-            c.mtc1(0, 12);
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A1][0] = 2;
-            callee::SET_CHANNEL_VOLUME.call(c, 0x0028_75b8)?;
-            sw_at(c, S0, 0x62b8, 0);
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
     })
@@ -2013,79 +1908,6 @@ pub fn ssx_audio_system_on_reset_race(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Audio system: unload front-end audio / song changed.
-
-/// `void SSXAudioSystem_UnloadFrontEndAudio(self)` (0x286200): stop the
-/// front-end music (depending on the two song slots), kill bank timers and
-/// unload the front-end bank.
-pub fn ssx_audio_system_unload_front_end_audio(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x20);
-        'end: {
-            'second: {
-                'first: {
-                    c.cycles += 8;
-                    c.g[V1][0] = 2;
-                    frame.save(c, S0, 0x10);
-                    frame.save_ra(c, 0);
-                    c.g[S0][0] = c.g[A0][0];
-                    c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x608c));
-                    let t = c.g[V0][0] == c.g[V1][0];
-                    if t {
-                        break 'first;
-                    }
-                    c.cycles += 3;
-                    c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x6090));
-                    if c.g[V0][0] != c.g[V1][0] {
-                        break 'second;
-                    }
-                    break 'first;
-                }
-                c.cycles += 4;
-                c.g[RA][0] = sx(0x0028_6234);
-                c.g[A0][0] = sx(at_4(c.g[S0][0], 0x118));
-                call_ptr(c, 0x002b_3ac0, 0x0028_6234)?;
-                c.g[A1][0] = 0;
-                break 'end;
-            }
-            c.cycles += 5;
-            c.g[AT][0] = 0x3f80_0000;
-            c.mtc1(1, 12);
-            c.g[RA][0] = sx(0x0028_624c);
-            c.g[A0][0] = sx(at_4(c.g[S0][0], 0x118));
-            call_ptr(c, 0x002b_3d48, 0x0028_624c)?;
-            c.g[A1][0] = 0;
-            break 'end;
-        }
-        c.cycles += 22;
-        c.g[RA][0] = sx(0x0028_6258);
-        c.g[A0][0] = c.g[S0][0];
-        callee::SSX_AUDIO_SYSTEM_SET_MODE.call(c, 0x0028_6258)?;
-        c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x118));
-        c.g[A0][0] = lw_4(c, c.g[V0][0] as u32);
-        c.g[RA][0] = sx(0x0028_6268);
-        c.g[A0][0] = sx(at_4(c.g[A0][0], 0x1d8));
-        call_ptr(c, 0x002a_dda0, 0x0028_6268)?;
-        c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x118));
-        c.g[A0][0] = lw_4(c, c.g[V0][0] as u32);
-        c.g[V1][0] = lw_4(c, at_4(c.g[A0][0], 0xab0));
-        c.g[A0][0] = sx(at_4(c.g[A0][0], 0x1d8));
-        c.g[V0][0] = lh(c, at_4(c.g[V1][0], 0x10));
-        c.g[A1][0] = lw_4(c, at_4(c.g[V1][0], 0x14));
-        let target = c.g[A1][0] as u32;
-        c.g[RA][0] = sx(0x0028_6288);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        call_ptr(c, target, 0x0028_6288)?;
-        c.g[V0][0] = lw_4(c, at_4(c.g[S0][0], 0x118));
-        c.g[A1][0] = 0;
-        c.g[RA][0] = sx(0x0028_6298);
-        c.g[A0][0] = lw_4(c, c.g[V0][0] as u32);
-        callee::SND_BANK_MAN_UNLOAD_BANK.call(c, 0x0028_6298)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `SndLoadQueue_ctor(self)` (0x28a058): five 0x18-byte queue nodes with the
 /// same vtable, linked into a count-6 ring, then publish the queue in the
@@ -7018,755 +6840,6 @@ fn ssx_audio_system_load_world_audio_resume(c: &mut Cpu) {
     });
 }
 
-/// `void SSXAudioSystem_SetChannelVolume(SSXAudioSystem* self, int channel, float volume)`: clamps the volume to [0, 1], scales it per channel (jump table, constants at gp+0x414..), stores volume and gain in the channel record at +0x62bc and for channel 0/1/4 updates the music player, the master volume or the per-bank gains.
-/// Hand port of the generated body (SSXAudioSystem_SetChannelVolume, 0x00287700), every register, cycle and
-/// call kept; any other `pc` (a resume after an unwound callee) runs the generated body.
-pub fn ssx_audio_system_set_channel_volume(c: &mut Cpu) {
-    if c.pc != 0x00287700 {
-        return ssx_audio_system_set_channel_volume_resume(c);
-    }
-    guest(c, |c| {
-        'b_2877e0: {
-            'b_2877dc: {
-                c.cycles += 17;
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
-                c.g[AT][0] = 0x3f800000;
-                c.mtc1(1, 0);
-                c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-                c.g[S2][0] = c.g[A1][0];
-                c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-                c.g[V0][0] = sx((c.g[S2][0] as u32) << 4);
-                c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x62bc));
-                c.mtc1(0, 1);
-                c.g[S1][0] = c.g[A0][0];
-                c.min_s(12, 12, 0);
-                c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                c.g[V0][0] = (c.g[S2][0] < 0xbu64) as u64;
-                let t = c.g[V0][0] == 0u64;
-                c.max_s(12, 12, 1);
-                if t {
-                    break 'b_2877dc;
-                } else {
-                    'b_2877d0: {
-                        'b_2877cc: {
-                            'b_2877c4: {
-                                'b_2877bc: {
-                                    'b_2877b4: {
-                                        'b_2877ac: {
-                                            'b_2877a4: {
-                                                'b_28779c: {
-                                                    'b_287794: {
-                                                        'b_28778c: {
-                                                            'b_28776c: {
-                                                                c.cycles += 7;
-                                                                c.g[V0][0] = 0x480000;
-                                                                c.g[V1][0] =
-                                                                    sx((c.g[S2][0] as u32) << 2);
-                                                                c.g[V0][0] = sx((c.g[V0][0]
-                                                                    as u32)
-                                                                    .wrapping_add(0x2900));
-                                                                c.g[V1][0] = sx((c.g[V1][0]
-                                                                    as u32)
-                                                                    .wrapping_add(
-                                                                        c.g[V0][0] as u32,
-                                                                    ));
-                                                                c.g[A0][0] =
-                                                                    c.lw(c.g[V1][0] as u32);
-                                                                let t = c.g[A0][0] as u32;
-                                                                match t {
-                                                                    0x00287760 => {
-                                                                        c.cycles += 3;
-                                                                        c.swc1(
-                                                                            12,
-                                                                            (c.g[S0][0] as u32)
-                                                                                .wrapping_add(0x4),
-                                                                        );
-                                                                        let t = true;
-                                                                        c.swc1(
-                                                                            12,
-                                                                            c.g[S0][0] as u32,
-                                                                        );
-                                                                        if t {
-                                                                            break 'b_2877dc;
-                                                                        } else {
-                                                                            break 'b_28776c;
-                                                                        }
-                                                                    }
-                                                                    0x0028776c => {
-                                                                        break 'b_28776c;
-                                                                    }
-                                                                    0x0028778c => {
-                                                                        break 'b_28778c;
-                                                                    }
-                                                                    0x00287794 => {
-                                                                        break 'b_287794;
-                                                                    }
-                                                                    0x0028779c => {
-                                                                        break 'b_28779c;
-                                                                    }
-                                                                    0x002877a4 => {
-                                                                        break 'b_2877a4;
-                                                                    }
-                                                                    0x002877ac => {
-                                                                        break 'b_2877ac;
-                                                                    }
-                                                                    0x002877b4 => {
-                                                                        break 'b_2877b4;
-                                                                    }
-                                                                    0x002877bc => {
-                                                                        break 'b_2877bc;
-                                                                    }
-                                                                    0x002877c4 => {
-                                                                        break 'b_2877c4;
-                                                                    }
-                                                                    0x002877cc => {
-                                                                        break 'b_2877cc;
-                                                                    }
-                                                                    _ => {
-                                                                        c.jump_out(
-                                                                            t, 0x00287700,
-                                                                            0x00287920,
-                                                                        );
-                                                                        return Ok(());
-                                                                    }
-                                                                }
-                                                            }
-                                                            c.cycles += 8;
-                                                            c.lwc1(
-                                                                0,
-                                                                (c.g[GP][0] as u32)
-                                                                    .wrapping_add(0x418),
-                                                            );
-                                                            c.g[A0][0] = sx((c.g[S1][0] as u32)
-                                                                .wrapping_add(0x118));
-                                                            c.swc1(12, c.g[S0][0] as u32);
-                                                            c.mul_s(0, 12, 0);
-                                                            c.g[RA][0] = sx(0x00287784);
-                                                            c.swc1(
-                                                                0,
-                                                                (c.g[S0][0] as u32)
-                                                                    .wrapping_add(0x4),
-                                                            );
-                                                            call_ptr(c, 0x002b4388, 0x00287784)?;
-                                                            let t = true;
-                                                            c.g[V0][0] =
-                                                                sx((c.g[S2][0] as u32) << 2);
-                                                            if t {
-                                                                break 'b_2877e0;
-                                                            } else {
-                                                                break 'b_28778c;
-                                                            }
-                                                        }
-                                                        c.cycles += 2;
-                                                        let t = true;
-                                                        c.lwc1(
-                                                            0,
-                                                            (c.g[GP][0] as u32).wrapping_add(0x420),
-                                                        );
-                                                        if t {
-                                                            break 'b_2877d0;
-                                                        } else {
-                                                            break 'b_287794;
-                                                        }
-                                                    }
-                                                    c.cycles += 2;
-                                                    let t = true;
-                                                    c.lwc1(
-                                                        0,
-                                                        (c.g[GP][0] as u32).wrapping_add(0x424),
-                                                    );
-                                                    if t {
-                                                        break 'b_2877d0;
-                                                    } else {
-                                                        break 'b_28779c;
-                                                    }
-                                                }
-                                                c.cycles += 2;
-                                                let t = true;
-                                                c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x41c));
-                                                if t {
-                                                    break 'b_2877d0;
-                                                } else {
-                                                    break 'b_2877a4;
-                                                }
-                                            }
-                                            c.cycles += 2;
-                                            let t = true;
-                                            c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x414));
-                                            if t {
-                                                break 'b_2877d0;
-                                            } else {
-                                                break 'b_2877ac;
-                                            }
-                                        }
-                                        c.cycles += 2;
-                                        let t = true;
-                                        c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x428));
-                                        if t {
-                                            break 'b_2877d0;
-                                        } else {
-                                            break 'b_2877b4;
-                                        }
-                                    }
-                                    c.cycles += 2;
-                                    let t = true;
-                                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x42c));
-                                    if t {
-                                        break 'b_2877d0;
-                                    } else {
-                                        break 'b_2877bc;
-                                    }
-                                }
-                                c.cycles += 2;
-                                let t = true;
-                                c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x430));
-                                if t {
-                                    break 'b_2877d0;
-                                } else {
-                                    break 'b_2877c4;
-                                }
-                            }
-                            c.cycles += 2;
-                            let t = true;
-                            c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x434));
-                            if t {
-                                break 'b_2877d0;
-                            } else {
-                                break 'b_2877cc;
-                            }
-                        }
-                        c.cycles += 1;
-                        c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x438));
-                        break 'b_2877d0;
-                    }
-                    c.cycles += 3;
-                    c.swc1(12, c.g[S0][0] as u32);
-                    c.mul_s(0, 12, 0);
-                    c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
-                    break 'b_2877dc;
-                }
-            }
-            c.cycles += 1;
-            c.g[V0][0] = sx((c.g[S2][0] as u32) << 2);
-            break 'b_2877e0;
-        }
-        'b_287910: {
-            'b_28790c: {
-                'b_287870: {
-                    'b_287860: {
-                        c.cycles += 11;
-                        c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0x4));
-                        c.g[V1][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                        c.g[A0][0] = 0x1;
-                        c.lwc1(0, (c.g[V1][0] as u32).wrapping_add(0x6394));
-                        c.g[V0][0] = c.g[V1][0];
-                        c.mul_s(1, 1, 0);
-                        c.swc1(1, (c.g[S0][0] as u32).wrapping_add(0x8));
-                        c.lwc1(0, (c.g[V0][0] as u32).wrapping_add(0x63e4));
-                        c.mul_s(1, 1, 0);
-                        let t = c.g[S2][0] == c.g[A0][0];
-                        c.swc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                        if t {
-                            break 'b_287860;
-                        } else {
-                            'b_287838: {
-                                'b_287828: {
-                                    c.cycles += 3;
-                                    c.g[V0][0] = ((c.g[S2][0] as i64) < 2i64) as u64;
-                                    if c.g[V0][0] == 0u64 {
-                                        c.g[V0][0] = 0x4;
-                                        break 'b_287828;
-                                    } else {
-                                        c.cycles += 2;
-                                        let t = c.g[S2][0] == 0u64;
-                                        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                                        if t {
-                                            break 'b_287838;
-                                        } else {
-                                            c.cycles += 2;
-                                            let t = true;
-                                            c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-                                            if t {
-                                                break 'b_287910;
-                                            } else {
-                                                break 'b_287828;
-                                            }
-                                        }
-                                    }
-                                }
-                                c.cycles += 2;
-                                let t = c.g[S2][0] == c.g[V0][0];
-                                c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x43c));
-                                if t {
-                                    break 'b_287870;
-                                } else {
-                                    c.cycles += 2;
-                                    let t = true;
-                                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                                    if t {
-                                        break 'b_28790c;
-                                    } else {
-                                        break 'b_287838;
-                                    }
-                                }
-                            }
-                            c.cycles += 10;
-                            c.g[AT][0] = 0x42fe0000;
-                            c.mtc1(1, 0);
-                            c.mul_s(0, 1, 0);
-                            c.cvt_w_s(1, 0);
-                            c.mfc1(4, 1);
-                            c.g[A0][0] = sx((c.g[A0][0] as u32) << 24);
-                            c.g[RA][0] = sx(0x00287858);
-                            c.g[A0][0] = sx(((c.g[A0][0] as u32) as i32 >> 24) as u32);
-                            call_ptr(c, 0x003b8160, 0x00287858)?;
-                            let t = true;
-                            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                            if t {
-                                break 'b_28790c;
-                            } else {
-                                break 'b_287860;
-                            }
-                        }
-                    }
-                    c.cycles += 4;
-                    c.g[RA][0] = sx(0x00287868);
-                    c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x118));
-                    call_ptr(c, 0x002b4388, 0x00287868)?;
-                    let t = true;
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    if t {
-                        break 'b_28790c;
-                    } else {
-                        break 'b_287870;
-                    }
-                }
-                c.cycles += 39;
-                c.lwc1(2, (c.g[GP][0] as u32).wrapping_add(0x440));
-                c.mul_s(0, 1, 0);
-                c.lwc1(3, (c.g[GP][0] as u32).wrapping_add(0x444));
-                c.lwc1(4, (c.g[GP][0] as u32).wrapping_add(0x448));
-                c.lwc1(5, (c.g[GP][0] as u32).wrapping_add(0x44c));
-                c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x636c));
-                c.lwc1(6, (c.g[GP][0] as u32).wrapping_add(0x450));
-                c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                c.lwc1(7, (c.g[GP][0] as u32).wrapping_add(0x454));
-                c.mul_s(1, 1, 2);
-                c.lwc1(8, (c.g[GP][0] as u32).wrapping_add(0x458));
-                c.lwc1(2, (c.g[GP][0] as u32).wrapping_add(0x45c));
-                c.lwc1(9, (c.g[GP][0] as u32).wrapping_add(0x460));
-                c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6370));
-                c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
-                c.mul_s(0, 0, 3);
-                c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x6374));
-                c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                c.mul_s(1, 1, 4);
-                c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6378));
-                c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
-                c.mul_s(0, 0, 5);
-                c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x637c));
-                c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                c.mul_s(1, 1, 6);
-                c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6380));
-                c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
-                c.mul_s(0, 0, 7);
-                c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x6384));
-                c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                c.mul_s(1, 1, 8);
-                c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6388));
-                c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
-                c.mul_s(0, 0, 2);
-                c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x638c));
-                c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                c.mul_s(1, 1, 9);
-                c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6390));
-                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                break 'b_28790c;
-            }
-            c.cycles += 1;
-            c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-            break 'b_287910;
-        }
-        c.cycles += 4;
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-        c.pc = t;
-        return Ok(());
-    });
-}
-
-/// Native resume of `ssx_audio_system_set_channel_volume` (converted from the `entries` body): any entry
-/// other than 0x00287700, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
-fn ssx_audio_system_set_channel_volume_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x00287700 => {
-                    c.cycles += 17;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
-                    c.g[AT][0] = 0x3f800000;
-                    c.mtc1(1, 0);
-                    c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-                    c.g[S2][0] = c.g[A1][0];
-                    c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-                    c.g[V0][0] = sx((c.g[S2][0] as u32) << 4);
-                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x62bc));
-                    c.mtc1(0, 1);
-                    c.g[S1][0] = c.g[A0][0];
-                    c.min_s(12, 12, 0);
-                    c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                    c.g[V0][0] = (c.g[S2][0] < 0xbu64) as u64;
-                    let t = c.g[V0][0] == 0u64;
-                    c.max_s(12, 12, 1);
-                    if t {
-                        pc = 0x002877dc;
-                        continue;
-                    }
-                    pc = 0x00287744;
-                    continue;
-                }
-                0x00287744 => {
-                    c.cycles += 7;
-                    c.g[V0][0] = 0x480000;
-                    c.g[V1][0] = sx((c.g[S2][0] as u32) << 2);
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x2900));
-                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                    c.g[A0][0] = c.lw(c.g[V1][0] as u32);
-                    let t = c.g[A0][0] as u32;
-
-                    pc = t;
-                    continue;
-                }
-                0x00287760 => {
-                    c.cycles += 3;
-                    c.swc1(12, (c.g[S0][0] as u32).wrapping_add(0x4));
-                    let t = true;
-                    c.swc1(12, c.g[S0][0] as u32);
-                    if t {
-                        pc = 0x002877dc;
-                        continue;
-                    }
-                    pc = 0x0028776c;
-                    continue;
-                }
-                0x0028776c => {
-                    c.cycles += 8;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x418));
-                    c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x118));
-                    c.swc1(12, c.g[S0][0] as u32);
-                    c.mul_s(0, 12, 0);
-                    c.g[RA][0] = sx(0x00287784);
-                    c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
-                    call_ptr(c, 0x002b4388, 0x00287784)?;
-                    let t = true;
-                    c.g[V0][0] = sx((c.g[S2][0] as u32) << 2);
-                    if t {
-                        pc = 0x002877e0;
-                        continue;
-                    }
-                    pc = 0x0028778c;
-                    continue;
-                }
-                0x0028778c => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x420));
-                    if t {
-                        pc = 0x002877d0;
-                        continue;
-                    }
-                    pc = 0x00287794;
-                    continue;
-                }
-                0x00287794 => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x424));
-                    if t {
-                        pc = 0x002877d0;
-                        continue;
-                    }
-                    pc = 0x0028779c;
-                    continue;
-                }
-                0x0028779c => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x41c));
-                    if t {
-                        pc = 0x002877d0;
-                        continue;
-                    }
-                    pc = 0x002877a4;
-                    continue;
-                }
-                0x002877a4 => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x414));
-                    if t {
-                        pc = 0x002877d0;
-                        continue;
-                    }
-                    pc = 0x002877ac;
-                    continue;
-                }
-                0x002877ac => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x428));
-                    if t {
-                        pc = 0x002877d0;
-                        continue;
-                    }
-                    pc = 0x002877b4;
-                    continue;
-                }
-                0x002877b4 => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x42c));
-                    if t {
-                        pc = 0x002877d0;
-                        continue;
-                    }
-                    pc = 0x002877bc;
-                    continue;
-                }
-                0x002877bc => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x430));
-                    if t {
-                        pc = 0x002877d0;
-                        continue;
-                    }
-                    pc = 0x002877c4;
-                    continue;
-                }
-                0x002877c4 => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x434));
-                    if t {
-                        pc = 0x002877d0;
-                        continue;
-                    }
-                    pc = 0x002877cc;
-                    continue;
-                }
-                0x002877cc => {
-                    c.cycles += 1;
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x438));
-                    pc = 0x002877d0;
-                    continue;
-                }
-                0x002877d0 => {
-                    c.cycles += 3;
-                    c.swc1(12, c.g[S0][0] as u32);
-                    c.mul_s(0, 12, 0);
-                    c.swc1(0, (c.g[S0][0] as u32).wrapping_add(0x4));
-                    pc = 0x002877dc;
-                    continue;
-                }
-                0x002877dc => {
-                    c.cycles += 1;
-                    c.g[V0][0] = sx((c.g[S2][0] as u32) << 2);
-                    pc = 0x002877e0;
-                    continue;
-                }
-                0x002877e0 => {
-                    c.cycles += 11;
-                    c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0x4));
-                    c.g[V1][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-                    c.g[A0][0] = 0x1;
-                    c.lwc1(0, (c.g[V1][0] as u32).wrapping_add(0x6394));
-                    c.g[V0][0] = c.g[V1][0];
-                    c.mul_s(1, 1, 0);
-                    c.swc1(1, (c.g[S0][0] as u32).wrapping_add(0x8));
-                    c.lwc1(0, (c.g[V0][0] as u32).wrapping_add(0x63e4));
-                    c.mul_s(1, 1, 0);
-                    let t = c.g[S2][0] == c.g[A0][0];
-                    c.swc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    if t {
-                        pc = 0x00287860;
-                        continue;
-                    }
-                    pc = 0x0028780c;
-                    continue;
-                }
-                0x0028780c => {
-                    c.cycles += 3;
-                    c.g[V0][0] = ((c.g[S2][0] as i64) < 2i64) as u64;
-
-                    if c.g[V0][0] == 0u64 {
-                        c.g[V0][0] = 0x4;
-                        pc = 0x00287828;
-                        continue;
-                    }
-                    pc = 0x00287818;
-                    continue;
-                }
-                0x00287818 => {
-                    c.cycles += 2;
-                    let t = c.g[S2][0] == 0u64;
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    if t {
-                        pc = 0x00287838;
-                        continue;
-                    }
-                    pc = 0x00287820;
-                    continue;
-                }
-                0x00287820 => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-                    if t {
-                        pc = 0x00287910;
-                        continue;
-                    }
-                    pc = 0x00287828;
-                    continue;
-                }
-                0x00287828 => {
-                    c.cycles += 2;
-                    let t = c.g[S2][0] == c.g[V0][0];
-                    c.lwc1(0, (c.g[GP][0] as u32).wrapping_add(0x43c));
-                    if t {
-                        pc = 0x00287870;
-                        continue;
-                    }
-                    pc = 0x00287830;
-                    continue;
-                }
-                0x00287830 => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    if t {
-                        pc = 0x0028790c;
-                        continue;
-                    }
-                    pc = 0x00287838;
-                    continue;
-                }
-                0x00287838 => {
-                    c.cycles += 10;
-                    c.g[AT][0] = 0x42fe0000;
-                    c.mtc1(1, 0);
-                    c.mul_s(0, 1, 0);
-                    c.cvt_w_s(1, 0);
-                    c.mfc1(4, 1);
-                    c.g[A0][0] = sx((c.g[A0][0] as u32) << 24);
-                    c.g[RA][0] = sx(0x00287858);
-                    c.g[A0][0] = sx(((c.g[A0][0] as u32) as i32 >> 24) as u32);
-                    call_ptr(c, 0x003b8160, 0x00287858)?;
-                    let t = true;
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    if t {
-                        pc = 0x0028790c;
-                        continue;
-                    }
-                    pc = 0x00287860;
-                    continue;
-                }
-                0x00287860 => {
-                    c.cycles += 4;
-                    c.g[RA][0] = sx(0x00287868);
-                    c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x118));
-                    call_ptr(c, 0x002b4388, 0x00287868)?;
-                    let t = true;
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    if t {
-                        pc = 0x0028790c;
-                        continue;
-                    }
-                    pc = 0x00287870;
-                    continue;
-                }
-                0x00287870 => {
-                    c.cycles += 39;
-                    c.lwc1(2, (c.g[GP][0] as u32).wrapping_add(0x440));
-                    c.mul_s(0, 1, 0);
-                    c.lwc1(3, (c.g[GP][0] as u32).wrapping_add(0x444));
-                    c.lwc1(4, (c.g[GP][0] as u32).wrapping_add(0x448));
-                    c.lwc1(5, (c.g[GP][0] as u32).wrapping_add(0x44c));
-                    c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x636c));
-                    c.lwc1(6, (c.g[GP][0] as u32).wrapping_add(0x450));
-                    c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.lwc1(7, (c.g[GP][0] as u32).wrapping_add(0x454));
-                    c.mul_s(1, 1, 2);
-                    c.lwc1(8, (c.g[GP][0] as u32).wrapping_add(0x458));
-                    c.lwc1(2, (c.g[GP][0] as u32).wrapping_add(0x45c));
-                    c.lwc1(9, (c.g[GP][0] as u32).wrapping_add(0x460));
-                    c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6370));
-                    c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.mul_s(0, 0, 3);
-                    c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x6374));
-                    c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.mul_s(1, 1, 4);
-                    c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6378));
-                    c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.mul_s(0, 0, 5);
-                    c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x637c));
-                    c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.mul_s(1, 1, 6);
-                    c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6380));
-                    c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.mul_s(0, 0, 7);
-                    c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x6384));
-                    c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.mul_s(1, 1, 8);
-                    c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6388));
-                    c.lwc1(0, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.mul_s(0, 0, 2);
-                    c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x638c));
-                    c.lwc1(1, (c.g[S0][0] as u32).wrapping_add(0xc));
-                    c.mul_s(1, 1, 9);
-                    c.swc1(1, (c.g[S1][0] as u32).wrapping_add(0x6390));
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    pc = 0x0028790c;
-                    continue;
-                }
-                0x0028790c => {
-                    c.cycles += 1;
-                    c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-                    pc = 0x00287910;
-                    continue;
-                }
-                0x00287910 => {
-                    c.cycles += 4;
-                    c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    let t = c.g[RA][0] as u32;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-                    c.pc = t;
-                    return Ok(());
-                }
-                _ => {
-                    c.jump_out(pc, 0x00287700, 0x00287920);
-                    return Ok(());
-                }
-            }
-        }
-    });
-}
-
 /// `SSXAudioSystem_LoadVolumeConfig(self)` (0x00287fc8): read the audio mix
 /// config (an INI file of sections with MUSIC, DJ, PA, CHARACTER, BOARD,
 /// COLLISION, AMBIENT, ARCADESFX, ARCADESPEECH levels and a TIME in ms) into
@@ -11795,7 +10868,7 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::base_11 as base_7;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_12 as base_8;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_13 as base_9;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::base_3 as base_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base_3;
 
@@ -11803,7 +10876,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::heap_init_5 as heap_init;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::slot_9 as slot_4;
     pub(crate) use crate::game::fe::feasyncfile::tests::string_2 as string;
     pub(crate) use crate::game::fe::feasyncfile::tests::w_4 as w_2;
 
@@ -11811,8 +10883,7 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2_3 as OBJ2;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_2 as OBJ;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SCRATCH as SCRATCH_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_14 as SEEDS_6;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_8 as SEEDS_5;
     pub(crate) use crate::game::fe::feasyncfile::tests::WORLD_2 as WORLD;
 
@@ -12190,24 +11261,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ssx_audio_system_pause_game_audio_matches() {
-        check(
-            ee::s07::f_00289b70__generated,
-            ssx_audio_system_pause_game_audio,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x28_9b70, 0);
-                let obj = DATA + 0x1000;
-                c.bus
-                    .write32(obj + 0x5fb4, if seed % 2 == 0 { 1 } else { 0 });
-                c.bus.write32(obj + 0x118, DATA + 0x2000);
-                c.g[A0][0] = sx(obj);
-                c.g[A1][0] = r.next_u32() as u64;
-            },
-        );
-    }
-
-    #[test]
     fn ssx_audio_system_set_output_mode_matches() {
         check(
             ee::s07::f_002854a8__generated,
@@ -12394,23 +11447,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ssx_audio_system_set_music_channel_enabled_matches() {
-        check(
-            ee::s07::f_00287558__generated,
-            ssx_audio_system_set_music_channel_enabled,
-            SEEDS_4,
-            &|c, seed| {
-                machine(c, seed, 0x28_7558, 3);
-                belib_2(c);
-                c.g[A0][0] = (DATA + 0x7000) as u64;
-                c.g[A1][0] = (seed % 2) as u64;
-                w(c, DATA + 0x7000 + 0x608c, (seed % 4) as u32);
-                c.pc = 0x0028_7558;
-            },
-        );
-    }
-
-    #[test]
     fn ini_parser_get_string_matches() {
         check(
             ee::s08::f_002a7ff8__generated,
@@ -12592,36 +11628,6 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------- audio
-
-    #[test]
-    fn ssx_audio_system_unload_front_end_audio_matches() {
-        check(
-            ee::s07::f_00286200__generated,
-            ssx_audio_system_unload_front_end_audio,
-            SEEDS_6,
-            &|c, seed| {
-                let _ = base_9(c, seed, 0x2862_00, 8);
-                let obj = SCRATCH_2;
-                c.g[A0][0] = obj as u64;
-                w(
-                    c,
-                    obj + 0x608c,
-                    match seed % 3 {
-                        0 => 2,
-                        1 => 1,
-                        _ => 0,
-                    },
-                );
-                w(c, obj + 0x6090, (seed % 2) as u32);
-                let player = obj + 0x2000;
-                w(c, obj + 0x118, player);
-                w(c, player, obj + 0x2100);
-                w(c, obj + 0x2100 + 0xab0, obj + 0x2200);
-                slot_4(c, obj + 0x2200, 0x10, 0);
-                slot_4(c, obj + 0x2200, 0x14, 1);
-            },
-        );
-    }
 
     #[test]
     fn sndloadqueue_ctor_matches() {
@@ -13774,24 +12780,6 @@ pub(crate) mod tests {
         put_words(c, this + 0x6280, &rec);
         let gains: Vec<u32> = (0..0x40).map(|_| r.f32(2.0)).collect();
         put_words(c, this + 0x6360, &gains);
-    }
-
-    /// `SSXAudioSystem_SetChannelVolume`: every channel arm of the jump table and the range check.
-    #[test]
-    fn ssx_audio_system_set_channel_volume_matches() {
-        check(
-            ee::s07::f_00287700__generated,
-            ssx_audio_system_set_channel_volume,
-            280,
-            &set_channel_volume_setup,
-        );
-        assert!(
-            oc805_paths(
-                ee::s07::f_00287700__generated,
-                280,
-                &set_channel_volume_setup
-            ) >= 8
-        );
     }
 
     /// Gate word of this module's callee fakes (in the test machine's RAM).

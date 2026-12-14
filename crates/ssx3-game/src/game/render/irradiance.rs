@@ -3,59 +3,18 @@
 
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Frame;
-pub(crate) use crate::game::fe::feasyncfile::p;
-use crate::guest::Addr;
+
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0038_adb0, irradiance_free, "Irradiance_Free"),
-    (0x0038_acd0, irradiance_load_811, "Irradiance_Load"),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] =
+    &[(0x0038_acd0, irradiance_load_811, "Irradiance_Load")];
 
 // ---------------------------------------------------------------------------
 // Render / FE.
-
-/// `void Irradiance_Free(Irradiance* self)` (0x38adb0): release the two
-/// allocation lists and clear the owner word.
-pub fn irradiance_free(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let base = c.g[S0][0] as u32;
-        c.g[V0][0] = Addr(p(base, 4)).lw(c);
-        if c.g[V0][0] != 0 {
-            c.cycles += 3;
-            c.g[A0][0] = Addr(p(base, 0xc)).lw(c);
-            if c.g[A0][0] != 0 {
-                c.cycles += 3;
-                call_ptr(c, 0x0031_7e98, 0x0038_ade0)?;
-            }
-            c.g[A0][0] = Addr(p(base, 8)).lw(c);
-            c.cycles += 2;
-            if c.g[A0][0] != 0 {
-                c.cycles += 3;
-                call_ptr(c, 0x0031_7e98, 0x0038_adf4)?;
-            }
-            Addr(p(base, 4)).sw(c, 0);
-            c.cycles += 3;
-            Addr(p(base, 0xc)).sw(c, 0);
-            Addr(p(base, 8)).sw(c, 0);
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Irradiance_Load (0x0038acd0).
@@ -156,23 +115,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
 
     use ssx3_ee as ee;
-
-    #[test]
-    fn irradiance_free_matches() {
-        check(
-            ee::s12::f_0038adb0__generated,
-            irradiance_free,
-            24,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0038_adb0, 1);
-                c.g[A0][0] = DATA as u64;
-                c.bus
-                    .write32(DATA + 4, if seed % 3 == 0 { 0 } else { r.next_u32() | 1 });
-                c.bus.write32(DATA + 8, 0);
-                c.bus.write32(DATA + 0xc, 0);
-            },
-        );
-    }
 
     use crate::difftest::fakes::LOG_RESULTS;
 

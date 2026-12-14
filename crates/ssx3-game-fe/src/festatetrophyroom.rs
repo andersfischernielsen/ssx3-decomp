@@ -1,0 +1,2091 @@
+//! Trophy/rewards rooms, relogin dispatch and memory-card callbacks.
+//!
+//! These are qualification candidates, not installed replacements. In particular,
+//! preserving an unprepared bridge lane is not an argument/continuation proof for
+//! BELibrary_GetInterface or an unresolved virtual implementation.
+
+use crate::abi;
+use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+const VTABLE: u32 = 8;
+const STATE_ID: u32 = 0x0c;
+const ENGINE: u32 = 0x10;
+const SCREEN: u32 = 0x40;
+const PROFILE: u32 = 0x44;
+const IMAGE: u32 = 0x48;
+const INFO: u32 = 0x4c;
+const CHARACTER: u32 = 0x50;
+const PEAK: u32 = 0x54;
+const KIND: u32 = 0x58;
+const PENDING: u32 = 0x5c;
+const TEXTURES: u32 = 0x60;
+const REQUESTS: u32 = 0x74;
+const SELECTION: u32 = 0x9c;
+const REWARD_PLAYER: u32 = 0x15;
+const REWARD_CHARACTER: u32 = 0x48;
+const REWARD_CONTEXT: u32 = 0x4c;
+const WIDGET_DATA: u32 = 0x18;
+const WIDGET_NAME: u32 = 0x38;
+const IMAGE_TEXTURE: u32 = 0x78;
+const IMAGE_UNKNOWN: u32 = 0x7c;
+const APP_MODULE: u32 = 0x7c;
+const MODULE_BANKS: u32 = 0x1a70;
+const GRAPHICS_VTABLE: u32 = 0x10d8;
+const VISIBLE: u32 = 0x48;
+const DISABLED: u32 = 0x40;
+const CUSTOM_VTABLE: u32 = 4;
+const PREVIOUS_STATE: u32 = 0x28;
+const NEXT_STATE: u32 = 0x20;
+const STATE_MANAGER: u32 = 0x18;
+
+const APP_GLOBAL: u32 = 0x848;
+const GRAPHICS_GLOBAL: u32 = 0x854;
+const MEMCARD_GLOBAL: u32 = 0x10c8;
+const REPLAY_LOADED_GLOBAL: u32 = 0x1738;
+const LOBBY_GLOBAL: u32 = 0xc8;
+const NET_OPTIONS: u32 = 0x0053_4b30;
+const MEDALS: u32 = 0x0045_aad8;
+const EVENT_NAMES: u32 = 0x0044_1600;
+const EVENT_BOXES: u32 = 0x0044_1618;
+
+const MC_CONTEXT: u32 = 0x98;
+const MC_TITLE_FLAGS: u32 = 0x58;
+const MC_ERROR: u32 = 0x1b4;
+const MC_TYPE: u32 = 0x1bc;
+const MC_CURSOR: u32 = 0x1d0;
+const MC_BUFFER: u32 = 0x1d4;
+const MC_LOAD_BE: u32 = 0x200;
+const MC_BUFFER_STATE: u32 = 0x228;
+const MANAGER_ACTIVE: u32 = 0x434;
+
+const HASH: u32 = 0x0031_7670;
+const CREATE_SCREEN: u32 = 0x0039_7cc0;
+const PLAY_FRAME: u32 = 0x0039_c870;
+const STATE_CTOR: u32 = 0x0039_e2a0;
+const STATE_DTOR: u32 = 0x0039_e390;
+const STATE_UPDATE: u32 = 0x0039_e510;
+const STATE_ACTIVATE: u32 = 0x0039_e4c0;
+const SWITCH: u32 = 0x0039_f400;
+const GET_BE: u32 = 0x0014_dc80;
+const GET_INTERFACE: u32 = 0x0014_dd58;
+const GET_MANAGER: u32 = 0x0022_7f80;
+const FREE: u32 = 0x0031_7e98;
+const ALLOCATE: u32 = 0x0031_7d70;
+const SET_TEXT: u32 = 0x003a_0c50;
+const SET_TEXT_ID: u32 = 0x003a_1000;
+const SHOW_IMAGE: u32 = 0x001d_47a0;
+const SHOW_INFO: u32 = 0x001d_4890;
+const SET_STAT: u32 = 0x001c_e9e0;
+const QUERY_REWARD: u32 = 0x001c_ed90;
+const EVENT_COUNT: u32 = 0x001c_e6f0;
+const PEAK_INFO: u32 = 0x0015_6a90;
+const TROPHY_INFO: u32 = 0x0015_6ae0;
+const REQUEST_IMAGE: u32 = 0x0019_da10;
+const RELEASE_IMAGE: u32 = 0x0019_dc20;
+const IMAGE_READY: u32 = 0x0019_e238;
+const IMAGE_DATA: u32 = 0x0019_e2b0;
+const GET_AUDIO: u32 = 0x0028_b180;
+const REPLAY_SIZE: u32 = 0x0014_e048;
+const RELEASE_REPLAY: u32 = 0x0015_2728;
+
+fn field(object: u64, offset: u32) -> u32 {
+    (object as u32).wrapping_add(offset)
+}
+
+fn global(c: &mut Cpu, base: u32, back: u32) -> u64 {
+    c.lw(base.wrapping_sub(back))
+}
+
+// Only explicitly prepared lanes are written. Unprepared lanes remain bridge
+// state, not opaque Rust locals or an assumed caller-saved kill.
+fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
+    assert!(arguments.len() <= 8);
+    for (i, &argument) in arguments.iter().enumerate() {
+        c.g[A0 + i][0] = argument;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+fn virtual_target(c: &mut Cpu, object: u64, vtable_offset: u32, slot: u32) -> (u64, u32) {
+    let table = c.lw(field(object, vtable_offset));
+    let delta = c.lh(field(table, slot)) as u32;
+    let target = c.lw(field(table, slot + 4)) as u32;
+    (sx((object as u32).wrapping_add(delta)), target)
+}
+
+fn visible(c: &mut Cpu, object: u64, enabled: bool) -> Flow {
+    let (this, target) = virtual_target(c, object, VTABLE, VISIBLE);
+    call(c, target, &[this, u64::from(enabled)])?;
+    Ok(())
+}
+
+fn interface(c: &mut Cpu, kind: u64) -> Result<u64, Unwound> {
+    let backend = call(c, GET_BE, &[])?;
+    call(c, GET_INTERFACE, &[backend, kind])
+}
+
+fn initialize_screen(c: &mut Cpu, this: u64, name: u64) -> Flow {
+    let engine = c.lw(field(this, ENGINE));
+    let hash = call(c, HASH, &[name])?;
+    let screen = call(c, CREATE_SCREEN, &[engine, this, hash, 0])?;
+    c.sw(field(this, SCREEN), screen);
+    if screen != 0 {
+        call(c, PLAY_FRAME, &[screen, 0, 0])?;
+    }
+    Ok(())
+}
+
+pub fn trophy_init(c: &mut Cpu, this: u64) -> Flow {
+    initialize_screen(c, this, 0x0046_76c8)
+}
+
+pub fn trophy_notify(event: u64) -> u32 {
+    if matches!(event, 6 | 8 | 9) {
+        0x100
+    } else {
+        0x101
+    }
+}
+
+pub fn trophy_action(c: &mut Cpu, this: u64, widget: u64, event: u64) -> Flow {
+    if widget == 0 {
+        return Ok(());
+    }
+    match event {
+        1 => {
+            let selected = c.lw(field(widget, WIDGET_DATA));
+            c.sw(field(this, SELECTION), selected);
+            let selected = c.lw(field(widget, WIDGET_DATA));
+            call(c, SHOW_IMAGE, &[this, selected])?;
+            let selected = c.lw(field(widget, WIDGET_DATA));
+            call(c, SHOW_INFO, &[this, selected])?;
+        }
+        6 => {
+            let image = c.lw(field(this, IMAGE));
+            if image != 0 {
+                visible(c, image, false)?;
+            }
+            let engine = c.lw(field(this, ENGINE));
+            let custom = c.lw(field(engine, 0));
+            let peak = c.lw(field(this, PEAK));
+            let (adjusted, target) = virtual_target(c, custom, CUSTOM_VTABLE, PREVIOUS_STATE);
+            let next = call(c, target, &[adjusted, this, peak, custom])?;
+            if next != 0 {
+                let engine = c.lw(field(this, ENGINE));
+                call(c, SWITCH, &[sx(field(engine, STATE_MANAGER)), next])?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub fn trophy_update(c: &mut Cpu, this: u64) -> Flow {
+    if (c.lw(field(this, PENDING)) as i64) > 0 {
+        call(c, 0x001d_4a20, &[this])?;
+    }
+    call(c, STATE_UPDATE, &[this])?;
+    Ok(())
+}
+
+pub fn trophy_show_info(c: &mut Cpu, this: u64, selection: u64) -> Flow {
+    let info = c.lw(field(this, INFO));
+    if info != 0 {
+        visible(c, info, selection != 0)?;
+        if selection != 0 {
+            let kind = c.lw(field(this, KIND));
+            let profile = c.lb(field(this, PROFILE));
+            let character = c.lw(field(this, CHARACTER));
+            let peak = c.lw(field(this, PEAK));
+            let info = c.lw(field(this, INFO));
+            call(
+                c,
+                SET_STAT,
+                &[
+                    info,
+                    profile,
+                    character,
+                    peak,
+                    kind,
+                    sx((selection as u32).wrapping_sub(1)),
+                ],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn image_banks(c: &mut Cpu, globals: u32) -> u64 {
+    let app = global(c, globals, APP_GLOBAL);
+    let module = c.lw(field(app, APP_MODULE));
+    sx(field(module, MODULE_BANKS))
+}
+
+pub fn trophy_release_images(c: &mut Cpu, this: u64, globals: u32) -> Flow {
+    let banks = image_banks(c, globals);
+    for i in 0..5 {
+        let request = field(this, REQUESTS + 4 * i);
+        let texture = c.lw(request.wrapping_sub(0x14));
+        let graphics = global(c, globals, GRAPHICS_GLOBAL);
+        if (texture as i64) >= 0 {
+            let (adjusted, target) = virtual_target(c, graphics, GRAPHICS_VTABLE, 0x190);
+            call(c, target, &[adjusted, texture, graphics])?;
+        }
+        let handle = c.lw(request);
+        c.sw(request.wrapping_sub(0x14), u64::MAX);
+        if (handle as i64) >= 0 {
+            let character = c.lw(field(this, CHARACTER));
+            call(c, RELEASE_IMAGE, &[banks, character, handle])?;
+        }
+        c.sw(request, u64::MAX);
+    }
+    Ok(())
+}
+
+pub fn rewards_ctor(
+    c: &mut Cpu,
+    this: u64,
+    engine: u64,
+    profile: u64,
+    context: u64,
+) -> Result<u64, Unwound> {
+    let profile = profile as i8 as i64 as u64;
+    call(c, STATE_CTOR, &[this, engine])?;
+    c.sw(field(this, STATE_ID), 0x2e);
+    c.sw(field(this, VTABLE), 0x0046_95e8);
+    c.sb(field(this, PROFILE), profile);
+    let engine = c.lw(field(this, ENGINE));
+    let custom = c.lw(field(engine, 0));
+    let player = call(c, 0x001a_1cd0, &[custom, profile])?;
+    c.sw(field(this, REWARD_CONTEXT), context);
+    c.sb(field(this, REWARD_PLAYER), player);
+    let players = interface(c, 1)?;
+    let profile = c.lb(field(this, PROFILE));
+    let character = call(c, 0x0014_7488, &[players, profile])?;
+    c.sw(field(this, REWARD_CHARACTER), character);
+    Ok(this)
+}
+
+pub fn rewards_init(c: &mut Cpu, this: u64) -> Flow {
+    initialize_screen(c, this, 0x0046_7738)?;
+    let audio = call(c, GET_AUDIO, &[])?;
+    call(c, 0x0028_f140, &[audio, 6])?;
+    Ok(())
+}
+
+pub fn rewards_action(c: &mut Cpu, this: u64, widget: u64, event: u64) -> Flow {
+    if widget != 0 && matches!(event, 5 | 6) {
+        let engine = c.lw(field(this, ENGINE));
+        let data = c.lw(field(widget, WIDGET_DATA));
+        let custom = c.lw(field(engine, 0));
+        let slot = if event == 5 {
+            NEXT_STATE
+        } else {
+            PREVIOUS_STATE
+        };
+        let (adjusted, target) = virtual_target(c, custom, CUSTOM_VTABLE, slot);
+        let next = call(c, target, &[adjusted, this, data, custom])?;
+        if event == 5 || next != 0 {
+            let engine = c.lw(field(this, ENGINE));
+            call(c, SWITCH, &[sx(field(engine, STATE_MANAGER)), next])?;
+        }
+    }
+    Ok(())
+}
+
+pub fn list_notify(event: u64) -> u32 {
+    if matches!(event, 8 | 9) {
+        0x100
+    } else {
+        0x101
+    }
+}
+
+// SetCountText remains legacy: its sprintf/UIText chain needs one composed owned
+// text boundary, not a private guest buffer or a fake output-pointer contract.
+
+pub fn relogin_ctor(c: &mut Cpu, this: u64, engine: u64) -> Result<u64, Unwound> {
+    call(c, 0x001b_ee30, &[this, engine])?;
+    c.sw(field(this, STATE_ID), 0x34);
+    c.sw(field(this, VTABLE), 0x0046_8050);
+    Ok(this)
+}
+
+pub fn relogin_init(c: &mut Cpu, this: u64) -> Flow {
+    initialize_screen(c, this, 0x0046_7778)
+}
+
+pub fn relogin_widget(c: &mut Cpu, widget: u64) -> Flow {
+    let name = c.lw(field(widget, WIDGET_NAME));
+    if call(c, HASH, &[0x0046_7790])? == name {
+        let text = call(c, HASH, &[0x0046_1cc0])?;
+        call(c, SET_TEXT_ID, &[widget, text])?;
+    }
+    Ok(())
+}
+
+pub fn relogin_child(c: &mut Cpu, this: u64, child: u64, event: u64) -> Result<u64, Unwound> {
+    let target = if c.lw(field(child, WIDGET_DATA)) == 0x102 {
+        0x001a_9668
+    } else {
+        0x001b_f6c0
+    };
+    call(c, target, &[this, child, event])
+}
+
+pub fn relogin_v33(c: &mut Cpu, this: u64, child: u64, event: u64) -> Flow {
+    call(c, 0x001a_97b8, &[this, child, event])?;
+    if !matches!(event, 0x0f | 0x14) {
+        return Ok(());
+    }
+    let engine = c.lw(field(this, ENGINE));
+    call(c, 0x0039_f698, &[sx(field(engine, STATE_MANAGER))])?;
+    let engine = c.lw(field(this, ENGINE));
+    let state = call(c, 0x0039_fa88, &[sx(field(engine, STATE_MANAGER))])?;
+    let flags = c.lw(field(state, 0x1c));
+    c.sw(field(state, 0x1c), flags | 0x80);
+    let lobby = call(c, 0x0025_91b8, &[])?;
+    call(c, 0x0026_36f0, &[lobby, 0])?;
+    let allocation = call(c, ALLOCATE, &[0x91c, 0x0046_0bf0, 0, 0])?;
+    let engine = c.lw(field(this, ENGINE));
+    let state = call(c, 0x001b_3f78, &[allocation, engine])?;
+    call(c, 0x001a_8a40, &[this, state])?;
+    Ok(())
+}
+
+fn memcard_construct(
+    c: &mut Cpu,
+    this: u64,
+    engine: u64,
+    mode: u64,
+    context: u64,
+) -> Result<u64, Unwound> {
+    call(c, STATE_CTOR, &[this, engine])?;
+    c.sw(field(this, MC_CONTEXT), context);
+    c.sw(field(this, IMAGE), 0);
+    c.sw(field(this, VTABLE), 0x0047_4e08);
+    c.sw(field(this, INFO), 0);
+    c.sw(field(this, PEAK), 0);
+    let flags = c.lhu(0x004a_1390);
+    c.sw(field(this, VTABLE), 0x0046_c980);
+    c.sh(field(this, MC_TITLE_FLAGS), flags);
+    call(c, 0x001d_5488, &[this, mode, 0x004a_0000])?;
+    Ok(this)
+}
+
+pub fn memcard_ctor_context(
+    c: &mut Cpu,
+    this: u64,
+    engine: u64,
+    mode: u64,
+    context: u64,
+) -> Result<u64, Unwound> {
+    memcard_construct(c, this, engine, mode, context)
+}
+
+pub fn memcard_ctor(c: &mut Cpu, this: u64, engine: u64, mode: u64) -> Result<u64, Unwound> {
+    memcard_construct(c, this, engine, mode, 0)
+}
+
+pub fn memcard_dtor(c: &mut Cpu, this: u64, flags: u64, globals: u32) -> Flow {
+    c.sw(field(this, VTABLE), 0x0046_c980);
+    c.sw(globals.wrapping_sub(MEMCARD_GLOBAL), 0);
+    c.sw(field(this, VTABLE), 0x0047_4e08);
+    call(c, STATE_DTOR, &[this, flags, this])?;
+    Ok(())
+}
+
+pub fn memcard_shutdown(c: &mut Cpu, this: u64, globals: u32) -> Flow {
+    let save = interface(c, 5)?;
+    if c.lw(field(this, MC_TYPE)) == 1
+        && c.lw(field(this, MC_BUFFER_STATE)) == 2
+        && c.lw(field(this, MC_ERROR)) == 0
+    {
+        call(c, RELEASE_REPLAY, &[save])?;
+        c.sw(field(this, MC_BUFFER), 0);
+        c.sw(field(this, MC_CURSOR), 0);
+        c.sw(field(this, MC_BUFFER_STATE), 0);
+    }
+    call(c, 0x0015_2700, &[save])?;
+    let app = global(c, globals, APP_GLOBAL);
+    let manager = call(c, GET_MANAGER, &[app])?;
+    if c.lw(field(manager, MANAGER_ACTIVE)) != 0 {
+        call(c, 0x0024_10a0, &[manager])?;
+        call(c, 0x0023_d5e8, &[manager])?;
+        call(c, 0x0023_c860, &[manager])?;
+    }
+    if c.lw(field(this, MC_BUFFER_STATE)) == 1 {
+        let buffer = c.lw(field(this, MC_BUFFER));
+        c.sw(field(this, MC_BUFFER_STATE), 0);
+        if buffer != 0 {
+            call(c, FREE, &[buffer])?;
+        }
+        c.sw(field(this, MC_BUFFER), 0);
+        c.sw(field(this, MC_CURSOR), 0);
+    }
+    call(c, 0x0020_a430, &[this])?;
+    Ok(())
+}
+
+// InstallCallbacks remains legacy pending owned file-name/product-code and
+// UTF-16 formatting producers (0x241d40, 0x241aa0, 0x2c2540, 0x2c26d0).
+
+pub fn trophy_activate(c: &mut Cpu, this: u64) -> Flow {
+    call(c, STATE_ACTIVATE, &[this])?;
+    Ok(())
+}
+
+pub fn trophy_widget(c: &mut Cpu, this: u64, widget: u64) -> Flow {
+    let name = c.lw(field(widget, WIDGET_NAME));
+    if name == call(c, HASH, &[0x004a_1fe8])? {
+        c.sw(field(this, IMAGE), widget);
+        let selected = c.lw(field(this, SELECTION));
+        call(c, SHOW_IMAGE, &[this, selected])?;
+        return Ok(());
+    }
+    if name == call(c, HASH, &[0x004a_1ff0])? {
+        c.sw(field(this, INFO), widget);
+        return visible(c, widget, false);
+    }
+    if name == call(c, HASH, &[0x0046_6e60])? {
+        let title = match c.lw(field(this, KIND)) {
+            0 => Some(0x0046_7708),
+            1 => Some(0x0046_7720),
+            2 => Some(0x0046_76f0),
+            3 => Some(0x0046_76d8),
+            _ => None,
+        };
+        let title = if let Some(title) = title {
+            call(c, HASH, &[title])?
+        } else {
+            0
+        };
+        call(c, SET_TEXT_ID, &[widget, title])?;
+        return Ok(());
+    }
+    for i in 0..6u32 {
+        let label = c.lw(EVENT_NAMES + 4 * i);
+        if name == call(c, HASH, &[label])? {
+            let peak = c.lw(field(this, PEAK));
+            let kind = c.lw(field(this, KIND));
+            let count = call(c, EVENT_COUNT, &[peak, kind])?;
+            c.sw(field(widget, WIDGET_DATA), u64::from(i));
+            if (count as i64) < i64::from(i) {
+                visible(c, widget, false)?;
+                let (adjusted, target) = virtual_target(c, widget, VTABLE, DISABLED);
+                call(c, target, &[adjusted, 1])?;
+            } else if i == 0 {
+                let rewards = interface(c, 13)?;
+                let peak = c.lw(field(this, PEAK));
+                let kind = c.lw(field(this, KIND));
+                let description = call(c, PEAK_INFO, &[rewards, peak, kind])?;
+                let text = c.lw(description as u32);
+                call(c, SET_TEXT, &[widget, text])?;
+            } else {
+                let peak = c.lw(field(this, PEAK));
+                let kind = c.lw(field(this, KIND));
+                call(c, 0x001c_e758, &[widget, peak, kind, sx(i - 1)])?;
+            }
+        } else {
+            let box_name = c.lw(EVENT_BOXES + 4 * i);
+            if name == call(c, HASH, &[box_name])? {
+                let peak = c.lw(field(this, PEAK));
+                let kind = c.lw(field(this, KIND));
+                let count = call(c, EVENT_COUNT, &[peak, kind])?;
+                if (count as i64) < i64::from(i) {
+                    visible(c, widget, false)?;
+                    let (adjusted, target) = virtual_target(c, widget, VTABLE, DISABLED);
+                    call(c, target, &[adjusted, 1])?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn trophy_show_image(c: &mut Cpu, this: u64, selection: u64) -> Flow {
+    let mut texture = u64::MAX;
+    if (selection as i64) >= 0 {
+        if selection == 0 {
+            let rewards = interface(c, 13)?;
+            let profile = c.lb(field(this, PROFILE));
+            let character = c.lw(field(this, CHARACTER));
+            let peak = c.lw(field(this, PEAK));
+            let kind = c.lw(field(this, KIND));
+            if call(c, 0x0015_7bf0, &[rewards, profile, character, peak, kind])? != 0 {
+                texture = c.lw(field(this, TEXTURES));
+            }
+        } else {
+            let profile = c.lb(field(this, PROFILE));
+            let character = c.lw(field(this, CHARACTER));
+            let peak = c.lw(field(this, PEAK));
+            let kind = c.lw(field(this, KIND));
+            let medal = call(
+                c,
+                QUERY_REWARD,
+                &[
+                    profile,
+                    character,
+                    peak,
+                    kind,
+                    sx((selection as u32).wrapping_sub(1)),
+                ],
+            )?;
+            if medal != u64::MAX {
+                let offset = (medal as u32).wrapping_add(1).wrapping_mul(4);
+                texture = c.lw(field(this, TEXTURES.wrapping_add(offset)));
+            }
+        }
+    }
+    let image = c.lw(field(this, IMAGE));
+    let present = (texture as i64) >= 0;
+    visible(c, image, present)?;
+    if present {
+        let image = c.lw(field(this, IMAGE));
+        c.sw(field(image, IMAGE_TEXTURE), texture);
+        c.sw(field(image, IMAGE_UNKNOWN), 0);
+    }
+    Ok(())
+}
+
+pub fn trophy_request_images(c: &mut Cpu, this: u64, globals: u32) -> Flow {
+    let rewards = interface(c, 13)?;
+    let peak = c.lw(field(this, PEAK));
+    let kind = c.lw(field(this, KIND));
+    let banks = image_banks(c, globals);
+    let description = call(c, PEAK_INFO, &[rewards, peak, kind])?;
+    let image = c.lw(field(description, 4));
+    let character = c.lw(field(this, CHARACTER));
+    let request = call(c, REQUEST_IMAGE, &[banks, character, image, 10, 1, 0])?;
+    c.sw(field(this, REQUESTS), request);
+    c.sw(field(this, PENDING), 1);
+    for i in 0..4 {
+        let kind = c.lw(field(this, KIND));
+        let description = call(c, TROPHY_INFO, &[rewards, kind, i])?;
+        let image = c.lw(field(description, 4));
+        if image != 0 {
+            let character = c.lw(field(this, CHARACTER));
+            let request = call(c, REQUEST_IMAGE, &[banks, character, image, 10, 1, 0])?;
+            c.sw(field(this, REQUESTS + (i as u32 + 1) * 4), request);
+            let count = c.lw(field(this, PENDING));
+            c.sw(field(this, PENDING), sx((count as u32).wrapping_add(1)));
+        }
+    }
+    Ok(())
+}
+
+pub fn trophy_load_textures(c: &mut Cpu, this: u64, globals: u32) -> Flow {
+    let banks = image_banks(c, globals);
+    for i in 0..5 {
+        let at = field(this, REQUESTS + 4 * i);
+        let request = c.lw(at);
+        if (request as i64) < 0 {
+            continue;
+        }
+        let character = c.lw(field(this, CHARACTER));
+        if call(c, IMAGE_READY, &[banks, character, request])? == 0 {
+            continue;
+        }
+        let character = c.lw(field(this, CHARACTER));
+        let request = c.lw(at);
+        let image = call(c, IMAGE_DATA, &[banks, character, request])?;
+        let graphics = global(c, globals, GRAPHICS_GLOBAL);
+        let offset = c.lw(field(image, 0x14));
+        let data = sx((image as u32).wrapping_add(offset as u32));
+        let (adjusted, target) = virtual_target(c, graphics, GRAPHICS_VTABLE, 0x170);
+        let texture = call(c, target, &[adjusted, data, 0x004a_1ff8, 0, 1, u64::MAX])?;
+        c.sw(at.wrapping_sub(0x14), texture);
+        let request = c.lw(at);
+        let character = c.lw(field(this, CHARACTER));
+        call(c, RELEASE_IMAGE, &[banks, character, request])?;
+        c.sw(at, u64::MAX);
+        let count = c.lw(field(this, PENDING));
+        let selection = c.lw(field(this, SELECTION));
+        c.sw(field(this, PENDING), sx((count as u32).wrapping_sub(1)));
+        call(c, SHOW_IMAGE, &[this, selection])?;
+    }
+    Ok(())
+}
+
+pub fn rewards_widget(c: &mut Cpu, this: u64, widget: u64) -> Flow {
+    let name = c.lw(field(widget, WIDGET_NAME));
+    for (label, kind) in [
+        (0x004a_2000, 5),
+        (0x004a_2008, 6),
+        (0x004a_2010, 3),
+        (0x004a_2018, 7),
+        (0x0046_7748, 4),
+        (0x0046_7758, 8),
+    ] {
+        if name == call(c, HASH, &[label])? {
+            c.sw(field(widget, WIDGET_DATA), kind);
+            return Ok(());
+        }
+    }
+    for (label, kind) in [
+        (0x0046_74a8, 5),
+        (0x0046_74b8, 3),
+        (0x0046_74c8, 7),
+        (0x0046_74d8, 4),
+        (0x0046_74e8, 8),
+        (0x0046_7768, 6),
+    ] {
+        if name == call(c, HASH, &[label])? {
+            call(c, 0x001d_4f90, &[this, kind, widget])?;
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+pub fn relogin_v31(
+    c: &mut Cpu,
+    this: u64,
+    event: u64,
+    payload: u64,
+    globals: u32,
+) -> Result<u64, Unwound> {
+    match event {
+        0xc9 => {
+            let lobby = global(c, globals, LOBBY_GLOBAL);
+            call(c, 0x0025_c610, &[lobby])?;
+        }
+        0xd4 => {
+            let lobby = global(c, globals, LOBBY_GLOBAL);
+            let context = c.lw(field(lobby, 0x80));
+            call(c, 0x0025_cd50, &[lobby, context])?;
+        }
+        0x101 => {
+            let memory = call(c, ALLOCATE, &[0x6d0, 0x0045_ff28, 0, 0])?;
+            let engine = c.lw(field(this, ENGINE));
+            let state = call(c, 0x001b_fbb8, &[memory, engine])?;
+            call(c, 0x001a_8a40, &[this, state])?;
+        }
+        0x111 => {
+            let app = global(c, globals, APP_GLOBAL);
+            let backend = c.lw(field(app, 0x78));
+            call(c, GET_INTERFACE, &[backend, 7])?;
+            let lobby = global(c, globals, LOBBY_GLOBAL);
+            let teams = c.lw(NET_OPTIONS + 8);
+            let rules = c.lw(NET_OPTIONS + 4);
+            call(
+                c,
+                0x0025_fd50,
+                &[
+                    lobby,
+                    rules,
+                    u64::from(teams == 0),
+                    u64::from(teams != 0),
+                    u64::from(NET_OPTIONS + 0x330),
+                    u64::from(NET_OPTIONS + 0x3dc),
+                ],
+            )?;
+        }
+        _ => return call(c, 0x001b_f228, &[this, event, payload]),
+    }
+    Ok(0)
+}
+
+// WriteSaveData needs the same owned name/format producer as InstallCallbacks.
+
+pub fn memcard_read_chunk(c: &mut Cpu, size: u64, globals: u32) -> Result<u32, Unwound> {
+    let instance = global(c, globals, MEMCARD_GLOBAL);
+    if c.lw(field(instance, MC_TYPE)) != 1 {
+        return Ok(1);
+    }
+    if c.lw(field(instance, MC_LOAD_BE)) != 0 {
+        c.sw(field(instance, MC_LOAD_BE), 0);
+        let buffer = c.lw(field(instance, MC_CURSOR));
+        let backend = call(c, GET_BE, &[])?;
+        let bytes = call(c, REPLAY_SIZE, &[backend])?;
+        let cursor = c.lw(field(instance, MC_CURSOR));
+        let crc = call(
+            c,
+            0x003e_62d0,
+            &[cursor, sx((bytes as u32).wrapping_sub(4)), 0xfbea],
+        )?;
+        let backend = call(c, GET_BE, &[])?;
+        let bytes = call(c, REPLAY_SIZE, &[backend])?;
+        let instance = global(c, globals, MEMCARD_GLOBAL);
+        let cursor = c.lw(field(instance, MC_CURSOR));
+        let tail = sx((cursor as u32).wrapping_add((bytes as u32).wrapping_sub(4)));
+        c.sw(field(instance, MC_CURSOR), tail);
+        // The trailer may be unaligned: byte loads preserve lwl/lwr's grouping.
+        let stored = u32::from_le_bytes(std::array::from_fn(|i| {
+            c.lbu((tail as u32).wrapping_add(i as u32)) as u8
+        }));
+        let cursor = c.lw(field(instance, MC_CURSOR));
+        c.sw(
+            field(instance, MC_CURSOR),
+            sx((cursor as u32).wrapping_add(4)),
+        );
+        if crc != sx(stored) {
+            let save = interface(c, 5)?;
+            call(c, RELEASE_REPLAY, &[save])?;
+            let instance = global(c, globals, MEMCARD_GLOBAL);
+            c.sw(field(instance, MC_BUFFER_STATE), 0);
+            c.sw(field(instance, MC_BUFFER), 0);
+            c.sw(field(instance, MC_CURSOR), 0);
+            return Ok(0);
+        }
+        c.sw(globals.wrapping_sub(REPLAY_LOADED_GLOBAL), 1);
+        let backend = call(c, GET_BE, &[])?;
+        call(c, 0x0014_e0c0, &[backend, buffer])?;
+    }
+    if (size as i64) > 0 {
+        let count = if (size as i64) < 0x4001 { size } else { 0x4000 };
+        let app = global(c, globals, APP_GLOBAL);
+        let manager = call(c, GET_MANAGER, &[app])?;
+        let instance = global(c, globals, MEMCARD_GLOBAL);
+        let cursor = c.lw(field(instance, MC_CURSOR));
+        call(c, 0x0024_1200, &[manager, cursor, count])?;
+        let instance = global(c, globals, MEMCARD_GLOBAL);
+        let cursor = c.lw(field(instance, MC_CURSOR));
+        c.sw(
+            field(instance, MC_CURSOR),
+            sx((cursor as u32).wrapping_add(count as u32)),
+        );
+    }
+    Ok(1)
+}
+
+// WriteReplaySaveBlock remains legacy: Replay_GetSaveData's success/partial-write
+// contract must become an owned result in its existing owner, not a guest frame.
+// SetEventName and SetEventStatText remain legacy pending owned locale/UTF-16
+// formatting, including the former's uninitialized invalid-peak type-4 path.
+
+pub fn trophy_query_reward(
+    c: &mut Cpu,
+    profile: u64,
+    character: u64,
+    peak: u64,
+    kind: u64,
+    challenge: u64,
+) -> Result<u64, Unwound> {
+    let rewards = interface(c, 13)?;
+    match kind {
+        2 => call(
+            c,
+            if challenge == 0 {
+                0x0015_89b0
+            } else {
+                0x0015_8a50
+            },
+            &[rewards, profile, character, peak],
+        ),
+        3 => call(c, 0x0015_8af0, &[rewards, profile, character, peak]),
+        _ => {
+            let offset = (peak as u32)
+                .wrapping_mul(40)
+                .wrapping_add((kind as u32).wrapping_mul(10))
+                .wrapping_add((challenge as u32).wrapping_mul(2));
+            let entry = MEDALS.wrapping_add(offset);
+            let event = c.lb(entry);
+            let track = c.lb(entry.wrapping_add(1));
+            call(c, 0x0015_8910, &[rewards, profile, character, event, track])
+        }
+    }
+}
+
+// Explicit adapters keep all argument extraction at the compatibility boundary.
+macro_rules! adapter {
+    ($name:ident, $body:ident, [$($arg:ident:$index:literal),*], $result:ident) => {
+        pub fn $name(c: &mut Cpu) {
+            $(let $arg = abi::arg64(c, $index);)*
+            let ra = c.g[RA][0];
+            if let Ok(value) = $body(c, $($arg),*) {
+                adapter!(@result c, value, $result);
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+    ($name:ident, $body:ident, [$($arg:ident:$index:literal),*], globals, $result:ident) => {
+        pub fn $name(c: &mut Cpu) {
+            $(let $arg = abi::arg64(c, $index);)*
+            let globals = c.g[GP][0] as u32;
+            let ra = c.g[RA][0];
+            if let Ok(value) = $body(c, $($arg,)* globals) {
+                adapter!(@result c, value, $result);
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+    (@result $c:ident, $value:ident, void) => { let () = $value; };
+    (@result $c:ident, $value:ident, wide) => { $c.g[V0][0] = $value; };
+    (@result $c:ident, $value:ident, word) => { abi::set_ret($c, $value); };
+}
+
+adapter!(trophy_init_a, trophy_init, [this:0], void);
+pub fn trophy_notify_a(c: &mut Cpu) {
+    let result = trophy_notify(abi::arg64(c, 2));
+    abi::set_ret(c, result);
+    abi::ret(c);
+}
+adapter!(trophy_action_a, trophy_action, [this:0, widget:1, event:2], void);
+adapter!(trophy_update_a, trophy_update, [this:0], void);
+adapter!(trophy_show_info_a, trophy_show_info, [this:0, selection:1], void);
+adapter!(trophy_release_images_a, trophy_release_images, [this:0], globals, void);
+adapter!(rewards_ctor_a, rewards_ctor, [this:0, engine:1, profile:2, context:3], wide);
+adapter!(rewards_init_a, rewards_init, [this:0], void);
+adapter!(rewards_action_a, rewards_action, [this:0, widget:1, event:2], void);
+pub fn rewards_notify_a(c: &mut Cpu) {
+    let result = list_notify(abi::arg64(c, 2));
+    abi::set_ret(c, result);
+    abi::ret(c);
+}
+adapter!(relogin_ctor_a, relogin_ctor, [this:0, engine:1], wide);
+adapter!(relogin_init_a, relogin_init, [this:0], void);
+adapter!(relogin_widget_a, relogin_widget, [widget:1], void);
+adapter!(relogin_child_a, relogin_child, [this:0, child:1, event:2], wide);
+adapter!(relogin_v33_a, relogin_v33, [this:0, child:1, event:2], void);
+adapter!(memcard_ctor_context_a, memcard_ctor_context, [this:0, engine:1, mode:2, context:3], wide);
+adapter!(memcard_ctor_a, memcard_ctor, [this:0, engine:1, mode:2], wide);
+adapter!(memcard_dtor_a, memcard_dtor, [this:0, flags:1], globals, void);
+pub fn memcard_notify_a(c: &mut Cpu) {
+    let result = list_notify(abi::arg64(c, 2));
+    abi::set_ret(c, result);
+    abi::ret(c);
+}
+adapter!(memcard_shutdown_a, memcard_shutdown, [this:0], globals, void);
+adapter!(trophy_activate_a, trophy_activate, [this:0], void);
+adapter!(trophy_widget_a, trophy_widget, [this:0, widget:1], void);
+adapter!(trophy_show_image_a, trophy_show_image, [this:0, selection:1], void);
+adapter!(trophy_request_images_a, trophy_request_images, [this:0], globals, void);
+adapter!(trophy_load_textures_a, trophy_load_textures, [this:0], globals, void);
+adapter!(rewards_widget_a, rewards_widget, [this:0, widget:1], void);
+adapter!(relogin_v31_a, relogin_v31, [this:0, event:1, payload:2], globals, wide);
+adapter!(memcard_read_chunk_a, memcard_read_chunk, [size:0], globals, word);
+adapter!(trophy_query_reward_a, trophy_query_reward, [profile:0, character:1, peak:2, kind:3, challenge:4], wide);
+
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x001d_4660,
+        trophy_notify_a,
+        "cFEStateTrophyRoom_OnWidgetNotify",
+    ),
+    (
+        0x001d_4f68,
+        rewards_notify_a,
+        "cFEStateRewardsRoom_OnWidgetNotify",
+    ),
+    (
+        0x001d_5460,
+        memcard_notify_a,
+        "MemCardStateBase_OnWidgetNotify",
+    ),
+];
+
+/// Entries deliberately left on the existing implementation, without a partial
+/// adapter that could accidentally be installed.
+pub const OPEN_OWNED_INTERFACES: &[(u32, &str)] = &[
+    (
+        0x001d_4f90,
+        "SetCountText: compose sprintf and the complete owned UIText producer",
+    ),
+    (
+        0x001d_5488,
+        "InstallCallbacks: owned file name, product code, locale and UTF-16 formatting",
+    ),
+    (
+        0x001d_5df0,
+        "BeginLoad: Replay_GetSaveBuffer.a1 mismatch after the sole semantic repair",
+    ),
+    (
+        0x001d_5f40,
+        "ApplyLoadedData: SoundMode.a1-a3 mismatch after the sole semantic repair",
+    ),
+    (
+        0x001d_59a0,
+        "WriteSaveData: the same owned title chain plus the popup's consumed t0-t2",
+    ),
+    (
+        0x001d_5d78,
+        "WriteReplaySaveBlock: Replay_GetSaveData owned success/partial-write result",
+    ),
+    (
+        0x001c_e758,
+        "SetEventName: owned UTF-16 locale formatting; invalid-peak type-4 initialization",
+    ),
+    (
+        0x001c_e9e0,
+        "SetEventStatText: owned UTF-16 formatting and wide soft-float formatter inputs",
+    ),
+];
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod tests {
+    use super::*;
+    use crate::difftest::{self, fakes, GAME_GP};
+    use ssx3_ee as ee;
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    const DATA: u32 = 0x0114_0000;
+    const GATE: u32 = 0x0114_f000;
+    const MAGIC: u32 = 0x4e31_3407;
+    const BASE: u32 = DATA + 0x10000;
+    const STATE: u32 = BASE;
+    const STATE2: u32 = BASE + 0x800;
+    const UI_ENGINE: u32 = BASE + 0x1000;
+    const UI_ENGINE2: u32 = BASE + 0x1400;
+    const CUSTOM: u32 = BASE + 0x1800;
+    const WIDGET: u32 = BASE + 0x2000;
+    const WIDGET2: u32 = BASE + 0x2400;
+    const TEXT_TABLE: u32 = BASE + 0x2800;
+    const ICON_TABLE: u32 = BASE + 0x2a00;
+    const CUSTOM_TABLE: u32 = BASE + 0x2c00;
+    const APP: u32 = BASE + 0x3000;
+    const MODULE: u32 = BASE + 0x4000;
+    const GRAPHICS: u32 = BASE + 0x7000;
+    const GRAPHICS_TABLE: u32 = BASE + 0x8200;
+    const MANAGER: u32 = BASE + 0x9000;
+    const SAVE: u32 = BASE + 0xa000;
+    const DESCRIPTION: u32 = BASE + 0xb000;
+    const BUFFER: u32 = BASE + 0xc000;
+    const RESULT: u32 = BASE + 0xf000;
+    const CONTROL: u32 = BASE + 0x11000;
+    const COUNT: u32 = CONTROL;
+    const MUTATE: u32 = CONTROL + 4;
+    const UNWIND: u32 = CONTROL + 8;
+    const INPUT_WIDGET: u32 = CONTROL + 12;
+    const ANSWERS: u32 = CONTROL + 0x100;
+    const JOURNAL: u32 = BASE + 0x12000;
+    const UI_TEXT_TABLE: u32 = 0x0049_4588;
+    const UI_ICON_TABLE: u32 = 0x0049_4aa8;
+    const FE_CUSTOM_TABLE: u32 = 0x0046_d810;
+    const PS2_GRAPHICS_TABLE: u32 = 0x0049_3260;
+    const SET_VISIBLE: u32 = 0x003a_4a88;
+    const SET_DISABLED: u32 = 0x003a_4a68;
+    const CUSTOM_NEXT: u32 = 0x001a_0830;
+    const CUSTOM_PREVIOUS: u32 = 0x001a_16c0;
+    const IMPORT_TEXTURE: u32 = 0x0037_c8c0;
+    const RELEASE_TEXTURE: u32 = 0x0037_cb50;
+
+    fn wide(seed: u32, low: u32) -> u64 {
+        u64::from(low) | [0, 0x8765_4321_0000_0000, 0xffff_ffff_0000_0000][seed as usize % 3]
+    }
+
+    fn ignored_argument(record: &[u64; 7], argument: usize) -> fakes::Map {
+        let mut normalized = *record;
+        normalized[1 + argument] = 0;
+        fakes::Map::As(normalized)
+    }
+
+    // Map both fake journals and profiler entry records, without changing Cpu.
+    // The installed widget_support leaf reads object/bool and RAM only.
+    // Action overwrites a2 before custom dispatch; ShowInfo prepares all six
+    // stat arguments or returns; ShowImage only stores compatibility fields
+    // and returns. None consumes this incoming a2 after the preserving leaf.
+    fn visibility_contract(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        if record[0] == u64::from(SET_VISIBLE) {
+            ignored_argument(record, 2)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    // Installed profile_support::get_instance_adapter extracts no input.
+    // The cached path preserves a0; the cold path replaces it before alloc.
+    // Every GetBE continuation here prepares a0=the returned backend before
+    // GetDataSize, GetInterface or LoadFromData. Preservation is not a kill.
+    fn read_chunk_contract(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        if record[0] == u64::from(GET_BE) {
+            ignored_argument(record, 0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    // Installed ui_boundaries::str_hash reads only the string and RAM.
+    // Further hashes and no-input GetBE preserve a1 without reading it.
+    // Every other guest edge prepares its own a1, or the branch just returns.
+    fn trophy_widget_contract(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        if record[0] == u64::from(HASH) {
+            ignored_argument(record, 1)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    // The RAM journal includes the identified consumed lanes, including t0/t1.
+    // This fake-side recorder temporarily clears unused a2/a3 only for the
+    // two UI leaves and established concrete backend query. Per-case maps
+    // above also handle profiler records. Inputs are restored from this
+    // execution only, never the other side; returning differences survive.
+    // Other unclosed lanes stay strict. Float lanes are untouched.
+    fn record(c: &mut Cpu, target: u32, count: usize) -> [u64; 8] {
+        let args = [A0, A1, A2, A3, T0, T1, T2, T3].map(|r| c.g[r][0]);
+        let n = c.bus.read32(COUNT);
+        assert!(n < 128);
+        c.bus.write32(COUNT, n + 1);
+        let at = JOURNAL + n * 0x80;
+        c.bus.write32(at, target);
+        for (i, &argument) in args.iter().take(count).enumerate() {
+            c.bus.write64(at + 8 + i as u32 * 8, argument);
+        }
+        if matches!(target, SET_VISIBLE | SET_DISABLED | GET_INTERFACE) {
+            for i in count..4 {
+                c.g[A0 + i][0] = 0;
+            }
+        }
+        fakes::fake_call(c, target);
+        for (r, &argument) in [A0, A1, A2, A3, T0, T1, T2, T3].iter().zip(&args) {
+            c.g[*r][0] = argument;
+        }
+        // Make callback-visible stores observable without journaling private
+        // temporaries or volatile, unconsumed registers.
+        for (i, offset) in [
+            IMAGE,
+            INFO,
+            PENDING,
+            SELECTION,
+            MC_BUFFER_STATE,
+            MC_CURSOR,
+            MC_BUFFER,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let value = c.bus.read32(STATE + offset);
+            c.bus.write32(at + 0x48 + i as u32 * 4, value);
+        }
+        let table = c.bus.read32(STATE + VTABLE);
+        c.bus.write32(at + 0x64, table);
+        let memcard = c.bus.read32(GAME_GP - MEMCARD_GLOBAL);
+        c.bus.write32(at + 0x68, memcard);
+        if n == c.bus.read32(UNWIND) {
+            c.pc = 0xdead_7000 + n * 4;
+        }
+        args
+    }
+
+    fn answer(c: &mut Cpu, target: u32, id: u32, args: [u64; 8]) {
+        c.g[V0][0] = c.bus.read64(ANSWERS + id * 8);
+        let mutation = c.bus.read32(MUTATE);
+        match target {
+            HASH => {
+                // This models a real hash, not a call-index-only answer: changing
+                // the name or lookup order therefore changes the boundary.
+                c.g[V0][0] = sx((args[0] as u32).wrapping_mul(3).wrapping_add(0x7100_0000));
+                if mutation & 1 != 0 {
+                    c.bus.write32(STATE + ENGINE, UI_ENGINE2);
+                    c.bus.write32(WIDGET + WIDGET_NAME, 0x1234_5678);
+                }
+            }
+            STATE_CTOR | 0x001b_ee30 => {
+                c.bus.write32(field(args[0], ENGINE), args[1] as u32);
+            }
+            SET_VISIBLE if mutation & 2 != 0 => {
+                c.bus.write32(STATE + IMAGE, WIDGET2);
+                c.bus.write32(STATE + INFO, WIDGET2);
+                c.bus.write8(STATE + PROFILE, 0x81);
+                c.bus.write32(STATE + CHARACTER, 0x123);
+                c.bus.write32(STATE + PEAK, 2);
+                c.bus.write32(STATE + KIND, 3);
+            }
+            SHOW_IMAGE if mutation & 4 != 0 => {
+                let widget = c.bus.read32(INPUT_WIDGET);
+                c.bus.write32(widget + WIDGET_DATA, 4);
+            }
+            FREE if mutation & 8 != 0 => {
+                c.bus.write32(GAME_GP - MEMCARD_GLOBAL, STATE2);
+            }
+            IMAGE_READY if mutation & 32 != 0 => {
+                let i = (args[2] as u32) & 7;
+                if i < 5 {
+                    c.bus.write32(STATE + REQUESTS + 4 * i, 0x50 + i);
+                }
+                c.bus.write32(STATE + CHARACTER, 0x333);
+            }
+            IMAGE_DATA if mutation & 32 != 0 => {
+                let i = (args[2] as u32) & 7;
+                if i < 5 {
+                    c.bus.write32(STATE + REQUESTS + 4 * i, 0x60 + i);
+                }
+            }
+            RELEASE_IMAGE if mutation & 32 != 0 => {
+                c.bus.write32(STATE + PENDING, 0x7fff_ffff);
+                c.bus.write32(STATE + SELECTION, 3);
+            }
+            REQUEST_IMAGE if mutation & 32 != 0 => {
+                c.bus.write32(STATE + PENDING, 0x7fff_ffff);
+            }
+            RELEASE_TEXTURE if mutation & 32 != 0 => {
+                let i = (args[1] as u32) & 7;
+                if i < 5 {
+                    c.bus.write32(STATE + REQUESTS + 4 * i, 0x70 + i);
+                }
+                c.bus.write32(STATE + CHARACTER, 0x321);
+            }
+            0x001a_97b8 | 0x0039_f698 | 0x0039_fa88 | CUSTOM_NEXT | CUSTOM_PREVIOUS
+                if mutation & 64 != 0 =>
+            {
+                c.bus.write32(STATE + ENGINE, UI_ENGINE2);
+            }
+            TROPHY_INFO => {
+                c.g[V0][0] = u64::from(DESCRIPTION + (args[2] as u32 + 1) * 0x20);
+                if mutation & 128 != 0 {
+                    c.bus
+                        .write32(STATE + KIND, (args[2] as u32).wrapping_add(1));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    macro_rules! fake_interfaces {
+        ($(($name:ident, $previous:ident, $shard:ident, $slot:ident, $old:ident, $target:expr, $argc:expr, $id:expr)),* $(,)?) => {
+            $(
+                static $previous: AtomicUsize = AtomicUsize::new(0);
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, &$previous, ee::$shard::$old);
+                    }
+                    let args = record(c, $target, $argc);
+                    answer(c, $target, $id, args);
+                }
+            )*
+            fn install() {
+                $(fakes::hook(addr_of_mut!(ee::$shard::$slot), $name, &$previous);)*
+            }
+        };
+    }
+
+    fake_interfaces! {
+        (hash, P_HASH, s10, OVERRIDE_00317670, f_00317670__generated, HASH, 1, 0),
+        (create, P_CREATE, s13, OVERRIDE_00397CC0, f_00397cc0__generated, CREATE_SCREEN, 4, 1),
+        (play, P_PLAY, s13, OVERRIDE_0039C870, f_0039c870__generated, PLAY_FRAME, 3, 2),
+        (state_ctor, P_CTOR, s13, OVERRIDE_0039E2A0, f_0039e2a0__generated, STATE_CTOR, 2, 3),
+        (state_dtor, P_DTOR, s13, OVERRIDE_0039E390, f_0039e390__generated, STATE_DTOR, 2, 4),
+        (update, P_UPDATE, s13, OVERRIDE_0039E510, f_0039e510__generated, STATE_UPDATE, 1, 5),
+        (activate, P_ACTIVATE, s13, OVERRIDE_0039E4C0, f_0039e4c0__generated, STATE_ACTIVATE, 1, 6),
+        (switch, P_SWITCH, s13, OVERRIDE_0039F400, f_0039f400__generated, SWITCH, 2, 7),
+        (backend, P_BE, s01, OVERRIDE_0014DC80, f_0014dc80__generated, GET_BE, 0, 8),
+        (get_interface, P_INTERFACE, s01, OVERRIDE_0014DD58, f_0014dd58__generated, GET_INTERFACE, 2, 9),
+        (manager, P_MANAGER, s05, OVERRIDE_00227F80, f_00227f80__generated, GET_MANAGER, 1, 10),
+        (free, P_FREE, s10, OVERRIDE_00317E98, f_00317e98__generated, FREE, 1, 11),
+        (allocate, P_ALLOCATE, s10, OVERRIDE_00317D70, f_00317d70__generated, ALLOCATE, 4, 12),
+        (set_text, P_TEXT, s13, OVERRIDE_003A0C50, f_003a0c50__generated, SET_TEXT, 2, 13),
+        (set_text_id, P_TEXT_ID, s13, OVERRIDE_003A1000, f_003a1000__generated, SET_TEXT_ID, 2, 14),
+        (show_image, P_IMAGE, s04, OVERRIDE_001D47A0, f_001d47a0__generated, SHOW_IMAGE, 2, 15),
+        (show_info, P_INFO, s04, OVERRIDE_001D4890, f_001d4890__generated, SHOW_INFO, 2, 16),
+        (set_stat, P_STAT, s04, OVERRIDE_001CE9E0, f_001ce9e0__generated, SET_STAT, 6, 17),
+        (query_reward, P_REWARD, s04, OVERRIDE_001CED90, f_001ced90__generated, QUERY_REWARD, 5, 18),
+        (count_events, P_EVENTS, s04, OVERRIDE_001CE6F0, f_001ce6f0__generated, EVENT_COUNT, 2, 19),
+        (peak_info, P_PEAK, s01, OVERRIDE_00156A90, f_00156a90__generated, PEAK_INFO, 3, 20),
+        (trophy_info, P_TROPHY, s01, OVERRIDE_00156AE0, f_00156ae0__generated, TROPHY_INFO, 3, 21),
+        (request, P_REQUEST, s03, OVERRIDE_0019DA10, f_0019da10__generated, REQUEST_IMAGE, 6, 22),
+        (release, P_RELEASE, s03, OVERRIDE_0019DC20, f_0019dc20__generated, RELEASE_IMAGE, 3, 23),
+        (ready, P_READY, s03, OVERRIDE_0019E238, f_0019e238__generated, IMAGE_READY, 3, 24),
+        (image_data, P_DATA, s03, OVERRIDE_0019E2B0, f_0019e2b0__generated, IMAGE_DATA, 3, 25),
+        (audio, P_AUDIO, s07, OVERRIDE_0028B180, f_0028b180__generated, GET_AUDIO, 0, 26),
+        (replay_size, P_REPLAY_SIZE, s01, OVERRIDE_0014E048, f_0014e048__generated, REPLAY_SIZE, 1, 27),
+        (release_replay, P_RELEASE_REPLAY, s01, OVERRIDE_00152728, f_00152728__generated, RELEASE_REPLAY, 1, 28),
+        (player, P_PLAYER, s03, OVERRIDE_001A1CD0, f_001a1cd0__generated, 0x001a_1cd0, 2, 31),
+        (character, P_CHARACTER, s01, OVERRIDE_00147488, f_00147488__generated, 0x0014_7488, 2, 32),
+        (login_ctor, P_LOGIN_CTOR, s03, OVERRIDE_001BEE30, f_001bee30__generated, 0x001b_ee30, 2, 33),
+        (disconnect, P_DISCONNECT, s03, OVERRIDE_001A9668, f_001a9668__generated, 0x001a_9668, 3, 34),
+        (login_child, P_LOGIN_CHILD, s03, OVERRIDE_001BF6C0, f_001bf6c0__generated, 0x001b_f6c0, 3, 35),
+        (net_child, P_NET_CHILD, s03, OVERRIDE_001A97B8, f_001a97b8__generated, 0x001a_97b8, 3, 36),
+        (pop, P_POP, s13, OVERRIDE_0039F698, f_0039f698__generated, 0x0039_f698, 1, 37),
+        (current_state, P_CURRENT, s13, OVERRIDE_0039FA88, f_0039fa88__generated, 0x0039_fa88, 1, 38),
+        (lobby, P_LOBBY, s06, OVERRIDE_002591B8, f_002591b8__generated, 0x0025_91b8, 0, 39),
+        (lobby_mode, P_MODE, s07, OVERRIDE_002636F0, f_002636f0__generated, 0x0026_36f0, 2, 40),
+        (error_ctor, P_ERROR_CTOR, s03, OVERRIDE_001B3F78, f_001b3f78__generated, 0x001b_3f78, 2, 41),
+        (push, P_PUSH, s03, OVERRIDE_001A8A40, f_001a8a40__generated, 0x001a_8a40, 2, 42),
+        (callbacks, P_CALLBACKS, s04, OVERRIDE_001D5488, f_001d5488__generated, 0x001d_5488, 2, 43),
+        (close, P_CLOSE, s01, OVERRIDE_00152700, f_00152700__generated, 0x0015_2700, 1, 44),
+        (stop, P_STOP, s06, OVERRIDE_002410A0, f_002410a0__generated, 0x0024_10a0, 1, 45),
+        (lose, P_LOSE, s06, OVERRIDE_0023D5E8, f_0023d5e8__generated, 0x0023_d5e8, 1, 46),
+        (manager_release, P_MANAGER_RELEASE, s06, OVERRIDE_0023C860, f_0023c860__generated, 0x0023_c860, 1, 47),
+        (shutdown, P_SHUTDOWN, s05, OVERRIDE_0020A430, f_0020a430__generated, 0x0020_a430, 1, 48),
+        (event_name, P_EVENT_NAME, s04, OVERRIDE_001CE758, f_001ce758__generated, 0x001c_e758, 4, 60),
+        (count_text, P_COUNT_TEXT, s04, OVERRIDE_001D4F90, f_001d4f90__generated, 0x001d_4f90, 3, 61),
+        (connect, P_CONNECT, s06, OVERRIDE_0025C610, f_0025c610__generated, 0x0025_c610, 1, 62),
+        (authenticate, P_AUTHENTICATE, s06, OVERRIDE_0025CD50, f_0025cd50__generated, 0x0025_cd50, 2, 63),
+        (menu_ctor, P_MENU_CTOR, s03, OVERRIDE_001BFBB8, f_001bfbb8__generated, 0x001b_fbb8, 2, 64),
+        (net_options, P_NET_OPTIONS, s06, OVERRIDE_0025FD50, f_0025fd50__generated, 0x0025_fd50, 6, 65),
+        (default_net, P_DEFAULT_NET, s03, OVERRIDE_001BF228, f_001bf228__generated, 0x001b_f228, 3, 66),
+        (crc, P_CRC, s14, OVERRIDE_003E62D0, f_003e62d0__generated, 0x003e_62d0, 3, 67),
+        (load_backend, P_LOAD_BACKEND, s01, OVERRIDE_0014E0C0, f_0014e0c0__generated, 0x0014_e0c0, 2, 68),
+        (read_chunk, P_READ_CHUNK, s06, OVERRIDE_00241200, f_00241200__generated, 0x0024_1200, 3, 69),
+        (import_texture, P_IMPORT, s12, OVERRIDE_0037C8C0, f_0037c8c0__generated, IMPORT_TEXTURE, 6, 70),
+        (release_texture, P_RELEASE_TEXTURE, s12, OVERRIDE_0037CB50, f_0037cb50__generated, RELEASE_TEXTURE, 2, 71),
+        (next, P_NEXT, s03, OVERRIDE_001A0830, f_001a0830__generated, CUSTOM_NEXT, 3, 72),
+        (previous, P_PREVIOUS, s03, OVERRIDE_001A16C0, f_001a16c0__generated, CUSTOM_PREVIOUS, 3, 73),
+        (show, P_SHOW, s13, OVERRIDE_003A4A88, f_003a4a88__generated, SET_VISIBLE, 2, 74),
+        (disable, P_DISABLE, s13, OVERRIDE_003A4A68, f_003a4a68__generated, SET_DISABLED, 2, 75),
+        (collectibles_medal, P_COLLECTIBLES, s01, OVERRIDE_001589B0, f_001589b0__generated, 0x0015_89b0, 4, 76),
+        (mission_medal, P_MISSION, s01, OVERRIDE_00158A50, f_00158a50__generated, 0x0015_8a50, 4, 77),
+        (earnings_medal, P_EARNINGS, s01, OVERRIDE_00158AF0, f_00158af0__generated, 0x0015_8af0, 4, 78),
+        (track_medal, P_TRACK, s01, OVERRIDE_00158910, f_00158910__generated, 0x0015_8910, 5, 79),
+        (peak_medal, P_PEAK_MEDAL, s01, OVERRIDE_00157BF0, f_00157bf0__generated, 0x0015_7bf0, 5, 80),
+        (load_textures, P_LOAD_TEXTURES, s04, OVERRIDE_001D4A20, f_001d4a20__generated, 0x001d_4a20, 1, 81),
+        (audio_state, P_AUDIO_STATE, s07, OVERRIDE_0028F140, f_0028f140__generated, 0x0028_f140, 2, 82),
+    }
+
+    fn set_answer(c: &mut Cpu, id: u32, value: u64) {
+        c.bus.write64(ANSWERS + id * 8, value);
+    }
+
+    fn hash_value(label: u32) -> u32 {
+        label.wrapping_mul(3).wrapping_add(0x7100_0000)
+    }
+
+    fn real_slot(c: &mut Cpu, real: u32, copy: u32, slot: u32, target: u32, delta: i16) {
+        assert_eq!(c.bus.read32(real + slot + 4), target);
+        c.bus.write16(copy + slot, delta as u16);
+        c.bus.write32(copy + slot + 4, target);
+    }
+
+    fn base(c: &mut Cpu, seed: u32, entry: u32) {
+        fakes::machine(c, seed, 0x7f14_7000_0000_0000 ^ u64::from(entry), 0);
+        difftest::elf_image(c);
+        for offset in 0..0x20000 {
+            c.bus.write8(BASE + offset, 0);
+        }
+        install();
+        c.pc = entry;
+        c.g[GP][0] = u64::from(GAME_GP);
+        c.g[A0][0] = wide(seed, STATE);
+        c.g[A1][0] = wide(seed + 1, WIDGET);
+        c.g[A2][0] = wide(seed + 2, 1);
+        c.g[A3][0] = wide(seed + 3, 0x345);
+        c.g[T0][0] = wide(seed + 4, 2);
+        c.g[T1][0] = wide(seed + 5, 3);
+        c.g[T2][0] = wide(seed + 6, 4);
+        c.g[T3][0] = wide(seed + 7, 5);
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(UNWIND, u32::MAX);
+        c.bus.write32(INPUT_WIDGET, WIDGET);
+        for i in 0..83 {
+            set_answer(c, i, wide(seed + i, 0x50 + i));
+        }
+        for state in [STATE, STATE2] {
+            for offset in 0..0x800 {
+                c.bus
+                    .write8(state + offset, fakes::mix(u64::from(seed ^ offset)) as u8);
+            }
+            c.bus.write32(state + ENGINE, UI_ENGINE);
+            c.bus.write32(state + IMAGE, WIDGET);
+            c.bus.write32(state + INFO, WIDGET);
+            c.bus.write8(state + PROFILE, 0x83);
+            c.bus.write32(state + CHARACTER, 3);
+            c.bus.write32(state + PEAK, 1);
+            c.bus.write32(state + KIND, 2);
+            c.bus.write32(state + PENDING, 5);
+            c.bus.write32(state + SELECTION, 1);
+            c.bus.write32(state + MC_TYPE, 0);
+            c.bus.write32(state + MC_ERROR, 0);
+            c.bus.write32(state + MC_BUFFER_STATE, 0);
+            c.bus.write32(state + MC_BUFFER, BUFFER);
+            c.bus.write32(state + MC_CURSOR, BUFFER);
+            c.bus.write32(state + MC_LOAD_BE, 0);
+            for i in 0..5 {
+                c.bus.write32(state + TEXTURES + 4 * i, 0x40 + i);
+                c.bus.write32(state + REQUESTS + 4 * i, 0x20 + i);
+            }
+        }
+        for engine in [UI_ENGINE, UI_ENGINE2] {
+            c.bus.write32(engine, CUSTOM);
+        }
+        for widget in [WIDGET, WIDGET2] {
+            let table = if matches!(entry, 0x001d_4698 | 0x001d_47a0) {
+                ICON_TABLE
+            } else {
+                TEXT_TABLE
+            };
+            c.bus.write32(widget + VTABLE, table);
+            c.bus.write32(widget + WIDGET_DATA, 2);
+            c.bus.write32(widget + WIDGET_NAME, 0x1234);
+        }
+        c.bus.write32(CUSTOM + CUSTOM_VTABLE, CUSTOM_TABLE);
+        c.bus.write32(GRAPHICS + GRAPHICS_VTABLE, GRAPHICS_TABLE);
+        let delta = [0, 4, -4][seed as usize % 3];
+        real_slot(c, UI_TEXT_TABLE, TEXT_TABLE, VISIBLE, SET_VISIBLE, delta);
+        real_slot(c, UI_TEXT_TABLE, TEXT_TABLE, DISABLED, SET_DISABLED, -delta);
+        // UIIcon_ctor (0x3a4e38) installs this table and initializes the same
+        // texture/unknown words (+0x78/+0x7c) written by ShowTrophyImage.
+        real_slot(c, UI_ICON_TABLE, ICON_TABLE, VISIBLE, SET_VISIBLE, delta);
+        real_slot(c, UI_ICON_TABLE, ICON_TABLE, DISABLED, SET_DISABLED, -delta);
+        real_slot(
+            c,
+            FE_CUSTOM_TABLE,
+            CUSTOM_TABLE,
+            NEXT_STATE,
+            CUSTOM_NEXT,
+            delta,
+        );
+        real_slot(
+            c,
+            FE_CUSTOM_TABLE,
+            CUSTOM_TABLE,
+            PREVIOUS_STATE,
+            CUSTOM_PREVIOUS,
+            -delta,
+        );
+        real_slot(
+            c,
+            PS2_GRAPHICS_TABLE,
+            GRAPHICS_TABLE,
+            0x170,
+            IMPORT_TEXTURE,
+            delta,
+        );
+        real_slot(
+            c,
+            PS2_GRAPHICS_TABLE,
+            GRAPHICS_TABLE,
+            0x190,
+            RELEASE_TEXTURE,
+            -delta,
+        );
+        c.bus.write32(GAME_GP - APP_GLOBAL, APP);
+        c.bus.write32(GAME_GP - GRAPHICS_GLOBAL, GRAPHICS);
+        c.bus.write32(GAME_GP - MEMCARD_GLOBAL, STATE);
+        c.bus.write32(GAME_GP - LOBBY_GLOBAL, SAVE);
+        c.bus.write32(APP + APP_MODULE, MODULE);
+        c.bus.write32(APP + 0x78, SAVE);
+        c.bus.write32(SAVE + 0x80, 0x314);
+        c.bus.write32(NET_OPTIONS + 4, 0x8765_4321);
+        c.bus.write32(NET_OPTIONS + 8, 1);
+        for i in 0..5 {
+            c.bus.write32(DESCRIPTION + i * 0x20, BUFFER + i * 0x20);
+            c.bus.write32(DESCRIPTION + i * 0x20 + 4, 0x314 + i);
+        }
+        c.bus.write32(DESCRIPTION + 0x14, 0x24);
+        set_answer(c, 1, wide(seed, WIDGET2));
+        set_answer(c, 8, wide(seed, SAVE));
+        set_answer(c, 9, wide(seed, SAVE));
+        set_answer(c, 10, wide(seed, MANAGER));
+        set_answer(c, 12, wide(seed, WIDGET2));
+        set_answer(c, 18, 1);
+        set_answer(c, 19, 3);
+        set_answer(c, 20, wide(seed, DESCRIPTION));
+        set_answer(c, 24, 1);
+        set_answer(c, 25, wide(seed, DESCRIPTION));
+        set_answer(c, 26, wide(seed, SAVE));
+        set_answer(c, 27, 12);
+        set_answer(c, 38, wide(seed, WIDGET2));
+        set_answer(c, 39, wide(seed, SAVE));
+        set_answer(c, 41, wide(seed, WIDGET2));
+        set_answer(c, 64, wide(seed, WIDGET2));
+        set_answer(c, 65, wide(seed, 0x987));
+        set_answer(c, 67, sx(0x8123_4567));
+        set_answer(c, 70, wide(seed, 0x543));
+        set_answer(c, 72, wide(seed, WIDGET2));
+        set_answer(c, 73, wide(seed, WIDGET2));
+        set_answer(c, 80, 1);
+        c.bus.write32(BUFFER + 8, 0x8123_4567);
+    }
+
+    fn result(c: &mut Cpu, f: GuestFn) {
+        f(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    macro_rules! returns {
+        ($old:ident, $new:ident, $generated:ident, $adapter:ident) => {
+            fn $old(c: &mut Cpu) {
+                result(c, ee::s04::$generated);
+            }
+            fn $new(c: &mut Cpu) {
+                result(c, $adapter);
+            }
+        };
+    }
+
+    returns!(
+        old_rewards_ctor,
+        new_rewards_ctor,
+        f_001d4bc8__generated,
+        rewards_ctor_a
+    );
+    returns!(
+        old_relogin_ctor,
+        new_relogin_ctor,
+        f_001d5038__generated,
+        relogin_ctor_a
+    );
+    returns!(
+        old_relogin_child,
+        new_relogin_child,
+        f_001d5240__generated,
+        relogin_child_a
+    );
+    returns!(
+        old_mc_ctor_context,
+        new_mc_ctor_context,
+        f_001d5330__generated,
+        memcard_ctor_context_a
+    );
+    returns!(
+        old_mc_ctor,
+        new_mc_ctor,
+        f_001d53b0__generated,
+        memcard_ctor_a
+    );
+    returns!(old_v31, new_v31, f_001d5138__generated, relogin_v31_a);
+    returns!(
+        old_read_chunk,
+        new_read_chunk,
+        f_001d5c28__generated,
+        memcard_read_chunk_a
+    );
+    returns!(
+        old_query,
+        new_query,
+        f_001ced90__generated,
+        trophy_query_reward_a
+    );
+
+    // Missing/successful screens, wide return handles, the engine cached before
+    // hashing, compatibility-store timing and failure to return from either call.
+    #[test]
+    fn trophy_init_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d4368__generated,
+            trophy_init_a,
+            18,
+            &|c, seed| {
+                base(c, seed, 0x001d_4368);
+                set_answer(
+                    c,
+                    1,
+                    if seed % 3 == 0 {
+                        0
+                    } else {
+                        wide(seed, WIDGET2)
+                    },
+                );
+                c.bus.write32(MUTATE, 1);
+                if seed >= 15 {
+                    c.bus.write32(UNWIND, seed % 3);
+                }
+            },
+        );
+    }
+
+    returns!(
+        old_trophy_notify,
+        new_trophy_notify,
+        f_001d4660__generated,
+        trophy_notify_a
+    );
+
+    // Includes noncanonical high words: a low word of 6/8 is not necessarily 6/8.
+    #[test]
+    fn trophy_notify_boundary() {
+        let events = [0, 5, 6, 7, 8, 9, 10, u64::MAX, 0x1_0000_0006, 0x1_0000_0008];
+        fakes::boundary_mapped(
+            old_trophy_notify,
+            new_trophy_notify,
+            events.len() as u32,
+            &|c, seed| {
+                base(c, seed, 0x001d_4660);
+                c.g[A2][0] = events[seed as usize % events.len()];
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // Null widget/image; ignored and accepted messages; nullable next state;
+    // callback-mutated item data, engine rereads and an aliased selection word.
+    #[test]
+    fn trophy_action_boundary() {
+        let events = [0, 1, 6, 7, 0x1_0000_0001, 0x1_0000_0006];
+        fakes::boundary_mapped(
+            ee::s04::f_001d4698__generated,
+            trophy_action_a,
+            42,
+            &|c, seed| {
+                base(c, seed, 0x001d_4698);
+                c.g[A2][0] = events[seed as usize % events.len()];
+                if seed % 7 == 0 {
+                    c.g[A1][0] = 0;
+                }
+                if seed % 7 == 1 {
+                    c.bus.write32(STATE + IMAGE, 0);
+                }
+                if seed % 7 == 2 {
+                    set_answer(c, 73, 0);
+                }
+                if seed % 7 >= 3 {
+                    c.bus.write32(MUTATE, 4 | 64);
+                }
+                if seed % 7 == 6 {
+                    let widget = STATE + SELECTION - WIDGET_DATA;
+                    c.g[A1][0] = wide(seed, widget);
+                    c.bus.write32(INPUT_WIDGET, widget);
+                    c.bus.write32(widget + WIDGET_DATA, 2);
+                }
+            },
+            visibility_contract,
+            &[],
+        );
+    }
+
+    // Signed lw counts, including i32::MIN, distinguish pending work from none.
+    #[test]
+    fn trophy_update_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d4760__generated,
+            trophy_update_a,
+            15,
+            &|c, seed| {
+                base(c, seed, 0x001d_4760);
+                c.bus.write32(
+                    STATE + PENDING,
+                    [0, 1, 5, u32::MAX, 0x8000_0000][seed as usize % 5],
+                );
+            },
+        );
+    }
+
+    // Absent info, hide/show, noncanonical selections, and a visibility callback
+    // which repoints all inputs. SET_STAT's consumed t0/t1 are recorded in RAM.
+    #[test]
+    fn trophy_show_info_boundary() {
+        fakes::boundary_mapped(
+            ee::s04::f_001d4890__generated,
+            trophy_show_info_a,
+            24,
+            &|c, seed| {
+                base(c, seed, 0x001d_4890);
+                c.g[A1][0] = [0, 1, 4, u64::MAX, 0x1_0000_0000, 0x1_0000_0001][seed as usize % 6];
+                if seed / 6 == 0 {
+                    c.bus.write32(STATE + INFO, 0);
+                }
+                if seed / 6 >= 2 {
+                    c.bus.write32(MUTATE, 2);
+                }
+            },
+            visibility_contract,
+            &[],
+        );
+    }
+
+    // Mixed missing texture/request slots, signed handles and callback mutation
+    // before request/character rereads. All five persistent slots are checked.
+    #[test]
+    fn trophy_release_images_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d4b20__generated,
+            trophy_release_images_a,
+            18,
+            &|c, seed| {
+                base(c, seed, 0x001d_4b20);
+                for i in 0..5 {
+                    if (seed + i) % 3 == 0 {
+                        c.bus.write32(STATE + TEXTURES + 4 * i, u32::MAX);
+                    }
+                    if (seed + i) % 3 == 1 {
+                        c.bus.write32(STATE + REQUESTS + 4 * i, 0x8000_0000);
+                    }
+                }
+                if seed % 2 != 0 {
+                    c.bus.write32(MUTATE, 32);
+                }
+            },
+        );
+    }
+
+    // The profile is sign-extended from its low byte; the context/this retain
+    // their ABI width until their specified byte/word compatibility stores.
+    #[test]
+    fn rewards_ctor_boundary() {
+        fakes::boundary(old_rewards_ctor, new_rewards_ctor, 18, &|c, seed| {
+            base(c, seed, 0x001d_4bc8);
+            c.g[A1][0] = wide(seed + 1, UI_ENGINE);
+            c.g[A2][0] = wide(
+                seed + 2,
+                [0, 0x7f, 0x80, 0xff, 0x180, 0xffff_ffff][seed as usize % 6],
+            );
+            c.g[A3][0] = wide(seed + 3, 0x9876_5432);
+        });
+    }
+
+    // Audio state 6 is selected even if screen creation returns null.
+    #[test]
+    fn rewards_init_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d4c60__generated,
+            rewards_init_a,
+            12,
+            &|c, seed| {
+                base(c, seed, 0x001d_4c60);
+                if seed % 2 == 0 {
+                    set_answer(c, 1, 0);
+                }
+                c.bus.write32(MUTATE, 1);
+            },
+        );
+    }
+
+    // Case 5 switches even to null, unlike case 6. Includes ignored/wide events,
+    // null widgets and an engine changed by the real-class custom dispatch.
+    #[test]
+    fn rewards_action_boundary() {
+        let events = [0, 4, 5, 6, 7, 0x1_0000_0005, 0x1_0000_0006];
+        fakes::boundary(
+            ee::s04::f_001d4ea8__generated,
+            rewards_action_a,
+            42,
+            &|c, seed| {
+                base(c, seed, 0x001d_4ea8);
+                c.g[A2][0] = events[seed as usize % events.len()];
+                if seed / 7 == 0 {
+                    c.g[A1][0] = 0;
+                }
+                if seed / 7 % 2 != 0 {
+                    set_answer(c, 72, 0);
+                    set_answer(c, 73, 0);
+                }
+                c.bus.write32(MUTATE, 64);
+            },
+        );
+    }
+
+    returns!(
+        old_rewards_notify,
+        new_rewards_notify,
+        f_001d4f68__generated,
+        rewards_notify_a
+    );
+
+    #[test]
+    fn rewards_notify_boundary() {
+        let events = [0, 6, 7, 8, 9, 10, u64::MAX, 0x1_0000_0008];
+        fakes::boundary_mapped(
+            old_rewards_notify,
+            new_rewards_notify,
+            events.len() as u32,
+            &|c, seed| {
+                base(c, seed, 0x001d_4f68);
+                c.g[A2][0] = events[seed as usize % events.len()];
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn relogin_ctor_boundary() {
+        fakes::boundary(old_relogin_ctor, new_relogin_ctor, 9, &|c, seed| {
+            base(c, seed, 0x001d_5038);
+            c.g[A1][0] = wide(seed + 1, UI_ENGINE);
+        });
+    }
+
+    #[test]
+    fn relogin_init_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d5078__generated,
+            relogin_init_a,
+            12,
+            &|c, seed| {
+                base(c, seed, 0x001d_5078);
+                if seed % 2 == 0 {
+                    set_answer(c, 1, 0);
+                }
+                c.bus.write32(MUTATE, 1);
+            },
+        );
+    }
+
+    // Cached name matches/nonmatches; changing the widget's name in the first
+    // hash callback must not change the already-made comparison.
+    #[test]
+    fn relogin_widget_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d50e0__generated,
+            relogin_widget_a,
+            12,
+            &|c, seed| {
+                base(c, seed, 0x001d_50e0);
+                if seed % 2 != 0 {
+                    c.bus.write32(WIDGET + WIDGET_NAME, hash_value(0x0046_7790));
+                }
+                c.bus.write32(MUTATE, 1);
+            },
+        );
+    }
+
+    #[test]
+    fn relogin_child_boundary() {
+        fakes::boundary(old_relogin_child, new_relogin_child, 18, &|c, seed| {
+            base(c, seed, 0x001d_5240);
+            c.bus.write32(
+                WIDGET + WIDGET_DATA,
+                [0, 0x102, 0x103, u32::MAX, 0x8000_0000, 0x102][seed as usize % 6],
+            );
+            c.g[A2][0] = wide(seed, seed % 7);
+        });
+    }
+
+    // Both special messages and default; wide lookalikes fall through. The
+    // pop/current-state callbacks can change the engine before the next reread.
+    #[test]
+    fn relogin_v33_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d5280__generated,
+            relogin_v33_a,
+            24,
+            &|c, seed| {
+                base(c, seed, 0x001d_5280);
+                c.g[A2][0] = [0, 15, 20, 0x1_0000_000f, 0x1_0000_0014, u64::MAX][seed as usize % 6];
+                if seed % 2 != 0 {
+                    c.bus.write32(MUTATE, 64);
+                }
+                if seed / 6 >= 2 {
+                    set_answer(c, 12, 0);
+                }
+            },
+        );
+    }
+
+    // Unlike the historical hand port, both generated constructors first install
+    // 0x474e08, then 0x46c980. The callback sees the completed persistent layout.
+    #[test]
+    fn memcard_ctor_context_boundary() {
+        fakes::boundary(old_mc_ctor_context, new_mc_ctor_context, 12, &|c, seed| {
+            base(c, seed, 0x001d_5330);
+            c.g[A1][0] = wide(seed + 1, UI_ENGINE);
+            c.g[A2][0] = wide(seed + 2, seed % 4);
+            c.g[A3][0] = wide(seed + 3, 0x8765_4321);
+            c.bus
+                .write16(0x004a_1390, (0x1234u32.wrapping_mul(seed)) as u16);
+        });
+    }
+
+    #[test]
+    fn memcard_ctor_boundary() {
+        fakes::boundary(old_mc_ctor, new_mc_ctor, 12, &|c, seed| {
+            base(c, seed, 0x001d_53b0);
+            c.g[A1][0] = wide(seed + 1, UI_ENGINE);
+            c.g[A2][0] = wide(seed + 2, seed % 4);
+            c.bus
+                .write16(0x004a_1390, (0x9876u32.wrapping_mul(seed)) as u16);
+        });
+    }
+
+    // Deletion flags are genuine forwarded inputs, not caller-saved debris.
+    #[test]
+    fn memcard_dtor_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d5428__generated,
+            memcard_dtor_a,
+            12,
+            &|c, seed| {
+                base(c, seed, 0x001d_5428);
+                c.g[A1][0] = wide(seed, [0, 1, 2, u32::MAX][seed as usize % 4]);
+            },
+        );
+    }
+
+    returns!(
+        old_mc_notify,
+        new_mc_notify,
+        f_001d5460__generated,
+        memcard_notify_a
+    );
+
+    #[test]
+    fn memcard_notify_boundary() {
+        let events = [0, 6, 7, 8, 9, 10, u64::MAX, 0x1_0000_0009];
+        fakes::boundary_mapped(
+            old_mc_notify,
+            new_mc_notify,
+            events.len() as u32,
+            &|c, seed| {
+                base(c, seed, 0x001d_5460);
+                c.g[A2][0] = events[seed as usize % events.len()];
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // Release-replay prerequisites independently fail; active/inactive manager;
+    // free/null buffers. Free may repoint the global, but Shutdown owns `this`.
+    #[test]
+    fn memcard_shutdown_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d58b8__generated,
+            memcard_shutdown_a,
+            48,
+            &|c, seed| {
+                base(c, seed, 0x001d_58b8);
+                c.bus.write32(STATE + MC_TYPE, seed % 2);
+                c.bus.write32(STATE + MC_BUFFER_STATE, seed / 2 % 3);
+                c.bus.write32(STATE + MC_ERROR, seed / 6 % 2);
+                c.bus.write32(MANAGER + MANAGER_ACTIVE, seed / 12 % 2);
+                if seed / 24 != 0 {
+                    c.bus.write32(STATE + MC_BUFFER, 0);
+                }
+                c.bus.write32(MUTATE, 8);
+            },
+        );
+    }
+
+    #[test]
+    fn trophy_activate_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d43d0__generated,
+            trophy_activate_a,
+            9,
+            &|c, seed| {
+                base(c, seed, 0x001d_43d0);
+                c.g[A1][0] = wide(seed, 0x1234_5678);
+            },
+        );
+    }
+
+    // All three fixed widget names, all six label/box names and no match; title
+    // kinds 0..3/default; signed/wide counts and disabled/visible entries.
+    #[test]
+    fn trophy_widget_boundary() {
+        fakes::boundary_mapped(
+            ee::s04::f_001d43f0__generated,
+            trophy_widget_a,
+            96,
+            &|c, seed| {
+                base(c, seed, 0x001d_43f0);
+                let labels = [
+                    0x004a_1fe8,
+                    0x004a_1ff0,
+                    0x0046_6e60,
+                    c.bus.read32(EVENT_NAMES),
+                    c.bus.read32(EVENT_NAMES + 4),
+                    c.bus.read32(EVENT_NAMES + 8),
+                    c.bus.read32(EVENT_NAMES + 12),
+                    c.bus.read32(EVENT_NAMES + 16),
+                    c.bus.read32(EVENT_NAMES + 20),
+                    c.bus.read32(EVENT_BOXES),
+                    c.bus.read32(EVENT_BOXES + 4),
+                    c.bus.read32(EVENT_BOXES + 8),
+                    c.bus.read32(EVENT_BOXES + 12),
+                    c.bus.read32(EVENT_BOXES + 16),
+                    c.bus.read32(EVENT_BOXES + 20),
+                    0,
+                ];
+                let name = labels[seed as usize % labels.len()];
+                if matches!(seed % 16, 0 | 9..=14) {
+                    for widget in [WIDGET, WIDGET2] {
+                        c.bus.write32(widget + VTABLE, ICON_TABLE);
+                    }
+                }
+                c.bus.write32(WIDGET + WIDGET_NAME, hash_value(name));
+                c.bus.write32(
+                    STATE + KIND,
+                    [0, 1, 2, 3, 4, u32::MAX][seed as usize / 16 % 6],
+                );
+                set_answer(
+                    c,
+                    19,
+                    [0, 3, u64::MAX, 0x1_0000_0001][seed as usize / 8 % 4],
+                );
+                c.bus.write32(MUTATE, 1 | 2);
+            },
+            trophy_widget_contract,
+            &[],
+        );
+    }
+
+    // Whole-register negative/zero/index tests and -1 comparison before low-word
+    // indexing; missing medals/textures and image replacement during visibility.
+    #[test]
+    fn trophy_show_image_boundary() {
+        fakes::boundary_mapped(
+            ee::s04::f_001d47a0__generated,
+            trophy_show_image_a,
+            72,
+            &|c, seed| {
+                base(c, seed, 0x001d_47a0);
+                c.g[A1][0] =
+                    [0, 1, 4, u64::MAX, 0x1_0000_0001, 0xffff_ffff_0000_0001][seed as usize % 6];
+                set_answer(
+                    c,
+                    18,
+                    [u64::MAX, 0, 1, 2, 3, 0x1_0000_0000][seed as usize / 6 % 6],
+                );
+                set_answer(c, 80, u64::from(seed % 2));
+                if seed / 36 != 0 {
+                    for i in 0..5 {
+                        c.bus.write32(STATE + TEXTURES + 4 * i, u32::MAX);
+                    }
+                }
+                c.bus.write32(MUTATE, 2);
+            },
+            visibility_contract,
+            &[],
+        );
+    }
+
+    // Optional trophy names, callback-mutated count and a kind reread on each
+    // iteration. RequestImage consumes t0/t1; both are journaled in RAM.
+    #[test]
+    fn trophy_request_images_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d4918__generated,
+            trophy_request_images_a,
+            18,
+            &|c, seed| {
+                base(c, seed, 0x001d_4918);
+                for i in 0..4 {
+                    if (seed + i) % 3 == 0 {
+                        c.bus.write32(DESCRIPTION + (i + 1) * 0x20 + 4, 0);
+                    }
+                }
+                c.bus.write32(MUTATE, 32 | 128);
+            },
+        );
+    }
+
+    // Negative/pending/ready requests and callbacks that mutate request, rider,
+    // count and selection before their next reread. Texture import's real
+    // PS2GraphicsMan slot consumes t0/t1 and records them.
+    #[test]
+    fn trophy_load_textures_boundary() {
+        fakes::boundary(
+            ee::s04::f_001d4a20__generated,
+            trophy_load_textures_a,
+            18,
+            &|c, seed| {
+                base(c, seed, 0x001d_4a20);
+                for i in 0..5 {
+                    if (seed + i) % 3 == 0 {
+                        c.bus.write32(STATE + REQUESTS + 4 * i, u32::MAX);
+                    }
+                }
+                if seed % 3 == 0 {
+                    set_answer(c, 24, 0);
+                }
+                c.bus.write32(MUTATE, 32);
+            },
+        );
+    }
+
+    // All six kind buttons, all six count labels, no match; mutations after the
+    // initial widget-name read must not change the comparison chain.
+    #[test]
+    fn rewards_widget_boundary() {
+        let names = [
+            0x004a_2000,
+            0x004a_2008,
+            0x004a_2010,
+            0x004a_2018,
+            0x0046_7748,
+            0x0046_7758,
+            0x0046_74a8,
+            0x0046_74b8,
+            0x0046_74c8,
+            0x0046_74d8,
+            0x0046_74e8,
+            0x0046_7768,
+            0,
+        ];
+        fakes::boundary(
+            ee::s04::f_001d4cd8__generated,
+            rewards_widget_a,
+            39,
+            &|c, seed| {
+                base(c, seed, 0x001d_4cd8);
+                c.bus.write32(
+                    WIDGET + WIDGET_NAME,
+                    hash_value(names[seed as usize % names.len()]),
+                );
+                c.bus.write32(MUTATE, 1);
+            },
+        );
+    }
+
+    // Login_OnNetEvent forwards a2 to NetFEState_HandleNetEvent (0x1a8e40),
+    // which saves the payload in s1 and consumes it in callbacks. Net-options'
+    // t0/t1 point at their real global fields and are recorded, not guessed.
+    #[test]
+    fn relogin_v31_boundary() {
+        let events = [
+            0xc9,
+            0xd4,
+            0x101,
+            0x111,
+            0,
+            0x1_0000_00c9,
+            u64::MAX,
+            0x1_0000_0101,
+        ];
+        fakes::boundary(old_v31, new_v31, 24, &|c, seed| {
+            base(c, seed, 0x001d_5138);
+            c.g[A1][0] = events[seed as usize % events.len()];
+            c.g[A2][0] = wide(seed + 2, 0x7fff_fffc);
+            c.bus
+                .write32(NET_OPTIONS + 8, [0, 1, 0x8000_0000][seed as usize / 8 % 3]);
+            if seed % 2 == 0 {
+                set_answer(c, 12, 0);
+            }
+        });
+    }
+
+    // Non-replay, no-BE and load-BE; zero/negative/clamped/wide sizes; byte-aligned
+    // CRC trailers, mismatches and a noncanonical high-word CRC result.
+    #[test]
+    fn memcard_read_chunk_boundary() {
+        fakes::boundary_mapped(
+            old_read_chunk,
+            new_read_chunk,
+            96,
+            &|c, seed| {
+                base(c, seed, 0x001d_5c28);
+                c.g[A0][0] = [0, u64::MAX, 1, 0x4000, 0x4001, 0x1_0000_0001][seed as usize % 6];
+                c.bus
+                    .write32(STATE + MC_TYPE, if seed % 8 == 0 { 0 } else { 1 });
+                c.bus.write32(STATE + MC_LOAD_BE, seed / 6 % 2);
+                let buffer = BUFFER + seed / 12 % 4;
+                c.bus.write32(STATE + MC_CURSOR, buffer);
+                for (i, byte) in 0x8123_4567u32.to_le_bytes().into_iter().enumerate() {
+                    c.bus.write8(buffer + 8 + i as u32, byte);
+                }
+                if seed / 24 % 2 != 0 {
+                    set_answer(c, 67, 0x8123_4567);
+                }
+            },
+            read_chunk_contract,
+            &[],
+        );
+    }
+
+    // Collectibles, big challenges, earnings, and table-selected track medals.
+    // Compare kind/challenge as whole ABI words, calculate only the table offset
+    // as wrapping words, and forward the signed byte pair including consumed t0.
+    #[test]
+    fn trophy_query_reward_boundary() {
+        fakes::boundary(old_query, new_query, 48, &|c, seed| {
+            base(c, seed, 0x001c_ed90);
+            c.g[A0][0] = wide(seed, 2);
+            c.g[A1][0] = wide(seed + 1, 3);
+            c.g[A2][0] = wide(seed + 2, seed % 3);
+            c.g[A3][0] = [0, 1, 2, 3, u64::MAX, 0x1_0000_0002][seed as usize % 6];
+            c.g[T0][0] = [0, 1, 0x1_0000_0000, 0x1_0000_0001][seed as usize / 6 % 4];
+            let offset = (c.g[A2][0] as u32)
+                .wrapping_mul(40)
+                .wrapping_add((c.g[A3][0] as u32).wrapping_mul(10))
+                .wrapping_add((c.g[T0][0] as u32).wrapping_mul(2));
+            c.bus.write8(MEDALS.wrapping_add(offset), 0x80 + seed as u8);
+            c.bus.write8(
+                MEDALS.wrapping_add(offset).wrapping_add(1),
+                0xf0 - seed as u8,
+            );
+        });
+    }
+}

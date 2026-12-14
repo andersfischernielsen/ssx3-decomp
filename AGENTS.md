@@ -29,6 +29,8 @@ Goal: remove PS2 semantics one cluster at a time. A **cluster** is the code that
 
 The orchestrator (you, in the main session) runs clusters: pick one, split it into writer lists, start subagent writers, verify their work, install, re-baseline, push. Writers only write code and tests; the orchestrator does every build and run.
 
+**Batch validation.** Group several writer lists and dependency clusters into a larger area batch before expensive validation. Compile and audit the completed batch together, then run the full crate tests and runtime gates once for that batch, not once per helper list. Smaller checks are for concrete blockers or failure isolation. Every installed entry still needs its passing boundary and argument proof; keep unresolved entries uninstalled. Prune before the final runtime gate where practical.
+
 ### Places and names
 
 - Cluster `N` is one more than the highest in `target/gate/native/` (`nN-*.txt`). Its working directory is `target/gate/native/nN/` (cluster list, dossiers in `ref/`, writer lists `list-nN-W.txt`, logs).
@@ -47,8 +49,13 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
   - `mkarea.py CLUSTER AREA "DESC" BUDGET`: a new area crate with placeholder modules, registered in the workspace and `ssx3-game`, and the writer lists cut by MIPS byte budget. Excludes addresses already installed by native crates/tables, including named address constants; old `OVERRIDES` alone are not a remaining-work inventory.
   - `native_runs.py OUTDIR [GATE_OUT]`: the nine events, the eight scenarios and the replay gate, one at a time, on copied memory cards. Requires game-update progress; 300 VSyncs without an update fail even with `halted: None`.
   - `bisect_typed.py CRATE [EVENT]`: which typed function of a crate makes a run halt (`SSX3_SKIP_TYPED` halving).
-  - `argreads.py ELF AUDIT`: for the dropped-argument audit (`SSX3_DIFF_ARGS_AUDIT`), whether each callee really reads the register the typed side did not pass (`a0`..`a3`, `t0`..`t3`; `READ`, `no`, `?` = check by hand); follows coprocessor branches and keeps an unknown branch path unknown. Check every `READ` against the old body and Ghidra's parameter list.
-  - `prune_native.py CRATE AREA [--write]`: dry-run deletion of replaced old bodies, const helpers and macro-generated tests, keeping bodies reachable from remaining overrides or direct Rust callers; `--write` applies it. Remove dead constants/fakes afterward and verify both tests and the warning-free build.
+  - `argreads.py ELF AUDIT`: for the dropped-argument audit (`SSX3_DIFF_ARGS_AUDIT`), whether each callee really reads the register the typed side did not pass (`a0`..`a3`, `t0`..`t3`; `READ`, `no`, `?` = check by hand); follows coprocessor branches and call continuations until an actual register kill, keeping unknown paths unknown. Caller-saved does not mean overwritten. Check every `READ` against the old body and Ghidra's parameter list.
+  - `prune_native.py CRATE AREA [--write]`: dry-run deletion of replaced old bodies, const helpers and macro-generated tests, keeping bodies reachable from remaining overrides or direct Rust callers; `--write` applies it. Production bodies/callbacks after inline test modules remain production, not fixtures. Remove dead constants/fakes afterward and verify both tests and the warning-free build.
+  - `native_batch/` (README there): the batch helpers for large FE-style batches: cut lists (`prepare_fe.py`), normalize
+    and close writer candidates (`normalize_candidates.py`, `close_clean.py`), reconcile reviewer decisions with the audit
+    (`verify_decisions.py`, `promote_open.py`; accepted assumptions live in `docs/porting/native-accepted-decisions.tsv`),
+    fill `TYPED` (`register_qualified.py`), delete dead test-macro rows (`delete_manual_macros.py`) and write the ledgers
+    (`make_ledgers.py`). Pairs on a fixture's stand-in virtual target need a real-receiver decision whatever `argreads.py` says.
 
 ### Orchestrator
 

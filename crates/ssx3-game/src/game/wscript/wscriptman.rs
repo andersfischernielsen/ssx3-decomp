@@ -65,16 +65,6 @@ pub(crate) mod callee {
         f: ee::s08::CrowdAudio_InstanceRemoveAllSources,
     };
 
-    pub const BANK_MONITOR_INSTANCE_POLL_FREE: Callee = Callee {
-        addr: 0x002a_bb80,
-        f: ee::s08::BankMonitorInstance_PollFree,
-    };
-
-    pub const BANK_MONITOR_INSTANCE_SET_PITCH: Callee = Callee {
-        addr: 0x002a_be78,
-        f: ee::s08::BankMonitorInstance_SetPitch,
-    };
-
     pub const CPS2_MEMCARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
         f: ee::s08::cPS2MemCard_SetState,
@@ -175,41 +165,6 @@ pub(crate) mod callee {
         f: ee::s02::DebugMenuModule_UpdateCursorTrail,
     };
 
-    pub const UI_OBJECT_SHOW_CLAMP_ALPHA_HALF: Callee = Callee {
-        addr: 0x0019_4498,
-        f: ee::s02::UIObject_ShowClampAlphaHalf,
-    };
-
-    pub const C_SETUP_MAN_SEND_QUIT: Callee = Callee {
-        addr: 0x0026_5768,
-        f: ee::s07::cSetupMan_SendQuit,
-    };
-
-    pub const C_FE_STATE_ONLINE_CHARACTER_SELECT_EMPTY_CHILD_HANDLER: Callee = Callee {
-        addr: 0x001a_94d8,
-        f: ee::s03::cFEStateOnlineCharacterSelect_EmptyChildHandler,
-    };
-
-    pub const NET_FE_STATE_ON_CHILD_EVENT: Callee = Callee {
-        addr: 0x001a_97b8,
-        f: ee::s03::NetFEState_OnChildEvent,
-    };
-
-    pub const UI_OBJECT_SET_USER_DATA: Callee = Callee {
-        addr: 0x003a_0330,
-        f: ee::s13::UIObject_SetUserData,
-    };
-
-    pub const EA_FILE_MOUNT_BIG: Callee = Callee {
-        addr: 0x003d_ed50,
-        f: ee::s14::EAFile_MountBig,
-    };
-
-    pub const NET_FE_STATE_CTOR: Callee = Callee {
-        addr: 0x001a_8500,
-        f: ee::s03::NetFEState_ctor,
-    };
-
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
         f: ee::s10::EA_MemAllocNamed,
@@ -228,8 +183,6 @@ pub(crate) mod table {
 
     pub const SND_BANK_REMOVE: u32 = 0x003b_6300;
 
-    pub const SND_MIDI_RESUME: u32 = 0x003b_9dc8;
-
     pub const SCE_MC_FLUSH: u32 = 0x0040_ab80;
 
     pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
@@ -238,17 +191,11 @@ pub(crate) mod table {
 
     pub const MEM_FREE: u32 = 0x0025_23a8;
 
-    pub const STR_HASH: u32 = 0x0031_7670;
-
     pub const SERIALIZE_READ_U32: u32 = 0x002d_2510;
 
     pub const SERIALIZE_READ_U32_2: u32 = 0x002d_2558;
 
-    pub const BXFILE_EXISTS: u32 = 0x0031_7f38;
-
     pub const STREAM_FILE_DESTROY: u32 = 0x003e_0a28;
-
-    pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 }
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
