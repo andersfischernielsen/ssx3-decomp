@@ -97,20 +97,32 @@ fn cleanup_call(c: &mut Cpu, target: u32, object: u64, context: Option<u64>) -> 
     call_ptr(c, target, JOB_RA)
 }
 
-pub fn str_hash(c: &mut Cpu, mut string: u32) -> u32 {
+fn hash_characters(bytes: impl Iterator<Item = u8>) -> u32 {
     let mut hash = 0u32;
-    loop {
-        let character = c.lb(string) as i8;
+    for character in bytes {
+        let character = character as i8;
         if character == 0 {
-            return hash;
+            break;
         }
         hash = (hash << 4).wrapping_add(character as i32 as u32);
         let top = hash & 0xf000_0000;
         if top != 0 {
             hash ^= (top >> 23) ^ top;
         }
-        string = string.wrapping_add(1);
     }
+    hash
+}
+
+pub fn str_hash(c: &mut Cpu, mut string: u32) -> u32 {
+    hash_characters(std::iter::from_fn(|| {
+        let character = c.lb(string) as u8;
+        string = string.wrapping_add(1);
+        Some(character)
+    }))
+}
+
+pub fn str_hash_bytes(bytes: &[u8]) -> u32 {
+    hash_characters(bytes.iter().copied())
 }
 
 pub fn ui_engine_create_screen(
@@ -695,6 +707,19 @@ mod tests {
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
+    fn new_hash_bytes(c: &mut Cpu) {
+        let string = abi::arg(c, 0);
+        let bytes: Vec<_> = (0..129)
+            .map(|offset| c.lb(string.wrapping_add(offset)) as u8)
+            .collect();
+        let length = bytes.iter().position(|&byte| byte == 0).unwrap();
+        let hash = str_hash_bytes(&bytes);
+        assert_eq!(hash, str_hash_bytes(&bytes[..length]));
+        abi::set_ret(c, hash);
+        abi::ret(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
     fn hash_map(c: &mut Cpu, call: &[u64; 7]) -> Map {
         if call[0] == HASH_ELF as u64 {
             // Compose the real old leaf; its private out word is now a Rust local.
@@ -708,28 +733,30 @@ mod tests {
     // embedded NUL. The old hash leaf really executes; only that internal call is mapped.
     #[test]
     fn str_hash_boundary() {
-        fakes::boundary_mapped(
-            old_hash,
-            new_hash,
-            48,
-            &|c, seed| {
-                let mut r = setup(c, seed, 0x0031_7670);
-                let length = [0, 1, 2, 8, 31, 127][seed as usize % 6];
-                for i in 0..length {
-                    let byte = match seed % 4 {
-                        0 => 0xff,
-                        1 => b'a' + (i % 26) as u8,
-                        _ => (r.next_u32() as u8).max(1),
-                    };
-                    c.bus.write8(STRING + i, byte);
-                }
-                c.bus.write8(STRING + length, 0);
-                c.bus.write8(STRING + length + 1, 0xff);
-                c.g[A0][0] = (r.next_u32() as u64) << 32 | STRING as u64;
-            },
-            hash_map,
-            &[],
-        );
+        for typed in [new_hash as GuestFn, new_hash_bytes] {
+            fakes::boundary_mapped(
+                old_hash,
+                typed,
+                48,
+                &|c, seed| {
+                    let mut r = setup(c, seed, 0x0031_7670);
+                    let length = [0, 1, 2, 8, 31, 127][seed as usize % 6];
+                    for i in 0..length {
+                        let byte = match seed % 4 {
+                            0 => 0xff,
+                            1 => b'a' + (i % 26) as u8,
+                            _ => (r.next_u32() as u8).max(1),
+                        };
+                        c.bus.write8(STRING + i, byte);
+                    }
+                    c.bus.write8(STRING + length, 0);
+                    c.bus.write8(STRING + length + 1, 0xff);
+                    c.g[A0][0] = (r.next_u32() as u64) << 32 | STRING as u64;
+                },
+                hash_map,
+                &[],
+            );
+        }
     }
 
     fn old_create_screen(c: &mut Cpu) {

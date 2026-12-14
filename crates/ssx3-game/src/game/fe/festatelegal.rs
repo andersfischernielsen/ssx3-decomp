@@ -13,9 +13,6 @@ use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::fe::feasyncfile::fe_ctor_with_vtable;
 pub(crate) use crate::game::fe::feasyncfile::fe_dtor_with_vtable;
-pub(crate) use crate::game::fe::fepopupmisc::gp_2 as gp;
-pub(crate) use crate::game::fe::fepopupmisc::p_2 as p;
-pub(crate) use crate::game::fe::fepopupmisc::sw;
 pub(crate) use crate::game::fe::festatebonusmaterial::FE_UI_STATE_CTOR;
 pub(crate) use crate::game::fe::festatebonusmaterial::FE_UI_STATE_DTOR;
 pub(crate) use crate::game::fe::festateoptions::oc832_lw;
@@ -33,7 +30,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         fe_screen_autosave_popup_update,
         "FEScreenAutosavePopup_Update",
     ),
-    (0x0018_87a0, cfe_state_options_ctor, "cFEStateOptions_ctor"),
     (
         0x001d_e990,
         fe_screen_autosave_popup_ctor_2,
@@ -63,42 +59,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 // ---------------------------------------------------------------------------
 // FE state construction / locale tables.
-
-/// `cFEStateOptions_ctor` (0x1887a0): construct the options screen state:
-/// the base `UIList` (`0x39e2a0`), vtable `0x46c7c0`, size `0x18`, and, when
-/// `reset` is non-null, reset the flow-state selection to entry `0x18`.
-pub fn cfe_state_options_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A2][0];
-        call_ptr(c, 0x0039_e2a0, 0x0018_87bc)?;
-        c.g[V1][0] = 0x0047_0000;
-        c.g[V0][0] = 0x18;
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x3840));
-        sw(c, p(c.g[S1][0], 0xc), c.g[V0][0]);
-        let reset = c.g[S0][0] == 0;
-        sw(c, p(c.g[S1][0], 8), c.g[V1][0]);
-        if !reset {
-            c.cycles += 4;
-            c.g[A0][0] = sx(gp(c, 0x1d90));
-            c.g[A1][0] = 0x18;
-            c.g[A2][0] = 0;
-            call_ptr(c, 0x001a_0708, 0x0018_87e4)?;
-        }
-        c.cycles += 6;
-        c.g[V0][0] = c.g[S1][0];
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// The autosave popup's delay before it looks up the autosave screen: 4 s at
 /// 60 Hz (the original's `self+0x48 == 0xf0`, 240 frames).
@@ -805,31 +765,9 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w;
-
-    pub(crate) use crate::game::fe::fepopupmisc::tests::setup;
     use ssx3_ee as ee;
 
     // ---------------------------------------------------------------- FE core
-
-    #[test]
-    fn cfe_state_options_ctor_matches() {
-        check(
-            ssx3_ee::s02::f_001887a0__generated,
-            cfe_state_options_ctor,
-            160,
-            &|c, seed| {
-                let mut r = setup(c, seed, 0x1887a0);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = if seed % 3 == 0 {
-                    0
-                } else {
-                    (r.next_u32() | 1) as u64
-                };
-                c.bus.write32(0x004a_4e84, DATA + 0x800);
-            },
-        );
-    }
 
     #[test]
     fn fe_screen_autosave_popup_update_matches() {

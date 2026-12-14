@@ -312,11 +312,6 @@ pub(crate) mod callee {
         f: ee::s07::SSXAudioSystem_SetChannelVolume,
     };
 
-    pub const GET_CHANNEL_VOLUME: Callee = Callee {
-        addr: 0x0028_7920,
-        f: ee::s07::SSXAudioSystem_GetChannelVolume,
-    };
-
     pub const AUDIO_SYSTEM_CTOR: Callee = Callee {
         addr: 0x0028_4c68,
         f: ee::s07::SSXAudioSystem_ctor,
@@ -445,21 +440,6 @@ pub(crate) mod callee {
     pub const UI_LIST_FIRST_5: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,
-    };
-
-    pub const UI_ASCII_TO_WIDE: Callee = Callee {
-        addr: 0x0039_7ad8,
-        f: ee::s13::f_00397ad8,
-    };
-
-    pub const UI_TEXT_SET_WIDE_STRING_INTERNAL: Callee = Callee {
-        addr: 0x003a_0eb0,
-        f: ee::s13::f_003a0eb0,
-    };
-
-    pub const BELIBRARY_DTOR: Callee = Callee {
-        addr: 0x0014_99a8,
-        f: ee::s01::f_001499a8,
     };
 
     pub const UI_SCREEN_FIND_OBJECT_3: Callee = Callee {

@@ -49,6 +49,7 @@ pub use ssx3_game_base::guest;
 pub mod math;
 mod menu_flakes;
 mod menu_layout;
+mod native_fe;
 pub use ssx3_game_base::mmi;
 pub mod movie;
 pub mod packetless;
@@ -194,6 +195,12 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend_from_slice(game::native_audit_extra_3::TYPED);
     v.extend_from_slice(game::native_audit_extra_4::TYPED);
     v.extend_from_slice(game::native_audit_fx::TYPED);
+    // Keep host menu-layout lifetime around the area's native renderer.
+    let render = v[n_before_areas..]
+        .iter_mut()
+        .find(|entry| entry.0 == native_fe::UI_STATE_RENDER)
+        .expect("native FE UIState_Render entry missing");
+    render.1 = native_fe::ui_state_render;
     // Debug aid: `SSX3_SKIP_TYPED=lo-hi,..` (hex) leaves the typed replacements in those
     // address ranges out, so the register-level bodies installed above run instead.
     if let Ok(spec) = std::env::var("SSX3_SKIP_TYPED") {

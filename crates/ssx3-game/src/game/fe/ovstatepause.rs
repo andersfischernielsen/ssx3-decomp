@@ -485,11 +485,6 @@ pub(crate) mod callee {
         f: ee::s01::BENewPlayerInt_GetSlot,
     };
 
-    pub const BE_REWARD_INT_COUNT_SET_BITS: Callee = Callee {
-        addr: 0x0015_7390,
-        f: ee::s01::BERewardInt_CountSetBits,
-    };
-
     pub const EA_MEM_SET: Callee = Callee {
         addr: 0x003e_6448,
         f: ee::s14::EA_MemSet,
@@ -653,16 +648,6 @@ pub(crate) mod callee {
     pub const SECTION_MAN_REQUEST_ACTIVATE: Callee = Callee {
         addr: 0x0022_d478,
         f: ee::s05::SectionMan_RequestActivate,
-    };
-
-    pub const STRCPY: Callee = Callee {
-        addr: 0x0041_66f4,
-        f: ee::s15::strcpy,
-    };
-
-    pub const STRLEN: Callee = Callee {
-        addr: 0x0041_6810,
-        f: ee::s15::strlen,
     };
 }
 
