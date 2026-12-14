@@ -12,8 +12,9 @@
 //!   guest thread halts: nothing in a normal run does it;
 //! - `EATimer_Init` registers its interrupt through `Hooks::add_handler`/`irq_enable`.
 //!
-//! Callees that are still register-level are called by address (`gcall`), also those of this
-//! unit, so the override table (and the tests' fakes) see every call.
+//! Callees with guest-pointer interfaces are called by address (`gcall`). The path-result
+//! wrappers call their producers' Rust result cores directly; only those producers' existing
+//! interop buffers remain in guest memory.
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{gcall, Unwound};
@@ -1467,6 +1468,11 @@ fn gcall6(c: &mut Cpu, addr: u32, a: [u32; 4], t0: u32, t1: u32) -> Result<u32, 
     gcall(c, addr, a)
 }
 
+fn gcall_wide(c: &mut Cpu, addr: u32, args: impl AsRef<[u32]>) -> Result<u64, Unwound> {
+    gcall(c, addr, args)?;
+    Ok(c.g[V0][0])
+}
+
 // ---------------------------------------------------------------------------
 // EAFile_ReleaseRequest (0x3dd310, `FILESYS_completeop`).
 
@@ -2780,18 +2786,31 @@ pub fn ea_file_parse_big_path(
     flags: u32,
     out: u32,
 ) -> Result<u32, Unwound> {
+    parse_big_path_result(c, name, flags, |c, size| ww(c, out, size))
+        .map(|size| size.is_some() as u32)
+}
+
+// These buffers still cross guest-pointer ABIs. The result itself does not: `Some(0)` is a
+// found, empty file, and `None` is absent. Compatibility stores happen here, not on return:
+// `out` may alias `name` or guest state, and the platform close can observe/change it.
+fn parse_big_path_result(
+    c: &mut Cpu,
+    name: u32,
+    flags: u32,
+    mut write_size: impl FnMut(&mut Cpu, u32),
+) -> Result<Option<u32>, Unwound> {
     framed(c, 0x280, |c, sp| {
         let archive = sp;
         let entry = sp + 0x100;
         let handle_slot = sp + 0x200;
         let found_slot = sp + 0x204;
         let size_slot = sp + 0x208;
-        let mut found = false;
-        ww(c, out, 0);
+        let mut found = None;
+        write_size(c, 0);
         c.sb(entry, 0);
         // What the name asks for: bit 0 the platform file, bit 1 any archive, bit 2 the named one.
         let how;
-        if gcall(c, STRCHR, [name, b'|' as u32])? != 0 {
+        if gcall_wide(c, STRCHR, [name, b'|' as u32])? != 0 {
             if c.lb(name) as i8 != b'|' as i8 {
                 let bar = gcall(c, STRCHR, [name, b'|' as u32])?;
                 how = 4;
@@ -2809,35 +2828,39 @@ pub fn ea_file_parse_big_path(
         } else {
             how = 1;
         }
-        if how & 1 != 0 && gcall(c, EA_FILE_PLATFORM_OPEN, [name, flags, handle_slot])? != 0 {
-            found = true;
+        if how & 1 != 0 && gcall_wide(c, EA_FILE_PLATFORM_OPEN, [name, flags, handle_slot])? != 0 {
             let handle = rw(c, handle_slot);
             let size = gcall(c, EA_FILE_PLATFORM_GET_SIZE, [handle])?;
             let handle = rw(c, handle_slot);
-            ww(c, out, size);
+            found = Some(size);
+            write_size(c, size);
             gcall(c, EA_FILE_PLATFORM_CLOSE, [handle])?;
         }
-        if !found && how & 6 != 0 {
+        if found.is_none() && how & 6 != 0 {
             let mut node = rw(c, FS_BIGLIST);
-            while node != 0 && !found {
+            while node != 0 && found.is_none() {
                 if how & 4 != 0 {
                     let big_name = rw(c, node + BIG_HANDLE).wrapping_add(H_NAME);
-                    if gcall(c, STRCMP, [big_name, archive])? != 0 {
+                    if gcall_wide(c, STRCMP, [big_name, archive])? != 0 {
                         node = rw(c, node + BIG_NEXT);
                         continue;
                     }
                 }
-                c.g[T0][0] = sx(size_slot);
                 let header = rw(c, node + BIG_HEADER);
-                if gcall(c, BIG_FILE_FIND_ENTRY, [header, entry, 0, found_slot])? != 0 {
-                    found = true;
+                if gcall_wide(
+                    c,
+                    BIG_FILE_FIND_ENTRY,
+                    [header, entry, 0, found_slot, size_slot],
+                )? != 0
+                {
                     let size = rw(c, size_slot);
-                    ww(c, out, size);
+                    found = Some(size);
+                    write_size(c, size);
                 }
                 node = rw(c, node + BIG_NEXT);
             }
         }
-        Ok(found as u32)
+        Ok(found)
     })
 }
 
@@ -4102,6 +4125,8 @@ const EA_FILE_CD_LOOKUP: u32 = 0x003e_4508;
 const EA_FILE_CD_GET_ENTRY: u32 = 0x003e_48d8;
 const EA_FILE_CD_SHUTDOWN: u32 = 0x003e_44b0;
 const EA_FILE_CD_MOUNT_DISC: u32 = 0x003e_3d78;
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
 const EA_FILE_PARSE_BIG_PATH: u32 = 0x003d_e4d0;
 const EA_FILE_RESOLVE_PATH: u32 = 0x003e_3098;
 const EA_FILE_EMPTY_STUB: u32 = 0x0031_7fc0;
@@ -4226,6 +4251,12 @@ pub fn ea_file_cd_lookup(
     _unused: u32,
     index_out: u32,
 ) -> Result<u32, Unwound> {
+    let index = cd_lookup_result(c, name)?;
+    ww(c, index_out, index.unwrap_or(0));
+    Ok(index.is_some() as u32)
+}
+
+fn cd_lookup_result(c: &mut Cpu, name: u32) -> Result<Option<u32>, Unwound> {
     // The frame holds the normalised path (0x100 bytes) and the hash key behind it.
     framed(c, 0x160, |c, sp| {
         let key = sp + 0x100;
@@ -4261,26 +4292,22 @@ pub fn ea_file_cd_lookup(
         let size = rw(c, SET_NAMELEN).wrapping_add(0xc);
         let base = rw(c, CD_FILES);
         let count = rw(c, CD_COUNT);
-        let found = gcall6(
+        let found = gcall_wide(
             c,
             BSEARCH,
-            [key, base, count, size],
-            EA_FILE_CD_COMPARE_HASH,
-            0,
+            [key, base, count, size, EA_FILE_CD_COMPARE_HASH, 0],
         )?;
         if found == 0 {
-            ww(c, index_out, 0);
-            return Ok(0);
+            return Ok(None);
         }
         let base = rw(c, CD_FILES);
         let size = rw(c, SET_NAMELEN).wrapping_add(0xc);
         let index = if size == 0 {
             0xffff_ffff
         } else {
-            found.wrapping_sub(base) / size
+            (found as u32).wrapping_sub(base) / size
         };
-        ww(c, index_out, index.wrapping_add(1));
-        Ok(1)
+        Ok(Some(index.wrapping_add(1)))
     })
 }
 
@@ -4320,44 +4347,28 @@ pub fn ea_file_cd_get_entry(
 /// `entry *EAFile_CdFindEntry(name)` (0x3e4968): the table entry for `name`
 /// (`EAFile_CdLookup`), or 0 when absent.
 pub fn ea_file_cd_find_entry(c: &mut Cpu, name: u32) -> Result<u32, Unwound> {
-    framed(c, 0x20, |c, sp| {
-        if gcall(c, EA_FILE_CD_LOOKUP, [name, 0, sp])? == 0 {
-            return Ok(0);
-        }
-        let index = rw(c, sp);
-        Ok(cd_entry(c, index))
+    Ok(match cd_lookup_result(c, name)? {
+        Some(index) => cd_entry(c, index),
+        None => 0,
     })
 }
 
 /// `int EAFile_PathExists(const char *path)` (0x317f38): whether the file system knows `path`
 /// (`EAFile_ParseBigPath` answers 1).
 pub fn ea_file_path_exists(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
-    framed(c, 0x20, |c, sp| {
-        Ok((gcall(c, EA_FILE_PARSE_BIG_PATH, [path, 1, sp])? == 1) as u32)
-    })
+    Ok(parse_big_path_result(c, path, 1, |_, _| {})?.is_some() as u32)
 }
 
 /// `int EAFile_GetPathSizeChecked(const char *path)` (0x317f60): the size of `path` as
 /// `EAFile_ParseBigPath` reports it, or 0 when it does not answer 1.
 pub fn ea_file_get_path_size_checked(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
-    framed(c, 0x20, |c, sp| {
-        ww(c, sp, 0);
-        if gcall(c, EA_FILE_PARSE_BIG_PATH, [path, 1, sp])? == 1 {
-            Ok(rw(c, sp))
-        } else {
-            Ok(0)
-        }
-    })
+    Ok(parse_big_path_result(c, path, 1, |_, _| {})?.unwrap_or(0))
 }
 
 /// `int EAFile_GetPathSize(const char *path)` (0x317f98): the size of `path` as
 /// `EAFile_ParseBigPath` reports it, with no answer check (0 when it wrote nothing).
 pub fn ea_file_get_path_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
-    framed(c, 0x20, |c, sp| {
-        ww(c, sp, 0);
-        gcall(c, EA_FILE_PARSE_BIG_PATH, [path, 1, sp])?;
-        Ok(rw(c, sp))
-    })
+    Ok(parse_big_path_result(c, path, 1, |_, _| {})?.unwrap_or(0))
 }
 
 /// `void EAFile_EmptyStub(void)` (0x317fc0).
@@ -4892,7 +4903,8 @@ fn adapt_platform_get_size(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Tests: the boundary oracle against the generated bodies (`--features ee-reference`).
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
@@ -7045,48 +7057,34 @@ mod tests {
 
     // -- EAFile_ParseBigPath ------------------------------------------------------------------
 
-    /// Branches: the name plain (flags bit 0 clear: the platform file only; set: the entry name
-    /// copied and the archives searched too), `|entry` (every archive), `archive|entry` (the
-    /// named one); the platform open failing or succeeding (size, close); no archives, none
-    /// with the entry, the entry in the second, the entry in the first, the second archive named.
+    /// Plain/any/named paths, platform and archive success/failure, empty files, whole-register
+    /// null tests, live handle reads, and outputs aliasing the path/list/link/null address.
+    /// Close observes the size store and may overwrite it; the adapter must not store it again.
     #[test]
     fn parse_big_path_matches() {
         let (old, typed) = with_v0!(ssx3_ee::s14::f_003de4d0__generated, adapt_parse_big_path);
         fakes::boundary_mapped(
             old,
             typed,
-            40,
+            48,
             &|c, seed| {
-                let mut r = base_w2(c, seed, 0x3de4d0, 0x003d_e4d0);
-                let kind = seed % 4;
-                let open_ok = seed / 4 % 2;
-                let scenario = seed / 8 % 5;
-                let name = FX_MISC + 0x100;
-                let out = FX_MISC + 0x20;
-                let (text, bar): (&[u8], u32) = match kind {
-                    0 | 1 => (&b"plain.dat\0"[..], 0),
-                    2 => (&b"|entry.dat\0"[..], 0),
-                    _ => (&b"arch|entry.dat\0"[..], 4),
+                parse_result_fixture(c, seed % 32, 0x003d_e4d0);
+                let out = match seed {
+                    32..=35 => PATH,
+                    36..=39 => FS_BIGLIST,
+                    40..=43 => FX_BIGS + BIG_NEXT,
+                    44..=47 => 0,
+                    _ => FX_MISC + 0x300,
                 };
-                put(c, name, text);
-                fs_script(c, STRCHR, &[if kind >= 2 { name + bar } else { 0 }]);
-                fs_script(c, EA_FILE_PLATFORM_OPEN, &[open_ok]);
-                c.bus.write32(out, r.next_u32());
-                let (n, cmp, find): (u32, &[u32], &[u32]) = match scenario {
-                    0 => (0, &[1][..], &[0][..]),
-                    1 => (2, &[1][..], &[0][..]),
-                    2 => (2, &[0, 0][..], &[0, 1][..]),
-                    3 => (2, &[0][..], &[1][..]),
-                    _ => (2, &[1, 0][..], &[1][..]),
-                };
-                bigs(c, n);
-                fs_script(c, STRCMP, cmp);
-                fs_script(c, BIG_FILE_FIND_ENTRY, find);
-                c.g[A0][0] = name as u64;
-                c.g[A1][0] = if kind == 1 { 1 } else { 0 };
+                if out == FX_MISC + 0x300 || out == 0 {
+                    c.bus.write32(out, 0xfeed_face);
+                }
+                let fixture = c.state::<ResultFixture>();
+                fixture.out = Some(out);
+                fixture.change_out = seed / 4 == 7;
                 c.g[A2][0] = out as u64;
             },
-            map,
+            result_map,
             &[],
         );
     }
@@ -8575,11 +8573,31 @@ mod tests {
         c.g[A2][0] = (FX_MISC + 0x300) as u64;
     }
 
-    /// The hash, the search and the index stored: the calls, the index word and the result.
+    /// The normalised bytes and hash, search and index, including live table changes, a
+    /// wrapped-zero stride and whole-register null checks. Output may alias the input/settings.
     #[test]
     fn cd_lookup_matches() {
         let (old, typed) = with_v0!(ssx3_ee::s14::f_003e4508__generated, adapt_cd_lookup);
-        fakes::boundary_mapped(old, typed, 24, &lookup_setup, lmap, &[]);
+        fakes::boundary_mapped(
+            old,
+            typed,
+            42,
+            &|c, seed| {
+                lookup_result_fixture(c, seed, 0x003e_4508);
+                c.g[A2][0] = match seed % 6 {
+                    1 => PATH,
+                    2 => SET_NAMELEN,
+                    3 => CD_FILES,
+                    4 => 0,
+                    _ => FX_MISC + 0x300,
+                } as u64;
+                if seed % 6 == 4 {
+                    c.bus.write32(0, 0xfeed_face);
+                }
+            },
+            result_map,
+            &[],
+        );
     }
 
     /// The normalised path both sides leave in the frame (the callees are fakes that do not
@@ -8634,58 +8652,315 @@ mod tests {
         );
     }
 
+    // The four wrappers compose the real generated producer, dropping only its now-internal
+    // address call. External calls still use the boundary journal; pointer-output fakes write
+    // through the actual supplied pointers, whose stack locations differ without the wrapper.
+    const RESULT_GATE: u32 = GATE + 0x4000;
+    const RESULT_MAGIC: u32 = 0x6561_0011;
+    const RESULT_JOURNAL: u32 = RESULT_GATE + 0x100;
+
+    #[derive(Clone, Copy, Default)]
+    struct ResultFixture {
+        search: u64,
+        open: u64,
+        size: u64,
+        find_at: u32,
+        find_result: u64,
+        find_calls: u32,
+        handle_out: u32,
+        change_handle: bool,
+        out: Option<u32>,
+        change_out: bool,
+        change_table: bool,
+        compare_wide: bool,
+        compare_calls: u32,
+    }
+
+    fn result_text(c: &mut Cpu, at: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for i in 0..0x100 {
+            let byte = c.bus.read8(at.wrapping_add(i));
+            bytes.push(byte);
+            if byte == 0 {
+                return bytes;
+            }
+        }
+        panic!("unterminated result fixture string at {at:#x}");
+    }
+
+    fn fake_result_call(c: &mut Cpu, target: u32) {
+        let a = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
+        let fifth = c.g[T0][0];
+        let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32;
+        let ra = c.g[RA][0] as u32;
+        let fixture = *c.state::<ResultFixture>();
+        fakes::fake(c, target, ra);
+        let result = match target {
+            STRCHR => {
+                let bytes = result_text(c, a[0]);
+                bytes
+                    .iter()
+                    .position(|&b| b == a[1] as u8)
+                    .map_or(0, |i| a[0].wrapping_add(i as u32)) as u64
+            }
+            STRCPY => {
+                let bytes = result_text(c, a[1]);
+                put(c, a[0], &bytes);
+                sx(a[0])
+            }
+            STRNCPY => {
+                let bytes = result_text(c, a[1]);
+                for i in 0..a[2] {
+                    c.bus.write8(
+                        a[0].wrapping_add(i),
+                        bytes.get(i as usize).copied().unwrap_or(0),
+                    );
+                }
+                sx(a[0])
+            }
+            STRCMP => {
+                let left = result_text(c, a[0]);
+                let right = result_text(c, a[1]);
+                c.state::<ResultFixture>().compare_calls += 1;
+                if fixture.compare_wide && fixture.compare_calls == 0 {
+                    0x1_0000_0000
+                } else {
+                    let mismatch = left
+                        .iter()
+                        .zip(&right)
+                        .find(|(left, right)| left != right)
+                        .map_or(0, |(&left, &right)| left as i32 - right as i32);
+                    sx(mismatch as u32)
+                }
+            }
+            EA_FILE_HASH_NAME => {
+                let bytes = result_text(c, a[0]);
+                put(c, RESULT_JOURNAL + 0x100, &bytes);
+                let hash = bytes[..bytes.len() - 1].iter().rev().fold(a[1], |h, b| {
+                    h.wrapping_mul(33).wrapping_add(*b as i8 as u32)
+                });
+                sx(hash)
+            }
+            BSEARCH => {
+                let key = c.bus.read32(a[0]);
+                c.bus.write32(RESULT_JOURNAL, key);
+                c.bus.write64(RESULT_JOURNAL + 8, fifth);
+                if fixture.change_table {
+                    c.bus.write32(CD_FILES, FX_REQS + 0x100);
+                    c.bus.write32(SET_NAMELEN, 0x10);
+                }
+                fixture.search
+            }
+            EA_FILE_PLATFORM_OPEN => {
+                let bytes = result_text(c, a[0]);
+                put(c, RESULT_JOURNAL + 0x800, &bytes);
+                c.state::<ResultFixture>().handle_out = a[2];
+                c.bus.write32(a[2], 0x0200_0007);
+                fixture.open
+            }
+            EA_FILE_PLATFORM_GET_SIZE => {
+                c.bus.write32(RESULT_JOURNAL + 0x10, a[0]);
+                if fixture.change_handle {
+                    c.bus.write32(fixture.handle_out, 0x0200_000b);
+                }
+                fixture.size
+            }
+            EA_FILE_PLATFORM_CLOSE => {
+                c.bus.write32(RESULT_JOURNAL + 0x14, a[0]);
+                if let Some(out) = fixture.out {
+                    let size = c.bus.read32(out);
+                    c.bus.write32(RESULT_JOURNAL + 0x18, size);
+                    if fixture.change_out {
+                        c.bus.write32(out, 0xcafe_babe);
+                    }
+                }
+                0
+            }
+            BIG_FILE_FIND_ENTRY => {
+                let call = fixture.find_calls + 1;
+                c.state::<ResultFixture>().find_calls = call;
+                let log = RESULT_JOURNAL + 0x20 + fixture.find_calls * 0x20;
+                c.bus.write32(log, a[0]);
+                c.bus.write32(log + 4, a[2]);
+                c.bus.write32(log + 8, a[3].wrapping_sub(sp));
+                c.bus.write32(log + 12, (fifth as u32).wrapping_sub(sp));
+                let bytes = result_text(c, a[1]);
+                put(
+                    c,
+                    RESULT_JOURNAL + 0x200 + fixture.find_calls * 0x100,
+                    &bytes,
+                );
+                let found = call == fixture.find_at;
+                c.bus.write32(a[3], if found { 0x400 } else { 0 });
+                c.bus
+                    .write32(fifth as u32, if found { fixture.size as u32 } else { 0 });
+                if found {
+                    fixture.find_result
+                } else {
+                    0
+                }
+            }
+            _ => unreachable!("result fixture callee {target:#x}"),
+        };
+        c.g[V0][0] = result;
+    }
+
+    fn gated_result<const A: u32>(c: &mut Cpu) {
+        if c.bus.read32(RESULT_GATE) != RESULT_MAGIC {
+            return fakes::fall_back(c, fakes::prev_cell(gated_result::<A>), nothing_behind);
+        }
+        match A {
+            EA_FILE_CD_LOOKUP => ssx3_ee::s14::f_003e4508__generated(c),
+            EA_FILE_PARSE_BIG_PATH => ssx3_ee::s14::f_003de4d0__generated(c),
+            _ => fake_result_call(c, A),
+        }
+    }
+
+    macro_rules! hook_results {
+        ($(($addr:literal, $slot:path)),* $(,)?) => {
+            fn hook_results() {
+                $( fakes::hook(addr_of_mut!($slot), gated_result::<$addr>, fakes::prev_cell(gated_result::<$addr>)); )*
+            }
+        };
+    }
+
+    hook_results! {
+        (0x003e_4508, ssx3_ee::s14::OVERRIDE_003E4508),
+        (0x003d_e4d0, ssx3_ee::s14::OVERRIDE_003DE4D0),
+        (0x003e_36f8, ssx3_ee::s14::OVERRIDE_003E36F8),
+        (0x0041_87e8, ssx3_ee::s15::OVERRIDE_004187E8),
+        (0x0041_6404, ssx3_ee::s15::OVERRIDE_00416404),
+        (0x0041_66f4, ssx3_ee::s15::OVERRIDE_004166F4),
+        (0x0041_6ce0, ssx3_ee::s15::OVERRIDE_00416CE0),
+        (0x0041_65a8, ssx3_ee::s15::OVERRIDE_004165A8),
+        (0x003e_3208, ssx3_ee::s14::OVERRIDE_003E3208),
+        (0x003e_34e8, ssx3_ee::s14::OVERRIDE_003E34E8),
+        (0x003e_32f8, ssx3_ee::s14::OVERRIDE_003E32F8),
+        (0x003e_2768, ssx3_ee::s14::OVERRIDE_003E2768),
+    }
+
+    fn result_map(_c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            EA_FILE_CD_LOOKUP | EA_FILE_PARSE_BIG_PATH => Map::Drop(0),
+            _ => Map::Keep,
+        }
+    }
+
+    fn base_results(c: &mut Cpu, seed: u32, entry: u32) {
+        base_w4(c, seed, entry as u64, entry);
+        hook_results();
+        c.bus.write32(RESULT_GATE, RESULT_MAGIC);
+        *c.state::<ResultFixture>() = ResultFixture::default();
+    }
+
+    fn lookup_result_fixture(c: &mut Cpu, seed: u32, entry: u32) {
+        lookup_setup(c, seed % 24);
+        c.pc = entry;
+        hook_results();
+        c.bus.write32(RESULT_GATE, RESULT_MAGIC);
+        let case = seed / 6 % 7;
+        *c.state::<ResultFixture>() = ResultFixture {
+            search: match case {
+                0 => 0,
+                1 => FX_REQS as u64,
+                2 => (FX_REQS + 2 * 0x2c) as u64,
+                3 => (FX_REQS + 5 * 0x2c) as u64,
+                4 => (FX_REQS + 0x100 + 2 * 0x1c) as u64,
+                5 => FX_REQS as u64,
+                _ => 0x1_0000_0000,
+            },
+            change_table: case == 4,
+            ..ResultFixture::default()
+        };
+        if case == 5 {
+            c.bus.write32(SET_NAMELEN, 0xffff_fff4);
+        }
+    }
+
+    fn parse_result_fixture(c: &mut Cpu, seed: u32, entry: u32) {
+        base_results(c, seed, entry);
+        let kind = seed % 4;
+        let case = seed / 4 % 8;
+        put(
+            c,
+            PATH,
+            match kind {
+                0 | 1 => b"plain.dat\0",
+                2 => b"|entry.dat\0",
+                _ => b"arch|entry.dat\0",
+            },
+        );
+        bigs(c, if case == 0 { 0 } else { 2 });
+        put(
+            c,
+            FX_HANDLES + H_NAME,
+            if case == 4 || case == 6 {
+                b"arch\0"
+            } else {
+                b"other\0"
+            },
+        );
+        put(c, FX_HANDLES + H_SIZE + H_NAME, b"arch\0");
+        *c.state::<ResultFixture>() = ResultFixture {
+            open: match case {
+                1 | 7 => 1,
+                2 => 0x1_0000_0000,
+                _ => 0,
+            },
+            size: match case {
+                2 => 0,
+                7 => 0x1234_5678_8000_0007,
+                _ => 0x1234,
+            },
+            find_at: match case {
+                3 | 6 => 1,
+                4 => 2,
+                _ => 0,
+            },
+            find_result: if case == 6 {
+                0x1_0000_0000
+            } else {
+                FX_HEADERS as u64
+            },
+            change_handle: case == 7,
+            compare_wide: case == 6,
+            ..ResultFixture::default()
+        };
+        c.g[A0][0] = PATH as u64;
+        c.g[A1][0] = (kind == 1) as u64;
+        c.g[A2][0] = (FX_MISC + 0x300) as u64;
+    }
+
     // -- EAFile_CdFindEntry -------------------------------------------------------------------
 
-    /// The lookup failing (0), and succeeding with index 1, 2 and 3 (written to the stack word
-    /// by the callee): the entry's address.
+    /// Real lookup: absent/first/third/sixth, live table/stride changes, successful index zero
+    /// when the stride wraps to zero, and a non-null whole-register result with a zero low word.
     #[test]
     fn cd_find_entry_matches() {
         let (old, typed) = with_v0!(ssx3_ee::s14::f_003e4968__generated, adapt_cd_find_entry);
         fakes::boundary_mapped(
             old,
             typed,
-            4,
-            &|c, seed| {
-                let mut r = base_w4(c, seed, 0x3e4968, 0x003e_4968);
-                c.bus.write32(SET_NAMELEN, 0x20);
-                c.bus.write32(CD_FILES, FX_REQS);
-                c.bus.write32(SP - 0x20, r.next_u32());
-                fs_script(c, EA_FILE_CD_LOOKUP, &[(seed != 0) as u32]);
-                if seed != 0 {
-                    side(c, EA_FILE_CD_LOOKUP, 1, SP - 0x20, seed);
-                }
-                c.g[A0][0] = PATH as u64;
-            },
-            lmap,
+            42,
+            &|c, seed| lookup_result_fixture(c, seed, 0x003e_4968),
+            result_map,
             &[],
         );
     }
 
     // -- EAFile_PathExists, GetPathSizeChecked, GetPathSize -----------------------------------
 
-    /// The path function's answer (seed): 1 with the size 0x1234 written, 1 with nothing
-    /// written (size 0), 0 with a size written (the checked one returns 0, the unchecked the
-    /// size), 2.
-    fn parse_fixture(c: &mut Cpu, seed: u32, entry: u32) {
-        let mut r = base_w4(c, seed, entry as u64, entry);
-        c.bus.write32(SP - 0x20, r.next_u32());
-        fs_script(c, EA_FILE_PARSE_BIG_PATH, &[[1, 1, 0, 2][seed as usize]]);
-        if seed == 0 || seed == 2 {
-            let size = if seed == 2 { 0x77 } else { 0x1234 };
-            side(c, EA_FILE_PARSE_BIG_PATH, 1, SP - 0x20, size);
-        }
-        c.g[A0][0] = PATH as u64;
-    }
-
+    /// Real parser: plain/any/named paths; absent, empty, platform/archive hits; noncanonical
+    /// nonzero returns; a handle changed by the size call, and a sign-extended size result.
     #[test]
     fn path_exists_matches() {
         let (old, typed) = with_v0!(ssx3_ee::s10::f_00317f38__generated, adapt_path_exists);
         fakes::boundary_mapped(
             old,
             typed,
-            4,
-            &|c, seed| parse_fixture(c, seed, 0x0031_7f38),
-            lmap,
+            32,
+            &|c, seed| parse_result_fixture(c, seed, 0x0031_7f38),
+            result_map,
             &[],
         );
     }
@@ -8699,9 +8974,9 @@ mod tests {
         fakes::boundary_mapped(
             old,
             typed,
-            4,
-            &|c, seed| parse_fixture(c, seed, 0x0031_7f60),
-            lmap,
+            32,
+            &|c, seed| parse_result_fixture(c, seed, 0x0031_7f60),
+            result_map,
             &[],
         );
     }
@@ -8712,9 +8987,9 @@ mod tests {
         fakes::boundary_mapped(
             old,
             typed,
-            4,
-            &|c, seed| parse_fixture(c, seed, 0x0031_7f98),
-            lmap,
+            32,
+            &|c, seed| parse_result_fixture(c, seed, 0x0031_7f98),
+            result_map,
             &[],
         );
     }
