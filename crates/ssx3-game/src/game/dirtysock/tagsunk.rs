@@ -2117,20 +2117,6 @@ pub(crate) mod callee {
     };
 
     // Text layout helpers for the popup description.
-    pub const TEXT_OBJ: Callee = Callee {
-        addr: 0x003a_04f0,
-        f: ee::s13::f_003a04f0,
-    };
-
-    pub const MEASURE_PLAIN: Callee = Callee {
-        addr: 0x0039_21f0,
-        f: ee::s12::f_003921f0,
-    };
-
-    pub const MEASURE_WRAP: Callee = Callee {
-        addr: 0x0039_1fb0,
-        f: ee::s12::f_00391fb0,
-    };
 
     // Rider reset transition effect.
 

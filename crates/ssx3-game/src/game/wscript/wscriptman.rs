@@ -200,11 +200,6 @@ pub(crate) mod callee {
         f: ee::s13::UIObject_SetUserData,
     };
 
-    pub const EA_FILE_MOUNT_BIG: Callee = Callee {
-        addr: 0x003d_ed50,
-        f: ee::s14::EAFile_MountBig,
-    };
-
     pub const NET_FE_STATE_CTOR: Callee = Callee {
         addr: 0x001a_8500,
         f: ee::s03::NetFEState_ctor,
@@ -243,8 +238,6 @@ pub(crate) mod table {
     pub const SERIALIZE_READ_U32: u32 = 0x002d_2510;
 
     pub const SERIALIZE_READ_U32_2: u32 = 0x002d_2558;
-
-    pub const BXFILE_EXISTS: u32 = 0x0031_7f38;
 
     pub const STREAM_FILE_DESTROY: u32 = 0x003e_0a28;
 

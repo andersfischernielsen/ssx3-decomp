@@ -560,16 +560,6 @@ pub(crate) mod callee {
         f: ee::s04::cKeyboardPopup_MoveDown,
     };
 
-    pub const EVENT_SELECT_POST_INPUT: Callee = Callee {
-        addr: 0x0020_2770,
-        f: ee::s05::EventSelect_PostInput,
-    };
-
-    pub const UI_STATE_POST_INPUT: Callee = Callee {
-        addr: 0x0039_e508,
-        f: ee::s13::UIState_PostInput,
-    };
-
     pub const STR_HASH: Callee = Callee {
         addr: 0x0031_7670,
         f: ee::s10::StrHash,

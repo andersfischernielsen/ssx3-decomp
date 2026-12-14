@@ -127,10 +127,16 @@ class Function:
     test: bool
 
 
+def test_module_ranges(text, mask=None):
+    mask = mask if mask is not None else mask_rust(text)
+    return [(attached_start(text, match.start(), mask),
+             close_delimiter(mask, match.end() - 1))
+            for match in TEST_MODULE.finditer(mask)]
+
+
 def functions(text):
     mask = mask_rust(text)
-    test_module = TEST_MODULE.search(mask)
-    test_start = test_module.start() if test_module else len(text)
+    test_ranges = test_module_ranges(text, mask)
     pattern = r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)\b"
     result = []
     for match in re.finditer(pattern, mask):
@@ -141,7 +147,9 @@ def functions(text):
             raise ValueError(f"missing body for {match[1]}")
         end = close_delimiter(mask, opening)
         result.append(Function(match[1], attached_start(text, match.start(), mask), end,
-                               mask[opening:end], match.start() >= test_start))
+                               mask[opening:end],
+                               any(start <= match.start() < stop
+                                   for start, stop in test_ranges)))
     return result
 
 
@@ -204,8 +212,8 @@ def prune_test_references(text, obsolete):
     obsolete = set(obsolete)
     while True:
         mask = mask_rust(text)
-        module = TEST_MODULE.search(mask)
-        if module is None:
+        modules = test_module_ranges(text, mask)
+        if not modules:
             return text
         fs = functions(text)
         definitions = []
@@ -214,7 +222,7 @@ def prune_test_references(text, obsolete):
             definitions.append((match.start(), close_delimiter(mask, opening)))
         ranges = []
         for match in re.finditer(r"\b(?:\w+::)*\w+!\s*[\{(\[]", mask):
-            if match.start() < module.end() or any(
+            if not any(start <= match.start() < end for start, end in modules) or any(
                 start <= match.start() < end
                 for start, end in definitions + [(fn.start, fn.end) for fn in fs]
             ):
@@ -234,8 +242,10 @@ def prune_test_references(text, obsolete):
                 ranges.append((fn.start, fn.end))
         # Individual old-body imports remain after their generated tests disappear.
         for match in re.finditer(r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s+[^;]+;", mask):
-            if match.start() >= module.end() and "{" not in match[0] and obsolete.intersection(
-                re.findall(r"\b\w+\b", match[0])
+            if (
+                any(start <= match.start() < end for start, end in modules)
+                and "{" not in match[0]
+                and obsolete.intersection(re.findall(r"\b\w+\b", match[0]))
             ):
                 ranges.append((match.start(), match.end()))
         if not ranges:
@@ -266,12 +276,11 @@ def plan(typed_addresses, sources, external_text):
         # Non-function production items can hold callbacks or re-export bodies.
         text = sources[path]
         fs = items[path]
-        test_module = TEST_MODULE.search(mask_rust(text))
-        end = attached_start(text, test_module.start()) if test_module else len(text)
-        ranges = [(fn.start, min(fn.end, end)) for fn in fs if fn.start < end]
+        ranges = [(fn.start, fn.end) for fn in fs]
+        ranges += test_module_ranges(text)
         ranges += [(start, stop) for address, _, _, start, stop in rows
                    if address in typed_addresses]
-        remainder = erase(text[:end], ranges)
+        remainder = erase(text, ranges)
         for token in re.findall(r"\b\w+\b", mask_rust(remainder)):
             roots.update(names.get(token, ()))
     live, pending = set(), list(roots)

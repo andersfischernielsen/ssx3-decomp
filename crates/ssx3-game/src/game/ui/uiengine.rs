@@ -20,7 +20,6 @@ pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_3;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lh_at;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
-pub(crate) use crate::game::dirtysock::tagsunk::vslot as vslot_2;
 pub(crate) use crate::game::fe::feasyncfile::at_2 as at;
 pub(crate) use crate::game::fe::feasyncfile::at_5 as at_4;
 pub(crate) use crate::game::fe::feasyncfile::gp_18 as gp;
@@ -56,7 +55,6 @@ use ssx3_ee_rt::Cpu;
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0039_79f8, ui_list_accept_visitor, "UIList_AcceptVisitor"),
     (0x0039_7b08, ui_engine_ctor, "UIEngine_ctor"),
-    (0x0039_7b70, ui_engine_dtor, "UIEngine_dtor"),
     (0x0039_7c40, ui_engine_load_package, "UIEngine_LoadPackage"),
     (
         0x0039_8018,
@@ -95,11 +93,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0039_8868, c_ui_group_render, "cUIGroup_Render"),
     (0x0039_8a78, ui_icon_render, "UIIcon_Render"),
     (0x0039_9f00, ui_list_box_render, "UIListBox_Render"),
-    (
-        0x0039_7cc0,
-        ui_engine_create_screen,
-        "UIEngine_CreateScreen",
-    ),
     (0x0039_8618, ui_group_load, "cUIGroup_Load"),
     (0x0039_9768, uilistbox_ctor_w244, "UIListBox_ctor"),
     (0x0039_7ad8, ui_ascii_to_wide, "UI_AsciiToWide"),
@@ -1176,116 +1169,6 @@ pub fn ui_icon_load(c: &mut Cpu) {
         c.sdr(2, this.wrapping_add(0x80));
         frame.restore(c, 16, 0x30);
         frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void UIEngine_dtor(UIEngine *self, int flags)` (0x397b70): destroy the
-/// engine's child lists, texture set and state manager, then free the object.
-pub fn ui_engine_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_397ba8: {
-            c.cycles += 8;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x30));
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[S0][0] = c.g[A0][0];
-            c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-            c.g[A2][0] = c.lw(c.g[S0][0] as u32);
-            let t = c.g[A2][0] == 0u64;
-            c.g[S1][0] = c.g[A1][0];
-            if t {
-                break 'b_397ba8;
-            } else {
-                c.cycles += 6;
-                c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
-                c.g[A1][0] = 0x3;
-                vslot_2(c, c.g[V0][0], 0x8, V1);
-                let t = c.g[V1][0] as u32;
-                c.g[RA][0] = sx(0x00397ba8);
-                c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, t, 0x00397ba8)?;
-                break 'b_397ba8;
-            }
-        }
-        'b_397bc0: {
-            c.cycles += 3;
-            c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-            if c.g[A0][0] == 0u64 {
-                c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
-                break 'b_397bc0;
-            } else {
-                c.cycles += 3;
-                c.g[RA][0] = sx(0x00397bbc);
-                call_ptr(c, 0x00317e98, 0x00397bbc)?;
-                c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
-                break 'b_397bc0;
-            }
-        }
-        'b_397bdc: {
-            c.cycles += 2;
-            let t = c.g[A2][0] == 0u64;
-            c.g[A1][0] = 0x3;
-            if t {
-                break 'b_397bdc;
-            } else {
-                c.cycles += 5;
-                c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x8));
-                vslot_2(c, c.g[V0][0], 0x8, V1);
-                let t = c.g[V1][0] as u32;
-                c.g[RA][0] = sx(0x00397bdc);
-                c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, t, 0x00397bdc)?;
-                break 'b_397bdc;
-            }
-        }
-        'b_397bfc: {
-            c.cycles += 3;
-            c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x14));
-            let t = c.g[A2][0] == 0u64;
-            c.g[A1][0] = 0x3;
-            if t {
-                break 'b_397bfc;
-            } else {
-                c.cycles += 5;
-                c.g[V0][0] = c.lw(c.g[A2][0] as u32);
-                vslot_2(c, c.g[V0][0], 0x8, V1);
-                let t = c.g[V1][0] as u32;
-                c.g[RA][0] = sx(0x00397bfc);
-                c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, t, 0x00397bfc)?;
-                break 'b_397bfc;
-            }
-        }
-        'b_397c2c: {
-            c.cycles += 9;
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x58));
-            c.g[RA][0] = sx(0x00397c08);
-            c.g[A1][0] = 0x2;
-            call_ptr(c, 0x00398078, 0x00397c08)?;
-            c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x18));
-            c.g[RA][0] = sx(0x00397c14);
-            c.g[A1][0] = 0x2;
-            call_ptr(c, 0x0039e9d8, 0x00397c14)?;
-            c.g[V0][0] = c.g[S1][0] & 0x1;
-            if c.g[V0][0] == 0u64 {
-                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                break 'b_397c2c;
-            } else {
-                c.cycles += 3;
-                c.g[RA][0] = sx(0x00397c28);
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, 0x00317e50, 0x00397c28)?;
-                c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x20));
-                break 'b_397c2c;
-            }
-        }
-        c.cycles += 4;
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.pc = t;
         Ok(())
     })
 }
@@ -2920,182 +2803,25 @@ pub fn ui_engine_load_textures(c: &mut Cpu) {
 /// `EA_MemAlloc(size, name)`: the named pool allocator (0x317d70).
 pub(crate) const WPQ_ALLOC: u32 = 0x0031_7d70;
 
-/// `EA_MemAlloc` for the 0xd4-byte screen and its blocks (0x317d70).
-pub(crate) const UI_SCREEN_ALLOC: u32 = 0x0031_7d70;
-
 /// `tAttrScreen_tAttrScreen` (0x1dd580) on the new screen's attribute block.
+#[cfg(test)]
 pub(crate) const UI_TATTR_CTOR: u32 = 0x001d_d580;
 
 /// `cList_cList` (0x3977e8), the screen's lists.
+#[cfg(test)]
 pub(crate) const UI_LIST_CTOR: u32 = 0x0039_77e8;
 
-/// `UIObject_ctor` (0x39fb30) on the screen's base object.
-pub(crate) const UI_OBJECT_CTOR: u32 = 0x0039_fb30;
-
 /// `cUIScreen_setData` (0x39c688).
+#[cfg(test)]
 pub(crate) const UI_SCREEN_SET_DATA: u32 = 0x0039_c688;
 
 /// `cUIState_addScreen` (0x39e758).
+#[cfg(test)]
 pub(crate) const UI_STATE_ADD_SCREEN: u32 = 0x0039_e758;
 
 /// `cUIScreen_createAllObjects` (0x39ced0).
+#[cfg(test)]
 pub(crate) const UI_SCREEN_CREATE_OBJECTS: u32 = 0x0039_ced0;
-
-/// `void cUIEngine_addScreenByHashName(void* table, cUIState* state,
-/// u32 hash, cUIScreen* screen)` (0x397cc0): looks the screen's hash up in
-/// the table at `table + 4` (a word count, then 8-byte `{key, offset}`
-/// records, with the offset relative to the table's base). If the caller
-/// gave no screen, a new 0xd4-byte `cUIScreen` is allocated and built (its
-/// attribute block, two lists and its base object). The screen's data is set
-/// from the record, the screen is added to the state, and its objects are
-/// created. Returns the screen in `v0`.
-pub fn ui_engine_create_screen(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S1, 0x30);
-        frame.save(c, S3, 0x10);
-        c.g[S1][0] = c.g[A3][0];
-        frame.save(c, S0, 0x40);
-        c.g[S3][0] = c.g[A1][0];
-        frame.save(c, S2, 0x20);
-        c.g[A3][0] = 0;
-        frame.save_ra(c, 0);
-
-        // The table pointer and the table base (A1 = T0 + offset).
-        c.g[T0][0] = Addr(c.g[A0][0] as u32).off(4).lw(c);
-        c.g[A0][0] = 0;
-        c.g[V1][0] = Addr(c.g[T0][0] as u32).off(0xc).lw(c);
-        c.g[A1][0] = sx((c.g[T0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        c.g[V0][0] = Addr(c.g[A1][0] as u32).lw(c);
-        c.g[V1][0] = sx((c.g[A1][0] as u32).wrapping_add(4));
-
-        // Search the records for the key in A2. A0 is the record found, or 0.
-        if c.g[V0][0] != 0 {
-            c.cycles += 2;
-            c.g[V0][0] = Addr(c.g[A1][0] as u32).off(4).lw(c);
-            loop {
-                c.cycles += 2;
-                if c.g[V0][0] == c.g[A2][0] {
-                    c.cycles += 1;
-                    c.g[A0][0] = c.g[V1][0];
-                    break;
-                }
-                c.g[V0][0] = Addr(c.g[A1][0] as u32).lw(c);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0039_7d08);
-                }
-                c.cycles += 4;
-                c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(1));
-                c.g[V0][0] = (c.g[A3][0] < c.g[V0][0]) as u64;
-                let exhausted = c.g[V0][0] == 0;
-                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(8));
-                if exhausted {
-                    break;
-                }
-                c.cycles += 1;
-                c.g[V0][0] = Addr(c.g[V1][0] as u32).lw(c);
-            }
-        }
-
-        // The record's offset gives the key's value: S2 = base + offset.
-        c.cycles += 3;
-        c.g[V0][0] = Addr(c.g[A0][0] as u32).off(4).lw(c);
-        let has_screen = c.g[S1][0] != 0;
-        c.g[S2][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        if !has_screen {
-            create_ui_screen(c)?;
-        }
-
-        // 0x397db4: set the data, add the screen to the state, create its objects.
-        c.cycles += 16;
-        c.g[A1][0] = c.g[S2][0];
-        c.g[A0][0] = c.g[S1][0];
-        Callee {
-            addr: UI_SCREEN_SET_DATA,
-            f: ee::s13::f_0039c688,
-        }
-        .call(c, 0x0039_7dc0)?;
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A0][0] = c.g[S3][0];
-        Callee {
-            addr: UI_STATE_ADD_SCREEN,
-            f: ee::s13::f_0039e758,
-        }
-        .call(c, 0x0039_7dcc)?;
-        c.g[A0][0] = c.g[S1][0];
-        Callee {
-            addr: UI_SCREEN_CREATE_OBJECTS,
-            f: ee::s13::f_0039ced0,
-        }
-        .call(c, 0x0039_7dd4)?;
-        c.g[V0][0] = c.g[S1][0];
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// The new-screen branch of `ui_engine_create_screen` (0x397d34): allocates
-/// the 0xd4-byte screen, builds it, and leaves it in `s1`.
-pub(crate) fn create_ui_screen(c: &mut Cpu) -> Flow {
-    c.cycles += 32;
-    c.g[A1][0] = sx(0x0049_3d80);
-    c.g[A3][0] = 0;
-    c.g[A2][0] = 0x100;
-    c.g[A0][0] = 0xd4;
-    call_ptr(c, UI_SCREEN_ALLOC, 0x0039_7d4c)?;
-    c.g[S0][0] = c.g[V0][0];
-    c.g[V1][0] = sx(0x0049_4670);
-    let s0 = c.g[S0][0] as u32;
-    c.g[A0][0] = sx(s0.wrapping_add(0x14));
-    let vtable = c.g[V1][0];
-    Addr(s0.wrapping_add(0x8)).sw(c, vtable);
-    c.g[S1][0] = c.g[S0][0];
-    let this = c.g[S0][0];
-    Addr(s0.wrapping_add(0x4)).sw(c, this);
-    Addr(s0).sw(c, this);
-    Addr(s0.wrapping_add(0xc)).sw(c, 0);
-    Addr(s0.wrapping_add(0x10)).sw(c, 0);
-    call_ptr(c, UI_TATTR_CTOR, 0x0039_7d78)?;
-    let s0 = c.g[S0][0] as u32;
-    c.g[A0][0] = sx(s0.wrapping_add(0x18));
-    Callee {
-        addr: UI_LIST_CTOR,
-        f: ee::s13::f_003977e8,
-    }
-    .call(c, 0x0039_7d80)?;
-    let s0 = c.g[S0][0] as u32;
-    c.g[A0][0] = sx(s0.wrapping_add(0x40));
-    c.g[A1][0] = 0;
-    c.g[A2][0] = 0;
-    Addr(s0.wrapping_add(0x34)).sw(c, 0);
-    Addr(s0.wrapping_add(0x38)).sw(c, 0);
-    Addr(s0.wrapping_add(0x3c)).sw(c, 0);
-    Callee {
-        addr: UI_OBJECT_CTOR,
-        f: ee::s13::f_0039fb30,
-    }
-    .call(c, 0x0039_7d9c)?;
-    let s0 = c.g[S0][0] as u32;
-    c.g[V1][0] = sx(0x0049_49e8);
-    c.g[A0][0] = sx(s0.wrapping_add(0xb4));
-    let item_vtable = c.g[V1][0];
-    Addr(s0.wrapping_add(0x48)).sw(c, item_vtable);
-    Callee {
-        addr: UI_LIST_CTOR,
-        f: ee::s13::f_003977e8,
-    }
-    .call(c, 0x0039_7db0)?;
-    let s0 = c.g[S0][0] as u32;
-    let s3 = c.g[S3][0];
-    Addr(s0.wrapping_add(0xd0)).sw(c, s3);
-    Ok(())
-}
 
 /// `BoltFile_FreeSlot` (0x19d4b8).
 pub(crate) const BOLT_FREE_SLOT: u32 = 0x0019_d4b8;
@@ -4179,7 +3905,7 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::ai::rider::tests::slot_2 as slot;
     pub(crate) use crate::game::animation::animmodel::tests::SEEDS_4 as SEEDS_2;
-    pub(crate) use crate::game::be::bedbprofile::tests::strict as strict_2;
+
     pub(crate) use crate::game::be::beintplayer::tests::base_10 as base_7;
 
     pub(crate) use crate::game::be::beintplayer::tests::strict as strict_3;
@@ -4191,7 +3917,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::dirtysock::tagsunk::tests::string;
     pub(crate) use crate::game::fe::feasyncfile::tests::b;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_13 as base_4;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_5;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as base;
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_5 as be_library;
     pub(crate) use crate::game::fe::feasyncfile::tests::fake_small;
@@ -4801,32 +4527,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ui_engine_dtor_matches() {
-        strict_2(
-            ee::s13::f_00397b70__generated,
-            ui_engine_dtor,
-            60,
-            &|c, seed| {
-                let _r = base_5(c, seed, 0x397b);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = 0;
-                c.bus.write32(DATA, 0);
-                c.bus.write32(DATA + 4, 0);
-                c.bus
-                    .write32(DATA + 0xc, if seed % 2 == 0 { 0 } else { DATA + 0x2000 });
-                c.bus
-                    .write32(DATA + 0x14, if seed % 4 == 0 { 0 } else { DATA + 0x2200 });
-                c.bus.write32(DATA + 0x2008, DATA + 0x2100);
-                c.bus.write16(DATA + 0x2100 + 8, 0);
-                c.bus.write32(DATA + 0x2100 + 0xc, FAKE);
-                c.bus.write32(DATA + 0x2200, DATA + 0x2300);
-                c.bus.write16(DATA + 0x2300 + 8, 0);
-                c.bus.write32(DATA + 0x2300 + 0xc, FAKE + 0x10);
-            },
-        );
-    }
-
-    #[test]
     fn uilistbox_refresh_text_matches() {
         check(
             ee::s13::f_00399e28__generated,
@@ -5335,52 +5035,6 @@ pub(crate) mod tests {
             addr_of_mut!(ee::s10::OVERRIDE_00317E30),
             oc726_fake_text_alloc,
             &OC726_PREV_TEXT_ALLOC,
-        );
-    }
-
-    #[test]
-    fn ui_engine_create_screen_matches() {
-        oc726_hook();
-        check(
-            ee::s13::f_00397cc0__generated,
-            ui_engine_create_screen,
-            SEEDS_10,
-            &|c, seed| {
-                let mut r = machine(c, seed, 727, 1);
-                // The object at DATA+0x1000 holds the table pointer at +4, and
-                // the table's base offset at table+0xc.
-                let object = DATA + 0x1000;
-                let table = DATA + 0x2000;
-                let base = table + 0x100;
-                c.bus.write32(object + 4, table);
-                c.bus.write32(table + 0xc, 0x100);
-                let count = seed % 4;
-                c.bus.write32(base, count);
-                let mut keys = [0u32; 3];
-                for (i, key) in keys.iter_mut().enumerate() {
-                    *key = r.next_u32() | 1;
-                    let rec = base + 4 + 8 * i as u32;
-                    c.bus.write32(rec, *key);
-                    c.bus.write32(rec + 4, 0x40 + 0x10 * i as u32);
-                }
-                // The key is one of the records (found) or a random one.
-                let hash = if count > 0 && seed % 3 != 0 {
-                    keys[(seed % count) as usize]
-                } else {
-                    r.next_u32()
-                };
-                c.g[A0][0] = object as u64;
-                c.g[A1][0] = fakes::ptr(&mut r) as u64;
-                c.g[A2][0] = hash as u64;
-                // A non-zero screen skips the allocation branch.
-                c.g[A3][0] = if seed % 2 == 0 {
-                    0
-                } else {
-                    (DATA + 0x3000) as u64
-                };
-                c.pc = 0x0039_7cc0;
-                c.bus.write32(CTRL, CTRL_MAGIC);
-            },
         );
     }
 

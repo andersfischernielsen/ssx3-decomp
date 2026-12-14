@@ -66,11 +66,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         graphics_man_snapshot_texture_table,
         "GraphicsMan_SnapshotTextureTable",
     ),
-    (
-        0x0036_a020,
-        graphics_man_free_all_textures,
-        "GraphicsMan_FreeAllTextures",
-    ),
     (0x0036_a2c0, ps2_graphics_man_v94, "PS2GraphicsMan_v94"),
     (
         0x0036_aa60,
@@ -738,26 +733,6 @@ pub fn graphics_man_snapshot_texture_table(c: &mut Cpu) {
         let target = c.g[A1][0] as u32;
         c.g[A0][0] = sx(abi::arg(c, 0).wrapping_add(c.g[V1][0] as u32));
         call_ptr(c, target, 0x0036_a014)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void GraphicsMan_FreeAllTextures(GraphicsMan* self)` (0x36a020): call
-/// slot 0xf1 of the texture table.
-pub fn graphics_man_free_all_textures(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(at_2(abi::arg(c, 0), 0x10d8)).lw(c);
-        let table = c.g[V0][0] as u32;
-        c.g[V1][0] = Addr(at_2(table, 0x3c0)).lh(c);
-        c.g[A1][0] = Addr(at_2(table, 0x3c4)).lw(c);
-        let target = c.g[A1][0] as u32;
-        c.g[A0][0] = sx(abi::arg(c, 0).wrapping_add(c.g[V1][0] as u32));
-        call_ptr(c, target, 0x0036_a03c)?;
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -11165,24 +11140,6 @@ pub(crate) mod tests {
                 clear(c, OBJ, 0x40);
                 clear(c, VT, 0x40);
                 slot(c, VT, 0x3c8);
-                c.bus.write32(OBJ + 0x10d8, VT);
-                c.g[A0][0] = sx(OBJ);
-                let _ = seed;
-            },
-        );
-    }
-
-    #[test]
-    fn graphics_man_free_all_textures_matches() {
-        covered(
-            s12::f_0036a020__generated,
-            graphics_man_free_all_textures,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x36a020, 1);
-                clear(c, OBJ, 0x40);
-                clear(c, VT, 0x40);
-                slot(c, VT, 0x3c0);
                 c.bus.write32(OBJ + 0x10d8, VT);
                 c.g[A0][0] = sx(OBJ);
                 let _ = seed;

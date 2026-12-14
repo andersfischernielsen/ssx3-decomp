@@ -68,11 +68,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "FEModule_RiderPreviewLoadShapeTextures",
     ),
     (
-        0x001a_03c0,
-        fe_module_init_rider_previews,
-        "FEModule_InitRiderPreviews",
-    ),
-    (
         0x001a_0498,
         femodule_set_rider_preview_indices,
         "FEModule_SetRiderPreviewIndices",
@@ -188,11 +183,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "FEModule_RiderPreviewPlayPendingSpeech",
     ),
     (
-        0x001a_0420,
-        fe_module_destroy_rider_previews_2,
-        "FEModule_DestroyRiderPreviews",
-    ),
-    (
         0x0019_e7f0,
         femodule_rider_preview_request_extra_textures,
         "FEModule_RiderPreviewRequestExtraTextures",
@@ -238,8 +228,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::FE_MODULE_RIDER_PREVIEW_UNLOAD_DTOR;
 
     pub(crate) use crate::game::fe::fepopup::callee::C0019F878;
-
-    pub(crate) use crate::game::fe::fepopupmisc::callee::FE_MODULE_RIDER_PREVIEW_CTOR;
 
     pub(crate) use crate::game::fe::festateload::callee::RIDER_PREVIEW_APPLY_TRANSFORM;
 
@@ -457,47 +445,6 @@ pub fn fe_module_update_rider_previews(c: &mut Cpu) {
                 deliver_event_here(c, 0x001a_0620);
             }
         }
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void* FEModule_InitRiderPreviews(FEModule* self)` (0x1a03c0): construct
-/// the two rider-preview objects 0xce0 bytes apart; returns `self`.
-pub fn fe_module_init_rider_previews(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S2, 0x20);
-        frame.save(c, S0, 0x40);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save(c, S1, 0x30);
-        c.g[S0][0] = c.g[S2][0];
-        frame.save(c, S3, 0x10);
-        c.g[S1][0] = 1;
-        frame.save_ra(c, 0);
-        c.g[S3][0] = 0xffff_ffff_ffff_ffff;
-        loop {
-            c.cycles += 5;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_sub(1));
-            callee::FE_MODULE_RIDER_PREVIEW_CTOR.call(c, 0x001a_03f4)?;
-            let more = c.g[S1][0] != c.g[S3][0];
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0xce0));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x001a_03e8);
-            }
-        }
-        c.cycles += 8;
-        c.g[V0][0] = c.g[S2][0];
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
     })
@@ -3564,87 +3511,6 @@ pub fn fe_module_rider_preview_apply_bolt_materials(c: &mut Cpu) {
     })
 }
 
-/// `void FEModule_DestroyRiderPreviews(FEModule* self, int flags)` (0x1a0420):
-/// unloads the rider previews, runs the destructor on the two previews at
-/// `self+0x19c0-0xce0` and `self+0xce0`/`self+0` (0xce0 bytes each, last to
-/// first; nothing for a null `self`), and deletes `self` when `flags & 1`.
-pub fn fe_module_destroy_rider_previews_2(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.g[S1][0] = c.g[A0][0];
-        c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        c.g[RA][0] = sx(0x001a0440);
-        c.g[S2][0] = c.g[A1][0];
-        Callee {
-            addr: 0x001a04c8,
-            f: ee::s03::f_001a04c8,
-        }
-        .call(c, 0x001a0440)?;
-        let null = c.g[S1][0] == 0;
-        c.g[S0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x19c0));
-        // Skipping straight to the flag test (no `+1` block charge) happens
-        // only when `self + 0x19c0 == self`; it cannot, but keep the shape.
-        let mut skip_charge = false;
-        if !null {
-            c.cycles += 2;
-            let same = c.g[S1][0] == c.g[S0][0];
-            c.g[V0][0] = c.g[S2][0] & 0x1;
-            if same {
-                skip_charge = true;
-            } else {
-                c.cycles += 2;
-                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(0xce0));
-                loop {
-                    c.cycles += 5;
-                    c.g[A1][0] = 0;
-                    c.g[RA][0] = sx(0x001a0464);
-                    c.g[A0][0] = c.g[S0][0];
-                    Callee {
-                        addr: 0x0019e498,
-                        f: ee::s03::f_0019e498,
-                    }
-                    .call(c, 0x001a0464)?;
-                    let t = c.g[S1][0] != c.g[S0][0];
-                    c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(0xce0));
-                    if t {
-                        if event_due(c) {
-                            deliver_event_here(c, 0x001a0458);
-                        }
-                        continue;
-                    }
-                    break;
-                }
-            }
-        }
-        if !skip_charge {
-            c.cycles += 1;
-            c.g[V0][0] = c.g[S2][0] & 0x1;
-        }
-        c.cycles += 2;
-        let t = c.g[V0][0] == 0;
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        if !t {
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x001a0480);
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, 0x00317e50, 0x001a0480)?;
-            c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        }
-        c.cycles += 5;
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-        c.pc = t;
-        Ok(())
-    });
-}
-
 pub(crate) const FE_MODULE_PENDING_SPEECH_A: u32 = 0xc1c;
 
 pub(crate) const FE_MODULE_PENDING_SPEECH_B: u32 = 0xc20;
@@ -4232,7 +4098,7 @@ pub(crate) mod tests {
     use crate::difftest::check_lohi;
     pub(crate) use crate::game::fe::uitemplatemap::tests::oc777_install_fakes;
     use crate::game::lib::snd::tests::oc1130_install;
-    pub(crate) use crate::game::lib::snd::tests::oc792_install_fakes;
+
     pub(crate) use crate::game::sound::bankmanager::tests::oc786_install_fakes;
     pub(crate) use crate::game::sound::bankmanager::tests::oc788_install_fakes;
     pub(crate) use crate::game::sound::bankmonitor::tests::oc760_install_fakes;
@@ -4261,7 +4127,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::fepopup::tests::base_14 as base_2;
     pub(crate) use crate::game::fe::fepopup::tests::check_all_3 as check_all;
 
-    pub(crate) use crate::game::fe::fepopupmisc::tests::setup;
     pub(crate) use crate::game::fe::festateload::tests::clear;
     pub(crate) use crate::game::fe::festateload::tests::OBJ;
     pub(crate) use crate::game::fe::ovstatepause::tests::globals_2;
@@ -4438,20 +4303,6 @@ pub(crate) mod tests {
                 let _r = machine(c, seed, 0x1e, 1);
                 globals_2(c);
                 c.g[A0][0] = sx(DATA);
-            },
-        );
-    }
-
-    #[test]
-    fn fe_module_init_rider_previews_matches() {
-        check(
-            ssx3_ee::s03::f_001a03c0__generated,
-            fe_module_init_rider_previews,
-            100,
-            &|c, seed| {
-                let mut r = setup(c, seed, 0x1a03c0);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = r.next_u32() as u64;
             },
         );
     }
@@ -4924,7 +4775,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC777_OBJ;
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC777_PAT;
-    pub(crate) use crate::game::lib::snd::tests::oc792_arm;
 
     pub(crate) use crate::game::sound::bankmanager::tests::oc782_fixture;
     pub(crate) use crate::game::sound::bankmanager::tests::oc782_force;
@@ -5735,25 +5585,6 @@ pub(crate) mod tests {
 
     /// The object the tests point their first argument at.
     pub(crate) const OC792_OBJ: u32 = DATA + 0x1_0000;
-
-    /// `FEModule_DestroyRiderPreviews`: null and real `self`, flag bit 0 on and
-    /// off; the unload, two destructors and the delete are fakes that may unwind.
-    #[test]
-    fn fe_module_destroy_rider_previews_matches() {
-        oc792_install_fakes();
-        fakes::covered(
-            ee::s03::f_001a0420__generated,
-            fe_module_destroy_rider_previews_2,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x792c, 4);
-                oc792_arm(c);
-                c.pc = 0x001a_0420;
-                c.g[A0][0] = if seed % 5 == 0 { 0 } else { sx(OC792_OBJ) };
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
-    }
 
     /// `FEModule_RiderPreviewPlayPendingSpeech`: first handle set, only the
     /// second set, none set.
