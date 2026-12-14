@@ -126,12 +126,23 @@ def registered():
 
     done = set()
     pat = re.compile(r"(?:pub(?:\(crate\))? )?(?:const|static) (?:OVERRIDES|CORE|TYPED)[^=]*=\s*&?\[")
+    const_pat = re.compile(
+        r"\b(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Za-z_]\w*)\s*:\s*u32\s*=\s*(0x[0-9a-fA-F_]+)\s*;"
+    )
     for path in glob.glob(os.path.join(ROOT, "crates/*/src/**/*.rs"), recursive=True):
         text = open(path).read()
+        consts = {
+            m.group(1): int(m.group(2).replace("_", ""), 16)
+            for m in const_pat.finditer(text)
+        }
         for m in pat.finditer(text):
             end = text.index("];", m.end())
-            for a in re.findall(r"\(\s*0x([0-9a-fA-F_]+)\s*,", text[m.end():end]):
+            block = text[m.end():end]
+            for a in re.findall(r"\(\s*0x([0-9a-fA-F_]+)\s*,", block):
                 done.add(int(a.replace("_", ""), 16))
+            for name in re.findall(r"\(\s*([A-Za-z_]\w*)\s*,", block):
+                if name in consts:
+                    done.add(consts[name])
     return done
 
 
