@@ -527,8 +527,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::sound::bankmonitor::callee::STREAM_FILE_RELEASE_CHUNK;
 
-    pub(crate) use crate::game::sound::bankmonitor::callee::UI_LIST_COUNT;
-
     pub(crate) use crate::game::wscript::wscriptman::callee::AV_PLAYER_INIT;
 
     pub const SSX_AUDIO_SYSTEM_PAUSE: Callee = Callee {

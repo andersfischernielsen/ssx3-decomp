@@ -340,11 +340,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003a4868,
     };
 
-    pub const CUI_TEXT_SCROLL_SET_WIDE_STRING: Callee = Callee {
-        addr: 0x003a_1d30,
-        f: ee::s13::f_003a1d30,
-    };
-
     pub const CSTREAM_MAN_RESET: Callee = Callee {
         addr: 0x003a_6ed8,
         f: ee::s13::f_003a6ed8,

@@ -49,11 +49,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cFEStateBraggingRights_OnChildEventQuit",
     ),
     (
-        0x0019_4498,
-        ui_object_show_clamp_alpha_half,
-        "UIObject_ShowClampAlphaHalf",
-    ),
-    (
         0x001a_8918,
         net_fe_state_on_widget_action,
         "NetFEState_OnWidgetAction",
@@ -333,54 +328,6 @@ pub fn net_fe_state_show_popup(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // UI object alpha.
-
-/// `void UIObject_ShowClampAlphaHalf(UIObject* self)` (0x194498): show the
-/// object and clamp its colour alpha to 0.5.
-pub fn ui_object_show_clamp_alpha_half(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 25;
-        let frame = Frame::open(c, 0x30);
-        c.g[A1][0] = 1;
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = Addr(p(r32(c, S0), 8)).lw(c);
-        c.g[A0][0] = Addr(p(r32(c, V0), 0x40)).lh(c);
-        c.g[V1][0] = Addr(p(r32(c, V0), 0x44)).lw(c);
-        let target = r32(c, V1);
-        c.g[A0][0] = sx(p(r32(c, S0), r32(c, A0)));
-        call_ptr(c, target, 0x0019_44c0)?;
-        c.ldl(2, p(r32(c, S0), 0x23));
-        c.ldr(2, p(r32(c, S0), 0x1c));
-        c.ldl(3, p(r32(c, S0), 0x2b));
-        c.ldr(3, p(r32(c, S0), 0x24));
-        c.sdl(2, p(r32(c, SP), 0x7));
-        c.sdr(2, r32(c, SP));
-        c.sdl(3, p(r32(c, SP), 0xf));
-        c.sdr(3, p(r32(c, SP), 8));
-        c.g[AT][0] = 0x3f00_0000;
-        c.mtc1(1, 1);
-        c.lwc1(0, r32(c, SP));
-        c.c_lt_s(1, 0);
-        let clamped = c.fcc();
-        c.g[A1][0] = c.g[SP][0];
-        if clamped {
-            c.cycles += 6;
-            c.swc1(1, r32(c, SP));
-            c.g[V0][0] = Addr(p(r32(c, S0), 8)).lw(c);
-            c.g[A0][0] = Addr(p(r32(c, V0), 0x58)).lh(c);
-            c.g[V1][0] = Addr(p(r32(c, V0), 0x5c)).lw(c);
-            let target = r32(c, V1);
-            c.g[A0][0] = sx(p(r32(c, S0), r32(c, A0)));
-            call_ptr(c, target, 0x0019_4514)?;
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void NetFEState_OnWidgetAction(self, item, msg)` (0x1a8918): on a `msg`
 /// of 7, build the widget object, flag it and add it to the screen.
@@ -5637,9 +5584,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::festaterewards::tests::base_9 as base_3;
 
     pub(crate) use crate::game::fe::festaterewards::tests::strict;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::base;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::globals_4 as globals_2;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::w;
 
     pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
@@ -5738,34 +5682,6 @@ pub(crate) mod tests {
                 c.bus.write32(DATA + 0x1000 + 0x1c, 0x1234);
                 c.bus.write32(DATA + 0x6a0, 0);
                 let _ = vt;
-            },
-        );
-    }
-
-    #[test]
-    fn ui_object_show_clamp_alpha_half_matches() {
-        check(
-            ee::s02::f_00194498__generated,
-            ui_object_show_clamp_alpha_half,
-            100,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x19_4498);
-                globals_2(c);
-                let vt = vtable(c, &mut r, &[0x40, 0x58]);
-                w(c, DATA + 8, vt);
-                // The colour at +0x1c: x drives the clamp.
-                c.bus.write32(
-                    DATA + 0x1c,
-                    if seed % 2 == 0 {
-                        0x3f80_0000
-                    } else {
-                        0x3e80_0000
-                    },
-                );
-                c.bus.write32(DATA + 0x20, 0x3f00_0000);
-                c.bus.write32(DATA + 0x24, 0x3e80_0000);
-                c.bus.write32(DATA + 0x28, 0x3f40_0000);
-                c.g[A0][0] = sx(DATA);
             },
         );
     }

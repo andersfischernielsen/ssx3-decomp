@@ -41,24 +41,9 @@ use ssx3_ee_rt::Cpu;
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (
-        0x001c_b418,
-        c_keyboard_popup_set_text,
-        "cKeyboardPopup_SetText",
-    ),
-    (
         0x001c_cf00,
         c_keyboard_popup_set_static_text,
         "cKeyboardPopup_SetStaticText",
-    ),
-    (
-        0x001c_d088,
-        c_keyboard_popup_set_max_length,
-        "cKeyboardPopup_SetMaxLength",
-    ),
-    (
-        0x001c_e3c8,
-        c_keyboard_popup_set_key_enabled,
-        "cKeyboardPopup_SetKeyEnabled",
     ),
     (
         0x001c_e468,
@@ -213,73 +198,6 @@ pub(crate) mod callee {
 
 // ---------------------------------------------------------------------------
 // Keyboard popup.
-
-/// `void cKeyboardPopup_SetMaxLength(cKeyboardPopup *this, int max)` (0x1cd088):
-/// stores `max` (if 0 <= max < 64), else 0x3f for a non-negative value, else 0.
-pub fn c_keyboard_popup_set_max_length(c: &mut Cpu) {
-    let this = Addr(abi::arg(c, 0));
-    let max = c.g[A1][0];
-    c.cycles += 2;
-    let non_negative = (max as i64) >= 0;
-    c.g[V0][0] = ((max as i64) < 64) as u64;
-    if non_negative {
-        c.cycles += 2;
-        let in_range = c.g[V0][0] != 0;
-        c.g[V0][0] = 0x3f;
-        c.cycles += 2;
-        if in_range {
-            this.off(0x60).sw(c, max);
-        } else {
-            this.off(0x60).sw(c, c.g[V0][0]);
-        }
-    } else {
-        c.cycles += 2;
-        this.off(0x60).sw(c, 0);
-    }
-    abi::ret(c);
-}
-
-/// `void cKeyboardPopup_SetKeyEnabled(cKeyboardPopup *this, int index, int value, int key)`
-/// (0x1ce3c8): stores `value` into the per-key table at +0x148 (key 0 or 2) or
-/// +0x298 (key 1 or 2), leaving `index*4 + this` in v0.
-pub fn c_keyboard_popup_set_key_enabled(c: &mut Cpu) {
-    let this = c.g[A0][0];
-    let index = c.g[A1][0];
-    let value = c.g[A2][0];
-    let key = c.g[A3][0];
-    c.cycles += 2;
-    let key_is_zero = key == 0;
-    c.g[V0][0] = 2;
-    let mut store_148 = false;
-    if key_is_zero {
-        store_148 = true;
-    } else {
-        c.cycles += 2;
-        let key_not_two = key != c.g[V0][0];
-        c.g[V0][0] = sx((key as u32).wrapping_sub(1));
-        if !key_not_two {
-            store_148 = true;
-        }
-    }
-    if store_148 {
-        c.cycles += 4;
-        c.g[V0][0] = sx((index as u32) << 2);
-        c.g[V0][0] = sx((this as u32).wrapping_add(c.g[V0][0] as u32));
-        Addr(c.g[V0][0] as u32).off(0x148).sw(c, value);
-        c.g[V0][0] = sx((key as u32).wrapping_sub(1));
-    }
-    c.cycles += 3;
-    c.g[V0][0] = (c.g[V0][0] < 2) as u64;
-    let skip = c.g[V0][0] == 0;
-    c.g[V0][0] = sx((index as u32) << 2);
-    if !skip {
-        c.cycles += 2;
-        c.g[V0][0] = sx((this as u32).wrapping_add(c.g[V0][0] as u32));
-        Addr(c.g[V0][0] as u32).off(0x298).sw(c, value);
-    }
-    c.cycles += 2;
-    abi::ret(c);
-}
 
 /// `void RaceProgress_ResetRider(int rider)` (0x2105b0): stores 1 into the
 /// per-rider record at `rider*0x18 + 0x4c8bc8`.
@@ -660,109 +578,6 @@ pub fn cov_state_hud1p_load_meter_assets(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // cKeyboardPopup_SetText (0x00001cb418).
-
-/// `cKeyboardPopup_SetText`: put the edited text into the keyboard popup and rebuild its entry list.
-pub fn c_keyboard_popup_set_text(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_1cb488: {
-            c.cycles += 20;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-            c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[S0][0] = c.g[A0][0];
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.g[S2][0] = 0x1;
-            c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-            c.g[S1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x74));
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x418), c.g[S2][0]);
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, 0x004166f4, 0x001cb444)?;
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, 0x00416810, 0x001cb44c)?;
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x138), 0u64);
-            c.g[A0][0] = c.g[S1][0];
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x134), c.g[V0][0]);
-            call_ptr(c, 0x00416810, 0x001cb45c)?;
-            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x58));
-            let t = c.g[V1][0] == 0u64;
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x13c), c.g[V0][0]);
-            if t {
-                break 'b_1cb488;
-            } else {
-                c.cycles += 8;
-                c.g[A0][0] = c.g[S1][0];
-                call_ptr(c, 0x00416810, 0x001cb470)?;
-                c.g[A2][0] = 0u64;
-                c.g[A0][0] = c.g[S0][0];
-                if c.g[V0][0] != 0 {
-                    c.g[A2][0] = c.g[S2][0];
-                }
-                c.g[A1][0] = 0x4b;
-                c.g[A3][0] = 0x2;
-                call_ptr(c, 0x001ce3c8, 0x001cb488)?;
-                break 'b_1cb488;
-            }
-        }
-        'b_1cb4c8: {
-            'b_1cb4b8: {
-                c.cycles += 6;
-                c.g[A0][0] = c.g[S1][0];
-                call_ptr(c, 0x00416810, 0x001cb490)?;
-                c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x64));
-                c.g[V0][0] = ((c.g[V0][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                let t = c.g[V0][0] == 0u64;
-                c.g[A1][0] = 0x37;
-                if t {
-                    break 'b_1cb4b8;
-                } else {
-                    c.cycles += 6;
-                    c.g[A0][0] = c.g[S0][0];
-                    c.g[A2][0] = 0u64;
-                    c.g[A3][0] = 0x2;
-                    call_ptr(c, 0x001ce3c8, 0x001cb4b0)?;
-                    let t = true;
-
-                    if t {
-                        break 'b_1cb4c8;
-                    } else {
-                        break 'b_1cb4b8;
-                    }
-                }
-            }
-            c.cycles += 4;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A2][0] = 0x1;
-            c.g[A3][0] = 0x2;
-            call_ptr(c, 0x001ce3c8, 0x001cb4c8)?;
-            break 'b_1cb4c8;
-        }
-        'b_1cb4e4: {
-            c.cycles += 5;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, 0x001cd708, 0x001cb4d0)?;
-            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x41c));
-            let t = c.g[V0][0] == 0u64;
-            c.g[A0][0] = c.g[S0][0];
-            if t {
-                break 'b_1cb4e4;
-            } else {
-                c.cycles += 2;
-                c.g[A1][0] = 0u64;
-                call_ptr(c, 0x001cc848, 0x001cb4e4)?;
-                break 'b_1cb4e4;
-            }
-        }
-        c.cycles += 6;
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-        c.pc = t;
-        Ok(())
-    });
-}
 
 /// `void cOVStateHUD1P::DrawProgressMeter(Rider* player)` (0x20eda0,
 /// `src/fe/ovstatetrophy.cpp`, asm only in the reference): the race
@@ -6281,14 +6096,11 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as base;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::clear_4 as clear;
-    pub(crate) use crate::game::fe::feasyncfile::tests::diff;
-    pub(crate) use crate::game::fe::feasyncfile::tests::fe_base;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::gp_at;
     pub(crate) use crate::game::fe::feasyncfile::tests::hash_object;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w as w_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w as w_3;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_2 as OBJ;
 
@@ -6299,51 +6111,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::world::worldview::tests::word;
     pub(crate) use crate::game::world::worldview::tests::SEEDS_5 as SEEDS_2;
     use ssx3_ee as ee;
-
-    #[test]
-    fn c_keyboard_popup_set_max_length_matches() {
-        check(
-            ssx3_ee::s04::f_001cd088,
-            c_keyboard_popup_set_max_length,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x0c10_0005 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = match seed % 4 {
-                    0 => (r.next_u32() % 64) as u64,
-                    1 => 64 + (r.next_u32() % 64) as u64,
-                    2 => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
-                    _ => 0xffff_ffff_ffff_ffff,
-                };
-                c.bus.write32(DATA + 0x60, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
-    fn c_keyboard_popup_set_key_enabled_matches() {
-        check(
-            ssx3_ee::s04::f_001ce3c8,
-            c_keyboard_popup_set_key_enabled,
-            400,
-            &|c, seed| {
-                let mut r = Rng(0x0c10_0007 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (r.next_u32() % 4) as u64;
-                c.g[A2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                c.g[A3][0] = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x1_0000_0000,
-                    _ => 0xffff_ffff_ffff_ffff,
-                };
-            },
-        );
-    }
 
     #[test]
     fn race_progress_reset_rider_matches() {
@@ -6565,29 +6332,6 @@ pub(crate) mod tests {
                 c.bus.write32(gp_at(-0x988), 0);
                 c.bus.write32(gp_at(-0x98c), 0);
                 c.bus.write32(DATA + 0x3000 + 8, seed as u32);
-            },
-        );
-    }
-
-    #[test]
-    fn c_keyboard_popup_set_text_matches() {
-        diff(
-            ee::s04::f_001cb418__generated,
-            c_keyboard_popup_set_text,
-            20,
-            &|c, seed| {
-                let mut r = fe_base(c, seed, 0x1c_b418);
-                let hb = DATA + 0x1000;
-                w_3(c, DATA + 0x74, hb + 0xc);
-                w_3(c, hb, 1);
-                w_3(c, hb + 4, 2);
-                w_3(c, hb + 8, 0x40);
-                c.bus.write8(hb + 0xc, b'h');
-                c.bus.write8(hb + 0xd, b'i');
-                c.bus.write8(hb + 0xe, 0);
-                w_3(c, DATA + 0x58, if seed % 2 == 0 { 0 } else { r.next_u32() });
-                w_3(c, DATA + 0x64, r.next_u32());
-                c.g[A0][0] = sx(DATA);
             },
         );
     }

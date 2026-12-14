@@ -624,11 +624,6 @@ pub(crate) mod callee {
         f: ee::s08::SongInstance_GetStreamStatus,
     };
 
-    pub const SONG_POST_EVENT: Callee = Callee {
-        addr: 0x002b_20c8,
-        f: ee::s08::SongInstance_PostEvent,
-    };
-
     pub const SONG_FADE_OUT: Callee = Callee {
         addr: 0x002b_2418,
         f: ee::s08::SongInstance_FadeOut,

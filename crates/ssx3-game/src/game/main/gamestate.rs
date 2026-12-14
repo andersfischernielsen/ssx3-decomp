@@ -514,16 +514,6 @@ pub(crate) mod callee {
         f: ee::s04::MemCardStateBase_InstallCallbacks,
     };
 
-    pub const UI_STATE_MGR_FIND_STATE: Callee = Callee {
-        addr: 0x0039_f9d8,
-        f: ee::s13::UIStateMgr_FindState,
-    };
-
-    pub const UI_STATE_SHUTDOWN_2: Callee = Callee {
-        addr: 0x0039_e4a0,
-        f: ee::s13::UIState_Shutdown,
-    };
-
     pub const SCRIPT_ENGINE_LIST_STOP_3: Callee = Callee {
         addr: 0x0027_90a0,
         f: ee::s07::ScriptEngine_ListStop,
@@ -648,8 +638,6 @@ pub(crate) mod callee {
     pub const STR_COPY: u32 = 0x0041_66f4;
 
     pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
-
-    pub const STR_N_COPY: u32 = 0x0041_6ce0;
 
     pub const SPCH_SHUTDOWN: u32 = 0x003d_67f8;
 

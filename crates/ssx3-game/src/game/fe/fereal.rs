@@ -36,11 +36,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         fe_module_set_player_pad_mask,
         "FEModule_SetPlayerPadMask",
     ),
-    (
-        0x001a_1cd0,
-        fe_module_get_player_pad_mask,
-        "FEModule_GetPlayerPadMask",
-    ),
     (0x001a_1d50, fe_module_dtor, "FEModule_dtor"),
     (0x001a_2128, femodule_try_exit, "FEModule_TryExit"),
     (0x001a_2190, fe_module_unload, "FEModule_Unload"),
@@ -99,19 +94,6 @@ pub fn fe_module_set_player_pad_mask(c: &mut Cpu) {
     c.g[A0][0] = sx(selfp.wrapping_add(slot as u32));
     let mask = c.g[A2][0];
     Addr(c.g[A0][0] as u32).off(8).sb(c, mask);
-    abi::ret(c);
-}
-
-/// `u8 FEModule_GetPlayerPadMask(FEModule* m, int slot)` (0x1a1cd0): the
-/// per-player pad mask byte at +8.
-pub fn fe_module_get_player_pad_mask(c: &mut Cpu) {
-    c.cycles += 5;
-    let selfp = abi::arg(c, 0);
-    let slot = abi::arg(c, 1) as u8 as i8 as i32;
-    c.g[A1][0] = sx(slot as u32);
-    c.g[A0][0] = sx(selfp.wrapping_add(slot as u32));
-    let addr = (c.g[A0][0] as u32).wrapping_add(8);
-    c.g[V0][0] = c.lbu(addr);
     abi::ret(c);
 }
 
@@ -2466,24 +2448,6 @@ pub(crate) mod tests {
                     0 => 0,
                     _ => r.next_u32() as u64,
                 };
-            },
-        );
-    }
-
-    #[test]
-    fn fe_module_get_player_pad_mask_matches() {
-        check(
-            ee::s03::f_001a1cd0__generated,
-            fe_module_get_player_pad_mask,
-            SEEDS,
-            &|c, seed| {
-                let mut r = rng(0x001a_1cd0, seed);
-                scramble(c, &mut r);
-                c.g[A0][0] = sx(DATA + 0x100);
-                let slot = (seed % 9) as i32 - 4;
-                c.g[A1][0] = sx(slot as u32);
-                let at = (DATA + 0x100) as i32 + slot + 8;
-                c.bus.write8(at as u32, r.next_u32() as u8);
             },
         );
     }

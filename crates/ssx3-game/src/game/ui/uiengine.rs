@@ -53,7 +53,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0039_79f8, ui_list_accept_visitor, "UIList_AcceptVisitor"),
     (0x0039_7b08, ui_engine_ctor, "UIEngine_ctor"),
     (0x0039_7c40, ui_engine_load_package, "UIEngine_LoadPackage"),
     (
@@ -66,14 +65,12 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ui_engine_texture_set_dtor,
         "UIEngine_TextureSet_dtor",
     ),
-    (0x0039_8380, ui_texture_set_find, "UITextureSet_Find"),
     (0x0039_83f0, ui_font_set_find_font, "UIFontSet_FindFont"),
     (0x0039_8438, ui_font_set_free_fonts, "UIFontSet_FreeFonts"),
     (0x0039_84b0, uifont_set_add_font, "UIFontSet_AddFont"),
     (0x0039_8638, cui_group_set_focus, "cUIGroup_SetFocus"),
     (0x0039_86b0, c_ui_group_find_by_id, "cUIGroup_FindById"),
     (0x0039_8738, ui_group_refresh_text, "cUIGroup_RefreshText"),
-    (0x0039_8798, ui_group_handle_input, "cUIGroup_HandleInput"),
     (0x0039_87f8, c_ui_group_v18, "cUIGroup_v18"),
     (0x0039_8910, c_ui_group_update_anim, "cUIGroup_UpdateAnim"),
     (0x0039_8998, ui_icon_load, "UIIcon_Load"),
@@ -95,7 +92,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0039_9f00, ui_list_box_render, "UIListBox_Render"),
     (0x0039_8618, ui_group_load, "cUIGroup_Load"),
     (0x0039_9768, uilistbox_ctor_w244, "UIListBox_ctor"),
-    (0x0039_7ad8, ui_ascii_to_wide, "UI_AsciiToWide"),
     (
         0x0039_8568,
         ui_font_set_load_fonts_811,
@@ -205,47 +201,6 @@ pub fn ui_engine_render_state_mgr(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // UITextureSet_Find / UIIcon_SetTexture.
-
-/// `Texture* UITextureSet_Find(UITextureSet* set, int id)` (0x398380): linear
-/// search of the `count` (`+0x10`) 0x20-byte entries at `*(set + 0xc)` for the
-/// one whose id (`+0x1c`) matches; null when there is none.
-pub fn ui_texture_set_find(c: &mut Cpu) {
-    c.cycles += 3;
-    let self_ = c.g[A0][0];
-    c.g[A2][0] = Addr((self_ as u32).wrapping_add(0x10)).lw(c);
-    let count = c.g[A2][0];
-    c.g[V1][0] = 0;
-    if (count as i64) > 0 {
-        c.cycles += 1;
-        c.g[A0][0] = Addr((self_ as u32).wrapping_add(0xc)).lw(c);
-        loop {
-            c.cycles += 3;
-            c.g[V0][0] = Addr((c.g[A0][0] as u32).wrapping_add(0x1c)).lw(c);
-            let mismatch = c.g[V0][0] != c.g[A1][0];
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(1));
-            if mismatch {
-                c.cycles += 3;
-                c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[A2][0] as i64)) as u64;
-                let more = c.g[V0][0] != 0;
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x20));
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0039_8390);
-                    }
-                    continue;
-                }
-                break;
-            }
-            c.cycles += 2;
-            c.g[V0][0] = c.g[A0][0];
-            abi::ret(c);
-            return;
-        }
-    }
-    c.cycles += 2;
-    c.g[V0][0] = 0;
-    abi::ret(c);
-}
 
 /// `void UIIcon_SetTexture(this, int id)` (0x399730): look the texture up in
 /// the icon's texture set (via `+0x5c` -> `+0xd0` -> `+0x10`) and store it at
@@ -403,42 +358,6 @@ pub fn ui_group_refresh_text(c: &mut Cpu) {
     });
 }
 
-/// `int cUIGroup_HandleInput(cUIGroup* self, void* arg)` (0x398798): unless the
-/// group is a passive display, offer the input to every list node through a
-/// small functor; true when a node claimed it.
-pub fn ui_group_handle_input(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0x10);
-        c.g[V0][0] = lw(c, p_2(c.g[A0][0], 0x14));
-        c.g[V0][0] = sx(((c.g[V0][0] as u32) as i32 >> 5) as u32);
-        c.g[V0][0] &= 1;
-        if c.g[V0][0] != 0 {
-            c.g[V0][0] = 0;
-        } else {
-            c.cycles += 11;
-            c.g[V0][0] = 0x0049_0000;
-            Addr(p_2(c.g[SP][0], 4)).sw(c, c.g[A1][0]);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4bb8));
-            c.g[S0][0] = 0x0049_0000;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4ce8));
-            Addr(p_2(c.g[SP][0], 0)).sw(c, c.g[V0][0]);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x74));
-            c.g[A1][0] = c.g[SP][0];
-            call_ptr(c, 0x0039_79f8, 0x0039_87dc)?;
-            Addr(p_2(c.g[SP][0], 0)).sw(c, c.g[S0][0]);
-            c.g[V0][0] = (0u64 < c.g[V0][0]) as u64;
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 // ---------------------------------------------------------------------------
 // Constructors.
 
@@ -550,64 +469,6 @@ pub(crate) fn ui_group_dispatch(c: &mut Cpu) -> Flow {
 
 // ---------------------------------------------------------------------------
 // Lists and screens.
-
-/// `UIList_AcceptVisitor` (0x3979F8): walk the list at `self->head` (self+4)
-/// backwards calling each node's visitor (`node+0x10` delta, `node+0x14`
-/// function, `this = node + delta`) with `arg`; return the first non-zero
-/// result, else 0.
-pub fn ui_list_accept_visitor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0);
-        c.g[A2][0] = Addr(r32(c, A0).wrapping_add(0x4)).lw(c);
-        c.g[V0][0] = Addr(r32(c, A2).wrapping_add(0x4)).lw(c);
-        let at_head = c.g[V0][0] == c.g[A2][0];
-        c.g[S1][0] = c.g[A1][0];
-        let mut visited = false;
-        if !at_head {
-            c.cycles += 2;
-            c.g[V1][0] = Addr(r32(c, A2).wrapping_add(0x8)).lw(c);
-            loop {
-                c.cycles += 8;
-                c.g[A1][0] = c.g[S1][0];
-                c.g[S0][0] = Addr(r32(c, A2).wrapping_add(0x4)).lw(c);
-                c.g[A0][0] = Addr(r32(c, V1).wrapping_add(0x10)).lh(c);
-                let visitor = Addr(r32(c, V1).wrapping_add(0x14)).lw(c);
-                c.g[V0][0] = visitor;
-                c.g[A0][0] = abi::addu(c.g[A2][0], c.g[A0][0]);
-                call_ptr(c, visitor as u32, 0x0039_7a38)?;
-                if c.g[V0][0] != 0 {
-                    visited = true;
-                    frame.restore(c, S0, 0x20);
-                    break;
-                }
-                c.cycles += 4;
-                c.g[A2][0] = c.g[S0][0];
-                c.g[V0][0] = Addr(r32(c, A2).wrapping_add(0x4)).lw(c);
-                if c.g[V0][0] == c.g[A2][0] {
-                    break;
-                }
-                c.g[V1][0] = Addr(r32(c, A2).wrapping_add(0x8)).lw(c);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0039_7a20);
-                }
-            }
-        }
-        if !visited {
-            c.cycles += 2;
-            c.g[V0][0] = 0;
-            frame.restore(c, S0, 0x20);
-        }
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `lb off(reg)` (sign-extended).
 #[inline]
@@ -2827,12 +2688,15 @@ pub(crate) const UI_SCREEN_CREATE_OBJECTS: u32 = 0x0039_ced0;
 pub(crate) const BOLT_FREE_SLOT: u32 = 0x0019_d4b8;
 
 /// `cUIListBox::USTR_length` (0x3dbca0).
+#[cfg(test)]
 pub(crate) const LIST_STRING_LENGTH: u32 = 0x003d_bca0;
 
 /// `USTR_copy` (0x3dbe20).
+#[cfg(test)]
 pub(crate) const LIST_STRING_COPY: u32 = 0x003d_be20;
 
 /// `EA_MemAlloc` for the item text (0x317e30).
+#[cfg(test)]
 pub(crate) const LIST_TEXT_ALLOC: u32 = 0x0031_7e30;
 
 /// `UIObject::Load` (0x39fe00).
@@ -2914,114 +2778,6 @@ pub fn uilistbox_ctor_w244(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `UI_AsciiToWide(wide, ascii)` (0x00397ad8): widen a NUL-terminated byte string
-/// into 16-bit units (sign-extending each byte), then store the terminator.
-/// The normal entry, converted from the generated body
-/// (a `match pc` / labelled-block body: every register, cycle and call kept).
-/// Any other `pc` (a resume after an unwound callee or event) runs the
-/// generated body (at install: its `__generated` alias).
-pub fn ui_ascii_to_wide(c: &mut Cpu) {
-    if c.pc != 0x00397ad8 {
-        return ui_ascii_to_wide_resume(c);
-    }
-    guest(c, |c| {
-        c.cycles += 2;
-        c.g[V0][0] = c.lb(c.g[A1][0] as u32);
-        loop {
-            // loop test (0x00397af8); its delay slot loads the next unsigned byte
-            c.cycles += 2;
-            let t = c.g[V0][0] != 0u64;
-            c.g[V1][0] = c.lbu(c.g[A1][0] as u32);
-            if !t {
-                break;
-            }
-            if back_edge_unwinds(c, 0x00397ae0) {
-                return Ok(());
-            }
-            // body (0x00397ae0): widen the byte, advance both pointers
-            c.cycles += 6;
-            c.g[V0][0] = sx((c.g[V1][0] as u32) << 24);
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-            c.g[V0][0] = sx(((c.g[V0][0] as u32) as i32 >> 24) as u32);
-            c.sh(c.g[A0][0] as u32, c.g[V0][0]);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x2));
-            c.g[V0][0] = c.lb(c.g[A1][0] as u32);
-        }
-        // terminator (0x00397b00)
-        c.cycles += 2;
-        let t = c.g[RA][0] as u32;
-        c.sh(c.g[A0][0] as u32, 0u64);
-        c.pc = t;
-        Ok(())
-    });
-}
-
-/// Native resume of `ui_ascii_to_wide` (converted from the `generated` body): any entry
-/// other than 0x00397ad8, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
-fn ui_ascii_to_wide_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x00397ad8 => {
-                    c.cycles += 2;
-                    let t = true;
-                    c.g[V0][0] = c.lb(c.g[A1][0] as u32);
-                    if t {
-                        pc = 0x00397af8;
-                        continue;
-                    }
-                    pc = 0x00397ae0;
-                    continue;
-                }
-                0x00397ae0 => {
-                    c.cycles += 6;
-                    c.g[V0][0] = sx((c.g[V1][0] as u32) << 24);
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-                    c.g[V0][0] = sx(((c.g[V0][0] as u32) as i32 >> 24) as u32);
-                    c.sh(c.g[A0][0] as u32, c.g[V0][0]);
-                    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x2));
-                    c.g[V0][0] = c.lb(c.g[A1][0] as u32);
-                    pc = 0x00397af8;
-                    continue;
-                }
-                0x00397af8 => {
-                    c.cycles += 2;
-                    let t = c.g[V0][0] != 0u64;
-                    c.g[V1][0] = c.lbu(c.g[A1][0] as u32);
-                    if t {
-                        if back_edge_unwinds(c, 0x00397ae0) {
-                            return Ok(());
-                        }
-                        pc = 0x00397ae0;
-                        continue;
-                    }
-                    pc = 0x00397b00;
-                    continue;
-                }
-                0x00397b00 => {
-                    c.cycles += 2;
-                    let t = c.g[RA][0] as u32;
-                    c.sh(c.g[A0][0] as u32, 0u64);
-                    c.pc = t;
-                    return Ok(());
-                }
-                _ => {
-                    c.jump_out(pc, 0x00397ad8, 0x00397b08);
-                    return Ok(());
-                }
-            }
-        }
-    });
 }
 
 /// `UIFontSet_LoadFonts(self)` (0x00398568): for each of the signed byte count
@@ -3902,8 +3658,6 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::ai::rider::tests::clear_2;
-
-    pub(crate) use crate::game::ai::rider::tests::slot_2 as slot;
     pub(crate) use crate::game::animation::animmodel::tests::SEEDS_4 as SEEDS_2;
 
     pub(crate) use crate::game::be::beintplayer::tests::base_10 as base_7;
@@ -3913,8 +3667,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::be::beintplayer::tests::SEEDS_7 as SEEDS_9;
     pub(crate) use crate::game::camera::cameracontroller::tests::put_vtable;
     pub(crate) use crate::game::dirtysock::tags::tests::put_str;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::string;
     pub(crate) use crate::game::fe::feasyncfile::tests::b;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_13 as base_4;
 
@@ -3947,8 +3699,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::object::debouncenode::tests::vtable_2;
     pub(crate) use crate::game::render::lightman::tests::eafile_pools;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::w as w_2;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::SEEDS_10 as SEEDS_3;
     pub(crate) use crate::game::sound::soundsys::tests::base_9 as base_6;
 
     pub(crate) use crate::game::sound::soundsys::tests::w as w_8;
@@ -4014,36 +3764,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn find_setup(c: &mut Cpu, seed: u32) {
-        let mut r = machine(c, seed, 0x3983_80, 0);
-        c.g[A0][0] = DATA as u64;
-        let count = 1 + r.next_u32() % 6;
-        let id = texture_set(c, &mut r, DATA, count);
-        c.g[A1][0] = id as u64;
-    }
-
     driven!(gen_texture_find, ssx3_ee::s13::f_00398380__generated);
-
-    driven!(hand_texture_find, ui_texture_set_find);
-
-    #[test]
-    fn ui_texture_set_find_matches() {
-        check(
-            ssx3_ee::s13::f_00398380__generated,
-            ui_texture_set_find,
-            64,
-            &find_setup,
-        );
-        check_events(gen_texture_find, hand_texture_find, 64, &|c, seed| {
-            find_setup(c, seed);
-            let mut r = Rng(0x3983_80 ^ seed as u64);
-            let mode = schedule(c, &mut r, seed, 0x0039_8380);
-            // A short search may not reach the scheduled event: make the
-            // first back edge due, identically for both bodies.
-            c.next_event = c.cycles + 4;
-            mode
-        });
-    }
 
     #[test]
     fn ui_icon_set_texture_matches() {
@@ -4165,39 +3886,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ui_group_handle_input_matches() {
-        check(
-            ee::s13::f_00398798__generated,
-            ui_group_handle_input,
-            SEEDS_2,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x3987_98);
-                let s = DATA + 0x100;
-                clear(c, s, 0x40);
-                w(c, s + 0x14, if seed % 3 == 0 { 0x20 } else { 0 });
-                let list = s + 0x74;
-                let sent = DATA + 0x500;
-                w(c, sent, sent as u32);
-                w(c, sent + 4, sent as u32);
-                if seed % 2 == 0 {
-                    w(c, list + 4, sent as u32);
-                } else {
-                    let n = DATA + 0x540;
-                    clear(c, n, 0x20);
-                    w(c, n, list as u32);
-                    w(c, n + 4, sent as u32);
-                    let vt = DATA + 0x580;
-                    vtable_2(c, vt, &[(0x10, FAKE + 0x30)]);
-                    w(c, n + 8, vt as u32);
-                    w(c, list + 4, n as u32);
-                }
-                c.g[A0][0] = sx(s);
-                c.g[A1][0] = r.next_u32() as u64;
-            },
-        );
-    }
-
-    #[test]
     fn ui_engine_ctor_matches() {
         check(
             ee::s13::f_00397b08__generated,
@@ -4240,45 +3928,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// A list of `n` nodes at `base`, the last pointing at itself; every node
-    /// points at the visitor table `vt` and holds an empty string at +0x20.
-    pub(crate) fn list(c: &mut Cpu, base: u32, n: u32, head_field: u32, vt: u32) {
-        w_2(c, head_field, base);
-        for i in 0..n {
-            let node = base + 0x100 * i;
-            let next = if i + 1 == n { node } else { node + 0x100 };
-            w_2(c, node + 4, next);
-            w_2(c, node + 8, vt);
-            string(c, node + 0x20, "");
-        }
-    }
-
     // ------------------------------------------------------------ list walks
-
-    #[test]
-    fn ui_list_accept_visitor_matches() {
-        check(
-            ee::s13::f_003979f8__generated,
-            ui_list_accept_visitor,
-            SEEDS_3,
-            &|c, seed| {
-                machine(c, seed, 0x39_79f8, 4);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (DATA + 0x500) as u64;
-                string(c, DATA + 0x500, "");
-                list(c, DATA + 0x100, 3, DATA + 4, DATA + 0x600);
-                let real = seed % 2 == 0;
-                slot(
-                    c,
-                    DATA + 0x600,
-                    0x10,
-                    if real { 0x20 } else { 0 },
-                    if real { 0x0041_aa88 } else { FAKE },
-                );
-                c.pc = 0x0039_79f8;
-            },
-        );
-    }
 
     #[test]
     fn ui_font_set_free_fonts_matches() {
@@ -5158,36 +4808,6 @@ pub(crate) mod tests {
             0x0039_15e8
         ),
     );
-
-    /// UI_AsciiToWide on random byte strings (including the empty string and
-    /// bytes with the high bit set), with events due inside the loop.
-    #[test]
-    fn ui_ascii_to_wide_matches() {
-        driven!(gen_ascii, ee::s13::f_00397ad8__generated);
-        driven!(hand_ascii, ui_ascii_to_wide);
-        check_events(gen_ascii, hand_ascii, 96, &|c, seed| {
-            let mut r = Rng(0x3979_d8 ^ (seed as u64) << 8);
-            let src = DATA + 0x100;
-            let dst = DATA + 0x400;
-            let len = match seed % 5 {
-                0 => 0,
-                _ => (r.next_u32() % 12) as u32,
-            };
-            for i in 0..len {
-                let b = (r.next_u32() as u8).max(1);
-                c.bus.write8(src + i, b);
-            }
-            c.bus.write8(src + len, 0);
-            for i in 0..0x40 {
-                c.bus.write8(dst + i, 0x5a);
-            }
-            c.g[A0][0] = dst as u64;
-            c.g[A1][0] = src as u64;
-            c.g[RA][0] = crate::difftest::RA as u64;
-            c.g[V1][0] = r.next_u32() as u64;
-            schedule(c, &mut r, seed, 0x0039_7ad8)
-        });
-    }
 
     /// Build the font set: `count` entries of 12 bytes from `+4`, each with a
     /// random name pointer at `+4` of the entry.

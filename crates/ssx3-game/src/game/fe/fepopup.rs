@@ -335,11 +335,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "cKeyboardPopup_OnActivate",
     ),
     (
-        0x001c_e408,
-        c_keyboard_popup_set_digit_keys_disabled,
-        "cKeyboardPopup_SetDigitKeysDisabled",
-    ),
-    (
         0x001c_e4c8,
         c_keyboard_popup_apply_font_scale,
         "cKeyboardPopup_ApplyFontScale",
@@ -557,7 +552,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_ui_state_buy_popup_on_widget_created,
         "cUIStateBuyPopup_OnWidgetCreated",
     ),
-    (0x001c_b030, keyboard_popup_ctor, "cKeyboardPopup_ctor"),
     (
         0x001c_b2c8,
         keyboard_popup_on_widget_created,
@@ -1955,47 +1949,6 @@ pub fn c_keyboard_popup_find_enabled_in_column_from_bottom(c: &mut Cpu) {
         Addr(p_4(c.g[S1][0], 0x140)).sw(c, c.g[S0][0]);
         frame.restore(c, S0, 0x20);
         frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void cKeyboardPopup_SetDigitKeysDisabled(cKeyboardPopup* self, int on)`
-/// (0x1ce408): enable/disable the ten digit keys (indices 0xf..0x18).
-pub fn c_keyboard_popup_set_digit_keys_disabled(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = 0xf;
-        frame.save(c, S2, 0x10);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[S2][0] = c.g[A0][0];
-        c.g[A1][0] = c.g[S0][0];
-        loop {
-            c.cycles += 8;
-            c.g[A0][0] = c.g[S2][0];
-            c.g[A2][0] = c.g[S1][0] ^ 1;
-            c.g[A3][0] = 1;
-            call_ptr(c, 0x001c_e3c8, 0x001c_e440)?;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(1));
-            c.g[V0][0] = ((c.g[S0][0] as i64) < 25i64) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[A1][0] = c.g[S0][0];
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x001c_e430);
-            }
-        }
-        c.cycles += 6;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -19593,12 +19546,6 @@ pub(crate) const KB_FIND_ENABLED_FROM_BOTTOM: Callee = Callee {
     f: ee::s04::f_001cc0e0,
 };
 
-/// `cKeyboardPopup::BuildKeys(self)` (0x1ce2a8).
-pub(crate) const KB_BUILD_KEYS: Callee = Callee {
-    addr: 0x001c_e2a8,
-    f: ee::s04::f_001ce2a8,
-};
-
 /// `cFEPopupConfirm::SetOptionEnabled(self, idx, a)` (0x1ca0f0): the option
 /// object at `self + 0x90 + 4 * idx`, when there is one, gets its vtable's
 /// slot 8 called with `a` and its slot 25 with 1. Each method is reached
@@ -19642,136 +19589,6 @@ pub fn fepopup_confirm_set_option_enabled(c: &mut Cpu) {
 /// `cFEPopupConfirm::Render` (0x1ca578): forwards to `UIState_Render`.
 pub fn fepopup_confirm_render(c: &mut Cpu) {
     tail_wrapper(c, None, Target::Table(0x0039_e6b8), 0x001c_a588);
-}
-
-/// `cKeyboardPopup::cKeyboardPopup(self, engine, owner, a3, ctrl)` (0x1cb030),
-/// the constructor: the `cUIState` base (0x39e318), then the popup's fields
-/// (+0x15 the control byte, +0x70 `a3`, +0x424 the text object reset by
-/// 0x3180b8, the vtable, the defaults), then `BuildKeys`.
-pub fn keyboard_popup_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 50;
-        let f = Frame::open(c, 0x50);
-        f.save(c, S3, 0x10);
-        c.g[S3][0] = c.g[A0][0];
-        f.save(c, S1, 0x30);
-        f.save(c, S2, 0x20);
-        c.g[S1][0] = c.g[T0][0] & 0xff;
-        f.save(c, S0, 0x40);
-        f.save_ra(c, 0);
-        c.g[S2][0] = c.g[A3][0];
-        call_ptr(c, 0x0039_e318, 0x001c_b058)?;
-        c.g[S0][0] = 1;
-        c.g[A2][0] = Addr(r32(c, GP).wrapping_add(0xda0)).lw(c);
-        c.g[V0][0] = sx(0x0046_bec8);
-        c.g[V1][0] = 0x1d;
-        c.g[A1][0] = 0x3f;
-        let this = r32(c, S3);
-        {
-            let a = this.wrapping_add(0x15);
-            let v = c.g[S1][0];
-            Addr(a).sb(c, v);
-        }
-        {
-            let a = this.wrapping_add(0x70);
-            let v = c.g[S2][0];
-            Addr(a).sw(c, v);
-        }
-        c.g[A0][0] = sx(this.wrapping_add(0x424));
-        Addr(this.wrapping_add(0x418)).sw(c, 0);
-        Addr(this.wrapping_add(0x41c)).sw(c, 0);
-        {
-            let a = this.wrapping_add(0x420);
-            let v = c.g[S0][0];
-            Addr(a).sw(c, v);
-        }
-        Addr(this.wrapping_add(0x64)).sw(c, 0);
-        Addr(this.wrapping_add(0x6c)).sw(c, 0);
-        {
-            let a = this.wrapping_add(0x68);
-            let v = c.g[S0][0];
-            Addr(a).sw(c, v);
-        }
-        Addr(this.wrapping_add(0x74)).sb(c, 0);
-        Addr(this.wrapping_add(0x134)).sw(c, 0);
-        Addr(this.wrapping_add(0x138)).sw(c, 0);
-        Addr(this.wrapping_add(0x13c)).sw(c, 0);
-        Addr(this.wrapping_add(0x54)).sw(c, 0);
-        Addr(this.wrapping_add(0x58)).sw(c, 0);
-        {
-            let a = this.wrapping_add(0x8);
-            let v = c.g[V0][0];
-            Addr(a).sw(c, v);
-        }
-        {
-            let a = this.wrapping_add(0x140);
-            let v = c.g[V1][0];
-            Addr(a).sw(c, v);
-        }
-        {
-            let a = this.wrapping_add(0x424);
-            let v = c.g[A2][0];
-            Addr(a).sw(c, v);
-        }
-        {
-            let a = this.wrapping_add(0x60);
-            let v = c.g[A1][0];
-            Addr(a).sw(c, v);
-        }
-        call_ptr(c, 0x0031_80b8, 0x001c_b0c0)?;
-        let this = r32(c, S3);
-        c.g[A0][0] = Addr(r32(c, GP).wrapping_add(0x300)).lw(c);
-        c.g[V0][0] = 2;
-        c.g[V1][0] = 0x2b;
-        {
-            let a = this.wrapping_add(0x144);
-            let v = c.g[V0][0];
-            Addr(a).sw(c, v);
-        }
-        {
-            let a = this.wrapping_add(0x434);
-            let v = c.g[V1][0];
-            Addr(a).sw(c, v);
-        }
-        {
-            let a = this.wrapping_add(0x43c);
-            let v = c.g[S0][0];
-            Addr(a).sw(c, v);
-        }
-        Addr(this.wrapping_add(0x428)).sw(c, 0);
-        Addr(this.wrapping_add(0x42c)).sw(c, 0);
-        Addr(this.wrapping_add(0x430)).sw(c, 0);
-        Addr(this.wrapping_add(0x438)).sw(c, 0);
-        Addr(this.wrapping_add(0x48)).sw(c, 0);
-        Addr(this.wrapping_add(0x4c)).sw(c, 0);
-        let has_gp300 = c.g[A0][0] != 0;
-        Addr(this.wrapping_add(0x50)).sw(c, 0);
-        if has_gp300 {
-            c.cycles += 4;
-            c.g[V0][0] = Addr(r32(c, A0).wrapping_add(0x88)).lw(c);
-            c.g[V0][0] = sx(r32(c, V0) >> 1);
-            c.g[V0][0] &= 0x1;
-            {
-                let a = this.wrapping_add(0x68);
-                let v = c.g[V0][0];
-                Addr(a).sw(c, v);
-            }
-        }
-        c.cycles += 12;
-        c.g[A0][0] = c.g[S3][0];
-        KB_BUILD_KEYS.call(c, 0x001c_b110)?;
-        let this = r32(c, S3);
-        c.g[V0][0] = c.g[S3][0];
-        Addr(this.wrapping_add(0x440)).sw(c, 0);
-        Addr(this.wrapping_add(0x5c)).sw(c, 0);
-        f.restore(c, S0, 0x40);
-        f.restore(c, S1, 0x30);
-        f.restore(c, S2, 0x20);
-        f.restore(c, S3, 0x10);
-        f.restore_ra(c, 0);
-        f.close(c);
-        Ok(())
-    })
 }
 
 /// One lookup of `cKeyboardPopup::onWidgetCreate` (0x317670 on the text
@@ -23504,22 +23321,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn keyboard_popup_set_digit_keys_disabled_matches() {
-        check(
-            ee::s04::f_001ce408__generated,
-            c_keyboard_popup_set_digit_keys_disabled,
-            48,
-            &|c, seed| {
-                let _ = base_2(c, seed, 0x1ce4_08);
-                let s = DATA + 0x100;
-                clear(c, s, 0x400);
-                c.g[A0][0] = sx(s);
-                c.g[A1][0] = (seed % 2) as u64;
-            },
-        );
-    }
-
-    #[test]
     fn cui_state_buy_popup_init_matches() {
         check(
             ee::s04::f_001cac30__generated,
@@ -27131,29 +26932,6 @@ pub(crate) mod tests {
             &|c, seed| {
                 let _ = machine_rt(c, seed, 0x1ca5, 0);
                 c.g[A0][0] = sx(DATA);
-            },
-        );
-    }
-
-    #[test]
-    fn keyboard_popup_ctor_matches() {
-        check(
-            ee::s04::f_001cb030__generated,
-            keyboard_popup_ctor,
-            200,
-            &|c, seed| {
-                let mut r: Rng = machine_rt(c, seed, 0x1cb0, 0);
-                let this = DATA + 0x2000;
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(DATA + 0x3000);
-                c.g[A2][0] = sx(DATA + 0x3800);
-                c.g[A3][0] = r.next_u32() as u64;
-                c.g[T0][0] = r.next_u32() as u64;
-                let gp = crate::difftest::GAME_GP;
-                c.bus
-                    .write32(gp + 0x300, if seed % 3 == 0 { 0 } else { DATA + 0x5000 });
-                c.bus.write32(DATA + 0x5000 + 0x88, r.next_u32());
-                c.bus.write32(gp + 0xda0, r.next_u32());
             },
         );
     }

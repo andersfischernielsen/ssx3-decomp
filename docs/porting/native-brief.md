@@ -330,3 +330,29 @@ kernel services the function no longer uses, and anything uncertain.
 - **`overrides.txt` is still the complete port inventory.** Keep its entries after
   deleting old bodies; remove only the old unit's `OVERRIDES` entry. The native
   table still needs the address listed, as `overrides_txt_matches_table` checks.
+- **A thin adapter cannot legitimize private guest-stack locals.** Do not seed a
+  Rust value from the old callee's historical frame or publish it back there.
+  If a getter can leave output untouched, carry its legitimate initial Rust value
+  explicitly; otherwise leave the caller open until initialization provenance or
+  the no-write path's unreachability is proved. Test partial writes as well.
+- **Packed vectors need wordwise accesses.** `Bus::read64` and `write64` align
+  down to eight bytes; a twelve-byte vector can start four bytes past that
+  alignment. Preserve the old load/store grouping and input rereads for aliases.
+- **Compose an owned text producer's whole internal chain.** ASCII conversion,
+  wide-string length and copying can all become internal together. Execute the
+  real old producers and remove only their identified call records, retaining
+  dirty/style callbacks, allocation/free/count calls and persistent text journals.
+  A profiler's entry cap can truncate long formatter traces; bound or locally
+  compose those internal traces rather than suppressing external calls.
+- **Check test discovery, not just the exit code.** A nested `#[test]` only warns
+  and is not registered. Keep boundaries at test-module scope and verify every
+  expected test name/count, with no warnings, before installing its override.
+- **Do not invent volatile return outputs.** A speculative post-return GPR journal
+  can force dead argument preparations back into a native core. Follow the actual
+  consumer; keep proved compatibility outputs in the adapter, and pass Rust values
+  explicitly at genuine calls rather than using argument registers as locals.
+- **Prune unused re-exports with their declarations.** Dead constants/helpers can
+  still have unused `pub(crate) use` chains; deleting only the declarations breaks
+  those imports. Imports in a fully converted unit may now serve only its remaining
+  shared test fixtures. Production-mode `cargo fix` can remove them incorrectly:
+  preserve their test scope and check both reference-test and default configurations.
