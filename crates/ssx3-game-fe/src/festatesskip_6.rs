@@ -1,6 +1,7 @@
 //! n19 writer 6: the two functions the n17 and n18 writers left legacy for budget:
 //! `cGameLoadState_UpdatePlayerRanking` (the multiplayer load screen's player stats panel) and
-//! `cOVStateHUD1P_Init` (the one-player HUD state initialiser).
+//! `cOVStateHUD1P_Init` (the one-player HUD state initialiser). Both entries stay held on the
+//! rule-4 callee-written stack scratch frontier; their argument pairs are resolved NO-READ/FIXED.
 //!
 //! Persistent guest layouts (the load-state object, the HUD state object, the game globals,
 //! the network options, the text buffers handed to register-level string/UI callees) keep their
