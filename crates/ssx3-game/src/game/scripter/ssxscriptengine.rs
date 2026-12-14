@@ -52,16 +52,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_DTOR_BODY;
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
 
-    pub const OV_SCREEN_PROFILE_SAVE_PDA_REFRESH_CARD_INFO: Callee = Callee {
-        addr: 0x0021_1380,
-        f: ee::s05::OVScreenProfileSavePDA_RefreshCardInfo,
-    };
-
-    pub const OV_SCREEN_PROFILE_SAVE_PDA_RESET_SLOT_LIST: Callee = Callee {
-        addr: 0x0021_1270,
-        f: ee::s05::OVScreenProfileSavePDA_ResetSlotList,
-    };
-
     pub const GAME_STATE_GOTO_NEXT_3: Callee = Callee {
         addr: 0x0023_3aa0,
         f: ee::s06::GameState_GotoNext,
@@ -197,23 +187,15 @@ pub(crate) mod callee {
         f: ee::s02::CameraTriggerMan_ClearData,
     };
 
-
-
     pub const NET_FE_STATE_DTOR_3: Callee = Callee {
         addr: 0x001a_85d0,
         f: ee::s03::NetFEState_dtor,
-    };
-
-    pub const CFE_LOAD_STATE_SETUP_RESULT_WIDGET: Callee = Callee {
-        addr: 0x0024_7ab0,
-        f: ee::s06::cFELoadState_SetupResultWidget,
     };
 
     pub const SND_BANK_UNLOAD_MEMORY_2: Callee = Callee {
         addr: 0x0028_b7e0,
         f: ee::s07::SndBank_UnloadMemory,
     };
-
 
     pub const SEND_PACKET: Callee = Callee {
         addr: 0x0026_4be8,
@@ -259,9 +241,6 @@ pub(crate) mod callee {
         addr: 0x0028_4c68,
         f: ee::s07::SSXAudioSystem_ctor,
     };
-
-
-
 
     pub const SETUP_MAN_SET_LOCAL_CHARACTER: Callee = Callee {
         addr: 0x0026_4cf0,
@@ -348,11 +327,6 @@ pub(crate) mod callee {
         f: ee::s11::f_0034af38,
     };
 
-    pub const MC_MANAGER_GET: Callee = Callee {
-        addr: 0x0022_7f80,
-        f: ee::s05::f_00227f80,
-    };
-
     pub const UI_LIST_FIRST_5: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,
@@ -382,11 +356,6 @@ pub(crate) mod addr {
 
     pub(crate) use crate::game::bx::bxstringctor::addr::MEM_MAN_ALLOC;
 
-
-
-
-
-
     /// `strcmp`.
     pub const STRCMP: u32 = 0x0041_65a8;
 
@@ -394,26 +363,15 @@ pub(crate) mod addr {
 
     pub const MEMSET: u32 = 0x003e_6448;
 
-
-
-
-
-
     pub const MENU_DTOR_2: u32 = 0x002c_a280;
 
     pub const MENU_DTOR: u32 = 0x002c_aa80;
-
-
-
-
-
 
     pub const SPATIAL_INSERT: u32 = 0x0032_91e0;
 
     pub const POSITION_MODIFIER_CTOR_3: u32 = 0x0035_6f68;
 
     pub const WORLD_PAINTER_2D: u32 = 0x002d_1be0;
-
 
     pub const BANK_MONITOR_ADD: u32 = 0x002a_dbf0;
 }

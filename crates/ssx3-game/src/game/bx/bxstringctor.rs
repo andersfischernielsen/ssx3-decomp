@@ -416,9 +416,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::EA_MEM_COPY;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::PATH_DATA_READ_FLOAT;
 
-
-
-
     pub const CROWD_MAN2D_REMOVE_ALL: Callee = Callee {
         addr: 0x0022_9398,
         f: ee::s05::CrowdMan2d_RemoveAll,
@@ -464,8 +461,6 @@ pub(crate) mod callee {
         f: ee::s07::SndBankMan_InitLoadRequest,
     };
 
-
-
     pub const MULTIPARTICLE_MAN_CLEAR: Callee = Callee {
         addr: 0x0035_7b38,
         f: ee::s11::f_00357b38,
@@ -476,7 +471,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00357e80,
     };
 
-
     pub const SECTION_MAN_DEQUEUE_SECTION: Callee = Callee {
         addr: 0x0022_e360,
         f: ee::s05::f_0022e360,
@@ -486,7 +480,6 @@ pub(crate) mod callee {
         addr: 0x0022_e278,
         f: ee::s05::f_0022e278,
     };
-
 
     pub const SSX_AUDIO_IS_DJ_SPEECH_ON: Callee = Callee {
         addr: 0x0029_f0d8,
@@ -536,21 +529,6 @@ pub(crate) mod callee {
     pub const BE_GET_CHAR_PROFILE_EVENT_RECORD: Callee = Callee {
         addr: 0x0015_2398,
         f: ee::s01::f_00152398,
-    };
-
-    pub const OV_STATE_OVERLAY_UPDATE: Callee = Callee {
-        addr: 0x0020_e900,
-        f: ee::s05::f_0020e900,
-    };
-
-    pub const READ_PRIVATE_MESSAGE_SET_TEXT: Callee = Callee {
-        addr: 0x0021_0bd8,
-        f: ee::s05::f_00210bd8,
-    };
-
-    pub const OV_SCREEN_PDA_TEMPLATE_CLOSE: Callee = Callee {
-        addr: 0x0020_d190,
-        f: ee::s05::f_0020d190,
     };
 
     pub const PATH_DATA_READ_FLOAT_3: Callee = Callee {

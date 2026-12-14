@@ -16,23 +16,10 @@ use crate::events::event_due;
 pub(crate) use crate::game::ai::computer::lh_2 as lh;
 pub(crate) use crate::game::ai::computer::sd;
 
-
-
-
-
-
 pub(crate) use crate::game::fe::fepopup::at as at_3;
 pub(crate) use crate::game::fe::fepopup::ld;
 pub(crate) use crate::game::fe::fepopup::lw_9 as lw_6;
 pub(crate) use crate::game::fe::fepopup::sw_4 as sw_3;
-
-
-
-
-
-
-
-
 
 use crate::guest::Addr;
 
@@ -114,24 +101,7 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::fepopup::callee::C00227F80;
-
-
-
-
-
-
-
-
-
 
     pub const MPEG2_SHOW_BITS: Callee = Callee {
         addr: 0x003b_1258,
@@ -158,24 +128,6 @@ pub(crate) mod callee {
         f: ee::s05::MCManager_Get,
     };
 
-    pub const MC_MANAGER_BEGIN_LOAD: Callee = Callee {
-        addr: 0x0023_c8f0,
-        f: ee::s06::MCManager_BeginLoad,
-    };
-
-
-
-
-    pub const NET_FE_STATE_ON_CHILD_EVENT: Callee = Callee {
-        addr: 0x001a_97b8,
-        f: ee::s03::NetFEState_OnChildEvent,
-    };
-
-    pub const NET_FE_STATE_CTOR_2: Callee = Callee {
-        addr: 0x001a_8500,
-        f: ee::s03::NetFEState_ctor,
-    };
-
     pub const STR_HASH: Callee = Callee {
         addr: 0x0031_7670,
         f: ee::s10::StrHash,
@@ -184,54 +136,6 @@ pub(crate) mod callee {
     pub const UI_TEXTURE_SET_FIND: Callee = Callee {
         addr: 0x0039_8380,
         f: ee::s13::UITextureSet_Find,
-    };
-
-
-
-
-
-    pub const MOUNTAIN_ROOM_POLL_IMAGE_LOAD: Callee = Callee {
-        addr: 0x001d_31c0,
-        f: ee::s04::cFEStateMountainRoom_PollImageLoad,
-    };
-
-    pub const UI_STATE_UPDATE_2: Callee = Callee {
-        addr: 0x0039_e510,
-        f: ee::s13::UIState_Update,
-    };
-
-    pub const C_FE_STATE_ON_ACTIVATE: Callee = Callee {
-        addr: 0x0018_6518,
-        f: ee::s02::cFEState_OnActivate,
-    };
-
-
-
-
-
-    pub const UI_STATE_MGR_CLOSE_TOP_STATE_AND_POPUPS: Callee = Callee {
-        addr: 0x0039_f718,
-        f: ee::s13::UIStateMgr_CloseTopStateAndPopups,
-    };
-
-    pub const UI_STATE_MGR_CLOSE_TOP_STATES: Callee = Callee {
-        addr: 0x0039_f190,
-        f: ee::s13::UIStateMgr_CloseTopStates,
-    };
-
-    pub const OV_SCREEN_SESSION_DESTROY_INDICATORS: Callee = Callee {
-        addr: 0x0020_a088,
-        f: ee::s05::OVScreenSession_DestroyIndicators,
-    };
-
-    pub const C_OV_STATE_OVERLAY_SHUTDOWN: Callee = Callee {
-        addr: 0x0020_a430,
-        f: ee::s05::cOVStateOverlay_Shutdown,
-    };
-
-    pub const FE_ASYNC_MANAGER_CANCEL: Callee = Callee {
-        addr: 0x001a_38c0,
-        f: ee::s03::FEAsyncManager_Cancel,
     };
 
     pub const SECTION_MAN_REQUEST_ACTIVATE: Callee = Callee {
@@ -246,11 +150,7 @@ pub(crate) mod addr {}
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
-pub(crate) mod table_callee {
-
-
-
-}
+pub(crate) mod table_callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
 pub(crate) mod table {}
@@ -272,35 +172,6 @@ pub(crate) fn p(a: u32, off: u32) -> u32 {
 
 // ---------------------------------------------------------------------------
 // Overlay screens.
-
-/// The three "close the top state once" hooks: when `+0x1ac` is clear, close
-/// the state at `*(self + 0x10) + 0x18`, then set `+0x1ac`.
-pub(crate) fn close_top_state_once(c: &mut Cpu, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let this = crate::abi::r32(c, S0);
-        c.g[V0][0] = lw(c, this, 0x1ac);
-        let done = c.g[V0][0] != 0;
-        c.g[V0][0] = 1;
-        if !done {
-            c.cycles += 4;
-            c.g[A0][0] = lw(c, this, 0x10);
-            c.g[A0][0] = sx(p(crate::abi::r32(c, A0), 0x18));
-            callee::UI_STATE_MGR_CLOSE_TOP_STATE_AND_POPUPS.call(c, ret)?;
-            c.g[V0][0] = 1;
-        }
-        c.cycles += 5;
-        frame.restore_ra(c, 0);
-        Addr(p(crate::abi::r32(c, S0), 0x1ac)).sw(c, c.g[V0][0]);
-        frame.restore(c, S0, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // FE overlay: rival pre-screen.
@@ -8644,10 +8515,6 @@ fn ov_screen_reward_list_transition_in_resume(c: &mut Cpu) {
     });
 }
 
-
-
-
-
 /// `OVScreenSaveRecords_v39` (0x1ff310): sets `this->+0x224` to `s0 = !a2`
 /// after a lookup and two dispatches through found objects.
 pub fn ov_screen_save_records_v39(c: &mut Cpu) {
@@ -8698,34 +8565,6 @@ pub fn ov_screen_save_records_v39(c: &mut Cpu) {
         Ok(())
     });
 }
-
-
-
-/// The destructor shape shared by the `OVScreen*` classes: a 0x10 frame, the
-/// vtable word `0x470000 + vt_off` stored at `this + 8`, then a tail call of
-/// the base destructor `base_dtor` returning to `ret`. The frame closes after it.
-pub(crate) fn oc1013_screen_dtor(c: &mut Cpu, vt_off: u32, base_dtor: u32, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = 0x0047_0000;
-        frame.save_ra(c, 0);
-        c.g[V1][0] = c.g[A0][0];
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(vt_off));
-        let vt = c.g[V0][0];
-        Addr((c.g[V1][0] as u32).wrapping_add(0x8)).sw(c, vt);
-        call_ptr(c, base_dtor, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-
-
-
-
-
 
 /// Address of the global options record (`D_00535610`): bit fields for the
 /// race-view flag, volumes and the two audio switches, copied to the stack by
@@ -9233,50 +9072,23 @@ pub(crate) fn ovbeo_switch_merge(c: &mut Cpu, mask: u64, bit: u32, ret: u32) {
     c.sw((c.g[A1][0] as u32).wrapping_add(0x5610), c.g[V1][0]);
 }
 
-/// `reg + off` as a guest address.
-#[inline(always)]
-pub(crate) fn oc1023_at(c: &Cpu, r: usize, off: u32) -> u32 {
-    (c.g[r][0] as u32).wrapping_add(off)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::FAKE;
-
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::fepopup::tests::base_14 as base_8;
     pub(crate) use crate::game::fe::fepopup::tests::check_all_3 as check_all;
 
-
-
-
-
-
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
 
     /// A non-null, zeroed stand-in for the BE-library singleton at
     /// `gp - 0x1f04` (its lazy constructor would otherwise load from disc).
@@ -9296,19 +9108,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------ overlay screens
-
-
-
-    pub(crate) fn close_top_state_once_test(generated: GuestFn, hand: GuestFn, salt: u64) {
-        check(generated, hand, 40, &|c, seed| {
-            let _r = machine(c, seed, salt, 1);
-            c.g[A0][0] = sx(DATA);
-            c.bus
-                .write32(DATA + 0x1ac, if seed % 2 == 0 { 0 } else { 1 });
-            c.bus.write32(DATA + 0x10, DATA + 0x3000);
-        });
-    }
-
 
     pub(crate) const SAVE_REC: u32 = DATA + 0x1_0000;
 
@@ -9347,8 +9146,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::covered;
 
     use crate::difftest::fill;
-
-
 
     use std::sync::atomic::AtomicUsize;
 
@@ -10068,20 +9865,12 @@ pub(crate) mod tests {
         ),
     );
 
-
-
-
     use crate::difftest::elf_image;
     use crate::difftest::events::check_events;
     use crate::difftest::events::schedule;
     use crate::difftest::fakes::check_reaching;
 
-
-
-
-
     pub(crate) use crate::game::fe::ovstateenterlodge::tests::OC982_STATE;
-
 
     pub(crate) use crate::game::fe::ovtemplatedialog::tests::oc983_fixture;
 
@@ -10472,8 +10261,6 @@ pub(crate) mod tests {
 
     // Fixture objects, all in DATA+0x200000 and up: clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return (DATA..DATA+0x40000).
-
-
 
     pub(crate) const OC978_BASE: u32 = DATA + 0x20_0000;
 
@@ -11407,8 +11194,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
     /// `MultiFreestylePre_TransitionIn`: layout shift by game mode.
     #[test]
     fn oc986_mfpre_transition_in_matches() {
@@ -12162,7 +11947,6 @@ pub(crate) mod tests {
         obj
     }
 
-
     #[test]
     fn ov_screen_save_records_v39_matches() {
         check(
@@ -12177,96 +11961,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-    /// Gate of the callee fakes: they answer only while this word holds
-    /// `OC1013_MAGIC` (otherwise the body they replaced runs).
-    pub(crate) const OC1013_CTRL: u32 = DATA + 0x0040_0000;
-
-    pub(crate) const OC1013_MAGIC: u32 = 0x1013_c0de;
-
-    /// The fixture screen object (`this`).
-    pub(crate) const OC1013_O: u32 = DATA + 0x0050_0000;
-
-    pub(crate) static OC1013_PREV_39E390: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1013_PREV_39E2A0: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1013_PREV_1D5428: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1013_PREV_1D53B0: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) fn oc1013_fake_39e390(c: &mut Cpu) {
-        if c.bus.read32(OC1013_CTRL) != OC1013_MAGIC {
-            return fakes::fall_back(c, &OC1013_PREV_39E390, ee::s13::f_0039e390__generated);
-        }
-        fakes::fake_call(c, 0x0039_e390);
-    }
-
-    pub(crate) fn oc1013_fake_39e2a0(c: &mut Cpu) {
-        if c.bus.read32(OC1013_CTRL) != OC1013_MAGIC {
-            return fakes::fall_back(c, &OC1013_PREV_39E2A0, ee::s13::f_0039e2a0__generated);
-        }
-        fakes::fake_call(c, 0x0039_e2a0);
-    }
-
-    pub(crate) fn oc1013_fake_1d5428(c: &mut Cpu) {
-        if c.bus.read32(OC1013_CTRL) != OC1013_MAGIC {
-            return fakes::fall_back(c, &OC1013_PREV_1D5428, ee::s04::f_001d5428__generated);
-        }
-        fakes::fake_call(c, 0x001d_5428);
-    }
-
-    pub(crate) fn oc1013_fake_1d53b0(c: &mut Cpu) {
-        if c.bus.read32(OC1013_CTRL) != OC1013_MAGIC {
-            return fakes::fall_back(c, &OC1013_PREV_1D53B0, ee::s04::f_001d53b0__generated);
-        }
-        fakes::fake_call(c, 0x001d_53b0);
-    }
-
-    /// Hook the four base-class bodies once per process.
-    pub(crate) fn oc1013_install_fakes() {
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039E390),
-            oc1013_fake_39e390,
-            &OC1013_PREV_39E390,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039E2A0),
-            oc1013_fake_39e2a0,
-            &OC1013_PREV_39E2A0,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s04::OVERRIDE_001D5428),
-            oc1013_fake_1d5428,
-            &OC1013_PREV_1D5428,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s04::OVERRIDE_001D53B0),
-            oc1013_fake_1d53b0,
-            &OC1013_PREV_1D53B0,
-        );
-    }
-
-    /// Scrambled machine with one logged callee call (it may unwind) and the
-    /// gate on.
-    pub(crate) fn oc1013_base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let r = fakes::machine(c, seed, salt, 1);
-        c.bus.write32(OC1013_CTRL, OC1013_MAGIC);
-        r
-    }
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Gate word of this module's callee fakes and its magic value (the fakes
     /// answer only on machines that wrote it).
@@ -12576,130 +12270,4 @@ pub(crate) mod tests {
     // the result the fixture forced for that call index (sign-extended,
     // zero and negative results included); with the gate off the slot runs
     // the body it held before.
-    pub(crate) const OC1023_GATE: u32 = DATA + 0x2a_0000;
-
-    pub(crate) const OC1023_MAGIC: u32 = 0x1023_0001;
-
-    /// One bit per call index (first 64 calls): the result is forced.
-    pub(crate) const OC1023_MASK: u32 = DATA + 0x2a_0008;
-
-    pub(crate) const OC1023_RES: u32 = DATA + 0x2a_0100;
-
-    pub(crate) fn oc1023_no_prev(_c: &mut Cpu) {
-        unreachable!("oc1023 fake called before it was hooked");
-    }
-
-    /// The gated fake of the callee at `T`.
-    pub(crate) fn oc1023_gated<const T: u32>(c: &mut Cpu) {
-        if c.bus.read32(OC1023_GATE) != OC1023_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(oc1023_gated::<T>), oc1023_no_prev);
-        }
-        let n = c.bus.read32(fakes::LOG_COUNT);
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, T, ra);
-        if n < 64 && c.pc == ra && (c.bus.read64(OC1023_MASK) >> n) & 1 != 0 {
-            let forced = c.bus.read32(OC1023_RES + 4 * n);
-            c.g[V0][0] = sx(forced);
-        }
-    }
-
-    pub(crate) fn oc1023_hook<const T: u32>(slot: *mut fn(&mut Cpu)) {
-        fakes::hook(slot, oc1023_gated::<T>, fakes::prev_cell(oc1023_gated::<T>));
-    }
-
-    pub(crate) fn oc1023_install() {
-        oc1023_hook::<0x0031_7670>(addr_of_mut!(ee::s10::OVERRIDE_00317670));
-        oc1023_hook::<0x0039_d860>(addr_of_mut!(ee::s13::OVERRIDE_0039D860));
-        oc1023_hook::<0x0019_8af0>(addr_of_mut!(ee::s03::OVERRIDE_00198AF0));
-        oc1023_hook::<0x003a_0c50>(addr_of_mut!(ee::s13::OVERRIDE_003A0C50));
-        oc1023_hook::<0x001f_5240>(addr_of_mut!(ee::s04::OVERRIDE_001F5240));
-        oc1023_hook::<0x0039_e8b8>(addr_of_mut!(ee::s13::OVERRIDE_0039E8B8));
-        oc1023_hook::<0x0014_dc80>(addr_of_mut!(ee::s01::OVERRIDE_0014DC80));
-        oc1023_hook::<0x0014_dd58>(addr_of_mut!(ee::s01::OVERRIDE_0014DD58));
-        oc1023_hook::<0x0014_a080>(addr_of_mut!(ee::s01::OVERRIDE_0014A080));
-        oc1023_hook::<0x0015_0c20>(addr_of_mut!(ee::s01::OVERRIDE_00150C20));
-        oc1023_hook::<0x001f_4ea8>(addr_of_mut!(ee::s04::OVERRIDE_001F4EA8));
-        oc1023_hook::<0x001f_4fc0>(addr_of_mut!(ee::s04::OVERRIDE_001F4FC0));
-        oc1023_hook::<0x001f_50b0>(addr_of_mut!(ee::s04::OVERRIDE_001F50B0));
-        oc1023_hook::<0x001f_52a0>(addr_of_mut!(ee::s04::OVERRIDE_001F52A0));
-        oc1023_hook::<0x0039_7cc0>(addr_of_mut!(ee::s13::OVERRIDE_00397CC0));
-        oc1023_hook::<0x0039_c870>(addr_of_mut!(ee::s13::OVERRIDE_0039C870));
-        oc1023_hook::<0x001f_6f30>(addr_of_mut!(ee::s04::OVERRIDE_001F6F30));
-        oc1023_hook::<0x001f_5a38>(addr_of_mut!(ee::s04::OVERRIDE_001F5A38));
-        oc1023_hook::<0x0028_b180>(addr_of_mut!(ee::s07::OVERRIDE_0028B180));
-        oc1023_hook::<0x0028_f140>(addr_of_mut!(ee::s07::OVERRIDE_0028F140));
-        oc1023_hook::<0x0041_7828>(addr_of_mut!(ee::s15::OVERRIDE_00417828));
-        oc1023_hook::<0x001e_3408>(addr_of_mut!(ee::s04::OVERRIDE_001E3408));
-        oc1023_hook::<0x0020_e900>(addr_of_mut!(ee::s05::OVERRIDE_0020E900));
-        oc1023_hook::<0x0025_8790>(addr_of_mut!(ee::s06::OVERRIDE_00258790));
-        oc1023_hook::<0x0039_c778>(addr_of_mut!(ee::s13::OVERRIDE_0039C778));
-        oc1023_hook::<0x0020_d190>(addr_of_mut!(ee::s05::OVERRIDE_0020D190));
-        oc1023_hook::<0x0039_f190>(addr_of_mut!(ee::s13::OVERRIDE_0039F190));
-        oc1023_hook::<0x0019_4498>(addr_of_mut!(ee::s02::OVERRIDE_00194498));
-        oc1023_hook::<0x0039_e4c0>(addr_of_mut!(ee::s13::OVERRIDE_0039E4C0));
-        oc1023_hook::<0x0020_a6f0>(addr_of_mut!(ee::s05::OVERRIDE_0020A6F0));
-        oc1023_hook::<0x0029_4f78>(addr_of_mut!(ee::s08::OVERRIDE_00294F78));
-        oc1023_hook::<0x002a_31c0>(addr_of_mut!(ee::s08::OVERRIDE_002A31C0));
-        oc1023_hook::<0x0027_0ed8>(addr_of_mut!(ee::s07::OVERRIDE_00270ED8));
-        oc1023_hook::<0x001d_58b8>(addr_of_mut!(ee::s04::OVERRIDE_001D58B8));
-        oc1023_hook::<0x0026_f8a0>(addr_of_mut!(ee::s07::OVERRIDE_0026F8A0));
-    }
-
-    /// A machine with the gated fakes armed and no forced results.
-    pub(crate) fn oc1023_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        oc1023_install();
-        let r = machine(c, seed, salt, calls);
-        c.bus.write32(OC1023_GATE, OC1023_MAGIC);
-        c.bus.write64(OC1023_MASK, 0);
-        r
-    }
-
-    /// Force the result of fake call `n`.
-    pub(crate) fn oc1023_force(c: &mut Cpu, n: u32, value: u32) {
-        let mask = c.bus.read64(OC1023_MASK) | 1 << n;
-        c.bus.write64(OC1023_MASK, mask);
-        c.bus.write32(OC1023_RES + 4 * n, value);
-    }
-
-    /// Force every call's result to 0 (one in four) or `obj`.
-    pub(crate) fn oc1023_force_all(c: &mut Cpu, r: &mut Rng, obj: u32) {
-        for n in 0..64 {
-            let v = if r.next_u32() % 4 == 0 { 0 } else { obj };
-            oc1023_force(c, n, v);
-        }
-    }
-
-    pub(crate) const OC1023_OBJ: u32 = DATA + 0x2000;
-
-    /// A UI object whose vtable (`+8`) has method slots at 0x38..0x5c (a
-    /// `short` delta and a pointer into the fake range).
-    pub(crate) fn oc1023_object(c: &mut Cpu, obj: u32) {
-        let vt = obj + 0x200;
-        c.bus.write32(obj + 8, vt);
-        for (k, off) in [0x38u32, 0x40, 0x48, 0x58].into_iter().enumerate() {
-            c.bus.write16(vt + off, 0x10 * (k as u16 + 1));
-            c.bus
-                .write32(vt + off + 4, fakes::FAKE + 0x20 * (k as u32 + 1));
-        }
-        for i in 0..16 {
-            c.bus.write32(obj + 0x1c + 4 * i, 0x0101_0101 * (i + 1));
-        }
-    }
-
-    /// The screen-counter tables the screen steps read: counter at
-    /// `gp-0x69c` (1..=3), index table `0x5366e8`, id table `0x4428f0`.
-    pub(crate) fn oc1023_screen_tables(c: &mut Cpu, counter: u32) {
-        c.bus.write32(GAME_GP.wrapping_sub(0x69c), counter);
-        for k in 0..4u32 {
-            c.bus.write32(0x0053_66e8 + 4 * k, k + 1);
-        }
-        for j in 0..8u32 {
-            c.bus.write32(0x0044_28f0 + 4 * j, 0x1000 + j);
-        }
-    }
-
-
-
-
-
 }

@@ -1,20 +1,9 @@
 //! `src/fe/festatestore.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::sp;
-use crate::call::Callee;
-use crate::call::Frame;
 
-pub(crate) use crate::game::be::be::vt_call;
-
-pub(crate) use crate::game::dirtysock::tagsunk::at_3 as at;
-pub(crate) use crate::game::dirtysock::tagsunk::gp_5 as gp;
-
-use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -26,279 +15,22 @@ use ssx3_ee_rt::vu0::Z;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0018_4b70,
-        fe_state_uber_trick_shutdown,
-        "cFEStateUberTrick_Shutdown",
-    ),
-    (
-        0x0018_4be0,
-        c_fe_state_uber_trick_on_activate,
-        "cFEStateUberTrick_OnActivate",
-    ),
-    (
-        0x0018_49b0,
-        cfe_state_uber_trick_init,
-        "cFEStateUberTrick_Init",
-    ),
-    (
-        0x0018_4c60,
-        cfe_state_uber_trick_update,
-        "cFEStateUberTrick_Update",
-    ),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
+    0x0018_4c60,
+    cfe_state_uber_trick_update,
+    "cFEStateUberTrick_Update",
+)];
 
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::FEMODULE_SET_PREVIEW_VISIBLE;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_STATE_SHUTDOWN;
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // Front-end states.
 
-/// `void cFEStateUberTrick_Shutdown(cFEStateUberTrick* self)` (0x184b70):
-/// hide the rider preview when there is a rider manager, then shut the state
-/// down.
-pub fn fe_state_uber_trick_shutdown(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        c.g[V0][0] = c.lw(gp(c, -0x848));
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A0][0] = c.lw(at(c, V0, 0x7c));
-        let none = c.g[A0][0] == 0;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0xb0));
-        if !none {
-            c.cycles += 3;
-            c.g[A1][0] = c.lb(at(c, S0, 0x44));
-            c.g[A2][0] = 0;
-            call_ptr(c, callee::FEMODULE_SET_PREVIEW_VISIBLE, 0x0018_4b9c)?;
-        }
-        c.cycles += 6;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, callee::UI_STATE_SHUTDOWN, 0x0018_4ba4)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 // ---------------------------------------------------------------------------
 // Front end.
-
-/// `void cFEStateUberTrick_OnActivate(cFEState*, void* arg)` (0x00184be0):
-/// select the left panel, notify both optional panels (`+0x4c`, `+0x50`) with
-/// their own event id, then activate the base state.
-pub fn c_fe_state_uber_trick_on_activate(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        c.g[SP][0] = sx(sp(c).wrapping_sub(0x30));
-        c.sq(S0, sp(c).wrapping_add(0x20));
-        c.sq(S1, sp(c).wrapping_add(0x10));
-        c.g[S0][0] = c.g[A0][0];
-        c.sd(sp(c), c.g[RA][0]);
-        c.g[S1][0] = c.g[A1][0];
-        call_ptr(c, 0x0018_3b08, 0x0018_4bfc)?; // cFEStateUberTrick_SelectLeftPanel
-        c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4c));
-        c.g[A1][0] = 1;
-        if c.g[A2][0] != 0 {
-            c.cycles += 5;
-            c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(8));
-            let vt = c.g[V0][0];
-            let obj = c.g[A2][0];
-            vt_call(c, vt, 0x38, obj, V1, 0x0018_4c1c)?;
-        }
-        c.cycles += 3;
-        c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x50));
-        c.g[A1][0] = 0;
-        if c.g[A2][0] != 0 {
-            c.cycles += 5;
-            c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(8));
-            let vt = c.g[V0][0];
-            let obj = c.g[A2][0];
-            vt_call(c, vt, 0x38, obj, V1, 0x0018_4c3c)?;
-        }
-        c.cycles += 8;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[S1][0];
-        call_ptr(c, 0x0039_e4c0, 0x0018_4c48)?; // UIState_OnActivate
-        c.lq(S0, sp(c).wrapping_add(0x20));
-        c.lq(S1, sp(c).wrapping_add(0x10));
-        c.g[RA][0] = c.ld(sp(c));
-        c.g[SP][0] = sx(sp(c).wrapping_add(0x30));
-        abi::ret(c);
-        Ok(())
-    })
-}
-
-/// `void cFEStateUberTrick_Init(cFEStateUberTrick* self)` (0x1849b0): add the `btnmap` screen, set the rider's
-/// character in the front-end rider manager and the preview camera, look up the checkbox, checkmark and dollar
-/// textures, then hide cost and buy buttons.
-pub fn cfe_state_uber_trick_init(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_184a04: {
-            c.cycles += 17;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x60));
-            c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
-            c.g[S2][0] = c.g[A0][0];
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[RA][0]);
-            c.g[A0][0] = 0x460000;
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x25d8));
-            c.g[RA][0] = sx(0x001849d8);
-            c.g[S0][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x10));
-            call_ptr(c, 0x00317670, 0x001849d8)?;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[A2][0] = c.g[V0][0];
-            c.g[A1][0] = c.g[S2][0];
-            c.g[RA][0] = sx(0x001849ec);
-            c.g[A3][0] = 0u64;
-            call_ptr(c, 0x00397cc0, 0x001849ec)?;
-            let t = c.g[V0][0] == 0u64;
-            c.sw((c.g[S2][0] as u32).wrapping_add(0x40), c.g[V0][0]);
-            if t {
-                break 'b_184a04;
-            } else {
-                c.cycles += 4;
-                c.g[A0][0] = c.g[V0][0];
-                c.g[A1][0] = 0u64;
-                c.g[RA][0] = sx(0x00184a04);
-                c.g[A2][0] = 0u64;
-                call_ptr(c, 0x0039c870, 0x00184a04)?;
-                break 'b_184a04;
-            }
-        }
-        c.cycles += 91;
-        c.g[RA][0] = sx(0x00184a0c);
-        call_ptr(c, 0x0014dc80, 0x00184a0c)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[RA][0] = sx(0x00184a18);
-        c.g[A1][0] = 0x1;
-        call_ptr(c, 0x0014dd58, 0x00184a18)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[A1][0] = c.lb((c.g[S2][0] as u32).wrapping_add(0x44));
-        c.g[RA][0] = sx(0x00184a28);
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x00147488, 0x00184a28)?;
-        c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0xc));
-        c.g[S0][0] = sx((c.g[V0][0] as u32) << 24);
-        c.g[S0][0] = sx(((c.g[S0][0] as u32) as i32 >> 24) as u32);
-        c.g[A0][0] = c.lh((c.g[V1][0] as u32).wrapping_add(0x10));
-        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x14));
-        let t = c.g[V0][0] as u32;
-        c.g[RA][0] = sx(0x00184a44);
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, t, 0x00184a44)?;
-        c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-        c.g[A3][0] = 0u64;
-        c.g[A1][0] = c.lb((c.g[S2][0] as u32).wrapping_add(0x44));
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x7c));
-        c.g[RA][0] = sx(0x00184a60);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0xb0));
-        call_ptr(c, 0x001a0508, 0x00184a60)?;
-        c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-        c.g[A2][0] = 0u64;
-        c.g[A1][0] = c.lb((c.g[S2][0] as u32).wrapping_add(0x44));
-        c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x7c));
-        c.g[RA][0] = sx(0x00184a78);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0xb0));
-        call_ptr(c, 0x001a0570, 0x00184a78)?;
-        c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-        c.g[A1][0] = c.g[SP][0];
-        c.g[AT][0] = 0x42a00000;
-        c.mtc1(1, 2);
-        c.g[A2][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[S1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x7c));
-        c.g[AT][0] = 0x3f800000;
-        c.mtc1(1, 1);
-        c.g[AT][0] = 0x44250000;
-        c.mtc1(1, 0);
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x10));
-        c.swc1(2, (c.g[SP][0] as u32).wrapping_add(0x18));
-        c.swc1(0, (c.g[SP][0] as u32).wrapping_add(0x4));
-        c.swc1(1, (c.g[SP][0] as u32).wrapping_add(0x1c));
-        c.sw(c.g[SP][0] as u32, 0u64);
-        c.swc1(2, (c.g[SP][0] as u32).wrapping_add(0x8));
-        c.swc1(1, (c.g[SP][0] as u32).wrapping_add(0xc));
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x10), 0u64);
-        c.g[RA][0] = sx(0x00184ac8);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x14), 0u64);
-        call_ptr(c, 0x0015e050, 0x00184ac8)?;
-        c.lwc1(0, (c.g[GP][0] as u32).wrapping_sub(0x59f4));
-        c.g[A0][0] = 0x460000;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x25c8));
-        c.swc1(0, (c.g[S1][0] as u32).wrapping_add(0x10));
-        c.g[RA][0] = sx(0x00184ae0);
-        c.g[S0][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x10));
-        call_ptr(c, 0x00317670, 0x00184ae0)?;
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x58));
-        c.g[RA][0] = sx(0x00184aec);
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x00398380, 0x00184aec)?;
-        c.g[A0][0] = 0x460000;
-        c.g[S0][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x10));
-        c.sw((c.g[S2][0] as u32).wrapping_add(0x58), c.g[V0][0]);
-        c.g[RA][0] = sx(0x00184b00);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x25b8));
-        call_ptr(c, 0x00317670, 0x00184b00)?;
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x58));
-        c.g[RA][0] = sx(0x00184b0c);
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x00398380, 0x00184b0c)?;
-        c.g[A0][0] = 0x460000;
-        c.g[S0][0] = c.lw((c.g[S2][0] as u32).wrapping_add(0x10));
-        c.sw((c.g[S2][0] as u32).wrapping_add(0x54), c.g[V0][0]);
-        c.g[RA][0] = sx(0x00184b20);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x25a8));
-        call_ptr(c, 0x00317670, 0x00184b20)?;
-        c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x58));
-        c.g[RA][0] = sx(0x00184b2c);
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x00398380, 0x00184b2c)?;
-        c.g[RA][0] = sx(0x00184b34);
-        c.sw((c.g[S2][0] as u32).wrapping_add(0x5c), c.g[V0][0]);
-        call_ptr(c, 0x0028b180, 0x00184b34)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[RA][0] = sx(0x00184b40);
-        c.g[A1][0] = 0x5;
-        call_ptr(c, 0x0028f140, 0x00184b40)?;
-        c.g[A0][0] = c.g[S2][0];
-        c.g[RA][0] = sx(0x00184b4c);
-        c.g[A1][0] = 0u64;
-        Callee {
-            addr: 0x00184668,
-            f: ee::s02::f_00184668,
-        }
-        .call(c, 0x00184b4c)?; // cFEStateUberTrick_ShowCost
-        c.g[A0][0] = c.g[S2][0];
-        c.g[RA][0] = sx(0x00184b58);
-        c.g[A1][0] = 0u64;
-        Callee {
-            addr: 0x00184780,
-            f: ee::s02::f_00184780,
-        }
-        .call(c, 0x00184b58)?; // cFEStateUberTrick_ShowBuyButtons
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x50));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x40));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x60));
-        c.pc = t;
-        return Ok(());
-    })
-}
 
 /// `void cFEStateUberTrick_Update(cFEStateUberTrick* self)` (0x184c60): the first update with an active rider
 /// record (`+0x48` clear): place the three preview camera points (rotated by the rider's quaternion, via VU0) and
@@ -548,18 +280,8 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::fakes::FAKE;
-
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-
-    pub(crate) use crate::game::be::beprepoststate::tests::w;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::be_library_2;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::slot_4 as slot;
 
     use ssx3_ee as ee;
 
@@ -573,52 +295,7 @@ pub(crate) mod tests {
         c.bus.write32(DATA + 0x6000 + 0x94, DATA + 0x7000);
     }
 
-    #[test]
-    fn fe_state_uber_trick_shutdown_matches() {
-        check(
-            ssx3_ee::s02::f_00184b70__generated,
-            fe_state_uber_trick_shutdown,
-            60,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x184b70, 0);
-                be_library_2(c);
-                if seed % 3 != 0 {
-                    world(c);
-                }
-                let this_ = DATA + 0x100;
-                // The rider index selects the preview object (0xce0 bytes each).
-                c.bus.write8(this_ + 0x44, (seed % 4) as u8);
-                c.g[A0][0] = sx(this_);
-            },
-        );
-    }
-
     // ---------------------------------------------------------- front end
-
-    #[test]
-    fn c_fe_state_uber_trick_on_activate_matches() {
-        check(
-            ee::s02::f_00184be0__generated,
-            c_fe_state_uber_trick_on_activate,
-            60,
-            &|c, seed| {
-                let _ = base(c, seed, 0x184b, 3);
-                let st = DATA;
-                let panel_a = if seed % 3 == 0 { 0 } else { DATA + 0x600 };
-                let panel_b = if seed % 4 == 0 { 0 } else { DATA + 0x700 };
-                w(c, st + 0x4c, panel_a);
-                w(c, st + 0x50, panel_b);
-                for (p, vt) in [(panel_a, DATA + 0x680), (panel_b, DATA + 0x780)] {
-                    if p != 0 {
-                        w(c, p + 8, vt);
-                        slot(c, vt, 0x38, FAKE);
-                    }
-                }
-                c.g[A0][0] = sx(st);
-                c.g[A1][0] = sx(DATA + 0x300);
-            },
-        );
-    }
 
     use crate::difftest::fakes;
     use crate::difftest::Rng;
@@ -626,7 +303,6 @@ pub(crate) mod tests {
     use crate::game::main::loadscreens::tests::oc736_fake_call;
 
     use crate::game::main::loadscreens::tests::oc736_force;
-    use crate::game::main::loadscreens::tests::oc736_force_zero;
 
     use std::sync::atomic::AtomicUsize;
 
@@ -648,16 +324,6 @@ pub(crate) mod tests {
     pub(crate) const OC829_PLAYER: u32 = DATA + 0x24_0000;
 
     pub(crate) const OC829_ENG: u32 = DATA + 0x25_0000;
-
-    pub(crate) const OC829_IFACE: u32 = DATA + 0x26_0000;
-
-    pub(crate) const OC829_IFVT: u32 = DATA + 0x27_0000;
-
-    pub(crate) const OC829_WIDGET: u32 = DATA + 0x28_0000;
-
-    pub(crate) const OC829_WVT: u32 = DATA + 0x29_0000;
-
-    pub(crate) const OC829_SCREEN: u32 = DATA + 0x2e_8000;
 
     macro_rules! oc829_fakes {
         ($install:ident; $(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
@@ -741,56 +407,6 @@ pub(crate) mod tests {
         c.bus.write32(GAME_GP.wrapping_sub(0x848), OC829_WORLD);
         c.bus.write32(OC829_WORLD + 0x7c, OC829_RM);
         r
-    }
-
-    /// A widget whose virtual `setVisible` slot (`+0x48` delta, `+0x4c` function) is a fake call.
-    pub(crate) fn oc829_widget(c: &mut Cpu, seed: u32) {
-        c.bus.write32(OC829_WIDGET + 8, OC829_WVT);
-        c.bus.write16(OC829_WVT + 0x48, 0x10 * (seed % 3) as u16);
-        c.bus.write32(OC829_WVT + 0x4c, FAKE);
-    }
-
-    /// The back-end interface the fakes of `0x14dd58` return: vtable at `+0xc`
-    /// whose slots `+0x8/+0xc` and `+0x10/+0x14` are fake calls.
-    pub(crate) fn oc829_iface(c: &mut Cpu, seed: u32) {
-        oc736_force(c, 0x0014_dd58, OC829_IFACE);
-        c.bus.write32(OC829_IFACE + 0xc, OC829_IFVT);
-        for off in [0x8u32, 0x10] {
-            c.bus.write16(OC829_IFVT + off, 0x10 * (seed % 3) as u16);
-            c.bus.write32(OC829_IFVT + off + 4, FAKE + 0x10);
-        }
-    }
-
-    /// `Init(self)`: the `btnmap` screen (missing or present), the rider's
-    /// character, the camera set-up, the three texture lookups and the real
-    /// `ShowCost`/`ShowBuyButtons` hiding their widgets.
-    #[test]
-    fn cfe_state_uber_trick_init_matches() {
-        oc829_install_fakes();
-        check(
-            ee::s02::f_001849b0__generated,
-            cfe_state_uber_trick_init,
-            60,
-            &|c, seed| {
-                let _ = oc829_fixture(c, seed, 0x0018_49b0, 30);
-                oc829_widget(c, seed);
-                oc829_iface(c, seed);
-                if seed % 3 == 0 {
-                    oc736_force_zero(c, 0x0039_7cc0);
-                } else {
-                    oc736_force(c, 0x0039_7cc0, OC829_SCREEN);
-                }
-                if seed % 2 == 0 {
-                    oc736_force_zero(c, 0x0039_d860);
-                } else {
-                    oc736_force(c, 0x0039_d860, OC829_WIDGET);
-                }
-                c.bus.write32(OC829_SELF + 0x10, OC829_ENG);
-                c.bus.write8(OC829_SELF + 0x44, (seed % 4) as u8);
-                c.g[A0][0] = sx(OC829_SELF);
-                c.pc = 0x0018_49b0;
-            },
-        );
     }
 
     /// `Update(self)`: the first update (`+0x48` clear) with a rider record

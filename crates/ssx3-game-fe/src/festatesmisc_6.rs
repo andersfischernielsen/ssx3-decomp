@@ -1896,7 +1896,116 @@ value_adapter!(pause_freeride_init_a, pause_freeride_init, this = 0);
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x001c_ed90,
+        trophy_query_reward_a,
+        "cFEStateTrophyRoom_QueryEventReward",
+    ),
+    (0x001d_4368, trophy_init_a, "cFEStateTrophyRoom_Init"),
+    (
+        0x001d_43d0,
+        trophy_on_activate_a,
+        "cFEStateTrophyRoom_OnActivate",
+    ),
+    (0x001d_4760, trophy_update_a, "cFEStateTrophyRoom_Update"),
+    (
+        0x001d_47a0,
+        trophy_show_image_a,
+        "cFEStateTrophyRoom_ShowTrophyImage",
+    ),
+    (
+        0x001d_4890,
+        trophy_show_info_a,
+        "cFEStateTrophyRoom_ShowTrophyInfo",
+    ),
+    (
+        0x001d_4a20,
+        trophy_load_textures_a,
+        "cFEStateTrophyRoom_LoadTrophyTextures",
+    ),
+    (0x001d_5330, memcard_ctor_2_a, "MemCardStateBase_ctor_2"),
+    (0x001d_53b0, memcard_ctor_a, "MemCardStateBase_ctor"),
+    (0x001d_5428, memcard_dtor_a, "MemCardStateBase_dtor"),
+    (0x001d_58b8, memcard_shutdown_a, "MemCardStateBase_Shutdown"),
+    (
+        0x001f_7800,
+        bc_fail_on_widget_action_a,
+        "OVScreenBCFail_OnWidgetAction",
+    ),
+    (
+        0x001f_8168,
+        pause_freeride_init_a,
+        "OVScreenPauseFreeride_Init",
+    ),
+    (
+        0x001f_85c0,
+        pause_freeride_on_activate_a,
+        "OVScreenPauseFreeride_OnActivate",
+    ),
+    (
+        0x001f_8728,
+        pause_freeride_update_a,
+        "OVScreenPauseFreeride_Update",
+    ),
+    (
+        0x001f_88e8,
+        pause_freeride_shutdown_a,
+        "OVScreenPauseFreeride_Shutdown",
+    ),
+    (0x0020_a430, overlay_shutdown_a, "cOVStateOverlay_Shutdown"),
+    (
+        0x0020_a6a8,
+        overlay_on_widget_action_a,
+        "cOVStateOverlay_OnWidgetAction",
+    ),
+    (
+        0x0020_a6f0,
+        overlay_play_object_anim_a,
+        "cOVStateOverlay_PlayObjectAnim",
+    ),
+    (
+        0x0020_a8b0,
+        game_ui_results_screen_id_a,
+        "GameUI_GetResultsScreenId",
+    ),
+    (
+        0x0020_a8f8,
+        game_ui_open_screen_for_state_a,
+        "GameUI_OpenScreenForState",
+    ),
+    (
+        0x0020_ca10,
+        game_ui_open_pause_menu_a,
+        "GameUI_OpenPauseMenu",
+    ),
+    (
+        0x0020_cb58,
+        game_ui_is_replay_menu_open_a,
+        "GameUI_IsReplayMenuOpen",
+    ),
+    (
+        0x0020_cba0,
+        game_ui_is_pause_menu_open_a,
+        "GameUI_IsPauseMenuOpen",
+    ),
+    (
+        0x0020_cbe8,
+        game_ui_can_open_pause_menu_a,
+        "GameUI_CanOpenPauseMenu",
+    ),
+    (
+        0x0020_cc60,
+        game_ui_open_finish_screen_a,
+        "GameUI_OpenFinishScreen",
+    ),
+    (
+        0x0020_ccf8,
+        game_ui_handle_menu_result_a,
+        "GameUI_HandleMenuResult",
+    ),
+    (0x0020_cfd0, game_ui_update_a, "GameUI_Update"),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]

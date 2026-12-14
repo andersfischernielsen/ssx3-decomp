@@ -1143,7 +1143,9 @@ pub fn bragging_rights_on_widget_action(
             if online != 0 {
                 return Ok(online);
             }
-            call(c, NETFE_ON_WIDGET_ACTION, &[this, widget])
+            // The old body leaves its own incoming `a2` (the action word) live for the net state's
+            // handler, which tests it against 7 (the whole register).
+            call(c, NETFE_ON_WIDGET_ACTION, &[this, widget, action])
         }
         8 => action_row_cue(c, this, widget),
         _ => Ok(TABLE),
@@ -2354,7 +2356,252 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0018_6b50, mem_card_init_a, "cFEStateMemCard_Init"),
+    (0x0018_6bf0, mem_card_update_a, "cFEStateMemCard_Update"),
+    (
+        0x0018_6f40,
+        mem_card_is_scan_done_with_card_a,
+        "cFEStateMemCard_IsScanDoneWithCard",
+    ),
+    (
+        0x0018_6f90,
+        mem_card_check_free_space_a,
+        "cFEStateMemCard_CheckFreeSpace",
+    ),
+    (
+        0x0018_7148,
+        mem_card_close_and_set_state6_a,
+        "cFEStateMemCard_CloseAndSetState6",
+    ),
+    (
+        0x0018_7180,
+        mem_card_update_card_scan_a,
+        "cFEStateMemCard_UpdateCardScan",
+    ),
+    (
+        0x0018_71a8,
+        mem_card_restart_scan_a,
+        "cFEStateMemCard_RestartScan",
+    ),
+    (
+        0x0018_7230,
+        mem_card_reset_scan_a,
+        "cFEStateMemCard_ResetScan",
+    ),
+    (
+        0x0018_7270,
+        mem_card_on_scan_done_a,
+        "cFEStateMemCard_OnScanDone",
+    ),
+    (0x0018_7318, mem_card_finish_a, "cFEStateMemCard_Finish"),
+    (0x0018_74e8, mem_card_update_done_a, "cFEStateMemCard_v33"),
+    (
+        0x0018_7580,
+        mem_card_on_child_event_a,
+        "cFEStateMemCard_OnChildEvent",
+    ),
+    (
+        0x0018_7920,
+        mem_card_start_system_load_a,
+        "cFEStateMemCard_StartSystemLoad",
+    ),
+    (
+        0x0018_7a38,
+        mem_card_scan_step_a,
+        "cFEStateMemCard_ScanStep",
+    ),
+    (
+        0x0018_7c10,
+        mem_card_handle_input_a,
+        "cFEStateMemCard_HandleInput",
+    ),
+    (
+        0x0018_7c18,
+        autosave_popup_ctor_a,
+        "FEScreenAutosavePopup_ctor",
+    ),
+    (
+        0x0019_27b0,
+        bragging_rights_update_row_colors_a,
+        "cFEStateBraggingRights_UpdateRowColors",
+    ),
+    (
+        0x0019_3338,
+        bragging_rights_update_a,
+        "cFEStateBraggingRights_Update",
+    ),
+    (
+        0x0019_3568,
+        bragging_rights_on_activate_a,
+        "cFEStateBraggingRights_OnActivate",
+    ),
+    (
+        0x0019_3650,
+        bragging_rights_on_widget_created_a,
+        "cFEStateBraggingRights_OnWidgetCreated",
+    ),
+    (
+        0x0019_38f8,
+        bragging_rights_on_widget_action_a,
+        "cFEStateBraggingRights_OnWidgetAction",
+    ),
+    (
+        0x0019_3cf8,
+        bragging_rights_on_widget_notify_a,
+        "cFEStateBraggingRights_OnWidgetNotify",
+    ),
+    (
+        0x0019_4138,
+        bragging_rights_v24_a,
+        "cFEStateBraggingRights_v24",
+    ),
+    (
+        0x0019_4168,
+        bragging_rights_on_child_event_a,
+        "cFEStateBraggingRights_OnChildEvent",
+    ),
+    (
+        0x0019_4440,
+        bragging_rights_on_child_event_quit_a,
+        "cFEStateBraggingRights_OnChildEventQuit",
+    ),
+    (
+        0x001c_cf00,
+        keyboard_popup_set_static_text_a,
+        "cKeyboardPopup_SetStaticText",
+    ),
+    (
+        0x001c_e468,
+        keyboard_popup_set_function_keys_enabled_a,
+        "cKeyboardPopup_SetFunctionKeysEnabled",
+    ),
+    (0x001d_3780, peak_room_ctor_a, "cFEStatePeakRoom_ctor"),
+    (0x001d_3890, peak_room_init_a, "cFEStatePeakRoom_Init"),
+    (
+        0x001d_38f8,
+        peak_room_on_widget_created_a,
+        "cFEStatePeakRoom_OnWidgetCreated",
+    ),
+    (
+        0x001d_3c60,
+        peak_room_on_activate_a,
+        "cFEStatePeakRoom_OnActivate",
+    ),
+    (
+        0x001d_3c80,
+        peak_room_on_widget_action_a,
+        "cFEStatePeakRoom_OnWidgetAction",
+    ),
+    (
+        0x001d_3e08,
+        peak_room_on_widget_notify_a,
+        "cFEStatePeakRoom_OnWidgetNotify",
+    ),
+    (
+        0x001d_3ec8,
+        peak_room_update_help_text_a,
+        "cFEStatePeakRoom_UpdateHelpText",
+    ),
+    (
+        0x001d_3f80,
+        peak_room_refresh_goal_list_a,
+        "cFEStatePeakRoom_RefreshGoalList",
+    ),
+    (
+        0x001d_9db8,
+        net_help_popup_init_a,
+        "cFEStateNetHelpPopup_Init",
+    ),
+    (
+        0x001d_9e20,
+        net_help_popup_v24_a,
+        "cFEStateNetHelpPopup_v24",
+    ),
+    (
+        0x001d_9e68,
+        net_help_popup_update_a,
+        "cFEStateNetHelpPopup_Update",
+    ),
+    (
+        0x001d_9f30,
+        net_help_popup_handle_input_a,
+        "cFEStateNetHelpPopup_HandleInput",
+    ),
+    (
+        0x001d_9f38,
+        net_help_popup_on_widget_created_a,
+        "cFEStateNetHelpPopup_OnWidgetCreated",
+    ),
+    (
+        0x001d_a110,
+        net_help_popup_build_body_text_a,
+        "cFEStateNetHelpPopup_BuildBodyText",
+    ),
+    (
+        0x001d_a238,
+        net_help_popup_transition_in_a,
+        "cFEStateNetHelpPopup_TransitionIn",
+    ),
+    (
+        0x001d_a478,
+        net_help_popup_on_widget_action_a,
+        "cFEStateNetHelpPopup_OnWidgetAction",
+    ),
+    (
+        0x001d_a4a8,
+        net_help_popup_clear_fields_a,
+        "cFEStateNetHelpPopup_ClearFields",
+    ),
+    (
+        0x001d_a510,
+        net_help_popup_set_button_help_a,
+        "cFEStateNetHelpPopup_SetButtonHelp",
+    ),
+    (
+        0x001d_a528,
+        net_help_popup_set_num_buttons_a,
+        "cFEStateNetHelpPopup_SetNumButtons",
+    ),
+    (
+        0x001d_a530,
+        net_help_popup_set_body_text_a,
+        "cFEStateNetHelpPopup_SetBodyText",
+    ),
+    (
+        0x001d_e940,
+        mem_card_on_widget_action_a,
+        "cFEStateMemCard_OnWidgetAction",
+    ),
+    (0x001d_e948, mem_card_v37_a, "cFEStateMemCard_v37"),
+    (0x001d_e950, mem_card_ctor_2_a, "cFEStateMemCard_ctor_2"),
+    (0x0020_a1a8, fe_format_min_sec_a, "FE_FormatMinSec"),
+    (
+        0x0020_d110,
+        ov_pda_template_open_a,
+        "OVScreenPDATemplate_Open",
+    ),
+    (
+        0x0020_d190,
+        ov_pda_template_close_a,
+        "OVScreenPDATemplate_Close",
+    ),
+    (
+        0x0021_ca88,
+        ov_pda_template_dtor_a,
+        "OVScreenPDATemplate_dtor",
+    ),
+    (
+        0x0021_caa8,
+        ov_pda_template_ctor_a,
+        "OVScreenPDATemplate_ctor",
+    ),
+    (
+        0x0028_9bb8,
+        audio_system_resume_game_audio_a,
+        "SSXAudioSystem_ResumeGameAudio",
+    ),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]

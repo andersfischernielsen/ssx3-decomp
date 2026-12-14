@@ -39,7 +39,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-
     // Cross-shard direct calls the generator emitted as `call_indirect`.
     #[cfg(test)]
 
@@ -114,14 +113,10 @@ pub(crate) mod callee {
         f: ee::s07::cUsbKeyboard_Update,
     };
 
-
-
     pub const START_CARD_SCAN: Callee = Callee {
         addr: 0x001b_5268,
         f: ee::s03::cFEStateNetConfig_StartCardScan,
     };
-
-
 
     pub const LOBBY_MAN_SEND_REQUEST: Callee = Callee {
         addr: 0x0025_b608,
@@ -198,7 +193,6 @@ pub(crate) mod callee {
         f: ee::s13::MPEG2_marker_bit,
     };
 
-
     pub const BE_GET_RIDER_PROFILE_2: Callee = Callee {
         addr: 0x0014_a0e0,
         f: ee::s01::BE_GetRiderProfile,
@@ -222,11 +216,6 @@ pub(crate) mod callee {
     pub const SYNC_PROCESS_DTOR: Callee = Callee {
         addr: 0x0035_4920,
         f: ee::s11::SyncProcess_dtor,
-    };
-
-    pub const GAME_UI_OPEN_SCREEN: Callee = Callee {
-        addr: 0x0020_ab50,
-        f: ee::s05::GameUI_OpenScreen,
     };
 
     pub const WORLD_CACHE_RESET: Callee = Callee {
@@ -923,7 +912,6 @@ pub(crate) fn smoothing_60(c: &mut Cpu, a: FpuF32) -> FpuF32 {
 
 // ---------------------------------------------------------------------------
 // Addresses.
-
 
 // ---------------------------------------------------------------------------
 // Player / FE input queries.
@@ -1702,8 +1690,6 @@ pub(crate) mod tests {
             c.bus.write32(a + 4 * i, 0);
         }
     }
-
-
 
     // ------------------------------------------------ Player_GetControlInput
 

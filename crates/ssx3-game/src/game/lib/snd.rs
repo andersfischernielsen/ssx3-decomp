@@ -371,8 +371,6 @@ pub(crate) mod tests {
 
     driven!(oc325_gen_free_slot, ee::s14::f_003d7c38__generated);
 
-    use std::ptr::addr_of_mut;
-
     /// A fake SND lock/unlock hook and stream-table state: a random nesting
     /// depth; `streams_ready` installs one stream whose request list holds one
     /// node matching handle 0.
@@ -1196,8 +1194,6 @@ pub(crate) mod tests {
 
     driven!(oc696_gen_mix_scaled, ee::s14::f_003cbb78__generated);
 
-    use crate::difftest::DATA as DATA_m2;
-
     use crate::difftest::DATA as DATA_m5;
     use crate::difftest::DATA as DATA_m6;
 
@@ -1306,210 +1302,11 @@ pub(crate) mod tests {
 
     pub(crate) const OC794_THIS: u32 = DATA_m6 + 0x1_0000;
 
-
     pub(crate) use crate::game::ui::uivector::tests::SEEDS_7 as SEEDS;
-
-    /// Gate word: the fakes below answer only while this magic is in the
-    /// machine's RAM (the suite runs tests in parallel), else they run the
-    /// body their slot held.
-    pub(crate) const OC1130_CTRL: u32 = DATA_m2 + 0x2e_0000;
-
-    pub(crate) const OC1130_MAGIC: u32 = 0x1130_c001;
-
-    /// Forced results, one word per fake (`result + 3`; 0 = the fake's own
-    /// pointer result).
-    pub(crate) const OC1130_MAIL: u32 = DATA_m2 + 0x2f_0000;
-
-    /// The fake callee: logs the call like `fakes::fake_call`, then returns the
-    /// forced result unless it unwound.
-    pub(crate) fn oc1130_fake_body(c: &mut Cpu, addr: u32, idx: u32) {
-        let ra = c.g[RA][0] as u32;
-        let mail = c.bus.read32(OC1130_MAIL + 4 * idx);
-        fakes::fake(c, addr, ra);
-        if c.pc != ra {
-            return;
-        }
-        if mail != 0 {
-            c.g[V0][0] = sx(mail.wrapping_sub(3));
-        }
-    }
-
-    macro_rules! oc1130_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr, $idx:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC1130_CTRL) != OC1130_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc1130_fake_body(c, $addr, $idx);
-                }
-            )*
-            pub(crate) fn oc1130_install() {
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc1130_fakes!(
-        (
-            oc1130_fake_load_char,
-            OC1130_PREV_LOAD_CHAR,
-            ee::s03::OVERRIDE_0019E960,
-            ee::s03::f_0019e960__generated,
-            0x0019_e960,
-            0
-        ),
-        (
-            oc1130_fake_poll_models,
-            OC1130_PREV_POLL_MODELS,
-            ee::s03::OVERRIDE_001A0100,
-            ee::s03::f_001a0100__generated,
-            0x001a_0100,
-            1
-        ),
-        (
-            oc1130_fake_poll_textures,
-            OC1130_PREV_POLL_TEXTURES,
-            ee::s03::OVERRIDE_0019FD58,
-            ee::s03::f_0019fd58__generated,
-            0x0019_fd58,
-            2
-        ),
-        (
-            oc1130_fake_setup_model,
-            OC1130_PREV_SETUP_MODEL,
-            ee::s03::OVERRIDE_0019ED80,
-            ee::s03::f_0019ed80__generated,
-            0x0019_ed80,
-            3
-        ),
-        (
-            oc1130_fake_bolt_materials,
-            OC1130_PREV_BOLT_MATERIALS,
-            ee::s03::OVERRIDE_0019F780,
-            ee::s03::f_0019f780__generated,
-            0x0019_f780,
-            4
-        ),
-        (
-            oc1130_fake_apply_transform,
-            OC1130_PREV_APPLY_TRANSFORM,
-            ee::s03::OVERRIDE_0019F2D0,
-            ee::s03::f_0019f2d0__generated,
-            0x0019_f2d0,
-            5
-        ),
-        (
-            oc1130_fake_anim_update,
-            OC1130_PREV_ANIM_UPDATE,
-            ee::s10::OVERRIDE_003123C0,
-            ee::s10::f_003123c0__generated,
-            0x0031_23c0,
-            6
-        ),
-        (
-            oc1130_fake_anim_events,
-            OC1130_PREV_ANIM_EVENTS,
-            ee::s10::OVERRIDE_00312490,
-            ee::s10::f_00312490__generated,
-            0x0031_2490,
-            7
-        ),
-        (
-            oc1130_fake_emitter_update,
-            OC1130_PREV_EMITTER_UPDATE,
-            ee::s09::OVERRIDE_002F1A08,
-            ee::s09::f_002f1a08__generated,
-            0x002f_1a08,
-            8
-        ),
-        (
-            oc1130_fake_bolt_update,
-            OC1130_PREV_BOLT_UPDATE,
-            ee::s09::OVERRIDE_002ECF78,
-            ee::s09::f_002ecf78__generated,
-            0x002e_cf78,
-            9
-        ),
-        (
-            oc1130_fake_sif_set_dma,
-            OC1130_PREV_SIF_SET_DMA,
-            ee::s13::OVERRIDE_003C43C0,
-            ee::s13::f_003c43c0__generated,
-            0x003c_43c0,
-            10
-        ),
-        (
-            oc1130_fake_sif_send_cmd,
-            OC1130_PREV_SIF_SEND_CMD,
-            ee::s15::OVERRIDE_004261B0,
-            ee::s15::f_004261b0__generated,
-            0x0042_61b0,
-            11
-        ),
-        (
-            oc1130_fake_isif_send_cmd,
-            OC1130_PREV_ISIF_SEND_CMD,
-            ee::s15::OVERRIDE_004261F0,
-            ee::s15::f_004261f0__generated,
-            0x0042_61f0,
-            12
-        ),
-    );
-
-
-
-
-
-
-
-
-
-
-
 
     crate::difftest::events::driven!(oc1132_gen_set_lowpass, ee::s13::f_003b8978__generated);
 
-    pub(crate) use crate::game::fe::splashmanager::tests::OC1142_CTRL;
-    pub(crate) use crate::game::fe::splashmanager::tests::OC1142_MAGIC;
-
     // ---- gated callee fakes (own gate word and mailboxes in machine RAM) --
-
-    /// Gated fakes of the direct callees: with the gate on they log the
-    /// call like `fakes::fake_call`, else they run the generated body.
-    macro_rules! oc1142_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC1142_CTRL) != OC1142_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    fakes::fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc1142_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc1142_fakes! {
-        (oc1142_fake_init_drop, OC1142_PREV_INIT_DROP, ee::s09::OVERRIDE_002F2598, ee::s09::f_002f2598__generated, 0x002f_2598),
-        (oc1142_fake_init_crystal, OC1142_PREV_INIT_CRYSTAL, ee::s09::OVERRIDE_002F2D70, ee::s09::f_002f2d70__generated, 0x002f_2d70),
-        (oc1142_fake_set_fx, OC1142_PREV_SET_FX, ee::s13::OVERRIDE_003B82B8, ee::s13::f_003b82b8__generated, 0x003b_82b8),
-        (oc1142_fake_free_pan, OC1142_PREV_FREE_PAN, ee::s13::OVERRIDE_003BC530, ee::s13::f_003bc530__generated, 0x003b_c530),
-        (oc1142_fake_stop_all, OC1142_PREV_STOP_ALL, ee::s13::OVERRIDE_003B8A38, ee::s13::f_003b8a38__generated, 0x003b_8a38),
-        (oc1142_fake_iop_shutdown, OC1142_PREV_IOP_SHUTDOWN, ee::s13::OVERRIDE_003C2268, ee::s13::f_003c2268__generated, 0x003c_2268),
-        (oc1142_fake_lock, OC1142_PREV_LOCK, ee::s13::OVERRIDE_003B58A0, ee::s13::f_003b58a0__generated, 0x003b_58a0),
-        (oc1142_fake_mem_free, OC1142_PREV_MEM_FREE, ee::s13::OVERRIDE_003B5E98, ee::s13::f_003b5e98__generated, 0x003b_5e98),
-        (oc1142_fake_unlock, OC1142_PREV_UNLOCK, ee::s13::OVERRIDE_003B58D8, ee::s13::f_003b58d8__generated, 0x003b_58d8),
-        (oc1142_fake_mutex_delete, OC1142_PREV_MUTEX_DELETE, ee::s13::OVERRIDE_003C3358, ee::s13::f_003c3358__generated, 0x003c_3358),
-        (oc1142_fake_free_percent, OC1142_PREV_FREE_PERCENT, ee::s13::OVERRIDE_003C6240, ee::s13::f_003c6240__generated, 0x003c_6240),
-        (oc1142_fake_latency_zero, OC1142_PREV_LATENCY_ZERO, ee::s13::OVERRIDE_003C51E0, ee::s13::f_003c51e0__generated, 0x003c_51e0),
-    }
 
     /// An edge-case 64-bit register value (0, 1, -1, small, random).
     #[allow(dead_code)]

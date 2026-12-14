@@ -15,19 +15,12 @@ use crate::events::event_due;
 pub(crate) use crate::game::be::beintnetwork::ldl;
 pub(crate) use crate::game::be::beintnetwork::sdl;
 
-
-
-
-
 pub(crate) use crate::game::fe::fepopup::lb;
 pub(crate) use crate::game::fe::fepopup::ld;
 pub(crate) use crate::game::fe::fepopup::lq;
 pub(crate) use crate::game::fe::fepopup::lw_9 as lw;
 pub(crate) use crate::game::fe::fepopup::sq;
 pub(crate) use crate::game::fe::fepopup::sw_4 as sw_3;
-
-
-
 
 pub(crate) use crate::game::render::particle::add32;
 pub(crate) use crate::game::render::particle::at;
@@ -43,7 +36,6 @@ pub(crate) use crate::game::render::particle::setf;
 pub(crate) use crate::game::render::particle::shl32;
 pub(crate) use crate::game::render::particle::sra32;
 pub(crate) use crate::game::ui::uiengine::oc391_at;
-
 
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -113,13 +105,10 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-
-
     pub(crate) use crate::game::fe::fepopup::callee::C001E91A8;
     pub(crate) use crate::game::fe::fepopup::callee::C001E91F8;
     pub(crate) use crate::game::fe::fepopup::callee::C001E9290;
     pub(crate) use crate::game::fe::fepopup::callee::C001F10F8;
-
 
     pub(crate) use crate::game::render::particle::callee::FONT_DRAW_TEXT;
 
@@ -13488,19 +13477,12 @@ pub fn c_ov_state_hud1p_update(c: &mut Cpu) {
 
 pub(crate) mod renderer {
 
-
     pub const STATE: u32 = 0xe84;
 
     pub const VTABLE: u32 = 0x10d8;
-
 }
 
-pub(crate) mod load_indicator {
-
-
-
-
-}
+pub(crate) mod load_indicator {}
 
 // ---------------------------------------------------------------------------
 // Shared register-level helpers.
@@ -14566,7 +14548,6 @@ pub fn hud_draw_panel_segment(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // 0x1f3188 LoadIndicator_Update
-
 
 /// The HUD element table (0x24 bytes per element) the rider indicator
 /// uses: element `n` (the rider's indicator style) for the arrow, 6 for
@@ -20795,23 +20776,6 @@ pub fn c_ov_state_hud1p_draw_race_time(c: &mut Cpu) {
     })
 }
 
-/// The one-call destructors of the menu states: `this->vtable = vtable` (the word
-/// at +8), then `UIState_dtor(this)` (0x39e390) returning to `ret_to`. Frame of
-/// 0x10 holding `ra`, as gcc emits for a base-class destructor.
-pub(crate) fn oc1002_vtable_dtor(c: &mut Cpu, vtable: u32, ret_to: u32) -> Flow {
-    c.cycles += 10;
-    let frame = Frame::open(c, 0x10);
-    c.g[V0][0] = 0x0047_0000;
-    frame.save_ra(c, 0);
-    c.g[V1][0] = c.g[A0][0];
-    c.g[V0][0] = sx(vtable);
-    c.sw((c.g[V1][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-    call_ptr(c, 0x0039_e390, ret_to)?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
-
 /// `cOVStateHUD1P_DrawCollectedCount(self, obj, rider, x, animFrame)`
 /// (0x21f9b0): when the current section is active, draw the "collected / total"
 /// HUD element: the icon bitmap, pulsing (sin-table scale) while `animFrame`
@@ -21375,8 +21339,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-
-
     use crate::difftest::compare;
 
     use crate::difftest::fakes::machine;
@@ -21394,16 +21356,6 @@ pub(crate) mod tests {
 
     use crate::difftest::SP as TEST_SP;
 
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::fepopup::tests::base_14 as base_3;
     pub(crate) use crate::game::fe::fepopup::tests::check_all_3 as check_all;
 
@@ -21412,8 +21364,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::render::particle::tests::put_vec3;
     pub(crate) use crate::game::render::particle::tests::uf;
     pub(crate) use crate::game::render::particle::tests::SEEDS;
-
-
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
@@ -21485,8 +21435,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
 
     // ----------------------------------------------------------------- HUD
 
@@ -22044,14 +21992,6 @@ pub(crate) mod tests {
     pub(crate) const GET_WORD: u32 = 0x0027_43c0;
 
     // ---------------------------------------------------- LoadIndicator_Draw
-
-
-
-
-
-
-
-
 
     use ssx3_ee_rt::Cpu;
 
@@ -23096,7 +23036,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::sound::asyncsys::tests::oc738_install_fakes;
     pub(crate) use crate::game::sound::asyncsys::tests::oc738_machine;
 
-
     pub(crate) const OC737_FX_HTXT: u32 = DATA + 0x40_0000;
 
     pub(crate) const OC737_FX_HFONT: u32 = DATA + 0x41_0000;
@@ -23624,18 +23563,9 @@ pub(crate) mod tests {
         c.bus.write32(oc754_mail(addr), 1);
     }
 
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::fepopupmisc::tests::oc962_lerp_fixture;
 
     pub(crate) use crate::game::fe::fepopupmisc::tests::oc962_wrapped_fixture;
-
-
 
     /// `HUD_DrawTextLerpW`: blend of two element layouts (position, scale,
     /// colour) with all the optional pointer and selector variants.
@@ -23660,12 +23590,6 @@ pub(crate) mod tests {
             &|c, seed| oc962_wrapped_fixture(c, seed, 10),
         );
     }
-
-
-
-
-
-
 
     /// `cOVStateHUD1P_DrawRaceTime`: element 0x42 (flag 0: sprite plus time
     /// text) or 0x1b (flag 1: sprite only); the texture present or missing;
@@ -23804,52 +23728,6 @@ pub(crate) mod tests {
                 c.g[T0][0] = small as u64;
             },
         );
-    }
-
-    /// Gate word of this module's callee fakes (its own machine RAM only).
-    pub(crate) const OC1002_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC1002_MAGIC: u32 = 0x1002_6a7e;
-
-    /// The screen object the constructors and destructors write into.
-    pub(crate) const OC1002_OBJ: u32 = DATA + 0x20_1000;
-
-    pub(crate) static OC1002_PREV_UI_CTOR: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1002_PREV_UI_DTOR: AtomicUsize = AtomicUsize::new(0);
-
-    /// `UIState_ctor` (0x39e2a0) while the gate is armed: logs and returns.
-    pub(crate) fn oc1002_fake_ui_ctor(c: &mut Cpu) {
-        if c.bus.read32(OC1002_CTRL) != OC1002_MAGIC {
-            return fakes::fall_back(c, &OC1002_PREV_UI_CTOR, ee::s13::f_0039e2a0__generated);
-        }
-        fakes::fake_call(c, 0x0039_e2a0);
-    }
-
-    /// `UIState_dtor` (0x39e390) while the gate is armed: logs and returns.
-    pub(crate) fn oc1002_fake_ui_dtor(c: &mut Cpu) {
-        if c.bus.read32(OC1002_CTRL) != OC1002_MAGIC {
-            return fakes::fall_back(c, &OC1002_PREV_UI_DTOR, ee::s13::f_0039e390__generated);
-        }
-        fakes::fake_call(c, 0x0039_e390);
-    }
-
-    pub(crate) fn oc1002_install_fakes() {
-        use std::ptr::addr_of_mut;
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039E2A0),
-            oc1002_fake_ui_ctor,
-            &OC1002_PREV_UI_CTOR,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039E390),
-            oc1002_fake_ui_dtor,
-            &OC1002_PREV_UI_DTOR,
-        );
-    }
-
-    pub(crate) fn oc1002_arm(c: &mut Cpu) {
-        c.bus.write32(OC1002_CTRL, OC1002_MAGIC);
     }
 
     use std::collections::BTreeSet;

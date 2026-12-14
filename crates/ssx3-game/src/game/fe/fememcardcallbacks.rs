@@ -1,47 +1,11 @@
 //! `src/fe/fememcardcallbacks.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-
-
-
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
 
 use crate::call::Frame;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 use crate::guest::Addr;
 
@@ -65,20 +29,6 @@ pub(crate) mod callee {
 
     use super::ee;
     use super::Callee;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// `SSXAudioSystem_GetInstance` (0x28b180).
     pub const SSXAUDIOSYSTEM_GET_INSTANCE: Callee = Callee {
@@ -159,11 +109,7 @@ pub(crate) mod callee {
     };
 }
 
-pub(crate) mod addr {
-
-
-}
-
+pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Memory-card and front-end overlay states.
@@ -191,86 +137,20 @@ pub(crate) mod addr {
 // `StrHash` of a text id, and shows them through the state's virtual methods:
 // the message popup (a `cFEPopupConfirm`) and its option texts.
 
-
-
-
-
-
-
 /// Set while a save or load was started from the in-game pause menu: the
 /// reply closes the screen instead of showing a message.
 #[cfg(test)]
 pub(crate) const MEMCARD_FE_SAVE_FROM_PAUSE: u32 = 0x208;
 
-
-
-
-
-
-
-
-
-
-
 #[cfg(test)]
 pub(crate) const MEMCARD_MC_SLOT: u32 = 0xf8;
-
 
 /// Card vtable slot `0x70`: the display name of a save slot (UTF-16).
 pub(crate) const MEMCARD_CARD_VT_SLOT_NAME: u32 = 0x70;
 
-
-
-
-
-
-
-
-
 // Text ids (the format strings take the card's or the slot's name).
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // Message ids the callbacks store at [`MEMCARD_FE_MESSAGE`].
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// Card vtable slots: the number of saves on the card, and the space (in KB)
 /// a new save needs.
@@ -279,58 +159,11 @@ pub(crate) const MEMCARD_CARD_VT_SAVE_COUNT: u32 = 0x68;
 
 pub(crate) const MEMCARD_CARD_VT_SAVE_SIZE: u32 = 0xb8;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // cFEPopupConfirm: the option list at `+0xbc` (its count there, the first
 // option's flag at `+0xbc + 0`, the selected option at `+0xbc + 0x98`), the
 // option count at `+0xbf8`, the message text at `+0x360` and the three
 // options' texts at `+0x9a0`, `+0xa68` and `+0xb30`; `+0x40` is its live UI
 // object (a rebuild is due when set).
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // The steps the callbacks are made of. None charges cycles: the callers charge
@@ -341,43 +174,13 @@ pub(crate) const MEMCARD_CARD_VT_SAVE_SIZE: u32 = 0xb8;
 // ---------------------------------------------------------------------------
 // Replies to finished card operations.
 
-
-
 /// Set while the message popup is open; cleared after a reply (and by the
 /// dismiss path when the message is the status message).
 #[cfg(test)]
 pub(crate) const MEMCARD_FE_POPUP_OPEN: u32 = 0x210;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // MemCardStateBase_Update
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 
@@ -522,19 +325,11 @@ pub fn mem_card_ui_apply_sound_mode(c: &mut Cpu) {
     })
 }
 
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
-
     use crate::difftest::DATA;
-
-
-
-
 
     // ------------------------------------------------------------ front end II
 
@@ -543,42 +338,7 @@ pub(crate) mod tests {
     use crate::difftest::fill;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::str_hash;
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::movie::movieplayer::tests::run_2 as movie_setup_call;
-
-
-
-
 
     use ssx3_ee as ee;
 
@@ -606,68 +366,11 @@ pub(crate) mod tests {
         ) as u32
     }
 
-    /// A screen at_m2 `screen` whose object list holds `node` for the string at_m2
-    /// `name` (the zeroed game string). `+0x38` points at_m2 the object count and
-    /// `+0x3c` at_m2 the object array, as `cUIScreen_getObjectByHashName` reads
-    /// them; `node+0x38` is that string's hash.
-    pub(crate) fn hash_screen(c: &mut Cpu, screen: u32, node: u32, name: u32) {
-        let h = str_hash(c, name);
-        let list = DATA + 0x5_6000;
-        let count = DATA + 0x5_6010;
-        c.bus.write32(screen + 0x38, count);
-        c.bus.write32(screen + 0x3c, list);
-        c.bus.write32(count, 1);
-        c.bus.write32(list, node);
-        c.bus.write32(node + 0x38, h);
-    }
-
     // ------------------------------------------------------------ more screens
 
     use crate::difftest::Rng;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     use crate::difftest::fakes;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     use crate::difftest::check_paths;
     use std::ptr::addr_of_mut;
@@ -1255,18 +958,7 @@ pub(crate) mod tests {
     /// the replay save, anything else builds and writes the profile save.
     pub(crate) const MEMCARD_UI_SAVE_OP: u32 = 0x1bc;
 
-    /// The read cursor and buffer (`+0x1d0`, `+0x1d4`) the chunk reader advances.
-    pub(crate) const MEMCARD_UI_READ_CURSOR: u32 = 0x1d0;
-
     pub(crate) const MEMCARD_UI_READ_BUFFER: u32 = 0x1d4;
-
-    /// The pending-read flag (`+0x200`) the chunk reader clears first.
-    pub(crate) const MEMCARD_UI_READ_PENDING: u32 = 0x200;
-
-    /// The CRC-16 seed the chunk reader passes for the save header: the stored
-    /// word must equal the CRC over `size - 4` bytes or the reader drops the
-    /// buffer (generated's `A2` immediate at the `0x3e62d0` call).
-    pub(crate) const MEMCARD_UI_CRC_SEED: u32 = 0xfbea;
 
     /// Fixture for `MemCardUI_WriteSaveData`; `unwind_at` is the fake-call
     /// index that unwinds (`u32::MAX` for the path tests, 0 for unwinds).
@@ -1319,46 +1011,6 @@ pub(crate) mod tests {
 
     // -----------------------------------------------------------------------
     // 0x1d5c28 MemCardUI_ReadSaveChunk.
-
-    /// Fixture for `MemCardUI_ReadSaveChunk`; `unwind_at` is the fake-call
-    /// index that unwinds (`u32::MAX` for the path tests, 0 for unwinds).
-    pub(crate) fn memcardui_read_save_chunk_setup(c: &mut Cpu, seed: u32, unwind_at: u32) {
-        let mut r = machine(c, seed, 0x1d5c_28, 0);
-        let mode = [1u64, 1, 0, 2][seed as usize % 4];
-        memcardui_fe_world(c, &mut r, MEMCARDUI_FE, MEMCARDUI_WORLD);
-        c.bus
-            .write32(MEMCARDUI_FE + MEMCARD_UI_SAVE_OP, mode as u32);
-        // The read cursor and its first words; the CRC fixture below
-        // overwrites the stored word for its own arm.
-        let cur = MEMCARDUI_RBUF;
-        fill(c, &mut r, cur, 0x20);
-        c.bus.write32(MEMCARDUI_FE + MEMCARD_UI_READ_CURSOR, cur);
-        let pending = seed / 4 % 3;
-        c.bus.write32(
-            MEMCARDUI_FE + MEMCARD_UI_READ_PENDING,
-            [0x44, 0, 0x45][pending as usize % 3],
-        );
-        let small_crc = seed / 16 % 2 == 0;
-        let size = if small_crc { 4u32 } else { 12 };
-        c.bus.write32(
-            cur,
-            if seed / 32 % 2 == 0 {
-                MEMCARD_UI_CRC_SEED
-            } else {
-                0x1234_5678
-            },
-        );
-        // A0 is the chunk size the tail clamps: negative, zero, small,
-        // exactly 0x4000, and 0x4001 (one past the clamp: `< 16385`
-        // clamps it to 0x4000 while `<= 16385` would keep it).
-        c.g[A0][0] = [(-8i64) as u64, 0, 100, 0x4000, 0x4001][seed as usize % 5];
-        c.g[A1][0] = 0x99aa_bbcc + seed as u64;
-        c.bus.write32(MEMCARDUI_GATE, MEMCARDUI_MAGIC);
-        c.bus.write32(R_GET_INSTANCE, MEMCARDUI_APP + 0x100);
-        c.bus.write32(R_GET_SAVE_DATA_SIZE, size);
-        c.bus.write32(R_GET_INTERFACE, MEMCARDUI_APP + 0x200);
-        c.bus.write32(fakes::LOG_UNWIND_AT, unwind_at);
-    }
 
     // -----------------------------------------------------------------------
     // 0x1d64c0 MemCardUI_ApplySoundMode.
@@ -1445,8 +1097,4 @@ pub(crate) mod tests {
             }
         }
     }
-
-
-
-
 }

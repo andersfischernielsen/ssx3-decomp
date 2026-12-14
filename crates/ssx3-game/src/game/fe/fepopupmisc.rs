@@ -8,10 +8,8 @@ use crate::call::call_ptr;
 use crate::call::guest;
 
 use crate::call::Callee;
-use crate::call::Flow;
+
 use crate::call::Frame;
-
-
 
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
@@ -19,51 +17,8 @@ use crate::events::event_due;
 
 pub(crate) use crate::game::dirtysock::tagsunk::gp_8 as gp;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 pub(crate) use crate::game::main::ssxappdtor::p;
 pub(crate) use crate::game::main::ssxappdtor::vtable_dtor;
-
-
-
-
 
 use crate::guest::Addr;
 use ssx3_ee as ee;
@@ -74,213 +29,21 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001e_3e30,
         ov_screen_message_center_shutdown,
         "OVScreenMessageCenter_Shutdown",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001e_8098,
         ov_screen_finish_ov_update,
         "OVScreenFinishOv_Update",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001e_4f70,
         ov_screen_message_center_set_row_subject,
         "OVScreenMessageCenter_SetRowSubject",
     ),
-    
-    
-    
     (
         0x001e_5638,
         c_ov_state_view_popup_set_variant_subject,
@@ -297,168 +60,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ov_screen_final_standings_transition_in,
         "OVScreenFinalStandings_TransitionIn",
     ),
-    
-    
-    
     (
         0x001e_8200,
         ov_screen_finish_ov2_init,
         "OVScreenFinishOv2_Init",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001e_58e0,
         oc1600_view_popup_show_next,
         "cOVState_ViewPopup_ShowNext",
     ),
-    
-    
-    
-    
-    
-    
 ];
 
 // ---------------------------------------------------------------------------
@@ -469,63 +80,18 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::callee::MESSAGE_CENTER_SET_FLAG;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::OVSCREEN_MESSAGE_CENTER_DTOR;
     pub(crate) use crate::game::fe::feasyncfile::callee::OVSCREEN_PDA_TEMPLATE_CLOSE;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     // Same-shard direct calls (`jal`, emitted by the generator as the shard's
     // readable alias).
-
 
     pub const NET_FE_STATE_GET_POPUP: Callee = Callee {
         addr: 0x001a_9c50,
         f: ee::s03::NetFEState_GetPopup,
     };
-
 
     pub const CFE_STATE_CREATE_STEP1_ON_SAVE_ACCOUNT_ANSWER: Callee = Callee {
         addr: 0x001b_91c8,
@@ -576,7 +142,6 @@ pub(crate) mod callee {
         addr: 0x001d_00c0,
         f: ee::s04::cFEStateRewardGallery_ReleaseTextures,
     };
-
 
     pub const GAME_MODULE_CTOR: Callee = Callee {
         addr: 0x0022_e968,
@@ -674,90 +239,42 @@ pub(crate) mod callee {
         addr: 0x003f_3b18,
         f: ee::s14::f_003f3b18,
     };
-
 }
 
+pub(crate) mod addr {}
 
-pub(crate) mod addr {
-
-
-
-
-}
-
-pub(crate) mod table_callee {
-
-}
+pub(crate) mod table_callee {}
 
 pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Message center.
 
-
 // ---------------------------------------------------------------------------
 // FE state transition hooks: `if (on) refresh(this); return 0;`.
-
-/// The shared shape of the four `TransitionIn` hooks below.
-pub(crate) fn transition_in(c: &mut Cpu, ret: u32, refresh: Callee) -> Flow {
-    c.cycles += 3;
-    let frame = Frame::open(c, 0x10);
-    let on = c.g[A1][0] != 0;
-    frame.save_ra(c, 0);
-    if on {
-        c.cycles += 2;
-        refresh.call(c, ret)?;
-    }
-    c.cycles += 4;
-    frame.restore_ra(c, 0);
-    c.g[V0][0] = 0;
-    frame.close(c);
-    Ok(())
-}
-
 
 // ---------------------------------------------------------------------------
 // FELocale_SetFlag27.
 
-
-
 // ---------------------------------------------------------------------------
 // Message center.
 
-
-
 // ---------------------------------------------------------------------------
 // Screen activation / shutdown hooks.
-
-
-
-
 
 /// `UISoundBase` destructor (vtable at `+0`).
 pub fn ui_sound_base_dtor(c: &mut Cpu) {
     vtable_dtor(c, 0x0046_dd60, 0, 0x001e_106c);
 }
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // Message center and menu screens.
-
-
 
 // ---------------------------------------------------------------------------
 // Message center.
 
-
 // ---------------------------------------------------------------------------
 // Overlay screens.
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Small helpers.
@@ -782,15 +299,6 @@ pub(crate) fn sw(c: &mut Cpu, a: u32, v: u64) {
 pub(crate) fn lh(c: &mut Cpu, a: u32) -> u64 {
     Addr(a).lh(c)
 }
-
-
-
-/// `gp_2 + off` (globals).
-#[inline(always)]
-pub(crate) fn gp_2(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
-
 
 /// The shared body of the seven reward-gallery destructors: gallery vtable,
 /// release the gallery's textures, base vtable, then the UI-list destructor.
@@ -884,66 +392,17 @@ reward_gallery_dtor!(
     0x001d_ff80
 );
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Overworld screens.
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Message center.
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Front-end destructors, modifiers and screen initialisation.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Popup / screen destructors.
-
 
 /// `void OVScreenMessageCenter_Shutdown(OVScreenMessageCenter* self)`
 /// (0x1e3e30): pop the screen off the message centre's stack in the
@@ -1000,22 +459,16 @@ pub fn ov_screen_message_center_shutdown(c: &mut Cpu) {
     })
 }
 
-
-
-
 // ---------------------------------------------------------------------------
 // `MessageCenter_RemoveMessage` (0x1e31b8): shift the inbox entries after
 // `idx` down by one, carry the selection bit down with them and decrement the
 // count.
 
-
 // ---------------------------------------------------------------------------
 // Message center.
 
-
 // ---------------------------------------------------------------------------
 // FE message centre.
-
 
 // ---------------------------------------------------------------------------
 // `MessageCenter_GetIndexInType` (0x001e2dc0).
@@ -1023,13 +476,11 @@ pub fn ov_screen_message_center_shutdown(c: &mut Cpu) {
 // `int MessageCenter::GetIndexInType(int type, int id)`: walk the message
 // type's entries to the one holding `id` and return its running index.
 
-
 // ---------------------------------------------------------------------------
 // `OVScreenMultiplayerStandings_Init` (0x001e8f00).
 //
 // `void OVScreenMultiplayerStandings::Init(self)`: build the standings and
 // header widgets and hook up the audio cue.
-
 
 /// `OVScreenFinishOv::Update(this)` (0x1e8098).
 pub fn ov_screen_finish_ov_update(c: &mut Cpu) {
@@ -1127,31 +578,23 @@ pub fn ov_screen_finish_ov_update(c: &mut Cpu) {
     return;
 }
 
-
 // ---------------------------------------------------------------------------
 // Final-standings screen.
 
-
 // ---------------------------------------------------------------------------
 // Message center.
-
 
 // ---------------------------------------------------------------------------
 // cOVState_ViewPopup_OnWidgetAction (0x00001e5800).
 
-
 // ---------------------------------------------------------------------------
 // cOVState_ViewPopup_GetGroupVariant (0x00001e5aa0).
-
 
 // ---------------------------------------------------------------------------
 // OVScreenMessageCenter_UpdateCountText (0x00001e4758).
 
-
 // ---------------------------------------------------------------------------
 // Message center.
-
-
 
 /// A `gp_6`-relative global.
 #[inline(always)]
@@ -1168,73 +611,38 @@ pub(crate) fn s32(v: u64) -> i32 {
 // ---------------------------------------------------------------------------
 // Functions.
 
-
-
 // ---------------------------------------------------------------------------
 // MessageCenter_Update (0x1e1458)
 
-
-
-
 // gp - 0x1030: non-zero = updates off
-
 
 // gp - 0x1028: group table initialised
 
-
 // gp - 0x1034: clock at the last trigger
 
-
 // gp + 0x2a74: object whose +0x1c is the clock
-
-
-
 
 // ---------------------------------------------------------------------------
 // MessageCenter_EmptyTrigger (0x1e1548)
 
-
 // GetHashValue32(char*)
-
 
 // cUIEngine_addScreenByHashName
 
-
 // cUIScreen_playFrame
-
 
 // cUIScreen_getObjectByHashName
 
-
 // cUIText_setUnicodeStringByID
 
-
 // UIState_ctor
-
 
 // UIState_dtor
 pub(crate) const NET_FE_STATE_CTOR: u32 = 0x001a_8500;
 
 // NetFEState_ctor
 
-
 // cFEStateBraggingRights_InitPlayerRows
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `cFEStateChatRoom_ctor_2(self)` (0x1df580): `NetFEState_ctor`, clear the
 /// word at `self+0x6f8`, then the chat-room vtable at `self+8`.
@@ -1259,35 +667,6 @@ pub fn cfe_state_chat_room_ctor_2(c: &mut Cpu) {
         Ok(())
     });
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `OVScreenFreestyleStandings_Init` (0x001e5b80): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
@@ -3147,24 +2526,6 @@ pub fn ov_screen_finish_ov2_init(c: &mut Cpu) {
         }
     })
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `OVScreenMessageCenter_SetRowSubject` (0x001e4f70): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
@@ -8666,55 +8027,11 @@ fn ov_screen_final_standings_transition_in_resume(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // The four message posts below are structural ports: the generated labelled
 // blocks are kept as they are (every `lq` restore and cycle charge sits on the
 // path it does in the generated body), with the calls through `Callee` and the
 // unwind checks through `?`. Each one's game-level meaning is in its doc
 // comment; the block nesting is the generated one.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/// `sw reg, addr` (the low word of a GPR).
-pub(crate) fn oc969_sw_reg(c: &mut Cpu, addr: u32, reg: usize) {
-    let v = c.g[reg][0];
-    Addr(addr).sw(c, v);
-}
 
 /// `cOVState_HEAT_STANDINGS_onGainFocus` (0x001e64c8): the freestyle standings
 /// overlay's focus hook. Runs the base focus handler, then pulses the rider's
@@ -8786,152 +8103,6 @@ pub fn ovscreen_freestyle_standings_on_activate(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `void cOVState_ViewPopup_ShowNext(self)` (0x001e58e0): for the current popup message group, takes the next message in the group (or the first unread one of the inbox, marking it read) and shows it; otherwise calls the widget method at +0x8c of the owner (close/refresh).
 #[allow(unused_assignments, unused_variables, unused_labels, unreachable_code)]
@@ -9104,8 +8275,6 @@ pub(crate) mod tests {
     use crate::difftest::check;
     use crate::difftest::fakes::machine;
 
-
-
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
@@ -9115,130 +8284,40 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::FAKE;
 
-
-
     use crate::difftest::Rng;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::fe::feasyncfile::tests::be_library_9 as be_library_8;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::check_all;
 
-
     pub(crate) use crate::game::fe::feasyncfile::tests::env;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::game_globals;
 
-
     pub(crate) use crate::game::fe::feasyncfile::tests::gpat;
 
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::tests::w32;
-
-
-
-
-
-
 
     pub(crate) use crate::game::fe::feasyncfile::tests::RIDER;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::RMAN;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::main::ssxappdtor::tests::dtor_case;
-
-
-
-
-
-
-
-
-
 
     use ssx3_ee as ee;
 
-
-
     // -------------------------------------------------------- message center
 
-
-
     // ------------------------------------------------------------- screens
-
-
-
-
 
     #[test]
     fn ui_sound_base_dtor_matches() {
         dtor_case(ee::s04::f_001e1048__generated, ui_sound_base_dtor, 0x1e1048);
     }
 
-
-
     // ------------------------------------------------------- message center
 
-
     // ------------------------------------------------------ overlay screens
-
-
-
-
 
     /// The `cBXString` static-empty-string marker (the value the string dtor
     /// compares against before touching the heap).
@@ -9253,7 +8332,6 @@ pub(crate) mod tests {
         c.bus.write32(GAME_GP.wrapping_sub(0x1efc), 0);
         r
     }
-
 
     /// One test per reward-gallery destructor.
     macro_rules! dtor_test {
@@ -9270,7 +8348,6 @@ pub(crate) mod tests {
             }
         };
     }
-
 
     dtor_test!(
         cfe_state_reward_gallery_dtor_matches,
@@ -9321,31 +8398,15 @@ pub(crate) mod tests {
         cfe_state_reward_gallery_cheat_chars_dtor
     );
 
-
-
-
-
     // ------------------------------------------------------------------
     // Message center.
-
-
-
-
-
 
     pub(crate) fn wb(c: &mut Cpu, a: u32, v: u8) {
         c.bus.write8(a, v);
     }
 
-
-
-
     // -----------------------------------------------------------------------
     // Message center, interrupt table, tags.
-
-
-
-
 
     #[test]
     fn ov_screen_message_center_shutdown_matches() {
@@ -9367,21 +8428,13 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // UI / lobby.
 
-
-
     // -------------------------------------------------- final standings init
 
-
-
     // --------------------------------------------------------- message center
-
 
     // -------------------------------------------------- FE state constructor.
 
     // ----------------------------------------------------------- Message centre.
-
-
-
 
     #[test]
     fn ov_screen_finish_ov_update_matches() {
@@ -9404,20 +8457,9 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
     // ------------------------------------------------------ message center
 
-
-
-
-
-
     // ------------------------------------------------ MessageCenter_EmptyTrigger
-
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC797_CTRL;
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC797_MAGIC;
@@ -9680,11 +8722,9 @@ pub(crate) mod tests {
         ),
     );
 
-
     pub(crate) fn oc797_arm(c: &mut Cpu) {
         c.bus.write32(OC797_CTRL, OC797_MAGIC);
     }
-
 
     use crate::difftest::elf_image;
 
@@ -9693,21 +8733,7 @@ pub(crate) mod tests {
     use crate::difftest::run_generated;
     use crate::difftest::SP as TEST_SP;
 
-
     use std::ptr::addr_of_mut;
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     pub(crate) const SEEDS_11: u32 = 240;
 
@@ -9723,27 +8749,14 @@ pub(crate) mod tests {
     /// and of the call log (`DATA+0x100000`).
     pub(crate) const SELF: u32 = DATA + 0x50_0000;
 
-
-
-
-
-
     pub(crate) const DEF_VT: u32 = DATA + 0x50_3200;
-
-
-
 
     /// A zeroed buffer: the empty hash name the gp globals point at.
     pub(crate) const NAME: u32 = DATA + 0x51_0000;
 
-
-
-
-
     pub(crate) fn oc948_mail(addr: u32) -> u32 {
         MAIL + (addr & 0xffc)
     }
-
 
     /// The fake callee: logs the call, then returns the forced result of
     /// its mailbox unless it unwound.
@@ -9859,14 +8872,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
-
-
     #[test]
     fn cfe_state_chat_room_ctor_2_matches() {
         check(
@@ -9879,39 +8884,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Control word of this module's gated fakes (own gate, own magic).
     pub(crate) const OC955_CTRL: u32 = DATA + 0xe_8000;
@@ -10820,9 +9792,6 @@ pub(crate) mod tests {
         assert!(seen.len() >= 20, "only {} paths: {seen:?}", seen.len());
     }
 
-
-
-
     /// The fixture's control words: the gate of the fakes, the answer of the
     /// flag query, and the BE progress counter chain the peak flag reads.
     pub(crate) const OC958_CTRL: u32 = DATA + 0x28_0000;
@@ -10928,7 +9897,6 @@ pub(crate) mod tests {
         c.g[A1][0] = ((seed / 14) % 12) as u64;
     }
 
-
     #[test]
     fn message_center_match_character_paths() {
         oc958_paths(
@@ -10949,7 +9917,6 @@ pub(crate) mod tests {
         c.pc = 0x001e_2b38;
         c.g[A0][0] = (seed % 14) as u64;
     }
-
 
     #[test]
     fn message_center_get_character_flag_id_paths() {
@@ -10975,8 +9942,6 @@ pub(crate) mod tests {
         c.pc = 0x001e_2ea0;
         c.g[A0][0] = (seed % 16) as u64;
     }
-
-
 
     #[test]
     fn message_center_get_sender_name_hash_paths() {
@@ -11008,7 +9973,6 @@ pub(crate) mod tests {
     }
 
     pub(crate) const GAME_GP_WORLD: u32 = crate::difftest::GAME_GP.wrapping_sub(0x848);
-
 
     #[test]
     fn message_center_set_peak_event_flag_paths() {
@@ -11232,8 +10196,6 @@ pub(crate) mod tests {
         }
     }
 
-
-
     /// Distinct cycle totals of the generated body (no unwinds).
     pub(crate) fn oc959_paths(
         g: fn(&mut Cpu),
@@ -11440,20 +10402,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Control block of this module's callee fakes (machine RAM, so parallel
     /// tests do not see each other): the gate word, per-fake call counters,
@@ -11993,7 +10941,6 @@ pub(crate) mod tests {
         }
     }
 
-
     /// The fixtures reach many different paths of the generated body.
     #[test]
     fn ov_screen_final_standings_on_activate_paths() {
@@ -12074,7 +11021,6 @@ pub(crate) mod tests {
             );
         }
     }
-
 
     #[test]
     fn ov_screen_finish_ov_init_paths() {
@@ -12221,36 +11167,6 @@ pub(crate) mod tests {
             oc962_lodge_fixture(c, seed, 0)
         });
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Gate word of this module's callee fakes: only this module's test
     /// machines set it, so every other test falls through to the body.
@@ -12496,10 +11412,7 @@ pub(crate) mod tests {
         );
     }
 
-
     use crate::difftest::events::driven;
-
-
 
     pub(crate) use crate::game::fe::debugfe::tests::base_machine_cleared;
     pub(crate) use crate::game::fe::debugfe::tests::clear_words;
@@ -12511,8 +11424,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::debugfe::tests::FAKE_INBOX;
     pub(crate) use crate::game::fe::debugfe::tests::FIX;
     pub(crate) use crate::game::fe::debugfe::tests::LOBBY;
-
-
 
     pub(crate) const SEEDS_13: u32 = 256;
 
@@ -12778,134 +11689,14 @@ pub(crate) mod tests {
         ee::s04::f_001e2c80__generated
     );
 
-    
-
     driven!(
         message_center_get_first_unread_generated,
         ee::s04::f_001e3460__generated
     );
 
-
-
-
-
-
-
-
-
-
-
-
-
     // Fake indexes (counter and mailbox of each faked callee).
 
-
-
-
-
-
-
-
-    /// Gate word of the oc1000 fakes (a fixture address of this machine only).
-    pub(crate) const GATE: u32 = DATA + 0x0020_1000;
-
-    pub(crate) const MAGIC_2: u32 = 0x0c10_0d00;
-
-    pub(crate) const SEEDS_12: u32 = 200;
-
-    pub(crate) static OC1000_PREV_39E2A0: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1000_PREV_39E390: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC1000_PREV_20EB08: AtomicUsize = AtomicUsize::new(0);
-
-    /// The gated fake for a shared callee: logs the call like `fake_call`
-    /// while the gate word is set, else runs the previous body.
-    pub(crate) fn oc1000_gated(
-        c: &mut Cpu,
-        target: u32,
-        prev: &AtomicUsize,
-        generated: fn(&mut Cpu),
-    ) {
-        if c.bus.read32(GATE) != MAGIC_2 {
-            return fakes::fall_back(c, prev, generated);
-        }
-        fakes::fake_call(c, target);
-    }
-
-    pub(crate) fn oc1000_fake_39e2a0(c: &mut Cpu) {
-        oc1000_gated(
-            c,
-            0x0039_e2a0,
-            &OC1000_PREV_39E2A0,
-            ee::s13::f_0039e2a0__generated,
-        )
-    }
-
-    pub(crate) fn oc1000_fake_39e390(c: &mut Cpu) {
-        oc1000_gated(
-            c,
-            0x0039_e390,
-            &OC1000_PREV_39E390,
-            ee::s13::f_0039e390__generated,
-        )
-    }
-
-    pub(crate) fn oc1000_fake_20eb08(c: &mut Cpu) {
-        oc1000_gated(
-            c,
-            0x0020_eb08,
-            &OC1000_PREV_20EB08,
-            ee::s05::f_0020eb08__generated,
-        )
-    }
-
-    pub(crate) fn oc1000_install_fakes() {
-        use std::ptr::addr_of_mut;
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039E2A0),
-            oc1000_fake_39e2a0,
-            &OC1000_PREV_39E2A0,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039E390),
-            oc1000_fake_39e390,
-            &OC1000_PREV_39E390,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s05::OVERRIDE_0020EB08),
-            oc1000_fake_20eb08,
-            &OC1000_PREV_20EB08,
-        );
-    }
-
-    /// Turn the shared-callee fakes on for this machine.
-    pub(crate) fn oc1000_arm(c: &mut Cpu) {
-        c.bus.write32(GATE, MAGIC_2);
-    }
-
-    /// Scramble the machine (the `calls` fake unwinds at a random call) and
-    /// arm the shared-callee fakes; the caller sets `self` in `a0`.
-    pub(crate) fn oc1000_object(c: &mut Cpu, seed: u32, salt: u64, calls: u32) {
-        machine(c, seed, salt, calls);
-        oc1000_arm(c);
-    }
-
-
-
-
-
-
-
-
-
-
-
-
-
     use crate::difftest::fakes::check_reaching;
-
-
 
     pub(crate) use crate::game::sound::soundsys::tests::oc1600_machine;
     pub(crate) use crate::game::sound::soundsys::tests::OC1600_BASE;
@@ -12950,11 +11741,6 @@ pub(crate) mod tests {
             c.bus.write32(start + 4 * i, w);
         }
     }
-
-
-
-
-
 
     /// Next message of the popup's group (or none, then the owner's widget method), or
     /// the first unread message of the inbox (marked read) and then `ShowMessage`.

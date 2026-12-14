@@ -8,7 +8,7 @@ use crate::call::call_ptr;
 use crate::call::guest;
 
 use crate::call::Callee;
-use crate::call::Flow;
+
 use crate::call::Frame;
 use crate::call::VSlot;
 use crate::events::deliver_event_here;
@@ -173,24 +173,6 @@ pub fn be_reset_player_profile(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// A vtable dispatch: `lh(vt + delta); lw(vt + delta + 4); a0 = obj + delta`.
-#[inline(always)]
-pub(crate) fn vt_call(
-    c: &mut Cpu,
-    vt: u64,
-    delta_off: u32,
-    obj: u64,
-    func_reg: usize,
-    ret: u32,
-) -> Flow {
-    let base = (vt as u32).wrapping_add(delta_off);
-    let delta = c.lh(base);
-    let func = c.lw(base.wrapping_add(4));
-    c.g[func_reg][0] = func;
-    c.g[A0][0] = sx((obj as u32).wrapping_add(delta as u32));
-    call_ptr(c, func as u32, ret)
 }
 
 // ---------------------------------------------------------------------------

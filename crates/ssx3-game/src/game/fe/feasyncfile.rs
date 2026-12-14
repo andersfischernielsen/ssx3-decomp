@@ -14,21 +14,9 @@ use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-
-
-
-
-
 pub(crate) use crate::game::dirtysock::tagsunk::at_3 as at;
 
-
-
-
 pub(crate) use crate::game::dirtysock::tagsunk::lw;
-
-
-
-
 
 pub(crate) use crate::game::fe::fepopupmisc::lh;
 pub(crate) use crate::game::fe::fepopupmisc::lw_2;
@@ -39,21 +27,11 @@ pub(crate) use crate::game::fe::festatetrophyroom::r;
 use crate::game::lib::eafile::EA_BSS_HI;
 use crate::game::lib::eafile::EA_DATA_HI;
 
-
-
-
 pub(crate) use crate::game::main::ssxappdtor::p;
-
-
-
-
 
 pub(crate) use crate::game::scripter::ssxscriptengine::p_2 as p_3;
 
-
 pub(crate) use crate::game::sound::icepick::worldtriggermanager::gp_2 as gp;
-
-
 
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -67,306 +45,33 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001b_47c0,
         cfe_state_net_config_show_checking_card_popup,
         "cFEStateNetConfig_ShowCheckingCardPopup",
     ),
-    
     (
         0x001b_4cd8,
         cfe_state_net_config_load_config_list,
         "cFEStateNetConfig_LoadConfigList",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001c_0a28,
         cfe_state_online_agreement_dtor,
         "cFEStateOnlineAgreement_dtor",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001c_23c0,
         c_fe_state_net_quick_messages_transition_in,
         "cFEStateNetQuickMessages_TransitionIn",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x002c_2718, ustr_sprintf_ascii_fmt, "UStr_SprintfAsciiFmt"),
     (
         0x002c_27c0,
         ustr_sprintf_ascii_fmt_2,
         "UStr_SprintfAsciiFmt_2",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x003d_f570, async_file_shutdown, "AsyncFile_Shutdown"),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001a_5128,
         cfe_state_net_messenger_update_scroll_bar,
@@ -377,85 +82,26 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         cfe_state_net_messenger_find_next_pending,
         "cFEStateNetMessenger_FindNextPending",
     ),
-    
-    
-    
-    
-    
-    
     (
         0x001a_7390,
         c_fe_state_net_messenger_show_buddy_presence,
         "cFEStateNetMessenger_ShowBuddyPresence",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001a_b478,
         net_fe_state_setup_buddy_action_popup,
         "NetFEState_SetupBuddyActionPopup",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001b_1808,
         online_select_fill_player_info,
         "cFEStateOnlineCharacterSelect_FillPlayerInfo",
     ),
-    
-    
-    
     (
         0x001b_2cd0,
         cfe_state_chat_room_add_chat_line,
         "cFEStateChatRoom_AddChatLine",
     ),
-    
     (
         0x001b_3bf0,
         cfe_state_chat_room_update_player_quality,
@@ -466,48 +112,21 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         cfe_state_chat_room_highlight_player,
         "cFEStateChatRoom_HighlightPlayer",
     ),
-    
-    
-    
-    
-    
-    
     (
         0x001b_70d0,
         fe_state_net_account_mem_set_state,
         "cFEStateNetAccountMem_SetState",
     ),
-    
-    
-    
-    
     (
         0x001b_8aa0,
         cfe_state_create_step1_on_widget_created,
         "cFEStateCreateStep1_OnWidgetCreated",
     ),
-    
-    
-    
-    
     (
         0x001b_9950,
         cfe_state_create_step1_set_truncated_text,
         "cFEStateCreateStep1_SetTruncatedText",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001b_be00,
         cfe_state_create_duplicate_on_widget_created_2,
@@ -518,8 +137,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         fe_state_create_duplicate_on_widget_action,
         "cFEStateCreateDuplicate_OnWidgetAction",
     ),
-    
-    
     (
         0x001b_c400,
         fe_state_create_duplicate_fill_name_suggestions,
@@ -530,14 +147,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         fe_state_create_duplicate_v31,
         "cFEStateCreateDuplicate_v31",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001b_e3a8,
         c_fe_state_lobby_menu_update_players_in_room,
@@ -548,30 +157,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_state_lobby_menu_fill_player_list,
         "cFEStateLobbyMenu_FillPlayerList",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001c_0b20,
         cfe_online_agreement_transition_in,
         "cFEStateOnlineAgreement_TransitionIn",
     ),
-    
-    
-    
-    
-    
-    
     (
         0x001c_2298,
         c_fe_state_net_quick_messages_on_widget_created,
@@ -587,37 +177,17 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         cfe_state_net_quick_messages_set_text_ellipsized,
         "cFEStateNetQuickMessages_SetTextEllipsized",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x0026_0e50,
         lobby_man_get_error_string,
         "LobbyMan_GetErrorString",
     ),
-    
-    
     (0x002a_8cb0, ps2_sound_manager_init, "PS2SoundManager_Init"),
-    
     (
         0x001b_40d0,
         cfe_state_net_config_init,
         "cFEStateNetConfig_Init",
     ),
-    
-    
-    
-    
-    
-    
-    
     (
         0x001a_8b88,
         net_fe_state_on_net_event,
@@ -628,8 +198,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         net_fe_state_handle_net_event,
         "NetFEState_HandleNetEvent",
     ),
-    
-    
     (
         0x001a_9cc0,
         net_fe_state_show_net_error_popup,
@@ -640,51 +208,31 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         net_fe_state_update_message_count,
         "NetFEState_UpdateMessageCount",
     ),
-    
-    
-    
-    
-    
     (
         0x001a_bcd0,
         net_fe_state_open_challenge_popup,
         "NetFEState_OpenChallengePopup",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001a_fa60,
         net_fe_show_player_stats,
         "NetFE_ShowPlayerStats",
     ),
-    
     (
         0x001b_0150,
         c_fe_state_challenge_received_popup_on_widget_created,
         "cFEStateChallengeReceivedPopup_OnWidgetCreated",
     ),
-    
     (
         0x001b_0850,
         c_fe_state_challenge_received_popup_fill_challenge_text,
         "cFEStateChallengeReceivedPopup_FillChallengeText",
     ),
-    
     (
         0x001b_1b98,
         c_fe_state_online_character_select_show_char_stats,
         "cFEStateOnlineCharacterSelect_ShowCharStats",
     ),
-    
     (
         0x001b_2378,
         cfe_state_chat_room_refresh_player_list,
@@ -696,8 +244,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_state_chat_room_show_player_info,
         "cFEStateChatRoom_ShowPlayerInfo",
     ),
-    
-    
     (
         0x001b_35b0,
         c_fe_state_chat_room_on_buddy_action_event,
@@ -708,23 +254,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_state_chat_room_v31,
         "cFEStateChatRoom_v31",
     ),
-    
     (
         0x001b_41a8,
         c_fe_state_net_config_update,
         "cFEStateNetConfig_Update",
     ),
-    
-    
     (
         0x001b_4888,
         cfe_state_net_config_show_card_error_popup,
         "cFEStateNetConfig_ShowCardErrorPopup",
     ),
-    
-    
-    
-    
     (
         0x001b_5a58,
         c_fe_state_net_config_on_login_popup_event,
@@ -735,22 +274,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_state_net_config_on_create_config_popup_event,
         "cFEStateNetConfig_OnCreateConfigPopupEvent",
     ),
-    
-    
     (
         0x001b_60a8,
         cfe_state_net_config_on_widget_action,
         "cFEStateNetConfig_OnWidgetAction",
     ),
-    
-    
     (
         0x001b_6798,
         net_config_auth_popup_update,
         "NetConfigAuthPopup_Update",
     ),
-    
-    
     (
         0x001b_7cb8,
         c_fe_state_net_account_mem_update,
@@ -771,9 +304,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_state_net_account_mem_format_failed_text,
         "cFEStateNetAccountMem_FormatFailedText",
     ),
-    
-    
-    
     (
         0x001b_9b18,
         cfe_state_create_step1_validate_email,
@@ -789,31 +319,21 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         cfe_state_create_step1_validate_password,
         "cFEStateCreateStep1_ValidatePassword",
     ),
-    
-    
-    
-    
     (
         0x001b_ce38,
         fe_state_lobby_menu_on_widget_created,
         "cFEStateLobbyMenu_OnWidgetCreated",
     ),
-    
-    
-    
     (
         0x001b_e0a8,
         fe_state_lobby_menu_refresh_room_lists,
         "cFEStateLobbyMenu_RefreshRoomLists",
     ),
-    
     (
         0x001b_ef60,
         c_fe_state_login_on_widget_created,
         "cFEStateLogin_OnWidgetCreated",
     ),
-    
-    
     (
         0x001c_0540,
         c_fe_state_online_agreement_load_terms_text,
@@ -824,17 +344,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_state_online_agreement_on_widget_action,
         "cFEStateOnlineAgreement_OnWidgetAction",
     ),
-    
-    
-    
-    
-    
     (
         0x001c_2740,
         c_fe_state_net_quick_messages_on_widget_action,
         "cFEStateNetQuickMessages_OnWidgetAction",
     ),
-    
     (
         0x001c_3310,
         oc922_stats_refresh_results,
@@ -850,33 +364,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_state_stats_update_scroll_bar,
         "cFEStateStats_UpdateScrollBar",
     ),
-    
-    
-    
     (
         0x001c_49c8,
         c_fe_state_stats_fill_course_list,
         "cFEStateStats_FillCourseList",
     ),
-    
-    
     (
         0x001c_2f00,
         c_fe_state_stats_on_widget_created,
         "cFEStateStats_OnWidgetCreated",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001a_49a0,
         oc1133_net_messenger_popup_v34,
@@ -887,26 +384,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         oc1133_net_messenger_popup_v35,
         "cFEStateNetMessenger_v35",
     ),
-    
-    
-    
-    
     (
         0x001a_6f70,
         cfe_state_net_messenger_refresh_roster_entries,
         "cFEStateNetMessenger_RefreshRosterEntries",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
 ];
 
 // ---------------------------------------------------------------------------
@@ -916,59 +398,15 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::ai::rider::callee::START_CARD_SCAN;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::BE_GET_INTERFACE;
 
-
-
-
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::GET_HASH_VALUE32;
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_DELETE;
 
-
-
-
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_TEXT_SET_ASCII_STRING;
-
 
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_CREATE_STEP1_ON_EDIT_DONE_POPUP_EVENT;
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_CREATE_STEP1_ON_SAVE_ACCOUNT_ANSWER;
@@ -979,77 +417,20 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_ONLINE_MAIN_MENU_ON_DISCONNECT_POPUP_EVENT;
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_ONLINE_MAIN_MENU_ON_LEAVE_POPUP_EVENT;
 
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::NET_FE_STATE_ON_CHILD_EVENT_2 as NET_FE_STATE_ON_CHILD_EVENT_7;
     pub(crate) use crate::game::fe::fepopupmisc::callee::NET_FE_STATE_GET_POPUP;
 
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::ovstatepause::callee::EA_MEM_SET;
 
-    pub(crate) use crate::game::fe::ovstatepause::callee::NET_FE_STATE_CTOR_2;
-
-
     pub(crate) use crate::game::fe::ovstatepause::callee::STR_HASH;
-
-    pub(crate) use crate::game::fe::ovstatepause::callee::UI_STATE_MGR_CLOSE_TOP_STATES;
 
     pub(crate) use crate::game::fe::ovstatepause::callee::UI_TEXTURE_SET_FIND;
 
     pub(crate) use crate::game::main::gamemode::callee::BE_GET_RIDER_PROFILE;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::NET_FE_STATE_DTOR_3;
 
-
-
-
-
-
-
-
-
     // Front-end state machine (shard 3).
-
-
 
     // Memory card / app modules (shard 6).
     pub const APP_MODULE_CTOR: Callee = Callee {
@@ -1088,7 +469,6 @@ pub(crate) mod callee {
 
     // Menu items (shard 9).
 
-
     pub const OPERATOR_NEW_NAMED: Callee = Callee {
         addr: 0x0031_7e30,
         f: ee::s10::f_00317e30,
@@ -1109,11 +489,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00318260,
     };
 
-    pub const MEMCARD_INSTALL_CALLBACKS: Callee = Callee {
-        addr: 0x001d_5488,
-        f: ee::s04::f_001d5488,
-    };
-
     pub const WORLD_CHUNK_RESOLVE_HOOK: Callee = Callee {
         addr: 0x003a_d230,
         f: ee::s13::f_003ad230,
@@ -1127,26 +502,6 @@ pub(crate) mod callee {
     pub const FLEX_RAIL_SAVE: Callee = Callee {
         addr: 0x0034_8b40,
         f: ee::s11::f_00348b40,
-    };
-
-    pub const AUTOSAVE_UPDATE_ICON: Callee = Callee {
-        addr: 0x0021_2360,
-        f: ee::s05::f_00212360,
-    };
-
-    pub const FE_UNLOAD_ANIM_DATA: Callee = Callee {
-        addr: 0x001a_2bc0,
-        f: ee::s03::f_001a2bc0,
-    };
-
-    pub const FE_UNLOAD_RIDER_PREVIEWS: Callee = Callee {
-        addr: 0x001a_04c8,
-        f: ee::s03::f_001a04c8,
-    };
-
-    pub const BOLT_FILE_CACHE_SHUTDOWN: Callee = Callee {
-        addr: 0x0019_cf40,
-        f: ee::s03::f_0019cf40,
     };
 
     pub const WORLD_OBJ_CTOR_2: Callee = Callee {
@@ -1184,7 +539,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0014eb08,
     };
 
-
     pub const UI_OBJECT_UPDATE_ANIM: Callee = Callee {
         addr: 0x003a_0000,
         f: ee::s13::f_003a0000,
@@ -1219,7 +573,6 @@ pub(crate) mod callee {
         addr: 0x0029_b3c0,
         f: ee::s08::f_0029b3c0,
     };
-
 
     pub const UI_SCREEN_FIND_OBJECT_2: Callee = Callee {
         addr: 0x0039_d860,
@@ -1296,8 +649,6 @@ pub(crate) mod callee {
         f: ee::s02::f_0016d210,
     };
 
-
-
     pub const LOBBY_MAN_SEND_REQUEST: Callee = Callee {
         addr: 0x0025_b608,
         f: ee::s06::f_0025b608,
@@ -1323,12 +674,6 @@ pub(crate) mod callee {
 
     pub const SSX_AUDIO_SYSTEM_GET_INSTANCE_3: u32 = 0x0028_b180;
 
-
-
-
-
-
-
     pub const MESSAGE_CENTER_SET_FLAG: u32 = 0x001e_3a78;
 
     pub const OVSCREEN_PDA_TEMPLATE_CLOSE: u32 = 0x0020_d190;
@@ -1350,7 +695,6 @@ pub(crate) mod callee {
     pub const UI_OBJECT_DTOR_2: u32 = 0x0039_fc48;
 
     pub const WORLD_CACHE_STREAMER_UPDATE_VIEW: u32 = 0x003a_9d60;
-
 
     pub const WORLD_OBJ_CTOR_3: u32 = 0x0034_fb00;
 
@@ -1376,9 +720,6 @@ pub(crate) mod callee {
 
     pub const VSPRINTF: u32 = 0x0041_86c8;
 
-    pub const MEM_ALLOC: u32 = 0x0031_7d70;
-
-
     pub const AUDIO_GET_MUSIC_TIER: u32 = 0x002b_49e0;
 
     pub const AUDIO_GET_TRACK_TYPE: u32 = 0x002a_1e20;
@@ -1386,13 +727,6 @@ pub(crate) mod callee {
     pub const AUDIO_PLAY_MUSIC: u32 = 0x0028_cf98;
 
     pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME_2: u32 = 0x0039_7cc0;
-
-    pub const SCRIPT_ENGINE_GET_SEQ_INSTANCE_2: u32 = 0x001d_9d48;
-
-
-
-
-    pub const UI_OBJECT_ADD_CHILD: u32 = 0x0039_f290;
 
     pub const BUILTIN_DELETE_6: Callee = Callee {
         addr: 0x0031_7e50,
@@ -1408,12 +742,6 @@ pub(crate) mod callee {
         addr: 0x002e_4d70,
         f: ee::s09::f_002e4d70,
     };
-
-
-
-
-
-
 
     pub const LOBBY_MAN_RELEASE_SNAPSHOT_LISTS: Callee = Callee {
         addr: 0x0025_a850,
@@ -1500,16 +828,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00354850,
     };
 
-    pub const FE_MEMCARD_START_PROFILE_SEARCH: Callee = Callee {
-        addr: 0x0018_77b0,
-        f: ee::s02::f_001877b0,
-    };
-
-    pub const FE_MEMCARD_FINISH: Callee = Callee {
-        addr: 0x0018_7318,
-        f: ee::s02::f_00187318,
-    };
-
     pub const UI_LIST_FIRST_6: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,
@@ -1542,22 +860,13 @@ pub(crate) mod callee {
 
     // `call_indirect` targets the generator left as table calls.
 
-
     pub const SPRINTF_6: u32 = 0x0041_7828;
-
-
-
-
-
 
     pub const LOBBY_API_DESTROY_LIST: u32 = 0x003e_8688;
 
     pub const LOBBY_API_FLUSH_ROSTER: u32 = 0x003f_0be0;
 
     pub const BUDDY_API_DESTROY: u32 = 0x003f_07a0;
-
-
-
 
     pub const TUBE_MENU_ITEM_DTOR: u32 = 0x002c_a280;
 
@@ -1576,10 +885,6 @@ pub(crate) mod callee {
 
     pub const AUDIO_GET_GAME_MODULE: u32 = 0x0028_b1c8;
 
-    pub const MC_GET_WORLD: u32 = 0x0022_7f80;
-
-    pub const MC_MANAGER_GET_2: u32 = 0x0023_fb58;
-
     pub const SND_BANK_LOAD: u32 = 0x0028_bd10;
 
     pub const AVALANCHE_RESET_ONE: u32 = 0x0037_15b0;
@@ -1591,9 +896,6 @@ pub(crate) mod callee {
     pub const PATH_PLAT_SET_RUNNING: u32 = 0x003b_7fb8;
 
     pub const PATH_PLAT_STOP: u32 = 0x003b_8790;
-
-
-
 
     pub const VOIP_MAN_DEACTIVATE: Callee = Callee {
         addr: 0x0026_6e88,
@@ -1635,11 +937,6 @@ pub(crate) mod callee {
         f: ee::s01::f_001544d0,
     };
 
-
-
-
-
-
     pub const DEAD_NODE_CTOR: Callee = Callee {
         addr: 0x0035_06d8,
         f: ee::s11::f_003506d8,
@@ -1654,7 +951,6 @@ pub(crate) mod callee {
         addr: 0x0034_4ff8,
         f: ee::s11::f_00344ff8,
     };
-
 
     pub const GAME_STATE_LOAD_STATE_2: Callee = Callee {
         addr: 0x0023_3b28,
@@ -1690,16 +986,6 @@ pub(crate) mod callee {
         addr: 0x0028_a230,
         f: ee::s07::f_0028a230,
     };
-
-
-
-
-
-
-
-
-
-
 
     pub const BOLT_FILE_ACQUIRE: Callee = Callee {
         addr: 0x0019_da10,
@@ -1764,9 +1050,6 @@ pub(crate) mod callee {
         f: ee::s02::Vec3_MaxComponent,
     };
 
-
-
-
     pub const WORLD_CACHE_CTOR: Callee = Callee {
         addr: 0x003a_7dd0,
         f: ee::s13::cWorldCache_ctor,
@@ -1806,11 +1089,6 @@ pub(crate) mod callee {
         addr: 0x0016_c228,
         f: ee::s02::CameraTriggerMan_Parse,
     };
-
-
-
-
-
 
     pub const BXSTRING_CTOR_COPY: Callee = Callee {
         addr: 0x0031_7fe8,
@@ -1860,17 +1138,10 @@ pub(crate) mod callee {
 
     pub const SPEECH_NEW: u32 = 0x003d_8008;
 
-
     pub const NET_FE_STATE_SHOW_POPUP_5: Callee = Callee {
         addr: 0x001a_9bc0,
         f: ee::s03::NetFEState_ShowPopup,
     };
-
-
-
-
-
-
 
     pub const MEM_ALLOC_NAMED_128: Callee = Callee {
         addr: 0x0025_2fa0,
@@ -1882,8 +1153,6 @@ pub(crate) mod callee {
         f: ee::s13::UIStateMgr_SwitchState,
     };
 
-
-
     pub const SCRIPT_ENGINE_GET_TRANSITION_TARGET: Callee = Callee {
         addr: 0x0027_a4a0,
         f: ee::s07::ScriptEngine_GetTransitionTarget,
@@ -1894,26 +1163,9 @@ pub(crate) mod callee {
         f: ee::s09::cTransitionMan_StartCaptured,
     };
 
-
-
-    pub const FE_MODULE_RIDER_PREVIEW_RELEASE_BOLT_FILES: Callee = Callee {
-        addr: 0x0019_ec68,
-        f: ee::s03::FEModule_RiderPreviewReleaseBoltFiles,
-    };
-
-    pub const FE_MODULE_RIDER_PREVIEW_UNLOAD_DTOR: Callee = Callee {
-        addr: 0x0030_d540,
-        f: ee::s10::RiderModel_dtor,
-    };
-
     pub const UI_OBJECT_LOAD: Callee = Callee {
         addr: 0x0039_fe00,
         f: ee::s13::UIObject_Load,
-    };
-
-    pub const INPUT_BINDING_EVAL_FLOAT: Callee = Callee {
-        addr: 0x0032_0bf0,
-        f: ee::s10::InputBinding_EvalFloat,
     };
 
     pub const MC_MANAGER_FORMAT_SLOT_NAME: Callee = Callee {
@@ -1931,10 +1183,6 @@ pub(crate) mod callee {
         f: ee::s08::UStr_SprintfAsciiFmt,
     };
 
-
-
-
-
     pub const C_SETUP_MAN_FREE_PACKET: Callee = Callee {
         addr: 0x0026_4990,
         f: ee::s07::cSetupMan_FreePacket,
@@ -1944,10 +1192,6 @@ pub(crate) mod callee {
         addr: 0x0025_5e00,
         f: ee::s06::cCommSystem_ChannelSend,
     };
-
-
-
-
 
     pub const C_FE_STATE_TROPHY_ROOM_SHOW_TROPHY_IMAGE: Callee = Callee {
         addr: 0x001d_47a0,
@@ -1964,7 +1208,6 @@ pub(crate) mod callee {
         f: ee::s11::SplineModifier_GetPathLength,
     };
 
-
     pub const PATH_PLAT_FIND_BANK_SLOT: Callee = Callee {
         addr: 0x002a_e230,
         f: ee::s08::PATH_PlatFindBankSlot,
@@ -1980,8 +1223,6 @@ pub(crate) mod callee {
         f: ee::s12::cPS2GridMesh_ctor,
     };
 
-
-
     pub const LOAD_INDICATOR_ADVANCE: Callee = Callee {
         addr: 0x0023_1f80,
         f: ee::s06::LoadIndicator_Advance,
@@ -1992,49 +1233,20 @@ pub(crate) mod callee {
         f: ee::s06::StartScreen_ctor,
     };
 
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::lib::eafile::callee::EA_THREAD_IS_CURRENT;
     pub(crate) use crate::game::lib::eafile::callee::EA_THREAD_YIELD;
     pub(crate) use crate::game::lib::eafile::callee::EA_TIMER_SERVICE_CALLBACKS;
     pub(crate) use crate::game::worldpainter::quadtree::callee::EA_MUTEX_DESTROY;
-
-
-
-
 
     pub(crate) const ASYNC_FILE_CANCEL: Callee = Callee {
         addr: 0x003d_faf0,
         f: ee::s14::AsyncFile_Cancel,
     };
 
-
-
-
-
-
-
-
-
-
-
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
         f: ee::s10::f_00317d70,
     };
-
-
-
 }
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
@@ -2047,13 +1259,7 @@ pub(crate) mod table {
 
     pub(crate) use crate::game::ai::computer::table::STR_HASH;
 
-
-
-
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
-
-
-
 
     pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
@@ -2066,8 +1272,6 @@ pub(crate) mod table {
     pub const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 
     pub const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-
-
 
     pub const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 
@@ -2089,33 +1293,19 @@ pub(crate) mod table {
 
 pub(crate) mod addr {
 
-
-
-
-
-
-
     pub const __BUILTIN_DELETE: u32 = 0x0031_7e50;
 
-
     pub const __FIXUNSSFSI: u32 = 0x0041_39f8;
-
-
-
-
-
 }
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
 pub(crate) mod table_callee {
 
-
     pub(crate) use crate::game::fe::festaterewards::table_callee::GET_HASH_VALUE32;
 
     pub(crate) use crate::game::fe::festaterewards::table_callee::UI_ENGINE_ADD_SCREEN_BY_HASH_NAME;
     pub(crate) use crate::game::fe::festaterewards::table_callee::UI_ENGINE_GET_INTERFACE;
-
 
     pub(crate) use crate::game::fe::festaterewards::table_callee::UI_SCREEN_PLAY_FRAME;
 }
@@ -2125,124 +1315,37 @@ pub(crate) mod table_callee {
 
 /// The name-hash table of the persona screen (title, locked label, name and
 /// description strings).
-pub(crate) mod select_persona {
-
-
-
-
-
-
-}
+pub(crate) mod select_persona {}
 
 // ---------------------------------------------------------------------------
 // NetConfigAuthPopup_ctor (0x001b6288).
 
 /// `NetConfigAuthPopup` fields.
-pub(crate) mod net_config_auth {
-
-
-
-
-
-
-
-
-
-}
+pub(crate) mod net_config_auth {}
 
 // ---------------------------------------------------------------------------
 // cFEStateAuthDNASError_OnWidgetCreated (0x001b6bb8).
 
 /// Name-hash table of the DNAS error screen.
-pub(crate) mod dnas_error {
-
-
-
-
-
-}
-
-
-
-
-
+pub(crate) mod dnas_error {}
 
 // ---------------------------------------------------------------------------
 // Front-end "create account" flow.
 
-
-
-
 // ---------------------------------------------------------------------------
 // Front-end popup confirm widget (option rows).
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // AsyncFile pool / serial.
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // NetConfigAuthPopup_OnWidgetAction.
-
 
 // ---------------------------------------------------------------------------
 // Front-end state hooks: virtual methods on a member object.
 
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Net / memcard hooks.
-
-
-
-
-
-
-
-
-
-
-
-/// The four `NetFEState` constructors: base constructor, class id, vtable,
-/// and (for the online main menu) an explicit "no parent" argument.
-pub(crate) fn net_fe_state_ctor(c: &mut Cpu, id: u32, vt: u32, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x20);
-        c.g[A2][0] = 0;
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        callee::NET_FE_STATE_CTOR_2.call(c, ret)?;
-        let this = crate::abi::r32(c, S0);
-        c.g[V0][0] = id as u64;
-        c.g[V1][0] = 0x47_0000;
-        Addr(p(this, 0xc)).sw(c, c.g[V0][0]);
-        c.g[V1][0] = sx(vt);
-        Addr(p(this, 8)).sw(c, c.g[V1][0]);
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-
 
 /// A `gp_3`-relative global.
 #[inline(always)]
@@ -2253,38 +1356,14 @@ pub(crate) fn gp_3(c: &Cpu, off: i32) -> u32 {
 // ---------------------------------------------------------------------------
 // NetFEState child events.
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // cFEStateNetAccountMem state stepping.
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // cFEStateLogin / cFEStateOnlineAgreement constructors.
 
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Front end.
-
-
 
 /// `void cFEStateNetQuickMessages_TransitionIn(self, arg)` (0x1c23c0): call
 /// the state's transition hook, then refresh all messages when requested.
@@ -2322,9 +1401,6 @@ pub fn c_fe_state_net_quick_messages_transition_in(c: &mut Cpu) {
     })
 }
 
-
-
-
 /// `void cFEStateOnlineAgreement_dtor(cFEStateOnlineAgreement* s, int flags)`
 /// (0x1c0a28): the same shape as the login-state destructor.
 pub fn cfe_state_online_agreement_dtor(c: &mut Cpu) {
@@ -2358,13 +1434,8 @@ pub fn cfe_state_online_agreement_dtor(c: &mut Cpu) {
     frame.close(c);
 }
 
-
-
 // ---------------------------------------------------------------------------
 // Net FE popups and child-event handlers.
-
-
-
 
 /// Dispatch shape shared by the four net-FE child-event handlers below:
 /// compare the event id at `ev+0x18` with two ids and call the matching
@@ -2413,7 +1484,6 @@ macro_rules! child_event_switch {
 
 use crate::call::Target;
 use crate::call::Unwound;
-
 
 child_event_switch!(
     cfe_state_create_step1_on_child_event,
@@ -2475,22 +1545,12 @@ child_event_switch!(
     callee::CFE_STATE_NET_QUICK_MESSAGES_ON_RESET_POPUP_EVENT
 );
 
-
 // ---------------------------------------------------------------------------
 // Shared bodies of the repeated handler shapes (the generated code is
 // identical for each group; only the address differs).
 
-
 // ---------------------------------------------------------------------------
 // Front-end widget-notify handlers.
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Small register helpers.
@@ -2509,10 +1569,6 @@ pub(crate) fn lw_3(c: &mut Cpu, a: u32) -> u64 {
 
 // ---------------------------------------------------------------------------
 // Front-end state: net messenger.
-
-
-
-
 
 /// The shared "init screen by hash" body of the front-end state/overlay
 /// constructors: hash the name, look the screen up in the engine, store it at
@@ -2549,15 +1605,6 @@ pub(crate) fn ui_init_screen(c: &mut Cpu, base: u32, tag: u32) -> Flow {
     Ok(())
 }
 
-
-
-
-
-
-
-
-
-
 /// A `gp_7`-relative global address.
 #[inline(always)]
 pub(crate) fn gp_7(c: &Cpu, off: i32) -> u32 {
@@ -2570,16 +1617,8 @@ pub(crate) fn lw_at_2(c: &mut Cpu, base: u32, off: u32) -> u64 {
     Addr(p(base, off)).lw(c)
 }
 
-
 // ---------------------------------------------------------------------------
 // Front end: net messenger creation and screen initialisation.
-
-
-
-
-
-
-
 
 /// A `gp_8`-relative global.
 #[inline(always)]
@@ -2589,19 +1628,6 @@ pub(crate) fn gp_8(c: &Cpu, off: i32) -> u32 {
 
 // ---------------------------------------------------------------------------
 // Front-end state helpers.
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Small register helpers.
@@ -2618,25 +1644,8 @@ pub(crate) fn gpr(c: &Cpu, off: i32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off as u32)
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Front-end states.
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Helpers.
@@ -2673,23 +1682,11 @@ pub(crate) fn sb_r(c: &mut Cpu, reg: usize, off: u32, v: u64) {
     c.sb(a, v);
 }
 
-
 // ---------------------------------------------------------------------------
 // Front-end state helpers.
 
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Front end / net.
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Small helpers mirroring the generated code's idioms.
@@ -2706,15 +1703,6 @@ pub(crate) fn gpn(c: &Cpu, off: u32) -> u32 {
     abi::r32(c, GP).wrapping_sub(off)
 }
 
-
-
-
-
-
-
-
-
-
 /// A `gp_11`-relative global.
 #[inline(always)]
 pub(crate) fn gp_11(c: &Cpu, off: i32) -> u32 {
@@ -2724,31 +1712,17 @@ pub(crate) fn gp_11(c: &Cpu, off: i32) -> u32 {
 // ---------------------------------------------------------------------------
 // Front-end async manager.
 
-
 // ---------------------------------------------------------------------------
 // Network configuration popup.
 
-
 // ---------------------------------------------------------------------------
 // Front-end network states.
-
-
-
-
-
-
-
 
 /// A `gp_12`-relative global.
 #[inline(always)]
 pub(crate) fn gp_12(c: &Cpu, off: i32) -> u32 {
     r32(c, GP).wrapping_add(off as u32)
 }
-
-
-
-
-
 
 /// A `gp_13`-relative global.
 #[inline(always)]
@@ -2758,8 +1732,6 @@ pub(crate) fn gp_13(c: &Cpu, off: i32) -> u32 {
 
 // ---------------------------------------------------------------------------
 // Front-end / online state handlers.
-
-
 
 /// `void cFEStateNetConfig_Init(self)` (0x1b40d0): add the screen by hash,
 /// optionally drop the network adapter interface, then start the card scan
@@ -2817,8 +1789,6 @@ pub fn cfe_state_net_config_init(c: &mut Cpu) {
     })
 }
 
-
-
 /// `sll x, n` (32-bit, sign-extended).
 #[inline(always)]
 pub(crate) fn shl32(x: u64, n: u32) -> u64 {
@@ -2831,28 +1801,14 @@ pub(crate) fn sra32(x: u64, n: u32) -> u64 {
     sx(((x as u32) as i32 >> n) as u32)
 }
 
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Network front end.
-
-
-
 
 // ---------------------------------------------------------------------------
 // Front-end widgets.
 
-
-
 // ---------------------------------------------------------------------------
 // Read-message popup.
-
 
 /// `lw_5 reg + off`.
 #[inline(always)]
@@ -2869,12 +1825,6 @@ pub(crate) fn sw_4(c: &mut Cpu, reg: usize, off: u32, v: u64) {
 // ---------------------------------------------------------------------------
 // Front-end / online state handlers.
 
-
-
-
-
-
-
 /// A `gp_15`-relative global.
 #[inline(always)]
 pub(crate) fn gp_15(c: &Cpu, off: i32) -> u32 {
@@ -2883,11 +1833,6 @@ pub(crate) fn gp_15(c: &Cpu, off: i32) -> u32 {
 
 // ---------------------------------------------------------------------------
 // Front end.
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
@@ -2913,20 +1858,14 @@ pub(crate) fn gp_16(c: &Cpu, off: i32) -> u32 {
 // ---------------------------------------------------------------------------
 // Net messenger: "user found" popup.
 
-
 // ---------------------------------------------------------------------------
 // Net FE state: disconnected / interrupted popup events.
-
-
 
 // ---------------------------------------------------------------------------
 // Use-existing-account: password / account-name validation popups.
 
-
-
 // ---------------------------------------------------------------------------
 // Chat room: open the keyboard for the message field.
-
 
 // ---------------------------------------------------------------------------
 // ASCII sprintf wrappers (UTF-8 argument to UTF-16 output).
@@ -3077,43 +2016,28 @@ pub(crate) fn sp_of(c: &Cpu) -> u64 {
 // to the list box, select the entry matching `flag == 0`, and let the box
 // apply its selection.
 
-
 // ---------------------------------------------------------------------------
 // `cFEStateNetCreateRoomPopup_ValidateRoomName` (0x1bec78): if the room-name
 // field is empty, configure the confirm popup for it and show it; return 1
 // when a name is present.
 
-
 // ---------------------------------------------------------------------------
 // Front end.
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // FE state: two-row popup screens (the `_v25` handlers).
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // FE state: challenge popup.
-
 
 // ---------------------------------------------------------------------------
 // FE state: chat room.
 
-
 // ---------------------------------------------------------------------------
 // FE state: chat room player selection.
 
-
 // ---------------------------------------------------------------------------
 // FE state: create step 2.
-
 
 // ---------------------------------------------------------------------------
 // FE state constructors.
@@ -3145,7 +2069,6 @@ pub(crate) fn ldf(c: &mut Cpu, n: usize, a: u32, off: u32) -> FpuF32 {
 // keys 0xf/0x14 close the messenger and move on to the chat/online menu,
 // everything else forwards to the default child handler.
 
-
 // ---------------------------------------------------------------------------
 // `cFEUseExistingAccount_OnAbortPopupEvent` (0x001aca88).
 //
@@ -3153,11 +2076,9 @@ pub(crate) fn ldf(c: &mut Cpu, n: usize, a: u32, off: u32) -> FpuF32 {
 // close the network messenger popups, everything else goes to the default
 // child event handler.
 
-
 // ---------------------------------------------------------------------------
 // `cFEStateLogin_v33` (0x001bf378): the same popup-close sequence as
 // `cFEUseExistingAccount::OnAbortPopupEvent`.
-
 
 // ---------------------------------------------------------------------------
 // `cFEStateStats_FormatTime` (0x001c4f58).
@@ -3165,14 +2086,12 @@ pub(crate) fn ldf(c: &mut Cpu, n: usize, a: u32, off: u32) -> FpuF32 {
 // `void FormatTime(void* self, char* buf, int frames)`: format a frame count
 // as "h:mm:ss.mmm" (or "m:ss.mmm" when under an hour).
 
-
 // ---------------------------------------------------------------------------
 // `cFEStateNetMessenger_SubmitKeyboardInput` (0x001a4750).
 //
 // `void cFEStateNetMessenger::SubmitKeyboardInput(self)`: if the messenger
 // is in the "typing" or "waiting" state, submit the text through the active
 // dialog.
-
 
 // ---------------------------------------------------------------------------
 // `LobbyMan_GetErrorString` (0x00260e50).
@@ -3283,8 +2202,6 @@ pub fn lobby_man_get_error_string(c: &mut Cpu) {
 // `cSetupMan_ClientRecvMsg0` (0x00269240) and `cSetupMan_ClientRecvMsg2`
 // (0x00269300): store the received remote character and queue a reply.
 
-
-
 // ---------------------------------------------------------------------------
 // Helpers.
 
@@ -3294,13 +2211,7 @@ pub(crate) fn gp_18(c: &Cpu, off: i32) -> u32 {
     r32(c, GP).wrapping_add(off as u32)
 }
 
-
 // ---------------------------------------------------------------------------
-
-
-
-
-
 
 /// `cFEStateNetConfig_ShowCheckingCardPopup(this, name)` (0x1b47c0):
 /// format the "checking card" line and show the 0x83F popup.
@@ -3645,7 +2556,6 @@ pub fn cfe_state_net_config_load_config_list(c: &mut Cpu) {
     });
 }
 
-
 /// `a + off`.
 #[inline(always)]
 pub(crate) fn p_6(a: u64, off: u32) -> u32 {
@@ -3654,10 +2564,6 @@ pub(crate) fn p_6(a: u64, off: u32) -> u32 {
 
 // ---------------------------------------------------------------------------
 // Network front-end state machines.
-
-
-
-
 
 /// `addiu a, b, off` on a 64-bit register.
 #[inline(always)]
@@ -3671,18 +2577,11 @@ pub(crate) fn addu(a: u64, b: u64) -> u64 {
     sx((a as u32).wrapping_add(b as u32))
 }
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // cFEStateLobbyMenu_EnterRoom (0x00001bd460).
 
-
 // ---------------------------------------------------------------------------
 // cFEStateOnlineMainMenu_OnLeavePopupEvent (0x00001c0138).
-
 
 // ---------------------------------------------------------------------------
 // PS2SoundManager_Init (0x00002a8cb0).
@@ -3772,14 +2671,11 @@ pub fn ps2_sound_manager_init(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // PS2_SONY_CODEC_INTERNAL_InitFrame (0x00003b07f8).
 
-
 // ---------------------------------------------------------------------------
 // NetFEState_v32 (0x00001a8830).
 
-
 // ---------------------------------------------------------------------------
 // NetFEState_ShowDisconnectedPopup (0x00001a9930).
-
 
 /// `sw_6`.
 #[inline(always)]
@@ -3790,10 +2686,8 @@ pub(crate) fn sw_6(c: &mut Cpu, a: u32, v: u64) {
 // ---------------------------------------------------------------------------
 // Functions.
 
-
 // ---------------------------------------------------------------------------
 // Addresses and helpers.
-
 
 /// `a + off`.
 #[inline(always)]
@@ -3807,63 +2701,23 @@ pub(crate) fn lw_9(c: &mut Cpu, base: u64, off: u32) -> u64 {
     Addr(p_7(base, off)).lw(c)
 }
 
-
 /// `self->field = v` for a word field.
 #[inline(always)]
 pub(crate) fn sw_7(c: &mut Cpu, base: u64, off: u32, v: u64) {
     Addr(p_7(base, off)).sw(c, v);
 }
 
-
-
 // ---------------------------------------------------------------------------
 // Front end: widget-created handlers and stats column navigation.
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // 0x001b7650 cFEStateNetAccountMem_ShowPopup
 // ---------------------------------------------------------------------------
 
-
-
 // ---------------------------------------------------------------------------
 // Functions.
 
-pub(crate) mod fe_async {
-
-
-
-
-
-
-
-
-
-
-
-
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+pub(crate) mod fe_async {}
 
 /// `void AsyncFile_Shutdown()` (0x3df570): cancels every async block, then,
 /// while any block still has a live request, services the timer callbacks
@@ -4003,53 +2857,12 @@ pub fn async_file_shutdown(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
 /// Calls a target (direct or through the function table) returning to `ret`.
 pub(crate) fn call_fe_target(c: &mut Cpu, target: Target, ret: u32) -> Flow {
     match target {
         Target::Direct(f) => f.call(c, ret),
         Target::Table(addr) => call_ptr(c, addr, ret),
     }
-}
-
-/// The shape of a `cFE*` constructor: `UIState_ctor`-style base construction
-/// (optionally zeroing `a1`/`a2` for it), then the vtable `0x470000 - off`
-/// stored at `this + 8`. The base constructor is `callee`, returning to `ret`.
-pub(crate) fn fe_ctor_with_vtable(
-    c: &mut Cpu,
-    cycles: u64,
-    zero_a1: bool,
-    zero_a2: bool,
-    callee: Target,
-    ret: u32,
-    vtable_off: u32,
-) -> Flow {
-    c.cycles += cycles;
-    let frame = Frame::open(c, 0x20);
-    if zero_a1 {
-        c.g[A1][0] = 0;
-    }
-    if zero_a2 {
-        c.g[A2][0] = 0;
-    }
-    frame.save(c, S0, 0x10);
-    frame.save_ra(c, 0);
-    c.g[S0][0] = c.g[A0][0];
-    call_fe_target(c, callee, ret)?;
-    c.g[V1][0] = 0x47_0000;
-    c.g[V0][0] = c.g[S0][0];
-    c.g[V1][0] = sx(0x47_0000u32.wrapping_sub(vtable_off));
-    frame.restore_ra(c, 0);
-    let vtable = c.g[V1][0];
-    Addr(r32(c, S0).wrapping_add(8)).sw(c, vtable);
-    frame.restore(c, S0, 0x10);
-    frame.close(c);
-    Ok(())
 }
 
 /// The `cFE*` destructor shape: store the vtable `0x470000 - off` at
@@ -4074,9 +2887,6 @@ pub(crate) fn fe_dtor_with_vtable(
     frame.close(c);
     Ok(())
 }
-
-
-
 
 /// `void cFEStateNetMessenger_UpdateScrollBar(self, int pos, int count)`
 /// (0x1a5128): moves the scroll thumb (`ScrollButton`) along its track
@@ -4522,20 +3332,12 @@ pub fn cfe_state_net_messenger_find_next_pending(c: &mut Cpu) {
     });
 }
 
-
-
-
-
 /// `lw off(base reg)`, sign-extended.
 #[inline(always)]
 pub(crate) fn oc866_lw(c: &mut Cpu, base: usize, off: u32) -> u64 {
     let a = (c.g[base][0] as u32).wrapping_add(off);
     c.lw(a)
 }
-
-
-
-
 
 /// The `0x1a7718` tail of `ShowBuddyPresence`: set the wide text from the
 /// scratch buffer at `sp` (`a0` is already the text object).
@@ -5415,129 +4217,71 @@ fn c_fe_state_net_messenger_show_buddy_presence_resume(c: &mut Cpu) {
     });
 }
 
-
 // mpEngine
-
 
 // mpParentState (a cFEObj with a vtable at +8)
 
-
 // mpScreen
-
 
 // mTextColour (copied to the scroller)
 
-
 // mScrollIndex
-
 
 // mszSender
 
-
 // mpKeyboard
-
 
 // the message list header (S2 in AddMessage)
 
-
 // first slot of the list
-
 
 // one past the last used slot
 
-
 // the message the list is limited by
-
 
 // GetHashValue32 (StrHash)
 
-
 // cUIEngine_addScreenByHashName
-
 
 // cUIScreen_playFrame
 
-
 // cUIScreen_getObjectByHashName
-
 
 // cUITextScroll_setInputMap
 
-
 // cFEStateReadMessagePopup_RefreshText
-
 
 // cFEStateReadMessagePopup_LoadMessages
 
-
 // cFEStateReadMessagePopup_AddSentMessage
-
 
 // NetFEState_Update
 
-
 // NetFEState_HandleNetEvent
-
 
 // NetFEState_OnWidgetAction
 
-
 // NetFEState_OpenKeyboardStr
-
 
 // cKeyboardPopup_SetKeyEnabled
 
-
 // cKeyboardPopup_SetFunctionKeysEnabled
-
 
 // BuddyMan_Create
 
-
 // BuddyMan_IsConnected
-
 
 // BuddyMan_Reconnect
 
-
 // BuddyMan_SetPresence
-
 
 // BuddyMan_SendMessage
 
-
 // LobbyMan_Disconnect
-
 
 // memmove
 
-
 // the list's insert-or-notify helper of AddMessage
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `cPopupInfo_clearPopupConfirmation` (0x1c5860): clears the option list.
 pub(crate) const CLEAR_POPUP_CONFIRMATION: Callee = Callee {
@@ -6364,11 +5108,9 @@ pub(crate) fn net_fe_state_setup_buddy_action_popup_body(c: &mut Cpu) -> Flow {
     Ok(())
 }
 
-
 // ---------------------------------------------------------------------------
 // `cFEUseExistingAccount_Update` (0x001ac150): the per-frame update is the
 // network front end's (`NetFEState_Update`).
-
 
 // ---------------------------------------------------------------------------
 // `cFEUseExistingAccount_OnWidgetCreated` (0x001ac170): names the text
@@ -6377,96 +5119,34 @@ pub(crate) fn net_fe_state_setup_buddy_action_popup_body(c: &mut Cpu) -> Flow {
 // Enter* widgets are cleared, and the forgot-password widget is remembered.
 // `s1` is the widget, `s2` the screen; `s0` holds the name hash.
 
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // `cFEUseExistingAccount_OnPopupEvent` (0x001ac920): routes the popup event by
 // the popup's `miMiscData` tag (0x80e abort, 0x80f email, 0x81e save, 0x82c
 // login), anything else to the net front end's child handler.
-
-
 
 // ---------------------------------------------------------------------------
 // `cFEUseExistingAccount_OnLoginPopupEvent` (0x001acb48): the login popup's
 // answers. 17 sets `mbAskSave` and forwards; 15/16 clear it, forward and open
 // the persona select; 22 asks "save account?" when `mbAskSave` is set.
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // `cFEUseExistingAccount_OnSaveAccountAnswer` (0x001accd0): the "save account"
 // yes/no answer. Yes (15) creates the account record and pushes it as a popup;
 // 16 and 20 open the persona select; anything else is forwarded.
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // `cFEUseExistingAccount_OnKeyboardDone` (0x001acdd0): the keyboard finished.
 // Tag 6 copies the typed name into the "enter account name" text and the
 // LobbyMan account; tag 7 masks the typed password.
 
-
 // The widget's name hash is compared with the hash of each name in turn.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // Text ids shown by the labels and buttons (string table offsets; the
 // `-` ones are below the table base).
 
-
-
-
-
-
-
-
 // -0x2338
 
-
 // -0x328
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `void cFEStateOnlineCharacterSelect_FillPlayerInfo(self)` (0x1b1808): looks
 /// up the named widgets of the screen at `self+0x40` and sets their text and
@@ -6646,8 +5326,6 @@ pub fn online_select_fill_player_info(c: &mut Cpu) {
     });
 }
 
-
-
 /// `cFEStateChatRoom::cFEStateChatRoom(this)` (0x1b1f88): the base
 /// `NetFEState` constructor, then the chat room's vtable (0x46ae58), hash
 /// name 0x3d at +0xc, two zeroed 8-byte slots below the chat-line table at
@@ -6798,9 +5476,6 @@ pub fn cfe_state_chat_room_add_chat_line(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
-
 
 /// `void cFEStateChatRoom_UpdatePlayerQuality(cFEStateChatRoom* self)`
 /// (0x1b3bf0): walks the chat room's player slots (pointers at `self +
@@ -7124,9 +5799,6 @@ pub(crate) fn highlight_player_body(c: &mut Cpu) -> Flow {
     c.cycles += 1;
     Ok(())
 }
-
-
-
 
 /// `void cFEStateNetAccountMem_SetState(this, int state)` (0x001b70d0): stores
 /// the account-memory-card state and sets the popup text for it: card checks,
@@ -8784,17 +7456,11 @@ fn fe_state_net_account_mem_set_state_resume(c: &mut Cpu) {
     });
 }
 
-
 /// `NetFEState_FillYesNoList` (0x1a9a18).
 pub(crate) const STEP1_NET_FILL_YES_NO: Callee = Callee {
     addr: 0x001a_9a18,
     f: ee::s03::f_001a9a18,
 };
-
-
-
-
-
 
 /// `StrHash(s)` (0x317670, `GetHashValue32`) of the string at `s`, returning
 /// to `ret`.
@@ -8802,7 +7468,6 @@ pub(crate) fn step1_str_hash(c: &mut Cpu, s: u32, ret: u32) -> Flow {
     c.g[A0][0] = sx(s);
     call_ptr(c, 0x0031_7670, ret)
 }
-
 
 /// `cFEStateCreateStep1_OnWidgetCreated(this, widget)` (0x1b8aa0): fills the
 /// account form's help texts from the widget's state at +0x38, comparing the
@@ -8974,17 +7639,6 @@ pub(crate) fn widget_created_tail(c: &mut Cpu, frame: Frame) -> Flow {
     frame.restore(c, S0, 0x30);
     Ok(())
 }
-
-
-
-
-
-
-
-
-
-
-
 
 /// The float register `r` as an `FpuF32`.
 pub(crate) fn truncated_fpr(c: &Cpu, r: usize) -> crate::ps2f::FpuF32 {
@@ -9161,72 +7815,11 @@ pub fn cfe_state_create_step1_set_truncated_text(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// `StrHash` (GetHashValue32 of a string at `a0`).
 pub(crate) const FE_CS2_STR_HASH: u32 = 0x0031_7670;
 
 /// `sprintf`.
 pub(crate) const FE_CS2_SPRINTF: u32 = 0x0041_7828;
-
-
-
 
 /// `cUIText_setTextId(text, hash)`.
 pub(crate) const FE_CS2_TEXT_SET_TEXT_ID: u32 = 0x003a_1000;
@@ -9252,21 +7845,11 @@ pub(crate) const FE_CS2_NETFE_SHOW_POPUP: u32 = 0x001a_9bc0;
 #[cfg(test)]
 pub(crate) const FE_CS2_NETFE_UPDATE: u32 = 0x001a_8770;
 
-
-
-
-
-
 /// `self->field` / `text->field` at `base + off`.
 #[inline(always)]
 pub(crate) fn fe_cs2_at(base: u64, off: u32) -> Addr {
     Addr((base as u32).wrapping_add(off))
 }
-
-
-
-
-
 
 /// `cFEStateCreateDuplicate_OnWidgetCreated(self, text)` (0x001bbe00): one of
 /// the duplicate-rider widgets was created; give its text the right label (a
@@ -9766,8 +8349,6 @@ pub fn fe_state_create_duplicate_on_widget_action(c: &mut Cpu) {
     });
 }
 
-
-
 /// `cFEStateCreateDuplicate_FillNameSuggestions(this)` (0x001bc400): formats four name
 /// suggestions with `sprintf`, looks each one up and sends it to the name list box, then
 /// clears the list entries that are not used.
@@ -10112,44 +8693,13 @@ pub fn fe_state_create_duplicate_v31(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// `GetHashValue32` (`0x317670`): string address in A0, hash in V0.
 pub(crate) const HASH_FN: u32 = 0x0031_7670;
-
-
-
-
-
 
 pub(crate) const OC894_REFRESH_PLAYER_LIST: Callee = Callee {
     addr: 0x001b_e510,
     f: ee::s03::f_001be510,
 };
-
-
-
-
-
-
 
 /// `*(gp - back)` (`lw`), the globals the lobby code reads.
 pub(crate) fn gp_lw(c: &mut Cpu, back: u32) -> u64 {
@@ -10417,78 +8967,37 @@ pub fn c_fe_state_lobby_menu_fill_player_list(c: &mut Cpu) {
     })
 }
 
-
-
-
 // ---------------------------------------------------------------------------
 // cFEStateNetCreateRoomPopup_OnWidgetCreated (0x1be8b0)
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // cFEStateNetCreateRoomPopup_v25 (0x1bed58)
 // ---------------------------------------------------------------------------
 
-
 // ---------------------------------------------------------------------------
 // cFEStateLogin_Update (0x1bef40)
 // ---------------------------------------------------------------------------
-
 
 // ---------------------------------------------------------------------------
 // cFEStateLogin_v31 (0x1bf228)
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // cFEStateLogin_OnAccountMemPopupEvent (0x1bf438)
 // ---------------------------------------------------------------------------
 
-
-
-
 // ---------------------------------------------------------------------------
 // cFEStateLogin: popup event routing.
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // cFEStateLogin / cFEStateOnlineMainMenu: help popup setup (`v25`).
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // cFEStateOnlineMainMenu: update and widget-created routing.
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // cFEStateOnlineAgreement: constructor.
-
-
-
-
-
-
-
 
 /// `cFEStateOnlineAgreement_TransitionIn(self)` (0x1c0b20): fetches the
 /// transition's owner objects and text, sets the two state words at `+0x7c`
@@ -10630,10 +9139,6 @@ pub(crate) fn transition_in_body(c: &mut Cpu) -> Flow {
     Ok(())
 }
 
-
-
-
-
 /// `cUIText_setAsciiString(text, "str_sp")` then `text->setVisible(1)`
 /// through its vtable (`text` in s1): the visible-message step of
 /// OnWidgetCreated. `set_ret` and `visible_ret` are the two return addresses.
@@ -10738,8 +9243,6 @@ pub fn c_fe_state_net_quick_messages_on_widget_created(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
 
 /// `cFEStateNetQuickMessages_RefreshMessage(self, i)` (0x1c2468): formats the
 /// label of quick message `i` (`sprintf` of `i + 1`), builds its text from the
@@ -10992,30 +9495,6 @@ pub fn cfe_state_net_quick_messages_set_text_ellipsized(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `NetFEState_ShowNetErrorPopup` (0x001a9cc0): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
@@ -17785,7 +16264,6 @@ pub(crate) fn show_player_info_body(c: &mut Cpu) -> Flow {
     Ok(())
 }
 
-
 /// `NetFEState_OnNetEvent` (0x001a8b88): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
 /// Any other `pc` (a resume after an unwound callee or event) runs the
@@ -19246,14 +17724,6 @@ fn net_fe_state_handle_net_event_resume(c: &mut Cpu) {
         }
     });
 }
-
-
-
-
-
-
-
-
 
 /// `cFEStateChatRoom_OnBuddyActionEvent` (0x001b35b0): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
@@ -21766,8 +20236,6 @@ fn c_fe_state_net_config_on_login_popup_event_resume(c: &mut Cpu) {
         }
     });
 }
-
-
 
 /// `cFEStateNetAccountMem_Update` (0x001b7cb8): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
@@ -24366,12 +22834,6 @@ fn c_fe_state_net_account_mem_format_failed_text_resume(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
 /// `cFEStateOnlineAgreement_OnWidgetAction` (0x001c0d28): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
 /// Any other `pc` (a resume after an unwound callee or event) runs the
@@ -24885,8 +23347,6 @@ fn c_fe_state_online_agreement_on_widget_action_resume(c: &mut Cpu) {
         }
     });
 }
-
-
 
 /// `cFEStateNetQuickMessages_OnWidgetAction` (0x001c2740): events 4..13 by jump table: 5 edits quick message `idx` (< 10) in the keyboard popup, 6 asks to save (changed) or goes back to the SSX World screen, 8 opens the messenger, 13 stores the edited message, 4 asks to reset the messages; others go to `NetFEState_OnWidgetAction`.
 pub fn c_fe_state_net_quick_messages_on_widget_action(c: &mut Cpu) {
@@ -27793,20 +26253,6 @@ fn c_fe_state_stats_on_widget_action_resume(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// `void NetFE_ShowPlayerStats(cUIScreen* screen, FindPlayerEvent* msg)` (0x001afa60):
 /// the net lobby's player-stats panel. Copies the opponent name and stats into
 /// LobbyMan, then fills the name, rank, games-played, win-ratio (percent) and
@@ -29473,7 +27919,6 @@ pub fn c_fe_state_online_character_select_show_char_stats(c: &mut Cpu) {
     })
 }
 
-
 /// `void cFEStateChatRoom_RefreshPlayerList(self, int reselect)` (0x1b2378):
 /// rebuild the six visible rows of the chat room's player list. Asks the lobby
 /// manager for the player count, scrolls/resizes the `PlayerListMenu`, fills
@@ -29722,7 +28167,6 @@ pub fn cfe_state_chat_room_refresh_player_list(c: &mut Cpu) {
         Ok(())
     })
 }
-
 
 /// `void cFEStateNetConfig_ShowCardErrorPopup(self, popupId, cardError, cardSlot)`
 /// (0x1b4888): fill the network popup (`+0xbc` info block of the popup from
@@ -30101,8 +28545,6 @@ pub fn cfe_state_net_config_show_card_error_popup(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
 
 /// `NetConfigAuthPopup_Update(self)` (0x001b6798): per-frame update of the DNAS
 /// authentication popup of the network setup screen. A small state machine on
@@ -31212,7 +29654,6 @@ fn fe_state_create_step1_validate_account_name_resume(c: &mut Cpu) {
         }
     });
 }
-
 
 /// `cFEStateLobbyMenu_OnWidgetCreated(self, obj)` (0x001bce38): the lobby menu
 /// screen reports each widget as it is created; the widget's hash name is
@@ -33104,16 +31545,6 @@ pub fn fe_state_lobby_menu_refresh_room_lists(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // cFEStateNetCreateRoomPopup_OnWidgetAction.
 
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // cFEStateLogin_OnWidgetCreated.
 
@@ -33361,7 +31792,6 @@ pub fn c_fe_state_login_on_widget_created(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // cFEStateLogin_OnWidgetAction.
-
 
 // ---------------------------------------------------------------------------
 // cFEStateOnlineAgreement_LoadTermsText.
@@ -33896,11 +32326,6 @@ pub fn c_fe_state_online_agreement_load_terms_text(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // cFEStateNetQuickPlayPopup_OnWidgetCreated.
 
-
-
-
-
-
 // Callees, all called through the function table as the generated bodies do.
 pub(crate) const OC922_STR_HASH: u32 = 0x0031_7670;
 
@@ -33910,22 +32335,11 @@ pub(crate) const OC922_SPRINTF: u32 = 0x0041_7828;
 
 pub(crate) const OC922_SET_STRING: u32 = 0x003a_0c50;
 
-
 pub(crate) const OC922_RESET_SCROLL: u32 = 0x0039_b760;
-
-
-
-
-
-
-
-
 
 pub(crate) const OC922_RANK_COUNT: u32 = 0x0025_f338;
 
 pub(crate) const OC922_RANK_ENTRY: u32 = 0x0025_f388;
-
-
 
 /// `lw` of `reg + off`.
 #[inline]
@@ -33939,16 +32353,9 @@ pub(crate) fn oc922_add(c: &Cpu, reg: usize, k: u32) -> u64 {
     sx((c.g[reg][0] as u32).wrapping_add(k))
 }
 
-
-
 // ---------------------------------------------------------------------------
 // cFEStateNetQuickPlayPopup_OnWidgetAction (0x001c1560)
 // ---------------------------------------------------------------------------
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // cFEStateStats_RefreshResults (0x001c3310)
@@ -34188,13 +32595,9 @@ pub fn oc922_stats_refresh_results(c: &mut Cpu) {
 // cFEStateStats_SetEventCourseVisible (0x001c4538)
 // ---------------------------------------------------------------------------
 
-
-
 // ---------------------------------------------------------------------------
 // cFEStateStats_FillEventList (0x001c47a8)
 // ---------------------------------------------------------------------------
-
-
 
 #[inline(always)]
 pub(crate) fn oc923_lw(c: &mut Cpu, reg: usize, off: u32) -> u64 {
@@ -34443,8 +32846,6 @@ pub fn net_fe_state_update_message_count(c: &mut Cpu) {
     })
 }
 
-
-
 /// `void NetFEState_OpenChallengePopup(self, name, popup, event, fromPopup)`
 /// (0x1abcd0): clears `mUserPopupOpen`, forwards the child event, makes sure
 /// the messenger session exists, then pushes the "challenge received" popup
@@ -34571,11 +32972,6 @@ pub fn net_fe_state_open_challenge_popup(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
-
-
-
 
 /// `void NetFE_FormatRoomName(const char* src, void* out)` (0x1b25e0): turns
 /// a room file name `name.ext` into the display name: the known names
@@ -34773,12 +33169,6 @@ pub fn net_fe_format_room_name(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
-
-
-
-
 
 /// `void cFEStateNetConfig_OnCreateConfigPopupEvent(this, popup, event)`
 /// (0x1b5bd8): event 0xF forwards it, purges the front-end audio, runs
@@ -35248,10 +33638,6 @@ pub fn cfe_state_net_config_on_widget_action(c: &mut Cpu) {
     });
 }
 
-
-
-
-
 /// `bool cFEStateCreateStep1_ValidateEmail(self)` (0x1b9b18): the account
 /// creation step 1 email check. An empty address opens the "email missing"
 /// popup; otherwise the format check decides whether the popup says
@@ -35550,7 +33936,6 @@ pub fn cfe_state_create_step1_validate_password(c: &mut Cpu) {
     });
 }
 
-
 /// A gcc 2.9x virtual call whose vtable word is already in `vt`:
 /// `A0 = lh(vt + slot)` (the `this` delta), `func = lw(vt + slot + 4)`,
 /// `jalr func` with `A0 = obj + delta`, returning to `ret`.
@@ -35582,8 +33967,6 @@ pub(crate) fn oc926_vcall(
     c.g[vt][0] = Addr(r32(c, obj)).off(vt_off).lw(c);
     oc926_call_slot(c, obj, vt, func, slot, ret)
 }
-
-
 
 /// `void cFEStateStats_UpdateScrollBar(self, pos, count)` (0x1c3d68): position
 /// the scroll-bar thumb widget (`ScrollThumb`, found by name under
@@ -35873,10 +34256,6 @@ pub fn c_fe_state_stats_fill_course_list(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
-
-
 
 /// `cFEStateStats_OnWidgetCreated(this, widget)` (0x001c2f00): a screen widget was just created; its name hash is matched against the known names (stat page widgets, scroll widget, numbered `sprintf` names) and stored in the matching slot of `this`, with the widget's visibility method called.
 /// Any other `pc` (a resume after an unwound callee or event) runs the
@@ -37194,13 +35573,6 @@ fn c_fe_state_stats_on_widget_created_resume(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
-
 /// `void cFEStateNetMessenger_v34(self, popup, int kind)` (0x1a49a0): the
 /// messenger's popup-event handler (variant 1). Kind 15 opens the challenge
 /// popup for the selected user, 16 forwards the event and reads or sends a
@@ -37744,12 +36116,6 @@ pub fn oc1133_net_messenger_popup_v35(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
 /// `cFEStateNetMessenger_RefreshRosterEntries()` (0x1a6f70): for every roster entry `i` of the global session
 /// (`gp+0x238`, created on demand through `0x260f80` / `0x261460` / `0x2613c8` / `0x25b800` before each use)
 /// that has a name (`0x2625c8`) and is flagged (`0x262400`), it asks whether a record (`0x263128`) or messages
@@ -38160,12 +36526,6 @@ pub fn cfe_state_net_messenger_refresh_roster_entries(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -38177,7 +36537,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::lib::eafile::tests::ea_install_fakes;
     pub(crate) use crate::game::lib::eafile::tests::EAF_RET_FH;
 
-
     use crate::difftest::fakes;
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::fake_call;
@@ -38186,7 +36545,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::LOG_RESULTS;
-
 
     use crate::difftest::fill;
 
@@ -38197,7 +36555,6 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
     use crate::difftest::RA as SENTINEL_RA;
     use crate::difftest::RA as TEST_RA;
-    use crate::difftest::RA as RET;
 
     use crate::difftest::SP;
 
@@ -38206,42 +36563,19 @@ pub(crate) mod tests {
     pub(crate) use crate::game::dirtysock::tagsunk::tests::common;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::clear as clear_3;
 
-
-
-
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::gp_at;
-
 
     pub(crate) use crate::game::dirtysock::tagsunk::tests::SEEDS_7 as SEEDS_5;
 
-
-
-
-
-
-
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
-
-    pub(crate) use crate::game::fe::ovstatepause::tests::globals_2 as globals_3;
-
 
     pub(crate) use crate::game::movie::movieplayer::tests::BE_LIBRARY;
 
-
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::alloc;
-
-
 
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::heap_init as heap_init_2;
 
-
-
-
-
     pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
-
-
-
 
     use crate::difftest::check_paths;
     use crate::difftest::events::check_events;
@@ -38251,27 +36585,8 @@ pub(crate) mod tests {
     pub(crate) use crate::game::lib::eafile::tests::EAF_CTRL;
     pub(crate) use crate::game::lib::eafile::tests::EAF_MAGIC;
 
-
-
-
-
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// The lazily built BE singleton (`gp - 0x1f04`) pointed at a zeroed dummy:
     /// with it zero some callees run to the file system looking for disc data.
@@ -38286,12 +36601,6 @@ pub(crate) mod tests {
         c.bus.write32(0x0053_8b00 + 4, 0x42);
         c.bus.write32(crate::difftest::fakes::LOG_RESULTS, 0x42);
     }
-
-
-
-
-
-
 
     /// The behaviour library singleton (a zeroed dummy, so
     /// `BELibrary_GetInstance` neither constructs one nor reads the disc) and
@@ -38317,37 +36626,6 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------- net/fe
-
-
-
-
-    /// `BELibrary_GetInstance` fast path: the singleton must be non-null,
-    /// otherwise it allocates and initialises itself.
-    pub(crate) fn be_library_2(c: &mut Cpu) {
-        c.bus.write32(GAME_GP.wrapping_sub(0x1f04), DATA + 0x3000);
-    }
-
-
-
-
-
-
-
-
-
-    pub(crate) fn net_fe_state_ctor_test(generated: GuestFn, hand: GuestFn, salt: u64) {
-        check(generated, hand, 30, &|c, seed| {
-            let _r = machine(c, seed, salt, 1);
-            globals_3(c);
-            c.g[A0][0] = sx(DATA);
-            c.g[A1][0] = sx(DATA + 0x3000);
-        });
-    }
-
-
-
-
-
 
     /// The game's pool allocator: `gp_2+0xdd8` ready plus four free nodes in
     /// each of the seven size classes (8 to 512 bytes).
@@ -38375,20 +36653,6 @@ pub(crate) mod tests {
             c.bus.write32(GAME_GP + slot, pool);
         }
     }
-
-    /// A dummy movie-player object whose method slot `off` calls the fake
-    /// callee.
-    pub(crate) fn fake_method(c: &mut Cpu, base: u32, off: u32) {
-        c.bus.write16(base + off, 0);
-        c.bus.write32(base + off + 4, FAKE);
-    }
-
-
-
-
-
-
-
 
     /// The main heap's arena header (initialised by [`heap_init`]).
     pub(crate) const MEM_HEAP: u32 = 0x004f_f250;
@@ -38474,21 +36738,9 @@ pub(crate) mod tests {
 
     // ----------------------------------------------------------------- child events
 
-
-
-
     // -------------------------------------------------- net account mem stepping
 
-
-
-
-
-
-
     // ------------------------------------------------------------ state ctors
-
-
-
 
     /// The engine's size-class pool allocator: `gp+0xdd8` ready plus 64 free
     /// nodes in each of the seven size classes, spaced by that class's block
@@ -38523,21 +36775,11 @@ pub(crate) mod tests {
     // -----------------------------------------------------------------------
     // 0x1b0f60 cFEStateOnlineCharacterSelect_ctor.
 
-
     // -----------------------------------------------------------------------
     // 0x1be7d8 cFEStateNetCreateRoomPopup_ctor.
 
-
-
-
-
-
-
-
     // ------------------------------------------------------------------
     // Front end.
-
-
 
     #[test]
     fn c_fe_state_net_quick_messages_transition_in_matches() {
@@ -38559,9 +36801,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
     #[test]
     fn cfe_state_online_agreement_dtor_matches() {
         check(
@@ -38580,25 +36819,7 @@ pub(crate) mod tests {
         );
     }
 
-
-    pub(crate) fn put_str_2(c: &mut Cpu, at: u32, s: &str) {
-        for (i, b) in s.bytes().enumerate() {
-            c.bus.write8(at + i as u32, b);
-        }
-        c.bus.write8(at + s.len() as u32, 0);
-    }
-
-
     // ------------------------------------------------------- net FE handlers
-
-
-
-
-
-
-
-
-
 
     /// Zero `words` words at `at`.
     pub(crate) fn clear_4(c: &mut Cpu, at: u32, words: u32) {
@@ -38676,12 +36897,7 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Front-end.
 
-
     // ------------------------------------------------- rate: front-end timers
-
-
-
-
 
     /// The lazily built BELibrary singleton (`gp - 0x1f04`): a zeroed dummy,
     /// so nothing tries to read the file system for it.
@@ -38729,7 +36945,6 @@ pub(crate) mod tests {
         }
     }
 
-
     pub(crate) fn init_setup(c: &mut Cpu, seed: u32, salt: u64) {
         machine(c, seed, salt, 3);
         be_library_4(c);
@@ -38739,14 +36954,6 @@ pub(crate) mod tests {
         // A null/zeroed engine makes the hash lookup miss and build a screen.
         c.bus.write32(DATA + 0x10, DATA + 0x1000);
     }
-
-
-
-
-
-
-
-
 
     pub(crate) const OBJ: u32 = DATA + 0x1000;
 
@@ -38781,11 +36988,6 @@ pub(crate) mod tests {
         w_3(c, race + 0x7c, 0);
     }
 
-
-
-
-
-
     /// The engine's size-class pool allocator (`gp_7 + 0xdd8` and the free lists
     /// at `gp_7 + 0x2a60..0x2a84`), copied from `oc57`/`oc69`.
     pub(crate) fn pool_allocator_6(c: &mut Cpu) {
@@ -38817,7 +37019,6 @@ pub(crate) mod tests {
 
     /// A second scratch object.
     pub(crate) const OBJ2_2: u32 = DATA + 0x800;
-
 
     /// The zeroed BELibrary dummy.
     pub(crate) const BE: u32 = DATA + 0x3_0000;
@@ -38875,25 +37076,7 @@ pub(crate) mod tests {
         r
     }
 
-    /// A screen whose hash table holds `node` with hash 0 (`StrHash("")` is 0
-    /// on the test machine: the tag strings are not loaded).
-    pub(crate) fn hash_object(c: &mut Cpu, screen: u32, node: u32) {
-        w(c, screen + 0x38, DATA + 0x30_0100);
-        w(c, DATA + 0x30_0100, 1);
-        w(c, screen + 0x3c, DATA + 0x30_0000);
-        w(c, DATA + 0x30_0000, node);
-        w(c, node + 0x38, 0);
-    }
-
-
     // ---------------------------------------------------------------- front end
-
-
-
-
-
-
-
 
     /// The test world / race manager / BE_2 singleton live high in `DATA`.
     pub(crate) const W: u32 = DATA + 0x3d_0000;
@@ -38973,19 +37156,7 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
-
     // ---------------------------------------------------------- front-end states
-
-
-
-
-
 
     pub(crate) const SEEDS_8: u32 = 64;
 
@@ -39041,19 +37212,7 @@ pub(crate) mod tests {
         b(c, a + s.len() as u32, 0);
     }
 
-
-
-
-
-
-
-
     // ------------------------------------------------------------------ front end
-
-
-
-
-
 
     /// The dummy world (`world -> +0x84 -> game -> +0xc -> race`).
     pub(crate) const WORLD_3: u32 = DATA + 0x8_0000;
@@ -39125,17 +37284,8 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
     // -----------------------------------------------------------------------
     // Net/online front-end states.
-
-
-
 
     pub(crate) const SEEDS_11: u32 = 40;
 
@@ -39170,31 +37320,8 @@ pub(crate) mod tests {
         b(c, a + s.len() as u32, 0);
     }
 
-
     // ------------------------------------------------------------------
     // Front-end network states.
-
-
-
-
-
-
-    /// Call a guest function with `args` in a0.. and return `v0`.
-    pub(crate) fn run_6(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = RET as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(c.pc, RET, "setup call {addr:#x} did not return");
-        c.g[V0][0]
-    }
-
-    /// The ELF string hash of the string at_3 `s`.
-    pub(crate) fn str_hash(c: &mut Cpu, s: u32) -> u32 {
-        run_6(c, 0x0031_7670, ee::s10::f_00317670, &[s as u64]) as u32
-    }
 
     /// A NUL-terminated byte string at_3 `addr`.
     pub(crate) fn put_str_3(c: &mut Cpu, addr: u32, s: &[u8]) {
@@ -39203,25 +37330,6 @@ pub(crate) mod tests {
         }
         c.bus.write8(addr + s.len() as u32, 0);
     }
-
-    /// A UIScreen at_3 `screen` whose only child (`+0x38` -> count cell, `+0x3c`
-    /// -> array) has id `id`; the child is a UI text object whose `+0x8` slot
-    /// `+0x28` calls the fake. Returns the child.
-    pub(crate) fn screen_with(c: &mut Cpu, r: &mut Rng, screen: u32, id: u32) -> u32 {
-        let node = screen + 0x100;
-        let vt = vtable(c, r, &[0x28]);
-        c.bus.write32(screen + 0x38, screen + 0x10);
-        c.bus.write32(screen + 0x3c, screen + 0x20);
-        c.bus.write32(screen + 0x10, 1);
-        c.bus.write32(screen + 0x20, node);
-        c.bus.write32(node + 0x8, vt);
-        c.bus.write32(node + 0x38, id);
-        node
-    }
-
-
-
-
 
     pub(crate) const SEEDS_12: u32 = 200;
 
@@ -39299,16 +37407,8 @@ pub(crate) mod tests {
         pool_4(c);
     }
 
-
-
-
-
-
     // ------------------------------------------------------------------
     // Front-end / online state handlers.
-
-
-
 
     pub(crate) const SEEDS_13: u32 = 200;
 
@@ -39420,13 +37520,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
-
     // A setup wrapper that also runs `alloc_base_3`.
     pub(crate) fn alloc_base_setup<'a>(
         f: impl Fn(&mut Cpu, u32, &mut Rng) + 'a,
@@ -39439,15 +37532,9 @@ pub(crate) mod tests {
 
     // --------------------------------------------------------------- net events
 
-
-
-
     // ------------------------------------------------------- front-end widget
 
-
-
     // ---------------------------------------------------- read-message popup
-
 
     // ------------------------------------------------------------------
     // Shared fixtures.
@@ -39536,11 +37623,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Front end / online states.
 
-
-
-
-
-
     /// Objects and buffers in the test data area (below the fixtures'
     /// reserved blocks: BE at +0x30000, WORLD_5 at +0x80000, the fake log at
     /// 0x900000 and the pools above +0x400000).
@@ -39548,11 +37630,7 @@ pub(crate) mod tests {
 
     pub(crate) const OBJ2_3: u32 = DATA + 0x800;
 
-
-    pub(crate) const SCR: u32 = DATA + 0x10000;
-
     pub(crate) const CHILD: u32 = DATA + 0x11000;
-
 
     pub(crate) const WORLD_5: u32 = DATA + 0x8_0000;
 
@@ -39604,11 +37682,6 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------- front end
-
-
-
-
-
 
     pub(crate) const SEEDS_14: u32 = 40;
 
@@ -39703,12 +37776,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
     // ------------------------------------------------------- ASCII formatting
 
     pub(crate) fn format_fixture(c: &mut Cpu, seed: u32, buf: u32, fmt: u32) {
@@ -39781,8 +37848,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
     // Objects and buffers in the test data area (below the fixtures'
     // reserved blocks: BE at +0x30000, WORLD_6 at +0x80000, the fake log at
     // 0x900000 and the pools above +0x400000).
@@ -39842,9 +37907,6 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------- front end
-
-
-
 
     pub(crate) const SEEDS_15: u32 = 120;
 
@@ -39923,14 +37985,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
-
-
     /// Compare against the generated body and require *everything* to match:
     /// hard state, caller-saved registers (`soft`) and LO/HI.
     pub(crate) fn strict(g: GuestFn, h: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
@@ -39945,9 +37999,6 @@ pub(crate) mod tests {
             );
         }
     }
-
-
-
 
     pub(crate) const SEEDS_16: u32 = 200;
 
@@ -40004,8 +38055,6 @@ pub(crate) mod tests {
         };
     }
 
-
-
     #[test]
     fn cfe_state_net_config_show_checking_card_popup_matches() {
         check(
@@ -40030,7 +38079,6 @@ pub(crate) mod tests {
         );
     }
 
-
     /// `check`, but a caller-saved difference fails too: the fake-call log lives
     /// in RAM and every GPR is visible to it, so nothing may differ.
     pub(crate) fn check_all(
@@ -40051,9 +38099,6 @@ pub(crate) mod tests {
         }
     }
 
-
-
-
     pub(crate) const W_7: u32 = DATA + 0x5_0000;
 
     pub(crate) const RM_3: u32 = DATA + 0x5_1000;
@@ -40072,9 +38117,6 @@ pub(crate) mod tests {
         c.bus.write32(RM_3 + 0x10, 0);
         r
     }
-
-
-
 
     /// The dummy world.
     pub(crate) const WORLD_8: u32 = DATA + 0x8_0000;
@@ -40142,7 +38184,6 @@ pub(crate) mod tests {
         }
     }
 
-
     /// Assert no differences at all (hard, caller-saved and LO/HI).
     pub(crate) fn diff(gen: GuestFn, hand: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
         for seed in 0..seed_count(seeds) {
@@ -40157,8 +38198,6 @@ pub(crate) mod tests {
         }
     }
 
-
-
     /// A scratch world/UI object graph used by the front-end tests.
     pub(crate) fn fe_base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
         let r = machine(c, seed, salt, 0);
@@ -40168,10 +38207,6 @@ pub(crate) mod tests {
         pool_10(c);
         r
     }
-
-
-
-
 
     pub(crate) const SEEDS_17: u32 = 120;
 
@@ -40235,7 +38270,6 @@ pub(crate) mod tests {
         r
     }
 
-
     /// `check`, but a caller-saved difference fails too: scratch registers are
     /// visible to fake callees, so nothing may differ.
     pub(crate) fn check_all_2(
@@ -40255,11 +38289,6 @@ pub(crate) mod tests {
             );
         }
     }
-
-
-
-
-
 
     // ------------------------------------- cFEStateNetConfig_LoadConfigList
 
@@ -40376,43 +38405,25 @@ pub(crate) mod tests {
         }
     }
 
-
     driven!(gen_async_file_finish, ee::s14::f_003df028__generated);
-
 
     driven!(gen_async_file_free, ee::s14::f_003defc0__generated);
 
-
     driven!(gen_async_file_on_close, ee::s14::f_003df0b8__generated);
-
 
     driven!(gen_async_file_on_open, ee::s14::f_003df2c0__generated);
 
-
-
     driven!(gen_async_file_on_read_chunk, ee::s14::f_003df0f0__generated);
-
-
-
 
     driven!(gen_async_file_on_size, ee::s14::f_003df1e0__generated);
 
-
     driven!(gen_async_file_pool_pop, ee::s14::f_003deed8__generated);
-
 
     driven!(gen_async_file_pool_push, ee::s14::f_003dee70__generated);
 
-
     driven!(gen_async_file_cancel, ee::s14::f_003dfaf0__generated);
 
-
-
-
-
     driven!(gen_async_file_get_result, ee::s14::f_003df9d8__generated);
-
-    
 
     /// The EA timer table (`EATimer_ServiceCallbacks`: 16 timers of
     /// function, period, due tick, running flag) and the current tick.
@@ -40461,30 +38472,15 @@ pub(crate) mod tests {
         }
     }
 
-
-
-
-
     driven!(gen_async_file_init, ee::s14::f_003df488__generated);
-
-
-
 
     driven!(gen_async_file_load_into, ee::s14::f_003df748__generated);
 
-
     driven!(gen_async_file_load, ee::s14::f_003df690__generated);
-
-
-
 
     driven!(gen_async_file_read_range, ee::s14::f_003df808__generated);
 
-
-
     driven!(gen_async_file_set_callback, ee::s14::f_003df8e8__generated);
-
-
 
     driven!(gen_async_file_shutdown, ee::s14::f_003df570__generated);
 
@@ -40548,67 +38544,25 @@ pub(crate) mod tests {
 
     // Arm totals (cycles of the generated body) each fixture must reach.
 
-
-
-
-
-
-
-
-
     const PATHS_SHUTDOWN: [u64; 7] = [19, 58, 135, 193, 338, 385, 405];
-
 
     driven!(
         gen_async_file_on_read_range_chunk,
         ee::s14::f_003df3c0__generated
     );
 
-    
-
-    /// A constructor that calls game code which allocates or reads the
-    /// singleton: the pool allocator and a real heap arena (`call_machine`),
-    /// the BE library dummy and a world, the allocator mutex when `alloc`.
-    pub(crate) fn heap_state_case(generated: GuestFn, hand: GuestFn, entry: u32, alloc: bool) {
-        check(generated, hand, 40, &|c, seed| {
-            call_machine(c, seed, entry as u64, 0);
-            be_library_2(c);
-            world(c);
-            if alloc {
-                allocator(c);
-            }
-            c.g[A0][0] = (DATA + 0x2000) as u64;
-            c.pc = entry;
-        });
-    }
-
-
-
     use crate::difftest::fresh;
 
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) const OC863_SELF: u32 = DATA + 0x1000;
 
     pub(crate) const OC863_POPUP: u32 = DATA + 0x2000;
 
-
     pub(crate) const OC863_BUDDY: u32 = DATA + 0x4000;
 
     pub(crate) const OC863_BUDLIST: u32 = DATA + 0x4400;
-
 
     pub(crate) const OC863_TRACK: u32 = DATA + 0x7000;
 
@@ -40689,8 +38643,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
     /// `UpdateScrollBar`: the early exits (no screen, `pos < 0`,
     /// `count < pos`, `count <= 0`, a missing widget) and the move of the
     /// thumb for `count` 1 and 2+.
@@ -40759,22 +38711,6 @@ pub(crate) mod tests {
     // Fixture blocks, all clear of the fake log (DATA+0x100000), the fake
     // pointers (DATA..DATA+0x40000) and the oc736 mailboxes.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     /// Write the C string `s` into guest RAM at `addr`.
     pub(crate) fn oc865_str(c: &mut Cpu, addr: u32, s: &str) {
         for (i, b) in s.bytes().enumerate() {
@@ -40782,16 +38718,6 @@ pub(crate) mod tests {
         }
         c.bus.write8(addr + s.len() as u32, 0);
     }
-
-
-
-
-
-
-
-
-
-
 
     /// Gate word of the oc866 fakes (`DATA+0x200000` and up is free).
     pub(crate) const OC866_CTRL: u32 = DATA + 0x20_0000;
@@ -41032,9 +38958,6 @@ pub(crate) mod tests {
         ),
     );
 
-
-
-
     /// `seed % 14` is the status code (11..13 are out of range), `seed / 14 % 2`
     /// the `plain` flag, with a missing screen, tag string or second text object
     /// now and then, and an invalid jump-table entry for code 10.
@@ -41099,17 +39022,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
-
-
-
-
 
     /// Gate word in the machine's RAM: the fakes answer only when it is set.
     pub(crate) const OC871_CTRL: u32 = DATA + 0x20_0000;
@@ -41416,14 +39328,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
     /// A leaf (`0x1406c0`, returns 0) for every indirect slot the paths call.
     pub(crate) const OC879_LEAF: u32 = 0x0014_06c0;
 
@@ -41459,8 +39363,6 @@ pub(crate) mod tests {
         c.bus.write32(a + 0x20, 0);
     }
 
-
-
     #[test]
     fn online_select_fill_player_info_matches() {
         check(
@@ -41480,8 +39382,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
 
     #[test]
     fn cfe_state_chat_room_ctor_matches() {
@@ -41530,7 +39430,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     /// A player object: vtable at `obj + 8`, method at `+0x4c` (a leaf that
     /// returns), adjustment `+0x48` zero.
@@ -41587,8 +39486,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
     /// Account-memory state machine fixture: the self object at DATA+0x10000,
     /// the world pointer at gp-0x848 and the SharedLoginMan pointer at gp+0x2e0
     /// point into DATA, the state-handler table is the game's own (ELF image),
@@ -41621,11 +39518,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
     /// Writes `text` as a NUL-terminated string at `addr` and returns the hash
     /// the guest `StrHash` computes for it.
     pub(crate) fn oc888_name(c: &mut Cpu, addr: u32, text: &[u8]) -> u32 {
@@ -41635,7 +39527,6 @@ pub(crate) mod tests {
         c.bus.write8(addr + text.len() as u32, 0);
         crate::game::hashvalue::str_hash(text)
     }
-
 
     #[test]
     fn cfe_state_create_step1_on_widget_created_matches() {
@@ -41673,8 +39564,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
 
     /// The gate word in the machine's RAM: the fakes only run where it is set.
     pub(crate) const OC889_GATE: u32 = DATA + 0x20_0000;
@@ -41891,33 +39780,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     /// Gate of the callee fakes: they answer only while this word holds
     /// `OC891_MAGIC` in the machine's RAM (otherwise the body they replaced runs).
     pub(crate) const OC891_CTRL: u32 = DATA + 0x000f_0000;
@@ -41926,7 +39788,6 @@ pub(crate) mod tests {
 
     /// The object (`self`) the account screens read, its popup and account.
     pub(crate) const OC891_SELF: u32 = DATA + 0x4000;
-
 
     pub(crate) const OC891_ACCOUNT: u32 = DATA + 0x6000;
 
@@ -42084,12 +39945,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
     #[test]
     fn cfe_state_create_duplicate_on_widget_created_matches() {
         oc891_install();
@@ -42172,8 +40027,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
     #[test]
     fn fe_state_create_duplicate_fill_name_suggestions_matches() {
         check(
@@ -42203,19 +40056,11 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
     /// Scrambled registers and the fake hooks, with the entry in `pc`.
     pub(crate) fn base_21(c: &mut Cpu, seed: u32, salt: u64, entry: u32) {
         let _ = machine(c, seed, salt, 4);
         c.pc = entry;
     }
-
-
-
 
     /// The lobby's channel tables (four lock widgets and boxes, pairs
     /// 0..3), the lock vtable (both setVisible slots are fakes), the text
@@ -42295,25 +40140,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     #[test]
     fn cfe_online_agreement_transition_in_matches() {
         check(
@@ -42347,16 +40173,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
     /// Fixture: `self` at DATA+0x1000 with its message slots, `text` at
     /// DATA+0x2000 whose hash (+0x38) is random (so the username/Menu paths
     /// rarely match: no hash oracle here), and a vtable at DATA+0x2800 whose
@@ -42383,10 +40199,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
     /// The globals the net FE state's constructor and the quick-message
     /// formatting read (the BELibrary dummy and the world).
     pub(crate) fn oc899_globals(c: &mut Cpu) {
@@ -42397,8 +40209,6 @@ pub(crate) mod tests {
         c.bus.write16(DATA + 0x6_9100 + 0x20, 0x10);
         c.bus.write32(DATA + 0x6_9100 + 0x24, fakes::FAKE + 0x10);
     }
-
-
 
     #[test]
     fn refresh_message_matches() {
@@ -42453,26 +40263,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     // -----------------------------------------------------------------
     // Tests of the formerly unregistered net-config / lobby-menu /
@@ -42756,8 +40546,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
     #[test]
     fn lobby_man_get_error_string_matches() {
         check(
@@ -42780,9 +40568,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
     #[test]
     fn ps2_sound_manager_init_matches() {
         check(
@@ -42803,9 +40588,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
 
     use crate::difftest::fakes::machine_rt;
     use crate::difftest::fakes::LOG_COUNT;
@@ -43219,24 +41001,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) const SELF: u32 = DATA + 0x1000;
 
     pub(crate) const LIST_A: u32 = DATA + 0x3400;
@@ -43365,21 +41129,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Fixture areas, clear of the fake log (DATA+0x100000) and of the
     /// pointers the fakes return (remapped into `OC910_WIN`).
@@ -43874,7 +41623,6 @@ pub(crate) mod tests {
         c.pc = 0x001a_fe68;
     }
 
-
     /// The screen failing, the buddy-manager arms, the challenger missing or
     /// present and unwinds give several distinct paths.
     #[test]
@@ -43911,7 +41659,6 @@ pub(crate) mod tests {
         c.pc = 0x001b_0708;
     }
 
-
     #[test]
     fn c_fe_state_challenge_received_popup_v31_paths() {
         let seen = oc910_paths(ee::s03::f_001b0708__generated, 14 * 16, &oc910_v31_setup);
@@ -43938,7 +41685,6 @@ pub(crate) mod tests {
         c.g[A1][0] = OC910_CHARSEL_EVENTS[(seed % 10) as usize] as u64;
         c.pc = 0x001b_15d8;
     }
-
 
     #[test]
     fn c_fe_state_online_character_select_v31_paths() {
@@ -43976,7 +41722,6 @@ pub(crate) mod tests {
         c.g[A2][0] = event as u64;
         c.pc = 0x001b_31a0;
     }
-
 
     #[test]
     fn c_fe_state_chat_room_on_widget_action_paths() {
@@ -44852,7 +42597,6 @@ pub(crate) mod tests {
         r
     }
 
-
     /// The per-frame state switch of the account-memory state: every state
     /// 0..0x1f, the popup manager's state word zero and non-zero, and the
     /// "popup done" call returning zero and non-zero.
@@ -45288,7 +43032,6 @@ pub(crate) mod tests {
         c.pc = 0x001b_84d8;
     }
 
-
     /// The fixture must reach many different paths of the dispatcher.
     #[test]
     fn c_fe_state_net_account_mem_on_child_event_covers_paths() {
@@ -45352,7 +43095,6 @@ pub(crate) mod tests {
         c.pc = 0x001b_8c38;
     }
 
-
     #[test]
     fn c_fe_state_create_step1_on_widget_action_covers_paths() {
         let mut costs = std::collections::BTreeSet::new();
@@ -45388,7 +43130,6 @@ pub(crate) mod tests {
         c.pc = 0x001b_92c8;
     }
 
-
     #[test]
     fn c_fe_state_create_step1_on_edit_done_popup_event_covers_paths() {
         let mut costs = std::collections::BTreeSet::new();
@@ -45405,13 +43146,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
     /// Gate word: the callee fakes below act only on machines that set it.
     pub(crate) const OC915_CTRL: u32 = DATA + 0x20_0000;
 
@@ -45422,9 +43156,6 @@ pub(crate) mod tests {
 
     /// The widget / message source.
     pub(crate) const OC915_SRC: u32 = DATA + 0x21_1000;
-
-
-
 
     /// The fake callee: logs like `fakes::fake_call`.
     pub(crate) fn oc915_fake_call(c: &mut Cpu, addr: u32) {
@@ -45641,8 +43372,6 @@ pub(crate) mod tests {
         c.bus.write32(OC915_CTRL, OC915_MAGIC);
     }
 
-
-
     /// Number of distinct cycle totals (paths) the generated body takes.
     pub(crate) fn oc915_paths(f: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) -> usize {
         let mut seen = std::collections::BTreeSet::new();
@@ -45655,9 +43384,6 @@ pub(crate) mod tests {
         }
         seen.len()
     }
-
-
-
 
     /// `cFEStateOnlineAgreement_OnWidgetAction(self, source, action)`:
     /// action 5 or 6 pushes the screen chosen by `self+0x18` (0x12..0x16:
@@ -45685,8 +43411,6 @@ pub(crate) mod tests {
         let n = oc915_paths(ee::s03::f_001c0d28__generated, 96, &oc915_agreement_setup);
         assert!(n >= 5, "only {n} distinct paths");
     }
-
-
 
     /// Gate of the oc916 fakes (a magic word in the machine's RAM) and the
     /// mailbox of forced results (one word per callee at `+0x100 + (addr & 0xffc)`).
@@ -46043,8 +43767,6 @@ pub(crate) mod tests {
         seen.len()
     }
 
-
-
     pub(crate) fn oc916_quick_messages_setup(c: &mut Cpu, seed: u32) {
         let mut r = oc916_machine(c, seed, 0x1c2740, 9);
         c.bus.write32(OC916_W + 0x18, (seed / 13 % 12) as u32);
@@ -46116,27 +43838,9 @@ pub(crate) mod tests {
         assert!(paths >= 12, "only {paths} call sequences");
     }
 
-
-
-
-
-
-
-
-
-
-
     driven!(oc917_gen_load, ee::s03::f_001a7f78__generated);
 
-
-
     driven!(oc917_gen_quality, ee::s03::f_001aad50__generated);
-
-    
-
-
-
-
 
     /// Gate of the oc918 fakes: only machines that write `OC918_MAGIC` here run them.
     pub(crate) const OC918_CTRL: u32 = DATA + 0x20_0000;
@@ -46534,7 +44238,6 @@ pub(crate) mod tests {
 
     // -- 0x001b2070 cFEStateChatRoom_Init -------------------------------
 
-
     /// Own gate word, magic and forced-result mailbox of the oc919 fakes
     /// (not the `fa_*` ones: both sets hook the same override slots).
     pub(crate) const OC919_CTRL: u32 = DATA + 0x2b_0000;
@@ -46926,8 +44629,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
     /// `cFEStateNetConfig_ShowCardErrorPopup(self, popupId, cardError,
     /// cardSlot)`: fill in the network popup's message for a memory card
     /// error (not detected, not formatted, corrupt, different card) and
@@ -46966,8 +44667,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
 
     /// Fixture areas, clear of the fake log (DATA+0x100000), the pointers the
     /// fakes return (DATA..DATA+0x40000), the allocator and the BELibrary dummy.
@@ -47461,7 +45160,6 @@ pub(crate) mod tests {
         );
     }
 
-
     /// `cFEStateLobbyMenu_OnWidgetCreated`: each of the 24 named widgets and
     /// each `TextPlayerN` (the widget's name matches the K-th hashed name),
     /// and a widget with no known name.
@@ -47647,7 +45345,6 @@ pub(crate) mod tests {
         oc921_vslots(c, r, world + 0x200, &[0x20]);
     }
 
-
     /// `cFEStateLogin_OnWidgetCreated`: each widget name (use account, the two
     /// rectangles, create, existing, delete, none of them), with and without a
     /// stored account name.
@@ -47701,7 +45398,6 @@ pub(crate) mod tests {
         oc921_str_hash(c, scratch)
     }
 
-
     /// `cFEStateOnlineAgreement_LoadTermsText`: allocates the 178-entry line
     /// table (freeing an old one first) and fills it with `StrHash` of the
     /// `kT_TOS%03d` names.
@@ -47721,7 +45417,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     /// Callee fakes act only when this magic word is in the machine's RAM
     /// (every fixture writes it); with it absent they run the body they replaced.
@@ -47990,7 +45685,6 @@ pub(crate) mod tests {
         r
     }
 
-
     /// `refreshResults`: no screen, the scroll list resized or not, short and
     /// long ranking lists, the stored first row, entries present or missing,
     /// the score shown as a time or as a number.
@@ -48023,10 +45717,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
 
     /// Gate word of this module's callee fakes (they act only on machines
     /// whose RAM holds [`MAGIC`] there) and the forced-result table.
@@ -48227,7 +45917,6 @@ pub(crate) mod tests {
 
     pub(crate) const TABLE: u32 = DATA + 0x3a00;
 
-
     pub(crate) const KEYBOARD: u32 = DATA + 0x3c00;
 
     pub(crate) const STATE: u32 = DATA + 0x4400;
@@ -48235,11 +45924,6 @@ pub(crate) mod tests {
     pub(crate) const CHILD_2: u32 = DATA + 0x4500;
 
     pub(crate) const POPUP_OBJ: u32 = DATA + 0x4600;
-
-
-
-
-
 
     pub(crate) const SRC: u32 = DATA + 0x6000;
 
@@ -48316,9 +46000,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
     /// Shared fixture of the two messenger popups: the BuddyMan session
     /// (or none), the helpers' booleans, the engine and its state stack.
     pub(crate) fn messenger(c: &mut Cpu, r: &mut Rng) {
@@ -48332,8 +46013,6 @@ pub(crate) mod tests {
         c.bus.write32(GAME_GP.wrapping_sub(0xc8), LOBBY);
         force(c, F_261460, &[pick(r, 2)]);
     }
-
-
 
     /// `NetFEState_OpenChallengePopup`: the session set-up paths, then the
     /// challenge-received popup or the new-challenge popup, each with and
@@ -48358,9 +46037,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
 
     /// `NetFE_FormatRoomName`: no source, names with and without a dot, an
     /// empty extension, over-long names and extensions, and each of the four
@@ -48417,7 +46093,6 @@ pub(crate) mod tests {
         );
     }
 
-
     /// Control block (gate, forced-zero bits) and the fixture objects, away
     /// from the fake call results (`DATA..DATA+0x40000`) and the call log.
     pub(crate) const OC924_CTRL: u32 = DATA + 0x20_0000;
@@ -48435,7 +46110,6 @@ pub(crate) mod tests {
     pub(crate) const OC924_VT: u32 = OC924_CTRL + 0x3000;
 
     pub(crate) const OC924_OBJV: u32 = OC924_CTRL + 0x3800;
-
 
     /// The fake `StrHash`: a hash that depends on the string address only.
     pub(crate) fn oc924_hash(s: u32) -> u32 {
@@ -48765,11 +46439,6 @@ pub(crate) mod tests {
         c.g[A1][0] = r.next_u32() as u64;
         c.g[A2][0] = event;
     }
-
-
-
-
-
 
     /// Create-config popup: 0xF greys the text (with and without the widget),
     /// the other events forward.
@@ -49113,10 +46782,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
     #[test]
     fn cfe_state_create_step1_validate_email_matches() {
         check(
@@ -49155,7 +46820,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     /// Fixture areas, clear of the fake log (DATA+0x100000), the pointers the
     /// fakes return (DATA..DATA+0x40000), the allocator and the BELibrary dummy.
@@ -49410,8 +47074,6 @@ pub(crate) mod tests {
         }
     }
 
-
-
     /// `UpdateScrollBar`: no screen, `pos < 0`, `count < pos`, `count <= 0`,
     /// count 1 and larger, and the track / thumb widgets found or missing.
     #[test]
@@ -49505,23 +47167,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     use crate::difftest::events::Events;
     use crate::game::bx::bxstringctor::tests::alloc_base as alloc_base_bx;
@@ -49762,7 +47407,6 @@ pub(crate) mod tests {
 
     /// C strings and message ids.
     pub(crate) const STR: u32 = FIX + 0x1000;
-
 
     pub(crate) static PREV_IS_IN_ROOM: AtomicUsize = AtomicUsize::new(0);
 
@@ -50041,7 +47685,6 @@ pub(crate) mod tests {
         r
     }
 
-
     /// Allocate `size` bytes from the DLHeap arena through the real
     /// `EA_MemAllocNamed`, so the frees in the test see arena pointers.
     /// Deterministic: the arena state after `base` is seed-fixed.
@@ -50057,16 +47700,10 @@ pub(crate) mod tests {
 
     driven!(net_fe_state_dtor_generated, ee::s03::f_001a85d0__generated);
 
-    
-
-
     driven!(
         net_fe_state_goto_next_state_generated,
         ee::s03::f_001a8a40__generated
     );
-
-
-
 
     thread_local! {
         static CHILD_RERUN_FLIPS: std::cell::Cell<u32> =
@@ -50077,7 +47714,6 @@ pub(crate) mod tests {
         static RERUN_FLIPS: std::cell::Cell<u32> =
             const { std::cell::Cell::new(0) };
     }
-
 
     /// Back-edge event hook for the re-run test below: on the first
     /// event call (the self-loop back edge, where A1 still selects the
@@ -50714,10 +48350,6 @@ pub(crate) mod tests {
         fakes::fake(c, 0x003d_d4e8, ra);
     }
 
-
-
-
-
     /// The fakes' gate word and its magic: each machine of a diff has its own
     /// RAM, and with the gate shut every slot runs the body it held before.
     pub(crate) const OC1127_CTRL: u32 = DATA + 0x2e_0000;
@@ -50865,17 +48497,6 @@ pub(crate) mod tests {
     pub(crate) const OC1127_W: u32 = DATA + 0x21_0000;
 
     pub(crate) const OC1127_VT_W: u32 = DATA + 0x22_0000;
-
-
-
-
-
-
-
-
-
-
-
 
     /// Gate word of the gated fakes (in this machine's RAM) and its magic.
     pub(crate) const OC1128_CTRL: u32 = DATA + 0x38_0000;
@@ -51051,10 +48672,6 @@ pub(crate) mod tests {
             0x002a_f4e0
         ),
     );
-
-
-
-
 
     /// Gate word of this module's fakes (their own word, in the machine's RAM).
     pub(crate) const OC1133_CTRL: u32 = DATA + 0x20_0000;
@@ -51235,12 +48852,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::oc1528_machine;
 
-
-
-
-
-
-
     // ---- cFEStateNetMessenger_RefreshRosterEntries -----------------------
 
     /// `cFEStateNetMessenger_RefreshRosterEntries`: every session call is a
@@ -51268,14 +48879,4 @@ pub(crate) mod tests {
 
     // Fixture objects, all in DATA+0x280000 and up: clear of the fake log,
     // the fakes' returned pointers and the allocator's regions.
-
-
-
-
-
-
-
-
-
-
 }

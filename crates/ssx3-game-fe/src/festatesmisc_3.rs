@@ -986,7 +986,77 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x0019_1c48,
+        rule_select_on_activate_a,
+        "cFEStateRuleSelect_OnActivate",
+    ),
+    (0x0019_4778, title_init_a, "cFEStateTitle_Init"),
+    (0x001f_54b0, career_stats_ctor_a, "cFEStateCareerStats_ctor"),
+    (0x001f_5508, career_stats_init_a, "cFEStateCareerStats_Init"),
+    (
+        0x001f_55c0,
+        career_stats_transition_in_a,
+        "cFEStateCareerStats_TransitionIn",
+    ),
+    (
+        0x001f_55e8,
+        career_stats_on_activate_a,
+        "cFEStateCareerStats_OnActivate",
+    ),
+    (
+        0x001f_5618,
+        career_stats_on_widget_notify_a,
+        "cFEStateCareerStats_OnWidgetNotify",
+    ),
+    (
+        0x001f_5650,
+        career_stats_on_widget_action_a,
+        "cFEStateCareerStats_OnWidgetAction",
+    ),
+    (
+        0x001f_56c8,
+        career_stats_handle_input_a,
+        "cFEStateCareerStats_HandleInput",
+    ),
+    (
+        0x001f_5a38,
+        career_stats_show_page_a,
+        "cFEStateCareerStats_ShowPage",
+    ),
+    (
+        0x001f_5ba8,
+        career_stats_select_page_a,
+        "cFEStateCareerStats_SelectPage",
+    ),
+    (
+        0x001f_6840,
+        career_stats_set_text_a,
+        "cFEStateCareerStats_SetText",
+    ),
+    (
+        0x001f_6f30,
+        career_stats_count_medals_a,
+        "cFEStateCareerStats_CountMedals",
+    ),
+    (0x0020_eaa0, hud_meter_ctor_a, "HUDMeter_ctor"),
+    (0x0020_eb08, hud_meter_dtor_a, "HUDMeter_dtor"),
+    (0x0020_ec18, hud_meter_set_rect_a, "HUDMeter_SetRect"),
+    (
+        0x0022_0e58,
+        career_stats_ctor_2_a,
+        "cFEStateCareerStats_ctor_2",
+    ),
+    (0x0022_0e90, career_stats_dtor_a, "cFEStateCareerStats_dtor"),
+    (0x0024_5b80, load_state_init_a, "cFELoadState_Init"),
+    (
+        0x0024_5cd0,
+        load_state_on_widget_created_a,
+        "cFELoadState_OnWidgetCreated",
+    ),
+    (0x0039_e4c0, ui_state_on_activate_a, "UIState_OnActivate"),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]

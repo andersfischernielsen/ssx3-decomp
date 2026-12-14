@@ -3,9 +3,7 @@
 
 use crate::abi;
 
-
 use crate::call::Callee;
-
 
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -44,12 +42,6 @@ pub(crate) mod callee {
         f: ee::s13::tWScriptCache_SetData,
     };
 
-    pub const CHAR_SELECT_UPDATE_RIDER_PREVIEW: Callee = Callee {
-        addr: 0x0018_1ef0,
-        f: ee::s02::cFEStateCharSelect_UpdateRiderPreview,
-    };
-
-
     pub const BE_LIBRARY_GET_INSTANCE: Callee = Callee {
         addr: 0x0014_dc80,
         f: ee::s01::BELibrary_GetInstance,
@@ -66,8 +58,6 @@ pub(crate) mod callee {
     // strcpy (newlib)
 
     pub const EA_MEM_FREE: u32 = 0x0031_7e98;
-
-    pub const UI_STATE_V13: u32 = 0x0039_e510;
 }
 
 /// `gp`-relative globals used here.
@@ -83,7 +73,6 @@ pub(crate) mod g {
 
     /// The `BEOptionInt` singleton head.
     pub const BE_OPTION_SINGLETON: i32 = -0x1ee4;
-
 }
 
 // ---------------------------------------------------------------------------
@@ -91,7 +80,6 @@ pub(crate) mod g {
 
 // ---------------------------------------------------------------------------
 // Front-end state hooks.
-
 
 // ---------------------------------------------------------------------------
 // Helpers.
@@ -115,12 +103,10 @@ pub(crate) fn glo(c: &Cpu, off: i32) -> u32 {
 pub(crate) mod tests {
     use super::*;
 
-
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
     // ------------------------------------------------------------- front end
-
 
     /// Where test objects live (all within [`DATA`]).
     pub(crate) const OBJ: u32 = DATA;

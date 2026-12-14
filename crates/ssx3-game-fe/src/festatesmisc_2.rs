@@ -2580,7 +2580,192 @@ pub fn splash_update_drop_a(c: &mut Cpu) {
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0019_4aa8, main_menu_init_a, "cFEStateMainMenu_Init"),
+    (
+        0x0019_4ea8,
+        main_menu_on_widget_action_a,
+        "cFEStateMainMenu_OnWidgetAction",
+    ),
+    (
+        0x0019_5328,
+        main_menu_on_child_event_a,
+        "cFEStateMainMenu_OnChildEvent",
+    ),
+    (
+        0x001a_8918,
+        net_fe_state_on_widget_action_a,
+        "NetFEState_OnWidgetAction",
+    ),
+    (
+        0x001a_9bc0,
+        net_fe_state_show_popup_a,
+        "NetFEState_ShowPopup",
+    ),
+    (0x001f_4830, buy_attrib_init_a, "cFEStateBuyAttrib_Init"),
+    (
+        0x001f_4910,
+        buy_attrib_on_widget_created_a,
+        "cFEStateBuyAttrib_OnWidgetCreated",
+    ),
+    (
+        0x001f_49d0,
+        buy_attrib_transition_in_a,
+        "cFEStateBuyAttrib_TransitionIn",
+    ),
+    (
+        0x001f_49f8,
+        buy_attrib_on_activate_a,
+        "cFEStateBuyAttrib_OnActivate",
+    ),
+    (
+        0x001f_4a38,
+        buy_attrib_on_widget_notify_a,
+        "cFEStateBuyAttrib_OnWidgetNotify",
+    ),
+    (
+        0x001f_4a60,
+        buy_attrib_on_child_event_a,
+        "cFEStateBuyAttrib_OnChildEvent",
+    ),
+    (
+        0x001f_4a90,
+        buy_attrib_on_widget_action_a,
+        "cFEStateBuyAttrib_OnWidgetAction",
+    ),
+    (
+        0x001f_4c30,
+        buy_attrib_post_input_a,
+        "cFEStateBuyAttrib_PostInput",
+    ),
+    (
+        0x001f_4ea8,
+        buy_attrib_update_level_text_a,
+        "cFEStateBuyAttrib_UpdateLevelText",
+    ),
+    (
+        0x001f_4fc0,
+        buy_attrib_update_cost_text_a,
+        "cFEStateBuyAttrib_UpdateCostText",
+    ),
+    (
+        0x001f_50b0,
+        buy_attrib_update_bars_a,
+        "cFEStateBuyAttrib_UpdateBars",
+    ),
+    (
+        0x001f_5240,
+        buy_attrib_update_total_cost_a,
+        "cFEStateBuyAttrib_UpdateTotalCost",
+    ),
+    (
+        0x001f_52a0,
+        buy_attrib_update_money_a,
+        "cFEStateBuyAttrib_UpdateMoney",
+    ),
+    (
+        0x001f_5300,
+        buy_attrib_commit_purchase_a,
+        "cFEStateBuyAttrib_CommitPurchase",
+    ),
+    (0x0020_d338, yn_dialog_init_a, "OVScreenYNDialog_Init"),
+    (
+        0x0020_d4f0,
+        yn_dialog_on_widget_created_a,
+        "OVScreenYNDialog_OnWidgetCreated",
+    ),
+    (
+        0x0020_d568,
+        yn_dialog_on_widget_notify_a,
+        "OVScreenYNDialog_OnWidgetNotify",
+    ),
+    (0x0020_e938, trophy_init_a, "OVScreenTrophy_Init"),
+    (
+        0x0020_e9a0,
+        trophy_on_widget_action_a,
+        "OVScreenTrophy_OnWidgetAction",
+    ),
+    (0x0021_c798, yn_dialog_dtor_a, "OVScreenYNDialog_dtor"),
+    (0x0021_c7c0, yn_dialog_ctor_a, "OVScreenYNDialog_ctor"),
+    (0x0021_c828, yn_dialog_update_a, "OVScreenYNDialog_Update"),
+    (0x0022_0df8, buy_attrib_ctor_2_a, "cFEStateBuyAttrib_ctor_2"),
+    (0x0022_0e30, buy_attrib_dtor_a, "cFEStateBuyAttrib_dtor"),
+    (0x0022_22f8, trophy_ctor_a, "OVScreenTrophy_ctor"),
+    (0x0022_2358, trophy_ctor_2_a, "OVScreenTrophy_ctor_2"),
+    (0x0022_23c0, trophy_dtor_a, "OVScreenTrophy_dtor"),
+    (0x0024_7e20, ssxapp_global_ctors_a, "SSXApp_GlobalCtors"),
+    (0x0024_7e40, ssxapp_global_dtors_a, "SSXApp_GlobalDtors"),
+    (
+        0x002f_2588,
+        splash_init_field0_a,
+        "cSplashManager_InitField0",
+    ),
+    (0x002f_2598, splash_init_drop_a, "cSplashManager_InitDrop"),
+    (
+        0x002f_2810,
+        splash_update_drop_a,
+        "cSplashManager_UpdateDrop",
+    ),
+    (
+        0x002f_2c30,
+        splash_render_drop_a,
+        "cSplashManager_RenderDrop",
+    ),
+    (
+        0x002f_2d60,
+        splash_init_field4_a,
+        "cSplashManager_InitField4",
+    ),
+    (
+        0x002f_2d70,
+        splash_init_crystal_a,
+        "cSplashManager_InitCrystal",
+    ),
+    (
+        0x002f_3030,
+        splash_update_crystal_a,
+        "cSplashManager_UpdateCrystal",
+    ),
+    (
+        0x002f_3418,
+        splash_render_crystal_a,
+        "cSplashManager_RenderCrystal",
+    ),
+    (0x002f_3550, splash_ctor_a, "cSplashManager_ctor"),
+    (0x002f_3618, splash_dtor_a, "cSplashManager_dtor"),
+    (
+        0x002f_3640,
+        splash_spawn_crystals_a,
+        "cSplashManager_SpawnCrystals",
+    ),
+    (0x002f_37a8, splash_add_drop_a, "cSplashManager_AddDrop"),
+    (
+        0x002f_3810,
+        splash_emit_pending_a,
+        "cSplashManager_EmitPending",
+    ),
+    (0x002f_39c8, splash_reset_a, "cSplashManager_Reset"),
+    (
+        0x002f_4118,
+        splash_add_all_views_a,
+        "cSplashManager_AddSplashAllViews",
+    ),
+    (
+        0x002f_41a8,
+        splash_reset_for_camera_a,
+        "cSplashManager_ResetForCamera",
+    ),
+    (
+        0x002f_4260,
+        splash_add_from_point_a,
+        "cSplashManager_AddSplashFromPoint",
+    ),
+    (
+        0x002f_4330,
+        splash_set_snow_amount_a,
+        "cSplashManager_SetSnowAmount",
+    ),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]

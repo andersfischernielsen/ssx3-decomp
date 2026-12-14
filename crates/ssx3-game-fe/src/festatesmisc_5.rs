@@ -1100,7 +1100,107 @@ value_adapter!(autosave_ctor_2_a, autosave_ctor_2, this = 0);
 
 /// Nothing is installed yet: the orchestrator registers the proven entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0018_1148, charselect_init_a, "cFEStateCharSelect_Init"),
+    (
+        0x0018_1238,
+        charselect_shutdown_a,
+        "cFEStateCharSelect_Shutdown",
+    ),
+    (
+        0x0018_1308,
+        charselect_on_activate_a,
+        "cFEStateCharSelect_OnActivate",
+    ),
+    (
+        0x0018_1420,
+        charselect_update_a,
+        "cFEStateCharSelect_Update",
+    ),
+    (
+        0x0018_1620,
+        charselect_on_widget_created_a,
+        "cFEStateCharSelect_OnWidgetCreated",
+    ),
+    (
+        0x0018_eb40,
+        select_profile_on_widget_action_a,
+        "FEScreenSelectProfile_OnWidgetAction",
+    ),
+    (
+        0x001f_4218,
+        lodge_rider_detail_on_widget_created_a,
+        "cFEStateLodgeRiderDetail_OnWidgetCreated",
+    ),
+    (
+        0x0020_eb50,
+        hud1p_load_meter_assets_a,
+        "cOVStateHUD1P_LoadMeterAssets",
+    ),
+    (
+        0x0020_ed20,
+        hud1p_update_race_progress_a,
+        "cOVStateHUD1P_UpdateRaceProgress",
+    ),
+    (
+        0x0021_05b0,
+        race_progress_reset_rider_a,
+        "RaceProgress_ResetRider",
+    ),
+    (
+        0x0021_05d0,
+        race_progress_set_path_data_a,
+        "RaceProgress_SetPathData",
+    ),
+    (
+        0x0021_0608,
+        race_progress_clear_path_data_a,
+        "RaceProgress_ClearPathData",
+    ),
+    (
+        0x0021_0618,
+        race_progress_update_rider_a,
+        "RaceProgress_UpdateRider",
+    ),
+    (
+        0x0021_0820,
+        race_progress_project_rider_a,
+        "RaceProgress_ProjectRider",
+    ),
+    (
+        0x0021_08f8,
+        race_progress_reset_all_a,
+        "RaceProgress_ResetAll",
+    ),
+    (0x0021_2138, autosave_ctor_a, "OVScreenAutosave_ctor"),
+    (0x0021_2198, autosave_init_a, "OVScreenAutosave_Init"),
+    (0x0021_2208, autosave_update_a, "OVScreenAutosave_Update"),
+    (
+        0x0021_22e0,
+        autosave_handle_input_a,
+        "OVScreenAutosave_HandleInput",
+    ),
+    (0x0021_22e8, autosave_v26_a, "OVScreenAutosave_v26"),
+    (
+        0x0021_2360,
+        autosave_update_icon_a,
+        "OVScreenAutosave_UpdateIcon",
+    ),
+    (0x0021_24c8, autosave_v33_a, "OVScreenAutosave_v33"),
+    (
+        0x0021_2508,
+        autosave_shutdown_a,
+        "OVScreenAutosave_Shutdown",
+    ),
+    (0x0022_2280, autosave_dtor_a, "OVScreenAutosave_dtor"),
+    (
+        0x0022_22a8,
+        autosave_nop_a,
+        "OVScreenAutosave_OnWidgetAction",
+    ),
+    (0x0022_22b0, autosave_nop_a, "OVScreenAutosave_v37"),
+    (0x0022_22b8, autosave_ctor_2_a, "OVScreenAutosave_ctor_2"),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]

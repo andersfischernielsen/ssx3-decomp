@@ -1196,8 +1196,6 @@ pub(crate) mod callee {
         f: ee::s02::CameraTriggerStack_Clear,
     };
 
-
-
     pub const GAME_STATE_GOTO_NEXT: Callee = Callee {
         addr: 0x0023_3aa0,
         f: ee::s06::GameState_GotoNext,
@@ -1394,12 +1392,6 @@ pub(crate) mod callee {
         f: ee::s13::f_0039fe00,
     };
 
-
-    pub const UI_STATE_DTOR_2: Callee = Callee {
-        addr: 0x0039_e390,
-        f: ee::s13::f_0039e390,
-    };
-
     pub const SND_REMOVE_TICK_CALLBACK: Callee = Callee {
         addr: 0x003b_5948,
         f: ee::s13::f_003b5948,
@@ -1424,7 +1416,6 @@ pub(crate) mod callee {
         addr: 0x0014_dd58,
         f: ee::s01::f_0014dd58,
     };
-
 
     pub const SSX_AUDIO_GET_INSTANCE: Callee = Callee {
         addr: 0x0028_b180,
@@ -1501,12 +1492,10 @@ pub(crate) mod callee {
         f: ee::s02::BoundedCameraAlgorithmBase_ctor,
     };
 
-
     pub const NET_FE_STATE_ON_CHILD_EVENT_2: Callee = Callee {
         addr: 0x001a_97b8,
         f: ee::s03::NetFEState_OnChildEvent,
     };
-
 
     pub const SECTION_MAN_IS_EVENT_LOADED: Callee = Callee {
         addr: 0x0022_d278,
@@ -1549,15 +1538,6 @@ pub(crate) mod callee {
     };
 
     // Called through the function table (`call_indirect` in the original).
-
-
-    pub const UI_STATE_SHUTDOWN: u32 = 0x0039_e4a0;
-
-
-    pub const FEMODULE_SET_PREVIEW_VISIBLE: u32 = 0x001a_0570;
-
-    pub const SSX_APP_START_FE_MODULE: u32 = 0x0022_8238;
-
 
     pub const SCRIPT_MAN_LOAD: u32 = 0x0030_9030;
 
@@ -1602,12 +1582,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003b0580,
     };
 
-
-
-
-
-
-
     pub const CROWD_MAN2D_INIT_SLOT: Callee = Callee {
         addr: 0x0022_9910,
         f: ee::s05::f_00229910,
@@ -1644,19 +1618,11 @@ pub(crate) mod callee {
 
     pub const GET_HASH_VALUE32: u32 = 0x0031_7670;
 
-    pub const UI_SCREEN_GET_OBJECT_BY_HASH_NAME: u32 = 0x0039_d860;
-
     pub const UI_TEXT_SET_ASCII_STRING: u32 = 0x003a_0c50;
-
-
-
-
 
     pub const BE_GET_BE: u32 = 0x0014_dc80;
 
     pub const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-
-
 
     pub const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
 
@@ -1664,17 +1630,11 @@ pub(crate) mod callee {
 
     // s03
 
-
-
-
     // s04
     pub const KEYBOARD_POPUP_UPDATE_CURSOR: Callee = Callee {
         addr: 0x001c_cc30,
         f: ee::s04::f_001ccc30,
     };
-
-
-
 
     // s05
     pub const SECTION_MAN_PUSH_FREE_NODE: Callee = Callee {
@@ -1792,13 +1752,8 @@ pub(crate) mod callee {
     };
 
     // Fixed cross-shard `call_indirect` targets.
-    pub const FE_MODULE_GET_PLAYER_PAD_MASK: u32 = 0x001a_1cd0;
-
 
     pub const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
-
-
-    pub const UI_STATE_CTOR_3: u32 = 0x0039_e2a0;
 
     pub const C_PS2_MEM_CARD_REQUEST_LIST_DIR_ALL: u32 = 0x002c_6810;
 
@@ -1811,7 +1766,6 @@ pub(crate) mod callee {
     pub const SCE_MC_FORMAT: u32 = 0x0040_a998;
 
     pub const SPRINTF_2: u32 = 0x0041_7828;
-
 
     pub const SPRINTF_6: Callee = Callee {
         addr: 0x0041_7828,
@@ -1836,10 +1790,6 @@ pub(crate) mod callee {
     // Front-end back-end interface accessors.
 
     // The GM handler.
-
-
-
-
 
     // Lobby messages and the network manager.
     pub const LOBBYMAN_SEND_REQUEST: Callee = Callee {

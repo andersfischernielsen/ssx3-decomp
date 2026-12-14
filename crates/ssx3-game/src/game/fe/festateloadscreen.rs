@@ -11,18 +11,15 @@ use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_3;
 pub(crate) use crate::game::fe::feasyncfile::lh_r;
 pub(crate) use crate::game::fe::feasyncfile::low_2;
 
 pub(crate) use crate::game::fe::feasyncfile::lw_r;
-pub(crate) use crate::game::fe::feasyncfile::p_6 as p_2;
 
 pub(crate) use crate::game::fe::festateloadhint::oc1009_base_minus;
 pub(crate) use crate::game::fe::festateloadhint::oc1009_ea;
 pub(crate) use crate::game::fe::festateloadhint::oc1009_gp_minus;
 
-use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -35,7 +32,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0023_3930, cfe_load_screen_unload, "cFELoadScreen_Unload"),
     (
         0x0023_3cd8,
         game_state_finish_update,
@@ -46,7 +42,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         game_state_pre_race_load_update,
         "GameStatePreRaceLoad_Update",
     ),
-    (0x0023_3438, fe_load_screen_load, "cFELoadScreen_Load"),
     (
         0x0023_3640,
         fe_load_screen_load_pictures,
@@ -138,86 +133,6 @@ pub(crate) fn render_screen(c: &mut Cpu, rets: [u32; 4]) -> Flow {
 
 // ---------------------------------------------------------------------------
 // Load screen, avalanche init, menu cursor, transition and standings helpers.
-
-/// `void cFELoadScreen_Unload(cFELoadScreen *self)` (0x233930): destroy the
-/// screen's UI objects, release the load-screen graphics and the meter.
-pub fn cfe_load_screen_unload(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x30);
-        c.g[A1][0] = Addr(gp_3(c, -0x854)).lw(c);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(p_2(c.g[A1][0], 0x10d8)).lw(c);
-        c.g[A0][0] = Addr(p_2(c.g[V0][0], 0x98)).lh(c);
-        c.g[V1][0] = Addr(p_2(c.g[V0][0], 0x9c)).lw(c);
-        let first = c.g[V1][0] as u32;
-        c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, first, 0x0023_395c)?;
-        c.g[A1][0] = Addr(p_2(c.g[S0][0], 0x18)).lw(c);
-        let none = (c.g[A1][0] as i64) < 0;
-        c.g[A2][0] = Addr(gp_3(c, -0x854)).lw(c);
-        if !none {
-            c.cycles += 5;
-            c.g[V0][0] = Addr(p_2(c.g[A2][0], 0x10d8)).lw(c);
-            c.g[A0][0] = Addr(p_2(c.g[V0][0], 0x190)).lh(c);
-            c.g[V1][0] = Addr(p_2(c.g[V0][0], 0x194)).lw(c);
-            let target = c.g[V1][0] as u32;
-            c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x0023_397c)?;
-        }
-        c.cycles += 3;
-        c.g[A0][0] = Addr(p_2(c.g[S0][0], 0xc)).lw(c);
-        if c.g[A0][0] != 0 {
-            c.cycles += 3;
-            c.g[A1][0] = 0x3;
-            call_ptr(c, 0x0039_7b70, 0x0023_3990)?;
-        }
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x10));
-        c.cycles += 1;
-        c.g[S1][0] = 1;
-        loop {
-            c.cycles += 3;
-            c.g[A1][0] = Addr(c.g[S0][0] as u32).lw(c);
-            let none = c.g[A1][0] == 0;
-            c.g[A2][0] = Addr(gp_3(c, -0x854)).lw(c);
-            if !none {
-                c.cycles += 5;
-                c.g[V0][0] = Addr(p_2(c.g[A2][0], 0x10d8)).lw(c);
-                c.g[A0][0] = Addr(p_2(c.g[V0][0], 0x190)).lh(c);
-                c.g[V1][0] = Addr(p_2(c.g[V0][0], 0x194)).lw(c);
-                let target = c.g[V1][0] as u32;
-                c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, target, 0x0023_39b8)?;
-            }
-            c.cycles += 3;
-            c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_sub(1));
-            let more = (c.g[S1][0] as i64) >= 0;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0023_3998);
-            }
-        }
-        c.cycles += 13;
-        c.g[A0][0] = Addr(gp_3(c, -0x854)).lw(c);
-        call_ptr(c, 0x0036_a020, 0x0023_39cc)?;
-        call_ptr(c, 0x0028_b180, 0x0023_39d4)?;
-        c.g[AT][0] = 0x3f80_0000;
-        c.mtc1(1, 12);
-        c.g[A0][0] = c.g[V0][0];
-        call_ptr(c, 0x0028_fa98, 0x0023_39e4)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // GameState_SaveState (0x233af0)
@@ -2013,183 +1928,6 @@ fn game_state_pre_race_load_update_resume(c: &mut Cpu) {
 // cFELoadScreen_Load (0x233438)
 // ---------------------------------------------------------------------------
 
-/// Offsets of the load-screen state object (`this`).
-pub(crate) const FE_LOAD_SCREEN_UI_ENGINE: u32 = 0xc;
-
-pub(crate) const FE_LOAD_SCREEN_STATE: u32 = 0x18;
-
-/// `void cFELoadScreen_Load(cFELoadScreen* this)` (0x233438): builds the
-/// loading screen. Calls the app object's vtable slot (`+0x10d8`), creates the
-/// UI engine (`this+0xc`, 0x70 bytes, `cUIEngine_loadFile`), copies two config
-/// words into it, gives it a 0x1c-byte helper object, then picks one of three
-/// screens (0x27: plain, no saved picture state or no mode byte: picture type
-/// 1, else picture type 2), loads its pictures (`LoadPictures`), adds the screen
-/// to the engine's list (`engine+0x18`) and marks `this+0x18 = -1`.
-pub fn fe_load_screen_load(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 59;
-        let frame = Frame::open(c, 0x40);
-        c.g[A2][0] = c.lw(oc1009_gp_minus(c, 0x854));
-        frame.save(c, S0, 0x30);
-        c.g[A1][0] = 0x100;
-        frame.save(c, S2, 0x10);
-        frame.save(c, S1, 0x20);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = c.lw(oc1009_ea(c.g[A2][0], 0x10d8));
-        c.g[A0][0] = c.lh(oc1009_ea(c.g[V0][0], 0x160));
-        c.g[V1][0] = c.lw(oc1009_ea(c.g[V0][0], 0x164));
-        let target = c.g[V1][0] as u32;
-        c.g[A0][0] = sx(oc1009_ea(c.g[A2][0], c.g[A0][0] as u32));
-        call_ptr(c, target, 0x0023_346c)?;
-        // engine = new cUIEngine (0x70 bytes)
-        c.g[A1][0] = 0x0048_0000;
-        c.g[A2][0] = 0x100;
-        c.g[A1][0] = oc1009_base_minus(c.g[A1][0] as u32, 0x4968);
-        c.g[A3][0] = 0;
-        c.g[A0][0] = 0x70;
-        call_ptr(c, 0x0031_7d70, 0x0023_3484)?;
-        c.g[A0][0] = c.g[V0][0];
-        call_ptr(c, 0x0039_7b08, 0x0023_348c)?;
-        c.g[A1][0] = 0x0048_0000;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = oc1009_base_minus(c.g[A1][0] as u32, 0x4050);
-        c.sw(oc1009_ea(c.g[S2][0], FE_LOAD_SCREEN_UI_ENGINE), c.g[V0][0]);
-        call_ptr(c, 0x0039_7c40, 0x0023_34a0)?;
-        // copy two config words of the game object into the engine
-        c.g[T0][0] = c.lw(oc1009_gp_minus(c, 0x848));
-        c.g[A1][0] = 0x0048_0000;
-        c.g[T1][0] = c.lw(oc1009_ea(c.g[S2][0], FE_LOAD_SCREEN_UI_ENGINE));
-        c.g[A0][0] = 0x1c;
-        c.g[V0][0] = c.lw(oc1009_ea(c.g[T0][0], 0x88));
-        c.g[A1][0] = oc1009_base_minus(c.g[A1][0] as u32, 0x4040);
-        c.g[A2][0] = 0x100;
-        c.g[A3][0] = 0;
-        c.sw(oc1009_ea(c.g[T1][0], 0x8), c.g[V0][0]);
-        c.g[V1][0] = c.lw(oc1009_ea(c.g[T0][0], 0x8c));
-        c.g[V0][0] = c.lw(oc1009_ea(c.g[S2][0], FE_LOAD_SCREEN_UI_ENGINE));
-        c.sw(oc1009_ea(c.g[V0][0], 0x10), c.g[V1][0]);
-        // helper object (0x1c bytes) at engine+0xc
-        call_ptr(c, 0x0031_7d70, 0x0023_34d4)?;
-        c.g[V1][0] = 0x0047_0000;
-        c.g[A0][0] = c.lw(oc1009_ea(c.g[S2][0], FE_LOAD_SCREEN_UI_ENGINE));
-        c.g[V1][0] = oc1009_base_minus(c.g[V1][0] as u32, 0x2e30);
-        c.sb(oc1009_ea(c.g[V0][0], 0x4), 0);
-        c.sw(oc1009_ea(c.g[V0][0], 0x8), c.g[V1][0]);
-        c.sw(oc1009_ea(c.g[V0][0], 0x18), 0);
-        c.sw(oc1009_ea(c.g[V0][0], 0xc), 0);
-        c.sw(oc1009_ea(c.g[V0][0], 0x10), 0);
-        c.sw(oc1009_ea(c.g[V0][0], 0x14), 0);
-        c.sw(oc1009_ea(c.g[A0][0], 0xc), c.g[V0][0]);
-        c.g[V0][0] = c.lw(oc1009_gp_minus(c, 0x848));
-        c.g[S0][0] = c.lw(oc1009_ea(c.g[V0][0], 0xc0));
-        call_ptr(c, 0x0014_dc80, 0x0023_3508)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = 0;
-        call_ptr(c, 0x0014_dd58, 0x0023_3514)?;
-        c.g[V1][0] = c.lw(oc1009_gp_minus(c, 0x172c));
-        c.g[V0][0] = 0x27;
-        // Which screen: 0 = id 0x27 (plain), 1 = picture type 1, 2 = picture type 2.
-        let kind;
-        if c.g[V1][0] != c.g[V0][0] {
-            c.g[V0][0] = c.lw(oc1009_ea(c.g[S0][0], 0x9c));
-            c.cycles += 2;
-            let no_state = c.g[V0][0] == 0;
-            c.g[V0][0] = 0x0053_0000;
-            if no_state {
-                kind = 1;
-            } else {
-                c.cycles += 3;
-                c.g[V1][0] = c.lb(oc1009_ea(c.g[V0][0], 0x5c11));
-                let has_mode = c.g[V1][0] != 0;
-                c.g[A1][0] = 0x0048_0000;
-                kind = if has_mode { 2 } else { 1 };
-            }
-        } else {
-            kind = 0;
-        }
-        match kind {
-            0 => {
-                c.cycles += 15;
-                c.g[A1][0] = 0x0048_0000;
-                c.g[A0][0] = 0x48;
-                c.g[A1][0] = oc1009_base_minus(c.g[A1][0] as u32, 0x4030);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                call_ptr(c, 0x0031_7d70, 0x0023_353c)?;
-                c.g[S0][0] = c.g[V0][0];
-                c.g[A1][0] = c.lw(oc1009_ea(c.g[S2][0], FE_LOAD_SCREEN_UI_ENGINE));
-                c.g[A0][0] = c.g[S0][0];
-                c.g[S1][0] = c.g[S0][0];
-                call_ptr(c, 0x0039_e2a0, 0x0023_3550)?;
-                c.g[V1][0] = 0x0048_0000;
-                c.g[V1][0] = oc1009_base_minus(c.g[V1][0] as u32, 0x3ac8);
-                c.sw(oc1009_ea(c.g[S0][0], 0x8), c.g[V1][0]);
-                c.cycles += 1;
-            }
-            1 => {
-                c.cycles += 21;
-                c.g[A1][0] = 0x0048_0000;
-                c.g[A0][0] = 0x4c;
-                c.g[A1][0] = oc1009_base_minus(c.g[A1][0] as u32, 0x4018);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                call_ptr(c, 0x0031_7d70, 0x0023_358c)?;
-                c.g[S0][0] = c.g[V0][0];
-                c.g[A1][0] = c.lw(oc1009_ea(c.g[S2][0], FE_LOAD_SCREEN_UI_ENGINE));
-                c.g[A0][0] = c.g[S0][0];
-                c.g[S1][0] = c.g[S0][0];
-                call_ptr(c, 0x0039_e2a0, 0x0023_35a0)?;
-                c.g[V1][0] = 0x0048_0000;
-                c.sw(oc1009_ea(c.g[S0][0], 0x48), 0);
-                c.g[V1][0] = oc1009_base_minus(c.g[V1][0] as u32, 0x3928);
-                c.g[A0][0] = c.g[S2][0];
-                c.sw(oc1009_ea(c.g[S0][0], 0x8), c.g[V1][0]);
-                c.g[A1][0] = 1;
-                c.sw(oc1009_ea(c.g[S1][0], 0x48), c.g[S2][0]);
-                call_ptr(c, 0x0023_3640, 0x0023_35c0)?;
-            }
-            _ => {
-                c.cycles += 18;
-                c.g[A0][0] = 0x4c;
-                c.g[A1][0] = oc1009_base_minus(c.g[A1][0] as u32, 0x4000);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                call_ptr(c, 0x0031_7d70, 0x0023_35dc)?;
-                c.g[S0][0] = c.g[V0][0];
-                c.g[A1][0] = c.lw(oc1009_ea(c.g[S2][0], FE_LOAD_SCREEN_UI_ENGINE));
-                c.g[A0][0] = c.g[S0][0];
-                c.g[S1][0] = c.g[S0][0];
-                call_ptr(c, 0x0039_e2a0, 0x0023_35f0)?;
-                c.g[V1][0] = 0x0048_0000;
-                c.sw(oc1009_ea(c.g[S0][0], 0x48), 0);
-                c.g[V1][0] = oc1009_base_minus(c.g[V1][0] as u32, 0x39f8);
-                c.g[A0][0] = c.g[S2][0];
-                c.sw(oc1009_ea(c.g[S0][0], 0x8), c.g[V1][0]);
-                c.g[A1][0] = 2;
-                c.sw(oc1009_ea(c.g[S1][0], 0x48), c.g[S2][0]);
-                call_ptr(c, 0x0023_3640, 0x0023_3610)?;
-                c.cycles += 1;
-            }
-        }
-        // (screen kind 1 has no extra cycle: the generated block exits one step earlier)
-        c.g[A0][0] = c.lw(oc1009_ea(c.g[S2][0], FE_LOAD_SCREEN_UI_ENGINE));
-        // engine->screens.add(screen)
-        c.cycles += 11;
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A0][0] = sx(oc1009_ea(c.g[A0][0], 0x18));
-        call_ptr(c, 0x0039_f400, 0x0023_3620)?;
-        c.g[V0][0] = u64::MAX;
-        frame.restore(c, S0, 0x30);
-        c.sw(oc1009_ea(c.g[S2][0], FE_LOAD_SCREEN_STATE), c.g[V0][0]);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 // ---------------------------------------------------------------------------
 // cFELoadScreen_LoadPictures (0x233640)
 // ---------------------------------------------------------------------------
@@ -2442,7 +2180,6 @@ pub fn game_state_load_state(c: &mut Cpu) {
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-    pub(crate) use crate::game::fe::festateloadhint::tests::oc1016_install_fakes;
 
     use crate::difftest::fakes;
 
@@ -2454,8 +2191,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_3;
-
     use ssx3_ee as ee;
 
     // ------------------------------------------------------------- AI / riders
@@ -2465,24 +2200,6 @@ pub(crate) mod tests {
 
     pub(crate) fn r32_seed(seed: u32) -> u32 {
         seed.wrapping_mul(0x9e37_79b9) ^ 0x1234
-    }
-
-    #[test]
-    fn cfe_load_screen_unload_matches() {
-        check(
-            ee::s06::f_00233930__generated,
-            cfe_load_screen_unload,
-            40,
-            &|c, seed| {
-                let _r = base_3(c, seed, 0x2339);
-                c.g[A0][0] = DATA as u64;
-                c.bus.write32(DATA + 0x18, (seed % 4) as u32);
-                c.bus
-                    .write32(DATA + 0xc, if seed % 3 == 0 { 0 } else { DATA + 0x1000 });
-                c.bus.write32(DATA + 0x10, 0);
-                c.bus.write32(DATA + 0x14, seed as u32);
-            },
-        );
     }
 
     use crate::difftest::fakes::covered;
@@ -2769,8 +2486,6 @@ pub(crate) mod tests {
 
     pub(crate) const OC1009_APP_VT: u32 = DATA + 0x21_2000;
 
-    pub(crate) const OC1009_GM: u32 = DATA + 0x21_4000;
-
     pub(crate) const OC1009_THIS: u32 = DATA + 0x21_0000;
 
     /// The app object (`gp-0x854`) with its UI vtable: slots `+0x160` and
@@ -2782,32 +2497,6 @@ pub(crate) mod tests {
         c.bus.write32(OC1009_APP_VT + 0x164, fakes::FAKE);
         c.bus.write16(OC1009_APP_VT + 0x170, delta);
         c.bus.write32(OC1009_APP_VT + 0x174, fakes::FAKE + 0x10);
-    }
-
-    /// `cFELoadScreen_Load`: the three screens (id 0x27; no saved state; two
-    /// players) and unwinds at every call.
-    #[test]
-    fn fe_load_screen_load_matches() {
-        check(
-            ee::s06::f_00233438__generated,
-            fe_load_screen_load,
-            120,
-            &|c, seed| {
-                let mut r = oc1009_machine(c, seed, 0x0023_3438, 14);
-                oc1009_app_object(c, (r.next_u32() % 0x40) as u16);
-                c.bus.write32(GAME_GP - 0x848, OC1009_GOBJ);
-                c.bus.write32(OC1009_GOBJ + 0x88, r.next_u32());
-                c.bus.write32(OC1009_GOBJ + 0x8c, r.next_u32());
-                c.bus.write32(OC1009_GOBJ + 0xc0, OC1009_GM);
-                let kind = seed % 4;
-                c.bus
-                    .write32(GAME_GP - 0x172c, if kind == 0 { 0x27 } else { 0x26 });
-                c.bus
-                    .write32(OC1009_GM + 0x9c, if kind == 1 { 0 } else { 1 });
-                c.bus.write8(0x0053_5c11, if kind == 3 { 2 } else { 0 });
-                c.g[A0][0] = OC1009_THIS as u64;
-            },
-        );
     }
 
     /// The rider-name tables the picture loader indexes with the (small) ids
@@ -2851,31 +2540,6 @@ pub(crate) mod tests {
                     .write8(0x0053_5c11, if (seed >> 7) & 1 == 1 { 2 } else { 0 });
             },
         );
-    }
-
-    /// The gate of this module's call fakes, in each test's own RAM: the
-    /// magic at `OC1016_CTRL`, the zero mask at `+8` (bit n: call n returns 0)
-    /// and the result every fake returns when non-zero, at `+16`.
-    pub(crate) const OC1016_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC1016_MAGIC: u32 = 0x1016_c0de;
-
-    /// A test machine with the callee fakes armed: `forced` (0 for none) is
-    /// the result of every fake, `mask` the calls that return 0.
-    pub(crate) fn oc1016_machine(
-        c: &mut Cpu,
-        seed: u32,
-        salt: u64,
-        calls: u32,
-        forced: u32,
-        mask: u64,
-    ) -> Rng {
-        oc1016_install_fakes();
-        let r = machine(c, seed, salt, calls);
-        c.bus.write32(OC1016_CTRL, OC1016_MAGIC);
-        c.bus.write64(OC1016_CTRL + 8, mask);
-        c.bus.write32(OC1016_CTRL + 16, forced);
-        r
     }
 
     /// The setup of the three load-state functions: `self` in a0, the loader

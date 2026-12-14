@@ -165,18 +165,6 @@ pub(crate) mod callee {
         f: ee::s02::DebugMenuModule_UpdateCursorTrail,
     };
 
-    pub const C_SETUP_MAN_SEND_QUIT: Callee = Callee {
-        addr: 0x0026_5768,
-        f: ee::s07::cSetupMan_SendQuit,
-    };
-
-    pub const C_FE_STATE_ONLINE_CHARACTER_SELECT_EMPTY_CHILD_HANDLER: Callee = Callee {
-        addr: 0x001a_94d8,
-        f: ee::s03::cFEStateOnlineCharacterSelect_EmptyChildHandler,
-    };
-
-
-
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
         f: ee::s10::EA_MemAllocNamed,

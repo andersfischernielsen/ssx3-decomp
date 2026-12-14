@@ -333,21 +333,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STATS_PROCESS_RENDER_STUB;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STATS_PROCESS_UPDATE_STUB;
 
-
-
-
-    /// `cFEStateBuyAttrib_CommitPurchase`.
-    pub const BUY_ATTRIB_COMMIT_PURCHASE: u32 = 0x001f_5300;
-
-    /// `cFEState_OnActivate` / `cFEStateCareerStats_SelectPage`.
-    pub const FE_STATE_ON_ACTIVATE: u32 = 0x0018_6518;
-
-    pub const CAREER_STATS_SELECT_PAGE: u32 = 0x001f_5ba8;
-
-
-
-
-
     /// `UIEngine_Update` / `AppModule_Update`.
     pub const UI_ENGINE_UPDATE: u32 = 0x0039_8038;
 

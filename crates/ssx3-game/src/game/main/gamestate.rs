@@ -419,12 +419,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::RAND_NEXT;
 
-
-
-
-
-
-
     pub const INTC_TABLE_CLEAR_SLOTS: Callee = Callee {
         addr: 0x0036_1f60,
         f: ee::s12::IntcTable_ClearSlots,
@@ -470,16 +464,6 @@ pub(crate) mod callee {
         f: ee::s13::SectionAllocator_ctor,
     };
 
-    pub const UI_STATE_CTOR_3: Callee = Callee {
-        addr: 0x0039_e2a0,
-        f: ee::s13::UIState_ctor,
-    };
-
-    pub const MEMCARD_STATE_BASE_INSTALL_CALLBACKS: Callee = Callee {
-        addr: 0x001d_5488,
-        f: ee::s04::MemCardStateBase_InstallCallbacks,
-    };
-
     pub const SCRIPT_ENGINE_LIST_STOP_3: Callee = Callee {
         addr: 0x0027_90a0,
         f: ee::s07::ScriptEngine_ListStop,
@@ -515,22 +499,6 @@ pub(crate) mod callee {
         f: ee::s08::SSXAudioSystem_GetLanguageMask,
     };
 
-    pub const GAME_ANIM_MAP_UNREGISTER_BANK: Callee = Callee {
-        addr: 0x0031_4fe8,
-        f: ee::s10::GameAnimMap_UnregisterBank,
-    };
-
-    pub const ANIM_DATA_BASE_FREE_CHAN_CACHES: Callee = Callee {
-        addr: 0x0031_1110,
-        f: ee::s10::AnimDataBase_FreeChanCaches,
-    };
-
-    pub const ADF_DATA_SOURCE_DTOR: Callee = Callee {
-        addr: 0x0031_12c8,
-        f: ee::s10::AdfDataSource_dtor,
-    };
-
-
     pub const RIDER_CLEAR_NEARBY_LIGHTS: Callee = Callee {
         addr: 0x0012_2658,
         f: ee::s00::Rider_ClearNearbyLights,
@@ -550,8 +518,6 @@ pub(crate) mod callee {
         addr: 0x0031_7e50,
         f: ee::s10::__builtin_delete,
     };
-
-
 
     pub const SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: Callee = Callee {
         addr: 0x0028_7968,
@@ -576,7 +542,6 @@ pub(crate) mod callee {
     // Cross-shard calls the generator emitted as `call_indirect` (direct
     // `jal`s whose target lives in another shard).
     pub const EA_MEM_ALLOC_NAMED_3: u32 = 0x0031_7d70;
-
 
     pub const STR_COPY: u32 = 0x0041_66f4;
 

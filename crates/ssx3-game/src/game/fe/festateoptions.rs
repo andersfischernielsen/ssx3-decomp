@@ -3,7 +3,6 @@
 
 use crate::abi::r32;
 
-
 use crate::call::call_ptr;
 use crate::call::guest;
 
@@ -11,40 +10,10 @@ use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Unwound;
-#[cfg(test)]
-use crate::difftest::fakes;
-
-#[cfg(test)]
-use crate::difftest::DATA;
 
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -52,10 +21,6 @@ use ssx3_ee_rt::cpu::sx;
 
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-#[cfg(test)]
-use std::ptr::addr_of_mut;
-#[cfg(test)]
-use std::sync::atomic::AtomicUsize;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
@@ -84,32 +49,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
 
-pub(crate) mod callee {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
+pub(crate) mod callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod addr {
-
-}
+pub(crate) mod addr {}
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
@@ -149,226 +92,8 @@ pub(crate) fn gpa(c: &Cpu, off: i32) -> u32 {
 // on the found object through its vtable (`lh vt+0x48` delta, `lw vt+0x4c`
 // function).
 
-
-
 // ---------------------------------------------------------------------------
 // cFEStateOptionsDeviceSelect_v37 / cFEStateProfileLoad_v37.
-
-
-/// `UIState` constructor (`UIState_ctor`, 0x39e2a0).
-#[cfg(test)]
-pub(crate) const FE_UI_STATE_CTOR: u32 = 0x0039_e2a0;
-
-/// `UIState_ctor_2` (0x39e318), the constructor with a2 as an argument.
-#[cfg(test)]
-pub(crate) const FE_UI_STATE_CTOR_2: u32 = 0x0039_e318;
-
-/// `UIState` destructor (0x39e390).
-#[cfg(test)]
-pub(crate) const FE_UI_STATE_DTOR: u32 = 0x0039_e390;
-
-/// `MemCardStateBase_ctor` (0x1d53b0).
-#[cfg(test)]
-pub(crate) const FE_MEMCARD_STATE_CTOR: u32 = 0x001d_53b0;
-
-/// `MemCardStateBase_dtor` (0x1d5428).
-#[cfg(test)]
-pub(crate) const FE_MEMCARD_STATE_DTOR: u32 = 0x001d_5428;
-
-/// `cKeyboardPopup_SetKeyEnabled` (0x1ce3c8).
-#[cfg(test)]
-pub(crate) const FE_KEYBOARD_SET_KEY_ENABLED: u32 = 0x001c_e3c8;
-
-/// `strlen` (0x416810).
-#[cfg(test)]
-pub(crate) const FE_STRLEN: u32 = 0x0041_6810;
-
-/// Gate word for this module's fakes, and its magic value.
-#[cfg(test)]
-pub(crate) const FE_GATE: u32 = DATA + 0xf_0000;
-
-#[cfg(test)]
-pub(crate) const FE_GATE_MAGIC: u32 = 0x0509_0ce5;
-
-
-
-#[cfg(test)]
-pub(crate) static FE_PREV_UI_CTOR: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-pub(crate) static FE_PREV_UI_CTOR_2: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-pub(crate) static FE_PREV_UI_DTOR: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-pub(crate) static FE_PREV_MEMCARD_CTOR: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-pub(crate) static FE_PREV_MEMCARD_DTOR: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-pub(crate) static FE_PREV_KEYBOARD_SET_KEY: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-pub(crate) static FE_PREV_STRLEN: AtomicUsize = AtomicUsize::new(0);
-
-/// Logs the call (registers, cycles, target) and returns to `ra`; with the
-/// gate off, runs the body the slot held before.
-#[cfg(test)]
-pub(crate) fn fe_gated(c: &mut Cpu, target: u32, prev: &AtomicUsize, generated: GuestFn) {
-    if c.bus.read32(FE_GATE) != FE_GATE_MAGIC {
-        return fakes::fall_back(c, prev, generated);
-    }
-    let ra = c.g[RA][0] as u32;
-    fakes::fake(c, target, ra);
-}
-
-#[cfg(test)]
-pub(crate) fn fe_fake_ui_ctor(c: &mut Cpu) {
-    fe_gated(
-        c,
-        FE_UI_STATE_CTOR,
-        &FE_PREV_UI_CTOR,
-        ee::s13::f_0039e2a0__generated,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn fe_fake_ui_ctor_2(c: &mut Cpu) {
-    fe_gated(
-        c,
-        FE_UI_STATE_CTOR_2,
-        &FE_PREV_UI_CTOR_2,
-        ee::s13::f_0039e318__generated,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn fe_fake_ui_dtor(c: &mut Cpu) {
-    fe_gated(
-        c,
-        FE_UI_STATE_DTOR,
-        &FE_PREV_UI_DTOR,
-        ee::s13::f_0039e390__generated,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn fe_fake_memcard_ctor(c: &mut Cpu) {
-    fe_gated(
-        c,
-        FE_MEMCARD_STATE_CTOR,
-        &FE_PREV_MEMCARD_CTOR,
-        ee::s04::f_001d53b0__generated,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn fe_fake_memcard_dtor(c: &mut Cpu) {
-    fe_gated(
-        c,
-        FE_MEMCARD_STATE_DTOR,
-        &FE_PREV_MEMCARD_DTOR,
-        ee::s04::f_001d5428__generated,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn fe_fake_keyboard_set_key(c: &mut Cpu) {
-    fe_gated(
-        c,
-        FE_KEYBOARD_SET_KEY_ENABLED,
-        &FE_PREV_KEYBOARD_SET_KEY,
-        ee::s04::f_001ce3c8__generated,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn fe_fake_strlen(c: &mut Cpu) {
-    fe_gated(
-        c,
-        FE_STRLEN,
-        &FE_PREV_STRLEN,
-        ee::s15::f_00416810__generated,
-    )
-}
-
-/// Hooks the fakes into the override slots of their callees (once per process).
-#[cfg(test)]
-pub(crate) fn fe_install_fakes() {
-    fakes::hook(
-        addr_of_mut!(ee::s13::OVERRIDE_0039E2A0),
-        fe_fake_ui_ctor,
-        &FE_PREV_UI_CTOR,
-    );
-    fakes::hook(
-        addr_of_mut!(ee::s13::OVERRIDE_0039E318),
-        fe_fake_ui_ctor_2,
-        &FE_PREV_UI_CTOR_2,
-    );
-    fakes::hook(
-        addr_of_mut!(ee::s13::OVERRIDE_0039E390),
-        fe_fake_ui_dtor,
-        &FE_PREV_UI_DTOR,
-    );
-    fakes::hook(
-        addr_of_mut!(ee::s04::OVERRIDE_001D53B0),
-        fe_fake_memcard_ctor,
-        &FE_PREV_MEMCARD_CTOR,
-    );
-    fakes::hook(
-        addr_of_mut!(ee::s04::OVERRIDE_001D5428),
-        fe_fake_memcard_dtor,
-        &FE_PREV_MEMCARD_DTOR,
-    );
-    fakes::hook(
-        addr_of_mut!(ee::s04::OVERRIDE_001CE3C8),
-        fe_fake_keyboard_set_key,
-        &FE_PREV_KEYBOARD_SET_KEY,
-    );
-    fakes::hook(
-        addr_of_mut!(ee::s15::OVERRIDE_00416810),
-        fe_fake_strlen,
-        &FE_PREV_STRLEN,
-    );
-}
-
-/// `lw off(reg)` (register `reg` holds the base).
-#[inline(always)]
-pub(crate) fn oc832_lw(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    let a = (c.g[reg][0] as u32).wrapping_add(off);
-    c.lw(a)
-}
-
-/// `lh off(reg)`.
-#[inline(always)]
-pub(crate) fn oc832_lh(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    let a = (c.g[reg][0] as u32).wrapping_add(off);
-    c.lh(a)
-}
-
-/// `sw value, off(reg)`.
-#[inline(always)]
-pub(crate) fn oc832_sw(c: &mut Cpu, reg: usize, off: u32, value: u64) {
-    let a = (c.g[reg][0] as u32).wrapping_add(off);
-    c.sw(a, value);
-}
-
-/// `lw -off(gp)`.
-#[inline(always)]
-pub(crate) fn oc832_gp_lw(c: &mut Cpu, off: u32) -> u64 {
-    let a = (c.g[GP][0] as u32).wrapping_sub(off);
-    c.lw(a)
-}
-
-/// `sw value, -off(gp)`.
-#[inline(always)]
-pub(crate) fn oc832_gp_sw(c: &mut Cpu, off: u32, value: u64) {
-    let a = (c.g[GP][0] as u32).wrapping_sub(off);
-    c.sw(a, value);
-}
-
 
 /// Address of the options record the three setting rows copy (`getOptions`).
 #[cfg(test)]
@@ -1608,9 +1333,6 @@ fn oc833_fe_state_options_game_init_resume(c: &mut Cpu) {
         }
     });
 }
-
-
-
 
 /// `cFEStateOptionsSound_RefreshControls(self)` (0x18b380,
 /// `cFEStateOptionsSound::updateWidget`): fills the sound options screen from
@@ -2951,8 +2673,6 @@ pub(crate) fn cfe_state_options_sound_refresh_controls_body(c: &mut Cpu) -> Flow
 // struct-copy loops, whose unaligned halves are never taken at the fixed
 // config address 0x535610).
 
-
-
 /// `cFEStateOptionsController_ShowConfigText` (0x18cf50).
 pub(crate) const OC838_SHOW_CONFIG_TEXT: Callee = Callee {
     addr: 0x0018_cf50,
@@ -3074,11 +2794,6 @@ pub(crate) fn oc838_set_current_entry(c: &mut Cpu, index: u32, ret_get: u32, ret
     c.g[A0][0] = c.g[S0][0];
     call_ptr(c, 0x0039_a7a8, ret_set)
 }
-
-
-
-
-
 
 /// Virtual call `obj->vtable[slot]()` the way gcc 2.9x emits it: `a0 =
 /// lh(vt + doff)` (the `this` delta), `fr = lw(vt + foff)` (the method), `ra`,
@@ -3556,7 +3271,6 @@ pub fn oc841_device_select_display_status(c: &mut Cpu) {
     })
 }
 
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -3573,22 +3287,10 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
-
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::belib_2 as belib;
-
     use ssx3_ee as ee;
 
     // -----------------------------------------------------------------------
     // cFEState constructors.
-
 
     // --------------------------------------------------------- state ctors
 
@@ -3615,323 +3317,14 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- device select
 
-
-
-
-
-
-
-
-
-
-
-
     use crate::difftest::fakes;
 
-
     use crate::game::fe::feasyncfile::tests::run_8;
-
-
-
 
     use crate::game::main::loadscreens::tests::oc736_fake_call;
     use crate::game::main::loadscreens::tests::oc736_force_zero;
 
     use std::sync::atomic::AtomicUsize;
-
-    /// The gate word of the fakes (a machine without it runs the real callees).
-    pub(crate) const OC832_CTRL: u32 = DATA + 0x30_0000;
-
-    pub(crate) const OC832_MAGIC: u32 = 0x4f43_8320;
-
-    /// Per-callee forced results: one word per fake at `OC832_FORCE + (addr & 0xffffc)`.
-    pub(crate) const OC832_FORCE: u32 = DATA + 0x30_1000;
-
-    pub(crate) const OC832_OBJ: u32 = DATA + 0x8_0000;
-
-    pub(crate) const OC832_WIDGET: u32 = DATA + 0x8_1000;
-
-    pub(crate) const OC832_ENGINE: u32 = DATA + 0x8_2000;
-
-
-    pub(crate) const OC832_VT: u32 = DATA + 0x8_4000;
-
-
-
-
-    pub(crate) const OC832_WORLD: u32 = DATA + 0x8_8000;
-
-
-    pub(crate) fn oc832_w(c: &mut Cpu, a: u32, v: u32) {
-        c.bus.write32(a, v);
-    }
-
-
-    /// The fake callee: logs like `fakes::fake_call`, then returns the forced
-    /// result of its mailbox (0 = the fake's pointer) unless it unwound.
-    pub(crate) fn oc832_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let mail = c.bus.read32(OC832_FORCE + (addr & 0xf_fffc));
-        fakes::fake_call(c, addr);
-        if c.pc == ra && mail != 0 {
-            c.g[V0][0] = if mail == 1 { 0 } else { (mail - 3) as u64 };
-        }
-    }
-
-    macro_rules! oc832_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC832_CTRL) != OC832_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc832_fake_call(c, $addr);
-                }
-            )*
-            fn oc832_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc832_fakes!(
-        (
-            oc832_fake_1d8700,
-            OC832_PREV_1D8700,
-            ee::s04::OVERRIDE_001D8700,
-            ee::s04::f_001d8700__generated,
-            0x001d_8700
-        ),
-        (
-            oc832_fake_227f80,
-            OC832_PREV_227F80,
-            ee::s05::OVERRIDE_00227F80,
-            ee::s05::f_00227f80__generated,
-            0x0022_7f80
-        ),
-        (
-            oc832_fake_23fb18,
-            OC832_PREV_23FB18,
-            ee::s06::OVERRIDE_0023FB18,
-            ee::s06::f_0023fb18__generated,
-            0x0023_fb18
-        ),
-        (
-            oc832_fake_23fae0,
-            OC832_PREV_23FAE0,
-            ee::s06::OVERRIDE_0023FAE0,
-            ee::s06::f_0023fae0__generated,
-            0x0023_fae0
-        ),
-        (
-            oc832_fake_1877b0,
-            OC832_PREV_1877B0,
-            ee::s02::OVERRIDE_001877B0,
-            ee::s02::f_001877b0__generated,
-            0x0018_77b0
-        ),
-        (
-            oc832_fake_187318,
-            OC832_PREV_187318,
-            ee::s02::OVERRIDE_00187318,
-            ee::s02::f_00187318__generated,
-            0x0018_7318
-        ),
-        (
-            oc832_fake_187270,
-            OC832_PREV_187270,
-            ee::s02::OVERRIDE_00187270,
-            ee::s02::f_00187270__generated,
-            0x0018_7270
-        ),
-        (
-            oc832_fake_23d618,
-            OC832_PREV_23D618,
-            ee::s06::OVERRIDE_0023D618,
-            ee::s06::f_0023d618__generated,
-            0x0023_d618
-        ),
-        (
-            oc832_fake_14dc80,
-            OC832_PREV_14DC80,
-            ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
-            0x0014_dc80
-        ),
-        (
-            oc832_fake_14dd58,
-            OC832_PREV_14DD58,
-            ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
-            0x0014_dd58
-        ),
-        (
-            oc832_fake_152948,
-            OC832_PREV_152948,
-            ee::s01::OVERRIDE_00152948,
-            ee::s01::f_00152948__generated,
-            0x0015_2948
-        ),
-        (
-            oc832_fake_23caa0,
-            OC832_PREV_23CAA0,
-            ee::s06::OVERRIDE_0023CAA0,
-            ee::s06::f_0023caa0__generated,
-            0x0023_caa0
-        ),
-        (
-            oc832_fake_23c8f0,
-            OC832_PREV_23C8F0,
-            ee::s06::OVERRIDE_0023C8F0,
-            ee::s06::f_0023c8f0__generated,
-            0x0023_c8f0
-        ),
-        (
-            oc832_fake_317670,
-            OC832_PREV_317670,
-            ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
-            0x0031_7670
-        ),
-        (
-            oc832_fake_39d860,
-            OC832_PREV_39D860,
-            ee::s13::OVERRIDE_0039D860,
-            ee::s13::f_0039d860__generated,
-            0x0039_d860
-        ),
-        (
-            oc832_fake_397140,
-            OC832_PREV_397140,
-            ee::s13::OVERRIDE_00397140,
-            ee::s13::f_00397140__generated,
-            0x0039_7140
-        ),
-        (
-            oc832_fake_39fcc8,
-            OC832_PREV_39FCC8,
-            ee::s13::OVERRIDE_0039FCC8,
-            ee::s13::f_0039fcc8__generated,
-            0x0039_fcc8
-        ),
-        (
-            oc832_fake_1d9308,
-            OC832_PREV_1D9308,
-            ee::s04::OVERRIDE_001D9308,
-            ee::s04::f_001d9308__generated,
-            0x001d_9308
-        ),
-        (
-            oc832_fake_39e318,
-            OC832_PREV_39E318,
-            ee::s13::OVERRIDE_0039E318,
-            ee::s13::f_0039e318__generated,
-            0x0039_e318
-        ),
-        (
-            oc832_fake_397cc0,
-            OC832_PREV_397CC0,
-            ee::s13::OVERRIDE_00397CC0,
-            ee::s13::f_00397cc0__generated,
-            0x0039_7cc0
-        ),
-        (
-            oc832_fake_39c870,
-            OC832_PREV_39C870,
-            ee::s13::OVERRIDE_0039C870,
-            ee::s13::f_0039c870__generated,
-            0x0039_c870
-        ),
-        (
-            oc832_fake_1cb418,
-            OC832_PREV_1CB418,
-            ee::s04::OVERRIDE_001CB418,
-            ee::s04::f_001cb418__generated,
-            0x001c_b418
-        ),
-        (
-            oc832_fake_1ccf00,
-            OC832_PREV_1CCF00,
-            ee::s04::OVERRIDE_001CCF00,
-            ee::s04::f_001ccf00__generated,
-            0x001c_cf00
-        ),
-        (
-            oc832_fake_1ce3c8,
-            OC832_PREV_1CE3C8,
-            ee::s04::OVERRIDE_001CE3C8,
-            ee::s04::f_001ce3c8__generated,
-            0x001c_e3c8
-        ),
-        (
-            oc832_fake_188e58,
-            OC832_PREV_188E58,
-            ee::s02::OVERRIDE_00188E58,
-            ee::s02::f_00188e58__generated,
-            0x0018_8e58
-        ),
-        (
-            oc832_fake_39f400,
-            OC832_PREV_39F400,
-            ee::s13::OVERRIDE_0039F400,
-            ee::s13::f_0039f400__generated,
-            0x0039_f400
-        ),
-        (
-            oc832_fake_317d70,
-            OC832_PREV_317D70,
-            ee::s10::OVERRIDE_00317D70,
-            ee::s10::f_00317d70__generated,
-            0x0031_7d70
-        ),
-        (
-            oc832_fake_39c778,
-            OC832_PREV_39C778,
-            ee::s13::OVERRIDE_0039C778,
-            ee::s13::f_0039c778__generated,
-            0x0039_c778
-        ),
-        (
-            oc832_fake_3180b8,
-            OC832_PREV_3180B8,
-            ee::s10::OVERRIDE_003180B8,
-            ee::s10::f_003180b8__generated,
-            0x0031_80b8
-        ),
-        (
-            oc832_fake_4166f4,
-            OC832_PREV_4166F4,
-            ee::s15::OVERRIDE_004166F4,
-            ee::s15::f_004166f4__generated,
-            0x0041_66f4
-        ),
-        (
-            oc832_fake_2c2868,
-            OC832_PREV_2C2868,
-            ee::s08::OVERRIDE_002C2868,
-            ee::s08::f_002c2868__generated,
-            0x002c_2868
-        ),
-        (
-            oc832_fake_158618,
-            OC832_PREV_158618,
-            ee::s01::OVERRIDE_00158618,
-            ee::s01::f_00158618__generated,
-            0x0015_8618
-        ),
-    );
-
-    /// Scrambled machine with the fakes' gate and the world at `gp-0x848`.
-    pub(crate) fn oc832_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) {
-        oc832_install_fakes();
-        let _ = machine(c, seed, salt, calls);
-        c.bus.write32(OC832_CTRL, OC832_MAGIC);
-        oc832_w(c, GAME_GP.wrapping_sub(0x848), OC832_WORLD);
-    }
-
-
 
     /// Gate word and magic of this module's fakes (clear of the fake log at
     /// DATA+0x100000).
@@ -4133,15 +3526,8 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
     // Fixture objects, in DATA+0x200000 and up: clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return (DATA..DATA+0x40000).
-
-
-
 
     /// Gate word of the fakes (own area, clear of the fake log at DATA+0x100000).
     pub(crate) const OC836_CTRL: u32 = DATA + 0x2a_0000;
@@ -4346,35 +3732,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     /// The gate word of this module's callee fakes (clear of the fake log at
     /// `DATA + 0x100000` and of the loadscreens fakes' gate).
     pub(crate) const CTRL_2: u32 = DATA + 0x2a_0000;
@@ -4513,8 +3870,6 @@ pub(crate) mod tests {
     /// The state object under test.
     pub(crate) const THIS: u32 = DATA + 0x100;
 
-
-
     /// The four list box names, and the names `ShowConfigText` looks up.
     pub(crate) const LB_NAMES: [u32; 4] = [0x004a_1568, 0x004a_1570, 0x004a_15c8, 0x004a_1578];
 
@@ -4578,8 +3933,6 @@ pub(crate) mod tests {
         c.bus.write32(GAME_GP.wrapping_sub(0x1b30), CFG_NAMES[1]);
     }
 
-
-
     /// `cFEStateOptionsController_RefreshListBoxes`: each subset of the four
     /// list boxes present, the pad mapping zero or not.
     #[test]
@@ -4604,38 +3957,7 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     // Fixture layout (above the area the fakes' result pointers cover).
-
-
-
-
-
-
-
-
-
 
     /// Gate word and magic of this module's fakes; the seed word and the two
     /// "no next device" flags (left, right) follow it.

@@ -12,30 +12,13 @@ use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 
-
-
-
-
-
 pub(crate) use crate::game::fe::feasyncfile::p_6 as p_3;
-
-
 
 pub(crate) use crate::game::fe::festatetrophyroom::r;
 
 pub(crate) use crate::game::fe::ovstatelodge::fe_state_world;
 
 pub(crate) use crate::game::fe::ovstatepause::p;
-
-
-
-
-
-
-
-
-
-
 
 use crate::guest::Addr;
 use callee::*;
@@ -81,42 +64,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     pub const C_FE_STATE_REWARD_GALLERY_FIND_TEXTURE_BY_NAME: Callee = Callee {
         addr: 0x001c_fdd0,
         f: ee::s04::f_001cfdd0,
@@ -141,7 +88,6 @@ pub(crate) mod callee {
         addr: 0x0038_dc60,
         f: ee::s12::f_0038dc60,
     };
-
 
     pub const AI_VISUAL_EFFECTS_MAN_CTOR: Callee = Callee {
         addr: 0x002f_0368,
@@ -178,10 +124,6 @@ pub(crate) mod callee {
         f: ee::s11::ModObj_RunScriptEvent19b8,
     };
 
-
-
-
-
     pub const TAG_FIELD_COPY_TAG: Callee = Callee {
         addr: 0x003e_b198,
         f: ee::s14::TagFieldCopyTag,
@@ -190,11 +132,6 @@ pub(crate) mod callee {
     pub const TAG_FIELD_SET_RAW: Callee = Callee {
         addr: 0x003e_b1e0,
         f: ee::s14::TagFieldSetRaw,
-    };
-
-    pub const BRAGGING_RIGHTS_UPDATE_ROW_COLORS: Callee = Callee {
-        addr: 0x0019_27b0,
-        f: ee::s02::cFEStateBraggingRights_UpdateRowColors,
     };
 
     pub const BENEWPLAYER_IS_SHARING_CHAR_RECORD: Callee = Callee {
@@ -223,7 +160,6 @@ pub(crate) mod table_callee {
 
     pub const GET_HASH_VALUE32: u32 = 0x0031_7670;
 
-
     pub const STRLEN: u32 = 0x0031_7f98;
 
     pub const OPERATOR_NEW: u32 = 0x0031_7e30;
@@ -233,7 +169,6 @@ pub(crate) mod table_callee {
     pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME: u32 = 0x0039_7cc0;
 
     pub const UI_SCREEN_PLAY_FRAME: u32 = 0x0039_c870;
-
 
     pub const UI_ENGINE_GET_INTERFACE: u32 = 0x0025_6c50;
 
@@ -249,22 +184,11 @@ pub(crate) mod table_callee {
 
     pub const SSX_AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
 
-
     pub const CODEC_DECODE_FRAME: u32 = 0x0040_2a10;
 
     pub const BE_GET: u32 = 0x0014_dc80;
 
     pub const BE_GET_INTERFACE_FV: u32 = 0x0014_dd58;
-
-
-
-
-
-
-
-
-
-    pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 
     pub const UI_OPEN_FINISH_SCREEN: u32 = 0x0039_f840;
 
@@ -273,16 +197,6 @@ pub(crate) mod table_callee {
     pub const AI_SET_AI_STATE: u32 = 0x0011_3b10;
 
     pub const BE_SET_STATE: u32 = 0x0014_de68;
-
-    pub const FE_STATE_CTOR: u32 = 0x0039_e2a0;
-
-    pub const BE_GET_TEXT_FROM_ID: u32 = 0x001a_1cd0;
-
-    pub const BENEW_PLAYER_INT_GET_CHAR_ID: u32 = 0x0014_7488;
-
-    pub const MUSIC_SLOT_RELEASE: u32 = 0x0019_dc20;
-
-    pub const UI_STATE_DTOR: u32 = 0x0039_e390;
 
     pub const BXSTRING_CTOR: u32 = 0x0031_82d8;
 
@@ -666,12 +580,6 @@ pub(crate) fn selection_cell(c: &mut Cpu) -> Flow {
 // ---------------------------------------------------------------------------
 // The five page constructors (0x1d12c8, 0x1d1460, 0x1d15f8, 0x1d1790, 0x1d1928).
 
-
-
-
-
-
-
 // Offsets of the preview-reward state (`self`): the bolt bank and handle of its
 // texture, the texture id, the load state (0 equal, 1 b < a, 2 a < b, which
 // also indexes the two per-state arrays at +0x48 and +0x54).
@@ -827,7 +735,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-
     use crate::difftest::fakes;
 
     use crate::difftest::fakes::machine;
@@ -842,47 +749,15 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::ai::ai::tests::w16;
 
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::dirtysock::tagsunk::tests::run_2 as run;
-
-
 
     pub(crate) use crate::game::dirtysock::tagsunk::tests::MEM_HEAP;
 
-
-
-
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_7;
-
-
-
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 
-
-
-
-
-
-
-
     pub(crate) use crate::game::movie::movieplayer::tests::W;
-
-
-
-
-
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
@@ -941,9 +816,7 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Reward gallery.
 
-
     // -------------------------------------------------------- video and misc
-
 
     // ---------------------------------------------------------------- gallery
 
@@ -1017,7 +890,6 @@ pub(crate) mod tests {
         pool_4(c);
         r
     }
-
 
     // ------------------------------------------------------- reward preview
 
@@ -1138,7 +1010,7 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::LOG_COUNT;
     use crate::difftest::fakes::LOG_RESULTS;
-    use crate::difftest::fakes::LOG_START;
+
     use crate::difftest::fill;
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
@@ -1551,179 +1423,6 @@ pub(crate) mod tests {
         assert!(seen.len() >= 6, "fake call counts {seen:?}");
     }
 
-    /// Gate word of this module's fakes (in the machine's RAM: off in every
-    /// other test) and the magic that turns them on.
-    pub(crate) const OC935_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC935_MAGIC: u32 = 0x0935_c0de;
-
-    /// Number of `GetHashValue32` calls so far, and the call that matches.
-    pub(crate) const OC935_HASH_N: u32 = OC935_CTRL + 4;
-
-    pub(crate) const OC935_HASH_TARGET: u32 = OC935_CTRL + 8;
-
-    /// Result mailboxes (0x20 bytes per fake callee index).
-    pub(crate) const OC935_MAIL: u32 = OC935_CTRL + 0x100;
-
-    /// The hash every widget carries at `+0x38` (what a matching call returns).
-    pub(crate) const OC935_HASH: u32 = 0x8765_4321;
-
-    pub(crate) const OC935_ZERO: u32 = 1;
-
-    pub(crate) const OC935_NEG1: u32 = 2;
-
-    pub(crate) const OC935_SELF: u32 = DATA + 0x1000;
-
-
-
-
-    /// Mailbox word returning `v` (0 leaves the fake's own result).
-    pub(crate) fn oc935_val(v: u32) -> u32 {
-        v + 3
-    }
-
-    /// The fake callee `idx` answers its calls from these four words in turn.
-    pub(crate) fn oc935_mail(c: &mut Cpu, idx: u32, words: [u32; 4]) {
-        for (i, w) in words.iter().enumerate() {
-            c.bus.write32(OC935_MAIL + 0x20 * idx + 4 * i as u32, *w);
-        }
-    }
-
-    pub(crate) fn oc935_apply_mail(c: &mut Cpu, idx: u32) {
-        let base = OC935_MAIL + 0x20 * idx;
-        let k = c.bus.read32(base + 0x10);
-        c.bus.write32(base + 0x10, k + 1);
-        match c.bus.read32(base + 4 * (k % 4)) {
-            0 => {}
-            OC935_ZERO => c.g[V0][0] = 0,
-            OC935_NEG1 => c.g[V0][0] = !0,
-            m => c.g[V0][0] = sx(m - 3),
-        }
-    }
-
-    /// `miss` hook: the vtable fakes (`FAKE + 0x10 * idx`) answer from their
-    /// mailbox once the gate is on.
-    pub(crate) fn oc935_miss(c: &mut Cpu, target: u32) {
-        let ra = c.g[RA][0] as u32;
-        fakes::fake_call(c, target);
-        if c.pc == ra
-            && c.bus.read32(OC935_CTRL) == OC935_MAGIC
-            && (FAKE..FAKE + 0x200).contains(&target)
-        {
-            oc935_apply_mail(c, (target - FAKE) / 0x10);
-        }
-    }
-
-    /// `GetHashValue32` fake: call number `OC935_HASH_TARGET` returns the
-    /// widgets' hash (a match), every other call something else.
-    pub(crate) fn oc935_fake_hash(c: &mut Cpu) {
-        if c.bus.read32(OC935_CTRL) != OC935_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(oc935_fake_hash),
-                ee::s10::f_00317670__generated,
-            );
-        }
-        let ra = c.g[RA][0] as u32;
-        let n = c.bus.read32(OC935_HASH_N);
-        c.bus.write32(OC935_HASH_N, n + 1);
-        fakes::fake(c, 0x0031_7670, ra);
-        if c.pc == ra {
-            let hit = n == c.bus.read32(OC935_HASH_TARGET);
-            c.g[V0][0] = sx(if hit { OC935_HASH } else { OC935_HASH ^ 1 });
-        }
-    }
-
-    /// Gated fakes in the override slots of the direct callees: each logs its
-    /// call like `fakes::fake`, then answers from its mailbox; gate off, the
-    /// slot runs the body it held.
-    macro_rules! oc935_gated {
-        ($($fake:ident => $addr:literal, $idx:literal, $slot:path, $generated:path;)*) => {
-            $(
-                pub(crate) fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC935_CTRL) != OC935_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $generated);
-                    }
-                    let ra = c.g[RA][0] as u32;
-                    fakes::fake(c, $addr, ra);
-                    if c.pc == ra {
-                        oc935_apply_mail(c, $idx);
-                    }
-                }
-            )*
-
-            pub(crate) fn oc935_install_fakes() {
-                fakes::hook(
-                    addr_of_mut!(ee::s10::OVERRIDE_00317670),
-                    oc935_fake_hash,
-                    fakes::prev_cell(oc935_fake_hash),
-                );
-                $( fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake)); )*
-            }
-        };
-    }
-
-    oc935_gated! {
-        oc935_fake_398380 => 0x0039_8380, 24, ee::s13::OVERRIDE_00398380, ee::s13::f_00398380__generated;
-        oc935_fake_3a0c50 => 0x003a_0c50, 25, ee::s13::OVERRIDE_003A0C50, ee::s13::f_003a0c50__generated;
-        oc935_fake_3a1000 => 0x003a_1000, 26, ee::s13::OVERRIDE_003A1000, ee::s13::f_003a1000__generated;
-        oc935_fake_417828 => 0x0041_7828, 27, ee::s15::OVERRIDE_00417828, ee::s15::f_00417828__generated;
-        oc935_fake_145f90 => 0x0014_5f90, 28, ee::s01::OVERRIDE_00145F90, ee::s01::f_00145f90__generated;
-        oc935_fake_147488 => 0x0014_7488, 29, ee::s01::OVERRIDE_00147488, ee::s01::f_00147488__generated;
-        oc935_fake_148950 => 0x0014_8950, 29, ee::s01::OVERRIDE_00148950, ee::s01::f_00148950__generated;
-        oc935_fake_14a130 => 0x0014_a130, 29, ee::s01::OVERRIDE_0014A130, ee::s01::f_0014a130__generated;
-        oc935_fake_14dc80 => 0x0014_dc80, 29, ee::s01::OVERRIDE_0014DC80, ee::s01::f_0014dc80__generated;
-        oc935_fake_14dd58 => 0x0014_dd58, 29, ee::s01::OVERRIDE_0014DD58, ee::s01::f_0014dd58__generated;
-        oc935_fake_156b28 => 0x0015_6b28, 29, ee::s01::OVERRIDE_00156B28, ee::s01::f_00156b28__generated;
-        oc935_fake_1a1cd0 => 0x001a_1cd0, 29, ee::s03::OVERRIDE_001A1CD0, ee::s03::f_001a1cd0__generated;
-        oc935_fake_1d3160 => 0x001d_3160, 29, ee::s04::OVERRIDE_001D3160, ee::s04::f_001d3160__generated;
-        oc935_fake_39e2a0 => 0x0039_e2a0, 29, ee::s13::OVERRIDE_0039E2A0, ee::s13::f_0039e2a0__generated;
-    }
-
-    /// Turn the fakes on: gate, mailbox-aware `miss` hook, and the call
-    /// number of `GetHashValue32` that matches the widget's hash.
-    pub(crate) fn oc935_arm(c: &mut Cpu, hash_target: u32) {
-        oc935_install_fakes();
-        c.hooks.miss = oc935_miss;
-        c.bus.write32(OC935_CTRL, OC935_MAGIC);
-        c.bus.write32(OC935_HASH_N, 0);
-        c.bus.write32(OC935_HASH_TARGET, hash_target);
-    }
-
-
-
-
-    /// Distinct call-target sequences the generated body makes over `seeds`
-    /// (a path count: the setups must reach at least `at_least` of them).
-    pub(crate) fn oc935_require_sequences(
-        generated: GuestFn,
-        seeds: u32,
-        at_least: usize,
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) {
-        let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..seeds {
-            let mut c = fresh();
-            setup(&mut c, seed);
-            run_generated(&mut c, generated);
-            let n = c.bus.read32(LOG_COUNT).min(64);
-            let seq: Vec<u32> = (0..n)
-                .map(|i| c.bus.read32(LOG_START + 0x220 * i))
-                .collect();
-            seen.insert(seq);
-        }
-        assert!(
-            seen.len() >= at_least,
-            "only {} distinct call sequences (want {at_least})",
-            seen.len()
-        );
-    }
-
-
-
-
-
-
     /// The fake callee with sentinel results. Fakes zero-extend the forced
     /// results, so 0xffff_fffe forces 0 and 0xffff_ffff forces -1 here.
     pub(crate) fn oc941_sentinel_miss(c: &mut Cpu, target: u32) {
@@ -1757,7 +1456,6 @@ pub(crate) mod tests {
             c.bus.write32(LOG_RESULTS + 4 * n, v);
         }
     }
-
 
     #[test]
     fn fe_state_reward_gallery_update_selection_matches() {
@@ -1794,7 +1492,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     /// The fake callee body: log the call, then return the cell `idx` (only
     /// when it returns to its caller).
@@ -2030,7 +1727,4 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
 }

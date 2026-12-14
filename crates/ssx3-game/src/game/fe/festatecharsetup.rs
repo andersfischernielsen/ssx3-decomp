@@ -41,12 +41,6 @@ pub(crate) mod tests {
         c.bus.write32(oc774_mail(addr), v.wrapping_add(3));
     }
 
-    /// Make the fake for `addr` return 0.
-    pub(crate) fn oc774_force_zero(c: &mut Cpu, addr: u32) {
-        c.bus.write32(oc774_mail(addr), 1);
-    }
-
-
     pub(crate) const OC774_WORLD: u32 = DATA + 0x2_0000;
 
     pub(crate) const OC774_MOD: u32 = DATA + 0x2_1000;

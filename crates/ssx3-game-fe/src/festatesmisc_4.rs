@@ -1955,7 +1955,176 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0018_49b0, uber_trick_init_a, "cFEStateUberTrick_Init"),
+    (
+        0x0018_4b70,
+        uber_trick_shutdown_a,
+        "cFEStateUberTrick_Shutdown",
+    ),
+    (
+        0x0018_4be0,
+        uber_trick_on_activate_a,
+        "cFEStateUberTrick_OnActivate",
+    ),
+    (
+        0x0018_f9d8,
+        profile_load_refresh_slots_a,
+        "cFEStateProfileLoad_RefreshSlots",
+    ),
+    (
+        0x0019_02c0,
+        profile_load_setup_titles_a,
+        "cFEStateProfileLoad_SetupTitles",
+    ),
+    (
+        0x001b_fbb8,
+        online_main_menu_ctor_a,
+        "cFEStateOnlineMainMenu_ctor",
+    ),
+    (0x001d_5038, relogin_ctor_a, "cFEStateRelogin_ctor"),
+    (0x001d_5078, relogin_init_a, "cFEStateRelogin_Init"),
+    (
+        0x001d_50e0,
+        relogin_on_widget_created_a,
+        "cFEStateRelogin_OnWidgetCreated",
+    ),
+    (0x001d_5138, relogin_v31_a, "cFEStateRelogin_v31"),
+    (
+        0x001d_5240,
+        relogin_on_child_event_a,
+        "cFEStateRelogin_OnChildEvent",
+    ),
+    (0x001d_5280, relogin_v33_a, "cFEStateRelogin_v33"),
+    (
+        0x001f_7210,
+        enter_lodge_on_activate_a,
+        "OVScreenEnterLodge_OnActivate",
+    ),
+    (
+        0x001f_7298,
+        enter_lodge_shutdown_a,
+        "OVScreenEnterLodge_Shutdown",
+    ),
+    (0x0020_86a8, session_init_a, "OVScreenSession_Init"),
+    (
+        0x0020_87e8,
+        session_on_widget_created_a,
+        "OVScreenSession_OnWidgetCreated",
+    ),
+    (
+        0x0020_8b00,
+        session_on_activate_a,
+        "OVScreenSession_OnActivate",
+    ),
+    (0x0020_8b78, session_shutdown_a, "OVScreenSession_Shutdown"),
+    (
+        0x0020_8bb8,
+        session_hide_map_pic_a,
+        "OVScreenSession_HideMapPic",
+    ),
+    (
+        0x0020_8c28,
+        session_on_widget_action_a,
+        "OVScreenSession_OnWidgetAction",
+    ),
+    (
+        0x0020_8ef8,
+        session_on_widget_notify_a,
+        "OVScreenSession_OnWidgetNotify",
+    ),
+    (
+        0x0020_8f10,
+        session_load_map_image_a,
+        "OVScreenSession_LoadMapImage",
+    ),
+    (
+        0x0020_9300,
+        session_post_input_a,
+        "OVScreenSession_PostInput",
+    ),
+    (
+        0x0020_95e8,
+        session_set_highlight_color_a,
+        "OVScreenSession_SetHighlightColor",
+    ),
+    (
+        0x0020_9648,
+        session_set_unlocked_color_a,
+        "OVScreenSession_SetUnlockedColor",
+    ),
+    (
+        0x0020_9e78,
+        session_update_indicators_a,
+        "OVScreenSession_UpdateIndicators",
+    ),
+    (
+        0x0020_9fd0,
+        session_hide_indicators_a,
+        "OVScreenSession_HideIndicators",
+    ),
+    (
+        0x0020_a088,
+        session_destroy_indicators_a,
+        "OVScreenSession_DestroyIndicators",
+    ),
+    (0x0020_dc68, replay_menu_init_a, "OVScreenReplayMenu_Init"),
+    (
+        0x0021_0940,
+        read_message_init_a,
+        "OVScreenReadPrivateMessage_Init",
+    ),
+    (
+        0x0021_0b58,
+        read_message_transition_in_a,
+        "OVScreenReadPrivateMessage_TransitionIn",
+    ),
+    (
+        0x0021_0d20,
+        read_message_update_a,
+        "OVScreenReadPrivateMessage_Update",
+    ),
+    (
+        0x0021_0dd0,
+        read_message_on_child_event_a,
+        "OVScreenReadPrivateMessage_OnChildEvent",
+    ),
+    (
+        0x0021_0df0,
+        read_message_on_widget_action_a,
+        "OVScreenReadPrivateMessage_OnWidgetAction",
+    ),
+    (
+        0x0021_0f40,
+        read_message_open_keyboard_a,
+        "OVScreenReadPrivateMessage_OpenKeyboard",
+    ),
+    (
+        0x0021_0fa0,
+        read_message_create_keyboard_a,
+        "OVScreenReadPrivateMessage_CreateKeyboardPopup",
+    ),
+    (0x0021_2788, ov_list_clear_a, "OVList_Clear"),
+    (0x0022_12c8, session_ctor_a, "OVScreenSession_ctor"),
+    (0x0022_1350, session_ctor_2_a, "OVScreenSession_ctor_2"),
+    (0x0022_13d8, session_dtor_a, "OVScreenSession_dtor"),
+    (0x0022_1400, session_v13_a, "OVScreenSession_v13"),
+    (
+        0x0022_1408,
+        read_message_ctor_a,
+        "OVScreenReadPrivateMessage_ctor",
+    ),
+    (
+        0x0022_1468,
+        read_message_ctor_2_a,
+        "OVScreenReadPrivateMessage_ctor_2",
+    ),
+    (
+        0x0022_14d0,
+        read_message_dtor_a,
+        "OVScreenReadPrivateMessage_dtor",
+    ),
+];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]

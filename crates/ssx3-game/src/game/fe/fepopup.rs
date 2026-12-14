@@ -12,43 +12,12 @@ use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 
-
-
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 pub(crate) use crate::game::movie::movieplayer::at;
 
-
 pub(crate) use crate::game::sound::bankmonitor::p;
-
 
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -65,35 +34,21 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_popup_confirm_layout_body_text,
         "cFEPopupConfirm_LayoutBodyText",
     ),
-    
-    
-    
     (
         0x001c_5c30,
         cfe_popup_confirm_transition_in,
         "cFEPopupConfirm_v07",
     ),
-    
     (
         0x001c_70f0,
         cfe_popup_confirm_resize_text_widgets,
         "cFEPopupConfirm_ResizeTextWidgets",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001c_8628,
         c_fe_popup_confirm_get_widget_size,
         "cFEPopupConfirm_GetWidgetSize",
     ),
-    
-    
     (
         0x001c_9038,
         c_fe_popup_confirm_get_text_box_size_w,
@@ -104,39 +59,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_popup_confirm_get_text_box_size,
         "cFEPopupConfirm_GetTextBoxSize",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001c_c7c8,
         c_keyboard_popup_type_current_key,
@@ -147,42 +69,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_keyboard_popup_refresh_entry_text,
         "cKeyboardPopup_RefreshEntryText",
     ),
-    
-    
-    
-    
     (
         0x001c_d2f0,
         c_keyboard_popup_on_activate,
         "cKeyboardPopup_OnActivate",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001c_6d30,
         c_fe_popup_confirm_layout_text_entry,
@@ -193,8 +84,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_popup_confirm_layout_options,
         "cFEPopupConfirm_LayoutOptions",
     ),
-    
-    
     (
         0x001c_7eb0,
         c_fe_popup_confirm_layout_text_entry_box,
@@ -220,19 +109,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_fe_popup_confirm_set_widget_align,
         "cFEPopupConfirm_SetWidgetAlign",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x001c_c1e0,
         c_keyboard_popup_press_key,
@@ -273,7 +149,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_keyboard_popup_handle_input,
         "cKeyboardPopup_HandleInput",
     ),
-    
     (
         0x001c_e5e0,
         keyboard_popup_append_quick_message,
@@ -310,11 +185,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         oc971_check_and_fix_text_entry,
         "cFEPopupConfirm_CheckAndFixTextEntry",
     ),
-    
-    
-    
-    
-    
 ];
 
 // ---------------------------------------------------------------------------
@@ -324,30 +194,9 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-
-
-
-
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::KEYBOARD_POPUP_UPDATE_CURSOR;
 
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_STATE_ON_ACTIVATE as UI_STATE_ON_ACTIVATE_2;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::KEYBOARD_POPUP_MASK_TEXT;
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::KEYBOARD_POPUP_UPDATE_CURSOR_2;
@@ -513,7 +362,6 @@ pub(crate) mod callee {
         f: ee::s03::FEModule_RiderPreviewFindTexture,
     };
 
-
     pub const C001C84A8: Callee = Callee {
         addr: 0x001c84a8,
         f: ee::s03::cFEPopupConfirm_MeasureLine,
@@ -528,18 +376,6 @@ pub(crate) mod callee {
         addr: 0x001c9b68,
         f: ee::s03::cFEPopupConfirm_AccumulateSize,
     };
-
-
-
-
-
-
-    pub const C001D32E0: Callee = Callee {
-        addr: 0x001d32e0,
-        f: ee::s04::cFEStateMountainRoom_ShowImage,
-    };
-
-
 
     pub const C001E91A8: Callee = Callee {
         addr: 0x001e91a8,
@@ -713,75 +549,21 @@ pub(crate) mod callee {
 }
 
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
-pub(crate) mod table {
-
-}
+pub(crate) mod table {}
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
-pub(crate) mod table_callee {
-
-
-
-
-}
+pub(crate) mod table_callee {}
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
 /// own direct-call set, so no readable alias is needed here).
-pub(crate) mod addr {
-
-}
+pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Front-end popup confirm.
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // The `v24` widget-forwarding popups.
-
-
-/// See [`c_keyboard_popup_v24`]: `flag_off` is the "popup is open" field.
-pub(crate) fn widget_v24(c: &mut Cpu, flag_off: u32, ret: u32) -> Flow {
-    c.cycles += 5;
-    let frame = Frame::open(c, 0x10);
-    frame.save_ra(c, 0);
-    let self_ = abi::r32(c, A0);
-    c.g[V0][0] = Addr(self_.wrapping_add(flag_off)).lw(c);
-    let closed = c.g[V0][0] == 0;
-    c.g[V0][0] = 0;
-    if closed {
-        c.cycles += 1;
-        frame.restore_ra(c, 0);
-        c.cycles += 2;
-        frame.close(c);
-        return Ok(());
-    }
-    c.cycles += 3;
-    c.g[A3][0] = Addr(self_.wrapping_add(0x20)).lw(c);
-    let no_widget = c.g[A3][0] == 0;
-    frame.restore_ra(c, 0);
-    if no_widget {
-        c.cycles += 2;
-        frame.close(c);
-        return Ok(());
-    }
-    c.cycles += 7;
-    let widget = abi::r32(c, A3);
-    c.g[V1][0] = Addr(widget.wrapping_add(8)).lw(c);
-    let vtable = c.g[V1][0] as u32;
-    c.g[A0][0] = Addr(vtable.wrapping_add(0xc0)).lh(c);
-    c.g[V0][0] = Addr(vtable.wrapping_add(0xc4)).lw(c);
-    let target = c.g[V0][0] as u32;
-    c.g[A0][0] = sx(widget.wrapping_add(abi::r32(c, A0)));
-    call_ptr(c, target, ret)?;
-    frame.restore_ra(c, 0);
-    c.cycles += 2;
-    frame.close(c);
-    Ok(())
-}
 
 /// `void cFEPopupConfirm_GetWidgetSize(self, widget, out)` (0x1c8628): ask the
 /// widget for its size (vtable 0xa0/0xa4, written through the stack
@@ -815,14 +597,8 @@ pub fn c_fe_popup_confirm_get_widget_size(c: &mut Cpu) {
     })
 }
 
-
 // ---------------------------------------------------------------------------
 // Keyboard popup: enabled-key steppers.
-
-
-
-
-
 
 /// `void cKeyboardPopup_OnActivate(self, arg)` (0x1cd2f0): step the cursor
 /// counter down at its limit, update the cursor, then activate.
@@ -858,22 +634,6 @@ pub fn c_keyboard_popup_on_activate(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `lhu`/`lbu`-free byte load helpers used below.
 #[inline(always)]
@@ -934,10 +694,8 @@ pub fn c_keyboard_popup_type_current_key(c: &mut Cpu) {
     })
 }
 
-
 // ---------------------------------------------------------------------------
 // FE / UI constructors and helpers.
-
 
 // ---------------------------------------------------------------------------
 // Front-end keyboard.
@@ -990,18 +748,11 @@ pub fn c_keyboard_popup_refresh_entry_text(c: &mut Cpu) {
     })
 }
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // On-screen keyboard.
 
-
-
 // ---------------------------------------------------------------------------
 // Popup confirm.
-
 
 // ---------------------------------------------------------------------------
 // `cFEPopupConfirm_LayoutPostText` (0x1c7040): re-lay a confirm popup's wrapped
@@ -1009,12 +760,10 @@ pub fn c_keyboard_popup_refresh_entry_text(c: &mut Cpu) {
 // position, bump y by `+0x264`, and update the label (and its alignment when
 // `+0x2cc` is set). Called with the popup and a 3-vector source.
 
-
 // ---------------------------------------------------------------------------
 // `cKeyboardPopup_SetStaticWideText` (0x1ccf70): cache the static wide text on
 // the popup: either clone it through the popup's text object or allocate a
 // private copy.
-
 
 // ---------------------------------------------------------------------------
 // `cFEPopupConfirm_MeasureLine` (0x001c84a8).
@@ -1022,23 +771,15 @@ pub fn c_keyboard_popup_refresh_entry_text(c: &mut Cpu) {
 // `void cFEPopupConfirm::MeasureLine(self, TextMetrics* m, float* out, void* dst)`:
 // measure one line of the popup text and scale it by the font metrics.
 
-
 // ---------------------------------------------------------------------------
 // `cFEPopupConfirm_MeasureLineW` (0x001c8568): the wide-string variant of
 // [`fe_popup_confirm_measure_line`].
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // Keyboard popup (a resumable menu cursor mover).
 
-
 // ---------------------------------------------------------------------------
 // Keyboard popup.
-
-
 
 // ---------------------------------------------------------------------------
 // 0x001c70f0 cFEPopupConfirm_ResizeTextWidgets
@@ -1159,9 +900,6 @@ pub fn cfe_popup_confirm_resize_text_widgets(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Front-end popup background placement.
-
-
-
 
 /// `cFEPopupConfirm_LayoutBodyText` (0x001c7258): lay out the popup's body
 /// text: copy the body rect at `a1` into position (+0x260..+0x26c), add the
@@ -1315,7 +1053,6 @@ pub(crate) fn lq(c: &mut Cpu, rt: usize, a: u32) {
 pub(crate) fn sq(c: &mut Cpu, rt: usize, a: u32) {
     c.sq(rt, a);
 }
-
 
 /// `void func_001C9210(void* self, void* text, const char* str, float* size)`
 /// (0x1c9210): measure a popup text box for a `\n`/`\\`-separated string: split
@@ -1951,37 +1688,6 @@ pub fn cfe_popup_confirm_transition_in(c: &mut Cpu) {
 pub(crate) fn oc508_at(c: &Cpu, reg: usize, off: u32) -> u32 {
     (c.g[reg][0] as u32).wrapping_add(off)
 }
-
-/// The destructor shape of the FE states and popups: `this->vtable` (the
-/// word at +8) is set to `vt`, then the base destructor `base(this)` is
-/// called, returning to `ret`.
-pub(crate) fn oc508_vtable_dtor(c: &mut Cpu, vt: u64, base: u32, ret: u32) -> Flow {
-    c.cycles += 10;
-    let frame = Frame::open(c, 0x10);
-    frame.save_ra(c, 0);
-    c.g[V1][0] = c.g[A0][0];
-    c.g[V0][0] = vt;
-    c.sw(oc508_at(c, V1, 0x8), c.g[V0][0]);
-    call_ptr(c, base, ret)?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `void cKeyboardPopup_PressKey(cKeyboardPopup* self, int flag)` (0x1cc1e0): the
 /// on-screen keyboard presses the key under the cursor (`self->key`, +0x140).
@@ -7526,10 +7232,6 @@ fn c_keyboard_popup_handle_input_resume(c: &mut Cpu) {
     });
 }
 
-
-
-
-
 /// `int cFEPopupConfirm_LayoutTextEntry(self, info)` (0x1c6d30): lay out the text-entry widgets (`+0x80/+0x84/+0x88/+0x8c`) on the first call (`info[0] == -1`, then set to 1, returns 1), else hide them again (returns 0).
 /// Converted from the generated body: every register, cycle and call kept.
 pub fn c_fe_popup_confirm_layout_text_entry(c: &mut Cpu) {
@@ -8202,9 +7904,6 @@ pub fn c_fe_popup_confirm_layout_options(c: &mut Cpu) {
     });
 }
 
-
-
-
 // ---------------------------------------------------------------------------
 // Small helpers shared by the functions below (register-level, as the
 // generated code does them).
@@ -8282,13 +7981,6 @@ pub(crate) fn kbd_apply_font_scale() -> Callee {
 
 // ---------------------------------------------------------------------------
 // cUIStateBuyPopup_OnWidgetCreated
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // cKeyboardPopup
@@ -9494,15 +9186,6 @@ pub(crate) fn at_937(base: u64, off: u32) -> u32 {
     (base as u32).wrapping_add(off)
 }
 
-
-
-
-
-
-
-
-
-
 /// The float at FPU register `r`.
 #[inline]
 pub(crate) fn fpr_937(c: &Cpu, r: usize) -> FpuF32 {
@@ -10237,15 +9920,6 @@ pub(crate) fn set_widget_align_move(c: &mut Cpu, frame: Frame, obj: u32) -> Flow
     Ok(())
 }
 
-
-
-
-
-
-
-
-
-
 /// `cKeyboardPopup::AppendQuickMessage(this, key)` (0x1ce5e0): fills the
 /// quick-message buffer on the stack with the option's text (or the default
 /// quick-key message for the key), trims it to the room left after the
@@ -10353,14 +10027,6 @@ pub fn keyboard_popup_append_quick_message(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
-
-
-
-
-
-
 
 /// `void cFEPopupConfirm_CheckAndFixTextEntry(self, text, str)` (0x1ca6a0):
 /// make a text entry fit its widget. Measures `str` and an ellipsis string with
@@ -11845,11 +11511,6 @@ pub fn word_wrap_w(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -11873,11 +11534,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
     pub(crate) use crate::game::dirtysock::tagsunk::tests::alloc_ready;
 
     pub(crate) use crate::game::dirtysock::tagsunk::tests::common;
@@ -11885,82 +11541,24 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::dirtysock::tagsunk::tests::SEEDS_7 as SEEDS_2;
 
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as base_5;
 
-
-
-
-
-
-
-
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::slot;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
-
-
-
-
-
 
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::base as base_7;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::globals_4 as globals_5;
 
-
-
     pub(crate) use crate::game::util::menu::tests::wf_2 as wf;
-
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
-
-
-
-
 
     /// A byte of test data.
     pub(crate) fn b(c: &mut Cpu, a: u32, v: u8) {
         c.bus.write8(a, v);
     }
 
-
-
     // ------------------------------------------------------------ v24 popups
-
-    pub(crate) fn popup_v24_machine(c: &mut Cpu, seed: u32, salt: u64, flag_off: u32) {
-        let mut r = machine(c, seed, salt, 2);
-        let this = DATA + 0x100;
-        c.g[A0][0] = sx(this);
-        c.g[A1][0] = sx(r.next_u32() & 0xffff);
-        c.g[A2][0] = sx(r.next_u32() & 0xffff);
-        c.bus
-            .write32(this + flag_off, if seed % 3 == 0 { 0 } else { 1 });
-        let widget = if seed % 4 == 1 { 0 } else { DATA + 0x200 };
-        c.bus.write32(this + 0x20, widget);
-        if widget != 0 {
-            let vt = DATA + 0x800;
-            c.bus.write32(widget + 8, vt);
-            slot(c, &mut r, vt, 0xc0, FAKE + 0x10);
-        }
-    }
-
 
     // -----------------------------------------------------------------------
     // 0x1c8628 cFEPopupConfirm_GetWidgetSize.
@@ -11988,11 +11586,7 @@ pub(crate) mod tests {
     // -----------------------------------------------------------------------
     // 0x1ca528 cFEPopupConfirm_Update.
 
-
     // ------------------------------------------------------ keyboard popup
-
-
-
 
     #[test]
     fn c_keyboard_popup_on_activate_matches() {
@@ -12019,22 +11613,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     #[test]
     fn c_keyboard_popup_type_current_key_matches() {
@@ -12065,7 +11643,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     /// `StrHash(addr)` (0x317670), for fixtures that must match a hash name.
     pub(crate) fn str_hash(c: &mut Cpu, addr: u32) -> u64 {
@@ -12110,26 +11687,9 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
     // ------------------------------------------------------------ keyboard
 
-
-
-
     // --------------------------------------------------------- popup confirm
-
-
-
-
-
-
-
-
-
-
-
 
     // -- 0x0018eb40 FEScreenSelectProfile_OnWidgetAction ----------------
 
@@ -12245,14 +11805,10 @@ pub(crate) mod tests {
         );
     }
 
-
     /// Float bits at `a`.
     pub(crate) fn f_2(c: &mut Cpu, a: u32, bits: u32) {
         c.bus.write32(a, bits);
     }
-
-
-
 
     pub(crate) const BEL: u32 = DATA + 0x10_0000;
 
@@ -12299,7 +11855,6 @@ pub(crate) mod tests {
     }
 
     pub(crate) const POPUP: u32 = DATA + 0x1_0000;
-
 
     pub(crate) const POPUP2: u32 = DATA + 0x1_0000;
 
@@ -12491,12 +12046,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
     use crate::difftest::elf_image;
     use crate::difftest::fakes::fall_back;
     use crate::difftest::fakes::hook;
@@ -12506,25 +12055,6 @@ pub(crate) mod tests {
 
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// The gate word of this module's fakes (in each machine's own RAM); the
     /// per-callee call counters, result mailboxes and the input-event result
@@ -13265,10 +12795,6 @@ pub(crate) mod tests {
         c.bus.write32(OC932_SELF + off, v);
     }
 
-
-
-
-
     /// `LayoutTextEntry(self, info)`: first call (info[0] == -1: lay out and
     /// show the four entry widgets) and later calls (hide them), widgets
     /// present or missing.
@@ -13495,13 +13021,9 @@ pub(crate) mod tests {
 
     // -- 0x001c7c20 cFEPopupConfirm_LayoutFrame ------------------------
 
-
     // -- 0x001c8a38 cFEPopupConfirm_ResetLayout ------------------------
 
-
     // -- 0x001c9cd0 cFEPopupConfirm_AdjustDrawLayer --------------------
-
-
 
     /// The fakes' gate word and its magic (both machines of a diff get their own).
     pub(crate) const OC934_CTRL: u32 = DATA + 0x2f_1000;
@@ -13633,7 +13155,6 @@ pub(crate) mod tests {
     pub(crate) fn oc934_text(r: &mut Rng, len: u32) -> Vec<u8> {
         (0..len).map(|_| b'a' + (r.next_u32() % 26) as u8).collect()
     }
-
 
     /// Scroll window: window text, margins and direction vary; the measured
     /// width is ten units per character (a fake), so the fit loops end.
@@ -13841,10 +13362,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
     #[test]
     fn c_fe_popup_confirm_layout_text_entry_box_matches() {
         check(
@@ -14003,14 +13520,8 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
     /// The world pointer the reward gallery code reads at `gp - 0x848`.
     pub(crate) const WORLD: u32 = DATA + 0x2000;
-
 
     #[test]
     fn keyboard_popup_append_quick_message_matches() {
@@ -14031,7 +13542,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     use crate::difftest::fakes::LOG_RESULTS;
 
@@ -14492,10 +14002,4 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
 }
