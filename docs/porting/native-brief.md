@@ -108,6 +108,10 @@ kernel services the function no longer uses, and anything uncertain.
 - **A function the old body calls through the call table stays a `gcall` by address** in the
   typed body (same-unit calls included) so the call logs match; direct Rust calls come after the
   old bodies are deleted.
+- **Rust-owned results still need compatibility writes at their original points.** A guest
+  output pointer can alias the input or state read by a later call; deferring its store until
+  return changes behavior. Compose the real old producer in wrapper boundaries and drop only
+  its now-internal call, keeping external argument journals and alias-mutation fixtures.
 - **Same unit, same state struct.** Typed state shared by a signaller and a waiter is one
   `#[derive(Default)]` struct reached with `c.state::<T>()`; the signaller calls `c.wake()`.
 
@@ -143,6 +147,8 @@ kernel services the function no longer uses, and anything uncertain.
   (`SNDSTRM_CalcMemSizeEx` passes the chunk count on to `SNDSTRM_CalcMemSize`). `gcall` zeroes
   what it is not given, and the oracle ignores trailing zero arguments, so a faked callee does
   not catch the loss: read the old body's call sites and pass every register it leaves set.
+  Ghidra can infer a unary forwarding wrapper even when it preserves `a1` deletion flags
+  for its destructor target (`0x001d5428`); follow the target's reads, not just the header.
 - **A wait on the machine advances to the next event, at most a scanline.** A fixed scanline
   per poll overshoots the old polling loop and shifts the game's timing (the gate drifts by
   megabytes); `step = (next_event - cycles).clamp(1, HSYNC_CYCLES)` keeps it close.
@@ -280,6 +286,8 @@ kernel services the function no longer uses, and anything uncertain.
   also check the caller's continuation when the incoming value can survive the call.
   Resolve indirect sites to concrete class families, not just inferred prototype arity;
   include continuation-only destructor sites and only valid tables for that method.
+  `argreads.py` follows those continuations using actual callee kill summaries;
+  the caller-saved convention alone never closes a dropped-input pair.
 - **Check the actual vtable base.** `WorldStateStream` is `0x481850`, not its first
   method at `0x481858`; both it and `ReplayStream` (`0x481898`) use slot 2 for `Read`
   and slot 3 for `ReadObjectRef`. Assert actual table words in interface fixtures.
@@ -324,3 +332,168 @@ kernel services the function no longer uses, and anything uncertain.
 - **`overrides.txt` is still the complete port inventory.** Keep its entries after
   deleting old bodies; remove only the old unit's `OVERRIDES` entry. The native
   table still needs the address listed, as `overrides_txt_matches_table` checks.
+- **A thin adapter cannot legitimize private guest-stack locals.** Do not seed a
+  Rust value from the old callee's historical frame or publish it back there.
+  If a getter can leave output untouched, carry its legitimate initial Rust value
+  explicitly; otherwise leave the caller open until initialization provenance or
+  the no-write path's unreachability is proved. Test partial writes as well.
+- **Packed vectors need wordwise accesses.** `Bus::read64` and `write64` align
+  down to eight bytes; a twelve-byte vector can start four bytes past that
+  alignment. Preserve the old load/store grouping and input rereads for aliases.
+- **Compose an owned text producer's whole internal chain.** ASCII conversion,
+  wide-string length and copying can all become internal together. Execute the
+  real old producers and remove only their identified call records, retaining
+  dirty/style callbacks, allocation/free/count calls and persistent text journals.
+  A profiler's entry cap can truncate long formatter traces; bound or locally
+  compose those internal traces rather than suppressing external calls.
+- **Check test discovery, not just the exit code.** A nested `#[test]` only warns
+  and is not registered. Keep boundaries at test-module scope and verify every
+  expected test name/count, with no warnings, before installing its override.
+- **Do not invent volatile return outputs.** A speculative post-return GPR journal
+  can force dead argument preparations back into a native core. Follow the actual
+  consumer; keep proved compatibility outputs in the adapter, and pass Rust values
+  explicitly at genuine calls rather than using argument registers as locals.
+- **Prune unused re-exports with their declarations.** Dead constants/helpers can
+  still have unused `pub(crate) use` chains; deleting only the declarations breaks
+  those imports. Imports in a fully converted unit may now serve only its remaining
+  shared test fixtures. Production-mode `cargo fix` can remove them incorrectly:
+  preserve their test scope and check both reference-test and default configurations.
+  Dead fake diagnostics can point into macro arguments; remove a whole invocation
+  only when every generated fake, saved slot and installer in that group is unused.
+- **Look up an output's installed native owner before leaving its caller open.**
+  A pointer-only interface can hide an already-proved complete result. Share an
+  owned options/result API with that implementation, keeping legacy close/read/
+  copy/store ordering for aliases, instead of duplicating it or manufacturing a
+  guest frame. Share existing native math types rather than copying their formulas.
+- **Fixture ranges restrict private test data, not real live state.** Seed the
+  actual globals and tables an assigned function reads, including online/bypass
+  branches; keep fake-owned controls, objects and journals in the assigned range.
+- **An old stack buffer is not an input-length contract.** An unbounded copy into
+  a fixed frame does not justify a new native length limit. Use a growing owned
+  value; halt on an oversized result only when the real callee contract proves
+  that bound, not because a chosen compatibility buffer is too small.
+- **Pin artifact runners to their owning worktree.** `target/` can be a shared
+  symlink. Resolving a script beneath it can select another checkout's tools;
+  obtain and validate the Git root from the intended working directory before
+  importing tools or running commands.
+- **Prove the object's class, not just a plausible slot offset.** A slot beyond
+  UIObject's actual table reached UIList's destructor, inventing an a3 contract.
+  Use the production resource's class and its exact table, and assert the slot:
+  the main menu's UIText method takes `(self, enable)`, not destructor context.
+- **Caller-saved does not mean overwritten.** Follow a no-read callee's return
+  into the caller's continuation until an actual register write. A kill must hold
+  on every returning path; an unknown indirect edge stays unknown even if the
+  caller overwrites the lane afterward.
+- **Argument proofs belong to the installed owner and their stated context.**
+  Holding a native entry invalidates proofs that relied on its first overwrite;
+  its old fallback needs separate evidence. Propagate holds through both direct
+  Rust calls and argument-proof dependencies. No-input is not an all-return kill,
+  and a callsite-specific proof is not a global callee certificate.
+- **Bound an unresolved caller chain rather than guessing.** Attribute audit pairs
+  to individual boundary tests, keep unsupported entries uninstalled, and record
+  their exact frontier. Passing faked boundaries or preserving a prefix does not
+  prove that an upstream omitted lane is unused.
+- **Seed GP before populating GP-relative fixture caches.** A cache written with
+  `gp=0` can miss the real singleton slot and unexpectedly enter allocation/file
+  loading until a request pool is exhausted. Assert the intended cache address;
+  fix the fixture rather than weakening its execution budget or fake contracts.
+- **Project proved-ignored log fields, never repair the execution.** Keep each
+  side's own live returning registers, and journal genuine downstream consumers.
+  A scoped comparison projection cannot justify copying the oracle's registers,
+  restoring an incoming snapshot or normalizing an unknown virtual argument.
+- **Withdraw unbounded prototypes after the repair round.** Remove their exclusive
+  cores, adapters and failing tests, retain the installed old body and record the
+  exact mismatch/frontier. Preserve passing unrelated candidates. For a larger
+  batch, retain per-case logs and source/artifact provenance so corrections rerun
+  the affected units and dependents, not the entire already-passing suite.
+- **Qualify actual ABI changes, not merely unknown callees.** An unchanged legacy
+  address call that retains every original argument preparation and live return
+  value does not require the callee's separate owned-output replacement to be
+  installed. Conversely, removing an old argument-register temporary introduces
+  a real obligation even if the new bridge preserves a prefix; follow that
+  difference through the consumer and return continuation, without GPR mementos
+  or invented opaque inputs.
+
+- **The fixture's miss hook is not a callee.** A boundary fixture that answers virtual slots with one
+  stand-in target sits on the address of a real function (`0x200ac0`, `EventSelect_OnActivate`); the audit
+  records pairs against that address, and `argreads.py` scans the wrong code (`no` for a1/a2). Decide such
+  pairs at the typed body's real virtual call sites (receiver class family, real slot targets), whatever the
+  scanner says; a dtor-style slot reads its delete flag in a1.
+- **Installed adapters are production code.** `CANDIDATES` may be test-only, but an entry's adapter must exist
+  in production once it is in `TYPED` (macros, helpers and all). Adapters of held entries are `#[cfg(test)]`
+  (the production build is dead-code clean); an item the remaining test fixtures use is `#[cfg(test)]` too,
+  not deleted (cleanup tools read the lib-only warnings separately from the lib-test ones).
+- **Return values and widths.** A void-looking function leaves a loaded word, the constant of a `li v0, N` or a
+  compare result in `v0`; `(0u64 < reg)` is `sltu zero, reg` (unsigned, "not zero"). An argument that the old
+  body spilled with `sw` and reloaded with `lw` is the sign-extended low word, not the whole register.
+- **Read the complete twin.** A truncated dump of the generated twin produced a function that did only its
+  first block; check every early exit (a conditional next to a `c.lq`) and recompute every `base +/- offset`
+  constant against the twin.
+- **Fixture hygiene.** The fake must not count, journal or unwind on calls the typed side folds away (private
+  `sprintf`/`StrHash` on a stack buffer); journal stack-window pointers as a marker, not the raw address; zero
+  stack words the old body never writes; NUL-terminate strings the real libc callees walk and never hand
+  `strncpy` a negative count; keep every loop bounded; a fake's keyed answers hash only the registers the
+  callee takes.
+- **`argreads.py` false positives** (path-complete scanners were written for n15): `beq zero,zero` is an
+  unconditional branch; a branch-likely delay slot executes only when taken; `ldl`/`ldr` and `lwl`/`lwr` pairs
+  kill their register together; a sprintf-family a3/t-lane "read" is the va-save-area spill, consumed only by
+  a further conversion (read the key's English text from the AMER `.LOC` files on the ISO).
+- **Accepted assumptions are recorded.** A pair that no scan can close but every enumerated receiver family
+  (and the ABI: a `(this, flags)` destructor reads no a3) agrees on is accepted once, with its proof and
+  assumption, in `docs/porting/native-accepted-decisions.tsv`; it is not re-decided per unit.
+- **`same_call` compares every lane up to the last nonzero lane the typed side passes.** Passing an incoming a3
+  makes a1 and a2 part of the comparison too: forward every defined lane of the call, not one. (Log columns are
+  `[target, a0, a1, a2, a3, f12, f13]`: read them in that order.)
+- **A stacked series refreshes its baseline.** The installed set a batch compares against is the live `TYPED`
+  tables at that moment (`register_qualified.py` reads them), not the file written when the batch was prepared.
+- **Dead-code cleanup is per build target.** After a prune: `cargo check --tests` and delete what it flags (repeat),
+  then `cargo check --lib` and give what it still flags `#[cfg(test)]`. A single combined log cannot tell the two
+  apart (cargo prints a warning shared by both targets once).
+- **A `macro_rules!` over tuples must accept rustfmt's trailing comma** inside each multi-line tuple: end the tuple
+  pattern with `$address:expr $(,)?`.
+- **Find a generated twin's module with grep, never from a neighbour's address**
+  (`grep -l "pub fn f_<addr>__generated" generated/ee/*/src/lib.rs`): twins and their `OVERRIDE_<ADDR>` statics are
+  spread over `ee::s01` ... `ee::s10`. Define every address constant once and check each `call(c, NAME, ...)` site.
+- **The fixture's `RESULT` word is the `v0` of old vs typed.** A function that leaves a stack pointer in `v0` compares
+  a marker (frame depth differs); fakes that answer a lent scratch pointer answer a marked value, never the raw
+  address. The first instructions of the old twin decide `v0` on early exits (`lw v0, N(s0)` before a null check).
+- **Folding StrHash natively means dropping both records**: `StrHash` 0x317670 and its inner `StrHashElf` 0x317618.
+  A callee the typed side folds into a shared core is dropped from the old call list with `boundary_mapped`, while its
+  RAM effect stays in the whole-RAM diff.
+- **Bound the loop counts a fixture feeds** (a generic fake answer can be huge; old loops compare signed 64-bit
+  counts and run past the 50,000,000-cycle budget).
+- **The `0x200ac0` stand-in is not the only one**: a fixture's virtual target can be any real function (`0x20a4e0`
+  in `festates_3`); `FIXTURE_TARGETS` in the batch tools lists them, and every pair on one needs a decision at the real
+  call site. The scanner verdict `no` on a stand-in says nothing.
+- **The cleanup tool asserts on warning kinds it cannot parse** (unused macro definition, unused type alias): delete
+  those by hand and rerun the `cargo check`. `cleanup_warnings.py --write` needs its own dry run first, and a deleted
+  constant can leave a dead `pub(crate) use` re-export or an emptied test macro behind: remove the macro and its call.
+- **Never run `cargo fmt --all` across an old stacked series**: it reformats dozens of files from earlier commits.
+  Format only the files of the current batch (or `git restore` the rest).
+- **Watch the disk**: the `ssx3-game` test build needs about 6 GB of codegen temporaries at its peak; at under 10 GB
+  free it fails with "No space left on device" (not a code error). Reclaim regenerable build outputs (stale test
+  executables, old hash directories), never gate data.
+- **Dead-code cleanup has second-order casualties.** Removing a dead function can leave the top-level `use` that only
+  it used, or a `pub(crate) use` re-export in another test module; after the first `cleanup_warnings.py --write` the
+  `cargo check --tests` may fail with unresolved imports — delete those stale imports and rerun. When consecutive
+  imports sit under one `#[cfg(test)]`, removing the first can leave the attribute over the next live import; delete
+  the stray attribute before the `--lib` check.
+- **An installed typed owner is a named assumption.** A stale-lane proof that depends on a callee being the installed
+  native owner (instead of its old body) is valid only while that owner stays installed; record it with that condition
+  in `docs/porting/native-accepted-decisions.tsv`, as with the SND callback registry and WScriptMan owners in n18.
+- **Check `provenance-before.json` against the live baseline.** A cluster's provenance file can carry the baseline hash
+  from when it was prepared, before the previous stacked step re-baselined; compare it with `target/gate/base/ds1.bin`
+  and the previous `baseline-installed.json` before running `install_baseline.py`.
+- **Rule 4 is about who owns the scratch, not who reads it.** A `with_stack` buffer the typed code fills and lends to
+  one call (vertices, a colour vec, a one-character string) is an accepted bridge. Scratch that a legacy callee writes
+  and that is later read back by typed code or passed on to another callee across calls (HUD getter out-vectors,
+  sprintf/StrFromAscii wide buffers consumed by setters) is held legacy with the exact frontier, even if the typed body
+  only passes the pointer on. `close_clean.py` now flags any `scratch`/`out.vector` frontier; never let a generic close
+  pass silently close such an OPEN prototype.
+- **Rerunning test phases needs clean artifact folders.** `fe-repair-tests` numbers its per-case audit files from
+  `0000` in its own folder, and keeps previous rows for unaffected tests by path; if you move or reuse that folder, an
+  old row can point at another test's audit and invent audit pairs. Move `effective-results.json`,
+  `effective-pair-cases.json`, `effective-args.tsv`, `tested-source-hashes.json` and the phase `*-cases` folder aside
+  together, then run a fresh `fe-tests` on the final installed/pruned state before the fresh repair round.
+- **Grouped imports are a manual cleanup case.** `cleanup_warnings.py` handles singular `unused import:` lines; a
+  grouped `unused imports: \`A\`, \`B\`, and \`C\`` warning needs the line deleted by hand before a dry run can plan.

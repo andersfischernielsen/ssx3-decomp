@@ -12,7 +12,6 @@ use crate::call::Flow;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::ai::ai::virtual_call_slot;
 pub(crate) use crate::game::fe::feasyncfile::at;
 pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw;
 pub(crate) use crate::game::fe::feasyncfile::p_5 as p_2;
@@ -22,8 +21,6 @@ pub(crate) use crate::game::main::gamemode::sp_2;
 pub(crate) use crate::game::main::gamemode::sw_r;
 pub(crate) use crate::game::object::instancenode::ui_vector_lw;
 pub(crate) use crate::game::object::railmodifier::reset_vtable_and_delete;
-pub(crate) use crate::game::sound::bankmonitor::add32;
-pub(crate) use crate::game::sound::bankmonitor::leave;
 pub(crate) use crate::game::ui::uitext::spch_ea;
 pub(crate) use crate::game::ui::uitext::ui_text_field;
 pub(crate) use crate::game::ui::uithing::ui_anim_update;
@@ -41,26 +38,16 @@ use ssx3_ee_rt::Cpu;
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003a_3d28, ui_vector_update_anim, "UIVector_UpdateAnim"),
-    (0x003a_3d70, ui_vector_v20, "UIVector_v20"),
-    (0x003a_3e38, ui_vector_v21, "UIVector_v21"),
     (0x003a_47a8, ui_visitor_dtor, "UIVisitor_dtor"),
     (0x003a_47f8, ui_list_node_dtor, "UIListNode_dtor"),
     (0x003a_4888, ui_list_dtor, "UIList_dtor"),
     (0x003a_49e8, ui_object_v04, "UIObject_v04"),
     (0x003a_4a08, ui_object_v05, "UIObject_v05"),
-    (0x003a_4a28, ui_object_v06, "UIObject_v06"),
     (0x003a_4a48, ui_object_set_focus, "UIObject_SetFocus"),
-    (0x003a_4a68, ui_object_v08, "UIObject_v08"),
-    (0x003a_4a88, ui_object_set_visible, "UIObject_SetVisible"),
-    (0x003a_4af8, ui_object_set_color, "UIObject_SetColor"),
-    (0x003a_4c90, ui_object_get_vec3_at60, "UIObject_GetVec3At60"),
-    (0x003a_4cb0, ui_object_set_vec3_at60, "UIObject_SetVec3At60"),
     (0x003a_4cd0, ui_input_visitor_dtor, "UIInputVisitor_dtor"),
-    (0x003a_4d00, ui_input_visitor_visit, "UIInputVisitor_Visit"),
     (0x003a_4d40, ui_focus_visitor_dtor, "UIFocusVisitor_dtor"),
     (0x003a_4d70, ui_focus_visitor_visit, "UIFocusVisitor_Visit"),
     (0x003a_5068, c_ui_group_dtor, "cUIGroup_dtor"),
-    (0x003a_51a0, c_ui_group_accept, "cUIGroup_Accept"),
     (0x003a_51d0, ui_group_v03, "cUIGroup_v03"),
     (0x003a_52a0, ui_menu_dtor, "UIMenu_dtor"),
     (0x003a_54b8, ui_pair_dtor, "UIPair_dtor"),
@@ -272,11 +259,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003a_5b28, ui_state_v21_003a5b28, "UIState_v21"),
     (0x003a_5b30, ui_state_v22_003a5b30, "UIState_v22"),
     (0x003a_5b38, ui_state_v23_003a5b38, "UIState_v23"),
-    (
-        0x003a_5b40,
-        ui_state_on_net_event_003a5b40,
-        "UIState_OnNetEvent",
-    ),
     (0x003a_5df0, ui_text_get_type_003a5df0, "UIText_GetType"),
     (
         0x003a_6000,
@@ -370,11 +352,6 @@ pub fn ui_focus_visitor_dtor(c: &mut Cpu) {
     })
 }
 
-/// `cUIGroup::Accept(self, node)` (0x3a51a0): `node->v02(self)`.
-pub fn c_ui_group_accept(c: &mut Cpu) {
-    guest(c, |c| virtual_call_slot(c, 0x003a_51c4, None))
-}
-
 /// `int UIFocusVisitor_Visit(UIList* list, UIObject* obj)` (0x3a4d70): call
 /// `obj->vtable[0x38/4]` with the visitor state `list+4`, then return 0.
 pub fn ui_focus_visitor_visit(c: &mut Cpu) {
@@ -393,39 +370,6 @@ pub fn ui_focus_visitor_visit(c: &mut Cpu) {
         frame.restore_ra(c, 0);
         c.g[V0][0] = 0;
         frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void* UIInputVisitor_Visit(Visitor* unused, UIObject* obj /*a1*/)`
-/// (0x3a4d00): call the object's accept method (virtual slot 0x1e) with
-/// `obj->+4`; return the object (or null when it was not accepted).
-pub fn ui_input_visitor_visit(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A1][0];
-        c.g[V1][0] = Addr(r32(c, S0)).off(8).lw(c);
-        c.g[A1][0] = Addr(abi::arg(c, 0)).off(4).lw(c);
-        c.g[A0][0] = Addr(r32(c, V1)).off(0x78).lh(c);
-        c.g[V0][0] = Addr(r32(c, V1)).off(0x7c).lw(c);
-        let func = r32(c, V0);
-        c.g[RA][0] = sx(0x003a_4d28);
-        c.g[A0][0] = add32(c.g[S0][0], c.g[A0][0]);
-        c.pc = func;
-        call_indirect(c, func);
-        if c.pc != 0x003a_4d28 {
-            return Err(crate::call::Unwound);
-        }
-        if c.g[V0][0] == 0 {
-            c.g[S0][0] = 0;
-        }
-        frame.restore_ra(c, 0);
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S0, 0x10);
-        leave(c, 0x20);
         Ok(())
     })
 }
@@ -559,16 +503,6 @@ pub(crate) const UI_FLAGS_OBJECT: u32 = 0x14;
 
 pub(crate) const UI_FLAGS_WIDGET: u32 = 0x74;
 
-/// `sVec3` at `+0x60` of a UI object, `+0x1c` the colour, `+0x80` the point
-/// array, `+0x74` the `{lo:17, count:15}` size field.
-pub(crate) const UI_VEC3: u32 = 0x60;
-
-pub(crate) const UI_COLOR: u32 = 0x1c;
-
-pub(crate) const UI_POINTS: u32 = 0x80;
-
-pub(crate) const UI_SIZE: u32 = 0x74;
-
 /// The low 32 bits of a register (a pointer).
 #[inline(always)]
 pub(crate) fn r(c: &Cpu, reg: usize) -> u32 {
@@ -605,24 +539,9 @@ pub fn ui_object_v05(c: &mut Cpu) {
     set_ui_flag(c, UI_FLAGS_OBJECT, 2);
 }
 
-/// `UIObject_v06` (0x003a4a28): `bit3 = enable`.
-pub fn ui_object_v06(c: &mut Cpu) {
-    set_ui_flag(c, UI_FLAGS_OBJECT, 3);
-}
-
 /// `UIObject_SetFocus` (0x003a4a48): `bit4 = enable` (the focused state).
 pub fn ui_object_set_focus(c: &mut Cpu) {
     set_ui_flag(c, UI_FLAGS_OBJECT, 4);
-}
-
-/// `UIObject_v08` (0x003a4a68): `bit5 = enable`.
-pub fn ui_object_v08(c: &mut Cpu) {
-    set_ui_flag(c, UI_FLAGS_OBJECT, 5);
-}
-
-/// `UIObject_SetVisible` (0x003a4a88): `bit6 = enable` (the visible state).
-pub fn ui_object_set_visible(c: &mut Cpu) {
-    set_ui_flag(c, UI_FLAGS_OBJECT, 6);
 }
 
 /// `UIListBox_v24` (0x003a5708): `bit5 = enable` of the widget flag word at
@@ -668,208 +587,6 @@ pub fn c_ui_text_scroll_v24(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // UI vec3 accessors and colour.
-
-/// `UIObject_SetColor` (0x003a4af8): `*(self + 0x1c) = *in` (16 bytes).
-pub fn ui_object_set_color(c: &mut Cpu) {
-    c.cycles += 10;
-    let ui = abi::arg(c, 0);
-    let color = abi::arg(c, 1);
-    c.ldl(2, p(color, 7));
-    c.ldr(2, color);
-    c.ldl(3, p(color, 0xf));
-    c.ldr(3, p(color, 8));
-    c.sdl(2, p(ui, UI_COLOR + 7));
-    c.sdr(2, p(ui, UI_COLOR));
-    c.sdl(3, p(ui, UI_COLOR + 0xf));
-    c.sdr(3, p(ui, UI_COLOR + 8));
-    abi::ret(c);
-}
-
-/// `UIObject_GetVec3At60` (0x003a4c90): `*out = *(sVec3*)(self + 0x60)`.
-pub fn ui_object_get_vec3_at60(c: &mut Cpu) {
-    c.cycles += 8;
-    let ui = abi::arg(c, 0);
-    let out = abi::arg(c, 1);
-    c.ldl(2, p(ui, UI_VEC3 + 7));
-    c.ldr(2, p(ui, UI_VEC3));
-    c.g[V1][0] = c.lw(p(ui, UI_VEC3 + 8));
-    c.sdl(2, p(out, 7));
-    c.sdr(2, out);
-    c.sw(p(out, 8), c.g[V1][0]);
-    abi::ret(c);
-}
-
-/// `UIObject_SetVec3At60` (0x003a4cb0): `*(sVec3*)(self + 0x60) = *in`.
-pub fn ui_object_set_vec3_at60(c: &mut Cpu) {
-    c.cycles += 8;
-    let ui = abi::arg(c, 0);
-    let v = abi::arg(c, 1);
-    c.ldl(2, p(v, 7));
-    c.ldr(2, v);
-    c.g[V1][0] = c.lw(p(v, 8));
-    c.sdl(2, p(ui, UI_VEC3 + 7));
-    c.sdr(2, p(ui, UI_VEC3));
-    c.sw(p(ui, UI_VEC3 + 8), c.g[V1][0]);
-    abi::ret(c);
-}
-
-/// `UIVector_v20` (0x003a3d70): `getBounds(out)` — copy the default 12-byte
-/// extent to `out`, then grow it to the x/y extent of the `count = size>>17`
-/// points at `+0x80` (1000 / -1000 sentinels). No data: return at once.
-pub fn ui_vector_v20(c: &mut Cpu) {
-    c.cycles += 3;
-    let vec = abi::arg(c, 0);
-    let out = abi::arg(c, 1);
-    c.g[V0][0] = c.lw(p(vec, UI_POINTS));
-    let no_points = c.g[V0][0] == 0;
-    c.g[V0][0] = 0x0050_0000;
-    if no_points {
-        c.cycles += 2;
-        abi::ret(c);
-        return;
-    }
-    // `D_004FF0D8`, the 12-byte default extent.
-    c.cycles += 17;
-    let default_extent = 0x0050_0000u32.wrapping_sub(0xf28);
-    c.g[AT][0] = 0x447a_0000;
-    c.mtc1(1, 3); // f3 = 1000.0
-    c.g[T0][0] = sx(default_extent);
-    c.ldl(3, p(default_extent, 7));
-    c.ldr(3, default_extent);
-    c.g[A2][0] = c.lw(p(default_extent, 8));
-    c.sdl(3, p(out, 7));
-    c.sdr(3, out);
-    c.sw(p(out, 8), c.g[A2][0]);
-    c.g[AT][0] = sx(0xc47a_0000);
-    c.mtc1(1, 0); // f0 = -1000.0
-    c.g[V1][0] = 0;
-    c.g[V0][0] = c.lw(p(vec, UI_SIZE));
-    c.mov_s(4, 3); // f4 = 1000.0
-    c.g[V0][0] = sx((c.g[V0][0] as u32) >> 17);
-    c.mov_s(1, 0); // f1 = -1000.0
-    if c.g[V0][0] != 0 {
-        c.cycles += 2;
-        c.g[A0][0] = c.lw(p(vec, UI_POINTS));
-        c.g[A2][0] = c.g[V0][0];
-        loop {
-            c.cycles += 5;
-            c.lwc1(2, r(c, A0));
-            c.c_lt_s(2, 3);
-            if c.fcc() {
-                c.mov_s(3, 2); // minX = x
-            }
-            c.cycles += 4;
-            c.c_lt_s(0, 2);
-            if c.fcc() {
-                c.mov_s(0, 2); // maxX = x
-            }
-            c.cycles += 5;
-            c.lwc1(2, p(r(c, A0), 4));
-            c.c_lt_s(2, 4);
-            if c.fcc() {
-                c.mov_s(4, 2); // minY = y
-            }
-            c.cycles += 4;
-            c.c_lt_s(1, 2);
-            if c.fcc() {
-                c.mov_s(1, 2); // maxY = y
-            }
-            c.cycles += 4;
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(1));
-            c.g[V0][0] = (c.g[V1][0] < c.g[A2][0]) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0xc));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x003a_3dc8);
-            }
-        }
-    }
-    c.cycles += 4;
-    c.sub_s(0, 0, 3); // maxX - minX
-    c.sub_s(1, 1, 4); // maxY - minY
-    c.swc1(0, out);
-    c.swc1(1, p(out, 4));
-    c.cycles += 2;
-    abi::ret(c);
-}
-
-/// `UIVector_v21` (0x003a3e38): when the vector holds exactly four points,
-/// fan them out from point 0 and add the x/y offset pair to points 1/3 and
-/// 2; then `*(self + 0x60) = *off`. The `{lo:17, count:15}` field at `+0x74`
-/// must read 4.
-pub fn ui_vector_v21(c: &mut Cpu) {
-    c.cycles += 7;
-    let vec = abi::arg(c, 0);
-    let off = abi::arg(c, 1);
-    c.g[A2][0] = c.g[A0][0];
-    c.g[V0][0] = sx(0xfffe_0000);
-    c.g[V1][0] = c.lw(p(vec, UI_SIZE));
-    c.g[A0][0] = 0x8_0000;
-    c.g[V1][0] &= c.g[V0][0];
-    let not_four = c.g[V1][0] != c.g[A0][0];
-    c.g[T0][0] = 0x0200_0000;
-    if !not_four {
-        c.cycles += 3;
-        c.g[A3][0] = 0xc;
-        c.g[T1][0] = 0x0100_0000;
-        loop {
-            c.cycles += 14;
-            c.g[V0][0] = c.lw(p(vec, UI_POINTS));
-            c.g[V1][0] = c.g[T0][0];
-            c.g[V1][0] = sx(((c.g[V1][0] as u32) as i32 >> 24) as u32);
-            c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_add(c.g[T1][0] as u32));
-            c.g[A0][0] = sx((c.g[A3][0] as u32).wrapping_add(r(c, V0)));
-            c.g[V1][0] = ((c.g[V1][0] as i64) < 4i64) as u64;
-            c.ldl(10, p(r(c, V0), 7));
-            c.ldr(10, r(c, V0));
-            c.g[T3][0] = c.lw(p(r(c, V0), 8));
-            c.sdl(10, p(r(c, A0), 7));
-            c.sdr(10, r(c, A0));
-            c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0xc));
-            let more = c.g[V1][0] != 0;
-            c.sw(p(r(c, A0), 8), c.g[T3][0]);
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x003a_3e60);
-                }
-                continue;
-            }
-            c.cycles += 20;
-            c.g[V0][0] = c.lw(p(vec, UI_POINTS));
-            c.lwc1(1, off);
-            c.lwc1(0, p(r(c, V0), 0xc));
-            c.add_s(0, 0, 1);
-            c.swc1(0, p(r(c, V0), 0xc));
-            c.g[V1][0] = c.lw(p(vec, UI_POINTS));
-            c.lwc1(1, p(off, 4));
-            c.lwc1(0, p(r(c, V1), 0x28));
-            c.add_s(0, 0, 1);
-            c.swc1(0, p(r(c, V1), 0x28));
-            c.g[V0][0] = c.lw(p(vec, UI_POINTS));
-            c.lwc1(1, off);
-            c.lwc1(0, p(r(c, V0), 0x18));
-            c.add_s(0, 0, 1);
-            c.swc1(0, p(r(c, V0), 0x18));
-            c.g[V1][0] = c.lw(p(vec, UI_POINTS));
-            c.lwc1(1, p(off, 4));
-            c.lwc1(0, p(r(c, V1), 0x1c));
-            c.add_s(0, 0, 1);
-            c.swc1(0, p(r(c, V1), 0x1c));
-            break;
-        }
-    }
-    c.cycles += 8;
-    c.ldl(2, p(off, 7));
-    c.ldr(2, off);
-    c.g[V1][0] = c.lw(p(off, 8));
-    c.sdl(2, p(vec, UI_VEC3 + 7));
-    c.sdr(2, p(vec, UI_VEC3));
-    c.sw(p(vec, UI_VEC3 + 8), c.g[V1][0]);
-    abi::ret(c);
-}
 
 /// `void* cUIGroup_v03(cUIGroup* self, void* fn)` (0x3a51d0): let the functor
 /// claim the group; when it declines, offer it to the group's list.
@@ -3762,13 +3479,6 @@ pub fn ui_state_v23_003a5b38(c: &mut Cpu) {
     ret(c);
 }
 
-/// `UIState_OnNetEvent` (0x003a_5b40): straight-line leaf. Mechanical port of the generated body.
-pub fn ui_state_on_net_event_003a5b40(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0u64;
-    ret(c);
-}
-
 /// `UIText_GetType` (0x003a_5df0): straight-line leaf. Mechanical port of the generated body.
 pub fn ui_text_get_type_003a5df0(c: &mut Cpu) {
     c.cycles += 2;
@@ -3826,8 +3536,6 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-
-    pub(crate) use crate::game::ai::ai::tests::virtual_setup;
     pub(crate) use crate::game::ai::ai::tests::SEEDS_2 as SEEDS;
     pub(crate) use crate::game::animation::animmodel::tests::SEEDS_4;
     pub(crate) use crate::game::bx::bxstring::tests::pool;
@@ -3850,8 +3558,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::base as base_2;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::globals_4 as globals;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::w as w_3;
-
-    pub(crate) use crate::game::sound::bankmonitor::tests::SEEDS_4 as SEEDS_2;
     pub(crate) use crate::game::ui::uithing::tests::ui_anim_setup;
     pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
     pub(crate) use crate::game::wscript::wscriptman::tests::clear_3 as clear;
@@ -3890,18 +3596,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn c_ui_group_accept_matches() {
-        check(
-            ee::s13::f_003a51a0__generated,
-            c_ui_group_accept,
-            SEEDS,
-            &|c, seed| {
-                virtual_setup(c, seed, 0x3a51_a0, 0x10);
-            },
-        );
-    }
-
-    #[test]
     fn ui_focus_visitor_visit_matches() {
         check(
             ee::s13::f_003a4d70__generated,
@@ -3917,32 +3611,6 @@ pub(crate) mod tests {
                 c.g[A1][0] = sx(obj);
                 c.bus.write32(obj + 8, DATA + 0x700);
                 put_slot(c, &mut r, DATA + 0x700, 0x38);
-            },
-        );
-    }
-
-    #[test]
-    fn ui_input_visitor_visit_matches() {
-        check(
-            ee::s13::f_003a4d00__generated,
-            ui_input_visitor_visit,
-            SEEDS_2,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x3a4d00, 0);
-                let obj = DATA + 0x200;
-                let vt = DATA + 0x600;
-                // A real, harmless method: the script engine singleton (0 when the
-                // global is clear), so both the accept and reject results occur.
-                c.bus.write16(vt + 0x78, 0);
-                c.bus.write32(vt + 0x7c, 0x0027_d2e8);
-                c.g[A0][0] = (DATA + 0x300) as u64;
-                c.g[A1][0] = obj as u64;
-                c.bus.write32(DATA + 0x304, (seed % 4) as u32);
-                c.bus.write32(obj + 8, vt);
-                c.bus.write32(
-                    GAME_GP + 0x3ec,
-                    if seed % 2 == 0 { 0 } else { DATA + 0x500 },
-                );
             },
         );
     }
@@ -4086,37 +3754,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ui_object_v06_matches() {
-        check_flag_setter(
-            ui_object_v06,
-            ssx3_ee::s13::f_003a4a28__generated,
-            UI_FLAGS_OBJECT,
-        );
-    }
-
-    #[test]
     fn ui_object_set_focus_matches() {
         check_flag_setter(
             ui_object_set_focus,
             ssx3_ee::s13::f_003a4a48__generated,
-            UI_FLAGS_OBJECT,
-        );
-    }
-
-    #[test]
-    fn ui_object_v08_matches() {
-        check_flag_setter(
-            ui_object_v08,
-            ssx3_ee::s13::f_003a4a68__generated,
-            UI_FLAGS_OBJECT,
-        );
-    }
-
-    #[test]
-    fn ui_object_set_visible_matches() {
-        check_flag_setter(
-            ui_object_set_visible,
-            ssx3_ee::s13::f_003a4a88__generated,
             UI_FLAGS_OBJECT,
         );
     }
@@ -4195,137 +3836,7 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- UI vec3 copies
 
-    #[test]
-    fn ui_object_set_color_matches() {
-        check(
-            ssx3_ee::s13::f_003a4af8__generated,
-            ui_object_set_color,
-            200,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x1c);
-                c.g[A0][0] = (DATA + 0x400) as u64;
-                c.g[A1][0] = (DATA + 0x100) as u64;
-                for i in 0..4 {
-                    c.bus.write32(DATA + 0x100 + 4 * i, r.next_u32());
-                }
-                // The unaligned pairs also read-modify-write the neighbouring
-                // words of the 16-byte destination at DATA + 0x41c.
-                for i in 0..6 {
-                    c.bus.write32(DATA + 0x418 + 4 * i, r.next_u32());
-                }
-            },
-        );
-    }
-
-    #[test]
-    fn ui_object_get_vec3_at60_matches() {
-        check(
-            ssx3_ee::s13::f_003a4c90__generated,
-            ui_object_get_vec3_at60,
-            200,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x60);
-                c.g[A0][0] = (DATA + 0x400) as u64;
-                c.g[A1][0] = (DATA + 0x100) as u64;
-                for i in 0..3 {
-                    c.bus.write32(DATA + 0x400 + 0x60 + 4 * i, r.next_u32());
-                }
-                // The 12-byte destination at DATA + 0x100, including the
-                // neighbouring words its unaligned pairs read-modify-write.
-                for i in 0..6 {
-                    c.bus.write32(DATA + 0x0f8 + 4 * i, r.next_u32());
-                }
-            },
-        );
-    }
-
-    #[test]
-    fn ui_object_set_vec3_at60_matches() {
-        check(
-            ssx3_ee::s13::f_003a4cb0__generated,
-            ui_object_set_vec3_at60,
-            200,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x60);
-                c.g[A0][0] = (DATA + 0x400) as u64;
-                c.g[A1][0] = (DATA + 0x100) as u64;
-                for i in 0..3 {
-                    c.bus.write32(DATA + 0x100 + 4 * i, r.next_u32());
-                }
-                for i in 0..6 {
-                    c.bus.write32(DATA + 0x458 + 4 * i, r.next_u32());
-                }
-            },
-        );
-    }
-
     // --------------------------------------------------------- UI vectors
-
-    #[test]
-    fn ui_vector_v20_matches() {
-        check(
-            ssx3_ee::s13::f_003a3d70__generated,
-            ui_vector_v20,
-            200,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x3d70);
-                let vec = DATA + 0x400;
-                c.g[A0][0] = vec as u64;
-                c.g[A1][0] = (DATA + 0x100) as u64;
-                let n = match seed % 4 {
-                    0 => 0, // no data pointer at all
-                    1 => 0, // count 0: only the default extent
-                    _ => 1 + seed % 3,
-                };
-                c.bus
-                    .write32(vec + 0x80, if seed % 4 == 0 { 0 } else { DATA + 0x800 });
-                c.bus
-                    .write32(vec + 0x74, (n << 17) | (r.next_u32() & 0x1_ffff));
-                for i in 0..n {
-                    c.bus.write32(DATA + 0x800 + 0xc * i, r.edge_f32());
-                    c.bus.write32(DATA + 0x804 + 0xc * i, r.edge_f32());
-                }
-                // The default extent constant.
-                for i in 0..3 {
-                    c.bus.write32(0x004f_f0d8 + 4 * i, r.next_u32());
-                }
-            },
-        );
-    }
-
-    #[test]
-    fn ui_vector_v21_matches() {
-        check(
-            ssx3_ee::s13::f_003a3e38__generated,
-            ui_vector_v21,
-            200,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x3e38);
-                let vec = DATA + 0x400;
-                c.g[A0][0] = vec as u64;
-                c.g[A1][0] = (DATA + 0x300) as u64;
-                c.bus.write32(
-                    vec + 0x74,
-                    if seed % 2 == 0 {
-                        0x8_0000
-                    } else {
-                        r.next_u32() & 0xfffe_0000
-                    },
-                );
-                c.bus.write32(vec + 0x80, DATA + 0x800);
-                for i in 0..4 * 3 {
-                    c.bus.write32(DATA + 0x800 + 4 * i, r.edge_f32());
-                }
-                for i in 0..3 {
-                    c.bus.write32(DATA + 0x300 + 4 * i, r.edge_f32());
-                }
-                // The 12-byte copy into the vec3 at +0x60.
-                for i in 0..4 {
-                    c.bus.write32(DATA + 0x45c + 4 * i, r.next_u32());
-                }
-            },
-        );
-    }
 
     #[test]
     fn ui_group_v03_matches() {
@@ -6046,20 +5557,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 let _r = machine(c, seed, 0x3a5b38, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
-    }
-
-    /// `UIState_OnNetEvent` (0x003a_5b40) against the generated body.
-    #[test]
-    fn ui_state_on_net_event_003a5b40_matches() {
-        check(
-            ee::s13::f_003a5b40__generated,
-            ui_state_on_net_event_003a5b40,
-            120,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x3a5b40, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
         );

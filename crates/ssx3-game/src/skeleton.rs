@@ -51,7 +51,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0031_0200, apply_pose, "RiderModel_ApplyPose"),
     (0x0031_4760, anim_seq_list_get_at, "AnimSeqList_GetAt"),
     (0x0031_45f8, anim_seq_list_remove, "AnimSeqList_Remove"),
-    (0x0031_23c0, anim_controller_update, "AnimController_Update"),
     (0x0037_dee0, project_point, "PS2GraphicsMan_ProjectPoint"),
     (
         0x0011_dfe0,
@@ -884,9 +883,6 @@ impl AnimController {
     }
 }
 
-/// Number of animation layers.
-const LAYERS: i64 = 6;
-
 /// `AnimSeqList_GetAt(list, n)` (0x314760): the `n`-th sequence of the list
 /// (0 if the list is shorter). Returns it in v0 (and v1).
 ///
@@ -1004,113 +1000,6 @@ pub fn anim_seq_list_remove(c: &mut Cpu) {
         frame.restore(c, S0, 0x20);
         frame.restore(c, S1, 0x10);
         frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-const ANIM_SEQ_LIST_GET_AT: Callee = Callee {
-    addr: 0x0031_4760,
-    f: ee::s10::AnimSeqList_GetAt,
-};
-const ANIM_CONTROLLER_EVALUATE_POSE: Callee = Callee {
-    addr: 0x0031_2598,
-    f: ee::s10::AnimController_EvaluatePose,
-};
-
-/// `AnimController_Update(ac, out, dt)` (0x3123c0): advance every sequence
-/// of the six layers, then evaluate the pose:
-///
-/// ```text
-/// for layer in 0..6:
-///     for seq = AnimSeqList_GetAt(&ac->layers[layer], 0); seq; seq = next:
-///         next = seq->next                      // read before the call
-///         ac->handlers->update(ac, &ac->layers[layer], seq, dt)   // vtable slot +0x10
-/// AnimController_EvaluatePose(ac, out)
-/// ```
-///
-/// The handler vtable and the layer array are re-read for every sequence.
-/// Frame 0x70: s0..s4 at +0x50..+0x10, f20 (dt) at +0x60, ra at +0.
-/// Structured loops: layers at 0x3123f8, sequences at 0x312420.
-pub fn anim_controller_update(c: &mut Cpu) {
-    const LAYER_HEAD: u32 = 0x0031_23f8;
-    const SEQ_HEAD: u32 = 0x0031_2420;
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x50);
-        frame.save(c, S1, 0x40);
-        frame.save(c, S4, 0x10);
-        Addr(frame.at(c, 0x60)).write_fpu(c, FpuF32(c.f[20]));
-        frame.save(c, S2, 0x30);
-        frame.save(c, S3, 0x20);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = 0;
-        c.g[S1][0] = c.g[A0][0];
-        c.g[S4][0] = c.g[A1][0];
-        c.f[20] = c.f[12];
-        c.g[A0][0] = 0;
-        let ac = AnimController(Addr(r32(c, S1)));
-        loop {
-            c.cycles += 9;
-            c.g[V0][0] = ac.layers().lw(c);
-            c.g[S2][0] = c.g[A0][0];
-            c.g[A1][0] = 0;
-            addu_reg(c, A0, V0, A0);
-            set_word(c, S3, r32(c, S0).wrapping_add(1));
-            ANIM_SEQ_LIST_GET_AT.call(c, 0x0031_2410)?;
-            c.g[S0][0] = c.g[V0][0];
-            if c.g[S0][0] != 0 {
-                c.cycles += 1;
-                c.g[V0][0] = ac.handler_vtable().lw(c);
-                loop {
-                    c.cycles += 11;
-                    // Registers at the call: (ac + delta, list, seq, dt).
-                    c.g[A2][0] = c.g[S0][0];
-                    c.g[A1][0] = ac.layers().lw(c);
-                    c.f[12] = c.f[20];
-                    let slot = crate::call::VSlot::read(c, c.g[V0][0], 0x10);
-                    c.g[A0][0] = slot.delta;
-                    c.g[V1][0] = slot.func;
-                    addu_reg(c, A1, A1, S2);
-                    c.g[A0][0] = slot.this(c.g[S1][0]);
-                    c.g[S0][0] = Addr(r32(c, S0)).off(SEQ_NEXT).lw(c);
-                    crate::call::call_ptr(c, slot.func as u32, 0x0031_2444)?;
-                    if c.g[S0][0] == 0 {
-                        c.cycles += 1;
-                        c.g[S0][0] = c.g[S3][0];
-                        break;
-                    }
-                    c.g[V0][0] = ac.handler_vtable().lw(c);
-                    if event_due(c) {
-                        deliver_event_here(c, SEQ_HEAD);
-                    }
-                }
-            } else {
-                c.g[S0][0] = c.g[S3][0];
-            }
-            c.cycles += 3;
-            let more = (c.g[S0][0] as i64) < LAYERS;
-            c.g[V0][0] = more as u64;
-            set_word(c, A0, r32(c, S0) << 3);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, LAYER_HEAD);
-            }
-        }
-        c.cycles += 12;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[S4][0];
-        ANIM_CONTROLLER_EVALUATE_POSE.call(c, 0x0031_2468)?;
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore(c, S4, 0x10);
-        frame.restore_ra(c, 0);
-        c.f[20] = Addr(frame.at(c, 0x60)).read_fpu(c).0;
         frame.close(c);
         Ok(())
     })
@@ -2258,56 +2147,9 @@ mod tests {
         });
     }
 
-    /// An AnimController at DATA: six layer lists at DATA+0x100 with short
-    /// chains of track-less sequences, a handler vtable (slot +0x10 fake),
-    /// and a model at DATA+0x6000 (zeroed: no bones, no segments).
-    fn anim_controller(c: &mut Cpu, r: &mut Rng, max_seqs: u32) {
-        c.bus.write32(DATA + 0x50, DATA + 0x100);
-        c.bus.write32(DATA + 0x54, DATA + 0x6000);
-        for l in 0..6 {
-            let k = r.next_u32() % (max_seqs + 1);
-            let head = seq_chain(c, DATA + 0x1000 + 0x800 * l, k);
-            c.bus.write32(DATA + 0x100 + 8 * l, k);
-            c.bus.write32(DATA + 0x104 + 8 * l, head);
-        }
-        let vt = DATA + 0x5000;
-        c.bus
-            .write16(vt + 0x10, (r.next_u32() as i16 as i32 & !3) as u16);
-        c.bus.write32(vt + 0x14, crate::difftest::fakes::FAKE);
-        c.bus.write32(DATA + 0x58, vt);
-        c.g[A0][0] = DATA as u64;
-        c.g[A1][0] = DATA as u64 + 0x7000;
-        c.f[12] = r.f32(0.1);
-    }
-
-    #[test]
-    fn anim_controller_update() {
-        use crate::difftest::fakes::{covered, machine};
-        covered(
-            ee::s10::f_003123c0__generated,
-            super::anim_controller_update,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 20, 6);
-                anim_controller(c, &mut r, 2);
-            },
-        );
-    }
-
     driven!(gen_evaluate_pose, ee::s10::f_00312598__generated);
 
     driven!(gen_update, ee::s10::f_003123c0__generated);
-    driven!(hand_update, super::anim_controller_update);
-
-    #[test]
-    fn anim_controller_update_events() {
-        use crate::difftest::fakes::machine;
-        check_events(gen_update, hand_update, 300, &|c, seed| {
-            let mut r = machine(c, seed, 22, 0);
-            anim_controller(c, &mut r, 4);
-            schedule(c, &mut r, seed, 0x0031_23c0)
-        });
-    }
 
     #[test]
     fn project_point() {

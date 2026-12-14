@@ -419,46 +419,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::RAND_NEXT;
 
-    pub const C_FE_STATE_ONLINE_CHARACTER_SELECT_SHOW_OPPONENT_CHAR: Callee = Callee {
-        addr: 0x001b_1760,
-        f: ee::s03::cFEStateOnlineCharacterSelect_ShowOpponentChar,
-    };
-
-    pub const C_FE_STATE_ONLINE_CHARACTER_SELECT_SHOW_CHAR_STATS: Callee = Callee {
-        addr: 0x001b_1b98,
-        f: ee::s03::cFEStateOnlineCharacterSelect_ShowCharStats,
-    };
-
-    pub const MESSAGE_CENTER_REMOVE_MESSAGE: Callee = Callee {
-        addr: 0x001e_31b8,
-        f: ee::s04::MessageCenter_RemoveMessage,
-    };
-
-    pub const MESSAGE_CENTER_COUNT_GROUP_MESSAGES: Callee = Callee {
-        addr: 0x001e_2bb8,
-        f: ee::s04::MessageCenter_CountGroupMessages,
-    };
-
-    pub const MESSAGE_CENTER_GET_MESSAGE_COUNT: Callee = Callee {
-        addr: 0x001e_33e8,
-        f: ee::s04::MessageCenter_GetMessageCount,
-    };
-
-    pub const OV_SCREEN_MESSAGE_CENTER_REFRESH_LIST: Callee = Callee {
-        addr: 0x001e_48b0,
-        f: ee::s04::OVScreenMessageCenter_RefreshList,
-    };
-
-    pub const OV_SCREEN_MESSAGE_CENTER_UPDATE_COUNT_TEXT: Callee = Callee {
-        addr: 0x001e_4758,
-        f: ee::s04::OVScreenMessageCenter_UpdateCountText,
-    };
-
-    pub const OV_SCREEN_MESSAGE_CENTER_UPDATE_SCROLL_ARROWS: Callee = Callee {
-        addr: 0x001e_4658,
-        f: ee::s04::OVScreenMessageCenter_UpdateScrollArrows,
-    };
-
     pub const INTC_TABLE_CLEAR_SLOTS: Callee = Callee {
         addr: 0x0036_1f60,
         f: ee::s12::IntcTable_ClearSlots,
@@ -504,34 +464,9 @@ pub(crate) mod callee {
         f: ee::s13::SectionAllocator_ctor,
     };
 
-    pub const UI_STATE_CTOR_3: Callee = Callee {
-        addr: 0x0039_e2a0,
-        f: ee::s13::UIState_ctor,
-    };
-
-    pub const MEMCARD_STATE_BASE_INSTALL_CALLBACKS: Callee = Callee {
-        addr: 0x001d_5488,
-        f: ee::s04::MemCardStateBase_InstallCallbacks,
-    };
-
-    pub const UI_STATE_MGR_FIND_STATE: Callee = Callee {
-        addr: 0x0039_f9d8,
-        f: ee::s13::UIStateMgr_FindState,
-    };
-
-    pub const UI_STATE_SHUTDOWN_2: Callee = Callee {
-        addr: 0x0039_e4a0,
-        f: ee::s13::UIState_Shutdown,
-    };
-
     pub const SCRIPT_ENGINE_LIST_STOP_3: Callee = Callee {
         addr: 0x0027_90a0,
         f: ee::s07::ScriptEngine_ListStop,
-    };
-
-    pub const SCRIPT_ENGINE_LIST_START: Callee = Callee {
-        addr: 0x0027_8f68,
-        f: ee::s07::ScriptEngine_ListStart,
     };
 
     pub const SSX_AUDIO_SYSTEM_GET_INSTANCE_2: Callee = Callee {
@@ -564,26 +499,6 @@ pub(crate) mod callee {
         f: ee::s08::SSXAudioSystem_GetLanguageMask,
     };
 
-    pub const GAME_ANIM_MAP_UNREGISTER_BANK: Callee = Callee {
-        addr: 0x0031_4fe8,
-        f: ee::s10::GameAnimMap_UnregisterBank,
-    };
-
-    pub const ANIM_DATA_BASE_FREE_CHAN_CACHES: Callee = Callee {
-        addr: 0x0031_1110,
-        f: ee::s10::AnimDataBase_FreeChanCaches,
-    };
-
-    pub const ADF_DATA_SOURCE_DTOR: Callee = Callee {
-        addr: 0x0031_12c8,
-        f: ee::s10::AdfDataSource_dtor,
-    };
-
-    pub const C_KEYBOARD_POPUP_SET_KEY_ENABLED: Callee = Callee {
-        addr: 0x001c_e3c8,
-        f: ee::s04::cKeyboardPopup_SetKeyEnabled,
-    };
-
     pub const RIDER_CLEAR_NEARBY_LIGHTS: Callee = Callee {
         addr: 0x0012_2658,
         f: ee::s00::Rider_ClearNearbyLights,
@@ -602,16 +517,6 @@ pub(crate) mod callee {
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::__builtin_delete,
-    };
-
-    pub const NET_FE_STATE_OPEN_KEYBOARD_TEXT_ID: Callee = Callee {
-        addr: 0x001a_9150,
-        f: ee::s03::NetFEState_OpenKeyboardTextId,
-    };
-
-    pub const NET_FE_STATE_ON_CHILD_EVENT_3: Callee = Callee {
-        addr: 0x001a_97b8,
-        f: ee::s03::NetFEState_OnChildEvent,
     };
 
     pub const SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: Callee = Callee {
@@ -634,22 +539,13 @@ pub(crate) mod callee {
         f: ee::s13::UIListNode_dtorBody,
     };
 
-    pub const C_FE_STATE_BRAGGING_RIGHTS_INIT_PLAYER_ROWS: Callee = Callee {
-        addr: 0x0019_26f0,
-        f: ee::s02::cFEStateBraggingRights_InitPlayerRows,
-    };
-
     // Cross-shard calls the generator emitted as `call_indirect` (direct
     // `jal`s whose target lives in another shard).
     pub const EA_MEM_ALLOC_NAMED_3: u32 = 0x0031_7d70;
 
-    pub const MEM_MOVE: u32 = 0x0041_610c;
-
     pub const STR_COPY: u32 = 0x0041_66f4;
 
     pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
-
-    pub const STR_N_COPY: u32 = 0x0041_6ce0;
 
     pub const SPCH_SHUTDOWN: u32 = 0x003d_67f8;
 

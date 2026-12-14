@@ -193,8 +193,61 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    their registering global base, and the shared call bridge forwards all eight arguments.
    The final saved-profile 120 Hz Snow Jam menu replay completes 17,900 frames, over 9000
    in the event, without a stall or crash. All nine events, eight scenarios and the replay gate
-   pass with advancing updates; the gate is re-baselined. After this stack lands, the remaining
-   areas proceed largest-first, starting with fe.
+   pass with advancing updates; the gate is re-baselined. That stack is merged. The remaining
+   areas proceed largest-first, starting with fe, with verified chunks published as stacked PRs.
+   The front-end foundations add 104 native entries (92 FE and 12 inspected helpers) in
+   `ssx3-game-fe`, deleting all 104 replaced old bodies and 18 dead production helpers.
+   Four EA-file query wrappers now use Rust-owned optional results; genuine producer/platform
+   ABI buffers remain explicit follow-up work. All 258 scoped omitted-register pairs are closed.
+   The next FE states chunk adds 178 entries (93 FE and 85 inspected helpers), including
+   Rust-owned names, text, vectors, preview values and iterative group input traversal.
+   It deletes 174 replaced old bodies and 39 dead production helpers; four bodies remain
+   conservatively rooted. Its historical 523-pair audit predates the call-continuation
+   scanner correction (#201): 26 of its 79 manual certificates remain unrequalified,
+   recorded in `docs/porting/fe-dropped-args.tsv` (incomplete proofs, not demonstrated bugs).
+   The bounded menu chunk adds 143 entries (93 FE and 50 inspected helpers; 425 cumulative
+   FE-crate entries), removing all 143 replaced old bodies and their dead helpers/fixtures.
+   Movie options, archive-mount results and stream/request status now have owned result APIs.
+   All 168 pairs attributed to its 143 installed boundaries are qualified; this is not a
+   closure claim for the broader 500-test suite. It left 76 assigned-but-uninstalled addresses,
+   including proof-dependent callers.
+   The larger backend/load-state batch adds 132 entries (125 FE and seven backend
+   query/getter entries; 557 cumulative FE-crate entries), including 19 earlier held callers.
+   All 676 retained strict FE tests pass. Its 158 installed-boundary pairs are
+   qualified in `docs/porting/fe-backend-args.tsv`; concrete query NO-READ proofs
+   include each promoted caller's actual continuation, not a blanket return kill.
+   Six unsupported prototypes were withdrawn after one repair round; 85 assignments
+   remain uninstalled. The cumulative held ledger has 141 unique addresses in
+   `docs/porting/fe-held.tsv`; the 26 inherited n12 proof obligations remain explicit.
+   It deletes 128 replaced bodies and 23 dead production helpers, keeping four
+   bodies for direct callers. The final pruned binary passes nine events, eight
+   scenarios, the 6000-frame replay and 17,900 saved-profile menu frames at 120 Hz,
+   with advancing race clock/course and no stall/crash; the gate is re-baselined.
+   The online/async batch installs 496 of the 568 `feasyncfile` entries (eight new modules; 1,053 cumulative
+   FE-crate entries; 1,614 FE entries remain), deleting the 496 replaced bodies and 739 dead helpers. Its 545 strict
+   tests, nine events, eight scenarios, the 6000-frame replay and the 17,900-frame menu replay pass, and the replay
+   RAM is identical to the previous baseline (these online states are not reached offline). Its 373 decided
+   dropped-argument pairs are in `docs/porting/fe-async-args.tsv`; five global receiver-class assumptions are in
+   `docs/porting/native-accepted-decisions.tsv`; 72 held entries are in `docs/porting/fe-held.tsv`.
+   The popup/keyboard/message-center batch installs 538 of the 590 `fepopupmisc`, `fepopup` and `debugfe` entries (eight
+   new modules; 1,591 cumulative FE-crate entries; 1,076 FE entries remain), deleting the 538 replaced bodies and 618
+   dead helpers. Its 581 strict tests and the same runtime gates pass with the replay RAM again identical to the baseline;
+   its 230 decided pairs are in `docs/porting/fe-popups-args.tsv` and 52 held entries are in `docs/porting/fe-held.tsv`.
+   The overlay/HUD/memory-card/event-select batch installs 463 of the 568 entries of eight old units (eight new modules; 613 FE
+   entries remain), deleting the 463 replaced bodies and 684 dead helpers. Its 476 strict tests and the same runtime gates pass;
+   the replay RAM was re-baselined (20 bytes: stack residue and cycle-derived timing values); its 286 decided pairs are in
+   `docs/porting/fe-states-args.tsv` and 105 held entries are in `docs/porting/fe-held.tsv`.
+   The remaining-small-states batch installs 318 of the 384 entries of 26 old FE units (eight new modules; 2,372 cumulative
+   FE-crate entries; 295 FE entries remain), deleting the 318 replaced bodies and 408 dead helpers. Its 322 strict tests and
+   the same runtime gates pass; the replay RAM was re-baselined (259 bytes of guest-stack residue); its 355 decided pair rows
+   are in `docs/porting/fe-misc-args.tsv` and 66 held entries are in `docs/porting/fe-held.tsv`.
+   The final FE wave installs 17 of the 53 remaining giant FE entries (22,408 of 90,964 MIPS bytes; nine new
+   modules; 2,389 cumulative FE-crate entries; 278 FE entries remain), holding 36 entries (18 left legacy, 18 passing
+   candidates on rule-4 stack-scratch or receiver/locale provenance), deleting 17 replaced bodies and 42 dead helpers.
+   Its 35 strict tests and the same runtime gates pass; the replay RAM was re-baselined (45 bytes of guest-stack
+   residue); its 94 decided pair rows are in `docs/porting/fe-final-args.tsv`.
+   Credits activation/render, UberTrick button-icon setup and FE module rendering remain
+   old until their private vector/vertex initialization is established by bounded fixtures.
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game

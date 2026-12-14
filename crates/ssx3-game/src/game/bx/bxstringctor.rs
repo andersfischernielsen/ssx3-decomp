@@ -416,36 +416,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::EA_MEM_COPY;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::PATH_DATA_READ_FLOAT;
 
-    pub const FE_MODULE_RIDER_PREVIEW_REQUEST_CHAR: Callee = Callee {
-        addr: 0x0019_e588,
-        f: ee::s03::FEModule_RiderPreviewRequestChar,
-    };
-
-    pub const C_FE_STATE_LOBBY_MENU_FILL_PLAYER_LIST: Callee = Callee {
-        addr: 0x001b_e540,
-        f: ee::s03::cFEStateLobbyMenu_FillPlayerList,
-    };
-
-    pub const C_FE_STATE_LOBBY_MENU_UPDATE_PLAYER_SCROLL_ARROWS: Callee = Callee {
-        addr: 0x001b_e720,
-        f: ee::s03::cFEStateLobbyMenu_UpdatePlayerScrollArrows,
-    };
-
-    pub const EVENT_SELECT_ON_ACTIVATE: Callee = Callee {
-        addr: 0x0020_0ac0,
-        f: ee::s05::EventSelect_OnActivate,
-    };
-
-    pub const EVENT_SELECT_UPDATE: Callee = Callee {
-        addr: 0x0020_2828,
-        f: ee::s05::EventSelect_Update,
-    };
-
-    pub const C_OV_STATE_OVERLAY_UPDATE: Callee = Callee {
-        addr: 0x0020_e900,
-        f: ee::s05::cOVStateOverlay_Update,
-    };
-
     pub const CROWD_MAN2D_REMOVE_ALL: Callee = Callee {
         addr: 0x0022_9398,
         f: ee::s05::CrowdMan2d_RemoveAll,
@@ -491,16 +461,6 @@ pub(crate) mod callee {
         f: ee::s07::SndBankMan_InitLoadRequest,
     };
 
-    pub const POPUP_SET_WIDGET_ALIGN: Callee = Callee {
-        addr: 0x001c_8930,
-        f: ee::s03::f_001c8930,
-    };
-
-    pub const POPUP_SET_WRAPPED_TEXT: Callee = Callee {
-        addr: 0x001c_97e0,
-        f: ee::s03::f_001c97e0,
-    };
-
     pub const MULTIPARTICLE_MAN_CLEAR: Callee = Callee {
         addr: 0x0035_7b38,
         f: ee::s11::f_00357b38,
@@ -511,11 +471,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00357e80,
     };
 
-    pub const OPTIONS_SET_VIBRATION: Callee = Callee {
-        addr: 0x0018_d108,
-        f: ee::s02::f_0018d108,
-    };
-
     pub const SECTION_MAN_DEQUEUE_SECTION: Callee = Callee {
         addr: 0x0022_e360,
         f: ee::s05::f_0022e360,
@@ -524,21 +479,6 @@ pub(crate) mod callee {
     pub const SECTION_MAN_POP_FREE_NODE: Callee = Callee {
         addr: 0x0022_e278,
         f: ee::s05::f_0022e278,
-    };
-
-    pub const NET_FE_STATE_GET_POPUP: Callee = Callee {
-        addr: 0x001a_9c50,
-        f: ee::s03::f_001a9c50,
-    };
-
-    pub const NET_FE_STATE_SHOW_POPUP: Callee = Callee {
-        addr: 0x001a_9bc0,
-        f: ee::s03::f_001a9bc0,
-    };
-
-    pub const MESSAGE_CENTER_GET_INBOX: Callee = Callee {
-        addr: 0x001e_39f8,
-        f: ee::s04::f_001e39f8,
     };
 
     pub const SSX_AUDIO_IS_DJ_SPEECH_ON: Callee = Callee {
@@ -589,21 +529,6 @@ pub(crate) mod callee {
     pub const BE_GET_CHAR_PROFILE_EVENT_RECORD: Callee = Callee {
         addr: 0x0015_2398,
         f: ee::s01::f_00152398,
-    };
-
-    pub const OV_STATE_OVERLAY_UPDATE: Callee = Callee {
-        addr: 0x0020_e900,
-        f: ee::s05::f_0020e900,
-    };
-
-    pub const READ_PRIVATE_MESSAGE_SET_TEXT: Callee = Callee {
-        addr: 0x0021_0bd8,
-        f: ee::s05::f_00210bd8,
-    };
-
-    pub const OV_SCREEN_PDA_TEMPLATE_CLOSE: Callee = Callee {
-        addr: 0x0020_d190,
-        f: ee::s05::f_0020d190,
     };
 
     pub const PATH_DATA_READ_FLOAT_3: Callee = Callee {

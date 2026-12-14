@@ -691,8 +691,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::render::particle::callee::CHASE_CAMERA_ALGORITHM_CTOR as CHASE_CAMERA_ALGORITHM_CTOR_2;
 
-    pub(crate) use crate::game::render::particle::callee::STRLEN;
-
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::RIDER_CAMERA_ALGORITHM_CTOR as RIDER_CAMERA_ALGORITHM_CTOR_2;
 
     pub const MATH_SIN_COS: Callee = Callee {
@@ -713,11 +711,6 @@ pub(crate) mod callee {
     pub const DYNAMIC_EMITTER_RESET: Callee = Callee {
         addr: 0x0037_0d60,
         f: ee::s12::f_00370d60,
-    };
-
-    pub const BUY_POPUP_RESET: Callee = Callee {
-        addr: 0x001c_a8a0,
-        f: ee::s04::f_001ca8a0,
     };
 
     pub const STOP_LOADING_SCREEN_LOOP: Callee = Callee {
@@ -768,16 +761,6 @@ pub(crate) mod callee {
     pub const GROW_LINES: Callee = Callee {
         addr: 0x003a_1958,
         f: ee::s13::f_003a1958,
-    };
-
-    pub const UI_TEXT_SET_EVENT_STAT: Callee = Callee {
-        addr: 0x001c_e9e0,
-        f: ee::s04::f_001ce9e0,
-    };
-
-    pub const UI_STATE_CTOR_2_2: Callee = Callee {
-        addr: 0x0039_e318,
-        f: ee::s13::f_0039e318,
     };
 
     pub const LOAD_INDICATOR_RENDER: Callee = Callee {
@@ -845,16 +828,6 @@ pub(crate) mod callee {
         f: ee::s07::f_002625c8,
     };
 
-    pub const FE_ASYNC_SET_STATE: Callee = Callee {
-        addr: 0x001a_39d8,
-        f: ee::s03::f_001a39d8,
-    };
-
-    pub const POPUP_CONFIRM_REBUILD: Callee = Callee {
-        addr: 0x001c_5dd8,
-        f: ee::s03::f_001c5dd8,
-    };
-
     pub const SSX_AUDIO_PLAY_MUSIC: Callee = Callee {
         addr: 0x0028_cf98,
         f: ee::s07::f_0028cf98,
@@ -866,7 +839,6 @@ pub(crate) mod callee {
     };
 
     // Cross-shard calls the generator emitted through the function table.
-    pub const STR_HASH: u32 = 0x0031_7670;
 
     pub const STREAM_FILE_QUEUE_RANGE: u32 = 0x003e_0c88;
 
@@ -874,29 +846,7 @@ pub(crate) mod callee {
 
     pub const USTR_CPY: u32 = 0x003d_be20;
 
-    pub const UI_TEXT_SET_TEXT_ID: u32 = 0x003a_1000;
-
-    pub const UI_TEXT_SET_STRING: u32 = 0x003a_0c50;
-
-    pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
-
-    pub const UI_ANIM_SET_CREATE_ANIM: u32 = 0x0039_7140;
-
-    pub const UI_OBJECT_SET_ANIM: u32 = 0x0039_fcc8;
-
-    pub const UI_STATE_MGR_PUSH_POPUP: u32 = 0x0039_f290;
-
-    pub const UI_LISTBOX_SET_ITEM_TEXT: u32 = 0x0039_a7f0;
-
-    pub const SET_ITEM_YEAR: u32 = 0x0039_a7a8;
-
-    pub const MSG_PRINTF: u32 = 0x0041_7828;
-
     pub const QSORT: u32 = 0x0041_8ef8;
-
-    pub const EA_TIMER_SERVICE: u32 = 0x003e_5928;
-
-    pub const EA_THREAD_YIELD: u32 = 0x003e_5398;
 
     pub const GAME_MODULE_REQUEST_STATE_2: u32 = 0x0023_1250;
 
@@ -911,8 +861,6 @@ pub(crate) mod callee {
     pub const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 
     pub const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
-
-    pub const UI_LIST_FIRST_WRAPPER: u32 = 0x0039_fae8;
 
     pub const SERIALIZE_READ_U32: u32 = 0x002d_2510;
 }
