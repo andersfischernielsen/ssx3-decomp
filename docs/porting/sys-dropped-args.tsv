@@ -1,0 +1,2 @@
+callee	name	register	scanner	status	evidence
+0x00427d60	sceOpen	a2	READ	pre-existing-caller-review	Unchanged eafile.rs host_write and ea_file_platform_open call SCE_OPEN(path,flags), clearing mode; old calls returning at 0x3e1fb4/0x3e209c/0x3e32b4 leave nonzero a2 live. Ghidra and native fs.rs::sce_open serialize this third argument at RPC CMD+0x10. Found by n13's extra whole-provider audit, outside the MountBig/result extraction; not a no-read proof or a resolved pair.

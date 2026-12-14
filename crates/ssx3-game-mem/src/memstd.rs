@@ -302,15 +302,26 @@ pub fn mem_alloc_named128(c: &mut Cpu, name: u32, size: u32, flags: u32) -> R<u3
 
 // --- The movie player. -----------------------------------------------------------------------
 
+/// Owned `tMoviePlayOptions`, including the scale word after the copied options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VidEngineOpenParams {
+    pub words: [u32; 9],
+}
+
+/// The fully initialized options shared with the guest-pointer initializer.
+pub fn vid_engine_player_default_open_params() -> VidEngineOpenParams {
+    VidEngineOpenParams {
+        words: [0, 0, 0, 0, 0, 0, 0, OPEN_FLAGS_DEFAULT, ONE],
+    }
+}
+
 /// `void VidEnginePlayer_InitOpenParams(tMoviePlayOptions* o)` (0x253390, the C++
 /// `tMoviePlayOptions_SetDefaults`): reset the open parameters (scale 1.0, flags 0x1f, the rest
 /// zero).
 pub fn vid_engine_player_init_open_params(c: &mut Cpu, o: u32) {
-    wr32(c, o.wrapping_add(O_SOUND_ON), 0);
-    wr32(c, o.wrapping_add(O_SCALE), ONE);
-    wr32(c, o.wrapping_add(O_FLAGS), OPEN_FLAGS_DEFAULT);
-    for off in [0x0, 0x4, 0xc, 0x8, 0x10, 0x14] {
-        wr32(c, o.wrapping_add(off), 0);
+    let params = vid_engine_player_default_open_params();
+    for off in [O_SOUND_ON, O_SCALE, O_FLAGS, 0x0, 0x4, 0xc, 0x8, 0x10, 0x14] {
+        wr32(c, o.wrapping_add(off), params.words[off as usize / 4]);
     }
 }
 
@@ -938,10 +949,31 @@ pub fn vid_engine_player_open(c: &mut Cpu, this: u32, p: u32, a2: u32, a3: u32) 
     for (i, b) in bytes.iter_mut().enumerate() {
         *b = c.lbu(p.wrapping_add(i as u32)) as u8;
     }
+    vid_engine_player_copy_open_params(c, this, bytes);
+    // The copy can overwrite this input word when the parameter block aliases the player.
+    let scale = rd32(c, p.wrapping_add(O_SCALE));
+    vid_engine_player_open_copied(c, this, scale)
+}
+
+/// Open from owned options, without a guest parameter buffer.
+pub fn vid_engine_player_open_value(
+    c: &mut Cpu,
+    this: u32,
+    params: VidEngineOpenParams,
+) -> Result<u32, Unwound> {
+    gcall(c, PLAYER_CLOSE, [this])?;
+    let bytes = std::array::from_fn(|i| params.words[i / 4].to_le_bytes()[i % 4]);
+    vid_engine_player_copy_open_params(c, this, bytes);
+    vid_engine_player_open_copied(c, this, params.words[O_SCALE as usize / 4])
+}
+
+fn vid_engine_player_copy_open_params(c: &mut Cpu, this: u32, bytes: [u8; P_PARAM_COPY as usize]) {
     for (i, b) in bytes.iter().enumerate() {
         c.sb(this.wrapping_add(P_OPEN_PARAMS + i as u32), *b as u64);
     }
-    let scale = rd32(c, p.wrapping_add(O_SCALE));
+}
+
+fn vid_engine_player_open_copied(c: &mut Cpu, this: u32, scale: u32) -> R<u32> {
     wr32(c, this.wrapping_add(P_OPTION_34), scale);
     let flag_a = (rd32(c, this.wrapping_add(P_PARAM_F24)) != 0) as u32;
     let flag_b = (rd32(c, this.wrapping_add(P_PARAM_F1C)) == 0) as u32;
@@ -3839,6 +3871,249 @@ mod tests {
             put32(c, RCMP_SYS + RCMP_MEM_DIR, mem_dir);
             args(c, &[PLAYER, PARAMS]);
         });
+    }
+
+    const OPEN_GATE: u32 = DATA + 0x5700;
+    const OPEN_MAGIC: u32 = 0x6d00_0005;
+    const OPEN_UNWIND: u32 = OPEN_GATE + 4;
+    const OPEN_MUTATE_INPUT: u32 = OPEN_GATE + 8;
+    const OPEN_MUTATE_PLAYER: u32 = OPEN_GATE + 0xc;
+    const OPEN_NEXT_NAME: u32 = OPEN_GATE + 0x10;
+    const OPEN_CALLS: u32 = OPEN_GATE + 0x14;
+    const OPEN_CLOSE_WORDS: u32 = DATA + 0x18000;
+    const OPEN_LOG: u32 = DATA + 0x18100;
+    const OPEN_LOG_STRIDE: u32 = 0x50;
+    const OPEN_BUFFER: u32 = 0xfedc_ba98;
+    const OPEN_ALLOCATED: u32 = 0xf234_5678;
+    const OPEN_PLAYER: u32 = 0x8765_4321;
+
+    fn open_params_call(c: &mut Cpu, target: u32, argc: usize) {
+        let n = c.bus.read32(OPEN_CALLS);
+        assert!(n < 3);
+        let at = OPEN_LOG + n * OPEN_LOG_STRIDE;
+        put32(c, OPEN_CALLS, n + 1);
+        put32(c, at, target);
+        put32(c, at + 4, argc as u32);
+        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2].iter().take(argc).enumerate() {
+            c.bus.write64(at + 8 + 8 * i as u32, c.g[*reg][0]);
+        }
+        let answer = match target {
+            PLAYER_CLOSE => {
+                let p = c.bus.read32(OPEN_MUTATE_INPUT);
+                if p != 0 {
+                    for i in 0..9 {
+                        let word = c.bus.read32(OPEN_CLOSE_WORDS + 4 * i);
+                        put32(c, p + 4 * i, word);
+                    }
+                }
+                0
+            }
+            HOOK_ALLOC_FN => {
+                if c.bus.read32(OPEN_MUTATE_PLAYER) != 0 {
+                    put32(c, PLAYER + P_PARAM_BUFFER, OPEN_BUFFER);
+                    let name = c.bus.read32(OPEN_NEXT_NAME);
+                    put32(c, PLAYER + P_PARAM_NAME, name);
+                    for off in [P_PARAM_F1C, P_PARAM_F24] {
+                        let word = c.bus.read32(PLAYER + off);
+                        put32(c, PLAYER + off, (word == 0) as u32);
+                    }
+                }
+                OPEN_ALLOCATED
+            }
+            AV_PLAYER_OPEN_FILE | AV_PLAYER_OPEN_MEM => OPEN_PLAYER,
+            _ => unreachable!(),
+        };
+        c.g[V0][0] = sx(answer);
+        c.pc = if c.bus.read32(OPEN_UNWIND) == n {
+            0xdead_0500 + 0x10 * n
+        } else {
+            c.g[RA][0] as u32
+        };
+    }
+
+    macro_rules! fake_open_params {
+        ($name:ident, $target:expr, $argc:expr, $gen:path) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(OPEN_GATE) != OPEN_MAGIC {
+                    return fall_back(c, prev_cell($name), $gen);
+                }
+                open_params_call(c, $target, $argc);
+            }
+        };
+    }
+
+    fake_open_params!(
+        fake_open_params_close,
+        PLAYER_CLOSE,
+        1,
+        ssx3_ee::s06::f_002535f8__generated
+    );
+    fake_open_params!(
+        fake_open_params_alloc,
+        HOOK_ALLOC_FN,
+        5,
+        ssx3_ee::s06::f_00253ad0__generated
+    );
+    fake_open_params!(
+        fake_open_params_file,
+        AV_PLAYER_OPEN_FILE,
+        7,
+        ssx3_ee::s13::f_003ade08__generated
+    );
+    fake_open_params!(
+        fake_open_params_mem,
+        AV_PLAYER_OPEN_MEM,
+        5,
+        ssx3_ee::s13::f_003addc0__generated
+    );
+
+    fn open_params_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, p: u32) {
+        for (slot, f) in [
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_002535F8),
+                fake_open_params_close as fn(&mut Cpu),
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00253AD0),
+                fake_open_params_alloc as fn(&mut Cpu),
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ADE08),
+                fake_open_params_file as fn(&mut Cpu),
+            ),
+            (
+                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ADDC0),
+                fake_open_params_mem as fn(&mut Cpu),
+            ),
+        ] {
+            hook(slot, f, prev_cell(f));
+        }
+        put32(c, OPEN_GATE, OPEN_MAGIC);
+        put32(c, OPEN_UNWIND, (seed % 4).wrapping_sub(1));
+        put32(c, OPEN_MUTATE_INPUT, 0);
+        put32(c, OPEN_MUTATE_PLAYER, (seed / 4) % 2);
+        put32(
+            c,
+            OPEN_NEXT_NAME,
+            [0, NAME_BYTES + 0x20][(seed / 8) as usize % 2],
+        );
+        put32(c, OPEN_CALLS, 0);
+        noise(c, r, OPEN_LOG, 3 * OPEN_LOG_STRIDE);
+        noise(c, r, PLAYER - 0x40, 0xc0);
+        c.bus.write8(NAME_BYTES, 0);
+        c.bus.write8(NAME_BYTES + 0x10, b'm');
+        c.bus.write8(NAME_BYTES + 0x20, b'n');
+        for at in [p, OPEN_CLOSE_WORDS] {
+            let mut params = vid_engine_player_default_open_params();
+            if seed & 1 != 0 {
+                params.words = std::array::from_fn(|_| r.next_u32());
+            }
+            params.words[0] = r.next_u32();
+            params.words[1] = [0, NAME_BYTES, NAME_BYTES + 0x10][(seed / 4) as usize % 3];
+            params.words[2] = pick(r, &[0, 1, 0xffff_ffff]);
+            params.words[4] = pick(r, &[0, 1, 0x8000_0000]);
+            for (i, word) in params.words.iter().enumerate() {
+                put32(c, at + 4 * i as u32, *word);
+            }
+        }
+        put32(c, RCMP_SYS + RCMP_ALLOC, HOOK_ALLOC_FN);
+        let mem_dir = r.next_u32();
+        put32(c, RCMP_SYS + RCMP_MEM_DIR, mem_dir);
+        args(c, &[PLAYER, p, r.next_u32(), r.next_u32()]);
+    }
+
+    /// Both overlap directions, exact self-copy and scale overwritten by the copy; Close can
+    /// replace the input, allocation changes live fields, and each of the three calls unwinds.
+    #[test]
+    fn vid_engine_player_open_alias_boundary() {
+        store_v0!(o, ssx3_ee::s06::f_002534a8__generated);
+        store_v0!(t, a_vid_engine_player_open);
+        run(o, t, PLAYER_OPEN, SEEDS, &|c, r, seed| {
+            let p = [
+                PARAMS,
+                PLAYER - 0x10,
+                PLAYER - 4,
+                PLAYER,
+                PLAYER + 4,
+                PLAYER + 0x10,
+                PLAYER + P_OPEN_PARAMS,
+                PLAYER + P_OPEN_PARAMS + 4,
+            ][(seed / 4) as usize % 8];
+            open_params_fixture(c, r, seed, p);
+            if seed / 16 % 2 != 0 {
+                put32(c, OPEN_MUTATE_INPUT, p);
+            }
+        });
+    }
+
+    /// Close consumes only `this`; its old pointer/a2/a3 are not inputs to the owned API.
+    fn open_value_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == PLAYER_CLOSE {
+            let mut call = *call;
+            call[2..5].fill(0);
+            fakes::Map::As(call)
+        } else {
+            fakes::kernel_map(c, call)
+        }
+    }
+
+    /// Defaults and arbitrary word bits, null/empty/nonempty names, both flags, live fields
+    /// changed by allocation, and all three unwind points, against the real pointer consumer.
+    #[test]
+    fn vid_engine_player_open_value_boundary() {
+        store_v0!(o, ssx3_ee::s06::f_002534a8__generated);
+        fn t(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            let this = arg(c, 0);
+            let params = VidEngineOpenParams {
+                words: std::array::from_fn(|i| c.bus.read32(PARAMS + 4 * i as u32)),
+            };
+            let result = vid_engine_player_open_value(c, this, params);
+            done(c, ra, result);
+            let result = c.g[V0][0] as u32;
+            put32(c, RES, result);
+        }
+        fakes::boundary_mapped(
+            o,
+            t,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x6d00_0005, 0);
+                c.pc = PLAYER_OPEN;
+                open_params_fixture(c, &mut r, seed, PARAMS);
+            },
+            open_value_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn vid_engine_player_open_value_keeps_owned_params() {
+        let mut c = crate::difftest::fresh();
+        let mut r = fakes::machine(&mut c, 0, 0x6d00_0005, 0);
+        open_params_fixture(&mut c, &mut r, 0, PARAMS);
+        put32(&mut c, OPEN_MUTATE_INPUT, PARAMS);
+        let mut params = vid_engine_player_default_open_params();
+        params.words[0] = OPEN_BUFFER;
+        params.words[6] = 1;
+        params.words[8] = 0xffc1_2345;
+        assert_eq!(
+            vid_engine_player_open_value(&mut c, PLAYER, params).unwrap(),
+            1
+        );
+        for (i, word) in params.words[..8].iter().enumerate() {
+            assert_eq!(c.bus.read32(PLAYER + P_OPEN_PARAMS + 4 * i as u32), *word);
+        }
+        assert_eq!(c.bus.read32(PLAYER + P_OPTION_34), params.words[8]);
+        assert_eq!(c.bus.read32(PLAYER + P_VOLUME), params.words[8]);
+        assert_eq!(c.bus.read32(PLAYER + P_AV_PLAYER), OPEN_PLAYER);
+        assert_eq!(c.bus.read32(OPEN_CALLS), 3);
+        let at = OPEN_LOG + 2 * OPEN_LOG_STRIDE;
+        assert_eq!(c.bus.read32(at), AV_PLAYER_OPEN_MEM);
+        assert_eq!(c.bus.read64(at + 8), sx(OPEN_ALLOCATED));
+        assert_eq!(c.bus.read64(at + 16), sx(OPEN_BUFFER));
+        assert_eq!(c.bus.read64(at + 32), 0);
+        assert_eq!(c.bus.read64(at + 40), 1);
     }
 
     /// Every combination of the seven conditions (a decoder, a sink, the force argument, paused,

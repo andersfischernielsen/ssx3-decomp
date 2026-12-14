@@ -1,0 +1,5084 @@
+//! n18 writer 2: the `cFEStateMainMenu`, `NetFEState`, `cFEStateBuyAttrib`, `OVScreenYNDialog`,
+//! `OVScreenTrophy`, `OVScreenFinalStandings`, `SSXApp` global constructor and `cSplashManager`
+//! functions of the list.
+//!
+//! Persistent guest layouts (the state and screen objects, the widgets, the splash manager's drop
+//! and crystal tables) keep their addresses and field offsets and are reached through named
+//! offsets; every temporary is a Rust local. Calls into code that is not typed here stay address
+//! bridges that prepare the argument lanes the old body had defined (a forwarded `a0`, the widget a
+//! vtable call was made on, a hash loaded from a state field); trailing lanes the old body only
+//! left stale are not reproduced (the boundary oracle accepts that and the argument audit lists
+//! them). Private stack buffers that only held a name for one hash call, or a number formatted for
+//! one text call, are folded into native Rust (`str_hash_bytes`, `format!`); a vector lent to one
+//! widget call lives below `sp` for that call only. Nothing here charges cycles, opens guest stack
+//! frames or services kernel objects.
+//!
+//! Left legacy (reason in `target/gate/native/n18/festatesmisc_2/report.txt`): see the report.
+//!
+//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
+//! are listed in the test-only `CANDIDATES`.
+
+use crate::abi;
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::ui_boundaries::str_hash_bytes;
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// ---------------------------------------------------------------------------------------------
+// Shared helpers.
+
+/// `base + field` as a guest address.
+fn at(base: u64, field: u32) -> u32 {
+    (base as u32).wrapping_add(field)
+}
+
+/// `addiu`: `base + imm`, sign-extended into a whole register.
+fn addi(base: u64, imm: i32) -> u64 {
+    sx((base as u32).wrapping_add(imm as u32))
+}
+
+/// `addu`: the low words added, sign-extended.
+fn add32(a: u64, b: u64) -> u64 {
+    sx((a as u32).wrapping_add(b as u32))
+}
+
+/// `subu`: the low words subtracted, sign-extended.
+fn sub32(a: u64, b: u64) -> u64 {
+    sx((a as u32).wrapping_sub(b as u32))
+}
+
+/// `lui hi; addiu lo`: the address a pair of instructions builds.
+const fn la(hi: u32, lo: i32) -> u32 {
+    hi.wrapping_add(lo as u32)
+}
+
+/// `lw base+field`, sign-extended.
+fn rd(c: &mut Cpu, base: u64, field: u32) -> u64 {
+    c.lw(at(base, field))
+}
+
+/// `sw base+field` of the low word.
+fn wr(c: &mut Cpu, base: u64, field: u32, value: u64) {
+    c.sw(at(base, field), value);
+}
+
+/// The address `gp + offset` (a word the game's global base addresses).
+fn gp_at(c: &Cpu, offset: i32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(offset as u32)
+}
+
+/// `lw gp+offset`, sign-extended.
+fn gp_word(c: &mut Cpu, offset: i32) -> u64 {
+    let address = gp_at(c, offset);
+    c.lw(address)
+}
+
+/// `sw gp+offset` of the low word.
+fn gp_set(c: &mut Cpu, offset: i32, value: u64) {
+    let address = gp_at(c, offset);
+    c.sw(address, value);
+}
+
+/// A guest call with whole-register arguments (a0..a3, then t0..t3); unlisted a0..a3 are zero,
+/// unlisted t0..t3 stay as they are. Returns the whole `v0`.
+fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
+    assert!(args.len() <= 8);
+    for i in 0..4 {
+        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
+    }
+    for (i, &value) in args.iter().enumerate().skip(4) {
+        c.g[T0 + i - 4][0] = value;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// The `{ i16 delta; i16; u32 fn }` slot at byte offset `slot` of the table at
+/// `object + vtable_field`: the adjusted `this` and the target (table, delta, target read in the
+/// order the compiled code reads them).
+fn vslot(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32) -> (u64, u32) {
+    let table = rd(c, object, vtable_field) as u32;
+    let delta = c.lh(table.wrapping_add(slot));
+    let target = c.lw(table.wrapping_add(slot + 4)) as u32;
+    (sx((object as u32).wrapping_add(delta as u32)), target)
+}
+
+/// Call the virtual method at byte offset `slot` of `object`'s table (`this = object + delta`,
+/// the table pointer at `object + vtable_field`); `args` follow `this` in a1...
+fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -> R<u64> {
+    let (receiver, target) = vslot(c, object, vtable_field, slot);
+    let mut full = [0u64; 8];
+    full[0] = receiver;
+    full[1..=args.len()].copy_from_slice(args);
+    call(c, target, &full[..=args.len()])
+}
+
+/// A virtual call on a UI widget (the vtable pointer sits at `+8`).
+fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
+    vcall(c, widget, VTABLE, slot, args)
+}
+
+/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's read-only argument needs
+/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(buffer);
+    let result = f(c, buffer);
+    if result.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    result
+}
+
+/// `StrHash` of a constant string at `address`.
+fn hash_of(c: &mut Cpu, address: u32) -> R<u64> {
+    call(c, STR_HASH, &[address as u64])
+}
+
+/// `StrHash` of a private name the old body built on its stack, as a whole `v0` (the hash,
+/// sign-extended).
+fn hash_name(name: &str) -> u64 {
+    sx(str_hash_bytes(name.as_bytes()))
+}
+
+/// The state's feedback handler call: the object at `engine + 0x14` (or the one at `gp + 0x2968`
+/// when that is empty) gets its slot `0x10` method called with `code`, and the object itself
+/// stays live in `a2`. `None` when there is no handler (the caller's `v0` is what the old body
+/// left there).
+fn feedback(c: &mut Cpu, engine: u64, code: u64) -> R<Option<u64>> {
+    let fallback = sx(gp_at(c, 0x2968));
+    let mut object = rd(c, engine, ENGINE_FEEDBACK);
+    if object == 0 {
+        object = fallback;
+    }
+    if object == 0 {
+        return Ok(None);
+    }
+    Ok(Some(vcall(c, object, 0, 0x10, &[code, object])?))
+}
+
+// Adapters: read the registers, run the typed function, write `v0` and return.
+
+/// A typed body that calls guest code and returns `v0`.
+macro_rules! value_adapter {
+    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            $(let $arg = abi::arg64(c, $index);)*
+            if let Ok(value) = $native(c $(, $arg)*) {
+                c.g[V0][0] = value;
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
+/// (`None`: no instruction of that path wrote `v0`).
+macro_rules! option_adapter {
+    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            $(let $arg = abi::arg64(c, $index);)*
+            if let Ok(value) = $native(c $(, $arg)*) {
+                if let Some(value) = value {
+                    c.g[V0][0] = value;
+                }
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+/// A leaf (no calls) returning `v0`.
+macro_rules! leaf_adapter {
+    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            $(let $arg = abi::arg64(c, $index);)*
+            let value = $native(c $(, $arg)*);
+            c.g[V0][0] = value;
+            abi::ret(c);
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Addresses and layouts.
+
+/// Object layout shared by the UI states, screens and widgets.
+const VTABLE: u32 = 0x08;
+/// The UI state's engine/factory (`+0x10`) and the engine's feedback object (`+0x14`).
+const ENGINE: u32 = 0x10;
+const ENGINE_FEEDBACK: u32 = 0x14;
+/// Widget fields: the id (`+0x0c`), the action value (`+0x18`) and the name hash (`+0x38`).
+const WIDGET_NAME_HASH: u32 = 0x38;
+const WIDGET_ACTION_VALUE: u32 = 0x18;
+/// Widget virtual slots (byte offsets into the table behind `+8`).
+const WIDGET_SET_VISIBLE: u32 = 0x48;
+const WIDGET_SET_FLAG: u32 = 0x38;
+
+const STR_HASH: u32 = 0x0031_7670;
+const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+const FIND_OBJECT: u32 = 0x0039_d860;
+const CREATE_SCREEN: u32 = 0x0039_7cc0;
+const START_SCREEN: u32 = 0x0039_c870;
+const LOOKUP_VALUE: u32 = 0x0039_c778;
+const UISTATE_CTOR: u32 = 0x0039_e2a0;
+const UISTATE_DTOR: u32 = 0x0039_e390;
+const UISTATE_POST_INPUT: u32 = 0x0039_e508;
+const UISTATE_HIDE_OBJECT: u32 = 0x0039_e8b8;
+const PUSH_POPUP: u32 = 0x0039_f290;
+const SWITCH_STATE: u32 = 0x0039_f400;
+const SET_STRING: u32 = 0x003a_0c50;
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+
+// ---------------------------------------------------------------------------------------------
+// Constructors, destructors and thin wrappers.
+
+/// The base overlay screen vtable the screens' destructors leave behind, and the vtables of the
+/// yes/no dialog, the trophy screen and the buy-attribute state.
+const OV_SCREEN_VTABLE: u32 = la(0x0047_0000, 0x4e08);
+const YN_DIALOG_VTABLE: u32 = la(0x0047_0000, 0x4c58);
+const TROPHY_VTABLE: u32 = la(0x0047_0000, 0x1ea8);
+const BUY_ATTRIB_VTABLE: u32 = la(0x0047_0000, 0x3908);
+/// The base `cUIState` vtable the state destructors leave behind.
+const UISTATE_VTABLE: u32 = la(0x0047_0000, -0x2f30);
+/// The halfword default the overlay screens copy to `+0x58` (`0x4a2088`).
+const OV_DEFAULT_HALF: u32 = la(0x004a_0000, 0x2088);
+const OV_SCREEN_UPDATE: u32 = 0x0020_e900;
+const STATIC_INIT_DESTRUCT: u32 = 0x0024_2eb8;
+
+/// `OVScreenYNDialog_dtor` (0x21c798): the base screen vtable, then the `cUIState` destructor with
+/// the caller's own lanes (`a1` carries the delete flags). Returns the destructor's `v0`.
+pub fn yn_dialog_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<u64> {
+    wr(c, this, VTABLE, OV_SCREEN_VTABLE as u64);
+    call(c, UISTATE_DTOR, &[this, flags, a2, a3])
+}
+value_adapter!(
+    yn_dialog_dtor_a,
+    yn_dialog_dtor,
+    this = 0,
+    flags = 1,
+    a2 = 2,
+    a3 = 3
+);
+
+/// `OVScreenYNDialog_ctor` (0x21c7c0): the `cUIState` constructor with the caller's lanes, then the
+/// owner (`a2`) at `+0x98`, the zeroed words `+0x48`/`+0x4c`/`+0x54`, the vtable (the base one is
+/// stored first) and the default halfword at `+0x58`. Returns `this`.
+pub fn yn_dialog_ctor(c: &mut Cpu, this: u64, a1: u64, owner: u64, a3: u64) -> R<u64> {
+    call(c, UISTATE_CTOR, &[this, a1, owner, a3])?;
+    wr(c, this, 0x98, owner);
+    wr(c, this, 0x48, 0);
+    wr(c, this, VTABLE, OV_SCREEN_VTABLE as u64);
+    wr(c, this, 0x4c, 0);
+    wr(c, this, 0x54, 0);
+    let half = c.lhu(OV_DEFAULT_HALF);
+    wr(c, this, VTABLE, YN_DIALOG_VTABLE as u64);
+    c.sh(at(this, 0x58), half);
+    Ok(this)
+}
+value_adapter!(
+    yn_dialog_ctor_a,
+    yn_dialog_ctor,
+    this = 0,
+    a1 = 1,
+    owner = 2,
+    a3 = 3
+);
+
+/// `OVScreenYNDialog_Update` (0x21c828): `cOVStateOverlay_Update` with every lane as it came in.
+/// Returns the callee's `v0`.
+pub fn yn_dialog_update(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
+    call(c, OV_SCREEN_UPDATE, &[a0, a1, a2, a3])
+}
+value_adapter!(
+    yn_dialog_update_a,
+    yn_dialog_update,
+    a0 = 0,
+    a1 = 1,
+    a2 = 2,
+    a3 = 3
+);
+
+/// `cFEStateBuyAttrib_ctor_2` (0x220df8): the `cUIState` constructor with a null engine (the
+/// caller's `a2`/`a3` go through), then the vtable. Returns `this`.
+pub fn buy_attrib_ctor_2(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u64> {
+    call(c, UISTATE_CTOR, &[this, 0, a2, a3])?;
+    wr(c, this, VTABLE, BUY_ATTRIB_VTABLE as u64);
+    Ok(this)
+}
+value_adapter!(
+    buy_attrib_ctor_2_a,
+    buy_attrib_ctor_2,
+    this = 0,
+    a2 = 2,
+    a3 = 3
+);
+
+/// `cFEStateBuyAttrib_dtor` (0x220e30): the base vtable, then the `cUIState` destructor with the
+/// caller's own lanes (`a1` carries the delete flags). Returns the destructor's `v0`.
+pub fn buy_attrib_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<u64> {
+    wr(c, this, VTABLE, UISTATE_VTABLE as u64);
+    call(c, UISTATE_DTOR, &[this, flags, a2, a3])
+}
+value_adapter!(
+    buy_attrib_dtor_a,
+    buy_attrib_dtor,
+    this = 0,
+    flags = 1,
+    a2 = 2,
+    a3 = 3
+);
+
+/// `OVScreenTrophy_ctor` (0x2222f8): the `cUIState` constructor with a null engine (the caller's
+/// `a2`/`a3` go through), then the owner word cleared, the zeroed words, the vtables and the
+/// default halfword. Returns `this`.
+pub fn trophy_ctor(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u64> {
+    call(c, UISTATE_CTOR, &[this, 0, a2, a3])?;
+    wr(c, this, 0x98, 0);
+    wr(c, this, 0x48, 0);
+    wr(c, this, VTABLE, OV_SCREEN_VTABLE as u64);
+    wr(c, this, 0x4c, 0);
+    wr(c, this, 0x54, 0);
+    let half = c.lhu(OV_DEFAULT_HALF);
+    wr(c, this, VTABLE, TROPHY_VTABLE as u64);
+    c.sh(at(this, 0x58), half);
+    Ok(this)
+}
+value_adapter!(trophy_ctor_a, trophy_ctor, this = 0, a2 = 2, a3 = 3);
+
+/// `OVScreenTrophy_ctor_2` (0x222358): as the yes/no dialog's constructor, with the trophy vtable.
+/// Returns `this`.
+pub fn trophy_ctor_2(c: &mut Cpu, this: u64, a1: u64, owner: u64, a3: u64) -> R<u64> {
+    call(c, UISTATE_CTOR, &[this, a1, owner, a3])?;
+    wr(c, this, 0x98, owner);
+    wr(c, this, 0x48, 0);
+    wr(c, this, VTABLE, OV_SCREEN_VTABLE as u64);
+    wr(c, this, 0x4c, 0);
+    wr(c, this, 0x54, 0);
+    let half = c.lhu(OV_DEFAULT_HALF);
+    wr(c, this, VTABLE, TROPHY_VTABLE as u64);
+    c.sh(at(this, 0x58), half);
+    Ok(this)
+}
+value_adapter!(
+    trophy_ctor_2_a,
+    trophy_ctor_2,
+    this = 0,
+    a1 = 1,
+    owner = 2,
+    a3 = 3
+);
+
+/// `OVScreenTrophy_dtor` (0x2223c0): the base screen vtable, then the `cUIState` destructor with
+/// the caller's own lanes. Returns the destructor's `v0`.
+pub fn trophy_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<u64> {
+    wr(c, this, VTABLE, OV_SCREEN_VTABLE as u64);
+    call(c, UISTATE_DTOR, &[this, flags, a2, a3])
+}
+value_adapter!(
+    trophy_dtor_a,
+    trophy_dtor,
+    this = 0,
+    flags = 1,
+    a2 = 2,
+    a3 = 3
+);
+
+/// `SSXApp_GlobalCtors` (0x247e20): `SSXApp_StaticInitDestruct(1, 0xffff)`. Returns its `v0`.
+pub fn ssxapp_global_ctors(c: &mut Cpu) -> R<u64> {
+    call(c, STATIC_INIT_DESTRUCT, &[1, 0xffff])
+}
+value_adapter!(ssxapp_global_ctors_a, ssxapp_global_ctors);
+
+/// `SSXApp_GlobalDtors` (0x247e40): `SSXApp_StaticInitDestruct(0, 0xffff)`. Returns its `v0`.
+pub fn ssxapp_global_dtors(c: &mut Cpu) -> R<u64> {
+    call(c, STATIC_INIT_DESTRUCT, &[0, 0xffff])
+}
+value_adapter!(ssxapp_global_dtors_a, ssxapp_global_dtors);
+
+// ---------------------------------------------------------------------------------------------
+// cFEStateMainMenu (ovstates.cpp) and NetFEState (festatebigradio.cpp).
+
+/// The main menu state's screen (`+0x40`); the screen the main menu builds is `"07main_men"`.
+const MAIN_MENU_SCREEN: u32 = 0x40;
+const STR_MAIN_MENU_SCREEN: u32 = la(0x0046_0000, 0x30);
+const EA_MEM_SET: u32 = 0x003e_6448;
+/// The five network managers the main menu tears down when it opens.
+const VOIP_MAN_DESTROY: u32 = 0x0026_6cd8;
+const BUDDY_MAN_DESTROY: u32 = 0x0026_1008;
+const LOBBY_MAN_DESTROY: u32 = 0x0025_b688;
+const GAME_COMM_DESTROY: u32 = 0x0025_6c50;
+const COMM_SYSTEM_DESTROY: u32 = 0x0025_5898;
+const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+const AUDIO_SET_FE_MUSIC_SCREEN: u32 = 0x0028_f140;
+const UISTATE_ENABLE_ITEM: u32 = 0x0039_ffa0;
+/// The words the main menu clears: the 0x20-byte block at `0x5308b8` and the word at `0x534b30`.
+const MAIN_MENU_BLOCK: u64 = 0x0053_08b8;
+const MAIN_MENU_WORD: u32 = 0x0053_4b30;
+/// `"hl"`, `"3 help multi"`, `"btext5"`, `"ps2sq"`: the widgets the main menu shows on a
+/// selection.
+const STR_MAIN_MENU_SHOWN: [u32; 4] = [
+    la(0x004a_0000, 0x17e0),
+    la(0x0046_0000, 0xa0),
+    la(0x004a_0000, 0x1458),
+    la(0x004a_0000, 0x1460),
+];
+
+/// `cFEStateMainMenu_Init` (0x194aa8): creates and starts the `"07main_men"` screen (the engine
+/// word is read before the hash call), clears the menu's globals, tears down the five network
+/// managers, tells the `BELibrary` option interface and the audio system the front end is on the
+/// main menu, and counts the two input groups that have a pending choice. Returns the count word
+/// (`0` when the last group has none).
+pub fn main_menu_init(c: &mut Cpu, this: u64) -> R<u64> {
+    let engine = rd(c, this, ENGINE);
+    let name = hash_of(c, STR_MAIN_MENU_SCREEN)?;
+    let screen = call(c, CREATE_SCREEN, &[engine, this, name, 0])?;
+    wr(c, this, MAIN_MENU_SCREEN, screen);
+    if screen != 0 {
+        call(c, START_SCREEN, &[screen, 0, 0])?;
+    }
+    call(c, EA_MEM_SET, &[MAIN_MENU_BLOCK, 0, 0x20])?;
+    wr(c, this, 0x48, 0);
+    c.sb(at(this, 0x54), 0);
+    for destroy in [
+        VOIP_MAN_DESTROY,
+        BUDDY_MAN_DESTROY,
+        LOBBY_MAN_DESTROY,
+        GAME_COMM_DESTROY,
+        COMM_SYSTEM_DESTROY,
+    ] {
+        call(c, destroy, &[])?;
+    }
+    let app = gp_word(c, -0x848);
+    let library = rd(c, app, 0x78);
+    let interface = call(c, BE_GET_INTERFACE, &[library, 7])?;
+    c.sw(MAIN_MENU_WORD, 0);
+    vcall(c, interface, 0x0c, 0x08, &[])?;
+    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    call(c, AUDIO_SET_FE_MUSIC_SCREEN, &[audio, 1])?;
+    let engine = rd(c, this, ENGINE);
+    let menu = rd(c, engine, 0x0c);
+    c.sb(at(this, 0x55), 0);
+    let mut result = 0;
+    for group in 0..2u64 {
+        wcall(c, menu, 0x160, &[group & 0xff])?;
+        result = wcall(c, menu, 0x168, &[])?;
+        if result != 0 {
+            let pending = c.lbu(at(this, 0x55));
+            result = addi(pending, 1);
+            c.sb(at(this, 0x55), result);
+        }
+    }
+    Ok(result)
+}
+value_adapter!(main_menu_init_a, main_menu_init, this = 0);
+
+/// `cFEStateMainMenu_OnChildEvent` (0x195328): event 0x15 answers 0x15 and every event but 0x16
+/// answers 0x16. Event 0x16 asks the child (slot `0xb8`, argument 0); a nonzero answer copies the
+/// pending item byte, flags the state and selects the item, then the four menu widgets are
+/// shown. Returns the last widget call's `v0` (`0` when its widget is missing).
+pub fn main_menu_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u64) -> R<u64> {
+    if event == 0x15 {
+        return Ok(0x15);
+    }
+    if event != 0x16 {
+        return Ok(0x16);
+    }
+    let answer = wcall(c, child, 0xb8, &[0])?;
+    if answer != 0 {
+        let pending = c.lb(at(this, 0x50));
+        let item = rd(c, this, 0x4c);
+        c.sb(at(this, 0x14), pending);
+        wr(c, this, 0x48, 1);
+        call(c, UISTATE_ENABLE_ITEM, &[item, 2])?;
+        let item = rd(c, this, 0x4c);
+        vcall(c, this, VTABLE, 0x98, &[item, 5])?;
+    }
+    let mut result = 1;
+    for name in STR_MAIN_MENU_SHOWN {
+        let hash = hash_of(c, name)?;
+        let screen = rd(c, this, MAIN_MENU_SCREEN);
+        let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+        result = widget;
+        if widget != 0 {
+            result = wcall(c, widget, WIDGET_SET_VISIBLE, &[1, widget])?;
+        }
+    }
+    Ok(result)
+}
+value_adapter!(
+    main_menu_on_child_event_a,
+    main_menu_on_child_event,
+    this = 0,
+    child = 1,
+    event = 2
+);
+
+/// `NetFEState_OnWidgetAction` (0x1a8918): action 7 builds the network help popup (a 0x140-byte
+/// `cFEStateNetHelpPopup`, marked open at `+0x50`), lets the state know through its slot `0xc8` and
+/// pushes it on the engine's popup stack. `None` leaves `v0` as the caller had it (no widget); any
+/// other action answers 7.
+pub fn net_fe_state_on_widget_action(
+    c: &mut Cpu,
+    this: u64,
+    widget: u64,
+    action: u64,
+) -> R<Option<u64>> {
+    if widget == 0 {
+        return Ok(None);
+    }
+    if action != 7 {
+        return Ok(Some(7));
+    }
+    let popup = call(
+        c,
+        MEM_ALLOC_NAMED,
+        &[0x140, STR_NET_HELP_POPUP as u64, 0x100, 0],
+    )?;
+    let engine = rd(c, this, ENGINE);
+    let popup = call(c, NET_HELP_POPUP_CTOR, &[popup, engine, this])?;
+    wr(c, popup, 0x50, 1);
+    vcall(c, this, VTABLE, 0xc8, &[popup])?;
+    let engine = rd(c, this, ENGINE);
+    Ok(Some(call(c, PUSH_POPUP, &[addi(engine, 0x18), popup])?))
+}
+option_adapter!(
+    net_fe_state_on_widget_action_a,
+    net_fe_state_on_widget_action,
+    this = 0,
+    widget = 1,
+    action = 2
+);
+
+const STR_NET_HELP_POPUP: u32 = la(0x0046_0000, 0x1a70);
+const NET_HELP_POPUP_CTOR: u32 = 0x001d_9d48;
+const POPUP_STACK_CURRENT: u32 = 0x0039_fae8;
+const POPUP_CONFIRM_REBUILD: u32 = 0x001c_5dd8;
+
+/// `NetFEState_ShowPopup` (0x1a9bc0): a popup already attached (`+0x2b8`) is only re-marked (the
+/// flag byte at `+0x1d` becomes 5) and its confirm widget rebuilt; the popup that is already on
+/// top of the stack is left alone (answers `0`); anything else is pushed on the engine's popup
+/// stack. Returns the callee's `v0`.
+pub fn net_fe_state_show_popup(c: &mut Cpu, this: u64, popup: u64) -> R<u64> {
+    let screen = rd(c, this, 0x40);
+    let owner = rd(c, screen, 0xd0);
+    let engine = rd(c, owner, ENGINE);
+    let current = call(c, POPUP_STACK_CURRENT, &[addi(engine, 0x18)])?;
+    let attached = rd(c, popup, 0x2b8);
+    if attached != 0 {
+        let flags = rd(c, popup, 0x1c);
+        wr(c, popup, 0x1c, (flags & 0xffff_ffff_ffff_c0ff) | 0x500);
+        let confirm = rd(c, this, 0x6a0);
+        return call(c, POPUP_CONFIRM_REBUILD, &[confirm]);
+    }
+    if popup == current {
+        return Ok(attached);
+    }
+    let screen = rd(c, this, 0x40);
+    let owner = rd(c, screen, 0xd0);
+    let engine = rd(c, owner, ENGINE);
+    call(c, PUSH_POPUP, &[addi(engine, 0x18), popup])
+}
+value_adapter!(
+    net_fe_state_show_popup_a,
+    net_fe_state_show_popup,
+    this = 0,
+    popup = 1
+);
+
+const FE_SET_ONLINE_MODE: u32 = 0x001a_86e8;
+const BE_SET_GAME_MODE: u32 = 0x0014_5108;
+const FE_OPTIONS_CTOR: u32 = 0x0018_87a0;
+const UISTATE_CTOR_2: u32 = 0x0039_e318;
+const SWITCH_STATE_IMMEDIATE: u32 = 0x0039_f320;
+const COMM_SYSTEM_CREATE: u32 = 0x0025_5860;
+const LOBBY_MAN_CREATE: u32 = 0x0025_b650;
+const BUDDY_MAN_CREATE: u32 = 0x0026_0f80;
+const VOIP_MAN_CREATE: u32 = 0x0026_6ca0;
+const STR_FE_OPTIONS: u32 = la(0x0046_0000, -0x2968);
+const STR_SELECT_MULTIPLAYER_POPUP: u32 = la(0x0046_0000, 0x80);
+const SELECT_MULTIPLAYER_VTABLE: u32 = la(0x0047_0000, -0x6ae8);
+/// `"2quick play"`, `"3multi play"`, `"4online"`: the widgets a ninth press hides.
+const STR_MAIN_MENU_HIDDEN: [u32; 3] = [
+    la(0x0046_0000, 0x60),
+    la(0x0046_0000, 0x40),
+    la(0x004a_0000, 0x17e8),
+];
+/// Widget slot that hides/shows with a flag (`+0x40`; the others use `+0x48`).
+const WIDGET_SET_ENABLED: u32 = 0x40;
+
+/// The state the engine's factory builds for the widget's action value (factory slot `slot`, the
+/// factory itself stays live in `a3`), switched to unless there is none. Returns the switch's
+/// `v0` (`0` without a state).
+fn main_menu_switch(c: &mut Cpu, this: u64, widget: u64, slot: u32) -> R<u64> {
+    let engine = rd(c, this, ENGINE);
+    let value = rd(c, widget, WIDGET_ACTION_VALUE);
+    let factory = rd(c, engine, 0);
+    let state = vcall(c, factory, 0x04, slot, &[this, value, factory])?;
+    if state == 0 {
+        return Ok(state);
+    }
+    let engine = rd(c, this, ENGINE);
+    call(c, SWITCH_STATE, &[addi(engine, 0x18), state])
+}
+
+/// `cFEStateMainMenu_OnWidgetAction` (0x194ea8): action 5 (accept) leaves the online mode, tells the
+/// `BELibrary` race interface the game mode of the widget's action value (9: 1, 0xb: 0, 0x16 and
+/// 0x31: 2; 0x31 also creates the four network managers; 5, 9, 0xb, 0x16 and 0x31 mark the state
+/// at `+0x48`), then either opens the multiplayer popup (value 0x16 with the mark clear) or
+/// switches to the state the factory's slot `0x20` builds; 6 switches to the state of slot `0x28`;
+/// 7 switches immediately to the options state; 8 counts a byte at `+0x54` and from 7 on hides the
+/// quick play, multi play and online widgets. `None` leaves `v0` as the caller had it (no widget);
+/// other actions answer 5 below 7 and 8 from 7.
+pub fn main_menu_on_widget_action(
+    c: &mut Cpu,
+    this: u64,
+    widget: u64,
+    action: u64,
+) -> R<Option<u64>> {
+    if widget == 0 {
+        return Ok(None);
+    }
+    match action {
+        6 => Ok(Some(main_menu_switch(c, this, widget, 0x28)?)),
+        5 => {
+            call(c, FE_SET_ONLINE_MODE, &[0])?;
+            let library = call(c, BE_GET_INSTANCE, &[])?;
+            let interface = call(c, BE_GET_INTERFACE, &[library, 0])?;
+            let index = addi(rd(c, widget, WIDGET_ACTION_VALUE), -5);
+            if index < 0x2d {
+                let mode = match index {
+                    4 => Some(1),
+                    6 => Some(0),
+                    17 | 44 => Some(2),
+                    _ => None,
+                };
+                if let Some(mode) = mode {
+                    call(c, BE_SET_GAME_MODE, &[interface, mode])?;
+                }
+                if index == 44 {
+                    call(c, COMM_SYSTEM_CREATE, &[])?;
+                    call(c, LOBBY_MAN_CREATE, &[])?;
+                    call(c, BUDDY_MAN_CREATE, &[])?;
+                    call(c, VOIP_MAN_CREATE, &[])?;
+                }
+                if matches!(index, 0 | 4 | 6 | 17 | 44) {
+                    wr(c, this, 0x48, 1);
+                }
+            }
+            vcall(c, interface, 0x0c, 0x08, &[])?;
+            let value = rd(c, widget, WIDGET_ACTION_VALUE);
+            if value != 0x16 || rd(c, this, 0x48) != 0 {
+                return Ok(Some(main_menu_switch(c, this, widget, 0x20)?));
+            }
+            let selected = c.lb(at(this, 0x14));
+            wr(c, this, 0x50, selected);
+            let popup = call(
+                c,
+                MEM_ALLOC_NAMED,
+                &[0x4c, STR_SELECT_MULTIPLAYER_POPUP as u64, 0, 0],
+            )?;
+            let engine = rd(c, this, ENGINE);
+            call(c, UISTATE_CTOR_2, &[popup, engine, this])?;
+            let selected = rd(c, this, 0x50);
+            let engine = rd(c, this, ENGINE);
+            wr(c, popup, VTABLE, SELECT_MULTIPLAYER_VTABLE as u64);
+            c.sb(at(popup, 0x15), sx(1u32 << ((selected as u32) & 31)));
+            c.sb(at(popup, 0x48), 0);
+            call(c, PUSH_POPUP, &[addi(engine, 0x18), popup])?;
+            wr(c, this, 0x4c, widget);
+            let mut result = 1;
+            for name in STR_MAIN_MENU_SHOWN {
+                let hash = hash_of(c, name)?;
+                let screen = rd(c, this, MAIN_MENU_SCREEN);
+                let found = call(c, FIND_OBJECT, &[screen, hash])?;
+                result = found;
+                if found != 0 {
+                    result = wcall(c, found, WIDGET_SET_VISIBLE, &[0, found])?;
+                }
+            }
+            Ok(Some(result))
+        }
+        7 => {
+            let popup = call(c, MEM_ALLOC_NAMED, &[0x54, STR_FE_OPTIONS as u64, 0x100, 0])?;
+            let engine = rd(c, this, ENGINE);
+            let state = call(c, FE_OPTIONS_CTOR, &[popup, engine, 1])?;
+            let flags = rd(c, state, 0x1c);
+            wr(c, state, 0x1c, (flags & 0xffff_ffff_ffff_c0ff) | 0x100);
+            let engine = rd(c, this, ENGINE);
+            Ok(Some(call(
+                c,
+                SWITCH_STATE_IMMEDIATE,
+                &[addi(engine, 0x18), state, 0, 0],
+            )?))
+        }
+        8 => {
+            let count = addi(c.lbu(at(this, 0x54)), 1);
+            c.sb(at(this, 0x54), count);
+            if ((count as u8) as i8) < 7 {
+                return Ok(Some(count));
+            }
+            let mut result = 1;
+            for name in STR_MAIN_MENU_HIDDEN {
+                let hash = hash_of(c, name)?;
+                let screen = rd(c, this, MAIN_MENU_SCREEN);
+                let found = call(c, FIND_OBJECT, &[screen, hash])?;
+                result = found;
+                if found != 0 {
+                    result = wcall(c, found, WIDGET_SET_ENABLED, &[0, found])?;
+                }
+            }
+            Ok(Some(result))
+        }
+        _ => Ok(Some(if action < 7 { 5 } else { 8 })),
+    }
+}
+option_adapter!(
+    main_menu_on_widget_action_a,
+    main_menu_on_widget_action,
+    this = 0,
+    widget = 1,
+    action = 2
+);
+
+// ---------------------------------------------------------------------------------------------
+// cFEStateBuyAttrib (festatebuyattrib.cpp).
+
+/// `cFEStateBuyAttrib` field offsets.
+mod ba {
+    /// The pad number byte.
+    pub const USER: u32 = 0x44;
+    pub const SCREEN: u32 = 0x48;
+    /// Seven attribute values, seven levels and seven purchased bonus points (words).
+    pub const VALUES: u32 = 0x4c;
+    pub const LEVELS: u32 = 0x68;
+    pub const BONUS: u32 = 0x84;
+    pub const TOTAL_COST: u32 = 0xa0;
+    pub const MONEY: u32 = 0xa4;
+    /// Nonzero while the buy popup is shown, and the widget behind it.
+    pub const PROMPT_OPEN: u32 = 0xa8;
+    pub const PROMPT_WIDGET: u32 = 0xac;
+}
+
+const STR_BUY_ATTRIB_SCREEN: u32 = la(0x0047_0000, -0x1008);
+const STR_BUY_PROMPT: u32 = la(0x0047_0000, -0xff8);
+const STR_BUY_PROMPT_TEXT: u32 = la(0x0047_0000, -0xfe0);
+const STR_ATTRIB_MENU: u32 = la(0x0047_0000, -0xfc0);
+const STR_BUY_YES: u32 = la(0x004a_0000, 0x2320);
+const STR_BUY_NO: u32 = la(0x004a_0000, 0x2328);
+const STR_ATTRIBUTE_COST: u32 = la(0x0047_0000, -0xf70);
+const STR_CURRENT_MONEY: u32 = la(0x0047_0000, -0xf60);
+const STR_HL_LEFT: u32 = la(0x004a_0000, 0x2330);
+const STR_HL_RIGHT: u32 = la(0x0047_0000, -0xf90);
+const STR_UITRICKBUY: u32 = la(0x0047_0000, -0xfb0);
+const STR_POPUP_GROUP: u32 = la(0x0047_0000, -0xfa0);
+const STR_TRANSITION_OUT: u32 = la(0x0047_0000, -0x1fb0);
+/// The attribute ids of the seven rows (`0x4780b0`).
+const ATTRIBUTE_IDS: u32 = la(0x0048_0000, -0x7f50);
+/// The `float` the bars scale an attribute value by (`gp - 0x554c`) and the bar height.
+const GP_BAR_SCALE: i32 = -0x554c;
+const BAR_HEIGHT: u32 = 0x4140_0000;
+/// Widget slots: the bar's vector setter and the buy popup's flag setter.
+const WIDGET_SET_BAR: u32 = 0xa8;
+const BE_ECON_FIRST: u32 = 0x0014_a080;
+const BE_ECON_TOTAL: u32 = 0x0015_0928;
+const BE_ECON_COST: u32 = 0x0015_0e50;
+const BE_ECON_BUY: u32 = 0x0015_0c20;
+const FORMAT_NUMBER: u32 = 0x0019_8af0;
+const BUY_POPUP_CTOR: u32 = 0x001c_aba8;
+const BUY_POPUP_SET_PARAMS: u32 = 0x001c_afc0;
+const BUY_ATTRIB_ON_ACTIVATE_BASE: u32 = 0x0018_6518;
+const BUY_ATTRIB_UPDATE_TOTAL_COST: u32 = 0x001f_5240;
+const BUY_ATTRIB_UPDATE_LEVEL_TEXT: u32 = 0x001f_4ea8;
+const BUY_ATTRIB_UPDATE_COST_TEXT: u32 = 0x001f_4fc0;
+const BUY_ATTRIB_UPDATE_BARS: u32 = 0x001f_50b0;
+const BUY_ATTRIB_UPDATE_MONEY: u32 = 0x001f_52a0;
+const BUY_ATTRIB_COMMIT_PURCHASE: u32 = 0x001f_5300;
+const SET_STRING_ID: u32 = 0x003a_1000;
+
+/// `cFEStateBuyAttrib_Init` (0x1f4830): creates and starts the `"33buyattribs"` screen (the engine
+/// word is read before the hash call), asks the economy interface for the player's money, clears
+/// the cost and the popup flag, refreshes every text and bar, and tells the audio system the
+/// front end is on screen 3. Returns the audio call's `v0`.
+pub fn buy_attrib_init(c: &mut Cpu, this: u64) -> R<u64> {
+    let engine = rd(c, this, ENGINE);
+    let name = hash_of(c, STR_BUY_ATTRIB_SCREEN)?;
+    let screen = call(c, CREATE_SCREEN, &[engine, this, name, 0])?;
+    wr(c, this, ba::SCREEN, screen);
+    if screen != 0 {
+        call(c, START_SCREEN, &[screen, 0, 0])?;
+    }
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let interface = call(c, BE_GET_INTERFACE, &[library, 0xb])?;
+    let first = call(c, BE_ECON_FIRST, &[0])?;
+    let money = call(c, BE_ECON_TOTAL, &[interface, 0, first])?;
+    wr(c, this, ba::PROMPT_OPEN, 0);
+    wr(c, this, ba::TOTAL_COST, 0);
+    wr(c, this, ba::MONEY, money);
+    call(c, BUY_ATTRIB_UPDATE_TOTAL_COST, &[this])?;
+    call(c, BUY_ATTRIB_UPDATE_LEVEL_TEXT, &[this])?;
+    call(c, BUY_ATTRIB_UPDATE_COST_TEXT, &[this])?;
+    call(c, BUY_ATTRIB_UPDATE_BARS, &[this])?;
+    call(c, BUY_ATTRIB_UPDATE_MONEY, &[this])?;
+    let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
+    call(c, AUDIO_SET_FE_MUSIC_SCREEN, &[audio, 3])
+}
+value_adapter!(buy_attrib_init_a, buy_attrib_init, this = 0);
+
+/// `cFEStateBuyAttrib_OnWidgetCreated` (0x1f4910): the prompt text widget gets its string id, the
+/// menu widget is remembered at `+0xac`, and the two answer widgets get their action value (0 for
+/// `"Buy_yes"`, 1 for `"Buy_no"`). Returns the last value the old body left in `v0`.
+pub fn buy_attrib_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u64> {
+    let name = rd(c, widget, WIDGET_NAME_HASH);
+    let hash = hash_of(c, STR_BUY_PROMPT)?;
+    if name == hash {
+        let text = hash_of(c, STR_BUY_PROMPT_TEXT)?;
+        return call(c, SET_STRING_ID, &[widget, text]);
+    }
+    let name = rd(c, widget, WIDGET_NAME_HASH);
+    let hash = hash_of(c, STR_ATTRIB_MENU)?;
+    if name == hash {
+        wr(c, this, ba::PROMPT_WIDGET, widget);
+        return Ok(hash);
+    }
+    let name = rd(c, widget, WIDGET_NAME_HASH);
+    let hash = hash_of(c, STR_BUY_YES)?;
+    if name == hash {
+        wr(c, widget, WIDGET_ACTION_VALUE, 0);
+        return Ok(hash);
+    }
+    let name = rd(c, widget, WIDGET_NAME_HASH);
+    let hash = hash_of(c, STR_BUY_NO)?;
+    if name != hash {
+        return Ok(hash);
+    }
+    wr(c, widget, WIDGET_ACTION_VALUE, 1);
+    Ok(1)
+}
+value_adapter!(
+    buy_attrib_on_widget_created_a,
+    buy_attrib_on_widget_created,
+    this = 0,
+    widget = 1
+);
+
+/// `cFEStateBuyAttrib_TransitionIn` (0x1f49d0): refreshes the bars when `active` is nonzero (the
+/// call gets every lane as it came in). Answers `0`.
+pub fn buy_attrib_transition_in(c: &mut Cpu, this: u64, active: u64, a2: u64, a3: u64) -> R<u64> {
+    if active != 0 {
+        call(c, BUY_ATTRIB_UPDATE_BARS, &[this, active, a2, a3])?;
+    }
+    Ok(0)
+}
+value_adapter!(
+    buy_attrib_transition_in_a,
+    buy_attrib_transition_in,
+    this = 0,
+    active = 1,
+    a2 = 2,
+    a3 = 3
+);
+
+/// `cFEStateBuyAttrib_OnActivate` (0x1f49f8): `cFEState_OnActivate` with every lane as it came in,
+/// then the popup widget (`+0xac`) is told (slot `0x38`, argument 1; the widget itself stays live
+/// in `a2`). Returns that call's `v0`.
+pub fn buy_attrib_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
+    call(c, BUY_ATTRIB_ON_ACTIVATE_BASE, &[this, a1, a2, a3])?;
+    let widget = rd(c, this, ba::PROMPT_WIDGET);
+    wcall(c, widget, WIDGET_SET_FLAG, &[1, widget])
+}
+value_adapter!(
+    buy_attrib_on_activate_a,
+    buy_attrib_on_activate,
+    this = 0,
+    a1 = 1,
+    a2 = 2,
+    a3 = 3
+);
+
+/// `cFEStateBuyAttrib_OnWidgetNotify` (0x1f4a38): `0x101` for notifications below 8 and from 10 on,
+/// `0x100` for 8 and 9 (unsigned whole-register compares).
+pub fn buy_attrib_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
+    if (8..10).contains(&notification) {
+        0x100
+    } else {
+        0x101
+    }
+}
+leaf_adapter!(
+    buy_attrib_on_widget_notify_a,
+    buy_attrib_on_widget_notify,
+    notification = 2
+);
+
+/// `cFEStateBuyAttrib_OnChildEvent` (0x1f4a60): event 0x16 from a child whose word at `+0x6c` is
+/// nonzero commits the purchase (every lane as it came in). Answers 0x16 for every other event,
+/// `0` for a child without the word, else the commit's `v0`.
+pub fn buy_attrib_on_child_event(
+    c: &mut Cpu,
+    this: u64,
+    child: u64,
+    event: u64,
+    a3: u64,
+) -> R<u64> {
+    if event != 0x16 {
+        return Ok(0x16);
+    }
+    let flag = rd(c, child, 0x6c);
+    if flag == 0 {
+        return Ok(flag);
+    }
+    call(c, BUY_ATTRIB_COMMIT_PURCHASE, &[this, child, event, a3])
+}
+value_adapter!(
+    buy_attrib_on_child_event_a,
+    buy_attrib_on_child_event,
+    this = 0,
+    child = 1,
+    event = 2,
+    a3 = 3
+);
+
+/// `cFEStateBuyAttrib_OnWidgetAction` (0x1f4a90): action 5 (accept) opens the buy popup when
+/// something is in the cart and affordable, else sounds the error cue (4); action 6 (back) closes
+/// the open popup or asks the engine's factory for the state the widget leads to, starts the
+/// `"TransitionOut"` thread and switches to it. `None` leaves `v0` as the caller had it (no
+/// widget); other actions answer 6.
+pub fn buy_attrib_on_widget_action(
+    c: &mut Cpu,
+    this: u64,
+    widget: u64,
+    action: u64,
+) -> R<Option<u64>> {
+    if widget == 0 {
+        return Ok(None);
+    }
+    if action == 5 {
+        let money = rd(c, this, ba::MONEY);
+        let cost = rd(c, this, ba::TOTAL_COST);
+        if (money as i64) >= (cost as i64) && (cost as i64) > 0 {
+            let popup = call(c, MEM_ALLOC_NAMED, &[0x70, STR_UITRICKBUY as u64, 0x100, 0])?;
+            let engine = rd(c, this, ENGINE);
+            let user = c.lb(at(this, ba::USER));
+            let popup = call(c, BUY_POPUP_CTOR, &[popup, engine, this, user])?;
+            let cost = rd(c, this, ba::TOTAL_COST);
+            let money = rd(c, this, ba::MONEY);
+            call(c, BUY_POPUP_SET_PARAMS, &[popup, 0, cost, money])?;
+            let engine = rd(c, this, ENGINE);
+            return Ok(Some(call(c, PUSH_POPUP, &[addi(engine, 0x18), popup])?));
+        }
+        let engine = rd(c, this, ENGINE);
+        return Ok(Some(feedback(c, engine, 4)?.unwrap_or(engine)));
+    }
+    if action != 6 {
+        return Ok(Some(6));
+    }
+    if rd(c, this, ba::PROMPT_OPEN) != 0 {
+        wr(c, this, ba::PROMPT_OPEN, 0);
+        call(c, UISTATE_HIDE_OBJECT, &[this, STR_POPUP_GROUP as u64])?;
+        let popup_widget = rd(c, this, ba::PROMPT_WIDGET);
+        return Ok(Some(wcall(
+            c,
+            popup_widget,
+            WIDGET_SET_FLAG,
+            &[1, popup_widget],
+        )?));
+    }
+    let engine = rd(c, this, ENGINE);
+    let value = rd(c, widget, WIDGET_ACTION_VALUE);
+    let factory = rd(c, engine, 0);
+    let state = vcall(c, factory, 0x04, 0x28, &[this, value, factory])?;
+    if state == 0 {
+        return Ok(Some(state));
+    }
+    let hash = hash_of(c, STR_TRANSITION_OUT)?;
+    let screen = rd(c, this, ba::SCREEN);
+    let thread = call(c, LOOKUP_VALUE, &[screen, hash])?;
+    if thread != 0xffff {
+        let screen = rd(c, this, ba::SCREEN);
+        call(c, START_SCREEN, &[screen, thread & 0xffff, 1])?;
+    }
+    let engine = rd(c, this, ENGINE);
+    Ok(Some(call(c, SWITCH_STATE, &[addi(engine, 0x18), state])?))
+}
+option_adapter!(
+    buy_attrib_on_widget_action_a,
+    buy_attrib_on_widget_action,
+    this = 0,
+    widget = 1,
+    action = 2
+);
+
+/// The cue block of `PostInput`: starts the named `"hl left"`/`"hl right"` highlight thread if the
+/// screen has it, then sounds the confirm cue (1).
+fn buy_attrib_highlight(c: &mut Cpu, this: u64, name: u32) -> R<()> {
+    let hash = hash_of(c, name)?;
+    let screen = rd(c, this, ba::SCREEN);
+    let thread = call(c, LOOKUP_VALUE, &[screen, hash])?;
+    if thread != 0xffff {
+        let screen = rd(c, this, ba::SCREEN);
+        call(c, START_SCREEN, &[screen, thread & 0xffff, 1])?;
+    }
+    let engine = rd(c, this, ENGINE);
+    feedback(c, engine, 1)?;
+    Ok(())
+}
+
+/// `cFEStateBuyAttrib_PostInput` (0x1f4c30): while no popup is open, the input object's slot
+/// `0x98` (left) removes one bonus point from the selected attribute row (refunding its cost) and
+/// slot `0xa0` (right) buys one more (when the level is below 11, the money covers it and the
+/// row's points still fall short of the next level); either sounds a cue (the highlight thread and
+/// 1, or the error cue 4) and the bars are refreshed after a change. Returns the bar refresh's
+/// `v0` after a change, else the word the old body left (the popup flag, or `this + 0x68`).
+pub fn buy_attrib_post_input(c: &mut Cpu, this: u64, input: u64, a2: u64, a3: u64) -> R<u64> {
+    call(c, UISTATE_POST_INPUT, &[this, input, a2, a3])?;
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let interface = call(c, BE_GET_INTERFACE, &[library, 0xb])?;
+    let name = hash_of(c, STR_ATTRIB_MENU)?;
+    let menu = buy_attrib_find(c, this, name)?;
+    let row = c.lbu(at(menu, 0x95)) as u32;
+    let popup_open = rd(c, this, ba::PROMPT_OPEN);
+    if popup_open != 0 {
+        return Ok(popup_open);
+    }
+    let offset = row << 2;
+    let bonus_at = at(this, ba::BONUS.wrapping_add(offset));
+    let level_at = at(this, ba::LEVELS.wrapping_add(offset));
+    let value_at = at(this, ba::VALUES.wrapping_add(offset));
+    let left = wcall(c, input, 0x98, &[])?;
+    if left != 0 {
+        let bonus = c.lw(bonus_at);
+        if (bonus as i64) <= 0 {
+            let engine = rd(c, this, ENGINE);
+            feedback(c, engine, 4)?;
+        } else {
+            c.sw(bonus_at, addi(bonus, -1));
+            let level = c.lw(level_at);
+            let cost = call(c, BE_ECON_COST, &[interface, addi(level, -1)])?;
+            let total = rd(c, this, ba::TOTAL_COST);
+            wr(c, this, ba::TOTAL_COST, sub32(total, cost));
+            call(c, BUY_ATTRIB_UPDATE_TOTAL_COST, &[this])?;
+            buy_attrib_highlight(c, this, STR_HL_LEFT)?;
+        }
+    } else {
+        let right = wcall(c, input, 0xa0, &[])?;
+        if right == 0 {
+            return Ok(addi(this, ba::LEVELS as i32));
+        }
+        let level = c.lw(level_at);
+        let cost = call(c, BE_ECON_COST, &[interface, addi(level, -1)])?;
+        let level = c.lw(level_at);
+        let total = rd(c, this, ba::TOTAL_COST);
+        let needed = add32(cost, total);
+        if (level as i64) >= 11 {
+            let engine = rd(c, this, ENGINE);
+            feedback(c, engine, 4)?;
+        } else {
+            let money = rd(c, this, ba::MONEY);
+            if (money as i64) < (needed as i64) {
+                let engine = rd(c, this, ENGINE);
+                feedback(c, engine, 4)?;
+            } else {
+                let next = addi(level, 1);
+                let bonus = c.lw(bonus_at);
+                let value = c.lw(value_at);
+                let limit = add32(sx((next as u32) << 2), next);
+                let points = add32(value, bonus);
+                if (points as i64) < (limit as i64) {
+                    c.sw(bonus_at, addi(bonus, 1));
+                    let level = c.lw(level_at);
+                    let cost = call(c, BE_ECON_COST, &[interface, addi(level, -1)])?;
+                    let total = rd(c, this, ba::TOTAL_COST);
+                    wr(c, this, ba::TOTAL_COST, add32(total, cost));
+                    call(c, BUY_ATTRIB_UPDATE_TOTAL_COST, &[this])?;
+                    buy_attrib_highlight(c, this, STR_HL_RIGHT)?;
+                }
+            }
+        }
+    }
+    call(c, BUY_ATTRIB_UPDATE_BARS, &[this])
+}
+value_adapter!(
+    buy_attrib_post_input_a,
+    buy_attrib_post_input,
+    this = 0,
+    input = 1,
+    a2 = 2,
+    a3 = 3
+);
+
+/// The text widget named `name` on the state's screen, if it has one.
+fn buy_attrib_find(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
+    let screen = rd(c, this, ba::SCREEN);
+    call(c, FIND_OBJECT, &[screen, name])
+}
+
+/// Sets the text of the widget named by the string at `name` to the formatted number stored at
+/// `this + field` (the shared body of `UpdateTotalCost` and `UpdateMoney`). Returns the last
+/// call's `v0` (`0` when the widget is missing).
+fn buy_attrib_update_number(c: &mut Cpu, this: u64, name: u32, field: u32) -> R<u64> {
+    let hash = hash_of(c, name)?;
+    let widget = buy_attrib_find(c, this, hash)?;
+    if widget == 0 {
+        return Ok(widget);
+    }
+    let amount = rd(c, this, field);
+    let text = call(c, FORMAT_NUMBER, &[amount])?;
+    call(c, SET_STRING, &[widget, text])
+}
+
+/// `cFEStateBuyAttrib_UpdateTotalCost` (0x1f5240): the `"AttributeCost"` text shows the cart cost.
+pub fn buy_attrib_update_total_cost(c: &mut Cpu, this: u64) -> R<u64> {
+    buy_attrib_update_number(c, this, STR_ATTRIBUTE_COST, ba::TOTAL_COST)
+}
+value_adapter!(
+    buy_attrib_update_total_cost_a,
+    buy_attrib_update_total_cost,
+    this = 0
+);
+
+/// `cFEStateBuyAttrib_UpdateMoney` (0x1f52a0): the `"CurrentMoney"` text shows the player's money.
+pub fn buy_attrib_update_money(c: &mut Cpu, this: u64) -> R<u64> {
+    buy_attrib_update_number(c, this, STR_CURRENT_MONEY, ba::MONEY)
+}
+value_adapter!(buy_attrib_update_money_a, buy_attrib_update_money, this = 0);
+
+/// Lends `text` (NUL-terminated) below `sp` for one `SetString(widget, text)` call.
+fn set_string_text(c: &mut Cpu, widget: u64, text: &str) -> R<u64> {
+    with_stack(c, 0x40, |c, buffer| {
+        for (i, byte) in text.bytes().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), byte as u64);
+        }
+        c.sb(buffer.wrapping_add(text.len() as u32), 0);
+        call(c, SET_STRING, &[widget, sx(buffer)])
+    })
+}
+
+/// `cFEStateBuyAttrib_UpdateLevelText` (0x1f4ea8): for each of the seven rows the level is the
+/// attribute value divided by 5 (raising the row's stored level when it is higher), and the
+/// `"lvl<row>"` widget shows `level.remainder*2`. The old body built both strings on its stack
+/// with `sprintf`; here they are formatted natively (`"lvl<row>"` is only hashed). Always
+/// answers `0`.
+pub fn buy_attrib_update_level_text(c: &mut Cpu, this: u64) -> R<u64> {
+    for row in 0..7u32 {
+        let value = rd(c, this, ba::VALUES + 4 * row);
+        let level = sx(((value as u32 as i32) / 5) as u32);
+        let times_five = add32(sx((level as u32) << 2), level);
+        let stored = rd(c, this, ba::LEVELS + 4 * row);
+        if (stored as i64) < (level as i64) {
+            wr(c, this, ba::LEVELS + 4 * row, level);
+        }
+        let remainder = sub32(value, times_five);
+        let hash = hash_name(&format!("lvl{row}"));
+        let widget = buy_attrib_find(c, this, hash)?;
+        if widget != 0 {
+            let text = format!(
+                "{}.{}",
+                level as u32 as i32,
+                ((remainder as u32) << 1) as i32
+            );
+            set_string_text(c, widget, &text)?;
+        }
+    }
+    Ok(0)
+}
+value_adapter!(
+    buy_attrib_update_level_text_a,
+    buy_attrib_update_level_text,
+    this = 0
+);
+
+/// `cFEStateBuyAttrib_UpdateCostText` (0x1f4fc0): for each of the seven rows the `"cost<row>"`
+/// widget shows the cost of the row's current level (the economy interface's attribute cost of
+/// level - 1, formatted), hidden from level 11 on. Always answers `0`.
+pub fn buy_attrib_update_cost_text(c: &mut Cpu, this: u64) -> R<u64> {
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let interface = call(c, BE_GET_INTERFACE, &[library, 0xb])?;
+    for row in 0..7u32 {
+        let hash = hash_name(&format!("cost{row}"));
+        let widget = buy_attrib_find(c, this, hash)?;
+        if widget == 0 {
+            continue;
+        }
+        let level = rd(c, this, ba::LEVELS + 4 * row);
+        let cost = call(c, BE_ECON_COST, &[interface, addi(level, -1)])?;
+        let text = call(c, FORMAT_NUMBER, &[cost])?;
+        call(c, SET_STRING, &[widget, text])?;
+        let level = rd(c, this, ba::LEVELS + 4 * row);
+        if (level as i64) >= 11 {
+            wcall(c, widget, WIDGET_SET_VISIBLE, &[0])?;
+        }
+    }
+    Ok(0)
+}
+value_adapter!(
+    buy_attrib_update_cost_text_a,
+    buy_attrib_update_cost_text,
+    this = 0
+);
+
+/// Sets one bar widget: the vector `(x, 12.0, 0.0)` is lent below `sp` for the setter call (slot
+/// `0xa8`), then the widget is shown.
+fn buy_attrib_set_bar(c: &mut Cpu, widget: u64, x: FpuF32) -> R<()> {
+    with_stack(c, 0x10, |c, vector| {
+        c.sw(vector, x.0 as u64);
+        c.sw(vector.wrapping_add(4), BAR_HEIGHT as u64);
+        c.sw(vector.wrapping_add(8), 0);
+        wcall(c, widget, WIDGET_SET_BAR, &[sx(vector)])?;
+        Ok(())
+    })?;
+    wcall(c, widget, WIDGET_SET_VISIBLE, &[1])?;
+    Ok(())
+}
+
+/// `cFEStateBuyAttrib_UpdateBars` (0x1f50b0): for each of the seven rows the `"Vector<row>"` bar
+/// is as long as the attribute value times the bar scale, and the `"under<row>"` bar as long as
+/// the value plus the purchased points (floats exactly as the FPU rounds them). Always answers
+/// `0`.
+pub fn buy_attrib_update_bars(c: &mut Cpu, this: u64) -> R<u64> {
+    let scale = FpuF32(gp_word(c, GP_BAR_SCALE) as u32);
+    for row in 0..7u32 {
+        let hash = hash_name(&format!("Vector{row}"));
+        let widget = buy_attrib_find(c, this, hash)?;
+        if widget != 0 {
+            let value = rd(c, this, ba::VALUES + 4 * row) as u32 as i32;
+            buy_attrib_set_bar(c, widget, FpuF32::from_i32(value) * scale)?;
+        }
+        let hash = hash_name(&format!("under{row}"));
+        let widget = buy_attrib_find(c, this, hash)?;
+        if widget != 0 {
+            let value = rd(c, this, ba::VALUES + 4 * row) as u32;
+            let bonus = rd(c, this, ba::BONUS + 4 * row) as u32;
+            let points = bonus.wrapping_add(value) as i32;
+            buy_attrib_set_bar(c, widget, FpuF32::from_i32(points) * scale)?;
+        }
+    }
+    Ok(0)
+}
+value_adapter!(buy_attrib_update_bars_a, buy_attrib_update_bars, this = 0);
+
+/// `cFEStateBuyAttrib_CommitPurchase` (0x1f5300): spends the cart (money -= cost, cost = 0), closes
+/// the popup, tells the economy interface to buy every bonus point of every row, folds the bonus
+/// points into the attribute values and refreshes every text and bar. Returns the money text's
+/// `v0`.
+pub fn buy_attrib_commit_purchase(c: &mut Cpu, this: u64) -> R<u64> {
+    let values = addi(this, ba::VALUES as i32);
+    let bonus = addi(this, ba::BONUS as i32);
+    let money = rd(c, this, ba::MONEY);
+    let cost = rd(c, this, ba::TOTAL_COST);
+    wr(c, this, ba::TOTAL_COST, 0);
+    wr(c, this, ba::MONEY, sub32(money, cost));
+    call(c, BUY_ATTRIB_UPDATE_TOTAL_COST, &[this])?;
+    wr(c, this, ba::PROMPT_OPEN, 0);
+    call(c, UISTATE_HIDE_OBJECT, &[this, STR_POPUP_GROUP as u64])?;
+    let popup_widget = rd(c, this, ba::PROMPT_WIDGET);
+    wcall(c, popup_widget, WIDGET_SET_FLAG, &[1, popup_widget])?;
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let interface = call(c, BE_GET_INTERFACE, &[library, 0xb])?;
+    for row in 0..7u32 {
+        let offset = 4 * row;
+        let points = c.lw(at(bonus, offset));
+        if (points as i64) <= 0 {
+            continue;
+        }
+        let mut done = 0u64;
+        loop {
+            done = addi(done, 1);
+            let first = call(c, BE_ECON_FIRST, &[0])?;
+            let attribute = c.lw(ATTRIBUTE_IDS.wrapping_add(offset));
+            call(c, BE_ECON_BUY, &[interface, 0, first, attribute])?;
+            let points = c.lw(at(bonus, offset));
+            if (done as i64) >= (points as i64) {
+                break;
+            }
+        }
+    }
+    vcall(c, interface, 0x0c, 0x08, &[])?;
+    for row in 0..7u32 {
+        let offset = 4 * row;
+        let value = c.lw(at(values, offset));
+        let points = c.lw(at(bonus, offset));
+        c.sw(at(values, offset), add32(value, points));
+        c.sw(at(bonus, offset), 0);
+    }
+    call(c, BUY_ATTRIB_UPDATE_LEVEL_TEXT, &[this])?;
+    call(c, BUY_ATTRIB_UPDATE_COST_TEXT, &[this])?;
+    call(c, BUY_ATTRIB_UPDATE_BARS, &[this])?;
+    call(c, BUY_ATTRIB_UPDATE_MONEY, &[this])
+}
+value_adapter!(
+    buy_attrib_commit_purchase_a,
+    buy_attrib_commit_purchase,
+    this = 0
+);
+
+// ---------------------------------------------------------------------------------------------
+// OVScreenYNDialog (ovtemplatedialog.cpp) and OVScreenTrophy (ovstatetrophy.cpp).
+
+/// The overlay screens' own screen (`+0x40`) and the yes/no dialog's mode word (`+0x9c`).
+const OV_SCREEN: u32 = 0x40;
+const YN_MODE: u32 = 0x9c;
+const STR_YN_SCREEN: u32 = la(0x0047_0000, 0x1af8);
+const STR_YES: u32 = la(0x004a_0000, 0x23e0);
+const STR_NO: u32 = la(0x004a_0000, 0x23e8);
+const STR_TITLE_QUIT: u32 = la(0x0047_0000, 0x1b08);
+const STR_TITLE_QUIT_CHALLENGE: u32 = la(0x0047_0000, 0x1b30);
+const STR_YN_WIDGET: u32 = la(0x0047_0000, -0x17e8);
+const STR_TROPHY_SCREEN: u32 = la(0x0047_0000, 0x1cd8);
+/// The title text ids by mode 0..6 (restart event, quit game, restart challenge, quit challenge,
+/// quit event question, give up, save before quit) and the one of every other mode.
+const STR_YN_TITLES: [u32; 7] = [
+    la(0x0047_0000, -0xa48),
+    la(0x0047_0000, 0x1b18),
+    la(0x0047_0000, -0x9e8),
+    la(0x0047_0000, -0x9d0),
+    la(0x0047_0000, 0x1b48),
+    la(0x0047_0000, -0x9f8),
+    la(0x0047_0000, -0x10f8),
+];
+const STR_YN_TITLE_OTHER: u32 = la(0x0047_0000, -0x9b8);
+const OV_STATE_OVERLAY_INIT: u32 = 0x0020_a380;
+const SET_SELECTION: u32 = 0x0039_b960;
+
+/// The widget named `name` on the overlay's screen (the screen word is read after the hash call).
+fn overlay_find(c: &mut Cpu, this: u64, name: u32) -> R<u64> {
+    let hash = hash_of(c, name)?;
+    let screen = rd(c, this, OV_SCREEN);
+    call(c, FIND_OBJECT, &[screen, hash])
+}
+
+/// `OVScreenYNDialog_Init` (0x20d338): creates and starts the `"87yndialog"` screen (the engine word
+/// is read before the hash call), runs `cOVStateOverlay_Init`, tags the `"yes"` widget 0 and the
+/// `"no"` widget 1, and sets the title text by mode (modes 1 and 6 also hide the
+/// `"title_quitchallenge"` widget). Returns the last call's `v0`.
+pub fn yn_dialog_init(c: &mut Cpu, this: u64) -> R<u64> {
+    let engine = rd(c, this, ENGINE);
+    let name = hash_of(c, STR_YN_SCREEN)?;
+    let screen = call(c, CREATE_SCREEN, &[engine, this, name, 0])?;
+    wr(c, this, OV_SCREEN, screen);
+    if screen != 0 {
+        call(c, START_SCREEN, &[screen, 0, 0])?;
+    }
+    call(c, OV_STATE_OVERLAY_INIT, &[this])?;
+    let yes = overlay_find(c, this, STR_YES)?;
+    wr(c, yes, WIDGET_ACTION_VALUE, 0);
+    let no = overlay_find(c, this, STR_NO)?;
+    wr(c, no, WIDGET_ACTION_VALUE, 1);
+    let title = overlay_find(c, this, STR_TITLE_QUIT)?;
+    let mode = rd(c, this, YN_MODE);
+    let text = if mode < 7 {
+        STR_YN_TITLES[mode as usize]
+    } else {
+        STR_YN_TITLE_OTHER
+    };
+    let name = hash_of(c, text)?;
+    let mut result = call(c, SET_STRING_ID, &[title, name])?;
+    if mode == 1 || mode == 6 {
+        let challenge = overlay_find(c, this, STR_TITLE_QUIT_CHALLENGE)?;
+        result = wcall(c, challenge, WIDGET_SET_VISIBLE, &[0])?;
+    }
+    Ok(result)
+}
+value_adapter!(yn_dialog_init_a, yn_dialog_init, this = 0);
+
+/// `OVScreenYNDialog_OnWidgetCreated` (0x20d4f0): the `"Menu0000"` widget starts selected unless the
+/// dialog is the save-before-quit one (mode 6). Returns the call's `v0` (the hash for any other
+/// widget).
+pub fn yn_dialog_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u64> {
+    let name = rd(c, widget, WIDGET_NAME_HASH);
+    let hash = hash_of(c, STR_YN_WIDGET)?;
+    if name != hash {
+        return Ok(hash);
+    }
+    let mode = rd(c, this, YN_MODE);
+    call(c, SET_SELECTION, &[widget, (mode != 6) as u64])
+}
+value_adapter!(
+    yn_dialog_on_widget_created_a,
+    yn_dialog_on_widget_created,
+    this = 0,
+    widget = 1
+);
+
+/// `OVScreenYNDialog_OnWidgetNotify` (0x20d568): `0x100` for notifications 8 and 9, `0x101` for
+/// everything else (unsigned whole-register compares).
+pub fn yn_dialog_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
+    if (8..10).contains(&notification) {
+        0x100
+    } else {
+        0x101
+    }
+}
+leaf_adapter!(
+    yn_dialog_on_widget_notify_a,
+    yn_dialog_on_widget_notify,
+    notification = 2
+);
+
+/// `OVScreenTrophy_Init` (0x20e938): creates and starts the `"34trophy"` screen (the engine word is
+/// read before the hash call). Returns the start call's `v0` (`0` without a screen).
+pub fn trophy_init(c: &mut Cpu, this: u64) -> R<u64> {
+    let engine = rd(c, this, ENGINE);
+    let name = hash_of(c, STR_TROPHY_SCREEN)?;
+    let screen = call(c, CREATE_SCREEN, &[engine, this, name, 0])?;
+    wr(c, this, OV_SCREEN, screen);
+    if screen == 0 {
+        return Ok(screen);
+    }
+    call(c, START_SCREEN, &[screen, 0, 0])
+}
+value_adapter!(trophy_init_a, trophy_init, this = 0);
+
+/// `OVScreenTrophy_OnWidgetAction` (0x20e9a0): action 5 scales the pressed widget by `(1, 1, 0, 0)`
+/// (the vector is lent below `sp` for the widget's slot `0x58` call) and switches to the state the
+/// factory's slot `0x20` builds when the widget's action value is 1 (else to none); action 6
+/// switches to the state the factory's slot `0x28` builds for the widget's action value. `None`
+/// leaves `v0` as the caller had it (no widget); other actions answer 6.
+pub fn trophy_on_widget_action(c: &mut Cpu, this: u64, widget: u64, action: u64) -> R<Option<u64>> {
+    if widget == 0 {
+        return Ok(None);
+    }
+    if action == 5 {
+        with_stack(c, 0x10, |c, vector| {
+            c.sw(vector, 0x3f80_0000);
+            c.sw(vector.wrapping_add(4), 0x3f80_0000);
+            c.sw(vector.wrapping_add(8), 0);
+            c.sw(vector.wrapping_add(12), 0);
+            wcall(c, widget, 0x58, &[sx(vector)])?;
+            Ok(())
+        })?;
+        let mut state = 0;
+        if rd(c, widget, WIDGET_ACTION_VALUE) == 1 {
+            let engine = rd(c, this, ENGINE);
+            let factory = rd(c, engine, 0);
+            state = vcall(c, factory, 0x04, 0x20, &[this, 1, factory])?;
+        }
+        let engine = rd(c, this, ENGINE);
+        return Ok(Some(call(c, SWITCH_STATE, &[addi(engine, 0x18), state])?));
+    }
+    if action != 6 {
+        return Ok(Some(6));
+    }
+    let engine = rd(c, this, ENGINE);
+    let value = rd(c, widget, WIDGET_ACTION_VALUE);
+    let factory = rd(c, engine, 0);
+    let state = vcall(c, factory, 0x04, 0x28, &[this, value, factory])?;
+    if state == 0 {
+        return Ok(Some(state));
+    }
+    let engine = rd(c, this, ENGINE);
+    Ok(Some(call(c, SWITCH_STATE, &[addi(engine, 0x18), state])?))
+}
+option_adapter!(
+    trophy_on_widget_action_a,
+    trophy_on_widget_action,
+    this = 0,
+    widget = 1,
+    action = 2
+);
+
+// ---------------------------------------------------------------------------------------------
+// cSplashManager (seg_1F1548): the splash particle manager. Drops (0x3c bytes each) and crystals
+// (0x4c bytes each) live in the manager object at their original offsets.
+
+/// `cSplashManager` field offsets.
+mod sp {
+    pub const VTABLE: u32 = 0x0c;
+    pub const OWNER: u32 = 0x10;
+    pub const DROP_COUNT: u32 = 0x14;
+    pub const CRYSTAL_COUNT: u32 = 0x18;
+    /// 29 drops of 0x3c bytes and 29 crystals of 0x4c bytes.
+    pub const DROPS: u32 = 0x1c;
+    pub const DROP_BYTES: u32 = 0x3c;
+    pub const CRYSTALS: u32 = 0x724;
+    pub const CRYSTAL_BYTES: u32 = 0x4c;
+    pub const SLOTS: u32 = 0x1d;
+    pub const STATE_100C: u32 = 0x100c;
+    /// The camera-relative reference vector (x, y, z, w) the splash points are compared against.
+    pub const REFERENCE: u32 = 0x1010;
+    pub const STATE_1014: u32 = 0x1014;
+    pub const STATE_1018: u32 = 0x1018;
+    pub const ONE: u32 = 0x101c;
+    pub const STATE_1020: u32 = 0x1020;
+    pub const EMIT_REMAINDER: u32 = 0x1024;
+    pub const SNOW_AMOUNT: u32 = 0x1028;
+}
+
+const SPLASH_VTABLE: u32 = la(0x0049_0000, -0x7dd0);
+const SPLASH_BASE_CTOR: u32 = 0x0035_4648;
+const SPLASH_BASE_DTOR: u32 = 0x0035_46c8;
+const SPLASH_INIT_FIELD0: u32 = 0x002f_2588;
+const SPLASH_INIT_FIELD4: u32 = 0x002f_2d60;
+const SPLASH_INIT_DROP: u32 = 0x002f_2598;
+const SPLASH_RESET: u32 = 0x002f_39c8;
+const SPLASH_GET_VIEW: u32 = 0x0023_06a8;
+const SPLASH_ADD_FROM_POINT: u32 = 0x002f_4260;
+/// The engine's game-module word (`gp - 0x848`) and the `+0x84` chain to the view manager.
+const GP_APP: i32 = -0x848;
+const APP_MODULE: u32 = 0x84;
+const MODULE_VIEWS: u32 = 0x84;
+const VIEWS_COUNT: u32 = 0x10;
+
+/// `mult` with the product's low word in the destination: `a * k` as a signed 32-bit product.
+fn mul32(a: u64, k: u32) -> u64 {
+    sx((a as u32 as i32).wrapping_mul(k as i32) as u32)
+}
+
+/// Eight bytes at `address` as `ldl`/`ldr` (an unaligned doubleword) read them.
+fn load64(c: &mut Cpu, address: u32) -> u64 {
+    let mut value = 0u64;
+    for i in 0..8 {
+        value |= c.lbu(address.wrapping_add(i)) << (8 * i);
+    }
+    value
+}
+
+/// Eight bytes at `address` as `sdl`/`sdr` (an unaligned doubleword) write them.
+fn store64(c: &mut Cpu, address: u32, value: u64) {
+    for i in 0..8 {
+        c.sb(address.wrapping_add(i), value >> (8 * i));
+    }
+}
+
+/// A float word at `address`.
+fn rd_f(c: &mut Cpu, address: u32) -> FpuF32 {
+    FpuF32(c.lw(address) as u32)
+}
+
+/// Store a float at `address`.
+fn wr_f(c: &mut Cpu, address: u32, value: FpuF32) {
+    c.sw(address, value.0 as u64);
+}
+
+/// A float word of the game's global area (`gp + offset`).
+fn gp_f(c: &mut Cpu, offset: i32) -> FpuF32 {
+    let address = gp_at(c, offset);
+    rd_f(c, address)
+}
+
+/// A leaf that leaves `v0` alone (`jr ra` only).
+macro_rules! void_adapter {
+    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            $(let $arg = abi::arg64(c, $index);)*
+            $native(c $(, $arg)*);
+            abi::ret(c);
+        }
+    };
+}
+
+/// `cSplashManager_InitField0` (0x2f2588): clears the drop's first word. Returns `this`.
+pub fn splash_init_field0(c: &mut Cpu, this: u64) -> u64 {
+    c.sw(at(this, 0), 0);
+    this
+}
+leaf_adapter!(splash_init_field0_a, splash_init_field0, this = 0);
+
+/// `cSplashManager_InitField4` (0x2f2d60): clears the crystal's second word. Returns `this`.
+pub fn splash_init_field4(c: &mut Cpu, this: u64) -> u64 {
+    c.sw(at(this, 4), 0);
+    this
+}
+leaf_adapter!(splash_init_field4_a, splash_init_field4, this = 0);
+
+/// `cSplashManager_Reset` (0x2f39c8): clears the emit remainder, the snow state and both counts.
+pub fn splash_reset(c: &mut Cpu, this: u64) {
+    c.sw(at(this, sp::SNOW_AMOUNT), 0);
+    c.sw(at(this, sp::STATE_100C), 0);
+    c.sw(at(this, sp::EMIT_REMAINDER), 0);
+    c.sw(at(this, sp::DROP_COUNT), 0);
+    c.sw(at(this, sp::CRYSTAL_COUNT), 0);
+}
+void_adapter!(splash_reset_a, splash_reset, this = 0);
+
+/// `cSplashManager_ctor` (0x2f3550): the base constructor with the caller's lanes, then the owner
+/// (`a2`), the zeroed counts, the vtable, every drop and crystal slot cleared, the state words
+/// cleared with `1.0` at `+0x101c`, and a reset. Returns `this`.
+pub fn splash_ctor(c: &mut Cpu, this: u64, a1: u64, owner: u64, a3: u64) -> R<u64> {
+    call(c, SPLASH_BASE_CTOR, &[this, a1, owner, a3])?;
+    wr(c, this, sp::OWNER, owner);
+    wr(c, this, sp::DROP_COUNT, 0);
+    wr(c, this, sp::VTABLE, SPLASH_VTABLE as u64);
+    wr(c, this, sp::CRYSTAL_COUNT, 0);
+    // Both loops count a register from 0x1d down to -1 (decrement, call, test): 0x1e rounds.
+    let mut drop = addi(this, sp::DROPS as i32);
+    for _ in 0..=sp::SLOTS {
+        call(c, SPLASH_INIT_FIELD0, &[drop])?;
+        drop = addi(drop, sp::DROP_BYTES as i32);
+    }
+    let mut crystal = addi(this, sp::CRYSTALS as i32);
+    for _ in 0..=sp::SLOTS {
+        call(c, SPLASH_INIT_FIELD4, &[crystal])?;
+        crystal = addi(crystal, sp::CRYSTAL_BYTES as i32);
+    }
+    wr(c, this, sp::STATE_100C, 0);
+    wr(c, this, sp::REFERENCE, 0);
+    wr(c, this, sp::STATE_1014, 0);
+    wr(c, this, sp::STATE_1018, 0);
+    wr(c, this, sp::STATE_1020, 0);
+    wr(c, this, sp::EMIT_REMAINDER, 0);
+    wr(c, this, sp::ONE, 0x3f80_0000);
+    call(c, SPLASH_RESET, &[this])?;
+    Ok(this)
+}
+value_adapter!(
+    splash_ctor_a,
+    splash_ctor,
+    this = 0,
+    a1 = 1,
+    owner = 2,
+    a3 = 3
+);
+
+/// `cSplashManager_dtor` (0x2f3618): the vtable word, then the base destructor with the caller's
+/// own lanes. Returns the destructor's `v0`.
+pub fn splash_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<u64> {
+    wr(c, this, sp::VTABLE, SPLASH_VTABLE as u64);
+    call(c, SPLASH_BASE_DTOR, &[this, flags, a2, a3])
+}
+value_adapter!(
+    splash_dtor_a,
+    splash_dtor,
+    this = 0,
+    flags = 1,
+    a2 = 2,
+    a3 = 3
+);
+
+/// `cSplashManager_AddDrop` (0x2f37a8): while fewer than the global limit (`gp + 0x1164`) of drops
+/// are live, the position (eight bytes at `position`, lent to the call on the stack) initialises
+/// the next drop slot (`a2` goes through) and the count grows. Returns the new count (`0` at the
+/// limit).
+pub fn splash_add_drop(c: &mut Cpu, this: u64, position: u64, a2: u64) -> R<u64> {
+    let limit = gp_word(c, 0x1164);
+    let count = rd(c, this, sp::DROP_COUNT);
+    if (count as i64) >= (limit as i64) {
+        return Ok(0);
+    }
+    let slot = addi(mul32(count, sp::DROP_BYTES), sp::DROPS as i32);
+    let drop = sx((this as u32).wrapping_add(slot as u32));
+    with_stack(c, 0x10, |c, buffer| {
+        let word = load64(c, at(position, 0));
+        store64(c, buffer, word);
+        call(c, SPLASH_INIT_DROP, &[drop, sx(buffer), a2])
+    })?;
+    let count = addi(rd(c, this, sp::DROP_COUNT), 1);
+    wr(c, this, sp::DROP_COUNT, count);
+    Ok(count)
+}
+value_adapter!(
+    splash_add_drop_a,
+    splash_add_drop,
+    this = 0,
+    position = 1,
+    a2 = 2
+);
+
+/// `cSplashManager_SetSnowAmount` (0x2f4330): stores the amount; above the threshold
+/// (`gp + 0x1190`) it also raises the emit remainder by `amount * (reference + 10) * (gp + 0x1194
+/// * gp - 0x38f4)` (floats exactly as the FPU rounds them).
+pub fn splash_set_snow_amount(c: &mut Cpu, this: u64, amount: FpuF32) {
+    wr_f(c, at(this, sp::SNOW_AMOUNT), amount);
+    let threshold = gp_f(c, 0x1190);
+    if !abi::c_lt_s(c, threshold, amount) {
+        return;
+    }
+    let scale = gp_f(c, 0x1194);
+    let sum = rd_f(c, at(this, sp::STATE_1020)) + FpuF32(0x4120_0000);
+    let gain = gp_f(c, -0x38f4);
+    let remainder = rd_f(c, at(this, sp::EMIT_REMAINDER));
+    let rate = scale * gain;
+    let delta = (amount * sum) * rate;
+    wr_f(c, at(this, sp::EMIT_REMAINDER), remainder + delta);
+}
+pub fn splash_set_snow_amount_a(c: &mut Cpu) {
+    let this = abi::arg64(c, 0);
+    let amount = abi::farg(c, 0);
+    splash_set_snow_amount(c, this, amount);
+    abi::ret(c);
+}
+
+/// The word chain `gp - 0x848` -> `+0x84` -> `+0x84`: the number of views the game module holds.
+fn view_count(c: &mut Cpu, app: u64) -> (u64, u64) {
+    let module = rd(c, app, APP_MODULE);
+    let views = rd(c, module, MODULE_VIEWS);
+    (module, rd(c, views, VIEWS_COUNT))
+}
+
+/// `cSplashManager_ResetForCamera` (0x2f41a8): for every view whose owner word (`+4` of its entry)
+/// is `this`, resets the view's splash manager through its slot `0x70` (the view is looked up
+/// twice, as the old body did). Always answers `0` (or the module word when there are no views).
+pub fn splash_reset_for_camera(c: &mut Cpu, this: u64) -> R<u64> {
+    let app = gp_word(c, GP_APP);
+    let (module, count) = view_count(c, app);
+    if count == 0 {
+        return Ok(module);
+    }
+    let mut app = gp_word(c, GP_APP);
+    let mut index = 0u64;
+    loop {
+        let manager = rd(c, app, APP_MODULE);
+        let table = rd(c, manager, MODULE_VIEWS);
+        let entry = sx((table as u32).wrapping_add((index as u32) << 2));
+        let owner = rd(c, entry, 4);
+        app = gp_word(c, GP_APP);
+        if this == owner {
+            let view = call(c, SPLASH_GET_VIEW, &[manager, index])?;
+            app = gp_word(c, GP_APP);
+            if view != 0 {
+                let manager = rd(c, app, APP_MODULE);
+                let view = call(c, SPLASH_GET_VIEW, &[manager, index])?;
+                vcall(c, view, 0x0c, 0x70, &[])?;
+            }
+            app = gp_word(c, GP_APP);
+        }
+        index = addi(index, 1);
+        let (_, count) = view_count(c, app);
+        app = gp_word(c, GP_APP);
+        if (index as i64) >= (count as i64) {
+            return Ok(0);
+        }
+    }
+}
+value_adapter!(splash_reset_for_camera_a, splash_reset_for_camera, this = 0);
+
+/// `cSplashManager_AddSplashAllViews` (0x2f4118): adds the splash of `amount` at the point to every
+/// view's splash manager (`AddSplashFromPoint(view, point)` with `amount` in `f12`). Returns the
+/// game-module word the old body left in `v0`.
+pub fn splash_add_all_views(c: &mut Cpu, point: u64, amount: FpuF32) -> R<u64> {
+    let app = gp_word(c, GP_APP);
+    let (module, count) = view_count(c, app);
+    if count == 0 {
+        return Ok(module);
+    }
+    let mut app = gp_word(c, GP_APP);
+    let mut index = 0u64;
+    loop {
+        let manager = rd(c, app, APP_MODULE);
+        let current = index;
+        index = addi(index, 1);
+        let view = call(c, SPLASH_GET_VIEW, &[manager, current])?;
+        c.f[12] = amount.0;
+        call(c, SPLASH_ADD_FROM_POINT, &[view, point])?;
+        let app_now = gp_word(c, GP_APP);
+        let (_, count) = view_count(c, app_now);
+        app = gp_word(c, GP_APP);
+        if (index as i64) >= (count as i64) {
+            return Ok(app);
+        }
+    }
+}
+pub fn splash_add_all_views_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let point = abi::arg64(c, 0);
+    let amount = abi::farg(c, 0);
+    if let Ok(value) = splash_add_all_views(c, point, amount) {
+        c.g[V0][0] = value;
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Splash drops and crystals: initialisation, spawning and rendering.
+
+/// The engine's inline random generator: the seed word at `gp + 0xa0c` becomes
+/// `(seed * 0x18fcd + 0xe9507c) & 0x7fffff | 0x3f800000` (the bits of a float in `[1, 2)`), which
+/// is stored back and returned.
+fn rng_next(c: &mut Cpu) -> u32 {
+    let address = gp_at(c, 0xa0c);
+    let seed = c.lw(address) as u32;
+    let next = (seed.wrapping_mul(0x18fcd).wrapping_add(0x00e9_507c) & 0x007f_ffff) | 0x3f80_0000;
+    c.sw(address, next as u64);
+    next
+}
+
+/// `c.le.s a, b`: the compare result, also latched in the FCC bit as the old body leaves it.
+fn c_le_s(c: &mut Cpu, a: FpuF32, b: FpuF32) -> bool {
+    let le = a.le(b);
+    abi::set_fcc(c, le);
+    le
+}
+
+/// The float a generator word stands for: `bits - 1.0`, in `[0, 1)`.
+fn rng_float(word: u32) -> FpuF32 {
+    FpuF32(word) - FpuF32::ONE
+}
+
+/// `1.0f` and `360.0f`.
+const ONE: FpuF32 = FpuF32(0x3f80_0000);
+const DEGREES: FpuF32 = FpuF32(0x43b4_0000);
+/// Two static quadwords the particle colours blend between (`0x5046e0` and `0x5046f0` for drops,
+/// `0x504700` and `0x504710` for crystals) and the eight bytes both copy into `+0x14`/`+0x18`.
+const DROP_COLOUR_FROM: u32 = 0x0050_46e0;
+const DROP_COLOUR_TO: u32 = 0x0050_46f0;
+const CRYSTAL_COLOUR_FROM: u32 = 0x0050_4700;
+const CRYSTAL_COLOUR_TO: u32 = 0x0050_4710;
+const PARTICLE_STATIC: u32 = 0x004a_5960;
+const SPLASH_INIT_CRYSTAL: u32 = 0x002f_2d70;
+const SPLASH_SPAWN_CRYSTALS: u32 = 0x002f_3640;
+const SPLASH_ADD_DROP: u32 = 0x002f_37a8;
+const SPLASH_RAND_INT: u32 = 0x0031_77f0;
+
+/// The blend of the quadword at `from` into the quadword at `to`: `from * (1 - t) + to * t` per
+/// lane (the old body multiplied each lane by `1 - t` or `t` and added).
+fn blend(c: &mut Cpu, from: u32, to: u32, t: FpuF32) -> [FpuF32; 4] {
+    let inverse = ONE - t;
+    let mut out = [FpuF32::ZERO; 4];
+    for (lane, slot) in out.iter_mut().enumerate() {
+        let a = rd_f(c, from.wrapping_add(4 * lane as u32));
+        let b = rd_f(c, to.wrapping_add(4 * lane as u32));
+        *slot = a * inverse + b * t;
+    }
+    out
+}
+
+/// `cSplashManager_InitDrop` (0x2f2598): sets up one drop at `drop` from a position (eight bytes at
+/// `position`) and a range (two floats at `range`): six steps of the random generator pick the
+/// first velocity word (clamped to the range's second word), the second, the lifetime, the
+/// turn angle (times 360), the spin and the colour blend of the two static colours. A leaf; `v0` is
+/// the fifth generator word (the last word the old body leaves there).
+pub fn splash_init_drop(c: &mut Cpu, drop: u64, position: u64, range: u64) -> u64 {
+    let c1 = gp_f(c, 0x11ac);
+    let in0 = rd_f(c, at(range, 0));
+    let in1 = rd_f(c, at(range, 4));
+    let negative_c1 = -c1;
+    let span = c1 - negative_c1;
+    let r1 = rng_float(rng_next(c));
+    let c2 = gp_f(c, 0x11a4);
+    let r2 = rng_float(rng_next(c));
+    let first = c2 + (in0 - c2) * r1;
+    let second = negative_c1 + span * r2;
+    let sum = first + second;
+    let velocity = if c_le_s(c, c2, sum) { sum.min(in1) } else { c2 };
+    c.sw(at(drop, 0x1c), 0);
+    let c3 = gp_f(c, 0x119c);
+    let c4 = gp_f(c, 0x11a0);
+    let r3 = rng_float(rng_next(c));
+    c.sw(at(drop, 0), 1);
+    c.sw(at(drop, 0x20), (c3 + (c4 - c3) * r3).0 as u64);
+    c.sw(at(drop, 0x0c), first.0 as u64);
+    c.sw(at(drop, 0x10), velocity.0 as u64);
+    let word = load64(c, at(position, 0));
+    store64(c, at(drop, 4), word);
+    let word = load64(c, PARTICLE_STATIC);
+    store64(c, at(drop, 0x14), word);
+    let r4 = rng_float(rng_next(c));
+    let s5 = rng_next(c);
+    let r5 = rng_float(s5);
+    c.sw(at(drop, 0x34), (r4 * DEGREES).0 as u64);
+    let e = gp_f(c, 0x11dc);
+    let negative_e = -e;
+    let span = e - negative_e;
+    let r6 = rng_float(rng_next(c));
+    c.sw(at(drop, 0x38), (negative_e + span * r5).0 as u64);
+    let colour = blend(c, DROP_COLOUR_FROM, DROP_COLOUR_TO, r6);
+    for (lane, value) in colour.iter().enumerate() {
+        c.sw(at(drop, 0x24 + 4 * lane as u32), value.0 as u64);
+    }
+    s5 as u64
+}
+leaf_adapter!(
+    splash_init_drop_a,
+    splash_init_drop,
+    drop = 0,
+    position = 1,
+    range = 2
+);
+
+/// `cSplashManager_InitCrystal` (0x2f2d70): sets up one crystal at `crystal` from a position (eight
+/// bytes at `position`) and an iteration count (`index`: the velocity is scaled by `gp - 0x3910`
+/// that many times): six steps of the random generator pick the velocity, its clamped partner, the
+/// angle, the colour blend of the two static colours, the turn (times 360) and the spin. A leaf;
+/// `v0` is the sixth generator word.
+pub fn splash_init_crystal(c: &mut Cpu, crystal: u64, position: u64, index: u64) -> u64 {
+    let c1 = gp_f(c, 0x11f8);
+    let c2 = gp_f(c, 0x11f0);
+    let negative_c1 = -c1;
+    let r1 = rng_float(rng_next(c));
+    let c3 = gp_f(c, 0x11f4);
+    let span = c1 - negative_c1;
+    let range = c3 - c2;
+    let r2 = rng_float(rng_next(c));
+    let mut first = c2 + range * r1;
+    let sum = first + (negative_c1 + span * r2);
+    let mut velocity = if c_le_s(c, c2, sum) { sum.min(c3) } else { c2 };
+    if (index as i64) > 0 {
+        let factor = gp_f(c, -0x3910);
+        let mut count = index;
+        loop {
+            first = first * factor;
+            count = addi(count, -1);
+            velocity = velocity * factor;
+            if count == 0 {
+                break;
+            }
+        }
+    }
+    c.sw(at(crystal, 0x20), 0);
+    let d1 = gp_f(c, 0x11e8);
+    let d2 = gp_f(c, 0x11ec);
+    let r3 = rng_float(rng_next(c));
+    c.sw(at(crystal, 4), 1);
+    c.sw(at(crystal, 0x24), (d1 + (d2 - d1) * r3).0 as u64);
+    c.sw(at(crystal, 0x10), first.0 as u64);
+    c.sw(at(crystal, 0x14), velocity.0 as u64);
+    let word = load64(c, at(position, 0));
+    store64(c, at(crystal, 8), word);
+    let word = load64(c, PARTICLE_STATIC);
+    store64(c, at(crystal, 0x18), word);
+    let r4 = rng_float(rng_next(c));
+    let colour = blend(c, CRYSTAL_COLOUR_FROM, CRYSTAL_COLOUR_TO, r4);
+    for (lane, value) in colour.iter().enumerate() {
+        c.sw(at(crystal, 0x28 + 4 * lane as u32), value.0 as u64);
+    }
+    let r5 = rng_float(rng_next(c));
+    c.sw(at(crystal, 0x38), (r5 * DEGREES).0 as u64);
+    let e = gp_f(c, 0x1228);
+    let negative_e = -e;
+    let s6 = rng_next(c);
+    let r6 = rng_float(s6);
+    let span = e - negative_e;
+    c.sw(at(crystal, 0), 0);
+    c.sw(at(crystal, 0x40), 0);
+    c.sw(at(crystal, 0x44), 0);
+    c.sw(at(crystal, 0x48), 0);
+    c.sw(at(crystal, 0x3c), (negative_e + span * r6).0 as u64);
+    s6 as u64
+}
+leaf_adapter!(
+    splash_init_crystal_a,
+    splash_init_crystal,
+    crystal = 0,
+    position = 1,
+    index = 2
+);
+
+/// `cSplashManager_SpawnCrystals` (0x2f3640): `count` times, while fewer than the global limit
+/// (`gp + 0x1168`) of crystals are live, initialises the next crystal at the position (two floats
+/// at `position`) plus a random offset in `[-c1, c1] x [-c2, c2]` (the position is lent to
+/// `InitCrystal` on the stack; the loop index goes through as its iteration count). `None` leaves
+/// `v0` as the caller had it (nothing to spawn); else answers `0`.
+pub fn splash_spawn_crystals(c: &mut Cpu, this: u64, position: u64, count: u64) -> R<Option<u64>> {
+    if (count as i64) <= 0 {
+        return Ok(None);
+    }
+    let mut index = 0u64;
+    loop {
+        let live = rd(c, this, sp::CRYSTAL_COUNT);
+        let limit = gp_word(c, 0x1168);
+        if (live as i64) < (limit as i64) {
+            let slot = addi(mul32(live, sp::CRYSTAL_BYTES), sp::CRYSTALS as i32);
+            let crystal = sx((this as u32).wrapping_add(slot as u32));
+            let x = rd_f(c, at(position, 0));
+            let y = rd_f(c, at(position, 4));
+            let c1 = gp_f(c, 0x11e0);
+            let c2 = gp_f(c, 0x11e4);
+            let negative_c1 = -c1;
+            let negative_c2 = -c2;
+            let span_x = c1 - negative_c1;
+            let span_y = c2 - negative_c2;
+            let r1 = rng_float(rng_next(c));
+            let r2 = rng_float(rng_next(c));
+            let x = x + (negative_c1 + span_x * r1);
+            let y = y + (negative_c2 + span_y * r2);
+            with_stack(c, 0x10, |c, buffer| {
+                c.sw(buffer, x.0 as u64);
+                c.sw(buffer.wrapping_add(4), y.0 as u64);
+                call(c, SPLASH_INIT_CRYSTAL, &[crystal, sx(buffer), index])
+            })?;
+            let live = addi(rd(c, this, sp::CRYSTAL_COUNT), 1);
+            wr(c, this, sp::CRYSTAL_COUNT, live);
+        }
+        index = addi(index, 1);
+        if (index as i64) >= (count as i64) {
+            return Ok(Some(0));
+        }
+    }
+}
+option_adapter!(
+    splash_spawn_crystals_a,
+    splash_spawn_crystals,
+    this = 0,
+    position = 1,
+    count = 2
+);
+
+/// `cSplashManager_EmitPending` (0x2f3810): the emit remainder's whole part is the number of
+/// particles to emit (its fraction stays); for each, the generator picks a screen position
+/// (`x * 640`, `y * 480`) and a third number: below the crystal chance (`gp + 0x116c`) a random
+/// number of crystals (`gp + 0x1174` plus `rand() % (gp + 0x1178 - gp + 0x1174)`, at least 1, at
+/// most what is left) is spawned there, else one drop with the velocity range `(gp + 0x11a8,
+/// gp + 0x11a8)`. `None` leaves `v0` as the caller had it (nothing pending); else the seed word.
+pub fn splash_emit_pending(c: &mut Cpu, this: u64) -> R<Option<u64>> {
+    let remainder = rd_f(c, at(this, sp::EMIT_REMAINDER));
+    let mut pending = sx(remainder.to_i32() as u32);
+    let whole = FpuF32::from_i32(pending as u32 as i32);
+    wr_f(c, at(this, sp::EMIT_REMAINDER), remainder - whole);
+    if (pending as i64) <= 0 {
+        return Ok(None);
+    }
+    loop {
+        let chance = gp_f(c, 0x116c);
+        let x = rng_float(rng_next(c)) * FpuF32(0x4420_0000);
+        let y = rng_float(rng_next(c)) * FpuF32(0x43f0_0000);
+        let r3 = rng_float(rng_next(c));
+        if abi::c_lt_s(c, r3, chance) {
+            let seed = call(c, SPLASH_RAND_INT, &[])?;
+            let minimum = gp_word(c, 0x1174);
+            let maximum = gp_word(c, 0x1178);
+            let range = sub32(maximum, minimum);
+            let (_, rest) = abi::divu(c, seed as u32, range as u32);
+            let mut number = add32(minimum, sx(rest));
+            if !((0i64) < (number as i64)) {
+                number = 1;
+            }
+            pending = sub32(pending, number);
+            with_stack(c, 0x10, |c, buffer| {
+                c.sw(buffer, x.0 as u64);
+                c.sw(buffer.wrapping_add(4), y.0 as u64);
+                call(c, SPLASH_SPAWN_CRYSTALS, &[this, sx(buffer), number])
+            })?;
+        } else {
+            let speed = gp_f(c, 0x11a8);
+            pending = addi(pending, -1);
+            with_stack(c, 0x20, |c, buffer| {
+                c.sw(buffer, x.0 as u64);
+                c.sw(buffer.wrapping_add(4), y.0 as u64);
+                let range = buffer.wrapping_add(0x10);
+                c.sw(range, speed.0 as u64);
+                c.sw(range.wrapping_add(4), speed.0 as u64);
+                call(c, SPLASH_ADD_DROP, &[this, sx(buffer), sx(range)])
+            })?;
+        }
+        let seed = gp_word(c, 0xa0c);
+        if (pending as i64) <= 0 {
+            return Ok(Some(seed));
+        }
+    }
+}
+option_adapter!(splash_emit_pending_a, splash_emit_pending, this = 0);
+
+// ---------------------------------------------------------------------------------------------
+// Splash rendering and the point splash.
+
+/// The renderer's object (`gp + 0x2a90`, vtable at `+0x10d8`, draw slot `0x278`) and the render
+/// state object (`gp - 0x854`) whose `+0xe84` record gets the particle texture halfword.
+const GP_RENDERER: i32 = 0x2a90;
+const GP_RENDER_STATE: i32 = -0x854;
+const RENDERER_VTABLE: u32 = 0x10d8;
+const RENDERER_DRAW_SLOT: u32 = 0x278;
+const RENDER_STATE_RECORD: u32 = 0xe84;
+
+/// The static data block a render function hands the draw call (`gp + base`): a first-use flag at
+/// `+8` (the two words at `+0` are cleared when it is raised), a second one at `+0x18` (the two
+/// words at `+0x10` become `1.0` when it is raised).
+fn render_statics(c: &mut Cpu, base: i32) {
+    let first = gp_at(c, base + 8);
+    if c.lw(first) == 0 {
+        gp_set(c, base, 0);
+        c.sw(first, 1);
+        gp_set(c, base + 4, 0);
+    }
+    let second = gp_at(c, base + 0x18);
+    if c.lw(second) == 0 {
+        c.sw(second, 1);
+        gp_set(c, base + 0x14, ONE.0 as u64);
+        gp_set(c, base + 0x10, ONE.0 as u64);
+    }
+}
+
+/// The common tail of both render functions: the render state's record gets the low halfword of
+/// the word at `+state_word`, then the renderer's draw slot is called with the particle
+/// (`particle + data_at`), the static block, the colour vector and the position block (lent on
+/// the stack for the call), `f12` as the size. Returns the call's `v0`.
+fn render_draw(
+    c: &mut Cpu,
+    particle: u64,
+    base: i32,
+    data_at: u32,
+    state_word: u32,
+    colour: [u32; 4],
+    x: FpuF32,
+    y: FpuF32,
+    size: FpuF32,
+) -> R<u64> {
+    let state = gp_word(c, GP_RENDER_STATE);
+    let record = rd(c, state, RENDER_STATE_RECORD);
+    let halfword = rd(c, state, state_word);
+    c.sh(at(record, 0x10), halfword);
+    let renderer = gp_word(c, GP_RENDERER);
+    let statics = sx(gp_at(c, base));
+    let statics_one = sx(gp_at(c, base + 0x10));
+    let receiver_table = rd(c, renderer, RENDERER_VTABLE);
+    let delta = c.lh(at(receiver_table, RENDERER_DRAW_SLOT));
+    let target = rd(c, receiver_table, RENDERER_DRAW_SLOT + 4) as u32;
+    let receiver = sx((renderer as u32).wrapping_add(delta as u32));
+    with_stack(c, 0x30, |c, buffer| {
+        for (lane, value) in colour.iter().enumerate() {
+            c.sw(buffer.wrapping_add(4 * lane as u32), *value as u64);
+        }
+        let block = buffer.wrapping_add(0x10);
+        c.sw(block, x.0 as u64);
+        c.sw(block.wrapping_add(4), y.0 as u64);
+        c.sw(block.wrapping_add(8), 0);
+        c.sw(block.wrapping_add(12), ONE.0 as u64);
+        c.sw(block.wrapping_add(0x10), x.0 as u64);
+        c.sw(block.wrapping_add(0x14), y.0 as u64);
+        c.f[12] = size.0;
+        call(
+            c,
+            target,
+            &[
+                receiver,
+                sx(block),
+                addi(particle, data_at as i32),
+                statics,
+                statics_one,
+                sx(buffer),
+                1,
+            ],
+        )
+    })
+}
+
+/// `cSplashManager_RenderDrop` (0x2f2c30): draws one drop at its position plus the camera offset
+/// (two floats at `camera`): the colour's first lane fades with `1 - (age / life)^2`, the size is
+/// `(drop[0x34] + age / life * drop[0x38]) * (gp - 0x3914)`. Returns the draw call's `v0`.
+pub fn splash_render_drop(c: &mut Cpu, drop: u64, camera: u64) -> R<u64> {
+    render_statics(c, 0x2400);
+    let life = rd_f(c, at(drop, 0x20));
+    let age = rd_f(c, at(drop, 0x1c));
+    let phase = age.div(life);
+    let mut colour = [0u32; 4];
+    for (lane, word) in colour.iter_mut().enumerate() {
+        *word = c.lw(at(drop, 0x24 + 4 * lane as u32)) as u32;
+    }
+    let red = FpuF32(colour[0]);
+    let growth = rd_f(c, at(drop, 0x38));
+    let base_size = rd_f(c, at(drop, 0x34));
+    let scale = gp_f(c, -0x3914);
+    let fade = ONE - phase * phase;
+    colour[0] = (red * fade).0;
+    let size = (base_size + phase * growth) * scale;
+    let camera_y = rd_f(c, at(camera, 4));
+    let drop_x = rd_f(c, at(drop, 4));
+    let camera_x = rd_f(c, at(camera, 0));
+    let drop_y = rd_f(c, at(drop, 8));
+    let x = drop_x + camera_x;
+    let y = drop_y + camera_y;
+    render_draw(c, drop, 0x2400, 0xc, 0x1058, colour, x, y, size)
+}
+value_adapter!(
+    splash_render_drop_a,
+    splash_render_drop,
+    drop = 0,
+    camera = 1
+);
+
+/// `cSplashManager_RenderCrystal` (0x2f3418): draws one crystal like a drop (its fields sit four
+/// bytes later): the colour fades with `1 - (age / life)^2`, the size is `(crystal[0x38] + age /
+/// life * crystal[0x3c]) * (gp - 0x3908)`. Returns the draw call's `v0`.
+pub fn splash_render_crystal(c: &mut Cpu, crystal: u64, camera: u64) -> R<u64> {
+    render_statics(c, 0x2420);
+    let age = rd_f(c, at(crystal, 0x20));
+    let life = rd_f(c, at(crystal, 0x24));
+    let phase = age.div(life);
+    let mut colour = [0u32; 4];
+    for (lane, word) in colour.iter_mut().enumerate() {
+        *word = c.lw(at(crystal, 0x28 + 4 * lane as u32)) as u32;
+    }
+    let red = FpuF32(colour[0]);
+    let scale = gp_f(c, -0x3908);
+    let fade = ONE - phase * phase;
+    colour[0] = (red * fade).0;
+    let life = rd_f(c, at(crystal, 0x24));
+    let age = rd_f(c, at(crystal, 0x20));
+    let growth = rd_f(c, at(crystal, 0x3c));
+    let phase = age.div(life);
+    let camera_y = rd_f(c, at(camera, 4));
+    let crystal_x = rd_f(c, at(crystal, 8));
+    let camera_x = rd_f(c, at(camera, 0));
+    let crystal_y = rd_f(c, at(crystal, 0xc));
+    let base_size = rd_f(c, at(crystal, 0x38));
+    let x = crystal_x + camera_x;
+    let y = crystal_y + camera_y;
+    let size = (base_size + phase * growth) * scale;
+    render_draw(c, crystal, 0x2420, 0x10, 0x105c, colour, x, y, size)
+}
+value_adapter!(
+    splash_render_crystal_a,
+    splash_render_crystal,
+    crystal = 0,
+    camera = 1
+);
+
+/// `cSplashManager_AddSplashFromPoint` (0x2f4260): the VU0 distance from the manager's reference
+/// vector to the point (a four-lane difference, its squares summed, `SQRT`) over the radius
+/// (`gp + 0x1180`); inside it (`1 - d > 0`) and with the snow amount above its threshold
+/// (`gp + 0x1188`) the emit remainder grows by `(1 - d) * clamp01((amount * (gp - 0x38f8) -
+/// gp + 0x1184) / (120 - gp + 0x1184)) * (gp + 0x118c)`. Leaves the VU0 registers the old body
+/// used (`vf3`..`vf6`, `ACC`, `Q`) as it left them and `v0` as the quadword of the difference
+/// (returned whole).
+pub fn splash_add_from_point(c: &mut Cpu, this: u64, point: u64, amount: FpuF32) -> u128 {
+    let reference = Vec4::from_bits(c.bus.read128(at(this, sp::REFERENCE)));
+    let target = Vec4::from_bits(c.bus.read128(at(point, 0)));
+    let difference = Vec4 {
+        x: reference.x - target.x,
+        y: reference.y - target.y,
+        z: reference.z - target.z,
+        w: reference.w - target.w,
+    };
+    let radius = gp_f(c, 0x1180);
+    let squares = Vec4 {
+        x: difference.x * difference.x,
+        y: difference.y * difference.y,
+        z: difference.z * difference.z,
+        w: difference.w * difference.w,
+    };
+    let partial = squares.x + squares.y;
+    let partial = VuF32::madd(partial, VuF32::ONE, squares.z);
+    let sum = VuF32::madd(partial, VuF32::ONE, squares.w);
+    let length = VuF32::sqrt(sum);
+    vu0_scratch::set_vf(c, 3, 0b1111, difference);
+    vu0_scratch::set_vf(c, 4, 0b1111, Vec4 { x: sum, ..squares });
+    vu0_scratch::set_vf(c, 5, 0b1111, difference);
+    vu0_scratch::set_vf(
+        c,
+        6,
+        0b1000,
+        Vec4 {
+            x: VuF32::ONE,
+            ..Vec4::default()
+        },
+    );
+    vu0_scratch::set_acc(
+        c,
+        0b1000,
+        Vec4 {
+            x: partial,
+            ..Vec4::default()
+        },
+    );
+    vu0_scratch::set_q(c, length);
+    let result = difference.to_bits();
+    let distance = FpuF32(length.0).div(radius);
+    let inside = ONE - distance;
+    let threshold = gp_f(c, 0x1188);
+    if !abi::c_lt_s(c, FpuF32::ZERO, inside) {
+        return result;
+    }
+    let snow = rd_f(c, at(this, sp::SNOW_AMOUNT));
+    if !abi::c_lt_s(c, threshold, snow) {
+        return result;
+    }
+    let low = gp_f(c, 0x1184);
+    let rate = gp_f(c, -0x38f8);
+    let high = FpuF32(0x42f0_0000);
+    let scaled = amount * rate;
+    let denominator = high - low;
+    let numerator = scaled - low;
+    let ratio = numerator.div(denominator);
+    let mut clamped = FpuF32::ZERO;
+    if c_le_s(c, FpuF32::ZERO, ratio) {
+        clamped = ratio.min(ONE);
+    }
+    let gain = gp_f(c, 0x118c);
+    let remainder = rd_f(c, at(this, sp::EMIT_REMAINDER));
+    wr_f(
+        c,
+        at(this, sp::EMIT_REMAINDER),
+        remainder + (inside * clamped) * gain,
+    );
+    result
+}
+pub fn splash_add_from_point_a(c: &mut Cpu) {
+    let this = abi::arg64(c, 0);
+    let point = abi::arg64(c, 1);
+    let amount = abi::farg(c, 0);
+    let result = splash_add_from_point(c, this, point, amount);
+    abi::set_gpr128(c, V0, result);
+    abi::ret(c);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Splash particle updates (leaves: floats, the generator and the particle's own words).
+
+/// `c.eq.s a, b`: the compare result, also latched in the FCC bit as the old body leaves it.
+fn c_eq_s(c: &mut Cpu, a: FpuF32, b: FpuF32) -> bool {
+    let equal = a.eq_s(b);
+    abi::set_fcc(c, equal);
+    equal
+}
+
+/// `cSplashManager_UpdateCrystal` (0x2f3030): one step of a crystal. Its timer (`+0x40`) runs down
+/// by `gp - 0x390c` and its age (`+0x20`) up; an expired timer is refilled from three generator
+/// steps (the timer and the drift at `+0x44`/`+0x48`). The velocity (`+0x18`, `+0x1c`) takes the
+/// drift, then a push away from the reference point (`gp + 0x24c8`) scaled by the clamped factor
+/// `(amount - gp + 0x1198) / (120 - gp + 0x1198)` and a random gain, the spin words (`+0x10`,
+/// `+0x14`) take random increments, the speed is limited to `gp + 0x1224`, the position follows
+/// the velocity, and the crystal deactivates (`+4 = 0`) when it is too old or fully off the
+/// 640 x 480 screen. Returns what the old body leaves in `v0`: the last generator word, or the
+/// address of the velocity when the speed was limited.
+pub fn splash_update_crystal(c: &mut Cpu, crystal: u64, amount: FpuF32) -> u64 {
+    let zero = FpuF32::ZERO;
+    let rate = gp_f(c, -0x390c);
+    let timer = rd_f(c, at(crystal, 0x40)) - rate;
+    let age = rd_f(c, at(crystal, 0x20)) + rate;
+    let expired = abi::c_lt_s(c, timer, zero);
+    wr_f(c, at(crystal, 0x40), timer);
+    wr_f(c, at(crystal, 0x20), age);
+    if expired {
+        let low = gp_f(c, 0x120c);
+        let high = gp_f(c, 0x1210);
+        let r1 = rng_float(rng_next(c));
+        let span = high - low;
+        let r2 = rng_float(rng_next(c));
+        let new_timer = low + span * r1;
+        wr_f(c, at(crystal, 0x40), new_timer);
+        let low = gp_f(c, 0x11fc);
+        let high = gp_f(c, 0x1200);
+        wr_f(c, at(crystal, 0x44), low + (high - low) * r2);
+        let low = gp_f(c, 0x1204);
+        let high = gp_f(c, 0x1208);
+        let r3 = rng_float(rng_next(c));
+        wr_f(c, at(crystal, 0x48), low + (high - low) * r3);
+    }
+    let velocity_x = rd_f(c, at(crystal, 0x18)) + rd_f(c, at(crystal, 0x44));
+    let velocity_y = rd_f(c, at(crystal, 0x1c)) + rd_f(c, at(crystal, 0x48));
+    let x = rd_f(c, at(crystal, 8));
+    let y = rd_f(c, at(crystal, 0xc));
+    wr_f(c, at(crystal, 0x18), velocity_x);
+    wr_f(c, at(crystal, 0x1c), velocity_y);
+    let reference_x = gp_f(c, 0x24c8);
+    let reference_y = gp_f(c, 0x24cc);
+    let away_x = x - reference_x;
+    let away_y = y - reference_y;
+    let length = (away_x * away_x + away_y * away_y).sqrt();
+    let (direction_x, direction_y) = if c_eq_s(c, length, zero) {
+        (away_x, away_y)
+    } else {
+        let inverse = ONE.div(length);
+        (away_x * inverse, away_y * inverse)
+    };
+    let floor = gp_f(c, 0x1198);
+    let ratio = (amount - floor).div(FpuF32(0x42f0_0000) - floor);
+    let factor = if c_le_s(c, zero, ratio) {
+        ratio.min(ONE)
+    } else {
+        zero
+    };
+    let push_x = direction_x * factor;
+    let push_y = direction_y * factor;
+    let r4 = rng_float(rng_next(c));
+    let low = gp_f(c, 0x121c);
+    let high = gp_f(c, 0x1220);
+    let gain = low + (high - low) * r4;
+    let velocity_y = velocity_y + push_y * gain;
+    let velocity_x = velocity_x + push_x * gain;
+    wr_f(c, at(crystal, 0x1c), velocity_y);
+    wr_f(c, at(crystal, 0x18), velocity_x);
+    let speed = (velocity_x * velocity_x + velocity_y * velocity_y).sqrt();
+    let r5 = rng_float(rng_next(c));
+    let low = gp_f(c, 0x1214);
+    let high = gp_f(c, 0x1218);
+    let spin_x = rd_f(c, at(crystal, 0x10)) + (low + (high - low) * r5);
+    wr_f(c, at(crystal, 0x10), spin_x);
+    let seed = rng_next(c);
+    let r6 = rng_float(seed);
+    let low = gp_f(c, 0x1214);
+    let high = gp_f(c, 0x1218);
+    let spin_y = rd_f(c, at(crystal, 0x14)) + (low + (high - low) * r6);
+    wr_f(c, at(crystal, 0x14), spin_y);
+    let limit = gp_f(c, 0x1224);
+    let mut result = seed as u64;
+    if abi::c_lt_s(c, limit, speed) {
+        let (limited_x, limited_y) = if c_eq_s(c, speed, zero) {
+            (velocity_x, rd_f(c, at(crystal, 0x1c)))
+        } else {
+            let inverse = ONE.div(speed);
+            (velocity_x * inverse, velocity_y * inverse)
+        };
+        wr_f(c, at(crystal, 0x18), limited_x * limit);
+        wr_f(c, at(crystal, 0x1c), limited_y * limit);
+        result = addi(crystal, 0x18);
+    }
+    let x = rd_f(c, at(crystal, 8)) + rd_f(c, at(crystal, 0x18));
+    let y_old = rd_f(c, at(crystal, 0xc));
+    let y_step = rd_f(c, at(crystal, 0x1c));
+    let age = rd_f(c, at(crystal, 0x20));
+    let life = rd_f(c, at(crystal, 0x24));
+    let y = y_old + y_step;
+    wr_f(c, at(crystal, 8), x);
+    let old = c_le_s(c, life, age);
+    wr_f(c, at(crystal, 0xc), y);
+    let mut gone = old;
+    if !gone {
+        let radius_x = rd_f(c, at(crystal, 0x10));
+        gone = c_le_s(c, x + radius_x, zero);
+        if !gone {
+            gone = c_le_s(c, FpuF32(0x4420_0000), x - radius_x);
+        }
+        if !gone {
+            let radius_y = rd_f(c, at(crystal, 0x14));
+            gone = c_le_s(c, y + radius_y, zero);
+            if !gone {
+                gone = c_le_s(c, FpuF32(0x43f0_0000), y - radius_y);
+            }
+        }
+    }
+    if gone {
+        c.sw(at(crystal, 4), 0);
+    }
+    result
+}
+pub fn splash_update_crystal_a(c: &mut Cpu) {
+    let crystal = abi::arg64(c, 0);
+    let amount = abi::farg(c, 0);
+    let result = splash_update_crystal(c, crystal, amount);
+    c.g[V0][0] = result;
+    abi::ret(c);
+}
+
+/// `cSplashManager_UpdateDrop` (0x2f2810): one step of a drop. The age (`+0x1c`) grows by
+/// `gp - 0x3918`, the velocity (`+0x14`, `+0x18`) takes a random jitter, a push away from the
+/// reference point (`gp + 0x24c8`) scaled by the clamped factor `(amount - gp + 0x1198) / (120 -
+/// gp + 0x1198)` and a random gain, the size words (`+0xc`, `+0x10`) take random increments, the
+/// speed is limited to `gp + 0x11d0`, the position (`+4`, `+8`) follows the velocity scaled by
+/// two random factors, and the drop deactivates (`+0 = 0`) when it is too old or fully off the
+/// 640 x 480 screen. Returns what the old body leaves in `v0`: the sixth generator word.
+pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
+    let zero = FpuF32::ZERO;
+    let age = rd_f(c, at(drop, 0x1c)) + gp_f(c, -0x3918);
+    let r1 = rng_float(rng_next(c));
+    wr_f(c, at(drop, 0x1c), age);
+    let low = gp_f(c, 0x11b0);
+    let high = gp_f(c, 0x11b4);
+    let x = rd_f(c, at(drop, 4));
+    let y = rd_f(c, at(drop, 8));
+    let velocity_x = rd_f(c, at(drop, 0x14)) + (low + (high - low) * r1);
+    wr_f(c, at(drop, 0x14), velocity_x);
+    let r2 = rng_float(rng_next(c));
+    let low = gp_f(c, 0x11b8);
+    let high = gp_f(c, 0x11bc);
+    let velocity_y = rd_f(c, at(drop, 0x18)) + (low + (high - low) * r2);
+    wr_f(c, at(drop, 0x18), velocity_y);
+    let reference_x = gp_f(c, 0x24c8);
+    let reference_y = gp_f(c, 0x24cc);
+    let away_x = x - reference_x;
+    let away_y = y - reference_y;
+    let length = (away_x * away_x + away_y * away_y).sqrt();
+    let (direction_x, direction_y) = if c_eq_s(c, length, zero) {
+        (away_x, away_y)
+    } else {
+        let inverse = ONE.div(length);
+        (away_x * inverse, away_y * inverse)
+    };
+    let floor = gp_f(c, 0x1198);
+    let ratio = (amount - floor).div(FpuF32(0x42f0_0000) - floor);
+    let factor = if c_le_s(c, zero, ratio) {
+        ratio.min(ONE)
+    } else {
+        zero
+    };
+    let push_x = direction_x * factor;
+    let push_y = direction_y * factor;
+    let r3 = rng_float(rng_next(c));
+    let low = gp_f(c, 0x11c8);
+    let high = gp_f(c, 0x11cc);
+    let gain = low + (high - low) * r3;
+    let velocity_y = velocity_y + push_y * gain;
+    let velocity_x = velocity_x + push_x * gain;
+    wr_f(c, at(drop, 0x18), velocity_y);
+    wr_f(c, at(drop, 0x14), velocity_x);
+    let speed = (velocity_x * velocity_x + velocity_y * velocity_y).sqrt();
+    let low = gp_f(c, 0x11c0);
+    let high = gp_f(c, 0x11c4);
+    let r4 = rng_float(rng_next(c));
+    let size_x = rd_f(c, at(drop, 0xc)) + (low + (high - low) * r4);
+    wr_f(c, at(drop, 0xc), size_x);
+    let low = gp_f(c, 0x11c0);
+    let high = gp_f(c, 0x11c4);
+    let r5 = rng_float(rng_next(c));
+    let size_y = rd_f(c, at(drop, 0x10)) + (low + (high - low) * r5);
+    wr_f(c, at(drop, 0x10), size_y);
+    let limit = gp_f(c, 0x11d0);
+    if abi::c_lt_s(c, limit, speed) {
+        let (limited_x, limited_y) = if c_eq_s(c, speed, zero) {
+            (velocity_x, rd_f(c, at(drop, 0x18)))
+        } else {
+            let inverse = ONE.div(speed);
+            (velocity_x * inverse, velocity_y * inverse)
+        };
+        wr_f(c, at(drop, 0x14), limited_x * limit);
+        wr_f(c, at(drop, 0x18), limited_y * limit);
+    }
+    let s6 = rng_next(c);
+    let vx = rd_f(c, at(drop, 0x14));
+    let jitter_low = gp_f(c, 0x11d4);
+    let jitter_high = gp_f(c, 0x11d8);
+    let base_x = vx * jitter_low;
+    let high_x = vx * jitter_high;
+    let vy = rd_f(c, at(drop, 0x18));
+    let s7 = rng_next(c);
+    let r6 = rng_float(s6);
+    let r7 = rng_float(s7);
+    let step_x = base_x + (high_x - base_x) * r6;
+    let high_y = vy * jitter_high;
+    let base_y = vy * jitter_low;
+    let step_y = base_y + (high_y - base_y) * r7;
+    let old_x = rd_f(c, at(drop, 4));
+    let old_y = rd_f(c, at(drop, 8));
+    let age = rd_f(c, at(drop, 0x1c));
+    let life = rd_f(c, at(drop, 0x20));
+    let x = old_x + step_x;
+    let y = old_y + step_y;
+    wr_f(c, at(drop, 4), x);
+    let old = c_le_s(c, life, age);
+    wr_f(c, at(drop, 8), y);
+    let mut gone = old;
+    if !gone {
+        let size_x = rd_f(c, at(drop, 0xc));
+        gone = c_le_s(c, x + size_x, zero);
+        if !gone {
+            gone = c_le_s(c, FpuF32(0x4420_0000), x - size_x);
+        }
+        if !gone {
+            let size_y = rd_f(c, at(drop, 0x10));
+            gone = c_le_s(c, y + size_y, zero);
+            if !gone {
+                gone = c_le_s(c, FpuF32(0x43f0_0000), y - size_y);
+            }
+        }
+    }
+    if gone {
+        c.sw(at(drop, 0), 0);
+    }
+    s6 as u64
+}
+pub fn splash_update_drop_a(c: &mut Cpu) {
+    let drop = abi::arg64(c, 0);
+    let amount = abi::farg(c, 0);
+    let result = splash_update_drop(c, drop, amount);
+    c.g[V0][0] = result;
+    abi::ret(c);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Candidates.
+
+/// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
+/// qualification.
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (0x0019_4aa8, main_menu_init_a, "cFEStateMainMenu_Init"),
+    (
+        0x0019_4ea8,
+        main_menu_on_widget_action_a,
+        "cFEStateMainMenu_OnWidgetAction",
+    ),
+    (
+        0x0019_5328,
+        main_menu_on_child_event_a,
+        "cFEStateMainMenu_OnChildEvent",
+    ),
+    (
+        0x001a_8918,
+        net_fe_state_on_widget_action_a,
+        "NetFEState_OnWidgetAction",
+    ),
+    (
+        0x001a_9bc0,
+        net_fe_state_show_popup_a,
+        "NetFEState_ShowPopup",
+    ),
+    (0x001f_4830, buy_attrib_init_a, "cFEStateBuyAttrib_Init"),
+    (
+        0x001f_4910,
+        buy_attrib_on_widget_created_a,
+        "cFEStateBuyAttrib_OnWidgetCreated",
+    ),
+    (
+        0x001f_49d0,
+        buy_attrib_transition_in_a,
+        "cFEStateBuyAttrib_TransitionIn",
+    ),
+    (
+        0x001f_49f8,
+        buy_attrib_on_activate_a,
+        "cFEStateBuyAttrib_OnActivate",
+    ),
+    (
+        0x001f_4a38,
+        buy_attrib_on_widget_notify_a,
+        "cFEStateBuyAttrib_OnWidgetNotify",
+    ),
+    (
+        0x001f_4a60,
+        buy_attrib_on_child_event_a,
+        "cFEStateBuyAttrib_OnChildEvent",
+    ),
+    (
+        0x001f_4a90,
+        buy_attrib_on_widget_action_a,
+        "cFEStateBuyAttrib_OnWidgetAction",
+    ),
+    (
+        0x001f_4c30,
+        buy_attrib_post_input_a,
+        "cFEStateBuyAttrib_PostInput",
+    ),
+    (
+        0x001f_4ea8,
+        buy_attrib_update_level_text_a,
+        "cFEStateBuyAttrib_UpdateLevelText",
+    ),
+    (
+        0x001f_4fc0,
+        buy_attrib_update_cost_text_a,
+        "cFEStateBuyAttrib_UpdateCostText",
+    ),
+    (
+        0x001f_50b0,
+        buy_attrib_update_bars_a,
+        "cFEStateBuyAttrib_UpdateBars",
+    ),
+    (
+        0x001f_5240,
+        buy_attrib_update_total_cost_a,
+        "cFEStateBuyAttrib_UpdateTotalCost",
+    ),
+    (
+        0x001f_52a0,
+        buy_attrib_update_money_a,
+        "cFEStateBuyAttrib_UpdateMoney",
+    ),
+    (
+        0x001f_5300,
+        buy_attrib_commit_purchase_a,
+        "cFEStateBuyAttrib_CommitPurchase",
+    ),
+    (0x0020_d338, yn_dialog_init_a, "OVScreenYNDialog_Init"),
+    (
+        0x0020_d4f0,
+        yn_dialog_on_widget_created_a,
+        "OVScreenYNDialog_OnWidgetCreated",
+    ),
+    (
+        0x0020_d568,
+        yn_dialog_on_widget_notify_a,
+        "OVScreenYNDialog_OnWidgetNotify",
+    ),
+    (0x0020_e938, trophy_init_a, "OVScreenTrophy_Init"),
+    (
+        0x0020_e9a0,
+        trophy_on_widget_action_a,
+        "OVScreenTrophy_OnWidgetAction",
+    ),
+    (0x0021_c798, yn_dialog_dtor_a, "OVScreenYNDialog_dtor"),
+    (0x0021_c7c0, yn_dialog_ctor_a, "OVScreenYNDialog_ctor"),
+    (0x0021_c828, yn_dialog_update_a, "OVScreenYNDialog_Update"),
+    (0x0022_0df8, buy_attrib_ctor_2_a, "cFEStateBuyAttrib_ctor_2"),
+    (0x0022_0e30, buy_attrib_dtor_a, "cFEStateBuyAttrib_dtor"),
+    (0x0022_22f8, trophy_ctor_a, "OVScreenTrophy_ctor"),
+    (0x0022_2358, trophy_ctor_2_a, "OVScreenTrophy_ctor_2"),
+    (0x0022_23c0, trophy_dtor_a, "OVScreenTrophy_dtor"),
+    (0x0024_7e20, ssxapp_global_ctors_a, "SSXApp_GlobalCtors"),
+    (0x0024_7e40, ssxapp_global_dtors_a, "SSXApp_GlobalDtors"),
+    (
+        0x002f_2588,
+        splash_init_field0_a,
+        "cSplashManager_InitField0",
+    ),
+    (0x002f_2598, splash_init_drop_a, "cSplashManager_InitDrop"),
+    (
+        0x002f_2810,
+        splash_update_drop_a,
+        "cSplashManager_UpdateDrop",
+    ),
+    (
+        0x002f_2c30,
+        splash_render_drop_a,
+        "cSplashManager_RenderDrop",
+    ),
+    (
+        0x002f_2d60,
+        splash_init_field4_a,
+        "cSplashManager_InitField4",
+    ),
+    (
+        0x002f_2d70,
+        splash_init_crystal_a,
+        "cSplashManager_InitCrystal",
+    ),
+    (
+        0x002f_3030,
+        splash_update_crystal_a,
+        "cSplashManager_UpdateCrystal",
+    ),
+    (
+        0x002f_3418,
+        splash_render_crystal_a,
+        "cSplashManager_RenderCrystal",
+    ),
+    (0x002f_3550, splash_ctor_a, "cSplashManager_ctor"),
+    (0x002f_3618, splash_dtor_a, "cSplashManager_dtor"),
+    (
+        0x002f_3640,
+        splash_spawn_crystals_a,
+        "cSplashManager_SpawnCrystals",
+    ),
+    (0x002f_37a8, splash_add_drop_a, "cSplashManager_AddDrop"),
+    (
+        0x002f_3810,
+        splash_emit_pending_a,
+        "cSplashManager_EmitPending",
+    ),
+    (0x002f_39c8, splash_reset_a, "cSplashManager_Reset"),
+    (
+        0x002f_4118,
+        splash_add_all_views_a,
+        "cSplashManager_AddSplashAllViews",
+    ),
+    (
+        0x002f_41a8,
+        splash_reset_for_camera_a,
+        "cSplashManager_ResetForCamera",
+    ),
+    (
+        0x002f_4260,
+        splash_add_from_point_a,
+        "cSplashManager_AddSplashFromPoint",
+    ),
+    (
+        0x002f_4330,
+        splash_set_snow_amount_a,
+        "cSplashManager_SetSnowAmount",
+    ),
+];
+
+/// The authored adapters (address, adapter, name): every one has a boundary test below.
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
+    (0x0019_4aa8, main_menu_init_a, "cFEStateMainMenu_Init"),
+    (
+        0x0019_5328,
+        main_menu_on_child_event_a,
+        "cFEStateMainMenu_OnChildEvent",
+    ),
+    (
+        0x001a_8918,
+        net_fe_state_on_widget_action_a,
+        "NetFEState_OnWidgetAction",
+    ),
+    (
+        0x001a_9bc0,
+        net_fe_state_show_popup_a,
+        "NetFEState_ShowPopup",
+    ),
+    (0x001f_4830, buy_attrib_init_a, "cFEStateBuyAttrib_Init"),
+    (
+        0x001f_4910,
+        buy_attrib_on_widget_created_a,
+        "cFEStateBuyAttrib_OnWidgetCreated",
+    ),
+    (
+        0x001f_49d0,
+        buy_attrib_transition_in_a,
+        "cFEStateBuyAttrib_TransitionIn",
+    ),
+    (
+        0x001f_49f8,
+        buy_attrib_on_activate_a,
+        "cFEStateBuyAttrib_OnActivate",
+    ),
+    (
+        0x001f_4a38,
+        buy_attrib_on_widget_notify_a,
+        "cFEStateBuyAttrib_OnWidgetNotify",
+    ),
+    (
+        0x001f_4a60,
+        buy_attrib_on_child_event_a,
+        "cFEStateBuyAttrib_OnChildEvent",
+    ),
+    (
+        0x001f_4a90,
+        buy_attrib_on_widget_action_a,
+        "cFEStateBuyAttrib_OnWidgetAction",
+    ),
+    (
+        0x001f_4c30,
+        buy_attrib_post_input_a,
+        "cFEStateBuyAttrib_PostInput",
+    ),
+    (
+        0x001f_4ea8,
+        buy_attrib_update_level_text_a,
+        "cFEStateBuyAttrib_UpdateLevelText",
+    ),
+    (
+        0x001f_4fc0,
+        buy_attrib_update_cost_text_a,
+        "cFEStateBuyAttrib_UpdateCostText",
+    ),
+    (
+        0x001f_50b0,
+        buy_attrib_update_bars_a,
+        "cFEStateBuyAttrib_UpdateBars",
+    ),
+    (
+        0x001f_5240,
+        buy_attrib_update_total_cost_a,
+        "cFEStateBuyAttrib_UpdateTotalCost",
+    ),
+    (
+        0x001f_52a0,
+        buy_attrib_update_money_a,
+        "cFEStateBuyAttrib_UpdateMoney",
+    ),
+    (
+        0x001f_5300,
+        buy_attrib_commit_purchase_a,
+        "cFEStateBuyAttrib_CommitPurchase",
+    ),
+    (0x0020_d338, yn_dialog_init_a, "OVScreenYNDialog_Init"),
+    (
+        0x0020_d4f0,
+        yn_dialog_on_widget_created_a,
+        "OVScreenYNDialog_OnWidgetCreated",
+    ),
+    (
+        0x0020_d568,
+        yn_dialog_on_widget_notify_a,
+        "OVScreenYNDialog_OnWidgetNotify",
+    ),
+    (0x0020_e938, trophy_init_a, "OVScreenTrophy_Init"),
+    (
+        0x0020_e9a0,
+        trophy_on_widget_action_a,
+        "OVScreenTrophy_OnWidgetAction",
+    ),
+    (0x0021_c798, yn_dialog_dtor_a, "OVScreenYNDialog_dtor"),
+    (0x0021_c7c0, yn_dialog_ctor_a, "OVScreenYNDialog_ctor"),
+    (0x0021_c828, yn_dialog_update_a, "OVScreenYNDialog_Update"),
+    (0x0022_0df8, buy_attrib_ctor_2_a, "cFEStateBuyAttrib_ctor_2"),
+    (0x0022_0e30, buy_attrib_dtor_a, "cFEStateBuyAttrib_dtor"),
+    (0x0022_22f8, trophy_ctor_a, "OVScreenTrophy_ctor"),
+    (0x0022_2358, trophy_ctor_2_a, "OVScreenTrophy_ctor_2"),
+    (0x0022_23c0, trophy_dtor_a, "OVScreenTrophy_dtor"),
+    (0x0024_7e20, ssxapp_global_ctors_a, "SSXApp_GlobalCtors"),
+    (0x0024_7e40, ssxapp_global_dtors_a, "SSXApp_GlobalDtors"),
+    (
+        0x0019_4ea8,
+        main_menu_on_widget_action_a,
+        "cFEStateMainMenu_OnWidgetAction",
+    ),
+    (
+        0x002f_2588,
+        splash_init_field0_a,
+        "cSplashManager_InitField0",
+    ),
+    (0x002f_2598, splash_init_drop_a, "cSplashManager_InitDrop"),
+    (
+        0x002f_2c30,
+        splash_render_drop_a,
+        "cSplashManager_RenderDrop",
+    ),
+    (
+        0x002f_2d60,
+        splash_init_field4_a,
+        "cSplashManager_InitField4",
+    ),
+    (
+        0x002f_2d70,
+        splash_init_crystal_a,
+        "cSplashManager_InitCrystal",
+    ),
+    (
+        0x002f_3418,
+        splash_render_crystal_a,
+        "cSplashManager_RenderCrystal",
+    ),
+    (0x002f_3550, splash_ctor_a, "cSplashManager_ctor"),
+    (0x002f_3618, splash_dtor_a, "cSplashManager_dtor"),
+    (
+        0x002f_3640,
+        splash_spawn_crystals_a,
+        "cSplashManager_SpawnCrystals",
+    ),
+    (0x002f_37a8, splash_add_drop_a, "cSplashManager_AddDrop"),
+    (
+        0x002f_3810,
+        splash_emit_pending_a,
+        "cSplashManager_EmitPending",
+    ),
+    (0x002f_39c8, splash_reset_a, "cSplashManager_Reset"),
+    (
+        0x002f_4118,
+        splash_add_all_views_a,
+        "cSplashManager_AddSplashAllViews",
+    ),
+    (
+        0x002f_41a8,
+        splash_reset_for_camera_a,
+        "cSplashManager_ResetForCamera",
+    ),
+    (
+        0x002f_4260,
+        splash_add_from_point_a,
+        "cSplashManager_AddSplashFromPoint",
+    ),
+    (
+        0x002f_4330,
+        splash_set_snow_amount_a,
+        "cSplashManager_SetSnowAmount",
+    ),
+    (
+        0x002f_3030,
+        splash_update_crystal_a,
+        "cSplashManager_UpdateCrystal",
+    ),
+    (
+        0x002f_2810,
+        splash_update_drop_a,
+        "cSplashManager_UpdateDrop",
+    ),
+];
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod tests {
+    use super::*;
+    use crate::difftest::{self, fakes};
+    use ssx3_ee as ee;
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2};
+    use std::ptr::addr_of_mut;
+
+    // This module's private data range, gate word and magic (assignments.json, writer 2).
+    const DATA: u32 = 0x0164_0000;
+    const GATE: u32 = 0x0164_f000;
+    const MAGIC: u32 = 0x4e31_3802;
+    const GAME_GP: u32 = crate::difftest::GAME_GP;
+    /// The state object (biased random contents) and the objects its fields point to.
+    const THIS: u32 = DATA;
+    const ENGINE_OBJ: u32 = DATA + 0x1000;
+    const FACTORY_OBJ: u32 = DATA + 0x1100;
+    const FEEDBACK_OBJ: u32 = DATA + 0x1200;
+    const SCREEN_OBJ: u32 = DATA + 0x1300;
+    const IFACE_OBJ: u32 = DATA + 0x1400;
+    const INPUT_OBJ: u32 = DATA + 0x1500;
+    const MENU_OBJ: u32 = DATA + 0x1600;
+    const APP_OBJ: u32 = DATA + 0x1700;
+    const OWNER_OBJ: u32 = DATA + 0x1800;
+    const AUDIO_OBJ: u32 = DATA + 0x1900;
+    const CHILD_OBJ: u32 = DATA + 0x1a00;
+    const ANSWERS: u32 = DATA + 0x3000;
+    const COUNT: u32 = DATA + 0x3f00;
+    const UNWIND_AT: u32 = DATA + 0x3f04;
+    const SEED: u32 = DATA + 0x3f08;
+    const RESULT: u32 = DATA + 0x3f10;
+    const POPUP_A: u32 = DATA + 0x2000;
+    const POPUP_B: u32 = DATA + 0x2400;
+    const WIDGETS: u32 = DATA + 0x4000;
+    /// The generic vtable: every 8-byte entry is `{ i16 delta; i16; u32 fake target }`.
+    const GVT: u32 = DATA + 0x5000;
+    const GVT_BYTES: u32 = 0x400;
+    const SPRINTF: u32 = 0x0041_7828;
+    /// The splash manager object, the view graph behind `gp - 0x848`, the render state and the
+    /// renderer, a position buffer and the journal of lent buffers.
+    const SPLASH: u32 = DATA + 0x8000;
+    const MODULE_OBJ: u32 = DATA + 0x9200;
+    const VIEWS_OBJ: u32 = DATA + 0x9300;
+    const VIEW_OBJ: u32 = DATA + 0x9400;
+    const RENDER_STATE: u32 = DATA + 0x9500;
+    const RECORD_OBJ: u32 = DATA + 0xa700;
+    const RENDERER: u32 = DATA + 0xb000;
+    const POS_BUF: u32 = DATA + 0xc200;
+    const JOURNAL: u32 = DATA + 0xd000;
+    /// The generic vtable's stand-in target of the renderer's draw slot (`0x278`).
+    const DRAW_TARGET: u32 = fakes::FAKE + 0x10 * (0x278 / 8);
+
+    fn widget(k: u32) -> u32 {
+        WIDGETS + 0x100 * (k % 16)
+    }
+
+    /// A pointer with its upper half as compiled 64-bit code could leave it.
+    fn wide(pointer: u32, seed: u32) -> u64 {
+        match seed % 3 {
+            0 => pointer as u64,
+            1 => 0x1234_5678_0000_0000 | pointer as u64,
+            _ => 0xffff_ffff_0000_0000 | pointer as u64,
+        }
+    }
+
+    /// The pointers a random word may be: every object of the fixture.
+    fn pointer(rng: &mut difftest::Rng) -> u32 {
+        match rng.next_u32() % 10 {
+            0 => THIS,
+            1 => ENGINE_OBJ,
+            2 => FACTORY_OBJ,
+            3 => FEEDBACK_OBJ,
+            4 => SCREEN_OBJ,
+            5 => IFACE_OBJ,
+            6 => INPUT_OBJ,
+            7 => POPUP_A,
+            8 => POPUP_B,
+            _ => widget(rng.next_u32()),
+        }
+    }
+
+    /// A word biased to the values the bodies compare with: zero, one, small counts, negative
+    /// one, pointers into the fixture and, now and then, a larger offset.
+    fn word(rng: &mut difftest::Rng) -> u32 {
+        let r = rng.next_u32();
+        match r % 20 {
+            0..=4 => 0,
+            5..=6 => 1,
+            7..=10 => (r >> 8) % 16,
+            11 => u32::MAX,
+            12..=15 => pointer(rng),
+            16 => 0x20 | (r >> 8) % 64,
+            17 => (r >> 8) % 0x100 * 4,
+            18 => 0x4000 + (r >> 8) % 0x1000,
+            _ => (r >> 8) % 6,
+        }
+    }
+
+    /// A private stack buffer the typed side folds into native Rust: the old body's `sprintf` and
+    /// `StrHash` of it are internal, so the fake neither counts nor logs them and the map drops
+    /// the entry the generated function's own profiling hook recorded.
+    fn on_stack(address: u32) -> bool {
+        address >= difftest::SP - 0x4000 && address < difftest::SP
+    }
+
+    /// The test's `map`: every call is compared as it is, except the `sprintf` and `StrHash`
+    /// calls on the old body's private stack buffers (the typed side formats and hashes those
+    /// natively).
+    fn keep(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if (call[0] as u32 == STR_HASH || call[0] as u32 == SPRINTF) && on_stack(call[1] as u32) {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    /// `sprintf(buffer, format, a2, a3)` for the formats of this module (`%d` only), as the C
+    /// library formats them; returns the length.
+    fn format_c(c: &mut Cpu, buffer: u32, format: u32, args: [u64; 2]) -> u64 {
+        let mut out = Vec::new();
+        let mut next = 0;
+        let mut at = format;
+        loop {
+            let byte = c.lbu(at) as u8;
+            at = at.wrapping_add(1);
+            match byte {
+                0 => break,
+                b'%' => {
+                    assert_eq!(c.lbu(at) as u8, b'd', "unsupported format");
+                    at = at.wrapping_add(1);
+                    out.extend((args[next] as u32 as i32).to_string().bytes());
+                    next += 1;
+                }
+                _ => out.push(byte),
+            }
+        }
+        for (i, byte) in out.iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), *byte as u64);
+        }
+        c.sb(buffer.wrapping_add(out.len() as u32), 0);
+        out.len() as u64
+    }
+
+    macro_rules! fake_slots {
+        ($(($name:ident, $module:ident, $slot:ident, $old:ident, $target:expr)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                    }
+                    fake(c, $target);
+                }
+            )*
+
+            fn install_fakes() {
+                $(fakes::hook(
+                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                );)*
+            }
+        };
+    }
+
+    // Every guest callee of the candidates: the callees answer from a per-seed table.
+    fake_slots!(
+        (
+            fake_0011de60,
+            s00,
+            OVERRIDE_0011DE60,
+            f_0011de60__generated,
+            0x0011_de60
+        ),
+        (
+            fake_0011df18,
+            s00,
+            OVERRIDE_0011DF18,
+            f_0011df18__generated,
+            0x0011_df18
+        ),
+        (
+            fake_001253d0,
+            s00,
+            OVERRIDE_001253D0,
+            f_001253d0__generated,
+            0x0012_53d0
+        ),
+        (
+            fake_00128a10,
+            s00,
+            OVERRIDE_00128A10,
+            f_00128a10__generated,
+            0x0012_8a10
+        ),
+        (
+            fake_00144df0,
+            s01,
+            OVERRIDE_00144DF0,
+            f_00144df0__generated,
+            0x0014_4df0
+        ),
+        (
+            fake_00145108,
+            s01,
+            OVERRIDE_00145108,
+            f_00145108__generated,
+            0x0014_5108
+        ),
+        (
+            fake_001451e8,
+            s01,
+            OVERRIDE_001451E8,
+            f_001451e8__generated,
+            0x0014_51e8
+        ),
+        (
+            fake_0014a080,
+            s01,
+            OVERRIDE_0014A080,
+            f_0014a080__generated,
+            0x0014_a080
+        ),
+        (
+            fake_0014dc80,
+            s01,
+            OVERRIDE_0014DC80,
+            f_0014dc80__generated,
+            0x0014_dc80
+        ),
+        (
+            fake_0014dd58,
+            s01,
+            OVERRIDE_0014DD58,
+            f_0014dd58__generated,
+            0x0014_dd58
+        ),
+        (
+            fake_0014de68,
+            s01,
+            OVERRIDE_0014DE68,
+            f_0014de68__generated,
+            0x0014_de68
+        ),
+        (
+            fake_00150928,
+            s01,
+            OVERRIDE_00150928,
+            f_00150928__generated,
+            0x0015_0928
+        ),
+        (
+            fake_00150c20,
+            s01,
+            OVERRIDE_00150C20,
+            f_00150c20__generated,
+            0x0015_0c20
+        ),
+        (
+            fake_00150e50,
+            s01,
+            OVERRIDE_00150E50,
+            f_00150e50__generated,
+            0x0015_0e50
+        ),
+        (
+            fake_00186518,
+            s02,
+            OVERRIDE_00186518,
+            f_00186518__generated,
+            0x0018_6518
+        ),
+        (
+            fake_001887a0,
+            s02,
+            OVERRIDE_001887A0,
+            f_001887a0__generated,
+            0x0018_87a0
+        ),
+        (
+            fake_00198af0,
+            s03,
+            OVERRIDE_00198AF0,
+            f_00198af0__generated,
+            0x0019_8af0
+        ),
+        (
+            fake_001a83d8,
+            s03,
+            OVERRIDE_001A83D8,
+            f_001a83d8__generated,
+            0x001a_83d8
+        ),
+        (
+            fake_001a86e8,
+            s03,
+            OVERRIDE_001A86E8,
+            f_001a86e8__generated,
+            0x001a_86e8
+        ),
+        (
+            fake_001c5dd8,
+            s03,
+            OVERRIDE_001C5DD8,
+            f_001c5dd8__generated,
+            0x001c_5dd8
+        ),
+        (
+            fake_001caba8,
+            s04,
+            OVERRIDE_001CABA8,
+            f_001caba8__generated,
+            0x001c_aba8
+        ),
+        (
+            fake_001cafc0,
+            s04,
+            OVERRIDE_001CAFC0,
+            f_001cafc0__generated,
+            0x001c_afc0
+        ),
+        (
+            fake_001d9d48,
+            s04,
+            OVERRIDE_001D9D48,
+            f_001d9d48__generated,
+            0x001d_9d48
+        ),
+        (
+            fake_001f4ea8,
+            s04,
+            OVERRIDE_001F4EA8,
+            f_001f4ea8__generated,
+            0x001f_4ea8
+        ),
+        (
+            fake_001f4fc0,
+            s04,
+            OVERRIDE_001F4FC0,
+            f_001f4fc0__generated,
+            0x001f_4fc0
+        ),
+        (
+            fake_001f50b0,
+            s04,
+            OVERRIDE_001F50B0,
+            f_001f50b0__generated,
+            0x001f_50b0
+        ),
+        (
+            fake_001f5240,
+            s04,
+            OVERRIDE_001F5240,
+            f_001f5240__generated,
+            0x001f_5240
+        ),
+        (
+            fake_001f52a0,
+            s04,
+            OVERRIDE_001F52A0,
+            f_001f52a0__generated,
+            0x001f_52a0
+        ),
+        (
+            fake_001f5300,
+            s04,
+            OVERRIDE_001F5300,
+            f_001f5300__generated,
+            0x001f_5300
+        ),
+        (
+            fake_0020a380,
+            s05,
+            OVERRIDE_0020A380,
+            f_0020a380__generated,
+            0x0020_a380
+        ),
+        (
+            fake_0020ab50,
+            s05,
+            OVERRIDE_0020AB50,
+            f_0020ab50__generated,
+            0x0020_ab50
+        ),
+        (
+            fake_0020d110,
+            s05,
+            OVERRIDE_0020D110,
+            f_0020d110__generated,
+            0x0020_d110
+        ),
+        (
+            fake_0020e900,
+            s05,
+            OVERRIDE_0020E900,
+            f_0020e900__generated,
+            0x0020_e900
+        ),
+        (
+            fake_00211088,
+            s05,
+            OVERRIDE_00211088,
+            f_00211088__generated,
+            0x0021_1088
+        ),
+        (
+            fake_00212138,
+            s05,
+            OVERRIDE_00212138,
+            f_00212138__generated,
+            0x0021_2138
+        ),
+        (
+            fake_00230180,
+            s06,
+            OVERRIDE_00230180,
+            f_00230180__generated,
+            0x0023_0180
+        ),
+        (
+            fake_002302a8,
+            s06,
+            OVERRIDE_002302A8,
+            f_002302a8__generated,
+            0x0023_02a8
+        ),
+        (
+            fake_00230488,
+            s06,
+            OVERRIDE_00230488,
+            f_00230488__generated,
+            0x0023_0488
+        ),
+        (
+            fake_002306a8,
+            s06,
+            OVERRIDE_002306A8,
+            f_002306a8__generated,
+            0x0023_06a8
+        ),
+        (
+            fake_00231250,
+            s06,
+            OVERRIDE_00231250,
+            f_00231250__generated,
+            0x0023_1250
+        ),
+        (
+            fake_00238160,
+            s06,
+            OVERRIDE_00238160,
+            f_00238160__generated,
+            0x0023_8160
+        ),
+        (
+            fake_00238348,
+            s06,
+            OVERRIDE_00238348,
+            f_00238348__generated,
+            0x0023_8348
+        ),
+        (
+            fake_00242eb8,
+            s06,
+            OVERRIDE_00242EB8,
+            f_00242eb8__generated,
+            0x0024_2eb8
+        ),
+        (
+            fake_00255860,
+            s06,
+            OVERRIDE_00255860,
+            f_00255860__generated,
+            0x0025_5860
+        ),
+        (
+            fake_00255898,
+            s06,
+            OVERRIDE_00255898,
+            f_00255898__generated,
+            0x0025_5898
+        ),
+        (
+            fake_00256c50,
+            s06,
+            OVERRIDE_00256C50,
+            f_00256c50__generated,
+            0x0025_6c50
+        ),
+        (
+            fake_00257610,
+            s06,
+            OVERRIDE_00257610,
+            f_00257610__generated,
+            0x0025_7610
+        ),
+        (
+            fake_00258160,
+            s06,
+            OVERRIDE_00258160,
+            f_00258160__generated,
+            0x0025_8160
+        ),
+        (
+            fake_0025b650,
+            s06,
+            OVERRIDE_0025B650,
+            f_0025b650__generated,
+            0x0025_b650
+        ),
+        (
+            fake_0025b688,
+            s06,
+            OVERRIDE_0025B688,
+            f_0025b688__generated,
+            0x0025_b688
+        ),
+        (
+            fake_00260f80,
+            s06,
+            OVERRIDE_00260F80,
+            f_00260f80__generated,
+            0x0026_0f80
+        ),
+        (
+            fake_00261008,
+            s06,
+            OVERRIDE_00261008,
+            f_00261008__generated,
+            0x0026_1008
+        ),
+        (
+            fake_00266ca0,
+            s07,
+            OVERRIDE_00266CA0,
+            f_00266ca0__generated,
+            0x0026_6ca0
+        ),
+        (
+            fake_00266cd8,
+            s07,
+            OVERRIDE_00266CD8,
+            f_00266cd8__generated,
+            0x0026_6cd8
+        ),
+        (
+            fake_002706f0,
+            s07,
+            OVERRIDE_002706F0,
+            f_002706f0__generated,
+            0x0027_06f0
+        ),
+        (
+            fake_0028b180,
+            s07,
+            OVERRIDE_0028B180,
+            f_0028b180__generated,
+            0x0028_b180
+        ),
+        (
+            fake_0028f140,
+            s07,
+            OVERRIDE_0028F140,
+            f_0028f140__generated,
+            0x0028_f140
+        ),
+        (
+            fake_002f2588,
+            s09,
+            OVERRIDE_002F2588,
+            f_002f2588__generated,
+            0x002f_2588
+        ),
+        (
+            fake_002f2598,
+            s09,
+            OVERRIDE_002F2598,
+            f_002f2598__generated,
+            0x002f_2598
+        ),
+        (
+            fake_002f2810,
+            s09,
+            OVERRIDE_002F2810,
+            f_002f2810__generated,
+            0x002f_2810
+        ),
+        (
+            fake_002f2c30,
+            s09,
+            OVERRIDE_002F2C30,
+            f_002f2c30__generated,
+            0x002f_2c30
+        ),
+        (
+            fake_002f2d60,
+            s09,
+            OVERRIDE_002F2D60,
+            f_002f2d60__generated,
+            0x002f_2d60
+        ),
+        (
+            fake_002f2d70,
+            s09,
+            OVERRIDE_002F2D70,
+            f_002f2d70__generated,
+            0x002f_2d70
+        ),
+        (
+            fake_002f3030,
+            s09,
+            OVERRIDE_002F3030,
+            f_002f3030__generated,
+            0x002f_3030
+        ),
+        (
+            fake_002f3418,
+            s09,
+            OVERRIDE_002F3418,
+            f_002f3418__generated,
+            0x002f_3418
+        ),
+        (
+            fake_002f3640,
+            s09,
+            OVERRIDE_002F3640,
+            f_002f3640__generated,
+            0x002f_3640
+        ),
+        (
+            fake_002f37a8,
+            s09,
+            OVERRIDE_002F37A8,
+            f_002f37a8__generated,
+            0x002f_37a8
+        ),
+        (
+            fake_002f3810,
+            s09,
+            OVERRIDE_002F3810,
+            f_002f3810__generated,
+            0x002f_3810
+        ),
+        (
+            fake_002f39c8,
+            s09,
+            OVERRIDE_002F39C8,
+            f_002f39c8__generated,
+            0x002f_39c8
+        ),
+        (
+            fake_002f4260,
+            s09,
+            OVERRIDE_002F4260,
+            f_002f4260__generated,
+            0x002f_4260
+        ),
+        (
+            fake_0030b758,
+            s10,
+            OVERRIDE_0030B758,
+            f_0030b758__generated,
+            0x0030_b758
+        ),
+        (
+            fake_00317670,
+            s10,
+            OVERRIDE_00317670,
+            f_00317670__generated,
+            0x0031_7670
+        ),
+        (
+            fake_003177f0,
+            s10,
+            OVERRIDE_003177F0,
+            f_003177f0__generated,
+            0x0031_77f0
+        ),
+        (
+            fake_00317d70,
+            s10,
+            OVERRIDE_00317D70,
+            f_00317d70__generated,
+            0x0031_7d70
+        ),
+        (
+            fake_00318260,
+            s10,
+            OVERRIDE_00318260,
+            f_00318260__generated,
+            0x0031_8260
+        ),
+        (
+            fake_003182d8,
+            s10,
+            OVERRIDE_003182D8,
+            f_003182d8__generated,
+            0x0031_82d8
+        ),
+        (
+            fake_00318910,
+            s10,
+            OVERRIDE_00318910,
+            f_00318910__generated,
+            0x0031_8910
+        ),
+        (
+            fake_00354648,
+            s11,
+            OVERRIDE_00354648,
+            f_00354648__generated,
+            0x0035_4648
+        ),
+        (
+            fake_003546c8,
+            s11,
+            OVERRIDE_003546C8,
+            f_003546c8__generated,
+            0x0035_46c8
+        ),
+        (
+            fake_00397cc0,
+            s13,
+            OVERRIDE_00397CC0,
+            f_00397cc0__generated,
+            0x0039_7cc0
+        ),
+        (
+            fake_0039b960,
+            s13,
+            OVERRIDE_0039B960,
+            f_0039b960__generated,
+            0x0039_b960
+        ),
+        (
+            fake_0039c778,
+            s13,
+            OVERRIDE_0039C778,
+            f_0039c778__generated,
+            0x0039_c778
+        ),
+        (
+            fake_0039c870,
+            s13,
+            OVERRIDE_0039C870,
+            f_0039c870__generated,
+            0x0039_c870
+        ),
+        (
+            fake_0039d860,
+            s13,
+            OVERRIDE_0039D860,
+            f_0039d860__generated,
+            0x0039_d860
+        ),
+        (
+            fake_0039e2a0,
+            s13,
+            OVERRIDE_0039E2A0,
+            f_0039e2a0__generated,
+            0x0039_e2a0
+        ),
+        (
+            fake_0039e318,
+            s13,
+            OVERRIDE_0039E318,
+            f_0039e318__generated,
+            0x0039_e318
+        ),
+        (
+            fake_0039e390,
+            s13,
+            OVERRIDE_0039E390,
+            f_0039e390__generated,
+            0x0039_e390
+        ),
+        (
+            fake_0039e508,
+            s13,
+            OVERRIDE_0039E508,
+            f_0039e508__generated,
+            0x0039_e508
+        ),
+        (
+            fake_0039e8b8,
+            s13,
+            OVERRIDE_0039E8B8,
+            f_0039e8b8__generated,
+            0x0039_e8b8
+        ),
+        (
+            fake_0039f190,
+            s13,
+            OVERRIDE_0039F190,
+            f_0039f190__generated,
+            0x0039_f190
+        ),
+        (
+            fake_0039f290,
+            s13,
+            OVERRIDE_0039F290,
+            f_0039f290__generated,
+            0x0039_f290
+        ),
+        (
+            fake_0039f320,
+            s13,
+            OVERRIDE_0039F320,
+            f_0039f320__generated,
+            0x0039_f320
+        ),
+        (
+            fake_0039f400,
+            s13,
+            OVERRIDE_0039F400,
+            f_0039f400__generated,
+            0x0039_f400
+        ),
+        (
+            fake_0039fae8,
+            s13,
+            OVERRIDE_0039FAE8,
+            f_0039fae8__generated,
+            0x0039_fae8
+        ),
+        (
+            fake_0039ffa0,
+            s13,
+            OVERRIDE_0039FFA0,
+            f_0039ffa0__generated,
+            0x0039_ffa0
+        ),
+        (
+            fake_003a0c50,
+            s13,
+            OVERRIDE_003A0C50,
+            f_003a0c50__generated,
+            0x003a_0c50
+        ),
+        (
+            fake_003a1000,
+            s13,
+            OVERRIDE_003A1000,
+            f_003a1000__generated,
+            0x003a_1000
+        ),
+        (
+            fake_003a19f8,
+            s13,
+            OVERRIDE_003A19F8,
+            f_003a19f8__generated,
+            0x003a_19f8
+        ),
+        (
+            fake_003e6448,
+            s14,
+            OVERRIDE_003E6448,
+            f_003e6448__generated,
+            0x003e_6448
+        ),
+        (
+            fake_00417828,
+            s15,
+            OVERRIDE_00417828,
+            f_00417828__generated,
+            0x0041_7828
+        ),
+    );
+
+    /// The floats the fake float getters answer with (PS2-valid: no NaN or infinity).
+    const FLOATS: [u32; 16] = [
+        0x0000_0000,
+        0x3f80_0000,
+        0xbf80_0000,
+        0x42c8_0000,
+        0x3f00_0000,
+        0xc2c8_0000,
+        0x43b4_0000,
+        0x4120_0000,
+        0x3e80_0000,
+        0x4049_0fdb,
+        0x4420_0000,
+        0xbf00_0000,
+        0x42f0_0000,
+        0x41a0_0000,
+        0x3dcc_cccd,
+        0x4000_0000,
+    ];
+
+    fn fake_miss(c: &mut Cpu, target: u32) {
+        fake(c, target);
+    }
+
+    fn fake(c: &mut Cpu, target: u32) {
+        let a0 = c.g[A0][0];
+        // Private stack buffers the typed side folds away: the old body's sprintf and hash of
+        // them are answered here, uncounted.
+        if on_stack(a0 as u32) && target == SPRINTF {
+            let args = [c.g[A2][0], c.g[A3][0]];
+            let format = c.g[A1][0] as u32;
+            c.g[V0][0] = format_c(c, a0 as u32, format, args);
+            c.pc = c.g[RA][0] as u32;
+            return;
+        }
+        if on_stack(a0 as u32) && target == STR_HASH {
+            let hash = crate::ui_boundaries::str_hash(c, a0 as u32);
+            c.g[V0][0] = sx(hash);
+            c.pc = c.g[RA][0] as u32;
+            return;
+        }
+        let n = c.bus.read32(COUNT);
+        assert!(n < 128, "unbounded fixture");
+        c.bus.write32(COUNT, n + 1);
+        let seed = c.bus.read32(SEED);
+        let hash = if target == STR_HASH {
+            sx(crate::ui_boundaries::str_hash(c, a0 as u32))
+        } else {
+            0
+        };
+        fakes::fake_call(c, target);
+        journal_call(c, n, target);
+        let mut answer = c.bus.read64(ANSWERS + 8 * n);
+        match target {
+            STR_HASH => answer = hash,
+            BE_GET_INSTANCE => answer = APP_OBJ as u64,
+            BE_GET_INTERFACE => answer = IFACE_OBJ as u64,
+            FIND_OBJECT => {
+                answer = if answer & 3 == 0 {
+                    0
+                } else {
+                    widget(answer as u32) as u64
+                }
+            }
+            CREATE_SCREEN => {
+                answer = if (seed + n) % 5 == 0 {
+                    0
+                } else {
+                    SCREEN_OBJ as u64
+                }
+            }
+            MEM_ALLOC_NAMED | NET_HELP_POPUP_CTOR | BUY_POPUP_CTOR => {
+                answer = (if answer & 1 == 0 { POPUP_A } else { POPUP_B }) as u64
+            }
+            AUDIO_GET_INSTANCE => answer = AUDIO_OBJ as u64,
+            SPLASH_GET_VIEW => answer = if answer & 3 == 0 { 0 } else { VIEW_OBJ as u64 },
+            LOOKUP_VALUE => {
+                answer = if answer & 1 == 0 {
+                    0xffff
+                } else {
+                    [0, 3, 0x1_0000, 0x1_0000_ffff, 7][(answer >> 1) as usize % 5]
+                }
+            }
+            _ => {}
+        }
+        c.g[V0][0] = answer;
+        c.f[0] = FLOATS[(difftest::fakes::mix((n as u64) << 8 ^ target as u64) % 16) as usize];
+        if n == c.bus.read32(UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+        }
+    }
+
+    /// Records the lent buffers a call consumes (the stack addresses differ between the two sides,
+    /// the words in them must not): the position blocks of the splash calls and the draw call's
+    /// extra registers and vectors, by call index.
+    fn journal_call(c: &mut Cpu, n: u32, target: u32) {
+        let entry = JOURNAL + 0x40 * n;
+        let (a1, a2) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+        let words: Vec<(u32, u32)> = match target {
+            SPLASH_INIT_DROP | SPLASH_INIT_CRYSTAL | SPLASH_SPAWN_CRYSTALS => vec![(a1, 2)],
+            SPLASH_ADD_DROP => vec![(a1, 2), (a2, 2)],
+            DRAW_TARGET => vec![(a1, 6), (c.g[T1][0] as u32, 4)],
+            _ => Vec::new(),
+        };
+        let mut at = entry;
+        for (address, count) in words {
+            for i in 0..count {
+                let value = c.bus.read32(address.wrapping_add(4 * i));
+                c.bus.write32(at, value);
+                at += 4;
+            }
+        }
+        if target == DRAW_TARGET {
+            let (t0, t2) = (c.g[T0][0], c.g[T2][0]);
+            c.bus.write64(entry + 0x30, t0);
+            c.bus.write64(entry + 0x38, t2);
+        }
+    }
+
+    fn fill_words(c: &mut Cpu, rng: &mut difftest::Rng, base: u32, bytes: u32) {
+        for offset in (0..bytes).step_by(4) {
+            let value = word(rng);
+            c.bus.write32(base + offset, value);
+        }
+    }
+
+    /// The generic vtable: `{ delta, 0, FAKE + 0x10 * entry }` for every 8-byte entry.
+    fn fill_vtable(c: &mut Cpu, rng: &mut difftest::Rng, base: u32) {
+        for entry in 0..GVT_BYTES / 8 {
+            let delta = (rng.next_u32() % 9) * 4;
+            c.bus.write16(base + 8 * entry, delta as u16);
+            c.bus.write16(base + 8 * entry + 2, 0);
+            c.bus
+                .write32(base + 8 * entry + 4, fakes::FAKE + 0x10 * (entry % 0x100));
+        }
+    }
+
+    /// The machine every test starts from: the objects the bodies reach, biased random contents,
+    /// the generic vtable behind every object that has one, the callee answers and the argument
+    /// lanes (the first a wide state pointer).
+    fn setup(c: &mut Cpu, seed: u32, entry: u32) -> difftest::Rng {
+        let mut rng = fakes::machine(c, seed, 0x4e31_3802_0000_0000 ^ entry as u64, 0);
+        difftest::elf_image(c);
+        install_fakes();
+        c.hooks.miss = fake_miss;
+        c.bus.write32(GATE, MAGIC);
+        c.pc = entry;
+        c.bus.write32(COUNT, 0);
+        c.bus.write32(SEED, seed);
+        c.bus.write32(
+            UNWIND_AT,
+            if seed < 12 {
+                u32::MAX
+            } else {
+                (seed - 12) % 40
+            },
+        );
+        for (base, bytes) in [
+            (THIS, 0x1000),
+            (ENGINE_OBJ, 0x100),
+            (FACTORY_OBJ, 0x100),
+            (FEEDBACK_OBJ, 0x100),
+            (SCREEN_OBJ, 0x100),
+            (IFACE_OBJ, 0x100),
+            (INPUT_OBJ, 0x100),
+            (MENU_OBJ, 0x100),
+            (APP_OBJ, 0x100),
+            (OWNER_OBJ, 0x100),
+            (CHILD_OBJ, 0x100),
+            (POPUP_A, 0x400),
+            (POPUP_B, 0x400),
+            (WIDGETS, 0x1000),
+        ] {
+            fill_words(c, &mut rng, base, bytes);
+        }
+        fill_vtable(c, &mut rng, GVT);
+        // The object graph.
+        c.bus.write32(GAME_GP.wrapping_sub(0x848), APP_OBJ);
+        c.bus.write32(APP_OBJ + 0x78, IFACE_OBJ);
+        c.bus.write32(ENGINE_OBJ, FACTORY_OBJ);
+        c.bus.write32(ENGINE_OBJ + 0x0c, MENU_OBJ);
+        c.bus.write32(ENGINE_OBJ + 0x14, FEEDBACK_OBJ);
+        c.bus.write32(FACTORY_OBJ + 4, GVT);
+        c.bus.write32(FACTORY_OBJ + VTABLE, GVT);
+        c.bus.write32(FEEDBACK_OBJ, GVT);
+        c.bus.write32(THIS + VTABLE, GVT);
+        c.bus.write32(THIS + ENGINE, ENGINE_OBJ);
+        c.bus.write32(THIS + 0x40, SCREEN_OBJ);
+        c.bus.write32(THIS + 0x48, SCREEN_OBJ);
+        c.bus.write32(SCREEN_OBJ + 0xd0, OWNER_OBJ);
+        c.bus.write32(OWNER_OBJ + ENGINE, ENGINE_OBJ);
+        c.bus.write32(IFACE_OBJ + 0x0c, GVT);
+        c.bus.write32(IFACE_OBJ + VTABLE, GVT);
+        c.bus.write32(INPUT_OBJ + VTABLE, GVT);
+        c.bus.write32(MENU_OBJ + VTABLE, GVT);
+        c.bus.write32(CHILD_OBJ + VTABLE, GVT);
+        c.bus.write32(POPUP_A + VTABLE, GVT);
+        c.bus.write32(POPUP_B + VTABLE, GVT);
+        for k in 0..16 {
+            c.bus.write32(widget(k) + VTABLE, GVT);
+        }
+        // The splash graph: the module and views behind the app word, the renderer and the render
+        // state; the splash object itself is made of floats.
+        for offset in (0..0x1100).step_by(4) {
+            let value = FLOATS[(rng.next_u32() % 16) as usize];
+            c.bus.write32(SPLASH + offset, value);
+        }
+        for (base, bytes) in [
+            (MODULE_OBJ, 0x100),
+            (VIEWS_OBJ, 0x100),
+            (RENDER_STATE, 0x1100),
+            (RENDERER, 0x1100),
+        ] {
+            fill_words(c, &mut rng, base, bytes);
+        }
+        c.bus.write32(APP_OBJ + 0x84, MODULE_OBJ);
+        c.bus.write32(MODULE_OBJ + 0x84, VIEWS_OBJ);
+        c.bus.write32(VIEWS_OBJ + 0x10, 2);
+        c.bus.write32(VIEW_OBJ + 0x0c, GVT);
+        c.bus.write32(VIEW_OBJ + VTABLE, GVT);
+        c.bus.write32(GAME_GP.wrapping_sub(0x854), RENDER_STATE);
+        c.bus.write32(RENDER_STATE + 0xe84, RECORD_OBJ);
+        c.bus.write32(GAME_GP + 0x2a90, RENDERER);
+        c.bus.write32(RENDERER + 0x10d8, GVT);
+        c.bus
+            .write32(GAME_GP + 0xa0c, 0x3f80_0000 | (rng.next_u32() & 0x7f_ffff));
+        // The callee answers: zero, one, pointers, wide and negative words.
+        for n in 0..128u32 {
+            let value: u64 = match rng.next_u32() % 9 {
+                0 | 1 => 0,
+                2 => 1,
+                3 | 4 => wide(widget(rng.next_u32()), rng.next_u32()),
+                5 => u64::MAX,
+                6 => 0x1_0000_0000 | rng.next_u32() as u64,
+                7 => (rng.next_u32() % 16) as u64,
+                _ => rng.next_u32() as u64,
+            };
+            c.bus.write64(ANSWERS + 8 * n, value);
+        }
+        // Argument lanes: whole registers, the first a (wide) state pointer.
+        let random = (rng.next_u32() as u64) << 32 | rng.next_u32() as u64;
+        c.g[A0][0] = wide(THIS, seed);
+        c.g[A1][0] = wide(widget(rng.next_u32()), rng.next_u32());
+        c.g[A2][0] = random.rotate_left(17);
+        c.g[A3][0] = random.rotate_left(33);
+        c.g[T0][0] = random.rotate_left(5);
+        c.g[T1][0] = random.rotate_left(9);
+        c.f[12] = rng.next_u32();
+        c.f[13] = rng.next_u32();
+        rng
+    }
+
+    /// Sets the callee answer of call `n` (the fakes answer from this table by call index).
+    fn answer_at(c: &mut Cpu, n: u32, value: u64) {
+        c.bus.write64(ANSWERS + 8 * n, value);
+    }
+
+    macro_rules! boundary_test {
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
+            boundary_test!($name, $entry, $old, $new, $seeds, |_c, _seed, _rng| {});
+        };
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
+            #[test]
+            fn $name() {
+                fn old(c: &mut Cpu) {
+                    $old(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                fn new(c: &mut Cpu) {
+                    $new(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
+                fakes::boundary_mapped(
+                    old,
+                    new,
+                    $seeds,
+                    &|c, seed| {
+                        let mut rng = setup(c, seed, $entry);
+                        tweak(c, seed, &mut rng);
+                    },
+                    keep,
+                    &[],
+                );
+            }
+        };
+    }
+
+    /// Forces the answers of calls `first..first + count` to the bits of `pattern` (0 or 1 per call).
+    fn force_bits(c: &mut Cpu, first: u32, count: u32, pattern: u32) {
+        for i in 0..count {
+            answer_at(c, first + i, ((pattern >> i) & 1) as u64);
+        }
+    }
+
+    /// Writes `value` into the word at `base + field`.
+    fn put(c: &mut Cpu, base: u32, field: u32, value: u32) {
+        c.bus.write32(base + field, value);
+    }
+
+    /// The hash the game's `StrHash` makes of `name`, as the word a widget holds.
+    fn hash_word(name: &str) -> u32 {
+        str_hash_bytes(name.as_bytes())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Constructors, destructors and wrappers. Branch coverage: no branches; the argument lanes
+    // (whole registers with stale upper halves), the callee answers and, from seed 12 on, an
+    // unwound first..sixth call vary.
+
+    boundary_test!(
+        yn_dialog_dtor_boundary,
+        0x0021_c798,
+        ee::s05::f_0021c798__generated,
+        yn_dialog_dtor_a,
+        24
+    );
+    boundary_test!(
+        yn_dialog_ctor_boundary,
+        0x0021_c7c0,
+        ee::s05::f_0021c7c0__generated,
+        yn_dialog_ctor_a,
+        24
+    );
+    boundary_test!(
+        yn_dialog_update_boundary,
+        0x0021_c828,
+        ee::s05::f_0021c828__generated,
+        yn_dialog_update_a,
+        24
+    );
+    boundary_test!(
+        buy_attrib_ctor_2_boundary,
+        0x0022_0df8,
+        ee::s05::f_00220df8__generated,
+        buy_attrib_ctor_2_a,
+        24
+    );
+    boundary_test!(
+        buy_attrib_dtor_boundary,
+        0x0022_0e30,
+        ee::s05::f_00220e30__generated,
+        buy_attrib_dtor_a,
+        24
+    );
+    boundary_test!(
+        trophy_ctor_boundary,
+        0x0022_22f8,
+        ee::s05::f_002222f8__generated,
+        trophy_ctor_a,
+        24
+    );
+    boundary_test!(
+        trophy_ctor_2_boundary,
+        0x0022_2358,
+        ee::s05::f_00222358__generated,
+        trophy_ctor_2_a,
+        24
+    );
+    boundary_test!(
+        trophy_dtor_boundary,
+        0x0022_23c0,
+        ee::s05::f_002223c0__generated,
+        trophy_dtor_a,
+        24
+    );
+    boundary_test!(
+        ssxapp_global_ctors_boundary,
+        0x0024_7e20,
+        ee::s06::f_00247e20__generated,
+        ssxapp_global_ctors_a,
+        24
+    );
+    boundary_test!(
+        ssxapp_global_dtors_boundary,
+        0x0024_7e40,
+        ee::s06::f_00247e40__generated,
+        ssxapp_global_dtors_a,
+        24
+    );
+
+    // -----------------------------------------------------------------------------------------
+    // cFEStateMainMenu and NetFEState. Branch coverage: Init with and without a screen (the
+    // CreateScreen answer is null on every fifth call index), the two pending groups answering
+    // zero and nonzero in every combination (the answers of calls 12..17 are bits of the seed),
+    // and an unwind at every call; OnChildEvent with events 0x15, 0x16, other and 0x1_0000_0016
+    // (whole-register compares) and the child's answer zero and nonzero, every widget missing or
+    // present; the NetFE popup action with and without a widget, with action 7, other actions;
+    // ShowPopup with an attached popup, the popup already on top and a different one.
+
+    boundary_test!(
+        main_menu_init_boundary,
+        0x0019_4aa8,
+        ee::s02::f_00194aa8__generated,
+        main_menu_init_a,
+        160,
+        |c, seed, _rng| {
+            force_bits(c, 12, 6, seed >> 1);
+        }
+    );
+    boundary_test!(
+        main_menu_on_child_event_boundary,
+        0x0019_5328,
+        ee::s02::f_00195328__generated,
+        main_menu_on_child_event_a,
+        160,
+        |c, seed, _rng| {
+            c.g[A2][0] = [
+                0x16,
+                0x16,
+                0x16,
+                0x15,
+                0x17,
+                0,
+                0x1_0000_0016,
+                u64::MAX,
+                0x16,
+                0x16,
+            ][seed as usize % 10];
+            c.g[A1][0] = wide(CHILD_OBJ, seed);
+            answer_at(c, 0, (seed / 10 % 2) as u64);
+        }
+    );
+    boundary_test!(
+        net_fe_state_on_widget_action_boundary,
+        0x001a_8918,
+        ee::s03::f_001a8918__generated,
+        net_fe_state_on_widget_action_a,
+        80,
+        |c, seed, rng| {
+            c.g[A2][0] = [7, 7, 7, 0, 5, 0x1_0000_0007, u64::MAX, 7][seed as usize % 8];
+            let widget = if seed % 9 == 0 {
+                0
+            } else {
+                wide(widget(seed), seed)
+            };
+            c.g[A1][0] = widget;
+            put(c, THIS, ENGINE, ENGINE_OBJ);
+            let _ = rng;
+        }
+    );
+    boundary_test!(
+        net_fe_state_show_popup_boundary,
+        0x001a_9bc0,
+        ee::s03::f_001a9bc0__generated,
+        net_fe_state_show_popup_a,
+        120,
+        |c, seed, _rng| {
+            let popup = if seed % 2 == 0 { POPUP_A } else { POPUP_B };
+            c.g[A1][0] = wide(popup, seed);
+            put(
+                c,
+                popup,
+                0x2b8,
+                [0, 1, 0, 0x1_0000, 0, 0][seed as usize % 6],
+            );
+            put(
+                c,
+                popup,
+                0x1c,
+                [0, u32::MAX, 0x1234_5678, 0x500, 0xc0ff, 0xffff][seed as usize % 6],
+            );
+            // The call that finds the popup on top answers the popup itself on every third seed.
+            answer_at(
+                c,
+                0,
+                if seed % 3 == 0 {
+                    popup as u64
+                } else {
+                    0x1000 + seed as u64
+                },
+            );
+        }
+    );
+
+    /// Main menu actions: 5 with every game mode value (and out-of-table ones), 6, 7, 8, others.
+    const MENU_ACTIONS: [u64; 20] = [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        6,
+        7,
+        8,
+        8,
+        8,
+        0,
+        4,
+        9,
+        0x1_0000_0005,
+        u64::MAX,
+        5,
+        5,
+        8,
+    ];
+    const MENU_VALUES: [u32; 12] = [5, 9, 0xb, 0x16, 0x16, 0x31, 7, 0, 0x32, u32::MAX, 0x16, 4];
+
+    // Branch coverage: no widget; every action of MENU_ACTIONS; action 5 with every value of
+    // MENU_VALUES (the five table entries, the default entries and out-of-table values), the
+    // mark at +0x48 clear and set (value 0x16 opens the popup or switches); action 8 with the
+    // counter byte below and from 7 (also past 0x7f, a negative signed byte); every widget
+    // missing or present through the FindObject answers.
+    boundary_test!(
+        main_menu_on_widget_action_boundary,
+        0x0019_4ea8,
+        ee::s02::f_00194ea8__generated,
+        main_menu_on_widget_action_a,
+        480,
+        |c, seed, _rng| {
+            c.g[A2][0] = MENU_ACTIONS[seed as usize % 20];
+            let widget = widget(seed / 20);
+            c.g[A1][0] = if seed % 13 == 0 {
+                0
+            } else {
+                wide(widget, seed)
+            };
+            put(
+                c,
+                widget,
+                WIDGET_ACTION_VALUE,
+                MENU_VALUES[(seed / 3) as usize % 12],
+            );
+            put(c, THIS, 0x48, [0, 0, 1, 0][(seed / 7) as usize % 4]);
+            c.bus.write8(
+                THIS + 0x54,
+                [0, 3, 5, 6, 0x7f, 0xff, 0x80, 1][(seed / 5) as usize % 8],
+            );
+            c.bus.write8(THIS + 0x14, (seed / 11) as u8);
+        }
+    );
+
+    // -----------------------------------------------------------------------------------------
+    // cFEStateBuyAttrib. The state's seven values, levels and bonus points, the cost and the
+    // money are set per seed (negative, zero, small, large and level-11 values); every widget
+    // is missing or present through the FindObject answers.
+
+    /// The attribute arrays of `THIS`: values, levels and bonus points drawn per seed.
+    fn attribute_arrays(c: &mut Cpu, seed: u32) {
+        for row in 0..7u32 {
+            let key = fakes::mix((seed as u64) << 8 | row as u64) as u32;
+            put(
+                c,
+                THIS,
+                ba::VALUES + 4 * row,
+                [0, 4, 5, 9, 14, 37, 60, u32::MAX - 6][(key % 8) as usize],
+            );
+            put(
+                c,
+                THIS,
+                ba::LEVELS + 4 * row,
+                [0, 1, 3, 10, 11, 12, 4, u32::MAX][(key / 8 % 8) as usize],
+            );
+            put(
+                c,
+                THIS,
+                ba::BONUS + 4 * row,
+                [0, 0, 1, 2, 3, u32::MAX, 1, 0][(key / 64 % 8) as usize],
+            );
+        }
+        put(
+            c,
+            THIS,
+            ba::TOTAL_COST,
+            [0, 7, 100, u32::MAX, 3, 250][(seed / 3 % 6) as usize],
+        );
+        put(
+            c,
+            THIS,
+            ba::MONEY,
+            [0, 50, 100, 500, u32::MAX, 3][(seed / 7 % 6) as usize],
+        );
+        put(
+            c,
+            THIS,
+            ba::PROMPT_OPEN,
+            [0, 1, 0, 0, 7, 0][(seed / 5 % 6) as usize],
+        );
+        put(c, THIS, ba::PROMPT_WIDGET, widget(seed));
+    }
+
+    boundary_test!(
+        buy_attrib_init_boundary,
+        0x001f_4830,
+        ee::s04::f_001f4830__generated,
+        buy_attrib_init_a,
+        120,
+        |c, seed, _rng| {
+            attribute_arrays(c, seed);
+        }
+    );
+    boundary_test!(
+        buy_attrib_on_widget_created_boundary,
+        0x001f_4910,
+        ee::s04::f_001f4910__generated,
+        buy_attrib_on_widget_created_a,
+        120,
+        |c, seed, _rng| {
+            let hash = [
+                hash_word("BuyAttributesPrompt"),
+                hash_word("AttribMenu"),
+                hash_word("Buy_yes"),
+                hash_word("Buy_no"),
+                0x1234_5678,
+                hash_word("Buy_no"),
+                hash_word("AttribMenu"),
+                0,
+            ][seed as usize % 8];
+            let widget = widget(seed / 8);
+            c.g[A1][0] = wide(widget, seed);
+            put(c, widget, WIDGET_NAME_HASH, hash);
+        }
+    );
+    boundary_test!(
+        buy_attrib_transition_in_boundary,
+        0x001f_49d0,
+        ee::s04::f_001f49d0__generated,
+        buy_attrib_transition_in_a,
+        48,
+        |c, seed, _rng| {
+            c.g[A1][0] = [0, 1, 0x1_0000_0000, u64::MAX, 5, 0][seed as usize % 6];
+        }
+    );
+    boundary_test!(
+        buy_attrib_on_activate_boundary,
+        0x001f_49f8,
+        ee::s04::f_001f49f8__generated,
+        buy_attrib_on_activate_a,
+        48,
+        |c, seed, _rng| {
+            put(c, THIS, ba::PROMPT_WIDGET, widget(seed));
+        }
+    );
+    boundary_test!(
+        buy_attrib_on_widget_notify_boundary,
+        0x001f_4a38,
+        ee::s04::f_001f4a38__generated,
+        buy_attrib_on_widget_notify_a,
+        48,
+        |c, seed, _rng| {
+            c.g[A2][0] = [
+                0,
+                7,
+                8,
+                9,
+                10,
+                11,
+                0x100,
+                u64::MAX,
+                0x1_0000_0008,
+                0x1_0000_000a,
+                5,
+                9,
+            ][seed as usize % 12];
+        }
+    );
+    boundary_test!(
+        buy_attrib_on_child_event_boundary,
+        0x001f_4a60,
+        ee::s04::f_001f4a60__generated,
+        buy_attrib_on_child_event_a,
+        96,
+        |c, seed, _rng| {
+            c.g[A2][0] =
+                [0x16, 0x16, 0x16, 0x15, 0x17, 0x1_0000_0016, u64::MAX, 0x16][seed as usize % 8];
+            let child = widget(seed / 8);
+            c.g[A1][0] = wide(child, seed);
+            put(
+                c,
+                child,
+                0x6c,
+                [0, 1, 0x1_0000, 0, u32::MAX, 5][(seed / 3) as usize % 6],
+            );
+        }
+    );
+    boundary_test!(
+        buy_attrib_on_widget_action_boundary,
+        0x001f_4a90,
+        ee::s04::f_001f4a90__generated,
+        buy_attrib_on_widget_action_a,
+        240,
+        |c, seed, _rng| {
+            attribute_arrays(c, seed);
+            c.g[A2][0] =
+                [5, 5, 5, 6, 6, 6, 5, 7, 0, 0x1_0000_0005, 6, u64::MAX][seed as usize % 12];
+            c.g[A1][0] = if seed % 11 == 0 {
+                0
+            } else {
+                wide(widget(seed / 12), seed)
+            };
+            // The factory's answer (the state the widget leads to; call 0 on the back action) and the
+            // thread lookup (call 2) are forced.
+            answer_at(c, 0, [0, 5, 0x1_0000_0000, 9][(seed / 13 % 4) as usize]);
+            answer_at(c, 2, (seed / 17 % 4) as u64);
+        }
+    );
+    boundary_test!(
+        buy_attrib_post_input_boundary,
+        0x001f_4c30,
+        ee::s04::f_001f4c30__generated,
+        buy_attrib_post_input_a,
+        480,
+        |c, seed, _rng| {
+            attribute_arrays(c, seed);
+            // The selected row byte of every widget (the menu is whichever widget FindObject answers).
+            for k in 0..16 {
+                c.bus.write8(widget(k) + 0x95, ((seed / 5 + k) % 7) as u8);
+            }
+            c.g[A1][0] = wide(INPUT_OBJ, seed);
+            // Calls: 0 PostInput, 1 GetInstance, 2 GetInterface, 3 StrHash, 4 FindObject, 5 the left
+            // query, then either the cost (left pressed) or the right query and its cost.
+            answer_at(c, 4, 1 + seed as u64 % 3);
+            answer_at(c, 5, (seed / 2 % 2) as u64);
+            answer_at(
+                c,
+                6,
+                if seed / 4 % 3 == 0 {
+                    0
+                } else {
+                    1 + seed as u64 % 40
+                },
+            );
+            answer_at(c, 7, 1 + seed as u64 % 30);
+            answer_at(c, 8, 1 + seed as u64 % 20);
+            for n in 9..14 {
+                answer_at(c, n, [0, 1, 1, 0][(seed / 8 % 4) as usize]);
+            }
+        }
+    );
+    boundary_test!(
+        buy_attrib_update_total_cost_boundary,
+        0x001f_5240,
+        ee::s04::f_001f5240__generated,
+        buy_attrib_update_total_cost_a,
+        64,
+        |c, seed, _rng| {
+            attribute_arrays(c, seed);
+        }
+    );
+    boundary_test!(
+        buy_attrib_update_money_boundary,
+        0x001f_52a0,
+        ee::s04::f_001f52a0__generated,
+        buy_attrib_update_money_a,
+        64,
+        |c, seed, _rng| {
+            attribute_arrays(c, seed);
+        }
+    );
+    boundary_test!(
+        buy_attrib_update_level_text_boundary,
+        0x001f_4ea8,
+        ee::s04::f_001f4ea8__generated,
+        buy_attrib_update_level_text_a,
+        160,
+        |c, seed, _rng| {
+            attribute_arrays(c, seed);
+        }
+    );
+    boundary_test!(
+        buy_attrib_update_cost_text_boundary,
+        0x001f_4fc0,
+        ee::s04::f_001f4fc0__generated,
+        buy_attrib_update_cost_text_a,
+        160,
+        |c, seed, _rng| {
+            attribute_arrays(c, seed);
+        }
+    );
+    boundary_test!(
+        buy_attrib_update_bars_boundary,
+        0x001f_50b0,
+        ee::s04::f_001f50b0__generated,
+        buy_attrib_update_bars_a,
+        160,
+        |c, seed, _rng| {
+            attribute_arrays(c, seed);
+            // The bar scale: a few floats, including one the product of which would round.
+            c.bus.write32(
+                GAME_GP.wrapping_sub(0x554c),
+                [
+                    0x3f80_0000,
+                    0x4048_f5c3,
+                    0xbf00_0000,
+                    0x0000_0000,
+                    0x42c8_0000,
+                ][seed as usize % 5],
+            );
+        }
+    );
+    boundary_test!(
+        buy_attrib_commit_purchase_boundary,
+        0x001f_5300,
+        ee::s04::f_001f5300__generated,
+        buy_attrib_commit_purchase_a,
+        200,
+        |c, seed, _rng| {
+            attribute_arrays(c, seed);
+            // Small bonus counts keep the buy loops short; the money word and cost are as set.
+            for row in 0..7u32 {
+                put(
+                    c,
+                    THIS,
+                    ba::BONUS + 4 * row,
+                    [0, 1, 2, 3, 0, u32::MAX, 1][((seed + row) % 7) as usize],
+                );
+            }
+        }
+    );
+
+    // -----------------------------------------------------------------------------------------
+    // OVScreenYNDialog and OVScreenTrophy. Branch coverage: Init with and without a screen, every
+    // dialog mode (0..6, 7, 9, -1, 0x1_0000_0003) and widgets present or missing; the created
+    // widget named "Menu0000" or not with mode 6 or not; every notification; the trophy action
+    // 5/6/other with and without a widget, an action value of 1 or not, the factory answering a
+    // state or none.
+
+    boundary_test!(
+        yn_dialog_init_boundary,
+        0x0020_d338,
+        ee::s05::f_0020d338__generated,
+        yn_dialog_init_a,
+        200,
+        |c, seed, _rng| {
+            put(
+                c,
+                THIS,
+                YN_MODE,
+                [0, 1, 2, 3, 4, 5, 6, 7, 9, u32::MAX, 3, 6, 1][seed as usize % 13],
+            );
+        }
+    );
+    boundary_test!(
+        yn_dialog_on_widget_created_boundary,
+        0x0020_d4f0,
+        ee::s05::f_0020d4f0__generated,
+        yn_dialog_on_widget_created_a,
+        96,
+        |c, seed, _rng| {
+            let widget = widget(seed / 4);
+            c.g[A1][0] = wide(widget, seed);
+            put(
+                c,
+                widget,
+                WIDGET_NAME_HASH,
+                if seed % 4 == 0 {
+                    0x1234
+                } else {
+                    hash_word("Menu0000")
+                },
+            );
+            put(
+                c,
+                THIS,
+                YN_MODE,
+                [6, 0, 6, 1, 0x1_0000_0006u64 as u32, 5][(seed / 2) as usize % 6],
+            );
+        }
+    );
+    boundary_test!(
+        yn_dialog_on_widget_notify_boundary,
+        0x0020_d568,
+        ee::s05::f_0020d568__generated,
+        yn_dialog_on_widget_notify_a,
+        48,
+        |c, seed, _rng| {
+            c.g[A2][0] = [
+                0,
+                7,
+                8,
+                9,
+                10,
+                11,
+                0x100,
+                u64::MAX,
+                0x1_0000_0008,
+                0x1_0000_000a,
+                5,
+                9,
+            ][seed as usize % 12];
+        }
+    );
+    boundary_test!(
+        trophy_init_boundary,
+        0x0020_e938,
+        ee::s05::f_0020e938__generated,
+        trophy_init_a,
+        96
+    );
+    boundary_test!(
+        trophy_on_widget_action_boundary,
+        0x0020_e9a0,
+        ee::s05::f_0020e9a0__generated,
+        trophy_on_widget_action_a,
+        240,
+        |c, seed, _rng| {
+            c.g[A2][0] =
+                [5, 5, 6, 6, 5, 6, 7, 0, 0x1_0000_0005, u64::MAX, 5, 6][seed as usize % 12];
+            let widget = widget(seed / 12);
+            c.g[A1][0] = if seed % 7 == 0 { 0 } else { wide(widget, seed) };
+            put(
+                c,
+                widget,
+                WIDGET_ACTION_VALUE,
+                [1, 0, 1, 2, 1, u32::MAX][(seed / 3) as usize % 6],
+            );
+            // The factory's answer (the state): call 1 on action 5 (after the scale call), call 0
+            // on action 6.
+            answer_at(c, 0, [0, 6, 0x1_0000_0000, 9][(seed / 5 % 4) as usize]);
+            answer_at(c, 1, [0, 6, 0x1_0000_0000, 9][(seed / 5 % 4) as usize]);
+        }
+    );
+
+    // -----------------------------------------------------------------------------------------
+    // cSplashManager. The manager object is made of floats; the counts, the global limits, the
+    // random seed, the position buffers and the view graph are set per seed. The leaf
+    // initialisers are compared on their whole RAM effect (including the generator's seed word).
+
+    /// A float of the pool for choice `k` of fixture `seed`.
+    fn pool_float(seed: u32, k: u32) -> u32 {
+        FLOATS[(fakes::mix((seed as u64) << 8 | k as u64) % 16) as usize]
+    }
+
+    /// The position buffer (four floats) and the range block behind it.
+    fn float_buffers(c: &mut Cpu, seed: u32) {
+        for i in 0..8 {
+            put(c, POS_BUF, 4 * i, pool_float(seed, i));
+        }
+    }
+
+    /// The counts of live drops and crystals and the global limits.
+    fn splash_counts(c: &mut Cpu, seed: u32) {
+        put(
+            c,
+            SPLASH,
+            sp::DROP_COUNT,
+            [0, 1, 5, 27, 28, 29, 30, 100, u32::MAX, 3][(seed % 10) as usize],
+        );
+        put(
+            c,
+            SPLASH,
+            sp::CRYSTAL_COUNT,
+            [0, 20, 28, 29, 30, 2, 100, 7, u32::MAX, 1][(seed / 3 % 10) as usize],
+        );
+        put(
+            c,
+            GAME_GP,
+            0x1164,
+            [29, 5, 0, 29, 2, 29][(seed / 7 % 6) as usize],
+        );
+        put(
+            c,
+            GAME_GP,
+            0x1168,
+            [29, 3, 0, 29, 30, 29][(seed / 11 % 6) as usize],
+        );
+    }
+
+    boundary_test!(
+        splash_init_field0_boundary,
+        0x002f_2588,
+        ee::s09::f_002f2588__generated,
+        splash_init_field0_a,
+        24,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH + 0x1c + 4 * seed, seed);
+        }
+    );
+    boundary_test!(
+        splash_init_field4_boundary,
+        0x002f_2d60,
+        ee::s09::f_002f2d60__generated,
+        splash_init_field4_a,
+        24,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH + 0x724 + 4 * seed, seed);
+        }
+    );
+    boundary_test!(
+        splash_reset_boundary,
+        0x002f_39c8,
+        ee::s09::f_002f39c8__generated,
+        splash_reset_a,
+        24,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH, seed);
+        }
+    );
+    boundary_test!(
+        splash_ctor_boundary,
+        0x002f_3550,
+        ee::s09::f_002f3550__generated,
+        splash_ctor_a,
+        64,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH, seed);
+        }
+    );
+    boundary_test!(
+        splash_dtor_boundary,
+        0x002f_3618,
+        ee::s09::f_002f3618__generated,
+        splash_dtor_a,
+        24,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH, seed);
+        }
+    );
+    boundary_test!(
+        splash_add_drop_boundary,
+        0x002f_37a8,
+        ee::s09::f_002f37a8__generated,
+        splash_add_drop_a,
+        120,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH, seed);
+            c.g[A1][0] = wide(POS_BUF, seed / 2);
+            c.g[A2][0] = wide(POS_BUF + 0x10, seed / 3);
+            float_buffers(c, seed);
+            splash_counts(c, seed);
+        }
+    );
+    boundary_test!(
+        splash_set_snow_amount_boundary,
+        0x002f_4330,
+        ee::s09::f_002f4330__generated,
+        splash_set_snow_amount_a,
+        160,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH, seed);
+            c.f[12] = pool_float(seed, 20);
+            put(c, GAME_GP, 0x1190, pool_float(seed / 3, 21));
+        }
+    );
+    boundary_test!(
+        splash_reset_for_camera_boundary,
+        0x002f_41a8,
+        ee::s09::f_002f41a8__generated,
+        splash_reset_for_camera_a,
+        160,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH, seed);
+            put(c, VIEWS_OBJ, 0x10, [0, 1, 2, 3, 2, 1][(seed % 6) as usize]);
+            for i in 0..3 {
+                put(
+                    c,
+                    VIEWS_OBJ,
+                    4 + 4 * i,
+                    if (seed >> (i + 1)) & 1 == 0 {
+                        SPLASH
+                    } else {
+                        0x1234
+                    },
+                );
+            }
+        }
+    );
+    boundary_test!(
+        splash_add_all_views_boundary,
+        0x002f_4118,
+        ee::s09::f_002f4118__generated,
+        splash_add_all_views_a,
+        120,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(POS_BUF, seed);
+            c.f[12] = pool_float(seed, 30);
+            put(c, VIEWS_OBJ, 0x10, [0, 1, 2, 3, 2, 1][(seed % 6) as usize]);
+        }
+    );
+    boundary_test!(
+        splash_init_drop_boundary,
+        0x002f_2598,
+        ee::s09::f_002f2598__generated,
+        splash_init_drop_a,
+        200,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH + 0x1c, seed);
+            c.g[A1][0] = wide(POS_BUF, seed / 2);
+            c.g[A2][0] = wide(POS_BUF + 0x10, seed / 3);
+            float_buffers(c, seed);
+        }
+    );
+    boundary_test!(
+        splash_init_crystal_boundary,
+        0x002f_2d70,
+        ee::s09::f_002f2d70__generated,
+        splash_init_crystal_a,
+        200,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH + 0x724, seed);
+            c.g[A1][0] = wide(POS_BUF, seed / 2);
+            c.g[A2][0] = [0, 1, 3, u64::MAX, 20, 0x1_0000_0002, 2, 5][(seed / 3 % 8) as usize];
+            float_buffers(c, seed);
+        }
+    );
+    boundary_test!(
+        splash_spawn_crystals_boundary,
+        0x002f_3640,
+        ee::s09::f_002f3640__generated,
+        splash_spawn_crystals_a,
+        160,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH, seed);
+            c.g[A1][0] = wide(POS_BUF, seed / 2);
+            c.g[A2][0] =
+                [0, 1, 3, 5, u64::MAX, 40, 2, 0xffff_ffff_0000_0003][(seed / 3 % 8) as usize];
+            float_buffers(c, seed);
+            splash_counts(c, seed);
+        }
+    );
+    boundary_test!(
+        splash_emit_pending_boundary,
+        0x002f_3810,
+        ee::s09::f_002f3810__generated,
+        splash_emit_pending_a,
+        200,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH, seed);
+            put(
+                c,
+                SPLASH,
+                sp::EMIT_REMAINDER,
+                [
+                    0x0000_0000,
+                    0x3f00_0000,
+                    0x3fc0_0000,
+                    0x406c_cccd,
+                    0x414e_6666,
+                    0xc000_0000,
+                    0x42c8_0000,
+                    0x4040_0000,
+                ][(seed % 8) as usize],
+            );
+            put(
+                c,
+                GAME_GP,
+                0x116c,
+                [0, 0x3f80_0000, 0x3f00_0000, 0x3e80_0000][(seed / 8 % 4) as usize],
+            );
+            put(c, GAME_GP, 0x1174, [1, 5, 0, 3, 7][(seed / 5 % 5) as usize]);
+            put(
+                c,
+                GAME_GP,
+                0x1178,
+                [5, 5, 0, 2, 20][(seed / 7 % 5) as usize],
+            );
+            splash_counts(c, seed);
+        }
+    );
+    boundary_test!(
+        splash_add_from_point_boundary,
+        0x002f_4260,
+        ee::s09::f_002f4260__generated,
+        splash_add_from_point_a,
+        240,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH, seed);
+            c.g[A1][0] = wide(POS_BUF, seed / 2);
+            c.f[12] = pool_float(seed, 40);
+            for i in 0..4 {
+                put(c, POS_BUF, 4 * i, pool_float(seed / 5, 50 + i));
+                put(
+                    c,
+                    SPLASH,
+                    sp::REFERENCE + 4 * i,
+                    [0, 0x3f80_0000, 0x3f00_0000, 0x4120_0000][((seed / 7 + i) % 4) as usize],
+                );
+            }
+            put(c, SPLASH, sp::SNOW_AMOUNT, pool_float(seed / 3, 60));
+            put(c, GAME_GP, 0x1188, pool_float(seed / 11, 61));
+        }
+    );
+    boundary_test!(
+        splash_render_drop_boundary,
+        0x002f_2c30,
+        ee::s09::f_002f2c30__generated,
+        splash_render_drop_a,
+        160,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH + 0x1c, seed);
+            c.g[A1][0] = wide(POS_BUF, seed / 2);
+            float_buffers(c, seed);
+            put(c, GAME_GP, 0x2408, seed & 1);
+            put(c, GAME_GP, 0x2418, seed / 2 & 1);
+        }
+    );
+    boundary_test!(
+        splash_render_crystal_boundary,
+        0x002f_3418,
+        ee::s09::f_002f3418__generated,
+        splash_render_crystal_a,
+        160,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH + 0x724, seed);
+            c.g[A1][0] = wide(POS_BUF, seed / 2);
+            float_buffers(c, seed);
+            put(c, GAME_GP, 0x2428, seed & 1);
+            put(c, GAME_GP, 0x2438, seed / 2 & 1);
+        }
+    );
+
+    boundary_test!(
+        splash_update_crystal_boundary,
+        0x002f_3030,
+        ee::s09::f_002f3030__generated,
+        splash_update_crystal_a,
+        400,
+        |c, seed, _rng| {
+            c.g[A0][0] = wide(SPLASH + 0x724 + 0x4c * (seed % 3), seed);
+            c.f[12] = pool_float(seed, 70);
+            let crystal = SPLASH + 0x724 + 0x4c * (seed % 3);
+            // The timer, age and life, position and radii are drawn from the pool per seed; the
+            // reference point and thresholds are the image's globals.
+            for (field, k) in [
+                (0x40, 1),
+                (0x20, 2),
+                (0x24, 3),
+                (0x8, 4),
+                (0xc, 5),
+                (0x10, 6),
+                (0x14, 7),
+                (0x18, 8),
+                (0x1c, 9),
+            ] {
+                put(c, crystal, field, pool_float(seed / 2, k));
+            }
+            put(c, crystal, 4, 1);
+        }
+    );
+
+    boundary_test!(
+        splash_update_drop_boundary,
+        0x002f_2810,
+        ee::s09::f_002f2810__generated,
+        splash_update_drop_a,
+        400,
+        |c, seed, _rng| {
+            let drop = SPLASH + 0x1c + 0x3c * (seed % 3);
+            c.g[A0][0] = wide(drop, seed);
+            c.f[12] = pool_float(seed, 80);
+            // The age, life, position, sizes and velocity are drawn from the pool per seed.
+            for (field, k) in [
+                (0x1c, 1),
+                (0x20, 2),
+                (0x4, 3),
+                (0x8, 4),
+                (0xc, 5),
+                (0x10, 6),
+                (0x14, 7),
+                (0x18, 8),
+            ] {
+                put(c, drop, field, pool_float(seed / 2, k));
+            }
+            put(c, drop, 0, 1);
+        }
+    );
+}

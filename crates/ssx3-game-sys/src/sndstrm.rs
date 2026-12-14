@@ -360,6 +360,28 @@ fn entry_at(q: u32, idx: u16) -> u32 {
     q.wrapping_add(off).wrapping_add(PQ_ENTRIES)
 }
 
+/// Guest outputs stay live: their stores can alias inputs, and callbacks can change their words.
+enum StatusOutput<'a> {
+    Owned(&'a mut [u32]),
+    Guest(u32),
+}
+
+impl StatusOutput<'_> {
+    fn write(&mut self, c: &mut Cpu, index: usize, value: u32) {
+        match self {
+            Self::Owned(words) => words[index] = value,
+            Self::Guest(base) => ww(c, base.wrapping_add(4 * index as u32), value),
+        }
+    }
+
+    fn read(&self, c: &mut Cpu, index: usize) -> u32 {
+        match self {
+            Self::Owned(words) => words[index],
+            Self::Guest(base) => rw(c, base.wrapping_add(4 * index as u32)),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The functions.
 
@@ -740,8 +762,36 @@ pub fn find_request(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
 /// `x * 1000 / rate` through `SND_UMul32x32` and `SND_UDiv64by32`), and `st[3]` is
 /// `req+0x1c * 1000 / rate` (32-bit).
 pub fn get_request_status(c: &mut Cpu, handle: u32, st: u32) -> Result<u32, Unwound> {
+    request_status(c, handle, &mut StatusOutput::Guest(st))
+}
+
+/// A request status, including the exact return code and all four initialized output words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestStatus {
+    pub code: u32,
+    /// 0 inactive, 1 queued, 2 current, 3 unknown; also 0 when `code` is an error.
+    pub state: u32,
+    pub position_ms: u32,
+    pub remaining_ms: u32,
+    pub outstanding_ms: u32,
+}
+
+/// Query a request without a guest output buffer. An invalid handle retains four zero words.
+pub fn get_request_status_value(c: &mut Cpu, handle: u32) -> Result<RequestStatus, Unwound> {
+    let mut words = [0; 4];
+    let code = request_status(c, handle, &mut StatusOutput::Owned(&mut words))?;
+    Ok(RequestStatus {
+        code,
+        state: words[0],
+        position_ms: words[1],
+        remaining_ms: words[2],
+        outstanding_ms: words[3],
+    })
+}
+
+fn request_status(c: &mut Cpu, handle: u32, st: &mut StatusOutput<'_>) -> Result<u32, Unwound> {
     for i in 0..4 {
-        ww(c, st.wrapping_add(4 * i), 0);
+        st.write(c, i, 0);
     }
     if (handle as i32) < 0 {
         return Ok(ERR_HANDLE);
@@ -752,33 +802,33 @@ pub fn get_request_status(c: &mut Cpu, handle: u32, st: u32) -> Result<u32, Unwo
     }
     let req = gcall(c, FIND_REQUEST, [handle])?;
     if req == 0 {
-        ww(c, st, 3);
+        st.write(c, 0, 3);
         return Ok(0);
     }
     if rb(c, req.wrapping_add(RQ_CONTINUATION)) == 0 {
-        ww(c, st, 0);
+        st.write(c, 0, 0);
         return Ok(0);
     }
     let rate = u32::from(if rw(c, stream.wrapping_add(ST_ALLOCATED)) == req {
-        ww(c, st, 2);
+        st.write(c, 0, 2);
         rh(c, stream.wrapping_add(ST_CURSF))
     } else {
-        ww(c, st, 1);
+        st.write(c, 0, 1);
         rh(c, stream.wrapping_add(ST_NEWSF))
     });
     // Position and length in milliseconds.
     let position = rw(c, req.wrapping_add(RQ_CURRENT));
     let product = call64(c, UMUL32X32, sx(position), 1000)?;
     let ms = call64(c, UDIV64BY32, product, rate as u64)?;
-    ww(c, st.wrapping_add(4), ms as u32);
+    st.write(c, 1, ms as u32);
     let end = rw(c, req.wrapping_add(RQ_TOTAL));
     let start = rw(c, req.wrapping_add(RQ_CURRENT));
     let product = call64(c, UMUL32X32, sx(end.wrapping_sub(start)), 1000)?;
     let ms = call64(c, UDIV64BY32, product, rate as u64)?;
-    ww(c, st.wrapping_add(8), ms as u32);
+    st.write(c, 2, ms as u32);
     let outstanding = rw(c, req.wrapping_add(RQ_OUTSTANDING));
     let (ms, _) = divu(c, outstanding.wrapping_mul(1000), rate);
-    ww(c, st.wrapping_add(12), ms);
+    st.write(c, 3, ms);
     Ok(0)
 }
 
@@ -787,21 +837,47 @@ pub fn get_request_status(c: &mut Cpu, handle: u32, st: u32) -> Result<u32, Unwo
 /// `* 1000 / rate`; when nothing is buffered yet, the file's channel bytes, capped at 0x3d0900,
 /// times 1000 over the request's data rate). Returns -8 for an unknown stream, else 0.
 pub fn get_status(c: &mut Cpu, id: u32, out: u32) -> Result<u32, Unwound> {
-    ww(c, out.wrapping_add(8), 0);
-    ww(c, out.wrapping_add(4), 0);
-    ww(c, out, 0);
+    stream_status(c, id, &mut StatusOutput::Guest(out))
+}
+
+/// A stream status, including the exact return code and all three initialized output words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamStatus {
+    pub code: u32,
+    /// The number of allocated requests.
+    pub state: u32,
+    pub request_handle: u32,
+    pub buffered_ms: u32,
+}
+
+/// Query a stream without a guest output buffer. An unknown stream retains three zero words.
+pub fn get_status_value(c: &mut Cpu, id: u32) -> Result<StreamStatus, Unwound> {
+    let mut words = [0; 3];
+    let code = stream_status(c, id, &mut StatusOutput::Owned(&mut words))?;
+    Ok(StreamStatus {
+        code,
+        state: words[0],
+        request_handle: words[1],
+        buffered_ms: words[2],
+    })
+}
+
+fn stream_status(c: &mut Cpu, id: u32, out: &mut StatusOutput<'_>) -> Result<u32, Unwound> {
+    out.write(c, 2, 0);
+    out.write(c, 1, 0);
+    out.write(c, 0, 0);
     let stream = gcall(c, GET_STREAM, [id])?;
     if stream == 0 {
         return Ok(ERR_HANDLE);
     }
     let state = rw(c, stream.wrapping_add(ST_ALLOCATED_ITEMS));
-    ww(c, out, state);
+    out.write(c, 0, state);
     if state == 0 {
         return Ok(0);
     }
     let req = rw(c, stream.wrapping_add(ST_ALLOCATED));
     let handle = rw(c, req.wrapping_add(RQ_HANDLE));
-    ww(c, out.wrapping_add(4), handle);
+    out.write(c, 1, handle);
     if rh(c, stream.wrapping_add(ST_CURSF)) == 0 {
         return Ok(0);
     }
@@ -810,12 +886,12 @@ pub fn get_status(c: &mut Cpu, id: u32, out: u32) -> Result<u32, Unwound> {
     let frames = gcall(c, GET_BUFFERED_BYTES, [packet])?;
     let rate = u32::from(rh(c, stream.wrapping_add(ST_CURSF)));
     let (ms, _) = divu(c, frames.wrapping_mul(1000), rate);
-    ww(c, out.wrapping_add(8), ms);
+    out.write(c, 2, ms);
     if ms != 0 {
         return Ok(0);
     }
     // Nothing buffered: from the request's file instead.
-    let request = rw(c, out.wrapping_add(4));
+    let request = out.read(c, 1);
     let req = gcall(c, FIND_REQUEST, [request])?;
     if rw(c, req.wrapping_add(RQ_RATE)) == 0 {
         return Ok(0);
@@ -824,7 +900,7 @@ pub fn get_status(c: &mut Cpu, id: u32, out: u32) -> Result<u32, Unwound> {
     let bytes = gcall(c, STREAM_GET_CHANNEL_BYTES, [file])?;
     let total = rw(c, req.wrapping_add(RQ_RATE));
     let (ms, _) = divu(c, bytes.min(BYTES_CAP).wrapping_mul(1000), total);
-    ww(c, out.wrapping_add(8), ms);
+    out.write(c, 2, ms);
     Ok(0)
 }
 
@@ -2391,6 +2467,434 @@ fn adapt_create(c: &mut Cpu) {
 fn adapt_stop(c: &mut Cpu) {
     let id = arg(c, 0);
     guest_ret(c, |c| stop(c, id).map(Some));
+}
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod status_value_tests {
+    use super::*;
+    use crate::difftest::fakes::{self, Map};
+    use crate::difftest::DATA;
+    use std::ptr::addr_of_mut;
+
+    const BASE: u32 = DATA + 0xf_0000;
+    const GATE: u32 = BASE;
+    const MAGIC: u32 = 0x5356_3133;
+    const SUITE: u32 = BASE + 4;
+    const CASE: u32 = BASE + 8;
+    const OUTPUT: u32 = BASE + 12;
+    const CALLS: u32 = BASE + 16;
+    const MUL_COUNT: u32 = BASE + 20;
+    const DIV_COUNT: u32 = BASE + 24;
+    const RESULT: u32 = BASE + 28;
+    const STM: u32 = BASE + 0x1000;
+    const REQ: u32 = BASE + 0x2000;
+    const OUT: u32 = BASE + 0x3000;
+    const ID: u32 = 7;
+    const HANDLE: u32 = 0x1207;
+    const CHANGED_HANDLE: u32 = 0x3407;
+    const FILE: u32 = 0x2468;
+    const PACKET: u32 = 9;
+    const STREAM_VALUES: u32 = 0;
+    const REQUEST_VALUES: u32 = 1;
+    const STREAM_ALIASES: u32 = 2;
+    const REQUEST_ALIASES: u32 = 3;
+
+    fn expect_words(c: &mut Cpu, out: u32, words: &[u32]) {
+        for (i, word) in words.iter().enumerate() {
+            assert_eq!(c.bus.read32(out + 4 * i as u32), *word, "word {i}");
+        }
+    }
+
+    fn count(c: &mut Cpu, at: u32) -> u32 {
+        let n = c.bus.read32(at);
+        c.bus.write32(at, n + 1);
+        n
+    }
+
+    fn nothing_behind(_: &mut Cpu) {
+        panic!("a status-value fake runs only behind its gate");
+    }
+
+    fn external<const A: u32>(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, fakes::prev_cell(external::<A>), nothing_behind);
+        }
+        let a0 = c.g[A0][0];
+        let a1 = c.g[A1][0];
+        let ra = c.g[RA][0] as u32;
+        let suite = c.bus.read32(SUITE);
+        let case = c.bus.read32(CASE);
+        let out = c.bus.read32(OUTPUT);
+        count(c, CALLS);
+        fakes::fake(c, A, ra);
+        let value = match A {
+            GET_STREAM => {
+                assert_eq!(a0 as u32, ID);
+                if suite == STREAM_ALIASES || suite == REQUEST_ALIASES {
+                    let n = if suite == STREAM_ALIASES { 3 } else { 4 };
+                    expect_words(c, out, &[0; 4][..n]);
+                }
+                if (suite == STREAM_VALUES && case == 0) || (suite == REQUEST_VALUES && case == 1) {
+                    0
+                } else {
+                    STM as u64
+                }
+            }
+            FIND_REQUEST => {
+                let expected = if suite == STREAM_ALIASES && case == 0 {
+                    CHANGED_HANDLE
+                } else {
+                    HANDLE
+                };
+                assert_eq!(a0 as u32, expected);
+                if suite == REQUEST_VALUES && case == 2 {
+                    0
+                } else {
+                    REQ as u64
+                }
+            }
+            GET_BUFFERED_BYTES => {
+                let packet = if suite == STREAM_ALIASES && case == 0 {
+                    0
+                } else {
+                    PACKET
+                };
+                assert_eq!(a0 as u32, packet);
+                if suite == STREAM_ALIASES {
+                    expect_words(c, out, &[2, HANDLE, 0]);
+                    c.bus.write32(out + 4, CHANGED_HANDLE);
+                    c.bus.write16(STM + ST_CURSF, 4000);
+                }
+                if (suite == STREAM_VALUES && case == 3) || (suite == STREAM_ALIASES && case == 1) {
+                    6000
+                } else if suite == STREAM_VALUES && case == 7 {
+                    7
+                } else {
+                    0
+                }
+            }
+            STREAM_GET_CHANNEL_BYTES => {
+                let file = if suite == STREAM_ALIASES && case == 0 {
+                    2
+                } else {
+                    FILE
+                };
+                assert_eq!(a0 as u32, file);
+                if suite == STREAM_ALIASES {
+                    expect_words(c, out, &[2, CHANGED_HANDLE, 0]);
+                    c.bus.write32(REQ + RQ_RATE, 20_000);
+                }
+                if case == 6 {
+                    (BYTES_CAP + 7) as u64
+                } else {
+                    30_000
+                }
+            }
+            UMUL32X32 => {
+                let n = count(c, MUL_COUNT);
+                assert_eq!(a1, 1000);
+                if suite == REQUEST_ALIASES && case == 2 {
+                    if n == 0 {
+                        expect_words(c, out, &[2, 0, 0, 0]);
+                        assert_eq!(a0 as u32, 2000);
+                    } else {
+                        expect_words(c, out, &[77, 250, 0, 0]);
+                        assert_eq!(a0 as u32, 12_000);
+                        c.bus.write32(REQ + RQ_OUTSTANDING, 3000);
+                    }
+                }
+                (a0 as u32 as u64) * (a1 as u32 as u64)
+            }
+            UDIV64BY32 => {
+                let n = count(c, DIV_COUNT);
+                if suite == REQUEST_ALIASES && case == 2 {
+                    if n == 0 {
+                        c.bus.write32(REQ + RQ_TOTAL, 16_000);
+                        c.bus.write32(REQ + RQ_CURRENT, 4000);
+                        c.bus.write32(out, 77);
+                        c.bus.write32(out + 4, 999);
+                    } else {
+                        c.bus.write32(out + 4, 777);
+                        c.bus.write32(out + 12, 999);
+                    }
+                }
+                assert_ne!(a1, 0);
+                sx((a0 / a1) as u32)
+            }
+            _ => unreachable!(),
+        };
+        c.g[V0][0] = value;
+    }
+
+    fn hook_all() {
+        macro_rules! hook {
+            ($addr:literal, $shard:ident, $slot:ident) => {
+                fakes::hook(
+                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    external::<$addr>,
+                    fakes::prev_cell(external::<$addr>),
+                );
+            };
+        }
+        hook!(0x003b_6a38, s13, OVERRIDE_003B6A38);
+        hook!(0x003b_7a70, s13, OVERRIDE_003B7A70);
+        hook!(0x003c_6c98, s13, OVERRIDE_003C6C98);
+        hook!(0x003e_14c8, s14, OVERRIDE_003E14C8);
+        hook!(0x003c_6380, s13, OVERRIDE_003C6380);
+        hook!(0x003c_64a8, s13, OVERRIDE_003C64A8);
+    }
+
+    fn setup(c: &mut Cpu, case: u32, suite: u32) {
+        let request = suite == REQUEST_VALUES || suite == REQUEST_ALIASES;
+        let entry = if request { 0x003b_7c40 } else { 0x003b_7b48 };
+        fakes::machine(c, case, MAGIC as u64, 0);
+        hook_all();
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(SUITE, suite);
+        c.bus.write32(CASE, case);
+        c.bus.write32(CALLS, 0);
+        c.bus.write32(MUL_COUNT, 0);
+        c.bus.write32(DIV_COUNT, 0);
+        c.bus.write32(STM + ST_FILE, FILE);
+        c.bus.write32(STM + ST_PACKET, PACKET);
+        c.bus.write32(
+            STM + ST_ALLOCATED,
+            if suite == REQUEST_VALUES && case == 5 {
+                REQ + 0x40
+            } else {
+                REQ
+            },
+        );
+        c.bus.write32(
+            STM + ST_ALLOCATED_ITEMS,
+            if suite == STREAM_VALUES && case == 1 {
+                0
+            } else {
+                2
+            },
+        );
+        c.bus.write16(
+            STM + ST_CURSF,
+            if suite == STREAM_VALUES && case == 2 {
+                0
+            } else {
+                8000
+            },
+        );
+        c.bus.write16(STM + ST_NEWSF, 16_000);
+        c.bus.write32(REQ + RQ_HANDLE, HANDLE);
+        c.bus.write32(
+            REQ + RQ_RATE,
+            if suite == STREAM_VALUES && case == 4 {
+                0
+            } else {
+                40_000
+            },
+        );
+        c.bus.write32(REQ + RQ_CURRENT, 2000);
+        c.bus.write32(REQ + RQ_TOTAL, 8000);
+        c.bus.write32(REQ + RQ_OUTSTANDING, 1000);
+        c.bus.write8(
+            REQ + RQ_CONTINUATION,
+            u8::from(suite != REQUEST_VALUES || case != 3),
+        );
+        let out = match (suite, case) {
+            (STREAM_ALIASES, 0) => STM,
+            (STREAM_ALIASES, 2) => STM + ST_ALLOCATED,
+            (REQUEST_ALIASES, 0) => STM + ST_CURSF,
+            (REQUEST_ALIASES, 1) => REQ + RQ_CURRENT,
+            _ => OUT,
+        };
+        c.bus.write32(OUTPUT, out);
+        for i in 0..if request { 4 } else { 3 } {
+            c.bus.write32(out + 4 * i, 0xa5a5_5a5a);
+        }
+        c.g[A0][0] = sx(if request {
+            if suite == REQUEST_VALUES && case == 0 {
+                0xffff_ffff
+            } else {
+                HANDLE
+            }
+        } else {
+            ID
+        });
+        c.g[A1][0] = out as u64;
+        c.pc = entry;
+    }
+
+    fn check_stream(c: &mut Cpu, code: u32) {
+        let suite = c.bus.read32(SUITE);
+        let case = c.bus.read32(CASE);
+        let (expected, calls) = if suite == STREAM_ALIASES {
+            match case {
+                0 => ([2, CHANGED_HANDLE, 1500], 4),
+                1 => ([2, CHANGED_HANDLE, 1500], 2),
+                2 => ([0, 0, 0], 1),
+                _ => unreachable!(),
+            }
+        } else {
+            match case {
+                0 | 1 => ([0, 0, 0], 1),
+                2 => ([2, HANDLE, 0], 1),
+                3 => ([2, HANDLE, 750], 2),
+                4 => ([2, HANDLE, 0], 3),
+                5 | 7 => ([2, HANDLE, 750], 4),
+                6 => ([2, HANDLE, 100_000], 4),
+                _ => unreachable!(),
+            }
+        };
+        let out = c.bus.read32(OUTPUT);
+        expect_words(c, out, &expected);
+        assert_eq!(c.bus.read32(CALLS), calls);
+        assert_eq!(
+            code,
+            if suite == STREAM_VALUES && case == 0 {
+                ERR_HANDLE
+            } else {
+                0
+            }
+        );
+        c.bus.write32(RESULT, code);
+    }
+
+    fn check_request(c: &mut Cpu, code: u32) {
+        let suite = c.bus.read32(SUITE);
+        let case = c.bus.read32(CASE);
+        let (expected, calls) = if suite == REQUEST_ALIASES {
+            match case {
+                0 => ([2, 1_000_000, 3_000_000, 500_000], 6),
+                1 => {
+                    let remaining = (u64::from(u32::MAX - 1) * 1000 / 8000) as u32;
+                    ([2, 0, remaining, remaining.wrapping_mul(1000) / 8000], 6)
+                }
+                2 => ([77, 777, 1500, 375], 6),
+                _ => unreachable!(),
+            }
+        } else {
+            match case {
+                0 => ([0, 0, 0, 0], 0),
+                1 => ([0, 0, 0, 0], 1),
+                2 => ([3, 0, 0, 0], 2),
+                3 => ([0, 0, 0, 0], 2),
+                4 => ([2, 250, 750, 125], 6),
+                5 => ([1, 125, 375, 62], 6),
+                _ => unreachable!(),
+            }
+        };
+        let out = c.bus.read32(OUTPUT);
+        expect_words(c, out, &expected);
+        assert_eq!(c.bus.read32(CALLS), calls);
+        assert_eq!(
+            code,
+            if suite == REQUEST_VALUES && case <= 1 {
+                ERR_HANDLE
+            } else {
+                0
+            }
+        );
+        c.bus.write32(RESULT, code);
+    }
+
+    #[test]
+    fn stream_status_value_matches_pointer() {
+        fn pointer(c: &mut Cpu) {
+            let code = get_status(c, ID, OUT).unwrap();
+            check_stream(c, code);
+        }
+        fn owned(c: &mut Cpu) {
+            let status = get_status_value(c, ID).unwrap();
+            for (i, word) in [status.state, status.request_handle, status.buffered_ms]
+                .into_iter()
+                .enumerate()
+            {
+                c.bus.write32(OUT + 4 * i as u32, word);
+            }
+            check_stream(c, status.code);
+        }
+        // Missing/empty stream, zero rate, buffered frames, no data rate, file bytes below/above
+        // the cap, and nonzero frames whose milliseconds truncate to zero.
+        fakes::boundary(pointer, owned, 8, &|c, case| setup(c, case, STREAM_VALUES));
+    }
+
+    #[test]
+    fn request_status_value_matches_pointer() {
+        fn pointer(c: &mut Cpu) {
+            let handle = arg(c, 0);
+            let code = get_request_status(c, handle, OUT).unwrap();
+            check_request(c, code);
+        }
+        fn owned(c: &mut Cpu) {
+            let handle = arg(c, 0);
+            let status = get_request_status_value(c, handle).unwrap();
+            for (i, word) in [
+                status.state,
+                status.position_ms,
+                status.remaining_ms,
+                status.outstanding_ms,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                c.bus.write32(OUT + 4 * i as u32, word);
+            }
+            check_request(c, status.code);
+        }
+        // Negative handle, missing stream/request, inactive request, and current/queued rates.
+        fakes::boundary(pointer, owned, 6, &|c, case| setup(c, case, REQUEST_VALUES));
+    }
+
+    fn keep(_: &mut Cpu, _: &[u64; 7]) -> Map {
+        Map::Keep
+    }
+
+    #[test]
+    fn stream_status_pointer_keeps_output_alias_timing() {
+        fn old(c: &mut Cpu) {
+            ssx3_ee::s13::f_003b7b48__generated(c);
+            let code = c.g[V0][0] as u32;
+            check_stream(c, code);
+        }
+        fn pointer(c: &mut Cpu) {
+            adapt_get_status(c);
+            let code = c.g[V0][0] as u32;
+            check_stream(c, code);
+        }
+        // Output aliases file/voice/packet or the allocated-list fields. The buffered callback
+        // changes out[1] and the sample rate; the byte callback changes the divisor.
+        fakes::boundary_mapped(
+            old,
+            pointer,
+            3,
+            &|c, case| setup(c, case, STREAM_ALIASES),
+            keep,
+            &[],
+        );
+    }
+
+    #[test]
+    fn request_status_pointer_keeps_output_alias_timing() {
+        fn old(c: &mut Cpu) {
+            ssx3_ee::s13::f_003b7c40__generated(c);
+            let code = c.g[V0][0] as u32;
+            check_request(c, code);
+        }
+        fn pointer(c: &mut Cpu) {
+            adapt_get_request_status(c);
+            let code = c.g[V0][0] as u32;
+            check_request(c, code);
+        }
+        // Output aliases the sample rate or request counters. Arithmetic callbacks change
+        // request counters and earlier output words before the producer's next read/store.
+        fakes::boundary_mapped(
+            old,
+            pointer,
+            3,
+            &|c, case| setup(c, case, REQUEST_ALIASES),
+            keep,
+            &[],
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

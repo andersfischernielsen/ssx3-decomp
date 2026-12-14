@@ -22,8 +22,7 @@ pub(crate) use crate::game::be::beprepoststate::ea;
 pub(crate) use crate::game::dirtysock::tagsunk::arg;
 pub(crate) use crate::game::dirtysock::tagsunk::lw;
 pub(crate) use crate::game::fe::feasyncfile::at_5 as at_3;
-pub(crate) use crate::game::fe::feasyncfile::gp as gp_2;
-pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw_2;
+
 pub(crate) use crate::game::fe::feasyncfile::lw_6 as lw_3;
 pub(crate) use crate::game::fe::feasyncfile::lw_at_2 as lw_at;
 pub(crate) use crate::game::fe::feasyncfile::p_6 as p_3;
@@ -64,12 +63,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ini_parser_at_section_end,
         "IniParser_AtSectionEnd",
     ),
-    (0x002a_d2a8, bank_monitor_pause_all, "BankMonitor_PauseAll"),
-    (
-        0x002a_d300,
-        bank_monitor_resume_all,
-        "BankMonitor_ResumeAll",
-    ),
     (
         0x002a_d398,
         bank_monitor_reset_instance,
@@ -90,11 +83,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x002a_d650,
         bank_monitor_stop_by_bank,
         "BankMonitor_StopByBank",
-    ),
-    (
-        0x002a_d810,
-        bank_monitor_reset_distances,
-        "BankMonitor_ResetDistances",
     ),
     (
         0x002a_d848,
@@ -127,11 +115,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "BankMonitor_TimerDisable",
     ),
     (0x002a_dc10, bank_monitor_tick, "BankMonitor_Tick"),
-    (
-        0x002a_dda0,
-        bank_monitor_kill_all_timers,
-        "BankMonitor_KillAllTimers",
-    ),
     (0x002a_df60, audio_rand, "Audio_Rand"),
     (0x002a_dfb0, path_get_track_data, "PATH_GetTrackData"),
     (0x002a_e100, path_plat_shutdown, "PATH_PlatShutdown"),
@@ -210,22 +193,12 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x002a_f900, speech_bank_dtor, "SpeechBank_dtor"),
     (0x002a_fa58, speech_bank_has_id, "SpeechBank_HasId"),
     (
-        0x002b_0320,
-        speech_instance_stop_stream,
-        "SpeechInstance_StopStream",
-    ),
-    (
         0x002b_0348,
         speech_instance_add_bank,
         "SpeechInstance_AddBank",
     ),
     (0x002b_0da0, speechsystem_shutdown, "SpeechSystem_Shutdown"),
     (0x002b_0e60, spch_create_instance, "SPCH_CreateInstance"),
-    (
-        0x002b_11b0,
-        speech_system_stop_instance,
-        "SpeechSystem_StopInstance",
-    ),
     (
         0x002b_1220,
         speech_system_get_instance_stream_slot,
@@ -251,9 +224,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_song_configuration_dtor,
         "cSongConfiguration_dtor",
     ),
-    (0x002b_1f78, song_instance_dtor, "SongInstance_dtor"),
-    (0x002b_2018, song_instance_pause, "SongInstance_Pause"),
-    (0x002b_2070, song_instance_resume, "SongInstance_Resume"),
     (
         0x002b_2120,
         song_instance_path_cmd_a,
@@ -285,9 +255,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         song_instance_apply_delay_params,
         "SongInstance_ApplyDelayParams",
     ),
-    (0x002b_3a70, music_player_pause, "MusicPlayer_Pause"),
-    (0x002b_3a98, music_player_resume, "MusicPlayer_Resume"),
-    (0x002b_3ac0, music_player_stop_song, "MusicPlayer_StopSong"),
     (
         0x002b_3c98,
         music_player_set_song_volume,
@@ -298,7 +265,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         music_player_set_song_field54,
         "MusicPlayer_SetSongField54",
     ),
-    (0x002b_3d48, music_player_fade_out, "MusicPlayer_FadeOut"),
     (
         0x002b_3ee8,
         music_player_enable_song_by_name,
@@ -363,11 +329,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x002b_4920,
         music_player_get_ms_to_next_beat,
         "MusicPlayer_GetMsToNextBeat",
-    ),
-    (
-        0x002b_4978,
-        music_player_play_preview,
-        "MusicPlayer_PlayPreview",
     ),
     (
         0x002b_49c0,
@@ -544,11 +505,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         bank_monitor_install_tick_callback,
         "BankMonitor_InstallTickCallback",
     ),
-    (
-        0x002a_dde0,
-        bank_monitor_kill_timers_by_callback,
-        "BankMonitor_KillTimersByCallback",
-    ),
     (0x002a_e4c0, path_plat_add_track, "PATH_PlatAddTrack"),
     (0x002a_e690, path_plat_stop_track, "PATH_PlatStopTrack"),
     (
@@ -634,11 +590,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "BankMonitor_CountActive",
     ),
     (0x002a_dac8, bank_monitor_base_dtor, "BankMonitor_BaseDtor"),
-    (
-        0x002a_df80,
-        sound_manager_ref_stop_all,
-        "SoundManagerRef_StopAll",
-    ),
     (0x002a_dfc8, path_plat_alloc, "PATH_PlatAlloc"),
     (0x002a_e000, path_plat_free, "PATH_PlatFree"),
     (
@@ -989,10 +940,7 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::ai::callee::SPCH_FIND_BANK_TYPE;
 
-    pub(crate) use crate::game::be::beintoption::callee::STREAM_ARRAY_STOP;
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::BANK_MONITOR_INSTANCE_RESET;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::BANK_MONITOR_INSTANCE_RESUME;
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::EATIMER_REMOVE_CALLBACK;
 
@@ -1002,10 +950,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_OBJECT_LOAD;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::BANK_MONITOR_KILL_TIMERS_BY_CALLBACK;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::MUSIC_PLAYER_RESUME;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::PATH_PLAT_FIND_BANK_SLOT as PATH_PLAT_FIND_BANK_SLOT_2;
     pub(crate) use crate::game::fe::feasyncfile::callee::PATH_PLAT_REMOVE_BANK;
     pub(crate) use crate::game::fe::feasyncfile::callee::PATH_PLAT_RESUME;
@@ -1014,19 +958,12 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::PATH_PLAT_SUSPEND;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SND_BANK_LOAD as SND_BANK_LOAD_2;
-    pub(crate) use crate::game::fe::feasyncfile::callee::SND_BANK_MAN_UNLOAD_BANK_2;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::SND_LOAD_QUEUE_CANCEL_BANK_2 as SND_LOAD_QUEUE_CANCEL_BANK_3;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::SONG_INSTANCE_DTOR;
     pub(crate) use crate::game::fe::feasyncfile::callee::SONG_INSTANCE_PICK_RANDOM_LOOP;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SPEECH_INSTANCE_CTOR;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SPRINTF_6 as SPRINTF_4;
-
-    pub(crate) use crate::game::fe::festateload::callee::SONG_INSTANCE_PAUSE;
-    pub(crate) use crate::game::fe::festateload::callee::SONG_INSTANCE_RESUME;
 
     pub(crate) use crate::game::fe::festatetrophyroom::callee::MEMSET;
 
@@ -1049,13 +986,7 @@ pub(crate) mod callee {
     pub(crate) use crate::game::render::bezierman::callee::SND_SUB_TIME;
     pub(crate) use crate::game::render::bezierman::callee::SND_UNLOCK;
 
-    pub(crate) use crate::game::render::particle::callee::BANK_MONITOR_INSTANCE_PAUSE;
-    pub(crate) use crate::game::render::particle::callee::PATH_SET_PAUSED;
-
-    pub(crate) use crate::game::render::particle::callee::SNDSTRM_SET_PITCH;
-
     pub(crate) use crate::game::render::particle::callee::SONG_INSTANCE_GET_MS_TO_NEXT_BEAT;
-    pub(crate) use crate::game::render::particle::callee::SONG_INSTANCE_GET_STREAM_HANDLE;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::BANK_MONITOR_RESET;
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::BANK_MONITOR_RESET_INSTANCE;
@@ -1069,9 +1000,8 @@ pub(crate) mod callee {
     pub(crate) use crate::game::world::wscriptcache::callee::SND_BANK_MONITOR_MEM_SIZE;
 
     pub(crate) use crate::game::worldpainter::quadtree::callee::SNDSTRM_GET_REQUEST_STATUS;
-    pub(crate) use crate::game::worldpainter::quadtree::callee::SONG_FADE_OUT;
+
     pub(crate) use crate::game::worldpainter::quadtree::callee::SONG_GET_STREAM_STATUS;
-    pub(crate) use crate::game::worldpainter::quadtree::callee::SPEECH_INSTANCE_STOP_STREAM;
 
     pub const GAME_STATE_GOTO_NEXT_2: Callee = Callee {
         addr: 0x0023_3aa0,
@@ -1131,11 +1061,6 @@ pub(crate) mod callee {
     pub const SPEECH_SYSTEM_STOP_INSTANCE: Callee = Callee {
         addr: 0x002b_11b0,
         f: ee::s08::f_002b11b0,
-    };
-
-    pub const BANK_MONITOR_TIMER_KILL: Callee = Callee {
-        addr: 0x002a_d940,
-        f: ee::s08::f_002ad940,
     };
 
     pub const SNDSTRM_SET_PREBUFFER: Callee = Callee {
@@ -1272,10 +1197,6 @@ pub(crate) mod g {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
 pub(crate) mod table {
-
-    pub(crate) use crate::game::fe::feasyncfile::table::EA_MEM_FREE;
-
-    pub(crate) use crate::game::fe::feasyncfile::table::PATH_STOP_TRACKS;
 
     pub(crate) use crate::game::wscript::wscriptman::table::BUILTIN_DELETE;
     pub(crate) use crate::game::wscript::wscriptman::table::BUILTIN_VEC_DELETE;
@@ -2284,26 +2205,6 @@ pub fn bank_monitor_timer_dtor(c: &mut Cpu) {
     guest(c, |c| destroy_if_flag(c, 0x002a_d878))
 }
 
-/// `void SpeechInstance_StopStream(SpeechInstance *this)` (0x2b0320): stop the
-/// stream array's element this instance refers to (`+0x4`).
-pub fn speech_instance_stop_stream(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x10);
-        // The global holds a pointer to the owner whose first word is the
-        // stream-array singleton (`D_004A37B4`, `gp + 0x6c4`).
-        let owner = Addr((c.g[GP][0] as u32).wrapping_add(0x6c4)).lw(c);
-        c.g[V0][0] = owner;
-        frame.save_ra(c, 0);
-        c.g[A1][0] = Addr((c.g[A0][0] as u32).wrapping_add(4)).lw(c);
-        c.g[A0][0] = Addr(owner as u32).lw(c);
-        callee::STREAM_ARRAY_STOP.call(c, 0x002b_0338)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void BankMonitor_ResetInstance(self, int instance)` (0x2ad398): reset the
 /// 0xc0-byte bank monitor instance at `self + instance*0xc0`.
 pub fn bank_monitor_reset_instance(c: &mut Cpu) {
@@ -2324,48 +2225,6 @@ pub fn bank_monitor_reset_instance(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Music player.
-
-/// `void MusicPlayer_Pause(MusicPlayer* self)` (0x2b3a70): pause the current
-/// song instance (`self->song` at +0x408), if one is playing.
-pub fn music_player_pause(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = Addr(at(abi::arg(c, 0), 0x408)).lw(c);
-        let song = c.g[A0][0];
-        frame.restore_ra(c, 0);
-        if song != 0 {
-            c.cycles += 3;
-            callee::SONG_INSTANCE_PAUSE.call(c, 0x002b_3a8c)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void MusicPlayer_Resume(MusicPlayer* self)` (0x2b3a98): resume the current
-/// song instance, if one is loaded.
-pub fn music_player_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A0][0] = Addr(at(abi::arg(c, 0), 0x408)).lw(c);
-        let song = c.g[A0][0];
-        frame.restore_ra(c, 0);
-        if song != 0 {
-            c.cycles += 3;
-            callee::SONG_INSTANCE_RESUME.call(c, 0x002b_3ab4)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    });
-}
 
 /// `int MusicPlayer_GetSongTag(MusicPlayer* self)` (0x2b49e0): the tag of the
 /// current song (+0x58), or -1 while the player holds no tagged song
@@ -2430,61 +2289,6 @@ pub fn path_plat_remove_track_slot(c: &mut Cpu) {
     }
 }
 
-/// `void SpeechSystem_StopInstance(SpeechSystem* s, int i)` (0x2b11b0): stop
-/// speech instance `i` if it exists. Leaves the instance list base in `v0`.
-pub fn speech_system_stop_instance(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x10);
-        let i = r32(c, A1) << 2;
-        frame.save_ra(c, 0);
-        let base = Addr(abi::arg(c, 0)).off(4).lw(c);
-        c.g[V0][0] = base;
-        c.g[A1][0] = sx(i.wrapping_add(base as u32));
-        c.g[A0][0] = Addr(i.wrapping_add(base as u32)).lw(c);
-        let empty = c.g[A0][0] == 0;
-        frame.restore_ra(c, 0);
-        if !empty {
-            c.cycles += 3;
-            callee::SPEECH_INSTANCE_STOP_STREAM.call(c, 0x002b_11d8)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void BankMonitor_ResetDistances(BankMonitor* bm)` (0x2ad810): set the
-/// distance of all 64 voices to -1.0.
-pub fn bank_monitor_reset_distances(c: &mut Cpu) {
-    const HEAD: u32 = 0x002a_d820;
-    c.cycles += 4;
-    // `lui at, 0xbf80; mtc1 at, f0`
-    c.g[AT][0] = 0xffff_ffff_bf80_0000;
-    c.mtc1(AT, 0);
-    c.g[A1][0] = 0;
-    c.g[V1][0] = 0x3f;
-    loop {
-        c.cycles += 7;
-        let voices = Addr(abi::arg(c, 0)).off(0x8ec).lw(c);
-        c.g[V0][0] = voices;
-        c.g[V1][0] = sx(r32(c, V1).wrapping_sub(1));
-        c.g[V0][0] = sx(r32(c, A1).wrapping_add(voices as u32));
-        c.swc1(0, r32(c, V0).wrapping_add(0x5c));
-        let more = (c.g[V1][0] as i64) >= 0;
-        c.g[A1][0] = sx(r32(c, A1).wrapping_add(0xc0));
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, HEAD);
-        }
-    }
-    c.cycles += 2;
-    abi::ret(c);
-}
-
 /// `void* SongInstance_GetRequestStatus(SongInstance* s, sRequestStatus* v)`
 /// (0x2b25c8): fill in the song's stream status, then ask the stream driver
 /// for its request status.
@@ -2503,32 +2307,6 @@ pub fn song_instance_get_request_status(c: &mut Cpu) {
         call_ptr(c, callee::SNDSTRM_GET_REQUEST_STATUS, 0x002b_25ec)?;
         frame.restore(c, S0, 0x20);
         frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void MusicPlayer_FadeOut(MusicPlayer* mp, float v)` (0x2b3d48): fade the
-/// current song out, if the player has one.
-pub fn music_player_fade_out(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        let mp = abi::arg(c, 0);
-        c.g[V0][0] = Addr(mp).off(0x418).lw(c);
-        let playing = c.g[V0][0] != 0;
-        frame.restore_ra(c, 0);
-        if playing {
-            c.cycles += 3;
-            c.g[A0][0] = Addr(mp).off(0x408).lw(c);
-            if c.g[A0][0] != 0 {
-                c.cycles += 3;
-                callee::SONG_FADE_OUT.call(c, 0x002b_3d70)?;
-                frame.restore_ra(c, 0);
-            }
-        }
-        c.cycles += 2;
         frame.close(c);
         Ok(())
     })
@@ -2686,40 +2464,6 @@ pub(crate) fn leave(c: &mut Cpu, size: u32) {
     c.pc = ra;
 }
 
-/// `void BankMonitor_KillAllTimers(BankMonitor* self)` (0x2adda0): kill the
-/// 48 bank timers at `self+0x98`, stride 0x2c.
-pub fn bank_monitor_kill_all_timers(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = sx(p(abi::arg(c, 0), 0x98));
-        frame.save_ra(c, 0);
-        c.g[S1][0] = 0x2f;
-        loop {
-            c.cycles += 5;
-            c.g[A0][0] = c.g[S0][0];
-            c.g[S1][0] = sx(r32(c, S1).wrapping_sub(1));
-            callee::BANK_MONITOR_TIMER_KILL.call(c, 0x002a_ddc4)?;
-            let more = (c.g[S1][0] as i64) >= 0;
-            c.g[S0][0] = sx(r32(c, S0).wrapping_add(0x2c));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_ddb8);
-            }
-        }
-        c.cycles += 5;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void PATH_PlatSetTrackFile(int index, u32 a, u32 b)` (0x2ae768): store
 /// `a`/`b` at `+0x28`/`+0x2c` of platform `index` (0..24) when it is not
 /// busy (`+0x64` == 0).
@@ -2838,38 +2582,6 @@ pub fn song_instance_get_position_ms(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Music player.
-
-/// `void MusicPlayer_PlayPreview(MusicPlayer* p, int slot)` (0x2b4978): when
-/// the slot's stream (`p[slot+1]->+0xa0`) is loaded, tell the music stream
-/// (`p+0x5440`) about it through its slot-3 method.
-pub fn music_player_play_preview(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x10);
-        c.g[A2][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        let slot = abi::arg(c, 1);
-        c.g[A1][0] = sx(slot << 2);
-        c.g[A1][0] = sx(r32(c, A2).wrapping_add(r32(c, A1)));
-        c.g[V0][0] = c.lw(r32(c, A1).wrapping_add(4));
-        c.g[A1][0] = c.lw(r32(c, V0).wrapping_add(0xa0));
-        let unloaded = (c.g[A1][0] as i64) < 0;
-        if !unloaded {
-            c.cycles += 6;
-            c.g[V0][0] = c.lw(r32(c, A2).wrapping_add(0x5440));
-            let vt = r32(c, V0);
-            c.g[A0][0] = c.lh(vt.wrapping_add(0x18));
-            c.g[V1][0] = c.lw(vt.wrapping_add(0x1c));
-            let method = r32(c, V1);
-            c.g[A0][0] = sx(r32(c, A2).wrapping_add(r32(c, A0)));
-            call_ptr(c, method, 0x002b_49b0)?;
-        }
-        c.cycles += 2;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `int PATH_PlatCalcTrackMemSize(int n, int m)` (0x2ae478): the memory a track
 /// needs: `n * 0xc + 0x70`, plus the stream size for `m` slots, rounded up to
@@ -3042,46 +2754,6 @@ pub fn ini_parser_dtor(c: &mut Cpu) {
     })
 }
 
-/// `void BankMonitor_ResumeAll(self)` (0x2ad300): resume all 64 bank monitor
-/// instances and clear the pending count.
-pub fn bank_monitor_resume_all(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        c.g[S0][0] = 0x3f;
-        frame.save(c, S1, 0x20);
-        c.g[S1][0] = 0;
-        frame.save(c, S2, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S2][0] = c.g[A0][0];
-        loop {
-            c.cycles += 6;
-            c.g[A0][0] = Addr(r32(c, S2)).off(0x8ec).lw(c);
-            c.g[S0][0] = sx(r32(c, S0).wrapping_sub(1));
-            c.g[RA][0] = sx(0x002a_d330);
-            c.g[A0][0] = sx(r32(c, A0).wrapping_add(r32(c, S1)));
-            callee::BANK_MONITOR_INSTANCE_RESUME.call(c, 0x002a_d330)?;
-            let more = (c.g[S0][0] as i64) >= 0;
-            c.g[S1][0] = sx(r32(c, S1).wrapping_add(0xc0));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_d320);
-            }
-        }
-        c.cycles += 7;
-        Addr(p(r32(c, S2), 0x8e8)).sw(c, 0);
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `int PATH_PlatGetTrackVolume(idx)` (0x2af428): the track handle's volume,
 /// or -8 when the slot is empty.
 pub fn path_plat_get_track_volume(c: &mut Cpu) {
@@ -3113,117 +2785,6 @@ pub fn path_plat_get_track_volume(c: &mut Cpu) {
             c.g[V0][0] = Addr(r32(c, V1)).off(0xc).lw(c);
         }
         c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void BankMonitor_PauseAll(BankMonitor* self)` (0x2ad2a8): pause all 64
-/// instrument slots.
-pub fn bank_monitor_pause_all(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x40);
-        c.g[V0][0] = 1;
-        frame.save(c, S2, 0x10);
-        frame.save(c, S0, 0x30);
-        c.g[S2][0] = c.g[A0][0];
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = 0x3f;
-        frame.save_ra(c, 0);
-        c.g[S1][0] = 0;
-        Addr(r32(c, S2)).off(0x8e8).sw(c, c.g[V0][0]);
-        loop {
-            c.cycles += 6;
-            c.g[A0][0] = Addr(r32(c, S2)).off(0x8ec).lw(c);
-            c.g[S0][0] = sx(r32(c, S0).wrapping_sub(1));
-            c.g[RA][0] = sx(0x002a_d2e0);
-            c.g[A0][0] = sx(r32(c, A0).wrapping_add(r32(c, S1)));
-            callee::BANK_MONITOR_INSTANCE_PAUSE.call(c, 0x002a_d2e0)?;
-            let more = (c.g[S0][0] as i64) >= 0;
-            c.g[S1][0] = sx(r32(c, S1).wrapping_add(0xc0));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_d2d0);
-            }
-        }
-        c.cycles += 6;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void SongInstance_Pause(SongInstance* self)` (0x2b2018): stop the song's
-/// stream (after the driver lock dance), if it has one.
-pub fn song_instance_pause(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[RA][0] = sx(0x002b_202c);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, callee::SND_LOCK, 0x002b_202c)?;
-        c.g[RA][0] = sx(0x002b_2034);
-        c.g[A0][0] = c.g[S0][0];
-        callee::SONG_INSTANCE_GET_STREAM_HANDLE.call(c, 0x002b_2034)?;
-        if (c.g[V0][0] as i64) < 0 {
-            // no stream: only the unlock/final notification below
-        } else {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = 0;
-            call_ptr(c, callee::SNDSTRM_SET_PITCH, 0x002b_2048)?;
-        }
-        c.cycles += 10;
-        call_ptr(c, callee::SND_UNLOCK, 0x002b_2050)?;
-        c.g[A0][0] = 0x1100_0000;
-        c.g[A1][0] = 1;
-        c.g[A0][0] |= 0x2;
-        call_ptr(c, callee::PATH_SET_PAUSED, 0x002b_2060)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void SongInstance_Resume(SongInstance* self)` (0x2b2070): the reverse of
-/// [`song_instance_pause`], restoring the pitch and unpausing the path.
-pub fn song_instance_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[RA][0] = sx(0x002b_2084);
-        c.g[S0][0] = c.g[A0][0];
-        call_ptr(c, callee::SND_LOCK, 0x002b_2084)?;
-        c.g[RA][0] = sx(0x002b_208c);
-        c.g[A0][0] = c.g[S0][0];
-        callee::SONG_INSTANCE_GET_STREAM_HANDLE.call(c, 0x002b_208c)?;
-        if (c.g[V0][0] as i64) < 0 {
-            // no stream
-        } else {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = 0x1000;
-            call_ptr(c, callee::SNDSTRM_SET_PITCH, 0x002b_20a0)?;
-        }
-        c.cycles += 10;
-        call_ptr(c, callee::SND_UNLOCK, 0x002b_20a8)?;
-        c.g[A0][0] = 0x1100_0000;
-        c.g[A1][0] = 0;
-        c.g[A0][0] |= 0x2;
-        call_ptr(c, callee::PATH_SET_PAUSED, 0x002b_20b8)?;
         frame.restore(c, S0, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
@@ -4364,69 +3925,6 @@ pub fn music_player_load_loop_bank(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Sound platform.
 
-/// `SongInstance* SongInstance_dtor(this, flags)` (0x2b1f78): cancel the
-/// queued bank, stop the tracks and free the two owned buffers.
-pub fn song_instance_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 18;
-        let frame = Frame::open(c, 0x30);
-        c.g[V1][0] = Addr(gp_2(c, 0x6fc)).lw(c);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        let this = abi::arg(c, 0);
-        c.g[S0][0] = sx(this);
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A1][0];
-        c.g[V0][0] = Addr(c.g[V1][0] as u32).lw(c);
-        c.g[A1][0] = lw_2(c, S0, 0x34);
-        c.g[A0][0] = Addr(c.g[V0][0] as u32).lw(c);
-        call_ptr(c, 0x0028_a728, 0x002b_1fa4)?;
-        c.g[A0][0] = 0x1100_0000;
-        c.g[A0][0] |= 1;
-        call_ptr(c, table::PATH_STOP_TRACKS, 0x002b_1fb0)?;
-        c.g[V1][0] = Addr(c.g[S0][0] as u32).lw(c);
-        c.g[V0][0] = lw_2(c, V1, 0x40);
-        let no_tracks = (c.g[V0][0] as i64) <= 0;
-        c.g[A0][0] = 0x1100_0000;
-        if !no_tracks {
-            c.cycles += 2;
-            c.g[A0][0] |= 2;
-            call_ptr(c, table::PATH_STOP_TRACKS, 0x002b_1fc8)?;
-        }
-        c.cycles += 3;
-        c.g[A0][0] = lw_2(c, S0, 0x24);
-        if c.g[A0][0] == 0 {
-            c.g[A0][0] = lw_2(c, S0, 0x28);
-        } else {
-            c.cycles += 3;
-            call_ptr(c, table::EA_MEM_FREE, 0x002b_1fdc)?;
-            c.g[A0][0] = lw_2(c, S0, 0x28);
-        }
-        c.cycles += 2;
-        let second_null = c.g[A0][0] == 0;
-        c.g[V0][0] = c.g[S1][0] & 1;
-        if !second_null {
-            c.cycles += 3;
-            call_ptr(c, table::EA_MEM_FREE, 0x002b_1ff0)?;
-            c.g[V0][0] = c.g[S1][0] & 1;
-        }
-        c.cycles += 2;
-        if c.g[V0][0] == 0 {
-            frame.restore(c, S0, 0x20);
-        } else {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, table::BUILTIN_DELETE, 0x002b_2004)?;
-            frame.restore(c, S0, 0x20);
-        }
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Speech instance creation.
 
@@ -4556,70 +4054,6 @@ pub fn path_plat_fade_volume(c: &mut Cpu) {
         frame.restore(c, 17, 0x30);
         frame.restore(c, 18, 0x20);
         frame.restore(c, 19, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `MusicPlayer_StopSong(this)` (0x2b3ac0): kill the three bank-monitor
-/// timers, cancel and unload the current song's bank, resume the player,
-/// release the song instance and clear the song pointer.
-pub fn music_player_stop_song(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 28;
-        let this = abi::arg(c, 0);
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = abi::arg64(c, 0);
-
-        // Three `ldl`/`ldr` pairs load the callbacks at 0x4a3838, 0x4a3840 and
-        // 0x4a3848 into a1 (`gpr 5`).
-        for base in [0x004a_3838u32, 0x004a_3840, 0x004a_3848] {
-            c.g[V1][0] = Addr(this).lw(c);
-            c.g[V0][0] = 0x004a_0000;
-            c.ldl(5, base.wrapping_add(7));
-            c.ldr(5, base);
-            c.g[A0][0] = Addr(c.g[V1][0] as u32).lw(c);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1d8));
-            let ret = match base {
-                0x004a_3838 => 0x002b_3aec,
-                0x004a_3840 => 0x002b_3b08,
-                _ => 0x002b_3b24,
-            };
-            callee::BANK_MONITOR_KILL_TIMERS_BY_CALLBACK.call(c, ret)?;
-        }
-
-        c.g[V1][0] = Addr(this).off(0x408).lw(c);
-        if c.g[V1][0] != 0 {
-            c.cycles += 9;
-            c.g[V0][0] = Addr(this).lw(c);
-            c.g[A1][0] = Addr(c.g[V1][0] as u32).off(0x34).lw(c);
-            c.g[A0][0] = Addr(c.g[V0][0] as u32).lw(c);
-            callee::SND_LOAD_QUEUE_CANCEL_BANK_3.call(c, 0x002b_3b40)?;
-            c.g[V0][0] = Addr(this).lw(c);
-            c.g[V1][0] = Addr(this).off(0x408).lw(c);
-            c.g[A0][0] = Addr(c.g[V0][0] as u32).lw(c);
-            c.g[A1][0] = Addr(c.g[V1][0] as u32).off(0x34).lw(c);
-            callee::SND_BANK_MAN_UNLOAD_BANK_2.call(c, 0x002b_3b54)?;
-        }
-
-        c.cycles += 5;
-        c.g[A0][0] = c.g[S0][0];
-        callee::MUSIC_PLAYER_RESUME.call(c, 0x002b_3b5c)?;
-        c.g[A0][0] = Addr(this).off(0x408).lw(c);
-        let no_song = c.g[A0][0] == 0;
-        Addr(this).off(0x418).sw(c, 0);
-        if !no_song {
-            c.cycles += 2;
-            c.g[A1][0] = 3;
-            callee::SONG_INSTANCE_DTOR.call(c, 0x002b_3b70)?;
-        }
-
-        c.cycles += 5;
-        Addr(this).off(0x408).sw(c, 0);
-        frame.restore(c, 16, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -12098,102 +11532,6 @@ pub fn path_set_paused(c: &mut Cpu) {
         frame.restore_ra(c, 0);
         frame.close(c);
         return Ok(());
-    });
-}
-
-/// `void BankMonitor_KillTimersByCallback(BankMonitor* mon, long key)`
-/// (0x2adde0, reference `cMonitor_MONITOR_DestroyAll1`): walk the monitor's 48
-/// instances (0x2c bytes each, from `mon + 0x98`) and reset (`BankMonitor_TimerKill`)
-/// every one whose key matches `key`. A key matches when the halfword at +0xe equals
-/// key bytes 2..4 and either that halfword is -1 (wildcard: compare the whole words
-/// at +0x10 / key bytes 4..8) or the halfword at +0x10 equals key bytes 4..6;
-/// otherwise when the words at +0x10 / key bytes 4..8 are equal.
-pub fn bank_monitor_kill_timers_by_callback(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S0, 0x50);
-        frame.save(c, S1, 0x40);
-        c.g[S0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x98));
-        frame.save(c, S2, 0x30);
-        c.g[S1][0] = 0u64;
-        frame.save_ra(c, 0x20);
-        c.g[S2][0] = 0xffffffffffffffff;
-        c.sd(c.g[SP][0] as u32, c.g[A1][0]);
-        'l_2ade08: loop {
-            'b_2ade4c: {
-                c.cycles += 8;
-                c.ldl(2, (c.g[SP][0] as u32).wrapping_add(0x7));
-                c.ldr(2, c.g[SP][0] as u32);
-                c.sdl(2, (c.g[SP][0] as u32).wrapping_add(0x17));
-                c.sdr(2, (c.g[SP][0] as u32).wrapping_add(0x10));
-                c.g[V1][0] = c.lh((c.g[SP][0] as u32).wrapping_add(0x12));
-                c.g[V0][0] = c.lh((c.g[S0][0] as u32).wrapping_add(0xe));
-                let t = c.g[V1][0] != c.g[V0][0];
-                c.g[A0][0] = 0u64;
-                if t {
-                    break 'b_2ade4c;
-                } else {
-                    'b_2ade3c: {
-                        c.cycles += 2;
-                        let t = c.g[V1][0] == c.g[S2][0];
-                        c.g[V1][0] = c.lh((c.g[SP][0] as u32).wrapping_add(0x14));
-                        if t {
-                            break 'b_2ade3c;
-                        } else {
-                            c.cycles += 3;
-                            c.g[V0][0] = c.lh((c.g[S0][0] as u32).wrapping_add(0x10));
-                            if c.g[V1][0] == c.g[V0][0] {
-                                c.g[A0][0] = 0x1;
-                                break 'b_2ade4c;
-                            } else {
-                                break 'b_2ade3c;
-                            }
-                        }
-                    }
-                    c.cycles += 4;
-                    c.g[V1][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x14));
-                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
-                    if c.g[V1][0] == c.g[V0][0] {
-                        c.g[A0][0] = 0x1;
-                        break 'b_2ade4c;
-                    } else {
-                        break 'b_2ade4c;
-                    }
-                }
-            }
-            'b_2ade60: {
-                c.cycles += 2;
-                if c.g[A0][0] == 0u64 {
-                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x1));
-                    break 'b_2ade60;
-                } else {
-                    c.cycles += 3;
-                    c.g[A0][0] = c.g[S0][0];
-                    call_ptr(c, 0x002ad940, 0x002ade5c)?;
-                    c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x1));
-                    break 'b_2ade60;
-                }
-            }
-            c.cycles += 3;
-            c.g[V0][0] = ((c.g[S1][0] as i64) < 48i64) as u64;
-            let t = c.g[V0][0] != 0u64;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x2c));
-            if t {
-                if event_due(c) {
-                    deliver_event_here(c, 0x002ade08);
-                }
-                continue 'l_2ade08;
-            } else {
-                c.cycles += 6;
-                frame.restore(c, S0, 0x50);
-                frame.restore(c, S1, 0x40);
-                frame.restore(c, S2, 0x30);
-                frame.restore_ra(c, 0x20);
-                frame.close(c);
-                return Ok(());
-            }
-        }
     });
 }
 
@@ -27432,27 +26770,6 @@ pub fn bank_monitor_base_dtor(c: &mut Cpu) {
     })
 }
 
-/// `void SoundManagerRef_StopAll(SoundManagerRef* self, int a)` (0x2adf80):
-/// calls the object's vtable slot `+0x14` (adjusted by its `+0x10` delta) with
-/// the object as `a0`.
-pub fn sound_manager_ref_stop_all(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A2][0] = Addr(c.g[A0][0] as u32).lw(c);
-        c.g[V1][0] = Addr(c.g[A2][0] as u32).lw(c);
-        c.g[A0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x10)).lh(c);
-        c.g[V0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x14)).lw(c);
-        let target = c.g[V0][0] as u32;
-        c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, target, 0x002a_dfa0)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void *PATH_PlatAlloc(int size)` (0x2adfc8): `size` bytes from the sound
 /// path allocator (`gp + 0x69c`, called with the name `str_pathxSND`, `size`,
 /// 0), or null when no allocator is set.
@@ -36308,17 +35625,14 @@ pub(crate) mod tests {
     pub(crate) use crate::game::be::bedbprofile::tests::strict;
     pub(crate) use crate::game::be::beprepoststate::tests::SEEDS as SEEDS_8;
     pub(crate) use crate::game::bx::bxstring::tests::SEEDS as SEEDS_2;
-    pub(crate) use crate::game::bx::bxstringctor::tests::game;
 
-    pub(crate) use crate::game::bx::bxstringctor::tests::SCRATCH;
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::common;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::clear as clear_4;
 
     pub(crate) use crate::game::dirtysock::tagsunk::tests::SEEDS_7 as SEEDS_6;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base_setup;
     pub(crate) use crate::game::fe::feasyncfile::tests::b;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_11 as base_6;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::base_13 as base_7;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_16 as base_8;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_9;
@@ -36340,7 +35654,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::strict_2;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w_3 as w_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w_4 as w_3;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::wh;
     pub(crate) use crate::game::fe::feasyncfile::tests::world_4 as world;
 
@@ -37069,31 +36383,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn speech_instance_stop_stream_matches() {
-        check(
-            ee::s08::f_002b0320__generated,
-            speech_instance_stop_stream,
-            100,
-            &|c, seed| {
-                let _r = game(c, seed, 0x2b0320, 1);
-                let instance = SCRATCH + 0x3000;
-                let owner = SCRATCH + 0x4000;
-                let array = SCRATCH + 0x5000;
-                let elements = SCRATCH + 0x6000;
-                c.g[A0][0] = instance as u64;
-                c.bus.write32(difftest_gp() + 0x6c4, owner); // D_004A37B4
-                c.bus.write32(owner, array);
-                c.bus.write32(instance + 4, (seed % 8) as u32);
-                c.bus.write32(array + 8, elements);
-                // No element is live, so the array only reads them.
-                for i in 0..8u32 {
-                    c.bus.write32(elements + 4 * i, 0);
-                }
-            },
-        );
-    }
-
     /// The `gp` value the tests run with (`machine` sets it).
     pub(crate) fn difftest_gp() -> u32 {
         crate::difftest::GAME_GP
@@ -37120,50 +36409,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Scratch for the callees' own data.
-    pub(crate) const SONG: u32 = DATA + 0x2000;
-
     // -----------------------------------------------------------------
     // Music player.
-
-    #[test]
-    fn music_player_pause_matches() {
-        check(
-            s08::f_002b3a70__generated,
-            music_player_pause,
-            150,
-            &|c, seed| {
-                machine(c, seed, 0x2b3a70, 1);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                clear(c, SONG, 0x100);
-                c.g[A0][0] = sx(DATA + 0x400);
-                // No song / a song with no stream: both early-outs of the callee.
-                let song = if seed % 3 == 0 { 0 } else { SONG };
-                c.bus.write32(DATA + 0x400 + 0x408, song);
-            },
-        );
-    }
-
-    #[test]
-    fn music_player_resume_matches() {
-        check(
-            s08::f_002b3a98__generated,
-            music_player_resume,
-            150,
-            &|c, seed| {
-                machine(c, seed, 0x2b3a98, 1);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                clear(c, SONG, 0x100);
-                c.g[A0][0] = sx(DATA + 0x400);
-                let song = if seed % 3 == 0 { 0 } else { SONG };
-                c.bus.write32(DATA + 0x400 + 0x408, song);
-            },
-        );
-    }
 
     #[test]
     fn music_player_get_song_tag_matches() {
@@ -37226,42 +36473,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn bank_monitor_reset_distances_matches() {
-        check(
-            ee::s08::f_002ad810__generated,
-            bank_monitor_reset_distances,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2ad8_10, 0);
-                let voices = DATA + 0x1000;
-                c.g[A0][0] = sx(DATA + 0x100);
-                c.bus.write32(DATA + 0x100 + 0x8ec, voices);
-                fill(c, &mut r, voices, 64 * 0x30);
-            },
-        );
-    }
-
-    #[test]
-    fn speech_system_stop_instance_matches() {
-        check(
-            ee::s08::f_002b11b0__generated,
-            speech_system_stop_instance,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2b11_b0, 0);
-                let sys = DATA + 0x100;
-                c.g[A0][0] = sx(sys);
-                c.g[A1][0] = sx(seed % 16);
-                c.bus.write32(sys + 4, DATA + 0x200);
-                let slot = DATA + 0x200 + 4 * (seed % 16);
-                let entry = if seed % 3 == 0 { 0 } else { DATA + 0x360 };
-                c.bus.write32(slot, entry);
-                fill(c, &mut r, DATA + 0x360, 8);
-            },
-        );
-    }
-
-    #[test]
     fn song_instance_get_request_status_matches() {
         check(
             ee::s08::f_002b25c8__generated,
@@ -37275,29 +36486,6 @@ pub(crate) mod tests {
                 // negative means "no stream" to SNDSTRM_GetRequestStatus.
                 c.bus.write32(STACK_TOP - 0x30 + 4, 0xffff_ffff);
                 let _ = seed;
-            },
-        );
-    }
-
-    #[test]
-    fn music_player_fade_out_matches() {
-        check(
-            ee::s08::f_002b3d48__generated,
-            music_player_fade_out,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2b3d_48, 0);
-                let mp = DATA + 0x100;
-                let song = DATA + 0x300;
-                c.g[A0][0] = sx(mp);
-                c.g[A1][0] = sx(r.edge_f32());
-                let has_song = seed % 3 != 0;
-                let active = seed % 2 == 0;
-                c.bus.write32(mp + 0x418, if active { 1 } else { 0 });
-                c.bus.write32(mp + 0x408, if has_song { song } else { 0 });
-                for i in 0..8u32 {
-                    c.bus.write32(song + 4 * i, 0);
-                }
             },
         );
     }
@@ -37374,23 +36562,6 @@ pub(crate) mod tests {
     }
 
     pub(crate) const SEEDS_4: u32 = 200;
-
-    #[test]
-    fn bank_monitor_kill_all_timers_matches() {
-        check(
-            ee::s08::f_002adda0__generated,
-            bank_monitor_kill_all_timers,
-            SEEDS_4,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x2adda0, 0);
-                let self_at = DATA + 0x200;
-                c.g[A0][0] = self_at as u64;
-                for k in 0..4u32 {
-                    c.bus.write32(self_at + 0x98 + 0x2c * k, seed + k);
-                }
-            },
-        );
-    }
 
     #[test]
     fn path_plat_set_track_file_matches() {
@@ -37484,28 +36655,6 @@ pub(crate) mod tests {
                 c.g[A0][0] = self_at as u64;
                 c.bus.write32(self_at, (seed % 4) as u32);
                 c.bus.write32(self_at + 0x14, (seed % 6) as u32);
-            },
-        );
-    }
-
-    #[test]
-    fn music_player_play_preview_matches() {
-        covered(
-            ee::s08::f_002b4978__generated,
-            music_player_play_preview,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2b_4978, 1);
-                let p = DATA + 0x1000;
-                let slot = (r.next_u32() % 4) as u32;
-                let entry = DATA + 0x2000;
-                c.bus.write32(p + 4 + 4 * slot, entry);
-                c.bus
-                    .write32(entry + 0xa0, if seed % 2 == 0 { u32::MAX } else { 1 });
-                let vt = vtable(c, &mut r, &[0x18]);
-                c.bus.write32(p + 0x5440, vt);
-                c.g[A0][0] = sx(p);
-                c.g[A1][0] = slot as u64;
             },
         );
     }
@@ -37605,26 +36754,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn bank_monitor_resume_all_matches() {
-        check(
-            ee::s08::f_002ad300__generated,
-            bank_monitor_resume_all,
-            SEEDS_6,
-            &|c, seed| {
-                let _ = common(c, seed, 0x2ad300, 1);
-                alloc_ready(c);
-                let this = DATA + 0x100;
-                let inst = DATA + 0x1000;
-                clear_4(c, this, 0x1000);
-                clear_4(c, inst, 0x3000);
-                c.bus.write32(this + 0x8ec, inst);
-                c.g[A0][0] = sx(this);
-                let _ = seed;
-            },
-        );
-    }
-
-    #[test]
     fn path_plat_get_track_volume_matches() {
         check(
             ee::s08::f_002af428__generated,
@@ -37642,60 +36771,6 @@ pub(crate) mod tests {
                 c.bus.write8(obj + 0x65, 0);
                 c.bus.write32(obj + 0xc, r.next_u32());
                 c.g[A0][0] = idx as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn bank_monitor_pause_all_matches() {
-        check(
-            ee::s08::f_002ad2a8__generated,
-            bank_monitor_pause_all,
-            20,
-            &|c, seed| {
-                let _ = common_2(c, seed, 0x2ad2a8, 1);
-                let this = DATA + 0x100;
-                let pool = DATA + 0x2000;
-                clear_5(c, this, 0x300);
-                clear_5(c, pool, 64 * 0xc0 / 4);
-                c.bus.write32(this + 0x8ec, pool);
-                c.bus.write32(pool + 0x0, seed % 3);
-                c.bus.write32(pool + 0x54, (seed / 3) % 2);
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
-    #[test]
-    fn song_instance_pause_matches() {
-        check(
-            ee::s08::f_002b2018__generated,
-            song_instance_pause,
-            SEEDS_7,
-            &|c, seed| {
-                let _ = common_2(c, seed, 0x2b2018, 4);
-                let this = DATA + 0x100;
-                clear_5(c, this, 0x200);
-                c.bus.write32(this + 0x408, DATA + 0x2000);
-                c.g[A0][0] = sx(this);
-                let _ = seed;
-            },
-        );
-    }
-
-    #[test]
-    fn song_instance_resume_matches() {
-        check(
-            ee::s08::f_002b2070__generated,
-            song_instance_resume,
-            SEEDS_7,
-            &|c, seed| {
-                let _ = common_2(c, seed, 0x2b2070, 4);
-                let this = DATA + 0x100;
-                clear_5(c, this, 0x200);
-                c.bus.write32(this + 0x408, DATA + 0x2000);
-                c.g[A0][0] = sx(this);
-                let _ = seed;
             },
         );
     }
@@ -38160,29 +37235,6 @@ pub(crate) mod tests {
     /// take back.
     pub(crate) const POOL_BLOCK: u32 = DATA + 0x40_0000 + 0x40;
 
-    #[test]
-    fn song_instance_dtor_matches() {
-        check(
-            ssx3_ee::s08::f_002b1f78__generated,
-            song_instance_dtor,
-            30,
-            &|c, seed| {
-                let _r = base_6(c, seed, 0x2b1f78, 3);
-                let this = DATA + 0x1000;
-                c.g[A0][0] = this as u64;
-                c.g[A1][0] = (seed & 1) as u64;
-                w_3(c, GAME_GP.wrapping_add(0x6fc), DATA + 0x2000);
-                w_3(c, DATA + 0x2000, DATA + 0x2100);
-                let obj = DATA + 0x3000;
-                w_3(c, this, obj);
-                w_3(c, obj + 0x40, (seed % 3) as u32);
-                w_3(c, this + 0x34, 0);
-                w_3(c, this + 0x24, if seed % 2 == 0 { 0 } else { POOL_BLOCK });
-                w_3(c, this + 0x28, if seed % 5 == 0 { 0 } else { POOL_BLOCK });
-            },
-        );
-    }
-
     // ------------------------------------------------------- speech instance
 
     #[test]
@@ -38228,38 +37280,6 @@ pub(crate) mod tests {
                 c.g[A1][0] = r.next_u32() as u64;
                 c.g[A2][0] = r.next_u32() as u64;
                 c.g[A3][0] = if seed % 4 == 0 { 1 } else { 0 };
-            },
-        );
-    }
-
-    #[test]
-    fn music_player_stop_song_matches() {
-        check(
-            ee::s08::f_002b3ac0__generated,
-            music_player_stop_song,
-            SEEDS_15,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x2b3a, 4);
-                game_globals_2(c);
-                let this = DATA;
-                let song = DATA + 0x2000;
-                c.g[A0][0] = this as u64;
-                c.bus.write32(this, DATA + 0x3000);
-                c.bus.write32(DATA + 0x3000, DATA + 0x3400);
-                c.bus.write32(DATA + 0x3400 + 0x1d8, 0);
-                for (i, a) in [0x004a_3838u32, 0x004a_3840, 0x004a_3848]
-                    .iter()
-                    .enumerate()
-                {
-                    c.bus.write64(*a, 0x1000 * (i as u64 + 1));
-                }
-                c.bus.write32(this + 0x418, 0);
-                if seed % 2 == 0 {
-                    c.bus.write32(this + 0x408, 0);
-                } else {
-                    c.bus.write32(this + 0x408, song);
-                    c.bus.write32(song + 0x34, seed % 5);
-                }
             },
         );
     }
@@ -41661,44 +40681,6 @@ pub(crate) mod tests {
 
     // -- BankMonitor_KillTimersByCallback -----------------------------------
 
-    /// 48 instances, each of one of five kinds against a key whose halfword is
-    /// the wildcard -1 for one seed in four: both halfword and word matches,
-    /// partial matches and misses. The real `BankMonitor_TimerKill` runs.
-    #[test]
-    fn bank_monitor_kill_timers_by_callback_matches() {
-        check(
-            ee::s08::f_002adde0__generated,
-            bank_monitor_kill_timers_by_callback,
-            60,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2a_dde0, 0);
-                c.pc = 0x002a_dde0;
-                let mon = DATA + 0x100;
-                fill(c, &mut r, mon + 0x98, 48 * 0x2c / 4);
-                let k2 = if seed % 4 == 0 {
-                    0xffff
-                } else {
-                    r.next_u32() & 0xffff
-                };
-                let k4 = r.next_u32();
-                for i in 0..48u32 {
-                    let inst = mon + 0x98 + 0x2c * i;
-                    let (h, w) = match (i + seed) % 5 {
-                        0 => (k2, k4),
-                        1 => (k2, (k4 & 0xffff) | (r.next_u32() << 16)),
-                        2 => (k2, k4 ^ 1),
-                        3 => (k2 ^ 0x100, k4),
-                        _ => (k2, k4 ^ 0x8000_0000),
-                    };
-                    c.bus.write16(inst + 0xe, h as u16);
-                    c.bus.write32(inst + 0x10, w);
-                }
-                c.g[A0][0] = sx(mon);
-                c.g[A1][0] = (k4 as u64) << 32 | (k2 as u64) << 16 | (r.next_u32() & 0xffff) as u64;
-            },
-        );
-    }
-
     // -- PATH_SetPaused ------------------------------------------------------
 
     pub(crate) const PSP_ENABLED: u32 = 0x0044_f42c;
@@ -44470,31 +43452,6 @@ pub(crate) mod tests {
                 // 1) and the delete (bit 0) each on and off.
                 c.g[A1][0] = sx(seed % 4);
                 c.bus.write32(MONITOR, SOUND_SYS);
-            },
-        );
-    }
-
-    /// The sound manager object of `SoundManagerRef_StopAll`: its first word
-    /// is the vtable object, whose slot `+0x10` is the delta and `+0x14` the
-    /// function. The object lives outside the random vtable area.
-    pub(crate) const SOUND_MANAGER_REF: u32 = DATA + 0x2f_1000;
-
-    pub(crate) const SOUND_MANAGER_OBJ: u32 = DATA + 0x2f_1100;
-
-    #[test]
-    fn sound_manager_ref_stop_all_matches() {
-        check(
-            ee::s08::f_002adf80__generated,
-            sound_manager_ref_stop_all,
-            240,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x2a_df80, 0);
-                oc1046_gate_on(c);
-                let vt = fakes::vtable(c, &mut r, &[0x10]);
-                c.bus.write32(SOUND_MANAGER_OBJ, vt);
-                c.bus.write32(SOUND_MANAGER_REF, SOUND_MANAGER_OBJ);
-                c.g[A0][0] = sx(SOUND_MANAGER_REF);
-                c.g[A1][0] = sx(r.next_u32());
             },
         );
     }

@@ -2685,6 +2685,7 @@ pub(crate) const UI_STATE_ADD_SCREEN: u32 = 0x0039_e758;
 pub(crate) const UI_SCREEN_CREATE_OBJECTS: u32 = 0x0039_ced0;
 
 /// `BoltFile_FreeSlot` (0x19d4b8).
+#[cfg(test)]
 pub(crate) const BOLT_FREE_SLOT: u32 = 0x0019_d4b8;
 
 /// `cUIListBox::USTR_length` (0x3dbca0).
