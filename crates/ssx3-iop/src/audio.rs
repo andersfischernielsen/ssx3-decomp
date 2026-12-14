@@ -393,6 +393,20 @@ fn start_device() -> Option<Ring> {
     }
 }
 
+/// The stereo frame's sample for output channel `ch` of `channels`. Front
+/// left and right carry the game's left and right; the other channels of a
+/// surround device (centre, LFE, the surrounds) stay silent, since copying a
+/// side into them makes the system's stereo downmix count it several times.
+/// A mono device gets the average.
+#[cfg(not(target_arch = "wasm32"))]
+fn speaker(lr: [f32; 2], ch: usize, channels: usize) -> f32 {
+    match (channels, ch) {
+        (1, _) => (lr[0] + lr[1]) / 2.0,
+        (_, 0 | 1) => lr[ch],
+        _ => 0.0,
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn open_stream(ring: Ring) -> Result<cpal::Stream, String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -447,10 +461,9 @@ fn open_stream(ring: Ring) -> Result<cpal::Stream, String> {
                 }
             }
             let t = frac as f32;
+            let lr = [0, 1].map(|k| (cur[k] as f32 * (1.0 - t) + next[k] as f32 * t) / 32768.0);
             for ch in 0..channels {
-                let k = ch.min(1);
-                let v = cur[k] as f32 * (1.0 - t) + next[k] as f32 * t;
-                out(i * channels + ch, v / 32768.0);
+                out(i * channels + ch, speaker(lr, ch, channels));
             }
         }
     };
@@ -484,6 +497,21 @@ fn open_stream(ring: Ring) -> Result<cpal::Stream, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn surround_devices_get_the_game_only_on_front_left_and_right() {
+        let lr = [0.25, -0.5];
+        let at = |channels| {
+            (0..channels)
+                .map(|ch| speaker(lr, ch, channels))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at(1), [-0.125]);
+        assert_eq!(at(2), [0.25, -0.5]);
+        assert_eq!(at(6), [0.25, -0.5, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(at(8), [0.25, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    }
 
     #[test]
     fn pull_output_hands_the_samples_to_the_front_end() {
