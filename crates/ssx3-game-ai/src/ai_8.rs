@@ -824,6 +824,17 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    /// Counts a machine's fake calls; the one numbered `fakes::LOG_UNWIND_AT` unwinds.
+    fn unwinds(c: &mut Cpu) -> bool {
+        let n = c.bus.read32(fakes::LOG_COUNT);
+        c.bus.write32(fakes::LOG_COUNT, n + 1);
+        if n == c.bus.read32(fakes::LOG_UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+            return true;
+        }
+        false
+    }
+
     /// The next word of the script.
     fn scripted(c: &mut Cpu) -> u32 {
         let n = c.bus.read32(COUNTER);
@@ -852,6 +863,9 @@ mod tests {
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    if unwinds(c) {
+                        return;
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -926,12 +940,29 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_unwinding(old, typed, entry, seeds, 0, fix)
+    }
+
+    /// `run`, with every fixture run `calls` more times, unwinding at each of its first `calls`
+    /// calls in turn.
+    fn run_unwinding(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        calls: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
-            seeds,
-            &|c, seed| {
+            seeds * (calls + 1),
+            &|c, n| {
+                let (seed, unwind_at) = (n / (calls + 1), n % (calls + 1));
                 let mut r = fakes::machine(c, seed, 0x5e07_0022 ^ entry as u64, 0);
+                if unwind_at > 0 {
+                    put32(c, fakes::LOG_UNWIND_AT, unwind_at - 1);
+                }
                 c.pc = entry;
                 arm(c);
                 for off in (0..0x400).step_by(4) {
@@ -1075,14 +1106,16 @@ mod tests {
     // the hold point (kind 0x13 or not, with the hold animation or "none"), or released with
     // flag 1, 3 or 2 (kind 0x13 or not) or none; state 4 released (kind 0x13 or not) or still
     // held; state 5 with layer 2 ending (entry 2, or flag 3), kind 0x14 chaining (trick -1,
-    // not held, "none" answer: reset); the result for entries 0x11..0x15.
+    // not held, "none" answer: reset); the result for entries 0x11..0x15. Every fixture also
+    // unwinds at each of its calls in turn (a path makes at most 14).
     #[test]
     fn rider_spin_sub_update_trick_boundary() {
-        run(
+        run_unwinding(
             ssx3_ee::s01::f_001352a8__generated,
             a_rider_spin_sub_update_trick,
             0x0013_52a8,
             SEEDS_TRICK,
+            14,
             &|c, r, _| trick_fixture(c, r),
         );
     }

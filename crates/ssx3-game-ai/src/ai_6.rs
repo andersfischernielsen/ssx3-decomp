@@ -623,6 +623,17 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    /// Counts a machine's fake calls; the one numbered `fakes::LOG_UNWIND_AT` unwinds.
+    fn unwinds(c: &mut Cpu) -> bool {
+        let n = c.bus.read32(fakes::LOG_COUNT);
+        c.bus.write32(fakes::LOG_COUNT, n + 1);
+        if n == c.bus.read32(fakes::LOG_UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+            return true;
+        }
+        false
+    }
+
     /// The next word of the script.
     fn scripted(c: &mut Cpu) -> u32 {
         let n = c.bus.read32(COUNTER);
@@ -641,6 +652,9 @@ mod tests {
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    if unwinds(c) {
+                        return;
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -886,8 +900,14 @@ mod tests {
             ssx3_ee::s00::f_001291e0__generated,
             a_ai_render,
             0x0012_91e0,
-            400,
-            &|c, r, _| render_fixture(c, r),
+            400 + 2000,
+            &|c, r, seed| {
+                render_fixture(c, r);
+                // The seeds past 400 unwind at one of the first 64 calls.
+                if seed >= 400 {
+                    put32(c, fakes::LOG_UNWIND_AT, seed % 64);
+                }
+            },
         );
     }
 }

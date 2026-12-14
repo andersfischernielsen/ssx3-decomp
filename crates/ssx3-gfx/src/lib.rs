@@ -469,7 +469,8 @@ impl Renderer {
     }
 
     /// Like [`Renderer::new`], but starts from the last run's pipelines:
-    /// recorded ones are prepared in the background, new ones recorded;
+    /// recorded ones are prepared in the background (the generic ones of a
+    /// stale keys file synchronously during setup); new ones recorded;
     /// `adapter` names the Vulkan cache file.
     pub fn with_saved_pipelines(
         dev: wgpu::Device,
