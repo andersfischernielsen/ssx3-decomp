@@ -193,13 +193,24 @@ impl Call<'_> {
     }
 }
 
-/// The calls a batch joins (`Gs::gpu_draw`), in order.
-fn calls<'a>(frame: &'a GpuFrame, batch: &GpuBatch) -> Vec<Call<'a>> {
+/// The most calls of a batch [`calls`] lists: one more than a pair's batch
+/// has (its strips, with its clipped fans before them if any).
+const CALLS: usize = 3;
+
+/// The calls a batch joins (`Gs::gpu_draw`), in order: the first [`CALLS`]
+/// of them and how many those are.
+fn calls<'a>(frame: &'a GpuFrame, batch: &GpuBatch) -> ([Call<'a>; CALLS], usize) {
     let count = frame.call_start.first().map_or(0, |&n| n as usize);
-    (batch.call as usize..count)
+    let mut list = [Call { frame, index: 0 }; CALLS];
+    let mut n = 0;
+    let joined = (batch.call as usize..count)
         .map(|index| Call { frame, index })
-        .take_while(|c| c.first_vertex() < batch.first + batch.count)
-        .collect()
+        .take_while(|c| c.first_vertex() < batch.first + batch.count);
+    for c in joined.take(CALLS) {
+        list[n] = c;
+        n += 1;
+    }
+    (list, n)
 }
 
 /// Whether batch `light` draws batch `base`'s strips again with UV2: the
@@ -208,8 +219,13 @@ pub fn geometry(frame: &GpuFrame, base: &GpuBatch, light: &GpuBatch) -> Option<F
     if base.program != Program::Bezier || light.program != Program::Bezier {
         return None;
     }
-    let (bc, lc) = (calls(frame, base), calls(frame, light));
-    // A patch: its strips, with its clipped fans before them if any.
+    let ((bc, bn), (lc, ln)) = (calls(frame, base), calls(frame, light));
+    // A patch: its strips, with its clipped fans before them if any. (Not
+    // one with [`CALLS`] calls or more: nothing below takes three.)
+    let (bc, lc) = (&bc[..bn], &lc[..ln]);
+    if bn == CALLS || ln == CALLS {
+        return None;
+    }
     let (strips, light_strips) = (*bc.last()?, *lc.last()?);
     let fans = match bc[..] {
         [_] => None,
@@ -247,7 +263,7 @@ pub fn geometry(frame: &GpuFrame, base: &GpuBatch, light: &GpuBatch) -> Option<F
     {
         return None;
     }
-    let same_fans = match (fans, &lc[..]) {
+    let same_fans = match (fans, lc) {
         (None, [_]) => true,
         (Some(fans), [light_fans, _]) => {
             fans.info() == light_fans.info()
@@ -309,8 +325,8 @@ mod tests {
         light: &DrawState,
         as_max: f32,
     ) -> Result<[Draw; 3], (usize, usize)> {
-        let b = draw::plans(base, SIZE, None, 128.0);
-        let l = draw::plans(light, SIZE, None, as_max);
+        let b: Vec<_> = draw::plans(base, SIZE, None, 128.0).collect();
+        let l: Vec<_> = draw::plans(light, SIZE, None, as_max).collect();
         match (&b[..], &l[..]) {
             ([b], [h, d]) => Ok([(b.key, b.u), (h.key, h.u), (d.key, d.u)]),
             _ => Err((b.len(), l.len())),
@@ -770,7 +786,7 @@ mod tests {
         // An alpha test whose failing pixels keep the frame (AFAIL KEEP) is one
         // draw of the passing side: only `side` tells.
         let keep = state(PRIM, OPAQUE, 0, TEST & !0x300e | 6 << 1);
-        assert_eq!(draw::plans(&keep, SIZE, None, 128.0).len(), 1);
+        assert_eq!(draw::plans(&keep, SIZE, None, 128.0).count(), 1);
         assert!(refused(&keep, &light), "alpha test, AFAIL KEEP");
         // TFX decal on either layer.
         assert!(
