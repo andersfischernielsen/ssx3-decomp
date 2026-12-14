@@ -900,6 +900,7 @@ pub(crate) fn per_tick_60(c: &mut Cpu, r: usize) {
 /// for the game's rate: `1 - (1 - a)^(60/rate)`, so the filter keeps its time
 /// constant. At 60 it is unchanged.
 #[inline]
+#[cfg(test)]
 pub(crate) fn smoothing_60(c: &mut Cpu, a: FpuF32) -> FpuF32 {
     let hz = crate::tick::rate(c);
     if hz == 60 {

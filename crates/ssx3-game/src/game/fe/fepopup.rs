@@ -402,11 +402,6 @@ pub(crate) mod callee {
         f: ee::s05::cOVStateOverlay_Update,
     };
 
-    pub const C00227F80: Callee = Callee {
-        addr: 0x00227f80,
-        f: ee::s05::MCManager_Get,
-    };
-
     pub const C00231F80: Callee = Callee {
         addr: 0x00231f80,
         f: ee::s06::LoadIndicator_Advance,

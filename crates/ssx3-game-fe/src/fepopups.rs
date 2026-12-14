@@ -425,7 +425,12 @@ pub fn popup_confirm_transition_in(c: &mut Cpu, this: u64, first: u64) -> R<u64>
         let hash = call(c, STR_HASH, &[sx(NAME_FRAME_LABEL)])?;
         let screen = rd(c, this, pf::SCREEN);
         let frame = call(c, UI_FRAME_BY_LABEL, &[screen, hash])?;
-        wr(c, this, pf::STEP_LIMIT, if frame == 0xffff { 0x19 } else { frame });
+        wr(
+            c,
+            this,
+            pf::STEP_LIMIT,
+            if frame == 0xffff { 0x19 } else { frame },
+        );
         let mut limit = rd(c, this, pf::STEP_LIMIT);
         if limit == 1 {
             wr(c, this, pf::STEP_LIMIT, 2);
@@ -485,7 +490,13 @@ pub fn popup_confirm_transition_out_a(c: &mut Cpu) {
 /// `cFEPopupConfirm_SetContentVisible(this, visible)` (0x1c5e58): pass the flag to the slot-9
 /// method of the five text widgets that exist.
 pub fn popup_confirm_set_content_visible(c: &mut Cpu, this: u64, visible: u64) -> Flow {
-    for field in [pf::TEXT_70, pf::TEXT_74, pf::TEXT_78, pf::TEXT_7C, pf::TEXT_88] {
+    for field in [
+        pf::TEXT_70,
+        pf::TEXT_74,
+        pf::TEXT_78,
+        pf::TEXT_7C,
+        pf::TEXT_88,
+    ] {
         let widget = rd(c, this, field);
         if widget != 0 {
             wcall(c, widget, SLOT_SET_VISIBLE, &[visible, widget])?;
@@ -523,7 +534,13 @@ fn set_widget_fade(c: &mut Cpu, widget: u64, fade: FpuF32) -> Flow {
 /// `cFEPopupConfirm_SetFade(this, t)` (0x1c5f20): fade the five text widgets, the three named
 /// screen objects and the five option widgets to `t`.
 pub fn popup_confirm_set_fade(c: &mut Cpu, this: u64, fade: FpuF32) -> Flow {
-    for field in [pf::TEXT_70, pf::TEXT_74, pf::TEXT_78, pf::TEXT_7C, pf::TEXT_88] {
+    for field in [
+        pf::TEXT_70,
+        pf::TEXT_74,
+        pf::TEXT_78,
+        pf::TEXT_7C,
+        pf::TEXT_88,
+    ] {
         let widget = rd(c, this, field);
         if widget != 0 {
             set_widget_fade(c, widget, fade)?;
@@ -630,7 +647,11 @@ pub fn popup_confirm_find_widgets(c: &mut Cpu, this: u64) -> Flow {
     }
     Ok(())
 }
-flow_adapter!(popup_confirm_find_widgets_a, popup_confirm_find_widgets, this = 0);
+flow_adapter!(
+    popup_confirm_find_widgets_a,
+    popup_confirm_find_widgets,
+    this = 0
+);
 
 const SHOW_WIDGET: u32 = 0x001c_a4c0;
 const HIDE_WIDGET: u32 = 0x001c_a488;
@@ -857,7 +878,11 @@ pub fn popup_confirm_layout_post_text(c: &mut Cpu, this: u64, config: u64) -> Fl
     }
     place_below_used(c, this, widget);
     c.f[12] = TEN.0;
-    call(c, SET_WRAPPED_TEXT, &[this, sub(config, 0x4c), sub(this, 0x260), 0])?;
+    call(
+        c,
+        SET_WRAPPED_TEXT,
+        &[this, sub(config, 0x4c), sub(this, 0x260), 0],
+    )?;
     if rd(c, this, 0x2cc) != 0 {
         c.f[12] = FpuF32::ZERO.0;
         let widget = rd(c, this, pf::TEXT_78);
@@ -876,7 +901,11 @@ flow_adapter!(
 /// floats, zero meaning "keep") to the three text widgets (`0x74`, `0x78`, `0x7c`): the first
 /// and last take `size` as it is, the middle one its own size with the nonzero parts replaced.
 pub fn popup_confirm_resize_text_widgets(c: &mut Cpu, this: u64, size: u64) -> Flow {
-    for (field, forward) in [(pf::TEXT_74, true), (pf::TEXT_78, false), (pf::TEXT_7C, true)] {
+    for (field, forward) in [
+        (pf::TEXT_74, true),
+        (pf::TEXT_78, false),
+        (pf::TEXT_7C, true),
+    ] {
         let widget = rd(c, this, field);
         if widget == 0 {
             continue;
@@ -891,7 +920,12 @@ pub fn popup_confirm_resize_text_widgets(c: &mut Cpu, this: u64, size: u64) -> F
                 }
             }
             let widget = rd(c, this, field);
-            wcall(c, widget, SLOT_SET_SIZE, &[if forward { size } else { current }])
+            wcall(
+                c,
+                widget,
+                SLOT_SET_SIZE,
+                &[if forward { size } else { current }],
+            )
         })?;
     }
     Ok(())
@@ -945,12 +979,7 @@ flow_adapter!(
 /// `cFEPopupConfirm_SelectOption(this, menu, index, max)` (0x1c75c8): select `index + 1` in the
 /// menu, clamped to `1..=max` (`max == -1` means exactly the first entry, `0..=1`). Returns the
 /// menu call's answer.
-pub fn popup_confirm_select_option(
-    c: &mut Cpu,
-    menu: u64,
-    index: u64,
-    max: u64,
-) -> R<u64> {
+pub fn popup_confirm_select_option(c: &mut Cpu, menu: u64, index: u64, max: u64) -> R<u64> {
     let mut selected = sx((index as u32).wrapping_add(1));
     let (low, max) = if max == u64::MAX { (0, 1) } else { (1, max) };
     if (selected as i64) < (low as i64) {
@@ -1128,7 +1157,12 @@ pub fn popup_confirm_compute_background_scale(c: &mut Cpu, this: u64, pos: u64) 
             let scale_x = FpuF32(c.f[0]);
             let height = rdf(c, this, 0x21c);
             wrf(c, this, pf::SCALE, scale_x);
-            wrf(c, this, pf::SCALE + 4, (y + FpuF32(0x4170_0000)).div(height));
+            wrf(
+                c,
+                this,
+                pf::SCALE + 4,
+                (y + FpuF32(0x4170_0000)).div(height),
+            );
         }
         2 => {
             wrf(c, this, pf::SCALE + 4, FpuF32::ONE);
@@ -1288,14 +1322,22 @@ pub fn popup_confirm_layout_frame(c: &mut Cpu, this: u64) -> Flow {
         if widget != 0 {
             let wide = rd(c, this, 0x2cc) != 0;
             let (px, py) = (rdf(c, widget, 0x44), rdf(c, widget, 0x48));
-            let new_x = if wide { x + FpuF32(0x43a0_0000) } else { px + x };
+            let new_x = if wide {
+                x + FpuF32(0x43a0_0000)
+            } else {
+                px + x
+            };
             wrf(c, widget, 0x44, new_x);
             wrf(c, widget, 0x48, py + y);
         }
     }
     Ok(())
 }
-flow_adapter!(popup_confirm_layout_frame_a, popup_confirm_layout_frame, this = 0);
+flow_adapter!(
+    popup_confirm_layout_frame_a,
+    popup_confirm_layout_frame,
+    this = 0
+);
 
 /// `cFEPopupConfirm_LayoutTextEntryBox(this)` (0x1c7eb0): size the text-entry widget (`0x80`) to
 /// the popup width less its distance from the label (`0x84`), and put the marker (`0x8c`) over
@@ -1716,7 +1758,11 @@ pub fn popup_confirm_layout_menu(c: &mut Cpu, this: u64) -> Flow {
     wrf(c, this, 0x294, drop);
     Ok(())
 }
-flow_adapter!(popup_confirm_layout_menu_a, popup_confirm_layout_menu, this = 0);
+flow_adapter!(
+    popup_confirm_layout_menu_a,
+    popup_confirm_layout_menu,
+    this = 0
+);
 
 /// `cFEPopupConfirm_PositionButtons(this)` (0x1c88c8): the button widget (`0x70`) goes to its
 /// stored position moved by the menu shift (`0x290`, `0x294`).
@@ -1977,7 +2023,12 @@ pub fn popup_confirm_get_text_box_size(
     let buffer = call(
         c,
         NEW_ARRAY,
-        &[sx((length as u32).wrapping_add(1)), sx(ALLOC_NAME_BOX), 0x100, 0],
+        &[
+            sx((length as u32).wrapping_add(1)),
+            sx(ALLOC_NAME_BOX),
+            0x100,
+            0,
+        ],
     )?;
     c.sb(buffer as u32, 0);
     let count = call(c, STR_LENGTH, &[string])?;
@@ -2034,12 +2085,7 @@ flow_adapter!(
 
 /// `cFEPopupConfirm_GetDescLineWrapSize(this, msg, out)` (0x1c93b0): the wrapped width of the
 /// description in the text widget `0x74`, by kind (as `DescToString`).
-pub fn popup_confirm_get_desc_line_wrap_size(
-    c: &mut Cpu,
-    this: u64,
-    msg: u64,
-    out: u64,
-) -> Flow {
+pub fn popup_confirm_get_desc_line_wrap_size(c: &mut Cpu, this: u64, msg: u64, out: u64) -> Flow {
     let text = rd(c, this, pf::TEXT_74);
     if text == 0 {
         return Ok(());
@@ -2064,7 +2110,11 @@ pub fn popup_confirm_get_desc_line_wrap_size(
                 with_stack(c, 0x40, |c, buffer| {
                     call(c, SPRINTF, &[sx(buffer), sx(FORMAT_STRING_ID), id])?;
                     let text = rd(c, this, pf::TEXT_74);
-                    call(c, GET_MESSAGE_LINE_WRAP_SIZE, &[this, text, sx(buffer), out])
+                    call(
+                        c,
+                        GET_MESSAGE_LINE_WRAP_SIZE,
+                        &[this, text, sx(buffer), out],
+                    )
                 })?;
             }
         }
@@ -2175,7 +2225,12 @@ pub fn popup_confirm_get_message_line_wrap_size(
     let buffer = call(
         c,
         NEW_ARRAY,
-        &[sx((length as u32).wrapping_add(1)), sx(ALLOC_NAME_WRAP), 0x100, 0],
+        &[
+            sx((length as u32).wrapping_add(1)),
+            sx(ALLOC_NAME_WRAP),
+            0x100,
+            0,
+        ],
     )?;
     call(c, STR_COPY, &[buffer, string])?;
     let mut width = FpuF32::ZERO;
@@ -2323,13 +2378,7 @@ pub fn popup_confirm_set_wrapped_text_a(c: &mut Cpu) {
 /// `cFEPopupConfirm_WordWrapW(this, text, string, out)` (0x1c9938): break the wide `string` at
 /// its last blank before the text widget's width is exceeded (a carriage return replaces the
 /// blank), then measure the result into `out` and set it as the widget's string.
-pub fn popup_confirm_word_wrap_w(
-    c: &mut Cpu,
-    this: u64,
-    text: u64,
-    string: u64,
-    out: u64,
-) -> Flow {
+pub fn popup_confirm_word_wrap_w(c: &mut Cpu, this: u64, text: u64, string: u64, out: u64) -> Flow {
     let font = wrap_font(c, text)?;
     if font == 0 {
         return Ok(());
@@ -2546,7 +2595,13 @@ pub fn popup_confirm_v24(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> R<u64> {
     let owner = rd(c, this, 0x20);
     vcall(c, owner, pf::VTABLE, 0xc0, &[a1, a2, owner])
 }
-value_adapter!(popup_confirm_v24_a, popup_confirm_v24, this = 0, a1 = 1, a2 = 2);
+value_adapter!(
+    popup_confirm_v24_a,
+    popup_confirm_v24,
+    this = 0,
+    a1 = 1,
+    a2 = 2
+);
 
 /// `cFEPopupConfirm_Update(this)` (0x1ca528): with the update flag (`0x2c0`) set call the
 /// owner's slot `0x60`, then the base class's update (whose answer is returned).
@@ -2617,7 +2672,11 @@ pub fn popup_confirm_open_confirm_popup(c: &mut Cpu, this: u64, index: u64) -> F
     let root = rd(c, screen, SCREEN_ROOT_OWNER);
     let holder = rd(c, root, OWNER_CONTROLLER_HOLDER);
     let popup = rd(c, this, 0x2ac);
-    call(c, CONTROLLER_ADD, &[sx(at(holder, ENGINE_CONTROLLERS)), popup])?;
+    call(
+        c,
+        CONTROLLER_ADD,
+        &[sx(at(holder, ENGINE_CONTROLLERS)), popup],
+    )?;
     Ok(())
 }
 flow_adapter!(
@@ -2673,7 +2732,13 @@ value_adapter!(
 /// The owner's notification slot `0x88` (`vt[17]`): `(owner, popup, code)`.
 fn notify_owner(c: &mut Cpu, this: u64, code: u64) -> Flow {
     let owner = rd(c, this, 0x20);
-    vcall(c, owner, pf::VTABLE, SLOT_OWNER_NOTIFY, &[this, code, owner])?;
+    vcall(
+        c,
+        owner,
+        pf::VTABLE,
+        SLOT_OWNER_NOTIFY,
+        &[this, code, owner],
+    )?;
     Ok(())
 }
 
@@ -2718,7 +2783,11 @@ pub fn popup_confirm_on_widget_action(c: &mut Cpu, this: u64, id: u64, event: u6
             let root = rd(c, screen, SCREEN_ROOT_OWNER);
             let holder = rd(c, root, OWNER_CONTROLLER_HOLDER);
             let keyboard = rd(c, this, 0x2a8);
-            call(c, CONTROLLER_ADD, &[sx(at(holder, ENGINE_CONTROLLERS)), keyboard])?;
+            call(
+                c,
+                CONTROLLER_ADD,
+                &[sx(at(holder, ENGINE_CONTROLLERS)), keyboard],
+            )?;
             let text = rd(c, this, 0x84);
             if text != 0 {
                 call(c, GET_WIDGET_TEXT, &[this, sub(this, pf::STRING_2B4), text])?;
@@ -2734,7 +2803,11 @@ pub fn popup_confirm_on_widget_action(c: &mut Cpu, this: u64, id: u64, event: u6
         7 | 8 => Ok(()),
         13 => {
             let keyboard = rd(c, this, 0x2a8);
-            call(c, BX_STRING_CTOR4, &[sub(this, pf::STRING_2B0), sx(at(keyboard, 0x74))])?;
+            call(
+                c,
+                BX_STRING_CTOR4,
+                &[sub(this, pf::STRING_2B0), sx(at(keyboard, 0x74))],
+            )?;
             let entry = rd(c, this, 0x80);
             if entry == 0 {
                 return Ok(());
@@ -2809,7 +2882,13 @@ pub fn popup_confirm_on_child_event(c: &mut Cpu, this: u64, child: u64, msg: u64
                 wr(c, this, 0x2ac, 0);
                 if chosen != u64::MAX {
                     let owner = rd(c, this, 0x20);
-                    vcall(c, owner, pf::VTABLE, SLOT_OWNER_NOTIFY, &[this, chosen, owner])?;
+                    vcall(
+                        c,
+                        owner,
+                        pf::VTABLE,
+                        SLOT_OWNER_NOTIFY,
+                        &[this, chosen, owner],
+                    )?;
                 }
             }
         }
@@ -2924,7 +3003,11 @@ pub fn popup_confirm_reset_layout(c: &mut Cpu, this: u64) -> Flow {
     }
     move_to_stored(c, this, pf::OPTION_BOX, 0x1a0);
     move_to_stored(c, this, pf::TEXT_70, 0x1ac);
-    for (field, source) in [(pf::TEXT_74, 0x1c4), (pf::TEXT_7C, 0x1b8), (pf::TEXT_78, 0x1d0)] {
+    for (field, source) in [
+        (pf::TEXT_74, 0x1c4),
+        (pf::TEXT_7C, 0x1b8),
+        (pf::TEXT_78, 0x1d0),
+    ] {
         let widget = rd(c, this, field);
         if widget != 0 {
             copy_words(c, at(this, source), at(widget, 0x44), 3);
@@ -2999,7 +3082,12 @@ pub fn popup_confirm_check_and_fix_text_entry(
         let buffer = call(
             c,
             NEW_ARRAY,
-            &[sx((capacity as u32).wrapping_add(4)), sx(ALLOC_NAME_ENTRY), 0x100, 0],
+            &[
+                sx((capacity as u32).wrapping_add(4)),
+                sx(ALLOC_NAME_ENTRY),
+                0x100,
+                0,
+            ],
         )?;
         let length = call(c, STR_LENGTH, &[string])?;
         let mut last = sx((length as u32).wrapping_sub(1));
@@ -3078,7 +3166,11 @@ pub fn popup_confirm_layout_text_entry(c: &mut Cpu, this: u64, info: u64) -> R<u
                 wcall(c, label, SLOT_SET_VISIBLE, &[1])?;
             }
             if rd(c, this, 0x80) != 0 {
-                call(c, DESC_TO_STRING, &[this, sub(this, pf::STRING_2B0), sub(info, 0x1c)])?;
+                call(
+                    c,
+                    DESC_TO_STRING,
+                    &[this, sub(this, pf::STRING_2B0), sub(info, 0x1c)],
+                )?;
                 let x = FpuF32(position[0]) + label_width + TEN;
                 let entry = rd(c, this, 0x80);
                 c.sw(at(entry, 0x44), u64::from(x.0));
@@ -3134,113 +3226,489 @@ const DESC_TO_STRING: u32 = 0x001c_80e8;
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
-    (0x001c_58e8, popup_confirm_base_ctor_a, "cFEPopupConfirm_BaseCtor"),
-    (0x001c_5a90, popup_confirm_base_dtor_a, "cFEPopupConfirm_BaseDtor"),
+    (
+        0x001c_58e8,
+        popup_confirm_base_ctor_a,
+        "cFEPopupConfirm_BaseCtor",
+    ),
+    (
+        0x001c_5a90,
+        popup_confirm_base_dtor_a,
+        "cFEPopupConfirm_BaseDtor",
+    ),
     (0x001c_5af8, popup_confirm_v04_a, "cFEPopupConfirm_v04"),
     (0x001c_5b68, popup_confirm_v05_a, "cFEPopupConfirm_v05"),
     (0x001c_5b88, popup_confirm_v06_a, "cFEPopupConfirm_v06"),
-    (0x001c_5dd0, popup_confirm_transition_out_a, "cFEPopupConfirm_TransitionOut"),
-    (0x001c_5e58, popup_confirm_set_content_visible_a, "cFEPopupConfirm_SetContentVisible"),
-    (0x001c_5f20, popup_confirm_set_fade_a, "cFEPopupConfirm_SetFade"),
-    (0x001c_6230, popup_confirm_find_widgets_a, "cFEPopupConfirm_FindWidgets"),
-    (0x001c_66e8, popup_confirm_apply_background_style_a, "cFEPopupConfirm_ApplyBackgroundStyle"),
-    (0x001c_6b08, popup_confirm_apply_config_a, "cFEPopupConfirm_ApplyConfig"),
-    (0x001c_7040, popup_confirm_layout_post_text_a, "cFEPopupConfirm_LayoutPostText"),
-    (0x001c_75c8, popup_confirm_select_option_a, "cFEPopupConfirm_SelectOption"),
-    (0x001c_7620, popup_confirm_compute_background_scale_a, "cFEPopupConfirm_ComputeBackgroundScale"),
-    (0x001c_7738, popup_confirm_apply_background_scale_a, "cFEPopupConfirm_ApplyBackgroundScale"),
-    (0x001c_78c0, popup_confirm_position_background_a, "cFEPopupConfirm_PositionBackground"),
-    (0x001c_7be0, popup_confirm_get_centered_x_a, "cFEPopupConfirm_GetCenteredX"),
-    (0x001c_7c20, popup_confirm_layout_frame_a, "cFEPopupConfirm_LayoutFrame"),
-    (0x001c_8050, popup_confirm_set_text_from_desc_a, "cFEPopupConfirm_SetTextFromDesc"),
-    (0x001c_8258, popup_confirm_get_widget_text_a, "cFEPopupConfirm_GetWidgetText"),
-    (0x001c_84a8, popup_confirm_measure_line_a, "cFEPopupConfirm_MeasureLine"),
-    (0x001c_8568, popup_confirm_measure_line_w_a, "cFEPopupConfirm_MeasureLineW"),
-    (0x001c_8758, popup_confirm_layout_menu_a, "cFEPopupConfirm_LayoutMenu"),
-    (0x001c_88c8, popup_confirm_position_buttons_a, "cFEPopupConfirm_PositionButtons"),
-    (0x001c_8a38, popup_confirm_reset_layout_a, "cFEPopupConfirm_ResetLayout"),
-    (0x001c_9b28, popup_confirm_set_text_measured_a, "cFEPopupConfirm_SetTextMeasured"),
-    (0x001c_9b68, popup_confirm_accumulate_size_a, "cFEPopupConfirm_AccumulateSize"),
-    (0x001c_9b98, popup_confirm_open_confirm_popup_a, "cFEPopupConfirm_OpenConfirmPopup"),
-    (0x001c_9cd0, popup_confirm_adjust_draw_layer_a, "cFEPopupConfirm_AdjustDrawLayer"),
-    (0x001c_a0f0, popup_confirm_set_option_enabled_a, "cFEPopupConfirm_SetOptionEnabled"),
-    (0x001c_a150, popup_confirm_get_selection_a, "cFEPopupConfirm_GetSelection"),
-    (0x001c_a180, popup_confirm_on_widget_notify_a, "cFEPopupConfirm_OnWidgetNotify"),
-    (0x001c_a298, popup_confirm_on_widget_action_a, "cFEPopupConfirm_OnWidgetAction"),
-    (0x001c_a488, popup_confirm_hide_widget_a, "cFEPopupConfirm_HideWidget"),
-    (0x001c_a4c0, popup_confirm_show_widget_a, "cFEPopupConfirm_ShowWidget"),
+    (
+        0x001c_5dd0,
+        popup_confirm_transition_out_a,
+        "cFEPopupConfirm_TransitionOut",
+    ),
+    (
+        0x001c_5e58,
+        popup_confirm_set_content_visible_a,
+        "cFEPopupConfirm_SetContentVisible",
+    ),
+    (
+        0x001c_5f20,
+        popup_confirm_set_fade_a,
+        "cFEPopupConfirm_SetFade",
+    ),
+    (
+        0x001c_6230,
+        popup_confirm_find_widgets_a,
+        "cFEPopupConfirm_FindWidgets",
+    ),
+    (
+        0x001c_66e8,
+        popup_confirm_apply_background_style_a,
+        "cFEPopupConfirm_ApplyBackgroundStyle",
+    ),
+    (
+        0x001c_6b08,
+        popup_confirm_apply_config_a,
+        "cFEPopupConfirm_ApplyConfig",
+    ),
+    (
+        0x001c_7040,
+        popup_confirm_layout_post_text_a,
+        "cFEPopupConfirm_LayoutPostText",
+    ),
+    (
+        0x001c_75c8,
+        popup_confirm_select_option_a,
+        "cFEPopupConfirm_SelectOption",
+    ),
+    (
+        0x001c_7620,
+        popup_confirm_compute_background_scale_a,
+        "cFEPopupConfirm_ComputeBackgroundScale",
+    ),
+    (
+        0x001c_7738,
+        popup_confirm_apply_background_scale_a,
+        "cFEPopupConfirm_ApplyBackgroundScale",
+    ),
+    (
+        0x001c_78c0,
+        popup_confirm_position_background_a,
+        "cFEPopupConfirm_PositionBackground",
+    ),
+    (
+        0x001c_7be0,
+        popup_confirm_get_centered_x_a,
+        "cFEPopupConfirm_GetCenteredX",
+    ),
+    (
+        0x001c_7c20,
+        popup_confirm_layout_frame_a,
+        "cFEPopupConfirm_LayoutFrame",
+    ),
+    (
+        0x001c_8050,
+        popup_confirm_set_text_from_desc_a,
+        "cFEPopupConfirm_SetTextFromDesc",
+    ),
+    (
+        0x001c_8258,
+        popup_confirm_get_widget_text_a,
+        "cFEPopupConfirm_GetWidgetText",
+    ),
+    (
+        0x001c_84a8,
+        popup_confirm_measure_line_a,
+        "cFEPopupConfirm_MeasureLine",
+    ),
+    (
+        0x001c_8568,
+        popup_confirm_measure_line_w_a,
+        "cFEPopupConfirm_MeasureLineW",
+    ),
+    (
+        0x001c_8758,
+        popup_confirm_layout_menu_a,
+        "cFEPopupConfirm_LayoutMenu",
+    ),
+    (
+        0x001c_88c8,
+        popup_confirm_position_buttons_a,
+        "cFEPopupConfirm_PositionButtons",
+    ),
+    (
+        0x001c_8a38,
+        popup_confirm_reset_layout_a,
+        "cFEPopupConfirm_ResetLayout",
+    ),
+    (
+        0x001c_9b28,
+        popup_confirm_set_text_measured_a,
+        "cFEPopupConfirm_SetTextMeasured",
+    ),
+    (
+        0x001c_9b68,
+        popup_confirm_accumulate_size_a,
+        "cFEPopupConfirm_AccumulateSize",
+    ),
+    (
+        0x001c_9b98,
+        popup_confirm_open_confirm_popup_a,
+        "cFEPopupConfirm_OpenConfirmPopup",
+    ),
+    (
+        0x001c_9cd0,
+        popup_confirm_adjust_draw_layer_a,
+        "cFEPopupConfirm_AdjustDrawLayer",
+    ),
+    (
+        0x001c_a0f0,
+        popup_confirm_set_option_enabled_a,
+        "cFEPopupConfirm_SetOptionEnabled",
+    ),
+    (
+        0x001c_a150,
+        popup_confirm_get_selection_a,
+        "cFEPopupConfirm_GetSelection",
+    ),
+    (
+        0x001c_a180,
+        popup_confirm_on_widget_notify_a,
+        "cFEPopupConfirm_OnWidgetNotify",
+    ),
+    (
+        0x001c_a298,
+        popup_confirm_on_widget_action_a,
+        "cFEPopupConfirm_OnWidgetAction",
+    ),
+    (
+        0x001c_a488,
+        popup_confirm_hide_widget_a,
+        "cFEPopupConfirm_HideWidget",
+    ),
+    (
+        0x001c_a4c0,
+        popup_confirm_show_widget_a,
+        "cFEPopupConfirm_ShowWidget",
+    ),
     (0x001c_a4f8, popup_confirm_v24_a, "cFEPopupConfirm_v24"),
-    (0x001c_a528, popup_confirm_update_a, "cFEPopupConfirm_Update"),
-    (0x001c_a578, popup_confirm_render_a, "cFEPopupConfirm_Render"),
-    (0x001c_a598, popup_confirm_on_child_event_a, "cFEPopupConfirm_OnChildEvent"),
-    (0x001d_dbd0, popup_confirm_base_ctor_2_a, "cFEPopupConfirm_BaseCtor_2"),
-    (0x001d_de78, popup_confirm_ctor_2_a, "cFEPopupConfirm_ctor_2"),
+    (
+        0x001c_a528,
+        popup_confirm_update_a,
+        "cFEPopupConfirm_Update",
+    ),
+    (
+        0x001c_a578,
+        popup_confirm_render_a,
+        "cFEPopupConfirm_Render",
+    ),
+    (
+        0x001c_a598,
+        popup_confirm_on_child_event_a,
+        "cFEPopupConfirm_OnChildEvent",
+    ),
+    (
+        0x001d_dbd0,
+        popup_confirm_base_ctor_2_a,
+        "cFEPopupConfirm_BaseCtor_2",
+    ),
+    (
+        0x001d_de78,
+        popup_confirm_ctor_2_a,
+        "cFEPopupConfirm_ctor_2",
+    ),
     (0x001d_deb8, popup_confirm_dtor_a, "cFEPopupConfirm_dtor"),
 ];
 
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
-    (0x001c_58e8, popup_confirm_base_ctor_a, "cFEPopupConfirm_BaseCtor"),
-    (0x001c_5a90, popup_confirm_base_dtor_a, "cFEPopupConfirm_BaseDtor"),
+    (
+        0x001c_58e8,
+        popup_confirm_base_ctor_a,
+        "cFEPopupConfirm_BaseCtor",
+    ),
+    (
+        0x001c_5a90,
+        popup_confirm_base_dtor_a,
+        "cFEPopupConfirm_BaseDtor",
+    ),
     (0x001c_5af8, popup_confirm_v04_a, "cFEPopupConfirm_v04"),
     (0x001c_5b68, popup_confirm_v05_a, "cFEPopupConfirm_v05"),
     (0x001c_5b88, popup_confirm_v06_a, "cFEPopupConfirm_v06"),
-    (0x001c_5c30, popup_confirm_transition_in_a, "cFEPopupConfirm_v07"),
-    (0x001c_5dd0, popup_confirm_transition_out_a, "cFEPopupConfirm_TransitionOut"),
-    (0x001c_5e58, popup_confirm_set_content_visible_a, "cFEPopupConfirm_SetContentVisible"),
-    (0x001c_5f20, popup_confirm_set_fade_a, "cFEPopupConfirm_SetFade"),
-    (0x001c_6230, popup_confirm_find_widgets_a, "cFEPopupConfirm_FindWidgets"),
-    (0x001c_66e8, popup_confirm_apply_background_style_a, "cFEPopupConfirm_ApplyBackgroundStyle"),
-    (0x001c_6b08, popup_confirm_apply_config_a, "cFEPopupConfirm_ApplyConfig"),
-    (0x001c_6d30, popup_confirm_layout_text_entry_a, "cFEPopupConfirm_LayoutTextEntry"),
-    (0x001c_7040, popup_confirm_layout_post_text_a, "cFEPopupConfirm_LayoutPostText"),
-    (0x001c_70f0, popup_confirm_resize_text_widgets_a, "cFEPopupConfirm_ResizeTextWidgets"),
-    (0x001c_7258, popup_confirm_layout_body_text_a, "cFEPopupConfirm_LayoutBodyText"),
-    (0x001c_7388, popup_confirm_layout_options_a, "cFEPopupConfirm_LayoutOptions"),
-    (0x001c_75c8, popup_confirm_select_option_a, "cFEPopupConfirm_SelectOption"),
-    (0x001c_7620, popup_confirm_compute_background_scale_a, "cFEPopupConfirm_ComputeBackgroundScale"),
-    (0x001c_7738, popup_confirm_apply_background_scale_a, "cFEPopupConfirm_ApplyBackgroundScale"),
-    (0x001c_78c0, popup_confirm_position_background_a, "cFEPopupConfirm_PositionBackground"),
-    (0x001c_7be0, popup_confirm_get_centered_x_a, "cFEPopupConfirm_GetCenteredX"),
-    (0x001c_7c20, popup_confirm_layout_frame_a, "cFEPopupConfirm_LayoutFrame"),
-    (0x001c_7eb0, popup_confirm_layout_text_entry_box_a, "cFEPopupConfirm_LayoutTextEntryBox"),
-    (0x001c_8050, popup_confirm_set_text_from_desc_a, "cFEPopupConfirm_SetTextFromDesc"),
-    (0x001c_80e8, popup_confirm_desc_to_string_a, "cFEPopupConfirm_DescToString"),
-    (0x001c_8258, popup_confirm_get_widget_text_a, "cFEPopupConfirm_GetWidgetText"),
-    (0x001c_8320, popup_confirm_measure_desc_a, "cFEPopupConfirm_MeasureDesc"),
-    (0x001c_84a8, popup_confirm_measure_line_a, "cFEPopupConfirm_MeasureLine"),
-    (0x001c_8568, popup_confirm_measure_line_w_a, "cFEPopupConfirm_MeasureLineW"),
-    (0x001c_8628, popup_confirm_get_widget_size_a, "cFEPopupConfirm_GetWidgetSize"),
-    (0x001c_8678, popup_confirm_layout_title_a, "cFEPopupConfirm_LayoutTitle"),
-    (0x001c_8758, popup_confirm_layout_menu_a, "cFEPopupConfirm_LayoutMenu"),
-    (0x001c_88c8, popup_confirm_position_buttons_a, "cFEPopupConfirm_PositionButtons"),
-    (0x001c_8930, popup_confirm_set_widget_align_a, "cFEPopupConfirm_SetWidgetAlign"),
-    (0x001c_8a38, popup_confirm_reset_layout_a, "cFEPopupConfirm_ResetLayout"),
-    (0x001c_8ef0, popup_confirm_measure_desc_box_a, "cFEPopupConfirm_MeasureDescBox"),
-    (0x001c_9038, popup_confirm_get_text_box_size_w_a, "cFEPopupConfirm_GetTextBoxSizeW"),
-    (0x001c_9210, popup_confirm_get_text_box_size_a, "cFEPopupConfirm_GetTextBoxSize"),
-    (0x001c_93b0, popup_confirm_get_desc_line_wrap_size_a, "cFEPopupConfirm_GetDescLineWrapSize"),
-    (0x001c_94b0, popup_confirm_get_message_line_wrap_size_w_a, "cFEPopupConfirm_GetMessageLineWrapSizeW"),
-    (0x001c_9648, popup_confirm_get_message_line_wrap_size_a, "cFEPopupConfirm_GetMessageLineWrapSize"),
-    (0x001c_97e0, popup_confirm_set_wrapped_text_a, "cFEPopupConfirm_SetWrappedText"),
-    (0x001c_9938, popup_confirm_word_wrap_w_a, "cFEPopupConfirm_WordWrapW"),
-    (0x001c_9b28, popup_confirm_set_text_measured_a, "cFEPopupConfirm_SetTextMeasured"),
-    (0x001c_9b68, popup_confirm_accumulate_size_a, "cFEPopupConfirm_AccumulateSize"),
-    (0x001c_9b98, popup_confirm_open_confirm_popup_a, "cFEPopupConfirm_OpenConfirmPopup"),
-    (0x001c_9cd0, popup_confirm_adjust_draw_layer_a, "cFEPopupConfirm_AdjustDrawLayer"),
-    (0x001c_a0f0, popup_confirm_set_option_enabled_a, "cFEPopupConfirm_SetOptionEnabled"),
-    (0x001c_a150, popup_confirm_get_selection_a, "cFEPopupConfirm_GetSelection"),
-    (0x001c_a180, popup_confirm_on_widget_notify_a, "cFEPopupConfirm_OnWidgetNotify"),
-    (0x001c_a298, popup_confirm_on_widget_action_a, "cFEPopupConfirm_OnWidgetAction"),
-    (0x001c_a488, popup_confirm_hide_widget_a, "cFEPopupConfirm_HideWidget"),
-    (0x001c_a4c0, popup_confirm_show_widget_a, "cFEPopupConfirm_ShowWidget"),
+    (
+        0x001c_5c30,
+        popup_confirm_transition_in_a,
+        "cFEPopupConfirm_v07",
+    ),
+    (
+        0x001c_5dd0,
+        popup_confirm_transition_out_a,
+        "cFEPopupConfirm_TransitionOut",
+    ),
+    (
+        0x001c_5e58,
+        popup_confirm_set_content_visible_a,
+        "cFEPopupConfirm_SetContentVisible",
+    ),
+    (
+        0x001c_5f20,
+        popup_confirm_set_fade_a,
+        "cFEPopupConfirm_SetFade",
+    ),
+    (
+        0x001c_6230,
+        popup_confirm_find_widgets_a,
+        "cFEPopupConfirm_FindWidgets",
+    ),
+    (
+        0x001c_66e8,
+        popup_confirm_apply_background_style_a,
+        "cFEPopupConfirm_ApplyBackgroundStyle",
+    ),
+    (
+        0x001c_6b08,
+        popup_confirm_apply_config_a,
+        "cFEPopupConfirm_ApplyConfig",
+    ),
+    (
+        0x001c_6d30,
+        popup_confirm_layout_text_entry_a,
+        "cFEPopupConfirm_LayoutTextEntry",
+    ),
+    (
+        0x001c_7040,
+        popup_confirm_layout_post_text_a,
+        "cFEPopupConfirm_LayoutPostText",
+    ),
+    (
+        0x001c_70f0,
+        popup_confirm_resize_text_widgets_a,
+        "cFEPopupConfirm_ResizeTextWidgets",
+    ),
+    (
+        0x001c_7258,
+        popup_confirm_layout_body_text_a,
+        "cFEPopupConfirm_LayoutBodyText",
+    ),
+    (
+        0x001c_7388,
+        popup_confirm_layout_options_a,
+        "cFEPopupConfirm_LayoutOptions",
+    ),
+    (
+        0x001c_75c8,
+        popup_confirm_select_option_a,
+        "cFEPopupConfirm_SelectOption",
+    ),
+    (
+        0x001c_7620,
+        popup_confirm_compute_background_scale_a,
+        "cFEPopupConfirm_ComputeBackgroundScale",
+    ),
+    (
+        0x001c_7738,
+        popup_confirm_apply_background_scale_a,
+        "cFEPopupConfirm_ApplyBackgroundScale",
+    ),
+    (
+        0x001c_78c0,
+        popup_confirm_position_background_a,
+        "cFEPopupConfirm_PositionBackground",
+    ),
+    (
+        0x001c_7be0,
+        popup_confirm_get_centered_x_a,
+        "cFEPopupConfirm_GetCenteredX",
+    ),
+    (
+        0x001c_7c20,
+        popup_confirm_layout_frame_a,
+        "cFEPopupConfirm_LayoutFrame",
+    ),
+    (
+        0x001c_7eb0,
+        popup_confirm_layout_text_entry_box_a,
+        "cFEPopupConfirm_LayoutTextEntryBox",
+    ),
+    (
+        0x001c_8050,
+        popup_confirm_set_text_from_desc_a,
+        "cFEPopupConfirm_SetTextFromDesc",
+    ),
+    (
+        0x001c_80e8,
+        popup_confirm_desc_to_string_a,
+        "cFEPopupConfirm_DescToString",
+    ),
+    (
+        0x001c_8258,
+        popup_confirm_get_widget_text_a,
+        "cFEPopupConfirm_GetWidgetText",
+    ),
+    (
+        0x001c_8320,
+        popup_confirm_measure_desc_a,
+        "cFEPopupConfirm_MeasureDesc",
+    ),
+    (
+        0x001c_84a8,
+        popup_confirm_measure_line_a,
+        "cFEPopupConfirm_MeasureLine",
+    ),
+    (
+        0x001c_8568,
+        popup_confirm_measure_line_w_a,
+        "cFEPopupConfirm_MeasureLineW",
+    ),
+    (
+        0x001c_8628,
+        popup_confirm_get_widget_size_a,
+        "cFEPopupConfirm_GetWidgetSize",
+    ),
+    (
+        0x001c_8678,
+        popup_confirm_layout_title_a,
+        "cFEPopupConfirm_LayoutTitle",
+    ),
+    (
+        0x001c_8758,
+        popup_confirm_layout_menu_a,
+        "cFEPopupConfirm_LayoutMenu",
+    ),
+    (
+        0x001c_88c8,
+        popup_confirm_position_buttons_a,
+        "cFEPopupConfirm_PositionButtons",
+    ),
+    (
+        0x001c_8930,
+        popup_confirm_set_widget_align_a,
+        "cFEPopupConfirm_SetWidgetAlign",
+    ),
+    (
+        0x001c_8a38,
+        popup_confirm_reset_layout_a,
+        "cFEPopupConfirm_ResetLayout",
+    ),
+    (
+        0x001c_8ef0,
+        popup_confirm_measure_desc_box_a,
+        "cFEPopupConfirm_MeasureDescBox",
+    ),
+    (
+        0x001c_9038,
+        popup_confirm_get_text_box_size_w_a,
+        "cFEPopupConfirm_GetTextBoxSizeW",
+    ),
+    (
+        0x001c_9210,
+        popup_confirm_get_text_box_size_a,
+        "cFEPopupConfirm_GetTextBoxSize",
+    ),
+    (
+        0x001c_93b0,
+        popup_confirm_get_desc_line_wrap_size_a,
+        "cFEPopupConfirm_GetDescLineWrapSize",
+    ),
+    (
+        0x001c_94b0,
+        popup_confirm_get_message_line_wrap_size_w_a,
+        "cFEPopupConfirm_GetMessageLineWrapSizeW",
+    ),
+    (
+        0x001c_9648,
+        popup_confirm_get_message_line_wrap_size_a,
+        "cFEPopupConfirm_GetMessageLineWrapSize",
+    ),
+    (
+        0x001c_97e0,
+        popup_confirm_set_wrapped_text_a,
+        "cFEPopupConfirm_SetWrappedText",
+    ),
+    (
+        0x001c_9938,
+        popup_confirm_word_wrap_w_a,
+        "cFEPopupConfirm_WordWrapW",
+    ),
+    (
+        0x001c_9b28,
+        popup_confirm_set_text_measured_a,
+        "cFEPopupConfirm_SetTextMeasured",
+    ),
+    (
+        0x001c_9b68,
+        popup_confirm_accumulate_size_a,
+        "cFEPopupConfirm_AccumulateSize",
+    ),
+    (
+        0x001c_9b98,
+        popup_confirm_open_confirm_popup_a,
+        "cFEPopupConfirm_OpenConfirmPopup",
+    ),
+    (
+        0x001c_9cd0,
+        popup_confirm_adjust_draw_layer_a,
+        "cFEPopupConfirm_AdjustDrawLayer",
+    ),
+    (
+        0x001c_a0f0,
+        popup_confirm_set_option_enabled_a,
+        "cFEPopupConfirm_SetOptionEnabled",
+    ),
+    (
+        0x001c_a150,
+        popup_confirm_get_selection_a,
+        "cFEPopupConfirm_GetSelection",
+    ),
+    (
+        0x001c_a180,
+        popup_confirm_on_widget_notify_a,
+        "cFEPopupConfirm_OnWidgetNotify",
+    ),
+    (
+        0x001c_a298,
+        popup_confirm_on_widget_action_a,
+        "cFEPopupConfirm_OnWidgetAction",
+    ),
+    (
+        0x001c_a488,
+        popup_confirm_hide_widget_a,
+        "cFEPopupConfirm_HideWidget",
+    ),
+    (
+        0x001c_a4c0,
+        popup_confirm_show_widget_a,
+        "cFEPopupConfirm_ShowWidget",
+    ),
     (0x001c_a4f8, popup_confirm_v24_a, "cFEPopupConfirm_v24"),
-    (0x001c_a528, popup_confirm_update_a, "cFEPopupConfirm_Update"),
-    (0x001c_a578, popup_confirm_render_a, "cFEPopupConfirm_Render"),
-    (0x001c_a598, popup_confirm_on_child_event_a, "cFEPopupConfirm_OnChildEvent"),
-    (0x001c_a6a0, popup_confirm_check_and_fix_text_entry_a, "cFEPopupConfirm_CheckAndFixTextEntry"),
-    (0x001d_dbd0, popup_confirm_base_ctor_2_a, "cFEPopupConfirm_BaseCtor_2"),
-    (0x001d_de78, popup_confirm_ctor_2_a, "cFEPopupConfirm_ctor_2"),
+    (
+        0x001c_a528,
+        popup_confirm_update_a,
+        "cFEPopupConfirm_Update",
+    ),
+    (
+        0x001c_a578,
+        popup_confirm_render_a,
+        "cFEPopupConfirm_Render",
+    ),
+    (
+        0x001c_a598,
+        popup_confirm_on_child_event_a,
+        "cFEPopupConfirm_OnChildEvent",
+    ),
+    (
+        0x001c_a6a0,
+        popup_confirm_check_and_fix_text_entry_a,
+        "cFEPopupConfirm_CheckAndFixTextEntry",
+    ),
+    (
+        0x001d_dbd0,
+        popup_confirm_base_ctor_2_a,
+        "cFEPopupConfirm_BaseCtor_2",
+    ),
+    (
+        0x001d_de78,
+        popup_confirm_ctor_2_a,
+        "cFEPopupConfirm_ctor_2",
+    ),
     (0x001d_deb8, popup_confirm_dtor_a, "cFEPopupConfirm_dtor"),
 ];
 
@@ -4152,7 +4620,11 @@ mod tests {
                     // falls with every measure, the dots are narrow.
                     let measured = c.bus.read32(MEASURES);
                     c.bus.write32(MEASURES, measured + 1);
-                    let start = if c.bus.read32(SALT) & 1 == 1 { 900.0f32 } else { 10.0 };
+                    let start = if c.bus.read32(SALT) & 1 == 1 {
+                        900.0f32
+                    } else {
+                        10.0
+                    };
                     let width = if measured == 0 {
                         3.0
                     } else {
@@ -4181,7 +4653,11 @@ mod tests {
             t if t == slot_fake(1, SLOT_GET_SIZE) => {
                 let out = a[1] as u32;
                 let entry = c.bus.read32(ENTRY_WORD);
-                let first = if entry == 0x001c_a6a0 { 0x4420_0000 } else { fl(h >> 8) };
+                let first = if entry == 0x001c_a6a0 {
+                    0x4420_0000
+                } else {
+                    fl(h >> 8)
+                };
                 c.bus.write32(out, first);
                 c.bus.write32(out + 4, fl(h >> 16));
             }
@@ -4240,7 +4716,9 @@ mod tests {
         ];
         match entry {
             0x001c_5b88 => &[0x6c],
-            0x001c_5e58 | 0x001c_5f20 => &[0x70, 0x74, 0x78, 0x7c, 0x88, 0x90, 0x94, 0x98, 0x9c, 0xa0],
+            0x001c_5e58 | 0x001c_5f20 => {
+                &[0x70, 0x74, 0x78, 0x7c, 0x88, 0x90, 0x94, 0x98, 0x9c, 0xa0]
+            }
             0x001c_66e8 => &[0x74, 0x78, 0x7c, 0x80],
             0x001c_7040 => &[0x78],
             0x001c_70f0 => &[0x74, 0x78, 0x7c],
@@ -4288,7 +4766,14 @@ mod tests {
         vtable(c, r, TVT, 2);
         vtable(c, r, OWNER_VT, 3);
         let alphabet = [b'a', b'b', b' ', b'\\', b'\r', b'x', b' ', b'\\'];
-        let wide_alphabet = [0x61u16, 0x20, 0x0d, u16::from(break_char), u16::from(break_char), 0x62];
+        let wide_alphabet = [
+            0x61u16,
+            0x20,
+            0x0d,
+            u16::from(break_char),
+            u16::from(break_char),
+            0x62,
+        ];
         for k in 0..4u32 {
             let length = r.next_u32() % 20;
             for i in 0..length {
@@ -4358,8 +4843,10 @@ mod tests {
         c.bus.write32(THIS + 0x10, ENGINE);
         c.bus.write32(THIS + 0x20, OWNER);
         c.bus.write32(THIS + 0x40, SCREEN);
-        c.bus.write32(THIS + 0x2a8, if seed % 3 == 0 { 0 } else { KB });
-        c.bus.write32(THIS + 0x2ac, if seed % 4 == 1 { 0 } else { POPUP2 });
+        c.bus
+            .write32(THIS + 0x2a8, if seed % 3 == 0 { 0 } else { KB });
+        c.bus
+            .write32(THIS + 0x2ac, if seed % 4 == 1 { 0 } else { POPUP2 });
         c.bus.write32(BXSTR, pick(r, &[0, 3]));
         c.bus.write32(BXSTR + 0x20, pick(r, &[0, 3]));
         c.bus.write32(THIS + 0x2b0, BXSTR + 8);
@@ -4492,9 +4979,22 @@ mod tests {
                 c.g[A1][0] = sx(SCRATCH + 0x100);
             }
             0x001c_75c8 => {
-                c.g[A1][0] = if seed % 7 == 0 { 0x1_0000_0000 } else { sx(MENU) };
-                c.g[A2][0] = [0xffff_ffff_ffff_fffd, 0xffff_ffff_ffff_ffff, 0, 1, 3, 7, 0x1_0000_0001][(seed % 7) as usize];
-                c.g[A3][0] = [u64::MAX, 0, 1, 2, 5, 0x1_0000_0003, 0xffff_ffff][(r.next_u32() % 7) as usize];
+                c.g[A1][0] = if seed % 7 == 0 {
+                    0x1_0000_0000
+                } else {
+                    sx(MENU)
+                };
+                c.g[A2][0] = [
+                    0xffff_ffff_ffff_fffd,
+                    0xffff_ffff_ffff_ffff,
+                    0,
+                    1,
+                    3,
+                    7,
+                    0x1_0000_0001,
+                ][(seed % 7) as usize];
+                c.g[A3][0] =
+                    [u64::MAX, 0, 1, 2, 5, 0x1_0000_0003, 0xffff_ffff][(r.next_u32() % 7) as usize];
             }
             0x001c_7620 | 0x001c_7738 | 0x001c_78c0 => {
                 vec3(c, r, SCRATCH + 0x100);
@@ -4522,7 +5022,11 @@ mod tests {
             }
             0x001c_84a8 | 0x001c_8568 => {
                 c.g[A1][0] = widget(1 + seed % 8);
-                c.g[A2][0] = if seed % 2 == 0 { sx(STRINGS + 0x80 * (seed % 4)) } else { sx(WSTRINGS + 0x100 * (seed % 4)) };
+                c.g[A2][0] = if seed % 2 == 0 {
+                    sx(STRINGS + 0x80 * (seed % 4))
+                } else {
+                    sx(WSTRINGS + 0x100 * (seed % 4))
+                };
                 c.g[A3][0] = sx(SCRATCH + 0x200);
             }
             0x001c_8628 => {
@@ -4586,7 +5090,9 @@ mod tests {
                 }
             }
             0x001c_9b98 => c.g[A1][0] = u64::from(r.next_u32() % 5),
-            0x001c_9cd0 => c.g[A1][0] = [3u64, 0xffff_ffff_ffff_fffe, 0, 1, 0x1f][(seed % 5) as usize],
+            0x001c_9cd0 => {
+                c.g[A1][0] = [3u64, 0xffff_ffff_ffff_fffe, 0, 1, 0x1f][(seed % 5) as usize]
+            }
             0x001c_a0f0 => {
                 c.g[A1][0] = u64::from(r.next_u32() % 5);
                 c.g[A2][0] = u64::from(r.next_u32());
@@ -4596,11 +5102,21 @@ mod tests {
                 c.g[A2][0] = [5u64, 6, 7, 8, 9, 3, 12, 5][(seed % 8) as usize];
             }
             0x001c_a298 => {
-                c.g[A1][0] = [sx(WID + 0x200 * 18), sx(WID + 0x200 * 20), sx(WID + 0x200 * 22), sx(widget_for(0x88)), 0x1234][(seed % 5) as usize];
+                c.g[A1][0] = [
+                    sx(WID + 0x200 * 18),
+                    sx(WID + 0x200 * 20),
+                    sx(WID + 0x200 * 22),
+                    sx(widget_for(0x88)),
+                    0x1234,
+                ][(seed % 5) as usize];
                 c.g[A2][0] = [5u64, 5, 5, 6, 7, 8, 13, 9, 11, 2][(r.next_u32() % 10) as usize];
             }
             0x001c_a488 | 0x001c_a4c0 => {
-                c.g[A1][0] = if seed % 4 == 0 { 0 } else { widget(2 + seed % 8) };
+                c.g[A1][0] = if seed % 4 == 0 {
+                    0
+                } else {
+                    widget(2 + seed % 8)
+                };
             }
             0x001c_a4f8 => {
                 c.g[A1][0] = u64::from(r.next_u32()) << 32 | u64::from(r.next_u32());
@@ -4609,7 +5125,8 @@ mod tests {
             0x001c_a598 => {
                 let children = [sx(KB), sx(POPUP2), 0x1234, sx(KB), sx(POPUP2)];
                 c.g[A1][0] = children[(seed % 5) as usize];
-                c.g[A2][0] = [0xfu64, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 5, 0x20][(r.next_u32() % 10) as usize];
+                c.g[A2][0] = [0xfu64, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 5, 0x20]
+                    [(r.next_u32() % 10) as usize];
             }
             0x001c_a6a0 => {
                 c.g[A1][0] = widget(1 + seed % 8);
@@ -4671,24 +5188,104 @@ mod tests {
         };
     }
 
-        return_pair!(old_001c58e8, new_001c58e8, ssx3_ee::s03::f_001c58e8__generated, popup_confirm_base_ctor_a);
-    return_pair!(old_001c5a90, new_001c5a90, ssx3_ee::s03::f_001c5a90__generated, popup_confirm_base_dtor_a);
-    return_pair!(old_001c5b68, new_001c5b68, ssx3_ee::s03::f_001c5b68__generated, popup_confirm_v05_a);
-    return_pair!(old_001c5c30, new_001c5c30, ssx3_ee::s03::f_001c5c30__generated, popup_confirm_transition_in_a);
-    return_pair!(old_001c5dd0, new_001c5dd0, ssx3_ee::s03::f_001c5dd0__generated, popup_confirm_transition_out_a);
-    return_pair!(old_001c6d30, new_001c6d30, ssx3_ee::s03::f_001c6d30__generated, popup_confirm_layout_text_entry_a);
-    return_pair!(old_001c75c8, new_001c75c8, ssx3_ee::s03::f_001c75c8__generated, popup_confirm_select_option_a);
-    float_pair!(old_001c7be0, new_001c7be0, ssx3_ee::s03::f_001c7be0__generated, popup_confirm_get_centered_x_a);
-    return_pair!(old_001ca150, new_001ca150, ssx3_ee::s03::f_001ca150__generated, popup_confirm_get_selection_a);
-    return_pair!(old_001ca180, new_001ca180, ssx3_ee::s03::f_001ca180__generated, popup_confirm_on_widget_notify_a);
-    return_pair!(old_001ca4f8, new_001ca4f8, ssx3_ee::s03::f_001ca4f8__generated, popup_confirm_v24_a);
-    return_pair!(old_001ca528, new_001ca528, ssx3_ee::s03::f_001ca528__generated, popup_confirm_update_a);
-    return_pair!(old_001ca578, new_001ca578, ssx3_ee::s03::f_001ca578__generated, popup_confirm_render_a);
-    return_pair!(old_001ddbd0, new_001ddbd0, ssx3_ee::s04::f_001ddbd0__generated, popup_confirm_base_ctor_2_a);
-    return_pair!(old_001dde78, new_001dde78, ssx3_ee::s04::f_001dde78__generated, popup_confirm_ctor_2_a);
-    return_pair!(old_001ddeb8, new_001ddeb8, ssx3_ee::s04::f_001ddeb8__generated, popup_confirm_dtor_a);
+    return_pair!(
+        old_001c58e8,
+        new_001c58e8,
+        ssx3_ee::s03::f_001c58e8__generated,
+        popup_confirm_base_ctor_a
+    );
+    return_pair!(
+        old_001c5a90,
+        new_001c5a90,
+        ssx3_ee::s03::f_001c5a90__generated,
+        popup_confirm_base_dtor_a
+    );
+    return_pair!(
+        old_001c5b68,
+        new_001c5b68,
+        ssx3_ee::s03::f_001c5b68__generated,
+        popup_confirm_v05_a
+    );
+    return_pair!(
+        old_001c5c30,
+        new_001c5c30,
+        ssx3_ee::s03::f_001c5c30__generated,
+        popup_confirm_transition_in_a
+    );
+    return_pair!(
+        old_001c5dd0,
+        new_001c5dd0,
+        ssx3_ee::s03::f_001c5dd0__generated,
+        popup_confirm_transition_out_a
+    );
+    return_pair!(
+        old_001c6d30,
+        new_001c6d30,
+        ssx3_ee::s03::f_001c6d30__generated,
+        popup_confirm_layout_text_entry_a
+    );
+    return_pair!(
+        old_001c75c8,
+        new_001c75c8,
+        ssx3_ee::s03::f_001c75c8__generated,
+        popup_confirm_select_option_a
+    );
+    float_pair!(
+        old_001c7be0,
+        new_001c7be0,
+        ssx3_ee::s03::f_001c7be0__generated,
+        popup_confirm_get_centered_x_a
+    );
+    return_pair!(
+        old_001ca150,
+        new_001ca150,
+        ssx3_ee::s03::f_001ca150__generated,
+        popup_confirm_get_selection_a
+    );
+    return_pair!(
+        old_001ca180,
+        new_001ca180,
+        ssx3_ee::s03::f_001ca180__generated,
+        popup_confirm_on_widget_notify_a
+    );
+    return_pair!(
+        old_001ca4f8,
+        new_001ca4f8,
+        ssx3_ee::s03::f_001ca4f8__generated,
+        popup_confirm_v24_a
+    );
+    return_pair!(
+        old_001ca528,
+        new_001ca528,
+        ssx3_ee::s03::f_001ca528__generated,
+        popup_confirm_update_a
+    );
+    return_pair!(
+        old_001ca578,
+        new_001ca578,
+        ssx3_ee::s03::f_001ca578__generated,
+        popup_confirm_render_a
+    );
+    return_pair!(
+        old_001ddbd0,
+        new_001ddbd0,
+        ssx3_ee::s04::f_001ddbd0__generated,
+        popup_confirm_base_ctor_2_a
+    );
+    return_pair!(
+        old_001dde78,
+        new_001dde78,
+        ssx3_ee::s04::f_001dde78__generated,
+        popup_confirm_ctor_2_a
+    );
+    return_pair!(
+        old_001ddeb8,
+        new_001ddeb8,
+        ssx3_ee::s04::f_001ddeb8__generated,
+        popup_confirm_dtor_a
+    );
 
-        #[test]
+    #[test]
     fn t_001c58e8_cfepopupconfirmbasector() {
         boundary(old_001c58e8, new_001c58e8, 0x001c_58e8, 32);
     }
@@ -4700,7 +5297,12 @@ mod tests {
 
     #[test]
     fn t_001c5af8_cfepopupconfirmv04() {
-        boundary(ssx3_ee::s03::f_001c5af8__generated, popup_confirm_v04_a, 0x001c_5af8, 48);
+        boundary(
+            ssx3_ee::s03::f_001c5af8__generated,
+            popup_confirm_v04_a,
+            0x001c_5af8,
+            48,
+        );
     }
 
     #[test]
@@ -4710,7 +5312,12 @@ mod tests {
 
     #[test]
     fn t_001c5b88_cfepopupconfirmv06() {
-        boundary(ssx3_ee::s03::f_001c5b88__generated, popup_confirm_v06_a, 0x001c_5b88, 48);
+        boundary(
+            ssx3_ee::s03::f_001c5b88__generated,
+            popup_confirm_v06_a,
+            0x001c_5b88,
+            48,
+        );
     }
 
     #[test]
@@ -4725,27 +5332,52 @@ mod tests {
 
     #[test]
     fn t_001c5e58_cfepopupconfirmsetcontentvisible() {
-        boundary(ssx3_ee::s03::f_001c5e58__generated, popup_confirm_set_content_visible_a, 0x001c_5e58, 48);
+        boundary(
+            ssx3_ee::s03::f_001c5e58__generated,
+            popup_confirm_set_content_visible_a,
+            0x001c_5e58,
+            48,
+        );
     }
 
     #[test]
     fn t_001c5f20_cfepopupconfirmsetfade() {
-        boundary(ssx3_ee::s03::f_001c5f20__generated, popup_confirm_set_fade_a, 0x001c_5f20, 48);
+        boundary(
+            ssx3_ee::s03::f_001c5f20__generated,
+            popup_confirm_set_fade_a,
+            0x001c_5f20,
+            48,
+        );
     }
 
     #[test]
     fn t_001c6230_cfepopupconfirmfindwidgets() {
-        boundary_find(ssx3_ee::s03::f_001c6230__generated, popup_confirm_find_widgets_a, 0x001c_6230, 48);
+        boundary_find(
+            ssx3_ee::s03::f_001c6230__generated,
+            popup_confirm_find_widgets_a,
+            0x001c_6230,
+            48,
+        );
     }
 
     #[test]
     fn t_001c66e8_cfepopupconfirmapplybackgroundstyle() {
-        boundary(ssx3_ee::s03::f_001c66e8__generated, popup_confirm_apply_background_style_a, 0x001c_66e8, 64);
+        boundary(
+            ssx3_ee::s03::f_001c66e8__generated,
+            popup_confirm_apply_background_style_a,
+            0x001c_66e8,
+            64,
+        );
     }
 
     #[test]
     fn t_001c6b08_cfepopupconfirmapplyconfig() {
-        boundary(ssx3_ee::s03::f_001c6b08__generated, popup_confirm_apply_config_a, 0x001c_6b08, 64);
+        boundary(
+            ssx3_ee::s03::f_001c6b08__generated,
+            popup_confirm_apply_config_a,
+            0x001c_6b08,
+            64,
+        );
     }
 
     #[test]
@@ -4755,22 +5387,42 @@ mod tests {
 
     #[test]
     fn t_001c7040_cfepopupconfirmlayoutposttext() {
-        boundary(ssx3_ee::s03::f_001c7040__generated, popup_confirm_layout_post_text_a, 0x001c_7040, 48);
+        boundary(
+            ssx3_ee::s03::f_001c7040__generated,
+            popup_confirm_layout_post_text_a,
+            0x001c_7040,
+            48,
+        );
     }
 
     #[test]
     fn t_001c70f0_cfepopupconfirmresizetextwidgets() {
-        boundary(ssx3_ee::s03::f_001c70f0__generated, popup_confirm_resize_text_widgets_a, 0x001c_70f0, 48);
+        boundary(
+            ssx3_ee::s03::f_001c70f0__generated,
+            popup_confirm_resize_text_widgets_a,
+            0x001c_70f0,
+            48,
+        );
     }
 
     #[test]
     fn t_001c7258_cfepopupconfirmlayoutbodytext() {
-        boundary(ssx3_ee::s03::f_001c7258__generated, popup_confirm_layout_body_text_a, 0x001c_7258, 64);
+        boundary(
+            ssx3_ee::s03::f_001c7258__generated,
+            popup_confirm_layout_body_text_a,
+            0x001c_7258,
+            64,
+        );
     }
 
     #[test]
     fn t_001c7388_cfepopupconfirmlayoutoptions() {
-        boundary(ssx3_ee::s03::f_001c7388__generated, popup_confirm_layout_options_a, 0x001c_7388, 96);
+        boundary(
+            ssx3_ee::s03::f_001c7388__generated,
+            popup_confirm_layout_options_a,
+            0x001c_7388,
+            96,
+        );
     }
 
     #[test]
@@ -4780,17 +5432,32 @@ mod tests {
 
     #[test]
     fn t_001c7620_cfepopupconfirmcomputebackgroundscale() {
-        boundary(ssx3_ee::s03::f_001c7620__generated, popup_confirm_compute_background_scale_a, 0x001c_7620, 48);
+        boundary(
+            ssx3_ee::s03::f_001c7620__generated,
+            popup_confirm_compute_background_scale_a,
+            0x001c_7620,
+            48,
+        );
     }
 
     #[test]
     fn t_001c7738_cfepopupconfirmapplybackgroundscale() {
-        boundary_leaf(ssx3_ee::s03::f_001c7738__generated, popup_confirm_apply_background_scale_a, 0x001c_7738, 64);
+        boundary_leaf(
+            ssx3_ee::s03::f_001c7738__generated,
+            popup_confirm_apply_background_scale_a,
+            0x001c_7738,
+            64,
+        );
     }
 
     #[test]
     fn t_001c78c0_cfepopupconfirmpositionbackground() {
-        boundary(ssx3_ee::s03::f_001c78c0__generated, popup_confirm_position_background_a, 0x001c_78c0, 64);
+        boundary(
+            ssx3_ee::s03::f_001c78c0__generated,
+            popup_confirm_position_background_a,
+            0x001c_78c0,
+            64,
+        );
     }
 
     #[test]
@@ -4800,137 +5467,272 @@ mod tests {
 
     #[test]
     fn t_001c7c20_cfepopupconfirmlayoutframe() {
-        boundary(ssx3_ee::s03::f_001c7c20__generated, popup_confirm_layout_frame_a, 0x001c_7c20, 48);
+        boundary(
+            ssx3_ee::s03::f_001c7c20__generated,
+            popup_confirm_layout_frame_a,
+            0x001c_7c20,
+            48,
+        );
     }
 
     #[test]
     fn t_001c7eb0_cfepopupconfirmlayouttextentrybox() {
-        boundary(ssx3_ee::s03::f_001c7eb0__generated, popup_confirm_layout_text_entry_box_a, 0x001c_7eb0, 48);
+        boundary(
+            ssx3_ee::s03::f_001c7eb0__generated,
+            popup_confirm_layout_text_entry_box_a,
+            0x001c_7eb0,
+            48,
+        );
     }
 
     #[test]
     fn t_001c8050_cfepopupconfirmsettextfromdesc() {
-        boundary(ssx3_ee::s03::f_001c8050__generated, popup_confirm_set_text_from_desc_a, 0x001c_8050, 48);
+        boundary(
+            ssx3_ee::s03::f_001c8050__generated,
+            popup_confirm_set_text_from_desc_a,
+            0x001c_8050,
+            48,
+        );
     }
 
     #[test]
     fn t_001c80e8_cfepopupconfirmdesctostring() {
-        boundary(ssx3_ee::s03::f_001c80e8__generated, popup_confirm_desc_to_string_a, 0x001c_80e8, 64);
+        boundary(
+            ssx3_ee::s03::f_001c80e8__generated,
+            popup_confirm_desc_to_string_a,
+            0x001c_80e8,
+            64,
+        );
     }
 
     #[test]
     fn t_001c8258_cfepopupconfirmgetwidgettext() {
-        boundary(ssx3_ee::s03::f_001c8258__generated, popup_confirm_get_widget_text_a, 0x001c_8258, 48);
+        boundary(
+            ssx3_ee::s03::f_001c8258__generated,
+            popup_confirm_get_widget_text_a,
+            0x001c_8258,
+            48,
+        );
     }
 
     #[test]
     fn t_001c8320_cfepopupconfirmmeasuredesc() {
-        boundary(ssx3_ee::s03::f_001c8320__generated, popup_confirm_measure_desc_a, 0x001c_8320, 64);
+        boundary(
+            ssx3_ee::s03::f_001c8320__generated,
+            popup_confirm_measure_desc_a,
+            0x001c_8320,
+            64,
+        );
     }
 
     #[test]
     fn t_001c84a8_cfepopupconfirmmeasureline() {
-        boundary(ssx3_ee::s03::f_001c84a8__generated, popup_confirm_measure_line_a, 0x001c_84a8, 32);
+        boundary(
+            ssx3_ee::s03::f_001c84a8__generated,
+            popup_confirm_measure_line_a,
+            0x001c_84a8,
+            32,
+        );
     }
 
     #[test]
     fn t_001c8568_cfepopupconfirmmeasurelinew() {
-        boundary(ssx3_ee::s03::f_001c8568__generated, popup_confirm_measure_line_w_a, 0x001c_8568, 32);
+        boundary(
+            ssx3_ee::s03::f_001c8568__generated,
+            popup_confirm_measure_line_w_a,
+            0x001c_8568,
+            32,
+        );
     }
 
     #[test]
     fn t_001c8628_cfepopupconfirmgetwidgetsize() {
-        boundary(ssx3_ee::s03::f_001c8628__generated, popup_confirm_get_widget_size_a, 0x001c_8628, 32);
+        boundary(
+            ssx3_ee::s03::f_001c8628__generated,
+            popup_confirm_get_widget_size_a,
+            0x001c_8628,
+            32,
+        );
     }
 
     #[test]
     fn t_001c8678_cfepopupconfirmlayouttitle() {
-        boundary(ssx3_ee::s03::f_001c8678__generated, popup_confirm_layout_title_a, 0x001c_8678, 48);
+        boundary(
+            ssx3_ee::s03::f_001c8678__generated,
+            popup_confirm_layout_title_a,
+            0x001c_8678,
+            48,
+        );
     }
 
     #[test]
     fn t_001c8758_cfepopupconfirmlayoutmenu() {
-        boundary(ssx3_ee::s03::f_001c8758__generated, popup_confirm_layout_menu_a, 0x001c_8758, 48);
+        boundary(
+            ssx3_ee::s03::f_001c8758__generated,
+            popup_confirm_layout_menu_a,
+            0x001c_8758,
+            48,
+        );
     }
 
     #[test]
     fn t_001c88c8_cfepopupconfirmpositionbuttons() {
-        boundary_leaf(ssx3_ee::s03::f_001c88c8__generated, popup_confirm_position_buttons_a, 0x001c_88c8, 32);
+        boundary_leaf(
+            ssx3_ee::s03::f_001c88c8__generated,
+            popup_confirm_position_buttons_a,
+            0x001c_88c8,
+            32,
+        );
     }
 
     #[test]
     fn t_001c8930_cfepopupconfirmsetwidgetalign() {
-        boundary(ssx3_ee::s03::f_001c8930__generated, popup_confirm_set_widget_align_a, 0x001c_8930, 64);
+        boundary(
+            ssx3_ee::s03::f_001c8930__generated,
+            popup_confirm_set_widget_align_a,
+            0x001c_8930,
+            64,
+        );
     }
 
     #[test]
     fn t_001c8a38_cfepopupconfirmresetlayout() {
-        boundary(ssx3_ee::s03::f_001c8a38__generated, popup_confirm_reset_layout_a, 0x001c_8a38, 64);
+        boundary(
+            ssx3_ee::s03::f_001c8a38__generated,
+            popup_confirm_reset_layout_a,
+            0x001c_8a38,
+            64,
+        );
     }
 
     #[test]
     fn t_001c8ef0_cfepopupconfirmmeasuredescbox() {
-        boundary(ssx3_ee::s03::f_001c8ef0__generated, popup_confirm_measure_desc_box_a, 0x001c_8ef0, 64);
+        boundary(
+            ssx3_ee::s03::f_001c8ef0__generated,
+            popup_confirm_measure_desc_box_a,
+            0x001c_8ef0,
+            64,
+        );
     }
 
     #[test]
     fn t_001c9038_cfepopupconfirmgettextboxsizew() {
-        boundary(ssx3_ee::s03::f_001c9038__generated, popup_confirm_get_text_box_size_w_a, 0x001c_9038, 48);
+        boundary(
+            ssx3_ee::s03::f_001c9038__generated,
+            popup_confirm_get_text_box_size_w_a,
+            0x001c_9038,
+            48,
+        );
     }
 
     #[test]
     fn t_001c9210_cfepopupconfirmgettextboxsize() {
-        boundary(ssx3_ee::s03::f_001c9210__generated, popup_confirm_get_text_box_size_a, 0x001c_9210, 48);
+        boundary(
+            ssx3_ee::s03::f_001c9210__generated,
+            popup_confirm_get_text_box_size_a,
+            0x001c_9210,
+            48,
+        );
     }
 
     #[test]
     fn t_001c93b0_cfepopupconfirmgetdesclinewrapsize() {
-        boundary(ssx3_ee::s03::f_001c93b0__generated, popup_confirm_get_desc_line_wrap_size_a, 0x001c_93b0, 64);
+        boundary(
+            ssx3_ee::s03::f_001c93b0__generated,
+            popup_confirm_get_desc_line_wrap_size_a,
+            0x001c_93b0,
+            64,
+        );
     }
 
     #[test]
     fn t_001c94b0_cfepopupconfirmgetmessagelinewrapsizew() {
-        boundary(ssx3_ee::s03::f_001c94b0__generated, popup_confirm_get_message_line_wrap_size_w_a, 0x001c_94b0, 48);
+        boundary(
+            ssx3_ee::s03::f_001c94b0__generated,
+            popup_confirm_get_message_line_wrap_size_w_a,
+            0x001c_94b0,
+            48,
+        );
     }
 
     #[test]
     fn t_001c9648_cfepopupconfirmgetmessagelinewrapsize() {
-        boundary(ssx3_ee::s03::f_001c9648__generated, popup_confirm_get_message_line_wrap_size_a, 0x001c_9648, 48);
+        boundary(
+            ssx3_ee::s03::f_001c9648__generated,
+            popup_confirm_get_message_line_wrap_size_a,
+            0x001c_9648,
+            48,
+        );
     }
 
     #[test]
     fn t_001c97e0_cfepopupconfirmsetwrappedtext() {
-        boundary(ssx3_ee::s03::f_001c97e0__generated, popup_confirm_set_wrapped_text_a, 0x001c_97e0, 64);
+        boundary(
+            ssx3_ee::s03::f_001c97e0__generated,
+            popup_confirm_set_wrapped_text_a,
+            0x001c_97e0,
+            64,
+        );
     }
 
     #[test]
     fn t_001c9938_cfepopupconfirmwordwrapw() {
-        boundary(ssx3_ee::s03::f_001c9938__generated, popup_confirm_word_wrap_w_a, 0x001c_9938, 48);
+        boundary(
+            ssx3_ee::s03::f_001c9938__generated,
+            popup_confirm_word_wrap_w_a,
+            0x001c_9938,
+            48,
+        );
     }
 
     #[test]
     fn t_001c9b28_cfepopupconfirmsettextmeasured() {
-        boundary(ssx3_ee::s03::f_001c9b28__generated, popup_confirm_set_text_measured_a, 0x001c_9b28, 32);
+        boundary(
+            ssx3_ee::s03::f_001c9b28__generated,
+            popup_confirm_set_text_measured_a,
+            0x001c_9b28,
+            32,
+        );
     }
 
     #[test]
     fn t_001c9b68_cfepopupconfirmaccumulatesize() {
-        boundary_leaf(ssx3_ee::s03::f_001c9b68__generated, popup_confirm_accumulate_size_a, 0x001c_9b68, 32);
+        boundary_leaf(
+            ssx3_ee::s03::f_001c9b68__generated,
+            popup_confirm_accumulate_size_a,
+            0x001c_9b68,
+            32,
+        );
     }
 
     #[test]
     fn t_001c9b98_cfepopupconfirmopenconfirmpopup() {
-        boundary(ssx3_ee::s03::f_001c9b98__generated, popup_confirm_open_confirm_popup_a, 0x001c_9b98, 48);
+        boundary(
+            ssx3_ee::s03::f_001c9b98__generated,
+            popup_confirm_open_confirm_popup_a,
+            0x001c_9b98,
+            48,
+        );
     }
 
     #[test]
     fn t_001c9cd0_cfepopupconfirmadjustdrawlayer() {
-        boundary(ssx3_ee::s03::f_001c9cd0__generated, popup_confirm_adjust_draw_layer_a, 0x001c_9cd0, 48);
+        boundary(
+            ssx3_ee::s03::f_001c9cd0__generated,
+            popup_confirm_adjust_draw_layer_a,
+            0x001c_9cd0,
+            48,
+        );
     }
 
     #[test]
     fn t_001ca0f0_cfepopupconfirmsetoptionenabled() {
-        boundary(ssx3_ee::s03::f_001ca0f0__generated, popup_confirm_set_option_enabled_a, 0x001c_a0f0, 48);
+        boundary(
+            ssx3_ee::s03::f_001ca0f0__generated,
+            popup_confirm_set_option_enabled_a,
+            0x001c_a0f0,
+            48,
+        );
     }
 
     #[test]
@@ -4945,17 +5747,32 @@ mod tests {
 
     #[test]
     fn t_001ca298_cfepopupconfirmonwidgetaction() {
-        boundary(ssx3_ee::s03::f_001ca298__generated, popup_confirm_on_widget_action_a, 0x001c_a298, 96);
+        boundary(
+            ssx3_ee::s03::f_001ca298__generated,
+            popup_confirm_on_widget_action_a,
+            0x001c_a298,
+            96,
+        );
     }
 
     #[test]
     fn t_001ca488_cfepopupconfirmhidewidget() {
-        boundary(ssx3_ee::s03::f_001ca488__generated, popup_confirm_hide_widget_a, 0x001c_a488, 32);
+        boundary(
+            ssx3_ee::s03::f_001ca488__generated,
+            popup_confirm_hide_widget_a,
+            0x001c_a488,
+            32,
+        );
     }
 
     #[test]
     fn t_001ca4c0_cfepopupconfirmshowwidget() {
-        boundary(ssx3_ee::s03::f_001ca4c0__generated, popup_confirm_show_widget_a, 0x001c_a4c0, 32);
+        boundary(
+            ssx3_ee::s03::f_001ca4c0__generated,
+            popup_confirm_show_widget_a,
+            0x001c_a4c0,
+            32,
+        );
     }
 
     #[test]
@@ -4975,12 +5792,22 @@ mod tests {
 
     #[test]
     fn t_001ca598_cfepopupconfirmonchildevent() {
-        boundary(ssx3_ee::s03::f_001ca598__generated, popup_confirm_on_child_event_a, 0x001c_a598, 64);
+        boundary(
+            ssx3_ee::s03::f_001ca598__generated,
+            popup_confirm_on_child_event_a,
+            0x001c_a598,
+            64,
+        );
     }
 
     #[test]
     fn t_001ca6a0_cfepopupconfirmcheckandfixtextentry() {
-        boundary(ssx3_ee::s03::f_001ca6a0__generated, popup_confirm_check_and_fix_text_entry_a, 0x001c_a6a0, 64);
+        boundary(
+            ssx3_ee::s03::f_001ca6a0__generated,
+            popup_confirm_check_and_fix_text_entry_a,
+            0x001c_a6a0,
+            64,
+        );
     }
 
     #[test]
@@ -4997,5 +5824,4 @@ mod tests {
     fn t_001ddeb8_cfepopupconfirmdtor() {
         boundary(old_001ddeb8, new_001ddeb8, 0x001d_deb8, 32);
     }
-
 }

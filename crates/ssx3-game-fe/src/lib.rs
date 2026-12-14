@@ -64,7 +64,6 @@ pub mod festates_6;
 pub mod festates_7;
 pub mod festates_8;
 pub mod festateselectmp;
-pub mod festatestore;
 pub mod festatesmisc;
 pub mod festatesmisc_2;
 pub mod festatesmisc_3;
@@ -73,6 +72,16 @@ pub mod festatesmisc_5;
 pub mod festatesmisc_6;
 pub mod festatesmisc_7;
 pub mod festatesmisc_8;
+pub mod festatesskip;
+pub mod festatesskip_2;
+pub mod festatesskip_3;
+pub mod festatesskip_4;
+pub mod festatesskip_5;
+pub mod festatesskip_6;
+pub mod festatesskip_7;
+pub mod festatesskip_8;
+pub mod festatesskip_9;
+pub mod festatestore;
 pub mod festatetransition;
 pub mod festatetrophyroom;
 pub mod input_contract_support;
@@ -178,6 +187,15 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         festatesmisc_6::TYPED,
         festatesmisc_7::TYPED,
         festatesmisc_8::TYPED,
+        festatesskip::TYPED,
+        festatesskip_2::TYPED,
+        festatesskip_3::TYPED,
+        festatesskip_4::TYPED,
+        festatesskip_5::TYPED,
+        festatesskip_6::TYPED,
+        festatesskip_7::TYPED,
+        festatesskip_8::TYPED,
+        festatesskip_9::TYPED,
         festatetransition::TYPED,
         festatetrophyroom::TYPED,
         input_contract_support::TYPED,
