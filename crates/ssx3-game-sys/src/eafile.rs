@@ -2874,14 +2874,22 @@ pub fn ea_file_queue_signal_stub(_c: &mut Cpu) {}
 // ---------------------------------------------------------------------------
 // EAFile_GetSettings / SetSettings (0x3de928, 0x3de9b8).
 
-/// `int EAFile_GetSettings(out)`: refresh the options structure from the settings block (name
-/// length, use-disc flag, root, device) and copy it to `out` (its first word is its size; a
-/// larger one than the known 36 bytes is cleared first). Always 1.
-pub fn ea_file_get_settings(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
-    let size = rw(c, out);
-    if size as i32 >= 37 {
-        gcall(c, EA_MEM_ZERO, [out, size])?;
-    }
+/// An owned snapshot of all nine words of `EAFile_GetSettings`' options. `size` is the
+/// options' stored size word, not the size requested by a pointer-ABI caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileSettings {
+    pub size: u32,
+    pub malloc: u32,
+    pub free: u32,
+    pub media_mode: u32,
+    pub name_length: u32,
+    pub use_disc: u32,
+    pub root: u32,
+    pub device: u32,
+    pub builtin_files: u32,
+}
+
+fn refresh_file_settings(c: &mut Cpu) {
     let root = rw(c, SET_ROOT);
     let device = rw(c, SET_DEVICE);
     let use_disc = rw(c, SET_USE_DISC);
@@ -2890,6 +2898,34 @@ pub fn ea_file_get_settings(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
     ww(c, OPT_BASE + OPT_NAMELEN, namelen);
     ww(c, OPT_BASE + OPT_USE_DISC, (use_disc != 0) as u32);
     ww(c, OPT_BASE + OPT_DEVICE, device);
+}
+
+/// Refresh the same options as the pointer producer at this query point, without a guest
+/// output buffer. Later changes to the options or live settings do not change this snapshot.
+pub fn ea_file_get_settings_value(c: &mut Cpu) -> FileSettings {
+    refresh_file_settings(c);
+    FileSettings {
+        size: rw(c, OPT_BASE),
+        malloc: rw(c, OPT_MALLOC),
+        free: rw(c, OPT_FREE),
+        media_mode: rw(c, OPT_BASE + OPT_MODE),
+        name_length: rw(c, OPT_BASE + OPT_NAMELEN),
+        use_disc: rw(c, OPT_BASE + OPT_USE_DISC),
+        root: rw(c, OPT_BASE + OPT_ROOT),
+        device: rw(c, OPT_BASE + OPT_DEVICE),
+        builtin_files: rw(c, OPT_BUILTIN),
+    }
+}
+
+/// `int EAFile_GetSettings(out)`: refresh the options structure from the settings block (name
+/// length, use-disc flag, root, device) and copy it to `out` (its first word is its size; a
+/// larger one than the known 36 bytes is cleared first). Always 1.
+pub fn ea_file_get_settings(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
+    let size = rw(c, out);
+    if size as i32 >= 37 {
+        gcall(c, EA_MEM_ZERO, [out, size])?;
+    }
+    refresh_file_settings(c);
     gcall(c, EA_MEM_COPY, [out, OPT_BASE, size])?;
     Ok(1)
 }
@@ -3042,19 +3078,25 @@ fn queued_result(c: &mut Cpu, queue: u32, a: [u32; 3]) -> Result<Option<u32>, Un
     Ok(Some(gcall(c, EA_FILE_RELEASE_REQUEST, [req])?))
 }
 
-/// Queue a request with `queue(a)`, wait for it, store its released result at `out` (0 when
-/// nothing could be queued) and report whether it finished with status 1.
-fn queued_status(c: &mut Cpu, queue: u32, a: [u32; 4], out: u32) -> Result<u32, Unwound> {
+/// Queue a request with `queue(a)` and return its success flag and released result. Nothing
+/// queued is explicitly `(false, 0)`; other statuses still retain the release's result.
+fn queued_status_value(c: &mut Cpu, queue: u32, a: [u32; 4]) -> Result<(bool, u32), Unwound> {
     let req = gcall(c, queue, a)?;
     if req == 0 {
-        ww(c, out, 0);
-        return Ok(0);
+        return Ok((false, 0));
     }
     gcall(c, EA_FILE_WAIT_REQUEST, [req])?;
     let status = gcall(c, EA_FILE_GET_REQUEST_STATUS, [req])?;
     let result = gcall(c, EA_FILE_RELEASE_REQUEST, [req])?;
+    Ok((status == 1, result))
+}
+
+/// Store only after queueing failed or release returned, so aliases and callback writes keep
+/// the pointer ABI's original ordering. Unwinding leaves the output untouched by this wrapper.
+fn queued_status(c: &mut Cpu, queue: u32, a: [u32; 4], out: u32) -> Result<u32, Unwound> {
+    let (succeeded, result) = queued_status_value(c, queue, a)?;
     ww(c, out, result);
-    Ok((status == 1) as u32)
+    Ok(succeeded as u32)
 }
 
 /// `int EAFile_Open(name, flags, priority, out)` (`FILESYS_opensync`): open and wait; the file
@@ -3099,6 +3141,26 @@ pub fn ea_file_close(c: &mut Cpu, file: u32, priority: u32) -> Result<u32, Unwou
 /// nothing could be queued.
 pub fn ea_file_get_size(c: &mut Cpu, file: u32, priority: u32) -> Result<u32, Unwound> {
     Ok(queued_result(c, EA_FILE_QUEUE_GET_SIZE, [file, priority, 0])?.unwrap_or(0))
+}
+
+/// A completed synchronous mount, including its released handle when the status is not 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MountBigResult {
+    pub succeeded: bool,
+    pub handle: u32,
+}
+
+/// Mount an archive without a guest output buffer. Nothing queued is a failed mount with
+/// handle 0; a queued request retains its released handle independently of its success flag.
+pub fn ea_file_mount_big_value(
+    c: &mut Cpu,
+    name: u32,
+    mem_flags: u32,
+    priority: u32,
+) -> Result<MountBigResult, Unwound> {
+    let (succeeded, handle) =
+        queued_status_value(c, EA_FILE_QUEUE_MOUNT_BIG, [name, mem_flags, priority, 0])?;
+    Ok(MountBigResult { succeeded, handle })
 }
 
 /// `int EAFile_MountBig(name, memFlags, priority, out)`: mount an archive and wait; the result
@@ -7122,6 +7184,204 @@ mod tests {
         );
     }
 
+    mod settings_value {
+        use super::*;
+
+        const SETTINGS_GATE: u32 = GATE + 0x6000;
+        const SETTINGS_MAGIC: u32 = 0x6561_0013;
+        const OUT: u32 = SETTINGS_GATE + 0x100;
+
+        #[derive(Default)]
+        struct SettingsMemoryFixture {
+            unbounded_copy_size: Option<u32>,
+        }
+
+        fn real_memory<const A: u32>(c: &mut Cpu) {
+            if c.bus.read32(SETTINGS_GATE) != SETTINGS_MAGIC {
+                return fakes::fall_back(c, fakes::prev_cell(real_memory::<A>), nothing_behind);
+            }
+            match A {
+                EA_MEM_ZERO => ssx3_ee::s14::f_003e6220__generated(c),
+                EA_MEM_COPY => {
+                    let unbounded_size = c.state::<SettingsMemoryFixture>().unbounded_copy_size;
+                    if let Some(size) = unbounded_size {
+                        assert!((size as i32) < 0);
+                        assert_eq!([arg(c, 0), arg(c, 1), arg(c, 2)], [OUT, OPT_BASE, size]);
+                        c.bus.write32(OUT, 0xcafe_babe);
+                        let ra = c.g[RA][0] as u32;
+                        fakes::fake(c, EA_MEM_COPY, ra);
+                        c.pc = 0xdead_0000;
+                    } else {
+                        ssx3_ee::s14::f_003e6574__generated(c);
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        fn fixture(c: &mut Cpu, seed: u32) {
+            let mut r = base_w2(c, seed, 0x003d_e928_0013, 0x003d_e928);
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6220),
+                real_memory::<EA_MEM_ZERO>,
+                fakes::prev_cell(real_memory::<EA_MEM_ZERO>),
+            );
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
+                real_memory::<EA_MEM_COPY>,
+                fakes::prev_cell(real_memory::<EA_MEM_COPY>),
+            );
+            c.bus.write32(GATE, 0);
+            c.bus.write32(GATE_FS, 0);
+            c.bus.write32(SETTINGS_GATE, SETTINGS_MAGIC);
+            *c.state::<SettingsMemoryFixture>() = SettingsMemoryFixture::default();
+            for i in 0..0x20 {
+                c.bus.write32(OPT_BASE + 4 * i, r.next_u32());
+                c.bus.write32(OUT + 4 * i, 0xfeed_face);
+            }
+            c.bus.write32(SET_ROOT, r.next_u32());
+            c.bus.write32(SET_DEVICE, r.next_u32());
+            c.bus.write32(SET_NAMELEN, r.next_u32());
+            c.bus
+                .write32(SET_USE_DISC, [0, 1, u32::MAX][seed as usize % 3]);
+        }
+
+        fn words(value: FileSettings) -> [u32; 9] {
+            [
+                value.size,
+                value.malloc,
+                value.free,
+                value.media_mode,
+                value.name_length,
+                value.use_disc,
+                value.root,
+                value.device,
+                value.builtin_files,
+            ]
+        }
+
+        /// Both the AV caller's 32-byte prefix and the complete 36-byte options, including
+        /// arbitrary stored size/allocator/free words and all forms of the live disc flag.
+        #[test]
+        fn owned_settings_match_pointer_copy() {
+            let mut c = crate::difftest::fresh();
+            for seed in 0..6 {
+                fixture(&mut c, seed);
+                let expected_root = c.bus.read32(SET_ROOT);
+                let expected_device = c.bus.read32(SET_DEVICE);
+                let expected_name_length = c.bus.read32(SET_NAMELEN);
+                let requested = if seed < 3 { 0x20 } else { 0x24 };
+                c.bus.write32(OUT, requested);
+                assert_eq!(ea_file_get_settings(&mut c, OUT).unwrap(), 1);
+                let copied: Vec<_> = (0..requested / 4)
+                    .map(|i| c.bus.read32(OUT + 4 * i))
+                    .collect();
+                let refreshed: [u32; 9] =
+                    std::array::from_fn(|i| c.bus.read32(OPT_BASE + 4 * i as u32));
+
+                fixture(&mut c, seed);
+                let value = ea_file_get_settings_value(&mut c);
+                assert_eq!(&words(value)[..copied.len()], copied.as_slice());
+                assert_eq!(words(value), refreshed);
+                assert_eq!(value.root, expected_root);
+                assert_eq!(value.device, expected_device);
+                assert_eq!(value.name_length, expected_name_length);
+                assert_eq!(value.use_disc, (seed % 3 != 0) as u32);
+                assert_eq!(c.bus.read32(OUT), 0xfeed_face);
+            }
+        }
+
+        #[test]
+        fn owned_settings_refresh_at_each_query_and_remain_owned() {
+            let mut c = crate::difftest::fresh();
+            fixture(&mut c, 0);
+            let first = ea_file_get_settings_value(&mut c);
+            c.bus.write32(SET_ROOT, first.root ^ u32::MAX);
+            c.bus.write32(SET_DEVICE, first.device ^ u32::MAX);
+            c.bus.write32(SET_NAMELEN, first.name_length ^ u32::MAX);
+            c.bus.write32(SET_USE_DISC, u32::MAX);
+            c.bus.write32(OPT_FREE, first.free ^ u32::MAX);
+            let second = ea_file_get_settings_value(&mut c);
+            c.bus.write32(OUT, 0x20);
+            assert_eq!(ea_file_get_settings(&mut c, OUT).unwrap(), 1);
+            let copied: [u32; 8] = std::array::from_fn(|i| c.bus.read32(OUT + 4 * i as u32));
+            assert_eq!(&words(second)[..8], &copied);
+            assert_eq!(second.root, !first.root);
+            assert_eq!(second.device, !first.device);
+            assert_eq!(second.name_length, !first.name_length);
+            assert_eq!(second.free, !first.free);
+            assert_eq!((first.use_disc, second.use_disc), (0, 1));
+        }
+
+        /// Real clears/copies: bounded sizes, partial copies, options/source
+        /// overlap, and outputs aliasing live settings that the clear must precede.
+        #[test]
+        fn pointer_settings_preserve_sizes_and_alias_order() {
+            const CASES: [(u32, u32); 14] = [
+                (OUT, 0),
+                (OUT, 1),
+                (OUT, 0x1f),
+                (OUT, 0x20),
+                (OUT, 0x24),
+                (OUT, 0x25),
+                (OUT, 0x30),
+                (OPT_BASE, 0x20),
+                (OPT_BASE, 0x30),
+                (OPT_MALLOC, 0x20),
+                (SET_ROOT, 0x30),
+                (SET_DEVICE, 0x30),
+                (SET_NAMELEN, 0x20),
+                (SET_USE_DISC, 0x25),
+            ];
+            let (old, typed) = with_v0!(ssx3_ee::s14::f_003de928__generated, adapt_get_settings);
+            fakes::boundary_mapped(
+                old,
+                typed,
+                CASES.len() as u32,
+                &|c, seed| {
+                    fixture(c, seed);
+                    let (out, size) = CASES[seed as usize % CASES.len()];
+                    c.bus.write32(out, size);
+                    c.g[A0][0] = sx(out);
+                },
+                map,
+                &[],
+            );
+        }
+
+        /// Enormous counts run away in the real copy oracle. Stop at an unwinding copy
+        /// callback instead, checking the exact forwarded count and its preserved output.
+        #[test]
+        fn pointer_settings_forward_unbounded_sizes_until_copy_unwinds() {
+            fn assert_unwound(c: &mut Cpu) {
+                assert_eq!(c.pc, 0xdead_0000);
+                assert_eq!(c.bus.read32(OUT), 0xcafe_babe);
+            }
+            fn old(c: &mut Cpu) {
+                ssx3_ee::s14::f_003de928__generated(c);
+                assert_unwound(c);
+            }
+            fn typed(c: &mut Cpu) {
+                adapt_get_settings(c);
+                assert_unwound(c);
+            }
+            fakes::boundary_mapped(
+                old,
+                typed,
+                2,
+                &|c, seed| {
+                    fixture(c, seed);
+                    let size = [0x8000_0000, u32::MAX][seed as usize % 2];
+                    c.state::<SettingsMemoryFixture>().unbounded_copy_size = Some(size);
+                    c.bus.write32(OUT, size);
+                    c.g[A0][0] = sx(OUT);
+                },
+                map,
+                &[],
+            );
+        }
+    }
+
     /// Branches: the given structure of 0x10 or 0x20 bytes (the options cleared first) or 0x24
     /// or 0x30 bytes.
     #[test]
@@ -7302,6 +7562,120 @@ mod tests {
             map,
             &[],
         );
+    }
+
+    fn mount_big_value_fixture(c: &mut Cpu, request: u32, status: u32, handle: u32) {
+        base_w2(c, 0, 0x3ded50, 0x003d_ed50);
+        fs_script(c, EA_FILE_QUEUE_MOUNT_BIG, &[request]);
+        fs_script(c, EA_FILE_GET_REQUEST_STATUS, &[status]);
+        fs_script(c, EA_FILE_RELEASE_REQUEST, &[handle]);
+    }
+
+    /// No request, success with a zero/nonzero handle, and unsuccessful zero/positive/negative
+    /// statuses. The handle is the released value, not a consequence of the success flag.
+    #[test]
+    fn mount_big_value_results() {
+        const CALLS: [u32; 4] = [
+            EA_FILE_QUEUE_MOUNT_BIG,
+            EA_FILE_WAIT_REQUEST,
+            EA_FILE_GET_REQUEST_STATUS,
+            EA_FILE_RELEASE_REQUEST,
+        ];
+        let args = [FX_MISC + 0x100, 0x8000_0007, 0xffff_fff9];
+        for (request, status, released, succeeded, handle) in [
+            (0, 1, 0x1234, false, 0),
+            (0x89, 1, 0, true, 0),
+            (0x89, 1, 0xfedc_ba98, true, 0xfedc_ba98),
+            (0x89, 0, 0xfedc_ba98, false, 0xfedc_ba98),
+            (0x89, 2, 7, false, 7),
+            (0x89, (-2i32) as u32, 0xffff_fff9, false, 0xffff_fff9),
+        ] {
+            let mut c = crate::difftest::fresh();
+            mount_big_value_fixture(&mut c, request, status, released);
+            assert_eq!(
+                ea_file_mount_big_value(&mut c, args[0], args[1], args[2]).unwrap(),
+                MountBigResult { succeeded, handle },
+                "request {request:#x}, status {status:#x}"
+            );
+            let calls = fakes::logged_targets(&mut c);
+            assert_eq!(calls.as_slice(), &CALLS[..if request == 0 { 1 } else { 4 }]);
+            for (i, expected) in args.into_iter().chain([0]).enumerate() {
+                let at = fakes::LOG_START + 0x10 + 16 * (A0 + i) as u32;
+                assert_eq!(c.bus.read64(at), sx(expected), "queue argument {i}");
+            }
+            for i in 1..calls.len() as u32 {
+                let at = fakes::LOG_START + 0x220 * i + 0x10 + 16 * A0 as u32;
+                assert_eq!(c.bus.read64(at), sx(request));
+            }
+        }
+    }
+
+    /// Queue, wait, status and release can each unwind: neither API manufactures a result or
+    /// overwrites the unwinding callback's output mutation. Queue failure can also unwind.
+    #[test]
+    fn mount_big_value_unwinds() {
+        const CALLS: [u32; 4] = [
+            EA_FILE_QUEUE_MOUNT_BIG,
+            EA_FILE_WAIT_REQUEST,
+            EA_FILE_GET_REQUEST_STATUS,
+            EA_FILE_RELEASE_REQUEST,
+        ];
+        let out = FX_MISC + 0x20;
+        for request in [0, 0x89] {
+            for unwind in 0..if request == 0 { 1 } else { 4 } {
+                for pointer_api in [false, true] {
+                    let mut c = crate::difftest::fresh();
+                    mount_big_value_fixture(&mut c, request, 1, 0xfedc_ba98);
+                    c.bus.write32(out, 0x1122_3344);
+                    side(&mut c, CALLS[unwind as usize], 1, out, 0x5566_7788);
+                    c.bus.write32(fakes::LOG_UNWIND_AT, unwind);
+                    let unwound = if pointer_api {
+                        ea_file_mount_big(&mut c, out, 7, 9, out).is_err()
+                    } else {
+                        ea_file_mount_big_value(&mut c, out, 7, 9).is_err()
+                    };
+                    assert!(unwound, "call {unwind}, pointer API {pointer_api}");
+                    assert_eq!(c.pc, 0xdead_0000 | unwind << 4);
+                    assert_eq!(c.bus.read32(out), 0x5566_7788);
+                    assert_eq!(
+                        fakes::logged_targets(&mut c).as_slice(),
+                        &CALLS[..=unwind as usize]
+                    );
+                }
+            }
+        }
+    }
+
+    /// Both pointer wrappers alias their output with the release's scripted result: waiting
+    /// changes that result, releasing overwrites the output again, then the wrapper must store
+    /// the captured handle. Without a request, the queue callback's write must become zero.
+    #[test]
+    fn queued_status_output_alias_matches() {
+        let open = with_v0!(ssx3_ee::s14::f_003debf0__generated, adapt_open);
+        let mount = with_v0!(ssx3_ee::s14::f_003ded50__generated, adapt_mount_big);
+        for ((old, typed), entry, queue) in [
+            (open, 0x003d_ebf0, EA_FILE_QUEUE_OPEN),
+            (mount, 0x003d_ed50, EA_FILE_QUEUE_MOUNT_BIG),
+        ] {
+            fakes::boundary_mapped(
+                old,
+                typed,
+                12,
+                &|c, seed| {
+                    status_fixture(c, seed, entry, queue);
+                    let out = FS_SCRIPTS + fs_slot(EA_FILE_RELEASE_REQUEST) * 0x40 + 8;
+                    c.g[A3][0] = sx(out);
+                    if seed % 3 == 0 {
+                        side(c, queue, 1, out, 0x1122_3344);
+                    } else {
+                        side(c, EA_FILE_WAIT_REQUEST, 1, out, 0x8000_0000 | seed);
+                        side2(c, EA_FILE_RELEASE_REQUEST, 1, out, 0x5566_7788);
+                    }
+                },
+                map,
+                &[],
+            );
+        }
     }
 
     // -- EAFile_Close / UnmountBig / Exists / GetSize -----------------------------------------

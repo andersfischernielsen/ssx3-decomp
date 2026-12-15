@@ -194,11 +194,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "BERewardInt_CountUnlockedVideos",
     ),
     (
-        0x0015_77a0,
-        be_reward_int_count_unlocked_rider_items,
-        "BERewardInt_CountUnlockedRiderItems",
-    ),
-    (
         0x0015_78a0,
         be_reward_int_are_all_peaks_complete,
         "BERewardInt_AreAllPeaksComplete",
@@ -257,36 +252,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0015_8700,
         be_reward_int_get_audio_setting,
         "BERewardInt_GetAudioSetting",
-    ),
-    (
-        0x0015_8728,
-        be_reward_int_get_unlocked_songs,
-        "BERewardInt_GetUnlockedSongs",
-    ),
-    (
-        0x0015_8750,
-        be_reward_int_get_enabled_songs,
-        "BERewardInt_GetEnabledSongs",
-    ),
-    (
-        0x0015_87b8,
-        be_reward_int_count_enabled_songs,
-        "BERewardInt_CountEnabledSongs",
-    ),
-    (
-        0x0015_87f8,
-        be_reward_int_set_audio_setting,
-        "BERewardInt_SetAudioSetting",
-    ),
-    (
-        0x0015_8820,
-        be_reward_int_set_unlocked_songs,
-        "BERewardInt_SetUnlockedSongs",
-    ),
-    (
-        0x0015_8848,
-        be_reward_int_set_enabled_songs,
-        "BERewardInt_SetEnabledSongs",
     ),
     (
         0x0015_8870,
@@ -557,8 +522,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub(crate) use crate::game::be::beintmission::callee::REWARDS_FILE_LOAD;
-
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::CLEAR_NEW_REWARDS;
 
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::BUILTIN_DELETE as BUILTIN_DELETE_2;
@@ -589,8 +552,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::fepopup::callee::C00158910;
     pub(crate) use crate::game::fe::fepopup::callee::C00159170;
-
-    pub(crate) use crate::game::fe::ovstatepause::callee::BE_REWARD_INT_COUNT_SET_BITS;
 
     pub(crate) use crate::game::main::gamemode::callee::BE_REWARD_INT_GET_MEDAL_REWARD_ID;
     pub(crate) use crate::game::main::gamemode::callee::BE_REWARD_INT_GRANT_REWARD;
@@ -1281,30 +1242,6 @@ pub fn be_reward_int_count_unlocked_videos(c: &mut Cpu) {
     count_unlocked(c, 0x4c, 0xf52, 0x0015_7778, 0x0015_7788);
 }
 
-/// `BERewardInt_CountUnlockedRiderItems(self, a, b)` (0x1577a0): no file
-/// lookup; counts 20 bits at `REWARD_BASE + a2*0xf88 + v1 + 0xf57`.
-pub fn be_reward_int_count_unlocked_rider_items(c: &mut Cpu) {
-    call::guest(c, |c| {
-        c.cycles += 16;
-        c.g[V0][0] = REWARD_STRIDE_B as u64;
-        c.g[A3][0] = REWARD_STRIDE_A as u64;
-        c.mult(0, A2, A2, V0);
-        c.mult(0, V1, A1, A3);
-        c.g[V0][0] = 0x004a_0000;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = sx(REWARD_BASE);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = 0x14;
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A2][0] as u32));
-        c.g[A2][0] = sx((c.g[V1][0] as u32).wrapping_add(0xf57));
-        call_ptr(c, 0x0015_7390, 0x0015_77d4)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `BERewardInt_GetRewardTypeCount(self, type)` (0x157210): dispatch on
 /// `type - 3` through the 7-entry jump table to the matching count getter.
 pub fn be_reward_int_get_reward_type_count(c: &mut Cpu) {
@@ -1627,30 +1564,6 @@ pub fn be_reward_int_add_new_reward(c: &mut Cpu) {
     })
 }
 
-/// `void BERewardInt_LoadRewardsFile(BERewardInt* r)` (0x156a10): (re)load the
-/// rewards database (`D_004C3E98`) through `RewardsFile_Load(db, 1)`.
-///
-/// Kept out of `OVERRIDES`: `RewardsFile_Load(db, 1)` always takes the
-/// bolt-file branch (the `a1 == 0` branch is unreachable from this wrapper),
-/// which scans the 256-slot equip table and then calls `BoltFile_LoadSlot` →
-/// `BoltFile_EvictBytes`; on a zeroed test machine that eviction walk reads a
-/// garbage byte count and loops past the cycle budget, so there is no
-/// fixture that both covers the wrapper and terminates.
-pub fn be_reward_int_load_rewards_file(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x10);
-        c.g[A0][0] = 0x004c_0000;
-        frame.save_ra(c, 0);
-        c.g[A1][0] = 0x1;
-        c.g[A0][0] = sx(r32(c, A0).wrapping_add(0x3e98));
-        callee::REWARDS_FILE_LOAD.call(c, 0x0015_6a28)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// The per-player (`a1`, stride 0x9b50) per-slot (`a2`, stride 0xf88) reward
 /// record inside `D_004A6CA8`; returns its address.
 pub(crate) fn reward_record(c: &mut Cpu) -> u32 {
@@ -1670,46 +1583,6 @@ pub(crate) fn reward_record(c: &mut Cpu) -> u32 {
 pub fn be_reward_int_get_audio_setting(c: &mut Cpu) {
     let rec = reward_record(c);
     c.g[V0][0] = Addr(rec.wrapping_add(0xf80)).lw(c);
-    abi::ret(c);
-}
-
-/// `u64 BERewardInt_GetUnlockedSongs(void *this, int player, int slot)`
-/// (0x158728): the record's `+0xf70` unlocked-song mask.
-pub fn be_reward_int_get_unlocked_songs(c: &mut Cpu) {
-    let rec = reward_record(c);
-    c.g[V0][0] = Addr(rec.wrapping_add(0xf70)).ld(c);
-    abi::ret(c);
-}
-
-/// `u64 BERewardInt_GetEnabledSongs(void *this, int player, int slot)`
-/// (0x158750): the record's `+0xf78` enabled-song mask.
-pub fn be_reward_int_get_enabled_songs(c: &mut Cpu) {
-    let rec = reward_record(c);
-    c.g[V0][0] = Addr(rec.wrapping_add(0xf78)).ld(c);
-    abi::ret(c);
-}
-
-/// `void BERewardInt_SetAudioSetting(void *this, int player, int slot,
-/// int value)` (0x1587f8).
-pub fn be_reward_int_set_audio_setting(c: &mut Cpu) {
-    let rec = reward_record(c);
-    Addr(rec.wrapping_add(0xf80)).sw(c, c.g[A3][0]);
-    abi::ret(c);
-}
-
-/// `void BERewardInt_SetUnlockedSongs(void *this, int player, int slot,
-/// u64 mask)` (0x158820).
-pub fn be_reward_int_set_unlocked_songs(c: &mut Cpu) {
-    let rec = reward_record(c);
-    Addr(rec.wrapping_add(0xf70)).sd(c, c.g[A3][0]);
-    abi::ret(c);
-}
-
-/// `void BERewardInt_SetEnabledSongs(void *this, int player, int slot,
-/// u64 mask)` (0x158848).
-pub fn be_reward_int_set_enabled_songs(c: &mut Cpu) {
-    let rec = reward_record(c);
-    Addr(rec.wrapping_add(0xf78)).sd(c, c.g[A3][0]);
     abi::ret(c);
 }
 
@@ -1792,32 +1665,6 @@ pub fn be_reward_int_new_rewards_set_bit(c: &mut Cpu) {
     let bits = c.g[A2][0];
     let bit = c.g[A1][0];
     reward_set_bit(c, bits, bit);
-}
-
-/// `int BERewardInt_CountEnabledSongs(BERewardInt* r, int a1, int a2)`
-/// (0x1587b8): count the set bits of the 0x40-byte song mask of reward
-/// `a1 * 0x9b50 + a2 * 0xf88 + 0xf78` in `D_004A6CA8`.
-pub fn be_reward_int_count_enabled_songs(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        c.g[V0][0] = 0xf88;
-        c.g[A3][0] = 0x9b50;
-        // `mult a2, a2, v0` and `mult v1, a1, a3`.
-        c.mult(0, 6, 6, 2);
-        c.mult(0, 3, 5, 7);
-        c.g[V0][0] = 0x4a_0000;
-        let frame = Frame::open(c, 0x10);
-        c.g[V0][0] = sx(crate::abi::r32(c, V0).wrapping_add(0x6ca8));
-        frame.save_ra(c, 0);
-        c.g[A1][0] = 0x40;
-        c.g[A2][0] = sx(crate::abi::r32(c, A2).wrapping_add(crate::abi::r32(c, V0)));
-        c.g[V1][0] = sx(crate::abi::r32(c, V1).wrapping_add(crate::abi::r32(c, A2)));
-        c.g[A2][0] = sx(crate::abi::r32(c, V1).wrapping_add(0xf78));
-        callee::BE_REWARD_INT_COUNT_SET_BITS.call(c, 0x0015_87ec)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -11726,72 +11573,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn be_reward_count_unlocked_match() {
-        fn counts(generated: GuestFn, hand: GuestFn, extra: u32, salt: u64, _rider: bool) {
-            check(generated, hand, 120, &|c, seed| {
-                let mut r = Rng(salt << 8 ^ seed as u64);
-                scramble(c, &mut r);
-                rewards_file(c, &mut r);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[V1][0] = (seed % 0x100) as u64;
-                let bits = (seed % 60) as u32;
-                let f = 0x0080_0000;
-                for off in [0x3c, 0x40, 0x44, 0x48, 0x4c] {
-                    c.bus.write32(f + off, bits);
-                }
-                let base = REWARD_BASE + extra;
-                for i in 0..64 {
-                    c.bus.write8(base + i, r.next_u32() as u8);
-                }
-            });
-        }
-        counts(
-            ssx3_ee::s01::f_001575c0,
-            be_reward_int_count_unlocked_posters,
-            0xf30,
-            51,
-            false,
-        );
-        counts(
-            ssx3_ee::s01::f_00157620,
-            be_reward_int_count_unlocked_trading_cards,
-            0xf36,
-            52,
-            false,
-        );
-        counts(
-            ssx3_ee::s01::f_00157680,
-            be_reward_int_count_unlocked_concept_arts,
-            0xf45,
-            53,
-            false,
-        );
-        counts(
-            ssx3_ee::s01::f_001576e0,
-            be_reward_int_count_unlocked_toys,
-            0xf53,
-            54,
-            false,
-        );
-        counts(
-            ssx3_ee::s01::f_00157740,
-            be_reward_int_count_unlocked_videos,
-            0xf52,
-            55,
-            false,
-        );
-        counts(
-            ssx3_ee::s01::f_001577a0,
-            be_reward_int_count_unlocked_rider_items,
-            0xf57,
-            56,
-            true,
-        );
-    }
-
-    #[test]
     fn be_reward_type_count_matches() {
         check(
             ssx3_ee::s01::f_00157210,
@@ -12024,56 +11805,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn be_reward_int_get_unlocked_songs_matches() {
-        check(
-            ee::s01::f_00158728__generated,
-            be_reward_int_get_unlocked_songs,
-            120,
-            &|c, seed| reward_setup(c, seed, 0x1587_0028),
-        );
-    }
-
-    #[test]
-    fn be_reward_int_get_enabled_songs_matches() {
-        check(
-            ee::s01::f_00158750__generated,
-            be_reward_int_get_enabled_songs,
-            120,
-            &|c, seed| reward_setup(c, seed, 0x1587_0050),
-        );
-    }
-
-    #[test]
-    fn be_reward_int_set_audio_setting_matches() {
-        check(
-            ee::s01::f_001587f8__generated,
-            be_reward_int_set_audio_setting,
-            120,
-            &|c, seed| reward_setup(c, seed, 0x1587_00f8),
-        );
-    }
-
-    #[test]
-    fn be_reward_int_set_unlocked_songs_matches() {
-        check(
-            ee::s01::f_00158820__generated,
-            be_reward_int_set_unlocked_songs,
-            120,
-            &|c, seed| reward_setup(c, seed, 0x1587_0120),
-        );
-    }
-
-    #[test]
-    fn be_reward_int_set_enabled_songs_matches() {
-        check(
-            ee::s01::f_00158848__generated,
-            be_reward_int_set_enabled_songs,
-            120,
-            &|c, seed| reward_setup(c, seed, 0x1587_0148),
-        );
-    }
-
     pub(crate) fn bit_setup(c: &mut Cpu, seed: u32, salt: u64) {
         let mut r = machine(c, seed, salt, 0);
         let idx: [u64; 9] = [0, 1, 2, 7, 8, 63, 255, u64::MAX, 0xffff_ffff];
@@ -12136,22 +11867,6 @@ pub(crate) mod tests {
             be_reward_int_new_rewards_set_bit,
             64,
             &reward_setup_2,
-        );
-    }
-
-    #[test]
-    fn be_reward_int_count_enabled_songs_matches() {
-        check(
-            ssx3_ee::s01::f_001587b8__generated,
-            be_reward_int_count_enabled_songs,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0d, 1);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = (seed % 2) as u64;
-                c.g[A2][0] = (seed % 3) as u64;
-                c.bus.write32(DATA + 0x200, r.next_u32());
-            },
         );
     }
 

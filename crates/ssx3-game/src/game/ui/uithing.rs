@@ -5,14 +5,12 @@ use crate::abi;
 use crate::abi::r32;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Callee;
+
 use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Unwound;
 use crate::events::event_due;
-pub(crate) use crate::game::camera::cameraalgorithms::lh;
 pub(crate) use crate::game::fe::feasyncfile::at_5 as at;
-pub(crate) use crate::game::fe::feasyncfile::lw_7 as lw;
 pub(crate) use crate::game::fe::feasyncfile::p;
 pub(crate) use crate::game::fe::fepopupmisc::gp_6 as gp;
 pub(crate) use crate::game::fe::ovstates::at as at_2;
@@ -41,16 +39,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x003a_0348, ui_text_ctor, "UIText_ctor"),
     (0x003a_03f0, uitext_load, "UIText_Load"),
     (0x003a_04f0, uitext_get_font, "UIText_GetFont"),
-    (0x003a_0528, ui_text_refresh_text, "UIText_RefreshText"),
     (
         0x003a_0048,
         ui_object_set_anim_param,
         "UIObject_SetAnimParam",
-    ),
-    (
-        0x0039_ffa0,
-        ui_object_start_event_thread,
-        "UIObject_StartEventThread",
     ),
     (
         0x003a_0158,
@@ -307,80 +299,6 @@ pub fn ui_object_load(c: &mut Cpu) {
 // `void UIText::RefreshText(UIText* self)`: resolve the current string and
 // either re-wrap it or pass it to the wide-string setter.
 
-pub fn ui_text_refresh_text(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        let this = c.g[A0][0] as u32;
-        c.g[S0][0] = sx(this);
-        c.g[A1][0] = lw(c, this, 0xb0);
-        let string = c.g[A1][0];
-        // The two branches that return early (no text or no owner) share this
-        // body; the rest of the function only runs for a live string.
-        if string != 0 {
-            c.cycles += 6;
-            c.g[V0][0] = lw(c, this, 0x5c);
-            c.g[V1][0] = lw(c, c.g[V0][0] as u32, 0xd0);
-            c.g[A0][0] = lw(c, c.g[V1][0] as u32, 0x10);
-            c.g[A2][0] = lw(c, c.g[A0][0] as u32, 0x10);
-            if c.g[A2][0] != 0 {
-                c.cycles += 8;
-                c.g[V1][0] = lw(c, c.g[A2][0] as u32, 4);
-                c.g[A0][0] = lh(c, c.g[V1][0] as u32, 0x20);
-                c.g[V0][0] = lw(c, c.g[V1][0] as u32, 0x24);
-                let target = c.g[V0][0] as u32;
-                c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, target, 0x003a_0570)?;
-                c.g[A1][0] = c.g[V0][0];
-                if c.g[A1][0] == 0 {
-                    c.cycles += 3;
-                    c.g[V0][0] = lw(c, this, 8);
-                } else {
-                    c.cycles += 5;
-                    c.g[V0][0] = lw(c, this, 0x14);
-                    c.g[V0][0] = sx((((c.g[V0][0] as u32) as i32) >> 7) as u32);
-                    c.g[V0][0] = c.g[V0][0] & 1;
-                    let wrapped = c.g[V0][0] != 0;
-                    let wide = if wrapped {
-                        true
-                    } else {
-                        c.cycles += 5;
-                        c.g[V0][0] = lw(c, this, 0x74);
-                        c.g[V0][0] = sx((((c.g[V0][0] as u32) as i32) >> 6) as u32);
-                        c.g[V0][0] = c.g[V0][0] & 1;
-                        c.g[V0][0] != 0
-                    };
-                    if wide {
-                        c.cycles += 4;
-                        c.g[A0][0] = c.g[S0][0];
-                        call_ptr(c, 0x003a_0d00, 0x003a_05ac)?;
-                    } else {
-                        c.cycles += 3;
-                        c.g[A0][0] = c.g[S0][0];
-                        call_ptr(c, 0x003a_0eb0, 0x003a_05bc)?;
-                    }
-                    c.g[V0][0] = lw(c, this, 8);
-                }
-                // Common tail: notify the owner through its virtual slot.
-                c.cycles += 6;
-                c.g[A1][0] = 0x1;
-                c.g[A0][0] = lh(c, c.g[V0][0] as u32, 0x28);
-                c.g[V1][0] = lw(c, c.g[V0][0] as u32, 0x2c);
-                let target = c.g[V1][0] as u32;
-                c.g[A0][0] = sx(this.wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, target, 0x003a_05d4)?;
-            }
-        }
-        frame.restore(c, 16, 0x10);
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void func_003A03F0(UIText* self, sUIData* data)` (0x3a03f0): the text
 /// element's load: the shared object load, alignment and visibility, the text
 /// id from `data+0x24`, and with the wrap flag the four texel-size floats from
@@ -563,57 +481,6 @@ pub fn ui_object_set_anim_param(c: &mut Cpu) {
         }
     }
     abi::ret(c);
-}
-
-pub(crate) const OC1083_UISCREEN_START_THREAD: Callee = Callee {
-    addr: 0x0039_c870,
-    f: ee::s13::f_0039c870,
-};
-
-/// `int UIObject_StartEventThread(UIObject* self, signed char idx)`
-/// (0x39ffa0): when the object has an event table (`+0x3c`) whose entry
-/// `idx` is not `0xffff` and it has a screen (`+0x5c`), start that screen's
-/// frame event. Returns 1 when it started, 0 otherwise.
-pub fn ui_object_start_event_thread(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        c.g[A2][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A1][0] = sx((c.g[A1][0] as u32) << 24);
-        let this = c.g[A2][0] as u32;
-        c.g[V1][0] = Addr(this).off(0x3c).lw(c);
-        c.g[V0][0] = sx(((c.g[A1][0] as u32) as i32 >> 24) as u32);
-        let events = c.g[V1][0];
-        if events == 0 {
-            c.cycles += 1;
-            c.g[V0][0] = 0;
-        } else {
-            c.cycles += 6;
-            c.g[V0][0] = sx((c.g[V0][0] as u32) << 1);
-            c.g[A0][0] = 0xffff;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(events as u32));
-            c.g[V1][0] = Addr(c.g[V0][0] as u32).lhu(c);
-            let no_entry = c.g[V1][0] == c.g[A0][0];
-            c.g[V0][0] = 0;
-            if !no_entry {
-                c.cycles += 3;
-                c.g[A0][0] = Addr(this).off(0x5c).lw(c);
-                let no_screen = c.g[A0][0] == 0;
-                c.g[A1][0] = c.g[V1][0];
-                if !no_screen {
-                    c.cycles += 4;
-                    c.g[A2][0] = 1;
-                    OC1083_UISCREEN_START_THREAD.call(c, 0x0039_ffe8)?;
-                    c.g[V0][0] = 1;
-                }
-            }
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `UIObject_SetAnimParams(this, count, shorts)` (0x003a0158): for each of `count`
@@ -926,30 +793,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ui_text_refresh_text_matches() {
-        check(
-            ee::s13::f_003a0528__generated,
-            ui_text_refresh_text,
-            100,
-            &|c, seed| {
-                let mut r = Rng(0x003a_0528 ^ (seed as u64) << 8);
-                scramble(c, &mut r);
-                let this = DATA;
-                c.bus
-                    .write32(this + 0xb0, if seed % 3 == 0 { 0 } else { 1 });
-                let a = DATA + 0x100;
-                let b = DATA + 0x200;
-                let d = DATA + 0x300;
-                c.bus.write32(this + 0x5c, a);
-                c.bus.write32(a + 0xd0, b);
-                c.bus.write32(b + 0x10, d);
-                c.bus.write32(d + 0x10, 0); // hit the "no owner" early return
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
-    #[test]
     fn uitext_load_matches() {
         strict(
             ee::s13::f_003a03f0__generated,
@@ -989,44 +832,6 @@ pub(crate) mod tests {
                 } else {
                     r.f32(300.0)
                 };
-            },
-        );
-    }
-
-    use crate::difftest::fakes;
-
-    pub(crate) use crate::game::ui::uiscreen::tests::SEEDS_9 as SEEDS_3;
-
-    pub(crate) use crate::game::ui::uitext::tests::OC1083_MAGIC;
-    pub(crate) use crate::game::ui::uitext::tests::OC1083_START_CTRL;
-
-    pub(crate) use crate::game::ui::uitext::tests::oc1083_install_fakes;
-
-    #[test]
-    fn ui_object_start_event_thread_matches() {
-        oc1083_install_fakes();
-        check(
-            ssx3_ee::s13::f_0039ffa0__generated,
-            ui_object_start_event_thread,
-            SEEDS_3,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x39ff_a000, 2);
-                oc1083_install_fakes();
-                c.bus.write32(OC1083_START_CTRL, OC1083_MAGIC);
-                let this = DATA + 0x1000;
-                let events = DATA + 0x2000;
-                let screen = DATA + 0x2400;
-                c.bus
-                    .write32(this + 0x3c, if seed % 4 == 0 { 0 } else { events });
-                c.bus
-                    .write32(this + 0x5c, if seed % 3 == 0 { 0 } else { screen });
-                for i in 0..8u32 {
-                    let v = if i % 3 == 0 { 0xffff } else { (i + 1) as u16 };
-                    c.bus.write16(events + 2 * i, v);
-                }
-                let idx = (seed % 5) as u64;
-                c.g[A0][0] = this as u64;
-                c.g[A1][0] = (r.next_u32() as u64 & !0xff) | idx;
             },
         );
     }

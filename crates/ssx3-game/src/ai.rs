@@ -36,11 +36,6 @@ use ssx3_ee_rt::Cpu;
 /// Replacements in this package: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (
-        0x0014_48d8,
-        be_new_race_int_get_instance,
-        "BENewRaceInt_GetInstance",
-    ),
-    (
         0x0014_5970,
         be_new_player_int_get_instance,
         "BENewPlayerInt_GetInstance",
@@ -276,6 +271,7 @@ mod global {
     pub const BE_LIBRARY_PHASE: u32 = 0x1efc;
     pub const BE_LIBRARY_IMPL: u32 = 0x1ef8;
     pub const BE_LIBRARY_ALIAS: u32 = 0x1ea0;
+    #[cfg(test)]
     pub const NEW_RACE_INT: u32 = 0x1f3c;
     pub const NEW_PLAYER_INT: u32 = 0x1f30;
     pub const CHAR_INT: u32 = 0x1f2c;
@@ -355,22 +351,6 @@ fn init_with_vtable(c: &mut Cpu, vtable: u32, global: u32) {
     c.sw(obj.wrapping_add(8), 0);
     c.sw(obj.wrapping_add(0xc), c.g[V1][0]);
     c.sw(gp_global(c, global), c.g[V0][0]);
-}
-
-/// `BENewRaceInt* BENewRaceInt_GetInstance(void)` (0x1448d8): the race
-/// setup interface (vtable 0x45ae58).
-pub fn be_new_race_int_get_instance(c: &mut Cpu) {
-    let s = Singleton {
-        global: global::NEW_RACE_INT,
-        size: 0x10,
-        name: 0x0045_a0f0,
-        alloc_ret: 0x0014_4900,
-        init_cycles: 11,
-    };
-    lazy_singleton(c, s, |c| {
-        init_with_vtable(c, 0x0045_ae58, global::NEW_RACE_INT);
-        Ok(())
-    })
 }
 
 /// `BEAggressionInt* BEAggressionInt_GetInstance(void)` (0x155a50): the
@@ -1492,15 +1472,6 @@ mod tests {
         require_cases(gen, 2, &setup, &|c| noted(c));
     }
 
-    #[test]
-    fn be_new_race_int_get_instance_matches() {
-        singleton_test(
-            ssx3_ee::s01::f_001448d8__generated,
-            super::be_new_race_int_get_instance,
-            global::NEW_RACE_INT,
-            1,
-        );
-    }
     #[test]
     fn be_aggression_int_get_instance_matches() {
         singleton_test(

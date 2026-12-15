@@ -171,16 +171,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "SSXAudioSystem_OnBonusTrick",
     ),
     (
-        0x0029_ce28,
-        ssx_audio_system_pause_sfx,
-        "SSXAudioSystem_PauseSfx",
-    ),
-    (
-        0x0029_ce70,
-        ssx_audio_system_resume_sfx,
-        "SSXAudioSystem_ResumeSfx",
-    ),
-    (
         0x0029_d370,
         ssx_audio_system_start_loop_sfx,
         "SSXAudioSystem_StartLoopSfx",
@@ -1389,8 +1379,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::AUDIO_STOP_WIPEOUT_LOOP2;
     pub(crate) use crate::game::fe::feasyncfile::callee::AUDIO_STORE_RACE_RESULT;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::BANK_MONITOR_PAUSE_ALL;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::BE_GET_INTERFACE;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::BE_GET_SOMETHING;
@@ -2314,40 +2302,6 @@ pub fn crowd_audio_delete_sample_list(c: &mut Cpu) {
     })
 }
 
-/// `void SSXAudioSystem_PauseSfx(self)` (0x29ce28): the first time it is
-/// called, flag the audio system paused (`+0x5fb0`, and the bank monitor's
-/// `+0x26c`) and pause every bank monitor.
-pub fn ssx_audio_system_pause_sfx(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x10);
-        c.g[A1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        let self_ = c.g[A1][0] as u32;
-        c.g[V0][0] = Addr(self_.wrapping_add(0x5fb0)).lw(c);
-        let already = c.g[V0][0] != 0;
-        frame.restore_ra(c, 0);
-        if !already {
-            c.cycles += 10;
-            c.g[A0][0] = 1;
-            c.g[V1][0] = Addr(self_.wrapping_add(0x118)).lw(c);
-            Addr(self_.wrapping_add(0x5fb0)).sw(c, c.g[A0][0]);
-            let monitor = c.g[V1][0] as u32;
-            c.g[V0][0] = Addr(monitor).lw(c);
-            Addr((c.g[V0][0] as u32).wrapping_add(0x26c)).sw(c, c.g[A0][0]);
-            c.g[V1][0] = Addr(self_.wrapping_add(0x118)).lw(c);
-            c.g[A0][0] = Addr(c.g[V1][0] as u32).lw(c);
-            let bank = (c.g[A0][0] as u32).wrapping_add(0x1d8);
-            c.g[A0][0] = sx(bank);
-            callee::BANK_MONITOR_PAUSE_ALL.call(c, 0x0029_ce64)?;
-            frame.restore_ra(c, 0);
-        }
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `int SSXAudioSystem_OnScriptRiderSpeech01(self, type, a, b)` (0x2a1b88):
 /// dispatch a scripted rider speech request: type 0 to `..._RiderSay20D3`,
 /// type 1 to `..._RiderSay20D4`, anything else is not handled.
@@ -2975,42 +2929,6 @@ pub fn ps2_sound_manager_dtor(c: &mut Cpu) {
         frame.restore(c, S0, 0x20);
         c.cycles += 4;
         frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void SSXAudioSystem_ResumeSfx(SSXAudioSystem* self)` (0x29ce70): if a sound
-/// was suspended, resume all bank monitors, reset their distances and mark
-/// every trigger active again.
-pub fn ssx_audio_system_resume_sfx(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = Addr(p(c.g[S0][0] as u32, 0x5fb0)).lw(c);
-        if c.g[V0][0] != 0 {
-            c.cycles += 15;
-            c.g[V0][0] = Addr(p(c.g[S0][0] as u32, 0x118)).lw(c);
-            Addr(p(c.g[S0][0] as u32, 0x5fb0)).sw(c, 0);
-            c.g[A0][0] = Addr(c.g[V0][0] as u32).lw(c);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1d8));
-            call_ptr(c, 0x002a_d300, 0x0029_cea0)?;
-            c.g[V0][0] = Addr(p(c.g[S0][0] as u32, 0x118)).lw(c);
-            c.g[V1][0] = Addr(c.g[V0][0] as u32).lw(c);
-            Addr(p(c.g[V1][0] as u32, 0x26c)).sw(c, 0);
-            c.g[V0][0] = Addr(p(c.g[S0][0] as u32, 0x118)).lw(c);
-            c.g[A0][0] = Addr(c.g[V0][0] as u32).lw(c);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1d8));
-            call_ptr(c, 0x002a_d810, 0x0029_cebc)?;
-            c.g[A0][0] = Addr(gp(c, 0x21e4)).lw(c);
-            call_ptr(c, 0x002b_6a68, 0x0029_cec4)?;
-        }
-        frame.restore(c, S0, 0x10);
-        c.cycles += 3;
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
@@ -44175,8 +44093,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::heap_init_5 as heap_init_4;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::pool;
-
     pub(crate) use crate::game::fe::feasyncfile::tests::slot;
     pub(crate) use crate::game::fe::feasyncfile::tests::slot_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::strict_2;
@@ -44854,27 +44770,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ssx_audio_system_pause_sfx_matches() {
-        check(
-            ee::s08::f_0029ce28__generated,
-            ssx_audio_system_pause_sfx,
-            60,
-            &|c, seed| {
-                let mut r = call_machine(c, seed, 0x29ce_28, 1);
-                let this = DATA + 0x100;
-                c.g[A0][0] = sx(this);
-                let monitor = DATA + 0x2000;
-                c.bus.write32(this + 0x118, DATA + 0x1000);
-                c.bus.write32(DATA + 0x1000, monitor);
-                c.bus
-                    .write32(this + 0x5fb0, if seed % 3 == 0 { 1 } else { 0 });
-                c.bus.write32(monitor + 0x26c, r.next_u32());
-                c.bus.write32(monitor + 0x1d8, r.next_u32());
-            },
-        );
-    }
-
-    #[test]
     fn ssx_audio_system_on_script_rider_speech01_matches() {
         check(
             ee::s08::f_002a1b88__generated,
@@ -45296,28 +45191,6 @@ pub(crate) mod tests {
                 c.g[A0][0] = DATA as u64;
                 c.g[A1][0] = (seed % 3) as u64;
                 w(c, DATA + 4, if seed % 2 == 0 { 0 } else { DATA + 0x800 });
-            },
-        );
-    }
-
-    #[test]
-    fn ssx_audio_system_resume_sfx_matches() {
-        check(
-            ee::s08::f_0029ce70__generated,
-            ssx_audio_system_resume_sfx,
-            8,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0029_ce70, 3);
-                be_library_2(c);
-                world(c);
-                pool(c);
-                c.g[A0][0] = DATA as u64;
-                c.bus
-                    .write32(DATA + 0x5fb0, if seed % 2 == 0 { 0 } else { 1 });
-                c.bus.write32(DATA + 0x118, DATA + 0x1000);
-                c.bus.write32(DATA + 0x1000, DATA + 0x2000);
-                c.bus.write32(DATA + 0x2000 + 0x26c, r.next_u32());
-                c.bus.write32(GAME_GP + 0x21e4, DATA + 0x3000);
             },
         );
     }
@@ -53583,139 +53456,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-    /// The gate word of this module's fakes (in each machine's own RAM).
-    pub(crate) const OC771_CTRL: u32 = DATA + 0x2e_0000;
-
-    pub(crate) const OC771_MAGIC: u32 = 0x0771_0771;
-
-    /// A fake callee: logs the call like `fakes::fake_call`, then, unless it
-    /// unwound, returns the sign-extended word the fixture mailed for it.
-    pub(crate) fn oc771_fake_call(c: &mut Cpu, addr: u32, idx: u32) {
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, addr, ra);
-        if c.pc == ra && c.bus.read32(OC771_CTRL + 0x10 + 8 * idx) != 0 {
-            let v = c.bus.read32(OC771_CTRL + 0x14 + 8 * idx);
-            c.g[V0][0] = sx(v);
-        }
-    }
-
-    macro_rules! oc771_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr, $idx:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC771_CTRL) != OC771_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc771_fake_call(c, $addr, $idx);
-                }
-            )*
-            pub(crate) fn oc771_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc771_fakes!(
-        (
-            oc771_fake_push,
-            OC771_PREV_PUSH,
-            ee::s13::OVERRIDE_0039F400,
-            ee::s13::f_0039f400__generated,
-            0x0039_f400,
-            0
-        ),
-        (
-            oc771_fake_preview,
-            OC771_PREV_PREVIEW,
-            ee::s02::OVERRIDE_001831D0,
-            ee::s02::f_001831d0__generated,
-            0x0018_31d0,
-            1
-        ),
-        (
-            oc771_fake_options_ctor,
-            OC771_PREV_OPTIONS_CTOR,
-            ee::s02::OVERRIDE_001887A0,
-            ee::s02::f_001887a0__generated,
-            0x0018_87a0,
-            2
-        ),
-        (
-            oc771_fake_alloc,
-            OC771_PREV_ALLOC,
-            ee::s10::OVERRIDE_00317D70,
-            ee::s10::f_00317d70__generated,
-            0x0031_7d70,
-            3
-        ),
-        (
-            oc771_fake_push_special,
-            OC771_PREV_PUSH_SPECIAL,
-            ee::s13::OVERRIDE_0039F320,
-            ee::s13::f_0039f320__generated,
-            0x0039_f320,
-            4
-        ),
-        (
-            oc771_fake_mc_manager,
-            OC771_PREV_MC_MANAGER,
-            ee::s05::OVERRIDE_00227F80,
-            ee::s05::f_00227f80__generated,
-            0x0022_7f80,
-            5
-        ),
-        (
-            oc771_fake_critical,
-            OC771_PREV_CRITICAL,
-            ee::s06::OVERRIDE_0023C8D0,
-            ee::s06::f_0023c8d0__generated,
-            0x0023_c8d0,
-            6
-        ),
-        (
-            oc771_fake_get_be,
-            OC771_PREV_GET_BE,
-            ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
-            0x0014_dc80,
-            7
-        ),
-        (
-            oc771_fake_get_iface,
-            OC771_PREV_GET_IFACE,
-            ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
-            0x0014_dd58,
-            8
-        ),
-        (
-            oc771_fake_free_space,
-            OC771_PREV_FREE_SPACE,
-            ee::s06::OVERRIDE_002419D8,
-            ee::s06::f_002419d8__generated,
-            0x0024_19d8,
-            9
-        ),
-        (
-            oc771_fake_profile_size,
-            OC771_PREV_PROFILE_SIZE,
-            ee::s01::OVERRIDE_00152BA8,
-            ee::s01::f_00152ba8__generated,
-            0x0015_2ba8,
-            10
-        ),
-        (
-            oc771_fake_scan_done,
-            OC771_PREV_SCAN_DONE,
-            ee::s02::OVERRIDE_00187270,
-            ee::s02::f_00187270__generated,
-            0x0018_7270,
-            11
-        ),
-    );
 
     /// `SSXAudioSystem_SetTrackedSoundExpiry`: the tracked-sound ring (aligned
     /// five-word records, or arbitrary read/write indices and ring sizes: empty

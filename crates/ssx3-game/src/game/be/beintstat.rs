@@ -909,20 +909,6 @@ pub fn belibrary_load_char_db(c: &mut Cpu) {
     })
 }
 
-/// `(game mode, game event, cycles)` that `SectionMan_OnEventTrigger` sets for
-/// the section events 2..6 (the generated switch's cases).
-#[allow(dead_code)]
-pub(crate) fn oc673_section_event_modes(event: u32) -> Option<(u32, u32, u64)> {
-    match event {
-        2 => Some((0, 0, 8)),
-        3 => Some((1, 1, 8)),
-        4 => Some((2, 3, 8)),
-        5 => Some((3, 2, 8)),
-        6 => Some((5, 4, 6)),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

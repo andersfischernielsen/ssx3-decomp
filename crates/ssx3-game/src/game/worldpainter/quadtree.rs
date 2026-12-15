@@ -609,29 +609,9 @@ pub(crate) mod callee {
         f: ee::s08::StreamBuffer_SetFile,
     };
 
-    pub const STREAM_BUFFER_STOP: Callee = Callee {
-        addr: 0x002a_a408,
-        f: ee::s08::StreamBuffer_Stop,
-    };
-
-    pub const SPEECH_INSTANCE_STOP_STREAM: Callee = Callee {
-        addr: 0x002b_0320,
-        f: ee::s08::SpeechInstance_StopStream,
-    };
-
     pub const SONG_GET_STREAM_STATUS: Callee = Callee {
         addr: 0x002b_2578,
         f: ee::s08::SongInstance_GetStreamStatus,
-    };
-
-    pub const SONG_POST_EVENT: Callee = Callee {
-        addr: 0x002b_20c8,
-        f: ee::s08::SongInstance_PostEvent,
-    };
-
-    pub const SONG_FADE_OUT: Callee = Callee {
-        addr: 0x002b_2418,
-        f: ee::s08::SongInstance_FadeOut,
     };
 
     /// `SNDSTRM_GetRequestStatus` (0x3b7c40, another shard).
@@ -739,11 +719,6 @@ pub(crate) mod callee {
     pub(crate) const U_STR_VSPRINTF: Callee = Callee {
         addr: 0x003d_c450,
         f: ee::s14::UStr_vsprintf,
-    };
-
-    pub(crate) const EA_MUTEX_INIT: Callee = Callee {
-        addr: 0x003e_5698,
-        f: ee::s14::EAMutex_Init,
     };
 
     pub(crate) const EA_MUTEX_DESTROY: Callee = Callee {

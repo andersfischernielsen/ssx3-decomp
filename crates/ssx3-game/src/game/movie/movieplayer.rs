@@ -48,8 +48,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::MC_MANAGER_REQUEST_CARD_INFO;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_NEW_NAMED;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::MC_MANAGER_ON_CARD_SCANNED;
     pub(crate) use crate::game::fe::feasyncfile::callee::MC_MANAGER_UPDATE_MODE1;
     pub(crate) use crate::game::fe::feasyncfile::callee::MC_MANAGER_UPDATE_STATES;
@@ -84,86 +82,6 @@ pub(crate) mod callee {
     pub const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 
     pub const AUDIO_RESET_BOOST_PITCH: u32 = 0x0029_ab08;
-
-    pub const BUDDY_MAN_IS_CONNECTED: Callee = Callee {
-        addr: 0x0026_1460,
-        f: ee::s06::f_00261460,
-    };
-
-    pub const LOBBY_MAN: Callee = Callee {
-        addr: 0x0026_0f80,
-        f: ee::s06::f_00260f80,
-    };
-
-    pub const BUDDY_MAN_RECONNECT: Callee = Callee {
-        addr: 0x0026_13c8,
-        f: ee::s06::f_002613c8,
-    };
-
-    pub const LOBBY_MAN_DISCONNECT: Callee = Callee {
-        addr: 0x0025_b800,
-        f: ee::s06::f_0025b800,
-    };
-
-    pub const BUDDY_MAN_DISCONNECT: Callee = Callee {
-        addr: 0x0026_1408,
-        f: ee::s06::f_00261408,
-    };
-
-    pub const NET_FE_SET_QUALITY_ICONS: Callee = Callee {
-        addr: 0x001a_ad50,
-        f: ee::s03::f_001aad50,
-    };
-
-    pub const GET_HASH_VALUE_32: Callee = Callee {
-        addr: 0x0031_7670,
-        f: ee::s10::f_00317670,
-    };
-
-    pub const UI_SCREEN_FIND_OBJECT: Callee = Callee {
-        addr: 0x0039_d860,
-        f: ee::s13::f_0039d860,
-    };
-
-    pub const UI_TEXT_SET_UNICODE_STRING_BY_ID: Callee = Callee {
-        addr: 0x003a_1000,
-        f: ee::s13::f_003a1000,
-    };
-
-    pub const NET_FE_STATE_HANDLE_NET_EVENT: Callee = Callee {
-        addr: 0x001a_8e40,
-        f: ee::s03::f_001a8e40,
-    };
-
-    pub const LOBBY_MENU_ON_CREATE_ROOM_RESULT: Callee = Callee {
-        addr: 0x001b_da88,
-        f: ee::s03::f_001bda88,
-    };
-
-    pub const LOBBY_MENU_ON_JOIN_ROOM_RESULT: Callee = Callee {
-        addr: 0x001b_d8c8,
-        f: ee::s03::f_001bd8c8,
-    };
-
-    pub const NET_FE_STATE_CTOR_5: Callee = Callee {
-        addr: 0x001a_8500,
-        f: ee::s03::f_001a8500,
-    };
-
-    pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME: Callee = Callee {
-        addr: 0x0039_7cc0,
-        f: ee::s13::f_00397cc0,
-    };
-
-    pub const UI_SCREEN_PLAY_FRAME: Callee = Callee {
-        addr: 0x0039_c870,
-        f: ee::s13::f_0039c870,
-    };
-
-    pub const NET_FE_STATE_SHOW_DISCONNECTED_POPUP: Callee = Callee {
-        addr: 0x001a_9930,
-        f: ee::s03::f_001a9930,
-    };
 
     pub const TAG_FIELD_GET_STRING: Callee = Callee {
         addr: 0x003e_d378,
@@ -200,21 +118,6 @@ pub(crate) mod callee {
         f: ee::s06::MCManager_RefreshSlot,
     };
 
-    pub const FE_POPUP_CONFIRM_RESET_LAYOUT: Callee = Callee {
-        addr: 0x001c_8a38,
-        f: ee::s03::f_001c8a38,
-    };
-
-    pub const FE_POPUP_CONFIRM_APPLY_CONFIG: Callee = Callee {
-        addr: 0x001c_6b08,
-        f: ee::s03::f_001c6b08,
-    };
-
-    pub const FE_POPUP_CONFIRM_APPLY_BACKGROUND_SCALE: Callee = Callee {
-        addr: 0x001c_7738,
-        f: ee::s03::f_001c7738,
-    };
-
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::f_00317e50,
@@ -248,16 +151,6 @@ pub(crate) mod callee {
     pub const MEM_FREE_2: Callee = Callee {
         addr: 0x0031_7e98,
         f: ee::s10::f_00317e98,
-    };
-
-    pub const C_FE_STATE_CHAR_EQUIP_SET_EQUIP_ROW: Callee = Callee {
-        addr: 0x0019_b7e0,
-        f: ee::s03::f_0019b7e0,
-    };
-
-    pub const C_FE_STATE_CHAR_EQUIP_SET_BUY_ROW: Callee = Callee {
-        addr: 0x0019_ba60,
-        f: ee::s03::f_0019ba60,
     };
 
     pub const STREAM_BUFFER_CTOR: Callee = Callee {
@@ -320,29 +213,9 @@ pub(crate) mod callee {
         f: ee::s01::f_0014dd58,
     };
 
-    pub const C_OV_STATE_OVERLAY_INIT: Callee = Callee {
-        addr: 0x0020_a380,
-        f: ee::s05::f_0020a380,
-    };
-
-    pub const EVENT_SELECT_INIT: Callee = Callee {
-        addr: 0x0020_0700,
-        f: ee::s05::f_00200700,
-    };
-
     pub const C_FLAG_MANAGER_GROUP_INIT_KEY: Callee = Callee {
         addr: 0x0034_af20,
         f: ee::s11::f_0034af20,
-    };
-
-    pub const OV_SCREEN_PDA_TEMPLATE_OPEN: Callee = Callee {
-        addr: 0x0020_d110,
-        f: ee::s05::f_0020d110,
-    };
-
-    pub const OV_SCREEN_PROFILE_SAVE_PDA_INIT_SLOT_LABELS: Callee = Callee {
-        addr: 0x0021_2080,
-        f: ee::s05::f_00212080,
     };
 
     pub const GAME_MODULE_REQUEST_STATE: Callee = Callee {
@@ -353,16 +226,6 @@ pub(crate) mod callee {
     pub const GAME_MODULE_REQUEST_OVERLAY_STATE: Callee = Callee {
         addr: 0x0023_1278,
         f: ee::s06::f_00231278,
-    };
-
-    pub const UI_STATE_CTOR_2: Callee = Callee {
-        addr: 0x0039_e2a0,
-        f: ee::s13::f_0039e2a0,
-    };
-
-    pub const UI_STATE_MGR_ADD_BACKGROUND_STATE: Callee = Callee {
-        addr: 0x0039_f238,
-        f: ee::s13::f_0039f238,
     };
 
     pub const BEREWARD_INT_IS_PEAK_COMPLETE: Callee = Callee {
@@ -429,16 +292,6 @@ pub(crate) mod view {}
 
 /// Cross-shard calls the generator emitted as `call_indirect` (no alias).
 pub(crate) mod table {
-
-    pub const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
-
-    pub const UI_STATE_SHUTDOWN: u32 = 0x0039_e4a0;
-
-    pub const UI_LIST_SET_FIRST_FLAGS: u32 = 0x0039_f190;
-
-    pub const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
-
-    pub const SSX_AUDIO_SYSTEM_SET_GAME_STATE: u32 = 0x0028_fc58;
 
     pub const LOBBY_LIST_GET_NAME: u32 = 0x003e_e560;
 

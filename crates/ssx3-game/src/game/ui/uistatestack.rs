@@ -3,7 +3,6 @@
 
 use crate::abi;
 use crate::abi::r32;
-use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
@@ -16,7 +15,7 @@ pub(crate) use crate::game::fe::feasyncfile::sra32;
 pub(crate) use crate::game::main::gamestate::lw_at_3 as lw_at;
 pub(crate) use crate::game::main::gamestate::p_2 as p;
 pub(crate) use crate::game::main::gamestate::vslot;
-pub(crate) use crate::game::render::particle::this_with_delta;
+
 pub(crate) use crate::game::sound::icepick::worldtriggermanager::forward;
 pub(crate) use crate::game::ui::uilistbox::oc711_lw;
 use crate::guest::Addr;
@@ -29,11 +28,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0039_f238,
-        ui_state_mgr_add_background_state,
-        "UIStateMgr_AddBackgroundState",
-    ),
     (
         0x0039_f320,
         uistatemgr_switch_state_immediate,
@@ -67,7 +61,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "UIObject_ApplyAlignment",
     ),
     (0x0039_ff60, uiobject_find_by_id, "UIObject_FindById"),
-    (0x0039_fb30, ui_object_ctor, "cUIThing_cUIThing"),
     (
         0x0039_ff50,
         ui_object_get_state_data,
@@ -98,8 +91,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::main::gamestate::callee::UI_LIST_FIRST_2;
     pub(crate) use crate::game::main::gamestate::callee::UI_LIST_NODE_DTOR_BODY;
-
-    pub(crate) use crate::game::render::particle::callee::UI_LIST_PUSH_BACK_2;
 
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::UI_LIST_FIRST;
 }
@@ -195,40 +186,6 @@ pub fn uiobject_find_by_id(c: &mut Cpu) {
 /// node.
 pub fn ui_list_first_wrapper(c: &mut Cpu) {
     forward(c, 7, 0x10, |_| {}, callee::UI_LIST_FIRST, 0x0039_faf8)
-}
-
-/// `void UIStateMgr_AddBackgroundState(UIStateMgr* self, State* state)`
-/// (0x39f238): mark the state as a background state and append it to the
-/// background list.
-pub fn ui_state_mgr_add_background_state(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 22;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A0][0];
-        c.g[V0][0] = Addr(r32(c, S0)).off(0x1c).lw(c);
-        c.g[V1][0] = Addr(r32(c, S0)).off(0x8).lw(c);
-        c.g[V0][0] |= 0x60;
-        Addr(r32(c, S0)).off(0x1c).sw(c, c.g[V0][0]);
-        c.g[A0][0] = Addr(r32(c, V1)).off(0x20).lh(c);
-        c.g[V0][0] = Addr(r32(c, V1)).off(0x24).lw(c);
-        let target = r32(c, V0);
-        c.g[RA][0] = sx(0x0039_f270);
-        c.g[A0][0] = this_with_delta(c.g[S0][0], c.g[A0][0]);
-        call_ptr(c, target, 0x0039_f270)?;
-        c.g[A0][0] = sx(r32(c, S1).wrapping_add(0x1c));
-        c.g[RA][0] = sx(0x0039_f27c);
-        c.g[A1][0] = c.g[S0][0];
-        callee::UI_LIST_PUSH_BACK_2.call(c, 0x0039_f27c)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 /// `void UIStateMgr_CloseAllPopups()` (0x39f698): walk the popup list and
@@ -734,92 +691,6 @@ pub fn ui_state_mgr_switch_state_close_popups(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     });
-}
-
-/// `cUIThing_cUIThing(void* self, void* pScreen, void* pParent)` (0x39fb30):
-/// the UI object constructor. Sets the vtable (at +8), the self-linked list
-/// node (+0 next, +4 prev), the attribute flags (+0x14: bit 0 and bit 1 set,
-/// bits 2, 4, 5, 7, 8 cleared, bits 3 and 6 set, the align field set to 9),
-/// zeroes the anim pointer, playback byte, misc data and the zero vectors
-/// (copied from a static zero table), sets colour and scale to 1.0 and the
-/// two sound ids to 4 and 6. Field offsets follow the reference struct; the
-/// generated body copies the zero vectors through `ldl`/`ldr` into
-/// t1/t4/a2/a1, so those registers are left as the copies leave them.
-pub fn ui_object_ctor(c: &mut Cpu) {
-    let this = c.g[A0][0] as u32;
-    c.cycles += 69;
-    c.g[V0][0] = c.lw(this.wrapping_add(0x14));
-    c.g[V1][0] = 0xffff_ffff_ffff_ff7f;
-    c.g[A3][0] = 0xffff_ffff_ffff_e0ff;
-    c.g[T1][0] = 0xffff_ffff_ffff_ffdf;
-    c.g[V0][0] = c.g[V0][0] | 0x1;
-    c.g[T2][0] = 0xffff_ffff_ffff_ffef;
-    c.g[V0][0] = c.g[V0][0] & c.g[V1][0];
-    c.g[T3][0] = 0xffff_ffff_ffff_fffb;
-    c.g[V0][0] = c.g[V0][0] & c.g[A3][0];
-    c.g[T0][0] = 0xffff_ffff_fff8_0000;
-    c.g[V0][0] = c.g[V0][0] & c.g[T1][0];
-    c.g[T0][0] = c.g[T0][0] | 0x1fff;
-    c.g[V0][0] = c.g[V0][0] & c.g[T2][0];
-    c.g[A3][0] = 0x10000;
-    c.g[V0][0] = c.g[V0][0] & c.g[T3][0];
-    c.g[V1][0] = 0x490000;
-    c.g[V0][0] = c.g[V0][0] | 0x4a;
-    c.g[AT][0] = 0x3f80_0000;
-    c.mtc1(1, 0);
-    c.g[A3][0] = c.g[A3][0] | 0x2000;
-    c.g[V0][0] = c.g[V0][0] & c.g[T0][0];
-    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x4bd8));
-    c.g[V0][0] = c.g[V0][0] | c.g[A3][0];
-    c.sw(this.wrapping_add(0x8), c.g[V1][0]);
-    c.g[T0][0] = 0x4;
-    c.sw(this.wrapping_add(0x14), c.g[V0][0]);
-    c.g[V1][0] = 0x500000;
-    c.sw(this.wrapping_add(0x4), c.g[A0][0]);
-    c.g[A3][0] = 0x6;
-    c.sw(this, c.g[A0][0]);
-    c.g[V0][0] = c.g[A0][0];
-    c.sw(this.wrapping_add(0xc), 0);
-    c.sb(this.wrapping_add(0x10), 0);
-    c.sw(this.wrapping_add(0x18), 0);
-    c.swc1(0, this.wrapping_add(0x1c));
-    c.swc1(0, this.wrapping_add(0x20));
-    c.swc1(0, this.wrapping_add(0x24));
-    c.swc1(0, this.wrapping_add(0x28));
-    // Zero vector at +0x2c (12 bytes, copied through the 8-byte loads).
-    c.g[T4][0] = sx((c.g[V1][0] as u32).wrapping_sub(0xf28));
-    c.ldl(9, (c.g[T4][0] as u32).wrapping_add(0x7));
-    c.ldr(9, c.g[T4][0] as u32);
-    c.g[T2][0] = c.lw((c.g[T4][0] as u32).wrapping_add(0x8));
-    c.sdl(9, this.wrapping_add(0x33));
-    c.sdr(9, this.wrapping_add(0x2c));
-    c.sw(this.wrapping_add(0x34), c.g[T2][0]);
-    c.sw(this.wrapping_add(0x40), c.g[A2][0]);
-    c.sw(this.wrapping_add(0x38), 0);
-    c.sw(this.wrapping_add(0x3c), 0);
-    // Zero vector at +0x44.
-    c.g[T3][0] = sx((c.g[V1][0] as u32).wrapping_sub(0xf28));
-    c.ldl(6, (c.g[T3][0] as u32).wrapping_add(0x7));
-    c.ldr(6, c.g[T3][0] as u32);
-    c.g[T1][0] = c.lw((c.g[T3][0] as u32).wrapping_add(0x8));
-    c.sdl(6, this.wrapping_add(0x4b));
-    c.sdr(6, this.wrapping_add(0x44));
-    c.sw(this.wrapping_add(0x4c), c.g[T1][0]);
-    c.swc1(0, this.wrapping_add(0x58));
-    c.sw(this.wrapping_add(0x5c), c.g[A1][0]);
-    c.swc1(0, this.wrapping_add(0x50));
-    c.swc1(0, this.wrapping_add(0x54));
-    // Zero vector at +0x60.
-    c.g[T1][0] = sx((c.g[V1][0] as u32).wrapping_sub(0xf28));
-    c.ldl(12, (c.g[T1][0] as u32).wrapping_add(0x7));
-    c.ldr(12, c.g[T1][0] as u32);
-    c.g[A1][0] = c.lw((c.g[T1][0] as u32).wrapping_add(0x8));
-    c.sdl(12, this.wrapping_add(0x67));
-    c.sdr(12, this.wrapping_add(0x60));
-    c.sw(this.wrapping_add(0x68), c.g[A1][0]);
-    c.sw(this.wrapping_add(0x6c), c.g[T0][0]);
-    c.sw(this.wrapping_add(0x70), c.g[A3][0]);
-    ret(c);
 }
 
 /// `undefined UIObject_GetStateData(obj)` (0x39ff50, `cUIThing_getEngine`):
@@ -1405,10 +1276,7 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::main::gamestate::tests::base_3 as base;
     pub(crate) use crate::game::main::gamestate::tests::slot_2 as slot;
-    pub(crate) use crate::game::render::particle::tests::clear;
-    pub(crate) use crate::game::render::particle::tests::common;
 
-    pub(crate) use crate::game::render::particle::tests::vtable_2;
     pub(crate) use crate::game::render::particle::tests::SEEDS_7 as SEEDS;
 
     pub(crate) use crate::game::sound::soundsys::tests::base_9 as base_4;
@@ -1481,28 +1349,6 @@ pub(crate) mod tests {
                         c.bus.write32(node + 4, last);
                     }
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn ui_state_mgr_add_background_state_matches() {
-        check(
-            ee::s13::f_0039f238__generated,
-            ui_state_mgr_add_background_state,
-            SEEDS,
-            &|c, seed| {
-                let _ = common(c, seed, 0x39f238, 2);
-                let this = DATA + 0x100;
-                let state = DATA + 0x200;
-                let vt = DATA + 0x300;
-                clear(c, this, 0x100);
-                clear(c, state, 0x100);
-                clear(c, vt, 0x200);
-                c.bus.write32(state + 8, vt);
-                vtable_2(c, vt, &[(0x20, 0, FAKE)]);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(state);
             },
         );
     }
@@ -1664,23 +1510,6 @@ pub(crate) mod tests {
     }
 
     pub(crate) use crate::game::ui::uilistbox::tests::put;
-
-    #[test]
-    fn ui_object_ctor_matches() {
-        check(
-            ee::s13::f_0039fb30__generated,
-            ui_object_ctor,
-            200,
-            &|c: &mut Cpu, seed: u32| {
-                let mut r = Rng(0x0039_fb30 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-                c.bus.write32(DATA + 0x14, r.next_u32());
-            },
-        );
-    }
 
     #[test]
     fn ui_object_get_state_data_matches() {

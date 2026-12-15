@@ -51,54 +51,61 @@ def is_branch(w):
     op = w >> 26; rs = (w >> 21) & 31
     return op in (1, 4, 5, 6, 7, 0x14, 0x15, 0x16, 0x17) or (op in (0x11, 0x12) and rs == 8)
 def target(a, w): return (a + 4 + (((w & 0xffff) ^ 0x8000) - 0x8000) * 4) & 0xffffffff
-memo = {}
-def reads(a, r, depth=0, seen=None):
+def effects(a, r, depth=0, seen=None):
+    """Return (read verdict, whether the input can survive a return)."""
     seen = seen if seen is not None else set()
-    if (a, r) in seen or depth > 6: return '?'
+    if (a, r) in seen or depth > 6: return '?', True
     seen.add((a, r))
     pc = a
     answer = 'no'
+    returns_live = False
     for _ in range(400):
         w = word(pc)
-        if w is None: return '?'
+        if w is None: return '?', True
         rd_, wr = regs(w)
         op = w >> 26; fn = w & 63
         if op == 0 and fn == 8:  # jr: delay slot then leave (return or tail jump)
             d = word(pc + 4) or 0; dr, dw = regs(d)
-            if r in dr: return 'READ'
-            if r in dw: return answer
-            if ((w >> 21) & 31) == 31: return answer
-            return '?'  # tail jump through a register
-        if r in rd_: return 'READ'
+            if r in rd_ or r in dr: return 'READ', False
+            if r in dw: return answer, returns_live
+            if ((w >> 21) & 31) == 31: return answer, True
+            return '?', True  # tail jump through a register
+        if r in rd_: return 'READ', False
         if op == 3 or (op == 0 and fn == 9):  # call: delay slot, then the callee
             d = word(pc + 4) or 0; dr, dw = regs(d)
-            if r in dr: return 'READ'
-            if r in dw: return answer
+            if r in dr: return 'READ', False
+            if r in wr or r in dw: return answer, returns_live
             if op == 3:
                 t = (pc & 0xf0000000) | ((w & 0x3ffffff) << 2)
-                x = reads(t, r, depth + 1, seen)
-                if x != 'no': return x
+                x, survives = effects(t, r, depth + 1, set(seen))
             else:
-                return '?'
-            return answer  # caller-saved: dead after a call
+                x, survives = '?', True
+            if x == 'READ': return 'READ', False
+            if x == '?': answer = '?'
+            if not survives: return answer, returns_live
+            # Caller-saved is an ABI permission, not proof the callee wrote it.
+            pc += 8; continue
         if op == 2:  # j
             d = word(pc + 4) or 0; dr, dw = regs(d)
-            if r in dr: return 'READ'
-            if r in dw: return answer
+            if r in dr: return 'READ', False
+            if r in dw: return answer, returns_live
             pc = (pc & 0xf0000000) | ((w & 0x3ffffff) << 2); continue
         if is_branch(w):
             d = word(pc + 4) or 0; dr, dw = regs(d)
             likely = op in (0x14, 0x15, 0x16, 0x17) or (op == 1 and ((w >> 16) & 31) in (2, 3)) or (op in (0x11, 0x12) and ((w >> 16) & 2) != 0)
-            if r in dr: return 'READ'
+            if r in dr: return 'READ', False
             t = target(pc, w)
-            x = reads(t, r, depth + 1, set(seen)) if r not in dw else 'no'
-            if x == 'READ': return 'READ'
+            x, survives = effects(t, r, depth + 1, set(seen)) if r not in dw else ('no', False)
+            if x == 'READ': return 'READ', False
             if x == '?': answer = '?'
-            if r in dw and not likely: return answer
+            returns_live |= survives
+            if r in dw and not likely: return answer, returns_live
             pc += 8; continue
-        if r in wr: return answer
+        if r in wr: return answer, returns_live
         pc += 4
-    return '?'
+    return '?', True
+def reads(a, r):
+    return effects(a, r)[0]
 names = {'a0': 4, 'a1': 5, 'a2': 6, 'a3': 7, 't0': 8, 't1': 9, 't2': 10, 't3': 11}
 pairs = set()
 for l in open(sys.argv[2]):
