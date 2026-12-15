@@ -1226,35 +1226,11 @@ pub(crate) mod callee {
         f: ee::s07::cVoipMan_dtor,
     };
 
-    pub const SND_BANK_UNLOAD: Callee = Callee {
-        addr: 0x0028_b528,
-        f: ee::s07::SndBank_Unload,
-    };
 
-    pub const SND_BANK_FREE_MEMORY: Callee = Callee {
-        addr: 0x0028_b650,
-        f: ee::s07::SndBank_FreeMemory,
-    };
 
-    pub const SND_BANK_UNLOAD_MEMORY: Callee = Callee {
-        addr: 0x0028_b7e0,
-        f: ee::s07::SndBank_UnloadMemory,
-    };
 
-    pub const SND_BANK_RELEASE: Callee = Callee {
-        addr: 0x0028_b878,
-        f: ee::s07::SndBank_Release,
-    };
 
-    pub const SND_BANK_GET_BUFFER_SIZE: Callee = Callee {
-        addr: 0x0028_b928,
-        f: ee::s07::SndBank_GetBufferSize,
-    };
 
-    pub const BANK_MONITOR_INSTANCE_RESET: Callee = Callee {
-        addr: 0x002a_bb38,
-        f: ee::s08::BankMonitorInstance_Reset,
-    };
 
     /// Cross-shard targets (`call_indirect` in the generated body).
     pub const OPERATOR_DELETE: u32 = 0x0031_7e50;
@@ -1332,20 +1308,8 @@ pub(crate) mod callee {
         f: ee::s07::ScriptList_Add,
     };
 
-    pub const SSX_AUDIO_GET_CHANNEL_VOLUME: Callee = Callee {
-        addr: 0x0028_7920,
-        f: ee::s07::SSXAudioSystem_GetChannelVolume,
-    };
 
-    pub const SSX_AUDIO_EMPTY_CROWD_HANDLER: Callee = Callee {
-        addr: 0x0028_9680,
-        f: ee::s07::SSXAudioSystem_EmptyCrowdHandler,
-    };
 
-    pub const SND_BANK_GET_BUFFER: Callee = Callee {
-        addr: 0x0028_b8d8,
-        f: ee::s07::SndBank_GetBuffer,
-    };
 
     pub const SSX_AUDIO_RIDER_SAY_20B9: Callee = Callee {
         addr: 0x002a_1400,
@@ -1392,10 +1356,6 @@ pub(crate) mod callee {
         f: ee::s13::f_0039fe00,
     };
 
-    pub const SND_REMOVE_TICK_CALLBACK: Callee = Callee {
-        addr: 0x003b_5948,
-        f: ee::s13::f_003b5948,
-    };
 
     pub const CW_SCRIPT_CACHE_ALLOC: Callee = Callee {
         addr: 0x003a_c800,
@@ -1457,15 +1417,7 @@ pub(crate) mod callee {
         f: ee::s06::f_0023fb20,
     };
 
-    pub const SSX_AUDIO_HANDLE_MUSIC_EVENT: Callee = Callee {
-        addr: 0x0028_e8c0,
-        f: ee::s07::f_0028e8c0,
-    };
 
-    pub const SSX_AUDIO_STOP_LOADING_SCREEN_LOOP: Callee = Callee {
-        addr: 0x0028_fa98,
-        f: ee::s07::f_0028fa98,
-    };
 
     pub const SND_BANK_MAN_UNLOAD_BANK: Callee = Callee {
         addr: 0x0028_bce8,
@@ -1477,10 +1429,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002a3de0,
     };
 
-    pub const EATIMER_REMOVE_CALLBACK: Callee = Callee {
-        addr: 0x003e_58c8,
-        f: ee::s14::f_003e58c8,
-    };
 
     pub const REWARDS_FILE_UNLOAD: Callee = Callee {
         addr: 0x0015_ae00,
@@ -1626,7 +1574,6 @@ pub(crate) mod callee {
 
     pub const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
 
-    pub const AUDIO_SET_OUTPUT: u32 = 0x002a_df80;
 
     // s03
 
@@ -1657,20 +1604,8 @@ pub(crate) mod callee {
         f: ee::s07::f_00262598,
     };
 
-    pub const SND_BANK_UNLOAD_2: Callee = Callee {
-        addr: 0x0028_b528,
-        f: ee::s07::f_0028b528,
-    };
 
-    pub const SND_BANK_UNLINK: Callee = Callee {
-        addr: 0x0028_b730,
-        f: ee::s07::f_0028b730,
-    };
 
-    pub const SND_BANK_FREE_MEMORY_2: Callee = Callee {
-        addr: 0x0028_b650,
-        f: ee::s07::f_0028b650,
-    };
 
     // s08
     pub const BANK_MONITOR_STOP_HANDLE: Callee = Callee {
@@ -1678,15 +1613,7 @@ pub(crate) mod callee {
         f: ee::s08::f_002ad5f0,
     };
 
-    pub const STREAM_BUFFER_DTOR: Callee = Callee {
-        addr: 0x002a_9df0,
-        f: ee::s08::f_002a9df0,
-    };
 
-    pub const PATH_PLAT_REFRESH_STATUS: Callee = Callee {
-        addr: 0x002a_efa8,
-        f: ee::s08::f_002aefa8,
-    };
 
     pub const MEM_CARD_ASCII_CHAR_TO_SJIS: Callee = Callee {
         addr: 0x002c_2338,

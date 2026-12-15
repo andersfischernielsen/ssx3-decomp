@@ -2,11 +2,11 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::call::Callee;
-use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+
+
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
+
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -29,35 +29,10 @@ pub(crate) mod exc {}
 // ---------------------------------------------------------------------------
 // Register arithmetic as the compiled code does it.
 
-/// `addiu`.
-#[inline(always)]
-pub(crate) fn addiu(a: u64, imm: i32) -> u64 {
-    sx((a as u32).wrapping_add(imm as u32))
-}
 
-/// `sll`.
-#[inline(always)]
-pub(crate) fn sll(v: u64, n: u32) -> u64 {
-    sx((v as u32) << n)
-}
 
-/// The address `base + off` (32-bit).
-#[inline(always)]
-pub(crate) fn at(base: u64, off: u32) -> Addr {
-    Addr((base as u32).wrapping_add(off))
-}
 
-/// An FPU register.
-#[inline(always)]
-pub(crate) fn fpr(c: &Cpu, r: usize) -> FpuF32 {
-    FpuF32(c.f[r])
-}
 
-/// `cvt.w.s` then `mfc1`: the integer bits.
-#[inline(always)]
-pub(crate) fn cvt_w(v: FpuF32) -> u32 {
-    v.to_i32() as u32
-}
 
 pub(crate) mod utk {}
 
@@ -102,20 +77,8 @@ pub(crate) mod callee {
     use super::Callee;
     use ssx3_ee as ee;
 
-    pub const BANK_MONITOR_TIMER_KILL: Callee = Callee {
-        addr: 0x002a_d940,
-        f: ee::s08::BankMonitor_TimerKill,
-    };
 
-    pub const BANK_MONITOR_TIMER_SET_PERIOD: Callee = Callee {
-        addr: 0x002a_d970,
-        f: ee::s08::BankMonitor_TimerSetPeriod,
-    };
 
-    pub const BANK_MONITOR_TIMER_ENABLE: Callee = Callee {
-        addr: 0x002a_d980,
-        f: ee::s08::BankMonitor_TimerEnable,
-    };
 
     pub const MEM_POOL_ALLOC: Callee = Callee {
         addr: 0x0031_9e48,
@@ -137,28 +100,14 @@ pub(crate) mod callee {
         f: ee::s11::ModObj_Save,
     };
 
-    pub const STREAM_BUFFER_QUEUE: Callee = Callee {
-        addr: 0x002a_a320,
-        f: ee::s08::StreamBuffer_Queue,
-    };
 
-    pub const STRCPY: Callee = Callee {
-        addr: 0x0041_66f4,
-        f: ee::s15::strcpy,
-    };
 }
 
 // ---------------------------------------------------------------------------
 // SNDSTRM_SetPan (0x3b7f60)
 // ---------------------------------------------------------------------------
 
-/// The stream table `SNDSTRM_GetStream` indexes (relative to `0x510000`):
-/// `0x50a0a0` the stream pointers, `0x50a92e` the stream count.
-#[cfg(test)]
-pub(crate) const SND_GETSTREAM_TABLE: u32 = 0x0050_a0a0;
 
-#[cfg(test)]
-pub(crate) const SND_GETSTREAM_COUNT: u32 = 0x0050_a92e;
 
 // ---------------------------------------------------------------------------
 // Callees.
@@ -271,99 +220,6 @@ pub(crate) mod tests {
                 std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
                 mesh_anim_fake_rand,
                 &PREV_RAND,
-            );
-            Self
-        }
-    }
-
-    // -- SpeechSystem_StreamWaitCallback fake callees ---------------------
-    //
-    // The stream-array getters and the bank timer are faked (logging every
-    // register at the call); their control values live at a fixed address.
-
-    pub(crate) const STREAM_FAKE_CONTROL: u32 = 0x0080_5000;
-
-    pub(crate) fn stream_fake_log(c: &mut Cpu, target: u32) {
-        let ret = c.g[RA][0] as u32;
-        crate::difftest::fakes::fake(c, target, ret);
-    }
-
-    static PREV_GET_STATE: AtomicUsize = AtomicUsize::new(0);
-    static PREV_IS_PLAYING: AtomicUsize = AtomicUsize::new(0);
-    static PREV_TIME_LEFT: AtomicUsize = AtomicUsize::new(0);
-    static PREV_ADD_TIMER: AtomicUsize = AtomicUsize::new(0);
-    static PREV_INSTANCE_SLOT: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) fn stream_fake_get_state(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_GET_STATE);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_ARRAY_GET_STATE);
-        c.g[V0][0] = c.bus.read32(STREAM_FAKE_CONTROL) as u64;
-    }
-
-    pub(crate) fn stream_fake_is_playing(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_IS_PLAYING);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_ARRAY_IS_PLAYING);
-        c.g[V0][0] = c.bus.read32(STREAM_FAKE_CONTROL + 4) as u64;
-    }
-
-    pub(crate) fn stream_fake_time_left(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_TIME_LEFT);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_ARRAY_TIME_LEFT);
-        c.f[0] = c.bus.read32(STREAM_FAKE_CONTROL + 8);
-    }
-
-    pub(crate) fn stream_fake_add_timer(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_ADD_TIMER);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_MONITOR_ADD_TIMER);
-    }
-
-    pub(crate) fn stream_fake_instance_slot(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_INSTANCE_SLOT);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_INSTANCE_SLOT);
-        c.g[V0][0] = c.bus.read32(STREAM_FAKE_CONTROL + 12) as u64;
-    }
-
-    /// Installs the fakes (once per process; see [`crate::difftest::fakes::hook`]).
-    pub(crate) struct StreamFakeSlots;
-
-    impl StreamFakeSlots {
-        pub(crate) fn install() -> Self {
-            use ssx3_ee::s08::*;
-            use std::ptr::addr_of_mut;
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002AAE08),
-                stream_fake_get_state,
-                &PREV_GET_STATE,
-            );
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002AB028),
-                stream_fake_is_playing,
-                &PREV_IS_PLAYING,
-            );
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002AAE78),
-                stream_fake_time_left,
-                &PREV_TIME_LEFT,
-            );
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002ADCA0),
-                stream_fake_add_timer,
-                &PREV_ADD_TIMER,
-            );
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002B1220),
-                stream_fake_instance_slot,
-                &PREV_INSTANCE_SLOT,
             );
             Self
         }
@@ -1195,7 +1051,7 @@ pub(crate) mod tests {
     driven!(oc696_gen_mix_scaled, ee::s14::f_003cbb78__generated);
 
     use crate::difftest::DATA as DATA_m5;
-    use crate::difftest::DATA as DATA_m6;
+
 
     /// The word that arms oc792's callee fakes in a machine's RAM.
     pub(crate) const OC792_CTRL: u32 = DATA_m5 + 0x34_0000;
@@ -1300,7 +1156,6 @@ pub(crate) mod tests {
         ),
     );
 
-    pub(crate) const OC794_THIS: u32 = DATA_m6 + 0x1_0000;
 
     pub(crate) use crate::game::ui::uivector::tests::SEEDS_7 as SEEDS;
 

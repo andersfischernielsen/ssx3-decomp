@@ -174,15 +174,7 @@ pub(crate) mod callee {
         f: ee::s07::Path_QueryEvents,
     };
 
-    pub const SSX_AUDIO_SYSTEM_GET_APP: Callee = Callee {
-        addr: 0x0028_b1c0,
-        f: ee::s07::SSXAudioSystem_GetApp,
-    };
 
-    pub const SSX_AUDIO_SYSTEM_GET_VIEW_COUNT: Callee = Callee {
-        addr: 0x0028_b1f8,
-        f: ee::s07::SSXAudioSystem_GetViewCount,
-    };
 }
 
 // D_0045A280

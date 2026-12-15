@@ -311,15 +311,9 @@ fn bank_load_body(c: &mut Cpu, this: u32, file: u32, align: u32, buf: u32) -> R<
     wr32(c, buf, 0);
     let mut loaded: u64 = 0;
     if location == 1 {
-        gcall(
-            c,
-            EA_FILE_LOAD_INTO,
-            [
-                file,
-                rd32(c, this.wrapping_add(BANK_DATA)),
-                rd32(c, this.wrapping_add(BANK_SIZE)),
-            ],
-        )?;
+        let bank_data = rd32(c, this.wrapping_add(BANK_DATA));
+        let bank_size = rd32(c, this.wrapping_add(BANK_SIZE));
+        gcall(c, EA_FILE_LOAD_INTO, [file, bank_data, bank_size])?;
         if c.g[V0][0] == 0 {
             return Ok(());
         }
@@ -353,21 +347,15 @@ fn bank_load_body(c: &mut Cpu, this: u32, file: u32, align: u32, buf: u32) -> R<
         let vt = rd32(c, obj);
         let delta = c.lh(vt.wrapping_add(0x30)) as u32;
         let method = rd32(c, vt.wrapping_add(0x34));
-        gcall(
-            c,
-            method,
-            [
-                obj.wrapping_add(delta),
-                rd32(c, this.wrapping_add(BANK_STREAM_FIELD)),
-                obj,
-            ],
-        )?;
+        let stream_field = rd32(c, this.wrapping_add(BANK_STREAM_FIELD));
+        gcall(c, method, [obj.wrapping_add(delta), stream_field, obj])?;
     }
 
     let bank_arg = sx(this.wrapping_add(BANK_HANDLE));
     let status = call_words(c, BANK_ADD, [bank_arg, loaded, 0, 0])?;
     if status == 7 {
-        gcall(c, BANK_GET_SIZE, [rd32(c, this.wrapping_add(BANK_HANDLE))])?;
+        let handle = rd32(c, this.wrapping_add(BANK_HANDLE));
+        gcall(c, BANK_GET_SIZE, [handle])?;
         let size64 = c.g[V0][0];
         let location_status = rd32(c, this.wrapping_add(BANK_LOCATION)) as i32;
         if location_status == 2 {
@@ -531,6 +519,7 @@ fn a_snd_load_queue_cancel_bank(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_snd_bank_load(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = snd_bank_load(c, arg(c, 0), arg(c, 1), arg(c, 2));
@@ -580,7 +569,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_snd_load_queue_cancel_bank,
         "SndLoadQueue_CancelBank",
     ),
-    (0x0028_b320, a_snd_bank_load, "SndBank_Load"),
     (
         0x0028_a1e8,
         a_snd_load_queue_alloc_async_buffer,
@@ -746,7 +734,8 @@ mod tests {
         }
         let out = c.g[A1][0] as u32;
         if out != 0 {
-            c.bus.write32(out, c.bus.read32(CFG_LOAD_SIZE));
+            let v = c.bus.read32(CFG_LOAD_SIZE);
+            c.bus.write32(out, v);
         }
         fakes::fake_call(c, EA_FILE_GET_SIZE);
     }

@@ -160,11 +160,8 @@ pub(crate) mod table_callee {
 
     pub const GET_HASH_VALUE32: u32 = 0x0031_7670;
 
-    pub const STRLEN: u32 = 0x0031_7f98;
 
-    pub const OPERATOR_NEW: u32 = 0x0031_7e30;
 
-    pub const STRCPY: u32 = 0x003e_1b68;
 
     pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME: u32 = 0x0039_7cc0;
 

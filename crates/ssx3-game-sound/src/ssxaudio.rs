@@ -73,10 +73,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     Addr(a).read_fpu(c)
 }
@@ -135,11 +131,7 @@ pub fn ssx_audio_system_create(c: &mut Cpu) -> R<()> {
     let incoming = arg(c, 0);
     let singleton = gp(c).wrapping_add(0x410);
     if rd32(c, singleton) == 0 {
-        let alloc = gcall(
-            c,
-            EA_MEM_ALLOC_NAMED,
-            [0x7780, 0x4828_b0, 0x8000_0400, 0],
-        )?;
+        let alloc = gcall(c, EA_MEM_ALLOC_NAMED, [0x7780, 0x4828_b0, 0x8000_0400, 0])?;
         let built = gcall(c, AUDIO_SYSTEM_CTOR, [alloc, 1, 0x1c, 3, incoming])?;
         c.sw(singleton, built as u64);
     }
@@ -278,7 +270,12 @@ fn binary_angle(c: &mut Cpu, angle: FpuF32, k: i32) -> i32 {
 
 /// `float SSXAudioSystem_Compute3DPan(SSXAudioSystem* this, Emitter* e, Pan3D* out)`
 /// (0x285930): the emitter position relative to its player's listener and the squared distance.
-pub fn ssx_audio_system_compute_3d_pan(c: &mut Cpu, this: u32, emitter: u32, out: u32) -> R<FpuF32> {
+pub fn ssx_audio_system_compute_3d_pan(
+    c: &mut Cpu,
+    this: u32,
+    emitter: u32,
+    out: u32,
+) -> R<FpuF32> {
     let app = call_v0(c, SSX_AUDIO_SYSTEM_GET_APP, &[this])? as u32;
     if rd32(c, app.wrapping_add(0x84)) == 0 {
         return Ok(FpuF32::ONE);
@@ -297,7 +294,12 @@ pub fn ssx_audio_system_compute_3d_pan(c: &mut Cpu, this: u32, emitter: u32, out
     let m1 = Addr(matrix.wrapping_add(0x10)).read_vec4(c);
     let m2 = Addr(matrix.wrapping_add(0x20)).read_vec4(c);
     let m3 = Addr(matrix.wrapping_add(0x30)).read_vec4(c);
-    let rows = [[m0.x, m0.y, m0.z, m0.w], [m1.x, m1.y, m1.z, m1.w], [m2.x, m2.y, m2.z, m2.w], [m3.x, m3.y, m3.z, m3.w]];
+    let rows = [
+        [m0.x, m0.y, m0.z, m0.w],
+        [m1.x, m1.y, m1.z, m1.w],
+        [m2.x, m2.y, m2.z, m2.w],
+        [m3.x, m3.y, m3.z, m3.w],
+    ];
     let vec = [VuF32(x.0), VuF32(y.0), VuF32(z.0), VuF32::ONE];
     let mut p = [VuF32::ZERO; 4];
     for (i, lane) in p.iter_mut().enumerate() {
@@ -639,12 +641,7 @@ fn a_get_speech_volume_level(c: &mut Cpu) {
 /// `float SSXAudioSystem_GetChannelGain(self, channel, sub)` (0x287930): channel 4 with a
 /// signed-64 `sub < 10` reads the sub-channel gain at `+0x636c + 4*sub`; otherwise the channel
 /// gain at `+0x62c8 + 16*channel`.
-pub fn ssx_audio_system_get_channel_gain(
-    c: &mut Cpu,
-    this: u32,
-    channel: u64,
-    sub: u64,
-) -> FpuF32 {
+pub fn ssx_audio_system_get_channel_gain(c: &mut Cpu, this: u32, channel: u64, sub: u64) -> FpuF32 {
     if channel != 4 || (sub as i64) >= 10 {
         let off = (channel as u32) << 4;
         rdf(c, this.wrapping_add(off).wrapping_add(0x62c8))
@@ -785,12 +782,7 @@ fn a_ssx_audio_system_set_fade_gain(c: &mut Cpu) {
 /// negative whole-64 `pct` reads the stored preset gain (custom table at `+0x6440` when
 /// `+0x6410` is set, default table at `+0x63e4` otherwise); a non-negative one converts its low
 /// 32 bits (as a signed integer) and scales by the `.lit4` constant at `gp - 0x4618`.
-pub fn ssx_audio_system_get_preset_gain(
-    c: &mut Cpu,
-    this: u32,
-    index: u32,
-    pct: u64,
-) -> FpuF32 {
+pub fn ssx_audio_system_get_preset_gain(c: &mut Cpu, this: u32, index: u32, pct: u64) -> FpuF32 {
     if (pct as i64) < 0 {
         let custom = rd32(c, this.wrapping_add(0x6410));
         let at = this.wrapping_add(index.wrapping_shl(2));
@@ -814,8 +806,16 @@ fn a_ssx_audio_system_get_preset_gain(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (0x0028_4bb0, a_ssx_audio_system_create, "SSXAudioSystem_Create"),
-    (0x0028_4c28, a_ssx_audio_system_destroy, "SSXAudioSystem_Destroy"),
+    (
+        0x0028_4bb0,
+        a_ssx_audio_system_create,
+        "SSXAudioSystem_Create",
+    ),
+    (
+        0x0028_4c28,
+        a_ssx_audio_system_destroy,
+        "SSXAudioSystem_Destroy",
+    ),
     (
         0x0028_54a8,
         a_ssx_audio_system_set_output_mode,
@@ -826,8 +826,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_ssx_audio_system_compute_3d_pan,
         "SSXAudioSystem_Compute3DPan",
     ),
-    (0x0028_5be0, a_ssx_audio_system_set_mode, "SSXAudioSystem_SetMode"),
-    (0x0028_5f48, a_audio_stop_all_sounds, "SSXAudioSystem_StopAllSounds"),
+    (
+        0x0028_5be0,
+        a_ssx_audio_system_set_mode,
+        "SSXAudioSystem_SetMode",
+    ),
+    (
+        0x0028_5f48,
+        a_audio_stop_all_sounds,
+        "SSXAudioSystem_StopAllSounds",
+    ),
     (
         0x0028_6c00,
         a_ssx_audio_system_unload_world_banks,
@@ -1060,8 +1068,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_ctor), ee::s07::f_00284c68__generated);
         }
         for (i, reg) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
-            c.bus
-                .write64(CTOR_JOURNAL + 8 * i as u32, c.g[reg][0]);
+            c.bus.write64(CTOR_JOURNAL + 8 * i as u32, c.g[reg][0]);
         }
         let a = ANS + 16 * I_CTOR;
         c.g[V0][0] = c.bus.read64(a);
@@ -1086,11 +1093,14 @@ mod tests {
 
     fn fake_track_sound(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_track_sound), ee::s08::f_00295628__generated);
+            return fall_back(
+                c,
+                prev_cell(fake_track_sound),
+                ee::s08::f_00295628__generated,
+            );
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
-            c.bus
-                .write64(TRACK_JOURNAL + 8 * i as u32, c.g[reg][0]);
+            c.bus.write64(TRACK_JOURNAL + 8 * i as u32, c.g[reg][0]);
         }
         let a = ANS + 16 * I_TRACK_SOUND;
         c.g[V0][0] = c.bus.read64(a);
@@ -1119,19 +1129,16 @@ mod tests {
     }
 
     fn finish_void(c: &mut Cpu, ret: u32) {
-        c.bus
-            .write32(OUTCOME, if c.pc == ret { 1 } else { 2 });
+        c.bus.write32(OUTCOME, if c.pc == ret { 1 } else { 2 });
     }
 
     fn finish_v0(c: &mut Cpu, ret: u32) {
-        c.bus
-            .write32(OUTCOME, if c.pc == ret { 1 } else { 2 });
+        c.bus.write32(OUTCOME, if c.pc == ret { 1 } else { 2 });
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn finish_f0(c: &mut Cpu, ret: u32) {
-        c.bus
-            .write32(OUTCOME, if c.pc == ret { 1 } else { 2 });
+        c.bus.write32(OUTCOME, if c.pc == ret { 1 } else { 2 });
         c.bus.write32(RESULT, c.f[0]);
     }
 
@@ -1150,27 +1157,174 @@ mod tests {
         };
     }
 
-    pair!(old_create, new_create, s07, f_00284bb0__generated, a_ssx_audio_system_create, finish_void);
-    pair!(old_destroy, new_destroy, s07, f_00284c28__generated, a_ssx_audio_system_destroy, finish_void);
-    pair!(old_set_output_mode, new_set_output_mode, s07, f_002854a8__generated, a_ssx_audio_system_set_output_mode, finish_v0);
-    pair!(old_compute_3d_pan, new_compute_3d_pan, s07, f_00285930__generated, a_ssx_audio_system_compute_3d_pan, finish_f0);
-    pair!(old_set_mode, new_set_mode, s07, f_00285be0__generated, a_ssx_audio_system_set_mode, finish_void);
-    pair!(old_stop_all_sounds, new_stop_all_sounds, s07, f_00285f48__generated, a_audio_stop_all_sounds, finish_void);
-    pair!(old_unload_world_banks, new_unload_world_banks, s07, f_00286c00__generated, a_ssx_audio_system_unload_world_banks, finish_void);
-    pair!(old_load_memory_bank, new_load_memory_bank, s07, f_00286ca8__generated, a_ssx_audio_system_load_memory_bank, finish_void);
-    pair!(old_enter_game_init, new_enter_game_init, s07, f_00286e20__generated, a_ssx_audio_system_enter_game_init, finish_void);
-    pair!(old_on_reset_race, new_on_reset_race, s07, f_00287108__generated, a_ssx_audio_system_on_reset_race, finish_void);
-    pair!(old_level_to_volume, new_level_to_volume, s07, f_002873d8__generated, a_ssx_audio_system_level_to_volume, finish_f0);
-    pair!(old_set_music_volume, new_set_music_volume, s07, f_00287410__generated, a_ssx_audio_system_set_music_volume, finish_void);
-    pair!(old_set_sfx_volume, new_set_sfx_volume, s07, f_00287488__generated, a_ssx_audio_system_set_sfx_volume, finish_void);
-    pair!(old_set_speech_volume, new_set_speech_volume, s07, f_00287520__generated, a_audio_set_speech_volume, finish_void);
-    pair!(old_set_sub_channels, new_set_sub_channels, s07, f_002875d0__generated, a_ssx_audio_system_set_sfx_sub_channels_enabled, finish_void);
-    pair!(old_get_music_level, new_get_music_level, s07, f_00287670__generated, a_get_music_volume_level, finish_v0);
-    pair!(old_get_sfx_level, new_get_sfx_level, s07, f_002876a0__generated, a_get_sfx_volume_level, finish_v0);
-    pair!(old_get_speech_level, new_get_speech_level, s07, f_002876d0__generated, a_get_speech_volume_level, finish_v0);
-    pair!(old_get_channel_gain, new_get_channel_gain, s07, f_00287930__generated, a_ssx_audio_system_get_channel_gain, finish_f0);
-    pair!(old_set_fade_gain, new_set_fade_gain, s07, f_00287a10__generated, a_ssx_audio_system_set_fade_gain, finish_void);
-    pair!(old_get_preset_gain, new_get_preset_gain, s07, f_00288370__generated, a_ssx_audio_system_get_preset_gain, finish_f0);
+    pair!(
+        old_create,
+        new_create,
+        s07,
+        f_00284bb0__generated,
+        a_ssx_audio_system_create,
+        finish_void
+    );
+    pair!(
+        old_destroy,
+        new_destroy,
+        s07,
+        f_00284c28__generated,
+        a_ssx_audio_system_destroy,
+        finish_void
+    );
+    pair!(
+        old_set_output_mode,
+        new_set_output_mode,
+        s07,
+        f_002854a8__generated,
+        a_ssx_audio_system_set_output_mode,
+        finish_v0
+    );
+    pair!(
+        old_compute_3d_pan,
+        new_compute_3d_pan,
+        s07,
+        f_00285930__generated,
+        a_ssx_audio_system_compute_3d_pan,
+        finish_f0
+    );
+    pair!(
+        old_set_mode,
+        new_set_mode,
+        s07,
+        f_00285be0__generated,
+        a_ssx_audio_system_set_mode,
+        finish_void
+    );
+    pair!(
+        old_stop_all_sounds,
+        new_stop_all_sounds,
+        s07,
+        f_00285f48__generated,
+        a_audio_stop_all_sounds,
+        finish_void
+    );
+    pair!(
+        old_unload_world_banks,
+        new_unload_world_banks,
+        s07,
+        f_00286c00__generated,
+        a_ssx_audio_system_unload_world_banks,
+        finish_void
+    );
+    pair!(
+        old_load_memory_bank,
+        new_load_memory_bank,
+        s07,
+        f_00286ca8__generated,
+        a_ssx_audio_system_load_memory_bank,
+        finish_void
+    );
+    pair!(
+        old_enter_game_init,
+        new_enter_game_init,
+        s07,
+        f_00286e20__generated,
+        a_ssx_audio_system_enter_game_init,
+        finish_void
+    );
+    pair!(
+        old_on_reset_race,
+        new_on_reset_race,
+        s07,
+        f_00287108__generated,
+        a_ssx_audio_system_on_reset_race,
+        finish_void
+    );
+    pair!(
+        old_level_to_volume,
+        new_level_to_volume,
+        s07,
+        f_002873d8__generated,
+        a_ssx_audio_system_level_to_volume,
+        finish_f0
+    );
+    pair!(
+        old_set_music_volume,
+        new_set_music_volume,
+        s07,
+        f_00287410__generated,
+        a_ssx_audio_system_set_music_volume,
+        finish_void
+    );
+    pair!(
+        old_set_sfx_volume,
+        new_set_sfx_volume,
+        s07,
+        f_00287488__generated,
+        a_ssx_audio_system_set_sfx_volume,
+        finish_void
+    );
+    pair!(
+        old_set_speech_volume,
+        new_set_speech_volume,
+        s07,
+        f_00287520__generated,
+        a_audio_set_speech_volume,
+        finish_void
+    );
+    pair!(
+        old_set_sub_channels,
+        new_set_sub_channels,
+        s07,
+        f_002875d0__generated,
+        a_ssx_audio_system_set_sfx_sub_channels_enabled,
+        finish_void
+    );
+    pair!(
+        old_get_music_level,
+        new_get_music_level,
+        s07,
+        f_00287670__generated,
+        a_get_music_volume_level,
+        finish_v0
+    );
+    pair!(
+        old_get_sfx_level,
+        new_get_sfx_level,
+        s07,
+        f_002876a0__generated,
+        a_get_sfx_volume_level,
+        finish_v0
+    );
+    pair!(
+        old_get_speech_level,
+        new_get_speech_level,
+        s07,
+        f_002876d0__generated,
+        a_get_speech_volume_level,
+        finish_v0
+    );
+    pair!(
+        old_get_channel_gain,
+        new_get_channel_gain,
+        s07,
+        f_00287930__generated,
+        a_ssx_audio_system_get_channel_gain,
+        finish_f0
+    );
+    pair!(
+        old_set_fade_gain,
+        new_set_fade_gain,
+        s07,
+        f_00287a10__generated,
+        a_ssx_audio_system_set_fade_gain,
+        finish_void
+    );
+    pair!(
+        old_get_preset_gain,
+        new_get_preset_gain,
+        s07,
+        f_00288370__generated,
+        a_ssx_audio_system_get_preset_gain,
+        finish_f0
+    );
 
     // --- Create / Destroy / SetOutputMode / SetMode. ---------------------------------------
 
@@ -1188,7 +1342,11 @@ mod tests {
                 put32(c, SELF + 0x118, POBJ);
                 put32(c, POBJ, QOBJ);
                 let exists = seed % 2 == 0;
-                put32(c, GAME_GP.wrapping_add(0x410), if exists { SELF } else { 0 });
+                put32(
+                    c,
+                    GAME_GP.wrapping_add(0x410),
+                    if exists { SELF } else { 0 },
+                );
                 let alloc = ALLOC + 0x40 * (seed % 8);
                 set_ans(c, I_EA_MEMALLOC, sx(alloc) as u64, 0);
                 set_ans(c, I_CTOR, sx(SELF) as u64, 0);
@@ -1272,11 +1430,7 @@ mod tests {
             &|c, seed| {
                 let mut r = base(c, seed, 0x0028_5be0);
                 fill(c, &mut r, SELF, 0x1c00);
-                let field = if seed % 3 == 0 {
-                    5
-                } else {
-                    r.next_u32()
-                };
+                let field = if seed % 3 == 0 { 5 } else { r.next_u32() };
                 put32(c, SELF + 0x6474, field);
                 let cur = sx(field) as u64;
                 let mode = match seed % 5 {
@@ -1358,7 +1512,7 @@ mod tests {
                     (
                         true,
                         r.next_u32() % 4 != 0,
-                        r.next_u32() % 4 == 0,
+                        (r.next_u32() % 4 == 0) as u32,
                         r.next_u32() & 1,
                         None,
                     )
@@ -1408,12 +1562,7 @@ mod tests {
                     put_words(
                         c,
                         POS,
-                        &[
-                            px.to_bits(),
-                            py.to_bits(),
-                            pz.to_bits(),
-                            r.next_u32(),
-                        ],
+                        &[px.to_bits(), py.to_bits(), pz.to_bits(), r.next_u32()],
                     );
                 } else {
                     for k in 0..16u32 {
@@ -1613,7 +1762,11 @@ mod tests {
             &|c, seed| {
                 let _ = base(c, seed, 0x0028_73d8);
                 let scale = [
-                    0x3dba_2e8c, 0x3f80_0000, 0x0000_0000, 0x0000_0001, 0xbf80_0000,
+                    0x3dba_2e8c,
+                    0x3f80_0000,
+                    0x0000_0000,
+                    0x0000_0001,
+                    0xbf80_0000,
                 ][(seed % 5) as usize];
                 gpw(c, -0x462c, scale);
                 let levels = [
@@ -1653,7 +1806,12 @@ mod tests {
                 let alt = seed % 2 == 0;
                 put32(c, SELF + 0x608c, if alt { 2 } else { 0 });
                 let vol = [
-                    0u32, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000, 0x4000_0000, 0x7f7f_ffff,
+                    0u32,
+                    0x3f00_0000,
+                    0x3f80_0000,
+                    0xbf80_0000,
+                    0x4000_0000,
+                    0x7f7f_ffff,
                 ][((seed / 2) % 6) as usize];
                 set_ans(c, I_LEVEL_TO_VOLUME, 0, vol);
                 set_ans(c, I_SET_CHANNEL, r.next_u32() as u64, r.edge_f32());
@@ -1679,7 +1837,12 @@ mod tests {
                 let extra = seed % 2 == 0;
                 put32(c, SELF + 0x62b4, if extra { 1 } else { 0 });
                 let vol = [
-                    0u32, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000, 0x4000_0000, 0x7f7f_ffff,
+                    0u32,
+                    0x3f00_0000,
+                    0x3f80_0000,
+                    0xbf80_0000,
+                    0x4000_0000,
+                    0x7f7f_ffff,
                 ][((seed / 2) % 6) as usize];
                 set_ans(c, I_LEVEL_TO_VOLUME, 0, vol);
                 set_ans(c, I_SET_CHANNEL, r.next_u32() as u64, r.edge_f32());
@@ -1759,9 +1922,8 @@ mod tests {
                 let vol = if seed % 4 == 0 {
                     r.edge_f32()
                 } else {
-                    [
-                        0u32, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000, 0x7f7f_ffff,
-                    ][((seed / 4) % 5) as usize]
+                    [0u32, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000, 0x7f7f_ffff]
+                        [((seed / 4) % 5) as usize]
                 };
                 put32(c, GVANS, vol);
                 set_args(c, &[SELF]);
@@ -1783,9 +1945,8 @@ mod tests {
                 let vol = if seed % 4 == 0 {
                     r.edge_f32()
                 } else {
-                    [
-                        0u32, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000, 0x7f7f_ffff,
-                    ][((seed / 4) % 5) as usize]
+                    [0u32, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000, 0x7f7f_ffff]
+                        [((seed / 4) % 5) as usize]
                 };
                 put32(c, GVANS, vol);
                 set_args(c, &[SELF]);
@@ -1807,9 +1968,8 @@ mod tests {
                 let vol = if seed % 4 == 0 {
                     r.edge_f32()
                 } else {
-                    [
-                        0u32, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000, 0x7f7f_ffff,
-                    ][((seed / 4) % 5) as usize]
+                    [0u32, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000, 0x7f7f_ffff]
+                        [((seed / 4) % 5) as usize]
                 };
                 put32(c, GVANS, vol);
                 set_args(c, &[SELF]);
@@ -1866,9 +2026,8 @@ mod tests {
             &|c, seed| {
                 let mut r = base(c, seed, 0x0028_7a10);
                 fill(c, &mut r, SELF, 0x1c00);
-                let step = [
-                    0x3c88_8889, 0x3f80_0000, 0x3e80_0000, 0xbf00_0000,
-                ][((seed / 4) % 4) as usize];
+                let step =
+                    [0x3c88_8889, 0x3f80_0000, 0x3e80_0000, 0xbf00_0000][((seed / 4) % 4) as usize];
                 gpw(c, -0x4620, step);
                 let coeff_offsets = [
                     0x43c, 0x440, 0x444, 0x448, 0x44c, 0x450, 0x454, 0x458, 0x45c, 0x460,
@@ -1885,8 +2044,8 @@ mod tests {
                     if (seed / 4) % 2 == 0 {
                         put32(c, SELF + 0x63d0, val);
                     } else {
-                        let cur = [0x3e80_0000, 0xbf00_0000, 0x4040_0000]
-                            [((seed / 4) % 3) as usize];
+                        let cur =
+                            [0x3e80_0000, 0xbf00_0000, 0x4040_0000][((seed / 4) % 3) as usize];
                         put32(c, SELF + 0x63d0, cur);
                     }
                     (val, time)
@@ -1895,12 +2054,16 @@ mod tests {
                         r.edge_f32()
                     } else {
                         [
-                            0u32, 0x3f00_0000, 0x3f80_0000, 0xbf80_0000, 0x4000_0000,
+                            0u32,
+                            0x3f00_0000,
+                            0x3f80_0000,
+                            0xbf80_0000,
+                            0x4000_0000,
                             0x42c8_0000,
                         ][((seed / 5) % 6) as usize]
                     };
-                    let time = [0u32, 0x8000_0000, 0x0000_0001, 0x8000_0001]
-                        [((seed / 3) % 4) as usize];
+                    let time =
+                        [0u32, 0x8000_0000, 0x0000_0001, 0x8000_0001][((seed / 3) % 4) as usize];
                     (val, time)
                 };
                 let mask = if fade {
@@ -1964,4 +2127,3 @@ mod tests {
         );
     }
 }
-

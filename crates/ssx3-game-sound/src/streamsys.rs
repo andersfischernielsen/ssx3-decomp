@@ -281,11 +281,8 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
     gcall(c, BOLTS_LOAD_GLOBAL_DB, [interface])?;
     gcall(c, BE_BOLT_INT_RESTORE_ALL_EQUIP_FLAGS, [interface])?;
     let engine = rd32(c, gp.wrapping_sub(GP_ENGINE_BASE));
-    gcall(
-        c,
-        FE_LOCALE_LOAD_FE_TABLES,
-        [rd32(c, engine.wrapping_add(ENGINE_F8C))],
-    )?;
+    let fec = rd32(c, engine.wrapping_add(ENGINE_F8C));
+    gcall(c, FE_LOCALE_LOAD_FE_TABLES, [fec])?;
 
     c.f[12] = 0x4248_0000;
     let progress = rd32(c, gp.wrapping_add(GP_PROGRESS));
@@ -859,8 +856,10 @@ pub fn sound_request_set_bank_sample(c: &mut Cpu, request: u32, bank: u32, sampl
 
 fn a_femodule_load(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let (module, gp) = (arg(c, 0), c.g[GP][0] as u32);
-    finish_u32(c, ra, femodule_load(c, module, gp));
+    let module = arg(c, 0);
+    let gp = c.g[GP][0] as u32;
+    let r = femodule_load(c, module, gp);
+    finish_u32(c, ra, r);
 }
 
 fn a_stream_buffer_dtor(c: &mut Cpu) {
@@ -880,9 +879,11 @@ fn a_stream_buffer_set_base_volume(c: &mut Cpu) {
     ret(c);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_get_state(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    finish_u32(c, ra, stream_buffer_get_state(c, arg(c, 0)));
+    let r = stream_buffer_get_state(c, arg(c, 0));
+    finish_u32(c, ra, r);
 }
 
 fn a_stream_array_create_stream(c: &mut Cpu) {
@@ -995,6 +996,7 @@ fn a_stream_array_update_all(c: &mut Cpu) {
     finish(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_get_request_status(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_buffer_get_request_status(c, arg(c, 0), arg(c, 1), arg64(c, 2));
@@ -1007,23 +1009,26 @@ fn a_stream_array_get_state(c: &mut Cpu) {
     finish_u32(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_get_time_remaining(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    finish_f(c, ra, stream_buffer_get_time_remaining(c, arg(c, 0)));
+    let r = stream_buffer_get_time_remaining(c, arg(c, 0));
+    finish_f(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_is_playing(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    finish_u32(c, ra, stream_buffer_is_playing(c, arg(c, 0)));
+    let r = stream_buffer_is_playing(c, arg(c, 0));
+    finish_u32(c, ra, r);
 }
 
 fn a_stream_array_get_time_remaining(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    finish_f(
-        c,
-        ra,
-        stream_array_get_time_remaining(c, arg(c, 0), arg64(c, 1)),
-    );
+    let index = arg(c, 0);
+    let index64 = arg64(c, 1);
+    let r = stream_array_get_time_remaining(c, index, index64);
+    finish_f(c, ra, r);
 }
 
 fn a_stream_array_is_playing(c: &mut Cpu) {
@@ -1063,11 +1068,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x002a_9f30,
         a_stream_buffer_set_base_volume,
         "StreamBuffer_SetBaseVolume",
-    ),
-    (
-        0x002a_a428,
-        a_stream_buffer_get_state,
-        "StreamBuffer_GetState",
     ),
     (
         0x002a_a7f0,
@@ -1150,24 +1150,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "StreamArray_UpdateAll",
     ),
     (
-        0x002a_a068,
-        a_stream_buffer_get_request_status,
-        "StreamBuffer_GetRequestStatus",
-    ),
-    (
         0x002a_ae08,
         a_stream_array_get_state,
         "StreamArray_GetState",
-    ),
-    (
-        0x002a_a108,
-        a_stream_buffer_get_time_remaining,
-        "StreamBuffer_GetTimeRemaining",
-    ),
-    (
-        0x002a_a1b8,
-        a_stream_buffer_is_playing,
-        "StreamBuffer_IsPlaying",
     ),
     (
         0x002a_ae78,

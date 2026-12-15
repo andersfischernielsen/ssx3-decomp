@@ -401,7 +401,7 @@ fn handle_other_music_event(c: &mut Cpu, s3: u32, id: u64, flag: u64) -> R<u32> 
     if rel < 5 {
         // Events 21..25: update the music tier.
         if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
-            wr(c, s3.wrapping_add(AUDIO_6258), 0);
+            // The old body returns the disabled answer without touching +0x6258.
             return Ok(0);
         }
         gcall(c, SELECT_RANDOM_SONG, [s3])?;
@@ -778,7 +778,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{Rng, DATA, GAME_GP};
-    use ssx3_ee_rt::cpu::reg::*;
+
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
 
@@ -862,6 +862,7 @@ mod tests {
     const ID_SLOT18: u32 = 41;
     const ID_SLOT20: u32 = 42;
     const ID_DESTROY: u32 = 43;
+    const ID_CREATE: u32 = 44;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);

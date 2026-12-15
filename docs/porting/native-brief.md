@@ -497,3 +497,6 @@ kernel services the function no longer uses, and anything uncertain.
   together, then run a fresh `fe-tests` on the final installed/pruned state before the fresh repair round.
 - **Grouped imports are a manual cleanup case.** `cleanup_warnings.py` handles singular `unused import:` lines; a
   grouped `unused imports: \`A\`, \`B\`, and \`C\`` warning needs the line deleted by hand before a dry run can plan.
+
+- **Held entries in a new area crate keep their tests and adapters.** Remove only their `TYPED` rows before `prune_native.py`; the old bodies stay and the typed boundary tests still run. The lib build then warns that their private adapters/helpers are dead (`allow(dead_code)`/`#[cfg(test)]` them), while the lib-test build still needs them. `cleanup_warnings.py` must not be run on a lib-only log for a new area crate: it deletes those test-used adapters and the next test build fails.
+- **An outer attribute on a `macro_rules!` adapter invocation becomes macro input.** List `#[allow(dead_code)]` inside the macro's expansion (or rename the adapter) instead of placing it before `foo_adapter!(...)`; otherwise rustc reports `no rules expected '#'`.

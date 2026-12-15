@@ -145,7 +145,7 @@ const UI_PAINTER: u32 = 0x8;
 /// Constants the `LoadFrontEndAudio` body passes to `IniParser_GetString` / `SND_BANK_MAN_LOAD_BANK`.
 const LFE_SECTION_GLOBAL: u32 = 0x004a_3570;
 const LFE_SECTION_FE: u32 = 0x004a_3578;
-const LFE_KEY_BASE: u32 = 0x480_0000 + 0x28c0;
+const LFE_KEY_BASE: u32 = 0x0048_28c0;
 const LFE_KEY_MAIN: u32 = 0x004a_3580;
 const LFE_SPRINTF_A1: u32 = 0x004a_3588;
 const LFE_SPRINTF_A2: u32 = 0x004a_3590;
@@ -155,9 +155,11 @@ const LFE_CHANNEL_GAIN_IDX: u32 = 0xc;
 const LFE_FRAME: u32 = 0xa20;
 const LFE_SAVE_S3: u32 = 0x9e0;
 const LFE_SAVE_RA: u32 = 0x9b0;
+#[allow(dead_code)]
 const LFE_ENTRY: u32 = 0x0028_5fb0;
 const LFE_BODY1: u32 = 0x0028_6028;
 const LFE_BODY2: u32 = 0x0028_6088;
+#[allow(dead_code)]
 const LFE_END: u32 = 0x0028_61cc;
 
 const LPLAY_SECTION_SONG: u32 = 0x004a_3608;
@@ -166,9 +168,11 @@ const LPLAY_SAVE_RA: u32 = 0x850;
 const LPLAY_SAVE_S4: u32 = 0x860;
 const LPLAY_SAVE_S2: u32 = 0x880;
 const LPLAY_SAVE_S0: u32 = 0x8a0;
+#[allow(dead_code)]
 const LPLAY_ENTRY: u32 = 0x0028_9520;
 const LPLAY_BODY1: u32 = 0x0028_9588;
 const LPLAY_SEARCH: u32 = 0x0028_95e8;
+#[allow(dead_code)]
 const LPLAY_END: u32 = 0x0028_9650;
 const LPLAY_STRING_SIZE: u32 = 0x100;
 const LPLAY_NAME_STRIDE: u32 = 20;
@@ -652,6 +656,7 @@ pub fn ssx_audio_system_load_front_end_audio(c: &mut Cpu, this: u32, ra: u64) ->
     lfe_close(c, local, r)
 }
 
+#[allow(dead_code)]
 fn ssx_audio_system_load_front_end_audio_resume(
     c: &mut Cpu,
     pc: u32,
@@ -662,6 +667,7 @@ fn ssx_audio_system_load_front_end_audio_resume(
     lfe_close(c, local, r)
 }
 
+#[allow(dead_code)]
 fn a_ssx_audio_system_load_front_end_audio(c: &mut Cpu) {
     if c.pc == LFE_ENTRY {
         let ra = c.g[RA][0];
@@ -823,6 +829,7 @@ pub fn ssx_audio_system_load_playlist(c: &mut Cpu, this: u32, name: u32, ra: u64
     lplay_close(c, local, r)
 }
 
+#[allow(dead_code)]
 fn ssx_audio_system_load_playlist_resume(
     c: &mut Cpu,
     pc: u32,
@@ -835,6 +842,7 @@ fn ssx_audio_system_load_playlist_resume(
     lplay_close(c, local, r)
 }
 
+#[allow(dead_code)]
 fn a_ssx_audio_system_load_playlist(c: &mut Cpu) {
     if c.pc == LPLAY_ENTRY {
         let ra = c.g[RA][0];
@@ -873,11 +881,6 @@ fn a_ssx_audio_system_rider_init_stub(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
-        0x0028_5fb0,
-        a_ssx_audio_system_load_front_end_audio,
-        "SSXAudioSystem_LoadFrontEndAudio",
-    ),
-    (
         0x0028_67e8,
         a_ssx_audio_system_enter_game,
         "SSXAudioSystem_EnterGame",
@@ -891,11 +894,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0028_8d18,
         a_ssx_audio_system_setup_channel_gains,
         "SSXAudioSystem_SetupChannelGains",
-    ),
-    (
-        0x0028_9520,
-        a_ssx_audio_system_load_playlist,
-        "SSXAudioSystem_LoadPlaylist",
     ),
     (
         0x0028_9af0,

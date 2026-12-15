@@ -409,11 +409,10 @@ pub fn ssx_audio_system_load_loading_screen_bank(c: &mut Cpu, sys: u32) -> R<()>
 /// as its volume control, plays the pushed sound and stores its handle at `+0x62a8`.
 pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()> {
     let bank = rd32(c, sys.wrapping_add(AUDIO_BANK_VBASE));
-    let st = bank.wrapping_add(BM_MONITOR);
     let new_inst = rd32(c, bank.wrapping_add(BM_INST)).wrapping_add(1);
     wr32(c, bank.wrapping_add(BM_INST), new_inst);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let current = rd32(c, st.wrapping_add(BM_CURRENT));
+    let current = rd32(c, bank.wrapping_add(BM_CURRENT));
     let dst = current.wrapping_add(inst.wrapping_mul(SNDPLAYOPTS_SIZE));
     let src = bank.wrapping_add(BM_DEFAULT);
     let w0 = Addr(src).read_u64_unaligned(c);
@@ -430,66 +429,66 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
         0,
     );
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let pos_static = rd32(c, st.wrapping_add(BM_POS_STATIC));
+    let pos_static = rd32(c, bank.wrapping_add(BM_POS_STATIC));
     wr32(c, pos_static.wrapping_add(inst.wrapping_mul(4)), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let base_vol = rd32(c, st.wrapping_add(BM_BASE_VOL));
-    let current = rd32(c, st.wrapping_add(BM_CURRENT));
+    let base_vol = rd32(c, bank.wrapping_add(BM_BASE_VOL));
+    let current = rd32(c, bank.wrapping_add(BM_CURRENT));
     let vol = c.lb(current
         .wrapping_add(inst.wrapping_mul(SNDPLAYOPTS_SIZE))
         .wrapping_add(SNDPLAYOPTS_VOL)) as u32;
     wr32(c, base_vol.wrapping_add(inst.wrapping_mul(4)), vol);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let vol_control = rd32(c, st.wrapping_add(BM_VOL_CONTROL));
+    let vol_control = rd32(c, bank.wrapping_add(BM_VOL_CONTROL));
     wr32(c, vol_control.wrapping_add(inst.wrapping_mul(4)), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let callback = st
+    let callback = bank
         .wrapping_add(BM_CALLBACK)
         .wrapping_add(inst.wrapping_mul(8));
     gcall(c, LIBC_MEMSET, [callback, 0, 8])?;
 
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let ptr = rd32(c, st.wrapping_add(BM_PTR));
+    let ptr = rd32(c, bank.wrapping_add(BM_PTR));
     wr32(c, ptr.wrapping_add(inst.wrapping_mul(4)), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let viewport = rd32(c, st.wrapping_add(BM_VIEWPORT));
+    let viewport = rd32(c, bank.wrapping_add(BM_VIEWPORT));
     wr32(c, viewport.wrapping_add(inst.wrapping_mul(4)), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let vanish = rd32(c, st.wrapping_add(BM_VANISH));
+    let vanish = rd32(c, bank.wrapping_add(BM_VANISH));
     wr32(c, vanish.wrapping_add(inst.wrapping_mul(4)), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let radius = rd32(c, st.wrapping_add(BM_RADIUS));
+    let radius = rd32(c, bank.wrapping_add(BM_RADIUS));
     wr32(c, radius.wrapping_add(inst.wrapping_mul(4)), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let delay = rd32(c, st.wrapping_add(BM_DELAY));
+    let delay = rd32(c, bank.wrapping_add(BM_DELAY));
     let delay_entry = delay.wrapping_add(inst.wrapping_mul(0x10));
     wr32(c, delay_entry.wrapping_add(4), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let delay = rd32(c, st.wrapping_add(BM_DELAY));
+    let delay = rd32(c, bank.wrapping_add(BM_DELAY));
     let delay_entry = delay.wrapping_add(inst.wrapping_mul(0x10));
     wr32(c, delay_entry, 100);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let delay = rd32(c, st.wrapping_add(BM_DELAY));
+    let delay = rd32(c, bank.wrapping_add(BM_DELAY));
     let delay_entry = delay.wrapping_add(inst.wrapping_mul(0x10));
     wr32(c, delay_entry.wrapping_add(8), 90);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let delay = rd32(c, st.wrapping_add(BM_DELAY));
+    let delay = rd32(c, bank.wrapping_add(BM_DELAY));
     let delay_entry = delay.wrapping_add(inst.wrapping_mul(0x10));
     wr32(c, delay_entry.wrapping_add(0xc), 50);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let external = rd32(c, st.wrapping_add(BM_EXTERNAL_VOL));
+    let external = rd32(c, bank.wrapping_add(BM_EXTERNAL_VOL));
     wr32(c, external.wrapping_add(inst.wrapping_mul(4)), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let pan = rd32(c, st.wrapping_add(BM_TWO_PLAYER_PAN));
+    let pan = rd32(c, bank.wrapping_add(BM_TWO_PLAYER_PAN));
     wr32(c, pan.wrapping_add(inst.wrapping_mul(4)), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let side = rd32(c, st.wrapping_add(BM_TWO_PLAYER_SIDE));
+    let side = rd32(c, bank.wrapping_add(BM_TWO_PLAYER_SIDE));
     wr32(c, side.wrapping_add(inst.wrapping_mul(4)), 0);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let map_to_max = rd32(c, st.wrapping_add(BM_MAP_TO_MAX_VOL));
+    let map_to_max = rd32(c, bank.wrapping_add(BM_MAP_TO_MAX_VOL));
     wr32(c, map_to_max.wrapping_add(inst.wrapping_mul(4)), MAX_VOLUME);
     let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let close_on_end = rd32(c, st.wrapping_add(BM_CLOSE_ON_END));
+    let close_on_end = rd32(c, bank.wrapping_add(BM_CLOSE_ON_END));
     wr32(c, close_on_end.wrapping_add(inst.wrapping_mul(4)), 1);
 
     // `audio->mBank[mInst] = 13`, `audio->mPatch[mInst] = 0`.
@@ -513,9 +512,8 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
     // The stream system's virtual base pointer reaches the bank manager.
     let stream = rd32(c, sys.wrapping_add(AUDIO_MUSIC_SYS));
     let stream_bank = rd32(c, stream);
-    let stream_st = stream_bank.wrapping_add(BM_MONITOR);
     let inst = rd32(c, stream_bank.wrapping_add(BM_INST));
-    let stream_base_vol = rd32(c, stream_st.wrapping_add(BM_BASE_VOL));
+    let stream_base_vol = rd32(c, stream_bank.wrapping_add(BM_BASE_VOL));
     wr32(
         c,
         stream_base_vol.wrapping_add(inst.wrapping_mul(4)),
@@ -526,17 +524,17 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
     // recomputes the destination index and the base-volume slot after the store above, so a
     // base-volume pointer aliasing the instance word changes the index seen here.
     let current_index = rd32(c, stream_bank.wrapping_add(BM_INST));
-    let base_index = rd32(c, stream_st.wrapping_add(BM_INST - BM_MONITOR));
-    let base_vol = rd32(c, stream_st.wrapping_add(BM_BASE_VOL));
-    let current_ptr = rd32(c, stream_st.wrapping_add(BM_CURRENT));
+    let base_index = rd32(c, stream_bank.wrapping_add(BM_INST));
+    let base_vol = rd32(c, stream_bank.wrapping_add(BM_BASE_VOL));
+    let current_ptr = rd32(c, stream_bank.wrapping_add(BM_CURRENT));
     let base_value = c.lw(base_vol.wrapping_add(base_index.wrapping_mul(4))) as i64;
     let clamped = if base_value < 127 {
-        let check_index = rd32(c, stream_st.wrapping_add(BM_INST - BM_MONITOR));
+        let check_index = rd32(c, stream_bank.wrapping_add(BM_INST));
         let check_value = c.lw(base_vol.wrapping_add(check_index.wrapping_mul(4))) as i64;
         if check_value < 0 {
             0u32
         } else {
-            let byte_index = rd32(c, stream_st.wrapping_add(BM_INST - BM_MONITOR));
+            let byte_index = rd32(c, stream_bank.wrapping_add(BM_INST));
             c.lbu(base_vol.wrapping_add(byte_index.wrapping_mul(4))) as u32
         }
     } else {
@@ -1190,7 +1188,8 @@ mod tests {
         }
         let n = c.bus.read32(RAND_COUNTER);
         c.bus.write32(RAND_COUNTER, n.wrapping_add(1));
-        ret_v(c, c.bus.read32(RAND_SEQ + 4 * (n % 8)));
+        let v = c.bus.read32(RAND_SEQ + 4 * (n % 8));
+        ret_v(c, v);
     }
 
     fn fake_next_active(c: &mut Cpu) {
@@ -2185,7 +2184,7 @@ mod tests {
                     1 => 0x8000_0000,
                     2 => 1.0f32.to_bits(),
                     3 => r.edge_f32(),
-                    _ => r.f32(4.0).clamp(-1.0, 2.0).to_bits(),
+                    _ => f32::from_bits(r.f32(4.0)).clamp(-1.0, 2.0).to_bits(),
                 };
                 put32(c, A_VOLUME_BITS, vol);
                 match case {

@@ -512,25 +512,9 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::wscript::wscriptman::callee::AV_PLAYER_INIT;
 
-    pub const BELIBRARY_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::f_0014dc80,
-    };
 
-    pub const BELIBRARY_GET_INTERFACE: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::f_0014dd58,
-    };
 
-    pub const BE_NEW_RACE_INT_GET_TRACK_INFO: Callee = Callee {
-        addr: 0x0014_4bc0,
-        f: ee::s01::f_00144bc0,
-    };
 
-    pub const SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP5: Callee = Callee {
-        addr: 0x002a_3fd8,
-        f: ee::s08::f_002a3fd8,
-    };
 
     pub const CROWD_AUDIO_FREE_SAMPLE_LIST: Callee = Callee {
         addr: 0x002a_4cf8,
@@ -622,8 +606,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0015dc18,
     };
 
-    /// `call_indirect` targets the generator left as table calls.
-    pub const SND_BANK_MONITOR_MEM_SIZE: u32 = 0x003b_7b00;
 
     /// `PS2_SONY_CODEC_INTERNAL_FeedBitstream` (only used by
     /// `PS2_SONY_CODEC_INTERNAL_NodataCallback`).

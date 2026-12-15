@@ -87,10 +87,6 @@ pub(crate) mod callee {
         f: ee::s08::MusicPlayer_GetSelectedSongSedValue,
     };
 
-    pub const BANK_MONITOR_RESET_INSTANCE: Callee = Callee {
-        addr: 0x002a_d398,
-        f: ee::s08::BankMonitor_ResetInstance,
-    };
 
     pub const C_TRANSITION_MAN_START: Callee = Callee {
         addr: 0x002e_4370,
@@ -192,20 +188,12 @@ pub(crate) mod callee {
         f: ee::s03::NetFEState_dtor,
     };
 
-    pub const SND_BANK_UNLOAD_MEMORY_2: Callee = Callee {
-        addr: 0x0028_b7e0,
-        f: ee::s07::SndBank_UnloadMemory,
-    };
 
     pub const SEND_PACKET: Callee = Callee {
         addr: 0x0026_4be8,
         f: ee::s07::cSetupMan_SendPacket,
     };
 
-    pub const BANK_MONITOR_RESET: Callee = Callee {
-        addr: 0x002a_bb38,
-        f: ee::s08::BankMonitorInstance_Reset,
-    };
 
     pub const RIDER_SAY_20B9: Callee = Callee {
         addr: 0x002a_1400,
@@ -227,30 +215,14 @@ pub(crate) mod callee {
         f: ee::s07::SSXAudioSystem_GetRaceMan,
     };
 
-    pub const LEVEL_TO_VOLUME: Callee = Callee {
-        addr: 0x0028_73d8,
-        f: ee::s07::SSXAudioSystem_LevelToVolume,
-    };
 
-    pub const SET_CHANNEL_VOLUME: Callee = Callee {
-        addr: 0x0028_7700,
-        f: ee::s07::SSXAudioSystem_SetChannelVolume,
-    };
 
-    pub const AUDIO_SYSTEM_CTOR: Callee = Callee {
-        addr: 0x0028_4c68,
-        f: ee::s07::SSXAudioSystem_ctor,
-    };
 
     pub const SETUP_MAN_SET_LOCAL_CHARACTER: Callee = Callee {
         addr: 0x0026_4cf0,
         f: ee::s07::f_00264cf0,
     };
 
-    pub const PATH_PLAT_FIND_BANK_SLOT: Callee = Callee {
-        addr: 0x002a_e230,
-        f: ee::s08::f_002ae230,
-    };
 
     pub const MENU_SYS_ITEM_DRAW_ROW_4: Callee = Callee {
         addr: 0x002c_a988,
@@ -354,7 +326,6 @@ pub(crate) mod callee {
 /// own direct-call set, so no readable alias is needed here).
 pub(crate) mod addr {
 
-    pub(crate) use crate::game::bx::bxstringctor::addr::MEM_MAN_ALLOC;
 
     /// `strcmp`.
     pub const STRCMP: u32 = 0x0041_65a8;
@@ -373,7 +344,6 @@ pub(crate) mod addr {
 
     pub const WORLD_PAINTER_2D: u32 = 0x002d_1be0;
 
-    pub const BANK_MONITOR_ADD: u32 = 0x002a_dbf0;
 }
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator

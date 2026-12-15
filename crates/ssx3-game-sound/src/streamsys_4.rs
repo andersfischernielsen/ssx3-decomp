@@ -210,11 +210,7 @@ pub fn stream_array_queue_from_big(
 /// `float StreamArray_GetRequestLength(StreamArray* self, int idx)` (0x2aaec0): the request
 /// length of the stream in slot `idx`, or 0.0 for a negative (full 64-bit) index or an empty
 /// slot. The result is in `f0`.
-pub fn stream_array_get_request_length(
-    c: &mut Cpu,
-    array: u32,
-    index: u64,
-) -> R<FpuF32> {
+pub fn stream_array_get_request_length(c: &mut Cpu, array: u32, index: u64) -> R<FpuF32> {
     if (index as i64) < 0 {
         return Ok(FpuF32::ZERO);
     }
@@ -229,12 +225,7 @@ pub fn stream_array_get_request_length(
 
 /// `bool StreamArray_HasBuffered(StreamArray* self, int idx, int min)` (0x2aaf08): whether the
 /// stream in slot `idx` has at least `min` buffered; false for an empty slot.
-pub fn stream_array_has_buffered(
-    c: &mut Cpu,
-    array: u32,
-    index: u32,
-    min: u32,
-) -> R<u64> {
+pub fn stream_array_has_buffered(c: &mut Cpu, array: u32, index: u32, min: u32) -> R<u64> {
     let slot = stream_slot(c, array, index);
     let stream = rd32(c, slot);
     if stream == 0 {
@@ -316,12 +307,7 @@ pub fn stream_array_clear_prebuffer_handle(
 
 /// `void StreamArray_SetStreamVolume(StreamArray* a, int idx, int vol)` (0x2ab0f0): the stream
 /// in slot `idx` gets `vol` as its base volume; an empty slot does nothing.
-pub fn stream_array_set_stream_volume(
-    c: &mut Cpu,
-    array: u32,
-    index: u32,
-    volume: u32,
-) -> R<()> {
+pub fn stream_array_set_stream_volume(c: &mut Cpu, array: u32, index: u32, volume: u32) -> R<()> {
     let slot = stream_slot(c, array, index);
     let stream = rd32(c, slot);
     if stream != 0 {
@@ -332,12 +318,7 @@ pub fn stream_array_set_stream_volume(
 
 /// `int StreamArray_SetStreamParam(StreamArray* a, int idx, int param)` (0x2ab1c8): the
 /// stream's parameter setter runs and its full 64-bit answer is returned; -1 for an empty slot.
-pub fn stream_array_set_stream_param(
-    c: &mut Cpu,
-    array: u32,
-    index: u32,
-    param: u32,
-) -> R<u64> {
+pub fn stream_array_set_stream_param(c: &mut Cpu, array: u32, index: u32, param: u32) -> R<u64> {
     let slot = stream_slot(c, array, index);
     let stream = rd32(c, slot);
     if stream == 0 {
@@ -349,12 +330,7 @@ pub fn stream_array_set_stream_param(
 
 /// `void SoundRequest_SetBankSample_2(SoundRequest* r, int bank, int sample)` (0x2abd38): the
 /// sample goes to `+0x10` and the bank to `+0xc`.
-pub fn sound_request_set_bank_sample_2(
-    c: &mut Cpu,
-    request: u32,
-    bank: u32,
-    sample: u32,
-) {
+pub fn sound_request_set_bank_sample_2(c: &mut Cpu, request: u32, bank: u32, sample: u32) {
     c.sw(request.wrapping_add(SRQ_SAMPLE), sample as u64);
     c.sw(request.wrapping_add(SRQ_BANK), bank as u64);
 }
@@ -388,7 +364,11 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     with_stack(c, 0xb0, |c, local| {
         let root = rd32(c, this.wrapping_add(SA_PARENT));
         let sub = rd32(c, root.wrapping_add(ROOT_SOUND_MANAGER_REF));
-        wr32(c, sub.wrapping_add(SOUND_MANAGER_REF_VTABLE), VT_STREAM_ARRAY);
+        wr32(
+            c,
+            sub.wrapping_add(SOUND_MANAGER_REF_VTABLE),
+            VT_STREAM_ARRAY,
+        );
         let root = rd32(c, this.wrapping_add(SA_PARENT));
         wr32(c, root.wrapping_add(ROOT_VTABLE_B), VT_STREAM_ARRAY_ROOT);
         let root = rd32(c, this.wrapping_add(SA_PARENT));
@@ -404,10 +384,7 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             let root = rd32(c, this.wrapping_add(SA_PARENT));
             let sub = rd32(c, root.wrapping_add(ROOT_SOUND_MANAGER_REF));
             let delta = this.wrapping_sub(sub.wrapping_sub(0xc));
-            c.sh(
-                local.wrapping_add(8),
-                lhu_a.wrapping_add(delta) as u64,
-            );
+            c.sh(local.wrapping_add(8), lhu_a.wrapping_add(delta) as u64);
             wr32(
                 c,
                 root.wrapping_add(ROOT_VTABLE_A),
@@ -416,10 +393,7 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             let root = rd32(c, this.wrapping_add(SA_PARENT));
             let lhu_b = c.lhu(VT_STREAM_ARRAY_PARENT.wrapping_add(8)) as u32;
             let delta = this.wrapping_sub(root.wrapping_sub(0x14));
-            c.sh(
-                local.wrapping_add(0x28),
-                lhu_b.wrapping_add(delta) as u64,
-            );
+            c.sh(local.wrapping_add(0x28), lhu_b.wrapping_add(delta) as u64);
         }
         if sword(c, this.wrapping_add(SA_COUNT)) > 0 {
             let mut i: u32 = 0;
@@ -466,7 +440,11 @@ pub fn ssx_audio_system_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         let x = rd32(c, this.wrapping_add(AUDIO_STREAM_ARRAY));
         let root = rd32(c, x);
         let sub = rd32(c, root.wrapping_add(ROOT_SOUND_MANAGER_REF));
-        wr32(c, sub.wrapping_add(SOUND_MANAGER_REF_VTABLE), VT_AUDIO_STREAM);
+        wr32(
+            c,
+            sub.wrapping_add(SOUND_MANAGER_REF_VTABLE),
+            VT_AUDIO_STREAM,
+        );
         let x = rd32(c, this.wrapping_add(AUDIO_STREAM_ARRAY));
         let root = rd32(c, x);
         wr32(c, root.wrapping_add(ROOT_VTABLE_B), VT_AUDIO_MUSIC);
@@ -486,12 +464,13 @@ pub fn ssx_audio_system_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             let root = rd32(c, x);
             let sub = rd32(c, root.wrapping_add(ROOT_SOUND_MANAGER_REF));
             let delta = this.wrapping_sub(sub.wrapping_sub(0x5728));
-            c.sh(
-                local.wrapping_add(8),
-                lhu_stream.wrapping_add(delta) as u64,
-            );
+            c.sh(local.wrapping_add(8), lhu_stream.wrapping_add(delta) as u64);
             let root = rd32(c, x);
-            wr32(c, root.wrapping_add(ROOT_VTABLE_B), local.wrapping_add(0x20));
+            wr32(
+                c,
+                root.wrapping_add(ROOT_VTABLE_B),
+                local.wrapping_add(0x20),
+            );
             let x = rd32(c, this.wrapping_add(AUDIO_STREAM_ARRAY));
             let root = rd32(c, x);
             let delta_base = this.wrapping_sub(root.wrapping_sub(0x5730));
@@ -505,7 +484,11 @@ pub fn ssx_audio_system_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                 local.wrapping_add(0x48),
                 lhu_m2.wrapping_add(delta_base) as u64,
             );
-            wr32(c, root.wrapping_add(ROOT_VTABLE_A), local.wrapping_add(0x60));
+            wr32(
+                c,
+                root.wrapping_add(ROOT_VTABLE_A),
+                local.wrapping_add(0x60),
+            );
             let lhu_crowd = c.lhu(VT_AUDIO_CROWD.wrapping_add(8)) as u32;
             c.sh(
                 local.wrapping_add(0x68),
@@ -513,7 +496,11 @@ pub fn ssx_audio_system_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             );
         }
         gcall(c, SPEECH_SYSTEM_DTOR, [this.wrapping_add(AUDIO_SPEECH), 0])?;
-        gcall(c, MUSIC_PLAYER_DTOR, [this.wrapping_add(AUDIO_STREAM_ARRAY), 0])?;
+        gcall(
+            c,
+            MUSIC_PLAYER_DTOR,
+            [this.wrapping_add(AUDIO_STREAM_ARRAY), 0],
+        )?;
         gcall(c, CROWD_AUDIO_DTOR, [this, 0])?;
         if flags & 2 != 0 {
             let x = rd32(c, this.wrapping_add(AUDIO_STREAM_ARRAY));
@@ -610,12 +597,14 @@ u64_adapter!(
     1
 );
 
+#[allow(dead_code)]
 fn a_stream_array_is_request_done(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_array_is_request_done(c, arg(c, 1));
     done_u64(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_array_is_request_playing(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_array_is_request_playing(c, arg(c, 1));
@@ -655,7 +644,11 @@ fn a_sound_request_set_bank_sample_2(c: &mut Cpu) {
     c.pc = c.g[RA][0] as u32;
 }
 
-void_adapter!(a_bank_monitor_instance_pause, bank_monitor_instance_pause, 0);
+void_adapter!(
+    a_bank_monitor_instance_pause,
+    bank_monitor_instance_pause,
+    0
+);
 
 fn a_stream_array_dtor(c: &mut Cpu) {
     let ra = c.g[RA][0];
@@ -671,8 +664,16 @@ fn a_ssx_audio_system_base_dtor(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (0x002a_ac98, a_stream_array_pause_all, "StreamArray_PauseAll"),
-    (0x002a_ad08, a_stream_array_resume_all, "StreamArray_ResumeAll"),
+    (
+        0x002a_ac98,
+        a_stream_array_pause_all,
+        "StreamArray_PauseAll",
+    ),
+    (
+        0x002a_ad08,
+        a_stream_array_resume_all,
+        "StreamArray_ResumeAll",
+    ),
     (
         0x002a_adc0,
         a_stream_array_queue_from_big,
@@ -692,16 +693,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x002a_af40,
         a_stream_array_is_request_pending,
         "StreamArray_IsRequestPending",
-    ),
-    (
-        0x002a_af78,
-        a_stream_array_is_request_done,
-        "StreamArray_IsRequestDone",
-    ),
-    (
-        0x002a_afd0,
-        a_stream_array_is_request_playing,
-        "StreamArray_IsRequestPlaying",
     ),
     (
         0x002a_b060,
@@ -962,32 +953,136 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             use std::ptr::addr_of_mut;
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A9DF0), fake_002a9df0, prev_cell(fake_002a9df0));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A9F30), fake_002a9f30, prev_cell(fake_002a9f30));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA150), fake_002aa150, prev_cell(fake_002aa150));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA188), fake_002aa188, prev_cell(fake_002aa188));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA1E8), fake_002aa1e8, prev_cell(fake_002aa1e8));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA240), fake_002aa240, prev_cell(fake_002aa240));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA260), fake_002aa260_float, prev_cell(fake_002aa260_float));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA2B0), fake_002aa2b0, prev_cell(fake_002aa2b0));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA2E8), fake_002aa2e8, prev_cell(fake_002aa2e8));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA398), fake_002aa398, prev_cell(fake_002aa398));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA448), fake_002aa448, prev_cell(fake_002aa448));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA648), fake_002aa648, prev_cell(fake_002aa648));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A6B50), fake_002a6b50, prev_cell(fake_002a6b50));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ABB80), fake_002abb80, prev_cell(fake_002abb80));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ABE78), fake_002abe78, prev_cell(fake_002abe78));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ABF60), fake_002abf60, prev_cell(fake_002abf60));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADEE8), fake_002adee8, prev_cell(fake_002adee8));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B0AE8), fake_002b0ae8, prev_cell(fake_002b0ae8));
-            hook(addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B3398), fake_002b3398, prev_cell(fake_002b3398));
-            hook(addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028BB10), fake_0028bb10, prev_cell(fake_0028bb10));
-            hook(addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50), fake_00317e50, prev_cell(fake_00317e50));
-            hook(addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98), fake_00317e98, prev_cell(fake_00317e98));
-            hook(addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58A0), fake_003b58a0, prev_cell(fake_003b58a0));
-            hook(addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58D8), fake_003b58d8, prev_cell(fake_003b58d8));
-            hook(addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B7C40), fake_003b7c40_status, prev_cell(fake_003b7c40_status));
-            hook(addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B9D00), fake_003b9d00, prev_cell(fake_003b9d00));
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A9DF0),
+                fake_002a9df0,
+                prev_cell(fake_002a9df0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A9F30),
+                fake_002a9f30,
+                prev_cell(fake_002a9f30),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA150),
+                fake_002aa150,
+                prev_cell(fake_002aa150),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA188),
+                fake_002aa188,
+                prev_cell(fake_002aa188),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA1E8),
+                fake_002aa1e8,
+                prev_cell(fake_002aa1e8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA240),
+                fake_002aa240,
+                prev_cell(fake_002aa240),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA260),
+                fake_002aa260_float,
+                prev_cell(fake_002aa260_float),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA2B0),
+                fake_002aa2b0,
+                prev_cell(fake_002aa2b0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA2E8),
+                fake_002aa2e8,
+                prev_cell(fake_002aa2e8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA398),
+                fake_002aa398,
+                prev_cell(fake_002aa398),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA448),
+                fake_002aa448,
+                prev_cell(fake_002aa448),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA648),
+                fake_002aa648,
+                prev_cell(fake_002aa648),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A6B50),
+                fake_002a6b50,
+                prev_cell(fake_002a6b50),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ABB80),
+                fake_002abb80,
+                prev_cell(fake_002abb80),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ABE78),
+                fake_002abe78,
+                prev_cell(fake_002abe78),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ABF60),
+                fake_002abf60,
+                prev_cell(fake_002abf60),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADEE8),
+                fake_002adee8,
+                prev_cell(fake_002adee8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B0AE8),
+                fake_002b0ae8,
+                prev_cell(fake_002b0ae8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B3398),
+                fake_002b3398,
+                prev_cell(fake_002b3398),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028BB10),
+                fake_0028bb10,
+                prev_cell(fake_0028bb10),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                fake_00317e50,
+                prev_cell(fake_00317e50),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_00317e98,
+                prev_cell(fake_00317e98),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58A0),
+                fake_003b58a0,
+                prev_cell(fake_003b58a0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58D8),
+                fake_003b58d8,
+                prev_cell(fake_003b58d8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B7C40),
+                fake_003b7c40_status,
+                prev_cell(fake_003b7c40_status),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B9D00),
+                fake_003b9d00,
+                prev_cell(fake_003b9d00),
+            );
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1117,10 +1212,7 @@ mod tests {
             &|c, r, seed| {
                 setup_array(c, r, seed);
                 let index = seed % 4;
-                set_args(
-                    c,
-                    &[ARRAY, index, r.next_u32(), r.next_u32(), r.next_u32()],
-                );
+                set_args(c, &[ARRAY, index, r.next_u32(), r.next_u32(), r.next_u32()]);
             },
         );
     }
@@ -1402,7 +1494,8 @@ mod tests {
                     }
                     1 => {
                         c.bus.write32(POLL_FREE_W, 0);
-                        c.bus.write32(MONITOR.wrapping_add(BMI_FADING), r.next_u32() | 1);
+                        c.bus
+                            .write32(MONITOR.wrapping_add(BMI_FADING), r.next_u32() | 1);
                     }
                     2 => {
                         c.bus.write32(POLL_FREE_W, 0);
@@ -1440,7 +1533,8 @@ mod tests {
                 fill(c, r, TABLE, 0x40);
                 fill(c, r, STREAMS, 0x100);
                 c.bus.write32(SA_SELF, ROOT);
-                c.bus.write32(ROOT.wrapping_add(ROOT_SOUND_MANAGER_REF), SUB);
+                c.bus
+                    .write32(ROOT.wrapping_add(ROOT_SOUND_MANAGER_REF), SUB);
                 let count = [0u32, 1, 2, 3, 4, 0xffff_ffff][(seed % 6) as usize];
                 c.bus.write32(SA_SELF.wrapping_add(SA_COUNT), count);
                 let table = if seed % 9 == 0 { 0 } else { TABLE };
@@ -1485,9 +1579,11 @@ mod tests {
                 fill(c, r, AUDIO_SA, 0x20);
                 fill(c, r, ROOT, 0x300);
                 fill(c, r, SUB, 0x40);
-                c.bus.write32(AUDIO.wrapping_add(AUDIO_STREAM_ARRAY), AUDIO_SA);
+                c.bus
+                    .write32(AUDIO.wrapping_add(AUDIO_STREAM_ARRAY), AUDIO_SA);
                 c.bus.write32(AUDIO_SA, ROOT);
-                c.bus.write32(ROOT.wrapping_add(ROOT_SOUND_MANAGER_REF), SUB);
+                c.bus
+                    .write32(ROOT.wrapping_add(ROOT_SOUND_MANAGER_REF), SUB);
                 let flags: u64 = match seed % 8 {
                     0 => 0,
                     1 => 1,

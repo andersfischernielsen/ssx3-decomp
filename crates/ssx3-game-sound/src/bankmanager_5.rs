@@ -373,11 +373,7 @@ pub fn snd_bank_man_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 /// `cSSXAudio::PlayLoopBeat`): wrap the beat into the song's phrase, push a play-option level
 /// on the bank manager (bit-exact volume scale/clamp), apply the song's delay settings, play
 /// the pushed sound, and advance the beat with its reset count.
-pub fn ssx_audio_system_play_song_segment_callback(
-    c: &mut Cpu,
-    this: u32,
-    cue: u32,
-) -> R<u32> {
+pub fn ssx_audio_system_play_song_segment_callback(c: &mut Cpu, this: u32, cue: u32) -> R<u32> {
     let mdata3 = rd(c, cue.wrapping_add(CUE_DATA3));
     let phrase_start = rd(c, cue.wrapping_add(CUE_DATA1));
     let song = rd(c, cue.wrapping_add(CUE_MPTR));
@@ -421,7 +417,12 @@ pub fn ssx_audio_system_play_song_segment_callback(
 
     // Push the play options on the bank monitor.
     let i = rd(c, man.wrapping_add(BM_INST));
-    wr32(c, mon.wrapping_add(MON_POSITION).wrapping_add(i.wrapping_shl(2)), 0);
+    wr32(
+        c,
+        mon.wrapping_add(MON_POSITION)
+            .wrapping_add(i.wrapping_shl(2)),
+        0,
+    );
     let i = rd(c, man.wrapping_add(BM_INST));
     let p = rd(c, mon.wrapping_add(MON_POS_STATIC));
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
@@ -1050,6 +1051,7 @@ mod tests {
 
     /// The actual `.rodata` vtable slots and `.lit4` constants the functions read.
     const ACTUAL_MUSIC_VTABLE: u32 = 0x0048_3688;
+    const ACTUAL_RIDER_VTABLE: u32 = 0x0045_9c18;
     const SOUND_SYS_VTABLE_WORDS: [u64; 4] = [
         0x0000_0000_0000_f530,
         0x0028_bb10_0000_f530,
@@ -1068,8 +1070,16 @@ mod tests {
     const LIT4_001_F32: u32 = 0x0049_eb18;
     const JUMP_TABLE: u32 = 0x0048_2a10;
     const JUMP_WORDS: [u32; 10] = [
-        0x0028_ce98, 0x0028_cea0, 0x0028_cea8, 0x0028_ceb0, 0x0028_ceb8, 0x0028_cec0, 0x0028_cec8,
-        0x0028_ced0, 0x0028_ced8, 0x0028_cee0,
+        0x0028_ce98,
+        0x0028_cea0,
+        0x0028_cea8,
+        0x0028_ceb0,
+        0x0028_ceb8,
+        0x0028_cec0,
+        0x0028_cec8,
+        0x0028_ced0,
+        0x0028_ced8,
+        0x0028_cee0,
     ];
 
     fn answer(c: &mut Cpu, v: u32) {
@@ -1100,25 +1110,25 @@ mod tests {
                 }
             )*
 
-            fn arm($c: &mut Cpu) {
+            fn arm(c: &mut Cpu) {
                 $(hook(std::ptr::addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name));)*
-                $c.bus.write32(GATE, MAGIC);
+                c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gated_fakes! {
-        fake_snd_bank_link s07 OVERRIDE_0028B6C8 f_0028b6c8__generated |c| { answer(c, 0) };
-        fake_snd_bank_unlink s07 OVERRIDE_0028B730 f_0028b730__generated |c| { answer(c, 0) };
-        fake_snd_bank_dtor s07 OVERRIDE_0028B278 f_0028b278__generated |c| { answer(c, 0) };
-        fake_ea_mem_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| { answer(c, 0) };
-        fake_bank_monitor_dtor s08 OVERRIDE_002ACE40 f_002ace40__generated |c| { answer(c, 0) };
-        fake_snd_load_queue_dtor s07 OVERRIDE_0028A148 f_0028a148__generated |c| { answer(c, 0) };
-        fake_sound_manager_ref_dtor s08 OVERRIDE_002ADEE8 f_002adee8__generated |c| { answer(c, 0) };
-        fake_operator_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| { answer(c, 0) };
-        fake_memset s15 OVERRIDE_00416210 f_00416210__generated |c| { answer(c, 0) };
-        fake_apply_delay s08 OVERRIDE_002B2850 f_002b2850__generated |c| { answer(c, 0) };
-        fake_play_pushed s07 OVERRIDE_002906B8 f_002906b8__generated |c| { answer(c, 0) };
+        fake_snd_bank_link s07 OVERRIDE_0028B6C8 f_0028b6c8__generated |c| answer(c, 0);
+        fake_snd_bank_unlink s07 OVERRIDE_0028B730 f_0028b730__generated |c| answer(c, 0);
+        fake_snd_bank_dtor s07 OVERRIDE_0028B278 f_0028b278__generated |c| answer(c, 0);
+        fake_ea_mem_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| answer(c, 0);
+        fake_bank_monitor_dtor s08 OVERRIDE_002ACE40 f_002ace40__generated |c| answer(c, 0);
+        fake_snd_load_queue_dtor s07 OVERRIDE_0028A148 f_0028a148__generated |c| answer(c, 0);
+        fake_sound_manager_ref_dtor s08 OVERRIDE_002ADEE8 f_002adee8__generated |c| answer(c, 0);
+        fake_operator_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| answer(c, 0);
+        fake_memset s15 OVERRIDE_00416210 f_00416210__generated |c| answer(c, 0);
+        fake_apply_delay s08 OVERRIDE_002B2850 f_002b2850__generated |c| answer(c, 0);
+        fake_play_pushed s07 OVERRIDE_002906B8 f_002906b8__generated |c| answer(c, 0);
         fake_is_replay_playing s07 OVERRIDE_00288AE0 f_00288ae0__generated |c| {
             answer_cfg(c, CFG_REPLAY)
         };
@@ -1130,10 +1140,10 @@ mod tests {
             c.bus.write64(JOURNAL + 0x68, c.g[T0][0]);
             answer(c, 0)
         };
-        fake_set_song_tag s08 OVERRIDE_002B49C0 f_002b49c0__generated |c| { answer(c, 0) };
-        fake_virtual_set_music_state s07 OVERRIDE_0028F3C8 f_0028f3c8__generated |c| { answer(c, 0) };
-        fake_set_hold_events s08 OVERRIDE_002B4A08 f_002b4a08__generated |c| { answer(c, 0) };
-        fake_set_volume s08 OVERRIDE_002B3C28 f_002b3c28__generated |c| { answer(c, 0) };
+        fake_set_song_tag s08 OVERRIDE_002B49C0 f_002b49c0__generated |c| answer(c, 0);
+        fake_virtual_set_music_state s07 OVERRIDE_0028F3C8 f_0028f3c8__generated |c| answer(c, 0);
+        fake_set_hold_events s08 OVERRIDE_002B4A08 f_002b4a08__generated |c| answer(c, 0);
+        fake_set_volume s08 OVERRIDE_002B3C28 f_002b3c28__generated |c| answer(c, 0);
         fake_find_rider s07 OVERRIDE_00285D98 f_00285d98__generated |c| {
             answer_cfg(c, CFG_FIND)
         };
@@ -1143,8 +1153,8 @@ mod tests {
         fake_is_character_speaking s08 OVERRIDE_002A10C0 f_002a10c0__generated |c| {
             answer_cfg(c, CFG_SPEAKING)
         };
-        fake_fade_out s08 OVERRIDE_002B3D48 f_002b3d48__generated |c| { answer(c, 0) };
-        fake_select_random_song s07 OVERRIDE_0028D488 f_0028d488__generated |c| { answer(c, 0) };
+        fake_fade_out s08 OVERRIDE_002B3D48 f_002b3d48__generated |c| answer(c, 0);
+        fake_select_random_song s07 OVERRIDE_0028D488 f_0028d488__generated |c| answer(c, 0);
         fake_monitor_add_timer s08 OVERRIDE_002ADCA0 f_002adca0__generated |c| {
             let n = c.bus.read32(JOURNAL + 0x78);
             c.bus.write32(JOURNAL + 0x78, n.wrapping_add(1));
@@ -1168,7 +1178,7 @@ mod tests {
     // --- Setup helpers. -----------------------------------------------------------------------
 
     fn base(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
-        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
         c.bus.write64(RESULT, 0);
@@ -1221,8 +1231,7 @@ mod tests {
     /// Writes the actual rodata tables/constants the old bodies read from guest memory.
     fn seed_rodata(c: &mut Cpu) {
         for (i, w) in SOUND_SYS_VTABLE_WORDS.iter().enumerate() {
-            c.bus
-                .write64(SOUND_SYS_VTABLE + 8 * i as u32, *w);
+            c.bus.write64(SOUND_SYS_VTABLE + 8 * i as u32, *w);
         }
         c.bus.write64(ACTUAL_MUSIC_SLOT2, ACTUAL_MUSIC_SLOT2_WORD);
         c.bus.write64(ACTUAL_MUSIC_SLOT4, ACTUAL_MUSIC_SLOT4_WORD);
@@ -1410,10 +1419,7 @@ mod tests {
 
     // --- PlayLoopBeat. ------------------------------------------------------------------------
 
-    wrapped!(
-        old_play_loop,
-        ee::s07::f_0028c430__generated
-    );
+    wrapped!(old_play_loop, ee::s07::f_0028c430__generated);
     wrapped!(
         typed_play_loop,
         a_ssx_audio_system_play_song_segment_callback
@@ -1436,10 +1442,8 @@ mod tests {
             10 => (4, 1, 100, 1),
             _ => (7, 2, 250, 50),
         };
-        let phrase = [0u32, 100, 0x7fff_ffff, 0xffff_ffff, r.next_u32()]
-            [(seed as usize / 12) % 5];
-        let mdata3 = [0u32, 0x1234_5678, 0xffff_ffff, r.next_u32()]
-            [(seed as usize / 5) % 4];
+        let phrase = [0u32, 100, 0x7fff_ffff, 0xffff_ffff, r.next_u32()][(seed as usize / 12) % 5];
+        let mdata3 = [0u32, 0x1234_5678, 0xffff_ffff, r.next_u32()][(seed as usize / 5) % 4];
         let init_inst = [0xffff_ffffu32, 0, 1, 2][(seed as usize) % 4];
         let bank = [0u32, 1, 2, 0x7f, 0xffff_ffff][(seed as usize / 3) % 5];
 
@@ -1582,8 +1586,10 @@ mod tests {
         fill(c, r, TRIG_OBJ.wrapping_add(0x6298), 0x10 / 4);
         fill(c, r, TRIG_OBJ.wrapping_add(0x5554), 0x10 / 4);
         fill(c, r, RIDER.wrapping_add(0x6b0), 0x20 / 4);
-        c.bus.write32(TRIG_OBJ + AUDIO_MUSIC_VPTR, ACTUAL_MUSIC_VTABLE);
-        c.bus.write32(RIDER + RIDER_CONTROLLER_VPTR, ACTUAL_RIDER_VTABLE);
+        c.bus
+            .write32(TRIG_OBJ + AUDIO_MUSIC_VPTR, ACTUAL_MUSIC_VTABLE);
+        c.bus
+            .write32(RIDER + RIDER_CONTROLLER_VPTR, ACTUAL_RIDER_VTABLE);
     }
 
     fn fix_start_music(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1604,7 +1610,16 @@ mod tests {
             0 => (1, 0, 0, 0, 0, rider, 0, 0),
             1 => (0, 1, 0, 0, 0, rider, 0, 0),
             2 => (0, 0, 5, 0xffff_ffff, sx(5), rider, 0, 0),
-            3 => (0, 0, 5, 0xffff_ffff, 0x0000_0001_0000_0005, rider, sx(RIDER + 0x80), 0),
+            3 => (
+                0,
+                0,
+                5,
+                0xffff_ffff,
+                0x0000_0001_0000_0005,
+                rider,
+                sx(RIDER + 0x80),
+                0,
+            ),
             4 => (0, 0, 5, 0xffff_ffff, sx(7), rider, sx(RIDER + 0x80), 0),
             5 => (0, 0, 0, 0xffff_ffff, sx(9), rider, sx_rider, sx_rider),
             6 => (
@@ -1642,7 +1657,8 @@ mod tests {
             ),
         };
         c.bus.write32(TRIG_OBJ + MT_IN_BIG_CHALLENGE, big);
-        c.bus.write32(TRIG_OBJ + MT_BIG_CHALLENGE_STARTING, starting);
+        c.bus
+            .write32(TRIG_OBJ + MT_BIG_CHALLENGE_STARTING, starting);
         c.bus.write32(TRIG_OBJ + MT_CUE_ID, cue);
         c.bus.write32(TRIG_OBJ + MT_MUSIC_OWNER, owner);
         c.bus.write64(CFG_FIND, find);
@@ -1668,14 +1684,8 @@ mod tests {
         );
     }
 
-    wrapped!(
-        old_clear_music,
-        ee::s07::f_0028d7d8__generated
-    );
-    wrapped!(
-        typed_clear_music,
-        a_ssxaudio_clear_music_trigger
-    );
+    wrapped!(old_clear_music, ee::s07::f_0028d7d8__generated);
+    wrapped!(typed_clear_music, a_ssxaudio_clear_music_trigger);
 
     fn fix_clear_music(c: &mut Cpu, r: &mut Rng, seed: u32) {
         trig_fixture(c, r);
@@ -1716,14 +1726,8 @@ mod tests {
 
     // --- StartNextSong / NextSongTimerCallback / PostMusicRequest. ---------------------------
 
-    wrapped!(
-        old_start_next_song,
-        ee::s07::f_0028df18__generated
-    );
-    wrapped!(
-        typed_start_next_song,
-        a_ssxaudio_start_next_song
-    );
+    wrapped!(old_start_next_song, ee::s07::f_0028df18__generated);
+    wrapped!(typed_start_next_song, a_ssxaudio_start_next_song);
 
     fn fix_start_next_song(c: &mut Cpu, r: &mut Rng, seed: u32) {
         seed_rodata(c);
@@ -1734,7 +1738,8 @@ mod tests {
         fill(c, r, MAN, 0x300 / 4);
         c.bus.write32(START_SONG_OBJ + AUDIO_MUSIC_PART, STREAM);
         c.bus.write32(STREAM, MAN);
-        c.bus.write32(START_SONG_OBJ + AUDIO_MUSIC_VPTR, ACTUAL_MUSIC_VTABLE);
+        c.bus
+            .write32(START_SONG_OBJ + AUDIO_MUSIC_VPTR, ACTUAL_MUSIC_VTABLE);
         let case = seed % 8;
         let mut speaking = 0u64;
         let mut dj = 0u32;
@@ -1785,14 +1790,8 @@ mod tests {
         );
     }
 
-    wrapped!(
-        old_next_song_timer,
-        ee::s07::f_0028e068__generated
-    );
-    wrapped!(
-        typed_next_song_timer,
-        a_ssxaudio_next_song_timer_callback
-    );
+    wrapped!(old_next_song_timer, ee::s07::f_0028e068__generated);
+    wrapped!(typed_next_song_timer, a_ssxaudio_next_song_timer_callback);
 
     fn fix_next_song_timer(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, START_SONG_OBJ, 0x20 / 4);
@@ -1821,14 +1820,8 @@ mod tests {
         );
     }
 
-    wrapped!(
-        old_post_music_request,
-        ee::s07::f_0028e088__generated
-    );
-    wrapped!(
-        typed_post_music_request,
-        a_ssxaudio_song_end_callback
-    );
+    wrapped!(old_post_music_request, ee::s07::f_0028e088__generated);
+    wrapped!(typed_post_music_request, a_ssxaudio_song_end_callback);
 
     fn fix_post_music_request(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, TRIG_OBJ.wrapping_add(0x518), 0x10 / 4);

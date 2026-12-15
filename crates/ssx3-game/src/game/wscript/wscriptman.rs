@@ -40,15 +40,7 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const SET_FADE_GAIN: Callee = Callee {
-        addr: 0x0028_7a10,
-        f: ee::s07::SSXAudioSystem_SetFadeGain,
-    };
 
-    pub const SND_BANK_UNLOAD: Callee = Callee {
-        addr: 0x0028_b528,
-        f: ee::s07::SndBank_Unload,
-    };
 
     pub const BANK_MONITOR_ADD_TIMER: Callee = Callee {
         addr: 0x002a_dca0,
@@ -181,7 +173,6 @@ pub(crate) mod table {
 
     pub const GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
 
-    pub const SND_BANK_REMOVE: u32 = 0x003b_6300;
 
     pub const SCE_MC_FLUSH: u32 = 0x0040_ab80;
 

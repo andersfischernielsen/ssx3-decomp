@@ -118,10 +118,6 @@ pub(crate) mod callee {
         f: ee::s08::CrowdAudio_InstanceStopSound,
     };
 
-    pub const SONG_INSTANCE_GET_DUCK_TO_LOOPS: Callee = Callee {
-        addr: 0x002b_4868,
-        f: ee::s08::SongInstance_GetDuckToLoops,
-    };
 
     pub const WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO: Callee = Callee {
         addr: 0x002b_63d0,

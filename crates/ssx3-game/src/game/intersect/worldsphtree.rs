@@ -84,20 +84,8 @@ pub(crate) mod callee {
         f: ee::s11::f_003554b0,
     };
 
-    pub const SSX_AUDIO_SYSTEM_RESTART_PEAK_MUSIC: Callee = Callee {
-        addr: 0x0028_ef90,
-        f: ee::s07::f_0028ef90,
-    };
 
-    pub const SONG_INSTANCE_GET_BEAT_MS: Callee = Callee {
-        addr: 0x002b_2690,
-        f: ee::s08::f_002b2690,
-    };
 
-    pub const SONG_INSTANCE_GET_POSITION_MS: Callee = Callee {
-        addr: 0x002b_2600,
-        f: ee::s08::f_002b2600,
-    };
 
     pub const SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP2: Callee = Callee {
         addr: 0x002a_41c8,

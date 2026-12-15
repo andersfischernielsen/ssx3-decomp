@@ -604,10 +604,6 @@ pub(crate) mod callee {
         f: ee::s08::PS2SoundManager_ctor,
     };
 
-    pub const STREAM_BUFFER_SET_FILE: Callee = Callee {
-        addr: 0x002a_9e78,
-        f: ee::s08::StreamBuffer_SetFile,
-    };
 
     pub const SONG_GET_STREAM_STATUS: Callee = Callee {
         addr: 0x002b_2578,

@@ -283,6 +283,7 @@ fn copy_qwords(c: &mut Cpu, src: u32, dst: u32, count: u32) {
     }
 }
 
+#[allow(dead_code)]
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -842,6 +843,7 @@ pub fn ssx_audio_system_load_world_audio(c: &mut Cpu, self_: u64) -> R<()> {
     })
 }
 
+#[allow(dead_code)]
 fn a_ssx_audio_system_load_world_audio(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ssx_audio_system_load_world_audio(c, crate::abi::arg64(c, 0));
@@ -849,14 +851,8 @@ fn a_ssx_audio_system_load_world_audio(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (0x0028_4c68, a_ssx_audio_system_ctor, "SSXAudioSystem_ctor"),
-    (
-        0x0028_62a8,
-        a_ssx_audio_system_load_world_audio,
-        "SSXAudioSystem_LoadWorldAudio",
-    ),
-];
+pub const TYPED: &[(u32, GuestFn, &str)] =
+    &[(0x0028_4c68, a_ssx_audio_system_ctor, "SSXAudioSystem_ctor")];
 
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
@@ -1289,11 +1285,8 @@ mod tests {
             INIT_SOUND_LEVELS | ASYNC_INIT | BANK_SYNC_LOAD | LOAD_GRUNT_BANKS => {}
             FILE_PARSER_CTOR => {
                 let parser = c.g[A0][0] as u32;
-                wr32(
-                    c,
-                    parser.wrapping_add(PARSER_M_BASE_PTR),
-                    rd32(c, START_WORD),
-                );
+                let start = rd32(c, START_WORD);
+                wr32(c, parser.wrapping_add(PARSER_M_BASE_PTR), start);
             }
             FILE_PARSER_FIND_SECTION => {
                 v0 = u64::from(rd32(c, FIND_GLOBAL) & 1);
@@ -1308,7 +1301,8 @@ mod tests {
             }
             FILE_PARSER_ASSIGN_STRING => {
                 let out = c.g[A2][0] as u32;
-                wr32(c, out, rd32(c, START_WORD));
+                let start = rd32(c, START_WORD);
+                wr32(c, out, start);
             }
             FILE_PARSER_FIND_NEXT_SECTION => {
                 let i = next_for(c, NEXT_N) & 15;
@@ -1331,7 +1325,8 @@ mod tests {
             }
             STRCPY => {
                 let dst = c.g[A0][0] as u32;
-                wr32(c, dst, rd32(c, COPY_MARKER));
+                let marker = rd32(c, COPY_MARKER);
+                wr32(c, dst, marker);
                 v0 = sx(dst);
             }
             SPRINTF => {

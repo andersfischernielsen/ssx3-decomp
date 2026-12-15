@@ -377,7 +377,7 @@ pub fn snd_load_queue_update(c: &mut Cpu, this: u32) -> R<()> {
                     shared_load_done(c, this, buf, size)
                 }
             })
-        },
+        }
         MEM_MAIN => {
             let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
             let status = gcall(c, ASYNC_FILE_IS_DONE, [handle])?;
@@ -427,7 +427,7 @@ pub fn snd_load_queue_update(c: &mut Cpu, this: u32) -> R<()> {
                 }
                 finish_queue_update(c, this)
             })
-        },
+        }
         _ => Ok(()),
     }
 }
@@ -459,7 +459,7 @@ pub fn snd_load_queue_start_next(c: &mut Cpu, this: u32) -> R<()> {
             let handle = gcall(c, ASYNC_FILE_LOADAT, [filename, buffer, buffer_size])?;
             wr32(c, this.wrapping_add(ASYNC_HANDLE), handle);
             Ok(())
-        },
+        }
         MEM_MAIN => {
             let index = peek_queue(c, this.wrapping_add(ASYNC_FILENAME_INDEX));
             let filename = filename_ptr(this, index);
@@ -476,7 +476,7 @@ pub fn snd_load_queue_start_next(c: &mut Cpu, this: u32) -> R<()> {
             };
             wr32(c, this.wrapping_add(ASYNC_HANDLE), handle);
             Ok(())
-        },
+        }
         _ => Ok(()),
     }
 }
@@ -552,6 +552,7 @@ fn a_snd_bank_unload_linked(c: &mut Cpu) {
     done(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_snd_load_queue_update(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = snd_load_queue_update(c, arg(c, 0));
@@ -604,7 +605,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_snd_bank_unload_linked,
         "SndBank_UnloadLinked",
     ),
-    (0x0028_aaf8, a_snd_load_queue_update, "SndLoadQueue_Update"),
     (
         0x0028_a298,
         a_snd_load_queue_start_next,
@@ -675,9 +675,9 @@ mod tests {
                 }
             )*
 
-            fn arm($c: &mut Cpu) {
+            fn arm(c: &mut Cpu) {
                 $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
-                $c.bus.write32(GATE, MAGIC);
+                c.bus.write32(GATE, MAGIC);
             }
         };
     }
@@ -705,15 +705,15 @@ mod tests {
             let r = c.bus.read32(CFG_ADD_RESULT);
             answer(c, r)
         };
-        fake_bank_remove s13 OVERRIDE_003B6300 f_003b6300__generated |c| { answer(c, 0) };
+        fake_bank_remove s13 OVERRIDE_003B6300 f_003b6300__generated |c| answer(c, 0);
         fake_bank_header_size s13 OVERRIDE_003B6528 f_003b6528__generated |c| {
             let v = c.bus.read32(CFG_HSIZE);
             answer(c, v)
         };
-        fake_bank_header_copy s13 OVERRIDE_003B6548 f_003b6548__generated |c| { answer(c, 0) };
-        fake_mem_copy s14 OVERRIDE_003E6574 f_003e6574__generated |c| { answer(c, 0) };
-        fake_do_cancel s07 OVERRIDE_00289DF0 f_00289df0__generated |c| { answer(c, 0) };
-        fake_start_next s07 OVERRIDE_0028A298 f_0028a298__generated |c| { answer(c, 0) };
+        fake_bank_header_copy s13 OVERRIDE_003B6548 f_003b6548__generated |c| answer(c, 0);
+        fake_mem_copy s14 OVERRIDE_003E6574 f_003e6574__generated |c| answer(c, 0);
+        fake_do_cancel s07 OVERRIDE_00289DF0 f_00289df0__generated |c| answer(c, 0);
+        fake_start_next s07 OVERRIDE_0028A298 f_0028a298__generated |c| answer(c, 0);
         fake_begin_load s07 OVERRIDE_0028BEB8 f_0028beb8__generated |c| {
             let this = c.bus.read32(CFG_SELF);
             if c.bus.read32(CFG_EMPTY_HANDLE) != 0 {
@@ -735,7 +735,7 @@ mod tests {
             let v = c.bus.read32(CFG_SIZE);
             answer(c, v)
         };
-        fake_end_load s07 OVERRIDE_0028BF38 f_0028bf38__generated |c| { answer(c, 0) };
+        fake_end_load s07 OVERRIDE_0028BF38 f_0028bf38__generated |c| answer(c, 0);
         fake_load_at s14 OVERRIDE_003DF748 f_003df748__generated |c| {
             let v = c.bus.read32(CFG_LOADAT_HANDLE);
             answer(c, v)
@@ -744,10 +744,10 @@ mod tests {
             let v = c.bus.read32(CFG_LOAD_HANDLE);
             answer(c, v)
         };
-        fake_bank_unload s07 OVERRIDE_0028B528 f_0028b528__generated |c| { answer(c, 0) };
-        fake_bank_unlink s07 OVERRIDE_0028B730 f_0028b730__generated |c| { answer(c, 0) };
-        fake_bank_free s07 OVERRIDE_0028B650 f_0028b650__generated |c| { answer(c, 0) };
-        fake_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| { answer(c, 0) };
+        fake_bank_unload s07 OVERRIDE_0028B528 f_0028b528__generated |c| answer(c, 0);
+        fake_bank_unlink s07 OVERRIDE_0028B730 f_0028b730__generated |c| answer(c, 0);
+        fake_bank_free s07 OVERRIDE_0028B650 f_0028b650__generated |c| answer(c, 0);
+        fake_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| answer(c, 0);
     }
 
     // --- Wrappers. ----------------------------------------------------------------------------
@@ -762,27 +762,15 @@ mod tests {
         };
     }
 
-    wrapped!(
-        old_get_instance,
-        ssx3_ee::s07::f_0028b180__generated
-    );
+    wrapped!(old_get_instance, ssx3_ee::s07::f_0028b180__generated);
     wrapped!(typed_get_instance, a_ssx_audio_system_get_instance);
-    wrapped!(
-        old_is_in_game,
-        ssx3_ee::s07::f_0028b1b0__generated
-    );
+    wrapped!(old_is_in_game, ssx3_ee::s07::f_0028b1b0__generated);
     wrapped!(typed_is_in_game, a_ssx_audio_system_is_in_game);
     wrapped!(old_get_app, ssx3_ee::s07::f_0028b1c0__generated);
     wrapped!(typed_get_app, a_ssx_audio_system_get_app);
-    wrapped!(
-        old_get_be_library,
-        ssx3_ee::s07::f_0028b1e8__generated
-    );
+    wrapped!(old_get_be_library, ssx3_ee::s07::f_0028b1e8__generated);
     wrapped!(typed_get_be_library, a_ssx_audio_system_get_be_library);
-    wrapped!(
-        old_get_view_count,
-        ssx3_ee::s07::f_0028b1f8__generated
-    );
+    wrapped!(old_get_view_count, ssx3_ee::s07::f_0028b1f8__generated);
     wrapped!(typed_get_view_count, a_ssx_audio_system_get_view_count);
     wrapped!(old_get_view, ssx3_ee::s07::f_0028b210__generated);
     wrapped!(typed_get_view, a_ssx_audio_system_get_view);
@@ -792,11 +780,7 @@ mod tests {
     wrapped!(typed_bank_ctor, a_snd_bank_ctor);
 
     /// Boundary run for leaves with no calls (the fake-call minimum does not apply).
-    fn run_leaf(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_leaf(old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -821,19 +805,14 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(
-            old,
-            typed,
-            seeds,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
-                c.pc = entry;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                arm(c);
-                c.bus.write64(RESULT, 0);
-                fix(c, &mut r, seed);
-            },
-        );
+        fakes::boundary(old, typed, seeds, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+            c.pc = entry;
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            arm(c);
+            c.bus.write64(RESULT, 0);
+            fix(c, &mut r, seed);
+        });
     }
 
     // --- Leaf tests. --------------------------------------------------------------------------
@@ -859,8 +838,7 @@ mod tests {
                 1 => DATA + 0x20000,
                 _ => DATA + 0x20000 + (r.next_u32() & 0xf0),
             };
-            c.bus
-                .write32(GAME_GP.wrapping_sub(0x848), world);
+            c.bus.write32(GAME_GP.wrapping_sub(0x848), world);
             let v = match seed % 6 {
                 0 => 0,
                 1 => 1,
@@ -880,8 +858,7 @@ mod tests {
                 1 => DATA + 0x20000,
                 _ => r.next_u32(),
             };
-            c.bus
-                .write32(GAME_GP.wrapping_sub(0x848), v);
+            c.bus.write32(GAME_GP.wrapping_sub(0x848), v);
         });
     }
 
@@ -893,8 +870,7 @@ mod tests {
                 1 => DATA + 0x21000,
                 _ => DATA + 0x21000 + (r.next_u32() & 0x70),
             };
-            c.bus
-                .write32(GAME_GP.wrapping_sub(0x848), world);
+            c.bus.write32(GAME_GP.wrapping_sub(0x848), world);
             let v = match seed % 5 {
                 0 => 0,
                 1 => 0x8000_0000,
@@ -910,8 +886,7 @@ mod tests {
             let world = DATA + 0x21000;
             let audio = DATA + 0x22000;
             let app = DATA + 0x23000;
-            c.bus
-                .write32(GAME_GP.wrapping_sub(0x848), world);
+            c.bus.write32(GAME_GP.wrapping_sub(0x848), world);
             c.bus.write32(world.wrapping_add(WORLD_AUDIO), audio);
             c.bus.write32(audio.wrapping_add(APP_WORLD), app);
             let v = match seed % 5 {
@@ -1156,10 +1131,13 @@ mod tests {
         fill(c, r, SELF, 0x1d8 / 4);
         fill_arrays(c, r);
         set_vtable(c, r);
+        // StartNext only calls out when idle, so make busy the rare case; the
+        // earlier inversion left only 18 seeds making calls (42 in total,
+        // below boundary's seeds / 4 minimum).
         let busy = if seed % 19 == 0 {
-            0
-        } else {
             pick(r, &[1, 1, 2, 0xffff_ffff])
+        } else {
+            0
         };
         c.bus.write32(SELF + ASYNC_BUSY, busy);
         c.bus.write32(SELF + ASYNC_HANDLE, r.next_u32());
@@ -1169,14 +1147,7 @@ mod tests {
         // The user-handle queue: empty for some seeds, otherwise non-empty.
         if seed % 7 == 0 {
             let t = r.next_u32() % 6;
-            set_queue(
-                c,
-                SELF.wrapping_add(ASYNC_USER_HANDLE),
-                ARR_USER,
-                6,
-                t,
-                t,
-            );
+            set_queue(c, SELF.wrapping_add(ASYNC_USER_HANDLE), ARR_USER, 6, t, t);
         } else {
             let sz = pick(r, &[4, 6]);
             let tail = r.next_u32() % sz;
@@ -1190,7 +1161,9 @@ mod tests {
                 tail,
             );
         }
-        let ksel = seed % 7;
+        // Decoupled from the user-queue emptiness (seed % 7) so an empty kind
+        // queue is reached after slot 2, not only on the early user-empty return.
+        let ksel = (seed / 7) % 7;
         let (kind_empty, kind) = match ksel {
             0 => (true, 0),
             1 => (false, 0),

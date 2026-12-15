@@ -206,11 +206,7 @@ fn music_slot(c: &mut Cpu, vt: u32, player: u32, slot: u32, cue: u32) -> R<()> {
     let delta = lh_u32(c, vt.wrapping_add(slot));
     let target = rd32(c, vt.wrapping_add(slot + 4));
     let this = player.wrapping_add(delta);
-    call_full(
-        c,
-        target,
-        [sx(this), sx(cue), sx(player), 0, 0, 0, 0, 0],
-    )?;
+    call_full(c, target, [sx(this), sx(cue), sx(player), 0, 0, 0, 0, 0])?;
     Ok(())
 }
 
@@ -431,13 +427,7 @@ pub fn snd_bank_get_buffer(c: &mut Cpu, bank: u32, size: u32, flags: u32) -> R<u
 /// load queue and bank monitor ctors, fixes the vtables (including g++ 2.95's stack copy when
 /// not embedded), stores `count`, allocates and constructs the `count` 0x60-byte bank
 /// instances, publishes `this` at `gp+0x524`, and returns `this`.
-pub fn snd_bank_man_ctor(
-    c: &mut Cpu,
-    this_: u32,
-    embedded: u32,
-    count: u32,
-    heap: u32,
-) -> R<u32> {
+pub fn snd_bank_man_ctor(c: &mut Cpu, this_: u32, embedded: u32, count: u32, heap: u32) -> R<u32> {
     framed(c, 0x90, |c, base| -> R<u32> {
         if embedded != 0 {
             let sub = this_.wrapping_add(SOUND_SYS_OFFSET);
@@ -797,11 +787,11 @@ mod tests {
                 }
             )*
 
-            fn arm($c: &mut Cpu) {
+            fn arm(c: &mut Cpu) {
                 $(
                     hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));
                 )*
-                $c.bus.write32(GATE, MAGIC);
+                c.bus.write32(GATE, MAGIC);
             }
         };
     }
@@ -947,24 +937,29 @@ mod tests {
     // (allocation through MEM_alloc(name, size, flags), stores buffer +0x10 and size +0x14).
     #[test]
     fn snd_bank_get_buffer_boundary() {
-        fakes::boundary(old_get_buffer_wrap, typed_get_buffer_wrap, 48, &|c, seed| {
-            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28b8d8, 0);
-            arm(c);
-            c.pc = 0x0028_b8d8;
-            let bank = FIX + 0x1c000;
-            let has = seed % 2 == 1;
-            put32(c, bank + BANK_KIND, if has { r.next_u32() | 1 } else { 0 });
-            put32(c, bank + BANK_MEM, r.next_u32());
-            put32(c, bank + BANK_SIZE, r.next_u32());
-            let size = r.next_u32() | 1;
-            let flags = r.next_u32() | 1;
-            let alloc = FIX + 0x1d000;
-            script(c, ID_MEM_ALLOC, &[alloc]);
-            put64(c, RESULT, 0);
-            c.g[A0][0] = sx(bank);
-            c.g[A1][0] = sx(size);
-            c.g[A2][0] = sx(flags);
-        });
+        fakes::boundary(
+            old_get_buffer_wrap,
+            typed_get_buffer_wrap,
+            48,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28b8d8, 0);
+                arm(c);
+                c.pc = 0x0028_b8d8;
+                let bank = FIX + 0x1c000;
+                let has = seed % 2 == 1;
+                put32(c, bank + BANK_KIND, if has { r.next_u32() | 1 } else { 0 });
+                put32(c, bank + BANK_MEM, r.next_u32());
+                put32(c, bank + BANK_SIZE, r.next_u32());
+                let size = r.next_u32() | 1;
+                let flags = r.next_u32() | 1;
+                let alloc = FIX + 0x1d000;
+                script(c, ID_MEM_ALLOC, &[alloc]);
+                put64(c, RESULT, 0);
+                c.g[A0][0] = sx(bank);
+                c.g[A1][0] = sx(size);
+                c.g[A2][0] = sx(flags);
+            },
+        );
     }
 
     // --- SndBankMan_ctor / wrapper journaling the returned this pointer. --------------------
@@ -995,8 +990,12 @@ mod tests {
             let sub = FIX + 0x15000;
             put32(c, this_ + MAN_SOUND_SYS, sub);
             // The vtable bytes of the not-in-charge copy come from the (here zero) image.
-            for i in 0..0x20u32.step_by(8) {
-                put64(c, VTABLE_SOUND_SYS + i, r.next_u32() as u64 | ((r.next_u32() as u64) << 32));
+            for i in (0..0x20u32).step_by(8) {
+                put64(
+                    c,
+                    VTABLE_SOUND_SYS + i,
+                    r.next_u32() as u64 | ((r.next_u32() as u64) << 32),
+                );
             }
             let bank_buf = FIX + 0x18000;
             script(c, ID_OPERATOR_NEW, &[bank_buf]);

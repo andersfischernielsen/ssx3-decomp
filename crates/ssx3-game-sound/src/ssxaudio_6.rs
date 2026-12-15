@@ -111,16 +111,17 @@ const GP_PRESET_NO_MUSIC: i32 = -0x45ec;
 const GP_PRESET_EFFECTS_ONLY: i32 = -0x45e8;
 const GP_PRESET_MUSIC_ONLY: i32 = -0x45e4;
 
-/// The string constants the mix loader matches (`0x4a0000 + offset`).
+/// The string constants the mix loader matches (two `.rodata` clusters: `0x4a0000` and
+/// `0x480000`; the generated twin builds them from those bases, e.g. `0x480000 + 0x2930`).
 const KEY_MUSIC: u32 = 0x004a_35d8;
 const KEY_DJ: u32 = 0x004a_35e0;
 const KEY_PA: u32 = 0x004a_35e8;
-const KEY_CHARACTER: u32 = 0x004a_2930;
+const KEY_CHARACTER: u32 = 0x0048_2930;
 const KEY_BOARD: u32 = 0x004a_35b0;
-const KEY_COLLISION: u32 = 0x004a_2940;
+const KEY_COLLISION: u32 = 0x0048_2940;
 const KEY_AMBIENT: u32 = 0x004a_35f0;
-const KEY_ARCADE_SFX: u32 = 0x004a_2950;
-const KEY_ARCADE_SPEECH: u32 = 0x004a_2960;
+const KEY_ARCADE_SFX: u32 = 0x0048_2950;
+const KEY_ARCADE_SPEECH: u32 = 0x0048_2960;
 const KEY_TIME: u32 = 0x004a_35f8;
 
 /// `(key string, mAudioMixes field offset)`, in the old body's comparison order.
@@ -555,6 +556,7 @@ pub fn ssx_audio_system_set_music_event1(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
+#[allow(dead_code)]
 fn a_load_volume_config(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ssx_audio_system_load_volume_config(c, arg(c, 0));
@@ -567,6 +569,7 @@ fn a_set_debug_mode(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_read_playlist_names(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ssx_audio_system_read_playlist_names(c, arg(c, 0));
@@ -587,17 +590,7 @@ fn a_set_music_event1(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0028_7fc8,
-        a_load_volume_config,
-        "SSXAudioSystem_LoadVolumeConfig",
-    ),
     (0x0028_8f60, a_set_debug_mode, "SSXAudioSystem_SetDebugMode"),
-    (
-        0x0028_9470,
-        a_read_playlist_names,
-        "SSXAudioSystem_ReadPlaylistNames",
-    ),
     (0x0028_5210, a_dtor, "SSXAudioSystem_dtor"),
     (
         0x0028_61d0,

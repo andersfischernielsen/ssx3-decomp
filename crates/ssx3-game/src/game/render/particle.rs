@@ -850,10 +850,6 @@ pub(crate) mod callee {
         f: ee::s08::IniParser_SkipToEol,
     };
 
-    pub const SONG_INSTANCE_GET_MS_TO_NEXT_BEAT: Callee = Callee {
-        addr: 0x002b_2718,
-        f: ee::s08::SongInstance_GetMsToNextBeat,
-    };
 
     pub const CPS2_MEM_CARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,

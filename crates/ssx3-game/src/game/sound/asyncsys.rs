@@ -1,26 +1,23 @@
 //! `src/sound/asyncsys.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-use crate::abi::r32;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
-use crate::call::Flow;
-use crate::call::Frame;
-use crate::events::back_edge_unwinds;
-use crate::events::deliver_event_here;
-use crate::events::event_due;
-pub(crate) use crate::game::ai::control::handplantcontrol::gp_4 as gp_2;
 
-pub(crate) use crate::game::sound::bankmonitor::oc767_addiu;
-pub(crate) use crate::game::sound::bankmonitor::oc767_addu;
-pub(crate) use crate::game::sound::bankmonitor::oc767_lw;
-pub(crate) use crate::game::sound::bankmonitor::oc767_sll;
-pub(crate) use crate::game::sound::bankmonitor::oc767_sw;
-pub(crate) use crate::game::sound::bankmonitor::oc767_swr;
-pub(crate) use crate::game::sound::icepick::worldtriggermanager::gp_2 as gp_3;
-use crate::guest::Addr;
+
+
+
+
+
+
+
+
+
+
+
+
+
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -30,83 +27,33 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0028_b180,
-        ssx_audio_system_get_instance,
-        "SSXAudioSystem_GetInstance",
-    ),
-    (
-        0x0028_b1b0,
-        ssx_audio_system_is_in_game,
-        "SSXAudioSystem_IsInGame",
-    ),
-    (
-        0x0028_b1c0,
-        ssx_audio_system_get_app,
-        "SSXAudioSystem_GetApp",
-    ),
-    (
-        0x0028_b1e8,
-        ssx_audio_system_get_be_library,
-        "SSXAudioSystem_GetBELibrary",
-    ),
-    (
-        0x0028_b1f8,
-        ssx_audio_system_get_view_count,
-        "SSXAudioSystem_GetViewCount",
-    ),
-    (
-        0x0028_b210,
-        ssx_audio_system_get_view,
-        "SSXAudioSystem_GetView",
-    ),
-    (0x0028_b240, audio_get_frame_rate, "Audio_GetFrameRate"),
-    (0x0028_b248, snd_bank_ctor, "SndBank_ctor"),
-    (0x0028_b278, snd_bank_dtor, "SndBank_dtor"),
-    (0x0028_b2d0, snd_bank_unload_linked, "SndBank_UnloadLinked"),
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     (0x0028_aaf8, snd_load_queue_update, "SndLoadQueue_Update"),
-    (
-        0x0028_a298,
-        snd_load_queue_start_next,
-        "SndLoadQueue_StartNext",
-    ),
-    (
-        0x0028_a728,
-        snd_load_queue_cancel_bank,
-        "SndLoadQueue_CancelBank",
-    ),
+    
+    
     (0x0028_b320, snd_bank_load, "SndBank_Load"),
-    (
-        0x0028_a1e8,
-        snd_load_queue_alloc_async_buffer,
-        "SndLoadQueue_AllocAsyncBuffer",
-    ),
-    (0x0028_a558, snd_load_queue_push, "SndLoadQueue_Push"),
-    (
-        0x0028_b0f0,
-        snd_bank_man_notify_queue_heads,
-        "SndBankMan_NotifyQueueHeads",
-    ),
-    (0x0028_a230, snd_load_queue_flush, "SndLoadQueue_Flush"),
-    (
-        0x002b_9e70,
-        snd_load_queue_finish_current_ok,
-        "SndLoadQueue_FinishCurrentOk",
-    ),
-    (
-        0x002b_9e90,
-        snd_load_queue_finish_current_fail,
-        "SndLoadQueue_FinishCurrentFail",
-    ),
+    
+    
+    
+    
+    
+    
 ];
 
 /// The audio app / view objects: `world + 0x84` is the audio system, its
 /// `+0x84` the app, and the app's `+0x10` the view count.
 pub(crate) mod audio {
 
-    pub const APP: u32 = 0x84;
 
-    pub const LISTENER_COUNT: u32 = 0x10;
 }
 
 // ---------------------------------------------------------------------------
@@ -114,62 +61,18 @@ pub(crate) mod audio {
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::BUILTIN_DELETE;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::SND_BANK_FREE_MEMORY_2 as SND_BANK_FREE_MEMORY;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::SND_BANK_UNLINK;
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::SND_BANK_UNLOAD_2;
 
-    pub(crate) use crate::game::wscript::wscriptman::callee::SND_BANK_UNLOAD;
+
+
 }
 
-/// `bool SSXAudioSystem_IsInGame(void)` (0x0028b1b0): whether the game module
-/// pointer (global at `gp-0x848`) has a non-zero app/module word at +0x84.
-/// `v1` is left holding the game module pointer.
-pub fn ssx_audio_system_is_in_game(c: &mut Cpu) {
-    c.cycles += 4;
-    c.g[V1][0] = Addr((c.g[GP][0] as u32).wrapping_sub(0x848)).lw(c);
-    c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x84).lw(c);
-    c.g[V0][0] = (0u64 < c.g[V0][0]) as u64;
-    abi::ret(c);
-}
 
-/// `BELibrary* SSXAudioSystem_GetBELibrary(void)` (0x0028b1e8): the library
-/// pointer at game module +0x78. `v1` is left holding the game module pointer.
-pub fn ssx_audio_system_get_be_library(c: &mut Cpu) {
-    c.cycles += 3;
-    c.g[V1][0] = Addr((c.g[GP][0] as u32).wrapping_sub(0x848)).lw(c);
-    c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x78).lw(c);
-    abi::ret(c);
-}
 
 // ---------------------------------------------------------------------------
 // Sound bank (a doubly-linked list of banks).
 
-/// `SndBank_ctor(SndBank *self)` (0x28b248): initialise an empty bank (`-1`
-/// sentinels at +0x4 and +0xc, everything else zero).
-pub fn snd_bank_ctor(c: &mut Cpu) {
-    c.cycles += 12;
-    let this = Addr(abi::arg(c, 0));
-    c.g[V1][0] = u64::MAX;
-    c.g[V0][0] = c.g[A0][0];
-    this.off(0xc).sw(c, u64::MAX);
-    this.sw(c, 0);
-    this.off(0x4).sw(c, u64::MAX);
-    this.off(0x8).sw(c, 0);
-    this.off(0x10).sw(c, 0);
-    this.off(0x14).sw(c, 0);
-    this.off(0x18).sw(c, 0);
-    this.off(0x1c).sw(c, 0);
-    this.off(0x20).sb(c, 0);
-    abi::ret(c);
-}
 
-/// `SSXAudioSystem` globals: the app singleton (`gp - 0x848`, the same word as
-/// the world pointer) and the audio instance (`gp + 0x410`).
-pub(crate) const AUDIO_APP_GP: i32 = -0x848;
-
-pub(crate) const AUDIO_INSTANCE_GP: i32 = 0x410;
 
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
@@ -180,150 +83,20 @@ pub(crate) fn lw(c: &mut Cpu, addr: u32) -> u64 {
     c.lw(addr)
 }
 
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem singletons.
 
-/// `void* SSXAudioSystem_GetInstance()` (0x28b180): the audio system object
-/// stored in the game globals (`gp + 0x410`).
-pub fn ssx_audio_system_get_instance(c: &mut Cpu) {
-    c.cycles += 2;
-    let a = gp(c, AUDIO_INSTANCE_GP);
-    c.g[V0][0] = c.lw(a);
-    abi::ret(c);
-}
 
-/// `void* SSXAudioSystem_GetApp()` (0x28b1c0): the app object (`gp - 0x848`,
-/// the same global as the world pointer).
-pub fn ssx_audio_system_get_app(c: &mut Cpu) {
-    c.cycles += 2;
-    let a = gp(c, AUDIO_APP_GP);
-    c.g[V0][0] = c.lw(a);
-    abi::ret(c);
-}
 // D_004A1208
-pub(crate) const WORLD: i32 = -0x848;
+
 
 // ---------------------------------------------------------------------------
 // Audio system.
 
-/// `int SSXAudioSystem_GetViewCount()` (0x28b1f8): `world->audio->app->count`.
-pub fn ssx_audio_system_get_view_count(c: &mut Cpu) {
-    c.cycles += 5;
-    let world = Addr(gp_2(c, WORLD)).lw(c);
-    c.g[V0][0] = world;
-    let system = Addr(world as u32).off(audio::APP).lw(c);
-    c.g[V1][0] = system;
-    let app = Addr(system as u32).off(audio::APP).lw(c);
-    c.g[A0][0] = app;
-    let count = Addr(app as u32).off(audio::LISTENER_COUNT).lw(c);
-    c.g[V0][0] = count;
-    abi::ret(c);
-}
 
-/// `void *SSXAudioSystem_GetView(int i)` (0x0028b210): rider view `i` from the
-/// rider table (world → `+0x84` → `+0x84`, entries of 4 bytes at `+0x4`).
-pub fn ssx_audio_system_get_view(c: &mut Cpu) {
-    c.cycles += 7;
-    let world = Addr(gp_3(c, -0x848)).lw(c);
-    c.g[A1][0] = world;
-    c.g[A0][0] = sx((c.g[A0][0] as u32) << 2);
-    let cameras = Addr((world as u32).wrapping_add(0x84)).lw(c);
-    c.g[V0][0] = cameras;
-    let riders = Addr((cameras as u32).wrapping_add(0x84)).lw(c);
-    c.g[V1][0] = sx((riders as u32).wrapping_add(c.g[A0][0] as u32));
-    let ra = c.g[RA][0] as u32;
-    c.g[V0][0] = Addr((c.g[V1][0] as u32).wrapping_add(4)).lw(c);
-    c.pc = ra;
-}
 
-/// `void SndBank_UnloadLinked(SndBank* self)` (0x28b2d0): walk the list of
-/// banks linked from `+0x18` (terminated by `self`) and unload each.
-pub fn snd_bank_unload_linked(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        let list = c.g[A0][0];
-        c.g[S1][0] = list;
-        frame.save_ra(c, 0);
-        let mut p = Addr(list as u32).off(0x18).lw(c);
-        c.g[S0][0] = p;
-        let mut only_sentinel = false;
-        if p != 0 {
-            c.cycles += 2;
-            if p == list {
-                // the head is already the sentinel: nothing to unload
-                only_sentinel = true;
-            } else {
-                loop {
-                    c.cycles += 5;
-                    c.g[A0][0] = p;
-                    callee::SND_BANK_UNLOAD.call(c, 0x0028_b300)?;
-                    c.g[S0][0] = Addr(p as u32).off(0x18).lw(c);
-                    p = c.g[S0][0];
-                    if p == list {
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0028_b2f8);
-                    }
-                }
-            }
-        }
-        if !only_sentinel {
-            c.cycles += 1;
-        }
-        frame.restore(c, S0, 0x20);
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
-/// `void SndBank_dtor(self, flags)` (0x28b278): unload, unlink and free the
-/// bank's memory, then free the bank when asked.
-pub fn snd_bank_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        frame.save(c, S0, 0x20);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A1][0];
-        c.g[RA][0] = sx(0x0028_b294);
-        callee::SND_BANK_UNLOAD_2.call(c, 0x0028_b294)?;
-        c.g[RA][0] = sx(0x0028_b29c);
-        c.g[A0][0] = c.g[S1][0];
-        callee::SND_BANK_UNLINK.call(c, 0x0028_b29c)?;
-        c.g[RA][0] = sx(0x0028_b2a4);
-        c.g[A0][0] = c.g[S1][0];
-        callee::SND_BANK_FREE_MEMORY.call(c, 0x0028_b2a4)?;
-        c.g[S0][0] = c.g[S0][0] & 1;
-        let free = c.g[S0][0] == 0;
-        frame.restore(c, S0, 0x20);
-        if !free {
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x0028_b2b8);
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, callee::BUILTIN_DELETE, 0x0028_b2b8)?;
-        }
-        c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Sound.
@@ -331,13 +104,6 @@ pub fn snd_bank_dtor(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Leaves: constants and field setters.
 
-/// `int Audio_GetFrameRate(void)` (0x28b240): the audio system's fixed 60 Hz
-/// frame rate (`0x3c`).
-pub fn audio_get_frame_rate(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = 0x3c;
-    abi::ret(c);
-}
 
 /// `void SndLoadQueue::Update()` (0x28aaf8, `src/sound/asyncsys.cpp`): polls
 /// the sound load queue's current asynchronous file read.
@@ -1582,864 +1348,10 @@ pub fn snd_load_queue_update(c: &mut Cpu) {
     })
 }
 
-/// The tail element of a circular queue (`Array[Tail]`): the queue header is
-/// at the address in `q` (`Array` at +4, `Tail` at +0xc), the element lands in
-/// `dst`. The queue is known to be non-empty here (5 cycles).
-pub(crate) fn oc738_queue_peek(c: &mut Cpu, q: usize, dst: usize) {
-    c.cycles += 5;
-    let base = c.g[q][0] as u32;
-    c.g[V0][0] = Addr(base.wrapping_add(0xc)).lw(c);
-    c.g[V1][0] = Addr(base.wrapping_add(0x4)).lw(c);
-    c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-    c.g[dst][0] = Addr(c.g[V0][0] as u32).lw(c);
-}
 
-/// Loads the head queue's file into the main buffer: the file name index
-/// (`mFilenameIndex` queue at +0x19c, -1 when empty) picks a 64-byte name
-/// slot at +0xc; `ASYNCFILE_loadat(name, buffer (+0x1cc), size (+0x1d0))`
-/// and its handle goes to `self->mHandle` (+0). The state machine's kind 0
-/// and kind 2 only differ in the return address.
-pub(crate) fn oc738_load_at_buffer(c: &mut Cpu, ret: u32) -> Flow {
-    let this = c.g[S0][0] as u32;
-    c.cycles += 3;
-    c.g[V0][0] = Addr(this.wrapping_add(0x1a8)).lw(c);
-    let not_empty = c.g[V1][0] != c.g[V0][0];
-    c.g[A0][0] = sx(this.wrapping_add(0x19c));
-    if not_empty {
-        oc738_queue_peek(c, A0, V0);
-    } else {
-        c.cycles += 2;
-        c.g[V0][0] = u64::MAX;
-    }
-    c.cycles += 8;
-    c.g[A0][0] = sx((c.g[V0][0] as u32) << 6);
-    c.g[A1][0] = Addr(this.wrapping_add(0x1cc)).lw(c);
-    c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0xc));
-    c.g[A2][0] = Addr(this.wrapping_add(0x1d0)).lw(c);
-    c.g[A0][0] = sx(this.wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, 0x003d_f748, ret)?; // ASYNCFILE_loadat
-    c.sw(this, c.g[V0][0]);
-    Ok(())
-}
 
-/// Kind 1: the buffer is allocated through the object's virtual methods
-/// (vtable at +0x1d4: entry 3 allocates `(handle, -1, flags)`, entry 4 gives
-/// the size of `handle`); with a buffer the file is read into it
-/// (`ASYNCFILE_loadat`), else it is loaded by `ASYNCFILE_load(name, flags)`.
-pub(crate) fn oc738_load_allocated(c: &mut Cpu) -> Flow {
-    let this = c.g[S0][0] as u32;
-    // The file name (index queue +0x19c, -1 when empty).
-    c.cycles += 4;
-    c.g[V1][0] = Addr(this.wrapping_add(0x1a4)).lw(c);
-    c.g[V0][0] = Addr(this.wrapping_add(0x1a8)).lw(c);
-    let not_empty = c.g[V1][0] != c.g[V0][0];
-    c.g[A0][0] = sx(this.wrapping_add(0x19c));
-    if not_empty {
-        oc738_queue_peek(c, A0, V0);
-    } else {
-        c.cycles += 2;
-        c.g[V0][0] = u64::MAX;
-    }
-    // The allocation handle (user handle queue, s2) and the vtable entry 3.
-    c.cycles += 10;
-    c.g[V1][0] = Addr(this.wrapping_add(0x1d4)).lw(c);
-    c.g[V0][0] = sx((c.g[V0][0] as u32) << 6);
-    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0xc));
-    c.g[A1][0] = Addr(this.wrapping_add(0x194)).lw(c);
-    c.g[A0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x18)).lh(c);
-    c.g[A2][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1c));
-    c.g[V1][0] = Addr(this.wrapping_add(0x198)).lw(c);
-    c.g[S4][0] = sx(this.wrapping_add(c.g[V0][0] as u32));
-    let has_handle = c.g[A1][0] != c.g[V1][0];
-    c.g[A0][0] = sx(this.wrapping_add(c.g[A0][0] as u32));
-    if has_handle {
-        oc738_queue_peek(c, S2, A1);
-    } else {
-        c.cycles += 2;
-        c.g[A1][0] = u64::MAX;
-    }
-    // The flags (main memory flags queue +0x1bc, s1).
-    c.cycles += 4;
-    c.g[V1][0] = Addr(this.wrapping_add(0x1c4)).lw(c);
-    c.g[V0][0] = Addr(this.wrapping_add(0x1c8)).lw(c);
-    let has_flags = c.g[V1][0] != c.g[V0][0];
-    c.g[S1][0] = sx(this.wrapping_add(0x1bc));
-    if has_flags {
-        oc738_queue_peek(c, S1, A3);
-    } else {
-        c.cycles += 2;
-        c.g[A3][0] = u64::MAX;
-    }
-    // buffer = vt[3].fn(this + delta, handle, -1, flags)
-    c.cycles += 11;
-    c.g[V0][0] = Addr(c.g[A2][0] as u32).lw(c);
-    let alloc = c.g[V0][0] as u32;
-    c.g[A2][0] = u64::MAX;
-    call_ptr(c, alloc, 0x0028_a49c)?;
-    c.g[S3][0] = c.g[V0][0];
-    // size = vt[4].fn(this + delta, handle)
-    c.g[A1][0] = Addr(this.wrapping_add(0x194)).lw(c);
-    c.g[V0][0] = Addr(this.wrapping_add(0x1d4)).lw(c);
-    c.g[A0][0] = Addr(this.wrapping_add(0x198)).lw(c);
-    c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x20)).lh(c);
-    c.g[A3][0] = sx((c.g[V0][0] as u32).wrapping_add(0x24));
-    let has_handle = c.g[A1][0] != c.g[A0][0];
-    c.g[A2][0] = sx(this.wrapping_add(c.g[V1][0] as u32));
-    if has_handle {
-        oc738_queue_peek(c, S2, A1);
-    } else {
-        c.cycles += 2;
-        c.g[A1][0] = u64::MAX;
-    }
-    c.cycles += 5;
-    c.g[V0][0] = Addr(c.g[A3][0] as u32).lw(c);
-    let size_fn = c.g[V0][0] as u32;
-    c.g[A0][0] = c.g[A2][0];
-    call_ptr(c, size_fn, 0x0028_a4e4)?;
-    let no_buffer = c.g[S3][0] == 0;
-    c.g[A0][0] = c.g[S4][0];
-    if !no_buffer {
-        c.cycles += 5;
-        c.g[A1][0] = c.g[S3][0];
-        c.g[A2][0] = c.g[V0][0];
-        call_ptr(c, 0x003d_f748, 0x0028_a4f8)?; // ASYNCFILE_loadat(name, buffer, size)
-        c.sw(this, c.g[V0][0]);
-        return Ok(());
-    }
-    // No buffer: ASYNCFILE_load(name, flags).
-    c.cycles += 4;
-    c.g[V1][0] = Addr(this.wrapping_add(0x1c4)).lw(c);
-    c.g[V0][0] = Addr(this.wrapping_add(0x1c8)).lw(c);
-    if c.g[V1][0] != c.g[V0][0] {
-        c.g[V0][0] = Addr((c.g[S1][0] as u32).wrapping_add(0xc)).lw(c);
-        c.cycles += 4;
-        c.g[V1][0] = Addr((c.g[S1][0] as u32).wrapping_add(0x4)).lw(c);
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        c.g[A1][0] = Addr(c.g[V0][0] as u32).lw(c);
-    } else {
-        c.cycles += 2;
-        c.g[A1][0] = u64::MAX;
-    }
-    c.cycles += 3;
-    c.g[A0][0] = c.g[S4][0];
-    call_ptr(c, 0x003d_f690, 0x0028_a530)?; // ASYNCFILE_load(name, flags)
-    c.sw(this, c.g[V0][0]);
-    Ok(())
-}
 
-/// `void SndLoadQueue_StartNext(SndLoadQueue* self)` (0x28a298), the C++
-/// `cAsyncSys_ASYNCSYS_StartLoad`: when no load is in flight (+4) and the
-/// user-handle queue (+0x18c) is not empty, marks the system busy, notifies
-/// through the vtable (+0x1d4, entry 2) with the next handle and starts the
-/// asynchronous load for the kind at the tail of the kind queue (+0x1ac):
-/// 0 and 2 load a named file into the main buffer, 1 allocates a buffer
-/// through the vtable first. The file handle is stored at `self+0`.
-pub fn snd_load_queue_start_next(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S0, 0x50);
-        frame.save(c, S1, 0x40);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x30);
-        frame.save(c, S3, 0x20);
-        frame.save(c, S4, 0x10);
-        frame.save_ra(c, 0);
-        let this = c.g[S0][0] as u32;
-        c.g[V0][0] = Addr(this.wrapping_add(0x4)).lw(c);
-        'exit: {
-            if c.g[V0][0] != 0 {
-                frame.restore(c, S0, 0x50);
-                break 'exit;
-            }
-            'done: {
-                c.cycles += 4;
-                c.g[V1][0] = Addr(this.wrapping_add(0x194)).lw(c);
-                c.g[V0][0] = Addr(this.wrapping_add(0x198)).lw(c);
-                let empty = c.g[V1][0] == c.g[V0][0];
-                c.g[S2][0] = sx(this.wrapping_add(0x18c));
-                if empty {
-                    break 'done;
-                }
-                // Busy; notify(handle at the tail of the user-handle queue).
-                c.cycles += 16;
-                c.g[V1][0] = 0x1;
-                c.g[A1][0] = Addr(this.wrapping_add(0x1d4)).lw(c);
-                c.sw(this.wrapping_add(0x4), c.g[V1][0]);
-                c.g[V0][0] = Addr((c.g[S2][0] as u32).wrapping_add(0xc)).lw(c);
-                c.g[V1][0] = Addr((c.g[S2][0] as u32).wrapping_add(0x4)).lw(c);
-                c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                c.g[A0][0] = Addr((c.g[A1][0] as u32).wrapping_add(0x10)).lh(c);
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                c.g[A2][0] = Addr((c.g[A1][0] as u32).wrapping_add(0x14)).lw(c);
-                c.g[A1][0] = Addr(c.g[V0][0] as u32).lw(c);
-                let notify = c.g[A2][0] as u32;
-                c.g[A0][0] = sx(this.wrapping_add(c.g[A0][0] as u32));
-                call_ptr(c, notify, 0x0028_a304)?;
-                // The kind at the tail of the kind queue (-1 when empty).
-                c.g[V1][0] = Addr(this.wrapping_add(0x1b4)).lw(c);
-                c.g[V0][0] = Addr(this.wrapping_add(0x1b8)).lw(c);
-                let has_kind = c.g[V1][0] != c.g[V0][0];
-                c.g[A0][0] = sx(this.wrapping_add(0x1ac));
-                if has_kind {
-                    oc738_queue_peek(c, A0, V1);
-                } else {
-                    c.cycles += 2;
-                    c.g[V1][0] = u64::MAX;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = 0x1;
-                let kind1 = c.g[V1][0] == c.g[V0][0];
-                c.g[V0][0] = ((c.g[V1][0] as i64) < 2i64) as u64;
-                if kind1 {
-                    oc738_load_allocated(c)?;
-                    break 'done;
-                }
-                c.cycles += 2;
-                if c.g[V0][0] == 0 {
-                    // Kind >= 2: only 2 loads.
-                    c.g[V0][0] = 0x2;
-                    c.cycles += 2;
-                    if c.g[V1][0] != c.g[V0][0] {
-                        c.cycles += 2;
-                        frame.restore(c, S0, 0x50);
-                        break 'exit;
-                    }
-                    c.g[V1][0] = Addr(this.wrapping_add(0x1a4)).lw(c);
-                    oc738_load_at_buffer(c, 0x0028_a3ec)?;
-                } else {
-                    // Kind < 2: only 0 loads.
-                    c.cycles += 2;
-                    if c.g[V1][0] != 0 {
-                        c.cycles += 2;
-                        frame.restore(c, S0, 0x50);
-                        break 'exit;
-                    }
-                    c.g[V1][0] = Addr(this.wrapping_add(0x1a4)).lw(c);
-                    oc738_load_at_buffer(c, 0x0028_a3a4)?;
-                }
-            }
-            c.cycles += 1;
-            frame.restore(c, S0, 0x50);
-        }
-        c.cycles += 7;
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore(c, S4, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
-/// `void SndLoadQueue_CancelBank(Queue* q, int bank)` (the C++ `cAsyncSys_ASYNCSYS_Cancel`): removes `bank` from the load queue's rings
-/// (+0x18c, +0x19c, +0x1ac, +0x1bc, each with head/tail/count words), compacting the rest;
-/// finishes the current load when it is the cancelled one and starts the next.
-/// Transcribed from the generated body (registers, cycles and call order kept).
-#[allow(
-    unused_variables,
-    unused_assignments,
-    unreachable_code,
-    unused_parens,
-    unused_mut
-)]
-pub fn snd_load_queue_cancel_bank(c: &mut Cpu) {
-    ssx3_ee_rt::prof::enter(c, 0x0028a728);
-    'b_28aaec: {
-        'b_28a78c: {
-            'b_28a788: {
-                c.cycles += 6;
-                c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x10));
-                c.g[A2][0] = c.g[A0][0];
-                c.sd((c.g[SP][0] as u32), c.g[RA][0]);
-                c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
-                let t = c.g[V0][0] == 0u64;
-                c.g[T3][0] = c.g[A1][0];
-                if t {
-                    break 'b_28a788;
-                } else {
-                    'b_28a76c: {
-                        'b_28a758: {
-                            c.cycles += 4;
-                            c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x194));
-                            c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x198));
-                            let t = c.g[V1][0] != c.g[V0][0];
-                            c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(0x18c));
-                            if t {
-                                break 'b_28a758;
-                            } else {
-                                c.cycles += 2;
-                                let t = true;
-                                c.g[V0][0] = 0xffffffffffffffff;
-                                if t {
-                                    break 'b_28a76c;
-                                } else {
-                                    break 'b_28a758;
-                                }
-                            }
-                        }
-                        c.cycles += 5;
-                        c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0xc));
-                        c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x4));
-                        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add((c.g[V1][0] as u32)));
-                        c.g[V0][0] = c.lw((c.g[V0][0] as u32));
-                        break 'b_28a76c;
-                    }
-                    c.cycles += 2;
-                    if c.g[V0][0] != c.g[T3][0] {
-                        c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x194));
-                        break 'b_28a78c;
-                    } else {
-                        c.cycles += 5;
-                        c.g[A0][0] = c.g[A2][0];
-                        c.g[RA][0] = sx(0x0028a780);
-                        c.g[A1][0] = 0u64;
-                        c.pc = 0x00289df0;
-                        ee::s07::f_00289df0(c);
-                        if c.pc != 0x0028a780 {
-                            return;
-                        }
-                        let t = true;
-                        c.g[RA][0] = c.ld((c.g[SP][0] as u32));
-                        if t {
-                            break 'b_28aaec;
-                        } else {
-                            break 'b_28a788;
-                        }
-                    }
-                }
-            }
-            c.cycles += 1;
-            c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x194));
-            break 'b_28a78c;
-        }
-        'b_28a7a4: {
-            c.cycles += 6;
-            c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x198));
-            c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x18c));
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub((c.g[A0][0] as u32)));
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add((c.g[V0][0] as u32)));
-            if c.g[V0][0] == 0u64 {
-                break 'b_28a7a4;
-            } else {
-                break 'b_28a7a4;
-            }
-        }
-        'b_28aad8: {
-            c.cycles += 4;
-            c.div(0, 3, 2);
-            c.g[V1][0] = c.hi[0];
-            if (c.g[V1][0] as i64) <= 0 {
-                c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
-                break 'b_28aad8;
-            } else {
-                c.cycles += 3;
-                c.g[T2][0] = c.g[V1][0];
-                c.g[T1][0] = sx((c.g[A2][0] as u32).wrapping_add(0x18c));
-                c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x194));
-                'l_28a7c0: loop {
-                    'b_28a800: {
-                        'b_28a7d4: {
-                            c.cycles += 3;
-                            c.g[A1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x198));
-                            if c.g[V0][0] != c.g[A1][0] {
-                                c.g[V0][0] = c.lw((c.g[T1][0] as u32).wrapping_add(0xc));
-                                break 'b_28a7d4;
-                            } else {
-                                c.cycles += 2;
-                                let t = true;
-                                c.g[A1][0] = 0xffffffffffffffff;
-                                if t {
-                                    break 'b_28a800;
-                                } else {
-                                    break 'b_28a7d4;
-                                }
-                            }
-                        }
-                        'b_28a7fc: {
-                            c.cycles += 9;
-                            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-                            c.g[A0][0] = c.lw((c.g[T1][0] as u32).wrapping_add(0x4));
-                            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                            c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x18c));
-                            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add((c.g[A0][0] as u32)));
-                            c.g[V0][0] = c.lw((c.g[V0][0] as u32));
-                            c.g[V1][0] = ((c.g[A1][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                            let t = c.g[V1][0] != 0u64;
-                            c.sw((c.g[A2][0] as u32).wrapping_add(0x198), c.g[A1][0]);
-                            if t {
-                                break 'b_28a7fc;
-                            } else {
-                                c.cycles += 1;
-                                c.sw((c.g[A2][0] as u32).wrapping_add(0x198), 0u64);
-                                break 'b_28a7fc;
-                            }
-                        }
-                        c.cycles += 1;
-                        c.g[A1][0] = c.g[V0][0];
-                        break 'b_28a800;
-                    }
-                    'b_28aacc: {
-                        'b_28aac8: {
-                            'b_28a87c: {
-                                c.cycles += 2;
-                                if c.g[A1][0] != c.g[T3][0] {
-                                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x194));
-                                    break 'b_28a87c;
-                                } else {
-                                    'b_28a82c: {
-                                        c.cycles += 4;
-                                        c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1a4));
-                                        c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1a8));
-                                        let t = c.g[V0][0] == c.g[A0][0];
-                                        c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
-                                        if t {
-                                            break 'b_28a82c;
-                                        } else {
-                                            c.cycles += 5;
-                                            c.g[V1][0] =
-                                                c.lw((c.g[A2][0] as u32).wrapping_add(0x19c));
-                                            c.sw(
-                                                (c.g[A2][0] as u32).wrapping_add(0x1a8),
-                                                c.g[V0][0],
-                                            );
-                                            c.g[V0][0] =
-                                                ((c.g[V0][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                                            if c.g[V0][0] == 0u64 {
-                                                c.sw((c.g[A2][0] as u32).wrapping_add(0x1a8), 0u64);
-                                                break 'b_28a82c;
-                                            } else {
-                                                break 'b_28a82c;
-                                            }
-                                        }
-                                    }
-                                    'b_28a850: {
-                                        c.cycles += 4;
-                                        c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1b4));
-                                        c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1b8));
-                                        let t = c.g[V0][0] == c.g[A0][0];
-                                        c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
-                                        if t {
-                                            break 'b_28a850;
-                                        } else {
-                                            c.cycles += 5;
-                                            c.g[V1][0] =
-                                                c.lw((c.g[A2][0] as u32).wrapping_add(0x1ac));
-                                            c.sw(
-                                                (c.g[A2][0] as u32).wrapping_add(0x1b8),
-                                                c.g[V0][0],
-                                            );
-                                            c.g[V0][0] =
-                                                ((c.g[V0][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                                            if c.g[V0][0] == 0u64 {
-                                                c.sw((c.g[A2][0] as u32).wrapping_add(0x1b8), 0u64);
-                                                break 'b_28a850;
-                                            } else {
-                                                break 'b_28a850;
-                                            }
-                                        }
-                                    }
-                                    c.cycles += 4;
-                                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1c4));
-                                    c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1c8));
-                                    let t = c.g[V0][0] == c.g[A0][0];
-                                    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
-                                    if t {
-                                        break 'b_28aac8;
-                                    } else {
-                                        c.cycles += 5;
-                                        c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1bc));
-                                        c.sw((c.g[A2][0] as u32).wrapping_add(0x1c8), c.g[V0][0]);
-                                        c.g[V0][0] =
-                                            ((c.g[V0][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                                        if c.g[V0][0] == 0u64 {
-                                            c.sw((c.g[A2][0] as u32).wrapping_add(0x1c8), 0u64);
-                                            break 'b_28aac8;
-                                        } else {
-                                            c.cycles += 2;
-                                            let t = true;
-                                            c.g[T2][0] = sx((c.g[T2][0] as u32).wrapping_sub(0x1));
-                                            if t {
-                                                break 'b_28aacc;
-                                            } else {
-                                                break 'b_28a87c;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            'b_28a890: {
-                                c.cycles += 5;
-                                c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x18c));
-                                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
-                                c.div(0, 2, 3);
-                                if c.g[V1][0] == 0u64 {
-                                    break 'b_28a890;
-                                } else {
-                                    break 'b_28a890;
-                                }
-                            }
-                            'b_28a8d4: {
-                                c.cycles += 4;
-                                c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x198));
-                                c.g[A0][0] = c.hi[0];
-                                if c.g[A0][0] == c.g[V0][0] {
-                                    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1a4));
-                                    break 'b_28a8d4;
-                                } else {
-                                    'b_28a8d0: {
-                                        c.cycles += 11;
-                                        c.g[V0][0] = c.lw((c.g[T1][0] as u32).wrapping_add(0x8));
-                                        c.g[V1][0] = c.lw((c.g[T1][0] as u32).wrapping_add(0x4));
-                                        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                                        c.g[V0][0] =
-                                            sx((c.g[V0][0] as u32)
-                                                .wrapping_add((c.g[V1][0] as u32)));
-                                        c.sw((c.g[V0][0] as u32), c.g[A1][0]);
-                                        c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x194));
-                                        c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x18c));
-                                        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                                        c.g[V0][0] =
-                                            ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                                        let t = c.g[V0][0] != 0u64;
-                                        c.sw((c.g[A2][0] as u32).wrapping_add(0x194), c.g[V1][0]);
-                                        if t {
-                                            break 'b_28a8d0;
-                                        } else {
-                                            c.cycles += 1;
-                                            c.sw((c.g[A2][0] as u32).wrapping_add(0x194), 0u64);
-                                            break 'b_28a8d0;
-                                        }
-                                    }
-                                    c.cycles += 1;
-                                    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1a4));
-                                    break 'b_28a8d4;
-                                }
-                            }
-                            'b_28a928: {
-                                'b_28a8f0: {
-                                    c.cycles += 5;
-                                    c.g[A3][0] = sx((c.g[A2][0] as u32).wrapping_add(0x19c));
-                                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1a8));
-                                    c.g[A0][0] = c.g[V1][0];
-                                    let t = c.g[V1][0] != c.g[V0][0];
-                                    c.g[A1][0] = c.g[V0][0];
-                                    if t {
-                                        break 'b_28a8f0;
-                                    } else {
-                                        c.cycles += 2;
-                                        let t = true;
-                                        c.g[T0][0] = 0xffffffffffffffff;
-                                        if t {
-                                            break 'b_28a928;
-                                        } else {
-                                            break 'b_28a8f0;
-                                        }
-                                    }
-                                }
-                                'b_28a91c: {
-                                    c.cycles += 10;
-                                    c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0xc));
-                                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-                                    c.g[A0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x4));
-                                    c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                                    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x19c));
-                                    c.g[V0][0] =
-                                        sx((c.g[V0][0] as u32).wrapping_add((c.g[A0][0] as u32)));
-                                    c.g[V0][0] = c.lw((c.g[V0][0] as u32));
-                                    c.g[V1][0] = ((c.g[A1][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                                    let t = c.g[V1][0] != 0u64;
-                                    c.sw((c.g[A2][0] as u32).wrapping_add(0x1a8), c.g[A1][0]);
-                                    if t {
-                                        break 'b_28a91c;
-                                    } else {
-                                        c.cycles += 1;
-                                        c.sw((c.g[A2][0] as u32).wrapping_add(0x1a8), 0u64);
-                                        break 'b_28a91c;
-                                    }
-                                }
-                                c.cycles += 3;
-                                c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1a4));
-                                c.g[T0][0] = c.g[V0][0];
-                                c.g[A1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1a8));
-                                break 'b_28a928;
-                            }
-                            'b_28a93c: {
-                                c.cycles += 5;
-                                c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x19c));
-                                c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
-                                c.div(0, 2, 3);
-                                if c.g[V1][0] == 0u64 {
-                                    break 'b_28a93c;
-                                } else {
-                                    break 'b_28a93c;
-                                }
-                            }
-                            'b_28a97c: {
-                                c.cycles += 3;
-                                c.g[A0][0] = c.hi[0];
-                                if c.g[A0][0] == c.g[A1][0] {
-                                    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1b4));
-                                    break 'b_28a97c;
-                                } else {
-                                    'b_28a978: {
-                                        c.cycles += 11;
-                                        c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x8));
-                                        c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x4));
-                                        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                                        c.g[V0][0] =
-                                            sx((c.g[V0][0] as u32)
-                                                .wrapping_add((c.g[V1][0] as u32)));
-                                        c.sw((c.g[V0][0] as u32), c.g[T0][0]);
-                                        c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1a4));
-                                        c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x19c));
-                                        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                                        c.g[V0][0] =
-                                            ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                                        let t = c.g[V0][0] != 0u64;
-                                        c.sw((c.g[A2][0] as u32).wrapping_add(0x1a4), c.g[V1][0]);
-                                        if t {
-                                            break 'b_28a978;
-                                        } else {
-                                            c.cycles += 1;
-                                            c.sw((c.g[A2][0] as u32).wrapping_add(0x1a4), 0u64);
-                                            break 'b_28a978;
-                                        }
-                                    }
-                                    c.cycles += 1;
-                                    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1b4));
-                                    break 'b_28a97c;
-                                }
-                            }
-                            'b_28a9d0: {
-                                'b_28a998: {
-                                    c.cycles += 5;
-                                    c.g[A3][0] = sx((c.g[A2][0] as u32).wrapping_add(0x1ac));
-                                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1b8));
-                                    c.g[A0][0] = c.g[V1][0];
-                                    let t = c.g[V1][0] != c.g[V0][0];
-                                    c.g[A1][0] = c.g[V0][0];
-                                    if t {
-                                        break 'b_28a998;
-                                    } else {
-                                        c.cycles += 2;
-                                        let t = true;
-                                        c.g[T0][0] = 0xffffffffffffffff;
-                                        if t {
-                                            break 'b_28a9d0;
-                                        } else {
-                                            break 'b_28a998;
-                                        }
-                                    }
-                                }
-                                'b_28a9c4: {
-                                    c.cycles += 10;
-                                    c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0xc));
-                                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-                                    c.g[A0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x4));
-                                    c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                                    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1ac));
-                                    c.g[V0][0] =
-                                        sx((c.g[V0][0] as u32).wrapping_add((c.g[A0][0] as u32)));
-                                    c.g[V0][0] = c.lw((c.g[V0][0] as u32));
-                                    c.g[V1][0] = ((c.g[A1][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                                    let t = c.g[V1][0] != 0u64;
-                                    c.sw((c.g[A2][0] as u32).wrapping_add(0x1b8), c.g[A1][0]);
-                                    if t {
-                                        break 'b_28a9c4;
-                                    } else {
-                                        c.cycles += 1;
-                                        c.sw((c.g[A2][0] as u32).wrapping_add(0x1b8), 0u64);
-                                        break 'b_28a9c4;
-                                    }
-                                }
-                                c.cycles += 3;
-                                c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1b4));
-                                c.g[T0][0] = c.g[V0][0];
-                                c.g[A1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1b8));
-                                break 'b_28a9d0;
-                            }
-                            'b_28a9e4: {
-                                c.cycles += 5;
-                                c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1ac));
-                                c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
-                                c.div(0, 2, 3);
-                                if c.g[V1][0] == 0u64 {
-                                    break 'b_28a9e4;
-                                } else {
-                                    break 'b_28a9e4;
-                                }
-                            }
-                            'b_28aa24: {
-                                c.cycles += 3;
-                                c.g[A0][0] = c.hi[0];
-                                if c.g[A0][0] == c.g[A1][0] {
-                                    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1c4));
-                                    break 'b_28aa24;
-                                } else {
-                                    'b_28aa20: {
-                                        c.cycles += 11;
-                                        c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x8));
-                                        c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x4));
-                                        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                                        c.g[V0][0] =
-                                            sx((c.g[V0][0] as u32)
-                                                .wrapping_add((c.g[V1][0] as u32)));
-                                        c.sw((c.g[V0][0] as u32), c.g[T0][0]);
-                                        c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1b4));
-                                        c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1ac));
-                                        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                                        c.g[V0][0] =
-                                            ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                                        let t = c.g[V0][0] != 0u64;
-                                        c.sw((c.g[A2][0] as u32).wrapping_add(0x1b4), c.g[V1][0]);
-                                        if t {
-                                            break 'b_28aa20;
-                                        } else {
-                                            c.cycles += 1;
-                                            c.sw((c.g[A2][0] as u32).wrapping_add(0x1b4), 0u64);
-                                            break 'b_28aa20;
-                                        }
-                                    }
-                                    c.cycles += 1;
-                                    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1c4));
-                                    break 'b_28aa24;
-                                }
-                            }
-                            'b_28aa78: {
-                                'b_28aa40: {
-                                    c.cycles += 5;
-                                    c.g[A3][0] = sx((c.g[A2][0] as u32).wrapping_add(0x1bc));
-                                    c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1c8));
-                                    c.g[A0][0] = c.g[V1][0];
-                                    let t = c.g[V1][0] != c.g[V0][0];
-                                    c.g[A1][0] = c.g[V0][0];
-                                    if t {
-                                        break 'b_28aa40;
-                                    } else {
-                                        c.cycles += 2;
-                                        let t = true;
-                                        c.g[T0][0] = 0xffffffffffffffff;
-                                        if t {
-                                            break 'b_28aa78;
-                                        } else {
-                                            break 'b_28aa40;
-                                        }
-                                    }
-                                }
-                                'b_28aa6c: {
-                                    c.cycles += 10;
-                                    c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0xc));
-                                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-                                    c.g[A0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x4));
-                                    c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                                    c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1bc));
-                                    c.g[V0][0] =
-                                        sx((c.g[V0][0] as u32).wrapping_add((c.g[A0][0] as u32)));
-                                    c.g[V0][0] = c.lw((c.g[V0][0] as u32));
-                                    c.g[V1][0] = ((c.g[A1][0] as i64) < (c.g[V1][0] as i64)) as u64;
-                                    let t = c.g[V1][0] != 0u64;
-                                    c.sw((c.g[A2][0] as u32).wrapping_add(0x1c8), c.g[A1][0]);
-                                    if t {
-                                        break 'b_28aa6c;
-                                    } else {
-                                        c.cycles += 1;
-                                        c.sw((c.g[A2][0] as u32).wrapping_add(0x1c8), 0u64);
-                                        break 'b_28aa6c;
-                                    }
-                                }
-                                c.cycles += 3;
-                                c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1c4));
-                                c.g[T0][0] = c.g[V0][0];
-                                c.g[A1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1c8));
-                                break 'b_28aa78;
-                            }
-                            'b_28aa8c: {
-                                c.cycles += 5;
-                                c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1bc));
-                                c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1));
-                                c.div(0, 2, 3);
-                                if c.g[V1][0] == 0u64 {
-                                    break 'b_28aa8c;
-                                } else {
-                                    break 'b_28aa8c;
-                                }
-                            }
-                            c.cycles += 3;
-                            c.g[A0][0] = c.hi[0];
-                            if c.g[A0][0] == c.g[A1][0] {
-                                c.g[T2][0] = sx((c.g[T2][0] as u32).wrapping_sub(0x1));
-                                break 'b_28aacc;
-                            } else {
-                                c.cycles += 11;
-                                c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x8));
-                                c.g[V1][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x4));
-                                c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-                                c.g[V0][0] =
-                                    sx((c.g[V0][0] as u32).wrapping_add((c.g[V1][0] as u32)));
-                                c.sw((c.g[V0][0] as u32), c.g[T0][0]);
-                                c.g[V1][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1c4));
-                                c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x1bc));
-                                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                                c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                                let t = c.g[V0][0] != 0u64;
-                                c.sw((c.g[A2][0] as u32).wrapping_add(0x1c4), c.g[V1][0]);
-                                if t {
-                                    break 'b_28aac8;
-                                } else {
-                                    c.cycles += 1;
-                                    c.sw((c.g[A2][0] as u32).wrapping_add(0x1c4), 0u64);
-                                    break 'b_28aac8;
-                                }
-                            }
-                        }
-                        c.cycles += 1;
-                        c.g[T2][0] = sx((c.g[T2][0] as u32).wrapping_sub(0x1));
-                        break 'b_28aacc;
-                    }
-                    c.cycles += 2;
-                    if c.g[T2][0] != 0u64 {
-                        c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x194));
-                        if event_due(c) {
-                            deliver_event_here(c, 0x0028a7c0);
-                        }
-                        continue 'l_28a7c0;
-                    } else {
-                        c.cycles += 1;
-                        c.g[V0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x4));
-                        break 'b_28aad8;
-                    }
-                }
-            }
-        }
-        c.cycles += 2;
-        let t = c.g[V0][0] != 0u64;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32));
-        if t {
-            break 'b_28aaec;
-        } else {
-            c.cycles += 3;
-            c.g[RA][0] = sx(0x0028aae8);
-            c.g[A0][0] = c.g[A2][0];
-            c.pc = 0x0028a298;
-            ee::s07::f_0028a298(c);
-            if c.pc != 0x0028aae8 {
-                return;
-            }
-            c.g[RA][0] = c.ld((c.g[SP][0] as u32));
-            break 'b_28aaec;
-        }
-    }
-    c.cycles += 2;
-    let t = c.g[RA][0] as u32;
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-    c.pc = t;
-    return;
-}
 
 /// `void SndBank_Load(Bank* self, char* file, int align)` (the C++ `cBankInstance_Load`): unloads the bank, loads its data from disc (by allocation location: heap, preloaded buffer or stream memory), registers it with the sound driver and copies the header, then records the filename.
 /// Transcribed from the generated body (registers, cycles and call order kept).
@@ -2805,644 +1717,64 @@ pub fn snd_bank_load(c: &mut Cpu) {
     return;
 }
 
-/// `SndLoadQueue_StartNext` (0x28a298).
-pub(crate) const OC767_SND_LOAD_QUEUE_START_NEXT: Callee = Callee {
-    addr: 0x0028_a298,
-    f: ee::s07::f_0028a298,
-};
 
-/// Offsets in the async load system (`sAsync28A558`): the next free name
-/// slot, four ring queues (`size`, `data`, `head`, `tail`) for bank ids,
-/// slots, memory types and memory flags, and the 64-byte name slots.
-pub(crate) const SND_LOAD_SLOT: u32 = 0x08;
 
-pub(crate) const SND_LOAD_NAMES: u32 = 0x0c;
 
-pub(crate) const SND_LOAD_Q_BANK: u32 = 0x18c;
 
-pub(crate) const SND_LOAD_Q_SLOT: u32 = 0x19c;
 
-pub(crate) const SND_LOAD_Q_TYPE: u32 = 0x1ac;
 
-pub(crate) const SND_LOAD_Q_FLAGS: u32 = 0x1bc;
 
-/// The ring-queue push of `SndLoadQueue_Push` once `hi` holds
-/// `(head + 1) % size`: when that is not the tail (room left) store `value`
-/// at `data[head]` and advance `head`, wrapping to 0 at `size`. `base` holds
-/// the queue's address; the generated code loads the tail into `tail_reg`,
-/// the remainder into `hi_reg`, and leaves `v0`/`v1` as scratch.
-pub(crate) fn oc767_ring_push(
-    c: &mut Cpu,
-    base: usize,
-    tail_reg: usize,
-    hi_reg: usize,
-    value: usize,
-) {
-    c.cycles += 4;
-    c.g[tail_reg][0] = oc767_lw(c, base, 0xc);
-    c.g[hi_reg][0] = c.hi[0];
-    if c.g[hi_reg][0] == c.g[tail_reg][0] {
-        return;
-    }
-    c.cycles += 11;
-    c.g[V0][0] = oc767_lw(c, base, 8);
-    c.g[V1][0] = oc767_lw(c, base, 4);
-    oc767_sll(c, V0, V0, 2);
-    oc767_addu(c, V0, V0, V1);
-    let v = c.g[value][0];
-    oc767_sw(c, V0, 0, v);
-    c.g[V1][0] = oc767_lw(c, base, 8);
-    c.g[V0][0] = oc767_lw(c, base, 0);
-    oc767_addiu(c, V1, V1, 1);
-    c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-    let more = c.g[V0][0] != 0;
-    let v = c.g[V1][0];
-    oc767_sw(c, base, 8, v);
-    if !more {
-        c.cycles += 1;
-        oc767_sw(c, base, 8, 0);
-    }
-    c.cycles += 1;
-}
 
-/// `void SndLoadQueue_Push(AsyncSys* self, int bankId, char* name, int
-/// memType, int memFlags)` (0x28a558, `cAsyncSys::ASYNCSYS_QueueLoad`): queues
-/// a bank load (bank id, memory type, memory flags and the next slot number
-/// in four ring queues that drop the entry when full), copies the name into
-/// the current 64-byte name slot, advances the slot (0..5), and starts the next
-/// load.
-pub fn snd_load_queue_push(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, 16, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        oc767_addiu(c, T1, S0, SND_LOAD_Q_BANK);
-        c.g[V0][0] = oc767_lw(c, S0, SND_LOAD_Q_BANK + 8);
-        c.g[V1][0] = oc767_lw(c, S0, SND_LOAD_Q_BANK);
-        oc767_addiu(c, V0, V0, 1);
-        c.div(0, V0, V1);
 
-        // bank id
-        oc767_ring_push(c, T1, V0, A0, A1);
-        c.g[V1][0] = oc767_lw(c, S0, SND_LOAD_Q_TYPE + 8);
 
-        // memory type
-        c.cycles += 6;
-        oc767_addiu(c, T1, S0, SND_LOAD_Q_TYPE);
-        c.g[V0][0] = oc767_lw(c, S0, SND_LOAD_Q_TYPE);
-        oc767_addiu(c, V1, V1, 1);
-        c.div(0, V1, V0);
-        oc767_ring_push(c, T1, V1, A0, A3);
-        c.g[V1][0] = oc767_lw(c, S0, SND_LOAD_Q_FLAGS + 8);
 
-        // memory flags
-        c.cycles += 6;
-        oc767_addiu(c, A3, S0, SND_LOAD_Q_FLAGS);
-        c.g[V0][0] = oc767_lw(c, S0, SND_LOAD_Q_FLAGS);
-        oc767_addiu(c, V1, V1, 1);
-        c.div(0, V1, V0);
-        oc767_ring_push(c, A3, V1, A0, T0);
-        c.g[A0][0] = oc767_lw(c, S0, SND_LOAD_SLOT);
 
-        // The name goes into names[slot] (64 bytes each).
-        c.cycles += 16;
-        c.g[A1][0] = c.g[A2][0];
-        oc767_sll(c, A0, A0, 6);
-        oc767_addiu(c, A0, A0, SND_LOAD_NAMES);
-        oc767_addu(c, A0, S0, A0);
-        call_ptr(c, 0x0041_66f4, 0x0028_a694)?; // strcpy
-        c.g[V0][0] = oc767_lw(c, S0, SND_LOAD_Q_SLOT + 8);
-        oc767_addiu(c, A2, S0, SND_LOAD_Q_SLOT);
-        c.g[A0][0] = oc767_lw(c, S0, SND_LOAD_Q_SLOT);
-        oc767_addiu(c, V0, V0, 1);
-        c.g[V1][0] = oc767_lw(c, S0, SND_LOAD_SLOT);
-        c.div(0, V0, A0);
-        c.g[A3][0] = c.g[V1][0];
-        oc767_addiu(c, V1, V1, 1);
-        oc767_swr(c, S0, SND_LOAD_SLOT, V1);
-        // slot number
-        oc767_ring_push(c, A2, V0, A1, A3);
-        c.g[V0][0] = oc767_lw(c, S0, SND_LOAD_SLOT);
 
-        // Six name slots: wrap.
-        c.cycles += 3;
-        c.g[V0][0] = ((c.g[V0][0] as i64) < 6) as u64;
-        if c.g[V0][0] == 0 {
-            oc767_sw(c, S0, SND_LOAD_SLOT, 0);
-        }
-        c.cycles += 6;
-        c.g[A0][0] = c.g[S0][0];
-        OC767_SND_LOAD_QUEUE_START_NEXT.call(c, 0x0028_a718)?;
-        frame.restore(c, 16, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
 
-/// `SndLoadQueue::AllocAsyncBuffer(this, size)` (0x28a1e8).
-///
-/// With a non-zero `size`, allocates the async load buffer with the named
-/// allocator (`operator_new_named`, size, "...", 0, 0); the size goes to
-/// `this+0x1d0` and the buffer to `this+0x1cc`. A zero size does nothing.
-pub fn snd_load_queue_alloc_async_buffer(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x20);
-        c.g[V0][0] = c.g[A1][0];
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let no_size = c.g[V0][0] == 0;
-        c.g[S0][0] = c.g[A0][0];
-        if !no_size {
-            c.cycles += 7;
-            c.g[A1][0] = 0x48_0000;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x2988));
-            let this = r32(c, S0);
-            c.sw(this.wrapping_add(SNDLOADQUEUE_ASYNC_SIZE), c.g[V0][0]);
-            c.g[A3][0] = 0;
-            call_ptr(c, 0x0031_7e30, 0x0028_a218)?;
-            let this = r32(c, S0);
-            c.sw(this.wrapping_add(SNDLOADQUEUE_ASYNC_BUFFER), c.g[V0][0]);
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `SndLoadQueue`: the async buffer size and pointer.
-pub(crate) const SNDLOADQUEUE_ASYNC_SIZE: u32 = 0x1d0;
-
-pub(crate) const SNDLOADQUEUE_ASYNC_BUFFER: u32 = 0x1cc;
-
-/// `void SndBankMan_NotifyQueueHeads(SndBankMan* self, int queue)` (0x28b0f0):
-/// pick the head entries of the two queues at `self+0x18c` and `self+0x1bc`
-/// (or -1 when a queue has none) and hand the first to the function pointer
-/// stored in the queue's dispatch table, with the chosen entry as argument.
-pub fn snd_bank_man_notify_queue_heads(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x10);
-        c.g[A3][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A2][0] = c.g[A1][0];
-        let bank = c.g[A3][0] as u32;
-        c.g[T0][0] = sx(bank.wrapping_add(0x18c));
-        c.g[V0][0] = Addr(bank.wrapping_add(0x1d4)).lw(c);
-        c.g[A1][0] = Addr(bank.wrapping_add(0x194)).lw(c);
-        c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x18)).lh(c);
-        c.g[T2][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1c));
-        c.g[A0][0] = Addr(bank.wrapping_add(0x198)).lw(c);
-        c.g[T1][0] = sx(bank.wrapping_add(c.g[V1][0] as u32));
-        if c.g[A1][0] != c.g[A0][0] {
-            c.cycles += 5;
-            c.g[V0][0] = Addr((c.g[T0][0] as u32).wrapping_add(0xc)).lw(c);
-            c.g[V1][0] = Addr((c.g[T0][0] as u32).wrapping_add(0x4)).lw(c);
-            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-            c.g[A1][0] = Addr(c.g[V0][0] as u32).lw(c);
-        } else {
-            c.cycles += 2;
-            c.g[A1][0] = u64::MAX;
-        }
-        c.cycles += 4;
-        c.g[V1][0] = Addr(bank.wrapping_add(0x1c8)).lw(c);
-        c.g[V0][0] = Addr(bank.wrapping_add(0x1c4)).lw(c);
-        let differ = c.g[V0][0] != c.g[V1][0];
-        c.g[A0][0] = sx(bank.wrapping_add(0x1bc));
-        if differ {
-            c.cycles += 5;
-            c.g[V0][0] = Addr((c.g[A0][0] as u32).wrapping_add(0xc)).lw(c);
-            c.g[V1][0] = Addr((c.g[A0][0] as u32).wrapping_add(0x4)).lw(c);
-            c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-            c.g[A3][0] = Addr(c.g[V0][0] as u32).lw(c);
-        } else {
-            c.cycles += 2;
-            c.g[A3][0] = u64::MAX;
-        }
-        c.cycles += 6;
-        c.g[V0][0] = Addr(c.g[T2][0] as u32).lw(c);
-        let target = c.g[V0][0] as u32;
-        c.g[A0][0] = c.g[T1][0];
-        call_ptr(c, target, 0x0028_b174)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void SndLoadQueue_Flush(SndLoadQueue* self)` (0x28a230): finishes the
-/// current load until the busy word (+4) clears (waiting with a sleep
-/// syscall between rounds), then frees the buffer at +0x1cc.
-/// A resumable function: entered at any other pc it runs the generated body.
-pub fn snd_load_queue_flush(c: &mut Cpu) {
-    if c.pc != 0x0028_a230 {
-        return snd_load_queue_flush_resume(c);
-    }
-    guest(c, |c| {
-        c.cycles += 6;
-        let frame = Frame::open(c, 0x20);
-        c.g[A1][0] = 0x1;
-        frame.save(c, S0, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        let mut first = true;
-        loop {
-            if !first {
-                // 0x28a248: wait a moment, then finish again.
-                c.cycles += 4;
-                c.g[A0][0] = 0x2;
-                call_ptr(c, 0x003e_4fb0, 0x0028_a250)?;
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = 0x1;
-            }
-            first = false;
-            c.cycles += 5;
-            Callee {
-                addr: 0x0028_9df0,
-                f: ee::s07::f_00289df0,
-            }
-            .call(c, 0x0028_a260)?;
-            c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-            if c.g[V0][0] == 0u64 {
-                break;
-            }
-            if back_edge_unwinds(c, 0x0028_a248) {
-                return Ok(());
-            }
-        }
-        c.cycles += 3;
-        c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x1cc));
-        if c.g[A0][0] == 0u64 {
-            frame.restore(c, S0, 0x10);
-        } else {
-            c.cycles += 5;
-            call_ptr(c, 0x0031_7e98, 0x0028_a280)?;
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x1d0), 0u64);
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x1cc), 0u64);
-            frame.restore(c, S0, 0x10);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// Native resume of `snd_load_queue_flush` (converted from the `generated` body): any entry
-/// other than 0x0028a230, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
-fn snd_load_queue_flush_resume(c: &mut Cpu) {
-    guest(c, |c| {
-        let mut pc: u32 = c.pc;
-        loop {
-            match pc {
-                0x0028a230 => {
-                    c.cycles += 6;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x20));
-                    c.g[A1][0] = 0x1;
-                    c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x10));
-                    c.g[S0][0] = c.g[A0][0];
-                    let t = true;
-                    c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-                    if t {
-                        pc = 0x0028a258;
-                        continue;
-                    }
-                    pc = 0x0028a248;
-                    continue;
-                }
-                0x0028a248 => {
-                    c.cycles += 4;
-                    c.g[RA][0] = sx(0x0028a250);
-                    c.g[A0][0] = 0x2;
-                    call_ptr(c, 0x003e4fb0, 0x0028a250)?;
-                    c.g[A0][0] = c.g[S0][0];
-                    c.g[A1][0] = 0x1;
-                    pc = 0x0028a258;
-                    continue;
-                }
-                0x0028a258 => {
-                    c.cycles += 5;
-                    c.g[RA][0] = sx(0x0028a260);
-                    Callee {
-                        addr: 0x00289df0,
-                        f: ee::s07::SndLoadQueue_FinishCurrent,
-                    }
-                    .call(c, 0x0028a260)?;
-                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-                    let t = c.g[V0][0] != 0u64;
-
-                    if t {
-                        if back_edge_unwinds(c, 0x0028a248) {
-                            return Ok(());
-                        }
-                        pc = 0x0028a248;
-                        continue;
-                    }
-                    pc = 0x0028a26c;
-                    continue;
-                }
-                0x0028a26c => {
-                    c.cycles += 3;
-                    c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x1cc));
-
-                    if c.g[A0][0] == 0u64 {
-                        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x10));
-                        pc = 0x0028a28c;
-                        continue;
-                    }
-                    pc = 0x0028a278;
-                    continue;
-                }
-                0x0028a278 => {
-                    c.cycles += 5;
-                    c.g[RA][0] = sx(0x0028a280);
-                    call_ptr(c, 0x00317e98, 0x0028a280)?;
-                    c.sw((c.g[S0][0] as u32).wrapping_add(0x1d0), 0u64);
-                    c.sw((c.g[S0][0] as u32).wrapping_add(0x1cc), 0u64);
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x10));
-                    pc = 0x0028a28c;
-                    continue;
-                }
-                0x0028a28c => {
-                    c.cycles += 3;
-                    c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-                    let t = c.g[RA][0] as u32;
-                    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-                    c.pc = t;
-                    return Ok(());
-                }
-                _ => {
-                    c.jump_out(pc, 0x0028a230, 0x0028a298);
-                    return Ok(());
-                }
-            }
-        }
-    });
-}
-
-/// The shared body of `SndLoadQueue_FinishCurrentOk` / `..._Fail`: one call of
-/// `SndLoadQueue_FinishCurrent(self, flush)` (0x289df0) with `a1 = flush`,
-/// returning to `ret`.
-pub(crate) fn snd_load_queue_finish_with(c: &mut Cpu, flush: u64, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = flush;
-        call_ptr(c, 0x0028_9df0, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void SndLoadQueue_FinishCurrentOk(SndLoadQueue* a)` (0x2b9e70): finishes
-/// the current load without flushing the queue (`flush = 0`).
-pub fn snd_load_queue_finish_current_ok(c: &mut Cpu) {
-    snd_load_queue_finish_with(c, 0, 0x002b_9e80);
-}
-
-/// `void SndLoadQueue_FinishCurrentFail(SndLoadQueue* a)` (0x2b9e90): the
-/// same with `flush = 1` (the queue is flushed after the failed load).
-pub fn snd_load_queue_finish_current_fail(c: &mut Cpu) {
-    snd_load_queue_finish_with(c, 1, 0x002b_9ea0);
-}
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-    pub(crate) use crate::game::sound::bankmonitor::tests::oc767_install_fakes;
-    pub(crate) use crate::game::sound::soundsys::tests::oc739_install;
+
+
     pub(crate) use crate::game::sound::soundsys::tests::oc749_install;
 
     use crate::difftest::fakes::machine;
-    use crate::difftest::fakes::ptr;
+
     use crate::difftest::fakes::vtable;
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::ai::ai::tests::leaf;
 
-    pub(crate) use crate::game::ai::control::handplantcontrol::tests::SEEDS_2 as SEEDS;
 
-    pub(crate) use crate::game::camera::cameraalgorithms::tests::world_chain;
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::common;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::heap_block_2 as heap_block;
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::SEEDS_7 as SEEDS_3;
 
-    pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
-    pub(crate) use crate::game::wscript::wscriptman::tests::clear_3 as clear;
 
-    pub(crate) use crate::game::wscript::wscriptman::tests::SEEDS_6 as SEEDS_2;
+
+
+
     use ssx3_ee as ee;
 
-    #[test]
-    fn ssx_audio_system_is_in_game_matches() {
-        check(
-            ssx3_ee::s07::f_0028b1b0__generated,
-            ssx_audio_system_is_in_game,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x4567_89ab ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                c.bus.write32(GAME_GP - 0x848, DATA);
-                let v = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(DATA + 0x84, v);
-            },
-        );
-    }
 
-    #[test]
-    fn ssx_audio_system_get_be_library_matches() {
-        check(
-            ssx3_ee::s07::f_0028b1e8__generated,
-            ssx_audio_system_get_be_library,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x5678_9abc ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                c.bus.write32(GAME_GP - 0x848, DATA);
-                c.bus
-                    .write32(DATA + 0x78, if seed % 2 == 0 { 0 } else { r.next_u32() });
-            },
-        );
-    }
 
-    #[test]
-    fn snd_bank_ctor_matches() {
-        check(ssx3_ee::s07::f_0028b248, snd_bank_ctor, 50, &|c, seed| {
-            let mut r = Rng(0x1111_0009 ^ seed as u64);
-            scramble(c, &mut r);
-            c.g[A0][0] = DATA as u64;
-            for i in 0..10 {
-                c.bus.write32(DATA + i * 4, r.next_u32());
-            }
-        });
-    }
 
-    #[test]
-    fn ssx_audio_system_get_instance_matches() {
-        check(
-            ssx3_ee::s07::f_0028b180__generated,
-            ssx_audio_system_get_instance,
-            100,
-            &|c, seed| {
-                let mut r = Rng(0x2b18_0001 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                c.bus.write32(
-                    GAME_GP + 0x410,
-                    if seed % 3 == 0 { 0 } else { r.next_u32() },
-                );
-            },
-        );
-    }
 
-    #[test]
-    fn ssx_audio_system_get_app_matches() {
-        check(
-            ssx3_ee::s07::f_0028b1c0__generated,
-            ssx_audio_system_get_app,
-            100,
-            &|c, seed| {
-                let mut r = Rng(0x2b1c_0001 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                c.bus.write32(
-                    GAME_GP.wrapping_sub(0x848),
-                    if seed % 3 == 0 { 0 } else { r.next_u32() },
-                );
-            },
-        );
-    }
 
     // ------------------------------------------------------------------- audio
 
-    /// `world -> +0x84 -> +0x84 -> +0x10` (audio system, app, count).
-    pub(crate) fn audio_world(c: &mut Cpu) -> u32 {
-        let world = DATA + 0x1000;
-        c.bus.write32(GAME_GP.wrapping_sub(0x848), world);
-        world
-    }
 
-    #[test]
-    fn ssx_audio_system_get_view_count_matches() {
-        check(
-            ee::s07::f_0028b1f8__generated,
-            ssx_audio_system_get_view_count,
-            SEEDS,
-            &|c, seed| {
-                let mut r = Rng(0x0028_b1f8 ^ seed as u64);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                let world = audio_world(c);
-                c.bus.write32(world + 0x84, DATA + 0x2000);
-                c.bus.write32(DATA + 0x2000 + 0x84, DATA + 0x3000);
-                c.bus.write32(DATA + 0x3000 + 0x10, r.next_u32());
-            },
-        );
-    }
 
-    #[test]
-    fn ssx_audio_system_get_view_matches() {
-        check(
-            ee::s07::f_0028b210__generated,
-            ssx_audio_system_get_view,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x28_b210, 0);
-                world_chain(c, DATA + 0x1000, DATA + 0x2000, DATA + 0x3000);
-                c.g[A0][0] = (r.next_u32() % 8) as u64;
-                for i in 0..8u32 {
-                    c.bus.write32(DATA + 0x3000 + 4 + 4 * i, ptr(&mut r));
-                }
-            },
-        );
-    }
 
-    #[test]
-    fn snd_bank_unload_linked_matches() {
-        check(
-            ee::s07::f_0028b2d0__generated,
-            snd_bank_unload_linked,
-            SEEDS_2,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x28b2_d0, 0);
-                alloc_ready(c);
-                let this = DATA + 0x100;
-                clear(c, this, 0x20);
-                let nodes = (seed % 4) as u32;
-                let mut next = this;
-                for i in (0..nodes).rev() {
-                    let node = DATA + 0x200 + 0x100 * i;
-                    clear(c, node, 0x40);
-                    c.bus.write32(node + 0x18, next);
-                    next = node;
-                }
-                let head = if seed % 5 == 0 { this } else { next };
-                c.bus.write32(this + 0x18, head);
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
 
-    #[test]
-    fn snd_bank_dtor_matches() {
-        check(
-            ee::s07::f_0028b278__generated,
-            snd_bank_dtor,
-            SEEDS_3,
-            &|c, seed| {
-                let _ = common(c, seed, 0x28b278, 0);
-                alloc_ready(c);
-                let this = heap_block(c, 0x400);
-                clear(c, this, 0x100);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = (seed % 2) as u64;
-            },
-        );
-    }
 
     // ------------------------------------------------------------------
     // Sound.
 
-    #[test]
-    fn audio_get_frame_rate_matches() {
-        leaf(
-            ssx3_ee::s07::f_0028b240__generated,
-            audio_get_frame_rate,
-            16,
-        );
-    }
 
     // ---- SndLoadQueue_Update (0x28aaf8) ----
 
@@ -3522,10 +1854,10 @@ pub(crate) mod tests {
     }
 
     use crate::difftest::fakes;
-    pub(crate) use crate::game::sound::soundsys::tests::oc739_gate;
+
     pub(crate) use crate::game::sound::soundsys::tests::oc749_gate;
     pub(crate) use crate::game::sound::soundsys::tests::oc749_res;
-    pub(crate) use crate::game::sound::soundsys::tests::OC739_CTRL;
+
 
     pub(crate) use crate::game::sound::soundsys::tests::OC749_LOAD_SIZE;
 
@@ -3936,136 +2268,8 @@ pub(crate) mod tests {
         r
     }
 
-    /// A circular queue header at `q` (`Array` +4, `Head` +8, `Tail` +0xc)
-    /// holding `values` from tail 1 on: empty when `values` is empty.
-    pub(crate) fn oc738_queue(c: &mut Cpu, q: u32, array: u32, values: &[u32]) {
-        c.bus.write32(q + 4, array);
-        if values.is_empty() {
-            c.bus.write32(q + 8, 2);
-            c.bus.write32(q + 0xc, 2);
-            return;
-        }
-        c.bus.write32(q + 8, 5);
-        c.bus.write32(q + 0xc, 1);
-        for (i, v) in values.iter().enumerate() {
-            c.bus.write32(array + 4 * (1 + i as u32), *v);
-        }
-    }
 
-    /// `SndLoadQueue_StartNext`: busy; empty user queue; every queue empty or
-    /// not; kinds 0, 1 (buffer allocated or not), 2 and invalid ones.
-    #[test]
-    fn snd_load_queue_start_next_matches() {
-        oc738_install_fakes();
-        fakes::covered(
-            ee::s07::f_0028a298__generated,
-            snd_load_queue_start_next,
-            600,
-            &|c, seed| {
-                let mut r = oc738_machine(c, seed, 0x28_a298, 4);
-                let this = DATA + 0x1000;
-                let vt = DATA + 0x2000;
-                c.bus.write32(this + 4, (seed % 7 == 0) as u32);
-                let handle = r.next_u32();
-                let one_user = [handle];
-                let users: &[u32] = if seed % 5 == 0 { &[] } else { &one_user };
-                oc738_queue(c, this + 0x18c, DATA + 0x3000, users);
-                let kind = [0u32, 1, 2, 3, u32::MAX, 1, 0, 2, 1][((seed / 7) % 9) as usize];
-                let one_kind = [kind];
-                let kinds: &[u32] = if (seed / 63) % 8 == 0 { &[] } else { &one_kind };
-                oc738_queue(c, this + 0x1ac, DATA + 0x3100, kinds);
-                let one_name = [r.next_u32() % 8];
-                let names: &[u32] = if (seed / 3) % 6 == 0 { &[] } else { &one_name };
-                oc738_queue(c, this + 0x19c, DATA + 0x3200, names);
-                let one_flag = [r.next_u32()];
-                let flags: &[u32] = if (seed / 4) % 4 == 0 { &[] } else { &one_flag };
-                oc738_queue(c, this + 0x1bc, DATA + 0x3300, flags);
-                c.bus.write32(this + 0x1cc, r.next_u32());
-                c.bus.write32(this + 0x1d0, r.next_u32());
-                c.bus.write32(this + 0x1d4, vt);
-                for off in [0x10u32, 0x18, 0x20] {
-                    c.bus
-                        .write16(vt + off, (r.next_u32() as i16 as i32 & !3) as u16);
-                }
-                c.bus.write32(vt + 0x14, fakes::FAKE);
-                // Allocation: a fake (non-zero buffer) or the zero leaf.
-                let alloc = if (seed / 2) % 2 == 0 {
-                    fakes::FAKE + 0x10
-                } else {
-                    0x0014_06c0
-                };
-                c.bus.write32(vt + 0x1c, alloc);
-                c.bus.write32(vt + 0x24, fakes::FAKE + 0x20);
-                c.g[A0][0] = sx(this);
-                c.pc = 0x0028_a298;
-            },
-        );
-    }
 
-    /// `SndLoadQueue_CancelBank`: four rings (size, data, head, tail at
-    /// +0x18c/+0x19c/+0x1ac/+0x1bc), the busy word at +4. On `seed % 3 == 0`
-    /// the current load is the cancelled bank and busy is set (finish path).
-    #[test]
-    fn snd_load_queue_cancel_bank_matches() {
-        oc739_install();
-        fakes::covered(
-            ee::s07::f_0028a728__generated,
-            snd_load_queue_cancel_bank,
-            240,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x28a728, 6);
-                oc739_gate(c);
-                for k in 0..8u32 {
-                    let v = r.next_u32() % 2;
-                    c.bus.write32(
-                        OC739_CTRL + 0x20 + 4 * k,
-                        if k < 2 { v } else { DATA + 0x5000 + 0x40 * k },
-                    );
-                }
-                let this = DATA + 0x100;
-                let id = 1 + r.next_u32() % 3;
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = id as u64;
-                let finish = seed % 3 == 0;
-                let busy = if finish { 1 } else { r.next_u32() % 2 };
-                c.bus.write32(this, DATA + 0x5000);
-                c.bus.write32(this + 4, busy);
-                for k in 0..4u32 {
-                    let base = this + 0x18c + 0x10 * k;
-                    let size = 2 + r.next_u32() % 5;
-                    let data = DATA + 0x1000 + 0x40 * k;
-                    let head = r.next_u32() % size;
-                    let mut tail = r.next_u32() % size;
-                    if (k == 0 || k == 3) && finish && head == tail {
-                        tail = (tail + 1) % size;
-                    }
-                    c.bus.write32(base, size);
-                    c.bus.write32(base + 4, data);
-                    c.bus.write32(base + 8, head);
-                    c.bus.write32(base + 0xc, tail);
-                    for i in 0..size {
-                        c.bus.write32(data + 4 * i, 1 + r.next_u32() % 3);
-                    }
-                    if k == 0 && finish {
-                        c.bus.write32(data + 4 * tail, id);
-                    }
-                    if k == 3 && finish {
-                        // The finish path calls the node virtuals for kinds 1 and 2.
-                        c.bus.write32(data + 4 * tail, 1 + r.next_u32() % 2);
-                    }
-                }
-                c.bus.write32(this + 0x1cc, r.next_u32());
-                c.bus.write32(this + 0x1d0, r.next_u32());
-                let vt = DATA + 0x2000;
-                c.bus.write32(this + 0x1d4, vt);
-                for off in (0..0x40u32).step_by(4) {
-                    let lh_slot = matches!(off, 0x10 | 0x18 | 0x20 | 0x28);
-                    c.bus
-                        .write32(vt + off, if lh_slot { 0 } else { fakes::FAKE });
-                }
-            },
-        );
-    }
 
     /// `SndBank_Load`: by allocation location (+8: 0 heap, 1 preloaded buffer,
     /// 2 stream memory, 3 none), the file loaders (failing sometimes), the
@@ -4119,59 +2323,12 @@ pub(crate) mod tests {
         );
     }
 
-    use crate::difftest::fakes::covered;
 
-    pub(crate) use crate::game::lib::snd::tests::OC794_THIS;
-    pub(crate) use crate::game::sound::bankmonitor::tests::OC767_CTRL;
-    pub(crate) use crate::game::sound::bankmonitor::tests::OC767_MAGIC;
 
-    pub(crate) const OC767_LOAD_OBJ: u32 = DATA + 0x1000;
 
-    pub(crate) const OC767_LOAD_RINGS: u32 = DATA + 0x3000;
 
-    /// `SndLoadQueue_Push`: four ring queues of size 1-5 with random head
-    /// and tail (full queues drop the entry, size-1 queues are always full),
-    /// the name slot 0-7 (wraps at 6); the `strcpy` and `StartNext` callees
-    /// are fakes, some of which unwind.
-    #[test]
-    fn snd_load_queue_push_matches() {
-        oc767_install_fakes();
-        covered(
-            ee::s07::f_0028a558__generated,
-            snd_load_queue_push,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0028_a558, 2);
-                c.bus.write32(OC767_CTRL, OC767_MAGIC);
-                fill(c, &mut r, OC767_LOAD_OBJ, 0x1e0 / 4);
-                fill(c, &mut r, OC767_LOAD_RINGS, 0x100 / 4);
-                for (k, q) in [
-                    SND_LOAD_Q_BANK,
-                    SND_LOAD_Q_SLOT,
-                    SND_LOAD_Q_TYPE,
-                    SND_LOAD_Q_FLAGS,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let size = 1 + r.next_u32() % 5;
-                    c.bus.write32(OC767_LOAD_OBJ + q, size);
-                    c.bus
-                        .write32(OC767_LOAD_OBJ + q + 4, OC767_LOAD_RINGS + 0x40 * k as u32);
-                    c.bus.write32(OC767_LOAD_OBJ + q + 8, r.next_u32() % size);
-                    c.bus.write32(OC767_LOAD_OBJ + q + 0xc, r.next_u32() % size);
-                }
-                c.bus
-                    .write32(OC767_LOAD_OBJ + SND_LOAD_SLOT, r.next_u32() % 8);
-                c.g[A0][0] = sx(OC767_LOAD_OBJ);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(DATA + 0x800);
-                c.g[A3][0] = sx(r.next_u32());
-                c.g[T0][0] = sx(r.next_u32());
-                c.pc = 0x0028_a558;
-            },
-        );
-    }
+
+
 
     /// The word that arms oc794's callee fakes in a machine's RAM.
     pub(crate) const OC794_CTRL: u32 = DATA + 0x32_0000;
@@ -4226,153 +2383,13 @@ pub(crate) mod tests {
         c.bus.write32(OC794_CTRL, OC794_MAGIC);
     }
 
-    /// `SndLoadQueue_AllocAsyncBuffer`: zero and non-zero sizes and the
-    /// unwind of the allocator call.
-    #[test]
-    fn snd_load_queue_alloc_async_buffer_matches() {
-        fakes::covered(
-            ee::s07::f_0028a1e8__generated,
-            snd_load_queue_alloc_async_buffer,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x794b, 1);
-                oc794_arm(c);
-                c.pc = 0x0028_a1e8;
-                c.g[A0][0] = sx(OC794_THIS);
-                c.g[A1][0] = if seed % 3 == 0 {
-                    0
-                } else {
-                    sx(r.next_u32() & 0xf_fff0 | 0x10)
-                };
-            },
-        );
-    }
 
-    use crate::difftest::fakes::FAKE;
 
-    #[test]
-    fn snd_bank_man_notify_queue_heads_matches() {
-        check(
-            ee::s07::f_0028b0f0__generated,
-            snd_bank_man_notify_queue_heads,
-            200,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x0028_b0f0, 0);
-                let bank = DATA + 0x1000;
-                let queue = DATA + 0x2000;
-                let table = DATA + 0x3000;
-                let idx = seed % 4;
-                c.g[A0][0] = bank as u64;
-                c.g[A1][0] = (seed as u64).wrapping_mul(7);
-                // The queue record: the entry offset and the call target.
-                c.bus.write32(bank + 0x1d4, queue);
-                c.bus.write16(queue + 0x18, 0x40);
-                c.bus.write32(queue + 0x1c, FAKE);
-                // First queue: the array base and index at +0x190/+0x198;
-                // the head is `a1` (+0x194) against `a0` (+0x198).
-                c.bus.write32(bank + 0x190, table);
-                c.bus.write32(bank + 0x198, idx);
-                c.bus
-                    .write32(bank + 0x194, if seed % 2 == 0 { idx } else { idx + 1 });
-                // Second queue: the same at +0x1c0/+0x1c8 and +0x1c4.
-                c.bus.write32(bank + 0x1c0, table);
-                c.bus.write32(bank + 0x1c8, idx);
-                c.bus.write32(
-                    bank + 0x1c4,
-                    if (seed / 2) % 2 == 0 { idx } else { idx + 1 },
-                );
-                c.bus.write32(table + 4 * idx, 0x1234 + seed);
-            },
-        );
-    }
 
-    pub(crate) use crate::game::fe::ovstateprofile::tests::oc1024_machine;
-    pub(crate) use crate::game::fe::ovstateprofile::tests::oc1024_paths;
 
-    pub(crate) fn oc1024_flush_setup(c: &mut Cpu, seed: u32) {
-        let mut r = oc1024_machine(c, seed, 0x28_a230, 8);
-        let this = DATA + 0x5_0000;
-        c.bus.write32(this + 4, seed % 4);
-        c.bus.write32(
-            this + 0x1cc,
-            if (seed / 4) % 2 == 1 {
-                DATA + 0x5_8000
-            } else {
-                0
-            },
-        );
-        c.bus.write32(this + 0x1d0, r.next_u32());
-        c.g[A0][0] = sx(this);
-        c.pc = 0x0028_a230;
-        if seed % 10 == 9 {
-            // A resume entry inside the function (after an unwind): the
-            // frame is already open, the loop is over.
-            let sp = crate::difftest::SP - 0x20;
-            c.g[SP][0] = sx(sp);
-            c.bus.write64(sp, crate::difftest::RA as u64);
-            c.bus
-                .write64(sp + 0x10, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
-            c.bus
-                .write64(sp + 0x18, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
-            c.g[S0][0] = sx(this);
-            c.pc = if (seed / 10) % 2 == 0 {
-                0x0028_a26c
-            } else {
-                0x0028_a278
-            };
-        }
-    }
 
-    /// `SndLoadQueue_Flush`: the busy word counting down over 0..3 rounds
-    /// (the wait call between them), with and without a buffer to free, callee
-    /// unwinds, and resumes at the tail blocks.
-    #[test]
-    fn snd_load_queue_flush_matches() {
-        check(
-            ee::s07::f_0028a230__generated,
-            snd_load_queue_flush,
-            160,
-            &oc1024_flush_setup,
-        );
-        let paths = oc1024_paths(ee::s07::f_0028a230__generated, 160, &oc1024_flush_setup);
-        assert!(paths >= 6, "only {paths} paths");
-    }
 
-    use crate::game::sound::icepick::worldtriggermanager::tests::oc1548_install_fakes;
-    pub(crate) use crate::game::sound::icepick::worldtriggermanager::tests::OC1548_CTRL;
-    pub(crate) use crate::game::sound::icepick::worldtriggermanager::tests::OC1548_MAGIC;
 
-    /// The two `SndLoadQueue_FinishCurrent` wrappers against their generated
-    /// bodies: the flush argument and the return address of the one call.
-    #[test]
-    fn snd_load_queue_finish_current_ok_matches() {
-        oc1548_install_fakes();
-        check(
-            ee::s08::f_002b9e70__generated,
-            snd_load_queue_finish_current_ok,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x002b_9e70, 0);
-                c.bus.write32(OC1548_CTRL, OC1548_MAGIC);
-                c.g[A0][0] = sx(DATA + 0x1000);
-                c.g[A1][0] = r.next_u32() as u64;
-            },
-        );
-    }
 
-    #[test]
-    fn snd_load_queue_finish_current_fail_matches() {
-        oc1548_install_fakes();
-        check(
-            ee::s08::f_002b9e90__generated,
-            snd_load_queue_finish_current_fail,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x002b_9e90, 0);
-                c.bus.write32(OC1548_CTRL, OC1548_MAGIC);
-                c.g[A0][0] = sx(DATA + 0x1000);
-                c.g[A1][0] = r.next_u32() as u64;
-            },
-        );
-    }
+
 }

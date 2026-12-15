@@ -400,8 +400,6 @@ pub(crate) mod callee {
     /// `strcpy`.
     pub const STRLEN_AND_STRCPY: u32 = 0x0041_66f4;
 
-    /// `PATH_SetTrackControlValue`.
-    pub const PATH_SET_TRACK_CONTROL_VALUE: u32 = 0x003d_0d70;
 
     /// `WorldTriggerManager_GetTriggerInfo`.
     pub const WORLD_TRIGGER_GET_INFO: u32 = 0x002b_63d0;

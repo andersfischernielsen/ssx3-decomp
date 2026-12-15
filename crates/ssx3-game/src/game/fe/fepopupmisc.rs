@@ -8401,9 +8401,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Message center.
 
-    pub(crate) fn wb(c: &mut Cpu, a: u32, v: u8) {
-        c.bus.write8(a, v);
-    }
 
     // -----------------------------------------------------------------------
     // Message center, interrupt table, tags.

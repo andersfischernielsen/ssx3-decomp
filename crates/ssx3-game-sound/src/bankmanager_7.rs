@@ -137,7 +137,11 @@ pub fn ssx_audio_restart_race_music(c: &mut Cpu, self_: u32) -> R<()> {
     {
         return Ok(());
     }
-    gcall(c, SSX_AUDIO_SYSTEM_SET_MUSIC_STATE, [self_, MUSIC_STATE_RACE])?;
+    gcall(
+        c,
+        SSX_AUDIO_SYSTEM_SET_MUSIC_STATE,
+        [self_, MUSIC_STATE_RACE],
+    )?;
     wr(c, self_.wrapping_add(AUDIO_5828), 1);
     gcall(c, MUSIC_PLAYER_STOP_SONG, [player])?;
     gcall(c, SSX_AUDIO_SYSTEM_SELECT_RANDOM_SONG, [self_])?;
@@ -336,11 +340,11 @@ mod tests {
                 }
             )*
 
-            fn arm($c: &mut Cpu) {
+            fn arm(c: &mut Cpu) {
                 $(
                     hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));
                 )*
-                $c.bus.write32(GATE, MAGIC);
+                c.bus.write32(GATE, MAGIC);
             }
         };
     }
@@ -421,15 +425,9 @@ mod tests {
         put32(c, JOURNAL, 0);
         put32(c, SELF + AUDIO_PLAYER, PLAYER_OBJ);
         put32(c, PLAYER_OBJ, MON_BASE);
-        let t0 = 0xa5a5_0000_0000_0000u64
-            | ((r.next_u32() as u64) << 32)
-            | r.next_u32() as u64;
-        let t1 = 0x5a5a_0000_0000_0000u64
-            | ((r.next_u32() as u64) << 32)
-            | r.next_u32() as u64;
-        let t2 = 0xc3c3_0000_0000_0000u64
-            | ((r.next_u32() as u64) << 32)
-            | r.next_u32() as u64;
+        let t0 = 0xa5a5_0000_0000_0000u64 | ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        let t1 = 0x5a5a_0000_0000_0000u64 | ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        let t2 = 0xc3c3_0000_0000_0000u64 | ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
         put64(c, TIMER_0, t0);
         put64(c, TIMER_1, t1);
         put64(c, TIMER_2, t2);
@@ -453,14 +451,7 @@ mod tests {
                 let mode = seed % 8;
                 let enabled = mode >= 2;
                 put32(c, ANS + 4 * ID_IS_MUSIC_ENABLED, enabled as u32);
-                let sed_vals = [
-                    0u32,
-                    1,
-                    0x7fff_ffff,
-                    0x8000_0000,
-                    0xffff_ffff,
-                    0x1234_5678,
-                ];
+                let sed_vals = [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0x1234_5678];
                 let sed = match seed % 8 {
                     0 | 1 => r.next_u32(),
                     _ => sed_vals[(seed / 8) as usize % sed_vals.len()],
@@ -483,7 +474,11 @@ mod tests {
                     }
                     4 => {
                         // song tag 1, 2 or 3: transition, flag value irrelevant.
-                        put32(c, ANS + 4 * ID_GET_TAG, [1u32, 2, 3][(seed / 8) as usize % 3]);
+                        put32(
+                            c,
+                            ANS + 4 * ID_GET_TAG,
+                            [1u32, 2, 3][(seed / 8) as usize % 3],
+                        );
                         put32(c, SELF + AUDIO_530, r.next_u32() | 1);
                     }
                     5 => {
@@ -524,43 +519,38 @@ mod tests {
             a_snd_bank_man_is_bank_in_use(c);
             store_v0(c);
         }
-        fakes::boundary(
-            old,
-            new,
-            64,
-            &|c, seed| {
-                let mut r = mach(c, seed);
-                put64(c, RESULT, 0);
-                for i in 0..NANS {
-                    put32(c, ANS + 4 * i, 0);
-                }
-                put32(c, SELF + MAN_BANKS, TABLE);
-                for i in 0..8u32 {
-                    let state = match (seed + i) % 3 {
-                        0 => 1,
-                        1 => 0,
-                        _ => 2,
-                    };
-                    put32(c, TABLE + i * BANK_STRIDE, state);
-                    put32(c, TABLE + i * BANK_STRIDE + BANK_HANDLE, r.next_u32());
-                }
-                let idx = seed % 8;
-                let handle = if (seed / 8) % 2 == 0 {
-                    r.next_u32()
-                } else {
-                    r.next_u32() | 0x8000_0000
+        fakes::boundary(old, new, 64, &|c, seed| {
+            let mut r = mach(c, seed);
+            put64(c, RESULT, 0);
+            for i in 0..NANS {
+                put32(c, ANS + 4 * i, 0);
+            }
+            put32(c, SELF + MAN_BANKS, TABLE);
+            for i in 0..8u32 {
+                let state = match (seed + i) % 3 {
+                    0 => 1,
+                    1 => 0,
+                    _ => 2,
                 };
-                put32(c, ANS + 4 * ID_GET_HANDLE, handle);
-                let in_use = match (seed / 8) % 4 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 2,
-                    _ => 0xffff_ffff,
-                };
-                put32(c, ANS + 4 * ID_BANK_IN_USE, in_use);
-                set_args(c, &[SELF, idx]);
-            },
-        );
+                put32(c, TABLE + i * BANK_STRIDE, state);
+                put32(c, TABLE + i * BANK_STRIDE + BANK_HANDLE, r.next_u32());
+            }
+            let idx = seed % 8;
+            let handle = if (seed / 8) % 2 == 0 {
+                r.next_u32()
+            } else {
+                r.next_u32() | 0x8000_0000
+            };
+            put32(c, ANS + 4 * ID_GET_HANDLE, handle);
+            let in_use = match (seed / 8) % 4 {
+                0 => 0u32,
+                1 => 1,
+                2 => 2,
+                _ => 0xffff_ffff,
+            };
+            put32(c, ANS + 4 * ID_BANK_IN_USE, in_use);
+            set_args(c, &[SELF, idx]);
+        });
     }
 
     /// No guest calls. Branches: bank entry state 1 (returns the handle word, sign-extended)

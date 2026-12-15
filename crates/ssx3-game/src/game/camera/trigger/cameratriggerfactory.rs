@@ -713,10 +713,6 @@ pub(crate) mod callee {
         f: ee::s12::f_00370d60,
     };
 
-    pub const STOP_LOADING_SCREEN_LOOP: Callee = Callee {
-        addr: 0x0028_fa98,
-        f: ee::s07::f_0028fa98,
-    };
 
     pub const CLEAR_NEW_REWARDS: Callee = Callee {
         addr: 0x0015_a510,
@@ -828,10 +824,6 @@ pub(crate) mod callee {
         f: ee::s07::f_002625c8,
     };
 
-    pub const SSX_AUDIO_PLAY_MUSIC: Callee = Callee {
-        addr: 0x0028_cf98,
-        f: ee::s07::f_0028cf98,
-    };
 
     pub const SPOKE_CHASE_GET_FOCUS_POINT: Callee = Callee {
         addr: 0x0017_7ef8,
@@ -852,9 +844,7 @@ pub(crate) mod callee {
 
     pub const LOBBY_API_SEND: u32 = 0x003e_8b10;
 
-    pub const SSX_AUDIO_RESUME_SFX: u32 = 0x0029_ce70;
 
-    pub const SSX_AUDIO_IS_TRACK_GROUP5: u32 = 0x002a_3f90;
 
     pub const MEM_REPORT_STATS_LOCKED: u32 = 0x0031_9cc8;
 

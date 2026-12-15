@@ -309,8 +309,7 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
                 let id = rd32(c, track);
                 gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, id])?
             } else {
-                let category =
-                    gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, pending])?;
+                let category = gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, pending])?;
                 wr32(c, this.wrapping_add(PEAK_TRACK), NO_TRACK);
                 category
             };
@@ -342,8 +341,7 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
                 )?;
             } else {
                 let track = rd32(c, this.wrapping_add(PEAK_TRACK));
-                let category =
-                    gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, track])?;
+                let category = gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, track])?;
                 match category {
                     1 => peak_bank_gain(c, this, 1)?,
                     2 => peak_bank_gain(c, this, 2)?,
@@ -356,11 +354,7 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
             Ok(())
         }
         4 => {
-            gcall(
-                c,
-                SSX_AUDIO_SYSTEM_PLAY_MUSIC,
-                [this, 0, 0, 0xffff_ffff, 0],
-            )?;
+            gcall(c, SSX_AUDIO_SYSTEM_PLAY_MUSIC, [this, 0, 0, 0xffff_ffff, 0])?;
             wr32(c, this.wrapping_add(PEAK_DIRTY), 0);
             Ok(())
         }
@@ -407,7 +401,7 @@ fn music_landed(c: &mut Cpu, sys: u32, was_in_air: u32) -> R<()> {
     }
     gcall(c, MUSIC_PLAYER_SET_SONG_VOLUME, [monitor, 0x7f])?;
     let gain = rdf(c, sys.wrapping_add(MUSIC_GAIN));
-    let pct = gain * FpuF32::from_bits(0x42c8_0000);
+    let pct = gain * FpuF32(0x42c8_0000);
     let level = sext8(pct.to_i32() as u32);
     gcall(c, MUSIC_PLAYER_SET_VOLUME_PERCENT, [monitor, level])?;
     Ok(())
@@ -458,7 +452,11 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
     wr32(c, GP_IN_AIR, 0);
     let mut play = false;
     if fast {
-        let duck = gcall(c, MUSIC_PLAYER_GET_DUCK_TO_LOOPS, [sys.wrapping_add(PLAYER)])?;
+        let duck = gcall(
+            c,
+            MUSIC_PLAYER_GET_DUCK_TO_LOOPS,
+            [sys.wrapping_add(PLAYER)],
+        )?;
         if duck == 1 {
             if gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP2_EVENT, [sys])? == 0 {
                 if gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP3_EVENT, [sys])? == 0 {
@@ -473,7 +471,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
     let replay = gcall(c, SSX_AUDIO_SYSTEM_IS_REPLAY_PLAYING, [sys])? != 0;
     let was_in_air = rd32(c, GP_WAS_IN_AIR);
     if !replay {
-        let moving = FpuF32::from_bits(0x4000_0000).lt(speed);
+        let moving = FpuF32(0x4000_0000).lt(speed);
         if !moving {
             let was_in_air = rd32(c, GP_WAS_IN_AIR);
             return music_landed(c, sys, was_in_air);
@@ -495,7 +493,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
             let air = rd32(c, rider.wrapping_add(RIDER_AIR));
             let h = rdf(c, air.wrapping_add(AIR_HEIGHT));
             let peak = rdf(c, air.wrapping_add(AIR_PEAK));
-            let half = FpuF32::from_bits(0x3f00_0000);
+            let half = FpuF32(0x3f00_0000);
             let mut h_high = (peak - h) * half;
             if h_high.lt(half) {
                 h_high = half;
@@ -506,10 +504,10 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
 
         let k = rdf(c, GP_SPEED_K);
         let below = low.lt(high);
-        let half = FpuF32::from_bits(0x3f00_0000);
-        let one = FpuF32::from_bits(0x3f80_0000);
-        let vmax = FpuF32::from_bits(0x42fe_0000);
-        let vmin = FpuF32::from_bits(0x41a0_0000);
+        let half = FpuF32(0x3f00_0000);
+        let one = FpuF32(0x3f80_0000);
+        let vmax = FpuF32(0x42fe_0000);
+        let vmin = FpuF32(0x41a0_0000);
         let scaled = (speed * k) * half;
         let inv = rdf(c, GP_INV);
         let rest = one - scaled;
@@ -518,7 +516,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
 
         if below {
             let ratio = low.div(high);
-            let t = vmax - ratio * FpuF32::from_bits(0x42d6_0000);
+            let t = vmax - ratio * FpuF32(0x42d6_0000);
             let v = t.min(vmax).max(vmin);
             let music_vol = sext8(v.to_i32() as u32);
             if play {
@@ -527,7 +525,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
                 let n = 0x7fu32.wrapping_sub(music_vol.wrapping_sub(0x14));
                 let scaled_gain = gain * inv;
                 let g = FpuF32::from_i32(n as i32) * scaled_gain;
-                let pct = g * FpuF32::from_bits(0x42c8_0000);
+                let pct = g * FpuF32(0x42c8_0000);
                 wrf(c, sys.wrapping_add(MUSIC_GAIN), g);
                 let level = sext8(pct.to_i32() as u32);
                 gcall(c, MUSIC_PLAYER_SET_VOLUME_PERCENT, [monitor, level])?;
@@ -550,7 +548,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
                 let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
                 let gain = rdf(c, gain_ptr);
                 wrf(c, sys.wrapping_add(MUSIC_GAIN), gain);
-                let pct = gain * FpuF32::from_bits(0x42c8_0000);
+                let pct = gain * FpuF32(0x42c8_0000);
                 let level = sext8(pct.to_i32() as u32);
                 gcall(c, MUSIC_PLAYER_SET_VOLUME_PERCENT, [monitor, level])?;
             }
@@ -602,20 +600,20 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
+    ($name:ident, $f:ident $(, $i:expr)* $(,)?) => {
         fn $name(c: &mut Cpu) {
             let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
+            let r = $f(c $(, arg(c, $i))*);
             done_value(c, ra, r);
         }
     };
 }
 
 macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
+    ($name:ident, $f:ident $(, $i:expr)* $(,)?) => {
         fn $name(c: &mut Cpu) {
             let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
+            let r = $f(c $(, arg(c, $i))*);
             done_void(c, ra, r);
         }
     };
@@ -1288,50 +1286,38 @@ mod tests {
     fn ssx_audio_system_is_track_group5_boundary() {
         wrapped_v0!(old_group5, ssx3_ee::s08::f_002a3f90__generated);
         wrapped_v0!(new_group5, a_ssx_audio_system_is_track_group5);
-        run(
-            old_group5,
-            new_group5,
-            0x002a_3f90,
-            64,
-            &|c, r, seed| {
-                let id = match seed % 6 {
-                    0 => 0x11,
-                    1 => 0x15,
-                    2 => 0x10,
-                    3 => 0x16,
-                    4 => r.next_u32(),
-                    _ => 0x11 + r.next_u32() % 5,
-                };
-                put32(c, TRACK_REC, id);
-                put32(c, A_GROUP5, (seed >> 1) & 1);
-                args(c, &[SYS]);
-            },
-        );
+        run(old_group5, new_group5, 0x002a_3f90, 64, &|c, r, seed| {
+            let id = match seed % 6 {
+                0 => 0x11,
+                1 => 0x15,
+                2 => 0x10,
+                3 => 0x16,
+                4 => r.next_u32(),
+                _ => 0x11 + r.next_u32() % 5,
+            };
+            put32(c, TRACK_REC, id);
+            put32(c, A_GROUP5, (seed >> 1) & 1);
+            args(c, &[SYS]);
+        });
     }
 
     #[test]
     fn ssx_audio_system_is_track_group4_boundary() {
         wrapped_v0!(old_group4, ssx3_ee::s08::f_002a3fe8__generated);
         wrapped_v0!(new_group4, a_ssx_audio_system_is_track_group4);
-        run(
-            old_group4,
-            new_group4,
-            0x002a_3fe8,
-            64,
-            &|c, r, seed| {
-                let id = match seed % 6 {
-                    0 => 0xe,
-                    1 => 0x10,
-                    2 => 0xd,
-                    3 => 0x11,
-                    4 => r.next_u32(),
-                    _ => 0xe + r.next_u32() % 3,
-                };
-                put32(c, TRACK_REC, id);
-                put32(c, A_GROUP4, (seed >> 1) & 1);
-                args(c, &[SYS]);
-            },
-        );
+        run(old_group4, new_group4, 0x002a_3fe8, 64, &|c, r, seed| {
+            let id = match seed % 6 {
+                0 => 0xe,
+                1 => 0x10,
+                2 => 0xd,
+                3 => 0x11,
+                4 => r.next_u32(),
+                _ => 0xe + r.next_u32() % 3,
+            };
+            put32(c, TRACK_REC, id);
+            put32(c, A_GROUP4, (seed >> 1) & 1);
+            args(c, &[SYS]);
+        });
     }
 
     // --- Next sibling track-id group 4..0 predicates. ------------------------------------------
@@ -1388,7 +1374,11 @@ mod tests {
                     7 => r.next_u32(),
                     _ => 0xe + r.next_u32() % 3,
                 };
-                let high = if seed & 1 == 0 { 0u64 } else { r.next_u32() as u64 };
+                let high = if seed & 1 == 0 {
+                    0u64
+                } else {
+                    r.next_u32() as u64
+                };
                 c.g[A1][0] = (high << 32) | low as u64;
             },
             fakes::kernel_map,
@@ -1418,7 +1408,11 @@ mod tests {
                     7 => r.next_u32(),
                     _ => 5 + r.next_u32() % 3,
                 };
-                let high = if seed & 1 == 0 { 0u64 } else { r.next_u32() as u64 };
+                let high = if seed & 1 == 0 {
+                    0u64
+                } else {
+                    r.next_u32() as u64
+                };
                 c.g[A1][0] = (high << 32) | low as u64;
             },
             fakes::kernel_map,
@@ -1448,7 +1442,11 @@ mod tests {
                     7 => r.next_u32(),
                     _ => 8 + r.next_u32() % 3,
                 };
-                let high = if seed & 1 == 0 { 0u64 } else { r.next_u32() as u64 };
+                let high = if seed & 1 == 0 {
+                    0u64
+                } else {
+                    r.next_u32() as u64
+                };
                 c.g[A1][0] = (high << 32) | low as u64;
             },
             fakes::kernel_map,
@@ -1478,7 +1476,11 @@ mod tests {
                     7 => r.next_u32(),
                     _ => 0xb + r.next_u32() % 3,
                 };
-                let high = if seed & 1 == 0 { 0u64 } else { r.next_u32() as u64 };
+                let high = if seed & 1 == 0 {
+                    0u64
+                } else {
+                    r.next_u32() as u64
+                };
                 c.g[A1][0] = (high << 32) | low as u64;
             },
             fakes::kernel_map,
@@ -1493,18 +1495,11 @@ mod tests {
     fn ssx_audio_system_is_race_type6_to11_boundary() {
         wrapped_v0!(old_race, ssx3_ee::s08::f_002a42c8__generated);
         wrapped_v0!(new_race, a_ssx_audio_system_is_race_type6_to11);
-        run(
-            old_race,
-            new_race,
-            0x002a_42c8,
-            64,
-            &|c, _r, seed| {
-                let v = [0u8, 5, 6, 7, 11, 12, 13, 0x7f, 0x80, 0xff];
-                c.bus
-                    .write8(0x0053_5c12, v[(seed as usize) % v.len()]);
-                args(c, &[SYS]);
-            },
-        );
+        run(old_race, new_race, 0x002a_42c8, 64, &|c, _r, seed| {
+            let v = [0u8, 5, 6, 7, 11, 12, 13, 0x7f, 0x80, 0xff];
+            c.bus.write8(0x0053_5c12, v[(seed as usize) % v.len()]);
+            args(c, &[SYS]);
+        });
     }
 
     // --- MusicPlayer_ClearLoopsActive. ---------------------------------------------------------
@@ -1521,7 +1516,7 @@ mod tests {
                 let song = if seed % 3 == 0 { 0 } else { SONG };
                 put32(c, SYS + 0x408, song);
                 let rv = r.next_u32();
-                let v = pick(r, &[1, 0xffff_ffff, rv]);
+                let v = pick(&mut r, &[1, 0xffff_ffff, rv]);
                 put32(c, SONG + 0x4c, v);
             },
             fakes::kernel_map,
@@ -1621,11 +1616,7 @@ mod tests {
         let speed_case = s % 7;
         let hold_case = (s / 7) % 2;
         let play_case = (s / 14) % 6;
-        put32(
-            c,
-            SYS + HOLD,
-            if hold_case == 0 { 1 } else { 0xffff_ffff },
-        );
+        put32(c, SYS + HOLD, if hold_case == 0 { 1 } else { 0xffff_ffff });
         put32(c, A_MOTION, if speed_case == 0 { 0 } else { 1 });
         put32(
             c,
@@ -1758,14 +1749,22 @@ mod tests {
         put32(c, A_BIGAIR, 0);
         put32(c, A_HALFPIPE, 0);
         put32(c, A_TRIGGER, 0);
-        put32(c, A_OVERLAY, match takeoff {
-            0 => 0,
-            _ => 1,
-        });
-        put32(c, A_MUSIC_ENABLED, match takeoff {
-            2 => 1,
-            _ => 0,
-        });
+        put32(
+            c,
+            A_OVERLAY,
+            match takeoff {
+                0 => 0,
+                _ => 1,
+            },
+        );
+        put32(
+            c,
+            A_MUSIC_ENABLED,
+            match takeoff {
+                2 => 1,
+                _ => 0,
+            },
+        );
         put32(c, A_LOOPS, 0);
         let g = r.edge_f32();
         put32(c, GAIN_TMP, g);

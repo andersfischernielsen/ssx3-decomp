@@ -153,10 +153,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00317e98,
     };
 
-    pub const STREAM_BUFFER_CTOR: Callee = Callee {
-        addr: 0x002a_99d8,
-        f: ee::s08::f_002a99d8,
-    };
 
     pub const BX_STRING_ALLOC_COPY: Callee = Callee {
         addr: 0x0031_81e8,

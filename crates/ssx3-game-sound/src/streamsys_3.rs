@@ -592,7 +592,8 @@ pub fn ssx_audio_system_base_ctor(
 /// `cStreamInstance::cStreamInstance1(cSndPlayOpts *p, char *mem, int size, int n, int maxChunks)`
 /// (0x002a9c00, `StreamBuffer_ctor_2`): copies the volume control from the play options, scales
 /// the level's base volume by it (clamped to 0..127 with PS2 FPU arithmetic) and writes the
-/// clamped current `.vol` byte, keeps `mem` as an external buffer and opens the SND stream.
+/// clamped current `.vol` byte (the null-control path skips both), keeps `mem` as an external
+/// buffer and opens the SND stream.
 /// Returns `this` (whole incoming `a0`).
 pub fn stream_buffer_ctor_2(
     c: &mut Cpu,
@@ -633,23 +634,25 @@ pub fn stream_buffer_ctor_2(
         };
         let store_addr = base_ptr.wrapping_add(inst_a.wrapping_shl(2));
         wr32(c, store_addr, clamped);
-    }
 
-    // p->mCurrent[mInst].vol = clamp(p->mBaseVol[mInst], 0, 127).
-    let inst = rd32(c, player.wrapping_add(0x1c));
-    let current = rd32(c, player.wrapping_add(0x20));
-    let base_vol_ptr = rd32(c, player.wrapping_add(0x38));
-    let base_addr = base_vol_ptr.wrapping_add(inst.wrapping_shl(2));
-    let cur_addr = current.wrapping_add(inst.wrapping_mul(PLAY_OPT_SIZE));
-    let raw_base = c.lw(base_addr) as i32;
-    let clamped = if raw_base >= 127 {
-        0x7f
-    } else if raw_base < 0 {
-        0
-    } else {
-        c.lbu(base_addr) as u32
-    };
-    wr8(c, cur_addr.wrapping_add(OPT_VOL), clamped);
+        // p->mCurrent[mInst].vol = clamp(p->mBaseVol[mInst], 0, 127).
+        // Only done when there is a volume-control scale (the old body's early
+        // exit on a null mVolControl skips this store too).
+        let inst = rd32(c, player.wrapping_add(0x1c));
+        let current = rd32(c, player.wrapping_add(0x20));
+        let base_vol_ptr = rd32(c, player.wrapping_add(0x38));
+        let base_addr = base_vol_ptr.wrapping_add(inst.wrapping_shl(2));
+        let cur_addr = current.wrapping_add(inst.wrapping_mul(PLAY_OPT_SIZE));
+        let raw_base = c.lw(base_addr) as i32;
+        let clamped = if raw_base >= 127 {
+            0x7f
+        } else if raw_base < 0 {
+            0
+        } else {
+            c.lbu(base_addr) as u32
+        };
+        wr8(c, cur_addr.wrapping_add(OPT_VOL), clamped);
+    }
 
     wr32(c, t.wrapping_add(SB_BUFFER), mem);
     wr32(c, t.wrapping_add(SB_EXTERNAL), 1);
@@ -856,6 +859,7 @@ fn done_whole(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
+#[allow(dead_code)]
 fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
     if let Ok(v) = r {
         c.f[0] = v.0;
@@ -904,47 +908,61 @@ fn a_stream_buffer_ctor_2(c: &mut Cpu) {
     done_whole(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_get_request_position(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    done_float(c, ra, stream_buffer_get_request_position(c, arg(c, 0)));
+    let r = stream_buffer_get_request_position(c, arg(c, 0));
+    done_float(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_has_buffered(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_buffer_has_buffered(c, arg(c, 0), arg64(c, 1));
     done_u32(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_is_request_pending(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    done_u32(c, ra, stream_buffer_is_request_pending(c, arg(c, 0)));
+    let r = stream_buffer_is_request_pending(c, arg(c, 0));
+    done_u32(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_clear_prebuffer(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    done(c, ra, stream_buffer_clear_prebuffer(c, arg(c, 0)));
+    let r = stream_buffer_clear_prebuffer(c, arg(c, 0));
+    done(c, ra, r);
 }
 
 fn a_stream_buffer_clear_prebuffer_handle(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    done(c, ra, stream_buffer_clear_prebuffer_handle(c, arg(c, 1)));
+    let handle = arg(c, 1);
+    let r = stream_buffer_clear_prebuffer_handle(c, handle);
+    done(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_get_request_length(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    done_float(c, ra, stream_buffer_get_request_length(c, arg(c, 0)));
+    let r = stream_buffer_get_request_length(c, arg(c, 0));
+    done_float(c, ra, r);
 }
 
 fn a_stream_buffer_pause(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    done(c, ra, stream_buffer_pause(c, arg(c, 0)));
+    let r = stream_buffer_pause(c, arg(c, 0));
+    done(c, ra, r);
 }
 
 fn a_stream_buffer_resume(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    done(c, ra, stream_buffer_resume(c, arg(c, 0)));
+    let r = stream_buffer_resume(c, arg(c, 0));
+    done(c, ra, r);
 }
 
+#[allow(dead_code)]
 fn a_stream_buffer_queue_from_big(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_buffer_queue_from_big(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
@@ -953,11 +971,10 @@ fn a_stream_buffer_queue_from_big(c: &mut Cpu) {
 
 fn a_stream_buffer_set_stream_param(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    done_whole(
-        c,
-        ra,
-        stream_buffer_set_stream_param(c, arg(c, 0), arg(c, 1)),
-    );
+    let a0 = arg(c, 0);
+    let a1 = arg(c, 1);
+    let r = stream_buffer_set_stream_param(c, a0, a1);
+    done_whole(c, ra, r);
 }
 
 fn a_stream_array_create_stream_ex(c: &mut Cpu) {
@@ -990,42 +1007,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x002a_9c00, a_stream_buffer_ctor_2, "StreamBuffer_ctor_2"),
     (
-        0x002a_a0c0,
-        a_stream_buffer_get_request_position,
-        "StreamBuffer_GetRequestPosition",
-    ),
-    (
-        0x002a_a150,
-        a_stream_buffer_has_buffered,
-        "StreamBuffer_HasBuffered",
-    ),
-    (
-        0x002a_a188,
-        a_stream_buffer_is_request_pending,
-        "StreamBuffer_IsRequestPending",
-    ),
-    (
-        0x002a_a1e8,
-        a_stream_buffer_clear_prebuffer,
-        "StreamBuffer_ClearPrebuffer",
-    ),
-    (
         0x002a_a240,
         a_stream_buffer_clear_prebuffer_handle,
         "StreamBuffer_ClearPrebufferHandle",
     ),
-    (
-        0x002a_a260,
-        a_stream_buffer_get_request_length,
-        "StreamBuffer_GetRequestLength",
-    ),
     (0x002a_a2b0, a_stream_buffer_pause, "StreamBuffer_Pause"),
     (0x002a_a2e8, a_stream_buffer_resume, "StreamBuffer_Resume"),
-    (
-        0x002a_a398,
-        a_stream_buffer_queue_from_big,
-        "StreamBuffer_QueueFromBig",
-    ),
     (
         0x002a_a448,
         a_stream_buffer_set_stream_param,
@@ -1837,7 +1824,7 @@ mod tests {
         new_into_v0(c, a_stream_buffer_ctor_2);
     }
 
-    // Branches: null volume control (base volume kept and copied to the current option) vs a
+    // Branches: null volume control (base volume kept, current option left untouched) vs a
     // scale pointer; product below 0 (clamped to 0), in [0, 127) (truncated), and at or above
     // 127 (clamped to 127) including fractional products and PS2 edge floats; the current
     // option's `.vol` clamp for negative, 0..126 and >= 127 base volumes; level index 0..=3;

@@ -456,10 +456,6 @@ pub(crate) mod callee {
         f: ee::s07::Path_HasEventInRange,
     };
 
-    pub const SND_BANK_MAN_INIT_LOAD_REQUEST: Callee = Callee {
-        addr: 0x0028_b930,
-        f: ee::s07::SndBankMan_InitLoadRequest,
-    };
 
     pub const MULTIPARTICLE_MAN_CLEAR: Callee = Callee {
         addr: 0x0035_7b38,
@@ -628,14 +624,8 @@ pub(crate) mod addr {
     /// `BankMonitor_TimerKill` caller at 0x2ADDE0.
     pub const BANK_MONITOR_TIMER_RESET: u32 = 0x002a_dde0;
 
-    /// `free` on a `SpeechBank` voice block.
-    pub const SPEECH_BANK_FREE_CALLBACK: u32 = 0x003d_6ca0;
 
-    /// `func_002523A8` (UI engine teardown).
-    pub const UI_ENGINE_TEARDOWN: u32 = 0x0025_23a8;
 
-    /// `fmodf`.
-    pub const FMODF: u32 = 0x0040_d8d0;
 
     /// `cMemMan_alloc(size, vtable, flags, align)`.
     pub const MEM_MAN_ALLOC: u32 = 0x0031_7d70;

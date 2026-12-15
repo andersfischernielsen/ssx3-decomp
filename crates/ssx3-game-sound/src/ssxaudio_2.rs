@@ -104,10 +104,8 @@ const FADE_MIX_APPLIED: u32 = 0x6308;
 
 /// The channels following the fade, in the old body's order: `(mask bit, volume base, mix gain,
 /// duck level)`.
-const FADE_FIRST: [(u32, u32, u32, u32); 2] = [
-    (0x1, 0x62d0, 0x63e8, 0x6398),
-    (0x2, 0x6310, 0x63f8, 0x63a8),
-];
+const FADE_FIRST: [(u32, u32, u32, u32); 2] =
+    [(0x1, 0x62d0, 0x63e8, 0x6398), (0x2, 0x6310, 0x63f8, 0x63a8)];
 const FADE_LATER: [(u32, u32, u32, u32); 6] = [
     (0x8, 0x62e0, 0x63ec, 0x639c),
     (0x80, 0x62f0, 0x63f0, 0x63a0),
@@ -385,7 +383,11 @@ pub fn sndloadqueue_ctor(c: &mut Cpu, this: u64) -> R<u64> {
     wr32(c, at.wrapping_add(ASYNC_FILENAME_INDEX), CIRC_SIZE);
     wr32(c, at.wrapping_add(ASYNC_FILENAME_INDEX + CIRC_HEAD), 0);
     wr32(c, at.wrapping_add(ASYNC_FILENAME_INDEX + CIRC_TAIL), 0);
-    wr32(c, at.wrapping_add(ASYNC_USER_HANDLE + CIRC_ARRAY), p0 as u32);
+    wr32(
+        c,
+        at.wrapping_add(ASYNC_USER_HANDLE + CIRC_ARRAY),
+        p0 as u32,
+    );
     let p1 = call_wide(
         c,
         OPERATOR_NEW,
@@ -413,7 +415,11 @@ pub fn sndloadqueue_ctor(c: &mut Cpu, this: u64) -> R<u64> {
         OPERATOR_NEW,
         &[CIRC_BUFFER_SIZE as u64, STR_CIRC_FIFO_BUFF as u64, 0, 0],
     )?;
-    wr32(c, at.wrapping_add(ASYNC_MAIN_MEM_FLAGS + CIRC_ARRAY), p3 as u32);
+    wr32(
+        c,
+        at.wrapping_add(ASYNC_MAIN_MEM_FLAGS + CIRC_ARRAY),
+        p3 as u32,
+    );
     wr32(c, at.wrapping_add(ASYNC_BUFFER), 0);
     wr32(c, at.wrapping_add(ASYNC_BUFFER_SIZE), 0);
     let g = gp(c);
@@ -554,21 +560,14 @@ pub fn ssx_audio_system_set_mix_preset(c: &mut Cpu, this: u32, id: u64) -> R<()>
     let fade = rdf(c, preset.wrapping_add(AUD_MIX_TIME));
     if fade.eq_s(FpuF32::ZERO) {
         for (i, &ch) in PRESET_CHANNELS.iter().enumerate() {
-            wrf(
-                c,
-                this.wrapping_add(AUD_MIX_LEVEL + 4 * ch),
-                gains[i],
-            );
+            wrf(c, this.wrapping_add(AUD_MIX_LEVEL + 4 * ch), gains[i]);
         }
         for k in 0..AUD_MIX_COUNT {
             let duck = rdf(
                 c,
                 this.wrapping_add(AUD_CHAN_GAIN + k * AUDIO_CHANNEL_STRIDE),
             );
-            let level = rdf(
-                c,
-                this.wrapping_add(AUD_MIX_LEVEL + k * AUDIO_MIX_STRIDE),
-            );
+            let level = rdf(c, this.wrapping_add(AUD_MIX_LEVEL + k * AUDIO_MIX_STRIDE));
             wrf(
                 c,
                 this.wrapping_add(AUD_CHAN_OUT + k * AUDIO_CHANNEL_STRIDE),
@@ -703,16 +702,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_crowd_state_callback,
         "SSXAudioSystem_CrowdStateCallback",
     ),
-    (
-        0x0028_9830,
-        a_set_duck_gain,
-        "SSXAudioSystem_SetDuckGain",
-    ),
-    (
-        0x0028_99e8,
-        a_is_sound_mode2,
-        "SSXAudioSystem_IsSoundMode2",
-    ),
+    (0x0028_9830, a_set_duck_gain, "SSXAudioSystem_SetDuckGain"),
+    (0x0028_99e8, a_is_sound_mode2, "SSXAudioSystem_IsSoundMode2"),
     (
         0x0028_9b18,
         a_on_anim_sound_event,
@@ -731,16 +722,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0028_a058, a_sndloadqueue_ctor, "SndLoadQueue_ctor"),
     (0x0028_a148, a_snd_load_queue_dtor, "SndLoadQueue_dtor"),
     (0x002a_77f8, a_ini_parser_ctor, "IniParser_ctor"),
-    (
-        0x002a_7ff8,
-        a_ini_parser_get_string,
-        "IniParser_GetString",
-    ),
-    (
-        0x0028_83b0,
-        a_set_mix_preset,
-        "SSXAudioSystem_SetMixPreset",
-    ),
+    (0x002a_7ff8, a_ini_parser_get_string, "IniParser_GetString"),
+    (0x0028_83b0, a_set_mix_preset, "SSXAudioSystem_SetMixPreset"),
     (0x0028_7c48, a_update_fade, "SSXAudioSystem_UpdateFade"),
 ];
 
@@ -931,7 +914,11 @@ mod tests {
 
     fn fake_bxfile_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_bxfile_size), ee::s10::f_00317f98__generated);
+            return fall_back(
+                c,
+                prev_cell(fake_bxfile_size),
+                ee::s10::f_00317f98__generated,
+            );
         }
         fakes::fake_call(c, 0x0031_7f98);
         c.g[V0][0] = c.bus.read64(ANS_SIZE);
@@ -939,7 +926,11 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_operator_new), ee::s10::f_00317e30__generated);
+            return fall_back(
+                c,
+                prev_cell(fake_operator_new),
+                ee::s10::f_00317e30__generated,
+            );
         }
         fakes::fake_call(c, 0x0031_7e30);
         let n = c.bus.read32(ALLOC_CTR);
@@ -1226,7 +1217,11 @@ mod tests {
                     _ => sx(7),
                 };
                 put64(c, ANS_VIEW, view);
-                put32(c, world + WORLD_AUDIO, if seed % 2 == 0 { 0 } else { 1 + seed % 5 });
+                put32(
+                    c,
+                    world + WORLD_AUDIO,
+                    if seed % 2 == 0 { 0 } else { 1 + seed % 5 },
+                );
                 c.g[A0][0] = sx(SELF) | (if seed % 5 == 0 { 1u64 << 32 } else { 0 });
             },
             fakes::kernel_map,
@@ -1451,11 +1446,7 @@ mod tests {
                 for k in 0..0x80u32 {
                     put32(c, QUEUE + 4 * k, r.next_u32());
                 }
-                let mask = if seed < 64 {
-                    seed / 4
-                } else {
-                    r.next_u32()
-                };
+                let mask = if seed < 64 { seed / 4 } else { r.next_u32() };
                 let offsets = [0x1c0u32, 0x1b0, 0x1a0, 0x190];
                 for (i, &off) in offsets.iter().enumerate() {
                     let val = if mask & (1u32 << i) != 0 {
@@ -1586,7 +1577,11 @@ mod tests {
                 }
                 put32(c, GAME_GP.wrapping_add(GP_DT as u32), r.edge_f32());
                 for k in 0..10u32 {
-                    put32(c, GAME_GP.wrapping_add(GP_VOICE_WEIGHTS + 4 * k), r.edge_f32());
+                    put32(
+                        c,
+                        GAME_GP.wrapping_add(GP_VOICE_WEIGHTS + 4 * k),
+                        r.edge_f32(),
+                    );
                 }
                 for p in 0..4u32 {
                     let base_p = this + AUD_MIXES + p * AUD_MIX_SIZE;
@@ -1620,7 +1615,10 @@ mod tests {
                     8 => ((r.next_u32() as u64 % 4) | (1u64 << 32), 2u32),
                     _ => {
                         let want = seed / 10 % 2;
-                        (if want == 0 { 3u64 } else { 1u64 }, if want == 0 { 3u32 } else { 2u32 })
+                        (
+                            if want == 0 { 3u64 } else { 1u64 },
+                            if want == 0 { 3u32 } else { 2u32 },
+                        )
                     }
                 };
                 put32(c, this + AUD_LAST_MIX, last);
@@ -1646,7 +1644,11 @@ mod tests {
                 let this = SELF;
                 fill_f(c, &mut r, this + 0x62d0, 0x50);
                 for k in 0..10u32 {
-                    put32(c, GAME_GP.wrapping_add(GP_VOICE_WEIGHTS + 4 * k), r.edge_f32());
+                    put32(
+                        c,
+                        GAME_GP.wrapping_add(GP_VOICE_WEIGHTS + 4 * k),
+                        r.edge_f32(),
+                    );
                 }
                 put32(c, this + FADE_FADING, if seed % 5 == 0 { 0 } else { 1 });
                 let (cur, rate, target) = match (seed / 5) % 6 {

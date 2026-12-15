@@ -554,10 +554,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002a7ef0,
     };
 
-    pub const INI_PARSER_READ_QUOTED_STRING: Callee = Callee {
-        addr: 0x002a_7cf0,
-        f: ee::s08::f_002a7cf0,
-    };
 
     pub const AUDIO_STOP_WIPEOUT_LOOP: Callee = Callee {
         addr: 0x0029_6e20,
@@ -720,11 +716,8 @@ pub(crate) mod callee {
 
     pub const VSPRINTF: u32 = 0x0041_86c8;
 
-    pub const AUDIO_GET_MUSIC_TIER: u32 = 0x002b_49e0;
 
-    pub const AUDIO_GET_TRACK_TYPE: u32 = 0x002a_1e20;
 
-    pub const AUDIO_PLAY_MUSIC: u32 = 0x0028_cf98;
 
     pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME_2: u32 = 0x0039_7cc0;
 
@@ -758,25 +751,9 @@ pub(crate) mod callee {
         f: ee::s08::f_002b24c0,
     };
 
-    pub const SND_BANK_IS_LOADED_WITH_NAME: Callee = Callee {
-        addr: 0x0028_b830,
-        f: ee::s07::f_0028b830,
-    };
 
-    pub const SND_LOAD_QUEUE_CANCEL_BANK: Callee = Callee {
-        addr: 0x0028_a728,
-        f: ee::s07::f_0028a728,
-    };
 
-    pub const SND_LOAD_QUEUE_PUSH: Callee = Callee {
-        addr: 0x0028_a558,
-        f: ee::s07::f_0028a558,
-    };
 
-    pub const CLEAR_MUSIC_TRIGGER: Callee = Callee {
-        addr: 0x0028_d7d8,
-        f: ee::s07::f_0028d7d8,
-    };
 
     pub const SPRAY_CONFIGURE_FOR_RIDER: Callee = Callee {
         addr: 0x002e_26b8,
@@ -848,15 +825,7 @@ pub(crate) mod callee {
         f: ee::s01::f_0014e9c0,
     };
 
-    pub const AUDIO_LEVEL_TO_VOLUME_2: Callee = Callee {
-        addr: 0x0028_73d8,
-        f: ee::s07::f_002873d8,
-    };
 
-    pub const AUDIO_SET_CHANNEL_VOLUME_2: Callee = Callee {
-        addr: 0x0028_7700,
-        f: ee::s07::f_00287700,
-    };
 
     // `call_indirect` targets the generator left as table calls.
 
@@ -889,13 +858,9 @@ pub(crate) mod callee {
 
     pub const AVALANCHE_RESET_ONE: u32 = 0x0037_15b0;
 
-    pub const PATH_PLAT_RESUME: u32 = 0x003b_58a0;
 
-    pub const PATH_PLAT_SUSPEND: u32 = 0x003b_58d8;
 
-    pub const PATH_PLAT_SET_RUNNING: u32 = 0x003b_7fb8;
 
-    pub const PATH_PLAT_STOP: u32 = 0x003b_8790;
 
     pub const VOIP_MAN_DEACTIVATE: Callee = Callee {
         addr: 0x0026_6e88,
@@ -982,10 +947,6 @@ pub(crate) mod callee {
         f: ee::s01::f_00147798,
     };
 
-    pub const SND_LOAD_QUEUE_FLUSH: Callee = Callee {
-        addr: 0x0028_a230,
-        f: ee::s07::f_0028a230,
-    };
 
     pub const BOLT_FILE_ACQUIRE: Callee = Callee {
         addr: 0x0019_da10,
@@ -1007,10 +968,6 @@ pub(crate) mod callee {
         f: ee::s13::f_0039fb30,
     };
 
-    pub const SPEECH_INSTANCE_CTOR: Callee = Callee {
-        addr: 0x002a_fa68,
-        f: ee::s08::f_002afa68,
-    };
 
     pub const APP_MODULE_TRY_EXIT_2: Callee = Callee {
         addr: 0x0023_1cf0,
@@ -1143,10 +1100,6 @@ pub(crate) mod callee {
         f: ee::s03::NetFEState_ShowPopup,
     };
 
-    pub const MEM_ALLOC_NAMED_128: Callee = Callee {
-        addr: 0x0025_2fa0,
-        f: ee::s06::MEM_AllocNamed128,
-    };
 
     pub const UI_STATE_MGR_SWITCH_STATE: Callee = Callee {
         addr: 0x0039_f400,
@@ -1208,15 +1161,7 @@ pub(crate) mod callee {
         f: ee::s11::SplineModifier_GetPathLength,
     };
 
-    pub const PATH_PLAT_FIND_BANK_SLOT: Callee = Callee {
-        addr: 0x002a_e230,
-        f: ee::s08::PATH_PlatFindBankSlot,
-    };
 
-    pub const PATH_PLAT_REMOVE_BANK: Callee = Callee {
-        addr: 0x002a_e328,
-        f: ee::s08::PATH_PlatRemoveBank,
-    };
 
     pub const PS2_GRID_MESH_CTOR: Callee = Callee {
         addr: 0x0038_5138,
@@ -1261,7 +1206,6 @@ pub(crate) mod table {
 
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 
-    pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
     pub const VOIP_RPC_START: u32 = 0x003f_6ab8;
 
@@ -37323,13 +37267,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Front-end network states.
 
-    /// A NUL-terminated byte string at_3 `addr`.
-    pub(crate) fn put_str_3(c: &mut Cpu, addr: u32, s: &[u8]) {
-        for (i, b) in s.iter().enumerate() {
-            c.bus.write8(addr + i as u32, *b);
-        }
-        c.bus.write8(addr + s.len() as u32, 0);
-    }
 
     pub(crate) const SEEDS_12: u32 = 200;
 

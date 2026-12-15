@@ -19,6 +19,9 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, the stale
 //! argument registers left behind for callees that do not read them, and the `v0`/FPU
 //! leftovers of void functions.
+//!
+//! `StreamBuffer_GetCurrentRequest` and `StreamBuffer_Queue` stay held in
+//! `docs/porting/sound-held.tsv` (private guest-stack out records).
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{gcall, Unwound};
@@ -47,6 +50,7 @@ const SND_MIDI_PLAY: u32 = 0x003b_9a00;
 /// `SNDSTRM_SetPrebuffer`, `SNDSTRM_overhead`, `SNDSTRM_create`.
 const SNDSTRM_SET3D_POS: u32 = 0x003b_7f60;
 const SNDSTRM_PITCHMULT: u32 = 0x003b_7fb8;
+#[allow(dead_code)]
 const SNDSTRM_QUEUE: u32 = 0x003b_78d8;
 const SNDSTRM_PURGE: u32 = 0x003b_78f8;
 const SNDSTRM_SET_PREBUFFER: u32 = 0x003b_7d80;
@@ -54,12 +58,14 @@ const SNDSTRM_OVERHEAD: u32 = 0x003b_7b00;
 const SNDSTRM_CREATE: u32 = 0x003b_7818;
 /// `cStreamInstance_GetStatus`, `_GetCurrActiveSampleHandle`, `_Queue`, `_Purge`,
 /// `_SetBaseVolume`.
+#[allow(dead_code)]
 const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
 const STREAM_BUFFER_GET_CURRENT_REQUEST: u32 = 0x002a_a210;
 const STREAM_BUFFER_QUEUE: u32 = 0x002a_a320;
 const STREAM_BUFFER_STOP: u32 = 0x002a_a408;
 const STREAM_BUFFER_SET_BASE_VOLUME: u32 = 0x002a_9f30;
 /// `BIG_locateentry`.
+#[allow(dead_code)]
 const BIG_FILE_FIND_ENTRY: u32 = 0x003e_2ce0;
 /// `strcpy`, `memset`, `operator_new_named`.
 const STRCPY: u32 = 0x0041_66f4;
@@ -74,6 +80,7 @@ const STREAM_M_EXTERNAL_BUFFER: u32 = 0x04;
 const STREAM_M_HANDLE: u32 = 0x08;
 const STREAM_M_BASE_VOL: u32 = 0x0c;
 const STREAM_M_VOL_CONTROL: u32 = 0x10;
+#[allow(dead_code)]
 const STREAM_M_BIG_FILE_NAME: u32 = 0x14;
 const STREAM_M_BIG_HEADER: u32 = 0x74;
 const STREAM_M_BIG_HANDLE: u32 = 0x78;
@@ -123,6 +130,7 @@ const F100: u32 = 0x42c8_0000;
 // --- Helpers. ----------------------------------------------------------------------------------
 
 /// Scratch below the stack pointer for a callee's pointer argument, restored on success.
+#[allow(dead_code)]
 fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     let stack = c.g[SP][0];
     let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
@@ -373,6 +381,7 @@ fn stream_buffer_set_pan(c: &mut Cpu, this: u32, left: u32, right: u32) -> R<()>
 
 /// `int StreamBuffer_GetCurrentRequest(StreamBuffer* self)` (0x2aa210): fill a status record
 /// with `StreamBuffer_GetStatus(self, out)`; -1 when word 0 is zero, else word 1.
+#[allow(dead_code)]
 fn stream_buffer_get_current_request(c: &mut Cpu, this: u32) -> R<i32> {
     with_stack(c, 0x20, |c, out| -> R<i32> {
         gcall(c, STREAM_BUFFER_GET_STATUS, [this, out])?;
@@ -417,6 +426,7 @@ fn stream_buffer_set_pitch(c: &mut Cpu, this: u32, pitch: u32) -> R<()> {
 /// `int StreamBuffer_Queue(StreamBuffer* self, int holdTime, const char* buf, int off)`
 /// (0x2aa320): with a big-file header, locate the entry (its offset in a scratch word) and
 /// queue the stream's big-file name from `off + entry`, else queue `buf` from `off`.
+#[allow(dead_code)]
 fn stream_buffer_queue(c: &mut Cpu, this: u32, hold: u32, buf: u32, off: u32) -> R<i32> {
     let header = c.lw(this.wrapping_add(STREAM_M_BIG_HEADER)) as u32;
     if header != 0 {
@@ -605,6 +615,7 @@ macro_rules! void_adapter {
 
 macro_rules! i32_adapter {
     ($name:ident, $f:ident, $($i:expr),*) => {
+        #[allow(dead_code)]
         fn $name(c: &mut Cpu) {
             let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
             let r = $f(c, $(arg(c, $i)),*);
@@ -695,11 +706,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x002a_9ed8, a_stream_buffer_set_pan, "StreamBuffer_SetPan"),
     (
-        0x002a_a210,
-        a_stream_buffer_get_current_request,
-        "StreamBuffer_GetCurrentRequest",
-    ),
-    (
         0x002a_b150,
         a_stream_array_get_current_request,
         "StreamArray_GetCurrentRequest",
@@ -709,7 +715,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_stream_buffer_set_pitch,
         "StreamBuffer_SetPitch",
     ),
-    (0x002a_a320, a_stream_buffer_queue, "StreamBuffer_Queue"),
     (0x002a_ad78, a_stream_array_queue, "StreamArray_Queue"),
     (
         0x002a_bcf8,
@@ -1021,12 +1026,12 @@ mod tests {
             fn $old(c: &mut Cpu) {
                 ($oldf)(c);
                 let v = c.g[V0][0] as u32;
-                c.bus.write32(RESULT, v as u64);
+                c.bus.write32(RESULT, v);
             }
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0] as u32;
-                c.bus.write32(RESULT, v as u64);
+                c.bus.write32(RESULT, v);
             }
         };
     }
