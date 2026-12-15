@@ -315,9 +315,16 @@ fn add_list(s: &mut Screen, root: u32, menu: &str, children: &[String], parent: 
     Ok(())
 }
 
-/// Add the plan's rows to the screen: a peak row per plugin peak after Peak1
-/// (the Mountain row moves down), and per peak a goal list and an event list
-/// per kind.
+/// Add the plan's rows to the screen: a peak row per plugin peak, and per peak
+/// a goal list and an event list per kind.
+///
+/// The peak rows are drawn under Peak1 and listed after the Mountain row. The
+/// two never show together: the front end (flow 0 and 1) hides the Mountain,
+/// and `pluginmenu` hides the plugin rows where the game shows it (the career's
+/// Transport, flow 2 and up). The game's four entries keep their places in
+/// the list and the Mountain row is not moved: at run time it stays where it
+/// was whatever its layout record says (the screen's script block holds a
+/// second copy of that record).
 pub fn add_peak_rows(s: &mut Screen, plan: &MenuPlan) -> R<()> {
     if plan.is_empty() {
         return Ok(());
@@ -347,9 +354,12 @@ pub fn add_peak_rows(s: &mut Screen, plan: &MenuPlan) -> R<()> {
             return Err("the peak list is not a menu".into());
         }
         let count = u32_at(l, 32)? as usize;
+        if !(0..count).any(|k| u32_at(l, 36 + 4 * k).ok() == Some(peak1)) {
+            return Err("Peak1 is not in the peak list".into());
+        }
         let pos = (0..count)
-            .find(|k| u32_at(l, 36 + 4 * k).ok() == Some(peak1))
-            .ok_or("Peak1 is not in the peak list")?;
+            .find(|k| u32_at(l, 36 + 4 * k).ok() == Some(mountain))
+            .ok_or("the Mountain is not in the peak list")?;
         let mut at = 36 + 4 * (pos + 1);
         for p in &plan.peaks {
             let hash = str_hash(names::peak(p.index).as_bytes());
@@ -361,7 +371,7 @@ pub fn add_peak_rows(s: &mut Screen, plan: &MenuPlan) -> R<()> {
         put_u16(l, 2, len);
     }
 
-    // Layout: the new rows continue Peak1's spacing, Mountain follows them.
+    // Layout: the new rows continue Peak1's spacing.
     let pi = find(&s.props, peak1)?;
     let (y1, _, _) = s.layout(peak1)?;
     let ptemplate = s.props[pi].clone();
@@ -376,9 +386,6 @@ pub fn add_peak_rows(s: &mut Screen, plan: &MenuPlan) -> R<()> {
         })
         .collect();
     s.props.splice(pi + 1..pi + 1, prows);
-    let mi = find(&s.props, mountain)?;
-    let (my, _, _) = s.layout(mountain)?;
-    set_y(&mut s.props[mi], my + PEAK_STEP * n as i16);
     let lp = find(&s.props, list)?;
     let height = u16_at(&s.props[lp], 38)? + (PEAK_STEP as u16) * n as u16;
     put_u16(&mut s.props[lp], 38, height);
@@ -654,21 +661,23 @@ mod tests {
         // freestyle list (1 + menu); beta: goals (1 + menu), race list (1 + menu).
         assert_eq!(s.widget_count(), before + 2 + 3 + 3 + 2 + 2 + 2);
         let h = |n: &str| str_hash(n.as_bytes());
-        // Peak list: the new rows follow Peak1, before the Mountain.
+        // Peak list: the game's four entries keep their places, the new rows
+        // come after them.
         assert_eq!(
             s.children(h("SP_PeakList")).unwrap(),
             hs(&[
                 "Peak3",
                 "Peak2",
                 "Peak1",
+                "Mountain",
                 "PlugPeak0",
-                "PlugPeak1",
-                "Mountain"
+                "PlugPeak1"
             ])
         );
+        // They are drawn under Peak1; the Mountain row is not moved.
         assert_eq!(s.layout(h("PlugPeak0")).unwrap().0, 75);
         assert_eq!(s.layout(h("PlugPeak1")).unwrap().0, 100);
-        assert_eq!(s.layout(h("Mountain")).unwrap().0, 125);
+        assert_eq!(s.layout(h("Mountain")).unwrap().0, 75);
         assert_eq!(s.layout(h("SP_PeakList")).unwrap().2, 170);
         // Containers list the new menus; the rows come before their menu, the
         // menu before its container.
@@ -945,7 +954,7 @@ mod tests {
         let patched = Screen::parse(&refpack_decode(&out[b2..e2]).unwrap()).unwrap();
         // 1 peak row + goals (2 rows + menu) + race list (2 + menu) + freestyle (1 + menu).
         assert_eq!(patched.widget_count(), 377 + 1 + 3 + 3 + 2);
-        assert_eq!(patched.layout(h("Mountain")).unwrap().0, 100);
+        assert_eq!(patched.layout(h("Mountain")).unwrap().0, 75);
         assert_eq!(patched.layout(h("SP_PeakList")).unwrap().2, 145);
         assert_eq!(
             patched.children(h("SP_PeakList")).unwrap(),
@@ -953,8 +962,8 @@ mod tests {
                 h("Peak3"),
                 h("Peak2"),
                 h("Peak1"),
-                h("PlugPeak0"),
-                h("Mountain")
+                h("Mountain"),
+                h("PlugPeak0")
             ]
         );
         // Everything after the screen is byte for byte what it was.

@@ -161,8 +161,11 @@ more than four peaks.
 
 **After a race.** The Select Peak screen of the results menu ("Next event",
 `OV.LUI`) lists the plugin peaks too, and a plugin event can be picked and
-started there. The in-game hand-over used by flows 3 and 4 (not reached from
-single events) is not supported: the rows show, the accept is refused.
+started there.
+
+**In the career.** Transport in the pause menu of Conquer the Mountain is the
+same screen with the game's Mountain row on it (flow 2 and up). Plugin peaks
+are not part of the career: their rows are not listed there.
 
 **What the engine does not do.** Plugin peaks are always unlocked, show no
 medals or best times, and there are no info panels for them. Multiplayer events,
