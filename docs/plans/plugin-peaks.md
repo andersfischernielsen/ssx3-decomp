@@ -173,7 +173,7 @@ enum Label { Key(u32 /* hash of name_key */), Ascii(String) }
   handled before it). Goal rows 0/1, event rows `j`. Ids are written in `EventSelect_OnWidgetCreated`.
 - Limits: the screen is 640x480 and the peak list sits next to the picture. Constants, enforced at
   catalog load with a log line, never a crash: at most 4 plugin peaks on screen (the list grows from 120
-  by 25 per row; Mountain stays last); more peaks are dropped (log). Resolved in Ghidra: there is no
+  by 25 per row; the plugin rows are listed after Mountain); more peaks are dropped (log). Resolved in Ghidra: there is no
   scrolling to lean on. `UIMenu_Load` (0x39aac0) sets the visible count `+0x97` and total `+0x96` to the
   child count, `UIMenu_ResetScroll` (0x39b760, the only thing that sets another visible count) has no
   caller in the event-select code (its callers are the rule-select, char-equip, chat, lobby, reward-list
@@ -205,8 +205,8 @@ Options considered:
 `crates/ssx3-game/src/game/fe/lui_patch.rs` (new, pure, unit-testable with a synthetic screen):
 RefPack decode and a literal-only encode (as `encode_refpack_literals` in the fork), `Screen::parse`,
 `add_peak_rows(&mut Screen, &MenuPlan)` doing what `ssx3_bonus_menu.py` does but for N peaks and M rows:
-clone the `Peak1` widget and layout records per plugin peak, insert after `Peak1`, shift `Mountain` down
-by 25 per added row and grow `SP_PeakList` height and child list; clone the goals menu once per plugin
+clone the `Peak1` widget and layout records per plugin peak, draw them under `Peak1`, list them after
+`Mountain` (see section 6, "The career's screen") and grow `SP_PeakList` height and child list; clone the goals menu once per plugin
 peak and the two location menus per peak and kind (rows cloned from `Peak1RaceLoc0`/`Peak1FreestyleLoc0`
 with names above), each placed before its menu, and append the menu hashes to `SelectPeakGoal` and
 `SelectEvent` (class 0x10 group, child count at +32); rebuild the property table; fix the file header
@@ -221,9 +221,8 @@ disc, like other disc-dependent tests).
 
 `OV.LUI` is patched the same way (the Event Select screen of the in-game file, same `patch_lui`):
 "Next event" on the results screen shows it, in flow 1 like the front end, so the front-end start
-tail works there unchanged (2026-11-23). The hooks are no longer gated by `FLOW < 2`; accepts of plugin
-rows in flows 3/4 (the overlay hand-over to a running game module, not reached from single events)
-are refused with the denied sound. Every branch is still gated by the plugin widgets being present
+tail works there unchanged (2026-11-23). In flow 2 and up (the career's Transport) the plugin rows are
+taken off the list, see section 6, "The career's screen". Every branch is still gated by the plugin widgets being present
 (find returns 0 otherwise).
 
 ### 3.4 Hooks (chained on existing slots; all these functions are already ported, so `Hooks::chain`
@@ -474,7 +473,19 @@ Where the run differs from the design:
   importer's output folder).
 - **After a race (OV.LUI).** Done: scenarios `next_event_plugin` (race to the results, Next event,
   plugin peak, event, second race in `BAX`), `next_event_retail` and `next_event_no_plugin` in
-  `tools/plugin_menu_test.py`. Flows 3/4 are untested (no way found to reach them).
+  `tools/plugin_menu_test.py`.
+- **The career's screen (2026-12-13).** Flow 2 and up is reached from Conquer the Mountain: pause,
+  Transport. There the game shows its `Mountain` row ("All Mountain"; in flows 0 and 1 it makes it
+  static and invisible). Two things were wrong and never seen, because every scenario was a single
+  event. The plugin rows stayed on the list: Down from Peak 1 went to a plugin row, whose accept was
+  refused, so All Mountain looked as if it could not be picked. And `Mountain` was moved down in the
+  layout table only: at run time it stayed at y = 75, on top of the first plugin row. The screen's
+  script block holds a second copy of each row's layout record (class 0x21, y = 75 for `Mountain`);
+  that the game places the row from that copy is inferred from the two, not traced in the code. Now
+  `Mountain` is not moved, the plugin rows are listed after it (the game's four entries keep their
+  places; a precaution, hiding alone was not tried), and in flow 2 and up `pluginmenu` takes the
+  plugin rows off the list the way the game takes `Mountain` off in the front end (vtable `+0x40`
+  static, `+0x48` invisible). Plugin peaks are not part of the career. Scenario `career_transport`.
 - **Not covered by the scripted test:** the `name_key` label (seen on screen once: menu-test's `keyed`
   event shows the game's "Select Peak"; a unit test covers the choice of label), other languages, a
   plugin quitting a race to the front end and then a game event (see above), and two plugin folders at
