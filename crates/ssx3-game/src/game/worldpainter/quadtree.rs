@@ -604,7 +604,6 @@ pub(crate) mod callee {
         f: ee::s08::PS2SoundManager_ctor,
     };
 
-
     pub const SONG_GET_STREAM_STATUS: Callee = Callee {
         addr: 0x002b_2578,
         f: ee::s08::SongInstance_GetStreamStatus,

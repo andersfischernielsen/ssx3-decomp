@@ -10,20 +10,6 @@ use crate::call::Callee;
 
 use crate::call::Frame;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
@@ -34,37 +20,16 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    
-    
-    
-    
     (
         0x002a_a428,
         stream_buffer_get_state,
         "StreamBuffer_GetState",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002a_a068,
         stream_buffer_get_request_status,
         "StreamBuffer_GetRequestStatus",
     ),
-    
     (
         0x002a_a108,
         stream_buffer_get_time_remaining,
@@ -75,31 +40,12 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         stream_buffer_is_playing,
         "StreamBuffer_IsPlaying",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002a_a210,
         stream_buffer_get_current_request,
         "StreamBuffer_GetCurrentRequest",
     ),
-    
-    
     (0x002a_a320, stream_buffer_queue, "StreamBuffer_Queue"),
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002a_a0c0,
         stream_buffer_get_request_position,
@@ -120,27 +66,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         stream_buffer_clear_prebuffer,
         "StreamBuffer_ClearPrebuffer",
     ),
-    
     (
         0x002a_a260,
         stream_buffer_get_request_length,
         "StreamBuffer_GetRequestLength",
     ),
-    
-    
     (
         0x002a_a398,
         stream_buffer_queue_from_big,
         "StreamBuffer_QueueFromBig",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002a_af78,
         stream_array_is_request_done,
@@ -151,14 +86,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         stream_array_is_request_playing,
         "StreamArray_IsRequestPlaying",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
 ];
 
 // ---------------------------------------------------------------------------
@@ -166,17 +93,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 pub(crate) mod callee {
 
-
-
-
-
-
-
-
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::STREAM_BUFFER_GET_STATUS;
-
-
-
 }
 
 /// Cross-shard calls the generator emitted as `call_indirect(c, addr)`: they
@@ -186,18 +103,11 @@ pub(crate) mod table_callee {}
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
 pub(crate) mod table {}
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // Stream array.
 
-
 // ---------------------------------------------------------------------------
 // Bank monitor.
-
-
 
 /// `int StreamBuffer_GetState(StreamBuffer *b)` (0x002aa428): fill a stack
 /// status block and return its first word.
@@ -216,57 +126,26 @@ pub fn stream_buffer_get_state(c: &mut Cpu) {
     })
 }
 
-
 // ---------------------------------------------------------------------------
 // Stream array / speech / song / music player.
-
-
-
 
 // ---------------------------------------------------------------------------
 // Audio / streaming.
 
-
-
-
-
-
-
-pub(crate) mod bank_range {
-
-
-
-
-
-}
-
+pub(crate) mod bank_range {}
 
 // ---------------------------------------------------------------------------
 // StreamBuffer_GetStatus (0x2aa020, streamsys.cpp)
-
-
-
 
 /// StreamBuffer field: the SND stream id.
 #[cfg(test)]
 pub(crate) const SB_STREAM: u32 = 0x8;
 
-
 // ---------------------------------------------------------------------------
 // StreamArray_UpdateAll (0x2aac28, streamsys.cpp)
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // StreamBuffer_UpdateVolume (0x2a9f80)
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // StreamBuffer_GetRequestStatus (0x2aa068, streamsys.cpp)
@@ -328,9 +207,6 @@ pub fn stream_buffer_get_request_status(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // StreamArray_GetState (0x2aae08, streamsys.cpp)
 
-
-
-
 // ---------------------------------------------------------------------------
 // StreamBuffer_IsPlaying (0x2aa1b8)
 // ---------------------------------------------------------------------------
@@ -364,31 +240,11 @@ pub fn stream_buffer_is_playing(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // BankMonitorInstance_Reset
 
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // BankMonitorInstance_FadeOut (0x2ac180, streamsys.cpp)
 
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // StreamArray_GetTimeRemaining (0x2aae78, sound/streamsys.cpp)
-
-
-
 
 // ---------------------------------------------------------------------------
 // StreamBuffer_GetTimeRemaining (0x2aa108)
@@ -441,84 +297,40 @@ pub fn stream_buffer_get_time_remaining(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // StreamArray_IsPlaying.
 
-
-
 // ---------------------------------------------------------------------------
 // BankMonitorInstance_UpdateDistance (0x2abd48)
-
-
-
 
 // ---------------------------------------------------------------------------
 // BankMonitorInstance_Play (0x2ac220, streamsys.cpp).
 
-
 // 24-byte descriptor
-
-
 
 // -> descriptors, 0x18 each
 
-
 // inline words
 
-
 // -> words
-
 
 // -> words (clamped to 0..127)
 
-
 // -> words
-
 
 // inline 8-byte entries
 
-
 // -> 16-byte envelopes
-
 
 // 1: bank patch, 2: MIDI, 3: none
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // BankMonitorInstance_FadeVolume (0x2acb80)
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // StreamArray_GetCurrentRequest (0x2ab150)
 // ---------------------------------------------------------------------------
 
-
-
 // ---------------------------------------------------------------------------
 // StreamBuffer_SetPan (0x2a9ed8)
 // ---------------------------------------------------------------------------
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // 0x002aa210 StreamBuffer_GetCurrentRequest
@@ -614,22 +426,12 @@ pub fn stream_buffer_queue(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Irradiance_Load (0x0038acd0): already hand-written in `game/render/irradiance.rs`
 // (deliberately not installed there: FILE_load waits on the IOP queue). Skipped.
 // PATH_StopTracks (0x003d2a68): a `loop { match pc` block dispatcher (resumable
 // at its back-edge heads) with no `__entries` twin. Skipped for the orchestrator's
 // `port_dispatcher.py`.
-
-
 
 /// `StreamBuffer_GetStatus` (0x2aa020): fills the 3-word status record.
 pub(crate) const GET_STATUS_OF_BUFFER: Callee = Callee {
@@ -736,8 +538,6 @@ pub fn stream_buffer_clear_prebuffer(c: &mut Cpu) {
     })
 }
 
-
-
 // ---------------------------------------------------------------------------
 // StreamBuffer_GetRequestLength (0x2aa260)
 
@@ -793,15 +593,9 @@ pub fn stream_buffer_get_request_length(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // StreamBuffer_Pause (0x2aa2b0) and StreamBuffer_Resume (0x2aa2e8)
 
-
-
-
 /// StreamBuffer field: the SND stream handle.
 #[cfg(test)]
 pub(crate) const SBP_HANDLE: u32 = 0x8;
-
-
-
 
 // ---------------------------------------------------------------------------
 // StreamBuffer_QueueFromBig (0x2aa398)
@@ -866,27 +660,11 @@ pub fn stream_buffer_queue_from_big(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // StreamBuffer_SetStreamParam (0x2aa448)
 
-
-
 // ---------------------------------------------------------------------------
 // StreamArray_CreateStreamEx (0x2aa870)
 
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // StreamArray_PauseAll (0x2aac98) and StreamArray_ResumeAll (0x2aad08)
-
-
-
-
-
-
-
 
 /// `StreamArray::buffers`: the pointer to the array of `StreamBuffer*` slots.
 #[cfg(test)]
@@ -899,10 +677,6 @@ pub(crate) const SAIR_SND_LOCK: u32 = 0x003b_58a0;
 pub(crate) const SAIR_SND_UNLOCK: u32 = 0x003b_58d8;
 
 pub(crate) const SAIR_REQUEST_STATUS: u32 = 0x003b_7c40;
-
-
-
-
 
 /// `bool StreamArray_IsRequestDone(StreamArray* self, int handle)` (0x2aaf78,
 /// streamsys.cpp `cStreamSys_STREAM_IsRequestedDequeued`): true when the
@@ -980,20 +754,10 @@ pub fn stream_array_is_request_playing(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-
-
 
     use crate::difftest::fakes;
 
@@ -1007,33 +771,7 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     use ssx3_ee as ee;
-
-
-
-
-
 
     #[test]
     fn stream_buffer_get_state_matches() {
@@ -1051,25 +789,11 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
     // ------------------------------------------------------------- streaming
-
-
-
-
 
     // ----------------------------------------------------------------- streams
 
-
-
     // -- 0x002ac7f0 BankMonitorInstance_UpdateRange --------------------------
-
-
-
-
 
     /// StreamBuffer_GetRequestStatus: caller's status buffer or the frame's,
     /// an unknown SND stream (status zeroed: request 0) or a known one with
@@ -1124,7 +848,6 @@ pub(crate) mod tests {
         );
     }
 
-
     /// `StreamBuffer_IsPlaying`: the fixture of
     /// `stream_buffer_get_request_status_matches` (fake lock hooks, one SND
     /// stream slot, known/unknown streams and requests), with the status
@@ -1175,9 +898,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
 
     /// StreamBuffer_GetTimeRemaining: the real StreamBuffer_GetRequestStatus
     /// chain (fake SND lock/unlock hooks, some unwinding) on one SND stream
@@ -1239,15 +959,8 @@ pub(crate) mod tests {
         );
     }
 
-
-
     // -----------------------------------------------------------------------
     // BankMonitorInstance_Play.
-
-
-
-
-
 
     /// A StreamBuffer with a known, unknown or empty SND stream, with and
     /// without a request; the SND lock / unlock hooks are fakes.
@@ -1322,15 +1035,9 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------ StreamArray_Queue
 
-
     // ------------------------------------------------ StreamBuffer_SetPitch
 
-
     // ------------------------------------------------ SoundRequest_SetStream
-
-
-
-
 
     use std::sync::atomic::AtomicUsize;
 
@@ -1532,8 +1239,6 @@ pub(crate) mod tests {
         ),
     );
 
-
-
     /// `Font_ctor` (already hand-written in `lightman`): default UV transforms
     /// and colours into a random font object, then `Font_Load` (a gated
     /// fake, unwinding on some seeds).
@@ -1556,11 +1261,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
 
     /// Gate word of this test's callee fakes (in the machine's own RAM).
     const FL_CTRL: u32 = DATA + 0x38_0000;
@@ -1831,7 +1531,6 @@ pub(crate) mod tests {
         c.pc = 0x001a_1ec0;
     }
 
-
     /// Several distinct paths (cycle totals) are taken over the seeds.
     #[test]
     fn fe_module_load_paths() {
@@ -2033,8 +1732,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
     /// StreamBuffer_GetRequestLength: the request status on one SND stream
     /// slot (as the time-remaining test sets it up), with the request's state
     /// 2 (playing) on about a quarter of the seeds and idle, unknown or
@@ -2084,8 +1781,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
     /// StreamBuffer_QueueFromBig, the no-decoder path (+0x74 zero): returns 0
     /// after the frame is restored. The decoder path runs the big-file lookup
     /// (BigFile_FindEntry), which cannot be bounded on zeroed data (as in
@@ -2110,7 +1805,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     /// The stream array of every fixture (its list at `LIST`, the buffer
     /// every slot points at, one SND stream with one request).
@@ -2209,7 +1903,6 @@ pub(crate) mod tests {
         SELF
     }
 
-
     /// Steer the request the status callees resolve.
     pub(crate) fn request_steering_2(c: &mut Cpu, r: &mut Rng, seed: u32) {
         const REQ: u32 = DATA + 0x20_0000 + 0x2000;
@@ -2224,11 +1917,6 @@ pub(crate) mod tests {
         c.bus.write8(REQ + 0x24, ((seed / 3) % 2) as u8 * 0x11);
         c.bus.write8(DATA + 0x5024, ((seed / 6) % 2) as u8 * 0x22);
     }
-
-
-
-
-
 
     #[test]
     fn stream_array_is_request_done_matches() {
@@ -2261,8 +1949,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
 
     /// Gate word magic of the fakes below (written into the machine's RAM).
     pub(crate) const OC1045_MAGIC: u32 = 0x1045_c0de;
@@ -2463,9 +2149,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
     // ---------- Stream coverage for the ported libs ----------
     // Our stream tests, renamed with `_live` (live-fixture stream), run
     // against main's bodies. Keepers pin paths or assert properties
@@ -2477,15 +2160,7 @@ pub(crate) mod tests {
 
     driven!(pause_live_gen, ee::s08::f_002aac98__generated);
 
-    
-
     driven!(resume_live_gen, ee::s08::f_002aad08__generated);
-
-
-
-
-
-
 
     /// `StreamBuffer_QueueFromBig`: no entry reads 0; a live entry runs the
     /// real find-and-queue.
@@ -2574,7 +2249,6 @@ pub(crate) mod tests {
         );
     }
 
-
     /// `StreamBuffer_GetRequestPosition`: status 2 reads the position word
     /// as a float, anything else reads 0.0.
     #[test]
@@ -2603,7 +2277,6 @@ pub(crate) mod tests {
             &setup,
         );
     }
-
 
     /// `StreamBuffer_HasBuffered`: the buffered count crosses the steered
     /// threshold both ways.
@@ -2701,7 +2374,6 @@ pub(crate) mod tests {
         );
     }
 
-
     /// `StreamArray_IsRequestDone`: 1 for a negative handle, else 1 only
     /// when the status is 3 (unreached on this fixture; the status is 0 or
     /// 2 here).
@@ -2786,12 +2458,4 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
-
 }

@@ -1,46 +1,12 @@
 //! `src/sound/bankmanager.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-
 #[cfg(test)]
 use crate::abi::ret;
 use crate::call::call_ptr;
 
 use crate::call::Flow;
 use crate::call::Frame;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -53,170 +19,29 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
+pub(crate) mod callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
-pub(crate) mod table {
-
-}
+pub(crate) mod table {}
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
 /// own direct-call set, so no readable alias is needed here).
-pub(crate) mod addr {
-
-
-
-
-}
-
-
+pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Music track-id group predicates. Each returns whether the id lies in one
 // contiguous run, and leaves `v0` as the sign-extended `id - first` too.
 
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Sound bank manager.
 
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Sound.
-
-
-
-
 
 /// The shared body of the three race-type range checks: is the current race
 /// type (the byte at 0x535c12) inside `[lo, hi]`?
@@ -249,28 +74,11 @@ pub(crate) fn race_type_in_range(c: &mut Cpu, lo: i64, hi: i64, rets: [u32; 3]) 
     Ok(())
 }
 
-
-
-
 // ---------------------------------------------------------------------------
 // Sound banks.
 
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Sound banks.
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // `SSXAudioSystem_OnReplayBegin` (0x0028f200).
@@ -278,57 +86,11 @@ pub(crate) fn race_type_in_range(c: &mut Cpu, lo: i64, hi: i64, rets: [u32; 3]) 
 // `void SSXAudioSystem::OnReplayBegin(self)`: start the replay music unless it
 // is already playing.
 
+pub(crate) mod audio_sys {}
 
+pub(crate) mod audio_callee {}
 
-pub(crate) mod audio_sys {
-
-
-
-
-
-
-}
-
-pub(crate) mod audio_callee {
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
-
-pub(crate) mod music {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
-
-
-
-
-
-
-
+pub(crate) mod music {}
 
 /// An FPU register as a float.
 #[inline]
@@ -336,110 +98,22 @@ pub(crate) fn fpr(c: &Cpu, n: usize) -> FpuF32 {
     FpuF32(c.f[n])
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_IsTrackGroup4 (0x2a3fe8)
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_HandleMusicTrigger (0x28d988)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // 0x002f5298 WorldLightMan_AllocOverlapList: already ported (game/visualfx/worldlightman.rs), skipped.
-
-
-
-
-
-
-
-
-
 
 // SSXAudioSystem fields used by the music-trigger functions (names from the
 // C++ reference, bankmanager.cpp).
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `lw off(gp)`: a word of the game's global block.
 pub(crate) fn oc1547_gp_word(c: &mut Cpu, off: u32) -> u64 {
     let a = (c.g[GP][0] as u32).wrapping_add(off);
     Addr(a).lw(c)
 }
-
-
-
-
-
-
-
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -451,63 +125,19 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::fepopupmisc::tests::oc782_install_fakes;
 
-
-
-
     use crate::difftest::fakes::machine;
-
-
-
-
-
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::clear;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::gp_at;
 
-
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::SEEDS_4 as SEEDS_3;
-
-
-
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
-
-
 
     pub(crate) const SEEDS: u32 = 120;
 
@@ -537,32 +167,15 @@ pub(crate) mod tests {
         c.g[A1][0] = mixed(r, seed, id);
     }
 
-
-
-
-
-
-
-
     // ---------------------------------------------------------------- sound
 
-
-
-
-
-
     // ---------------------------------------------------------------- sound
-
-
-
-
 
     /// The BE library singleton: a zeroed dummy so `cBE_getBE` does not build
     /// the real one from disc.
     pub(crate) fn be_library_2(c: &mut Cpu) {
         c.bus.write32(gp_at(-0x1f04), DATA + 0x3f000);
     }
-
 
     /// The three race-type queries: the BE library dummy, an empty BE table
     /// (the interface call lands in the fake hook) and every race type.
@@ -575,65 +188,25 @@ pub(crate) mod tests {
         });
     }
 
-
-
     // ------------------------------------------------------------------
     // Sound banks.
 
-
-
-
     // ------------------------------------------------------------- audio/triggers
-
-
-
-
-
-
-
-
-
 
     pub(crate) const SYS: u32 = DATA + 0x18000;
 
-
     // ---------------------------------------------------------- audio and race
-
 
     // ------------------------------------------ SSXAudioSystem_UpdatePeakMusic
 
-
-
-
-
-
-
-
     // --- SSXAudioSystem_UpdateMusicIntensity -------------------------------
-
-
 
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::festatecharselect::tests::oc762_id;
 
     pub(crate) use crate::game::fe::festatecharselect::tests::OC762_FORCE;
-
-
-
-
-
 
     use crate::game::sound::soundsys::tests::oc749_fake_body;
     use crate::game::sound::soundsys::tests::oc749_gate;
@@ -641,7 +214,6 @@ pub(crate) mod tests {
     use crate::game::sound::soundsys::tests::oc749_mgr;
 
     use crate::game::sound::soundsys::tests::oc749_unwind;
-
 
     pub(crate) use crate::game::sound::soundsys::tests::oc788_mail;
     pub(crate) use crate::game::sound::soundsys::tests::OC788_CTRL;
@@ -888,12 +460,7 @@ pub(crate) mod tests {
         ),
     );
 
-
     // -- SSXAudioSystem_PlayMusic ---------------------------------------------
-
-
-
-
 
     /// Gate word of this module's callee fakes (the machine's own RAM, away
     /// from the pool and the fakes' call log at DATA+0x100000). Results and
@@ -964,7 +531,6 @@ pub(crate) mod tests {
         this
     }
 
-
     /// Gate word of this module's fakes (clear of the fakes' call log at
     /// `DATA + 0x10_0000` and pointer range `DATA .. DATA + 0x4_0000`); the
     /// word after it is the per-seed mask that picks which result-altering
@@ -998,8 +564,6 @@ pub(crate) mod tests {
     pub(crate) fn oc782_force(c: &mut Cpu, n: u32, value: u32) {
         c.bus.write32(fakes::LOG_RESULTS + 4 * n, value);
     }
-
-
 
     /// The fake callee: logs the call like `fakes::fake_call`, then returns the
     /// forced result of its mailbox unless it unwound.
@@ -1215,9 +779,6 @@ pub(crate) mod tests {
         ),
     );
 
-
-
-
     /// A game-like object area well above the fakes' pointer results.
     pub(crate) const OC791_OBJ: u32 = DATA + 0x8_0000;
 
@@ -1369,18 +930,6 @@ pub(crate) mod tests {
         ),
     );
 
-
-
-
-
-
-
-
-
-
-
-
-
     /// Random bytes at `a` (words), so loads see varied data.
     pub(crate) fn oc814_fill(c: &mut Cpu, r: &mut crate::difftest::Rng, a: u32, words: u32) {
         for i in 0..words {
@@ -1397,8 +946,6 @@ pub(crate) mod tests {
         a
     }
 
-
-
     pub(crate) fn oc817_leaf_setup(c: &mut Cpu, seed: u32) {
         let mut r = machine(c, seed, 0x817, 0);
         c.g[A0][0] = sx(fakes::ptr(&mut r));
@@ -1408,19 +955,8 @@ pub(crate) mod tests {
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
 
-
-
-
-
-
-
-
-
     // Fixture objects live in DATA+0x200000 and up: clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return (DATA..DATA+0x40000).
-
-
-
 
     /// Gate of the `oc1027_fake_*` callees (other tests' machines fall back).
     pub(crate) const OC1027_GATE: u32 = DATA + 0xf_0000;
@@ -1644,7 +1180,6 @@ pub(crate) mod tests {
         c.pc = 0x0028_cdf8;
     }
 
-
     /// The fixture reaches the early exits and several characters' tracks.
     #[test]
     fn ssx_audio_system_play_character_tune_paths() {
@@ -1692,7 +1227,6 @@ pub(crate) mod tests {
             c.bus.write32(at + 4 * i, r.next_u32());
         }
     }
-
 
     /// Every event state and the lock branches are reached.
     #[test]
@@ -1746,27 +1280,4 @@ pub(crate) mod tests {
         let n = oc1027_paths(ee::s08::f_0029d6e0__generated, 400, &oc1027_ome_fixture);
         assert!(n >= 8, "only {n} paths");
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 }

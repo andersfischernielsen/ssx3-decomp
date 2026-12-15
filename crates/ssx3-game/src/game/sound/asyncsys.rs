@@ -5,19 +5,6 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -27,52 +14,21 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x0028_aaf8, snd_load_queue_update, "SndLoadQueue_Update"),
-    
-    
     (0x0028_b320, snd_bank_load, "SndBank_Load"),
-    
-    
-    
-    
-    
-    
 ];
 
 /// The audio app / view objects: `world + 0x84` is the audio system, its
 /// `+0x84` the app, and the app's `+0x10` the view count.
-pub(crate) mod audio {
-
-
-}
+pub(crate) mod audio {}
 
 // ---------------------------------------------------------------------------
 // Callees (same-shard direct calls; cross-shard ones stay `call_ptr`s).
 
-pub(crate) mod callee {
-
-
-
-
-
-}
-
-
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // Sound bank (a doubly-linked list of banks).
-
-
 
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
@@ -83,27 +39,19 @@ pub(crate) fn lw(c: &mut Cpu, addr: u32) -> u64 {
     c.lw(addr)
 }
 
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem singletons.
 
-
 // D_004A1208
-
 
 // ---------------------------------------------------------------------------
 // Audio system.
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Sound.
 
 // ---------------------------------------------------------------------------
 // Leaves: constants and field setters.
-
 
 /// `void SndLoadQueue::Update()` (0x28aaf8, `src/sound/asyncsys.cpp`): polls
 /// the sound load queue's current asynchronous file read.
@@ -1348,11 +1296,6 @@ pub fn snd_load_queue_update(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
 /// `void SndBank_Load(Bank* self, char* file, int align)` (the C++ `cBankInstance_Load`): unloads the bank, loads its data from disc (by allocation location: heap, preloaded buffer or stream memory), registers it with the sound driver and copies the header, then records the filename.
 /// Transcribed from the generated body (registers, cycles and call order kept).
 #[allow(
@@ -1717,26 +1660,10 @@ pub fn snd_bank_load(c: &mut Cpu) {
     return;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-
 
     pub(crate) use crate::game::sound::soundsys::tests::oc749_install;
 
@@ -1750,31 +1677,12 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
-
     use ssx3_ee as ee;
-
-
-
-
-
 
     // ------------------------------------------------------------------- audio
 
-
-
-
-
-
     // ------------------------------------------------------------------
     // Sound.
-
 
     // ---- SndLoadQueue_Update (0x28aaf8) ----
 
@@ -1857,7 +1765,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::sound::soundsys::tests::oc749_gate;
     pub(crate) use crate::game::sound::soundsys::tests::oc749_res;
-
 
     pub(crate) use crate::game::sound::soundsys::tests::OC749_LOAD_SIZE;
 
@@ -2268,9 +2175,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
     /// `SndBank_Load`: by allocation location (+8: 0 heap, 1 preloaded buffer,
     /// 2 stream memory, 3 none), the file loaders (failing sometimes), the
     /// bank-add result (7: header copy, 8: keep data, other: free) and the two
@@ -2322,13 +2226,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
 
     /// The word that arms oc794's callee fakes in a machine's RAM.
     pub(crate) const OC794_CTRL: u32 = DATA + 0x32_0000;
@@ -2382,14 +2279,4 @@ pub(crate) mod tests {
         );
         c.bus.write32(OC794_CTRL, OC794_MAGIC);
     }
-
-
-
-
-
-
-
-
-
-
 }

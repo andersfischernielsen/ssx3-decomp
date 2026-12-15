@@ -84,9 +84,6 @@ pub(crate) mod callee {
         f: ee::s11::f_003554b0,
     };
 
-
-
-
     pub const SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP2: Callee = Callee {
         addr: 0x002a_41c8,
         f: ee::s08::f_002a41c8,

@@ -850,7 +850,6 @@ pub(crate) mod callee {
         f: ee::s08::IniParser_SkipToEol,
     };
 
-
     pub const CPS2_MEM_CARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
         f: ee::s08::cPS2MemCard_SetState,

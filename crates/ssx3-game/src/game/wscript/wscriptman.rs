@@ -40,8 +40,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-
-
     pub const BANK_MONITOR_ADD_TIMER: Callee = Callee {
         addr: 0x002a_dca0,
         f: ee::s08::BankMonitor_AddTimer,
@@ -172,7 +170,6 @@ pub(crate) mod table {
     pub const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 
     pub const GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
-
 
     pub const SCE_MC_FLUSH: u32 = 0x0040_ab80;
 

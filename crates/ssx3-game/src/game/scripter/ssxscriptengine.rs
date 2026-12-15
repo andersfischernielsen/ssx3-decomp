@@ -87,7 +87,6 @@ pub(crate) mod callee {
         f: ee::s08::MusicPlayer_GetSelectedSongSedValue,
     };
 
-
     pub const C_TRANSITION_MAN_START: Callee = Callee {
         addr: 0x002e_4370,
         f: ee::s09::cTransitionMan_Start,
@@ -188,12 +187,10 @@ pub(crate) mod callee {
         f: ee::s03::NetFEState_dtor,
     };
 
-
     pub const SEND_PACKET: Callee = Callee {
         addr: 0x0026_4be8,
         f: ee::s07::cSetupMan_SendPacket,
     };
-
 
     pub const RIDER_SAY_20B9: Callee = Callee {
         addr: 0x002a_1400,
@@ -215,14 +212,10 @@ pub(crate) mod callee {
         f: ee::s07::SSXAudioSystem_GetRaceMan,
     };
 
-
-
-
     pub const SETUP_MAN_SET_LOCAL_CHARACTER: Callee = Callee {
         addr: 0x0026_4cf0,
         f: ee::s07::f_00264cf0,
     };
-
 
     pub const MENU_SYS_ITEM_DRAW_ROW_4: Callee = Callee {
         addr: 0x002c_a988,
@@ -326,7 +319,6 @@ pub(crate) mod callee {
 /// own direct-call set, so no readable alias is needed here).
 pub(crate) mod addr {
 
-
     /// `strcmp`.
     pub const STRCMP: u32 = 0x0041_65a8;
 
@@ -343,7 +335,6 @@ pub(crate) mod addr {
     pub const POSITION_MODIFIER_CTOR_3: u32 = 0x0035_6f68;
 
     pub const WORLD_PAINTER_2D: u32 = 0x002d_1be0;
-
 }
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator

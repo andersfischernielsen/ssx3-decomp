@@ -27,13 +27,6 @@ pub(crate) mod tests {
 
     // --------------------------------------------------- animation controller
 
-
-
-
-
-
-
-
     /// The word that arms oc787's callee fakes in a machine's RAM.
     pub(crate) const OC787_CTRL: u32 = DATA + 0x32_0000;
 
@@ -48,5 +41,4 @@ pub(crate) mod tests {
     /// pointer results land in `DATA..DATA+0x3fff0`, which the fixtures only
     /// use as opaque pointers).
     pub(crate) const OC787_OBJ: u32 = DATA + 0x1000;
-
 }

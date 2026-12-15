@@ -713,7 +713,6 @@ pub(crate) mod callee {
         f: ee::s12::f_00370d60,
     };
 
-
     pub const CLEAR_NEW_REWARDS: Callee = Callee {
         addr: 0x0015_a510,
         f: ee::s01::f_0015a510,
@@ -824,7 +823,6 @@ pub(crate) mod callee {
         f: ee::s07::f_002625c8,
     };
 
-
     pub const SPOKE_CHASE_GET_FOCUS_POINT: Callee = Callee {
         addr: 0x0017_7ef8,
         f: ee::s02::f_00177ef8,
@@ -843,8 +841,6 @@ pub(crate) mod callee {
     pub const GAME_MODULE_REQUEST_STATE_2: u32 = 0x0023_1250;
 
     pub const LOBBY_API_SEND: u32 = 0x003e_8b10;
-
-
 
     pub const MEM_REPORT_STATS_LOCKED: u32 = 0x0031_9cc8;
 

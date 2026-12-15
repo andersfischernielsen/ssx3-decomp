@@ -3,10 +3,8 @@
 
 use crate::call::Callee;
 
-
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -28,11 +26,6 @@ pub(crate) mod exc {}
 
 // ---------------------------------------------------------------------------
 // Register arithmetic as the compiled code does it.
-
-
-
-
-
 
 pub(crate) mod utk {}
 
@@ -77,9 +70,6 @@ pub(crate) mod callee {
     use super::Callee;
     use ssx3_ee as ee;
 
-
-
-
     pub const MEM_POOL_ALLOC: Callee = Callee {
         addr: 0x0031_9e48,
         f: ee::s10::MEM_PoolAlloc,
@@ -99,15 +89,11 @@ pub(crate) mod callee {
         addr: 0x0035_6b30,
         f: ee::s11::ModObj_Save,
     };
-
-
 }
 
 // ---------------------------------------------------------------------------
 // SNDSTRM_SetPan (0x3b7f60)
 // ---------------------------------------------------------------------------
-
-
 
 // ---------------------------------------------------------------------------
 // Callees.
@@ -1052,7 +1038,6 @@ pub(crate) mod tests {
 
     use crate::difftest::DATA as DATA_m5;
 
-
     /// The word that arms oc792's callee fakes in a machine's RAM.
     pub(crate) const OC792_CTRL: u32 = DATA_m5 + 0x34_0000;
 
@@ -1155,7 +1140,6 @@ pub(crate) mod tests {
             0x003b_8530
         ),
     );
-
 
     pub(crate) use crate::game::ui::uivector::tests::SEEDS_7 as SEEDS;
 

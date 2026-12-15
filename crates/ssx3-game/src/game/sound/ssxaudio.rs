@@ -1,13 +1,10 @@
 //! `src/sound/ssxaudio.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-
-
 use crate::call::call_ptr;
 use crate::call::guest;
 
 use crate::call::Callee;
-
 
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
@@ -19,73 +16,20 @@ use ssx3_ee_rt::cpu::sx;
 
 use ssx3_ee_rt::funcs::GuestFn;
 
-
-
-
-
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x0028_5fb0,
         ssx_audio_system_load_front_end_audio,
         "SSXAudioSystem_LoadFrontEndAudio",
     ),
-    
-    
-    
     (
         0x0028_9520,
         ssx_audio_system_load_playlist,
         "SSXAudioSystem_LoadPlaylist",
     ),
-    
-    
     (
         0x0028_62a8,
         ssx_audio_system_load_world_audio,
@@ -96,76 +40,24 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ssx_audio_system_load_volume_config,
         "SSXAudioSystem_LoadVolumeConfig",
     ),
-    
     (
         0x0028_9470,
         ssx_audio_system_read_playlist_names,
         "SSXAudioSystem_ReadPlaylistNames",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
 ];
 
 /// gp-relative `.lit4` constants.
-pub(crate) mod pan_k {
-
-
-
-
-
-
-
-
-
-
-
-}
+pub(crate) mod pan_k {}
 
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
+pub(crate) mod callee {}
 
 /// The audio app / view objects: `world + 0x84` is the audio system, its
 /// `+0x84` the app, and the app's `+0x10` the view count.
-pub(crate) mod audio {
-
-}
+pub(crate) mod audio {}
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_UpdateFade (0x287c48).
@@ -174,209 +66,82 @@ pub(crate) mod audio {
 pub(crate) mod fade {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod addr {
-
-
-}
+pub(crate) mod addr {}
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
-pub(crate) mod table_callee {
-
-
-
-}
+pub(crate) mod table_callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod table {
-
-
-}
+pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // SSX audio system.
 
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_Compute3DPan.
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Audio system / music player / bank accessors.
 
-
 // ---------------------------------------------------------------------------
 // Audio.
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Audio system.
-
-
 
 // ---------------------------------------------------------------------------
 // Sound.
 
-
 // ---------------------------------------------------------------------------
 // Audio.
-
 
 // ---------------------------------------------------------------------------
 // SSX audio system: pause latches.
 
+// ---------------------------------------------------------------------------
+// Audio.
 
 // ---------------------------------------------------------------------------
 // Audio.
 
-
-
 // ---------------------------------------------------------------------------
 // Audio.
-
-
-// ---------------------------------------------------------------------------
-// Audio.
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Audio system.
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // Audio system: unload front-end audio / song changed.
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_SetMixPreset (0x2883b0)
 
-
 // 11 channels of 0x10: +0 out, -4 gain
-
-
 
 // 10 floats: channel 4's out times a weight
 
-
 // float per channel
 
-
-
-
-
-
-
-
-
-
-
-pub(crate) mod audio_fade {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
-
-
+pub(crate) mod audio_fade {}
 
 // ---------------------------------------- SSXAudioSystem_UpdateSpeechDucking
 
-
-
-
-pub(crate) mod mix_ramp {
-
-
-
-
-
-
-
-}
-
-
-
-
-
-
+pub(crate) mod mix_ramp {}
 
 // ---------------------------------------------------------------------------
 // 0x00288a20 SSXAudioSystem_GetRiderListenerIndex
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_IsAnyViewInRange (0x288c08)
 
-
-
-
-
-
-
-
 // ------------------------------------------------ SSXAudioSystem_GetViewPos
 
-
-
-
 // ------------------------------------------ SSXAudioSystem_StopByCallback
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PlayStream
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
 
 /// `void SSXAudioSystem_LoadFrontEndAudio(SSXAudioSystem* this)` (0x285fb0,
 /// frame 0xa20; the reference's `cSSXAudio_FrontEndLoad`): sets up the channel
@@ -1011,9 +776,6 @@ pub fn ssx_audio_system_load_playlist(c: &mut Cpu) {
         return Ok(());
     })
 }
-
-
-
 
 /// `void SSXAudioSystem_LoadWorldAudio(SSXAudioSystem* self)`: parses the audio ini (GLOBAL basepath, then the section named like the world extension) and loads the MAIN, BOARD, SPUBOARD, CROWD, AUX, TRICKY, MOUNTAIN, TRANSPORT and LAND banks, then sets the bank memory, loads the crowd audio and the grunt bank.
 /// Hand port of the generated body (SSXAudioSystem_LoadWorldAudio, 0x002862a8), every register, cycle and
@@ -3550,8 +3312,6 @@ fn ssx_audio_system_load_volume_config_resume(c: &mut Cpu) {
     });
 }
 
-
-
 /// `SSXAudioSystem_ReadPlaylistNames(self)` (0x00289470): when the playlist
 /// file exists, read up to 20 section names into `self + 0x60a4` (0x14 bytes
 /// each; `+0x6234` is the count, 0 when the file is missing).
@@ -3784,18 +3544,10 @@ fn ssx_audio_system_read_playlist_names_resume(c: &mut Cpu) {
 // SSXAudioSystem_dtor (0x285210)
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::oc777_install_fakes;
 
@@ -3805,111 +3557,36 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-
-
-
-
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     use ssx3_ee as ee;
-
-
-
-
-
-
 
     // ---------------------------------------------------------------- audio
 
-
-
-
-
-
     // ------------------------------------------------------------------
     // Audio.
-
 
     // --------------------------------------------------------------- sound
 
-
     // ------------------------------------------------------------------
     // Audio.
 
-
-
     // ------------------------------------------------------------------
     // Audio.
-
-
-
-
-
-
-
-
-
-
-
-
 
     // ------------------------------------------------------------------ audio
 
-
     // ---------------------------------------------------------------- scripts
-
-
 
     // ---------------------------------------------------------------- audio
 
-
-
-
     use ssx3_ee_rt::Cpu;
-
 
     // ---------------------------------------- SSXAudioSystem_UpdateSpeechDucking
 
-
     // ------------------------------------------- SSXAudioSystem_UpdateMixRamp
-
 
     // `SSXAudioSystem_IsAnyViewInRange`: 0..3 views, near or far, in
     // front or behind, no game module (one view); then events off,
@@ -3917,22 +3594,10 @@ pub(crate) mod tests {
     // the head.
     crate::difftest::events::driven!(oc305_gen_view_in_range, ee::s07::f_00288c08__generated);
 
-
-
-
-
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     pub(crate) use crate::game::fe::feridermanager::tests::oc777_pat;
-
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::oc784_arm;
 
@@ -3945,13 +3610,10 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC777_OBJ;
 
-
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::tests::oc784_count;
     pub(crate) use crate::game::sound::soundsys::tests::oc777_tables;
 
     // -- SSXAudioSystem_SetupChannelGains --------------------------------
-
-
 
     /// Shared fixture of the front-end audio load: the audio system object
     /// (`this`), its music system pointer (+0x118) and stream-system chain,
@@ -4037,9 +3699,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
 
     use crate::difftest::fresh;
 
@@ -4214,8 +3873,6 @@ pub(crate) mod tests {
         seen.len()
     }
 
-
-
     pub(crate) fn load_world_audio_setup(c: &mut Cpu, seed: u32) {
         let mut r = oc805_machine(c, seed, 0x62a8, 70, 0x0028_62a8);
         let this = DATA + 0x100;
@@ -4256,7 +3913,6 @@ pub(crate) mod tests {
         );
         assert!(oc805_paths(ee::s07::f_002862a8__generated, 300, &load_world_audio_setup) >= 6);
     }
-
 
     /// Gate word of this module's callee fakes (in the test machine's RAM).
     pub(crate) const OC806_CTRL: u32 = DATA + 0x20_0000;
@@ -4473,7 +4129,6 @@ pub(crate) mod tests {
         );
     }
 
-
     /// Playlist file missing or present, 0..=20 sections.
     #[test]
     fn ssx_audio_system_read_playlist_names_matches() {
@@ -4497,22 +4152,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
     // Fixture objects live in DATA+0x200000 and up: clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return (DATA..DATA+0x40000).
-
-
-
-
-
-
-
-
-
 }

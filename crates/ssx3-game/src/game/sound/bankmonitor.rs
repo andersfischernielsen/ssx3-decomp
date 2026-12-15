@@ -19,27 +19,12 @@ use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-
-
-
-
-
-
 pub(crate) use crate::game::fe::feasyncfile::shl32;
-
 
 pub(crate) use crate::game::fe::festateloadhint::lqsp;
 pub(crate) use crate::game::fe::festateloadhint::p_3 as p_2;
 pub(crate) use crate::game::fe::festateloadhint::sqsp;
 pub(crate) use crate::game::fe::festatetrophyroom::r;
-
-
-
-
-
-
-
-
 
 pub(crate) use crate::game::sound::soundsys::oc1530_push_defaults;
 pub(crate) use crate::game::sound::soundsys::oc1530_push_head;
@@ -56,60 +41,11 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002a_efa8,
         path_plat_refresh_status,
         "PATH_PlatRefreshStatus",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002b_25c8,
         song_instance_get_request_status,
@@ -120,75 +56,21 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         song_instance_get_position_ms,
         "SongInstance_GetPositionMs",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002b_43d8,
         music_player_load_loop_bank,
         "MusicPlayer_LoadLoopBank",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x003d_b040,
         spch_notify_part_callback,
         "SPCH_NotifyPartCallback",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002b_04d8,
         speech_instance_play_event,
         "SpeechInstance_PlayEvent",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x003d_3900, path_track_queue_node, "PATH_TrackQueueNode"),
     (0x003d_3d20, path_track_advance, "PATH_TrackAdvance"),
     (
@@ -639,31 +521,13 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::ai::callee::SPCH_FIND_BANK_TYPE;
 
-
-
-
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_OBJECT_LOAD;
-
-
-
-
-
-
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SND_BANK_LOAD as SND_BANK_LOAD_2;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SONG_INSTANCE_PICK_RANDOM_LOOP;
 
-
     pub(crate) use crate::game::fe::feasyncfile::callee::SPRINTF_6 as SPRINTF_4;
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::render::bezierman::callee::SND_LOCK;
     pub(crate) use crate::game::render::bezierman::callee::SND_STATUS;
@@ -673,13 +537,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::render::bezierman::callee::SND_SUB_STATUS;
     pub(crate) use crate::game::render::bezierman::callee::SND_SUB_TIME;
     pub(crate) use crate::game::render::bezierman::callee::SND_UNLOCK;
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::worldpainter::quadtree::callee::SNDSTRM_GET_REQUEST_STATUS;
 
@@ -745,8 +602,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002b11b0,
     };
 
-
-
     pub const SONG_INSTANCE_GET_REQUEST_STATUS: Callee = Callee {
         addr: 0x002b_25c8,
         f: ee::s08::f_002b25c8,
@@ -801,9 +656,6 @@ pub(crate) mod callee {
         addr: 0x0014_d240,
         f: ee::s01::f_0014d240,
     };
-
-
-
 }
 
 /// The monitor slots `PATH_PlatRefreshStatus` walks (`D_004D3E98`, 24
@@ -870,79 +722,34 @@ pub(crate) mod table_callee {}
 pub(crate) mod g {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod table {
-
-
-}
+pub(crate) mod table {}
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
 /// own direct-call set, so no readable alias is needed here).
-pub(crate) mod addr {
-
-
-
-
-}
+pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Bank monitor
 
-
-
 // ---------------------------------------------------------------------------
 // Path / track table
-
-
 
 // ---------------------------------------------------------------------------
 // Music player
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Song / world trigger instances
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Path platform table.
 
-
-
-
 // ---------------------------------------------------------------------------
 // Speech / music / world trigger.
-
-
 
 /// The speech system's event contexts: 10 slots of 0x20 bytes from
 /// `sys + 0x18`, each remembering who/where a speech event came from for a
 /// few seconds so a line that starts later can still be attributed.
-pub(crate) mod speech_ctx {
-
-
-
-
-
-
-
-
-
-
-
-}
-
-
-
-
-
-
-
+pub(crate) mod speech_ctx {}
 
 // ---------------------------------------------------------------------------
 // PATH_PlatRefreshStatus.
@@ -1310,24 +1117,11 @@ pub fn path_plat_refresh_status(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Music player.
 
-
-
 // ---------------------------------------------------------------------------
 // Track slots.
-
 
 /// `void* SongInstance_GetRequestStatus(SongInstance* s, sRequestStatus* v)`
 /// (0x2b25c8): fill in the song's stream status, then ask the stream driver
@@ -1354,10 +1148,6 @@ pub fn song_instance_get_request_status(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Bank monitor.
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Helpers.
@@ -1395,9 +1185,6 @@ pub(crate) fn leave(c: &mut Cpu, size: u32) {
     c.pc = ra;
 }
 
-
-
-
 /// `float SongInstance_GetPositionMs(SongInstance* self)` (0x2b2600): the
 /// playback position when the request status is the "playing" kind (2),
 /// else 0.
@@ -1429,17 +1216,6 @@ pub fn song_instance_get_position_ms(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Music player.
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SPCH_NotifyPartCallback: walk a bank's part list, find the instrument that
@@ -1696,9 +1472,6 @@ pub fn spch_notify_part_callback(c: &mut Cpu) {
     })
 }
 
-
-
-
 /// `int PATH_PlatStopTrackSound(int idx)` (0x2af838): stop the platform's
 /// track sound through the sound system and mark the platform stopped.
 pub fn path_plat_stop_track_sound(c: &mut Cpu) {
@@ -1741,20 +1514,11 @@ pub fn path_plat_stop_track_sound(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Sound banks, AI and camera.
 
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Audio.
 
-
 // ---------------------------------------------------------------------------
 // Bank monitor.
-
-
 
 /// `MusicPlayer_LoadLoopBank` (0x2b43d8): pick a random loop of the current
 /// song, build its bank name and queue the bank load asynchronously.
@@ -1820,204 +1584,58 @@ pub fn music_player_load_loop_bank(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Speech instance creation.
 
-
 // ---------------------------------------------------------------------------
 // PATH platform volume.
-
-
-
 
 // ---------------------------------------------------------------------------
 // Music banks and menu items.
 
-
 // ---------------------------------------------------------------------------
 // BankMonitor_StopByBank (0x00002ad650).
 
-
-
-pub(crate) mod speech_stream_ready {
-
-
-
-
-
-
-
-}
+pub(crate) mod speech_stream_ready {}
 
 pub(crate) mod song_set_volume {}
 
-pub(crate) mod path {
-
-
-
-
-
-
-
-}
-
-
-
-
+pub(crate) mod path {}
 
 // ---------------------------------------------------------------------------
 // PATH_ServiceQueues (0x3d1e80)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // -- 0x003d54e8 PATH_UpdateTick42 --------------------------------------------
-
 
 // ---------------------------------------------------------------------------
 // MusicPlayer_PathCmdA (0x2b3c28, bankmonitor.cpp)
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // PATH_PlatGetQueuedEntryValue (0x2aeaa8, bankmonitor.cpp)
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // MusicPlayer_SetVolumePercent (0x2b3d10, bankmonitor.cpp)
 
-
-
 // ---------------------------------------------------------------------------
 // BankMonitor_AddInstance (0x2acfe0, bankmonitor.cpp)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // PATH_TrackGetQueuedCount
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // PATH_PlatGetTrackState.
 
+pub(crate) mod path_f {}
 
+pub(crate) mod plat_queue_mon {}
 
-
-
-pub(crate) mod path_f {
-
-
-
-
-
-
-
-
-}
-
-pub(crate) mod plat_queue_mon {
-
-
-
-
-
-
-
-
-
-}
-
-pub(crate) mod plat_queue_callee {
-
-
-
-
-
-
-
-
-
-
-
-}
-
+pub(crate) mod plat_queue_callee {}
 
 // ---------------------------------------------------------------------------
 // BankMonitor_FindFreeInstance (0x2acf60)
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // PATH_UpdateTick20 (0x3d54c8)
 
-
 // ---------------------------------------------------------------------------
 // PATH_PlatQueue (0x2ae7a8)
-
-
-
 
 // ---------------------------------------------------------------------------
 // SpeechInstance_PlayEvent (0x2b04d8)
@@ -2348,141 +1966,46 @@ pub fn speech_instance_play_event(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // 0x002ad5f0 BankMonitor_StopHandle
 
-pub(crate) mod path_music {
+pub(crate) mod path_music {}
 
+pub(crate) mod path_callee {}
 
-
-
-
-
-
-
-
-
-}
-
-pub(crate) mod path_callee {
-
-
-
-
-}
-
-pub(crate) mod path_ctl {
-
-
-
-
-
-
-
-
-
-}
-
+pub(crate) mod path_ctl {}
 
 // ---------------------------------------------------------------------------
 // PATH_SelectMasterTrack (0x3d4b00)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SpeechSystem_ApplyEventContext (0x2b1520)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Speech_GetLanguageFromSuffix (0x2b03b8)
 // ---------------------------------------------------------------------------
 
-
 // ---------------------------------------------------------------------------
 // BankMonitor_TimerSet (0x2ad888)
 // ---------------------------------------------------------------------------
 
-
 // ---------------------------------------------------------------------------
 // SpeechSystem_StreamWaitCallback (0x2b1348)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Sound.
 
-
 // ---------------------------------------------------------------------------
 // BankMonitor_TimerKill (0x2ad940)
-
-
-
 
 // ---------------------------------------------------------------------------
 // SpeechSystem_OnSpchEvent (0x2b0f48)
 
-
-
 // ---------------------------------------------------------------------------
 // SpeechSystem_IsInstanceReady (0x2b0e28)
-
-
 
 // ---------------------------------------------------------------------------
 // SpeechSystem_SpchEventCallback (0x2af8a8).
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // SpeechSystem_ClearPrebufferCallback (0x2ab1a0) / SpeechSystem_ClearPrebuffer (0x2b1248)
-
-
-
 
 // ---------------------------------------------------------------------------
 // PATH_TrackSubmitQueue (0x3d41a8)
@@ -3963,15 +3486,6 @@ pub(crate) fn pta_epilogue(c: &mut Cpu, frame: Frame) -> crate::call::Flow {
 // ---------------------------------------------------------------------------
 // SpeechSystem_StreamStartCallback
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
 
 /// `SpeechBank_Load` (0x2af960): builds the bank path with sprintf from the
 /// format at 0x4a37c0 and `a0`. When `a2` is 0 it loads the file (only if the
@@ -29854,83 +29368,19 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
     use crate::difftest::SP as STACK_TOP;
     use crate::difftest::SP as STACK;
     pub(crate) use crate::game::ai::ai::tests::fake_check;
 
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base_setup;
-
-
-
-
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::fe::feasyncfile::tests::put_str_4 as put_str;
 
-
-
-
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_13;
-
-
-
-
-
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     use ssx3_ee as ee;
-
-
-
-
-
-
-
-
-
-
-
-
 
     // PATH_PlatRefreshStatus ---------------------------------------------
 
@@ -29993,28 +29443,15 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
     /// The `gp` value the tests run with (`machine` sets it).
     pub(crate) fn difftest_gp() -> u32 {
         crate::difftest::GAME_GP
     }
 
-
     // -----------------------------------------------------------------
     // Music player.
 
-
-
     // ------------------------------------------------------- world triggers
-
 
     #[test]
     fn song_instance_get_request_status_matches() {
@@ -30036,14 +29473,7 @@ pub(crate) mod tests {
 
     // ----------------------------------------------------------- bank monitor
 
-
-
-
-
     pub(crate) const SEEDS_4: u32 = 200;
-
-
-
 
     #[test]
     fn song_instance_get_position_ms_matches() {
@@ -30060,17 +29490,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
-
-
-
-
 
     // --------------------------------------------------------- SPCH callback
 
@@ -30118,20 +29537,8 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
     // ------------------------------------------------------------------
     // Audio.
-
-
-
 
     #[test]
     fn music_player_load_loop_bank_matches() {
@@ -30160,48 +29567,21 @@ pub(crate) mod tests {
         );
     }
 
-
     // ------------------------------------------------------- speech instance
-
 
     // -------------------------------------------------------- PATH platform
 
-
-
     crate::difftest::events::driven!(gen_oldest_bank, ee::s08::f_002ae3a8__generated);
-
-    
-
-
-
-
 
     // -- 0x002b0290 SpeechInstance_IsStreamReady -------------------------------
 
-
     // -- 0x002b2160 SongInstance_SetVolume -------------------------------------
-
 
     crate::difftest::events::driven!(gen_path_service_queues, ee::s14::f_003d1e80__generated);
 
-    
-
-
     // -- 0x003d54e8 PATH_UpdateTick42 ------------------------------------------
 
-
-
-
-
-
-
     // ----------------------------------------------- PATH_TrackGetQueuedCount
-
-
-
-
-
-
 
     /// `SpeechInstance_PlayEvent`: the event id's own bank matching or a
     /// scan over 0-8 banks (some matching), no event context or a matching
@@ -30374,11 +29754,7 @@ pub(crate) mod tests {
         );
     }
 
-
     // --------------------------------- SpeechSystem_ApplyEventContext
-
-
-
 
     /// Gated slot replacements (the suite runs tests in parallel): a fake
     /// runs only while this magic is in the machine's RAM, else the generated
@@ -30389,28 +29765,15 @@ pub(crate) mod tests {
 
     // -- BankMonitor_TimerKill -------------------------------------------
 
-
     // -- SpeechSystem_OnSpchEvent ----------------------------------------
-
-
-
 
     // -- 0x2b0e28 SpeechSystem_IsInstanceReady ------------------------------
 
-
     use std::sync::atomic::AtomicUsize;
-
-
 
     // -- SpeechSystem_SpchEventCallback -------------------------------------
 
-
-
-
-
     use crate::difftest::elf_image;
-
-
 
     /// Gate of PATH_TrackSubmitQueue's fakes (off: the slot's previous body).
     pub(crate) const PTS_CTRL: u32 = DATA + 0x7_0000;
@@ -30809,7 +30172,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     pub(crate) use crate::game::fe::fememcard::tests::oc709_install_fakes;
 
@@ -32113,8 +31475,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
 
     /// `PATH_CountTracks`: the four path tables at 0x517644 (stride 0x928,
     /// in-use flag at +0, 24 slots from +0x24) filled with random zero and

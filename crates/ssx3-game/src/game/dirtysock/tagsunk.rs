@@ -1226,12 +1226,6 @@ pub(crate) mod callee {
         f: ee::s07::cVoipMan_dtor,
     };
 
-
-
-
-
-
-
     /// Cross-shard targets (`call_indirect` in the generated body).
     pub const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
@@ -1308,9 +1302,6 @@ pub(crate) mod callee {
         f: ee::s07::ScriptList_Add,
     };
 
-
-
-
     pub const SSX_AUDIO_RIDER_SAY_20B9: Callee = Callee {
         addr: 0x002a_1400,
         f: ee::s08::SSXAudioSystem_RiderSay20B9,
@@ -1355,7 +1346,6 @@ pub(crate) mod callee {
         addr: 0x0039_fe00,
         f: ee::s13::f_0039fe00,
     };
-
 
     pub const CW_SCRIPT_CACHE_ALLOC: Callee = Callee {
         addr: 0x003a_c800,
@@ -1417,8 +1407,6 @@ pub(crate) mod callee {
         f: ee::s06::f_0023fb20,
     };
 
-
-
     pub const SND_BANK_MAN_UNLOAD_BANK: Callee = Callee {
         addr: 0x0028_bce8,
         f: ee::s07::f_0028bce8,
@@ -1428,7 +1416,6 @@ pub(crate) mod callee {
         addr: 0x002a_3de0,
         f: ee::s08::f_002a3de0,
     };
-
 
     pub const REWARDS_FILE_UNLOAD: Callee = Callee {
         addr: 0x0015_ae00,
@@ -1574,7 +1561,6 @@ pub(crate) mod callee {
 
     pub const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
 
-
     // s03
 
     // s04
@@ -1604,16 +1590,11 @@ pub(crate) mod callee {
         f: ee::s07::f_00262598,
     };
 
-
-
-
     // s08
     pub const BANK_MONITOR_STOP_HANDLE: Callee = Callee {
         addr: 0x002a_d5f0,
         f: ee::s08::f_002ad5f0,
     };
-
-
 
     pub const MEM_CARD_ASCII_CHAR_TO_SJIS: Callee = Callee {
         addr: 0x002c_2338,

@@ -400,7 +400,6 @@ pub(crate) mod callee {
     /// `strcpy`.
     pub const STRLEN_AND_STRCPY: u32 = 0x0041_66f4;
 
-
     /// `WorldTriggerManager_GetTriggerInfo`.
     pub const WORLD_TRIGGER_GET_INFO: u32 = 0x002b_63d0;
 

@@ -512,10 +512,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::wscript::wscriptman::callee::AV_PLAYER_INIT;
 
-
-
-
-
     pub const CROWD_AUDIO_FREE_SAMPLE_LIST: Callee = Callee {
         addr: 0x002a_4cf8,
         f: ee::s08::f_002a4cf8,
@@ -605,7 +601,6 @@ pub(crate) mod callee {
         addr: 0x0015_dc18,
         f: ee::s01::f_0015dc18,
     };
-
 
     /// `PS2_SONY_CODEC_INTERNAL_FeedBitstream` (only used by
     /// `PS2_SONY_CODEC_INTERNAL_NodataCallback`).

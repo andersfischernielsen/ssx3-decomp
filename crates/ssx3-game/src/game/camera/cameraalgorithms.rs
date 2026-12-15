@@ -2,7 +2,6 @@
 //! batch modules by `tools/reorg_modules.py`).
 use ssx3_ee_rt::funcs::GuestFn;
 
-
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
@@ -27,9 +26,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // snap call; slot 1 only when the rider count is at least 2.
 #[cfg(test)]
 pub(crate) mod tests {
-
-
-
 
     // -----------------------------------------------------------------------
 }

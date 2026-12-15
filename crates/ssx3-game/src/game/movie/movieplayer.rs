@@ -153,7 +153,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00317e98,
     };
 
-
     pub const BX_STRING_ALLOC_COPY: Callee = Callee {
         addr: 0x0031_81e8,
         f: ee::s10::f_003181e8,

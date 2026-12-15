@@ -2042,7 +2042,6 @@ pub(crate) mod tests {
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
 
-
     pub(crate) use crate::game::fe::ovstatemap::tests::oc988_gate;
 
     pub(crate) use crate::game::fe::ovstatemap::tests::oc988_names;
@@ -2391,9 +2390,4 @@ pub(crate) mod tests {
         }
         assert!(seen.len() >= 12, "only {} paths: {seen:?}", seen.len());
     }
-
-
-
-
-
 }

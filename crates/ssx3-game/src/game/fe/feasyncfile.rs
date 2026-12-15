@@ -554,7 +554,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002a7ef0,
     };
 
-
     pub const AUDIO_STOP_WIPEOUT_LOOP: Callee = Callee {
         addr: 0x0029_6e20,
         f: ee::s08::f_00296e20,
@@ -716,9 +715,6 @@ pub(crate) mod callee {
 
     pub const VSPRINTF: u32 = 0x0041_86c8;
 
-
-
-
     pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME_2: u32 = 0x0039_7cc0;
 
     pub const BUILTIN_DELETE_6: Callee = Callee {
@@ -750,10 +746,6 @@ pub(crate) mod callee {
         addr: 0x002b_24c0,
         f: ee::s08::f_002b24c0,
     };
-
-
-
-
 
     pub const SPRAY_CONFIGURE_FOR_RIDER: Callee = Callee {
         addr: 0x002e_26b8,
@@ -825,8 +817,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0014e9c0,
     };
 
-
-
     // `call_indirect` targets the generator left as table calls.
 
     pub const SPRINTF_6: u32 = 0x0041_7828;
@@ -857,10 +847,6 @@ pub(crate) mod callee {
     pub const SND_BANK_LOAD: u32 = 0x0028_bd10;
 
     pub const AVALANCHE_RESET_ONE: u32 = 0x0037_15b0;
-
-
-
-
 
     pub const VOIP_MAN_DEACTIVATE: Callee = Callee {
         addr: 0x0026_6e88,
@@ -947,7 +933,6 @@ pub(crate) mod callee {
         f: ee::s01::f_00147798,
     };
 
-
     pub const BOLT_FILE_ACQUIRE: Callee = Callee {
         addr: 0x0019_da10,
         f: ee::s03::f_0019da10,
@@ -967,7 +952,6 @@ pub(crate) mod callee {
         addr: 0x0039_fb30,
         f: ee::s13::f_0039fb30,
     };
-
 
     pub const APP_MODULE_TRY_EXIT_2: Callee = Callee {
         addr: 0x0023_1cf0,
@@ -1100,7 +1084,6 @@ pub(crate) mod callee {
         f: ee::s03::NetFEState_ShowPopup,
     };
 
-
     pub const UI_STATE_MGR_SWITCH_STATE: Callee = Callee {
         addr: 0x0039_f400,
         f: ee::s13::UIStateMgr_SwitchState,
@@ -1161,8 +1144,6 @@ pub(crate) mod callee {
         f: ee::s11::SplineModifier_GetPathLength,
     };
 
-
-
     pub const PS2_GRID_MESH_CTOR: Callee = Callee {
         addr: 0x0038_5138,
         f: ee::s12::cPS2GridMesh_ctor,
@@ -1205,7 +1186,6 @@ pub(crate) mod table {
     pub(crate) use crate::game::ai::computer::table::STR_HASH;
 
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
-
 
     pub const VOIP_RPC_START: u32 = 0x003f_6ab8;
 
@@ -37266,7 +37246,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------------
     // Front-end network states.
-
 
     pub(crate) const SEEDS_12: u32 = 200;
 

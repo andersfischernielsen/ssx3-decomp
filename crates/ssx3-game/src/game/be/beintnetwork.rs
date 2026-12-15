@@ -173,8 +173,6 @@ pub(crate) mod callee {
         addr: 0x0026_aa80,
         f: ee::s07::Path_QueryEvents,
     };
-
-
 }
 
 // D_0045A280

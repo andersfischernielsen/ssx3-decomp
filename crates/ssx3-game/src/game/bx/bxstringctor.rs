@@ -456,7 +456,6 @@ pub(crate) mod callee {
         f: ee::s07::Path_HasEventInRange,
     };
 
-
     pub const MULTIPARTICLE_MAN_CLEAR: Callee = Callee {
         addr: 0x0035_7b38,
         f: ee::s11::f_00357b38,
@@ -623,9 +622,6 @@ pub(crate) mod addr {
 
     /// `BankMonitor_TimerKill` caller at 0x2ADDE0.
     pub const BANK_MONITOR_TIMER_RESET: u32 = 0x002a_dde0;
-
-
-
 
     /// `cMemMan_alloc(size, vtable, flags, align)`.
     pub const MEM_MAN_ALLOC: u32 = 0x0031_7d70;

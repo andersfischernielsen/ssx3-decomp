@@ -479,7 +479,6 @@ pub(crate) mod callee {
         f: ee::s07::SSXAudioSystem_ResetRaceSounds,
     };
 
-
     pub const SSX_AUDIO_SYSTEM_IS_DJ_SPEECH_ON: Callee = Callee {
         addr: 0x0029_f0d8,
         f: ee::s08::SSXAudioSystem_IsDJSpeechOn,
@@ -499,8 +498,6 @@ pub(crate) mod callee {
         addr: 0x0012_2658,
         f: ee::s00::Rider_ClearNearbyLights,
     };
-
-
 
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
@@ -535,9 +532,7 @@ pub(crate) mod callee {
 
     pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
 
-
     pub const SPCH_MAKE_ID: u32 = 0x003d_8008;
-
 
     pub const STR_HASH: u32 = 0x0031_7670;
 }
