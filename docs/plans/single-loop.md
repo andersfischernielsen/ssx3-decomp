@@ -104,6 +104,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Object seventh chunk (n22h, #227) | The next 8 object writer lists (railmodifier_12, railmodifier_13, railmodifier_14, railmodifier_15, railmodifier_16, movenode, movenode_2, movenode_3): 223 of 229 assigned entries installed (625 object entries cumulative), each with a strict boundary test against its generated twin. Six held entries are appended to `docs/porting/object-held.tsv` (`PS2GraphicsMan_RenderFrame`, `DeferMan_EmitStateChange`, `RollerModifier_ctor`, `RollerModifier_CollideWorld`, `ModObj_Render`, `MultiParticleMan_Load`; 35 held total); their old bodies stay. Deleted 223 replaced old bodies and 228 dead helpers plus dead constants/imports/statics across the old object units; removed stale macro-generated test fakes in `animsequencer`/`handplantcontrol` and the dead shared helpers they used. | Complete: 628 object crate tests pass with the dropped-argument audit (including fixes to `DeferMan_BuildBuckets`' sort-insert arm and `ModObj_v50`'s minimum-box corner); default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass. The validation saves in `saves/` were updated before this run: with those saves, the previous commit already differs from `ds1-n22i-before.bin` by 16,153,284 bytes while game updates stay equal, so the gate is re-baselined; relative to the previous commit with the same saves, 126 bytes differ across 51 ranges (heap/object/stack residue, e.g. 0xe7cb84, 0x158665a..0x1587e8f, 0x15af794..0x165067f, 0x1ffd690..0x1ffd697). Dropped-argument audit: 594 unique pairs, 381 scanner `no`, all 213 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (25 fixture-target, 188 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Object eighth chunk (n22i, #228) | The last object writer list (movenode_4): all 9 assigned entries installed (634 object entries cumulative; 35 held entries remain in `docs/porting/object-held.tsv`). No new holds; deleted 9 replaced old bodies and 10 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 637 object crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate RAM is identical to the baseline (0 bytes differ), so nothing is re-baselined. Dropped-argument audit: 608 unique pairs, 387 scanner `no`, all 221 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (33 fixture-target, 188 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -262,8 +264,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n22h):
-fe 278, sound 64, dirtysock 141, object 44, be 519, main 510, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n22i):
+fe 278, sound 64, dirtysock 141, object 35, be 519, main 510, render 468, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,

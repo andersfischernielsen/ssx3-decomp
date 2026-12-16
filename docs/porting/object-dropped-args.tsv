@@ -132,7 +132,7 @@ callee	register	scanner	status	entries	proof
 00355118	a3	?	CLOSED-N22-NO-READ	00354b38	Checked against generated twin and Ghidra/ELF body: generated twin reads a0/a1 only; the loop overwrites a0/a1/a2 per node call and never reads incoming a3 (argreads ? from loop back edge/indirect call).
 003553c0	a2	?	CLOSED-N22-NO-READ	00361038,003614d0,00361d50	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
 003553c0	a3	?	CLOSED-N22-NO-READ	00361038,003614d0,00361d50	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
-003554b0	a2	?	CLOSED-N22-NO-READ	00355918,00355ad0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003554b0	a2	?	CLOSED-N22-NO-READ	00355918,00355ad0,00355b30	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
 00355550	a2	?	CLOSED-N22-NO-READ	00355b90	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
 00355f10	a2	?	CLOSED-N22-NO-READ	003578a8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
 00355f10	a3	?	CLOSED-N22-NO-READ	003578a8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
@@ -212,3 +212,11 @@ callee	register	scanner	status	entries	proof
 009c7010	a3	?	CLOSED-N22-NO-READ	00356c48,00356d48	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
 009c7020	a2	?	CLOSED-N22-NO-READ	00355420,00356bf0,00356c48,00356d48	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
 009c7020	a3	?	CLOSED-N22-NO-READ	00355420,00356bf0,00356c48,00356d48	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00dc9000	a3	?	CLOSED-N22-FIXTURE-TARGET	00356f68	Synthetic fixture target used for virtual slots/stand-ins in object boundary fixtures; not a real game function.
+00dc9010	a1	?	CLOSED-N22-FIXTURE-TARGET	00357798	Synthetic fixture target used for virtual slots/stand-ins in object boundary fixtures; not a real game function.
+00dc9010	a2	?	CLOSED-N22-FIXTURE-TARGET	00357798	Synthetic fixture target used for virtual slots/stand-ins in object boundary fixtures; not a real game function.
+00dc9010	a3	?	CLOSED-N22-FIXTURE-TARGET	00357798	Synthetic fixture target used for virtual slots/stand-ins in object boundary fixtures; not a real game function.
+00dc9020	a3	?	CLOSED-N22-FIXTURE-TARGET	00357798	Synthetic fixture target used for virtual slots/stand-ins in object boundary fixtures; not a real game function.
+00dc9040	a1	?	CLOSED-N22-FIXTURE-TARGET	00355888	Synthetic fixture target used for virtual slots/stand-ins in object boundary fixtures; not a real game function.
+00dc9040	a2	?	CLOSED-N22-FIXTURE-TARGET	00355888	Synthetic fixture target used for virtual slots/stand-ins in object boundary fixtures; not a real game function.
+00dc9040	a3	?	CLOSED-N22-FIXTURE-TARGET	00355888	Synthetic fixture target used for virtual slots/stand-ins in object boundary fixtures; not a real game function.
