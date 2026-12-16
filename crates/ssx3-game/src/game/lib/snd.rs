@@ -2,11 +2,9 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::call::Callee;
-use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -28,36 +26,6 @@ pub(crate) mod exc {}
 
 // ---------------------------------------------------------------------------
 // Register arithmetic as the compiled code does it.
-
-/// `addiu`.
-#[inline(always)]
-pub(crate) fn addiu(a: u64, imm: i32) -> u64 {
-    sx((a as u32).wrapping_add(imm as u32))
-}
-
-/// `sll`.
-#[inline(always)]
-pub(crate) fn sll(v: u64, n: u32) -> u64 {
-    sx((v as u32) << n)
-}
-
-/// The address `base + off` (32-bit).
-#[inline(always)]
-pub(crate) fn at(base: u64, off: u32) -> Addr {
-    Addr((base as u32).wrapping_add(off))
-}
-
-/// An FPU register.
-#[inline(always)]
-pub(crate) fn fpr(c: &Cpu, r: usize) -> FpuF32 {
-    FpuF32(c.f[r])
-}
-
-/// `cvt.w.s` then `mfc1`: the integer bits.
-#[inline(always)]
-pub(crate) fn cvt_w(v: FpuF32) -> u32 {
-    v.to_i32() as u32
-}
 
 pub(crate) mod utk {}
 
@@ -83,12 +51,6 @@ pub(crate) fn add(a: u64, b: u64) -> u64 {
     sx((a as u32).wrapping_add(b as u32))
 }
 
-/// `sll r, 5` / `sll r, 2` / ...: 32-bit shift, sign-extended.
-#[inline(always)]
-pub(crate) fn shl(a: u64, n: u32) -> u64 {
-    sx((a as u32) << n)
-}
-
 // ---------------------------------------------------------------------------
 // SND_EeMix (0x3c8968)
 
@@ -101,21 +63,6 @@ pub(crate) fn shl(a: u64, n: u32) -> u64 {
 pub(crate) mod callee {
     use super::Callee;
     use ssx3_ee as ee;
-
-    pub const BANK_MONITOR_TIMER_KILL: Callee = Callee {
-        addr: 0x002a_d940,
-        f: ee::s08::BankMonitor_TimerKill,
-    };
-
-    pub const BANK_MONITOR_TIMER_SET_PERIOD: Callee = Callee {
-        addr: 0x002a_d970,
-        f: ee::s08::BankMonitor_TimerSetPeriod,
-    };
-
-    pub const BANK_MONITOR_TIMER_ENABLE: Callee = Callee {
-        addr: 0x002a_d980,
-        f: ee::s08::BankMonitor_TimerEnable,
-    };
 
     pub const MEM_POOL_ALLOC: Callee = Callee {
         addr: 0x0031_9e48,
@@ -136,29 +83,11 @@ pub(crate) mod callee {
         addr: 0x0035_6b30,
         f: ee::s11::ModObj_Save,
     };
-
-    pub const STREAM_BUFFER_QUEUE: Callee = Callee {
-        addr: 0x002a_a320,
-        f: ee::s08::StreamBuffer_Queue,
-    };
-
-    pub const STRCPY: Callee = Callee {
-        addr: 0x0041_66f4,
-        f: ee::s15::strcpy,
-    };
 }
 
 // ---------------------------------------------------------------------------
 // SNDSTRM_SetPan (0x3b7f60)
 // ---------------------------------------------------------------------------
-
-/// The stream table `SNDSTRM_GetStream` indexes (relative to `0x510000`):
-/// `0x50a0a0` the stream pointers, `0x50a92e` the stream count.
-#[cfg(test)]
-pub(crate) const SND_GETSTREAM_TABLE: u32 = 0x0050_a0a0;
-
-#[cfg(test)]
-pub(crate) const SND_GETSTREAM_COUNT: u32 = 0x0050_a92e;
 
 // ---------------------------------------------------------------------------
 // Callees.
@@ -276,99 +205,6 @@ pub(crate) mod tests {
         }
     }
 
-    // -- SpeechSystem_StreamWaitCallback fake callees ---------------------
-    //
-    // The stream-array getters and the bank timer are faked (logging every
-    // register at the call); their control values live at a fixed address.
-
-    pub(crate) const STREAM_FAKE_CONTROL: u32 = 0x0080_5000;
-
-    pub(crate) fn stream_fake_log(c: &mut Cpu, target: u32) {
-        let ret = c.g[RA][0] as u32;
-        crate::difftest::fakes::fake(c, target, ret);
-    }
-
-    static PREV_GET_STATE: AtomicUsize = AtomicUsize::new(0);
-    static PREV_IS_PLAYING: AtomicUsize = AtomicUsize::new(0);
-    static PREV_TIME_LEFT: AtomicUsize = AtomicUsize::new(0);
-    static PREV_ADD_TIMER: AtomicUsize = AtomicUsize::new(0);
-    static PREV_INSTANCE_SLOT: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) fn stream_fake_get_state(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_GET_STATE);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_ARRAY_GET_STATE);
-        c.g[V0][0] = c.bus.read32(STREAM_FAKE_CONTROL) as u64;
-    }
-
-    pub(crate) fn stream_fake_is_playing(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_IS_PLAYING);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_ARRAY_IS_PLAYING);
-        c.g[V0][0] = c.bus.read32(STREAM_FAKE_CONTROL + 4) as u64;
-    }
-
-    pub(crate) fn stream_fake_time_left(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_TIME_LEFT);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_ARRAY_TIME_LEFT);
-        c.f[0] = c.bus.read32(STREAM_FAKE_CONTROL + 8);
-    }
-
-    pub(crate) fn stream_fake_add_timer(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_ADD_TIMER);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_MONITOR_ADD_TIMER);
-    }
-
-    pub(crate) fn stream_fake_instance_slot(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_INSTANCE_SLOT);
-        }
-        stream_fake_log(c, crate::game::sound::bankmonitor::STREAM_INSTANCE_SLOT);
-        c.g[V0][0] = c.bus.read32(STREAM_FAKE_CONTROL + 12) as u64;
-    }
-
-    /// Installs the fakes (once per process; see [`crate::difftest::fakes::hook`]).
-    pub(crate) struct StreamFakeSlots;
-
-    impl StreamFakeSlots {
-        pub(crate) fn install() -> Self {
-            use ssx3_ee::s08::*;
-            use std::ptr::addr_of_mut;
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002AAE08),
-                stream_fake_get_state,
-                &PREV_GET_STATE,
-            );
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002AB028),
-                stream_fake_is_playing,
-                &PREV_IS_PLAYING,
-            );
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002AAE78),
-                stream_fake_time_left,
-                &PREV_TIME_LEFT,
-            );
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002ADCA0),
-                stream_fake_add_timer,
-                &PREV_ADD_TIMER,
-            );
-            crate::difftest::fakes::hook(
-                addr_of_mut!(OVERRIDE_002B1220),
-                stream_fake_instance_slot,
-                &PREV_INSTANCE_SLOT,
-            );
-            Self
-        }
-    }
-
     driven!(oc325_gen_free_slot, ee::s14::f_003d7c38__generated);
 
     /// A fake SND lock/unlock hook and stream-table state: a random nesting
@@ -390,16 +226,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------ SNDSTRM
-
-    /// Gated slot fakes (the suite runs tests in parallel): a fake runs only
-    /// while its magic is at this address of the machine's RAM, else the body
-    /// the slot held.
-    pub(crate) const OC337_CTRL: u32 = DATA + 0x20_0000;
-
-    /// Arm the fake whose magic is `magic`.
-    pub(crate) fn oc337_arm(c: &mut Cpu, magic: u32) {
-        c.bus.write32(OC337_CTRL, magic);
-    }
 
     /// Run event seeds: after the fixture, schedule an event at the first
     /// back edge (for both bodies alike).
@@ -1193,114 +1019,6 @@ pub(crate) mod tests {
     oc695_fakes! {}
 
     driven!(oc696_gen_mix_scaled, ee::s14::f_003cbb78__generated);
-
-    use crate::difftest::DATA as DATA_m5;
-    use crate::difftest::DATA as DATA_m6;
-
-    /// The word that arms oc792's callee fakes in a machine's RAM.
-    pub(crate) const OC792_CTRL: u32 = DATA_m5 + 0x34_0000;
-
-    pub(crate) const OC792_MAGIC: u32 = 0x0792_f4ce;
-
-    pub(crate) const OC792_AUX: u32 = DATA_m5 + 0x2_0000;
-
-    /// The mailbox word of the fake for `addr` (0: the fake's own result).
-    pub(crate) fn oc792_mail(addr: u32) -> u32 {
-        DATA_m5 + 0x34_1000 + (addr & 0xffc)
-    }
-
-    /// Arm the gated fakes in this machine.
-    pub(crate) fn oc792_arm(c: &mut Cpu) {
-        c.bus.write32(OC792_CTRL, OC792_MAGIC);
-    }
-
-    /// Make the fake for `addr` return `v` in `v0` (stored +3).
-    pub(crate) fn oc792_force(c: &mut Cpu, addr: u32, v: u32) {
-        c.bus.write32(oc792_mail(addr), v.wrapping_add(3));
-    }
-
-    /// The fake callee: logs the call like `fakes::fake_call`, then returns the
-    /// forced result of its mailbox unless it unwound.
-    pub(crate) fn oc792_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let mail = c.bus.read32(oc792_mail(addr));
-        fakes::fake_call(c, addr);
-        if c.pc == ra && mail != 0 {
-            c.g[V0][0] = (mail - 3) as u64;
-        }
-    }
-
-    macro_rules! oc792_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC792_CTRL) != OC792_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc792_fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc792_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc792_fakes!(
-        (
-            oc792_fk_2a6430,
-            OC792_PREV_2A6430,
-            ee::s08::OVERRIDE_002A6430,
-            ee::s08::f_002a6430__generated,
-            0x002a_6430
-        ),
-        (
-            oc792_fk_2ae478,
-            OC792_PREV_2AE478,
-            ee::s08::OVERRIDE_002AE478,
-            ee::s08::f_002ae478__generated,
-            0x002a_e478
-        ),
-        (
-            oc792_fk_1a04c8,
-            OC792_PREV_1A04C8,
-            ee::s03::OVERRIDE_001A04C8,
-            ee::s03::f_001a04c8__generated,
-            0x001a_04c8
-        ),
-        (
-            oc792_fk_19e498,
-            OC792_PREV_19E498,
-            ee::s03::OVERRIDE_0019E498,
-            ee::s03::f_0019e498__generated,
-            0x0019_e498
-        ),
-        (
-            oc792_fk_317e50,
-            OC792_PREV_317E50,
-            ee::s10::OVERRIDE_00317E50,
-            ee::s10::f_00317e50__generated,
-            0x0031_7e50
-        ),
-        (
-            oc792_fk_3b6a38,
-            OC792_PREV_3B6A38,
-            ee::s13::OVERRIDE_003B6A38,
-            ee::s13::f_003b6a38__generated,
-            0x003b_6a38
-        ),
-        (
-            oc792_fk_3b8530,
-            OC792_PREV_3B8530,
-            ee::s13::OVERRIDE_003B8530,
-            ee::s13::f_003b8530__generated,
-            0x003b_8530
-        ),
-    );
-
-    pub(crate) const OC794_THIS: u32 = DATA_m6 + 0x1_0000;
 
     pub(crate) use crate::game::ui::uivector::tests::SEEDS_7 as SEEDS;
 

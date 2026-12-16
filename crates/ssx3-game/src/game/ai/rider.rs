@@ -138,46 +138,6 @@ pub(crate) mod callee {
         f: ee::s07::BuddyMan_GetRosterEntry,
     };
 
-    pub const SSX_AUDIO_GET_SURFACE_SOUND_TYPE: Callee = Callee {
-        addr: 0x0029_1710,
-        f: ee::s07::SSXAudioSystem_GetSurfaceSoundType,
-    };
-
-    pub const SSX_AUDIO_START_BOARD_BASE_LOOP: Callee = Callee {
-        addr: 0x0029_17d0,
-        f: ee::s07::SSXAudioSystem_StartBoardBaseLoop,
-    };
-
-    pub const SSX_AUDIO_START_BOARD_SURFACE_LOOP: Callee = Callee {
-        addr: 0x0029_1c88,
-        f: ee::s07::SSXAudioSystem_StartBoardSurfaceLoop,
-    };
-
-    pub const SSX_AUDIO_START_BOARD_EDGE_LOOP: Callee = Callee {
-        addr: 0x0029_2508,
-        f: ee::s07::SSXAudioSystem_StartBoardEdgeLoop,
-    };
-
-    pub const SSX_AUDIO_PLAY_FE_SOUND: Callee = Callee {
-        addr: 0x0029_4f78,
-        f: ee::s08::SSXAudioSystem_PlayFESound,
-    };
-
-    pub const SSX_AUDIO_STOP_WIPEOUT_LOOP: Callee = Callee {
-        addr: 0x0029_6e20,
-        f: ee::s08::SSXAudioSystem_StopWipeoutLoop,
-    };
-
-    pub const SSX_AUDIO_STOP_WIPEOUT_LOOP2: Callee = Callee {
-        addr: 0x0029_7438,
-        f: ee::s08::SSXAudioSystem_StopWipeoutLoop2,
-    };
-
-    pub const SSX_AUDIO_STOP_TRICK_METER_SOUND: Callee = Callee {
-        addr: 0x0029_b3c0,
-        f: ee::s08::SSXAudioSystem_StopTrickMeterSound,
-    };
-
     pub const CODEC_POP_FREE_FRAME: Callee = Callee {
         addr: 0x003b_10d0,
         f: ee::s13::PS2_SONY_CODEC_INTERNAL_PopFreeFrame,
@@ -1203,41 +1163,6 @@ pub(crate) mod rrc {}
 // ---------------------------------------------------------------------------
 // Rider_UpdateScriptSounds (0x125448)
 
-/// Push one array element of the current sound slot: `*(S[field] + cur*4) = v`
-/// with `S = T + 0x1d8`, `cur = T[0x1f4]` (`s0` = T, `s1` = S).
-pub(crate) fn rider_update_script_sounds_put(c: &mut Cpu, field: u32, value: u64, cur_first: bool) {
-    if cur_first {
-        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x1f4));
-        c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(field));
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 2);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        c.sw(c.g[V0][0] as u32, value);
-    } else {
-        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x1f4));
-        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(field));
-        c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.sw(c.g[V1][0] as u32, value);
-    }
-}
-
-/// The +0x70 array (16-byte elements): `*(S[0x70] + cur*16 + off) = v`.
-pub(crate) fn rider_update_script_sounds_put70(c: &mut Cpu, off: u32, value: u64, cur_first: bool) {
-    if cur_first {
-        c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x1f4));
-        c.g[V1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x70));
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 4);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        c.sw((c.g[V0][0] as u32).wrapping_add(off), value);
-    } else {
-        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x1f4));
-        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x70));
-        c.g[V1][0] = sx((c.g[V1][0] as u32) << 4);
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.sw((c.g[V1][0] as u32).wrapping_add(off), value);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Rider_ProbeGround (0x1242b0)
 
@@ -1835,57 +1760,6 @@ pub(crate) mod tests {
         };
     }
     pub(crate) use oc396_fake;
-
-    oc396_fake!(
-        oc396_fake_find_instance,
-        OC396_PREV_FIND_INSTANCE,
-        0x002a_d550,
-        ee::s08::f_002ad550__generated
-    );
-
-    oc396_fake!(
-        oc396_fake_stop_handle,
-        OC396_PREV_STOP_HANDLE,
-        0x002a_d5f0,
-        ee::s08::f_002ad5f0__generated
-    );
-
-    oc396_fake!(
-        oc396_fake_listener_index,
-        OC396_PREV_LISTENER_INDEX,
-        0x0028_8a20,
-        ee::s07::f_00288a20__generated
-    );
-
-    oc396_fake!(
-        oc396_fake_play_pushed,
-        OC396_PREV_PLAY_PUSHED,
-        0x0029_06b8,
-        ee::s07::f_002906b8__generated
-    );
-
-    pub(crate) fn oc396_install_audio_fakes() {
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002AD550),
-            oc396_fake_find_instance,
-            &OC396_PREV_FIND_INSTANCE,
-        );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002AD5F0),
-            oc396_fake_stop_handle,
-            &OC396_PREV_STOP_HANDLE,
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00288A20),
-            oc396_fake_listener_index,
-            &OC396_PREV_LISTENER_INDEX,
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_002906B8),
-            oc396_fake_play_pushed,
-            &OC396_PREV_PLAY_PUSHED,
-        );
-    }
 
     pub(crate) use crate::game::seg::seg_1fbe38::tests::OC417_CTRL;
 

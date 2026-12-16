@@ -55,16 +55,6 @@ pub(crate) mod callee {
         f: ee::s01::BE_GetEventRecordIndex,
     };
 
-    pub const WORLD_TRIGGER_FIND_INSTANCE: Callee = Callee {
-        addr: 0x002b_5bc0,
-        f: ee::s08::WorldTriggerManager_FindInstance,
-    };
-
-    pub const WORLD_TRIGGER_FIND_FREE: Callee = Callee {
-        addr: 0x002b_5b90,
-        f: ee::s08::WorldTriggerManager_FindFreeInstance,
-    };
-
     pub const SHP_NORMALIZE_BPP: Callee = Callee {
         addr: 0x003b_2528,
         f: ee::s13::SHP_NormalizeBpp,

@@ -2152,8 +2152,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------- GameUI_OpenScreenForState.
 
-    pub(crate) const OC774_STATE: u32 = DATA + 0x3_0000;
-
     /// The mailbox word of the fake for `addr` (0: the fake's own pointer).
     pub(crate) fn oc784_mail(addr: u32) -> u32 {
         DATA + 0x30_1000 + (addr & 0xffc)

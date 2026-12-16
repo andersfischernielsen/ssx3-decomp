@@ -8401,10 +8401,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Message center.
 
-    pub(crate) fn wb(c: &mut Cpu, a: u32, v: u8) {
-        c.bus.write8(a, v);
-    }
-
     // -----------------------------------------------------------------------
     // Message center, interrupt table, tags.
 
@@ -8461,8 +8457,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------ MessageCenter_EmptyTrigger
 
-    pub(crate) use crate::game::fe::uitemplatemap::tests::OC797_CTRL;
-    pub(crate) use crate::game::fe::uitemplatemap::tests::OC797_MAGIC;
     pub(crate) use crate::game::sound::bankmanager::tests::OC782_CTRL;
     pub(crate) use crate::game::sound::bankmanager::tests::OC782_MAGIC;
     use std::sync::atomic::AtomicUsize;
@@ -8721,10 +8715,6 @@ pub(crate) mod tests {
             0
         ),
     );
-
-    pub(crate) fn oc797_arm(c: &mut Cpu) {
-        c.bus.write32(OC797_CTRL, OC797_MAGIC);
-    }
 
     use crate::difftest::elf_image;
 

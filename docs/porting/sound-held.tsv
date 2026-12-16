@@ -1,0 +1,65 @@
+entry	name	unit	blocker
+002aaf78	StreamArray_IsRequestDone	streamsys_4	Callee-written private guest-stack scratch: SNDSTRM_GetRequestStatus writes a 0x20-byte stack status record that is read back (state) after SND_Unlock.
+002aafd0	StreamArray_IsRequestPlaying	streamsys_4	Callee-written private guest-stack scratch: SNDSTRM_GetRequestStatus writes a 0x20-byte stack status record that is read back (state) after SND_Unlock.
+002b04d8	SpeechInstance_PlayEvent	bankmonitor_4	Callee-written private guest-stack scratch consumed across calls: legacy sprintf writes the bank .dat path into the stack frame and the legacy PlayPositional virtual call consumes it.
+002862a8	SSXAudioSystem_LoadWorldAudio	ssxaudio_5	Legacy FileParser constructed on private guest stack; typed code reads its fields and passes the parser pointer to legacy calls across the function.
+00285fb0	SSXAudioSystem_LoadFrontEndAudio	ssxaudio_4	Legacy INI parser, sprintf output and string buffers live on the private guest stack and are read back/passed to legacy calls across calls.
+00289520	SSXAudioSystem_LoadPlaylist	ssxaudio_4	Legacy INI parser and get-string buffers live on the private guest stack and are read back/passed to legacy calls across calls.
+0028aaf8	SndLoadQueue_Update	asyncsys	Legacy ASYNC_FileGetResult writes buffer/size out-pointers on the private guest stack; typed code reads them back and passes the buffer to later calls.
+0028b320	SndBank_Load	asyncsys_2	Legacy EAFile_GetSize writes its out size word on the private guest stack; typed code reads it back and stores/passes it later.
+002aefa8	PATH_PlatRefreshStatus	bankmonitor	Legacy SNDBANK_ReadPatchHeader / SNDSTRM_Status / SNDSTRM_RequestStatus write stack records that typed code reads back and uses across calls.
+00287fc8	SSXAudioSystem_LoadVolumeConfig	ssxaudio_6	Legacy FileParser constructed on private guest stack; typed code reads its fields and passes the parser pointer to legacy calls across the function.
+00289470	SSXAudioSystem_ReadPlaylistNames	ssxaudio_6	Legacy FileParser constructed on private guest stack and passed to legacy parser calls across the function.
+002aa210	StreamBuffer_GetCurrentRequest	streamsys_2	Legacy StreamBuffer_GetStatus writes its out record on the private guest stack; typed code reads two words back.
+002aa320	StreamBuffer_Queue	streamsys_2	Legacy BigFile_FindEntry writes its out entry word on the private guest stack; typed code reads it back and passes the computed offset on.
+002b43d8	MusicPlayer_LoadLoopBank	bankmonitor_3	Legacy sprintf writes the bank name into a private stack buffer that a later legacy SndBankMan_LoadBank call consumes.
+003db040	SPCH_NotifyPartCallback	bankmonitor_3	Legacy SPCH_FindBankSubId writes its out time word on the private guest stack; typed code reads it back.
+002aa068	StreamBuffer_GetRequestStatus	streamsys	Legacy StreamBuffer_GetStatus writes its out/scratch record on the private guest stack; typed code reads the request word back and passes it on.
+002aa108	StreamBuffer_GetTimeRemaining	streamsys	Legacy StreamBuffer_GetRequestStatus writes a private stack status record that typed code reads back.
+002aa1b8	StreamBuffer_IsPlaying	streamsys	Legacy StreamBuffer_GetRequestStatus writes a private stack status record that typed code reads back.
+002aa428	StreamBuffer_GetState	streamsys	Legacy StreamBuffer_GetStatus writes its out record on the private guest stack; typed code reads the state word back.
+002aa0c0	StreamBuffer_GetRequestPosition	streamsys_3	Legacy Stream_GetRequestStatus writes its private stack status record; typed code reads state/time back.
+002aa150	StreamBuffer_HasBuffered	streamsys_3	Legacy Stream_GetStatus writes its private stack status record; typed code reads the buffered word back.
+002aa188	StreamBuffer_IsRequestPending	streamsys_3	Legacy Stream_GetRequestStatus writes its private stack status record; typed code reads the state word back.
+002aa1e8	StreamBuffer_ClearPrebuffer	streamsys_3	Legacy Stream_GetStatus writes its private stack status record; typed code reads the request word back and passes it to SNDSTRM_ModifyHold.
+002aa260	StreamBuffer_GetRequestLength	streamsys_3	Legacy Stream_GetRequestStatus writes its private stack status record; typed code reads state/time/remaining back.
+002aa398	StreamBuffer_QueueFromBig	streamsys_3	Legacy BigFile_LocateEntry writes its out offset word on the private guest stack; typed code reads it back and passes it to SNDSTRM_QueueFile.
+002b25c8	SongInstance_GetRequestStatus	bankmonitor_2	Legacy SongInstance_GetStreamStatus writes a private stack frame record; typed code reads the handle back and passes it to SNDSTRM_GetRequestStatus.
+002b2600	SongInstance_GetPositionMs	bankmonitor_2	Legacy SongInstance_GetRequestStatus writes a private stack frame record; typed code reads status/position back.
+003d3900	PATH_TrackQueueNode	bankmonitor_6	Private guest-stack event/queue header built and passed to legacy PATH_QueueAppend / PATHI_copyevent across calls; the saved velocity word aliases and is read back after calls.
+003d3d20	PATH_TrackAdvance	bankmonitor_6	Private 0x110-byte guest-stack voice backup used as local storage; the native body needs an owned Rust snapshot.
+003d41a8	PATH_TrackSubmitQueue	bankmonitor_7	Private guest-stack beat-position out-records written by legacy PATH_TrackGetBeatPos and PATH_CalcNodeRepeatCount are read back by typed code.
+002af960	SpeechBank_Load	bankmonitor_7	Legacy sprintf writes the 80-byte bank path on the private guest stack; the buffer is passed to BXFILE_exists and FILE_load across calls.
+002afd40	SpeechInstance_LoadEvents	bankmonitor_8	Private stack buffer/out-record: strncpy and sprintf write the buffer/path and BIG_locateentryz writes the out word; typed code scabs and passes them across calls.
+002b0088	SpeechInstance_LoadSpeechInf	bankmonitor_8	Legacy IniParser object and its GetString output buffers live on the private guest stack and are read/passed across parser calls.
+002b1c50	SongInstance_ctor	bankmonitor_9	Legacy sprintf writes the MPF filename into the private guest-stack buffer consumed by MusicPlayer_LoadSongData.
+002b28c0	MusicPlayer_ctor	bankmonitor_11	Legacy FileParser object, string buffer and int/float out-records live on the private guest stack; typed code reads them and passes the parser/buffers across calls.
+003cfc30	PATH_ExecuteAction	bankmonitor_12	Legacy PATHI_getVoiceSegment writes a private guest-stack timing out-record that typed code reads back for item/event times.
+002aec58	PATH_PlatGetTrackStatus	bankmonitor_14	Legacy SNDBANK_readPatchHeader, SNDSTRM_status and SNDSTRM_requeststatus write private guest-stack records that typed code reads back.
+002b2550	SongInstance_GetPathStatusField	bankmonitor_15	Legacy PATH_status writes a private 0x40-byte stack out-record; typed code reads word 9 back.
+002b2640	SongInstance_GetTimeRemaining	bankmonitor_15	Legacy GetRequestStatus writes a private 0x30-byte stack out-record; typed code reads state and time-to-end back.
+003d0cc8	PATH_TrackGetStatus	bankmonitor_16	Legacy PATH_TrackGetBeatPos writes the beat-position out-record into the private frame; typed code reads frame+0x18 back.
+003d32b8	PATH_TrackGetBeatPos	bankmonitor_17	Private stack out-words lent to legacy PATH_PlatGetTrackStatus are read back for beat math.
+003d4050	PATH_PostNodeEvents	bankmonitor_17	Private stack words lent to legacy PATH_TrackGetBeatPos are read back, and stack event buffers are passed across queue/copy/add calls.
+003d4900	PATH_TrackGetBeat	bankmonitor_17	Private stack record lent to legacy PATH_TrackGetBeatPos is read back for the out value and return.
+003d53b8	PATH_FindPlayingTrackId	bankmonitor_17	Legacy PATH_status writes its out word into the private stack record; typed code reads it back.
+003d11b8	PATH_status	bankmonitor_20	Legacy PATH_PlatGetStatus writes two private stack out-words that typed code reads back and stores into the track record.
+002b5838	WorldTrigger_IsType5	worldtriggermanager	Legacy WorldTriggerManager_GetTriggerInfo writes a private stack out-word; typed code reads it back for the type==5 test.
+002b6740	WorldTriggerManager_AnyTriggerFlagged	worldtriggermanager	Legacy cWorldSound_GetTriggerIds writes a private four-id stack out vector that typed code reads and passes on.
+002b5f60	WorldTriggerManager_PlayTriggerSound	worldtriggermanager_4	Legacy WorldTriggerManager_GetTriggerInfo writes a private three-word stack out-record read back and passed to audio push calls.
+002b4c38	WorldTriggerInstance_Update	worldtriggermanager_5	Legacy GetTriggerInfo writes a private stack out-record; SSXAudioSystem_LoadTriggerBank overwrites it; typed code reads the words back across calls.
+002b7318	cWorldSound_InsertEmitter	worldtriggermanager_6	Legacy ComputeRegionBounds and nash_Nash_findkey write private stack out-records read back and passed on to octant add.
+002b6cf8	cWorldSound_ComputeRegionBounds	worldtriggermanager_6	Legacy CalcAudioVolumeBox writes private stack min/max out-records read back by typed code.
+002b6918	WorldTriggerManager_IsType3	worldtriggermanager_6	Legacy GetTriggerInfo writes the private stack bank out-record read back for the type-3 test.
+002b7410	cWorldSound_UnlinkEmitter	worldtriggermanager_7	Legacy ComputeRegionBounds and SpatialKey_FromAABB write private stack bounds/key out-records read back and passed to SpatialHash_Remove.
+002a0560	SSXAudioSystem_RiderSay207D	soundsys_13	Legacy Math_SinCos writes private stack sine/cosine out-words that typed code reads back into the VU0 direction vector.
+002a7ea8	IniParser_ReadInt	soundsys_22	Legacy sscanf writes the private guest-stack int out-record; typed code reads it back as the return value.
+0029f3f8	SSXAudioSystem_LoadGruntBank	soundsys_25	Legacy sprintf writes the bank path and jump-table strings into a private guest-stack buffer passed to SndBankMan_LoadBank across calls.
+002a6d78	CrowdAudio_Load	soundsys_25	Legacy IniParser object lives on the private guest stack; typed code reloads its fields and passes it across parser calls.
+0029b818	SSXAudioSystem_LoadTriggerBank	soundsys_23	Legacy sprintf writes the formatted bank path into a private guest-stack buffer consumed by SndBankMan_LoadBankAsync.
+002a7040	CrowdAudio_ParseConfig	soundsys_27	Legacy IniParser_GetString and sprintf write private stack buffers consumed by AddSampleFile and strcasecmp across calls.
+002a8d90	PS2SoundManager_SetOutputMode	soundsys_27	Legacy SND_GetConfig fills the private guest-stack record and SND_SetConfig consumes it after typed writes.
+002a7e60	IniParser_ReadFloat	soundsys_26	Legacy sscanf writes the float into the private guest-stack out slot that typed code reloads into f0.
+0029def0	SSXAudioSystem_SetAvalancheSound	soundsys_31	Legacy cAvalanche_getAvalancheDataByPosition writes a private guest-stack out-record that typed code reads back and copies into self+0x6050.
+0029e4a0	SSXAudioSystem_AvalancheSoundCallback	soundsys_32	Legacy Avalanche_GetProximityInfo writes a 32-byte private guest-stack out-record read back and stored into self+0x6050/0x6060.
+002a3aa0	SSXAudioSystem_CrowdStreamDoneCallback	soundsys_34	Legacy SNDSTRM_GetRequestStatus writes a private guest-stack status out-record whose state word typed code reads back.

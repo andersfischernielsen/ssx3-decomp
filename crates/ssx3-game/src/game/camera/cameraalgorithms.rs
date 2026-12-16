@@ -1,8 +1,6 @@
 //! `src/camera/cameraalgorithms.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 use ssx3_ee_rt::funcs::GuestFn;
-#[cfg(test)]
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -28,17 +26,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // snap call; slot 1 only when the rider count is at least 2.
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-
-    use crate::difftest::GAME_GP;
-
-    /// `world` at `gp - 0x848`, camera manager at `world + 0x84`, rider table
-    /// at `camera + 0x84`.
-    pub(crate) fn world_chain(c: &mut Cpu, world: u32, cameras: u32, riders: u32) {
-        c.bus.write32(GAME_GP.wrapping_sub(0x848), world);
-        c.bus.write32(world + 0x84, cameras);
-        c.bus.write32(cameras + 0x84, riders);
-    }
 
     // -----------------------------------------------------------------------
 }

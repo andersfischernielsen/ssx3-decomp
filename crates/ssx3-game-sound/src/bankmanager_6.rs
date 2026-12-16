@@ -1,0 +1,2018 @@
+//! `bankmanager_6` (sound system, bank manager/monitor, audio and stream states): the music
+//! event timer callback, the music cue handler, the main music-event handler, the music stop
+//! and the music state-change handler.
+//!
+//! The audio system, its music player monitor and the game globals stay in guest RAM at their
+//! addresses, through the named offsets below. Everything the old bodies call is still
+//! register-level (the monitor queue, the music player, the speech system, the BE library,
+//! the track predicates and the mixer vtable slots), so every call stays a `gcall` / `call_ptr`
+//! by address to keep the call logs identical. `BankMonitor_Create` and
+//! `Monitor_DestroyAll1` take eight / two register arguments, some of them full 64-bit timer
+//! words, so `gcall_w` builds whole 64-bit lanes; `f12` is set where the old bodies load or
+//! move a float before a call.
+//!
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers, incidental
+//! scratch registers and stale caller-saved arguments of callees that do not read them.
+
+use crate::abi::{arg, arg64, set_ret};
+use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const MUSIC_SYS_SET_MUSIC_STATE: u32 = 0x002b_3bc0;
+const MUSIC_SYS_GET_SONG_TAG: u32 = 0x002b_49e0;
+const MUSIC_SYS_STOP_SONG: u32 = 0x002b_3ac0;
+const MUSIC_SYS_FADE_OUT: u32 = 0x002b_3d48;
+const MUSIC_SYS_SET_VOLUME: u32 = 0x002b_3c28;
+const MUSIC_SYS_PAUSE_SONG: u32 = 0x002b_3a70;
+const MUSIC_SYS_SET_SONG_TAG: u32 = 0x002b_49c0;
+const MUSIC_SYS_GET_CURRENT_SONG_SED: u32 = 0x002b_4908;
+
+const SPEECH_SYS_PURGE_INSTANCE: u32 = 0x002b_11b0;
+const SPEECH_SYS_START_NEXT_SPEECH: u32 = 0x002b_1758;
+const SPEAK_DJ_CHOICE_LINE: u32 = 0x002a_26f0;
+
+const IS_PEAK_CHALLENGE_EVENT: u32 = 0x002a_42c8;
+const IS_TRACK_ID_GROUP0: u32 = 0x002a_40e0;
+const IS_TRACK_ID_GROUP1: u32 = 0x002a_4158;
+const IS_IN_BACKCOUNTRY: u32 = 0x002a_3fe8;
+const IS_AT_HUB: u32 = 0x002a_3f90;
+const IS_FREERIDE: u32 = 0x002a_4040;
+const IS_RACE_EVENT: u32 = 0x002a_4078;
+const IS_SLOPESTYLE_EVENT: u32 = 0x002a_40e8;
+const IS_BACKCOUNTRY_LOCATION: u32 = 0x002a_4030;
+const HAS_TRANSPORT_TRACK_CHANGED: u32 = 0x002a_4718;
+const IS_SCRIPTED_DJ_LINE_PLAYING: u32 = 0x002a_4a38;
+const CLEAR_PENDING_LINES: u32 = 0x002a_4550;
+
+const IS_GAME_MUSIC_ENABLED: u32 = 0x0028_d960;
+const SET_MUSIC_STATE: u32 = 0x0028_def0;
+const RESET_MUSIC_STATE: u32 = 0x0028_df08;
+const SELECT_RANDOM_SONG: u32 = 0x0028_d488;
+const UPDATE_MUSIC_TIER: u32 = 0x0028_d5a0;
+const GET_BE_LIBRARY: u32 = 0x0028_b1e8;
+const GET_RACE_MAN: u32 = 0x0028_b1d8;
+const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
+
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const BE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
+const BE_IS_PEAK_LOCKED: u32 = 0x0014_6008;
+const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
+
+const MONITOR_CREATE: u32 = 0x002a_dca0;
+const MONITOR_DESTROY_ALL: u32 = 0x002a_dde0;
+const STOP_TONE: u32 = 0x0029_d678;
+const WIPEOUT_SLIDE_END: u32 = 0x0029_6e20;
+const WIPEOUT_TUMBLE_END: u32 = 0x0029_7438;
+const END_UBER_SPIN: u32 = 0x0029_b3c0;
+
+// --- Guest data. -------------------------------------------------------------------------------
+
+/// The inline music player / monitor at `self + 0x118` (the address passed as `player`).
+const AUDIO_PLAYER: u32 = 0x118;
+const AUDIO_530: u32 = 0x530;
+/// The mixer descriptor pointer (`lw(self + 0x5558)`).
+const AUDIO_MIXER_VT: u32 = 0x5558;
+/// The speech-system instance at `self + 0x5560`.
+const AUDIO_SPEECH: u32 = 0x5560;
+const AUDIO_574C: u32 = 0x574c;
+const AUDIO_5754: u32 = 0x5754;
+const AUDIO_576C: u32 = 0x576c;
+const AUDIO_5770: u32 = 0x5770;
+const AUDIO_5774: u32 = 0x5774;
+const AUDIO_5778: u32 = 0x5778;
+const AUDIO_577C: u32 = 0x577c;
+const AUDIO_5780: u32 = 0x5780;
+const AUDIO_5784: u32 = 0x5784;
+const AUDIO_578C: u32 = 0x578c;
+/// The per-track word array at `self + 0x579c`.
+const AUDIO_TRACK_ARRAY: u32 = 0x579c;
+const AUDIO_57D4: u32 = 0x57d4;
+const AUDIO_57D8: u32 = 0x57d8;
+const AUDIO_57DC: u32 = 0x57dc;
+const AUDIO_5814: u32 = 0x5814;
+const AUDIO_6254: u32 = 0x6254;
+const AUDIO_6258: u32 = 0x6258;
+const AUDIO_627C: u32 = 0x627c;
+const AUDIO_6284: u32 = 0x6284;
+const AUDIO_62B8: u32 = 0x62b8;
+
+/// `MusicEvent` fields.
+const EVENT_FIELD1C: u32 = 0x1c;
+const EVENT_FIELD20: u32 = 0x20;
+
+/// The 64-bit timer constants loaded (`ldl`/`ldr`) into argument registers.
+const TIMER_A: u32 = 0x004a_3648;
+const TIMER_B: u32 = 0x004a_3650;
+const TIMER_C: u32 = 0x004a_3658;
+
+/// The gain table pointer passed to the mixer gain method (`0x4a0000 + 0x3628`).
+const GAIN_TABLE: u32 = 0x004a_3628;
+/// The game's global music-state start flag (read by `OnMusicSetEventState`).
+const GP_FLAG_530: i32 = 0x530;
+/// The game global root pointer (`gp - 0x848`).
+const GP_GAME_PTR: i32 = -0x848;
+/// The float loaded into `f12` before `SSXAudio_StopTone` (`gp - 0x45c8`).
+const GP_STOP_TONE_F12: i32 = -0x45c8;
+/// The hard-coded game-mode byte compared by the race-start path.
+const GAME_MODE_BYTE: u32 = 0x0053_5c10;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+fn rd(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn lh32(c: &mut Cpu, a: u32) -> u32 {
+    c.lh(a) as u32
+}
+
+fn gp_word(c: &mut Cpu, off: i32) -> u32 {
+    let gp = c.g[GP][0] as u32;
+    let a = if off >= 0 {
+        gp.wrapping_add(off as u32)
+    } else {
+        gp.wrapping_sub(off.unsigned_abs())
+    };
+    rd(c, a)
+}
+
+/// Call `f` with eight whole 64-bit argument registers (`a0`..`a3`, `t0`..`t3`) and return
+/// `v0`'s low word (the callers that need this take full 64-bit timer words).
+fn gcall_w(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
+    for (i, v) in a.into_iter().enumerate() {
+        c.g[A0 + i][0] = v;
+    }
+    call_ptr(c, f, JOB_RA)?;
+    Ok(c.g[V0][0] as u32)
+}
+
+/// `lw(lw(self + 0x118)) + 0x1d8`: the bank monitor / queue object for `self`.
+fn monitor_of(c: &mut Cpu, self_: u32) -> u32 {
+    let p = rd(c, self_.wrapping_add(AUDIO_PLAYER));
+    rd(c, p).wrapping_add(0x1d8)
+}
+
+/// Call mixer slot 4 (`vt + 0x20` delta, `vt + 0x24` func) with `(player + delta, arg)`.
+fn mixer_slot0x20(c: &mut Cpu, vt: u32, player: u32, a1: u64) -> R<u32> {
+    let delta = lh32(c, vt.wrapping_add(0x20));
+    let func = rd(c, vt.wrapping_add(0x24));
+    gcall_w(
+        c,
+        func,
+        [sx(player.wrapping_add(delta)), a1, 0, 0, 0, 0, 0, 0],
+    )
+}
+
+// --- Music event timer callback. ---------------------------------------------------------------
+
+/// `int SSXAudioSystem_MusicEventTimerCallback(SSXAudioSystem* self, MusicEvent* ev)`
+/// (0x28e510): play the event's cue through the music player (mixer slot 4) and return 1.
+pub fn ssxaudio_music_event_timer_callback(c: &mut Cpu, self_: u32, event: u32) -> R<u32> {
+    let vt = rd(c, self_.wrapping_add(AUDIO_MIXER_VT));
+    let cue = rd(c, event.wrapping_add(EVENT_FIELD1C));
+    let player = self_.wrapping_add(AUDIO_PLAYER);
+    mixer_slot0x20(c, vt, player, sx(cue))?;
+    Ok(1)
+}
+
+// --- Stop music. -------------------------------------------------------------------------------
+
+/// `void SSXAudioSystem_StopMusic(SSXAudioSystem* self)` (0x28fc38): stop the music player.
+pub fn ssxaudio_stop_music(c: &mut Cpu, self_: u32) -> R<()> {
+    gcall(c, MUSIC_SYS_STOP_SONG, [self_.wrapping_add(AUDIO_PLAYER)])?;
+    Ok(())
+}
+
+// --- Music state-change handler. ---------------------------------------------------------------
+
+/// `int SSXAudioSystem_OnMusicSetEventState(SSXAudioSystem* self, int code)` (0x28f3c8):
+/// forward the code to the music player and return its changed flag. When no song is tagged
+/// and the code is a song-end code (10, 11 or 18), silence the monitor (mixer slot 3 with
+/// event 8) if the global start flag is set, and clear `self + 0x530`.
+pub fn ssx_audio_on_music_set_event_state(c: &mut Cpu, self_: u32, code: u64) -> R<u32> {
+    let player = self_.wrapping_add(AUDIO_PLAYER);
+    let changed = gcall_w(
+        c,
+        MUSIC_SYS_SET_MUSIC_STATE,
+        [sx(player), code, 0, 0, 0, 0, 0, 0],
+    )?;
+    let tag = gcall(c, MUSIC_SYS_GET_SONG_TAG, [player])?;
+    if tag != 0xffff_ffff {
+        return Ok(changed);
+    }
+    let rel = (code as u32).wrapping_sub(0xa);
+    let song_end = sx(rel) < 2;
+    if !song_end && code != 0x12 {
+        return Ok(changed);
+    }
+    let flag = gp_word(c, GP_FLAG_530);
+    if flag != 1 {
+        wr(c, self_.wrapping_add(AUDIO_530), 0);
+    } else {
+        let vt = rd(c, self_.wrapping_add(AUDIO_MIXER_VT));
+        let delta = lh32(c, vt.wrapping_add(0x18));
+        let func = rd(c, vt.wrapping_add(0x1c));
+        gcall(c, func, [player.wrapping_add(delta), 8])?;
+        wr(c, self_.wrapping_add(AUDIO_530), 0);
+    }
+    Ok(changed)
+}
+
+// --- Music cue handler. ------------------------------------------------------------------------
+
+/// `bool SSXAudioSystem_OnMusicCue(SSXAudioSystem* self, MusicEvent* ev)` (0x28e548): handle
+/// the cue state in `ev + 0x1c` (0, 1/2, 3/4/5, 7), muting and restarting the speech system,
+/// updating the track locks and queueing the announcement. Returns 1.
+pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u32> {
+    let s1 = self_;
+    let s3 = event;
+    let mut v1 = rd(c, s3.wrapping_add(EVENT_FIELD1C));
+    if v1 == 0 {
+        let s0 = s1.wrapping_add(AUDIO_SPEECH);
+        gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
+        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, 1, 0])?;
+        gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
+        if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
+            return Ok(1);
+        }
+        wr(c, s1.wrapping_add(AUDIO_576C), 1);
+        let lib = gcall(c, GET_BE_LIBRARY, [])?;
+        let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
+        let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
+        let id = rd(c, track);
+        let category = gcall(c, TRACK_TO_CATEGORY, [s1, id])?;
+        if category != 1 {
+            return Ok(1);
+        }
+        wr(c, s1.wrapping_add(AUDIO_577C), category);
+        wr(c, s1.wrapping_add(AUDIO_5780), 2);
+        wr(c, s1.wrapping_add(AUDIO_57D4), 0);
+        return Ok(1);
+    }
+    if v1.wrapping_sub(1) < 2 {
+        let s0 = s1.wrapping_add(AUDIO_SPEECH);
+        gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
+        v1 = rd(c, s3.wrapping_add(EVENT_FIELD1C));
+        let a1 = if v1 != 2 { 1 } else { 0 };
+        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, a1, 1])?;
+        gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
+        if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
+            return Ok(1);
+        }
+        wr(c, s1.wrapping_add(AUDIO_574C), 1);
+        return Ok(1);
+    }
+    if v1 != 3 && v1 != 5 && v1 != 4 {
+        if v1 != 7 {
+            return Ok(1);
+        }
+        // State 7: purge/restart speech, store the current sed value, then clear one of the
+        // two track-announcement locks by category.
+        let s0 = s1.wrapping_add(AUDIO_SPEECH);
+        gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
+        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, 1, 0])?;
+        gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
+        let player = s1.wrapping_add(AUDIO_PLAYER);
+        wr(c, s1.wrapping_add(AUDIO_5774), 1);
+        wr(c, s1.wrapping_add(AUDIO_5784), 1);
+        let sed = gcall(c, MUSIC_SYS_GET_CURRENT_SONG_SED, [player])?;
+        wr(c, s1.wrapping_add(AUDIO_5778), sed);
+        let lib = gcall(c, GET_BE_LIBRARY, [])?;
+        let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
+        let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
+        let id = rd(c, track);
+        let category = gcall(c, TRACK_TO_CATEGORY, [s1, id])?;
+        if category != 2 {
+            wr(c, s1.wrapping_add(AUDIO_57DC), 0);
+        } else {
+            wr(c, s1.wrapping_add(AUDIO_57D8), 0);
+        }
+        return Ok(1);
+    }
+    // States 3, 4 and 5.
+    let pending = rd(c, s3.wrapping_add(EVENT_FIELD20));
+    if pending == 0xffff_ffff {
+        return Ok(1);
+    }
+    let st = rd(c, s3.wrapping_add(EVENT_FIELD1C));
+    if st != 5 {
+        let s0 = s1.wrapping_add(AUDIO_SPEECH);
+        gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
+        let st2 = rd(c, s3.wrapping_add(EVENT_FIELD1C));
+        let a1 = if st2 != 4 { 1 } else { 0 };
+        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, a1, 0])?;
+        gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
+    }
+    if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
+        wr(c, s1.wrapping_add(AUDIO_5774), 1);
+    } else {
+        let be = gcall(c, BE_GET_INSTANCE, [])?;
+        let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
+        let locked = gcall(c, BE_IS_PEAK_LOCKED, [iface, 0, 1])?;
+        if locked == 0 {
+            wr(c, s1.wrapping_add(AUDIO_5774), 1);
+        } else {
+            let lib = gcall(c, GET_BE_LIBRARY, [])?;
+            let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
+            let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
+            let id = rd(c, track);
+            let category = gcall(c, TRACK_TO_CATEGORY, [s1, id])?;
+            if category != 1 {
+                wr(c, s1.wrapping_add(AUDIO_5774), 1);
+            } else {
+                let slot = s1
+                    .wrapping_add(AUDIO_TRACK_ARRAY)
+                    .wrapping_add(id.wrapping_shl(2));
+                let s2 = rd(c, slot);
+                if s2 != category {
+                    wr(c, s1.wrapping_add(AUDIO_5774), 1);
+                } else {
+                    let g0 = gcall(c, IS_TRACK_ID_GROUP0, [s1, id])?;
+                    if g0 != 0 {
+                        wr(c, s1.wrapping_add(AUDIO_5770), s2);
+                    } else {
+                        let g1 = gcall(c, IS_TRACK_ID_GROUP1, [s1, id])?;
+                        if g1 != 0 {
+                            wr(c, s1.wrapping_add(AUDIO_5770), s2);
+                        }
+                    }
+                    wr(c, slot, 0);
+                    wr(c, s1.wrapping_add(AUDIO_5774), 1);
+                }
+            }
+        }
+    }
+    let e20 = rd(c, s3.wrapping_add(EVENT_FIELD20));
+    wr(c, s1.wrapping_add(AUDIO_5778), e20);
+    Ok(1)
+}
+
+// --- Main music event handler. -----------------------------------------------------------------
+
+/// `int SSXAudioSystem_HandleMusicEvent(SSXAudioSystem* self, int id, int flag)` (0x28e8c0):
+/// react to a music event of the audio system. Event 19 is the race-start path (back-country
+/// and hub routing, peak-challenge speech and race-bank timers); event 20 resets the music
+/// state, destroys the monitor entries, stops the tone/wipeout sounds and starts the race
+/// music; events 21..25 update the music tier; anything else is forwarded to the mixer
+/// vtable slot 4 with the event id.
+pub fn ssx_audio_system_handle_music_event(c: &mut Cpu, self_: u32, id: u64, flag: u64) -> R<u32> {
+    let s3 = self_;
+    if id != 0x13 {
+        return handle_other_music_event(c, s3, id, flag);
+    }
+    if flag == 0 || rd(c, s3.wrapping_add(AUDIO_627C)) == 0 {
+        return handle_other_music_event(c, s3, id, flag);
+    }
+    // Event 19 (race start).
+    let in_backcountry = gcall(c, IS_IN_BACKCOUNTRY, [s3])? != 0;
+    let flag578c = rd(c, s3.wrapping_add(AUDIO_578C));
+    if !in_backcountry {
+        if flag578c == 0 {
+            return race_start_hub(c, s3);
+        }
+        return race_start_music(c, s3);
+    }
+    if flag578c == 0 {
+        return race_start_speech(c, s3);
+    }
+    race_start_music(c, s3)
+}
+
+fn handle_other_music_event(c: &mut Cpu, s3: u32, id: u64, flag: u64) -> R<u32> {
+    if id == 0x14 {
+        if flag == 0 {
+            return Ok(1);
+        }
+        return music_event_race_end(c, s3);
+    }
+    let rel = sx((id as u32).wrapping_sub(0x15));
+    if rel < 5 {
+        // Events 21..25: update the music tier.
+        if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
+            // The old body returns the disabled answer without touching +0x6258.
+            return Ok(0);
+        }
+        gcall(c, SELECT_RANDOM_SONG, [s3])?;
+        c.f[12] = 0x3f80_0000;
+        gcall(c, MUSIC_SYS_FADE_OUT, [s3.wrapping_add(AUDIO_PLAYER)])?;
+        let monitor = monitor_of(c, s3);
+        let timer = c.ld(TIMER_A);
+        return gcall_w(
+            c,
+            MONITOR_CREATE,
+            [sx(monitor), 0xbb8, timer, 0, 3, 1, 0, 0],
+        );
+    }
+    let vt = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
+    let player = s3.wrapping_add(AUDIO_PLAYER);
+    mixer_slot0x20(c, vt, player, id)
+}
+
+/// Event 19, no backcountry and `self + 0x578c == 0`: hub speech path.
+fn race_start_hub(c: &mut Cpu, s3: u32) -> R<u32> {
+    if gcall(c, IS_AT_HUB, [s3])? == 0 {
+        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        return Ok(0);
+    }
+    let v = rd(c, s3.wrapping_add(AUDIO_6258));
+    if v != 0 {
+        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        return Ok(v);
+    }
+    gcall(c, SPEAK_DJ_CHOICE_LINE, [s3, 0, 1])?;
+    gcall(
+        c,
+        SPEECH_SYS_START_NEXT_SPEECH,
+        [s3.wrapping_add(AUDIO_SPEECH), 0],
+    )?;
+    wr(c, s3.wrapping_add(AUDIO_574C), 1);
+    wr(c, s3.wrapping_add(AUDIO_6258), 0);
+    Ok(1)
+}
+
+/// Event 19, `self + 0x578c == 0` and in backcountry: byte 5/6 starts speech, else arm timers
+/// and call the monitor start slot.
+fn race_start_speech(c: &mut Cpu, s3: u32) -> R<u32> {
+    if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
+        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        return Ok(0);
+    }
+    let be = gcall(c, BE_GET_INSTANCE, [])?;
+    let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let mode = c.lb(GAME_MODE_BYTE) as u32;
+    let rel = mode.wrapping_sub(5);
+    if sx(rel) < 2 {
+        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        return Ok(1);
+    }
+    let started = rd(c, s3.wrapping_add(AUDIO_6258));
+    let monitor = monitor_of(c, s3);
+    let sed = gcall(
+        c,
+        MUSIC_SYS_GET_CURRENT_SONG_SED,
+        [s3.wrapping_add(AUDIO_PLAYER)],
+    )?;
+    let timer = c.ld(TIMER_B);
+    let t0 = if started != 0 { 5 } else { 4 };
+    gcall_w(
+        c,
+        MONITOR_CREATE,
+        [sx(monitor), 0, timer, 0, t0, sx(sed), 0, 0],
+    )?;
+    let vt = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
+    let r = mixer_slot0x20(c, vt, s3.wrapping_add(AUDIO_PLAYER), 0)?;
+    wr(c, s3.wrapping_add(AUDIO_6258), 0);
+    Ok(r)
+}
+
+/// Event 19, `self + 0x578c != 0`: music enabled path (fade, category timers, SetMusicState).
+fn race_start_music(c: &mut Cpu, s3: u32) -> R<u32> {
+    if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
+        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        return Ok(0);
+    }
+    let lib = gcall(c, GET_BE_LIBRARY, [])?;
+    let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
+    let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
+    let id = rd(c, track);
+    let category = gcall(c, TRACK_TO_CATEGORY, [s3, id])?;
+    if rd(c, s3.wrapping_add(AUDIO_62B8)) == 0 {
+        c.f[12] = 0x4000_0000;
+        gcall(c, MUSIC_SYS_FADE_OUT, [s3.wrapping_add(AUDIO_PLAYER)])?;
+    }
+    if category != 1 {
+        gcall(c, RESET_MUSIC_STATE, [s3])?;
+        gcall(c, SELECT_RANDOM_SONG, [s3])?;
+        let monitor = monitor_of(c, s3);
+        let timer = c.ld(TIMER_A);
+        gcall_w(
+            c,
+            MONITOR_CREATE,
+            [sx(monitor), 0x7d0, timer, 0, 1, 1, 0, 0],
+        )?;
+        let monitor = monitor_of(c, s3);
+        let timer = c.ld(TIMER_B);
+        let r = gcall_w(
+            c,
+            MONITOR_CREATE,
+            [sx(monitor), 0x5dc, timer, 0, 7, 0, 0, 0],
+        )?;
+        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        return Ok(r);
+    }
+    let changed = gcall(c, SET_MUSIC_STATE, [s3, 0xb])?;
+    if changed == 0 {
+        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        return Ok(0x004a_0000);
+    }
+    let monitor = monitor_of(c, s3);
+    let timer = c.ld(TIMER_A);
+    gcall_w(
+        c,
+        MONITOR_CREATE,
+        [sx(monitor), 0xbb8, timer, 0, 0, 1, 0, 0],
+    )?;
+    let monitor = monitor_of(c, s3);
+    let timer = c.ld(TIMER_B);
+    let r = gcall_w(
+        c,
+        MONITOR_CREATE,
+        [sx(monitor), 0x9c4, timer, 0, 0, 0, 0, 0],
+    )?;
+    wr(c, s3.wrapping_add(AUDIO_6258), 0);
+    Ok(r)
+}
+
+/// Event 20 (race end / transport): tear down the monitor entries and start the transport
+/// track music (or the race-random song and speech).
+fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
+    let pending = rd(c, s3.wrapping_add(AUDIO_6284));
+    wr(c, s3.wrapping_add(AUDIO_6258), 0);
+    wr(c, s3.wrapping_add(AUDIO_577C), 0);
+    wr(c, s3.wrapping_add(AUDIO_5814), pending);
+    wr(c, s3.wrapping_add(AUDIO_6254), 1);
+    let player = s3.wrapping_add(AUDIO_PLAYER);
+    gcall(c, RESET_MUSIC_STATE, [s3])?;
+    wr(c, s3.wrapping_add(AUDIO_578C), 0);
+    gcall(c, CLEAR_PENDING_LINES, [s3])?;
+    let timer_a = c.ld(TIMER_A);
+    let monitor = monitor_of(c, s3);
+    gcall_w(
+        c,
+        MONITOR_DESTROY_ALL,
+        [sx(monitor), timer_a, 0, 0, 0, 0, 0, 0],
+    )?;
+    let timer_b = c.ld(TIMER_B);
+    let monitor = monitor_of(c, s3);
+    gcall_w(
+        c,
+        MONITOR_DESTROY_ALL,
+        [sx(monitor), timer_b, 0, 0, 0, 0, 0, 0],
+    )?;
+    let timer_c = c.ld(TIMER_C);
+    let monitor = monitor_of(c, s3);
+    gcall_w(
+        c,
+        MONITOR_DESTROY_ALL,
+        [sx(monitor), timer_c, 0, 0, 0, 0, 0, 0],
+    )?;
+    let f12 = gp_word(c, GP_STOP_TONE_F12);
+    c.f[12] = f12;
+    gcall(c, STOP_TONE, [s3])?;
+    let race = gcall(c, GET_RACE_MAN, [])?;
+    let a1 = rd(c, race.wrapping_add(0x28));
+    gcall(c, WIPEOUT_SLIDE_END, [s3, a1])?;
+    let race = gcall(c, GET_RACE_MAN, [])?;
+    let a1 = rd(c, race.wrapping_add(0x28));
+    gcall(c, WIPEOUT_TUMBLE_END, [s3, a1])?;
+    gcall(c, END_UBER_SPIN, [s3, 0])?;
+    if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
+        let pending = rd(c, s3.wrapping_add(AUDIO_6284));
+        gcall(c, UPDATE_MUSIC_TIER, [s3, pending])?;
+        let vt = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
+        mixer_slot0x20(c, vt, player, 0x1e)?;
+        wr(c, s3.wrapping_add(AUDIO_627C), 1);
+        return Ok(1);
+    }
+    let mut skip_select = false;
+    if gcall(c, IS_FREERIDE, [s3])? == 0 {
+        let race_event = gcall(c, IS_RACE_EVENT, [s3])? != 0;
+        let p = gp_word(c, GP_GAME_PTR);
+        if race_event {
+            let a0 = rd(c, p.wrapping_add(0xc0));
+            let v1 = rd(c, a0);
+            if (v1 as i32) >= 2 {
+                skip_select = true;
+                gcall(c, SELECT_RANDOM_SONG, [s3])?;
+                let monitor = monitor_of(c, s3);
+                gcall_w(
+                    c,
+                    MONITOR_CREATE,
+                    [sx(monitor), 0xa, timer_a, 0, 3, 1, 0, 0],
+                )?;
+            }
+        } else {
+            let slopestyle = gcall(c, IS_SLOPESTYLE_EVENT, [s3])? != 0;
+            let p2 = gp_word(c, GP_GAME_PTR);
+            if !slopestyle {
+                let _ = p2;
+            } else {
+                let a0 = rd(c, p2.wrapping_add(0xc0));
+                let v1 = rd(c, a0);
+                if (v1 as i32) >= 2 {
+                    skip_select = true;
+                    gcall(c, SELECT_RANDOM_SONG, [s3])?;
+                    let monitor = monitor_of(c, s3);
+                    gcall_w(
+                        c,
+                        MONITOR_CREATE,
+                        [sx(monitor), 0xa, timer_a, 0, 3, 1, 0, 0],
+                    )?;
+                }
+            }
+        }
+    }
+    // Line 539: the transport-track logic.
+    let pending = rd(c, s3.wrapping_add(AUDIO_6284));
+    let mut did_peak_path = false;
+    if pending != 0x17 {
+        if gcall(c, IS_BACKCOUNTRY_LOCATION, [s3, pending])? != 0 {
+            let p = rd(c, s3.wrapping_add(AUDIO_6284));
+            let slot = s3
+                .wrapping_add(p.wrapping_shl(2))
+                .wrapping_add(AUDIO_TRACK_ARRAY);
+            if rd(c, slot) == 1 {
+                did_peak_path = true;
+            }
+        }
+    }
+    if !did_peak_path {
+        if !skip_select && rd(c, s3.wrapping_add(AUDIO_6284)) != 0x17 {
+            gcall(c, SELECT_RANDOM_SONG, [s3])?;
+            let monitor = monitor_of(c, s3);
+            let timer = c.ld(TIMER_A);
+            gcall_w(c, MONITOR_CREATE, [sx(monitor), 0xa, timer, 0, 2, 1, 0, 0])?;
+        }
+        if gcall(c, HAS_TRANSPORT_TRACK_CHANGED, [s3])? == 0 {
+            wr(c, s3.wrapping_add(AUDIO_627C), 1);
+            return Ok(1);
+        }
+        if gcall(c, IS_SCRIPTED_DJ_LINE_PLAYING, [s3])? != 0 {
+            wr(c, s3.wrapping_add(AUDIO_627C), 1);
+            return Ok(1);
+        }
+        gcall(c, SPEAK_DJ_CHOICE_LINE, [s3, 0, 1])?;
+        gcall(
+            c,
+            SPEECH_SYS_START_NEXT_SPEECH,
+            [s3.wrapping_add(AUDIO_SPEECH), 0],
+        )?;
+        wr(c, s3.wrapping_add(AUDIO_6258), 1);
+        wr(c, s3.wrapping_add(AUDIO_5754), 1);
+        wr(c, s3.wrapping_add(AUDIO_627C), 1);
+        return Ok(1);
+    }
+    // Line 654: scripted-DJ line or purge, then the music gain/song-tag/slot/category chain.
+    if gcall(c, IS_SCRIPTED_DJ_LINE_PLAYING, [s3])? == 0 {
+        gcall(
+            c,
+            SPEECH_SYS_PURGE_INSTANCE,
+            [s3.wrapping_add(AUDIO_SPEECH), 0],
+        )?;
+    }
+    let vt2 = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
+    let target_player = player; // S4 = self + 0x118
+    let delta = lh32(c, vt2.wrapping_add(0x10));
+    let target = sx(target_player.wrapping_add(delta));
+    let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [s3, 1, 0])?;
+    let func = rd(c, vt2.wrapping_add(0x14));
+    gcall_w(
+        c,
+        func,
+        [target, GAIN_TABLE as u64, 0xc, sx(gain), 1, 0, 0, 0],
+    )?;
+    gcall(c, MUSIC_SYS_SET_SONG_TAG, [target_player, 0x191])?;
+    let pending = rd(c, s3.wrapping_add(AUDIO_6284));
+    let category = gcall(c, TRACK_TO_CATEGORY, [s3, pending])?;
+    let vt = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
+    let a1 = if category != 2 { 3u64 } else { 2u64 };
+    let _ = mixer_slot0x20(c, vt, target_player, a1)?;
+    gcall(c, MUSIC_SYS_SET_VOLUME, [target_player, 0x7f])?;
+    gcall(c, MUSIC_SYS_PAUSE_SONG, [target_player])?;
+    wr(c, s3.wrapping_add(AUDIO_627C), 1);
+    Ok(1)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_value(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_ssxaudio_music_event_timer_callback(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ssxaudio_music_event_timer_callback(c, arg(c, 0), arg(c, 1));
+    done_value(c, ra, r);
+}
+
+fn a_ssxaudio_stop_music(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ssxaudio_stop_music(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_ssx_audio_on_music_set_event_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ssx_audio_on_music_set_event_state(c, arg(c, 0), arg64(c, 1));
+    done_value(c, ra, r);
+}
+
+fn a_ssx_audio_system_on_music_cue(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ssx_audio_system_on_music_cue(c, arg(c, 0), arg(c, 1));
+    done_value(c, ra, r);
+}
+
+fn a_ssx_audio_system_handle_music_event(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ssx_audio_system_handle_music_event(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
+    done_value(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0028_e510,
+        a_ssxaudio_music_event_timer_callback,
+        "SSXAudioSystem_MusicEventTimerCallback",
+    ),
+    (
+        0x0028_e548,
+        a_ssx_audio_system_on_music_cue,
+        "SSXAudioSystem_OnMusicCue",
+    ),
+    (
+        0x0028_e8c0,
+        a_ssx_audio_system_handle_music_event,
+        "SSXAudioSystem_HandleMusicEvent",
+    ),
+    (
+        0x0028_fc38,
+        a_ssxaudio_stop_music,
+        "SSXAudioSystem_StopMusic",
+    ),
+    (
+        0x0028_f3c8,
+        a_ssx_audio_on_music_set_event_state,
+        "SSXAudioSystem_OnMusicSetEventState",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{Rng, DATA, GAME_GP};
+
+    use ssx3_ee_rt::cpu::sx;
+    use ssx3_ee_rt::Cpu;
+
+    /// The gate word of the fakes (the real bodies run when it is off) and its magic.
+    const GATE: u32 = DATA + 0x2170;
+    const MAGIC: u32 = 0x5e20_0008;
+
+    /// Fixture area (`DATA+0x10000..+0x40000`).
+    const SELF: u32 = DATA + 0x10000;
+    const PLAYER_OBJ: u32 = DATA + 0x17000;
+    const MON_BASE: u32 = DATA + 0x17100;
+    const VT: u32 = DATA + 0x17400;
+    const EVENT: u32 = DATA + 0x17600;
+    const TRACK_REC: u32 = DATA + 0x17800;
+    const RACE_MAN: u32 = DATA + 0x17900;
+    const BE_INSTANCE: u32 = DATA + 0x17980;
+    const BE_IFACE: u32 = DATA + 0x179a0;
+    const BE_LIBRARY: u32 = DATA + 0x179b0;
+    const GAIN_TMP: u32 = DATA + 0x179d0;
+    const P_GAME: u32 = DATA + 0x17a00;
+    const P_GAME2: u32 = P_GAME + 0xc0;
+    const ANS: u32 = DATA + 0x20000;
+    const NANS: u32 = 48;
+    const J_CREATE: u32 = DATA + 0x21000;
+    const J_DESTROY: u32 = DATA + 0x21400;
+    const J_SLOT10: u32 = DATA + 0x21800;
+    const J_SLOT20: u32 = DATA + 0x21c00;
+    const RESULT: u32 = DATA + 0x23000;
+
+    const VM_SLOT10: u32 = 0x0011_d660;
+    const VM_SLOT18: u32 = 0x0011_d390;
+    const VM_SLOT20: u32 = 0x0011_d640;
+
+    const SED_ANSWER: u32 = 0x1234_5678;
+    const CREATE_ANSWER: u32 = 0x1357_2468;
+    const SLOT10_ANSWER: u32 = 0x0bad_f00d;
+    const SLOT20_ANSWER: u32 = 0x2468_1357;
+    const RACE_MAN_FIELD: u32 = 0x3141_5926;
+
+    const ID_SET_STATE_C: u32 = 0;
+    const ID_GET_TAG: u32 = 1;
+    const ID_STOP_SONG: u32 = 2;
+    const ID_PURGE: u32 = 3;
+    const ID_SPEAK: u32 = 4;
+    const ID_NEXT_SPEECH: u32 = 5;
+    const ID_PEAK_EVENT: u32 = 6;
+    const ID_GET_BE_LIB: u32 = 7;
+    const ID_IFACE: u32 = 8;
+    const ID_TRACK: u32 = 9;
+    const ID_CATEGORY: u32 = 10;
+    const ID_BE: u32 = 11;
+    const ID_LOCKED: u32 = 12;
+    const ID_GROUP0: u32 = 13;
+    const ID_GROUP1: u32 = 14;
+    const ID_IN_BC: u32 = 15;
+    const ID_ENABLED: u32 = 16;
+    const ID_SED: u32 = 17;
+    const ID_SET_MUSIC: u32 = 18;
+    const ID_RESET: u32 = 19;
+    const ID_SELECT: u32 = 20;
+    const ID_HUB: u32 = 21;
+    const ID_FREERIDE: u32 = 22;
+    const ID_RACE_EVT: u32 = 23;
+    const ID_SLOPE: u32 = 24;
+    const ID_BC_LOC: u32 = 25;
+    const ID_TRANSPORT: u32 = 26;
+    const ID_DJ_PLAY: u32 = 27;
+    const ID_CLEAR_LINES: u32 = 28;
+    const ID_STOP_TONE: u32 = 29;
+    const ID_RACE_MAN: u32 = 30;
+    const ID_SLIDE_END: u32 = 31;
+    const ID_TUMBLE_END: u32 = 32;
+    const ID_UBER: u32 = 33;
+    const ID_TIER: u32 = 34;
+    const ID_SET_VOL: u32 = 35;
+    const ID_PAUSE: u32 = 36;
+    const ID_SET_TAG: u32 = 37;
+    const ID_FADE: u32 = 38;
+    const ID_GAIN: u32 = 39;
+    const ID_SLOT10: u32 = 40;
+    const ID_SLOT18: u32 = 41;
+    const ID_SLOT20: u32 = 42;
+    const ID_DESTROY: u32 = 43;
+    const ID_CREATE: u32 = 44;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn put16(c: &mut Cpu, a: u32, v: u16) {
+        c.bus.write16(a, v);
+    }
+
+    fn delta(r: &mut Rng) -> u32 {
+        ((r.next_u32() as i16 as i32) & !3) as u32
+    }
+
+    fn set_args(c: &mut Cpu, a: &[u32]) {
+        for r in [A0, A1, A2, A3, T0, T1, T2, T3] {
+            c.g[r][0] = 0;
+        }
+        for (i, v) in a.iter().enumerate() {
+            c.g[[A0, A1, A2, A3][i]][0] = sx(*v);
+        }
+    }
+
+    fn handler_args(c: &mut Cpu, id: u64, flag: u64) {
+        for r in [A0, A1, A2, A3, T0, T1, T2, T3] {
+            c.g[r][0] = 0;
+        }
+        c.g[A0][0] = sx(SELF);
+        c.g[A1][0] = id;
+        c.g[A2][0] = flag;
+    }
+
+    fn ret_v(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn journal(c: &mut Cpu, base: u32, regs: &[usize]) {
+        let n = c.bus.read32(base);
+        if n < 8 {
+            for (i, r) in regs.iter().enumerate() {
+                let v = c.g[*r][0];
+                c.bus.write64(base + 0x10 + n * 64 + 8 * i as u32, v);
+            }
+            c.bus.write32(base, n + 1);
+        }
+    }
+
+    macro_rules! fake_table {
+        ($name:ident, $shard:ident, $slot:ident, $gen:ident, $id:expr) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return;
+                }
+                let v = c.bus.read32(ANS + 4 * $id);
+                ret_v(c, v);
+            }
+        };
+    }
+
+    fake_table!(
+        fake_set_state_c,
+        s08,
+        OVERRIDE_002B3BC0,
+        f_002b3bc0__generated,
+        ID_SET_STATE_C
+    );
+    fake_table!(
+        fake_get_tag,
+        s08,
+        OVERRIDE_002B49E0,
+        f_002b49e0__generated,
+        ID_GET_TAG
+    );
+    fake_table!(
+        fake_stop_song,
+        s08,
+        OVERRIDE_002B3AC0,
+        f_002b3ac0__generated,
+        ID_STOP_SONG
+    );
+    fake_table!(
+        fake_purge,
+        s08,
+        OVERRIDE_002B11B0,
+        f_002b11b0__generated,
+        ID_PURGE
+    );
+    fake_table!(
+        fake_speak,
+        s08,
+        OVERRIDE_002A26F0,
+        f_002a26f0__generated,
+        ID_SPEAK
+    );
+    fake_table!(
+        fake_next_speech,
+        s08,
+        OVERRIDE_002B1758,
+        f_002b1758__generated,
+        ID_NEXT_SPEECH
+    );
+    fake_table!(
+        fake_peak_event,
+        s08,
+        OVERRIDE_002A42C8,
+        f_002a42c8__generated,
+        ID_PEAK_EVENT
+    );
+    fake_table!(
+        fake_get_be_lib,
+        s07,
+        OVERRIDE_0028B1E8,
+        f_0028b1e8__generated,
+        ID_GET_BE_LIB
+    );
+    fake_table!(
+        fake_iface,
+        s01,
+        OVERRIDE_0014DD58,
+        f_0014dd58__generated,
+        ID_IFACE
+    );
+    fake_table!(
+        fake_track,
+        s01,
+        OVERRIDE_00144BC0,
+        f_00144bc0__generated,
+        ID_TRACK
+    );
+    fake_table!(
+        fake_category,
+        s08,
+        OVERRIDE_002A1E20,
+        f_002a1e20__generated,
+        ID_CATEGORY
+    );
+    fake_table!(
+        fake_be,
+        s01,
+        OVERRIDE_0014DC80,
+        f_0014dc80__generated,
+        ID_BE
+    );
+    fake_table!(
+        fake_locked,
+        s01,
+        OVERRIDE_00146008,
+        f_00146008__generated,
+        ID_LOCKED
+    );
+    fake_table!(
+        fake_group0,
+        s08,
+        OVERRIDE_002A40E0,
+        f_002a40e0__generated,
+        ID_GROUP0
+    );
+    fake_table!(
+        fake_group1,
+        s08,
+        OVERRIDE_002A4158,
+        f_002a4158__generated,
+        ID_GROUP1
+    );
+    fake_table!(
+        fake_in_bc,
+        s08,
+        OVERRIDE_002A3FE8,
+        f_002a3fe8__generated,
+        ID_IN_BC
+    );
+    fake_table!(
+        fake_enabled,
+        s07,
+        OVERRIDE_0028D960,
+        f_0028d960__generated,
+        ID_ENABLED
+    );
+    fake_table!(
+        fake_sed,
+        s08,
+        OVERRIDE_002B4908,
+        f_002b4908__generated,
+        ID_SED
+    );
+    fake_table!(
+        fake_set_music,
+        s07,
+        OVERRIDE_0028DEF0,
+        f_0028def0__generated,
+        ID_SET_MUSIC
+    );
+    fake_table!(
+        fake_reset,
+        s07,
+        OVERRIDE_0028DF08,
+        f_0028df08__generated,
+        ID_RESET
+    );
+    fake_table!(
+        fake_select,
+        s07,
+        OVERRIDE_0028D488,
+        f_0028d488__generated,
+        ID_SELECT
+    );
+    fake_table!(
+        fake_hub,
+        s08,
+        OVERRIDE_002A3F90,
+        f_002a3f90__generated,
+        ID_HUB
+    );
+    fake_table!(
+        fake_freeride,
+        s08,
+        OVERRIDE_002A4040,
+        f_002a4040__generated,
+        ID_FREERIDE
+    );
+    fake_table!(
+        fake_race_evt,
+        s08,
+        OVERRIDE_002A4078,
+        f_002a4078__generated,
+        ID_RACE_EVT
+    );
+    fake_table!(
+        fake_slope,
+        s08,
+        OVERRIDE_002A40E8,
+        f_002a40e8__generated,
+        ID_SLOPE
+    );
+    fake_table!(
+        fake_bc_loc,
+        s08,
+        OVERRIDE_002A4030,
+        f_002a4030__generated,
+        ID_BC_LOC
+    );
+    fake_table!(
+        fake_transport,
+        s08,
+        OVERRIDE_002A4718,
+        f_002a4718__generated,
+        ID_TRANSPORT
+    );
+    fake_table!(
+        fake_dj_play,
+        s08,
+        OVERRIDE_002A4A38,
+        f_002a4a38__generated,
+        ID_DJ_PLAY
+    );
+    fake_table!(
+        fake_clear_lines,
+        s08,
+        OVERRIDE_002A4550,
+        f_002a4550__generated,
+        ID_CLEAR_LINES
+    );
+    fake_table!(
+        fake_stop_tone,
+        s08,
+        OVERRIDE_0029D678,
+        f_0029d678__generated,
+        ID_STOP_TONE
+    );
+    fake_table!(
+        fake_race_man,
+        s07,
+        OVERRIDE_0028B1D8,
+        f_0028b1d8__generated,
+        ID_RACE_MAN
+    );
+    fake_table!(
+        fake_slide_end,
+        s08,
+        OVERRIDE_00296E20,
+        f_00296e20__generated,
+        ID_SLIDE_END
+    );
+    fake_table!(
+        fake_tumble_end,
+        s08,
+        OVERRIDE_00297438,
+        f_00297438__generated,
+        ID_TUMBLE_END
+    );
+    fake_table!(
+        fake_uber,
+        s08,
+        OVERRIDE_0029B3C0,
+        f_0029b3c0__generated,
+        ID_UBER
+    );
+    fake_table!(
+        fake_tier,
+        s07,
+        OVERRIDE_0028D5A0,
+        f_0028d5a0__generated,
+        ID_TIER
+    );
+    fake_table!(
+        fake_set_vol,
+        s08,
+        OVERRIDE_002B3C28,
+        f_002b3c28__generated,
+        ID_SET_VOL
+    );
+    fake_table!(
+        fake_pause,
+        s08,
+        OVERRIDE_002B3A70,
+        f_002b3a70__generated,
+        ID_PAUSE
+    );
+    fake_table!(
+        fake_set_tag,
+        s08,
+        OVERRIDE_002B49C0,
+        f_002b49c0__generated,
+        ID_SET_TAG
+    );
+    fake_table!(
+        fake_fade,
+        s08,
+        OVERRIDE_002B3D48,
+        f_002b3d48__generated,
+        ID_FADE
+    );
+    fake_table!(
+        fake_gain,
+        s07,
+        OVERRIDE_00287968,
+        f_00287968__generated,
+        ID_GAIN
+    );
+    fake_table!(
+        fake_slot18,
+        s00,
+        OVERRIDE_0011D390,
+        f_0011d390__generated,
+        ID_SLOT18
+    );
+
+    fn fake_bmon_create(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            fall_back(
+                c,
+                prev_cell(fake_bmon_create),
+                ssx3_ee::s08::f_002adca0__generated,
+            );
+            return;
+        }
+        journal(c, J_CREATE, &[A0, A1, A2, A3, T0, T1, T2, T3]);
+        let v = c.bus.read32(ANS + 4 * ID_CREATE);
+        ret_v(c, v);
+    }
+
+    fn fake_bmon_destroy(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            fall_back(
+                c,
+                prev_cell(fake_bmon_destroy),
+                ssx3_ee::s08::f_002adde0__generated,
+            );
+            return;
+        }
+        journal(c, J_DESTROY, &[A0, A1]);
+        let v = c.bus.read32(ANS + 4 * ID_DESTROY);
+        ret_v(c, v);
+    }
+
+    fn fake_slot10(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            fall_back(
+                c,
+                prev_cell(fake_slot10),
+                ssx3_ee::s00::f_0011d660__generated,
+            );
+            return;
+        }
+        journal(c, J_SLOT10, &[A0, A1, A2, A3, T0]);
+        let v = c.bus.read32(ANS + 4 * ID_SLOT10);
+        ret_v(c, v);
+    }
+
+    fn fake_slot20(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            fall_back(
+                c,
+                prev_cell(fake_slot20),
+                ssx3_ee::s00::f_0011d640__generated,
+            );
+            return;
+        }
+        journal(c, J_SLOT20, &[A0, A1]);
+        let v = c.bus.read32(ANS + 4 * ID_SLOT20);
+        ret_v(c, v);
+    }
+
+    fn arm(c: &mut Cpu) {
+        macro_rules! hook_one {
+            ($shard:ident, $slot:ident, $fake:ident) => {
+                hook(
+                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    $fake,
+                    prev_cell($fake),
+                );
+            };
+        }
+        hook_one!(s08, OVERRIDE_002B3BC0, fake_set_state_c);
+        hook_one!(s08, OVERRIDE_002B49E0, fake_get_tag);
+        hook_one!(s08, OVERRIDE_002B3AC0, fake_stop_song);
+        hook_one!(s08, OVERRIDE_002B11B0, fake_purge);
+        hook_one!(s08, OVERRIDE_002A26F0, fake_speak);
+        hook_one!(s08, OVERRIDE_002B1758, fake_next_speech);
+        hook_one!(s08, OVERRIDE_002A42C8, fake_peak_event);
+        hook_one!(s07, OVERRIDE_0028B1E8, fake_get_be_lib);
+        hook_one!(s01, OVERRIDE_0014DD58, fake_iface);
+        hook_one!(s01, OVERRIDE_00144BC0, fake_track);
+        hook_one!(s08, OVERRIDE_002A1E20, fake_category);
+        hook_one!(s01, OVERRIDE_0014DC80, fake_be);
+        hook_one!(s01, OVERRIDE_00146008, fake_locked);
+        hook_one!(s08, OVERRIDE_002A40E0, fake_group0);
+        hook_one!(s08, OVERRIDE_002A4158, fake_group1);
+        hook_one!(s08, OVERRIDE_002A3FE8, fake_in_bc);
+        hook_one!(s07, OVERRIDE_0028D960, fake_enabled);
+        hook_one!(s08, OVERRIDE_002B4908, fake_sed);
+        hook_one!(s07, OVERRIDE_0028DEF0, fake_set_music);
+        hook_one!(s07, OVERRIDE_0028DF08, fake_reset);
+        hook_one!(s07, OVERRIDE_0028D488, fake_select);
+        hook_one!(s08, OVERRIDE_002A3F90, fake_hub);
+        hook_one!(s08, OVERRIDE_002A4040, fake_freeride);
+        hook_one!(s08, OVERRIDE_002A4078, fake_race_evt);
+        hook_one!(s08, OVERRIDE_002A40E8, fake_slope);
+        hook_one!(s08, OVERRIDE_002A4030, fake_bc_loc);
+        hook_one!(s08, OVERRIDE_002A4718, fake_transport);
+        hook_one!(s08, OVERRIDE_002A4A38, fake_dj_play);
+        hook_one!(s08, OVERRIDE_002A4550, fake_clear_lines);
+        hook_one!(s08, OVERRIDE_0029D678, fake_stop_tone);
+        hook_one!(s07, OVERRIDE_0028B1D8, fake_race_man);
+        hook_one!(s08, OVERRIDE_00296E20, fake_slide_end);
+        hook_one!(s08, OVERRIDE_00297438, fake_tumble_end);
+        hook_one!(s08, OVERRIDE_0029B3C0, fake_uber);
+        hook_one!(s07, OVERRIDE_0028D5A0, fake_tier);
+        hook_one!(s08, OVERRIDE_002B3C28, fake_set_vol);
+        hook_one!(s08, OVERRIDE_002B3A70, fake_pause);
+        hook_one!(s08, OVERRIDE_002B49C0, fake_set_tag);
+        hook_one!(s08, OVERRIDE_002B3D48, fake_fade);
+        hook_one!(s07, OVERRIDE_00287968, fake_gain);
+        hook_one!(s00, OVERRIDE_0011D390, fake_slot18);
+        hook_one!(s08, OVERRIDE_002ADCA0, fake_bmon_create);
+        hook_one!(s08, OVERRIDE_002ADDE0, fake_bmon_destroy);
+        hook_one!(s00, OVERRIDE_0011D660, fake_slot10);
+        hook_one!(s00, OVERRIDE_0011D640, fake_slot20);
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn mach(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        arm(c);
+        c.pc = entry;
+        r
+    }
+
+    fn base_scene(c: &mut Cpu, r: &mut Rng) {
+        for i in 0..NANS {
+            put32(c, ANS + 4 * i, 0);
+        }
+        put16(c, VT + 0x10, delta(r) as u16);
+        put32(c, VT + 0x14, VM_SLOT10);
+        put16(c, VT + 0x18, delta(r) as u16);
+        put32(c, VT + 0x1c, VM_SLOT18);
+        put16(c, VT + 0x20, delta(r) as u16);
+        put32(c, VT + 0x24, VM_SLOT20);
+        put32(c, SELF + AUDIO_MIXER_VT, VT);
+        put32(c, SELF + AUDIO_PLAYER, PLAYER_OBJ);
+        put32(c, PLAYER_OBJ, MON_BASE);
+        for off in [
+            AUDIO_530, AUDIO_574C, AUDIO_5754, AUDIO_576C, AUDIO_5770, AUDIO_5774, AUDIO_5778,
+            AUDIO_577C, AUDIO_5780, AUDIO_5784, AUDIO_578C, AUDIO_57D4, AUDIO_57D8, AUDIO_57DC,
+            AUDIO_5814, AUDIO_6254, AUDIO_6258, AUDIO_627C, AUDIO_6284, AUDIO_62B8,
+        ] {
+            put32(c, SELF + off, r.next_u32());
+        }
+        for i in 0..16 {
+            put32(c, SELF + AUDIO_TRACK_ARRAY + 4 * i, 0);
+        }
+        put32(c, GAME_GP + 0x530, r.next_u32());
+        put32(c, GAME_GP.wrapping_sub(0x848), P_GAME);
+        put32(c, P_GAME + 0xc0, P_GAME2);
+        put32(c, P_GAME2, 0);
+        put32(c, GAME_GP.wrapping_sub(0x45c8), r.edge_f32());
+        c.bus.write8(GAME_MODE_BYTE, 0);
+        c.bus.write64(TIMER_A, 0x1122_3344_5566_7788);
+        c.bus.write64(TIMER_B, 0x99aa_bbcc_ddee_ff00);
+        c.bus.write64(TIMER_C, 0x0102_0304_0506_0708);
+        put32(c, ANS + 4 * ID_GET_BE_LIB, BE_LIBRARY);
+        put32(c, ANS + 4 * ID_BE, BE_INSTANCE);
+        put32(c, ANS + 4 * ID_IFACE, BE_IFACE);
+        put32(c, ANS + 4 * ID_TRACK, TRACK_REC);
+        put32(c, ANS + 4 * ID_CATEGORY, 1);
+        put32(c, ANS + 4 * ID_GAIN, GAIN_TMP);
+        put32(c, ANS + 4 * ID_SED, SED_ANSWER);
+        put32(c, ANS + 4 * ID_CREATE, CREATE_ANSWER);
+        put32(c, ANS + 4 * ID_SLOT10, SLOT10_ANSWER);
+        put32(c, ANS + 4 * ID_SLOT20, SLOT20_ANSWER);
+        put32(c, ANS + 4 * ID_RACE_MAN, RACE_MAN);
+        put32(c, ANS + 4 * ID_DESTROY, 0);
+        put32(c, RACE_MAN + 0x28, RACE_MAN_FIELD);
+        put32(c, GAIN_TMP, r.next_u32());
+        put32(c, TRACK_REC, 0);
+        for base in [J_CREATE, J_DESTROY, J_SLOT10, J_SLOT20] {
+            put32(c, base, 0);
+        }
+    }
+
+    fn store_v0(c: &mut Cpu) {
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    macro_rules! wrapped {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                store_v0(c);
+            }
+        };
+    }
+
+    // --- MusicEventTimerCallback. --------------------------------------------------------------
+    // No data branches; the cue word and the vtable slot 4 call are exercised for sign-extended
+    // and zero values.
+
+    #[test]
+    fn ssxaudio_music_event_timer_callback_boundary() {
+        wrapped!(old_timer, ssx3_ee::s07::f_0028e510__generated);
+        wrapped!(new_timer, a_ssxaudio_music_event_timer_callback);
+        fakes::boundary_mapped(
+            old_timer,
+            new_timer,
+            32,
+            &|c, seed| {
+                let mut r = mach(c, seed, 0x0028_e510);
+                base_scene(c, &mut r);
+                put32(
+                    c,
+                    EVENT + EVENT_FIELD1C,
+                    match seed % 8 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 0x7fff_ffff,
+                        3 => 0x8000_0000,
+                        4 => 0xffff_ffff,
+                        _ => r.next_u32(),
+                    },
+                );
+                set_args(c, &[SELF, EVENT]);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- StopMusic. ----------------------------------------------------------------------------
+    // One unconditional call (`MusicPlayer_StopSong` with `self + 0x118`).
+
+    #[test]
+    fn ssxaudio_stop_music_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s07::f_0028fc38__generated,
+            a_ssxaudio_stop_music,
+            16,
+            &|c, seed| {
+                let _r = mach(c, seed, 0x0028_fc38);
+                set_args(c, &[SELF]);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- OnMusicSetEventState. -----------------------------------------------------------------
+    // Branches: the song-tag test (-1 vs other); the code test (10, 11, 18, 12, other, and
+    // high-word variants); the global flag (0, 1, 2); and the player changed flag (0, 1, sign
+    // bit, random). 256 seeds cover every combination of the 2x8x3x4 cases.
+
+    #[test]
+    fn ssx_audio_on_music_set_event_state_boundary() {
+        wrapped!(old_setstate, ssx3_ee::s07::f_0028f3c8__generated);
+        wrapped!(new_setstate, a_ssx_audio_on_music_set_event_state);
+        fakes::boundary_mapped(
+            old_setstate,
+            new_setstate,
+            256,
+            &|c, seed| {
+                let mut r = mach(c, seed, 0x0028_f3c8);
+                base_scene(c, &mut r);
+                let mut k = seed;
+                let tag_minus1 = (k & 1) == 0;
+                k >>= 1;
+                let code_idx = k & 7;
+                k >>= 3;
+                let flag = k % 3;
+                k /= 3;
+                let changed_idx = k & 3;
+                let code = match code_idx {
+                    0 => 10u64,
+                    1 => 11,
+                    2 => 18,
+                    3 => 12,
+                    4 => 0,
+                    5 => 0x15,
+                    6 => 0x1_0000_000a,
+                    _ => 0x1_0000_0012,
+                };
+                let tag = if tag_minus1 {
+                    0xffff_ffff
+                } else {
+                    [0u32, 1, 0xc9, 0x1234_5678, 0xffff_fffe][(seed as usize) % 5]
+                };
+                let changed = match changed_idx {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x8000_0000,
+                    _ => r.next_u32(),
+                };
+                put32(c, GAME_GP + 0x530, flag);
+                put32(c, ANS + 4 * ID_GET_TAG, tag);
+                put32(c, ANS + 4 * ID_SET_STATE_C, changed);
+                put32(c, SELF + AUDIO_530, r.next_u32());
+                c.g[A0][0] = sx(SELF);
+                c.g[A1][0] = code;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- OnMusicCue. ---------------------------------------------------------------------------
+
+    fn cue_fix(c: &mut Cpu, seed: u32, state: u32, pending: u32) {
+        let mut r = mach(c, seed, 0x0028_e548);
+        base_scene(c, &mut r);
+        for (off, v) in [
+            (AUDIO_574C, 0x3333_3333u32),
+            (AUDIO_576C, 0x2222_2222),
+            (AUDIO_5770, 0x7777_7777),
+            (AUDIO_5774, 0x1111_1111),
+            (AUDIO_5778, 0x8888_8888),
+            (AUDIO_577C, 0x4444_4444),
+            (AUDIO_5780, 0x5555_5555),
+            (AUDIO_5784, 0x9999_9999),
+            (AUDIO_57D4, 0x6666_6666),
+            (AUDIO_57D8, 0xaaaa_aaaa),
+            (AUDIO_57DC, 0xbbbb_bbbb),
+        ] {
+            put32(c, SELF + off, v);
+        }
+        put32(c, EVENT + EVENT_FIELD1C, state);
+        put32(c, EVENT + EVENT_FIELD20, pending);
+        c.g[A0][0] = sx(SELF);
+        c.g[A1][0] = sx(EVENT);
+    }
+
+    fn slot_of(id: u32) -> u32 {
+        SELF.wrapping_add(AUDIO_TRACK_ARRAY)
+            .wrapping_add(id.wrapping_shl(2))
+    }
+
+    #[test]
+    fn ssx_audio_system_on_music_cue_boundary() {
+        wrapped!(old_cue, ssx3_ee::s07::f_0028e548__generated);
+        wrapped!(new_cue, a_ssx_audio_system_on_music_cue);
+        // Group 1: state 0 with peak event on/off and category 1/other; states 1 and 2 with
+        // peak event on/off; states 3/4/5 with the -1 pending early exit; and states 6 and 0x80.
+        fakes::boundary_mapped(
+            old_cue,
+            new_cue,
+            12,
+            &|c, seed| match seed {
+                0 => {
+                    cue_fix(c, seed, 0, 0x1234);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 1);
+                }
+                1 => {
+                    cue_fix(c, seed, 0, 0x1234);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, TRACK_REC, 3);
+                    put32(c, ANS + 4 * ID_CATEGORY, 1);
+                }
+                2 => {
+                    cue_fix(c, seed, 0, 0x1234);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, TRACK_REC, 3);
+                    put32(c, ANS + 4 * ID_CATEGORY, 2);
+                }
+                3 => {
+                    cue_fix(c, seed, 1, 0x1234);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 1);
+                }
+                4 => {
+                    cue_fix(c, seed, 1, 0x1234);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                }
+                5 => {
+                    cue_fix(c, seed, 2, 0x1234);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                }
+                6 => {
+                    cue_fix(c, seed, 2, 0x1234);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 1);
+                }
+                7 => cue_fix(c, seed, 3, 0xffff_ffff),
+                8 => cue_fix(c, seed, 4, 0xffff_ffff),
+                9 => cue_fix(c, seed, 5, 0xffff_ffff),
+                10 => cue_fix(c, seed, 6, 0x1234),
+                _ => cue_fix(c, seed, 0x80, 0x1234),
+            },
+            fakes::kernel_map,
+            &[],
+        );
+        // Group 2: states 3/4/5 through the peak/locked/category chains (including the group
+        // predicates), and state 7 for both category values.
+        fakes::boundary_mapped(
+            old_cue,
+            new_cue,
+            12,
+            &|c, seed| match seed {
+                0 => {
+                    cue_fix(c, seed, 5, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 1);
+                }
+                1 => {
+                    cue_fix(c, seed, 5, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, ANS + 4 * ID_LOCKED, 0);
+                }
+                2 => {
+                    cue_fix(c, seed, 3, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, ANS + 4 * ID_LOCKED, 1);
+                    put32(c, TRACK_REC, 2);
+                    put32(c, ANS + 4 * ID_CATEGORY, 2);
+                }
+                3 => {
+                    cue_fix(c, seed, 4, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, ANS + 4 * ID_LOCKED, 1);
+                    put32(c, TRACK_REC, 2);
+                    put32(c, ANS + 4 * ID_CATEGORY, 1);
+                    put32(c, slot_of(2), 0);
+                }
+                4 => {
+                    cue_fix(c, seed, 3, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, ANS + 4 * ID_LOCKED, 1);
+                    put32(c, TRACK_REC, 2);
+                    put32(c, ANS + 4 * ID_CATEGORY, 1);
+                    put32(c, slot_of(2), 1);
+                    put32(c, ANS + 4 * ID_GROUP0, 1);
+                }
+                5 => {
+                    cue_fix(c, seed, 4, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, ANS + 4 * ID_LOCKED, 1);
+                    put32(c, TRACK_REC, 2);
+                    put32(c, ANS + 4 * ID_CATEGORY, 1);
+                    put32(c, slot_of(2), 1);
+                    put32(c, ANS + 4 * ID_GROUP0, 0);
+                    put32(c, ANS + 4 * ID_GROUP1, 1);
+                }
+                6 => {
+                    cue_fix(c, seed, 5, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, ANS + 4 * ID_LOCKED, 1);
+                    put32(c, TRACK_REC, 2);
+                    put32(c, ANS + 4 * ID_CATEGORY, 1);
+                    put32(c, slot_of(2), 1);
+                    put32(c, ANS + 4 * ID_GROUP0, 0);
+                    put32(c, ANS + 4 * ID_GROUP1, 0);
+                }
+                7 => {
+                    cue_fix(c, seed, 3, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 1);
+                }
+                8 => {
+                    cue_fix(c, seed, 7, 0x1234_5678);
+                    put32(c, TRACK_REC, 3);
+                    put32(c, ANS + 4 * ID_CATEGORY, 2);
+                }
+                9 => {
+                    cue_fix(c, seed, 7, 0x1234_5678);
+                    put32(c, TRACK_REC, 3);
+                    put32(c, ANS + 4 * ID_CATEGORY, 1);
+                }
+                10 => {
+                    cue_fix(c, seed, 4, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, ANS + 4 * ID_LOCKED, 1);
+                    put32(c, TRACK_REC, 0);
+                    put32(c, ANS + 4 * ID_CATEGORY, 1);
+                    put32(c, slot_of(0), 1);
+                    put32(c, ANS + 4 * ID_GROUP0, 1);
+                }
+                _ => {
+                    cue_fix(c, seed, 5, 0x1234_5678);
+                    put32(c, ANS + 4 * ID_PEAK_EVENT, 0);
+                    put32(c, ANS + 4 * ID_LOCKED, 1);
+                    put32(c, TRACK_REC, 2);
+                    put32(c, ANS + 4 * ID_CATEGORY, 1);
+                    put32(c, slot_of(2), 2);
+                }
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- HandleMusicEvent. ---------------------------------------------------------------------
+
+    fn handler_scene(c: &mut Cpu, seed: u32) {
+        let mut r = mach(c, seed, 0x0028_e8c0);
+        base_scene(c, &mut r);
+        for (off, v) in [
+            (AUDIO_574C, 0x6666_6666u32),
+            (AUDIO_5754, 0x8888_8888),
+            (AUDIO_576C, 0x9999_9999),
+            (AUDIO_5770, 0xaaaa_aaaa),
+            (AUDIO_5774, 0xbbbb_bbbb),
+            (AUDIO_5778, 0xcccc_cccc),
+            (AUDIO_577C, 0x5555_aaaa),
+            (AUDIO_5780, 0xdddd_dddd),
+            (AUDIO_5784, 0x7777_7777),
+            (AUDIO_578C, 0x5555_bbbb),
+            (AUDIO_5814, 0xeeee_eeee),
+            (AUDIO_6254, 0x1234_1234),
+            (AUDIO_6258, 0x7777_7777),
+            (AUDIO_627C, 0),
+            (AUDIO_6284, 0x17),
+            (AUDIO_62B8, 0),
+        ] {
+            put32(c, SELF + off, v);
+        }
+    }
+
+    #[test]
+    fn ssx_audio_system_handle_music_event_boundary() {
+        wrapped!(old_handle, ssx3_ee::s07::f_0028e8c0__generated);
+        wrapped!(new_handle, a_ssx_audio_system_handle_music_event);
+
+        // Group A: non-19 ids (the dispatcher): events 21..25 enabled/disabled, other ids on
+        // the mixer slot (including high-word ids and id 0), id 20 with flag 0, and id 19 with
+        // the early exits (flag 0 and the 0x627c word 0).
+        fakes::boundary_mapped(
+            old_handle,
+            new_handle,
+            14,
+            &|c, seed| {
+                handler_scene(c, seed);
+                match seed {
+                    0 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 0);
+                        handler_args(c, 0x15, 0);
+                    }
+                    1 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        handler_args(c, 0x15, 0);
+                    }
+                    2 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        handler_args(c, 0x16, 0);
+                    }
+                    3 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        handler_args(c, 0x19, 0);
+                    }
+                    4 => handler_args(c, 0x1a, 0),
+                    5 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        handler_args(c, 0x1_0000_0015, 0);
+                    }
+                    6 => handler_args(c, 0x1_0000_0014, 0),
+                    7 => handler_args(c, 0x14, 0),
+                    8 => handler_args(c, 0x13, 0),
+                    9 => {
+                        put32(c, SELF + AUDIO_627C, 0);
+                        handler_args(c, 0x13, 1);
+                    }
+                    10 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 0);
+                        handler_args(c, 0x17, 0);
+                    }
+                    11 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        handler_args(c, 0x18, 0);
+                    }
+                    12 => handler_args(c, 0, 0),
+                    _ => handler_args(c, u64::MAX, 0),
+                }
+            },
+            fakes::kernel_map,
+            &[],
+        );
+
+        // Group B: event 19 body (id 19, flag 1, 0x627c nonzero): backcountry/hub routing,
+        // the speech mode byte, the timers and the music-category branch.
+        fakes::boundary_mapped(
+            old_handle,
+            new_handle,
+            14,
+            &|c, seed| {
+                handler_scene(c, seed);
+                put32(c, SELF + AUDIO_627C, 1);
+                handler_args(c, 0x13, 1);
+                match seed {
+                    0 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 0);
+                        put32(c, SELF + AUDIO_578C, 0);
+                        put32(c, ANS + 4 * ID_HUB, 0);
+                    }
+                    1 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 0);
+                        put32(c, SELF + AUDIO_578C, 0);
+                        put32(c, ANS + 4 * ID_HUB, 1);
+                        put32(c, SELF + AUDIO_6258, 0x1234);
+                    }
+                    2 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 0);
+                        put32(c, SELF + AUDIO_578C, 0);
+                        put32(c, ANS + 4 * ID_HUB, 1);
+                        put32(c, SELF + AUDIO_6258, 0);
+                    }
+                    3 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 0);
+                        put32(c, SELF + AUDIO_578C, 1);
+                        put32(c, ANS + 4 * ID_ENABLED, 0);
+                    }
+                    4 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 1);
+                        put32(c, SELF + AUDIO_578C, 0);
+                        put32(c, ANS + 4 * ID_ENABLED, 0);
+                    }
+                    5 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 1);
+                        put32(c, SELF + AUDIO_578C, 1);
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_CATEGORY, 0);
+                        put32(c, TRACK_REC, 4);
+                    }
+                    6 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 0);
+                        put32(c, SELF + AUDIO_578C, 1);
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_CATEGORY, 1);
+                        put32(c, ANS + 4 * ID_SET_MUSIC, 0);
+                        put32(c, SELF + AUDIO_62B8, 0);
+                        put32(c, TRACK_REC, 4);
+                    }
+                    7 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 1);
+                        put32(c, SELF + AUDIO_578C, 1);
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_CATEGORY, 1);
+                        put32(c, ANS + 4 * ID_SET_MUSIC, 1);
+                        put32(c, SELF + AUDIO_62B8, 1);
+                        put32(c, TRACK_REC, 5);
+                    }
+                    8 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 1);
+                        put32(c, SELF + AUDIO_578C, 1);
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_CATEGORY, 1);
+                        put32(c, ANS + 4 * ID_SET_MUSIC, 7);
+                        put32(c, SELF + AUDIO_62B8, 0);
+                        put32(c, TRACK_REC, 6);
+                    }
+                    9 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 1);
+                        put32(c, SELF + AUDIO_578C, 0);
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        c.bus.write8(GAME_MODE_BYTE, 5);
+                    }
+                    10 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 1);
+                        put32(c, SELF + AUDIO_578C, 0);
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        c.bus.write8(GAME_MODE_BYTE, 6);
+                    }
+                    11 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 1);
+                        put32(c, SELF + AUDIO_578C, 0);
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, SELF + AUDIO_6258, 0);
+                        c.bus.write8(GAME_MODE_BYTE, 4);
+                    }
+                    12 => {
+                        put32(c, ANS + 4 * ID_IN_BC, 1);
+                        put32(c, SELF + AUDIO_578C, 0);
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, SELF + AUDIO_6258, 0x7777);
+                        c.bus.write8(GAME_MODE_BYTE, 0);
+                    }
+                    _ => {
+                        put32(c, ANS + 4 * ID_IN_BC, 1);
+                        put32(c, SELF + AUDIO_578C, 0);
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, SELF + AUDIO_6258, 0);
+                        c.bus.write8(GAME_MODE_BYTE, 0x85);
+                    }
+                }
+            },
+            fakes::kernel_map,
+            &[],
+        );
+
+        // Group C: event 20 (id 20, flag 1): disabled/enabled, freeride/race/slopestyle and
+        // the transport-track/peak/speech continuations.
+        fakes::boundary_mapped(
+            old_handle,
+            new_handle,
+            15,
+            &|c, seed| {
+                handler_scene(c, seed);
+                handler_args(c, 0x14, 1);
+                match seed {
+                    0 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 0);
+                    }
+                    1 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 1);
+                        put32(c, SELF + AUDIO_6284, 0x17);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 0);
+                    }
+                    2 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 1);
+                        put32(c, SELF + AUDIO_6284, 0x17);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 1);
+                        put32(c, ANS + 4 * ID_DJ_PLAY, 1);
+                    }
+                    3 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 1);
+                        put32(c, SELF + AUDIO_6284, 0x17);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 1);
+                        put32(c, ANS + 4 * ID_DJ_PLAY, 0);
+                    }
+                    4 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 1);
+                        put32(c, SELF + AUDIO_6284, 2);
+                        put32(c, ANS + 4 * ID_BC_LOC, 0);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 0);
+                    }
+                    5 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 1);
+                        put32(c, SELF + AUDIO_6284, 2);
+                        put32(c, ANS + 4 * ID_BC_LOC, 1);
+                        put32(c, SELF + AUDIO_TRACK_ARRAY + 8, 0);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 0);
+                    }
+                    6 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 1);
+                        put32(c, SELF + AUDIO_6284, 2);
+                        put32(c, SELF + AUDIO_TRACK_ARRAY + 8, 1);
+                        put32(c, ANS + 4 * ID_BC_LOC, 1);
+                        put32(c, ANS + 4 * ID_DJ_PLAY, 1);
+                        put32(c, ANS + 4 * ID_CATEGORY, 2);
+                    }
+                    7 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 1);
+                        put32(c, SELF + AUDIO_6284, 2);
+                        put32(c, SELF + AUDIO_TRACK_ARRAY + 8, 1);
+                        put32(c, ANS + 4 * ID_BC_LOC, 1);
+                        put32(c, ANS + 4 * ID_DJ_PLAY, 0);
+                        put32(c, ANS + 4 * ID_CATEGORY, 1);
+                    }
+                    8 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 0);
+                        put32(c, ANS + 4 * ID_RACE_EVT, 1);
+                        put32(c, P_GAME2, 1);
+                        put32(c, SELF + AUDIO_6284, 0x17);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 0);
+                    }
+                    9 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 0);
+                        put32(c, ANS + 4 * ID_RACE_EVT, 1);
+                        put32(c, P_GAME2, 2);
+                        put32(c, SELF + AUDIO_6284, 5);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 0);
+                    }
+                    10 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 0);
+                        put32(c, ANS + 4 * ID_RACE_EVT, 0);
+                        put32(c, ANS + 4 * ID_SLOPE, 0);
+                        put32(c, SELF + AUDIO_6284, 0x17);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 0);
+                    }
+                    11 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 0);
+                        put32(c, ANS + 4 * ID_RACE_EVT, 0);
+                        put32(c, ANS + 4 * ID_SLOPE, 1);
+                        put32(c, P_GAME2, 0xffff_ffff);
+                        put32(c, SELF + AUDIO_6284, 0x17);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 0);
+                    }
+                    12 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 0);
+                        put32(c, ANS + 4 * ID_RACE_EVT, 0);
+                        put32(c, ANS + 4 * ID_SLOPE, 1);
+                        put32(c, P_GAME2, 2);
+                        put32(c, SELF + AUDIO_6284, 3);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 1);
+                        put32(c, ANS + 4 * ID_DJ_PLAY, 1);
+                    }
+                    13 => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 1);
+                        put32(c, SELF + AUDIO_6284, 2);
+                        put32(c, SELF + AUDIO_TRACK_ARRAY + 8, 2);
+                        put32(c, ANS + 4 * ID_BC_LOC, 1);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 0);
+                    }
+                    _ => {
+                        put32(c, ANS + 4 * ID_ENABLED, 1);
+                        put32(c, ANS + 4 * ID_FREERIDE, 0);
+                        put32(c, ANS + 4 * ID_RACE_EVT, 0);
+                        put32(c, ANS + 4 * ID_SLOPE, 0);
+                        put32(c, SELF + AUDIO_6284, 2);
+                        put32(c, ANS + 4 * ID_TRANSPORT, 0);
+                    }
+                }
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

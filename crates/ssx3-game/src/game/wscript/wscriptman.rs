@@ -40,31 +40,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const SET_FADE_GAIN: Callee = Callee {
-        addr: 0x0028_7a10,
-        f: ee::s07::SSXAudioSystem_SetFadeGain,
-    };
-
-    pub const SND_BANK_UNLOAD: Callee = Callee {
-        addr: 0x0028_b528,
-        f: ee::s07::SndBank_Unload,
-    };
-
-    pub const BANK_MONITOR_ADD_TIMER: Callee = Callee {
-        addr: 0x002a_dca0,
-        f: ee::s08::BankMonitor_AddTimer,
-    };
-
-    pub const CROWD_AUDIO_INSTANCE_STOP_SOUND: Callee = Callee {
-        addr: 0x002a_6848,
-        f: ee::s08::CrowdAudio_InstanceStopSound,
-    };
-
-    pub const CROWD_AUDIO_INSTANCE_REMOVE_ALL_SOURCES: Callee = Callee {
-        addr: 0x002a_6430,
-        f: ee::s08::CrowdAudio_InstanceRemoveAllSources,
-    };
-
     pub const CPS2_MEMCARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
         f: ee::s08::cPS2MemCard_SetState,
@@ -176,12 +151,6 @@ pub(crate) mod g {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
 pub(crate) mod table {
-
-    pub const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-
-    pub const GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
-
-    pub const SND_BANK_REMOVE: u32 = 0x003b_6300;
 
     pub const SCE_MC_FLUSH: u32 = 0x0040_ab80;
 
