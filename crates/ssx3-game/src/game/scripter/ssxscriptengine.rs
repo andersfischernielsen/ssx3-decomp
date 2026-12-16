@@ -102,11 +102,6 @@ pub(crate) mod callee {
         f: ee::s11::WorldObj_ctor,
     };
 
-    pub const WORLD_OBJ_DTOR: Callee = Callee {
-        addr: 0x0034_fbf0,
-        f: ee::s11::WorldObj_dtor,
-    };
-
     pub const MODIFIER_BLOCK_FREE_TEX_FLIP: Callee = Callee {
         addr: 0x0035_3150,
         f: ee::s11::ModifierBlock_FreeTexFlip,

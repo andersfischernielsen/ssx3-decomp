@@ -138,9 +138,6 @@ pub(crate) mod table_callee {
 
     /// `memset(dst, value, size)` (`EA_MemSet`).
     pub const EA_MEMSET: u32 = 0x003e_6448;
-
-    /// `World_CreateDeadNode(world, position)`.
-    pub const WORLD_CREATE_DEAD_NODE: u32 = 0x002d_1cc0;
 }
 
 // ---------------------------------------------------------------------------

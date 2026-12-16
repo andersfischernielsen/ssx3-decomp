@@ -70,16 +70,6 @@ pub(crate) mod callee {
         f: ee::s11::cFlagManager_GroupLoad,
     };
 
-    pub const FLOATING_V49: Callee = Callee {
-        addr: 0x0034_f048,
-        f: ee::s11::Floating_v49,
-    };
-
-    pub const MOD_OBJ_DTOR: Callee = Callee {
-        addr: 0x0035_53c0,
-        f: ee::s11::ModObj_dtor,
-    };
-
     pub const MODIFIER_LIST_UNLINK: Callee = Callee {
         addr: 0x0034_5760,
         f: ee::s11::ModifierList_Unlink,

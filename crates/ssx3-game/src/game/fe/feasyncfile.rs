@@ -492,11 +492,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00348b40,
     };
 
-    pub const WORLD_OBJ_CTOR_2: Callee = Callee {
-        addr: 0x0034_fb00,
-        f: ee::s11::f_0034fb00,
-    };
-
     pub const WORLD_OBJ_RUN_KILL_SCRIPT_2: Callee = Callee {
         addr: 0x0034_fcc0,
         f: ee::s11::f_0034fcc0,
@@ -505,11 +500,6 @@ pub(crate) mod callee {
     pub const WORLD_OBJ_REPLACE_WITH_DEAD_NODE: Callee = Callee {
         addr: 0x0034_fe28,
         f: ee::s11::f_0034fe28,
-    };
-
-    pub const MOD_OBJ_SAVE: Callee = Callee {
-        addr: 0x0035_6b30,
-        f: ee::s11::f_00356b30,
     };
 
     pub const BE_LIBRARY_GET_INSTANCE_2: Callee = Callee {
@@ -618,10 +608,6 @@ pub(crate) mod callee {
     };
 
     pub const UI_SCREEN_FIND_OBJECT_4: u32 = 0x0039_d860;
-
-    pub const PROCESS_LIST_FIRST: u32 = 0x0035_4ea8;
-
-    pub const PROCESS_LIST_NEXT: u32 = 0x0035_4ef8;
 
     pub const UI_SCREEN_PLAY_FRAME_2: u32 = 0x0039_c870;
 
@@ -919,16 +905,6 @@ pub(crate) mod callee {
         f: ee::s13::cWScriptCache_ctor,
     };
 
-    pub const PROCESS_LIST_FIRST_2: Callee = Callee {
-        addr: 0x0035_4ea8,
-        f: ee::s11::ProcessList_First,
-    };
-
-    pub const PROCESS_LIST_NEXT_2: Callee = Callee {
-        addr: 0x0035_4ef8,
-        f: ee::s11::ProcessList_Next,
-    };
-
     pub const CAMERA_TRIGGER_MAN_FREE_TRIGGERS: Callee = Callee {
         addr: 0x0016_bf40,
         f: ee::s02::CameraTriggerMan_FreeTriggers,
@@ -1014,11 +990,6 @@ pub(crate) mod callee {
     pub const C_FE_STATE_TROPHY_ROOM_SHOW_TROPHY_INFO: Callee = Callee {
         addr: 0x001d_4890,
         f: ee::s04::cFEStateTrophyRoom_ShowTrophyInfo,
-    };
-
-    pub const SPLINE_GET_PATH_LENGTH: Callee = Callee {
-        addr: 0x0034_54e8,
-        f: ee::s11::SplineModifier_GetPathLength,
     };
 
     pub const PS2_GRID_MESH_CTOR: Callee = Callee {

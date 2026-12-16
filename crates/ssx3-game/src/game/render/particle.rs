@@ -949,8 +949,6 @@ pub(crate) mod callee {
 
     pub const STRLEN: u32 = 0x0041_6810;
 
-    pub const WORLD_CREATE_DEAD_NODE: u32 = 0x002d_1cc0;
-
     pub(crate) use crate::game::main::gamemode::callee::OPERATOR_NEW_NAMED;
     pub(crate) use crate::game::worldpainter::quadtree::callee::EA_MEM_SET;
 

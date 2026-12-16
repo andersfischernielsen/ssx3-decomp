@@ -90,6 +90,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Dirtysock (n21) | The network stack as a new crate `ssx3-game-dirtysock` (62 writer lists / 789 assigned entries across buddyapi, dnasauth, gamecomm, lobbyapi, lobbyutil, slogin, tags and tagsunk): 648 of 789 entries installed across 62 typed modules, each with a strict boundary test against its generated twin. The 141 held entries are in `docs/porting/dirtysock-held.tsv` (rule-4 callee-written private guest-stack scratch: legacy TagField*/DirtyRpc* request/reply records, tag buffers built across TagFieldSet*/sprintf calls, cBXString temporaries and RTC/checksum out-words); their old bodies and tests stay. Deleted 648 replaced old bodies and 768 dead helpers plus dead constants/imports/statics across the old dirtysock units. | Complete: 697 strict boundary tests (each run individually with the dropped-argument audit) pass; the 97 root sound/inventory tests pass; default and reference test builds and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate RAM is identical to the baseline (0 bytes differ; old copy preserved as `ds1-n21-before.bin`), so nothing is re-baselined. Dropped-argument audit: 769 unique pairs before repairs and 767 after; 507 are `no`, and all 260 non-`no` pairs are closed in `docs/porting/dirtysock-dropped-args.tsv` (234 `?` fixture/parameter checks and 26 `READ` false positives); two real dropped lanes were fixed (`Net_StartConnect` forwards its incoming `a1` to `cCommSystem_Connect`; `LobbyMan_RequestStatsPage` passes the list handle in `a2` to `LobbyApi_DestroyList`). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Object first chunk (n22, #221) | The first object chunk in a new crate `ssx3-game-object` (8 of 57 writer lists: animnode, bucketman, deadfadenode, floatingnode, objnode, spline3d, spring, instancenode): 58 of 64 assigned entries installed across 8 typed modules, each with a strict boundary test against its generated twin. The six held entries are in `docs/porting/object-held.tsv` (rule-4 callee-written guest-stack scratch: `AnimObject_GetNodePosition`, `AnimObject_v42`, `AnimObject_ComputeNodeVelocities`, `Floating_ctor_2`, `DeadFade_Render`, `SplineModifier_IsNodeVisible`); their old bodies and tests stay. Deleted 58 replaced old bodies and 72 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 58 strict boundary tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 12 bytes differ from `ds1-n22-before.bin` in four words (0x15c9678, 0x15ddb28, 0x162d6a8, 0x1669608). Dropped-argument audit: 80 unique pairs, 47 scanner `no`, all 33 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (13 fixture-target, 20 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -209,6 +211,12 @@ The 120 Hz saved-profile menu replay finishes 17,900 frames (last sample 17,880,
 00:04/00:37/01:19 and course progress 2%/14%/28%. All cards are copies; the
 original profile remains at its n13 SHA-256 above.
 
+The n22 baseline keeps the passing n21 dump as `ds1-n22-before.bin`.
+Its 32 MiB successor is
+`db518f44e0d30999eaea93f0899062a7a22fe03dc2c601df985e4759c4a9bdb6`;
+12 bytes differ intentionally in four words (`0x15c9678`, `0x15ddb28`,
+`0x162d6a8`, `0x1669608`).
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -216,8 +224,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n21):
-fe 278, sound 64, dirtysock 141, object 669, be 519, main 510, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n22):
+fe 278, sound 64, dirtysock 141, object 611, be 519, main 510, render 468, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,

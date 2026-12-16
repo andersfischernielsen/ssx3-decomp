@@ -1,0 +1,7 @@
+entry	name	unit	blocker
+0034e600	AnimObject_GetNodePosition	animnode	Rule 4: legacy virtual slot vt+0x108 writes a 0x600-byte sMat table at frame+0x10; typed body reads the 16-byte translation vector at frame+0x40+idx*0x40. Frontier: frame+0x10..frame+0x60f.
+0034e698	AnimObject_v42	animnode	Rule 4: legacy AnimObject_GetNodePosition writes a 16-byte position vector at frame+0; typed body reads it into VU0. Frontier: frame+0..frame+0xf.
+0034e798	AnimObject_ComputeNodeVelocities	animnode	Rule 4: legacy IntersectInfo_EvalDerivative writes two 16-byte out-vectors at frame+0/frame+0x10 and legacy Math_SinCos writes four floats at frame+0xb0..frame+0xbf; typed body reads them back. Frontier: frame+0..frame+0x1f and frame+0xb0..frame+0xbf.
+0034ed88	Floating_ctor_2	animnode	Rule 4: legacy stream virtual slot vt+0x10 writes the 4-byte hasInfo word at frame+0; typed body reads lw(frame+0) to decide Floating_AllocBoundBox. Frontier: frame+0..frame+0x3.
+00350cb8	DeadFade_Render	deadfadenode	Rule 4: legacy virtual view call writes a 16-byte out-vector at frame+0x20, then legacy cull call receives that pointer in a3. Frontier: frame+0x20..frame+0x2f.
+00345638	SplineModifier_IsNodeVisible	spline3d	Rule 4: legacy graphics-manager virtual slot +0x158 writes the 0x40-byte view-data buffer at frame+0x20..frame+0x5f; the visibility test slot +0x2e8 receives the same pointer in a3. Frontier: frame+0x20..frame+0x5f.

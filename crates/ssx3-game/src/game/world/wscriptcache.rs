@@ -527,11 +527,6 @@ pub(crate) mod callee {
         f: ee::s15::f_00417828,
     };
 
-    pub const CINSTANCE_NODE_CTOR_V: Callee = Callee {
-        addr: 0x0034_fb90,
-        f: ee::s11::f_0034fb90,
-    };
-
     pub const FONT_FREE: Callee = Callee {
         addr: 0x0039_19e8,
         f: ee::s12::f_003919e8,

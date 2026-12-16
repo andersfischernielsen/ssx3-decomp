@@ -532,3 +532,13 @@ kernel services the function no longer uses, and anything uncertain.
   stack, the 6000-frame replay RAM was byte-identical to the baseline (0 bytes differ). Still save
   the pre-step baseline (`ds1-n21-before.bin`) and record the zero-byte result; the 697 boundary
   tests are the validation.
+
+- **`lq rt`/`sq rt` touch two 64-bit GPRs, not VU registers.** In the generated twins `Cpu::lq(rt, addr)` loads
+  the 128-bit quad into `g[rt]` and `g[rt+1]`, and `sq(rt, addr)` stores that pair; `lq(4, ...)` clobbers
+  `a0`/`a1`. `Floating_v49` leaves whatever `lq(4, sp+0x40)` loaded in `a0` when it calls `World_GetNash` (a
+  no-argument singleton getter that reads only `gp`); the typed body must call it with zero lanes, not forward
+  `self`/`info`. Check `lq`/`sq` register numbers before assuming `a0` survives a scratch-quad copy.
+- **Synthetic fixture targets produce non-`no` audit pairs.** `fakes::FAKE` and its `+0x10`/`+0x20` slots, and
+  data-region stand-ins such as `DATA+0x35000`, are not game functions; record their `?` pairs as
+  `CLOSED-N22-FIXTURE-TARGET` (or the cluster equivalent) in the ledger, separate from the real-callee
+  NO-READ proofs.

@@ -244,11 +244,6 @@ pub(crate) mod callee {
         f: ee::s11::cFlagManager_GroupComputeVerts,
     };
 
-    pub const TYPED_PROCESS_SAVE: Callee = Callee {
-        addr: 0x0035_4948,
-        f: ee::s11::TypedProcess_Save,
-    };
-
     pub const MULTI_SPLINE_MODIFIER_DEBUG_DRAW_PATH: Callee = Callee {
         addr: 0x0034_5430,
         f: ee::s11::MultiSplineModifier_DebugDrawPath,
