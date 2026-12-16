@@ -2455,6 +2455,13 @@ name = "ssx3-mpeg"
 version = "0.1.0"
 
 [[package]]
+name = "ssx3-net"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+]
+
+[[package]]
 name = "ssx3-plugin"
 version = "0.1.0"
 dependencies = [
