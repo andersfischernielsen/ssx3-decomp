@@ -199,9 +199,6 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
     use crate::difftest::DATA;
 
-    /// A generated function that returns 0 (a `bool`-returning callee).
-    pub(crate) const RETURNS_ZERO: u32 = 0x0032_e688;
-
     // ------------------------------------------------------------ SkyBox_Render
 
     // ------------------------- ModifierBlock_SetTransformRadius

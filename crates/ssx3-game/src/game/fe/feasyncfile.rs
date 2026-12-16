@@ -36392,24 +36392,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// A machine for functions that call into game code: fake callees for the
-    /// misses, the pool free lists, a real heap arena, and (for some seeds) an
-    /// unwind at one of the function's first `calls` faked calls.
-    pub(crate) fn call_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let mut r = machine(c, seed, salt, 0);
-        pool_allocator_3(c);
-        heap_init(c);
-        c.bus.write32(fakes::LOG_COUNT, 0);
-        c.bus.write32(fakes::LOG_NEXT, fakes::LOG_START);
-        let unwind = if calls > 0 && r.next_u32() % 3 == 0 {
-            r.next_u32() % calls
-        } else {
-            u32::MAX
-        };
-        c.bus.write32(fakes::LOG_UNWIND_AT, unwind);
-        r
-    }
-
     // ----------------------------------------------------------------- child events
 
     // -------------------------------------------------- net account mem stepping
@@ -36634,9 +36616,6 @@ pub(crate) mod tests {
 
     /// The object under test.
     pub(crate) const OBJ_2: u32 = DATA;
-
-    /// A second scratch object.
-    pub(crate) const OBJ2_2: u32 = DATA + 0x800;
 
     /// The zeroed BELibrary dummy.
     pub(crate) const BE: u32 = DATA + 0x3_0000;

@@ -50,16 +50,6 @@ pub(crate) mod callee {
         f: ee::s09::Avalanche_BakeNodeHistory,
     };
 
-    pub const MODIFIER_LIST_UNLINK: Callee = Callee {
-        addr: 0x0034_5760,
-        f: ee::s11::ModifierList_Unlink,
-    };
-
-    pub const RAIL_MODIFIER_LIST_UNLINK: Callee = Callee {
-        addr: 0x0035_b6d0,
-        f: ee::s11::RailModifier_ListUnlink,
-    };
-
     pub const TEX_MAN_LOAD_TEXTURE: Callee = Callee {
         addr: 0x0036_7440,
         f: ee::s12::TexMan_LoadTexture,

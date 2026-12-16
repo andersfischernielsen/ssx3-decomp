@@ -875,11 +875,6 @@ pub(crate) mod callee {
         f: ee::s11::ModObj_SetTransformModifier,
     };
 
-    pub const ANIM_OBJECT_BASE_DTOR: Callee = Callee {
-        addr: 0x0034_dba8,
-        f: ee::s11::AnimObject_BaseDtor,
-    };
-
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::__builtin_delete,

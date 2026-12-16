@@ -100,6 +100,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Object fifth chunk (n22e, #225) | The next 8 object writer lists (instanceman_3, multiparticle_2, splinemodifier_2, splinemodifier_3, splinemodifier_4, railmodifier_3, railmodifier_4, railmodifier_6): 39 of 47 assigned entries installed (308 object entries cumulative), each with a strict boundary test against its generated twin. Eight held entries are appended to `docs/porting/object-held.tsv` (`RailMan_DisableRail`, `DeferMan_EmitDefaultState`, `RailModifier_ctor`, `MultiSplineModifier_InsertNodeInstances`, `RailModifier_v01`, `MultiSplineModifier_ctor_2`, `MultiSplineModifier_RemoveNodeInstances`, `RailModifier_ctor_2`; 29 held total); their old bodies stay. Deleted 39 replaced old bodies and 61 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 310 object crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 1 byte differs from `ds1-n22f-before.bin` at 0xe7fc74. Dropped-argument audit: 405 unique pairs, 273 scanner `no`, all 132 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (24 fixture-target, 108 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Object sixth chunk (n22g, #226) | The next 8 railmodifier writer lists (railmodifier, railmodifier_2, railmodifier_5, railmodifier_7, railmodifier_8, railmodifier_9, railmodifier_10, railmodifier_11): all 94 assigned entries installed (402 object entries cumulative), each with a strict boundary test against its generated twin. No new holds. Deleted 94 replaced old bodies and 112 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 404 object crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 12 bytes differ from `ds1-n22g-before.bin` (2 bytes at 0xe7fc74..0xe7fc75 and 10 bytes of guest-stack residue at 0x1ffed81..0x1ffed8f). Dropped-argument audit: 483 unique pairs, 318 scanner `no`, all 165 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (24 fixture-target, 141 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -240,6 +242,11 @@ Its 32 MiB successor is
 `e1ad2554e18c0d0bec23596849b28f74d8badead7d3d24f0626b8bf2baf9cb75`;
 1 byte differs intentionally at `0xe7fc74` (0xcb -> 0xc1).
 
+The n22g baseline keeps the passing n22e dump as `ds1-n22g-before.bin`.
+Its 32 MiB successor is
+`52c57ca2d00a1e7fd45f8c0ace895bbc560bb12f96e58cce16af1108e9d9f772`;
+12 bytes differ intentionally (2 at 0xe7fc74..0xe7fc75 and 10 of guest-stack residue at 0x1ffed81..0x1ffed8f).
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -247,8 +254,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n22e):
-fe 278, sound 64, dirtysock 141, object 361, be 519, main 510, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n22g):
+fe 278, sound 64, dirtysock 141, object 267, be 519, main 510, render 468, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,

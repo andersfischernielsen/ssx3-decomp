@@ -3345,9 +3345,6 @@ pub fn particle_save(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // ModObj_dtor (0x3553c0)
 
-#[cfg(test)]
-pub(crate) const MOD_OBJ_BLOCK: u32 = 0x1c;
-
 pub(crate) mod take_over_callee {
     use super::*;
 
