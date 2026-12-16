@@ -762,21 +762,6 @@ pub(crate) mod callee {
         f: ee::s01::f_001544d0,
     };
 
-    pub const DEAD_NODE_CTOR: Callee = Callee {
-        addr: 0x0035_06d8,
-        f: ee::s11::f_003506d8,
-    };
-
-    pub const CROWD_MAN3D_RESET: Callee = Callee {
-        addr: 0x0034_3bc0,
-        f: ee::s11::f_00343bc0,
-    };
-
-    pub const CROWD_MAN3D_GROUP_LOAD: Callee = Callee {
-        addr: 0x0034_4ff8,
-        f: ee::s11::f_00344ff8,
-    };
-
     pub const GAME_STATE_LOAD_STATE_2: Callee = Callee {
         addr: 0x0023_3b28,
         f: ee::s06::f_00233b28,
@@ -998,7 +983,6 @@ pub(crate) mod table {
 
     pub const SPRINTF: u32 = 0x002c_27c0;
 
-    pub(crate) use crate::game::ai::computer::table::EA_MEM_ALLOC_NAMED;
     pub(crate) use crate::game::ai::computer::table::EA_MEM_FREE;
 
     pub(crate) use crate::game::ai::computer::table::STR_HASH;
@@ -1770,14 +1754,6 @@ pub(crate) fn sp_of(c: &Cpu) -> u64 {
 #[inline(always)]
 pub(crate) fn lw_7(c: &mut Cpu, a: u32, off: u32) -> u64 {
     Addr(p(a, off)).lw(c)
-}
-
-/// `lwc1 fN, a+off`.
-#[inline(always)]
-pub(crate) fn ldf(c: &mut Cpu, n: usize, a: u32, off: u32) -> FpuF32 {
-    let v = Addr(p(a, off)).read_fpu(c);
-    c.f[n] = v.0;
-    v
 }
 
 // ---------------------------------------------------------------------------

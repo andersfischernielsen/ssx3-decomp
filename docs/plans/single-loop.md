@@ -94,6 +94,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Object second chunk (n22b, #222) | The next 8 object writer lists (effectlink, flagset, flexbridgenode, flexrailnode, instanceman, modifierblock, multiparticle, splinemodifier): 122 of 128 assigned entries installed, each with a strict boundary test against its generated twin (180 object entries cumulative). Six held entries are appended to `docs/porting/object-held.tsv` (rule-4 callee-written guest-stack scratch: `cFlagManager_GroupUpdate`, `cFlagManager_GroupRender`, `FlexBridge_Render`, `FlexBridge_BuildMesh`, `RailMan_EnableRail`, `MultiSplineModifier_v11`); their old bodies and tests stay. Deleted 122 replaced old bodies and 129 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 181 object crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 420 bytes differ from `ds1-n22b-before.bin` in 146 ranges (mostly heap/stack residue from the object updates). Dropped-argument audit: 233 unique pairs, 150 scanner `no`, all 83 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (24 fixture-target, 59 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Object third chunk (n22c, #223) | The next 8 object writer lists (debouncenode, debouncenode_2, effectlink_2, flagset_2, flagset_3, flagset_4, flagset_5, flexbridgenode_2): 54 of 58 assigned entries installed (234 object entries cumulative), each with a strict boundary test against its generated twin. Four held entries are appended to `docs/porting/object-held.tsv` (`FlexBridge_ctor`, `Fence_Render`, `cFlagManager_GroupBuildMesh`, `Fence_BuildMesh`); their old bodies stay. Deleted 54 replaced old bodies and 71 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 236 object crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 407 bytes differ from `ds1-n22c-before.bin` in 68 ranges. Dropped-argument audit: 308 unique pairs, 205 scanner `no`, all 103 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (24 fixture-target, 79 manual NO-READ); one real dropped lane was fixed (`Debounce_v36` now forwards `a1`..`a3` to `ModObj_v36`, which passes `a1` to `ModifierBlock_HandleEvent`). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -224,6 +226,11 @@ Its 32 MiB successor is
 `1cb608ec91e711cba99bc5646c8129ee2a8e2bac19811b3fc978aae67735d031`;
 420 bytes differ intentionally in 146 ranges.
 
+The n22c baseline keeps the passing n22b dump as `ds1-n22c-before.bin`.
+Its 32 MiB successor is
+`7321bcca0568b76e1cbbdaa38c408ccedbb37c70a89924c1f4497dffb759300f`;
+407 bytes differ intentionally in 68 ranges.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -231,8 +238,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n22b):
-fe 278, sound 64, dirtysock 141, object 489, be 519, main 510, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n22c):
+fe 278, sound 64, dirtysock 141, object 435, be 519, main 510, render 468, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,

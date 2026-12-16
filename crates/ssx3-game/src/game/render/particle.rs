@@ -915,11 +915,6 @@ pub(crate) mod callee {
         f: ee::s10::cBXString_ConcatInPlace,
     };
 
-    pub const CROWD_MAN3D_GROUP_REMOVE_SECTION: Callee = Callee {
-        addr: 0x0034_4898,
-        f: ee::s11::CrowdMan3d_GroupRemoveSection,
-    };
-
     /// Library entry points reached through the function table.
     pub const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 

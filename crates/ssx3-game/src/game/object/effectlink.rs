@@ -1,8 +1,6 @@
 //! `src/object/effectlink.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::ret;
-
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
@@ -23,15 +21,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0034_6350, flex_bridge_ctor, "FlexBridge_ctor"),
-    (0x0034_64e0, flex_bridge_ctor_2_2, "FlexBridge_ctor_2"),
-    (
-        0x0034_6060,
-        dynamic_particle_modifier_on_transfer_00346060,
-        "DynamicParticleModifier_OnTransfer",
-    ),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] =
+    &[(0x0034_6350, flex_bridge_ctor, "FlexBridge_ctor")];
 
 // ---------------------------------------------------------------------------
 // Callees (direct calls, same shard or cross-shard through the table).
@@ -92,19 +83,9 @@ pub(crate) const FLEX_WORLD_CTOR: Callee = Callee {
     f: ee::s11::f_0034fb00,
 };
 
-pub(crate) const FLEX_WORLD_CTOR_2: Callee = Callee {
-    addr: 0x0034_fb90,
-    f: ee::s11::f_0034fb90,
-};
-
 pub(crate) const FLEX_SPRINGS_CTOR: Callee = Callee {
     addr: 0x0035_3da8,
     f: ee::s11::f_00353da8,
-};
-
-pub(crate) const FLEX_SPRINGS_LOAD: Callee = Callee {
-    addr: 0x0035_3e80,
-    f: ee::s11::f_00353e80,
 };
 
 pub(crate) const FLEX_SPRINGS_INIT: Callee = Callee {
@@ -265,71 +246,9 @@ pub(crate) fn flex_bridge_ctor_body(c: &mut Cpu) -> Flow {
     Ok(())
 }
 
-/// `cFlexBridgeNode::cFlexBridgeNode` (0x3464e0), the replay-frame
-/// constructor: the instance-node base, the springs loaded from the frame
-/// (`s1`'s vtable slot 2 reads 0x30 bytes into the node), the mesh built, the
-/// vertices updated. Returns `self`.
-pub fn flex_bridge_ctor_2_2(c: &mut Cpu) {
-    guest(c, flex_bridge_ctor_2_body);
-}
-
-pub(crate) fn flex_bridge_ctor_2_body(c: &mut Cpu) -> Flow {
-    c.cycles += 33;
-    let frame = Frame::open(c, 0x40);
-    frame.save(c, S0, 0x30);
-    frame.save(c, S1, 0x20);
-    c.g[S0][0] = c.g[A0][0];
-    c.g[S1][0] = c.g[A2][0];
-    frame.save(c, S2, 0x10);
-    frame.save_ra(c, 0);
-    c.g[S2][0] = sx((c.g[S0][0] as u32).wrapping_add(0x20));
-    FLEX_WORLD_CTOR_2.call(c, 0x0034_6504)?;
-
-    c.g[V1][0] = 0x490000;
-    c.g[A1][0] = c.g[S1][0];
-    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x270));
-    c.g[A0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50));
-    c.sw((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V1][0]);
-    FLEX_SPRINGS_LOAD.call(c, 0x0034_651c)?;
-
-    c.g[A0][0] = c.g[S0][0];
-    FLEX_BUILD_MESH.call(c, 0x0034_6524)?;
-
-    c.g[V1][0] = Addr(c.g[S1][0] as u32).lw(c);
-    c.g[A1][0] = c.g[S2][0];
-    c.g[A2][0] = 0x30;
-    c.g[A0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x10)).lh(c);
-    c.g[V0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x14)).lw(c);
-    let read = c.g[V0][0] as u32;
-    c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-    call_ptr(c, read, 0x0034_6540)?;
-
-    c.g[A0][0] = c.g[S0][0];
-    FLEX_UPDATE_VERTS.call(c, 0x0034_6548)?;
-
-    c.g[V0][0] = c.g[S0][0];
-    frame.restore(c, S1, 0x20);
-    frame.restore(c, S0, 0x30);
-    frame.restore(c, S2, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
-
-/// `DynamicParticleModifier_OnTransfer` (0x0034_6060): straight-line leaf: 1 store(s). Mechanical port of the generated body.
-pub fn dynamic_particle_modifier_on_transfer_00346060(c: &mut Cpu) {
-    c.cycles += 3;
-    c.g[V0][0] = 0x1;
-    c.sw((c.g[A0][0] as u32).wrapping_add(0x14), c.g[V0][0]);
-    ret(c);
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::check;
-
-    use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::LOG_RESULTS;
 
@@ -427,10 +346,6 @@ pub(crate) mod tests {
     pub(crate) const P_INST: u32 = DATA + 0x3_4000;
 
     pub(crate) const T_DATA: u32 = DATA + 0x3_4800;
-
-    pub(crate) const FRAME: u32 = DATA + 0x3_5000;
-
-    pub(crate) const FRAME_VT: u32 = DATA + 0x3_5100;
 
     /// Gate word and the bump pointer of the gated allocator fakes.
     pub(crate) const OC601_CTRL: u32 = DATA + 0xf_f000;
@@ -770,50 +685,6 @@ pub(crate) mod tests {
             flex_bridge_ctor,
             120,
             &|c, seed| ctor_setup(c, seed),
-        );
-    }
-
-    /// The replay-frame constructor: its vtable slot 0x14 reads the
-    /// 0x30-byte block the node keeps.
-    pub(crate) fn ctor_2_setup(c: &mut Cpu, seed: u32) {
-        oc601_base(c, seed, 0x3464);
-        oc601_world(c);
-        c.bus.write32(NODE + NODE_INST, DEF);
-        c.bus.write32(NODE + NODE_COUNT, 0);
-        c.bus.write32(FRAME, FRAME_VT);
-        c.bus.write16(FRAME_VT + 0x10, 0x20);
-        c.bus.write32(FRAME_VT + 0x14, fakes::FAKE + 0x140);
-        c.g[A0][0] = NODE as u64;
-        c.g[A1][0] = (seed % 4) as u64;
-        c.g[A2][0] = FRAME as u64;
-        c.pc = 0x0034_64e0;
-    }
-
-    #[test]
-    fn flex_bridge_ctor_2_matches() {
-        fakes::covered(
-            ee::s11::f_003464e0__generated,
-            flex_bridge_ctor_2_2,
-            120,
-            &|c, seed| ctor_2_setup(c, seed),
-        );
-    }
-
-    pub(crate) use crate::game::object::railmodifier::tests::leaf_fill;
-
-    /// `DynamicParticleModifier_OnTransfer` (0x0034_6060) against the generated body.
-    #[test]
-    fn dynamic_particle_modifier_on_transfer_00346060_matches() {
-        check(
-            ee::s11::f_00346060__generated,
-            dynamic_particle_modifier_on_transfer_00346060,
-            120,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x346060, 0);
-                leaf_fill(c, &mut r, 0x0080_2000, 0x2000, false, 0x0080_2000);
-                c.g[A0][0] = sx(0x0080_2000 + 16 * (r.next_u32() % 32));
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
         );
     }
 }

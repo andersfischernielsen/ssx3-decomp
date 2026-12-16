@@ -289,11 +289,6 @@ pub(crate) mod callee {
         f: ee::s11::f_00357fa0,
     };
 
-    pub const MOD_OBJ_CTOR_2: Callee = Callee {
-        addr: 0x0035_52d8,
-        f: ee::s11::f_003552d8,
-    };
-
     // s12
     pub const TEX_MAN_UNLOCK_VRAM: Callee = Callee {
         addr: 0x0036_7b60,

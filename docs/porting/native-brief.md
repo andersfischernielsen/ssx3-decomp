@@ -551,3 +551,13 @@ kernel services the function no longer uses, and anything uncertain.
   the remaining use of `use crate::call::Callee;` is a macro invocation such as `oc435_callee!` whose
   definition expands `Callee { .. }`, the tool's trailing-import pass may delete the import even though the
   test build needs it; restore the import and recompile after cleanup.
+
+- **A forwarding thunk can hide a real dropped lane behind a callee chain.** `Debounce_v36` only forwards
+  its incoming lanes to `ModObj_v36`, whose body overwrites `a0` and leaves `a1` intact to pass to
+  `ModifierBlock_HandleEvent`. The typed wrapper took only `this` and zeroed `a1`, and the boundary
+  oracle did not catch it because the typed side stopped at `a0`; the argument audit flagged
+  `00356b08 a1 READ`. Forward every incoming lane the old body leaves live through such thunks.
+- **Cleanup removal can delete a shared table constant that another module re-exports.** After pruning,
+  `EA_MEM_ALLOC_NAMED` in `ai/computer::table` was flagged dead while `feasyncfile::table` re-exported it;
+  deleting the definition broke the re-export. Remove the dead re-export and definition together, or
+  keep the definition and re-export warning-free as a pair.

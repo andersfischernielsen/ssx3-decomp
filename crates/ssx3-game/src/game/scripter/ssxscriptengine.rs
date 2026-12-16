@@ -67,11 +67,6 @@ pub(crate) mod callee {
         f: ee::s10::cBXString_CopyBeforeWrite,
     };
 
-    pub const WORLD_OBJ_SAVE: Callee = Callee {
-        addr: 0x0034_fe90,
-        f: ee::s11::WorldObj_Save,
-    };
-
     pub const MOD_OBJ_CREATE_MODIFIER_BLOCK: Callee = Callee {
         addr: 0x0035_5468,
         f: ee::s11::ModObj_CreateModifierBlock,
@@ -85,11 +80,6 @@ pub(crate) mod callee {
     pub const INTC_TABLE_ADD_HANDLER: Callee = Callee {
         addr: 0x0036_1f98,
         f: ee::s12::IntcTable_AddHandler,
-    };
-
-    pub const WORLD_OBJ_CTOR: Callee = Callee {
-        addr: 0x0034_fb00,
-        f: ee::s11::WorldObj_ctor,
     };
 
     pub const MODIFIER_BLOCK_FREE_TEX_FLIP: Callee = Callee {

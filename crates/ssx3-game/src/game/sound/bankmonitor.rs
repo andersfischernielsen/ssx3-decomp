@@ -198,11 +198,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002c2580,
     };
 
-    pub const CROWD_MAN3D_GROUP_CREATE_MESHES: Callee = Callee {
-        addr: 0x0034_43a8,
-        f: ee::s11::f_003443a8,
-    };
-
     pub const TEX_MAN_FREE_TEXTURE: Callee = Callee {
         addr: 0x0036_7bc0,
         f: ee::s12::f_00367bc0,

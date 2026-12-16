@@ -39,11 +39,6 @@ pub(crate) mod callee {
         f: ee::s08::WPData_FindCellIndex,
     };
 
-    pub const ANIM_OBJECT_GET_NODE_INTERSECT_MATRIX: Callee = Callee {
-        addr: 0x0034_e320,
-        f: ee::s11::AnimObject_GetNodeIntersectMatrix,
-    };
-
     pub const RAIL_MODIFIER_FIND_CLOSEST_POINT: Callee = Callee {
         addr: 0x0035_c698,
         f: ee::s11::RailModifier_FindClosestPoint,
@@ -354,40 +349,6 @@ pub(crate) fn forward_to_arg_vtable(
 // ---------------------------------------------------------------------------
 // World object save family.
 
-/// The shared save tail: run the type's `save` prelude, then call the stream's
-/// serialiser slot (`vt[1]`) on `obj + off` for `size` bytes.
-pub(crate) fn save_field_block(
-    c: &mut Cpu,
-    pre: Callee,
-    off: u32,
-    size: u32,
-    r1: u32,
-    r2: u32,
-) -> Flow {
-    c.cycles += 19;
-    let frame = Frame::open(c, 0x30);
-    frame.save(c, S0, 0x20);
-    frame.save(c, S1, 0x10);
-    c.g[S0][0] = c.g[A1][0];
-    frame.save_ra(c, 0);
-    let obj = r32(c, A0);
-    c.g[S1][0] = c.g[A0][0];
-    pre.call(c, r1)?;
-    c.g[V1][0] = Addr(r32(c, S0)).lw(c);
-    c.g[A1][0] = sx(obj.wrapping_add(off));
-    c.g[A2][0] = size as u64;
-    c.g[A0][0] = Addr(r32(c, V1)).off(8).lh(c);
-    c.g[V0][0] = Addr(r32(c, V1)).off(0xc).lw(c);
-    let target = r32(c, V0);
-    c.g[A0][0] = sx(r32(c, S0).wrapping_add(r32(c, A0)));
-    call_ptr(c, target, r2)?;
-    frame.restore(c, S0, 0x20);
-    frame.restore(c, S1, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Objects and world.
 
@@ -477,7 +438,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::fake_call;
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
 
     use crate::difftest::fill;
@@ -485,14 +445,9 @@ pub(crate) mod tests {
     use crate::difftest::Rng;
     use crate::difftest::DATA;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::clear;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::SEEDS_4;
-
     pub(crate) use crate::game::worldpainter::quadtree::tests::put_vtable;
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
 
     pub(crate) const SEEDS: u32 = 250;
 
@@ -620,33 +575,8 @@ pub(crate) mod tests {
         fill(c, &mut r, obj, 8);
     }
 
-    /// A stream whose first word is a vtable with slot `off` pointing at the
-    /// fake callee.
-    pub(crate) fn fake_stream(c: &mut Cpu, r: &mut Rng, stream: u32, off: u32) {
-        clear(c, stream, 0x40);
-        let vt = vtable(c, r, &[off]);
-        c.bus.write32(stream, vt);
-    }
-
     // ------------------------------------------------------------------
     // World object save family.
-
-    /// A save-function test: a dummy object, a stream whose vtable slot 8 is a
-    /// fake serialiser, and the type's `save` prelude reading the stream.
-    pub(crate) fn save_test(generated: GuestFn, hand: GuestFn, salt: u64, off: u32) {
-        check(generated, hand, SEEDS_4, &move |c, seed| {
-            let mut r = machine(c, seed, salt, 0);
-            let this = DATA + 0x100;
-            let stream = DATA + 0x400;
-            clear(c, this, 0x300);
-            fake_stream(c, &mut r, stream, 8);
-            c.bus
-                .write32(this + off, if seed % 3 == 0 { 0 } else { DATA + 0x800 });
-            clear(c, DATA + 0x800, 0x40);
-            c.g[A0][0] = sx(this);
-            c.g[A1][0] = sx(stream);
-        });
-    }
 
     // ------------------------------------------------------------------
     // Objects and world.

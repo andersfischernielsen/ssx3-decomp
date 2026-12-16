@@ -163,11 +163,6 @@ pub(crate) mod callee {
         f: ee::s01::BENewPlayerInt_GetSlot,
     };
 
-    pub const CROWD_MAN_GROUP_FREE: Callee = Callee {
-        addr: 0x0034_4348,
-        f: ee::s11::CrowdMan3d_GroupFree,
-    };
-
     pub const WORLD_CACHE_RESET: Callee = Callee {
         addr: 0x003a_7f90,
         f: ee::s13::cWorldCache_Reset,

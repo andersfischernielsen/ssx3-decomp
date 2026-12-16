@@ -78,11 +78,6 @@ pub(crate) mod callee {
         addr: 0x0035_5658,
         f: ee::s11::ModObj_LinkParticleModifier,
     };
-
-    pub const MOD_OBJ_SAVE: Callee = Callee {
-        addr: 0x0035_6b30,
-        f: ee::s11::ModObj_Save,
-    };
 }
 
 // ---------------------------------------------------------------------------

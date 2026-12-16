@@ -50,16 +50,6 @@ pub(crate) mod callee {
         f: ee::s09::Avalanche_BakeNodeHistory,
     };
 
-    pub const CROWD_MAN3D_GROUP_FREE_MESHES: Callee = Callee {
-        addr: 0x0034_4800,
-        f: ee::s11::CrowdMan3d_GroupFreeMeshes,
-    };
-
-    pub const CROWD_MAN3D_GROUP_CREATE_MESHES_2: Callee = Callee {
-        addr: 0x0034_43a8,
-        f: ee::s11::CrowdMan3d_GroupCreateMeshes,
-    };
-
     pub const MODIFIER_LIST_UNLINK: Callee = Callee {
         addr: 0x0034_5760,
         f: ee::s11::ModifierList_Unlink,

@@ -157,8 +157,6 @@ pub(crate) mod table_callee {
 
     pub const UI_OPEN_FINISH_SCREEN: u32 = 0x0039_f840;
 
-    pub const OPERATOR_DELETE: u32 = 0x0031_7e50;
-
     pub const AI_SET_AI_STATE: u32 = 0x0011_3b10;
 
     pub const BE_SET_STATE: u32 = 0x0014_de68;

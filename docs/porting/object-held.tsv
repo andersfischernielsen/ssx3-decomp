@@ -11,3 +11,7 @@ entry	name	unit	blocker
 003466a0	FlexBridge_BuildMesh	flexbridgenode	Rule 4: legacy GetMeshQuad writes pos/uvs/cols arrays at frame+0..frame+0x8f; loop reads them and mesh fill consumes pos in a1. Frontier: frame+0..frame+0x8f.
 00358998	RailMan_EnableRail	multiparticle	Rule 4: legacy 0x328f28 writes a 16-byte out-record at frame+0x20; typed code reads frame+0x24/+0x28/+0x2c and passes frame+0x20 as a3 to legacy 0x328c20. Frontier: frame+0x20..frame+0x2f.
 0035b418	MultiSplineModifier_v11	splinemodifier	Rule 4: slot-43 virtual callee writes a 0x40-byte matrix at frame+0 (hidden a0 out-pointer), then passed as a3 to slot-93 hit test. Frontier: frame+0..frame+0x3f.
+00346350	FlexBridge_ctor	effectlink_2	Rule 4: legacy GetMeshQuad writes 0x90 bytes of stack arrays at frame+0..frame+0x8f; constructor reads pts back to compute spring length passed in f12. Frontier: frame+0..frame+0x8f.
+0034d778	Fence_Render	flagset_2	Rule 4: renderer slot-43 writes a 0x40-byte buffer at frame+0x20..frame+0x5f, passed in a3 to slot-93 cull. Frontier: frame+0x20..frame+0x5f.
+0034b228	cFlagManager_GroupBuildMesh	flagset_4	Rule 4: legacy GetQuad writes 0x90-byte arrays at frame+0..frame+0x8f and GroupComputeVerts writes 0x258-byte vertex array at frame+0x600..frame+0x857, passed to mesh setter. Frontier: frame+0..frame+0x8f and frame+0x600..frame+0x857.
+0034d1e8	Fence_BuildMesh	flagset_5	Rule 4: legacy GetMeshQuad writes pos/quv/qcol arrays at frame+0..frame+0x8f; body reads them and passes pos to mesh slot 6 before Fence_UpdateVerts. Frontier: frame+0..frame+0x8f.
