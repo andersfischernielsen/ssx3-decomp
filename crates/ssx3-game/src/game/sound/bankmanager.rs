@@ -1,16 +1,13 @@
 //! `src/sound/bankmanager.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-#[cfg(test)]
-use crate::abi::ret;
-use crate::call::call_ptr;
 
-use crate::call::Flow;
-use crate::call::Frame;
 
-use crate::guest::Addr;
+
+
 use crate::ps2f::FpuF32;
 
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
@@ -43,36 +40,6 @@ pub(crate) mod addr {}
 // ---------------------------------------------------------------------------
 // Sound.
 
-/// The shared body of the three race-type range checks: is the current race
-/// type (the byte at 0x535c12) inside `[lo, hi]`?
-pub(crate) fn race_type_in_range(c: &mut Cpu, lo: i64, hi: i64, rets: [u32; 3]) -> Flow {
-    c.cycles += 12;
-    let frame = Frame::open(c, 0x10);
-    frame.save_ra(c, 0);
-    call_ptr(c, 0x0014_dc80, rets[0])?;
-    c.g[A0][0] = c.g[V0][0];
-    c.g[A1][0] = 0;
-    call_ptr(c, 0x0014_dd58, rets[1])?;
-    c.g[V1][0] = 0x530000;
-    c.g[V1][0] = Addr(0x0053_5c12).lb(c);
-    c.g[V0][0] = ((c.g[V1][0] as i64) < lo) as u64;
-    let below = c.g[V0][0] != 0;
-    c.g[V0][0] = 0;
-    if !below {
-        c.cycles += 3;
-        c.g[V1][0] = ((c.g[V1][0] as i64) < hi) as u64;
-        let inside = c.g[V1][0] != 0;
-        c.g[V0][0] = 1;
-        if !inside {
-            c.cycles += 1;
-            c.g[V0][0] = 0;
-        }
-    }
-    c.cycles += 3;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Sound banks.
@@ -109,16 +76,11 @@ pub(crate) fn fpr(c: &Cpu, n: usize) -> FpuF32 {
 // SSXAudioSystem fields used by the music-trigger functions (names from the
 // C++ reference, bankmanager.cpp).
 
-/// `lw off(gp)`: a word of the game's global block.
-pub(crate) fn oc1547_gp_word(c: &mut Cpu, off: u32) -> u64 {
-    let a = (c.g[GP][0] as u32).wrapping_add(off);
-    Addr(a).lw(c)
-}
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::check;
+
 
     use crate::difftest::elf_image;
     use crate::difftest::fakes;
@@ -131,13 +93,11 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::clear;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::gp_at;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::SEEDS_4 as SEEDS_3;
+
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
+
 
     pub(crate) const SEEDS: u32 = 120;
 
@@ -156,44 +116,18 @@ pub(crate) mod tests {
         }
     }
 
-    /// An id inside or just outside `[base, base + len)`, with junk in the
-    /// upper half on odd seeds.
-    pub(crate) fn track_id(c: &mut Cpu, r: &mut Rng, seed: u32, base: u32, len: u32) {
-        let id = match seed % 3 {
-            0 => base.wrapping_add(seed % len),
-            1 => base.wrapping_sub(1 + seed % 4),
-            _ => r.next_u32() % 0x40,
-        };
-        c.g[A1][0] = mixed(r, seed, id);
-    }
 
     // ---------------------------------------------------------------- sound
 
     // ---------------------------------------------------------------- sound
 
-    /// The BE library singleton: a zeroed dummy so `cBE_getBE` does not build
-    /// the real one from disc.
-    pub(crate) fn be_library_2(c: &mut Cpu) {
-        c.bus.write32(gp_at(-0x1f04), DATA + 0x3f000);
-    }
 
-    /// The three race-type queries: the BE library dummy, an empty BE table
-    /// (the interface call lands in the fake hook) and every race type.
-    pub(crate) fn race_type_test(generated: GuestFn, hand: GuestFn, salt: u64) {
-        check(generated, hand, SEEDS_3, &move |c, seed| {
-            let _ = machine(c, seed, salt, 0);
-            be_library_2(c);
-            clear(c, 0x0053_08a8, 0x20);
-            c.bus.write8(0x0053_5c12, (seed % 20) as u8);
-        });
-    }
 
     // ------------------------------------------------------------------
     // Sound banks.
 
     // ------------------------------------------------------------- audio/triggers
 
-    pub(crate) const SYS: u32 = DATA + 0x18000;
 
     // ---------------------------------------------------------- audio and race
 
@@ -201,23 +135,16 @@ pub(crate) mod tests {
 
     // --- SSXAudioSystem_UpdateMusicIntensity -------------------------------
 
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     pub(crate) use crate::game::fe::festatecharselect::tests::oc762_id;
 
     pub(crate) use crate::game::fe::festatecharselect::tests::OC762_FORCE;
 
-    use crate::game::sound::soundsys::tests::oc749_fake_body;
-    use crate::game::sound::soundsys::tests::oc749_gate;
-    use crate::game::sound::soundsys::tests::oc749_install;
-    use crate::game::sound::soundsys::tests::oc749_mgr;
 
-    use crate::game::sound::soundsys::tests::oc749_unwind;
 
-    pub(crate) use crate::game::sound::soundsys::tests::oc788_mail;
-    pub(crate) use crate::game::sound::soundsys::tests::OC788_CTRL;
-    pub(crate) use crate::game::sound::soundsys::tests::OC788_MAGIC;
+
+
 
     pub(crate) use crate::game::worldpainter::worldpainterman::tests::OC762_CTRL;
     pub(crate) use crate::game::worldpainter::worldpainterman::tests::OC762_MAGIC;
@@ -462,12 +389,7 @@ pub(crate) mod tests {
 
     // -- SSXAudioSystem_PlayMusic ---------------------------------------------
 
-    /// Gate word of this module's callee fakes (the machine's own RAM, away
-    /// from the pool and the fakes' call log at DATA+0x100000). Results and
-    /// the unwind index come from the `oc749` control block.
-    pub(crate) const OC772_CTRL: u32 = DATA + 0x22_0000;
 
-    pub(crate) const OC772_MAGIC: u32 = 0x0772_0772;
 
     macro_rules! oc772_fakes {
         ($($fake:ident = $addr:expr, $shard:ident :: $slot:ident / $gen:ident;)*) => {
@@ -483,53 +405,14 @@ pub(crate) mod tests {
                     ret(c);
                 }
             )*
-            pub(crate) fn oc772_install() {
-                oc749_install();
-                $(
-                    fakes::hook(
-                        addr_of_mut!(ee::$shard::$slot),
-                        $fake,
-                        fakes::prev_cell($fake),
-                    );
-                )*
-            }
+
         };
     }
 
     oc772_fakes! {
-        oc772_fake_287558 = 0x287558, s07::OVERRIDE_00287558 / f_00287558__generated;
-        oc772_fake_28b1b0 = 0x28b1b0, s07::OVERRIDE_0028B1B0 / f_0028b1b0__generated;
-        oc772_fake_2b4070 = 0x2b4070, s08::OVERRIDE_002B4070 / f_002b4070__generated;
-        oc772_fake_2b49e0 = 0x2b49e0, s08::OVERRIDE_002B49E0 / f_002b49e0__generated;
-        oc772_fake_2b4af0 = 0x2b4af0, s08::OVERRIDE_002B4AF0 / f_002b4af0__generated;
-        oc772_fake_295028 = 0x295028, s08::OVERRIDE_00295028 / f_00295028__generated;
-        oc772_fake_295628 = 0x295628, s08::OVERRIDE_00295628 / f_00295628__generated;
     }
 
-    /// Both gates on (and maybe one fake unwinds).
-    pub(crate) fn oc772_gate(c: &mut Cpu, r: &mut Rng) {
-        oc749_gate(c, r);
-        c.bus.write32(OC772_CTRL, OC772_MAGIC);
-    }
 
-    /// A sound manager fixture shared by the voice-pushing functions: the
-    /// audio system at `this` (`+0`/`+4`/`+8` the manager and its tables,
-    /// `+0x118` the music player whose first word is a second manager).
-    pub(crate) fn oc772_voice_system(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
-        let this = DATA + 0x100;
-        let p = DATA + 0x400;
-        let mgr = DATA + 0x1000;
-        let q = DATA + 0x2000;
-        c.g[A0][0] = sx(this);
-        c.bus.write32(this, mgr);
-        c.bus.write32(this + 4, DATA + 0x3000);
-        c.bus.write32(this + 8, DATA + 0x3100);
-        c.bus.write32(this + 0x118, p);
-        c.bus.write32(p, q);
-        oc749_mgr(c, r, mgr, DATA + 0x10000, seed % 2);
-        oc749_mgr(c, r, q, DATA + 0x14000, (seed / 2) % 3);
-        this
-    }
 
     /// Gate word of this module's fakes (clear of the fakes' call log at
     /// `DATA + 0x10_0000` and pointer range `DATA .. DATA + 0x4_0000`); the
@@ -565,386 +448,10 @@ pub(crate) mod tests {
         c.bus.write32(fakes::LOG_RESULTS + 4 * n, value);
     }
 
-    /// The fake callee: logs the call like `fakes::fake_call`, then returns the
-    /// forced result of its mailbox unless it unwound.
-    pub(crate) fn oc788_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let mail = c.bus.read32(oc788_mail(addr));
-        fakes::fake_call(c, addr);
-        if c.pc == ra && mail != 0 {
-            c.g[V0][0] = sx(mail.wrapping_sub(3));
-        }
-    }
 
-    macro_rules! oc788_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC788_CTRL) != OC788_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc788_fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc788_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
 
-    oc788_fakes!(
-        (
-            oc788_fk_14dc80,
-            OC788_PREV_14DC80,
-            ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
-            0x0014_dc80
-        ),
-        (
-            oc788_fk_14dd58,
-            OC788_PREV_14DD58,
-            ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
-            0x0014_dd58
-        ),
-        (
-            oc788_fk_14bdb8,
-            OC788_PREV_14BDB8,
-            ee::s01::OVERRIDE_0014BDB8,
-            ee::s01::f_0014bdb8__generated,
-            0x0014_bdb8
-        ),
-        (
-            oc788_fk_14ad28,
-            OC788_PREV_14AD28,
-            ee::s01::OVERRIDE_0014AD28,
-            ee::s01::f_0014ad28__generated,
-            0x0014_ad28
-        ),
-        (
-            oc788_fk_14d448,
-            OC788_PREV_14D448,
-            ee::s01::OVERRIDE_0014D448,
-            ee::s01::f_0014d448__generated,
-            0x0014_d448
-        ),
-        (
-            oc788_fk_147488,
-            OC788_PREV_147488,
-            ee::s01::OVERRIDE_00147488,
-            ee::s01::f_00147488__generated,
-            0x0014_7488
-        ),
-        (
-            oc788_fk_30eb60,
-            OC788_PREV_30EB60,
-            ee::s10::OVERRIDE_0030EB60,
-            ee::s10::f_0030eb60__generated,
-            0x0030_eb60
-        ),
-        (
-            oc788_fk_30ec18,
-            OC788_PREV_30EC18,
-            ee::s10::OVERRIDE_0030EC18,
-            ee::s10::f_0030ec18__generated,
-            0x0030_ec18
-        ),
-        (
-            oc788_fk_317670,
-            OC788_PREV_317670,
-            ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
-            0x0031_7670
-        ),
-        (
-            oc788_fk_39d860,
-            OC788_PREV_39D860,
-            ee::s13::OVERRIDE_0039D860,
-            ee::s13::f_0039d860__generated,
-            0x0039_d860
-        ),
-        (
-            oc788_fk_39b960,
-            OC788_PREV_39B960,
-            ee::s13::OVERRIDE_0039B960,
-            ee::s13::f_0039b960__generated,
-            0x0039_b960
-        ),
-        (
-            oc788_fk_39e4c0,
-            OC788_PREV_39E4C0,
-            ee::s13::OVERRIDE_0039E4C0,
-            ee::s13::f_0039e4c0__generated,
-            0x0039_e4c0
-        ),
-        (
-            oc788_fk_1a0508,
-            OC788_PREV_1A0508,
-            ee::s03::OVERRIDE_001A0508,
-            ee::s03::f_001a0508__generated,
-            0x001a_0508
-        ),
-        (
-            oc788_fk_1a0548,
-            OC788_PREV_1A0548,
-            ee::s03::OVERRIDE_001A0548,
-            ee::s03::f_001a0548__generated,
-            0x001a_0548
-        ),
-        (
-            oc788_fk_181ef0,
-            OC788_PREV_181EF0,
-            ee::s02::OVERRIDE_00181EF0,
-            ee::s02::f_00181ef0__generated,
-            0x0018_1ef0
-        ),
-        (
-            oc788_fk_29f128,
-            OC788_PREV_29F128,
-            ee::s08::OVERRIDE_0029F128,
-            ee::s08::f_0029f128__generated,
-            0x0029_f128
-        ),
-        (
-            oc788_fk_2a4040,
-            OC788_PREV_2A4040,
-            ee::s08::OVERRIDE_002A4040,
-            ee::s08::f_002a4040__generated,
-            0x002a_4040
-        ),
-        (
-            oc788_fk_295028,
-            OC788_PREV_295028,
-            ee::s08::OVERRIDE_00295028,
-            ee::s08::f_00295028__generated,
-            0x0029_5028
-        ),
-        (
-            oc788_fk_2b1458,
-            OC788_PREV_2B1458,
-            ee::s08::OVERRIDE_002B1458,
-            ee::s08::f_002b1458__generated,
-            0x002b_1458
-        ),
-        (
-            oc788_fk_2a3f90,
-            OC788_PREV_2A3F90,
-            ee::s08::OVERRIDE_002A3F90,
-            ee::s08::f_002a3f90__generated,
-            0x002a_3f90
-        ),
-        (
-            oc788_fk_2adca0,
-            OC788_PREV_2ADCA0,
-            ee::s08::OVERRIDE_002ADCA0,
-            ee::s08::f_002adca0__generated,
-            0x002a_dca0
-        ),
-        (
-            oc788_fk_2b4908,
-            OC788_PREV_2B4908,
-            ee::s08::OVERRIDE_002B4908,
-            ee::s08::f_002b4908__generated,
-            0x002b_4908
-        ),
-        (
-            oc788_fk_3d8008,
-            OC788_PREV_3D8008,
-            ee::s14::OVERRIDE_003D8008,
-            ee::s14::f_003d8008__generated,
-            0x003d_8008
-        ),
-        (
-            oc788_fk_28def0,
-            OC788_PREV_28DEF0,
-            ee::s07::OVERRIDE_0028DEF0,
-            ee::s07::f_0028def0__generated,
-            0x0028_def0
-        ),
-        (
-            oc788_fk_289c18,
-            OC788_PREV_289C18,
-            ee::s07::OVERRIDE_00289C18,
-            ee::s07::f_00289c18__generated,
-            0x0028_9c18
-        ),
-        (
-            oc788_fk_252fa0,
-            OC788_PREV_252FA0,
-            ee::s06::OVERRIDE_00252FA0,
-            ee::s06::f_00252fa0__generated,
-            0x0025_2fa0
-        ),
-    );
 
-    /// A game-like object area well above the fakes' pointer results.
-    pub(crate) const OC791_OBJ: u32 = DATA + 0x8_0000;
 
-    /// The world / game-module record `gp-0x848` points at.
-    pub(crate) const OC791_WORLD: u32 = DATA + 0x9_0000;
-
-    /// Per-machine mask word: bit n (n < 31) forces the n-th fake call to
-    /// return 0.
-    pub(crate) const OC791_MASK: u32 = DATA + 0x20_0000;
-
-    /// Gate word of the oc791 fakes (a magic value in the machine's RAM).
-    pub(crate) const OC791_CTRL: u32 = DATA + 0x21_0000;
-
-    pub(crate) const OC791_MAGIC: u32 = 0x4f43_3739;
-
-    /// The standard fake call, then optionally a zero result.
-    pub(crate) fn oc791_miss(c: &mut Cpu, target: u32) {
-        let ra = c.g[RA][0] as u32;
-        fakes::fake_call(c, target);
-        if c.pc == ra {
-            let n = c.bus.read32(fakes::LOG_COUNT).wrapping_sub(1);
-            let m = c.bus.read32(OC791_MASK);
-            if n < 31 && (m >> n) & 1 != 0 {
-                c.g[V0][0] = 0;
-            }
-        }
-    }
-
-    macro_rules! oc791_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: std::sync::atomic::AtomicUsize =
-                    std::sync::atomic::AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC791_CTRL) != OC791_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc791_miss(c, $addr);
-                }
-            )*
-            /// Hook the gated fakes on the callee slots (once per process)
-            /// and open the gate in this machine.
-            pub(crate) fn oc791_install_fakes(c: &mut Cpu) {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-                c.bus.write32(OC791_CTRL, OC791_MAGIC);
-            }
-        };
-    }
-
-    oc791_fakes!(
-        (
-            oc791_f_14dc80,
-            OC791_PREV_14DC80,
-            ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
-            0x0014_dc80
-        ),
-        (
-            oc791_f_14dd58,
-            OC791_PREV_14DD58,
-            ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
-            0x0014_dd58
-        ),
-        (
-            oc791_f_144bc0,
-            OC791_PREV_144BC0,
-            ee::s01::OVERRIDE_00144BC0,
-            ee::s01::f_00144bc0__generated,
-            0x0014_4bc0
-        ),
-        (
-            oc791_f_317670,
-            OC791_PREV_317670,
-            ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
-            0x0031_7670
-        ),
-        (
-            oc791_f_317d70,
-            OC791_PREV_317D70,
-            ee::s10::OVERRIDE_00317D70,
-            ee::s10::f_00317d70__generated,
-            0x0031_7d70
-        ),
-        (
-            oc791_f_397cc0,
-            OC791_PREV_397CC0,
-            ee::s13::OVERRIDE_00397CC0,
-            ee::s13::f_00397cc0__generated,
-            0x0039_7cc0
-        ),
-        (
-            oc791_f_39c870,
-            OC791_PREV_39C870,
-            ee::s13::OVERRIDE_0039C870,
-            ee::s13::f_0039c870__generated,
-            0x0039_c870
-        ),
-        (
-            oc791_f_2a4318,
-            OC791_PREV_2A4318,
-            ee::s08::OVERRIDE_002A4318,
-            ee::s08::f_002a4318__generated,
-            0x002a_4318
-        ),
-        (
-            oc791_f_2a4368,
-            OC791_PREV_2A4368,
-            ee::s08::OVERRIDE_002A4368,
-            ee::s08::f_002a4368__generated,
-            0x002a_4368
-        ),
-        (
-            oc791_f_2a40e0,
-            OC791_PREV_2A40E0,
-            ee::s08::OVERRIDE_002A40E0,
-            ee::s08::f_002a40e0__generated,
-            0x002a_40e0
-        ),
-        (
-            oc791_f_2a4158,
-            OC791_PREV_2A4158,
-            ee::s08::OVERRIDE_002A4158,
-            ee::s08::f_002a4158__generated,
-            0x002a_4158
-        ),
-        (
-            oc791_f_2a41c8,
-            OC791_PREV_2A41C8,
-            ee::s08::OVERRIDE_002A41C8,
-            ee::s08::f_002a41c8__generated,
-            0x002a_41c8
-        ),
-        (
-            oc791_f_2a4238,
-            OC791_PREV_2A4238,
-            ee::s08::OVERRIDE_002A4238,
-            ee::s08::f_002a4238__generated,
-            0x002a_4238
-        ),
-        (
-            oc791_f_3de670,
-            OC791_PREV_3DE670,
-            ee::s14::OVERRIDE_003DE670,
-            ee::s14::f_003de670__generated,
-            0x003d_e670
-        ),
-    );
-
-    /// Random bytes at `a` (words), so loads see varied data.
-    pub(crate) fn oc814_fill(c: &mut Cpu, r: &mut crate::difftest::Rng, a: u32, words: u32) {
-        for i in 0..words {
-            let v = r.next_u32();
-            c.bus.write32(a + 4 * i, v);
-        }
-    }
-
-    /// A pointer in the low half of the data area (offsets up to 0x6300 stay
-    /// clear of the fakes' call log at DATA+0x100000).
-    pub(crate) fn oc814_base(c: &mut Cpu, r: &mut crate::difftest::Rng) -> u32 {
-        let a = DATA + (r.next_u32() & 0x7_fff0);
-        oc814_fill(c, r, a, 8);
-        a
-    }
 
     pub(crate) fn oc817_leaf_setup(c: &mut Cpu, seed: u32) {
         let mut r = machine(c, seed, 0x817, 0);

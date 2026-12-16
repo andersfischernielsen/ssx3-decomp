@@ -1,7 +1,1160 @@
-//! `worldtriggermanager_3` (sound system, bank manager/monitor, audio and stream states).
-//! Placeholder: the writer replaces this file.
+//! `worldtriggermanager_3` (sound system, bank manager/monitor, audio and stream states), native
+//! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-worldtriggermanager-3`):
+//! `cWorldSound_ProcessEmitter` (the per-frame emitter record walk: spheres, ellipsoids, cones and
+//! ambient zones), `cWorldSound_RefreshNearbyEmitters` (the listener's nearby-emitter list rebuild
+//! around the sound octree) and `WorldTriggerManager_Update` (the per-frame trigger instance walk).
+//!
+//! The world sound/trigger objects stay in guest RAM at their addresses and layout because other
+//! areas are still register-level; fields are accessed through named offsets. Calls to every other
+//! function stay `gcall`s by address, so the call logs match the old bodies' (same-unit calls
+//! included).
+//!
+//! Floats: all shape math goes through `FpuF32` in the exact operation order of the twin (the
+//! listener delta and the zone/refresh lengths use the same VU0 macro sequence and stack-vector
+//! scratch layout as the old body); the raw bits of curve fields and `f12`/`f13` arguments are
+//! passed on where the old body leaves them. The position buffer (`sp+0x20`) that the typed emitter
+//! fills and lends to `WorldTriggerManager_AddTrigger` is a scratch frame below `sp`, as is the
+//! query context of `RefreshNearbyEmitters`; the record-pointer arrays and point lists are Rust
+//! values.
+//!
+//! Not reproduced on purpose: cycle charges, stack frames and register saves (apart from the
+//! scratch vectors and the lent position/query buffers), event delivery in the loops (native code
+//! charges no cycles), the stale argument registers left for callees that ignore them, FPU/VU
+//! scratch residue and the `v0` leftovers of void functions. Kernel services: none.
 
+use crate::abi::arg;
+use crate::call::{gcall, Unwound};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::vu0::{Src, W, Y, Z};
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const SSX_AUDIO_SYSTEM_GET_APP: u32 = 0x0028_b180;
+const STRCMP: u32 = 0x0041_65a8;
+const SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE: u32 = 0x0029_b960;
+const WORLD_TRIGGER_INSTANCE_STOP: u32 = 0x002b_5758;
+const WORLD_TRIGGER_INSTANCE_UPDATE: u32 = 0x002b_4c38;
+const SSX_AUDIO_SYSTEM_GET_GAME_MODULE: u32 = 0x0028_b1c8;
+const WORLD_SOUND_QUERY_TREE_NODE: u32 = 0x002b_83f8;
+const WORLD_SOUND_COMPUTE_FALLOFF: u32 = 0x002b_82b8;
+const MATH_ASIN: u32 = 0x0031_c128;
+const WORLD_TRIGGER_MANAGER_ADD_TRIGGER: u32 = 0x002b_5c68;
+
+// --- Guest layouts. ----------------------------------------------------------------------------
+
+/// `SSXAudioSystem`: the "audio paused" word in the app returned by `GetApp`.
+const APP_PAUSED: u32 = 0x5fb0;
+const EMPTY_TRIGGER_NAME: u32 = 0x004a_35a8;
+
+/// `WorldTriggerInstance`: active flag (`+0`), "touched this frame" (`+0x34`), sound name
+/// (`+0x40`); 40 instances of 0x70 bytes through the pointer at `self+0`.
+const TRIGGER_SIZE: u32 = 0x70;
+const TRIGGER_COUNT: u32 = 40;
+const TRIGGER_TOUCHED: u32 = 0x34;
+const TRIGGER_NAME: u32 = 0x40;
+
+/// `cWorldSound`'s nearby-emitter list for one listener: count (`+0`), the position it was built
+/// for (`+0x110`) and its refresh flag (`+0x11c`, 0 = always).
+const NEAR_COUNT: u32 = 0x0;
+const NEAR_POS: u32 = 0x110;
+const NEAR_REFRESH: u32 = 0x11c;
+/// The sound module's emitter octree: eight 0x14-byte root cells, each with its subtree at
+/// `+0x10`, reached through `module + 0x20`.
+const SOUND_TREE: u32 = 0x20;
+const CELL_SIZE: u32 = 0x14;
+const CELL_SUBTREE: u32 = 0x10;
+
+/// An emitter source (`a3`): the placed object (`+0xc`) and the data block (`+0x10`); the
+/// object's world position is at `+0x40`.
+const EMITTER_OBJECT: u32 = 0xc;
+const EMITTER_DATA: u32 = 0x10;
+const OBJECT_POS: u32 = 0x40;
+
+/// Emitter data block: header (words to skip, record count), then records whose sizes depend on
+/// the kind (0 sphere 0x1c, 1 ellipsoid 0x30, 2 cone 0x30, 3 zone 0x18).
+const EMITTER_SKIP_WORDS: u32 = 0x0;
+const EMITTER_COUNT: u32 = 0x4;
+const EMITTER_RECORDS: u32 = 0x8;
+const EMITTER_KIND: u32 = 0x0;
+const EMITTER_ID: u32 = 0x4;
+const EMITTER_OFFSET: u32 = 0x8;
+const EMITTER_RADIUS: u32 = 0x14;
+const EMITTER_SPHERE_CURVE: u32 = 0x18;
+const EMITTER_ELL_RADIUS_N: u32 = 0x18;
+const EMITTER_ELL_RADIUS_M: u32 = 0x1c;
+const EMITTER_ELL_AXIS: u32 = 0x20;
+const EMITTER_ELL_CURVE: u32 = 0x2c;
+const EMITTER_CONE_DIR: u32 = 0x18;
+const EMITTER_CONE_DIST_CURVE: u32 = 0x24;
+const EMITTER_CONE_COS_LIMIT: u32 = 0x28;
+const EMITTER_CONE_ANGLE_CURVE: u32 = 0x2c;
+const EMITTER_SIZE_SPHERE: u32 = 0x1c;
+const EMITTER_SIZE_ELLIPSOID: u32 = 0x30;
+const EMITTER_SIZE_CONE: u32 = 0x30;
+const EMITTER_SIZE_ZONE: u32 = 0x18;
+
+/// `.lit4` constants: pi/2 and the zone's full-volume distance (both `gp - constant`), and the
+/// world trigger manager pointer (`gp + 0x21e4`).
+const GP_HALF_PI: u32 = 0x453c;
+const GP_ZONE_NEAR: u32 = 0x4538;
+const GP_TRIGGER_MANAGER: u32 = 0x21e4;
+
+const ONE_F32: u32 = 0x3f80_0000;
+const TEN_F32: u32 = 0x4120_0000;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.bus.read32(a)
+}
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+#[inline]
+fn rf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(c.bus.read32(a))
+}
+
+#[inline]
+fn vec3(c: &mut Cpu, a: u32) -> [FpuF32; 3] {
+    [rf(c, a), rf(c, a.wrapping_add(4)), rf(c, a.wrapping_add(8))]
+}
+
+#[inline]
+fn put_vec3(c: &mut Cpu, a: u32, v: [FpuF32; 3]) {
+    wr32(c, a, v[0].0);
+    wr32(c, a.wrapping_add(4), v[1].0);
+    wr32(c, a.wrapping_add(8), v[2].0);
+}
+
+/// Run `f` with a scratch buffer of `size` bytes below `sp`; restore `sp` only when `f` succeeded.
+fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(size) & !0xf;
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+/// The VU0 xyz length of `vf3` (`vlen_vf3` + `cfc2`), as the old bodies compute it.
+fn vlen_vf3(c: &mut Cpu, gpr: usize) {
+    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+    c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
+    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+    c.vu0().sqrt(4, 0);
+    c.vu0().waitq();
+    c.cfc2(gpr, 22);
+}
+
+/// `listener - pos` through VU0: the position (w = 0) goes to `tmp`, the delta is stored at
+/// `delta` and copied with `lq`/`sq` to `out` (16-byte aligned scratch vectors).
+fn listener_delta(
+    c: &mut Cpu,
+    listener: u32,
+    pos: [FpuF32; 3],
+    tmp: u32,
+    delta: u32,
+    out: u32,
+) -> [FpuF32; 3] {
+    wr32(c, tmp.wrapping_add(0xc), 0);
+    put_vec3(c, tmp, pos);
+    c.lqc2(3, listener);
+    c.lqc2(4, tmp);
+    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
+    c.sqc2(5, delta);
+    c.lq(V0, delta);
+    c.sq(V0, out);
+    vec3(c, out)
+}
+
+// --- cWorldSound_ProcessEmitter (0x002b7908). ---------------------------------------------------
+
+fn emitter_pos(c: &mut Cpu, base: [FpuF32; 3], rec: u32) -> [FpuF32; 3] {
+    let off = vec3(c, rec.wrapping_add(EMITTER_OFFSET));
+    [base[0] + off[0], base[1] + off[1], base[2] + off[2]]
+}
+
+fn add_trigger(
+    c: &mut Cpu,
+    source: u32,
+    index: u32,
+    a2: u32,
+    id: u32,
+    flag: u32,
+    pos_ptr: u32,
+) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let manager = rd32(c, gp.wrapping_add(GP_TRIGGER_MANAGER));
+    let object = rd32(c, source.wrapping_add(EMITTER_OBJECT));
+    gcall(
+        c,
+        WORLD_TRIGGER_MANAGER_ADD_TRIGGER,
+        [manager, object, index, a2, id, flag, pos_ptr],
+    )?;
+    Ok(())
+}
+
+fn process_sphere(
+    c: &mut Cpu,
+    self_: u32,
+    listener: u32,
+    source: u32,
+    index: u32,
+    a2: u32,
+    rec: u32,
+    base: [FpuF32; 3],
+    scratch: u32,
+) -> R<()> {
+    let pos = emitter_pos(c, base, rec);
+    let pos_ptr = scratch + 0x20;
+    put_vec3(c, pos_ptr, pos);
+    let d = listener_delta(
+        c,
+        listener,
+        pos,
+        scratch + 0x60,
+        scratch + 0x70,
+        scratch + 0x40,
+    );
+    let dist = (((d[0] * d[0]) + (d[1] * d[1])) + (d[2] * d[2])).sqrt();
+    let radius = rf(c, rec.wrapping_add(EMITTER_RADIUS));
+    let adist = dist.abs();
+    if !adist.lt(radius) {
+        return Ok(());
+    }
+    c.f[13] = adist.div(radius).0;
+    c.f[12] = rd32(c, rec.wrapping_add(EMITTER_SPHERE_CURVE));
+    gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
+    c.f[12] = c.f[0];
+    let id = rd32(c, rec.wrapping_add(EMITTER_ID));
+    add_trigger(c, source, index, a2, id, 1, pos_ptr)
+}
+
+fn process_ellipsoid(
+    c: &mut Cpu,
+    self_: u32,
+    listener: u32,
+    source: u32,
+    index: u32,
+    a2: u32,
+    rec: u32,
+    base: [FpuF32; 3],
+    scratch: u32,
+) -> R<()> {
+    let pos = emitter_pos(c, base, rec);
+    let pos_ptr = scratch + 0x20;
+    put_vec3(c, pos_ptr, pos);
+    let d = listener_delta(
+        c,
+        listener,
+        pos,
+        scratch + 0x50,
+        scratch + 0x60,
+        scratch + 0x40,
+    );
+    let one = FpuF32(ONE_F32);
+    let zero = FpuF32::ZERO;
+    let a = vec3(c, rec.wrapping_add(EMITTER_ELL_AXIS));
+    let up = [zero, zero, one];
+    let b = [
+        (up[1] * a[2]) - (up[2] * a[1]),
+        (up[2] * a[0]) - (up[0] * a[2]),
+        (up[0] * a[1]) - (up[1] * a[0]),
+    ];
+    let len = (((b[0] * b[0]) + (b[1] * b[1])) + (b[2] * b[2])).sqrt();
+    let inv = one.div(len);
+    let n = [b[0] * inv, b[1] * inv, b[2] * inv];
+    let m = [
+        (a[1] * n[2]) - (a[2] * n[1]),
+        (a[2] * n[0]) - (a[0] * n[2]),
+        (a[0] * n[1]) - (a[1] * n[0]),
+    ];
+    let da = ((a[0] * d[0]) + (a[1] * d[1])) + (a[2] * d[2]);
+    let dn = ((n[0] * d[0]) + (n[1] * d[1])) + (n[2] * d[2]);
+    let dm = ((m[0] * d[0]) + (m[1] * d[1])) + (m[2] * d[2]);
+    let ra = rf(c, rec.wrapping_add(EMITTER_RADIUS));
+    let rn = rf(c, rec.wrapping_add(EMITTER_ELL_RADIUS_N));
+    let rm = rf(c, rec.wrapping_add(EMITTER_ELL_RADIUS_M));
+    let term_a = if ra.eq_s(zero) {
+        zero
+    } else {
+        (da * da).div(ra * ra)
+    };
+    let term_n = if rn.eq_s(zero) {
+        zero
+    } else {
+        (dn * dn).div(rn * rn)
+    };
+    let term_m = if rm.eq_s(zero) {
+        zero
+    } else {
+        (dm * dm).div(rm * rm)
+    };
+    let an = term_a + term_n;
+    let total = an + term_m;
+    if !total.lt(one) {
+        return Ok(());
+    }
+    c.f[12] = rd32(c, rec.wrapping_add(EMITTER_ELL_CURVE));
+    c.f[13] = total.0;
+    gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
+    c.f[12] = c.f[0];
+    let id = rd32(c, rec.wrapping_add(EMITTER_ID));
+    add_trigger(c, source, index, a2, id, 1, pos_ptr)
+}
+
+fn process_cone(
+    c: &mut Cpu,
+    self_: u32,
+    listener: u32,
+    source: u32,
+    index: u32,
+    a2: u32,
+    rec: u32,
+    base: [FpuF32; 3],
+    scratch: u32,
+    half_pi: FpuF32,
+) -> R<()> {
+    let pos = emitter_pos(c, base, rec);
+    let pos_ptr = scratch + 0x20;
+    put_vec3(c, pos_ptr, pos);
+    let l = vec3(c, listener);
+    let d = [l[0] - pos[0], l[1] - pos[1], l[2] - pos[2]];
+    let dist = (((d[0] * d[0]) + (d[1] * d[1])) + (d[2] * d[2])).sqrt();
+    let radius = rf(c, rec.wrapping_add(EMITTER_RADIUS));
+    let adist = dist.abs();
+    if !adist.lt(radius) {
+        return Ok(());
+    }
+    let one = FpuF32(ONE_F32);
+    let inv = one.div(adist);
+    let to = [d[0] * inv, d[1] * inv, d[2] * inv];
+    let dir = vec3(c, rec.wrapping_add(EMITTER_CONE_DIR));
+    let xy = (to[0] * dir[0]) + (to[1] * dir[1]);
+    let cos = xy + (to[2] * dir[2]);
+    let limit = rf(c, rec.wrapping_add(EMITTER_CONE_COS_LIMIT));
+    if !limit.lt(cos) {
+        return Ok(());
+    }
+    // Distance falloff.
+    let radius = rf(c, rec.wrapping_add(EMITTER_RADIUS));
+    c.f[13] = adist.div(radius).0;
+    c.f[12] = rd32(c, rec.wrapping_add(EMITTER_CONE_DIST_CURVE));
+    gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
+    let dist_falloff = FpuF32(c.f[0]);
+    // Angle falloff: (pi/2 - acos(cos)) / (pi/2 - acos(cos_limit)).
+    c.f[12] = rd32(c, rec.wrapping_add(EMITTER_CONE_COS_LIMIT));
+    gcall(c, MATH_ASIN, [])?;
+    let limit_angle = half_pi - FpuF32(c.f[0]);
+    c.f[12] = cos.0;
+    gcall(c, MATH_ASIN, [])?;
+    let angle = half_pi - FpuF32(c.f[0]);
+    c.f[12] = rd32(c, rec.wrapping_add(EMITTER_CONE_ANGLE_CURVE));
+    c.f[13] = angle.div(limit_angle).0;
+    gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
+    c.f[12] = (dist_falloff * FpuF32(c.f[0])).0;
+    let id = rd32(c, rec.wrapping_add(EMITTER_ID));
+    add_trigger(c, source, index, a2, id, 1, pos_ptr)
+}
+
+fn process_zone(
+    c: &mut Cpu,
+    _self_: u32,
+    listener: u32,
+    source: u32,
+    index: u32,
+    a2: u32,
+    rec: u32,
+    base: [FpuF32; 3],
+    scratch: u32,
+) -> R<()> {
+    let pos = emitter_pos(c, base, rec);
+    let pos_ptr = scratch + 0x20;
+    put_vec3(c, pos_ptr, pos);
+    listener_delta(
+        c,
+        listener,
+        pos,
+        scratch + 0x50,
+        scratch + 0x60,
+        scratch + 0x40,
+    );
+    c.lqc2(3, scratch + 0x40);
+    vlen_vf3(c, V1);
+    c.mtc1(V1, 0);
+    let dist = FpuF32(c.f[0]);
+    let radius = rf(c, rec.wrapping_add(EMITTER_RADIUS));
+    let adist = dist.abs();
+    if !adist.lt(radius) {
+        return Ok(());
+    }
+    let gp = c.g[GP][0] as u32;
+    let near = rf(c, gp.wrapping_sub(GP_ZONE_NEAR));
+    let one = FpuF32(ONE_F32);
+    let full = adist.le(near);
+    let id = rd32(c, rec.wrapping_add(EMITTER_ID));
+    let volume = if full {
+        one
+    } else {
+        let ten = FpuF32(TEN_F32);
+        (one - adist) * ten
+    };
+    c.f[12] = volume.0;
+    add_trigger(c, source, index, a2, id, 0, pos_ptr)
+}
+
+/// `void cWorldSound_ProcessEmitter(cWorldSound* self, Vec4* listener, int a2, Emitter* source)`
+/// (0x002b7908): gather the emitter data block's record pointers, then test the listener against
+/// each sphere/ellipsoid/cone/zone record and, when inside, compute its volume through
+/// `WorldSound_ComputeFalloff` and register it with `WorldTriggerManager_AddTrigger`.
+pub fn c_world_sound_process_emitter(
+    c: &mut Cpu,
+    self_: u32,
+    listener: u32,
+    index: u32,
+    source: u32,
+) -> R<()> {
+    with_stack(c, 0x80, |c, scratch| -> R<()> {
+        let object = rd32(c, source.wrapping_add(EMITTER_OBJECT));
+        let data = rd32(c, source.wrapping_add(EMITTER_DATA));
+        let base = vec3(c, object.wrapping_add(OBJECT_POS));
+        let skip = rd32(c, data.wrapping_add(EMITTER_SKIP_WORDS));
+        let count = rd32(c, data.wrapping_add(EMITTER_COUNT)) as i32;
+        let mut rec_ptr = data
+            .wrapping_add(EMITTER_RECORDS)
+            .wrapping_add(skip.wrapping_mul(4));
+        let mut records: Vec<u32> = Vec::new();
+        if count > 0 {
+            records.push(rec_ptr);
+            let mut remaining = count;
+            loop {
+                let kind = rd32(c, rec_ptr.wrapping_add(EMITTER_KIND)) as i32;
+                let size = match kind {
+                    0 => EMITTER_SIZE_SPHERE,
+                    1 => EMITTER_SIZE_ELLIPSOID,
+                    2 => EMITTER_SIZE_CONE,
+                    3 => EMITTER_SIZE_ZONE,
+                    _ => 0,
+                };
+                rec_ptr = rec_ptr.wrapping_add(size);
+                remaining -= 1;
+                if remaining == 0 {
+                    break;
+                }
+                records.push(rec_ptr);
+            }
+        }
+        if count <= 0 {
+            return Ok(());
+        }
+        let half_pi = rf(c, (c.g[GP][0] as u32).wrapping_sub(GP_HALF_PI));
+        let mut i: u32 = 0;
+        while (i as i64) < (count as i64) {
+            let rec = records[i as usize];
+            let kind = rd32(c, rec.wrapping_add(EMITTER_KIND)) as i32;
+            match kind {
+                0 => {
+                    process_sphere(c, self_, listener, source, i, index, rec, base, scratch)?;
+                }
+                1 => {
+                    process_ellipsoid(c, self_, listener, source, i, index, rec, base, scratch)?;
+                }
+                2 => {
+                    process_cone(
+                        c, self_, listener, source, i, index, rec, base, scratch, half_pi,
+                    )?;
+                }
+                3 => {
+                    process_zone(c, self_, listener, source, i, index, rec, base, scratch)?;
+                }
+                _ => {}
+            }
+            i = i.wrapping_add(1);
+        }
+        Ok(())
+    })
+}
+
+// --- cWorldSound_RefreshNearbyEmitters (0x002b75d0). -------------------------------------------
+
+/// `void cWorldSound_RefreshNearbyEmitters(NearList* list, const Vec4* pos)` (0x002b75d0):
+/// rebuild the listener's nearby-emitter list when the flag is 0 or the listener moved more than
+/// 10 units since the last build: clear it, query each root cell of the sound emitter tree with a
+/// subtree, then remember `pos`.
+pub fn world_sound_refresh_nearby_emitters(c: &mut Cpu, list: u32, pos: u32) -> R<()> {
+    with_stack(c, 0x40, |c, base| -> R<()> {
+        let flag = rf(c, list.wrapping_add(NEAR_REFRESH));
+        if !flag.eq_s(FpuF32::ZERO) {
+            c.lqc2(3, pos);
+            c.lqc2(4, list.wrapping_add(NEAR_POS));
+            c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
+            c.sqc2(5, base + 0x10);
+            c.lq(V0, base + 0x10);
+            c.sq(V0, base);
+            c.lqc2(3, base);
+            vlen_vf3(c, V1);
+            c.mtc1(V1, 0);
+            let ten = FpuF32(TEN_F32);
+            if !ten.lt(FpuF32(c.f[0])) {
+                return Ok(());
+            }
+        }
+        wr32(c, list.wrapping_add(NEAR_COUNT), 0);
+        let module = gcall(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [])?;
+        let tree = rd32(c, module.wrapping_add(SOUND_TREE));
+        let ctx = base + 0x20;
+        wr32(c, ctx, list);
+        wr32(c, ctx + 4, pos);
+        let ctx_pos = ctx + 4;
+        let root_sub = rd32(c, tree.wrapping_add(CELL_SUBTREE));
+        for k in 0..8u32 {
+            let cell = tree.wrapping_add(CELL_SIZE.wrapping_mul(k));
+            let sub = if k == 0 {
+                root_sub
+            } else {
+                rd32(c, cell.wrapping_add(CELL_SUBTREE))
+            };
+            if sub == 0 {
+                continue;
+            }
+            let node = if k == 0 {
+                sub
+            } else {
+                rd32(c, cell.wrapping_add(CELL_SUBTREE))
+            };
+            gcall(
+                c,
+                WORLD_SOUND_QUERY_TREE_NODE,
+                [base + 0x28 + k, ctx, ctx, ctx_pos, node, cell],
+            )?;
+        }
+        c.lq(V0, pos);
+        c.sq(V0, list.wrapping_add(NEAR_POS));
+        Ok(())
+    })
+}
+
+// --- WorldTriggerManager_Update (0x002b5d78). ---------------------------------------------------
+
+/// `void WorldTriggerManager_Update(WorldTriggerManager* self)` (0x002b5d78): unless the audio app
+/// is paused, for each of the 40 trigger instances: keep an active touched instance playing
+/// (`WorldTriggerInstance_Update`), else (for an untouched active instance, telling the audio
+/// system about an "empty" trigger when the name differs) deactivate and stop it; then clear the
+/// touched flag.
+pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
+    let app = gcall(c, SSX_AUDIO_SYSTEM_GET_APP, [])?;
+    let paused = rd32(c, app.wrapping_add(APP_PAUSED)) != 0;
+    if paused {
+        return Ok(());
+    }
+    for i in 0..TRIGGER_COUNT {
+        let off = TRIGGER_SIZE.wrapping_mul(i);
+        let list = rd32(c, self_);
+        let inst = list.wrapping_add(off);
+        if rd32(c, inst) != 1 {
+            continue;
+        }
+        if rd32(c, inst.wrapping_add(TRIGGER_TOUCHED)) != 0 {
+            gcall(c, WORLD_TRIGGER_INSTANCE_UPDATE, [inst])?;
+        } else {
+            let name = inst.wrapping_add(TRIGGER_NAME);
+            let cmp = gcall(c, STRCMP, [name, EMPTY_TRIGGER_NAME])?;
+            if cmp != 0 {
+                let app = gcall(c, SSX_AUDIO_SYSTEM_GET_APP, [])?;
+                let list = rd32(c, self_);
+                let name = list.wrapping_add(off).wrapping_add(TRIGGER_NAME);
+                gcall(c, SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE, [app, name])?;
+            }
+            let list = rd32(c, self_);
+            wr32(c, list.wrapping_add(off), 0);
+            let list = rd32(c, self_);
+            gcall(c, WORLD_TRIGGER_INSTANCE_STOP, [list.wrapping_add(off)])?;
+        }
+        let list = rd32(c, self_);
+        wr32(c, list.wrapping_add(off).wrapping_add(TRIGGER_TOUCHED), 0);
+    }
+    Ok(())
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn a_c_world_sound_process_emitter(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_sound_process_emitter(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_world_sound_refresh_nearby_emitters(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_sound_refresh_nearby_emitters(c, arg(c, 0), arg(c, 1));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_world_trigger_manager_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_trigger_manager_update(c, arg(c, 0));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
 
 /// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x002b_7908,
+        a_c_world_sound_process_emitter,
+        "cWorldSound_ProcessEmitter",
+    ),
+    (
+        0x002b_75d0,
+        a_world_sound_refresh_nearby_emitters,
+        "cWorldSound_RefreshNearbyEmitters",
+    ),
+    (
+        0x002b_5d78,
+        a_world_trigger_manager_update,
+        "WorldTriggerManager_Update",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{Rng, DATA, GAME_GP};
+
+    const GATE: u32 = DATA + 0x2600;
+    const MAGIC: u32 = 0x5e20_0051;
+
+    const CFG: u32 = DATA + 0x10000;
+    const CFG_APP: u32 = 0x0;
+    const CFG_MODULE: u32 = 0x4;
+    const CFG_FALLOFF_COUNT: u32 = 0x8;
+    const CFG_ACOS_COUNT: u32 = 0xc;
+    const CFG_FALLOFF_OUT: u32 = 0x10;
+    const CFG_ACOS_OUT: u32 = 0x20;
+    const CFG_FALLOFF_CLOBBER12: u32 = 0x30;
+    const CFG_FALLOFF_CLOBBER13: u32 = 0x34;
+    const CFG_ACOS_CLOBBER12: u32 = 0x38;
+    const CFG_ACOS_CLOBBER13: u32 = 0x3c;
+
+    const JOURNAL_ADD: u32 = DATA + 0x30000;
+    const JOURNAL_QT: u32 = DATA + 0x30800;
+
+    // ProcessEmitter fixture.
+    const SOURCE: u32 = DATA + 0x11000;
+    const OBJECT: u32 = DATA + 0x11100;
+    const BLOCK: u32 = DATA + 0x11200;
+    const LISTENER: u32 = DATA + 0x11400;
+    const MANAGER: u32 = DATA + 0x11500;
+
+    // RefreshNearbyEmitters fixture.
+    const LIST: u32 = DATA + 0x12000;
+    const POS: u32 = DATA + 0x12200;
+    const MODULE: u32 = DATA + 0x12400;
+    const TREE: u32 = DATA + 0x12600;
+
+    // WorldTriggerManager_Update fixture.
+    const THIS: u32 = DATA + 0x14000;
+    const TRIGGERS: u32 = DATA + 0x15000;
+    const APP: u32 = DATA + 0x17000;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_get_app s07 OVERRIDE_0028B180 f_0028b180__generated |c| {
+            let app = c.bus.read32(CFG + CFG_APP);
+            answer(c, app)
+        };
+        fake_strcmp s15 OVERRIDE_004165A8 f_004165a8__generated |c| {
+            let name = c.g[A0][0] as u32;
+            let v = if c.bus.read8(name) == 0 { 0 } else { 1 };
+            answer(c, v)
+        };
+        fake_empty_update s08 OVERRIDE_0029B960 f_0029b960__generated |c| answer(c, 0);
+        fake_stop s08 OVERRIDE_002B5758 f_002b5758__generated |c| answer(c, 0);
+        fake_update s08 OVERRIDE_002B4C38 f_002b4c38__generated |c| answer(c, 0);
+        fake_get_game_module s07 OVERRIDE_0028B1C8 f_0028b1c8__generated |c| {
+            let module = c.bus.read32(CFG + CFG_MODULE);
+            answer(c, module)
+        };
+        fake_query_tree_node s08 OVERRIDE_002B83F8 f_002b83f8__generated |c| {
+            let n = c.bus.read32(JOURNAL_QT);
+            c.bus.write32(JOURNAL_QT, n.wrapping_add(1));
+            if n < 64 {
+                let at = JOURNAL_QT + 0x10 + 8 * n;
+                c.bus.write32(at, c.g[T0][0] as u32);
+                c.bus.write32(at + 4, c.g[T1][0] as u32);
+            }
+            answer(c, 0)
+        };
+        fake_falloff s08 OVERRIDE_002B82B8 f_002b82b8__generated |c| {
+            let n = c.bus.read32(CFG + CFG_FALLOFF_COUNT);
+            c.bus.write32(CFG + CFG_FALLOFF_COUNT, n.wrapping_add(1));
+            let idx = n % 4;
+            c.f[0] = c.bus.read32(CFG + CFG_FALLOFF_OUT + 4 * idx);
+            c.f[12] = c.bus.read32(CFG + CFG_FALLOFF_CLOBBER12);
+            c.f[13] = c.bus.read32(CFG + CFG_FALLOFF_CLOBBER13);
+            answer(c, 0)
+        };
+        fake_asin s10 OVERRIDE_0031C128 f_0031c128__generated |c| {
+            let n = c.bus.read32(CFG + CFG_ACOS_COUNT);
+            c.bus.write32(CFG + CFG_ACOS_COUNT, n.wrapping_add(1));
+            let idx = n % 4;
+            c.f[0] = c.bus.read32(CFG + CFG_ACOS_OUT + 4 * idx);
+            c.f[12] = c.bus.read32(CFG + CFG_ACOS_CLOBBER12);
+            c.f[13] = c.bus.read32(CFG + CFG_ACOS_CLOBBER13);
+            answer(c, 0)
+        };
+        fake_add_trigger s08 OVERRIDE_002B5C68 f_002b5c68__generated |c| {
+            let n = c.bus.read32(JOURNAL_ADD);
+            c.bus.write32(JOURNAL_ADD, n.wrapping_add(1));
+            if n < 32 {
+                let at = JOURNAL_ADD + 0x10 + 0x20 * n;
+                let pos = c.g[T2][0] as u32;
+                c.bus.write32(at, c.g[T0][0] as u32);
+                c.bus.write32(at + 4, c.g[T1][0] as u32);
+                let p0 = c.bus.read32(pos);
+                let p1 = c.bus.read32(pos.wrapping_add(4));
+                let p2 = c.bus.read32(pos.wrapping_add(8));
+                c.bus.write32(at + 8, p0);
+                c.bus.write32(at + 12, p1);
+                c.bus.write32(at + 16, p2);
+            }
+            answer(c, 0)
+        };
+    }
+
+    fn seed_machine(c: &mut Cpu, seed: u32, salt: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ salt as u64, 0);
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        arm(c);
+        r
+    }
+
+    fn clear_cfg(c: &mut Cpu) {
+        put32(c, CFG + CFG_APP, 0);
+        put32(c, CFG + CFG_MODULE, 0);
+        put32(c, CFG + CFG_FALLOFF_COUNT, 0);
+        put32(c, CFG + CFG_ACOS_COUNT, 0);
+        for (i, v) in [0.25f32, 0.5, 0.75, 1.0].iter().enumerate() {
+            put32(c, CFG + CFG_FALLOFF_OUT + 4 * i as u32, v.to_bits());
+        }
+        for (i, v) in [0.3f32, 0.7, 0.45, 0.9].iter().enumerate() {
+            put32(c, CFG + CFG_ACOS_OUT + 4 * i as u32, v.to_bits());
+        }
+        put32(c, CFG + CFG_FALLOFF_CLOBBER12, 0x3e4c_cccd);
+        put32(c, CFG + CFG_FALLOFF_CLOBBER13, 0x3f4c_cccd);
+        put32(c, CFG + CFG_ACOS_CLOBBER12, 0x3dcc_cccd);
+        put32(c, CFG + CFG_ACOS_CLOBBER13, 0x3f19_999a);
+        put32(c, JOURNAL_ADD, 0);
+        put32(c, JOURNAL_QT, 0);
+    }
+
+    // --- WorldTriggerManager_Update. ------------------------------------------------------------
+
+    // Branches: audio paused (skip the whole walk); for each of the 40 instances active flag
+    // 0/1/2; active touched (Update); active untouched with strcmp equal (skip EmptyTriggerUpdate,
+    // still clear active and Stop) and unequal (second GetApp + EmptyTriggerUpdate, clear active,
+    // Stop); touched flag cleared after both paths; instance pointer list re-read after each call.
+    #[test]
+    fn world_trigger_manager_update_boundary() {
+        fakes::boundary(
+            ssx3_ee::s08::f_002b5d78__generated,
+            a_world_trigger_manager_update,
+            120,
+            &|c, seed| {
+                let mut r = seed_machine(c, seed, 0x5d78);
+                clear_cfg(c);
+                put32(c, CFG + CFG_APP, APP);
+                put32(c, APP + APP_PAUSED, if seed % 10 == 0 { 1 } else { 0 });
+                put32(c, THIS, TRIGGERS);
+                for i in 0..TRIGGER_COUNT {
+                    let t = TRIGGERS + TRIGGER_SIZE * i;
+                    let active = if r.next_u32() % 3 == 0 {
+                        r.next_u32() % 3
+                    } else {
+                        1
+                    };
+                    put32(c, t, active);
+                    put32(
+                        c,
+                        t + TRIGGER_TOUCHED,
+                        if r.next_u32() % 2 == 0 {
+                            0
+                        } else {
+                            r.next_u32() | 1
+                        },
+                    );
+                    let name = if r.next_u32() % 3 == 0 {
+                        0
+                    } else {
+                        0x7878_7878
+                    };
+                    put32(c, t + TRIGGER_NAME, name);
+                }
+                c.g[A0][0] = sx(THIS);
+            },
+        );
+    }
+
+    // --- cWorldSound_RefreshNearbyEmitters. -----------------------------------------------------
+
+    // Branches: refresh flag 0 (always rebuild) and nonzero; distance <= 10 (early return, list
+    // untouched) and > 10 (rebuild), including a 10.0 threshold case and moves along each axis;
+    // cell 0 subtree null/non-null; each cell 1..7 subtree null/non-null and all-null trees;
+    // list count cleared before GetGameModule, query context and visited byte pointer passed on;
+    // final position copied into list+0x110.
+    #[test]
+    fn world_sound_refresh_nearby_emitters_boundary() {
+        fakes::boundary(
+            ssx3_ee::s08::f_002b75d0__generated,
+            a_world_sound_refresh_nearby_emitters,
+            120,
+            &|c, seed| {
+                let mut r = seed_machine(c, seed, 0x75d0);
+                clear_cfg(c);
+                put32(c, CFG + CFG_MODULE, MODULE);
+                put32(c, MODULE + SOUND_TREE, TREE);
+                let pos = [r.f32(50.0), r.f32(50.0), r.f32(50.0), r.next_u32()];
+                let delta = match (seed / 3) % 7 {
+                    0 => [0.0f32, 0.0, 0.0],
+                    1 => [3.0, 4.0, 0.0],
+                    2 => [6.0, 8.0, 0.0],
+                    3 => [10.5, 0.0, 0.0],
+                    4 => [0.0, 12.0, 0.0],
+                    5 => [0.0, 0.0, 11.0],
+                    _ => [7.0, 7.0, 7.0],
+                };
+                let built = [
+                    (f32::from_bits(pos[0]) - delta[0]).to_bits(),
+                    (f32::from_bits(pos[1]) - delta[1]).to_bits(),
+                    (f32::from_bits(pos[2]) - delta[2]).to_bits(),
+                    r.next_u32(),
+                ];
+                for i in 0..4usize {
+                    put32(c, POS + 4 * i as u32, pos[i]);
+                    put32(c, LIST + NEAR_POS + 4 * i as u32, built[i]);
+                }
+                let always = seed % 3 == 0;
+                put32(
+                    c,
+                    LIST + NEAR_REFRESH,
+                    if always { 0 } else { r.next_u32() | 1 },
+                );
+                put32(c, LIST + NEAR_COUNT, r.next_u32() % 8);
+                let all_absent = seed % 11 == 0;
+                for k in 0..8u32 {
+                    let cell = TREE + CELL_SIZE * k;
+                    put32(c, cell, 0);
+                    put32(c, cell + 4, 0);
+                    put32(c, cell + 8, 0);
+                    put32(c, cell + 0xc, 0);
+                    let present = !all_absent
+                        && if seed % 3 == 0 {
+                            true
+                        } else {
+                            let bit = (k + seed) % 7;
+                            ((seed >> bit) ^ k) & 1 != 0
+                        };
+                    put32(
+                        c,
+                        cell + CELL_SUBTREE,
+                        if present {
+                            DATA + 0x13000 + 0x40 * k
+                        } else {
+                            0
+                        },
+                    );
+                }
+                c.g[A0][0] = sx(LIST);
+                c.g[A1][0] = sx(POS);
+            },
+        );
+    }
+
+    // --- cWorldSound_ProcessEmitter. ------------------------------------------------------------
+
+    fn emit_record(c: &mut Cpu, at: u32, kind: i32, id: u32, pos: [f32; 3]) -> u32 {
+        let size = match kind {
+            0 => EMITTER_SIZE_SPHERE,
+            1 => EMITTER_SIZE_ELLIPSOID,
+            2 => EMITTER_SIZE_CONE,
+            3 => EMITTER_SIZE_ZONE,
+            _ => 0,
+        };
+        for i in 0..(size / 4) {
+            put32(c, at + 4 * i, 0);
+        }
+        put32(c, at, kind as u32);
+        put32(c, at + EMITTER_ID, id);
+        for i in 0..3usize {
+            put32(c, at + EMITTER_OFFSET + 4 * i as u32, pos[i].to_bits());
+        }
+        at.wrapping_add(size)
+    }
+
+    fn sphere_rec(c: &mut Cpu, at: u32, id: u32, pos: [f32; 3], radius: f32) -> u32 {
+        let next = emit_record(c, at, 0, id, pos);
+        put32(c, at + EMITTER_RADIUS, radius.to_bits());
+        put32(c, at + EMITTER_SPHERE_CURVE, 1.0f32.to_bits());
+        next
+    }
+
+    fn ellipsoid_rec(
+        c: &mut Cpu,
+        at: u32,
+        id: u32,
+        pos: [f32; 3],
+        radii: [f32; 3],
+        axis: [f32; 3],
+    ) -> u32 {
+        let next = emit_record(c, at, 1, id, pos);
+        put32(c, at + EMITTER_RADIUS, radii[0].to_bits());
+        put32(c, at + EMITTER_ELL_RADIUS_N, radii[1].to_bits());
+        put32(c, at + EMITTER_ELL_RADIUS_M, radii[2].to_bits());
+        for i in 0..3usize {
+            put32(c, at + EMITTER_ELL_AXIS + 4 * i as u32, axis[i].to_bits());
+        }
+        put32(c, at + EMITTER_ELL_CURVE, 2.0f32.to_bits());
+        next
+    }
+
+    fn cone_rec(
+        c: &mut Cpu,
+        at: u32,
+        id: u32,
+        pos: [f32; 3],
+        radius: f32,
+        dir: [f32; 3],
+        cos_limit: f32,
+    ) -> u32 {
+        let next = emit_record(c, at, 2, id, pos);
+        put32(c, at + EMITTER_RADIUS, radius.to_bits());
+        for i in 0..3usize {
+            put32(c, at + EMITTER_CONE_DIR + 4 * i as u32, dir[i].to_bits());
+        }
+        put32(c, at + EMITTER_CONE_DIST_CURVE, 3.0f32.to_bits());
+        put32(c, at + EMITTER_CONE_COS_LIMIT, cos_limit.to_bits());
+        put32(c, at + EMITTER_CONE_ANGLE_CURVE, 4.0f32.to_bits());
+        next
+    }
+
+    fn zone_rec(c: &mut Cpu, at: u32, id: u32, pos: [f32; 3], radius: f32) -> u32 {
+        let next = emit_record(c, at, 3, id, pos);
+        put32(c, at + EMITTER_RADIUS, radius.to_bits());
+        next
+    }
+
+    // Branches: count 0 and negative (skip gather and test loop); skip words 0..3; record kinds
+    // 0 sphere, 1 ellipsoid, 2 cone, 3 zone, negative and >=4 unknown kinds (gather stalls and
+    // each unknown is skipped); sphere inside/outside; ellipsoid with each of the three radii zero
+    // (term 0) and degenerate parallel-to-up axis, inside/outside; cone outside radius, inside
+    // radius but outside cone angle, inside both (distance falloff, two acosf calls, angle
+    // falloff); zone outside radius, inside full volume (adist <= gp-0x4538) and inside falloff;
+    // multi-record loops mixing kinds and inside/outside.
+    #[test]
+    fn c_world_sound_process_emitter_boundary() {
+        fakes::boundary(
+            ssx3_ee::s08::f_002b7908__generated,
+            a_c_world_sound_process_emitter,
+            160,
+            &|c, seed| {
+                let _ = seed_machine(c, seed, 0x7908);
+                clear_cfg(c);
+                let gp = GAME_GP;
+                put32(c, gp.wrapping_sub(GP_HALF_PI), 0x3fc9_0fdb);
+                put32(c, gp.wrapping_sub(GP_ZONE_NEAR), 0x3f66_6666);
+                put32(c, gp.wrapping_add(GP_TRIGGER_MANAGER), MANAGER);
+                put32(c, SOURCE + EMITTER_OBJECT, OBJECT);
+                put32(c, SOURCE + EMITTER_DATA, BLOCK);
+                for i in 0..3 {
+                    put32(c, OBJECT + OBJECT_POS + 4 * i, 0);
+                }
+                for i in 0..3 {
+                    put32(c, LISTENER + 4 * i, 0);
+                }
+                put32(c, LISTENER + 0xc, 0);
+                let skip: u32 = seed % 4;
+                put32(c, BLOCK + EMITTER_SKIP_WORDS, skip);
+                for i in 0..skip {
+                    put32(c, BLOCK + EMITTER_RECORDS + 4 * i, 0x1111_0000 + i);
+                }
+                let mut at = BLOCK + EMITTER_RECORDS + 4 * skip;
+                let case = seed % 16;
+                let var = (seed / 16) % 10;
+                let count: u32 = match case {
+                    0 => 0,
+                    1 => 0xffff_ffff,
+                    2..=11 => 1,
+                    12 | 13 => 2,
+                    14 => 3,
+                    _ => 4,
+                };
+                match case {
+                    0 | 1 => {}
+                    2 => {
+                        at = sphere_rec(c, at, 1, [-2.0, 0.0, 0.0], 1.0);
+                    }
+                    3 => {
+                        at = sphere_rec(c, at, 2, [0.0, 0.0, 0.0], 1.0);
+                    }
+                    4 | 5 => {
+                        let inside = case == 5;
+                        let (radii, axis, d) = match var % 5 {
+                            0 => (
+                                [1.0f32, 1.0, 1.0],
+                                [1.0f32, 0.0, 0.0],
+                                if inside {
+                                    [0.5f32, 0.0, 0.0]
+                                } else {
+                                    [2.0f32, 0.0, 0.0]
+                                },
+                            ),
+                            1 => (
+                                [0.0f32, 1.0, 1.0],
+                                [1.0f32, 0.0, 0.0],
+                                if inside {
+                                    [0.0f32, 0.5, 0.0]
+                                } else {
+                                    [0.0f32, 2.0, 0.0]
+                                },
+                            ),
+                            2 => (
+                                [1.0f32, 0.0, 1.0],
+                                [1.0f32, 0.0, 0.0],
+                                if inside {
+                                    [0.5f32, 0.0, 0.0]
+                                } else {
+                                    [2.0f32, 0.0, 0.0]
+                                },
+                            ),
+                            3 => (
+                                [1.0f32, 1.0, 0.0],
+                                [1.0f32, 0.0, 0.0],
+                                if inside {
+                                    [0.5f32, 0.0, 0.0]
+                                } else {
+                                    [2.0f32, 0.0, 0.0]
+                                },
+                            ),
+                            _ => (
+                                [1.0f32, 1.0, 1.0],
+                                [0.0f32, 0.0, 1.0],
+                                if inside {
+                                    [0.0f32, 0.0, 0.5]
+                                } else {
+                                    [0.0f32, 0.0, 2.0]
+                                },
+                            ),
+                        };
+                        // d = listener - pos and listener is zero, so pos = -d.
+                        let pos = [-d[0], -d[1], -d[2]];
+                        at = ellipsoid_rec(c, at, 3, pos, radii, axis);
+                    }
+                    6 => {
+                        at = cone_rec(c, at, 4, [0.0, 0.0, -3.0], 1.0, [0.0, 0.0, 1.0], 0.5);
+                    }
+                    7 => {
+                        at = cone_rec(c, at, 5, [0.0, 0.0, -1.0], 2.0, [1.0, 0.0, 0.0], 0.5);
+                    }
+                    8 => {
+                        let (pos, radius, dir, limit) = match var % 3 {
+                            0 => ([0.0f32, 0.0, -1.0], 2.0f32, [0.0f32, 0.0, 1.0], 0.5f32),
+                            1 => ([-1.0f32, -2.0, -3.0], 5.0f32, [0.3f32, 0.4, 0.5], 0.2f32),
+                            _ => ([0.0f32, 0.0, -1.0], 2.0f32, [1.0f32, 2.0, 3.0], 0.2f32),
+                        };
+                        at = cone_rec(c, at, 6, pos, radius, dir, limit);
+                    }
+                    9 => {
+                        at = zone_rec(c, at, 7, [0.0, 0.0, -2.0], 1.0);
+                    }
+                    10 => {
+                        at = zone_rec(c, at, 8, [0.0, 0.0, -0.5], 1.0);
+                    }
+                    11 => {
+                        at = zone_rec(c, at, 9, [0.0, 0.0, -1.2], 2.0);
+                    }
+                    12 => {
+                        at = emit_record(c, at, -1, 10, [0.0, 0.0, 0.0]);
+                    }
+                    13 => {
+                        at = emit_record(c, at, 4 + (var % 4) as i32, 11, [0.0, 0.0, 0.0]);
+                    }
+                    14 => {
+                        at = sphere_rec(c, at, 20, [0.0, 0.0, 0.0], 1.0);
+                        at = ellipsoid_rec(
+                            c,
+                            at,
+                            21,
+                            [0.0, 0.0, 0.0],
+                            [1.0, 1.0, 1.0],
+                            [1.0, 0.0, 0.0],
+                        );
+                        at = cone_rec(c, at, 22, [0.0, 0.0, -1.0], 2.0, [0.0, 0.0, 1.0], 0.5);
+                    }
+                    _ => {
+                        at = zone_rec(c, at, 30, [0.0, 0.0, -0.5], 1.0);
+                        at = sphere_rec(c, at, 31, [-2.0, 0.0, 0.0], 1.0);
+                        at = zone_rec(c, at, 32, [0.0, 0.0, -1.2], 2.0);
+                        at = cone_rec(c, at, 33, [0.0, 0.0, -1.0], 2.0, [1.0, 0.0, 0.0], 0.5);
+                    }
+                }
+                let _ = at;
+                put32(c, BLOCK + EMITTER_COUNT, count);
+                c.g[A0][0] = sx(DATA + 0x11600);
+                c.g[A1][0] = sx(LISTENER);
+                c.g[A2][0] = (7 + seed % 5) as u64;
+                c.g[A3][0] = sx(SOURCE);
+            },
+        );
+    }
+}

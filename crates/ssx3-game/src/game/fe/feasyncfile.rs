@@ -400,7 +400,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::rider::callee::START_CARD_SCAN;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::BE_GET_INTERFACE;
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::GET_HASH_VALUE32;
 
@@ -452,15 +451,7 @@ pub(crate) mod callee {
 
     // Audio (shard 8).
 
-    pub const RIDER_SAY_20D3: Callee = Callee {
-        addr: 0x002a_1138,
-        f: ee::s08::f_002a1138,
-    };
 
-    pub const RIDER_SAY_20D4: Callee = Callee {
-        addr: 0x002a_1280,
-        f: ee::s08::f_002a1280,
-    };
 
     pub const USTR_COPY: Callee = Callee {
         addr: 0x002c_2508,
@@ -544,30 +535,10 @@ pub(crate) mod callee {
         f: ee::s13::f_003a0000,
     };
 
-    pub const INI_PARSER_GET_CHAR: Callee = Callee {
-        addr: 0x002a_78e0,
-        f: ee::s08::f_002a78e0,
-    };
 
-    pub const INI_PARSER_EXPECT: Callee = Callee {
-        addr: 0x002a_7ef0,
-        f: ee::s08::f_002a7ef0,
-    };
 
-    pub const AUDIO_STOP_WIPEOUT_LOOP: Callee = Callee {
-        addr: 0x0029_6e20,
-        f: ee::s08::f_00296e20,
-    };
 
-    pub const AUDIO_STOP_WIPEOUT_LOOP2: Callee = Callee {
-        addr: 0x0029_7438,
-        f: ee::s08::f_00297438,
-    };
 
-    pub const AUDIO_STOP_TRICK_METER: Callee = Callee {
-        addr: 0x0029_b3c0,
-        f: ee::s08::f_0029b3c0,
-    };
 
     pub const UI_SCREEN_FIND_OBJECT_2: Callee = Callee {
         addr: 0x0039_d860,
@@ -649,10 +620,6 @@ pub(crate) mod callee {
         f: ee::s06::f_0025b608,
     };
 
-    pub const INI_PARSER_NEXT_SECTION: Callee = Callee {
-        addr: 0x002a_7b08,
-        f: ee::s08::f_002a7b08,
-    };
 
     pub const PS2_MEM_CARD_CLEAR_DIR_CACHE: Callee = Callee {
         addr: 0x002c_5278,
@@ -858,20 +825,8 @@ pub(crate) mod callee {
         f: ee::s07::f_00266e30,
     };
 
-    pub const AUDIO_RESET_RACE_RESULT_STATE: Callee = Callee {
-        addr: 0x002a_4590,
-        f: ee::s08::f_002a4590,
-    };
 
-    pub const AUDIO_IS_TRACK_GROUP0_EVENT: Callee = Callee {
-        addr: 0x002a_4078,
-        f: ee::s08::f_002a4078,
-    };
 
-    pub const AUDIO_STORE_RACE_RESULT: Callee = Callee {
-        addr: 0x002a_4660,
-        f: ee::s08::f_002a4660,
-    };
 
     pub const BE_GET_RIDER_CHARACTER_2: Callee = Callee {
         addr: 0x0014_a080,
@@ -1001,15 +956,7 @@ pub(crate) mod callee {
         f: ee::s13::cWScriptCache_ctor,
     };
 
-    pub const WORLD_TRIGGER_INSTANCE_CTOR: Callee = Callee {
-        addr: 0x002b_4b70,
-        f: ee::s08::WorldTriggerInstance_ctor,
-    };
 
-    pub const WORLD_TRIGGER_MANAGER_LOAD: Callee = Callee {
-        addr: 0x002b_5a18,
-        f: ee::s08::WorldTriggerManager_LoadTriggerInfo,
-    };
 
     pub const PROCESS_LIST_FIRST_2: Callee = Callee {
         addr: 0x0035_4ea8,
@@ -1051,33 +998,14 @@ pub(crate) mod callee {
         f: ee::s10::cBXString_dtor,
     };
 
-    /// `SSXAudioSystem_IsDJSpeechOn` — returns non-zero when DJ speech plays.
-    pub const IS_DJ_SPEECH_ON: Callee = Callee {
-        addr: 0x0029_f0d8,
-        f: ee::s08::f_0029f0d8,
-    };
 
-    pub const GET_LANGUAGE_MASK: Callee = Callee {
-        addr: 0x0029_f198,
-        f: ee::s08::f_0029f198,
-    };
 
-    pub const SET_EVENT_CONTEXT: Callee = Callee {
-        addr: 0x002b_1458,
-        f: ee::s08::f_002b1458,
-    };
 
-    pub const TRACK_TO_CATEGORY: Callee = Callee {
-        addr: 0x002a_1e20,
-        f: ee::s08::f_002a1e20,
-    };
 
     // `call_indirect` targets the generator left as table calls.
-    pub const AUDIO_GET_GAME_MODULE_2: u32 = 0x0028_b1e8;
 
-    pub const BE_GET_SOMETHING: u32 = 0x0014_4bc0;
 
-    pub const SPEECH_NEW: u32 = 0x003d_8008;
+
 
     pub const NET_FE_STATE_SHOW_POPUP_5: Callee = Callee {
         addr: 0x001a_9bc0,
@@ -1191,7 +1119,6 @@ pub(crate) mod table {
 
     pub const VOIP_RPC_SET_PARAMS: u32 = 0x003f_6c10;
 
-    pub const AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
 
     pub const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 
@@ -1749,11 +1676,6 @@ pub(crate) fn sw_4(c: &mut Cpu, reg: usize, off: u32, v: u64) {
 // ---------------------------------------------------------------------------
 // Front-end / online state handlers.
 
-/// A `gp_15`-relative global.
-#[inline(always)]
-pub(crate) fn gp_15(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // Front end.
@@ -2601,11 +2523,6 @@ pub fn ps2_sound_manager_init(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // NetFEState_ShowDisconnectedPopup (0x00001a9930).
 
-/// `sw_6`.
-#[inline(always)]
-pub(crate) fn sw_6(c: &mut Cpu, a: u32, v: u64) {
-    c.sw(a, v)
-}
 
 // ---------------------------------------------------------------------------
 // Functions.
@@ -36653,12 +36570,6 @@ pub(crate) mod tests {
         r
     }
 
-    /// A `{delta, fn}` vtable entry at `vt + off`.
-    pub(crate) fn slot(c: &mut Cpu, r: &mut Rng, vt: u32, off: u32, target: u32) {
-        c.bus
-            .write16(vt + off, (r.next_u32() as i16 as i32 & !3) as u16);
-        c.bus.write32(vt + off + 4, target);
-    }
 
     // ----------------------------------------------------------------- child events
 
@@ -48266,182 +48177,7 @@ pub(crate) mod tests {
         fakes::fake(c, 0x003d_d4e8, ra);
     }
 
-    #[allow(unused_imports)]
 
-    /// Gate word of the gated fakes (in this machine's RAM) and its magic.
-    pub(crate) const OC1128_CTRL: u32 = DATA + 0x38_0000;
-
-    pub(crate) const OC1128_MAGIC: u32 = 0x1128_c0de;
-
-    /// Forced results of the faked callees (literal `v0`), one word per slot.
-    pub(crate) const OC1128_MAIL: u32 = DATA + 0x38_0100;
-
-    /// Mailbox slot of a faked callee.
-    pub(crate) fn oc1128_slot(addr: u32) -> u32 {
-        match addr {
-            0x0039_d860 => 0,
-            0x0026_24f8 => 2,
-            0x0026_25c8 => 3,
-            0x0026_3338 => 4,
-            0x0026_33f8 => 5,
-            0x0026_1460 => 6,
-            _ => 15,
-        }
-    }
-
-    /// The fake callee: logs the call like `fakes::fake_call`, then returns
-    /// what the fixture forced (`StrHash` returns its argument, so the two
-    /// `FindObject` lookups are told apart by the string address).
-    pub(crate) fn oc1128_fake_call(c: &mut Cpu, addr: u32) {
-        let (a0, a1, ra) = (c.g[A0][0], c.g[A1][0] as u32, c.g[RA][0] as u32);
-        fakes::fake_call(c, addr);
-        if c.pc != ra {
-            return;
-        }
-        match addr {
-            0x0031_7670 => c.g[V0][0] = a0,
-            0x0039_d860 => {
-                let slot = if a1 == 0x0046_17a8 { 0 } else { 1 };
-                c.g[V0][0] = c.bus.read32(OC1128_MAIL + 4 * slot) as u64;
-            }
-            0x0026_24f8 | 0x0026_25c8 | 0x0026_3338 | 0x0026_33f8 | 0x0026_1460 => {
-                c.g[V0][0] = c.bus.read32(OC1128_MAIL + 4 * oc1128_slot(addr)) as u64;
-            }
-            _ => {}
-        }
-    }
-
-    macro_rules! oc1128_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC1128_CTRL) != OC1128_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc1128_fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc1128_install_fakes() {
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc1128_fakes!(
-        (
-            oc1128_fk_317670,
-            OC1128_PREV_317670,
-            ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
-            0x0031_7670
-        ),
-        (
-            oc1128_fk_39d860,
-            OC1128_PREV_39D860,
-            ee::s13::OVERRIDE_0039D860,
-            ee::s13::f_0039d860__generated,
-            0x0039_d860
-        ),
-        (
-            oc1128_fk_3a0c50,
-            OC1128_PREV_3A0C50,
-            ee::s13::OVERRIDE_003A0C50,
-            ee::s13::f_003a0c50__generated,
-            0x003a_0c50
-        ),
-        (
-            oc1128_fk_3a1000,
-            OC1128_PREV_3A1000,
-            ee::s13::OVERRIDE_003A1000,
-            ee::s13::f_003a1000__generated,
-            0x003a_1000
-        ),
-        (
-            oc1128_fk_2624f8,
-            OC1128_PREV_2624F8,
-            ee::s07::OVERRIDE_002624F8,
-            ee::s07::f_002624f8__generated,
-            0x0026_24f8
-        ),
-        (
-            oc1128_fk_2625c8,
-            OC1128_PREV_2625C8,
-            ee::s07::OVERRIDE_002625C8,
-            ee::s07::f_002625c8__generated,
-            0x0026_25c8
-        ),
-        (
-            oc1128_fk_3184e8,
-            OC1128_PREV_3184E8,
-            ee::s10::OVERRIDE_003184E8,
-            ee::s10::f_003184e8__generated,
-            0x0031_84e8
-        ),
-        (
-            oc1128_fk_263338,
-            OC1128_PREV_263338,
-            ee::s07::OVERRIDE_00263338,
-            ee::s07::f_00263338__generated,
-            0x0026_3338
-        ),
-        (
-            oc1128_fk_2633f8,
-            OC1128_PREV_2633F8,
-            ee::s07::OVERRIDE_002633F8,
-            ee::s07::f_002633f8__generated,
-            0x0026_33f8
-        ),
-        (
-            oc1128_fk_1a7390,
-            OC1128_PREV_1A7390,
-            ee::s03::OVERRIDE_001A7390,
-            ee::s03::f_001a7390__generated,
-            0x001a_7390
-        ),
-        (
-            oc1128_fk_260f80,
-            OC1128_PREV_260F80,
-            ee::s06::OVERRIDE_00260F80,
-            ee::s06::f_00260f80__generated,
-            0x0026_0f80
-        ),
-        (
-            oc1128_fk_261460,
-            OC1128_PREV_261460,
-            ee::s06::OVERRIDE_00261460,
-            ee::s06::f_00261460__generated,
-            0x0026_1460
-        ),
-        (
-            oc1128_fk_2613c8,
-            OC1128_PREV_2613C8,
-            ee::s06::OVERRIDE_002613C8,
-            ee::s06::f_002613c8__generated,
-            0x0026_13c8
-        ),
-        (
-            oc1128_fk_25b800,
-            OC1128_PREV_25B800,
-            ee::s06::OVERRIDE_0025B800,
-            ee::s06::f_0025b800__generated,
-            0x0025_b800
-        ),
-        (
-            oc1128_fk_2af6c0,
-            OC1128_PREV_2AF6C0,
-            ee::s08::OVERRIDE_002AF6C0,
-            ee::s08::f_002af6c0__generated,
-            0x002a_f6c0
-        ),
-        (
-            oc1128_fk_2af4e0,
-            OC1128_PREV_2AF4E0,
-            ee::s08::OVERRIDE_002AF4E0,
-            ee::s08::f_002af4e0__generated,
-            0x002a_f4e0
-        ),
-    );
 
     /// Gate word of this module's fakes (their own word, in the machine's RAM).
     pub(crate) const OC1133_CTRL: u32 = DATA + 0x20_0000;

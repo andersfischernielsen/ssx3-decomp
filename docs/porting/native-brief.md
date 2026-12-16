@@ -500,3 +500,16 @@ kernel services the function no longer uses, and anything uncertain.
 
 - **Held entries in a new area crate keep their tests and adapters.** Remove only their `TYPED` rows before `prune_native.py`; the old bodies stay and the typed boundary tests still run. The lib build then warns that their private adapters/helpers are dead (`allow(dead_code)`/`#[cfg(test)]` them), while the lib-test build still needs them. `cleanup_warnings.py` must not be run on a lib-only log for a new area crate: it deletes those test-used adapters and the next test build fails.
 - **An outer attribute on a `macro_rules!` adapter invocation becomes macro input.** List `#[allow(dead_code)]` inside the macro's expansion (or rename the adapter) instead of placing it before `foo_adapter!(...)`; otherwise rustc reports `no rules expected '#'`.
+
+- **Void old bodies can still leave a live `v0`.** An adapter using `done_void` preserves only the
+  last guest call's `v0`; check the generated twin's epilogue. `IniParser_ReadQuotedString`
+  leaves `this + 0xc` in `v0`, and callers such as `IniParser_GetString` branch on it; leaving the
+  last `Expect` result as zero broke sound parsing and hung bank loading in-game.
+- **Pruning a giant old unit leaves dead macro-generated test fakes.** `prune_native.py` removes
+  the old bodies/tests, but `oc396_fake!`/`oc338_fake!`/`oc772_fakes!` invocations and their
+  `pub(crate) use` imports can remain and reference helpers in other units that cleanup then
+  deletes. Remove whole one-shot macro invocations or dead entries, delete the resulting stale
+  imports, and run cleanup on the lib and lib-test logs until both are silent.
+- **Seed manager pointers in fixtures.** A boundary fixture that fills an array must also store the
+  array pointer into its owning manager/global; otherwise both sides read a null manager, make no
+  calls, and the boundary coverage floor fails (`WorldTriggerManager_StopAllWithOwner`).

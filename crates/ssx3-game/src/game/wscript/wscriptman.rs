@@ -40,20 +40,8 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const BANK_MONITOR_ADD_TIMER: Callee = Callee {
-        addr: 0x002a_dca0,
-        f: ee::s08::BankMonitor_AddTimer,
-    };
 
-    pub const CROWD_AUDIO_INSTANCE_STOP_SOUND: Callee = Callee {
-        addr: 0x002a_6848,
-        f: ee::s08::CrowdAudio_InstanceStopSound,
-    };
 
-    pub const CROWD_AUDIO_INSTANCE_REMOVE_ALL_SOURCES: Callee = Callee {
-        addr: 0x002a_6430,
-        f: ee::s08::CrowdAudio_InstanceRemoveAllSources,
-    };
 
     pub const CPS2_MEMCARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
@@ -167,9 +155,7 @@ pub(crate) mod g {}
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
 pub(crate) mod table {
 
-    pub const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 
-    pub const GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
 
     pub const SCE_MC_FLUSH: u32 = 0x0040_ab80;
 

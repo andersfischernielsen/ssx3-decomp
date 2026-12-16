@@ -113,10 +113,6 @@ pub(crate) mod callee {
         f: ee::s07::ScriptEngine_ListStop,
     };
 
-    pub const CROWD_AUDIO_INSTANCE_STOP_SOUND: Callee = Callee {
-        addr: 0x002a_6848,
-        f: ee::s08::CrowdAudio_InstanceStopSound,
-    };
 
     pub const WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO: Callee = Callee {
         addr: 0x002b_63d0,
@@ -222,8 +218,6 @@ pub(crate) trait Ops {
     fn lw_r_2(&mut self, reg: usize, a: u32) -> u64;
     /// `lh reg, [a]`.
     fn lh_r(&mut self, reg: usize, a: u32) -> u64;
-    /// `reg += n` (`addiu`, sign-extended result).
-    fn inc_r_2(&mut self, reg: usize, n: u32);
     /// `lwc1 f{n}, [a]`.
     fn ld_f(&mut self, n: usize, a: u32);
     /// `swc1 f{n}, [a]`.
@@ -242,11 +236,6 @@ impl Ops for Cpu {
         let v = self.lh(a);
         self.g[reg][0] = v;
         v
-    }
-    #[inline(always)]
-    fn inc_r_2(&mut self, reg: usize, n: u32) {
-        let v = r(self, reg).wrapping_add(n);
-        self.g[reg][0] = sx(v);
     }
     #[inline(always)]
     fn ld_f(&mut self, n: usize, a: u32) {

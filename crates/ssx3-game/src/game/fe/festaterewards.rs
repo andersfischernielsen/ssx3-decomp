@@ -94,30 +94,10 @@ pub(crate) mod callee {
         f: ee::s09::f_002f0368,
     };
 
-    pub const IS_DJ_SPEECH_ON_2: Callee = Callee {
-        addr: 0x0029_f0d8,
-        f: ee::s08::SSXAudioSystem_IsDJSpeechOn,
-    };
 
-    pub const IS_ARCADE_SPEECH_ON: Callee = Callee {
-        addr: 0x0029_f160,
-        f: ee::s08::SSXAudioSystem_IsArcadeSpeechOn,
-    };
 
-    pub const GET_LANGUAGE_MASK_2: Callee = Callee {
-        addr: 0x0029_f198,
-        f: ee::s08::SSXAudioSystem_GetLanguageMask,
-    };
 
-    pub const SPEECH_STOP_INSTANCE: Callee = Callee {
-        addr: 0x002b_11b0,
-        f: ee::s08::SpeechSystem_StopInstance,
-    };
 
-    pub const SPEECH_SET_EVENT_CONTEXT: Callee = Callee {
-        addr: 0x002b_1458,
-        f: ee::s08::SpeechSystem_SetEventContext,
-    };
 
     pub const MOD_OBJ_RUN_SCRIPT_EVENT: Callee = Callee {
         addr: 0x0034_fe00,
@@ -174,9 +154,7 @@ pub(crate) mod table_callee {
 
     pub const BUDDY_PRODUCT_COMPARE: u32 = 0x0041_65a8;
 
-    pub const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 
-    pub const SSX_AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
 
     pub const CODEC_DECODE_FRAME: u32 = 0x0040_2a10;
 

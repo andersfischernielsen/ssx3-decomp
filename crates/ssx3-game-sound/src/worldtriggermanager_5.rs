@@ -1,7 +1,1003 @@
-//! `worldtriggermanager_5` (sound system, bank manager/monitor, audio and stream states).
-//! Placeholder: the writer replaces this file.
+//! `worldtriggermanager_5` (sound system, bank manager/monitor, audio and stream states), native
+//! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-worldtriggermanager-5`):
+//! `WorldTriggerInstance_Update` (0x002b4c38), the per-frame update of one active world sound
+//! trigger.
+//!
+//! The typed rewrite below is held from `TYPED` by the Rule 4 frontier: the function hands a
+//! private frame out-record (`sp+0` bank/type, `sp+4` sample, `sp+8` deferred) to the legacy
+//! `WorldTrigger_GetInfo`, reads it back to store `self+0x60`/`self+0x64`, branch on the found,
+//! deferred and type flags, and passes the same buffer to legacy `SSXAudioSystem_LoadTriggerBank`
+//! (which overwrites `sp+0` with the trigger type 3, read back for the type-3 loaded check). It
+//! also passes the legacy out-record's sample word (`sp+4`) to `CrowdAudio_AddSource` at the end
+//! of the crowd path. That is legacy out-record scratch read back by typed code and passed across
+//! calls, so the old body stays installed; the typed body and its boundary test are kept here for
+//! the frontier record.
+//!
+//! The world trigger instance, the trigger manager (`gp+0x21e4`) and the audio system/queue
+//! structures stay in guest RAM at their addresses and layout because other areas are still
+//! register-level; fields are accessed through named offsets. Every callee stays a `gcall` by
+//! address so the call log matches the twin (including the `t0`-`t2` argument lanes of
+//! `WorldTrigger_GetInfo` and the `.lit4` fade word `gp-0x4548` copied into `f12` before
+//! `BankMonitor_StopHandle`). The volume scaling `(int)(volume * 127)` uses `FpuF32` in the exact
+//! PS2 FPU operation order.
+//!
+//! Not reproduced on purpose: cycle charges, the old stack frame and saved registers, the `v0`
+//! leftover of a void function, stale argument registers for callees that do not read them, and
+//! FPU scratch residue (`f0`, `f1`, `f2`). Kernel services: none.
 
+#![allow(dead_code)]
+
+use crate::call::{gcall, Unwound};
+use crate::guest::Addr;
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
 
-/// The replacements of this unit: (address, adapter, name).
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions called by address. --------------------------------------------------------
+
+const IS_TYPE5: u32 = 0x002b_5838;
+const IS_DUPLICATE_ACTIVE: u32 = 0x002b_66e8;
+const GET_INFO: u32 = 0x002b_5818;
+const RESET: u32 = 0x002b_5898;
+const GET_AUDIO: u32 = 0x0028_b180;
+const FIND_RIDER: u32 = 0x0028_5d98;
+const COUNT_ACTIVE_OTHERS: u32 = 0x002b_6630;
+const STRCMP: u32 = 0x0041_65a8;
+const GET_NAME: u32 = 0x002b_5878;
+const LOAD_TRIGGER_BANK: u32 = 0x0029_b818;
+const IS_TRIGGER_FLAG4: u32 = 0x002b_67d8;
+const WAS_PLAYED: u32 = 0x002b_6808;
+const IS_TRIGGER_FLAG8: u32 = 0x002b_6988;
+const CHECK_CROSSING: u32 = 0x002b_69b8;
+const PUSH_PLAY_PARAMS: u32 = 0x002a_7468;
+const ADD_SOURCE: u32 = 0x002a_7678;
+const STOP_HANDLE: u32 = 0x002a_d5f0;
+const SET_SOURCE_PARAM: u32 = 0x002a_7340;
+const FIND_INSTANCE: u32 = 0x002a_d550;
+const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
+const MEMSET: u32 = 0x0041_6210;
+const PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
+
+// --- Guest layouts. ----------------------------------------------------------------------------
+
+/// `WorldTriggerInstance` fields read/written by `WorldTriggerInstance_Update`.
+const WTI_ID: u32 = 0x4;
+const WTI_KEY: u32 = 0x8;
+const WTI_INDEX: u32 = 0xc;
+const WTI_VOLUME: u32 = 0x10;
+const WTI_HAS_TARGET: u32 = 0x14;
+const WTI_TARGET: u32 = 0x20;
+const WTI_HANDLE: u32 = 0x30;
+const WTI_CROWD: u32 = 0x38;
+const WTI_OWNER: u32 = 0x3c;
+const WTI_BANK_NAME: u32 = 0x40;
+const WTI_BANK: u32 = 0x60;
+const WTI_SAMPLE: u32 = 0x64;
+
+const HANDLE_IDLE: i32 = -1;
+const HANDLE_NONE: i32 = -9999;
+const BANKED_TYPE: u32 = 3;
+const EMPTY_NAME: u32 = 0x004a_35a8;
+const GP_MANAGER: u32 = 0x21e4;
+const GP_FADE: u32 = 0x4548;
+const FADE_127: u32 = 0x42fe_0000;
+const RIDER_OWNER: u32 = 0x870;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+#[inline]
+fn trigger_manager(c: &mut Cpu) -> u32 {
+    let at = (c.g[GP][0] as u32).wrapping_add(GP_MANAGER);
+    rd32(c, at)
+}
+
+#[inline]
+fn fade_word(c: &mut Cpu) -> u32 {
+    let at = (c.g[GP][0] as u32).wrapping_sub(GP_FADE);
+    rd32(c, at)
+}
+
+/// Run `f` with a scratch frame of `size` bytes below `sp`; restore `sp` only when `f` succeeded.
+fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(size) & !0xf;
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+#[inline]
+fn scaled_volume(c: &mut Cpu, this: u32) -> i32 {
+    let volume = rd32(c, this.wrapping_add(WTI_VOLUME));
+    (FpuF32(volume) * FpuF32(FADE_127)).to_i32()
+}
+
+/// `table[cur] = value` for the queue's per-slot tables: the current slot is re-read from
+/// `mgr+0x1f4` and the table base from `mgr+0x1d8+off` on every store.
+fn queue_store(c: &mut Cpu, mgr: u32, q: u32, off: u32, shift: u32, field: u32, value: u32) {
+    let cur = rd32(c, mgr.wrapping_add(0x1f4));
+    let base = rd32(c, q.wrapping_add(off));
+    let addr = cur
+        .wrapping_shl(shift)
+        .wrapping_add(base)
+        .wrapping_add(field);
+    wr32(c, addr, value);
+}
+
+/// Open a new slot on the audio system's push queue (the inlined `SFX_PushDefault`): copy the
+/// 24-byte default entry, reset the slot's per-sound tables (fade 100/90/50, volume 127, flag 1)
+/// and set its bank and sample, taken from the frame's out-record (`from_frame`) or the instance.
+/// Returns the audio system from the block's final `SSXAudioSystem_GetInstance`.
+fn queue_sound(c: &mut Cpu, this: u32, scratch: u32, from_frame: bool) -> R<u32> {
+    let audio = gcall(c, GET_AUDIO, [])?;
+    let bank = if from_frame {
+        rd32(c, scratch)
+    } else {
+        rd32(c, this.wrapping_add(WTI_BANK))
+    };
+    let mgr = rd32(c, audio);
+    let sample = if from_frame {
+        rd32(c, scratch.wrapping_add(4))
+    } else {
+        rd32(c, this.wrapping_add(WTI_SAMPLE))
+    };
+    let cur = rd32(c, mgr.wrapping_add(0x1f4));
+    let q = mgr.wrapping_add(0x1d8);
+    wr32(c, mgr.wrapping_add(0x1f4), cur.wrapping_add(1));
+    let cur = rd32(c, mgr.wrapping_add(0x1f4));
+    let entries_base = rd32(c, q.wrapping_add(0x20));
+    let entry = cur.wrapping_mul(24).wrapping_add(entries_base);
+    let d0 = Addr(mgr.wrapping_add(0x1dc)).read_u64_unaligned(c);
+    let d1 = Addr(mgr.wrapping_add(0x1e4)).read_u64_unaligned(c);
+    let d2 = Addr(mgr.wrapping_add(0x1ec)).read_u64_unaligned(c);
+    Addr(entry).write_u64_unaligned(c, d0);
+    Addr(entry.wrapping_add(8)).write_u64_unaligned(c, d1);
+    Addr(entry.wrapping_add(0x10)).write_u64_unaligned(c, d2);
+    let v0 = rd32(c, mgr.wrapping_add(0x1f4))
+        .wrapping_shl(2)
+        .wrapping_add(mgr);
+    wr32(c, v0.wrapping_add(0x1fc), 0);
+    queue_store(c, mgr, q, 0x34, 2, 0, 0);
+    let values = rd32(c, q.wrapping_add(0x38))
+        .wrapping_add(rd32(c, mgr.wrapping_add(0x1f4)).wrapping_shl(2));
+    let entry_read = rd32(c, q.wrapping_add(0x20))
+        .wrapping_add(rd32(c, mgr.wrapping_add(0x1f4)).wrapping_mul(24));
+    let entry_volume = c.lb(entry_read);
+    c.sw(values, entry_volume);
+    queue_store(c, mgr, q, 0x3c, 2, 0, 0);
+    let ptr = rd32(c, mgr.wrapping_add(0x1f4))
+        .wrapping_shl(3)
+        .wrapping_add(q)
+        .wrapping_add(0x40);
+    gcall(c, MEMSET, [ptr, 0, 8])?;
+    let v1 = rd32(c, q.wrapping_add(0x60))
+        .wrapping_add(rd32(c, mgr.wrapping_add(0x1f4)).wrapping_shl(2));
+    wr32(c, v1, 0);
+    queue_store(c, mgr, q, 0x64, 2, 0, 0);
+    queue_store(c, mgr, q, 0x68, 2, 0, 0);
+    queue_store(c, mgr, q, 0x6c, 2, 0, 0);
+    queue_store(c, mgr, q, 0x70, 4, 0x4, 0);
+    queue_store(c, mgr, q, 0x70, 4, 0x0, 0x64);
+    queue_store(c, mgr, q, 0x70, 4, 0x8, 0x5a);
+    queue_store(c, mgr, q, 0x70, 4, 0xc, 0x32);
+    queue_store(c, mgr, q, 0x74, 2, 0, 0);
+    queue_store(c, mgr, q, 0x80, 2, 0, 0);
+    queue_store(c, mgr, q, 0x84, 2, 0, 0);
+    queue_store(c, mgr, q, 0x78, 2, 0, 0x7f);
+    queue_store(c, mgr, q, 0x7c, 2, 0, 1);
+    let a0 = rd32(c, audio);
+    let v1 = rd32(c, audio.wrapping_add(4));
+    let v0 = rd32(c, a0.wrapping_add(0x1f4))
+        .wrapping_shl(2)
+        .wrapping_add(v1);
+    wr32(c, v0, bank);
+    let v1 = rd32(c, audio);
+    let a0 = rd32(c, audio.wrapping_add(8));
+    let v0 = rd32(c, v1.wrapping_add(0x1f4))
+        .wrapping_shl(2)
+        .wrapping_add(a0);
+    wr32(c, v0, sample);
+    gcall(c, GET_AUDIO, [])
+}
+
+/// The queued sound's volume: writes `values[cur] = (int)(volume * 127)` and returns
+/// `(&entries[cur], clamped value 0..127)`.
+fn volume_and_entry(c: &mut Cpu, audio: u32, this: u32) -> (u32, u32) {
+    let p = rd32(c, audio.wrapping_add(0x118));
+    let volume = rd32(c, this.wrapping_add(WTI_VOLUME));
+    let scaled = (FpuF32(volume) * FpuF32(FADE_127)).to_i32();
+    let mgr = rd32(c, p);
+    let cur = rd32(c, mgr.wrapping_add(0x1f4));
+    let q = mgr.wrapping_add(0x1d8);
+    let values = rd32(c, q.wrapping_add(0x38));
+    let slot = cur.wrapping_shl(2).wrapping_add(values);
+    c.sw(slot, scaled as u32 as u64);
+    let cur = rd32(c, mgr.wrapping_add(0x1f4));
+    let idx = rd32(c, q.wrapping_add(0x1c));
+    let values = rd32(c, q.wrapping_add(0x38));
+    let entries_base = rd32(c, q.wrapping_add(0x20));
+    let entry = cur.wrapping_mul(24).wrapping_add(entries_base);
+    let slot = idx.wrapping_shl(2).wrapping_add(values);
+    let val = rd32(c, slot) as i32;
+    let clamped = if val < 0 {
+        0
+    } else if val < 127 {
+        (val as u32) & 0xff
+    } else {
+        127
+    };
+    (entry, clamped)
+}
+
+/// The inlined voice tail after the volume: store the entry's volume byte, the channel-5 gain,
+/// the target pointer and flags when tracked, and the owner; returns the last audio system.
+fn voice_tail(c: &mut Cpu, this: u32, entry: u32, clamped: u32) -> R<u32> {
+    c.sb(entry, clamped as u64);
+    let audio = gcall(c, GET_AUDIO, [])?;
+    let p = rd32(c, audio.wrapping_add(0x118));
+    let audio = gcall(c, GET_AUDIO, [])?;
+    let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [audio, 5, 0])?;
+    let mgr = rd32(c, p);
+    let cur = rd32(c, mgr.wrapping_add(0x1f4));
+    let gains = rd32(c, mgr.wrapping_add(0x214));
+    c.sw(cur.wrapping_shl(2).wrapping_add(gains), gain as u64);
+    if rd32(c, this.wrapping_add(WTI_HAS_TARGET)) != 0 {
+        let audio = gcall(c, GET_AUDIO, [])?;
+        let p = rd32(c, audio.wrapping_add(0x118));
+        let target = this.wrapping_add(WTI_TARGET);
+        let mgr = rd32(c, p);
+        let cur = rd32(c, mgr.wrapping_add(0x1f4));
+        c.sw(
+            mgr.wrapping_add(cur.wrapping_shl(2)).wrapping_add(0x1fc),
+            target as u64,
+        );
+        let audio = gcall(c, GET_AUDIO, [])?;
+        let p = rd32(c, audio.wrapping_add(0x118));
+        let mgr = rd32(c, p);
+        let cur = rd32(c, mgr.wrapping_add(0x1f4));
+        let tracked = rd32(c, mgr.wrapping_add(0x24c));
+        c.sw(cur.wrapping_shl(2).wrapping_add(tracked), 1);
+        let audio = gcall(c, GET_AUDIO, [])?;
+        let p = rd32(c, audio.wrapping_add(0x118));
+        let mgr = rd32(c, p);
+        let cur = rd32(c, mgr.wrapping_add(0x1f4));
+        let table = rd32(c, mgr.wrapping_add(0x254));
+        c.sw(cur.wrapping_shl(2).wrapping_add(table), 0);
+    }
+    let audio = gcall(c, GET_AUDIO, [])?;
+    let p = rd32(c, audio.wrapping_add(0x118));
+    let owner = rd32(c, this.wrapping_add(WTI_OWNER));
+    let mgr = rd32(c, p);
+    let cur = rd32(c, mgr.wrapping_add(0x1f4));
+    let owners = rd32(c, mgr.wrapping_add(0x23c));
+    c.sw(cur.wrapping_shl(2).wrapping_add(owners), owner as u64);
+    gcall(c, GET_AUDIO, [])
+}
+
+/// Handle != -1: restart on a new crossing, else follow the playing sound's volume.
+fn running(c: &mut Cpu, this: u32) -> R<()> {
+    let manager = trigger_manager(c);
+    let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+    let flag8 = gcall(c, IS_TRIGGER_FLAG8, [manager, idx])?;
+    let mut crossed = false;
+    if flag8 != 0 {
+        let manager = trigger_manager(c);
+        let id = rd32(c, this.wrapping_add(WTI_ID));
+        crossed = gcall(c, CHECK_CROSSING, [manager, id, this])? != 0;
+    }
+    if crossed {
+        let handle = rd32(c, this.wrapping_add(WTI_HANDLE)) as i32;
+        if handle != HANDLE_NONE {
+            let audio = gcall(c, GET_AUDIO, [])?;
+            let p = rd32(c, audio.wrapping_add(0x118));
+            let mgr = rd32(c, p);
+            let a0 = mgr.wrapping_add(0x1d8);
+            c.f[12] = fade_word(c);
+            gcall(c, STOP_HANDLE, [a0, handle as u32, 1])?;
+        }
+        let audio = queue_sound(c, this, 0, false)?;
+        let (entry, clamped) = volume_and_entry(c, audio, this);
+        let audio = voice_tail(c, this, entry, clamped)?;
+        let handle = gcall(c, PLAY_PUSHED_SOUND, [audio])?;
+        wr32(c, this.wrapping_add(WTI_HANDLE), handle);
+        return Ok(());
+    }
+    let crowd = rd32(c, this.wrapping_add(WTI_CROWD)) != 0;
+    let handle = rd32(c, this.wrapping_add(WTI_HANDLE)) as i32;
+    if handle == HANDLE_NONE {
+        return Ok(());
+    }
+    if crowd {
+        let audio = gcall(c, GET_AUDIO, [])?;
+        let scaled = scaled_volume(c, this);
+        let handle = rd32(c, this.wrapping_add(WTI_HANDLE));
+        gcall(c, SET_SOURCE_PARAM, [audio, handle, scaled as u32])?;
+    } else {
+        let audio = gcall(c, GET_AUDIO, [])?;
+        let p = rd32(c, audio.wrapping_add(0x118));
+        let mgr = rd32(c, p);
+        let handle_word = rd32(c, this.wrapping_add(WTI_HANDLE));
+        let instance = gcall(c, FIND_INSTANCE, [mgr.wrapping_add(0x1d8), handle_word, 1])?;
+        if instance != 0 {
+            let scaled = scaled_volume(c, this);
+            c.sw(instance.wrapping_add(0x64), scaled as u32 as u64);
+        }
+    }
+    Ok(())
+}
+
+/// `void WorldTriggerInstance_Update(WorldTriggerInstance* self)` (0x002b4c38).
+pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
+    with_stack(c, 0x20, |c, scratch| {
+        let handle = rd32(c, this.wrapping_add(WTI_HANDLE)) as i32;
+        if handle != HANDLE_IDLE {
+            return running(c, this);
+        }
+        let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+        let is_type5 = gcall(c, IS_TYPE5, [this, idx])?;
+        let crowd = is_type5 != 0;
+        wr32(c, this.wrapping_add(WTI_CROWD), crowd as u32);
+        if !crowd {
+            let manager = trigger_manager(c);
+            let id = rd32(c, this.wrapping_add(WTI_ID));
+            let key = rd32(c, this.wrapping_add(WTI_KEY));
+            let dup = gcall(c, IS_DUPLICATE_ACTIVE, [manager, id, key, this])?;
+            if dup != 0 {
+                gcall(c, RESET, [this])?;
+                return Ok(());
+            }
+        }
+        let a3 = scratch | 4;
+        let t0 = scratch | 8;
+        let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+        let owner = rd32(c, this.wrapping_add(WTI_OWNER));
+        let found = gcall(c, GET_INFO, [this, idx, scratch, a3, t0, owner, 0])?;
+        let bank = rd32(c, scratch);
+        let sample = rd32(c, scratch.wrapping_add(4));
+        wr32(c, this.wrapping_add(WTI_BANK), bank);
+        wr32(c, this.wrapping_add(WTI_SAMPLE), sample);
+        if found == 0 {
+            gcall(c, RESET, [this])?;
+            return Ok(());
+        }
+        if rd32(c, scratch.wrapping_add(8)) != 0 {
+            wr32(c, this.wrapping_add(WTI_HANDLE), HANDLE_NONE as u32);
+            return Ok(());
+        }
+        let mut load_result = 0xffff_ffffu32;
+        if bank == BANKED_TYPE {
+            let audio = gcall(c, GET_AUDIO, [])?;
+            let rider = gcall(c, FIND_RIDER, [audio, 0xffff_ffff])?;
+            let rider_owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
+            let owner = rd32(c, this.wrapping_add(WTI_OWNER));
+            if rider_owner != owner {
+                gcall(c, RESET, [this])?;
+                return Ok(());
+            }
+            let manager = trigger_manager(c);
+            let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+            let others = gcall(c, COUNT_ACTIVE_OTHERS, [manager, idx])?;
+            if (others as i32) > 0 {
+                gcall(c, RESET, [this])?;
+                return Ok(());
+            }
+            let bank_name = this.wrapping_add(WTI_BANK_NAME);
+            let cmp = gcall(c, STRCMP, [bank_name, EMPTY_NAME])?;
+            if cmp == 0 {
+                let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+                let named = gcall(c, GET_NAME, [this, idx, bank_name])?;
+                if named == 0 {
+                    gcall(c, RESET, [this])?;
+                    return Ok(());
+                }
+            }
+            let audio = gcall(c, GET_AUDIO, [])?;
+            load_result = gcall(c, LOAD_TRIGGER_BANK, [audio, bank_name, scratch])?;
+        }
+        let manager = trigger_manager(c);
+        let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+        let flag4 = gcall(c, IS_TRIGGER_FLAG4, [manager, idx])?;
+        if flag4 != 0 {
+            let manager = trigger_manager(c);
+            let id = rd32(c, this.wrapping_add(WTI_ID));
+            let played = gcall(c, WAS_PLAYED, [manager, id])?;
+            if played == 0 {
+                gcall(c, RESET, [this])?;
+                return Ok(());
+            }
+        }
+        if rd32(c, scratch) == BANKED_TYPE && load_result != 1 {
+            return Ok(());
+        }
+        let manager = trigger_manager(c);
+        let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+        let flag8 = gcall(c, IS_TRIGGER_FLAG8, [manager, idx])?;
+        let crowd_flag;
+        if flag8 != 0 {
+            let manager = trigger_manager(c);
+            let id = rd32(c, this.wrapping_add(WTI_ID));
+            let crossed = gcall(c, CHECK_CROSSING, [manager, id, this])?;
+            if crossed == 0 {
+                wr32(c, this.wrapping_add(WTI_HANDLE), HANDLE_NONE as u32);
+                return Ok(());
+            }
+            crowd_flag = rd32(c, this.wrapping_add(WTI_CROWD));
+        } else {
+            crowd_flag = rd32(c, this.wrapping_add(WTI_CROWD));
+        }
+        if crowd_flag != 0 {
+            let audio = gcall(c, GET_AUDIO, [])?;
+            gcall(c, PUSH_PLAY_PARAMS, [audio])?;
+            let audio = gcall(c, GET_AUDIO, [])?;
+            let (entry, clamped) = volume_and_entry(c, audio, this);
+            let audio = voice_tail(c, this, entry, clamped)?;
+            let sample = rd32(c, scratch.wrapping_add(4));
+            let handle = gcall(c, ADD_SOURCE, [audio, sample])?;
+            wr32(c, this.wrapping_add(WTI_HANDLE), handle);
+        } else {
+            let audio = queue_sound(c, this, scratch, true)?;
+            let (entry, clamped) = volume_and_entry(c, audio, this);
+            let audio = voice_tail(c, this, entry, clamped)?;
+            let handle = gcall(c, PLAY_PUSHED_SOUND, [audio])?;
+            wr32(c, this.wrapping_add(WTI_HANDLE), handle);
+        }
+        Ok(())
+    })
+}
+
+/// The adapter for 0x002b4c38 (held from `TYPED` by the Rule 4 out-record frontier).
+fn a_world_trigger_instance_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if world_trigger_instance_update(c, c.g[A0][0] as u32).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// The replacements of this unit: empty, because `WorldTriggerInstance_Update` is held by the
+/// Rule 4 legacy out-record frontier.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, DATA, GAME_GP};
+
+    const GATE: u32 = DATA + 0x2620;
+    const MAGIC: u32 = 0x5e20_0053;
+    const SEEDS: u32 = 160;
+
+    const CFG: u32 = DATA + 0x10000;
+    const CFG_IS_TYPE5: u32 = 0x00;
+    const CFG_IS_DUP: u32 = 0x04;
+    const CFG_FOUND: u32 = 0x08;
+    const CFG_GET_BANK: u32 = 0x0c;
+    const CFG_GET_SAMPLE: u32 = 0x10;
+    const CFG_GET_DEFERRED: u32 = 0x14;
+    const CFG_STRCMP: u32 = 0x18;
+    const CFG_GETNAME: u32 = 0x1c;
+    const CFG_LOAD_RESULT: u32 = 0x20;
+    const CFG_FLAG4: u32 = 0x24;
+    const CFG_WAS_PLAYED: u32 = 0x28;
+    const CFG_FLAG8: u32 = 0x2c;
+    const CFG_CROSSING: u32 = 0x30;
+    const CFG_COUNT_OTHERS: u32 = 0x34;
+    const CFG_AUDIO: u32 = 0x38;
+    const CFG_RIDER: u32 = 0x3c;
+    const CFG_GAIN: u32 = 0x40;
+    const CFG_ADD_SOURCE: u32 = 0x44;
+    const CFG_PLAY_PUSHED: u32 = 0x48;
+    const CFG_FIND_INSTANCE: u32 = 0x4c;
+    const CFG_NAME_WRITE: u32 = 0x50;
+    const CFG_JOURNAL_T1: u32 = 0x60;
+    const CFG_JOURNAL_T2: u32 = 0x68;
+
+    const SELF: u32 = DATA + 0x12000;
+    const MANAGER: u32 = DATA + 0x12400;
+    const RIDER: u32 = DATA + 0x12600;
+    const INSTANCE: u32 = DATA + 0x13000;
+    const AUDIO: u32 = DATA + 0x20000;
+    const AUDIO_P: u32 = DATA + 0x20400;
+    const MGR: u32 = DATA + 0x20800;
+    const ENTRIES: u32 = DATA + 0x22000;
+    const BANKS: u32 = DATA + 0x22100;
+    const SAMPLES: u32 = DATA + 0x22200;
+    const TABLES: u32 = DATA + 0x23000;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_is_type5 s08 OVERRIDE_002B5838 f_002b5838__generated |c| {
+            let v = c.bus.read32(CFG + CFG_IS_TYPE5);
+            answer(c, v)
+        };
+        fake_is_dup s08 OVERRIDE_002B66E8 f_002b66e8__generated |c| {
+            let v = c.bus.read32(CFG + CFG_IS_DUP);
+            answer(c, v)
+        };
+        fake_get_info s08 OVERRIDE_002B5818 f_002b5818__generated |c| {
+            let a2 = c.g[A2][0] as u32;
+            let a3 = c.g[A3][0] as u32;
+            let t0 = c.g[T0][0] as u32;
+            let bank = c.bus.read32(CFG + CFG_GET_BANK);
+            let sample = c.bus.read32(CFG + CFG_GET_SAMPLE);
+            let deferred = c.bus.read32(CFG + CFG_GET_DEFERRED);
+            c.bus.write32(a2, bank);
+            c.bus.write32(a3, sample);
+            c.bus.write32(t0, deferred);
+            c.sd(CFG + CFG_JOURNAL_T1, c.g[T1][0]);
+            c.sd(CFG + CFG_JOURNAL_T2, c.g[T2][0]);
+            let v = c.bus.read32(CFG + CFG_FOUND);
+            answer(c, v)
+        };
+        fake_reset s08 OVERRIDE_002B5898 f_002b5898__generated |c| answer(c, 0);
+        fake_audio s07 OVERRIDE_0028B180 f_0028b180__generated |c| {
+            let v = c.bus.read32(CFG + CFG_AUDIO);
+            answer(c, v)
+        };
+        fake_find_rider s07 OVERRIDE_00285D98 f_00285d98__generated |c| {
+            let v = c.bus.read32(CFG + CFG_RIDER);
+            answer(c, v)
+        };
+        fake_count_others s08 OVERRIDE_002B6630 f_002b6630__generated |c| {
+            let v = c.bus.read32(CFG + CFG_COUNT_OTHERS);
+            answer(c, v)
+        };
+        fake_strcmp s15 OVERRIDE_004165A8 f_004165a8__generated |c| {
+            let v = c.bus.read32(CFG + CFG_STRCMP);
+            answer(c, v)
+        };
+        fake_get_name s08 OVERRIDE_002B5878 f_002b5878__generated |c| {
+            let a2 = c.g[A2][0] as u32;
+            let w = c.bus.read32(CFG + CFG_NAME_WRITE);
+            c.bus.write32(a2, w);
+            let v = c.bus.read32(CFG + CFG_GETNAME);
+            answer(c, v)
+        };
+        fake_load_trigger_bank s08 OVERRIDE_0029B818 f_0029b818__generated |c| {
+            let a2 = c.g[A2][0] as u32;
+            c.bus.write32(a2, 3);
+            let v = c.bus.read32(CFG + CFG_LOAD_RESULT);
+            answer(c, v)
+        };
+        fake_flag4 s08 OVERRIDE_002B67D8 f_002b67d8__generated |c| {
+            let v = c.bus.read32(CFG + CFG_FLAG4);
+            answer(c, v)
+        };
+        fake_was_played s08 OVERRIDE_002B6808 f_002b6808__generated |c| {
+            let v = c.bus.read32(CFG + CFG_WAS_PLAYED);
+            answer(c, v)
+        };
+        fake_flag8 s08 OVERRIDE_002B6988 f_002b6988__generated |c| {
+            let v = c.bus.read32(CFG + CFG_FLAG8);
+            answer(c, v)
+        };
+        fake_crossing s08 OVERRIDE_002B69B8 f_002b69b8__generated |c| {
+            let v = c.bus.read32(CFG + CFG_CROSSING);
+            answer(c, v)
+        };
+        fake_push_params s08 OVERRIDE_002A7468 f_002a7468__generated |c| answer(c, 0);
+        fake_add_source s08 OVERRIDE_002A7678 f_002a7678__generated |c| {
+            let v = c.bus.read32(CFG + CFG_ADD_SOURCE);
+            answer(c, v)
+        };
+        fake_stop_handle s08 OVERRIDE_002AD5F0 f_002ad5f0__generated |c| answer(c, 0);
+        fake_set_source_param s08 OVERRIDE_002A7340 f_002a7340__generated |c| answer(c, 0);
+        fake_find_instance s08 OVERRIDE_002AD550 f_002ad550__generated |c| {
+            let v = c.bus.read32(CFG + CFG_FIND_INSTANCE);
+            answer(c, v)
+        };
+        fake_gain s07 OVERRIDE_00287968 f_00287968__generated |c| {
+            let v = c.bus.read32(CFG + CFG_GAIN);
+            answer(c, v)
+        };
+        fake_memset s15 OVERRIDE_00416210 f_00416210__generated |c| answer(c, 0);
+        fake_play_pushed s07 OVERRIDE_002906B8 f_002906b8__generated |c| {
+            let v = c.bus.read32(CFG + CFG_PLAY_PUSHED);
+            answer(c, v)
+        };
+    }
+
+    fn put_table(c: &mut Cpu, q: u32, off: u32, table: u32) {
+        put32(c, q.wrapping_add(off), table);
+    }
+
+    // Branches: idle vs running handle; start crowd/sound; duplicate reset; GetInfo not found
+    // reset, deferred store, banked rider mismatch/count-active reset, named/unnamed GetName
+    // reset/success, LoadTriggerBank result 1/not-1, flag-4 WasPlayed reset, both flag-8
+    // crossings, crowd and sound play paths; running restart with/without StopHandle, follow
+    // crowd SetSourceParam, follow sound FindInstance zero/nonzero, silent NO_HANDLE returns;
+    // volume clamp negative/in-range/large, target on/off, queue slot indices 0..3.
+    #[test]
+    fn world_trigger_instance_update_boundary() {
+        fakes::boundary(
+            ssx3_ee::s08::f_002b4c38__generated,
+            a_world_trigger_instance_update,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                arm(c);
+                let case = seed % 32;
+                let extra = seed / 32;
+                let nonbank = [0u32, 1, 2, 4, 0xffff_ffff][extra as usize % 5];
+                let mut is_type5 = 0u32;
+                let mut is_dup = 0u32;
+                let mut found = 1u32;
+                let mut bank = nonbank;
+                let mut deferred = 0u32;
+                let mut rider_match = 1u32;
+                let mut others = 0u32;
+                let mut strcmp_ret = 1u32;
+                let mut getname_ret = 1u32;
+                let mut load_result = 1u32;
+                let mut flag4 = 0u32;
+                let mut was_played = 1u32;
+                let mut flag8 = 0u32;
+                let mut crossing = 1u32;
+                let mut handle: i32 = -1;
+                let mut running_crowd = 1u32;
+                let mut find_instance = 0u32;
+                let mut has_target = extra % 2 == 0;
+                let mut cur = extra % 3;
+                let mut vol_bits = [
+                    0x3e00_0000u32,
+                    0x3f00_0000,
+                    0x3f80_0000,
+                    0xbf00_0000,
+                    0x4000_0000,
+                ][extra as usize % 5];
+                match case {
+                    0 => {
+                        is_type5 = 1;
+                        found = 0;
+                    }
+                    1 => {
+                        is_dup = 1;
+                    }
+                    2 => {
+                        found = 0;
+                    }
+                    3 => {
+                        deferred = 1;
+                    }
+                    4 => {
+                        flag4 = 1;
+                        was_played = 0;
+                    }
+                    5 => {
+                        flag8 = 1;
+                        crossing = 0;
+                    }
+                    6 => {
+                        has_target = false;
+                        cur = 0;
+                        vol_bits = 0x3e00_0000;
+                    }
+                    7 => {
+                        flag4 = 1;
+                        was_played = 1;
+                        flag8 = 1;
+                        crossing = 1;
+                        has_target = true;
+                        cur = 1;
+                        vol_bits = 0xbf00_0000;
+                    }
+                    8 => {
+                        is_type5 = 1;
+                        has_target = false;
+                        cur = 2;
+                        vol_bits = 0x4000_0000;
+                    }
+                    9 => {
+                        is_type5 = 1;
+                        flag4 = 1;
+                        was_played = 1;
+                        flag8 = 1;
+                        crossing = 1;
+                        has_target = true;
+                        cur = 0;
+                        vol_bits = 0x3f00_0000;
+                    }
+                    10 => {
+                        bank = 3;
+                        rider_match = 0;
+                    }
+                    11 => {
+                        bank = 3;
+                        others = 1;
+                    }
+                    12 => {
+                        bank = 3;
+                        load_result = 0;
+                        flag8 = 1;
+                        crossing = 1;
+                    }
+                    13 => {
+                        bank = 3;
+                        load_result = 1;
+                        flag8 = 1;
+                        crossing = 0;
+                    }
+                    14 => {
+                        bank = 3;
+                        strcmp_ret = 0;
+                        getname_ret = 0;
+                    }
+                    15 => {
+                        is_type5 = 1;
+                        bank = 3;
+                        strcmp_ret = 0;
+                        getname_ret = 1;
+                        load_result = 1;
+                        flag4 = 1;
+                        was_played = 1;
+                        has_target = true;
+                        cur = 2;
+                        vol_bits = 0x3e00_0000;
+                    }
+                    16 => {
+                        handle = 0;
+                        running_crowd = 1;
+                    }
+                    17 => {
+                        handle = 5;
+                        running_crowd = 0;
+                        find_instance = 0;
+                    }
+                    18 => {
+                        handle = 5;
+                        running_crowd = 0;
+                        find_instance = INSTANCE;
+                    }
+                    19 => {
+                        handle = -9999;
+                        running_crowd = 1;
+                    }
+                    20 => {
+                        handle = -9999;
+                        running_crowd = 0;
+                    }
+                    21 => {
+                        handle = 5;
+                        flag8 = 1;
+                        crossing = 0;
+                        running_crowd = 1;
+                    }
+                    22 => {
+                        handle = 5;
+                        flag8 = 1;
+                        crossing = 0;
+                        running_crowd = 0;
+                        find_instance = INSTANCE;
+                    }
+                    23 => {
+                        handle = -9999;
+                        flag8 = 1;
+                        crossing = 1;
+                        has_target = false;
+                        cur = 1;
+                    }
+                    24 => {
+                        handle = 7;
+                        flag8 = 1;
+                        crossing = 1;
+                        has_target = true;
+                        cur = 2;
+                        vol_bits = 0x4000_0000;
+                    }
+                    25 => {
+                        handle = 7;
+                        flag8 = 1;
+                        crossing = 1;
+                        has_target = false;
+                        cur = 0;
+                        vol_bits = 0xbf00_0000;
+                    }
+                    26 => {
+                        handle = 0x7fff_fffe;
+                        flag8 = 1;
+                        crossing = 1;
+                        has_target = true;
+                        cur = 1;
+                        vol_bits = 0x3f80_0000;
+                    }
+                    27 => {
+                        bank = 3;
+                        strcmp_ret = 0;
+                        getname_ret = 1;
+                        load_result = 1;
+                        flag8 = 1;
+                        crossing = 1;
+                        has_target = false;
+                        cur = 1;
+                        vol_bits = 0x4000_0000;
+                    }
+                    28 => {
+                        bank = 3;
+                        load_result = 1;
+                        flag4 = 1;
+                        was_played = 1;
+                        has_target = true;
+                        cur = 2;
+                        vol_bits = 0xbf00_0000;
+                    }
+                    29 => {
+                        is_type5 = 1;
+                        bank = 3;
+                        others = (-3i32) as u32;
+                        load_result = 1;
+                        flag8 = 1;
+                        crossing = 1;
+                        has_target = false;
+                        cur = 1;
+                        vol_bits = 0x3e00_0000;
+                    }
+                    30 => {
+                        is_type5 = 1;
+                        flag4 = 1;
+                        was_played = 0;
+                    }
+                    _ => {
+                        is_type5 = 0xdead_beef;
+                        has_target = true;
+                        cur = 1;
+                        vol_bits = 0x3f00_0000;
+                    }
+                }
+
+                // Fixture objects and audio/queue layout (random filler, seeded tables).
+                fill(c, &mut r, SELF, 0x80 / 4);
+                fill(c, &mut r, RIDER, 0x880 / 4);
+                fill(c, &mut r, INSTANCE, 0x80 / 4);
+                fill(c, &mut r, AUDIO, 0x140 / 4);
+                fill(c, &mut r, AUDIO_P, 0x20 / 4);
+                fill(c, &mut r, MGR, 0x260 / 4);
+                fill(c, &mut r, ENTRIES, 0x100 / 4);
+                fill(c, &mut r, BANKS, 0x40 / 4);
+                fill(c, &mut r, SAMPLES, 0x40 / 4);
+                fill(c, &mut r, TABLES, (13 * 0x100) / 4);
+                put32(c, AUDIO, MGR);
+                put32(c, AUDIO + 4, BANKS);
+                put32(c, AUDIO + 8, SAMPLES);
+                put32(c, AUDIO + 0x118, AUDIO_P);
+                put32(c, AUDIO_P, MGR);
+                put32(c, MGR + 0x1f4, cur);
+                put32(c, MGR + 0x1f8, ENTRIES);
+                let q = MGR + 0x1d8;
+                let offs = [
+                    0x34u32, 0x38, 0x3c, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84,
+                ];
+                for (i, off) in offs.into_iter().enumerate() {
+                    put_table(c, q, off, TABLES + 0x100 * i as u32);
+                }
+                for i in 0..6u32 {
+                    put32(c, MGR + 0x1dc + 4 * i, r.next_u32());
+                }
+
+                let owner = r.next_u32() | 1;
+                put32(
+                    c,
+                    RIDER + RIDER_OWNER,
+                    if rider_match != 0 {
+                        owner
+                    } else {
+                        owner ^ 0x55
+                    },
+                );
+                put32(c, SELF + WTI_ID, r.next_u32() | 1);
+                put32(c, SELF + WTI_KEY, r.next_u32());
+                put32(c, SELF + WTI_INDEX, 1 + (r.next_u32() % 16));
+                put32(c, SELF + WTI_VOLUME, vol_bits);
+                put32(
+                    c,
+                    SELF + WTI_HAS_TARGET,
+                    if has_target {
+                        1 + (r.next_u32() & 0xff)
+                    } else {
+                        0
+                    },
+                );
+                for i in 0..3u32 {
+                    put32(c, SELF + WTI_TARGET + 4 * i, r.next_u32());
+                }
+                put32(c, SELF + WTI_HANDLE, handle as u32);
+                put32(
+                    c,
+                    SELF + WTI_CROWD,
+                    if running_crowd != 0 {
+                        1 + (r.next_u32() & 0xff)
+                    } else {
+                        0
+                    },
+                );
+                put32(c, SELF + WTI_OWNER, owner);
+                put32(c, SELF + WTI_BANK_NAME, r.next_u32() | 1);
+                put32(c, SELF + WTI_BANK_NAME + 4, 0);
+                put32(c, SELF + WTI_BANK, r.next_u32());
+                put32(c, SELF + WTI_SAMPLE, r.next_u32());
+
+                put32(c, GAME_GP.wrapping_add(GP_MANAGER), MANAGER);
+                put32(
+                    c,
+                    GAME_GP.wrapping_sub(GP_FADE),
+                    if extra % 2 == 0 {
+                        0x3dcc_cccd
+                    } else {
+                        r.next_u32()
+                    },
+                );
+
+                let sample = r.next_u32();
+                put32(c, CFG + CFG_IS_TYPE5, is_type5);
+                put32(c, CFG + CFG_IS_DUP, is_dup);
+                put32(c, CFG + CFG_FOUND, found);
+                put32(c, CFG + CFG_GET_BANK, bank);
+                put32(c, CFG + CFG_GET_SAMPLE, sample);
+                put32(c, CFG + CFG_GET_DEFERRED, deferred);
+                put32(c, CFG + CFG_STRCMP, strcmp_ret);
+                put32(c, CFG + CFG_GETNAME, getname_ret);
+                put32(c, CFG + CFG_LOAD_RESULT, load_result);
+                put32(c, CFG + CFG_FLAG4, flag4);
+                put32(c, CFG + CFG_WAS_PLAYED, was_played);
+                put32(c, CFG + CFG_FLAG8, flag8);
+                put32(c, CFG + CFG_CROSSING, crossing);
+                put32(c, CFG + CFG_COUNT_OTHERS, others);
+                put32(c, CFG + CFG_AUDIO, AUDIO);
+                put32(c, CFG + CFG_RIDER, RIDER);
+                put32(c, CFG + CFG_GAIN, r.next_u32());
+                put32(c, CFG + CFG_ADD_SOURCE, r.next_u32());
+                put32(c, CFG + CFG_PLAY_PUSHED, r.next_u32());
+                put32(c, CFG + CFG_FIND_INSTANCE, find_instance);
+                put32(c, CFG + CFG_NAME_WRITE, r.next_u32() | 1);
+                put32(c, CFG + CFG_JOURNAL_T1, 0);
+                put32(c, CFG + CFG_JOURNAL_T2, 0);
+                c.g[A0][0] = sx(SELF);
+            },
+        );
+    }
+}

@@ -51,11 +51,6 @@ pub(crate) fn add(a: u64, b: u64) -> u64 {
     sx((a as u32).wrapping_add(b as u32))
 }
 
-/// `sll r, 5` / `sll r, 2` / ...: 32-bit shift, sign-extended.
-#[inline(always)]
-pub(crate) fn shl(a: u64, n: u32) -> u64 {
-    sx((a as u32) << n)
-}
 
 // ---------------------------------------------------------------------------
 // SND_EeMix (0x3c8968)
@@ -233,15 +228,7 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------ SNDSTRM
 
-    /// Gated slot fakes (the suite runs tests in parallel): a fake runs only
-    /// while its magic is at this address of the machine's RAM, else the body
-    /// the slot held.
-    pub(crate) const OC337_CTRL: u32 = DATA + 0x20_0000;
 
-    /// Arm the fake whose magic is `magic`.
-    pub(crate) fn oc337_arm(c: &mut Cpu, magic: u32) {
-        c.bus.write32(OC337_CTRL, magic);
-    }
 
     /// Run event seeds: after the fixture, schedule an event at the first
     /// back edge (for both bodies alike).
@@ -1036,110 +1023,8 @@ pub(crate) mod tests {
 
     driven!(oc696_gen_mix_scaled, ee::s14::f_003cbb78__generated);
 
-    use crate::difftest::DATA as DATA_m5;
 
-    /// The word that arms oc792's callee fakes in a machine's RAM.
-    pub(crate) const OC792_CTRL: u32 = DATA_m5 + 0x34_0000;
 
-    pub(crate) const OC792_MAGIC: u32 = 0x0792_f4ce;
-
-    pub(crate) const OC792_AUX: u32 = DATA_m5 + 0x2_0000;
-
-    /// The mailbox word of the fake for `addr` (0: the fake's own result).
-    pub(crate) fn oc792_mail(addr: u32) -> u32 {
-        DATA_m5 + 0x34_1000 + (addr & 0xffc)
-    }
-
-    /// Arm the gated fakes in this machine.
-    pub(crate) fn oc792_arm(c: &mut Cpu) {
-        c.bus.write32(OC792_CTRL, OC792_MAGIC);
-    }
-
-    /// Make the fake for `addr` return `v` in `v0` (stored +3).
-    pub(crate) fn oc792_force(c: &mut Cpu, addr: u32, v: u32) {
-        c.bus.write32(oc792_mail(addr), v.wrapping_add(3));
-    }
-
-    /// The fake callee: logs the call like `fakes::fake_call`, then returns the
-    /// forced result of its mailbox unless it unwound.
-    pub(crate) fn oc792_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let mail = c.bus.read32(oc792_mail(addr));
-        fakes::fake_call(c, addr);
-        if c.pc == ra && mail != 0 {
-            c.g[V0][0] = (mail - 3) as u64;
-        }
-    }
-
-    macro_rules! oc792_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC792_CTRL) != OC792_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc792_fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc792_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc792_fakes!(
-        (
-            oc792_fk_2a6430,
-            OC792_PREV_2A6430,
-            ee::s08::OVERRIDE_002A6430,
-            ee::s08::f_002a6430__generated,
-            0x002a_6430
-        ),
-        (
-            oc792_fk_2ae478,
-            OC792_PREV_2AE478,
-            ee::s08::OVERRIDE_002AE478,
-            ee::s08::f_002ae478__generated,
-            0x002a_e478
-        ),
-        (
-            oc792_fk_1a04c8,
-            OC792_PREV_1A04C8,
-            ee::s03::OVERRIDE_001A04C8,
-            ee::s03::f_001a04c8__generated,
-            0x001a_04c8
-        ),
-        (
-            oc792_fk_19e498,
-            OC792_PREV_19E498,
-            ee::s03::OVERRIDE_0019E498,
-            ee::s03::f_0019e498__generated,
-            0x0019_e498
-        ),
-        (
-            oc792_fk_317e50,
-            OC792_PREV_317E50,
-            ee::s10::OVERRIDE_00317E50,
-            ee::s10::f_00317e50__generated,
-            0x0031_7e50
-        ),
-        (
-            oc792_fk_3b6a38,
-            OC792_PREV_3B6A38,
-            ee::s13::OVERRIDE_003B6A38,
-            ee::s13::f_003b6a38__generated,
-            0x003b_6a38
-        ),
-        (
-            oc792_fk_3b8530,
-            OC792_PREV_3B8530,
-            ee::s13::OVERRIDE_003B8530,
-            ee::s13::f_003b8530__generated,
-            0x003b_8530
-        ),
-    );
 
     pub(crate) use crate::game::ui::uivector::tests::SEEDS_7 as SEEDS;
 

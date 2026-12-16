@@ -1302,25 +1302,9 @@ pub(crate) mod callee {
         f: ee::s07::ScriptList_Add,
     };
 
-    pub const SSX_AUDIO_RIDER_SAY_20B9: Callee = Callee {
-        addr: 0x002a_1400,
-        f: ee::s08::SSXAudioSystem_RiderSay20B9,
-    };
 
-    pub const CROWD_INSTANCE_PLAY_TRICK: Callee = Callee {
-        addr: 0x002a_64a0,
-        f: ee::s08::CrowdAudio_InstancePlayTrick,
-    };
 
-    pub const CROWD_INSTANCE_PLAY_FALL: Callee = Callee {
-        addr: 0x002a_6648,
-        f: ee::s08::CrowdAudio_InstancePlayFall,
-    };
 
-    pub const CROWD_INSTANCE_STOP_ANTICIPATE: Callee = Callee {
-        addr: 0x002a_6808,
-        f: ee::s08::CrowdAudio_InstanceStopAnticipate,
-    };
 
     pub const BUILTIN_DELETE_2: Callee = Callee {
         addr: 0x0031_7e50,
@@ -1407,15 +1391,7 @@ pub(crate) mod callee {
         f: ee::s06::f_0023fb20,
     };
 
-    pub const SND_BANK_MAN_UNLOAD_BANK: Callee = Callee {
-        addr: 0x0028_bce8,
-        f: ee::s07::f_0028bce8,
-    };
 
-    pub const SSX_AUDIO_ARCADE_SAY: Callee = Callee {
-        addr: 0x002a_3de0,
-        f: ee::s08::f_002a3de0,
-    };
 
     pub const REWARDS_FILE_UNLOAD: Callee = Callee {
         addr: 0x0015_ae00,
@@ -1591,10 +1567,7 @@ pub(crate) mod callee {
     };
 
     // s08
-    pub const BANK_MONITOR_STOP_HANDLE: Callee = Callee {
-        addr: 0x002a_d5f0,
-        f: ee::s08::f_002ad5f0,
-    };
+
 
     pub const MEM_CARD_ASCII_CHAR_TO_SJIS: Callee = Callee {
         addr: 0x002c_2338,
@@ -1706,55 +1679,16 @@ pub(crate) mod callee {
     };
 
     // Audio speech helpers.
-    pub const IS_PA_SPEECH_ON: Callee = Callee {
-        addr: 0x0029_f128,
-        f: ee::s08::f_0029f128,
-    };
 
-    pub const IS_REPLAY_PLAYING: Callee = Callee {
-        addr: 0x0028_8ae0,
-        f: ee::s07::f_00288ae0,
-    };
 
-    pub const RIDER_123168: Callee = Callee {
-        addr: 0x0012_3168,
-        f: ee::s00::f_00123168,
-    };
 
-    pub const IS_RACE_TYPE_4OR5: Callee = Callee {
-        addr: 0x002a_4248,
-        f: ee::s08::f_002a4248,
-    };
 
-    pub const BANK_MONITOR_ADD_TIMER_2: Callee = Callee {
-        addr: 0x002a_dca0,
-        f: ee::s08::f_002adca0,
-    };
 
-    pub const SPEECH_SET_EVENT_CONTEXT: Callee = Callee {
-        addr: 0x002b_1458,
-        f: ee::s08::f_002b1458,
-    };
 
-    pub const GET_LANGUAGE_MASK: Callee = Callee {
-        addr: 0x0029_f198,
-        f: ee::s08::f_0029f198,
-    };
 
-    pub const GET_RIDER_VOICE_MASK: Callee = Callee {
-        addr: 0x002a_1d48,
-        f: ee::s08::f_002a1d48,
-    };
 
-    pub const GET_FINISH_SPEECH_MASK: Callee = Callee {
-        addr: 0x002a_1e68,
-        f: ee::s08::f_002a1e68,
-    };
 
-    pub const SPEECH_QUEUE: Callee = Callee {
-        addr: 0x003d_8008,
-        f: ee::s14::f_003d8008,
-    };
+
 
     // Network teardown.
 

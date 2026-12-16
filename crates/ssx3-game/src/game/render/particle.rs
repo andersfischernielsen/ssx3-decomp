@@ -845,10 +845,6 @@ pub(crate) mod callee {
         f: ee::s12::f_00366fe0,
     };
 
-    pub const INI_PARSER_SKIP_TO_EOL: Callee = Callee {
-        addr: 0x002a_7a90,
-        f: ee::s08::IniParser_SkipToEol,
-    };
 
     pub const CPS2_MEM_CARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
@@ -942,7 +938,6 @@ pub(crate) mod callee {
 
     pub const BENEW_RACE_INT_IS_STATION_TRACK_BY_INDEX: u32 = 0x0014_4cc0;
 
-    pub const SND_SPU_MEM_SET_BASE: u32 = 0x003b_5b20;
 
     pub const SCE_MC_SEEK: u32 = 0x0040_9f28;
 

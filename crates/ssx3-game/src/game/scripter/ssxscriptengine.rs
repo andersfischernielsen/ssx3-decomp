@@ -72,20 +72,8 @@ pub(crate) mod callee {
         f: ee::s06::BuddyMan_Disconnect,
     };
 
-    pub const SSX_AUDIO_SYSTEM_DJ_SAY_20E5: Callee = Callee {
-        addr: 0x002a_26f0,
-        f: ee::s08::SSXAudioSystem_DJSay20E5,
-    };
 
-    pub const SPEECH_SYSTEM_CANCEL_PENDING_INSTANCE: Callee = Callee {
-        addr: 0x002b_1758,
-        f: ee::s08::SpeechSystem_CancelPendingInstance,
-    };
 
-    pub const MUSIC_PLAYER_GET_SELECTED_SONG_SED_VALUE: Callee = Callee {
-        addr: 0x002b_4908,
-        f: ee::s08::MusicPlayer_GetSelectedSongSedValue,
-    };
 
     pub const C_TRANSITION_MAN_START: Callee = Callee {
         addr: 0x002e_4370,
@@ -192,25 +180,9 @@ pub(crate) mod callee {
         f: ee::s07::cSetupMan_SendPacket,
     };
 
-    pub const RIDER_SAY_20B9: Callee = Callee {
-        addr: 0x002a_1400,
-        f: ee::s08::SSXAudioSystem_RiderSay20B9,
-    };
 
-    pub const STOP_BOARD_LOOPS: Callee = Callee {
-        addr: 0x0029_2b48,
-        f: ee::s07::SSXAudioSystem_StopBoardLoops,
-    };
 
-    pub const START_RIDER_BOARD_LOOPS: Callee = Callee {
-        addr: 0x0029_2a50,
-        f: ee::s07::SSXAudioSystem_StartRiderBoardLoops,
-    };
 
-    pub const GET_RACE_MAN: Callee = Callee {
-        addr: 0x0028_b1d8,
-        f: ee::s07::SSXAudioSystem_GetRaceMan,
-    };
 
     pub const SETUP_MAN_SET_LOCAL_CHARACTER: Callee = Callee {
         addr: 0x0026_4cf0,

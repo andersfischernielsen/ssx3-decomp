@@ -1,7 +1,1228 @@
-//! `worldtriggermanager_4` (sound system, bank manager/monitor, audio and stream states).
-//! Placeholder: the writer replaces this file.
+//! `worldtriggermanager_4` (sound system, world triggers and world sounds): native
+//! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-worldtriggermanager-4`):
+//! `cWorldSound_Update`, `WorldSound_ComputeFalloff`, `cWorldSound_GetTriggerIds` and
+//! `WorldTriggerInstance_Stop`.
+//!
+//! `WorldTriggerManager_PlayTriggerSound` (0x002b5f60) is implemented and bounded against its
+//! generated body but is **held out of `TYPED`** (Rule 4): legacy
+//! `WorldTriggerManager_GetTriggerInfo` (0x002b63d0) writes a private three-word contract
+//! record (`bank`, `sample`, `extra`) into the caller's guest stack, and the body reads `extra`
+//! back and passes `bank`/`sample` on into the audio system's push arrays. Its frontier is that
+//! out-record at `sp+0`, `sp+4`, `sp+8` around the 0x2b6004 call; no other function here hands
+//! private stack scratch to a callee.
+//!
+//! Game state stays in guest RAM at its address and layout through the named offsets below
+//! (`cWorldSound` listener lists of 0x120 bytes, the falloff `.lit4` constants and jump table,
+//! trigger records by type-dependent stride, the world-trigger instance, the audio system's
+//! bank-monitor push queue, and the rider/trigger manager fields). Calls to every other
+//! function stay `gcall`s by address, so call logs match the old bodies'.
+//!
+//! Floats: `WorldSound_ComputeFalloff` uses `FpuF32` for every operation, including the compare
+//! against the knee and the `.lit4` slope, so operation order and bit patterns match the FPU
+//! exactly. `WorldTriggerInstance_Stop` writes the -1.0f fade through `f0`/`swc1`.
+//!
+//! Not reproduced on purpose: cycle charges, stack frames and register saves, event delivery in
+//! the loops beyond the old back-edge checks (native code charges no cycles), stale argument
+//! registers the old bodies leave for callees that do not read them, and the `v0` leftovers of
+//! void functions. Kernel services: none (the sound lock calls are guest calls).
 
+use crate::abi::{arg, farg, ret, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::events::{deliver_event_here, event_due};
+use crate::guest::Addr;
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const CWORLD_REFRESH_NEARBY_EMITTERS: u32 = 0x002b_75d0;
+const CWORLD_PROCESS_EMITTER: u32 = 0x002b_7908;
+const WTM_ANY_TRIGGER_FLAGGED: u32 = 0x002b_6740;
+const WTM_MARK_PLAYED: u32 = 0x002b_6868;
+const WTM_GET_TRIGGER_INFO: u32 = 0x002b_63d0;
+const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+const MEMSET: u32 = 0x0041_6210;
+const AUDIO_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
+const AUDIO_GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
+const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
+const CROWD_AUDIO_REMOVE_SOURCE: u32 = 0x002a_72d8;
+const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
+
+// --- Guest data and offsets. -------------------------------------------------------------------
+
+/// `cWorldSound` listener list stride: `self + index * 0x120`; the list starts with its count
+/// word and then the emitter pointers.
+const WS_LIST_STRIDE: u32 = 0x120;
+const WS_UPDATE_LOOP_HEAD: u32 = 0x002b_78a8;
+
+/// Falloff `.lit4` offsets from `gp` (the knee 0.7 and the slope after it).
+const FALLOFF_KNEE: u32 = 0x4534;
+const FALLOFF_KNEE_SLOPE: u32 = 0x4530;
+
+/// `cWorldSound` trigger data: `+0x8c` trigger data, whose `+0x10` is the header
+/// `{word offset to the records, record count}`; record strides by type.
+const OC325_SOUND_TDATA: u32 = 0x8c;
+const OC325_TRIGGER_HDR: u32 = 0x10;
+const OC325_TRIGGER_STRIDE: [u32; 4] = [0x1c, 0x30, 0x30, 0x18];
+
+/// `WorldTriggerManager`: trigger table pointer (`+0x33c`), 8-byte `{type, info}` entries, type
+/// 3 muted; last event (`+0x328`).
+const WTM_TRIGGERS: u32 = 0x33c;
+const WTM_LAST_EVENT: u32 = 0x328;
+const WTM_TYPE_MUTED: u32 = 3;
+
+/// `sWorldTrigger70` (world trigger instance): sound handle, crowd-source flag, active byte,
+/// sound words and fade value.
+const WTI_HANDLE: u32 = 0x30;
+const WTI_CROWD: u32 = 0x38;
+const WTI_ACTIVE: u32 = 0x40;
+const WTI_SND: u32 = 0x60;
+const WTI_FADE: u32 = 0x68;
+const WTI_NO_HANDLE: u32 = 0xffff_d8f1;
+
+/// The byte stored into the active flag and the -1.0f fade / quarter-second fade argument.
+const ACTIVE_BYTE_GLOBAL: u32 = 0x004a_35a8;
+const FADE_QUARTER: u32 = 0x3e80_0000;
+const MINUS_ONE_F32: u32 = 0xbf80_0000;
+
+/// `SSXAudioSystem` / bank-monitor push queue layout (queue = monitor + 0x1d8): count, records
+/// pointer, inline handles and slot bytes, template, and the per-slot pointer tables.
+const BM_QUEUE: u32 = 0x1d8;
+const BM_RECORD_SIZE: u32 = 0x18;
+const Q_COUNT: u32 = 0x1c;
+const Q_RECORDS: u32 = 0x20;
+const Q_TABLE_34: u32 = 0x34;
+const Q_TABLE_38: u32 = 0x38;
+const Q_TABLE_3C: u32 = 0x3c;
+const Q_SLOTS: u32 = 0x40;
+const Q_TABLE_60: u32 = 0x60;
+const Q_TABLE_64: u32 = 0x64;
+const Q_TABLE_68: u32 = 0x68;
+const Q_TABLE_6C: u32 = 0x6c;
+const Q_TABLE_70: u32 = 0x70;
+const Q_TABLE_74: u32 = 0x74;
+const Q_TABLE_78: u32 = 0x78;
+const Q_TABLE_7C: u32 = 0x7c;
+const Q_TABLE_80: u32 = 0x80;
+const Q_TABLE_84: u32 = 0x84;
+/// monitor-relative offsets: inline handle array (`+0x1fc`), queue template (`+0x1dc`), and
+/// the audio system's monitor / push-bank / push-sample / channel-table fields.
+const BM_HANDLES_OFFSET: u32 = 0x1fc;
+const BM_TEMPLATE_OFFSET: u32 = 0x1dc;
+const AUDIO_MONITOR: u32 = 0x0;
+const AUDIO_PUSH_BANK: u32 = 0x4;
+const AUDIO_PUSH_SAMPLE: u32 = 0x8;
+const AUDIO_CHANNELS: u32 = 0x118;
+/// The rider's position-source field handed to the queue.
+const RIDER_POS_SOURCE: u32 = 0x110;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Run `f` in a scratch frame of `size` bytes below `sp`; restore `sp` only when `f` succeeded.
+fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(size) & !0xf;
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+// --- 0x002b7848 cWorldSound_Update -------------------------------------------------------------
+
+/// `void cWorldSound_Update(cWorldSound* self, void* listener, int index)` (0x2b7848): refresh
+/// the listener's nearby-emitter list (`self + index * 0x120`), then process each of its entries
+/// (the count is reloaded every round, as the old loop does). The listener argument is passed
+/// through to `cWorldSound_RefreshNearbyEmitters(list, listener)`.
+pub fn c_world_sound_update(c: &mut Cpu, self_ptr: u32, listener: u32, index: u32) -> R<()> {
+    let list = self_ptr.wrapping_add(index.wrapping_mul(WS_LIST_STRIDE));
+    gcall(c, CWORLD_REFRESH_NEARBY_EMITTERS, [list, listener])?;
+    let mut count = c.lw(list) as i64;
+    if count > 0 {
+        let mut i: u32 = 0;
+        loop {
+            let entry_slot = list.wrapping_add(4).wrapping_add(i.wrapping_mul(4));
+            let entry = c.lw(entry_slot);
+            if entry != 0 {
+                gcall(
+                    c,
+                    CWORLD_PROCESS_EMITTER,
+                    [self_ptr, listener, index, entry as u32],
+                )?;
+            }
+            i = i.wrapping_add(1);
+            count = c.lw(list) as i64;
+            if !((sx(i) as i64) < count) {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, WS_UPDATE_LOOP_HEAD);
+            }
+        }
+    }
+    Ok(())
+}
+
+// --- 0x002b82b8 WorldSound_ComputeFalloff ------------------------------------------------------
+
+/// `float WorldSound_ComputeFalloff(float curve, float t)` (0x2b82b8): the volume of a world
+/// sound at normalised distance `t` for falloff curve `(int)curve` (truncating conversion), all
+/// operations in `FpuF32` in the original order. The result is returned and left in `f13`/`f0`.
+pub fn world_sound_compute_falloff(c: &mut Cpu, curve: FpuF32, t: FpuF32) -> FpuF32 {
+    let curve_i = curve.to_i32();
+    let result = if !(0..6).contains(&curve_i) {
+        FpuF32::ZERO
+    } else {
+        match curve_i {
+            // 1 - t*t
+            0 => FpuF32::ONE - t * t,
+            // 1 - t / (1.5 - t/2)
+            1 => {
+                let half_t = t * FpuF32(0x3f00_0000);
+                let d = FpuF32(0x3fc0_0000) - half_t;
+                FpuF32::ONE - t.div(d)
+            }
+            // 1 - t
+            2 => FpuF32::ONE - t,
+            // u / (1.5 - u/2), u = 1 - t
+            3 => {
+                let u = FpuF32::ONE - t;
+                let half_u = u * FpuF32(0x3f00_0000);
+                let d = FpuF32(0x3fc0_0000) - half_u;
+                u.div(d)
+            }
+            // (1 - t)^2
+            4 => {
+                let u = FpuF32::ONE - t;
+                u * u
+            }
+            // full volume up to the knee, then a linear ramp to zero
+            5 => {
+                let gp = c.g[GP][0] as u32;
+                let knee = FpuF32(c.bus.read32(gp.wrapping_sub(FALLOFF_KNEE)));
+                if t.le(knee) {
+                    FpuF32::ONE
+                } else {
+                    let slope = FpuF32(c.bus.read32(gp.wrapping_sub(FALLOFF_KNEE_SLOPE)));
+                    (FpuF32::ONE - t) * slope
+                }
+            }
+            _ => FpuF32::ZERO,
+        }
+    };
+    c.f[13] = result.0;
+    c.f[0] = result.0;
+    result
+}
+
+// --- 0x002b5f60 WorldTriggerManager_PlayTriggerSound (held, Rule 4) ---------------------------
+
+/// `int WorldTriggerManager_PlayTriggerSound(WorldTriggerManager* m, void* event, int id,
+/// Rider* rider, int volume)` (0x2b5f60): play world trigger `id`. Muted triggers (type 3) return
+/// -1. A new `event` different from the last one first marks its flagged triggers as played. The
+/// trigger's info (legacy `WorldTriggerManager_GetTriggerInfo`) gives the bank and sample; they
+/// are pushed on the audio system's bank-monitor queue with the channel-7 gain and, for a rider,
+/// the position source and listener, then `Audio_PlayPushedSound` is called. Returns the play
+/// handle or -1.
+///
+/// Held out of `TYPED` under Rule 4: `GetTriggerInfo` writes its private out-record
+/// (`bank`/`sample`/`extra`) into the stack frame, and this body reads `extra` back and passes
+/// `bank`/`sample` into the push arrays. Kept and boundary-tested as an open candidate.
+pub fn world_trigger_manager_play_trigger_sound(
+    c: &mut Cpu,
+    manager: u32,
+    event: u32,
+    id: u32,
+    rider: u32,
+    volume: u32,
+) -> R<u32> {
+    let triggers = rd32(c, manager.wrapping_add(WTM_TRIGGERS));
+    let trigger_type = rd32(c, triggers.wrapping_add(id.wrapping_shl(3)));
+    if trigger_type == WTM_TYPE_MUTED {
+        return Ok(u32::MAX);
+    }
+
+    if event != 0 {
+        let last_event = rd32(c, manager.wrapping_add(WTM_LAST_EVENT));
+        if event == last_event {
+            wr32(c, manager.wrapping_add(WTM_LAST_EVENT), event);
+        } else {
+            let flagged = gcall(c, WTM_ANY_TRIGGER_FLAGGED, [manager, event])?;
+            if flagged != 0 {
+                gcall(c, WTM_MARK_PLAYED, [manager, event])?;
+            }
+            wr32(c, manager.wrapping_add(WTM_LAST_EVENT), event);
+        }
+    }
+
+    with_stack(c, 0x10, |c, out| -> R<u32> {
+        let sample_slot = out.wrapping_add(4);
+        let extra_slot = out.wrapping_add(8);
+        let found = gcall(
+            c,
+            WTM_GET_TRIGGER_INFO,
+            [manager, id, out, sample_slot, extra_slot, 1, 0],
+        )?;
+        if found == 0 {
+            return Ok(u32::MAX);
+        }
+        if rd32(c, extra_slot) != 0 {
+            return Ok(u32::MAX);
+        }
+
+        // Push a new entry on the monitor's queue.
+        let sys = gcall(c, AUDIO_GET_INSTANCE, [])?;
+        let bank = rd32(c, out);
+        let sample = rd32(c, sample_slot);
+        let monitor = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+        let queue = monitor.wrapping_add(BM_QUEUE);
+
+        let count_old = rd32(c, queue.wrapping_add(Q_COUNT));
+        wr32(c, queue.wrapping_add(Q_COUNT), count_old.wrapping_add(1));
+        let count = rd32(c, queue.wrapping_add(Q_COUNT));
+        let records = rd32(c, queue.wrapping_add(Q_RECORDS));
+        let record = records.wrapping_add(count.wrapping_mul(BM_RECORD_SIZE));
+        for k in 0..3u32 {
+            let src = monitor
+                .wrapping_add(BM_TEMPLATE_OFFSET)
+                .wrapping_add(k.wrapping_mul(8));
+            let q = Addr(src).read_u64_unaligned(c);
+            Addr(record.wrapping_add(k.wrapping_mul(8))).write_u64_unaligned(c, q);
+        }
+
+        // Inline handles[count] = 0, table 0x34[count] = 0.
+        let c_handles = rd32(c, queue.wrapping_add(Q_COUNT));
+        wr32(
+            c,
+            monitor
+                .wrapping_add(BM_HANDLES_OFFSET)
+                .wrapping_add(c_handles.wrapping_mul(4)),
+            0,
+        );
+        let c34 = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t34 = rd32(c, queue.wrapping_add(Q_TABLE_34));
+        wr32(c, t34.wrapping_add(c34.wrapping_mul(4)), 0);
+
+        // table 0x38[count] = sign-extended first byte of the record.
+        let c38 = rd32(c, queue.wrapping_add(Q_COUNT));
+        let rec_slot =
+            rd32(c, queue.wrapping_add(Q_RECORDS)).wrapping_add(c38.wrapping_mul(BM_RECORD_SIZE));
+        let first_byte = c.lb(rec_slot);
+        let t38 = rd32(c, queue.wrapping_add(Q_TABLE_38));
+        wr32(c, t38.wrapping_add(c38.wrapping_mul(4)), first_byte as u32);
+
+        // table 0x3c[count] = 0.
+        let c3c = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t3c = rd32(c, queue.wrapping_add(Q_TABLE_3C));
+        wr32(c, t3c.wrapping_add(c3c.wrapping_mul(4)), 0);
+
+        // memset(&queue.slots[count], 0, 8).
+        let c_slots = rd32(c, queue.wrapping_add(Q_COUNT));
+        let slots_dest = queue
+            .wrapping_add(c_slots.wrapping_mul(8))
+            .wrapping_add(Q_SLOTS);
+        gcall(c, MEMSET, [slots_dest, 0, 8])?;
+
+        // The entry's parameters (the old body sets these five registers, then stores).
+        let c60 = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t60 = rd32(c, queue.wrapping_add(Q_TABLE_60));
+        wr32(c, t60.wrapping_add(c60.wrapping_mul(4)), 0);
+
+        let c64 = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t64 = rd32(c, queue.wrapping_add(Q_TABLE_64));
+        wr32(c, t64.wrapping_add(c64.wrapping_mul(4)), 0);
+
+        let c68 = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t68 = rd32(c, queue.wrapping_add(Q_TABLE_68));
+        wr32(c, t68.wrapping_add(c68.wrapping_mul(4)), 0);
+
+        let c6c = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t6c = rd32(c, queue.wrapping_add(Q_TABLE_6C));
+        wr32(c, t6c.wrapping_add(c6c.wrapping_mul(4)), 0);
+
+        let c70a = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t70a = rd32(c, queue.wrapping_add(Q_TABLE_70));
+        wr32(
+            c,
+            t70a.wrapping_add(c70a.wrapping_mul(16)).wrapping_add(4),
+            0,
+        );
+        let c70b = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t70b = rd32(c, queue.wrapping_add(Q_TABLE_70));
+        wr32(c, t70b.wrapping_add(c70b.wrapping_mul(16)), 0x64);
+        let c70c = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t70c = rd32(c, queue.wrapping_add(Q_TABLE_70));
+        wr32(
+            c,
+            t70c.wrapping_add(c70c.wrapping_mul(16)).wrapping_add(8),
+            0x5a,
+        );
+        let c70d = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t70d = rd32(c, queue.wrapping_add(Q_TABLE_70));
+        wr32(
+            c,
+            t70d.wrapping_add(c70d.wrapping_mul(16)).wrapping_add(0xc),
+            0x32,
+        );
+
+        let c74 = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t74 = rd32(c, queue.wrapping_add(Q_TABLE_74));
+        wr32(c, t74.wrapping_add(c74.wrapping_mul(4)), 0);
+        let c80 = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t80 = rd32(c, queue.wrapping_add(Q_TABLE_80));
+        wr32(c, t80.wrapping_add(c80.wrapping_mul(4)), 0);
+        let c84 = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t84 = rd32(c, queue.wrapping_add(Q_TABLE_84));
+        wr32(c, t84.wrapping_add(c84.wrapping_mul(4)), 0);
+        let c78 = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t78 = rd32(c, queue.wrapping_add(Q_TABLE_78));
+        wr32(c, t78.wrapping_add(c78.wrapping_mul(4)), 0x7f);
+        let c7c = rd32(c, queue.wrapping_add(Q_COUNT));
+        let t7c = rd32(c, queue.wrapping_add(Q_TABLE_7C));
+        wr32(c, t7c.wrapping_add(c7c.wrapping_mul(4)), 0x1);
+
+        // sys->pushBank[count] = bank; sys->pushSample[count] = sample.
+        let m_bank = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+        let bank_count = rd32(c, m_bank.wrapping_add(0x1f4));
+        let push_bank = rd32(c, sys.wrapping_add(AUDIO_PUSH_BANK));
+        wr32(c, push_bank.wrapping_add(bank_count.wrapping_mul(4)), bank);
+        let m_sample = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+        let sample_count = rd32(c, m_sample.wrapping_add(0x1f4));
+        let push_sample = rd32(c, sys.wrapping_add(AUDIO_PUSH_SAMPLE));
+        wr32(
+            c,
+            push_sample.wrapping_add(sample_count.wrapping_mul(4)),
+            sample,
+        );
+
+        // queue.volume[count] = volume; record.volume = clamp(volume, 0, 127).
+        let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+        let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
+        let monitor2 = rd32(c, root);
+        let queue2 = monitor2.wrapping_add(BM_QUEUE);
+        let v_count = rd32(c, queue2.wrapping_add(Q_COUNT));
+        let v_table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+        wr32(c, v_table.wrapping_add(v_count.wrapping_mul(4)), volume);
+
+        let rec_index = rd32(c, queue2.wrapping_add(Q_COUNT));
+        let vol_index = rd32(c, queue2.wrapping_add(Q_COUNT));
+        let vol_table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+        let rec_base = rd32(c, queue2.wrapping_add(Q_RECORDS));
+        let vol_word = c.lw(vol_table.wrapping_add(vol_index.wrapping_mul(4))) as i64;
+        let rec_ptr = rec_base.wrapping_add(rec_index.wrapping_mul(BM_RECORD_SIZE));
+        let clamped: u64 = if vol_word < 127 {
+            let idx = rd32(c, queue2.wrapping_add(Q_COUNT));
+            let table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+            let word = c.lw(table.wrapping_add(idx.wrapping_mul(4))) as i64;
+            if word < 0 {
+                0
+            } else {
+                let idx2 = rd32(c, queue2.wrapping_add(Q_COUNT));
+                let table2 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+                let word2 = c.lw(table2.wrapping_add(idx2.wrapping_mul(4))) as i64;
+                if word2 < 127 {
+                    let idx3 = rd32(c, queue2.wrapping_add(Q_COUNT));
+                    let table3 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+                    c.lbu(table3.wrapping_add(idx3.wrapping_mul(4)))
+                } else {
+                    0x7f
+                }
+            }
+        } else {
+            let idx = rd32(c, queue2.wrapping_add(Q_COUNT));
+            let table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+            let word = c.lw(table.wrapping_add(idx.wrapping_mul(4))) as i64;
+            if word < 127 {
+                let idx2 = rd32(c, queue2.wrapping_add(Q_COUNT));
+                let table2 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+                c.lbu(table2.wrapping_add(idx2.wrapping_mul(4)))
+            } else {
+                0x7f
+            }
+        };
+        c.sb(rec_ptr, clamped);
+
+        // queue.gain[count] = SSXAudioSystem_GetChannelGainPtr(sys, 7, 0).
+        let audio1 = gcall(c, AUDIO_GET_INSTANCE, [])?;
+        let root1 = rd32(c, audio1.wrapping_add(AUDIO_CHANNELS));
+        let audio2 = gcall(c, AUDIO_GET_INSTANCE, [])?;
+        let gain = gcall(c, AUDIO_GET_CHANNEL_GAIN_PTR, [audio2, 7, 0])?;
+        let gain_monitor = rd32(c, root1);
+        let gain_count = rd32(c, gain_monitor.wrapping_add(0x1f4));
+        let gain_table = rd32(c, gain_monitor.wrapping_add(0x214));
+        wr32(c, gain_table.wrapping_add(gain_count.wrapping_mul(4)), gain);
+
+        if rider != 0 {
+            // A rider: the position source (rider + 0x110), its listener, and the
+            // "positional" flag.
+            let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+            let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
+            let monitor = rd32(c, root);
+            let count = rd32(c, monitor.wrapping_add(0x1f4));
+            let source = rider.wrapping_add(RIDER_POS_SOURCE);
+            wr32(
+                c,
+                monitor
+                    .wrapping_add(BM_HANDLES_OFFSET)
+                    .wrapping_add(count.wrapping_mul(4)),
+                source,
+            );
+
+            let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+            let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
+            let audio2 = gcall(c, AUDIO_GET_INSTANCE, [])?;
+            let listener = gcall(c, AUDIO_GET_RIDER_LISTENER_INDEX, [audio2, rider])?;
+            let monitor = rd32(c, root);
+            let count = rd32(c, monitor.wrapping_add(0x1f4));
+            let listener_table = rd32(c, monitor.wrapping_add(0x23c));
+            wr32(
+                c,
+                listener_table.wrapping_add(count.wrapping_mul(4)),
+                listener,
+            );
+
+            let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+            let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
+            let monitor = rd32(c, root);
+            let count = rd32(c, monitor.wrapping_add(0x1f4));
+            let flag_table = rd32(c, monitor.wrapping_add(0x20c));
+            wr32(c, flag_table.wrapping_add(count.wrapping_mul(4)), 0x1);
+        }
+
+        // return Audio_PlayPushedSound(sys).
+        let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+        gcall(c, AUDIO_PLAY_PUSHED_SOUND, [audio])
+    })
+}
+
+// --- 0x002b8190 cWorldSound_GetTriggerIds ------------------------------------------------------
+
+/// `void cWorldSound_GetTriggerIds(cWorldSound* self, WorldSound* obj, int* o0, int* o1,
+/// int* o2, int* o3)` (0x2b8190): walk the trigger records (`{type, id}` with a type-dependent
+/// stride) and copy the id of each of the first four into the four output words (0 when there
+/// are fewer). The record-pointer list the old body kept in its stack frame is a Rust `Vec`
+/// here; the outputs are zeroed before any id is stored, as before.
+pub fn world_sound_get_trigger_ids(c: &mut Cpu, obj: u32, o0: u32, o1: u32, o2: u32, o3: u32) {
+    let tdata = rd32(c, obj.wrapping_add(OC325_SOUND_TDATA));
+    let hdr = rd32(c, tdata.wrapping_add(OC325_TRIGGER_HDR));
+    let count = c.lw(hdr.wrapping_add(4)) as i64;
+    let offset_words = rd32(c, hdr);
+    let mut ptr = hdr
+        .wrapping_add(8)
+        .wrapping_add(offset_words.wrapping_shl(2));
+    let mut records: Vec<u32> = Vec::new();
+    if count > 0 {
+        for _ in 0..count {
+            let ty = rd32(c, ptr);
+            records.push(ptr);
+            let stride = match ty {
+                0 => OC325_TRIGGER_STRIDE[0],
+                1 => OC325_TRIGGER_STRIDE[1],
+                2 => OC325_TRIGGER_STRIDE[2],
+                3 => OC325_TRIGGER_STRIDE[3],
+                _ => 0,
+            };
+            ptr = ptr.wrapping_add(stride);
+        }
+    }
+    wr32(c, o0, 0);
+    wr32(c, o1, 0);
+    wr32(c, o2, 0);
+    wr32(c, o3, 0);
+    if count > 0 {
+        for (i, &rec) in records.iter().enumerate() {
+            let id = rd32(c, rec.wrapping_add(4));
+            match i {
+                0 => wr32(c, o0, id),
+                1 => wr32(c, o1, id),
+                2 => wr32(c, o2, id),
+                3 => wr32(c, o3, id),
+                _ => {}
+            }
+        }
+    }
+}
+
+// --- 0x002b5758 WorldTriggerInstance_Stop -----------------------------------------------------
+
+/// `void WorldTriggerInstance_Stop(sWorldTrigger70* t)` (0x2b5758): stop the trigger's
+/// crowd-audio source or sound instance (fading it out over 0.25 s), then reset the handle to
+/// -1, deactivate it with the global active byte, and clear the sound words/fade to -1.0f.
+pub fn world_trigger_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
+    let handle_at = this.wrapping_add(WTI_HANDLE);
+    let crowd = rd32(c, this.wrapping_add(WTI_CROWD)) != 0;
+    if crowd {
+        let handle = rd32(c, handle_at);
+        if handle != WTI_NO_HANDLE {
+            let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
+            let handle = rd32(c, handle_at);
+            c.f[12] = FADE_QUARTER;
+            gcall(c, CROWD_AUDIO_REMOVE_SOURCE, [audio, handle])?;
+        }
+    } else {
+        let handle = rd32(c, handle_at);
+        if handle != WTI_NO_HANDLE {
+            let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
+            let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
+            let monitor = rd32(c, root);
+            let handle = rd32(c, handle_at);
+            c.f[12] = FADE_QUARTER;
+            gcall(
+                c,
+                BANK_MONITOR_STOP_HANDLE,
+                [monitor.wrapping_add(BM_QUEUE), handle, 1],
+            )?;
+        }
+    }
+    wr32(c, handle_at, u32::MAX);
+    c.f[0] = MINUS_ONE_F32;
+    let active = c.lbu(ACTIVE_BYTE_GLOBAL);
+    c.swc1(0, this.wrapping_add(WTI_FADE));
+    c.sb(this.wrapping_add(WTI_ACTIVE), active);
+    wr32(c, this.wrapping_add(WTI_SND + 0xc), 0);
+    wr32(c, this.wrapping_add(WTI_SND), 0);
+    wr32(c, this.wrapping_add(WTI_SND + 4), 0);
+    Ok(())
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_c_world_sound_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_sound_update(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_world_sound_compute_falloff(c: &mut Cpu) {
+    let curve = farg(c, 0);
+    let t = farg(c, 1);
+    let result = world_sound_compute_falloff(c, curve, t);
+    c.f[0] = result.0;
+    c.f[13] = result.0;
+    ret(c);
+}
+
+fn a_world_sound_get_trigger_ids(c: &mut Cpu) {
+    world_sound_get_trigger_ids(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5));
+    ret(c);
+}
+
+fn a_world_trigger_instance_stop(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_trigger_instance_stop(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+// Held candidate (Rule 4): its test and adapter stay for the boundary, but it is not installed.
+#[allow(dead_code)]
+fn a_world_trigger_manager_play_trigger_sound(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_trigger_manager_play_trigger_sound(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+    );
+    if let Ok(v) = r {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
 
 /// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x002b_7848, a_c_world_sound_update, "cWorldSound_Update"),
+    (
+        0x002b_82b8,
+        a_world_sound_compute_falloff,
+        "WorldSound_ComputeFalloff",
+    ),
+    (
+        0x002b_8190,
+        a_world_sound_get_trigger_ids,
+        "cWorldSound_GetTriggerIds",
+    ),
+    (
+        0x002b_5758,
+        a_world_trigger_instance_stop,
+        "WorldTriggerInstance_Stop",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, fill, Rng, DATA};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `worldtriggermanager_4`).
+    const GATE: u32 = DATA + 0x2610;
+    const MAGIC: u32 = 0x5e20_0052;
+    const RESULT: u32 = DATA + 0x10100;
+
+    const CFG: u32 = DATA + 0x10000;
+    const CFG_AUDIO: u32 = 0x00;
+    const CFG_FOUND: u32 = 0x04;
+    const CFG_EXTRA: u32 = 0x08;
+    const CFG_BANK: u32 = 0x0c;
+    const CFG_SAMPLE: u32 = 0x10;
+    const CFG_FLAG: u32 = 0x14;
+    const CFG_GAIN: u32 = 0x18;
+    const CFG_LISTENER: u32 = 0x1c;
+    const CFG_PLAY: u32 = 0x20;
+    const CFG_MUTATE: u32 = 0x24;
+    const CFG_AFTER: u32 = 0x28;
+    const CFG_J_REFRESH_A1: u32 = 0x2c;
+    const CFG_J_T0_DIFF: u32 = 0x30;
+    const CFG_J_T1: u32 = 0x34;
+    const CFG_J_T2: u32 = 0x38;
+
+    const UPDATE_ENTRY: u32 = 0x002b_7848;
+    const FALLOFF_ENTRY: u32 = 0x002b_82b8;
+    const PLAY_ENTRY: u32 = 0x002b_5f60;
+    const IDS_ENTRY: u32 = 0x002b_8190;
+    const STOP_ENTRY: u32 = 0x002b_5758;
+
+    fn put(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_refresh s08 OVERRIDE_002B75D0 f_002b75d0__generated |c| {
+            put(c, CFG + CFG_J_REFRESH_A1, c.g[A1][0] as u32);
+            answer(c, 0)
+        };
+        fake_process s08 OVERRIDE_002B7908 f_002b7908__generated |c| {
+            if c.bus.read32(CFG + CFG_MUTATE) != 0 {
+                let self_ = c.g[A0][0] as u32;
+                let idx = c.g[A2][0] as u32;
+                let list = self_.wrapping_add(idx.wrapping_mul(WS_LIST_STRIDE));
+                let after = c.bus.read32(CFG + CFG_AFTER);
+                c.bus.write32(list, after);
+            }
+            answer(c, 0)
+        };
+        fake_any_flagged s08 OVERRIDE_002B6740 f_002b6740__generated |c| {
+            let v = c.bus.read32(CFG + CFG_FLAG);
+            answer(c, v)
+        };
+        fake_mark_played s08 OVERRIDE_002B6868 f_002b6868__generated |c| answer(c, 0);
+        fake_get_trigger_info s08 OVERRIDE_002B63D0 f_002b63d0__generated |c| {
+            let base = c.g[SP][0] as u32;
+            let t0 = c.g[T0][0] as u32;
+            put(c, CFG + CFG_J_T0_DIFF, t0.wrapping_sub(base));
+            put(c, CFG + CFG_J_T1, c.g[T1][0] as u32);
+            put(c, CFG + CFG_J_T2, c.g[T2][0] as u32);
+            let bank_ptr = c.g[A2][0] as u32;
+            let sample_ptr = c.g[A3][0] as u32;
+            let extra_ptr = t0;
+            let found = c.bus.read32(CFG + CFG_FOUND);
+            c.bus.write32(extra_ptr, 0);
+            if found != 0 {
+                let bank = c.bus.read32(CFG + CFG_BANK);
+                let sample = c.bus.read32(CFG + CFG_SAMPLE);
+                let extra = c.bus.read32(CFG + CFG_EXTRA);
+                c.bus.write32(bank_ptr, bank);
+                c.bus.write32(sample_ptr, sample);
+                c.bus.write32(extra_ptr, extra);
+            } else {
+                c.bus.write32(bank_ptr, 0);
+                c.bus.write32(sample_ptr, 0);
+            }
+            answer(c, found)
+        };
+        fake_get_instance s07 OVERRIDE_0028B180 f_0028b180__generated |c| {
+            let v = c.bus.read32(CFG + CFG_AUDIO);
+            answer(c, v)
+        };
+        fake_memset s15 OVERRIDE_00416210 f_00416210__generated |c| {
+            let dest = c.g[A0][0] as u32;
+            let val = (c.g[A1][0] as u32) as u8;
+            let n = (c.g[A2][0] as u32).min(0x100);
+            for i in 0..n {
+                c.bus.write8(dest.wrapping_add(i), val);
+            }
+            answer(c, dest)
+        };
+        fake_channel_gain s07 OVERRIDE_00287968 f_00287968__generated |c| {
+            let v = c.bus.read32(CFG + CFG_GAIN);
+            answer(c, v)
+        };
+        fake_rider_listener s07 OVERRIDE_00288A20 f_00288a20__generated |c| {
+            let v = c.bus.read32(CFG + CFG_LISTENER);
+            answer(c, v)
+        };
+        fake_play_pushed s07 OVERRIDE_002906B8 f_002906b8__generated |c| {
+            let v = c.bus.read32(CFG + CFG_PLAY);
+            answer(c, v)
+        };
+        fake_crowd_remove s08 OVERRIDE_002A72D8 f_002a72d8__generated |c| answer(c, 0);
+        fake_bank_stop s08 OVERRIDE_002AD5F0 f_002ad5f0__generated |c| answer(c, 0);
+    }
+
+    // --- Harness and wrappers. -----------------------------------------------------------------
+
+    fn old_update(c: &mut Cpu) {
+        ssx3_ee::s08::f_002b7848__generated(c);
+    }
+    fn new_update(c: &mut Cpu) {
+        a_c_world_sound_update(c);
+    }
+
+    fn old_falloff(c: &mut Cpu) {
+        ssx3_ee::s08::f_002b82b8__generated(c);
+        let f0 = c.f[0];
+        let f13 = c.f[13];
+        c.bus.write32(RESULT, f0);
+        c.bus.write32(RESULT + 4, f13);
+    }
+    fn new_falloff(c: &mut Cpu) {
+        a_world_sound_compute_falloff(c);
+        let f0 = c.f[0];
+        let f13 = c.f[13];
+        c.bus.write32(RESULT, f0);
+        c.bus.write32(RESULT + 4, f13);
+    }
+
+    fn old_play(c: &mut Cpu) {
+        ssx3_ee::s08::f_002b5f60__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+    fn new_play(c: &mut Cpu) {
+        a_world_trigger_manager_play_trigger_sound(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn old_ids(c: &mut Cpu) {
+        ssx3_ee::s08::f_002b8190__generated(c);
+    }
+    fn new_ids(c: &mut Cpu) {
+        a_world_sound_get_trigger_ids(c);
+    }
+
+    fn old_stop(c: &mut Cpu) {
+        ssx3_ee::s08::f_002b5758__generated(c);
+    }
+    fn new_stop(c: &mut Cpu) {
+        a_world_trigger_instance_stop(c);
+    }
+
+    fn set_args(c: &mut Cpu, a: &[u32]) {
+        for (i, v) in a.iter().enumerate() {
+            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = sx(*v);
+        }
+    }
+
+    /// A call-making fixture with the module's gated fakes armed.
+    fn run_calls(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        setup: fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary(old, typed, seeds, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+            c.pc = entry;
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            arm(c);
+            setup(c, &mut r, seed);
+        });
+    }
+
+    /// A leaf fixture (no guest callees).
+    fn run_leaf(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        setup: fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+                c.pc = entry;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                setup(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- cWorldSound_Update. -------------------------------------------------------------------
+    // Branches: count 0, negative counts; count 1..4 with null and non-null entries; reloaded
+    // count after ProcessEmitter changes the list; Refresh receives the listener in a1.
+
+    fn setup_update(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        put(c, CFG + CFG_MUTATE, 0);
+        put(c, CFG + CFG_AFTER, 0);
+        put(c, CFG + CFG_J_REFRESH_A1, 0);
+        let self_ = DATA + 0x2_0000;
+        let listener = DATA + 0x2_2000 + 0x10 * (seed % 8);
+        let idx = seed % 3;
+        let list = self_.wrapping_add(idx.wrapping_mul(WS_LIST_STRIDE));
+        let count: u32 = match seed % 9 {
+            0 => 0,
+            1 => 0xffff_fffe,
+            2 => 0xffff_ffff,
+            _ => 1 + (seed / 9) % 4,
+        };
+        put(c, list, count);
+        for i in 0..4u32 {
+            let entry = if (seed % 5 == 0 && i == 0) || r.next_u32() % 3 != 0 {
+                DATA + 0x2_4000 + 0x40 * i
+            } else {
+                0
+            };
+            put(c, list.wrapping_add(4).wrapping_add(4 * i), entry);
+        }
+        if seed % 5 == 0 && count > 0 && count < 0x8000_0000 {
+            put(c, CFG + CFG_MUTATE, 1);
+            put(c, CFG + CFG_AFTER, (seed / 5) % 3);
+        }
+        set_args(c, &[self_, listener, idx, r.next_u32() | 1]);
+    }
+
+    #[test]
+    fn c_world_sound_update_boundary() {
+        run_calls(old_update, new_update, UPDATE_ENTRY, 60, setup_update);
+    }
+
+    // --- WorldSound_ComputeFalloff. ------------------------------------------------------------
+    // Branches: curves 0..5 and out-of-range/fractional/negative; t around the 0.7 knee, below
+    // and above; edge-case float curve.
+
+    fn setup_falloff(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        elf_image(c);
+        let curves = [
+            0.0f32, 0.25, 0.999, 1.0, 1.5, 1.999, 2.0, 2.5, 3.0, 3.3, 4.0, 4.9, 5.0, 5.5, 6.0, 6.9,
+            -0.0, -0.25, -1.0, -123.0,
+        ];
+        let ts = [
+            0.0f32, 0.25, 0.5, 0.69, 0.7, 0.7001, 0.75, 1.0, 1.25, 2.0, -0.5, 5.0,
+        ];
+        let curve = if seed % 37 == 36 {
+            r.edge_f32()
+        } else {
+            curves[(seed as usize) % curves.len()].to_bits()
+        };
+        let t = ts[((seed as usize) / curves.len()) % ts.len()].to_bits();
+        c.f[12] = curve;
+        c.f[13] = t;
+        put(c, RESULT, 0);
+        put(c, RESULT + 4, 0);
+    }
+
+    #[test]
+    fn world_sound_compute_falloff_boundary() {
+        run_leaf(old_falloff, new_falloff, FALLOFF_ENTRY, 240, setup_falloff);
+    }
+
+    // --- cWorldSound_GetTriggerIds. ------------------------------------------------------------
+    // Branches: count 0 and negative (skip loops); 1..4 records; types 0..3 (strides
+    // 0x1c/0x30/0x30/0x18) and unknown/negative types (stride 0); aliased output pointers.
+
+    fn setup_ids(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let obj = DATA + 0x2_0000;
+        let tdata = DATA + 0x2_0100;
+        let hdr = DATA + 0x2_0200;
+        let recs = DATA + 0x2_1000;
+        let out = DATA + 0x2_2000;
+        put(c, obj + OC325_SOUND_TDATA, tdata);
+        put(c, tdata + OC325_TRIGGER_HDR, hdr);
+        put(c, hdr, recs.wrapping_sub(hdr.wrapping_add(8)) >> 2);
+        let n = (seed % 5) as usize;
+        let count: u32 = if seed % 11 == 10 {
+            0xffff_ffff
+        } else {
+            seed % 5
+        };
+        put(c, hdr + 4, count);
+        let strides = OC325_TRIGGER_STRIDE;
+        let mut p = recs;
+        for i in 0..n {
+            let ty: u32 = if i + 1 == n && (seed / 5) % 2 == 1 {
+                match (seed / 7) % 4 {
+                    0 => 4,
+                    1 => 7,
+                    2 => 0xffff_ffff,
+                    _ => 0x8000_0000,
+                }
+            } else {
+                ((seed as usize + i) % 4) as u32
+            };
+            put(c, p, ty);
+            put(c, p.wrapping_add(4), r.next_u32());
+            let stride = if ty < 4 { strides[ty as usize] } else { 0 };
+            p = p.wrapping_add(stride);
+        }
+        let o = match seed % 5 {
+            0 => (out, out + 4, out + 8, out + 0xc),
+            1 => (out, out, out + 8, out + 0xc),
+            2 => (out, out + 4, out + 4, out + 0xc),
+            3 => (out, out + 4, out + 8, out),
+            _ => (out + 0xc, out + 8, out + 4, out),
+        };
+        for k in 0..4u32 {
+            put(c, out + 4 * k, r.next_u32());
+        }
+        set_args(c, &[0, obj, o.0, o.1, o.2, o.3]);
+    }
+
+    #[test]
+    fn c_world_sound_get_trigger_ids_boundary() {
+        run_leaf(old_ids, new_ids, IDS_ENTRY, 160, setup_ids);
+    }
+
+    // --- WorldTriggerInstance_Stop. ------------------------------------------------------------
+    // Branches: crowd source (RemoveSource) vs sound instance (StopHandle) vs neither; handle
+    // -9999 vs other values; global active byte 0/1/0x80/random.
+
+    fn setup_stop(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let self_ = DATA + 0x2_0000;
+        let audio = DATA + 0x2_1000;
+        let streams = DATA + 0x2_2000;
+        let monitor = DATA + 0x2_3000;
+        put(c, CFG + CFG_AUDIO, audio);
+        put(c, audio + AUDIO_CHANNELS, streams);
+        put(c, streams, monitor);
+        put(c, monitor + BM_QUEUE, 0x1122_3344);
+        let crowd = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
+        let handle = if seed % 3 == 0 {
+            WTI_NO_HANDLE
+        } else {
+            let mut h = match seed % 7 {
+                0 => 0,
+                1 => 0xffff_ffff,
+                2 => 0x7fff_ffff,
+                3 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            if h == WTI_NO_HANDLE {
+                h = 1;
+            }
+            h
+        };
+        put(c, self_ + WTI_HANDLE, handle);
+        put(c, self_ + WTI_CROWD, crowd);
+        put(c, self_ + WTI_ACTIVE, r.next_u32());
+        put(c, self_ + WTI_SND, r.next_u32());
+        put(c, self_ + WTI_SND + 4, r.next_u32());
+        put(c, self_ + WTI_FADE, r.next_u32());
+        put(c, self_ + WTI_SND + 0xc, r.next_u32());
+        let active = match seed % 4 {
+            0 => 0u8,
+            1 => 1u8,
+            2 => 0x80u8,
+            _ => (r.next_u32() & 0xff) as u8,
+        };
+        c.bus.write8(ACTIVE_BYTE_GLOBAL, active);
+        set_args(c, &[self_, r.next_u32(), r.next_u32(), r.next_u32()]);
+    }
+
+    #[test]
+    fn world_trigger_instance_stop_boundary() {
+        run_calls(old_stop, new_stop, STOP_ENTRY, 80, setup_stop);
+    }
+
+    // --- WorldTriggerManager_PlayTriggerSound (held, Rule 4 candidate). ------------------------
+    // Branches: muted (type 3); event null/same/new with AnyTriggerFlagged false/true and
+    // MarkPlayed; GetTriggerInfo not found, extra word set, and found; volume negative / 0 /
+    // 0..126 / 127 / 128 / large; rider absent and present; push queue count 0..2.
+
+    fn setup_play(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let mgr = DATA + 0x1_1000;
+        let triggers = DATA + 0x1_2000;
+        let event = DATA + 0x1_3000;
+        let rider = DATA + 0x1_3200;
+        let audio = DATA + 0x1_4000;
+        let root = DATA + 0x1_5000;
+        let monitor = DATA + 0x1_6000;
+        let records = DATA + 0x1_7000;
+        let t34 = DATA + 0x1_7200;
+        let t38 = DATA + 0x1_7300;
+        let t3c = DATA + 0x1_7400;
+        let t60 = DATA + 0x1_7500;
+        let t64 = DATA + 0x1_7600;
+        let t68 = DATA + 0x1_7700;
+        let t6c = DATA + 0x1_7800;
+        let t70 = DATA + 0x1_7900;
+        let t74 = DATA + 0x1_7a00;
+        let t78 = DATA + 0x1_7b00;
+        let t7c = DATA + 0x1_7c00;
+        let t80 = DATA + 0x1_7d00;
+        let t84 = DATA + 0x1_7e00;
+        let push_bank = DATA + 0x1_7f00;
+        let push_sample = DATA + 0x1_8000;
+
+        put(c, audio + AUDIO_MONITOR, monitor);
+        put(c, audio + AUDIO_PUSH_BANK, push_bank);
+        put(c, audio + AUDIO_PUSH_SAMPLE, push_sample);
+        put(c, audio + AUDIO_CHANNELS, root);
+        put(c, root, monitor);
+
+        put(c, mgr + WTM_TRIGGERS, triggers);
+        for i in 0..8u32 {
+            let ty = if i == 0 {
+                3
+            } else if i == 1 {
+                0
+            } else if i == 2 {
+                1
+            } else if i == 3 {
+                2
+            } else {
+                match (seed as u32 + i) % 4 {
+                    0 => 3,
+                    1 => 0,
+                    2 => 1,
+                    _ => 2,
+                }
+            };
+            put(c, triggers + 8 * i, ty);
+            put(c, triggers + 8 * i + 4, DATA + 0x1_9000 + 0x40 * i);
+        }
+        let id = (seed % 8) as u32;
+        let ev_case = ((seed / 24) % 5) as u32;
+        let (event_ptr, last_event, flag) = match ev_case {
+            0 => (0u32, event + 0x100, 0u32),
+            1 => (event, event, 0),
+            2 => (event, event + 0x100, 0),
+            3 => (event, event + 0x100, 1),
+            _ => (event, event, 1),
+        };
+        put(c, mgr + WTM_LAST_EVENT, last_event);
+        put(c, CFG + CFG_FLAG, flag);
+
+        let found = if seed % 9 == 8 { 0 } else { 1 };
+        let extra = if seed % 7 == 6 { r.next_u32() | 1 } else { 0 };
+        let bank = r.next_u32();
+        let sample = r.next_u32();
+        let gain = DATA + 0x1_a000 + 0x20 * (seed % 4);
+        let listener = r.next_u32() % 4;
+        let play = r.next_u32();
+        put(c, CFG + CFG_AUDIO, audio);
+        put(c, CFG + CFG_FOUND, found);
+        put(c, CFG + CFG_EXTRA, extra);
+        put(c, CFG + CFG_BANK, bank);
+        put(c, CFG + CFG_SAMPLE, sample);
+        put(c, CFG + CFG_GAIN, gain);
+        put(c, CFG + CFG_LISTENER, listener);
+        put(c, CFG + CFG_PLAY, play);
+        put(c, CFG + CFG_MUTATE, 0);
+        put(c, CFG + CFG_AFTER, 0);
+        put(c, CFG + CFG_J_REFRESH_A1, 0);
+        put(c, CFG + CFG_J_T0_DIFF, 0);
+        put(c, CFG + CFG_J_T1, 0);
+        put(c, CFG + CFG_J_T2, 0);
+
+        fill(c, r, monitor, 0x100);
+        for k in 0..6u32 {
+            let v = if k == 0 {
+                r.next_u32() | 0x100
+            } else {
+                r.next_u32()
+            };
+            put(c, monitor + BM_TEMPLATE_OFFSET + 4 * k, v);
+        }
+        let queue = monitor + BM_QUEUE;
+        for (off, addr) in [
+            (Q_RECORDS, records),
+            (Q_TABLE_34, t34),
+            (Q_TABLE_38, t38),
+            (Q_TABLE_3C, t3c),
+            (Q_TABLE_60, t60),
+            (Q_TABLE_64, t64),
+            (Q_TABLE_68, t68),
+            (Q_TABLE_6C, t6c),
+            (Q_TABLE_70, t70),
+            (Q_TABLE_74, t74),
+            (Q_TABLE_78, t78),
+            (Q_TABLE_7C, t7c),
+            (Q_TABLE_80, t80),
+            (Q_TABLE_84, t84),
+        ] {
+            put(c, queue + off, addr);
+        }
+        put(c, monitor + 0x1f4, seed % 3);
+        fill(c, r, records, 0x1200 / 4);
+
+        let volume = match ((seed / 8) % 8) as u32 {
+            0 => r.next_u32() | 0x8000_0000,
+            1 => 0,
+            2 => 127,
+            3 => 128,
+            4 => 0x7fff_ffff,
+            5 => r.next_u32() % 127,
+            _ => r.next_u32() % 0x1000,
+        };
+        let rider_ptr = if seed % 3 != 0 { rider } else { 0 };
+        set_args(c, &[mgr, event_ptr, id, rider_ptr, volume]);
+    }
+
+    #[test]
+    fn world_trigger_manager_play_trigger_sound_boundary() {
+        run_calls(old_play, new_play, PLAY_ENTRY, 120, setup_play);
+    }
+}

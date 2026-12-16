@@ -34,10 +34,6 @@ pub(crate) mod callee {
         f: ee::s08::WorldPainterQuery_LookupCell,
     };
 
-    pub const WORLD_SOUND_QUERY_TREE_NODE: Callee = Callee {
-        addr: 0x002b_83f8,
-        f: ee::s08::cWorldSound_QueryTreeNode,
-    };
 
     pub const WP_DATA_FIND_CELL_INDEX: Callee = Callee {
         addr: 0x002b_af90,
@@ -84,15 +80,7 @@ pub(crate) mod callee {
         f: ee::s11::f_003554b0,
     };
 
-    pub const SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP2: Callee = Callee {
-        addr: 0x002a_41c8,
-        f: ee::s08::f_002a41c8,
-    };
 
-    pub const SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP3: Callee = Callee {
-        addr: 0x002a_4238,
-        f: ee::s08::f_002a4238,
-    };
 }
 
 /// Contact record (0x80 bytes) fields written here.
@@ -146,12 +134,6 @@ pub(crate) fn store_fpr(c: &mut Cpu, f: usize, a: u32) {
     Addr(a).write_fpu(c, v);
 }
 
-/// `sw` of a register.
-#[inline(always)]
-pub(crate) fn sw_reg(c: &mut Cpu, a: u32, reg: usize) {
-    let v = c.g[reg][0];
-    c.sw(a, v);
-}
 
 /// `p + off`.
 #[inline(always)]

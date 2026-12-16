@@ -599,10 +599,6 @@ pub(crate) mod callee {
         f: ee::s10::__builtin_delete,
     };
 
-    pub const PS2_SOUND_MANAGER_CTOR: Callee = Callee {
-        addr: 0x002a_8c20,
-        f: ee::s08::PS2SoundManager_ctor,
-    };
 
     pub const SONG_GET_STREAM_STATUS: Callee = Callee {
         addr: 0x002b_2578,

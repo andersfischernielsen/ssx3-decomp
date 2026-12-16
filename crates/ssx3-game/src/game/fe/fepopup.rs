@@ -442,15 +442,7 @@ pub(crate) mod callee {
         f: ee::s07::Replay_StepFrame,
     };
 
-    pub const C0028BB10: Callee = Callee {
-        addr: 0x0028bb10,
-        f: ee::s07::SndBankMan_dtor,
-    };
 
-    pub const C002913D8: Callee = Callee {
-        addr: 0x002913d8,
-        f: ee::s07::SSXAudioSystem_StopAmbienceLoop,
-    };
 
     pub const C003457C8: Callee = Callee {
         addr: 0x003457c8,

@@ -2227,56 +2227,12 @@ pub(crate) mod tests {
         );
     }
 
-    /// The word that arms oc794's callee fakes in a machine's RAM.
-    pub(crate) const OC794_CTRL: u32 = DATA + 0x32_0000;
 
-    pub(crate) const OC794_MAGIC: u32 = 0x0794_f4ce;
 
-    pub(crate) static OC794_PREV_NEW: AtomicUsize = AtomicUsize::new(0);
 
-    pub(crate) static OC794_PREV_ALLOC: AtomicUsize = AtomicUsize::new(0);
 
-    pub(crate) static OC794_PREV_CTOR: AtomicUsize = AtomicUsize::new(0);
 
-    pub(crate) fn oc794_fk_new(c: &mut Cpu) {
-        if c.bus.read32(OC794_CTRL) != OC794_MAGIC {
-            return fakes::fall_back(c, &OC794_PREV_NEW, ee::s10::f_00317e30__generated);
-        }
-        fakes::fake_call(c, 0x0031_7e30);
-    }
 
-    pub(crate) fn oc794_fk_alloc(c: &mut Cpu) {
-        if c.bus.read32(OC794_CTRL) != OC794_MAGIC {
-            return fakes::fall_back(c, &OC794_PREV_ALLOC, ee::s10::f_00317d70__generated);
-        }
-        fakes::fake_call(c, 0x0031_7d70);
-    }
 
-    pub(crate) fn oc794_fk_ctor(c: &mut Cpu) {
-        if c.bus.read32(OC794_CTRL) != OC794_MAGIC {
-            return fakes::fall_back(c, &OC794_PREV_CTOR, ee::s08::f_002b58d0__generated);
-        }
-        fakes::fake_call(c, 0x002b_58d0);
-    }
 
-    /// Hook the gated fakes (once per process) and arm them in this machine.
-    pub(crate) fn oc794_arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
-            oc794_fk_new,
-            &OC794_PREV_NEW,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317D70),
-            oc794_fk_alloc,
-            &OC794_PREV_ALLOC,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B58D0),
-            oc794_fk_ctor,
-            &OC794_PREV_CTOR,
-        );
-        c.bus.write32(OC794_CTRL, OC794_MAGIC);
-    }
 }

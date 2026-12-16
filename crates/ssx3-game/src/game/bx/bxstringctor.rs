@@ -476,30 +476,10 @@ pub(crate) mod callee {
         f: ee::s05::f_0022e278,
     };
 
-    pub const SSX_AUDIO_IS_DJ_SPEECH_ON: Callee = Callee {
-        addr: 0x0029_f0d8,
-        f: ee::s08::f_0029f0d8,
-    };
 
-    pub const SPEECH_SYSTEM_SET_EVENT_CONTEXT: Callee = Callee {
-        addr: 0x002b_1458,
-        f: ee::s08::f_002b1458,
-    };
 
-    pub const SSX_AUDIO_GET_LANGUAGE_MASK: Callee = Callee {
-        addr: 0x0029_f198,
-        f: ee::s08::f_0029f198,
-    };
 
-    pub const SSX_AUDIO_GET_SPEECH_CONTEXT_MASK: Callee = Callee {
-        addr: 0x002a_1bd8,
-        f: ee::s08::f_002a1bd8,
-    };
 
-    pub const INI_PARSER_SKIP_WHITESPACE: Callee = Callee {
-        addr: 0x002a_78f8,
-        f: ee::s08::f_002a78f8,
-    };
 
     pub const CHUNK_RESOLVE_RELOCATE_DMA: Callee = Callee {
         addr: 0x003a_c358,
@@ -610,18 +590,9 @@ pub(crate) mod cursor {
 
 pub(crate) mod addr {
 
-    /// `cBE_getBE` (cross-shard direct call the generator emitted as
-    /// `call_indirect`).
-    pub const CBE_GET_BE: u32 = 0x0014_dc80;
 
-    /// `cBE_getInterface` (0x14DD58).
-    pub const CBE_GET_INTERFACE: u32 = 0x0014_dd58;
 
-    /// `cBEInterface::getNetwork`-ish lookup at 0x144BC0.
-    pub const BE_INTERFACE_LOOKUP: u32 = 0x0014_4bc0;
 
-    /// `BankMonitor_TimerKill` caller at 0x2ADDE0.
-    pub const BANK_MONITOR_TIMER_RESET: u32 = 0x002a_dde0;
 
     /// `cMemMan_alloc(size, vtable, flags, align)`.
     pub const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
