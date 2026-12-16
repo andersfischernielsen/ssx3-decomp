@@ -1,0 +1,299 @@
+//! `tagsunk_15` (dirtysock): the `LobbyMan` list-creation and chat-event helpers, native
+//! (`docs/plans/single-loop.md`, cluster n21, list `list-n21-dirtysock-tagsunk-15`).
+//!
+//! `LobbyMan` state stays in guest RAM at its real address and layout, reached through the
+//! named field offsets below. Calls to every other function stay `call_full` calls by address
+//! (same-unit functions included) so the call logs match the generated twins'. Whole 64-bit
+//! lanes the old bodies forward (`self` in `a3` to `LobbyApi_createList`, the list pointers in
+//! `a0` to `LobbyList_setSort`) are preserved.
+//!
+//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee
+//! and passed across calls; the old register-level bodies stay installed in `ssx3-game`):
+//!
+//! - `LobbyMan_CreateLobbyApi` (0x0025a948): its `0x180`-byte frame holds two legacy-written
+//!   regions:
+//!   - `sp+0..sp+0x3f`: the version line, written by legacy `sprintf` (0x00417828) at
+//!     0x0025a9ac and passed as `a3` to legacy `TagFieldSetString` (0x003ec180) at 0x0025a9c4.
+//!   - `sp+0x40..sp+0x13f`: the 0x100-byte session tag record, filled by the four legacy
+//!     `TagFieldSetString` calls (`0x003ec180`) and passed across them as `a0`, then handed to
+//!     legacy `LobbyApi_create` (0x003e7ff0) at 0x0025aa14.
+//!   Frontier: the `sprintf` line at `frame+0` and the tag record at `frame+0x40`.
+//!
+//! - `LobbyMan_PostChatEvent` (0x0025ab40): its `0x90`-byte frame holds two 0x10-byte
+//!   `C_BX_String` temporaries at `sp+0` and `sp+0x10`, constructed by legacy
+//!   `cBXString_ctor_cstr` (0x003182d8) at 0x0025ab8c/0x0025ab9c, copied into the new event by
+//!   legacy `cBXString_ctor_copy` (0x00317fe8) at 0x0025abbc/0x0025abc8 and destroyed by legacy
+//!   `cBXString_dtor` (0x00318260) at 0x0025abd4/0x0025abe0; the legacy-written objects cross
+//!   calls. Frontier: the two stack temporaries at `frame+0` and `frame+0x10`.
+//!
+//! Floats: none. Not reproduced on purpose: cycle charges, stack frames and register saves,
+//! event back-edge delivery timing (native code charges no cycles; the 60 Hz boundary fixtures
+//! never make an event due), and the unreachable placement-new `node + 8 == 0` branch of
+//! `LobbyMan_PostChatEvent`. Kernel services: none.
+
+use crate::abi::arg64;
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const LOBBY_API_CREATE_LIST: u32 = 0x003e_85b0;
+const LOBBY_LIST_SET_SORT: u32 = 0x003e_e5a0;
+
+// --- Guest data and offsets. -------------------------------------------------------------------
+
+// `LobbyMan` fields used here.
+const L_LOBBY_API: u32 = 0x54;
+const L_USER_LIST: u32 = 0x5c;
+const L_ROOM_LIST: u32 = 0x60;
+const L_RANK_LIST: u32 = 0x64;
+
+/// The 58 words cleared by `LobbyMan_CreateLists`: two adjacent 29-word runs starting at
+/// `self+0x104` and `self+0x178` (`self+0x178` is `self+0x1ec`, the rank snapshot base, less
+/// 0x74), cleared from `self+0x178` upwards with the matching word 0x74 below each.
+const L_CLEAR_TOP: u32 = 0x178;
+const L_CLEAR_GAP: u32 = 0x74;
+const CLEAR_LAST_INDEX: i32 = 0x1c;
+
+// List names and comparison callbacks passed to `LobbyApi_createList` / `LobbyList_setSort`.
+const LOBBY_USER_NAME: u64 = 0x0026_8a90;
+const LOBBY_ROOM_NAME: u64 = 0x0026_8ab8;
+const LOBBY_RANK_NAME: u64 = 0x0026_8ae0;
+const LOBBY_COMPARE_USER_NAMES: u64 = 0x0025_9398;
+const LOBBY_COMPARE_ROOM_NAMES: u64 = 0x0025_93b8;
+
+/// Back-edge head of the clear loop in `LobbyMan_CreateLists`.
+const CREATE_LISTS_CLEAR_HEAD: u32 = 0x0025_a820;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+// --- LobbyMan_CreateLists. ---------------------------------------------------------------------
+
+/// `void LobbyMan_CreateLists(LobbyMan* self)` (0x25a778): create the user, room and rank lists
+/// on the lobby API at `self+0x54` (stored at `self+0x5c`, `+0x60` and `+0x64`; the first two are
+/// given the user/room name comparison callbacks), then set the 58 words at
+/// `self+0x104..0x1ec` to -1. Returns the old body's `v0` (all ones).
+pub fn lobby_man_create_lists(c: &mut Cpu, this: u64) -> R<u64> {
+    let lo = this as u32;
+    let api = c.lw(lo.wrapping_add(L_LOBBY_API));
+    let user = call_full(
+        c,
+        LOBBY_API_CREATE_LIST,
+        [api, 0, LOBBY_USER_NAME, this, 0, 0, 0, 0],
+    )?;
+    c.sw(lo.wrapping_add(L_USER_LIST), user);
+    let _ = call_full(
+        c,
+        LOBBY_LIST_SET_SORT,
+        [user, 0, 0, LOBBY_COMPARE_USER_NAMES, 0, 0, 0, 0],
+    )?;
+    let api = c.lw(lo.wrapping_add(L_LOBBY_API));
+    let room = call_full(
+        c,
+        LOBBY_API_CREATE_LIST,
+        [api, 1, LOBBY_ROOM_NAME, this, 0, 0, 0, 0],
+    )?;
+    c.sw(lo.wrapping_add(L_ROOM_LIST), room);
+    let _ = call_full(
+        c,
+        LOBBY_LIST_SET_SORT,
+        [room, 0, 0, LOBBY_COMPARE_ROOM_NAMES, 0, 0, 0, 0],
+    )?;
+    let api = c.lw(lo.wrapping_add(L_LOBBY_API));
+    let rank = call_full(
+        c,
+        LOBBY_API_CREATE_LIST,
+        [api, 2, LOBBY_RANK_NAME, this, 0, 0, 0, 0],
+    )?;
+    c.sw(lo.wrapping_add(L_RANK_LIST), rank);
+    let mut p = lo.wrapping_add(L_CLEAR_TOP);
+    let mut count = CLEAR_LAST_INDEX;
+    loop {
+        c.sw(p.wrapping_sub(L_CLEAR_GAP), u64::MAX);
+        count = count.wrapping_sub(1);
+        c.sw(p, u64::MAX);
+        let more = count >= 0;
+        p = p.wrapping_add(4);
+        if more {
+            if event_due(c) {
+                deliver_event_here(c, CREATE_LISTS_CLEAR_HEAD);
+            }
+            continue;
+        }
+        break;
+    }
+    Ok(u64::MAX)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_lobby_man_create_lists(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_create_lists(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[(
+    0x0025_a778,
+    a_lobby_man_create_lists,
+    "LobbyMan_CreateLists",
+)];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, DATA};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_15`).
+    const GATE: u32 = DATA + 0x29c0;
+    const MAGIC: u32 = 0x5e21_002d;
+
+    // Journal and fixture words: DATA + 0x10000 .. 0x40000.
+    const RESULT: u32 = DATA + 0x10000;
+    const CFG: u32 = DATA + 0x10100;
+    const CFG_CREATE_CALLS: u32 = 0x00;
+    const CFG_SORT_CALLS: u32 = 0x04;
+    const OBJ: u32 = DATA + 0x20000;
+    const API: u32 = DATA + 0x30000;
+
+    fn set_v0(c: &mut Cpu, v: u64) {
+        c.g[V0][0] = v;
+        for r in [A0, A1, A2, A3] {
+            c.g[r][0] = 0;
+        }
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    // --- Gated fakes. -------------------------------------------------------------------------
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                $(
+                    hook(
+                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        $name,
+                        prev_cell($name),
+                    );
+                )*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_lobby_api_create_list s14 OVERRIDE_003E85B0 f_003e85b0__generated |c| {
+            let n = c.bus.read32(CFG + CFG_CREATE_CALLS);
+            c.bus.write32(CFG + CFG_CREATE_CALLS, n.wrapping_add(1));
+            let h = fakes::mix(
+                0x9e37_79b9_u64
+                    ^ (n as u64).wrapping_mul(0x1000_0001)
+                    ^ c.g[A0][0]
+                    ^ c.g[A1][0].rotate_left(17)
+                    ^ c.g[A2][0].rotate_left(29)
+                    ^ c.g[A3][0].rotate_left(43),
+            );
+            set_v0(c, h)
+        };
+        fake_lobby_list_set_sort s14 OVERRIDE_003EE5A0 f_003ee5a0__generated |c| {
+            let n = c.bus.read32(CFG + CFG_SORT_CALLS);
+            c.bus.write32(CFG + CFG_SORT_CALLS, n.wrapping_add(1));
+            let h = fakes::mix(
+                0x517c_c1b7_u64
+                    ^ (n as u64).wrapping_mul(0x1000_0001)
+                    ^ c.g[A0][0].rotate_left(7)
+                    ^ (c.g[A1][0] as u32 as u64).wrapping_mul(3)
+                    ^ (c.g[A2][0] as u32 as u64).wrapping_mul(5)
+                    ^ c.g[A3][0],
+            );
+            set_v0(c, h)
+        };
+    }
+
+    fn old_lists(c: &mut Cpu) {
+        ssx3_ee::s06::f_0025a778__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn new_lists(c: &mut Cpu) {
+        a_lobby_man_create_lists(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    // --- LobbyMan_CreateLists. ----------------------------------------------------------------
+    // Branches: the straight path (three createList + two setSort calls, each with whole
+    // pointer lanes; the returned list pointers may be sign-extended or full 64-bit), and the
+    // 29-iteration clear loop (58 words from self+0x104 to self+0x1ec set to -1; the event
+    // back-edge check is never due in the 60 Hz boundary machine). Fixture varies the API word
+    // (positive, high-bit, -1, other) and the upper half of `self`.
+
+    #[test]
+    fn lobby_man_create_lists_boundary() {
+        fakes::boundary(old_lists, new_lists, 64, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0025_a778, 0);
+            c.pc = 0x0025_a778;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            c.bus.write64(RESULT, 0);
+            for i in 0..(0x20 / 4) {
+                c.bus.write32(CFG + 4 * i, 0);
+            }
+            fill(c, &mut r, OBJ, 0x200 / 4);
+            let api_word = match seed % 4 {
+                0 => API,
+                1 => 0x8000_0000 | (seed & 0xff),
+                2 => 0xffff_ffff,
+                _ => API.wrapping_add(4 * (seed % 8)),
+            };
+            c.bus.write32(OBJ + L_LOBBY_API, api_word);
+            let hi = match seed % 4 {
+                0 => 0,
+                1 => 0xdead_beef_0000_0000u64,
+                2 => 0x8000_0000_0000_0000u64,
+                _ => (r.next_u32() as u64) << 32,
+            };
+            c.g[A0][0] = hi | OBJ as u64;
+            arm(c);
+        });
+    }
+}

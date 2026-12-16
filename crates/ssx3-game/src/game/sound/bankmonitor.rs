@@ -148,11 +148,6 @@ pub(crate) mod callee {
         f: ee::s06::f_00233aa0,
     };
 
-    pub const LOBBY_LIST_GET_AT: Callee = Callee {
-        addr: 0x003e_e560,
-        f: ee::s14::f_003ee560,
-    };
-
     pub const BUDDY_MAN_CONNECT: Callee = Callee {
         addr: 0x0026_1248,
         f: ee::s06::f_00261248,

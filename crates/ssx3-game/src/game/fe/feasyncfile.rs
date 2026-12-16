@@ -633,10 +633,6 @@ pub(crate) mod callee {
 
     pub const OVSCREEN_MESSAGE_CENTER_DTOR: u32 = 0x0020_a430;
 
-    pub const BUDDY_MAN_GET_ROSTER_COUNT_2: u32 = 0x0026_2598;
-
-    pub const BUDDY_MAN_GET_ROSTER_ENTRY_2: u32 = 0x0026_25c8;
-
     pub const STRCMP: u32 = 0x0041_65a8;
 
     pub const CUI_TEXT_SCROLL_CLEAR_LINES: u32 = 0x003a_18c0;
@@ -688,11 +684,6 @@ pub(crate) mod callee {
     pub const TRANSITION_EFFECT_CTOR: Callee = Callee {
         addr: 0x002e_4d70,
         f: ee::s09::f_002e4d70,
-    };
-
-    pub const LOBBY_MAN_RELEASE_SNAPSHOT_LISTS: Callee = Callee {
-        addr: 0x0025_a850,
-        f: ee::s06::f_0025a850,
     };
 
     pub const LOBBY_MAN_SEND_DECLINE: Callee = Callee {
@@ -779,12 +770,6 @@ pub(crate) mod callee {
 
     pub const SPRINTF_6: u32 = 0x0041_7828;
 
-    pub const LOBBY_API_DESTROY_LIST: u32 = 0x003e_8688;
-
-    pub const LOBBY_API_FLUSH_ROSTER: u32 = 0x003f_0be0;
-
-    pub const BUDDY_API_DESTROY: u32 = 0x003f_07a0;
-
     pub const TUBE_MENU_ITEM_DTOR: u32 = 0x002c_a280;
 
     pub const TUBE_MENU_BASE_DTOR: u32 = 0x002c_aa80;
@@ -805,16 +790,6 @@ pub(crate) mod callee {
     pub const SND_BANK_LOAD: u32 = 0x0028_bd10;
 
     pub const AVALANCHE_RESET_ONE: u32 = 0x0037_15b0;
-
-    pub const VOIP_MAN_DEACTIVATE: Callee = Callee {
-        addr: 0x0026_6e88,
-        f: ee::s07::f_00266e88,
-    };
-
-    pub const VOIP_MAN_ACTIVATE: Callee = Callee {
-        addr: 0x0026_6e30,
-        f: ee::s07::f_00266e30,
-    };
 
     pub const BE_GET_RIDER_CHARACTER_2: Callee = Callee {
         addr: 0x0014_a080,
@@ -1026,11 +1001,6 @@ pub(crate) mod callee {
         f: ee::s08::UStr_SprintfAsciiFmt,
     };
 
-    pub const C_SETUP_MAN_FREE_PACKET: Callee = Callee {
-        addr: 0x0026_4990,
-        f: ee::s07::cSetupMan_FreePacket,
-    };
-
     pub const C_COMM_SYSTEM_CHANNEL_SEND: Callee = Callee {
         addr: 0x0025_5e00,
         f: ee::s06::cCommSystem_ChannelSend,
@@ -1093,10 +1063,6 @@ pub(crate) mod table {
     pub(crate) use crate::game::ai::computer::table::STR_HASH;
 
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
-
-    pub const VOIP_RPC_START: u32 = 0x003f_6ab8;
-
-    pub const VOIP_RPC_SET_PARAMS: u32 = 0x003f_6c10;
 
     pub const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 
@@ -1175,12 +1141,6 @@ pub(crate) mod dnas_error {}
 
 // ---------------------------------------------------------------------------
 // Net / memcard hooks.
-
-/// A `gp_3`-relative global.
-#[inline(always)]
-pub(crate) fn gp_3(c: &Cpu, off: i32) -> u32 {
-    abi::r32(c, GP).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // NetFEState child events.
@@ -1864,12 +1824,6 @@ pub(crate) fn sp_of(c: &Cpu) -> u64 {
 
 // ---------------------------------------------------------------------------
 // FE state constructors.
-
-/// A `gp_17`-relative global.
-#[inline(always)]
-pub(crate) fn gp_17(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
 
 /// `lw_7` (sign-extended) of `a + off`.
 #[inline(always)]
@@ -36412,13 +36366,6 @@ pub(crate) mod tests {
         c.bus.write32(GAME_GP.wrapping_sub(0x1efc), 0);
     }
 
-    /// The allocator mutex (`0x538b00`) marked as held by the fake
-    /// `GetThreadId` result, so allocations take their fast path.
-    pub(crate) fn allocator(c: &mut Cpu) {
-        c.bus.write32(0x0053_8b00 + 4, 0x42);
-        c.bus.write32(crate::difftest::fakes::LOG_RESULTS, 0x42);
-    }
-
     /// The behaviour library singleton (a zeroed dummy, so
     /// `BELibrary_GetInstance` neither constructs one nor reads the disc) and
     /// a world whose race manager holds one rider (rider loops in the sound
@@ -36796,32 +36743,6 @@ pub(crate) mod tests {
         let race = world + 0x2000;
         w_3(c, game + 0xc, race);
         w_3(c, race + 0x7c, 0);
-    }
-
-    /// The engine's size-class pool allocator (`gp_7 + 0xdd8` and the free lists
-    /// at `gp_7 + 0x2a60..0x2a84`), copied from `oc57`/`oc69`.
-    pub(crate) fn pool_allocator_6(c: &mut Cpu) {
-        w_3(c, GAME_GP + 0xdd8, 1);
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x32000),
-            (0x2a7c, 0x25800),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        let nodes = DATA + 0x28_000;
-        for (i, (slot_off, head)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x20_000 + 0x100 * i as u32;
-            let base = nodes + 0x100 * i as u32;
-            for n in 0..4u32 {
-                let node = base + 0x40 * n;
-                w_3(c, node, if n == 3 { 0 } else { node + 0x40 });
-            }
-            w_3(c, pool + head, base);
-            w_3(c, GAME_GP + slot_off, pool);
-        }
     }
 
     /// The object under test.
@@ -37228,12 +37149,6 @@ pub(crate) mod tests {
             wb(c, a + i as u32, *b);
         }
         wb(c, a + s.len() as u32, 0);
-    }
-
-    /// `{ short delta; void (*fn)(); }` at `vt + off`.
-    pub(crate) fn slot_8(c: &mut Cpu, vt: u32, off: u32, target: u32) {
-        wh(c, vt + off, 0);
-        w(c, vt + off + 4, target);
     }
 
     /// EAFile's request and file-handle pools (see oc117): with no free entry
