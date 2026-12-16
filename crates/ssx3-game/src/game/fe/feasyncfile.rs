@@ -487,21 +487,6 @@ pub(crate) mod callee {
         f: ee::s06::f_00231d60,
     };
 
-    pub const FLEX_RAIL_SAVE: Callee = Callee {
-        addr: 0x0034_8b40,
-        f: ee::s11::f_00348b40,
-    };
-
-    pub const WORLD_OBJ_RUN_KILL_SCRIPT_2: Callee = Callee {
-        addr: 0x0034_fcc0,
-        f: ee::s11::f_0034fcc0,
-    };
-
-    pub const WORLD_OBJ_REPLACE_WITH_DEAD_NODE: Callee = Callee {
-        addr: 0x0034_fe28,
-        f: ee::s11::f_0034fe28,
-    };
-
     pub const BE_LIBRARY_GET_INSTANCE_2: Callee = Callee {
         addr: 0x0014_dc80,
         f: ee::s01::f_0014dc80,
@@ -631,19 +616,9 @@ pub(crate) mod callee {
 
     pub const WORLD_CACHE_STREAMER_UPDATE_VIEW: u32 = 0x003a_9d60;
 
-    pub const WORLD_OBJ_CTOR_3: u32 = 0x0034_fb00;
-
-    pub const FLAG_READ_PARAMS: u32 = 0x0034_ac88;
-
-    pub const GET_FLAG_MANAGER: u32 = 0x002d_1cb0;
-
-    pub const FLAG_MANAGER_ADD_FLAG: u32 = 0x0034_c548;
-
     pub const UI_ANIM_APPLY: u32 = 0x0039_75e0;
 
     pub const UI_ANIM_ADVANCE: u32 = 0x0039_74b0;
-
-    pub const GAME_PROCESS_DTOR_2: u32 = 0x0035_46c8;
 
     pub const GAME_MODULE_RESET_RACE: u32 = 0x0023_0180;
 
@@ -725,11 +700,6 @@ pub(crate) mod callee {
     pub const WORLD_CACHE_IS_HULL_FREE: Callee = Callee {
         addr: 0x003a_8638,
         f: ee::s13::f_003a8638,
-    };
-
-    pub const SYNC_PROCESS_CTOR: Callee = Callee {
-        addr: 0x0035_4850,
-        f: ee::s11::f_00354850,
     };
 
     pub const UI_LIST_FIRST_6: Callee = Callee {
@@ -36469,36 +36439,6 @@ pub(crate) mod tests {
     // -------------------------------------------------- net account mem stepping
 
     // ------------------------------------------------------------ state ctors
-
-    /// The engine's size-class pool allocator: `gp+0xdd8` ready plus 64 free
-    /// nodes in each of the seven size classes, spaced by that class's block
-    /// size (so a returned block never overlaps the next free node). Without
-    /// it a class with an empty list recurses through `MEM_PoolAlloc`.
-    pub(crate) fn pool_allocator_4(c: &mut Cpu) {
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        // (gp slot, free-list head offset in the pool, block stride)
-        const POOLS: [(u32, u32, u32); 7] = [
-            (0x2a70, 0x800, 0x40),
-            (0x2a60, 0x2000, 0x40),
-            (0x2a6c, 0x6000, 0x40),
-            (0x2a7c, 0x32000, 0x40),
-            (0x2a84, 0x25800, 0x80),
-            (0x2a78, 0x20000, 0x100),
-            (0x2a68, 0x20000, 0x200),
-        ];
-        let mut pool = DATA + 0x2_0000;
-        let mut base = DATA + 0x6_0000;
-        for (slot, head, stride) in POOLS {
-            for n in 0..64u32 {
-                let node = base + stride * n;
-                c.bus.write32(node, if n == 63 { 0 } else { node + stride });
-            }
-            c.bus.write32(pool + head, base);
-            c.bus.write32(GAME_GP + slot, pool);
-            pool += 0x100;
-            base += 0x8000;
-        }
-    }
 
     // -----------------------------------------------------------------------
     // 0x1b0f60 cFEStateOnlineCharacterSelect_ctor.

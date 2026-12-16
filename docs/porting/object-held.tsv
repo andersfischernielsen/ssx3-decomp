@@ -5,3 +5,9 @@ entry	name	unit	blocker
 0034ed88	Floating_ctor_2	animnode	Rule 4: legacy stream virtual slot vt+0x10 writes the 4-byte hasInfo word at frame+0; typed body reads lw(frame+0) to decide Floating_AllocBoundBox. Frontier: frame+0..frame+0x3.
 00350cb8	DeadFade_Render	deadfadenode	Rule 4: legacy virtual view call writes a 16-byte out-vector at frame+0x20, then legacy cull call receives that pointer in a3. Frontier: frame+0x20..frame+0x2f.
 00345638	SplineModifier_IsNodeVisible	spline3d	Rule 4: legacy graphics-manager virtual slot +0x158 writes the 0x40-byte view-data buffer at frame+0x20..frame+0x5f; the visibility test slot +0x2e8 receives the same pointer in a3. Frontier: frame+0x20..frame+0x5f.
+0034b818	cFlagManager_GroupUpdate	flagset	Rule 4: legacy cFlagManager_GroupComputeVerts writes the 0x280-byte vertex buffer at frame+0; it is passed to the group mesh virtual slot 3. Frontier: frame+0..frame+0x27f.
+0034b9b0	cFlagManager_GroupRender	flagset	Rule 4: legacy render-context slot 43 writes the hidden 0x40-byte matrix at frame+0x20, then legacy cull slot 93 receives it in a3. Frontier: frame+0x20..frame+0x5f.
+00347b80	FlexBridge_Render	flexbridgenode	Rule 4: first virtual render-context call writes the 0x40-byte sPair at frame+0; following slot-93 call receives it in a3. Frontier: frame+0..frame+0x3f.
+003466a0	FlexBridge_BuildMesh	flexbridgenode	Rule 4: legacy GetMeshQuad writes pos/uvs/cols arrays at frame+0..frame+0x8f; loop reads them and mesh fill consumes pos in a1. Frontier: frame+0..frame+0x8f.
+00358998	RailMan_EnableRail	multiparticle	Rule 4: legacy 0x328f28 writes a 16-byte out-record at frame+0x20; typed code reads frame+0x24/+0x28/+0x2c and passes frame+0x20 as a3 to legacy 0x328c20. Frontier: frame+0x20..frame+0x2f.
+0035b418	MultiSplineModifier_v11	splinemodifier	Rule 4: slot-43 virtual callee writes a 0x40-byte matrix at frame+0 (hidden a0 out-pointer), then passed as a3 to slot-93 hit test. Frontier: frame+0..frame+0x3f.

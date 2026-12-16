@@ -542,3 +542,12 @@ kernel services the function no longer uses, and anything uncertain.
   data-region stand-ins such as `DATA+0x35000`, are not game functions; record their `?` pairs as
   `CLOSED-N22-FIXTURE-TARGET` (or the cluster equivalent) in the ledger, separate from the real-callee
   NO-READ proofs.
+
+- **An owner object's v-table is at `+0xc`, not the modifier's `+0x8`.** `Modifier` instances keep their own
+  v-table at `+0x8`, but the owner object (`WorldObj`/`ModObj`) keeps its v-table at `+0xc`; using the
+  modifier's constant when reading `obj->vt` makes the generated twin load a different word (`+0xc`) and
+  diverges (`ParticleModifier_ctor`). Keep separate named offsets for the two layouts.
+- **`cleanup_warnings.py` can remove a `Callee`/`ee` import needed only inside a macro expansion.** When
+  the remaining use of `use crate::call::Callee;` is a macro invocation such as `oc435_callee!` whose
+  definition expands `Callee { .. }`, the tool's trailing-import pass may delete the import even though the
+  test build needs it; restore the import and recompile after cleanup.

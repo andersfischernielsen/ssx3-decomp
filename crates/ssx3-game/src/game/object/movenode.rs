@@ -3628,8 +3628,10 @@ pub fn mod_obj_add_uv_scroll_modifier(c: &mut Cpu) {
 // MultiParticle_Save (0x358380)
 
 /// MultiParticle fields written by its save.
+#[cfg(test)]
 pub(crate) const MP_COUNT: u32 = 0x4;
 
+#[cfg(test)]
 pub(crate) const MP_EMITTER: u32 = 0x10;
 
 /// Stream vtable slot `Write(data, size)`.

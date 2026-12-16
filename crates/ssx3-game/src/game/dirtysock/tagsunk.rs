@@ -11417,19 +11417,6 @@ pub(crate) mod tests {
         c.bus.write8(a, v);
     }
 
-    /// A dummy world_2 (`gp - 0x848`) with the race-manager chain the callees
-    /// walk: world_2+0x84 -> race man, race man+0x20 (painter), +0x28 (riders),
-    /// +0x78 (rider count), world_2+0x7c (rider array).
-    pub(crate) fn world_2(c: &mut Cpu) {
-        let wld = DATA + 0x1000;
-        w(c, GAME_GP.wrapping_sub(0x848), wld);
-        w(c, wld + 0x84, DATA + 0x1200);
-        w(c, DATA + 0x1200 + 0x20, DATA + 0x3000);
-        w(c, DATA + 0x1200 + 0x28, DATA + 0x1400);
-        w(c, DATA + 0x1200 + 0x78, 0);
-        w(c, wld + 0x7c, DATA + 0x1500);
-    }
-
     /// A NUL-terminated string at_3 `a`.
     pub(crate) fn string(c: &mut Cpu, a: u32, s: &str) {
         for (i, ch) in s.bytes().enumerate() {

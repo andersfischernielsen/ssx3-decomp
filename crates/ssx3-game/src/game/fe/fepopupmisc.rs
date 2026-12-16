@@ -577,12 +577,6 @@ pub(crate) fn gp_6(c: &Cpu, off: i32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off as u32)
 }
 
-/// An `s32` expression of `v`.
-#[inline(always)]
-pub(crate) fn s32(v: u64) -> i32 {
-    v as u32 as i32
-}
-
 // ---------------------------------------------------------------------------
 // Functions.
 

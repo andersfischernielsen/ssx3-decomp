@@ -72,16 +72,6 @@ pub(crate) mod callee {
         f: ee::s11::WorldObj_Save,
     };
 
-    pub const SYNC_PROCESS_SAVE: Callee = Callee {
-        addr: 0x0035_4980,
-        f: ee::s11::SyncProcess_Save,
-    };
-
-    pub const ANIM_OBJECT_SAVE: Callee = Callee {
-        addr: 0x0034_2150,
-        f: ee::s11::AnimObject_Save,
-    };
-
     pub const MOD_OBJ_CREATE_MODIFIER_BLOCK: Callee = Callee {
         addr: 0x0035_5468,
         f: ee::s11::ModObj_CreateModifierBlock,
@@ -217,16 +207,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0014a080,
     };
 
-    pub const GAME_PROCESS_CTOR: Callee = Callee {
-        addr: 0x0035_4648,
-        f: ee::s11::f_00354648,
-    };
-
-    pub const C_FLAG_MANAGER_GROUP_CTOR: Callee = Callee {
-        addr: 0x0034_af38,
-        f: ee::s11::f_0034af38,
-    };
-
     pub const UI_LIST_FIRST_5: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,
@@ -262,11 +242,7 @@ pub(crate) mod addr {
 
     pub const MENU_DTOR: u32 = 0x002c_aa80;
 
-    pub const SPATIAL_INSERT: u32 = 0x0032_91e0;
-
     pub const POSITION_MODIFIER_CTOR_3: u32 = 0x0035_6f68;
-
-    pub const WORLD_PAINTER_2D: u32 = 0x002d_1be0;
 }
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator

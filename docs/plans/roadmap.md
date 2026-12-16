@@ -267,6 +267,7 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    (no re-baseline), and two real dropped lanes were fixed (see
    `docs/porting/dirtysock-dropped-args.tsv`, which closes all 260 non-`no` pairs).
    The object first chunk in `ssx3-game-object` installs 58 of 64 assigned entries across 8 modules (animnode, bucketman, deadfadenode, floatingnode, objnode, spline3d, spring, instancenode), deleting 58 old bodies and 72 dead helpers. The six held entries in `docs/porting/object-held.tsv` are rule-4 legacy-written stack scratch; its 58 strict tests pass, all 33 non-`no` audit pairs are closed in `docs/porting/object-dropped-args.tsv` (13 fixture targets, 20 NO-READ), and the gate re-baselined by 12 bytes (`ds1-n22-before.bin`).
+   The second object chunk installs 122 of 128 assigned entries across 8 more modules (effectlink, flagset, flexbridgenode, flexrailnode, instanceman, modifierblock, multiparticle, splinemodifier), bringing object to 180 installed entries (489 remain). Six more rule-4 holds bring the held ledger to 12 entries; 181 object tests pass, all 83 non-`no` audit pairs are closed in `docs/porting/object-dropped-args.tsv` (24 fixture targets, 59 NO-READ), and the gate re-baselined by 420 bytes (`ds1-n22b-before.bin`).
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game

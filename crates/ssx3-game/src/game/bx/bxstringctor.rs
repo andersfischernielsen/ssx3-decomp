@@ -481,11 +481,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003ac358,
     };
 
-    pub const FLAG_MANAGER_GROUP_BUILD_MESH: Callee = Callee {
-        addr: 0x0034_b228,
-        f: ee::s11::f_0034b228,
-    };
-
     pub const BE_GET_RIDER_CHARACTER: Callee = Callee {
         addr: 0x0014_a080,
         f: ee::s01::f_0014a080,

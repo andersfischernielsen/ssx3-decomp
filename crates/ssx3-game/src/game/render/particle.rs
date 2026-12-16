@@ -920,16 +920,6 @@ pub(crate) mod callee {
         f: ee::s11::CrowdMan3d_GroupRemoveSection,
     };
 
-    pub const WORLD_OBJ_SAVE: Callee = Callee {
-        addr: 0x0034_fe90,
-        f: ee::s11::WorldObj_Save,
-    };
-
-    pub const FLEX_BRIDGE_SPRINGS_SAVE: Callee = Callee {
-        addr: 0x0035_45d8,
-        f: ee::s11::FlexBridge_SpringsSave,
-    };
-
     /// Library entry points reached through the function table.
     pub const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 

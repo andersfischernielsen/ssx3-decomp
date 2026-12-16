@@ -294,11 +294,6 @@ pub(crate) mod callee {
         f: ee::s11::f_003552d8,
     };
 
-    pub const FLEX_BRIDGE_ALLOC_SPRING_NODES: Callee = Callee {
-        addr: 0x0035_3f00,
-        f: ee::s11::f_00353f00,
-    };
-
     // s12
     pub const TEX_MAN_UNLOCK_VRAM: Callee = Callee {
         addr: 0x0036_7b60,

@@ -193,11 +193,6 @@ pub(crate) mod callee {
         f: ee::s13::f_00398138,
     };
 
-    pub const FLEX_BRIDGE_ALLOC_SPRING_NODES: Callee = Callee {
-        addr: 0x0035_3f00,
-        f: ee::s11::f_00353f00,
-    };
-
     pub const CBE_GET_BE: Callee = Callee {
         addr: 0x0014_dc80,
         f: ee::s01::f_0014dc80,
@@ -206,11 +201,6 @@ pub(crate) mod callee {
     pub const CBE_GET_INTERFACE: Callee = Callee {
         addr: 0x0014_dd58,
         f: ee::s01::f_0014dd58,
-    };
-
-    pub const C_FLAG_MANAGER_GROUP_INIT_KEY: Callee = Callee {
-        addr: 0x0034_af20,
-        f: ee::s11::f_0034af20,
     };
 
     pub const GAME_MODULE_REQUEST_STATE: Callee = Callee {

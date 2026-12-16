@@ -128,11 +128,6 @@ pub(crate) mod callee {
         f: ee::s10::MEM_ReportPoolStats,
     };
 
-    pub const ANIM_OBJECT_V36: Callee = Callee {
-        addr: 0x0034_1fe8,
-        f: ee::s11::AnimObject_v36,
-    };
-
     pub const DYNAMIC_EMITTER_CTOR: Callee = Callee {
         addr: 0x0037_0b60,
         f: ee::s12::DynamicEmitter_ctor,

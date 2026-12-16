@@ -60,16 +60,6 @@ pub(crate) mod callee {
         f: ee::s11::CrowdMan3d_GroupCreateMeshes,
     };
 
-    pub const FLEX_RAIL_UPDATE_SPACE_NODE: Callee = Callee {
-        addr: 0x0034_8058,
-        f: ee::s11::FlexRail_UpdateSpaceNode,
-    };
-
-    pub const C_FLAG_MANAGER_GROUP_LOAD: Callee = Callee {
-        addr: 0x0034_c378,
-        f: ee::s11::cFlagManager_GroupLoad,
-    };
-
     pub const MODIFIER_LIST_UNLINK: Callee = Callee {
         addr: 0x0034_5760,
         f: ee::s11::ModifierList_Unlink,
@@ -215,12 +205,6 @@ pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
 
 // ---------------------------------------------------------------------------
 // Replay.
-
-/// `sp + off` (a frame slot).
-#[inline(always)]
-pub(crate) fn frame_at(c: &Cpu, off: u32) -> u32 {
-    r32(c, SP).wrapping_add(off)
-}
 
 /// `lw_4` (sign-extended).
 #[inline(always)]

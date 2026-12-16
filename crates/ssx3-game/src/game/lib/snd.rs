@@ -130,8 +130,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::FAKE;
 
-    use crate::difftest::events::{schedule, Events};
-
     use ssx3_ee_rt::Cpu;
 
     crate::difftest::events::driven!(gen_set_volume, ee::s13::f_003b85f0__generated);
@@ -226,17 +224,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------ SNDSTRM
-
-    /// Run event seeds: after the fixture, schedule an event at the first
-    /// back edge (for both bodies alike).
-    pub(crate) fn oc337_events(c: &mut Cpu, seed: u32, entry: u32) -> Events {
-        let mut r = Rng(entry as u64 ^ (seed as u64) << 12);
-        let mode = schedule(c, &mut r, seed, entry);
-        if mode != Events::Off {
-            c.next_event = c.cycles + 4;
-        }
-        mode
-    }
 
     driven!(oc337_gen_find_by_channel, ee::s14::f_003ce378__generated);
 

@@ -168,16 +168,6 @@ pub(crate) mod callee {
         f: ee::s11::CrowdMan3d_GroupFree,
     };
 
-    pub const RAIL_MAN_ENABLE_RAIL: Callee = Callee {
-        addr: 0x0035_8998,
-        f: ee::s11::RailMan_EnableRail,
-    };
-
-    pub const SYNC_PROCESS_DTOR: Callee = Callee {
-        addr: 0x0035_4920,
-        f: ee::s11::SyncProcess_dtor,
-    };
-
     pub const WORLD_CACHE_RESET: Callee = Callee {
         addr: 0x003a_7f90,
         f: ee::s13::cWorldCache_Reset,
@@ -1599,10 +1589,6 @@ pub(crate) mod tests {
 
     pub(crate) fn hh(c: &mut Cpu, a: u32, v: u16) {
         c.bus.write16(a, v);
-    }
-
-    pub(crate) fn fb(x: f32) -> u32 {
-        x.to_bits()
     }
 
     /// A vtable slot_2 `{delta, fn}` at `vt + off` (the game's `lh`/`lw` pair).
