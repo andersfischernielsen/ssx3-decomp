@@ -733,16 +733,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003972a0,
     };
 
-    pub const VRAM_HEAP_INIT: Callee = Callee {
-        addr: 0x0036_5e40,
-        f: ee::s12::f_00365e40,
-    };
-
-    pub const TEX_MAN_INIT_TABLE: Callee = Callee {
-        addr: 0x0036_70e0,
-        f: ee::s12::f_003670e0,
-    };
-
     pub const TAG_FIELD_COPY: Callee = Callee {
         addr: 0x003e_b198,
         f: ee::s14::f_003eb198,

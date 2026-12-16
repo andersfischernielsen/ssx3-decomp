@@ -60,16 +60,6 @@ pub(crate) mod callee {
         f: ee::s11::RailModifier_ListUnlink,
     };
 
-    pub const DISABLE_INTC: Callee = Callee {
-        addr: 0x0042_4880,
-        f: ee::s15::DisableIntc,
-    };
-
-    pub const REMOVE_INTC_HANDLER: Callee = Callee {
-        addr: 0x0042_3aa0,
-        f: ee::s15::RemoveIntcHandler,
-    };
-
     pub const TEX_MAN_LOAD_TEXTURE: Callee = Callee {
         addr: 0x0036_7440,
         f: ee::s12::TexMan_LoadTexture,

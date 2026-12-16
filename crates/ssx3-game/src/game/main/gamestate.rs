@@ -419,16 +419,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::RAND_NEXT;
 
-    pub const INTC_TABLE_CLEAR_SLOTS: Callee = Callee {
-        addr: 0x0036_1f60,
-        f: ee::s12::IntcTable_ClearSlots,
-    };
-
-    pub const INTC_TABLE_INSTALL_VIF_VU_HANDLERS: Callee = Callee {
-        addr: 0x0036_1e30,
-        f: ee::s12::IntcTable_InstallVifVuHandlers,
-    };
-
     pub const GAME_STATE_LOAD_STATE: Callee = Callee {
         addr: 0x0023_3b28,
         f: ee::s06::GameState_LoadState,

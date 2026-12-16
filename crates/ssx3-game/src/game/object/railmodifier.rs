@@ -18,14 +18,13 @@ pub(crate) use crate::game::ai::computer::sd;
 pub(crate) use crate::game::be::beintnetwork::ldl;
 pub(crate) use crate::game::be::beintnetwork::sdl;
 pub(crate) use crate::game::bx::bxstringctor::gp_4 as gp;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_2;
+
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw as lw_3;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
+
 pub(crate) use crate::game::fe::feasyncfile::lw_3 as lw_2;
 pub(crate) use crate::game::fe::feasyncfile::lw_at_2 as lw_at;
 pub(crate) use crate::game::fe::feasyncfile::p_5 as p_2;
-pub(crate) use crate::game::fe::feasyncfile::p_6 as p_3;
+
 pub(crate) use crate::game::fe::feasyncfile::r;
 pub(crate) use crate::game::fe::fepopup::at as at_3;
 pub(crate) use crate::game::fe::fepopup::ld;
@@ -33,13 +32,13 @@ pub(crate) use crate::game::fe::fepopup::lw_9 as lw_4;
 pub(crate) use crate::game::fe::fepopup::sh;
 pub(crate) use crate::game::fe::fepopup::sw_4 as sw;
 pub(crate) use crate::game::fe::splashmanager::oc230_gp;
-pub(crate) use crate::game::input::inputparse::o406_lw;
+
 pub(crate) use crate::game::intersect::aifwddiff::oc230_add;
 pub(crate) use crate::game::intersect::aifwddiff::oc230_sll;
 pub(crate) use crate::game::intersect::worldsphtree::forward_to_arg_vtable;
 pub(crate) use crate::game::object::instanceman::OC339_OBJ_VTABLE;
 pub(crate) use crate::game::render::graphicsman::RegMem;
-pub(crate) use crate::game::sound::asyncsys::lw;
+
 pub(crate) use crate::game::visualfx::worldlightman::deleting_dtor;
 pub(crate) use crate::game::visualfx::worldlightman::DELETE;
 pub(crate) use crate::game::wscript::wscriptman::p;
@@ -200,62 +199,9 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0036_1d90, anim_combo_v31, "AnimCombo_v31"),
     (0x0036_1de0, anim_delta_dtor, "AnimDelta_dtor"),
     (
-        0x0036_1e30,
-        intc_table_install_vif_vu_handlers,
-        "IntcTable_InstallVifVuHandlers",
-    ),
-    (
-        0x0036_1e80,
-        intc_table_remove_vif_vu_handlers,
-        "IntcTable_RemoveVifVuHandlers",
-    ),
-    (0x0036_1eb8, intctable_init, "IntcTable_Init"),
-    (
-        0x0036_1f90,
-        intc_table_end_frame_stub,
-        "IntcTable_EndFrameStub",
-    ),
-    (
-        0x0036_2008,
-        intc_table_remove_handler,
-        "IntcTable_RemoveHandler",
-    ),
-    (
-        0x0036_2340,
-        intc_table_vif1_handler,
-        "IntcTable_Vif1Handler",
-    ),
-    (0x0036_23a8, intc_table_vu1_handler, "IntcTable_Vu1Handler"),
-    (0x0036_27a8, gs_pkt_finish, "GsPkt_Finish"),
-    (
-        0x0036_4240,
-        defer_man_compute_sort_key,
-        "DeferMan_ComputeSortKey",
-    ),
-    (
         0x0036_4360,
         defer_man_emit_default_state,
         "DeferMan_EmitDefaultState",
-    ),
-    (
-        0x0036_45b8,
-        defer_man_intern_matrix_record,
-        "DeferMan_InternMatrixRecord",
-    ),
-    (0x0036_4b88, defer_man_set_scissor, "DeferMan_SetScissor"),
-    (
-        0x0036_6548,
-        vram_heap_free_unlocked,
-        "VramHeap_FreeUnlocked",
-    ),
-    (0x0036_6618, vramheap_free_all, "VramHeap_FreeAll"),
-    (0x0036_6fe8, tex_man_ctor, "TexMan_ctor"),
-    (0x0036_7078, texman_reset_vram, "TexMan_ResetVram"),
-    (0x0036_70e0, tex_man_init_table, "TexMan_InitTable"),
-    (
-        0x0035_fc20,
-        uv_scroll_modifier_get_matrix,
-        "UVScrollModifier_GetMatrix",
     ),
     (0x0036_4050, defer_man_sort_buckets, "DeferMan_SortBuckets"),
     (
@@ -311,16 +257,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     (0x0036_0ab8, restore_node_dtor, "RestoreNode_dtor"),
     (0x0036_14d0, debounce_v01, "Debounce_v01"),
     (0x0036_1b18, spline_modifier_v01, "SplineModifier_v01"),
-    (
-        0x0035_c698,
-        railmodifier_find_closest_point,
-        "RailModifier_FindClosestPoint",
-    ),
-    (
-        0x0035_c5a0,
-        rail_modifier_get_world_matrix,
-        "RailModifier_GetWorldMatrix",
-    ),
     (0x0036_29b8, defer_man_init, "DeferMan_Init"),
     (0x0036_5e40, vram_heap_init, "VramHeap_Init"),
     (0x0036_1f60, intc_table_clear_slots, "IntcTable_ClearSlots"),
@@ -971,39 +907,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 ];
 
 /// The matrix record table of `DeferMan_InternMatrixRecord`.
-pub(crate) mod matrix {
-
-    /// `man + BASE`: `+FOUND` the last lookup's index (-1: appended),
-    /// `+COUNT` the number of records.
-    pub const BASE: u32 = 0x6_8000;
-
-    pub const FOUND: u32 = 0x1cc0;
-
-    pub const COUNT: u32 = 0x1cc8;
-
-    /// `man + RECORDS + i * SIZE`: the records.
-    pub const RECORDS: u32 = 0x6_9cd0;
-
-    pub const SIZE: u32 = 0x180;
-
-    /// The compared part of a record, as the original's unrolled compare
-    /// chains: (offset, floats).
-    pub const KEY_GROUPS: [(u32, u32); 4] = [(0xe0, 16), (0x120, 16), (0x160, 4), (0x170, 4)];
-
-    /// How the original copies a new record: (offset, quadwords), the
-    /// count re-read for each piece.
-    pub const PIECES: [(u32, u32); 9] = [
-        (0x00, 4),
-        (0x40, 4),
-        (0x80, 4),
-        (0xc0, 1),
-        (0xd0, 1),
-        (0xe0, 4),
-        (0x120, 4),
-        (0x160, 1),
-        (0x170, 1),
-    ];
-}
+pub(crate) mod matrix {}
 
 // ---------------------------------------------------------------- UV scroll
 
@@ -1044,13 +948,6 @@ pub(crate) mod uv {
 
 pub(crate) mod callee {
 
-    pub(crate) use crate::game::ai::ai::callee::INTC_RESTORE_REGS;
-    pub(crate) use crate::game::ai::ai::callee::INTC_SAVE_REGS;
-
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::TEX_MAN_INIT_TABLE;
-
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::VRAM_HEAP_INIT;
-
     pub(crate) use crate::game::fe::fepopup::callee::C003625C0;
     pub(crate) use crate::game::fe::fepopup::callee::C003626D8;
     pub(crate) use crate::game::fe::fepopup::callee::C003627A8;
@@ -1059,23 +956,13 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::fepopup::callee::C00362478;
     pub(crate) use crate::game::fe::fepopup::callee::C00362660;
 
-    pub(crate) use crate::game::main::gamestate::callee::INTC_TABLE_CLEAR_SLOTS;
-    pub(crate) use crate::game::main::gamestate::callee::INTC_TABLE_INSTALL_VIF_VU_HANDLERS;
-
     pub(crate) use crate::game::render::particle::callee::ANIM_OBJECT_BASE_DTOR;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::INTC_TABLE_ADD_HANDLER;
-
     pub(crate) use crate::game::worldpainter::quadtree::callee::BUILTIN_DELETE_2 as BUILTIN_DELETE;
-
-    pub(crate) use crate::game::worldpainter::quadtree::callee::INTC_REMOVE_HANDLER;
-
-    pub(crate) use crate::game::wscript::wscriptman::callee::DISABLE_INTC;
 
     pub(crate) use crate::game::wscript::wscriptman::callee::MODIFIER_LIST_UNLINK;
 
     pub(crate) use crate::game::wscript::wscriptman::callee::RAIL_MODIFIER_LIST_UNLINK;
-    pub(crate) use crate::game::wscript::wscriptman::callee::REMOVE_INTC_HANDLER;
 }
 
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
@@ -1189,178 +1076,6 @@ pub fn anim_delta_dtor(c: &mut Cpu) {
     let ra = c.g[RA][0] as u32;
     c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
     c.pc = ra;
-}
-
-/// `void DeferMan_InternMatrixRecord(DeferMan *man, const Record *rec)`
-/// (0x3645b8): find the matrix record whose key part (+0xe0..+0x180, 40
-/// floats compared with `c.eq.s`) equals `rec`'s and leave its index in
-/// `man+0x69cc0`; if there is none, append a copy of all 0x180 bytes and
-/// leave the new index there.
-pub fn defer_man_intern_matrix_record(c: &mut Cpu) {
-    c.cycles += 10;
-    let man = abi::arg(c, 0);
-    let base = man.wrapping_add(matrix::BASE);
-    c.g[T3][0] = c.g[A0][0];
-    c.g[T1][0] = c.g[A1][0];
-    c.g[V1][0] = u64::MAX;
-    c.g[A0][0] = sx(base);
-    c.g[A1][0] = 0;
-    let count = Addr(base.wrapping_add(matrix::COUNT)).lw(c);
-    Addr(base.wrapping_add(matrix::FOUND)).sw(c, u64::MAX);
-    if (count as i64) > 0 {
-        c.cycles += 4;
-        c.g[A3][0] = sx(base);
-        c.g[A2][0] = matrix::SIZE as u64;
-        let first = abi::mult(c, 0, matrix::SIZE);
-        c.g[V0][0] = sx(first);
-        matrix_search(c);
-    }
-    matrix_tail(c);
-}
-
-/// Compare `n` floats of a stored record (`stored`) with the new one
-/// (`new`), stopping at the first difference, as the original's unrolled
-/// chain: it leaves the last pair in f0/f1 (stored in f0 for the first
-/// compare, in f1 after), the condition bit, and costs 10 cycles + 5 per
-/// further compare (+1 for the last). True when all are equal.
-pub(crate) fn floats_equal(c: &mut Cpu, stored: u32, new: u32, n: u32) -> bool {
-    let mut k = 0;
-    loop {
-        let a = Addr(stored.wrapping_add(4 * k)).read_u32(c);
-        let b = Addr(new.wrapping_add(4 * k)).read_u32(c);
-        let same = FpuF32(a).eq_s(FpuF32(b));
-        let last = k + 1 == n;
-        if !same || last {
-            if k == 0 {
-                (c.f[0], c.f[1]) = (a, b);
-            } else {
-                (c.f[1], c.f[0]) = (a, b);
-            }
-            abi::set_fcc(c, same);
-            c.cycles += 10 + 5 * k as u64 + last as u64;
-            return same;
-        }
-        k += 1;
-    }
-}
-
-/// The search loop of `DeferMan_InternMatrixRecord`. Registers: t3 the
-/// man, t1 the new record, a1 the index, v0 = index * 0x180, a2 = 0x180,
-/// a3 the table base.
-pub(crate) fn matrix_search(c: &mut Cpu) {
-    loop {
-        let man = r32(c, T3);
-        let new = r32(c, T1);
-        let index = c.g[A1][0];
-        let stride = r32(c, A2);
-        let rec = r32(c, V0).wrapping_add(man).wrapping_add(matrix::RECORDS);
-        let mut group_at = rec;
-        let mut same = true;
-        for (g, &(off, n)) in matrix::KEY_GROUPS.iter().enumerate() {
-            group_at = rec.wrapping_add(off);
-            same = floats_equal(c, group_at, new.wrapping_add(off), n);
-            if !same {
-                c.cycles += if g < 3 { 3 } else { 2 };
-                break;
-            }
-            c.cycles += 2;
-        }
-        c.g[V1][0] = sx(group_at);
-        if same {
-            c.cycles += 2;
-            abi::mult(c, index as u32, stride);
-            c.g[A0][0] = 1;
-            let found_at = r32(c, A3).wrapping_add(matrix::FOUND);
-            Addr(found_at).sw(c, index);
-            return;
-        }
-        c.cycles += 4;
-        let count = Addr(r32(c, A3).wrapping_add(matrix::COUNT)).lw(c);
-        let next = sx((index as u32).wrapping_add(1));
-        let more = (next as i64) < (count as i64);
-        let next_off = abi::mult(c, next as u32, stride);
-        c.g[A0][0] = 0;
-        c.g[A1][0] = next;
-        c.g[V0][0] = sx(next_off);
-        if !more {
-            return;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0036_45f0);
-        }
-    }
-}
-
-/// The end of `DeferMan_InternMatrixRecord`: append the record when the
-/// search left -1.
-pub(crate) fn matrix_tail(c: &mut Cpu) {
-    c.cycles += 6;
-    let man = r32(c, T3);
-    let base = man.wrapping_add(matrix::BASE);
-    c.g[V0][0] = matrix::BASE as u64;
-    c.g[T2][0] = sx(base);
-    let found = Addr(base.wrapping_add(matrix::FOUND)).lw(c);
-    c.g[V1][0] = found;
-    c.g[A3][0] = matrix::SIZE as u64;
-    if (found as i64) < 0 {
-        c.cycles += 110;
-        let new = r32(c, T1);
-        matrix_append(c, man, base, new);
-    }
-    c.cycles += 2;
-    abi::ret(c);
-}
-
-/// Copy the new record to `records[count]` piece by piece (the count is
-/// re-read for each piece, as the original does), then `found = count`,
-/// `count + 1`. Leaves the registers of the original's copy sequence: the
-/// last four-quadword piece in VF1-VF4, the last `lq`s in a0/a1.
-pub(crate) fn matrix_append(c: &mut Cpu, man: u32, base: u32, new: u32) {
-    let count_at = base.wrapping_add(matrix::COUNT);
-    let mut vf = [0u128; 4];
-    let mut a0_q = 0u128;
-    let mut a1_hi = 0u64;
-    let mut rec_off = 0u32;
-    for &(off, n) in matrix::PIECES.iter() {
-        let count = Addr(count_at).lw(c) as u32;
-        rec_off = abi::mult(c, count, matrix::SIZE);
-        let dst = rec_off
-            .wrapping_add(man)
-            .wrapping_add(matrix::RECORDS + off);
-        let src = new.wrapping_add(off);
-        let mut q = [0u128; 4];
-        for (i, v) in q.iter_mut().enumerate().take(n as usize) {
-            *v = c.bus.read128(src.wrapping_add(0x10 * i as u32));
-        }
-        for (i, v) in q.iter().enumerate().take(n as usize) {
-            c.bus.write128(dst.wrapping_add(0x10 * i as u32), *v);
-        }
-        match off {
-            0x120 => vf = q,
-            0x160 => a1_hi = (q[0] >> 64) as u64,
-            0x170 => a0_q = q[0],
-            _ => {}
-        }
-    }
-    for (i, q) in vf.iter().enumerate() {
-        let lanes = [
-            *q as u32,
-            (*q >> 32) as u32,
-            (*q >> 64) as u32,
-            (*q >> 96) as u32,
-        ];
-        c.bus.plat.set_vf(i + 1, lanes);
-    }
-    let count = Addr(count_at).lw(c);
-    let next = sx((count as u32).wrapping_add(1));
-    Addr(base.wrapping_add(matrix::FOUND)).sw(c, count);
-    Addr(count_at).sw(c, next);
-    c.g[V0][0] = next;
-    c.g[V1][0] = count;
-    abi::set_gpr128(c, A0, a0_q);
-    c.g[A1] = [sx(rec_off), a1_hi];
-    c.g[A2][0] = (matrix::RECORDS + 0xe0) as u64;
-    c.g[T0][0] = sx(new.wrapping_add(0xe0));
 }
 
 /// The scroll velocity (`+0x38`/`+0x3c`, a UV offset per 60 Hz frame) as the
@@ -2098,118 +1813,6 @@ fn roller_step(c: &mut Cpu, this: u32) -> Flow {
     Ok(())
 }
 
-/// `void DeferMan_SetScissor(DeferMan* self /*a0*/, const ScissorKey* k
-/// /*a1*/)` (0x364b88): find `k`'s four halfwords among `self`'s `count`
-/// 8-byte keys (base `+0x6aed4`, count `+0x6aed0`); store the index in
-/// `found` (`+0x69cc4`), and if absent append `k` at `count` and set
-/// `found = count`, `count++`.
-pub fn defer_man_set_scissor(c: &mut Cpu) {
-    let this = abi::arg(c, 0);
-    let key = abi::arg(c, 1);
-    c.cycles += 8;
-    c.g[V0][0] = 0x60000;
-    c.g[V1][0] = 0xffff_ffff_ffff_ffff;
-    c.g[V0][0] |= 0x8000;
-    c.g[A3][0] = 0;
-    c.g[A2][0] = sx(this.wrapping_add(c.g[V0][0] as u32));
-    c.g[T0][0] = Addr(c.g[A2][0] as u32).off(0x2ed0).lw(c);
-    let none = (c.g[T0][0] as i64) <= 0;
-    Addr(c.g[A2][0] as u32).off(0x1cc4).sw(c, c.g[V1][0]);
-    if !none {
-        c.cycles += 4;
-        c.g[V0][0] = 0x60000;
-        c.g[T1][0] = c.g[A2][0];
-        c.g[V0][0] |= 0xaeda;
-        c.g[A2][0] = sx(this.wrapping_add(c.g[V0][0] as u32));
-        let mut found = false;
-        loop {
-            c.cycles += 4;
-            let entry = c.g[A2][0] as u32;
-            c.g[V1][0] = Addr(entry.wrapping_sub(0x6)).lhu(c);
-            c.g[V0][0] = Addr(key).lhu(c);
-            if c.g[V1][0] != c.g[V0][0] {
-                c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(1));
-            } else {
-                c.cycles += 4;
-                c.g[V1][0] = Addr(entry.wrapping_sub(0x4)).lhu(c);
-                c.g[V0][0] = Addr(key).off(2).lhu(c);
-                if c.g[V1][0] != c.g[V0][0] {
-                    c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(1));
-                } else {
-                    c.cycles += 4;
-                    c.g[V1][0] = Addr(entry.wrapping_sub(0x2)).lhu(c);
-                    c.g[V0][0] = Addr(key).off(4).lhu(c);
-                    if c.g[V1][0] != c.g[V0][0] {
-                        c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(1));
-                    } else {
-                        c.cycles += 4;
-                        c.g[V1][0] = Addr(entry).lhu(c);
-                        c.g[V0][0] = Addr(key).off(6).lhu(c);
-                        if c.g[V1][0] != c.g[V0][0] {
-                            c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(1));
-                        } else {
-                            c.cycles += 2;
-                            Addr(c.g[T1][0] as u32).off(0x1cc4).sw(c, c.g[A3][0]);
-                            found = true;
-                        }
-                    }
-                }
-            }
-            if found {
-                break;
-            }
-            c.cycles += 3;
-            c.g[V0][0] = ((c.g[A3][0] as i64) < (c.g[T0][0] as i64)) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x8));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0036_4bb8);
-            }
-        }
-    }
-    // Not found: append the key at `count` and record its index.
-    c.cycles += 6;
-    c.g[V0][0] = 0x60000;
-    c.g[V0][0] |= 0x8000;
-    c.g[A2][0] = sx(this.wrapping_add(c.g[V0][0] as u32));
-    c.g[V1][0] = Addr(c.g[A2][0] as u32).off(0x1cc4).lw(c);
-    if (c.g[V1][0] as i64) < 0 {
-        c.cycles += 24;
-        c.g[V0][0] = Addr(c.g[A2][0] as u32).off(0x2ed0).lw(c);
-        c.g[A0][0] = Addr(key).lhu(c);
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 3);
-        c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        Addr(c.g[V0][0] as u32).off(0x2ed4).sh(c, c.g[A0][0]);
-        c.g[V1][0] = Addr(c.g[A2][0] as u32).off(0x2ed0).lw(c);
-        c.g[A0][0] = Addr(key).off(2).lhu(c);
-        c.g[V1][0] = sx((c.g[V1][0] as u32) << 3);
-        c.g[V1][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        Addr(c.g[V1][0] as u32).off(0x2ed6).sh(c, c.g[A0][0]);
-        c.g[V0][0] = Addr(c.g[A2][0] as u32).off(0x2ed0).lw(c);
-        c.g[A0][0] = Addr(key).off(4).lhu(c);
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 3);
-        c.g[V0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        Addr(c.g[V0][0] as u32).off(0x2ed8).sh(c, c.g[A0][0]);
-        c.g[V1][0] = Addr(c.g[A2][0] as u32).off(0x2ed0).lw(c);
-        c.g[A0][0] = Addr(key).off(6).lhu(c);
-        c.g[V1][0] = sx((c.g[V1][0] as u32) << 3);
-        c.g[V1][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[V1][0] as u32));
-        Addr(c.g[V1][0] as u32).off(0x2eda).sh(c, c.g[A0][0]);
-        c.g[V0][0] = Addr(c.g[A2][0] as u32).off(0x2ed0).lw(c);
-        c.g[V1][0] = sx((c.g[V0][0] as u32).wrapping_add(1));
-        Addr(c.g[A2][0] as u32).off(0x1cc4).sw(c, c.g[V0][0]);
-        Addr(c.g[A2][0] as u32).off(0x2ed0).sw(c, c.g[V1][0]);
-    }
-    c.cycles += 2;
-    abi::ret(c);
-}
-
-/// `DeferMan_ComputeSortKey`'s class table (`.rodata` at 0x492010).
-pub(crate) const DEFER_CLASS_TABLE: u32 = 0x0049_2010;
-
 // ---------------------------------------------------------------------------
 // SyncProcess_IdLessEqual.
 
@@ -2241,121 +1844,6 @@ pub fn sync_process_id_less_equal(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // DeferMan_ComputeSortKey.
-
-/// `u32 DeferMan_ComputeSortKey(DeferEntry* e, u32 key)` (0x364240): the
-/// packet's sort key, the bitwise complement of a packed
-/// `{31 - layer(e+8), class(e+4), category(e+0), key}`. `class` is
-/// `e[1] & 3` (0 → 0x3ff, 1 → 0x3fe, 2 → `(e[2] & 0x1ffffc00) >> 10`, 3 → 0);
-/// `category` comes from the nine-entry table at 0x492010 indexed by
-/// `(e[0] & 0x3c0) >> 6`; the key contributes `(short)key` when it is
-/// non-negative and `(key >> 16) & 0xf` shifted to bits 6..9 when the high
-/// half is non-negative.
-pub fn defer_man_compute_sort_key(c: &mut Cpu) {
-    c.cycles += 10;
-    let entry = abi::arg(c, 0);
-    c.g[A3][0] = c.g[A0][0];
-    c.g[A2][0] = 0x1f;
-    c.g[T0][0] = lw(c, entry.wrapping_add(0x8));
-    c.g[A0][0] = 0x1;
-    c.g[V1][0] = lw(c, entry.wrapping_add(0x4));
-    c.g[V0][0] = c.g[T0][0] & 0x3e0;
-    c.g[V0][0] = sx((c.g[V0][0] as u32) >> 5);
-    c.g[V1][0] = c.g[V1][0] & 0x3;
-    let sel_one = c.g[V1][0] == c.g[A0][0];
-    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_sub(c.g[V0][0] as u32));
-    if sel_one {
-        // b = 0x3fe
-        c.cycles += 2;
-        c.g[T0][0] = 0x3fe;
-    } else {
-        c.cycles += 3;
-        if c.g[V1][0] == 0 {
-            // b = 0x3ff
-            c.cycles += 2;
-            c.g[T0][0] = 0;
-            c.cycles += 2;
-            c.g[T0][0] = 0x3ff;
-        } else {
-            c.cycles += 2;
-            c.g[V0][0] = 0x1fff_0000;
-            if c.g[V1][0] == 2 {
-                // b = (e[2] & 0x1ffffc00) >> 10
-                c.cycles += 3;
-                c.g[V0][0] = c.g[V0][0] | 0xfc00;
-                c.g[V0][0] = c.g[T0][0] & c.g[V0][0];
-                c.g[T0][0] = sx((c.g[V0][0] as u32) >> 10);
-            } else {
-                // b = 0
-                c.cycles += 2;
-                c.g[T0][0] = 0;
-            }
-        }
-    }
-    c.cycles += 1;
-    c.g[V0][0] = lw(c, entry);
-    c.cycles += 5;
-    c.g[V0][0] = c.g[V0][0] & 0x3c0;
-    c.g[A0][0] = sx((c.g[V0][0] as u32) >> 6);
-    c.g[V1][0] = (c.g[A0][0] < 0x9u64) as u64;
-    let in_table = c.g[V1][0] != 0;
-    c.g[V0][0] = 0x49_0000;
-    if in_table {
-        c.cycles += 6;
-        c.g[V1][0] = sx((c.g[A0][0] as u32) << 2);
-        // (0x490000 + 0x2010 is the class table at 0x492010.)
-        c.g[V0][0] = sx(DEFER_CLASS_TABLE);
-        c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        let slot = c.g[V1][0] as u32;
-        c.g[A0][0] = Addr(slot).lw(c);
-        let target = c.g[A0][0] as u32;
-        let (cost, class) = match target {
-            0x0036_42e0 => (2, 6),
-            0x0036_42e8 => (2, 5),
-            0x0036_42f0 => (2, 4),
-            0x0036_42f8 => (2, 3),
-            0x0036_4300 => (2, 2),
-            0x0036_4308 => (2, 1),
-            0x0036_4310 => (1, 0),
-            _ => {
-                c.jump_out(target, 0x0036_4240, 0x0036_4360);
-                return;
-            }
-        };
-        c.cycles += cost;
-        c.g[A0][0] = class;
-    } else {
-        c.cycles += 1;
-        c.g[A0][0] = 0;
-    }
-
-    // The key: low half when non-negative, then the high nibble at bits 6..9.
-    c.cycles += 7;
-    c.g[V0][0] = sx((c.g[A1][0] as u32) << 16);
-    c.g[A3][0] = 0;
-    c.g[V0][0] = sx(((c.g[V0][0] as u32) as i32 >> 16) as u32);
-    c.g[A1][0] = sx(((c.g[A1][0] as u32) as i32 >> 16) as u32);
-    c.g[V1][0] = ((c.g[V0][0] as i64) < 0) as u64;
-    let hi_negative = (c.g[A1][0] as i64) < 0;
-    if c.g[V1][0] == 0 {
-        c.g[A3][0] = c.g[V0][0];
-    }
-    if !hi_negative {
-        c.cycles += 3;
-        c.g[V0][0] = c.g[A1][0] & 0xf;
-        c.g[V0][0] = sx((c.g[V0][0] as u32) << 6);
-        c.g[A3][0] = c.g[A3][0] | c.g[V0][0];
-    }
-    c.cycles += 9;
-    c.g[V0][0] = sx((c.g[T0][0] as u32) << 16);
-    c.g[V1][0] = sx((c.g[A2][0] as u32) << 26);
-    c.g[V1][0] = c.g[V1][0] | c.g[V0][0];
-    c.g[A0][0] = sx((c.g[A0][0] as u32) << 13);
-    c.g[A3][0] = c.g[A3][0] & 0x3ff;
-    c.g[V1][0] = c.g[V1][0] | c.g[A0][0];
-    c.g[V0][0] = sx((c.g[A3][0] as u32) << 3);
-    c.g[V0][0] = !(c.g[V0][0] | c.g[V1][0]);
-    abi::ret(c);
-}
 
 /// `RollerModifier_dtor` (0x360b00): vtable at `+0`.
 pub fn roller_modifier_dtor(c: &mut Cpu) {
@@ -2435,26 +1923,6 @@ pub fn roller_modifier_v01(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // IntcTable_Vu1Handler.
 
-/// `int IntcTable_Vu1Handler(void)` (0x3623a8): the VU1 interrupt handler —
-/// save the full register file to a 0x100-byte stack buffer, restore it, and
-/// re-enable interrupts. Always returns 1 (the "handled" code).
-pub fn intc_table_vu1_handler(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x110);
-        frame.save_ra(c, 0x100);
-        c.g[A0][0] = c.g[SP][0];
-        callee::INTC_SAVE_REGS.call(c, 0x0036_23b8)?;
-        c.g[A0][0] = c.g[SP][0];
-        callee::INTC_RESTORE_REGS.call(c, 0x0036_23c0)?;
-        c.ei();
-        frame.restore_ra(c, 0x100);
-        c.g[V0][0] = 0x1;
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void RollerModifier_SaveBody(RollerModifier* mod, sWScriptStream* stream)`
 /// (0x35da00).
 pub fn roller_modifier_save_body(c: &mut Cpu) {
@@ -2466,28 +1934,6 @@ pub fn roller_modifier_save_body(c: &mut Cpu) {
 pub fn roller_modifier_load_body(c: &mut Cpu) {
     guest(c, |c| {
         forward_to_arg_vtable(c, 0x0035_da60, 0x10, 0x50, None)
-    })
-}
-
-/// `void IntcTable_RemoveVifVuHandlers(IntcTable* table)` (0x361e80): remove
-/// the VIF1 (5) and VU1 (7) interrupt handlers.
-pub fn intc_table_remove_vif_vu_handlers(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0x20);
-        c.g[A1][0] = 5;
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let table = c.g[A0][0];
-        c.g[S0][0] = table;
-        callee::INTC_REMOVE_HANDLER.call(c, 0x0036_1e98)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = 7;
-        callee::INTC_REMOVE_HANDLER.call(c, 0x0036_1ea4)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
     })
 }
 
@@ -2547,34 +1993,6 @@ pub fn uv_scroll_modifier_ctor_2(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Interrupts and textures.
 
-/// `void IntcTable_InstallVifVuHandlers(IntcTable* self)` (0x361e30):
-/// install the two 0x362340/0x3623a8 handlers for the VIF0 and VU0 interrupts.
-pub fn intc_table_install_vif_vu_handlers(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 19;
-        let frame = Frame::open(c, 0x20);
-        c.g[A2][0] = 0x360000;
-        frame.save(c, S0, 0x10);
-        c.g[A2][0] = sx(0x0036_2340);
-        let _this = r32(c, A0);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A1][0] = 5;
-        c.g[A3][0] = 0;
-        callee::INTC_TABLE_ADD_HANDLER.call(c, 0x0036_1e54)?;
-        c.g[A2][0] = 0x360000;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = sx(0x0036_23a8);
-        c.g[A1][0] = 7;
-        c.g[A3][0] = 0;
-        callee::INTC_TABLE_ADD_HANDLER.call(c, 0x0036_1e6c)?;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `void ModifierListNode_dtor(ModifierListNode* self, int flags)`
 /// (0x360c98): install the vtable, unlink the node and maybe delete it.
 pub fn modifier_list_node_dtor(c: &mut Cpu) {
@@ -2630,37 +2048,6 @@ pub fn rail_modifier_list_node_dtor(c: &mut Cpu) {
             call_ptr(c, table::BUILTIN_DELETE, 0x0036_0d7c)?;
         }
         c.cycles += 4;
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void* IntcTable_RemoveHandler(IntcTable* self, int handler)`
-/// (0x362008): disable the interrupt, clear its table slot and return the
-/// old handler.
-pub fn intc_table_remove_handler(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 20;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        let this = r32(c, A0);
-        c.g[S0][0] = c.g[A0][0];
-        let handler = r32(c, A1);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = c.g[S1][0];
-        callee::DISABLE_INTC.call(c, 0x0036_2028)?;
-        c.g[V1][0] = sx(handler << 2);
-        c.g[V0][0] = u64::MAX;
-        c.g[S0][0] = sx(this.wrapping_add(r32(c, V1)));
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = Addr(r32(c, S0)).lw(c);
-        Addr(r32(c, S0)).sw(c, c.g[V0][0]);
-        callee::REMOVE_INTC_HANDLER.call(c, 0x0036_2044)?;
-        frame.restore(c, S0, 0x20);
         frame.restore(c, S1, 0x10);
         frame.restore_ra(c, 0);
         frame.close(c);
@@ -3032,91 +2419,6 @@ pub fn tex_flip_modifier_save(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Interrupts, VRAM and graphics.
 
-/// `int IntcTable_Vif1Handler(void)` (0x362340): save the interrupted
-/// registers, bump the VIF1 completion count and acknowledge the VIF1 IRQ.
-pub fn intc_table_vif1_handler(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x110));
-        c.sd(p(c.g[SP][0] as u32, 0x100), c.g[RA][0]);
-        c.g[A0][0] = c.g[SP][0];
-        call_ptr(c, 0x0036_2120, 0x0036_2350)?;
-        c.g[V0][0] = 0x1000_0000;
-        c.g[V0][0] = Addr(p(c.g[V0][0] as u32, 0x3c00)).lw(c);
-        c.g[V1][0] = 0x0050_0000;
-        c.g[V0][0] = c.g[V0][0] & 0x400;
-        c.g[A1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x59d8));
-        if c.g[V0][0] != 0 {
-            c.cycles += 4;
-            c.g[V0][0] = 0x1000_0000;
-            c.g[V1][0] = 0x8;
-            c.g[V0][0] = c.g[V0][0] | 0x3c10;
-            c.sw(c.g[V0][0] as u32, c.g[V1][0]);
-        }
-        c.cycles += 11;
-        c.g[V0][0] = Addr(p(c.g[A1][0] as u32, 0x80)).lw(c);
-        c.g[A0][0] = c.g[SP][0];
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(1));
-        c.sw(p(c.g[A1][0] as u32, 0x80), c.g[V0][0]);
-        call_ptr(c, 0x0036_2230, 0x0036_238c)?;
-        c.ei();
-        c.g[RA][0] = c.ld(p(c.g[SP][0] as u32, 0x100));
-        c.g[V0][0] = 1;
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x110));
-        c.pc = ra;
-        Ok(())
-    })
-}
-
-/// `void TexMan_ResetVram(TexMan* self)` (0x367078): free both VRAM arenas and
-/// reset the two page tables and the owner word.
-pub fn texman_reset_vram(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A0][0] = sx(p(c.g[S0][0] as u32, 0x4350));
-        call_ptr(c, 0x0036_6618, 0x0036_7090)?;
-        c.g[A0][0] = sx(p(c.g[S0][0] as u32, 0x1f60));
-        call_ptr(c, 0x0036_6618, 0x0036_7098)?;
-        c.g[A0][0] = 0xffff_ffff_ffff_ffff;
-        c.g[V1][0] = 0x1;
-        c.g[V0][0] = sx(p(c.g[S0][0] as u32, 0x1f50));
-        loop {
-            c.cycles += 7;
-            c.sw(c.g[V0][0] as u32, c.g[A0][0]);
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(1));
-            let more = (c.g[V1][0] as i64) >= 0;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(4));
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x0036_70a8);
-                }
-                continue;
-            }
-            c.cycles += 6;
-            c.g[V0][0] = 0xffff_ffff_ffff_ffff;
-            c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-            c.sw(p(c.g[S0][0] as u32, 0x1f54), c.g[V0][0]);
-            frame.restore(c, S0, 0x10);
-            let ra = c.g[RA][0] as u32;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x20));
-            c.pc = ra;
-            return Ok(());
-        }
-    })
-}
-
-/// `void IntcTable_EndFrameStub(void)` (0x361f90): interrupt table end-of-frame
-/// hook, not installed.
-pub fn intc_table_end_frame_stub(c: &mut Cpu) {
-    c.cycles += 2;
-    abi::ret(c);
-}
-
 /// `RollerModifier_Save(mod, obj)` 0x35e1e0: serialize the modifier body and
 /// forward `obj`'s two save hooks (the packed 0x28-byte record and the current
 /// value).
@@ -3162,50 +2464,6 @@ pub fn roller_modifier_save(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Replay, audio, INI, mission scan, lobby and widget hooks.
 
-/// `TexMan_InitTable(self)` (0x3670e0): zero the table header and link the
-/// 499 free-list entries.
-pub fn tex_man_init_table(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x20);
-        c.g[A1][0] = 0;
-        frame.save(c, S0, 0x10);
-        c.g[A2][0] = 0x1f40;
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        Addr(c.g[S0][0] as u32).sw(c, 0);
-        c.g[A0][0] = sx(p(c.g[S0][0] as u32, 8));
-        Addr(p(c.g[S0][0] as u32, 4)).sw(c, 0);
-        call_ptr(c, 0x003e_6448, 0x0036_7108)?;
-        c.g[V0][0] = sx(p(c.g[S0][0] as u32, 0x1778));
-        c.g[A1][0] = 0;
-        Addr(p(c.g[S0][0] as u32, 0x1f48)).sw(c, c.g[V0][0]);
-        c.g[A2][0] = 0x4;
-        loop {
-            c.cycles += 9;
-            c.g[A0][0] = Addr(p(c.g[S0][0] as u32, 0x1f48)).lw(c);
-            c.g[V0][0] = sx((c.g[A1][0] as u32) << 2);
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(1));
-            c.g[V1][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[A2][0] as u32));
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            Addr(c.g[V0][0] as u32).sw(c, c.g[V1][0]);
-            c.g[V0][0] = ((c.g[A1][0] as i64) < 499i64) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(4));
-            if !more {
-                c.cycles += 4;
-                frame.restore(c, S0, 0x10);
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return Ok(());
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0036_7118);
-            }
-        }
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Modifiers and misc leaf-ish helpers.
 
@@ -3244,119 +2502,6 @@ pub fn tex_flip_modifier_ctor_2(c: &mut Cpu) {
         frame.restore_ra(c, 0);
         frame.close(c);
         Ok(())
-    })
-}
-
-/// `void IntcTable_Init(table)` (0x361eb8): fill the 16 interrupt slots and
-/// their enable masks with -1, then clear the slots and install the VIF/VU
-/// handlers.
-pub fn intctable_init(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        c.g[V1][0] = 0xf;
-        frame.save(c, 16, 0x10);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[A0][0] = u64::MAX;
-        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x3c));
-        loop {
-            c.cycles += 7;
-            c.sw(c.g[V0][0] as u32, c.g[A0][0]);
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(1));
-            let more = (c.g[V1][0] as i64) >= 0;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(4));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0036_1ed8);
-            }
-        }
-        c.cycles += 3;
-        c.g[A0][0] = u64::MAX;
-        c.g[V1][0] = 0xf;
-        c.g[V0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x7c));
-        loop {
-            c.cycles += 7;
-            c.sw(c.g[V0][0] as u32, c.g[A0][0]);
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_sub(1));
-            let more = (c.g[V1][0] as i64) >= 0;
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(4));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0036_1f00);
-            }
-        }
-        c.cycles += 8;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, callee::INTC_TABLE_CLEAR_SLOTS.addr, 0x0036_1f24)?;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(
-            c,
-            callee::INTC_TABLE_INSTALL_VIF_VU_HANDLERS.addr,
-            0x0036_1f2c,
-        )?;
-        frame.restore(c, 16, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `TexMan* TexMan_ctor(TexMan* self)` (0x366fe8): reset the table, the free
-/// list and the two VRAM heaps.
-pub fn tex_man_ctor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        open(c, 0x30);
-        let sp0 = spv(c);
-        c.sq(17, at_2(sp0, 0x10));
-        c.g[S1][0] = c.g[A0][0];
-        c.sq(16, at_2(sp0, 0x20));
-        c.sd(sp0, c.g[RA][0]);
-        let this = c.g[S1][0];
-        c.sw(at_2(this as u32, 0x1f58), 0);
-        callee::TEX_MAN_INIT_TABLE.call(c, 0x0036_7004)?;
-        c.g[A0][0] = u64::MAX;
-        c.g[V1][0] = 1;
-        c.g[V0][0] = sx(at_2(this as u32, 0x1f50));
-        loop {
-            c.cycles += 7;
-            let slot = c.g[V0][0] as u32;
-            c.sw(slot, c.g[A0][0]);
-            c.g[V1][0] = sx(at_2(c.g[V1][0] as u32, 0xffff_ffff));
-            let more = (c.g[V1][0] as i64) >= 0;
-            c.g[V0][0] = sx(at_2(slot, 0xffff_fffc));
-            if !more {
-                c.cycles += 18;
-                c.g[S0][0] = sx(at_2(this as u32, 8));
-                c.g[V0][0] = u64::MAX;
-                c.sw(at_2(this as u32, 0x1f54), c.g[V0][0]);
-                c.g[A0][0] = sx(at_2(this as u32, 0x1f60));
-                c.g[A3][0] = c.g[S0][0];
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0x400000;
-                callee::VRAM_HEAP_INIT.call(c, 0x0036_704c)?;
-                c.g[A0][0] = sx(at_2(this as u32, 0x4350));
-                c.g[A3][0] = c.g[S0][0];
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0x1000;
-                callee::VRAM_HEAP_INIT.call(c, 0x0036_7060)?;
-                c.lq(16, at_2(sp0, 0x20));
-                c.lq(17, at_2(sp0, 0x10));
-                c.g[RA][0] = c.ld(sp0);
-                let ra = c.g[RA][0] as u32;
-                c.g[SP][0] = sx(at_2(sp0, 0x30));
-                c.pc = ra;
-                return Ok(());
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0036_7010);
-            }
-        }
     })
 }
 
@@ -3437,121 +2582,6 @@ pub fn roller_modifier_update_momentum(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Heap, parser and engine teardown.
 
-/// `void VramHeap_FreeUnlocked(VramHeap *self)` (0x366548): walk the block
-/// index from `+0x23c0`, coalescing and freeing every unlocked block.
-pub fn vram_heap_free_unlocked(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S1, 0x20);
-        frame.save(c, S0, 0x30);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, S2, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = Addr(p_3(c.g[S1][0], 0x23c0)).lw(c);
-        let index = c.g[A1][0];
-        c.g[S2][0] = 0x1c;
-        if (index as i64) < 0 {
-            c.cycles += 6;
-            frame.restore(c, S0, 0x30);
-            frame.restore(c, S1, 0x20);
-            frame.restore(c, S2, 0x10);
-            frame.restore_ra(c, 0);
-            frame.close(c);
-            return Ok(());
-        }
-        c.cycles += 1;
-        c.mult(0, V1, A1, S2);
-        loop {
-            // Outer walk: locate the bucket containing `index`.
-            c.cycles += 5;
-            c.g[V0][0] = Addr(p_3(c.g[S1][0], 0x1ff0)).lw(c);
-            c.g[A3][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-            c.g[S0][0] = Addr(p_3(c.g[A3][0], 0x10)).lw(c);
-            let negative = (c.g[S0][0] as i64) < 0;
-            c.g[T0][0] = c.g[V0][0];
-            if negative {
-                c.cycles += 1;
-                c.g[V1][0] = Addr(c.g[A3][0] as u32).lw(c);
-            } else {
-                c.cycles += 6;
-                c.mult(0, V0, S0, S2);
-                c.g[V1][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[T0][0] as u32));
-                c.g[V0][0] = Addr(c.g[V1][0] as u32).lw(c);
-                if c.g[V0][0] & 1 != 0 {
-                    c.g[V1][0] = Addr(c.g[A3][0] as u32).lw(c);
-                } else {
-                    c.cycles += 3;
-                    c.g[A2][0] = c.g[T0][0];
-                    c.g[A0][0] = 0x1c;
-                    c.mult(0, V1, S0, A0);
-                    loop {
-                        c.cycles += 4;
-                        c.g[V0][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A2][0] as u32));
-                        c.g[S0][0] = Addr(p_3(c.g[V0][0], 0x10)).lw(c);
-                        let negative = (c.g[S0][0] as i64) < 0;
-                        c.mult(0, V0, S0, A0);
-                        if negative {
-                            c.cycles += 1;
-                            c.g[V1][0] = Addr(c.g[A3][0] as u32).lw(c);
-                            break;
-                        }
-                        c.cycles += 5;
-                        c.g[V1][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[T0][0] as u32));
-                        c.g[V0][0] = Addr(c.g[V1][0] as u32).lw(c);
-                        let free = (c.g[V0][0] & 1) == 0;
-                        c.mult(0, V1, S0, A0);
-                        if free {
-                            if event_due(c) {
-                                deliver_event_here(c, 0x0036_65a8);
-                            }
-                            continue;
-                        }
-                        c.cycles += 1;
-                        c.g[V1][0] = Addr(c.g[A3][0] as u32).lw(c);
-                        break;
-                    }
-                }
-            }
-            // Coalesce or free the block.
-            c.cycles += 3;
-            let head = (c.g[V1][0] & 1) == 0;
-            c.g[V0][0] = sx((c.g[V1][0] as u32) >> 1);
-            if head {
-                c.cycles += 1;
-                c.g[A1][0] = c.g[S0][0];
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] &= 1;
-                if c.g[V0][0] != 0 {
-                    c.g[A1][0] = c.g[S0][0];
-                } else {
-                    c.cycles += 2;
-                    c.g[A0][0] = c.g[S1][0];
-                    call_ptr(c, 0x0036_63d8, 0x0036_65f0)?;
-                    c.g[A1][0] = c.g[S0][0];
-                }
-            }
-            c.cycles += 2;
-            let more = (c.g[A1][0] as i64) >= 0;
-            c.mult(0, V1, A1, S2);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0036_6570);
-            }
-        }
-        c.cycles += 6;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Roller modifier.
 
@@ -3620,127 +2650,6 @@ pub fn rollermodifier_get_pose(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Vram heap.
-
-/// `void VramHeap_FreeAll(VramHeap* self)` (0x366618): walk the free list and
-/// release every marked block.
-pub fn vramheap_free_all(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S1, 0x30);
-        frame.save(c, S0, 0x40);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, S2, 0x20);
-        frame.save(c, S3, 0x10);
-        frame.save_ra(c, 0);
-        c.g[A1][0] = Addr(p(r32(c, S1), 0x23c0)).lw(c);
-        let done = (c.g[A1][0] as i64) < 0;
-        c.g[S2][0] = 0x1c;
-        if done {
-            c.cycles += 7;
-            frame.restore(c, S0, 0x40);
-            frame.restore(c, S1, 0x30);
-            frame.restore(c, S2, 0x20);
-            frame.restore(c, S3, 0x10);
-            frame.restore_ra(c, 0);
-            frame.close(c);
-            return Ok(());
-        }
-        c.cycles += 2;
-        c.g[S3][0] = 0xffff_ffff_ffff_fffd;
-        c.mult(0, 3, 5, 18);
-        loop {
-            c.cycles += 5;
-            c.g[V0][0] = Addr(p(r32(c, S1), 0x1ff0)).lw(c);
-            c.g[A3][0] = sx(p(r32(c, V0), r32(c, V1)));
-            c.g[S0][0] = Addr(p(r32(c, A3), 0x10)).lw(c);
-            let leaf = (c.g[S0][0] as i64) < 0;
-            c.g[T0][0] = c.g[V0][0];
-            let mut need_next = false;
-            if !leaf {
-                c.cycles += 6;
-                c.mult(0, 2, 16, 18);
-                c.g[V1][0] = sx(p(r32(c, V0), r32(c, T0)));
-                c.g[V0][0] = Addr(r32(c, V1)).lw(c);
-                c.g[V0][0] = c.g[V0][0] & 1;
-                if c.g[V0][0] != 0 {
-                    // break out with V1 already loaded from A3 below
-                } else {
-                    c.cycles += 3;
-                    c.g[A2][0] = c.g[T0][0];
-                    c.g[A0][0] = 0x1c;
-                    c.mult(0, 3, 16, 4);
-                    loop {
-                        c.cycles += 4;
-                        c.g[V0][0] = sx(p(r32(c, V1), r32(c, A2)));
-                        c.g[S0][0] = Addr(p(r32(c, V0), 0x10)).lw(c);
-                        let end = (c.g[S0][0] as i64) < 0;
-                        c.mult(0, 2, 16, 4);
-                        if end {
-                            need_next = true;
-                            break;
-                        }
-                        c.cycles += 5;
-                        c.g[V1][0] = sx(p(r32(c, V0), r32(c, T0)));
-                        c.g[V0][0] = Addr(r32(c, V1)).lw(c);
-                        c.g[V0][0] = c.g[V0][0] & 1;
-                        let more = c.g[V0][0] == 0;
-                        c.mult(0, 3, 16, 4);
-                        if !more {
-                            need_next = true;
-                            break;
-                        }
-                        if event_due(c) {
-                            deliver_event_here(c, 0x0036_6680);
-                        }
-                    }
-                }
-                if need_next {
-                    c.cycles += 1;
-                }
-                c.g[V1][0] = Addr(r32(c, A3)).lw(c);
-            } else {
-                c.cycles += 1;
-                c.g[V1][0] = Addr(r32(c, A3)).lw(c);
-            }
-            c.cycles += 3;
-            c.g[V0][0] = c.g[V1][0] & 1;
-            let clean = c.g[V0][0] == 0;
-            c.g[V0][0] = sx(((r32(c, V1) as i32) >> 1) as u32);
-            if !clean {
-                c.cycles += 3;
-                c.g[V0][0] = c.g[V0][0] & 1;
-                let no_clear = c.g[V0][0] == 0;
-                c.g[V0][0] = c.g[V1][0] & c.g[S3][0];
-                if !no_clear {
-                    c.cycles += 1;
-                    Addr(r32(c, A3)).sw(c, c.g[V0][0]);
-                }
-                c.cycles += 2;
-                c.g[A0][0] = c.g[S1][0];
-                call_ptr(c, 0x0036_63d8, 0x0036_66cc)?;
-            }
-            c.cycles += 3;
-            c.g[A1][0] = c.g[S0][0];
-            let more = (c.g[A1][0] as i64) >= 0;
-            c.mult(0, 3, 5, 18);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0036_6648);
-            }
-        }
-        c.cycles += 7;
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Tex-flip modifier.
@@ -3832,172 +2741,6 @@ pub fn tex_flip_modifier_ctor(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `void GsPkt_Finish(GsPktWriter* w, void** pp, int mode)` (0x3627a8):
-/// close the writer's current packet block. An empty writer does nothing.
-/// Mode 1 emits the opening block and leaves the old cursor on `*pp`; modes
-/// 0 and 2 emit a block at the static buffer (`D_00505A80` for mode 0) plus
-/// the two-quadword DMA kick on `*pp`; any other mode is a no-op.
-pub fn gs_pkt_finish(c: &mut Cpu) {
-    'b_3627d8: {
-        c.cycles += 4;
-        c.g[T1][0] = c.g[A0][0];
-        c.g[V1][0] = c.ldw_2(T1, 0);
-        let t = c.g[V1][0] == 0u64;
-        c.g[T2][0] = c.g[A1][0];
-        if t {
-            break 'b_3627d8;
-        } else {
-            'b_362938: {
-                'b_3628e4: {
-                    c.cycles += 3;
-                    c.g[V0][0] = 0x1;
-                    if c.g[A2][0] == c.g[V0][0] {
-                        c.g[V0][0] = c.ldw_2(T1, 0x4);
-                        c.cycles += 20;
-                        c.g[V1][0] = 0x10000000;
-                        c.g[A1][0] = 0x50000000;
-                        c.g[A2][0] = 0x8000;
-                        c.g[A2][0] = c.g[A2][0] << 45;
-                        c.stw_2(T2, 0, c.g[V0][0]);
-                        c.g[A3][0] = 0xe;
-                        c.g[V0][0] = c.ldw_2(T1, 0);
-                        c.g[A0][0] = c.ldw_2(T1, 0x8);
-                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x2));
-                        c.stw_2(T1, 0x4, c.g[A0][0]);
-                        c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
-                        c.std(A0, 0, c.g[V0][0]);
-                        c.g[V1][0] = c.ldw_2(T1, 0x4);
-                        c.std(V1, 0x8, 0u64);
-                        c.g[A0][0] = c.ldw_2(T1, 0x4);
-                        c.std(A0, 0x10, 0u64);
-                        c.g[V0][0] = c.ldw_2(T1, 0);
-                        c.g[A0][0] = c.ldw_2(T1, 0x4);
-                        let t = true;
-                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
-                        if t {
-                            break 'b_362938;
-                        } else {
-                            break 'b_3628e4;
-                        }
-                    } else {
-                        c.cycles += 3;
-                        c.g[V0][0] = ((c.g[A2][0] as i64) < 2i64) as u64;
-                        if c.g[V0][0] == 0u64 {
-                            c.g[V0][0] = 0x2;
-                            c.cycles += 2;
-                            if c.g[A2][0] == c.g[V0][0] {
-                                c.g[V0][0] = c.ldw_2(T1, 0x4);
-                                break 'b_3628e4;
-                            } else {
-                                c.cycles += 2;
-                                let ra = c.g[RA][0] as u32;
-                                c.pc = ra;
-                                return;
-                            }
-                        } else {
-                            c.cycles += 2;
-                            let t = c.g[A2][0] == 0u64;
-                            c.g[A0][0] = 0x500000;
-                            if t {
-                                c.cycles += 41;
-                                c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x2));
-                                c.g[A1][0] = sx((c.g[A0][0] as u32).wrapping_add(0x5a80));
-                                c.g[V0][0] = 0x60000000;
-                                c.stw_2(T1, 0x4, c.g[A1][0]);
-                                c.g[V0][0] = c.g[V1][0] | c.g[V0][0];
-                                c.std(A0, 0x5a80, c.g[V0][0]);
-                                c.g[A1][0] = c.g[A1][0] << 32;
-                                c.g[V0][0] = 0x50000000;
-                                c.g[A2][0] = 0x50000000;
-                                c.g[V1][0] = c.ldw_2(T1, 0x4);
-                                c.g[A1][0] = c.g[A1][0] | c.g[V0][0];
-                                c.g[A3][0] = 0x8000;
-                                c.g[A3][0] = c.g[A3][0] << 45;
-                                c.g[T0][0] = 0xe;
-                                c.std(V1, 0x8, 0u64);
-                                c.g[V1][0] = c.ldw_2(T1, 0x4);
-                                c.std(V1, 0x10, 0u64);
-                                c.g[V0][0] = c.ldw_2(T1, 0);
-                                c.g[A0][0] = c.ldw_2(T1, 0x4);
-                                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
-                                c.g[V0][0] = c.g[V0][0] | c.g[A2][0];
-                                c.g[V0][0] = c.g[V0][0] << 32;
-                                c.std(A0, 0x18, c.g[V0][0]);
-                                c.g[V1][0] = c.ldw_2(T1, 0);
-                                c.g[V0][0] = c.ldw_2(T1, 0x4);
-                                c.g[V1][0] = c.g[V1][0] | 0x8000;
-                                c.g[V1][0] = c.g[V1][0] | c.g[A3][0];
-                                c.std(V0, 0x20, c.g[V1][0]);
-                                c.g[A0][0] = c.ldw_2(T1, 0x4);
-                                c.std(A0, 0x28, c.g[T0][0]);
-                                c.g[V0][0] = c.ldw_2(T1, 0x4);
-                                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x30));
-                                c.stw_2(T1, 0x4, c.g[V0][0]);
-                                c.g[V1][0] = c.ldw_2(T2, 0);
-                                c.std(V1, 0, c.g[A1][0]);
-                                c.g[A0][0] = c.ldw_2(T2, 0);
-                                c.std(A0, 0x8, 0u64);
-                                c.g[V0][0] = c.ldw_2(T2, 0);
-                                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x10));
-                                let ra = c.g[RA][0] as u32;
-                                c.stw_2(T2, 0, c.g[V0][0]);
-                                c.pc = ra;
-                                return;
-                            } else {
-                                break 'b_3627d8;
-                            }
-                        }
-                    }
-                }
-                c.cycles += 21;
-                c.g[V1][0] = 0x10000000;
-                c.g[A1][0] = 0x6c000000;
-                c.g[A2][0] = 0x8000;
-                c.g[A2][0] = c.g[A2][0] << 45;
-                c.stw_2(T2, 0, c.g[V0][0]);
-                c.g[A1][0] = c.g[A1][0] | 0x3f2;
-                c.g[A3][0] = 0xe;
-                c.g[V0][0] = c.ldw_2(T1, 0);
-                c.g[A0][0] = c.ldw_2(T1, 0x8);
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x2));
-                c.stw_2(T1, 0x4, c.g[A0][0]);
-                c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
-                c.std(A0, 0, c.g[V0][0]);
-                c.g[V1][0] = c.ldw_2(T1, 0x4);
-                c.std(V1, 0x8, 0u64);
-                c.g[A0][0] = c.ldw_2(T1, 0x4);
-                c.std(A0, 0x10, 0u64);
-                c.g[V0][0] = c.ldw_2(T1, 0);
-                c.g[A0][0] = c.ldw_2(T1, 0x4);
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
-                c.g[V0][0] = sx((c.g[V0][0] as u32) << 16);
-                break 'b_362938;
-            }
-            c.cycles += 15;
-            c.g[V0][0] = c.g[V0][0] | c.g[A1][0];
-            c.g[V0][0] = c.g[V0][0] << 32;
-            c.std(A0, 0x18, c.g[V0][0]);
-            c.g[V1][0] = c.ldw_2(T1, 0);
-            c.g[V0][0] = c.ldw_2(T1, 0x4);
-            c.g[V1][0] = c.g[V1][0] | 0x8000;
-            c.g[V1][0] = c.g[V1][0] | c.g[A2][0];
-            c.std(V0, 0x20, c.g[V1][0]);
-            c.g[A0][0] = c.ldw_2(T1, 0x4);
-            c.std(A0, 0x28, c.g[A3][0]);
-            c.g[V0][0] = c.ldw_2(T1, 0x4);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x30));
-            c.stw_2(T1, 0x4, c.g[V0][0]);
-            let ra = c.g[RA][0] as u32;
-            c.pc = ra;
-            return;
-        }
-    }
-    c.cycles += 2;
-    let ra = c.g[RA][0] as u32;
-    c.pc = ra;
-    return;
 }
 
 /// `void TexFlipModifier_Update(FrameMod* self)` (0x35f410): advance the
@@ -4587,158 +3330,7 @@ pub fn defer_man_emit_default_state(c: &mut Cpu) {
     }
 }
 
-pub(crate) mod uv_scroll {
-
-    /// Rotation angle (radians); 0 means no rotation.
-    pub const ANGLE: u32 = 0x10;
-
-    /// Rotation axis x, y, z.
-    pub const AXIS_X: u32 = 0x20;
-
-    pub const AXIS_Y: u32 = 0x24;
-
-    pub const AXIS_Z: u32 = 0x28;
-
-    /// Translation (u, v), written into the matrix's last row.
-    pub const TRANS_U: u32 = 0x30;
-
-    pub const TRANS_V: u32 = 0x34;
-}
-
-/// The identity matrix in `.rodata` (0x4ff1a0) copied when there is no
-/// rotation.
-pub(crate) const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
-
-/// `Math_SinCos(float angle /* f12 */, float* sin, float* cos)`.
-pub(crate) const MATH_SIN_COS: Callee = Callee {
-    addr: 0x0031_be50,
-    f: ee::s10::f_0031be50,
-};
-
-/// `float* UVScrollModifier_GetMatrix(UVScrollModifier* self, float m[4][4])`
-/// (0x35fc20), hot during races (rail/surface UV animation): builds the texture
-/// matrix of a scrolling UV modifier. With a non-zero angle, `m` is the
-/// rotation by `angle` about the axis (the Rodrigues form
-/// `t*a*a^T + c*I + s*[a]x` with `t = 1 - c`; rows 0..2, column 3 zero,
-/// `m[3][3] = 1`); with angle 0 it is the identity (a VU0 quadword copy).
-/// Then `m[3][0] = u`, `m[3][1] = v` (the UV scroll offset). Returns `m`.
-pub fn uv_scroll_modifier_get_matrix(c: &mut Cpu) {
-    use crate::guest::Addr;
-    use crate::ps2f::FpuF32;
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        frame.save_fpr(c, 20, 0x40);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0x10);
-        let this = Addr(r32(c, S1));
-        let zero = FpuF32(0);
-        c.f[20] = zero.0;
-        let angle = this.off(uv_scroll::ANGLE).read_fpu(c);
-        c.f[12] = angle.0;
-        let no_rotation = angle.eq_s(zero);
-        crate::abi::set_fcc(c, no_rotation);
-        c.g[S0][0] = c.g[A1][0];
-        let m = Addr(r32(c, S0));
-
-        if no_rotation {
-            c.cycles += 10;
-            c.g[V0][0] = sx(IDENTITY_MATRIX);
-            for row in 0..4u32 {
-                c.lqc2(1 + row as usize, IDENTITY_MATRIX + row * 0x10);
-            }
-            for row in 0..4u32 {
-                c.sqc2(1 + row as usize, m.0.wrapping_add(row * 0x10));
-            }
-        } else {
-            c.cycles += 60;
-            // Math_SinCos(angle, &sin /* sp+0 */, &cos /* sp+4 */).
-            let s = sp(c);
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A1][0] = c.g[SP][0] | 0x4;
-            MATH_SIN_COS.call(c, 0x0035_fc5c)?;
-            let ax_at = this.off(uv_scroll::AXIS_X);
-            let ay_at = this.off(uv_scroll::AXIS_Y);
-            let az_at = this.off(uv_scroll::AXIS_Z);
-
-            let cos = Addr(s.wrapping_add(4)).read_fpu(c);
-            c.g[AT][0] = 0x3f80_0000;
-            let one = FpuF32(0x3f80_0000);
-            let ax = ax_at.read_fpu(c);
-            let t = one - cos;
-            let sin = Addr(s).read_fpu(c);
-            let ay = ay_at.read_fpu(c);
-            let az = az_at.read_fpu(c);
-            let tx = t * ax;
-            let sy = sin * ay;
-            let sz = sin * az;
-            let m00 = tx * ax + cos;
-            let sx_ = sin * ax;
-            let ty = t * ay;
-            let tz = t * az;
-            m.write_fpu(c, m00);
-            // The axis is re-read before each use (m may alias self).
-            let m10 = tx * ay_at.read_fpu(c) + sz;
-            m.off(0x10).write_fpu(c, m10);
-            let az1 = az_at.read_fpu(c);
-            m.off(0x30).write_fpu(c, zero);
-            let m20 = tx * az1 - sy;
-            m.off(0x20).write_fpu(c, m20);
-            let m01 = ty * ax_at.read_fpu(c) - sz;
-            m.off(0x04).write_fpu(c, m01);
-            let m11 = ty * ay_at.read_fpu(c) + cos;
-            m.off(0x14).write_fpu(c, m11);
-            let az2 = az_at.read_fpu(c);
-            m.off(0x34).write_fpu(c, zero);
-            let m21 = ty * az2 + sx_;
-            m.off(0x24).write_fpu(c, m21);
-            let m02 = tz * ax_at.read_fpu(c) + sy;
-            m.off(0x08).write_fpu(c, m02);
-            let m12 = tz * ay_at.read_fpu(c) - sx_;
-            m.off(0x18).write_fpu(c, m12);
-            let az3 = az_at.read_fpu(c);
-            m.off(0x2c).write_fpu(c, zero);
-            let tz_az = tz * az3;
-            m.off(0x3c).write_fpu(c, one);
-            m.off(0x38).write_fpu(c, zero);
-            m.off(0x0c).write_fpu(c, zero);
-            let m22 = tz_az + cos;
-            m.off(0x1c).write_fpu(c, zero);
-            m.off(0x28).write_fpu(c, m22);
-
-            // FPU registers as the original leaves them.
-            c.f[0] = az3.0;
-            c.f[1] = m12.0;
-            c.f[2] = m20.0;
-            c.f[3] = m21.0;
-            c.f[4] = m22.0;
-            c.f[5] = sx_.0;
-            c.f[6] = az.0;
-            c.f[7] = cos.0;
-            c.f[8] = sz.0;
-            c.f[9] = sy.0;
-            c.f[10] = one.0;
-        }
-
-        // Translation into the last row, then return m.
-        c.cycles += 11;
-        let u = this.off(uv_scroll::TRANS_U).read_fpu(c);
-        c.f[1] = u.0;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore_ra(c, 0x10);
-        m.off(0x30).write_fpu(c, u);
-        frame.restore_fpr(c, 20, 0x40);
-        let v = this.off(uv_scroll::TRANS_V).read_fpu(c);
-        c.f[0] = v.0;
-        frame.restore(c, S1, 0x20);
-        m.off(0x34).write_fpu(c, v);
-        frame.restore(c, S0, 0x30);
-        frame.close(c);
-        Ok(())
-    });
-}
+pub(crate) mod uv_scroll {}
 
 pub(crate) mod oc230_defer {
     use crate::call::Callee;
@@ -5964,709 +4556,7 @@ pub fn restore_node_dtor(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // RailModifier_FindClosestPoint (0x35c698)
 
-/// Spline record fields (`sRmSpline`): the collision mask, the segment
-/// count, the first segment and the spline's id.
-pub(crate) const RMFCP_SPLINE_MASK: u32 = 0x1c;
-
-pub(crate) const RMFCP_SPLINE_NUM_SEGS: u32 = 0x20;
-
-pub(crate) const RMFCP_SPLINE_SEGS: u32 = 0x24;
-
-pub(crate) const RMFCP_SPLINE_ID: u32 = 0x28;
-
-/// Segment fields: the cubic's coefficient matrix and the next segment.
-pub(crate) const RMFCP_SEG_COEF: u32 = 0x10;
-
-pub(crate) const RMFCP_SEG_NEXT: u32 = 0x64;
-
-/// The golden-section start brackets (five floats each, by sample index).
-#[cfg(test)]
-pub(crate) const RMFCP_BRACKET_LO: u32 = 0x0048_e7d8;
-
-#[cfg(test)]
-pub(crate) const RMFCP_BRACKET_HI: u32 = 0x0048_e7f0;
-
-/// `t4vect_Zero`.
-pub(crate) const RMFCP_VEC_ZERO: u32 = 0x004f_f120;
-
-/// `vf12 = vec * M` (row vector times the 4x4 matrix at `mat`), stored at
-/// `out`: a point (or tangent) of the cubic segment whose transformed
-/// coefficients are `mat`.
-pub(crate) fn rmfcp_mtx_vec(c: &mut Cpu, mat: u32, vec: u32, out: u32) {
-    c.lqc2(8, vec);
-    c.lqc2(4, mat);
-    c.lqc2(5, mat.wrapping_add(0x10));
-    c.lqc2(6, mat.wrapping_add(0x20));
-    c.lqc2(7, mat.wrapping_add(0x30));
-    c.vu0().mula(0b1111, 4, Src::Bc(8, X));
-    c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
-    c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
-    c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
-    c.sqc2(12, out);
-}
-
-/// `[out] = [a] - [b]` (vf3 - vf4 into vf5).
-pub(crate) fn rmfcp_vsub(c: &mut Cpu, a: u32, b: u32, out: u32) {
-    c.lqc2(3, a);
-    c.lqc2(4, b);
-    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-    c.sqc2(5, out);
-}
-
-/// `vf4.x = dot(vf3, vf{other})` of the quadword in vf3 (the VU0 sequence
-/// shared by the dot product and the length).
-pub(crate) fn rmfcp_dot_x(c: &mut Cpu, other: u8) {
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(other));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-}
-
-/// `v1 = |[v]|` (4-component length through Q), left in `v1`.
-pub(crate) fn rmfcp_length(c: &mut Cpu, v: u32) {
-    c.lqc2(3, v);
-    rmfcp_dot_x(c, 3);
-    c.vu0().sqrt(4, 0);
-    c.vu0().waitq();
-    c.cfc2(V1, 22);
-}
-
-/// `vf4.x = dot([a], [b])`.
-pub(crate) fn rmfcp_dot(c: &mut Cpu, a: u32, b: u32) {
-    c.lqc2(3, a);
-    c.lqc2(5, b);
-    rmfcp_dot_x(c, 5);
-}
-
-/// `void RailModifier_FindClosestPoint(RailModifier* self, Box*, Box*,
-/// const Vec4* point, u32 mask, int* found, float* bestDist, Hit* out)`
-/// (0x35c698): look up the rail's spline in the world tables; if its mask
-/// matches, transform each cubic segment by the modifier's world matrix,
-/// sample it at five points (t = 0, 0.25, .., 1) to pick the nearest chord,
-/// then refine t with a golden-section search (at most 24 steps, to 0.0005)
-/// inside that sample's bracket. A distance closer than `*bestDist` (or the
-/// first hit) records the point, the normalised tangent, the spline id, the
-/// model, the bone, t and the spline in the hit.
-pub fn railmodifier_find_closest_point(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 26;
-        let frame = Frame::open(c, 0x1d0);
-        frame.save(c, S0, 0x1c0);
-        frame.save(c, S1, 0x1b0);
-        c.g[S0][0] = c.g[T3][0];
-        frame.save(c, S2, 0x1a0);
-        c.g[S1][0] = c.g[A3][0];
-        frame.save(c, S4, 0x180);
-        c.g[S2][0] = c.g[T0][0];
-        frame.save(c, S5, 0x170);
-        c.g[S4][0] = c.g[A0][0];
-        frame.save(c, S6, 0x160);
-        c.g[S5][0] = c.g[T2][0];
-        frame.save(c, S3, 0x190);
-        frame.save(c, S7, 0x150);
-        frame.save_ra(c, 0x140);
-        c.g[S6][0] = c.g[T1][0];
-        // World_GetInstance.
-        call_ptr(c, 0x002d_1bd8, 0x0035_c6dc)?;
-
-        // The spline: world->sets[id & 0xff]->refs[id >> 8] >> 8 << 2.
-        c.g[V1][0] = c.lw(r32(c, V0));
-        c.g[A1][0] = c.lw(r32(c, S4).wrapping_add(0x30));
-        c.g[A0][0] = c.lw(r32(c, V1).wrapping_add(0x8));
-        c.g[V0][0] = c.g[A1][0] & 0xff;
-        c.g[V0][0] = sx(r32(c, V0) << 2);
-        c.g[V0][0] = sx(r32(c, V0).wrapping_add(r32(c, A0)));
-        c.g[V1][0] = c.lw(r32(c, V0));
-        if c.g[V1][0] != 0 {
-            c.g[A0][0] = c.lw(r32(c, V1).wrapping_add(0x44));
-            c.cycles += 7;
-            c.g[V0][0] = sx(r32(c, A1) >> 8);
-            c.g[V0][0] = sx(r32(c, V0) << 2);
-            c.g[V0][0] = sx(r32(c, V0).wrapping_add(r32(c, A0)));
-            c.g[V1][0] = c.lw(r32(c, V0));
-            c.g[V0][0] = sx(r32(c, V1) >> 8);
-            let present = c.g[V0][0] != 0;
-            c.g[V0][0] = sx(r32(c, V0) << 2);
-            if !present {
-                c.cycles += 1;
-                c.g[V0][0] = 0;
-            }
-            c.cycles += 1;
-            c.g[S3][0] = c.g[V0][0];
-        } else {
-            c.cycles += 2;
-            c.g[S3][0] = 0;
-        }
-
-        c.cycles += 4;
-        c.g[V0][0] = c.lw(r32(c, S3).wrapping_add(RMFCP_SPLINE_MASK));
-        c.g[V0][0] = c.g[V0][0] & c.g[S2][0];
-        if c.g[V0][0] == 0 {
-            frame.restore(c, S0, 0x1c0);
-            rmfcp_epilogue(c, frame);
-            return Ok(());
-        }
-
-        // The modifier's world matrix at sp+0.
-        c.cycles += 7;
-        c.g[A0][0] = c.g[S4][0];
-        c.g[A1][0] = c.g[SP][0];
-        Callee {
-            addr: 0x0035_c5a0,
-            f: ee::s11::RailModifier_GetWorldMatrix,
-        }
-        .call(c, 0x0035_c748)?;
-        c.g[V0][0] = c.lw(r32(c, S3).wrapping_add(RMFCP_SPLINE_NUM_SEGS));
-        c.g[V1][0] = 0;
-        c.g[T3][0] = c.lw(r32(c, S3).wrapping_add(RMFCP_SPLINE_SEGS));
-        if (c.g[V0][0] as i64) <= 0 {
-            c.cycles += 1;
-            frame.restore(c, S0, 0x1c0);
-            rmfcp_epilogue(c, frame);
-            return Ok(());
-        }
-
-        c.cycles += 18;
-        let s = sp(c);
-        let at = |o: u32| s.wrapping_add(o);
-        c.g[V0][0] = 0x50_0000;
-        c.g[AT][0] = 0x3e80_0000;
-        c.mtc1(AT, 18); // f18 = 0.25 (sample step)
-        c.g[AT][0] = 0x3f80_0000;
-        c.mtc1(AT, 12); // f12 = 1.0
-        c.g[T6][0] = sx(RMFCP_VEC_ZERO);
-        c.mtc1(0, 17); // f17 = 0.0
-        c.g[T1][0] = sx(at(0xb0));
-        c.g[T8][0] = c.g[SP][0];
-        c.g[A1][0] = sx(at(0x70));
-        c.g[T4][0] = sx(at(0xc0));
-        c.g[T9][0] = 0x49_0000;
-        c.g[S7][0] = 0x49_0000;
-        c.g[S2][0] = sx(at(0xd0));
-        c.g[T0][0] = sx(at(0x100));
-        c.g[T2][0] = u64::MAX;
-        c.g[T7][0] = sx(at(0x120));
-        let coefs = at(0x70); // the segment's world coefficients (a1)
-
-        loop {
-            // One segment: coefs = world * seg->coef.
-            c.cycles += 76;
-            c.mtc1(0, 9);
-            let seg = r32(c, T3);
-            c.g[V0][0] = sx(seg.wrapping_add(RMFCP_SEG_COEF));
-            c.g[AT][0] = 0x3f80_0000;
-            c.mtc1(AT, 11);
-            let world = r32(c, T8);
-            let coef = r32(c, V0);
-            c.lqc2(4, world);
-            c.lqc2(5, world.wrapping_add(0x10));
-            c.lqc2(6, world.wrapping_add(0x20));
-            c.lqc2(7, world.wrapping_add(0x30));
-            c.lqc2(8, coef);
-            c.lqc2(9, coef.wrapping_add(0x10));
-            c.lqc2(10, coef.wrapping_add(0x20));
-            c.lqc2(11, coef.wrapping_add(0x30));
-            for (row, fd) in [(8u8, 12u8), (9, 13), (10, 14), (11, 15)] {
-                c.vu0().mula(0b1111, 4, Src::Bc(row, X));
-                c.vu0().madda(0b1111, 5, Src::Bc(row, Y));
-                c.vu0().madda(0b1111, 6, Src::Bc(row, Z));
-                c.vu0().madd(0b1111, fd, 7, Src::Bc(row, W));
-            }
-            let tmp = r32(c, T1);
-            c.sqc2(12, tmp);
-            c.sqc2(13, tmp.wrapping_add(0x10));
-            c.sqc2(14, tmp.wrapping_add(0x20));
-            c.sqc2(15, tmp.wrapping_add(0x30));
-            c.lqc2(1, tmp);
-            c.lqc2(2, tmp.wrapping_add(0x10));
-            c.lqc2(3, tmp.wrapping_add(0x20));
-            c.lqc2(4, tmp.wrapping_add(0x30));
-            c.sqc2(1, coefs);
-            c.sqc2(2, coefs.wrapping_add(0x10));
-            c.sqc2(3, coefs.wrapping_add(0x20));
-            c.sqc2(4, coefs.wrapping_add(0x30));
-            // pos = eval(0); best = |point - pos|.
-            c.swc1(11, at(0xcc));
-            c.g[T5][0] = sx(r32(c, V1).wrapping_add(1));
-            c.swc1(9, at(0xc0));
-            c.g[A2][0] = 0;
-            c.swc1(9, at(0xc8));
-            c.g[A0][0] = 1;
-            c.swc1(9, at(0xc4));
-            let sample = r32(c, T4).wrapping_add(0x10);
-            rmfcp_mtx_vec(c, coefs, at(0xc0), sample);
-            c.lq(V0, at(0xd0));
-            c.sq(V0, at(0xb0));
-            c.sq(V0, at(0x40));
-            let point = r32(c, S1);
-            rmfcp_vsub(c, point, at(0x40), at(0xc0));
-            c.lq(V0, at(0xc0));
-            c.sq(V0, at(0xb0));
-            rmfcp_length(c, at(0xb0));
-            c.mtc1(V1, 3);
-
-            // Samples k = 1..4: the nearest point on each chord.
-            loop {
-                c.cycles += 59;
-                c.mtc1(A0, 0);
-                c.cvt_s_w(0, 0);
-                c.swc1(12, at(0xcc));
-                c.mov_s(2, 17);
-                c.mul_s(0, 0, 18);
-                c.mul_s(1, 0, 0);
-                c.swc1(0, at(0xc8));
-                c.mul_s(0, 0, 1);
-                c.swc1(1, at(0xc4));
-                c.swc1(0, at(0xc0));
-                let sample = r32(c, T4).wrapping_add(0x10);
-                rmfcp_mtx_vec(c, coefs, at(0xc0), sample);
-                c.lq(V0, at(0xd0));
-                c.sq(V0, at(0xb0));
-                c.sq(V0, at(0x50)); // next
-                rmfcp_vsub(c, at(0x50), at(0x40), at(0xc0));
-                c.lq(V0, at(0xc0));
-                c.sq(V0, at(0xb0));
-                c.sq(V0, at(0x60)); // dir = next - pos
-                let point = r32(c, S1);
-                rmfcp_vsub(c, point, at(0x40), at(0xc0));
-                c.lq(V0, at(0xc0));
-                c.sq(V0, at(0xb0));
-                rmfcp_dot(c, at(0xb0), at(0x60));
-                c.qmfc2(V1, 4);
-                c.mtc1(V1, 1);
-                rmfcp_dot(c, at(0x60), at(0x60));
-                c.qmfc2(V0, 4);
-                c.mtc1(V0, 0);
-                c.div_s(1, 1, 0);
-                c.c_le_s(17, 1);
-                if c.fcc() {
-                    c.min_s(2, 1, 12); // u clamped to [0, 1]
-                }
-
-                c.cycles += 34;
-                c.mfc1(V1, 2);
-                c.lqc2(4, at(0x60));
-                c.qmtc2(V1, 3);
-                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-                c.sqc2(5, at(0xd0));
-                c.lq(V0, at(0xd0));
-                c.sq(V0, at(0xc0));
-                c.lqc2(3, at(0x40));
-                c.lqc2(4, at(0xc0));
-                c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-                c.sqc2(5, at(0xd0));
-                c.lq(V0, at(0xd0));
-                c.sq(V0, at(0xb0));
-                c.sq(V0, at(0x60));
-                let point = r32(c, S1);
-                rmfcp_vsub(c, point, at(0x60), at(0xc0));
-                c.lq(V0, at(0xc0));
-                c.sq(V0, at(0xb0));
-                rmfcp_length(c, at(0xb0));
-                c.mtc1(V1, 0);
-                c.c_lt_s(0, 3);
-                let closer = c.fcc();
-                c.lq(V0, at(0x50));
-                if closer {
-                    c.cycles += 2;
-                    c.mov_s(3, 0);
-                    c.g[A2][0] = c.g[A0][0];
-                }
-
-                c.cycles += 4;
-                c.g[A0][0] = sx(r32(c, A0).wrapping_add(1));
-                c.g[V1][0] = ((c.g[A0][0] as i64) < 5) as u64;
-                let more = c.g[V1][0] != 0;
-                c.sq(V0, at(0x40)); // pos = next
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0035_c8d0);
-                }
-            }
-
-            // Golden-section search inside the best sample's bracket.
-            c.cycles += 165;
-            c.g[A3][0] = sx(r32(c, T9).wrapping_sub(0x1828));
-            let lo = r32(c, A3);
-            c.ldl(V0, lo.wrapping_add(0x7));
-            c.ldr(V0, lo);
-            c.ldl(V1, lo.wrapping_add(0xf));
-            c.ldr(V1, lo.wrapping_add(0x8));
-            c.g[A0][0] = c.lw(lo.wrapping_add(0x10));
-            c.sdl(V0, at(0xb7));
-            c.sdr(V0, at(0xb0));
-            c.sdl(V1, at(0xbf));
-            c.sdr(V1, at(0xb8));
-            c.sw(at(0xc0), c.g[A0][0]);
-            c.g[V0][0] = sx(r32(c, A2) << 2);
-            c.lwc1(3, r32(c, GP).wrapping_sub(0x2a0c)); // 0.381966
-            c.g[A3][0] = sx(r32(c, S7).wrapping_sub(0x1810));
-            let hi = r32(c, A3);
-            c.ldl(V1, hi.wrapping_add(0x7));
-            c.ldr(V1, hi);
-            c.ldl(A0, hi.wrapping_add(0xf));
-            c.ldr(A0, hi.wrapping_add(0x8));
-            c.g[A2][0] = c.lw(hi.wrapping_add(0x10));
-            c.sdl(V1, at(0xd7));
-            c.sdr(V1, at(0xd0));
-            c.sdl(A0, at(0xdf));
-            c.sdr(A0, at(0xd8));
-            c.sw(at(0xe0), c.g[A2][0]);
-            c.g[V1][0] = sx(r32(c, S2).wrapping_add(r32(c, V0)));
-            c.mov_s(15, 3);
-            c.g[V0][0] = sx(r32(c, T1).wrapping_add(r32(c, V0)));
-            c.lwc1(11, r32(c, V1)); // b
-            c.lwc1(9, r32(c, V0)); // a
-            c.g[A0][0] = 0;
-            c.lwc1(1, r32(c, GP).wrapping_sub(0x2a08)); // 0.618034
-            c.mul_s(5, 11, 11);
-            c.sub_s(0, 11, 9);
-            c.swc1(12, at(0x10c));
-            c.mul_s(2, 9, 9);
-            c.swc1(9, at(0x108));
-            c.mov_s(14, 1);
-            c.mul_s(6, 11, 5);
-            c.mul_s(3, 0, 3);
-            c.lwc1(16, r32(c, GP).wrapping_sub(0x2a04)); // 0.0005
-            c.mul_s(4, 9, 2);
-            c.swc1(2, at(0x104));
-            c.mul_s(0, 0, 1);
-            c.g[AT][0] = 0x3f80_0000;
-            c.mtc1(AT, 13);
-            c.add_s(7, 9, 3); // tc
-            c.g[A3][0] = c.g[T0][0];
-            c.swc1(4, at(0x100));
-            c.g[A2][0] = c.g[A1][0];
-            // f(a)
-            let (mat, probe) = (r32(c, A1), r32(c, T0).wrapping_add(0x10));
-            rmfcp_mtx_vec(c, mat, at(0x100), probe);
-            c.add_s(4, 9, 0); // td
-            c.lq(V0, at(0x110));
-            c.mul_s(1, 7, 7);
-            c.sq(V0, at(0xf0));
-            c.mul_s(3, 4, 4);
-            c.sq(V0, at(0x40));
-            c.mul_s(0, 7, 1);
-            let point = r32(c, S1);
-            rmfcp_vsub(c, at(0x40), point, at(0x100));
-            c.mov_s(10, 4);
-            c.lq(V0, at(0x100));
-            c.mul_s(2, 4, 3);
-            c.swc1(12, at(0x10c));
-            c.sq(V0, at(0xf0));
-            c.swc1(0, at(0x100));
-            c.swc1(7, at(0x108));
-            c.swc1(1, at(0x104));
-            // f(tc)
-            let (mat, probe) = (r32(c, A1), r32(c, T0).wrapping_add(0x10));
-            rmfcp_mtx_vec(c, mat, at(0x100), probe);
-            c.lq(V0, at(0x110));
-            c.sq(V0, at(0x40));
-            c.sq(V0, at(0xf0));
-            let point = r32(c, S1);
-            rmfcp_vsub(c, at(0x40), point, at(0x100));
-            c.lq(V0, at(0x100));
-            c.sq(V0, at(0xf0));
-            rmfcp_length(c, at(0xf0));
-            c.mtc1(V1, 8);
-            c.swc1(2, at(0x100));
-            c.swc1(12, at(0x10c));
-            c.swc1(4, at(0x108));
-            c.swc1(3, at(0x104));
-            // f(td)
-            let (mat, probe) = (r32(c, A1), r32(c, T0).wrapping_add(0x10));
-            rmfcp_mtx_vec(c, mat, at(0x100), probe);
-            c.lq(V0, at(0x110));
-            c.sq(V0, at(0xf0));
-            c.sq(V0, at(0x40));
-            let point = r32(c, S1);
-            rmfcp_vsub(c, at(0x40), point, at(0x100));
-            c.lq(V0, at(0x100));
-            c.sq(V0, at(0xf0));
-            rmfcp_length(c, at(0xf0));
-            c.mtc1(V1, 3);
-            c.swc1(6, at(0x100));
-            c.mov_s(2, 3);
-            c.swc1(12, at(0x10c));
-            c.swc1(11, at(0x108));
-            c.swc1(5, at(0x104));
-            // f(b)
-            let (mat, probe) = (r32(c, A1), r32(c, T0).wrapping_add(0x10));
-            rmfcp_mtx_vec(c, mat, at(0x100), probe);
-            c.lq(V0, at(0x110));
-            c.sq(V0, at(0xf0));
-            c.sq(V0, at(0x40));
-            let point = r32(c, S1);
-            rmfcp_vsub(c, at(0x40), point, at(0x100));
-            c.lq(V0, at(0x100));
-            c.sq(V0, at(0xf0));
-
-            loop {
-                c.cycles += 3;
-                c.g[V0][0] = ((c.g[A0][0] as i64) < 24) as u64;
-                if c.g[V0][0] == 0 {
-                    c.g[V0][0] = c.lw(r32(c, S6));
-                    break;
-                }
-                c.cycles += 5;
-                c.sub_s(0, 11, 9);
-                c.abs_s(0, 0);
-                c.c_le_s(0, 16);
-                if c.fcc() {
-                    c.cycles += 1;
-                    c.g[V0][0] = c.lw(r32(c, S6));
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0035_ccf0);
-                }
-                c.cycles += 4;
-                c.c_lt_s(3, 8);
-                if c.fcc() {
-                    // fd < fc: a = tc, tc = td, td = tc * 0.618 + b * 0.382.
-                    c.cycles += 45;
-                    c.mov_s(9, 7);
-                    c.mul_s(2, 11, 15);
-                    c.mov_s(7, 4);
-                    c.swc1(13, at(0x10c));
-                    c.mul_s(1, 7, 14);
-                    c.mov_s(8, 3);
-                    c.add_s(4, 1, 2);
-                    c.mul_s(0, 4, 4);
-                    c.swc1(4, at(0x108));
-                    c.mov_s(10, 4);
-                    c.mul_s(1, 4, 0);
-                    c.swc1(0, at(0x104));
-                    c.swc1(1, at(0x100));
-                    rmfcp_golden_eval(c, at);
-                    c.mov_s(3, 0);
-                    c.mov_s(2, 3);
-                } else {
-                    // b = td, td = tc, tc = td * 0.618 + a * 0.382.
-                    c.mov_s(11, 4);
-                    c.cycles += 43;
-                    c.mul_s(2, 9, 15);
-                    c.mov_s(4, 7);
-                    c.swc1(13, at(0x10c));
-                    c.mul_s(1, 4, 14);
-                    c.mov_s(3, 8);
-                    c.add_s(7, 1, 2);
-                    c.mul_s(0, 7, 7);
-                    c.swc1(7, at(0x108));
-                    c.mov_s(10, 7);
-                    c.mul_s(1, 7, 0);
-                    c.swc1(0, at(0x104));
-                    c.swc1(1, at(0x100));
-                    rmfcp_golden_eval(c, at);
-                    c.mov_s(8, 0);
-                    c.mov_s(2, 8);
-                }
-                c.cycles += 1;
-                c.g[A0][0] = sx(r32(c, A0).wrapping_add(1));
-            }
-
-            // Record the hit when it is the first or the closest so far.
-            c.cycles += 2;
-            let none_yet = c.g[V0][0] == 0;
-            c.g[V0][0] = 1;
-            let record = if none_yet {
-                true
-            } else {
-                c.cycles += 5;
-                c.lwc1(0, r32(c, S5));
-                c.c_lt_s(2, 0);
-                if !c.fcc() {
-                    c.g[V0][0] = c.lw(r32(c, S3).wrapping_add(RMFCP_SPLINE_NUM_SEGS));
-                }
-                c.fcc()
-            };
-            if record {
-                rmfcp_record_hit(c, at);
-            }
-
-            c.cycles += 4;
-            c.g[V1][0] = c.g[T5][0];
-            c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[V0][0] as i64)) as u64;
-            let more = c.g[V0][0] != 0;
-            c.g[T3][0] = c.lw(r32(c, T3).wrapping_add(RMFCP_SEG_NEXT));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_c7a0);
-            }
-        }
-        c.cycles += 1;
-        frame.restore(c, S0, 0x1c0);
-        rmfcp_epilogue(c, frame);
-        Ok(())
-    })
-}
-
-/// One golden-section probe: the point at the parameter just built at
-/// sp+0x100, its offset from the query point, and its distance into f0.
-pub(crate) fn rmfcp_golden_eval(c: &mut Cpu, at: impl Fn(u32) -> u32) {
-    let (mat, probe) = (r32(c, A2), r32(c, A3).wrapping_add(0x10));
-    rmfcp_mtx_vec(c, mat, at(0x100), probe);
-    c.lq(V0, at(0x110));
-    c.sq(V0, at(0xf0));
-    c.sq(V0, at(0x40));
-    let point = r32(c, S1);
-    rmfcp_vsub(c, at(0x40), point, at(0x100));
-    c.lq(V0, at(0x100));
-    c.sq(V0, at(0xf0));
-    rmfcp_length(c, at(0xf0));
-    c.mtc1(V1, 0);
-}
-
-/// Fill the hit record (`s0`) from the refined point: `*found = 1`,
-/// `*bestDist = dist`, type 2, the position, the normalised tangent at t,
-/// the spline id, model, bone, t and spline.
-pub(crate) fn rmfcp_record_hit(c: &mut Cpu, at: impl Fn(u32) -> u32) {
-    c.cycles += 64;
-    let hit = r32(c, S0);
-    c.g[V1][0] = 0x2;
-    c.sw(r32(c, S6), c.g[V0][0]);
-    c.add_s(1, 10, 10);
-    c.swc1(2, r32(c, S5));
-    c.sw(hit.wrapping_add(0x44), c.g[V1][0]);
-    c.sw(hit.wrapping_add(0x54), 0);
-    c.sw(hit.wrapping_add(0x50), 0);
-    c.sw(hit.wrapping_add(0x58), 0);
-    c.sw(hit.wrapping_add(0x5c), c.g[T2][0]);
-    c.sw(hit.wrapping_add(0x60), c.g[T2][0]);
-    c.sw(hit.wrapping_add(0x64), c.g[T2][0]);
-    c.sw(hit.wrapping_add(0x4c), c.g[T2][0]);
-    c.g[AT][0] = 0x4040_0000;
-    c.mtc1(AT, 0); // 3.0
-    c.lq(V0, r32(c, T6));
-    c.lq(V1, at(0x40));
-    c.mul_s(0, 10, 0);
-    c.sq(V0, hit.wrapping_add(0x20));
-    c.swc1(1, at(0x124));
-    c.lq(V0, r32(c, T6));
-    c.mul_s(0, 10, 0);
-    c.sq(V1, hit);
-    c.sq(V0, hit.wrapping_add(0x30));
-    c.swc1(0, at(0x120));
-    c.sw(hit.wrapping_add(0x68), 0);
-    c.sw(hit.wrapping_add(0x6c), 0);
-    c.sw(hit.wrapping_add(0x70), 0);
-    c.sw(at(0x12c), 0);
-    c.swc1(12, at(0x128));
-    // The tangent (3t^2, 2t, 1, 0) through the coefficients, normalised.
-    let (mat, tangent) = (r32(c, A1), r32(c, T7).wrapping_add(0x10));
-    rmfcp_mtx_vec(c, mat, at(0x120), tangent);
-    c.lq(V0, at(0x130));
-    c.sq(V0, at(0x100));
-    c.lqc2(3, at(0x100));
-    rmfcp_dot_x(c, 3);
-    c.vu0().rsqrt(0, 3, 4, 0);
-    c.vu0().waitq();
-    c.vu0().mul(0b1111, 5, 3, Src::Q);
-    c.sqc2(5, at(0x110));
-    c.lq(V0, at(0x110));
-    c.sq(V0, at(0xf0));
-    c.sq(V0, hit.wrapping_add(0x10));
-    c.g[V1][0] = c.lw(r32(c, S3).wrapping_add(RMFCP_SPLINE_ID));
-    c.sw(hit.wrapping_add(0x4c), c.g[V1][0]);
-    c.g[V0][0] = c.lw(r32(c, S4).wrapping_add(0x40));
-    c.sw(hit.wrapping_add(0x50), c.g[V0][0]);
-    c.g[V1][0] = c.lw(r32(c, S4).wrapping_add(0x34));
-    c.swc1(10, hit.wrapping_add(0x68));
-    c.sw(hit.wrapping_add(0x5c), c.g[V1][0]);
-    c.sw(hit.wrapping_add(0x58), c.g[S3][0]);
-    c.sw(hit.wrapping_add(0x54), 0);
-    c.g[V0][0] = c.lw(r32(c, S3).wrapping_add(RMFCP_SPLINE_NUM_SEGS));
-}
-
-/// Restore s1..s7 and ra, pop the 0x1d0 frame and return.
-pub(crate) fn rmfcp_epilogue(c: &mut Cpu, frame: Frame) {
-    c.cycles += 10;
-    frame.restore(c, S1, 0x1b0);
-    frame.restore(c, S2, 0x1a0);
-    frame.restore(c, S3, 0x190);
-    frame.restore(c, S4, 0x180);
-    frame.restore(c, S5, 0x170);
-    frame.restore(c, S6, 0x160);
-    frame.restore(c, S7, 0x150);
-    frame.restore_ra(c, 0x140);
-    frame.close(c);
-}
-
 // --------------------------------------------- RailModifier_GetWorldMatrix
-
-/// `void RailModifier_GetWorldMatrix(RailModifier *self, Matrix *m)`
-/// (0x35c5a0): `m = m * self->localMatrix(+0x50) * nodeMatrix`, i.e. the
-/// instance's node matrix is fetched into a stack temporary, the 4x4
-/// product of `m` and the modifier's matrix (VU0) is written over `m`
-/// (through a second stack copy, as the compiler did).
-pub fn rail_modifier_get_world_matrix(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 61;
-        let frame = Frame::open(c, 0xb0);
-        frame.save(c, S0, 0xa0);
-        frame.save(c, S1, 0x90);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0x80);
-        c.g[S1][0] = c.g[A1][0];
-        c.g[A2][0] = c.g[S1][0];
-        c.g[A0][0] = o406_lw(c, S0, 0x40);
-        c.g[A1][0] = o406_lw(c, S0, 0x34);
-        call_ptr(c, 0x0034_fed8, 0x0035_c5c8)?;
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x50));
-        c.g[V0][0] = sx(frame.at(c, 0x40));
-        let m = c.g[S1][0] as u32;
-        let local = c.g[S0][0] as u32;
-        let tmp = c.g[V0][0] as u32;
-        let sp0 = frame.at(c, 0);
-        for i in 0..4u32 {
-            c.lqc2(4 + i as usize, m.wrapping_add(0x10 * i));
-        }
-        for i in 0..4u32 {
-            c.lqc2(8 + i as usize, local.wrapping_add(0x10 * i));
-        }
-        c.vu0().mula(0b1111, 4, Src::Bc(8, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
-        c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
-        c.vu0().mula(0b1111, 4, Src::Bc(9, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(9, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(9, Z));
-        c.vu0().madd(0b1111, 13, 7, Src::Bc(9, W));
-        c.vu0().mula(0b1111, 4, Src::Bc(10, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(10, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(10, Z));
-        c.vu0().madd(0b1111, 14, 7, Src::Bc(10, W));
-        c.vu0().mula(0b1111, 4, Src::Bc(11, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(11, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(11, Z));
-        c.vu0().madd(0b1111, 15, 7, Src::Bc(11, W));
-        for i in 0..4u32 {
-            c.sqc2(12 + i as usize, tmp.wrapping_add(0x10 * i));
-        }
-        for i in 0..4u32 {
-            c.lqc2(1 + i as usize, tmp.wrapping_add(0x10 * i));
-        }
-        for i in 0..4u32 {
-            c.sqc2(1 + i as usize, sp0.wrapping_add(0x10 * i));
-        }
-        for i in 0..4u32 {
-            c.lqc2(1 + i as usize, sp0.wrapping_add(0x10 * i));
-        }
-        for i in 0..4u32 {
-            c.sqc2(1 + i as usize, m.wrapping_add(0x10 * i));
-        }
-        frame.restore(c, S0, 0xa0);
-        frame.restore(c, S1, 0x90);
-        frame.restore_ra(c, 0x80);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// `void VramHeap_Init(VramHeap* self, int base, int size, void* pool)`
 /// (0x365e40): set up the GS video-memory heap. Fills the first of 292 block
@@ -19652,8 +17542,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::ai::ai::tests::be_library;
     pub(crate) use crate::game::ai::ai::tests::generic;
 
-    pub(crate) use crate::game::ai::ai::tests::leaf;
-
     pub(crate) use crate::game::ai::ai::tests::strict as strict_2;
     pub(crate) use crate::game::ai::ai::tests::SEEDS as SEEDS_12;
     pub(crate) use crate::game::ai::ai::tests::SEEDS_2 as SEEDS_3;
@@ -19665,16 +17553,13 @@ pub(crate) mod tests {
     pub(crate) use crate::game::camera::cameracontroller::tests::heap_block;
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::base_6 as base_8;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_5;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::be_library_4 as be_library_2;
+
     pub(crate) use crate::game::fe::feasyncfile::tests::globals_4 as globals;
-    pub(crate) use crate::game::fe::feasyncfile::tests::pool;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::slot_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::w_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::w_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::world;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2;
@@ -19690,9 +17575,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::intersect::worldsphtree::tests::forward_setup;
 
-    pub(crate) use crate::game::main::gamestate::tests::base_3 as base_4;
-    pub(crate) use crate::game::main::gamestate::tests::SEEDS_5 as SEEDS_10;
-    pub(crate) use crate::game::object::debouncenode::tests::base;
     pub(crate) use crate::game::object::debouncenode::tests::vtable_2 as vtable_3;
     pub(crate) use crate::game::object::modifierblock::tests::RETURNS_ZERO;
     pub(crate) use crate::game::render::graphicsman::tests::same;
@@ -19704,7 +17586,7 @@ pub(crate) mod tests {
     pub(crate) use crate::game::render::particle::tests::SEEDS;
     pub(crate) use crate::game::render::particle::tests::SEEDS_7 as SEEDS_6;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::clear;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::SEEDS_4;
+
     pub(crate) use crate::game::sound::soundsys::tests::base_9 as base_6;
 
     pub(crate) use crate::game::visualfx::worldlightman::tests::dtor_case;
@@ -19766,74 +17648,6 @@ pub(crate) mod tests {
             }
             c.bus.write32(DATA + 0x44, 0);
         });
-    }
-
-    /// A matrix table of `count` records (the man at DATA, the new record
-    /// at DATA+0x10000). Record `hit` has the new record's key part; about
-    /// half of the others have it with one float changed.
-    pub(crate) fn matrix_table(c: &mut Cpu, r: &mut Rng, count: i32, hit: Option<u32>) {
-        let man = DATA;
-        let new = DATA + 0x1_0000;
-        fill(c, r, new, matrix::SIZE / 4);
-        c.g[A0][0] = sx(man);
-        c.g[A1][0] = sx(new);
-        let base = man + matrix::BASE;
-        c.bus.write32(base + matrix::COUNT, count as u32);
-        c.bus.write32(base + matrix::FOUND, r.next_u32());
-        for i in 0..count.max(0) as u32 {
-            let rec = man + matrix::RECORDS + i * matrix::SIZE;
-            fill(c, r, rec, matrix::SIZE / 4);
-            if hit == Some(i) || r.next_u32() % 2 == 0 {
-                for w in (0xe0..matrix::SIZE).step_by(4) {
-                    let v = c.bus.read32(new + w);
-                    c.bus.write32(rec + w, v);
-                }
-                if hit != Some(i) {
-                    let w = 0xe0 + 4 * (r.next_u32() % 40);
-                    let v = c.bus.read32(rec + w) ^ 1 << (r.next_u32() % 31);
-                    c.bus.write32(rec + w, v);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn defer_man_intern_matrix_record_matches() {
-        check_lohi(
-            ssx3_ee::s12::f_003645b8__generated,
-            defer_man_intern_matrix_record,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x3645_b800 ^ (seed as u64) << 16);
-                scramble(c, &mut r);
-                // 0 and -1: no search (-1 appends over the table's own header).
-                let count = match seed % 8 {
-                    0 => 0,
-                    1 => -1,
-                    k => k as i32 - 1,
-                };
-                let hit = if count > 0 && seed % 3 != 0 {
-                    Some(r.next_u32() % count as u32)
-                } else {
-                    None
-                };
-                matrix_table(c, &mut r, count, hit);
-            },
-        );
-        check_events(
-            ssx3_ee::s12::f_003645b8__generated,
-            defer_man_intern_matrix_record,
-            90,
-            &|c, seed| {
-                let mut r = Rng(0x3645_e800 ^ (seed as u64) << 16);
-                scramble(c, &mut r);
-                let events = schedule(c, &mut r, seed, 0x0036_45b8);
-                let count = 3 + r.next_u32() % 4;
-                let hit = if seed % 4 == 0 { None } else { Some(count - 1) };
-                matrix_table(c, &mut r, count as i32, hit);
-                events
-            },
-        );
     }
 
     // ------------------------------------------------------------ UV scroll
@@ -19945,13 +17759,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Four halfwords (one scissor key).
-    pub(crate) fn put_half4(c: &mut Cpu, at: u32, v: [u16; 4]) {
-        for (i, x) in v.iter().enumerate() {
-            c.bus.write16(at + 2 * i as u32, *x);
-        }
-    }
-
     #[test]
     fn world_obj_update_matches() {
         covered(
@@ -19966,47 +17773,6 @@ pub(crate) mod tests {
                     .write16(DATA + 0x178, (r.next_u32() as i16 & !3) as u16);
                 c.bus.write32(DATA + 0x17c, FAKE);
                 c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
-    #[test]
-    fn defer_man_set_scissor_matches() {
-        check(
-            ee::s12::f_00364b88__generated,
-            defer_man_set_scissor,
-            SEEDS,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x364b);
-                let table = DATA;
-                let key = DATA + 0x10000;
-                let (count_addr, keys) = (table + 0x6aed0, table + 0x6aed4);
-                let k = [
-                    (r.next_u32() % 4) as u16,
-                    (r.next_u32() % 4) as u16,
-                    (r.next_u32() % 4) as u16,
-                    (r.next_u32() % 4) as u16,
-                ];
-                put_half4(c, key, k);
-                let mismatch = |v: [u16; 4], field: usize| {
-                    let mut w = v;
-                    w[field] ^= 1;
-                    w
-                };
-                let (count, entries): (u32, Vec<[u16; 4]>) = match seed % 6 {
-                    0 => (0, Vec::new()),
-                    1 => (1, vec![k]),
-                    2 => (3, vec![mismatch(k, 0), k, mismatch(k, 3)]),
-                    3 => (2, vec![mismatch(k, 0), mismatch(k, 1)]),
-                    4 => (2, vec![mismatch(k, 2), mismatch(k, 3)]),
-                    _ => (1, vec![mismatch(k, 1)]),
-                };
-                for (i, e) in entries.iter().enumerate() {
-                    put_half4(c, keys + 8 * i as u32, *e);
-                }
-                c.bus.write32(count_addr, count);
-                c.g[A0][0] = sx(table);
-                c.g[A1][0] = sx(key);
             },
         );
     }
@@ -20027,50 +17793,6 @@ pub(crate) mod tests {
                 c.bus.write32(obj + 0xc, DATA + 0x200);
                 c.bus.write16(DATA + 0x200 + 0x40, 0);
                 c.bus.write32(DATA + 0x200 + 0x44, FAKE);
-            },
-        );
-    }
-
-    #[test]
-    fn defer_man_compute_sort_key_matches() {
-        check(
-            ssx3_ee::s12::f_00364240__generated,
-            defer_man_compute_sort_key,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3642_40, 0);
-                c.pc = 0x0036_4240;
-                // The category switch is a jump table in .rodata.
-                let mut table = [
-                    0x0036_4310,
-                    0x0036_42f0,
-                    0x0036_42e8,
-                    0x0036_42f8,
-                    0x0036_4308,
-                    0x0036_42e0,
-                    0x0036_4300,
-                    0x0036_4300,
-                    0x0036_4308,
-                ];
-                // sel: 0..3 (one per seed class); category: in range, past the table
-                // (the default class), and one seed class where the table holds a
-                // value that is not a case block.
-                let category = if seed % 16 == 0 {
-                    table[0] = 0xdead_beef;
-                    0
-                } else if seed % 8 == 0 {
-                    9 + seed % 7
-                } else {
-                    seed % 9
-                };
-                put_words(c, DEFER_CLASS_TABLE, &table);
-                let sel = seed % 4;
-                let e = DATA;
-                c.g[A0][0] = sx(e);
-                c.bus.write32(e, (category << 6) | (r.next_u32() & !0x3c0));
-                c.bus.write32(e + 4, sel | (r.next_u32() & !3));
-                c.bus.write32(e + 8, r.next_u32());
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
             },
         );
     }
@@ -20163,19 +17885,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn intc_table_vu1_handler_matches() {
-        check(
-            ee::s12::f_003623a8__generated,
-            intc_table_vu1_handler,
-            SEEDS_3,
-            &|c, seed| {
-                machine(c, seed, 0x3623_a8, 2);
-                be_library(c);
-            },
-        );
-    }
-
-    #[test]
     fn roller_modifier_save_body_matches() {
         check(
             ee::s11::f_0035da00__generated,
@@ -20195,20 +17904,6 @@ pub(crate) mod tests {
             120,
             &|c, seed| {
                 forward_setup(c, seed, 0x35da_38, 0x10);
-            },
-        );
-    }
-
-    #[test]
-    fn intc_table_remove_vif_vu_handlers_matches() {
-        check(
-            ee::s12::f_00361e80__generated,
-            intc_table_remove_vif_vu_handlers,
-            80,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x361e_80, 0);
-                c.g[A0][0] = sx(DATA + 0x100);
-                fill(c, &mut r, DATA + 0x100, 0x40);
             },
         );
     }
@@ -20261,21 +17956,6 @@ pub(crate) mod tests {
     // Interrupts and textures.
 
     #[test]
-    fn intc_table_install_vif_vu_handlers_matches() {
-        check(
-            ee::s12::f_00361e30__generated,
-            intc_table_install_vif_vu_handlers,
-            SEEDS_4,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x361e_30, 2);
-                let this = DATA + 0x100;
-                clear(c, this, 0x800);
-                c.g[A0][0] = sx(this);
-            },
-        );
-    }
-
-    #[test]
     fn modifier_list_node_dtor_matches() {
         check(
             ee::s12::f_00360c98__generated,
@@ -20305,26 +17985,6 @@ pub(crate) mod tests {
                 clear(c, this, 0x20);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = (seed % 2) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn intc_table_remove_handler_matches() {
-        check(
-            ee::s12::f_00362008__generated,
-            intc_table_remove_handler,
-            SEEDS_5,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3620_08, 0);
-                alloc_ready(c);
-                let this = DATA + 0x100;
-                clear(c, this, 0x40);
-                for i in 0..8 {
-                    c.bus.write32(this + 4 * i, r.next_u32());
-                }
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = (seed % 8) as u64;
             },
         );
     }
@@ -20702,54 +18362,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn intc_table_vif1_handler_matches() {
-        check(
-            ee::s12::f_00362340__generated,
-            intc_table_vif1_handler,
-            16,
-            &|c, seed| {
-                machine(c, seed, 0x0036_2340, 0);
-                be_library_2(c);
-                c.bus
-                    .write32(0x1000_3c00, if seed % 2 == 0 { 0 } else { 0x400 });
-            },
-        );
-    }
-
-    #[test]
-    fn texman_reset_vram_matches() {
-        check(
-            ee::s12::f_00367078__generated,
-            texman_reset_vram,
-            8,
-            &|c, seed| {
-                machine(c, seed, 0x0036_7078, 2);
-                be_library_2(c);
-                world(c);
-                pool(c);
-                c.g[A0][0] = DATA as u64;
-                // `VramHeap_FreeAll(self + 0x4350/0x1f60)` walks a list of rail
-                // links: `+0x23c0` is the head index and `+0x1ff0` the link
-                // array. A zeroed head (0) with a null array makes the inner
-                // "find the next free link" walk read `[0].next` as 0 forever.
-                // A negative head terminates both free-alls immediately; the
-                // function under test only calls them and resets the counters.
-                c.bus.write32(DATA + 0x4350 + 0x23c0, 0xffff_ffff);
-                c.bus.write32(DATA + 0x1f60 + 0x23c0, 0xffff_ffff);
-            },
-        );
-    }
-
-    #[test]
-    fn intc_table_end_frame_stub_matches() {
-        leaf(
-            ssx3_ee::s12::f_00361f90__generated,
-            intc_table_end_frame_stub,
-            6,
-        );
-    }
-
-    #[test]
     fn roller_modifier_save_matches() {
         check(
             ee::s11::f_0035e1e0__generated,
@@ -20770,20 +18382,6 @@ pub(crate) mod tests {
     // returns 1
 
     #[test]
-    fn tex_man_init_table_matches() {
-        check(
-            ee::s12::f_003670e0__generated,
-            tex_man_init_table,
-            4,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x0036_70e0, 0);
-                c.g[GP][0] = GAME_GP as u64;
-                c.g[A0][0] = (DATA + 0x1000) as u64;
-            },
-        );
-    }
-
-    #[test]
     fn tex_flip_modifier_ctor_2_matches() {
         covered(
             ee::s12::f_0035f1a8__generated,
@@ -20802,35 +18400,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn intctable_init_matches() {
-        check(
-            ee::s12::f_00361eb8__generated,
-            intctable_init,
-            SEEDS_10,
-            &|c, seed| {
-                base_4(c, seed, 0x61eb8, 0);
-                c.g[A0][0] = sx(DATA + 0x100);
-            },
-        );
-    }
-
-    #[test]
-    fn tex_man_ctor_matches() {
-        check(
-            ee::s12::f_00366fe8__generated,
-            tex_man_ctor,
-            20,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x366fe8, 0);
-                c.g[A0][0] = sx(DATA);
-                // The two VramHeap base pointers `VramHeap_Init` reads.
-                c.bus.write32(DATA + 0x3f50, DATA + 0x8000);
-                c.bus.write32(DATA + 0x6340, DATA + 0x9000);
-            },
-        );
-    }
-
     // ------------------------------------------------------------- momentum
 
     #[test]
@@ -20845,22 +18414,6 @@ pub(crate) mod tests {
                 for off in (0x20..0x74).step_by(4) {
                     w(c, DATA + off, r.edge_f32());
                 }
-            },
-        );
-    }
-
-    #[test]
-    fn vram_heap_free_unlocked_matches() {
-        check(
-            ee::s12::f_00366548__generated,
-            vram_heap_free_unlocked,
-            20,
-            &|c, seed| {
-                let _r = base_5(c, seed, 0x3665);
-                c.g[A0][0] = DATA as u64;
-                // Start index -1: nothing to free.
-                c.bus.write32(DATA + 0x23c0, (-1i32) as u32);
-                c.bus.write32(DATA + 0x1ff0, DATA + 0x3000);
             },
         );
     }
@@ -20886,28 +18439,6 @@ pub(crate) mod tests {
                 c.bus
                     .plat
                     .set_acc([r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
-            },
-        );
-    }
-
-    #[test]
-    fn vramheap_free_all_matches() {
-        check_lohi(
-            ee::s12::f_00366618__generated,
-            vramheap_free_all,
-            8,
-            &|c, seed| {
-                let _ = base_6(c, seed, 0x366618, 2);
-                let this = DATA;
-                clear_2(c, this, 0x4000);
-                c.g[A0][0] = this as u64;
-                w(c, this + 0x1ff0, DATA + 0x3000);
-                let i = if seed % 2 == 0 { 0 } else { 0xffff_fffe };
-                w(c, this + 0x23c0, i);
-                // one node: next = -1, flags clear_2
-                let node = DATA + 0x3000 + i.wrapping_mul(0x1c);
-                w(c, node + 0x10, 0xffff_ffff);
-                w(c, node, if seed % 2 == 0 { 0 } else { 2 });
             },
         );
     }
@@ -20945,38 +18476,6 @@ pub(crate) mod tests {
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(desc);
                 c.g[A2][0] = sx(owner);
-            },
-        );
-    }
-
-    #[test]
-    fn gs_pkt_finish_matches() {
-        same(
-            ssx3_ee::s12::f_003627a8__generated,
-            gs_pkt_finish,
-            200,
-            &|c, seed| {
-                let mut r = Rng(0x3627a8 ^ seed as u64);
-                scramble(c, &mut r);
-                let w = DATA + 0x100;
-                let pp = DATA + 0x200;
-                let base = DATA + 0x800;
-                let cur = DATA + 0x900;
-                c.g[A0][0] = w as u64;
-                c.g[A1][0] = pp as u64;
-                c.g[A2][0] = (if seed % 9 == 0 { 3 } else { seed % 4 }) as u64;
-                let count = if seed % 7 == 0 {
-                    0
-                } else {
-                    1 + r.next_u32() % 6
-                };
-                c.bus.write32(w, count);
-                c.bus.write32(w + 4, cur);
-                c.bus.write32(w + 8, base);
-                c.bus.write32(pp, DATA + 0x1400);
-                for i in 0..0x80 {
-                    c.bus.write8(DATA + 0x1400 + i, r.next_u32() as u8);
-                }
             },
         );
     }
@@ -21166,59 +18665,6 @@ pub(crate) mod tests {
                 "{hz} Hz: average {v} vs {base} at 60"
             );
         }
-    }
-
-    /// UVScrollModifier_GetMatrix: rotation (angle != 0, through the real
-    /// Math_SinCos) and identity (angle == 0, also -0) paths, with edge-case
-    /// axis and translation values, and an `m` that overlaps `self` for some
-    /// seeds (the original re-reads the axis between stores).
-    #[test]
-    fn uv_scroll_modifier_get_matrix_matches() {
-        use crate::difftest::{check_paths, fill, scramble, Rng, DATA, GAME_GP};
-        const MATRIX: u32 = DATA + 0x100;
-        check_paths(
-            ee::s12::f_0035fc20__generated,
-            uv_scroll_modifier_get_matrix,
-            300,
-            &[12 + 10 + 11],
-            &|c, seed| {
-                let mut r = Rng(0x35fc_2000 ^ (seed as u64).wrapping_mul(0x9e37_79b9));
-                scramble(c, &mut r);
-                c.g[GP][0] = sx(GAME_GP);
-                // Math_SinCos's .lit4 constants and the identity matrix.
-                fill(c, &mut r, GAME_GP - 0x2ec0, 8);
-                for i in 0..16u32 {
-                    let one = if i % 5 == 0 { 0x3f80_0000 } else { 0 };
-                    c.bus.write32(IDENTITY_MATRIX + i * 4, one);
-                }
-                fill(c, &mut r, DATA, 0x20);
-                let angle = match seed % 4 {
-                    0 => 0,
-                    1 => 0x8000_0000,
-                    _ => r.f32(6.3),
-                };
-                c.bus.write32(DATA + uv_scroll::ANGLE, angle);
-                for off in [
-                    uv_scroll::AXIS_X,
-                    uv_scroll::AXIS_Y,
-                    uv_scroll::AXIS_Z,
-                    uv_scroll::TRANS_U,
-                    uv_scroll::TRANS_V,
-                ] {
-                    let v = if seed % 3 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(2.0)
-                    };
-                    c.bus.write32(DATA + off, v);
-                }
-                fill(c, &mut r, MATRIX, 16);
-                c.g[A0][0] = sx(DATA);
-                // Some seeds: m overlaps self's axis (aliasing order).
-                c.g[A1][0] = sx(if seed % 7 == 5 { DATA + 0x10 } else { MATRIX });
-                c.pc = 0x0035_fc20;
-            },
-        );
     }
 
     /// DeferMan_SortBuckets: 0..64 items with random keys (sometimes few
@@ -21927,171 +19373,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// RailModifier_FindClosestPoint: a rail whose world tables give no set,
-    /// no spline, or a spline (mask matching or not, 0..3 segments of random
-    /// cubics), a random query point, a first or a later hit (closer or
-    /// not). Some seeds widen the golden-section brackets so the search
-    /// stops at its 24-step limit instead of the 0.0005 tolerance.
-    #[test]
-    fn railmodifier_find_closest_point_matches() {
-        use crate::difftest::fakes::machine;
-        use crate::difftest::{check, put_vec, put_words, DATA, GAME_GP};
-        const SELF: u32 = DATA;
-        const INST: u32 = DATA + 0x200;
-        const SKEL: u32 = DATA + 0x300;
-        const WORLD: u32 = DATA + 0x400;
-        const SETS: u32 = DATA + 0x500;
-        const SET: u32 = DATA + 0x900;
-        const REFS: u32 = DATA + 0xa00;
-        const SPLINE: u32 = DATA + 0x1000;
-        const SEGS: u32 = DATA + 0x2000;
-        const POINT: u32 = DATA + 0x3000;
-        const FOUND: u32 = DATA + 0x3100;
-        const DIST: u32 = DATA + 0x3104;
-        const HIT: u32 = DATA + 0x3200;
-        check(
-            ee::s11::f_0035c698__generated,
-            railmodifier_find_closest_point,
-            300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x35c698, 0);
-                c.pc = 0x0035_c698;
-                // .lit4 constants and the bracket tables.
-                put_words(
-                    c,
-                    GAME_GP - 0x2a0c,
-                    &[0x3ec3_910c, 0x3f1e_377a, 0x3a03_126f],
-                );
-                if seed % 5 == 4 {
-                    // Wide brackets: the search runs its 24 steps.
-                    for i in 0..5 {
-                        c.bus.write32(RMFCP_BRACKET_LO + 4 * i, r.f32(1000.0));
-                        c.bus.write32(RMFCP_BRACKET_HI + 4 * i, r.f32(1000.0));
-                    }
-                } else {
-                    put_words(c, RMFCP_BRACKET_LO, &[0, 0, 0, 0x3e80_0000, 0x3e80_0000]);
-                    put_words(
-                        c,
-                        RMFCP_BRACKET_HI,
-                        &[
-                            0x3f40_0000,
-                            0x3f40_0000,
-                            0x3f80_0000,
-                            0x3f80_0000,
-                            0x3f80_0000,
-                        ],
-                    );
-                }
-                for i in 0..4 {
-                    c.bus.write32(RMFCP_VEC_ZERO + 4 * i, r.f32(2.0));
-                }
-                // World tables: gp+0x16c8 -> &world; world+8 -> sets.
-                c.bus.write32(GAME_GP + 0x16c8, WORLD);
-                c.bus.write32(WORLD, WORLD + 0x10);
-                c.bus.write32(WORLD + 0x10 + 8, SETS);
-                let set_idx = r.next_u32() & 0xff;
-                let ref_idx = r.next_u32() & 0x3f;
-                c.bus.write32(SELF + 0x30, ref_idx << 8 | set_idx);
-                let lookup = seed % 8;
-                c.bus
-                    .write32(SETS + 4 * set_idx, if lookup == 0 { 0 } else { SET });
-                c.bus.write32(SET + 0x44, REFS);
-                let r_word = if lookup == 1 {
-                    r.next_u32() & 0xff
-                } else {
-                    (SPLINE >> 2) << 8 | (r.next_u32() & 0xff)
-                };
-                c.bus.write32(REFS + 4 * ref_idx, r_word);
-                // The modifier: bone -1, its instance (no owner: the world
-                // matrix is the instance's own), its transform at +0x50.
-                c.bus.write32(SELF + 0x34, u32::MAX);
-                c.bus.write32(SELF + 0x40, INST);
-                for k in 0..16 {
-                    c.bus.write32(SELF + 0x50 + 4 * k, r.f32(2.0));
-                    c.bus.write32(INST + 0x10 + 4 * k, r.f32(2.0));
-                }
-                c.bus.write32(INST + 0xc, 0);
-                c.bus.write32(INST + 0x80, SKEL);
-                c.bus.write32(SKEL + 8, 0);
-                // The spline.
-                let mask = r.next_u32();
-                c.bus.write32(SPLINE + RMFCP_SPLINE_MASK, mask);
-                let query_mask = if seed % 8 == 2 {
-                    !mask
-                } else {
-                    r.next_u32() | mask
-                };
-                let segs = match seed % 8 {
-                    3 => 0,
-                    _ => 1 + r.next_u32() % 3,
-                };
-                c.bus.write32(SPLINE + RMFCP_SPLINE_NUM_SEGS, segs);
-                c.bus.write32(SPLINE + RMFCP_SPLINE_SEGS, SEGS);
-                c.bus.write32(SPLINE + RMFCP_SPLINE_ID, r.next_u32());
-                for i in 0..3 {
-                    let seg = SEGS + 0x100 * i;
-                    for k in 0..16 {
-                        c.bus.write32(seg + RMFCP_SEG_COEF + 4 * k, r.f32(20.0));
-                    }
-                    c.bus.write32(seg + RMFCP_SEG_NEXT, seg + 0x100);
-                }
-                put_vec(
-                    c,
-                    POINT,
-                    [r.f32(30.0), r.f32(30.0), r.f32(30.0), 0x3f80_0000],
-                );
-                c.bus.write32(FOUND, if seed % 3 == 0 { 0 } else { 1 });
-                let best = match seed % 4 {
-                    0 => (0.5f32).to_bits(),
-                    1 => (1.0e6f32).to_bits(),
-                    _ => r.f32(40.0) & 0x7fff_ffff,
-                };
-                c.bus.write32(DIST, best);
-                for k in 0..0x20 {
-                    c.bus.write32(HIT + 4 * k, r.next_u32());
-                }
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(DATA + 0x3400);
-                c.g[A2][0] = sx(DATA + 0x3500);
-                c.g[A3][0] = sx(POINT);
-                c.g[T0][0] = sx(query_mask);
-                c.g[T1][0] = sx(FOUND);
-                c.g[T2][0] = sx(DIST);
-                c.g[T3][0] = sx(HIT);
-            },
-        );
-    }
-
-    pub(crate) use crate::game::input::inputparse::tests::o406_w;
-
-    pub(crate) use crate::game::input::inputparse::tests::o406_base;
-
     // -------------------------------------------- RailModifier_GetWorldMatrix
-
-    /// `m = m * local * node` with random matrices (the node-matrix callee is
-    /// a fake); VU0 results are compared as registers and memory.
-    #[test]
-    fn rail_modifier_get_world_matrix_matches() {
-        fakes::covered(
-            ee::s11::f_0035c5a0__generated,
-            rail_modifier_get_world_matrix,
-            100,
-            &|c, seed| {
-                let mut r = o406_base(c, seed, 0x35c5a0, 1, 0x0035_c5a0);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (DATA + 0x400) as u64;
-                for off in [0x34u32, 0x40] {
-                    o406_w(c, DATA + off, r.next_u32());
-                }
-                for row in 0..4u32 {
-                    let a = [r.f32(4.0), r.f32(4.0), r.f32(4.0), r.f32(2.0)];
-                    let b = [r.f32(4.0), r.f32(4.0), r.f32(4.0), r.f32(2.0)];
-                    put_vec(c, DATA + 0x400 + 0x10 * row, a);
-                    put_vec(c, DATA + 0x50 + 0x10 * row, b);
-                }
-            },
-        );
-    }
 
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::oc428_gate;
 

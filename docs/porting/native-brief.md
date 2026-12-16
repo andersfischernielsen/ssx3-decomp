@@ -571,3 +571,9 @@ kernel services the function no longer uses, and anything uncertain.
   scratch data, not the incoming `pos` pointer. The typed call must pass only the real `(this, index,
   vtable)` arguments and zero the dead lane; otherwise the boundary oracle compares an unreproducible stale
   value.
+
+- **Base-relative matrix offsets and golden-section bracket updates.** `SplineModifier_UpdateTransform` addresses
+  its 4x4 matrix relative to `self + 0x60` (offsets 0..0x3c), not from `self` (writing at `self + 0xc0` leaves the
+  generated twin's target untouched); double-check the base before translating a block of stores. In the
+  golden-section search, the `fd >= fc` arm must also assign `b = td` (`mov_s` before the branch); omitting it
+  changes the converged tangent/hit record and `*bestDist`.

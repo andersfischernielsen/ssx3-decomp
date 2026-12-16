@@ -37,18 +37,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    /// `IntcHandler_SaveRegs` (0x362120).
-    pub const INTC_SAVE_REGS: Callee = Callee {
-        addr: 0x0036_2120,
-        f: ee::s12::f_00362120,
-    };
-
-    /// `IntcHandler_RestoreRegs` (0x362230).
-    pub const INTC_RESTORE_REGS: Callee = Callee {
-        addr: 0x0036_2230,
-        f: ee::s12::f_00362230,
-    };
-
     /// `Irradiance_FindIndex` (0x38ac50).
     pub const IRRADIANCE_FIND_INDEX: Callee = Callee {
         addr: 0x0038_ac50,

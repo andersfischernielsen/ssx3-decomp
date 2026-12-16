@@ -20,3 +20,11 @@ entry	name	unit	blocker
 003480c8	FlexRail_Render	flexbridgenode_3	Rule 4: callee-written 0x40-byte sPair matrix at frame+0..0x3f passed to cull slot in a3. Frontier: frame+0..frame+0x3f.
 00348b90	FlexRail_RegisterSpaceNode	flexrailnode_2	Rule 4: nash_Nash_findkey writes 16-byte key record at frame+0..0xf; read back and passed as a3 to nash_Octant_addnode. Frontier: frame+0..frame+0xf.
 00348c48	FlexRail_UnregisterSpaceNode	flexrailnode_3	Rule 4: legacy 0x328f28 writes 16-byte key at frame+0..0xf; read back and passed as a3 to 0x3284b8. Frontier: frame+0..frame+0xf.
+00358780	RailMan_DisableRail	multiparticle_2	Rule 4: legacy 0x328f28 writes 16-byte hash out-record at frame+0x20..0x2f; body reads it and passes frame+0x20 as a3 to 0x3284b8. Frontier: frame+0x20..frame+0x2f.
+00364360	DeferMan_EmitDefaultState	railmodifier_3	Rule 4: old 0x90 frame holds sRmPkt at frame+0x20 written by eight GsPkt_Add* calls and passed to GsPkt_Finish, plus zero-fill at frame+0..0xf. Frontier: frame+0..0xf and frame+0x20..frame+0x8f.
+0035b708	RailModifier_ctor	splinemodifier_3	Rule 4: nash_Nash_findkey writes key records at frame+0..0xf and frame+0x20..0x2f; read back and passed as a3 to nash_Octant_addnode/nash_Cell_remnode. Frontier: frame+0..frame+0xf and frame+0x20..frame+0x2f.
+0035a5f8	MultiSplineModifier_InsertNodeInstances	splinemodifier_3	Rule 4: nash_Nash_findkey writes 16-byte key at frame+0x30..0x3f; read back and passed as a3 to nash_Octant_addnode. Frontier: frame+0x30..frame+0x3f.
+0035bd70	RailModifier_v01	splinemodifier_3	Rule 4: nash_Nash_findkey writes key record at frame+0..0xf; read back and passed as a3 to nash_Cell_remnode and nash_Octant_addnode. Frontier: frame+0..frame+0xf.
+0035a118	MultiSplineModifier_ctor_2	splinemodifier_4	Rule 4: stream read slot writes 4-byte instance id at frame+0; read back and forwarded as a1 to InstancesMan_AllocByHandle. Frontier: frame+0..frame+3.
+0035a780	MultiSplineModifier_RemoveNodeInstances	splinemodifier_4	Rule 4: SpatialKey_FromAABB writes 16-byte key record at frame+0..0xf; read back and passed as a3 to SpatialHash_Remove. Frontier: frame+0..frame+0xf.
+0035ba88	RailModifier_ctor_2	splinemodifier_4	Rule 4: two SpatialKey_FromAABB calls write key records at frame+0..0xf; read back and passed as a3 to SpatialHash_Insert/Remove. Frontier: frame+0..frame+0xf.

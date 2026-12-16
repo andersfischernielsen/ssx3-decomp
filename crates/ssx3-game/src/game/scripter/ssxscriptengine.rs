@@ -77,11 +77,6 @@ pub(crate) mod callee {
         f: ee::s11::RailModifier_ListPushFront,
     };
 
-    pub const INTC_TABLE_ADD_HANDLER: Callee = Callee {
-        addr: 0x0036_1f98,
-        f: ee::s12::IntcTable_AddHandler,
-    };
-
     pub const MODIFIER_BLOCK_FREE_TEX_FLIP: Callee = Callee {
         addr: 0x0035_3150,
         f: ee::s11::ModifierBlock_FreeTexFlip,
