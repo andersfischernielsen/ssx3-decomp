@@ -479,54 +479,14 @@ pub(crate) mod callee {
         f: ee::s07::SSXAudioSystem_ResetRaceSounds,
     };
 
-    pub const SPEECH_INSTANCE_DTOR: Callee = Callee {
-        addr: 0x002a_fb38,
-        f: ee::s08::SpeechInstance_dtor,
-    };
-
-    pub const SSX_AUDIO_SYSTEM_IS_DJ_SPEECH_ON: Callee = Callee {
-        addr: 0x0029_f0d8,
-        f: ee::s08::SSXAudioSystem_IsDJSpeechOn,
-    };
-
-    pub const SPEECH_SYSTEM_SET_EVENT_CONTEXT: Callee = Callee {
-        addr: 0x002b_1458,
-        f: ee::s08::SpeechSystem_SetEventContext,
-    };
-
-    pub const SSX_AUDIO_SYSTEM_GET_LANGUAGE_MASK: Callee = Callee {
-        addr: 0x0029_f198,
-        f: ee::s08::SSXAudioSystem_GetLanguageMask,
-    };
-
     pub const RIDER_CLEAR_NEARBY_LIGHTS: Callee = Callee {
         addr: 0x0012_2658,
         f: ee::s00::Rider_ClearNearbyLights,
     };
 
-    pub const SNDSTRM_CLOSE: Callee = Callee {
-        addr: 0x003b_7838,
-        f: ee::s13::SNDSTRM_Close,
-    };
-
-    pub const EA_MEM_FREE_4: Callee = Callee {
-        addr: 0x0031_7e98,
-        f: ee::s10::EA_MemFree,
-    };
-
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::__builtin_delete,
-    };
-
-    pub const SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: Callee = Callee {
-        addr: 0x0028_7968,
-        f: ee::s07::SSXAudioSystem_GetChannelGainPtr,
-    };
-
-    pub const BANK_MONITOR_STOP_HANDLE: Callee = Callee {
-        addr: 0x002a_d5f0,
-        f: ee::s08::BankMonitor_StopHandle,
     };
 
     pub const UI_LIST_FIRST_2: Callee = Callee {
@@ -546,12 +506,6 @@ pub(crate) mod callee {
     pub const STR_COPY: u32 = 0x0041_66f4;
 
     pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
-
-    pub const SPCH_SHUTDOWN: u32 = 0x003d_67f8;
-
-    pub const SPCH_MAKE_ID: u32 = 0x003d_8008;
-
-    pub const MEM_FREE: u32 = 0x0025_23a8;
 
     pub const STR_HASH: u32 = 0x0031_7670;
 }

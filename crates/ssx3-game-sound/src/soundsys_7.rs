@@ -1,0 +1,2173 @@
+//! `soundsys_7` (sound system, bank manager/monitor, audio and stream states), native
+//! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-soundsys-7`): the crowd-audio
+//! instance/source wrappers, `CrowdAudio_Unload`, the crowd voice dispatchers,
+//! `CrowdAudio_PushPlayParams`, and the ini-parser character/line/section/value helpers.
+//!
+//! The crowd-audio and parser objects stay in guest RAM at their game addresses and layouts,
+//! through the named offsets below. Calls to every other function stay `gcall` by address so
+//! the call logs match the generated bodies; `CrowdAudio_RemoveSource` and
+//! `CrowdAudio_SetSourceParam` fold the same-unit `CrowdAudio_DecodeSourceHandle` leaf into a
+//! pure Rust core (their old bodies passed a private stack out-record to it) and their boundary
+//! tests map that one internal call record out while keeping the downstream call and its
+//! arguments compared.
+//!
+//! Floats: the instance fade/volume clamps compare through `FpuF32` (PS2 FPU total order) and
+//! keep the exact constants (`0x3e800000`); no float arithmetic is computed.
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and register saves, event
+//! delivery in the list loops, and stale argument registers for callees that ignore them.
+//! Kernel services: none.
+
+use crate::abi::{arg, arg64, farg, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::guest::Addr;
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
+const CROWD_INSTANCE_REMOVE_SOURCE: u32 = 0x002a_62f0;
+const CROWD_INSTANCE_STOP_SOUND: u32 = 0x002a_6848;
+const CROWD_INSTANCE_STOP_ANTICIPATE: u32 = 0x002a_6808;
+const CROWD_STOP_ALL: u32 = 0x002a_7718;
+const CROWD_FREE_SAMPLE_LIST: u32 = 0x002a_4cf8;
+const CROWD_DESTROY_INSTANCE: u32 = 0x002a_4e38;
+const CROWD_INSTANCE_PLAY_TRICK: u32 = 0x002a_64a0;
+const CROWD_INSTANCE_PLAY_FALL: u32 = 0x002a_6648;
+const CROWD_INSTANCE_SET_SOURCE_PARAM: u32 = 0x002a_5cd8;
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+const LIBC_MEMSET: u32 = 0x0041_6210;
+
+const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
+const INI_NEXT_SECTION: u32 = 0x002a_7b08;
+const INI_AT_SECTION_END: u32 = 0x002a_7f90;
+const INI_GET_CHAR: u32 = 0x002a_78e0;
+const INI_EXPECT: u32 = 0x002a_7ef0;
+const INI_READ_FLOAT: u32 = 0x002a_7e60;
+const INI_READ_INT: u32 = 0x002a_7ea8;
+const LIBC_STRCASECMP: u32 = 0x0041_aa88;
+const LIBC_STRSTR: u32 = 0x0041_ad80;
+
+// --- Guest data and offsets. -------------------------------------------------------------------
+
+/// `CrowdAudio` object fields.
+const CROWD_VOICES: u32 = 0x18;
+const CROWD_STOP_HANDLE_GP: u32 = 0x608;
+const CROWD_SOURCES: u32 = 0x20;
+const CROWD_SOURCE_SIZE: u32 = 0xc;
+const CROWD_VOICE_SIZE: u32 = 0x190;
+const CROWD_INSTANCE_SOURCES: u32 = 0xd4;
+const CROWD_INSTANCE_QUEUED: u32 = 0x170;
+const CROWD_INSTANCE_HANDLE: u32 = 0x174;
+const CROWD_INSTANCE_FIELD_178: u32 = 0x178;
+const CROWD_INSTANCE_STATE: u32 = 0x180;
+const CROWD_INSTANCE_VOLUME: u32 = 0x188;
+const CROWD_INSTANCE_FIELD_18C: u32 = 0x18c;
+const CROWD_SOUND_MANAGER_REF: u32 = 0x1d8;
+const CROWD_INSTANCE_COUNT: u32 = 0x18;
+
+/// `CrowdAudio` sample-list arrays around `this + 0x1c .. 0x168`.
+const CROWD_LISTS_BASE_1C: u32 = 0x1c;
+const CROWD_LISTS_BASE_34: u32 = 0x34;
+const CROWD_LISTS_BASE_4C: u32 = 0x4c;
+const CROWD_LISTS_COUNT_64: u32 = 0x64;
+const CROWD_LISTS_COUNT_68: u32 = 0x68;
+const CROWD_LISTS_COUNT_6C: u32 = 0x6c;
+const CROWD_LISTS_END: u32 = 0x168;
+const CROWD_LIST_SIZE: u32 = 0x54;
+
+/// `CrowdAudio_PushPlayParams` object (`S0`) and its `S1 = S0 + 0x1d8` sub-object.
+const PP_SOURCE: u32 = 0x1dc;
+const PP_COUNT: u32 = 0x1f4;
+const PP_SUB: u32 = 0x1d8;
+const PP_SAVE_1FC: u32 = 0x1fc;
+const PP_ARRAY_34: u32 = 0x34;
+const PP_ARRAY_38: u32 = 0x38;
+const PP_ARRAY_3C: u32 = 0x3c;
+const PP_ARRAY_60: u32 = 0x60;
+const PP_ARRAY_64: u32 = 0x64;
+const PP_ARRAY_68: u32 = 0x68;
+const PP_ARRAY_6C: u32 = 0x6c;
+const PP_ARRAY_70: u32 = 0x70;
+const PP_ARRAY_74: u32 = 0x74;
+const PP_ARRAY_78: u32 = 0x78;
+const PP_ARRAY_7C: u32 = 0x7c;
+const PP_ARRAY_80: u32 = 0x80;
+const PP_ARRAY_84: u32 = 0x84;
+const PP_ENTRY_SIZE: u32 = 0x18;
+const PP_EMBEDDED: u32 = 0x40;
+
+/// `IniParser` object fields (cursor at `+8`, token/string buffer at `+0xc`).
+const INI_CURSOR: u32 = 8;
+const INI_BUFFER: u32 = 0xc;
+
+/// The literal strings the parser expects (`orig/SLUS_207.72` `.rodata`): `"` and `"="`.
+const STR_QUOTE: u32 = 0x004a_3728;
+const STR_EQUALS: u32 = 0x004a_3740;
+
+/// The FPU half-ish clamp constant used by the crowd volume paths (`0x3e800000`).
+const CROWD_VOLUME_CLAMP: u32 = 0x3e80_0000;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// `A0 = *(*(gp + 0x608)) + 0x1d8`: the bank-monitor sub-object argument.
+fn stop_handle_arg(c: &mut Cpu) -> u32 {
+    let gp = c.g[GP][0] as u32;
+    let manager = rd32(c, gp.wrapping_add(CROWD_STOP_HANDLE_GP));
+    let sound = rd32(c, manager);
+    sound.wrapping_add(CROWD_SOUND_MANAGER_REF)
+}
+
+/// `CrowdAudio_DecodeSourceHandle(handle, &index, &source)`: the low byte is the index, the
+/// rest (32-bit arithmetic shift) is the source id.
+fn decode_source_handle(handle: u32) -> (u32, u32) {
+    let index = handle & 0xff;
+    let source = ((handle as i32) >> 8) as u32;
+    (index, source)
+}
+
+// --- Crowd audio. ------------------------------------------------------------------------------
+
+/// `void CrowdAudio_InstanceRemoveSource(CrowdAudioInstance* self, int id, float fade)`
+/// (0x002a62f0): remove source `id` from the instance's 0xc-byte source records; when its
+/// record still has references, only clear the slot. When its reference count reaches zero,
+/// stop its bank-monitor handle (when non-negative) and reset the record; when no sources
+/// remain on the instance, clamp the volume (`0.25`), stop the instance handle with `fade == 0`
+/// (a2 = 2), reset the state when it was 2, and mark the instance removed (`-1`).
+pub fn crowd_audio_instance_remove_source(
+    c: &mut Cpu,
+    instance: u32,
+    id: u64,
+    fade: FpuF32,
+) -> R<()> {
+    if (id as i64) < 0 {
+        return Ok(());
+    }
+    let idx = id as u32;
+    let slot = instance
+        .wrapping_add(CROWD_SOURCES)
+        .wrapping_add(idx.wrapping_mul(CROWD_SOURCE_SIZE));
+    if rd32(c, slot) == 0 {
+        return Ok(());
+    }
+    let second = instance
+        .wrapping_add(CROWD_SOURCES + 8)
+        .wrapping_add(idx.wrapping_mul(CROWD_SOURCE_SIZE));
+    let record = rd32(c, second);
+    let remaining = rd32(c, instance.wrapping_add(CROWD_INSTANCE_SOURCES)).wrapping_sub(1);
+    wr32(c, instance.wrapping_add(CROWD_INSTANCE_SOURCES), remaining);
+    wr32(c, slot, 0);
+    wr32(c, second, 0);
+    let refs = rd32(c, record.wrapping_add(8)).wrapping_sub(1);
+    wr32(c, record.wrapping_add(8), refs);
+    if refs == 0 {
+        let handle = rd32(c, record.wrapping_add(4));
+        if (handle as i32) >= 0 {
+            let a0 = stop_handle_arg(c);
+            gcall(c, BANK_MONITOR_STOP_HANDLE, [a0, handle, 1])?;
+        }
+        wr32(c, record, u32::MAX);
+        wr32(c, record.wrapping_add(4), u32::MAX);
+        wr32(c, instance.wrapping_add(CROWD_INSTANCE_FIELD_18C), 0);
+        let queued = rd32(c, instance.wrapping_add(CROWD_INSTANCE_QUEUED)).wrapping_sub(1);
+        wr32(c, instance.wrapping_add(CROWD_INSTANCE_QUEUED), queued);
+    }
+    if rd32(c, instance.wrapping_add(CROWD_INSTANCE_SOURCES)) != 0 {
+        return Ok(());
+    }
+    let volume = FpuF32(rd32(c, instance.wrapping_add(CROWD_INSTANCE_VOLUME)));
+    let clamp = FpuF32(CROWD_VOLUME_CLAMP);
+    if clamp.lt(volume) {
+        c.bus
+            .write32(instance.wrapping_add(CROWD_INSTANCE_VOLUME), clamp.0);
+    }
+    let handle = rd32(c, instance.wrapping_add(CROWD_INSTANCE_HANDLE));
+    if (handle as i32) >= 0 {
+        if fade.eq_s(FpuF32::ZERO) {
+            c.f[12] = fade.0;
+            let a0 = stop_handle_arg(c);
+            gcall(c, BANK_MONITOR_STOP_HANDLE, [a0, handle, 2])?;
+        }
+        wr32(c, instance.wrapping_add(CROWD_INSTANCE_HANDLE), u32::MAX);
+        if rd32(c, instance.wrapping_add(CROWD_INSTANCE_STATE)) == 2 {
+            wr32(c, instance.wrapping_add(CROWD_INSTANCE_STATE), 1);
+        }
+    }
+    wr32(c, instance.wrapping_add(CROWD_INSTANCE_FIELD_178), 0);
+    wr32(c, instance, u32::MAX);
+    Ok(())
+}
+
+/// `void CrowdAudio_InstanceRemoveAllSources(CrowdAudioInstance* self, float fade)`
+/// (0x002a6430): remove every non-null source of the instance's 15 0xc-byte records.
+pub fn crowd_audio_instance_remove_all_sources(c: &mut Cpu, instance: u32, fade: FpuF32) -> R<()> {
+    for index in 0..15u32 {
+        let slot = instance
+            .wrapping_add(CROWD_SOURCES)
+            .wrapping_add(index.wrapping_mul(CROWD_SOURCE_SIZE));
+        if rd32(c, slot) != 0 {
+            c.f[12] = fade.0;
+            gcall(c, CROWD_INSTANCE_REMOVE_SOURCE, [instance, index])?;
+        }
+    }
+    Ok(())
+}
+
+/// `void CrowdAudio_InstanceStartAnticipate(CrowdAudioInstance* self)` (0x002a67f0): mark the
+/// instance's anticipation state as 1 unless already set; returns 1.
+pub fn crowd_audio_instance_start_anticipate(c: &mut Cpu, instance: u32) -> i32 {
+    if rd32(c, instance.wrapping_add(CROWD_INSTANCE_STATE)) == 0 {
+        wr32(c, instance.wrapping_add(CROWD_INSTANCE_STATE), 1);
+    }
+    1
+}
+
+/// `void CrowdAudio_InstanceStopAnticipate(CrowdAudioInstance* self)` (0x002a6808): stop the
+/// active sound when the state is 2, then clear the state.
+pub fn crowd_audio_instance_stop_anticipate(c: &mut Cpu, instance: u32) -> R<()> {
+    if rd32(c, instance.wrapping_add(CROWD_INSTANCE_STATE)) == 2 {
+        gcall(c, CROWD_INSTANCE_STOP_SOUND, [instance])?;
+    }
+    wr32(c, instance.wrapping_add(CROWD_INSTANCE_STATE), 0);
+    Ok(())
+}
+
+/// `void CrowdAudio_InstanceStopSound(CrowdAudioInstance* self)` (0x002a6848): clamp the
+/// instance volume, clear the anticapation state, stop the instance handle (a2 = 2, f12 = 0)
+/// when it is non-negative, and invalidate it.
+pub fn crowd_audio_instance_stop_sound(c: &mut Cpu, instance: u32) -> R<()> {
+    let volume = FpuF32(rd32(c, instance.wrapping_add(CROWD_INSTANCE_VOLUME)));
+    let clamp = FpuF32(CROWD_VOLUME_CLAMP);
+    if clamp.lt(volume) {
+        c.bus
+            .write32(instance.wrapping_add(CROWD_INSTANCE_VOLUME), clamp.0);
+    }
+    let handle = rd32(c, instance.wrapping_add(CROWD_INSTANCE_HANDLE));
+    wr32(c, instance.wrapping_add(CROWD_INSTANCE_STATE), 0);
+    if (handle as i32) >= 0 {
+        let a0 = stop_handle_arg(c);
+        c.f[12] = 0;
+        gcall(c, BANK_MONITOR_STOP_HANDLE, [a0, handle, 2])?;
+        wr32(c, instance.wrapping_add(CROWD_INSTANCE_HANDLE), u32::MAX);
+    }
+    Ok(())
+}
+
+/// `void CrowdAudio_Unload(CrowdAudio* self)` (0x002a6f38): stop all crowd audio, destroy and
+/// free the instance array (`this + 0x18`, count at `-0x10`, entries 0x190 bytes, destroyed in
+/// reverse order), clear `this + 0x14`, then clear and release the three 0x54-byte sample-list
+/// arrays for three progress groups.
+pub fn crowd_audio_unload(c: &mut Cpu, this: u32) -> R<()> {
+    gcall(c, CROWD_STOP_ALL, [this])?;
+    let instances = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+    if instances != 0 {
+        let count = rd32(c, instances.wrapping_sub(0x10));
+        let end = instances.wrapping_add(count.wrapping_mul(CROWD_VOICE_SIZE));
+        if instances != end {
+            let mut p = end.wrapping_sub(CROWD_VOICE_SIZE);
+            loop {
+                gcall(c, CROWD_DESTROY_INSTANCE, [p, 0])?;
+                let base = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+                let more = base != p;
+                p = p.wrapping_sub(CROWD_VOICE_SIZE);
+                if !more {
+                    break;
+                }
+            }
+        }
+        let base = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+        gcall(c, EA_MEM_FREE, [base.wrapping_sub(0x10)])?;
+        wr32(c, this.wrapping_add(CROWD_INSTANCE_COUNT), 0);
+        wr32(c, this.wrapping_add(0x14), 0);
+    }
+    let mut p64 = this.wrapping_add(CROWD_LISTS_COUNT_64);
+    let mut p68 = this.wrapping_add(CROWD_LISTS_COUNT_68);
+    let mut p6c = this.wrapping_add(CROWD_LISTS_COUNT_6C);
+    let mut p4c = this.wrapping_add(CROWD_LISTS_BASE_4C);
+    let mut p34 = this.wrapping_add(CROWD_LISTS_BASE_34);
+    let mut p1c = this.wrapping_add(CROWD_LISTS_BASE_1C);
+    let end = this.wrapping_add(CROWD_LISTS_END);
+    loop {
+        wr32(c, p64, 0);
+        let arg_a = p4c;
+        wr32(c, p68, 0);
+        p4c = p4c.wrapping_add(CROWD_LIST_SIZE);
+        wr32(c, p6c, 0);
+        p68 = p68.wrapping_add(CROWD_LIST_SIZE);
+        p6c = p6c.wrapping_add(CROWD_LIST_SIZE);
+        p64 = p64.wrapping_add(CROWD_LIST_SIZE);
+        gcall(c, CROWD_FREE_SAMPLE_LIST, [arg_a])?;
+        let arg_b = p34;
+        gcall(c, CROWD_FREE_SAMPLE_LIST, [arg_b])?;
+        p34 = p34.wrapping_add(CROWD_LIST_SIZE);
+        let arg_c = p1c;
+        gcall(c, CROWD_FREE_SAMPLE_LIST, [arg_c])?;
+        let more = (p6c as i32 as i64) < (end as i32 as i64);
+        p1c = p1c.wrapping_add(CROWD_LIST_SIZE);
+        if !more {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `void CrowdAudio_DecodeSourceHandle(uint handle, int* index, int* source)` (0x002a72c0):
+/// write the low-byte index and the arithmetic-shifted source id through `a2`/`a3`.
+pub fn crowd_audio_decode_source_handle(c: &mut Cpu, handle: u32, index_out: u32, source_out: u32) {
+    let (index, source) = decode_source_handle(handle);
+    c.sw(index_out, index as u64);
+    c.sw(source_out, source as u64);
+}
+
+/// `void CrowdAudio_RemoveSource(CrowdAudio* self, int id, float fade)` (0x002a72d8):
+/// decode `id` to the instance index and source id, then remove the source from the instance
+/// at `*(self + 0x18) + index * 0x190` with the same fade.
+pub fn crowd_audio_remove_source(c: &mut Cpu, this: u32, id: u64, fade: FpuF32) -> R<()> {
+    if (id as i64) < 0 {
+        return Ok(());
+    }
+    let instances = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+    if instances == 0 {
+        return Ok(());
+    }
+    let (index, source) = decode_source_handle(id as u32);
+    let voice = instances.wrapping_add(index.wrapping_mul(CROWD_VOICE_SIZE));
+    c.f[12] = fade.0;
+    gcall(c, CROWD_INSTANCE_REMOVE_SOURCE, [voice, source])?;
+    Ok(())
+}
+
+/// `void CrowdAudio_SetSourceParam(CrowdAudio* self, int id, int param)` (0x002a7340):
+/// decode `id` and forward the source parameter change to the decoded instance.
+pub fn crowd_audio_set_source_param(c: &mut Cpu, this: u32, id: u64, param: u32) -> R<()> {
+    if (id as i64) < 0 {
+        return Ok(());
+    }
+    let instances = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+    if instances == 0 {
+        return Ok(());
+    }
+    let (index, source) = decode_source_handle(id as u32);
+    let voice = instances.wrapping_add(index.wrapping_mul(CROWD_VOICE_SIZE));
+    gcall(c, CROWD_INSTANCE_SET_SOURCE_PARAM, [voice, source, param])?;
+    Ok(())
+}
+
+/// The shared body of `CrowdAudio_PlayTrick`/`PlayFall`: select voice `voice` in the pool at
+/// `self + 0x18` and forward all three arguments to the instance player.
+fn crowd_play_voice(c: &mut Cpu, this: u32, arg: u32, voice: u32, target: u32) -> R<()> {
+    let voices = rd32(c, this.wrapping_add(CROWD_VOICES));
+    if voices == 0 {
+        return Ok(());
+    }
+    let voice_ptr = voices.wrapping_add(voice.wrapping_mul(CROWD_VOICE_SIZE));
+    gcall(c, target, [voice_ptr, arg, voice])?;
+    Ok(())
+}
+
+/// `void CrowdAudio_PlayTrick(CrowdAudio* self, int arg, int voice)` (0x002a73a8).
+pub fn crowd_audio_play_trick(c: &mut Cpu, this: u32, arg: u32, voice: u32) -> R<()> {
+    crowd_play_voice(c, this, arg, voice, CROWD_INSTANCE_PLAY_TRICK)
+}
+
+/// `void CrowdAudio_PlayFall(CrowdAudio* self, int arg, int voice)` (0x002a73d8).
+pub fn crowd_audio_play_fall(c: &mut Cpu, this: u32, arg: u32, voice: u32) -> R<()> {
+    crowd_play_voice(c, this, arg, voice, CROWD_INSTANCE_PLAY_FALL)
+}
+
+/// `void CrowdAudio_StopAnticipate(CrowdAudio* self, int voice)` (0x002a7438): the voice index
+/// is in `a1` here; stop anticipation on that voice.
+pub fn crowd_audio_stop_anticipate(c: &mut Cpu, this: u32, voice: u32) -> R<()> {
+    let voices = rd32(c, this.wrapping_add(CROWD_VOICES));
+    if voices == 0 {
+        return Ok(());
+    }
+    let voice_ptr = voices.wrapping_add(voice.wrapping_mul(CROWD_VOICE_SIZE));
+    gcall(c, CROWD_INSTANCE_STOP_ANTICIPATE, [voice_ptr, voice])?;
+    Ok(())
+}
+
+/// `void CrowdAudio_PushPlayParams(CrowdAudio* self)` (0x002a7468): append the current
+/// 24-byte play parameter block (`S0 + 0x1dc`) to the array at `*(S1 + 0x20)` indexed by the
+/// incremented counter `S0 + 0x1f4`, then clear and initialize the per-source arrays through
+/// `S1 = S0 + 0x1d8`; the embedded 8-byte option record at `S1 + 0x40 + count*8` is zeroed
+/// with `memset`.
+pub fn crowd_audio_push_play_params(c: &mut Cpu, holder: u32) -> R<()> {
+    let s0 = rd32(c, holder);
+    let s1 = s0.wrapping_add(PP_SUB);
+    let count = rd32(c, s0.wrapping_add(PP_COUNT)).wrapping_add(1);
+    wr32(c, s0.wrapping_add(PP_COUNT), count);
+    let read_count = rd32(c, s0.wrapping_add(PP_COUNT));
+    let entries = rd32(c, s1.wrapping_add(0x20));
+    let dest = entries.wrapping_add(read_count.wrapping_mul(PP_ENTRY_SIZE));
+    let q0 = Addr(s0.wrapping_add(PP_SOURCE)).read_u64_unaligned(c);
+    let q1 = Addr(s0.wrapping_add(PP_SOURCE + 8)).read_u64_unaligned(c);
+    let q2 = Addr(s0.wrapping_add(PP_SOURCE + 0x10)).read_u64_unaligned(c);
+    Addr(dest).write_u64_unaligned(c, q0);
+    Addr(dest.wrapping_add(8)).write_u64_unaligned(c, q1);
+    Addr(dest.wrapping_add(0x10)).write_u64_unaligned(c, q2);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let addr = s0
+        .wrapping_add(idx.wrapping_shl(2))
+        .wrapping_add(PP_SAVE_1FC);
+    wr32(c, addr, 0);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array = rd32(c, s1.wrapping_add(PP_ARRAY_34));
+    wr32(c, array.wrapping_add(idx.wrapping_shl(2)), 0);
+
+    let idx_a3 = rd32(c, s0.wrapping_add(PP_COUNT));
+    let idx_a0 = rd32(c, s0.wrapping_add(PP_COUNT));
+    let entries = rd32(c, s1.wrapping_add(0x20));
+    let idx_a3 = idx_a3.wrapping_shl(2);
+    let entry_off = idx_a0.wrapping_mul(PP_ENTRY_SIZE);
+    let array_38 = rd32(c, s1.wrapping_add(PP_ARRAY_38));
+    let at_a3 = array_38.wrapping_add(idx_a3);
+    let at_a0 = entries.wrapping_add(entry_off);
+    let first_byte = c.lb(at_a0) as u32;
+    wr32(c, at_a3, first_byte);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_3c = rd32(c, s1.wrapping_add(PP_ARRAY_3C));
+    wr32(c, array_3c.wrapping_add(idx.wrapping_shl(2)), 0);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let mem = s1
+        .wrapping_add(idx.wrapping_shl(3))
+        .wrapping_add(PP_EMBEDDED);
+    gcall(c, LIBC_MEMSET, [mem, 0, 8])?;
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_60 = rd32(c, s1.wrapping_add(PP_ARRAY_60));
+    wr32(c, array_60.wrapping_add(idx.wrapping_shl(2)), 0);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_64 = rd32(c, s1.wrapping_add(PP_ARRAY_64));
+    wr32(c, array_64.wrapping_add(idx.wrapping_shl(2)), 0);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_68 = rd32(c, s1.wrapping_add(PP_ARRAY_68));
+    wr32(c, array_68.wrapping_add(idx.wrapping_shl(2)), 0);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_6c = rd32(c, s1.wrapping_add(PP_ARRAY_6C));
+    wr32(c, array_6c.wrapping_add(idx.wrapping_shl(2)), 0);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_70 = rd32(c, s1.wrapping_add(PP_ARRAY_70));
+    wr32(
+        c,
+        array_70.wrapping_add(idx.wrapping_shl(4)).wrapping_add(4),
+        0,
+    );
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_70 = rd32(c, s1.wrapping_add(PP_ARRAY_70));
+    wr32(c, array_70.wrapping_add(idx.wrapping_shl(4)), 0x64);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_70 = rd32(c, s1.wrapping_add(PP_ARRAY_70));
+    wr32(
+        c,
+        array_70.wrapping_add(idx.wrapping_shl(4)).wrapping_add(8),
+        0x5a,
+    );
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_70 = rd32(c, s1.wrapping_add(PP_ARRAY_70));
+    wr32(
+        c,
+        array_70.wrapping_add(idx.wrapping_shl(4)).wrapping_add(0xc),
+        0x32,
+    );
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_74 = rd32(c, s1.wrapping_add(PP_ARRAY_74));
+    wr32(c, array_74.wrapping_add(idx.wrapping_shl(2)), 0);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_80 = rd32(c, s1.wrapping_add(PP_ARRAY_80));
+    wr32(c, array_80.wrapping_add(idx.wrapping_shl(2)), 0);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_84 = rd32(c, s1.wrapping_add(PP_ARRAY_84));
+    wr32(c, array_84.wrapping_add(idx.wrapping_shl(2)), 0);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_78 = rd32(c, s1.wrapping_add(PP_ARRAY_78));
+    wr32(c, array_78.wrapping_add(idx.wrapping_shl(2)), 0x7f);
+
+    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
+    let array_7c = rd32(c, s1.wrapping_add(PP_ARRAY_7C));
+    wr32(c, array_7c.wrapping_add(idx.wrapping_shl(2)), 1);
+    Ok(())
+}
+
+// --- Ini parser. -------------------------------------------------------------------------------
+
+/// `int IniParser_GetChar(IniParser* self)` (0x002a78e0): read the signed byte at the cursor
+/// and advance the cursor by one.
+pub fn ini_parser_get_char(c: &mut Cpu, parser: u32) -> R<i32> {
+    let cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+    let ch = c.lb(cursor) as i32;
+    wr32(c, parser.wrapping_add(INI_CURSOR), cursor.wrapping_add(1));
+    Ok(ch)
+}
+
+/// `int IniParser_SkipComment(IniParser* self)` (0x002a79c8): 1 at end of input; otherwise
+/// skip a `#`/`;` comment line and report whether text followed (0 otherwise).
+pub fn ini_parser_skip_comment(c: &mut Cpu, parser: u32) -> R<i32> {
+    let cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+    let ch = c.lb(cursor) as i32;
+    if ch == 0 {
+        return Ok(1);
+    }
+    if ch != b'#' as i32 && ch != b';' as i32 {
+        return Ok(0);
+    }
+    let skipped = gcall(c, 0x002a_7a90, [parser])?;
+    Ok(if skipped != 0 { 1 } else { 0 })
+}
+
+/// `void IniParser_SkipSectionHeaders(IniParser* self)` (0x002a7a20): skip whitespace, then
+/// walk past consecutive `[...]` section headers, ending at the section end.
+pub fn ini_parser_skip_section_headers(c: &mut Cpu, parser: u32) -> R<()> {
+    gcall(c, INI_SKIP_WHITESPACE, [parser])?;
+    let cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+    if (c.lb(cursor) as i32) == b'[' as i32 {
+        loop {
+            gcall(c, INI_NEXT_SECTION, [parser])?;
+            gcall(c, INI_SKIP_WHITESPACE, [parser])?;
+            let cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+            if (c.lb(cursor) as i32) != b'[' as i32 {
+                break;
+            }
+        }
+    }
+    gcall(c, INI_AT_SECTION_END, [parser])?;
+    Ok(())
+}
+
+/// `int IniParser_SkipToEol(IniParser* self)` (0x002a7a90): advance through `IniParser_GetChar`
+/// until the next character is CR/LF (return 0) or NUL (return 1); an initial NUL returns 1.
+pub fn ini_parser_skip_to_eol(c: &mut Cpu, parser: u32) -> R<i32> {
+    let mut cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+    if (c.lb(cursor) as i32) == 0 {
+        return Ok(1);
+    }
+    loop {
+        let ch = c.lb(cursor) as i32;
+        if ch == 0xd || ch == 0xa {
+            return Ok(0);
+        }
+        gcall(c, INI_GET_CHAR, [parser])?;
+        cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+        if (c.lb(cursor) as i32) == 0 {
+            return Ok(1);
+        }
+    }
+}
+
+/// `int IniParser_FindSection(IniParser* self, const char* name)` (0x002a7bf8): 1 when the
+/// next section name (case-insensitive) equals `name`, 0 at end of input or when no section
+/// remains.
+pub fn ini_parser_find_section(c: &mut Cpu, parser: u32, name: u32) -> R<i32> {
+    loop {
+        let cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+        if (c.lb(cursor) as i32) == 0 {
+            return Ok(0);
+        }
+        let section = gcall(c, INI_NEXT_SECTION, [parser])?;
+        if section == 0 {
+            return Ok(0);
+        }
+        let cmp = gcall(c, LIBC_STRCASECMP, [section, name])?;
+        if cmp == 0 {
+            return Ok(1);
+        }
+    }
+}
+
+/// `int IniParser_FindSectionPrefix(IniParser* self, const char* prefix)` (0x002a7c68): 1 when
+/// a section name and `prefix` are prefixes of each other (`strstr(prefix, name) == prefix` or
+/// `strstr(name, prefix) == name`), 0 at end of input or when no section remains.
+pub fn ini_parser_find_section_prefix(c: &mut Cpu, parser: u32, prefix: u32) -> R<i32> {
+    loop {
+        let cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+        if (c.lb(cursor) as i32) == 0 {
+            return Ok(0);
+        }
+        let section = gcall(c, INI_NEXT_SECTION, [parser])?;
+        if section == 0 {
+            return Ok(0);
+        }
+        let found = gcall(c, LIBC_STRSTR, [prefix, section])?;
+        if found == prefix {
+            return Ok(1);
+        }
+        let found = gcall(c, LIBC_STRSTR, [section, prefix])?;
+        if found == section {
+            return Ok(1);
+        }
+    }
+}
+
+/// `void IniParser_ReadQuotedString(IniParser* self)` (0x002a7cf0): skip whitespace, expect an
+/// opening quote, copy characters through `IniParser_GetChar` into `self + 0xc` until the next
+/// character is a quote (an empty `""` copies nothing), expect the closing quote, and
+/// NUL-terminate the buffer.
+pub fn ini_parser_read_quoted_string(c: &mut Cpu, parser: u32) -> R<()> {
+    gcall(c, INI_SKIP_WHITESPACE, [parser])?;
+    gcall(c, INI_EXPECT, [parser, STR_QUOTE])?;
+    let out = parser.wrapping_add(INI_BUFFER);
+    let mut len: u32 = 0;
+    let mut cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+    if (c.lb(cursor) as i32) != b'"' as i32 {
+        loop {
+            let ch = gcall(c, INI_GET_CHAR, [parser])?;
+            let dst = out.wrapping_add(len);
+            c.sb(dst, ch as u64);
+            cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
+            let at_quote = (c.lb(cursor) as i32) == b'"' as i32;
+            len = len.wrapping_add(1);
+            if at_quote {
+                break;
+            }
+        }
+    }
+    gcall(c, INI_EXPECT, [parser, STR_QUOTE])?;
+    let dst = out.wrapping_add(len);
+    c.sb(dst, 0);
+    Ok(())
+}
+
+/// `int IniParser_GetFloat(IniParser* self, const char* name, float* out)` (0x002a8070):
+/// compare the parser's token with `name`, expect `"="`, read the float into `f0` and store it
+/// to `out`; returns 1 on success, 0 on any failed check.
+pub fn ini_parser_get_float(c: &mut Cpu, parser: u32, name: u32, out: u32) -> R<i32> {
+    let cmp = gcall(c, LIBC_STRCASECMP, [parser.wrapping_add(INI_BUFFER), name])?;
+    if cmp != 0 {
+        return Ok(0);
+    }
+    let bad = gcall(c, INI_EXPECT, [parser, STR_EQUALS])?;
+    if bad != 0 {
+        return Ok(0);
+    }
+    gcall(c, INI_READ_FLOAT, [parser])?;
+    c.swc1(0, out);
+    Ok(1)
+}
+
+/// `int IniParser_GetInt(IniParser* self, const char* name, int* out)` (0x002a80d8):
+/// compare the parser's token with `name`, expect `"="`, read the int and store it to `out`;
+/// returns 1 on success, 0 on any failed check.
+pub fn ini_parser_get_int(c: &mut Cpu, parser: u32, name: u32, out: u32) -> R<i32> {
+    let cmp = gcall(c, LIBC_STRCASECMP, [parser.wrapping_add(INI_BUFFER), name])?;
+    if cmp != 0 {
+        return Ok(0);
+    }
+    let bad = gcall(c, INI_EXPECT, [parser, STR_EQUALS])?;
+    if bad != 0 {
+        return Ok(0);
+    }
+    let value = gcall(c, INI_READ_INT, [parser])?;
+    c.sw(out, value as u64);
+    Ok(1)
+}
+
+// --- Register adapters. ------------------------------------------------------------------------
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_value(c: &mut Cpu, ra: u64, r: R<i32>) {
+    if let Ok(v) = r {
+        set_ret(c, v as u32);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_crowd_audio_instance_remove_source(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_instance_remove_source(c, arg(c, 0), arg64(c, 1), farg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_instance_remove_all_sources(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_instance_remove_all_sources(c, arg(c, 0), farg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_instance_start_anticipate(c: &mut Cpu) {
+    let v = crowd_audio_instance_start_anticipate(c, arg(c, 0));
+    set_ret(c, v as u32);
+    c.pc = c.g[RA][0] as u32;
+}
+
+fn a_crowd_audio_instance_stop_anticipate(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_instance_stop_anticipate(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_instance_stop_sound(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_instance_stop_sound(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_unload(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_unload(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_decode_source_handle(c: &mut Cpu) {
+    crowd_audio_decode_source_handle(c, arg(c, 1), arg(c, 2), arg(c, 3));
+    c.pc = c.g[RA][0] as u32;
+}
+
+fn a_crowd_audio_remove_source(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_remove_source(c, arg(c, 0), arg64(c, 1), farg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_set_source_param(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_set_source_param(c, arg(c, 0), arg64(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_play_trick(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_play_trick(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_play_fall(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_play_fall(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_stop_anticipate(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_stop_anticipate(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_audio_push_play_params(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_audio_push_play_params(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_ini_parser_get_char(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ini_parser_get_char(c, arg(c, 0));
+    done_value(c, ra, r);
+}
+
+fn a_ini_parser_skip_comment(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ini_parser_skip_comment(c, arg(c, 0));
+    done_value(c, ra, r);
+}
+
+fn a_ini_parser_skip_section_headers(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ini_parser_skip_section_headers(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_ini_parser_skip_to_eol(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ini_parser_skip_to_eol(c, arg(c, 0));
+    done_value(c, ra, r);
+}
+
+fn a_ini_parser_find_section(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ini_parser_find_section(c, arg(c, 0), arg(c, 1));
+    done_value(c, ra, r);
+}
+
+fn a_ini_parser_find_section_prefix(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ini_parser_find_section_prefix(c, arg(c, 0), arg(c, 1));
+    done_value(c, ra, r);
+}
+
+fn a_ini_parser_read_quoted_string(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let parser = arg(c, 0);
+    let r = ini_parser_read_quoted_string(c, parser);
+    if r.is_ok() {
+        c.g[V0][0] = sx(parser.wrapping_add(INI_BUFFER));
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_ini_parser_get_float(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ini_parser_get_float(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_value(c, ra, r);
+}
+
+fn a_ini_parser_get_int(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ini_parser_get_int(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_value(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x002a_62f0,
+        a_crowd_audio_instance_remove_source,
+        "CrowdAudio_InstanceRemoveSource",
+    ),
+    (
+        0x002a_6430,
+        a_crowd_audio_instance_remove_all_sources,
+        "CrowdAudio_InstanceRemoveAllSources",
+    ),
+    (
+        0x002a_67f0,
+        a_crowd_audio_instance_start_anticipate,
+        "CrowdAudio_InstanceStartAnticipate",
+    ),
+    (
+        0x002a_6808,
+        a_crowd_audio_instance_stop_anticipate,
+        "CrowdAudio_InstanceStopAnticipate",
+    ),
+    (
+        0x002a_6848,
+        a_crowd_audio_instance_stop_sound,
+        "CrowdAudio_InstanceStopSound",
+    ),
+    (0x002a_6f38, a_crowd_audio_unload, "CrowdAudio_Unload"),
+    (
+        0x002a_72c0,
+        a_crowd_audio_decode_source_handle,
+        "CrowdAudio_DecodeSourceHandle",
+    ),
+    (
+        0x002a_72d8,
+        a_crowd_audio_remove_source,
+        "CrowdAudio_RemoveSource",
+    ),
+    (
+        0x002a_7340,
+        a_crowd_audio_set_source_param,
+        "CrowdAudio_SetSourceParam",
+    ),
+    (
+        0x002a_73a8,
+        a_crowd_audio_play_trick,
+        "CrowdAudio_PlayTrick",
+    ),
+    (0x002a_73d8, a_crowd_audio_play_fall, "CrowdAudio_PlayFall"),
+    (
+        0x002a_7438,
+        a_crowd_audio_stop_anticipate,
+        "CrowdAudio_StopAnticipate",
+    ),
+    (
+        0x002a_7468,
+        a_crowd_audio_push_play_params,
+        "CrowdAudio_PushPlayParams",
+    ),
+    (0x002a_78e0, a_ini_parser_get_char, "IniParser_GetChar"),
+    (
+        0x002a_79c8,
+        a_ini_parser_skip_comment,
+        "IniParser_SkipComment",
+    ),
+    (
+        0x002a_7a20,
+        a_ini_parser_skip_section_headers,
+        "IniParser_SkipSectionHeaders",
+    ),
+    (0x002a_7a90, a_ini_parser_skip_to_eol, "IniParser_SkipToEol"),
+    (
+        0x002a_7bf8,
+        a_ini_parser_find_section,
+        "IniParser_FindSection",
+    ),
+    (
+        0x002a_7c68,
+        a_ini_parser_find_section_prefix,
+        "IniParser_FindSectionPrefix",
+    ),
+    (
+        0x002a_7cf0,
+        a_ini_parser_read_quoted_string,
+        "IniParser_ReadQuotedString",
+    ),
+    (0x002a_8070, a_ini_parser_get_float, "IniParser_GetFloat"),
+    (0x002a_80d8, a_ini_parser_get_int, "IniParser_GetInt"),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_7`).
+    const GATE: u32 = DATA + 0x2340;
+    const MAGIC: u32 = 0x5e20_0025;
+
+    // Result and script/config words: DATA + 0x10000 .. 0x10400.
+    const RESULT: u32 = DATA + 0x10000;
+    const CFG: u32 = DATA + 0x10040;
+    const CTR_NEXT: u32 = CFG;
+    const CTR_STRCMP: u32 = CFG + 4;
+    const CTR_STRSTR: u32 = CFG + 8;
+    const CFG_NEXT_MODE: u32 = CFG + 0xc;
+    const CFG_EXPECT_RESULT: u32 = CFG + 0x10;
+    const CFG_SKIP_RESULT: u32 = CFG + 0x14;
+    const CFG_FLOAT_BITS: u32 = CFG + 0x18;
+    const CFG_INT_RESULT: u32 = CFG + 0x1c;
+    const SCRIPT_NEXT: u32 = DATA + 0x10100;
+    const SCRIPT_STRCMP: u32 = DATA + 0x10200;
+    const SCRIPT_STRSTR: u32 = DATA + 0x10300;
+    const OUT1: u32 = DATA + 0x10400;
+    const OUT2: u32 = DATA + 0x10404;
+
+    // Fixture objects: DATA + 0x20000 .. 0x3f000.
+    const THIS: u32 = DATA + 0x20000;
+    const PARSER: u32 = DATA + 0x20000;
+    const VOICE: u32 = DATA + 0x20400;
+    const CSTR: u32 = DATA + 0x20600;
+    const NAME: u32 = DATA + 0x20700;
+    const PREFIX: u32 = DATA + 0x20740;
+    const OUT: u32 = DATA + 0x20800;
+    const SECTION1: u32 = DATA + 0x20900;
+    const SECTION2: u32 = DATA + 0x20940;
+    const OTHER: u32 = DATA + 0x20980;
+    const OTHER2: u32 = DATA + 0x209c0;
+    const HOLDER: u32 = DATA + 0x20a00;
+    const SND_MGR: u32 = DATA + 0x31000;
+    const SND_OBJ: u32 = DATA + 0x31100;
+
+    fn write_bytes(c: &mut Cpu, base: u32, bytes: &[u8]) {
+        for (i, b) in bytes.iter().enumerate() {
+            c.bus.write8(base.wrapping_add(i as u32), *b);
+        }
+    }
+
+    fn set_args4(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) {
+        for (i, v) in [a0, a1, a2, a3].into_iter().enumerate() {
+            c.g[[A0, A1, A2, A3][i]][0] = sx(v);
+        }
+    }
+
+    fn put_sound_globals(c: &mut Cpu) {
+        c.bus.write32(GAME_GP + 0x608, SND_MGR);
+        c.bus.write32(SND_MGR, SND_OBJ);
+    }
+
+    fn reset_scripts(c: &mut Cpu) {
+        c.bus.write32(CTR_NEXT, 0);
+        c.bus.write32(CTR_STRCMP, 0);
+        c.bus.write32(CTR_STRSTR, 0);
+        for i in 0..64u32 {
+            c.bus.write32(SCRIPT_NEXT + 4 * i, 0);
+            c.bus.write32(SCRIPT_STRCMP + 4 * i, 0);
+            c.bus.write32(SCRIPT_STRSTR + 4 * i, 0);
+        }
+    }
+
+    // --- Gated fake callees. -------------------------------------------------------------------
+
+    macro_rules! gated_noop {
+        ($name:ident, $module:ident, $gen:ident) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                }
+                c.pc = c.g[RA][0] as u32;
+            }
+        };
+    }
+
+    gated_noop!(fake_002ad5f0, s08, f_002ad5f0__generated);
+    gated_noop!(fake_002a62f0, s08, f_002a62f0__generated);
+    gated_noop!(fake_002a6848, s08, f_002a6848__generated);
+    gated_noop!(fake_002a7718, s08, f_002a7718__generated);
+    gated_noop!(fake_002a4cf8, s08, f_002a4cf8__generated);
+    gated_noop!(fake_002a4e38, s08, f_002a4e38__generated);
+    gated_noop!(fake_002a64a0, s08, f_002a64a0__generated);
+    gated_noop!(fake_002a6648, s08, f_002a6648__generated);
+    gated_noop!(fake_002a5cd8, s08, f_002a5cd8__generated);
+    gated_noop!(fake_002a78f8, s08, f_002a78f8__generated);
+    gated_noop!(fake_002a7f90, s08, f_002a7f90__generated);
+    gated_noop!(fake_00317e98, s10, f_00317e98__generated);
+
+    fn fake_002a78e0(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002a78e0),
+                ssx3_ee::s08::f_002a78e0__generated,
+            );
+        }
+        let parser = c.g[A0][0] as u32;
+        let cursor = c.bus.read32(parser.wrapping_add(INI_CURSOR));
+        let ch = c.lb(cursor);
+        c.bus
+            .write32(parser.wrapping_add(INI_CURSOR), cursor.wrapping_add(1));
+        c.g[V0][0] = ch;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_002a7ef0(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002a7ef0),
+                ssx3_ee::s08::f_002a7ef0__generated,
+            );
+        }
+        let parser = c.g[A0][0] as u32;
+        let cursor = c.bus.read32(parser.wrapping_add(INI_CURSOR));
+        c.bus
+            .write32(parser.wrapping_add(INI_CURSOR), cursor.wrapping_add(1));
+        let v = c.bus.read32(CFG_EXPECT_RESULT);
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_002a7b08(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002a7b08),
+                ssx3_ee::s08::f_002a7b08__generated,
+            );
+        }
+        if c.bus.read32(CFG_NEXT_MODE) == 0 {
+            let parser = c.g[A0][0] as u32;
+            let cursor = c.bus.read32(parser.wrapping_add(INI_CURSOR));
+            c.bus
+                .write32(parser.wrapping_add(INI_CURSOR), cursor.wrapping_add(1));
+            c.g[V0][0] = 0;
+        } else {
+            let n = c.bus.read32(CTR_NEXT);
+            c.bus.write32(CTR_NEXT, n.wrapping_add(1));
+            let v = c.bus.read32(SCRIPT_NEXT + 4 * (n % 64));
+            c.g[V0][0] = sx(v);
+        }
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_002a7a90(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002a7a90),
+                ssx3_ee::s08::f_002a7a90__generated,
+            );
+        }
+        let v = c.bus.read32(CFG_SKIP_RESULT);
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_0041aa88(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_0041aa88),
+                ssx3_ee::s15::f_0041aa88__generated,
+            );
+        }
+        let n = c.bus.read32(CTR_STRCMP);
+        c.bus.write32(CTR_STRCMP, n.wrapping_add(1));
+        let v = c.bus.read32(SCRIPT_STRCMP + 4 * (n % 64));
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_0041ad80(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_0041ad80),
+                ssx3_ee::s15::f_0041ad80__generated,
+            );
+        }
+        let n = c.bus.read32(CTR_STRSTR);
+        c.bus.write32(CTR_STRSTR, n.wrapping_add(1));
+        let v = c.bus.read32(SCRIPT_STRSTR + 4 * (n % 64));
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_002a7e60(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002a7e60),
+                ssx3_ee::s08::f_002a7e60__generated,
+            );
+        }
+        c.f[0] = c.bus.read32(CFG_FLOAT_BITS);
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_002a7ea8(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002a7ea8),
+                ssx3_ee::s08::f_002a7ea8__generated,
+            );
+        }
+        let v = c.bus.read32(CFG_INT_RESULT);
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn arm(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use std::ptr::addr_of_mut;
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD5F0),
+                fake_002ad5f0,
+                prev_cell(fake_002ad5f0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A62F0),
+                fake_002a62f0,
+                prev_cell(fake_002a62f0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A6848),
+                fake_002a6848,
+                prev_cell(fake_002a6848),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7718),
+                fake_002a7718,
+                prev_cell(fake_002a7718),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A4CF8),
+                fake_002a4cf8,
+                prev_cell(fake_002a4cf8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A4E38),
+                fake_002a4e38,
+                prev_cell(fake_002a4e38),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A64A0),
+                fake_002a64a0,
+                prev_cell(fake_002a64a0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A6648),
+                fake_002a6648,
+                prev_cell(fake_002a6648),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A5CD8),
+                fake_002a5cd8,
+                prev_cell(fake_002a5cd8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A78F8),
+                fake_002a78f8,
+                prev_cell(fake_002a78f8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7F90),
+                fake_002a7f90,
+                prev_cell(fake_002a7f90),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A78E0),
+                fake_002a78e0,
+                prev_cell(fake_002a78e0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7EF0),
+                fake_002a7ef0,
+                prev_cell(fake_002a7ef0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7B08),
+                fake_002a7b08,
+                prev_cell(fake_002a7b08),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7A90),
+                fake_002a7a90,
+                prev_cell(fake_002a7a90),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7E60),
+                fake_002a7e60,
+                prev_cell(fake_002a7e60),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A7EA8),
+                fake_002a7ea8,
+                prev_cell(fake_002a7ea8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_00317e98,
+                prev_cell(fake_00317e98),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041AA88),
+                fake_0041aa88,
+                prev_cell(fake_0041aa88),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041AD80),
+                fake_0041ad80,
+                prev_cell(fake_0041ad80),
+            );
+        });
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    // --- Harnesses. ----------------------------------------------------------------------------
+
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary(old, typed, seeds, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            arm(c);
+            fix(c, &mut r, seed);
+        });
+    }
+
+    fn run_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        seeds: u32,
+        map: fakes::MapFn,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                arm(c);
+                fix(c, &mut r, seed);
+            },
+            map,
+            &[],
+        );
+    }
+
+    /// Boundary map that drops the internal `CrowdAudio_DecodeSourceHandle` call record (folded
+    /// into the pure `decode_source_handle` core); every other call stays compared.
+    fn map_drop_decode(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] == 0x002a_72c0 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
+    macro_rules! value_pair {
+        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                ($newf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
+    value_pair!(
+        old_crowd_audio_instance_start_anticipate,
+        new_crowd_audio_instance_start_anticipate,
+        ssx3_ee::s08::f_002a67f0__generated,
+        a_crowd_audio_instance_start_anticipate
+    );
+    value_pair!(
+        old_ini_parser_get_char,
+        new_ini_parser_get_char,
+        ssx3_ee::s08::f_002a78e0__generated,
+        a_ini_parser_get_char
+    );
+    value_pair!(
+        old_ini_parser_skip_comment,
+        new_ini_parser_skip_comment,
+        ssx3_ee::s08::f_002a79c8__generated,
+        a_ini_parser_skip_comment
+    );
+    value_pair!(
+        old_ini_parser_skip_to_eol,
+        new_ini_parser_skip_to_eol,
+        ssx3_ee::s08::f_002a7a90__generated,
+        a_ini_parser_skip_to_eol
+    );
+    value_pair!(
+        old_ini_parser_find_section,
+        new_ini_parser_find_section,
+        ssx3_ee::s08::f_002a7bf8__generated,
+        a_ini_parser_find_section
+    );
+    value_pair!(
+        old_ini_parser_find_section_prefix,
+        new_ini_parser_find_section_prefix,
+        ssx3_ee::s08::f_002a7c68__generated,
+        a_ini_parser_find_section_prefix
+    );
+    value_pair!(
+        old_ini_parser_get_float,
+        new_ini_parser_get_float,
+        ssx3_ee::s08::f_002a8070__generated,
+        a_ini_parser_get_float
+    );
+    value_pair!(
+        old_ini_parser_get_int,
+        new_ini_parser_get_int,
+        ssx3_ee::s08::f_002a80d8__generated,
+        a_ini_parser_get_int
+    );
+
+    // --- CrowdAudio fixtures and tests. --------------------------------------------------------
+
+    fn fix_instance_remove_source(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let this = THIS;
+        for i in 0..0x80u32 {
+            c.bus.write32(this + 4 * i, r.next_u32());
+        }
+        put_sound_globals(c);
+        let case = seed % 10;
+        let id: u64 = match case {
+            0 => 0x8000_0001_0000_0001,
+            8 => 0x0000_0001_0000_0001,
+            _ => 1,
+        };
+        let idx = id as u32;
+        let slot = this
+            .wrapping_add(CROWD_SOURCES)
+            .wrapping_add(idx.wrapping_mul(CROWD_SOURCE_SIZE));
+        c.bus.write32(this + CROWD_INSTANCE_SOURCES, 2);
+        c.bus.write32(this + CROWD_INSTANCE_QUEUED, r.next_u32());
+        c.bus.write32(this + CROWD_INSTANCE_HANDLE, 0x7fff_fff0);
+        c.bus.write32(this + CROWD_INSTANCE_FIELD_178, r.next_u32());
+        c.bus.write32(this + CROWD_INSTANCE_STATE, 5);
+        c.bus.write32(this + CROWD_INSTANCE_VOLUME, 0x3e00_0000);
+        c.bus.write32(this + CROWD_INSTANCE_FIELD_18C, r.next_u32());
+        c.bus.write32(VOICE, r.next_u32());
+        c.bus.write32(VOICE + 4, 0x7fff_fff0);
+        c.bus.write32(VOICE + 8, 1);
+        c.bus.write32(slot, VOICE);
+        c.bus.write32(slot + 8, VOICE);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = id;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        match case {
+            0 => {}
+            1 => {
+                c.bus.write32(slot, 0);
+            }
+            2 => {
+                c.bus.write32(VOICE + 8, 2);
+                c.bus.write32(this + CROWD_INSTANCE_SOURCES, 2);
+            }
+            3 => {
+                c.bus.write32(VOICE + 8, 1);
+                c.bus.write32(VOICE + 4, 0xffff_ffff);
+                c.bus.write32(this + CROWD_INSTANCE_SOURCES, 2);
+            }
+            4 | 8 => {
+                c.bus.write32(VOICE + 8, 1);
+                c.bus.write32(VOICE + 4, 0x7fff_fff0);
+                c.bus.write32(this + CROWD_INSTANCE_SOURCES, 2);
+            }
+            5 => {
+                c.bus.write32(VOICE + 8, 2);
+                c.bus.write32(this + CROWD_INSTANCE_SOURCES, 1);
+                c.bus.write32(this + CROWD_INSTANCE_VOLUME, 0x3f80_0000);
+                c.bus.write32(this + CROWD_INSTANCE_HANDLE, 0x7fff_fff0);
+                c.bus.write32(this + CROWD_INSTANCE_STATE, 2);
+                c.f[12] = 0;
+            }
+            6 => {
+                c.bus.write32(VOICE + 8, 1);
+                c.bus.write32(VOICE + 4, 0x7fff_fff0);
+                c.bus.write32(this + CROWD_INSTANCE_SOURCES, 1);
+                c.bus.write32(this + CROWD_INSTANCE_HANDLE, 0xffff_ffff);
+                c.bus.write32(this + CROWD_INSTANCE_STATE, 5);
+            }
+            7 => {
+                c.bus.write32(VOICE + 8, 1);
+                c.bus.write32(VOICE + 4, 0xffff_ffff);
+                c.bus.write32(this + CROWD_INSTANCE_SOURCES, 1);
+                c.bus.write32(this + CROWD_INSTANCE_VOLUME, 0x3f80_0000);
+                c.bus.write32(this + CROWD_INSTANCE_HANDLE, 0x7fff_fff0);
+                c.bus.write32(this + CROWD_INSTANCE_STATE, 2);
+                c.f[12] = 0x3f80_0000;
+            }
+            _ => {
+                c.bus.write32(VOICE + 8, 1);
+                c.bus.write32(VOICE + 4, 0x7fff_fff0);
+                c.bus.write32(this + CROWD_INSTANCE_SOURCES, 1);
+                c.bus.write32(this + CROWD_INSTANCE_VOLUME, 0x3f80_0000);
+                c.bus.write32(this + CROWD_INSTANCE_HANDLE, 0x7fff_fff0);
+                c.bus.write32(this + CROWD_INSTANCE_STATE, 5);
+                c.f[12] = 1;
+            }
+        }
+    }
+
+    /// `CrowdAudio_InstanceRemoveSource`: negative 64-bit id (including a noncanonical high
+    /// word with a positive low word), empty/non-empty source slot, reference count > 1 and
+    /// reaching zero, record handle negative/non-negative (call a2=1), remaining sources
+    /// non-zero/zero, volume above/at-or-below the clamp, instance handle negative/non-negative,
+    /// fade zero/denormal/non-zero (call a2=2), state 2 and other, noncanonical positive id.
+    #[test]
+    fn crowd_audio_instance_remove_source_boundary() {
+        run(
+            ssx3_ee::s08::f_002a62f0__generated,
+            a_crowd_audio_instance_remove_source,
+            40,
+            &|c, r, seed| fix_instance_remove_source(c, r, seed),
+        );
+    }
+
+    fn fix_instance_remove_all(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let this = THIS;
+        for i in 0..0x60u32 {
+            c.bus.write32(this + 4 * i, r.next_u32());
+        }
+        for i in 0..15u32 {
+            let slot = this
+                .wrapping_add(CROWD_SOURCES)
+                .wrapping_add(i.wrapping_mul(CROWD_SOURCE_SIZE));
+            let present = (seed + i * 7) % 3 != 0;
+            c.bus.write32(slot, if present { VOICE } else { 0 });
+        }
+        c.f[12] = match seed % 3 {
+            0 => 0,
+            1 => 0x3e00_0000,
+            _ => r.next_u32(),
+        };
+        c.f[13] = r.next_u32();
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+    }
+
+    /// `CrowdAudio_InstanceRemoveAllSources`: all-empty, mixed and non-empty 15-slot record
+    /// tables; zero, small and random fades forwarded as `f12` to each removal.
+    #[test]
+    fn crowd_audio_instance_remove_all_sources_boundary() {
+        run(
+            ssx3_ee::s08::f_002a6430__generated,
+            a_crowd_audio_instance_remove_all_sources,
+            12,
+            &|c, r, seed| fix_instance_remove_all(c, r, seed),
+        );
+    }
+
+    fn fix_instance_start_anticipate(c: &mut Cpu, _r: &mut Rng, seed: u32) {
+        let this = THIS;
+        c.bus.write32(
+            this + CROWD_INSTANCE_STATE,
+            if seed % 2 == 0 { 0 } else { seed + 1 },
+        );
+        c.g[A0][0] = sx(this);
+    }
+
+    /// `CrowdAudio_InstanceStartAnticipate`: zero state (writes 1) and already-set state
+    /// (leaves it unchanged).
+    #[test]
+    fn crowd_audio_instance_start_anticipate_boundary() {
+        run_mapped(
+            old_crowd_audio_instance_start_anticipate,
+            new_crowd_audio_instance_start_anticipate,
+            8,
+            fakes::kernel_map,
+            &|c, r, seed| fix_instance_start_anticipate(c, r, seed),
+        );
+    }
+
+    fn fix_instance_stop_anticipate(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let this = THIS;
+        let state = if seed % 2 == 0 {
+            2
+        } else if seed % 4 == 1 {
+            0
+        } else {
+            1
+        };
+        c.bus.write32(this + CROWD_INSTANCE_STATE, state);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+    }
+
+    /// `CrowdAudio_InstanceStopAnticipate`: state 2 (calls stop sound, then clears state) and
+    /// states 0/1 (clears without a call).
+    #[test]
+    fn crowd_audio_instance_stop_anticipate_boundary() {
+        run(
+            ssx3_ee::s08::f_002a6808__generated,
+            a_crowd_audio_instance_stop_anticipate,
+            16,
+            &|c, r, seed| fix_instance_stop_anticipate(c, r, seed),
+        );
+    }
+
+    fn fix_instance_stop_sound(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let this = THIS;
+        put_sound_globals(c);
+        let volume = match seed % 3 {
+            0 => 0x3f80_0000,
+            1 => CROWD_VOLUME_CLAMP,
+            _ => 0xbe80_0000,
+        };
+        let handle = if seed % 2 == 0 {
+            0x7fff_fff0
+        } else {
+            0xffff_fffe
+        };
+        c.bus.write32(this + CROWD_INSTANCE_VOLUME, volume);
+        c.bus.write32(this + CROWD_INSTANCE_STATE, r.next_u32());
+        c.bus.write32(this + CROWD_INSTANCE_HANDLE, handle);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+    }
+
+    /// `CrowdAudio_InstanceStopSound`: volume above the clamp (stores the clamp), equal, and
+    /// negative (no store); handle non-negative (calls with a2=2, f12=0, invalidates handle)
+    /// and negative (no call or handle write).
+    #[test]
+    fn crowd_audio_instance_stop_sound_boundary() {
+        run(
+            ssx3_ee::s08::f_002a6848__generated,
+            a_crowd_audio_instance_stop_sound,
+            24,
+            &|c, r, seed| fix_instance_stop_sound(c, r, seed),
+        );
+    }
+
+    fn fix_crowd_unload(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let this = THIS;
+        for i in 0..0x100u32 {
+            c.bus.write32(this + 4 * i, r.next_u32());
+        }
+        let base = DATA + 0x22000;
+        match seed % 3 {
+            0 => {
+                c.bus.write32(this + CROWD_INSTANCE_COUNT, 0);
+                c.bus.write32(this + 0x14, r.next_u32());
+            }
+            1 => {
+                c.bus.write32(base - 0x10, 0);
+                c.bus.write32(this + CROWD_INSTANCE_COUNT, base);
+                c.bus.write32(this + 0x14, r.next_u32());
+            }
+            _ => {
+                let count = 1 + (seed % 2);
+                c.bus.write32(base - 0x10, count);
+                c.bus.write32(this + CROWD_INSTANCE_COUNT, base);
+                c.bus.write32(this + 0x14, r.next_u32());
+            }
+        }
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+    }
+
+    /// `CrowdAudio_Unload`: no instance array; a non-empty block with count 0 (no destruction,
+    /// still freed); count 1 and 2 (destroys in reverse order, then frees `base-0x10`). All
+    /// seeds run the three 0x54-byte sample-list groups (9 FreeSampleList calls).
+    #[test]
+    fn crowd_audio_unload_boundary() {
+        run(
+            ssx3_ee::s08::f_002a6f38__generated,
+            a_crowd_audio_unload,
+            12,
+            &|c, r, seed| fix_crowd_unload(c, r, seed),
+        );
+    }
+
+    fn fix_decode_source_handle(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let handle = if seed % 2 == 0 {
+            r.next_u32() | 0x8000_0000
+        } else {
+            r.next_u32()
+        };
+        c.g[A0][0] = sx(r.next_u32());
+        c.g[A1][0] = sx(handle);
+        c.g[A2][0] = sx(OUT1);
+        c.g[A3][0] = sx(OUT2);
+    }
+
+    /// `CrowdAudio_DecodeSourceHandle`: low-byte index and arithmetic-shifted source word for
+    /// handles with and without the sign bit set (leaf, no calls).
+    #[test]
+    fn crowd_audio_decode_source_handle_boundary() {
+        run_mapped(
+            ssx3_ee::s08::f_002a72c0__generated,
+            a_crowd_audio_decode_source_handle,
+            8,
+            fakes::kernel_map,
+            &|c, r, seed| fix_decode_source_handle(c, r, seed),
+        );
+    }
+
+    fn fix_crowd_remove_source(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let this = THIS;
+        let inst = DATA + 0x21000;
+        let id: u64 = match seed % 4 {
+            0 => 0x8000_0000_0000_0001,
+            1 => 0x0000_0001_0000_0002,
+            2 => 0x0000_0000_0000_0123,
+            _ => 0x0000_0001_0000_0102,
+        };
+        let has_inst = seed % 4 != 1;
+        c.bus
+            .write32(this + CROWD_INSTANCE_COUNT, if has_inst { inst } else { 0 });
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = id;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+    }
+
+    /// `CrowdAudio_RemoveSource`: negative 64-bit id, zero instance array, normal id and a
+    /// noncanonical positive high-word id; decoded index/source reach the downstream call with
+    /// the fade, while the folded internal decode call record is mapped out.
+    #[test]
+    fn crowd_audio_remove_source_boundary() {
+        run_mapped(
+            ssx3_ee::s08::f_002a72d8__generated,
+            a_crowd_audio_remove_source,
+            16,
+            map_drop_decode,
+            &|c, r, seed| fix_crowd_remove_source(c, r, seed),
+        );
+    }
+
+    fn fix_crowd_set_source_param(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let this = THIS;
+        let inst = DATA + 0x21000;
+        let id: u64 = match seed % 4 {
+            0 => 0x8000_0000_0000_0001,
+            1 => 0x0000_0001_0000_0002,
+            2 => 0x0000_0000_0000_0123,
+            _ => 0x0000_0001_0000_0102,
+        };
+        let has_inst = seed % 4 != 1;
+        c.bus
+            .write32(this + CROWD_INSTANCE_COUNT, if has_inst { inst } else { 0 });
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        let param = r.next_u32();
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = id;
+        c.g[A2][0] = sx(param);
+        c.g[A3][0] = 0;
+    }
+
+    /// `CrowdAudio_SetSourceParam`: negative 64-bit id, zero instance array, normal id and
+    /// noncanonical positive high-word id; decoded instance/source and the parameter reach the
+    /// downstream call while the folded decode record is mapped out.
+    #[test]
+    fn crowd_audio_set_source_param_boundary() {
+        run_mapped(
+            ssx3_ee::s08::f_002a7340__generated,
+            a_crowd_audio_set_source_param,
+            16,
+            map_drop_decode,
+            &|c, r, seed| fix_crowd_set_source_param(c, r, seed),
+        );
+    }
+
+    fn fix_crowd_play(c: &mut Cpu, r: &mut Rng, seed: u32, a2_is_voice: bool) {
+        let this = THIS;
+        let voices = DATA + 0x21000;
+        let voices = if seed % 2 == 0 { 0 } else { voices };
+        c.bus.write32(this + CROWD_VOICES, voices);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        let arg = r.next_u32() | 1;
+        let voice = 1 + (seed % 3);
+        c.g[A0][0] = sx(this);
+        if a2_is_voice {
+            c.g[A1][0] = sx(arg);
+            c.g[A2][0] = sx(voice);
+            c.g[A3][0] = 0;
+        } else {
+            c.g[A1][0] = sx(voice);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        }
+    }
+
+    /// `CrowdAudio_PlayTrick`: no voice pool (no call) and voice `1..3` forwarded with the
+    /// argument; the computed voice pointer is `*(self + 0x18) + voice * 0x190`.
+    #[test]
+    fn crowd_audio_play_trick_boundary() {
+        run(
+            ssx3_ee::s08::f_002a73a8__generated,
+            a_crowd_audio_play_trick,
+            16,
+            &|c, r, seed| fix_crowd_play(c, r, seed, true),
+        );
+    }
+
+    /// `CrowdAudio_PlayFall`: same branches through the fall instance player.
+    #[test]
+    fn crowd_audio_play_fall_boundary() {
+        run(
+            ssx3_ee::s08::f_002a73d8__generated,
+            a_crowd_audio_play_fall,
+            16,
+            &|c, r, seed| fix_crowd_play(c, r, seed, true),
+        );
+    }
+
+    /// `CrowdAudio_StopAnticipate`: no voice pool (no call) and voice index in `a1` forwarded.
+    #[test]
+    fn crowd_audio_stop_anticipate_boundary() {
+        run(
+            ssx3_ee::s08::f_002a7438__generated,
+            a_crowd_audio_stop_anticipate,
+            16,
+            &|c, r, seed| fix_crowd_play(c, r, seed, false),
+        );
+    }
+
+    fn fix_push_play_params(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let s0 = DATA + 0x20000;
+        let s1 = s0 + PP_SUB;
+        c.bus.write32(HOLDER, s0);
+        for i in 0..6u32 {
+            c.bus.write32(s0 + PP_SOURCE + 4 * i, r.next_u32());
+        }
+        let new_count = 1 + (seed % 3);
+        c.bus.write32(s0 + PP_COUNT, new_count - 1);
+        let arrays: [(u32, u32); 14] = [
+            (0x20, DATA + 0x28000),
+            (PP_ARRAY_34, DATA + 0x28100),
+            (PP_ARRAY_38, DATA + 0x28200),
+            (PP_ARRAY_3C, DATA + 0x28300),
+            (PP_ARRAY_60, DATA + 0x28400),
+            (PP_ARRAY_64, DATA + 0x28480),
+            (PP_ARRAY_68, DATA + 0x28500),
+            (PP_ARRAY_6C, DATA + 0x28580),
+            (PP_ARRAY_70, DATA + 0x28600),
+            (PP_ARRAY_74, DATA + 0x28680),
+            (PP_ARRAY_78, DATA + 0x28700),
+            (PP_ARRAY_7C, DATA + 0x28780),
+            (PP_ARRAY_80, DATA + 0x28800),
+            (PP_ARRAY_84, DATA + 0x28880),
+        ];
+        for (off, ptr) in arrays {
+            c.bus.write32(s1 + off, ptr);
+        }
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        c.g[A0][0] = sx(HOLDER);
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+    }
+
+    /// `CrowdAudio_PushPlayParams`: counts 0/1/2 (new count 1/2/3), 24-byte parameter copy
+    /// through the unaligned load/store pairs, the per-source clears and constants
+    /// (`100/90/50/127/1`), and the `memset(addr, 0, 8)` of the embedded option slot.
+    /// (Straight-line body: no branches.)
+    #[test]
+    fn crowd_audio_push_play_params_boundary() {
+        run(
+            ssx3_ee::s08::f_002a7468__generated,
+            a_crowd_audio_push_play_params,
+            8,
+            &|c, r, seed| fix_push_play_params(c, r, seed),
+        );
+    }
+
+    // --- IniParser fixtures and tests. ---------------------------------------------------------
+
+    fn fix_ini_get_char(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let byte = match seed % 4 {
+            0 => 0u8,
+            1 => 0x7f,
+            2 => 0x80,
+            _ => r.next_u32() as u8,
+        };
+        c.bus.write8(CSTR, byte);
+        c.bus.write8(CSTR + 1, 0);
+        c.bus.write32(PARSER + INI_CURSOR, CSTR);
+        c.g[A0][0] = sx(PARSER);
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+    }
+
+    /// `IniParser_GetChar`: NUL, positive, sign-bit-set and random bytes; checks the returned
+    /// sign-extended character and the advanced cursor word.
+    #[test]
+    fn ini_parser_get_char_boundary() {
+        run_mapped(
+            old_ini_parser_get_char,
+            new_ini_parser_get_char,
+            8,
+            fakes::kernel_map,
+            &|c, r, seed| fix_ini_get_char(c, r, seed),
+        );
+    }
+
+    fn fix_ini_skip_comment(c: &mut Cpu, _r: &mut Rng, seed: u32) {
+        let (ch, skipped) = match seed % 10 {
+            0 | 5 => (0u8, 0u32),
+            1 => (b'#', 1),
+            6 => (b'#', 0),
+            2 => (b';', 1),
+            7 => (b';', 0),
+            3 | 8 => (b'a', 0),
+            _ => (0xff, 0),
+        };
+        c.bus.write8(CSTR, ch);
+        c.bus.write8(CSTR + 1, 0);
+        c.bus.write32(PARSER + INI_CURSOR, CSTR);
+        c.bus.write32(CFG_SKIP_RESULT, skipped);
+        set_args4(c, PARSER, 0, 0, 0);
+        c.f[12] = 0x1111;
+        c.f[13] = 0x2222;
+    }
+
+    /// `IniParser_SkipComment`: NUL (returns 1, no call), `#` and `;` with skip-to-eol
+    /// returning 1 and 0, other ASCII (returns 0, no call), and high-bit byte.
+    #[test]
+    fn ini_parser_skip_comment_boundary() {
+        run(
+            old_ini_parser_skip_comment,
+            new_ini_parser_skip_comment,
+            20,
+            &|c, r, seed| fix_ini_skip_comment(c, r, seed),
+        );
+    }
+
+    fn fix_ini_skip_section_headers(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let text: &[u8] = if seed % 2 == 0 { b"x\0" } else { b"[[[x\0" };
+        write_bytes(c, CSTR, text);
+        c.bus.write32(PARSER + INI_CURSOR, CSTR);
+        c.bus.write32(CFG_NEXT_MODE, 0);
+        set_args4(c, PARSER, 0, 0, 0);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+    }
+
+    /// `IniParser_SkipSectionHeaders`: non-header text (one skip-whitespace then section-end
+    /// call) and consecutive `[...]` headers (loop runs three times, then ends).
+    #[test]
+    fn ini_parser_skip_section_headers_boundary() {
+        run(
+            ssx3_ee::s08::f_002a7a20__generated,
+            a_ini_parser_skip_section_headers,
+            16,
+            &|c, r, seed| fix_ini_skip_section_headers(c, r, seed),
+        );
+    }
+
+    fn fix_ini_skip_to_eol(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let text: &[u8] = match seed % 6 {
+            0 => b"\0",
+            1 => b"\r\0",
+            2 => b"\n\0",
+            3 => b"abc\0",
+            4 => b"a\r\0",
+            _ => b"x\n\0",
+        };
+        write_bytes(c, CSTR, text);
+        c.bus.write32(PARSER + INI_CURSOR, CSTR);
+        set_args4(c, PARSER, 0, 0, 0);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+    }
+
+    /// `IniParser_SkipToEol`: empty (returns 1), leading CR/LF (0), characters ending in NUL
+    /// (1) and ending in CR/LF (0), through the advancing GetChar fake.
+    #[test]
+    fn ini_parser_skip_to_eol_boundary() {
+        run(
+            old_ini_parser_skip_to_eol,
+            new_ini_parser_skip_to_eol,
+            24,
+            &|c, r, seed| fix_ini_skip_to_eol(c, r, seed),
+        );
+    }
+
+    fn fix_ini_find_section(c: &mut Cpu, _r: &mut Rng, seed: u32) {
+        reset_scripts(c);
+        c.bus.write32(CFG_NEXT_MODE, 1);
+        let parser = PARSER;
+        c.bus.write32(parser + INI_CURSOR, CSTR);
+        set_args4(c, parser, NAME, 0, 0);
+        c.pc = 0x002a_7bf8;
+        let case = seed % 4;
+        if case == 0 {
+            c.bus.write8(CSTR, 0);
+            return;
+        }
+        c.bus.write8(CSTR, b'A');
+        match case {
+            1 => {
+                c.bus.write32(SCRIPT_NEXT, 0);
+            }
+            2 => {
+                c.bus.write32(SCRIPT_NEXT, SECTION1);
+                c.bus.write32(SCRIPT_NEXT + 4, SECTION2);
+                c.bus.write32(SCRIPT_STRCMP, 1);
+                c.bus.write32(SCRIPT_STRCMP + 4, 0);
+            }
+            _ => {
+                c.bus.write32(SCRIPT_NEXT, SECTION1);
+                c.bus.write32(SCRIPT_NEXT + 4, SECTION2);
+                c.bus.write32(SCRIPT_NEXT + 8, 0);
+                c.bus.write32(SCRIPT_STRCMP, 1);
+                c.bus.write32(SCRIPT_STRCMP + 4, 2);
+            }
+        }
+    }
+
+    /// `IniParser_FindSection`: cursor NUL (0, no calls), NextSection null (0), one mismatch
+    /// then a match (1), and two mismatches then end of sections (0).
+    #[test]
+    fn ini_parser_find_section_boundary() {
+        run(
+            old_ini_parser_find_section,
+            new_ini_parser_find_section,
+            24,
+            &|c, r, seed| fix_ini_find_section(c, r, seed),
+        );
+    }
+
+    fn fix_ini_find_section_prefix(c: &mut Cpu, _r: &mut Rng, seed: u32) {
+        reset_scripts(c);
+        c.bus.write32(CFG_NEXT_MODE, 1);
+        let parser = PARSER;
+        c.bus.write32(parser + INI_CURSOR, CSTR);
+        set_args4(c, parser, PREFIX, 0, 0);
+        c.pc = 0x002a_7c68;
+        let case = seed % 6;
+        if case == 0 {
+            c.bus.write8(CSTR, 0);
+            return;
+        }
+        c.bus.write8(CSTR, b'A');
+        match case {
+            1 => {
+                c.bus.write32(SCRIPT_NEXT, 0);
+            }
+            2 => {
+                c.bus.write32(SCRIPT_NEXT, SECTION1);
+                c.bus.write32(SCRIPT_STRSTR, PREFIX);
+            }
+            3 => {
+                c.bus.write32(SCRIPT_NEXT, SECTION1);
+                c.bus.write32(SCRIPT_STRSTR, OTHER);
+                c.bus.write32(SCRIPT_STRSTR + 4, SECTION1);
+            }
+            4 => {
+                c.bus.write32(SCRIPT_NEXT, SECTION1);
+                c.bus.write32(SCRIPT_NEXT + 4, 0);
+                c.bus.write32(SCRIPT_STRSTR, OTHER);
+                c.bus.write32(SCRIPT_STRSTR + 4, OTHER2);
+            }
+            _ => {
+                c.bus.write32(SCRIPT_NEXT, SECTION1);
+                c.bus.write32(SCRIPT_NEXT + 4, SECTION2);
+                c.bus.write32(SCRIPT_STRSTR, OTHER);
+                c.bus.write32(SCRIPT_STRSTR + 4, OTHER2);
+                c.bus.write32(SCRIPT_STRSTR + 8, PREFIX);
+            }
+        }
+    }
+
+    /// `IniParser_FindSectionPrefix`: cursor NUL, NextSection null, first `strstr(prefix,
+    /// section)` matching, second `strstr(section, prefix)` matching, both missing and next
+    /// section null, and both missing then a later section matching.
+    #[test]
+    fn ini_parser_find_section_prefix_boundary() {
+        run(
+            old_ini_parser_find_section_prefix,
+            new_ini_parser_find_section_prefix,
+            24,
+            &|c, r, seed| fix_ini_find_section_prefix(c, r, seed),
+        );
+    }
+
+    fn fix_ini_read_quoted(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let parser = PARSER;
+        let cursor = CSTR;
+        c.bus.write32(parser + INI_CURSOR, cursor);
+        c.bus.write32(CFG_EXPECT_RESULT, 0);
+        c.bus.write8(cursor, b'"');
+        if seed % 2 == 0 {
+            c.bus.write8(cursor + 1, b'"');
+            c.bus.write8(cursor + 2, 0);
+        } else {
+            let len = 1 + (seed % 4);
+            for i in 0..len {
+                let mut ch = if (seed + i) % 5 == 0 {
+                    0xffu8
+                } else {
+                    b'a' + ((r.next_u32() % 26) as u8)
+                };
+                if ch == b'"' {
+                    ch = b'a';
+                }
+                c.bus.write8(cursor + 1 + i, ch);
+            }
+            c.bus.write8(cursor + 1 + len, b'"');
+            c.bus.write8(cursor + 2 + len, 0);
+        }
+        set_args4(c, parser, 0, 0, 0);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+    }
+
+    /// `IniParser_ReadQuotedString`: empty `""` (no GetChar calls) and 1..4-character quoted
+    /// strings, including high-bit bytes; the buffer gets the copied bytes and a NUL terminator.
+    #[test]
+    fn ini_parser_read_quoted_string_boundary() {
+        run(
+            ssx3_ee::s08::f_002a7cf0__generated,
+            a_ini_parser_read_quoted_string,
+            16,
+            &|c, r, seed| fix_ini_read_quoted(c, r, seed),
+        );
+    }
+
+    fn fix_ini_get_float(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        reset_scripts(c);
+        let parser = PARSER;
+        let out = OUT;
+        c.bus.write32(parser + INI_CURSOR, CSTR);
+        c.bus.write32(CFG_EXPECT_RESULT, 0);
+        c.bus.write32(out, 0xdead_beef);
+        let case = seed % 3;
+        c.bus.write32(SCRIPT_STRCMP, if case == 0 { 1 } else { 0 });
+        if case == 1 {
+            c.bus.write32(CFG_EXPECT_RESULT, 1);
+        }
+        c.bus.write32(CFG_FLOAT_BITS, r.edge_f32());
+        set_args4(c, parser, NAME, out, 0);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+    }
+
+    /// `IniParser_GetFloat`: name mismatch (returns 0, no expect), failed `=` expect (returns
+    /// 0, no read), and success (ReadFloat's `f0` stored raw to the output word, returns 1).
+    #[test]
+    fn ini_parser_get_float_boundary() {
+        run(
+            old_ini_parser_get_float,
+            new_ini_parser_get_float,
+            24,
+            &|c, r, seed| fix_ini_get_float(c, r, seed),
+        );
+    }
+
+    fn fix_ini_get_int(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        reset_scripts(c);
+        let parser = PARSER;
+        let out = OUT;
+        c.bus.write32(parser + INI_CURSOR, CSTR);
+        c.bus.write32(CFG_EXPECT_RESULT, 0);
+        c.bus.write32(out, 0xdead_beef);
+        let case = seed % 3;
+        c.bus.write32(SCRIPT_STRCMP, if case == 0 { 1 } else { 0 });
+        if case == 1 {
+            c.bus.write32(CFG_EXPECT_RESULT, 1);
+        }
+        c.bus.write32(CFG_INT_RESULT, r.next_u32());
+        set_args4(c, parser, NAME, out, 0);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+    }
+
+    /// `IniParser_GetInt`: name mismatch, failed `=` expect, and success (ReadInt's word stored
+    /// to the output word, returns 1).
+    #[test]
+    fn ini_parser_get_int_boundary() {
+        run(
+            old_ini_parser_get_int,
+            new_ini_parser_get_int,
+            24,
+            &|c, r, seed| fix_ini_get_int(c, r, seed),
+        );
+    }
+}

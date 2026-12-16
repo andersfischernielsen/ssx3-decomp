@@ -5353,8 +5353,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Wave 36, batch 2.
 
-    pub(crate) const RIDER: u32 = DATA + 0x14000;
-
     pub(crate) fn wf(c: &mut Cpu, a: u32, f: f32) {
         c.bus.write32(a, f.to_bits());
     }
@@ -5493,53 +5491,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------ AI_Update
 
     // ------------------------------------------- RiderWipeoutSub_UpdatePhase2
-
-    /// Scripted fake results for fixtures that need exact callee results
-    /// (zero or negative, which the plain fakes cannot return): per callee
-    /// slot up to 8 results (+0x20 * slot), a call counter (+0x400) and a
-    /// "scripted" flag (+0x480). Unscripted slots behave like `fake`.
-    pub(crate) const OC374_SCRIPT: u32 = DATA + 0x28_0000;
-
-    /// A logged fake call to `target` returning the next scripted result
-    /// of `slot` (sign-extended), if the slot is scripted.
-    pub(crate) fn oc374_scripted(c: &mut Cpu, target: u32, slot: u32) {
-        let ra = c.g[RA][0] as u32;
-        let scripted = c.bus.read32(OC374_SCRIPT + 0x480 + 4 * slot) != 0;
-        let mut i = 0;
-        if scripted {
-            let counter = OC374_SCRIPT + 0x400 + 4 * slot;
-            i = c.bus.read32(counter);
-            c.bus.write32(counter, i + 1);
-        }
-        crate::difftest::fakes::fake(c, target, ra);
-        if scripted && c.pc == ra {
-            c.g[V0][0] = sx(c.bus.read32(OC374_SCRIPT + 0x20 * slot + 4 * (i & 7)));
-        }
-    }
-
-    /// Script the results of `slot`.
-    pub(crate) fn oc374_script(c: &mut Cpu, slot: u32, results: &[u32]) {
-        for (i, &v) in results.iter().enumerate() {
-            c.bus.write32(OC374_SCRIPT + 0x20 * slot + 4 * i as u32, v);
-        }
-        c.bus.write32(OC374_SCRIPT + 0x400 + 4 * slot, 0);
-        c.bus.write32(OC374_SCRIPT + 0x480 + 4 * slot, 1);
-    }
-
-    /// A gated scripted fake for an override slot (gate: `OC338_CTRL`).
-    macro_rules! oc374_scripted_fake {
-        ($name:ident, $prev:ident, $addr:expr, $slot:expr, $gen:path) => {
-            static $prev: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-            fn $name(c: &mut Cpu) {
-                use crate::game::object::movenode::tests::{OC338_CTRL, OC338_MAGIC};
-                if c.bus.read32(OC338_CTRL) != OC338_MAGIC {
-                    return crate::difftest::fakes::fall_back(c, &$prev, $gen);
-                }
-                oc374_scripted(c, $addr, $slot);
-            }
-        };
-    }
-    pub(crate) use oc374_scripted_fake;
 
     pub(crate) use crate::game::ai::rider::tests::oc396_fake;
     pub(crate) use crate::game::ai::rider::tests::oc396_fake_call;

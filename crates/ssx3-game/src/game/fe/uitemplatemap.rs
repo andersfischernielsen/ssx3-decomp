@@ -433,60 +433,6 @@ pub(crate) mod tests {
         ),
     );
 
-    /// Arms oc797's gated callee fakes in a machine.
-    pub(crate) const OC797_CTRL: u32 = DATA + 0x30_0000;
-
-    pub(crate) const OC797_MAGIC: u32 = 0x0797_f4ce;
-
-    /// Word the speech fake's forced result is read from (0: the fake's own).
-    pub(crate) const OC797_MAIL: u32 = DATA + 0x30_0010;
-
-    /// The fake callee: logs the call, then returns the forced `v0` of the
-    /// mailbox (stored +1) unless it unwound.
-    pub(crate) fn oc797_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let mail = c.bus.read32(OC797_MAIL);
-        fakes::fake_call(c, addr);
-        if c.pc == ra && mail != 0 {
-            c.g[V0][0] = (mail - 1) as u64;
-        }
-    }
-
-    macro_rules! oc797_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC797_CTRL) != OC797_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc797_fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc797_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc797_fakes!(
-        (
-            oc797_fk_39e390,
-            OC797_PREV_39E390,
-            ee::s13::OVERRIDE_0039E390,
-            ee::s13::f_0039e390__generated,
-            0x0039_e390
-        ),
-        (
-            oc797_fk_3d7ec8,
-            OC797_PREV_3D7EC8,
-            ee::s14::OVERRIDE_003D7EC8,
-            ee::s14::f_003d7ec8__generated,
-            0x003d_7ec8
-        ),
-    );
-
     // The file-load chain (EAFile_AllocRequest spins on test data): stop it
     // at the slotted entry points.
 

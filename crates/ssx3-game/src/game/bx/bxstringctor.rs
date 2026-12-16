@@ -456,11 +456,6 @@ pub(crate) mod callee {
         f: ee::s07::Path_HasEventInRange,
     };
 
-    pub const SND_BANK_MAN_INIT_LOAD_REQUEST: Callee = Callee {
-        addr: 0x0028_b930,
-        f: ee::s07::SndBankMan_InitLoadRequest,
-    };
-
     pub const MULTIPARTICLE_MAN_CLEAR: Callee = Callee {
         addr: 0x0035_7b38,
         f: ee::s11::f_00357b38,
@@ -479,31 +474,6 @@ pub(crate) mod callee {
     pub const SECTION_MAN_POP_FREE_NODE: Callee = Callee {
         addr: 0x0022_e278,
         f: ee::s05::f_0022e278,
-    };
-
-    pub const SSX_AUDIO_IS_DJ_SPEECH_ON: Callee = Callee {
-        addr: 0x0029_f0d8,
-        f: ee::s08::f_0029f0d8,
-    };
-
-    pub const SPEECH_SYSTEM_SET_EVENT_CONTEXT: Callee = Callee {
-        addr: 0x002b_1458,
-        f: ee::s08::f_002b1458,
-    };
-
-    pub const SSX_AUDIO_GET_LANGUAGE_MASK: Callee = Callee {
-        addr: 0x0029_f198,
-        f: ee::s08::f_0029f198,
-    };
-
-    pub const SSX_AUDIO_GET_SPEECH_CONTEXT_MASK: Callee = Callee {
-        addr: 0x002a_1bd8,
-        f: ee::s08::f_002a1bd8,
-    };
-
-    pub const INI_PARSER_SKIP_WHITESPACE: Callee = Callee {
-        addr: 0x002a_78f8,
-        f: ee::s08::f_002a78f8,
     };
 
     pub const CHUNK_RESOLVE_RELOCATE_DMA: Callee = Callee {
@@ -614,28 +584,6 @@ pub(crate) mod cursor {
 }
 
 pub(crate) mod addr {
-
-    /// `cBE_getBE` (cross-shard direct call the generator emitted as
-    /// `call_indirect`).
-    pub const CBE_GET_BE: u32 = 0x0014_dc80;
-
-    /// `cBE_getInterface` (0x14DD58).
-    pub const CBE_GET_INTERFACE: u32 = 0x0014_dd58;
-
-    /// `cBEInterface::getNetwork`-ish lookup at 0x144BC0.
-    pub const BE_INTERFACE_LOOKUP: u32 = 0x0014_4bc0;
-
-    /// `BankMonitor_TimerKill` caller at 0x2ADDE0.
-    pub const BANK_MONITOR_TIMER_RESET: u32 = 0x002a_dde0;
-
-    /// `free` on a `SpeechBank` voice block.
-    pub const SPEECH_BANK_FREE_CALLBACK: u32 = 0x003d_6ca0;
-
-    /// `func_002523A8` (UI engine teardown).
-    pub const UI_ENGINE_TEARDOWN: u32 = 0x0025_23a8;
-
-    /// `fmodf`.
-    pub const FMODF: u32 = 0x0040_d8d0;
 
     /// `cMemMan_alloc(size, vtable, flags, align)`.
     pub const MEM_MAN_ALLOC: u32 = 0x0031_7d70;

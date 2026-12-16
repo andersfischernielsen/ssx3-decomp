@@ -2026,7 +2026,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
     use crate::difftest::fakes;
-    use crate::difftest::fakes::machine;
+
     use crate::difftest::fakes::FAKE;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
@@ -2041,8 +2041,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
-
-    use crate::difftest::Rng;
 
     pub(crate) use crate::game::fe::ovstatemap::tests::oc988_gate;
 
@@ -2391,101 +2389,5 @@ pub(crate) mod tests {
             seen.insert(c.cycles - before);
         }
         assert!(seen.len() >= 12, "only {} paths: {seen:?}", seen.len());
-    }
-
-    /// Gate word of this module's fakes (own address and magic in the machine's
-    /// RAM: other tests' machines run the real bodies).
-    pub(crate) const OC1024_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC1024_MAGIC: u32 = 0x1024_f00d;
-
-    /// Fixture objects (clear of the fakes' result pointers, `DATA..+0x40000`).
-    pub(crate) const OC1024_THIS: u32 = DATA + 0x5_0000;
-
-    /// Every faked callee: a gated fake in its override slot that logs the
-    /// call (all registers) and returns the next forced result or a pointer.
-    macro_rules! oc1024_fakes {
-        ($($name:ident, $addr:expr, $slot:path, $gen:path;)*) => {
-            $(
-                fn $name(c: &mut Cpu) {
-                    if c.bus.read32(OC1024_CTRL) != OC1024_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), $gen);
-                    }
-                    fakes::fake_call(c, $addr);
-                    oc1024_after(c, $addr);
-                }
-            )*
-            /// Puts every fake in its override slot (once per process).
-            fn oc1024_hook() {
-                $( fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name)); )*
-            }
-        };
-    }
-
-    /// `SndLoadQueue_FinishCurrent` fake: each call lets the busy word (+4 of
-    /// `s0`) count down by one.
-    pub(crate) fn oc1024_after(c: &mut Cpu, target: u32) {
-        if target == 0x0028_9df0 {
-            let this = c.g[S0][0] as u32;
-            let busy = c.bus.read32(this + 4);
-            if busy != 0 {
-                c.bus.write32(this + 4, busy - 1);
-            }
-        }
-    }
-
-    oc1024_fakes! {
-        oc1024_fake_001d58b8, 0x001d_58b8, ee::s04::OVERRIDE_001D58B8, ee::s04::f_001d58b8__generated;
-        oc1024_fake_00227f80, 0x0022_7f80, ee::s05::OVERRIDE_00227F80, ee::s05::f_00227f80__generated;
-        oc1024_fake_0023cae8, 0x0023_cae8, ee::s06::OVERRIDE_0023CAE8, ee::s06::f_0023cae8__generated;
-        oc1024_fake_001d8de0, 0x001d_8de0, ee::s04::OVERRIDE_001D8DE0, ee::s04::f_001d8de0__generated;
-        oc1024_fake_00230488, 0x0023_0488, ee::s06::OVERRIDE_00230488, ee::s06::f_00230488__generated;
-        oc1024_fake_00317d70, 0x0031_7d70, ee::s10::OVERRIDE_00317D70, ee::s10::f_00317d70__generated;
-        oc1024_fake_00194738, 0x0019_4738, ee::s02::OVERRIDE_00194738, ee::s02::f_00194738__generated;
-        oc1024_fake_001f3700, 0x001f_3700, ee::s04::OVERRIDE_001F3700, ee::s04::f_001f3700__generated;
-        oc1024_fake_0039f400, 0x0039_f400, ee::s13::OVERRIDE_0039F400, ee::s13::f_0039f400__generated;
-        oc1024_fake_0014dc80, 0x0014_dc80, ee::s01::OVERRIDE_0014DC80, ee::s01::f_0014dc80__generated;
-        oc1024_fake_0014dd58, 0x0014_dd58, ee::s01::OVERRIDE_0014DD58, ee::s01::f_0014dd58__generated;
-        oc1024_fake_00144df0, 0x0014_4df0, ee::s01::OVERRIDE_00144DF0, ee::s01::f_00144df0__generated;
-        oc1024_fake_001451e8, 0x0014_51e8, ee::s01::OVERRIDE_001451E8, ee::s01::f_001451e8__generated;
-        oc1024_fake_00146d98, 0x0014_6d98, ee::s01::OVERRIDE_00146D98, ee::s01::f_00146d98__generated;
-        oc1024_fake_00232720, 0x0023_2720, ee::s06::OVERRIDE_00232720, ee::s06::f_00232720__generated;
-        oc1024_fake_00316ef8, 0x0031_6ef8, ee::s10::OVERRIDE_00316EF8, ee::s10::f_00316ef8__generated;
-        oc1024_fake_003e4fb0, 0x003e_4fb0, ee::s14::OVERRIDE_003E4FB0, ee::s14::f_003e4fb0__generated;
-        oc1024_fake_00289df0, 0x0028_9df0, ee::s07::OVERRIDE_00289DF0, ee::s07::f_00289df0__generated;
-        oc1024_fake_00317e98, 0x0031_7e98, ee::s10::OVERRIDE_00317E98, ee::s10::f_00317e98__generated;
-        oc1024_fake_0028b278, 0x0028_b278, ee::s07::OVERRIDE_0028B278, ee::s07::f_0028b278__generated;
-        oc1024_fake_002ace40, 0x002a_ce40, ee::s08::OVERRIDE_002ACE40, ee::s08::f_002ace40__generated;
-        oc1024_fake_0028a148, 0x0028_a148, ee::s07::OVERRIDE_0028A148, ee::s07::f_0028a148__generated;
-        oc1024_fake_002adee8, 0x002a_dee8, ee::s08::OVERRIDE_002ADEE8, ee::s08::f_002adee8__generated;
-        oc1024_fake_00317e50, 0x0031_7e50, ee::s10::OVERRIDE_00317E50, ee::s10::f_00317e50__generated;
-    }
-
-    /// Hooked fakes, scrambled registers, the gate on.
-    pub(crate) fn oc1024_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        oc1024_hook();
-        let r = machine(c, seed, salt, calls);
-        c.bus.write32(OC1024_CTRL, OC1024_MAGIC);
-        r
-    }
-
-    /// Distinct call sequences (addresses) the generated body makes over the seeds.
-    pub(crate) fn oc1024_paths(
-        generated: GuestFn,
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) -> usize {
-        let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..seeds {
-            let mut c = crate::difftest::fresh();
-            setup(&mut c, seed);
-            crate::difftest::run_generated(&mut c, generated);
-            let n = c.bus.read32(fakes::LOG_COUNT);
-            let seq: Vec<u32> = (0..n)
-                .map(|i| c.bus.read32(fakes::LOG_START + i * 0x220))
-                .collect();
-            seen.insert((seq, c.cycles));
-        }
-        seen.len()
     }
 }

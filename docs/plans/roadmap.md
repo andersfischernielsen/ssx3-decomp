@@ -248,6 +248,15 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    residue); its 94 decided pair rows are in `docs/porting/fe-final-args.tsv`.
    Credits activation/render, UberTrick button-icon setup and FE module rendering remain
    old until their private vector/vertex initialization is established by bounded fixtures.
+   The sound area in `ssx3-game-sound` installs 782 of its 846 assigned entries across 82 modules
+   (AsyncSys, BankManager, BankMonitor, StreamSys, SSXAudio, PS2SoundMan, SoundSys and
+   WorldTriggerManager), deleting 782 old bodies and the dead helpers/constants/fixtures they
+   left. The 64 held entries in `docs/porting/sound-held.tsv` are the entire remaining sound
+   inventory (legacy parser/status/sprintf stack scratch and private voice backups). All 547
+   non-`no` omitted-register pairs are NO-READ and recorded in `docs/porting/sound-final-args.tsv`.
+   Its 827 strict tests, 97 root tests, nine events, eight scenarios, replay gate and 120 Hz menu
+   replay pass; the gate re-baselined by 1,122 bytes from the first sound batch
+   (`ds1-n20b-before.bin`).
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game
