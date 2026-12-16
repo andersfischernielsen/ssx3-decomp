@@ -855,26 +855,6 @@ pub(crate) mod callee {
         f: ee::s09::cCutSceneTransitionMan_SaveViewport,
     };
 
-    pub const EA_MEM_ALLOC_NAMED_2: Callee = Callee {
-        addr: 0x0031_7d70,
-        f: ee::s10::EA_MemAllocNamed,
-    };
-
-    pub const AVA_SPLINE_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_7750,
-        f: ee::s11::AvaSplineModifier_ctor,
-    };
-
-    pub const POSITION_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_6eb8,
-        f: ee::s11::PositionModifier_ctor,
-    };
-
-    pub const MOD_OBJ_SET_TRANSFORM_MODIFIER: Callee = Callee {
-        addr: 0x0035_54b0,
-        f: ee::s11::ModObj_SetTransformModifier,
-    };
-
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::__builtin_delete,

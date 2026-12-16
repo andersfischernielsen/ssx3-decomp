@@ -63,16 +63,6 @@ pub(crate) mod callee {
         addr: 0x002c_48c0,
         f: ee::s08::f_002c48c0,
     };
-
-    pub const POSITION_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_6eb8,
-        f: ee::s11::f_00356eb8,
-    };
-
-    pub const MOD_OBJ_SET_TRANSFORM_MODIFIER: Callee = Callee {
-        addr: 0x0035_54b0,
-        f: ee::s11::f_003554b0,
-    };
 }
 
 /// Contact record (0x80 bytes) fields written here.

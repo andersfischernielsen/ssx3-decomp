@@ -100,101 +100,11 @@ pub(crate) fn oc684_addr(base: u64, off: u32) -> u32 {
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
-
     use ssx3_ee as ee;
 
     // ------------------------------------------------------------ AnimSequence
 
-    pub(crate) use crate::game::ai::ai::tests::oc258_w32;
-
-    /// The BE-library dummy at gp-0x1f04 and a dummy world at gp-0x848.
-    pub(crate) fn oc258_env(c: &mut Cpu) {
-        oc258_w32(c, GAME_GP.wrapping_sub(0x1f04), DATA + 0x30_0000);
-        let wld = DATA + 0x1000;
-        oc258_w32(c, GAME_GP.wrapping_sub(0x848), wld);
-        oc258_w32(c, wld + 0x84, DATA + 0x1200);
-        oc258_w32(c, DATA + 0x1200 + 0x20, DATA + 0x3000);
-        oc258_w32(c, DATA + 0x1200 + 0x28, DATA + 0x1400);
-        oc258_w32(c, wld + 0x7c, DATA + 0x1500);
-    }
-
-    use crate::difftest::fakes::{self};
-
     // ------------------------------------------------ AnimSeqList_PushLoopingAnim
-
-    /// Gate of the plain logged fakes below (without it they run what their
-    /// slot held before).
-    pub(crate) const ASL_CTRL: u32 = DATA + 0x5_9000;
-
-    pub(crate) const ASL_MAGIC: u32 = 0x3145_88a5;
-
-    macro_rules! asl_gated {
-        ($name:ident, $addr:expr, $gen:path) => {
-            fn $name(c: &mut Cpu) {
-                if c.bus.read32(ASL_CTRL) != ASL_MAGIC {
-                    return crate::difftest::fakes::fall_back(
-                        c,
-                        crate::difftest::fakes::prev_cell($name),
-                        $gen,
-                    );
-                }
-                let ra = c.g[RA][0] as u32;
-                fakes::fake(c, $addr, ra);
-            }
-        };
-    }
-
-    asl_gated!(asl_fake_alloc, 0x0031_7d70, ee::s10::f_00317d70__generated);
-
-    asl_gated!(asl_fake_ctor, 0x0031_3508, ee::s10::f_00313508__generated);
-
-    asl_gated!(
-        asl_fake_track_anim,
-        0x0031_3c50,
-        ee::s10::f_00313c50__generated
-    );
-
-    asl_gated!(
-        asl_fake_track_time,
-        0x0031_3cf0,
-        ee::s10::f_00313cf0__generated
-    );
-
-    asl_gated!(
-        asl_fake_track_loop,
-        0x0031_3d40,
-        ee::s10::f_00313d40__generated
-    );
-
-    pub(crate) fn asl_install_fakes() {
-        crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_00317D70),
-            asl_fake_alloc,
-            crate::difftest::fakes::prev_cell(asl_fake_alloc),
-        );
-        crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_00313508),
-            asl_fake_ctor,
-            crate::difftest::fakes::prev_cell(asl_fake_ctor),
-        );
-        crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_00313C50),
-            asl_fake_track_anim,
-            crate::difftest::fakes::prev_cell(asl_fake_track_anim),
-        );
-        crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_00313CF0),
-            asl_fake_track_time,
-            crate::difftest::fakes::prev_cell(asl_fake_track_time),
-        );
-        crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_00313D40),
-            asl_fake_track_loop,
-            crate::difftest::fakes::prev_cell(asl_fake_track_loop),
-        );
-    }
 
     use crate::difftest::events::driven;
 

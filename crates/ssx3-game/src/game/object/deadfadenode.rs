@@ -5,15 +5,12 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
 
-use crate::call::Callee;
 use crate::call::Flow;
-use crate::call::Frame;
 
 pub(crate) use crate::game::object::floatingnode::oc604_ea;
 pub(crate) use crate::game::object::floatingnode::oc604_quad_load;
 pub(crate) use crate::game::object::floatingnode::oc604_quad_store;
 
-use crate::guest::Addr;
 #[cfg(test)]
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -40,25 +37,6 @@ pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Derived-class constructors: base constructor, then the class vtable.
-
-/// `self = BaseCtor(self); self->vptr = vtable; return self`: the shape of the
-/// five node constructors (0x34ae68, 0x350f08, 0x350fd8, 0x356e60, 0x357918).
-pub(crate) fn ctor_with_vtable(c: &mut Cpu, ret: u32, base: Callee, vtable: u32) -> Flow {
-    c.cycles += 13;
-    let frame = Frame::open(c, 0x20);
-    frame.save(c, S0, 0x10);
-    frame.save_ra(c, 0);
-    let obj = c.g[A0][0];
-    c.g[S0][0] = obj;
-    base.call(c, ret)?;
-    c.g[V1][0] = sx(vtable);
-    c.g[V0][0] = c.g[S0][0];
-    frame.restore_ra(c, 0);
-    Addr(obj as u32).off(0xc).sw(c, c.g[V1][0]);
-    frame.restore(c, S0, 0x10);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Hide_Save (0x350f40).
@@ -219,30 +197,9 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-    use crate::difftest::fakes::machine;
-
-    use crate::difftest::fill;
-
     use crate::difftest::DATA;
 
-    use crate::difftest::SP as STACK_TOP;
-
-    pub(crate) use crate::game::worldpainter::quadtree::tests::put_vtable;
-
     // ---------------------------------------------- node constructors
-
-    pub(crate) fn ctor_setup(c: &mut Cpu, seed: u32, salt: u64, slot: u32, src: u32) {
-        let mut r = machine(c, seed, salt, 0);
-        let vt = put_vtable(c, &mut r, DATA + 0x800, &[slot]);
-        c.bus.write32(src, vt);
-        c.g[A0][0] = sx(DATA + 0x1000);
-        c.g[A1][0] = sx(r.next_u32());
-        c.g[A2][0] = sx(src);
-        fill(c, &mut r, DATA + 0x1000, 0x100);
-        // ModObj's ctor reads a word the fake read leaves alone; keep it zero
-        // so the modifier-block path is skipped.
-        c.bus.write32(STACK_TOP - 0x60, 0);
-    }
 
     // -- RestoreNode_ctor -------------------------------------------------
 

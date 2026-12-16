@@ -638,11 +638,6 @@ pub(crate) mod callee {
         f: ee::s09::PS2VisualEffectsMan_ctor,
     };
 
-    pub const MOD_OBJ_CTOR: Callee = Callee {
-        addr: 0x0035_52d8,
-        f: ee::s11::ModObj_ctor_2,
-    };
-
     pub const EMITTER_RENDER: Callee = Callee {
         addr: 0x0037_08c0,
         f: ee::s12::Emitter_Render,

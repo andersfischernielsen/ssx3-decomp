@@ -374,22 +374,6 @@ pub(crate) mod tests {
 
     // -- 0x001399e0 RiderAirState_Enter ---------------------------------------
 
-    /// A call-logging fake for `addr`, gated on `ctrl == magic` and chaining
-    /// to the override it replaced (the slots are shared across test modules).
-    macro_rules! oc318_gated {
-        ($name:ident, $prev:ident, $ctrl:expr, $magic:expr, $addr:expr, $gen:path) => {
-            static $prev: AtomicUsize = AtomicUsize::new(0);
-            fn $name(c: &mut Cpu) {
-                if c.bus.read32($ctrl) == $magic {
-                    let ra = c.g[RA][0] as u32;
-                    return fake(c, $addr, ra);
-                }
-                crate::difftest::fakes::fall_back(c, &$prev, $gen)
-            }
-        };
-    }
-    pub(crate) use oc318_gated;
-
     // ------------------------------------------------------- ObjPtrArray_Sort
 
     // ------------------------------------------- RiderAirState_CollideWalls

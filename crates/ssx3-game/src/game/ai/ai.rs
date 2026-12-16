@@ -5463,10 +5463,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------- ModObj_AddParticleModifier
 
-    pub(crate) fn oc318_fall_through(c: &mut Cpu, prev: &AtomicUsize, gen: fn(&mut Cpu)) {
-        crate::difftest::fakes::fall_back(c, prev, gen)
-    }
-
     // --------------------------------------- RiderNaturalAirSub_Exit
 
     // -- 0x0012ca30 RiderWipeoutSub_Enter ------------------------------------

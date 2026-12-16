@@ -442,11 +442,6 @@ pub(crate) mod callee {
         f: ee::s07::Replay_StepFrame,
     };
 
-    pub const C00358020: Callee = Callee {
-        addr: 0x00358020,
-        f: ee::s11::MultiParticle_CreateEmitter,
-    };
-
     pub const C00362478: Callee = Callee {
         addr: 0x00362478,
         f: ee::s12::GsPkt_AddAlpha,

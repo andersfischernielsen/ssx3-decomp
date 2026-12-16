@@ -43,12 +43,6 @@ pub(crate) mod callee {
         addr: 0x0037_1dd8,
         f: ee::s12::f_00371dd8,
     };
-
-    /// `ModObj_Update` (0x356198): the base object update.
-    pub const MOD_OBJ_UPDATE: Callee = Callee {
-        addr: 0x0035_6198,
-        f: ee::s11::f_00356198,
-    };
 }
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.

@@ -68,16 +68,6 @@ pub(crate) mod callee {
         addr: 0x0031_9e48,
         f: ee::s10::MEM_PoolAlloc,
     };
-
-    pub const DYNAMIC_PARTICLE_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0034_5c90,
-        f: ee::s11::DynamicParticleModifier_ctor,
-    };
-
-    pub const MODOBJ_LINK_PARTICLE_MODIFIER: Callee = Callee {
-        addr: 0x0035_5658,
-        f: ee::s11::ModObj_LinkParticleModifier,
-    };
 }
 
 // ---------------------------------------------------------------------------

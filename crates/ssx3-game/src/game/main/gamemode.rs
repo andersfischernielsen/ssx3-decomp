@@ -284,11 +284,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00317e50,
     };
 
-    pub const MULTI_PARTICLE_DTOR: Callee = Callee {
-        addr: 0x0035_7fa0,
-        f: ee::s11::f_00357fa0,
-    };
-
     // s12
     pub const TEX_MAN_UNLOCK_VRAM: Callee = Callee {
         addr: 0x0036_7b60,

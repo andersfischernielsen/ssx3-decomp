@@ -577,3 +577,5 @@ kernel services the function no longer uses, and anything uncertain.
   generated twin's target untouched); double-check the base before translating a block of stores. In the
   golden-section search, the `fd >= fc` arm must also assign `b = td` (`mov_s` before the branch); omitting it
   changes the converged tangent/hit record and `*bestDist`.
+- **Compare gate changes against the same saves.** The validation saves under `saves/` can be replaced between batches; rebuild the previous commit with the new saves before attributing a large RAM diff to the batch (the save change moved 16,153,284 bytes here while game-update counts stayed equal, and the batch itself moved only 126 bytes in 51 residue ranges).
+- **`cleanup_warnings.py` leaves unused macros and their test helpers.** After pruning object units, stale `macro_rules!` invocations and `asl_gated!`/`oc318_gated` fakes in other modules were reported as unused macros/functions; remove the whole stale macro block and its shared gate constants, then re-run the lib and lib-test warning passes.

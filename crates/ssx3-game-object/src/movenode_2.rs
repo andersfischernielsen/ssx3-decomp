@@ -1,7 +1,2718 @@
-//! `movenode_2` (object), native (`docs/plans/single-loop.md`, cluster n22, list `list-n22-object-movenode-2`).
-//! Placeholder: the writer replaces this file.
+//! `movenode_2` (object), native (`docs/plans/single-loop.md`, cluster n22, list
+//! `list-n22-object-movenode-2`): the object/particle constructors, the position, parent, magnet
+//! and avalanche-spline modifiers, and the multi-particle manager and particle lifecycle.
+//!
+//! The objects stay in guest RAM at their real layouts and fields are reached through the named
+//! offsets below. Calls into code that is still register-level stay `call_full` calls by address
+//! with whole 64-bit argument lanes (same-unit calls included, so the call logs match the
+//! generated bodies). Whole incoming argument lanes the old wrappers hand to a base constructor
+//! are forwarded unchanged; virtual calls pass their real arguments only.
+//!
+//! Floats: `MagnetModifier_ctor` multiplies the incoming speed by the `gp-0x2a84` constant with
+//! [`FpuF32`], `MagnetModifier_Update` runs the PS2 scalar `add.s`/`div.s`/`mul.s` in the old
+//! operation order with [`FpuF32`] and the vector sub/dot/scale/add with [`VuF32`] lane by lane.
+//! `MagnetModifier_Update` keeps the old tick-rate scaling of the distance step (`tick::rate`,
+//! exact at 60 Hz). Matrix copies (`lqc2`/`sqc2` quadruples) publish VF1..VF4; the update's final
+//! VF3/VF4/VF5 scratch is published too. Raw float bits are copied otherwise.
+//!
+//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
+//! read back by the body; the old register-level body stays in `ssx3-game`):
+//!
+//! - `MultiParticleMan_Load` (0x0035_7d28): the stream's slot-2 `Read` call receives `a1 =
+//!   frame+0` (the old `int has` slot at `sp`) and the body reads `frame+0` back to choose the
+//!   present/absent branch (`self[i] = 0` versus allocating and constructing a particle). Exact
+//!   frontier: the callee-written 4-byte out-word at `frame+0..frame+3`.
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that ignore them, incidental GPR/FPU/VU scratch leftovers apart
+//! from the matrix copies and the update's final VF3/VF4/VF5, and event back-edge delivery timing
+//! (native code charges no cycles; the 60 Hz boundary fixtures never make an event due). Kernel
+//! services: none.
 
+use crate::abi::{arg64, farg};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+type V4 = [VuF32; 4];
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const MOD_OBJ_CTOR_2: u32 = 0x0035_52d8;
+const POSITION_MODIFIER_CTOR: u32 = 0x0035_6eb8;
+const POSITION_MODIFIER_CTOR_3: u32 = 0x0035_6f68;
+const POSITION_MODIFIER_SAVE: u32 = 0x0035_7000;
+const MOD_OBJ_UPDATE: u32 = 0x0035_6198;
+const MULTI_PARTICLE_DTOR: u32 = 0x0035_7fa0;
+const MULTI_PARTICLE_CTOR: u32 = 0x0035_7dd8;
+const MULTI_PARTICLE_REMOVE_SECTION_INSTANCES: u32 = 0x0035_8140;
+const MULTI_PARTICLE_CREATE_EMITTER: u32 = 0x0035_8020;
+const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+const MEM_FREE: u32 = 0x0031_7e98;
+const MEM_COPY_3E6574: u32 = 0x003e_6574;
+const DESC_READ_370AF8: u32 = 0x0037_0af8;
+const WORLD_GET_RIDER: u32 = 0x002d_1b08;
+const WORLD_GET_RIDER_POSITION: u32 = 0x002d_1b58;
+const WORLD_GET_SECONDS_PER_TICK: u32 = 0x002d_1c70;
+const WORLD_GET_AVALANCHE_MATRIX: u32 = 0x002d_1cf0;
+
+// --- Guest data, gp-relative offsets and object field offsets. --------------------------------
+
+/// The identity matrix (`D_004FF1A0`), copied by the position modifier constructor.
+const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
+/// `MagnetModifier_ctor` loads this float from `gp - 0x2a84` and scales the speed by it.
+const GP_MAGNET_SCALE: u32 = 0x2a84;
+/// `gp + 0xf38`: the singleton `MultiParticleMan*` pointer.
+const GP_MULTI_PARTICLE_MAN: u32 = 0xf38;
+
+/// Object vtables.
+const OBJECT_VTABLE: u32 = 0x0049_0e80;
+const PARTICLE_VTABLE: u32 = 0x0048_ee60;
+const POSITION_MODIFIER_VTABLE: u32 = 0x0048_f5f0;
+const PARENT_MODIFIER_VTABLE: u32 = 0x0048_f508;
+const MAGNET_MODIFIER_VTABLE: u32 = 0x0048_f420;
+const AVA_SPLINE_MODIFIER_VTABLE: u32 = 0x0048_f338;
+
+/// `ModObj` / `Particle` fields.
+const OBJ_VTABLE: u32 = 0x0c;
+const OBJ_BLOCK: u32 = 0x1c;
+const BLOCK_FIELD_10: u32 = 0x10;
+const OBJ_FIELD_5C: u32 = 0x5c;
+
+/// `PositionModifier` / `ParentModifier` fields.
+const POSMOD_POS: u32 = 0x30;
+const POSMOD_PENDING: u32 = 0x44;
+const POSMOD_IDENTITY: u32 = 0x50;
+const POSMOD_OUT: u32 = 0x80;
+const PARENTMOD_FIELD_90: u32 = 0x90;
+const PARENTMOD_PARENT: u32 = 0xa0;
+
+/// `MagnetModifier` fields.
+const MAGNET_POS: u32 = 0x10;
+const MAGNET_FIELD_40: u32 = 0x40;
+const MAGNET_TARGET: u32 = 0x44;
+const MAGNET_SPEED: u32 = 0x48;
+const MAGNET_TIME: u32 = 0x4c;
+const MAGNET_MOVED: u32 = 0x50;
+const MAGNET_ARRIVED: u32 = 0x54;
+const MAGNET_MATRIX: u32 = 0x60;
+const MAGNET_CURRENT: u32 = 0x90;
+const MAGNET_OWNER: u32 = 0xa0;
+
+/// `AvaSplineModifier` fields.
+const AVA_DATA: u32 = 0x40;
+const AVA_SRC: u32 = 0x80;
+const AVA_FIELD_30: u32 = 0x30;
+const AVA_WRITE_SRC: u32 = 0x10;
+
+/// `MultiParticle` / `sMultiPart_7DD8` fields.
+const MP_OWNER: u32 = 0x00;
+const MP_COUNT: u32 = 0x04;
+const MP_DATA: u32 = 0x08;
+const MP_ITEMS: u32 = 0x0c;
+const MP_DESC: u32 = 0x10;
+const MP_AB: u32 = 0x20;
+const MP_POS: u32 = 0x40;
+const MP_DATA_SIZE: u32 = 0xd8;
+const MP_ALLOC_TAG: u64 = 0x0048_ea10;
+const MP_ALLOC_FLAGS: u64 = 0x2000_0000;
+const MP_SLOT_SIZE: u32 = 0x50;
+const MP_SLOT_TAG: u64 = 0x0048_ea00;
+const MP_SLOT_FLAGS: u64 = 0x2000_0000;
+const MP_DTOR_OWNER_VTABLE: u32 = 0x18c;
+
+/// Stream vtable slots `{ i16 delta; i16; u32 fn }`.
+const STREAM_WRITE_SLOT: u32 = 0x08;
+const STREAM_READ_SLOT: u32 = 0x10;
+const STREAM_PTR_SLOT: u32 = 0x18;
+const STREAM_OBJ_SLOT: u32 = 0x28;
+
+/// Virtual slot on the parent object (`vt[42]`, `0x150`/`0x154`).
+const PARENT_ATTACH_SLOT: u32 = 0x150;
+/// Virtual slot on the multi-particle owner (`vt[1]`, `0x08`/`0x0c`).
+const OBJ_DONE_SLOT: u32 = 0x08;
+/// Virtual slot on the rider object (`vt[8]`, `0x40`/`0x44`).
+const RIDER_CHECK_SLOT: u32 = 0x40;
+
+/// Old loop back-edge heads for event delivery.
+const MP_MAN_CTOR_LOOP: u32 = 0x0035_79d8;
+const MP_MAN_DTOR_LOOP: u32 = 0x0035_7a28;
+const MP_MAN_CLEAR_LOOP: u32 = 0x0035_7b50;
+const MP_MAN_UNLOAD_LOOP: u32 = 0x0035_7bb8;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rdq(c: &mut Cpu, a: u32) -> u128 {
+    c.bus.read128(a)
+}
+
+#[inline]
+fn wrq(c: &mut Cpu, a: u32, q: u128) {
+    c.bus.write128(a, q);
+}
+
+#[inline]
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(c.bus.read32(a))
+}
+
+#[inline]
+fn to_v4(q: u128) -> V4 {
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+#[inline]
+fn from_v4(v: V4) -> u128 {
+    (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96
+}
+
+#[inline]
+fn as_vec4(v: V4) -> Vec4 {
+    Vec4 {
+        x: v[0],
+        y: v[1],
+        z: v[2],
+        w: v[3],
+    }
+}
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// A virtual call through `{ delta; pad; fn }` at `vt + off`, with `this = obj + delta`,
+/// followed by the real argument lanes in `args`.
+fn vcall_slot(c: &mut Cpu, obj: u32, vt: u64, off: u32, args: &[u64]) -> R<u64> {
+    let vt_lo = vt as u32;
+    let delta = c.lh(vt_lo.wrapping_add(off)) as u32;
+    let func = c.lw(vt_lo.wrapping_add(off + 4)) as u32;
+    let recv = sx(obj.wrapping_add(delta));
+    let mut regs = [0u64; 8];
+    regs[0] = recv as u64;
+    for (i, &arg) in args.iter().enumerate().take(7) {
+        regs[i + 1] = arg;
+    }
+    call_full(c, func, regs)
+}
+
+/// Four VU0 `lqc2`/`sqc2` pairs, loaded before stored and publishing VF1..VF4.
+fn copy_matrix_quads(c: &mut Cpu, src: u32, dst: u32) {
+    let q = [
+        rdq(c, src),
+        rdq(c, src.wrapping_add(0x10)),
+        rdq(c, src.wrapping_add(0x20)),
+        rdq(c, src.wrapping_add(0x30)),
+    ];
+    for (i, &v) in q.iter().enumerate() {
+        vu0_scratch::set_vf(c, i + 1, 0b1111, Vec4::from_bits(v));
+    }
+    for (i, &v) in q.iter().enumerate() {
+        wrq(c, dst.wrapping_add(0x10 * i as u32), v);
+    }
+}
+
+/// The old `vaddw.x vf6; vmul.xyzw vf4; vadday.x ACC; vmaddaz.x ACC; vmaddw.x vf4` sequence.
+fn vu_length(v: V4) -> VuF32 {
+    let sq = [v[0] * v[0], v[1] * v[1], v[2] * v[2], v[3] * v[3]];
+    let acc = sq[0] + sq[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, sq[2]);
+    let dot = VuF32::madd(acc, VuF32::ONE, sq[3]);
+    VuF32::sqrt(dot)
+}
+
+#[inline]
+fn vsub(a: V4, b: V4) -> V4 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+#[inline]
+fn vadd(a: V4, b: V4) -> V4 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+}
+
+#[inline]
+fn vscale(v: V4, s: VuF32) -> V4 {
+    [v[0] * s, v[1] * s, v[2] * s, v[3] * s]
+}
+
+// --- Object_ctor_2 / Particle_ctor (0x356e60 / 0x357918). --------------------------------------
+
+/// `Object* Object_ctor_2(Object* self, ...)` (0x356e60): construct the move node base (the
+/// base constructor reads the stream in `a2`; all incoming lanes are forwarded), install the
+/// object vtable at `+0xc`, and return whole `self`.
+pub fn object_ctor_2(
+    c: &mut Cpu,
+    this_full: u64,
+    a1_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<u64> {
+    call_full(
+        c,
+        MOD_OBJ_CTOR_2,
+        [this_full, a1_full, a2_full, a3_full, 0, 0, 0, 0],
+    )?;
+    let this = this_full as u32;
+    c.sw(this.wrapping_add(OBJ_VTABLE), OBJECT_VTABLE as u64);
+    Ok(this_full)
+}
+
+/// `Particle* Particle_ctor(Particle* self, ...)` (0x357918): construct the move node base,
+/// install the particle vtable at `+0xc`, and return whole `self`.
+pub fn particle_ctor(
+    c: &mut Cpu,
+    this_full: u64,
+    a1_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<u64> {
+    call_full(
+        c,
+        MOD_OBJ_CTOR_2,
+        [this_full, a1_full, a2_full, a3_full, 0, 0, 0, 0],
+    )?;
+    let this = this_full as u32;
+    c.sw(this.wrapping_add(OBJ_VTABLE), PARTICLE_VTABLE as u64);
+    Ok(this_full)
+}
+
+// --- PositionModifier (0x356eb8 / 0x356ff0). ---------------------------------------------------
+
+/// `PositionModifier* PositionModifier_ctor(PositionModifier* self, const Quad* pos)`
+/// (0x356eb8): install the vtable, copy `pos` to `+0x30`, copy the identity matrix at
+/// `0x004ff1a0` to `+0x50` (all four quads loaded before stored), set the pending flag at `+0x44`
+/// and copy the home position (`+0x30`) to `+0x80`; return whole `self`.
+pub fn position_modifier_ctor(c: &mut Cpu, this_full: u64, pos_full: u64) -> u64 {
+    let this = this_full as u32;
+    let pos = pos_full as u32;
+    c.sw(this, POSITION_MODIFIER_VTABLE as u64);
+    let pos_quad = rdq(c, pos);
+    wrq(c, this.wrapping_add(POSMOD_POS), pos_quad);
+    copy_matrix_quads(c, IDENTITY_MATRIX, this.wrapping_add(POSMOD_IDENTITY));
+    let out_quad = rdq(c, this.wrapping_add(POSMOD_POS));
+    c.sw(this.wrapping_add(POSMOD_PENDING), 1);
+    wrq(c, this.wrapping_add(POSMOD_OUT), out_quad);
+    this_full
+}
+
+/// `void PositionModifier_UpdateTransform(PositionModifier* self)` (0x356ff0): publish the
+/// node's offset (`+0x30`, a quadword) at `+0x80` and clear the pending flag at `+0x44`.
+pub fn position_modifier_update_transform(c: &mut Cpu, this_full: u64) {
+    let this = this_full as u32;
+    let q = rdq(c, this.wrapping_add(POSMOD_POS));
+    c.sw(this.wrapping_add(POSMOD_PENDING), 0);
+    wrq(c, this.wrapping_add(POSMOD_OUT), q);
+}
+
+// --- ParentModifier (0x357038 / 0x357090 / 0x357210 / 0x357278). -------------------------------
+
+/// `ParentModifier* ParentModifier_ctor(self, a1, a2, pos)` (0x357038): construct the position
+/// modifier with `pos` in `a3`, then install the parent vtable and store `a1` at `+0xa0` and `a2`
+/// at `+0x90`; return whole `self`. The base call keeps the old lanes: `(self, pos, a2, pos)`.
+pub fn parent_modifier_ctor(
+    c: &mut Cpu,
+    this_full: u64,
+    a1_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<u64> {
+    call_full(
+        c,
+        POSITION_MODIFIER_CTOR,
+        [this_full, a3_full, a2_full, a3_full, 0, 0, 0, 0],
+    )?;
+    let this = this_full as u32;
+    c.sw(this.wrapping_add(PARENTMOD_PARENT), a1_full);
+    c.sw(this.wrapping_add(PARENTMOD_FIELD_90), a2_full);
+    c.sw(this, PARENT_MODIFIER_VTABLE as u64);
+    Ok(this_full)
+}
+
+/// `ParentModifier* ParentModifier_ctor_2(ParentModifier* self, Stream* stream)` (0x357090):
+/// construct the base position modifier (forwarding the incoming lanes), install the parent
+/// vtable, write `self + 0x90` (4 bytes) through the stream's slot 2 and store the slot-3 getter
+/// result at `+0xa0`; the stream vtable is re-read before the second call; return whole `self`.
+pub fn parent_modifier_ctor_2(
+    c: &mut Cpu,
+    this_full: u64,
+    stream_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<u64> {
+    call_full(
+        c,
+        POSITION_MODIFIER_CTOR_3,
+        [this_full, stream_full, a2_full, a3_full, 0, 0, 0, 0],
+    )?;
+    let this = this_full as u32;
+    let stream = stream_full as u32;
+    c.sw(this, PARENT_MODIFIER_VTABLE as u64);
+    let src = sx(this.wrapping_add(PARENTMOD_FIELD_90)) as u64;
+    let vt = c.lw(stream);
+    vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[src, 4])?;
+    let vt = c.lw(stream);
+    let parent = vcall_slot(c, stream, vt, STREAM_PTR_SLOT, &[])?;
+    c.sw(this.wrapping_add(PARENTMOD_PARENT), parent);
+    Ok(this_full)
+}
+
+/// `void ParentModifier_v22(ParentModifier* self, void* obj)` (0x357210): when the parent and
+/// its owner exist, temporarily store `self->+0x90` in `obj->+0x5c`, call the parent's attach
+/// slot with `(parent, obj)`, and restore the saved word.
+pub fn parent_modifier_v22(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let obj = obj_full as u32;
+    let parent = c.lw(this.wrapping_add(PARENTMOD_PARENT));
+    if parent == 0 {
+        return Ok(());
+    }
+    let owner = c.lw((parent as u32).wrapping_add(OBJ_VTABLE));
+    if owner == 0 {
+        return Ok(());
+    }
+    let value = c.lw(this.wrapping_add(PARENTMOD_FIELD_90));
+    let saved = c.lw(obj.wrapping_add(OBJ_FIELD_5C));
+    c.sw(obj.wrapping_add(OBJ_FIELD_5C), value);
+    let vt = c.lw((owner as u32).wrapping_add(OBJ_VTABLE));
+    vcall_slot(c, owner as u32, vt, PARENT_ATTACH_SLOT, &[obj_full])?;
+    c.sw(obj.wrapping_add(OBJ_FIELD_5C), saved);
+    Ok(())
+}
+
+/// `void ParentModifier_Save(ParentModifier* self, Stream* stream)` (0x357278): save the base
+/// position modifier, write `self+0x90` (4 bytes) through stream slot 1, then reload the stream
+/// vtable and write `*(self+0xa0)` through stream slot 5.
+pub fn parent_modifier_save(
+    c: &mut Cpu,
+    this_full: u64,
+    stream_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<()> {
+    call_full(
+        c,
+        POSITION_MODIFIER_SAVE,
+        [this_full, stream_full, a2_full, a3_full, 0, 0, 0, 0],
+    )?;
+    let this = this_full as u32;
+    let stream = stream_full as u32;
+    let vt = c.lw(stream);
+    let src = sx(this.wrapping_add(PARENTMOD_FIELD_90)) as u64;
+    vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 4])?;
+    let vt = c.lw(stream);
+    let parent = c.lw(this.wrapping_add(PARENTMOD_PARENT));
+    vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[parent])?;
+    Ok(())
+}
+
+// --- MagnetModifier (0x3572e0 / 0x357358 / 0x3573f8 / 0x357528 / 0x357660 / 0x3576d0). ---------
+
+/// `MagnetModifier* MagnetModifier_ctor(self, owner, mat, float a, float b)` (0x3572e0):
+/// install the vtable, store the owner at `+0xa0`, the first float at `+0x40` and the second
+/// scaled by the `gp-0x2a84` float at `+0x48`, clear `+0x4c`/`+0x54`, initialise the target id to
+/// `-1`, copy the 4x4 matrix to `+0x60`, then copy the matrix's last quad (now at `+0x90`) to
+/// `+0x10`, mark `+0x50` and return whole `self`.
+pub fn magnet_modifier_ctor(
+    c: &mut Cpu,
+    this_full: u64,
+    owner_full: u64,
+    mat_full: u64,
+    a: FpuF32,
+    b: FpuF32,
+) -> u64 {
+    let this = this_full as u32;
+    let mat = mat_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_MAGNET_SCALE)));
+    let speed = b * scale;
+    c.sw(this, MAGNET_MODIFIER_VTABLE as u64);
+    c.sw(this.wrapping_add(MAGNET_OWNER), owner_full);
+    c.sw(this.wrapping_add(MAGNET_FIELD_40), a.0 as u64);
+    c.sw(this.wrapping_add(MAGNET_SPEED), speed.0 as u64);
+    c.sw(this.wrapping_add(MAGNET_TARGET), 0xffff_ffff);
+    c.sw(this.wrapping_add(MAGNET_TIME), 0);
+    c.sw(this.wrapping_add(MAGNET_ARRIVED), 0);
+    copy_matrix_quads(c, mat, this.wrapping_add(MAGNET_MATRIX));
+    let current = rdq(c, this.wrapping_add(MAGNET_CURRENT));
+    c.sw(this.wrapping_add(MAGNET_MOVED), 1);
+    wrq(c, this.wrapping_add(MAGNET_POS), current);
+    this_full
+}
+
+/// `MagnetModifier* MagnetModifier_ctor_2(MagnetModifier* self, Stream* stream)` (0x357358):
+/// install the vtable, read the owner id through stream slot 3 into `+0xa0`, read `0x50` bytes
+/// into `+0x10` and `0x40` bytes into `+0x60` through slot 2 (re-reading the stream vtable before
+/// every read), mark `+0x50` and return whole `self`.
+pub fn magnet_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    let stream = stream_full as u32;
+    c.sw(this, MAGNET_MODIFIER_VTABLE as u64);
+    let vt = c.lw(stream);
+    let owner = vcall_slot(c, stream, vt, STREAM_PTR_SLOT, &[])?;
+    c.sw(this.wrapping_add(MAGNET_OWNER), owner);
+    let vt = c.lw(stream);
+    let dst = sx(this.wrapping_add(MAGNET_POS)) as u64;
+    vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[dst, 0x50])?;
+    let vt = c.lw(stream);
+    let dst = sx(this.wrapping_add(MAGNET_MATRIX)) as u64;
+    vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[dst, 0x40])?;
+    c.sw(this.wrapping_add(MAGNET_MOVED), 1);
+    Ok(this_full)
+}
+
+/// `void MagnetModifier_Update(MagnetModifier* self)` (0x3573f8): advance the magnet time, pull
+/// the target position from the rider world, and move `self+0x10` toward it (or mark arrival
+/// when within 50 units or when the step would overshoot); returns the old body's leftover `v0`
+/// (negative target word on the early exit, otherwise 1).
+pub fn magnet_modifier_update(c: &mut Cpu, this_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    let target0 = c.lw(this.wrapping_add(MAGNET_TARGET));
+    if (target0 as i64) < 0 {
+        return Ok(target0);
+    }
+
+    call_full(c, WORLD_GET_SECONDS_PER_TICK, [0; 8])?;
+    let tick = FpuF32(c.f[0]);
+    let time = rdf(c, this.wrapping_add(MAGNET_TIME)) + tick;
+    c.sw(this.wrapping_add(MAGNET_TIME), time.0 as u64);
+
+    let target = c.lw(this.wrapping_add(MAGNET_TARGET));
+    let rider_ptr = call_full(c, WORLD_GET_RIDER_POSITION, [target, 0, 0, 0, 0, 0, 0, 0])?;
+    let rider = rider_ptr as u32;
+    let target_vec = to_v4(rdq(c, rider));
+    let pos = to_v4(rdq(c, this.wrapping_add(MAGNET_POS)));
+    let d = vsub(target_vec, pos);
+    let len = vu_length(d);
+    let len_f = FpuF32(len.0);
+
+    let mut vf3 = d;
+    let mut vf4 = step_squares(d);
+    let mut vf5 = d;
+    if len_f.lt(FpuF32(0x4248_0000)) {
+        c.sw(this.wrapping_add(MAGNET_ARRIVED), 1);
+    } else {
+        let speed = rdf(c, this.wrapping_add(MAGNET_SPEED));
+        let now = rdf(c, this.wrapping_add(MAGNET_TIME));
+        let mut scalar = speed.div(len_f) * now;
+        let hz = ssx3_game_base::tick::rate(c);
+        if hz != 60 {
+            let k = FpuF32::from_f32(60.0 / hz as f32);
+            scalar = scalar * k;
+        }
+        let step0 = vscale(d, VuF32(scalar.0));
+        let step_len = vu_length(step0);
+        let step = if len_f.lt(FpuF32(step_len.0)) {
+            c.sw(this.wrapping_add(MAGNET_ARRIVED), 1);
+            d
+        } else {
+            step0
+        };
+        let new_pos = vadd(pos, step);
+        wrq(c, this.wrapping_add(MAGNET_POS), from_v4(new_pos));
+        vf3 = pos;
+        vf4 = step;
+        vf5 = new_pos;
+    }
+    vu0_scratch::set_vf(c, 3, 0b1111, as_vec4(vf3));
+    vu0_scratch::set_vf(c, 4, 0b1111, as_vec4(vf4));
+    vu0_scratch::set_vf(c, 5, 0b1111, as_vec4(vf5));
+
+    c.sw(this.wrapping_add(MAGNET_MOVED), 1);
+    Ok(1)
+}
+
+/// The `vmul.xyzw vf4, vf3, vf3` product of the old length sequence (only used to publish the
+/// scratch lanes in the early-arrival path).
+fn step_squares(v: V4) -> V4 {
+    [v[0] * v[0], v[1] * v[1], v[2] * v[2], v[3] * v[3]]
+}
+
+/// `void MagnetModifier_UpdateTransform(MagnetModifier* self)` (0x357528): publish the magnet
+/// target (`+0x10`) at `+0x90` and clear the pending flag at `+0x50`.
+pub fn magnet_modifier_update_transform(c: &mut Cpu, this_full: u64) {
+    let this = this_full as u32;
+    let q = rdq(c, this.wrapping_add(MAGNET_POS));
+    c.sw(this.wrapping_add(MAGNET_MOVED), 0);
+    wrq(c, this.wrapping_add(MAGNET_CURRENT), q);
+}
+
+/// `int MagnetModifier_v09(MagnetModifier* self, int id)` (0x357660): with an unset target id
+/// (`+0x44` < 0), ask the rider world for the rider, query its validity slot, and remember `id`
+/// when valid; when set, return the cached arrived word (`+0x54`) if the whole 64-bit id matches
+/// or 0 otherwise.
+pub fn magnet_modifier_v09(c: &mut Cpu, this_full: u64, id_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    let cur = c.lw(this.wrapping_add(MAGNET_TARGET));
+    if (cur as i64) >= 0 {
+        if cur == id_full {
+            return Ok(c.lw(this.wrapping_add(MAGNET_ARRIVED)));
+        }
+        return Ok(0);
+    }
+    let obj = call_full(c, WORLD_GET_RIDER, [id_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let obj_lo = obj as u32;
+    let vt = c.lw(obj_lo);
+    let delta = c.lh((vt as u32).wrapping_add(RIDER_CHECK_SLOT)) as u32;
+    let func = c.lw((vt as u32).wrapping_add(RIDER_CHECK_SLOT + 4)) as u32;
+    let recv = sx(obj_lo.wrapping_add(delta));
+    let ok = call_full(c, func, [recv as u64, 0, 0, 0, 0, 0, 0, 0])?;
+    if ok != 0 {
+        c.sw(this.wrapping_add(MAGNET_TARGET), id_full);
+    }
+    Ok(0)
+}
+
+/// `void MagnetModifier_Save(MagnetModifier* self, Stream* stream)` (0x3576d0): write the owner
+/// at `+0xa0` through stream slot 5, then write `0x50` bytes from `+0x10` and `0x40` bytes from
+/// `+0x60` through stream slot 1 (the stream vtable is re-read before every call).
+pub fn magnet_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let stream = stream_full as u32;
+    let vt = c.lw(stream);
+    let owner = c.lw(this.wrapping_add(MAGNET_OWNER));
+    vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[owner])?;
+    let vt = c.lw(stream);
+    let src = sx(this.wrapping_add(MAGNET_POS)) as u64;
+    vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 0x50])?;
+    let vt = c.lw(stream);
+    let src = sx(this.wrapping_add(MAGNET_MATRIX)) as u64;
+    vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 0x40])?;
+    Ok(())
+}
+
+// --- AvaSplineModifier (0x357750 / 0x357820 / 0x357848). ---------------------------------------
+
+/// `AvaSplineModifier* AvaSplineModifier_ctor(AvaSplineModifier* self, void* src)`
+/// (0x357750): install the vtable, store `src` at `+0x80`, clear `+0x30`, and copy four quads
+/// from `src+0x10` to `self+0x40` (all loaded before stored); return whole `self`.
+pub fn ava_spline_modifier_ctor(c: &mut Cpu, this_full: u64, src_full: u64) -> u64 {
+    let this = this_full as u32;
+    let src = src_full as u32;
+    c.sw(this, AVA_SPLINE_MODIFIER_VTABLE as u64);
+    c.sw(this.wrapping_add(AVA_SRC), src_full);
+    c.sw(this.wrapping_add(AVA_FIELD_30), 0);
+    copy_matrix_quads(
+        c,
+        src.wrapping_add(AVA_WRITE_SRC),
+        this.wrapping_add(AVA_DATA),
+    );
+    this_full
+}
+
+/// `void AvaSplineModifier_Update(AvaSplineModifier* self)` (0x357820):
+/// `World_GetAvalancheMatrix(*(self+0x80), self+0x40)`.
+pub fn ava_spline_modifier_update(
+    c: &mut Cpu,
+    this_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<()> {
+    let this = this_full as u32;
+    let src = c.lw(this.wrapping_add(AVA_SRC));
+    let out = sx(this.wrapping_add(AVA_DATA)) as u64;
+    call_full(
+        c,
+        WORLD_GET_AVALANCHE_MATRIX,
+        [src, out, a2_full, a3_full, 0, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
+/// `void AvaSplineModifier_Save(AvaSplineModifier* self, Stream* stream)` (0x357848): write
+/// `*(self+0x80)` through stream slot 5, then reload the stream vtable and write `0x30` bytes
+/// from `self+0x10` through stream slot 1.
+pub fn ava_spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let stream = stream_full as u32;
+    let vt = c.lw(stream);
+    let owner = c.lw(this.wrapping_add(AVA_SRC));
+    vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[owner])?;
+    let vt = c.lw(stream);
+    let src = sx(this.wrapping_add(AVA_WRITE_SRC)) as u64;
+    vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 0x30])?;
+    Ok(())
+}
+
+// --- Particle_Update (0x357950). ---------------------------------------------------------------
+
+/// `void Particle_Update(Particle* self)` (0x357950): run the base object update; unless the
+/// modifier block (`+0x1c`) is mid-transform (`+0x10` nonzero), tell the object's vtable slot 1
+/// (`+8`) it is done (`a1 = 3`).
+pub fn particle_update(
+    c: &mut Cpu,
+    this_full: u64,
+    a1_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<()> {
+    call_full(
+        c,
+        MOD_OBJ_UPDATE,
+        [this_full, a1_full, a2_full, a3_full, 0, 0, 0, 0],
+    )?;
+    let this = this_full as u32;
+    let block = c.lw(this.wrapping_add(OBJ_BLOCK));
+    if block != 0 {
+        let field = c.lw((block as u32).wrapping_add(BLOCK_FIELD_10));
+        if field != 0 {
+            return Ok(());
+        }
+    }
+    if this_full != 0 {
+        let vt = c.lw(this.wrapping_add(OBJ_VTABLE));
+        vcall_slot(c, this, vt, OBJ_DONE_SLOT, &[3])?;
+    }
+    Ok(())
+}
+
+// --- MultiParticleMan (0x3579c8 / 0x357a00 / 0x357a78 / 0x357b38 / 0x357b90 / held 0x357d28). ---
+
+/// `MultiParticleMan* MultiParticleMan_ctor(MultiParticleMan* man)` (0x3579c8): publish the
+/// singleton at `gp+0xf38` and clear the four slot pointers at `man+0xc` down to `man+0`; return
+/// whole `man`.
+pub fn multi_particle_man_ctor(c: &mut Cpu, this_full: u64) -> u64 {
+    let this = this_full as u32;
+    let gp = c.g[GP][0] as u32;
+    c.sw(gp.wrapping_add(GP_MULTI_PARTICLE_MAN), this_full);
+    let mut addr = this.wrapping_add(0x0c);
+    let mut count: i32 = 3;
+    loop {
+        c.sw(addr, 0);
+        count = count.wrapping_sub(1);
+        let more = count >= 0;
+        addr = addr.wrapping_sub(4);
+        if !more {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, MP_MAN_CTOR_LOOP);
+        }
+    }
+    this_full
+}
+
+/// `void MultiParticleMan_dtor(self, flags)` (0x357a00): destroy the four owned particle groups
+/// (flags 3), clear the singleton pointer, and free the object when `flags & 1`.
+pub fn multi_particle_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let mut addr = this;
+    let mut count: i32 = 3;
+    loop {
+        let slot = c.lw(addr);
+        if slot != 0 {
+            call_full(c, MULTI_PARTICLE_DTOR, [slot, 3, 0, 0, 0, 0, 0, 0])?;
+        }
+        count = count.wrapping_sub(1);
+        let more = count >= 0;
+        addr = addr.wrapping_add(4);
+        if !more {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, MP_MAN_DTOR_LOOP);
+        }
+    }
+    let gp = c.g[GP][0] as u32;
+    c.sw(gp.wrapping_add(GP_MULTI_PARTICLE_MAN), 0);
+    if (flags_full & 1) != 0 {
+        call_full(c, BUILTIN_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+/// `void MultiParticleMan_CreateSlot(m, i, a2, a3)` (0x357a78): create slot `i`'s particle on
+/// first use through cMemMan_alloc + `MultiParticle_ctor`, store it in the slot, and return the
+/// old body's leftover `v0` (the loaded slot value when occupied, the constructor's whole `v0`
+/// when created).
+pub fn multi_particle_man_create_slot(
+    c: &mut Cpu,
+    this_full: u64,
+    i_full: u64,
+    a2_full: u64,
+    a3_full: u64,
+) -> R<u64> {
+    let this = this_full as u32;
+    let offset = sx((i_full as u32) << 2);
+    let slot_addr = sx(this.wrapping_add(offset as u32)) as u32;
+    let mut v0 = c.lw(slot_addr);
+    if v0 == 0 {
+        let alloc = call_full(
+            c,
+            MEM_MAN_ALLOC,
+            [
+                MP_SLOT_SIZE as u64,
+                MP_SLOT_TAG,
+                MP_SLOT_FLAGS,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        let created = call_full(
+            c,
+            MULTI_PARTICLE_CTOR,
+            [alloc, a2_full, a3_full, 0, 0, 0, 0, 0],
+        )?;
+        c.sw(slot_addr, created);
+        v0 = created;
+    }
+    Ok(v0)
+}
+
+/// `void MultiParticleMan_Clear(MultiParticle** list)` (0x357b38): destroy and clear the four
+/// particle slots at `list[0..3]`.
+pub fn multi_particle_man_clear(c: &mut Cpu, list_full: u64) -> R<()> {
+    let mut addr = list_full as u32;
+    let mut count: i32 = 3;
+    loop {
+        let slot = c.lw(addr);
+        if slot != 0 {
+            call_full(c, MULTI_PARTICLE_DTOR, [slot, 3, 0, 0, 0, 0, 0, 0])?;
+        }
+        c.sw(addr, 0);
+        count = count.wrapping_sub(1);
+        let again = count >= 0;
+        addr = addr.wrapping_add(4);
+        if !again {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, MP_MAN_CLEAR_LOOP);
+        }
+    }
+    Ok(())
+}
+
+/// `void MultiParticleMan_OnSectionUnload(self, arg)` (0x357b90): call
+/// `MultiParticle_RemoveSectionInstances(slot, arg)` for each of the four non-null slots.
+pub fn multi_particle_man_on_section_unload(c: &mut Cpu, this_full: u64, arg_full: u64) -> R<()> {
+    let mut addr = this_full as u32;
+    let mut v0 = c.lw(addr);
+    let mut count: i32 = 3;
+    loop {
+        if v0 != 0 {
+            call_full(
+                c,
+                MULTI_PARTICLE_REMOVE_SECTION_INSTANCES,
+                [v0, arg_full, 0, 0, 0, 0, 0, 0],
+            )?;
+        }
+        addr = addr.wrapping_add(4);
+        count = count.wrapping_sub(1);
+        if count >= 0 {
+            v0 = c.lw(addr);
+            if event_due(c) {
+                deliver_event_here(c, MP_MAN_UNLOAD_LOOP);
+            }
+            continue;
+        }
+        break;
+    }
+    Ok(())
+}
+
+// --- MultiParticle_ctor / MultiParticle_ctor_2 / MultiParticle_dtor (0x357dd8 / 0x357e80 / 0x357fa0). ---
+
+/// `sMultiPart* MultiParticle_ctor(mem, src, owner)` (0x357dd8): store the owner at `+0`, clear
+/// `+4`, allocate the 0xd8-byte data block at `+8` and copy `src` into it, create the emitter,
+/// then copy the descriptor's two quads (`+0x160`, `+0x170`) and its three position floats
+/// (`+0xc0..+0xc8`) plus a zero word to `+0x20`, `+0x30`, `+0x40`; return whole `mem`.
+pub fn multi_particle_ctor(c: &mut Cpu, this_full: u64, src_full: u64, owner_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    c.sw(this.wrapping_add(MP_OWNER), owner_full);
+    c.sw(this.wrapping_add(MP_COUNT), 0);
+    let alloc = call_full(
+        c,
+        MEM_MAN_ALLOC,
+        [
+            MP_DATA_SIZE as u64,
+            MP_ALLOC_TAG,
+            MP_ALLOC_FLAGS,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    c.sw(this.wrapping_add(MP_DATA), alloc);
+    call_full(
+        c,
+        MEM_COPY_3E6574,
+        [alloc, src_full, MP_DATA_SIZE as u64, 0, 0, 0, 0, 0],
+    )?;
+    call_full(
+        c,
+        MULTI_PARTICLE_CREATE_EMITTER,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let desc = c.lw(this.wrapping_add(MP_DESC));
+    let desc_lo = desc as u32;
+    let q1 = rdq(c, desc_lo.wrapping_add(0x160));
+    wrq(c, this.wrapping_add(MP_AB), q1);
+    let q2 = rdq(c, desc_lo.wrapping_add(0x170));
+    wrq(c, this.wrapping_add(MP_AB + 0x10), q2);
+    let f2 = c.bus.read32(desc_lo.wrapping_add(0xc8));
+    let f0 = c.bus.read32(desc_lo.wrapping_add(0xc0));
+    let f1 = c.bus.read32(desc_lo.wrapping_add(0xc4));
+    c.sw(this.wrapping_add(MP_POS), f0 as u64);
+    c.sw(this.wrapping_add(MP_POS + 4), f1 as u64);
+    c.sw(this.wrapping_add(MP_POS + 8), f2 as u64);
+    c.sw(this.wrapping_add(MP_POS + 0xc), 0);
+    Ok(this_full)
+}
+
+/// `void* MultiParticle_ctor_2(mem, stream)` (0x357e80): read the two leading 4-byte fields,
+/// allocate 0xd8 bytes and read them into the data block, create the emitter, load the
+/// descriptor from the stream, read the position (`0x10` at `+0x40`) and boxes (`0x20` at
+/// `+0x20`), and when the count at `+4` is positive read `count * 4` bytes into `*(mem+0xc)`.
+/// The stream vtable is re-read before every read; return whole `mem`.
+pub fn multi_particle_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    let stream = stream_full as u32;
+
+    let vt = c.lw(stream);
+    vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[this_full, 4])?;
+    let vt = c.lw(stream);
+    let dst4 = sx(this.wrapping_add(MP_COUNT)) as u64;
+    vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[dst4, 4])?;
+
+    let alloc = call_full(
+        c,
+        MEM_MAN_ALLOC,
+        [
+            MP_DATA_SIZE as u64,
+            MP_ALLOC_TAG,
+            MP_ALLOC_FLAGS,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    c.sw(this.wrapping_add(MP_DATA), alloc);
+
+    let vt = c.lw(stream);
+    vcall_slot(
+        c,
+        stream,
+        vt,
+        STREAM_READ_SLOT,
+        &[alloc, MP_DATA_SIZE as u64],
+    )?;
+    call_full(
+        c,
+        MULTI_PARTICLE_CREATE_EMITTER,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let desc = c.lw(this.wrapping_add(MP_DESC));
+    call_full(c, DESC_READ_370AF8, [desc, stream_full, 0, 0, 0, 0, 0, 0])?;
+
+    let vt = c.lw(stream);
+    let pos_dst = sx(this.wrapping_add(MP_POS)) as u64;
+    vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[pos_dst, 0x10])?;
+    let vt = c.lw(stream);
+    let ab_dst = sx(this.wrapping_add(MP_AB)) as u64;
+    vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[ab_dst, 0x20])?;
+
+    let count = c.lw(this.wrapping_add(MP_COUNT));
+    let size = sx((count as u32) << 2);
+    if (count as i64) > 0 {
+        let vt = c.lw(stream);
+        let data = c.lw(this.wrapping_add(MP_ITEMS));
+        vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[data, size as u64])?;
+    }
+    Ok(this_full)
+}
+
+/// `void MultiParticle_dtor(self, flags)` (0x357fa0): free the particle data pointer (`+8`),
+/// the optional buffer (`+0xc`), notify the optional owner (`+0x10`) through its vtable slot 1
+/// with `(owner, 3)`, and free the object itself when `flags & 1`.
+pub fn multi_particle_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let data = c.lw(this.wrapping_add(MP_DATA));
+    call_full(c, BUILTIN_DELETE, [data, 0, 0, 0, 0, 0, 0, 0])?;
+    let buf = c.lw(this.wrapping_add(MP_ITEMS));
+    if buf != 0 {
+        call_full(c, MEM_FREE, [buf, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    let owner = c.lw(this.wrapping_add(MP_DESC));
+    if owner != 0 {
+        let vt = c.lw((owner as u32).wrapping_add(MP_DTOR_OWNER_VTABLE));
+        vcall_slot(c, owner as u32, vt, OBJ_DONE_SLOT, &[3])?;
+    }
+    if (flags_full & 1) != 0 {
+        call_full(c, BUILTIN_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_object_ctor_2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = object_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_position_modifier_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = position_modifier_ctor(c, arg64(c, 0), arg64(c, 1));
+    c.g[V0][0] = v;
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_position_modifier_update_transform(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    position_modifier_update_transform(c, arg64(c, 0));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_parent_modifier_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = parent_modifier_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_parent_modifier_ctor_2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = parent_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_parent_modifier_v22(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = parent_modifier_v22(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_parent_modifier_save(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = parent_modifier_save(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_magnet_modifier_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = magnet_modifier_ctor(
+        c,
+        arg64(c, 0),
+        arg64(c, 1),
+        arg64(c, 2),
+        farg(c, 0),
+        farg(c, 1),
+    );
+    c.g[V0][0] = v;
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_magnet_modifier_ctor_2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = magnet_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_magnet_modifier_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = magnet_modifier_update(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_magnet_modifier_update_transform(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    magnet_modifier_update_transform(c, arg64(c, 0));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_magnet_modifier_v09(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = magnet_modifier_v09(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_magnet_modifier_save(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = magnet_modifier_save(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_ava_spline_modifier_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = ava_spline_modifier_ctor(c, arg64(c, 0), arg64(c, 1));
+    c.g[V0][0] = v;
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_ava_spline_modifier_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ava_spline_modifier_update(c, arg64(c, 0), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_ava_spline_modifier_save(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ava_spline_modifier_save(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_particle_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = particle_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_particle_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = particle_update(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_multi_particle_man_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = multi_particle_man_ctor(c, arg64(c, 0));
+    c.g[V0][0] = v;
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_multi_particle_man_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_particle_man_dtor(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_multi_particle_man_create_slot(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_particle_man_create_slot(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_multi_particle_man_clear(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_particle_man_clear(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_multi_particle_man_on_section_unload(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_particle_man_on_section_unload(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_multi_particle_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_particle_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_multi_particle_ctor_2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_particle_ctor_2(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_multi_particle_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_particle_dtor(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
 
 /// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0035_6e60, a_object_ctor_2, "Object_ctor_2"),
+    (
+        0x0035_6eb8,
+        a_position_modifier_ctor,
+        "PositionModifier_ctor",
+    ),
+    (
+        0x0035_6ff0,
+        a_position_modifier_update_transform,
+        "PositionModifier_UpdateTransform",
+    ),
+    (0x0035_7038, a_parent_modifier_ctor, "ParentModifier_ctor"),
+    (
+        0x0035_7090,
+        a_parent_modifier_ctor_2,
+        "ParentModifier_ctor_2",
+    ),
+    (0x0035_7210, a_parent_modifier_v22, "ParentModifier_v22"),
+    (0x0035_7278, a_parent_modifier_save, "ParentModifier_Save"),
+    (0x0035_72e0, a_magnet_modifier_ctor, "MagnetModifier_ctor"),
+    (
+        0x0035_7358,
+        a_magnet_modifier_ctor_2,
+        "MagnetModifier_ctor_2",
+    ),
+    (
+        0x0035_73f8,
+        a_magnet_modifier_update,
+        "MagnetModifier_Update",
+    ),
+    (
+        0x0035_7528,
+        a_magnet_modifier_update_transform,
+        "MagnetModifier_UpdateTransform",
+    ),
+    (0x0035_7660, a_magnet_modifier_v09, "MagnetModifier_v09"),
+    (0x0035_76d0, a_magnet_modifier_save, "MagnetModifier_Save"),
+    (
+        0x0035_7750,
+        a_ava_spline_modifier_ctor,
+        "AvaSplineModifier_ctor",
+    ),
+    (
+        0x0035_7820,
+        a_ava_spline_modifier_update,
+        "AvaSplineModifier_Update",
+    ),
+    (
+        0x0035_7848,
+        a_ava_spline_modifier_save,
+        "AvaSplineModifier_Save",
+    ),
+    (0x0035_7918, a_particle_ctor, "Particle_ctor"),
+    (0x0035_7950, a_particle_update, "Particle_Update"),
+    (
+        0x0035_79c8,
+        a_multi_particle_man_ctor,
+        "MultiParticleMan_ctor",
+    ),
+    (
+        0x0035_7a00,
+        a_multi_particle_man_dtor,
+        "MultiParticleMan_dtor",
+    ),
+    (
+        0x0035_7a78,
+        a_multi_particle_man_create_slot,
+        "MultiParticleMan_CreateSlot",
+    ),
+    (
+        0x0035_7b38,
+        a_multi_particle_man_clear,
+        "MultiParticleMan_Clear",
+    ),
+    (
+        0x0035_7b90,
+        a_multi_particle_man_on_section_unload,
+        "MultiParticleMan_OnSectionUnload",
+    ),
+    // 0x0035_7d28 MultiParticleMan_Load is held (Rule 4, frame+0 `has` out-word).
+    (0x0035_7dd8, a_multi_particle_ctor, "MultiParticle_ctor"),
+    (0x0035_7e80, a_multi_particle_ctor_2, "MultiParticle_ctor_2"),
+    (0x0035_7fa0, a_multi_particle_dtor, "MultiParticle_dtor"),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::sx;
+    use ssx3_ee_rt::Cpu;
+
+    /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `movenode_2`).
+    const GATE: u32 = DATA + 0x2cd0;
+    const MAGIC: u32 = 0x5e22_001e;
+
+    /// Private fixture range: DATA + 0x1e_0000 .. 0x1e_9000.
+    const FIX: u32 = DATA + 0x1e_0000;
+    const RESULT: u32 = FIX;
+    const CFG: u32 = FIX + 0x100;
+
+    const CFG_ALLOC_RET: u32 = 0x00;
+    const CFG_CTOR_RET: u32 = 0x08;
+    const CFG_TICK_F0: u32 = 0x10;
+    const CFG_RIDER_POS: u32 = 0x18;
+    const CFG_WORLD_GET: u32 = 0x20;
+    const CFG_MISS_ZERO: u32 = 0x28;
+    const CFG_MUT_STREAM: u32 = 0x30;
+    const CFG_MUT_VT: u32 = 0x34;
+    const CFG_MUT2_STREAM: u32 = 0x38;
+    const CFG_MUT2_VT: u32 = 0x3c;
+    const CFG_MUT_ADDR: u32 = 0x40;
+    const CFG_MUT_VAL: u32 = 0x44;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn put64(c: &mut Cpu, a: u32, v: u64) {
+        c.bus.write64(a, v);
+    }
+
+    fn full64(r: &mut Rng) -> u64 {
+        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+    }
+
+    fn high_bits(r: &mut Rng, seed: u32) -> u64 {
+        match seed % 4 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            2 => 0xffff_ffff_0000_0000,
+            _ => full64(r) & 0xffff_ffff_0000_0000,
+        }
+    }
+
+    fn ptr_hi(ptr: u32, hi: u64) -> u64 {
+        hi | ptr as u64
+    }
+
+    fn delta_i16(seed: u32, r: &mut Rng) -> i16 {
+        match seed % 6 {
+            0 => 0,
+            1 => 4,
+            2 => -4,
+            3 => 0x7ffc,
+            4 => i16::MIN,
+            _ => (r.next_u32() as i16) & !3,
+        }
+    }
+
+    fn set_slot(c: &mut Cpu, vt: u32, off: u32, delta: i16, target: u32) {
+        c.bus.write16(vt.wrapping_add(off), delta as u16);
+        put32(c, vt.wrapping_add(off + 4), target);
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        put64(c, RESULT, 0);
+        for i in 0..(0x60 / 4) {
+            put32(c, CFG + 4 * i, 0);
+        }
+        c.hooks.miss = miss_cfg;
+        arm(c);
+        r
+    }
+
+    fn miss_cfg(c: &mut Cpu, target: u32) {
+        fakes::fake_call(c, target);
+        if c.bus.read32(CFG + CFG_MISS_ZERO) != 0 {
+            c.g[V0][0] = 0;
+        }
+        let new_vt = c.bus.read32(CFG + CFG_MUT_VT);
+        if new_vt != 0 {
+            let stream = c.bus.read32(CFG + CFG_MUT_STREAM);
+            if stream != 0 {
+                c.bus.write32(stream, new_vt);
+            }
+            c.bus.write32(CFG + CFG_MUT_VT, 0);
+        } else {
+            let new_vt = c.bus.read32(CFG + CFG_MUT2_VT);
+            if new_vt != 0 {
+                let stream = c.bus.read32(CFG + CFG_MUT2_STREAM);
+                if stream != 0 {
+                    c.bus.write32(stream, new_vt);
+                }
+                c.bus.write32(CFG + CFG_MUT2_VT, 0);
+            }
+        }
+        let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
+        if addr != 0 {
+            let val = c.bus.read32(CFG + CFG_MUT_VAL);
+            c.bus.write32(addr, val);
+            c.bus.write32(CFG + CFG_MUT_ADDR, 0);
+        }
+    }
+
+    // --- Gated fake callees. -------------------------------------------------------------------
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    $(
+                        hook(
+                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            $name,
+                            prev_cell($name),
+                        );
+                    )*
+                });
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_mod_obj_ctor_2 s11 OVERRIDE_003552D8 f_003552d8__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_position_modifier_ctor s11 OVERRIDE_00356EB8 f_00356eb8__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_position_modifier_ctor_3 s11 OVERRIDE_00356F68 f_00356f68__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_position_modifier_save s11 OVERRIDE_00357000 f_00357000__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_mod_obj_update s11 OVERRIDE_00356198 f_00356198__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_multi_particle_dtor s11 OVERRIDE_00357FA0 f_00357fa0__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_multi_particle_ctor s11 OVERRIDE_00357DD8 f_00357dd8__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_CTOR_RET);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_remove_section s11 OVERRIDE_00358140 f_00358140__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_mem_man_alloc s10 OVERRIDE_00317D70 f_00317d70__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_builtin_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_mem_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_mem_copy s14 OVERRIDE_003E6574 f_003e6574__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_desc_read s12 OVERRIDE_00370AF8 f_00370af8__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_create_emitter s11 OVERRIDE_00358020 f_00358020__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_world_get_rider s09 OVERRIDE_002D1B08 f_002d1b08__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_WORLD_GET);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_world_get_rider_position s09 OVERRIDE_002D1B58 f_002d1b58__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_RIDER_POS);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_world_get_seconds_per_tick s09 OVERRIDE_002D1C70 f_002d1c70__generated |c| {
+            c.f[0] = c.bus.read32(CFG + CFG_TICK_F0);
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_world_get_avalanche_matrix s09 OVERRIDE_002D1CF0 f_002d1cf0__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+    }
+
+    macro_rules! pair_void {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+            }
+        };
+    }
+
+    macro_rules! pair_u64 {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
+    // --- Object_ctor_2 (0x356e60). -------------------------------------------------------------
+    // Straight line: base constructor receives all four incoming whole lanes, then the vtable is
+    // stored at self+0xc; whole self is returned.
+
+    pair_u64!(
+        old_object_ctor_2,
+        new_object_ctor_2,
+        ssx3_ee::s11::f_00356e60__generated,
+        a_object_ctor_2
+    );
+
+    #[test]
+    fn object_ctor_2_boundary() {
+        fakes::boundary(old_object_ctor_2, new_object_ctor_2, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00356e60);
+            let this = FIX + 0x1000;
+            fill(c, &mut r, this, 0x40 / 4);
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- PositionModifier_ctor (0x356eb8). -----------------------------------------------------
+    // Leaf. Branches: none; source quad may alias the object (read after the vtable store); all
+    // four identity quads are loaded before stored; returns whole self.
+
+    pair_u64!(
+        old_position_modifier_ctor,
+        new_position_modifier_ctor,
+        ssx3_ee::s11::f_00356eb8__generated,
+        a_position_modifier_ctor
+    );
+
+    #[test]
+    fn position_modifier_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_position_modifier_ctor,
+            new_position_modifier_ctor,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00356eb8);
+                let this = FIX + 0x1000;
+                let pos_base = FIX + 0x3000;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, pos_base, 0x40 / 4);
+                fill(c, &mut r, IDENTITY_MATRIX, 0x40 / 4);
+                let pos = match seed % 4 {
+                    0 => this,
+                    1 => this + 0x30,
+                    2 => this + 0x70,
+                    _ => pos_base,
+                };
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(pos, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- PositionModifier_UpdateTransform (0x356ff0). -------------------------------------------
+    // Leaf. Copies the quad at self+0x30 to self+0x80 and clears self+0x44.
+
+    pair_void!(
+        old_position_modifier_update_transform,
+        new_position_modifier_update_transform,
+        ssx3_ee::s11::f_00356ff0__generated,
+        a_position_modifier_update_transform
+    );
+
+    #[test]
+    fn position_modifier_update_transform_boundary() {
+        fakes::boundary_mapped(
+            old_position_modifier_update_transform,
+            new_position_modifier_update_transform,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00356ff0);
+                let this = FIX + 0x1000;
+                fill(c, &mut r, this, 0x100 / 4);
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- ParentModifier_ctor (0x357038). -------------------------------------------------------
+    // Straight line: base call lanes (self, pos, a2, pos), then stores a1 at +0xa0, a2 at +0x90
+    // and the parent vtable; returns whole self.
+
+    pair_u64!(
+        old_parent_modifier_ctor,
+        new_parent_modifier_ctor,
+        ssx3_ee::s11::f_00357038__generated,
+        a_parent_modifier_ctor
+    );
+
+    #[test]
+    fn parent_modifier_ctor_boundary() {
+        fakes::boundary(
+            old_parent_modifier_ctor,
+            new_parent_modifier_ctor,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357038);
+                let this = FIX + 0x1000;
+                let pos = FIX + 0x3000;
+                fill(c, &mut r, this, 0x100 / 4);
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = ptr_hi(pos, high_bits(&mut r, seed / 2));
+            },
+        );
+    }
+
+    // --- ParentModifier_ctor_2 (0x357090). -----------------------------------------------------
+    // Branches: stream vt reload after the slot-2 write may switch vt1 -> vt2; slot-3 getter may
+    // return zero or nonzero (stored low word at +0xa0); returns whole self.
+
+    pair_u64!(
+        old_parent_modifier_ctor_2,
+        new_parent_modifier_ctor_2,
+        ssx3_ee::s11::f_00357090__generated,
+        a_parent_modifier_ctor_2
+    );
+
+    #[test]
+    fn parent_modifier_ctor_2_boundary() {
+        fakes::boundary(
+            old_parent_modifier_ctor_2,
+            new_parent_modifier_ctor_2,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357090);
+                let this = FIX + 0x1000;
+                let stream = FIX + 0x6000;
+                let vt1 = FIX + 0x6100;
+                let vt2 = FIX + 0x6200;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, stream, 0x40 / 4);
+                fill(c, &mut r, vt1, 0x40 / 4);
+                fill(c, &mut r, vt2, 0x40 / 4);
+                put32(c, stream, vt1);
+                set_slot(c, vt1, STREAM_READ_SLOT, delta_i16(seed, &mut r), FAKE);
+                set_slot(c, vt1, STREAM_PTR_SLOT, delta_i16(seed + 1, &mut r), FAKE);
+                set_slot(c, vt2, STREAM_READ_SLOT, delta_i16(seed + 2, &mut r), FAKE);
+                set_slot(c, vt2, STREAM_PTR_SLOT, delta_i16(seed + 3, &mut r), FAKE);
+                if seed % 2 == 0 {
+                    put32(c, CFG + CFG_MUT_STREAM, stream);
+                    put32(c, CFG + CFG_MUT_VT, vt2);
+                }
+                if seed % 3 == 0 {
+                    put32(c, CFG + CFG_MISS_ZERO, 1);
+                }
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- ParentModifier_v22 (0x357210). --------------------------------------------------------
+    // Branches: no parent (+0xa0 null), parent without owner (+0xc null), full attach path with
+    // temporary obj+0x5c store and restore (the virtual call also mutates obj+0x5c).
+
+    pair_void!(
+        old_parent_modifier_v22,
+        new_parent_modifier_v22,
+        ssx3_ee::s11::f_00357210__generated,
+        a_parent_modifier_v22
+    );
+
+    #[test]
+    fn parent_modifier_v22_boundary() {
+        fakes::boundary(
+            old_parent_modifier_v22,
+            new_parent_modifier_v22,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357210);
+                let this = FIX + 0x1000;
+                let obj = FIX + 0x2000;
+                let parent = FIX + 0x3000;
+                let owner = FIX + 0x4000;
+                let vt = FIX + 0x4100;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, obj, 0x80 / 4);
+                fill(c, &mut r, parent, 0x40 / 4);
+                fill(c, &mut r, owner, 0x40 / 4);
+                fill(c, &mut r, vt, 0x180 / 4);
+                let kind = seed % 4;
+                put32(
+                    c,
+                    this + PARENTMOD_PARENT,
+                    if kind == 0 { 0 } else { parent },
+                );
+                put32(c, parent + OBJ_VTABLE, if kind == 1 { 0 } else { owner });
+                put32(c, owner + OBJ_VTABLE, vt);
+                put32(c, this + PARENTMOD_FIELD_90, r.next_u32());
+                set_slot(c, vt, PARENT_ATTACH_SLOT, delta_i16(seed, &mut r), FAKE);
+                if seed % 3 == 0 {
+                    put32(c, CFG + CFG_MUT_ADDR, obj + OBJ_FIELD_5C);
+                    put32(c, CFG + CFG_MUT_VAL, r.next_u32());
+                }
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(obj, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- ParentModifier_Save (0x357278). -------------------------------------------------------
+    // Straight line: base save with all four lanes, then stream slot-1 write of self+0x90 and
+    // slot-5 write of *(self+0xa0); vt re-read between writes (vt1 -> vt2).
+
+    pair_void!(
+        old_parent_modifier_save,
+        new_parent_modifier_save,
+        ssx3_ee::s11::f_00357278__generated,
+        a_parent_modifier_save
+    );
+
+    #[test]
+    fn parent_modifier_save_boundary() {
+        fakes::boundary(
+            old_parent_modifier_save,
+            new_parent_modifier_save,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357278);
+                let this = FIX + 0x1000;
+                let stream = FIX + 0x6000;
+                let vt1 = FIX + 0x6100;
+                let vt2 = FIX + 0x6200;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, stream, 0x40 / 4);
+                fill(c, &mut r, vt1, 0x40 / 4);
+                fill(c, &mut r, vt2, 0x40 / 4);
+                put32(c, stream, vt1);
+                set_slot(c, vt1, STREAM_WRITE_SLOT, delta_i16(seed, &mut r), FAKE);
+                set_slot(c, vt1, STREAM_OBJ_SLOT, delta_i16(seed + 1, &mut r), FAKE);
+                set_slot(c, vt2, STREAM_WRITE_SLOT, delta_i16(seed + 2, &mut r), FAKE);
+                set_slot(c, vt2, STREAM_OBJ_SLOT, delta_i16(seed + 3, &mut r), FAKE);
+                if seed % 2 == 0 {
+                    put32(c, CFG + CFG_MUT_STREAM, stream);
+                    put32(c, CFG + CFG_MUT_VT, vt2);
+                }
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MagnetModifier_ctor (0x3572e0). -------------------------------------------------------
+    // Leaf. Speed is the second float times the gp-0x2a84 float (PS2 mul.s); matrix copy fills
+    // +0x60..+0x9f and its last row (now at +0x90) is copied to +0x10; returns whole self.
+
+    pair_u64!(
+        old_magnet_modifier_ctor,
+        new_magnet_modifier_ctor,
+        ssx3_ee::s11::f_003572e0__generated,
+        a_magnet_modifier_ctor
+    );
+
+    #[test]
+    fn magnet_modifier_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_magnet_modifier_ctor,
+            new_magnet_modifier_ctor,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x003572e0);
+                let this = FIX + 0x1000;
+                let mat = FIX + 0x4000;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, mat, 0x40 / 4);
+                c.bus.write32(
+                    GAME_GP.wrapping_sub(GP_MAGNET_SCALE),
+                    if seed % 3 == 0 {
+                        r.edge_f32()
+                    } else {
+                        0x41b0_f000
+                    },
+                );
+                c.f[12] = if seed % 4 == 0 {
+                    r.edge_f32()
+                } else {
+                    1.5f32.to_bits()
+                };
+                c.f[13] = if seed % 4 == 1 {
+                    r.edge_f32()
+                } else {
+                    2.25f32.to_bits()
+                };
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(FIX + 0x2000, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = ptr_hi(mat, high_bits(&mut r, seed + 1));
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- MagnetModifier_ctor_2 (0x357358). -----------------------------------------------------
+    // Three stream reads through the stream vtable (slot 3 getter, slot 2 0x50, slot 2 0x40);
+    // vt reloads before each call, tested with vt1 -> vt2 -> vt3 mutations; getter zero/nonzero;
+    // returns whole self.
+
+    pair_u64!(
+        old_magnet_modifier_ctor_2,
+        new_magnet_modifier_ctor_2,
+        ssx3_ee::s11::f_00357358__generated,
+        a_magnet_modifier_ctor_2
+    );
+
+    #[test]
+    fn magnet_modifier_ctor_2_boundary() {
+        fakes::boundary(
+            old_magnet_modifier_ctor_2,
+            new_magnet_modifier_ctor_2,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357358);
+                let this = FIX + 0x1000;
+                let stream = FIX + 0x6000;
+                let vt1 = FIX + 0x6100;
+                let vt2 = FIX + 0x6200;
+                let vt3 = FIX + 0x6300;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, stream, 0x40 / 4);
+                for vt in [vt1, vt2, vt3] {
+                    fill(c, &mut r, vt, 0x40 / 4);
+                }
+                put32(c, stream, vt1);
+                for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
+                    set_slot(
+                        c,
+                        vt,
+                        STREAM_PTR_SLOT,
+                        delta_i16(seed + i as u32, &mut r),
+                        FAKE,
+                    );
+                    set_slot(
+                        c,
+                        vt,
+                        STREAM_READ_SLOT,
+                        delta_i16(seed + 4 + i as u32, &mut r),
+                        FAKE,
+                    );
+                }
+                match seed % 3 {
+                    0 => {}
+                    1 => {
+                        put32(c, CFG + CFG_MUT_STREAM, stream);
+                        put32(c, CFG + CFG_MUT_VT, vt2);
+                    }
+                    _ => {
+                        put32(c, CFG + CFG_MUT_STREAM, stream);
+                        put32(c, CFG + CFG_MUT_VT, vt2);
+                        put32(c, CFG + CFG_MUT2_STREAM, stream);
+                        put32(c, CFG + CFG_MUT2_VT, vt3);
+                    }
+                }
+                if seed % 4 == 0 {
+                    put32(c, CFG + CFG_MISS_ZERO, 1);
+                }
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MagnetModifier_Update (0x3573f8). -----------------------------------------------------
+    // Branches: negative target (early exit, leftover v0 = target word); len(d) < 50 (arrived);
+    // len >= 50 with step length <= len (pos += step) and step length > len (clamp to d, arrived);
+    // edge floats in the tick/rider pull. Returns old leftover v0.
+
+    pair_u64!(
+        old_magnet_modifier_update,
+        new_magnet_modifier_update,
+        ssx3_ee::s11::f_003573f8__generated,
+        a_magnet_modifier_update
+    );
+
+    #[test]
+    fn magnet_modifier_update_boundary() {
+        fakes::boundary(
+            old_magnet_modifier_update,
+            new_magnet_modifier_update,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x003573f8);
+                let this = FIX + 0x1000;
+                let tgt = FIX + 0x5000;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, tgt, 0x10 / 4);
+                let mode = seed % 8;
+                let target = match mode {
+                    0 => 0xffff_ffffu32,
+                    1 => 0x8000_0000u32,
+                    _ => 1 + (seed % 5) as u32,
+                };
+                put32(c, this + MAGNET_TARGET, target);
+                let tick = if mode >= 5 {
+                    r.edge_f32()
+                } else {
+                    1.0f32.to_bits()
+                };
+                put32(c, CFG + CFG_TICK_F0, tick);
+                put64(c, CFG + CFG_RIDER_POS, ptr_hi(tgt, high_bits(&mut r, seed)));
+                match mode {
+                    2 => {
+                        for i in 0..4 {
+                            put32(c, this + MAGNET_POS + 4 * i, 0);
+                            put32(c, tgt + 4 * i, 0);
+                        }
+                        put32(c, this + MAGNET_POS, 0.0f32.to_bits());
+                        put32(c, tgt, 3.0f32.to_bits());
+                        put32(c, this + MAGNET_SPEED, 1.0f32.to_bits());
+                        put32(c, this + MAGNET_TIME, 1.0f32.to_bits());
+                    }
+                    3 => {
+                        for i in 0..4 {
+                            put32(c, this + MAGNET_POS + 4 * i, 0);
+                            put32(c, tgt + 4 * i, 0);
+                        }
+                        put32(c, this + MAGNET_POS, 0.0f32.to_bits());
+                        put32(c, tgt, 100.0f32.to_bits());
+                        put32(c, this + MAGNET_SPEED, 100.0f32.to_bits());
+                        put32(c, this + MAGNET_TIME, 2.0f32.to_bits());
+                    }
+                    4 => {
+                        for i in 0..4 {
+                            put32(c, this + MAGNET_POS + 4 * i, 0);
+                            put32(c, tgt + 4 * i, 0);
+                        }
+                        put32(c, this + MAGNET_POS, 0.0f32.to_bits());
+                        put32(c, tgt, 100.0f32.to_bits());
+                        put32(c, this + MAGNET_SPEED, 1.0f32.to_bits());
+                        put32(c, this + MAGNET_TIME, 1.0f32.to_bits());
+                    }
+                    5..=7 => {
+                        for i in 0..4 {
+                            put32(c, this + MAGNET_POS + 4 * i, r.edge_f32());
+                            put32(c, tgt + 4 * i, r.edge_f32());
+                        }
+                        put32(c, this + MAGNET_SPEED, r.edge_f32());
+                        put32(c, this + MAGNET_TIME, r.edge_f32());
+                    }
+                    _ => {}
+                }
+                c.f[12] = r.edge_f32();
+                c.f[13] = r.edge_f32();
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    /// Typed-only tick-rate check: the distance step scales by 60/rate, so one second of motion
+    /// at 120 Hz covers the same distance as a 60 Hz frame.
+    #[test]
+    fn magnet_modifier_update_follows_the_rate() {
+        let run = |hz: u32| -> f32 {
+            let mut c = crate::difftest::fresh();
+            let mut r = prepare(&mut c, 0, 0x003573f8);
+            let this = FIX + 0x1000;
+            let tgt = FIX + 0x5000;
+            fill(&mut c, &mut r, this, 0x100 / 4);
+            for i in 0..4 {
+                put32(&mut c, this + MAGNET_POS + 4 * i, 0);
+                put32(&mut c, tgt + 4 * i, 0);
+            }
+            put32(&mut c, tgt, 100.0f32.to_bits());
+            put32(&mut c, this + MAGNET_TARGET, 1);
+            put32(&mut c, this + MAGNET_SPEED, 50.0f32.to_bits());
+            put32(&mut c, this + MAGNET_TIME, 1.0f32.to_bits());
+            put32(&mut c, CFG + CFG_TICK_F0, 1.0f32.to_bits());
+            put64(&mut c, CFG + CFG_RIDER_POS, tgt as u64);
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            c.g[A0][0] = sx(this);
+            magnet_modifier_update(&mut c, sx(this)).unwrap();
+            f32::from_bits(c.bus.read32(this + MAGNET_POS))
+        };
+        assert_eq!(run(60), 100.0);
+        assert_eq!(run(120), 50.0);
+    }
+
+    // --- MagnetModifier_UpdateTransform (0x357528). ---------------------------------------------
+    // Leaf. Copies the quad at self+0x10 to self+0x90 and clears self+0x50.
+
+    pair_void!(
+        old_magnet_modifier_update_transform,
+        new_magnet_modifier_update_transform,
+        ssx3_ee::s11::f_00357528__generated,
+        a_magnet_modifier_update_transform
+    );
+
+    #[test]
+    fn magnet_modifier_update_transform_boundary() {
+        fakes::boundary_mapped(
+            old_magnet_modifier_update_transform,
+            new_magnet_modifier_update_transform,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357528);
+                let this = FIX + 0x1000;
+                fill(c, &mut r, this, 0x100 / 4);
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- MagnetModifier_v09 (0x357660). --------------------------------------------------------
+    // Branches: cached id equal (whole 64-bit, returns +0x54 sign-extended), cached id different
+    // (0), unset (-1) with rider lookup + validity slot zero/nonzero (id stored low word), and
+    // high-bit differences in the id comparison.
+
+    pair_u64!(
+        old_magnet_modifier_v09,
+        new_magnet_modifier_v09,
+        ssx3_ee::s11::f_00357660__generated,
+        a_magnet_modifier_v09
+    );
+
+    #[test]
+    fn magnet_modifier_v09_boundary() {
+        fakes::boundary(
+            old_magnet_modifier_v09,
+            new_magnet_modifier_v09,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357660);
+                let this = FIX + 0x1000;
+                let obj = FIX + 0x2000;
+                let vt = FIX + 0x2100;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, obj, 0x40 / 4);
+                fill(c, &mut r, vt, 0x60 / 4);
+                put32(c, obj, vt);
+                set_slot(c, vt, RIDER_CHECK_SLOT, delta_i16(seed, &mut r), FAKE);
+                put32(c, CFG + CFG_WORLD_GET, obj);
+                let id = match seed % 6 {
+                    0 => 0x0000_0000_0000_0010u64,
+                    1 => 0x0000_0001_0000_0010u64,
+                    2 => 0xffff_ffff_0000_0010u64,
+                    3 => 0x8000_0002_0000_0007u64,
+                    4 => 0x0000_0000_0000_0020u64,
+                    _ => full64(&mut r),
+                };
+                let cur = match seed % 4 {
+                    0 => 0xffff_ffffu32,
+                    1 => 0x0000_0010u32,
+                    2 => 0x0000_0020u32,
+                    _ => 0xffff_ffffu32,
+                };
+                put32(c, this + MAGNET_TARGET, cur);
+                put32(c, this + MAGNET_ARRIVED, 0x8000_0005u32);
+                if seed % 5 == 0 {
+                    put32(c, CFG + CFG_MISS_ZERO, 1);
+                }
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = id;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MagnetModifier_Save (0x3576d0). -------------------------------------------------------
+    // Three stream calls: slot 5 owner write, slot 1 write 0x50, slot 1 write 0x40; the stream
+    // vtable is re-read before each call (mutations vt1 -> vt2 -> vt3).
+
+    pair_void!(
+        old_magnet_modifier_save,
+        new_magnet_modifier_save,
+        ssx3_ee::s11::f_003576d0__generated,
+        a_magnet_modifier_save
+    );
+
+    #[test]
+    fn magnet_modifier_save_boundary() {
+        fakes::boundary(
+            old_magnet_modifier_save,
+            new_magnet_modifier_save,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x003576d0);
+                let this = FIX + 0x1000;
+                let stream = FIX + 0x6000;
+                let vt1 = FIX + 0x6100;
+                let vt2 = FIX + 0x6200;
+                let vt3 = FIX + 0x6300;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, stream, 0x40 / 4);
+                for vt in [vt1, vt2, vt3] {
+                    fill(c, &mut r, vt, 0x40 / 4);
+                }
+                put32(c, stream, vt1);
+                for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
+                    set_slot(
+                        c,
+                        vt,
+                        STREAM_OBJ_SLOT,
+                        delta_i16(seed + i as u32, &mut r),
+                        FAKE,
+                    );
+                    set_slot(
+                        c,
+                        vt,
+                        STREAM_WRITE_SLOT,
+                        delta_i16(seed + 4 + i as u32, &mut r),
+                        FAKE,
+                    );
+                }
+                match seed % 3 {
+                    0 => {}
+                    1 => {
+                        put32(c, CFG + CFG_MUT_STREAM, stream);
+                        put32(c, CFG + CFG_MUT_VT, vt2);
+                    }
+                    _ => {
+                        put32(c, CFG + CFG_MUT_STREAM, stream);
+                        put32(c, CFG + CFG_MUT_VT, vt2);
+                        put32(c, CFG + CFG_MUT2_STREAM, stream);
+                        put32(c, CFG + CFG_MUT2_VT, vt3);
+                    }
+                }
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- AvaSplineModifier_ctor (0x357750). ----------------------------------------------------
+    // Leaf. Copies four quads from src+0x10 to self+0x40 (loads all before stores; src may alias
+    // self overlapping the destination); returns whole self.
+
+    pair_u64!(
+        old_ava_spline_modifier_ctor,
+        new_ava_spline_modifier_ctor,
+        ssx3_ee::s11::f_00357750__generated,
+        a_ava_spline_modifier_ctor
+    );
+
+    #[test]
+    fn ava_spline_modifier_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_ava_spline_modifier_ctor,
+            new_ava_spline_modifier_ctor,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357750);
+                let this = FIX + 0x1000;
+                let src_base = FIX + 0x5000;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, src_base, 0x60 / 4);
+                let src = match seed % 4 {
+                    0 => this,
+                    1 => this + 0x20,
+                    2 => this + 0x30,
+                    _ => src_base,
+                };
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(src, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- AvaSplineModifier_Update (0x357820). --------------------------------------------------
+    // Straight line: World_GetAvalancheMatrix(*(self+0x80), self+0x40) with incoming a2/a3.
+
+    pair_void!(
+        old_ava_spline_modifier_update,
+        new_ava_spline_modifier_update,
+        ssx3_ee::s11::f_00357820__generated,
+        a_ava_spline_modifier_update
+    );
+
+    #[test]
+    fn ava_spline_modifier_update_boundary() {
+        fakes::boundary(
+            old_ava_spline_modifier_update,
+            new_ava_spline_modifier_update,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357820);
+                let this = FIX + 0x1000;
+                fill(c, &mut r, this, 0x100 / 4);
+                put32(
+                    c,
+                    this + AVA_SRC,
+                    0x8000_3000u32.wrapping_add((seed % 4) * 0x100),
+                );
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- AvaSplineModifier_Save (0x357848). ----------------------------------------------------
+    // Two stream calls: slot 5 writes *(self+0x80), then reload vt and slot 1 writes 0x30 bytes
+    // from self+0x10; mutations vt1 -> vt2 -> vt3.
+
+    pair_void!(
+        old_ava_spline_modifier_save,
+        new_ava_spline_modifier_save,
+        ssx3_ee::s11::f_00357848__generated,
+        a_ava_spline_modifier_save
+    );
+
+    #[test]
+    fn ava_spline_modifier_save_boundary() {
+        fakes::boundary(
+            old_ava_spline_modifier_save,
+            new_ava_spline_modifier_save,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357848);
+                let this = FIX + 0x1000;
+                let stream = FIX + 0x6000;
+                let vt1 = FIX + 0x6100;
+                let vt2 = FIX + 0x6200;
+                let vt3 = FIX + 0x6300;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, stream, 0x40 / 4);
+                for vt in [vt1, vt2, vt3] {
+                    fill(c, &mut r, vt, 0x40 / 4);
+                }
+                put32(c, stream, vt1);
+                for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
+                    set_slot(
+                        c,
+                        vt,
+                        STREAM_OBJ_SLOT,
+                        delta_i16(seed + i as u32, &mut r),
+                        FAKE,
+                    );
+                    set_slot(
+                        c,
+                        vt,
+                        STREAM_WRITE_SLOT,
+                        delta_i16(seed + 4 + i as u32, &mut r),
+                        FAKE,
+                    );
+                }
+                if seed % 3 != 0 {
+                    put32(c, CFG + CFG_MUT_STREAM, stream);
+                    put32(c, CFG + CFG_MUT_VT, vt2);
+                }
+                if seed % 3 == 2 {
+                    put32(c, CFG + CFG_MUT2_STREAM, stream);
+                    put32(c, CFG + CFG_MUT2_VT, vt3);
+                }
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- Particle_ctor (0x357918). -------------------------------------------------------------
+    // Straight line: base constructor gets all four incoming lanes, then the particle vtable is
+    // stored at self+0xc; whole self is returned.
+
+    pair_u64!(
+        old_particle_ctor,
+        new_particle_ctor,
+        ssx3_ee::s11::f_00357918__generated,
+        a_particle_ctor
+    );
+
+    #[test]
+    fn particle_ctor_boundary() {
+        fakes::boundary(old_particle_ctor, new_particle_ctor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357918);
+            let this = FIX + 0x1000;
+            fill(c, &mut r, this, 0x40 / 4);
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- Particle_Update (0x357950). -----------------------------------------------------------
+    // Branches: null self; block null; block+0x10 zero (falls through to vtable slot 1 with 3);
+    // block+0x10 nonzero (early return).
+
+    pair_void!(
+        old_particle_update,
+        new_particle_update,
+        ssx3_ee::s11::f_00357950__generated,
+        a_particle_update
+    );
+
+    #[test]
+    fn particle_update_boundary() {
+        fakes::boundary(old_particle_update, new_particle_update, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357950);
+            let this = FIX + 0x1000;
+            let block = FIX + 0x2000;
+            let vt = FIX + 0x2100;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, block, 0x40 / 4);
+            fill(c, &mut r, vt, 0x40 / 4);
+            let kind = seed % 5;
+            let self_full = if kind == 0 {
+                0
+            } else {
+                ptr_hi(this, high_bits(&mut r, seed))
+            };
+            put32(
+                c,
+                this + OBJ_BLOCK,
+                match kind {
+                    1 => 0,
+                    2 => block,
+                    3 => block,
+                    _ => block,
+                },
+            );
+            put32(c, block + BLOCK_FIELD_10, if kind == 3 { 1 } else { 0 });
+            put32(c, this + OBJ_VTABLE, vt);
+            set_slot(c, vt, OBJ_DONE_SLOT, delta_i16(seed, &mut r), FAKE);
+            c.g[A0][0] = self_full;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- MultiParticleMan_ctor (0x3579c8). -----------------------------------------------------
+    // Leaf. Clears the four slots at self+0xc..self+0, stores the whole self pointer at gp+0xf38,
+    // and returns whole self.
+
+    pair_u64!(
+        old_multi_particle_man_ctor,
+        new_multi_particle_man_ctor,
+        ssx3_ee::s11::f_003579c8__generated,
+        a_multi_particle_man_ctor
+    );
+
+    #[test]
+    fn multi_particle_man_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_multi_particle_man_ctor,
+            new_multi_particle_man_ctor,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x003579c8);
+                let this = FIX + 0x1000;
+                fill(c, &mut r, this, 0x40 / 4);
+                put32(c, GAME_GP + GP_MULTI_PARTICLE_MAN, 0xdead_beef);
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- MultiParticleMan_dtor (0x357a00). -----------------------------------------------------
+    // Branches: each of the four slots null/non-null (dtor only for non-null), flags bit 0 clear
+    // vs set (free self after clearing gp+0xf38).
+
+    pair_void!(
+        old_multi_particle_man_dtor,
+        new_multi_particle_man_dtor,
+        ssx3_ee::s11::f_00357a00__generated,
+        a_multi_particle_man_dtor
+    );
+
+    #[test]
+    fn multi_particle_man_dtor_boundary() {
+        fakes::boundary(
+            old_multi_particle_man_dtor,
+            new_multi_particle_man_dtor,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357a00);
+                let this = FIX + 0x1000;
+                fill(c, &mut r, this, 0x40 / 4);
+                for i in 0..4u32 {
+                    let slot = if (seed >> i) & 1 == 1 {
+                        FIX + 0x2000 + 0x40 * i
+                    } else {
+                        0
+                    };
+                    put32(c, this + 4 * i, slot);
+                }
+                put32(c, GAME_GP + GP_MULTI_PARTICLE_MAN, 0xdead_beef);
+                let flags = match seed % 4 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    _ => full64(&mut r) | 1,
+                };
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = flags;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiParticleMan_CreateSlot (0x357a78). -----------------------------------------------
+    // Branches: slot occupied (returns loaded slot value sign-extended, no calls) vs empty
+    // (alloc + constructor call, stores the constructor's low word, returns its whole word).
+
+    pair_u64!(
+        old_multi_particle_man_create_slot,
+        new_multi_particle_man_create_slot,
+        ssx3_ee::s11::f_00357a78__generated,
+        a_multi_particle_man_create_slot
+    );
+
+    #[test]
+    fn multi_particle_man_create_slot_boundary() {
+        fakes::boundary(
+            old_multi_particle_man_create_slot,
+            new_multi_particle_man_create_slot,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357a78);
+                let this = FIX + 0x1000;
+                let alloc_ptr = FIX + 0x3000;
+                let new_ptr = FIX + 0x3100;
+                fill(c, &mut r, this, 0x40 / 4);
+                let i = seed % 4;
+                let occupied = seed % 2 == 0;
+                put32(c, this + 4 * i, if occupied { 0x8000_2000u32 } else { 0 });
+                put64(
+                    c,
+                    CFG + CFG_ALLOC_RET,
+                    ptr_hi(alloc_ptr, high_bits(&mut r, seed)),
+                );
+                put64(
+                    c,
+                    CFG + CFG_CTOR_RET,
+                    ptr_hi(new_ptr, high_bits(&mut r, seed / 2)),
+                );
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed + 1));
+                c.g[A1][0] = (i as u64) | high_bits(&mut r, seed / 2);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiParticleMan_Clear (0x357b38). ---------------------------------------------------
+    // Branches: each of the four slots null/non-null; all slots cleared to 0 after dtor calls.
+
+    pair_void!(
+        old_multi_particle_man_clear,
+        new_multi_particle_man_clear,
+        ssx3_ee::s11::f_00357b38__generated,
+        a_multi_particle_man_clear
+    );
+
+    #[test]
+    fn multi_particle_man_clear_boundary() {
+        fakes::boundary(
+            old_multi_particle_man_clear,
+            new_multi_particle_man_clear,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357b38);
+                let list = FIX + 0x1000;
+                fill(c, &mut r, list, 0x20 / 4);
+                for i in 0..4u32 {
+                    let slot = if (seed >> i) & 1 == 1 {
+                        FIX + 0x2000 + 0x40 * i
+                    } else {
+                        0
+                    };
+                    put32(c, list + 4 * i, slot);
+                }
+                c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiParticleMan_OnSectionUnload (0x357b90). -----------------------------------------
+    // Branches: each of the four slots null/non-null; arg passed whole to the removal call.
+
+    pair_void!(
+        old_multi_particle_man_on_section_unload,
+        new_multi_particle_man_on_section_unload,
+        ssx3_ee::s11::f_00357b90__generated,
+        a_multi_particle_man_on_section_unload
+    );
+
+    #[test]
+    fn multi_particle_man_on_section_unload_boundary() {
+        fakes::boundary(
+            old_multi_particle_man_on_section_unload,
+            new_multi_particle_man_on_section_unload,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357b90);
+                let list = FIX + 0x1000;
+                fill(c, &mut r, list, 0x20 / 4);
+                for i in 0..4u32 {
+                    let slot = if (seed >> i) & 1 == 1 {
+                        FIX + 0x2000 + 0x40 * i
+                    } else {
+                        0
+                    };
+                    put32(c, list + 4 * i, slot);
+                }
+                c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiParticle_ctor (0x357dd8). -------------------------------------------------------
+    // Straight line: owner low word at +0, clear +4, alloc 0xd8 + copy 0xd8 into it at +8, create
+    // emitter, then copy descriptor quads +0x160/+0x170 to +0x20/+0x30 and floats +0xc0/+0xc4/
+    // +0xc8 plus zero to +0x40; returns whole mem.
+
+    pair_u64!(
+        old_multi_particle_ctor,
+        new_multi_particle_ctor,
+        ssx3_ee::s11::f_00357dd8__generated,
+        a_multi_particle_ctor
+    );
+
+    #[test]
+    fn multi_particle_ctor_boundary() {
+        fakes::boundary(
+            old_multi_particle_ctor,
+            new_multi_particle_ctor,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357dd8);
+                let this = FIX + 0x1000;
+                let src = FIX + 0x6000;
+                let desc = FIX + 0x7000;
+                fill(c, &mut r, this, 0x80 / 4);
+                fill(c, &mut r, src, MP_DATA_SIZE / 4);
+                fill(c, &mut r, desc, 0x180 / 4);
+                put32(c, this + MP_DESC, desc);
+                put64(
+                    c,
+                    CFG + CFG_ALLOC_RET,
+                    ptr_hi(FIX + 0x8000, high_bits(&mut r, seed)),
+                );
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(src, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiParticle_ctor_2 (0x357e80). -----------------------------------------------------
+    // Branches: count at +4 <= 0 (skip trailing read) vs > 0 (trailing read of count*4 bytes);
+    // stream vtable re-read before each of the six reads (vt1 -> vt2 -> vt3 mutations).
+
+    pair_u64!(
+        old_multi_particle_ctor_2,
+        new_multi_particle_ctor_2,
+        ssx3_ee::s11::f_00357e80__generated,
+        a_multi_particle_ctor_2
+    );
+
+    #[test]
+    fn multi_particle_ctor_2_boundary() {
+        fakes::boundary(
+            old_multi_particle_ctor_2,
+            new_multi_particle_ctor_2,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357e80);
+                let this = FIX + 0x1000;
+                let stream = FIX + 0x6000;
+                let vt1 = FIX + 0x6100;
+                let vt2 = FIX + 0x6200;
+                let vt3 = FIX + 0x6300;
+                fill(c, &mut r, this, 0x80 / 4);
+                fill(c, &mut r, stream, 0x40 / 4);
+                for vt in [vt1, vt2, vt3] {
+                    fill(c, &mut r, vt, 0x40 / 4);
+                }
+                put32(c, stream, vt1);
+                for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
+                    set_slot(
+                        c,
+                        vt,
+                        STREAM_READ_SLOT,
+                        delta_i16(seed + i as u32, &mut r),
+                        FAKE,
+                    );
+                }
+                let count = match seed % 5 {
+                    0 => 0xffff_ffffu32,
+                    1 => 0,
+                    2 => 1,
+                    3 => 3,
+                    _ => r.next_u32() | 0x8000_0000,
+                };
+                put32(c, this + MP_COUNT, count);
+                put32(
+                    c,
+                    this + MP_ITEMS,
+                    0x8000_4000u32.wrapping_add((seed % 4) * 0x40),
+                );
+                put32(c, this + MP_DESC, FIX + 0x5000);
+                put64(
+                    c,
+                    CFG + CFG_ALLOC_RET,
+                    ptr_hi(FIX + 0x3000, high_bits(&mut r, seed)),
+                );
+                match seed % 3 {
+                    0 => {}
+                    1 => {
+                        put32(c, CFG + CFG_MUT_STREAM, stream);
+                        put32(c, CFG + CFG_MUT_VT, vt2);
+                    }
+                    _ => {
+                        put32(c, CFG + CFG_MUT_STREAM, stream);
+                        put32(c, CFG + CFG_MUT_VT, vt2);
+                        put32(c, CFG + CFG_MUT2_STREAM, stream);
+                        put32(c, CFG + CFG_MUT2_VT, vt3);
+                    }
+                }
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiParticle_dtor (0x357fa0). -------------------------------------------------------
+    // Branches: buffer +0xc null/non-null (free), owner +0x10 null/non-null (virtual slot 1 with
+    // 3), flags bit 0 clear/set (free self); always frees data at +8 first.
+
+    pair_void!(
+        old_multi_particle_dtor,
+        new_multi_particle_dtor,
+        ssx3_ee::s11::f_00357fa0__generated,
+        a_multi_particle_dtor
+    );
+
+    #[test]
+    fn multi_particle_dtor_boundary() {
+        fakes::boundary(
+            old_multi_particle_dtor,
+            new_multi_particle_dtor,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357fa0);
+                let this = FIX + 0x1000;
+                let owner = FIX + 0x2000;
+                let vt = FIX + 0x2100;
+                fill(c, &mut r, this, 0x40 / 4);
+                fill(c, &mut r, owner, 0x40 / 4);
+                fill(c, &mut r, vt, 0x40 / 4);
+                put32(c, this + MP_DATA, 0x8000_1100u32.wrapping_add(seed));
+                put32(
+                    c,
+                    this + MP_ITEMS,
+                    if seed % 2 == 0 { 0 } else { 0x8000_2200u32 },
+                );
+                put32(c, this + MP_DESC, if seed % 3 == 0 { 0 } else { owner });
+                put32(c, owner + MP_DTOR_OWNER_VTABLE, vt);
+                set_slot(c, vt, OBJ_DONE_SLOT, delta_i16(seed, &mut r), FAKE);
+                let flags = match seed % 4 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 0x0000_0002_0000_0000,
+                    _ => full64(&mut r) | 1,
+                };
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+                c.g[A1][0] = flags;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+}

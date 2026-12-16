@@ -67,31 +67,6 @@ pub(crate) mod callee {
         f: ee::s10::cBXString_CopyBeforeWrite,
     };
 
-    pub const MOD_OBJ_CREATE_MODIFIER_BLOCK: Callee = Callee {
-        addr: 0x0035_5468,
-        f: ee::s11::ModObj_CreateModifierBlock,
-    };
-
-    pub const RAIL_MODIFIER_LIST_PUSH_FRONT: Callee = Callee {
-        addr: 0x0035_b670,
-        f: ee::s11::RailModifier_ListPushFront,
-    };
-
-    pub const MODIFIER_BLOCK_FREE_TEX_FLIP: Callee = Callee {
-        addr: 0x0035_3150,
-        f: ee::s11::ModifierBlock_FreeTexFlip,
-    };
-
-    pub const MODIFIER_BLOCK_FREE_BOOST: Callee = Callee {
-        addr: 0x0035_3188,
-        f: ee::s11::ModifierBlock_FreeBoost,
-    };
-
-    pub const MULTI_PARTICLE_DTOR: Callee = Callee {
-        addr: 0x0035_7fa0,
-        f: ee::s11::MultiParticle_dtor,
-    };
-
     pub const DYNAMIC_EMITTER_FREE_DATA_2: Callee = Callee {
         addr: 0x0037_0cf8,
         f: ee::s12::DynamicEmitter_FreeData,
@@ -226,8 +201,6 @@ pub(crate) mod addr {
     pub const MENU_DTOR_2: u32 = 0x002c_a280;
 
     pub const MENU_DTOR: u32 = 0x002c_aa80;
-
-    pub const POSITION_MODIFIER_CTOR_3: u32 = 0x0035_6f68;
 }
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator

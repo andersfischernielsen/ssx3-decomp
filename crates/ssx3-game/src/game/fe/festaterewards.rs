@@ -18,8 +18,6 @@ pub(crate) use crate::game::fe::festatetrophyroom::r;
 
 pub(crate) use crate::game::fe::ovstatelodge::fe_state_world;
 
-pub(crate) use crate::game::fe::ovstatepause::p;
-
 use crate::guest::Addr;
 use callee::*;
 use ssx3_ee as ee;
@@ -92,11 +90,6 @@ pub(crate) mod callee {
     pub const AI_VISUAL_EFFECTS_MAN_CTOR: Callee = Callee {
         addr: 0x002f_0368,
         f: ee::s09::f_002f0368,
-    };
-
-    pub const MOD_OBJ_RUN_SCRIPT_EVENT: Callee = Callee {
-        addr: 0x0034_fe00,
-        f: ee::s11::ModObj_RunScriptEvent19b8,
     };
 
     pub const TAG_FIELD_COPY_TAG: Callee = Callee {
@@ -330,12 +323,6 @@ pub fn cfe_state_reward_gallery_on_activate(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // cFEStateRewardGallery_CheckRewardsReady (0x00001d0238).
-
-/// A `gp_4`-relative global address.
-#[inline(always)]
-pub(crate) fn gp_4(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // Front-end screens.

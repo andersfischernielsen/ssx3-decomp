@@ -118,31 +118,6 @@ pub(crate) mod callee {
         f: ee::s06::MCManager_RefreshSlot,
     };
 
-    pub const BUILTIN_DELETE_4: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::f_00317e50,
-    };
-
-    pub const PARENT_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_7038,
-        f: ee::s11::f_00357038,
-    };
-
-    pub const ROLLER_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_da70,
-        f: ee::s11::f_0035da70,
-    };
-
-    pub const MOD_OBJ_SET_TRANSFORM_MODIFIER: Callee = Callee {
-        addr: 0x0035_54b0,
-        f: ee::s11::f_003554b0,
-    };
-
-    pub const MULTI_SPLINE_MODIFIER_ADD_REF: Callee = Callee {
-        addr: 0x0035_aad0,
-        f: ee::s11::f_0035aad0,
-    };
-
     pub const MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
         f: ee::s10::f_00317d70,

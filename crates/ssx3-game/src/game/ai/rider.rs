@@ -1206,8 +1206,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::w as w_2;
-
     use ssx3_ee as ee;
 
     pub(crate) fn f(x: f32) -> u32 {
@@ -1580,16 +1578,6 @@ pub(crate) mod tests {
                 hz / 60
             );
         }
-    }
-
-    pub(crate) fn hh(c: &mut Cpu, a: u32, v: u16) {
-        c.bus.write16(a, v);
-    }
-
-    /// A vtable slot_2 `{delta, fn}` at `vt + off` (the game's `lh`/`lw` pair).
-    pub(crate) fn slot_2(c: &mut Cpu, vt: u32, off: u32, delta: u16, f: u32) {
-        hh(c, vt + off, delta);
-        w_2(c, vt + off + 4, f);
     }
 
     pub(crate) fn clear_2(c: &mut Cpu, a: u32, n: u32) {

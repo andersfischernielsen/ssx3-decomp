@@ -27,16 +27,6 @@ pub(crate) mod callee {
         f: ee::s08::WorldTriggerManager_dtor,
     };
 
-    pub const MODIFIER_BLOCK_FORWARD_V43: Callee = Callee {
-        addr: 0x0035_3020,
-        f: ee::s11::ModifierBlock_ForwardV43,
-    };
-
-    pub const MODIFIER_BLOCK_FORWARD_V42: Callee = Callee {
-        addr: 0x0035_3098,
-        f: ee::s11::ModifierBlock_ForwardV42,
-    };
-
     pub const WSCRIPT_CACHE_SET_DATA: Callee = Callee {
         addr: 0x003a_cc50,
         f: ee::s13::tWScriptCache_SetData,

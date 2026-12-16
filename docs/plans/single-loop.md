@@ -102,6 +102,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Object sixth chunk (n22g, #226) | The next 8 railmodifier writer lists (railmodifier, railmodifier_2, railmodifier_5, railmodifier_7, railmodifier_8, railmodifier_9, railmodifier_10, railmodifier_11): all 94 assigned entries installed (402 object entries cumulative), each with a strict boundary test against its generated twin. No new holds. Deleted 94 replaced old bodies and 112 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 404 object crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 12 bytes differ from `ds1-n22g-before.bin` (2 bytes at 0xe7fc74..0xe7fc75 and 10 bytes of guest-stack residue at 0x1ffed81..0x1ffed8f). Dropped-argument audit: 483 unique pairs, 318 scanner `no`, all 165 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (24 fixture-target, 141 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Object seventh chunk (n22h, #227) | The next 8 object writer lists (railmodifier_12, railmodifier_13, railmodifier_14, railmodifier_15, railmodifier_16, movenode, movenode_2, movenode_3): 223 of 229 assigned entries installed (625 object entries cumulative), each with a strict boundary test against its generated twin. Six held entries are appended to `docs/porting/object-held.tsv` (`PS2GraphicsMan_RenderFrame`, `DeferMan_EmitStateChange`, `RollerModifier_ctor`, `RollerModifier_CollideWorld`, `ModObj_Render`, `MultiParticleMan_Load`; 35 held total); their old bodies stay. Deleted 223 replaced old bodies and 228 dead helpers plus dead constants/imports/statics across the old object units; removed stale macro-generated test fakes in `animsequencer`/`handplantcontrol` and the dead shared helpers they used. | Complete: 628 object crate tests pass with the dropped-argument audit (including fixes to `DeferMan_BuildBuckets`' sort-insert arm and `ModObj_v50`'s minimum-box corner); default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass. The validation saves in `saves/` were updated before this run: with those saves, the previous commit already differs from `ds1-n22i-before.bin` by 16,153,284 bytes while game updates stay equal, so the gate is re-baselined; relative to the previous commit with the same saves, 126 bytes differ across 51 ranges (heap/object/stack residue, e.g. 0xe7cb84, 0x158665a..0x1587e8f, 0x15af794..0x165067f, 0x1ffd690..0x1ffd697). Dropped-argument audit: 594 unique pairs, 381 scanner `no`, all 213 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (25 fixture-target, 188 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -247,6 +249,12 @@ Its 32 MiB successor is
 `52c57ca2d00a1e7fd45f8c0ace895bbc560bb12f96e58cce16af1108e9d9f772`;
 12 bytes differ intentionally (2 at 0xe7fc74..0xe7fc75 and 10 of guest-stack residue at 0x1ffed81..0x1ffed8f).
 
+The n22h baseline keeps the passing n22g dump as `ds1-n22i-before.bin`.
+Its 32 MiB successor is
+`85c8b04a7f5324b2f2ea08a606892e35ef2148d7efb1c57beb07032164addb16`.
+The validation saves changed the gate by 16,153,284 bytes (game updates unchanged); relative to the previous commit with the same
+saves, 126 bytes differ intentionally across 51 ranges between 0xe7cb84 and 0x1ffd697.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -254,8 +262,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n22g):
-fe 278, sound 64, dirtysock 141, object 267, be 519, main 510, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n22h):
+fe 278, sound 64, dirtysock 141, object 44, be 519, main 510, render 468, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,
