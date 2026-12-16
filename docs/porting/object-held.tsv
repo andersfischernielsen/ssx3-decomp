@@ -15,3 +15,8 @@ entry	name	unit	blocker
 0034d778	Fence_Render	flagset_2	Rule 4: renderer slot-43 writes a 0x40-byte buffer at frame+0x20..frame+0x5f, passed in a3 to slot-93 cull. Frontier: frame+0x20..frame+0x5f.
 0034b228	cFlagManager_GroupBuildMesh	flagset_4	Rule 4: legacy GetQuad writes 0x90-byte arrays at frame+0..frame+0x8f and GroupComputeVerts writes 0x258-byte vertex array at frame+0x600..frame+0x857, passed to mesh setter. Frontier: frame+0..frame+0x8f and frame+0x600..frame+0x857.
 0034d1e8	Fence_BuildMesh	flagset_5	Rule 4: legacy GetMeshQuad writes pos/quv/qcol arrays at frame+0..frame+0x8f; body reads them and passes pos to mesh slot 6 before Fence_UpdateVerts. Frontier: frame+0..frame+0x8f.
+00345320	SplineModifier_IsPathVisible	debouncenode_3	Rule 4: legacy view result written at frame+0x20..0x2f and passed in a3 from slot +0x15c to cull slot +0x2ec. Frontier: frame+0x20..frame+0x2f.
+00343588	Conveyor_Render	debouncenode_4	Rule 4: slot-43 hidden 0x40-byte matrix at frame+0x20..0x5f passed in a3 to slot-93 cull. Frontier: frame+0x20..frame+0x5f.
+003480c8	FlexRail_Render	flexbridgenode_3	Rule 4: callee-written 0x40-byte sPair matrix at frame+0..0x3f passed to cull slot in a3. Frontier: frame+0..frame+0x3f.
+00348b90	FlexRail_RegisterSpaceNode	flexrailnode_2	Rule 4: nash_Nash_findkey writes 16-byte key record at frame+0..0xf; read back and passed as a3 to nash_Octant_addnode. Frontier: frame+0..frame+0xf.
+00348c48	FlexRail_UnregisterSpaceNode	flexrailnode_3	Rule 4: legacy 0x328f28 writes 16-byte key at frame+0..0xf; read back and passed as a3 to 0x3284b8. Frontier: frame+0..frame+0xf.

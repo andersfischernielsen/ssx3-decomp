@@ -808,20 +808,6 @@ pub fn fence_render(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // AnimObject_BaseDtor (0x34dba8).
 
-/// `cFlagManager`: 15 flag groups of 0x188 bytes from +0x20; a group's
-/// item count is at +0x5c.
-#[cfg(test)]
-pub(crate) const FLAG_MANAGER_GROUPS: u32 = 0x20;
-
-#[cfg(test)]
-pub(crate) const FLAG_MANAGER_GROUP_COUNT: u32 = 0x5c;
-
-#[cfg(test)]
-pub(crate) const FLAG_GROUP_SIZE: u32 = 0x188;
-
-#[cfg(test)]
-pub(crate) const FLAG_GROUP_MEMBERS: u32 = 0x5c;
-
 // ---------------------------------------------------------------------------
 // AnimObject_BaseCtor (0x34d9b0)
 
@@ -1917,48 +1903,6 @@ pub(crate) mod tests {
     // (fakes imported above)
 
     // ------------------------------------------------------ flag manager
-
-    /// A flag manager at `mgr` with its 15 groups: most unused, some with
-    /// 1..4 members on the flag's track or another one; `flag` (its id at
-    /// +0x78, its track cell at +0x80) is a member of some. Groups have no
-    /// mesh or buffer, so a group emptied frees nothing.
-    pub(crate) fn oc308_flag_manager(
-        c: &mut Cpu,
-        r: &mut crate::difftest::Rng,
-        mgr: u32,
-        flag: u32,
-    ) {
-        let track_cell = DATA + 0x2_0000;
-        let members = DATA + 0x2_1000;
-        let track = r.next_u32();
-        c.bus.write32(flag + 0x80, track_cell);
-        c.bus.write32(track_cell, track);
-        c.bus.write32(flag + 0x78, r.next_u32() % 4);
-        for i in 0..FLAG_MANAGER_GROUP_COUNT {
-            let g = mgr + FLAG_MANAGER_GROUPS + FLAG_GROUP_SIZE * i;
-            let count = if r.next_u32() % 3 == 0 {
-                1 + r.next_u32() % 4
-            } else {
-                0
-            };
-            c.bus.write32(g + FLAG_GROUP_MEMBERS, count);
-            c.bus.write32(
-                g + 0x58,
-                if r.next_u32() % 3 == 0 {
-                    track ^ 1
-                } else {
-                    track
-                },
-            );
-            c.bus.write32(g + 0x60, 0);
-            c.bus.write32(g + 0x74, 0);
-            for k in 0..6u32 {
-                let m = members + 0x100 * k;
-                c.bus.write32(g + 0x94 + 4 * k, m);
-                c.bus.write32(m + 0x78, r.next_u32() % 4);
-            }
-        }
-    }
 
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;

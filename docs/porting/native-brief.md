@@ -561,3 +561,13 @@ kernel services the function no longer uses, and anything uncertain.
   `EA_MEM_ALLOC_NAMED` in `ai/computer::table` was flagged dead while `feasyncfile::table` re-exported it;
   deleting the definition broke the re-export. Remove the dead re-export and definition together, or
   keep the definition and re-export warning-free as a pair.
+
+- **Generated copy loops can fall through to a fixed unaligned tail.** `cFlagManager_GroupAddFlag` copies two
+  0x20-byte chunks (aligned or unaligned) and then always runs one extra 24-byte `ldl/ldr` tail copy at
+  `+0x40..+0x57`, overwriting those bytes before the count/key stores. Mirror the tail, not just the loop
+  bound, when reproducing generated copy sequences; the oracle compares RAM past the nominal copy size.
+- **`ldl`/`ldr` scratch copies clobber argument GPRs.** The generated twin of `FlexRail_FindClosestPoint`
+  loads a 16-byte stack copy through `ldl/ldr` into `a3` (register 7), so `a3` at the slot-49 call is
+  scratch data, not the incoming `pos` pointer. The typed call must pass only the real `(this, index,
+  vtable)` arguments and zero the dead lane; otherwise the boundary oracle compares an unreproducible stale
+  value.

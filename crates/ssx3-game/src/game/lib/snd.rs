@@ -145,22 +145,7 @@ pub(crate) mod tests {
     // carries `FAKE_MAGIC` at `FAKE_CTRL` in its own RAM; every other machine
     // (and the other side of the diff) gets the body the fake replaced.
 
-    pub(crate) const FAKE_CTRL: u32 = DATA + 0x5_f000;
-
-    pub(crate) const FAKE_MAGIC: u32 = 0x0c3a_11e5;
-
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    /// Runs the body a fake replaced (nothing when there was none).
-    fn run_prev(c: &mut Cpu, prev: &AtomicUsize) {
-        let p = prev.load(Ordering::Relaxed);
-        if p == 0 {
-            return;
-        }
-        // SAFETY: `p` is a `fn(&mut Cpu)` read from an override slot.
-        let f = unsafe { std::mem::transmute::<usize, fn(&mut Cpu)>(p) };
-        f(c)
-    }
+    use std::sync::atomic::AtomicUsize;
 
     // -- WScriptMan_TryRunKillScript fake callees -------------------------
     //
@@ -173,30 +158,6 @@ pub(crate) mod tests {
     //
     // The RNG (`Rand_NextMain`) is faked, logging every register at each of
     // the five calls per node so the caller's argument dance is compared.
-
-    static PREV_RAND: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) fn mesh_anim_fake_rand(c: &mut Cpu) {
-        if c.bus.read32(FAKE_CTRL) != FAKE_MAGIC {
-            return run_prev(c, &PREV_RAND);
-        }
-        let ret = c.g[RA][0] as u32;
-        crate::difftest::fakes::fake(c, crate::game::object::instanceman::MESH_RAND, ret);
-    }
-
-    /// Installs the RNG fake (once per process; see [`crate::difftest::fakes::hook`]).
-    pub(crate) struct MeshAnimFakeSlots;
-
-    impl MeshAnimFakeSlots {
-        pub(crate) fn install() -> Self {
-            crate::difftest::fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-                mesh_anim_fake_rand,
-                &PREV_RAND,
-            );
-            Self
-        }
-    }
 
     driven!(oc325_gen_free_slot, ee::s14::f_003d7c38__generated);
 

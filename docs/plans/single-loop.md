@@ -96,6 +96,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Object third chunk (n22c, #223) | The next 8 object writer lists (debouncenode, debouncenode_2, effectlink_2, flagset_2, flagset_3, flagset_4, flagset_5, flexbridgenode_2): 54 of 58 assigned entries installed (234 object entries cumulative), each with a strict boundary test against its generated twin. Four held entries are appended to `docs/porting/object-held.tsv` (`FlexBridge_ctor`, `Fence_Render`, `cFlagManager_GroupBuildMesh`, `Fence_BuildMesh`); their old bodies stay. Deleted 54 replaced old bodies and 71 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 236 object crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 407 bytes differ from `ds1-n22c-before.bin` in 68 ranges. Dropped-argument audit: 308 unique pairs, 205 scanner `no`, all 103 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (24 fixture-target, 79 manual NO-READ); one real dropped lane was fixed (`Debounce_v36` now forwards `a1`..`a3` to `ModObj_v36`, which passes `a1` to `ModifierBlock_HandleEvent`). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Object fourth chunk (n22d, #224) | The next 8 object writer lists (debouncenode_3, debouncenode_4, flexbridgenode_3, flexrailnode_2, flexrailnode_3, flexrailnode_4, floatingnode_2, instanceman_2): 35 of 40 assigned entries installed (269 object entries cumulative), each with a strict boundary test against its generated twin. Five held entries are appended to `docs/porting/object-held.tsv` (`SplineModifier_IsPathVisible`, `Conveyor_Render`, `FlexRail_Render`, `FlexRail_RegisterSpaceNode`, `FlexRail_UnregisterSpaceNode`; 21 held total); their old bodies stay. Deleted 35 replaced old bodies and 58 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 271 object crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate RAM is identical to the baseline (0 bytes differ), so nothing is re-baselined. Dropped-argument audit: 349 unique pairs, 232 scanner `no`, all 117 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (24 fixture-target, 93 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -238,8 +240,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n22c):
-fe 278, sound 64, dirtysock 141, object 435, be 519, main 510, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n22d):
+fe 278, sound 64, dirtysock 141, object 400, be 519, main 510, render 468, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,
