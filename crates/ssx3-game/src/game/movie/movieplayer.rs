@@ -286,12 +286,7 @@ pub(crate) mod occl {}
 pub(crate) mod view {}
 
 /// Cross-shard calls the generator emitted as `call_indirect` (no alias).
-pub(crate) mod table {
-
-    pub const LOBBY_LIST_GET_NAME: u32 = 0x003e_e560;
-
-    pub const VOIP_RPC_GET_STATUS: u32 = 0x003f_6ba0;
-}
+pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Memory-card manager.

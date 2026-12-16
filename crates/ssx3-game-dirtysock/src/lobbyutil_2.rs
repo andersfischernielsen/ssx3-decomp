@@ -1,0 +1,1354 @@
+//! `lobbyutil_2` (dirtysock, `src/dirtysock/lobbyutil.cpp`), native (cluster n21, list
+//! `list-n21-dirtysock-lobbyutil-2`): the integer hash lookups/insertion, the clock stub, and
+//! the SDK UTF-8 helpers.
+//!
+//! The hash table and its bucket/entry records stay in guest RAM at their addresses and
+//! layouts, accessed through the named offsets below. Calls to every other function stay
+//! `gcall`/`call_full` by address (same-unit functions included) so the call logs match the old
+//! bodies'. Whole 64-bit argument lanes are forwarded where the old bodies forward them (keys
+//! compared as 64-bit values, `Utf8Strip` forwarding `a0..a2`).
+//!
+//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`):
+//!
+//! - `ds_timezone` (0x003ef090): its `0x90`-byte frame carries the RTC clock struct at
+//!   `frame+0` (8 bytes): typed code fills day/month/year, legacy `sceScfGetGMTfromRTC`
+//!   (0x0040bfd8) writes the clock fields, typed code reads them back to form the GMT seconds,
+//!   then refills the same struct and passes it to legacy `sceScfGetLocalTimefromRTC`
+//!   (0x0040bfe0), whose output bytes typed code reads back to form the local seconds.
+//! - `Lobby_MergeSort` (0x003ef210): its `0x1d00`-byte frame carries the item scratch buffer at
+//!   `frame+0x1810` (`LOBBY_SORT_STACK_ITEM`); legacy `MEMCPY` (0x0041605c) writes the first
+//!   item there and it is later passed back to legacy `MEMCPY` (source of the final move) across
+//!   calls, together with the sorted-run arrays at `frame+0x810..0x1810` and the metadata at
+//!   `frame+0x1c10..0x1c60`.
+//!
+//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register
+//! saves (apart from the held functions' old bodies), event delivery timing (native code charges
+//! no cycles; structured loop checks remain at the old heads), stale argument registers left for
+//! callees that ignore them, and the dead `v0` residues of void bodies. Kernel services: none.
+
+use crate::abi::{arg, arg64};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const LOBBY_HASH_GROW_POOL: u32 = 0x003e_e900;
+const UTF8_GET_SEQ_LEN: u32 = 0x003e_f600;
+const UTF8_ENCODE_FROM_UCS2_CODE_PT: u32 = 0x003e_f6f8;
+const UTF8_REPLACE: u32 = 0x003e_f828;
+const SCE_SCF_GET_GMT_FROM_RTC: u32 = 0x0040_bfd8;
+const SCE_SCF_GET_LOCAL_TIME_FROM_RTC: u32 = 0x0040_bfe0;
+
+// --- Guest data and offsets. -------------------------------------------------------------------
+
+/// `Lobby_Hash` header: entry count, bucket count, bucket array pointer, free-entry head.
+const HASH_ENTRY_COUNT: u32 = 0x0;
+const HASH_BUCKET_COUNT: u32 = 0x10;
+const HASH_BUCKETS: u32 = 0x14;
+const HASH_FREE_HEAD: u32 = 0x1c;
+
+/// `Lobby_HashEntry`: next link, value, integer key.
+const HASH_ENTRY_NEXT: u32 = 0x0;
+const HASH_ENTRY_VALUE: u32 = 0x4;
+const HASH_ENTRY_KEY: u32 = 0x8;
+
+/// `Lobby_Hash` growth request base.
+const HASH_GROW_BASE: u32 = 10;
+
+/// UTF-8 masks and translation rows.
+const UTF8_HIGH_BIT: u32 = 0x80;
+const UTF8_TWO_BYTE_PREFIX: u32 = 0xc0;
+const UTF8_THREE_BYTE_PREFIX: u32 = 0xe0;
+const UTF8_CONTINUATION_MASK: u32 = 0x3f;
+const UTF8_CONTINUATION_BITS: u32 = 6;
+const UTF8_UNMAPPED_BYTE: u32 = 0xff;
+const UTF8_TRANSLATION_END: u32 = 4;
+const UTF8_TRANSLATION_BYTES: u32 = 8;
+const UTF8_TRANSLATION_ROW: u32 = 12;
+
+/// Loop back-edge heads.
+const HASH_FIND_INT_LOOP: u32 = 0x003e_ef1c;
+const HASH_DEL_INT_LOOP: u32 = 0x003e_ef70;
+const UTF8_GET_SEQ_LEN_HEAD: u32 = 0x003e_f618;
+const UTF8_TRANSLATE_CODE_PT_HEAD: u32 = 0x003e_f788;
+const UTF8_REPLACE_PREFIX_HEAD: u32 = 0x003e_f880;
+const UTF8_REPLACE_SEQUENCE_HEAD: u32 = 0x003e_f8b8;
+const UTF8_STR_LEN_HEAD: u32 = 0x003e_f970;
+const UTF8_ENCODE_FROM_UCS2_HEAD: u32 = 0x003e_f9f8;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Call `target` with all eight whole 64-bit register arguments and return the whole `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// Call `target` with up to eight sign-extended 32-bit arguments and return the whole `v0`.
+fn call_u32(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
+    let mut regs = [0u64; 8];
+    for (i, &v) in args.iter().enumerate() {
+        regs[i] = sx(v);
+    }
+    call_full(c, target, regs)
+}
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restore `sp` on success only.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
+}
+
+/// R5900 signed `div` remainder (`c.div`'s `hi`), for the hash bucket index.
+fn ps2_div_rem(n: u32, d: u32) -> u32 {
+    let n = n as i32;
+    let d = d as i32;
+    let r = if d == 0 {
+        n
+    } else if n == i32::MIN && d == -1 {
+        0
+    } else {
+        n % d
+    };
+    r as u32
+}
+
+/// Bucket index of an integer key: `abs(key) % bucket_count`, with the old body's 32-bit
+/// wrapping negation and sign-extended comparisons.
+fn hash_remainder(c: &mut Cpu, table: u32, key: u64) -> u32 {
+    let bucket_count = rd32(c, table.wrapping_add(HASH_BUCKET_COUNT));
+    let low = key as u32;
+    let n = if (key as i64) < 0 {
+        0u32.wrapping_sub(low)
+    } else {
+        low
+    };
+    ps2_div_rem(n, bucket_count)
+}
+
+// --- Integer hash. -----------------------------------------------------------------------------
+
+/// `void* Lobby_HashAddInt(Lobby_Hash* hash, int key, int value)` (0x3eeda0): insert an integer
+/// key/value at the head of its bucket, growing the pool through `Lobby_HashGrowPool` when no
+/// free entry remains; returns the old body's `v0` (1 on success, -1 when growth fails).
+pub fn lobby_hash_add_int(c: &mut Cpu, table: u32, key: u64, value: u32) -> R<u64> {
+    let remainder = hash_remainder(c, table, key);
+    let free_head = rd32(c, table.wrapping_add(HASH_FREE_HEAD));
+    let entry = if free_head == 0 {
+        let count = rd32(c, table.wrapping_add(HASH_ENTRY_COUNT));
+        let scaled = count.wrapping_mul(3).wrapping_add(HASH_GROW_BASE) as i32;
+        let requested = (scaled / 2) as u32;
+        let grown = call_u32(c, LOBBY_HASH_GROW_POOL, &[table, requested])?;
+        if (grown as i64) <= 0 {
+            return Ok(u64::MAX);
+        }
+        rd32(c, table.wrapping_add(HASH_FREE_HEAD))
+    } else {
+        free_head
+    };
+    let next = rd32(c, entry.wrapping_add(HASH_ENTRY_NEXT));
+    wr32(c, table.wrapping_add(HASH_FREE_HEAD), next);
+    wr32(c, entry.wrapping_add(HASH_ENTRY_KEY), key as u32);
+    wr32(c, entry.wrapping_add(HASH_ENTRY_VALUE), value);
+    let buckets = rd32(c, table.wrapping_add(HASH_BUCKETS));
+    let bucket_at = buckets.wrapping_add(remainder.wrapping_mul(4));
+    let head = rd32(c, bucket_at);
+    wr32(c, entry.wrapping_add(HASH_ENTRY_NEXT), head);
+    wr32(c, bucket_at, entry);
+    let count = rd32(c, table.wrapping_add(HASH_ENTRY_COUNT));
+    wr32(
+        c,
+        table.wrapping_add(HASH_ENTRY_COUNT),
+        count.wrapping_add(1),
+    );
+    Ok(1)
+}
+
+/// `int Lobby_HashFindInt(Lobby_Hash* hash, int key)` (0x3eeee8): return the value stored for an
+/// integer key (sign-extended as `lw` leaves it), or zero when missing.
+pub fn lobby_hash_find_int(c: &mut Cpu, table: u32, key: u64) -> R<u64> {
+    let remainder = hash_remainder(c, table, key);
+    let buckets = rd32(c, table.wrapping_add(HASH_BUCKETS));
+    let bucket_at = buckets.wrapping_add(remainder.wrapping_mul(4));
+    let mut entry = rd32(c, bucket_at);
+    loop {
+        if entry == 0 {
+            return Ok(0);
+        }
+        let stored_key = c.lw(entry.wrapping_add(HASH_ENTRY_KEY));
+        if stored_key == key {
+            return Ok(c.lw(entry.wrapping_add(HASH_ENTRY_VALUE)));
+        }
+        entry = rd32(c, entry.wrapping_add(HASH_ENTRY_NEXT));
+        if event_due(c) {
+            deliver_event_here(c, HASH_FIND_INT_LOOP);
+        }
+    }
+}
+
+/// `int Lobby_HashDelInt(Lobby_Hash* hash, int key)` (0x3eef40): unlink an integer key from its
+/// bucket, push its entry on the free list, decrement the entry count and return the old value
+/// (sign-extended), or zero when missing.
+pub fn lobby_hash_del_int(c: &mut Cpu, table: u32, key: u64) -> R<u64> {
+    let remainder = hash_remainder(c, table, key);
+    let buckets = rd32(c, table.wrapping_add(HASH_BUCKETS));
+    let mut link = buckets.wrapping_add(remainder.wrapping_mul(4));
+    loop {
+        let entry = rd32(c, link);
+        if entry == 0 {
+            return Ok(0);
+        }
+        let stored_key = c.lw(entry.wrapping_add(HASH_ENTRY_KEY));
+        if stored_key == key {
+            let next = rd32(c, entry.wrapping_add(HASH_ENTRY_NEXT));
+            wr32(c, link, next);
+            let free_head = rd32(c, table.wrapping_add(HASH_FREE_HEAD));
+            wr32(c, entry.wrapping_add(HASH_ENTRY_NEXT), free_head);
+            wr32(c, table.wrapping_add(HASH_FREE_HEAD), entry);
+            let count = rd32(c, table.wrapping_add(HASH_ENTRY_COUNT));
+            wr32(
+                c,
+                table.wrapping_add(HASH_ENTRY_COUNT),
+                count.wrapping_sub(1),
+            );
+            return Ok(c.lw(entry.wrapping_add(HASH_ENTRY_VALUE)));
+        }
+        link = entry;
+        if event_due(c) {
+            deliver_event_here(c, HASH_DEL_INT_LOOP);
+        }
+    }
+}
+
+// --- DirtySDK clock stub and timezone. ---------------------------------------------------------
+
+/// `int ds_timeinsecs(void)` (0x3ef088): the DirtySDK clock stub always returns zero.
+pub fn ds_timeinsecs(_c: &mut Cpu) -> u64 {
+    0
+}
+
+/// `int ds_timezone(void)` (0x3ef090): return the cached timezone offset at `gp+0x19a4`,
+/// deriving it from the difference between the local and GMT conversion of a fixed RTC date
+/// when unset.
+///
+/// Held out of `TYPED` under Rule 4: the RTC clock struct lives on the private guest stack and
+/// is written by the legacy `sceScf*fromRTC` callees before typed code reads its fields back
+/// (see the module comment).
+pub fn ds_timezone(c: &mut Cpu) -> R<u64> {
+    const DS_TIMEZONE_GP: u32 = 0x19a4;
+    const SECONDS_PER_MINUTE: u32 = 60;
+    const SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE;
+    const SECONDS_PER_DAY: u32 = 24 * SECONDS_PER_HOUR;
+    let gp_at = (c.g[GP][0] as u32).wrapping_add(DS_TIMEZONE_GP);
+    if c.lw(gp_at) == u64::MAX {
+        with_stack(c, 0x20, |c, base| {
+            let clock1 = base;
+            let clock2 = base.wrapping_add(0x10);
+            c.sd(clock1, 0);
+            c.sb(clock1.wrapping_add(5), 2);
+            c.sb(clock1.wrapping_add(6), 1);
+            c.sb(clock1.wrapping_add(7), 1);
+            call_u32(c, SCE_SCF_GET_GMT_FROM_RTC, &[clock1])?;
+            let day_bcd = c.lbu(clock1.wrapping_add(5)) as u32;
+            let hour_bcd = c.lbu(clock1.wrapping_add(3)) as u32;
+            let min_bcd = c.lbu(clock1.wrapping_add(2)) as u32;
+            let sec_bcd = c.lbu(clock1.wrapping_add(1)) as u32;
+            let day = (day_bcd >> 4).wrapping_mul(10).wrapping_add(day_bcd & 0xf);
+            let hour = (hour_bcd >> 4)
+                .wrapping_mul(10)
+                .wrapping_add(hour_bcd & 0xf);
+            let minute = (min_bcd >> 4).wrapping_mul(10).wrapping_add(min_bcd & 0xf);
+            let second = (sec_bcd >> 4).wrapping_mul(10).wrapping_add(sec_bcd & 0xf);
+            let gmt = day
+                .wrapping_mul(SECONDS_PER_DAY)
+                .wrapping_add(hour.wrapping_mul(SECONDS_PER_HOUR))
+                .wrapping_add(minute.wrapping_mul(SECONDS_PER_MINUTE))
+                .wrapping_add(second);
+            c.sd(clock2, 0);
+            c.sb(clock2.wrapping_add(5), 2);
+            c.sb(clock2.wrapping_add(6), 1);
+            c.sb(clock2.wrapping_add(7), 1);
+            call_u32(c, SCE_SCF_GET_LOCAL_TIME_FROM_RTC, &[clock2])?;
+            let day_bcd = c.lbu(clock2.wrapping_add(5)) as u32;
+            let hour_bcd = c.lbu(clock2.wrapping_add(3)) as u32;
+            let min_bcd = c.lbu(clock2.wrapping_add(2)) as u32;
+            let sec_bcd = c.lbu(clock2.wrapping_add(1)) as u32;
+            let day = (day_bcd >> 4).wrapping_mul(10).wrapping_add(day_bcd & 0xf);
+            let hour = (hour_bcd >> 4)
+                .wrapping_mul(10)
+                .wrapping_add(hour_bcd & 0xf);
+            let minute = (min_bcd >> 4).wrapping_mul(10).wrapping_add(min_bcd & 0xf);
+            let second = (sec_bcd >> 4).wrapping_mul(10).wrapping_add(sec_bcd & 0xf);
+            let local = day
+                .wrapping_mul(SECONDS_PER_DAY)
+                .wrapping_add(hour.wrapping_mul(SECONDS_PER_HOUR))
+                .wrapping_add(minute.wrapping_mul(SECONDS_PER_MINUTE))
+                .wrapping_add(second);
+            let tz = local.wrapping_sub(gmt);
+            wr32(c, gp_at, tz);
+            Ok(())
+        })?;
+    }
+    Ok(c.lw(gp_at))
+}
+
+// --- UTF-8 helpers. ----------------------------------------------------------------------------
+
+/// `int Utf8_GetSeqLen(unsigned char lead)` (0x3ef600): count the lead byte's sequence width as
+/// the SDK does: 1 for ASCII, otherwise one more than the byte's leading one bits, at most 7.
+pub fn utf8_get_seq_len(c: &mut Cpu, lead: u32) -> u64 {
+    let mut v1 = lead & 0xff;
+    let mut count: u32 = 1;
+    if (v1 & UTF8_HIGH_BIT) != 0 {
+        v1 = (v1 << 1) as i32 as u32;
+        loop {
+            count = count.wrapping_add(1);
+            let within = (sx(count) as i64) < 7;
+            v1 &= 0xff;
+            if !within {
+                break;
+            }
+            let cont = (v1 & UTF8_HIGH_BIT) != 0;
+            v1 = (v1 << 1) as i32 as u32;
+            if cont {
+                if event_due(c) {
+                    deliver_event_here(c, UTF8_GET_SEQ_LEN_HEAD);
+                }
+            } else {
+                break;
+            }
+        }
+    }
+    sx(count)
+}
+
+/// `int Utf8_DecodeCodePt(unsigned short* out, const unsigned char* in)` (0x3ef640): decode one
+/// UTF-8 sequence into UCS-2 and return its input width; an unknown lead byte falls back to
+/// `Utf8_GetSeqLen`.
+pub fn utf8_decode_code_pt(c: &mut Cpu, dest: u32, input: u32) -> R<u64> {
+    let first = c.lbu(input) as u32;
+    let width: u32;
+    if (first & UTF8_HIGH_BIT) == 0 {
+        let value = first & 0xff;
+        width = 1;
+        c.sh(dest, value as u64);
+    } else if (first & 0xe0) == UTF8_TWO_BYTE_PREFIX {
+        let b0 = c.lbu(input) as u32;
+        width = 2;
+        let b1 = c.lbu(input.wrapping_add(1)) as u32;
+        let value = ((b0 & 0x1f) << UTF8_CONTINUATION_BITS) | (b1 & UTF8_CONTINUATION_MASK);
+        c.sh(dest, value as u64);
+    } else if (first & 0xf0) == UTF8_THREE_BYTE_PREFIX {
+        let b0 = c.lbu(input) as u32;
+        let b1 = c.lbu(input.wrapping_add(1)) as u32;
+        let b2 = c.lbu(input.wrapping_add(2)) as u32;
+        let value = ((b0 & 0x0f) << (UTF8_CONTINUATION_BITS * 2))
+            | ((b1 & UTF8_CONTINUATION_MASK) << UTF8_CONTINUATION_BITS)
+            | (b2 & UTF8_CONTINUATION_MASK);
+        width = 3;
+        c.sh(dest, value as u64);
+    } else {
+        let byte = c.lbu(input) as u32;
+        let seq = call_u32(c, UTF8_GET_SEQ_LEN, &[byte])? as u32;
+        width = seq;
+    }
+    Ok(sx(width))
+}
+
+/// `int Utf8EncodeFromUCS2CodePt(unsigned char* out, unsigned short code)` (0x3ef6f8): encode one
+/// UCS-2 code point into 1, 2 or 3 UTF-8 bytes and return the width written.
+pub fn utf8_encode_from_ucs2_code_pt(c: &mut Cpu, out: u32, code: u32) -> u64 {
+    let cp = code & 0xffff;
+    let width: u32;
+    if cp < UTF8_HIGH_BIT {
+        c.sb(out, cp as u64);
+        width = 1;
+    } else if cp < 0x800 {
+        let low = (cp & UTF8_CONTINUATION_MASK) | UTF8_HIGH_BIT;
+        let high = (cp >> UTF8_CONTINUATION_BITS) | UTF8_TWO_BYTE_PREFIX;
+        width = 2;
+        c.sb(out.wrapping_add(1), low as u64);
+        c.sb(out, high as u64);
+    } else {
+        let mid = ((cp >> UTF8_CONTINUATION_BITS) & UTF8_CONTINUATION_MASK) | UTF8_HIGH_BIT;
+        let low = (cp & UTF8_CONTINUATION_MASK) | UTF8_HIGH_BIT;
+        let high = (cp >> (UTF8_CONTINUATION_BITS * 2)) | UTF8_THREE_BYTE_PREFIX;
+        c.sb(out, high as u64);
+        c.sb(out.wrapping_add(2), low as u64);
+        width = 3;
+        c.sb(out.wrapping_add(1), mid as u64);
+    }
+    sx(width)
+}
+
+/// `int Utf8_TranslateCodePt(unsigned char* out, const void* table, unsigned short code,
+/// unsigned char replacement)` (0x3ef770): map one UCS-2 code point through the translation
+/// rows; returns the number of bytes appended.
+pub fn utf8_translate_code_pt(
+    c: &mut Cpu,
+    out: u32,
+    mut table: u32,
+    code: u32,
+    replacement: u32,
+) -> u64 {
+    let orig_out = out;
+    let mut at = out;
+    let a2 = code & 0xffff;
+    let repl_byte = replacement as u8;
+    let repl_nonzero = repl_byte != 0;
+    let mut mapped = false;
+    loop {
+        let end = c.lw(table.wrapping_add(UTF8_TRANSLATION_END as u32));
+        if (end as u32) == 0 {
+            break;
+        }
+        let start = c.lw(table);
+        if (a2 as u64) < start {
+            table = table.wrapping_add(UTF8_TRANSLATION_ROW);
+            if event_due(c) {
+                deliver_event_here(c, UTF8_TRANSLATE_CODE_PT_HEAD);
+            }
+            continue;
+        }
+        if end < (a2 as u64) {
+            table = table.wrapping_add(UTF8_TRANSLATION_ROW);
+            if event_due(c) {
+                deliver_event_here(c, UTF8_TRANSLATE_CODE_PT_HEAD);
+            }
+            continue;
+        }
+        let base = c.lhu(table) as u32;
+        let map_ptr = c.lw(table.wrapping_add(UTF8_TRANSLATION_BYTES as u32)) as u32;
+        let index = a2.wrapping_sub(base) & 0xffff;
+        let byte = c.lbu(map_ptr.wrapping_add(index)) as u32;
+        if byte != UTF8_UNMAPPED_BYTE {
+            c.sb(at, byte as u64);
+        } else if !repl_nonzero {
+            c.sb(at, byte as u64);
+        } else {
+            c.sb(at, repl_byte as u64);
+        }
+        at = at.wrapping_add(1);
+        mapped = true;
+        break;
+    }
+    if !mapped && repl_nonzero {
+        c.sb(at, repl_byte as u64);
+        at = at.wrapping_add(1);
+    }
+    sx(at.wrapping_sub(orig_out))
+}
+
+/// `int Utf8Strip(char* out, int max, const char* in)` (0x3ef808): `Utf8Replace` with the
+/// zero-byte replacement mode; the `a0..a2` lanes are forwarded whole.
+pub fn utf8_strip(c: &mut Cpu, a0: u64, a1: u64, a2: u64) -> R<u64> {
+    call_full(c, UTF8_REPLACE, [a0, a1, a2, 0, 0, 0, 0, 0])
+}
+
+/// `int Utf8Replace(char* out, int max, const char* in, unsigned char replacement)`
+/// (0x3ef828): copy the leading ASCII prefix, then rewrite/keep/drop non-ASCII sequences as the
+/// SDK does; returns the old body's byte count.
+pub fn utf8_replace(c: &mut Cpu, out: u32, max_len: u64, input: u32, replacement: u32) -> R<u64> {
+    let repl_byte = replacement as u8;
+    let repl_nonzero = repl_byte != 0;
+    let mut s0: u32 = 0;
+    let mut s1: u32 = 0;
+    let first = c.lb(input);
+    let mut nonempty = true;
+    if ((first as u32) & UTF8_HIGH_BIT) == 0 {
+        if (first as u8) == 0 {
+            nonempty = false;
+        } else {
+            let mut at = input.wrapping_add(1);
+            loop {
+                let v1 = c.lb(at);
+                let non_ascii = ((v1 as u32) & UTF8_HIGH_BIT) != 0;
+                s1 = s1.wrapping_add(1);
+                if non_ascii {
+                    break;
+                }
+                if (v1 as u8) == 0 {
+                    break;
+                }
+                at = at.wrapping_add(1);
+                if event_due(c) {
+                    deliver_event_here(c, UTF8_REPLACE_PREFIX_HEAD);
+                }
+            }
+        }
+    }
+    if nonempty {
+        let mut v1 = input.wrapping_add(s1);
+        let ch = c.lb(v1);
+        let end = (ch as u8) == 0;
+        let room = (s1 as i32 as i64) < (max_len as i64);
+        if !end {
+            s0 = s1;
+            let mut dest_ptr = out.wrapping_add(s0);
+            if room {
+                let mut v0 = c.lb(v1);
+                loop {
+                    let ascii = ((v0 as u32) & UTF8_HIGH_BIT) == 0;
+                    let cur = c.lbu(v1) as u32;
+                    let wrote: bool;
+                    if ascii {
+                        let dest = out.wrapping_add(s0);
+                        s1 = s1.wrapping_add(1);
+                        c.sb(dest, cur as u64);
+                        wrote = true;
+                    } else {
+                        let byte = cur & 0xff;
+                        let seq = call_u32(c, UTF8_GET_SEQ_LEN, &[byte])? as u32;
+                        wrote = repl_nonzero;
+                        s1 = s1.wrapping_add(seq);
+                        if wrote {
+                            let dest = out.wrapping_add(s0);
+                            c.sb(dest, repl_byte as u64);
+                        }
+                    }
+                    if wrote {
+                        s0 = s0.wrapping_add(1);
+                    }
+                    v1 = input.wrapping_add(s1);
+                    let next = c.lb(v1);
+                    let end = (next as u8) == 0;
+                    let room = (s0 as i32 as i64) < (max_len as i64);
+                    if end {
+                        break;
+                    }
+                    if !room {
+                        break;
+                    }
+                    v0 = c.lb(v1);
+                    if event_due(c) {
+                        deliver_event_here(c, UTF8_REPLACE_SEQUENCE_HEAD);
+                    }
+                }
+                dest_ptr = out.wrapping_add(s0);
+            }
+            c.sb(dest_ptr, 0);
+            s0 = s0.wrapping_add(1);
+        }
+    }
+    Ok(sx(s0))
+}
+
+/// `int Utf8StrLen(const char* in)` (0x3ef940): count sequences in a NUL-terminated UTF-8
+/// string, skipping one past each multibyte sequence as the SDK does.
+pub fn utf8_str_len(c: &mut Cpu, input: u32) -> R<u64> {
+    let mut s0: u32 = 0;
+    let mut count: u32 = 0;
+    let first = c.lb(input);
+    if (first as u8) != 0 {
+        let mut at = input.wrapping_add(s0);
+        let mut v0 = c.lb(at);
+        loop {
+            if ((v0 as u32) & UTF8_HIGH_BIT) == 0 {
+                s0 = s0.wrapping_add(1);
+            } else {
+                let byte = c.lbu(at) as u32;
+                let seq = call_u32(c, UTF8_GET_SEQ_LEN, &[byte])? as u32;
+                s0 = s0.wrapping_add(seq);
+            }
+            at = input.wrapping_add(s0);
+            v0 = c.lb(at);
+            let more = (v0 as u8) != 0;
+            count = count.wrapping_add(1);
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, UTF8_STR_LEN_HEAD);
+            }
+        }
+    }
+    Ok(sx(count))
+}
+
+/// `int Utf8EncodeFromUCS2(char* out, int size, const unsigned short* in)` (0x3ef9b8):
+/// encode a NUL-terminated UCS-2 string through `Utf8EncodeFromUCS2CodePt` up to `size - 2`
+/// bytes, then terminate the output; returns the byte count including the terminator.
+pub fn utf8_encode_from_ucs2(c: &mut Cpu, out: u32, size: u32, input: u32) -> R<u64> {
+    let limit = size.wrapping_sub(2) as i32;
+    let mut count: u32 = 0;
+    let mut cursor = input;
+    let mut cp = c.lhu(cursor) as u32;
+    let term: u32;
+    if cp == 0 || limit <= 0 {
+        term = out.wrapping_add(count);
+    } else {
+        loop {
+            let dest = out.wrapping_add(count);
+            cursor = cursor.wrapping_add(2);
+            let width = call_u32(c, UTF8_ENCODE_FROM_UCS2_CODE_PT, &[dest, cp])? as u32;
+            let next_cp = c.lhu(cursor) as u32;
+            count = count.wrapping_add(width);
+            if next_cp == 0 {
+                term = out.wrapping_add(count);
+                break;
+            }
+            if !((count as i32 as i64) < (limit as i64)) {
+                term = out.wrapping_add(count);
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, UTF8_ENCODE_FROM_UCS2_HEAD);
+            }
+            cp = next_cp;
+        }
+    }
+    c.sb(term, 0);
+    Ok(sx(count.wrapping_add(1)))
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_plain_u64(c: &mut Cpu, ra: u64, v: u64) {
+    c.g[V0][0] = v;
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_lobby_hash_add_int(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_hash_add_int(c, arg(c, 0), arg64(c, 1), arg(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_hash_find_int(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_hash_find_int(c, arg(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_hash_del_int(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_hash_del_int(c, arg(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_ds_timeinsecs(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ds_timeinsecs(c);
+    done_plain_u64(c, ra, r);
+}
+
+#[allow(dead_code)]
+fn a_ds_timezone(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ds_timezone(c);
+    done_u64(c, ra, r);
+}
+
+fn a_utf8_get_seq_len(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = utf8_get_seq_len(c, arg(c, 0));
+    done_plain_u64(c, ra, r);
+}
+
+fn a_utf8_decode_code_pt(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = utf8_decode_code_pt(c, arg(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_utf8_encode_from_ucs2_code_pt(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = utf8_encode_from_ucs2_code_pt(c, arg(c, 0), arg(c, 1));
+    done_plain_u64(c, ra, r);
+}
+
+fn a_utf8_translate_code_pt(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = utf8_translate_code_pt(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    done_plain_u64(c, ra, r);
+}
+
+fn a_utf8_strip(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = utf8_strip(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_utf8_replace(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = utf8_replace(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_utf8_str_len(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = utf8_str_len(c, arg(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_utf8_encode_from_ucs2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = utf8_encode_from_ucs2(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_u64(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003e_eda0, a_lobby_hash_add_int, "Lobby_HashAddInt"),
+    (0x003e_eee8, a_lobby_hash_find_int, "Lobby_HashFindInt"),
+    (0x003e_ef40, a_lobby_hash_del_int, "Lobby_HashDelInt"),
+    (0x003e_f088, a_ds_timeinsecs, "ds_timeinsecs"),
+    (0x003e_f600, a_utf8_get_seq_len, "Utf8_GetSeqLen"),
+    (0x003e_f640, a_utf8_decode_code_pt, "Utf8_DecodeCodePt"),
+    (
+        0x003e_f6f8,
+        a_utf8_encode_from_ucs2_code_pt,
+        "Utf8EncodeFromUCS2CodePt",
+    ),
+    (
+        0x003e_f770,
+        a_utf8_translate_code_pt,
+        "Utf8_TranslateCodePt",
+    ),
+    (0x003e_f808, a_utf8_strip, "Utf8Strip"),
+    (0x003e_f828, a_utf8_replace, "Utf8Replace"),
+    (0x003e_f940, a_utf8_str_len, "Utf8StrLen"),
+    (0x003e_f9b8, a_utf8_encode_from_ucs2, "Utf8EncodeFromUCS2"),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    const GATE: u32 = DATA + 0x2830;
+    const MAGIC: u32 = 0x5e21_0014;
+
+    const CFG: u32 = DATA + 0x10100;
+    const CFG_GROW_OK: u32 = 0x00;
+    const CFG_GROW_HEAD: u32 = 0x04;
+
+    const HASH_TABLE: u32 = DATA + 0x20000;
+    const HASH_BUCKETS: u32 = DATA + 0x20100;
+    const HASH_FIRST: u32 = DATA + 0x20200;
+    const HASH_SECOND: u32 = DATA + 0x20210;
+    const HASH_FREE: u32 = DATA + 0x20220;
+
+    const TEXT_OUT: u32 = DATA + 0x21000;
+    const TEXT_IN: u32 = DATA + 0x22000;
+    const TEXT_TABLE: u32 = DATA + 0x23000;
+    const TEXT_MAP: u32 = DATA + 0x23400;
+
+    fn put32(c: &mut Cpu, at: u32, v: u32) {
+        c.bus.write32(at, v);
+    }
+
+    fn put16(c: &mut Cpu, at: u32, v: u16) {
+        c.bus.write16(at, v);
+    }
+
+    fn put8(c: &mut Cpu, at: u32, v: u8) {
+        c.bus.write8(at, v);
+    }
+
+    fn fill_bytes(c: &mut Cpu, at: u32, bytes: &[u8]) {
+        for (i, &b) in bytes.iter().enumerate() {
+            c.bus.write8(at.wrapping_add(i as u32), b);
+        }
+    }
+
+    fn clear_bytes(c: &mut Cpu, at: u32, len: u32) {
+        for i in 0..len {
+            c.bus.write8(at.wrapping_add(i), 0);
+        }
+    }
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn setup(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        arm(c);
+        // Consume one draw so fixtures vary independently of the scramble seed.
+        let _ = r.next_u32();
+        r
+    }
+
+    fn setup_leaf(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        arm(c);
+        let _ = r.next_u32();
+        r
+    }
+
+    // --- Gated fakes. --------------------------------------------------------------------------
+
+    fn fake_hash_grow(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_hash_grow),
+                ssx3_ee::s14::f_003ee900__generated,
+            );
+        }
+        let table = c.g[A0][0] as u32;
+        let ok = c.bus.read32(CFG + CFG_GROW_OK);
+        if ok != 0 {
+            let head = c.bus.read32(CFG + CFG_GROW_HEAD);
+            c.bus.write32(table.wrapping_add(HASH_FREE_HEAD), head);
+            answer(c, 1);
+        } else {
+            answer(c, 0xffff_ffff);
+        }
+    }
+
+    fn arm(c: &mut Cpu) {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE900),
+            fake_hash_grow,
+            prev_cell(fake_hash_grow),
+        );
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn run(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary(old, typed, seeds, &|c, seed| {
+            let mut r = setup(c, seed, entry);
+            fix(c, &mut r, seed);
+        });
+    }
+
+    fn run_leaf(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                let mut r = setup_leaf(c, seed, entry);
+                fix(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    fn test_rem(key: u64, bucket_count: u32) -> u32 {
+        let low = key as u32;
+        let n = if (key as i64) < 0 {
+            0u32.wrapping_sub(low)
+        } else {
+            low
+        };
+        ps2_div_rem(n, bucket_count)
+    }
+
+    // --- Lobby_HashAddInt. ---------------------------------------------------------------------
+    // Branches: free head present (no grow call) and absent with Lobby_HashGrowPool succeeding
+    // (fake installs a free entry) or failing (returns -1); positive, zero, negative and
+    // i32::MIN keys; bucket counts 2/3/4/8; non-empty and empty bucket heads; count wrap.
+
+    #[test]
+    fn lobby_hash_add_int_boundary() {
+        run(
+            ssx3_ee::s14::f_003eeda0__generated,
+            a_lobby_hash_add_int,
+            0x003e_eda0,
+            160,
+            &|c, r, seed| {
+                fill(c, r, HASH_TABLE, 0x20 / 4);
+                fill(c, r, HASH_BUCKETS, 8);
+                fill(c, r, HASH_FIRST, 0x30 / 4);
+                fill(c, r, HASH_SECOND, 4);
+                put32(c, HASH_FREE, 0);
+                let bucket_count = [2u32, 3, 4, 8][((seed / 4) % 4) as usize];
+                let mode = seed % 4;
+                let free_head = if mode == 0 { HASH_FREE } else { 0 };
+                let grow_ok = if seed % 8 == 7 { 0 } else { 1 };
+                put32(c, HASH_TABLE + HASH_ENTRY_COUNT, 2 + (seed % 5));
+                put32(c, HASH_TABLE + HASH_BUCKET_COUNT, bucket_count);
+                put32(c, HASH_TABLE + HASH_BUCKETS, HASH_BUCKETS);
+                put32(c, HASH_TABLE + HASH_FREE_HEAD, free_head);
+                put32(c, CFG + CFG_GROW_OK, grow_ok);
+                put32(c, CFG + CFG_GROW_HEAD, HASH_FREE);
+                let key_lo = match seed % 8 {
+                    0 => 0u32,
+                    1 => 7,
+                    2 => (-7i32) as u32,
+                    3 => 0x8000_0000,
+                    4 => 0xffff_ffff,
+                    5 => 0x1234_5678,
+                    6 => 1,
+                    _ => r.next_u32(),
+                };
+                let key = if seed % 16 == 3 {
+                    0xffff_ffff_0000_0000 | key_lo as u64
+                } else {
+                    sx(key_lo)
+                };
+                let rem = test_rem(key, bucket_count);
+                let bucket = HASH_BUCKETS.wrapping_add(rem.wrapping_mul(4));
+                put32(c, bucket, if seed % 5 == 0 { HASH_SECOND } else { 0 });
+                c.g[A0][0] = sx(HASH_TABLE);
+                c.g[A1][0] = key;
+                c.g[A2][0] = sx(r.next_u32() | 1);
+            },
+        );
+    }
+
+    // --- Lobby_HashFindInt / Lobby_HashDelInt. -------------------------------------------------
+    // Branches: empty bucket; hit on the first entry; hit on a chained entry (link update);
+    // miss after walking the chain (event back edge not made due); positive, zero, negative and
+    // i32::MIN keys; noncanonical high key word; values with either sign bit.
+
+    fn hash_lookup_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        fill(c, r, HASH_TABLE, 0x20 / 4);
+        fill(c, r, HASH_BUCKETS, 8);
+        fill(c, r, HASH_FIRST, 0x30 / 4);
+        let bucket_count = [2u32, 3, 4, 8][((seed / 4) % 4) as usize];
+        put32(c, HASH_TABLE + HASH_ENTRY_COUNT, 2);
+        put32(c, HASH_TABLE + HASH_BUCKET_COUNT, bucket_count);
+        put32(c, HASH_TABLE + HASH_BUCKETS, HASH_BUCKETS);
+        put32(c, HASH_TABLE + HASH_FREE_HEAD, HASH_FREE);
+        let needle = match seed % 8 {
+            0 => 0i32,
+            1 => 7,
+            2 => -7,
+            3 => 0x8000_0000u32 as i32,
+            4 => 0x7fff_ffff,
+            5 => -1,
+            6 => 0x1234,
+            _ => r.next_u32() as i32,
+        };
+        let key_lo = needle as u32;
+        let key = if seed % 16 == 9 {
+            0x0000_0001_0000_0000 | key_lo as u64
+        } else {
+            sx(key_lo)
+        };
+        let rem = test_rem(key, bucket_count);
+        let bucket = HASH_BUCKETS.wrapping_add(rem.wrapping_mul(4));
+        let variant = (seed / 8) % 4;
+        put32(c, HASH_FIRST + HASH_ENTRY_VALUE, r.next_u32() | 1);
+        put32(c, HASH_SECOND + HASH_ENTRY_VALUE, r.next_u32() | 1);
+        match variant {
+            0 => {
+                put32(c, bucket, 0);
+                put32(c, HASH_FIRST, 0);
+                put32(c, HASH_FIRST + HASH_ENTRY_KEY, key_lo.wrapping_add(1));
+            }
+            1 => {
+                put32(c, bucket, HASH_FIRST);
+                put32(c, HASH_FIRST, 0);
+                put32(c, HASH_FIRST + HASH_ENTRY_KEY, key_lo);
+            }
+            2 => {
+                put32(c, bucket, HASH_FIRST);
+                put32(c, HASH_FIRST, HASH_SECOND);
+                put32(c, HASH_FIRST + HASH_ENTRY_KEY, key_lo.wrapping_add(1));
+                put32(c, HASH_SECOND, 0);
+                put32(c, HASH_SECOND + HASH_ENTRY_KEY, key_lo);
+            }
+            _ => {
+                put32(c, bucket, HASH_FIRST);
+                put32(c, HASH_FIRST, 0);
+                put32(c, HASH_FIRST + HASH_ENTRY_KEY, key_lo.wrapping_add(1));
+            }
+        }
+        c.g[A0][0] = sx(HASH_TABLE);
+        c.g[A1][0] = key;
+    }
+
+    #[test]
+    fn lobby_hash_find_int_boundary() {
+        run_leaf(
+            ssx3_ee::s14::f_003eeee8__generated,
+            a_lobby_hash_find_int,
+            0x003e_eee8,
+            96,
+            &|c, r, seed| hash_lookup_fixture(c, r, seed),
+        );
+    }
+
+    #[test]
+    fn lobby_hash_del_int_boundary() {
+        run_leaf(
+            ssx3_ee::s14::f_003eef40__generated,
+            a_lobby_hash_del_int,
+            0x003e_ef40,
+            96,
+            &|c, r, seed| hash_lookup_fixture(c, r, seed),
+        );
+    }
+
+    // --- ds_timeinsecs. ------------------------------------------------------------------------
+
+    #[test]
+    fn ds_timeinsecs_boundary() {
+        run_leaf(
+            ssx3_ee::s14::f_003ef088__generated,
+            a_ds_timeinsecs,
+            0x003e_f088,
+            16,
+            &|_c, _r, _seed| {},
+        );
+    }
+
+    // --- ds_timezone (held out of TYPED under Rule 4). -----------------------------------------
+    // Branches: cached word unset (cold: both SCE conversions run and rewrite the cache) and
+    // cached 0 / 3600 / -18000 (warm: cache returned unchanged). The clock struct is the
+    // legacy callee's out-record on the guest stack, so this is not installed.
+
+    #[test]
+    fn ds_timezone_boundary() {
+        let entry = 0x003e_f090u32;
+        fakes::boundary(
+            ssx3_ee::s14::f_003ef090__generated,
+            a_ds_timezone,
+            64,
+            &|c, seed| {
+                let _ = setup(c, seed, entry);
+                // Select the SDK's precached development-kit settings path so the SCE
+                // conversions read the config bytes instead of opening the ROM file.
+                put8(c, 0x0045_3400, b'0');
+                put8(c, 0x0045_3404, b'T');
+                put8(c, 0x0045_33fe, 0);
+                let cached = [0xffff_ffffu32, 0, 3600, (-18000i32) as u32][(seed % 4) as usize];
+                put32(c, GAME_GP + 0x19a4, cached);
+            },
+        );
+    }
+
+    // --- Utf8_GetSeqLen. ----------------------------------------------------------------------
+    // Branches: ASCII lead (no loop) and non-ASCII leads with 1..7 leading one bits (the last
+    // iteration stops at the seven-byte limit); high 32 bits of a0 ignored by the mask.
+
+    #[test]
+    fn utf8_get_seq_len_boundary() {
+        run_leaf(
+            ssx3_ee::s14::f_003ef600__generated,
+            a_utf8_get_seq_len,
+            0x003e_f600,
+            96,
+            &|c, _r, seed| {
+                let leads = [
+                    0x00u32, 0x01, 0x7f, 0x80, 0x81, 0xbf, 0xc0, 0xc2, 0xdf, 0xe0, 0xef, 0xf0,
+                    0xf7, 0xf8, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
+                ];
+                let lead = leads[(seed % leads.len() as u32) as usize];
+                c.g[A0][0] = 0x1234_5678_ffff_ff00 | lead as u64;
+            },
+        );
+    }
+
+    // --- Utf8_DecodeCodePt. -------------------------------------------------------------------
+    // Branches: ASCII; two-byte lead; three-byte lead; unknown lead falling back to
+    // Utf8_GetSeqLen (input and output both stay in fixture RAM).
+
+    #[test]
+    fn utf8_decode_code_pt_boundary() {
+        run(
+            ssx3_ee::s14::f_003ef640__generated,
+            a_utf8_decode_code_pt,
+            0x003e_f640,
+            120,
+            &|c, r, seed| {
+                fill(c, r, TEXT_OUT, 0x40 / 4);
+                clear_bytes(c, TEXT_IN, 0x20);
+                match seed % 5 {
+                    0 => {
+                        let b = (seed % 0x80) as u8;
+                        put8(c, TEXT_IN, b);
+                    }
+                    1 => {
+                        let b0 = [0xc2u8, 0xdf, 0xc0, 0xc3][(seed / 5 % 4) as usize];
+                        let b1 = (0x80u8).wrapping_add((seed % 0x40) as u8);
+                        put8(c, TEXT_IN, b0);
+                        put8(c, TEXT_IN + 1, b1);
+                    }
+                    2 => {
+                        let b0 = [0xe2u8, 0xef, 0xe0, 0xe3][(seed / 5 % 4) as usize];
+                        let b1 = (0x80u8).wrapping_add((seed % 0x40) as u8);
+                        let b2 = (0x80u8).wrapping_add(((seed / 2) % 0x40) as u8);
+                        put8(c, TEXT_IN, b0);
+                        put8(c, TEXT_IN + 1, b1);
+                        put8(c, TEXT_IN + 2, b2);
+                    }
+                    3 => {
+                        let lead = [0x80u8, 0xbf, 0xf0, 0xff, 0xf8][(seed / 5 % 5) as usize];
+                        put8(c, TEXT_IN, lead);
+                    }
+                    _ => {
+                        let lead = [0xfeu8, 0x90, 0xf1, 0xf4][(seed / 5 % 4) as usize];
+                        put8(c, TEXT_IN, lead);
+                    }
+                }
+                c.g[A0][0] = sx(TEXT_OUT);
+                c.g[A1][0] = sx(TEXT_IN);
+            },
+        );
+    }
+
+    // --- Utf8EncodeFromUCS2CodePt. ------------------------------------------------------------
+    // Branches: ASCII; two-byte (0x80 and 0x7ff); three-byte (0x800, 0xd800, 0xffff); high 16
+    // bits of the code point ignored by the 0xffff mask.
+
+    #[test]
+    fn utf8_encode_from_ucs2_code_pt_boundary() {
+        run_leaf(
+            ssx3_ee::s14::f_003ef6f8__generated,
+            a_utf8_encode_from_ucs2_code_pt,
+            0x003e_f6f8,
+            80,
+            &|c, r, seed| {
+                fill(c, r, TEXT_OUT, 0x40 / 4);
+                let codes = [
+                    0x0000u32, 0x007f, 0x0080, 0x07ff, 0x0800, 0xd800, 0xffff, 0x20ac,
+                ];
+                let code = codes[(seed % codes.len() as u32) as usize];
+                c.g[A0][0] = sx(TEXT_OUT);
+                c.g[A1][0] = 0x1234_5678_ffff_0000 | code as u64;
+                c.g[A2][0] = sx(r.next_u32());
+                c.g[A3][0] = sx(r.next_u32());
+            },
+        );
+    }
+
+    // --- Utf8_TranslateCodePt. ----------------------------------------------------------------
+    // Branches: row skipped below start / above end (including a negative start compared as a
+    // 64-bit value); mapped byte kept; 0xff mapped byte with zero replacement writing 0xff and
+    // nonzero replacement substituted; no row matched with zero/nonzero replacement; codepoint
+    // low-16 mask.
+
+    fn write_translation_table(c: &mut Cpu) {
+        clear_bytes(c, TEXT_TABLE, 0x40);
+        clear_bytes(c, TEXT_MAP, 0x20);
+        // Row 0: 0x41..=0x43 -> [0x31, 0xff, 0x32].
+        put32(c, TEXT_TABLE + 0, 0x41);
+        put32(c, TEXT_TABLE + UTF8_TRANSLATION_END, 0x43);
+        put32(c, TEXT_TABLE + UTF8_TRANSLATION_BYTES, TEXT_MAP);
+        // Row 1: 0x100..=0x102 -> [0xff, 0x41, 0x42].
+        let row1 = TEXT_TABLE + UTF8_TRANSLATION_ROW;
+        put32(c, row1 + 0, 0x100);
+        put32(c, row1 + UTF8_TRANSLATION_END, 0x102);
+        put32(c, row1 + UTF8_TRANSLATION_BYTES, TEXT_MAP + 4);
+        // Row 2: negative start (sign-extended), skipped by the unsigned compare.
+        let row2 = TEXT_TABLE + 2 * UTF8_TRANSLATION_ROW;
+        put32(c, row2 + 0, 0xffff_ffff);
+        put32(c, row2 + UTF8_TRANSLATION_END, 0x1234);
+        put32(c, row2 + UTF8_TRANSLATION_BYTES, TEXT_MAP + 8);
+        // Row 3: terminator.
+        let row3 = TEXT_TABLE + 3 * UTF8_TRANSLATION_ROW;
+        put32(c, row3 + UTF8_TRANSLATION_END, 0);
+        fill_bytes(c, TEXT_MAP, &[0x31, 0xff, 0x32, 0xff, 0x41, 0x42, 0x99]);
+    }
+
+    #[test]
+    fn utf8_translate_code_pt_boundary() {
+        run_leaf(
+            ssx3_ee::s14::f_003ef770__generated,
+            a_utf8_translate_code_pt,
+            0x003e_f770,
+            128,
+            &|c, r, seed| {
+                write_translation_table(c);
+                fill(c, r, TEXT_OUT, 0x40 / 4);
+                let codes = [
+                    0x0000u32, 0x0040, 0x0041, 0x0042, 0x0043, 0x0044, 0x00ff, 0x0100, 0x0101,
+                    0x0102, 0x0103, 0xffff, 0x12345,
+                ];
+                let repls = [0u32, 0xff, 0x3f, 0x41, 0x80];
+                let code = codes[(seed % codes.len() as u32) as usize];
+                let repl = repls[((seed / 13) % repls.len() as u32) as usize];
+                c.g[A0][0] = sx(TEXT_OUT);
+                c.g[A1][0] = sx(TEXT_TABLE);
+                c.g[A2][0] = sx(code);
+                c.g[A3][0] = 0x1234_5678_0000_0000 | repl as u64 | (r.next_u32() as u64 & 0xff00);
+            },
+        );
+    }
+
+    // --- Utf8Strip. ---------------------------------------------------------------------------
+    // Branches: forwarded through Utf8Replace with replacement 0; empty, ASCII-only, two-byte,
+    // three-byte, four-byte lead, mixed ASCII/non-ASCII, and small output caps.
+
+    fn string_fixture(seed: u32, index: u32) -> &'static [u8] {
+        let cases: [&[u8]; 8] = [
+            b"\0",
+            b"A\0",
+            b"\xc2\xa2\0",
+            b"Z\0",
+            b"A\xc2\xa2z\0",
+            b"\xe2\x82\xacB\0",
+            b"\xf0\x9f\x99\x82AB\0",
+            b"AB\0",
+        ];
+        cases[((seed + index) % 8) as usize]
+    }
+
+    fn utf8_in_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        fill(c, r, TEXT_OUT, 0x400 / 4);
+        clear_bytes(c, TEXT_IN, 0x400);
+        fill_bytes(c, TEXT_IN, string_fixture(seed, 0));
+    }
+
+    #[test]
+    fn utf8_strip_boundary() {
+        run(
+            ssx3_ee::s14::f_003ef808__generated,
+            a_utf8_strip,
+            0x003e_f808,
+            64,
+            &|c, r, seed| {
+                utf8_in_fixture(c, r, seed);
+                let max = [96u32, 1, 2, 3][((seed / 8) % 4) as usize];
+                c.g[A0][0] = sx(TEXT_OUT);
+                c.g[A1][0] = sx(max);
+                c.g[A2][0] = sx(TEXT_IN);
+                c.g[A3][0] = sx(0xff);
+            },
+        );
+    }
+
+    // --- Utf8Replace. ------------------------------------------------------------------------
+    // Branches: empty input; initial ASCII NUL scan; all-ASCII input ending at NUL; non-ASCII
+    // rewrite with replacement 0/0xff/other; ASCII byte copied; room false before the loop;
+    // loop stopping on NUL or on the output cap; unknown/4-byte leads through GetSeqLen.
+
+    #[test]
+    fn utf8_replace_boundary() {
+        run(
+            ssx3_ee::s14::f_003ef828__generated,
+            a_utf8_replace,
+            0x003e_f828,
+            160,
+            &|c, r, seed| {
+                utf8_in_fixture(c, r, seed);
+                let max = [96u32, 96, 96, 8, 3, 1][((seed / 8) % 6) as usize];
+                let repl = [0u32, 0xff, b'?' as u32, 0x80][((seed / 48) % 4) as usize];
+                c.g[A0][0] = sx(TEXT_OUT);
+                c.g[A1][0] = sx(max);
+                c.g[A2][0] = sx(TEXT_IN);
+                c.g[A3][0] = sx(repl);
+            },
+        );
+    }
+
+    // --- Utf8StrLen. -------------------------------------------------------------------------
+    // Branches: empty string (no loop); ASCII-only (no GetSeqLen); one or more multibyte
+    // sequences through GetSeqLen, whose width skips one byte past the sequence.
+
+    #[test]
+    fn utf8_str_len_boundary() {
+        run(
+            ssx3_ee::s14::f_003ef940__generated,
+            a_utf8_str_len,
+            0x003e_f940,
+            120,
+            &|c, r, seed| {
+                fill(c, r, TEXT_IN, 0x400 / 4);
+                clear_bytes(c, TEXT_IN, 0x400);
+                let cases: [&[u8]; 8] = [
+                    b"\0",
+                    b"A\0",
+                    b"AB\0",
+                    b"\xc2\xa2\0",
+                    b"\xe2\x82\xac\0",
+                    b"A\xc2\xa2z\0",
+                    b"\xf0\x9f\x99\x82AB\0",
+                    b"\xc0\x80\xe0\x80\x80\0",
+                ];
+                fill_bytes(c, TEXT_IN, cases[(seed % 8) as usize]);
+                c.g[A0][0] = sx(TEXT_IN);
+            },
+        );
+    }
+
+    // --- Utf8EncodeFromUCS2. -----------------------------------------------------------------
+    // Branches: empty input; size-2 <= 0 (sizes 1, 2, -1); single and multiple code points;
+    // ASCII/two-byte/three-byte widths; stopping on input NUL or on the output bound
+    // (`count < size - 2`); terminator written at the final count.
+
+    #[test]
+    fn utf8_encode_from_ucs2_boundary() {
+        run(
+            ssx3_ee::s14::f_003ef9b8__generated,
+            a_utf8_encode_from_ucs2,
+            0x003e_f9b8,
+            96,
+            &|c, r, seed| {
+                fill(c, r, TEXT_OUT, 0x400 / 4);
+                clear_bytes(c, TEXT_IN, 0x100);
+                let cases: [&[u16]; 8] = [
+                    &[0],
+                    &[0x7f, 0],
+                    &[0x80, 0],
+                    &[0x7ff, 0],
+                    &[0x800, 0],
+                    &[0xffff, 0],
+                    &[0x41, 0x80, 0xffff, 0],
+                    &[0x7f, 0x7ff, 0x800, 0],
+                ];
+                for (i, &cp) in cases[(seed % 8) as usize].iter().enumerate() {
+                    put16(c, TEXT_IN + 2 * i as u32, cp);
+                }
+                let size = [96u32, 8, 4, 3, 1, 0xffff_ffff][((seed / 8) % 6) as usize];
+                c.g[A0][0] = sx(TEXT_OUT);
+                c.g[A1][0] = sx(size);
+                c.g[A2][0] = sx(TEXT_IN);
+                let _ = r;
+            },
+        );
+    }
+}

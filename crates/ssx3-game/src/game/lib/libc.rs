@@ -34,6 +34,7 @@ pub(crate) mod callee {
     };
 
     /// `int strcmp(const char*, const char*)` (`a0`, `a1` in, `v0` out).
+    #[cfg(test)]
     pub const STRCMP: Callee = Callee {
         addr: 0x0041_65a8,
         f: ee::s15::strcmp,
@@ -43,11 +44,6 @@ pub(crate) mod callee {
     pub const MEMCPY: Callee = Callee {
         addr: 0x0041_605c,
         f: ee::s15::memcpy,
-    };
-
-    pub const UDIVDI3: Callee = Callee {
-        addr: 0x0041_1538,
-        f: ee::s15::__udivdi3,
     };
 
     #[cfg(test)]
