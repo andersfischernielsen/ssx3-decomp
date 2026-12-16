@@ -138,14 +138,6 @@ pub(crate) mod callee {
         f: ee::s07::BuddyMan_GetRosterEntry,
     };
 
-
-
-
-
-
-
-
-
     pub const CODEC_POP_FREE_FRAME: Callee = Callee {
         addr: 0x003b_10d0,
         f: ee::s13::PS2_SONY_CODEC_INTERNAL_PopFreeFrame,
@@ -1171,8 +1163,6 @@ pub(crate) mod rrc {}
 // ---------------------------------------------------------------------------
 // Rider_UpdateScriptSounds (0x125448)
 
-
-
 // ---------------------------------------------------------------------------
 // Rider_ProbeGround (0x1242b0)
 
@@ -1770,11 +1760,6 @@ pub(crate) mod tests {
         };
     }
     pub(crate) use oc396_fake;
-
-
-
-
-
 
     pub(crate) use crate::game::seg::seg_1fbe38::tests::OC417_CTRL;
 

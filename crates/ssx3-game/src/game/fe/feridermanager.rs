@@ -1587,9 +1587,7 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC777_PAT;
 
-
     pub(crate) const OC760_WORLD: u32 = DATA + 0x23_0000;
-
 
     // -- FEModule_RiderPreviewPollTextures -------------------------------
 
@@ -1960,7 +1958,6 @@ pub(crate) mod tests {
 
     /// A game-like object area well above the fakes' pointer results.
     pub(crate) const OC786_OBJ: u32 = DATA + 0x8_0000;
-
 
     /// Gate and mailboxes of the oc859 fakes.
     pub(crate) const OC859_CTRL: u32 = DATA + 0x20_1000;

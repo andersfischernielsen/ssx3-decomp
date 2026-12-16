@@ -400,7 +400,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::rider::callee::START_CARD_SCAN;
 
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::GET_HASH_VALUE32;
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_DELETE;
@@ -450,8 +449,6 @@ pub(crate) mod callee {
     // Replay / script engine (shard 7).
 
     // Audio (shard 8).
-
-
 
     pub const USTR_COPY: Callee = Callee {
         addr: 0x002c_2508,
@@ -535,11 +532,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003a0000,
     };
 
-
-
-
-
-
     pub const UI_SCREEN_FIND_OBJECT_2: Callee = Callee {
         addr: 0x0039_d860,
         f: ee::s13::f_0039d860,
@@ -619,7 +611,6 @@ pub(crate) mod callee {
         addr: 0x0025_b608,
         f: ee::s06::f_0025b608,
     };
-
 
     pub const PS2_MEM_CARD_CLEAR_DIR_CACHE: Callee = Callee {
         addr: 0x002c_5278,
@@ -825,9 +816,6 @@ pub(crate) mod callee {
         f: ee::s07::f_00266e30,
     };
 
-
-
-
     pub const BE_GET_RIDER_CHARACTER_2: Callee = Callee {
         addr: 0x0014_a080,
         f: ee::s01::f_0014a080,
@@ -956,8 +944,6 @@ pub(crate) mod callee {
         f: ee::s13::cWScriptCache_ctor,
     };
 
-
-
     pub const PROCESS_LIST_FIRST_2: Callee = Callee {
         addr: 0x0035_4ea8,
         f: ee::s11::ProcessList_First,
@@ -998,14 +984,7 @@ pub(crate) mod callee {
         f: ee::s10::cBXString_dtor,
     };
 
-
-
-
-
     // `call_indirect` targets the generator left as table calls.
-
-
-
 
     pub const NET_FE_STATE_SHOW_POPUP_5: Callee = Callee {
         addr: 0x001a_9bc0,
@@ -1118,7 +1097,6 @@ pub(crate) mod table {
     pub const VOIP_RPC_START: u32 = 0x003f_6ab8;
 
     pub const VOIP_RPC_SET_PARAMS: u32 = 0x003f_6c10;
-
 
     pub const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 
@@ -1675,7 +1653,6 @@ pub(crate) fn sw_4(c: &mut Cpu, reg: usize, off: u32, v: u64) {
 
 // ---------------------------------------------------------------------------
 // Front-end / online state handlers.
-
 
 // ---------------------------------------------------------------------------
 // Front end.
@@ -2522,7 +2499,6 @@ pub fn ps2_sound_manager_init(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // NetFEState_ShowDisconnectedPopup (0x00001a9930).
-
 
 // ---------------------------------------------------------------------------
 // Functions.
@@ -36570,7 +36546,6 @@ pub(crate) mod tests {
         r
     }
 
-
     // ----------------------------------------------------------------- child events
 
     // -------------------------------------------------- net account mem stepping
@@ -48176,8 +48151,6 @@ pub(crate) mod tests {
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x003d_d4e8, ra);
     }
-
-
 
     /// Gate word of this module's fakes (their own word, in the machine's RAM).
     pub(crate) const OC1133_CTRL: u32 = DATA + 0x20_0000;

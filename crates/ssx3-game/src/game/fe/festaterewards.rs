@@ -94,11 +94,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002f0368,
     };
 
-
-
-
-
-
     pub const MOD_OBJ_RUN_SCRIPT_EVENT: Callee = Callee {
         addr: 0x0034_fe00,
         f: ee::s11::ModObj_RunScriptEvent19b8,
@@ -153,8 +148,6 @@ pub(crate) mod table_callee {
     pub const TAG_FIELD_GET_STRING4: u32 = 0x003e_d378;
 
     pub const BUDDY_PRODUCT_COMPARE: u32 = 0x0041_65a8;
-
-
 
     pub const CODEC_DECODE_FRAME: u32 = 0x0040_2a10;
 

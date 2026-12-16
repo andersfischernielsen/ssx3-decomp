@@ -1,10 +1,6 @@
 //! `src/sound/bankmanager.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-
-
-
-
 use crate::ps2f::FpuF32;
 
 #[cfg(test)]
@@ -39,7 +35,6 @@ pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Sound.
-
 
 // ---------------------------------------------------------------------------
 // Sound banks.
@@ -76,11 +71,9 @@ pub(crate) fn fpr(c: &Cpu, n: usize) -> FpuF32 {
 // SSXAudioSystem fields used by the music-trigger functions (names from the
 // C++ reference, bankmanager.cpp).
 
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-
 
     use crate::difftest::elf_image;
     use crate::difftest::fakes;
@@ -93,11 +86,7 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
     use ssx3_ee as ee;
-
 
     pub(crate) const SEEDS: u32 = 120;
 
@@ -116,18 +105,14 @@ pub(crate) mod tests {
         }
     }
 
-
     // ---------------------------------------------------------------- sound
 
     // ---------------------------------------------------------------- sound
-
-
 
     // ------------------------------------------------------------------
     // Sound banks.
 
     // ------------------------------------------------------------- audio/triggers
-
 
     // ---------------------------------------------------------- audio and race
 
@@ -140,11 +125,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::festatecharselect::tests::oc762_id;
 
     pub(crate) use crate::game::fe::festatecharselect::tests::OC762_FORCE;
-
-
-
-
-
 
     pub(crate) use crate::game::worldpainter::worldpainterman::tests::OC762_CTRL;
     pub(crate) use crate::game::worldpainter::worldpainterman::tests::OC762_MAGIC;
@@ -389,8 +369,6 @@ pub(crate) mod tests {
 
     // -- SSXAudioSystem_PlayMusic ---------------------------------------------
 
-
-
     macro_rules! oc772_fakes {
         ($($fake:ident = $addr:expr, $shard:ident :: $slot:ident / $gen:ident;)*) => {
             $(
@@ -409,10 +387,7 @@ pub(crate) mod tests {
         };
     }
 
-    oc772_fakes! {
-    }
-
-
+    oc772_fakes! {}
 
     /// Gate word of this module's fakes (clear of the fakes' call log at
     /// `DATA + 0x10_0000` and pointer range `DATA .. DATA + 0x4_0000`); the
@@ -447,11 +422,6 @@ pub(crate) mod tests {
     pub(crate) fn oc782_force(c: &mut Cpu, n: u32, value: u32) {
         c.bus.write32(fakes::LOG_RESULTS + 4 * n, value);
     }
-
-
-
-
-
 
     pub(crate) fn oc817_leaf_setup(c: &mut Cpu, seed: u32) {
         let mut r = machine(c, seed, 0x817, 0);

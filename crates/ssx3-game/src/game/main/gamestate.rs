@@ -479,9 +479,6 @@ pub(crate) mod callee {
         f: ee::s07::SSXAudioSystem_ResetRaceSounds,
     };
 
-
-
-
     pub const RIDER_CLEAR_NEARBY_LIGHTS: Callee = Callee {
         addr: 0x0012_2658,
         f: ee::s00::Rider_ClearNearbyLights,
@@ -491,8 +488,6 @@ pub(crate) mod callee {
         addr: 0x0031_7e50,
         f: ee::s10::__builtin_delete,
     };
-
-
 
     pub const UI_LIST_FIRST_2: Callee = Callee {
         addr: 0x0039_7840,
@@ -511,7 +506,6 @@ pub(crate) mod callee {
     pub const STR_COPY: u32 = 0x0041_66f4;
 
     pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
-
 
     pub const STR_HASH: u32 = 0x0031_7670;
 }

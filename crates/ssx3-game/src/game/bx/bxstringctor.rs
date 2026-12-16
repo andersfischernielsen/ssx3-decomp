@@ -476,11 +476,6 @@ pub(crate) mod callee {
         f: ee::s05::f_0022e278,
     };
 
-
-
-
-
-
     pub const CHUNK_RESOLVE_RELOCATE_DMA: Callee = Callee {
         addr: 0x003a_c358,
         f: ee::s13::f_003ac358,
@@ -589,10 +584,6 @@ pub(crate) mod cursor {
 }
 
 pub(crate) mod addr {
-
-
-
-
 
     /// `cMemMan_alloc(size, vtable, flags, align)`.
     pub const MEM_MAN_ALLOC: u32 = 0x0031_7d70;

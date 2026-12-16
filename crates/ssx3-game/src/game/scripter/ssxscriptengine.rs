@@ -72,9 +72,6 @@ pub(crate) mod callee {
         f: ee::s06::BuddyMan_Disconnect,
     };
 
-
-
-
     pub const C_TRANSITION_MAN_START: Callee = Callee {
         addr: 0x002e_4370,
         f: ee::s09::cTransitionMan_Start,
@@ -179,10 +176,6 @@ pub(crate) mod callee {
         addr: 0x0026_4be8,
         f: ee::s07::cSetupMan_SendPacket,
     };
-
-
-
-
 
     pub const SETUP_MAN_SET_LOCAL_CHARACTER: Callee = Callee {
         addr: 0x0026_4cf0,

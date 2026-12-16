@@ -100,7 +100,6 @@ pub(crate) mod tests {
         c.bus.write32(OC783_CTRL, OC783_MAGIC);
     }
 
-
     /// The fake callee: logs the call like `fakes::fake_call`, then returns the
     /// forced result of its mailbox unless it unwound.
     pub(crate) fn oc783_fake_call(c: &mut Cpu, addr: u32) {

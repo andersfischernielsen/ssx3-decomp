@@ -433,8 +433,6 @@ pub(crate) mod tests {
         ),
     );
 
-
-
     // The file-load chain (EAFile_AllocRequest spins on test data): stop it
     // at the slotted entry points.
 

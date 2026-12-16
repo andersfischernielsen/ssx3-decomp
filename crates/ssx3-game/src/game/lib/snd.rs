@@ -51,7 +51,6 @@ pub(crate) fn add(a: u64, b: u64) -> u64 {
     sx((a as u32).wrapping_add(b as u32))
 }
 
-
 // ---------------------------------------------------------------------------
 // SND_EeMix (0x3c8968)
 
@@ -227,8 +226,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------ SNDSTRM
-
-
 
     /// Run event seeds: after the fixture, schedule an event at the first
     /// back edge (for both bodies alike).
@@ -1022,9 +1019,6 @@ pub(crate) mod tests {
     oc695_fakes! {}
 
     driven!(oc696_gen_mix_scaled, ee::s14::f_003cbb78__generated);
-
-
-
 
     pub(crate) use crate::game::ui::uivector::tests::SEEDS_7 as SEEDS;
 

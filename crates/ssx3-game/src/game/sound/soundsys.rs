@@ -1,7 +1,6 @@
 //! `src/sound/soundsys.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-
 use crate::abi::r32;
 #[cfg(test)]
 use crate::abi::ret;
@@ -13,43 +12,11 @@ use crate::call::Callee;
 
 use crate::call::Frame;
 
-
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 pub(crate) use crate::game::visualfx::boardtrailfx::p;
-
-
 
 use crate::guest::Addr;
 
@@ -59,524 +26,136 @@ use ssx3_ee_rt::cpu::sx;
 
 use ssx3_ee_rt::funcs::GuestFn;
 
-
-
-
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002a_0560,
         ssx_audio_system_rider_say_207d,
         "SSXAudioSystem_RiderSay207D",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x002a_7ea8, ini_parser_read_int, "IniParser_ReadInt"),
-    
-    
-    
-    
-    
-    
-    
     (
         0x0029_b818,
         ssx_audio_system_load_trigger_bank,
         "SSXAudioSystem_LoadTriggerBank",
     ),
-    
-    
-    
-    
-    
-    
     (
         0x0029_f3f8,
         ssx_audio_system_load_grunt_bank,
         "SSXAudioSystem_LoadGruntBank",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x002a_6d78, crowd_audio_load, "CrowdAudio_Load"),
-    
-    
     (0x002a_7e60, ini_parser_read_float, "IniParser_ReadFloat"),
-    
-    
-    
     (
         0x002a_7040,
         crowd_audio_parse_config,
         "CrowdAudio_ParseConfig",
     ),
-    
     (
         0x002a_8d90,
         ps2_sound_manager_set_output_mode,
         "PS2SoundManager_SetOutputMode",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x0029_def0,
         ssx_audio_system_set_avalanche_sound,
         "SSXAudioSystem_SetAvalancheSound",
     ),
-    
     (
         0x0029_e4a0,
         ssxaudio_avalanche_sound_callback,
         "SSXAudioSystem_AvalancheSoundCallback",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002a_3aa0,
         ssx_audio_system_crowd_stream_done_callback,
         "SSXAudioSystem_CrowdStreamDoneCallback",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
 ];
 
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
 
-pub(crate) mod callee {
-
-
-
-
-
-
-
-
-
-
-
-}
+pub(crate) mod callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod table {
-
-
-
-}
+pub(crate) mod table {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod addr {
-
-
-}
+pub(crate) mod addr {}
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
-pub(crate) mod table_callee {
-
-
-}
-
-
-
-
+pub(crate) mod table_callee {}
 
 // ---------------------------------------------------------------------------
 // Crowd audio.
 
-
 // ---------------------------------------------------------------------------
 // INI parser.
-
 
 // ---------------------------------------------------------------------------
 // PS2 sound manager and its SPU-block free list.
 
-
-
 // ---------------------------------------------------------------------------
 // Audio curve evaluation.
-
 
 // ---------------------------------------------------------------------------
 // Audio scoring.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Sound.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Audio.
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Sound (s08).
 
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Audio character masks: two jump-table lookups in `.rodata`.
-
 
 // ---------------------------------------------------------------------------
 // The body.
 
-
 // ---------------------------------------------------------------------------
 // Audio.
-
 
 // ---------------------------------------------------------------------------
 // Ini parser, script engine, replay and codec.
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // Audio.
-
-
 
 // ---------------------------------------------------------------------------
 // Audio and parser helpers.
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // INI parser.
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // Crowd audio.
 
-
-
 // ---------------------------------------------------------------------------
 // Crowd audio.
-
 
 // ---------------------------------------------------------------------------
 // Audio.
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // `SSXAudioSystem_DJSay212E`/`SSXAudioSystem_DJSay212F` (0x2a2cf0/0x2a2da0): if
 // DJ speech is on, push speech context `id` (0x212e/0x212f) and hand the
 // language and context masks to the speech system.
 
-
-
-
 // ---------------------------------------------------------------------------
 // `IniParser_ReadQuotedString` (0x2a7cf0): skip whitespace, expect a quote,
 // copy characters until the closing quote, expect a quote, terminate the
 // string and return its buffer.
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // DJ speech wrappers.
-
-
-
-
-
-
-
-
-
-
 
 /// A `gp_4`-relative global address.
 #[inline(always)]
@@ -587,28 +166,17 @@ pub(crate) fn gp_4(c: &Cpu, off: i32) -> u32 {
 // ---------------------------------------------------------------------------
 // Audio announcer lines.
 
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_DJSay20E9 (0x00002a23d0).
-
 
 // ---------------------------------------------------------------------------
 // DJ / arcade speech wrappers.
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // MIDI play-parameter ring buffer.
 
-
 // ---------------------------------------------------------------------------
 // Audio: play a sound.
-
 
 // ---------------------------------------------------------------------------
 // Audio: rail-change sound.
@@ -616,189 +184,36 @@ pub(crate) fn gp_4(c: &Cpu, off: i32) -> u32 {
 // ---------------------------------------------------------------------------
 // Audio: looping effect.
 
+pub(crate) mod tracked {}
 
+pub(crate) mod pending_speech {}
 
+pub(crate) mod speech_callee {}
 
+pub(crate) mod object_loop {}
 
-pub(crate) mod tracked {
-
-
-
-
-
-
-
-
-
-}
-
-
-
-
-
-
-
-pub(crate) mod pending_speech {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
-
-pub(crate) mod speech_callee {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
-
-pub(crate) mod object_loop {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
-
-pub(crate) mod object_loop_callee {
-
-
-
-}
-
+pub(crate) mod object_loop_callee {}
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_UpdateRaceLoopSfx (0x29d290)
 
+pub(crate) mod airborne_riders {}
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-pub(crate) mod airborne_riders {
-
-
-
-
-
-
-
-}
-
-pub(crate) mod loop_sfx {
-
-
-
-
-
-
-
-
-
-}
+pub(crate) mod loop_sfx {}
 
 // ------------------------------------------- SSXAudioSystem_UpdateUberSpeech
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // CrowdAudio_Update (0x2a6d18)
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_CalcSurfaceLoopRemoteGroup0 (0x293b50)
 
-
-
 // -------------------------------------------- SSXAudioSystem_PlayWallHitSound
 
-
-
-
-
-
-
-
-
-
-
-pub(crate) mod rider_air_state {
-
-
-
-
-
-
-
-
-}
-
+pub(crate) mod rider_air_state {}
 
 // -- 0x002a77c8 CrowdAudio_GetInstanceReaction -------------------------------
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PlayBoostEmptySound
@@ -854,83 +269,31 @@ pub(crate) fn boost_empty_store_entry(
     Addr(c.g[ri][0] as u32).off(extra).sw(c, value);
 }
 
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_OnRacePositionChange
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_IsTrackedSoundPlaying (0x295028, sound/soundsys.cpp)
 
-
-
 // from the ring
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_TrackSound (0x295628)
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_StartBoostSound (0x298d90)
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_CalcSurfaceLoopGroup1.
-
-
-
-
-
 
 pub(crate) mod wipeout_rider {}
 
 pub(crate) mod wipeout_queue {}
 
-
-
 // ---------------------------------------------------------------------------
 // 0x002974a0 SSXAudioSystem_PlayObjectSound
-
-
-
 
 pub(crate) mod rs207d {
 
@@ -982,48 +345,8 @@ pub(crate) mod rs207d {
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_StartObjectLoop
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_StartWipeoutLoop2 (0x296e80).
-
 
 pub(crate) const RS207D_IS_SPEECH_VOLUME_ON: Callee = Callee {
     addr: 0x0029_f0a0,
@@ -1485,78 +808,17 @@ pub(crate) fn rs207d_body(c: &mut Cpu) -> Result<bool, crate::call::Unwound> {
 // ---------------------------------------------------------------------------
 // 0x002a77a8 CrowdAudio_PitchBendCallback
 
-
-
 // ---------------------------------------------------------------------------
 // CrowdAudio_InstanceSetSourceParam (0x2a5cd8).
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_StartBoardEdgeLoop (0x292508)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-pub(crate) mod closer_view {
-
-
-
-
-}
+pub(crate) mod closer_view {}
 
 pub(crate) mod wipeout_recover {
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     // Cross-shard direct calls (emitted as `call_indirect`).
-
-
-
-
-
-
-
-
 }
 
 // ---------------------------------------------------------------------------
@@ -1566,133 +828,57 @@ pub(crate) mod wipeout_recover {
 // SSXAudioSystem_StartWipeoutLoop2 (0x296e80) with its own handle slot
 // (+0x774), record kind (0x33) and record default (0x4a36b0).
 
-
-
 // ---------------------------------------------------------------------------
 // 0x002910e0 SSXAudioSystem_StartAmbienceLoop
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SND_FireEvents (0x3b5f98)
 // ---------------------------------------------------------------------------
 
-
 // ---------------------------------------------------------------------------
 // CrowdAudio_UpdatePitchBend (0x2a68b0)
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_StopCharacterSpeech (0x2a1028)
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_GetSpeechCategory (0x29eee0)
 // ---------------------------------------------------------------------------
 
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PlayWipeoutCrowdReaction (0x2961f0)
 // ---------------------------------------------------------------------------
 
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_GetRiderSpeedVolume (0x290c40)
-
-
 
 // ---------------------------------------------------------------------------
 // 0x0029f378 SSXAudioSystem_GetGruntVoice
 
-
 // ---------------------------------------------------------------------------
 // 0x002a10c0 SSXAudioSystem_IsCharacterSpeaking
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // 0x0029ab08 SSXAudioSystem_ResetBoostTickPitch
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_CalcEdgeLoopGroup1 (0x293dc0)
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_CalcSurfaceLoopRemoteGroup1 (0x293b70)
 
-
 // ---------------------------------------------------------------------------
 // Audio_EvalCurveTable (0x290c10)
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_GetSpeechCategoryVolume (0x29f000)
 
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_GetRiderRivalry (0x2a1820)
 
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_RiderSay2077 (0x2a0e70)
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_GetGruntBankId (0x29f620)
@@ -1700,233 +886,49 @@ pub(crate) mod wipeout_recover {
 /// The rider's audio object (`self+0x6c0`).
 pub const GRUNT_RIDER_AUDIO: u32 = 0x6c0;
 
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_StopWipeoutLoop2 / _StopWipeoutLoop (0x297438 / 0x296e20).
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_GetRiderSpeechMask (0x29f330).
 
-
-
-
-
-
-
 // --------------------------------------- SSXAudioSystem_GetRiderVoiceMask
-
-
 
 // ------------------------------------------------ SSXAudioSystem_GetFadeMask
 
-
-pub(crate) mod landing_rider {
-
-
-
-
-
-
-
-
-}
+pub(crate) mod landing_rider {}
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_UpdateBoostMeterSounds
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PlayRiderGrunt (0x29f660)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Audio_PlayPushedSound
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PlayTakeoffSound
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_RiderSay2083
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ------------------------------------ SSXAudioSystem_PlayRiderCollisionSound
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_SpeechRiderCollision (0x2a0a30, soundsys.cpp)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // IniParser_SkipWhitespace (0x2a78f8)
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PlayTrickPointsTick (0x29a7d8)
 
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_CalcSurfaceLoopGroup2 (0x293948)
-
-
-
-
 
 /// `IniParser::SkipWhitespace` (0x2a78f8).
 pub(crate) const OC711_INI_SKIP_WS: Callee = Callee {
@@ -1966,26 +968,12 @@ pub fn ini_parser_read_int(c: &mut Cpu) {
     });
 }
 
-
-
 // ---------------------------------------------------------------------------
 // IniParser_NextSection
-
-
-
-
 
 pub(crate) fn s0_addr(c: &Cpu) -> u32 {
     c.g[S0][0] as u32
 }
-
-
-
-
-
-
-
-
 
 /// `IniParser::SkipWhitespace` (0x2a78f8).
 pub(crate) const OC752_INI_SKIP_WS: Callee = Callee {
@@ -2026,9 +1014,6 @@ pub fn ini_parser_read_float(c: &mut Cpu) {
         Ok(())
     });
 }
-
-
-
 
 /// `int SSXAudioSystem_LoadTriggerBank(SSXAudioSystem* sys, const char* name, int* rec)` (0x29b818).
 ///
@@ -2209,22 +1194,8 @@ pub fn ssx_audio_system_load_trigger_bank(c: &mut Cpu) {
     })
 }
 
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PlayMultiplierSfx (0x29ced8)
-
-
-
-
-
-
-
-
-
-
-
 
 /// `void SSXAudioSystem_LoadGruntBank(SSXAudioSystem* this)` (0x29f3f8,
 /// frame 0x90): finds the rider's grunt voice (`SSXAudioSystem_GetGruntVoice`
@@ -2979,28 +1950,8 @@ pub fn crowd_audio_load(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
-
-
-
-
 // 0x00289470 SSXAudioSystem_ReadPlaylistNames: a `loop { match pc` block
 // dispatcher with no `__entries` twin, skipped.
-
-
-
-
-
-
-
-
-
-
 
 /// `CrowdAudio_ParseConfig` (0x002a7040): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
@@ -3836,8 +2787,6 @@ fn crowd_audio_parse_config_resume(c: &mut Cpu) {
     });
 }
 
-
-
 /// `int PS2SoundManager_SetOutputMode(PS2SoundManager* self, int mode)` (0x002a8d90): reads the sound config (`SND_GetConfig`), fills in the mono/stereo/Dolby/DTS option bytes for `mode` (0..3), installs DTS and writes it back (`SND_SetConfig`); stores the mode at `self+8` and returns 1 or 2.
 ///
 /// The normal entry, converted from the generated body
@@ -4275,7 +3224,6 @@ fn ps2_sound_manager_set_output_mode_resume(c: &mut Cpu) {
     });
 }
 
-
 /// `SSXAudioSystem_SetAvalancheSound(self, on)`: reference-counted avalanche
 /// rumble. `on != 0` raises the user count at `self+0x6040`; the first user
 /// allocates a voice (slot `count` of the bank's sub-player arrays), places it
@@ -4665,15 +3613,6 @@ pub fn ssx_audio_system_set_avalanche_sound(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // The inlined `sndPlayVoice` of the SSXAudioSystem sound-effect triggers.
 //
@@ -4683,24 +3622,6 @@ pub fn ssx_audio_system_set_avalanche_sound(c: &mut Cpu) {
 // default entry (`+0x1dc..+0x1f3`) into `params[0x20][top]`, clears and
 // fills the per-level arrays and then asks the voice manager for a handle.
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `void SSXAudioSystem_AvalancheSoundCallback(void* self, Avalanche* a)`
 /// (0x29e4a0): the avalanche's sound update. When the race-manager count
@@ -4770,73 +3691,35 @@ pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_RiderSay20B8 (0x2a1560).
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_TriggerSpeechEvent (0x2a19d8).
 
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_ReturnTrue_1bd0 (0x2a1bd0).
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_GetFinishSpeechMask (0x2a1e68).
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_DJSay210B (0x2a2a10) and DJSay212D (0x2a2c30).
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PASay20C3 (0x2a3400).
 
-
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PASay20C7 (0x2a3860).
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // Callees and globals.
-
-
-
 
 /// `CrowdAudio_PlayTrick(self, arg, voice)` (0x2a73a8).
 pub(crate) const CROWD_PLAY_TRICK: Callee = Callee {
     addr: 0x002a_73a8,
     f: ee::s08::CrowdAudio_PlayTrick,
 };
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_CrowdStreamDoneCallback
@@ -4896,44 +3779,14 @@ pub fn ssx_audio_system_crowd_stream_done_callback(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_IsSectionSpeechPending
 
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_ArcadeSay20A9 / ArcadeSay2133
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // CrowdAudio_InstancePlayTrick / InstancePlayFall
 
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // `CrowdAudio_dtor` (0x2a6b50), a.k.a. `cCrowdSys::~cCrowdSys`.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -4950,15 +3803,12 @@ pub(crate) mod tests {
 
     use crate::difftest::elf_image;
 
-
-
     use crate::difftest::fakes;
 
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::LOG_RESULTS;
-
 
     use crate::difftest::fill;
     use crate::difftest::put_vec;
@@ -4969,182 +3819,42 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
     pub(crate) use crate::game::ai::ai::tests::wf;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::fe::feasyncfile::tests::BE;
 
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::tests::WORLD_2 as WORLD;
-
-
-
-
-
-
-
-
-
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
-
 
     use ssx3_ee as ee;
 
-
-
-
-
     // ------------------------------------------------------- sound / track slots
 
-
-
-
-
     // ------------------------------------------------------------- audio
-
-
-
-
-
-
-
-
-
-
 
     // ------------------------------------------------------------------
     // Audio.
 
-
-
-
-
-
-
-
-
-
-
-
     // ------------------------------------------------------------------
     // Sound.
 
-
-
-
-
     // ------------------------------------------------------ audio mask tables
-
-
-
-
-
-
-
-
-
-
-
-
 
     // ---------------------------------------------------------------- audio
 
-
     // -------------------------------------------------- parser, replay, codec
 
-
-
-
-
     // --------------------------------------------------------------- audio
-
-
-
-
-
-
-
 
     // ------------------------------------------------------------------
     // INI parser.
 
-
-
     // ---------------------------------------------------------------- audio
 
-
-
-
-
-
-
-
-
-
-
-
     // ------------------------------------------------------------ audio DJ
-
-
 
     /// The BELibrary singleton (a zeroed dummy, so nothing reads the disc)
     /// and the world (`gp_4 - 0x848`), game module and race manager.
@@ -5191,39 +3901,15 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
     // ------------------------------------------------------------ DJ speech
-
 
     // --------------------------------------------------------- arcade speech
 
-
-
-
-
-
-
-
-
-
-
-
-
     // -- 0x002947b0 SSXAudioSystem_UpdateAirborneRiders ------------------------
-
-
-
-
-
 
     // -- 0x00294678 SSXAudioSystem_UpdateRiderAirState ------------------------
 
-
     // -- 0x002a77c8 CrowdAudio_GetInstanceReaction -----------------------------
-
 
     // ------------------------------------------------------ SSXAudioSystem
 
@@ -5302,17 +3988,7 @@ pub(crate) mod tests {
         }
     }
 
-
-
-
-
-
-
     // audio is defined in this module
-
-
-
-
 
     /// The world of [`super::ssx_audio_system_rider_say_207d`]: the audio
     /// system, riders a / b / c (c only as the followed rider), their
@@ -5477,7 +4153,6 @@ pub(crate) mod tests {
         r
     }
 
-
     /// `SSXAudioSystem_RiderSay207D`: every early out (speech volume, mode,
     /// replay, character info, pass interval, progress, followed rider,
     /// speech instance, listener views, gap limits), the rival and pass
@@ -5524,123 +4199,32 @@ pub(crate) mod tests {
         }
     }
 
-
-
-
-
-
     use crate::difftest::fakes::covered;
 
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
 
-
     // -- 0x002a1028 SSXAudioSystem_StopCharacterSpeech ------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     // -- 0x002a10c0 SSXAudioSystem_IsCharacterSpeaking ------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     // -- 0x0029ab08 SSXAudioSystem_ResetBoostTickPitch -----------------------
-
-
 
     // The world's addresses (the same ones `rs207d_world_m2` uses).
 
-
-
-
     // -- 0x290c10 Audio_EvalCurveTable --------------------------------------
-
 
     // -- 0x29f000 SSXAudioSystem_GetSpeechCategoryVolume -------------------
 
-
     // -- 0x2a1820 SSXAudioSystem_GetRiderRivalry ---------------------------
-
 
     // -- 0x2a0e70 SSXAudioSystem_RiderSay2077 ------------------------------
 
     use std::sync::atomic::AtomicUsize;
 
-
     use std::ptr::addr_of_mut;
 
-
-
-
-
     // -- SSXAudioSystem_GetRiderSpeechMask ----------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// The gate of this module's fakes (in each test machine's RAM).
     pub(crate) const OC371_CTRL: u32 = DATA + 0xf_f000;
@@ -6535,18 +5119,7 @@ pub(crate) mod tests {
         }
     }
 
-
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::ui::uilistbox::tests::put;
-
 
     #[test]
     fn ini_parser_read_int_matches() {
@@ -6576,10 +5149,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
 
     /// Control block of this module's gated callee fakes (in the machine's
     /// own RAM, away from the pool and the fakes' call log at DATA+0x100000).
@@ -6630,8 +5199,6 @@ pub(crate) mod tests {
     pub(crate) fn oc739_gate(c: &mut Cpu) {
         c.bus.write32(OC739_CTRL, OC739_MAGIC);
     }
-
-
 
     /// Control block of this module's gated callee fakes (in the machine's own
     /// RAM, away from the pool and the fakes' call log at DATA+0x100000).
@@ -6759,9 +5326,6 @@ pub(crate) mod tests {
         oc749_fake_2a9988 = 0x2a9988, s08::OVERRIDE_002A9988 / f_002a9988__generated;
     }
 
-
-
-
     pub(crate) use crate::game::fe::feridermanager::tests::oc777_pat;
     pub(crate) use crate::game::fe::ovstatehud::tests::oc754_arm;
     pub(crate) use crate::game::fe::ovstatehud::tests::oc754_force_zero;
@@ -6769,20 +5333,9 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::ovstatepause::tests::oc778_arm;
     pub(crate) use crate::game::fe::ovstatepause::tests::oc778_mail;
 
-
     pub(crate) use crate::game::fe::uitemplatemap::tests::oc777_gate;
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC777_OBJ;
-
-
-
-
-
-
-
-
-
-
 
     /// Control word of this module's gated fakes (the fakes only act when
     /// the machine's RAM holds the magic here).
@@ -6796,7 +5349,6 @@ pub(crate) mod tests {
     pub(crate) fn oc752_mail(addr: u32) -> u32 {
         OC752_FORCE + (addr & 0xf_fffc)
     }
-
 
     /// The fake callee: logs the call like `fakes::fake_call`, then returns
     /// the forced result of its mailbox (0 = the fake's own pointer) unless
@@ -6934,13 +5486,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
-
-
-
-
 
     pub(crate) const OC754_SYS: u32 = DATA + 0x1_0000;
 
@@ -7105,12 +5650,7 @@ pub(crate) mod tests {
         ),
     );
 
-
-
     // -- SSXAudioSystem_OnStartGateOpen ---------------------------------------
-
-
-
 
     /// The fakes' gate word (+4: make `EAFile_LoadFile` return 0; +8: `v1`
     /// after the `EAFile_LoadFileEx` fake) and the fixture objects, clear of
@@ -7177,10 +5717,6 @@ pub(crate) mod tests {
         c.g[GP][0] = GAME_GP as u64;
         r
     }
-
-
-
-
 
     /// The channel-volume jump table (0x482900, game data) that
     /// `SSXAudioSystem_SetChannelVolume` dispatches on.
@@ -7262,11 +5798,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
     /// The word that arms oc780's callee fakes in a machine's RAM.
     pub(crate) const OC780_CTRL: u32 = DATA + 0x40_0000;
 
@@ -7277,23 +5808,6 @@ pub(crate) mod tests {
         c.bus.write32(OC780_CTRL, OC780_MAGIC);
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     // Fixture objects, all in DATA+0x200000 and up: clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return (DATA..DATA+0x40000).
     pub(crate) const OC807_CTRL: u32 = DATA + 0x20_0000;
@@ -7301,11 +5815,6 @@ pub(crate) mod tests {
     pub(crate) const OC807_MAGIC: u32 = 0x4f43_3830;
 
     pub(crate) const OC807_SELF: u32 = DATA + 0x21_0000;
-
-
-
-
-
 
     /// Per-callee scripts: 0x40 bytes at `OC807_QUEUE + (addr >> 2 & 0xfff) * 0x40`.
     pub(crate) const OC807_QUEUE: u32 = DATA + 0x30_0000;
@@ -7469,10 +5978,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
     /// `CrowdAudio_ParseConfig(self, ini)`: reads the crowd section of an ini
     /// file into the three 0x54-byte entries of `self`: per token (`ReadToken`)
     /// it compares the name against the printed keys (`sprintf` + `strcasecmp`)
@@ -7516,7 +6021,6 @@ pub(crate) mod tests {
 
     /// The object under construction / the parser.
     pub(crate) const OC808_OBJ: u32 = DATA + 0x84_0000;
-
 
     /// A callee fake: logs like `fakes::fake_call`, then returns the next
     /// scripted result of its queue (in `v0`, and `4 * (v & 3)` in `v1`).
@@ -7734,8 +6238,6 @@ pub(crate) mod tests {
         ),
     );
 
-
-
     /// `PS2SoundManager_SetOutputMode`: modes -2..5 against the stored mode
     /// 0..3 reach every branch; the three sound-library callees are gated
     /// fakes (one unwinds on some seeds).
@@ -7758,14 +6260,9 @@ pub(crate) mod tests {
         );
     }
 
-
     use crate::difftest::fakes::machine_rt;
 
     use crate::difftest::SP as STACK;
-
-
-
-
 
     pub(crate) const OC1026_CTRL: u32 = DATA + 0xf_0000;
 
@@ -7999,31 +6496,8 @@ pub(crate) mod tests {
 
     // ------------------------------------------------ OnDelayedSound
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     macro_rules! oc1029_hooks {
-        ($($slot:path => $addr:literal),* $(,)?) => {
-
-        };
+        ($($slot:path => $addr:literal),* $(,)?) => {};
     }
 
     oc1029_hooks! {
@@ -8039,37 +6513,6 @@ pub(crate) mod tests {
         ee::s07::OVERRIDE_0028B1C8 => 0x0028_b1c8,
         ee::s07::OVERRIDE_00270280 => 0x0027_0280,
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     #[test]
     fn ssxaudio_avalanche_sound_callback_matches() {
@@ -8097,31 +6540,10 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
     /// The crowd object (`self`) of the stream callback and the monitor.
     pub(crate) const CROWD: u32 = DATA + 0x1000;
 
     pub(crate) const MONITOR: u32 = DATA + 0x2000;
-
-
-
-
-
-
-
-
-
-
 
     /// The stream callback: the status array is at the callee's `sp`
     /// (`SP - 0x40`). `requeststatus` is the fake's second call (index 1) and
@@ -8139,9 +6561,6 @@ pub(crate) mod tests {
             .write32(LOG_RESULTS + 4, [0u32, 1, 0x7fff_0000][seed as usize % 3]);
     }
 
-
-
-
     #[test]
     fn ssx_audio_system_crowd_stream_done_callback_matches() {
         check(
@@ -8152,26 +6571,12 @@ pub(crate) mod tests {
         );
     }
 
-
     pub(crate) const OC1075_THIS: u32 = DATA + 0x1000;
 
     pub(crate) const OC1075_BASE: u32 = DATA + 0x2000;
 
-
-
-
-
     // SSXAudioSystem_RiderSay20BC: the speech callees, and the table entry the
     // tail call goes through (0x4000 is outside the function table: a miss).
-
-
-
-
-
-
-
-
-
 
     /// Fill `size` bytes at `start` with zero / small / random words, or, when
     /// `chase` is set, with pointers (16-byte aligned) into `ptr_lo..ptr_lo + 0x200`.
@@ -8198,37 +6603,7 @@ pub(crate) mod tests {
         }
     }
 
-
-
-
-
-
-
-
-
-
-
-
     // Fixture objects (all below the fakes' call log at DATA+0x100000).
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Gate word of this module's fakes (own address and magic in the machine's RAM:
     /// other tests' machines run the real bodies). The words after it are the
@@ -8335,7 +6710,4 @@ pub(crate) mod tests {
         c.bus.write32(OC1600_CTRL, OC1600_MAGIC);
         fakes::mix(seed as u64 ^ salt.wrapping_mul(0x9e37_79b9))
     }
-
-
-
 }

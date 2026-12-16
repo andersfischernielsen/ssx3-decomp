@@ -112,7 +112,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::camera::camera::callee::BE_OPTION_GET_MAX_HANDICAP;
 
-
     pub const USTR_FROM_ASCII_2: Callee = Callee {
         addr: 0x002c_2540,
         f: ee::s08::UStr_FromAscii_2,

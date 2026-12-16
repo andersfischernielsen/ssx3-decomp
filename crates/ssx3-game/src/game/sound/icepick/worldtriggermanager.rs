@@ -1,10 +1,6 @@
 //! `src/sound/icepick/worldtriggermanager.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-
-
-
-
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
@@ -19,26 +15,10 @@ use crate::events::event_due;
 
 pub(crate) use crate::game::dirtysock::tagsunk::gp_3;
 
-
-
 pub(crate) use crate::game::fe::festatetrophyroom::r;
 pub(crate) use crate::game::fe::festatetrophyroom::Ops;
 
-
-
-
-
-
 pub(crate) use crate::game::intersect::worldsphtree::p;
-
-
-
-
-
-
-
-
-
 
 pub(crate) use crate::game::worldpainter::quadtree::oc1052_at;
 use crate::guest::Addr;
@@ -48,60 +28,21 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
-
-
-
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    
-    
-    
-    
     (0x002b_5838, world_trigger_is_type5, "WorldTrigger_IsType5"),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002b_6740,
         world_trigger_manager_any_trigger_flagged,
         "WorldTriggerManager_AnyTriggerFlagged",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002b_5f60,
         world_trigger_manager_play_trigger_sound,
         "WorldTriggerManager_PlayTriggerSound",
     ),
-    
-    
     (
         0x002b_4c38,
         world_trigger_instance_update,
@@ -117,38 +58,20 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         cworld_sound_compute_region_bounds,
         "cWorldSound_ComputeRegionBounds",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002b_6918,
         world_trigger_manager_is_type3,
         "WorldTriggerManager_IsType3",
     ),
-    
     (
         0x002b_7410,
         world_sound_unlink_emitter,
         "cWorldSound_UnlinkEmitter",
     ),
-    
-    
-    
-    
-    
 ];
 
 /// Direct-call targets (dossier callees, found by address in `generated/ee`).
 pub(crate) mod callee {
-
-
 
     pub(crate) use crate::game::fe::feasyncfile::callee::AUDIO_GET_GAME_MODULE;
 
@@ -157,7 +80,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_TRIGGER_IS_FLAG4;
 
     pub(crate) use crate::game::fe::festatetrophyroom::callee::WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO;
-
 
     /// `MCManager_GetInstance`.
     pub const MC_MANAGER_GET_INSTANCE: u32 = 0x0023_c808;
@@ -204,14 +126,11 @@ pub(crate) mod callee {
     /// `strcpy`.
     pub const STRLEN_AND_STRCPY: u32 = 0x0041_66f4;
 
-
-
     /// `StreamBuffer_GetStatus`.
     pub const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
 
     /// `IrradianceRef_GetEntry`.
     pub const IRRADIANCE_REF_GET_ENTRY: u32 = 0x002e_e010;
-
 
     /// `__builtin_delete`.
     pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
@@ -221,20 +140,11 @@ pub(crate) mod callee {
 /// resolve through the function table like the original's `jal`.
 pub(crate) mod table_callee {}
 
-
-
 // ---------------------------------------------------------------------------
 // World triggers.
 
-
-
 // ---------------------------------------------------------------------------
 // World sound octree.
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Helpers.
@@ -270,21 +180,11 @@ pub(crate) fn forward(
     })
 }
 
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // World triggers.
 
-
-
-
 // ---------------------------------------------------------------------------
 // WorldTriggerManager_FlagAllActive.
-
 
 /// `int WorldTrigger_IsType5(int index)` (0x2B5838): look the trigger up in the
 /// world trigger manager and report whether its type is 5.
@@ -310,15 +210,6 @@ pub fn world_trigger_is_type5(c: &mut Cpu) {
         Ok(())
     })
 }
-
-
-
-
-
-
-
-
-
 
 /// `WorldTriggerManager_AnyTriggerFlagged` (0x2b6740): true when any of the
 /// four trigger ids the world sound gives for `a1` has flag 4 set.
@@ -383,109 +274,29 @@ pub fn world_trigger_manager_any_trigger_flagged(c: &mut Cpu) {
     })
 }
 
-
-
 // ---------------------------------------------------------------------------
 // World trigger manager.
 
-
 // ---------------------------------------------------------------------------
 // World triggers.
-
 
 // ---------------------------------------------------------------------------
 // 0x002b63d0 WorldTriggerManager_GetTriggerInfo
 // ---------------------------------------------------------------------------
 
-
-pub(crate) mod emitter {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+pub(crate) mod emitter {}
 
 // ---------------------------------------------------------------------------
 // cWorldSound_RefreshNearbyEmitters (0x2b75d0)
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // WorldTriggerManager_Update (0x2b5d78)
 
-
-
-
-
-
-
-
-
-
-
-
-
 // ------------------------------------------------------- cWorldSound_Update
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // WorldSound_ComputeFalloff (0x002b82b8)
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // 0x002b5f60 WorldTriggerManager_PlayTriggerSound
@@ -849,18 +660,6 @@ pub fn world_trigger_manager_play_trigger_sound(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // 0x002b8190 cWorldSound_GetTriggerIds
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // WorldTriggerInstance_Update (0x2b4c38).
@@ -2028,17 +1827,6 @@ pub fn cworld_sound_compute_region_bounds(c: &mut Cpu) {
     return;
 }
 
-
-
-
-
-
-
-
-
-
-
-
 /// `bool WorldTriggerManager_IsType3(TriggerManager* m, ...)` (0x2b6918):
 /// asks `GetTriggerInfo` for the type of trigger 2 and returns whether that
 /// type is 3.
@@ -2061,7 +1849,6 @@ pub fn world_trigger_manager_is_type3(c: &mut Cpu) {
         Ok(())
     })
 }
-
 
 /// Entry of `cWorldSound_UnlinkEmitter` (the dispatcher's entry `pc`).
 pub(crate) const UNLINK_EMITTER_ENTRY: u32 = 0x002b_7410;
@@ -2597,16 +2384,10 @@ pub(crate) fn unlink_emitter_exit(c: &mut Cpu, f: Frame) -> Flow {
     Ok(())
 }
 
-
-
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-
 
     use crate::difftest::events::driven;
 
@@ -2614,71 +2395,27 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-
-
     use crate::difftest::scramble;
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-
-
-
-
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::tests::alloc_base_setup;
 
-
-
-
-
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_13 as SEEDS_7;
-
-
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::belib;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 
-
-
-
-
-
-
-
-
-
     pub(crate) use crate::game::movie::movieplayer::tests::W;
 
-
-
-
-
-
-
     use ssx3_ee as ee;
-
-
-
-
-
-
-
-
-
-
 
     // -----------------------------------------------------------------------
     // Looping helpers.
 
-
     driven!(gen_flag_all_active, ssx3_ee::s08::f_002b6a68__generated);
-
-    
-
 
     #[test]
     fn world_trigger_is_type5_matches() {
@@ -2697,16 +2434,7 @@ pub(crate) mod tests {
         );
     }
 
-
-
     // ----------------------------------------------------------- triggers
-
-
-
-
-
-
-
 
     #[test]
     fn world_trigger_manager_any_trigger_flagged_matches() {
@@ -2729,13 +2457,7 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
     // -- 0x002b63d0 WorldTriggerManager_GetTriggerInfo ------------------
-
-
 
     /// `WorldTriggerManager_PlayTriggerSound`: muted (type 3), special
     /// (type 0: the real GetSpecialTriggerInfo's no-info path) and playable
@@ -2824,20 +2546,9 @@ pub(crate) mod tests {
         );
     }
 
-
     // -- 0x002b8190 cWorldSound_GetTriggerIds --------------------------------
 
-
-
-
-
-
-
     driven!(oc325_gen_trigger_ids, ee::s08::f_002b8190__generated);
-
-    
-
-
 
     use crate::difftest::fakes::fake;
     use crate::difftest::fakes::fall_back;
@@ -3386,19 +3097,12 @@ pub(crate) mod tests {
         );
     }
 
-
     pub(crate) use crate::game::fe::festatetrophyroom::tests::OC770_CTRL;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::OC770_MAGIC;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::OC784_CTRL;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::OC784_MAGIC;
 
-
-
     pub(crate) use crate::game::fe::ovtemplatedialog::tests::oc784_mail;
-
-
-
-
 
     macro_rules! oc770_fakes {
         ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
@@ -3560,8 +3264,6 @@ pub(crate) mod tests {
             0x003e_6448
         ),
     );
-
-
 
     /// The "first n calls return 1" counter of the fake for `addr`.
     pub(crate) fn oc784_count(addr: u32) -> u32 {
@@ -3829,10 +3531,7 @@ pub(crate) mod tests {
         ),
     );
 
-
     pub(crate) use crate::game::worldpainter::quadtree::tests::oc1052_machine;
-
-
 
     /// Gate word of this module's callee fakes: the fakes only record the
     /// call while [`OC1051_MAGIC`] is in RAM here, otherwise they run the body
@@ -4011,10 +3710,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
     #[test]
     fn world_trigger_manager_is_type3_matches() {
         oc1051_install();
@@ -4029,7 +3724,6 @@ pub(crate) mod tests {
             },
         );
     }
-
 
     #[test]
     fn world_sound_unlink_emitter_matches() {
@@ -4055,10 +3749,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
     /// Gated fakes of the callees (hooked once per process; with the gate off
     /// they run the body they replaced).
     macro_rules! oc1548_fakes {
@@ -4076,13 +3766,7 @@ pub(crate) mod tests {
         };
     }
 
-    oc1548_fakes! {
-    }
-
-
+    oc1548_fakes! {}
 
     // WorldPainter_StaticInit's callee cWorldSound_StaticInit.
-
-
-
 }

@@ -5353,7 +5353,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Wave 36, batch 2.
 
-
     pub(crate) fn wf(c: &mut Cpu, a: u32, f: f32) {
         c.bus.write32(a, f.to_bits());
     }
@@ -5492,10 +5491,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------ AI_Update
 
     // ------------------------------------------- RiderWipeoutSub_UpdatePhase2
-
-
-
-
 
     pub(crate) use crate::game::ai::rider::tests::oc396_fake;
     pub(crate) use crate::game::ai::rider::tests::oc396_fake_call;

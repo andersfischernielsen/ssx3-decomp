@@ -55,8 +55,6 @@ pub(crate) mod callee {
         f: ee::s01::BE_GetEventRecordIndex,
     };
 
-
-
     pub const SHP_NORMALIZE_BPP: Callee = Callee {
         addr: 0x003b_2528,
         f: ee::s13::SHP_NormalizeBpp,

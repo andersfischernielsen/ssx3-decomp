@@ -113,7 +113,6 @@ pub(crate) mod callee {
         f: ee::s07::ScriptEngine_ListStop,
     };
 
-
     pub const WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO: Callee = Callee {
         addr: 0x002b_63d0,
         f: ee::s08::WorldTriggerManager_GetTriggerInfo,

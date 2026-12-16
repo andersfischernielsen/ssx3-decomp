@@ -8716,7 +8716,6 @@ pub(crate) mod tests {
         ),
     );
 
-
     use crate::difftest::elf_image;
 
     use crate::difftest::fakes::machine_rt as machine_m2;

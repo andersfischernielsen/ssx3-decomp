@@ -1302,10 +1302,6 @@ pub(crate) mod callee {
         f: ee::s07::ScriptList_Add,
     };
 
-
-
-
-
     pub const BUILTIN_DELETE_2: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::f_00317e50,
@@ -1390,8 +1386,6 @@ pub(crate) mod callee {
         addr: 0x0023_fb20,
         f: ee::s06::f_0023fb20,
     };
-
-
 
     pub const REWARDS_FILE_UNLOAD: Callee = Callee {
         addr: 0x0015_ae00,
@@ -1568,7 +1562,6 @@ pub(crate) mod callee {
 
     // s08
 
-
     pub const MEM_CARD_ASCII_CHAR_TO_SJIS: Callee = Callee {
         addr: 0x002c_2338,
         f: ee::s08::f_002c2338,
@@ -1679,16 +1672,6 @@ pub(crate) mod callee {
     };
 
     // Audio speech helpers.
-
-
-
-
-
-
-
-
-
-
 
     // Network teardown.
 

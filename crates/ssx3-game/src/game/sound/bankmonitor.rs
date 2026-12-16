@@ -26,9 +26,6 @@ pub(crate) use crate::game::fe::festateloadhint::p_3 as p_2;
 pub(crate) use crate::game::fe::festateloadhint::sqsp;
 pub(crate) use crate::game::fe::festatetrophyroom::r;
 
-
-
-
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
@@ -78,12 +75,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "PATH_TrackSubmitQueue",
     ),
     (0x002a_f960, speech_bank_load, "SpeechBank_Load"),
-    
-    
-    
-    
-    
-    
     (
         0x002a_fd40,
         speech_instance_load_events,
@@ -94,163 +85,34 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         speech_instance_load_speech_inf,
         "SpeechInstance_LoadSpeechInf",
     ),
-    
-    
-    
-    
     (0x002b_1c50, song_instance_ctor, "SongInstance_ctor"),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x002b_28c0, music_player_ctor, "MusicPlayer_ctor"),
     (0x003c_fc30, path_execute_action, "PATH_ExecuteAction"),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002a_ec58,
         path_plat_get_track_status,
         "PATH_PlatGetTrackStatus",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (
         0x002b_2550,
         song_instance_get_path_status_field,
         "SongInstance_GetPathStatusField",
     ),
-    
     (
         0x002b_2640,
         song_instance_get_time_remaining,
         "SongInstance_GetTimeRemaining",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x003d_0cc8, path_track_get_status, "PATH_TrackGetStatus"),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x003d_32b8, path_track_get_beat_pos, "PATH_TrackGetBeatPos"),
-    
     (0x003d_4050, path_post_node_events, "PATH_PostNodeEvents"),
     (0x003d_4900, path_track_get_beat, "PATH_TrackGetBeat"),
-    
     (
         0x003d_53b8,
         path_find_playing_track_id,
         "PATH_FindPlayingTrackId",
     ),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     (0x003d_11b8, path_status_port, "PATH_status"),
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
 ];
 
 /// Same-shard direct callees used above.
@@ -330,8 +192,6 @@ pub(crate) mod callee {
         addr: 0x0027_d2e8,
         f: ee::s07::f_0027d2e8,
     };
-
-
 
     pub const SONG_INSTANCE_GET_REQUEST_STATUS: Callee = Callee {
         addr: 0x002b_25c8,
@@ -3322,7 +3182,6 @@ pub fn speech_bank_load(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // PATH_RemoveEvent (0x3d1ba8)
 
-
 // Register-based memory helpers (base register + offset, as the compiled
 // code addresses memory).
 #[inline]
@@ -3387,8 +3246,6 @@ pub(crate) fn o760_addi(c: &Cpu, a: usize, imm: u32) -> u64 {
 pub(crate) fn o760_shl(c: &Cpu, a: usize, n: u32) -> u64 {
     sx((c.g[a][0] as u32) << n)
 }
-
-
 
 /// `int SpeechInstance_LoadEvents(SpeechInstance* self, int mode, char* name, int tableFlags)`
 /// (0x2afd40): registers the speech event table named `name` with the sound
@@ -4021,23 +3878,6 @@ pub fn song_instance_ctor(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// `void SpeechInstance_LoadSpeechInf(SpeechInstance* self, int instance,
 /// const char* section, int loadLangHead)` (0x2b0088, frame 0xae0): opens the
 /// speech ini (`IniParser_ctor`), finds the section prefix and walks its keys:
@@ -4575,20 +4415,6 @@ fn speech_instance_load_speech_inf_resume(c: &mut Cpu) {
         }
     });
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `MusicPlayer* MusicPlayer_ctor(this, inchrg, heap, count, heap2)` (0x002b28c0, frame 0x940): builds the sound-manager reference, bank manager and stream array when not in charge, clears the song tables, then parses the music INI sections (song name, path, stream/bank settings) into up to 64 `cSongConfiguration`s. Returns `this`.
 ///
@@ -13798,12 +13624,6 @@ fn path_execute_action_resume(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
 /// `int PATH_PlatGetTrackStatus(int slot, int* elapsed_ms, int* remaining_ms)`
 /// (0x2aec58): reads one of the 24 sound-bank monitor slots (`D_004D3E98[slot]`),
 /// locks the sound system and refreshes the slot's stream state (in-memory
@@ -14349,35 +14169,6 @@ pub fn path_plat_get_track_status(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// `int SongInstance_GetPathStatusField(void)` (0x2b2550): the status word
 /// the path table writes at `buf[9]` (`PATH_status`).
 pub fn song_instance_get_path_status_field(c: &mut Cpu) {
@@ -14396,11 +14187,7 @@ pub fn song_instance_get_path_status_field(c: &mut Cpu) {
     })
 }
 
-
-
-
 pub(crate) const PATH_STATUS: u32 = 0x003d_11b8;
-
 
 /// `s64 SongInstance_GetTimeRemaining(SongInstance* self)` (0x2b2640): the
 /// request status's position word (`out + 8`) when the status is 2
@@ -14444,54 +14231,8 @@ pub fn song_instance_get_time_remaining(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // `PATH_PlatStopTrackSound` (0x2af838).
-
-
 
 /// `D_0044F420`: the selected path map.
 pub(crate) const CURRENT_MAP_OC1104: u32 = 0x0044_f420;
@@ -14499,17 +14240,11 @@ pub(crate) const CURRENT_MAP_OC1104: u32 = 0x0044_f420;
 /// `D_0044F438`: the current tick the track start ticks are compared with.
 pub(crate) const TICK_NOW_OC1104: u32 = 0x0044_f438;
 
-
 /// `PATH_TrackGetBeatPos` (0x3d32b8).
 pub(crate) const TRACK_BEAT_POS_OC1104: Callee = Callee {
     addr: 0x003d_32b8,
     f: ee::s14::f_003d32b8,
 };
-
-
-
-
-
 
 /// `int PATH_TrackGetStatus` state machine for a non-null voice (the body of
 /// 0x3d0cc8 after its null check). Leaves the state in `+0x100` and in v0.
@@ -14618,29 +14353,9 @@ pub fn path_track_get_status(c: &mut Cpu) {
     })
 }
 
-
-
-
 /// The path-map table `D_00517610` (four maps, 0x928 bytes each).
 #[allow(dead_code)]
 pub(crate) const MAPS: u32 = 0x0051_7610;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `fd = (float)(uint32)V0` the way gcc emits it: `V1 = V0 >> 1` always, then
 /// the plain convert, or (top bit set) halve with the low bit kept, convert
@@ -14911,8 +14626,6 @@ pub(crate) fn path_status() -> Callee {
     }
 }
 
-
-
 /// The memset-like clear the event code runs on its two 16-byte buffers
 /// (`call_indirect 0x416210(buf, 0, 16)`), returning to `ret`.
 pub(crate) fn clear_16(c: &mut Cpu, buf: u64, ret: u32) -> Flow {
@@ -15079,7 +14792,6 @@ pub fn path_track_get_beat(c: &mut Cpu) {
     })
 }
 
-
 /// `PATH_FindPlayingTrackId(track, bit)` (0x3d53b8): looks for a playing track
 /// among the stream ids `(0x10000000 << k) | (0x1000000 << track) + bit` for
 /// k = 1, 0. Returns the first id whose status word is non-negative, else 0.
@@ -15143,63 +14855,17 @@ pub fn path_find_playing_track_id(c: &mut Cpu) {
     })
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// `&maps[0].id`; map stride 0x928; `loaded` at +4 of it.
 #[allow(dead_code)]
 pub(crate) const PATH_STOP_MAP0_ID: u32 = 0x0051_7640;
-
-
-
-
-
-
 
 /// `D_0044F420`: the current path map (`PathMap*`).
 #[allow(dead_code)]
 pub(crate) const PATHS_CUR_MAP: u32 = 0x0044_f420;
 
-
-
 /// The path-map table `D_00517610` (four maps, 0x928 bytes each).
 #[allow(dead_code)]
 pub(crate) const PATHS_MAPS: u32 = 0x0051_7610;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// `int PATH_PlatInit(cb, id)` (0x002ae048): clears the 24 path slots (the
 /// player, handle and bank index set to -1, the field at +0x18 to 0), starts
@@ -15333,21 +14999,13 @@ pub fn song_instance_create_2(c: &mut Cpu) {
     })
 }
 
-
 // mSongInstance
-
 
 // volume change per tick (float)
 
-
 // current volume (float, written every tick)
 
-
 // target volume (int)
-
-
-
-
 
 /// `int PATH_status(u32 id, PathStatus* out)` (0x3d11b8): fills `out` (12
 /// words) with the playback status of path voice `id`: finds the track
@@ -15814,25 +15472,13 @@ pub fn path_status_port(c: &mut Cpu) {
     });
 }
 
-
-
-
-
-
-
-
-
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-
-
     pub(crate) use crate::game::fe::uitemplatemap::tests::oc777_install_fakes;
     pub(crate) use crate::game::sound::bankmanager::tests::oc762_install_fakes;
-
 
     pub(crate) use crate::game::sound::soundsys::tests::oc808_install_fakes;
 
@@ -16701,14 +16347,8 @@ pub(crate) mod tests {
     use crate::difftest::SP;
     use crate::difftest::SP as TEST_SP;
 
-
     pub(crate) use crate::game::fe::feridermanager::tests::oc777_pat;
     pub(crate) use crate::game::fe::festatecharselect::tests::FX_SELF_2 as FX_SELF;
-
-
-
-
-
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::oc777_gate;
 
@@ -16716,16 +16356,9 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC777_UNWIND_ADDR;
 
-
     pub(crate) use crate::game::render::font::tests::FX_NAME;
 
-
-
-
-
-
     pub(crate) use crate::game::worldpainter::worldpainterman::tests::oc762_machine;
-
 
     // Fixture objects live in DATA+0x200000 and up: clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return (DATA..DATA+0x40000).
@@ -16740,7 +16373,6 @@ pub(crate) mod tests {
     pub(crate) const OC760_MAIL: u32 = DATA + 0x30_1000;
 
     pub(crate) const OC760_OBJ: u32 = DATA + 0x20_0000;
-
 
     pub(crate) const OC760_STR: u32 = DATA + 0x25_0000;
 
@@ -16936,7 +16568,6 @@ pub(crate) mod tests {
         ),
     );
 
-
     /// Register a speech event table: with and without an existing handle,
     /// `mode` 0 and non-zero (name split at '|'), failing and succeeding table
     /// lookups, unchanged and changed banks.
@@ -17071,24 +16702,9 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
     // -- BankMonitor_KillTimersByCallback -----------------------------------
 
     // -- PATH_SetPaused ------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
 
     /// `SpeechInstance_LoadSpeechInf`: ini parser fakes with scripted
     /// results (section prefix found or not, 0..4 keys, `strcasecmp` hits for
@@ -17128,9 +16744,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
     /// The word that arms oc789's callee fakes in a machine's RAM.
     pub(crate) const OC789_CTRL: u32 = DATA + 0x30_0000;
 
@@ -17143,8 +16756,6 @@ pub(crate) mod tests {
     pub(crate) fn oc789_arm(c: &mut Cpu) {
         c.bus.write32(OC789_CTRL, OC789_MAGIC);
     }
-
-
 
     /// The fake callee: logs the call like `fakes::fake_call`, then returns the
     /// next queued result of its address unless it unwound.
@@ -17318,14 +16929,6 @@ pub(crate) mod tests {
         ),
     );
 
-
-
-
-
-
-
-
-
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
     pub(crate) use crate::game::sound::soundsys::tests::OC808_CTRL;
@@ -17345,7 +16948,6 @@ pub(crate) mod tests {
                 .write32(OC808_QUEUE + idx * 0x100 + 4 + 4 * i as u32, v + 1);
         }
     }
-
 
     /// `MusicPlayer_ctor`: with `inchrg` 0 the sound manager reference, bank
     /// manager and stream array are built (gated fakes, pointer chain from
@@ -17430,9 +17032,7 @@ pub(crate) mod tests {
 
     pub(crate) const OC812_MAP_SIZE: u32 = 0x928;
 
-
     pub(crate) const OC812_CUR: u32 = 0x0044_f420;
-
 
     pub(crate) const OC812_TIME: u32 = 0x0044_f438;
 
@@ -17624,7 +17224,6 @@ pub(crate) mod tests {
         xs[(r.next_u32() as usize) % xs.len()]
     }
 
-
     /// Random maps and tracks: pending lists empty (count 0..11), the 24 track slots of each map
     /// present one in `slot_one_in` (0 = none) and pointing at the shared track structures.
     pub(crate) fn oc812_world(c: &mut Cpu, r: &mut Rng, slot_one_in: u32) {
@@ -17645,9 +17244,6 @@ pub(crate) mod tests {
             }
         }
     }
-
-
-
 
     pub(crate) fn execute_action_setup(c: &mut Cpu, seed: u32) {
         oc812_install_fakes();
@@ -17747,12 +17343,6 @@ pub(crate) mod tests {
         );
         assert!(oc812_paths(ee::s14::f_003cfc30__generated, 400, &execute_action_setup) >= 8);
     }
-
-
-
-
-
-
 
     /// Gate word of this module's callee fakes (their own, unique to oc1043):
     /// a fake answers only when its machine holds `OC1043_MAGIC` here.
@@ -18053,42 +17643,8 @@ pub(crate) mod tests {
     // ----------------------------------------------------------------------
     // MusicPlayer_CreateStream.
 
-
-
-
     // ----------------------------------------------------------------------
     // MusicPlayer_dtor.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Gate word of this module's fakes in the machine's RAM.
     pub(crate) const OC1047_CTRL: u32 = DATA + 0x21_0200;
@@ -18250,11 +17806,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
     /// Gate word of this module's fakes (own address and magic in the
     /// machine's RAM: other tests' machines run the real bodies).
     pub(crate) const OC1048_CTRL: u32 = DATA + 0x20_0000;
@@ -18263,14 +17814,6 @@ pub(crate) mod tests {
 
     /// The value the leaf fakes return (Audio_Rand, IsPlaying, PATH_status).
     pub(crate) const OC1048_MAILBOX: u32 = DATA + 0x20_0008;
-
-
-
-
-
-
-
-
 
     /// Leaf stand-in for the speech sentence player (`0x3d8040`): returns 0.
     pub(crate) fn oc1048_fake_player(c: &mut Cpu) {
@@ -18376,14 +17919,6 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
-
-
     #[test]
     fn song_instance_get_path_status_field_matches() {
         check(
@@ -18410,8 +17945,6 @@ pub(crate) mod tests {
             .write32(block + 0x90, (0.5 + (seed % 7) as f32).to_bits());
     }
 
-
-
     #[test]
     fn song_instance_get_time_remaining_matches() {
         check(
@@ -18425,39 +17958,7 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     use crate::difftest::fakes::machine_rt;
-
-
-
-
-
 
     /// A path voice at `DATA+0x1000` with junk around its fields, a map at
     /// `DATA+0x3000` selected as the current map, and a start tick that is
@@ -18496,28 +17997,6 @@ pub(crate) mod tests {
             &|c, seed| track_status_setup(c, seed, 0x3d_0cc8),
         );
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Beat position: pattern table lookup, loop-adjusted and plain arms, null and
     /// non-null `out`.
@@ -18618,8 +18097,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
     #[test]
     fn path_post_node_events_matches() {
         check(
@@ -18658,7 +18135,6 @@ pub(crate) mod tests {
         );
     }
 
-
     #[test]
     fn path_find_playing_track_id_matches() {
         check(
@@ -18673,21 +18149,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     /// Gate of this module's callee fakes: they answer only while this word
     /// of the fixture's RAM holds `OC1137_MAGIC` (else the previous body runs).
     pub(crate) const OC1137_CTRL: u32 = DATA + 0x0002_0000;
@@ -18696,12 +18157,6 @@ pub(crate) mod tests {
 
     /// One seeded word per fake call (indexed by the call number).
     pub(crate) const OC1137_RESULTS: u32 = DATA + 0x0002_0100;
-
-
-
-
-
-
 
     macro_rules! oc1137_fake {
         ($name:ident, $prev:ident, $gen:path, $addr:expr, $set:expr) => {
@@ -18854,15 +18309,7 @@ pub(crate) mod tests {
         r
     }
 
-
-
-
-
-
-
     use crate::game::ui::uitext::tests::oc1569_install_fakes;
-
-
 
     #[test]
     fn fe_locale_load_table_matches() {
@@ -18883,9 +18330,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-
-
 
     #[test]
     fn path_plat_init_matches() {
@@ -18922,8 +18366,6 @@ pub(crate) mod tests {
         );
     }
 
-
-
     /// Gate word of this module's callee fakes (0 = fall back to the real callee).
     pub(crate) const OC1569_CTRL: u32 = DATA + 0x36_0000;
 
@@ -18946,9 +18388,6 @@ pub(crate) mod tests {
     pub(crate) fn oc1569_force(c: &mut Cpu, addr: u32, v: u32) {
         c.bus.write32(oc1569_mail(addr), v.wrapping_add(3));
     }
-
-
-
 
     /// The globals `PATH_status` reads (`0x44F42C` flag byte, `0x44F430` busy word,
     /// `0x44F420` the path player, `0x44F43C` debug flags).
@@ -19049,33 +18488,7 @@ pub(crate) mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
     // Gated stand-ins for the callees of PATH_TrackPrepare: each returns its
     // mailbox word in v0 and goes back to ra. Off the gate they run the body
     // they replaced.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 }

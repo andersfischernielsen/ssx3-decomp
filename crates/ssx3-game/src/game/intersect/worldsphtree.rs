@@ -34,7 +34,6 @@ pub(crate) mod callee {
         f: ee::s08::WorldPainterQuery_LookupCell,
     };
 
-
     pub const WP_DATA_FIND_CELL_INDEX: Callee = Callee {
         addr: 0x002b_af90,
         f: ee::s08::WPData_FindCellIndex,
@@ -79,8 +78,6 @@ pub(crate) mod callee {
         addr: 0x0035_54b0,
         f: ee::s11::f_003554b0,
     };
-
-
 }
 
 /// Contact record (0x80 bytes) fields written here.
@@ -133,7 +130,6 @@ pub(crate) fn store_fpr(c: &mut Cpu, f: usize, a: u32) {
     let v = FpuF32(c.f[f]);
     Addr(a).write_fpu(c, v);
 }
-
 
 /// `p + off`.
 #[inline(always)]

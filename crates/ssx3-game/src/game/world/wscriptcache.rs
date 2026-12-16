@@ -512,7 +512,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::wscript::wscriptman::callee::AV_PLAYER_INIT;
 
-
     pub const CUT_SCENE_TRANSITION_MAN_BASE_CTOR: Callee = Callee {
         addr: 0x0035_4648,
         f: ee::s11::f_00354648,
