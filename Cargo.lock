@@ -2186,6 +2186,7 @@ dependencies = [
  "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-game-camera",
+ "ssx3-game-dirtysock",
  "ssx3-game-fe",
  "ssx3-game-input",
  "ssx3-game-intersect",
@@ -2241,6 +2242,17 @@ dependencies = [
 
 [[package]]
 name = "ssx3-game-camera"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
+]
+
+[[package]]
+name = "ssx3-game-dirtysock"
 version = "0.1.0"
 dependencies = [
  "ssx3-core",

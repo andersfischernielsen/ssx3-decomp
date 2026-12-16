@@ -173,6 +173,7 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     // The typed game areas.
     let n_before_areas = v.len();
     v.extend(ssx3_game_path::typed());
+    v.extend(ssx3_game_dirtysock::typed());
     v.extend(ssx3_game_sound::typed());
     v.extend(ssx3_game_fe::typed());
     v.extend(ssx3_game_intersect::typed());

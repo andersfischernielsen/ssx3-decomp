@@ -93,16 +93,6 @@ pub(crate) mod callee {
         f: ee::s06::AppModule_TryExit,
     };
 
-    pub const S_LOGIN_UPDATE: Callee = Callee {
-        addr: 0x003f_8048,
-        f: ee::s14::SLogin_Update,
-    };
-
-    pub const USB_KB_DEFAULT_CONNECT_CB: Callee = Callee {
-        addr: 0x003f_6358,
-        f: ee::s14::UsbKb_DefaultConnectCb,
-    };
-
     pub const SCRIPT_ENGINE_UNLOAD_WORLD_SCRIPTS: Callee = Callee {
         addr: 0x0027_8cd8,
         f: ee::s07::ScriptEngine_UnloadWorldScripts,
@@ -171,16 +161,6 @@ pub(crate) mod callee {
     pub const EA_MUTEX_UNLOCK: Callee = Callee {
         addr: 0x003e_5760,
         f: ee::s14::EAMutex_Unlock,
-    };
-
-    pub const SCE_USBKB_SET_ARRANGEMENT: Callee = Callee {
-        addr: 0x0040_c7c0,
-        f: ee::s15::sceUsbKbSetArrangement,
-    };
-
-    pub const SCE_USBKB_SET_READ_MODE: Callee = Callee {
-        addr: 0x0040_d430,
-        f: ee::s15::sceUsbKbSetReadMode,
     };
 
     pub const MEMSET: Callee = Callee {

@@ -57,21 +57,6 @@ pub(crate) mod callee {
         f: ee::s06::GameState_GotoNext,
     };
 
-    pub const BUDDY_MAN_CLEAR_LOGIN: Callee = Callee {
-        addr: 0x0026_1058,
-        f: ee::s06::BuddyMan_ClearLogin,
-    };
-
-    pub const BUDDY_MAN_CLEAR_MESSAGES: Callee = Callee {
-        addr: 0x0026_1070,
-        f: ee::s06::BuddyMan_ClearMessages,
-    };
-
-    pub const BUDDY_MAN_DISCONNECT: Callee = Callee {
-        addr: 0x0026_1408,
-        f: ee::s06::BuddyMan_Disconnect,
-    };
-
     pub const C_TRANSITION_MAN_START: Callee = Callee {
         addr: 0x002e_4370,
         f: ee::s09::cTransitionMan_Start,
@@ -170,16 +155,6 @@ pub(crate) mod callee {
     pub const NET_FE_STATE_DTOR_3: Callee = Callee {
         addr: 0x001a_85d0,
         f: ee::s03::NetFEState_dtor,
-    };
-
-    pub const SEND_PACKET: Callee = Callee {
-        addr: 0x0026_4be8,
-        f: ee::s07::cSetupMan_SendPacket,
-    };
-
-    pub const SETUP_MAN_SET_LOCAL_CHARACTER: Callee = Callee {
-        addr: 0x0026_4cf0,
-        f: ee::s07::f_00264cf0,
     };
 
     pub const MENU_SYS_ITEM_DRAW_ROW_4: Callee = Callee {
@@ -283,9 +258,6 @@ pub(crate) mod callee {
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
 /// own direct-call set, so no readable alias is needed here).
 pub(crate) mod addr {
-
-    /// `strcmp`.
-    pub const STRCMP: u32 = 0x0041_65a8;
 
     pub const STRLEN: u32 = 0x0041_6810;
 
@@ -4228,26 +4200,6 @@ pub(crate) mod tests {
     // -------------------------------------------------------------- audio
 
     pub(crate) const SEEDS_10: u32 = 20;
-
-    /// The BELibrary singleton (`gp - 0x1f04`) pointed at a zeroed dummy.
-    pub(crate) fn belib_2(c: &mut Cpu) {
-        w(c, GAME_GP.wrapping_sub(0x1f04), DATA + 0x8000);
-    }
-
-    /// The allocator's main heap header (`D_004FF250`) over 256 KiB of test
-    /// RAM, as `DLHeap_InitArena` leaves it (the arena itself stays zeroed).
-    pub(crate) fn heap_setup(c: &mut Cpu) {
-        const HEAP: u32 = 0x004f_f250;
-        let base = DATA + 0x40_0000;
-        let start = base.wrapping_add(0xf) & !0xf;
-        let rest = 0x4_0000u32.wrapping_sub(start - base) & !0xf;
-        w(c, HEAP + 0xc, rest);
-        w(c, HEAP + 4, start);
-        w(c, HEAP, start);
-        w(c, HEAP + 4, start + 0x380);
-        w(c, HEAP + 0xc, rest - 0x380);
-        w(c, HEAP + 8, start + 0x380);
-    }
 
     // ------------------------------------------------------------ script engine
 

@@ -4064,7 +4064,7 @@ pub(crate) mod tests {
     use crate::difftest::check_lohi;
     use crate::difftest::fakes::ptr;
     use crate::difftest::fakes::FAKE;
-    use crate::difftest::fakes::LOG_RESULTS;
+
     use crate::difftest::fill;
     use crate::difftest::put_vec;
     use crate::difftest::put_words;
@@ -4946,17 +4946,6 @@ pub(crate) mod tests {
                 thunk_setup(c, seed, 0x268fe0, 0x004a_33a0);
             },
         );
-    }
-
-    /// The memory-card/setup heap mutex the allocator waits on.
-    pub(crate) const MEM_MUTEX: u32 = 0x0053_8b00;
-
-    /// The allocator's mutex looks held by this thread, so `EA_MemAllocNamed`
-    /// takes its fast path (the `dispatch.rs` tests' recipe).
-    pub(crate) fn alloc_mutex(c: &mut Cpu, r: &mut Rng) {
-        c.bus.write32(MEM_MUTEX + 4, 0x42);
-        c.bus.write32(LOG_RESULTS, 0x42);
-        c.bus.write32(MEM_MUTEX + 8, r.next_u32() % 4);
     }
 
     // ------------------------------------------------------------------

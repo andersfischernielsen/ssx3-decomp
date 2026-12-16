@@ -153,16 +153,6 @@ pub(crate) mod callee {
         f: ee::s06::MCManager_SetMode,
     };
 
-    pub const LOBBY_MAN_GET_ROOM_NAME: Callee = Callee {
-        addr: 0x0025_f150,
-        f: ee::s06::LobbyMan_GetRoomName,
-    };
-
-    pub const LOBBY_MAN_MOVE_TO_ROOM: Callee = Callee {
-        addr: 0x0025_d860,
-        f: ee::s06::LobbyMan_MoveToRoom,
-    };
-
     pub const LOBBY_MAN_LOOKUP_PEER_ADDR: Callee = Callee {
         addr: 0x0025_a730,
         f: ee::s06::LobbyMan_LookupPeerAddr,
@@ -170,29 +160,14 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::debugfe::callee::EA_MEM_ALLOC_NAMED;
 
-    pub const OPERATOR_NEW_NAMED: Callee = Callee {
-        addr: 0x0031_7e30,
-        f: ee::s10::f_00317e30,
-    };
-
     pub const BUILTIN_DELETE: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::f_00317e50,
     };
 
-    pub const EA_MEM_FREE: Callee = Callee {
-        addr: 0x0031_7e98,
-        f: ee::s10::f_00317e98,
-    };
-
     pub const BE_LIBRARY_GET_INTERFACE_4: Callee = Callee {
         addr: 0x0014_dd58,
         f: ee::s01::f_0014dd58,
-    };
-
-    pub const C_GAME_COMM_UPDATE: Callee = Callee {
-        addr: 0x0025_70d8,
-        f: ee::s06::f_002570d8,
     };
 
     pub const C_COMM_SYSTEM_CTOR: Callee = Callee {
