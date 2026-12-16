@@ -257,6 +257,15 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    Its 827 strict tests, 97 root tests, nine events, eight scenarios, replay gate and 120 Hz menu
    replay pass; the gate re-baselined by 1,122 bytes from the first sound batch
    (`ds1-n20b-before.bin`).
+   The dirtysock area in `ssx3-game-dirtysock` installs 648 of its 789 assigned entries across 62
+   modules (buddyapi, dnasauth, gamecomm, lobbyapi, lobbyutil, slogin, tags, tagsunk), deleting 648
+   old bodies and 768 dead helpers plus the dead constants/imports/statics they left. The 141 held
+   entries in `docs/porting/dirtysock-held.tsv` are the remaining dirtysock inventory (legacy
+   TagField*/DirtyRpc* stack records, tag buffers built across TagFieldSet*/sprintf/sprintf-family
+   calls, cBXString temporaries and RTC/checksum out-words). Its 697 strict tests, 97 root tests,
+   nine events, eight scenarios and replay gate pass; the replay RAM is identical to the baseline
+   (no re-baseline), and two real dropped lanes were fixed (see
+   `docs/porting/dirtysock-dropped-args.tsv`, which closes all 260 non-`no` pairs).
 3. **Cycle accounting.** Native code charges none; the register-level remainder still advances
    the counter for SPU2, timers and alarms. It goes with (1) and (2).
 4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game

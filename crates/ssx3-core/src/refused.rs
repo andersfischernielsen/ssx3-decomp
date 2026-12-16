@@ -1,7 +1,7 @@
 //! A packet from the other side that the game would not take, for the race link to end on
-//! (`ssx3-net`). The game checks what it reads against what it reads it into (`ssx3-game`'s
-//! receive checks) and drops a packet that does not fit; the link then ends rather than leave
-//! a hole in what the game was sent.
+//! (`ssx3-net`). The game checks what it reads against what it reads it into (the receive
+//! checks in `ssx3-game` and `ssx3-game-dirtysock`) and drops a packet that does not fit; the
+//! link then ends rather than leave a hole in what the game was sent.
 
 use std::sync::Mutex;
 

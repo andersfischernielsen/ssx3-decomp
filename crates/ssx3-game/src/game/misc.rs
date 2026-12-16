@@ -33184,7 +33184,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::fepopupmisc::tests::clear_words;
     pub(crate) use crate::game::fe::fepopupmisc::tests::comms_2 as comms;
     pub(crate) use crate::game::fe::fepopupmisc::tests::install_fakes_3;
-    pub(crate) use crate::game::fe::fepopupmisc::tests::str;
     pub(crate) use crate::game::fe::fepopupmisc::tests::COMMS_A;
     pub(crate) use crate::game::fe::fepopupmisc::tests::COMMS_B;
     pub(crate) use crate::game::fe::fepopupmisc::tests::FAKE_CTRL;
@@ -40341,44 +40340,14 @@ pub(crate) mod callee {
     pub(crate) use crate::game::main::ssxapp::callee::WORLD_PAINTER_GET_SUN_AZIMUTH;
     pub(crate) use crate::game::main::ssxapp::callee::WORLD_PAINTER_GET_SUN_ELEVATION;
 
-    pub const BE_NETWORK_INT_GET_SYNC_DATA_SIZE: Callee = Callee {
-        addr: 0x0014_e2c0,
-        f: ee::s01::f_0014e2c0,
-    };
-
     pub const C_COMM_SYSTEM_DISCONNECT: Callee = Callee {
         addr: 0x0025_5fa0,
         f: ee::s06::f_00255fa0,
     };
 
-    pub const C_GAME_COMM_CTOR: Callee = Callee {
-        addr: 0x0025_6c78,
-        f: ee::s06::f_00256c78,
-    };
-
-    pub const C_GAME_COMM_DTOR: Callee = Callee {
-        addr: 0x0025_6ee0,
-        f: ee::s06::f_00256ee0,
-    };
-
-    pub const C_GAME_COMM_FREE_PACKET: Callee = Callee {
-        addr: 0x0025_81b8,
-        f: ee::s06::f_002581b8,
-    };
-
-    pub const C_GAME_COMM_UPDATE_MAX_LATENCY: Callee = Callee {
-        addr: 0x0025_8330,
-        f: ee::s06::f_00258330,
-    };
-
     pub const C_GAME_COMM_SET_TIMEOUT_TIMER: Callee = Callee {
         addr: 0x0025_8870,
         f: ee::s06::f_00258870,
-    };
-
-    pub const SSX_CLEAR_TRAY_OPENED: Callee = Callee {
-        addr: 0x0031_ad18,
-        f: ee::s10::f_0031ad18,
     };
 
     pub const EA_MUTEX_LOCK: Callee = Callee {
@@ -40389,16 +40358,6 @@ pub(crate) mod callee {
     pub const EA_MUTEX_UNLOCK: Callee = Callee {
         addr: 0x003e_5760,
         f: ee::s14::f_003e5760,
-    };
-
-    pub const PROTO_PING_CREATE: Callee = Callee {
-        addr: 0x003e_7340,
-        f: ee::s14::f_003e7340,
-    };
-
-    pub const PROTO_PING_DESTROY: Callee = Callee {
-        addr: 0x003e_73e0,
-        f: ee::s14::f_003e73e0,
     };
 
     pub const NET_CONN_QUERY: Callee = Callee {

@@ -503,8 +503,6 @@ pub(crate) mod callee {
     // `jal`s whose target lives in another shard).
     pub const EA_MEM_ALLOC_NAMED_3: u32 = 0x0031_7d70;
 
-    pub const STR_COPY: u32 = 0x0041_66f4;
-
     pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
 
     pub const STR_HASH: u32 = 0x0031_7670;

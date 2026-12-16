@@ -513,3 +513,22 @@ kernel services the function no longer uses, and anything uncertain.
 - **Seed manager pointers in fixtures.** A boundary fixture that fills an array must also store the
   array pointer into its owning manager/global; otherwise both sides read a null manager, make no
   calls, and the boundary coverage floor fails (`WorldTriggerManager_StopAllWithOwner`).
+
+- **Dead-branch reads in generated twins are audit false positives.** The translator turns an
+  unconditional branch into `let t = true; if t { target } else { dead }`; the dead arm can read an
+  uninitialised local (`TagFieldFind` `0x3eb758`, `cSetupMan_dtor` `0x26420c`, `Lobby_ListGrow`
+  `0x3ee064`, `strncmp` `0x416cb0`, `LobbyApi_Update` via `LobbyApi_ProcessPings` `0x3e7c8c`). Verify
+  the read address against the twin and the old body's local initialisation before treating a
+  `READ` as a dropped argument.
+- **Variadic save-area spills are not argument reads.** `sprintf`/`scePrintf`/`EA_DebugMessage`/
+  `LobbyApi_DebugPrintf`/`BuddyApi_DebugPrintf` spill `a2`/`a3`/`t0`..`t3` regardless of the format,
+  and `sceOpen` saves its variadic mode; check the format string from the ELF and whether more than
+  one conversion consumes the lane before closing a `READ` pair. In n21 the only real READs were
+  `cCommSystem_Connect` (`a1` stored) and `LobbyApi_DestroyList` (`a2` list handle).
+- **Pruning leaves old tests for held functions.** They still use constants and helpers, so the
+  lib-only build flags those as dead while the lib-test build needs them; attach `#[cfg(test)]` to
+  the flagged items (and imports) instead of deleting them, after the lib-test log is clean.
+- **Offline-unreached areas can leave the gate unchanged.** After pruning the dirtysock network
+  stack, the 6000-frame replay RAM was byte-identical to the baseline (0 bytes differ). Still save
+  the pre-step baseline (`ds1-n21-before.bin`) and record the zero-byte result; the 697 boundary
+  tests are the validation.

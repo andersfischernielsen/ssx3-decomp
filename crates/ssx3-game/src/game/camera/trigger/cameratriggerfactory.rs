@@ -803,24 +803,9 @@ pub(crate) mod callee {
         f: ee::s01::f_00144bc0,
     };
 
-    pub const BE_SET_CHARACTER_BY_SLOT: Callee = Callee {
-        addr: 0x0014_7448,
-        f: ee::s01::f_00147448,
-    };
-
     pub const LOBBY_GET_ROOM_NAME: Callee = Callee {
         addr: 0x0025_f150,
         f: ee::s06::f_0025f150,
-    };
-
-    pub const BUDDY_GET_ROSTER_COUNT: Callee = Callee {
-        addr: 0x0026_2598,
-        f: ee::s07::f_00262598,
-    };
-
-    pub const BUDDY_GET_ROSTER_ENTRY: Callee = Callee {
-        addr: 0x0026_25c8,
-        f: ee::s07::f_002625c8,
     };
 
     pub const SPOKE_CHASE_GET_FOCUS_POINT: Callee = Callee {
