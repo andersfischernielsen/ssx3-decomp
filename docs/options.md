@@ -23,6 +23,7 @@ the recommended way to play.
 | `SSX3_ISO=<path>` | Disc image location (default `./SSX 3 (USA).iso`). |
 | `SSX3_MEMCARD=<path>` | Memory card file (default `saves/ssx3-mc0.ps2`, or the front end's save root; a standalone build without one uses the user's data folder, see `docs/frontends.md`). |
 | `SSX3_PACK=<path>` | Play from a data pack made by `cargo pack` instead of the disc image. |
+| `SSX3_ONLINE=<host>:<port>` | Online play against the lobby server at that address (an IPv4 address, or a name with one). Only use a lobby you trust: it sees your address, and the other player's game data passes through it. Online races run at a fixed 120 Hz, so a game rate of 60 is switched to 120 at boot. Unset, empty, not resolvable or IPv6-only: online is off and the game plays exactly as without it. The lobby server lives in [ssx3-decomp-server](https://github.com/brad-richardson/ssx3-decomp-server). |
 | `SSX3_PAD2=1` | Plug in pad 2; a second controller drives it (Multi Play). |
 | `SSX3_AUDIO=0` | No audio output (`1`: the default device, also in headless runs, which default to off; `pull`: the front end pulls the samples). See [Front ends](frontends.md#audio). |
 | `SSX3_REAL_CLOCK=1` | Use the host clock for the PS2 clock's time of day and memory-card timestamps. Unset or exactly `0` keeps the fixed clock, so runs are reproducible. For compatibility, any other present value (including an empty environment value) enables the host clock. |

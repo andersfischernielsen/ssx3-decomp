@@ -9633,13 +9633,39 @@ pub(crate) fn dnas_relay_call(c: &mut Cpu, slot: u32, ret: u32) {
     });
 }
 
+/// With the host network service on (`SSX3_ONLINE`), the DNAS relay's entries are not called:
+/// the relay is code loaded at run time (it has no port) and the service it authenticated the
+/// disc against is gone. Each entry returns `answer` instead and leaves the relay's result
+/// strings empty. True when it answered.
+pub(crate) fn dnas_relay_native(c: &mut Cpu, answer: u64) -> bool {
+    if !ssx3_game_sys::dirtyrpc::online(c) {
+        return false;
+    }
+    c.g[V0][0] = answer;
+    ret(c);
+    true
+}
+
+/// What the relay's entries answer natively: the update is finished at once (0), and the exit
+/// reports an authenticated disc (non-zero: `DNASAuth::UpdateAuth` takes 0 as a failure with
+/// three error strings to show).
+pub(crate) const DNAS_NATIVE_STARTED: u64 = 0;
+pub(crate) const DNAS_NATIVE_FINISHED: u64 = 0;
+pub(crate) const DNAS_NATIVE_AUTHENTICATED: u64 = 1;
+
 /// Calls the update entry in the loaded DNAS relay.
 pub fn dnas_rel_call_update(c: &mut Cpu) {
+    if dnas_relay_native(c, DNAS_NATIVE_FINISHED) {
+        return;
+    }
     dnas_relay_call(c, DNAS_UPDATE_SLOT, 0x003f_d118);
 }
 
 /// Calls the exit entry in the loaded DNAS relay.
 pub fn dnas_rel_call_exit(c: &mut Cpu) {
+    if dnas_relay_native(c, DNAS_NATIVE_AUTHENTICATED) {
+        return;
+    }
     dnas_relay_call(c, DNAS_EXIT_SLOT, 0x003f_d140);
 }
 
@@ -11374,6 +11400,9 @@ pub fn dnas_rel_load(c: &mut Cpu) {
 /// `void DnasRel_CallInit(void* arg)` (0x3fd0d8): call the loaded relay's
 /// init entry (relay slot +0x152c) with `arg` and 0x1020000.
 pub fn dnas_rel_call_init(c: &mut Cpu) {
+    if dnas_relay_native(c, DNAS_NATIVE_STARTED) {
+        return;
+    }
     guest(c, |c| {
         c.cycles += 9;
         c.g[V0][0] = DNAS_RELAY_BASE as u64;

@@ -368,12 +368,31 @@ pub fn step_bits(hz: u32) -> u32 {
     }
 }
 
-/// Read `SSX3_TICK_HZ` at boot; returns the configured rate.
-pub fn install() -> u32 {
+/// Read `SSX3_TICK_HZ` at boot; returns the configured rate. With online on the rate is 120
+/// whatever the setting says ([`boot_rate`]).
+pub fn install(online: bool) -> u32 {
     if let Some(hz) = ssx3_core::config::var("SSX3_TICK_HZ").and_then(|v| v.parse::<u32>().ok()) {
         set(hz);
     }
+    let hz = boot_rate(configured(), online);
+    if hz != configured() {
+        eprintln!(
+            "[online] game rate is {} Hz; online races run at 120 Hz, so the rate is 120 Hz while online is on",
+            configured()
+        );
+        set(hz);
+    }
     configured()
+}
+
+/// The rate to run at: online races simulate at a fixed 120 for every player, so with online
+/// on a 60 Hz setting is switched (and said out loud) instead of refused.
+fn boot_rate(configured: u32, online: bool) -> u32 {
+    if online {
+        120
+    } else {
+        configured
+    }
 }
 
 /// Configure the tick rate (Hz, 30..=480); the guest's step values follow at
@@ -912,4 +931,15 @@ pub fn per_tick_at(hz: u32, entry: u32, stock: u32) -> u32 {
         .find(|e| e.0 == entry)
         .unwrap()
         .1
+}
+
+#[cfg(test)]
+mod tests {
+    /// From a 60 Hz setting: online runs at 120, offline keeps the setting.
+    #[test]
+    fn online_runs_at_120_from_any_setting() {
+        assert_eq!(super::boot_rate(60, true), 120);
+        assert_eq!(super::boot_rate(120, true), 120);
+        assert_eq!(super::boot_rate(60, false), 60);
+    }
 }

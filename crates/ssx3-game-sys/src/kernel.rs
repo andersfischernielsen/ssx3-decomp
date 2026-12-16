@@ -863,6 +863,10 @@ fn ssx_install_power_off_handler_a(c: &mut Cpu) {
 /// otherwise it would create the ring semaphore and the transport thread and hook INTC 2:
 /// halts.
 pub fn dirty_rpc_startup(c: &mut Cpu) -> R<u32> {
+    if crate::dirtyrpc::online(c) {
+        // `SSX3_ONLINE`: the host network service stands in for the IOP side.
+        return Ok(crate::dirtyrpc::startup(c));
+    }
     if gcall(c, DIRTY_RPC_WAIT_IOP, NO_ARGS)? == 0 {
         return Ok(u32::MAX);
     }

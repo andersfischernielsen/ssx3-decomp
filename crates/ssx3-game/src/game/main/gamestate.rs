@@ -2507,6 +2507,37 @@ pub fn input_sync_pack_sample(c: &mut Cpu) {
     c.pc = ra;
 }
 
+/// The channels a pad sample has room for (`InputSync_UnpackSample` clears this many floats).
+const SAMPLE_CHANNELS: usize = 24;
+
+/// Is `packed` a whole sample as `InputSync_PackSample` makes it, so that
+/// `InputSync_UnpackSample` reads only what came: a count it has room for, a mask with no
+/// channel past it, and a byte for each channel in the mask, no more and no fewer.
+fn sample_is_whole(packed: &[u8]) -> bool {
+    let Some((&count, rest)) = packed.split_first() else {
+        return false;
+    };
+    let Some((mask, values)) = rest.split_first_chunk::<3>() else {
+        return false;
+    };
+    let mask = u32::from_le_bytes([mask[0], mask[1], mask[2], 0]);
+    let count = count as usize;
+    count <= SAMPLE_CHANNELS && mask >> count == 0 && values.len() == mask.count_ones() as usize
+}
+
+/// The `bytes` popped into `at` are a whole sample ([`sample_is_whole`]); if not, the race
+/// link ends on it ([`ssx3_core::refused`]) and the game goes on as if none came.
+fn sample_arrived(c: &mut Cpu, at: u32, bytes: u32) -> bool {
+    let packed: Vec<u8> = (0..bytes)
+        .map(|i| c.bus.read8(at.wrapping_add(i)))
+        .collect();
+    let whole = sample_is_whole(&packed);
+    if !whole {
+        ssx3_core::refused::refuse("pad sample");
+    }
+    whole
+}
+
 /// `InputSync_UnpackSample(this, sample, packed)` (0x237be8): copy the
 /// packed sample's channel count to `sample` and expand up to 24 channels of
 /// 8-bit values into its floats, zeroing the channels whose mask bit is
@@ -2591,10 +2622,46 @@ pub fn input_sync_unpack_sample(c: &mut Cpu) {
     })
 }
 
+/// For the race link's report (`ssx3_core::input_wait`): the step about to be decided runs, or
+/// waits because a player's ring is empty. Steps held for another reason (set-up, loading, the
+/// states `InputSync_IsReady` refuses first) are not counted. Reads only.
+fn count_input_wait(c: &mut Cpu, sync: u32) {
+    /// `cGameComm` (at gp-0x204), as `InputSync_IsReady` reads it first: the frame counter and
+    /// the startup delay it must reach, the load wait, and the resume grace
+    /// (`game_comm::RESUME_GRACE`).
+    const COMM_FRAME: u32 = 0x70;
+    const COMM_STARTUP_FRAMES: i32 = 14;
+    const COMM_LOADING: u32 = 0x3f8;
+    const COMM_RESUME_GRACE: u32 = 0x3fc;
+    /// `InputSync`: the send limit first, the pad count, then each pad's ring of 0x18 bytes,
+    /// empty when its read and write indices meet.
+    const SYNC_PADS: u32 = 0x10;
+    const SYNC_PAD_MAX: i32 = 8;
+    const SYNC_RINGS: u32 = 0x14;
+    const RING_BYTES: u32 = 0x18;
+    const RING_READ: u32 = 4;
+    const RING_WRITE: u32 = 8;
+    let comm = c.lw((c.g[GP][0] as u32).wrapping_sub(0x204)) as u32;
+    let mut word = |at: u32| c.lw(at) as i32;
+    if word(comm.wrapping_add(COMM_FRAME)) < COMM_STARTUP_FRAMES
+        || word(comm.wrapping_add(COMM_LOADING)) != 0
+        || word(comm.wrapping_add(COMM_RESUME_GRACE)) > 0
+    {
+        return;
+    }
+    let pads = word(sync.wrapping_add(SYNC_PADS)).clamp(0, SYNC_PAD_MAX) as u32;
+    let empty = (0..pads).any(|i| {
+        let ring = sync.wrapping_add(SYNC_RINGS + RING_BYTES * i);
+        word(ring.wrapping_add(RING_READ)) == word(ring.wrapping_add(RING_WRITE))
+    });
+    ssx3_core::input_wait::step(!empty, word(sync) as u32);
+}
+
 /// `int InputSync_ApplyInput(InputSync *self)` (0x2379c8): when the sync is
 /// ready, feed every pending input slot to its handler.
 pub fn inputsync_apply_input(c: &mut Cpu) {
     guest(c, |c| {
+        count_input_wait(c, c.g[A0][0] as u32);
         'b_237a78: {
             'b_237a0c: {
                 'b_237a04: {
@@ -4048,9 +4115,10 @@ pub(crate) fn input_sync_update_body(c: &mut Cpu) -> Flow {
                 pc = 0x0023_7594;
                 continue;
             }
-            // Resume after `PopPacket`: a packet came in, so unpack it.
+            // Resume after `PopPacket`: a packet came in, so unpack it (unless it is not a
+            // whole sample, as only the other side's game can send: then none came).
             0x0023_7594 => {
-                let t = c.g[V0][0] != 0;
+                let t = c.g[V0][0] != 0 && sample_arrived(c, r32(c, S0), r32(c, V0));
                 c.g[A2][0] = c.g[S0][0];
                 if t {
                     update_back_edge(c, 0x0023_7450)?;
@@ -7352,6 +7420,27 @@ pub(crate) mod tests {
                 }
             },
         );
+    }
+
+    #[test]
+    fn only_a_whole_pad_sample_is_unpacked() {
+        // As `InputSync_PackSample` makes them: no channel, all 24, and two of three.
+        assert!(sample_is_whole(&[0, 0, 0, 0]));
+        assert!(sample_is_whole(
+            &[[24, 0xff, 0xff, 0xff].as_slice(), &[1; 24]].concat()
+        ));
+        assert!(sample_is_whole(&[3, 0b101, 0, 0, 7, 9]));
+        // A count past the sample's room, a channel past the count, a value short or extra.
+        assert!(!sample_is_whole(&[25, 0, 0, 0]));
+        assert!(!sample_is_whole(&[2, 0b100, 0, 0, 7]));
+        assert!(!sample_is_whole(&[3, 0b101, 0, 0, 7]));
+        assert!(!sample_is_whole(&[3, 0b101, 0, 0, 7, 9, 1]));
+        assert!(!sample_is_whole(&[3, 0, 0]));
+        assert!(!sample_is_whole(&[]));
+        // A set-up message read as a sample (channel 0, before the race): 20 bytes, no mask.
+        assert!(!sample_is_whole(
+            &[[12, 0, 0, 0].as_slice(), &[0x5a; 16]].concat()
+        ));
     }
 
     #[test]

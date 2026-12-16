@@ -3126,9 +3126,17 @@ pub fn c_game_comm_tick_quit_countdown(c: &mut Cpu) {
     })
 }
 
+/// What each channel's reader takes from it, for [`ssx3_core::refused`].
+const CHANNEL_READS: [&str; 4] = ["pad sample", "chat line", "bulk data", "control packet"];
+
 /// `cGameComm_PopPacket` (0x00257bd8): Pop one packet off the receive ring into the caller buffer.
 /// Straight-line dispatch with a mult.
+///
+/// The game copies as much as the packet says, whatever room its caller passed (`a3`). One
+/// that would not fit (only the other side's game can send it, and its own never does) is
+/// dropped instead, as if empty, and the race link ends on it ([`ssx3_core::refused`]).
 pub fn c_game_comm_pop_packet(c: &mut Cpu) {
+    let room = c.g[A3][0] as u32;
     guest(c, |c| {
         'b_257cb8: {
             'b_257cb4: {
@@ -3183,7 +3191,13 @@ pub fn c_game_comm_pop_packet(c: &mut Cpu) {
                             c.g[S2][0] = sx((c.g[V1][0] as u32).wrapping_sub(0x4));
                             c.g[RA][0] = sx(0x00257c70);
                             c.g[A2][0] = c.g[S2][0];
-                            callee::EA_MEM_COPY.call(c, 0x00257c70)?;
+                            if (c.g[S2][0] as u32) <= room {
+                                callee::EA_MEM_COPY.call(c, 0x00257c70)?;
+                            } else {
+                                let channel = c.g[S3][0] as usize % CHANNEL_READS.len();
+                                ssx3_core::refused::refuse(CHANNEL_READS[channel]);
+                                c.g[S2][0] = 0;
+                            }
                             c.g[A1][0] = c.g[S0][0];
                             c.g[RA][0] = sx(0x00257c7c);
                             c.g[A0][0] = c.g[S1][0];
@@ -7570,8 +7584,45 @@ pub(crate) mod tests {
         c.g[A0][0] = this as u64;
         c.g[A1][0] = s3 as u64;
         c.g[A2][0] = dest as u64;
+        // The room the caller has: no bound, as in the reference, which copies whatever the
+        // planted packet claims (the bound has its own test).
+        c.g[A3][0] = u32::MAX as u64;
         c.g[RA][0] = SENTINEL_RA as u64;
         c.pc = 0x0025_7bd8;
+    }
+
+    /// The room the caller passes bounds the copy: the short last chunk of bulk data, filling
+    /// it exactly, is copied whole; one byte more is not copied at all, the caller is told none
+    /// came, and the race link is told to end.
+    #[test]
+    fn pop_packet_copies_only_what_fits_the_callers_room() {
+        const BULK: u64 = 2;
+        for (room, popped) in [(8u32, 8u64), (7, 0)] {
+            let mut c = crate::difftest::fresh();
+            // Receiving on, nothing planted; then 8 bytes of bulk data in the bulk ring.
+            pop_packet_fixture(&mut c, 0);
+            let this = c.g[A0][0] as u32;
+            let dest = c.g[A2][0] as u32;
+            let packet = alloc(&mut c, 0x40);
+            c.bus.write16(packet + 2, 12);
+            (0..8).for_each(|i| c.bus.write8(packet + 4 + i, 0x40 + i as u8));
+            let ring = this + BULK as u32 * 0x88 + 0x144;
+            c.bus.write32(ring, 2);
+            c.bus.write32(ring + 4, 1);
+            c.bus.write32(ring + 12, packet);
+            (0..16).for_each(|i| c.bus.write8(dest + i, 0xee));
+            // `alloc` ran guest code: the arguments again.
+            c.g[A0][0] = this as u64;
+            c.g[A1][0] = BULK;
+            c.g[A2][0] = dest as u64;
+            c.g[A3][0] = room as u64;
+            c_game_comm_pop_packet(&mut c);
+            assert_eq!(c.g[V0][0], popped, "room {room}");
+            let first = c.bus.read8(dest);
+            assert_eq!(first, if popped == 0 { 0xee } else { 0x40 }, "room {room}");
+            assert_eq!(c.bus.read8(dest + 8), 0xee, "room {room}");
+        }
+        assert!(ssx3_core::refused::take().is_some());
     }
 
     #[test]

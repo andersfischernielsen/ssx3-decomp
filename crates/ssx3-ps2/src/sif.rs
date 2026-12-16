@@ -853,6 +853,14 @@ pub fn native_rpc(c: &mut Cpu, op: ssx3_ee_rt::cpu::SifRpc) -> Option<[u32; 3]> 
         }
         SifRpc::SetDma { transfers, count } => return Some([set_dma(c, transfers, count), 0, 0]),
         SifRpc::DmaStat { id } => return Some([dma_stat(c, id) as u32, 0, 0]),
+        SifRpc::DirtySock {
+            id,
+            args,
+            data,
+            size,
+            out,
+            out_size,
+        } => return crate::net_native::rpc(c, id, args, (data, size), (out, out_size)),
         _ => {}
     }
     if m!(c).sif.iop.is_some() {
@@ -875,7 +883,10 @@ pub fn native_rpc(c: &mut Cpu, op: ssx3_ee_rt::cpu::SifRpc) -> Option<[u32; 3]> 
             }
             Some([0; 3])
         }
-        SifRpc::Dma { .. } | SifRpc::SetDma { .. } | SifRpc::DmaStat { .. } => None,
+        SifRpc::Dma { .. }
+        | SifRpc::SetDma { .. }
+        | SifRpc::DmaStat { .. }
+        | SifRpc::DirtySock { .. } => None,
         SifRpc::Bind { server } => {
             if server == 0x0053_4E44 {
                 m!(c).sif.snd_bound = true;

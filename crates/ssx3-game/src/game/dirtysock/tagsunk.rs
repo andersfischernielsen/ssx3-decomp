@@ -7364,9 +7364,13 @@ pub fn lobby_man_get_rank_list_entry(c: &mut Cpu) {
     })
 }
 
-/// `int cSetupMan_PopPacket(self, void* dst)` (0x2649b0): receive pending
-/// packets, dequeue the head packet into `dst`, free it and return its size.
+/// `int cSetupMan_PopPacket(self, void* dst, int room)` (0x2649b0): receive
+/// pending packets, dequeue the head packet into `dst`, free it and return its
+/// size. The game copies as much as the packet says, whatever `room`; one that
+/// would not fit (only the other side's game can send it) is dropped instead,
+/// as if empty, and the race link ends on it ([`ssx3_core::refused`]).
 pub fn c_setup_man_pop_packet(c: &mut Cpu) {
+    let room = c.g[A2][0] as u32;
     guest(c, |c| {
         c.cycles += 12;
         let frame = Frame::open(c, 0x40);
@@ -7402,7 +7406,12 @@ pub fn c_setup_man_pop_packet(c: &mut Cpu) {
             c.g[A1][0] = sx(p_m2(r32(c, S1), 4));
             c.g[S0][0] = sx(r32(c, S0).wrapping_sub(4));
             c.g[A2][0] = c.g[S0][0];
-            call_ptr(c, 0x003e_6574, 0x00264a2c)?;
+            if r32(c, S0) <= room {
+                call_ptr(c, 0x003e_6574, 0x00264a2c)?;
+            } else {
+                ssx3_core::refused::refuse("set-up message");
+                c.g[S0][0] = 0;
+            }
             c.g[A0][0] = c.g[S2][0];
             c.g[A1][0] = c.g[S1][0];
             call_ptr(c, 0x0026_4990, 0x00264a38)?;
@@ -29480,6 +29489,34 @@ pub(crate) mod tests {
         );
     }
 
+    /// Before the race channel 0 is read for set-up messages, into 20 bytes: one is copied
+    /// whole, and a pad sample (up to 28 bytes) arriving then is not copied at all.
+    #[test]
+    fn setup_pop_packet_copies_only_what_fits_a_set_up_message() {
+        for (data, popped) in [(0x14u32, 0x14u64), (0x18, 0)] {
+            let mut c = crate::difftest::fresh();
+            let _ = async_pool_base(&mut c, 0, 0x2649b0, 3);
+            c.g[A0][0] = OBJ_3 as u64;
+            c.g[A1][0] = DST as u64;
+            c.g[A2][0] = 0x14;
+            // Read index 5; the write index a full ring ahead, so receiving adds nothing.
+            w(&mut c, OBJ_3 + SETUP_RECV_HEAD, 5);
+            w(&mut c, OBJ_3 + SETUP_RECV_TAIL, 5 + 31);
+            w(&mut c, OBJ_3 + 0x10 + 5 * 4, PKT);
+            c.bus.write16(PKT + 2, data as u16 + 4);
+            (0..data).for_each(|i| c.bus.write8(PKT + 4 + i, 0x40));
+            (0..0x20).for_each(|i| c.bus.write8(DST + i, 0xee));
+            w(&mut c, OBJ_3 + 4, 0);
+            w(&mut c, OBJ_3 + 0x120, 0);
+            c_setup_man_pop_packet(&mut c);
+            assert_eq!(c.g[V0][0], popped, "{data} bytes");
+            let expect = |i: u32| if popped != 0 && i < data { 0x40 } else { 0xee };
+            for i in 0..0x20 {
+                assert_eq!(c.bus.read8(DST + i), expect(i), "{data} bytes, byte {i}");
+            }
+        }
+    }
+
     #[test]
     fn c_setup_man_pop_packet_matches() {
         check(
@@ -29490,6 +29527,9 @@ pub(crate) mod tests {
                 let _ = async_pool_base(c, seed, 0x2649b0, 3);
                 c.g[A0][0] = OBJ_3 as u64;
                 c.g[A1][0] = DST as u64;
+                // The room: no bound, as in the reference, which copies whatever the
+                // received packets claim (the bound has its own test).
+                c.g[A2][0] = u32::MAX as u64;
                 w(c, OBJ_3 + 0xc, 5);
                 w(c, OBJ_3 + 8, if seed % 3 == 0 { 5 } else { 4 });
                 w(c, OBJ_3 + 0x10 + 5 * 4, PKT);

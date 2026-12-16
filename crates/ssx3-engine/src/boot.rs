@@ -88,8 +88,10 @@ pub(crate) fn boot(
     // file layer below starts) and their catalog is published. Their hooks come
     // last (phase 2, below), after every installer of the game itself.
     let mut plugins = crate::plugins::resolve(&code_plugins);
-    // The tick rate (SSX3_TICK_HZ, settings "Game rate").
-    machine::set_vsync_hz(ssx3_game::tick::install());
+    // Online (SSX3_ONLINE), decided once here for everything that keys on it.
+    let online = ssx3_ps2::net_native::online();
+    // The tick rate (SSX3_TICK_HZ, settings "Game rate"; 120 online).
+    machine::set_vsync_hz(ssx3_game::tick::install(online));
     machine::set_vblank_hook(vblank);
     ssx3_game::debug::install();
     // SSX3_EVENT / SSX3_RIDER: straight into an event.

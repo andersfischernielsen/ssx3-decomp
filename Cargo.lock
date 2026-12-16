@@ -2488,6 +2488,7 @@ dependencies = [
  "ssx3-iop",
  "ssx3-mc",
  "ssx3-mpeg",
+ "ssx3-net",
  "ssx3-render",
  "ssx3-snd",
  "ssx3-vu",

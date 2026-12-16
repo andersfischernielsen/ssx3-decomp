@@ -1978,6 +1978,44 @@ pub fn login_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     Ok(())
 }
 
+/// The longest account string the lobby manager takes, with its NUL (the remembered login's
+/// fields are this size).
+const ACCOUNT_LEN: u32 = 0x11;
+
+/// With the host network service on, the lobby manager's account is this run's own (a new
+/// name each run, from the service), never the login remembered in the profile, which is
+/// left as it is.
+fn assign_host_account(c: &mut Cpu) -> Flow {
+    use ssx3_ee_rt::cpu::reg::SP;
+    use ssx3_game_sys::dirtyrpc::Account;
+    /// The callee's own frame below the lent text.
+    const CALL_ROOM: u32 = 0x10;
+    let stack = c.g[SP][0];
+    let sp = (stack as u32).wrapping_sub(CALL_ROOM + 2 * ACCOUNT_LEN) & !0xf;
+    let name = sp + CALL_ROOM;
+    let password = name + ACCOUNT_LEN;
+    for (part, at) in [(Account::Name, name), (Account::Password, password)] {
+        c.bus.write8(at, 0);
+        ssx3_game_sys::dirtyrpc::account(c, part, at, ACCOUNT_LEN);
+    }
+    c.g[SP][0] = ssx3_ee_rt::cpu::sx(sp);
+    for (field, at) in [(LOBBY_NAME, name), (LOBBY_PASSWORD, password)] {
+        let lobby_man = gp_word(c, GP_LOBBY_MAN);
+        call(c, ASSIGN_CSTR, &[lane(lobby_man, field), u64::from(at)])?;
+    }
+    c.g[SP][0] = stack;
+    Ok(())
+}
+
+/// With the host network service on, the login screen takes its own "connect" choice as it
+/// opens, with this run's account (the same steps as `login_on_widget_action` kind 0).
+fn login_with_host_account(c: &mut Cpu) -> Flow {
+    assign_host_account(c)?;
+    let lobby_man = gp_word(c, GP_LOBBY_MAN);
+    call(c, LOBBY_CONNECT, &[lobby_man, 0])?;
+    Ok(())
+}
+
 /// `cFEStateLogin_Init(this)` (0x1beed0): the login screen.
 pub fn login_init(c: &mut Cpu, this: u64) -> Flow {
     let engine = rd(c, this, state::ENGINE);
@@ -1988,6 +2026,9 @@ pub fn login_init(c: &mut Cpu, this: u64) -> Flow {
         call(c, START_SCREEN, &[screen, 0, 0])?;
     }
     call(c, NET_STATE_INIT, &[this])?;
+    if ssx3_game_sys::dirtyrpc::online(c) {
+        login_with_host_account(c)?;
+    }
     Ok(())
 }
 
@@ -1998,8 +2039,8 @@ pub fn login_update(c: &mut Cpu, a: [u64; 4]) -> Call<u64> {
 }
 
 /// `cFEStateLogin_v31(this, id, a2)` (0x1bf228): net events. 0xc8 reports the failure, 0xc9
-/// remembers the saved account and logs in, 0xd4 goes to the persona selection; the rest is the
-/// base handler's (its `v0` is returned).
+/// logs in (online, with the run's account; otherwise with the account saved in the profile),
+/// 0xd4 goes to the persona selection; the rest is the base handler's (its `v0` is returned).
 pub fn login_v31(c: &mut Cpu, this: u64, id: u64, a2: u64) -> Call<u64> {
     match id {
         0xc8 => {
@@ -2007,6 +2048,12 @@ pub fn login_v31(c: &mut Cpu, this: u64, id: u64, a2: u64) -> Call<u64> {
             Ok(0)
         }
         0xc9 => {
+            if ssx3_game_sys::dirtyrpc::online(c) {
+                assign_host_account(c)?;
+                let lobby_man = gp_word(c, GP_LOBBY_MAN);
+                call(c, LOBBY_LOGIN, &[lobby_man])?;
+                return Ok(0);
+            }
             let lobby_man = gp_word(c, GP_LOBBY_MAN);
             call(
                 c,
@@ -4356,6 +4403,72 @@ mod tests {
     }
 
     const GAME: u32 = difftest::GAME_GP;
+
+    /// Online, the lobby manager logs in with this run's account from the host network
+    /// service; the login remembered in the profile is neither used nor written, whatever it
+    /// holds.
+    #[test]
+    fn online_login_uses_the_run_account_and_leaves_the_saved_one() {
+        use ssx3_ee_rt::cpu::SifRpc;
+        fn service(c: &mut Cpu, op: SifRpc) -> Option<[u32; 3]> {
+            let SifRpc::DirtySock {
+                id, out, out_size, ..
+            } = op
+            else {
+                return None;
+            };
+            let text: &[u8] = match id {
+                2 => b"RunName\0",
+                3 => b"RunPass\0",
+                _ => return Some([0; 3]),
+            };
+            let n = text.len().min(out_size as usize);
+            c.bus.write_bytes(out, &text[..n]);
+            Some([0, n as u32, 0])
+        }
+        let text = |c: &mut Cpu, at: u32| -> Vec<u8> {
+            (0..ACCOUNT_LEN)
+                .map(|i| c.bus.read8(at + i))
+                .take_while(|&b| b != 0)
+                .collect()
+        };
+        let saved = [
+            (SAVED_ACCOUNT, &b"SentinelName"[..]),
+            (SAVED_ACCOUNT + 0x11, b"SentinelPw"),
+        ];
+        for (id, login) in [(0xc9, true), (0, false)] {
+            let mut c = difftest::fresh();
+            base(&mut c, 0, 0x001b_f228);
+            c.hooks.sif_rpc = service;
+            for (at, sentinel) in saved {
+                c.bus.write_bytes(at, sentinel);
+                c.bus.write8(at + sentinel.len() as u32, 0);
+            }
+            let before = c.bus.read32(fakes::LOG_COUNT);
+            if login {
+                assert!(login_v31(&mut c, THIS as u64, id, 0).is_ok());
+            } else {
+                assert!(login_with_host_account(&mut c).is_ok());
+            }
+            let calls: Vec<(u32, u32)> = (before..c.bus.read32(fakes::LOG_COUNT))
+                .map(|n| {
+                    let entry = fakes::LOG_START + 0x220 * n;
+                    let a1 = c.bus.read32(entry + 0x10 + 16 * A1 as u32);
+                    (c.bus.read32(entry), a1)
+                })
+                .collect();
+            let last = if login { LOBBY_LOGIN } else { LOBBY_CONNECT };
+            assert_eq!(calls.len(), 3, "{calls:x?}");
+            assert_eq!(calls[2].0, last);
+            for ((target, from), want) in calls[..2].iter().zip([&b"RunName"[..], b"RunPass"]) {
+                assert_eq!(*target, ASSIGN_CSTR);
+                assert_eq!(text(&mut c, *from), want);
+            }
+            for (at, sentinel) in saved {
+                assert_eq!(text(&mut c, at), sentinel);
+            }
+        }
+    }
 
     /// Buddy-session fixture shared by every body that revives/drops the online session: the
     /// buddy global may be missing or vanish and return across calls, IsConnected answers

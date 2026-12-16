@@ -430,6 +430,8 @@ impl Engine {
         let audio_lead = audio_lead_secs(self.pacer.audio_lead(), front_frames);
         ssx3_ps2::machine::set_audio_lead_frames((audio_lead * 48000.0) as u32);
         tick::set_updates_per_vsync(plan.updates_per_vsync);
+        // Online, these VSyncs are timed here and not by the network service.
+        ssx3_ps2::net_native::runner_times(plan.vsyncs);
         Pace::Run(plan.vsyncs)
     }
 

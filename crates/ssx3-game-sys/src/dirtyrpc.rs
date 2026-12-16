@@ -16,11 +16,19 @@
 //! Not reproduced on purpose: cycle charges, the event check at the loop's back edge, the second
 //! look at the reply under the semaphore (the semaphore cannot be lost to another job, so the
 //! slot cannot change between the two looks), register garbage.
+//!
+//! With `SSX3_ONLINE` set the transport is served by the host network service instead of the
+//! IOP ([`online`]): [`startup`] lays out the state block as the old bring-up did after the IOP
+//! answered, and [`send`] files each request in the rings and has the service answer it on the
+//! spot (`SifRpc::DirtySock`), so a reply is in its slot when `send` returns. Replies are taken
+//! where the game takes them (`NetConnIdle`), and at once for a sender that waits for its
+//! result (the old body slept until the transport thread had taken it). No semaphore, thread or
+//! alarm; the VBlank handler that keeps the transport's millisecond clock is [`clock_handler`].
 
 use crate::abi::set_ret;
 use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::cpu::{sx, SifRpc};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
@@ -39,6 +47,14 @@ const HEAD: u32 = 0x4dd0;
 const TAIL: u32 = 0x4dd4;
 const SLOTS: u32 = 0x4dd8;
 const READ: u32 = 0x4de0;
+/// The data ring is used in blocks of this many bytes: each request's data takes whole blocks,
+/// and a writer stays a block short of the read offset.
+const RING_BLOCK: u32 = 0x40;
+
+/// The ring bytes `size` bytes of data take.
+fn ring_bytes(size: u32) -> u32 {
+    size.wrapping_add(RING_BLOCK - 1) & !(RING_BLOCK - 1)
+}
 const INTC_HANDLER: u32 = 0x4df4;
 
 /// Request and reply slots (0x20 bytes) are matched by the word at +0x1c.
@@ -152,11 +168,7 @@ pub fn process_replies(c: &mut Cpu) -> R<u32> {
         let size = rd(c, request + REQ_SIZE);
         if (size as i32) > 0 {
             let read = rd(c, request + REQ_DATA).wrapping_sub(rd(c, STATE + IOP_BUFFER));
-            wr(
-                c,
-                STATE + READ,
-                read.wrapping_add(size.wrapping_add(0x3f) & !0x3f),
-            );
+            wr(c, STATE + READ, read.wrapping_add(ring_bytes(size)));
         }
         let slots = rd(c, STATE + SLOTS) as i32;
         wr(
@@ -182,6 +194,330 @@ pub fn shutdown(c: &mut Cpu) -> u32 {
     0
 }
 
+// ---------------------------------------------------------------------------------------------
+// The transport served by the host network service (`SSX3_ONLINE`).
+
+/// More of the state block (see `DirtyRpc_Startup`, 0x3f5000).
+const STATE_SIZE: u32 = 0x4e40;
+const TABLE_HEAD: u32 = 0x4d80;
+const ID_LIMIT: u32 = 0x4d84;
+const CLIENTS: u32 = 0x4d88;
+const CLIENTS_END: u32 = 0x4d8c;
+const IOP_CLIENTS: u32 = 0x4d90;
+const REQUESTS_END: u32 = 0x4d98;
+const IOP_REQUESTS: u32 = 0x4d9c;
+const REPLIES_END: u32 = 0x4da4;
+const IOP_REPLIES: u32 = 0x4da8;
+const EE_BUFFER_END: u32 = 0x4db0;
+const DMA_IDS: u32 = 0x4db8;
+const DMA_IDS_END: u32 = 0x4dbc;
+const IOP_BLOCK: u32 = 0x4dc0;
+const WAITERS_END: u32 = 0x4dc8;
+const NEXT_ID: u32 = 0x4dcc;
+const WRITE: u32 = 0x4ddc;
+const BUFFER_SIZE: u32 = 0x4de4;
+const ALARMS: [u32; 2] = [0x4dec, 0x4df0];
+const CLOCK_COUNT: u32 = 0x4df8;
+const CLOCK_TOTAL: u32 = 0x4e00;
+
+/// The regions inside the state block: the client table, the two rings and the data buffer
+/// (which the IOP reached through their uncached aliases), then the DMA ids and the waiters.
+const REGION_REQUESTS: u32 = 0x800;
+const REGION_REPLIES: u32 = 0xa00;
+const REGION_BUFFER: u32 = 0xc00;
+const REGION_DMA_IDS: u32 = 0x4c00;
+const REGION_WAITERS: u32 = 0x4c40;
+const REGION_WAITERS_END: u32 = 0x4d40;
+const UNCACHED: u32 = 0x2000_0000;
+/// Where the IOP's twin of the shared regions would be (`sceSifAllocIopHeap`): nothing reads
+/// it; requests name their data by its address in the twin buffer.
+const IOP_TWIN: u32 = 0xa010_0000;
+const IOP_TWIN_HEADER: u32 = 0x40;
+
+/// Request slot words after the data and its size: the output buffer and its size, the two
+/// argument words, the function's id (the client entry's +0xc word).
+const REQ_OUT: u32 = 0x8;
+const REQ_OUT_SIZE: u32 = 0xc;
+const REQ_ARGS: u32 = 0x10;
+const REQ_FUNCTION: u32 = 0x18;
+/// Reply slot words the IOP filled first: where its copy of the request data ended and how
+/// many bytes came back.
+const REPLY_CURSOR: u32 = 0x0;
+const REPLY_LEN: u32 = 0x4;
+/// A request header's +0xc word: the function's id, 0 while the header is not bound.
+const HEADER_FUNCTION: u32 = 0xc;
+/// `DirtyRpc_Send`'s flags: bit 1, the data is a list of `{length, address}` pairs ended by
+/// a length <= 0.
+const FLAG_LIST: u32 = 2;
+/// The VBlank-start interrupt and the transport's handler for it (`DirtyRpc_IntcHandler`).
+const INTC_VBLANK_START: u32 = 2;
+/// The host network service's periodic-work request (see `SifRpc::DirtySock`).
+const PUMP: u32 = 4;
+const INTC_HANDLER_ENTRY: u32 = 0x003f_4410;
+
+fn service(
+    c: &mut Cpu,
+    id: u32,
+    args: [u32; 2],
+    data: (u32, u32),
+    out: (u32, u32),
+) -> Option<[u32; 3]> {
+    let op = SifRpc::DirtySock {
+        id,
+        args,
+        data: data.0,
+        size: data.1,
+        out: out.0,
+        out_size: out.1,
+    };
+    (c.hooks.sif_rpc)(c, op)
+}
+
+/// Is the host network service on (`SSX3_ONLINE`)? Off, the transport is what it was: never
+/// started, and a send halts.
+pub fn online(c: &mut Cpu) -> bool {
+    service(c, 0, [0; 2], (0, 0), (0, 0)).is_some()
+}
+
+/// The parts of the host network service's account for this run.
+#[derive(Clone, Copy, Debug)]
+pub enum Account {
+    Name,
+    Password,
+}
+
+/// The host network service's account `part` for this run as a C string of at most `room`
+/// bytes at `at`. False when the service is off or gave none.
+pub fn account(c: &mut Cpu, part: Account, at: u32, room: u32) -> bool {
+    // The service's request ids for the two parts.
+    let id = match part {
+        Account::Name => 2,
+        Account::Password => 3,
+    };
+    matches!(service(c, id, [0; 2], (0, 0), (at, room)), Some([0, n, _]) if n > 0)
+}
+
+/// `DirtyRpc_Startup` with the host network service in the IOP's place: the state block as
+/// the old bring-up left it once the IOP had answered (regions, an empty ring starting at
+/// index 1, request ids from 1), the VBlank handler that keeps the clock, and the started
+/// flag. No IOP heap block, semaphore or transport thread. Returns 0.
+pub(crate) fn startup(c: &mut Cpu) -> u32 {
+    c.bus.write_bytes(STATE, &vec![0u8; STATE_SIZE as usize]);
+    let shared = |off: u32| (STATE + off) | UNCACHED;
+    let iop = |off: u32| IOP_TWIN + IOP_TWIN_HEADER + off;
+    for (field, v) in [
+        (TABLE_HEAD, 0x10),
+        (ID_LIMIT, 0x7fff_ffff),
+        (CLIENTS, shared(0)),
+        (CLIENTS_END, shared(REGION_REQUESTS)),
+        (IOP_CLIENTS, iop(0)),
+        (REQUESTS, shared(REGION_REQUESTS)),
+        (REQUESTS_END, shared(REGION_REPLIES)),
+        (IOP_REQUESTS, iop(REGION_REQUESTS)),
+        (REPLIES, shared(REGION_REPLIES)),
+        (REPLIES_END, shared(REGION_BUFFER)),
+        (IOP_REPLIES, iop(REGION_REPLIES)),
+        (EE_BUFFER, shared(REGION_BUFFER)),
+        (EE_BUFFER_END, shared(REGION_DMA_IDS)),
+        (IOP_BUFFER, iop(REGION_BUFFER)),
+        (DMA_IDS, STATE + REGION_DMA_IDS),
+        (DMA_IDS_END, STATE + REGION_WAITERS),
+        (IOP_BLOCK, IOP_TWIN),
+        (WAITERS, STATE + REGION_WAITERS),
+        (WAITERS_END, STATE + REGION_WAITERS_END),
+        (NEXT_ID, 1),
+        (HEAD, 1),
+        (TAIL, 1),
+        (SLOTS, (REGION_REPLIES - REGION_REQUESTS) >> SLOT_SHIFT),
+        (BUFFER_SIZE, REGION_DMA_IDS - REGION_BUFFER),
+        (ALARMS[0], u32::MAX),
+        (ALARMS[1], u32::MAX),
+    ] {
+        wr(c, STATE + field, v);
+    }
+    let id = (c.hooks.add_handler)(c, false, INTC_VBLANK_START, INTC_HANDLER_ENTRY, STATE);
+    wr(c, STATE + INTC_HANDLER, id as u32);
+    (c.hooks.irq_enable)(c, false, INTC_VBLANK_START, true);
+    let g = gp(c);
+    wr(c, g + STARTED_GP, 1);
+    0
+}
+
+/// `DirtyRpc_IntcHandler` (0x3f4410) as a native handler: add the Count ticks since the last
+/// VBlank to the transport's 64-bit total and latch Count (`NetTick` reads both). The host
+/// network service does its periodic work here too (request 4): what the IOP side did on its
+/// own between requests, such as filling the race link's receive records.
+pub fn clock_handler(c: &mut Cpu, _cause: u32, state: u32) -> u32 {
+    let count = c.cycles as u32;
+    let since = count.wrapping_sub(rd(c, state + CLOCK_COUNT));
+    let total = c.bus.read64(state + CLOCK_TOTAL).wrapping_add(since as u64);
+    c.bus.write64(state + CLOCK_TOTAL, total);
+    wr(c, state + CLOCK_COUNT, count);
+    service(c, PUMP, [0; 2], (0, 0), (0, 0));
+    0
+}
+
+/// The arguments of [`send`], as `DirtyRpc_Send` takes them in `a0..t3` and on the stack.
+#[derive(Clone, Copy)]
+struct Request {
+    /// The request header (bound to a function by `DirtyRpc_InitRequest`).
+    header: u32,
+    flags: u32,
+    args: [u32; 2],
+    /// The data and its size (negative: a NUL-terminated string, counted with its NUL).
+    data: u32,
+    size: i32,
+    /// Where the answer's bytes go, and how many fit.
+    out: u32,
+    out_size: u32,
+    /// The waiter record: 0 nobody, 1 the caller waits for the result word (stored through
+    /// `result`), else a callback that gets `result` as its stack argument.
+    waiter: u32,
+    result: u32,
+}
+
+/// `int DirtyRpc_Send(...)` (0x3f4528) with the host network service in the IOP's place: file
+/// the request at the ring's write index (waiter record, data copied into the data buffer,
+/// request slot), have the service answer it into the reply slot, and advance the ring.
+/// Returns the request's id, or -1: no bound header, an output buffer that is not 16-byte
+/// aligned, or no room for the data. A caller that waits for its result has it on return.
+///
+/// Not reproduced: the semaphore, the transfers to the IOP and their retry loop, the cache
+/// flush, the doorbell command, the alarm and the sender's sleep.
+fn send(c: &mut Cpu, q: Request) -> R<u32> {
+    if q.header == 0 || rd(c, q.header + HEADER_FUNCTION) == 0 || q.out & 0xf != 0 {
+        return Ok(u32::MAX);
+    }
+    let out_size = q.out_size & !0xf;
+    // The data: one block, or a list of blocks.
+    let mut blocks: Vec<(u32, u32)> = Vec::new();
+    if q.flags & FLAG_LIST != 0 && q.data != 0 {
+        let mut entry = q.data;
+        loop {
+            let len = rd(c, entry) as i32;
+            if len <= 0 {
+                break;
+            }
+            blocks.push((rd(c, entry + 4), len as u32));
+            entry += 8;
+        }
+    } else {
+        let mut size = q.size;
+        if size < 0 {
+            let mut n = 0u32;
+            while c.bus.read8(q.data.wrapping_add(n)) != 0 {
+                n += 1;
+            }
+            size = n as i32 + 1;
+        }
+        if size > 0 {
+            blocks.push((q.data, size as u32));
+        }
+    }
+    let size: u32 = blocks.iter().map(|b| b.1).sum();
+    // A full ring: take replies until a slot is free (every request is answered already).
+    let slots = rd(c, STATE + SLOTS) as i32;
+    while rem(rd(c, STATE + HEAD).wrapping_add(1) as i32, slots) as u32 == rd(c, STATE + TAIL) {
+        if process_replies(c)? == 0 {
+            let pc = c.pc;
+            (c.hooks.fatal)(
+                c,
+                pc,
+                "DirtyRpc_Send: the ring is full of unanswered requests",
+            );
+            return Ok(u32::MAX);
+        }
+    }
+    // Room in the data buffer: after the write offset, or from the start when the tail does
+    // not fit; always one block short of the read offset.
+    let write = rd(c, STATE + WRITE) as i32;
+    let read = rd(c, STATE + READ) as i32;
+    let block = RING_BLOCK as i32;
+    let (at, room) = if write < read {
+        (write, read - write - block)
+    } else {
+        let tail = rd(c, STATE + BUFFER_SIZE) as i32 - write;
+        if tail - block < size as i32 {
+            (0, read - block)
+        } else {
+            (write, tail)
+        }
+    };
+    if room < size as i32 {
+        return Ok(u32::MAX);
+    }
+    let at = at as u32;
+    let head = rd(c, STATE + HEAD);
+    let waiter = rd(c, STATE + WAITERS).wrapping_add(head << WAITER_SHIFT);
+    wr(c, waiter + WAITER_KIND, q.waiter);
+    wr(c, waiter + WAITER_RESULT, q.result);
+    wr(c, waiter + WAITER_ARG, q.flags);
+    let thread = (c.hooks.thread_id)(c);
+    wr(c, waiter + 0xc, thread);
+    let buffer = rd(c, STATE + EE_BUFFER).wrapping_add(at);
+    let mut to = buffer;
+    for &(from, len) in &blocks {
+        let bytes = c.bus.read_bytes(from, len as usize);
+        c.bus.write_bytes(to, &bytes);
+        to = to.wrapping_add(len);
+    }
+    let function = rd(c, q.header + HEADER_FUNCTION);
+    let id = rd(c, STATE + NEXT_ID);
+    let request = rd(c, STATE + REQUESTS).wrapping_add(head << SLOT_SHIFT);
+    for (off, v) in [
+        (REQ_DATA, rd(c, STATE + IOP_BUFFER).wrapping_add(at)),
+        (REQ_SIZE, size),
+        (REQ_OUT, q.out),
+        (REQ_OUT_SIZE, out_size),
+        (REQ_ARGS, q.args[0]),
+        (REQ_ARGS + 4, q.args[1]),
+        (REQ_FUNCTION, function),
+        (SLOT_SEQ, id),
+    ] {
+        wr(c, request + off, v);
+    }
+    // The service's answer is the reply slot the IOP would have sent back.
+    let Some([status, len, _]) = service(c, function, q.args, (buffer, size), (q.out, out_size))
+    else {
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, "DirtyRpc_Send: the network service went away");
+        return Ok(u32::MAX);
+    };
+    let reply = rd(c, STATE + REPLIES).wrapping_add(head << SLOT_SHIFT);
+    let cursor = at.wrapping_add(ring_bytes(size));
+    for (off, v) in [
+        (REPLY_CURSOR, cursor),
+        (REPLY_LEN, len),
+        (REPLY_W8, q.out),
+        (REPLY_WC, len),
+        (REPLY_W10, 0),
+        (REPLY_RESULT, status),
+        (0x18, 0),
+        (SLOT_SEQ, id),
+    ] {
+        wr(c, reply + off, v);
+    }
+    if size > 0 {
+        wr(c, STATE + WRITE, cursor);
+    }
+    let limit = rd(c, STATE + ID_LIMIT) as i32;
+    wr(
+        c,
+        STATE + NEXT_ID,
+        rem(id.wrapping_add(1) as i32, limit) as u32,
+    );
+    wr(
+        c,
+        STATE + HEAD,
+        rem(head.wrapping_add(1) as i32, slots) as u32,
+    );
+    if q.waiter == WAIT_RESULT {
+        // The old body slept here until the transport thread had taken this reply.
+        while rd(c, STATE + TAIL) != rd(c, STATE + HEAD) && process_replies(c)? != 0 {}
+    }
+    Ok(id)
+}
+
 /// Leave with `r` as the result, returning to `ra`; nothing when a callee unwound.
 fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
@@ -203,11 +539,29 @@ fn shutdown_a(c: &mut Cpu) {
     done(c, ra, Ok(r));
 }
 
-/// The replacements of this unit: (address, register adapter, name).
-/// `DirtyRpc_Send` (0x3f4528): sends through the online transport, which waits on its
-/// semaphore and sleeps with an alarm. The transport is never started (`DirtyRpc_Startup` halts
-/// when the IOP side answers), so a send cannot be served.
+/// `DirtyRpc_Send` (0x3f4528): with the host network service on, [`send`]. Otherwise it sends
+/// through the online transport, which waits on its semaphore and sleeps with an alarm; the
+/// transport is never started (`DirtyRpc_Startup` halts when the IOP side answers), so a send
+/// cannot be served.
 fn send_a(c: &mut Cpu) {
+    if online(c) {
+        let ra = c.g[RA][0];
+        let sp = c.g[SP][0] as u32;
+        let q = Request {
+            header: c.g[A0][0] as u32,
+            flags: c.g[A1][0] as u32,
+            args: [c.g[A2][0] as u32, c.g[A3][0] as u32],
+            data: c.g[T0][0] as u32,
+            size: c.g[T0 + 1][0] as i32,
+            out: c.g[T0 + 2][0] as u32,
+            out_size: c.g[T0 + 3][0] as u32,
+            waiter: rd(c, sp),
+            result: rd(c, sp.wrapping_add(8)),
+        };
+        let r = send(c, q);
+        done(c, ra, r);
+        return;
+    }
     let pc = c.pc;
     (c.hooks.fatal)(
         c,
@@ -216,6 +570,7 @@ fn send_a(c: &mut Cpu) {
     );
 }
 
+/// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_4528, send_a, "DirtyRpc_Send"),
     (0x003f_4a78, process_replies_a, "DirtyRpc_ProcessReplies"),
