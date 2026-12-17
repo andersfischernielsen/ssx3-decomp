@@ -33,6 +33,7 @@ use crate::camera::{ChaseCamController, ChaseCameraAlgorithm};
 use crate::guest::Addr;
 use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
 use crate::tick;
+use ssx3_core::detmath;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -432,7 +433,7 @@ fn per_tick_factor(c: &mut Cpu, k: FpuF32) -> FpuF32 {
     if r == 60 {
         k
     } else {
-        FpuF32(f32::from_bits(k.0).powf(60.0 / r as f32).to_bits())
+        FpuF32(detmath::powf(f32::from_bits(k.0), 60.0 / r as f32).to_bits())
     }
 }
 

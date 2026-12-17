@@ -31,6 +31,7 @@ pub(crate) use crate::game::movie::movieplayer::word;
 pub(crate) use crate::game::render::particle::p;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_core::detmath;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -800,7 +801,7 @@ pub(crate) fn tint_body(c: &mut Cpu, frame: Frame) -> Result<bool, Unwound> {
         let hz = crate::tick::rate(c);
         if hz != 60 {
             let p = (f32::from_bits(c.f[0]) as f64).clamp(0.0, 1.0);
-            c.f[0] = ((1.0 - (1.0 - p).powf(60.0 / hz as f64)) as f32).to_bits();
+            c.f[0] = ((1.0 - detmath::pow(1.0 - p, 60.0 / hz as f64)) as f32).to_bits();
         }
         c.sub_s(1, 2, 20);
         c.c_lt_s(1, 0);

@@ -30,6 +30,7 @@
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_core::detmath;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -256,7 +257,7 @@ pub fn smoothing_60(c: &mut Cpu, a: FpuF32) -> FpuF32 {
         a
     } else {
         let a = a.to_f32();
-        FpuF32::from_f32(1.0 - (1.0 - a).powf(60.0 / hz as f32))
+        FpuF32::from_f32(1.0 - detmath::powf(1.0 - a, 60.0 / hz as f32))
     }
 }
 

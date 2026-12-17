@@ -96,6 +96,8 @@ pub fn rpc(
     }
     let bytes = c.bus.read_bytes(data, size as usize);
     let answer = net.call(id, args, &bytes, out_size as usize);
+    // `netw/star` … `netw/shut`: the online session other threads and the rate scaling key on.
+    ssx3_core::session::set(net.started());
     let n = answer.out.len().min(out_size as usize);
     c.bus.write_bytes(out, &answer.out[..n]);
     for (at, bytes) in &answer.writes {

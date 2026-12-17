@@ -11,6 +11,7 @@
 //! tools and tests alike.
 
 pub mod config;
+pub mod detmath;
 pub mod devices;
 pub mod elf;
 pub mod gs;
@@ -24,6 +25,7 @@ pub mod pack;
 pub mod platform_paths;
 pub mod png;
 pub mod refused;
+pub mod session;
 pub mod sha256;
 pub mod syscall;
 pub mod view;

@@ -47,6 +47,7 @@ pub(crate) use crate::game::wscript::wscriptman::sw as sw_2;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::tick;
+use ssx3_core::detmath;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -3388,7 +3389,7 @@ pub fn dynamic_spray_fx_update_emitter5(c: &mut Cpu) {
                         // The same first-order lag per unit of wall-clock time:
                         // keep = 0.8^(60/rate), weight = 1 - keep. At 60 the
                         // two loaded constants are used as they are.
-                        let keep = 0.8f32.powf(60.0 / tick::rate(c) as f32);
+                        let keep = detmath::powf(0.8f32, 60.0 / tick::rate(c) as f32);
                         c.f[1] = keep.to_bits();
                         c.f[0] = (1.0 - keep).to_bits();
                     }
@@ -4841,9 +4842,7 @@ fn per_tick_step(c: &mut Cpu, f: usize) {
 #[inline]
 fn per_tick_factor(c: &mut Cpu, f: usize) {
     if tick::rate(c) != 60 {
-        c.f[f] = f32::from_bits(c.f[f])
-            .powf(60.0 / tick::rate(c) as f32)
-            .to_bits();
+        c.f[f] = detmath::powf(f32::from_bits(c.f[f]), 60.0 / tick::rate(c) as f32).to_bits();
     }
 }
 

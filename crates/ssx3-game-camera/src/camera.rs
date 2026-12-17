@@ -32,6 +32,7 @@
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_core::detmath;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -279,7 +280,7 @@ fn keep_per_tick(c: &mut Cpu, k: FpuF32) -> FpuF32 {
     if hz == 60 {
         k
     } else {
-        FpuF32(f32::from_bits(k.0).powf(60.0 / hz as f32).to_bits())
+        FpuF32(detmath::powf(f32::from_bits(k.0), 60.0 / hz as f32).to_bits())
     }
 }
 
@@ -4728,6 +4729,8 @@ mod tests {
             tick::set_for_test(&mut c, hz);
             a_game_camera_avoid_collision(&mut c);
             let got = c.bus.read32(OBJ + CAM_LIFT);
+            // Offline (no online session in these tests): the platform's powf.
+            assert!(!ssx3_core::session::on());
             let k = if hz == 60 {
                 fc(0.97)
             } else {

@@ -22,6 +22,7 @@ use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
 use crate::festatecharsetup::Quaternion;
 use crate::preview_support::{self, PreviewTransform};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_core::detmath;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -451,7 +452,7 @@ fn rate_smoothing(c: &mut Cpu, a: FpuF32) -> FpuF32 {
         a
     } else {
         let x = a.to_f32();
-        FpuF32::from_f32(1.0 - (1.0 - x).powf(60.0f32 / hz as f32))
+        FpuF32::from_f32(1.0 - detmath::powf(1.0 - x, 60.0f32 / hz as f32))
     }
 }
 

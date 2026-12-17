@@ -114,6 +114,27 @@ mod tests {
         assert_eq!(c.bus.read32(0x0049_b894), 0x4194_25ed);
     }
 
+    /// The values written offline at boot are rewritten with an online
+    /// session's, and back (`on_vblank` repatches when the session flips).
+    #[test]
+    fn per_tick_constants_follow_the_session() {
+        let mut c = ssx3_ps2::new_cpu();
+        for (a, v) in per_tick_values(60) {
+            c.bus.write32(a, v);
+        }
+        let holds = |c: &mut Cpu, v: &[(u32, u32)]| v.iter().all(|&(a, b)| c.bus.read32(a) == b);
+        patch_per_tick(&mut c, 120);
+        let offline = per_tick_values(120);
+        let was_offline = holds(&mut c, &offline);
+        ssx3_core::session::set(true);
+        let online = per_tick_values(120);
+        patch_per_tick(&mut c, 120);
+        let then_online = holds(&mut c, &online);
+        ssx3_core::session::set(false);
+        patch_per_tick(&mut c, 120);
+        assert!(was_offline && then_online && holds(&mut c, &offline));
+    }
+
     #[test]
     fn step_60_is_the_games_constant() {
         assert_eq!(step_bits(60), (1.0f32 / 60.0).to_bits());

@@ -45,6 +45,7 @@ pub(crate) use crate::game::visualfx::worldlightman::DELETE;
 pub(crate) use crate::game::wscript::wscriptman::p;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_core::detmath;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -1892,7 +1893,7 @@ fn roller_update_body(c: &mut Cpu, frame: Frame) -> Flow {
     } else {
         let entry = gp(c, -0x29e4);
         let k = f32::from_bits(c.bus.read32(entry));
-        let k = k.powf(60.0 / hz as f32);
+        let k = detmath::powf(k, 60.0 / hz as f32);
         Some((FpuF32::from_f32(k), FpuF32::from_f32(1.0 - k)))
     };
     c.lwc1(1, gp(c, -0x29e8));

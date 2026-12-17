@@ -42,6 +42,7 @@
 use crate::abi::arg;
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_core::detmath;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -379,7 +380,7 @@ fn smoothing_60(c: &mut Cpu, a: FpuF32) -> FpuF32 {
         a
     } else {
         let a = a.to_f32();
-        FpuF32::from_f32(1.0 - (1.0 - a).powf(60.0 / hz as f32))
+        FpuF32::from_f32(1.0 - detmath::powf(1.0 - a, 60.0 / hz as f32))
     }
 }
 
@@ -390,7 +391,7 @@ fn yaw_align_gain(hz: u32, gain: f32) -> f32 {
     if hz == 60 || !(gain > 0.0 && gain < 1.0) {
         return gain;
     }
-    1.0 - (1.0 - gain).powf(60.0 / hz as f32)
+    1.0 - detmath::powf(1.0 - gain, 60.0 / hz as f32)
 }
 
 /// A four-point piecewise-linear curve (`p` points at eight floats, x then y per point): the
