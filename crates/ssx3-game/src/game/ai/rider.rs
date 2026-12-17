@@ -73,16 +73,6 @@ pub(crate) mod callee {
 
     pub const BE_CHAR_ATTRIB5_FACTOR: u32 = 0x0014_9038;
 
-    pub const EMITTER_UPDATE_DESCRIPTOR: Callee = Callee {
-        addr: 0x0036_d428,
-        f: ee::s12::Emitter_UpdateDescriptor,
-    };
-
-    pub const EMITTER_ADVANCE_DESC_TIME: Callee = Callee {
-        addr: 0x0036_d3e8,
-        f: ee::s12::Emitter_AdvanceDescTime,
-    };
-
     pub const START_CARD_SCAN: Callee = Callee {
         addr: 0x001b_5268,
         f: ee::s03::cFEStateNetConfig_StartCardScan,

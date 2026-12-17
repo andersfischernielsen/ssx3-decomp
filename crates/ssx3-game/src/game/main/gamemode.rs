@@ -63,11 +63,6 @@ pub(crate) mod callee {
 
     // s10
 
-    pub const OPERATOR_NEW_NAMED: Callee = Callee {
-        addr: 0x0031_7e30,
-        f: ee::s10::f_00317e30,
-    };
-
     pub const CBX_STRING_ALLOC_BUFFER: Callee = Callee {
         addr: 0x0031_8040,
         f: ee::s10::f_00318040,
@@ -84,10 +79,6 @@ pub(crate) mod callee {
     };
 
     // s12
-    pub const TEX_MAN_UNLOCK_VRAM: Callee = Callee {
-        addr: 0x0036_7b60,
-        f: ee::s12::f_00367b60,
-    };
 
     // s13
     pub const UI_LIST_NODE_IS_SENTINEL: Callee = Callee {
@@ -160,12 +151,6 @@ pub(crate) fn gpo(c: &Cpu, off: i32) -> u32 {
 #[inline]
 pub(crate) fn lw_r(c: &mut Cpu, reg: usize, off: u32) -> u64 {
     Addr(low(c, reg).wrapping_add(off)).lw(c)
-}
-
-/// `lh off(reg)` (sign-extended).
-#[inline]
-pub(crate) fn lh_r(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    Addr(low(c, reg).wrapping_add(off)).lh(c)
 }
 
 /// `sw off(reg)`.

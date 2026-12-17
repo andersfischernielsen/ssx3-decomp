@@ -708,11 +708,6 @@ pub(crate) mod callee {
         f: ee::s02::f_00166550,
     };
 
-    pub const DYNAMIC_EMITTER_RESET: Callee = Callee {
-        addr: 0x0037_0d60,
-        f: ee::s12::f_00370d60,
-    };
-
     pub const RIDER_GET_MAIN_STATE: Callee = Callee {
         addr: 0x0011_fe98,
         f: ee::s00::f_0011fe98,

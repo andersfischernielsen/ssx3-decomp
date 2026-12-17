@@ -29,8 +29,6 @@ pub(crate) mod callee {
     // the frontend base states).
     pub const STRLEN_COPY: u32 = 0x0041_66f4;
     // strcpy (newlib)
-
-    pub const EA_MEM_FREE: u32 = 0x0031_7e98;
 }
 
 /// `gp`-relative globals used here.

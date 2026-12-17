@@ -87,12 +87,6 @@ pub(crate) mod callee {
     /// `EA_MemCopy`.
     pub const EA_MEM_COPY: u32 = 0x003e_6574;
 
-    /// `TexMan_SetAllocFlags`.
-    pub const TEX_MAN_SET_ALLOC_FLAGS: u32 = 0x0036_6fe0;
-
-    /// `GraphicsMan_EmptyHook`.
-    pub const GRAPHICS_MAN_EMPTY_HOOK: u32 = 0x0036_9ff0;
-
     /// `UIStateMgr_RenderStub`.
     pub const UI_STATE_MGR_RENDER_STUB: u32 = 0x0039_eca8;
 

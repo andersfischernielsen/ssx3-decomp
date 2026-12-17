@@ -393,11 +393,6 @@ pub(crate) mod callee {
         f: ee::s07::ScriptList_Add,
     };
 
-    pub const BUILTIN_DELETE_2: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::f_00317e50,
-    };
-
     pub const EA_MEM_ALLOC: Callee = Callee {
         addr: 0x0031_7d70,
         f: ee::s10::f_00317d70,
@@ -446,16 +441,6 @@ pub(crate) mod callee {
     // Called through the function table (`call_indirect` in the original).
 
     pub const LOBBY_API_ADD_REQUEST: u32 = 0x003e_8b10;
-
-    pub const MEMITTER_FREE_DATA: Callee = Callee {
-        addr: 0x0037_15b0,
-        f: ee::s12::f_003715b0,
-    };
-
-    pub const DYNAMIC_EMITTER_DTOR: Callee = Callee {
-        addr: 0x0037_0c08,
-        f: ee::s12::f_00370c08,
-    };
 
     pub const DYNAMIC_EMITTER_FREE_DATA: Callee = Callee {
         addr: 0x0037_0cf8,

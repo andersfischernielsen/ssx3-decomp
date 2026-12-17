@@ -37,18 +37,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    /// `Irradiance_FindIndex` (0x38ac50).
-    pub const IRRADIANCE_FIND_INDEX: Callee = Callee {
-        addr: 0x0038_ac50,
-        f: ee::s12::f_0038ac50,
-    };
-
-    /// `Irradiance_GetEntry` (0x38abf8).
-    pub const IRRADIANCE_GET_ENTRY: Callee = Callee {
-        addr: 0x0038_abf8,
-        f: ee::s12::f_0038abf8,
-    };
-
     /// `cWorldCache_Free` (0x3a7e98).
     pub const WORLD_CACHE_FREE: Callee = Callee {
         addr: 0x003a_7e98,
@@ -5254,8 +5242,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::fe::festateloadhint::tests::w32;
-
     pub(crate) use crate::game::lib::kernel::tests::SEEDS;
 
     use ssx3_ee as ee;
@@ -5326,12 +5312,6 @@ pub(crate) mod tests {
         c.bus.write16(a, v);
     }
 
-    /// `{ short delta; short; void (*fn)(); }` at `vt + off`.
-    pub(crate) fn slot(c: &mut Cpu, vt: u32, off: u32, delta: i16, func: u32) {
-        w16(c, vt + off, delta as u16);
-        w32(c, vt + off + 4, func);
-    }
-
     // ------------------------------------------------------------------
     // Wave 36, batch 2.
 
@@ -5362,48 +5342,6 @@ pub(crate) mod tests {
                 r.lohi
             );
         }
-    }
-
-    /// Generic fixture: scramble the register file, point every argument at a
-    /// writable object, and fill those objects with small values (counts,
-    /// modes) plus a few pointers into the data area at the offsets where
-    /// structures usually hold a vtable or a buffer. Also builds the library
-    /// singletons the game's callees expect.
-    pub(crate) fn generic(c: &mut Cpu, seed: u32, words: u32) {
-        let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ seed as u64);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        globals_8(c, &mut r);
-        for i in 0..8u32 {
-            let base = DATA + 0x400 * (i + 1);
-            c.g[[A0, A1, A2, A3, T0, T1, T2, T3][i as usize]][0] = base as u64;
-            for k in 0..words {
-                c.bus.write32(base + 4 * k, r.next_u32() % 8);
-            }
-            for k in 0..4u32 {
-                c.bus
-                    .write32(base + 4 * k, DATA + 0x1000 + 0x40 * (i * 4 + k));
-            }
-        }
-    }
-
-    /// The game's singletons in a test machine: the BELibrary dummy, the
-    /// world (with the race-manager chain) and the frame-rate structure.
-    pub(crate) fn globals_8(c: &mut Cpu, r: &mut Rng) {
-        let world = DATA + 0x9000;
-        let game = DATA + 0x9400;
-        let race = DATA + 0x9800;
-        c.bus.write32(GAME_GP - 0x1f04, DATA + 0x9c00);
-        c.bus.write32(GAME_GP - 0x848, world);
-        c.bus.write32(GAME_GP - 0x854, DATA + 0x9200);
-        c.bus.write32(world + 0x84, game);
-        c.bus.write32(game + 0xc, race);
-        c.bus.write32(race + 0x7c, 0);
-        let hz = DATA + 0x9300;
-        c.bus.write32(GAME_GP + 0x2a74, hz);
-        c.bus.write32(hz + 0x10, 30 + (r.next_u32() % 120));
-        // The audio system pointer some sound code follows.
-        c.bus.write32(GAME_GP + 0x608, DATA + 0xa000);
     }
 
     // ------------------------------------------------------------------

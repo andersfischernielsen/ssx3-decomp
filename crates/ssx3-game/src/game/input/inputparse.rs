@@ -125,9 +125,6 @@ pub(crate) mod tests {
 
     use ssx3_ee as ee;
 
-    /// An empty guest function (returns immediately, 2 cycles).
-    pub(crate) const EMPTY: u32 = 0x0038_dc60;
-
     // ------------------------------------------------------- input and bolts
 
     // ------------------------------------------------------ input preproc

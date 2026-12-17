@@ -638,19 +638,6 @@ pub(crate) mod callee {
         f: ee::s09::PS2VisualEffectsMan_ctor,
     };
 
-    pub const EMITTER_RENDER: Callee = Callee {
-        addr: 0x0037_08c0,
-        f: ee::s12::Emitter_Render,
-    };
-
-    pub const GRAPHICS_ON_VIF1_DMA_END: Callee = Callee {
-        addr: 0x0038_2688,
-        f: ee::s12::PS2GraphicsMan_OnVif1DmaEnd,
-    };
-
-    /// `PS2GraphicsMan_ctor` (0x395288, s13).
-    pub const GRAPHICS_MAN_CTOR: u32 = 0x0039_5288;
-
     pub(crate) const U_STR_LEN: Callee = Callee {
         addr: 0x003d_bca0,
         f: ee::s14::UStr_Len,
@@ -699,11 +686,6 @@ pub(crate) mod callee {
     pub(crate) const EA_MUTEX_DESTROY: Callee = Callee {
         addr: 0x003e_56e0,
         f: ee::s14::EAMutex_Destroy,
-    };
-
-    pub(crate) const EA_MEM_SET: Callee = Callee {
-        addr: 0x003e_6448,
-        f: ee::s14::EA_MemSet,
     };
 
     /// `fcvt` (newlib), called through the function table.

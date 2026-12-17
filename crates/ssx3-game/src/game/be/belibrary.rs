@@ -733,8 +733,6 @@ pub(crate) mod tests {
         c.bus.write32(GAME_GP + 0xdd8, 1); // size-class pools ready
     }
 
-    pub(crate) const SRC: u32 = DATA + 0x4000;
-
     // ---------------------------------------------------------------- tables
 
     use crate::difftest::fakes;

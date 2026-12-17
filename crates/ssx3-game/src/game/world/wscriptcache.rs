@@ -522,16 +522,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002eaa28,
     };
 
-    pub const SPRINTF_2: Callee = Callee {
-        addr: 0x0041_7828,
-        f: ee::s15::f_00417828,
-    };
-
-    pub const FONT_FREE: Callee = Callee {
-        addr: 0x0039_19e8,
-        f: ee::s12::f_003919e8,
-    };
-
     pub const UI_ANIM_APPLY: Callee = Callee {
         addr: 0x0039_75e0,
         f: ee::s13::f_003975e0,
@@ -642,12 +632,6 @@ pub(crate) mod callee {
     pub const SHP_FIND_LONG_NAME: Callee = Callee {
         addr: 0x003b_3a10,
         f: ee::s13::SHP_FindLongName,
-    };
-
-    /// `SHPHeader* SHPS_FindEntryByName(SHPSheet*, const char* name)`.
-    pub const SHPS_FIND_ENTRY_BY_NAME: Callee = Callee {
-        addr: 0x003b_3900,
-        f: ee::s13::SHPS_FindEntryByName,
     };
 
     /// `uint SHP_SwizzleAddr(int x, int y, int w, int h, int bpp)`.
@@ -14971,7 +14955,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
     use crate::difftest::check_lohi;
-    use crate::game::render::shps::{SHPS_COUNT, SHPS_ENTRIES, SHPS_ENTRY_OFFSET, SHPS_ENTRY_SIZE};
     use crate::game::replay::replaycache::tests::oc420_hook_mem_free;
 
     use crate::difftest::events::check_events;
@@ -18022,8 +18005,6 @@ pub(crate) mod tests {
     /// the images (one 0x100-byte slot each).
     pub(crate) const SHPS_TEST_SHEET: u32 = DATA + 0x1230;
 
-    pub(crate) const SHPS_TEST_NAME: u32 = DATA + 0x1101;
-
     pub(crate) const SHPS_TEST_IMAGES: u32 = SHPS_TEST_SHEET + 0x200;
 
     /// Write a NUL-terminated string.
@@ -18051,29 +18032,6 @@ pub(crate) mod tests {
                 shps_put_str(c, block + 4, format!("long{i}").as_bytes());
             }
         }
-    }
-
-    /// A sheet of `count` entries named `"e<i>__"` (4 bytes), entry `i`'s
-    /// image `1 + r % 3` blocks long with or without a long name; `name`
-    /// the looked-up string.
-    pub(crate) fn shps_put_sheet(c: &mut Cpu, r: &mut Rng, count: u32, name: &[u8]) {
-        fill(c, r, SHPS_TEST_SHEET, 0x40);
-        c.bus.write32(SHPS_TEST_SHEET + SHPS_COUNT, count);
-        for i in 0..count.min(32) {
-            let entry = SHPS_TEST_SHEET + SHPS_ENTRIES + i * SHPS_ENTRY_SIZE;
-            for (k, b) in [b'e', b'0' + i as u8 % 10, b'_', b'_'].iter().enumerate() {
-                c.bus.write8(entry + k as u32, *b);
-            }
-            c.bus.write32(entry + SHPS_ENTRY_OFFSET, 0x200 + i * 0x100);
-            let blocks = 1 + r.next_u32() % 3;
-            let long_at = if r.next_u32() % 2 == 0 {
-                Some(r.next_u32() % blocks)
-            } else {
-                None
-            };
-            shps_put_image(c, i, blocks, long_at);
-        }
-        shps_put_str(c, SHPS_TEST_NAME, name);
     }
 
     /// Gate of `shps_fake_strcmp`.
@@ -18107,73 +18065,6 @@ pub(crate) mod tests {
         c.cycles += 12;
         c.g[V0][0] = differs;
         c.pc = c.g[RA][0] as u32;
-    }
-
-    /// `SHPS_FindEntryByName` / `SHPS_Find` call: the strcmp fake on
-    /// (`seed % 2`); no entries (0 or negative), one entry that is itself
-    /// a "p" block, one without a long name, or 2..6 random entries
-    /// (`seed / 2 % 5`); the name matching an entry (its long name if it
-    /// has one) or not (`seed / 10 % 2`).
-    pub(crate) fn shps_find_call(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
-        let mut r = shp_machine(c, seed, 0x3900, entry);
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_004165A8),
-            shps_fake_strcmp,
-            &SHPS_PREV_STRCMP,
-        );
-        if seed % 2 == 1 {
-            c.bus.write32(SHPS_GATE, SHPS_MAGIC);
-        }
-        let matches = seed / 10 % 2 == 0;
-        let shape = seed / 2 % 5;
-        let count = match shape {
-            0 => [0, 0xffff_fffe][(r.next_u32() % 2) as usize],
-            1 | 2 => 1,
-            _ => 2 + r.next_u32() % 5,
-        };
-        shps_put_sheet(c, &mut r, count, b"nope");
-        if shape == 1 {
-            shps_put_image(c, 0, 1, Some(0));
-        } else if shape == 2 {
-            shps_put_image(c, 0, 1, None);
-        }
-        if matches && count < 32 && count > 0 {
-            // The name of a random entry, as the search will see it.
-            let i = r.next_u32() % count;
-            let long = shps_test_long_name(c, SHPS_TEST_IMAGES + i * 0x100);
-            let mut name = Vec::new();
-            match long {
-                Some(at) => {
-                    for k in 0..16 {
-                        let b = c.bus.read8(at + k);
-                        if b == 0 {
-                            break;
-                        }
-                        name.push(b);
-                    }
-                }
-                None => name.extend_from_slice(&[b'e', b'0' + i as u8 % 10, b'_', b'_']),
-            }
-            shps_put_str(c, SHPS_TEST_NAME, &name);
-        }
-        c.g[A0][0] = sx(SHPS_TEST_SHEET);
-        c.g[A1][0] = sx(SHPS_TEST_NAME);
-        r
-    }
-
-    /// Where the test images' long names are (the fixture's own walk).
-    pub(crate) fn shps_test_long_name(c: &mut Cpu, mut block: u32) -> Option<u32> {
-        loop {
-            let word = c.bus.read32(block);
-            if word & 0xff == 0x70 {
-                return Some(block + 4);
-            }
-            let next = (word as i32 >> 8) as u32;
-            if next == 0 {
-                return None;
-            }
-            block = block.wrapping_add(next);
-        }
     }
 
     /// `SHP_FindLongName`: chains of 1..4 blocks (`seed / 2 % 4`) with the

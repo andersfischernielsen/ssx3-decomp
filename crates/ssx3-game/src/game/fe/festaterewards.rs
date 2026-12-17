@@ -82,11 +82,6 @@ pub(crate) mod callee {
         f: ee::s07::f_002772c0,
     };
 
-    pub const LIGHT_MAN_EMPTY_HOOK: Callee = Callee {
-        addr: 0x0038_dc60,
-        f: ee::s12::f_0038dc60,
-    };
-
     pub const AI_VISUAL_EFFECTS_MAN_CTOR: Callee = Callee {
         addr: 0x002f_0368,
         f: ee::s09::f_002f0368,
@@ -100,11 +95,6 @@ pub(crate) mod callee {
     pub const TAG_FIELD_SET_RAW: Callee = Callee {
         addr: 0x003e_b1e0,
         f: ee::s14::TagFieldSetRaw,
-    };
-
-    pub const VFX_PLANTS_GET_SWAY_MATRIX: Callee = Callee {
-        addr: 0x0038_f2a8,
-        f: ee::s12::VfxPlants_GetSwayMatrix,
     };
 }
 
@@ -679,10 +669,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::ai::ai::tests::w16;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::run_2 as run;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::MEM_HEAP;
-
     pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_7;
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
@@ -691,16 +677,6 @@ pub(crate) mod tests {
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
-
-    /// A real block of `size` bytes from the main heap.
-    pub(crate) fn heap_block(c: &mut Cpu, size: u32) -> u32 {
-        run(
-            c,
-            0x0032_0058,
-            ee::s10::MEM_HeapMemalign,
-            &[MEM_HEAP as u64, 16, size as u64],
-        ) as u32
-    }
 
     // -----------------------------------------------------------------------
     // 0x1d11a8 .. 0x1d1808 reward gallery InitButtons.
