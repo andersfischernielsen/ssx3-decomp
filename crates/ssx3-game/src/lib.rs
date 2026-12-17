@@ -271,6 +271,7 @@ pub fn install() -> usize {
         );
         n += 1;
     }
+    ssx3_game_main::gameload::set_fade_cover(menu_layout::fade);
     n
 }
 

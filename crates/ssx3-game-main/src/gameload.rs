@@ -25,8 +25,8 @@
 //! register/FPU leftovers (including the old `a2`/`a3` scratch lanes), stale argument lanes
 //! for callees that ignore them, and event back-edge delivery timing (native code charges
 //! no cycles; the 60 Hz boundary fixtures that set `next_event = 0` exercise the event
-//! calls). The old body's host `menu_layout::fade` layout hook (not guest state) is not
-//! reproduced. Kernel services: none. No function is held out of `TYPED`.
+//! calls). The old body's host layout hook around the fade's rectangle (`menu_layout::fade`,
+//! not guest state) is [`set_fade_cover`]. Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -727,6 +727,17 @@ pub fn game_mode_man_reset_mode(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- AppModule_RenderFade (0x00231d60). --------------------------------------------------------
 
+/// The host's layout for the fade's rectangle (`ssx3-game`'s responsive menus widen it to
+/// the window), given whether it is opaque; what it returns lives for the draw.
+pub type FadeCover = fn(opaque: bool) -> Option<Box<dyn std::any::Any>>;
+
+static FADE_COVER: std::sync::OnceLock<FadeCover> = std::sync::OnceLock::new();
+
+/// Installs the [`FadeCover`] hook (once; later calls are ignored).
+pub fn set_fade_cover(cover: FadeCover) {
+    let _ = FADE_COVER.set(cover);
+}
+
 /// `int AppModule_RenderFade(AppModule* m)` (0x231d60): while the module's fade timer runs,
 /// push a copy of the 2D render state, reset it to the default with a full-screen viewport,
 /// no texture and alpha blending, draw a full-screen black rectangle with alpha
@@ -801,7 +812,10 @@ pub fn app_module_render_fade(c: &mut Cpu, this_full: u64) -> R<u64> {
             FpuF32::ZERO
         };
 
-        // Render2D_DrawFilledRect(r2d, {-1,-1}, {1,1}, {alpha,0,0,0}, 0).
+        // Render2D_DrawFilledRect(r2d, {-1,-1}, {1,1}, {alpha,0,0,0}, 0), under the host's
+        // layout for it while `_cover` lives.
+        let opaque = FpuF32::ONE.le(alpha);
+        let _cover = FADE_COVER.get().and_then(|cover| cover(opaque));
         let r2d = c.lw(gp_minus(c, RENDER_2D_PTR_GP));
         c.f[12] = 0x0000_0000;
         c.f[13] = 0xbf80_0000;
@@ -824,7 +838,6 @@ pub fn app_module_render_fade(c: &mut Cpu, this_full: u64) -> R<u64> {
 
         // Pop the state and report whether it was opaque.
         let ctx = c.lw(gp_minus(c, GP_RENDERER)) as u32;
-        let opaque = FpuF32::ONE.le(alpha);
         let popped = rd32(c, ctx.wrapping_add(RENDERER_STATE_TOP)).wrapping_sub(DEFAULT_STATE_SIZE);
         c.sw(ctx.wrapping_add(RENDERER_STATE_TOP), popped as u64);
         Ok(if opaque { 1 } else { 0 })
