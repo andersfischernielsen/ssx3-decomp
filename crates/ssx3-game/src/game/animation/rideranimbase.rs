@@ -37,8 +37,6 @@ pub(crate) mod eval {}
 #[allow(dead_code)]
 pub(crate) mod callee {}
 
-pub(crate) const OPERATOR_NEW_NAMED2_ADDR: u32 = 0x0031_7e30;
-
 // ---------------------------------------------------------------------------
 // AnimController.
 

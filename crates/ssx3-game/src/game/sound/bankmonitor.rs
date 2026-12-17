@@ -143,11 +143,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::worldpainter::quadtree::callee::SONG_GET_STREAM_STATUS;
 
-    pub const GAME_STATE_GOTO_NEXT_2: Callee = Callee {
-        addr: 0x0023_3aa0,
-        f: ee::s06::f_00233aa0,
-    };
-
     pub const BUDDY_MAN_CONNECT: Callee = Callee {
         addr: 0x0026_1248,
         f: ee::s06::f_00261248,
@@ -198,11 +193,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002c2580,
     };
 
-    pub const CROWD_MAN3D_GROUP_CREATE_MESHES: Callee = Callee {
-        addr: 0x0034_43a8,
-        f: ee::s11::f_003443a8,
-    };
-
     pub const TEX_MAN_FREE_TEXTURE: Callee = Callee {
         addr: 0x0036_7bc0,
         f: ee::s12::f_00367bc0,
@@ -226,21 +216,6 @@ pub(crate) mod callee {
     pub const STREAM_FILE_RELEASE_CHUNK: Callee = Callee {
         addr: 0x003e_13e8,
         f: ee::s14::f_003e13e8,
-    };
-
-    pub const BUILTIN_DELETE_4: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::f_00317e50,
-    };
-
-    pub const BE_GET_EVENT_RECORD_INDEX: Callee = Callee {
-        addr: 0x0014_ab68,
-        f: ee::s01::f_0014ab68,
-    };
-
-    pub const BOLTS_FREE_DB: Callee = Callee {
-        addr: 0x0014_d240,
-        f: ee::s01::f_0014d240,
     };
 }
 

@@ -2278,9 +2278,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Gate words of the two gated fakes (unique fixture addresses).
-    pub(crate) const OC1543_MAGIC: u32 = 0x1543_0001;
-
     /// The return address the fixtures put in `ra`.
     pub(crate) const RET: u32 = crate::difftest::RA;
 

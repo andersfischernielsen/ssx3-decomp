@@ -412,8 +412,6 @@ pub(crate) mod callee {
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
 
-    pub const EMITTER_UPDATE: u32 = 0x0037_0788;
-
     pub const WORLD_PAINTER_QUERY_RESET_ALL: u32 = 0x002c_03e8;
 }
 

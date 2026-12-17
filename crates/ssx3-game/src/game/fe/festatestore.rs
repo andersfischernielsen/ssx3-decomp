@@ -285,16 +285,6 @@ pub(crate) mod tests {
 
     use ssx3_ee as ee;
 
-    /// A dummy world (`gp-0x848`) and race manager: rider manager at +0x7c,
-    /// movie player at +0x94, overlay screen slot at +0x200.
-    pub(crate) fn world(c: &mut Cpu) {
-        let w = DATA + 0x4000;
-        c.bus.write32(GAME_GP.wrapping_sub(0x848), w);
-        c.bus.write32(w + 0x7c, DATA + 0x5000);
-        c.bus.write32(w + 0x84, DATA + 0x6000);
-        c.bus.write32(DATA + 0x6000 + 0x94, DATA + 0x7000);
-    }
-
     // ---------------------------------------------------------- front end
 
     use crate::difftest::fakes;

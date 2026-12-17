@@ -416,31 +416,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::EA_MEM_COPY;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::PATH_DATA_READ_FLOAT;
 
-    pub const CROWD_MAN2D_REMOVE_ALL: Callee = Callee {
-        addr: 0x0022_9398,
-        f: ee::s05::CrowdMan2d_RemoveAll,
-    };
-
-    pub const CROWD_MAN2D_RESET: Callee = Callee {
-        addr: 0x0022_92e0,
-        f: ee::s05::CrowdMan2d_Reset,
-    };
-
-    pub const SECTION_MAN_INIT: Callee = Callee {
-        addr: 0x0022_cd40,
-        f: ee::s05::SectionMan_Init,
-    };
-
-    pub const GAME_MODULE_REQUEST_STATE: Callee = Callee {
-        addr: 0x0023_1250,
-        f: ee::s06::GameModule_RequestState,
-    };
-
-    pub const SCRIPT_LIST_PREPARE: Callee = Callee {
-        addr: 0x0027_6270,
-        f: ee::s07::ScriptList_Prepare,
-    };
-
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
         f: ee::s10::EA_MemAllocNamed,
@@ -466,39 +441,9 @@ pub(crate) mod callee {
         f: ee::s11::f_00357e80,
     };
 
-    pub const SECTION_MAN_DEQUEUE_SECTION: Callee = Callee {
-        addr: 0x0022_e360,
-        f: ee::s05::f_0022e360,
-    };
-
-    pub const SECTION_MAN_POP_FREE_NODE: Callee = Callee {
-        addr: 0x0022_e278,
-        f: ee::s05::f_0022e278,
-    };
-
     pub const CHUNK_RESOLVE_RELOCATE_DMA: Callee = Callee {
         addr: 0x003a_c358,
         f: ee::s13::f_003ac358,
-    };
-
-    pub const FLAG_MANAGER_GROUP_BUILD_MESH: Callee = Callee {
-        addr: 0x0034_b228,
-        f: ee::s11::f_0034b228,
-    };
-
-    pub const BE_GET_RIDER_CHARACTER: Callee = Callee {
-        addr: 0x0014_a080,
-        f: ee::s01::f_0014a080,
-    };
-
-    pub const BE_GET_RIDER_PROFILE: Callee = Callee {
-        addr: 0x0014_a0e0,
-        f: ee::s01::f_0014a0e0,
-    };
-
-    pub const BE_GET_CHAR_PROFILE_EVENT_RECORD: Callee = Callee {
-        addr: 0x0015_2398,
-        f: ee::s01::f_00152398,
     };
 
     pub const PATH_DATA_READ_FLOAT_3: Callee = Callee {

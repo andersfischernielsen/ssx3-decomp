@@ -118,31 +118,6 @@ pub(crate) mod callee {
         f: ee::s06::MCManager_RefreshSlot,
     };
 
-    pub const BUILTIN_DELETE_4: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::f_00317e50,
-    };
-
-    pub const PARENT_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_7038,
-        f: ee::s11::f_00357038,
-    };
-
-    pub const ROLLER_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_da70,
-        f: ee::s11::f_0035da70,
-    };
-
-    pub const MOD_OBJ_SET_TRANSFORM_MODIFIER: Callee = Callee {
-        addr: 0x0035_54b0,
-        f: ee::s11::f_003554b0,
-    };
-
-    pub const MULTI_SPLINE_MODIFIER_ADD_REF: Callee = Callee {
-        addr: 0x0035_aad0,
-        f: ee::s11::f_0035aad0,
-    };
-
     pub const MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
         f: ee::s10::f_00317d70,
@@ -191,41 +166,6 @@ pub(crate) mod callee {
     pub const UI_ENGINE_LOAD_TEXTURES: Callee = Callee {
         addr: 0x0039_8138,
         f: ee::s13::f_00398138,
-    };
-
-    pub const FLEX_BRIDGE_ALLOC_SPRING_NODES: Callee = Callee {
-        addr: 0x0035_3f00,
-        f: ee::s11::f_00353f00,
-    };
-
-    pub const CBE_GET_BE: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::f_0014dc80,
-    };
-
-    pub const CBE_GET_INTERFACE: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::f_0014dd58,
-    };
-
-    pub const C_FLAG_MANAGER_GROUP_INIT_KEY: Callee = Callee {
-        addr: 0x0034_af20,
-        f: ee::s11::f_0034af20,
-    };
-
-    pub const GAME_MODULE_REQUEST_STATE: Callee = Callee {
-        addr: 0x0023_1250,
-        f: ee::s06::f_00231250,
-    };
-
-    pub const GAME_MODULE_REQUEST_OVERLAY_STATE: Callee = Callee {
-        addr: 0x0023_1278,
-        f: ee::s06::f_00231278,
-    };
-
-    pub const BEREWARD_INT_IS_PEAK_COMPLETE: Callee = Callee {
-        addr: 0x0015_7a78,
-        f: ee::s01::f_00157a78,
     };
 
     pub const MC_MANAGER_READ_CURRENT_DIR_INFO: Callee = Callee {
@@ -307,12 +247,6 @@ pub(crate) fn p(a: u32, off: u32) -> u32 {
 #[inline(always)]
 pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
     r32(c, GP).wrapping_add(off as u32)
-}
-
-/// `lw` at `base + off` (sign-extended).
-#[inline(always)]
-pub(crate) fn lw_at(c: &mut Cpu, base: u64, off: u32) -> u64 {
-    Addr((base as u32).wrapping_add(off)).lw(c)
 }
 
 // ---------------------------------------------------------------------------

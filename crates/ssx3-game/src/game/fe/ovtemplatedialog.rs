@@ -2169,8 +2169,6 @@ pub(crate) mod tests {
 
     pub(crate) const OC784_FILE: u32 = DATA + 0x2_0000;
 
-    pub(crate) const OC804_X: u32 = DATA + 0x26_0000;
-
     use crate::difftest::fakes::LOG_COUNT;
     use crate::difftest::fakes::LOG_RESULTS;
     use crate::difftest::fresh;

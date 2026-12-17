@@ -1,0 +1,1578 @@
+//! `splinemodifier` (object system), native (`docs/plans/single-loop.md`, cluster n22, list
+//! `list-n22-object-splinemodifier-1`): the spline modifier's constructor, its intersect-info
+//! body, the multi-spline modifier's destructor/instance allocation/update/step/reference
+//! count and the three rail-list link helpers.
+//!
+//! The spline/multi-spline modifier state stays in guest RAM at its real layout, reached through
+//! the named offsets below: `SplineModifier` (`+0` vtable, `+0x30` dirty, `+0x38` spin, `+0x3c`
+//! distance, `+0x48` speed, `+0x50` stopped, `+0x54` active, `+0x58` dirty, `+0x60` matrix,
+//! `+0xa0` origin, `+0xb0` direction/curvature, `+0xc0..+0xd4` curvature terms, `+0xd8` follow)
+//! and `MultiSplineModifier` (`+0` vtable, `+4` count, `+0x10` position, `+0x14` rate,
+//! `+0x18` radius, `+0x30` dirty, `+0x34` focus count, `+0x38` node instances, `+0x3c` data
+//! array, `+0x40` model, `+0x44` instance array). Calls into code that is still register-level
+//! stay `call_full` calls by address with whole 64-bit argument lanes, so the call logs match
+//! the generated bodies' (same-unit calls included).
+//!
+//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
+//! passed on to another callee; the old register-level body stays in `ssx3-game`):
+//!
+//! - `MultiSplineModifier_v11` (0x0035b418): its `0xd0`-byte frame's `0x40`-byte matrix buffer at
+//!   `frame+0` is written by the virtual slot-43 method (`vt+0x158` on the object at
+//!   `[self->model+0xc]`, returning its matrix through the hidden `a0 = frame+0` pointer) and
+//!   then passed as `a3` to the virtual slot-93 hit test (`vt+0x2e8` on the world at
+//!   `gp+0x2a90 -> +0x10d8`). Frontier: the callee-written 0x40-byte matrix buffer at `frame+0`.
+//!
+//! Floats: scalar arithmetic (`mul_s`, `div_s`, `sqrt_s`, `add_s`, `sub_s`, `neg_s`, `abs_s`,
+//! comparisons) uses [`FpuF32`] in the old operation order; VU0 vector arithmetic uses
+//! [`VuF32`] with the same add/sub/mul/madd/msub/rsqrt operation order. VU0 register/FMAC
+//! leftovers are not reproduced (no consumer is known; the boundary oracle compares RAM and
+//! calls). `MultiSplineModifier_v24` copies the old element box into a typed-filled `0xc0`-byte
+//! scratch frame and lends it to its one `SpatialHash_Update` call (accepted Rule 4 bridge);
+//! `SplineModifier_ctor_2` reads the `D_004FF120` quad from guest memory and the two gp-relative
+//! `.lit4` constants are read from guest memory as the old bodies do.
+//!
+//! Not reproduced on purpose: cycle charges; guest stack frames and saved registers (apart from
+//! the `v24` scratch frame); the old VU0/FPU register leftovers; stale argument registers for
+//! callees that ignore them; event back-edge delivery timing (native code charges no cycles;
+//! the 60 Hz boundary fixtures never make an event due). Kernel services: none. No other
+//! function is held out of `TYPED`.
+
+use crate::abi::{arg, arg64, farg};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const CSPLINE_READ_FROM_REPLAY_FRAME: u32 = 0x0034_5570;
+const MULTI_SPLINE_REMOVE_NODES: u32 = 0x0035_a780;
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+const GET_INSTANCE_MAN: u32 = 0x002d_1ce0;
+const INSTANCES_MAN_FREE: u32 = 0x0035_1260;
+const INSTANCES_MAN_ALLOC: u32 = 0x0035_1170;
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+const WORLD_GET_SECONDS_PER_TICK: u32 = 0x002d_1c70;
+const WORLD_GET_NASH: u32 = 0x002d_1be0;
+const SPATIAL_HASH_UPDATE: u32 = 0x0032_91e0;
+
+// --- Guest data, constants and field offsets. -------------------------------------------------
+
+/// Stream virtual slot `v02` (`{ i16 delta; i16; u32 fn }` at vtable `+0x10`).
+const STREAM_V02_SLOT: u32 = 0x10;
+/// `D_0048F250`: `cSplineModifier` vtable (`0x490000 - 0xdb0`).
+const SPLINE_MODIFIER_VTABLE: u32 = 0x0048_f250;
+/// `D_004FF120`: the initial 16-byte quad stored into `qB0` and `qC0`.
+const SPLINE_MODIFIER_QUAD_INIT: u32 = 0x004f_f120;
+/// `gp - 0x2a30`: the `1e-5` small-tangent threshold loaded by `SplineModifier_v22`.
+const GP_SMALL_DIR: u32 = 0x2a30;
+/// `gp - 0x2a28`: the speed conversion scale loaded by `MultiSplineModifier_SetSpeed`.
+const GP_SPEED_SCALE: u32 = 0x2a28;
+
+// `SplineModifier` fields used by ctor_2 / v22.
+const SM_SPEED: u32 = 0x48;
+const SM_STOPPED: u32 = 0x50;
+const SM_ACTIVE: u32 = 0x54;
+const SM_FIELD_58: u32 = 0x58;
+const SM_MATRIX: u32 = 0x60;
+const SM_ORIGIN: u32 = 0xa0;
+const SM_DIR: u32 = 0xb0;
+const SM_C0: u32 = 0xc0;
+const SM_C4: u32 = 0xc4;
+const SM_C8: u32 = 0xc8;
+const SM_D0: u32 = 0xd0;
+const SM_D4: u32 = 0xd4;
+const SM_FOLLOW: u32 = 0xd8;
+const SM_FOLLOW_ID: u32 = 0xd8;
+const SM_FOLLOW_COUNT: u32 = 0xdc;
+const SM_FOLLOW_NODE: u32 = 0xe0;
+const SM_FOLLOW_LENGTH: u32 = 0xe4;
+const SM_QUAD_B0: u32 = 0xb0;
+const SM_QUAD_C0: u32 = 0xc0;
+
+// The intersect body (`{ pos, f10, vel, rot }`).
+const BODY_POS: u32 = 0x00;
+const BODY_VEL: u32 = 0x20;
+const BODY_ROT: u32 = 0x30;
+
+// `MultiSplineModifier` fields.
+const MS_VTABLE: u32 = 0x00;
+const MS_COUNT: u32 = 0x04;
+const MS_POS: u32 = 0x10;
+const MS_RATE: u32 = 0x14;
+const MS_RADIUS: u32 = 0x18;
+const MS_DIRTY: u32 = 0x30;
+const MS_REFS: u32 = 0x34;
+const MS_NODES: u32 = 0x38;
+const MS_DATA: u32 = 0x3c;
+const MS_INSTS: u32 = 0x44;
+const MS_LENGTH: u32 = 0x54;
+const MS_ELEM_SIZE: u32 = 0x60;
+const MS_ELEM_BOX_MIN: u32 = 0x30;
+const MS_ELEM_BOX_MAX: u32 = 0x40;
+const MS_INST_POS: u32 = 0x40;
+const MS_INST_BOX_MIN: u32 = 0x60;
+const MS_INST_BOX_MAX: u32 = 0x6c;
+
+/// `D_0048F168`: the `MultiSplineModifier` vtable.
+const MULTI_SPLINE_VTABLE: u32 = 0x0048_f168;
+/// `D_004913F8`: the vtable installed by the destructor before the delete.
+const MULTI_SPLINE_VTABLE_DELETED: u32 = 0x0049_13f8;
+
+/// Vtable slot 3 (callback invoked while dirty) and its `{delta, fn}` entry.
+const VTABLE_DIRTY_SLOT: u32 = 0x18;
+
+/// Rail-link fields: `{ next @ +0, prev @ +4 }`.
+const LINK_NEXT: u32 = 0x00;
+const LINK_PREV: u32 = 0x04;
+
+/// Loop back-edge resume points (`event` resumes at the loop head).
+const DTOR_LOOP_HEAD: u32 = 0x0035_a2b0;
+const ALLOC_INSTANCES_LOOP_HEAD: u32 = 0x0035_a410;
+const V24_LOOP_HEAD: u32 = 0x0035_a970;
+const PUSH_BACK_LOOP_HEAD: u32 = 0x0035_b6a0;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.bus.read32(a)
+}
+
+#[inline]
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+#[inline]
+fn gp_minus(c: &Cpu, off: u32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_sub(off)
+}
+
+fn rdq(c: &mut Cpu, a: u32) -> [VuF32; 4] {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+fn wrq(c: &mut Cpu, a: u32, v: [VuF32; 4]) {
+    let q = (v[0].0 as u128)
+        | ((v[1].0 as u128) << 32)
+        | ((v[2].0 as u128) << 64)
+        | ((v[3].0 as u128) << 96);
+    c.bus.write128(a, q);
+}
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
+/// normally and left lowered when it unwinds (the old prologue/epilogue).
+fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
+}
+
+// --- SplineModifier_ctor_2 (0x003595d8). -------------------------------------------------------
+
+/// `SplineModifier* SplineModifier_ctor_2(SplineModifier* self, Stream* stream)` (0x3595d8):
+/// install the vtable, initialise the follow state, let the stream's `v02` write the 0x50-byte
+/// modifier header, load the spline path from the replay frame, copy the initial quad into
+/// `qB0`/`qC0`, set the `+0x58` flag and clear `+0xd0`/`+0xd4`; returns the whole incoming
+/// `self`.
+pub fn spline_modifier_ctor_2(c: &mut Cpu, this: u64, stream: u64) -> R<u64> {
+    let this_lo = this as u32;
+    let stream_lo = stream as u32;
+    c.sw(this_lo, SPLINE_MODIFIER_VTABLE as u64);
+    c.sw(this_lo.wrapping_add(SM_FOLLOW_ID), 0xffff_ffff);
+    c.sw(this_lo.wrapping_add(SM_FOLLOW_COUNT), 0);
+    c.sw(this_lo.wrapping_add(SM_FOLLOW_NODE), 0);
+    c.sw(this_lo.wrapping_add(SM_FOLLOW_LENGTH), 0);
+    // stream->v02(self + 0x10, 0x50)
+    let vt = rd32(c, stream_lo);
+    let delta = c.lh(vt.wrapping_add(STREAM_V02_SLOT)) as u32;
+    let target = rd32(c, vt.wrapping_add(STREAM_V02_SLOT + 4));
+    let recv = sx(stream_lo.wrapping_add(delta));
+    call_full(
+        c,
+        target,
+        [recv, sx(this_lo.wrapping_add(0x10)), 0x50, 0, 0, 0, 0, 0],
+    )?;
+    // readFromReplayFrame(&self->follow, stream)
+    call_full(
+        c,
+        CSPLINE_READ_FROM_REPLAY_FRAME,
+        [
+            sx(this_lo.wrapping_add(SM_FOLLOW)),
+            stream,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    // qB0 = D_004FF120; qC0 = D_004FF120 (two 16-byte copies with the +0x58 store between)
+    let q = rdq(c, SPLINE_MODIFIER_QUAD_INIT);
+    wrq(c, this_lo.wrapping_add(SM_QUAD_B0), q);
+    let q = rdq(c, SPLINE_MODIFIER_QUAD_INIT);
+    c.sw(this_lo.wrapping_add(SM_FIELD_58), 1);
+    wrq(c, this_lo.wrapping_add(SM_QUAD_C0), q);
+    c.sw(this_lo.wrapping_add(SM_D0), 0);
+    c.sw(this_lo.wrapping_add(SM_D4), 0);
+    Ok(this)
+}
+
+// --- SplineModifier_v22 (0x00359cf8). ----------------------------------------------------------
+
+/// `void SplineModifier_v22(SplineModifier* self, Body* body)` (0x359cf8): turn the spline
+/// point's tangent/curvature terms into velocity and angular velocity and add them into the
+/// body's `vel` (`+0x20`) and `rot` (`+0x30`). Early-out when inactive or stopped.
+pub fn spline_modifier_v22(c: &mut Cpu, this: u32, body: u32) {
+    if rd32(c, this.wrapping_add(SM_ACTIVE)) == 0 {
+        return;
+    }
+    if rd32(c, this.wrapping_add(SM_STOPPED)) != 0 {
+        return;
+    }
+    let eps_addr = gp_minus(c, GP_SMALL_DIR);
+    let eps = rdf(c, eps_addr);
+    let dir_x = rdf(c, this.wrapping_add(SM_DIR));
+    let (a, b) = if eps.lt(dir_x.abs()) {
+        let c4 = rdf(c, this.wrapping_add(SM_C4));
+        let c0 = rdf(c, this.wrapping_add(SM_C0));
+        let d0 = rdf(c, this.wrapping_add(SM_D0));
+        let d4 = rdf(c, this.wrapping_add(SM_D4));
+        let dir_y = rdf(c, this.wrapping_add(SM_DIR + 4));
+        let dir_z = rdf(c, this.wrapping_add(SM_DIR + 8));
+        let f7 = c4.div(dir_x);
+        let sum = d0 + d4;
+        let f4 = dir_y * c0;
+        let f2 = dir_z * (c0 + c4);
+        let f4 = f4.div(d0);
+        let f2 = f2.div(sum);
+        let f8 = (-d0).div(sum);
+        let f5 = FpuF32::ONE.div(sum.sqrt());
+        let c8 = rdf(c, this.wrapping_add(SM_C8));
+        let f7 = f7 - f4;
+        let f1 = c8 - f2;
+        (f5 * f1, f8 * f7)
+    } else {
+        (FpuF32::ZERO, FpuF32::ZERO)
+    };
+
+    // VU0 normalize(dir): squares, ACC.x = x^2 + y^2 + z^2 + w^2, Q = 1/sqrt(x^2+y^2+z^2+w^2),
+    // result = dir * Q in all four lanes. VF0.w is 1.0 in the VU.
+    let dir = rdq(c, this.wrapping_add(SM_DIR));
+    let vf4 = [
+        dir[0] * dir[0],
+        dir[1] * dir[1],
+        dir[2] * dir[2],
+        dir[3] * dir[3],
+    ];
+    let one = VuF32::ONE;
+    let acc_x = vf4[0] + vf4[1];
+    let acc_x = VuF32::madd(acc_x, one, vf4[2]);
+    let dot = VuF32::madd(acc_x, one, vf4[3]);
+    let q = VuF32::rsqrt(one, dot);
+    let norm = [dir[0] * q, dir[1] * q, dir[2] * q, dir[3] * q];
+    let speed_vu = VuF32(rd32(c, this.wrapping_add(SM_SPEED)));
+    let vel = [
+        norm[0] * speed_vu,
+        norm[1] * speed_vu,
+        norm[2] * speed_vu,
+        norm[3] * speed_vu,
+    ];
+
+    // w = (0, a * speed, b * speed, 0) with FPU multiplies, then w = mat * w in VU order.
+    let speed_fpu = rdf(c, this.wrapping_add(SM_SPEED));
+    let wy = a * speed_fpu;
+    let wz = b * speed_fpu;
+    let w = [VuF32::ZERO, VuF32(wy.0), VuF32(wz.0), VuF32::ZERO];
+    let mat = [
+        rdq(c, this.wrapping_add(SM_MATRIX)),
+        rdq(c, this.wrapping_add(SM_MATRIX + 0x10)),
+        rdq(c, this.wrapping_add(SM_MATRIX + 0x20)),
+        rdq(c, this.wrapping_add(SM_MATRIX + 0x30)),
+    ];
+    let mut acc = [VuF32::ZERO; 4];
+    for l in 0..4 {
+        acc[l] = mat[0][l] * w[0];
+    }
+    for l in 0..4 {
+        acc[l] = VuF32::madd(acc[l], mat[1][l], w[1]);
+    }
+    for l in 0..4 {
+        acc[l] = VuF32::madd(acc[l], mat[2][l], w[2]);
+    }
+    let w_res: [VuF32; 4] = std::array::from_fn(|l| VuF32::madd(acc[l], mat[3][l], w[3]));
+
+    // d = body->pos - self->origin; v = vel + (d x w); body->vel += v; body->rot += w.
+    let body_pos = rdq(c, body.wrapping_add(BODY_POS));
+    let origin = rdq(c, this.wrapping_add(SM_ORIGIN));
+    let d: [VuF32; 4] = std::array::from_fn(|l| body_pos[l] - origin[l]);
+    let acc_x = d[1] * w_res[2];
+    let acc_y = d[2] * w_res[0];
+    let acc_z = d[0] * w_res[1];
+    let cross = [
+        VuF32::msub(acc_x, w_res[1], d[2]),
+        VuF32::msub(acc_y, w_res[2], d[0]),
+        VuF32::msub(acc_z, w_res[0], d[1]),
+        VuF32::ZERO,
+    ];
+    let add: [VuF32; 4] = std::array::from_fn(|l| vel[l] + cross[l]);
+    let old_vel = rdq(c, body.wrapping_add(BODY_VEL));
+    let new_vel = std::array::from_fn(|l| old_vel[l] + add[l]);
+    wrq(c, body.wrapping_add(BODY_VEL), new_vel);
+    let old_rot = rdq(c, body.wrapping_add(BODY_ROT));
+    let new_rot = std::array::from_fn(|l| old_rot[l] + w_res[l]);
+    wrq(c, body.wrapping_add(BODY_ROT), new_rot);
+}
+
+// --- MultiSplineModifier_v01 (0x0035a250). -----------------------------------------------------
+
+/// `void MultiSplineModifier::~MultiSplineModifier(self, flags)` (0x35a250): install the base
+/// vtable, remove the node instances, free the node and data arrays, release every instance,
+/// free the instance array, install the final vtable and, when bit 0 of `flags` is set, delete
+/// the object.
+pub fn multisplinemodifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
+    let this = this_full as u32;
+    c.sw(this, MULTI_SPLINE_VTABLE as u64);
+    call_full(
+        c,
+        MULTI_SPLINE_REMOVE_NODES,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let nodes_full = c.lw(this.wrapping_add(MS_NODES));
+    if nodes_full != 0 {
+        call_full(c, EA_MEM_FREE, [nodes_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    let data_full = c.lw(this.wrapping_add(MS_DATA));
+    if data_full != 0 {
+        call_full(c, EA_MEM_FREE, [data_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    let keep = (flags_full & 1) != 0;
+    let count = c.lw(this.wrapping_add(MS_COUNT)) as i64;
+    if count > 0 {
+        let mut i: i32 = 0;
+        loop {
+            let man = call_full(c, GET_INSTANCE_MAN, [0; 8])?;
+            let insts = rd32(c, this.wrapping_add(MS_INSTS));
+            let slot = ((i as u32) << 2).wrapping_add(insts);
+            i = i.wrapping_add(1);
+            let inst = c.lw(slot);
+            call_full(c, INSTANCES_MAN_FREE, [man, inst, 0, 0, 0, 0, 0, 0])?;
+            let count_now = c.lw(this.wrapping_add(MS_COUNT)) as i64;
+            let more = (i as i64) < count_now;
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, DTOR_LOOP_HEAD);
+            }
+        }
+    }
+    let insts_full = c.lw(this.wrapping_add(MS_INSTS));
+    if insts_full != 0 {
+        call_full(c, EA_MEM_FREE, [insts_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    c.sw(this, MULTI_SPLINE_VTABLE_DELETED as u64);
+    if keep {
+        call_full(c, BUILTIN_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- MultiSplineModifier_AllocNodeInstances (0x0035a3f0). --------------------------------------
+
+/// `void MultiSplineModifier_AllocNodeInstances(MultiSplineModifier* self)` (0x35a3f0):
+/// allocate one instance per element (`count` at `+4`) and store each pointer into the
+/// instance array at `+0x44`.
+pub fn multi_spline_modifier_alloc_node_instances(c: &mut Cpu, this: u32) -> R<()> {
+    let count = c.lw(this.wrapping_add(MS_COUNT)) as i64;
+    if count > 0 {
+        let mut i: i32 = 0;
+        loop {
+            let man = call_full(c, GET_INSTANCE_MAN, [0; 8])?;
+            let inst = call_full(c, INSTANCES_MAN_ALLOC, [man, 0, 0, 0, 0, 0, 0, 0])?;
+            let insts = rd32(c, this.wrapping_add(MS_INSTS));
+            let slot = ((i as u32) << 2).wrapping_add(insts);
+            i = i.wrapping_add(1);
+            c.sw(slot, inst);
+            let count_now = c.lw(this.wrapping_add(MS_COUNT)) as i64;
+            let more = (i as i64) < count_now;
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, ALLOC_INSTANCES_LOOP_HEAD);
+            }
+        }
+    }
+    Ok(())
+}
+
+// --- MultiSplineModifier_SetSpeed (0x0035a550). ------------------------------------------------
+
+/// `void MultiSplineModifier_SetSpeed(MultiSplineModifier* self, float speed)` (0x35a550):
+/// store `speed * <gp-relative scale>` into `self + 0x14`.
+pub fn multi_spline_modifier_set_speed(c: &mut Cpu, this: u32, speed: FpuF32) {
+    let scale_addr = gp_minus(c, GP_SPEED_SCALE);
+    let scale = rdf(c, scale_addr);
+    let v = speed * scale;
+    c.sw(this.wrapping_add(MS_RATE), v.0 as u64);
+}
+
+// --- MultiSplineModifier_Update (0x0035a560). ---------------------------------------------------
+
+/// `void MultiSplineModifier_Update(MultiSplineModifier* self)` (0x35a560): advance `+0x10` by
+/// `+0x14 * World_GetSecondsPerTick()`, wrapping into `[0, +0x54)`, then set the dirty word
+/// `+0x30` to 1. Returns the old body's `v0` (always 1).
+pub fn multi_spline_modifier_update(c: &mut Cpu, this: u32) -> R<u64> {
+    let _ = call_full(c, WORLD_GET_SECONDS_PER_TICK, [0; 8])?;
+    let dt = FpuF32(c.f[0]);
+    let rate = rdf(c, this.wrapping_add(MS_RATE));
+    let pos = rdf(c, this.wrapping_add(MS_POS));
+    let step = rate * dt;
+    let t = pos + step;
+    c.sw(this.wrapping_add(MS_POS), t.0 as u64);
+    if t.lt(FpuF32::ZERO) {
+        let len = rdf(c, this.wrapping_add(MS_LENGTH));
+        let wrapped = t + len;
+        c.sw(this.wrapping_add(MS_POS), wrapped.0 as u64);
+    } else {
+        let len = rdf(c, this.wrapping_add(MS_LENGTH));
+        if len.le(t) {
+            let wrapped = t - len;
+            c.sw(this.wrapping_add(MS_POS), wrapped.0 as u64);
+        }
+    }
+    c.sw(this.wrapping_add(MS_DIRTY), 1);
+    Ok(1)
+}
+
+// --- MultiSplineModifier_v24 (0x0035a918). ----------------------------------------------------
+
+/// `void MultiSplineModifier_v24(MultiSplineModifier* self)` (0x35a918): invoke the dirty
+/// callback (vtable slot 3) when `+0x30` is set, then for every element `1..count` rebuild its
+/// world-space box from the instance position (`+0x40`) and radius (`+0x18`), notify
+/// `SpatialHash_Update` with the new box and the old box copy, and copy the new min/max into
+/// the instance (`+0x60`/`+0x6c`).
+pub fn multi_spline_modifier_v24(c: &mut Cpu, this: u32) -> R<()> {
+    let count_initial = if rd32(c, this.wrapping_add(MS_DIRTY)) != 0 {
+        let vt = rd32(c, this.wrapping_add(MS_VTABLE));
+        let delta = c.lh(vt.wrapping_add(VTABLE_DIRTY_SLOT)) as u32;
+        let target = rd32(c, vt.wrapping_add(VTABLE_DIRTY_SLOT + 4));
+        let recv = sx(this.wrapping_add(delta));
+        call_full(c, target, [recv, 0, 0, 0, 0, 0, 0, 0])?;
+        c.lw(this.wrapping_add(MS_COUNT)) as i64
+    } else {
+        c.lw(this.wrapping_add(MS_COUNT)) as i64
+    };
+    if !((1i64) < count_initial) {
+        return Ok(());
+    }
+    with_frame(c, 0xc0, |c, frame| {
+        let mut i: i32 = 1;
+        loop {
+            let offset = (i as u32).wrapping_mul(MS_ELEM_SIZE);
+            let s2 = (i as u32) << 2;
+            let boxes = rd32(c, this.wrapping_add(MS_DATA));
+            let radius = rdf(c, this.wrapping_add(MS_RADIUS));
+            let insts = rd32(c, this.wrapping_add(MS_INSTS));
+            i = i.wrapping_add(1);
+            let box_ptr = boxes.wrapping_add(offset);
+            let inst_slot = insts.wrapping_add(s2);
+            // Save the old box for the spatial-hash update.
+            let old_min = rdq(c, box_ptr.wrapping_add(MS_ELEM_BOX_MIN));
+            let old_max = rdq(c, box_ptr.wrapping_add(MS_ELEM_BOX_MAX));
+            wrq(c, frame, old_min);
+            wrq(c, frame.wrapping_add(0x10), old_max);
+            let ext = [
+                VuF32(radius.0),
+                VuF32(radius.0),
+                VuF32(radius.0),
+                VuF32::ZERO,
+            ];
+            // box.min = instPos(i) - ext
+            let inst1 = c.lw(inst_slot) as u32;
+            let pos1 = rdq(c, inst1.wrapping_add(MS_INST_POS));
+            let min = std::array::from_fn(|l| pos1[l] - ext[l]);
+            wrq(c, box_ptr.wrapping_add(MS_ELEM_BOX_MIN), min);
+            // box.max = instPos(i) + ext (reload the pointers and the instance position)
+            let insts2 = rd32(c, this.wrapping_add(MS_INSTS));
+            let boxes2 = rd32(c, this.wrapping_add(MS_DATA));
+            let inst2 = c.lw(insts2.wrapping_add(s2)) as u32;
+            let box_ptr2 = boxes2.wrapping_add(offset);
+            let pos2 = rdq(c, inst2.wrapping_add(MS_INST_POS));
+            let max = std::array::from_fn(|l| pos2[l] + ext[l]);
+            wrq(c, box_ptr2.wrapping_add(MS_ELEM_BOX_MAX), max);
+            // Instance pointer for the update, then World_GetNash().
+            let insts3 = rd32(c, this.wrapping_add(MS_INSTS));
+            let inst_full = c.lw(insts3.wrapping_add(s2));
+            let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
+            let boxes3 = rd32(c, this.wrapping_add(MS_DATA));
+            let new_box_ptr = boxes3.wrapping_add(offset).wrapping_add(MS_ELEM_BOX_MIN);
+            call_full(
+                c,
+                SPATIAL_HASH_UPDATE,
+                [nash, 0, inst_full, sx(new_box_ptr), sx(frame), 0, 0, 0],
+            )?;
+            // Copy the box min into instance +0x60/+0x64/+0x68.
+            let boxes4 = rd32(c, this.wrapping_add(MS_DATA));
+            let insts4 = rd32(c, this.wrapping_add(MS_INSTS));
+            let min_ptr = boxes4.wrapping_add(offset).wrapping_add(MS_ELEM_BOX_MIN);
+            let v = rd32(c, min_ptr);
+            let inst4 = c.lw(insts4.wrapping_add(s2)) as u32;
+            c.sw(inst4.wrapping_add(MS_INST_BOX_MIN), v as u64);
+            let v = rd32(c, min_ptr.wrapping_add(4));
+            c.sw(inst4.wrapping_add(MS_INST_BOX_MIN + 4), v as u64);
+            let v = rd32(c, min_ptr.wrapping_add(8));
+            c.sw(inst4.wrapping_add(MS_INST_BOX_MIN + 8), v as u64);
+            // Copy the box max into instance +0x6c/+0x70/+0x74.
+            let boxes5 = rd32(c, this.wrapping_add(MS_DATA));
+            let insts5 = rd32(c, this.wrapping_add(MS_INSTS));
+            let max_ptr = boxes5.wrapping_add(offset).wrapping_add(MS_ELEM_BOX_MAX);
+            let v = rd32(c, max_ptr);
+            let inst5 = c.lw(insts5.wrapping_add(s2)) as u32;
+            c.sw(inst5.wrapping_add(MS_INST_BOX_MAX), v as u64);
+            let v = rd32(c, max_ptr.wrapping_add(4));
+            c.sw(inst5.wrapping_add(MS_INST_BOX_MAX + 4), v as u64);
+            let v = rd32(c, max_ptr.wrapping_add(8));
+            c.sw(inst5.wrapping_add(MS_INST_BOX_MAX + 8), v as u64);
+            let count_now = c.lw(this.wrapping_add(MS_COUNT)) as i64;
+            let more = (i as i64) < count_now;
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, V24_LOOP_HEAD);
+            }
+        }
+        Ok(())
+    })
+}
+
+// --- MultiSplineModifier_Release (0x0035aae0). ------------------------------------------------
+
+/// `void* MultiSplineModifier_Release(MultiSplineModifier* self)` (0x35aae0): decrement the
+/// focus/reference count at `+0x34`, store it back and return the sign-extended new value.
+pub fn multi_spline_modifier_release(c: &mut Cpu, this: u32) -> u64 {
+    let old = c.lw(this.wrapping_add(MS_REFS));
+    let next = sx((old as u32).wrapping_sub(1));
+    c.sw(this.wrapping_add(MS_REFS), next);
+    next
+}
+
+// --- Rail modifier list helpers. ---------------------------------------------------------------
+
+/// `void RailModifier_ListPushFront(Link** list, Link* item)` (0x35b670): insert `item` at the
+/// head of the list whose head word sits at `*list`.
+pub fn rail_modifier_list_push_front(c: &mut Cpu, list: u32, node: u32) {
+    let head = rd32(c, list);
+    if head != 0 {
+        c.sw(head.wrapping_add(LINK_PREV), node as u64);
+    }
+    c.sw(node.wrapping_add(LINK_PREV), list as u64);
+    let head_now = c.lw(list);
+    c.sw(node.wrapping_add(LINK_NEXT), head_now);
+    c.sw(list, node as u64);
+}
+
+/// `void RailModifier_ListPushBack(Link* link, Link* item)` (0x35b690): walk `link->next` to
+/// the tail and append `item`.
+pub fn rail_modifier_list_push_back(c: &mut Cpu, link: u32, item: u32) {
+    let mut cur = link;
+    if c.lw(link.wrapping_add(LINK_NEXT)) != 0 {
+        cur = c.lw(link.wrapping_add(LINK_NEXT)) as u32;
+        loop {
+            if c.lw(cur.wrapping_add(LINK_NEXT)) != 0 {
+                cur = c.lw(cur.wrapping_add(LINK_NEXT)) as u32;
+                if event_due(c) {
+                    deliver_event_here(c, PUSH_BACK_LOOP_HEAD);
+                }
+                continue;
+            }
+            c.sw(item.wrapping_add(LINK_NEXT), 0);
+            break;
+        }
+    } else {
+        c.sw(item.wrapping_add(LINK_NEXT), 0);
+    }
+    c.sw(item.wrapping_add(LINK_PREV), cur as u64);
+    c.sw(cur.wrapping_add(LINK_NEXT), item as u64);
+}
+
+/// `void RailModifier_ListUnlink(Link* link)` (0x35b6d0): unlink `link` from its doubly linked
+/// list and clear both link words.
+pub fn rail_modifier_list_unlink(c: &mut Cpu, link: u32) {
+    let next = c.lw(link.wrapping_add(LINK_NEXT));
+    let prev;
+    if next == 0 {
+        prev = c.lw(link.wrapping_add(LINK_PREV));
+    } else {
+        let p = c.lw(link.wrapping_add(LINK_PREV));
+        c.sw((next as u32).wrapping_add(LINK_PREV), p);
+        prev = c.lw(link.wrapping_add(LINK_PREV));
+    }
+    if prev == 0 {
+        c.sw(link.wrapping_add(LINK_PREV), 0);
+    } else {
+        let next_now = c.lw(link.wrapping_add(LINK_NEXT));
+        c.sw(prev as u32, next_now);
+        c.sw(link.wrapping_add(LINK_PREV), 0);
+    }
+    c.sw(link.wrapping_add(LINK_NEXT), 0);
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_spline_modifier_ctor_2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = spline_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_spline_modifier_v22(c: &mut Cpu) {
+    spline_modifier_v22(c, arg(c, 0), arg(c, 1));
+    c.pc = c.g[RA][0] as u32;
+}
+
+fn a_multisplinemodifier_v01(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multisplinemodifier_v01(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_multi_spline_modifier_alloc_node_instances(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_spline_modifier_alloc_node_instances(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_multi_spline_modifier_set_speed(c: &mut Cpu) {
+    multi_spline_modifier_set_speed(c, arg(c, 0), farg(c, 0));
+    c.pc = c.g[RA][0] as u32;
+}
+
+fn a_multi_spline_modifier_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_spline_modifier_update(c, arg(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_multi_spline_modifier_v24(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_spline_modifier_v24(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_multi_spline_modifier_release(c: &mut Cpu) {
+    let v = multi_spline_modifier_release(c, arg(c, 0));
+    c.g[V0][0] = v;
+    c.pc = c.g[RA][0] as u32;
+}
+
+fn a_rail_modifier_list_push_front(c: &mut Cpu) {
+    rail_modifier_list_push_front(c, arg(c, 0), arg(c, 1));
+    c.pc = c.g[RA][0] as u32;
+}
+
+fn a_rail_modifier_list_push_back(c: &mut Cpu) {
+    rail_modifier_list_push_back(c, arg(c, 0), arg(c, 1));
+    c.pc = c.g[RA][0] as u32;
+}
+
+fn a_rail_modifier_list_unlink(c: &mut Cpu) {
+    rail_modifier_list_unlink(c, arg(c, 0));
+    c.pc = c.g[RA][0] as u32;
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0035_95d8,
+        a_spline_modifier_ctor_2,
+        "SplineModifier_ctor_2",
+    ),
+    (0x0035_9cf8, a_spline_modifier_v22, "SplineModifier_v22"),
+    (
+        0x0035_a250,
+        a_multisplinemodifier_v01,
+        "MultiSplineModifier_v01",
+    ),
+    (
+        0x0035_a3f0,
+        a_multi_spline_modifier_alloc_node_instances,
+        "MultiSplineModifier_AllocNodeInstances",
+    ),
+    (
+        0x0035_a550,
+        a_multi_spline_modifier_set_speed,
+        "MultiSplineModifier_SetSpeed",
+    ),
+    (
+        0x0035_a560,
+        a_multi_spline_modifier_update,
+        "MultiSplineModifier_Update",
+    ),
+    (
+        0x0035_a918,
+        a_multi_spline_modifier_v24,
+        "MultiSplineModifier_v24",
+    ),
+    (
+        0x0035_aae0,
+        a_multi_spline_modifier_release,
+        "MultiSplineModifier_Release",
+    ),
+    (
+        0x0035_b670,
+        a_rail_modifier_list_push_front,
+        "RailModifier_ListPushFront",
+    ),
+    (
+        0x0035_b690,
+        a_rail_modifier_list_push_back,
+        "RailModifier_ListPushBack",
+    ),
+    (
+        0x0035_b6d0,
+        a_rail_modifier_list_unlink,
+        "RailModifier_ListUnlink",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `splinemodifier`).
+    const GATE: u32 = DATA + 0x2e40;
+    const MAGIC: u32 = 0x5e22_0035;
+
+    const RESULT: u32 = DATA + 0x60000;
+    const CFG: u32 = DATA + 0x60100;
+    const CFG_SIZE: u32 = 0x200;
+
+    // Fake configuration words (relative to CFG).
+    const CFG_TICK_CNT: u32 = 0x00;
+    const CFG_TICK_VALS: u32 = 0x10;
+    const CFG_READ_FRAME_RET: u32 = 0x40;
+    const CFG_INSTANCE_MAN_CNT: u32 = 0x48;
+    const CFG_INSTANCE_MAN_RES: u32 = 0x50;
+    const CFG_ALLOC_CNT: u32 = 0x90;
+    const CFG_ALLOC_RES: u32 = 0x98;
+    const CFG_NASH_RET: u32 = 0xe0;
+    const CFG_J_OLD_BOX: u32 = 0x100;
+    const CFG_J_NEW_BOX: u32 = 0x120;
+
+    // Fixture objects: DATA + 0x40000 .. 0x4ffff.
+    const SELF: u32 = DATA + 0x40000;
+    const STREAM: u32 = DATA + 0x40200;
+    const VT: u32 = DATA + 0x40400;
+    const BODY: u32 = DATA + 0x41000;
+    const BOXES: u32 = DATA + 0x42000;
+    const INSTS: u32 = DATA + 0x43000;
+    const INST_A: u32 = DATA + 0x44000;
+    const INST_B: u32 = DATA + 0x44100;
+    const INST_C: u32 = DATA + 0x44200;
+    const INST_D: u32 = DATA + 0x44300;
+    const NODES: u32 = DATA + 0x45000;
+    const DATA_BLOCK: u32 = DATA + 0x45100;
+    const LINK: u32 = DATA + 0x48000;
+    const NEXT_NODE: u32 = DATA + 0x48100;
+    const PREV_NODE: u32 = DATA + 0x48200;
+    const HEAD_NODE: u32 = DATA + 0x48300;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn put64(c: &mut Cpu, a: u32, v: u64) {
+        c.bus.write64(a, v);
+    }
+
+    fn full64(r: &mut Rng) -> u64 {
+        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+    }
+
+    fn high_bits(r: &mut Rng, seed: u32) -> u64 {
+        match seed % 4 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            2 => 0xffff_ffff_0000_0000,
+            _ => full64(r) & 0xffff_ffff_0000_0000,
+        }
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        c.bus.write64(RESULT, 0);
+        for i in 0..(CFG_SIZE / 4) {
+            c.bus.write32(CFG + 4 * i, 0);
+        }
+        arm(c);
+        r
+    }
+
+    // --- Gated fake callees. -------------------------------------------------------------------
+
+    fn next_ret(c: &mut Cpu, cnt: u32, res: u32) -> u64 {
+        let n = c.bus.read32(CFG + cnt);
+        c.bus.write32(CFG + cnt, n.wrapping_add(1));
+        c.bus.read64(CFG + res + 8 * (n % 8))
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                $(
+                    hook(
+                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        $name,
+                        prev_cell($name),
+                    );
+                )*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_cspline_read_from_replay_frame s11 OVERRIDE_00345570 f_00345570__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_READ_FRAME_RET);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_remove_node_instances s11 OVERRIDE_0035A780 f_0035a780__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_instances_man_free s11 OVERRIDE_00351260 f_00351260__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_instances_man_alloc s11 OVERRIDE_00351170 f_00351170__generated |c| {
+            c.g[V0][0] = next_ret(c, CFG_ALLOC_CNT, CFG_ALLOC_RES);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_ea_mem_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_builtin_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_world_get_nash s09 OVERRIDE_002D1BE0 f_002d1be0__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_NASH_RET);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_world_get_seconds_per_tick s09 OVERRIDE_002D1C70 f_002d1c70__generated |c| {
+            let n = c.bus.read32(CFG + CFG_TICK_CNT);
+            c.bus.write32(CFG + CFG_TICK_CNT, n.wrapping_add(1));
+            c.f[0] = c.bus.read32(CFG + CFG_TICK_VALS + 4 * (n % 8));
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_get_instance_man s09 OVERRIDE_002D1CE0 f_002d1ce0__generated |c| {
+            c.g[V0][0] = next_ret(c, CFG_INSTANCE_MAN_CNT, CFG_INSTANCE_MAN_RES);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_spatial_hash_update s10 OVERRIDE_003291E0 f_003291e0__generated |c| {
+            let old = c.g[T0][0] as u32;
+            let new = c.g[A3][0] as u32;
+            for i in 0..8u32 {
+                let v = c.bus.read32(old.wrapping_add(4 * i));
+                c.bus.write32(CFG + CFG_J_OLD_BOX + 4 * i, v);
+                let v = c.bus.read32(new.wrapping_add(4 * i));
+                c.bus.write32(CFG + CFG_J_NEW_BOX + 4 * i, v);
+            }
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+    }
+
+    macro_rules! pair {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
+    macro_rules! pair_void {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+            }
+        };
+    }
+
+    // --- SplineModifier_ctor_2. ---------------------------------------------------------------
+    // Branches: virtual stream slot delta (0, +, -, 0x7ffc, -0x8000); readFromReplayFrame called
+    // with the whole 64-bit stream and `self+0xd8`; qB0/qC0 copied from guest 0x4ff120; returns
+    // the whole 64-bit self. The old stack frame is ignored.
+
+    pair!(
+        old_spline_modifier_ctor_2,
+        new_spline_modifier_ctor_2,
+        ssx3_ee::s11::f_003595d8__generated,
+        a_spline_modifier_ctor_2
+    );
+
+    #[test]
+    fn spline_modifier_ctor_2_boundary() {
+        const ENTRY: u32 = 0x0035_95d8;
+        fakes::boundary(
+            old_spline_modifier_ctor_2,
+            new_spline_modifier_ctor_2,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, SELF, 0x100 / 4);
+                fill(c, &mut r, STREAM, 0x40 / 4);
+                fill(c, &mut r, VT, 0x20 / 4);
+                let delta = match seed % 5 {
+                    0 => 0i16,
+                    1 => 4,
+                    2 => -4,
+                    3 => 0x7ffc,
+                    _ => i16::MIN,
+                };
+                c.bus.write16(VT + 0x10, delta as u16);
+                c.bus.write32(VT + 0x14, fakes::FAKE);
+                c.bus.write32(STREAM, VT);
+                for i in 0..4u32 {
+                    let w = r.next_u32();
+                    c.bus.write32(0x004f_f120 + 4 * i, w);
+                }
+                put64(c, CFG + CFG_READ_FRAME_RET, full64(&mut r));
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- SplineModifier_v22. ------------------------------------------------------------------
+    // Branches: active == 0 (early return); active != 0 and stopped != 0 (early return); both
+    // clear with small tangent (`|dir.x| <= 1e-5`, a=b=0) and with the full curvature math
+    // (`|dir.x| > 1e-5`, including negative dir.x); body vel/rot updated in both cases.
+
+    pair_void!(
+        old_spline_modifier_v22,
+        new_spline_modifier_v22,
+        ssx3_ee::s11::f_00359cf8__generated,
+        a_spline_modifier_v22
+    );
+
+    #[test]
+    fn spline_modifier_v22_boundary() {
+        const ENTRY: u32 = 0x0035_9cf8;
+        fakes::boundary_mapped(
+            old_spline_modifier_v22,
+            new_spline_modifier_v22,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, SELF, 0x100 / 4);
+                fill(c, &mut r, BODY, 0x80 / 4);
+                let eps_addr = gp_minus(c, GP_SMALL_DIR);
+                c.bus.write32(eps_addr, 0x3727_c5ac); // 1e-5f
+                let active = match seed % 5 {
+                    0 => 0u32,
+                    1 => 1,
+                    2 => 0x8000_0000,
+                    _ => r.next_u32() | 1,
+                };
+                put32(c, SELF + SM_ACTIVE, active);
+                put32(
+                    c,
+                    SELF + SM_STOPPED,
+                    if seed % 3 == 0 { r.next_u32() | 1 } else { 0 },
+                );
+                let dir_x = match seed % 8 {
+                    0 => 0.0f32.to_bits(),
+                    1 => 1.0e-6f32.to_bits(),
+                    2 => (-1.0e-6f32).to_bits(),
+                    3 => 1.0e-5f32.to_bits(),
+                    4 => (-1.0e-5f32).to_bits(),
+                    5 => (-2.5f32).to_bits(),
+                    6 => 1.75f32.to_bits(),
+                    _ => r.edge_f32(),
+                };
+                put32(c, SELF + SM_DIR, dir_x);
+                for off in [
+                    SM_DIR + 4,
+                    SM_DIR + 8,
+                    SM_DIR + 0xc,
+                    SM_C0,
+                    SM_C4,
+                    SM_C8,
+                    SM_D0,
+                    SM_D4,
+                    SM_ORIGIN,
+                    SM_ORIGIN + 4,
+                    SM_ORIGIN + 8,
+                    SM_ORIGIN + 0xc,
+                    SM_SPEED,
+                    SM_MATRIX,
+                    SM_MATRIX + 0x14,
+                    SM_MATRIX + 0x28,
+                    SM_MATRIX + 0x3c,
+                ] {
+                    put32(c, SELF + off, r.edge_f32());
+                }
+                // Keep the sum and the divisor away from exact zero on the math path often.
+                if seed % 4 != 0 {
+                    put32(c, SELF + SM_D0, 1.5f32.to_bits());
+                    put32(c, SELF + SM_D4, 2.25f32.to_bits());
+                    put32(c, SELF + SM_C0, r.edge_f32());
+                    put32(c, SELF + SM_C4, r.edge_f32());
+                }
+                put32(c, BODY + BODY_POS, r.edge_f32());
+                put32(c, BODY + BODY_POS + 4, r.edge_f32());
+                put32(c, BODY + BODY_POS + 8, r.edge_f32());
+                put32(c, BODY + BODY_POS + 0xc, r.edge_f32());
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | BODY as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- MultiSplineModifier_v01. -------------------------------------------------------------
+    // Branches: nodes null/non-null and data null/non-null (each free); element count <= 0 and
+    // 1..3 (instance-man free loop); insts null/non-null (free); delete flag bit 0 clear/set
+    // (high flags bits ignored); self whole 64 bits forwarded to RemoveNodeInstances/delete.
+
+    pair_void!(
+        old_multisplinemodifier_v01,
+        new_multisplinemodifier_v01,
+        ssx3_ee::s11::f_0035a250__generated,
+        a_multisplinemodifier_v01
+    );
+
+    #[test]
+    fn multisplinemodifier_v01_boundary() {
+        const ENTRY: u32 = 0x0035_a250;
+        fakes::boundary(
+            old_multisplinemodifier_v01,
+            new_multisplinemodifier_v01,
+            72,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, SELF, 0x80 / 4);
+                fill(c, &mut r, INSTS, 0x20 / 4);
+                for (n, a) in [INST_A, INST_B, INST_C].into_iter().enumerate() {
+                    put32(c, INSTS + 4 * n as u32, DATA + 0x46000 + 0x100 * n as u32);
+                    fill(c, &mut r, a, 0x20 / 4);
+                }
+                let count = match seed % 6 {
+                    0 => -1i32,
+                    1 => 0,
+                    2 => 1,
+                    3 => 2,
+                    4 => 3,
+                    _ => (r.next_u32() % 4) as i32,
+                };
+                put32(c, SELF + MS_COUNT, count as u32);
+                let nodes = match seed % 5 {
+                    0 => 0u32,
+                    1 => 0x8000_0000 | (NODES & 0x7fff_ffff),
+                    2 => r.next_u32() | 0x8000_0000,
+                    _ => NODES,
+                };
+                let data = match seed % 4 {
+                    0 => 0u32,
+                    1 => 0x8000_0000 | (DATA_BLOCK & 0x7fff_ffff),
+                    _ => DATA_BLOCK,
+                };
+                let insts = match seed % 5 {
+                    0 => 0u32,
+                    _ => INSTS,
+                };
+                put32(c, SELF + MS_NODES, nodes);
+                put32(c, SELF + MS_DATA, data);
+                put32(c, SELF + MS_INSTS, insts);
+                for n in 0..8u32 {
+                    let v = high_bits(&mut r, seed + n) | (DATA + 0x47000 + 8 * n) as u64;
+                    put64(c, CFG + CFG_INSTANCE_MAN_RES + 8 * n, v);
+                }
+                let flags = match seed % 6 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 0xffff_ffff_ffff_fffe,
+                    4 => 0xdead_beef_0000_0001,
+                    _ => full64(&mut r),
+                };
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = flags;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiSplineModifier_AllocNodeInstances. ----------------------------------------------
+    // Branches: count <= 0 (skip loop) and 1..3 (one getInstanceMan + InstancesMan_Alloc per
+    // element, stored into the instance array); whole 64-bit getInstanceMan result forwarded to
+    // the allocator and its low 32 bits stored.
+
+    pair_void!(
+        old_multi_spline_modifier_alloc_node_instances,
+        new_multi_spline_modifier_alloc_node_instances,
+        ssx3_ee::s11::f_0035a3f0__generated,
+        a_multi_spline_modifier_alloc_node_instances
+    );
+
+    #[test]
+    fn multi_spline_modifier_alloc_node_instances_boundary() {
+        const ENTRY: u32 = 0x0035_a3f0;
+        fakes::boundary(
+            old_multi_spline_modifier_alloc_node_instances,
+            new_multi_spline_modifier_alloc_node_instances,
+            56,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, SELF, 0x80 / 4);
+                fill(c, &mut r, INSTS, 0x20 / 4);
+                let count = match seed % 6 {
+                    0 => -1i32,
+                    1 => 0,
+                    2 => 1,
+                    3 => 2,
+                    4 => 3,
+                    _ => (r.next_u32() % 4) as i32,
+                };
+                put32(c, SELF + MS_COUNT, count as u32);
+                put32(c, SELF + MS_INSTS, INSTS);
+                for n in 0..8u32 {
+                    let man = high_bits(&mut r, seed + n) | (DATA + 0x47000 + 8 * n) as u64;
+                    let inst = high_bits(&mut r, seed / 2 + n) | (DATA + 0x48000 + 0x20 * n) as u64;
+                    put64(c, CFG + CFG_INSTANCE_MAN_RES + 8 * n, man);
+                    put64(c, CFG + CFG_ALLOC_RES + 8 * n, inst);
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiSplineModifier_SetSpeed. --------------------------------------------------------
+    // Leaf: speed * gp-relative scale into +0x14, PS2 FPU mul.
+
+    pair_void!(
+        old_multi_spline_modifier_set_speed,
+        new_multi_spline_modifier_set_speed,
+        ssx3_ee::s11::f_0035a550__generated,
+        a_multi_spline_modifier_set_speed
+    );
+
+    #[test]
+    fn multi_spline_modifier_set_speed_boundary() {
+        const ENTRY: u32 = 0x0035_a550;
+        fakes::boundary_mapped(
+            old_multi_spline_modifier_set_speed,
+            new_multi_spline_modifier_set_speed,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, SELF, 0x40 / 4);
+                let scale = match seed % 4 {
+                    0 => 0x41de_38e4u32, // 27.7777786f
+                    1 => 0,
+                    2 => 0xbf80_0000, // -1.0
+                    _ => r.edge_f32(),
+                };
+                let scale_addr = gp_minus(c, GP_SPEED_SCALE);
+                put32(c, scale_addr, scale);
+                let speed = match seed % 5 {
+                    0 => 0,
+                    1 => 1.0f32.to_bits(),
+                    2 => (-2.5f32).to_bits(),
+                    3 => 0x0000_0001,
+                    _ => r.edge_f32(),
+                };
+                c.f[12] = speed;
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- MultiSplineModifier_Update. ----------------------------------------------------------
+    // Branches: t < 0 (wrap +length); t >= length (wrap -length, including equality t ==
+    // length); 0 <= t < length (keep); zero/negative length edge. Returns v0 = 1 and sets
+    // dirty (+0x30).
+
+    pair!(
+        old_multi_spline_modifier_update,
+        new_multi_spline_modifier_update,
+        ssx3_ee::s11::f_0035a560__generated,
+        a_multi_spline_modifier_update
+    );
+
+    #[test]
+    fn multi_spline_modifier_update_boundary() {
+        const ENTRY: u32 = 0x0035_a560;
+        fakes::boundary(
+            old_multi_spline_modifier_update,
+            new_multi_spline_modifier_update,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, SELF, 0x80 / 4);
+                let (pos, rate, len, dt) = match seed % 8 {
+                    0 => (-5.0f32, 1.0f32, 10.0f32, 3.0f32),
+                    1 => (10.0f32, 1.0f32, 10.0f32, 3.0f32),
+                    2 => (2.0f32, 2.0f32, 10.0f32, 3.0f32),
+                    3 => (4.0f32, 2.0f32, 10.0f32, 3.0f32),
+                    4 => (0.0f32, 1.0f32, 10.0f32, 0.0f32),
+                    5 => (1.0f32, 1.0f32, -5.0f32, 2.0f32),
+                    6 => (
+                        f32::from_bits(r.edge_f32()),
+                        f32::from_bits(r.edge_f32()),
+                        f32::from_bits(r.edge_f32()),
+                        f32::from_bits(r.edge_f32()),
+                    ),
+                    _ => (0.0f32, 1.0f32, 10.0f32, f32::from_bits(r.edge_f32())),
+                };
+                put32(c, SELF + MS_POS, pos.to_bits());
+                put32(c, SELF + MS_RATE, rate.to_bits());
+                put32(c, SELF + MS_LENGTH, len.to_bits());
+                put32(c, SELF + MS_DIRTY, r.next_u32());
+                put32(c, CFG + CFG_TICK_VALS, dt.to_bits());
+                for n in 1..8u32 {
+                    put32(c, CFG + CFG_TICK_VALS + 4 * n, r.edge_f32());
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiSplineModifier_v24. -------------------------------------------------------------
+    // Branches: dirty callback taken/skipped; count <= 1 / count 2..4; old box saved and
+    // passed to SpatialHash_Update (T0 journal) with new box pointer; instance min/max copy;
+    // whole 64-bit World_GetNash return forwarded as a0.
+
+    pair_void!(
+        old_multi_spline_modifier_v24,
+        new_multi_spline_modifier_v24,
+        ssx3_ee::s11::f_0035a918__generated,
+        a_multi_spline_modifier_v24
+    );
+
+    #[test]
+    fn multi_spline_modifier_v24_boundary() {
+        const ENTRY: u32 = 0x0035_a918;
+        fakes::boundary(
+            old_multi_spline_modifier_v24,
+            new_multi_spline_modifier_v24,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, SELF, 0x80 / 4);
+                fill(c, &mut r, VT, 0x40 / 4);
+                fill(c, &mut r, BOXES, (4 * MS_ELEM_SIZE) / 4);
+                fill(c, &mut r, INSTS, 0x20 / 4);
+                for (n, a) in [INST_A, INST_B, INST_C, INST_D].into_iter().enumerate() {
+                    fill(c, &mut r, a, 0x80 / 4);
+                    put32(c, INSTS + 4 * n as u32, a);
+                }
+                let delta = match seed % 4 {
+                    0 => 0i16,
+                    1 => -4,
+                    2 => 0x7ffc,
+                    _ => i16::MIN,
+                };
+                c.bus.write16(VT + VTABLE_DIRTY_SLOT, delta as u16);
+                c.bus.write32(VT + VTABLE_DIRTY_SLOT + 4, fakes::FAKE);
+                let dirty = if seed % 3 == 0 {
+                    0
+                } else if seed % 7 == 0 {
+                    r.next_u32() | 1
+                } else {
+                    1
+                };
+                put32(c, SELF + MS_VTABLE, VT);
+                put32(c, SELF + MS_DIRTY, dirty);
+                let count = match (seed / 3) % 6 {
+                    0 => -1i32,
+                    1 => 0,
+                    2 => 1,
+                    3 => 2,
+                    4 => 3,
+                    _ => 4,
+                };
+                put32(c, SELF + MS_COUNT, count as u32);
+                put32(c, SELF + MS_RADIUS, r.edge_f32());
+                put32(c, SELF + MS_DATA, BOXES);
+                put32(c, SELF + MS_INSTS, INSTS);
+                put64(
+                    c,
+                    CFG + CFG_NASH_RET,
+                    high_bits(&mut r, seed) | (DATA + 0x4a000) as u64,
+                );
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiSplineModifier_Release. ---------------------------------------------------------
+    // Leaf: decrement +0x34 and return the sign-extended new value (0 -> -1, sign bit wraps).
+
+    pair!(
+        old_multi_spline_modifier_release,
+        new_multi_spline_modifier_release,
+        ssx3_ee::s11::f_0035aae0__generated,
+        a_multi_spline_modifier_release
+    );
+
+    #[test]
+    fn multi_spline_modifier_release_boundary() {
+        const ENTRY: u32 = 0x0035_aae0;
+        fakes::boundary_mapped(
+            old_multi_spline_modifier_release,
+            new_multi_spline_modifier_release,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, SELF, 0x40 / 4);
+                let v = match seed % 6 {
+                    0 => 0u32,
+                    1 => 1,
+                    2 => 0x8000_0000,
+                    3 => 0x7fff_ffff,
+                    4 => 0xffff_ffff,
+                    _ => r.next_u32(),
+                };
+                put32(c, SELF + MS_REFS, v);
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- RailModifier_ListPushFront. ----------------------------------------------------------
+    // Branches: head == 0 (skip head->prev write) and head != 0; alias cases (node == list,
+    // head == node/head == list) preserve the reload of *list before node->next.
+
+    pair_void!(
+        old_rail_modifier_list_push_front,
+        new_rail_modifier_list_push_front,
+        ssx3_ee::s11::f_0035b670__generated,
+        a_rail_modifier_list_push_front
+    );
+
+    #[test]
+    fn rail_modifier_list_push_front_boundary() {
+        const ENTRY: u32 = 0x0035_b670;
+        fakes::boundary_mapped(
+            old_rail_modifier_list_push_front,
+            new_rail_modifier_list_push_front,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, LINK, 0x20 / 4);
+                fill(c, &mut r, NEXT_NODE, 0x20 / 4);
+                fill(c, &mut r, HEAD_NODE, 0x20 / 4);
+                let node = match seed % 5 {
+                    0 => LINK,
+                    1 => HEAD_NODE,
+                    2 => NEXT_NODE,
+                    _ => HEAD_NODE,
+                };
+                let head = match seed % 4 {
+                    0 => 0u32,
+                    1 => HEAD_NODE,
+                    2 => NEXT_NODE,
+                    _ => LINK,
+                };
+                put32(c, LINK, head);
+                c.g[A0][0] = high_bits(&mut r, seed) | LINK as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | node as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- RailModifier_ListPushBack. -----------------------------------------------------------
+    // Branches: first link has next == 0 (append at head) and chains of 1..4 nodes (walk to
+    // the tail); item next cleared, item prev = tail, tail next = item.
+
+    pair_void!(
+        old_rail_modifier_list_push_back,
+        new_rail_modifier_list_push_back,
+        ssx3_ee::s11::f_0035b690__generated,
+        a_rail_modifier_list_push_back
+    );
+
+    #[test]
+    fn rail_modifier_list_push_back_boundary() {
+        const ENTRY: u32 = 0x0035_b690;
+        fakes::boundary_mapped(
+            old_rail_modifier_list_push_back,
+            new_rail_modifier_list_push_back,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                const NODE_BASE: u32 = DATA + 0x4b000;
+                fill(c, &mut r, NODE_BASE, (5 * 0x20) / 4);
+                fill(c, &mut r, HEAD_NODE, 0x20 / 4);
+                let len = (seed % 5) as u32;
+                for k in 0..=len {
+                    let at = NODE_BASE + 0x20 * k;
+                    let next = if k < len {
+                        NODE_BASE + 0x20 * (k + 1)
+                    } else {
+                        0
+                    };
+                    put32(c, at, next);
+                    put32(c, at + LINK_PREV, r.next_u32());
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | NODE_BASE as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | HEAD_NODE as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- RailModifier_ListUnlink. -------------------------------------------------------------
+    // Branches: next null/non-null and prev null/non-null (all four combinations), including
+    // next == prev and next/prev pointing at the link itself.
+
+    pair_void!(
+        old_rail_modifier_list_unlink,
+        new_rail_modifier_list_unlink,
+        ssx3_ee::s11::f_0035b6d0__generated,
+        a_rail_modifier_list_unlink
+    );
+
+    #[test]
+    fn rail_modifier_list_unlink_boundary() {
+        const ENTRY: u32 = 0x0035_b6d0;
+        fakes::boundary_mapped(
+            old_rail_modifier_list_unlink,
+            new_rail_modifier_list_unlink,
+            72,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, LINK, 0x20 / 4);
+                fill(c, &mut r, NEXT_NODE, 0x20 / 4);
+                fill(c, &mut r, PREV_NODE, 0x20 / 4);
+                let (next, prev) = match seed % 8 {
+                    0 => (0u32, 0u32),
+                    1 => (0, PREV_NODE),
+                    2 => (NEXT_NODE, 0),
+                    3 => (NEXT_NODE, PREV_NODE),
+                    4 => (NEXT_NODE, NEXT_NODE),
+                    5 => (LINK, PREV_NODE),
+                    6 => (NEXT_NODE, LINK),
+                    _ => (LINK, LINK),
+                };
+                put32(c, LINK + LINK_NEXT, next);
+                put32(c, LINK + LINK_PREV, prev);
+                c.g[A0][0] = high_bits(&mut r, seed) | LINK as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

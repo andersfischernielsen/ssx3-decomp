@@ -86,7 +86,6 @@ pub(crate) mod callee {}
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use ssx3_ee_rt::Cpu;
 
     // ------------------------------------------------ luno / movie / cards
 
@@ -105,9 +104,4 @@ pub(crate) mod tests {
     // cLunoTable_Set
 
     // ------------------------------------------------------- cLunoTable_Alloc
-
-    /// A 32-bit word of test data.
-    pub(crate) fn oc428_w(c: &mut Cpu, a: u32, v: u32) {
-        c.bus.write32(a, v);
-    }
 }

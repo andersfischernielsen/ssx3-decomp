@@ -855,31 +855,6 @@ pub(crate) mod callee {
         f: ee::s09::cCutSceneTransitionMan_SaveViewport,
     };
 
-    pub const EA_MEM_ALLOC_NAMED_2: Callee = Callee {
-        addr: 0x0031_7d70,
-        f: ee::s10::EA_MemAllocNamed,
-    };
-
-    pub const AVA_SPLINE_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_7750,
-        f: ee::s11::AvaSplineModifier_ctor,
-    };
-
-    pub const POSITION_MODIFIER_CTOR: Callee = Callee {
-        addr: 0x0035_6eb8,
-        f: ee::s11::PositionModifier_ctor,
-    };
-
-    pub const MOD_OBJ_SET_TRANSFORM_MODIFIER: Callee = Callee {
-        addr: 0x0035_54b0,
-        f: ee::s11::ModObj_SetTransformModifier,
-    };
-
-    pub const ANIM_OBJECT_BASE_DTOR: Callee = Callee {
-        addr: 0x0034_dba8,
-        f: ee::s11::AnimObject_BaseDtor,
-    };
-
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::__builtin_delete,
@@ -905,29 +880,9 @@ pub(crate) mod callee {
         f: ee::s10::cBXString_assign_cstr,
     };
 
-    pub const BXSTRING_ASSIGN_COPY: Callee = Callee {
-        addr: 0x0031_83d8,
-        f: ee::s10::cBXString_AssignCopy,
-    };
-
     pub const BXSTRING_CONCAT_IN_PLACE: Callee = Callee {
         addr: 0x0031_8830,
         f: ee::s10::cBXString_ConcatInPlace,
-    };
-
-    pub const CROWD_MAN3D_GROUP_REMOVE_SECTION: Callee = Callee {
-        addr: 0x0034_4898,
-        f: ee::s11::CrowdMan3d_GroupRemoveSection,
-    };
-
-    pub const WORLD_OBJ_SAVE: Callee = Callee {
-        addr: 0x0034_fe90,
-        f: ee::s11::WorldObj_Save,
-    };
-
-    pub const FLEX_BRIDGE_SPRINGS_SAVE: Callee = Callee {
-        addr: 0x0035_45d8,
-        f: ee::s11::FlexBridge_SpringsSave,
     };
 
     /// Library entry points reached through the function table.
@@ -948,8 +903,6 @@ pub(crate) mod callee {
     pub const SCE_MC_DELETE: u32 = 0x0040_aa68;
 
     pub const STRLEN: u32 = 0x0041_6810;
-
-    pub const WORLD_CREATE_DEAD_NODE: u32 = 0x002d_1cc0;
 
     pub(crate) use crate::game::main::gamemode::callee::OPERATOR_NEW_NAMED;
     pub(crate) use crate::game::worldpainter::quadtree::callee::EA_MEM_SET;

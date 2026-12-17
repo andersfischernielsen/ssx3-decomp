@@ -4307,13 +4307,6 @@ pub(crate) fn gp_lit(c: &Cpu, off: u32) -> u32 {
 // ---------------------------------------------------------------------------
 // __ieee754_logf (0x40e550, newlib e_logf.c).
 
-/// `at = bits; mtc1 at, f` (a float literal through `at`).
-#[inline(always)]
-pub(crate) fn lit(c: &mut Cpu, f: usize, bits: u32) {
-    c.g[AT][0] = sx(bits);
-    c.mtc1(AT, f);
-}
-
 // ---------------------------------------------------------------------------
 // ComputerActorRider_ThinkPrewind (0x10aa70, src/seg/seg_1218.cpp).
 

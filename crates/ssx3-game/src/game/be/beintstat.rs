@@ -1,8 +1,6 @@
 //! `src/be/beintstat.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-use crate::abi::ret;
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
@@ -10,10 +8,7 @@ use crate::call::Flow;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::festaterewards::r;
-pub(crate) use crate::game::sound::soundsys::gp_4 as gp;
-pub(crate) use crate::game::sound::soundsys::p;
-use crate::guest::Addr;
+
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -21,376 +16,22 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0014_9778,
-        bechar_int_is_trick_score_above_rating,
-        "BECharInt_IsTrickScoreAboveRating",
-    ),
-    (0x0014_99a8, belibrary_dtor, "BELibrary_dtor"),
-    (0x0014_a078, be_empty_stub_a078, "BE_EmptyStub_a078"),
-    (
-        0x0014_9a88,
-        be_library_reset_player_profile,
-        "BELibrary_ResetPlayerProfile",
-    ),
-    (0x0014_9860, be_library_ctor, "BELibrary_ctor"),
-    (0x0014_9bb8, belibrary_load_char_db, "BELibrary_LoadCharDB"),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
+    0x0014_9a88,
+    be_library_reset_player_profile,
+    "BELibrary_ResetPlayerProfile",
+)];
 
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
 
-pub(crate) mod callee {
-
-    pub(crate) use crate::game::fe::festaterewards::callee::BECHAR_GET_OVERALL_RATING;
-
-    pub(crate) use crate::game::fe::festaterewards::callee::BENEWPLAYER_IS_SHARING_CHAR_RECORD;
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // BE library.
 
-/// `BELibrary::~BELibrary(this, int flags)` (0x1499a8): free every singleton
-/// the library owns and optionally the library itself.
-pub fn belibrary_dtor(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 48;
-        let frame = Frame::open(c, 0x30);
-        frame.save(c, S1, 0x10);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, S0, 0x20);
-        c.g[A0][0] = Addr(gp(c, -0x1f3c)).lw(c);
-        c.sd(r32(c, SP), c.g[RA][0]);
-        c.g[S0][0] = c.g[A1][0];
-        call_ptr(c, 0x0031_7e50, 0x0014_99c8)?;
-        c.g[A0][0] = Addr(gp(c, -0x1f30)).lw(c);
-        Addr(gp(c, -0x1f3c)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_99d4)?;
-        c.g[A0][0] = Addr(gp(c, -0x1ee8)).lw(c);
-        Addr(gp(c, -0x1f30)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_99e0)?;
-        c.g[A0][0] = Addr(gp(c, -0x1f2c)).lw(c);
-        Addr(gp(c, -0x1ee8)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_99ec)?;
-        c.g[A0][0] = Addr(gp(c, -0x1ee4)).lw(c);
-        Addr(gp(c, -0x1f2c)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_99f8)?;
-        Addr(gp(c, -0x1ee4)).sw(c, 0);
-        call_ptr(c, 0x0015_3050, 0x0014_9a00)?;
-        c.g[A0][0] = Addr(gp(c, -0x1ee0)).lw(c);
-        call_ptr(c, 0x0031_7e50, 0x0014_9a08)?;
-        c.g[A0][0] = Addr(gp(c, -0x1eec)).lw(c);
-        Addr(gp(c, -0x1ee0)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_9a14)?;
-        c.g[A0][0] = Addr(gp(c, -0x1ea8)).lw(c);
-        Addr(gp(c, -0x1eec)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_9a20)?;
-        c.g[A0][0] = Addr(gp(c, -0x1f28)).lw(c);
-        Addr(gp(c, -0x1ea8)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_9a2c)?;
-        c.g[A0][0] = Addr(gp(c, -0x1eb8)).lw(c);
-        Addr(gp(c, -0x1f28)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_9a38)?;
-        c.g[A0][0] = Addr(gp(c, -0x1edc)).lw(c);
-        Addr(gp(c, -0x1eb8)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_9a44)?;
-        c.g[A0][0] = Addr(gp(c, -0x1ea4)).lw(c);
-        Addr(gp(c, -0x1edc)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_9a50)?;
-        c.g[A0][0] = Addr(gp(c, -0x1e8c)).lw(c);
-        Addr(gp(c, -0x1ea4)).sw(c, 0);
-        call_ptr(c, 0x0031_7e50, 0x0014_9a5c)?;
-        c.g[S0][0] = c.g[S0][0] & 1;
-        let keep = c.g[S0][0] == 0;
-        Addr(gp(c, -0x1e8c)).sw(c, 0);
-        if !keep {
-            c.cycles += 2;
-            c.g[A0][0] = c.g[S1][0];
-            call_ptr(c, 0x0031_7e50, 0x0014_9a70)?;
-        }
-        c.cycles += 5;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // BE character queries.
-
-/// `int BECharInt_IsTrickScoreAboveRating(char* self, void* rider, int value)`
-/// (0x149778): true when `value` is at least the rating threshold of the
-/// rider's overall rating level (clamped to the level table).
-pub fn bechar_int_is_trick_score_above_rating(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 12;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x60);
-        frame.save(c, S1, 0x50);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save(c, S2, 0x40);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0x30);
-        c.g[S2][0] = c.g[A2][0];
-        c.g[A0][0] = c.g[S0][0];
-        callee::BENEWPLAYER_IS_SHARING_CHAR_RECORD.call(c, 0x0014_97a0)?;
-
-        let shared = r(c, V0) != 0;
-        c.g[V0][0] = 0;
-        if shared {
-            return bechar_rating_tail(c, frame);
-        }
-
-        c.cycles += 30;
-        c.g[V0][0] = 0x460000;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[T0][0] = sx(r(c, V0).wrapping_sub(0x5d50));
-        // Copy the 0x2c-byte rating table to the stack.
-        c.ldl(3, p(r(c, T0), 0x7));
-        c.ldr(3, r(c, T0));
-        c.ldl(6, p(r(c, T0), 0xf));
-        c.ldr(6, p(r(c, T0), 0x8));
-        c.ldl(7, p(r(c, T0), 0x17));
-        c.ldr(7, p(r(c, T0), 0x10));
-        c.sdl(3, p(r(c, SP), 0x7));
-        c.sdr(3, r(c, SP));
-        c.sdl(6, p(r(c, SP), 0xf));
-        c.sdr(6, p(r(c, SP), 0x8));
-        c.sdl(7, p(r(c, SP), 0x17));
-        c.sdr(7, p(r(c, SP), 0x10));
-        c.ldl(3, p(r(c, T0), 0x1f));
-        c.ldr(3, p(r(c, T0), 0x18));
-        c.ldl(6, p(r(c, T0), 0x27));
-        c.ldr(6, p(r(c, T0), 0x20));
-        c.g[A3][0] = Addr(p(r(c, T0), 0x28)).lw(c);
-        c.sdl(3, p(r(c, SP), 0x1f));
-        c.sdr(3, p(r(c, SP), 0x18));
-        c.sdl(6, p(r(c, SP), 0x27));
-        c.sdr(6, p(r(c, SP), 0x20));
-        c.sw(p(r(c, SP), 0x28), c.g[A3][0]);
-        c.g[A1][0] = c.g[S0][0];
-        callee::BECHAR_GET_OVERALL_RATING.call(c, 0x0014_9814)?;
-
-        c.g[V0][0] = sx(r(c, V0).wrapping_sub(0x1));
-        let negative = (c.g[V0][0] as i64) < 0;
-        c.g[A0][0] = 0xa;
-        let level;
-        if negative {
-            level = 0;
-        } else {
-            c.cycles += 4;
-            c.g[V1][0] = c.g[V0][0];
-            c.g[V0][0] = ((c.g[A0][0] as i64) < (c.g[V1][0] as i64)) as u64;
-            if c.g[V0][0] != 0 {
-                c.g[V1][0] = c.g[A0][0];
-            }
-            level = 1;
-        }
-        if level == 0 {
-            c.cycles += 1;
-            c.g[V1][0] = 0;
-        }
-
-        c.cycles += 5;
-        c.g[V0][0] = sx(r(c, V1) << 2);
-        c.g[V1][0] = sx(p(r(c, SP), r(c, V0)));
-        c.g[V0][0] = Addr(r(c, V1)).lw(c);
-        c.g[V0][0] = ((c.g[S2][0] as i64) < (c.g[V0][0] as i64)) as u64;
-        c.g[V0][0] = c.g[V0][0] ^ 1;
-        bechar_rating_tail(c, frame)
-    })
-}
-
-/// The `lq s0-s2; ld ra; addiu sp; jr ra` tail.
-pub(crate) fn bechar_rating_tail(c: &mut Cpu, frame: Frame) -> Flow {
-    c.cycles += 6;
-    frame.restore(c, S0, 0x60);
-    frame.restore(c, S1, 0x50);
-    frame.restore(c, S2, 0x40);
-    frame.restore_ra(c, 0x30);
-    frame.close(c);
-    Ok(())
-}
-
-/// `BELibrary* BELibrary_ctor(self)` (0x149860): loads the character DB
-/// (`BELibrary_LoadCharDB`), copies the 0xa28-byte default block at 0x43fb28
-/// to 0x535c18 (8-byte aligned: the aligned 32-byte copy loop always runs; 81
-/// iterations plus 8 bytes) and creates every interface singleton, in order
-/// (race, player, char DB, char, option, save, BAGT, network, score, bolt,
-/// mission, econ, aggression, reward). Returns `self`. Frame 0x20 (s0).
-///
-/// NOT installed: no test. `BELibrary_LoadCharDB` is a direct callee with no
-/// override slot, and its own callees (`RewardsFile_Load`, the async file
-/// open) cannot be bounded on test data.
-pub fn be_library_ctor(c: &mut Cpu) {
-    const LOAD_CHAR_DB: Callee = Callee {
-        addr: 0x0014_9bb8,
-        f: ee::s01::f_00149bb8,
-    };
-    const INSTANCES: [(Callee, u32); 14] = [
-        (
-            Callee {
-                addr: 0x0014_48d8,
-                f: ee::s01::f_001448d8,
-            },
-            0x0014_9928,
-        ),
-        (
-            Callee {
-                addr: 0x0014_5970,
-                f: ee::s01::f_00145970,
-            },
-            0x0014_9930,
-        ),
-        (
-            Callee {
-                addr: 0x0014_edd8,
-                f: ee::s01::f_0014edd8,
-            },
-            0x0014_9938,
-        ),
-        (
-            Callee {
-                addr: 0x0014_7f78,
-                f: ee::s01::f_00147f78,
-            },
-            0x0014_9940,
-        ),
-        (
-            Callee {
-                addr: 0x0014_f250,
-                f: ee::s01::f_0014f250,
-            },
-            0x0014_9948,
-        ),
-        (
-            Callee {
-                addr: 0x0015_2638,
-                f: ee::s01::f_00152638,
-            },
-            0x0014_9950,
-        ),
-        (
-            Callee {
-                addr: 0x0014_f900,
-                f: ee::s01::f_0014f900,
-            },
-            0x0014_9958,
-        ),
-        (
-            Callee {
-                addr: 0x0014_e0e0,
-                f: ee::s01::f_0014e0e0,
-            },
-            0x0014_9960,
-        ),
-        (
-            Callee {
-                addr: 0x0015_4948,
-                f: ee::s01::f_00154948,
-            },
-            0x0014_9968,
-        ),
-        (
-            Callee {
-                addr: 0x0014_abe0,
-                f: ee::s01::f_0014abe0,
-            },
-            0x0014_9970,
-        ),
-        (
-            Callee {
-                addr: 0x0015_32a0,
-                f: ee::s01::f_001532a0,
-            },
-            0x0014_9978,
-        ),
-        (
-            Callee {
-                addr: 0x0015_08d8,
-                f: ee::s01::f_001508d8,
-            },
-            0x0014_9980,
-        ),
-        (
-            Callee {
-                addr: 0x0015_5a50,
-                f: ee::s01::f_00155a50,
-            },
-            0x0014_9988,
-        ),
-        (
-            Callee {
-                addr: 0x0015_69c0,
-                f: ee::s01::f_001569c0,
-            },
-            0x0014_9990,
-        ),
-    ];
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        LOAD_CHAR_DB.call(c, 0x0014_9874)?;
-        c.g[V0][0] = 0x53_0000;
-        c.g[V1][0] = 0x44_0000;
-        c.g[A0][0] = sx(r32(c, V0).wrapping_add(0x5c18));
-        c.g[V1][0] = sx(r32(c, V1).wrapping_sub(0x4d8));
-        c.g[V0][0] = c.g[V1][0] | c.g[A0][0];
-        c.g[V0][0] &= 7;
-        let unaligned = c.g[V0][0] != 0;
-        c.g[V0][0] = sx(r32(c, V1).wrapping_add(0xa20));
-        debug_assert!(!unaligned, "0x43fb28 and 0x535c18 are 8-byte aligned");
-        loop {
-            c.cycles += 11;
-            let src = r32(c, V1);
-            let dst = r32(c, A0);
-            c.g[A1][0] = c.ld(src);
-            c.g[A2][0] = c.ld(src.wrapping_add(8));
-            c.g[A3][0] = c.ld(src.wrapping_add(0x10));
-            c.g[T0][0] = c.ld(src.wrapping_add(0x18));
-            c.sd(dst, c.g[A1][0]);
-            c.sd(dst.wrapping_add(8), c.g[A2][0]);
-            c.sd(dst.wrapping_add(0x10), c.g[A3][0]);
-            c.sd(dst.wrapping_add(0x18), c.g[T0][0]);
-            c.g[V1][0] = sx(src.wrapping_add(0x20));
-            let more = c.g[V1][0] != c.g[V0][0];
-            c.g[A0][0] = sx(dst.wrapping_add(0x20));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0014_98e8);
-            }
-        }
-        c.cycles += 36;
-        let src = r32(c, V1);
-        let dst = r32(c, A0);
-        c.ldl(V0, src.wrapping_add(7));
-        c.ldr(V0, src);
-        c.sdl(V0, dst.wrapping_add(7));
-        c.sdr(V0, dst);
-        for (callee, ret) in INSTANCES {
-            callee.call(c, ret)?;
-        }
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore_ra(c, 0);
-        frame.restore(c, S0, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `BE_EmptyStub_a078` (0x14a078): does nothing, returns.
-pub fn be_empty_stub_a078(c: &mut Cpu) {
-    c.cycles += 2;
-    ret(c);
-}
 
 /// `cBEProfileLib_init` (0x1567b8): resets one rider's profile characters.
 pub(crate) const PROFILE_LIB_INIT: Callee = Callee {
@@ -912,47 +553,13 @@ pub fn belibrary_load_char_db(c: &mut Cpu) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::check;
 
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::ai::rider::tests::clear_2 as clear;
-    pub(crate) use crate::game::fe::festaterewards::tests::base_9 as base_2;
-
-    pub(crate) use crate::game::fe::festaterewards::tests::strict;
-
-    pub(crate) use crate::game::sound::soundsys::tests::base_9 as base;
-
     pub(crate) use crate::game::sound::soundsys::tests::w;
 
     use ssx3_ee as ee;
-
-    #[test]
-    fn belibrary_dtor_matches() {
-        check(
-            ee::s01::f_001499a8__generated,
-            belibrary_dtor,
-            8,
-            &|c, seed| {
-                let _ = base(c, seed, 0x1499a8, 2);
-                let this = DATA;
-                clear(c, this, 0x100);
-                c.g[A0][0] = this as u64;
-                c.g[A1][0] = 0;
-                for off in [
-                    -0x1f3ci32, -0x1f30, -0x1ee8, -0x1f2c, -0x1ee4, -0x1ee0, -0x1eec, -0x1ea8,
-                    -0x1f28, -0x1eb8, -0x1edc, -0x1ea4, -0x1e8c,
-                ] {
-                    w(
-                        c,
-                        GAME_GP.wrapping_sub(off as u32),
-                        if seed % 2 == 0 { 0 } else { 0 },
-                    );
-                }
-            },
-        );
-    }
 
     /// Call a setup helper (a generated function) with up to six arguments.
     pub(crate) fn call(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
@@ -1006,43 +613,7 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------ BE_2 char
 
-    #[test]
-    fn bechar_int_is_trick_score_above_rating_matches() {
-        strict(
-            ee::s01::f_00149778__generated,
-            bechar_int_is_trick_score_above_rating,
-            60,
-            &|c, seed| {
-                let _ = base_2(c, seed, 0x1497, 6);
-                allocator(c);
-                c.g[A0][0] = DATA as u64;
-                c.g[A1][0] = (DATA + 0x800) as u64;
-                c.g[A2][0] = ((seed * 37) % 2000) as u64;
-                // rider object for the BE_2 queries
-                w(c, DATA + 0x800, (seed % 4) as u32);
-                w(c, DATA + 0x804, ((seed / 4) % 5) as u32);
-                w(c, DATA + 0x808, 1);
-                w(c, DATA + 0x80c, 0);
-                w(c, DATA + 0x810, (seed % 7) as u32);
-            },
-        );
-    }
-
-    use crate::difftest::scramble;
     use crate::difftest::Rng;
-
-    #[test]
-    fn be_empty_stub_a078_matches() {
-        check(
-            ssx3_ee::s01::f_0014a078__generated,
-            be_empty_stub_a078,
-            10,
-            &|c, seed| {
-                let mut r = Rng(0x14a0_7800 ^ seed as u64);
-                scramble(c, &mut r);
-            },
-        );
-    }
 
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::fall_back;
@@ -1362,33 +933,6 @@ pub(crate) mod tests {
                 // Call 4 is the character DB load (0: nothing loaded).
                 if seed % 3 == 0 {
                     oc673_result(c, 4, 0);
-                }
-            },
-        );
-    }
-
-    /// `SectionMan_OnEventTrigger` against the generated body: skipped (game
-    /// path, wrong mode, finale section, event 1) and taken; the AI state 4
-    /// check; finale and the five table events and events outside the table;
-    /// unwinds in each call. The race object's slot is a fake method.
-
-    /// `BELibrary_ctor` against the generated body: the character DB load
-    /// (its callees are fakes), the 0xa28-byte default block copy and the
-    /// fourteen interface singleton creations, unwinds in each call.
-    #[test]
-    fn be_library_ctor_matches() {
-        fakes::covered(
-            ee::s01::f_00149860__generated,
-            be_library_ctor,
-            60,
-            &|c, seed| {
-                let mut r = oc673_machine(c, seed, 0x149860, 28, 0x0014_9860);
-                c.g[A0][0] = sx(DATA + 0xc_0000);
-                for i in 0..0x28a {
-                    c.bus.write32(0x0043_fb28 + 4 * i, r.next_u32());
-                }
-                if seed % 3 == 0 {
-                    oc673_result_at(c, 0x003e_18c8, 0);
                 }
             },
         );
