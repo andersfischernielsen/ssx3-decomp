@@ -518,34 +518,6 @@ pub(crate) mod tests {
             const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     }
 
-    pub(crate) fn ea_note_entry(c: &Cpu) {
-        EAF_ENTRIES.with(|e| *e.borrow_mut().entry(c.pc).or_default() += 1);
-    }
-
-    /// Assert the hand side was entered at every head in `heads` since the
-    /// last call, and clear the counts.
-    pub(crate) fn ea_assert_entered(heads: &[u32]) {
-        let seen = EAF_ENTRIES.with(|e| std::mem::take(&mut *e.borrow_mut()));
-        for h in heads {
-            assert!(
-                seen.get(h).copied().unwrap_or(0) > 0,
-                "hand side never resumed at {h:#x} (entries {seen:x?})"
-            );
-        }
-    }
-
-    /// `fn $name(c)`: note the entry `pc`, then run `$f` (wrap it in
-    /// `driven!` for `check_events`).
-    macro_rules! ea_counted {
-        ($name:ident, $f:path) => {
-            fn $name(c: &mut Cpu) {
-                $crate::game::lib::eafile::tests::ea_note_entry(c);
-                $f(c)
-            }
-        };
-    }
-    pub(crate) use ea_counted;
-
     /// Hook every EA file test fake (once per process; one fake per slot,
     /// so the order tests run in does not matter).
     pub(crate) fn ea_install_fakes() {

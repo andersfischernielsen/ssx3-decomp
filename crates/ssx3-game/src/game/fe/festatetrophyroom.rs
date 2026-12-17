@@ -167,10 +167,6 @@ pub(crate) trait Ops {
     fn lw_r_2(&mut self, reg: usize, a: u32) -> u64;
     /// `lh reg, [a]`.
     fn lh_r(&mut self, reg: usize, a: u32) -> u64;
-    /// `lwc1 f{n}, [a]`.
-    fn ld_f(&mut self, n: usize, a: u32);
-    /// `swc1 f{n}, [a]`.
-    fn st_f(&mut self, n: usize, a: u32);
 }
 
 impl Ops for Cpu {
@@ -185,14 +181,6 @@ impl Ops for Cpu {
         let v = self.lh(a);
         self.g[reg][0] = v;
         v
-    }
-    #[inline(always)]
-    fn ld_f(&mut self, n: usize, a: u32) {
-        self.lwc1(n, a);
-    }
-    #[inline(always)]
-    fn st_f(&mut self, n: usize, a: u32) {
-        self.swc1(n, a);
     }
 }
 

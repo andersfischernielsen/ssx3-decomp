@@ -1,0 +1,13 @@
+entry	name	unit	blocker
+002bb3f0	WPFile_PollLoad	wpfile	Rule 4: AsyncFile_GetResult writes out-pair frame+0..frame+7 that the body reads back and passes to WPData_GetUnpackedSize/WPData_Unpack/EA_MemCopy/MEM_free. Frontier: frame+0..frame+7.
+002bb4d8	WPFile_BeginLoad	wpfile	Rule 4: cBXString_OpPlusCStrStr/OpPlusStrCStr write 0x10-byte temporaries frame+0..frame+0x1f read back and destroyed by cBXString_dtor. Frontier: frame+0..frame+0x1f.
+002c4198	cPS2MemCard_RequestListDirW	quadtree	Rule 4: UStr_ToAscii writes 1000-byte ASCII buffer frame+0..frame+0x3e7, passed as a1 to virtual slot 6. Frontier: frame+0..frame+0x3e7.
+002c46c0	cPS2MemCard_v38	quadtree	Rule 4: cPS2MemCard_GetSaveName writes 64-byte name buffer frame+0..frame+0x3f, passed as a1 to virtual slot 36. Frontier: frame+0..frame+0x3f.
+002c4800	cPS2MemCard_v29	quadtree	Rule 4: cPS2MemCard_GetSaveName writes 64-byte name buffer frame+0..frame+0x3f, passed as a1 to cPS2MemCard_RequestReadSave. Frontier: frame+0..frame+0x3f.
+003dc450	UStr_vsprintf	quadtree_4	Rule 4: UStr_FromAscii writes digit strings frame+0..frame+0x5f passed to UStr_FormatNumberField; cursor slot frame+0x60..frame+0x63 read back. Frontier: frame+0..frame+0x63.
+002c63f8	cPS2MemCard_GetSlotName	quadtree_2	Rule 4: legacy UStr_FromAscii_2/UStr_Sprintf write two 16-byte wide buffers at frame+0..frame+0xf and frame+0x10..frame+0x1f, passed through multiple calls. Frontier: frame+0..frame+0x1f.
+002c48c0	cPS2MemCard_SetState	quadtree_8	Rule 4: legacy sprintf writes 64-byte path buffer frame+0x00..frame+0x3f passed as a0 to AsyncFile_Load. Frontier: frame+0x00..frame+0x3f.
+002c6128	cPS2MemCard_GetStatusString	quadtree_8	Rule 4: legacy UStr_Copy/UStr_FromAscii_2 write 0x80-byte UTF-16 buffer frame+0x00..frame+0x7f, passed as a1 to UStr_Copy. Frontier: frame+0x00..frame+0x7f.
+003dc068	UStr_FormatFloat	quadtree_6	Rule 4: legacy fcvt writes out-pair exp/sign at frame+0..frame+7; body reads exp back after strlen. Frontier: frame+0..frame+7.
+003dc148	UStr_FormatNumberField	quadtree_6	Rule 4: legacy UStr_FormatUInt/FormatInt/FormatFloat write 0x100-byte backward UTF-16 digit buffer frame+0..frame+0xff, read back by UStr_Len/UStr_Cpy. Frontier: frame+0..frame+0xff.
+002c1da8	QuadTree_Compact	quadtree_9	Rule 4: legacy QuadTree_FlattenNode writes node-count word frame+0..frame+3, read back by node-renumber loop and exit stores. Frontier: frame+0..frame+3.

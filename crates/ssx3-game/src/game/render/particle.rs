@@ -167,11 +167,6 @@ pub(crate) mod callee {
 
     // Graphics (shard 12).
 
-    pub const CPS2_MEM_CARD_SET_STATE: Callee = Callee {
-        addr: 0x002c_48c0,
-        f: ee::s08::cPS2MemCard_SetState,
-    };
-
     pub const CUT_SCENE_TRANSITION_SAVE_VIEWPORT: Callee = Callee {
         addr: 0x002e_aa28,
         f: ee::s09::cCutSceneTransitionMan_SaveViewport,
@@ -208,8 +203,6 @@ pub(crate) mod callee {
     pub const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 
     pub const BENEW_RACE_INT_IS_STATION_TRACK_BY_INDEX: u32 = 0x0014_4cc0;
-
-    pub const SCE_MC_SEEK: u32 = 0x0040_9f28;
 
     pub const SCE_MC_READ: u32 = 0x0040_a090;
 

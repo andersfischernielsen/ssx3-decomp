@@ -40,12 +40,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    /// `cPS2MemCard_SetState` (0x2c48c0): the card state machine.
-    pub const MEMCARD_SET_STATE: Callee = Callee {
-        addr: 0x002c_48c0,
-        f: ee::s08::f_002c48c0,
-    };
-
     /// `cTransitionMan_Start` (0x2e4370).
     pub const TRANSITION_MAN_START: Callee = Callee {
         addr: 0x002e_4370,

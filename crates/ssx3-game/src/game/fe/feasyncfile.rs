@@ -557,11 +557,6 @@ pub(crate) mod callee {
         f: ee::s06::f_0025b608,
     };
 
-    pub const PS2_MEM_CARD_CLEAR_DIR_CACHE: Callee = Callee {
-        addr: 0x002c_5278,
-        f: ee::s08::f_002c5278,
-    };
-
     pub const MESSAGE_CENTER_SET_FLAG: u32 = 0x001e_3a78;
 
     pub const OVSCREEN_PDA_TEMPLATE_CLOSE: u32 = 0x0020_d190;
@@ -1217,12 +1212,6 @@ pub(crate) fn sb_r(c: &mut Cpu, reg: usize, off: u32, v: u64) {
 #[inline(always)]
 pub(crate) fn gpa(c: &Cpu, off: u32) -> u32 {
     abi::r32(c, GP).wrapping_add(off)
-}
-
-/// A `gp_11`-relative global.
-#[inline(always)]
-pub(crate) fn gp_11(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
 }
 
 // ---------------------------------------------------------------------------

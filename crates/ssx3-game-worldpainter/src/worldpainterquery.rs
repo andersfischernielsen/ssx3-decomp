@@ -1,0 +1,188 @@
+//! `worldpainterquery` (world painter), native (`docs/plans/single-loop.md`, cluster n26,
+//! list `list-n26-worldpainter-worldpainterquery-1`): the queued-query travel-distance reset.
+//!
+//! The query list head (`gp + 0x790`), each query's data pointer (`+0`) and next link (`+0x14`),
+//! the data's travel-distance word (`+0`) and the gp-relative `-99999.0f` reset literal
+//! (`gp - 0x428c`) stay in guest RAM at their real addresses and layouts, read and written
+//! through the named offsets below. The loop reads the literal once before walking the list and
+//! writes each destination word in place before loading the next link (alias order preserved).
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers, and the old cycle-driven event-delivery check at the loop back edge
+//! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
+//! Kernel services: none. No function is held out of `TYPED`.
+
+use crate::abi::ret;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+// --- Guest globals and field offsets. ----------------------------------------------------------
+
+/// `gp + 0x790`: `cWorldPainterQuery_m_queryListStart`, the head of the queued query list.
+const GP_QUERY_LIST_HEAD: u32 = 0x790;
+/// `gp - 0x428c`: the `-99999.0f` travel-distance reset literal.
+const GP_TRAVEL_RESET: u32 = 0x428c;
+
+/// `cWorldPainterQuery` fields: the in-game data pointer and the next-query link.
+const QUERY_DATA: u32 = 0x00;
+const QUERY_NEXT: u32 = 0x14;
+
+/// `tWPInGameData::m_wpTravelDistance` (the first word of the query's data).
+const DATA_TRAVEL_DISTANCE: u32 = 0x00;
+
+// --- WorldPainterQuery_ResetList (0x2c03a8). ---------------------------------------------------
+
+/// `void WorldPainterQuery_ResetList(void)` (0x2c03a8, `cWorldPainterQuery_reset`): walk the
+/// queued query list from `gp + 0x790` and store the gp-relative `-99999.0f` reset literal into
+/// each query's `m_data->m_wpTravelDistance`. Returns the old body's leftover `v0`: the last
+/// loaded data pointer sign-extended to 64 bits, or `None` when the list is empty and the
+/// generated body leaves `v0` untouched.
+pub fn world_painter_query_reset_list(c: &mut Cpu) -> Option<u64> {
+    let gp = c.g[GP][0] as u32;
+    let mut node = c.bus.read32(gp.wrapping_add(GP_QUERY_LIST_HEAD));
+    if node == 0 {
+        return None;
+    }
+    let reset = c.bus.read32(gp.wrapping_sub(GP_TRAVEL_RESET));
+    let mut last: u64;
+    loop {
+        let data = c.bus.read32(node.wrapping_add(QUERY_DATA));
+        c.bus
+            .write32(data.wrapping_add(DATA_TRAVEL_DISTANCE), reset);
+        last = sx(data);
+        node = c.bus.read32(node.wrapping_add(QUERY_NEXT));
+        if node == 0 {
+            break;
+        }
+    }
+    Some(last)
+}
+
+// --- Adapter. ----------------------------------------------------------------------------------
+
+fn a_world_painter_query_reset_list(c: &mut Cpu) {
+    if let Some(v) = world_painter_query_reset_list(c) {
+        c.g[V0][0] = v;
+    }
+    ret(c);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[(
+    0x002c_03a8,
+    a_world_painter_query_reset_list,
+    "WorldPainterQuery_ResetList",
+)];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes;
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
+    /// `worldpainterquery`).
+    const GATE: u32 = DATA + 0x3c30;
+    const MAGIC: u32 = 0x5e26_0011;
+
+    /// Private fixture range: `0x1d4_0000 .. 0x1d8_0000` (within RAM, below the stack).
+    const FIX: u32 = 0x1d4_0000;
+    const RESULT: u32 = FIX;
+    const NODES: u32 = FIX + 0x1000;
+    const DATA_OBJS: u32 = FIX + 0x5000;
+    const NODE_STRIDE: u32 = 0x100;
+    const DATA_STRIDE: u32 = 0x100;
+
+    /// `-99999.0f`, the value seeded at the gp-relative reset literal.
+    const NEG_99999_BITS: u32 = 0xc7c3_4f80;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32) -> Rng {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002c_03a8, 0);
+        c.pc = 0x002c_03a8;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        put32(c, GATE, MAGIC);
+        c.bus.write64(RESULT, 0);
+        let hi = match seed % 4 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            2 => 0xffff_ffff_0000_0000,
+            _ => (r.next_u32() as u64) << 32,
+        };
+        c.g[GP][0] = hi | GAME_GP as u64;
+        r
+    }
+
+    fn old_world_painter_query_reset_list(c: &mut Cpu) {
+        ssx3_ee::s08::f_002c03a8__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn new_world_painter_query_reset_list(c: &mut Cpu) {
+        a_world_painter_query_reset_list(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    // Branches: empty list (head word zero: no literal load, no store, v0 left untouched),
+    // one node (single store, next zero), two to five nodes (loop back edges, last link zero),
+    // reordered destination objects, and a final data pointer with the KSEG0 high bit set
+    // (sign-extended v0 leftover, address low word used for the store). Not reached: the old
+    // cycle-driven event check at the loop back edge (the fixture never makes an event due).
+
+    #[test]
+    fn world_painter_query_reset_list_boundary() {
+        fakes::boundary_mapped(
+            old_world_painter_query_reset_list,
+            new_world_painter_query_reset_list,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed);
+                put32(c, GAME_GP.wrapping_sub(GP_TRAVEL_RESET), NEG_99999_BITS);
+                fill(c, &mut r, NODES, 0x4800 / 4);
+                let count: u32 = match seed % 8 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 4,
+                    5 => 5,
+                    6 => 3,
+                    _ => 2,
+                };
+                for i in 0..count {
+                    let node = NODES + i * NODE_STRIDE;
+                    let data_idx = (i + (seed / 8)) % 8;
+                    let mut data = DATA_OBJS + data_idx * DATA_STRIDE;
+                    if seed % 8 == 7 && i + 1 == count {
+                        data |= 0x8000_0000;
+                    }
+                    put32(c, node + QUERY_DATA, data);
+                    let next = if i + 1 == count {
+                        0
+                    } else {
+                        node + NODE_STRIDE
+                    };
+                    put32(c, node + QUERY_NEXT, next);
+                }
+                put32(
+                    c,
+                    GAME_GP.wrapping_add(GP_QUERY_LIST_HEAD),
+                    if count == 0 { 0 } else { NODES },
+                );
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

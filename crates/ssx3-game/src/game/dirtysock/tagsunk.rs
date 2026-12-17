@@ -492,16 +492,6 @@ pub(crate) mod callee {
 
     // s08
 
-    pub const MEM_CARD_ASCII_CHAR_TO_SJIS: Callee = Callee {
-        addr: 0x002c_2338,
-        f: ee::s08::f_002c2338,
-    };
-
-    pub const C_PS2_MEM_CARD_SET_STATE: Callee = Callee {
-        addr: 0x002c_48c0,
-        f: ee::s08::f_002c48c0,
-    };
-
     pub const C_PS2_MEM_CARD_GET_SAVE_NAME: Callee = Callee {
         addr: 0x002c_54d0,
         f: ee::s08::f_002c54d0,
@@ -562,8 +552,6 @@ pub(crate) mod callee {
     pub const C_BX_STRING_DTOR: u32 = 0x0031_8260;
 
     pub const LOBBY_LIST_GET_AT_3: u32 = 0x003e_e560;
-
-    pub const SCE_MC_FORMAT: u32 = 0x0040_a998;
 
     pub const SPRINTF_2: u32 = 0x0041_7828;
 
@@ -11274,18 +11262,6 @@ pub(crate) mod tests {
                 w(c, OBJ_2, if seed % 2 == 0 { 0 } else { 1 });
             },
         );
-    }
-
-    pub(crate) fn bb(c: &mut Cpu, a: u32, v: u8) {
-        c.bus.write8(a, v);
-    }
-
-    /// A NUL-terminated string at_3 `a`.
-    pub(crate) fn string(c: &mut Cpu, a: u32, s: &str) {
-        for (i, ch) in s.bytes().enumerate() {
-            bb(c, a + i as u32, ch);
-        }
-        bb(c, a + s.len() as u32, 0);
     }
 
     #[test]

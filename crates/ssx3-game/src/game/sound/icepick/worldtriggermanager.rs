@@ -102,9 +102,6 @@ pub(crate) mod callee {
     /// `World_ResetSections`.
     pub const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
 
-    /// `strcpy`.
-    pub const STRLEN_AND_STRCPY: u32 = 0x0041_66f4;
-
     /// `StreamBuffer_GetStatus`.
     pub const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
 

@@ -49,15 +49,6 @@ pub(crate) mod callee {
     // s07
 
     // s08
-    pub const USTR_TO_ASCII: Callee = Callee {
-        addr: 0x002c_2580,
-        f: ee::s08::f_002c2580,
-    };
-
-    pub const CPS2_MEM_CARD_SET_STATE: Callee = Callee {
-        addr: 0x002c_48c0,
-        f: ee::s08::f_002c48c0,
-    };
 
     // s09
 
@@ -114,8 +105,6 @@ pub(crate) mod callee {
     // Cross-shard calls the generator wrote as `call_indirect`.
 
     pub const MEMCPY: u32 = 0x0041_605c;
-
-    pub const STRCPY: u32 = 0x0041_66f4;
 }
 
 // ---------------------------------------------------------------------------
