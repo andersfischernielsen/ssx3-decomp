@@ -112,6 +112,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Render first chunk (n25a) | The complete `render` area as a new crate `ssx3-game-render` (67 writer lists across bezierman, font, graphicsman, irradiance, lightman, particle, ps2bezierman, ps2graphicsman, ps2lightman and shps): 448 of 468 assigned entries installed, each with a strict boundary test against its generated twin. The 20 held entries are in `docs/porting/render-held.tsv` (`Font_DrawTextCenteredF`, `Font_DrawTextRightF`, `Emitter_Render`, `Emitter_Load`, `PS2GraphicsMan_RenderDepthFog`, `Render2D_DrawQuadXform`, `Render2D_DrawQuadRot90Xform`, `Render2D_DrawQuadUVXform`, `Render2D_DrawQuadUVRot90Xform`, `TexMan_SwizzleT4`, `TexMan_SwizzleT8`, `TexMan_SwizzleT4Page`, `TexMan_SwizzleT8Page`, `DynamicEmitter_Load`, `Irradiance_AddDynamicLight`, `PS2GraphicsMan_EmitModelHeader`, `PS2GraphicsMan_DrawModel`, `cPS2GridMesh_Draw`, `DrawLineStrip`, `TexMan_BindTextures`); their old bodies stay. Deleted 448 replaced old bodies and 127 dead helpers plus dead constants, imports, statics and test fixtures across the old render units. | Complete: 448 render crate tests pass with the dropped-argument audit; 3,955 root tests pass; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 764 bytes differ from `ds1-n25a-before.bin` across 179 ranges between 0x7ff10 and 0x1fff8df (render state and heap/stack residue). Dropped-argument audit: 363 unique pairs, 232 scanner `no`, all 131 non-`no` pairs closed in `docs/porting/render-dropped-args.tsv` (14 fixture-target, 104 manual NO-READ, 13 variadic save-area/dead-branch READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
 
+| World painter first chunk (n26a) | The complete `worldpainter` area as a new crate `ssx3-game-worldpainter` (22 writer lists across 7 old units: quadtree, worldpainterman, worldpaintermanquery, worldpainterquery, worldpainterqueryctor, wpfile, wpigd): 406 of 418 assigned entries installed, each with a strict boundary test against its generated twin. The 12 held entries are in `docs/porting/worldpainter-held.tsv` (`WPFile_PollLoad`, `WPFile_BeginLoad`, `cPS2MemCard_RequestListDirW`, `cPS2MemCard_v38`, `cPS2MemCard_v29`, `UStr_vsprintf`, `cPS2MemCard_GetSlotName`, `cPS2MemCard_SetState`, `cPS2MemCard_GetStatusString`, `UStr_FormatFloat`, `UStr_FormatNumberField`, `QuadTree_Compact`); their old bodies stay. Deleted 406 replaced old bodies and 69 dead helpers plus dead constants, imports, statics and test fixtures across the old worldpainter units. | Complete: 411 worldpainter crate tests pass with the dropped-argument audit; 3,544 root tests pass; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 3,101 bytes differ from `ds1-n26-before.bin` across 586 ranges between 0x50b588 and 0x1fff822 (worldpainter state and heap/stack residue). Dropped-argument audit: 230 unique pairs, 152 scanner `no`, all 82 non-`no` pairs closed in `docs/porting/worldpainter-dropped-args.tsv` (15 fixture-target, 63 manual NO-READ, 4 READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -278,6 +280,11 @@ Its 32 MiB successor is
 `6361343539cff1dcaf0666f47d88bd7660c9f78c12bf988fed8c5deb81be9e49`.
 764 bytes differ intentionally across 179 ranges between 0x7ff10 and 0x1fff8df.
 
+The n26a baseline keeps the passing n25a dump as `ds1-n26-before.bin`.
+Its 32 MiB successor is
+`1b11d549f0d03df77e2d11ef5666d86d72ad27d9a9795e58287d5b67d3efc53b`.
+3,101 bytes differ intentionally across 586 ranges between 0x50b588 and 0x1fff822.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -285,8 +292,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n25a):
-fe 278, sound 64, dirtysock 141, object 35, be 9, main 15, render 20, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n26a):
+fe 278, sound 64, dirtysock 141, object 35, be 9, main 15, render 20, worldpainter 12,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,

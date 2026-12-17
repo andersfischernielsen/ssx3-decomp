@@ -1131,9 +1131,6 @@ fn wscript_task_handle_event_resume(c: &mut Cpu) {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-
-    use ssx3_ee as ee;
 
     // ----- s10 ------------------------------------------------------------
 
@@ -1160,68 +1157,5 @@ pub(crate) mod tests {
 
     // ------------------------------------------- WScriptMan_ProcessPendingRequest
 
-    use crate::difftest::fakes;
-
     // ------------------------------------------- WScriptMan_Update
-
-    pub(crate) use crate::game::worldpainter::quadtree::tests::OC555_CTRL;
-    pub(crate) use crate::game::worldpainter::quadtree::tests::OC555_MAGIC;
-
-    pub(crate) use crate::game::worldpainter::quadtree::tests::OC555_ZERO_AT;
-
-    /// A fake callee: the call is logged, its result is forced to 0 at the
-    /// chosen index, and it returns to `ra` (or unwinds at the chosen index).
-    pub(crate) fn oc555_call_fake(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let n = c.bus.read32(fakes::LOG_COUNT);
-        fakes::fake(c, addr, ra);
-        if c.pc == ra && c.bus.read32(OC555_ZERO_AT) == n {
-            c.g[V0][0] = 0;
-        }
-    }
-
-    /// One gated fake per callee slot: `name shard slot generated address`.
-    macro_rules! oc555_fakes {
-        ($($name:ident $shard:ident $slot:ident $gen:ident $addr:literal;)*) => {
-            $(
-                fn $name(c: &mut Cpu) {
-                    if c.bus.read32(OC555_CTRL) != OC555_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$shard::$gen);
-                    }
-                    oc555_call_fake(c, $addr)
-                }
-            )*
-            pub(crate) fn oc555_install_fakes() {
-                $(
-                    fakes::hook(
-                        std::ptr::addr_of_mut!(ee::$shard::$slot),
-                        $name,
-                        fakes::prev_cell($name),
-                    );
-                )*
-            }
-        };
-    }
-
-    oc555_fakes! {
-        oc555_f_mem_free s06 OVERRIDE_002523A8 f_002523a8__generated 0x0025_23a8;
-        oc555_f_mem_copy s14 OVERRIDE_003E6574 f_003e6574__generated 0x003e_6574;
-        oc555_f_mem_set s14 OVERRIDE_003E6448 f_003e6448__generated 0x003e_6448;
-        oc555_f_thread_create s14 OVERRIDE_003E50C8 f_003e50c8__generated 0x003e_50c8;
-        oc555_f_thread_yield s14 OVERRIDE_003E5398 f_003e5398__generated 0x003e_5398;
-        oc555_f_mutex_lock s14 OVERRIDE_003E5700 f_003e5700__generated 0x003e_5700;
-        oc555_f_mutex_unlock s14 OVERRIDE_003E5760 f_003e5760__generated 0x003e_5760;
-        oc555_f_resize s10 OVERRIDE_00319BD8 f_00319bd8__generated 0x0031_9bd8;
-        oc555_f_new_named s10 OVERRIDE_00317E30 f_00317e30__generated 0x0031_7e30;
-        oc555_f_ea_alloc s10 OVERRIDE_00317D70 f_00317d70__generated 0x0031_7d70;
-        oc555_f_task_ctor s10 OVERRIDE_00308228 f_00308228__generated 0x0030_8228;
-        oc555_f_task_init s10 OVERRIDE_00308278 f_00308278__generated 0x0030_8278;
-        oc555_f_lookup_func s10 OVERRIDE_00309B70 f_00309b70__generated 0x0030_9b70;
-        oc555_f_call_226600 s05 OVERRIDE_00226600 f_00226600__generated 0x0022_6600;
-        oc555_f_call_2224a8 s05 OVERRIDE_002224A8 f_002224a8__generated 0x0022_24a8;
-        oc555_f_call_2224b8 s05 OVERRIDE_002224B8 f_002224b8__generated 0x0022_24b8;
-        oc555_f_call_224da0 s05 OVERRIDE_00224DA0 f_00224da0__generated 0x0022_4da0;
-        oc555_f_call_224df0 s05 OVERRIDE_00224DF0 f_00224df0__generated 0x0022_4df0;
-        oc555_f_call_225b90 s05 OVERRIDE_00225B90 f_00225b90__generated 0x0022_5b90;
-    }
 }

@@ -538,9 +538,6 @@ pub(crate) mod addr {
 
     /// `cMemMan_free`.
     pub const MEM_MAN_FREE_NOSIZE: u32 = 0x0031_7e98;
-
-    /// The McManager query behind `cPS2MemCard_DoGetInfo`.
-    pub const MC_MANAGER_GET_INFO: u32 = 0x0040_a498;
 }
 
 /// `float Path_BoundsDistance(const PathBounds *box, const Vec3 *p)`

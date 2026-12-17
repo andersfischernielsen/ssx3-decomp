@@ -16,8 +16,6 @@ use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-pub(crate) use crate::game::visualfx::boardtrailfx::p;
-
 use crate::guest::Addr;
 
 use ssx3_ee as ee;

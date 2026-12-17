@@ -27,7 +27,7 @@ pub(crate) mod callee {
 
     // Cross-shard calls the generator emitted as `call_indirect` (libc and
     // the frontend base states).
-    pub const STRLEN_COPY: u32 = 0x0041_66f4;
+
     // strcpy (newlib)
 }
 

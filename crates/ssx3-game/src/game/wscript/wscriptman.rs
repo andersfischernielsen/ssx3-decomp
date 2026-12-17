@@ -40,11 +40,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const CPS2_MEMCARD_SET_STATE: Callee = Callee {
-        addr: 0x002c_48c0,
-        f: ee::s08::cPS2MemCard_SetState,
-    };
-
     pub const AVALANCHE_BAKE_NODE_HISTORY: Callee = Callee {
         addr: 0x002d_66a0,
         f: ee::s09::Avalanche_BakeNodeHistory,
@@ -91,8 +86,6 @@ pub(crate) mod g {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
 pub(crate) mod table {
-
-    pub const SCE_MC_FLUSH: u32 = 0x0040_ab80;
 
     pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
 

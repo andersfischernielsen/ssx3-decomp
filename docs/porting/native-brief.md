@@ -590,3 +590,7 @@ kernel services the function no longer uses, and anything uncertain.
   `vcallmsr` (e.g. `PS2GraphicsMan_ClipTestBox`'s `box_clip` at `0x570`) must install
   `vu0.fallback = Some(ssx3_ps2::vu::vu0lib::run)`; without it the old machine halts with "no translated
   microcode". Also keep fixture loop counts bounded: large per-seed counts can exceed the 50M-cycle budget.
+- **Fixture offsets near the top of RAM can overflow 32 MiB.** `DATA` is `0x80_0000`, so
+  `DATA + offset` must stay below `0x200_0000` (`offset < 0x180_0000`). When a cluster runs past that
+  boundary, use valid absolute RAM addresses (or the shared safe slot below `SP = 0x1f0_0000`); each
+  boundary test runs on its own fresh machine, so reusing a safe range across modules is harmless.

@@ -29,9 +29,6 @@ pub(crate) mod table_callee {
 
     /// `operator delete(p)` (`__builtin_delete`).
     pub const OPERATOR_DELETE: u32 = 0x0031_7e50;
-
-    /// `memset(dst, value, size)` (`EA_MemSet`).
-    pub const EA_MEMSET: u32 = 0x003e_6448;
 }
 
 // ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ members = [
     "crates/ssx3-game-base",
     "crates/ssx3-game-sys",
     "crates/ssx3-game-path",
+    "crates/ssx3-game-worldpainter",
     "crates/ssx3-game-render",
     "crates/ssx3-game-main",
     "crates/ssx3-game-be",
