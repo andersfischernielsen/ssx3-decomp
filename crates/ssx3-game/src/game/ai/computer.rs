@@ -82,8 +82,6 @@ pub(crate) mod table {
 
     pub const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 
-    pub const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-
     pub const STR_HASH: u32 = 0x0031_7670;
 }
 

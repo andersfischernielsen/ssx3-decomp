@@ -33,12 +33,6 @@ pub(crate) mod callee {}
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
 
-/// `lw` at `addr` (sign-extended into the 64-bit register).
-#[inline(always)]
-pub(crate) fn lw(c: &mut Cpu, addr: u32) -> u64 {
-    c.lw(addr)
-}
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem singletons.
 

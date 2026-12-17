@@ -65,28 +65,10 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_STATE_DTOR;
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // Game/load-state destructors: store the derived vtable and run UIState_dtor.
-
-/// Store `vtable` at `self+0x8` and call `UIState_dtor(self)`.
-pub(crate) fn ui_state_dtor_with_vtable(c: &mut Cpu, vtable: u32, ret: u32) -> Flow {
-    c.cycles += 10;
-    let frame = Frame::open(c, 0x10);
-    c.g[V0][0] = 0x480000;
-    frame.save_ra(c, 0);
-    c.g[V1][0] = c.g[A0][0];
-    c.g[V0][0] = sx(0x0048_0000u32.wrapping_sub(vtable));
-    Addr((c.g[V1][0] as u32).wrapping_add(0x8)).sw(c, c.g[V0][0]);
-    call_ptr(c, callee::UI_STATE_DTOR, ret)?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Front-end widget handlers.
@@ -3157,26 +3139,10 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::scramble;
-
     use crate::difftest::Rng;
     use crate::difftest::DATA;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::tests::rng_2 as rng;
-
     // ---------------------------------------------------------- load states
-
-    /// A zeroed load-state object; `a1`'s low bit selects whether UIState_dtor
-    /// frees it, so keep it clear (the object is not a heap block).
-    pub(crate) fn load_state_dtor_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let mut r = rng(seed, salt);
-        scramble(c, &mut r);
-        c.g[A0][0] = sx(DATA + 0x4000);
-        c.g[A1][0] = ((r.next_u32() % 4) * 2) as u64;
-        for off in [0x24u32, 0x2c, 0x30, 0x38, 0x3c] {
-            c.bus.write32(DATA + 0x4000 + off, 0);
-        }
-    }
 
     // --------------------------------------------------------- game mode tables
 

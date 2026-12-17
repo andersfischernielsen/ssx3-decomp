@@ -16,11 +16,6 @@ pub(crate) const EA_MEM_ALLOC_NAMED: Callee = Callee {
     f: ee::s10::EA_MemAllocNamed,
 };
 
-pub(crate) const BUILTIN_DELETE: Callee = Callee {
-    addr: 0x0031_7e50,
-    f: ee::s10::__builtin_delete,
-};
-
 // ---------------------------------------------------------------------------
 // AI animation event map.
 

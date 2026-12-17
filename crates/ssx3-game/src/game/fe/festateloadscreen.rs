@@ -4,16 +4,10 @@
 use crate::call::call_ptr;
 use crate::call::guest;
 
-use crate::call::Flow;
 use crate::call::Frame;
 
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-
-pub(crate) use crate::game::fe::feasyncfile::lh_r;
-pub(crate) use crate::game::fe::feasyncfile::low_2;
-
-pub(crate) use crate::game::fe::feasyncfile::lw_r;
 
 pub(crate) use crate::game::fe::festateloadhint::oc1009_base_minus;
 pub(crate) use crate::game::fe::festateloadhint::oc1009_ea;
@@ -46,10 +40,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // Callees the generator emitted as direct calls (the readable alias, which
 // dispatches through the override slot) and as cross-shard `call_indirect`s.
 
-pub(crate) mod callee {
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::APP_MODULE_RENDER_FADE;
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // Game-state constructors. Each installs two vtables back to back (only the
@@ -58,63 +49,6 @@ pub(crate) mod callee {
 
 // ---------------------------------------------------------------------------
 // Screen rendering.
-
-/// The shared body of the three `Render` methods (0x232da8, 0x233390,
-/// 0x2339f8): look up the app module (`gp-0x854`), call its `canRender` slot
-/// (`vtable[0x88]/[0x8c]`); unless it says no, draw the fade
-/// (`AppModule_RenderFade`), optionally refresh the widget (`0x397df8`), then
-/// call the module's `render` slot (`vtable[0xa0]/[0xa4]`) and return 1.
-pub(crate) fn render_screen(c: &mut Cpu, rets: [u32; 4]) -> Flow {
-    c.cycles += 12;
-    let frame = Frame::open(c, 0x20);
-    c.g[A1][0] = lw_r(c, GP, 0u32.wrapping_sub(0x854));
-    frame.save(c, S0, 0x10);
-    frame.save_ra(c, 0);
-    c.g[S0][0] = c.g[A0][0];
-    c.g[V1][0] = lw_r(c, A1, 0x10d8);
-    c.g[A0][0] = lh_r(c, V1, 0x88);
-    c.g[V0][0] = lw_r(c, V1, 0x8c);
-    let target = low_2(c, V0);
-    c.g[RA][0] = sx(rets[0]);
-    c.g[A0][0] = sx(low_2(c, A1).wrapping_add(low_2(c, A0)));
-    call_ptr(c, target, rets[0])?;
-    let hidden = c.g[V0][0] == 0;
-    c.g[V0][0] = 0;
-    if hidden {
-        c.cycles += 4;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        return Ok(());
-    }
-    c.cycles += 4;
-    c.g[RA][0] = sx(rets[1]);
-    c.g[A0][0] = c.g[S0][0];
-    callee::APP_MODULE_RENDER_FADE.call(c, rets[1])?;
-    let faded = c.g[V0][0] != 0;
-    c.g[A1][0] = lw_r(c, GP, 0u32.wrapping_sub(0x854));
-    if !faded {
-        c.cycles += 3;
-        c.g[RA][0] = sx(rets[2]);
-        c.g[A0][0] = lw_r(c, S0, 0xc);
-        call_ptr(c, 0x0039_7df8, rets[2])?;
-        c.g[A1][0] = lw_r(c, GP, 0u32.wrapping_sub(0x854));
-    }
-    c.cycles += 6;
-    c.g[V0][0] = lw_r(c, A1, 0x10d8);
-    c.g[A0][0] = lh_r(c, V0, 0xa0);
-    c.g[V1][0] = lw_r(c, V0, 0xa4);
-    let target = low_2(c, V1);
-    c.g[RA][0] = sx(rets[3]);
-    c.g[A0][0] = sx(low_2(c, A1).wrapping_add(low_2(c, A0)));
-    call_ptr(c, target, rets[3])?;
-    c.g[V0][0] = 0x1;
-    c.cycles += 4;
-    frame.restore(c, S0, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Game state.
@@ -855,10 +789,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Game state.
 
-    pub(crate) fn r32_seed(seed: u32) -> u32 {
-        seed.wrapping_mul(0x9e37_79b9) ^ 0x1234
-    }
-
     use crate::difftest::fakes::covered;
 
     use crate::difftest::elf_image;
@@ -1039,38 +969,6 @@ pub(crate) mod tests {
         let aux = r.next_u32() % 2;
         c.bus.write32(0x0053_66a8, aux);
         r
-    }
-
-    /// The pool allocator and the arena (`rbc_test_allocator`), for callees
-    /// that allocate.
-    pub(crate) fn oc444_allocator(c: &mut Cpu) {
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        const POOLS: [(u32, u32, u32); 7] = [
-            (0x2a70, 0x800, 8),
-            (0x2a60, 0x2000, 0x10),
-            (0x2a6c, 0x32000, 0x20),
-            (0x2a7c, 0x25800, 0x40),
-            (0x2a84, 0x25800, 0x80),
-            (0x2a78, 0x20000, 0x100),
-            (0x2a68, 0x20000, 0x200),
-        ];
-        let mut nodes = DATA + 0x24_000;
-        for (i, (slot, head, block)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x20_000 + 0x100 * i as u32;
-            for n in 0..16u32 {
-                let node = nodes + block * n;
-                c.bus.write32(node, if n == 15 { 0 } else { node + block });
-            }
-            c.bus.write32(pool + head, nodes);
-            c.bus.write32(GAME_GP + slot, pool);
-            nodes += block * 16;
-        }
-        c.g[A0][0] = 0x004f_f250;
-        c.g[A1][0] = (DATA + 0x4_0000) as u64;
-        c.g[A2][0] = 0x4_0000;
-        c.g[RA][0] = crate::difftest::RA as u64;
-        c.pc = 0x0031_ff60;
-        ee::s10::DLHeap_InitArena(c);
     }
 
     /// Run `hand` against `generated` from the fixture machine, entering at

@@ -173,6 +173,9 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     // The typed game areas.
     let n_before_areas = v.len();
     v.extend(ssx3_game_path::typed());
+    v.extend(ssx3_game_main::typed());
+    v.extend(ssx3_game_be::typed());
+    v.extend(ssx3_game_object::typed());
     v.extend(ssx3_game_dirtysock::typed());
     v.extend(ssx3_game_sound::typed());
     v.extend(ssx3_game_fe::typed());
@@ -268,6 +271,7 @@ pub fn install() -> usize {
         );
         n += 1;
     }
+    ssx3_game_main::gameload::set_fade_cover(menu_layout::fade);
     n
 }
 

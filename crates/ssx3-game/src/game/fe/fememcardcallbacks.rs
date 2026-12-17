@@ -338,8 +338,6 @@ pub(crate) mod tests {
     use crate::difftest::fill;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::movie::movieplayer::tests::run_2 as movie_setup_call;
-
     use ssx3_ee as ee;
 
     // -----------------------------------------------------------------------
@@ -355,16 +353,6 @@ pub(crate) mod tests {
     // Memory-card and overlay states.
 
     // -----------------------------------------------------------------------
-
-    /// A real heap block of `size` bytes.
-    pub(crate) fn alloc(c: &mut Cpu, size: u32) -> u32 {
-        movie_setup_call(
-            c,
-            0x0031_7d70,
-            ee::s10::f_00317d70,
-            &[size as u64, 0x0048_0000, 0, 0],
-        ) as u32
-    }
 
     // ------------------------------------------------------------ more screens
 

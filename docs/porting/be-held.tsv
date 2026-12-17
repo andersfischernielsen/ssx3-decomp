@@ -1,0 +1,10 @@
+entry	name	unit	blocker
+001561b0	BEAggressionInt_LoadState	beintaggression	Rule 4: 4-byte uninitialised stream-Read out-word at frame+0 (sp-0xb0), written by the legacy virtual slot and read back as the loop bound. Frontier: frame+0..frame+3.
+001521f0	BE_EnsureDefaultBoltsEquipped	beintecon_3	Rule 4: legacy Bolts_CollectChildren writes the 528-pointer out-array at frame+0..frame+0x83f, read back by the loop. Frontier: frame+0..frame+0x83f.
+00151ef0	BE_ApplyBoltDependencies	beintecon_2	Rule 4: legacy Bolts_FindTable2EntriesByFlag (0x0014db40) writes the link count through its t0 out-pointer at the caller's stack word sp+0 (4 bytes), read back as the loop bound. Frontier: sp+0..sp+3.
+0014f678	BEOptionInt_GetQuickMessageKey	beintoption	Rule 4: 0x30-byte frame buffer at frame+0 written by legacy sprintf 0x00417828 and passed to legacy StrHash 0x00317670. Frontier: frame+0..frame+0x2f.
+00149a88	BELibrary_ResetPlayerProfile	beintstat	Rule 4: 64-byte stack buffer at frame+0..frame+0x3f written by legacy FormatTagged (0x002c2580), passed in a1 to legacy sprintf (0x00417828). Frontier: frame+0..frame+0x3f.
+0014add8	BEBoltInt_GetRiderBoltState	belibrary_4	Rule 4: legacy 0x0014ac70 writes the rider character id through the out-pointer at frame+0, read back as the next call's character argument. Frontier: frame+0..frame+3.
+0014afb0	BEBoltInt_SetBoltEquipped	belibrary_4	Rule 4: old frame saves the character bolt table (0x20d entries, 0x834 bytes) in a stack buffer written by memcpy and passed back to memcpy on restore; also stores int n at frame+0x840 written by BE_ValidateExclusiveBolts and read back. Frontier: frame+0..frame+0x833 and frame+0x840..frame+0x843.
+0014b1b0	BEBoltInt_CharRecordCall52368	belibrary_4	Rule 4: legacy 0x0014ac70 writes the rider character id through the out-pointer at frame+0, read back to address the character record. Frontier: frame+0..frame+3.
+0014ae60	BEBoltInt_GetRiderBoltStates	belibrary	Rule 4: legacy 0x0014ac70 writes the 4-byte stack word at frame+0..frame+3 passed as out-pointer and read back as the next call's character argument. Frontier: frame+0..frame+3.

@@ -400,11 +400,7 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::rider::callee::START_CARD_SCAN;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::GET_HASH_VALUE32;
-
     pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_DELETE;
-
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_TEXT_SET_ASCII_STRING;
 
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_CREATE_STEP1_ON_EDIT_DONE_POPUP_EVENT;
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_CREATE_STEP1_ON_SAVE_ACCOUNT_ANSWER;
@@ -418,8 +414,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::dirtysock::tagsunk::callee::NET_FE_STATE_ON_CHILD_EVENT_2 as NET_FE_STATE_ON_CHILD_EVENT_7;
     pub(crate) use crate::game::fe::fepopupmisc::callee::NET_FE_STATE_GET_POPUP;
 
-    pub(crate) use crate::game::fe::ovstatepause::callee::EA_MEM_SET;
-
     pub(crate) use crate::game::fe::ovstatepause::callee::STR_HASH;
 
     pub(crate) use crate::game::fe::ovstatepause::callee::UI_TEXTURE_SET_FIND;
@@ -431,10 +425,6 @@ pub(crate) mod callee {
     // Front-end state machine (shard 3).
 
     // Memory card / app modules (shard 6).
-    pub const APP_MODULE_CTOR: Callee = Callee {
-        addr: 0x0023_1cd0,
-        f: ee::s06::f_00231cd0,
-    };
 
     pub const MC_MANAGER_UPDATE_STATES: Callee = Callee {
         addr: 0x0023_d7d8,
@@ -480,51 +470,6 @@ pub(crate) mod callee {
     pub const WORLD_CHUNK_RESOLVE_HOOK: Callee = Callee {
         addr: 0x003a_d230,
         f: ee::s13::f_003ad230,
-    };
-
-    pub const APP_MODULE_RENDER_FADE: Callee = Callee {
-        addr: 0x0023_1d60,
-        f: ee::s06::f_00231d60,
-    };
-
-    pub const FLEX_RAIL_SAVE: Callee = Callee {
-        addr: 0x0034_8b40,
-        f: ee::s11::f_00348b40,
-    };
-
-    pub const WORLD_OBJ_CTOR_2: Callee = Callee {
-        addr: 0x0034_fb00,
-        f: ee::s11::f_0034fb00,
-    };
-
-    pub const WORLD_OBJ_RUN_KILL_SCRIPT_2: Callee = Callee {
-        addr: 0x0034_fcc0,
-        f: ee::s11::f_0034fcc0,
-    };
-
-    pub const WORLD_OBJ_REPLACE_WITH_DEAD_NODE: Callee = Callee {
-        addr: 0x0034_fe28,
-        f: ee::s11::f_0034fe28,
-    };
-
-    pub const MOD_OBJ_SAVE: Callee = Callee {
-        addr: 0x0035_6b30,
-        f: ee::s11::f_00356b30,
-    };
-
-    pub const BE_LIBRARY_GET_INSTANCE_2: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::f_0014dc80,
-    };
-
-    pub const BE_LIBRARY_GET_INTERFACE_2: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::f_0014dd58,
-    };
-
-    pub const BE_OPTION_INT_SWAP_PLAYER_FLAGS: Callee = Callee {
-        addr: 0x0014_eb08,
-        f: ee::s01::f_0014eb08,
     };
 
     pub const UI_OBJECT_UPDATE_ANIM: Callee = Callee {
@@ -617,16 +562,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002c5278,
     };
 
-    pub const UI_SCREEN_FIND_OBJECT_4: u32 = 0x0039_d860;
-
-    pub const PROCESS_LIST_FIRST: u32 = 0x0035_4ea8;
-
-    pub const PROCESS_LIST_NEXT: u32 = 0x0035_4ef8;
-
-    pub const UI_SCREEN_PLAY_FRAME_2: u32 = 0x0039_c870;
-
-    pub const SSX_AUDIO_SYSTEM_GET_INSTANCE_3: u32 = 0x0028_b180;
-
     pub const MESSAGE_CENTER_SET_FLAG: u32 = 0x001e_3a78;
 
     pub const OVSCREEN_PDA_TEMPLATE_CLOSE: u32 = 0x0020_d190;
@@ -645,31 +580,11 @@ pub(crate) mod callee {
 
     pub const WORLD_CACHE_STREAMER_UPDATE_VIEW: u32 = 0x003a_9d60;
 
-    pub const WORLD_OBJ_CTOR_3: u32 = 0x0034_fb00;
-
-    pub const FLAG_READ_PARAMS: u32 = 0x0034_ac88;
-
-    pub const GET_FLAG_MANAGER: u32 = 0x002d_1cb0;
-
-    pub const FLAG_MANAGER_ADD_FLAG: u32 = 0x0034_c548;
-
     pub const UI_ANIM_APPLY: u32 = 0x0039_75e0;
 
     pub const UI_ANIM_ADVANCE: u32 = 0x0039_74b0;
 
-    pub const GAME_PROCESS_DTOR_2: u32 = 0x0035_46c8;
-
-    pub const GAME_MODULE_RESET_RACE: u32 = 0x0023_0180;
-
-    pub const GAME_MODE_MAN_RESET_MODE: u32 = 0x0023_82d8;
-
-    pub const GAME_MODULE_REQUEST_STATE_5: u32 = 0x0023_1250;
-
-    pub const GAME_MODULE_START_NEXT_MODE: u32 = 0x0028_70a0;
-
     pub const VSPRINTF: u32 = 0x0041_86c8;
-
-    pub const UI_ENGINE_ADD_SCREEN_BY_HASH_NAME_2: u32 = 0x0039_7cc0;
 
     pub const BUILTIN_DELETE_6: Callee = Callee {
         addr: 0x0031_7e50,
@@ -706,26 +621,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002e2550,
     };
 
-    pub const BE_GET_RIDER_PROFILE_5: Callee = Callee {
-        addr: 0x0014_a0e0,
-        f: ee::s01::f_0014a0e0,
-    };
-
-    pub const BENEW_PLAYER_INT_GET_SLOT_2: Callee = Callee {
-        addr: 0x0014_7798,
-        f: ee::s01::f_00147798,
-    };
-
-    pub const BE_SET_CHAR_PROFILE_FLAG: Callee = Callee {
-        addr: 0x0015_2430,
-        f: ee::s01::f_00152430,
-    };
-
-    pub const GAME_RAND_NEXT: Callee = Callee {
-        addr: 0x0023_7cd8,
-        f: ee::s06::f_00237cd8,
-    };
-
     pub const WORLD_TRIGGER_IS_FLAG4: Callee = Callee {
         addr: 0x002b_67d8,
         f: ee::s08::f_002b67d8,
@@ -741,11 +636,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003a8638,
     };
 
-    pub const SYNC_PROCESS_CTOR: Callee = Callee {
-        addr: 0x0035_4850,
-        f: ee::s11::f_00354850,
-    };
-
     pub const UI_LIST_FIRST_6: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,
@@ -756,29 +646,9 @@ pub(crate) mod callee {
         f: ee::s09::f_002eb938,
     };
 
-    pub const BE_RESET_PROFILE_CHARACTERS: Callee = Callee {
-        addr: 0x0015_67b8,
-        f: ee::s01::f_001567b8,
-    };
-
-    pub const BE_COPY_PROFILE: Callee = Callee {
-        addr: 0x0014_e9c0,
-        f: ee::s01::f_0014e9c0,
-    };
-
     // `call_indirect` targets the generator left as table calls.
 
     pub const SPRINTF_6: u32 = 0x0041_7828;
-
-    pub const TUBE_MENU_ITEM_DTOR: u32 = 0x002c_a280;
-
-    pub const TUBE_MENU_BASE_DTOR: u32 = 0x002c_aa80;
-
-    pub const OVERLAY_RESET: u32 = 0x002e_a820;
-
-    pub const BE_SET_PHASE: u32 = 0x0014_de68;
-
-    pub const GAME_MODULE_SET_STATE: u32 = 0x0020_a8f8;
 
     pub const WORLD_SOUND_GET_TRIGGER_IDS: Callee = Callee {
         addr: 0x002b_8190,
@@ -796,36 +666,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0014a080,
     };
 
-    pub const BE_COUNT_COLLECTED_ON_PEAK: Callee = Callee {
-        addr: 0x0015_3708,
-        f: ee::s01::f_00153708,
-    };
-
-    pub const BE_COUNT_COMPLETED_ON_PEAK: Callee = Callee {
-        addr: 0x0015_44d0,
-        f: ee::s01::f_001544d0,
-    };
-
-    pub const DEAD_NODE_CTOR: Callee = Callee {
-        addr: 0x0035_06d8,
-        f: ee::s11::f_003506d8,
-    };
-
-    pub const CROWD_MAN3D_RESET: Callee = Callee {
-        addr: 0x0034_3bc0,
-        f: ee::s11::f_00343bc0,
-    };
-
-    pub const CROWD_MAN3D_GROUP_LOAD: Callee = Callee {
-        addr: 0x0034_4ff8,
-        f: ee::s11::f_00344ff8,
-    };
-
-    pub const GAME_STATE_LOAD_STATE_2: Callee = Callee {
-        addr: 0x0023_3b28,
-        f: ee::s06::f_00233b28,
-    };
-
     pub const MC_MANAGER_ON_CARD_SCANNED: Callee = Callee {
         addr: 0x0024_1fd0,
         f: ee::s06::f_00241fd0,
@@ -841,16 +681,6 @@ pub(crate) mod callee {
         f: ee::s12::f_0038dc68,
     };
 
-    pub const BE_GET_CHAR_PROFILE_EVENT_RECORD: Callee = Callee {
-        addr: 0x0015_2398,
-        f: ee::s01::f_00152398,
-    };
-
-    pub const BE_NEW_PLAYER_INT_GET_SLOT_3: Callee = Callee {
-        addr: 0x0014_7798,
-        f: ee::s01::f_00147798,
-    };
-
     pub const BOLT_FILE_ACQUIRE: Callee = Callee {
         addr: 0x0019_da10,
         f: ee::s03::f_0019da10,
@@ -861,34 +691,9 @@ pub(crate) mod callee {
         f: ee::s01::f_0015a818,
     };
 
-    pub const BE_BACKUP_CHARACTER: Callee = Callee {
-        addr: 0x0015_6950,
-        f: ee::s01::f_00156950,
-    };
-
     pub const UI_OBJECT_CTOR_3: Callee = Callee {
         addr: 0x0039_fb30,
         f: ee::s13::f_0039fb30,
-    };
-
-    pub const APP_MODULE_TRY_EXIT_2: Callee = Callee {
-        addr: 0x0023_1cf0,
-        f: ee::s06::f_00231cf0,
-    };
-
-    pub const GRAPHICS_MAN_FREE_ALL_TEXTURES: Callee = Callee {
-        addr: 0x0036_a020,
-        f: ee::s12::f_0036a020,
-    };
-
-    pub const SSX_AUDIO_SYSTEM_GET_INSTANCE_4: Callee = Callee {
-        addr: 0x0028_b180,
-        f: ee::s07::f_0028b180,
-    };
-
-    pub const SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP: Callee = Callee {
-        addr: 0x0028_fa98,
-        f: ee::s07::f_0028fa98,
     };
 
     pub const DEBUG_MENU_DISPATCH_ITEM_OP: Callee = Callee {
@@ -917,16 +722,6 @@ pub(crate) mod callee {
     pub const WSCRIPT_CACHE_CTOR: Callee = Callee {
         addr: 0x003a_c7c8,
         f: ee::s13::cWScriptCache_ctor,
-    };
-
-    pub const PROCESS_LIST_FIRST_2: Callee = Callee {
-        addr: 0x0035_4ea8,
-        f: ee::s11::ProcessList_First,
-    };
-
-    pub const PROCESS_LIST_NEXT_2: Callee = Callee {
-        addr: 0x0035_4ef8,
-        f: ee::s11::ProcessList_Next,
     };
 
     pub const CAMERA_TRIGGER_MAN_FREE_TRIGGERS: Callee = Callee {
@@ -1016,11 +811,6 @@ pub(crate) mod callee {
         f: ee::s04::cFEStateTrophyRoom_ShowTrophyInfo,
     };
 
-    pub const SPLINE_GET_PATH_LENGTH: Callee = Callee {
-        addr: 0x0034_54e8,
-        f: ee::s11::SplineModifier_GetPathLength,
-    };
-
     pub const PS2_GRID_MESH_CTOR: Callee = Callee {
         addr: 0x0038_5138,
         f: ee::s12::cPS2GridMesh_ctor,
@@ -1057,16 +847,11 @@ pub(crate) mod table {
 
     pub const SPRINTF: u32 = 0x002c_27c0;
 
-    pub(crate) use crate::game::ai::computer::table::EA_MEM_ALLOC_NAMED;
     pub(crate) use crate::game::ai::computer::table::EA_MEM_FREE;
 
     pub(crate) use crate::game::ai::computer::table::STR_HASH;
 
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
-
-    pub const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-
-    pub const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
     pub const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 
@@ -1271,7 +1056,6 @@ macro_rules! child_event_switch {
     };
 }
 
-use crate::call::Target;
 use crate::call::Unwound;
 
 child_event_switch!(
@@ -1358,41 +1142,6 @@ pub(crate) fn lw_3(c: &mut Cpu, a: u32) -> u64 {
 
 // ---------------------------------------------------------------------------
 // Front-end state: net messenger.
-
-/// The shared "init screen by hash" body of the front-end state/overlay
-/// constructors: hash the name, look the screen up in the engine, store it at
-/// `+0x40` and play its frame when it was created.
-pub(crate) fn ui_init_screen(c: &mut Cpu, base: u32, tag: u32) -> Flow {
-    c.cycles += 16;
-    let frame = Frame::open(c, 0x30);
-    frame.save(c, S0, 0x20);
-    frame.save_ra(c, 0);
-    frame.save(c, S1, 0x10);
-    c.g[S0][0] = c.g[A0][0];
-    c.g[A0][0] = sx(tag);
-    c.g[S1][0] = Addr(p(c.g[S0][0] as u32, 0x10)).lw(c);
-    call_ptr(c, 0x0031_7670, base + 0x24)?;
-    c.g[A0][0] = c.g[S1][0];
-    c.g[A2][0] = c.g[V0][0];
-    c.g[A1][0] = c.g[S0][0];
-    c.g[A3][0] = 0;
-    call_ptr(c, 0x0039_7cc0, base + 0x38)?;
-    let screen = c.g[V0][0];
-    Addr(p(c.g[S0][0] as u32, 0x40)).sw(c, screen);
-    if screen != 0 {
-        c.cycles += 4;
-        c.g[A0][0] = screen;
-        c.g[A1][0] = 0;
-        c.g[A2][0] = 0;
-        call_ptr(c, 0x0039_c870, base + 0x50)?;
-    }
-    c.cycles += 5;
-    frame.restore(c, S0, 0x20);
-    frame.restore(c, S1, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 /// A `gp_7`-relative global address.
 #[inline(always)]
@@ -1486,12 +1235,6 @@ pub(crate) fn gpa(c: &Cpu, off: u32) -> u32 {
     abi::r32(c, GP).wrapping_add(off)
 }
 
-/// A `gp`-relative global written with a negative offset.
-#[inline(always)]
-pub(crate) fn gpn(c: &Cpu, off: u32) -> u32 {
-    abi::r32(c, GP).wrapping_sub(off)
-}
-
 /// A `gp_11`-relative global.
 #[inline(always)]
 pub(crate) fn gp_11(c: &Cpu, off: i32) -> u32 {
@@ -1506,12 +1249,6 @@ pub(crate) fn gp_11(c: &Cpu, off: i32) -> u32 {
 
 // ---------------------------------------------------------------------------
 // Front-end network states.
-
-/// A `gp_12`-relative global.
-#[inline(always)]
-pub(crate) fn gp_12(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
 
 /// A `gp_13`-relative global.
 #[inline(always)]
@@ -1829,14 +1566,6 @@ pub(crate) fn sp_of(c: &Cpu) -> u64 {
 #[inline(always)]
 pub(crate) fn lw_7(c: &mut Cpu, a: u32, off: u32) -> u64 {
     Addr(p(a, off)).lw(c)
-}
-
-/// `lwc1 fN, a+off`.
-#[inline(always)]
-pub(crate) fn ldf(c: &mut Cpu, n: usize, a: u32, off: u32) -> FpuF32 {
-    let v = Addr(p(a, off)).read_fpu(c);
-    c.f[n] = v.0;
-    v
 }
 
 // ---------------------------------------------------------------------------
@@ -2348,12 +2077,6 @@ pub(crate) fn sub(a: u64, off: u32) -> u64 {
     sx((a as u32).wrapping_sub(off))
 }
 
-/// `addu a, b` on 64-bit registers.
-#[inline(always)]
-pub(crate) fn addu(a: u64, b: u64) -> u64 {
-    sx((a as u32).wrapping_add(b as u32))
-}
-
 // ---------------------------------------------------------------------------
 // cFEStateLobbyMenu_EnterRoom (0x00001bd460).
 
@@ -2626,37 +2349,6 @@ pub fn async_file_shutdown(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// Calls a target (direct or through the function table) returning to `ret`.
-pub(crate) fn call_fe_target(c: &mut Cpu, target: Target, ret: u32) -> Flow {
-    match target {
-        Target::Direct(f) => f.call(c, ret),
-        Target::Table(addr) => call_ptr(c, addr, ret),
-    }
-}
-
-/// The `cFE*` destructor shape: store the vtable `0x470000 - off` at
-/// `this + 8` (`this` is `a0`), then tail through `callee` returning to `ret`.
-pub(crate) fn fe_dtor_with_vtable(
-    c: &mut Cpu,
-    cycles: u64,
-    callee: Target,
-    vtable_off: u32,
-    ret: u32,
-) -> Flow {
-    c.cycles += cycles;
-    let frame = Frame::open(c, 0x10);
-    c.g[V0][0] = 0x47_0000;
-    frame.save_ra(c, 0);
-    c.g[V1][0] = c.g[A0][0];
-    c.g[V0][0] = sx(0x47_0000u32.wrapping_sub(vtable_off));
-    let vtable = c.g[V0][0];
-    Addr(r32(c, V1).wrapping_add(8)).sw(c, vtable);
-    call_fe_target(c, callee, ret)?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
 }
 
 /// `void cFEStateNetMessenger_UpdateScrollBar(self, int pos, int count)`
@@ -36366,57 +36058,7 @@ pub(crate) mod tests {
         c.bus.write32(GAME_GP.wrapping_sub(0x1efc), 0);
     }
 
-    /// The behaviour library singleton (a zeroed dummy, so
-    /// `BELibrary_GetInstance` neither constructs one nor reads the disc) and
-    /// a world whose race manager holds one rider (rider loops in the sound
-    /// and UI code would otherwise walk a garbage count and run away).
-    pub(crate) fn globals_2(c: &mut Cpu) {
-        c.bus.write32(GAME_GP.wrapping_sub(0x1f04), DATA + 0x6_c000);
-        let (world, ail, arr) = (DATA + 0x6_8000, DATA + 0x6_8100, DATA + 0x6_8200);
-        c.bus.write32(GAME_GP.wrapping_sub(0x848), world);
-        c.bus.write32(world + 0x84, ail);
-        c.bus.write32(ail + 0xc, arr);
-        c.bus.write32(arr + 8, 20);
-        c.bus.write32(arr + 0x28, DATA + 0x6_8400);
-        c.bus.write32(arr + 0x7c, 1);
-    }
-
-    /// Zero `words` words from the object page, so no callee reads a stale
-    /// value.
-    pub(crate) fn clear(c: &mut Cpu, base: u32, words: u32) {
-        for i in 0..words {
-            c.bus.write32(base + 4 * i, 0);
-        }
-    }
-
     // ---------------------------------------------------------------- net/fe
-
-    /// The game's pool allocator: `gp_2+0xdd8` ready plus four free nodes in
-    /// each of the seven size classes (8 to 512 bytes).
-    pub(crate) fn pool_allocator_2(c: &mut Cpu) {
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x32000),
-            (0x2a7c, 0x25800),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        let nodes = DATA + 0x2_8000;
-        for (i, (slot, head)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            let pool = DATA + 0x2_0000 + 0x100 * i;
-            let base = nodes + 0x100 * i;
-            for n in 0..4u32 {
-                let node = base + 0x40 * n;
-                c.bus.write32(node, if n == 3 { 0 } else { node + 0x40 });
-            }
-            c.bus.write32(pool + head, base);
-            c.bus.write32(GAME_GP + slot, pool);
-        }
-    }
 
     /// The main heap's arena header (initialised by [`heap_init`]).
     pub(crate) const MEM_HEAP: u32 = 0x004f_f250;
@@ -36475,59 +36117,11 @@ pub(crate) mod tests {
         );
     }
 
-    /// A machine for functions that call into game code: fake callees for the
-    /// misses, the pool free lists, a real heap arena, and (for some seeds) an
-    /// unwind at one of the function's first `calls` faked calls.
-    pub(crate) fn call_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let mut r = machine(c, seed, salt, 0);
-        pool_allocator_3(c);
-        heap_init(c);
-        c.bus.write32(fakes::LOG_COUNT, 0);
-        c.bus.write32(fakes::LOG_NEXT, fakes::LOG_START);
-        let unwind = if calls > 0 && r.next_u32() % 3 == 0 {
-            r.next_u32() % calls
-        } else {
-            u32::MAX
-        };
-        c.bus.write32(fakes::LOG_UNWIND_AT, unwind);
-        r
-    }
-
     // ----------------------------------------------------------------- child events
 
     // -------------------------------------------------- net account mem stepping
 
     // ------------------------------------------------------------ state ctors
-
-    /// The engine's size-class pool allocator: `gp+0xdd8` ready plus 64 free
-    /// nodes in each of the seven size classes, spaced by that class's block
-    /// size (so a returned block never overlaps the next free node). Without
-    /// it a class with an empty list recurses through `MEM_PoolAlloc`.
-    pub(crate) fn pool_allocator_4(c: &mut Cpu) {
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        // (gp slot, free-list head offset in the pool, block stride)
-        const POOLS: [(u32, u32, u32); 7] = [
-            (0x2a70, 0x800, 0x40),
-            (0x2a60, 0x2000, 0x40),
-            (0x2a6c, 0x6000, 0x40),
-            (0x2a7c, 0x32000, 0x40),
-            (0x2a84, 0x25800, 0x80),
-            (0x2a78, 0x20000, 0x100),
-            (0x2a68, 0x20000, 0x200),
-        ];
-        let mut pool = DATA + 0x2_0000;
-        let mut base = DATA + 0x6_0000;
-        for (slot, head, stride) in POOLS {
-            for n in 0..64u32 {
-                let node = base + stride * n;
-                c.bus.write32(node, if n == 63 { 0 } else { node + stride });
-            }
-            c.bus.write32(pool + head, base);
-            c.bus.write32(GAME_GP + slot, pool);
-            pool += 0x100;
-            base += 0x8000;
-        }
-    }
 
     // -----------------------------------------------------------------------
     // 0x1b0f60 cFEStateOnlineCharacterSelect_ctor.
@@ -36702,16 +36296,6 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn init_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        machine(c, seed, salt, 3);
-        be_library_4(c);
-        world(c);
-        pool(c);
-        c.g[A0][0] = DATA as u64;
-        // A null/zeroed engine makes the hash lookup miss and build a screen.
-        c.bus.write32(DATA + 0x10, DATA + 0x1000);
-    }
-
     pub(crate) const OBJ: u32 = DATA + 0x1000;
 
     pub(crate) const OBJ2: u32 = DATA + 0x2000;
@@ -36747,9 +36331,6 @@ pub(crate) mod tests {
 
     /// The object under test.
     pub(crate) const OBJ_2: u32 = DATA;
-
-    /// A second scratch object.
-    pub(crate) const OBJ2_2: u32 = DATA + 0x800;
 
     /// The zeroed BELibrary dummy.
     pub(crate) const BE: u32 = DATA + 0x3_0000;
@@ -37925,22 +37506,6 @@ pub(crate) mod tests {
         r
     }
 
-    pub(crate) const SEEDS_17: u32 = 120;
-
-    /// Every compared state must match: hard, caller-saved (`soft`) and LO/HI.
-    pub(crate) fn strict_2(g: GuestFn, h: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-        for seed in 0..seeds {
-            let r = compare(g, h, &|c| setup(c, seed));
-            assert!(
-                r.hard.is_empty() && r.soft.is_empty() && r.lohi.is_empty(),
-                "seed {seed}: hard={:#?} soft={:#?} lohi={:#?}",
-                r.hard,
-                r.soft,
-                r.lohi
-            );
-        }
-    }
-
     /// The `BELibrary` singleton (`gp - 0x1f04`) and the world (`gp - 0x848`).
     pub(crate) fn globals_13(c: &mut Cpu) {
         let be = DATA + 0x3_0000;
@@ -37977,14 +37542,6 @@ pub(crate) mod tests {
             w(c, pool_11 + head, base_18);
             w(c, GAME_GP + slot, pool_11);
         }
-    }
-
-    /// Scrambled state, the fake call hooks, `gp`, the globals_13 and the pools.
-    pub(crate) fn base_18(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let r = machine(c, seed, salt, 0);
-        globals_13(c);
-        pool_11(c);
-        r
     }
 
     /// `check`, but a caller-saved difference fails too: scratch registers are

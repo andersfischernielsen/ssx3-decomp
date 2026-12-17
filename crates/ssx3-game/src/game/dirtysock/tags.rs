@@ -305,11 +305,6 @@ pub fn tag_field_set_flags(c: &mut Cpu) {
     });
 }
 
-/// `lbu` of `a + off`.
-#[inline(always)]
-pub(crate) fn lbu(c: &mut Cpu, a: u32, off: u32) -> u64 {
-    Addr(p(a, off)).lbu(c)
-}
 // D_004960C0: low nibble -> character
 
 pub fn tag_field_set_binary(c: &mut Cpu) {

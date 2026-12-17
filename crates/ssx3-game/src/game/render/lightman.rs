@@ -244,11 +244,6 @@ pub(crate) mod callee {
         f: ee::s11::cFlagManager_GroupComputeVerts,
     };
 
-    pub const TYPED_PROCESS_SAVE: Callee = Callee {
-        addr: 0x0035_4948,
-        f: ee::s11::TypedProcess_Save,
-    };
-
     pub const MULTI_SPLINE_MODIFIER_DEBUG_DRAW_PATH: Callee = Callee {
         addr: 0x0034_5430,
         f: ee::s11::MultiSplineModifier_DebugDrawPath,
@@ -1027,12 +1022,6 @@ pub fn vfx_screen_tint_update(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `base + off` on a guest pointer (the `lw`/`sw` offsets).
-#[inline(always)]
-pub(crate) fn at(base: u64, off: u32) -> u32 {
-    (base as u32).wrapping_add(off)
 }
 
 /// `void Font_dtor(Font* f, int flags)` (0x3916c0): free the font and, when

@@ -1,14 +1,12 @@
 //! `src/fe/festateload.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-
 use crate::call::Callee;
 
 use ssx3_ee as ee;
-use ssx3_ee_rt::cpu::reg::*;
 
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -22,34 +20,9 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const WORLD_TRIGGER_MANAGER_DTOR: Callee = Callee {
-        addr: 0x002b_5988,
-        f: ee::s08::WorldTriggerManager_dtor,
-    };
-
-    pub const MODIFIER_BLOCK_FORWARD_V43: Callee = Callee {
-        addr: 0x0035_3020,
-        f: ee::s11::ModifierBlock_ForwardV43,
-    };
-
-    pub const MODIFIER_BLOCK_FORWARD_V42: Callee = Callee {
-        addr: 0x0035_3098,
-        f: ee::s11::ModifierBlock_ForwardV42,
-    };
-
     pub const WSCRIPT_CACHE_SET_DATA: Callee = Callee {
         addr: 0x003a_cc50,
         f: ee::s13::tWScriptCache_SetData,
-    };
-
-    pub const BE_LIBRARY_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::BELibrary_GetInstance,
-    };
-
-    pub const BE_LIBRARY_GET_SAVE_DATA_SIZE: Callee = Callee {
-        addr: 0x0014_e048,
-        f: ee::s01::BELibrary_GetSaveDataSize,
     };
 
     // Cross-shard calls the generator emitted as `call_indirect` (libc and
@@ -61,19 +34,7 @@ pub(crate) mod callee {
 }
 
 /// `gp`-relative globals used here.
-pub(crate) mod g {
-
-    /// The music player's song-instance pointer (`D_004A52D4` is at +0x21e4).
-    pub const WORLD_TRIGGER_MANAGER: i32 = 0x21e4;
-
-    /// The save buffer and its end (`BESaveInt`).
-    pub const SAVE_BUFFER: i32 = -0x1ecc;
-
-    pub const SAVE_BUFFER_END: i32 = -0x1ec8;
-
-    /// The `BEOptionInt` singleton head.
-    pub const BE_OPTION_SINGLETON: i32 = -0x1ee4;
-}
+pub(crate) mod g {}
 
 // ---------------------------------------------------------------------------
 // Forwards into another virtual method of `this`.
@@ -90,12 +51,6 @@ pub(crate) fn at(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
 }
 
-/// A `gp`-relative global address.
-#[inline(always)]
-pub(crate) fn glo(c: &Cpu, off: i32) -> u32 {
-    abi::r32(c, GP).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // Widget actions.
 
@@ -104,27 +59,11 @@ pub(crate) mod tests {
     use super::*;
 
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     // ------------------------------------------------------------- front end
 
     /// Where test objects live (all within [`DATA`]).
     pub(crate) const OBJ: u32 = DATA;
-
-    /// The behaviour library singleton (a zeroed dummy, so
-    /// `BELibrary_GetInstance` neither constructs one nor reads the disc) and
-    /// a world whose race manager holds one rider (rider loops in the sound
-    /// and UI code would otherwise walk a garbage count and run away).
-    pub(crate) fn globals(c: &mut Cpu) {
-        c.bus.write32(GAME_GP.wrapping_sub(0x1f04), DATA + 0x6_c000);
-        let (world, ail, arr) = (DATA + 0x6_8000, DATA + 0x6_8100, DATA + 0x6_8200);
-        c.bus.write32(GAME_GP.wrapping_sub(0x848), world);
-        c.bus.write32(world + 0x84, ail);
-        c.bus.write32(ail + 0xc, arr);
-        c.bus.write32(arr + 8, 20);
-        c.bus.write32(arr + 0x28, DATA + 0x6_8400);
-        c.bus.write32(arr + 0x7c, 1);
-    }
 
     /// Zero `n` words from the object page, so no callee reads a stale value.
     pub(crate) fn clear(c: &mut Cpu, base: u32, words: u32) {

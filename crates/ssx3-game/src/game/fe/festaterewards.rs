@@ -18,8 +18,6 @@ pub(crate) use crate::game::fe::festatetrophyroom::r;
 
 pub(crate) use crate::game::fe::ovstatelodge::fe_state_world;
 
-pub(crate) use crate::game::fe::ovstatepause::p;
-
 use crate::guest::Addr;
 use callee::*;
 use ssx3_ee as ee;
@@ -94,11 +92,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002f0368,
     };
 
-    pub const MOD_OBJ_RUN_SCRIPT_EVENT: Callee = Callee {
-        addr: 0x0034_fe00,
-        f: ee::s11::ModObj_RunScriptEvent19b8,
-    };
-
     pub const TAG_FIELD_COPY_TAG: Callee = Callee {
         addr: 0x003e_b198,
         f: ee::s14::TagFieldCopyTag,
@@ -107,16 +100,6 @@ pub(crate) mod callee {
     pub const TAG_FIELD_SET_RAW: Callee = Callee {
         addr: 0x003e_b1e0,
         f: ee::s14::TagFieldSetRaw,
-    };
-
-    pub const BENEWPLAYER_IS_SHARING_CHAR_RECORD: Callee = Callee {
-        addr: 0x0014_77e8,
-        f: ee::s01::BENewPlayerInt_IsSharingCharRecord,
-    };
-
-    pub const BECHAR_GET_OVERALL_RATING: Callee = Callee {
-        addr: 0x0014_8950,
-        f: ee::s01::BECharInt_GetOverallRating,
     };
 
     pub const VFX_PLANTS_GET_SWAY_MATRIX: Callee = Callee {
@@ -150,18 +133,6 @@ pub(crate) mod table_callee {
     pub const BUDDY_PRODUCT_COMPARE: u32 = 0x0041_65a8;
 
     pub const CODEC_DECODE_FRAME: u32 = 0x0040_2a10;
-
-    pub const BE_GET: u32 = 0x0014_dc80;
-
-    pub const BE_GET_INTERFACE_FV: u32 = 0x0014_dd58;
-
-    pub const UI_OPEN_FINISH_SCREEN: u32 = 0x0039_f840;
-
-    pub const OPERATOR_DELETE: u32 = 0x0031_7e50;
-
-    pub const AI_SET_AI_STATE: u32 = 0x0011_3b10;
-
-    pub const BE_SET_STATE: u32 = 0x0014_de68;
 
     pub const BXSTRING_CTOR: u32 = 0x0031_82d8;
 
@@ -332,12 +303,6 @@ pub fn cfe_state_reward_gallery_on_activate(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // cFEStateRewardGallery_CheckRewardsReady (0x00001d0238).
-
-/// A `gp_4`-relative global address.
-#[inline(always)]
-pub(crate) fn gp_4(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // Front-end screens.

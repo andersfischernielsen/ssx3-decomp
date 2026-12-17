@@ -638,21 +638,6 @@ pub(crate) mod callee {
         f: ee::s09::PS2VisualEffectsMan_ctor,
     };
 
-    pub const WORLD_OBJ_CTOR: Callee = Callee {
-        addr: 0x0034_fb90,
-        f: ee::s11::WorldObj_ctor_2,
-    };
-
-    pub const MOD_OBJ_CTOR: Callee = Callee {
-        addr: 0x0035_52d8,
-        f: ee::s11::ModObj_ctor_2,
-    };
-
-    pub const INTC_REMOVE_HANDLER: Callee = Callee {
-        addr: 0x0036_2008,
-        f: ee::s12::IntcTable_RemoveHandler,
-    };
-
     pub const EMITTER_RENDER: Callee = Callee {
         addr: 0x0037_08c0,
         f: ee::s12::Emitter_Render,
