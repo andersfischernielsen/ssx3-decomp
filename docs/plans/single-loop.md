@@ -106,6 +106,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Object eighth chunk (n22i, #228) | The last object writer list (movenode_4): all 9 assigned entries installed (634 object entries cumulative; 35 held entries remain in `docs/porting/object-held.tsv`). No new holds; deleted 9 replaced old bodies and 10 dead helpers plus dead constants/imports/statics across the old object units. | Complete: 637 object crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate RAM is identical to the baseline (0 bytes differ), so nothing is re-baselined. Dropped-argument audit: 608 unique pairs, 387 scanner `no`, all 221 non-`no` pairs closed in `docs/porting/object-dropped-args.tsv` (33 fixture-target, 188 manual NO-READ). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Backend first chunk (n23a, #229) | The complete `be` area as a new crate `ssx3-game-be` (41 writer lists across 19 units: be, bedbprofile, bedbreward, beintaggression, beintbagt, beintcharacter, beintecon, beintmission, beintnetwork, beintnewrace, beintoption, beintplayer, beintreward, beintsavefile, beintscore, beintstat, belibrary, beprepoststate, bestate): 510 of 519 assigned entries installed, each with a strict boundary test against its generated twin. The nine held entries are in `docs/porting/be-held.tsv` (`BEAggressionInt_LoadState`, `BE_EnsureDefaultBoltsEquipped`, `BE_ApplyBoltDependencies`, `BEOptionInt_GetQuickMessageKey`, `BELibrary_ResetPlayerProfile`, `BEBoltInt_GetRiderBoltState`, `BEBoltInt_SetBoltEquipped`, `BEBoltInt_CharRecordCall52368`, `BEBoltInt_GetRiderBoltStates`); their old bodies stay. Deleted 510 replaced old bodies and 628 dead helpers plus dead constants/imports/statics/structs/enums across the old be units. | Complete: 510 object-style be crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 12,142 bytes differ from `ds1-n23a-before.bin` across 1,260 ranges (dynamic backend state and heap residue, 0x44c468..0x1ff78d3). Dropped-argument audit: 503 unique pairs, 364 scanner `no`, all 139 non-`no` pairs closed in `docs/porting/be-dropped-args.tsv` (27 fixture-target, 112 manual NO-READ, including six variadic save-area READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -257,6 +259,11 @@ Its 32 MiB successor is
 The validation saves changed the gate by 16,153,284 bytes (game updates unchanged); relative to the previous commit with the same
 saves, 126 bytes differ intentionally across 51 ranges between 0xe7cb84 and 0x1ffd697.
 
+The n23a baseline keeps the passing n22i dump as `ds1-n23a-before.bin`.
+Its 32 MiB successor is
+`824830c81cafdf100e6513b445bbb7c93e0045e9af6082fa31c649db10aa9c11`.
+12,142 bytes differ intentionally across 1,260 ranges between 0x44c468 and 0x1ff78d3.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -264,8 +271,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n22i):
-fe 278, sound 64, dirtysock 141, object 35, be 519, main 510, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n23a):
+fe 278, sound 64, dirtysock 141, object 35, be 9, main 510, render 468, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,

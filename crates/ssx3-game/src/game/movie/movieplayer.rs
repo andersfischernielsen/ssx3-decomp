@@ -188,11 +188,6 @@ pub(crate) mod callee {
         f: ee::s06::f_00231278,
     };
 
-    pub const BEREWARD_INT_IS_PEAK_COMPLETE: Callee = Callee {
-        addr: 0x0015_7a78,
-        f: ee::s01::f_00157a78,
-    };
-
     pub const MC_MANAGER_READ_CURRENT_DIR_INFO: Callee = Callee {
         addr: 0x0024_1fb0,
         f: ee::s06::f_00241fb0,

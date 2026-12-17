@@ -431,21 +431,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003ac800,
     };
 
-    pub const BE_GET_RIDER_CHARACTER: Callee = Callee {
-        addr: 0x0014_a080,
-        f: ee::s01::f_0014a080,
-    };
-
-    pub const BE_LIBRARY_GET_INSTANCE_2: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::f_0014dc80,
-    };
-
-    pub const BE_LIBRARY_GET_INTERFACE_2: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::f_0014dd58,
-    };
-
     pub const SSX_AUDIO_GET_INSTANCE: Callee = Callee {
         addr: 0x0028_b180,
         f: ee::s07::f_0028b180,
@@ -464,11 +449,6 @@ pub(crate) mod callee {
     pub const MC_MANAGER_REQUEST_CARD_INFO: Callee = Callee {
         addr: 0x0023_fb20,
         f: ee::s06::f_0023fb20,
-    };
-
-    pub const REWARDS_FILE_UNLOAD: Callee = Callee {
-        addr: 0x0015_ae00,
-        f: ee::s01::RewardsFile_Unload,
     };
 
     pub const BOUNDED_CAMERA_ALGORITHM_BASE_CTOR: Callee = Callee {

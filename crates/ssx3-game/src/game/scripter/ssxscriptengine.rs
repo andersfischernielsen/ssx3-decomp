@@ -45,8 +45,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::festaterewards::callee::SEQ_LISTENER_ON_START;
 
-    pub(crate) use crate::game::main::gamemode::callee::BE_GET_RIDER_PROFILE;
-
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_DELETE_ALL;
 
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_DTOR_BODY;
@@ -122,11 +120,6 @@ pub(crate) mod callee {
         f: ee::s04::f_001ccc30,
     };
 
-    pub const BE_REWARD_INT_IS_PEAK_GOAL_COMPLETE: Callee = Callee {
-        addr: 0x0015_7bf0,
-        f: ee::s01::f_00157bf0,
-    };
-
     pub const CBX_STRING_CONCAT_COPY: Callee = Callee {
         addr: 0x0031_8540,
         f: ee::s10::f_00318540,
@@ -160,11 +153,6 @@ pub(crate) mod callee {
     pub const CAMERA_ALGORITHM_DEFAULT_FOV: Callee = Callee {
         addr: 0x0016_7e30,
         f: ee::s02::f_00167e30,
-    };
-
-    pub const BE_GET_RIDER_CHARACTER: Callee = Callee {
-        addr: 0x0014_a080,
-        f: ee::s01::f_0014a080,
     };
 
     pub const UI_LIST_FIRST_5: Callee = Callee {

@@ -481,21 +481,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003ac358,
     };
 
-    pub const BE_GET_RIDER_CHARACTER: Callee = Callee {
-        addr: 0x0014_a080,
-        f: ee::s01::f_0014a080,
-    };
-
-    pub const BE_GET_RIDER_PROFILE: Callee = Callee {
-        addr: 0x0014_a0e0,
-        f: ee::s01::f_0014a0e0,
-    };
-
-    pub const BE_GET_CHAR_PROFILE_EVENT_RECORD: Callee = Callee {
-        addr: 0x0015_2398,
-        f: ee::s01::f_00152398,
-    };
-
     pub const PATH_DATA_READ_FLOAT_3: Callee = Callee {
         addr: 0x0026_ba88,
         f: ee::s07::f_0026ba88,

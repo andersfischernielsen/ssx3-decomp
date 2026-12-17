@@ -102,16 +102,6 @@ pub(crate) mod callee {
         f: ee::s14::TagFieldSetRaw,
     };
 
-    pub const BENEWPLAYER_IS_SHARING_CHAR_RECORD: Callee = Callee {
-        addr: 0x0014_77e8,
-        f: ee::s01::BENewPlayerInt_IsSharingCharRecord,
-    };
-
-    pub const BECHAR_GET_OVERALL_RATING: Callee = Callee {
-        addr: 0x0014_8950,
-        f: ee::s01::BECharInt_GetOverallRating,
-    };
-
     pub const VFX_PLANTS_GET_SWAY_MATRIX: Callee = Callee {
         addr: 0x0038_f2a8,
         f: ee::s12::VfxPlants_GetSwayMatrix,

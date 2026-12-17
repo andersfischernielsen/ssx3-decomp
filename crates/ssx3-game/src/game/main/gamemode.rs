@@ -225,26 +225,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0014a0e0,
     };
 
-    pub const BE_NEW_PLAYER_INT_GET_SLOT: Callee = Callee {
-        addr: 0x0014_7798,
-        f: ee::s01::f_00147798,
-    };
-
-    pub const BE_REWARD_INT_GET_MEDAL_REWARD_ID: Callee = Callee {
-        addr: 0x0015_9080,
-        f: ee::s01::f_00159080,
-    };
-
-    pub const BE_REWARD_INT_IS_REWARD_GRANTED: Callee = Callee {
-        addr: 0x0015_a2e0,
-        f: ee::s01::f_0015a2e0,
-    };
-
-    pub const BE_REWARD_INT_GRANT_REWARD: Callee = Callee {
-        addr: 0x0015_9cd0,
-        f: ee::s01::f_00159cd0,
-    };
-
     // s03
 
     // s07

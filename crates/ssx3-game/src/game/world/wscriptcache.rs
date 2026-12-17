@@ -572,11 +572,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003b1290,
     };
 
-    pub const BE_SCORE_INT_GET_HIGH_SCORE_TABLE: Callee = Callee {
-        addr: 0x0014_ab20,
-        f: ee::s01::f_0014ab20,
-    };
-
     pub const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: Callee = Callee {
         addr: 0x0016_c628,
         f: ee::s02::f_0016c628,

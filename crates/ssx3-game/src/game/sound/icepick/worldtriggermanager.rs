@@ -131,9 +131,6 @@ pub(crate) mod callee {
 
     /// `IrradianceRef_GetEntry`.
     pub const IRRADIANCE_REF_GET_ENTRY: u32 = 0x002e_e010;
-
-    /// `__builtin_delete`.
-    pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
 }
 
 /// Cross-shard calls the generator emitted as `call_indirect(c, addr)`: they

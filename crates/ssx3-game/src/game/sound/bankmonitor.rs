@@ -222,21 +222,6 @@ pub(crate) mod callee {
         addr: 0x003e_13e8,
         f: ee::s14::f_003e13e8,
     };
-
-    pub const BUILTIN_DELETE_4: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::f_00317e50,
-    };
-
-    pub const BE_GET_EVENT_RECORD_INDEX: Callee = Callee {
-        addr: 0x0014_ab68,
-        f: ee::s01::f_0014ab68,
-    };
-
-    pub const BOLTS_FREE_DB: Callee = Callee {
-        addr: 0x0014_d240,
-        f: ee::s01::f_0014d240,
-    };
 }
 
 /// The monitor slots `PATH_PlatRefreshStatus` walks (`D_004D3E98`, 24

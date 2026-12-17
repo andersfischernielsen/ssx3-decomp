@@ -42,26 +42,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const GET_PLAYER_INSTANCE: Callee = Callee {
-        addr: 0x0014_5970,
-        f: ee::s01::f_00145970,
-    };
-
-    pub const GET_HUMAN_RIDER: Callee = Callee {
-        addr: 0x0014_6e98,
-        f: ee::s01::f_00146e98,
-    };
-
-    pub const GET_CHARACTER: Callee = Callee {
-        addr: 0x0014_7398,
-        f: ee::s01::f_00147398,
-    };
-
-    pub const GET_TRACK_PEAK: Callee = Callee {
-        addr: 0x0014_4c78,
-        f: ee::s01::f_00144c78,
-    };
-
     /// `void cTransitionMan_Stop(cTransitionMan*)` (0x2e4578): ends the fade.
     pub const TRANSITION_MAN_STOP: Callee = Callee {
         addr: 0x002e_4578,
@@ -505,7 +485,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
@@ -513,16 +492,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::clear;
 
     use ssx3_ee as ee;
-
-    pub(crate) const SEEDS: u32 = 250;
-
-    /// Scrambled registers, the game's gp, and optional fake-call hooks.
-    pub(crate) fn base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed as u64) << 8 ^ salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        r
-    }
 
     // ------------------------------------------ MultiSplineModifier_DebugDrawPath
 

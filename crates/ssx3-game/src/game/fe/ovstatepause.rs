@@ -88,11 +88,6 @@ pub(crate) mod callee {
         f: ee::s13::MPEG2_Flush_Buffer,
     };
 
-    pub const BE_NEW_PLAYER_INT_GET_SLOT: Callee = Callee {
-        addr: 0x0014_7798,
-        f: ee::s01::BENewPlayerInt_GetSlot,
-    };
-
     pub const EA_MEM_SET: Callee = Callee {
         addr: 0x003e_6448,
         f: ee::s14::EA_MemSet,

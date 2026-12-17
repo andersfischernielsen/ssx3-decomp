@@ -487,21 +487,6 @@ pub(crate) mod callee {
         f: ee::s06::f_00231d60,
     };
 
-    pub const BE_LIBRARY_GET_INSTANCE_2: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::f_0014dc80,
-    };
-
-    pub const BE_LIBRARY_GET_INTERFACE_2: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::f_0014dd58,
-    };
-
-    pub const BE_OPTION_INT_SWAP_PLAYER_FLAGS: Callee = Callee {
-        addr: 0x0014_eb08,
-        f: ee::s01::f_0014eb08,
-    };
-
     pub const UI_OBJECT_UPDATE_ANIM: Callee = Callee {
         addr: 0x003a_0000,
         f: ee::s13::f_003a0000,
@@ -667,21 +652,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002e2550,
     };
 
-    pub const BE_GET_RIDER_PROFILE_5: Callee = Callee {
-        addr: 0x0014_a0e0,
-        f: ee::s01::f_0014a0e0,
-    };
-
-    pub const BENEW_PLAYER_INT_GET_SLOT_2: Callee = Callee {
-        addr: 0x0014_7798,
-        f: ee::s01::f_00147798,
-    };
-
-    pub const BE_SET_CHAR_PROFILE_FLAG: Callee = Callee {
-        addr: 0x0015_2430,
-        f: ee::s01::f_00152430,
-    };
-
     pub const GAME_RAND_NEXT: Callee = Callee {
         addr: 0x0023_7cd8,
         f: ee::s06::f_00237cd8,
@@ -710,16 +680,6 @@ pub(crate) mod callee {
     pub const TRANSITION_EFFECT_DRAW_RECT: Callee = Callee {
         addr: 0x002e_b938,
         f: ee::s09::f_002eb938,
-    };
-
-    pub const BE_RESET_PROFILE_CHARACTERS: Callee = Callee {
-        addr: 0x0015_67b8,
-        f: ee::s01::f_001567b8,
-    };
-
-    pub const BE_COPY_PROFILE: Callee = Callee {
-        addr: 0x0014_e9c0,
-        f: ee::s01::f_0014e9c0,
     };
 
     // `call_indirect` targets the generator left as table calls.
@@ -752,16 +712,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0014a080,
     };
 
-    pub const BE_COUNT_COLLECTED_ON_PEAK: Callee = Callee {
-        addr: 0x0015_3708,
-        f: ee::s01::f_00153708,
-    };
-
-    pub const BE_COUNT_COMPLETED_ON_PEAK: Callee = Callee {
-        addr: 0x0015_44d0,
-        f: ee::s01::f_001544d0,
-    };
-
     pub const GAME_STATE_LOAD_STATE_2: Callee = Callee {
         addr: 0x0023_3b28,
         f: ee::s06::f_00233b28,
@@ -782,16 +732,6 @@ pub(crate) mod callee {
         f: ee::s12::f_0038dc68,
     };
 
-    pub const BE_GET_CHAR_PROFILE_EVENT_RECORD: Callee = Callee {
-        addr: 0x0015_2398,
-        f: ee::s01::f_00152398,
-    };
-
-    pub const BE_NEW_PLAYER_INT_GET_SLOT_3: Callee = Callee {
-        addr: 0x0014_7798,
-        f: ee::s01::f_00147798,
-    };
-
     pub const BOLT_FILE_ACQUIRE: Callee = Callee {
         addr: 0x0019_da10,
         f: ee::s03::f_0019da10,
@@ -800,11 +740,6 @@ pub(crate) mod callee {
     pub const REWARDS_FILE_PARSE: Callee = Callee {
         addr: 0x0015_a818,
         f: ee::s01::f_0015a818,
-    };
-
-    pub const BE_BACKUP_CHARACTER: Callee = Callee {
-        addr: 0x0015_6950,
-        f: ee::s01::f_00156950,
     };
 
     pub const UI_OBJECT_CTOR_3: Callee = Callee {
@@ -988,10 +923,6 @@ pub(crate) mod table {
     pub(crate) use crate::game::ai::computer::table::STR_HASH;
 
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
-
-    pub const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-
-    pub const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
     pub const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 
@@ -2263,12 +2194,6 @@ pub(crate) fn p_6(a: u64, off: u32) -> u32 {
 #[inline(always)]
 pub(crate) fn sub(a: u64, off: u32) -> u64 {
     sx((a as u32).wrapping_sub(off))
-}
-
-/// `addu a, b` on 64-bit registers.
-#[inline(always)]
-pub(crate) fn addu(a: u64, b: u64) -> u64 {
-    sx((a as u32).wrapping_add(b as u32))
 }
 
 // ---------------------------------------------------------------------------

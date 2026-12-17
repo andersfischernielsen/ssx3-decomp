@@ -713,11 +713,6 @@ pub(crate) mod callee {
         f: ee::s12::f_00370d60,
     };
 
-    pub const CLEAR_NEW_REWARDS: Callee = Callee {
-        addr: 0x0015_a510,
-        f: ee::s01::f_0015a510,
-    };
-
     pub const RIDER_GET_MAIN_STATE: Callee = Callee {
         addr: 0x0011_fe98,
         f: ee::s00::f_0011fe98,
@@ -776,16 +771,6 @@ pub(crate) mod callee {
     pub const GAME_PROCESS_DTOR: Callee = Callee {
         addr: 0x0035_46c8,
         f: ee::s11::f_003546c8,
-    };
-
-    pub const BE_GET_RIDER_PROFILE: Callee = Callee {
-        addr: 0x0014_a0e0,
-        f: ee::s01::f_0014a0e0,
-    };
-
-    pub const BE_GET_RIDER_CHARACTER: Callee = Callee {
-        addr: 0x0014_a080,
-        f: ee::s01::f_0014a080,
     };
 
     pub const BE_GET_TRACK_INFO: Callee = Callee {

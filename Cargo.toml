@@ -7,6 +7,7 @@ members = [
     "crates/ssx3-game-base",
     "crates/ssx3-game-sys",
     "crates/ssx3-game-path",
+    "crates/ssx3-game-be",
     "crates/ssx3-game-object",
     "crates/ssx3-game-dirtysock",
     "crates/ssx3-game-sound",

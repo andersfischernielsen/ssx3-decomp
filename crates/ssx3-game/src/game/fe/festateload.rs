@@ -32,16 +32,6 @@ pub(crate) mod callee {
         f: ee::s13::tWScriptCache_SetData,
     };
 
-    pub const BE_LIBRARY_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::BELibrary_GetInstance,
-    };
-
-    pub const BE_LIBRARY_GET_SAVE_DATA_SIZE: Callee = Callee {
-        addr: 0x0014_e048,
-        f: ee::s01::BELibrary_GetSaveDataSize,
-    };
-
     // Cross-shard calls the generator emitted as `call_indirect` (libc and
     // the frontend base states).
     pub const STRLEN_COPY: u32 = 0x0041_66f4;
@@ -55,14 +45,6 @@ pub(crate) mod g {
 
     /// The music player's song-instance pointer (`D_004A52D4` is at +0x21e4).
     pub const WORLD_TRIGGER_MANAGER: i32 = 0x21e4;
-
-    /// The save buffer and its end (`BESaveInt`).
-    pub const SAVE_BUFFER: i32 = -0x1ecc;
-
-    pub const SAVE_BUFFER_END: i32 = -0x1ec8;
-
-    /// The `BEOptionInt` singleton head.
-    pub const BE_OPTION_SINGLETON: i32 = -0x1ee4;
 }
 
 // ---------------------------------------------------------------------------

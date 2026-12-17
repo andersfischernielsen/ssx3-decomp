@@ -6,6 +6,7 @@ pub(crate) use crate::game::ai::computer::fr_2 as fr;
 pub(crate) use crate::game::ai::computer::setf_2 as setf;
 #[cfg(test)]
 use crate::ps2f::FpuF32;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
@@ -79,11 +80,6 @@ pub(crate) mod target {}
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
 
-/// A `gp_4`-relative global.
-#[inline(always)]
-pub(crate) fn gp_4(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
 #[cfg(test)]
 
 /// On the ground the board turns towards the velocity by a share of its
@@ -238,10 +234,6 @@ pub(crate) fn vu_spill(c: &mut Cpu, frame: Frame, tmp: u32, dst: &[u32]) {
 // Rider-derived state constructors (RiderGroundState_ctor, RiderWipeoutState_ctor,
 // RiderWipeoutSub_ctor, RiderHandplantState_ctor): gcc 2.9x constructors of
 // objects with a virtual `cRider` base.
-
-/// The table base the generated code builds with `lui 0x46` (`0x460000`):
-/// the `Rider*Sub_dtor` bodies copy their constants from `HI - k`.
-pub(crate) const HI: u32 = 0x0046_0000;
 
 #[cfg(test)]
 pub(crate) mod tests {

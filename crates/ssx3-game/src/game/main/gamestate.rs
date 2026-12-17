@@ -424,11 +424,6 @@ pub(crate) mod callee {
         f: ee::s06::GameState_LoadState,
     };
 
-    pub const BE_GET_RIDER_PROFILE: Callee = Callee {
-        addr: 0x0014_a0e0,
-        f: ee::s01::BE_GetRiderProfile,
-    };
-
     pub const BE_LIBRARY_GET_INSTANCE_3: Callee = Callee {
         addr: 0x0014_dc80,
         f: ee::s01::BELibrary_GetInstance,
@@ -437,16 +432,6 @@ pub(crate) mod callee {
     pub const BE_LIBRARY_GET_INTERFACE_3: Callee = Callee {
         addr: 0x0014_dd58,
         f: ee::s01::BELibrary_GetInterface,
-    };
-
-    pub const BE_ECON_INT_GET_TOTAL_EARNED: Callee = Callee {
-        addr: 0x0015_09c0,
-        f: ee::s01::BEEconInt_GetTotalEarned,
-    };
-
-    pub const BOLTS_FIND_BOLT_INDEX: Callee = Callee {
-        addr: 0x0014_d448,
-        f: ee::s01::Bolts_FindBoltIndex,
     };
 
     pub const SECTION_ALLOCATOR_CTOR: Callee = Callee {

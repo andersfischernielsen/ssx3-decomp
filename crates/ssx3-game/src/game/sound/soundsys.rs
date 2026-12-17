@@ -157,12 +157,6 @@ pub(crate) mod table_callee {}
 // ---------------------------------------------------------------------------
 // DJ speech wrappers.
 
-/// A `gp_4`-relative global address.
-#[inline(always)]
-pub(crate) fn gp_4(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // Audio announcer lines.
 

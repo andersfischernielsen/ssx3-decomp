@@ -880,11 +880,6 @@ pub(crate) mod callee {
         f: ee::s10::cBXString_assign_cstr,
     };
 
-    pub const BXSTRING_ASSIGN_COPY: Callee = Callee {
-        addr: 0x0031_83d8,
-        f: ee::s10::cBXString_AssignCopy,
-    };
-
     pub const BXSTRING_CONCAT_IN_PLACE: Callee = Callee {
         addr: 0x0031_8830,
         f: ee::s10::cBXString_ConcatInPlace,

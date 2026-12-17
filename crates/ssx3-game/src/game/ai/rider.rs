@@ -153,16 +153,6 @@ pub(crate) mod callee {
         f: ee::s13::MPEG2_marker_bit,
     };
 
-    pub const BE_GET_RIDER_PROFILE_2: Callee = Callee {
-        addr: 0x0014_a0e0,
-        f: ee::s01::BE_GetRiderProfile,
-    };
-
-    pub const BENEW_PLAYER_INT_GET_SLOT: Callee = Callee {
-        addr: 0x0014_7798,
-        f: ee::s01::BENewPlayerInt_GetSlot,
-    };
-
     pub const WORLD_CACHE_RESET: Callee = Callee {
         addr: 0x003a_7f90,
         f: ee::s13::cWorldCache_Reset,
