@@ -527,11 +527,6 @@ pub(crate) mod callee {
         f: ee::s15::f_00417828,
     };
 
-    pub const CINSTANCE_NODE_CTOR_V: Callee = Callee {
-        addr: 0x0034_fb90,
-        f: ee::s11::f_0034fb90,
-    };
-
     pub const FONT_FREE: Callee = Callee {
         addr: 0x0039_19e8,
         f: ee::s12::f_003919e8,
@@ -575,11 +570,6 @@ pub(crate) mod callee {
     pub const MPEG2_FLUSH_BUFFER_3: Callee = Callee {
         addr: 0x003b_1290,
         f: ee::s13::f_003b1290,
-    };
-
-    pub const BE_SCORE_INT_GET_HIGH_SCORE_TABLE: Callee = Callee {
-        addr: 0x0014_ab20,
-        f: ee::s01::f_0014ab20,
     };
 
     pub const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: Callee = Callee {

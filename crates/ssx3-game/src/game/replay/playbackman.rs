@@ -617,11 +617,6 @@ fn playback_man_load_playback_resume(c: &mut Cpu) {
     });
 }
 
-/// `base + off` as a guest address (`addiu`; `off` may be negative).
-pub(crate) fn oc683_off(base: u64, off: i32) -> u32 {
-    (base as u32).wrapping_add(off as u32)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

@@ -3,10 +3,10 @@
 
 #[cfg(test)]
 pub(crate) use crate::game::ai::rider::rate_step_60;
-pub(crate) use crate::game::main::gamemode::low as low_2;
 #[cfg(test)]
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -50,13 +50,6 @@ pub(crate) mod table {
 
 // ---------------------------------------------------------------------------
 // Rider metrics and state.
-
-/// `swc1 f, off(reg)`.
-#[inline]
-pub(crate) fn swc1_r(c: &mut Cpu, f: usize, reg: usize, off: u32) {
-    let a = low_2(c, reg).wrapping_add(off);
-    c.swc1(f, a);
-}
 
 // ---------------------------------------------------------------------------
 // Rider metrics HUD slots.

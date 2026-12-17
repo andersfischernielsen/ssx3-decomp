@@ -57,10 +57,7 @@ pub(crate) fn close(c: &mut Cpu, n: u32) {
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::scramble;
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     use ssx3_ee as ee;
     // gp - 0x428c
@@ -68,15 +65,6 @@ pub(crate) mod tests {
     // -------------------------------------------------------------- front end
 
     // ------------------------------------------------------- front end widgets
-
-    /// Scrambled registers and a game-like `gp` (no fake-call hooks: these
-    /// tests only reach callees that are already ported).
-    pub(crate) fn base_3(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = Rng(0x47_0133 ^ ((seed as u64) << 9) ^ salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        r
-    }
 
     // ------------------------------------------------------------------- FE.
 

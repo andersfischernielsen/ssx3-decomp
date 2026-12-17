@@ -1827,17 +1827,18 @@ pub(crate) fn part(c: &mut Cpu, node: u32) -> PartGuard {
 }
 
 /// `AppModule_RenderFade` is about to draw its black rectangle: cover the
-/// window with it while the guard lives, when the menus are `Dynamic` and the
-/// window is wider than 4:3. An `opaque` one stays as it is on any screen:
-/// the game draws nothing else in that frame (the front end's render and
-/// `GameModule_Render` alike stop there), so it is black already, and a
-/// race's first lens flares are tested against the depth the last one left.
-pub(crate) fn fade(opaque: bool) -> PartGuard {
+/// window with it while the returned guard lives, when the menus are
+/// `Dynamic` and the window is wider than 4:3. An `opaque` one stays as it is
+/// on any screen: the game draws nothing else in that frame (the front end's
+/// render and `GameModule_Render` alike stop there), so it is black already,
+/// and a race's first lens flares are tested against the depth the last one
+/// left. (`ssx3_game_main::gameload::set_fade_cover`.)
+pub(crate) fn fade(opaque: bool) -> Option<Box<dyn std::any::Any>> {
     if !direct::active() || ssx3_core::view::menu_aspect() != MenuAspect::Dynamic {
-        return PartGuard(None);
+        return None;
     }
-    let map = fade_map(opaque, ssx3_core::view::layout_squeeze());
-    PartGuard(map.map(|m| direct::set_x_map(Some(m))))
+    let map = fade_map(opaque, ssx3_core::view::layout_squeeze())?;
+    Some(Box::new(PartGuard(Some(direct::set_x_map(Some(map))))))
 }
 
 /// [`fade`]'s map at 2D squeeze `squeeze`; `None` for an opaque fade (see

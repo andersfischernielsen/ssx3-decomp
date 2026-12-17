@@ -5,16 +5,14 @@ use crate::abi;
 use crate::abi::r32;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::sp;
+
 use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::VSlot;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::be::beprepoststate::ea;
-pub(crate) use crate::game::be::beprepoststate::gp_rel;
-pub(crate) use crate::game::visualfx::boardtrailfx::p;
+
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -34,36 +32,22 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         anim_object_get_node_position,
         "AnimObject_GetNodePosition",
     ),
-    (
-        0x0034_ebe0,
-        anim_object_is_time_in_window,
-        "AnimObject_IsTimeInWindow",
-    ),
-    (0x0034_ee68, floating_v01, "Floating_v01"),
     (0x0034_e698, anim_object_v42, "AnimObject_v42"),
     (
         0x0034_e798,
         anim_object_compute_node_velocities,
         "AnimObject_ComputeNodeVelocities",
     ),
-    (0x0034_ec58, floating_ctor, "Floating_ctor"),
     (0x0034_ed88, floating_ctor_2_2, "Floating_ctor_2"),
 ];
 
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-
-    pub(crate) use crate::game::wscript::wscriptman::callee::FLOATING_V49;
-
-    pub(crate) use crate::game::wscript::wscriptman::callee::MOD_OBJ_DTOR;
-}
+pub(crate) mod callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
-pub(crate) mod table {
-    pub(crate) use crate::game::wscript::wscriptman::table::BUILTIN_DELETE;
-}
+pub(crate) mod table {}
 
 /// `void AnimObject_GetNodePosition(AnimObject *obj, int node, void *out,
 /// void *arg)` (0x34e600): if `node` equals `obj->selected(+0x2c)`, copy the
@@ -122,91 +106,6 @@ pub fn anim_object_get_node_position(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `void Floating_v01(Floating* self, int flags)` (0x34ee68): the anim
-/// node's destructor: install the vtable, run the subclass teardown, free
-/// the owned block and the base object.
-pub fn floating_v01(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 20;
-        let frame = Frame::open(c, 0x30);
-        c.g[V0][0] = 0x48_f858; // D_0048F858
-        frame.save(c, S0, 0x20);
-        frame.save(c, S1, 0x10);
-        let this = r32(c, A0);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save_ra(c, 0);
-        c.g[S1][0] = c.g[A1][0];
-        Addr(p(this, 0xc)).sw(c, c.g[V0][0]);
-        callee::FLOATING_V49.call(c, 0x0034_ee90)?;
-        c.g[A0][0] = Addr(p(this, 0x74)).lw(c);
-        call_ptr(c, table::BUILTIN_DELETE, 0x0034_ee98)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = c.g[S1][0];
-        callee::MOD_OBJ_DTOR.call(c, 0x0034_eea4)?;
-        frame.restore(c, S0, 0x20);
-        frame.restore(c, S1, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `int AnimObject_IsTimeInWindow(AnimObject* self, float t)` (0x34EBE0): is
-/// `t` inside the object's [start, end) play window? A start of 1e10 means
-/// "no window"; a window that ends before it starts wraps.
-pub fn anim_object_is_time_in_window(c: &mut Cpu) {
-    c.cycles += 6;
-    c.lwc1(0, gp_rel(c, -0x2aa0)); // the "no window" sentinel (1e10)
-    c.lwc1(1, ea(c.g[A0][0], 8)); // start
-    c.c_eq_s(1, 0);
-    let no_window = c.fcc();
-    c.g[V0][0] = 0;
-    if no_window {
-        c.cycles += 2;
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 4;
-    c.lwc1(0, ea(c.g[A0][0], 0xc)); // end
-    c.c_lt_s(1, 0);
-    if !c.fcc() {
-        // start >= end: the window wraps, so [end, start) is outside.
-        c.cycles += 4;
-        c.c_le_s(0, 12);
-        c.g[V0][0] = 0;
-        if c.fcc() {
-            c.cycles += 4;
-            c.c_lt_s(12, 1);
-            c.g[V0][0] = 1;
-            if c.fcc() {
-                c.cycles += 2;
-                abi::ret(c);
-                return;
-            }
-            c.cycles += 1;
-            c.g[V0][0] = 0;
-        }
-        c.cycles += 2;
-        abi::ret(c);
-        return;
-    }
-    // start < end: start <= t < end.
-    c.cycles += 3;
-    c.c_le_s(1, 12);
-    if c.fcc() {
-        c.cycles += 3;
-        c.c_lt_s(12, 0);
-        if c.fcc() {
-            c.cycles += 2;
-            c.g[V0][0] = 1;
-            abi::ret(c);
-            return;
-        }
-    }
-    c.cycles += 2;
-    abi::ret(c);
 }
 
 pub(crate) mod aoani {}
@@ -634,111 +533,6 @@ pub fn anim_object_v42(c: &mut Cpu) {
     });
 }
 
-/// `cFloatingNode_cFloatingNode(self, bucket, instRecord, info)` (0x34ec58):
-/// the moving-node constructor for floating (spring-mounted) nodes. Builds
-/// the ModObj (kind 0xe), sets the vtable, copies the spring and damping
-/// constants from `info` (torque scaled by 1e-6), zeroes the motion state,
-/// takes the root position from the instance transform, allocates one frame
-/// per mesh and sets the instance's flag bit 2 (bit 1 off).
-pub fn floating_ctor(c: &mut Cpu) {
-    const MOD_OBJ_CTOR: Callee = Callee {
-        addr: 0x0035_5280,
-        f: ee::s11::ModObj_ctor,
-    };
-    const ALLOC_BOUND_BOX: Callee = Callee {
-        addr: 0x0034_eeb8,
-        f: ee::s11::Floating_AllocBoundBox,
-    };
-    guest(c, |c| -> Flow {
-        c.cycles += 56;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x40);
-        c.g[S0][0] = c.g[A3][0];
-        frame.save(c, S1, 0x30);
-        c.g[S1][0] = c.g[A0][0];
-        c.g[A3][0] = c.g[A2][0];
-        frame.save(c, S2, 0x20);
-        frame.save_ra(c, 0x10);
-        c.g[A2][0] = 0xe;
-        MOD_OBJ_CTOR.call(c, 0x0034_ec80)?;
-
-        let me = r32(c, S1);
-        let info = r32(c, S0);
-        c.g[S2][0] = sx(me.wrapping_add(0x74));
-        c.g[V1][0] = 0x490000;
-        c.lwc1(3, r32(c, GP).wrapping_sub(0x2a9c)); // f3 = 1e-6
-        c.g[V1][0] = sx(r32(c, V1).wrapping_sub(0x7a8));
-        c.g[A1][0] = Addr(me.wrapping_add(0x18)).lw(c);
-        Addr(me.wrapping_add(0xc)).sw(c, c.g[V1][0]);
-        c.g[A0][0] = c.g[S1][0];
-        c.lwc1(0, info.wrapping_add(4));
-        c.swc1(0, me.wrapping_add(0x2c));
-        c.lwc1(1, info.wrapping_add(8));
-        c.swc1(1, me.wrapping_add(0x30));
-        c.lwc1(0, info.wrapping_add(0x14));
-        c.swc1(0, me.wrapping_add(0x34));
-        c.lwc1(1, info.wrapping_add(0xc));
-        c.swc1(1, me.wrapping_add(0x38));
-        c.lwc1(2, info.wrapping_add(0x10));
-        c.swc1(2, me.wrapping_add(0x3c));
-        c.lwc1(0, info.wrapping_add(0x18));
-        c.mul_s(0, 0, 3);
-        c.swc1(0, me.wrapping_add(0x40));
-        // The root position: the instance transform's translation quad.
-        c.lq(2, r32(c, A1).wrapping_add(0x40));
-        Addr(me.wrapping_add(0x54)).sw(c, 0);
-        c.sq(2, sp(c));
-        Addr(me.wrapping_add(0x5c)).sw(c, 0);
-        c.lwc1(0, sp(c).wrapping_add(8));
-        Addr(me.wrapping_add(0x60)).sw(c, 0);
-        Addr(me.wrapping_add(0x64)).sw(c, 0);
-        Addr(me.wrapping_add(0x6c)).sw(c, 0);
-        Addr(me.wrapping_add(0x70)).sw(c, 0);
-        Addr(me.wrapping_add(0x48)).sw(c, 0);
-        Addr(me.wrapping_add(0x44)).sw(c, 0);
-        Addr(me.wrapping_add(0x78)).sw(c, 0);
-        c.swc1(0, me.wrapping_add(0x50));
-        c.swc1(0, me.wrapping_add(0x4c));
-        ALLOC_BOUND_BOX.call(c, 0x0034_ed0c)?;
-
-        // One frame per mesh of the instance's model.
-        c.g[V1][0] = Addr(r32(c, S1).wrapping_add(0x18)).lw(c);
-        c.g[A1][0] = sx(0x490000u32.wrapping_sub(0x1780));
-        c.g[A2][0] = 0x2000_0000;
-        c.g[V0][0] = Addr(r32(c, V1).wrapping_add(0x80)).lw(c);
-        c.g[A3][0] = 0;
-        c.g[S0][0] = Addr(r32(c, V0).wrapping_add(4)).lw(c);
-        c.g[A0][0] = sx(r32(c, S0) << 6);
-        call_ptr(c, 0x0031_7e30, 0x0034_ed30)?;
-        let none = c.g[S0][0] == 0;
-        c.g[V1][0] = sx(r32(c, S0).wrapping_sub(1));
-        if !none {
-            c.cycles += 2;
-            c.g[A0][0] = u64::MAX;
-        }
-        c.cycles += 18;
-        let frames = c.g[V0][0];
-        Addr(r32(c, S2)).sw(c, frames);
-        c.g[A1][0] = 0xffff_ffff_ffff_fffd;
-        c.g[V0][0] = c.g[S1][0];
-        c.g[A0][0] = Addr(r32(c, S1).wrapping_add(0x12)).lhu(c);
-        c.g[A2][0] = Addr(r32(c, S1).wrapping_add(0x18)).lw(c);
-        c.g[A0][0] |= 1;
-        frame.restore(c, S0, 0x40);
-        Addr(r32(c, S1).wrapping_add(0x12)).sh(c, c.g[A0][0]);
-        frame.restore(c, S1, 0x30);
-        c.g[V1][0] = Addr(r32(c, A2).wrapping_add(8)).lw(c);
-        frame.restore(c, S2, 0x20);
-        c.g[V1][0] &= c.g[A1][0];
-        frame.restore_ra(c, 0x10);
-        c.g[V1][0] |= 4;
-        let fl = c.g[V1][0];
-        Addr(r32(c, A2).wrapping_add(8)).sw(c, fl);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// `Floating_ctor_2(self, int, Stream* s)` (0x34ed88): the second floating
 /// node constructor, the same node without the spring setup. Builds the
 /// `ModObj` (`ModObj_ctor_2`), sets the vtable (0x48f858) and clears the part
@@ -851,14 +645,9 @@ pub(crate) mod tests {
     use crate::difftest::fakes::*;
 
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::be::beprepoststate::tests::belib;
-    pub(crate) use crate::game::be::beprepoststate::tests::w;
-    pub(crate) use crate::game::wscript::wscriptman::tests::alloc_ready;
-    pub(crate) use crate::game::wscript::wscriptman::tests::clear_3 as clear;
     pub(crate) use crate::game::wscript::wscriptman::tests::load;
-    pub(crate) use crate::game::wscript::wscriptman::tests::SEEDS_6 as SEEDS;
+
     use ssx3_ee as ee;
 
     #[test]
@@ -898,55 +687,8 @@ pub(crate) mod tests {
         ) as u32
     }
 
-    #[test]
-    fn floating_v01_matches() {
-        check(
-            ee::s11::f_0034ee68__generated,
-            floating_v01,
-            SEEDS,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x34ee_68, 0);
-                alloc_ready(c);
-                let this = DATA + 0x100;
-                clear(c, this, 0x200);
-                let owned = if seed % 2 == 0 {
-                    0
-                } else {
-                    heap_block(c, 0x30)
-                };
-                c.bus.write32(this + 0x74, owned);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = (seed % 3 == 0) as u64;
-            },
-        );
-    }
-
     pub(crate) fn fb(x: f32) -> u32 {
         x.to_bits()
-    }
-
-    #[test]
-    fn anim_object_is_time_in_window_matches() {
-        check(
-            ee::s11::f_0034ebe0__generated,
-            anim_object_is_time_in_window,
-            150,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0034_ebe0, 0);
-                belib(c);
-                c.g[A0][0] = DATA as u64;
-                c.f[12] = r.edge_f32();
-                w(c, GAME_GP - 0x2aa0, fb(1.0e10));
-                let (start, end) = match seed % 4 {
-                    0 => (1.0e10, 2.0),
-                    1 => (1.0, 2.0),
-                    2 => (2.0, 1.0),
-                    _ => (-1.0, 1.0),
-                };
-                w(c, DATA + 8, fb(start));
-                w(c, DATA + 0xc, fb(end));
-            },
-        );
     }
 
     use crate::difftest::fakes;
@@ -1051,71 +793,6 @@ pub(crate) mod tests {
                 }
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(body);
-            },
-        );
-    }
-
-    use crate::difftest::elf_image;
-    use crate::difftest::fill;
-
-    /// The `ModObj_ctor` fixture of `anim_object_base_ctor_matches`: process
-    /// lists, world -> focus, the node's model with `defs` definitions.
-    pub(crate) fn mod_obj_fixture(c: &mut Cpu, r: &mut crate::difftest::Rng, node: u32, defs: u32) {
-        const PROCS: u32 = DATA + 0x1000;
-        const TAILS: u32 = DATA + 0x1400;
-        const WORLD: u32 = DATA + 0x2000;
-        const FOCUS: u32 = DATA + 0x3000;
-        const DEF: u32 = DATA + 0x400;
-        c.bus.write32(GAME_GP + 0x2898 + 4, PROCS);
-        for i in 0..4 {
-            c.bus.write32(PROCS + 0x44 * i, r.next_u32());
-            c.bus.write32(PROCS + 0x44 * i + 8, TAILS + 0x40 * i);
-            c.bus
-                .write32(PROCS + 0x44 * i + 0x28, TAILS + 0x40 * i + 0x20);
-        }
-        fill(c, r, 0x0044_aff0, 0x20);
-        c.bus.write32(GAME_GP - 0x848, WORLD);
-        c.bus.write32(WORLD + 0x84, WORLD + 0x100);
-        c.bus.write32(WORLD + 0x100 + 0xc, WORLD + 0x200);
-        c.bus.write32(WORLD + 0x200 + 0xa4, FOCUS);
-        c.bus.write32(FOCUS + 0xd4, r.next_u32());
-        c.bus.write32(FOCUS + 0xd8, r.next_u32() % 8);
-        c.bus.write32(node + 0x80, DEF);
-        c.bus.write32(DEF + 4, defs);
-        c.bus.write32(DEF + 8, DEF + 0x100);
-        for i in 0..defs {
-            c.bus.write32(DEF + 0x100 + 0x10 * i + 8, 0);
-        }
-    }
-
-    /// `cAnimNode_cAnimNode1`: the ModObj fixture, the stream's two reads
-    /// (fake virtuals), a model of 1..3 meshes for the array and the cache.
-
-    /// `cFloatingNode_cFloatingNode`: the ModObj fixture (kind 0xe), the
-    /// info record's constants, one or two meshes for the frame array.
-    #[test]
-    fn floating_ctor_matches() {
-        use crate::game::worldpainter::quadtree::tests::alloc_machine;
-        const SELF: u32 = DATA + 0x100;
-        const NODE: u32 = DATA + 0x200;
-        const INFO: u32 = DATA + 0x700;
-        check(
-            ee::s11::f_0034ec58__generated,
-            floating_ctor,
-            120,
-            &|c, seed| {
-                elf_image(c);
-                let mut r = alloc_machine(c, seed, 0x34_ec58);
-                c.pc = 0x0034_ec58;
-                fill(c, &mut r, NODE, 0x20);
-                fill(c, &mut r, NODE + 0x40, 4);
-                fill(c, &mut r, INFO, 0x10);
-                mod_obj_fixture(c, &mut r, NODE, 1 + seed % 2);
-                c.bus.write32(SELF + 0x18, NODE);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(seed % 4);
-                c.g[A2][0] = sx(NODE);
-                c.g[A3][0] = sx(INFO);
             },
         );
     }

@@ -479,20 +479,6 @@ pub(crate) fn menu_sx_add(base: u64, off: u32) -> u64 {
     sx((base as u32).wrapping_add(off))
 }
 
-/// `MenuSysItem_dtor(a0, 2)` (0x2ca280, through the function table), returning to `ret`.
-pub(crate) fn menu_item_dtor(c: &mut Cpu, a0: u64, ret: u32) -> Flow {
-    c.g[A0][0] = a0;
-    c.g[A1][0] = 0x2;
-    call_ptr(c, 0x002c_a280, ret)
-}
-
-/// `MenuSysPage_dtor(a0, a1)` (0x2caa80, through the function table), returning to `ret`.
-pub(crate) fn menu_page_dtor(c: &mut Cpu, a0: u64, a1: u64, ret: u32) -> Flow {
-    c.g[A0][0] = a0;
-    c.g[A1][0] = a1;
-    call_ptr(c, 0x002c_aa80, ret)
-}
-
 /// `void DebugMenu_Render(cDebugMenuScreen *self)` (0x17c5f8): draws the debug
 /// front-end menu: the background image (unless the active image is negative),
 /// then rows of text with the current row highlighted, the event, path, mode,

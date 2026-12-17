@@ -83,36 +83,6 @@ pub(crate) mod callee {
         f: ee::s12::Emitter_AdvanceDescTime,
     };
 
-    pub const PAD_QUEUE_ADVANCE_WRITE: Callee = Callee {
-        addr: 0x0032_6b48,
-        f: ee::s10::PadQueue_AdvanceWrite,
-    };
-
-    pub const PAD_QUEUE_GET_PAD_STATUS: Callee = Callee {
-        addr: 0x0032_6ca0,
-        f: ee::s10::PadQueue_GetPadStatus,
-    };
-
-    pub const PAD_QUEUE_GET_PAD_DATA: Callee = Callee {
-        addr: 0x0032_6cc8,
-        f: ee::s10::PadQueue_GetPadData,
-    };
-
-    pub const INPUT_PAD_UPDATE: Callee = Callee {
-        addr: 0x0032_1298,
-        f: ee::s10::InputPad_Update,
-    };
-
-    pub const COMM_SYSTEM_UPDATE: Callee = Callee {
-        addr: 0x0025_5a20,
-        f: ee::s06::cCommSystem_Update,
-    };
-
-    pub const USB_KEYBOARD_UPDATE: Callee = Callee {
-        addr: 0x0026_68e8,
-        f: ee::s07::cUsbKeyboard_Update,
-    };
-
     pub const START_CARD_SCAN: Callee = Callee {
         addr: 0x001b_5268,
         f: ee::s03::cFEStateNetConfig_StartCardScan,
@@ -151,31 +121,6 @@ pub(crate) mod callee {
     pub const MPEG2_MARKER_BIT: Callee = Callee {
         addr: 0x003b_2360,
         f: ee::s13::MPEG2_marker_bit,
-    };
-
-    pub const BE_GET_RIDER_PROFILE_2: Callee = Callee {
-        addr: 0x0014_a0e0,
-        f: ee::s01::BE_GetRiderProfile,
-    };
-
-    pub const BENEW_PLAYER_INT_GET_SLOT: Callee = Callee {
-        addr: 0x0014_7798,
-        f: ee::s01::BENewPlayerInt_GetSlot,
-    };
-
-    pub const CROWD_MAN_GROUP_FREE: Callee = Callee {
-        addr: 0x0034_4348,
-        f: ee::s11::CrowdMan3d_GroupFree,
-    };
-
-    pub const RAIL_MAN_ENABLE_RAIL: Callee = Callee {
-        addr: 0x0035_8998,
-        f: ee::s11::RailMan_EnableRail,
-    };
-
-    pub const SYNC_PROCESS_DTOR: Callee = Callee {
-        addr: 0x0035_4920,
-        f: ee::s11::SyncProcess_dtor,
     };
 
     pub const WORLD_CACHE_RESET: Callee = Callee {
@@ -1221,8 +1166,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::w as w_2;
-
     use ssx3_ee as ee;
 
     pub(crate) fn f(x: f32) -> u32 {
@@ -1597,20 +1540,6 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn hh(c: &mut Cpu, a: u32, v: u16) {
-        c.bus.write16(a, v);
-    }
-
-    pub(crate) fn fb(x: f32) -> u32 {
-        x.to_bits()
-    }
-
-    /// A vtable slot_2 `{delta, fn}` at `vt + off` (the game's `lh`/`lw` pair).
-    pub(crate) fn slot_2(c: &mut Cpu, vt: u32, off: u32, delta: u16, f: u32) {
-        hh(c, vt + off, delta);
-        w_2(c, vt + off + 4, f);
-    }
-
     pub(crate) fn clear_2(c: &mut Cpu, a: u32, n: u32) {
         for i in 0..n {
             c.bus.write32(a + 4 * i, 0);
@@ -1778,22 +1707,11 @@ pub(crate) mod tests {
     // ----------------------------------------------------------------------
     // Rider_AttachToScript
 
-    pub(crate) use crate::game::ai::control::handplantcontrol::tests::OC425_FORCED;
-
     // ------------------------------------------------ Rider_DetachFromScript
 
     // ------------------------------------------ Rider_AddBoltFilesToLoadList
 
     // ---------------------------------------------------------------- Rider_ctor
-
-    /// Force the result of fake call number `n` (v0 and/or f0).
-    pub(crate) fn oc425_force(c: &mut Cpu, n: u32, v0: Option<u32>, f0: Option<u32>) {
-        let e = OC425_FORCED + 0x10 * n;
-        c.bus
-            .write32(e, v0.is_some() as u32 | (f0.is_some() as u32) << 1);
-        c.bus.write32(e + 4, v0.unwrap_or(0));
-        c.bus.write32(e + 8, f0.unwrap_or(0));
-    }
 
     /// The gate of this module's callee fakes (a word in the test machine's
     /// RAM): with it off, the slots run what they held before.

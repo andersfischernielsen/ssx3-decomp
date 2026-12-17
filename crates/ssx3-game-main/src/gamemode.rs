@@ -1,0 +1,1761 @@
+//! `gamemode` (main loop and game modes), native (`docs/plans/single-loop.md`, cluster n24, list
+//! `list-n24-main-gamemode-1`): the game-mode manager destructor, the handler resets and
+//! deadline callbacks, the handler thunks, the two standings sorts, the handler start resets,
+//! the standings clears, the handler state save/load forwarders and the race result callback.
+//!
+//! The game-mode manager (`gp-0x480`), the handler table (`0x536668`), the standings/order/time
+//! tables (`0x536640`/`0x536708`/`0x536730`) and the handler objects stay in guest RAM at their
+//! original layouts and are reached through the named offsets below. Calls into code that is
+//! still register-level go through `call_full` by address with whole 64-bit argument lanes
+//! (same-unit calls included, so the call logs match the generated bodies'). V-table methods
+//! use the slot's signed halfword `this` adjustment (`call_virtual`).
+//!
+//! Deadline arithmetic reads the configured tick rate (`ssx3_game_base::tick::rate`, 60 before
+//! the app manager exists) where the generated bodies have `li v1, 60`: the deadline is in game
+//! updates, so the same wall time at another rate. The boundary fixtures run at 60 Hz, so both
+//! sides compute the same value. Loop back edges keep the old `event_due`/`deliver_event_here`
+//! checks at the generated loop head addresses; native code charges no cycles.
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the stale
+//! argument registers and scratch values the old bodies leave for callees that ignore them
+//! (including the incoming high words the generated wrappers discard with `as u32`), the old
+//! `LO`/`HI` leftovers of `mult`, and the incidental `v0` of void paths (the adapters leave the
+//! last callee result untouched). Kernel services: none. No function is held out of `TYPED`.
+
+use crate::abi::{arg64, ret, set_ret};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+/// `operator delete(void*)` (0x317e50).
+const DELETE: u32 = 0x0031_7e50;
+/// `cBE_getBE()` (0x14dc80).
+const BE_GET: u32 = 0x0014_dc80;
+/// `cBE_getInterface(be, n)` (0x14dd58).
+const BE_IFACE: u32 = 0x0014_dd58;
+/// `memset(p, c, n)` (0x416210).
+const MEMSET: u32 = 0x0041_6210;
+/// `cBERaceInterface_GetModeSeconds(race, mode)` (0x1454f8).
+const RACE_MODE_SECONDS: u32 = 0x0014_54f8;
+/// `qsort(base, n, size, cmp)` (0x418ef8).
+const QSORT: u32 = 0x0041_8ef8;
+/// The standings comparators (`GameModeMan_CompareByScore`, `ByTime`, `Standings`).
+const COMPARE_BY_SCORE: u32 = 0x0024_5e30;
+const COMPARE_BY_TIME: u32 = 0x0024_5e78;
+const COMPARE_STANDINGS: u32 = 0x0024_5ec0;
+/// The handler callbacks called with the whole incoming handler pointer.
+const PICK_OPPONENTS: u32 = 0x0023_9938;
+const INIT_STANDINGS: u32 = 0x0023_9aa0;
+const SORT_BY_SCORE: u32 = 0x0023_8b70;
+/// The player interface's character and name helpers (0x147488 / 0x1474c8).
+const PLAYER_CHAR_ID: u32 = 0x0014_7488;
+const PLAYER_NAME: u32 = 0x0014_74c8;
+
+// --- Guest data, globals and layouts. ----------------------------------------------------------
+
+/// `gp - 0x480`: the `cGameModeMan*` singleton pointer.
+const GP_GAME_MODE_MAN: i32 = -0x480;
+/// `gp - 0x484`: the optional extra manager object deleted by the destructor.
+const GP_EXTRA_MAN: i32 = -0x484;
+/// `gp - 0x848`: the world singleton pointer.
+const GP_WORLD: i32 = -0x848;
+/// `D_00535C11`: nonzero in a quick race.
+const QUICK_RACE: u32 = 0x0053_5c11;
+/// The game-mode manager handler table `D_00536668` (ten pointers).
+const HANDLER_TABLE: u32 = 0x0053_6668;
+/// The standings scratch table `D_00536640`, the sorted order `D_00536708` and the time table
+/// `D_00536730`.
+const STANDINGS: u32 = 0x0053_6640;
+const SORT_ORDER: u32 = 0x0053_6708;
+const SORT_TIME: u32 = 0x0053_6730;
+/// Standings clear's fourth table (`D_005366A8`, 0x28 bytes) and short table
+/// (`D_005366D0`, 0x18 bytes).
+const STANDINGS_A8: u32 = 0x0053_66a8;
+const STANDINGS_D0: u32 = 0x0053_66d0;
+
+/// `cGameModeMan` fields (`D_004A2C70`).
+#[cfg(test)]
+const GM_MODE: u32 = 0x00;
+const GM_F04: u32 = 0x04;
+const GM_TYPE: u32 = 0x08;
+const GM_COUNT: u32 = 0x10;
+const GM_F14: u32 = 0x14;
+/// The two ten-word rider character and name arrays (`a18` and `a40`).
+const GM_AI_CHARS: u32 = 0x18;
+const GM_NAMES: u32 = 0x40;
+const GM_F68: u32 = 0x68;
+const GM_F6C: u32 = 0x6c;
+const GM_ROUND: u32 = 0x70;
+const GM_F74: u32 = 0x74;
+const GM_DEADLINE: u32 = 0x78;
+const GM_F7C: u32 = 0x7c;
+const GM_F80: u32 = 0x80;
+const GM_F84: u32 = 0x84;
+const GM_F88: u32 = 0x88;
+const GM_F8C: u32 = 0x8c;
+const GM_F90: u32 = 0x90;
+const GM_F94: u32 = 0x94;
+const GM_F98: u32 = 0x98;
+const GM_F9C: u32 = 0x9c;
+
+/// The world -> game -> race chain offsets.
+const WORLD_GAME: u32 = 0x84;
+const GAME_RACE: u32 = 0x0c;
+/// The race field the AI update counter / frame limit lives in (`race + 8`), and the two
+/// character slots written by the round-1 reset (`race + 0x20`, `race + 0x24`).
+const RACE_LIMIT: u32 = 0x08;
+const RACE_CHAR_0: u32 = 0x20;
+const RACE_CHAR_1: u32 = 0x24;
+
+/// The handler v-table slot of the `void(void*)` reset callback (`vt + 0x20`/`0x24`).
+const VT_RESET_SLOT: u32 = 0x20;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+#[inline]
+fn gp_at(c: &Cpu, off: i32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(off as u32)
+}
+
+#[inline]
+fn read_gp32(c: &mut Cpu, off: i32) -> u32 {
+    let a = gp_at(c, off);
+    rd32(c, a)
+}
+
+/// The game-mode manager pointer (`lw gp-0x480`).
+#[inline]
+fn gm_ptr(c: &mut Cpu) -> u32 {
+    read_gp32(c, GP_GAME_MODE_MAN)
+}
+
+/// The configured game rate in updates per second (the old `li v1, 60`).
+#[inline]
+fn updates_per_second(c: &mut Cpu) -> u32 {
+    ssx3_game_base::tick::rate(c)
+}
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// Call a guest v-table slot (`{ i16 delta; i16; u32 fn }` at `vtable + slot`) with the
+/// adjusted `this` and up to seven extra whole arguments.
+fn call_virtual(c: &mut Cpu, vtable: u32, slot: u32, object: u32, extra: &[u64]) -> R<u64> {
+    let at = vtable.wrapping_add(slot);
+    let delta = c.lh(at) as u32;
+    let method = c.lw(at.wrapping_add(4)) as u32;
+    let mut regs = [0u64; 8];
+    regs[0] = sx(object.wrapping_add(delta));
+    for (i, v) in extra.iter().enumerate() {
+        regs[1 + i] = *v;
+    }
+    call_full(c, method, regs)
+}
+
+/// The common handler save/load forwarder: call the handler's virtual method at `slot` with
+/// `(handler + delta, data_ptr, size)`; `data_ptr` and `handler` are forwarded as the caller's
+/// generated body forwards them.
+fn gm_handler_forward(
+    c: &mut Cpu,
+    data_ptr: u64,
+    handler_full: u64,
+    slot: u32,
+    size: u64,
+) -> R<()> {
+    let handler = handler_full as u32;
+    let vt = rd32(c, handler);
+    let at = vt.wrapping_add(slot);
+    let delta = c.lh(at) as u32;
+    let method = c.lw(at.wrapping_add(4)) as u32;
+    call_full(
+        c,
+        method,
+        [
+            sx(handler.wrapping_add(delta)),
+            data_ptr,
+            size,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Whether the manager has at least one standings entry (`1 < count + 1`, both low words
+/// sign-extended for the 64-bit compare, as the old loop entry tests do).
+fn gm_any(c: &mut Cpu, gm: u32) -> bool {
+    let count = rd32(c, gm.wrapping_add(GM_COUNT));
+    (sx(count.wrapping_add(1)) as i64) > 1
+}
+
+/// The standings copy loop: `dst[i] = *src` for `i = 1..=count`, re-reading the manager's count
+/// each pass (`gm` points at the manager) and delivering a due event at `head`.
+fn gm_copy_loop(c: &mut Cpu, mut src: u32, mut dst: u32, gm: u32, head: u32) {
+    let mut t1: u64 = 1;
+    loop {
+        let word = rd32(c, src);
+        t1 = sx((t1 as u32).wrapping_add(1));
+        src = src.wrapping_add(4);
+        c.sw(dst, word as u64);
+        let limit = sx(rd32(c, gm.wrapping_add(GM_COUNT)).wrapping_add(1)) as i64;
+        let more = (t1 as i64) < limit;
+        dst = dst.wrapping_add(4);
+        if !more {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, head);
+        }
+    }
+}
+
+/// `GameModeMan_SortByScore(manager, manager->count + 1)`.
+fn gm_sort(c: &mut Cpu) -> R<()> {
+    let gm = gm_ptr(c);
+    let count = rd32(c, gm.wrapping_add(GM_COUNT));
+    call_full(
+        c,
+        SORT_BY_SCORE,
+        [sx(gm), sx(count.wrapping_add(1)), 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
+/// `self->vt[4](self)` (slot `+0x20`), with the signed halfword `this` delta.
+fn reset_vcall(c: &mut Cpu, self_full: u64) -> R<u64> {
+    let self_low = self_full as u32;
+    let vt = rd32(c, self_low);
+    call_virtual(c, vt, VT_RESET_SLOT, self_low, &[])
+}
+
+// --- GameModeMan_Destroy (0x002380e8). ---------------------------------------------------------
+
+/// `void GameModeMan_Destroy()` (0x2380e8): delete the ten handler objects (non-null entries of
+/// `D_00536668` through their v-table slot `+8` with flags 3), then delete the optional extra
+/// manager at `gp-0x484` and clear its pointer.
+pub fn game_mode_man_destroy(c: &mut Cpu) -> R<()> {
+    for i in 0..10u32 {
+        let obj = rd32(c, HANDLER_TABLE.wrapping_add(4 * i));
+        if obj != 0 {
+            let vt = rd32(c, obj);
+            call_virtual(c, vt, 0x08, obj, &[3])?;
+        }
+        if i != 9 && event_due(c) {
+            deliver_event_here(c, 0x0023_8108);
+        }
+    }
+    let extra = read_gp32(c, GP_EXTRA_MAN);
+    if extra != 0 {
+        call_full(c, DELETE, [sx(extra), 3, 0, 0, 0, 0, 0, 0])?;
+    }
+    let slot = gp_at(c, GP_EXTRA_MAN);
+    c.sw(slot, 0);
+    Ok(())
+}
+
+// --- GMHandler0_Reset (0x00238e20). ------------------------------------------------------------
+
+/// Round 0/1 of the handler reset: clear the times and standings, pick opponents when asked,
+/// copy the round-3 times, sort, write the two front riders' characters and the round-1 times,
+/// sort again and clear the pick flag.
+fn gm0_round1(c: &mut Cpu, self_full: u64) -> R<()> {
+    let self_low = self_full as u32;
+    let g = gm_ptr(c);
+    c.sw(g.wrapping_add(GM_F14), 5);
+    c.sw(g.wrapping_add(GM_F6C), u64::MAX);
+    c.sw(g, 1);
+    c.sw(g.wrapping_add(GM_ROUND), 1);
+    c.sw(g.wrapping_add(GM_F74), 1);
+    c.sw(g.wrapping_add(GM_COUNT), 5);
+    c.sw(g.wrapping_add(GM_F88), 1);
+    c.sw(g.wrapping_add(GM_F90), 0);
+    c.sw(g.wrapping_add(GM_F9C), 0);
+    c.sw(g.wrapping_add(GM_F98), 0);
+    c.sw(g.wrapping_add(GM_F80), 0);
+    c.sw(self_low.wrapping_add(4), 0);
+    c.sw(self_low.wrapping_add(0x2c), 0);
+    c.sw(self_low.wrapping_add(0x54), 0);
+
+    if rd32(c, g.wrapping_add(GM_F84)) == 1 {
+        call_full(
+            c,
+            MEMSET,
+            [sx(self_low.wrapping_add(4)), 0, 0x78, 0, 0, 0, 0, 0],
+        )?;
+        reset_vcall(c, self_full)?;
+        call_full(c, PICK_OPPONENTS, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
+        call_full(c, INIT_STANDINGS, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+
+    let gm = gm_ptr(c);
+    c.sw(STANDINGS, 0);
+    if gm_any(c, gm) {
+        let src = sx(self_low.wrapping_add(0x58)) as u32;
+        gm_copy_loop(c, src, STANDINGS.wrapping_add(4), gm, 0x0023_9030);
+    }
+    gm_sort(c)?;
+
+    let gm2 = gm_ptr(c);
+    let world = read_gp32(c, GP_WORLD);
+    let game = rd32(c, world.wrapping_add(WORLD_GAME));
+    let race = rd32(c, game.wrapping_add(GAME_RACE));
+    let order0 = rd32(c, SORT_ORDER);
+    let idx0 = gm2
+        .wrapping_add(GM_AI_CHARS)
+        .wrapping_add(sx(order0.wrapping_shl(2)) as u32);
+    let char0 = rd32(c, idx0);
+    c.sw(race.wrapping_add(RACE_CHAR_0), char0 as u64);
+    let order1 = rd32(c, SORT_ORDER.wrapping_add(4));
+    let idx1 = gm2
+        .wrapping_add(GM_AI_CHARS)
+        .wrapping_add(sx(order1.wrapping_shl(2)) as u32);
+    let char1 = rd32(c, idx1);
+    let game2 = rd32(c, world.wrapping_add(WORLD_GAME));
+    let race2 = rd32(c, game2.wrapping_add(GAME_RACE));
+    c.sw(race2.wrapping_add(RACE_CHAR_1), char1 as u64);
+
+    if gm_any(c, gm2) {
+        gm_copy_loop(
+            c,
+            self_low.wrapping_add(8),
+            STANDINGS.wrapping_add(4),
+            gm2,
+            0x0023_90d8,
+        );
+    }
+    gm_sort(c)?;
+    let gm3 = gm_ptr(c);
+    c.sw(gm3.wrapping_add(GM_F84), 0);
+    Ok(())
+}
+
+/// Round 2 of the handler reset: standings become the sum of the round-1 and round-2 times.
+fn gm0_round2(c: &mut Cpu, self_low: u32) -> R<()> {
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_F9C), 0);
+    c.sw(gm.wrapping_add(GM_F74), 1);
+    c.sw(gm.wrapping_add(GM_ROUND), 1);
+    c.sw(gm.wrapping_add(GM_F98), 0);
+    c.sw(STANDINGS, 0);
+    if gm_any(c, gm) {
+        let mut a0 = self_low.wrapping_add(8);
+        let mut a1 = STANDINGS.wrapping_add(4);
+        let mut t1: u64 = 1;
+        loop {
+            let v0 = rd32(c, a0.wrapping_add(0x28));
+            t1 = sx((t1 as u32).wrapping_add(1));
+            let v1 = rd32(c, a0);
+            a0 = a0.wrapping_add(4);
+            c.sw(a1, v0.wrapping_add(v1) as u64);
+            let limit = sx(rd32(c, gm.wrapping_add(GM_COUNT)).wrapping_add(1)) as i64;
+            let more = (t1 as i64) < limit;
+            a1 = a1.wrapping_add(4);
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x0023_9158);
+            }
+        }
+    }
+    gm_sort(c)
+}
+
+/// Round 3 of the handler reset: the final standings from the round-3 times.
+fn gm0_round3(c: &mut Cpu, self_low: u32) -> R<()> {
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_F74), 3);
+    c.sw(gm.wrapping_add(GM_F88), 1);
+    c.sw(gm.wrapping_add(GM_F98), 1);
+    c.sw(gm.wrapping_add(GM_ROUND), 3);
+    c.sw(gm.wrapping_add(GM_F9C), 0);
+    c.sw(gm.wrapping_add(GM_F84), 0);
+    c.sw(STANDINGS, 0);
+    if gm_any(c, gm) {
+        let src = sx(self_low.wrapping_add(0x58)) as u32;
+        gm_copy_loop(c, src, STANDINGS.wrapping_add(4), gm, 0x0023_91e0);
+    }
+    gm_sort(c)
+}
+
+/// `void GMHandler0_Reset(GMHandler0* self)` (0x238e20): in a quick race, reset the opponent
+/// count and time tables and re-seat the handler; set the deadline to the mode time times the
+/// tick rate; then start round 0/1, 2 or 3, filling the standings and sorting them by score.
+pub fn gm_handler0_reset(c: &mut Cpu, self_full: u64) -> R<()> {
+    let self_low = self_full as u32;
+    let be = call_full(c, BE_GET, [0; 8])?;
+    let race = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
+
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_F8C), 0);
+    c.sw(gm.wrapping_add(GM_F7C), 0);
+    let quick = c.lb(QUICK_RACE) as i8;
+    if quick != 0 {
+        let gm = gm_ptr(c);
+        let ty = rd32(c, gm.wrapping_add(GM_TYPE));
+        c.sw(gm.wrapping_add(GM_COUNT), 5);
+        c.sw(gm.wrapping_add(GM_F14), if ty == 1 { 4 } else { 5 });
+        let gm = gm_ptr(c);
+        let ty = rd32(c, gm.wrapping_add(GM_TYPE));
+        c.sw(gm.wrapping_add(GM_F6C), u64::MAX);
+        c.sw(gm.wrapping_add(GM_F90), 0);
+        c.sw(gm.wrapping_add(GM_F94), if ty == 1 { 1 } else { 0 });
+        call_full(
+            c,
+            MEMSET,
+            [sx(self_low.wrapping_add(4)), 0, 0x78, 0, 0, 0, 0, 0],
+        )?;
+        reset_vcall(c, self_full)?;
+        let gm = gm_ptr(c);
+        let pick = rd32(c, gm.wrapping_add(GM_F84)) == 1;
+        if pick {
+            call_full(c, PICK_OPPONENTS, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
+        }
+        let gm = gm_ptr(c);
+        c.sw(gm.wrapping_add(GM_F74), 3);
+        c.sw(gm.wrapping_add(GM_ROUND), 3);
+        call_full(c, INIT_STANDINGS, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+
+    let gm = gm_ptr(c);
+    let mode = c.lw(gm) as u64;
+    let seconds = call_full(c, RACE_MODE_SECONDS, [race, mode, 0, 0, 0, 0, 0, 0])?;
+    let rate = updates_per_second(c);
+    let deadline = (seconds as u32).wrapping_mul(rate);
+    let gm = gm_ptr(c);
+    let ty = rd32(c, gm.wrapping_add(GM_TYPE));
+    c.sw(gm.wrapping_add(GM_DEADLINE), deadline as u64);
+    c.sw(gm.wrapping_add(GM_F94), if ty == 2 { 0 } else { 1 });
+
+    let gm = gm_ptr(c);
+    let round = c.lw(gm.wrapping_add(GM_ROUND));
+    c.sw(gm, round);
+    if round == 2 {
+        gm0_round2(c, self_low)?;
+    } else if (round as i64) < 3 {
+        if (round as i64) >= 0 {
+            gm0_round1(c, self_full)?;
+        }
+    } else if round == 3 {
+        gm0_round3(c, self_low)?;
+    }
+    Ok(())
+}
+
+// --- GMHandler0_v06 (0x002398e8). --------------------------------------------------------------
+
+/// `int GMHandler0_v06(GMHandler0* self, int player, int seconds)` (0x2398e8): when the manager
+/// type is 1, extend the deadline (`manager + 0x78`) by `seconds * rate` and return 0 while it
+/// is still before the AI update counter (`world -> +0x84 -> +0xc -> +0x8`), else 1; any other
+/// manager type returns 1 without touching the deadline.
+pub fn gm_handler0_v06(c: &mut Cpu, seconds_full: u64) -> u32 {
+    let gm = gm_ptr(c);
+    if rd32(c, gm.wrapping_add(GM_TYPE)) != 1 {
+        return 1;
+    }
+    let world = read_gp32(c, GP_WORLD);
+    let rate = updates_per_second(c);
+    let delta = (seconds_full as u32).wrapping_mul(rate);
+    let game = rd32(c, world.wrapping_add(WORLD_GAME));
+    let deadline = rd32(c, gm.wrapping_add(GM_DEADLINE));
+    let race = rd32(c, game.wrapping_add(GAME_RACE));
+    let new_deadline = deadline.wrapping_add(delta);
+    let limit = rd32(c, race.wrapping_add(RACE_LIMIT));
+    c.sw(gm.wrapping_add(GM_DEADLINE), new_deadline as u64);
+    if new_deadline < limit {
+        0
+    } else {
+        1
+    }
+}
+
+// --- GameModeMan_HandlerV06 / V07 / V09 (0x00238510 / 0x00238550 / 0x00238590). --------------
+
+/// The common `GameModeMan_HandlerV*` thunk: index the handler table by `*(self + 4)`, read the
+/// handler's v-table and call the slot at `slot` with the adjusted handler and the incoming
+/// `a1`/`a2` lanes.
+fn game_mode_handler(c: &mut Cpu, self_full: u64, a1: u64, a2: u64, slot: u32) -> R<u64> {
+    let self_low = self_full as u32;
+    let mode = rd32(c, self_low.wrapping_add(4));
+    let slot_addr = HANDLER_TABLE.wrapping_add(mode.wrapping_shl(2));
+    let obj = rd32(c, slot_addr);
+    let vt = rd32(c, obj);
+    call_virtual(c, vt, slot, obj, &[a1, a2])
+}
+
+/// `int GameModeMan_HandlerV06(self, a, b)` (0x238510): v-table slot `+0x30`.
+pub fn game_mode_man_handler_v06(c: &mut Cpu, self_full: u64, a1: u64, a2: u64) -> R<u64> {
+    game_mode_handler(c, self_full, a1, a2, 0x30)
+}
+
+/// `void GameModeMan_HandlerV07(self, a, b)` (0x238550): v-table slot `+0x38`.
+pub fn game_mode_man_handler_v07(c: &mut Cpu, self_full: u64, a1: u64, a2: u64) -> R<u64> {
+    game_mode_handler(c, self_full, a1, a2, 0x38)
+}
+
+/// `void GameModeMan_HandlerV09(self, a, b)` (0x238590): v-table slot `+0x48`.
+pub fn game_mode_man_handler_v09(c: &mut Cpu, self_full: u64, a1: u64, a2: u64) -> R<u64> {
+    game_mode_handler(c, self_full, a1, a2, 0x48)
+}
+
+// --- GameModeMan_SortByScore / SortByTime (0x00238b70 / 0x00238bf8). --------------------------
+
+/// The shared standings sort: initialise the ten order and time entries to 0..9, then call
+/// `qsort(order, count, 4, cmp)` and `qsort(time, count, 4, CompareStandings)`. The count is
+/// forwarded as the whole incoming `a1`.
+fn game_mode_man_sort(c: &mut Cpu, count_full: u64, compare: u32, head: u32) -> R<()> {
+    for i in 0..10u32 {
+        c.sw(SORT_TIME.wrapping_add(4 * i), i as u64);
+        c.sw(SORT_ORDER.wrapping_add(4 * i), i as u64);
+        if i != 9 && event_due(c) {
+            deliver_event_here(c, head);
+        }
+    }
+    call_full(
+        c,
+        QSORT,
+        [SORT_ORDER as u64, count_full, 4, compare as u64, 0, 0, 0, 0],
+    )?;
+    call_full(
+        c,
+        QSORT,
+        [
+            SORT_TIME as u64,
+            count_full,
+            4,
+            COMPARE_STANDINGS as u64,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    Ok(())
+}
+
+/// `void GameModeMan_SortByScore(self, n)` (0x238b70): sort the order table by score, then the
+/// time table by standings, both with size 4.
+pub fn game_mode_man_sort_by_score(c: &mut Cpu, count_full: u64) -> R<()> {
+    game_mode_man_sort(c, count_full, COMPARE_BY_SCORE, 0x0023_8b98)
+}
+
+/// `void GameModeMan_SortByTime(self, n)` (0x238bf8): sort the order table by time, then the
+/// time table by standings.
+pub fn game_mode_man_sort_by_time(c: &mut Cpu, count_full: u64) -> R<()> {
+    game_mode_man_sort(c, count_full, COMPARE_BY_TIME, 0x0023_8c20)
+}
+
+// --- GMHandler_Start (0x00238c80). -------------------------------------------------------------
+
+/// `void GMHandler_Start(self)` (0x238c80): reset the manager fields and its two ten-word
+/// tables, then dispatch the handler's entry slot (`vt + 0x28`) with the adjusted `this`.
+pub fn gm_handler_start(c: &mut Cpu, self_full: u64) -> R<()> {
+    let self_low = self_full as u32;
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_F84), 1);
+    c.sw(gm.wrapping_add(GM_TYPE), u64::MAX);
+    c.sw(gm.wrapping_add(GM_F04), u64::MAX);
+    c.sw(gm.wrapping_add(GM_F68), u64::MAX);
+    c.sw(gm.wrapping_add(GM_F6C), u64::MAX);
+    c.sw(gm.wrapping_add(GM_F98), 0);
+    c.sw(gm, 0);
+    c.sw(gm.wrapping_add(GM_ROUND), 0);
+    c.sw(gm.wrapping_add(GM_F74), 0);
+    c.sw(gm.wrapping_add(GM_COUNT), 0);
+    c.sw(gm.wrapping_add(GM_F14), 0);
+    c.sw(gm.wrapping_add(GM_DEADLINE), 0);
+    c.sw(gm.wrapping_add(GM_F7C), 0);
+    c.sw(gm.wrapping_add(GM_F80), 0);
+    c.sw(gm.wrapping_add(GM_F88), 0);
+    c.sw(gm.wrapping_add(GM_F8C), 0);
+    c.sw(gm.wrapping_add(GM_F90), 0);
+    c.sw(gm.wrapping_add(GM_F94), 0);
+    call_full(
+        c,
+        MEMSET,
+        [sx(gm.wrapping_add(GM_AI_CHARS)), 0, 0x28, 0, 0, 0, 0, 0],
+    )?;
+    let gm = gm_ptr(c);
+    call_full(
+        c,
+        MEMSET,
+        [sx(gm.wrapping_add(GM_NAMES)), 0, 0x28, 0, 0, 0, 0, 0],
+    )?;
+    let vt = rd32(c, self_low);
+    call_virtual(c, vt, 0x28, self_low, &[])?;
+    Ok(())
+}
+
+// --- GMHandler_ClearStandings / ClearStandings2 (0x00238d30 / 0x00238da8). --------------------
+
+/// The shared standings clear: five `memset` calls over the time table (`0x536730`, byte 9),
+/// order table (`0x536708`, 0), standings (`0x536640`, `third`), `0x5366a8` (0) and `0x5366d0`
+/// (0, 0x18 bytes).
+fn clear_standings_tables(c: &mut Cpu, third: u64) -> R<()> {
+    call_full(c, MEMSET, [SORT_TIME as u64, 9, 0x28, 0, 0, 0, 0, 0])?;
+    call_full(c, MEMSET, [SORT_ORDER as u64, 0, 0x28, 0, 0, 0, 0, 0])?;
+    call_full(c, MEMSET, [STANDINGS as u64, third, 0x28, 0, 0, 0, 0, 0])?;
+    call_full(c, MEMSET, [STANDINGS_A8 as u64, 0, 0x28, 0, 0, 0, 0, 0])?;
+    call_full(c, MEMSET, [STANDINGS_D0 as u64, 0, 0x18, 0, 0, 0, 0, 0])?;
+    Ok(())
+}
+
+/// `void GMHandler_ClearStandings()` (0x238d30): clear the five standing tables, the standings
+/// table filled with 0.
+pub fn gm_handler_clear_standings(c: &mut Cpu) -> R<()> {
+    clear_standings_tables(c, 0)
+}
+
+/// `void GMHandler_ClearStandings2()` (0x238da8): same, but the standings table is filled with
+/// 9.
+pub fn gm_handler_clear_standings2(c: &mut Cpu) -> R<()> {
+    clear_standings_tables(c, 9)
+}
+
+// --- GMHandler0_v09 (0x00239ce0). --------------------------------------------------------------
+
+/// `int GMHandler0_v09(self, int col, int row)` (0x239ce0): return 0 when the manager's count
+/// (`*(gp-0x480) + 0`, sign-extended) is below the whole 64-bit `row`; otherwise return the
+/// row/column entry of the 0x28-byte-row table at `self + 4` (`word at +row*0x28 + col*4 + 4`).
+pub fn gm_handler0_v09(c: &mut Cpu, self_full: u64, col_full: u64, row_full: u64) -> i32 {
+    let gm = gm_ptr(c);
+    let count = c.lw(gm) as i64;
+    if count < (row_full as i64) {
+        return 0;
+    }
+    let row = row_full as u32;
+    let col = col_full as u32;
+    let offset = row.wrapping_mul(0x28).wrapping_add(col.wrapping_shl(2));
+    let addr = (self_full as u32).wrapping_add(offset).wrapping_add(4);
+    c.lw(addr) as u32 as i32
+}
+
+// --- Game-mode save/load forwarders (0x00239d18 / 0x00239d50 / 0x0023ac18 / 0x0023ac50). ------
+
+/// `void GMHandler0_SaveState(self, handler)` (0x239d18): call the handler's save slot (`+8`)
+/// with `(handler + delta, self + 4, 0xa0)`.
+pub fn gm_handler0_save_state(c: &mut Cpu, self_full: u64, handler_full: u64) -> R<()> {
+    let data = sx((self_full as u32).wrapping_add(4));
+    gm_handler_forward(c, data, handler_full, 0x08, 0xa0)
+}
+
+/// `void GMHandler0_LoadState(self, handler)` (0x239d50): call the handler's load slot (`+0x10`)
+/// with `(handler + delta, self + 4, 0xa0)`.
+pub fn gm_handler0_load_state(c: &mut Cpu, self_full: u64, handler_full: u64) -> R<()> {
+    let data = sx((self_full as u32).wrapping_add(4));
+    gm_handler_forward(c, data, handler_full, 0x10, 0xa0)
+}
+
+/// `void GMHandler1_SaveState(self, handler)` (0x23ac18): call the handler's save slot with
+/// `(handler + delta, self, 0xd0)`; the whole incoming `self` lane is forwarded.
+pub fn gm_handler1_save_state(c: &mut Cpu, self_full: u64, handler_full: u64) -> R<()> {
+    gm_handler_forward(c, self_full, handler_full, 0x08, 0xd0)
+}
+
+/// `void GMHandler1_LoadState(self, handler)` (0x23ac50): call the handler's load slot with
+/// `(handler + delta, self, 0xd0)`; the whole incoming `self` lane is forwarded.
+pub fn gm_handler1_load_state(c: &mut Cpu, self_full: u64, handler_full: u64) -> R<()> {
+    gm_handler_forward(c, self_full, handler_full, 0x10, 0xd0)
+}
+
+// --- GMHandler9_Reset (0x00239d88). ------------------------------------------------------------
+
+/// `void GMHandler9_Reset(self)` (0x239d88): reset the manager's race fields, seat the race and
+/// player interfaces, set the deadline to mode 3's time times the tick rate, clear the rider
+/// arrays, dispatch the handler's reset slot (`vt + 0x20`) and copy the two characters and names
+/// of both player slots; finally clear the handler's two halfword flags at `+4` and `+6`.
+pub fn gm_handler9_reset(c: &mut Cpu, self_full: u64) -> R<()> {
+    let self_low = self_full as u32;
+    let be = call_full(c, BE_GET, [0; 8])?;
+    let race = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
+    let be2 = call_full(c, BE_GET, [0; 8])?;
+    let player = call_full(c, BE_IFACE, [be2, 1, 0, 0, 0, 0, 0, 0])?;
+
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_F6C), u64::MAX);
+    c.sw(gm.wrapping_add(GM_F68), u64::MAX);
+    c.sw(gm.wrapping_add(GM_F88), 1);
+    c.sw(gm.wrapping_add(GM_F74), 3);
+    c.sw(gm.wrapping_add(GM_F98), 1);
+    c.sw(gm, 3);
+    c.sw(gm.wrapping_add(GM_ROUND), 3);
+    c.sw(gm.wrapping_add(GM_F80), 0);
+    c.sw(gm.wrapping_add(GM_F84), 0);
+    c.sw(gm.wrapping_add(GM_F94), 0);
+    c.sw(gm.wrapping_add(GM_F90), 0);
+    c.sw(gm.wrapping_add(GM_F9C), 0);
+    c.sw(gm.wrapping_add(GM_COUNT), 0);
+    c.sw(gm.wrapping_add(GM_F14), 0);
+
+    let seconds = call_full(c, RACE_MODE_SECONDS, [race, 3, 0, 0, 0, 0, 0, 0])?;
+    let rate = updates_per_second(c);
+    let deadline = (seconds as u32).wrapping_mul(rate);
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_F7C), 0);
+    c.sw(gm.wrapping_add(GM_F8C), 0);
+    c.sw(gm.wrapping_add(GM_DEADLINE), deadline as u64);
+    call_full(
+        c,
+        MEMSET,
+        [
+            sx(gm.wrapping_add(GM_AI_CHARS)),
+            u64::MAX,
+            0x28,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+
+    let vt = rd32(c, self_low);
+    call_virtual(c, vt, VT_RESET_SLOT, self_low, &[])?;
+
+    let char0 = call_full(c, PLAYER_CHAR_ID, [player, 0, 0, 0, 0, 0, 0, 0])?;
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_AI_CHARS), char0 as u64);
+    let char1 = call_full(c, PLAYER_CHAR_ID, [player, 1, 0, 0, 0, 0, 0, 0])?;
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_AI_CHARS).wrapping_add(4), char1 as u64);
+    let name0 = call_full(c, PLAYER_NAME, [player, 0, 0, 0, 0, 0, 0, 0])?;
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_NAMES), name0 as u64);
+    let name1 = call_full(c, PLAYER_NAME, [player, 1, 0, 0, 0, 0, 0, 0])?;
+    let gm = gm_ptr(c);
+    c.sw(gm.wrapping_add(GM_NAMES).wrapping_add(4), name1 as u64);
+    c.sh(self_low.wrapping_add(6), 0);
+    c.sh(self_low.wrapping_add(4), 0);
+    Ok(())
+}
+
+// --- GMHandler9_v06 (0x0023a070). --------------------------------------------------------------
+
+/// `int GMHandler9_v06(self, int player, int other)` (0x23a070): bump the 16-bit score of
+/// `player` (whole 64-bit test for player 0), return 0 unless it is now strictly greater than
+/// the other player's signed 16-bit score; if the manager type is 1 and the deadline is past
+/// the race limit (or equal), return 1 without extending, otherwise extend the deadline by
+/// `other * rate` and return 1.
+pub fn gm_handler9_v06(c: &mut Cpu, self_full: u64, player_full: u64, other_full: u64) -> u32 {
+    let self_low = self_full as u32;
+    let player_low = player_full as u32;
+    let score_base = self_low.wrapping_add(4);
+    let mine = score_base.wrapping_add(player_low.wrapping_shl(1));
+    let old_score = c.lhu(mine) as u32;
+    let other_offset = if player_full == 0 { 2 } else { 0 };
+    let new_score = old_score.wrapping_add(1);
+    c.sh(mine, new_score as u64);
+    let other_addr = score_base.wrapping_add(other_offset);
+    let other_score = c.lh(other_addr) as i64;
+    let mine_score = (new_score as u16 as i16) as i64;
+    if other_score >= mine_score {
+        return 0;
+    }
+
+    let gm = gm_ptr(c);
+    if rd32(c, gm.wrapping_add(GM_TYPE)) != 1 {
+        return 1;
+    }
+    let world = read_gp32(c, GP_WORLD);
+    let game = rd32(c, world.wrapping_add(WORLD_GAME));
+    let race = rd32(c, game.wrapping_add(GAME_RACE));
+    let deadline = rd32(c, gm.wrapping_add(GM_DEADLINE));
+    let limit = rd32(c, race.wrapping_add(RACE_LIMIT));
+    if deadline < limit {
+        return 0;
+    }
+    let rate = updates_per_second(c);
+    let delta = (other_full as u32).wrapping_mul(rate);
+    let new_deadline = deadline.wrapping_add(delta);
+    c.sw(gm.wrapping_add(GM_DEADLINE), new_deadline as u64);
+    1
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_game_mode_man_destroy(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = game_mode_man_destroy(c);
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler0_reset(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler0_reset(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler0_v06(c: &mut Cpu) {
+    let v = gm_handler0_v06(c, arg64(c, 2));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_game_mode_man_handler_v06(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = game_mode_man_handler_v06(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_game_mode_man_handler_v07(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = game_mode_man_handler_v07(c, arg64(c, 0), arg64(c, 1), arg64(c, 2)).map(|_| ());
+    done_void(c, ra, r);
+}
+
+fn a_game_mode_man_handler_v09(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = game_mode_man_handler_v09(c, arg64(c, 0), arg64(c, 1), arg64(c, 2)).map(|_| ());
+    done_void(c, ra, r);
+}
+
+fn a_game_mode_man_sort_by_score(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = game_mode_man_sort_by_score(c, arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_game_mode_man_sort_by_time(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = game_mode_man_sort_by_time(c, arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler_start(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler_start(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler_clear_standings(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler_clear_standings(c);
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler_clear_standings2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler_clear_standings2(c);
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler0_v09(c: &mut Cpu) {
+    let v = gm_handler0_v09(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    set_ret(c, v as u32);
+    ret(c);
+}
+
+fn a_gm_handler0_save_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler0_save_state(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler0_load_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler0_load_state(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler9_reset(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler9_reset(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler9_v06(c: &mut Cpu) {
+    let v = gm_handler9_v06(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    set_ret(c, v);
+    ret(c);
+}
+
+fn a_gm_handler1_save_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler1_save_state(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_gm_handler1_load_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = gm_handler1_load_state(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0023_80e8, a_game_mode_man_destroy, "GameModeMan_Destroy"),
+    (0x0023_8e20, a_gm_handler0_reset, "GMHandler0_Reset"),
+    (0x0023_98e8, a_gm_handler0_v06, "GMHandler0_v06"),
+    (
+        0x0023_8510,
+        a_game_mode_man_handler_v06,
+        "GameModeMan_HandlerV06",
+    ),
+    (
+        0x0023_8550,
+        a_game_mode_man_handler_v07,
+        "GameModeMan_HandlerV07",
+    ),
+    (
+        0x0023_8590,
+        a_game_mode_man_handler_v09,
+        "GameModeMan_HandlerV09",
+    ),
+    (
+        0x0023_8b70,
+        a_game_mode_man_sort_by_score,
+        "GameModeMan_SortByScore",
+    ),
+    (
+        0x0023_8bf8,
+        a_game_mode_man_sort_by_time,
+        "GameModeMan_SortByTime",
+    ),
+    (0x0023_8c80, a_gm_handler_start, "GMHandler_Start"),
+    (
+        0x0023_8d30,
+        a_gm_handler_clear_standings,
+        "GMHandler_ClearStandings",
+    ),
+    (
+        0x0023_8da8,
+        a_gm_handler_clear_standings2,
+        "GMHandler_ClearStandings2",
+    ),
+    (0x0023_9ce0, a_gm_handler0_v09, "GMHandler0_v09"),
+    (
+        0x0023_9d18,
+        a_gm_handler0_save_state,
+        "GMHandler0_SaveState",
+    ),
+    (
+        0x0023_9d50,
+        a_gm_handler0_load_state,
+        "GMHandler0_LoadState",
+    ),
+    (0x0023_9d88, a_gm_handler9_reset, "GMHandler9_Reset"),
+    (0x0023_a070, a_gm_handler9_v06, "GMHandler9_v06"),
+    (
+        0x0023_ac18,
+        a_gm_handler1_save_state,
+        "GMHandler1_SaveState",
+    ),
+    (
+        0x0023_ac50,
+        a_gm_handler1_load_state,
+        "GMHandler1_LoadState",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::sx;
+
+    /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
+    const GATE: u32 = DATA + 0x3470;
+    const MAGIC: u32 = 0x5e24_0018;
+
+    /// This module's private fixture range: DATA + 0xcc_0000 .. DATA + 0xd0_0000.
+    const F: u32 = DATA + 0xcc_0000;
+    const RESULT: u32 = F;
+    const SELF: u32 = F + 0x1000;
+    const OBJ: u32 = F + 0x8000;
+    const VT: u32 = F + 0x2000;
+    const GM: u32 = F + 0x3000;
+    const WORLD: u32 = F + 0x4000;
+    const GAME: u32 = F + 0x4100;
+    const RACE: u32 = F + 0x4200;
+    const HANDLER: u32 = F + 0x5000;
+
+    fn put8(c: &mut Cpu, a: u32, v: u8) {
+        c.bus.write8(a, v);
+    }
+
+    fn put16(c: &mut Cpu, a: u32, v: u16) {
+        c.bus.write16(a, v);
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn put64(c: &mut Cpu, a: u32, v: u64) {
+        c.bus.write64(a, v);
+    }
+
+    fn full64(r: &mut Rng) -> u64 {
+        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+    }
+
+    fn high_bits(r: &mut Rng, seed: u32) -> u64 {
+        match seed % 4 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            2 => 0xffff_ffff_0000_0000,
+            _ => full64(r) & 0xffff_ffff_0000_0000,
+        }
+    }
+
+    fn ptr_hi(ptr: u32, high: u64) -> u64 {
+        (high & 0xffff_ffff_0000_0000) | ptr as u64
+    }
+
+    // --- Gated fake callees. ------------------------------------------------------------------
+
+    macro_rules! gated_fake {
+        ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
+            fn $fake(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                }
+                let ra = c.g[RA][0] as u32;
+                fakes::fake(c, $target, ra);
+            }
+        };
+    }
+
+    gated_fake!(fake_delete, 0x0031_7e50, s10, f_00317e50__generated);
+    gated_fake!(fake_be_get, 0x0014_dc80, s01, f_0014dc80__generated);
+    gated_fake!(fake_be_iface, 0x0014_dd58, s01, f_0014dd58__generated);
+    gated_fake!(fake_memset, 0x0041_6210, s15, f_00416210__generated);
+    gated_fake!(fake_race_mode, 0x0014_54f8, s01, f_001454f8__generated);
+    gated_fake!(fake_qsort, 0x0041_8ef8, s15, f_00418ef8__generated);
+    gated_fake!(fake_pick, 0x0023_9938, s06, f_00239938__generated);
+    gated_fake!(fake_init, 0x0023_9aa0, s06, f_00239aa0__generated);
+    gated_fake!(fake_sort_score, 0x0023_8b70, s06, f_00238b70__generated);
+    gated_fake!(fake_player_char, 0x0014_7488, s01, f_00147488__generated);
+    gated_fake!(fake_player_name, 0x0014_74c8, s01, f_001474c8__generated);
+
+    fn arm(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use std::ptr::addr_of_mut;
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                fake_delete,
+                prev_cell(fake_delete),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                fake_be_get,
+                prev_cell(fake_be_get),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                fake_be_iface,
+                prev_cell(fake_be_iface),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
+                fake_memset,
+                prev_cell(fake_memset),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001454F8),
+                fake_race_mode,
+                prev_cell(fake_race_mode),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418EF8),
+                fake_qsort,
+                prev_cell(fake_qsort),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00239938),
+                fake_pick,
+                prev_cell(fake_pick),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00239AA0),
+                fake_init,
+                prev_cell(fake_init),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00238B70),
+                fake_sort_score,
+                prev_cell(fake_sort_score),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147488),
+                fake_player_char,
+                prev_cell(fake_player_char),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001474C8),
+                fake_player_name,
+                prev_cell(fake_player_name),
+            );
+        });
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[GP][0] = GAME_GP as u64;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        c.bus.write64(RESULT, 0);
+        arm(c);
+        r
+    }
+
+    macro_rules! pair_void {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+            }
+        };
+    }
+
+    macro_rules! pair_u64 {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                put64(c, RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                put64(c, RESULT, v);
+            }
+        };
+    }
+
+    fn world_chain(c: &mut Cpu) {
+        put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+        put32(c, WORLD + WORLD_GAME, GAME);
+        put32(c, GAME + GAME_RACE, RACE);
+    }
+
+    // --- GameModeMan_Destroy. -----------------------------------------------------------------
+    // Branches: a null table entry (no call), a non-null entry (virtual slot +8 with flags 3),
+    // the loop back edge (never due at the fixture's event budget), the extra manager null vs
+    // non-null (operator delete with flags 3), and clearing gp-0x484. The generated body's
+    // event-delivery and unwind returns are not reached (events are never due; `fake_det`
+    // always returns to `ra`).
+
+    pair_void!(
+        old_game_mode_man_destroy,
+        new_game_mode_man_destroy,
+        ssx3_ee::s06::f_002380e8__generated,
+        a_game_mode_man_destroy
+    );
+
+    #[test]
+    fn game_mode_man_destroy_boundary() {
+        fakes::boundary(
+            old_game_mode_man_destroy,
+            new_game_mode_man_destroy,
+            24,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_80e8);
+                let vt = F + 0x3000;
+                for i in 0..10u32 {
+                    let p = OBJ + 0x100 * i;
+                    let present = (seed >> i) & 1 != 0;
+                    put32(c, HANDLER_TABLE + 4 * i, if present { p } else { 0 });
+                    if present {
+                        put32(c, p, vt);
+                        let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+                        put16(c, vt + 0x08, delta as u16);
+                        put32(c, vt + 0x0c, fakes::FAKE);
+                    }
+                }
+                let extra = if seed % 2 == 0 { 0 } else { F + 0x6000 };
+                put32(c, GAME_GP.wrapping_sub(0x484), extra);
+            },
+        );
+    }
+
+    // --- GMHandler0_Reset. --------------------------------------------------------------------
+    // Branches: quick flag zero vs nonzero; type == 1 vs other for f14 and f94; pick flag
+    // (+0x84) 0 vs 1 (skipping or calling PickOpponents/InitStandings); round 0, 1, 2, 3,
+    // negative (-1) and >3 (4), with counts 0..5 (empty and non-empty standings copy loops and
+    // the second copy after the front-rider stores). Event back edges and unwind returns are
+    // not reached (events never due; `fake_det` always returns). Deadline uses the fixture's
+    // 60 Hz rate, matching the generated `li v1, 60`; non-60 Hz rates are typed-only.
+
+    pair_void!(
+        old_gm_handler0_reset,
+        new_gm_handler0_reset,
+        ssx3_ee::s06::f_00238e20__generated,
+        a_gm_handler0_reset
+    );
+
+    #[test]
+    fn gm_handler0_reset_boundary() {
+        fakes::boundary(
+            old_gm_handler0_reset,
+            new_gm_handler0_reset,
+            120,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_8e20);
+                fill(c, &mut r, SELF, 0x100);
+                fill(c, &mut r, GM, 0x100);
+                put32(c, SELF, VT);
+                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+                put16(c, VT + 0x20, delta as u16);
+                put32(c, VT + 0x24, fakes::FAKE);
+                put32(c, GM + GM_MODE, r.next_u32());
+                put32(c, GM + GM_TYPE, [1, 2, 3][((seed / 3) % 3) as usize]);
+                put32(
+                    c,
+                    GM + GM_COUNT,
+                    [0, 1, 2, 3, 5][((seed / 11) % 5) as usize],
+                );
+                put32(c, GM + GM_F14, r.next_u32());
+                put32(c, GM + GM_F84, [0, 1][((seed / 5) % 2) as usize]);
+                put32(
+                    c,
+                    GM + GM_ROUND,
+                    [0, 1, 2, 3, u32::MAX, 4][((seed / 7) % 6) as usize],
+                );
+                put8(c, QUICK_RACE, if seed % 2 == 0 { 0 } else { 1 });
+                put32(c, GAME_GP.wrapping_sub(0x480), GM);
+                world_chain(c);
+                put32(c, SORT_ORDER, r.next_u32() % 4);
+                put32(c, SORT_ORDER + 4, r.next_u32() % 4);
+                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            },
+        );
+    }
+
+    // --- GMHandler0_v06. ----------------------------------------------------------------------
+    // Leaf (no guest calls; boundary_mapped with the kernel map and no skip). Branches: manager
+    // type != 1 (return 1 untouched), type == 1 with new deadline still below the AI counter
+    // (return 0) vs at/above it (return 1), including 32-bit wrap and the 0x8000_0000 ordering.
+
+    pair_u64!(
+        old_gm_handler0_v06,
+        new_gm_handler0_v06,
+        ssx3_ee::s06::f_002398e8__generated,
+        a_gm_handler0_v06
+    );
+
+    #[test]
+    fn gm_handler0_v06_boundary() {
+        fakes::boundary_mapped(
+            old_gm_handler0_v06,
+            new_gm_handler0_v06,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_98e8);
+                put32(c, GAME_GP.wrapping_sub(0x480), GM);
+                world_chain(c);
+                let case = seed % 8;
+                let ty = if case < 4 {
+                    1
+                } else {
+                    [2, 0, 3, 5][(case - 4) as usize]
+                };
+                let (deadline, limit, secs) = match case {
+                    0 => (10u32, 1000u32, 5u32),
+                    1 => (990, 1000, 5),
+                    2 => (0xffff_ff00, 1000, 0),
+                    3 => (0xffff_fff0, 1000, 1),
+                    4 => (100, 1000, 5),
+                    5 => (0x8000_0000, 0x7fff_ffff, 0),
+                    6 => (0, 0, 7),
+                    _ => (r.next_u32(), r.next_u32(), r.next_u32() % 100),
+                };
+                put32(c, GM + GM_TYPE, ty);
+                put32(c, GM + GM_DEADLINE, deadline);
+                put32(c, RACE + RACE_LIMIT, limit);
+                c.g[A1][0] = full64(&mut r);
+                let hi = if seed % 3 == 0 {
+                    0xffff_ffff_0000_0000
+                } else {
+                    0
+                };
+                c.g[A2][0] = hi | secs as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- GameModeMan_HandlerV06 / V07 / V09. --------------------------------------------------
+    // Branches: the four handler-table indices; no data-dependent branch beyond the table
+    // lookup. Whole incoming a1/a2 are forwarded and the callee's whole v0 is returned by V06.
+
+    pair_u64!(
+        old_game_mode_man_handler_v06,
+        new_game_mode_man_handler_v06,
+        ssx3_ee::s06::f_00238510__generated,
+        a_game_mode_man_handler_v06
+    );
+
+    pair_void!(
+        old_game_mode_man_handler_v07,
+        new_game_mode_man_handler_v07,
+        ssx3_ee::s06::f_00238550__generated,
+        a_game_mode_man_handler_v07
+    );
+
+    pair_void!(
+        old_game_mode_man_handler_v09,
+        new_game_mode_man_handler_v09,
+        ssx3_ee::s06::f_00238590__generated,
+        a_game_mode_man_handler_v09
+    );
+
+    fn handler_fixture(c: &mut Cpu, seed: u32, entry: u32, slot: u32) {
+        let mut r = prepare(c, seed, entry);
+        fill(c, &mut r, SELF, 0x40);
+        let index = seed % 4;
+        put32(c, HANDLER_TABLE + 4 * index, OBJ);
+        put32(c, OBJ, VT);
+        let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+        put16(c, VT + slot, delta as u16);
+        put32(c, VT + slot + 4, fakes::FAKE);
+        put32(c, SELF + 4, index);
+        c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        c.g[A1][0] = full64(&mut r);
+        c.g[A2][0] = full64(&mut r);
+    }
+
+    #[test]
+    fn game_mode_man_handler_v06_boundary() {
+        fakes::boundary(
+            old_game_mode_man_handler_v06,
+            new_game_mode_man_handler_v06,
+            24,
+            &|c, seed| handler_fixture(c, seed, 0x0023_8510, 0x30),
+        );
+    }
+
+    #[test]
+    fn game_mode_man_handler_v07_boundary() {
+        fakes::boundary(
+            old_game_mode_man_handler_v07,
+            new_game_mode_man_handler_v07,
+            24,
+            &|c, seed| handler_fixture(c, seed, 0x0023_8550, 0x38),
+        );
+    }
+
+    #[test]
+    fn game_mode_man_handler_v09_boundary() {
+        fakes::boundary(
+            old_game_mode_man_handler_v09,
+            new_game_mode_man_handler_v09,
+            24,
+            &|c, seed| handler_fixture(c, seed, 0x0023_8590, 0x48),
+        );
+    }
+
+    // --- GameModeMan_SortByScore / SortByTime. ------------------------------------------------
+    // Branches: ten-entry init loop (event back edge never due); two qsort calls with the
+    // whole incoming a1 count (0, small, high-word and random) and the score/time comparators.
+
+    pair_void!(
+        old_game_mode_man_sort_by_score,
+        new_game_mode_man_sort_by_score,
+        ssx3_ee::s06::f_00238b70__generated,
+        a_game_mode_man_sort_by_score
+    );
+
+    pair_void!(
+        old_game_mode_man_sort_by_time,
+        new_game_mode_man_sort_by_time,
+        ssx3_ee::s06::f_00238bf8__generated,
+        a_game_mode_man_sort_by_time
+    );
+
+    fn sort_fixture(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = prepare(c, seed, entry);
+        for i in 0..10u32 {
+            put32(c, SORT_ORDER + 4 * i, r.next_u32());
+            put32(c, SORT_TIME + 4 * i, r.next_u32());
+        }
+        let count = match seed % 5 {
+            0 => 0u64,
+            1 => 1,
+            2 => 4,
+            3 => 0xffff_ffff_0000_0004,
+            _ => full64(&mut r),
+        };
+        c.g[A1][0] = count;
+    }
+
+    #[test]
+    fn game_mode_man_sort_by_score_boundary() {
+        fakes::boundary(
+            old_game_mode_man_sort_by_score,
+            new_game_mode_man_sort_by_score,
+            16,
+            &|c, seed| sort_fixture(c, seed, 0x0023_8b70),
+        );
+    }
+
+    #[test]
+    fn game_mode_man_sort_by_time_boundary() {
+        fakes::boundary(
+            old_game_mode_man_sort_by_time,
+            new_game_mode_man_sort_by_time,
+            16,
+            &|c, seed| sort_fixture(c, seed, 0x0023_8bf8),
+        );
+    }
+
+    // --- GMHandler_Start. ---------------------------------------------------------------------
+    // Straight-line apart from the two memset calls and the final vtable call; the fixture
+    // covers random field/table contents and positive/negative vtable deltas. Event/unwind
+    // paths are not reached.
+
+    pair_void!(
+        old_gm_handler_start,
+        new_gm_handler_start,
+        ssx3_ee::s06::f_00238c80__generated,
+        a_gm_handler_start
+    );
+
+    #[test]
+    fn gm_handler_start_boundary() {
+        fakes::boundary(
+            old_gm_handler_start,
+            new_gm_handler_start,
+            24,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_8c80);
+                fill(c, &mut r, SELF, 0x40);
+                fill(c, &mut r, GM, 0x100);
+                put32(c, SELF, VT);
+                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+                put16(c, VT + 0x28, delta as u16);
+                put32(c, VT + 0x2c, fakes::FAKE);
+                put32(c, GAME_GP.wrapping_sub(0x480), GM);
+                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            },
+        );
+    }
+
+    // --- GMHandler_ClearStandings / ClearStandings2. -------------------------------------------
+    // Straight line: five memset calls with (table, value, size); the five tables are seeded
+    // random so the fixture covers arbitrary prior contents. No branches.
+
+    pair_void!(
+        old_gm_handler_clear_standings,
+        new_gm_handler_clear_standings,
+        ssx3_ee::s06::f_00238d30__generated,
+        a_gm_handler_clear_standings
+    );
+
+    pair_void!(
+        old_gm_handler_clear_standings2,
+        new_gm_handler_clear_standings2,
+        ssx3_ee::s06::f_00238da8__generated,
+        a_gm_handler_clear_standings2
+    );
+
+    fn clear_fixture(c: &mut Cpu, seed: u32, entry: u32) {
+        let _ = prepare(c, seed, entry);
+        for i in 0..0x40u32 {
+            put32(c, 0x0053_6640 + 4 * i, seed ^ i);
+        }
+    }
+
+    #[test]
+    fn gm_handler_clear_standings_boundary() {
+        fakes::boundary(
+            old_gm_handler_clear_standings,
+            new_gm_handler_clear_standings,
+            8,
+            &|c, seed| clear_fixture(c, seed, 0x0023_8d30),
+        );
+    }
+
+    #[test]
+    fn gm_handler_clear_standings2_boundary() {
+        fakes::boundary(
+            old_gm_handler_clear_standings2,
+            new_gm_handler_clear_standings2,
+            8,
+            &|c, seed| clear_fixture(c, seed, 0x0023_8da8),
+        );
+    }
+
+    // --- GMHandler0_v09. ----------------------------------------------------------------------
+    // Leaf (boundary_mapped, kernel map, no skip). Branches: count < row (return 0) vs table
+    // lookup; whole 64-bit row compare (negative/high-word rows), 32-bit column shift, row
+    // stride 0x28 and +4 base; returned word sign-extended.
+
+    pair_u64!(
+        old_gm_handler0_v09,
+        new_gm_handler0_v09,
+        ssx3_ee::s06::f_00239ce0__generated,
+        a_gm_handler0_v09
+    );
+
+    #[test]
+    fn gm_handler0_v09_boundary() {
+        fakes::boundary_mapped(
+            old_gm_handler0_v09,
+            new_gm_handler0_v09,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_9ce0);
+                fill(c, &mut r, F + 0x0e00, 0x200);
+                let count = [3u32, 0, 5, 1][(seed % 4) as usize];
+                put32(c, GM, count);
+                put32(c, GAME_GP.wrapping_sub(0x480), GM);
+                let col = [0u32, 1, 3, 0x8000_0002, 0xffff_ffff][(seed as usize / 4) % 5];
+                let row = match ((seed / 4) % 8) as usize {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 4,
+                    5 => 0xffff_ffff_0000_0000,
+                    6 => 0x0000_0001_0000_0002,
+                    _ => 0xffff_ffff_ffff_fffe,
+                };
+                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+                let col_hi = if seed % 2 == 0 {
+                    0
+                } else {
+                    full64(&mut r) & 0xffff_ffff_0000_0000
+                };
+                c.g[A1][0] = col_hi | col as u64;
+                c.g[A2][0] = row;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Game-mode save/load forwarders. ------------------------------------------------------
+    // Branches: none (one vtable call each with positive/negative delta); whole 64-bit handler
+    // and self lanes varied, the handler0 data pointer truncating to self+4 and the handler1
+    // data pointer forwarding the whole incoming self.
+
+    fn save_fixture(c: &mut Cpu, seed: u32, entry: u32, slot: u32) {
+        let mut r = prepare(c, seed, entry);
+        fill(c, &mut r, SELF, 0x40);
+        fill(c, &mut r, HANDLER, 0x20);
+        put32(c, HANDLER, VT);
+        let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+        put16(c, VT + slot, delta as u16);
+        put32(c, VT + slot + 4, fakes::FAKE);
+        c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        c.g[A1][0] = ptr_hi(HANDLER, high_bits(&mut r, seed / 2));
+    }
+
+    pair_void!(
+        old_gm_handler0_save_state,
+        new_gm_handler0_save_state,
+        ssx3_ee::s06::f_00239d18__generated,
+        a_gm_handler0_save_state
+    );
+
+    pair_void!(
+        old_gm_handler0_load_state,
+        new_gm_handler0_load_state,
+        ssx3_ee::s06::f_00239d50__generated,
+        a_gm_handler0_load_state
+    );
+
+    #[test]
+    fn gm_handler0_save_state_boundary() {
+        fakes::boundary(
+            old_gm_handler0_save_state,
+            new_gm_handler0_save_state,
+            16,
+            &|c, seed| save_fixture(c, seed, 0x0023_9d18, 0x08),
+        );
+    }
+
+    #[test]
+    fn gm_handler0_load_state_boundary() {
+        fakes::boundary(
+            old_gm_handler0_load_state,
+            new_gm_handler0_load_state,
+            16,
+            &|c, seed| save_fixture(c, seed, 0x0023_9d50, 0x10),
+        );
+    }
+
+    // --- GMHandler9_Reset. --------------------------------------------------------------------
+    // Straight line apart from the vtable call (random signed delta), the two BE gets/interfaces,
+    // the mode-seconds call, memset and the four player helpers; all fields of the manager are
+    // seeded random so the stores, deadline (60 Hz rate), arrays and halfword clears are compared.
+    // No data-dependent branches; event/unwind paths are not reached.
+
+    pair_void!(
+        old_gm_handler9_reset,
+        new_gm_handler9_reset,
+        ssx3_ee::s06::f_00239d88__generated,
+        a_gm_handler9_reset
+    );
+
+    #[test]
+    fn gm_handler9_reset_boundary() {
+        fakes::boundary(
+            old_gm_handler9_reset,
+            new_gm_handler9_reset,
+            24,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_9d88);
+                fill(c, &mut r, SELF, 0x40);
+                fill(c, &mut r, GM, 0x100);
+                put32(c, SELF, VT);
+                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+                put16(c, VT + 0x20, delta as u16);
+                put32(c, VT + 0x24, fakes::FAKE);
+                put32(c, GAME_GP.wrapping_sub(0x480), GM);
+                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            },
+        );
+    }
+
+    // --- GMHandler9_v06. ----------------------------------------------------------------------
+    // Leaf (boundary_mapped, kernel map, no skip). Branches: not ahead (return 0), ahead with
+    // non-type-1 manager (return 1), ahead/type 1 with deadline below the limit (return 0) vs
+    // at/above the limit (extend by other*60 and return 1, including 32-bit wrap); whole 64-bit
+    // player-zero test with noncanonical high words; signed 16-bit score compare and bump wrap.
+
+    pair_u64!(
+        old_gm_handler9_v06,
+        new_gm_handler9_v06,
+        ssx3_ee::s06::f_0023a070__generated,
+        a_gm_handler9_v06
+    );
+
+    #[test]
+    fn gm_handler9_v06_boundary() {
+        fakes::boundary_mapped(
+            old_gm_handler9_v06,
+            new_gm_handler9_v06,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0023_a070);
+                fill(c, &mut r, SELF, 0x20);
+                fill(c, &mut r, GM, 0x100);
+                put32(c, GAME_GP.wrapping_sub(0x480), GM);
+                world_chain(c);
+                let player = match seed % 6 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 0x0000_0001_0000_0000,
+                    3 => 0xffff_ffff_0000_0001,
+                    4 => 0xdead_beef_0000_0000,
+                    _ => full64(&mut r) & 0xffff_ffff_0000_0001,
+                };
+                let (s0, s1) = match ((seed / 6) % 7) as usize {
+                    0 => (4u16, 5u16),     // bumped to 5, tie -> 0
+                    1 => (5, 2),           // ahead
+                    2 => (0, 0),           // ahead
+                    3 => (0x7fff, 0),      // wraps to negative -> not ahead
+                    4 => (0x7ffe, 0),      // 0x7fff -> ahead
+                    5 => (0xfffe, 0xfffe), // -1 vs -2 -> ahead
+                    _ => (0xfffe, 0xffff), // -1 tie -> not ahead
+                };
+                put16(c, SELF + 4, s0);
+                put16(c, SELF + 6, s1);
+                let ty = [1u32, 1, 2, 0, 3, 1][(seed % 6) as usize];
+                put32(c, GM + GM_TYPE, ty);
+                let (deadline, limit, other) = match ((seed / 12) % 4) as usize {
+                    0 => (100u32, 1000u32, 5u32),
+                    1 => (900, 1000, 5),
+                    2 => (0xffff_fff0, 1000, 1),
+                    _ => (0x8000_0000, 0x7fff_ffff, 0),
+                };
+                put32(c, GM + GM_DEADLINE, deadline);
+                put32(c, RACE + RACE_LIMIT, limit);
+                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+                c.g[A1][0] = player;
+                c.g[A2][0] = if seed % 2 == 0 {
+                    other as u64
+                } else {
+                    (r.next_u32() as u64) << 32 | other as u64
+                };
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- GMHandler1_SaveState / LoadState. ----------------------------------------------------
+    // Branches: none (one vtable call each with positive/negative delta); the whole incoming
+    // self and handler lanes are varied (including nonzero high words).
+
+    pair_void!(
+        old_gm_handler1_save_state,
+        new_gm_handler1_save_state,
+        ssx3_ee::s06::f_0023ac18__generated,
+        a_gm_handler1_save_state
+    );
+
+    pair_void!(
+        old_gm_handler1_load_state,
+        new_gm_handler1_load_state,
+        ssx3_ee::s06::f_0023ac50__generated,
+        a_gm_handler1_load_state
+    );
+
+    #[test]
+    fn gm_handler1_save_state_boundary() {
+        fakes::boundary(
+            old_gm_handler1_save_state,
+            new_gm_handler1_save_state,
+            16,
+            &|c, seed| save_fixture(c, seed, 0x0023_ac18, 0x08),
+        );
+    }
+
+    #[test]
+    fn gm_handler1_load_state_boundary() {
+        fakes::boundary(
+            old_gm_handler1_load_state,
+            new_gm_handler1_load_state,
+            16,
+            &|c, seed| save_fixture(c, seed, 0x0023_ac50, 0x10),
+        );
+    }
+}

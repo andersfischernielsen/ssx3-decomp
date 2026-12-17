@@ -88,21 +88,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_STATE_MGR_SWITCH_STATE;
 
-    pub const APP_MODULE_TRY_EXIT: Callee = Callee {
-        addr: 0x0023_1cf0,
-        f: ee::s06::AppModule_TryExit,
-    };
-
-    pub const SCRIPT_ENGINE_UNLOAD_WORLD_SCRIPTS: Callee = Callee {
-        addr: 0x0027_8cd8,
-        f: ee::s07::ScriptEngine_UnloadWorldScripts,
-    };
-
-    pub const SCRIPT_ENGINE_LIST_STOP: Callee = Callee {
-        addr: 0x0027_90a0,
-        f: ee::s07::ScriptEngine_ListStop,
-    };
-
     pub const WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO: Callee = Callee {
         addr: 0x002b_63d0,
         f: ee::s08::WorldTriggerManager_GetTriggerInfo,
@@ -126,11 +111,6 @@ pub(crate) mod callee {
     pub const MEM_REPORT_POOL_STATS: Callee = Callee {
         addr: 0x0031_a200,
         f: ee::s10::MEM_ReportPoolStats,
-    };
-
-    pub const ANIM_OBJECT_V36: Callee = Callee {
-        addr: 0x0034_1fe8,
-        f: ee::s11::AnimObject_v36,
     };
 
     pub const DYNAMIC_EMITTER_CTOR: Callee = Callee {

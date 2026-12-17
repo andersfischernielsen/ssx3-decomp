@@ -532,3 +532,52 @@ kernel services the function no longer uses, and anything uncertain.
   stack, the 6000-frame replay RAM was byte-identical to the baseline (0 bytes differ). Still save
   the pre-step baseline (`ds1-n21-before.bin`) and record the zero-byte result; the 697 boundary
   tests are the validation.
+
+- **`lq rt`/`sq rt` touch two 64-bit GPRs, not VU registers.** In the generated twins `Cpu::lq(rt, addr)` loads
+  the 128-bit quad into `g[rt]` and `g[rt+1]`, and `sq(rt, addr)` stores that pair; `lq(4, ...)` clobbers
+  `a0`/`a1`. `Floating_v49` leaves whatever `lq(4, sp+0x40)` loaded in `a0` when it calls `World_GetNash` (a
+  no-argument singleton getter that reads only `gp`); the typed body must call it with zero lanes, not forward
+  `self`/`info`. Check `lq`/`sq` register numbers before assuming `a0` survives a scratch-quad copy.
+- **Synthetic fixture targets produce non-`no` audit pairs.** `fakes::FAKE` and its `+0x10`/`+0x20` slots, and
+  data-region stand-ins such as `DATA+0x35000`, are not game functions; record their `?` pairs as
+  `CLOSED-N22-FIXTURE-TARGET` (or the cluster equivalent) in the ledger, separate from the real-callee
+  NO-READ proofs.
+
+- **An owner object's v-table is at `+0xc`, not the modifier's `+0x8`.** `Modifier` instances keep their own
+  v-table at `+0x8`, but the owner object (`WorldObj`/`ModObj`) keeps its v-table at `+0xc`; using the
+  modifier's constant when reading `obj->vt` makes the generated twin load a different word (`+0xc`) and
+  diverges (`ParticleModifier_ctor`). Keep separate named offsets for the two layouts.
+- **`cleanup_warnings.py` can remove a `Callee`/`ee` import needed only inside a macro expansion.** When
+  the remaining use of `use crate::call::Callee;` is a macro invocation such as `oc435_callee!` whose
+  definition expands `Callee { .. }`, the tool's trailing-import pass may delete the import even though the
+  test build needs it; restore the import and recompile after cleanup.
+
+- **A forwarding thunk can hide a real dropped lane behind a callee chain.** `Debounce_v36` only forwards
+  its incoming lanes to `ModObj_v36`, whose body overwrites `a0` and leaves `a1` intact to pass to
+  `ModifierBlock_HandleEvent`. The typed wrapper took only `this` and zeroed `a1`, and the boundary
+  oracle did not catch it because the typed side stopped at `a0`; the argument audit flagged
+  `00356b08 a1 READ`. Forward every incoming lane the old body leaves live through such thunks.
+- **Cleanup removal can delete a shared table constant that another module re-exports.** After pruning,
+  `EA_MEM_ALLOC_NAMED` in `ai/computer::table` was flagged dead while `feasyncfile::table` re-exported it;
+  deleting the definition broke the re-export. Remove the dead re-export and definition together, or
+  keep the definition and re-export warning-free as a pair.
+
+- **Generated copy loops can fall through to a fixed unaligned tail.** `cFlagManager_GroupAddFlag` copies two
+  0x20-byte chunks (aligned or unaligned) and then always runs one extra 24-byte `ldl/ldr` tail copy at
+  `+0x40..+0x57`, overwriting those bytes before the count/key stores. Mirror the tail, not just the loop
+  bound, when reproducing generated copy sequences; the oracle compares RAM past the nominal copy size.
+- **`ldl`/`ldr` scratch copies clobber argument GPRs.** The generated twin of `FlexRail_FindClosestPoint`
+  loads a 16-byte stack copy through `ldl/ldr` into `a3` (register 7), so `a3` at the slot-49 call is
+  scratch data, not the incoming `pos` pointer. The typed call must pass only the real `(this, index,
+  vtable)` arguments and zero the dead lane; otherwise the boundary oracle compares an unreproducible stale
+  value.
+
+- **Base-relative matrix offsets and golden-section bracket updates.** `SplineModifier_UpdateTransform` addresses
+  its 4x4 matrix relative to `self + 0x60` (offsets 0..0x3c), not from `self` (writing at `self + 0xc0` leaves the
+  generated twin's target untouched); double-check the base before translating a block of stores. In the
+  golden-section search, the `fd >= fc` arm must also assign `b = td` (`mov_s` before the branch); omitting it
+  changes the converged tangent/hit record and `*bestDist`.
+- **Compare gate changes against the same saves.** The validation saves under `saves/` can be replaced between batches; rebuild the previous commit with the new saves before attributing a large RAM diff to the batch (the save change moved 16,153,284 bytes here while game-update counts stayed equal, and the batch itself moved only 126 bytes in 51 residue ranges).
+- **`cleanup_warnings.py` leaves unused macros and their test helpers.** After pruning object units, stale `macro_rules!` invocations and `asl_gated!`/`oc318_gated` fakes in other modules were reported as unused macros/functions; remove the whole stale macro block and its shared gate constants, then re-run the lib and lib-test warning passes.
+- **Grouped unused imports and macro-site `Callee` imports need manual cleanup.** `cleanup_warnings.py` aborts on `warning: unused imports: `a` and `b`` from grouped lines such as `use crate::difftest::fakes::{covered, FAKE};`; remove those lines first. It also deletes `use crate::call::Callee;` at a module that invokes `oc435_callee!` because the macro body hides the use; restore the import at the call site after the final cleanup pass.
+- **Pruning one area can delete shared test helpers used by other units.** After the main prune, `cleanup_warnings.py` removed old cross-module test fakes/constants (e.g. the `oc432_fake!` macro, `oc427`/`oc1543` gate constants) because their remaining users were unused re-export imports or stale tests; the next lib-test compile failed on missing imports/macro-generated names. Restore the shared macro/constant definitions (or delete genuinely dead re-export imports) and rerun cleanup until the lib-test log is silent.
