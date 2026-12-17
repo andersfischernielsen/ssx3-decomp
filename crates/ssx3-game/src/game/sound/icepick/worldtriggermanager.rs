@@ -81,26 +81,11 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::festatetrophyroom::callee::WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO;
 
-    /// `MCManager_GetInstance`.
-    pub const MC_MANAGER_GET_INSTANCE: u32 = 0x0023_c808;
-
-    /// `StatsProcess_UpdateStub`.
-    pub const STATS_PROCESS_UPDATE_STUB: u32 = 0x002d_21b0;
-
-    /// `StatsProcess_RenderStub`.
-    pub const STATS_PROCESS_RENDER_STUB: u32 = 0x002d_21b8;
-
     /// `PathData_ReadFloat`.
     pub const PATH_DATA_READ_FLOAT: u32 = 0x0026_ba88;
 
     /// `EA_MemCopy`.
     pub const EA_MEM_COPY: u32 = 0x003e_6574;
-
-    /// `Rand_NextMain`.
-    pub const RAND_NEXT_MAIN: u32 = 0x0031_77f0;
-
-    /// `Rand_Next`.
-    pub const RAND_NEXT: u32 = 0x0031_7a08;
 
     /// `TexMan_SetAllocFlags`.
     pub const TEX_MAN_SET_ALLOC_FLAGS: u32 = 0x0036_6fe0;

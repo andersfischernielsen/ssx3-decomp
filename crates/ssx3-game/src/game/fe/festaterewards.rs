@@ -134,16 +134,6 @@ pub(crate) mod table_callee {
 
     pub const CODEC_DECODE_FRAME: u32 = 0x0040_2a10;
 
-    pub const BE_GET: u32 = 0x0014_dc80;
-
-    pub const BE_GET_INTERFACE_FV: u32 = 0x0014_dd58;
-
-    pub const UI_OPEN_FINISH_SCREEN: u32 = 0x0039_f840;
-
-    pub const AI_SET_AI_STATE: u32 = 0x0011_3b10;
-
-    pub const BE_SET_STATE: u32 = 0x0014_de68;
-
     pub const BXSTRING_CTOR: u32 = 0x0031_82d8;
 
     pub const BXSTRING_DTOR: u32 = 0x0031_8260;

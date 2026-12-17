@@ -1024,12 +1024,6 @@ pub fn vfx_screen_tint_update(c: &mut Cpu) {
     })
 }
 
-/// `base + off` on a guest pointer (the `lw`/`sw` offsets).
-#[inline(always)]
-pub(crate) fn at(base: u64, off: u32) -> u32 {
-    (base as u32).wrapping_add(off)
-}
-
 /// `void Font_dtor(Font* f, int flags)` (0x3916c0): free the font and, when
 /// `flags & 1`, the object.
 pub fn font_dtor(c: &mut Cpu) {

@@ -108,6 +108,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Backend first chunk (n23a, #229) | The complete `be` area as a new crate `ssx3-game-be` (41 writer lists across 19 units: be, bedbprofile, bedbreward, beintaggression, beintbagt, beintcharacter, beintecon, beintmission, beintnetwork, beintnewrace, beintoption, beintplayer, beintreward, beintsavefile, beintscore, beintstat, belibrary, beprepoststate, bestate): 510 of 519 assigned entries installed, each with a strict boundary test against its generated twin. The nine held entries are in `docs/porting/be-held.tsv` (`BEAggressionInt_LoadState`, `BE_EnsureDefaultBoltsEquipped`, `BE_ApplyBoltDependencies`, `BEOptionInt_GetQuickMessageKey`, `BELibrary_ResetPlayerProfile`, `BEBoltInt_GetRiderBoltState`, `BEBoltInt_SetBoltEquipped`, `BEBoltInt_CharRecordCall52368`, `BEBoltInt_GetRiderBoltStates`); their old bodies stay. Deleted 510 replaced old bodies and 628 dead helpers plus dead constants/imports/statics/structs/enums across the old be units. | Complete: 510 object-style be crate tests pass with the dropped-argument audit; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 12,142 bytes differ from `ds1-n23a-before.bin` across 1,260 ranges (dynamic backend state and heap residue, 0x44c468..0x1ff78d3). Dropped-argument audit: 503 unique pairs, 364 scanner `no`, all 139 non-`no` pairs closed in `docs/porting/be-dropped-args.tsv` (27 fixture-target, 112 manual NO-READ, including six variadic save-area READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Main first chunk (n24a, #230) | The complete `main` area as a new crate `ssx3-game-main` (55 writer lists across 14 units: all_in_one_main, debugmenu, game, gameload, gamemode, gamerender, gamestate, loadscreens, loadscreens_prestart, racestate, sectionman, ssxapp, ssxappdtor, streampause): 495 of 510 assigned entries installed, each with a strict boundary test against its generated twin. The 15 held entries are in `docs/porting/main-held.tsv` (`GMHandler1_PickOpponents`, `GameModule_LoadWorld`, `InputSync_SendSample`, `GameStateEventSwitchLoad_Update`, `cGameLoadScreen_LoadPictures`, `CrowdMan2d_InitSlot`, `SSXApp_ParseCommandLine`, `ssx_LoadNetModules`, `GameModule_Render`, `InputMap_LoadFromFile`, `CrowdMan2d_LoadState`, `Nash_GatherVisible`, `cGameLoadState_TransitionIn`, `cGameLoadStateOutLodge_TransitionIn`, `cGameLoadStateConquer_TransitionIn`); their old bodies stay. Deleted 495 replaced old bodies and 656 dead helpers plus dead constants/imports/statics across the old main units. | Complete: 504 main crate tests pass with the dropped-argument audit; 4,442 root tests pass; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 13,246 bytes differ from `ds1-n24a-before.bin` across 2,662 ranges between 0x612310 and 0x1fffd5f (main state and heap/stack residue). Dropped-argument audit: 1,363 unique pairs, 808 scanner `no`, all 555 non-`no` pairs closed in `docs/porting/main-dropped-args.tsv` (78 fixture-target, 462 manual NO-READ, 15 variadic save-area/dead-branch READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -264,6 +266,11 @@ Its 32 MiB successor is
 `824830c81cafdf100e6513b445bbb7c93e0045e9af6082fa31c649db10aa9c11`.
 12,142 bytes differ intentionally across 1,260 ranges between 0x44c468 and 0x1ff78d3.
 
+The n24a baseline keeps the passing n23a dump as `ds1-n24a-before.bin`.
+Its 32 MiB successor is
+`c08762246ef6e2f7797144a1c001d954275a31601cd9356d776267877dcf0196`.
+13,246 bytes differ intentionally across 2,662 ranges between 0x612310 and 0x1fffd5f.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -271,8 +278,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n23a):
-fe 278, sound 64, dirtysock 141, object 35, be 9, main 510, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n24a):
+fe 278, sound 64, dirtysock 141, object 35, be 9, main 15, render 468, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,

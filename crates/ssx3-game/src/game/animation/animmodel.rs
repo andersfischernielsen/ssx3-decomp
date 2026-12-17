@@ -4121,8 +4121,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::ai::rider::tests::MODEL_2 as MODEL;
 
-    use ssx3_ee as ee;
-
     // -------------------------------- ADF data source / animation combo
 
     // ------------------------------------------------------------ AnimDataBase
@@ -4266,8 +4264,6 @@ pub(crate) mod tests {
 
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
-
-    use crate::difftest::fakes;
 
     use crate::difftest::fakes::covered;
     use crate::difftest::fakes::fake_call;
@@ -4440,126 +4436,4 @@ pub(crate) mod tests {
 
     // ----------------------------------------------------------------------
     // AnimDataBase_AllocChanCache
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::OC427_CTRL;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::OC427_MAGIC;
-    use std::ptr::addr_of_mut;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::oc427_queue_base;
-
-    /// Pop the next queued value of callee `addr`.
-    pub(crate) fn oc427_pop(c: &mut Cpu, addr: u32) -> Option<u64> {
-        let q = oc427_queue_base(addr);
-        let head = c.bus.read32(q);
-        if head < c.bus.read32(q + 4) {
-            c.bus.write32(q, head + 1);
-            Some(c.bus.read64(q + 8 + 8 * head))
-        } else {
-            None
-        }
-    }
-
-    /// A gated callee fake: logs the call like `fakes::fake`, then returns the
-    /// next queued value; `NextToken` stores it as the parser's token
-    /// instead, `GetView` fills the pose it was asked for.
-    pub(crate) fn oc427_fake_call(c: &mut Cpu, addr: u32, ra: u32) {
-        let a0 = c.g[A0][0] as u32;
-        let n = c.bus.read32(fakes::LOG_COUNT);
-        fakes::fake(c, addr, ra);
-        if c.pc != ra {
-            return;
-        }
-        match addr {
-            0x0032_1af0 => {
-                if let Some(token) = oc427_pop(c, addr) {
-                    c.bus.write32(a0 + 0x98, token as u32);
-                }
-            }
-            0x0016_73a0 => {
-                for k in 0..8u32 {
-                    c.bus
-                        .write32(a0 + 4 * k, fakes::mix(n as u64 * 8 + k as u64) as u32);
-                }
-            }
-            _ => {
-                if let Some(v) = oc427_pop(c, addr) {
-                    c.g[V0][0] = v;
-                }
-            }
-        }
-    }
-
-    macro_rules! oc427_fakes {
-        ($(($name:ident, $addr:expr, $shard:ident, $slot:ident, $gen:ident)),* $(,)?) => {
-            $(
-                fn $name(c: &mut Cpu) {
-                    if c.bus.read32(OC427_CTRL) != OC427_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$shard::$gen);
-                    }
-                    let ra = c.g[RA][0] as u32;
-                    oc427_fake_call(c, $addr, ra);
-                }
-            )*
-
-            /// Hooks the gated fakes into the callees' override slots (once per
-            /// process; with the gate off they run what the slots held).
-            pub(crate) fn oc427_install_fakes() {
-                $( fakes::hook(addr_of_mut!(ee::$shard::$slot), $name, fakes::prev_cell($name)); )*
-            }
-        };
-    }
-
-    oc427_fakes! {
-        (oc427_fake_00283d28, 0x0028_3d28, s07, OVERRIDE_00283D28, f_00283d28__generated),
-        (oc427_fake_00283d70, 0x0028_3d70, s07, OVERRIDE_00283D70, f_00283d70__generated),
-        (oc427_fake_00277dd8, 0x0027_7dd8, s07, OVERRIDE_00277DD8, f_00277dd8__generated),
-        (oc427_fake_002795d0, 0x0027_95d0, s07, OVERRIDE_002795D0, f_002795d0__generated),
-        (oc427_fake_00279528, 0x0027_9528, s07, OVERRIDE_00279528, f_00279528__generated),
-        (oc427_fake_002838e8, 0x0028_38e8, s07, OVERRIDE_002838E8, f_002838e8__generated),
-        (oc427_fake_00273dc0, 0x0027_3dc0, s07, OVERRIDE_00273DC0, f_00273dc0__generated),
-        (oc427_fake_00274d70, 0x0027_4d70, s07, OVERRIDE_00274D70, f_00274d70__generated),
-        (oc427_fake_00274c20, 0x0027_4c20, s07, OVERRIDE_00274C20, f_00274c20__generated),
-        (oc427_fake_002743c8, 0x0027_43c8, s07, OVERRIDE_002743C8, f_002743c8__generated),
-        (oc427_fake_00273a60, 0x0027_3a60, s07, OVERRIDE_00273A60, f_00273a60__generated),
-        (oc427_fake_00281c40, 0x0028_1c40, s07, OVERRIDE_00281C40, f_00281c40__generated),
-        (oc427_fake_0027d2e8, 0x0027_d2e8, s07, OVERRIDE_0027D2E8, f_0027d2e8__generated),
-        (oc427_fake_0027d2f0, 0x0027_d2f0, s07, OVERRIDE_0027D2F0, f_0027d2f0__generated),
-        (oc427_fake_00116fa8, 0x0011_6fa8, s00, OVERRIDE_00116FA8, f_00116fa8__generated),
-        (oc427_fake_0014dc80, 0x0014_dc80, s01, OVERRIDE_0014DC80, f_0014dc80__generated),
-        (oc427_fake_0014dd58, 0x0014_dd58, s01, OVERRIDE_0014DD58, f_0014dd58__generated),
-        (oc427_fake_00144bc0, 0x0014_4bc0, s01, OVERRIDE_00144BC0, f_00144bc0__generated),
-        (oc427_fake_0014c6a0, 0x0014_c6a0, s01, OVERRIDE_0014C6A0, f_0014c6a0__generated),
-        (oc427_fake_001567b8, 0x0015_67b8, s01, OVERRIDE_001567B8, f_001567b8__generated),
-        (oc427_fake_001538e8, 0x0015_38e8, s01, OVERRIDE_001538E8, f_001538e8__generated),
-        (oc427_fake_00146e98, 0x0014_6e98, s01, OVERRIDE_00146E98, f_00146e98__generated),
-        (oc427_fake_00147398, 0x0014_7398, s01, OVERRIDE_00147398, f_00147398__generated),
-        (oc427_fake_00145750, 0x0014_5750, s01, OVERRIDE_00145750, f_00145750__generated),
-        (oc427_fake_0014a130, 0x0014_a130, s01, OVERRIDE_0014A130, f_0014a130__generated),
-        (oc427_fake_001535c0, 0x0015_35c0, s01, OVERRIDE_001535C0, f_001535c0__generated),
-        (oc427_fake_00176d68, 0x0017_6d68, s02, OVERRIDE_00176D68, f_00176d68__generated),
-        (oc427_fake_00166640, 0x0016_6640, s02, OVERRIDE_00166640, f_00166640__generated),
-        (oc427_fake_00166f90, 0x0016_6f90, s02, OVERRIDE_00166F90, f_00166f90__generated),
-        (oc427_fake_001673a0, 0x0016_73a0, s02, OVERRIDE_001673A0, f_001673a0__generated),
-        (oc427_fake_00317e30, 0x0031_7e30, s10, OVERRIDE_00317E30, f_00317e30__generated),
-        (oc427_fake_0031c228, 0x0031_c228, s10, OVERRIDE_0031C228, f_0031c228__generated),
-        (oc427_fake_0031c128, 0x0031_c128, s10, OVERRIDE_0031C128, f_0031c128__generated),
-        (oc427_fake_00317e98, 0x0031_7e98, s10, OVERRIDE_00317E98, f_00317e98__generated),
-        (oc427_fake_003177f0, 0x0031_77f0, s10, OVERRIDE_003177F0, f_003177f0__generated),
-        (oc427_fake_00317d70, 0x0031_7d70, s10, OVERRIDE_00317D70, f_00317d70__generated),
-        (oc427_fake_00321500, 0x0032_1500, s10, OVERRIDE_00321500, f_00321500__generated),
-        (oc427_fake_00321af0, 0x0032_1af0, s10, OVERRIDE_00321AF0, f_00321af0__generated),
-        (oc427_fake_00323268, 0x0032_3268, s10, OVERRIDE_00323268, f_00323268__generated),
-        (oc427_fake_0031bf60, 0x0031_bf60, s10, OVERRIDE_0031BF60, f_0031bf60__generated),
-        (oc427_fake_0031c040, 0x0031_c040, s10, OVERRIDE_0031C040, f_0031c040__generated),
-        (oc427_fake_003215f8, 0x0032_15f8, s10, OVERRIDE_003215F8, f_003215f8__generated),
-        (oc427_fake_003506d8, 0x0035_06d8, s11, OVERRIDE_003506D8, f_003506d8__generated),
-        (oc427_fake_00416210, 0x0041_6210, s15, OVERRIDE_00416210, f_00416210__generated),
-        (oc427_fake_0041605c, 0x0041_605c, s15, OVERRIDE_0041605C, f_0041605c__generated),
-        (oc427_fake_0040d758, 0x0040_d758, s15, OVERRIDE_0040D758, f_0040d758__generated),
-        (oc427_fake_0040da10, 0x0040_da10, s15, OVERRIDE_0040DA10, f_0040da10__generated),
-        (oc427_fake_00123128, 0x0012_3128, s00, OVERRIDE_00123128, f_00123128__generated),
-        (oc427_fake_002742e0, 0x0027_42e0, s07, OVERRIDE_002742E0, f_002742e0__generated),
-        (oc427_fake_0031d790, 0x0031_d790, s10, OVERRIDE_0031D790, f_0031d790__generated),
-        (oc427_fake_00317e50, 0x0031_7e50, s10, OVERRIDE_00317E50, f_00317e50__generated),
-    }
 }

@@ -50,11 +50,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_DTOR_BODY;
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
 
-    pub const GAME_STATE_GOTO_NEXT_3: Callee = Callee {
-        addr: 0x0023_3aa0,
-        f: ee::s06::GameState_GotoNext,
-    };
-
     pub const C_TRANSITION_MAN_START: Callee = Callee {
         addr: 0x002e_4370,
         f: ee::s09::cTransitionMan_Start,
@@ -140,11 +135,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002f2130,
     };
 
-    pub const CROWD_MAN2D_CLEAR_SLOT: Callee = Callee {
-        addr: 0x0022_9b90,
-        f: ee::s05::f_00229b90,
-    };
-
     pub const REPLAY_STREAM_REWIND_READ: Callee = Callee {
         addr: 0x0026_e9b0,
         f: ee::s07::f_0026e9b0,
@@ -185,10 +175,6 @@ pub(crate) mod addr {
     pub const STRLEN: u32 = 0x0041_6810;
 
     pub const MEMSET: u32 = 0x003e_6448;
-
-    pub const MENU_DTOR_2: u32 = 0x002c_a280;
-
-    pub const MENU_DTOR: u32 = 0x002c_aa80;
 }
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
@@ -4007,8 +3993,6 @@ fn script_view_obj_tick_resume(c: &mut Cpu) {
 #[cfg(test)]
 pub(crate) mod tests {
 
-    use crate::game::animation::animmodel::tests::oc427_install_fakes;
-
     use super::*;
 
     use crate::difftest::elf_image;
@@ -4148,10 +4132,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------ binding filter
 
     // --------------------------------------------------------- script engine
-
-    /// A leaf that returns quickly and only reads its first argument: the
-    /// stand-in for the virtual methods the originals call.
-    pub(crate) const LEAF: u32 = 0x002c_c098;
 
     pub(crate) const BE_DUMMY: u32 = DATA + 0x7_0000;
 
@@ -4365,103 +4345,6 @@ pub(crate) mod tests {
     // The real ScriptData_GetBankList forwards to InSeq_GetHeaderExtra.
 
     // The real ScriptAnimBankMan_AddBank takes its short path (bank found).
-
-    /// Gate word of this module's callee fakes (written by `oc427_base`).
-    pub(crate) const OC427_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC427_MAGIC: u32 = 0x0c42_7a11;
-
-    /// Result queues of the faked callees: `[head, len, values: u64 x 30]`,
-    /// 0x100 bytes per callee, in the order of `OC427_CALLEES`.
-    pub(crate) const OC427_QUEUES: u32 = OC427_CTRL + 0x100;
-
-    /// The callees the gated fakes stand in for (all have override slots).
-    pub(crate) const OC427_CALLEES: &[u32] = &[
-        0x0028_3d28, // ScriptCmdQueue_Count
-        0x0028_3d70, // ScriptCmdQueue_At
-        0x0027_7dd8, // ScriptList_IsMovieEntry
-        0x0027_95d0, // ScriptEngine_SpawnScript
-        0x0027_9528, // ScriptEngine_SpawnChosenScript
-        0x0028_38e8, // ScriptMovie_Open
-        0x0027_3dc0, // InSeq_ChannelStop
-        0x0027_4d70, // InSeq_InstanceGetListener
-        0x0027_4c20, // InSeq_InstanceGetChannel
-        0x0027_43c8, // InSeq_ChannelGetId
-        0x0027_3a60, // InSeq_ChannelSelectBlock
-        0x0028_1c40, // ScriptViewObj_GetSlotCam
-        0x0027_d2e8, // ScriptEngine_GetInstance
-        0x0027_d2f0, // ScriptEngine_GetBindingProcess
-        0x0011_6fa8, // cHUDFX_ctor
-        0x0014_dc80, // BELibrary_GetInstance
-        0x0014_dd58, // BELibrary_GetInterface
-        0x0014_4bc0, // BENewRaceInt_GetTrackInfo
-        0x0014_c6a0, // Bolts_LoadDB
-        0x0015_67b8, // BE_ResetProfileCharacters
-        0x0015_38e8, // BEMissionInt_IsCollected
-        0x0014_6e98, // BENewPlayerInt_GetHumanRider
-        0x0014_7398, // BENewPlayerInt_GetCharacter
-        0x0014_5750, // BENewRaceInt_GetPeakRivalCharacter
-        0x0014_a130, // BE_FindRiderByProfile
-        0x0015_35c0, // BEMissionInt_CountCollectedOnPeak
-        0x0017_6d68, // Default_3ChaseCameraAlgorithm_ctor
-        0x0016_6640, // ChaseCameraAlgorithm_ComputeAngles
-        0x0016_6f90, // ChaseCameraAlgorithm_BuildOutputView
-        0x0016_73a0, // ChaseCameraAlgorithm_GetView
-        0x0031_7e30, // operator_new_named
-        0x0031_c228, // Math_Atan
-        0x0031_c128, // Math_Asin
-        0x0031_7e98, // EA_MemFree
-        0x0031_77f0, // Rand_NextMain
-        0x0031_7d70, // EA_MemAllocNamed
-        0x0032_1500, // InputParser_Error
-        0x0032_1af0, // InputParser_NextToken
-        0x0032_3268, // InputParser_ParseConditional
-        0x0031_bf60, // Math_Sin
-        0x0031_c040, // Math_Cos
-        0x0032_15f8, // InputParser_AllocNode
-        0x0035_06d8, // DeadNode_ctor
-        0x0041_6210, // memset
-        0x0041_605c, // memcpy
-        0x0040_d758, // expf
-        0x0040_da10, // logf
-        0x0012_3128, // Rider_GetCharacter
-        0x0027_42e0, // GetBlockPayload
-        0x0031_d790, // cCSICubicSpline_Free
-        0x0031_7e50, // __builtin_delete
-    ];
-
-    pub(crate) fn oc427_queue_base(addr: u32) -> u32 {
-        let i = OC427_CALLEES
-            .iter()
-            .position(|&a| a == addr)
-            .expect("callee without a fake");
-        OC427_QUEUES + 0x100 * i as u32
-    }
-
-    /// The faked callee `addr` returns `values` from its next calls (then its
-    /// default hashed pointer).
-    pub(crate) fn oc427_queue(c: &mut Cpu, addr: u32, values: &[u64]) {
-        let q = oc427_queue_base(addr);
-        c.bus.write32(q, 0);
-        c.bus.write32(q + 4, values.len() as u32);
-        for (i, v) in values.iter().enumerate() {
-            c.bus.write64(q + 8 + 8 * i as u32, *v);
-        }
-    }
-
-    /// Scrambled registers, the gate, `pc` at the entry, the fakes. `calls`
-    /// bounds the call index a fake may unwind at.
-    pub(crate) fn oc427_base(c: &mut Cpu, seed: u32, salt: u64, calls: u32, entry: u32) -> Rng {
-        oc427_install_fakes();
-        let r = machine(c, seed, salt, calls);
-        c.pc = entry;
-        c.bus.write32(OC427_CTRL, OC427_MAGIC);
-        r
-    }
-
-    pub(crate) fn oc427_gp(off: i32) -> u32 {
-        (GAME_GP as i32 + off) as u32
-    }
 
     use crate::difftest::fill;
 

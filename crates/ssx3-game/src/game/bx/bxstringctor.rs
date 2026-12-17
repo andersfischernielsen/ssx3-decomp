@@ -416,31 +416,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::EA_MEM_COPY;
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::callee::PATH_DATA_READ_FLOAT;
 
-    pub const CROWD_MAN2D_REMOVE_ALL: Callee = Callee {
-        addr: 0x0022_9398,
-        f: ee::s05::CrowdMan2d_RemoveAll,
-    };
-
-    pub const CROWD_MAN2D_RESET: Callee = Callee {
-        addr: 0x0022_92e0,
-        f: ee::s05::CrowdMan2d_Reset,
-    };
-
-    pub const SECTION_MAN_INIT: Callee = Callee {
-        addr: 0x0022_cd40,
-        f: ee::s05::SectionMan_Init,
-    };
-
-    pub const GAME_MODULE_REQUEST_STATE: Callee = Callee {
-        addr: 0x0023_1250,
-        f: ee::s06::GameModule_RequestState,
-    };
-
-    pub const SCRIPT_LIST_PREPARE: Callee = Callee {
-        addr: 0x0027_6270,
-        f: ee::s07::ScriptList_Prepare,
-    };
-
     pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
         addr: 0x0031_7d70,
         f: ee::s10::EA_MemAllocNamed,
@@ -464,16 +439,6 @@ pub(crate) mod callee {
     pub const MULTIPARTICLE_CTOR: Callee = Callee {
         addr: 0x0035_7e80,
         f: ee::s11::f_00357e80,
-    };
-
-    pub const SECTION_MAN_DEQUEUE_SECTION: Callee = Callee {
-        addr: 0x0022_e360,
-        f: ee::s05::f_0022e360,
-    };
-
-    pub const SECTION_MAN_POP_FREE_NODE: Callee = Callee {
-        addr: 0x0022_e278,
-        f: ee::s05::f_0022e278,
     };
 
     pub const CHUNK_RESOLVE_RELOCATE_DMA: Callee = Callee {

@@ -1,0 +1,1995 @@
+//! `ssxapp_2` (main), native (`docs/plans/single-loop.md`, cluster n24, list
+//! `list-n24-main-ssxapp-2`): visibility classification/collection, the 2D crowd renderer, the
+//! replay save and instance binding, and the world-trigger manager teardown.
+//!
+//! The Nash visibility state, the crowd manager, the graphics render context and stream/save
+//! objects stay in guest RAM at their real layouts and are reached through the named offsets
+//! below. Calls into code that is still register-level stay `call_full` calls by address with
+//! whole 64-bit argument lanes (same-unit calls included, so the call logs match the generated
+//! bodies'). Count arguments and the instance-bind part/bone arguments keep their whole 64-bit
+//! signed comparisons; pointers and counts read with `lw` are sign-extended. The VU0 visibility
+//! microprograms (0xdb8/0xef0) stay hardware calls: `Nash_ClassifyEffect` loads VF20/21/22 and
+//! VI14 and runs 0xdb8 (its VI1 result is consumed by the following classify/flush call, so the
+//! hardware state stays live), `Nash_CollectPatches`/`Nash_CollectEffects` run 0xef0 on the
+//! sphere at `+0x140`/`+0x50`.
+//!
+//! Floats: no arithmetic is performed. `Nash_ClassifyEffect` copies raw node/box words into VF20
+//! and VF21 (the `1.0f` w lanes are the constant `0x3f80_0000`); `CrowdMan2d_RenderSprites` writes
+//! the sprite argument vectors as raw words (`1.0f` and `100.0f`). The old FPU scratch registers
+//! (`f0..f6`, `f12`/`f13` untouched) are not reproduced.
+//!
+//! The GS state packet of `CrowdMan2d_RenderSprites` copies the state template into the packet
+//! cursor with the old unaligned word stores; the old dead copy of the previous packet to
+//! `cursor + 0x14` (immediately overwritten by the template) is omitted.
+//!
+//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
+//! read back by the body; the old register-level body stays in `ssx3-game`):
+//!
+//! - `Nash_GatherVisible` (0x0022add8): its `0x90`-byte frame holds the camera view matrix at
+//!   `frame+0x00..frame+0x3f`. The graphics camera interface virtual method (vtable slot 43 at
+//!   `vt+0x158`/`vt+0x15c`) receives `a0 = frame+0` and writes the 4x4 matrix there; the body then
+//!   copies it through VU0 (`lqc2`/`sqc2` from `frame+0`) to `self+0x10`. Frontier:
+//!   `frame+0x00..frame+0x3f` (camera view matrix).
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
+//! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
+//! make an event due), VU0/FPU register leftovers outside the explicit microprogram inputs and
+//! results, the LO/HI of the temporary section-offset multiply in `Nash_CollectPatches`, the
+//! incidental `v0` of void paths, and stale argument registers for callees that ignore them.
+//! Kernel services: none.
+
+use crate::abi::{arg, arg64};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::guest::Addr;
+use crate::ps2f::{vu0_scratch, Vec4, VuF32};
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const WORLD_TRIGGER_MANAGER_DTOR: u32 = 0x002b_5988;
+const WORLD_GET_INSTANCE: u32 = 0x002d_1bd8;
+const CROWD_MAN2D_CLEAR_SLOT: u32 = 0x0022_9b90;
+const NASH_CLASSIFY_EFFECT: u32 = 0x0022_a270;
+const NASH_CLASSIFY_INSTANCE: u32 = 0x0022_9fc8;
+const NASH_CLASSIFY_PATCH: u32 = 0x0022_a128;
+
+// --- Guest globals, data and field offsets. ----------------------------------------------------
+
+/// `gp + 0x21e4` (`D_004A52D4`): the world-trigger manager pointer.
+const GP_WORLD_TRIGGER_MANAGER: u32 = 0x21e4;
+/// `gp + 0x2a90`: the graphics render context.
+const GP_RENDER_CONTEXT: u32 = 0x2a90;
+
+/// The GS state template copied into each crowd sprite packet.
+const STATE_TEMPLATE: u32 = 0x0050_1420;
+const PACKET_SIZE: u32 = 0x14;
+
+/// Render context fields: packet cursor, crowd texture word, drawer vtable pointer.
+const CTX_PACKET: u32 = 0xe84;
+const CTX_CROWD_TEXTURE: u32 = 0x1054;
+const CTX_DRAWER: u32 = 0x10d8;
+/// The drawer's sprite method slot (`{ i16 delta; u16; u32 fn }`).
+const DRAWER_SPRITE_SLOT: u32 = 0x270;
+
+/// Crowd sprite records (`40` records of `0x20` bytes from `self+0x2220`).
+const CROWD_SPRITES: u32 = 0x2220;
+const CROWD_SPRITE_VISIBLE: u32 = 0x10;
+const CROWD_SPRITE_SIZE: u32 = 0x20;
+const CROWD_SPRITE_COUNT: u32 = 40;
+/// Argument vectors laid out on the old stack frame: uv0 at +0, uv1 at +0x10, colour at +0x20,
+/// size at +0x30.
+const SPRITE_UV0: u32 = 0x00;
+const SPRITE_UV1: u32 = 0x10;
+const SPRITE_COLOR: u32 = 0x20;
+const SPRITE_SIZE: u32 = 0x30;
+const ONE_F32_BITS: u32 = 0x3f80_0000;
+const HUNDRED_F32_BITS: u32 = 0x42c8_0000;
+
+/// Crowd instance slots at `self+8` (`64` words) and the replay save block.
+const CROWD_SLOTS: u32 = 0x08;
+const CROWD_SLOT_COUNT: u32 = 64;
+const CROWD_SAVE_OFFSET: u32 = 0x08;
+const CROWD_SAVE_SIZE: u64 = 0x200;
+
+/// `Nash_ClassifyEffect` / `Nash_CollectEffects` / `Nash_ClassifyEffects` lists and pending node.
+const NASH_LAST: u32 = 0x7ab8;
+const NASH_LIST_A_COUNT: u32 = 0x78b4;
+const NASH_LIST_A: u32 = 0x78b8;
+const NASH_LIST_B_COUNT: u32 = 0x7abc;
+const NASH_LIST_B: u32 = 0x7ac0;
+const NASH_EMITTER_COUNT: u32 = 0x78b4;
+const NASH_EMITTERS: u32 = 0x78b8;
+const NASH_LIGHT_COUNT: u32 = 0x7bc0;
+const NASH_LIGHTS: u32 = 0x7bc4;
+const NASH_SECTION_HOLDER: u32 = 0x90;
+const NASH_PATCH_COUNT: u32 = 0x50a8;
+const NASH_PATCHES: u32 = 0x50ac;
+const NASH_INSTANCE_FLUSH: u32 = 0x50a4;
+const NASH_PATCH_FLUSH: u32 = 0x78b0;
+/// A visible/node pair: source pointer at +0, clip/frustum word at +4, `8` bytes apart.
+const PAIR_NODE: u32 = 0x00;
+const PAIR_CLIP: u32 = 0x04;
+const PAIR_SIZE: u32 = 0x08;
+/// A world node: patch list head at +0x24, effect list head at +0x28.
+const NODE_PATCHES: u32 = 0x24;
+const NODE_EFFECTS: u32 = 0x28;
+const NODE_TYPE: u32 = 0x08;
+/// An effect: next at +0, kind at +8, bounding sphere at +0x50.
+const FX_KIND: u32 = 0x08;
+const FX_SPHERE: u32 = 0x50;
+const KIND_EMITTER: u64 = 7;
+const KIND_LIGHT: u64 = 8;
+/// A patch: next at +0, sphere at +0x140, section byte at +0x155, logical section at +0x156.
+const PATCH_SPHERE: u32 = 0x140;
+const PATCH_SECTION: u32 = 0x155;
+const PATCH_LOGICAL: u32 = 0x156;
+/// Section tables: holder -> tables; section entry (`8` bytes) state at +0x24, logical entry
+/// (`0x18` bytes) state at +0x3f0.
+const SECTION_STATE: u32 = 0x24;
+const LOGICAL_STATE: u32 = 0x3f0;
+/// An item (8 bytes): model at +0, argument at +4; the model's node list head is at +0x28.
+const ITEM_MODEL: u32 = 0x00;
+const ITEM_ARG: u32 = 0x04;
+const ITEM_SIZE: u32 = 0x08;
+const MODEL_NODE_HEAD: u32 = 0x28;
+/// A visible-list entry (8 bytes): source at +0, frustum at +4; source heads: instance +0x20,
+/// patch +0x24.
+const LIST_SRC: u32 = 0x00;
+const LIST_FRUSTUM: u32 = 0x04;
+const LIST_SIZE: u32 = 0x08;
+const SRC_INSTANCE_HEAD: u32 = 0x20;
+const SRC_PATCH_HEAD: u32 = 0x24;
+
+/// `Nash_ClassifyEffect` node box (`boxMin` at +0x68, `boxMax` at +0x74) and sphere at +0x50.
+const NODE_BOX_MIN: u32 = 0x68;
+const NODE_SPHERE: u32 = 0x50;
+
+/// `World_GetInstance` lookup chain (`HandleToModel` in `CrowdMan2d_BindInstanceFrame`).
+const WORLD_MANAGER: u32 = 0x00;
+const MANAGER_TABLES: u32 = 0x08;
+const TABLE_ENTRIES: u32 = 0x1c;
+const MODEL_SKEL: u32 = 0x80;
+const MODEL_POSE: u32 = 0x94;
+const SKEL_COUNT: u32 = 0x04;
+const SKEL_PARTS: u32 = 0x08;
+const PART_REF_PART: u32 = 0x04;
+const PART_COUNT: u32 = 0x1c;
+const PART_BONES: u32 = 0x20;
+const POSE_BONES: u32 = 0x04;
+const CROWD_POSE_BONE: u32 = 0x0053_6690;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+#[inline]
+fn write_vi(c: &mut Cpu, id: u32, v: u32) {
+    c.bus.plat.write_ctrl(id, v);
+}
+
+#[inline]
+fn read_vi(c: &mut Cpu, id: u32) -> u32 {
+    c.bus.plat.read_ctrl(id)
+}
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp` (`sp` restored on completion).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+// --- Nash_ClassifyEffect (0x0022a270). ---------------------------------------------------------
+
+/// `void Nash_ClassifyEffect(Nash* self, Node* node, u32 frustum)` (0x22a270): capture VI1 (the
+/// previous node's box-test answer), when `node` is non-null load the node's box and sphere into
+/// VF20..VF22 and run microprogram 0xdb8 with VI14 = `frustum` (the result is read by the next
+/// call or the null flush), then classify the pending `self+0x7ab8` node: VI1 0/3 appends it to
+/// list A (`+0x78b4`/`+0x78b8`), 4 appends it to list B (`+0x7abc`/`+0x7ac0`), 1/2/other append
+/// nothing; finally `self+0x7ab8` becomes `node`.
+pub fn nash_classify_effect(c: &mut Cpu, this: u32, node: u64, frustum: u32) {
+    let r = read_vi(c, 1);
+    if node != 0 {
+        let n = node as u32;
+        let lo = Vec4 {
+            x: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN))),
+            y: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 4))),
+            z: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 8))),
+            w: VuF32(ONE_F32_BITS),
+        };
+        let hi = Vec4 {
+            x: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 0x0c))),
+            y: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 0x10))),
+            z: VuF32(c.bus.read32(n.wrapping_add(NODE_BOX_MIN + 0x14))),
+            w: VuF32(ONE_F32_BITS),
+        };
+        vu0_scratch::set_vf(c, 20, 0b1111, lo);
+        vu0_scratch::set_vf(c, 21, 0b1111, hi);
+        c.lqc2(22, n.wrapping_add(NODE_SPHERE));
+        write_vi(c, 14, frustum);
+        c.vcallms(0x0db8);
+    }
+    if r < 5 {
+        match r {
+            0 | 3 => {
+                let last = c.lw(this.wrapping_add(NASH_LAST));
+                if last != 0 {
+                    let count = c.lw(this.wrapping_add(NASH_LIST_A_COUNT));
+                    let slot = this
+                        .wrapping_add(NASH_LIST_A)
+                        .wrapping_add((count as u32).wrapping_shl(2));
+                    c.sw(slot, last);
+                    c.sw(
+                        this.wrapping_add(NASH_LIST_A_COUNT),
+                        sx((count as u32).wrapping_add(1)),
+                    );
+                }
+            }
+            4 => {
+                let last = c.lw(this.wrapping_add(NASH_LAST));
+                if last != 0 {
+                    let count = c.lw(this.wrapping_add(NASH_LIST_B_COUNT));
+                    let slot = this
+                        .wrapping_add(NASH_LIST_B)
+                        .wrapping_add((count as u32).wrapping_shl(2));
+                    c.sw(slot, last);
+                    c.sw(
+                        this.wrapping_add(NASH_LIST_B_COUNT),
+                        sx((count as u32).wrapping_add(1)),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    c.sw(this.wrapping_add(NASH_LAST), node);
+}
+
+// --- WorldTriggerManager_DestroyInstance (0x002b4b48). -----------------------------------------
+
+/// `void WorldTriggerManager_DestroyInstance(void)` (0x2b4b48): when the manager pointer at
+/// `gp+0x21e4` is non-null, destroy it with flavour `3` (`WorldTriggerManager_dtor`), then clear
+/// the pointer.
+pub fn world_trigger_manager_destroy_instance(c: &mut Cpu) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let mgr = c.lw(gp.wrapping_add(GP_WORLD_TRIGGER_MANAGER));
+    if mgr != 0 {
+        let _ = call_full(c, WORLD_TRIGGER_MANAGER_DTOR, [mgr, 3, 0, 0, 0, 0, 0, 0])?;
+    }
+    c.sw(gp.wrapping_add(GP_WORLD_TRIGGER_MANAGER), 0);
+    Ok(())
+}
+
+// --- Vu0_UploadMatrixPair (0x00229f30). --------------------------------------------------------
+
+/// `void Vu0_UploadMatrixPair(const Mat4* a, const Mat4* b)` (0x229f30): store both 4x4 matrices
+/// to VU0 data memory from qword 0x40 (`vi1 = 0x40`, eight `vsqi`). Leaves `v0 = 0x40`.
+pub fn vu0_upload_matrix_pair(c: &mut Cpu, first: u32, second: u32) -> u64 {
+    write_vi(c, 1, 0x40);
+    for matrix in [first, second] {
+        for k in 0..4u32 {
+            c.lqc2(1 + k as usize, matrix.wrapping_add(0x10 * k));
+        }
+        for vf in 1..=4u8 {
+            c.vu0().sqi(0b1111, vf, 1);
+        }
+    }
+    0x40
+}
+
+// --- Nash_CollectPatches (0x0022a698). ---------------------------------------------------------
+
+/// `void Nash_CollectPatches(Nash* this, NodePair* nodes, u64 count)` (0x22a698): walk the
+/// node pairs, append each patch whose section/logical-section states are active (6 and 3) and
+/// which is not culled (clipped pair word non-zero and VI1 from microprogram 0xef0 == 2).
+pub fn nash_collect_patches(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
+    if (count as i64) <= 0 {
+        return;
+    }
+    let mut remaining = count;
+    let mut pair = nodes;
+    let patches_base = this.wrapping_add(NASH_PATCHES);
+    loop {
+        let node = c.lw(pair.wrapping_add(PAIR_NODE)) as u32;
+        remaining = sx((remaining as u32).wrapping_sub(1));
+        let mut patch = c.lw(node.wrapping_add(NODE_PATCHES));
+        let next_pair = pair.wrapping_add(PAIR_SIZE);
+        if patch != 0 {
+            loop {
+                let holder = c.lw(this.wrapping_add(NASH_SECTION_HOLDER)) as u32;
+                let tables = c.lw(holder) as u32;
+                let logical = c.lh((patch as u32).wrapping_add(PATCH_LOGICAL)) as i64;
+                let clipped = c.lw(pair.wrapping_add(PAIR_CLIP));
+                let active = if logical >= 0 {
+                    let section = c.lbu((patch as u32).wrapping_add(PATCH_SECTION)) as u32;
+                    let section_entry = tables.wrapping_add(section.wrapping_shl(3));
+                    if (c.lw(section_entry.wrapping_add(SECTION_STATE)) as u32) == 6 {
+                        let logical_entry =
+                            tables.wrapping_add((logical as u32).wrapping_mul(0x18));
+                        (c.lw(logical_entry.wrapping_add(LOGICAL_STATE)) as u32) == 3
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if active {
+                    let culled = if clipped != 0 {
+                        let sphere = (patch as u32).wrapping_add(PATCH_SPHERE);
+                        c.lqc2(22, sphere);
+                        write_vi(c, 14, clipped as u32);
+                        c.vcallms(0x0ef0);
+                        read_vi(c, 1) == 2
+                    } else {
+                        false
+                    };
+                    if !culled {
+                        let n = c.lw(this.wrapping_add(NASH_PATCH_COUNT));
+                        let slot = patches_base.wrapping_add((n as u32).wrapping_shl(2));
+                        c.sw(slot, patch);
+                        c.sw(
+                            this.wrapping_add(NASH_PATCH_COUNT),
+                            sx((n as u32).wrapping_add(1)),
+                        );
+                    }
+                }
+                patch = c.lw(patch as u32);
+                if patch == 0 {
+                    break;
+                }
+            }
+        }
+        pair = next_pair;
+        if (remaining as i64) <= 0 {
+            break;
+        }
+    }
+}
+
+// --- CrowdMan2d_RenderSprites (0x229ba8). ------------------------------------------------------
+
+/// Append the GS state packet at the render context's packet cursor (`ctx+0xe84`) and advance
+/// the cursor by `0x14` bytes: copy the `0x14`-byte state template, write the crowd texture
+/// word into the low half of the packet's `+0x10` word, then patch the header words in the old
+/// body's order. (The old body's copy of the previous packet to the new slot is immediately
+/// overwritten by the template, so only the final template bytes are written.)
+fn append_state_packet(c: &mut Cpu, ctx: u32) {
+    let cur = c.lw(ctx.wrapping_add(CTX_PACKET)) as u32;
+    let base = cur.wrapping_add(PACKET_SIZE);
+    c.sw(ctx.wrapping_add(CTX_PACKET), sx(base));
+    let t0 = Addr(STATE_TEMPLATE).read_u64_unaligned(c);
+    let t1 = Addr(STATE_TEMPLATE.wrapping_add(8)).read_u64_unaligned(c);
+    let word10 = c.lw(STATE_TEMPLATE.wrapping_add(0x10));
+    Addr(base).write_u64_unaligned(c, t0);
+    Addr(base.wrapping_add(8)).write_u64_unaligned(c, t1);
+    c.sw(base.wrapping_add(0x10), word10);
+    let texture = c.lw(ctx.wrapping_add(CTX_CROWD_TEXTURE));
+    c.sh(base.wrapping_add(0x10), texture);
+    let patch = |c: &mut Cpu, off: u32, mask: u32, or: u32| {
+        let at = base.wrapping_add(off);
+        let v = ((c.lw(at) as u32) & mask) | or;
+        c.sw(at, sx(v));
+    };
+    patch(c, 0, 0xffff_fff3, 0x0000_000c);
+    patch(c, 4, 0xffbfffff, 0x0040_0000);
+    patch(c, 4, 0xfe7f_ffff, 0);
+    patch(c, 4, 0xffcf_ffff, 0);
+    patch(c, 4, 0xfff0_0fff, 0x0001_4000);
+    patch(c, 4, 0xffff_fffc, 0x0000_0001);
+    patch(c, 8, 0xe000_03ff, 0);
+    patch(c, 8, 0xffff_fc1f, 0x0000_0080);
+    patch(c, 4, 0xffff_ff83, 0x0000_001c);
+}
+
+/// `void CrowdMan2d_RenderSprites(CrowdMan2d* self)` (0x229ba8): draw the 40 2D crowd sprites.
+/// For each visible record (`+0x10` count > 0), lazily append one GS state packet, then call
+/// the drawer's sprite slot (`vt+0x270`, receiver `ctx + delta`) with the record position, the
+/// `100x100` size, zero UVs, unit UV size and white; after the last visible sprite step the
+/// packet cursor back by `0x14` when a packet was pushed.
+pub fn crowd_man_2d_render_sprites(c: &mut Cpu, this: u32) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let ctx = c.lw(gp.wrapping_add(GP_RENDER_CONTEXT)) as u32;
+    with_stack(c, 0x40, |c, base| {
+        c.sw(base.wrapping_add(SPRITE_UV0), 0);
+        c.sw(base.wrapping_add(SPRITE_UV0 + 4), 0);
+        for off in [0x10, 0x14, 0x20, 0x24, 0x28, 0x2c] {
+            c.sw(base.wrapping_add(off), ONE_F32_BITS as u64);
+        }
+        c.sw(base.wrapping_add(SPRITE_SIZE), HUNDRED_F32_BITS as u64);
+        c.sw(base.wrapping_add(SPRITE_SIZE + 4), HUNDRED_F32_BITS as u64);
+
+        let mut pushed = false;
+        for i in 0..CROWD_SPRITE_COUNT {
+            let record = this
+                .wrapping_add(CROWD_SPRITES)
+                .wrapping_add(i.wrapping_mul(CROWD_SPRITE_SIZE));
+            let visible = c.lw(record.wrapping_add(CROWD_SPRITE_VISIBLE));
+            if (visible as i64) > 0 {
+                if !pushed {
+                    pushed = true;
+                    append_state_packet(c, ctx);
+                }
+                let vt = c.lw(ctx.wrapping_add(CTX_DRAWER)) as u32;
+                let delta = c.lh(vt.wrapping_add(DRAWER_SPRITE_SLOT));
+                let target = c.lw(vt.wrapping_add(DRAWER_SPRITE_SLOT + 4)) as u32;
+                let recv = sx(ctx.wrapping_add(delta as u32));
+                let _ = call_full(
+                    c,
+                    target,
+                    [
+                        recv,
+                        sx(record),
+                        sx(base.wrapping_add(SPRITE_SIZE)),
+                        sx(base.wrapping_add(SPRITE_UV0)),
+                        sx(base.wrapping_add(SPRITE_UV1)),
+                        sx(base.wrapping_add(SPRITE_COLOR)),
+                        0,
+                        0,
+                    ],
+                )?;
+            }
+        }
+        if pushed {
+            let cur = c.lw(ctx.wrapping_add(CTX_PACKET)) as u32;
+            c.sw(
+                ctx.wrapping_add(CTX_PACKET),
+                sx(cur.wrapping_sub(PACKET_SIZE)),
+            );
+        }
+        Ok(())
+    })
+}
+
+// --- Nash_ClassifyEffects (0x0022a4a8). --------------------------------------------------------
+
+/// `void Nash_ClassifyEffects(Nash* self, Item* items, u64 n)` (0x22a4a8): for each item walk the
+/// model's node list (`model+0x28`): type-7 nodes go to `Nash_ClassifyEffect(self, node,
+/// item->arg)`, type-8 nodes are appended to the light/node list (`+0x7bc0`/`+0x7bc4`). Then, if
+/// the pending node at `self+0x7ab8` is set, flush with `Nash_ClassifyEffect(self, 0, 0)`.
+pub fn nash_classify_effects(c: &mut Cpu, this: u32, items: u32, count: u64) -> R<()> {
+    let mut remaining = count;
+    let mut item_ptr = items;
+    if (remaining as i64) > 0 {
+        loop {
+            let item = item_ptr;
+            let model = c.lw(item.wrapping_add(ITEM_MODEL)) as u32;
+            remaining = sx((remaining as u32).wrapping_sub(1));
+            let mut node = c.lw(model.wrapping_add(MODEL_NODE_HEAD));
+            let next_item = item.wrapping_add(ITEM_SIZE);
+            if node != 0 {
+                loop {
+                    let kind = c.lw((node as u32).wrapping_add(NODE_TYPE));
+                    if kind == KIND_EMITTER {
+                        let a = c.lw(item.wrapping_add(ITEM_ARG));
+                        let _ =
+                            call_full(c, NASH_CLASSIFY_EFFECT, [sx(this), node, a, 0, 0, 0, 0, 0])?;
+                    } else if kind == KIND_LIGHT {
+                        let n = c.lw(this.wrapping_add(NASH_LIGHT_COUNT));
+                        let slot = this
+                            .wrapping_add(NASH_LIGHTS)
+                            .wrapping_add((n as u32).wrapping_shl(2));
+                        c.sw(slot, node);
+                        c.sw(
+                            this.wrapping_add(NASH_LIGHT_COUNT),
+                            sx((n as u32).wrapping_add(1)),
+                        );
+                    }
+                    node = c.lw(node as u32);
+                    if node == 0 {
+                        break;
+                    }
+                }
+            }
+            item_ptr = next_item;
+            if (remaining as i64) <= 0 {
+                break;
+            }
+        }
+    }
+    if c.lw(this.wrapping_add(NASH_LAST)) != 0 {
+        let _ = call_full(c, NASH_CLASSIFY_EFFECT, [sx(this), 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- Nash_CollectEffects (0x0022a770). ---------------------------------------------------------
+
+/// `void Nash_CollectEffects(Nash* this, NodePair* nodes, u64 count)` (0x22a770): walk the
+/// visible node pairs' effect lists (`node+0x28`): type-7 emitters are appended to
+/// `+0x78b4`/`+0x78b8` unless clipped and culled by microprogram 0xef0 (`VI1 == 2`); type-8
+/// lights are always appended to `+0x7bc0`/`+0x7bc4`; other kinds are skipped.
+pub fn nash_collect_effects(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
+    if (count as i64) <= 0 {
+        return;
+    }
+    let mut remaining = count;
+    let mut pair = nodes;
+    loop {
+        let node = c.lw(pair) as u32;
+        remaining = sx((remaining as u32).wrapping_sub(1));
+        let mut fx = c.lw(node.wrapping_add(NODE_EFFECTS));
+        let next_pair = pair.wrapping_add(PAIR_SIZE);
+        if fx != 0 {
+            loop {
+                let kind = c.lw((fx as u32).wrapping_add(FX_KIND));
+                let append_emitter = if kind == KIND_EMITTER {
+                    let clipped = c.lw(pair.wrapping_add(PAIR_CLIP));
+                    !(clipped != 0 && {
+                        let sphere = (fx as u32).wrapping_add(FX_SPHERE);
+                        c.lqc2(22, sphere);
+                        write_vi(c, 14, clipped as u32);
+                        c.vcallms(0x0ef0);
+                        read_vi(c, 1) == 2
+                    })
+                } else {
+                    false
+                };
+                if append_emitter {
+                    let n = c.lw(this.wrapping_add(NASH_EMITTER_COUNT));
+                    let slot = this
+                        .wrapping_add(NASH_EMITTERS)
+                        .wrapping_add((n as u32).wrapping_shl(2));
+                    c.sw(slot, fx);
+                    c.sw(
+                        this.wrapping_add(NASH_EMITTER_COUNT),
+                        sx((n as u32).wrapping_add(1)),
+                    );
+                } else if kind == KIND_LIGHT {
+                    let n = c.lw(this.wrapping_add(NASH_LIGHT_COUNT));
+                    let slot = this
+                        .wrapping_add(NASH_LIGHTS)
+                        .wrapping_add((n as u32).wrapping_shl(2));
+                    c.sw(slot, fx);
+                    c.sw(
+                        this.wrapping_add(NASH_LIGHT_COUNT),
+                        sx((n as u32).wrapping_add(1)),
+                    );
+                }
+                fx = c.lw(fx as u32);
+                if fx == 0 {
+                    break;
+                }
+            }
+        }
+        pair = next_pair;
+        if (remaining as i64) <= 0 {
+            break;
+        }
+    }
+}
+
+// --- Nash_ClassifyInstances (0x0022a368). ------------------------------------------------------
+
+/// `void Nash_ClassifyInstances(Nash* self, List* lists, u64 count)` (0x22a368): for each list
+/// call `Nash_ClassifyInstance(self, node, list->frustum)` for every node of `list->src+0x20`,
+/// then flush with `(self, 0, 0)` when `self+0x50a4` is set.
+pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) -> R<()> {
+    let mut remaining = count;
+    let mut list_ptr = lists;
+    if (remaining as i64) > 0 {
+        loop {
+            let list = list_ptr;
+            let src = c.lw(list.wrapping_add(LIST_SRC)) as u32;
+            remaining = sx((remaining as u32).wrapping_sub(1));
+            let mut node = c.lw(src.wrapping_add(SRC_INSTANCE_HEAD));
+            let next_list = list.wrapping_add(LIST_SIZE);
+            if node != 0 {
+                let mut frustum = c.lw(list.wrapping_add(LIST_FRUSTUM));
+                loop {
+                    let _ = call_full(
+                        c,
+                        NASH_CLASSIFY_INSTANCE,
+                        [sx(this), node, frustum, 0, 0, 0, 0, 0],
+                    )?;
+                    node = c.lw(node as u32);
+                    if node == 0 {
+                        break;
+                    }
+                    frustum = c.lw(list.wrapping_add(LIST_FRUSTUM));
+                }
+            }
+            list_ptr = next_list;
+            if (remaining as i64) <= 0 {
+                break;
+            }
+        }
+    }
+    if c.lw(this.wrapping_add(NASH_INSTANCE_FLUSH)) != 0 {
+        let _ = call_full(c, NASH_CLASSIFY_INSTANCE, [sx(this), 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- Nash_ClassifyPatches (0x0022a408). --------------------------------------------------------
+
+/// `void Nash_ClassifyPatches(Nash* self, List* lists, u64 count)` (0x22a408): for each list call
+/// `Nash_ClassifyPatch(self, node, list->frustum)` for every node of `list->src+0x24`, then flush
+/// with `(self, 0, 0)` when `self+0x78b0` is set.
+pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) -> R<()> {
+    let mut remaining = count;
+    let mut list_ptr = lists;
+    if (remaining as i64) > 0 {
+        loop {
+            let list = list_ptr;
+            let src = c.lw(list.wrapping_add(LIST_SRC)) as u32;
+            remaining = sx((remaining as u32).wrapping_sub(1));
+            let mut node = c.lw(src.wrapping_add(SRC_PATCH_HEAD));
+            let next_list = list.wrapping_add(LIST_SIZE);
+            if node != 0 {
+                let mut frustum = c.lw(list.wrapping_add(LIST_FRUSTUM));
+                loop {
+                    let _ = call_full(
+                        c,
+                        NASH_CLASSIFY_PATCH,
+                        [sx(this), node, frustum, 0, 0, 0, 0, 0],
+                    )?;
+                    node = c.lw(node as u32);
+                    if node == 0 {
+                        break;
+                    }
+                    frustum = c.lw(list.wrapping_add(LIST_FRUSTUM));
+                }
+            }
+            list_ptr = next_list;
+            if (remaining as i64) <= 0 {
+                break;
+            }
+        }
+    }
+    if c.lw(this.wrapping_add(NASH_PATCH_FLUSH)) != 0 {
+        let _ = call_full(c, NASH_CLASSIFY_PATCH, [sx(this), 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- CrowdMan2d_Remove (0x002297d8). -----------------------------------------------------------
+
+/// `void CrowdMan2d_Remove(CrowdMan2d* self, u64 handle)` (0x2297d8): scan the 64 slot words at
+/// `self+8` for `handle` (whole 64-bit compare of the sign-extended slot word), clear the first
+/// match with `CrowdMan2d_ClearSlot(self, index)` and return its result; 0 when none matches.
+pub fn crowd_man2d_remove(c: &mut Cpu, this: u32, handle: u64) -> R<u64> {
+    for i in 0..CROWD_SLOT_COUNT {
+        let slot = this
+            .wrapping_add(CROWD_SLOTS)
+            .wrapping_add(i.wrapping_mul(4));
+        if c.lw(slot) == handle {
+            return call_full(
+                c,
+                CROWD_MAN2D_CLEAR_SLOT,
+                [sx(this), sx(i), 0, 0, 0, 0, 0, 0],
+            );
+        }
+    }
+    Ok(0)
+}
+
+// --- CrowdMan2d_SaveState (0x00229e20). --------------------------------------------------------
+
+/// `void CrowdMan2d_SaveState(CrowdMan2d* self, Stream* s)` (0x229e20): call the stream's
+/// virtual write method (vtable slot `{ delta at +8, fn at +0xc }`) with
+/// `this = s + delta`, `data = self+8`, `size = 0x200`.
+pub fn crowd_man2d_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
+    let vt = c.lw(stream) as u32;
+    let delta = c.lh(vt.wrapping_add(8));
+    let target = c.lw(vt.wrapping_add(0x0c)) as u32;
+    let recv = sx(stream.wrapping_add(delta as u32));
+    let _ = call_full(
+        c,
+        target,
+        [
+            recv,
+            sx(this.wrapping_add(CROWD_SAVE_OFFSET)),
+            CROWD_SAVE_SIZE,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    Ok(())
+}
+
+// --- CrowdMan2d_BindInstanceFrame (0x00229820). ------------------------------------------------
+
+/// `void CrowdMan2d_BindInstanceFrame(this, handle, part, bone)` (0x229820): resolve the model
+/// through `World_GetInstance()` and the two-level handle table (low byte selects a table, the
+/// next byte indexes it; entries hold `model >> 2` in bits 8..31). If the model exists and
+/// `part`/`bone` (whole signed 64-bit compares) are in range, write `0x536690` into
+/// `(model->pose + 4)[*(short*)(part->bones[bone])]`.
+pub fn crowd_man2d_bind_instance_frame(c: &mut Cpu, handle: u32, part: u64, bone: u64) -> R<()> {
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+    let manager = c.lw(world.wrapping_add(WORLD_MANAGER)) as u32;
+    let tables = c.lw(manager.wrapping_add(MANAGER_TABLES)) as u32;
+    let table = c.lw(tables.wrapping_add((handle & 0xff).wrapping_mul(4))) as u32;
+    if table != 0 {
+        let entries = c.lw(table.wrapping_add(TABLE_ENTRIES)) as u32;
+        let entry_index = (handle >> 8).wrapping_mul(4);
+        let word = c.lw(entries.wrapping_add(entry_index)) as u32;
+        let packed = word >> 8;
+        let model = sx(packed.wrapping_shl(2)) as u32;
+        if model != 0 {
+            let skel = c.lw(model.wrapping_add(MODEL_SKEL)) as u32;
+            let pose = c.lw(model.wrapping_add(MODEL_POSE)) as u32;
+            let count = c.lw(skel.wrapping_add(SKEL_COUNT));
+            let parts = c.lw(skel.wrapping_add(SKEL_PARTS)) as u32;
+            if (part as i64) < (count as i64) {
+                let part_ref = parts.wrapping_add((part as u32).wrapping_shl(4));
+                let p = c.lw(part_ref.wrapping_add(PART_REF_PART)) as u32;
+                let p_count = c.lw(p.wrapping_add(PART_COUNT));
+                if (bone as i64) < (p_count as i64) {
+                    let bones = c.lw(p.wrapping_add(PART_BONES)) as u32;
+                    let bone_word = c.lw(bones.wrapping_add((bone as u32).wrapping_shl(2))) as u32;
+                    let index = c.lh(bone_word) as u32;
+                    let dst = pose.wrapping_add(POSE_BONES);
+                    let slot = dst.wrapping_add(index.wrapping_shl(2));
+                    c.sw(slot, CROWD_POSE_BONE as u64);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_nash_classify_effect(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    nash_classify_effect(c, arg(c, 0), arg64(c, 1), arg(c, 2));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_world_trigger_manager_destroy_instance(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_trigger_manager_destroy_instance(c);
+    done_void(c, ra, r);
+}
+
+fn a_vu0_upload_matrix_pair(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = vu0_upload_matrix_pair(c, arg(c, 0), arg(c, 1));
+    c.g[V0][0] = v;
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_nash_collect_patches(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    nash_collect_patches(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_crowd_man_2d_render_sprites(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_man_2d_render_sprites(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_nash_classify_effects(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = nash_classify_effects(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_nash_collect_effects(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    nash_collect_effects(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_nash_classify_instances(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = nash_classify_instances(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_nash_classify_patches(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = nash_classify_patches(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_man2d_remove(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_man2d_remove(c, arg(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_crowd_man2d_save_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_man2d_save_state(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_crowd_man2d_bind_instance_frame(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = crowd_man2d_bind_instance_frame(c, arg(c, 1), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0022_a270, a_nash_classify_effect, "Nash_ClassifyEffect"),
+    (
+        0x002b_4b48,
+        a_world_trigger_manager_destroy_instance,
+        "WorldTriggerManager_DestroyInstance",
+    ),
+    (
+        0x0022_9f30,
+        a_vu0_upload_matrix_pair,
+        "Vu0_UploadMatrixPair",
+    ),
+    (0x0022_a698, a_nash_collect_patches, "Nash_CollectPatches"),
+    (
+        0x0022_9ba8,
+        a_crowd_man_2d_render_sprites,
+        "CrowdMan2d_RenderSprites",
+    ),
+    (0x0022_a4a8, a_nash_classify_effects, "Nash_ClassifyEffects"),
+    (0x0022_a770, a_nash_collect_effects, "Nash_CollectEffects"),
+    (
+        0x0022_a368,
+        a_nash_classify_instances,
+        "Nash_ClassifyInstances",
+    ),
+    (0x0022_a408, a_nash_classify_patches, "Nash_ClassifyPatches"),
+    (0x0022_97d8, a_crowd_man2d_remove, "CrowdMan2d_Remove"),
+    (
+        0x0022_9e20,
+        a_crowd_man2d_save_state,
+        "CrowdMan2d_SaveState",
+    ),
+    (
+        0x0022_9820,
+        a_crowd_man2d_bind_instance_frame,
+        "CrowdMan2d_BindInstanceFrame",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
+    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+
+    /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`, row `ssxapp_2`).
+    const GATE: u32 = DATA + 0x35d0;
+    const MAGIC: u32 = 0x5e24_002e;
+
+    /// This module's private fixture range: DATA + 0x124_0000 .. DATA + 0x128_0000.
+    const F: u32 = DATA + 0x0124_0000;
+    const RESULT: u32 = F + 0x100;
+    const SELF: u32 = F + 0x1000;
+    const NODE: u32 = F + 0x20000;
+    const NODES: u32 = F + 0x21800;
+    const PATCHES: u32 = F + 0x22000;
+    const FX: u32 = F + 0x23000;
+    const TABLES: u32 = F + 0x30000;
+    const HOLDER: u32 = F + 0x30600;
+    const CTX: u32 = F + 0x10000;
+    const PACKET: u32 = F + 0x20000;
+    const SPRITE_VT: u32 = F + 0x15000;
+    const ITEMS: u32 = F + 0x20000;
+    const MODELS: u32 = F + 0x21000;
+    const LISTS: u32 = F + 0x20000;
+    const SOURCES: u32 = F + 0x21000;
+    const STREAM: u32 = F + 0x2000;
+    const STREAM_VT: u32 = F + 0x2100;
+
+    const ENTRY_CLASSIFY_EFFECT: u32 = 0x0022_a270;
+    const ENTRY_WORLD_TRIGGER_DESTROY: u32 = 0x002b_4b48;
+    const ENTRY_UPLOAD_MATRIX_PAIR: u32 = 0x0022_9f30;
+    const ENTRY_COLLECT_PATCHES: u32 = 0x0022_a698;
+    const ENTRY_RENDER_SPRITES: u32 = 0x0022_9ba8;
+    const ENTRY_CLASSIFY_EFFECTS: u32 = 0x0022_a4a8;
+    const ENTRY_COLLECT_EFFECTS: u32 = 0x0022_a770;
+    const ENTRY_CLASSIFY_INSTANCES: u32 = 0x0022_a368;
+    const ENTRY_CLASSIFY_PATCHES: u32 = 0x0022_a408;
+    const ENTRY_REMOVE: u32 = 0x0022_97d8;
+    const ENTRY_SAVE_STATE: u32 = 0x0022_9e20;
+    const ENTRY_BIND_INSTANCE_FRAME: u32 = 0x0022_9820;
+    /// `gp + 0x16c8`: the world-instance cell read by `World_GetInstance`.
+    const GP_WORLD_INSTANCE: u32 = 0x16c8;
+
+    fn put16(c: &mut Cpu, a: u32, v: u16) {
+        c.bus.write16(a, v);
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn put8(c: &mut Cpu, a: u32, v: u8) {
+        c.bus.write8(a, v);
+    }
+
+    fn put64(c: &mut Cpu, a: u32, v: u64) {
+        c.bus.write64(a, v);
+    }
+
+    // --- Gated fake callees. ------------------------------------------------------------------
+
+    macro_rules! gated_fake {
+        ($name:ident, $target:expr, $shard:ident, $slot:ident, $gen:ident) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                }
+                let ra = c.g[RA][0] as u32;
+                fakes::fake(c, $target, ra);
+            }
+        };
+    }
+
+    gated_fake!(
+        fake_world_trigger_dtor,
+        0x002b_5988,
+        s08,
+        OVERRIDE_002B5988,
+        f_002b5988__generated
+    );
+    gated_fake!(
+        fake_classify_effect,
+        0x0022_a270,
+        s05,
+        OVERRIDE_0022A270,
+        f_0022a270__generated
+    );
+    gated_fake!(
+        fake_classify_instance,
+        0x0022_9fc8,
+        s05,
+        OVERRIDE_00229FC8,
+        f_00229fc8__generated
+    );
+    gated_fake!(
+        fake_classify_patch,
+        0x0022_a128,
+        s05,
+        OVERRIDE_0022A128,
+        f_0022a128__generated
+    );
+
+    fn fake_world_get_instance(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_world_get_instance),
+                ssx3_ee::s09::f_002d1bd8__generated,
+            );
+        }
+        let gp = c.g[GP][0] as u32;
+        c.g[V0][0] = c.lw(gp.wrapping_add(GP_WORLD_INSTANCE));
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn install_fakes() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use std::ptr::addr_of_mut;
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B5988),
+                fake_world_trigger_dtor,
+                prev_cell(fake_world_trigger_dtor),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A270),
+                fake_classify_effect,
+                prev_cell(fake_classify_effect),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229FC8),
+                fake_classify_instance,
+                prev_cell(fake_classify_instance),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A128),
+                fake_classify_patch,
+                prev_cell(fake_classify_patch),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BD8),
+                fake_world_get_instance,
+                prev_cell(fake_world_get_instance),
+            );
+        });
+    }
+
+    fn arm(c: &mut Cpu) {
+        install_fakes();
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[GP][0] = GAME_GP as u64;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        arm(c);
+        r
+    }
+
+    /// Install a tiny VU0 microprogram at `addr` (`IADD vi1, vi14, vi0; NOP, E`) run by the
+    /// reference interpreter, so VI14 selects the VI1 answer of a program entry.
+    fn put_vu_program(c: &mut Cpu, addr: u32) {
+        ssx3_ps2::platform::machine_of(&mut c.bus.plat)
+            .hw
+            .vu0
+            .fallback = Some(ssx3_ps2::vu::reference::run_program);
+        let at = 0x1100_0000 + addr;
+        c.bus.write32(at, 0x8000_7070); // IADD vi1, vi14, vi0
+        c.bus.write32(at + 4, 0x4000_02ff); // NOP, E
+    }
+
+    // --- Nash_ClassifyEffect. -----------------------------------------------------------------
+    // Branches: node null (VI1 read only) and non-null (VF20/21 box + VF22 sphere + microprogram
+    // 0xdb8); incoming VI1 0,1,2,3,4 and >=5 (out of range); pending node at +0x7ab8 zero and
+    // non-zero for lists A (+0x78b4/+0x78b8, cases 0/3) and B (+0x7abc/+0x7ac0, case 4). Seeds
+    // cover node pointers with high garbage (whole non-null check, low-word access) and
+    // self/frustum high garbage. Not reached: event back edges (native charges no cycles).
+
+    fn old_classify_effect(c: &mut Cpu) {
+        ssx3_ee::s05::f_0022a270__generated(c);
+    }
+
+    fn new_classify_effect(c: &mut Cpu) {
+        a_nash_classify_effect(c);
+    }
+
+    #[test]
+    fn nash_classify_effect_boundary() {
+        fakes::boundary_mapped(
+            old_classify_effect,
+            new_classify_effect,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_CLASSIFY_EFFECT);
+                put_vu_program(c, 0x0db8);
+                for (i, w) in [
+                    0x0022_a30c,
+                    0x0022_a358,
+                    0x0022_a358,
+                    0x0022_a30c,
+                    0x0022_a334,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    put32(c, 0x0047_b380 + 4 * i as u32, w);
+                }
+                fill(c, &mut r, SELF, 0x8000 / 4);
+                fill(c, &mut r, NODE, 0x100 / 4);
+                put32(c, SELF + NASH_LIST_A_COUNT, seed % 4);
+                put32(c, SELF + NASH_LIST_B_COUNT, (seed / 4) % 4);
+                let last = if seed % 3 == 0 { 0 } else { NODE + 0x200 };
+                put32(c, SELF + NASH_LAST, last);
+                put_vec(
+                    c,
+                    NODE + NODE_SPHERE,
+                    [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
+                );
+                for k in 0..6u32 {
+                    put32(c, NODE + NODE_BOX_MIN + 4 * k, r.edge_f32());
+                }
+                let vi1 = match seed % 8 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 4,
+                    5 => 5,
+                    6 => 0x8000,
+                    _ => r.next_u32(),
+                };
+                c.g[T0][0] = vi1 as u64;
+                c.ctc2(T0, 1);
+                let node = match seed % 5 {
+                    0 => 0u64,
+                    1 => 0xdead_beef_0000_0000 | NODE as u64,
+                    _ => NODE as u64,
+                };
+                let this_hi = if seed % 3 == 0 {
+                    0x1234_5678_0000_0000
+                } else {
+                    0
+                };
+                let frustum = r.next_u32();
+                let frustum_hi = if seed % 4 == 0 {
+                    0x5555_0000_0000_0000
+                } else {
+                    0
+                };
+                c.g[A0][0] = this_hi | SELF as u64;
+                c.g[A1][0] = node;
+                c.g[A2][0] = frustum_hi | frustum as u64;
+                c.g[A3][0] = r.next_u32() as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- WorldTriggerManager_DestroyInstance. ------------------------------------------------
+    // Branches: manager pointer zero (no call, pointer zeroed) and non-zero (dtor called with
+    // a1 = 3, pointer zeroed). Seeds vary the manager address and incoming registers.
+
+    fn old_world_trigger_destroy(c: &mut Cpu) {
+        ssx3_ee::s08::f_002b4b48__generated(c);
+    }
+
+    fn new_world_trigger_destroy(c: &mut Cpu) {
+        a_world_trigger_manager_destroy_instance(c);
+    }
+
+    #[test]
+    fn world_trigger_manager_destroy_instance_boundary() {
+        fakes::boundary(
+            old_world_trigger_destroy,
+            new_world_trigger_destroy,
+            64,
+            &|c, seed| {
+                let _r = prepare(c, seed, ENTRY_WORLD_TRIGGER_DESTROY);
+                let mgr = if seed % 2 == 0 {
+                    0
+                } else {
+                    F + 0x28000 + (seed % 8) * 0x10
+                };
+                put32(c, GAME_GP.wrapping_add(GP_WORLD_TRIGGER_MANAGER), mgr);
+            },
+        );
+    }
+
+    // --- Vu0_UploadMatrixPair. ----------------------------------------------------------------
+    // Branches: straight line; both matrices loaded (VF1..4 each) and eight `sqi` stores;
+    // v0 = 0x40 stored to RESULT; pointer high halves ignored.
+
+    fn old_upload_matrix_pair(c: &mut Cpu) {
+        ssx3_ee::s05::f_00229f30__generated(c);
+        put64(c, RESULT, c.g[V0][0]);
+    }
+
+    fn new_upload_matrix_pair(c: &mut Cpu) {
+        a_vu0_upload_matrix_pair(c);
+        put64(c, RESULT, c.g[V0][0]);
+    }
+
+    #[test]
+    fn vu0_upload_matrix_pair_boundary() {
+        fakes::boundary_mapped(
+            old_upload_matrix_pair,
+            new_upload_matrix_pair,
+            40,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_UPLOAD_MATRIX_PAIR);
+                let m0 = F + 0x28000;
+                let m1 = F + 0x28100;
+                fill(c, &mut r, m0, 0x40 / 4);
+                fill(c, &mut r, m1, 0x40 / 4);
+                let hi0 = if seed % 3 == 0 {
+                    0xdead_beef_0000_0000
+                } else {
+                    0
+                };
+                let hi1 = if seed % 2 == 0 {
+                    0xffff_ffff_0000_0000
+                } else {
+                    0
+                };
+                c.g[A0][0] = hi0 | m0 as u64;
+                c.g[A1][0] = hi1 | m1 as u64;
+                c.g[A2][0] = r.next_u32() as u64;
+                c.g[A3][0] = r.next_u32() as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Nash_CollectPatches. -----------------------------------------------------------------
+    // Branches: count <= 0 (whole signed 64-bit: zero, -1, negative high word with low 1) and
+    // positive (small 1..4 and high-word positive 0x1_0000_0000); node with no patch list and
+    // with chains; patch filter: logical section negative, section state != 6, logical state
+    // != 3, active; clipped word 0 (no sphere test), non-zero with VI1 2 (culled) and VI1 1/3
+    // (appended); count wrap/append order. Not reached: event back edges.
+
+    fn old_collect_patches(c: &mut Cpu) {
+        ssx3_ee::s05::f_0022a698__generated(c);
+    }
+
+    fn new_collect_patches(c: &mut Cpu) {
+        a_nash_collect_patches(c);
+    }
+
+    #[test]
+    fn nash_collect_patches_boundary() {
+        fakes::boundary_mapped(
+            old_collect_patches,
+            new_collect_patches,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_COLLECT_PATCHES);
+                put_vu_program(c, 0x0ef0);
+                fill(c, &mut r, SELF, 0x8000 / 4);
+                fill(c, &mut r, TABLES, 0x500 / 4);
+                put32(c, SELF + NASH_SECTION_HOLDER, HOLDER);
+                put32(c, HOLDER, TABLES);
+                for s in 0..4u32 {
+                    let state = if (s + seed) % 2 == 0 {
+                        6
+                    } else {
+                        r.next_u32() % 8
+                    };
+                    put32(c, TABLES + s * 8 + SECTION_STATE, state);
+                }
+                for l in 0..4u32 {
+                    let state = if (l ^ seed) & 1 == 0 {
+                        3
+                    } else {
+                        r.next_u32() % 8
+                    };
+                    put32(c, TABLES + l * 0x18 + LOGICAL_STATE, state);
+                }
+                put32(c, SELF + NASH_PATCH_COUNT, seed % 4);
+
+                let count = match seed % 7 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 4,
+                    5 => 0x0000_0001_0000_0000,
+                    _ => {
+                        if seed % 2 == 0 {
+                            0xffff_ffff_0000_0001
+                        } else {
+                            (seed % 4 + 1) as u64
+                        }
+                    }
+                };
+                let pairs = F + 0x20000;
+                let nodes_base = F + 0x21000;
+                let mut patch_addr = PATCHES;
+                for i in 0..4u32 {
+                    let node = nodes_base + i * 0x200;
+                    put32(c, pairs + i * PAIR_SIZE + PAIR_NODE, node);
+                    let clip = match (seed + i) % 5 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 2,
+                        3 => 3,
+                        _ => 0x0001_0002,
+                    };
+                    put32(c, pairs + i * PAIR_SIZE + PAIR_CLIP, clip);
+                    let chain = match (seed + i) % 4 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 2,
+                        _ => 3,
+                    };
+                    let first = if chain == 0 { 0 } else { patch_addr };
+                    put32(c, node + NODE_PATCHES, first);
+                    let mut prev = 0u32;
+                    for _ in 0..chain {
+                        let cur = patch_addr;
+                        patch_addr += 0x180;
+                        put32(c, cur, 0);
+                        if prev != 0 {
+                            put32(c, prev, cur);
+                        }
+                        prev = cur;
+                        put_vec(
+                            c,
+                            cur + PATCH_SPHERE,
+                            [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
+                        );
+                        let logical = match r.next_u32() % 4 {
+                            0 => 0xffffu16, // -1
+                            1 => 0,
+                            2 => 1,
+                            _ => 2,
+                        };
+                        put16(c, cur + PATCH_LOGICAL, logical);
+                        put8(c, cur + PATCH_SECTION, (r.next_u32() % 4) as u8);
+                    }
+                }
+                c.g[A0][0] = if seed % 3 == 0 {
+                    0xdead_beef_0000_0000 | SELF as u64
+                } else {
+                    SELF as u64
+                };
+                c.g[A1][0] = if seed % 4 == 0 {
+                    0x1234_5678_0000_0000 | pairs as u64
+                } else {
+                    pairs as u64
+                };
+                c.g[A2][0] = count;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- CrowdMan2d_RenderSprites. ------------------------------------------------------------
+    // Branches: no visible sprite (pushed false, no packet, no cursor change); visible first,
+    // last (39) and middle records; multiple visible (state packet pushed once); negative/zero
+    // visible words skipped; unaligned packet cursor; signed vtable deltas including extremes;
+    // sprite virtual call arguments (pos, size, uv0, uv1, colour vectors on the typed stack).
+    // Not reached: event back edges.
+
+    fn old_render_sprites(c: &mut Cpu) {
+        ssx3_ee::s05::f_00229ba8__generated(c);
+    }
+
+    fn new_render_sprites(c: &mut Cpu) {
+        a_crowd_man_2d_render_sprites(c);
+    }
+
+    #[test]
+    fn crowd_man_2d_render_sprites_boundary() {
+        fakes::boundary(old_render_sprites, new_render_sprites, 80, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_RENDER_SPRITES);
+            fill(c, &mut r, SELF + CROWD_SPRITES, 0x600 / 4);
+            let visible = |i: u32| -> u64 {
+                match seed % 5 {
+                    0 => 0,
+                    1 => (i == 0) as u64,
+                    2 => (i == 39) as u64,
+                    3 => matches!(i, 0 | 5 | 20) as u64,
+                    _ => (i == 10) as u64,
+                }
+            };
+            for i in 0..CROWD_SPRITE_COUNT {
+                let rec = SELF + CROWD_SPRITES + i * CROWD_SPRITE_SIZE;
+                let v = visible(i);
+                let word = if v != 0 {
+                    if seed % 7 == 0 && i % 2 == 0 {
+                        0x8000_0000 // negative: not visible
+                    } else {
+                        1 + (r.next_u32() % 4)
+                    }
+                } else if seed % 3 == 0 {
+                    0xffff_ffff
+                } else {
+                    0
+                };
+                put32(c, rec + CROWD_SPRITE_VISIBLE, word);
+            }
+            fill(c, &mut r, CTX, 0x1100 / 4);
+            put32(c, GAME_GP.wrapping_add(GP_RENDER_CONTEXT), CTX);
+            let packet = PACKET + (seed % 8);
+            fill(c, &mut r, packet, 0x100 / 4);
+            put32(c, CTX + CTX_PACKET, packet);
+            put32(c, CTX + CTX_CROWD_TEXTURE, r.next_u32());
+            put32(c, CTX + CTX_DRAWER, SPRITE_VT);
+            fill(c, &mut r, SPRITE_VT, 0x280 / 4);
+            let delta: u16 = match seed % 6 {
+                0 => 0,
+                1 => 8,
+                2 => (-8i16) as u16,
+                3 => 0x7fff,
+                4 => 0x8000,
+                _ => r.next_u32() as u16,
+            };
+            put16(c, SPRITE_VT + DRAWER_SPRITE_SLOT, delta);
+            put32(c, SPRITE_VT + DRAWER_SPRITE_SLOT + 4, FAKE);
+            for k in 0..5u32 {
+                put32(c, STATE_TEMPLATE + 4 * k, r.next_u32());
+            }
+            c.g[A0][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000 | SELF as u64
+            } else {
+                SELF as u64
+            };
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // --- Nash_ClassifyEffects. ----------------------------------------------------------------
+    // Branches: count <= 0 (whole signed: zero, negative high, negative) and positive (small and
+    // high-word positive 0x1_0000_0002 -> two items); item with no nodes and node chains; type 7
+    // calls Nash_ClassifyEffect with item arg; type 8 appends to +0x7bc0/+0x7bc4; other kinds
+    // skipped; flush when +0x7ab8 non-zero and no flush when zero. Not reached: event back edges.
+
+    fn old_classify_effects(c: &mut Cpu) {
+        ssx3_ee::s05::f_0022a4a8__generated(c);
+    }
+
+    fn new_classify_effects(c: &mut Cpu) {
+        a_nash_classify_effects(c);
+    }
+
+    #[test]
+    fn nash_classify_effects_boundary() {
+        fakes::boundary(
+            old_classify_effects,
+            new_classify_effects,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_CLASSIFY_EFFECTS);
+                fill(c, &mut r, SELF, 0x8000 / 4);
+                put32(c, SELF + NASH_LIGHT_COUNT, seed % 4);
+                put32(c, SELF + NASH_LAST, if seed % 3 == 0 { NODE } else { 0 });
+                let count = match seed % 6 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 0x0000_0001_0000_0002,
+                    _ => {
+                        if seed % 2 == 0 {
+                            0xffff_ffff_0000_0001
+                        } else {
+                            (seed % 3 + 1) as u64
+                        }
+                    }
+                };
+                let mut node_addr = NODES;
+                for i in 0..4u32 {
+                    let item = ITEMS + i * ITEM_SIZE;
+                    let model = MODELS + i * 0x40;
+                    put32(c, item + ITEM_MODEL, model);
+                    put32(c, item + ITEM_ARG, r.next_u32());
+                    let chain = match (seed + i) % 4 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 2,
+                        _ => 3,
+                    };
+                    put32(
+                        c,
+                        model + MODEL_NODE_HEAD,
+                        if chain == 0 { 0 } else { node_addr },
+                    );
+                    let mut prev = 0u32;
+                    for j in 0..chain {
+                        let node = node_addr;
+                        node_addr += 0x40;
+                        put32(c, node, 0);
+                        if prev != 0 {
+                            put32(c, prev, node);
+                        }
+                        prev = node;
+                        let kind = match (seed + j + i) % 4 {
+                            0 => 7,
+                            1 => 8,
+                            2 => 9,
+                            _ => 7,
+                        };
+                        put32(c, node + NODE_TYPE, kind);
+                    }
+                }
+                c.g[A0][0] = if seed % 3 == 0 {
+                    0xdead_beef_0000_0000 | SELF as u64
+                } else {
+                    SELF as u64
+                };
+                c.g[A1][0] = if seed % 4 == 0 {
+                    0x1234_5678_0000_0000 | ITEMS as u64
+                } else {
+                    ITEMS as u64
+                };
+                c.g[A2][0] = count;
+                c.g[A3][0] = r.next_u32() as u64;
+            },
+        );
+    }
+
+    // --- Nash_CollectEffects. -----------------------------------------------------------------
+    // Branches: count <= 0 (whole signed) and positive (small and high-word variants); node with
+    // no effects and effect chains; kind 7 emitter appended when clip 0, skipped when clipped and
+    // VI1 == 2, appended when clipped and VI1 != 2; kind 8 light always appended; other kinds
+    // skipped; counts/array appends. Not reached: event back edges.
+
+    fn old_collect_effects(c: &mut Cpu) {
+        ssx3_ee::s05::f_0022a770__generated(c);
+    }
+
+    fn new_collect_effects(c: &mut Cpu) {
+        a_nash_collect_effects(c);
+    }
+
+    #[test]
+    fn nash_collect_effects_boundary() {
+        fakes::boundary_mapped(
+            old_collect_effects,
+            new_collect_effects,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_COLLECT_EFFECTS);
+                put_vu_program(c, 0x0ef0);
+                fill(c, &mut r, SELF, 0x8000 / 4);
+                put32(c, SELF + NASH_EMITTER_COUNT, seed % 3);
+                put32(c, SELF + NASH_LIGHT_COUNT, (seed / 3) % 3);
+                let count = match seed % 6 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 0x0000_0001_0000_0002,
+                    _ => {
+                        if seed % 2 == 0 {
+                            0xffff_ffff_0000_0001
+                        } else {
+                            (seed % 3 + 1) as u64
+                        }
+                    }
+                };
+                let pairs = F + 0x20000;
+                let nodes_base = F + 0x21000;
+                let mut fx_addr = FX;
+                for i in 0..4u32 {
+                    let node = nodes_base + i * 0x200;
+                    put32(c, pairs + i * PAIR_SIZE + PAIR_NODE, node);
+                    let clip = match (seed + i) % 5 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 2,
+                        3 => 3,
+                        _ => 0x0001_0002,
+                    };
+                    put32(c, pairs + i * PAIR_SIZE + PAIR_CLIP, clip);
+                    let chain = match (seed + i) % 4 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 2,
+                        _ => 3,
+                    };
+                    put32(c, node + NODE_EFFECTS, if chain == 0 { 0 } else { fx_addr });
+                    let mut prev = 0u32;
+                    for j in 0..chain {
+                        let fx = fx_addr;
+                        fx_addr += 0x80;
+                        put32(c, fx, 0);
+                        if prev != 0 {
+                            put32(c, prev, fx);
+                        }
+                        prev = fx;
+                        put_vec(
+                            c,
+                            fx + FX_SPHERE,
+                            [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
+                        );
+                        let kind = match (seed + j + i * 2) % 4 {
+                            0 => 7,
+                            1 => 8,
+                            2 => 9,
+                            _ => 7,
+                        };
+                        put32(c, fx + FX_KIND, kind);
+                    }
+                }
+                c.g[A0][0] = if seed % 3 == 0 {
+                    0xdead_beef_0000_0000 | SELF as u64
+                } else {
+                    SELF as u64
+                };
+                c.g[A1][0] = pairs as u64;
+                c.g[A2][0] = count;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Nash_ClassifyInstances. --------------------------------------------------------------
+    // Branches: count <= 0 (whole signed) and positive (small/high-word variants); list with no
+    // nodes and node chains (frustum read before first node and re-read after each next node);
+    // multiple lists; flush when +0x50a4 non-zero and no flush when zero. Not reached: event back
+    // edges.
+
+    fn old_classify_instances(c: &mut Cpu) {
+        ssx3_ee::s05::f_0022a368__generated(c);
+    }
+
+    fn new_classify_instances(c: &mut Cpu) {
+        a_nash_classify_instances(c);
+    }
+
+    #[test]
+    fn nash_classify_instances_boundary() {
+        fakes::boundary(
+            old_classify_instances,
+            new_classify_instances,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_CLASSIFY_INSTANCES);
+                fill(c, &mut r, SELF, 0x8000 / 4);
+                put32(
+                    c,
+                    SELF + NASH_INSTANCE_FLUSH,
+                    if seed % 3 == 0 { NODE } else { 0 },
+                );
+                let count = match seed % 6 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 0x0000_0001_0000_0002,
+                    _ => {
+                        if seed % 2 == 0 {
+                            0xffff_ffff_0000_0001
+                        } else {
+                            (seed % 3 + 1) as u64
+                        }
+                    }
+                };
+                let mut node_addr = F + 0x22000;
+                for i in 0..4u32 {
+                    let list = LISTS + i * LIST_SIZE;
+                    let src = SOURCES + i * 0x40;
+                    put32(c, list + LIST_SRC, src);
+                    put32(c, list + LIST_FRUSTUM, r.next_u32());
+                    let chain = match (seed + i) % 4 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 2,
+                        _ => 3,
+                    };
+                    put32(
+                        c,
+                        src + SRC_INSTANCE_HEAD,
+                        if chain == 0 { 0 } else { node_addr },
+                    );
+                    let mut prev = 0u32;
+                    for _ in 0..chain {
+                        let node = node_addr;
+                        node_addr += 0x40;
+                        put32(c, node, 0);
+                        if prev != 0 {
+                            put32(c, prev, node);
+                        }
+                        prev = node;
+                    }
+                }
+                c.g[A0][0] = if seed % 3 == 0 {
+                    0xdead_beef_0000_0000 | SELF as u64
+                } else {
+                    SELF as u64
+                };
+                c.g[A1][0] = LISTS as u64;
+                c.g[A2][0] = count;
+            },
+        );
+    }
+
+    // --- Nash_ClassifyPatches. ----------------------------------------------------------------
+    // Branches: count <= 0 and positive (small/high-word); list with no nodes and node chains;
+    // multiple lists; flush when +0x78b0 non-zero and no flush when zero. Not reached: event back
+    // edges.
+
+    fn old_classify_patches(c: &mut Cpu) {
+        ssx3_ee::s05::f_0022a408__generated(c);
+    }
+
+    fn new_classify_patches(c: &mut Cpu) {
+        a_nash_classify_patches(c);
+    }
+
+    #[test]
+    fn nash_classify_patches_boundary() {
+        fakes::boundary(
+            old_classify_patches,
+            new_classify_patches,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_CLASSIFY_PATCHES);
+                fill(c, &mut r, SELF, 0x8000 / 4);
+                put32(
+                    c,
+                    SELF + NASH_PATCH_FLUSH,
+                    if seed % 3 == 0 { NODE } else { 0 },
+                );
+                let count = match seed % 6 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 0x0000_0001_0000_0002,
+                    _ => {
+                        if seed % 2 == 0 {
+                            0xffff_ffff_0000_0001
+                        } else {
+                            (seed % 3 + 1) as u64
+                        }
+                    }
+                };
+                let mut node_addr = F + 0x22000;
+                for i in 0..4u32 {
+                    let list = LISTS + i * LIST_SIZE;
+                    let src = SOURCES + i * 0x40;
+                    put32(c, list + LIST_SRC, src);
+                    put32(c, list + LIST_FRUSTUM, r.next_u32());
+                    let chain = match (seed + i) % 4 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 2,
+                        _ => 3,
+                    };
+                    put32(
+                        c,
+                        src + SRC_PATCH_HEAD,
+                        if chain == 0 { 0 } else { node_addr },
+                    );
+                    let mut prev = 0u32;
+                    for _ in 0..chain {
+                        let node = node_addr;
+                        node_addr += 0x40;
+                        put32(c, node, 0);
+                        if prev != 0 {
+                            put32(c, prev, node);
+                        }
+                        prev = node;
+                    }
+                }
+                c.g[A0][0] = if seed % 3 == 0 {
+                    0xdead_beef_0000_0000 | SELF as u64
+                } else {
+                    SELF as u64
+                };
+                c.g[A1][0] = LISTS as u64;
+                c.g[A2][0] = count;
+            },
+        );
+    }
+
+    // --- CrowdMan2d_Remove. -------------------------------------------------------------------
+    // Branches: match at slot 0, middle and 63 (ClearSlot called with self and the index, slot
+    // cleared); no match (all 64 slots scanned, no call); whole 64-bit handle compare with high
+    // garbage mismatch and sign-extended slot words with the high bit set.
+
+    fn old_remove(c: &mut Cpu) {
+        ssx3_ee::s05::f_002297d8__generated(c);
+    }
+
+    fn new_remove(c: &mut Cpu) {
+        a_crowd_man2d_remove(c);
+    }
+
+    #[test]
+    fn crowd_man2d_remove_boundary() {
+        fakes::boundary(old_remove, new_remove, 80, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_REMOVE);
+            fill(c, &mut r, SELF, 0x140 / 4);
+            for i in 0..CROWD_SLOT_COUNT {
+                put32(
+                    c,
+                    SELF + CROWD_SLOTS + i * 4,
+                    0x5555_0000u32.wrapping_add(i),
+                );
+            }
+            let handle = match seed % 5 {
+                0 => 0x1234_5678_9abc_def0u64,
+                1 => sx(0x0000_0001u32),
+                2 => {
+                    let word = r.next_u32() | 0x8000_0000;
+                    put32(c, SELF + CROWD_SLOTS + 63 * 4, word);
+                    sx(word)
+                }
+                3 => {
+                    let idx = (seed / 5) % 64;
+                    let word = r.next_u32() | 0x8000_0000;
+                    put32(c, SELF + CROWD_SLOTS + idx * 4, word);
+                    sx(word ^ 0x0100_0000) // high-garbage handle whose low word differs
+                }
+                _ => {
+                    let idx = (seed / 5) % 64;
+                    let word = (r.next_u32() & 0x7fff_ffff) | 0x0001_0000;
+                    put32(c, SELF + CROWD_SLOTS + idx * 4, word);
+                    sx(word)
+                }
+            };
+            c.g[A0][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000 | SELF as u64
+            } else {
+                SELF as u64
+            };
+            c.g[A1][0] = handle;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // --- CrowdMan2d_SaveState. -----------------------------------------------------------------
+    // Branches: straight line; stream vtable delta 0, positive, negative, 0x7fff, 0x8000 and
+    // random; `data = self+8`, `size = 0x200`; high garbage in self/stream truncated by the old
+    // body's 32-bit address arithmetic.
+
+    fn old_save_state(c: &mut Cpu) {
+        ssx3_ee::s05::f_00229e20__generated(c);
+    }
+
+    fn new_save_state(c: &mut Cpu) {
+        a_crowd_man2d_save_state(c);
+    }
+
+    #[test]
+    fn crowd_man2d_save_state_boundary() {
+        fakes::boundary(old_save_state, new_save_state, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_SAVE_STATE);
+            fill(c, &mut r, SELF, 0x300 / 4);
+            fill(c, &mut r, STREAM, 0x40 / 4);
+            put32(c, STREAM, STREAM_VT);
+            let delta: u16 = match seed % 6 {
+                0 => 0,
+                1 => 8,
+                2 => (-8i16) as u16,
+                3 => 0x7fff,
+                4 => 0x8000,
+                _ => r.next_u32() as u16,
+            };
+            put16(c, STREAM_VT + 8, delta);
+            put32(c, STREAM_VT + 0x0c, FAKE);
+            c.g[A0][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000 | SELF as u64
+            } else {
+                SELF as u64
+            };
+            c.g[A1][0] = if seed % 2 == 0 {
+                0x5555_0000_0000_0000 | STREAM as u64
+            } else {
+                STREAM as u64
+            };
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // --- CrowdMan2d_BindInstanceFrame. --------------------------------------------------------
+    // Branches: World_GetInstance call; table[handle&0xff] zero and non-zero; entries[handle>>8]
+    // word with packed model 0 and packed model non-zero; model with part out of range (whole
+    // signed 64-bit: positive high, negative high, low word in range) and in range; bone out of
+    // range/in range; short bone index positive and negative (signed lh shift); final word store.
+
+    fn old_bind_instance_frame(c: &mut Cpu) {
+        ssx3_ee::s05::f_00229820__generated(c);
+    }
+
+    fn new_bind_instance_frame(c: &mut Cpu) {
+        a_crowd_man2d_bind_instance_frame(c);
+    }
+
+    #[test]
+    fn crowd_man2d_bind_instance_frame_boundary() {
+        fakes::boundary(
+            old_bind_instance_frame,
+            new_bind_instance_frame,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_BIND_INSTANCE_FRAME);
+                let world = F + 0x28000;
+                let manager = F + 0x28100;
+                let tables = F + 0x28200;
+                let table = F + 0x28300;
+                let entries = F + 0x28400;
+                let model = F + 0x29000;
+                let skel = F + 0x2a000;
+                let parts = F + 0x2a200;
+                let part = F + 0x2a400;
+                let bones = F + 0x2a600;
+                let bone = F + 0x2a800;
+                let pose = F + 0x2aa00;
+                fill(c, &mut r, pose, 0x80 / 4);
+                put32(c, GAME_GP.wrapping_add(GP_WORLD_INSTANCE), world);
+                put32(c, world, manager);
+                put32(c, manager + MANAGER_TABLES, tables);
+                put32(c, tables, 0);
+                put32(c, tables + 4, 0);
+                put32(c, tables + 8, 0);
+                put32(c, tables + 0x0c, 0);
+                put32(c, table + TABLE_ENTRIES, entries);
+                put32(c, entries, 0);
+                put32(c, entries + 4, 0);
+                put32(c, entries + 8, 0);
+                put32(c, entries + 0x0c, 0);
+                put32(c, model + MODEL_SKEL, skel);
+                put32(c, model + MODEL_POSE, pose);
+                put32(c, skel + SKEL_COUNT, 4);
+                put32(c, skel + SKEL_PARTS, parts);
+                for i in 0..4u32 {
+                    let p = part + i * 0x40;
+                    put32(c, parts + i * 0x10 + PART_REF_PART, p);
+                    put32(c, p + PART_COUNT, 4);
+                    put32(c, p + PART_BONES, bones + i * 0x20);
+                    for b in 0..4u32 {
+                        let bobj = bone + i * 0x80 + b * 0x10;
+                        put32(c, bones + i * 0x20 + b * 4, bobj);
+                        let index: i16 = match (seed + i + b) % 7 {
+                            0 => -1,
+                            1 => 0,
+                            2 => 1,
+                            3 => 2,
+                            4 => 7,
+                            5 => 12,
+                            _ => 0,
+                        };
+                        put16(c, bobj, index as u16);
+                    }
+                }
+                let mode = seed % 6;
+                let lo_idx = (seed % 4) as u32;
+                let hi_idx = ((seed / 4) % 3) as u32;
+                let handle = (hi_idx << 8) | lo_idx;
+                if mode >= 2 {
+                    put32(c, tables + lo_idx * 4, table);
+                    let p = model >> 2;
+                    let word = if mode == 5 {
+                        // packed model 0 (only low flag byte set)
+                        r.next_u32() & 0xff
+                    } else {
+                        (p << 8) | (r.next_u32() & 0xff)
+                    };
+                    put32(c, entries + hi_idx * 4, word);
+                } else if mode == 1 {
+                    put32(c, tables + lo_idx * 4, table);
+                    put32(c, entries + hi_idx * 4, r.next_u32() & 0xff);
+                }
+                let part_arg = match seed % 5 {
+                    0 => 0x0000_0001_0000_0000u64 | lo_idx as u64,
+                    1 => 0xffff_ffff_0000_0000u64 | lo_idx as u64,
+                    2 => 4 + (seed % 3) as u64,
+                    _ => lo_idx as u64,
+                };
+                let bone_arg = match (seed / 5) % 4 {
+                    0 => 0x0000_0001_0000_0000u64 | hi_idx as u64,
+                    1 => 0xffff_ffff_0000_0000u64 | hi_idx as u64,
+                    2 => 4 + (seed % 3) as u64,
+                    _ => hi_idx as u64,
+                };
+                c.g[A0][0] = if seed % 3 == 0 {
+                    0x1234_5678_9abc_def0u64
+                } else {
+                    r.next_u32() as u64
+                };
+                c.g[A1][0] = if seed % 4 == 0 {
+                    0xdead_beef_0000_0000 | handle as u64
+                } else {
+                    handle as u64
+                };
+                c.g[A2][0] = part_arg;
+                c.g[A3][0] = bone_arg;
+            },
+        );
+    }
+}

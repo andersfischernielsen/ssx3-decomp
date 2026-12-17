@@ -107,11 +107,6 @@ pub(crate) mod callee {
         addr: 0x0039_8380,
         f: ee::s13::UITextureSet_Find,
     };
-
-    pub const SECTION_MAN_REQUEST_ACTIVATE: Callee = Callee {
-        addr: 0x0022_d478,
-        f: ee::s05::SectionMan_RequestActivate,
-    };
 }
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
@@ -8358,23 +8353,6 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
 
     use ssx3_ee as ee;
-
-    /// A non-null, zeroed stand-in for the BE-library singleton at
-    /// `gp - 0x1f04` (its lazy constructor would otherwise load from disc).
-    pub(crate) const BE_LIBRARY: u32 = DATA + 0x1_f000;
-
-    /// A small zeroed world (`world -> +0x84 -> +0xc`, rider count `+0x7c`).
-    pub(crate) const WORLD: u32 = DATA + 0x2_0000;
-
-    pub(crate) fn globals_2(c: &mut Cpu) {
-        c.bus.write32(GAME_GP - 0x1f04, BE_LIBRARY);
-        c.bus.write32(GAME_GP - 0x848, WORLD);
-        let game = WORLD + 0x1000;
-        c.bus.write32(WORLD + 0x84, game);
-        let race = WORLD + 0x2000;
-        c.bus.write32(game + 0xc, race);
-        c.bus.write32(race + 0x7c, 0);
-    }
 
     // ------------------------------------------------------ overlay screens
 

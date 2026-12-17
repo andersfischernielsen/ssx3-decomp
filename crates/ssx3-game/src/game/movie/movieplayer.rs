@@ -168,26 +168,6 @@ pub(crate) mod callee {
         f: ee::s13::f_00398138,
     };
 
-    pub const CBE_GET_BE: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::f_0014dc80,
-    };
-
-    pub const CBE_GET_INTERFACE: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::f_0014dd58,
-    };
-
-    pub const GAME_MODULE_REQUEST_STATE: Callee = Callee {
-        addr: 0x0023_1250,
-        f: ee::s06::f_00231250,
-    };
-
-    pub const GAME_MODULE_REQUEST_OVERLAY_STATE: Callee = Callee {
-        addr: 0x0023_1278,
-        f: ee::s06::f_00231278,
-    };
-
     pub const MC_MANAGER_READ_CURRENT_DIR_INFO: Callee = Callee {
         addr: 0x0024_1fb0,
         f: ee::s06::f_00241fb0,
@@ -267,12 +247,6 @@ pub(crate) fn p(a: u32, off: u32) -> u32 {
 #[inline(always)]
 pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
     r32(c, GP).wrapping_add(off as u32)
-}
-
-/// `lw` at `base + off` (sign-extended).
-#[inline(always)]
-pub(crate) fn lw_at(c: &mut Cpu, base: u64, off: u32) -> u64 {
-    Addr((base as u32).wrapping_add(off)).lw(c)
 }
 
 // ---------------------------------------------------------------------------

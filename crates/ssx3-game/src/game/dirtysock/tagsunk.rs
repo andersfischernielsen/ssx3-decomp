@@ -353,16 +353,6 @@ pub(crate) mod callee {
         f: ee::s02::CameraTriggerStack_Clear,
     };
 
-    pub const GAME_STATE_GOTO_NEXT: Callee = Callee {
-        addr: 0x0023_3aa0,
-        f: ee::s06::GameState_GotoNext,
-    };
-
-    pub const GAME_MODULE_REQUEST_STATE: Callee = Callee {
-        addr: 0x0023_1250,
-        f: ee::s06::GameModule_RequestState,
-    };
-
     pub const LOBBY_MAN_SEND_LOCK_CHAL: Callee = Callee {
         addr: 0x0025_fc70,
         f: ee::s06::LobbyMan_SendLockChal,
@@ -370,14 +360,6 @@ pub(crate) mod callee {
 
     /// Cross-shard targets (`call_indirect` in the generated body).
     pub const OPERATOR_DELETE: u32 = 0x0031_7e50;
-
-    pub const LOAD_INDICATOR_CLEAR_BUSY: u32 = 0x001f_36d8;
-
-    pub const WSCRIPT_MAN_DELETE_ALL_PROCESSES: u32 = 0x0030_8f38;
-
-    pub const WSCRIPT_MAN_SPAWN_MISSIONS: u32 = 0x0030_8c60;
-
-    pub const UI_STATE_DTOR: u32 = 0x0039_e390;
 
     pub const STRCPY_2: u32 = 0x0041_66f4;
 
@@ -431,16 +413,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003ac800,
     };
 
-    pub const SSX_AUDIO_GET_INSTANCE: Callee = Callee {
-        addr: 0x0028_b180,
-        f: ee::s07::f_0028b180,
-    };
-
-    pub const SSX_AUDIO_PLAY_CHARACTER_TUNE: Callee = Callee {
-        addr: 0x0028_cdf8,
-        f: ee::s07::f_0028cdf8,
-    };
-
     pub const CSETUP_MAN_SEND_PACKET: Callee = Callee {
         addr: 0x0026_4be8,
         f: ee::s07::f_00264be8,
@@ -461,11 +433,6 @@ pub(crate) mod callee {
         f: ee::s03::NetFEState_OnChildEvent,
     };
 
-    pub const SECTION_MAN_IS_EVENT_LOADED: Callee = Callee {
-        addr: 0x0022_d278,
-        f: ee::s05::SectionMan_IsEventLoaded,
-    };
-
     pub const REPLAY_RESTORE_SNAPSHOT: Callee = Callee {
         addr: 0x0026_db88,
         f: ee::s07::Replay_RestoreSnapshot,
@@ -477,14 +444,6 @@ pub(crate) mod callee {
     };
 
     // Called through the function table (`call_indirect` in the original).
-
-    pub const SCRIPT_MAN_LOAD: u32 = 0x0030_9030;
-
-    pub const SCRIPT_MAN_UNLOAD: u32 = 0x0030_9f18;
-
-    pub const WORLD_VIEW_SET: u32 = 0x001f_36d8;
-
-    pub const MENU_SYS_EVENT: u32 = 0x0020_ab50;
 
     pub const LOBBY_API_ADD_REQUEST: u32 = 0x003e_8b10;
 
@@ -513,16 +472,6 @@ pub(crate) mod callee {
         f: ee::s13::f_003b0580,
     };
 
-    pub const CROWD_MAN2D_INIT_SLOT: Callee = Callee {
-        addr: 0x0022_9910,
-        f: ee::s05::f_00229910,
-    };
-
-    pub const GAME_STATE_PRE_RACE_MENU_RESUME: Callee = Callee {
-        addr: 0x0023_6cd8,
-        f: ee::s06::f_00236cd8,
-    };
-
     pub const LOBBY_MAN_DISCONNECT: Callee = Callee {
         addr: 0x0025_b800,
         f: ee::s06::f_0025b800,
@@ -531,10 +480,6 @@ pub(crate) mod callee {
     pub const EA_MEM_FREE_3: u32 = 0x0031_7e98;
 
     pub const FLOAT_TO_UINT: u32 = 0x0041_39f8;
-
-    pub const GET_HASH_VALUE32: u32 = 0x0031_7670;
-
-    pub const UI_TEXT_SET_ASCII_STRING: u32 = 0x003a_0c50;
 
     pub const BE_GET_BE: u32 = 0x0014_dc80;
 
@@ -551,10 +496,6 @@ pub(crate) mod callee {
     };
 
     // s05
-    pub const SECTION_MAN_PUSH_FREE_NODE: Callee = Callee {
-        addr: 0x0022_e288,
-        f: ee::s05::f_0022e288,
-    };
 
     // s06
 
@@ -1341,12 +1282,6 @@ pub fn buddy_man_map_presence_state(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Small register helpers.
 
-/// A `gp_2`-relative global.
-#[inline(always)]
-pub(crate) fn gp_2(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
-
 /// A 32-bit guest pointer argument.
 #[inline(always)]
 pub(crate) fn arg(c: &Cpu, i: usize) -> u32 {
@@ -1366,32 +1301,8 @@ pub(crate) fn arg(c: &Cpu, i: usize) -> u32 {
 // Shared login manager: card slots (virtual getters on the login object at_3
 // `*(gp + 0x2e8)`).
 
-/// `operator delete(void *p_m2)` (`__builtin_delete`), reached through the
-/// function table as the generated code does (`call_indirect`).
-pub(crate) const OPERATOR_DELETE: u32 = 0x0031_7e50;
-
 // ---------------------------------------------------------------------------
 // Deleting destructors.
-
-/// The shared body of the `(flags & 1)` deleting destructors: republish
-/// `vtable` at_3 `self + offset` and delete `self` when bit 0 of `flags` is set.
-pub(crate) fn deleting_dtor(c: &mut Cpu, vtable: u32, offset: u32, ret: u32) -> Flow {
-    c.cycles += 7;
-    let frame = Frame::open(c, 0x10);
-    let vptr = sx(vtable);
-    c.g[V0][0] = vptr;
-    frame.save_ra(c, 0);
-    c.g[A1][0] &= 1;
-    Addr((c.g[A0][0] as u32).wrapping_add(offset)).sw(c, vptr);
-    if c.g[A1][0] != 0 {
-        c.cycles += 2;
-        call_ptr(c, OPERATOR_DELETE, ret)?;
-    }
-    c.cycles += 3;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Lobby accessors.
@@ -11024,19 +10935,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------ destructors
-
-    /// The deleting-destructor fixture: `this` is a data pointer (the
-    /// allocator tolerates it, as in its own test) and `flags % 3` runs both
-    /// the plain and the deleting path.
-    pub(crate) fn dtor_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let mut r = machine(c, seed, salt, 6);
-        c.g[A0][0] = if seed % 8 == 0 {
-            0
-        } else {
-            (DATA + 0x1000 + (r.next_u32() & 0x7_fff0)) as u64
-        };
-        c.g[A1][0] = (seed % 3) as u64;
-    }
 
     // ---------------------------------------------------------------- lobby
 

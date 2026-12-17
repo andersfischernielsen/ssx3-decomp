@@ -5451,7 +5451,6 @@ pub(crate) mod tests {
     }
 
     use std::ptr::addr_of_mut;
-    use std::sync::atomic::AtomicUsize;
 
     // ------------------------------------------- ModObj_AddParticleModifier
 
@@ -5642,8 +5641,6 @@ pub(crate) mod tests {
         );
     }
 
-    use crate::difftest::fakes::LOG_RESULTS;
-
     /// Gate word: the oc432 fakes act only on machines whose RAM holds
     /// `OC432_MAGIC` here (the suite runs tests in parallel; the slots are
     /// global).
@@ -5790,11 +5787,6 @@ pub(crate) mod tests {
         r
     }
 
-    /// Force the result of fake call `n` (non-zero values only).
-    pub(crate) fn oc434_force(c: &mut Cpu, n: u32, v: u32) {
-        c.bus.write32(LOG_RESULTS + 4 * n, v);
-    }
-
     fn ai_create_players_typed(c: &mut Cpu) {
         let this = c.g[A0][0] as u32;
         crate::game::ai::aijobs::RIDER_LOAD_AS_CALL.with(|f| f.set(true));
@@ -5813,133 +5805,5 @@ pub(crate) mod tests {
             96,
             &oc428_create_players_setup,
         );
-    }
-
-    /// Gate of the callee fakes: they answer only while this word holds
-    /// `OC674_MAGIC` (otherwise the body they replaced runs).
-    pub(crate) const OC674_CTRL: u32 = DATA + 0x000f_0000;
-
-    pub(crate) const OC674_MAGIC: u32 = 0x0674_c0de;
-
-    /// Eight `(callee address, result)` pairs: a fake called at that address
-    /// returns `result` (1 means a real 0) instead of its hash pointer.
-    pub(crate) const OC674_FORCE: u32 = DATA + 0x000f_0100;
-
-    pub(crate) fn oc674_fake_call(c: &mut Cpu, addr: u32) {
-        fakes::fake_call(c, addr);
-        for k in 0..8u32 {
-            if c.bus.read32(OC674_FORCE + 8 * k) == addr {
-                let v = c.bus.read32(OC674_FORCE + 8 * k + 4);
-                c.g[V0][0] = if v == 1 { 0 } else { v as u64 };
-                break;
-            }
-        }
-    }
-
-    /// Fakes for slotted callees: `(fake, prev cell, slot, generated body, address)`.
-    macro_rules! oc674_fakes {
-        ($install:ident; $( ($fake:ident, $prev:ident, $slot:path, $gen:path, $addr:expr) ),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC674_CTRL) != OC674_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc674_fake_call(c, $addr);
-                }
-            )*
-            fn $install() {
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc674_fakes! { oc674_install_slots;
-        (oc674_fk_111890, OC674_PREV_111890, ee::s00::OVERRIDE_00111890, ee::s00::f_00111890__generated, 0x0011_1890),
-        (oc674_fk_119368, OC674_PREV_119368, ee::s00::OVERRIDE_00119368, ee::s00::f_00119368__generated, 0x0011_9368),
-        (oc674_fk_11d660, OC674_PREV_11D660, ee::s00::OVERRIDE_0011D660, ee::s00::f_0011d660__generated, 0x0011_d660),
-        (oc674_fk_11fe78, OC674_PREV_11FE78, ee::s00::OVERRIDE_0011FE78, ee::s00::f_0011fe78__generated, 0x0011_fe78),
-        (oc674_fk_11fec8, OC674_PREV_11FEC8, ee::s00::OVERRIDE_0011FEC8, ee::s00::f_0011fec8__generated, 0x0011_fec8),
-        (oc674_fk_125038, OC674_PREV_125038, ee::s00::OVERRIDE_00125038, ee::s00::f_00125038__generated, 0x0012_5038),
-        (oc674_fk_11b698, OC674_PREV_11B698, ee::s00::OVERRIDE_0011B698, ee::s00::f_0011b698__generated, 0x0011_b698),
-        (oc674_fk_11bb40, OC674_PREV_11BB40, ee::s00::OVERRIDE_0011BB40, ee::s00::f_0011bb40__generated, 0x0011_bb40),
-        (oc674_fk_11bb98, OC674_PREV_11BB98, ee::s00::OVERRIDE_0011BB98, ee::s00::f_0011bb98__generated, 0x0011_bb98),
-        (oc674_fk_11c230, OC674_PREV_11C230, ee::s00::OVERRIDE_0011C230, ee::s00::f_0011c230__generated, 0x0011_c230),
-        (oc674_fk_125c70, OC674_PREV_125C70, ee::s00::OVERRIDE_00125C70, ee::s00::f_00125c70__generated, 0x0012_5c70),
-        (oc674_fk_108c80, OC674_PREV_108C80, ee::s00::OVERRIDE_00108C80, ee::s00::f_00108c80__generated, 0x0010_8c80),
-        (oc674_fk_112180, OC674_PREV_112180, ee::s00::OVERRIDE_00112180, ee::s00::f_00112180__generated, 0x0011_2180),
-        (oc674_fk_11e098, OC674_PREV_11E098, ee::s00::OVERRIDE_0011E098, ee::s00::f_0011e098__generated, 0x0011_e098),
-        (oc674_fk_106848, OC674_PREV_106848, ee::s00::OVERRIDE_00106848, ee::s00::f_00106848__generated, 0x0010_6848),
-        (oc674_fk_113e80, OC674_PREV_113E80, ee::s00::OVERRIDE_00113E80, ee::s00::f_00113e80__generated, 0x0011_3e80),
-        (oc674_fk_113f38, OC674_PREV_113F38, ee::s00::OVERRIDE_00113F38, ee::s00::f_00113f38__generated, 0x0011_3f38),
-        (oc674_fk_113f88, OC674_PREV_113F88, ee::s00::OVERRIDE_00113F88, ee::s00::f_00113f88__generated, 0x0011_3f88),
-        (oc674_fk_114130, OC674_PREV_114130, ee::s00::OVERRIDE_00114130, ee::s00::f_00114130__generated, 0x0011_4130),
-        (oc674_fk_115b58, OC674_PREV_115B58, ee::s00::OVERRIDE_00115B58, ee::s00::f_00115b58__generated, 0x0011_5b58),
-        (oc674_fk_115d48, OC674_PREV_115D48, ee::s00::OVERRIDE_00115D48, ee::s00::f_00115d48__generated, 0x0011_5d48),
-        (oc674_fk_116120, OC674_PREV_116120, ee::s00::OVERRIDE_00116120, ee::s00::f_00116120__generated, 0x0011_6120),
-        (oc674_fk_1162c8, OC674_PREV_1162C8, ee::s00::OVERRIDE_001162C8, ee::s00::f_001162c8__generated, 0x0011_62c8),
-        (oc674_fk_116378, OC674_PREV_116378, ee::s00::OVERRIDE_00116378, ee::s00::f_00116378__generated, 0x0011_6378),
-        (oc674_fk_12fff8, OC674_PREV_12FFF8, ee::s00::OVERRIDE_0012FFF8, ee::s00::f_0012fff8__generated, 0x0012_fff8),
-        (oc674_fk_1304d0, OC674_PREV_1304D0, ee::s00::OVERRIDE_001304D0, ee::s00::f_001304d0__generated, 0x0013_04d0),
-        (oc674_fk_1304e0, OC674_PREV_1304E0, ee::s00::OVERRIDE_001304E0, ee::s00::f_001304e0__generated, 0x0013_04e0),
-        (oc674_fk_1199f8, OC674_PREV_1199F8, ee::s00::OVERRIDE_001199F8, ee::s00::f_001199f8__generated, 0x0011_99f8),
-        (oc674_fk_10e098, OC674_PREV_10E098, ee::s00::OVERRIDE_0010E098, ee::s00::f_0010e098__generated, 0x0010_e098),
-        (oc674_fk_1193e0, OC674_PREV_1193E0, ee::s00::OVERRIDE_001193E0, ee::s00::f_001193e0__generated, 0x0011_93e0),
-        (oc674_fk_1306b0, OC674_PREV_1306B0, ee::s00::OVERRIDE_001306B0, ee::s00::f_001306b0__generated, 0x0013_06b0),
-        (oc674_fk_162258, OC674_PREV_162258, ee::s01::OVERRIDE_00162258, ee::s01::f_00162258__generated, 0x0016_2258),
-        (oc674_fk_144d70, OC674_PREV_144D70, ee::s01::OVERRIDE_00144D70, ee::s01::f_00144d70__generated, 0x0014_4d70),
-        (oc674_fk_148aa8, OC674_PREV_148AA8, ee::s01::OVERRIDE_00148AA8, ee::s01::f_00148aa8__generated, 0x0014_8aa8),
-        (oc674_fk_14dc80, OC674_PREV_14DC80, ee::s01::OVERRIDE_0014DC80, ee::s01::f_0014dc80__generated, 0x0014_dc80),
-        (oc674_fk_14dd58, OC674_PREV_14DD58, ee::s01::OVERRIDE_0014DD58, ee::s01::f_0014dd58__generated, 0x0014_dd58),
-        (oc674_fk_147220, OC674_PREV_147220, ee::s01::OVERRIDE_00147220, ee::s01::f_00147220__generated, 0x0014_7220),
-        (oc674_fk_147338, OC674_PREV_147338, ee::s01::OVERRIDE_00147338, ee::s01::f_00147338__generated, 0x0014_7338),
-        (oc674_fk_1473d0, OC674_PREV_1473D0, ee::s01::OVERRIDE_001473D0, ee::s01::f_001473d0__generated, 0x0014_73d0),
-        (oc674_fk_238358, OC674_PREV_238358, ee::s06::OVERRIDE_00238358, ee::s06::f_00238358__generated, 0x0023_8358),
-        (oc674_fk_270970, OC674_PREV_270970, ee::s07::OVERRIDE_00270970, ee::s07::f_00270970__generated, 0x0027_0970),
-        (oc674_fk_28b180, OC674_PREV_28B180, ee::s07::OVERRIDE_0028B180, ee::s07::f_0028b180__generated, 0x0028_b180),
-        (oc674_fk_26af00, OC674_PREV_26AF00, ee::s07::OVERRIDE_0026AF00, ee::s07::f_0026af00__generated, 0x0026_af00),
-        (oc674_fk_26ab20, OC674_PREV_26AB20, ee::s07::OVERRIDE_0026AB20, ee::s07::f_0026ab20__generated, 0x0026_ab20),
-        (oc674_fk_26af70, OC674_PREV_26AF70, ee::s07::OVERRIDE_0026AF70, ee::s07::f_0026af70__generated, 0x0026_af70),
-        (oc674_fk_285d98, OC674_PREV_285D98, ee::s07::OVERRIDE_00285D98, ee::s07::f_00285d98__generated, 0x0028_5d98),
-        (oc674_fk_26adf0, OC674_PREV_26ADF0, ee::s07::OVERRIDE_0026ADF0, ee::s07::f_0026adf0__generated, 0x0026_adf0),
-        (oc674_fk_30dba0, OC674_PREV_30DBA0, ee::s10::OVERRIDE_0030DBA0, ee::s10::f_0030dba0__generated, 0x0030_dba0),
-        (oc674_fk_317d70, OC674_PREV_317D70, ee::s10::OVERRIDE_00317D70, ee::s10::f_00317d70__generated, 0x0031_7d70),
-        (oc674_fk_30ecd8, OC674_PREV_30ECD8, ee::s10::OVERRIDE_0030ECD8, ee::s10::f_0030ecd8__generated, 0x0030_ecd8),
-        (oc674_fk_311bf0, OC674_PREV_311BF0, ee::s10::OVERRIDE_00311BF0, ee::s10::f_00311bf0__generated, 0x0031_1bf0),
-        (oc674_fk_312660, OC674_PREV_312660, ee::s10::OVERRIDE_00312660, ee::s10::f_00312660__generated, 0x0031_2660),
-        (oc674_fk_3128e8, OC674_PREV_3128E8, ee::s10::OVERRIDE_003128E8, ee::s10::f_003128e8__generated, 0x0031_28e8),
-        (oc674_fk_3e22f0, OC674_PREV_3E22F0, ee::s14::OVERRIDE_003E22F0, ee::s14::f_003e22f0__generated, 0x003e_22f0),
-    }
-
-    pub(crate) static OC674_PREV_LNM: AtomicUsize = AtomicUsize::new(0);
-
-    /// `ssx_LoadNetModules` (0x228ee0): logs the call and unwinds, so that the
-    /// boot driver `cSSXApp_initload` (a huge unported function) stops there.
-    pub(crate) fn oc674_fake_lnm(c: &mut Cpu) {
-        if c.bus.read32(OC674_CTRL) != OC674_MAGIC {
-            return fakes::fall_back(c, &OC674_PREV_LNM, ee::s05::f_00228ee0__generated);
-        }
-        fakes::fake_call(c, 0x0022_8ee0);
-        c.pc = 0xdead_0000;
-    }
-
-    pub(crate) fn oc674_install() {
-        oc674_install_slots();
-        fakes::hook(
-            addr_of_mut!(ee::s05::OVERRIDE_00228EE0),
-            oc674_fake_lnm,
-            &OC674_PREV_LNM,
-        );
-    }
-
-    /// A fixture machine: scrambled registers, the gate on, no forced results.
-    pub(crate) fn oc674_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = fakes::machine(c, seed, salt, calls);
-        c.bus.write32(OC674_CTRL, OC674_MAGIC);
-        r
-    }
-
-    pub(crate) fn oc674_gp(c: &Cpu, off: u32) -> u32 {
-        (c.g[GP][0] as u32).wrapping_sub(off)
     }
 }

@@ -143,11 +143,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::worldpainter::quadtree::callee::SONG_GET_STREAM_STATUS;
 
-    pub const GAME_STATE_GOTO_NEXT_2: Callee = Callee {
-        addr: 0x0023_3aa0,
-        f: ee::s06::f_00233aa0,
-    };
-
     pub const BUDDY_MAN_CONNECT: Callee = Callee {
         addr: 0x0026_1248,
         f: ee::s06::f_00261248,

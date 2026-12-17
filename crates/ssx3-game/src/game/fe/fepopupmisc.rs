@@ -143,11 +143,6 @@ pub(crate) mod callee {
         f: ee::s04::cFEStateRewardGallery_ReleaseTextures,
     };
 
-    pub const GAME_MODULE_CTOR: Callee = Callee {
-        addr: 0x0022_e968,
-        f: ee::s05::GameModule_ctor,
-    };
-
     pub const MC_MANAGER_SET_MODE: Callee = Callee {
         addr: 0x0023_d570,
         f: ee::s06::MCManager_SetMode,
@@ -8287,10 +8282,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------- message center
 
     // ------------------------------------------------------ overlay screens
-
-    /// The `cBXString` static-empty-string marker (the value the string dtor
-    /// compares against before touching the heap).
-    pub(crate) const EMPTY_STRING: u32 = 0x0048_dcd4;
 
     /// Scrambled registers, the fake hooks, a game-like `gp_2`, and the BELibrary
     /// singleton replaced by a zeroed dummy (so `cBE_getBE` takes its cheap
