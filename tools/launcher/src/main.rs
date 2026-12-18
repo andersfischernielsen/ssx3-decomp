@@ -234,11 +234,7 @@ fn main() {
         if smoke {
             ready.quit();
         } else {
-            ready.update(|s, tx| {
-                if !s.launcher.home.as_os_str().is_empty() {
-                    dispatch(s, tx, Event::Check);
-                }
-            });
+            ready.update(|s, tx| dispatch(s, tx, Event::Start));
         }
     })
     .run();
