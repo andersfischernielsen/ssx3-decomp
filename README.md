@@ -65,8 +65,8 @@ The launcher shows the latest published release tag.
 Choose your own USA ISO, then click **Update and build** to download that tag's
 source archive and run `cargo bundle`.
 
-The build can take a while. The launcher shows live output in a three-line
-scrollable panel; scroll up for recent output or open `build.log` for the full log. **Play** runs the last successful bundle,
+The build can take a while. The launcher shows live output in a scrollable
+panel; scroll up for recent output or open `build.log` for the full log. **Play** runs the last successful bundle,
 even offline or without the ISO and toolchain.
 
 When a newer launcher is published, the launcher offers **Update launcher**:
@@ -86,6 +86,10 @@ Allow space for two bundles when updating: a failed rebuild does not replace the
 
 To build just the launcher from source (no ISO needed), run
 `cargo build --locked --release --manifest-path tools/launcher/Cargo.toml`.
+The launcher's UI is drawn with [Rune](https://github.com/anomalyco/rune). To look at it
+without a window, render a scene headlessly:
+`cargo run --features snapshots --manifest-path tools/launcher/Cargo.toml -- --snap launcher.png --scene ready`
+(`--list-scenes` lists the others).
 
 ### Manual setup
 

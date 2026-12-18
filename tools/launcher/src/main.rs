@@ -1,413 +1,241 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod app;
+mod art;
 mod build_log;
 mod install;
 mod release;
 mod self_update;
+mod ui;
 
-use iced::widget::{button, column, row, scrollable, text};
-use iced::{window, Element, Fill, Subscription, Task};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone)]
-enum Message {
-    Check,
-    Tools(Vec<&'static str>),
-    GetRust,
-    Latest(Result<release::Release, String>),
-    UpdateLauncher,
-    LauncherUpdated(Result<PathBuf, String>),
-    Choose,
-    Build,
-    Log(Vec<u8>),
-    Built(Result<(), String>),
-    Play,
-    Close,
+use rune::{App, AppHandle, AppSpec, CloseResponse, Titlebar, Tx};
+
+use app::{Effect, Event, Launcher};
+
+pub struct State {
+    pub launcher: Launcher,
+    handle: Option<AppHandle<State>>,
 }
 
-#[derive(PartialEq)]
-enum Phase {
-    Idle,
-    Checking,
-    Building,
-    UpdatingLauncher,
+fn message(err: impl std::fmt::Display) -> String {
+    format!("{err:#}")
 }
 
-struct Launcher {
-    home: PathBuf,
-    iso: PathBuf,
-    phase: Phase,
-    tools: String,
-    ready: bool,
-    needs_rust: bool,
-    latest: Option<release::Release>,
-    current: Option<release::Version>,
-    status: String,
-    log: Option<build_log::BuildLog>,
-    game: Option<install::Install>,
-    smoke: bool,
-}
-
-impl Launcher {
-    fn new(home: PathBuf, smoke: bool) -> (Self, Task<Message>) {
-        let mut state = Self {
-            home,
-            iso: PathBuf::new(),
-            phase: Phase::Idle,
-            tools: "Checking Rust…".into(),
-            ready: false,
-            needs_rust: false,
-            latest: None,
-            current: self_update::current(),
-            status: String::new(),
-            log: None,
-            game: None,
-            smoke,
+impl State {
+    /// Runs `work` on its own thread and sends what it returns back as an event.
+    fn background(&self, work: impl FnOnce(&AppHandle<State>) -> Event + Send + 'static) {
+        let Some(handle) = self.handle.clone() else {
+            return;
         };
-        if smoke {
-            let mut log = build_log::BuildLog::default();
-            log.append(b"Build started\nCompiling\nBundling\nBuild complete");
-            state.log = Some(log);
-            state.latest = Some(release::Release {
-                tag: "v0.1.0".into(),
-                version: release::Version::parse("v0.1.0").unwrap(),
-                launcher: None,
-            });
-            return (state, Task::none());
-        }
-        match install::disc(&state.home) {
-            Ok(path) => state.iso = path,
-            Err(err) => state.status = format!("{err:#}"),
-        }
-        let task = if state.status.is_empty() {
-            state.update(Message::Check)
-        } else {
-            Task::none()
-        };
-        (state, task)
+        std::thread::spawn(move || {
+            let event = work(&handle);
+            handle.update(move |s, tx| dispatch(s, tx, event));
+        });
     }
+}
 
-    fn update(&mut self, message: Message) -> Task<Message> {
-        match message {
-            Message::Check => {
-                if self.phase != Phase::Idle {
-                    return Task::none();
-                }
-                match install::installed(&self.home) {
-                    Ok(game) => self.game = game.filter(|i| i.bundle.exists()),
-                    Err(err) => {
-                        self.status = format!("{err:#}");
-                        return Task::none();
-                    }
-                }
-                self.phase = Phase::Checking;
-                self.latest = None;
-                self.status = "Checking for updates…".into();
-                return Task::perform(async { install::missing_tools() }, Message::Tools);
-            }
-            Message::Tools(missing) => {
-                self.ready = missing.is_empty();
-                self.needs_rust = !self.ready;
-                self.tools = if self.ready {
-                    "Rust ready.".into()
-                } else {
-                    format!(
-                        "Missing or not working: {}. Install stable Rust, then check again.",
-                        missing.join(", ")
-                    )
-                };
-                return Task::perform(
-                    async { release::latest().map_err(|e| format!("{e:#}")) },
-                    Message::Latest,
-                );
-            }
-            Message::GetRust => {
-                if let Err(e) = webbrowser::open("https://rustup.rs/") {
-                    self.status = format!("Open https://rustup.rs/ in your browser: {e}");
-                }
-            }
-            Message::Latest(result) => {
-                self.phase = Phase::Idle;
-                self.status = match result {
-                    Ok(release) => {
-                        self.latest = Some(release);
-                        String::new()
-                    }
-                    Err(err) => format!("Update check failed: {err}"),
-                };
-            }
-            Message::Choose => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_title("Select your SSX 3 (USA) disc")
-                    .add_filter("Disc image", &["iso"])
-                    .pick_file()
-                {
-                    let result = path
-                        .to_str()
-                        .ok_or_else(|| anyhow::anyhow!("ISO path is not UTF-8"))
-                        .and_then(|s| install::save(&self.home, "disc-path", s));
-                    match result {
-                        Ok(()) => self.iso = path,
-                        Err(err) => self.status = format!("Cannot save disc path: {err:#}"),
-                    }
-                }
-            }
-            Message::Build => {
-                if self.phase != Phase::Idle || !self.ready || !self.iso.is_file() {
-                    return Task::none();
-                }
-                let Some(tag) = self.latest.as_ref().map(|r| r.tag.clone()) else {
-                    return Task::none();
-                };
-                self.phase = Phase::Building;
-                self.log = Some(build_log::BuildLog::default());
-                self.status = format!(
-                    "Downloading and building {tag}…\nLog: {}",
-                    self.home.join("build.log").display()
-                );
-                let (home, iso) = (self.home.clone(), self.iso.clone());
-                let (mut sender, messages) = iced::futures::channel::mpsc::channel(16);
-                std::thread::spawn(move || {
-                    use iced::futures::{executor::block_on, SinkExt};
-                    let result = install::update(&home, &iso, &tag, |bytes| {
-                        let _ = block_on(sender.send(Message::Log(bytes.to_vec())));
-                    });
-                    let _ =
-                        block_on(sender.send(Message::Built(result.map_err(|e| format!("{e:#}")))));
+pub fn dispatch(s: &mut State, tx: &mut Tx, event: Event) {
+    let effect = s.launcher.step(event);
+    run(s, tx, effect);
+}
+
+fn run(s: &mut State, tx: &mut Tx, effect: Effect) {
+    let home = s.launcher.home.clone();
+    match effect {
+        Effect::None => {}
+        Effect::Survey => s.background(move |_| Event::Surveyed {
+            missing: install::missing_tools(),
+            game: install::installed(&home)
+                .map(|game| game.filter(|i| i.bundle.exists()))
+                .map_err(message),
+        }),
+        Effect::FetchLatest => s.background(|_| Event::Latest(release::latest().map_err(message))),
+        Effect::SaveDisc(path) => {
+            let saved = path
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("The disc path is not UTF-8"))
+                .and_then(|p| install::save(&home, "disc-path", p))
+                .map(|()| path)
+                .map_err(message);
+            dispatch(s, tx, Event::DiscSaved(saved));
+        }
+        Effect::Build { tag } => {
+            let iso = s.launcher.iso.clone();
+            s.background(move |handle| {
+                let built = install::update(&home, &iso, &tag, |bytes| {
+                    let bytes = bytes.to_vec();
+                    handle.update(move |s, tx| dispatch(s, tx, Event::Log(bytes)));
                 });
-                return Task::stream(messages);
-            }
-            Message::Log(bytes) => {
-                if let Some(log) = &mut self.log {
-                    log.append(&bytes);
-                }
-            }
-            Message::Built(result) => {
-                self.phase = Phase::Idle;
-                self.status = match result
-                    .and_then(|_| install::installed(&self.home).map_err(|e| format!("{e:#}")))
-                {
-                    Ok(game) => {
-                        self.game = game;
-                        "Build complete. Ready to play.".into()
-                    }
-                    Err(err) => format!(
-                        "Build failed: {err}\nLog: {}",
-                        self.home.join("build.log").display()
-                    ),
-                };
-            }
-            Message::UpdateLauncher => {
-                let Some((tag, asset)) = self.launcher_update() else {
-                    return Task::none();
-                };
-                if self.phase != Phase::Idle {
-                    return Task::none();
-                }
-                let asset = asset.clone();
-                self.status = format!("Updating the launcher to {tag}…");
-                self.phase = Phase::UpdatingLauncher;
-                return Task::perform(
-                    async move { self_update::install(&asset).map_err(|e| format!("{e:#}")) },
-                    Message::LauncherUpdated,
-                );
-            }
-            Message::LauncherUpdated(result) => {
-                self.phase = Phase::Idle;
-                match result {
-                    Ok(path) => match self_update::relaunch(&path) {
-                        Ok(()) => return iced::exit(),
-                        Err(err) => {
-                            self.current = self.latest.as_ref().map(|r| r.version);
-                            self.status = format!(
-                                "Launcher updated. Restart it to use the new version.
-{err:#}"
-                            );
-                        }
-                    },
-                    Err(err) => self.status = format!("Launcher update failed: {err}"),
-                }
-            }
-            Message::Play => {
-                if let Err(err) = install::play(&self.home) {
-                    self.status = format!("{err:#}");
-                }
-            }
-            Message::Close => match self.phase {
-                Phase::Building => {
-                    self.status = format!(
-                        "Please wait for the build to finish.\nLog: {}",
-                        self.home.join("build.log").display()
-                    );
-                }
-                Phase::UpdatingLauncher => {
-                    self.status = "Please wait for the launcher update to finish.".into();
-                }
-                _ => return iced::exit(),
-            },
+                Event::Built(
+                    built
+                        .and_then(|()| install::installed(&home))
+                        .map_err(message),
+                )
+            });
         }
-        Task::none()
-    }
-
-    /// The latest release's launcher, when it is newer than this one.
-    fn launcher_update(&self) -> Option<(&str, &release::Asset)> {
-        let latest = self.latest.as_ref()?;
-        let asset = latest.launcher.as_ref()?;
-        (latest.version > self.current?).then_some((latest.tag.as_str(), asset))
-    }
-
-    fn version_label(&self) -> Option<String> {
-        let tag = &self.latest.as_ref()?.tag;
-        let label = if self.game.as_ref().is_some_and(|i| &i.revision == tag) {
-            "Up to date"
-        } else {
-            "New version available"
-        };
-        Some(format!("{label}: {tag}"))
-    }
-
-    fn view(&self) -> Element<'_, Message> {
-        let idle = self.phase == Phase::Idle;
-        let building = matches!(self.phase, Phase::Building | Phase::UpdatingLauncher);
-        let disc = if self.iso.is_file() {
-            format!("Disc: {}", self.iso.display())
-        } else {
-            "Choose your SSX 3 (USA) disc image.".into()
-        };
-        let mut tools = column![text(&self.tools)];
-        if self.needs_rust {
-            tools = tools.push(button("Get Rust (rustup.rs)").on_press(Message::GetRust));
-        }
-        let mut content = column![
-            text("SSX 3 Launcher").size(28),
-            tools,
-            text(disc),
-            row![
-                button("Choose ISO…").on_press_maybe((!building).then_some(Message::Choose)),
-                button("Check for updates").on_press_maybe(idle.then_some(Message::Check))
-            ]
-            .spacing(8),
-        ];
-        if let Some((tag, _)) = self.launcher_update().filter(|_| idle) {
-            content = content.push(
-                row![
-                    text(format!("Launcher {tag} is available.")),
-                    button("Update launcher").on_press(Message::UpdateLauncher)
-                ]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-            );
-        }
-        if !self.status.is_empty() {
-            content = content.push(text(&self.status));
-        }
-        if let Some(log) = &self.log {
-            content = content.push(log.view());
-        }
-        let mut update = column![].width(Fill).spacing(4);
-        if idle {
-            if let Some(label) = self.version_label() {
-                update = update.push(text(label).size(14).width(Fill).center());
+        Effect::InstallLauncher(asset) => s.background(move |_| {
+            Event::LauncherUpdated(self_update::install(&asset).map_err(message))
+        }),
+        Effect::Relaunch(path) => match self_update::relaunch(&path) {
+            Ok(()) => tx.quit(),
+            Err(err) => dispatch(s, tx, Event::RelaunchFailed(message(err))),
+        },
+        Effect::Play => {
+            if let Err(err) = install::play(&home) {
+                dispatch(s, tx, Event::Failed(message(err)));
             }
         }
-        let actions = row![
-            update.push(
-                button(text("Update and build").width(Fill).center())
-                    .width(Fill)
-                    .on_press_maybe(
-                        (idle && self.ready && self.latest.is_some() && self.iso.is_file())
-                            .then_some(Message::Build)
-                    )
-            ),
-            button(text("Play").width(Fill).center())
-                .width(Fill)
-                .on_press_maybe((!building && self.game.is_some()).then_some(Message::Play))
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::End);
-        column![scrollable(content.spacing(12)).height(Fill), actions]
-            .width(Fill)
-            .height(Fill)
-            .spacing(12)
-            .padding(20)
-            .into()
-    }
-
-    fn subscription(&self) -> Subscription<Message> {
-        if self.smoke {
-            window::open_events().map(|_| Message::Close)
-        } else {
-            window::close_requests().map(|_| Message::Close)
-        }
+        Effect::Close => tx.quit(),
     }
 }
 
-fn main() -> iced::Result {
-    let Some(home) = dirs::data_local_dir() else {
-        rfd::MessageDialog::new()
-            .set_title("SSX 3 Launcher")
-            .set_description("Cannot locate your user data directory.")
-            .show();
-        return Ok(());
+fn on_close_request(s: &mut State, _: &mut Tx) -> CloseResponse {
+    match s.launcher.step(Event::CloseRequested) {
+        Effect::Close => CloseResponse::Close,
+        _ => CloseResponse::Defer,
+    }
+}
+
+fn launcher(home: Option<PathBuf>) -> Launcher {
+    let current = self_update::current();
+    let Some(home) = home else {
+        let mut l = Launcher::new(PathBuf::new(), PathBuf::new(), current);
+        l.step(Event::Failed(
+            "Cannot locate your user data directory.".into(),
+        ));
+        return l;
     };
+    let mut iso = PathBuf::new();
+    let mut failure = None;
+    match install::disc(&home) {
+        Ok(path) => iso = path,
+        Err(err) => failure = Some(message(err)),
+    }
+    let mut l = Launcher::new(home, iso, current);
+    if let Some(err) = failure {
+        l.step(Event::Failed(err));
+    }
+    l
+}
+
+/// Named states for headless snapshots (`--snap out.png --scene ready` in debug builds).
+mod scenes {
+    use super::*;
+    use crate::app::{Phase, Rust};
+    use crate::install::Install;
+    use crate::release::{Asset, Release, Version};
+
+    fn release(tag: &str, launcher: bool) -> Release {
+        Release {
+            tag: tag.into(),
+            version: Version::parse(tag).unwrap(),
+            launcher: launcher.then(|| Asset {
+                url: String::new(),
+                sha256: [0; 32],
+            }),
+        }
+    }
+
+    fn disc(s: &mut State) {
+        let dir = std::env::temp_dir().join("ssx3-launcher-scene");
+        let iso = dir.join("SSX 3 (USA).iso");
+        let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&iso, b""));
+        s.launcher.iso = iso;
+    }
+
+    fn game(tag: &str) -> Option<Install> {
+        Some(Install {
+            slot: false,
+            revision: tag.into(),
+            bundle: PathBuf::from("SSX3.app"),
+        })
+    }
+
+    pub fn ready(s: &mut State) {
+        disc(s);
+        s.launcher.rust = Rust::Ready;
+        s.launcher.latest = Some(release("v0.1.165", false));
+        s.launcher.game = game("v0.1.165");
+    }
+
+    pub fn update(s: &mut State) {
+        ready(s);
+        s.launcher.latest = Some(release("v0.1.166", true));
+        s.launcher.current = Version::parse("v0.1.165");
+        s.launcher.game = game("v0.1.165");
+    }
+
+    pub fn first_run(s: &mut State) {
+        s.launcher.rust = Rust::Missing(vec!["cargo", "rustc"]);
+        s.launcher.latest = Some(release("v0.1.165", false));
+        s.launcher.iso = PathBuf::from("/nowhere/SSX 3 (USA).iso");
+    }
+
+    pub fn checking(s: &mut State) {
+        s.launcher.phase = Phase::Checking;
+    }
+
+    pub fn building(s: &mut State) {
+        update(s);
+        s.launcher.current = None;
+        s.launcher.step(Event::Build);
+        s.launcher.step(Event::Log(
+            b"Building source release v0.1.166\n+ cargo bundle --iso SSX3.iso --out 1\n   \
+              Compiling ssx3-core v0.1.0\n   Compiling ssx3-ee v0.1.0\n   Compiling ssx3-game v0.1.0\n"
+                .to_vec(),
+        ));
+    }
+
+    pub fn failed(s: &mut State) {
+        ready(s);
+        s.launcher.step(Event::Failed(
+            "Update check failed: https://api.github.com/repos/…/releases/latest: Connection refused"
+                .into(),
+        ));
+    }
+}
+
+fn main() {
     let smoke = std::env::args_os().nth(1).as_deref() == Some("--smoke-test".as_ref());
     self_update::clean_up();
-    iced::application(
-        move || Launcher::new(home.join("ssx3-launcher"), smoke),
-        Launcher::update,
-        Launcher::view,
-    )
-    .title("SSX 3 Launcher")
-    .window_size((540., 400.))
-    .exit_on_close_request(false)
-    .subscription(Launcher::subscription)
-    .run()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn release(tag: &str, launcher: Option<release::Asset>) -> release::Release {
-        release::Release {
-            tag: tag.into(),
-            version: release::Version::parse(tag).unwrap(),
-            launcher,
+    let spec = AppSpec::<State> {
+        scenes: &[
+            ("ready", scenes::ready),
+            ("update", scenes::update),
+            ("first-run", scenes::first_run),
+            ("checking", scenes::checking),
+            ("building", scenes::building),
+            ("failed", scenes::failed),
+        ],
+        min_size: Some((560.0, 560.0)),
+        ..AppSpec::new(
+            "SSX 3 Launcher",
+            (680.0, 600.0),
+            || unreachable!(),
+            ui::view,
+        )
+    };
+    let app = App::new(spec)
+        .titlebar(Titlebar::new(ui::TITLEBAR))
+        .on_close_request(on_close_request);
+    let handle = app.handle();
+    let ready = handle.clone();
+    app.init(move || State {
+        launcher: launcher(dirs::data_local_dir().map(|d| d.join("ssx3-launcher"))),
+        handle: Some(handle),
+    })
+    .on_ready(move |_| {
+        if smoke {
+            ready.quit();
+        } else {
+            ready.update(|s, tx| {
+                if !s.launcher.home.as_os_str().is_empty() {
+                    dispatch(s, tx, Event::Check);
+                }
+            });
         }
-    }
-
-    #[test]
-    fn offers_only_a_newer_launcher_to_a_released_build() {
-        let asset = release::Asset {
-            url: "https://example.com/launcher".into(),
-            sha256: [0; 32],
-        };
-        let (mut launcher, _) = Launcher::new(PathBuf::new(), true);
-        launcher.current = None;
-        let _ = launcher.update(Message::Latest(Ok(release("v0.1.9", Some(asset.clone())))));
-        assert!(launcher.launcher_update().is_none(), "local build");
-        for (current, offered) in [("v0.1.8", true), ("v0.1.9", false), ("v0.1.10", false)] {
-            launcher.current = release::Version::parse(current);
-            assert_eq!(launcher.launcher_update().is_some(), offered, "{current}");
-        }
-        launcher.current = release::Version::parse("v0.1.8");
-        let _ = launcher.update(Message::Latest(Ok(release("v0.1.9", None))));
-        assert!(launcher.launcher_update().is_none(), "no asset");
-    }
-
-    #[test]
-    fn shows_and_selects_the_advertised_release() {
-        let (mut launcher, _) = Launcher::new(PathBuf::new(), true);
-        let tag = "v0.1.137";
-        let _ = launcher.update(Message::Latest(Ok(release(tag, None))));
-        assert_eq!(
-            launcher.version_label().as_deref(),
-            Some("New version available: v0.1.137")
-        );
-        assert_eq!(launcher.latest.as_ref().map(|r| r.tag.as_str()), Some(tag));
-        let _ = launcher.update(Message::Check);
-        let _ = launcher.update(Message::Latest(Err("offline".into())));
-        assert!(launcher.latest.is_none());
-        assert!(launcher.version_label().is_none());
-    }
+    })
+    .run();
 }
