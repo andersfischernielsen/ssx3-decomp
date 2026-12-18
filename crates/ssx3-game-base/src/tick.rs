@@ -16,7 +16,8 @@
 //! Hand-written code that needs the step or rate reads [`dt`] / [`rate`],
 //! never a constant of its own.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use ssx3_core::{detmath, session};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 use ssx3_ee_rt::Cpu;
@@ -272,6 +273,13 @@ pub const PER_TICK: &[(u32, u32, PerTick)] = &[
 /// The value of [`PER_TICK`] entries at `hz`: (entry, bits) pairs, the
 /// executable's values at 60.
 pub fn per_tick_values(hz: u32) -> Vec<(u32, u32)> {
+    per_tick_values_in(hz, session::on())
+}
+
+/// [`per_tick_values`] with [`detmath`] as in an online session (`online`)
+/// or offline.
+fn per_tick_values_in(hz: u32, online: bool) -> Vec<(u32, u32)> {
+    let pow = |x, y| detmath::pow_in(online, x, y);
     let q = hz as f64 / 60.0;
     let f = |bits: u32| f32::from_bits(bits) as f64;
     let mut out = Vec::new();
@@ -285,13 +293,11 @@ pub fn per_tick_values(hz: u32) -> Vec<(u32, u32)> {
         }
         match kind {
             PerTick::Step => out.push((a, ((f(bits) / q) as f32).to_bits())),
-            PerTick::Decay => out.push((a, (f(bits).powf(1.0 / q) as f32).to_bits())),
-            PerTick::Share => {
-                out.push((a, ((1.0 - (1.0 - f(bits)).powf(1.0 / q)) as f32).to_bits()))
-            }
+            PerTick::Decay => out.push((a, (pow(f(bits), 1.0 / q) as f32).to_bits())),
+            PerTick::Share => out.push((a, ((1.0 - pow(1.0 - f(bits), 1.0 / q)) as f32).to_bits())),
             PerTick::Affine(b) => {
                 let k = f(bits);
-                let k2 = k.powf(1.0 / q);
+                let k2 = pow(k, 1.0 / q);
                 let b0 = f(AFFINE_B.iter().find(|e| e.0 == b).map_or(0, |e| e.1));
                 out.push((a, (k2 as f32).to_bits()));
                 out.push((b, ((b0 * (1.0 - k2) / (1.0 - k)) as f32).to_bits()));
@@ -326,7 +332,15 @@ pub fn patch_per_tick(c: &mut Cpu, hz: u32) {
                 APPLIED.load(Ordering::Relaxed),
             ]
             .iter()
-            .any(|&h| h != 0 && per_tick_values(h).iter().any(|&(e, v)| e == a && v == cur));
+            .any(|&h| {
+                // Written offline or in an online session.
+                h != 0
+                    && [false, true].iter().any(|&online| {
+                        per_tick_values_in(h, online)
+                            .iter()
+                            .any(|&(e, v)| e == a && v == cur)
+                    })
+            });
             if cur != bits && !known {
                 eprintln!(
                     "[tick] per-tick constant at {a:#x} holds {cur:#x}, not {bits:#x}: left alone"
@@ -354,6 +368,9 @@ pub fn patch_per_tick(c: &mut Cpu, hz: u32) {
 pub static RATE: AtomicU32 = AtomicU32::new(60);
 /// The rate last written into guest memory (0: none yet).
 pub static APPLIED: AtomicU32 = AtomicU32::new(0);
+/// Whether the [`PER_TICK`] values last written were an online session's
+/// ([`detmath`]).
+static APPLIED_ONLINE: AtomicBool = AtomicBool::new(false);
 /// Updates to queue at the next VSync (catch-up; 1 = the original).
 pub static UPDATES: AtomicU32 = AtomicU32::new(1);
 /// The `.lit4` entries that held `1/60` in the executable.
@@ -368,12 +385,31 @@ pub fn step_bits(hz: u32) -> u32 {
     }
 }
 
-/// Read `SSX3_TICK_HZ` at boot; returns the configured rate.
-pub fn install() -> u32 {
+/// Read `SSX3_TICK_HZ` at boot; returns the configured rate. With online on the rate is 120
+/// whatever the setting says ([`boot_rate`]).
+pub fn install(online: bool) -> u32 {
     if let Some(hz) = ssx3_core::config::var("SSX3_TICK_HZ").and_then(|v| v.parse::<u32>().ok()) {
         set(hz);
     }
+    let hz = boot_rate(configured(), online);
+    if hz != configured() {
+        eprintln!(
+            "[online] game rate is {} Hz; online races run at 120 Hz, so the rate is 120 Hz while online is on",
+            configured()
+        );
+        set(hz);
+    }
     configured()
+}
+
+/// The rate to run at: online races simulate at a fixed 120 for every player, so with online
+/// on a 60 Hz setting is switched (and said out loud) instead of refused.
+fn boot_rate(configured: u32, online: bool) -> u32 {
+    if online {
+        120
+    } else {
+        configured
+    }
 }
 
 /// Configure the tick rate (Hz, 30..=480); the guest's step values follow at
@@ -443,11 +479,18 @@ pub fn on_vblank(c: &mut Cpu) {
             c.bus.write32(app + APPMAN_STEP, step_bits(want));
         }
     }
+    let online = session::on();
     if APPLIED.load(Ordering::Relaxed) != want {
         patch_pool(c, want);
         patch_frame_counts(c, want);
         patch_per_tick(c, want);
         APPLIED.store(want, Ordering::Relaxed);
+        APPLIED_ONLINE.store(online, Ordering::Relaxed);
+    } else if want != 60 && APPLIED_ONLINE.load(Ordering::Relaxed) != online {
+        // An online session started or ended (in the online front end): the
+        // per-tick values written at boot are the other mode's.
+        patch_per_tick(c, want);
+        APPLIED_ONLINE.store(online, Ordering::Relaxed);
     }
 }
 
@@ -912,4 +955,15 @@ pub fn per_tick_at(hz: u32, entry: u32, stock: u32) -> u32 {
         .find(|e| e.0 == entry)
         .unwrap()
         .1
+}
+
+#[cfg(test)]
+mod tests {
+    /// From a 60 Hz setting: online runs at 120, offline keeps the setting.
+    #[test]
+    fn online_runs_at_120_from_any_setting() {
+        assert_eq!(super::boot_rate(60, true), 120);
+        assert_eq!(super::boot_rate(120, true), 120);
+        assert_eq!(super::boot_rate(60, false), 60);
+    }
 }

@@ -1,0 +1,9 @@
+[package]
+name = "ssx3-net"
+description = "The online library's IOP side (EA DirtySock: network start-up, name lookup, lobby and buddy connections) answered natively with host sockets."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ssx3-core.workspace = true

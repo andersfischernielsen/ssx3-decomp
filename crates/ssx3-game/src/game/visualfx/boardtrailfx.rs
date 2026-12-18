@@ -39,6 +39,7 @@ pub(crate) use crate::game::visualfx::boardwakefx::GS_TOP;
 pub(crate) use crate::game::visualfx::boardwakefx::RECORD;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_core::detmath;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -4479,7 +4480,7 @@ pub(crate) fn per_tick_turn_cos(k: f32, hz: u32) -> f32 {
     if !(-1.0..=1.0).contains(&k) {
         return k;
     }
-    ((k as f64).acos() * 60.0 / hz as f64).cos() as f32
+    detmath::cos(detmath::acos(k as f64) * 60.0 / hz as f64) as f32
 }
 
 // ---------------------------------------------------------------------------

@@ -146,9 +146,31 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 
 // --- DnasRel entry wrappers. -------------------------------------------------------------------
 
+/// With the host network service on (`SSX3_ONLINE`), the DNAS relay's entries are not called:
+/// the relay is code loaded at run time (it has no port) and the service it authenticated the
+/// disc against is gone. Each entry leaves `answer` in `v0`, where the relay's own answer would
+/// be, and the relay's result strings empty. True when it answered.
+fn relay_native(c: &mut Cpu, answer: u64) -> bool {
+    if !ssx3_game_sys::dirtyrpc::online(c) {
+        return false;
+    }
+    c.g[V0][0] = answer;
+    true
+}
+
+/// What the relay's entries answer natively: the update is finished at once (0), and the exit
+/// reports an authenticated disc (non-zero: `DNASAuth::UpdateAuth` takes 0 as a failure with
+/// three error strings to show).
+const DNAS_NATIVE_STARTED: u64 = 0;
+const DNAS_NATIVE_FINISHED: u64 = 0;
+const DNAS_NATIVE_AUTHENTICATED: u64 = 1;
+
 /// `void DnasRel_CallInit(void* arg)` (0x3fd0d8): call the relay's init slot with `arg` in `a0`
 /// (whole 64-bit register) and `0x01020000` in `a1`.
 pub fn dnas_rel_call_init(c: &mut Cpu, arg0: u64) -> R<()> {
+    if relay_native(c, DNAS_NATIVE_STARTED) {
+        return Ok(());
+    }
     let target = rd32(c, DNAS_RELAY_BASE.wrapping_add(DNAS_INIT_SLOT));
     let _ = gcall_wide(c, target, &[arg0, 0x0102_0000])?;
     Ok(())
@@ -156,6 +178,9 @@ pub fn dnas_rel_call_init(c: &mut Cpu, arg0: u64) -> R<()> {
 
 /// `void DnasRel_CallUpdate(void)` (0x3fd100): call the relay's update slot.
 pub fn dnas_rel_call_update(c: &mut Cpu) -> R<()> {
+    if relay_native(c, DNAS_NATIVE_FINISHED) {
+        return Ok(());
+    }
     let target = rd32(c, DNAS_RELAY_BASE.wrapping_add(DNAS_UPDATE_SLOT));
     let _ = gcall_wide(c, target, &[])?;
     Ok(())
@@ -163,6 +188,9 @@ pub fn dnas_rel_call_update(c: &mut Cpu) -> R<()> {
 
 /// `void DnasRel_CallExit(void)` (0x3fd128): call the relay's exit slot.
 pub fn dnas_rel_call_exit(c: &mut Cpu) -> R<()> {
+    if relay_native(c, DNAS_NATIVE_AUTHENTICATED) {
+        return Ok(());
+    }
     let target = rd32(c, DNAS_RELAY_BASE.wrapping_add(DNAS_EXIT_SLOT));
     let _ = gcall_wide(c, target, &[])?;
     Ok(())

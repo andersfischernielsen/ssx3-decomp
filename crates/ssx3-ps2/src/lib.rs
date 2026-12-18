@@ -33,6 +33,7 @@ pub mod machine;
 pub mod mat3_verify;
 pub mod mat6_verify;
 pub mod mc_native;
+pub mod net_native;
 pub mod pad;
 pub mod particle_verify;
 pub mod render_verify;

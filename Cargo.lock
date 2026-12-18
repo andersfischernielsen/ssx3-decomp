@@ -2144,6 +2144,7 @@ name = "ssx3-core"
 version = "0.1.0"
 dependencies = [
  "foldhash",
+ "libm",
  "miniz_oxide 0.9.1",
 ]
 
@@ -2273,6 +2274,7 @@ dependencies = [
  "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game-base",
+ "ssx3-game-sys",
  "ssx3-ps2",
 ]
 
@@ -2503,6 +2505,13 @@ name = "ssx3-mpeg"
 version = "0.1.0"
 
 [[package]]
+name = "ssx3-net"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+]
+
+[[package]]
 name = "ssx3-plugin"
 version = "0.1.0"
 dependencies = [
@@ -2529,6 +2538,7 @@ dependencies = [
  "ssx3-iop",
  "ssx3-mc",
  "ssx3-mpeg",
+ "ssx3-net",
  "ssx3-render",
  "ssx3-snd",
  "ssx3-vu",

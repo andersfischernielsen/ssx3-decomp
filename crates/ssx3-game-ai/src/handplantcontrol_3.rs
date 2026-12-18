@@ -39,6 +39,7 @@
 use crate::abi::arg;
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_core::detmath;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -316,7 +317,7 @@ fn alignment_weight(c: &mut Cpu, stock: FpuF32, timescale: FpuF32) -> FpuF32 {
     }
     let k60 = (timescale * FpuF32(tick::STEP_60) * fc(30.0)).to_f32();
     if (0.0..=1.0).contains(&k60) {
-        let w = 1.0 - (1.0 - f64::from(k60)).powf(60.0 / f64::from(hz));
+        let w = 1.0 - detmath::pow(1.0 - f64::from(k60), 60.0 / f64::from(hz));
         FpuF32((w as f32).to_bits())
     } else {
         stock

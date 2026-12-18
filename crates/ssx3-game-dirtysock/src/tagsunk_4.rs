@@ -190,7 +190,11 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// (`mSize - 4` bytes from `mData`) to `dst`, free the packet and return the payload length, or
 /// 0 when the read queue is empty. The old signed `% 32` index and its negative remainder quirk
 /// are preserved.
-pub fn c_setup_man_pop_packet(c: &mut Cpu, this_full: u64, dst_full: u64) -> R<u64> {
+///
+/// The game copies as much as the packet says, whatever room its caller passed (`size`). One that
+/// would not fit (only the other side's game can send it) is dropped instead, as if empty, and
+/// the race link ends on it ([`ssx3_core::refused`]).
+pub fn c_setup_man_pop_packet(c: &mut Cpu, this_full: u64, dst_full: u64, room: u32) -> R<u64> {
     let this = this_full as u32;
     call_lanes(c, CSETUPMAN_RECEIVE_PACKETS, &[this_full, dst_full])?;
     let tail = c.lw(this.wrapping_add(SETUP_READ_TAIL));
@@ -214,12 +218,17 @@ pub fn c_setup_man_pop_packet(c: &mut Cpu, this_full: u64, dst_full: u64) -> R<u
     let packet = c.lw(slot_addr.wrapping_add(SETUP_READ_QUEUE));
     let packet_lo = packet as u32;
     let size = c.lhu(packet_lo.wrapping_add(PACKET_SIZE));
-    let len = sx((size as u32).wrapping_sub(4));
-    call_lanes(
-        c,
-        EA_MEM_COPY,
-        &[dst_full, sx(packet_lo.wrapping_add(PACKET_DATA)), len],
-    )?;
+    let mut len = sx((size as u32).wrapping_sub(4));
+    if len as u32 <= room {
+        call_lanes(
+            c,
+            EA_MEM_COPY,
+            &[dst_full, sx(packet_lo.wrapping_add(PACKET_DATA)), len],
+        )?;
+    } else {
+        ssx3_core::refused::refuse("set-up message");
+        len = 0;
+    }
     call_lanes(c, CSETUPMAN_FREE_PACKET, &[this_full, packet])?;
     Ok(len)
 }
@@ -748,7 +757,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 
 fn a_c_setup_man_pop_packet(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = c_setup_man_pop_packet(c, arg64(c, 0), arg64(c, 1));
+    let r = c_setup_man_pop_packet(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
     done_u64(c, ra, r);
 }
 
@@ -1512,10 +1521,64 @@ mod tests {
                 let hi = (r.next_u32() as u64) << 32;
                 c.g[A0][0] = sx(SETUP) | hi;
                 c.g[A1][0] = sx(DST) | hi;
-                c.g[A2][0] = 0;
+                // The room: no bound, as in the reference, which copies whatever the packet
+                // claims (the bound has its own test).
+                c.g[A2][0] = u32::MAX as u64;
                 c.g[A3][0] = 0;
             },
         );
+    }
+
+    /// Set by the room test: `EA_MemCopy` copies, as the game's does.
+    const CFG_COPY: u32 = 0x1d8;
+
+    fn copying_mem_copy(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC || c.bus.read32(CFG + CFG_COPY) == 0 {
+            return fall_back(
+                c,
+                prev_cell(copying_mem_copy),
+                ssx3_ee::s14::f_003e6574__generated,
+            );
+        }
+        let (dst, src, n) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
+        for i in 0..n {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        answer(c, 0);
+    }
+
+    /// Before the race channel 0 is read for set-up messages, into 20 bytes: one is copied whole,
+    /// and a pad sample (up to 28 bytes) arriving then is not copied at all.
+    #[test]
+    fn c_setup_man_pop_packet_copies_only_what_fits_a_set_up_message() {
+        for (data, popped) in [(0x14u32, 0x14u64), (0x18, 0)] {
+            let mut c = crate::difftest::fresh();
+            let _ = base(&mut c, 0, 0x0026_49b0);
+            arm(&mut c);
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
+                copying_mem_copy,
+                prev_cell(copying_mem_copy),
+            );
+            put32(&mut c, CFG + CFG_COPY, 1);
+            // One packet queued at index 5.
+            put32(&mut c, SETUP + SETUP_READ_TAIL, 5);
+            put32(&mut c, SETUP + SETUP_READ_HEAD, 6);
+            put32(&mut c, SETUP + SETUP_READ_QUEUE + 5 * 4, PACKET);
+            put16(&mut c, PACKET + PACKET_SIZE, data as u16 + 4);
+            (0..data).for_each(|i| c.bus.write8(PACKET + PACKET_DATA + i, 0x40));
+            (0..0x20).for_each(|i| c.bus.write8(DST + i, 0xee));
+            c.g[A0][0] = sx(SETUP);
+            c.g[A1][0] = sx(DST);
+            c.g[A2][0] = 0x14;
+            a_c_setup_man_pop_packet(&mut c);
+            assert_eq!(c.g[V0][0], popped, "{data} bytes");
+            let expect = |i: u32| if popped != 0 && i < data { 0x40 } else { 0xee };
+            for i in 0..0x20 {
+                assert_eq!(c.bus.read8(DST + i), expect(i), "{data} bytes, byte {i}");
+            }
+        }
     }
 
     // --- cSetupMan_FlushSendQueue. --------------------------------------------------------------

@@ -36,6 +36,7 @@ members = [
     "crates/ssx3-render",
     "crates/ssx3-gfx",
     "crates/ssx3-mc",
+    "crates/ssx3-net",
     "crates/ssx3-mpeg",
     "crates/ssx3-engine",
     "crates/ssx3-plugin",

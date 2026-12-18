@@ -79,6 +79,9 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
         ..EngineConfig::new(Box::new(EnvSettings))
     });
     let gfx = engine.renderer().cloned();
+    if let Some(g) = &gfx {
+        g.wait_for_every_depth();
+    }
     // Check of the browser's VU offload path: every chunk of VU1 calls
     // encoded, run from the bytes and decoded (`ssx3_engine::vu`).
     if ssx3_core::config::var_os("SSX3_VU_OFFLOAD_SELFTEST").is_some() {

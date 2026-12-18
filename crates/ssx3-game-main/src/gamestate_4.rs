@@ -329,6 +329,37 @@ fn ring_copy_loop(
     }
 }
 
+/// The channels a pad sample has room for (`InputSync_UnpackSample` clears this many floats).
+const SAMPLE_CHANNELS: usize = 24;
+
+/// Is `packed` a whole sample as `InputSync_PackSample` makes it, so that
+/// `InputSync_UnpackSample` reads only what came: a count it has room for, a mask with no
+/// channel past it, and a byte for each channel in the mask, no more and no fewer.
+fn sample_is_whole(packed: &[u8]) -> bool {
+    let Some((&count, rest)) = packed.split_first() else {
+        return false;
+    };
+    let Some((mask, values)) = rest.split_first_chunk::<3>() else {
+        return false;
+    };
+    let mask = u32::from_le_bytes([mask[0], mask[1], mask[2], 0]);
+    let count = count as usize;
+    count <= SAMPLE_CHANNELS && mask >> count == 0 && values.len() == mask.count_ones() as usize
+}
+
+/// The `bytes` popped into `at` are a whole sample ([`sample_is_whole`]); if not, the race
+/// link ends on it ([`ssx3_core::refused`]) and the game goes on as if none came.
+fn sample_arrived(c: &mut Cpu, at: u32, bytes: u32) -> bool {
+    let packed: Vec<u8> = (0..bytes)
+        .map(|i| c.bus.read8(at.wrapping_add(i)))
+        .collect();
+    let whole = sample_is_whole(&packed);
+    if !whole {
+        ssx3_core::refused::refuse("pad sample");
+    }
+    whole
+}
+
 // --- InputSync_Update (0x2373b8). --------------------------------------------------------------
 
 /// `void InputSync_Update(InputSync* self)` (0x2373b8): if `GameComm()->mState >= 14`, for each
@@ -451,7 +482,9 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
                                 POP_PACKET,
                                 [gc_call, 0, packed, COMPRESSED_SIZE as u64, 0, 0, 0, 0],
                             )?;
-                            if got == 0 {
+                            // A packet came in, so unpack it (unless it is not a whole
+                            // sample, as only the other side's game can send: then none came).
+                            if got == 0 || !sample_arrived(c, packed as u32, got as u32) {
                                 break;
                             }
                             back_edge(c, UPD_HEAD_POP);
@@ -901,7 +934,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, V0};
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gamestate_4`).
@@ -990,8 +1023,9 @@ mod tests {
         }
     }
 
-    /// `cGameComm_PopPacket`: answer 1 while the scripted packet count is positive (decrementing
-    /// it), then 0, so the old while loop terminates on every fixture.
+    /// `cGameComm_PopPacket`: while the scripted packet count is positive (decrementing it), pop
+    /// a whole empty sample (count 0, no mask) into `a2` and answer its 4 bytes, then 0, so the
+    /// old while loop terminates on every fixture.
     fn fake_pop_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -1006,7 +1040,8 @@ mod tests {
             let remaining = c.bus.read32(CTRL_POP_PACKETS);
             if remaining != 0 {
                 c.bus.write32(CTRL_POP_PACKETS, remaining - 1);
-                c.g[V0][0] = 1;
+                c.bus.write32(c.g[A2][0] as u32, 0);
+                c.g[V0][0] = 4;
             } else {
                 c.g[V0][0] = 0;
             }
@@ -1527,6 +1562,27 @@ mod tests {
                 c.next_event = u64::MAX;
             },
         );
+    }
+
+    #[test]
+    fn only_a_whole_pad_sample_is_unpacked() {
+        // As `InputSync_PackSample` makes them: no channel, all 24, and two of three.
+        assert!(sample_is_whole(&[0, 0, 0, 0]));
+        assert!(sample_is_whole(
+            &[[24, 0xff, 0xff, 0xff].as_slice(), &[1; 24]].concat()
+        ));
+        assert!(sample_is_whole(&[3, 0b101, 0, 0, 7, 9]));
+        // A count past the sample's room, a channel past the count, a value short or extra.
+        assert!(!sample_is_whole(&[25, 0, 0, 0]));
+        assert!(!sample_is_whole(&[2, 0b100, 0, 0, 7]));
+        assert!(!sample_is_whole(&[3, 0b101, 0, 0, 7]));
+        assert!(!sample_is_whole(&[3, 0b101, 0, 0, 7, 9, 1]));
+        assert!(!sample_is_whole(&[3, 0, 0]));
+        assert!(!sample_is_whole(&[]));
+        // A set-up message read as a sample (channel 0, before the race): 20 bytes, no mask.
+        assert!(!sample_is_whole(
+            &[[12, 0, 0, 0].as_slice(), &[0x5a; 16]].concat()
+        ));
     }
 
     // --- InputSync_EmptyHook. -----------------------------------------------------------------

@@ -39,6 +39,7 @@ pub(crate) use crate::game::wscript::wscriptman::lw_4 as lw;
 pub(crate) use crate::game::wscript::wscriptman::p as p_5;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_core::detmath;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -3135,7 +3136,7 @@ pub fn spoke_chase_camera_algorithm_update(c: &mut Cpu) {
     // 1/60 second at other rates.
     let hz = crate::tick::rate(c);
     if hz != 60 {
-        c.f[20] = f32::from_bits(c.f[20]).powf(60.0 / hz as f32).to_bits();
+        c.f[20] = detmath::powf(f32::from_bits(c.f[20]), 60.0 / hz as f32).to_bits();
     }
     // Blend the old eye with ComputeDesiredEye, then raise the focus 37 units.
     c.cycles += 53;

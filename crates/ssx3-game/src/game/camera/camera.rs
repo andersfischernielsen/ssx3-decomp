@@ -19,6 +19,7 @@ pub(crate) use crate::game::render::lightman::gp_2 as gp;
 pub(crate) use crate::game::ui::uivector::r;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use ssx3_core::detmath;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -162,7 +163,7 @@ fn keep_per_tick(c: &mut Cpu, k: FpuF32) -> FpuF32 {
     if hz == 60 {
         k
     } else {
-        FpuF32(f32::from_bits(k.0).powf(60.0 / hz as f32).to_bits())
+        FpuF32(detmath::powf(f32::from_bits(k.0), 60.0 / hz as f32).to_bits())
     }
 }
 
@@ -2171,7 +2172,7 @@ pub(crate) fn update_heading(c: &mut Cpu, frame: Frame, this: u32, info: u32) ->
     // that effective retention per 1/60 second.
     let hz = crate::tick::rate(c);
     if hz != 60 {
-        c.f[2] = f32::from_bits(c.f[2]).powf(60.0 / hz as f32).to_bits();
+        c.f[2] = detmath::powf(f32::from_bits(c.f[2]), 60.0 / hz as f32).to_bits();
     }
 
     // heading = dir * (1/speed) * (1 - s) + heading * s.

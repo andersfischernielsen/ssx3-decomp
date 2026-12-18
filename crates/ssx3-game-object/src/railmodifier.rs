@@ -25,6 +25,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::ps2f::{FpuF32, VuF32};
+use ssx3_core::detmath;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -683,7 +684,7 @@ fn roller_update_body(c: &mut Cpu, this_full: u64, this: u32, base: u32) -> R<()
         )
     } else {
         let k = f32::from_bits(c.bus.read32(gp_minus(c, GP_ENERGY_KEEP)));
-        let k = k.powf(60.0 / hz as f32);
+        let k = detmath::powf(k, 60.0 / hz as f32);
         (FpuF32::from_f32(1.0 - k), FpuF32::from_f32(k))
     };
     let avg_old = rdf(c, this.wrapping_add(ROLLER_ENERGY_AVG));

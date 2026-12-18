@@ -1704,6 +1704,27 @@ mod tests {
         assert_eq!(steps(60, 1.0, 0.0, 0.0, 0.5).1, K, "clear brake");
         assert_eq!(steps(60, 0.0, 1.0, 0.5, 0.0).0, A, "clear crouch");
         assert_eq!(steps(60, 0.05, 0.0, 0.0, 0.0).0, FLOOR, "crouch floor");
+        // 120 Hz full brake, exact bits: 1 - powf(1 - K, 0.5). In an online
+        // session that is libm's powf, 0x3f7a9c48 on every platform (Apple's
+        // gives 0x3f7a9c49); offline it is the platform's, as before.
+        use std::hint::black_box;
+        let full_brake_120 = |online: bool| {
+            ssx3_core::session::set(online);
+            let bits = steps(120, 0.0, 1.0, 0.0, 0.0).1;
+            ssx3_core::session::set(false);
+            bits
+        };
+        assert_eq!(
+            full_brake_120(true),
+            0x3cac_7700,
+            "120 Hz full brake, online"
+        );
+        assert_eq!(
+            full_brake_120(false),
+            // `black_box`: a constant `powf(x, 0.5)` is folded at build time.
+            (1.0f32 - black_box(1.0f32 - f32::from_bits(K)).powf(black_box(0.5))).to_bits(),
+            "120 Hz full brake, offline: the platform's powf"
+        );
         for hz in [120u32, 240] {
             let frac = 60.0f32 / hz as f32;
             let a = 1.0f32 - (1.0f32 - f32::from_bits(A)).powf(frac);

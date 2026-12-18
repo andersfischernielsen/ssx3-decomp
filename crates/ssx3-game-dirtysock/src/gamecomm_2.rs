@@ -427,11 +427,18 @@ pub fn tick_quit_countdown(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- cGameComm_PopPacket. ----------------------------------------------------------------------
 
-/// `int cGameComm_PopPacket(cGameComm* self, int ring, void* out)` (0x00257bd8): with no comm
-/// error, drain the channel and pop one packet from receive ring `ring`, copy its payload
+/// What each ring's reader takes from it, for [`ssx3_core::refused`].
+const RING_READS: [&str; 4] = ["pad sample", "chat line", "bulk data", "control packet"];
+
+/// `int cGameComm_PopPacket(cGameComm* self, int ring, void* out, int room)` (0x00257bd8): with
+/// no comm error, drain the channel and pop one packet from receive ring `ring`, copy its payload
 /// (`length - 4` bytes) to `out`, free the packet, clear the stall counters when `ring == 0`,
 /// rearm the link timeout to `0x708` when it is positive, and return the payload length.
-pub fn pop_packet(c: &mut Cpu, this: u32, ring: u64, out: u32) -> R<u32> {
+///
+/// The game copies as much as the packet says, whatever `room` its caller passed. One that would
+/// not fit (only the other side's game can send it, and its own never does) is dropped instead,
+/// as if empty, and the race link ends on it ([`ssx3_core::refused`]).
+pub fn pop_packet(c: &mut Cpu, this: u32, ring: u64, out: u32, room: u32) -> R<u32> {
     if c.lw(this.wrapping_add(C_ERROR)) != 0 {
         return Ok(0);
     }
@@ -457,13 +464,18 @@ pub fn pop_packet(c: &mut Cpu, this: u32, ring: u64, out: u32) -> R<u32> {
     let slot = queue.wrapping_add(offset);
     let packet = rd32(c, slot.wrapping_add(C_QUEUE_SLOTS));
     let length = c.lhu(packet.wrapping_add(2)) as u32;
-    let payload = length.wrapping_sub(4);
-    let payload_sx = sx(payload);
-    gcall(
-        c,
-        EA_MEM_COPY,
-        [out, packet.wrapping_add(4), payload_sx as u32],
-    )?;
+    let mut payload = length.wrapping_sub(4);
+    if payload <= room {
+        let payload_sx = sx(payload);
+        gcall(
+            c,
+            EA_MEM_COPY,
+            [out, packet.wrapping_add(4), payload_sx as u32],
+        )?;
+    } else {
+        ssx3_core::refused::refuse(RING_READS[ring as usize % RING_READS.len()]);
+        payload = 0;
+    }
     gcall(c, C_GAME_COMM_FREE_PACKET, [this, packet])?;
     if ring == 0 {
         wr32(c, this.wrapping_add(C_SYNC_INPUT_DELAY), 0);
@@ -660,7 +672,7 @@ fn a_tick_quit_countdown(c: &mut Cpu) {
 
 fn a_pop_packet(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = pop_packet(c, arg(c, 0), arg64(c, 1), arg(c, 2));
+    let r = pop_packet(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
     done_ret(c, ra, r);
 }
 
@@ -709,7 +721,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `gamecomm_2`).
@@ -1340,6 +1352,9 @@ mod tests {
         c.g[A0][0] = sx(OBJ);
         c.g[A1][0] = flag;
         c.g[A2][0] = sx(DEST);
+        // The room: no bound, as in the reference, which copies whatever the packet claims (the
+        // bound has its own test).
+        c.g[A3][0] = u32::MAX as u64;
     }
 
     // Calls: ReceivePackets, EA_MemCopy, FreePacket and SetTimeoutTimer (faked). Branches: +4
@@ -1354,6 +1369,54 @@ mod tests {
             SEEDS,
             &pop_packet_fixture,
         );
+    }
+
+    /// Set by the room test: `EA_MemCopy` copies, as the game's does.
+    const CFG_COPY: u32 = CFG + 0x10;
+
+    fn copying_mem_copy(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC || c.bus.read32(CFG_COPY) == 0 {
+            return fall_back(
+                c,
+                prev_cell(copying_mem_copy),
+                ssx3_ee::s14::f_003e6574__generated,
+            );
+        }
+        let (dst, src, n) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
+        for i in 0..n {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        answer(c, 0);
+    }
+
+    /// The room the caller passes bounds the copy: 8 bytes of bulk data into 8 bytes of room
+    /// are copied whole; into 7 they are not copied at all, the caller is told none came, and the
+    /// race link is told to end.
+    #[test]
+    fn pop_packet_copies_only_what_fits_the_callers_room() {
+        // No error, ring 2 (bulk data) holding one 8-byte packet.
+        const BULK_8: u32 = 8;
+        for (room, popped) in [(8u32, 8u64), (7, 0)] {
+            let mut c = crate::difftest::fresh();
+            pop_packet_fixture(&mut c, BULK_8);
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
+                copying_mem_copy,
+                prev_cell(copying_mem_copy),
+            );
+            put32(&mut c, CFG_COPY, 1);
+            (0..16).for_each(|i| c.bus.write8(DEST + i, 0xee));
+            c.g[A3][0] = room as u64;
+            a_pop_packet(&mut c);
+            assert_eq!(c.g[V0][0], popped, "room {room}");
+            for i in 0..16 {
+                let sent = c.bus.read8(PACKET + 4 + i);
+                let expect = if popped != 0 && i < 8 { sent } else { 0xee };
+                assert_eq!(c.bus.read8(DEST + i), expect, "room {room}, byte {i}");
+            }
+        }
+        assert!(ssx3_core::refused::take().is_some());
     }
 
     // --- cGameComm_ReceivePackets. -------------------------------------------------------------

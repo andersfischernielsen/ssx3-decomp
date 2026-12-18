@@ -232,6 +232,8 @@ pub struct Shared {
     /// depth thread, woken for it.
     depth_wanted: std::sync::atomic::AtomicU64,
     depth_thread: std::sync::OnceLock<std::thread::Thread>,
+    /// Wait for every depth readback ([`Renderer::wait_for_every_depth`]).
+    wait_for_depth: std::sync::atomic::AtomicBool,
     present: Mutex<Option<Presented>>,
 }
 
@@ -337,16 +339,17 @@ fn spawn_depth_thread(
                         // A map the queue answers with "empty" and that is
                         // still pending was lost (seen on the first frames
                         // and on loading screens, where the readbacks come
-                        // back to back): asked again at once. A map still
-                        // pending after `DEPTH_GIVE_UP` is given up: no
-                        // depth for the frame, not a game waiting for it.
+                        // back to back): asked again, then waited for like
+                        // any other. A map still pending after
+                        // `Shared::depth_give_up` is given up: no depth for
+                        // the frame.
                         let mut mapped = map_depth(&buf, Some(std::thread::current()));
                         let state = |m: &Arc<std::sync::atomic::AtomicU8>| {
                             m.load(std::sync::atomic::Ordering::Acquire)
                         };
                         let t0 = web_time::Instant::now();
                         while state(&mapped) == MAP_PENDING {
-                            if t0.elapsed() > DEPTH_GIVE_UP {
+                            if t0.elapsed() > s.depth_give_up() {
                                 eprintln!(
                                     "[gfx] depth of frame {frame}: the readback never completed"
                                 );
@@ -364,7 +367,6 @@ fn spawn_depth_thread(
                             if idle {
                                 buf.unmap();
                                 mapped = map_depth(&buf, Some(std::thread::current()));
-                                continue;
                             }
                             let wanted =
                                 s.depth_wanted.load(std::sync::atomic::Ordering::Relaxed) > frame;
@@ -373,6 +375,9 @@ fn spawn_depth_thread(
                             } else {
                                 DEPTH_POLL
                             });
+                        }
+                        if t0.elapsed() > DEPTH_GIVE_UP {
+                            DEPTH_SLOWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
                         let d = (state(&mapped) == MAP_OK)
                             .then(|| buf.slice(..).get_mapped_range())
@@ -391,12 +396,35 @@ fn spawn_depth_thread(
 /// How often the depth thread looks for a readback the GPU may have
 /// finished since the last submit, and how often it did.
 const DEPTH_POLL: std::time::Duration = std::time::Duration::from_millis(1);
-/// How long a pending depth map waits before it is given up.
+/// How long a pending depth map waits in interactive play before it is given
+/// up (the former cutoff everywhere), and how many readbacks took longer.
 const DEPTH_GIVE_UP: std::time::Duration = std::time::Duration::from_millis(60);
+static DEPTH_SLOWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How long it waits where every depth must arrive ([`Shared::depth_give_up`]),
+/// and how long the game waits for a depth.
+const DEPTH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 const DEPTH_POLL_WANTED: std::time::Duration = std::time::Duration::from_micros(100);
 static DEPTH_POLLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Shared {
+    /// How long the depth thread waits for a readback. The light queries'
+    /// answers reach the game, so a depth given up for being late makes the
+    /// game depend on the GPU's speed: in a headless run and in an online
+    /// session ([`ssx3_core::session`]: both players' games must run the
+    /// same) it waits as long as the game does. Otherwise a late depth costs
+    /// one frame's light queries, not a stall.
+    fn depth_give_up(&self) -> std::time::Duration {
+        if self
+            .wait_for_depth
+            .load(std::sync::atomic::Ordering::Relaxed)
+            || ssx3_core::session::on()
+        {
+            DEPTH_WAIT
+        } else {
+            DEPTH_GIVE_UP
+        }
+    }
+
     /// Hand over frame `frame`'s depth (frames in order, each once).
     fn post_depth(&self, frame: u64, d: Option<Depth>) {
         let mut q = self.depth.lock().unwrap();
@@ -609,6 +637,12 @@ impl Renderer {
             .expect("render thread");
     }
 
+    /// Wait for every frame's depth however slow the GPU is (a headless run:
+    /// the same game on every machine), instead of giving a late one up.
+    pub fn wait_for_every_depth(&self) {
+        (self.1.wait_for_depth).store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Wait until every frame handed over is rendered (and every frame
     /// published is handed over: the frame sink's build thread).
     pub fn flush(&self) {
@@ -764,7 +798,7 @@ impl ssx3_ps2::frame_sink::FrameSink for Renderer {
         if self.1.tx.lock().unwrap().is_none() {
             return self.depth();
         }
-        self.1.take_depth(frame, std::time::Duration::from_secs(10))
+        self.1.take_depth(frame, DEPTH_WAIT)
     }
 }
 
@@ -1239,6 +1273,7 @@ impl Inner {
         self.depth_parts = [0.0; 3];
         self.pass_counts = [0; 6];
         DEPTH_POLLS.store(0, std::sync::atomic::Ordering::Relaxed);
+        DEPTH_SLOWS.store(0, std::sync::atomic::Ordering::Relaxed);
         gpu_wait::reset();
     }
 
@@ -1256,9 +1291,11 @@ impl Inner {
             self.pass_counts[2] as f64 / n, self.pass_counts[3] as f64 / n,
             self.pass_counts[4] as f64 / n, self.pass_counts[5] as f64 / n
         ) + &format!(
-            "; GPU waits per frame (calls x ms): {}; depth polls {:.1}",
+            "; GPU waits per frame (calls x ms): {}; depth polls {:.1}; depth readbacks over {} ms: {}",
             gpu_wait::report(n),
-            DEPTH_POLLS.load(std::sync::atomic::Ordering::Relaxed) as f64 / n
+            DEPTH_POLLS.load(std::sync::atomic::Ordering::Relaxed) as f64 / n,
+            DEPTH_GIVE_UP.as_millis(),
+            DEPTH_SLOWS.load(std::sync::atomic::Ordering::Relaxed)
         )
     }
 
@@ -4138,5 +4175,16 @@ mod tests {
         assert!(s.take_depth(5, Duration::from_secs(10)).is_none());
         assert!(t.elapsed() < Duration::from_secs(1));
         assert!(s.take_depth(6, Duration::from_millis(10)).is_none());
+    }
+
+    #[test]
+    fn late_depth_given_up_in_interactive_play_only() {
+        // Interactive play gives a late readback up after `DEPTH_GIVE_UP`; a
+        // headless run waits as long as the game does.
+        let s = Shared::default();
+        assert_eq!(s.depth_give_up(), DEPTH_GIVE_UP);
+        s.wait_for_depth
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(s.depth_give_up(), DEPTH_WAIT);
     }
 }

@@ -549,12 +549,38 @@ pub fn input_sync_is_ready(c: &mut Cpu, this: u32) -> u32 {
     1
 }
 
+/// For the race link's report (`ssx3_core::input_wait`): the step about to be decided runs, or
+/// waits because a player's ring is empty. Steps held for another reason (set-up, loading, the
+/// states `InputSync_IsReady` refuses first) are not counted. Reads only.
+fn count_input_wait(c: &mut Cpu, sync: u32) {
+    /// The comm mode `InputSync_IsReady` waits for, and the most pads a sync holds.
+    const COMM_STARTUP_MODE: i32 = 14;
+    const SYNC_PAD_MAX: i32 = 8;
+    let comm = c.lw(gp_off(c, GP_GAME_COMM)) as u32;
+    let mut word = |at: u32| c.lw(at) as i32;
+    if word(comm.wrapping_add(COMM_MODE_70)) < COMM_STARTUP_MODE
+        || word(comm.wrapping_add(COMM_LOADING_3F8)) != 0
+        || word(comm.wrapping_add(COMM_IDLE_3FC)) > 0
+    {
+        return;
+    }
+    let pads = word(sync.wrapping_add(INPUT_COUNT_10)).clamp(0, SYNC_PAD_MAX) as u32;
+    let empty = (0..pads).any(|i| {
+        let track = sync
+            .wrapping_add(INPUT_TRACKS_14)
+            .wrapping_add(INPUT_SYNC_TRACK_STRIDE * i);
+        word(track.wrapping_add(INPUT_TRACK_CUR_04)) == word(track.wrapping_add(INPUT_TRACK_MAX_08))
+    });
+    ssx3_core::input_wait::step(!empty, word(sync) as u32);
+}
+
 // --- InputSync_ApplyInput (0x2379c8). --------------------------------------------------------
 
 /// `int InputSync_ApplyInput(self)` (0x2379c8): once the comm mode is >= 14 and IsReady accepts
 /// the sync, update each track's current frame (`target`, frame type, frame data), advance its
 /// read index, and return 1; otherwise 0.
 pub fn inputsync_apply_input(c: &mut Cpu, this: u64) -> R<u32> {
+    count_input_wait(c, this as u32);
     let comm = c.lw(gp_off(c, GP_GAME_COMM));
     let mode = c.lw((comm as u32).wrapping_add(COMM_MODE_70));
     if (mode as i64) < 14 {

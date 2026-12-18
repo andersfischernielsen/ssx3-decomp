@@ -123,6 +123,22 @@ pub enum SifRpc {
     /// A user command packet (48 bytes at `packet`) for the sound driver, which the machine
     /// answers directly. `None` when it does not (the packet goes out through libsif).
     UserCmd { packet: u32 },
+    /// One request to the online library's IOP side (DirtySock), answered by the host network
+    /// service: function `id` (0 asks only whether the service is on, 1 is the function table,
+    /// 2 and 3 are the account name and password the service logs in with, as C strings into
+    /// `out`; 4 is the service's periodic work, once per VBlank; anything else is an id from
+    /// that table) with the request's two argument words, `size`
+    /// bytes of data at `data` and room for `out_size` bytes at `out` (EE addresses). The
+    /// answer is `[status, bytes written to out, 0]`; `None` when online is off
+    /// (see `SSX3_ONLINE`).
+    DirtySock {
+        id: u32,
+        args: [u32; 2],
+        data: u32,
+        size: u32,
+        out: u32,
+        out_size: u32,
+    },
 }
 
 fn no_event(_: &mut Cpu) -> bool {
