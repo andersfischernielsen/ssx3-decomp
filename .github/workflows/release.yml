@@ -90,7 +90,7 @@ jobs:
       - name: Linux window libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev xvfb xauth
-      - name: Build and test Iced launcher
+      - name: Build and test launcher
         working-directory: tools/launcher
         env:
           # Baked in so a released launcher can tell when a newer one is out.
@@ -110,8 +110,9 @@ jobs:
           name=SSX3-Launcher
           case "$PLATFORM" in
             macos-*)
-              mkdir -p "$name.app/Contents/MacOS"
+              mkdir -p "$name.app/Contents/MacOS" "$name.app/Contents/Resources"
               cp "$src/Info.plist" "$name.app/Contents/"
+              cp "$src/icon/AppIcon.icns" "$name.app/Contents/Resources/"
               cp "$bin" "$name.app/Contents/MacOS/"
               codesign --force --sign - "$name.app"
               "$name.app/Contents/MacOS/ssx3-launcher" --smoke-test

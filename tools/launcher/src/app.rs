@@ -59,6 +59,8 @@ pub struct Launcher {
 
 #[derive(Debug)]
 pub enum Event {
+    /// The window is up: check, unless starting up already failed (the check would hide why).
+    Start,
     Check,
     /// What `Effect::Survey` found: the tools that do not run, and the installed game.
     Surveyed {
@@ -162,6 +164,8 @@ impl Launcher {
 
     pub fn step(&mut self, event: Event) -> Effect {
         match event {
+            Event::Start if self.notice.is_some() => Effect::None,
+            Event::Start => self.step(Event::Check),
             Event::Check => {
                 if self.phase != Phase::Idle {
                     return Effect::None;
@@ -194,6 +198,8 @@ impl Launcher {
                 }
                 Effect::None
             }
+            // A build or update keeps the disc it started with.
+            Event::DiscChosen(_) if self.busy() => Effect::None,
             Event::DiscChosen(path) => Effect::SaveDisc(path),
             Event::DiscSaved(Ok(path)) => {
                 self.iso = path;
@@ -322,6 +328,32 @@ mod tests {
         };
         assert_eq!(launcher.step(found), Effect::FetchLatest);
         assert_eq!(launcher.step(Event::Latest(latest)), Effect::None);
+    }
+
+    #[test]
+    fn starting_checks_unless_starting_up_failed() {
+        let mut launcher = Launcher::new(PathBuf::new(), PathBuf::new(), None);
+        assert_eq!(launcher.step(Event::Start), Effect::Survey);
+        let mut launcher = Launcher::new(PathBuf::new(), PathBuf::new(), None);
+        launcher.step(Event::Failed("Cannot read the saved disc path".into()));
+        assert_eq!(launcher.step(Event::Start), Effect::None);
+        assert_eq!(launcher.phase, Phase::Idle);
+        assert_eq!(launcher.notice.as_ref().unwrap().tone, Tone::Bad);
+    }
+
+    #[test]
+    fn a_build_or_update_keeps_its_disc() {
+        let mut launcher = Launcher::new(PathBuf::new(), PathBuf::from("old.iso"), None);
+        let chosen = || Event::DiscChosen(PathBuf::from("new.iso"));
+        for phase in [Phase::Building, Phase::UpdatingLauncher] {
+            launcher.phase = phase;
+            assert_eq!(launcher.step(chosen()), Effect::None, "{phase:?}");
+        }
+        launcher.phase = Phase::Idle;
+        assert_eq!(
+            launcher.step(chosen()),
+            Effect::SaveDisc(PathBuf::from("new.iso"))
+        );
     }
 
     #[test]
