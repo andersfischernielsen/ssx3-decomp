@@ -110,6 +110,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | Main first chunk (n24a, #230) | The complete `main` area as a new crate `ssx3-game-main` (55 writer lists across 14 units: all_in_one_main, debugmenu, game, gameload, gamemode, gamerender, gamestate, loadscreens, loadscreens_prestart, racestate, sectionman, ssxapp, ssxappdtor, streampause): 495 of 510 assigned entries installed, each with a strict boundary test against its generated twin. The 15 held entries are in `docs/porting/main-held.tsv` (`GMHandler1_PickOpponents`, `GameModule_LoadWorld`, `InputSync_SendSample`, `GameStateEventSwitchLoad_Update`, `cGameLoadScreen_LoadPictures`, `CrowdMan2d_InitSlot`, `SSXApp_ParseCommandLine`, `ssx_LoadNetModules`, `GameModule_Render`, `InputMap_LoadFromFile`, `CrowdMan2d_LoadState`, `Nash_GatherVisible`, `cGameLoadState_TransitionIn`, `cGameLoadStateOutLodge_TransitionIn`, `cGameLoadStateConquer_TransitionIn`); their old bodies stay. Deleted 495 replaced old bodies and 656 dead helpers plus dead constants/imports/statics across the old main units. | Complete: 504 main crate tests pass with the dropped-argument audit; 4,442 root tests pass; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 13,246 bytes differ from `ds1-n24a-before.bin` across 2,662 ranges between 0x612310 and 0x1fffd5f (main state and heap/stack residue). Dropped-argument audit: 1,363 unique pairs, 808 scanner `no`, all 555 non-`no` pairs closed in `docs/porting/main-dropped-args.tsv` (78 fixture-target, 462 manual NO-READ, 15 variadic save-area/dead-branch READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Render first chunk (n25a) | The complete `render` area as a new crate `ssx3-game-render` (67 writer lists across bezierman, font, graphicsman, irradiance, lightman, particle, ps2bezierman, ps2graphicsman, ps2lightman and shps): 448 of 468 assigned entries installed, each with a strict boundary test against its generated twin. The 20 held entries are in `docs/porting/render-held.tsv` (`Font_DrawTextCenteredF`, `Font_DrawTextRightF`, `Emitter_Render`, `Emitter_Load`, `PS2GraphicsMan_RenderDepthFog`, `Render2D_DrawQuadXform`, `Render2D_DrawQuadRot90Xform`, `Render2D_DrawQuadUVXform`, `Render2D_DrawQuadUVRot90Xform`, `TexMan_SwizzleT4`, `TexMan_SwizzleT8`, `TexMan_SwizzleT4Page`, `TexMan_SwizzleT8Page`, `DynamicEmitter_Load`, `Irradiance_AddDynamicLight`, `PS2GraphicsMan_EmitModelHeader`, `PS2GraphicsMan_DrawModel`, `cPS2GridMesh_Draw`, `DrawLineStrip`, `TexMan_BindTextures`); their old bodies stay. Deleted 448 replaced old bodies and 127 dead helpers plus dead constants, imports, statics and test fixtures across the old render units. | Complete: 448 render crate tests pass with the dropped-argument audit; 3,955 root tests pass; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 764 bytes differ from `ds1-n25a-before.bin` across 179 ranges between 0x7ff10 and 0x1fff8df (render state and heap/stack residue). Dropped-argument audit: 363 unique pairs, 232 scanner `no`, all 131 non-`no` pairs closed in `docs/porting/render-dropped-args.tsv` (14 fixture-target, 104 manual NO-READ, 13 variadic save-area/dead-branch READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -271,6 +273,11 @@ Its 32 MiB successor is
 `c08762246ef6e2f7797144a1c001d954275a31601cd9356d776267877dcf0196`.
 13,246 bytes differ intentionally across 2,662 ranges between 0x612310 and 0x1fffd5f.
 
+The n25a baseline keeps the passing n24a dump as `ds1-n25a-before.bin`.
+Its 32 MiB successor is
+`6361343539cff1dcaf0666f47d88bd7660c9f78c12bf988fed8c5deb81be9e49`.
+764 bytes differ intentionally across 179 ranges between 0x7ff10 and 0x1fff8df.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -278,8 +285,8 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n24a):
-fe 278, sound 64, dirtysock 141, object 35, be 9, main 15, render 468, worldpainter 418,
+Remaining counts for the requested areas (installed-table inventory after n25a):
+fe 278, sound 64, dirtysock 141, object 35, be 9, main 15, render 20, worldpainter 418,
 visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,

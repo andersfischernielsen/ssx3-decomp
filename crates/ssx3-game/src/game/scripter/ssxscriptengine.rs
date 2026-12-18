@@ -60,11 +60,6 @@ pub(crate) mod callee {
         f: ee::s10::cBXString_CopyBeforeWrite,
     };
 
-    pub const DYNAMIC_EMITTER_FREE_DATA_2: Callee = Callee {
-        addr: 0x0037_0cf8,
-        f: ee::s12::DynamicEmitter_FreeData,
-    };
-
     pub const RCMP_DECODER_RELEASE_CODEC: Callee = Callee {
         addr: 0x003b_0538,
         f: ee::s13::RCMP_DECODER_ReleaseCodec,

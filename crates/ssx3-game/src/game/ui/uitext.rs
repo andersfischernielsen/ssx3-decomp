@@ -1278,12 +1278,6 @@ pub(crate) mod oc445_callee {
         addr: 0x0039_ad38,
         f: ee::s13::f_0039ad38,
     };
-
-    /// `EATimer_SetVideoMode(mode)`.
-    pub(crate) const EA_TIMER_SET_VIDEO_MODE: Callee = Callee {
-        addr: 0x003e_6690,
-        f: ee::s14::f_003e6690,
-    };
 }
 
 // ---------------------------------------------------------------------------

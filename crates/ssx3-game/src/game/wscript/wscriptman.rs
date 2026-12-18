@@ -50,16 +50,6 @@ pub(crate) mod callee {
         f: ee::s09::Avalanche_BakeNodeHistory,
     };
 
-    pub const TEX_MAN_LOAD_TEXTURE: Callee = Callee {
-        addr: 0x0036_7440,
-        f: ee::s12::TexMan_LoadTexture,
-    };
-
-    pub const LIGHT_MAN_EMPTY_HOOK_A: Callee = Callee {
-        addr: 0x0038_dc50,
-        f: ee::s12::LightMan_EmptyHookA,
-    };
-
     pub const UI_OBJECT_GET_STATE_DATA: Callee = Callee {
         addr: 0x0039_ff50,
         f: ee::s13::UIObject_GetStateData,

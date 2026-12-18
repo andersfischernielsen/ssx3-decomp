@@ -2198,6 +2198,7 @@ dependencies = [
  "ssx3-game-movie",
  "ssx3-game-object",
  "ssx3-game-path",
+ "ssx3-game-render",
  "ssx3-game-replay",
  "ssx3-game-scripter",
  "ssx3-game-sound",
@@ -2382,6 +2383,17 @@ dependencies = [
 
 [[package]]
 name = "ssx3-game-path"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
+]
+
+[[package]]
+name = "ssx3-game-render"
 version = "0.1.0"
 dependencies = [
  "ssx3-core",

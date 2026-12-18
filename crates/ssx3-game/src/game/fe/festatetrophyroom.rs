@@ -93,11 +93,6 @@ pub(crate) mod callee {
         f: ee::s08::WorldTriggerManager_GetTriggerInfo,
     };
 
-    pub const MEM_MAN_FREE: Callee = Callee {
-        addr: 0x0031_7e98,
-        f: ee::s10::f_00317e98,
-    };
-
     pub const MEM_GET_POOL_BLOCK_SIZE: Callee = Callee {
         addr: 0x0031_a130,
         f: ee::s10::MEM_GetPoolBlockSize,
@@ -111,11 +106,6 @@ pub(crate) mod callee {
     pub const MEM_REPORT_POOL_STATS: Callee = Callee {
         addr: 0x0031_a200,
         f: ee::s10::MEM_ReportPoolStats,
-    };
-
-    pub const DYNAMIC_EMITTER_CTOR: Callee = Callee {
-        addr: 0x0037_0b60,
-        f: ee::s12::DynamicEmitter_ctor,
     };
 
     pub const UI_TEXT_SCROLL_CLEAR_LINES: Callee = Callee {

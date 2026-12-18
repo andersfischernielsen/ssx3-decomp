@@ -63,11 +63,6 @@ pub(crate) mod callee {
         f: ee::s00::Rider_SetTimedEvent,
     };
 
-    pub const PACK_POSITION: Callee = Callee {
-        addr: 0x0038_5a38,
-        f: ee::s12::cPS2GridMesh_PackPosition,
-    };
-
     pub const MATH_DET3X3: Callee = Callee {
         addr: 0x0031_b098,
         f: ee::s10::Math_Det3x3,
@@ -93,11 +88,6 @@ pub(crate) mod callee {
         f: ee::s15::f_004166f4,
     };
 
-    pub const MEM_FREE: Callee = Callee {
-        addr: 0x0025_23a8,
-        f: ee::s06::f_002523a8,
-    };
-
     pub const MC_MANAGER_GET_PRODUCT_CODE: Callee = Callee {
         addr: 0x0024_1aa0,
         f: ee::s06::MCManager_GetProductCode,
@@ -118,16 +108,6 @@ pub(crate) mod callee {
         f: ee::s06::MCManager_RefreshSlot,
     };
 
-    pub const MEM_ALLOC_NAMED: Callee = Callee {
-        addr: 0x0031_7d70,
-        f: ee::s10::f_00317d70,
-    };
-
-    pub const MEM_FREE_2: Callee = Callee {
-        addr: 0x0031_7e98,
-        f: ee::s10::f_00317e98,
-    };
-
     pub const BX_STRING_ALLOC_COPY: Callee = Callee {
         addr: 0x0031_81e8,
         f: ee::s10::f_003181e8,
@@ -141,11 +121,6 @@ pub(crate) mod callee {
     pub const BX_STRING_DTOR: Callee = Callee {
         addr: 0x0031_8260,
         f: ee::s10::f_00318260,
-    };
-
-    pub const FONT_PARSE_GLYPHS: Callee = Callee {
-        addr: 0x0039_1788,
-        f: ee::s12::f_00391788,
     };
 
     pub const SPRINTF_2: Callee = Callee {
@@ -401,12 +376,6 @@ fn mc_manager_update_step(c: &mut Cpu) {
 #[inline(always)]
 pub(crate) fn word(c: &Cpu, reg: usize) -> u32 {
     r32(c, reg)
-}
-
-/// `addu dst, a, b` of two low words, sign-extended.
-#[inline(always)]
-pub(crate) fn add32(a: u32, b: u32) -> u64 {
-    sx(a.wrapping_add(b))
 }
 
 // ---------------------------------------------------------------------------

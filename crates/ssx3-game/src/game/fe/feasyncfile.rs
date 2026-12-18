@@ -676,11 +676,6 @@ pub(crate) mod callee {
         f: ee::s06::f_00246cf8,
     };
 
-    pub const LIGHT_MAN_EMPTY_HOOK_D: Callee = Callee {
-        addr: 0x0038_dc68,
-        f: ee::s12::f_0038dc68,
-    };
-
     pub const BOLT_FILE_ACQUIRE: Callee = Callee {
         addr: 0x0019_da10,
         f: ee::s03::f_0019da10,
@@ -809,11 +804,6 @@ pub(crate) mod callee {
     pub const C_FE_STATE_TROPHY_ROOM_SHOW_TROPHY_INFO: Callee = Callee {
         addr: 0x001d_4890,
         f: ee::s04::cFEStateTrophyRoom_ShowTrophyInfo,
-    };
-
-    pub const PS2_GRID_MESH_CTOR: Callee = Callee {
-        addr: 0x0038_5138,
-        f: ee::s12::cPS2GridMesh_ctor,
     };
 
     pub const LOAD_INDICATOR_ADVANCE: Callee = Callee {
@@ -1157,12 +1147,6 @@ pub(crate) fn lw_at_2(c: &mut Cpu, base: u32, off: u32) -> u64 {
 
 // ---------------------------------------------------------------------------
 // Front end: net messenger creation and screen initialisation.
-
-/// A `gp_8`-relative global.
-#[inline(always)]
-pub(crate) fn gp_8(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // Front-end state helpers.

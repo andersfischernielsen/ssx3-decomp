@@ -1,0 +1,21 @@
+entry	name	unit	blocker
+003929f8	Font_DrawTextCenteredF	font	Rule 4: legacy-written 4-byte sBXStr at frame+0..frame+3, read/passed to 0x392908 and destroyed by 0x318260. Frontier: frame+0..frame+3.
+00392b40	Font_DrawTextRightF	font	Rule 4: legacy-written 4-byte sBXStr at frame+0..frame+3, passed to 0x392a60 and destroyed by 0x318260. Frontier: frame+0..frame+3.
+003708c0	Emitter_Render	graphicsman_3	Rule 4: 0x40-byte net-matrix out-buffer at frame+0 written by slot 43 (vt+0x158/+0x15c) and passed as a3=frame+0 to cull slot 93 (vt+0x2e8/+0x2ec). Frontier: frame+0..frame+0x3f.
+00370af8	Emitter_Load	graphicsman_3	Rule 4: 12-byte stream record at frame+0..frame+0xb written by slot 0x10, read back to self, with word frame+8 read after Emitter_ComputeDescBounds. Frontier: frame+0..frame+0xb.
+0036ac00	PS2GraphicsMan_RenderDepthFog	graphicsman_8	Rule 4: 4-byte pkt cell at frame+0..frame+3 written through pp by PS2GraphicsMan_EmitDepthFogClutUpload/EmitDepthFogZCopy/EmitDepthFogBlend and read back/passed to SprStream_EndBlockAligned/SprStream_BeginBlock. Frontier: frame+0..frame+3.
+0038e2e8	Render2D_DrawQuadXform	lightman_3	Rule 4: callee-written 16-byte stack scratch at frame+0..frame+0xf. Frontier: frame+0..frame+0xf.
+0038e468	Render2D_DrawQuadRot90Xform	lightman_3	Rule 4: callee-written 16-byte stack scratch at frame+0..frame+0xf. Frontier: frame+0..frame+0xf.
+0038e880	Render2D_DrawQuadUVXform	lightman_3	Rule 4: callee-written 16-byte stack scratch at frame+0..frame+0xf. Frontier: frame+0..frame+0xf.
+0038ea60	Render2D_DrawQuadUVRot90Xform	lightman_3	Rule 4: callee-written 16-byte stack scratch at frame+0..frame+0xf. Frontier: frame+0..frame+0xf.
+0038fed0	TexMan_SwizzleT4	lightman_5	Rule 4: callee-written scratch stack block at frame+0..frame+0x3fff. Frontier: frame+0..frame+0x3fff.
+00390198	TexMan_SwizzleT8	lightman_5	Rule 4: callee-written scratch stack block at frame+0..frame+0x3fff. Frontier: frame+0..frame+0x3fff.
+0038f9c0	TexMan_SwizzleT4Page	lightman_4	Rule 4: callee-written scratch page at frame+0x200..frame+0x2ff. Frontier: frame+0x200..frame+0x2ff.
+0038fc48	TexMan_SwizzleT8Page	lightman_4	Rule 4: callee-written scratch page at frame+0x200..frame+0x2ff. Frontier: frame+0x200..frame+0x2ff.
+00371318	DynamicEmitter_Load	particle	Rule 4: callee-written stack record at frame+0..frame+0x13. Frontier: frame+0..frame+0x13.
+0038a6a8	Irradiance_AddDynamicLight	particle_7	Rule 4: SpotLightVector/PointLightVector write the direction at frame+0x00..frame+0x0f and float outputs at frame+0x20..frame+0x2b; the body reads them back and passes frame+0x00/frame+0x10..frame+0x1b to Irradiance_AddDirectional. Frontier: frame+0x00..frame+0x2b.
+0037e120	PS2GraphicsMan_EmitModelHeader	particle_17	Rule 4: callee-written stack cell at frame+0x10..frame+0x13. Frontier: frame+0x10..frame+0x13.
+0037e238	PS2GraphicsMan_DrawModel	particle_27	Rule 4: EmitModelHeader updates the packet-cursor cell at frame+0x140..frame+0x143, read back three times after the call and written back. Frontier: frame+0x140..frame+0x143.
+00385c10	cPS2GridMesh_Draw	particle_32	Rule 4: EmitModelHeader updates the packet-cursor cell at frame+0xd0..frame+0xd3, read back after the call and passed on to SprStream_EndBlockAligned. Frontier: frame+0xd0..frame+0xd3.
+00381ad0	DrawLineStrip	particle_30	Rule 4: LineStrip_Init writes the shared builder context at frame+0x10..frame+0x23 across Begin/AddVertex/Finish; ClipLineSegment writes branch clip arrays at frame+0x40..frame+0xcf. Frontier: frame+0x10..frame+0x23 and frame+0x40..frame+0xcf.
+00368660	TexMan_BindTextures	ps2graphicsman	Rule 4: callee-written stack scratch at frame+0x10..frame+0x17. Frontier: frame+0x10..frame+0x17.

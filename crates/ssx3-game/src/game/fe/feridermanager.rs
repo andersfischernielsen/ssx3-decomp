@@ -21,9 +21,6 @@ pub(crate) use crate::game::fe::fepopup::sb;
 pub(crate) use crate::game::fe::fepopup::sq;
 pub(crate) use crate::game::fe::fepopup::sw_4 as sw;
 
-pub(crate) use crate::game::sound::bankmonitor::o760_ea;
-
-use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -948,12 +945,6 @@ pub fn fe_module_rider_preview_poll_models(c: &mut Cpu) {
     return;
 }
 
-#[inline]
-pub(crate) fn o760_lh(c: &mut Cpu, base: usize, off: u32) -> u64 {
-    let a = o760_ea(c, base, off);
-    Addr(a).lh(c)
-}
-
 /// `void FEModule_RiderPreviewRequestBoltTextures(FERider* self, BoltList* list,
 /// ?, bool keepLoaded)` (0x19fbe0, frame 0x190): releases the rider's current
 /// bolt textures, clears the two done flags (+0xcb8, +0xcc0), then for every
@@ -1586,8 +1577,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::uitemplatemap::tests::oc777_index;
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC777_PAT;
-
-    pub(crate) const OC760_WORLD: u32 = DATA + 0x23_0000;
 
     // -- FEModule_RiderPreviewPollTextures -------------------------------
 

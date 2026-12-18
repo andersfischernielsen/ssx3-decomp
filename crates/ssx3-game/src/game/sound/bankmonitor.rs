@@ -193,11 +193,6 @@ pub(crate) mod callee {
         f: ee::s08::f_002c2580,
     };
 
-    pub const TEX_MAN_FREE_TEXTURE: Callee = Callee {
-        addr: 0x0036_7bc0,
-        f: ee::s12::f_00367bc0,
-    };
-
     pub const UI_LIST_COUNT: Callee = Callee {
         addr: 0x0039_79c0,
         f: ee::s13::f_003979c0,
