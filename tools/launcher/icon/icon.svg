@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5f9bd8"/>
+      <stop offset="0.45" stop-color="#9cc4ea"/>
+      <stop offset="0.8" stop-color="#d9eaf7"/>
+      <stop offset="1" stop-color="#f4f9fd"/>
+    </linearGradient>
+    <radialGradient id="haze" cx="0.5" cy="0.45" r="0.6">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="peaks" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.7"/>
+      <stop offset="1" stop-color="#cfe2f3" stop-opacity="0.2"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3f7fd0"/>
+      <stop offset="0.55" stop-color="#1a4ea3"/>
+      <stop offset="1" stop-color="#0b2a6b"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.5" stop-color="#eef6fd"/>
+      <stop offset="1" stop-color="#b9d6f2"/>
+    </linearGradient>
+    <path id="three" d="M44 0 H500 L770 -115 L622 175 V270 L596 325 L622 380 V566 Q622 650 538 650 H44 Q0 650 0 606 V510 H425 V405 H175 V245 H425 V140 H0 V44 Q0 0 44 0 Z"/>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <rect width="1024" height="1024" fill="url(#haze)"/>
+  <!-- Misty peaks behind. -->
+  <path d="M0 760 L120 560 L210 650 L330 430 L450 620 L520 560 L640 700 L760 470 L880 610 L1024 520 L1024 1024 L0 1024Z" fill="url(#peaks)"/>
+  <path d="M0 860 L160 740 L300 820 L470 720 L620 830 L800 740 L1024 820 L1024 1024 L0 1024Z" fill="#ffffff" opacity="0.55"/>
+
+  <!-- The 3: wide, slanted, blocky, with a blade off its top. -->
+  <g transform="translate(522 530) scale(0.76) translate(-300 -268) skewX(-14)">
+    <use href="#three" fill="none" stroke="url(#rim)" stroke-width="80" stroke-linejoin="round"/>
+    <use href="#three" fill="none" stroke="#6aa6e6" stroke-width="36" stroke-linejoin="round"/>
+    <use href="#three" fill="url(#ice)" stroke="none"/>
+    <!-- Cracks in the ice. -->
+    <path d="M60 55 L150 85 L205 70 M480 530 L530 565 L560 620 M250 590 L300 620 M520 300 L575 330"
+      fill="none" stroke="#8dbbe8" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" opacity="0.75"/>
+    <!-- Light along the top edge. -->
+    <path d="M44 16 H500 L735 -88" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>
+  </g>
+
+  <!-- Spray of snow. -->
+  <g fill="#ffffff">
+    <circle cx="170" cy="300" r="9" opacity="0.9"/>
+    <circle cx="215" cy="250" r="5" opacity="0.8"/>
+    <circle cx="140" cy="370" r="6" opacity="0.7"/>
+    <circle cx="860" cy="180" r="7" opacity="0.85"/>
+    <circle cx="905" cy="240" r="4" opacity="0.8"/>
+    <circle cx="820" cy="820" r="8" opacity="0.8"/>
+    <circle cx="250" cy="850" r="5" opacity="0.7"/>
+  </g>
+</svg>

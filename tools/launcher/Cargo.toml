@@ -3,6 +3,7 @@ name = "ssx3-launcher"
 version = "0.1.0"
 edition = "2024"
 publish = false
+build = "build.rs"
 
 [workspace]
 
@@ -42,6 +43,9 @@ sha2 = "0.11"
 tar = "0.4"
 tempfile = "3"
 ureq = { version = "3", features = ["json"] }
+
+[build-dependencies]
+embed-resource = "3"
 
 [features]
 # Rune's headless tools (`--snap out.png --scene ready`, `--tree`), for looking at the launcher.

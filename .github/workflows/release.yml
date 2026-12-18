@@ -110,8 +110,9 @@ jobs:
           name=SSX3-Launcher
           case "$PLATFORM" in
             macos-*)
-              mkdir -p "$name.app/Contents/MacOS"
+              mkdir -p "$name.app/Contents/MacOS" "$name.app/Contents/Resources"
               cp "$src/Info.plist" "$name.app/Contents/"
+              cp "$src/icon/AppIcon.icns" "$name.app/Contents/Resources/"
               cp "$bin" "$name.app/Contents/MacOS/"
               codesign --force --sign - "$name.app"
               "$name.app/Contents/MacOS/ssx3-launcher" --smoke-test
