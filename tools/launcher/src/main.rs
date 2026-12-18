@@ -3,6 +3,7 @@
 mod build_log;
 mod install;
 mod release;
+mod self_update;
 
 use iced::widget::{button, column, row, scrollable, text};
 use iced::{window, Element, Fill, Subscription, Task};
@@ -13,7 +14,9 @@ enum Message {
     Check,
     Tools(Vec<&'static str>),
     GetRust,
-    Latest(Result<String, String>),
+    Latest(Result<release::Release, String>),
+    UpdateLauncher,
+    LauncherUpdated(Result<PathBuf, String>),
     Choose,
     Build,
     Log(Vec<u8>),
@@ -27,6 +30,7 @@ enum Phase {
     Idle,
     Checking,
     Building,
+    UpdatingLauncher,
 }
 
 struct Launcher {
@@ -36,7 +40,8 @@ struct Launcher {
     tools: String,
     ready: bool,
     needs_rust: bool,
-    latest: Option<String>,
+    latest: Option<release::Release>,
+    current: Option<release::Version>,
     status: String,
     log: Option<build_log::BuildLog>,
     game: Option<install::Install>,
@@ -53,6 +58,7 @@ impl Launcher {
             ready: false,
             needs_rust: false,
             latest: None,
+            current: self_update::current(),
             status: String::new(),
             log: None,
             game: None,
@@ -62,7 +68,11 @@ impl Launcher {
             let mut log = build_log::BuildLog::default();
             log.append(b"Build started\nCompiling\nBundling\nBuild complete");
             state.log = Some(log);
-            state.latest = Some("v0.1.0".into());
+            state.latest = Some(release::Release {
+                tag: "v0.1.0".into(),
+                version: release::Version::parse("v0.1.0").unwrap(),
+                launcher: None,
+            });
             return (state, Task::none());
         }
         match install::disc(&state.home) {
@@ -119,8 +129,8 @@ impl Launcher {
             Message::Latest(result) => {
                 self.phase = Phase::Idle;
                 self.status = match result {
-                    Ok(tag) => {
-                        self.latest = Some(tag);
+                    Ok(release) => {
+                        self.latest = Some(release);
                         String::new()
                     }
                     Err(err) => format!("Update check failed: {err}"),
@@ -146,7 +156,7 @@ impl Launcher {
                 if self.phase != Phase::Idle || !self.ready || !self.iso.is_file() {
                     return Task::none();
                 }
-                let Some(tag) = self.latest.clone() else {
+                let Some(tag) = self.latest.as_ref().map(|r| r.tag.clone()) else {
                     return Task::none();
                 };
                 self.phase = Phase::Building;
@@ -187,26 +197,67 @@ impl Launcher {
                     ),
                 };
             }
+            Message::UpdateLauncher => {
+                let Some((tag, asset)) = self.launcher_update() else {
+                    return Task::none();
+                };
+                if self.phase != Phase::Idle {
+                    return Task::none();
+                }
+                let asset = asset.clone();
+                self.status = format!("Updating the launcher to {tag}…");
+                self.phase = Phase::UpdatingLauncher;
+                return Task::perform(
+                    async move { self_update::install(&asset).map_err(|e| format!("{e:#}")) },
+                    Message::LauncherUpdated,
+                );
+            }
+            Message::LauncherUpdated(result) => {
+                self.phase = Phase::Idle;
+                match result {
+                    Ok(path) => match self_update::relaunch(&path) {
+                        Ok(()) => return iced::exit(),
+                        Err(err) => {
+                            self.current = self.latest.as_ref().map(|r| r.version);
+                            self.status = format!(
+                                "Launcher updated. Restart it to use the new version.
+{err:#}"
+                            );
+                        }
+                    },
+                    Err(err) => self.status = format!("Launcher update failed: {err}"),
+                }
+            }
             Message::Play => {
                 if let Err(err) = install::play(&self.home) {
                     self.status = format!("{err:#}");
                 }
             }
-            Message::Close => {
-                if self.phase != Phase::Building {
-                    return iced::exit();
+            Message::Close => match self.phase {
+                Phase::Building => {
+                    self.status = format!(
+                        "Please wait for the build to finish.\nLog: {}",
+                        self.home.join("build.log").display()
+                    );
                 }
-                self.status = format!(
-                    "Please wait for the build to finish.\nLog: {}",
-                    self.home.join("build.log").display()
-                );
-            }
+                Phase::UpdatingLauncher => {
+                    self.status = "Please wait for the launcher update to finish.".into();
+                }
+                _ => return iced::exit(),
+            },
         }
         Task::none()
     }
 
+    /// The latest release's launcher, when it is newer than this one.
+    fn launcher_update(&self) -> Option<(&str, &release::Asset)> {
+        let latest = self.latest.as_ref()?;
+        let asset = latest.launcher.as_ref()?;
+        (latest.version > self.current?).then_some((latest.tag.as_str(), asset))
+    }
+
     fn version_label(&self) -> Option<String> {
-        let tag = self.latest.as_ref()?;
+        let tag = &self.latest.as_ref()?.tag;
         let label = if self.game.as_ref().is_some_and(|i| &i.revision == tag) {
             "Up to date"
         } else {
@@ -217,7 +268,7 @@ impl Launcher {
 
     fn view(&self) -> Element<'_, Message> {
         let idle = self.phase == Phase::Idle;
-        let building = self.phase == Phase::Building;
+        let building = matches!(self.phase, Phase::Building | Phase::UpdatingLauncher);
         let disc = if self.iso.is_file() {
             format!("Disc: {}", self.iso.display())
         } else {
@@ -237,6 +288,16 @@ impl Launcher {
             ]
             .spacing(8),
         ];
+        if let Some((tag, _)) = self.launcher_update().filter(|_| idle) {
+            content = content.push(
+                row![
+                    text(format!("Launcher {tag} is available.")),
+                    button("Update launcher").on_press(Message::UpdateLauncher)
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+            );
+        }
         if !self.status.is_empty() {
             content = content.push(text(&self.status));
         }
@@ -290,6 +351,7 @@ fn main() -> iced::Result {
         return Ok(());
     };
     let smoke = std::env::args_os().nth(1).as_deref() == Some("--smoke-test".as_ref());
+    self_update::clean_up();
     iced::application(
         move || Launcher::new(home.join("ssx3-launcher"), smoke),
         Launcher::update,
@@ -306,16 +368,43 @@ fn main() -> iced::Result {
 mod tests {
     use super::*;
 
+    fn release(tag: &str, launcher: Option<release::Asset>) -> release::Release {
+        release::Release {
+            tag: tag.into(),
+            version: release::Version::parse(tag).unwrap(),
+            launcher,
+        }
+    }
+
+    #[test]
+    fn offers_only_a_newer_launcher_to_a_released_build() {
+        let asset = release::Asset {
+            url: "https://example.com/launcher".into(),
+            sha256: [0; 32],
+        };
+        let (mut launcher, _) = Launcher::new(PathBuf::new(), true);
+        launcher.current = None;
+        let _ = launcher.update(Message::Latest(Ok(release("v0.1.9", Some(asset.clone())))));
+        assert!(launcher.launcher_update().is_none(), "local build");
+        for (current, offered) in [("v0.1.8", true), ("v0.1.9", false), ("v0.1.10", false)] {
+            launcher.current = release::Version::parse(current);
+            assert_eq!(launcher.launcher_update().is_some(), offered, "{current}");
+        }
+        launcher.current = release::Version::parse("v0.1.8");
+        let _ = launcher.update(Message::Latest(Ok(release("v0.1.9", None))));
+        assert!(launcher.launcher_update().is_none(), "no asset");
+    }
+
     #[test]
     fn shows_and_selects_the_advertised_release() {
         let (mut launcher, _) = Launcher::new(PathBuf::new(), true);
         let tag = "v0.1.137";
-        let _ = launcher.update(Message::Latest(Ok(tag.into())));
+        let _ = launcher.update(Message::Latest(Ok(release(tag, None))));
         assert_eq!(
             launcher.version_label().as_deref(),
             Some("New version available: v0.1.137")
         );
-        assert_eq!(launcher.latest.as_deref(), Some(tag));
+        assert_eq!(launcher.latest.as_ref().map(|r| r.tag.as_str()), Some(tag));
         let _ = launcher.update(Message::Check);
         let _ = launcher.update(Message::Latest(Err("offline".into())));
         assert!(launcher.latest.is_none());
