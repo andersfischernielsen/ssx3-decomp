@@ -1,4 +1,4 @@
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -129,10 +129,10 @@ pub fn relaunch(target: &Path) -> Result<()> {
 
 /// Removes the executable a previous update on Windows left behind.
 pub fn clean_up() {
-    if cfg!(windows) {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = fs::remove_file(exe.with_extension("old"));
-        }
+    if cfg!(windows)
+        && let Ok(exe) = std::env::current_exe()
+    {
+        let _ = fs::remove_file(exe.with_extension("old"));
     }
 }
 

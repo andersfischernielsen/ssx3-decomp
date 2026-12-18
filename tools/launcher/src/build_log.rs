@@ -1,9 +1,6 @@
-use iced::widget::{container, scrollable, text};
-use iced::{Element, Font, Length};
-
 const HISTORY: usize = 32 * 1024;
-const LINE_HEIGHT: f32 = 17.0;
 
+/// The tail of the build output, as the launcher shows it.
 #[derive(Default)]
 pub struct BuildLog(Vec<u8>);
 
@@ -16,29 +13,12 @@ impl BuildLog {
         }
     }
 
-    fn display(&self) -> String {
+    pub fn display(&self) -> String {
         String::from_utf8_lossy(&self.0)
             .replace("\r\n", "\n")
             .replace('\r', "\n")
             .trim_end_matches('\n')
             .to_owned()
-    }
-
-    pub fn view<Message: 'static>(&self) -> Element<'_, Message> {
-        container(
-            scrollable(
-                text(self.display())
-                    .font(Font::MONOSPACE)
-                    .size(13)
-                    .line_height(iced::Pixels(LINE_HEIGHT)),
-            )
-            .anchor_bottom()
-            .width(Length::Fill)
-            .height(3.0 * LINE_HEIGHT),
-        )
-        .padding(4)
-        .style(container::rounded_box)
-        .into()
     }
 }
 
