@@ -5,6 +5,7 @@ name: Release
 # workspace version in Cargo.toml). Only launchers are attached; game bundles
 # need private disc data and are never built in CI. Nothing is committed
 # back; the tag is created by `gh release create` on the pushed commit.
+# The launchers are built with that tag baked in, so they can update themselves.
 # Put `[skip release]` in a commit message to skip its release.
 on:
   push:
@@ -20,10 +21,53 @@ permissions:
   contents: read
 
 jobs:
-  launcher:
+  version:
+    name: Next version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: >-
       github.ref == 'refs/heads/main' &&
       !contains(github.event.head_commit.message, '[skip release]')
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute the next version
+        id: version
+        run: |
+          set -euo pipefail
+          semver='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          latest="$(git tag --list 'v*' | grep -E "$semver" | sort -V | tail -n 1 || true)"
+          if [ -z "$latest" ]; then
+            base="$(awk '/^\[/ { in_pkg = ($0 == "[workspace.package]") } in_pkg && /^version *=/ { gsub(/[^0-9.]/, "", $0); print; exit }' Cargo.toml)"
+            if ! printf '%s' "$base" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::no v* tag and no workspace version in Cargo.toml"
+              exit 1
+            fi
+            echo "No release tag yet; counting up from workspace version $base"
+          else
+            base="${latest#v}"
+          fi
+          major="${base%%.*}"
+          rest="${base#*.}"
+          minor="${rest%%.*}"
+          patch="${rest#*.}"
+          tag="v${major}.${minor}.$((patch + 1))"
+          # Race guard: the tag must not exist locally or on the remote.
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null ||
+             [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            echo "::error::tag $tag already exists"
+            exit 1
+          fi
+          echo "Next release: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  launcher:
+    needs: version
     strategy:
       matrix:
         include:
@@ -48,6 +92,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev xvfb xauth
       - name: Build and test Iced launcher
         working-directory: tools/launcher
+        env:
+          # Baked in so a released launcher can tell when a newer one is out.
+          SSX3_LAUNCHER_VERSION: ${{ needs.version.outputs.tag }}
         run: |
           cargo test --locked --release
           cargo build --locked --release
@@ -86,50 +133,14 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: launcher
+    needs: [version, launcher]
     name: Tag and release
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      !contains(github.event.head_commit.message, '[skip release]')
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Compute the next version
-        id: version
-        run: |
-          set -euo pipefail
-          semver='^v[0-9]+\.[0-9]+\.[0-9]+$'
-          latest="$(git tag --list 'v*' | grep -E "$semver" | sort -V | tail -n 1 || true)"
-          if [ -z "$latest" ]; then
-            base="$(awk '/^\[/ { in_pkg = ($0 == "[workspace.package]") } in_pkg && /^version *=/ { gsub(/[^0-9.]/, "", $0); print; exit }' Cargo.toml)"
-            if ! printf '%s' "$base" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-              echo "::error::no v* tag and no workspace version in Cargo.toml"
-              exit 1
-            fi
-            echo "No release tag yet; counting up from workspace version $base"
-          else
-            base="${latest#v}"
-          fi
-          major="${base%%.*}"
-          rest="${base#*.}"
-          minor="${rest%%.*}"
-          patch="${rest#*.}"
-          tag="v${major}.${minor}.$((patch + 1))"
-          # Race guard: the tag must not exist locally or on the remote.
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null ||
-             [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
-            echo "::error::tag $tag already exists"
-            exit 1
-          fi
-          echo "Next release: $tag"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v8
         with:
@@ -140,7 +151,7 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
