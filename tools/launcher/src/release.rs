@@ -13,8 +13,6 @@ const REPO: &str = "andersfischernielsen/ssx3-decomp";
 pub const LAUNCHER_ASSET: Option<&str> = if cfg!(all(target_os = "macos", target_arch = "aarch64"))
 {
     Some("SSX3-Launcher-macos-arm64.zip")
-} else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-    Some("SSX3-Launcher-macos-x64.zip")
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some("SSX3-Launcher-linux-x64.tar.gz")
 } else if cfg!(all(windows, target_arch = "x86_64")) {
